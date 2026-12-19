@@ -222,12 +222,6 @@ $(TEST_BLD)/test_bga_non_x86.o: $(TEST_CASES)/test_bga_non_x86.c
 $(TEST_BLD)/test_bga_non_x86.elf: $(TEST_BLD)/test_bga_non_x86.o $(LINK_GROUP_bga-non-x86)
 	$(HOST_CC) $(LINK_LDFLAGS_bga-non-x86) -o $@ $^
 
-$(TEST_BLD)/test_bga_resolution.o: $(TEST_CASES)/test_bga_resolution.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bga-resolution)),$(LINK_CFLAGS_bga-resolution),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_bga_resolution.elf: $(TEST_BLD)/test_bga_resolution.o $(LINK_GROUP_bga-resolution)
-	$(HOST_CC) $(LINK_LDFLAGS_bga-resolution) -o $@ $^
-
 $(TEST_BLD)/test_block_device_ops.o: $(TEST_CASES)/test_block_device_ops.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_block-device-ops)),$(LINK_CFLAGS_block-device-ops),$(HOST_CFLAGS)) -c $< -o $@
@@ -509,12 +503,6 @@ $(TEST_BLD)/test_fat32_atomic_rename.o: $(TEST_CASES)/test_fat32_atomic_rename.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fat32-atomic-rename)),$(LINK_CFLAGS_fat32-atomic-rename),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fat32_atomic_rename.elf: $(TEST_BLD)/test_fat32_atomic_rename.o $(LINK_GROUP_fat32-atomic-rename)
 	$(HOST_CC) $(LINK_LDFLAGS_fat32-atomic-rename) -o $@ $^
-
-$(TEST_BLD)/test_fb_backend_remap.o: $(TEST_CASES)/test_fb_backend_remap.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-backend-remap)),$(LINK_CFLAGS_fb-backend-remap),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_fb_backend_remap.elf: $(TEST_BLD)/test_fb_backend_remap.o $(LINK_GROUP_fb-backend-remap)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-backend-remap) -o $@ $^
 
 $(TEST_BLD)/test_fb_mtrr.o: $(TEST_CASES)/test_fb_mtrr.c
 	@mkdir -p $(TEST_BLD)

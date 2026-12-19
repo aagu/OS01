@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fb-state-suite
- * scenarios: []
+ * scenarios: [display.bga.resolution, display.fb.backend_remap]
  */
 /*
  * Aggregated framebuffer state/ownership/writers suite combining:
@@ -19,7 +19,9 @@ static int g_failed = 0;
 #define CHECK(cond) do { if (!(cond)) { g_failed++; } assert_true(cond); } while (0)
 #define CHECK_EQ(exp, act) do { long long _e = (long long)(exp), _a = (long long)(act); if (_e != _a) { g_failed++; } assert_eq(_e, _a); } while (0)
 
-static void reset_failed(void) { g_failed = 0; (void)g_failed; fb_resolution_runtime_reset(); }
+void bga_reset_for_test(void);
+void fb_state_reset_for_test(void);
+static void reset_failed(void) { g_failed = 0; (void)g_failed; bga_reset_for_test(); fb_state_reset_for_test(); fb_resolution_runtime_reset(); }
 
 /* ══ Section 1: fb_state ══ */
 /*
@@ -41,6 +43,10 @@ static void reset_failed(void) { g_failed = 0; (void)g_failed; fb_resolution_run
 #include <core/printk.h>
 #include <uapi/fb.h>
 #include <driver/fb_state.h>
+#include <driver/bga.h>
+#include <driver/fb_backend.h>
+#include <bus/pci/pci.h>
+#include <bus/pci/driver.h>
 #include <driver/fb_cache.h>
 #include <arch/x86_64/fb_map.h>
 #include <arch/x86_64/pte.h>
@@ -1920,6 +1926,896 @@ static void test_input_lease_record_is_reconciled_with_the_route(void)
 }
 
 
+
+/* ══ Section 3: bga_resolution ══ */
+
+position Pos;
+
+/* ── Hardware Simulation State ── */
+#define FAKE_PCI_BAR0_BASE 0xE0000000ULL
+#define FAKE_PCI_CMD_DEFAULT 0x0003U /* MMIO + IO decode enabled */
+#define FAKE_PCI_STATUS_DEFAULT 0x02900000U /* Upper 16 bits */
+
+static uint32_t s_pci_conf[16];
+static uint32_t s_pci_cmd_writes[32];
+static size_t   s_pci_cmd_writes_count = 0;
+
+static uint16_t s_dispi_regs[16];
+static uint16_t s_dispi_index = 0;
+static uint16_t s_fake_max_w = 1920;
+static uint16_t s_fake_max_h = 1080;
+static uint16_t s_fake_max_bpp = 32;
+
+/* Fault Injection Toggles */
+static bool s_inject_bar_mask_zero = false;
+static bool s_inject_bar_restore_fail = false;
+static bool s_inject_cmd_restore_fail = false;
+static bool s_inject_id_mismatch = false;
+static bool s_inject_vram_zero = false;
+static bool s_inject_getcaps_bpp16 = false;
+static bool s_inject_initial_bpp_bad = false;
+static bool s_inject_initial_offset_bad = false;
+static bool s_inject_initial_virt_w_bad = false;
+static bool s_inject_apply_readback_virt_w = false;
+static bool s_inject_rollback_readback_fail = false;
+static bool s_seen_apply_noclearmem = false;
+static bool s_seen_rollback_noclearmem = false;
+typedef enum {
+    FAKE_BGA_IDLE = 0,
+    FAKE_BGA_PROGRAMMING,
+    FAKE_BGA_APPLY_VERIFY,
+    FAKE_BGA_ROLLING_BACK,
+} fake_bga_phase_t;
+
+static fake_bga_phase_t s_phase = FAKE_BGA_IDLE;
+
+static void fake_hw_reset(void)
+{
+    memset(s_pci_conf, 0, sizeof(s_pci_conf));
+    s_pci_conf[0] = 0x11111234U; /* Vendor=0x1234, Device=0x1111 */
+    s_pci_conf[1] = FAKE_PCI_STATUS_DEFAULT | FAKE_PCI_CMD_DEFAULT; /* Command (low 16) | Status (high 16) */
+    s_pci_conf[2] = 0x03000000U; /* Class 0x03 (Display), Subclass 0x00 (VGA) */
+    s_pci_conf[4] = (uint32_t)(FAKE_PCI_BAR0_BASE | 0x08U); /* 32-bit Prefetchable Memory BAR */
+    s_pci_conf[5] = 0;
+
+    s_pci_cmd_writes_count = 0;
+    memset(s_pci_cmd_writes, 0, sizeof(s_pci_cmd_writes));
+
+    memset(s_dispi_regs, 0, sizeof(s_dispi_regs));
+    s_dispi_index = 0;
+    s_dispi_regs[VBE_DISPI_INDEX_ID] = VBE_DISPI_ID5;
+    s_dispi_regs[VBE_DISPI_INDEX_XRES] = 800;
+    s_dispi_regs[VBE_DISPI_INDEX_YRES] = 600;
+    s_dispi_regs[VBE_DISPI_INDEX_BPP] = 32;
+    s_dispi_regs[VBE_DISPI_INDEX_ENABLE] = VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED;
+    s_dispi_regs[VBE_DISPI_INDEX_BANK] = 0;
+    s_dispi_regs[VBE_DISPI_INDEX_VIRT_WIDTH] = 800;
+    s_dispi_regs[VBE_DISPI_INDEX_VIRT_HEIGHT] = 4096;
+    s_dispi_regs[VBE_DISPI_INDEX_X_OFFSET] = 0;
+    s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET] = 0;
+    s_dispi_regs[VBE_DISPI_INDEX_VIDEO_MEMORY_64K] = 256; /* 256 * 64KB = 16MB */
+
+    s_fake_max_w = 1920;
+    s_fake_max_h = 1080;
+    s_fake_max_bpp = 32;
+
+    s_inject_bar_mask_zero = false;
+    s_inject_bar_restore_fail = false;
+    s_inject_cmd_restore_fail = false;
+    s_inject_id_mismatch = false;
+    s_inject_vram_zero = false;
+    s_inject_getcaps_bpp16 = false;
+    s_inject_initial_bpp_bad = false;
+    s_inject_initial_offset_bad = false;
+    s_inject_initial_virt_w_bad = false;
+    s_inject_apply_readback_virt_w = false;
+    s_inject_rollback_readback_fail = false;
+    s_seen_apply_noclearmem = false;
+    s_seen_rollback_noclearmem = false;
+    s_phase = FAKE_BGA_IDLE;
+
+    /* Pos setup */
+    memset(&Pos, 0, sizeof(Pos));
+    Pos.XResolution = 800;
+    Pos.YResolution = 600;
+    Pos.Phy_addr = (uint32_t *)FAKE_PCI_BAR0_BASE;
+    Pos.FB_length = 800 * 600 * 4;
+}
+
+static uint16_t fake_io_read16(uint16_t port)
+{
+    if (port == VBE_DISPI_IOPORT_INDEX) {
+        return s_dispi_index;
+    }
+    if (port == VBE_DISPI_IOPORT_DATA) {
+        uint16_t idx = s_dispi_index;
+        if (idx == VBE_DISPI_INDEX_VIDEO_MEMORY_64K && s_inject_vram_zero) {
+            return 0;
+        }
+        if (idx == VBE_DISPI_INDEX_BPP && s_inject_initial_bpp_bad) {
+            return 16;
+        }
+        if (idx == VBE_DISPI_INDEX_X_OFFSET && s_inject_initial_offset_bad) {
+            return 8;
+        }
+        if (idx == VBE_DISPI_INDEX_VIRT_WIDTH && s_inject_initial_virt_w_bad) {
+            return 1024;
+        }
+
+        /* Check GETCAPS */
+        if (s_dispi_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_GETCAPS) {
+            if (idx == VBE_DISPI_INDEX_XRES) return s_fake_max_w;
+            if (idx == VBE_DISPI_INDEX_YRES) return s_fake_max_h;
+            if (idx == VBE_DISPI_INDEX_BPP) {
+                return s_inject_getcaps_bpp16 ? 16 : s_fake_max_bpp;
+            }
+        }
+
+        if (idx == VBE_DISPI_INDEX_VIRT_WIDTH && s_inject_apply_readback_virt_w && s_phase == FAKE_BGA_APPLY_VERIFY) {
+            return 640; /* Corrupt readback during apply */
+        }
+        if (idx == VBE_DISPI_INDEX_XRES && s_inject_rollback_readback_fail && s_phase == FAKE_BGA_ROLLING_BACK) {
+            return 123; /* Corrupt rollback readback */
+        }
+
+        if (idx < 16) {
+            return s_dispi_regs[idx];
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static void fake_io_write16(uint16_t port, uint16_t val)
+{
+    if (port == VBE_DISPI_IOPORT_INDEX) {
+        s_dispi_index = val;
+    } else if (port == VBE_DISPI_IOPORT_DATA) {
+        uint16_t idx = s_dispi_index;
+        if (idx == VBE_DISPI_INDEX_ID) {
+            if (val == VBE_DISPI_ID5 && s_inject_id_mismatch) {
+                s_dispi_regs[VBE_DISPI_INDEX_ID] = VBE_DISPI_ID0;
+                s_inject_id_mismatch = false; /* Inject only for initial handshake probe */
+                return;
+            }
+        }
+        if (idx == VBE_DISPI_INDEX_ENABLE) {
+            if (val == VBE_DISPI_DISABLED) {
+                if (s_phase == FAKE_BGA_APPLY_VERIFY) {
+                    s_phase = FAKE_BGA_ROLLING_BACK;
+                } else {
+                    s_phase = FAKE_BGA_PROGRAMMING;
+                }
+            } else if (val & VBE_DISPI_NOCLEARMEM) {
+                if (s_phase == FAKE_BGA_PROGRAMMING) {
+                    s_phase = FAKE_BGA_APPLY_VERIFY;
+                    s_seen_apply_noclearmem = true;
+                } else if (s_phase == FAKE_BGA_ROLLING_BACK) {
+                    s_seen_rollback_noclearmem = true;
+                }
+            }
+        }
+        if (idx == VBE_DISPI_INDEX_VIRT_WIDTH && val > 0) {
+            s_dispi_regs[VBE_DISPI_INDEX_VIRT_HEIGHT] = (uint16_t)((16 * 1024 * 1024) / (val * 4));
+        }
+        if (idx < 16) {
+            s_dispi_regs[idx] = val;
+        }
+    }
+}
+
+static int fake_pci_read32(struct pci_device *pdev, uint16_t offset, uint32_t *out)
+{
+    (void)pdev;
+    if (!out) return -EINVAL;
+    uint16_t dword_idx = offset / 4;
+    if (dword_idx >= 16) return -EINVAL;
+
+    if (dword_idx == 1 && s_inject_cmd_restore_fail) {
+        *out = FAKE_PCI_STATUS_DEFAULT | 0x00FF; /* Mismatched command */
+        return 0;
+    }
+
+    *out = s_pci_conf[dword_idx];
+    return 0;
+}
+
+static int fake_pci_write32(struct pci_device *pdev, uint16_t offset, uint32_t val)
+{
+    (void)pdev;
+    uint16_t dword_idx = offset / 4;
+    if (dword_idx >= 16) return -EINVAL;
+
+    if (dword_idx == 1) { /* Command/Status register */
+        if (s_pci_cmd_writes_count < 32) {
+            s_pci_cmd_writes[s_pci_cmd_writes_count++] = val;
+        }
+        /* Low 16 bits update command; upper 16 bits status: writes of 1 clear W1C */
+        uint16_t new_cmd = val & 0xFFFF;
+        s_pci_conf[1] = (s_pci_conf[1] & 0xFFFF0000U) | new_cmd;
+        return 0;
+    }
+
+    if (dword_idx == 4) { /* BAR0 sizing probe */
+        if (val == 0xFFFFFFFFU) {
+            if (s_inject_bar_mask_zero) {
+                s_pci_conf[4] = 0;
+            } else {
+                /* 16 MiB size mask: 0xFF000008 */
+                s_pci_conf[4] = 0xFF000008U;
+            }
+        } else {
+            if (s_inject_bar_restore_fail) {
+                s_pci_conf[4] = 0xBAD00000U;
+            } else {
+                s_pci_conf[4] = val;
+            }
+        }
+        return 0;
+    }
+
+    s_pci_conf[dword_idx] = val;
+    return 0;
+}
+
+static struct pci_device make_fake_pdev(void)
+{
+    struct pci_device pdev;
+    memset(&pdev, 0, sizeof(pdev));
+    pdev.vendor = BGA_PCI_VENDOR_ID;
+    pdev.device = BGA_PCI_DEVICE_ID;
+    pdev.class_code = 0x030000;
+    pdev.bars[0].kind = PCI_BAR_MMIO32;
+    pdev.bars[0].address = FAKE_PCI_BAR0_BASE;
+    pdev.bars[0].valid = true;
+    pdev.bars[0].index = 0;
+    return pdev;
+}
+
+static struct pci_device_id make_fake_pci_id(void)
+{
+    struct pci_device_id id;
+    memset(&id, 0, sizeof(id));
+    id.vendor = BGA_PCI_VENDOR_ID;
+    id.device = BGA_PCI_DEVICE_ID;
+    id.subvendor = PCI_ID_ANY;
+    id.subdevice = PCI_ID_ANY;
+    id.class_value = 0x030000;
+    id.class_mask = 0xFFFF00;
+    return id;
+}
+
+/* ── Test 1: test_probe_preserves_pci_and_dispi ────────────────── */
+TEST_FUNC(test_probe_preserves_pci_and_dispi)
+{
+    struct pci_device pdev = make_fake_pdev();
+    struct pci_device_id id = make_fake_pci_id();
+    struct fb_info init_info = {
+        .width = 800,
+        .height = 600,
+        .stride = 3200,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32
+    };
+
+    /* Subtest A: BAR sizing failure (size mask 0) */
+    fake_hw_reset();
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+    s_inject_bar_mask_zero = true;
+
+    int rc = bga_probe(&pdev, &id);
+    CHECK_TRUE(rc != 0);
+    CHECK_EQ(FAKE_PCI_BAR0_BASE | 0x08U, s_pci_conf[4]); /* BAR0 restored */
+    CHECK_EQ(FAKE_PCI_CMD_DEFAULT, s_pci_conf[1] & 0xFFFF); /* Command restored */
+    CHECK_EQ(VBE_DISPI_ID5, s_dispi_regs[VBE_DISPI_INDEX_ID]); /* ID restored */
+    CHECK_EQ(0, s_dispi_index); /* Index restored */
+
+    /* Verify all Command/Status writes had high 16 bits = 0 */
+    CHECK_TRUE(s_pci_cmd_writes_count > 0);
+    for (size_t i = 0; i < s_pci_cmd_writes_count; i++) {
+        CHECK_EQ(0, s_pci_cmd_writes[i] >> 16);
+    }
+
+    /* Subtest B: DISPI ID handshake failure */
+    fake_hw_reset();
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+    s_inject_id_mismatch = true;
+
+    rc = bga_probe(&pdev, &id);
+    CHECK_TRUE(rc != 0);
+    CHECK_EQ(FAKE_PCI_BAR0_BASE | 0x08U, s_pci_conf[4]);
+    CHECK_EQ(FAKE_PCI_CMD_DEFAULT, s_pci_conf[1] & 0xFFFF);
+    CHECK_EQ(VBE_DISPI_ID5, s_dispi_regs[VBE_DISPI_INDEX_ID]);
+    CHECK_EQ(0, s_dispi_index);
+
+    /* Subtest C: VIDEO_MEMORY_64K zero */
+    fake_hw_reset();
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+    s_inject_vram_zero = true;
+
+    rc = bga_probe(&pdev, &id);
+    CHECK_TRUE(rc != 0);
+    CHECK_EQ(FAKE_PCI_BAR0_BASE | 0x08U, s_pci_conf[4]);
+    CHECK_EQ(FAKE_PCI_CMD_DEFAULT, s_pci_conf[1] & 0xFFFF);
+    CHECK_EQ(VBE_DISPI_ID5, s_dispi_regs[VBE_DISPI_INDEX_ID]);
+
+    /* Subtest D: GETCAPS reports max_bpp < 32 */
+    fake_hw_reset();
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+    s_inject_getcaps_bpp16 = true;
+
+    rc = bga_probe(&pdev, &id);
+    CHECK_TRUE(rc != 0);
+    CHECK_EQ(VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED, s_dispi_regs[VBE_DISPI_INDEX_ENABLE]); /* ENABLE restored */
+
+    /* Subtest E: Initial layout check failure (bpp != 32) */
+    fake_hw_reset();
+    s_dispi_regs[VBE_DISPI_INDEX_BPP] = 16;
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+
+    rc = bga_probe(&pdev, &id);
+    CHECK_TRUE(rc != 0);
+    CHECK_EQ(16, s_dispi_regs[VBE_DISPI_INDEX_BPP]);
+
+    /* Subtest F: BAR restore verification failure -> EIO and fb_mark_failed */
+    fake_hw_reset();
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+    s_inject_bar_restore_fail = true;
+
+    rc = bga_probe(&pdev, &id);
+    CHECK_EQ(-EIO, rc);
+
+    fb_snapshot_t snap;
+    int s_rc = fb_snapshot_read(&snap);
+    CHECK_EQ(-EIO, s_rc); /* System marked failed */
+}
+
+/* ── Test 2: test_probe_identity ───────────────────────────────── */
+TEST_FUNC(test_probe_identity)
+{
+    struct pci_device pdev = make_fake_pdev();
+    struct pci_device_id id = make_fake_pci_id();
+    struct fb_info init_info = {
+        .width = 800,
+        .height = 600,
+        .stride = 3200,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32
+    };
+
+    /* Subtest A: Wrong class code (0x020000 Network) -> rejected */
+    fake_hw_reset();
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+    pdev.class_code = 0x020000;
+
+    const struct pci_device_id *matched = pci_match_id(&bga_pci_driver, &pdev);
+    CHECK_TRUE(matched == NULL);
+
+    /* Subtest B: GOP base mismatch -> probe returns -ENODEV */
+    fake_hw_reset();
+    pdev.class_code = 0x030000;
+    Pos.Phy_addr = (uint32_t *)0xC0000000ULL; /* Different from BAR0 0xE0000000 */
+    fb_bootstrap_state(0xC0000000ULL, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+
+    int rc = bga_probe(&pdev, &id);
+    CHECK_EQ(-ENODEV, rc);
+    fb_snapshot_t snap;
+    CHECK_EQ(0, fb_snapshot_read(&snap)); /* GOP still valid, not failed */
+
+    /* Subtest C: Sizing 0 capacity -> rejected */
+    fake_hw_reset();
+    Pos.Phy_addr = (uint32_t *)FAKE_PCI_BAR0_BASE;
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+    s_inject_vram_zero = true;
+
+    rc = bga_probe(&pdev, &id);
+    CHECK_EQ(-ENODEV, rc);
+
+    /* Subtest D: Valid candidate matching GOP base -> probe succeeds */
+    fake_hw_reset();
+    Pos.Phy_addr = (uint32_t *)FAKE_PCI_BAR0_BASE;
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+
+    rc = bga_probe(&pdev, &id);
+    CHECK_EQ(0, rc);
+    CHECK_EQ(16 * 1024 * 1024, Pos.FB_length);
+
+    /* Subtest E: Accept at most one backend -> second probe rejected */
+    struct pci_device pdev2 = make_fake_pdev();
+    pdev2.slot = 1;
+    rc = bga_probe(&pdev2, &id);
+    CHECK_TRUE(rc != 0);
+}
+
+/* ── Test 3: test_filter_capacity ──────────────────────────────── */
+TEST_FUNC(test_filter_capacity)
+{
+    struct fb_info modes[FB_MAX_MODES];
+    memset(modes, 0, sizeof(modes));
+
+    bga_caps_t caps = {
+        .vram_bytes = 16 * 1024 * 1024,
+        .max_width = 1920,
+        .max_height = 1080,
+        .max_bpp = 32
+    };
+
+    /* Full 16 MiB: All 9 candidate modes must pass, including 1920x1080 */
+    uint32_t count = bga_filter_modes(&caps, 16 * 1024 * 1024, modes);
+    CHECK_EQ(9, count);
+    CHECK_EQ(640, modes[0].width);
+    CHECK_EQ(480, modes[0].height);
+    CHECK_EQ(1920, modes[8].width);
+    CHECK_EQ(1080, modes[8].height);
+    for (uint32_t i = 0; i < count; i++) {
+        CHECK_EQ(32, modes[i].bpp);
+        CHECK_EQ(modes[i].width * 4, modes[i].stride);
+        CHECK_EQ(FB_FORMAT_RGB32, modes[i].format);
+    }
+
+    /* 2 MiB (2,097,152 bytes): Only 640x480 (1.23MB) and 800x600 (1.92MB) fit */
+    memset(modes, 0, sizeof(modes));
+    count = bga_filter_modes(&caps, 2 * 1024 * 1024, modes);
+    CHECK_EQ(2, count);
+    CHECK_EQ(640, modes[0].width);
+    CHECK_EQ(800, modes[1].width);
+
+    /* 8 MiB (8,388,608 bytes): 1920x1080 requires 8,294,400 bytes, so it fits */
+    memset(modes, 0, sizeof(modes));
+    count = bga_filter_modes(&caps, 8 * 1024 * 1024, modes);
+    CHECK_EQ(9, count);
+    CHECK_EQ(1920, modes[8].width);
+
+    /* Constrained max_width: max_width = 1024 */
+    caps.max_width = 1024;
+    memset(modes, 0, sizeof(modes));
+    count = bga_filter_modes(&caps, 16 * 1024 * 1024, modes);
+    CHECK_EQ(3, count); /* 640x480, 800x600, 1024x768 */
+    CHECK_EQ(1024, modes[2].width);
+
+    /* Constrained max_bpp: < 32 */
+    caps.max_width = 1920;
+    caps.max_bpp = 16;
+    memset(modes, 0, sizeof(modes));
+    count = bga_filter_modes(&caps, 16 * 1024 * 1024, modes);
+    CHECK_EQ(0, count);
+}
+
+/* ── Test 4: test_apply_readback ───────────────────────────────── */
+TEST_FUNC(test_apply_readback)
+{
+    struct pci_device pdev = make_fake_pdev();
+    struct pci_device_id id = make_fake_pci_id();
+    struct fb_info init_info = {
+        .width = 800,
+        .height = 600,
+        .stride = 3200,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32
+    };
+
+    /* Successfully probe first */
+    fake_hw_reset();
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+
+    int rc = bga_probe(&pdev, &id);
+    CHECK_EQ(0, rc);
+
+    /* Subtest A: Successful apply */
+    struct fb_info target = {
+        .width = 1024,
+        .height = 768,
+        .stride = 4096,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32
+    };
+
+    s_seen_apply_noclearmem = false;
+    enum bga_result res = bga_apply_mode(&target);
+    CHECK_EQ(BGA_APPLIED, res);
+    CHECK_TRUE(s_seen_apply_noclearmem);
+    CHECK_EQ(1024, s_dispi_regs[VBE_DISPI_INDEX_XRES]);
+    CHECK_EQ(768, s_dispi_regs[VBE_DISPI_INDEX_YRES]);
+    CHECK_EQ(1024, s_dispi_regs[VBE_DISPI_INDEX_VIRT_WIDTH]);
+    CHECK_EQ(0, s_dispi_regs[VBE_DISPI_INDEX_X_OFFSET]);
+    CHECK_EQ(0, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+
+    /* Subtest B: Readback mismatch triggers rollback */
+    s_phase = FAKE_BGA_IDLE;
+    target.width = 1280;
+    target.height = 720;
+    target.stride = 1280 * 4;
+    s_inject_apply_readback_virt_w = true;
+    s_seen_rollback_noclearmem = false;
+
+    res = bga_apply_mode(&target);
+    CHECK_EQ(BGA_ROLLED_BACK, res);
+    CHECK_TRUE(s_seen_rollback_noclearmem);
+    /* Restored to old layout (1024x768) */
+    CHECK_EQ(1024, s_dispi_regs[VBE_DISPI_INDEX_XRES]);
+    CHECK_EQ(768, s_dispi_regs[VBE_DISPI_INDEX_YRES]);
+    CHECK_EQ(1024, s_dispi_regs[VBE_DISPI_INDEX_VIRT_WIDTH]);
+
+    /* Subtest C: Rollback readback also fails -> BGA_FAILED */
+    s_phase = FAKE_BGA_IDLE;
+    s_seen_apply_noclearmem = false;
+    s_seen_rollback_noclearmem = false;
+    s_inject_apply_readback_virt_w = true;
+    s_inject_rollback_readback_fail = true;
+
+    res = bga_apply_mode(&target);
+    CHECK_EQ(BGA_FAILED, res);
+}
+
+static void test_pageflip_helpers(void)
+{
+    fake_hw_reset();
+    struct fb_info init_info = { 800, 600, 800 * 4, 32, FB_FORMAT_RGB32 };
+    fb_bootstrap_state(FAKE_PCI_BAR0_BASE, 800 * 600 * 4, &init_info);
+    bga_reset_for_test();
+    bga_set_transport_for_test(fake_io_read16, fake_io_write16, fake_pci_read32, fake_pci_write32);
+
+    /* Unbound -> false / -ENODEV (both direct DISPI and neutral fb_backend) */
+    CHECK_TRUE(!bochs_dispi_can_pageflip(768));
+    CHECK_EQ(-ENODEV, bochs_dispi_set_y_offset(768));
+    CHECK_TRUE(!fb_backend_can_pageflip(768));
+    CHECK_EQ(-ENODEV, fb_backend_set_y_offset(768));
+
+    struct pci_device pdev;
+    struct pci_device_id id;
+    memset(&pdev, 0, sizeof(pdev));
+    memset(&id, 0, sizeof(id));
+    CHECK_EQ(0, bga_probe(&pdev, &id));
+
+    /* Fake BGA starts with virt_height=4096 -> can page-flip 768 and 1080, not 2049 */
+    CHECK_TRUE(bochs_dispi_can_pageflip(768));
+    CHECK_TRUE(bochs_dispi_can_pageflip(1080));
+    CHECK_TRUE(!bochs_dispi_can_pageflip(2049));
+    CHECK_TRUE(!bochs_dispi_can_pageflip(0));
+
+    s_dispi_index = VBE_DISPI_INDEX_XRES;
+    CHECK_EQ(0, bochs_dispi_set_y_offset(768));
+    CHECK_EQ(768, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+    CHECK_EQ(VBE_DISPI_INDEX_XRES, s_dispi_index);
+
+    CHECK_EQ(0, bochs_dispi_set_y_offset(0));
+    CHECK_EQ(0, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+
+    /* Neutral fb_backend_ops dispatch (ABS-S15) */
+    CHECK_TRUE(fb_backend_can_pageflip(768));
+    CHECK_TRUE(!fb_backend_can_pageflip(2049));
+    CHECK_EQ(0, fb_backend_set_y_offset(1080));
+    CHECK_EQ(1080, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+    CHECK_EQ(0, fb_backend_set_y_offset(0));
+    CHECK_EQ(0, s_dispi_regs[VBE_DISPI_INDEX_Y_OFFSET]);
+}
+
+/* ══ Section 4: fb_backend_remap ══ */
+
+/* Simulated backing buffers for slot 0 and slot 1 */
+static uint8_t g_slot0_buf[256 * 1024];
+static uint8_t g_slot1_buf[512 * 1024];
+
+struct fake_backend_ctx {
+    enum fb_backend_result next_result;
+    struct fb_mode_result  next_out;
+    int apply_calls;
+    int post_commit_calls;
+    int post_commit_true_calls;
+    int post_commit_false_calls;
+    bool check_pos_in_post_commit;
+    uint32_t *expected_va_at_post_commit;
+    uint64_t  expected_pa_at_post_commit;
+    uint64_t  expected_len_at_post_commit;
+    bool pos_matched_at_post_commit;
+};
+
+static uint32_t fake_filter_modes(void *ctx, const fb_backend_caps_t *caps,
+                                  uint64_t mapped_size,
+                                  struct fb_info out[FB_MAX_MODES])
+{
+    (void)ctx;
+    (void)caps;
+    (void)mapped_size;
+    /* Small modes that fit our host test buffers */
+    out[0] = (struct fb_info){ .width = 160, .height = 120, .stride = 160 * 4, .bpp = 32, .format = FB_FORMAT_RGB32 };
+    out[1] = (struct fb_info){ .width = 200, .height = 150, .stride = 200 * 4, .bpp = 32, .format = FB_FORMAT_RGB32 };
+    out[2] = (struct fb_info){ .width = 320, .height = 240, .stride = 320 * 4, .bpp = 32, .format = FB_FORMAT_RGB32 };
+    return 3;
+}
+
+static enum fb_backend_result fake_apply_mode(void *ctx,
+                                              const struct fb_info *target,
+                                              struct fb_mode_result *out)
+{
+    struct fake_backend_ctx *f = (struct fake_backend_ctx *)ctx;
+    (void)target;
+    f->apply_calls++;
+    *out = f->next_out;
+    return f->next_result;
+}
+
+static void fake_post_commit(void *ctx, bool committed)
+{
+    struct fake_backend_ctx *f = (struct fake_backend_ctx *)ctx;
+    f->post_commit_calls++;
+    if (committed) {
+        f->post_commit_true_calls++;
+    } else {
+        f->post_commit_false_calls++;
+    }
+    if (f->check_pos_in_post_commit) {
+        f->pos_matched_at_post_commit =
+            (Pos.FB_addr == f->expected_va_at_post_commit) &&
+            ((uint64_t)(uintptr_t)Pos.Phy_addr == f->expected_pa_at_post_commit) &&
+            (Pos.FB_length == f->expected_len_at_post_commit);
+    }
+}
+
+static const struct fb_backend_ops g_fake_ops = {
+    .name = "fake-remap",
+    .filter_modes = fake_filter_modes,
+    .apply_mode = fake_apply_mode,
+    .post_commit = fake_post_commit,
+};
+
+static void setup_boot_with_fake_backend(struct fake_backend_ctx *f, uint32_t flags,
+                                         uint32_t init_w, uint32_t init_h,
+                                         uint32_t init_stride, uint64_t init_mapped_size)
+{
+    fb_resolution_runtime_reset();
+    memset(f, 0, sizeof(*f));
+    memset(g_slot0_buf, 0xAA, sizeof(g_slot0_buf));
+    memset(g_slot1_buf, 0x55, sizeof(g_slot1_buf));
+
+    struct fb_info init_info = {
+        .width = init_w,
+        .height = init_h,
+        .stride = init_stride,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32,
+    };
+    fb_bootstrap_state(0x10000000ULL, init_mapped_size, &init_info);
+    Pos.Phy_addr = (uint32_t *)(uintptr_t)0x10000000ULL;
+    fb_publish_initial_mapping((uint32_t *)g_slot0_buf, init_mapped_size);
+
+    fb_backend_caps_t caps = {
+        .vram_bytes = 512 * 1024,
+        .max_width = 320,
+        .max_height = 240,
+        .max_bpp = 32,
+        .flags = flags,
+    };
+    CHECK_TRUE(!fb_has_backend());
+    CHECK_EQ(0, fb_install_backend_ops(&g_fake_ops, f, &caps,
+                                       (uint32_t *)g_slot0_buf, init_mapped_size));
+    CHECK_TRUE(fb_has_backend());
+}
+
+TEST_FUNC(test_duplicate_install_and_has_backend)
+{
+    struct fake_backend_ctx f;
+    setup_boot_with_fake_backend(&f, FB_BACKEND_FLAG_DYNAMIC_REMAP, 160, 120, 160 * 4, 128 * 1024);
+
+    fb_backend_caps_t caps = {
+        .vram_bytes = 512 * 1024,
+        .max_width = 320,
+        .max_height = 240,
+        .max_bpp = 32,
+        .flags = 0,
+    };
+    CHECK_EQ(-EBUSY, fb_install_backend_ops(&g_fake_ops, &f, &caps,
+                                            (uint32_t *)g_slot0_buf, 128 * 1024));
+    CHECK_TRUE(fb_has_backend());
+
+    /* Verify fb_sync_initial_stride updates non-tight stride safely */
+    fb_sync_initial_stride(176 * 4);
+    struct fb_state st;
+    CHECK_EQ(0, fb_get_state(&st));
+    CHECK_EQ(176 * 4, st.info.stride);
+
+    /* Unaligned or too-small stride is ignored */
+    fb_sync_initial_stride(160 * 4 - 4);
+    CHECK_EQ(0, fb_get_state(&st));
+    CHECK_EQ(176 * 4, st.info.stride);
+
+    fb_mark_failed();
+    CHECK_TRUE(!fb_has_backend());
+}
+
+TEST_FUNC(test_same_pa_non_tight_stride_and_post_commit)
+{
+    struct fake_backend_ctx f;
+    setup_boot_with_fake_backend(&f, FB_BACKEND_FLAG_DYNAMIC_REMAP, 160, 120, 160 * 4, 256 * 1024);
+
+    /* Non-tight stride: 200 width, 208*4 = 832 bytes stride */
+    f.next_result = FB_BACKEND_APPLIED;
+    f.next_out.info = (struct fb_info){
+        .width = 200,
+        .height = 150,
+        .stride = 208 * 4,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32,
+    };
+    f.next_out.phys_addr = 0;
+    f.next_out.mapped_addr = NULL;
+    f.next_out.mapped_size = 0;
+
+    struct fb_set_mode_req req = { .width = 200, .height = 150, .bpp = 32 };
+    CHECK_EQ(0, fb_set_mode(&req));
+    CHECK_EQ(1, f.post_commit_calls);
+    CHECK_EQ(1, f.post_commit_true_calls);
+    CHECK_EQ(0, f.post_commit_false_calls);
+
+    struct fb_state st;
+    CHECK_EQ(0, fb_get_state(&st));
+    CHECK_EQ(200, st.info.width);
+    CHECK_EQ(150, st.info.height);
+    CHECK_EQ(208 * 4, st.info.stride);
+    CHECK_EQ(2, st.generation);
+
+    /* Active bytes (208*4*150 = 124800) cleared, beyond untouched */
+    CHECK_EQ(0x00, g_slot0_buf[0]);
+    CHECK_EQ(0x00, g_slot0_buf[208 * 4 * 150 - 1]);
+    CHECK_EQ(0xAA, g_slot0_buf[208 * 4 * 150]);
+}
+
+TEST_FUNC(test_dynamic_remap_success_updates_pos_before_post_commit)
+{
+    struct fake_backend_ctx f;
+    /* Initial mapped_size (128 KiB) is smaller than 320x240x4 (307200 B);
+     * DYNAMIC_REMAP allows switching because target_size <= vram_bytes (512 KiB). */
+    setup_boot_with_fake_backend(&f, FB_BACKEND_FLAG_DYNAMIC_REMAP, 160, 120, 160 * 4, 128 * 1024);
+
+    f.next_result = FB_BACKEND_APPLIED;
+    f.next_out.info = (struct fb_info){
+        .width = 320,
+        .height = 240,
+        .stride = 320 * 4,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32,
+    };
+    f.next_out.phys_addr = 0x20000000ULL;
+    f.next_out.mapped_addr = (uint32_t *)g_slot1_buf;
+    f.next_out.mapped_size = 320 * 1024;
+    f.check_pos_in_post_commit = true;
+    f.expected_va_at_post_commit = (uint32_t *)g_slot1_buf;
+    f.expected_pa_at_post_commit = 0x20000000ULL;
+    f.expected_len_at_post_commit = 320 * 1024;
+
+    struct fb_set_mode_req req = { .width = 320, .height = 240, .bpp = 32 };
+    CHECK_EQ(0, fb_set_mode(&req));
+    CHECK_EQ(1, f.post_commit_true_calls);
+    CHECK_TRUE(f.pos_matched_at_post_commit);
+
+    fb_snapshot_t snap;
+    CHECK_EQ(0, fb_snapshot_read(&snap));
+    CHECK_PTR_EQ(g_slot1_buf, snap.addr);
+    CHECK_EQ(320 * 1024, snap.mapped_size);
+    CHECK_EQ(320, snap.state.info.width);
+    CHECK_EQ(240, snap.state.info.height);
+    CHECK_EQ(0x00, g_slot1_buf[0]);
+    CHECK_EQ(0x00, g_slot1_buf[320 * 240 * 4 - 1]);
+    CHECK_EQ(0x55, g_slot1_buf[320 * 240 * 4]);
+}
+
+TEST_FUNC(test_rollback_with_new_pa_commits_and_calls_post_commit_true)
+{
+    struct fake_backend_ctx f;
+    setup_boot_with_fake_backend(&f, FB_BACKEND_FLAG_DYNAMIC_REMAP, 160, 120, 160 * 4, 128 * 1024);
+
+    f.next_result = FB_BACKEND_ROLLED_BACK;
+    f.next_out.info = (struct fb_info){
+        .width = 160,
+        .height = 120,
+        .stride = 176 * 4,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32,
+    };
+    f.next_out.phys_addr = 0x24000000ULL;
+    f.next_out.mapped_addr = (uint32_t *)g_slot1_buf;
+    f.next_out.mapped_size = 128 * 1024;
+    f.check_pos_in_post_commit = true;
+    f.expected_va_at_post_commit = (uint32_t *)g_slot1_buf;
+    f.expected_pa_at_post_commit = 0x24000000ULL;
+    f.expected_len_at_post_commit = 128 * 1024;
+
+    struct fb_set_mode_req req = { .width = 200, .height = 150, .bpp = 32 };
+    CHECK_EQ(-EIO, fb_set_mode(&req));
+    CHECK_EQ(1, f.post_commit_true_calls);
+    CHECK_EQ(0, f.post_commit_false_calls);
+    CHECK_TRUE(f.pos_matched_at_post_commit);
+
+    /* Coordinator must remain operational (not marked failed) */
+    fb_snapshot_t snap;
+    CHECK_EQ(0, fb_snapshot_read(&snap));
+    CHECK_PTR_EQ(g_slot1_buf, snap.addr);
+    CHECK_EQ(176 * 4, snap.state.info.stride);
+    CHECK_EQ(2, snap.state.generation);
+    CHECK_EQ(0x00, g_slot1_buf[176 * 4 * 120 - 1]);
+    CHECK_EQ(0x55, g_slot1_buf[176 * 4 * 120]);
+}
+
+TEST_FUNC(test_rollback_same_pa_clears_old_stride_and_calls_post_commit_false)
+{
+    struct fake_backend_ctx f;
+    /* Old mode has non-tight stride = 176 * 4 = 704 bytes */
+    setup_boot_with_fake_backend(&f, FB_BACKEND_FLAG_DYNAMIC_REMAP, 160, 120, 176 * 4, 128 * 1024);
+
+    f.next_result = FB_BACKEND_ROLLED_BACK;
+    memset(&f.next_out, 0, sizeof(f.next_out));
+
+    struct fb_set_mode_req req = { .width = 200, .height = 150, .bpp = 32 };
+    CHECK_EQ(-EIO, fb_set_mode(&req));
+    CHECK_EQ(0, f.post_commit_true_calls);
+    CHECK_EQ(1, f.post_commit_false_calls);
+
+    struct fb_state st;
+    CHECK_EQ(0, fb_get_state(&st));
+    CHECK_EQ(160, st.info.width);
+    CHECK_EQ(176 * 4, st.info.stride);
+    CHECK_EQ(2, st.generation);
+    /* Cleared by old_stride * old_height (176 * 4 * 120 = 84480) */
+    CHECK_EQ(0x00, g_slot0_buf[0]);
+    CHECK_EQ(0x00, g_slot0_buf[176 * 4 * 120 - 1]);
+    CHECK_EQ(0xAA, g_slot0_buf[176 * 4 * 120]);
+}
+
+TEST_FUNC(test_invalid_result_and_failed_backend_trip_fuse)
+{
+    struct fake_backend_ctx f;
+    setup_boot_with_fake_backend(&f, FB_BACKEND_FLAG_DYNAMIC_REMAP, 160, 120, 160 * 4, 128 * 1024);
+
+    /* Case A: FB_BACKEND_APPLIED with stride * height > mapped_size trips fuse */
+    f.next_result = FB_BACKEND_APPLIED;
+    f.next_out.info = (struct fb_info){
+        .width = 200,
+        .height = 150,
+        .stride = 200 * 4,
+        .bpp = 32,
+        .format = FB_FORMAT_RGB32,
+    };
+    f.next_out.phys_addr = 0x20000000ULL;
+    f.next_out.mapped_addr = (uint32_t *)g_slot1_buf;
+    f.next_out.mapped_size = 100 * 1024; /* Too small for 200*150*4 = 120000 */
+
+    struct fb_set_mode_req req = { .width = 200, .height = 150, .bpp = 32 };
+    CHECK_EQ(-EIO, fb_set_mode(&req));
+    CHECK_EQ(1, f.post_commit_false_calls);
+    CHECK_EQ(0, f.post_commit_true_calls);
+
+    struct fb_state st;
+    CHECK_EQ(-EIO, fb_get_state(&st));
+
+    /* Case B: FB_BACKEND_FAILED calls post_commit(false) and trips fuse */
+    setup_boot_with_fake_backend(&f, FB_BACKEND_FLAG_DYNAMIC_REMAP, 160, 120, 160 * 4, 128 * 1024);
+    f.next_result = FB_BACKEND_FAILED;
+    CHECK_EQ(-EIO, fb_set_mode(&req));
+    CHECK_EQ(1, f.post_commit_false_calls);
+    CHECK_EQ(-EIO, fb_get_state(&st));
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, fb_test_headless_before_bootstrap, reset_failed, test_headless_before_bootstrap, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, fb_test_fb_write_view_admission, reset_failed, test_fb_write_view_admission, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, fb_test_fb_write_view_geometry_and_drain, reset_failed, test_fb_write_view_geometry_and_drain, NULL);
@@ -1953,5 +2849,17 @@ HOST_CASE(HOSTTEST_SUITE_ID, owner_test_input_lease_requires_the_display_owner, 
 HOST_CASE(HOSTTEST_SUITE_ID, owner_test_input_lease_is_revoked_by_the_display_state_commits, reset_failed, test_input_lease_is_revoked_by_the_display_state_commits, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, owner_test_input_unbind_clears_only_its_own_view, reset_failed, test_input_unbind_clears_only_its_own_view, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, owner_test_input_lease_record_is_reconciled_with_the_route, reset_failed, test_input_lease_record_is_reconciled_with_the_route, NULL);
+
+HOST_CASE(HOSTTEST_SUITE_ID, bga_test_probe_preserves_pci_and_dispi, reset_failed, test_probe_preserves_pci_and_dispi, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, bga_test_probe_identity, reset_failed, test_probe_identity, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, bga_test_filter_capacity, reset_failed, test_filter_capacity, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, bga_test_apply_readback, reset_failed, test_apply_readback, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, bga_test_pageflip_helpers, reset_failed, test_pageflip_helpers, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, remap_test_duplicate_install_and_has_backend, reset_failed, test_duplicate_install_and_has_backend, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, remap_test_same_pa_non_tight_stride_and_post_commit, reset_failed, test_same_pa_non_tight_stride_and_post_commit, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, remap_test_dynamic_remap_success_updates_pos_before_post_commit, reset_failed, test_dynamic_remap_success_updates_pos_before_post_commit, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, remap_test_rollback_with_new_pa_commits_and_calls_post_commit_true, reset_failed, test_rollback_with_new_pa_commits_and_calls_post_commit_true, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, remap_test_rollback_same_pa_clears_old_stride_and_calls_post_commit_false, reset_failed, test_rollback_same_pa_clears_old_stride_and_calls_post_commit_false, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, remap_test_invalid_result_and_failed_backend_trip_fuse, reset_failed, test_invalid_result_and_failed_backend_trip_fuse, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

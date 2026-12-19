@@ -500,7 +500,7 @@
       "owner": "host",
       "component": "display",
       "behavior": "bga",
-      "trigger": "host runner invokes test_bga_resolution.elf",
+      "trigger": "host runner invokes test_fb_state_suite.elf",
       "assertions": [
         "test_bga_resolution passes all internal assertions"
       ],
@@ -509,9 +509,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_bga_resolution.c",
-        "selector": "test_bga_resolution",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_fb_state_suite.c",
+        "selector": "test_fb_state_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "bga_test_probe_preserves_pci_and_dispi"
       },
       "supporting": [],
       "overlap_decision": {
@@ -11463,7 +11464,7 @@
       "owner": "host",
       "component": "display",
       "behavior": "fb",
-      "trigger": "host runner invokes test_fb_backend_remap.elf",
+      "trigger": "host runner invokes test_fb_state_suite.elf",
       "assertions": [
         "test_fb_backend_remap passes all internal assertions"
       ],
@@ -11472,9 +11473,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_fb_backend_remap.c",
-        "selector": "test_fb_backend_remap",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_fb_state_suite.c",
+        "selector": "test_fb_state_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "remap_test_duplicate_install_and_has_backend"
       },
       "supporting": [],
       "overlap_decision": {

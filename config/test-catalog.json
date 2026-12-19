@@ -5626,22 +5626,6 @@
       ]
     },
     {
-      "id": "test_bga_resolution",
-      "layer": "host",
-      "subsystem": "display",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "bga-resolution",
-      "source": "hosttests/cases/test_bga_resolution.c",
-      "subject": "bga-resolution",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
-    },
-    {
       "id": "test_block_device_ops",
       "layer": "host",
       "subsystem": "drivers",
@@ -7095,24 +7079,6 @@
       "requires": []
     },
     {
-      "id": "test_fb_backend_remap",
-      "layer": "host",
-      "subsystem": "display",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "display.fb.backend_remap"
-      ],
-      "link": "fb-backend-remap",
-      "source": "hosttests/cases/test_fb_backend_remap.c",
-      "subject": "fb-backend-remap",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
-    },
-    {
       "id": "test_fb_mtrr",
       "layer": "host",
       "subsystem": "display",
@@ -7180,7 +7146,10 @@
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
+      "scenarios": [
+        "display.bga.resolution",
+        "display.fb.backend_remap"
+      ],
       "link": "fb-state-suite",
       "subcases": [
         "fb_test_headless_before_bootstrap",
@@ -7215,7 +7184,18 @@
         "owner_test_input_lease_requires_the_display_owner",
         "owner_test_input_lease_is_revoked_by_the_display_state_commits",
         "owner_test_input_unbind_clears_only_its_own_view",
-        "owner_test_input_lease_record_is_reconciled_with_the_route"
+        "owner_test_input_lease_record_is_reconciled_with_the_route",
+        "bga_test_probe_preserves_pci_and_dispi",
+        "bga_test_probe_identity",
+        "bga_test_filter_capacity",
+        "bga_test_apply_readback",
+        "bga_test_pageflip_helpers",
+        "remap_test_duplicate_install_and_has_backend",
+        "remap_test_same_pa_non_tight_stride_and_post_commit",
+        "remap_test_dynamic_remap_success_updates_pos_before_post_commit",
+        "remap_test_rollback_with_new_pa_commits_and_calls_post_commit_true",
+        "remap_test_rollback_same_pa_clears_old_stride_and_calls_post_commit_false",
+        "remap_test_invalid_result_and_failed_backend_trip_fuse"
       ],
       "source": "hosttests/cases/test_fb_state_suite.c",
       "subject": "fb-state-suite",

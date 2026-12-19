@@ -297,7 +297,7 @@ $(TEST_BLD)/fb_copy_aarch64_production.o: $(TESTS_DIR)/kernel/driver/fb_copy.c \
 
 # test_fb_state_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_fb-state-suite = $(FB_STATE_HOST_CFLAGS)
-LINK_GROUP_fb-state-suite = $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_mode_fixture.o
+LINK_GROUP_fb-state-suite = $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_mode_fixture.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/pci_match_production.o
 LINK_LDFLAGS_fb-state-suite = -lpthread
 
 
@@ -368,21 +368,14 @@ $(TEST_BLD)/bga_production.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/bga.c
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
 
 
-# test_bga_resolution — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_bga-resolution = $(FB_STATE_HOST_CFLAGS)
-LINK_GROUP_bga-resolution = $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
-LINK_LDFLAGS_bga-resolution = -lpthread
-
-
-
 # test_bga_non_x86 — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_bga-non-x86 = $(FB_STATE_HOST_CFLAGS)
 LINK_GROUP_bga-non-x86 = $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
 LINK_LDFLAGS_bga-non-x86 = -lpthread
 
 
-test-bga: $(TEST_BLD)/test_bga_resolution.elf $(TEST_BLD)/test_bga_non_x86.elf
-	$(TEST_BLD)/test_bga_resolution.elf
+test-bga: $(TEST_BLD)/test_fb_state_suite.elf $(TEST_BLD)/test_bga_non_x86.elf
+	$(TEST_BLD)/test_fb_state_suite.elf
 	$(TEST_BLD)/test_bga_non_x86.elf
 
 # Framebuffer safe ioctl and SET state machine test (QEMU resolution switcher Task 5)
@@ -434,13 +427,7 @@ test-fb-hooks: $(TEST_BLD)/test_fb_resolution_hooks.elf
 
 # Architecture-neutral fb_backend_ops dynamic remap & rollback test (RPi 5 HDMI Task 2)
 
-# test_fb_backend_remap — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_fb-backend-remap = $(FB_STATE_HOST_CFLAGS)
-LINK_GROUP_fb-backend-remap = $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_resolution_runtime.o
-LINK_LDFLAGS_fb-backend-remap = -lpthread
-
-
-test-fb-backend-remap: $(TEST_BLD)/test_fb_backend_remap.elf
+test-fb-backend-remap: $(TEST_BLD)/test_fb_state_suite.elf
 	$<
 
 # Architecture-neutral VideoCore Property Mailbox framebuffer core test (RPi 5 HDMI Task 3)

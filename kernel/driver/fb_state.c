@@ -1656,3 +1656,11 @@ void fb_owner_detach(const void *cookie)
     fb_control_unlock();
 }
 
+
+#ifdef OS01_HOST_TEST
+void fb_state_reset_for_test(void)
+{
+    fb_bootstrap_state(0, 0, NULL);
+    g_initialized = false;
+}
+#endif
