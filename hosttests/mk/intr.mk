@@ -438,13 +438,12 @@ test_aarch64_ipi_broadcast test_aarch64_gic_target_probe: $(TEST_BLD)/test_aarch
 
 # TLB serial protocol
 
-# test_tlb_serial_protocol — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_tlb-serial-protocol = $(TLB_SD_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC)
-LINK_GROUP_tlb-serial-protocol = $(TEST_BLD)/tlb_production.o $(TEST_BLD)/cpumask_production.o
+# test_tlb_protocol_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_tlb-protocol-suite = $(TLB_SD_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC)
+LINK_GROUP_tlb-protocol-suite = $(TEST_BLD)/tlb_production.o $(TEST_BLD)/cpumask_production.o
 
-
-.PHONY: test_tlb_serial_protocol
-test_tlb_serial_protocol: $(TEST_BLD)/test_tlb_serial_protocol.elf
+.PHONY: test_tlb_protocol_suite test_tlb_serial_protocol test_vmm_ack_wraparound
+test_tlb_protocol_suite test_tlb_serial_protocol test_vmm_ack_wraparound: $(TEST_BLD)/test_tlb_protocol_suite.elf
 	$<
 
 # x86 ipi_ready publish-point

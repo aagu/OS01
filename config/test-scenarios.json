@@ -3741,7 +3741,7 @@
       "owner": "host",
       "component": "intr",
       "behavior": "tlb",
-      "trigger": "host runner invokes test_tlb_serial_protocol.elf",
+      "trigger": "host runner invokes test_tlb_protocol_suite.elf",
       "assertions": [
         "test_tlb_serial_protocol passes all internal assertions"
       ],
@@ -3750,9 +3750,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_tlb_serial_protocol.c",
-        "selector": "test_tlb_serial_protocol",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_tlb_protocol_suite.c",
+        "selector": "test_tlb_protocol_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "ok_two_targets"
       },
       "supporting": [],
       "overlap_decision": {
@@ -4034,7 +4035,7 @@
       "owner": "host",
       "component": "memory",
       "behavior": "vmm",
-      "trigger": "host runner invokes test_vmm_ack_wraparound.elf",
+      "trigger": "host runner invokes test_tlb_protocol_suite.elf",
       "assertions": [
         "test_vmm_ack_wraparound passes all internal assertions"
       ],
@@ -4043,9 +4044,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_vmm_ack_wraparound.c",
-        "selector": "test_vmm_ack_wraparound",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_tlb_protocol_suite.c",
+        "selector": "test_tlb_protocol_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "wraparound_happy_path"
       },
       "supporting": [],
       "overlap_decision": {

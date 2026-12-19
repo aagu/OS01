@@ -695,14 +695,7 @@ $(TEST_BLD)/tlb_production.o: $(TESTS_DIR)/kernel/memory/tlb.c \
 	$(HOST_CC) $(TLB_SD_PROD_CFLAGS) -c $< -o $@
 
 
-# test_vmm_ack_wraparound — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_vmm-ack-wraparound = $(TLB_SD_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC)
-LINK_GROUP_vmm-ack-wraparound = $(TEST_BLD)/tlb_production.o $(TEST_BLD)/cpumask_production.o
-
-
-.PHONY: test_vmm_ack_wraparound
-test_vmm_ack_wraparound: $(TEST_BLD)/test_vmm_ack_wraparound.elf
-	$<
+# test_vmm_ack_wraparound folded into test_tlb_protocol_suite (see intr.mk)
 
 # VMM gate foundational primitives
 VMM_GATE_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC)

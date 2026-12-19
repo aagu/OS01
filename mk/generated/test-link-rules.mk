@@ -1224,11 +1224,11 @@ $(TEST_BLD)/test_thread_group.o: $(TEST_CASES)/test_thread_group.c
 $(TEST_BLD)/test_thread_group.elf: $(TEST_BLD)/test_thread_group.o $(LINK_GROUP_thread-group)
 	$(HOST_CC) $(LINK_LDFLAGS_thread-group) -o $@ $^
 
-$(TEST_BLD)/test_tlb_serial_protocol.o: $(TEST_CASES)/test_tlb_serial_protocol.c
+$(TEST_BLD)/test_tlb_protocol_suite.o: $(TEST_CASES)/test_tlb_protocol_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tlb-serial-protocol)),$(LINK_CFLAGS_tlb-serial-protocol),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_tlb_serial_protocol.elf: $(TEST_BLD)/test_tlb_serial_protocol.o $(LINK_GROUP_tlb-serial-protocol)
-	$(HOST_CC) $(LINK_LDFLAGS_tlb-serial-protocol) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tlb-protocol-suite)),$(LINK_CFLAGS_tlb-protocol-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_tlb_protocol_suite.elf: $(TEST_BLD)/test_tlb_protocol_suite.o $(LINK_GROUP_tlb-protocol-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_tlb-protocol-suite) -o $@ $^
 
 $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpumask.c
 	@mkdir -p $(TEST_BLD)
@@ -1349,12 +1349,6 @@ $(TEST_BLD)/test_virtio_pci_net.o: $(TEST_CASES)/test_virtio_pci_net.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-pci-net)),$(LINK_CFLAGS_virtio-pci-net),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_virtio_pci_net.elf: $(TEST_BLD)/test_virtio_pci_net.o $(LINK_GROUP_virtio-pci-net)
 	$(HOST_CC) $(LINK_LDFLAGS_virtio-pci-net) -o $@ $^
-
-$(TEST_BLD)/test_vmm_ack_wraparound.o: $(TEST_CASES)/test_vmm_ack_wraparound.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-ack-wraparound)),$(LINK_CFLAGS_vmm-ack-wraparound),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_vmm_ack_wraparound.elf: $(TEST_BLD)/test_vmm_ack_wraparound.o $(LINK_GROUP_vmm-ack-wraparound)
-	$(HOST_CC) $(LINK_LDFLAGS_vmm-ack-wraparound) -o $@ $^
 
 $(TEST_BLD)/test_vmm_backend_suite.o: $(TEST_CASES)/test_vmm_backend_suite.c
 	@mkdir -p $(TEST_BLD)
