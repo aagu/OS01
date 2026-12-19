@@ -26,6 +26,7 @@
 #include <arch/x86_64/platform/boot_irq.h>  // calibration window
 #include <arch/x86_64/rtc.h>  // BOOT2_CALIBRATION_SPIN_LIMIT
 #include <stddef.h>             // NULL
+#include <selftest/ktest.h>
 #ifdef X86_BOOT_IRQ_TIME_TEST
 #include <selftest/boot_irq_time_fixture.h>
 #define B2T_RTC_HOOK(regs)      boot2_test_rtc_pf(regs)
@@ -144,9 +145,13 @@ int rtc_pie_calibrate(uint64_t *tsc_hz_out, uint64_t *lapic_hz_out)
     rtc_pie_count = 0;
     rtc_pie_done = false;
     cmos_write(RTC_CMOS_REG_STATUS_B, (uint8_t)((save_b & (uint8_t)~(RTC_B_AIE | RTC_B_UIE)) | RTC_B_PIE));
-#ifndef X86_BOOT_IRQ_TIME_RTC_TIMEOUT
-    irq_unmask(rtc_gsi);   /* rtc-timeout keeps the route masked */
+    if (!KTEST_FAILPOINT("boot.irq_time.rtc_timeout")
+#ifdef X86_BOOT_IRQ_TIME_RTC_TIMEOUT
+        && 0
 #endif
+    ) {
+        irq_unmask(rtc_gsi);   /* rtc-timeout keeps the route masked */
+    }
     arch_local_irq_enable();          /* controlled window: IF=1 */
 
     /* ── 4. Foreground acquire wait: raw TSC + bounded pause budget. ── */

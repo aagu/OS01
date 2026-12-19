@@ -1,4 +1,5 @@
 #include <arch/x86_64/apic.h>
+#include <selftest/ktest.h>
 #ifdef OS01_SELFTEST
 #include <selftest/x86_intr.h>
 #endif
@@ -134,14 +135,16 @@ void lapic_timer_calibrate(void)
 
 bool lapic_timer_start(uint32_t freq_hz)
 {
+    if ((KTEST_FAILPOINT("boot.irq_time.bsp_lapic_fail")
 #ifdef X86_BOOT_IRQ_TIME_BSP_LAPIC_FAIL
-    /* Isolated matrix: the BSP handoff attempt fails (PIT fallback);
-     * AP starts (cpu_id != 0) are unaffected. */
-    if (cpu_id() == 0) {
+         || 1
+#endif
+        ) && cpu_id() == 0) {
+        /* Isolated matrix: the BSP handoff attempt fails (PIT fallback);
+         * AP starts (cpu_id != 0) are unaffected. */
         lapic_write(LAPIC_LVT_TIMER, LVT_MASK);
         return false;
     }
-#endif
     if (!lapic_timer_hz || freq_hz == 0 ||
         lapic_timer_hz / freq_hz > 0xFFFFFFFFULL) {
         /* BOOT-2: refuse without unmasking — the caller keeps its PIT
