@@ -273,7 +273,7 @@ LINK_GROUP_pci-extended-config := \
     $(LIBC_OBJS)
 
 .PHONY: test-pci-extended-config
-test-pci-extended-config: $(TEST_BLD)/test_pci_extended_config.elf
+test-pci-extended-config: $(TEST_BLD)/test_pci_extended_config_suite.elf
 	$<
 
 # Cross-arch PCI MSI / MSI-X core host unit tests
@@ -282,9 +282,6 @@ $(TEST_BLD)/pci_msi_production.o: $(TESTS_DIR)/kernel/bus/pci/msi.c
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
 
 
-.PHONY: test-pci-msi-core
-test-pci-msi-core: $(TEST_BLD)/test_pci_msi_core.elf
-	$<
 
 # ARCH-9 Phase B: x86 backend, resource access and IRQ preservation
 BACKEND_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
@@ -564,9 +561,6 @@ $(TEST_BLD)/uefi_boot_device.o: $(TESTS_DIR)/boot/uefi/boot_device.c \
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
 
-.PHONY: test-boot-devpath
-test-boot-devpath: $(TEST_BLD)/test_boot_devpath.elf
-	$<
 
 # USB Boot HID report decoder
 $(TEST_BLD)/usb_hid_report_production.o: $(TESTS_DIR)/kernel/driver/usb_hid_report.c \
@@ -875,9 +869,6 @@ $(TEST_BLD)/aarch64_common_aslr.o: $(TESTS_DIR)/kernel/memory/aslr.c \
 LINK_CFLAGS_aarch64-aslr = $(HOST_CFLAGS) $(FRAMEWORK_INC) -D__KERNEL_ARCH_CPU_H__ -D__SPINLOCK_H__ -I$(TESTS_DIR)/hosttests/mock $(LIBC_INC) $(KERNEL_INC)
 LINK_GROUP_aarch64-aslr := $(TEST_BLD)/aarch64_aslr.o $(TEST_BLD)/aarch64_common_aslr.o
 
-.PHONY: test-aarch64-boot-elf
-test-aarch64-boot-elf: $(TEST_BLD)/test_aarch64_boot_elf.elf
-	$<
 
 # AArch64 UEFI RP1 PCI capture
 $(TEST_BLD)/rp1_uefi_pci.o: \
@@ -940,21 +931,12 @@ $(TEST_BLD)/uart_ns16550_production.o: $(TESTS_DIR)/kernel/driver/uart_ns16550.c
 	$(HOST_CC) $(SERIAL_CORE_HOST_CFLAGS) -c $< -o $@
 
 
-.PHONY: test-serial-core
-test-serial-core: $(TEST_BLD)/test_serial_core.elf
-	$<
 
 # UDM-1: Unified device core, resource model & multi-bus coordinator
 
-.PHONY: test-udm-core
-test-udm-core: $(TEST_BLD)/test_udm_core.elf
-	$<
 
 # UDM-2: Multi-bus integration (PCI / Platform / USB / VirtIO)
 
-.PHONY: test-udm-buses
-test-udm-buses: $(TEST_BLD)/test_udm_buses.elf
-	$<
 
 # UDM-3: Five device classes, unified devfs publishing & Inspect snapshot
 $(TEST_BLD)/device_class_production.o: $(TESTS_DIR)/kernel/device/class.c
@@ -966,9 +948,6 @@ $(TEST_BLD)/device_inspect_production.o: $(TESTS_DIR)/kernel/device/inspect.c
 	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
 
 
-.PHONY: test-udm-class-inspect
-test-udm-class-inspect: $(TEST_BLD)/test_udm_class_inspect.elf
-	$<
 
 # UDM-4: Dynamic hot-unplug & device-tree power management
 $(TEST_BLD)/device_pm_production.o: $(TESTS_DIR)/kernel/device/pm.c
@@ -984,9 +963,6 @@ LINK_GROUP_udm-suite := \
     $(TEST_BLD)/device_inspect_production.o \
     $(TEST_BLD)/device_pm_production.o
 
-.PHONY: test-udm-hotplug-pm
-test-udm-hotplug-pm: $(TEST_BLD)/test_udm_hotplug_pm.elf
-	$<
 
 # UDM Task 4: VirtIO MMIO block device UDM binding
 $(TEST_BLD)/virtio_mmio_production.o: $(TESTS_DIR)/kernel/driver/virtio_mmio.c
@@ -1051,14 +1027,8 @@ $(TEST_BLD)/sd_card_production.o: $(TESTS_DIR)/kernel/driver/sd_card.c \
 	$(HOST_CC) $(SDHCI_HOST_CFLAGS) -c $< -o $@
 
 
-.PHONY: test-sdhci
-test-sdhci: $(TEST_BLD)/test_sdhci.elf
-	$<
 
 
-.PHONY: test-sd-card
-test-sd-card: $(TEST_BLD)/test_sd_card.elf
-	$<
 
 # Dragon Q8B SDCC2 (sdhci-msm-v5) board driver
 $(TEST_BLD)/q8b_sdhci_resources_production.o: \
@@ -1093,9 +1063,6 @@ LINK_CFLAGS_sdhci-suite = $(SDHCI_HOST_CFLAGS)
 LINK_LDFLAGS_sdhci-suite = -lpthread
 LINK_GROUP_sdhci-suite := $(LINK_GROUP_q8b-sdhci)
 
-.PHONY: test-q8b-sdhci
-test-q8b-sdhci: $(TEST_BLD)/test_q8b_sdhci.elf
-	$<
 
 # Architecture-neutral fan core driver
 FAN_CORE_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -DOS01_HOST_TEST
@@ -1166,6 +1133,3 @@ $(TEST_BLD)/serial_udm_geni_production.o: $(TESTS_DIR)/kernel/driver/uart_geni.c
 LINK_CFLAGS_serial-suite = $(SERIAL_UDM_HOST_CFLAGS)
 LINK_GROUP_serial-suite := $(LINK_GROUP_serial-udm)
 
-.PHONY: test-serial-udm
-test-serial-udm: $(TEST_BLD)/test_serial_udm.elf
-	$<
