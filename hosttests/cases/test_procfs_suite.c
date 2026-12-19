@@ -1,12 +1,12 @@
 /* @os01-test
- * id: test_monitor_procfs
+ * id: test_procfs_suite
  * layer: host
  * subsystem: monitor
  * timing: strict
- * tier: nightly
- * link: monitor-procfs
- * binaries: []
- * scenarios: []
+ * tier: pr
+ * link: procfs-suite
+ * framework: none
+ * scenarios: [monitor.procfs.host, fs.procfs.stat.dynamic]
  */
 /*
  * test_monitor_procfs.c — task identity + procfs snapshot producers
@@ -48,6 +48,8 @@
  */
 
 #include "test_framework.h"
+
+#define HOSTTEST_SUITE_ID "hosttests"
 
 #include <errno.h>
 #include <stdint.h>
@@ -285,8 +287,12 @@ static long balance_at_test_start;
 #define T_THERMAL_CAP 512
 #define T_MEMINFO_CAP 512
 
+extern void thermal_test_reset(void);
+
 static void test_setup(void)
 {
+    num_cpus = 8;
+    thermal_test_reset();
     fixture_task_list_reset();
     task_list_lock.lock = 1;
     procfs_test_current = NULL;
@@ -308,7 +314,7 @@ static void test_setup(void)
 
 /* ── 1. Identity: fork birth/runtime/comm + exec rename ────────────── */
 
-static TEST_FUNC(test_identity_birth_runtime_comm)
+static void case_test_identity_birth_runtime_comm(void)
 {
     test_setup();
 
@@ -362,7 +368,7 @@ static TEST_FUNC(test_identity_birth_runtime_comm)
     assert_eq(child_b.comm[TASK_COMM_LEN - 1], '\0');
 }
 
-static TEST_FUNC(test_exec_comm_lifecycle)
+static void case_test_exec_comm_lifecycle(void)
 {
     test_setup();
 
@@ -406,7 +412,7 @@ static TEST_FUNC(test_exec_comm_lifecycle)
 
 /* ── 2. Name encoding (spec §6) ────────────────────────────────────── */
 
-static TEST_FUNC(test_name_encoding)
+static void case_test_name_encoding(void)
 {
     test_setup();
 
@@ -453,7 +459,7 @@ static TEST_FUNC(test_name_encoding)
 
 /* ── 3. status format ──────────────────────────────────────────────── */
 
-static TEST_FUNC(test_status_format)
+static void case_test_status_format(void)
 {
     test_setup();
 
@@ -508,7 +514,7 @@ static struct procfs_stat_snap *stat_snap_alloc(uint32_t slots)
                      (size_t)slots * sizeof(struct procfs_stat_cpu));
 }
 
-static TEST_FUNC(test_stat_format)
+static void case_test_stat_format(void)
 {
     test_setup();
 
@@ -581,7 +587,7 @@ static TEST_FUNC(test_stat_format)
 
 /* ── 5. thermal weak defaults + fixed reason table ─────────────────── */
 
-static TEST_FUNC(test_thermal_weak_defaults_and_reason_table)
+static void case_test_thermal_weak_defaults_and_reason_table(void)
 {
     test_setup();
 
@@ -653,7 +659,7 @@ static TEST_FUNC(test_thermal_weak_defaults_and_reason_table)
     assert_eq(procfs_fmt_thermal(&ts, buf, 8), -EOVERFLOW);
 }
 
-static TEST_FUNC(test_thermal_soc_sensor_and_staleness)
+static void case_test_thermal_soc_sensor_and_staleness(void)
 {
     test_setup();
     assert_eq(thermal_subsys_init(), 0);
@@ -714,7 +720,7 @@ static TEST_FUNC(test_thermal_soc_sensor_and_staleness)
 
 /* ── 6. meminfo keeps kB ───────────────────────────────────────────── */
 
-static TEST_FUNC(test_meminfo_format)
+static void case_test_meminfo_format(void)
 {
     test_setup();
 
@@ -741,7 +747,7 @@ static TEST_FUNC(test_meminfo_format)
 
 /* Legacy node reads accept an exact-fit byte buffer. */
 
-static TEST_FUNC(test_legacy_node_capacity_boundary)
+static void case_test_legacy_node_capacity_boundary(void)
 {
     test_setup();
     fixture_task_add(77, "legacy boundary", TASK_RUNNING);
@@ -800,7 +806,7 @@ static TEST_FUNC(test_legacy_node_capacity_boundary)
 
 /* ── 7. snapshot stable across task disappearance ──────────────────── */
 
-static TEST_FUNC(test_snapshot_stable_across_disappearance)
+static void case_test_snapshot_stable_across_disappearance(void)
 {
     test_setup();
 
@@ -876,7 +882,7 @@ static TEST_FUNC(test_snapshot_stable_across_disappearance)
 
 /* ── 8. open rollback on allocation failure ────────────────────────── */
 
-static TEST_FUNC(test_open_rollback_oom)
+static void case_test_open_rollback_oom(void)
 {
     test_setup();
 
@@ -909,7 +915,7 @@ static TEST_FUNC(test_open_rollback_oom)
 
 /* ── 9. statistics nodes route through the snapshot, not vfs_read ──── */
 
-static TEST_FUNC(test_stat_thermal_meminfo_open_paths)
+static void case_test_stat_thermal_meminfo_open_paths(void)
 {
     test_setup();
 
@@ -969,7 +975,7 @@ static TEST_FUNC(test_stat_thermal_meminfo_open_paths)
 
 /* ── 10. readdir: zombie stays listed, deleted task never UAF ──────── */
 
-static TEST_FUNC(test_readdir_zombie_and_concurrent_delete)
+static void case_test_readdir_zombie_and_concurrent_delete(void)
 {
     test_setup();
 
@@ -1022,7 +1028,7 @@ static TEST_FUNC(test_readdir_zombie_and_concurrent_delete)
     assert_eq(entname[0], '\0');
 }
 
-static TEST_FUNC(test_maps_per_open_snapshot_and_eagain)
+static void case_test_maps_per_open_snapshot_and_eagain(void)
 {
     test_setup();
 
@@ -1086,7 +1092,7 @@ static TEST_FUNC(test_maps_per_open_snapshot_and_eagain)
 }
 
 
-static TEST_FUNC(test_status_vm_rss_format_and_snapshot)
+static void case_test_status_vm_rss_format_and_snapshot(void)
 {
     test_setup();
 
@@ -1176,7 +1182,7 @@ size_t device_inspect_format(char *buf, size_t bufsz)
     return pos;
 }
 
-static TEST_FUNC(test_devices_snapshot_segmented_and_oom)
+static void case_test_devices_snapshot_segmented_and_oom(void)
 {
     test_setup();
     s_mock_dev_gen = 1;
@@ -1225,7 +1231,7 @@ static TEST_FUNC(test_devices_snapshot_segmented_and_oom)
     assert_eq(bal, kmalloc_balance);
 }
 
-static TEST_FUNC(test_malloc_balance_zero)
+static void case_test_malloc_balance_zero(void)
 {
     test_setup();
 
@@ -1235,28 +1241,157 @@ static TEST_FUNC(test_malloc_balance_zero)
     assert_eq(kmalloc_balance, 0);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_identity_birth_runtime_comm),
-    TEST_ENTRY(test_exec_comm_lifecycle),
-    TEST_ENTRY(test_name_encoding),
-    TEST_ENTRY(test_status_format),
-    TEST_ENTRY(test_status_vm_rss_format_and_snapshot),
-    TEST_ENTRY(test_stat_format),
-    TEST_ENTRY(test_thermal_weak_defaults_and_reason_table),
-    TEST_ENTRY(test_thermal_soc_sensor_and_staleness),
-    TEST_ENTRY(test_meminfo_format),
-    TEST_ENTRY(test_legacy_node_capacity_boundary),
-    TEST_ENTRY(test_snapshot_stable_across_disappearance),
-    TEST_ENTRY(test_open_rollback_oom),
-    TEST_ENTRY(test_stat_thermal_meminfo_open_paths),
-    TEST_ENTRY(test_readdir_zombie_and_concurrent_delete),
-    TEST_ENTRY(test_maps_per_open_snapshot_and_eagain),
-    TEST_ENTRY(test_devices_snapshot_segmented_and_oom),
-    TEST_ENTRY(test_malloc_balance_zero),
-TEST_LIST_END
 
-int main(void)
+/* ── Dynamic /proc/stat (65-CPU) section (from test_procfs_stat_dynamic.c) ── */
+#define LEDGER_CPUS 65u
+
+static void ledger_seed(void)
 {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+    for (uint32_t c = 0; c < LEDGER_CPUS; c++) {
+        acct_snap[c].busy_ticks = (uint64_t)c * 10u;
+        acct_snap[c].idle_ticks = (uint64_t)c * 10u + 1u;
+        acct_snap[c].epoch      = (uint64_t)c + 1u;
+        acct_snap[c].tick_hz    = 100;
+        acct_snap[c].online     = 1;
+        acct_snap[c].valid      = 1;
+    }
 }
+
+static struct procfs_stat_snap *make_snap(uint32_t ncpu)
+{
+    size_t sz = sizeof(struct procfs_stat_snap) +
+                (size_t)ncpu * sizeof(struct procfs_stat_cpu);
+    struct procfs_stat_snap *s = calloc(1, sz);
+    if (!s)
+        return NULL;
+    s->sample_ns = 777;
+    s->ncpu = ncpu;
+    for (uint32_t c = 0; c < ncpu; c++) {
+        const struct cpu_usage_snapshot *u = &acct_snap[c % LEDGER_CPUS];
+        s->cpu[c].online     = u->online;
+        s->cpu[c].valid      = u->valid;
+        s->cpu[c].tick_hz    = u->tick_hz;
+        s->cpu[c].epoch      = u->epoch;
+        s->cpu[c].busy_ticks = u->busy_ticks;
+        s->cpu[c].idle_ticks = u->idle_ticks;
+    }
+    return s;
+}
+
+static void setup_stat_dynamic(void)
+{
+    test_setup();
+    num_cpus = LEDGER_CPUS;
+}
+
+static void case_test_public_snapshot_renders_all_cpus(void)
+{
+    long bal_before = kmalloc_balance;
+    ledger_seed();
+    num_cpus = LEDGER_CPUS;
+    procfs_test_now_ns_storage = 4242;
+
+    const size_t cap = 16384;
+    char *buf = malloc(cap);
+    assert_true(buf != NULL);
+    if (!buf)
+        return;
+
+    int n = procfs_generate_node(PROCFS_TYPE_STAT, 0, buf, cap - 1);
+    assert_true(n > 0);
+    if (n > 0) {
+        buf[n] = '\0';
+        assert_true(strstr(buf, "Version:\t1\n") == buf);
+        assert_true(strstr(buf, "SampleNs:\t4242\n") != NULL);
+        assert_true(strstr(buf, "TickHz:\t100\n") != NULL);
+        assert_true(strstr(buf,
+            "cpu0:\tonline=1 valid=1 epoch=1 busy=0 idle=1\n") != NULL);
+        assert_true(strstr(buf,
+            "cpu64:\tonline=1 valid=1 epoch=65 busy=640 idle=641\n") != NULL);
+
+        unsigned lines = 0;
+        for (const char *p = buf; (p = strstr(p, "\ncpu")) != NULL; p++)
+            lines++;
+        assert_eq(LEDGER_CPUS, lines);
+    }
+
+    assert_eq(bal_before, kmalloc_balance);
+    free(buf);
+}
+
+static void case_test_formatter_65_and_buffer_boundaries(void)
+{
+    ledger_seed();
+
+    struct procfs_stat_snap *s = make_snap(LEDGER_CPUS);
+    assert_true(s != NULL);
+    if (!s)
+        return;
+
+    const size_t cap = 16384;
+    char *buf = malloc(cap);
+    assert_true(buf != NULL);
+    if (!buf) {
+        free(s);
+        return;
+    }
+
+    int n = procfs_fmt_stat(s, buf, cap);
+    assert_true(n > 0);
+    if (n > 0) {
+        assert_true((size_t)n <= (size_t)PROCFS_STAT_HDR_CAP +
+                    (size_t)LEDGER_CPUS * PROCFS_STAT_LINE_CAP);
+        buf[n] = '\0';
+        assert_true(strstr(buf, "cpu0:") != NULL);
+        assert_true(strstr(buf, "cpu64:") != NULL);
+        assert_true(strstr(buf,
+            "cpu64:\tonline=1 valid=1 epoch=65 busy=640 idle=641\n") != NULL);
+
+        char *exact = malloc((size_t)n + 1);
+        assert_true(exact != NULL);
+        if (exact) {
+            assert_eq(n, procfs_fmt_stat(s, exact, (size_t)n + 1));
+            assert_mem_eq(buf, exact, (size_t)n);
+            assert_eq(-EOVERFLOW, procfs_fmt_stat(s, exact, (size_t)n));
+            free(exact);
+        }
+    }
+
+    char tiny[16];
+    assert_eq(-EOVERFLOW, procfs_fmt_stat(s, tiny, sizeof(tiny)));
+    assert_eq(-EINVAL, procfs_fmt_stat(NULL, buf, cap));
+
+    s->ncpu = 0;
+    int h = procfs_fmt_stat(s, buf, cap);
+    assert_true(h > 0);
+    if (h > 0) {
+        buf[h] = '\0';
+        assert_true(strstr(buf, "Version:\t1\n") == buf);
+        assert_true(strstr(buf, "cpu0:") == NULL);
+    }
+
+    free(buf);
+    free(s);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, identity_birth_runtime_comm, NULL, case_test_identity_birth_runtime_comm, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, exec_comm_lifecycle, NULL, case_test_exec_comm_lifecycle, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, name_encoding, NULL, case_test_name_encoding, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, status_format, NULL, case_test_status_format, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, status_vm_rss_format_and_snapshot, NULL, case_test_status_vm_rss_format_and_snapshot, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, stat_format, NULL, case_test_stat_format, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, thermal_weak_defaults_and_reason_table, NULL, case_test_thermal_weak_defaults_and_reason_table, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, thermal_soc_sensor_and_staleness, NULL, case_test_thermal_soc_sensor_and_staleness, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, meminfo_format, NULL, case_test_meminfo_format, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, legacy_node_capacity_boundary, NULL, case_test_legacy_node_capacity_boundary, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, snapshot_stable_across_disappearance, NULL, case_test_snapshot_stable_across_disappearance, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, open_rollback_oom, NULL, case_test_open_rollback_oom, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, stat_thermal_meminfo_open_paths, NULL, case_test_stat_thermal_meminfo_open_paths, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, readdir_zombie_and_concurrent_delete, NULL, case_test_readdir_zombie_and_concurrent_delete, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, maps_per_open_snapshot_and_eagain, NULL, case_test_maps_per_open_snapshot_and_eagain, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, devices_snapshot_segmented_and_oom, NULL, case_test_devices_snapshot_segmented_and_oom, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, malloc_balance_zero, NULL, case_test_malloc_balance_zero, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, public_snapshot_renders_all_cpus, setup_stat_dynamic, case_test_public_snapshot_renders_all_cpus, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, formatter_65_and_buffer_boundaries, setup_stat_dynamic, case_test_formatter_65_and_buffer_boundaries, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

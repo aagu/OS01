@@ -183,24 +183,14 @@ test-thermal-fixup test-thermal-affinity test-thermal-decode: $(TEST_BLD)/test_t
 	$<
 
 
-# test_monitor_procfs — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_monitor-procfs = $(PROCFS_HOST_CFLAGS)
-LINK_GROUP_monitor-procfs = $(TEST_BLD)/procfs_snap_production.o $(TEST_BLD)/procfs_fmt_production.o $(TEST_BLD)/identity_production.o $(TEST_BLD)/thermal_production.o
-LINK_LDFLAGS_monitor-procfs = -Wl,--gc-sections
-
+# Aggregated procfs snapshot, task identity, thermal & dynamic 65-CPU /proc/stat suite
+LINK_CFLAGS_procfs-suite = $(PROCFS_HOST_CFLAGS)
+LINK_GROUP_procfs-suite = $(TEST_BLD)/procfs_snap_production.o $(TEST_BLD)/procfs_fmt_production.o $(TEST_BLD)/identity_production.o $(TEST_BLD)/thermal_production.o
+LINK_LDFLAGS_procfs-suite = -Wl,--gc-sections
 
 .PHONY: test-monitor-procfs
-test-monitor-procfs: $(TEST_BLD)/test_monitor_procfs.elf
+test-monitor-procfs: $(TEST_BLD)/test_procfs_suite.elf
 	$<
-
-# ── /proc/stat dynamic snapshot (remove-nr-cpus P3 Task 8) ──────────
-# Host-compiles the REAL procfs_snap.c / procfs_fmt.c producers exactly
-# like test_monitor_procfs.c; the case owns its 65-CPU accounting ledger
-# and drives procfs_generate_node() plus the pure formatter.
-LINK_CFLAGS_procfs-stat-dynamic := $(PROCFS_HOST_CFLAGS)
-LINK_GROUP_procfs-stat-dynamic := \
-	$(TEST_BLD)/procfs_snap_production.o \
-	$(TEST_BLD)/procfs_fmt_production.o
 
 LINK_CFLAGS_procfs-fmt := $(FMT_HOST_CFLAGS)
 LINK_GROUP_procfs-fmt := \

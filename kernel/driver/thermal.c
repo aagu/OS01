@@ -204,3 +204,12 @@ __attribute__((weak)) int arch_thermal_start_worker(void)
 {
     return 0;
 }
+
+#ifdef OS01_HOST_TEST
+void thermal_test_reset(void)
+{
+    __atomic_store_n(&thermal_ready, 0, __ATOMIC_RELEASE);
+    cache = NULL;
+    cache_capacity = 0;
+}
+#endif

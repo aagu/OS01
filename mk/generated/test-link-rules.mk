@@ -852,12 +852,6 @@ $(TEST_BLD)/test_monitor_pmm.o: $(TEST_CASES)/test_monitor_pmm.c
 $(TEST_BLD)/test_monitor_pmm.elf: $(TEST_BLD)/test_monitor_pmm.o $(LINK_GROUP_monitor-pmm)
 	$(HOST_CC) $(LINK_LDFLAGS_monitor-pmm) -o $@ $^
 
-$(TEST_BLD)/test_monitor_procfs.o: $(TEST_CASES)/test_monitor_procfs.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-procfs)),$(LINK_CFLAGS_monitor-procfs),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_monitor_procfs.elf: $(TEST_BLD)/test_monitor_procfs.o $(LINK_GROUP_monitor-procfs)
-	$(HOST_CC) $(LINK_LDFLAGS_monitor-procfs) -o $@ $^
-
 $(TEST_BLD)/test_monitor_user_suite.o: $(TEST_CASES)/test_monitor_user_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-user-suite)),$(LINK_CFLAGS_monitor-user-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -1008,11 +1002,11 @@ $(TEST_BLD)/test_process_image_lifecycle.o: $(TEST_CASES)/test_process_image_lif
 $(TEST_BLD)/test_process_image_lifecycle.elf: $(TEST_BLD)/test_process_image_lifecycle.o $(LINK_GROUP_process-image-lifecycle)
 	$(HOST_CC) $(LINK_LDFLAGS_process-image-lifecycle) -o $@ $^
 
-$(TEST_BLD)/test_procfs_stat_dynamic.o: $(TEST_CASES)/test_procfs_stat_dynamic.c
+$(TEST_BLD)/test_procfs_suite.o: $(TEST_CASES)/test_procfs_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-stat-dynamic)),$(LINK_CFLAGS_procfs-stat-dynamic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_procfs_stat_dynamic.elf: $(TEST_BLD)/test_procfs_stat_dynamic.o $(LINK_GROUP_procfs-stat-dynamic)
-	$(HOST_CC) $(LINK_LDFLAGS_procfs-stat-dynamic) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-suite)),$(LINK_CFLAGS_procfs-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_procfs_suite.elf: $(TEST_BLD)/test_procfs_suite.o $(LINK_GROUP_procfs-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_procfs-suite) -o $@ $^
 
 $(TEST_BLD)/test_pty_winsize.o: $(TEST_CASES)/test_pty_winsize.c
 	@mkdir -p $(TEST_BLD)

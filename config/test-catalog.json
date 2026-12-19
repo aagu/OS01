@@ -9087,21 +9087,6 @@
       "requires": []
     },
     {
-      "id": "test_monitor_procfs",
-      "layer": "host",
-      "subsystem": "monitor",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "binaries": [],
-      "link": "monitor-procfs",
-      "source": "hosttests/cases/test_monitor_procfs.c",
-      "subject": "monitor-procfs",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_monitor_runner",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -9826,18 +9811,41 @@
       "requires": []
     },
     {
-      "id": "test_procfs_stat_dynamic",
+      "id": "test_procfs_suite",
       "layer": "host",
-      "subsystem": "fs",
+      "subsystem": "monitor",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
+        "monitor.procfs.host",
         "fs.procfs.stat.dynamic"
       ],
-      "link": "procfs-stat-dynamic",
-      "source": "hosttests/cases/test_procfs_stat_dynamic.c",
-      "subject": "procfs-stat-dynamic",
+      "link": "procfs-suite",
+      "framework": "none",
+      "subcases": [
+        "identity_birth_runtime_comm",
+        "exec_comm_lifecycle",
+        "name_encoding",
+        "status_format",
+        "status_vm_rss_format_and_snapshot",
+        "stat_format",
+        "thermal_weak_defaults_and_reason_table",
+        "thermal_soc_sensor_and_staleness",
+        "meminfo_format",
+        "legacy_node_capacity_boundary",
+        "snapshot_stable_across_disappearance",
+        "open_rollback_oom",
+        "stat_thermal_meminfo_open_paths",
+        "readdir_zombie_and_concurrent_delete",
+        "maps_per_open_snapshot_and_eagain",
+        "devices_snapshot_segmented_and_oom",
+        "malloc_balance_zero",
+        "public_snapshot_renders_all_cpus",
+        "formatter_65_and_buffer_boundaries"
+      ],
+      "source": "hosttests/cases/test_procfs_suite.c",
+      "subject": "procfs-suite",
       "scope": "core",
       "requires": []
     },

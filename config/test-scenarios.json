@@ -6959,9 +6959,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_monitor_procfs.c",
-        "selector": "test_monitor_procfs",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_procfs_suite.c",
+        "selector": "test_procfs_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "status_format"
       },
       "supporting": [],
       "overlap_decision": {
@@ -10785,9 +10786,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_procfs_stat_dynamic.c",
-        "selector": "test_procfs_stat_dynamic",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_procfs_suite.c",
+        "selector": "test_procfs_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "public_snapshot_renders_all_cpus"
       },
       "supporting": [],
       "overlap_decision": {
