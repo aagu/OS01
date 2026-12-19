@@ -52,8 +52,13 @@ int main(void)
         assert_eq(0xFFULL, word);
     }
 
-    TEST_SUITE("x86 scan policy is unconditional");
+    TEST_SUITE("x86 scan policy is BSP-only");
+    mock_sched_this_cpu = &percpu_data[0];
     assert_true(arch_sched_scan_blockers() == true);
+    mock_sched_this_cpu = &percpu_data[1];
+    assert_true(arch_sched_scan_blockers() == false);
+    mock_sched_this_cpu = &percpu_data[2];
+    assert_true(arch_sched_scan_blockers() == false);
 
     printf("\n%s: %d total, %d passed, %d failed\n",
            "test_sched_notify_x86_backend",

@@ -37,14 +37,15 @@ void arch_kthread_default_mask(cpumask_t *out);
  */
 void arch_sched_notify_remote(unsigned cpu);
 
-/* Whether THIS cpu may scan the global blocker list (and therefore
- * whether tasks running here may install blockers at all).
+/* Whether THIS cpu may scan the global blocker list in schedule().
+ * This gates ONLY the scan: any CPU may still install blockers through
+ * blocker_wait(); the BSP scanner discovers local and remote waiters
+ * and wakes them with task_wake()'s remote notification.
  *
- *   x86_64:  always true.
- *   aarch64: cpu_id() == 0 — only the BSP scans; an AP blocker could
- *            never be discovered by the single scanner, so APs must
- *            not sleep on blocker_wait() (-EOPNOTSUPP).  P2 removes
- *            the AP restriction with the SGI wakeup protocol.
+ *   x86_64:  cpu_id() == 0 — BSP-only, so the scan's global
+ *            task_list_lock is not contended by every vCPU.
+ *   aarch64: cpu_id() == 0 — BSP-only (P2 keeps the single scanner and
+ *            the SGI wakeup protocol).
  */
 bool arch_sched_scan_blockers(void);
 

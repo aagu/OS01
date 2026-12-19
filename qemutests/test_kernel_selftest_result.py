@@ -825,14 +825,15 @@ class KernelSelftestCoordinatorContractTests(unittest.TestCase):
         # added the conditional dynamic_smp_last_cpu case (registered/
         # recorded only when num_cpus > 8); Task 6 added x86_fork_rollback
         # and conditional x86_fork_truncate (num_cpus >= 2); monitor
-        # parked ⑥ added sched_accounting: fourteen record calls now,
-        # all still before the single END.
+        # parked ⑥ added sched_accounting; BSP-only blocker scanning
+        # added sched_scan_wake: fifteen record calls now, all still
+        # before the single END.
         src = _read_kernel_source(X86_SCHED_BOOT_SRC)
         records = [m.start() for m in
                    re.finditer(r"selftest_record_late\(", src)]
         self.assertEqual(
-            len(records), 14,
-            f"{X86_SCHED_BOOT_SRC} must record all fourteen scheduled (late) "
+            len(records), 15,
+            f"{X86_SCHED_BOOT_SRC} must record all fifteen scheduled (late) "
             "cases")
         # Scope to the real CALL site: the file also mentions
         # selftest_end_run() in its header comment and in a comment above
