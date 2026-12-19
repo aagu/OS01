@@ -1770,7 +1770,8 @@ class SchedMakeContractTests(unittest.TestCase):
         proc = self._make("test-aarch64", "MODE=sched", "-n",
                           "SCHED_CASE=sp-low")
         self.assertIn("AARCH64_SCHED_TEST=sp-low", proc.stdout)
-        self.assertIn("-DAARCH64_SCHED_FAULT_SP_LOW=1", proc.stdout)
+        self.assertNotIn("-DAARCH64_SCHED_FAULT_SP_LOW=1", proc.stdout)
+        self.assertIn("-DOS01_SELFTEST=1", proc.stdout)
         self.assertIn("kernel/sched-fault-sp-low/kernel.elf", proc.stdout)
 
     def test_normal_selftest_build_has_no_sched_selector(self):
