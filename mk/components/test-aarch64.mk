@@ -237,9 +237,9 @@ $(eval $(call _aarch64_prep,sync-fault,1,))
 $(eval $(call _aarch64_prep,serror-el1t,1,AARCH64_SERROR_TEST=el1t))
 $(eval $(call _aarch64_prep,serror-el1h,1,AARCH64_SERROR_TEST=el1h))
 $(eval $(call _aarch64_prep,serror-el0t,1,AARCH64_SERROR_TEST=el0t))
-$(eval $(call _aarch64_prep,exception-trace-read,1,AARCH64_EXCEPTION_TRACE_TEST=read))
-$(eval $(call _aarch64_prep,exception-trace-bad-fp,1,AARCH64_EXCEPTION_TRACE_TEST=bad-fp))
-$(eval $(call _aarch64_prep,exception-trace-task,1,AARCH64_EXCEPTION_TRACE_TEST=task))
+$(eval $(call _aarch64_prep,exception-trace-read,1,))
+$(eval $(call _aarch64_prep,exception-trace-bad-fp,1,))
+$(eval $(call _aarch64_prep,exception-trace-task,1,))
 EXCEPTION_TRACE_CASE ?= all
 EXCEPTION_TRACE_CASES_VALID := all read bad-fp task
 ifeq ($(filter $(EXCEPTION_TRACE_CASE),$(EXCEPTION_TRACE_CASES_VALID)),)
@@ -327,8 +327,8 @@ _test-aarch64-run-exception-trace:
 	  python3 qemutests/exception_trace.py --profile "$(PROFILE)" --case "$$c" \
 	    --timeout 60 \
 	    --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	    --image "$(BUILD_DIR)/image/exception-trace-$$c/disk.img" \
-	    --elf "$(BUILD_DIR)/kernel/exception-trace-$$c/kernel.elf" \
+	    --image "$(BUILD_DIR)/image/selftest/disk.img" \
+	    --elf "$(BUILD_DIR)/kernel/selftest/kernel.elf" \
 	    --nm "$(LLVM_NM)" \
 	    --qemu "$(AARCH64_QEMU)" \
 	    --build-dir "$(BUILD_DIR)" \

@@ -398,7 +398,7 @@ ARCH_C_SOURCES := $(wildcard $(ARCHDIR)/*.c) \
 ARCH_C_SOURCES := $(filter-out $(ARCHDIR)/intr/fault_probe.c $(ARCHDIR)/intr/trace_probe.c $(ARCHDIR)/memory/kasan_shadow.c, $(ARCH_C_SOURCES))
 ARCH_C_SOURCES += $(KERNEL_X86_INTR_FAULT_C_SOURCES)
 ifeq ($(ARCH),aarch64)
-ifneq ($(strip $(AARCH64_EXCEPTION_TRACE_TEST)),)
+ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
 ARCH_C_SOURCES += $(ARCHDIR)/intr/trace_probe.c
 endif
 endif
@@ -446,7 +446,7 @@ ARCH_ASM_SOURCES := $(wildcard $(ARCHDIR)/*.S) \
 # Exclude trampoline.S from normal compilation (special handling below)
 ARCH_ASM_SOURCES := $(filter-out $(ARCHDIR)/trampoline.S $(ARCHDIR)/intr/fault_probe_bad_fp.S $(ARCHDIR)/intr/trace_probe_bad_fp.S, $(ARCH_ASM_SOURCES))
 ARCH_ASM_SOURCES += $(KERNEL_X86_INTR_FAULT_S_SOURCES)
-ifeq ($(ARCH):$(AARCH64_EXCEPTION_TRACE_TEST),aarch64:bad-fp)
+ifeq ($(ARCH):$(KERNEL_SELFTEST),aarch64:1)
 ARCH_ASM_SOURCES += $(ARCHDIR)/intr/trace_probe_bad_fp.S
 endif
 
@@ -745,15 +745,6 @@ else ifeq ($(AARCH64_SERROR_TEST),el1h)
 ALL_CFLAGS += -DAARCH64_SERROR_TEST=1 -DAARCH64_SERROR_TEST_ORIGIN_EL1H=1
 else ifeq ($(AARCH64_SERROR_TEST),el0t)
 ALL_CFLAGS += -DAARCH64_SERROR_TEST=1 -DAARCH64_SERROR_TEST_ORIGIN_EL0T=1
-endif
-endif
-ifneq ($(strip $(AARCH64_EXCEPTION_TRACE_TEST)),)
-ifeq ($(AARCH64_EXCEPTION_TRACE_TEST),read)
-ALL_CFLAGS += -DAARCH64_EXCEPTION_TRACE_TEST=1 -DAARCH64_EXCEPTION_TRACE_READ=1
-else ifeq ($(AARCH64_EXCEPTION_TRACE_TEST),bad-fp)
-ALL_CFLAGS += -DAARCH64_EXCEPTION_TRACE_TEST=1 -DAARCH64_EXCEPTION_TRACE_BAD_FP=1
-else ifeq ($(AARCH64_EXCEPTION_TRACE_TEST),task)
-ALL_CFLAGS += -DAARCH64_EXCEPTION_TRACE_TEST=1 -DAARCH64_EXCEPTION_TRACE_TASK=1
 endif
 endif
 # The AArch64 port links the SAME fixed-number syscall table as the

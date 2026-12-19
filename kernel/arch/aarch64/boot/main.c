@@ -681,12 +681,14 @@ void arch_pre_subsys_selftest(const struct boot_context *bootctx)
         for (;;) arch_cpu_halt();
     }
 #endif
-#if defined(AARCH64_EXCEPTION_TRACE_READ)
-    extern void aarch64_exception_trace_read_run(void);
-    aarch64_exception_trace_read_run();
-#elif defined(AARCH64_EXCEPTION_TRACE_BAD_FP)
-    extern void aarch64_exception_trace_bad_fp_run(void);
-    aarch64_exception_trace_bad_fp_run();
+#if defined(OS01_SELFTEST)
+    if (KTEST_FAILPOINT("aarch64.exception_trace.read")) {
+        extern void aarch64_exception_trace_read_run(void);
+        aarch64_exception_trace_read_run();
+    } else if (KTEST_FAILPOINT("aarch64.exception_trace.bad_fp")) {
+        extern void aarch64_exception_trace_bad_fp_run(void);
+        aarch64_exception_trace_bad_fp_run();
+    }
 #endif
 }
 
