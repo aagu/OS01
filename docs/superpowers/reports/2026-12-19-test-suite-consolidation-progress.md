@@ -207,7 +207,24 @@
   - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
   - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**262/262 二进制全部 PASS（exit 0）**，含下游 Python 工具与 runner 单元测试。
 
-### 4.11 遗留风险
+### 4.11 续会话第八批（TLB / Concurrency / Arena / Boot-Services / Doom-Runtime / Boot-IRQ-RTC / Page-Table / Procfs 9 簇聚合）
+
+- **9 组 `HOST_CASE` 聚合套件落地（21 → 9 源文件，净减 12 个 host 目录条目与测试源文件，全部通过 100% 静态断言逐宏核对 + `--shuffle=42/7/1337`）**：
+  1. `b59946d` **`test_tlb_protocol_suite`**（2 → 1，12 cases，53/53 static asserts，63/63 runtime asserts）：合并 `test_tlb_serial_protocol`、`test_vmm_ack_wraparound`。
+  2. `31f264c` **`test_conc_suite`**（3 → 1，10 cases，14/14 static asserts，14/14 runtime asserts）：合并 `test_conc_bcache`、`test_conc_mutex_futex`、`test_conc_sched`。
+  3. `3a0e13e` **`test_arena_suite`**（2 → 1，21 cases，58/58 static asserts，72/72 runtime asserts）：将 `test_aarch64_device_window` 并入既有 `test_arena_suite`。
+  4. `3488339` **`test_boot_services_suite`**（4 → 1，13 cases，109/109 static asserts，109/109 runtime asserts）：合并 `test_boot_services_late`、`test_boot_services_services`、`test_boot_services_mechanisms`、`test_boot_services_sequence`（以 `-D` 将 `boot5_userspace_production.o` 6 处回调重命名为 `seq_*`，同步更新 `mk/components/test-host.mk`）。
+  5. `f776b73` **`test_doom_runtime_suite`**（2 → 1，15 cases，80/80 static asserts，80/80 runtime asserts）：合并 `test_doom_runtime`、`test_doom_diag`（`g_diag_mode` 转发 `__wrap_read`/`__wrap_close` 至 `__real_*`）。
+  6. `b9c24f0` **`test_boot_irq_rtc_suite`**（2 → 1，13 cases，90/90 static asserts）：合并 `test_boot_irq_registration`、`test_rtc_pie_calibration`（在 `hosttests/mock/boot_irq_time/runtime.c` 增加 `boot2_pending_reset()` 修复既有 `pending_latch` shuffle 状态泄漏，移除 `hosttests/mk/intr.mk` 冗余 `BOOT2_REG_SOURCES`/`boot2-registration/*.o` 规则）。
+  7. `af9fb29` **`test_page_table_a64_suite`**（2 → 1，3 cases，21/21 static asserts，71/71 runtime asserts）：合并 `test_page_table_cleanup`、`test_page_table_publish` 并升级至 `HOST_CASE` 框架。
+  8. `835657a` **`test_page_table_contract_suite`**（2 → 1，16 cases，72/72 static asserts，74/74 runtime asserts）：合并 `test_page_table_contract`、`test_page_table_vmm`（`-Wl,--wrap=calloc -Wl,--wrap=vmm_init` 隔离 VMM OOM 注入与 `vmm_init` 桩，升级至 `HOST_CASE` 框架）。
+  9. `e5064f9` **`test_procfs_suite`**（2 → 1，19 cases，284/284 static asserts，796/796 runtime asserts）：合并 `test_monitor_procfs`（原 `binaries: []`）与 `test_procfs_stat_dynamic`（`kernel/driver/thermal.c` 增加 `OS01_HOST_TEST` 专用 `thermal_test_reset()` 修复既有 thermal 跨用例 shuffle 状态泄漏，并纳入默认 `TEST_BINS` 运行）。
+- **指标与回归验证**：
+  - `config/test-catalog.json` 总条目 `696 → 684`（零漂移）；`host` 目录条目 `265 → 253`；`hosttests/cases/test_*.c` `261 → 249`；`run_hosttests` 运行二进制数 `262 → 251`（含 249 条 `TEST_BINS` + 2 条 `--exit-status` 二进制；注：`test_monitor_procfs` 原为 `binaries: []`，并入 `test_procfs_suite` 后纳入默认回归）；`hosttests/mk/*.mk` `9,206 → 9,083` 行（-123 行）。
+  - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
+  - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**251/251 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
+
+### 4.12 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。

@@ -1,8 +1,8 @@
 # TEST-2 测试套件合并：交接文档（Handoff）
 
-- **日期**：2026-12-19（第五版，接手 + 五轮续做后更新）
+- **日期**：2026-12-19（第六版，接手 + 六轮续做后更新）
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（在 `1b977cf` 基础上新增 **8** 个聚合提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 16 个代码/构建提交）
+- **分支**：`feat/test-2-consolidation`（在 `72498ba` 基础上新增 **9** 个聚合提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 25 个代码/构建提交）
 - **Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 - **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（§4 含逐批台账，为最新事实来源）
 - **状态**：**目标未全部达成，不得标记 GOAL_COMPLETE。**
@@ -15,10 +15,10 @@
 | 退役编译期故障宏（Denylist） | 0 | **37**（+`ARCH6_FSSTRESS_TEST`；扫描范围扩至 `config/*.mk`） | 全部单故障宏清零 | 基本达成（余 2 个显式例外，见 §3.1） |
 | `console-scrape-legacy` 豁免 | 3 | **0** | 0 | 已达成（但见 §3.2 的 v2 会话栈审计） |
 | `config/test-bridge.json` | 226 条 | 已删除 | 删除 | 已达成 |
-| `config/test-catalog.json` 总条目 | 824 | **696** | — | — |
-| `host` 目录条目 | 374 | **265**（278 → 265，本批新增 8 簇 21→8 二进制） | 80–120 个二进制 | 未达成（持续聚合中） |
-| `TEST_BINS`（默认构建） | 301 | **262**（全量 `test-host` 262/262 PASS） | — | — |
-| `hosttests/mk/*.mk` 行数 | 11,650 | **9,206**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
+| `config/test-catalog.json` 总条目 | 824 | **684** | — | — |
+| `host` 目录条目 | 374 | **253**（265 → 253，本批新增 9 簇 21→9 源文件） | 80–120 个二进制 | 未达成（持续聚合中） |
+| `TEST_BINS`（默认构建） | 301 | **251**（249 `TEST_BINS` + 2 `--exit-status`，全量 `test-host` 251/251 PASS） | — | — |
+| `hosttests/mk/*.mk` 行数 | 11,650 | **9,083**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
 | 场景数 / `distinct_risk` 缺失 | 515 / >0 | **495 / 0** | 缺失 0 | 已达成 |
 | 生产内核 `ktest_fault_active` 活跃调用点 | — | **0 / 0** | 0 / 0 | 已达成 |
 
@@ -61,6 +61,17 @@
 - **`a540c75`**：聚合簇 18——`test_brk_suite`（2→1，27 cases，203/203 static asserts，`--shuffle=42/7/1337` PASS）。
 - **`e977a1c`**：聚合簇 19——`test_rp1_mip_suite`（3→1，12 cases，293/293 static asserts，`--shuffle=42/7/1337` PASS；`rp1_pcie.c` 新增 `OS01_HOST_TEST` 专用复位钩子）。全量 `test-host` **262/262 PASS**。
 
+### 续做批次（第八批，基于 `72498ba`）
+- **`b59946d`**：聚合簇 20——`test_tlb_protocol_suite`（2→1，12 cases，53/53 static asserts，`--shuffle=42/7/1337` PASS）。
+- **`31f264c`**：聚合簇 21——`test_conc_suite`（3→1，10 cases，14/14 static asserts，`--shuffle=42/7/1337` PASS）。
+- **`3a0e13e`**：聚合簇 22——`test_arena_suite`（2→1，21 cases，58/58 static asserts，合入 `test_aarch64_device_window`，`--shuffle=42/7/1337` PASS）。
+- **`3488339`**：聚合簇 23——`test_boot_services_suite`（4→1，13 cases，109/109 static asserts，`--shuffle=42/7/1337` PASS）。
+- **`f776b73`**：聚合簇 24——`test_doom_runtime_suite`（2→1，15 cases，80/80 static asserts，`--shuffle=42/7/1337` PASS）。
+- **`b9c24f0`**：聚合簇 25——`test_boot_irq_rtc_suite`（2→1，13 cases，90/90 static asserts，`boot_irq_time/runtime.c` 新增 `boot2_pending_reset()`，`--shuffle=42/7/1337` PASS）。
+- **`af9fb29`**：聚合簇 26——`test_page_table_a64_suite`（2→1，3 cases，21/21 static asserts，`--shuffle=42/7/1337` PASS）。
+- **`835657a`**：聚合簇 27——`test_page_table_contract_suite`（2→1，16 cases，72/72 static asserts，`--shuffle=42/7/1337` PASS）。
+- **`e5064f9`**：聚合簇 28——`test_procfs_suite`（2→1，19 cases，284/284 static asserts，`thermal.c` 新增 `OS01_HOST_TEST` 专用 `thermal_test_reset()`，`--shuffle=42/7/1337` PASS）。全量 `test-host` **251/251 PASS**。
+
 ## 3. 未实施完毕的内容
 
 ### 3.1 Phase 2.3：两个显式例外开关（已裁决保留，勿重复尝试退役）
@@ -77,7 +88,7 @@
 ### 3.3 Phase 3 Task 3.3：退役旧 runner 绑定 harness 单测
 - 前提 = §3.2 迁移完成后旧解析函数删除，才删对应绑定单测并把有效参数拼装断言迁入 `test_machine_session.py`。当前 `make test-harness` 仍 90 模块。
 
-### 3.4 Phase 4 Task 4.5：继续聚合（265 → 80–120）+ `.mk` 瘦身（9,206 → `< 1,500`）
+### 3.4 Phase 4 Task 4.5：继续聚合（253 → 80–120）+ `.mk` 瘦身（9,083 → `< 1,500`）
 - **已验证的聚合流水线**（每簇一个子代理，模板提交 `f3c8379b`/`baaf0cc2`/`47f218f4`）：四条筛选（同配置+共享框架+非 exit-status）→ 冲突符号逐个 diff → mode-flag mock 层（`g_*_mode` + setup 重置）→ 强-强冲突用 `-D` 重命名编译生产源 flavor → 场景 `primary.subcase` 重指向 + `distinct_risk` → 五条门禁（regen/check-catalog/check-scenarios/host-case+SHUFFLE/audit-overlap）→ 全量 `test-host`。
 - **候选簇**（同配置空 LINK_GROUP，纯逻辑无生产 mock）：boot 三件套（`test_boot_loader_suite`+`test_boot_uefi_aarch64_suite`+`test_usb_hid_report`，前两个是大套件）、itimer 对（`test_itimer_dispatch`+`test_user_resident`）、`test_itimer_dispatch_a64`+`_frozen`、`test_aarch64_pcie_ecam`+`test_aarch64_virtio_mmio_map`、`test_kqueue`+`test_poll_signal_classification`、`test_tlb_serial_protocol`+`test_vmm_ack_wraparound`（有 LINK_GROUP）。
 - **大簇**：XHCI 邻域已并完；`test_percpu_layout` 型小簇已枯竭。剩余多为 2-3 件套。
@@ -96,7 +107,7 @@
 6. production ELF 的 `ktest_fault_active` 是**活跃调用点 0**（AArch64 ELF 保留无引用的中立自测运行时定义属预期，勿以 `nm | grep -c` 误报回归）。
 
 ## 5. 建议的接手顺序
-1. 继续 §3.4 聚合流水线（候选簇见 §3.4；另含 `i8042-demux`+`mouse-init`、`virtio-net-instances`+`virtio-pci-net`、`boot-services-*`、`conc-*`、`aarch64-pt-split`+`aarch64-pt-suite`），目标 265→80-120；同步推进 `.mk` 瘦身（聚合是主杠杆）。
+1. 继续 §3.4 聚合流水线（候选簇：`aarch64-backend-4k`+`aarch64-pt-split`+`aarch64-pt-suite`、`aarch64-pcie-ecam`+`aarch64-virtio-mmio-map`、`kqueue`+`poll-signal-classification`、`i8042-demux`+`mouse-init`、`xhci-phase3`+`xhci-suite`、`fb-resolution-ioctl`+`fb-writers`、`virtio-net-instances`+`virtio-pci-net`、`itimer-dispatch`+`user-resident`），目标 253→80-120；同步推进 `.mk` 瘦身（聚合是主杠杆）。
 2. §3.2 runner 迁移按 §4.4 清单从低耦合开始（建议顺序：`exception_trace`/`usb_boot`/`usb_hid` → boot 家族 → aarch64 系），每迁一个实机验证 + 更新豁免。
 3. §3.3：随 §3.2 逐批退役旧 harness 单测。
 4. §3.5：nightly 矩阵（CI 或本机长跑）+ 终态文档指标刷新 + GOAL_COMPLETE 判定（当前明确未达成）。
