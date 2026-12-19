@@ -425,6 +425,35 @@ static int wm_client_handle_frame(wm_client_t *client,
         return 0;
     }
 
+    case WM_EVT_CLIPBOARD_DATA: {
+        wm_evt_clipboard_data_t ev;
+        if (hdr->object_id != 0u || hdr->length < sizeof(ev)) {
+            return -1;
+        }
+        memcpy(&ev, payload, sizeof(ev));
+        if (ev.byte_len > WM_CLIPBOARD_MAX_BYTES ||
+            (hdr->length - (uint32_t)sizeof(ev)) != ev.byte_len) {
+            return -1;
+        }
+        if (client->callbacks.on_clipboard_data) {
+            const uint8_t *data = (ev.byte_len > 0u) ? (payload + sizeof(ev)) : NULL;
+            client->callbacks.on_clipboard_data(client, &ev, data, client->user_data);
+        }
+        return 0;
+    }
+
+    case WM_EVT_CLIPBOARD_CHANGED: {
+        wm_evt_clipboard_changed_t ev;
+        if (hdr->object_id != 0u || hdr->length != sizeof(ev)) {
+            return -1;
+        }
+        memcpy(&ev, payload, sizeof(ev));
+        if (client->callbacks.on_clipboard_changed) {
+            client->callbacks.on_clipboard_changed(client, &ev, client->user_data);
+        }
+        return 0;
+    }
+
     default:
         /* Unknown event type: ignore forward-compatible event if framing was valid. */
         return 0;
@@ -592,7 +621,7 @@ static int wm_client_handshake(wm_client_t *client) {
     wm_req_hello_t hello;
     memset(&hello, 0, sizeof(hello));
     hello.client_version = WM_PROTO_VERSION;
-    hello.capabilities = WM_CAP_SHM_FD;
+    hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD;
 
     if (wm_client_send_msg(client, WM_REQ_HELLO, 0u, &hello, sizeof(hello)) < 0) {
         return -1;
@@ -808,5 +837,90 @@ int wm_client_get_screen_info(const wm_client_t *client, wm_screen_info_t *out_i
         return -1;
     }
     *out_info = client->screen;
+    return 0;
+}
+
+bool wm_client_has_capability(const wm_client_t *client, uint32_t cap) {
+    if (!client || !client->connected) {
+        return false;
+    }
+    return (client->screen.capabilities & cap) == cap;
+}
+
+int wm_clipboard_set_text(wm_client_t *client, const char *utf8, size_t len) {
+    uint8_t payload[sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES];
+    wm_req_clipboard_set_t hdr;
+    uint32_t serial;
+
+    if (!client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((client->screen.capabilities & WM_CAP_CLIPBOARD) == 0u) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    if (len > WM_CLIPBOARD_MAX_BYTES) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+    if (len > 0u && !utf8) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    serial = ++client->next_clipboard_serial;
+    if (serial == 0u) {
+        serial = ++client->next_clipboard_serial;
+    }
+
+    hdr.mime_type = WM_CLIP_MIME_TEXT_UTF8;
+    hdr.byte_len = (uint32_t)len;
+    hdr.serial = serial;
+    hdr.reserved = 0u;
+    memcpy(payload, &hdr, sizeof(hdr));
+    if (len > 0u) {
+        memcpy(payload + sizeof(hdr), utf8, len);
+    }
+
+    return wm_client_send_msg(client, WM_REQ_CLIPBOARD_SET, 0u,
+                              payload, (uint32_t)(sizeof(hdr) + len));
+}
+
+int wm_clipboard_request(wm_client_t *client, uint32_t *out_serial) {
+    wm_req_clipboard_get_t req;
+    uint32_t serial;
+
+    if (!client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((client->screen.capabilities & WM_CAP_CLIPBOARD) == 0u) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+
+    serial = ++client->next_clipboard_serial;
+    if (serial == 0u) {
+        serial = ++client->next_clipboard_serial;
+    }
+
+    req.serial = serial;
+    req.reserved = 0u;
+    if (wm_client_send_msg(client, WM_REQ_CLIPBOARD_GET, 0u,
+                           &req, (uint32_t)sizeof(req)) < 0) {
+        return -1;
+    }
+    if (out_serial) {
+        *out_serial = serial;
+    }
     return 0;
 }

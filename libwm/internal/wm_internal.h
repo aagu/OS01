@@ -48,6 +48,7 @@ struct wm_client {
     uint32_t next_surface_id;
     uint32_t next_ping_serial;
     uint32_t last_pong_serial;
+    uint32_t next_clipboard_serial;
 
     wm_surface_t *surfaces[WM_MAX_SURFACES];
 

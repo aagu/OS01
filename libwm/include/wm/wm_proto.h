@@ -36,6 +36,11 @@ extern "C" {
 
 /* Capability bitmask (HELLO / WELCOME) */
 #define WM_CAP_SHM_FD        (1u << 0)
+#define WM_CAP_CLIPBOARD     (1u << 1)
+
+/* Clipboard limits and MIME types */
+#define WM_CLIPBOARD_MAX_BYTES 3840u
+#define WM_CLIP_MIME_TEXT_UTF8 0u
 
 /* Input grab bitmask */
 #define WM_GRAB_POINTER      (1u << 0)
@@ -55,6 +60,8 @@ typedef enum wm_msg_type {
     WM_REQ_REQUEST_GRAB    = 0x0009u,
     WM_REQ_PING            = 0x000Au,
     WM_REQ_ATTACH_SHM_FD   = 0x000Bu,
+    WM_REQ_CLIPBOARD_SET   = 0x000Cu,
+    WM_REQ_CLIPBOARD_GET   = 0x000Du,
 
     /* Server -> Client events (0x0100..0x01FF) */
     WM_EVT_WELCOME         = 0x0100u,
@@ -65,8 +72,10 @@ typedef enum wm_msg_type {
     WM_EVT_POINTER         = 0x0105u,
     WM_EVT_FOCUS           = 0x0106u,
     WM_EVT_GRAB_STATE      = 0x0107u,
-    WM_EVT_CLOSE           = 0x0108u,
-    WM_EVT_PONG            = 0x0109u
+    WM_EVT_CLOSE             = 0x0108u,
+    WM_EVT_PONG              = 0x0109u,
+    WM_EVT_CLIPBOARD_DATA    = 0x010Au,
+    WM_EVT_CLIPBOARD_CHANGED = 0x010Bu
 } wm_msg_type_t;
 
 typedef enum wm_pointer_kind {
@@ -233,6 +242,34 @@ typedef struct wm_evt_pong {
     uint32_t reserved;
 } wm_evt_pong_t;
 
+typedef struct wm_req_clipboard_set {
+    uint32_t mime_type;
+    uint32_t byte_len;
+    uint32_t serial;
+    uint32_t reserved;
+    /* Followed immediately by byte_len bytes on the wire. */
+} wm_req_clipboard_set_t;
+
+typedef struct wm_req_clipboard_get {
+    uint32_t serial;
+    uint32_t reserved;
+} wm_req_clipboard_get_t;
+
+typedef struct wm_evt_clipboard_data {
+    uint32_t serial;
+    uint32_t mime_type;
+    uint32_t byte_len;
+    uint32_t generation;
+    /* Followed immediately by byte_len bytes on the wire. */
+} wm_evt_clipboard_data_t;
+
+typedef struct wm_evt_clipboard_changed {
+    uint32_t generation;
+    uint32_t mime_type;
+    uint32_t byte_len;
+    uint32_t reserved;
+} wm_evt_clipboard_changed_t;
+
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(wm_msg_hdr_t) == 16, "wm_msg_hdr_t ABI");
 _Static_assert(sizeof(wm_rect_t) == 16, "wm_rect_t ABI");
@@ -254,6 +291,14 @@ _Static_assert(sizeof(wm_evt_pointer_t) == 24, "wm_evt_pointer_t ABI");
 _Static_assert(sizeof(wm_evt_focus_t) == 8, "wm_evt_focus_t ABI");
 _Static_assert(sizeof(wm_evt_grab_state_t) == 8, "wm_evt_grab_state_t ABI");
 _Static_assert(sizeof(wm_evt_pong_t) == 8, "wm_evt_pong_t ABI");
+_Static_assert(sizeof(wm_req_clipboard_set_t) == 16, "wm_req_clipboard_set_t ABI");
+_Static_assert(sizeof(wm_req_clipboard_get_t) == 8, "wm_req_clipboard_get_t ABI");
+_Static_assert(sizeof(wm_evt_clipboard_data_t) == 16, "wm_evt_clipboard_data_t ABI");
+_Static_assert(sizeof(wm_evt_clipboard_changed_t) == 16, "wm_evt_clipboard_changed_t ABI");
+_Static_assert(sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX_PAYLOAD_BYTES,
+               "clipboard SET payload fits within WM_MAX_PAYLOAD_BYTES");
+_Static_assert(sizeof(wm_evt_clipboard_data_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX_PAYLOAD_BYTES,
+               "clipboard DATA payload fits within WM_MAX_PAYLOAD_BYTES");
 #endif
 
 /*

@@ -59,6 +59,8 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     h = (h ^ sc->keyboard_grab_win) * 16777619u;
     h = (h ^ (uint32_t)sc->ptr_x) * 16777619u;
     h = (h ^ (uint32_t)sc->ptr_y) * 16777619u;
+    h = (h ^ srv->clipboard_gen) * 16777619u;
+    h = (h ^ srv->clipboard_len) * 16777619u;
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
         if (!w) {
@@ -89,7 +91,7 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     fprintf(fp,
             "ready=1\nscreen_w=%d\nscreen_h=%d\nclients=%u\nwindows=%u\n"
             "focused=%u\npointer_grab=%u\nkeyboard_grab=%u\nptr_x=%d\nptr_y=%d\n"
-            "wallpaper=%d\nloop_wakes=%llu\n",
+            "wallpaper=%d\nloop_wakes=%llu\nclip_gen=%u\nclip_len=%u\n",
             sc->screen_w, sc->screen_h,
             wm_server_client_count(srv),
             wm_server_mapped_window_count(srv),
@@ -99,7 +101,9 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
             sc->ptr_x,
             sc->ptr_y,
             (rs && rs->wallpaper.pixels != NULL) ? 1 : 0,
-            (unsigned long long)loop_wakes);
+            (unsigned long long)loop_wakes,
+            srv->clipboard_gen,
+            srv->clipboard_len);
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
         if (!w) {

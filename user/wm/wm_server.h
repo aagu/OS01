@@ -55,6 +55,7 @@ typedef struct wm_client_conn {
     bool       kq_write_armed;
     int        fd;
     uint32_t   peer_pid;
+    uint32_t   capabilities;
     uint8_t    rx_buf[WM_CLIENT_RX_CAP];
     size_t     rx_len;
     wm_rx_fd_t rx_fds[WM_SERVER_MAX_RX_FDS];
@@ -69,6 +70,10 @@ typedef struct wm_server {
     wm_scene_t         scene;
     wm_client_conn_t   clients[WM_MAX_CLIENTS];
     wm_win_shm_state_t win_shm[WM_MAX_WINDOWS];
+    uint8_t            clipboard_data[WM_CLIPBOARD_MAX_BYTES];
+    uint32_t           clipboard_len;
+    uint32_t           clipboard_mime;
+    uint32_t           clipboard_gen;
 } wm_server_t;
 
 void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h);

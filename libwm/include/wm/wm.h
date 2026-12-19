@@ -53,6 +53,13 @@ typedef struct wm_callbacks {
                      const wm_evt_error_t *ev,
                      void *user_data);
     void (*on_disconnect)(wm_client_t *client, int err, void *user_data);
+    void (*on_clipboard_data)(wm_client_t *client,
+                              const wm_evt_clipboard_data_t *ev,
+                              const uint8_t *data,
+                              void *user_data);
+    void (*on_clipboard_changed)(wm_client_t *client,
+                                 const wm_evt_clipboard_changed_t *ev,
+                                 void *user_data);
 } wm_callbacks_t;
 
 /* Connection lifecycle and event loop integration */
@@ -65,6 +72,7 @@ int wm_client_get_fd(const wm_client_t *client);
 bool wm_client_is_connected(const wm_client_t *client);
 bool wm_client_has_pending_tx(const wm_client_t *client);
 int wm_client_get_screen_info(const wm_client_t *client, wm_screen_info_t *out_info);
+bool wm_client_has_capability(const wm_client_t *client, uint32_t cap);
 
 /* Non-blocking TX flush and RX dispatch. Return 0 on success, -1 with errno on error. */
 int wm_client_flush(wm_client_t *client);
@@ -95,6 +103,10 @@ int wm_surface_acquire_buffer(wm_surface_t *surface, wm_buffer_t *out_buf);
 int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t count);
 int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf);
 int wm_surface_request_grab(wm_surface_t *surface, uint32_t grab_mask, uint32_t flags);
+
+/* Cross-window UTF-8 text clipboard IPC (requires WM_CAP_CLIPBOARD) */
+int wm_clipboard_set_text(wm_client_t *client, const char *utf8, size_t len);
+int wm_clipboard_request(wm_client_t *client, uint32_t *out_serial);
 
 #ifdef __cplusplus
 }

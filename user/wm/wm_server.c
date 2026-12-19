@@ -662,9 +662,10 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
             return;
         }
         c->greeted = true;
+        c->capabilities = hello.capabilities;
         wm_evt_welcome_t welcome = {
             .server_version = WM_PROTO_VERSION,
-            .capabilities = WM_CAP_SHM_FD,
+            .capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD,
             .screen_width = (uint32_t)srv->scene.screen_w,
             .screen_height = (uint32_t)srv->scene.screen_h,
             .format = WM_FORMAT_XRGB8888,
@@ -698,6 +699,91 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
         wm_evt_pong_t pong = {.serial = ping.serial, .reserved = 0};
         queue_client_frame(srv, client_idx, WM_EVT_PONG, 0,
                            &pong, sizeof(pong));
+        return;
+    }
+
+    case WM_REQ_CLIPBOARD_SET: {
+        if ((c->capabilities & WM_CAP_CLIPBOARD) == 0u) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_CLIPBOARD_SET, 0u);
+            return;
+        }
+        if (hdr->object_id != 0u || hdr->length < sizeof(wm_req_clipboard_set_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_CLIPBOARD_SET, hdr->length);
+            return;
+        }
+        wm_req_clipboard_set_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (req.reserved != 0u ||
+            req.mime_type != WM_CLIP_MIME_TEXT_UTF8 ||
+            req.byte_len > WM_CLIPBOARD_MAX_BYTES ||
+            (hdr->length - (uint32_t)sizeof(req)) != req.byte_len) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                       WM_REQ_CLIPBOARD_SET, req.byte_len);
+            return;
+        }
+        if (req.byte_len > 0u) {
+            memcpy(srv->clipboard_data, payload + sizeof(req), req.byte_len);
+        }
+        srv->clipboard_len = req.byte_len;
+        srv->clipboard_mime = req.mime_type;
+        srv->clipboard_gen++;
+        if (srv->clipboard_gen == 0u) {
+            srv->clipboard_gen = 1u;
+        }
+
+        wm_evt_clipboard_changed_t changed = {
+            .generation = srv->clipboard_gen,
+            .mime_type = srv->clipboard_mime,
+            .byte_len = srv->clipboard_len,
+            .reserved = 0u,
+        };
+        for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+            if (i == client_idx) {
+                continue;
+            }
+            wm_client_conn_t *other = &srv->clients[i];
+            if (other->in_use && other->greeted && !other->drop_requested &&
+                (other->capabilities & WM_CAP_CLIPBOARD) != 0u) {
+                queue_client_frame(srv, i, WM_EVT_CLIPBOARD_CHANGED, 0u,
+                                   &changed, sizeof(changed));
+            }
+        }
+        return;
+    }
+
+    case WM_REQ_CLIPBOARD_GET: {
+        if ((c->capabilities & WM_CAP_CLIPBOARD) == 0u) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_CLIPBOARD_GET, 0u);
+            return;
+        }
+        if (hdr->object_id != 0u || hdr->length != sizeof(wm_req_clipboard_get_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_CLIPBOARD_GET, hdr->length);
+            return;
+        }
+        wm_req_clipboard_get_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (req.reserved != 0u) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                       WM_REQ_CLIPBOARD_GET, req.reserved);
+            return;
+        }
+        uint8_t out_buf[sizeof(wm_evt_clipboard_data_t) + WM_CLIPBOARD_MAX_BYTES];
+        wm_evt_clipboard_data_t ev = {
+            .serial = req.serial,
+            .mime_type = srv->clipboard_mime,
+            .byte_len = srv->clipboard_len,
+            .generation = srv->clipboard_gen,
+        };
+        memcpy(out_buf, &ev, sizeof(ev));
+        if (srv->clipboard_len > 0u) {
+            memcpy(out_buf + sizeof(ev), srv->clipboard_data, srv->clipboard_len);
+        }
+        queue_client_frame(srv, client_idx, WM_EVT_CLIPBOARD_DATA, 0u,
+                           out_buf, (uint32_t)(sizeof(ev) + srv->clipboard_len));
         return;
     }
 

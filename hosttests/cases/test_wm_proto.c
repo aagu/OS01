@@ -171,6 +171,48 @@ static void test_surface_dims_validation(void) {
                                              WM_FORMAT_XRGB8888, WM_MAX_SHM_BYTES + 4u), -1);
 }
 
+static void test_clipboard_abi_and_framing(void) {
+    TEST_SUITE("wm_proto_clipboard");
+    assert_eq(sizeof(wm_req_clipboard_set_t), 16u);
+    assert_eq(sizeof(wm_req_clipboard_get_t), 8u);
+    assert_eq(sizeof(wm_evt_clipboard_data_t), 16u);
+    assert_eq(sizeof(wm_evt_clipboard_changed_t), 16u);
+    assert_true(sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX_PAYLOAD_BYTES);
+
+    const char *msg = "hello os01 workbench";
+    size_t mlen = strlen(msg);
+    uint8_t payload[sizeof(wm_req_clipboard_set_t) + 64];
+    wm_req_clipboard_set_t req = {
+        .mime_type = WM_CLIP_MIME_TEXT_UTF8,
+        .byte_len = (uint32_t)mlen,
+        .serial = 42u,
+        .reserved = 0u,
+    };
+    memcpy(payload, &req, sizeof(req));
+    memcpy(payload + sizeof(req), msg, mlen);
+
+    uint8_t wire[sizeof(wm_msg_hdr_t) + sizeof(payload)];
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame(wire, sizeof(wire), WM_REQ_CLIPBOARD_SET, 0u,
+                                    payload, (uint32_t)(sizeof(req) + mlen), &wlen), 0);
+
+    wm_msg_hdr_t hdr;
+    const uint8_t *out_p = NULL;
+    size_t consumed = 0u;
+    assert_eq(wm_proto_try_decode_frame(wire, wlen, &hdr, &out_p, &consumed), 1);
+    assert_eq(consumed, wlen);
+    assert_eq(hdr.type, WM_REQ_CLIPBOARD_SET);
+    assert_eq(hdr.object_id, 0u);
+    assert_eq(hdr.length, (uint32_t)(sizeof(req) + mlen));
+
+    wm_req_clipboard_set_t dec;
+    memcpy(&dec, out_p, sizeof(dec));
+    assert_eq(dec.mime_type, WM_CLIP_MIME_TEXT_UTF8);
+    assert_eq(dec.byte_len, (uint32_t)mlen);
+    assert_eq(dec.serial, 42u);
+    assert_eq(memcmp(out_p + sizeof(dec), msg, mlen), 0);
+}
+
 int main(void) {
     printf("=== test_wm_proto ===\n");
     test_abi_sizes();
@@ -178,6 +220,7 @@ int main(void) {
     test_malformed_frames();
     test_shm_name_validation();
     test_surface_dims_validation();
+    test_clipboard_abi_and_framing();
     TEST_RESULTS();
     return (__test_stats.failed == 0) ? 0 : 1;
 }
