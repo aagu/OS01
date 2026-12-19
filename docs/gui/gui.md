@@ -636,3 +636,34 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - `qemutests/wm_e2e_test.py` 与 `qemutests/terminal_wm_e2e.py` 均支持 `--arch {x86_64,aarch64}` 与 `--qemu`（`aarch64` 使用 `bochs-display` + `usb_input="direct"` + `modern_virtio_mmio=True`）。
 - `terminal_wm_e2e.py` 新增 Stage 7a（跨窗口复制/粘贴 + 源客户端断连持久化）、7b（`/bin/dte -V` + OSC 52 粘贴 C 源码并 `/bin/tcc` 编译运行）与 7c（`/bin/monitor --windowed --probe` 实时采样与退出）。
 - Make 入口：`make PROFILE=x86_64-clang test-qemu SUITE=wm`、`make PROFILE=x86_64-clang test-qemu SUITE=terminal-wm`、`make PROFILE=aarch64-clang test-aarch64-wm`、`make PROFILE=aarch64-clang test-aarch64-terminal-wm`。
+
+---
+
+## 网络透明 `wm_proto` v2 与主力机原生 SDL2 Viewer（WB-3，2026-12-19）
+
+> 状态：**实现与宿主双套件集成测试 / 双架构 ELF / 目录门禁已落地**。设计文档见 `docs/superpowers/specs/2026-12-19-wb3-wm-proto-network-transport-design.md`，实施计划见 `docs/superpowers/plans/2026-12-19-wb3-wm-proto-network-transport.md`。
+
+### 1. 传输抽象与无显示器远程工作流
+
+- `libwm` 的 `wm_connect()` 同时支持本地 `AF_UNIX`（`NULL` / `/path` / `unix://...`，沿用 v1 零拷贝 SHM 路径零退化）与 TCP 端点（`tcp://<ipv4|localhost>:<port>`，自动协商 `WM_PROTO_VERSION_V2 = 2` 及 `WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS | WM_CAP_CLIPBOARD`）。
+- 当 RPi 5 等目标板未接显示器（`/dev/fb` 未注册、无需运行板端 `user/wm`）时，主力机只需运行原生 `tools/wm-viewer` 并通过 Dropbear SSH 反向端口转发（`ssh -R 127.0.0.1:7100:127.0.0.1:7100 root@<rpi5>`，已开启 `DROPBEAR_SVR_LOCALTCPFWD=1` / `DROPBEAR_SVR_REMOTETCPFWD=1`），在目标板执行 `WM_SOCKET=tcp://127.0.0.1:7100 /bin/terminal --windowed` 或 `/bin/monitor --windowed` 即可在主力机直接以原生窗口渲染并交互操作。
+- 若目标板同时运行本地 `user/wm`，可通过 `wm --listen-tcp 127.0.0.1:7100` 开启可选 TCP 监听，与本地 `AF_UNIX` 客户端并发共存；TCP 客户端严禁 SHM 挂载（统一返回 `WM_ERR_PERMISSION`）并受每客户端 64 MiB inline 像素预算约束。
+
+### 2. LZ4 脏矩形增量帧与双缓冲防残影
+
+- `libwm` 内嵌单 TU `libwm/src/wm_lz4.c`（封装 `thirdpart/lz4/lib/lz4.c` 并隐藏全部 `LZ4_*` 符号，仅导出 `wm_proto_lz4_compress` / `wm_proto_lz4_decompress`，`libwm.so` 保持仅依赖 `/lib/libc.so`）。
+- Inline 模式下 `wm_surface_damage()` 将脏矩形**双槽位同步记录**到 slot 0 与 slot 1，消除双缓冲交替提交时的陈旧像素残影；`wm_surface_commit()` 按最大 60 KiB 水平条带切分，LZ4 压缩严格缩小时发 `WM_PIXEL_ENC_LZ4`，不可压缩噪声自动回退 `WM_PIXEL_ENC_RAW`。
+
+### 3. 主力机原生 Viewer（`tools/wm-viewer/`）构建与运行
+
+- **完整 SDL2 模式**（主力机安装 `libsdl2-dev` / `sdl2`）：
+  ```bash
+  make wm-viewer
+  ./build/tools/wm-viewer/wm-viewer --listen 127.0.0.1:7100
+  ```
+- **Headless / CI 冒烟模式**（无需 SDL2，支持 `--dump-ppm <dir>` 与 `--max-frames <n>`）：
+  ```bash
+  make wm-viewer-headless
+  ./build/tools/wm-viewer/wm-viewer-headless --listen 127.0.0.1:7100 --headless --dump-ppm /tmp/frames --max-frames 1
+  ```
+- **端到端宿主机集成测试**：`hosttests/cases/test_wm_tcp.c`（`gui.wm.tcp_transport`）同时覆盖 `libwm <-> user/wm`（Sub-suite A）与 `libwm <-> wm_viewer_core`（Sub-suite B）。
