@@ -72,6 +72,7 @@ extern void host_exit(int status) __asm__("_exit");
 /* pmm.c external references — host stubs. Mirror what
  * test_page_table_reservation.c provides so the production pmm.o links. */
 int g_log_level = 3;
+int ktest_fault_active(const char *name) { (void)name; return 0; }
 void _log_err_impl(const char *fmt, ...) { (void)fmt; }
 int color_printk(unsigned int FRcolor, unsigned int BKcolor,
                  const char *fmt, ...)

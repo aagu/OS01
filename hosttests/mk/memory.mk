@@ -416,7 +416,7 @@ $(TEST_BLD)/test_early_arena.elf: $(TEST_BLD)/test_early_arena.o \
 
 $(TEST_BLD)/early_arena_exhaust_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/early_arena.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) -DAARCH64_EARLY_ARENA_EXHAUST=1 -c $< -o $@
+	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/test_early_arena_exhaust.o: $(TEST_CASES)/test_early_arena_exhaust.c \
 		$(TEST_INC)/page_table_test_runner.h \
