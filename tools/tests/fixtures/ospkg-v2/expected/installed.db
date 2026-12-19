@@ -1,0 +1,6 @@
+# ospkg-db-v2
+# format=2 target=x86_64-clang arch=x86_64 platform=x86_64-uefi abi=x86_64-sysv snapshot=fixture-local
+init	1.0.0	1	runtime	x86_64	any	x86_64-sysv	user	bdf279bce500ec0fa8fd564c2d19bf9d88bd6aef331738c200513b3118a26fa2	1	protected	-	-	931cd0a2a8ee9d38c3b2a1279fe243460dc4cf17725909fd13cf592f9335e455
+busybox	1.0.0	1	runtime	x86_64	any	x86_64-sysv	user	2ba16b052890415a6c0622225b146f7f026eb9936f735c3ffdc8d6dccfe4947b	2	explicit	-	-	6215eb24c3f1b3ff6825158bfeb2fae6df6ab35e820ec8cf68363bc6edec365c
+libfoo	1.0.0	1	runtime	x86_64	any	x86_64-sysv	lib	334fded5c84a076816f602f8bcad5c1bbec7ed553dcc247643cdbc2704800eff	3	dependency	-	-	984f511bcb4fb4b9425230820413c8a2675fcdc1a156b02d47485a32eea59d67
+app	1.0.0	1	runtime	x86_64	any	x86_64-sysv	user	82aa78bbda75519f2f389b45feefce105f936842de1f92f8150e75c426b76917	4	explicit	libfoo	-	8192564b70da3239e7901218de17990c86901c07e2a2729ed7ef445e38acd392

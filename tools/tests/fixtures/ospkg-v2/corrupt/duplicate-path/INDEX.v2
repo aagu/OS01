@@ -1,0 +1,4 @@
+# ospkg-index-v2
+# format=2 snapshot=fixture-local channel=local target=x86_64-clang arch=x86_64 platform=x86_64-uefi abi=x86_64-sysv
+alpha	1.0.0	1	runtime	x86_64	any	x86_64-sysv	user	487	0e32087e2a22cb49d5cf6d9e66e1499e6c2cdede44ed0d27550a0ba0d80cdc82	objects/sha256/0e32087e2a22cb49d5cf6d9e66e1499e6c2cdede44ed0d27550a0ba0d80cdc82	-	-	ce43f383934ca00611e3adc30353b3969bd003dfbd9e9dd1e36e3b9d2a2ae703
+beta	1.0.0	1	runtime	x86_64	any	x86_64-sysv	user	487	56b70c2202a31528aca75cd6e12dbef385c170d3709f80a870be1a0f789a9193	objects/sha256/56b70c2202a31528aca75cd6e12dbef385c170d3709f80a870be1a0f789a9193	-	-	2ece81464bbe4f918ce77160bb93410129a01eda4db61ebaf1f90be3e551f4a4

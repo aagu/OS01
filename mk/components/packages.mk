@@ -19,10 +19,26 @@ PKG_LOCK ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/config/packages.lock,$
 PKG_IMAGE_SET_DIR ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/config/image-sets,$(OS01_ROOT)/config/image-sets)
 PKG_CACHE ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/cache,)
 GOAL ?= image
-IMAGE_SET ?= base
+# Migration default stays the compatible set (design §6); product entry points
+# and tests select base/desktop/ssh/dev/games/test-* explicitly.
+IMAGE_SET ?= compat
 EXTRA_PKGS ?=
 PKG_SOURCES_DIR ?= $(OS01_PKG_SOURCES)
 PKG_SOURCE_DIR ?= $(OS01_PKG_SOURCE_DIR)
+PKG_ARCH_DIR := $(SDK_ARCH_DIR)
+PKG_TARGET_PLATFORM := $(if $(filter aarch64%,$(TARGET_TRIPLE)),$(if $(AARCH64_PLATFORM),$(AARCH64_PLATFORM),qemu-virt),x86_64-uefi)
+PKG_TARGET_ABI := $(RUNTIME_ABI_user)
+PKG_NATIVE_RECIPES_DIR ?= $(OS01_ROOT)/config/packages
+PKG_EXTERNAL_CONFIG ?= $(OS01_ROOT)/config/packages/external.json
+PKG_PRODUCTION_SET_DIR ?= $(OS01_ROOT)/config/image-sets
+PKG_V2_CONFIG_FILES := $(wildcard $(PKG_NATIVE_RECIPES_DIR)/*/recipe.json) $(PKG_EXTERNAL_CONFIG) $(wildcard $(PKG_PRODUCTION_SET_DIR)/*.json)
+
+# Convert tools/pkg/native.py prereqs tokens into concrete Make prerequisites.
+pkg_map_prereq = $(if $(filter @prereq-error,$(1)),__pkg_prereq_error__,$(if $(filter @stamp:sysroot,$(1)),$(SYSROOT_STAMP),$(if $(filter @stamp:doom-notice,$(1)),$(BUILD_DIR)/doom-notice/.doom_notice.stamp,$(if $(filter @stamp:doom-assets,$(1)),$(BUILD_DIR)/doom-assets/.doom_assets.stamp,$(if $(filter @stamp:%,$(1)),$(PKG_STAMP_DIR)/$(patsubst @stamp:%,%,$(1)).stamp,$(1))))))
+pkg_map_prereqs = $(foreach t,$(1),$(call pkg_map_prereq,$(t)))
+define pkg_v2_prereqs_shell
+$(shell $(HOST_PYTHON3) "$(OS01_ROOT)/tools/pkg/native.py" prereqs --recipes-dir "$(PKG_NATIVE_RECIPES_DIR)" --external-config "$(PKG_EXTERNAL_CONFIG)" --set-dir "$(PKG_PRODUCTION_SET_DIR)" --set "$(IMAGE_SET)" --arch "$(PKG_ARCH_DIR)" --artifact-dir "$(USER_ARTIFACT_DIR)" --sysroot "$(SYSROOT)" --source-root "$(OS01_ROOT)" --build-dir "$(BUILD_DIR)")
+endef
 
 # The build-contract fixture profile aliases x86_64-clang's lock target.
 PKG_LOCK_TARGET := $(if $(filter x86_64-clang-fixture,$(PROFILE)),x86_64-clang,$(PROFILE))
@@ -30,8 +46,8 @@ PKG_LOCK_TARGET := $(if $(filter x86_64-clang-fixture,$(PROFILE)),x86_64-clang,$
 # Per-package source mode from config/packages.lock.  An unreadable or
 # malformed lock leaves these empty and userland components raise an explicit
 # error rather than falling back to legacy inputs.
-PKG_SQLITE3_SOURCE := $(shell python3 "$(OS01_ROOT)/tools/pkg/lock_query.py" --lock "$(PKG_LOCK)" --target "$(PKG_LOCK_TARGET)" --package sqlite3 --field source 2>/dev/null)
-PKG_DTE_SOURCE := $(shell python3 "$(OS01_ROOT)/tools/pkg/lock_query.py" --lock "$(PKG_LOCK)" --target "$(PKG_LOCK_TARGET)" --package dte --field source 2>/dev/null)
+PKG_SQLITE3_SOURCE := $(shell $(HOST_PYTHON3) "$(OS01_ROOT)/tools/pkg/lock_query.py" --lock "$(PKG_LOCK)" --target "$(PKG_LOCK_TARGET)" --package sqlite3 --field source 2>/dev/null)
+PKG_DTE_SOURCE := $(shell $(HOST_PYTHON3) "$(OS01_ROOT)/tools/pkg/lock_query.py" --lock "$(PKG_LOCK)" --target "$(PKG_LOCK_TARGET)" --package dte --field source 2>/dev/null)
 
 .PHONY: pkg-explain
 pkg-explain:

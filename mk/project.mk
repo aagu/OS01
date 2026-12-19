@@ -6,6 +6,8 @@
 # Can also be invoked standalone for profile introspection:
 #   make -f mk/project.mk PROFILE=<name> -n
 
+include $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)/mk/host-python.mk
+
 PROFILE ?= x86_64-clang
 # Offline builds use only local caches/sources and fail on any downloader.
 OFFLINE ?= 0

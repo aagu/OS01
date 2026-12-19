@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "case",
+  "require_init": false,
+  "roots": [
+    "alpha",
+    "beta"
+  ]
+}

@@ -16,6 +16,7 @@ include $(OS01_PROFILE_FILE)
 
 # Resolve selected cases from generated metadata before loading subsystem
 # rules; narrow selections only load the rule files their cases need.
+include $(OS01_ROOT)/mk/host-python.mk
 include $(OS01_ROOT)/mk/generated/test-scope.mk
 include $(OS01_ROOT)/mk/tests/host-selection.mk
 

@@ -1,0 +1,15 @@
+{
+  "allow_test_payload": false,
+  "format": 1,
+  "goal": "image",
+  "name": "test-suite",
+  "roots": [
+    "base-files",
+    "init",
+    "libc",
+    "busybox",
+    "ospkg",
+    "fand",
+    "tests"
+  ]
+}

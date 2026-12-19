@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "packages": {
+    "dte": {
+      "conflicts": [],
+      "depends": [],
+      "description": "dte text editor",
+      "domain": "runtime",
+      "license": "GPL-2.0-or-later",
+      "only_arch": [
+        "x86_64",
+        "aarch64"
+      ],
+      "package": "dte",
+      "protected": false,
+      "revision": 1,
+      "stage": "dte",
+      "type": "user",
+      "version": "1.11.1"
+    },
+    "sqlite3": {
+      "conflicts": [],
+      "depends": [],
+      "description": "SQLite command line shell",
+      "domain": "runtime",
+      "license": "Public-Domain",
+      "only_arch": [
+        "x86_64",
+        "aarch64"
+      ],
+      "package": "sqlite3",
+      "protected": false,
+      "revision": 1,
+      "stage": "sqlite3",
+      "type": "user",
+      "version": "3.55.0"
+    }
+  }
+}

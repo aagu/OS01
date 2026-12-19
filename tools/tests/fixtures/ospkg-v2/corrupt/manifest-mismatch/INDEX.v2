@@ -1,0 +1,3 @@
+# ospkg-index-v2
+# format=2 snapshot=fixture-local channel=local target=x86_64-clang arch=x86_64 platform=x86_64-uefi abi=x86_64-sysv
+beta	1.0.0	1	runtime	x86_64	any	x86_64-sysv	user	516	397e7c72ebe10ef8a37be9dd7cfcecbecc97378bb74931bbbb6d4a15464edfbb	objects/sha256/397e7c72ebe10ef8a37be9dd7cfcecbecc97378bb74931bbbb6d4a15464edfbb	-	-	bab95dcaf0e8ffd2801ac2164d9246cbf3f06953400b39ef4efaed87bfea6781

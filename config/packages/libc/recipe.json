@@ -1,0 +1,38 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [],
+  "description": "OS01 dynamic linker and C runtime",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/ldso.elf",
+      "mode": "0755",
+      "path": "/lib/ld.so"
+    },
+    {
+      "from": "artifact/libc.so",
+      "mode": "0755",
+      "path": "/lib/libc.so"
+    },
+    {
+      "from": "artifact/libm.so",
+      "mode": "0755",
+      "path": "/lib/libm.so"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "libc",
+  "protected": true,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "lib",
+  "version": "0.1.0"
+}

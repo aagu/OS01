@@ -1,0 +1,40 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [
+    "libc"
+  ],
+  "description": "OS01 graphics and windowing runtime libraries",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/libgfx.so",
+      "mode": "0755",
+      "path": "/lib/libgfx.so"
+    },
+    {
+      "from": "artifact/libgui.so",
+      "mode": "0755",
+      "path": "/lib/libgui.so"
+    },
+    {
+      "from": "artifact/libwm.so",
+      "mode": "0755",
+      "path": "/lib/libwm.so"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "libgui",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "lib",
+  "version": "0.1.0"
+}

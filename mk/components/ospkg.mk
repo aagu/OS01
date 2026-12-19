@@ -124,10 +124,39 @@ ospkg: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(OSPKG_BIN))
 
 ospkg-compress: $(OSPKG_HOST_COMPRESS)
 
-PKG_REPO_OUT    ?= $(OS01_ROOT)/build/pkg-repo
+PKG_FORMAT      ?= 1
+REPO_OUT        ?=
+PKG_REPO_OUT    ?= $(if $(strip $(REPO_OUT)),$(REPO_OUT),$(OS01_ROOT)/build/pkg-repo)
 PKG_VERSION     ?= 0.1.0
 PKG_COMPRESSION ?= zstd
 
+ifeq ($(PKG_FORMAT),2)
+PKG_FMT2_PREREQ_RAW := $(call pkg_v2_prereqs_shell)
+ifneq ($(filter @prereq-error,$(PKG_FMT2_PREREQ_RAW)),)
+$(error package selection failed for PKG_FORMAT=2 IMAGE_SET=$(IMAGE_SET))
+endif
+PKG_FMT2_DEPS := $(call pkg_map_prereqs,$(PKG_FMT2_PREREQ_RAW)) $(PKG_V2_CONFIG_FILES) $(PKG_LOCK) \
+	  $(OS01_ROOT)/scripts/mk_pkg_repo.py $(wildcard $(OS01_ROOT)/tools/pkg/*.py)
+pkg-repo: $(PKG_FMT2_DEPS) $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HOST_COMPRESS))
+	@python3 $(OS01_ROOT)/scripts/mk_pkg_repo.py \
+	  --format 2 \
+	  --build-dir "$(BUILD_DIR)" \
+	  --arch "$(PKG_ARCH_DIR)" \
+	  --platform "$(PKG_TARGET_PLATFORM)" \
+	  --abi "$(PKG_TARGET_ABI)" \
+	  --profile "$(PROFILE)" \
+	  --artifact-dir "$(USER_ARTIFACT_DIR)" \
+	  --sysroot "$(SYSROOT)" \
+	  --source-root "$(OS01_ROOT)" \
+	  --recipes-dir "$(PKG_NATIVE_RECIPES_DIR)" \
+	  --external-config "$(PKG_EXTERNAL_CONFIG)" \
+	  --set-dir "$(PKG_PRODUCTION_SET_DIR)" \
+	  --set "$(IMAGE_SET)" \
+	  --lock "$(PKG_LOCK)" \
+	  --compression "$(PKG_COMPRESSION)" \
+	  --compressor "$(OSPKG_HOST_COMPRESS)" \
+	  --output "$(PKG_REPO_OUT)"
+else
 pkg-repo: $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HOST_COMPRESS))
 	@python3 $(OS01_ROOT)/scripts/mk_pkg_repo.py \
 	  --build-dir "$(BUILD_DIR)" \
@@ -137,3 +166,4 @@ pkg-repo: $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HOST_COMPRESS))
 	  --compression "$(PKG_COMPRESSION)" \
 	  --compressor "$(OSPKG_HOST_COMPRESS)" \
 	  --output "$(PKG_REPO_OUT)"
+endif

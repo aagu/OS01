@@ -1,0 +1,30 @@
+dir	/bin
+dir	/etc
+dir	/home
+dir	/lib
+dir	/opt
+dir	/usr
+dir	/var
+dir	/etc/dropbear
+dir	/opt/test
+dir	/usr/share
+dir	/var/lib
+dir	/usr/share/licenses
+dir	/var/lib/pkg
+dir	/usr/share/licenses/app
+dir	/var/lib/pkg/files
+file	/bin/app	/tmp/tmp7j6up4jj/staging/bin/app	0755
+file	/bin/busybox	/tmp/tmp7j6up4jj/staging/bin/busybox	0755
+file	/bin/init	/tmp/tmp7j6up4jj/staging/bin/init	0755
+file	/etc/app.conf	/tmp/tmp7j6up4jj/staging/etc/app.conf	0644
+file	/etc/inittab	/tmp/tmp7j6up4jj/staging/etc/inittab	0644
+file	/lib/libfoo.so	/tmp/tmp7j6up4jj/staging/lib/libfoo.so	0755
+file	/usr/share/licenses/app/LICENSE	/tmp/tmp7j6up4jj/staging/usr/share/licenses/app/LICENSE	0644
+file	/var/lib/pkg/files/app.list	/tmp/tmp7j6up4jj/staging/var/lib/pkg/files/app.list	0644
+file	/var/lib/pkg/files/busybox.list	/tmp/tmp7j6up4jj/staging/var/lib/pkg/files/busybox.list	0644
+file	/var/lib/pkg/files/init.list	/tmp/tmp7j6up4jj/staging/var/lib/pkg/files/init.list	0644
+file	/var/lib/pkg/files/libfoo.list	/tmp/tmp7j6up4jj/staging/var/lib/pkg/files/libfoo.list	0644
+file	/var/lib/pkg/installed.db	/tmp/tmp7j6up4jj/staging/var/lib/pkg/installed.db	0644
+file	/var/lib/pkg/system.list	/tmp/tmp7j6up4jj/staging/var/lib/pkg/system.list	0644
+symlink	/bin/echo	busybox
+symlink	/bin/sh	busybox

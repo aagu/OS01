@@ -7,6 +7,175 @@
       "channel": "local",
       "mode": "release",
       "packages": {
+        "apps": {
+          "outputs": {
+            "apps": {
+              "build_edges": [
+                "libc",
+                "libgui"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
+                  "fingerprint": "5d638537d32356c1081a238ee6636d532c284e852fbc95df207529e83bc7e56c",
+                  "name": "libc"
+                },
+                {
+                  "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
+                  "fingerprint": "6a0f6c4c0848ae53aa9eb8a6e3199b6584f80a29a2dfdaaac2fa9726e8337fcd",
+                  "name": "libgui"
+                }
+              ],
+              "digest": "8ff76f52dece7ce91ccb74901c5842e54c73619c0f60cac04554b79eff23d820",
+              "fingerprint": "f68ed8fa5b1760cc2f1bb6d524315ce8222b65d6bdad88be338a9fe7160b7d89",
+              "runtime_edges": [
+                "libc",
+                "libgui"
+              ],
+              "size": 49600
+            }
+          },
+          "recipe_digest": "7c616add2b597bdf23412261404b0044e42ea370277d028db71ab6270079fc2a",
+          "recipe_path": "config/packages/apps",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "7ca0a0a10e644e47f7d41971cde182ad3dcc03a6fa9e8d0631dfea83e85f55eb",
+          "version": "0.1.0"
+        },
+        "base-files": {
+          "outputs": {
+            "base-files": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "208dffa511c5e7291e6a8b61448b53b5bfc107899a0acd88abe8d9154097c2cf",
+              "fingerprint": "2e0be7ba0741848edaf48341342b0bb9c6d7fde9fbae2dd963776d5132695279",
+              "runtime_edges": [],
+              "size": 739
+            }
+          },
+          "recipe_digest": "6747ab73cfe35a1fd4b4025e300f44268cfb0bc011cf4ad27afa478a0f22fbf9",
+          "recipe_path": "config/packages/base-files",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "9523f0f88d832ac80caa7400d640d02e3f72cc2024ff1d0a6be2f7f1abd29564",
+          "version": "0.1.0"
+        },
+        "busybox": {
+          "outputs": {
+            "busybox": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "ff0579b936adc087ef04d93b2f3c00ff3c782253029e2091d286904bd12e8bd0",
+              "fingerprint": "d2f42cc3d117462bfa56dbd1dd1c111383e1c2802fb6e87909480627c7b441d8",
+              "runtime_edges": [],
+              "size": 273350
+            }
+          },
+          "recipe_digest": "7955bda7bcb24a903908477def332507c525940a838bb7ce0253a229f105fcbd",
+          "recipe_path": "config/packages/busybox",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "19fe5ceae94d18273549c1e7098265fc968a64e5781be607f8ca1b12b90e8a30",
+          "version": "1.36.1"
+        },
+        "desktop": {
+          "outputs": {
+            "desktop": {
+              "build_edges": [
+                "libgui",
+                "libc",
+                "busybox"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
+                  "fingerprint": "6a0f6c4c0848ae53aa9eb8a6e3199b6584f80a29a2dfdaaac2fa9726e8337fcd",
+                  "name": "libgui"
+                },
+                {
+                  "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
+                  "fingerprint": "5d638537d32356c1081a238ee6636d532c284e852fbc95df207529e83bc7e56c",
+                  "name": "libc"
+                },
+                {
+                  "digest": "ff0579b936adc087ef04d93b2f3c00ff3c782253029e2091d286904bd12e8bd0",
+                  "fingerprint": "d2f42cc3d117462bfa56dbd1dd1c111383e1c2802fb6e87909480627c7b441d8",
+                  "name": "busybox"
+                }
+              ],
+              "digest": "5d1e6dd633f5f58f0eff8ed4643343e91732b028e3032e7d2d60b5ac87ec188c",
+              "fingerprint": "7c91b9c6c036fd2d48b5df894685b434678f1ab09f79e22c22c61bf33fffdf0d",
+              "runtime_edges": [
+                "libgui",
+                "libc",
+                "busybox"
+              ],
+              "size": 292242
+            }
+          },
+          "recipe_digest": "78da5c0178bcc8bc6de2f787f07c7941669d1ef227054ba03be856985d4ff606",
+          "recipe_path": "config/packages/desktop",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "3ed6d8dde430df56faf6b3470add3ad3cc99eeccf6cc7fbc1d37db092fdcabb7",
+          "version": "0.1.0"
+        },
+        "dev": {
+          "outputs": {
+            "dev": {
+              "build_edges": [
+                "libc"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
+                  "fingerprint": "5d638537d32356c1081a238ee6636d532c284e852fbc95df207529e83bc7e56c",
+                  "name": "libc"
+                }
+              ],
+              "digest": "cf84dcef2548414488bb9bd05b1a58be44fc39fd94c475d86f5c1cfdde697c85",
+              "fingerprint": "46b893c81b92b7720eeb9ede2c9638621d4ee4e706c8663edd8202c9b173837c",
+              "runtime_edges": [
+                "libc"
+              ],
+              "size": 379387
+            }
+          },
+          "recipe_digest": "7c930c0e135c6bbf05f5a1434843dc7a2d9b2a4504bbd0ca6093f48fa31b9606",
+          "recipe_path": "config/packages/dev",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "6e9937c1bd0487e6d4cd6f11e764dd15a878c6a13ba4aada85e4cb94c60a9f37",
+          "version": "0.1.0"
+        },
+        "dropbear": {
+          "outputs": {
+            "dropbear": {
+              "build_edges": [
+                "busybox"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "ff0579b936adc087ef04d93b2f3c00ff3c782253029e2091d286904bd12e8bd0",
+                  "fingerprint": "d2f42cc3d117462bfa56dbd1dd1c111383e1c2802fb6e87909480627c7b441d8",
+                  "name": "busybox"
+                }
+              ],
+              "digest": "2df493700d393a65cc0583108e096c9ad247ed715c2c422e2ab3a3bf1aa43408",
+              "fingerprint": "3b605f5c83c44aaf1a1660fde5e28841790a1ce5f0200c96ea02f609bac7b4cd",
+              "runtime_edges": [
+                "busybox"
+              ],
+              "size": 126829
+            }
+          },
+          "recipe_digest": "27ce6fd32b6951c4ee71ad7fa0656ca5cd6c12ba20fb6a9efd24ad5a1fab6fb5",
+          "recipe_path": "config/packages/dropbear",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "765ac86a52df3afbbe26e08cd9bd4b4e82106cfe38805bbe0a01bee7b5b46eca",
+          "version": "2024.86.0"
+        },
         "dte": {
           "outputs": {
             "dte": {
@@ -33,6 +202,95 @@
           "source_digest": "f3c7f57d74bfaf2337cb9f5b4fe123217410d2d360c7d8163f480e4cce2099c9",
           "version": "1.11.1"
         },
+        "fand": {
+          "outputs": {
+            "fand": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "860849d1eaaf83af99ae6b210106d44e89c404143ba0687facc31413f387b145",
+              "fingerprint": "b65f47441429440a9202617e9073e35d706222dc7a7eef164be1bf0d04c0624e",
+              "runtime_edges": [],
+              "size": 31746
+            }
+          },
+          "recipe_digest": "b487e12683f7ab4dd6f1caca3ddffd68a9fbd6d2381a2d9fc30ed2c8bb10e142",
+          "recipe_path": "config/packages/fand",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "82526d8a2228e09ebf43abca8df1cf669d8003c4a74cbacd132595a85014b9b5",
+          "version": "0.1.0"
+        },
+        "games": {
+          "outputs": {
+            "games": {
+              "build_edges": [
+                "libgui",
+                "libc"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
+                  "fingerprint": "6a0f6c4c0848ae53aa9eb8a6e3199b6584f80a29a2dfdaaac2fa9726e8337fcd",
+                  "name": "libgui"
+                },
+                {
+                  "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
+                  "fingerprint": "5d638537d32356c1081a238ee6636d532c284e852fbc95df207529e83bc7e56c",
+                  "name": "libc"
+                }
+              ],
+              "digest": "adb4b12d2a875221d3b553009161622c95500d171a30114ac5e7b11df78c246f",
+              "fingerprint": "7484417f5691903f20b5eba8c28c917ae06b83cad89664986041261c02f5e19d",
+              "runtime_edges": [
+                "libgui",
+                "libc"
+              ],
+              "size": 276679
+            }
+          },
+          "recipe_digest": "12ee80c77cf3e1296bc05710ada054b600614280d71d5b291c930aab75d94c8b",
+          "recipe_path": "config/packages/games",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "93b44541c852e69317edf9ecfbd12c555b7b6f761a4333b1a3e2c936a60ffc08",
+          "version": "0.1.0"
+        },
+        "init": {
+          "outputs": {
+            "init": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "be67d471f88106abf5fe4702721bef4c6ca2adbf2e636ac9588789516e339ce6",
+              "fingerprint": "faa977fe76b99f0fbef0627050086def3ff137d8d929957883bd956a1dbb2c4c",
+              "runtime_edges": [],
+              "size": 32037
+            }
+          },
+          "recipe_digest": "5eb62e9664a26048154f3a68401b319dfcd72ac7024e11e1bfdd8e9208fb2cc4",
+          "recipe_path": "config/packages/init",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "3b84671c791d270b30e34896120a9fc039c2c488421d008fd6971d558147e68a",
+          "version": "0.1.0"
+        },
+        "libc": {
+          "outputs": {
+            "libc": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
+              "fingerprint": "5d638537d32356c1081a238ee6636d532c284e852fbc95df207529e83bc7e56c",
+              "runtime_edges": [],
+              "size": 86409
+            }
+          },
+          "recipe_digest": "8758b31587e33f60f455be81bd3f89839702e28c10dc3ad4e0b148f2bc04c4ab",
+          "recipe_path": "config/packages/libc",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "ccd37290393196c636bdcdb629d7254460a02e75c357acd567918cfbf0ae9169",
+          "version": "0.1.0"
+        },
         "libc-dev": {
           "outputs": {
             "libc-dev": {
@@ -49,6 +307,52 @@
           "source": "native",
           "source_digest": "3d6082590658aa5894639f3f5b32e1c47a3407968f991d19f0cc61677324b6da",
           "version": "0.1.0"
+        },
+        "libgui": {
+          "outputs": {
+            "libgui": {
+              "build_edges": [
+                "libc"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
+                  "fingerprint": "5d638537d32356c1081a238ee6636d532c284e852fbc95df207529e83bc7e56c",
+                  "name": "libc"
+                }
+              ],
+              "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
+              "fingerprint": "6a0f6c4c0848ae53aa9eb8a6e3199b6584f80a29a2dfdaaac2fa9726e8337fcd",
+              "runtime_edges": [
+                "libc"
+              ],
+              "size": 119704
+            }
+          },
+          "recipe_digest": "84ffbb90b6072966cc27723e317ae89cc0864ae39777bdf97cb536d733821263",
+          "recipe_path": "config/packages/libgui",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "2066a4e82e558d1934c3e051f1f7e4cbba376f46e134c31d4232654e3f80d04c",
+          "version": "0.1.0"
+        },
+        "ospkg": {
+          "outputs": {
+            "ospkg": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "ca4a74dacfa7d04fb7da339a161741607965a5021faba6fd035d4774a1946160",
+              "fingerprint": "bcbf87f0c316f97e45ba1d472f937fd5e84e1b0f69d34fc88f8ff3a6e83b82f9",
+              "runtime_edges": [],
+              "size": 199153
+            }
+          },
+          "recipe_digest": "bc62bbd6d1003b04bca668ff3b590e6ff45d8110c9ec034af6829efc3527aa96",
+          "recipe_path": "config/packages/ospkg",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "e9c95af4502ecc92404e2064e2d7af483fa2708b046c5641dcadf14b5d19ed94",
+          "version": "0.2.0"
         },
         "sqlite3": {
           "outputs": {
@@ -97,12 +401,47 @@
           "source": "external",
           "source_digest": "4bd426d4553c9fb564c86ce9324a1b1dc052b419c6b795c434a16107b1ae89d7",
           "version": "3.55.0"
+        },
+        "tests": {
+          "outputs": {
+            "tests": {
+              "build_edges": [
+                "libc",
+                "libgui"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
+                  "fingerprint": "5d638537d32356c1081a238ee6636d532c284e852fbc95df207529e83bc7e56c",
+                  "name": "libc"
+                },
+                {
+                  "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
+                  "fingerprint": "6a0f6c4c0848ae53aa9eb8a6e3199b6584f80a29a2dfdaaac2fa9726e8337fcd",
+                  "name": "libgui"
+                }
+              ],
+              "digest": "41ee0c3f906c2ccfa067e2efe4c793829ab01558908693819f6a6da69e49cbc5",
+              "fingerprint": "20f3766fe917c575e57354a144957715868e72a29237693ce0e435d045a702bc",
+              "runtime_edges": [
+                "libc",
+                "libgui"
+              ],
+              "size": 266200
+            }
+          },
+          "recipe_digest": "792f64b00d25d2d4c1fe29734eea8a509ee34e9264f98cd82e8c47d43e491f5f",
+          "recipe_path": "config/packages/tests",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "1c43bed75c52705f1ec90a0b2e541cdb652408c2cc05d684fcdff6dd8f40912b",
+          "version": "0.1.0"
         }
       },
       "platform": "qemu-virt",
       "recipes_commit": "15276dd4dac801229334278e272ec01581579623",
       "sdk_sha256": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-      "snapshot": "local-pilot-2026-12-19",
+      "snapshot": "local-v2-2026-12-19",
       "target": "aarch64-none-elf",
       "variant": "normal"
     },
@@ -112,6 +451,175 @@
       "channel": "local",
       "mode": "release",
       "packages": {
+        "apps": {
+          "outputs": {
+            "apps": {
+              "build_edges": [
+                "libc",
+                "libgui"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
+                  "fingerprint": "f4c1fe3eb0a08a6a6c86a31c0ba6b808f3f93a92590f930a8bc25515306029fd",
+                  "name": "libc"
+                },
+                {
+                  "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
+                  "fingerprint": "80c6f4dc67e8df0f2700dbbe89d3b2890b35d58e5fbd8e94d17d57acfe792180",
+                  "name": "libgui"
+                }
+              ],
+              "digest": "082d362d830a87031c3fc512b7765ddfe5bb7a867ac0415ced28029550f164f2",
+              "fingerprint": "04c9d022c7966abe2481beca200d8eacb2490a433fadfbd1e8477f88cf589136",
+              "runtime_edges": [
+                "libc",
+                "libgui"
+              ],
+              "size": 57484
+            }
+          },
+          "recipe_digest": "7c616add2b597bdf23412261404b0044e42ea370277d028db71ab6270079fc2a",
+          "recipe_path": "config/packages/apps",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "7ca0a0a10e644e47f7d41971cde182ad3dcc03a6fa9e8d0631dfea83e85f55eb",
+          "version": "0.1.0"
+        },
+        "base-files": {
+          "outputs": {
+            "base-files": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "1c343e00834ca9bd4b682b8124ed837871854268d71a21cd82c3a907d86ce542",
+              "fingerprint": "ebedb76f58ec0ffce5acea643ab9e0d2cfe8f799aa654ec9c3586cf5746c8c49",
+              "runtime_edges": [],
+              "size": 742
+            }
+          },
+          "recipe_digest": "6747ab73cfe35a1fd4b4025e300f44268cfb0bc011cf4ad27afa478a0f22fbf9",
+          "recipe_path": "config/packages/base-files",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "9523f0f88d832ac80caa7400d640d02e3f72cc2024ff1d0a6be2f7f1abd29564",
+          "version": "0.1.0"
+        },
+        "busybox": {
+          "outputs": {
+            "busybox": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "e3497b799a8d4b3e796d6d2c060951fc40964f115fed9dc37ecd9dc22a111054",
+              "fingerprint": "f4ebb217ef4f8217266ab22a81c5a09610ecb90dfff5c20b2611743f94c19146",
+              "runtime_edges": [],
+              "size": 259433
+            }
+          },
+          "recipe_digest": "7955bda7bcb24a903908477def332507c525940a838bb7ce0253a229f105fcbd",
+          "recipe_path": "config/packages/busybox",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "19fe5ceae94d18273549c1e7098265fc968a64e5781be607f8ca1b12b90e8a30",
+          "version": "1.36.1"
+        },
+        "desktop": {
+          "outputs": {
+            "desktop": {
+              "build_edges": [
+                "libgui",
+                "libc",
+                "busybox"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
+                  "fingerprint": "80c6f4dc67e8df0f2700dbbe89d3b2890b35d58e5fbd8e94d17d57acfe792180",
+                  "name": "libgui"
+                },
+                {
+                  "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
+                  "fingerprint": "f4c1fe3eb0a08a6a6c86a31c0ba6b808f3f93a92590f930a8bc25515306029fd",
+                  "name": "libc"
+                },
+                {
+                  "digest": "e3497b799a8d4b3e796d6d2c060951fc40964f115fed9dc37ecd9dc22a111054",
+                  "fingerprint": "f4ebb217ef4f8217266ab22a81c5a09610ecb90dfff5c20b2611743f94c19146",
+                  "name": "busybox"
+                }
+              ],
+              "digest": "84eb08eadff72bc780e11411f7747dfd04971836aecd7957253f0fd5a797102f",
+              "fingerprint": "e4b5dfd61102e7566aedde74ae32fe1fc200be41fc0249bdcacad2819efe01e8",
+              "runtime_edges": [
+                "libgui",
+                "libc",
+                "busybox"
+              ],
+              "size": 297106
+            }
+          },
+          "recipe_digest": "78da5c0178bcc8bc6de2f787f07c7941669d1ef227054ba03be856985d4ff606",
+          "recipe_path": "config/packages/desktop",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "3ed6d8dde430df56faf6b3470add3ad3cc99eeccf6cc7fbc1d37db092fdcabb7",
+          "version": "0.1.0"
+        },
+        "dev": {
+          "outputs": {
+            "dev": {
+              "build_edges": [
+                "libc"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
+                  "fingerprint": "f4c1fe3eb0a08a6a6c86a31c0ba6b808f3f93a92590f930a8bc25515306029fd",
+                  "name": "libc"
+                }
+              ],
+              "digest": "f6115bc843b96a4fdf6930d643656b16c42eb226b8a8aba36de95534f8d1efd3",
+              "fingerprint": "355508c999baeb876ad9889eaa623abf1e72331000096e52d5605d745cced373",
+              "runtime_edges": [
+                "libc"
+              ],
+              "size": 376432
+            }
+          },
+          "recipe_digest": "7c930c0e135c6bbf05f5a1434843dc7a2d9b2a4504bbd0ca6093f48fa31b9606",
+          "recipe_path": "config/packages/dev",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "6e9937c1bd0487e6d4cd6f11e764dd15a878c6a13ba4aada85e4cb94c60a9f37",
+          "version": "0.1.0"
+        },
+        "dropbear": {
+          "outputs": {
+            "dropbear": {
+              "build_edges": [
+                "busybox"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "e3497b799a8d4b3e796d6d2c060951fc40964f115fed9dc37ecd9dc22a111054",
+                  "fingerprint": "f4ebb217ef4f8217266ab22a81c5a09610ecb90dfff5c20b2611743f94c19146",
+                  "name": "busybox"
+                }
+              ],
+              "digest": "02fd115565c23901a7ac8989a25a2c0228ef4fc45db9faffcb85237de213085e",
+              "fingerprint": "19b330143c61564c3dfe092043b8713dbe5d29807ce3f366c82837086382c2a7",
+              "runtime_edges": [
+                "busybox"
+              ],
+              "size": 123325
+            }
+          },
+          "recipe_digest": "27ce6fd32b6951c4ee71ad7fa0656ca5cd6c12ba20fb6a9efd24ad5a1fab6fb5",
+          "recipe_path": "config/packages/dropbear",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "765ac86a52df3afbbe26e08cd9bd4b4e82106cfe38805bbe0a01bee7b5b46eca",
+          "version": "2024.86.0"
+        },
         "dte": {
           "outputs": {
             "dte": {
@@ -138,6 +646,95 @@
           "source_digest": "f3c7f57d74bfaf2337cb9f5b4fe123217410d2d360c7d8163f480e4cce2099c9",
           "version": "1.11.1"
         },
+        "fand": {
+          "outputs": {
+            "fand": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "87f24793d551616c40a2f11722b2837d9e34d362657c603705f7a3f5cabe32d7",
+              "fingerprint": "a3991ae47bb8c5b84b74d0bbd341a12414d5d02ffe0946aaa8e4b0018833be17",
+              "runtime_edges": [],
+              "size": 31783
+            }
+          },
+          "recipe_digest": "b487e12683f7ab4dd6f1caca3ddffd68a9fbd6d2381a2d9fc30ed2c8bb10e142",
+          "recipe_path": "config/packages/fand",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "82526d8a2228e09ebf43abca8df1cf669d8003c4a74cbacd132595a85014b9b5",
+          "version": "0.1.0"
+        },
+        "games": {
+          "outputs": {
+            "games": {
+              "build_edges": [
+                "libgui",
+                "libc"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
+                  "fingerprint": "80c6f4dc67e8df0f2700dbbe89d3b2890b35d58e5fbd8e94d17d57acfe792180",
+                  "name": "libgui"
+                },
+                {
+                  "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
+                  "fingerprint": "f4c1fe3eb0a08a6a6c86a31c0ba6b808f3f93a92590f930a8bc25515306029fd",
+                  "name": "libc"
+                }
+              ],
+              "digest": "a1625948da822c3d62f8dc58f75c8aa97c9a046dbcccd16ba2052797892169d4",
+              "fingerprint": "0a73729d839f2b1ad8326c66239966cf6fd7a18a1ceac03fc4ce83753500d977",
+              "runtime_edges": [
+                "libgui",
+                "libc"
+              ],
+              "size": 272115
+            }
+          },
+          "recipe_digest": "12ee80c77cf3e1296bc05710ada054b600614280d71d5b291c930aab75d94c8b",
+          "recipe_path": "config/packages/games",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "93b44541c852e69317edf9ecfbd12c555b7b6f761a4333b1a3e2c936a60ffc08",
+          "version": "0.1.0"
+        },
+        "init": {
+          "outputs": {
+            "init": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "5c10b4210534facac607dbcce629a7ca35314db1b9932c9a768084d3667a5e4d",
+              "fingerprint": "6b2bd266af441ee79648dc5fcc0571a7fabb6c53f3d77c380fea627e1f0563af",
+              "runtime_edges": [],
+              "size": 32056
+            }
+          },
+          "recipe_digest": "5eb62e9664a26048154f3a68401b319dfcd72ac7024e11e1bfdd8e9208fb2cc4",
+          "recipe_path": "config/packages/init",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "3b84671c791d270b30e34896120a9fc039c2c488421d008fd6971d558147e68a",
+          "version": "0.1.0"
+        },
+        "libc": {
+          "outputs": {
+            "libc": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
+              "fingerprint": "f4c1fe3eb0a08a6a6c86a31c0ba6b808f3f93a92590f930a8bc25515306029fd",
+              "runtime_edges": [],
+              "size": 86870
+            }
+          },
+          "recipe_digest": "8758b31587e33f60f455be81bd3f89839702e28c10dc3ad4e0b148f2bc04c4ab",
+          "recipe_path": "config/packages/libc",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "ccd37290393196c636bdcdb629d7254460a02e75c357acd567918cfbf0ae9169",
+          "version": "0.1.0"
+        },
         "libc-dev": {
           "outputs": {
             "libc-dev": {
@@ -154,6 +751,52 @@
           "source": "native",
           "source_digest": "c876af6c43e27effe51a3da29ed1f3eaf510fe625fee25e0ea6cbe04696a4fe7",
           "version": "0.1.0"
+        },
+        "libgui": {
+          "outputs": {
+            "libgui": {
+              "build_edges": [
+                "libc"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
+                  "fingerprint": "f4c1fe3eb0a08a6a6c86a31c0ba6b808f3f93a92590f930a8bc25515306029fd",
+                  "name": "libc"
+                }
+              ],
+              "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
+              "fingerprint": "80c6f4dc67e8df0f2700dbbe89d3b2890b35d58e5fbd8e94d17d57acfe792180",
+              "runtime_edges": [
+                "libc"
+              ],
+              "size": 126980
+            }
+          },
+          "recipe_digest": "84ffbb90b6072966cc27723e317ae89cc0864ae39777bdf97cb536d733821263",
+          "recipe_path": "config/packages/libgui",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "2066a4e82e558d1934c3e051f1f7e4cbba376f46e134c31d4232654e3f80d04c",
+          "version": "0.1.0"
+        },
+        "ospkg": {
+          "outputs": {
+            "ospkg": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "2f8c8e888733f45c374962b00ca8bfe7117ffac8861fd92b415e7a8791c975fd",
+              "fingerprint": "542f3a00a753f61dbd59872ee8417a8845a2ddfbe280bc88e1ab21e16ad7600b",
+              "runtime_edges": [],
+              "size": 238549
+            }
+          },
+          "recipe_digest": "bc62bbd6d1003b04bca668ff3b590e6ff45d8110c9ec034af6829efc3527aa96",
+          "recipe_path": "config/packages/ospkg",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "e9c95af4502ecc92404e2064e2d7af483fa2708b046c5641dcadf14b5d19ed94",
+          "version": "0.2.0"
         },
         "sqlite3": {
           "outputs": {
@@ -202,12 +845,47 @@
           "source": "external",
           "source_digest": "4bd426d4553c9fb564c86ce9324a1b1dc052b419c6b795c434a16107b1ae89d7",
           "version": "3.55.0"
+        },
+        "tests": {
+          "outputs": {
+            "tests": {
+              "build_edges": [
+                "libc",
+                "libgui"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
+                  "fingerprint": "f4c1fe3eb0a08a6a6c86a31c0ba6b808f3f93a92590f930a8bc25515306029fd",
+                  "name": "libc"
+                },
+                {
+                  "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
+                  "fingerprint": "80c6f4dc67e8df0f2700dbbe89d3b2890b35d58e5fbd8e94d17d57acfe792180",
+                  "name": "libgui"
+                }
+              ],
+              "digest": "12d927b31cba0f0081610ca755fb581f0eec78fb1a58bbf66f38233cda177e4b",
+              "fingerprint": "fe9750eb629abb0268943b4c36e8ecd6cad38949a1bc15ceab098c0011e672b6",
+              "runtime_edges": [
+                "libc",
+                "libgui"
+              ],
+              "size": 277263
+            }
+          },
+          "recipe_digest": "792f64b00d25d2d4c1fe29734eea8a509ee34e9264f98cd82e8c47d43e491f5f",
+          "recipe_path": "config/packages/tests",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "1c43bed75c52705f1ec90a0b2e541cdb652408c2cc05d684fcdff6dd8f40912b",
+          "version": "0.1.0"
         }
       },
       "platform": "x86_64-uefi",
       "recipes_commit": "15276dd4dac801229334278e272ec01581579623",
       "sdk_sha256": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-      "snapshot": "local-pilot-2026-12-19",
+      "snapshot": "local-v2-2026-12-19",
       "target": "x86_64-unknown-none",
       "variant": "normal"
     }

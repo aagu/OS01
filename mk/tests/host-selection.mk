@@ -26,7 +26,7 @@ HOST_TEST_NEEDS_SYSROOT := $(if $(filter sysroot,$(HOST_TEST_REQUIRED_TOKENS)),1
 HOST_TEST_RULEFILES := $(sort $(foreach id,$(HOST_TEST_SELECTED_IDS),$(HOST_TEST_RULEFILES_$(id))))
 
 ifneq ($(HOST_TEST_MODE),full)
-HOST_SELECTION_CHECK_OUTPUT := $(shell python3 "$(OS01_ROOT)/tools/tests/test_select.py" --root "$(OS01_ROOT)" --validate --scope "$(SCOPE)" --binaries "$(HOST_TEST_BINARIES)" 2>&1)
+HOST_SELECTION_CHECK_OUTPUT := $(shell $(HOST_PYTHON3) "$(OS01_ROOT)/tools/tests/test_select.py" --root "$(OS01_ROOT)" --validate --scope "$(SCOPE)" --binaries "$(HOST_TEST_BINARIES)" 2>&1)
 HOST_SELECTION_CHECK_RC := $(.SHELLSTATUS)
 ifneq ($(HOST_SELECTION_CHECK_RC),0)
 $(error $(HOST_SELECTION_CHECK_OUTPUT))

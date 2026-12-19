@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "valid",
+  "require_init": true,
+  "roots": [
+    "init",
+    "busybox",
+    "app"
+  ]
+}

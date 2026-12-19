@@ -151,6 +151,84 @@ $(DOOM_NOTICE_STAMP): $(DOOM_ENGINE_LICENSE) $(DOOM_ENGINE_MANIFEST) $(DOOM_ENGI
 .PHONY: doom-notice
 doom-notice: $(DOOM_NOTICE_STAMP)
 
+# ── Unified v2 package composition (normal x86_64/aarch64 profiles) ──
+# Normal product images compose a local v2 snapshot selected by IMAGE_SET.
+# Fixture profiles, isolated test variants and the aarch64 selftest keep the
+# legacy manifest path below as the explicit rollback path.
+PKG_COMPOSE_ACTIVE := $(if $(filter x86_64-clang aarch64-clang,$(PROFILE)),$(if $(strip $(IMAGE_VARIANT)$(USER_VARIANT)),,1))
+
+ifeq ($(PKG_COMPOSE_ACTIVE),1)
+
+PKG_IMAGE_META_DIR   := $(IMAGE_DIR)/pkg-image
+PKG_IMAGE_REPO_DIR   := $(BUILD_DIR)/pkg/local-v2/$(IMAGE_SET)-$(PKG_TARGET_PLATFORM)
+PKG_IMAGE_REPO_STAMP := $(PKG_IMAGE_REPO_DIR)/.repository.stamp
+PKG_IMAGE_PREREQ_RAW := $(call pkg_v2_prereqs_shell)
+ifneq ($(filter @prereq-error,$(PKG_IMAGE_PREREQ_RAW)),)
+$(error package prerequisite resolution failed for IMAGE_SET=$(IMAGE_SET) PROFILE=$(PROFILE))
+endif
+PKG_IMAGE_DEPS := $(call pkg_map_prereqs,$(PKG_IMAGE_PREREQ_RAW))
+PKG_IMAGE_RULE_FILES := $(OS01_ROOT)/scripts/mk_pkg_repo.py $(wildcard $(OS01_ROOT)/tools/pkg/*.py) $(OS01_ROOT)/mk/components/packages.mk $(OS01_ROOT)/mk/components/image.mk
+
+ifdef AARCH64_PLATFORM
+PKG_IMAGE_ESP_ARGS := --esp-dir /EFI --esp-dir /EFI/BOOT --esp-file /EFI/BOOT/BOOTAA64.EFI=$(IMAGE_UEFI_APP) --esp-file /kernel.elf=$(IMAGE_KERNEL_SRC) --esp-file /config.txt=$(AARCH64_ESP_CONFIG)
+else
+PKG_IMAGE_ESP_ARGS := --esp-dir /EFI --esp-dir /EFI/BOOT --esp-file /EFI/BOOT/BOOTX64.EFI=$(IMAGE_UEFI_APP) --esp-file /kernel.bin=$(IMAGE_KERNEL_SRC)
+endif
+
+$(PKG_IMAGE_REPO_STAMP): $(PKG_IMAGE_DEPS) $(PKG_V2_CONFIG_FILES) $(PKG_IMAGE_RULE_FILES) $(PKG_LOCK) $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HOST_COMPRESS))
+	@mkdir -p "$(dir $@)"
+	@python3 "$(OS01_ROOT)/scripts/mk_pkg_repo.py" \
+	  --format 2 \
+	  --build-dir "$(BUILD_DIR)" \
+	  --arch "$(PKG_ARCH_DIR)" \
+	  --platform "$(PKG_TARGET_PLATFORM)" \
+	  --abi "$(PKG_TARGET_ABI)" \
+	  --profile "$(PROFILE)" \
+	  --artifact-dir "$(USER_ARTIFACT_DIR)" \
+	  --sysroot "$(SYSROOT)" \
+	  --source-root "$(OS01_ROOT)" \
+	  --recipes-dir "$(PKG_NATIVE_RECIPES_DIR)" \
+	  --external-config "$(PKG_EXTERNAL_CONFIG)" \
+	  --set-dir "$(PKG_PRODUCTION_SET_DIR)" \
+	  --set "$(IMAGE_SET)" \
+	  --lock "$(PKG_LOCK)" \
+	  --compression "$(PKG_COMPRESSION)" \
+	  --compressor "$(OSPKG_HOST_COMPRESS)" \
+	  --output "$(PKG_IMAGE_REPO_DIR)"
+	@touch $@
+
+PKG_IMAGE_COMPOSE_DEPS := $(PKG_IMAGE_REPO_STAMP) $(PKG_V2_CONFIG_FILES) \
+	$(OS01_ROOT)/tools/pkg/compose.py $(OS01_ROOT)/tools/pkg/v2.py $(OS01_ROOT)/tools/pkg/native.py \
+	$(OS01_ROOT)/config/rootfs.mk $(abspath $(INITTAB_FILE)) \
+	$(IMAGE_UEFI_APP) $(IMAGE_KERNEL_SRC) $(if $(AARCH64_PLATFORM),$(AARCH64_ESP_CONFIG))
+
+$(ROOTFS_MANIFEST) $(PKG_IMAGE_META_DIR)/esp.manifest &: $(PKG_IMAGE_COMPOSE_DEPS)
+	@rm -rf "$(ROOTFS_STAGING)" "$(PKG_IMAGE_META_DIR)"
+	@mkdir -p "$(dir $@)" "$(PKG_IMAGE_META_DIR)"
+	@python3 "$(OS01_ROOT)/tools/pkg/compose.py" \
+	  --repo "$(PKG_IMAGE_REPO_DIR)" \
+	  --image-set-dir "$(PKG_PRODUCTION_SET_DIR)" \
+	  --set "$(IMAGE_SET)" \
+	  --profile "$(PROFILE)" \
+	  --arch "$(PKG_ARCH_DIR)" \
+	  --platform "$(PKG_TARGET_PLATFORM)" \
+	  --abi "$(PKG_TARGET_ABI)" \
+	  --staging-dir "$(ROOTFS_STAGING)" \
+	  --out-dir "$(PKG_IMAGE_META_DIR)" \
+	  --manifest "$(ROOTFS_MANIFEST)" \
+	  --inittab-template "$(abspath $(INITTAB_FILE))" \
+	  $(PKG_IMAGE_ESP_ARGS) \
+	  $(if $(filter zstd lz4,$(PKG_COMPRESSION)),--compressor "$(OSPKG_HOST_COMPRESS)",)
+
+$(DISK_IMG): $(ROOTFS_MANIFEST) $(PKG_IMAGE_META_DIR)/esp.manifest $(IMAGE_UEFI_APP) $(HOST_MKDISK) $(IMAGE_KERNEL_ARTIFACT) $(IMAGE_EXTRA_DEPS)
+	@$(MAKE) -C tools check-deps HOST_TOOLS_DIR=$(BUILD_DIR)/host-tools
+	@mkdir -p "$(dir $@)" "$(dir $@)tmp"
+	@$(HOST_MKDISK) --output $@ --temp-dir $(dir $@)tmp \
+	  --rootfs-manifest $(ROOTFS_MANIFEST) \
+	  --esp-manifest $(PKG_IMAGE_META_DIR)/esp.manifest
+
+else
+
 ifeq ($(if $(AARCH64_PLATFORM),$(IMAGE_VARIANT)),selftest)
 
 AARCH64_SELFTEST_MARKER := $(IMAGE_DIR)/vfs-selftest.txt
@@ -174,7 +252,7 @@ else
 ROOTFS_INPUTS_STAMP := $(IMAGE_DIR)/rootfs.inputs
 $(ROOTFS_INPUTS_STAMP): FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' $(ROOTFS_FILES) $(ROOTFS_SYMLINKS) > $@.tmp
+	@printf '%s\n' $(ROOTFS_DIRS) $(ROOTFS_FILES) $(ROOTFS_SYMLINKS) > $@.tmp
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
 
 ROOTFS_MANIFEST_DEPS := $(ROOTFS_INPUTS_STAMP) $(OS01_ROOT)/config/rootfs.mk $(OS01_ROOT)/config/profile \
@@ -188,6 +266,7 @@ $(ROOTFS_MANIFEST): $(ROOTFS_MANIFEST_DEPS)
 	@rm -rf $(ROOTFS_STAGING)
 	@mkdir -p $(ROOTFS_STAGING) $(dir $@)
 	@rm -f $@.tmp
+	@for dir in $(ROOTFS_DIRS); do printf 'dir\t%s\n' "$$dir" >> $@.tmp; done
 	@for item in $(ROOTFS_FILES); do \
 	  dest=$${item%%=*}; \
 	  rest=$${item#*=}; \
@@ -219,6 +298,8 @@ $(DISK_IMG): $(ROOTFS_MANIFEST) $(IMAGE_UEFI_APP) $(HOST_MKDISK) $(IMAGE_KERNEL_
 	@$(HOST_MKDISK) --output $@ --efi $(IMAGE_UEFI_APP) \
 	  --temp-dir $(dir $@)tmp --rootfs-manifest $(ROOTFS_MANIFEST) \
 	  --esp-kernel-src $(IMAGE_KERNEL_SRC) $(IMAGE_MKDISK_EXTRA_ARGS)
+
+endif
 
 # Project-root disk.img is a one-way, content-guarded copy of the NORMAL
 # image (legacy entry point) — never the variant image, regardless of

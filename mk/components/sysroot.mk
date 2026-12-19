@@ -405,7 +405,7 @@ SQLITE3_STAGING := $(STAGING_DIR)/sqlite3
 $(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/sqlite3.stamp FORCE
 	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
 	@src="$(PKG_PKG_ROOT)/sqlite3/sqlite3-dev"; \
-	digest=$$( { sha256sum "$$src/usr/lib/libsqlite3.a" "$$src/usr/include/sqlite3.h" "$$src/usr/include/sqlite3ext.h" "$(PKG_LOCK)"; } | sha256sum | cut -d' ' -f1 ); \
+	digest=$$( { sha256sum "$$src/usr/lib/libsqlite3.a" "$$src/usr/include/sqlite3.h" "$$src/usr/include/sqlite3ext.h"; } | sha256sum | cut -d' ' -f1 ); \
 	old=""; \
 	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
 	if [ "$$digest" != "$$old" ] || [ ! -d "$(SQLITE3_STAGING)" ]; then \

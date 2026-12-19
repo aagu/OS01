@@ -1,0 +1,5 @@
+# ospkg-files-v2
+# format=2 owner=system
+file	root	/etc/inittab	system	0644	f7b990a12144b13ab4035f3710c32289278195bea30aec5bce72f0ad9c5da5cd	129	f7b990a12144b13ab4035f3710c32289278195bea30aec5bce72f0ad9c5da5cd	config
+symlink	root	/bin/echo	system	busybox	-	0	-	managed
+symlink	root	/bin/sh	system	busybox	-	0	-	managed

@@ -1,0 +1,28 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [],
+  "description": "OS01 package manager",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/ospkg.elf",
+      "mode": "0755",
+      "path": "/bin/ospkg"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "MIT",
+  "license_files": [],
+  "links": [],
+  "name": "ospkg",
+  "protected": true,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "user",
+  "version": "0.2.0"
+}

@@ -1,0 +1,3 @@
+# ospkg-index-v2
+# format=2 snapshot=fixture-local channel=local target=x86_64-clang arch=x86_64 platform=x86_64-uefi abi=x86_64-sysv
+hosttool	1.0.0	1	host	x86_64	any	x86_64-sysv	user	511	5c62a78cbaa8247fa424ca5bcdc1889b8f1ce67b27a0cfce8b13833fe0853e40	objects/sha256/5c62a78cbaa8247fa424ca5bcdc1889b8f1ce67b27a0cfce8b13833fe0853e40	-	-	3955ed1bcf93c03bb453ffbe92575010346e46438d1e63f4c793fee02df761be

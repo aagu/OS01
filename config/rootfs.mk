@@ -1,6 +1,10 @@
 # config/rootfs.mk — version-controlled disk-image input manifest (spec:
 # "Rootfs manifest"). Programs use the shared discovery list. sh.c is built
 # for development, while /bin/sh remains the BusyBox applet.
+# Explicit empty/layout directories for the legacy manifest path.  The
+# compositor derives its own directory set from the selected packages; legacy
+# manifests emit these rows so mkdisk no longer hardcodes them.
+ROOTFS_DIRS := /bin /home /etc /etc/dropbear /opt /opt/test
 # Flavor-aware program filter: exactly one stress program per variant.
 ROOTFS_USER_PROGRAMS := $(if $(filter 1,$(ARCH6_FSSTRESS_TEST)),$(filter-out sh test_arch10_capacity usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(if $(filter 1,$(CAPACITY_TEST)),$(filter-out sh test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(filter-out sh test_arch10_capacity test_arch6_fsstress usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS))))
 ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DIR)/$(p).elf:0755) \

@@ -1,0 +1,44 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [
+    "busybox"
+  ],
+  "description": "Dropbear SSH server",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/dropbear.elf",
+      "mode": "0755",
+      "path": "/bin/dropbear"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [
+    "/etc/dropbear",
+    "/root/.ssh"
+  ],
+  "license": "MIT",
+  "license_files": [],
+  "links": [],
+  "name": "dropbear",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [
+    {
+      "action": "sysinit",
+      "command": "/bin/mkdir /etc/dropbear",
+      "id": "dropbear_dir"
+    },
+    {
+      "action": "once",
+      "command": "/bin/dropbear -R -F",
+      "id": "sshd"
+    }
+  ],
+  "test_only": false,
+  "type": "user",
+  "version": "2024.86.0"
+}

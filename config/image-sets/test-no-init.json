@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "test-no-init",
+  "require_init": false,
+  "roots": [
+    "base-files",
+    "libc",
+    "busybox",
+    "ospkg",
+    "fand"
+  ]
+}
