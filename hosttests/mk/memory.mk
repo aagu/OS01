@@ -2,9 +2,9 @@
 
 
 
-# Basic PMM tests
-$(TEST_BLD)/test_pmm_basic.elf: $(TEST_BLD)/test_pmm_basic.o $(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -o $@ $^
+# Aggregated basic PMM & slab lock path suite
+LINK_CFLAGS_pmm-slab-lock-suite = $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" -I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC)
+LINK_GROUP_pmm-slab-lock-suite := $(LIBC_OBJS) $(MOCK_OBJS)
 
 # PMM RAM-relative index
 PMM_SHADOW_INC := -I$(TEST_MOCK)/pmm_include
@@ -60,14 +60,7 @@ $(TEST_BLD)/test_slab_layout_compute.elf: $(TEST_BLD)/test_slab_layout_compute.o
 		$(LIBC_OBJS) $(MOCK_OBJS)
 	$(HOST_CC) -o $@ $^
 
-# Slab lock path
-$(TEST_BLD)/test_slab_lock_path.o: $(TEST_CASES)/test_slab_lock_path.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" -I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_slab_lock_path.elf: $(TEST_BLD)/test_slab_lock_path.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -o $@ $^
 
 # Brk pages
 BRK_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \

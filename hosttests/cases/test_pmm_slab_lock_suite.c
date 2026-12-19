@@ -1,26 +1,118 @@
 /* @os01-test
- * id: test_slab_lock_path
+ * id: test_pmm_slab_lock_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: pmm-slab-lock-suite
  * scenarios: []
  */
-/*
- * test_slab_lock_path.c — hosttest that verifies slab.c no longer uses
- * inline pushfq/cli/sti/popfq for the lock path (v4 fix for v3 review
- * item 12: match inline asm strings only, not bare substrings).
- *
- * Source-level scan via grep; matches strings of the form
- *   __asm__ __volatile__("... token ...")
- * where `token` is one of: pushfq, cli, sti, popfq.
- */
+/* Aggregated PMM basic & slab lock path host suite. */
 #include "test_framework.h"
+
+#include <string.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#define PAGE_2M_SHIFT  21
+#define PAGE_2M_SIZE (1UL << PAGE_2M_SHIFT)
+#define TOTAL_PAGES 128
+#define ZONE_NORMAL (1 << 1)
+
+typedef struct Page {
+    uint64_t phy_address;
+    uint64_t attribute;
+    uint64_t reference_count;
+    struct Zone *zone;
+    uint64_t total_pages_link;
+} Page_t;
+
+typedef struct Zone {
+    uint64_t page_free_count;
+    uint64_t page_using_count;
+    uint64_t zone_start_address;
+    uint64_t zone_end_address;
+} Zone_t;
+
+static Page_t pages[TOTAL_PAGES];
+static uint64_t bits[(TOTAL_PAGES + 63) / 64];
+static Zone_t zone;
+
+static void setup(void) {
+    memset(pages, 0, sizeof(pages));
+    memset(bits, 0x00, sizeof(bits)); /* all pages free */
+    memset(&zone, 0, sizeof(zone));
+    zone.zone_start_address = 0;
+    zone.zone_end_address = TOTAL_PAGES * PAGE_2M_SIZE;
+    zone.page_free_count = TOTAL_PAGES;
+    for (int i = 0; i < TOTAL_PAGES; i++) {
+        pages[i].phy_address = (uint64_t)i * PAGE_2M_SIZE;
+        pages[i].zone = &zone;
+    }
+}
+
+static Page_t *alloc_one(void) {
+    for (int i = 0; i < TOTAL_PAGES; i++) {
+        uint64_t word_idx = (unsigned)i / 64;
+        uint64_t bit_idx = (unsigned)i % 64;
+        if (!(bits[word_idx] & (1UL << bit_idx))) {
+            bits[word_idx] |= (1UL << bit_idx);
+            zone.page_using_count++;
+            zone.page_free_count--;
+            pages[i].attribute = 1;
+            return &pages[i];
+        }
+    }
+    return NULL;
+}
+
+static void test_pmm_alloc_one(void) {
+    setup();
+    assert_eq(zone.page_free_count, TOTAL_PAGES);
+    Page_t *p = alloc_one();
+    assert_not_null(p);
+    assert_eq(zone.page_using_count, 1);
+    assert_eq(zone.page_free_count, TOTAL_PAGES - 1);
+}
+
+static void test_pmm_alloc_distinct(void) {
+    setup();
+    Page_t *p1 = alloc_one();
+    Page_t *p2 = alloc_one();
+    assert_not_null(p1);
+    assert_not_null(p2);
+    assert_true(p1 != p2);
+}
+
+static void test_pmm_alloc_all(void) {
+    setup();
+    int count = 0;
+    while (alloc_one()) count++;
+    assert_eq(count, TOTAL_PAGES);
+    assert_eq(zone.page_free_count, 0);
+    assert_eq(alloc_one(), NULL); /* no more */
+}
+
+static void test_pmm_bits_map(void) {
+    setup();
+    assert_eq(bits[0], 0UL);  /* all free initially */
+    Page_t *p = alloc_one();   /* alloc page 0 */
+    assert_not_null(p);
+    assert_true(bits[0] & 1);  /* bit 0 set */
+    assert_eq(bits[0], 1UL);
+}
+
+
+HOST_CASE(pmm_slab_lock_suite, test_pmm_alloc_one, NULL, test_pmm_alloc_one, NULL);
+HOST_CASE(pmm_slab_lock_suite, test_pmm_alloc_distinct, NULL, test_pmm_alloc_distinct, NULL);
+HOST_CASE(pmm_slab_lock_suite, test_pmm_alloc_all, NULL, test_pmm_alloc_all, NULL);
+HOST_CASE(pmm_slab_lock_suite, test_pmm_bits_map, NULL, test_pmm_bits_map, NULL);
+
+/* ── slab_lock_path cases ── */
+
 #include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #ifndef OS01_KERNEL_SRC
 #error "Define OS01_KERNEL_SRC to the kernel source root (e.g. -DOS01_KERNEL_SRC=\"/path/to/repo\")"
@@ -89,7 +181,7 @@ static int contains_arch_irq_call(const char *src, const char *fn) {
     return strstr(src, fn) != NULL ? 1 : 0;
 }
 
-TEST_FUNC(test_slab_lock_path_no_inline_asm_tokens) {
+static void test_slab_lock_path_no_inline_asm_tokens(void) {
     if (read_file(SLAB_C_PATH, &slab_text) != 0) {
         printf("  (cannot read %s; skipping)\n", SLAB_C_PATH);
         return;
@@ -103,7 +195,7 @@ TEST_FUNC(test_slab_lock_path_no_inline_asm_tokens) {
     assert_eq(asm_string_contains_token(slab_text, "sti"), 0);
 }
 
-TEST_FUNC(test_slab_lock_path_uses_arch_irq_api) {
+static void test_slab_lock_path_uses_arch_irq_api(void) {
     if (!slab_text) {
         if (read_file(SLAB_C_PATH, &slab_text) != 0) {
             printf("  (cannot read %s; skipping)\n", SLAB_C_PATH);
@@ -114,12 +206,8 @@ TEST_FUNC(test_slab_lock_path_uses_arch_irq_api) {
     assert_eq(contains_arch_irq_call(slab_text, "arch_local_irq_restore"), 1);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_slab_lock_path_no_inline_asm_tokens),
-    TEST_ENTRY(test_slab_lock_path_uses_arch_irq_api),
-TEST_LIST_END
 
-int main(void) {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE(pmm_slab_lock_suite, test_slab_lock_path_no_inline_asm_tokens, NULL, test_slab_lock_path_no_inline_asm_tokens, NULL);
+HOST_CASE(pmm_slab_lock_suite, test_slab_lock_path_uses_arch_irq_api, NULL, test_slab_lock_path_uses_arch_irq_api, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
