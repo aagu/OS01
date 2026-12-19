@@ -780,14 +780,8 @@ endif
 # carry no injection symbol at all (asserted by the harness nm audit).
 # The names deliberately do not collide with DRIVER_MODEL_FAULT /
 # FB_RESOLUTION_TEST.
-ifneq ($(strip $(AARCH64_SCHED_TEST)),)
-ifeq ($(ARCH),aarch64)
-ALL_CFLAGS += $(if $(filter sp-top,$(AARCH64_SCHED_TEST)),-DAARCH64_SCHED_FAULT_SP_TOP=1)
-ALL_CFLAGS += $(if $(filter sp-low,$(AARCH64_SCHED_TEST)),-DAARCH64_SCHED_FAULT_SP_LOW=1)
-ALL_CFLAGS += $(if $(filter pc-low,$(AARCH64_SCHED_TEST)),-DAARCH64_SCHED_FAULT_PC_LOW=1)
-ALL_CFLAGS += $(if $(filter pc-data,$(AARCH64_SCHED_TEST)),-DAARCH64_SCHED_FAULT_PC_DATA=1)
-endif
-endif
+# EL1 scheduler fault variants are now driven at runtime by KTEST_FAILPOINT("aarch64.sched.*")
+# in OS01_SELFTEST builds; no compile-time fault defines remain.
 
 # P1 AP cooperative scheduler variants (spec §7): `fatal-owner` injects
 # the two-CPU no-stack arbitration instrumentation into the fatal
