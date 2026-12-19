@@ -305,7 +305,7 @@ class MakeVariantTests(unittest.TestCase):
 
     def test_conflicting_test_variants_rejected(self):
         root = Path(__file__).resolve().parents[1]
-        for extra in ("TERM_PRESENT_TEST=1", "INITTAB_FILE=config/inittab.test",
+        for extra in ("USER_DEBUG=1", "INITTAB_FILE=config/inittab.test",
                       "KERNEL_SELFTEST=1", "CAPACITY_TEST=1"):
             with self.subTest(extra=extra):
                 proc = subprocess.run(

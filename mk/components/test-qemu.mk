@@ -16,7 +16,7 @@ TEST_SELFTEST_IMAGE := $(BUILD_DIR)/image/selftest/disk.img
 # terminal-present needs the per-second [term-present] serial records
 # (USER_DEBUG=1) — it builds its own image variant so the normal image
 # keeps the serial port clean.
-TEST_TERMINAL_PRESENT_IMAGE := $(BUILD_DIR)/image/terminal-present/disk.img
+TEST_TERMINAL_PRESENT_IMAGE := $(BUILD_DIR)/image/user-debug/disk.img
 TEST_ARCH10_CAPACITY_IMAGE := $(BUILD_DIR)/image/arch10-capacity/disk.img
 TEST_ARCH6_FSSTRESS_IMAGE := $(BUILD_DIR)/image/arch6-fsstress/disk.img
 # The fd_refcount selftest asserts actual cross-CPU coverage.  Four vCPUs

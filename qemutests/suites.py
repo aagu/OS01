@@ -505,7 +505,7 @@ TEST_MANIFEST = [
         "entrypoint": "test-qemu SUITE=terminal-present",
         "prepare_target": "_test-suite-prepare",
         "run_target": "_test-suite-run",
-        "flavor": "TERM_PRESENT_TEST=1",
+        "flavor": "USER_DEBUG=1",
         "image_var": "$(TEST_TERMINAL_PRESENT_IMAGE)",
         "runner_module": "qemutests.terminal_present_test",
     },
