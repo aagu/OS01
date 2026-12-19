@@ -1792,7 +1792,6 @@
       "source": "hosttests/cases/test_aarch64_rp1_xhci.c"
     },
     {
-      "kind": "host_test",
       "id": "test_aarch64_sched_charge",
       "layer": "host",
       "subsystem": "sched",
@@ -1800,15 +1799,11 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_aarch64_sched_charge.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      },
       "binaries": [
         "test_aarch64_sched_charge_aarch64",
         "test_aarch64_sched_charge_x86"
-      ]
+      ],
+      "source": "hosttests/cases/test_aarch64_sched_charge.c"
     },
     {
       "id": "test_aarch64_sched_observer",
@@ -3551,7 +3546,6 @@
       "source": "qemutests/test_gui_desktop_runner.py"
     },
     {
-      "kind": "host_test",
       "id": "test_gui_focus",
       "layer": "host",
       "subsystem": "gui",
@@ -3559,12 +3553,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
       "binaries": [],
-      "source": "hosttests/cases/test_gui_focus.c",
-      "origin": {
-        "from": "hosttests/special_target"
-      }
+      "source": "hosttests/cases/test_gui_focus.c"
     },
     {
       "id": "test_gui_font",
@@ -3689,7 +3679,6 @@
       "source": "hosttests/cases/test_gui_widget.c"
     },
     {
-      "kind": "host_test",
       "id": "test_gui_widget_appearance",
       "layer": "host",
       "subsystem": "gui",
@@ -3697,15 +3686,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
       "binaries": [],
-      "source": "hosttests/cases/test_gui_widget_appearance.c",
-      "origin": {
-        "from": "hosttests/special_target"
-      }
+      "source": "hosttests/cases/test_gui_widget_appearance.c"
     },
     {
-      "kind": "host_test",
       "id": "test_gui_widget_event",
       "layer": "host",
       "subsystem": "gui",
@@ -3713,15 +3697,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
       "binaries": [],
-      "source": "hosttests/cases/test_gui_widget_event.c",
-      "origin": {
-        "from": "hosttests/special_target"
-      }
+      "source": "hosttests/cases/test_gui_widget_event.c"
     },
     {
-      "kind": "host_test",
       "id": "test_gui_widget_layout",
       "layer": "host",
       "subsystem": "gui",
@@ -3729,12 +3708,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
       "binaries": [],
-      "source": "hosttests/cases/test_gui_widget_layout.c",
-      "origin": {
-        "from": "hosttests/special_target"
-      }
+      "source": "hosttests/cases/test_gui_widget_layout.c"
     },
     {
       "id": "test_gui_widgets_ext",
@@ -4512,7 +4487,6 @@
       "source": "hosttests/cases/test_monitor_pmm.c"
     },
     {
-      "kind": "host_test",
       "id": "test_monitor_procfs",
       "layer": "host",
       "subsystem": "monitor",
@@ -4520,12 +4494,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
       "binaries": [],
-      "source": "hosttests/cases/test_monitor_procfs.c",
-      "origin": {
-        "from": "hosttests/special_target"
-      }
+      "source": "hosttests/cases/test_monitor_procfs.c"
     },
     {
       "id": "test_monitor_render",
@@ -4840,7 +4810,6 @@
       "source": "hosttests/cases/test_pmm_basic.c"
     },
     {
-      "kind": "host_test",
       "id": "test_pmm_boot_reservation",
       "layer": "host",
       "subsystem": "memory",
@@ -4848,12 +4817,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
       "binaries": [],
-      "source": "hosttests/cases/test_pmm_boot_reservation.c",
-      "origin": {
-        "from": "hosttests/special_target"
-      }
+      "source": "hosttests/cases/test_pmm_boot_reservation.c"
     },
     {
       "id": "test_pmm_ram_rel_index",
@@ -4866,7 +4831,6 @@
       "source": "hosttests/cases/test_pmm_ram_rel_index.c"
     },
     {
-      "kind": "host_test",
       "id": "test_poll_capacity",
       "layer": "host",
       "subsystem": "fs",
@@ -4874,14 +4838,9 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_poll_capacity.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      }
+      "source": "hosttests/cases/test_poll_capacity.c"
     },
     {
-      "kind": "host_test",
       "id": "test_poll_nofile64",
       "layer": "host",
       "subsystem": "fs",
@@ -4889,14 +4848,10 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_poll_capacity.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      },
       "binaries": [
         "nofile64/test_poll_nofile64"
-      ]
+      ],
+      "source": "hosttests/cases/test_poll_capacity.c"
     },
     {
       "id": "test_poll_requested",
@@ -5100,7 +5055,6 @@
       "source": "qemutests/test_run_test_harness.py"
     },
     {
-      "kind": "host_test",
       "id": "test_runtime_udivti3",
       "layer": "host",
       "subsystem": "framework",
@@ -5109,10 +5063,7 @@
       "isolation": "none",
       "scenarios": [],
       "acceptance": "exit-status",
-      "source": "runtime/selftest/test_udivti3.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      }
+      "source": "runtime/selftest/test_udivti3.c"
     },
     {
       "id": "test_scan_tools",
@@ -5382,7 +5333,6 @@
       "source": "hosttests/cases/test_smp_starting_gate.c"
     },
     {
-      "kind": "host_test",
       "id": "test_socket_net_readiness",
       "layer": "host",
       "subsystem": "net",
@@ -5390,12 +5340,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
       "binaries": [],
-      "source": "hosttests/cases/test_socket_net_readiness.c",
-      "origin": {
-        "from": "hosttests/special_target"
-      }
+      "source": "hosttests/cases/test_socket_net_readiness.c"
     },
     {
       "id": "test_softirq_claim",
@@ -5459,7 +5405,6 @@
       "source": "hosttests/cases/test_sys_brk_dispatch.c"
     },
     {
-      "kind": "host_test",
       "id": "test_syscall_dispatch",
       "layer": "host",
       "subsystem": "sched",
@@ -5467,14 +5412,9 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_syscall_dispatch.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      }
+      "source": "hosttests/cases/test_syscall_dispatch.c"
     },
     {
-      "kind": "host_test",
       "id": "test_syscall_dispatch_subset",
       "layer": "host",
       "subsystem": "sched",
@@ -5482,11 +5422,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_syscall_dispatch.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      }
+      "source": "hosttests/cases/test_syscall_dispatch.c"
     },
     {
       "id": "test_systest_protocol",
@@ -5909,7 +5845,6 @@
       "source": "hosttests/cases/test_usb_msc.c"
     },
     {
-      "kind": "host_test",
       "id": "test_user_log",
       "layer": "host",
       "subsystem": "terminal",
@@ -5917,14 +5852,9 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_user_log.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      }
+      "source": "hosttests/cases/test_user_log.c"
     },
     {
-      "kind": "host_test",
       "id": "test_user_log_off",
       "layer": "host",
       "subsystem": "terminal",
@@ -5932,11 +5862,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
-      "acceptance": "protocol-or-legacy",
-      "source": "hosttests/cases/test_user_log.c",
-      "origin": {
-        "from": "hosttests/inventory"
-      }
+      "source": "hosttests/cases/test_user_log.c"
     },
     {
       "id": "test_user_protected_ranges",

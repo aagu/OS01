@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_runtime_udivti3
+ * layer: host
+ * subsystem: framework
+ * timing: strict
+ * tier: nightly
+ * acceptance: exit-status
+ * scenarios: []
+ */
 #include "udivti3_vectors.h"
 #include <signal.h>
 #include <stdint.h>

@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_gui_widget_appearance
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * binaries: []
+ * scenarios: []
+ */
 /*
  * test_gui_widget_appearance.c — Material 角色表达原生外观（GUI-2b Task 5）
  *

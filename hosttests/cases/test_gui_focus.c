@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_gui_focus
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * binaries: []
+ * scenarios: []
+ */
 /*
  * test_gui_focus.c — 唯一焦点引擎的公共契约（GUI-2b Task 7/8/9）
  *

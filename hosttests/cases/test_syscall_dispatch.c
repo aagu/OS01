@@ -1,3 +1,19 @@
+/* @os01-test
+ * id: test_syscall_dispatch
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
+/* @os01-test
+ * id: test_syscall_dispatch_subset
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>

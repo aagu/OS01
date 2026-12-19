@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_pmm_boot_reservation
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * binaries: []
+ * scenarios: []
+ */
 /* Exercise real pmm_init + slab_init + alloc/free with a nonzero RAM base.
  * Only the firmware map and direct-map address translation are synthetic.
  */

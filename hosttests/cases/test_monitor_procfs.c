@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_monitor_procfs
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: nightly
+ * binaries: []
+ * scenarios: []
+ */
 /*
  * test_monitor_procfs.c — task identity + procfs snapshot producers
  *

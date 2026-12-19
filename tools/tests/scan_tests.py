@@ -80,6 +80,7 @@ ALLOWED_FIELDS = frozenset({
     "mock_headers",
     "variants",
     "subcases",
+    "binaries",
     "suite",
     "scenarios",
     "source",
@@ -319,6 +320,13 @@ def _validate_manifest(raw: dict[str, Any]) -> dict[str, Any]:
         if acc not in ("protocol-or-legacy", "expected-failure", "exit-status"):
             raise ManifestError(f"invalid acceptance {acc!r}")
         entry["acceptance"] = acc
+    if "binaries" in raw and raw["binaries"] is not None:
+        bins = raw["binaries"]
+        if isinstance(bins, str):
+            bins = _normalize_scenarios(bins)
+        if not isinstance(bins, list) or not all(isinstance(b, str) and b.strip() for b in bins):
+            raise ManifestError("binaries must be a list of non-empty strings")
+        entry["binaries"] = [b.strip() for b in bins]
     if "link" in raw and raw["link"] is not None:
         if not isinstance(raw["link"], str) or not raw["link"].strip():
             raise ManifestError("link must be a non-empty string")
@@ -474,18 +482,19 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                         f"unregistered qemutests module without @os01-test, bridge, or ignored entry: {rel}"
                     )
 
-    # 3. kernel/selftest/test_*.c (opt-in: only include if manifest present)
-    ks_dir = root_path / "kernel" / "selftest"
-    if ks_dir.is_dir():
-        for path in sorted(ks_dir.glob("test_*.c")):
-            rel = path.relative_to(root_path).as_posix()
-            try:
-                manifests = parse_manifests(path.read_text(encoding="utf-8"))
-            except ManifestError as exc:
-                raise ScanError(f"{rel}: {exc}") from exc
-            if manifests:
-                for manifest in manifests:
-                    _record(manifest, rel)
+    # 3. kernel/selftest/test_*.c and runtime/selftest/test_*.c (opt-in)
+    for rel_dir in ("kernel/selftest", "runtime/selftest"):
+        ks_dir = root_path / rel_dir
+        if ks_dir.is_dir():
+            for path in sorted(ks_dir.glob("test_*.c")):
+                rel = path.relative_to(root_path).as_posix()
+                try:
+                    manifests = parse_manifests(path.read_text(encoding="utf-8"))
+                except ManifestError as exc:
+                    raise ScanError(f"{rel}: {exc}") from exc
+                if manifests:
+                    for manifest in manifests:
+                        _record(manifest, rel)
 
     return entries
 

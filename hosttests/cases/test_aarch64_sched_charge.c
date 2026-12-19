@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_aarch64_sched_charge
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * binaries: [test_aarch64_sched_charge_aarch64, test_aarch64_sched_charge_x86]
+ * scenarios: []
+ */
 /* test_aarch64_sched_charge.c — the aarch64 schedule-charge
  * regression (per-CPU tick accounting plan, Task 2, step 2).
  *
