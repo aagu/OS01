@@ -414,6 +414,12 @@ $(TEST_BLD)/test_udm_suite.o: $(TEST_CASES)/test_udm_suite.c
 $(TEST_BLD)/test_udm_suite.elf: $(TEST_BLD)/test_udm_suite.o $(LINK_GROUP_udm-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_udm-suite) -o $@ $^
 
+$(TEST_BLD)/test_unwind_x86_suite.o: $(TEST_CASES)/test_unwind_x86_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_unwind-x86-suite)),$(LINK_CFLAGS_unwind-x86-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_unwind_x86_suite.elf: $(TEST_BLD)/test_unwind_x86_suite.o $(LINK_GROUP_unwind-x86-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_unwind-x86-suite) -o $@ $^
+
 $(TEST_BLD)/test_usb_hid_report.o: $(TEST_CASES)/test_usb_hid_report.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-hid-report)),$(LINK_CFLAGS_usb-hid-report),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

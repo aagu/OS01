@@ -948,19 +948,9 @@ $(TEST_BLD)/x86_unwind_production.o: \
 	$(HOST_CC) -g -O0 -Wall -Wextra -Wno-unused-parameter -DOS01_HOST_TEST \
 	    $(KERNEL_INC) $(LIBC_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_unwind_fixup_x86.o: \
-		$(TEST_CASES)/test_unwind_fixup_x86.c \
-		$(TESTS_DIR)/kernel/include/arch/unwind.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/unwind.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(X86_UNWIND_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_unwind_fixup_x86.elf: \
-		$(TEST_BLD)/test_unwind_fixup_x86.o \
-		$(TEST_BLD)/x86_unwind_production.o
-	$(HOST_CC) -o $@ $^
+# Aggregated x86_64 unwind fixup & stack ownership suite (4 cases)
+LINK_CFLAGS_unwind-x86-suite = $(X86_UNWIND_HOST_CFLAGS) -DTEST_PLATFORM_H
+LINK_GROUP_unwind-x86-suite := $(TEST_BLD)/x86_unwind_production.o
 
 # Shared exception trace walker production tests (Task 3)
 TRACE_WALKER_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) \
@@ -996,21 +986,6 @@ $(TEST_BLD)/test_exception_trace.elf: \
 		$(TEST_BLD)/test_exception_trace.o \
 		$(TEST_BLD)/trace_production.o \
 		$(TEST_BLD)/unwind_production.o
-	$(HOST_CC) -o $@ $^
-
-# x86_64 stack ownership tests (Task 3)
-$(TEST_BLD)/test_unwind_x86_stack.o: \
-		$(TEST_CASES)/test_unwind_x86_stack.c \
-		$(TESTS_DIR)/kernel/include/arch/unwind.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/unwind.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(X86_UNWIND_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_unwind_x86_stack.elf: \
-		$(TEST_BLD)/test_unwind_x86_stack.o \
-		$(TEST_BLD)/x86_unwind_production.o
 	$(HOST_CC) -o $@ $^
 
 # AArch64 unwind fixup & stack ownership tests (Task 4)
