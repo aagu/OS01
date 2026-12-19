@@ -56,7 +56,7 @@ class BridgeExportTests(unittest.TestCase):
             self.assertTrue((ROOT / src).is_file(), msg=f"missing source for {tid}: {src}")
 
     def test_host_test_anomalies_recorded(self) -> None:
-        host_entries = {e["id"]: e for e in self.by_kind["host_test"]}
+        host_entries = {e["id"]: e for e in self.by_kind.get("host_test", [])}
         # Monotonic burn-down invariant: bridge host_test entries may only
         # shrink as legacy cases migrate into @os01-test source metadata.
         self.assertLessEqual(len(host_entries), 226)

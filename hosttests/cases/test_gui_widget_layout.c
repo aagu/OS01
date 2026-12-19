@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_gui_widget_layout
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * binaries: []
+ * scenarios: []
+ */
 /*
  * test_gui_widget_layout.c — 类型化几何 / 布局 / 文本模式（GUI-2b Task 4）
  *

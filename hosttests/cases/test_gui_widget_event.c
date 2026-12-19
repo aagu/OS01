@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_gui_widget_event
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * binaries: []
+ * scenarios: []
+ */
 /*
  * test_gui_widget_event.c — 原生事件桥接与平台统计（GUI-2b Task 6）
  *

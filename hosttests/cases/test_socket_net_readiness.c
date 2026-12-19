@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_socket_net_readiness
+ * layer: host
+ * subsystem: net
+ * timing: strict
+ * tier: nightly
+ * binaries: []
+ * scenarios: []
+ */
 /* hosttests/cases/test_socket_net_readiness.c — ARCH-9 Task 10 socket readiness tests
  *
  * Verifies that do_socket / do_getifaddr / do_getsockname respect the new

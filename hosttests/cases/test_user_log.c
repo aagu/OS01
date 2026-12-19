@@ -1,3 +1,19 @@
+/* @os01-test
+ * id: test_user_log
+ * layer: host
+ * subsystem: terminal
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
+/* @os01-test
+ * id: test_user_log_off
+ * layer: host
+ * subsystem: terminal
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_user_log.c — the user-space debug log facade (user/common/user_log.c)
  *

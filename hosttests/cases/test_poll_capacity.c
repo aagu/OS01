@@ -1,3 +1,20 @@
+/* @os01-test
+ * id: test_poll_capacity
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
+/* @os01-test
+ * id: test_poll_nofile64
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * binaries: [nofile64/test_poll_nofile64]
+ * scenarios: []
+ */
 /* test_poll_capacity.c — the poll capacity contract (ARCH-10 Task 7).
  *
  * poll() sizes BOTH of its per-call buffers (the pollfd copy and the
