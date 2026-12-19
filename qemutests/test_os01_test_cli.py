@@ -77,7 +77,7 @@ $(TEST_BINS) check-registry-unique:
 
     def test_scenario_can_resolve_parent_suite(self):
         result = self.invoke("show", "drivers.usb.boot.readonly", "--json")
-        self.assertEqual([entry["id"] for entry in result], ["usb-boot"])
+        self.assertEqual([entry["id"] for entry in result], ["usb-x86"])
         self.assertEqual(result[0]["granularity"], "suite")
 
     def test_scenario_prefers_exact_selector_over_shared_source(self):

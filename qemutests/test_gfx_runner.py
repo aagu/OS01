@@ -425,22 +425,20 @@ class GfxMakeDryRunTests(unittest.TestCase):
         self.dispatch_text = self.DISPATCH_MK.read_text(encoding="utf-8")
 
     def test_gfx_flavor_is_empty_for_normal_image(self) -> None:
-        # The lookup TEST_QEMU_FLAVOR_gfx must be empty.
+        # gfx is folded into x86-runtime-smoke; its flavor must be empty.
         self.assertRegex(self.dispatch_text,
-                         r"(?m)^TEST_QEMU_FLAVOR_gfx\s*=\s*$",
-                         "TEST_QEMU_FLAVOR_gfx must be empty (gfx uses normal image)")
+                         r"(?m)^TEST_QEMU_FLAVOR_x86-runtime-smoke\s*=\s*$",
+                         "TEST_QEMU_FLAVOR_x86-runtime-smoke must be empty (uses normal image)")
 
     def test_gfx_image_is_normal_image(self) -> None:
         self.assertRegex(self.dispatch_text,
-                         r"(?m)^TEST_QEMU_IMG_gfx\s*=\s*\$\(NORMAL_IMAGE\)\s*$",
-                         "TEST_QEMU_IMG_gfx must resolve to $(NORMAL_IMAGE)")
+                         r"(?m)^TEST_QEMU_IMG_x86-runtime-smoke\s*=\s*\$\(NORMAL_IMAGE\)\s*$",
+                         "TEST_QEMU_IMG_x86-runtime-smoke must resolve to $(NORMAL_IMAGE)")
 
     def test_suite_allowlist_includes_gfx(self) -> None:
-        # test-dispatch.mk's TEST_QEMU_SUITE_IDS must list gfx alongside the others.
+        # test-dispatch.mk's TEST_QEMU_SUITE_IDS must list x86-runtime-smoke alongside the others.
         m = self.dispatch_text
-        # find the case block (it must contain phase-0, systest, inittab-phase,
-        # network, gfx).
-        for suite in ("phase-0", "systest", "inittab-phase", "network", "gfx"):
+        for suite in ("phase-0", "systest", "x86-runtime-smoke", "network"):
             self.assertIn(suite, m, f"suite {suite!r} missing from test-qemu")
 
     def test_normal_image_hash_guard_excludes_gfx(self) -> None:
