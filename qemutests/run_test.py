@@ -1005,7 +1005,8 @@ def test_network(tester):
         # generic ``PASS:`` line replayed from a previous run (the old
         # adapter's marker) has no DHCP evidence, so accepting its
         # stale ``RESULT: 6 passed`` would be a false green.
-        if "DHCP" not in output:
+        dhcp_at = output.find("[NET TEST] DHCP:")
+        if dhcp_at < 0:
             print("FAIL: network RESULT without current-run DHCP evidence "
                   "(stale/foreign output)")
             return False
@@ -1016,7 +1017,6 @@ def test_network(tester):
         passed, failed = int(match.group(1)), int(match.group(2))
         # Explicit PASS markers must sit between this run's DHCP evidence
         # and this run's RESULT summary.
-        dhcp_at = output.find("DHCP")
         result_at = output.find("[NET TEST] RESULT:")
         required_markers = (
             "[NET TEST] shutdown: PASS",
