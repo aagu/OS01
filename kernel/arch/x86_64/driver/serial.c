@@ -10,6 +10,10 @@
 #include <arch/irq.h>
 #include <subsys/subsys.h>
 #include <stddef.h>
+#if !defined(OS01_HOST_TEST) && !defined(OS01_SELFTEST)
+#include <device/resource.h>
+#include <driver/serial_udm.h>
+#endif
 
 #define X86_SERIAL_COM1 0x3f8U
 
@@ -89,3 +93,43 @@ static int _serial_register(void)
                            SUBSYS_PHASE_5, 0);
 }
 SUBSYS_INITCALL(_serial_register);
+
+#if !defined(OS01_HOST_TEST) && !defined(OS01_SELFTEST)
+static struct serial_udm_device s_com1_udm_dev;
+
+static int init_serial_udm(void)
+{
+    struct serial_udm_config cfg = {
+        .device_name    = "uart-com1",
+        .compatible     = "ns16550a",
+        .acpi_hid       = "PNP0501",
+        .devfs_name     = "ttyS0",
+        .port           = &s_com1_port,
+        .io_kind        = SERIAL_UDM_RES_PIO,
+        .io_base        = X86_SERIAL_COM1,
+        .io_size        = 8U,
+        .io_res_name    = "com1-pio",
+        .has_irq        = true,
+        .irq_num        = arch_irq_isa_to_gsi(4),
+        .irq_flags      = RESOURCE_F_IRQ_LEVEL,
+        .irq_res_name   = "com1-irq",
+        .clock_hz       = 0U,
+        .platform_flags = 0U,
+    };
+
+    int rc = serial_udm_register_port(&s_com1_udm_dev, &cfg);
+    if (rc != 0)
+        log_warn("serial-udm: failed to register uart-com1 (rc=%d)\n", rc);
+    return rc;
+}
+
+static const char *const s_serial_udm_requires[] = { "device-boot" };
+
+static int _serial_udm_register(void)
+{
+    return register_subsys_deps("serial-udm", init_serial_udm,
+                                SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL,
+                                s_serial_udm_requires, 1);
+}
+SUBSYS_INITCALL(_serial_udm_register);
+#endif

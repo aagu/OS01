@@ -22,8 +22,46 @@
 #include <driver/uart.h>
 #include <driver/uart_pl011.h>
 #include <driver/uart_geni.h>
+#if !defined(OS01_HOST_TEST) && !defined(OS01_SELFTEST)
+#include <device/resource.h>
+#include <driver/serial_udm.h>
+#include <log/log.h>
+#include <subsys/subsys.h>
+#endif
 
 #define PL011_BAUD_RATE 115200U
+
+struct a64_uart_udm_meta {
+    const char *device_name;
+    const char *compatible;
+    const char *acpi_hid;
+    const char *devfs_name;
+    uint64_t    io_size;
+    const char *io_res_name;
+    const char *irq_res_name;
+};
+
+static const struct a64_uart_udm_meta s_a64_pl011_meta = {
+    .device_name  = "uart-pl011-0",
+    .compatible   = "arm,pl011",
+    .acpi_hid     = "ARMH0011",
+    .devfs_name   = "ttyAMA0",
+    .io_size      = 0x1000U,
+    .io_res_name  = "pl011-mmio",
+    .irq_res_name = "pl011-irq",
+};
+
+static const struct a64_uart_udm_meta s_a64_geni_meta = {
+    .device_name  = "uart-geni-0",
+    .compatible   = "qcom,geni-debug-uart",
+    .acpi_hid     = "QCOM0600",
+    .devfs_name   = "ttyMSM0",
+    .io_size      = 0x4000U,
+    .io_res_name  = "geni-mmio",
+    .irq_res_name = NULL,
+};
+
+static const struct a64_uart_udm_meta *s_a64_udm_meta = &s_a64_pl011_meta;
 
 /* Boot-time ACPI parse target: arch_early_init() runs before pmm_init()/
  * slab_init() and must stay within the 512 B stack-frame budget. */
@@ -93,6 +131,7 @@ void aarch64_uart_select_from_handoff(const struct boot_context *bootctx)
     const struct uart_ops *ops = &uart_pl011_ops;
     void *priv = NULL;
     const char *name = "pl011";
+    const struct a64_uart_udm_meta *meta = &s_a64_pl011_meta;
 
     if (bootctx &&
         (bootctx->flags & BOOT_CONTEXT_HAS_ACPI) != 0U &&
@@ -104,8 +143,10 @@ void aarch64_uart_select_from_handoff(const struct boot_context *bootctx)
         ops  = &uart_geni_ops;
         priv = &s_a64_geni_priv;
         name = "geni-uart";
+        meta = &s_a64_geni_meta;
     }
 
+    s_a64_udm_meta               = meta;
     s_a64_console_port.name      = name;
     s_a64_console_port.ops       = ops;
     s_a64_console_port.priv      = priv;
@@ -123,6 +164,7 @@ bool aarch64_uart_is_geni(void)
 void aarch64_geni_uart_test_reset(void)
 {
     uart_geni_priv_reset(&s_a64_geni_priv);
+    s_a64_udm_meta        = &s_a64_pl011_meta;
     s_a64_port_registered = false;
     s_a64_boot_cached     = false;
     s_a64_fw_configured   = false;
@@ -210,3 +252,57 @@ void kputx(uint64_t v)
     while (i < 16)
         pl011_putc(buf[i++]);
 }
+
+#if !defined(OS01_HOST_TEST) && !defined(OS01_SELFTEST)
+static struct serial_udm_device s_a64_console_udm_dev;
+
+static int init_aarch64_serial_udm(void)
+{
+    uint64_t pa = dtb_pl011_base();
+    if (pa == 0U)
+        pa = s_a64_early_pa;
+    if (pa == 0U)
+        return 0;
+
+    const struct a64_uart_udm_meta *meta = s_a64_udm_meta;
+    uint32_t spi = dtb_pl011_spi();
+    bool has_irq = (spi != 0U && meta->irq_res_name != NULL);
+    uint32_t pflags = ((s_a64_console_port.flags & UART_F_FW_CONFIGURED) != 0U)
+                      ? PLATFORM_DEV_F_FW_CONFIGURED
+                      : 0U;
+
+    struct serial_udm_config cfg = {
+        .device_name    = meta->device_name,
+        .compatible     = meta->compatible,
+        .acpi_hid       = meta->acpi_hid,
+        .devfs_name     = meta->devfs_name,
+        .port           = &s_a64_console_port,
+        .io_kind        = SERIAL_UDM_RES_MMIO,
+        .io_base        = pa,
+        .io_size        = meta->io_size,
+        .io_res_name    = meta->io_res_name,
+        .has_irq        = has_irq,
+        .irq_num        = (uint64_t)spi,
+        .irq_flags      = RESOURCE_F_IRQ_LEVEL,
+        .irq_res_name   = meta->irq_res_name,
+        .clock_hz       = s_a64_console_port.clock_hz,
+        .platform_flags = pflags,
+    };
+
+    int rc = serial_udm_register_port(&s_a64_console_udm_dev, &cfg);
+    if (rc != 0)
+        log_warn("serial-udm: failed to register %s (rc=%d)\n",
+                 meta->device_name, rc);
+    return rc;
+}
+
+static const char *const s_a64_serial_udm_requires[] = { "device-boot" };
+
+static int _a64_serial_udm_register(void)
+{
+    return register_subsys_deps("serial-udm", init_aarch64_serial_udm,
+                                SUBSYS_PHASE_STORAGE, SUBSYS_FLAG_OPTIONAL,
+                                s_a64_serial_udm_requires, 1);
+}
+SUBSYS_INITCALL(_a64_serial_udm_register);
+#endif
