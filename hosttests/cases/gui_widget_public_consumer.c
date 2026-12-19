@@ -29,5 +29,11 @@ int gui_widget_public_consumer(void)
     (void)rc;
     (void)rect;
     (void)kind;
+
+    gui_timing_summary_t timing;
+    int trc = gui_platform_get_frame_timing(0, &timing);
+    int rrc = gui_platform_reset_frame_timing(0);
+    (void)trc;
+    (void)rrc;
     return 0;
 }

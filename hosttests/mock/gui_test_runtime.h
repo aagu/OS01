@@ -39,6 +39,9 @@ void gui_test_reset(void);
 void gui_test_set_now(uint64_t ms);
 uint64_t gui_test_get_now(void);
 void gui_test_advance_now(uint64_t ms);
+void gui_test_set_now_ns(uint64_t ns);
+uint64_t gui_test_get_now_ns(void);
+void gui_test_advance_now_ns(uint64_t ns);
 
 /* Fault injection and mock configurations */
 extern bool g_gui_test_intercept_calloc;
@@ -61,6 +64,7 @@ extern bool g_gui_test_intercept_clock;
 extern bool g_gui_test_fail_clock;
 extern int  g_gui_test_fail_clock_errno;
 extern int  g_gui_test_fail_clock_after_n;
+extern uint64_t g_gui_test_clock_auto_step_ns;
 
 extern bool g_gui_test_fail_gfx_open;
 extern int  g_gui_test_fail_gfx_open_errno;
@@ -71,6 +75,7 @@ extern gfx_info_t g_gui_test_gfx_info_override;
 extern int  g_gui_test_fail_acquire_errno;
 extern int  g_gui_test_fail_present_errno;
 extern uint32_t g_gui_test_present_blocking_ms;
+extern uint64_t g_gui_test_present_blocking_ns;
 /* Batch-present (GFX_PRESENT_RECTS) mock surface (spec 2026-11-19). */
 extern int  g_gui_test_fail_present_rects_errno;
 extern uint32_t g_gui_test_present_rects_completed_k; /* k reported on failure */

@@ -13,6 +13,7 @@
 #include <gui_cursor_icon.h>
 #include <gui_font_private.h>
 #include <gui_input_private.h>
+#include <gui_tick.h>
 #include <gui_platform_private.h>
 #include <gui_render_private.h>
 #include <gui_theme_private.h>
@@ -448,8 +449,15 @@ void gui_render_frame(gui_platform_t *platform)
         return;
     }
 
+    memset(&platform->step_timing, 0, sizeof(platform->step_timing));
+
     if (platform->needs_layout) {
+        uint64_t t0 = 0, t1 = 0;
+        bool has_t0 = (gui_tick_now_ns(&t0) == 0);
         gui_layout_update(platform);
+        if (has_t0 && gui_tick_now_ns(&t1) == 0) {
+            platform->step_timing.layout_ns = gui_timing_delta_ns(t0, t1);
+        }
     }
 
     if (!platform->render_full_dirty && platform->render_dirty_count == 0u) {
@@ -473,10 +481,15 @@ void gui_render_frame(gui_platform_t *platform)
     platform->render_full_dirty = false;
     platform->render_dirty_count = 0;
 
+    platform->step_timing.full_frame = was_full ? 1u : 0u;
+    platform->step_timing.dirty_rects = count;
+
     if (platform->mode == GUI_MODE_OFFSCREEN || platform->mode == GUI_MODE_WINDOWED) {
         if (!platform->shadow_canvas) {
             return;
         }
+        uint64_t draw_ns = 0;
+        uint64_t bytes = 0;
         for (uint32_t i = 0; i < count; i++) {
             gui_surface_t s;
             s.pixels = platform->shadow_canvas;
@@ -489,7 +502,17 @@ void gui_render_frame(gui_platform_t *platform)
             s.clip.y1 = (int32_t)rects[i].y;
             s.clip.x2 = (int32_t)(rects[i].x + rects[i].w);
             s.clip.y2 = (int32_t)(rects[i].y + rects[i].h);
+
+            uint64_t t0 = 0, t1 = 0;
+            bool has_t0 = (gui_tick_now_ns(&t0) == 0);
             render_region_into_surface(platform, &s);
+            if (has_t0 && gui_tick_now_ns(&t1) == 0) {
+                draw_ns = gui_timing_sat_add(draw_ns, gui_timing_delta_ns(t0, t1));
+            }
+            if (platform->mode == GUI_MODE_OFFSCREEN) {
+                bytes = gui_timing_sat_add(bytes,
+                    (uint64_t)rects[i].w * (uint64_t)rects[i].h * 4ULL);
+            }
             if (platform->mode == GUI_MODE_WINDOWED) {
                 if (was_full) {
                     platform->dirty_overflow = true;
@@ -501,6 +524,9 @@ void gui_render_frame(gui_platform_t *platform)
             platform->flush_count++;
             platform->pending_present = true;
         }
+        platform->step_timing.rendered = true;
+        platform->step_timing.draw_ns = draw_ns;
+        platform->step_timing.upload_bytes = bytes;
         return;
     }
 
@@ -509,6 +535,9 @@ void gui_render_frame(gui_platform_t *platform)
         return;
     }
 
+    uint64_t draw_ns = 0;
+    uint64_t blit_ns = 0;
+    uint64_t bytes = 0;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t rx = rects[i].x;
         uint32_t ry = rects[i].y;
@@ -535,10 +564,21 @@ void gui_render_frame(gui_platform_t *platform)
             s.clip.x2 = (int32_t)(rx + rw);
             s.clip.y2 = (int32_t)(sy + sh);
 
+            uint64_t t0 = 0, t1 = 0, t2 = 0;
+            bool has_t0 = (gui_tick_now_ns(&t0) == 0);
             render_region_into_surface(platform, &s);
+            bool has_t1 = has_t0 && (gui_tick_now_ns(&t1) == 0);
+            if (has_t1) {
+                draw_ns = gui_timing_sat_add(draw_ns, gui_timing_delta_ns(t0, t1));
+            }
 
             gfx_sprite_blit(platform->gfx, (int32_t)rx, (int32_t)sy,
                             platform->draw_buf, rw * 4u, rw, sh, false, 0);
+            if (has_t1 && gui_tick_now_ns(&t2) == 0) {
+                blit_ns = gui_timing_sat_add(blit_ns, gui_timing_delta_ns(t1, t2));
+            }
+            bytes = gui_timing_sat_add(bytes, (uint64_t)rw * (uint64_t)sh * 4ULL);
+
             if (was_full) {
                 platform->dirty_overflow = true;
             } else {
@@ -550,4 +590,8 @@ void gui_render_frame(gui_platform_t *platform)
             y_off += sh;
         }
     }
+    platform->step_timing.rendered = true;
+    platform->step_timing.draw_ns = draw_ns;
+    platform->step_timing.blit_ns = blit_ns;
+    platform->step_timing.upload_bytes = bytes;
 }

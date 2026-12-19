@@ -37,6 +37,7 @@ CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
 
 PLATFORM_C_SOURCES := $(LIBGUI_DIR)/src/platform.c \
                       $(LIBGUI_DIR)/src/tick.c \
+                      $(LIBGUI_DIR)/src/timing.c \
                       $(LIBGUI_DIR)/src/native_pool.c \
                       $(LIBGUI_DIR)/src/render_prim.c \
                       $(LIBGUI_DIR)/src/render.c \
@@ -149,6 +150,7 @@ install: $(ARCHIVE) $(SHARED)
 	   $(LIBGUI_DIR)/include/gui/gui_widget.h $(LIBGUI_DIR)/include/gui/gui_event.h \
 	   $(LIBGUI_DIR)/include/gui/gui_layout.h $(LIBGUI_DIR)/include/gui/gui_focus.h \
 	   $(LIBGUI_DIR)/include/gui/gui_input_ps2.h $(LIBGUI_DIR)/include/gui/gui_resource.h \
+	   $(LIBGUI_DIR)/include/gui/gui_timing.h \
 	   $(INSTALL_ROOT)/usr/include/gui/
 	cp $(OS01_ROOT)/LICENSE $(INSTALL_ROOT)/usr/share/licenses/libgui/LICENSE
 	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | LC_ALL=C sort > $(INSTALL_ROOT)/manifest

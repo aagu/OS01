@@ -16,6 +16,17 @@ extern "C" {
 void gui_tick_reset(void);
 
 /**
+ * @brief 获取当前单调时间（纳秒）
+ *
+ * 与 gui_tick_now_ms() 共享同一个 CLOCK_MONOTONIC 读取路径与 s_tick_error 锁存机制，
+ * 成功读取时同步更新 s_last_tick（毫秒低 32 位）。
+ *
+ * @param out 输出 64 位单调纳秒时间（可为 NULL）
+ * @return 0 成功；-1 失败（此时 errno 已设置，且内部锁存首个错误）
+ */
+int gui_tick_now_ns(uint64_t *out);
+
+/**
  * @brief 获取当前单调时间（毫秒）
  *
  * @param out 输出 64 位单调毫秒时间

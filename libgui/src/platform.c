@@ -376,6 +376,7 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
     platform->mode = mode;
     platform->width = req_w;
     platform->height = req_h;
+    gui_timing_init(&platform->timing, req_w, req_h);
     platform->buffer_lines = lines;
     platform->pixel_format = GUI_PIXEL_FORMAT_XRGB8888;
     platform->draw_buf = (uint32_t *)MAP_FAILED;
@@ -817,6 +818,7 @@ static int wm_apply_pending_configure(gui_platform_t *platform)
         platform->shadow_canvas_bytes = new_bytes;
         platform->width = new_w;
         platform->height = new_h;
+        gui_timing_on_resize(&platform->timing, new_w, new_h);
 
         if (platform->input) {
             gui_input_on_resize(platform->input, new_w, new_h);
@@ -867,10 +869,11 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
         }
     }
 
-    uint64_t t_before = 0;
-    if (gui_tick_now_ms(&t_before) != 0) {
+    uint64_t t_step_ns = 0;
+    if (gui_tick_now_ns(&t_step_ns) != 0) {
         return enter_terminal_state(platform, GUI_STATUS_ERROR, errno);
     }
+    uint64_t t_before = t_step_ns / 1000000ULL;
 
     uint32_t input_delay_ms = UINT32_MAX;
     if (platform->input) {
@@ -898,6 +901,17 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
     }
 
     if (platform->mode == GUI_MODE_OFFSCREEN) {
+        if (platform->step_timing.rendered) {
+            gui_frame_sample_t sample;
+            memset(&sample, 0, sizeof(sample));
+            sample.layout_ns = platform->step_timing.layout_ns;
+            sample.draw_ns = platform->step_timing.draw_ns;
+            sample.total_ns = gui_timing_sat_add(sample.layout_ns, sample.draw_ns);
+            sample.upload_bytes = platform->step_timing.upload_bytes;
+            sample.dirty_rects = platform->step_timing.dirty_rects;
+            sample.full_frame = platform->step_timing.full_frame;
+            gui_timing_record(&platform->timing, &sample);
+        }
         platform->pending_present = false;
         return compute_wait_and_return(platform, GUI_STATUS_OK, input_delay_ms, out_next_delay_ms);
     }
@@ -908,14 +922,41 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
             wm_buffer_t buf;
             memset(&buf, 0, sizeof(buf));
             errno = 0;
+            uint64_t t_acq0 = 0, t_acq1 = 0;
+            bool has_acq0 = (gui_tick_now_ns(&t_acq0) == 0);
+            uint64_t present_ns = 0;
+            uint64_t blit_ns = 0;
+            uint64_t copy_bytes = 0;
             if (wm_surface_acquire_buffer(platform->wm_surface, &buf) != 0) {
                 int err = errno ? errno : EIO;
+                if (has_acq0 && gui_tick_now_ns(&t_acq1) == 0) {
+                    present_ns = gui_timing_delta_ns(t_acq0, t_acq1);
+                }
                 if (err == EAGAIN) {
                     wstatus = GUI_STATUS_EAGAIN;
+                    gui_frame_sample_t sample;
+                    memset(&sample, 0, sizeof(sample));
+                    sample.layout_ns = platform->step_timing.layout_ns;
+                    sample.draw_ns = platform->step_timing.draw_ns;
+                    sample.present_ns = present_ns;
+                    sample.total_ns = gui_timing_sat_add(
+                        gui_timing_sat_add(sample.layout_ns, sample.draw_ns),
+                        sample.present_ns);
+                    sample.dirty_rects = platform->step_timing.rendered
+                        ? platform->step_timing.dirty_rects
+                        : (platform->dirty_overflow || platform->dirty_count == 0u ? 1u : platform->dirty_count);
+                    sample.full_frame = platform->step_timing.rendered
+                        ? platform->step_timing.full_frame
+                        : ((platform->dirty_overflow || platform->dirty_count == 0u) ? 1u : 0u);
+                    sample.present_retried = 1u;
+                    gui_timing_record(&platform->timing, &sample);
                 } else {
                     return enter_terminal_state(platform, GUI_STATUS_ERROR, err);
                 }
             } else {
+                if (has_acq0 && gui_tick_now_ns(&t_acq1) == 0) {
+                    present_ns = gui_timing_delta_ns(t_acq0, t_acq1);
+                }
                 uint32_t slot = buf.buffer_id & 1u;
                 if ((int)slot == platform->wm_last_committed_slot) {
                     platform->wm_slot_full_sync[1u - slot] = true;
@@ -926,27 +967,43 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                                  platform->dirty_overflow ||
                                  platform->wm_prev_dirty_full ||
                                  platform->dirty_count == 0u;
+                uint64_t t_blit0 = 0, t_blit1 = 0;
+                bool has_blit0 = (gui_tick_now_ns(&t_blit0) == 0);
                 if (full_copy) {
                     gfx_rect_t full = { 0, 0, platform->width, platform->height };
                     wm_copy_rect(buf.pixels, dst_stride_px,
                                  platform->shadow_canvas,
                                  platform->width, platform->height, &full);
+                    copy_bytes = (uint64_t)platform->width * (uint64_t)platform->height * 4ULL;
                 } else {
                     for (uint32_t i = 0; i < platform->wm_prev_dirty_count; i++) {
                         wm_copy_rect(buf.pixels, dst_stride_px,
                                      platform->shadow_canvas,
                                      platform->width, platform->height,
                                      &platform->wm_prev_dirty[i]);
+                        copy_bytes = gui_timing_sat_add(copy_bytes,
+                            (uint64_t)platform->wm_prev_dirty[i].w *
+                            (uint64_t)platform->wm_prev_dirty[i].h * 4ULL);
                     }
                     for (uint32_t i = 0; i < platform->dirty_count; i++) {
                         wm_copy_rect(buf.pixels, dst_stride_px,
                                      platform->shadow_canvas,
                                      platform->width, platform->height,
                                      &platform->dirty_rects[i]);
+                        copy_bytes = gui_timing_sat_add(copy_bytes,
+                            (uint64_t)platform->dirty_rects[i].w *
+                            (uint64_t)platform->dirty_rects[i].h * 4ULL);
                     }
                 }
+                if (has_blit0 && gui_tick_now_ns(&t_blit1) == 0) {
+                    blit_ns = gui_timing_delta_ns(t_blit0, t_blit1);
+                }
 
+                uint64_t t_com0 = 0, t_com1 = 0;
+                bool has_com0 = (gui_tick_now_ns(&t_com0) == 0);
                 int drc;
+                uint32_t commit_rects = 1u;
+                uint8_t commit_full = 1u;
                 if (platform->dirty_overflow || platform->dirty_count == 0u) {
                     wm_rect_t full = { 0, 0, platform->width, platform->height };
                     drc = wm_surface_damage(platform->wm_surface, &full, 1u);
@@ -960,12 +1017,31 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                     }
                     drc = wm_surface_damage(platform->wm_surface, wrects,
                                             platform->dirty_count);
+                    commit_rects = platform->dirty_count;
+                    commit_full = 0u;
                 }
 
                 if (drc != 0 || wm_surface_commit(platform->wm_surface, &buf) != 0) {
                     int err = errno ? errno : EIO;
                     return enter_terminal_state(platform, GUI_STATUS_ERROR, err);
                 }
+                if (has_com0 && gui_tick_now_ns(&t_com1) == 0) {
+                    present_ns = gui_timing_sat_add(present_ns, gui_timing_delta_ns(t_com0, t_com1));
+                }
+
+                gui_frame_sample_t sample;
+                memset(&sample, 0, sizeof(sample));
+                sample.layout_ns = platform->step_timing.layout_ns;
+                sample.draw_ns = platform->step_timing.draw_ns;
+                sample.blit_ns = blit_ns;
+                sample.present_ns = present_ns;
+                sample.total_ns = gui_timing_sat_add(
+                    gui_timing_sat_add(sample.layout_ns, sample.draw_ns),
+                    gui_timing_sat_add(sample.blit_ns, sample.present_ns));
+                sample.upload_bytes = copy_bytes;
+                sample.dirty_rects = commit_rects;
+                sample.full_frame = commit_full;
+                gui_timing_record(&platform->timing, &sample);
 
                 if (platform->dirty_overflow || platform->dirty_count == 0u) {
                     platform->wm_prev_dirty_full = true;
@@ -1010,9 +1086,26 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                 platform->acquired = true;
             }
 
+            uint64_t t_pres0 = 0, t_pres1 = 0;
+            bool has_pres0 = (gui_tick_now_ns(&t_pres0) == 0);
+            bool full_pres = (platform->dirty_overflow || platform->dirty_count == 0);
+            uint32_t pres_rects = full_pres ? 1u : platform->dirty_count;
+            uint64_t retry_bytes = 0;
+            if (!platform->step_timing.rendered) {
+                if (full_pres) {
+                    retry_bytes = (uint64_t)platform->width * (uint64_t)platform->height * 4ULL;
+                } else {
+                    for (uint32_t i = 0; i < platform->dirty_count; i++) {
+                        retry_bytes = gui_timing_sat_add(retry_bytes,
+                            (uint64_t)platform->dirty_rects[i].w *
+                            (uint64_t)platform->dirty_rects[i].h * 4ULL);
+                    }
+                }
+            }
+
             errno = 0;
             int prc;
-            if (platform->dirty_overflow || platform->dirty_count == 0) {
+            if (full_pres) {
                 prc = gfx_present(platform->gfx);
             } else {
                 uint32_t completed = 0;
@@ -1020,6 +1113,27 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                                         platform->dirty_count, &completed);
             }
             if (prc == 0) {
+                uint64_t present_ns = 0;
+                if (has_pres0 && gui_tick_now_ns(&t_pres1) == 0) {
+                    present_ns = gui_timing_delta_ns(t_pres0, t_pres1);
+                }
+                gui_frame_sample_t sample;
+                memset(&sample, 0, sizeof(sample));
+                sample.layout_ns = platform->step_timing.layout_ns;
+                sample.draw_ns = platform->step_timing.draw_ns;
+                sample.blit_ns = platform->step_timing.blit_ns;
+                sample.present_ns = present_ns;
+                sample.total_ns = gui_timing_sat_add(
+                    gui_timing_sat_add(sample.layout_ns, sample.draw_ns),
+                    gui_timing_sat_add(sample.blit_ns, sample.present_ns));
+                sample.upload_bytes = platform->step_timing.rendered
+                    ? platform->step_timing.upload_bytes : retry_bytes;
+                sample.dirty_rects = platform->step_timing.rendered
+                    ? platform->step_timing.dirty_rects : pres_rects;
+                sample.full_frame = platform->step_timing.rendered
+                    ? platform->step_timing.full_frame : (full_pres ? 1u : 0u);
+                gui_timing_record(&platform->timing, &sample);
+
                 platform->pending_present = false;
                 platform->retry_deadline_ms = 0;
                 platform->dirty_count = 0;
@@ -1029,11 +1143,31 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                 int err = errno ? errno : EIO;
                 gfx_client_verdict_t verdict = gfx_client_classify(err);
                 if (verdict == GFX_CLIENT_RETRY) {
-                    uint64_t now_after = 0;
-                    if (gui_tick_now_ms(&now_after) != 0) {
+                    uint64_t now_after_ns = 0;
+                    if (gui_tick_now_ns(&now_after_ns) != 0) {
                         return enter_terminal_state(platform, GUI_STATUS_ERROR, errno);
                     }
-                    platform->retry_deadline_ms = now_after + GFX_CLIENT_RETRY_MS;
+                    uint64_t present_ns = has_pres0
+                        ? gui_timing_delta_ns(t_pres0, now_after_ns) : 0ULL;
+                    gui_frame_sample_t sample;
+                    memset(&sample, 0, sizeof(sample));
+                    sample.layout_ns = platform->step_timing.layout_ns;
+                    sample.draw_ns = platform->step_timing.draw_ns;
+                    sample.blit_ns = platform->step_timing.blit_ns;
+                    sample.present_ns = present_ns;
+                    sample.total_ns = gui_timing_sat_add(
+                        gui_timing_sat_add(sample.layout_ns, sample.draw_ns),
+                        gui_timing_sat_add(sample.blit_ns, sample.present_ns));
+                    sample.upload_bytes = platform->step_timing.rendered
+                        ? platform->step_timing.upload_bytes : retry_bytes;
+                    sample.dirty_rects = platform->step_timing.rendered
+                        ? platform->step_timing.dirty_rects : pres_rects;
+                    sample.full_frame = platform->step_timing.rendered
+                        ? platform->step_timing.full_frame : (full_pres ? 1u : 0u);
+                    sample.present_retried = 1u;
+                    gui_timing_record(&platform->timing, &sample);
+
+                    platform->retry_deadline_ms = (now_after_ns / 1000000ULL) + GFX_CLIENT_RETRY_MS;
                     ret_status = GUI_STATUS_EAGAIN;
                 } else if (verdict == GFX_CLIENT_LOST_OWNERSHIP) {
                     return enter_terminal_state(platform, GUI_STATUS_LOST_OWNERSHIP, EACCES);

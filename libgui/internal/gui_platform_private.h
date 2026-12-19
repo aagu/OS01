@@ -17,6 +17,7 @@
 #include <gui/gui_resource.h>
 #include <gui/gui_theme.h>
 #include <gui_pool_private.h>
+#include <gui_timing_private.h>
 #include <gui_widget_private.h>
 #include <gfx.h>
 #include <wm/wm.h>
@@ -116,6 +117,10 @@ struct gui_platform {
     uint64_t stat_widgets_destroyed;
     uint64_t stat_widgets_live;
     uint32_t stat_last_delay_ms;
+
+    /* WB-4: 统一帧耗时统计状态与单步暂存 */
+    gui_timing_state_t timing;
+    gui_step_timing_scratch_t step_timing;
 };
 
 /* ── 平台内部辅助（platform.c 实现） ─────────────────────────────── */

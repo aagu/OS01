@@ -15,7 +15,7 @@
 
 struct gui_test_counts g_gui_test_counts = {0};
 
-static uint64_t g_gui_test_now_ms = 100;
+static uint64_t g_gui_test_now_ns = 100ULL * 1000000ULL;
 
 bool g_gui_test_intercept_calloc = true;
 bool g_gui_test_fail_calloc = false;
@@ -43,6 +43,7 @@ bool g_gui_test_intercept_clock = true;
 bool g_gui_test_fail_clock = false;
 int  g_gui_test_fail_clock_errno = 0;
 int  g_gui_test_fail_clock_after_n = 0;
+uint64_t g_gui_test_clock_auto_step_ns = 0;
 
 bool g_gui_test_fail_gfx_open = false;
 int  g_gui_test_fail_gfx_open_errno = 0;
@@ -57,6 +58,7 @@ uint32_t g_gui_test_present_rects_completed_k = 0;
 gfx_rect_t g_gui_test_last_rects[64];
 uint32_t   g_gui_test_last_rects_count = 0;
 uint32_t g_gui_test_present_blocking_ms = 0;
+uint64_t g_gui_test_present_blocking_ns = 0;
 int  g_gui_test_fail_release_errno = 0;
 bool g_gui_test_cleanup_change_errno = false;
 
@@ -157,7 +159,7 @@ int g_gui_test_fail_focus_register_countdown = 0;
 void gui_test_reset(void)
 {
     memset(&g_gui_test_counts, 0, sizeof(g_gui_test_counts));
-    g_gui_test_now_ms = 100;
+    g_gui_test_now_ns = 100ULL * 1000000ULL;
     gui_tick_reset();
 
     g_gui_test_intercept_calloc = true;
@@ -184,6 +186,7 @@ void gui_test_reset(void)
     g_gui_test_fail_clock = false;
     g_gui_test_fail_clock_errno = 0;
     g_gui_test_fail_clock_after_n = 0;
+    g_gui_test_clock_auto_step_ns = 0;
 
     g_gui_test_fail_gfx_open = false;
     g_gui_test_fail_gfx_open_errno = 0;
@@ -197,6 +200,7 @@ void gui_test_reset(void)
     g_gui_test_present_rects_completed_k = 0;
     g_gui_test_last_rects_count = 0;
     g_gui_test_present_blocking_ms = 0;
+    g_gui_test_present_blocking_ns = 0;
     g_gui_test_fail_release_errno = 0;
     g_gui_test_cleanup_change_errno = false;
 
@@ -231,17 +235,32 @@ void gui_test_reset(void)
 
 void gui_test_set_now(uint64_t ms)
 {
-    g_gui_test_now_ms = ms;
+    g_gui_test_now_ns = ms * 1000000ULL;
 }
 
 uint64_t gui_test_get_now(void)
 {
-    return g_gui_test_now_ms;
+    return g_gui_test_now_ns / 1000000ULL;
 }
 
 void gui_test_advance_now(uint64_t ms)
 {
-    g_gui_test_now_ms += ms;
+    g_gui_test_now_ns += ms * 1000000ULL;
+}
+
+void gui_test_set_now_ns(uint64_t ns)
+{
+    g_gui_test_now_ns = ns;
+}
+
+uint64_t gui_test_get_now_ns(void)
+{
+    return g_gui_test_now_ns;
+}
+
+void gui_test_advance_now_ns(uint64_t ns)
+{
+    g_gui_test_now_ns += ns;
 }
 
 
@@ -389,8 +408,11 @@ int __wrap_clock_gettime(clockid_t clk_id, struct timespec *tp)
             }
         }
         if (tp) {
-            tp->tv_sec = (time_t)(g_gui_test_now_ms / 1000ULL);
-            tp->tv_nsec = (long)((g_gui_test_now_ms % 1000ULL) * 1000000ULL);
+            tp->tv_sec = (time_t)(g_gui_test_now_ns / 1000000000ULL);
+            tp->tv_nsec = (long)(g_gui_test_now_ns % 1000000000ULL);
+        }
+        if (g_gui_test_clock_auto_step_ns > 0) {
+            g_gui_test_now_ns += g_gui_test_clock_auto_step_ns;
         }
         return 0;
     }
@@ -443,7 +465,10 @@ int __wrap_gfx_present(gfx_handle_t *h)
     (void)h;
     g_gui_test_counts.present++;
     if (g_gui_test_present_blocking_ms > 0) {
-        g_gui_test_now_ms += g_gui_test_present_blocking_ms;
+        g_gui_test_now_ns += (uint64_t)g_gui_test_present_blocking_ms * 1000000ULL;
+    }
+    if (g_gui_test_present_blocking_ns > 0) {
+        g_gui_test_now_ns += g_gui_test_present_blocking_ns;
     }
     if (g_gui_test_fail_present_errno) {
         errno = g_gui_test_fail_present_errno;
@@ -461,7 +486,10 @@ int __wrap_gfx_present_rects(gfx_handle_t *h, const gfx_rect_t *rects,
     (void)h;
     g_gui_test_counts.present_rects++;
     if (g_gui_test_present_blocking_ms > 0) {
-        g_gui_test_now_ms += g_gui_test_present_blocking_ms;
+        g_gui_test_now_ns += (uint64_t)g_gui_test_present_blocking_ms * 1000000ULL;
+    }
+    if (g_gui_test_present_blocking_ns > 0) {
+        g_gui_test_now_ns += g_gui_test_present_blocking_ns;
     }
     g_gui_test_last_rects_count = 0;
     if (rects && count > 0 && count <= 64) {

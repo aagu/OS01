@@ -59,6 +59,7 @@ GUI_PUBLIC_HEADERS = (
     # GUI-4: font and icon resource API (.gfont on-demand loader, fallback
     # font chain, builtin icon IDs).
     "gui_resource.h",
+    "gui_timing.h",
 )
 
 # Private / bridge headers of libgui.  They carry the internal state layout,
@@ -1971,6 +1972,7 @@ def audit_sysroot_and_build(
         "usr/include/gui/gui_focus.h",
         "usr/include/gui/gui_input_ps2.h",
         "usr/include/gui/gui_resource.h",
+        "usr/include/gui/gui_timing.h",
         "usr/share/licenses/libgui/LICENSE",
     ]
     for rel_path in required_files:
@@ -2430,6 +2432,7 @@ GUI_STAGED_FILES = (
     "usr/include/gui/gui_focus.h",
     "usr/include/gui/gui_input_ps2.h",
     "usr/include/gui/gui_resource.h",
+    "usr/include/gui/gui_timing.h",
     "usr/lib/libgui.a",
     "usr/lib/libgui.so",
     "usr/share/licenses/libgui/LICENSE",

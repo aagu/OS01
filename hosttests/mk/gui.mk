@@ -45,7 +45,8 @@ GUI_NATIVE_CORE_OBJS := \
     $(GUI_NATIVE_CORE_DIR)/font_builtin.o \
     $(GUI_NATIVE_CORE_DIR)/icon_builtin.o \
     $(GUI_NATIVE_CORE_DIR)/render_prim.o \
-    $(GUI_NATIVE_CORE_DIR)/render.o
+    $(GUI_NATIVE_CORE_DIR)/render.o \
+    $(GUI_NATIVE_CORE_DIR)/timing.o
 
 $(GUI_HOST_DIR)/include/uapi/gfx.h: $(TESTS_DIR)/kernel/include/uapi/gfx.h
 	@mkdir -p $(dir $@)
@@ -1007,6 +1008,34 @@ $(TEST_BLD)/test_gui_windowed.elf: \
 
 .PHONY: test-gui-windowed
 test-gui-windowed: $(TEST_BLD)/test_gui_windowed.elf
+	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
+	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
+	    --timeout $(HOST_TEST_TIMEOUT) \
+	    $<
+
+# WB-4: unified frame timing distribution & stage breakdown.
+$(GUI_WIDGET_DIR)/test_gui_timing.o: $(TEST_CASES)/test_gui_timing.c \
+		$(TEST_MOCK)/gui_test_runtime.h \
+		$(GUI_HOST_UAPI_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
+
+$(TEST_BLD)/test_gui_timing.elf: \
+		$(GUI_WIDGET_DIR)/test_gui_timing.o \
+		$(GUI_WIDGET_UNIT_OBJS) \
+		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
+		$(GUI_INTEGRATION_DIR)/platform.o \
+		$(GUI_THEME_OBJS) \
+		$(GUI_INTEGRATION_DIR)/tick.o \
+		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
+		$(GUI_INPUT_UNIT_OBJS) \
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
+
+.PHONY: test-gui-timing
+test-gui-timing: $(TEST_BLD)/test_gui_timing.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
