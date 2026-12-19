@@ -6837,24 +6837,6 @@
       "requires": []
     },
     {
-      "id": "test_cadence_gem",
-      "layer": "host",
-      "subsystem": "net",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "net.driver.cadence_gem"
-      ],
-      "link": "cadence-gem",
-      "source": "hosttests/cases/test_cadence_gem.c",
-      "subject": "cadence-gem",
-      "scope": "net",
-      "requires": [
-        "path:thirdpart/lwip"
-      ]
-    },
-    {
       "id": "test_canon",
       "layer": "host",
       "subsystem": "fs",
@@ -7448,24 +7430,6 @@
       "subject": "qemutests/test_dry_run_contract.py",
       "scope": "contract",
       "requires": []
-    },
-    {
-      "id": "test_dwxgmac",
-      "layer": "host",
-      "subsystem": "net",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "net.driver.dwxgmac"
-      ],
-      "link": "dwxgmac",
-      "source": "hosttests/cases/test_dwxgmac.c",
-      "subject": "dwxgmac",
-      "scope": "net",
-      "requires": [
-        "path:thirdpart/lwip"
-      ]
     },
     {
       "id": "test_dynamic_smp_runner",
@@ -9617,6 +9581,40 @@
       ]
     },
     {
+      "id": "test_net_eth_suite",
+      "layer": "host",
+      "subsystem": "net",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "net.driver.cadence_gem",
+        "net.driver.dwxgmac",
+        "net.driver.tc956x"
+      ],
+      "link": "net-eth-suite",
+      "subcases": [
+        "test_probe_hw_config_and_isr",
+        "test_bcm54213pe_and_link_transitions",
+        "test_rx_cacheline_sentinel_and_errors",
+        "test_tx_cacheline_protocol_and_recovery",
+        "test_irq_fallback_and_safe_stop",
+        "test_init_registers_and_tamap",
+        "test_rx_sentinel_rotation_wraparound",
+        "test_tx_cache_line_isolation_and_reclaim",
+        "test_mdio_c22_c45_and_saddr",
+        "test_stop_unsafe_and_swr_timeout",
+        "test_pf1_before_pf0_rejected",
+        "test_pf0_pf1_tamap_quirk_gpio_and_speed_switch"
+      ],
+      "source": "hosttests/cases/test_net_eth_suite.c",
+      "subject": "net-eth-suite",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
+    },
+    {
       "id": "test_net_lwip",
       "layer": "host",
       "subsystem": "net",
@@ -10701,24 +10699,6 @@
       "subject": "qemutests/test_systest_repeat_harness.py",
       "scope": "harness",
       "requires": []
-    },
-    {
-      "id": "test_tc956x",
-      "layer": "host",
-      "subsystem": "net",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "net.driver.tc956x"
-      ],
-      "link": "tc956x",
-      "source": "hosttests/cases/test_tc956x.c",
-      "subject": "tc956x",
-      "scope": "net",
-      "requires": [
-        "path:thirdpart/lwip"
-      ]
     },
     {
       "id": "test_terminal_core",

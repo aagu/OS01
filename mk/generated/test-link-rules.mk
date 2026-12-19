@@ -144,12 +144,6 @@ $(TEST_BLD)/test_boot_uefi_aarch64_suite.o: $(TEST_CASES)/test_boot_uefi_aarch64
 $(TEST_BLD)/test_boot_uefi_aarch64_suite.elf: $(TEST_BLD)/test_boot_uefi_aarch64_suite.o $(LINK_GROUP_aarch64-uefi-boot-memory)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
 
-$(TEST_BLD)/test_cadence_gem.o: $(TEST_CASES)/test_cadence_gem.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cadence-gem)),$(LINK_CFLAGS_cadence-gem),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_cadence_gem.elf: $(TEST_BLD)/test_cadence_gem.o $(LINK_GROUP_cadence-gem)
-	$(HOST_CC) $(LINK_LDFLAGS_cadence-gem) -o $@ $^
-
 $(TEST_BLD)/test_cpu_features.o: $(TEST_CASES)/test_cpu_features.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpu-features)),$(LINK_CFLAGS_cpu-features),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -161,12 +155,6 @@ $(TEST_BLD)/test_cpumask.o: $(TEST_CASES)/test_cpumask.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpumask)),$(LINK_CFLAGS_cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_cpumask.elf: $(TEST_BLD)/test_cpumask.o $(LINK_GROUP_cpumask)
 	$(HOST_CC) $(LINK_LDFLAGS_cpumask) -o $@ $^
-
-$(TEST_BLD)/test_dwxgmac.o: $(TEST_CASES)/test_dwxgmac.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_dwxgmac)),$(LINK_CFLAGS_dwxgmac),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_dwxgmac.elf: $(TEST_BLD)/test_dwxgmac.o $(LINK_GROUP_dwxgmac)
-	$(HOST_CC) $(LINK_LDFLAGS_dwxgmac) -o $@ $^
 
 $(TEST_BLD)/test_ext2_bcache_chain.o: $(TEST_CASES)/test_ext2_bcache_chain.c
 	@mkdir -p $(TEST_BLD)
@@ -306,6 +294,12 @@ $(TEST_BLD)/test_lsblk.o: $(TEST_CASES)/test_lsblk.c
 $(TEST_BLD)/test_lsblk.elf: $(TEST_BLD)/test_lsblk.o $(LINK_GROUP_procfs-fmt)
 	$(HOST_CC) $(LINK_LDFLAGS_procfs-fmt) -o $@ $^
 
+$(TEST_BLD)/test_net_eth_suite.o: $(TEST_CASES)/test_net_eth_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_net-eth-suite)),$(LINK_CFLAGS_net-eth-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_net_eth_suite.elf: $(TEST_BLD)/test_net_eth_suite.o $(LINK_GROUP_net-eth-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_net-eth-suite) -o $@ $^
+
 $(TEST_BLD)/test_netmodeltest_probe.o: $(TEST_CASES)/test_netmodeltest_probe.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_netmodeltest-probe)),$(LINK_CFLAGS_netmodeltest-probe),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -401,12 +395,6 @@ $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-unified)),$(LINK_CFLAGS_smp-boot-unified),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_smp_boot_unified.elf: $(TEST_BLD)/test_smp_boot_unified.o $(LINK_GROUP_smp-boot-unified)
 	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-unified) -o $@ $^
-
-$(TEST_BLD)/test_tc956x.o: $(TEST_CASES)/test_tc956x.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tc956x)),$(LINK_CFLAGS_tc956x),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_tc956x.elf: $(TEST_BLD)/test_tc956x.o $(LINK_GROUP_tc956x)
-	$(HOST_CC) $(LINK_LDFLAGS_tc956x) -o $@ $^
 
 $(TEST_BLD)/test_timekeeping.o: $(TEST_CASES)/test_timekeeping.c
 	@mkdir -p $(TEST_BLD)

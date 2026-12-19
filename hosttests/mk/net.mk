@@ -259,6 +259,15 @@ $(TEST_BLD)/tc956x_net_production.o: $(TESTS_DIR)/kernel/driver/tc956x_net.c $(T
 LINK_CFLAGS_tc956x = $(DWXGMAC_HOST_CFLAGS)
 LINK_GROUP_tc956x := $(TEST_BLD)/tc956x_net_production.o $(TEST_BLD)/dwxgmac_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
 
+# Aggregated Ethernet MAC suite (@os01-test link: net-eth-suite)
+LINK_CFLAGS_net-eth-suite = $(CADENCE_GEM_HOST_CFLAGS)
+LINK_GROUP_net-eth-suite := \
+    $(TEST_BLD)/cadence_gem_production.o \
+    $(TEST_BLD)/tc956x_net_production.o \
+    $(TEST_BLD)/dwxgmac_production.o \
+    $(TEST_BLD)/net_device_production.o \
+    $(LIBC_OBJS)
+
 .PHONY: test-tc956x
 test-tc956x: $(TEST_BLD)/test_tc956x.elf
 	$<
