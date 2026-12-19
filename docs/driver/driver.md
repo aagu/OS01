@@ -108,6 +108,7 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
 * **VirtIO MMIO 共享适配器与块设备发布（`kernel/driver/{virtio_mmio,virtio_blk}.c`、`kernel/fs/boot.c`）**：`virtio_mmio.c` 持有共享 `virtio_transport_ops` 适配器并通过 `virtio_mmio_scan()` 按 device ID 扫描、注册 `virtio_device`（`0x200` MMIO + 非零 IRQ 资源）及单设备 `bus_bind_device()`；`virtio_blk.c` 仅保留块驱动逻辑与 `virtio_blk0..3` / `hda..hdd` 绑定，注册失败或 `remove()` 时在块锁外先执行有界复位确认再释放 DMA 页，复位超时则 `device_quarantine()` 并返回 `DEVICE_UNSAFE`；`register_block_devices()` 经 `device_class_publish_block_node()` 与 `device_class_publish_all()` 按序发布。
 * **Platform xHCI（`kernel/arch/aarch64/driver/{rp1,q8b}_xhci.c`、`kernel/driver/xhci_platform.c`、`kernel/driver/xhci_pci.c`）**：RP1/Q8B prepared 控制器经共用前端附着——`xhci_dwc3_check_host()` 在任何 MMIO 读取前做减法边界检查（声明 aperture 必须覆盖 `globals_offset + 0x44`；RP1 传已准备跨度 + 偏移 `0xC100`，Q8B 同址取两声明窗口并集 + `0xC100`、分址只用自己的 DWC3 窗口），`xhci_platform_prepare()` 分配锁/MMIO/parent/location 并解析 capability，`xhci_platform_start()` 依次执行固件 takeover、reset、alloc DMA、program rings、run、publish、probe ports 并按最新 halt 证据回滚（publish 失败显式 stop；未确认 halt 保留对象并标 poison/DMA retained 后 `device_fail_unsafe()`），`xhci_platform_register_bind()` 以 `platform_device_register()` + `bus_bind_device()` 注册单设备（匹配键 `os01,rp1-xhci` / `os01,q8b-xhci`）并原样传播添加/注册/绑定错误，`ctrl->udm_parent` 关联至对应的 PCI 或 Platform 设备。板级文件保留固件发现、DMA 策略、boot route 与枚举策略（`DEVICE_UNSAFE` 立即停止；RP1 publish `-ENOSPC` 不再探测后继控制器）。
 * **USB Boot HID 与任务上下文拔出（`kernel/driver/xhci_hid.c`、`user/usb_hid_probe/main.c`）**：HID 接口（`03/01/01`、`03/01/02`）经 `usb_bus` 绑定 `DEVICE_CLASS_INPUT`（不建私有 `/dev` 节点），同 slot 多接口组准备失败整组回滚；退役时排队至 `xhci_hid_service_once()` 任务上下文在锁外调用 `device_hot_unplug()`（遇 `-EBUSY` 保留待办下轮重试）。
+* **串口控制器 UDM 接线（`VER-4`，`kernel/include/driver/serial_udm.h`、`kernel/driver/serial_udm.c`）**：双架构已注册的 `struct uart_port` 通过 `serial_udm_register_port()` 以 `platform` 总线设备形式接入 UDM，按芯片兼容键（`os01,uart-ns16550` / `os01,uart-pl011` / `os01,uart-geni`）分别绑定 `uart-ns16550` / `uart-pl011` / `uart-geni` 三个 `platform_driver`，在 `probe()` 中经 `device_class_register_chrdev()` 发布 `DEVICE_CLASS_TTY` 字符设备（`/dev/ttyS0`、`/dev/ttyAMA0`、`/dev/ttyMSM0`）并挂载 per-port `devfs_ops`；同时纳入 `/proc/devices` 拓扑与 PM 树，保留 pre-MMU 早期控制台输出与传统 `/dev/serial`、`/dev/tty`、`/dev/tty0` 零回归。
 * **真机与 aarch64 状态说明**：x86_64 全套 QEMU 验收（`phase-0`、`driver-model`、`boot-failure`、`usb-boot` 6/6、`usb-hid` 4/4）与 `bochs-virt`（`-device bochs-display`）以及 `rpi5`/`dragon-q8b` UEFI 构建通过；无显示设备的 headless aarch64 QEMU（`ecam-virt`、`ahci-virt`、`usb-devfs`、`no-ecam`、`usb-only`）存在自基准提交 `10e3c32b` 继承的 `[sched] idle-ready` 后卡死基线问题；**Dragon Q8B 真机 `cat /proc/devices` 取证已完成**（2026-12-12，TF 卡与 U 盘两轮启动，见 [`../changelog.md`](../changelog.md#2026-12-12)）；RPi5 侧仍因本环境未连接真机硬件而留待实机执行。
 
 ### 审计
@@ -122,8 +123,8 @@ GSI 冲突时 NIC 自动 fallback 到 `NIC_POLL`；该路径是 *真实的已被
   / `apic_write` / 固定高半地址
 * `kernel/net/`、`kernel/device/` 中按硬件类型分派
   （`is_e1000`/`is_virtio`/`nic_kind`/`hw_kind`）
-* `serial_x86_leak`：禁止 `kernel/driver/serial_core.c`、`kernel/driver/uart_*`、
-  `kernel/include/driver/{serial,uart*}.h`、`kernel/tty/`、`kernel/include/tty/`
+* `serial_x86_leak`：禁止 `kernel/driver/serial_core.c`、`kernel/driver/serial_udm.c`、`kernel/driver/uart_*`、
+  `kernel/include/driver/{serial,serial_udm,uart*}.h`、`kernel/tty/`、`kernel/include/tty/`
   出现 x86 端口/中断原语（`SERIAL_COM1`、`outb`/`inb`/`outl`/`inl`/`io_wait`/
   `wrmsr`/`rdmsr`/`apic_write`、`<arch/io.h>`、`<arch/x86_64/apic.h>`）
 * `uart_hw_type_dispatch`：禁止上述串口/TTY 通用层及
@@ -257,6 +258,9 @@ host mock 测试覆盖（可控端口流模拟无响应设备，见
 ` → `
 `）后下发给 `tty->ops`。
    * `kernel/include/tty/console.h` + `kernel/tty/console.c`：双架构共享 `console_sink_t` 多汇分发（内置 `serial` 汇直连 `serial_core_write_raw()`，`fb` 汇走 `fb_writer_begin()`/`Pos.lock`），暴露 `console_tty_ops_get()` 供 `kernel/tty/boot.c` 绑定。
+5. **UDM 桥接与 `DEVICE_CLASS_TTY` 发布（`VER-4`，架构中立）**：
+   * `kernel/include/driver/serial_udm.h` + `kernel/driver/serial_udm.c`：将架构侧早期初始化完成的 `struct uart_port` 注册为 `platform_device`（携带 I/O 或 MMIO + 可选 IRQ 资源）并同步绑定对应芯片 `platform_driver`（`uart-ns16550` / `uart-pl011` / `uart-geni`）；`probe()` 阶段发布 `DEVICE_CLASS_TTY` 字符节点（`ttyS*` / `ttyAMA*` / `ttyMSM*`），`devfs` 读写/轮询走 `device_open_acquire()`/`release()` 生命周期保护，同时支持 `remove()` 撤销与 `suspend()`/`resume()` 挂起恢复。
+   * `kernel/arch/x86_64/driver/serial.c` 在 `init_serial()` 完成 `serial_core_register_port()` 后调用 `serial_udm_register_port()` 注册 COM1（`0x3F8..0x3FF`、IRQ4 → `ttyS0`）；`kernel/arch/aarch64/platform/pl011.c` 在 `pl011_register_console_port()` 首次绑定成功后调用 `serial_udm_register_port()` 注册主控制台 UART（PL011 `0x1000` MMIO → `ttyAMA0`；QUPv3 GENI `0x4000` MMIO → `ttyMSM0`）。
 
 ### 定时器驱动（PIT）
 

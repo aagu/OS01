@@ -1,7 +1,15 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-18）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-19）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-19
+
+- feat(driver,udm,serial): **主线 A `VER-4` 闭环——双架构串口控制器 UDM 接线与 `DEVICE_CLASS_TTY` 发布**（设计文档 `docs/superpowers/specs/2026-12-19-ver4-serial-udm-design.md`、实施计划 `docs/superpowers/plans/2026-12-19-ver4-serial-udm.md`）：
+  - **架构中立 UDM 串口桥接与三芯片驱动（`kernel/include/driver/serial_udm.h`、`kernel/driver/serial_udm.c`、`kernel/Makefile`）**：新增 `serial_udm_init()` / `serial_udm_register_port()` / `serial_udm_unregister_port()` / `serial_udm_reset_for_test()`，注册 `uart-ns16550`（`os01,uart-ns16550` → `ttyS*`）、`uart-pl011`（`os01,uart-pl011` → `ttyAMA*`）与 `uart-geni`（`os01,uart-geni` → `ttyMSM*`）三个 `platform_driver`。采用「先完成早期 `serial_core` 控制台初始化，再以 `platform_device` 绑定 UDM 并经 `device_class_register_chrdev(DEVICE_CLASS_TTY, ...)` 发布 `/dev/ttyS0`/`/dev/ttyAMA0`/`/dev/ttyMSM0`」的两阶段生命周期，保留 pre-MMU 早期输出与传统 `/dev/serial`、`/dev/tty`、`/dev/tty0` 节点；per-port `devfs` 操作接入 `device_open_acquire()`/`release()`，并在 `remove()` 与 `suspend()`/`resume()` 下遵守 UDM 状态契约（挂起返回 `-EAGAIN`，移除返回 `-ENODEV`）。
+  - **双架构生产接线**：`kernel/arch/x86_64/driver/serial.c` 在 `init_serial()` 完成后注册 COM1（I/O `0x3F8..0x3FF`、IRQ 4、`os01,uart-ns16550`）；`kernel/arch/aarch64/platform/pl011.c` 在 `pl011_register_console_port()` 首次绑定成功后按活跃 UART 后端动态注册主控制台（PL011 `0x1000` MMIO + `os01,uart-pl011`；Qualcomm QUPv3 GENI `0x4000` MMIO + `os01,uart-geni`），重复刷新幂等。
+  - **边界审计与宿主契约测试**：扩展 `qemutests/driver_model_boundary_audit.py` 将 `kernel/driver/serial_udm.c` 与 `kernel/include/driver/serial_udm.h` 纳入 `serial_x86_leak` 与 `uart_hw_type_dispatch` 静态门禁；新增 `hosttests/cases/test_serial_udm.c`（覆盖三芯片探测与 `/dev/tty{S,AMA,MSM}0` 发布、per-port `devfs` 读写与 `poll`、`/proc/devices` 导出、重复注册幂等、槽位溢出与未匹配回滚、PM `suspend`/`resume`、热拔出 `removing` 与引用滞留回收），登记为 `drivers.serial.udm` 并重生成测试目录（`config/test-catalog.json` 542 项、`config/test-scenarios.json` 515 场景）。
+  - **验证**：`scripts/audit_libc_api.py --audit`、`check-test-catalog`、`check-scenarios`、`test-driver-model-boundary` 全部通过；15 项串口/UDM/devfs/console 宿主测试（含 `test_serial_udm`、`test_serial_core`、`test_udm_*`、`test_devfs_*`、`test_aarch64_{geni,rp1}_console`）15/15 全绿；`x86_64-clang`（`lib` + `kernel.bin`）与 `aarch64-clang` 三平台（`qemu-virt`、`rpi5`、`dragon-q8b`）内核均零告警构建通过；`test-aarch64 MODE=smp`（`cpus=1,2,4` × 3 轮）9/9 PASS。
 
 ## 2026-12-18
 

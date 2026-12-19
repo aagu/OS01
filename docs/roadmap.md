@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`2a63c00` + `feat/wb1-kqueue-event-driven-wm`（2026-12-18）　**日期**：2026-12-18
+> **基准**：`591764f` + `feat/ver4-serial-udm`（2026-12-19）　**日期**：2026-12-19
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -16,7 +16,7 @@
 | **P3** | GUI | 5 | 优化验证 4 + aarch64 GUI 栈 1（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环；真机显示后端已由 VideoCore mailbox 接管，余 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 6 | USB 2 · NVMe · HPET · ACPI S3 · ACPI `_PIC(1)` / `_PRT` |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 2 | `VER-4` ~ `VER-5`（`VER-1`、`VER-2`、`VER-3`、`DUP-21` 已闭环；余 UDM Phase 2 收尾 / 实机 Bring-up 手册） |
+| **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 1 | `VER-5`（`VER-1`、`VER-2`、`VER-3`、`VER-4`、`DUP-21` 已闭环；仅余实机 Bring-up 手册） |
 | **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 3 | `WB-2` ~ `WB-4`（`WB-1` 已闭环；余原生开发者工作台闭环 / 网络透明 `wm_proto` / `libgui` 资源与帧时序收口） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
@@ -36,7 +36,6 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 优先级 | 任务与范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------|-----------|------------|--------------|
-| **`VER-4`** | **中** | **Serial/TTY 驱动模型 Phase 2 接线**：将已完成的一期 `uart_ops`/`uart_port`/`serial_core.c` 与中立 `uart_{ns16550,pl011,geni}.c` 接入双架构生产启动路径（第六轮治理 `DUP-21` 已闭环） | UDM Phase 1 ✅ · `DUP-21` ✅ | 双架构串口路径统一经 `serial_core` 分发且 QEMU/实机控制台无回归 |
 | **`VER-5`** | **中** | **现代双架构实机 Bring-up 架构手册与驱动接入模板**：沉淀 RPi 5（BCM2712/RP1/MIP/VideoCore mailbox）、Dragon Q8B（SC8280XP/ACPI/GICv3 ITS/SPMI/SDHCI-MSM）与 `x86_64` 的共性硬件抽象文档与极简驱动接入范例 | 已有三平台实机取证与 `docs/driver/` | 输出可独立阅读的双架构实机 Bring-up 指南与标准驱动接入清单，并纳入 `docs/README.md` 索引 |
 
 ### 主线 B：垂直整合极简图形工作台（方向四）
@@ -52,7 +51,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 ### 推荐三阶段推进节奏
 
 1. **阶段一（已闭环）**：`VER-1`（AArch64 跨核 IPI quiesce ✅）与 `WB-1`（BSD `kqueue`/`kevent` + 事件驱动 `user/wm` 消除 20ms 轮询 ✅）均已完成。
-2. **阶段二（建立硬核壁垒）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架与写序加固 ✅）→ `VER-3`（mini-lockdep 与确定性并发测试 ✅）→ `VER-4`（UDM Phase 2）。
+2. **阶段二（已闭环）**：`VER-2`（`ext2`/`bcache` 崩溃一致性测试框架与写序加固 ✅）→ `VER-3`（mini-lockdep 与确定性并发测试 ✅）→ `VER-4`（双架构串口控制器 UDM 接线与 `DEVICE_CLASS_TTY` 发布 ✅）。
 3. **阶段三（工作台惊艳闭环与沉淀）**：`WB-2`（多窗口开发者工作台 + aarch64 WM E2E）→ `WB-3`（网络透明 `wm_proto`）→ `VER-5` / `WB-4`（实机 Bring-up 手册与 `libgui` 收口）。
 
 ---
@@ -154,12 +153,13 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
 
-## 近期闭环索引（2026-12-15 ~ 2026-12-18）
+## 近期闭环索引（2026-12-15 ~ 2026-12-19）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **主线 A `VER-4`：双架构串口控制器 UDM 接线与 `DEVICE_CLASS_TTY` 发布**（新增架构中立桥接 `kernel/driver/serial_udm.c` 与 3 个芯片 `platform_driver`：`uart-ns16550` / `uart-pl011` / `uart-geni`；x86_64 COM1 与 AArch64 PL011/GENI 经 `platform` 总线发布 `/dev/ttyS0` / `/dev/ttyAMA0` / `/dev/ttyMSM0` 并入 `/proc/devices` 与 PM 树，保持早期控制台与 `/dev/serial`/`/dev/tty`/`/dev/tty0` 零回归；扩展 `driver_model_boundary_audit.py` 并新增 `test_serial_udm` 宿主契约测试） | 12-19 | [changelog](changelog.md#2026-12-19) |
 | **主线 A `VER-2`：`ext2` / `bcache` 掉电崩溃一致性测试框架与写序加固**（新增 `crash_disk` M1/M2/M3 断电模拟与 `-EIO` 注入、`ext2_fsck_checker` 两级结构校验与生产 VFS 重挂遍历；`kernel/fs/ext2.c` 落地 `ext2_write_barrier()`、延迟 `ext2_free_batch_t`、数据/间接表先于 inode 落盘、跨 512B 扇区 dirent 拆分与三步 `EXT2_FT_UNKNOWN` 原子 `rename`、精确 `bg_used_dirs_count` 记账；`test_ext2_crash_consistency` 12 组用例 / 4,081 断电切片 1.3s 全绿，纳入 `fs.ext2.crash_consistency`） | 12-18 | [changelog](changelog.md#2026-12-18) |
 | **子系统与跨架构治理 DUP-21：`ospkg` 宿主工具与目标端共用压缩魔数与流式解压核心**（新增 `user/ospkg/ospkg_codec.{h,c}`，统一 zstd/lz4 魔数检测与流式解压状态机、尾随/截断/输出上限错误分类；同步修复 ext2 超级块尾部保留与删除 inode `dtime` 以通过 `ospkg-e2e` 离线 `e2fsck -fn`；双架构 `ospkg-e2e` 全绿） | 12-18 | [changelog](changelog.md#2026-12-18) |
 | **测试框架 v2 可观测性与基础设施升级（TEST-1）**：落地双架构独立事件通道 `@OS01EV v=2`（`isa-debugcon` / `virtio-console` + `/dev/testchan` + CRC-16/CCITT-FALSE）、`pvpanic`（PCI MMIO + x86 ISA `0x505`）+ QMP `GUEST_PANICKED` + `forensics.json`、`KTEST_FAILPOINT()` + `fw_cfg` 单构建多故障注入、`user/testd`（`OS01_TESTD=1` 隔离）+ `disk_inspect`（`e2fsck -fn` / `debugfs`）、`MachineSession` 统一会话与 `no-freeform-console-scrape` 静态审计门禁 | 12-18 | [testing-policy](testing/testing-policy.md#9-测试框架-v2-可观测性与编写规范test-1) |
