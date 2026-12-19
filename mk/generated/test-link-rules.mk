@@ -30,12 +30,6 @@ $(TEST_BLD)/test_aarch64_boot_desc.o: $(TEST_CASES)/test_aarch64_boot_desc.c
 $(TEST_BLD)/test_aarch64_boot_desc.elf: $(TEST_BLD)/test_aarch64_boot_desc.o $(LINK_GROUP_aarch64-boot-desc)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-boot-desc) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_boot_elf.o: $(TEST_CASES)/test_aarch64_boot_elf.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-boot-elf)),$(LINK_CFLAGS_aarch64-boot-elf),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_boot_elf.elf: $(TEST_BLD)/test_aarch64_boot_elf.o $(LINK_GROUP_aarch64-boot-elf)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-boot-elf) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_boot_layout.o: $(TEST_CASES)/test_aarch64_boot_layout.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-boot-layout)),$(LINK_CFLAGS_aarch64-boot-layout),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -53,12 +47,6 @@ $(TEST_BLD)/test_aarch64_dtb_pcie.o: $(TEST_CASES)/test_aarch64_dtb_pcie.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-dtb-pcie)),$(LINK_CFLAGS_aarch64-dtb-pcie),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_dtb_pcie.elf: $(TEST_BLD)/test_aarch64_dtb_pcie.o $(LINK_GROUP_aarch64-dtb-pcie)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-dtb-pcie) -o $@ $^
-
-$(TEST_BLD)/test_aarch64_fdt_early.o: $(TEST_CASES)/test_aarch64_fdt_early.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-fdt-early)),$(LINK_CFLAGS_aarch64-fdt-early),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_fdt_early.elf: $(TEST_BLD)/test_aarch64_fdt_early.o $(LINK_GROUP_aarch64-fdt-early)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-fdt-early) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_geni_console.o: $(TEST_CASES)/test_aarch64_geni_console.c
 	@mkdir -p $(TEST_BLD)
@@ -149,6 +137,12 @@ $(TEST_BLD)/test_boot_ext_tlv.o: $(TEST_CASES)/test_boot_ext_tlv.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-ext-tlv)),$(LINK_CFLAGS_boot-ext-tlv),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_ext_tlv.elf: $(TEST_BLD)/test_boot_ext_tlv.o $(LINK_GROUP_boot-ext-tlv)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-ext-tlv) -o $@ $^
+
+$(TEST_BLD)/test_boot_loader_suite.o: $(TEST_CASES)/test_boot_loader_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-loader-suite)),$(LINK_CFLAGS_boot-loader-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_boot_loader_suite.elf: $(TEST_BLD)/test_boot_loader_suite.o $(LINK_GROUP_boot-loader-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_boot-loader-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_uefi_aarch64_suite.o: $(TEST_CASES)/test_boot_uefi_aarch64_suite.c
 	@mkdir -p $(TEST_BLD)
@@ -449,12 +443,6 @@ $(TEST_BLD)/test_udm_suite.o: $(TEST_CASES)/test_udm_suite.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-suite)),$(LINK_CFLAGS_udm-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_udm_suite.elf: $(TEST_BLD)/test_udm_suite.o $(LINK_GROUP_udm-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_udm-suite) -o $@ $^
-
-$(TEST_BLD)/test_uefi_boot_config.o: $(TEST_CASES)/test_uefi_boot_config.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_uefi-boot-config)),$(LINK_CFLAGS_uefi-boot-config),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_uefi_boot_config.elf: $(TEST_BLD)/test_uefi_boot_config.o $(LINK_GROUP_uefi-boot-config)
-	$(HOST_CC) $(LINK_LDFLAGS_uefi-boot-config) -o $@ $^
 
 $(TEST_BLD)/test_unix_socket.o: $(TEST_CASES)/test_unix_socket.c
 	@mkdir -p $(TEST_BLD)
