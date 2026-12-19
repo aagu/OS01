@@ -294,30 +294,6 @@
       }
     },
     {
-      "id": "memory.aarch64.scratch_probe_logic",
-      "owner": "host",
-      "component": "memory",
-      "behavior": "aarch64",
-      "trigger": "host runner invokes test_aarch64_scratch_probe_logic.elf",
-      "assertions": [
-        "test_aarch64_scratch_probe_logic passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_scratch_probe_logic"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_aarch64_scratch_probe_logic.c",
-        "selector": "test_aarch64_scratch_probe_logic",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying memory module scratch_probe_logic behavior"
-      }
-    },
-    {
       "id": "intr.aarch64.sync_fault",
       "owner": "host",
       "component": "intr",
@@ -4168,30 +4144,6 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Primary host unit test verifying memory module ack_wraparound behavior"
-      }
-    },
-    {
-      "id": "memory.vmm.caller_audit",
-      "owner": "host",
-      "component": "memory",
-      "behavior": "vmm",
-      "trigger": "host runner invokes test_vmm_caller_audit.elf",
-      "assertions": [
-        "test_vmm_caller_audit passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_vmm_caller_audit"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_vmm_caller_audit.c",
-        "selector": "test_vmm_caller_audit",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying memory module caller_audit behavior"
       }
     },
     {
@@ -12690,6 +12642,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying intr module intr_probe behavior",
         "distinct_risk": "Covers x86 IPI ready publish invariants, x86 interrupt probe verdict logic, and softirq claim/coalesce semantics in one aggregated host suite."
+      }
+    },
+    {
+      "id": "memory.vmm.standalone_suite",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "vmm_standalone_suite",
+      "trigger": "host runner invokes test_vmm_standalone_suite.elf",
+      "assertions": [
+        "test_vmm_standalone_suite passes all 10 internal test cases (vmm_caller_audit, aarch64_scratch_probe_logic)"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_vmm_standalone_suite"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_vmm_standalone_suite.c",
+        "selector": "test_vmm_standalone_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying memory module scratch_probe_logic behavior",
+        "distinct_risk": "Covers VMM lock/caller source audit and aarch64 scratch shootdown probe logic in one aggregated host suite."
       }
     }
   ]
