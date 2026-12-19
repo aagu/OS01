@@ -1,10 +1,10 @@
 # TEST-2 测试套件合并：交接文档（Handoff）
 
-- **日期**：2026-12-19
+- **日期**：2026-12-19（第三版，接手 + 三轮续做后更新）
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（距 `master` 共 **104** 个提交，`HEAD` = `08e576b7`，工作区干净）
+- **分支**：`feat/test-2-consolidation`（距 `master` 共 **123** 个提交，`HEAD` = `7d2cd713`，工作区干净）
 - **Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
-- **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（数据截至 `ac1522c3`，之后新增的 3 个套件见 §2）
+- **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（§4 含逐批台账，为最新事实来源）
 - **状态**：**目标未全部达成，不得标记 GOAL_COMPLETE。**
 
 ## 1. 当前指标 vs. Plan 终态目标
@@ -12,103 +12,71 @@
 | 指标 | 基线 | 当前 | Plan 终态目标 | 状态 |
 | --- | ---: | ---: | --- | --- |
 | `TEST_MANIFEST` 套件数 | 47 | **25** | 20–25 | 已达成 |
-| 退役编译期故障宏（Denylist） | 0 | **36** | 全部单故障宏清零 | 部分（见 §3.1） |
-| `console-scrape-legacy` 豁免 | 3 | **0** | 0 | 已达成 |
+| 退役编译期故障宏（Denylist） | 0 | **37**（+`ARCH6_FSSTRESS_TEST`；扫描范围扩至 `config/*.mk`） | 全部单故障宏清零 | 基本达成（余 2 个显式例外，见 §3.1） |
+| `console-scrape-legacy` 豁免 | 3 | **0** | 0 | 已达成（但见 §3.2 的 v2 会话栈审计） |
 | `config/test-bridge.json` | 226 条 | 已删除 | 删除 | 已达成 |
-| `config/test-catalog.json` 总条目 | 824 | **737** | — | — |
-| `host` 目录条目 | 374 | **306**（302 个 `hosttests/cases/test_*.c`，含 41 个 `*_suite.c`） | 80–120 个二进制 | **未达成** |
-| `hosttests/mk/*.mk` 行数 | 11,650 | **10,763** | `< 1,500` | **未达成（差距最大）** |
-| 场景数 `config/test-scenarios.json` | 515 | **495** | `distinct_risk` 缺失 0 | 达成（缺失 0） |
+| `config/test-catalog.json` 总条目 | 824 | **725** | — | — |
+| `host` 目录条目 | 374 | **294**（306 → 294，聚合 4 簇 15→4 二进制） | 80–120 个二进制 | 未达成（持续聚合中） |
+| `TEST_BINS`（默认构建） | 301 | **289** | — | — |
+| `hosttests/mk/*.mk` 行数 | 11,650 | **9,611**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
+| 场景数 / `distinct_risk` 缺失 | 515 / >0 | **495 / 0** | 缺失 0 | 已达成 |
+| 生产内核 `ktest_fault_active` 活跃调用点 | — | **0 / 0** | 0 / 0 | 已达成 |
 
-## 2. 本阶段已完成（均已提交、`--shuffle=42` 通过）
+## 2. 交接后的已完成工作（全部已提交、门禁全绿）
 
-Phase 1、Phase 2（除 §3.1）、Phase 3.2、Phase 4.1/4.4、Phase 5.1/5.2 已完成，细节见进度报告。本会话最后一段新增的聚合套件（进度报告尚未收录后 3 项）：
+### 接手会话（主批）
+- **`a5918642`**：`make test-harness` 接手验证 89/90——唯一红灯 `test_aarch64_ap_boot_contract` 是陈旧引用（差分探针仍编译已退役宏 `AARCH64_SMP_TEST_NO_ACK_CPU`）；改为「生产旗标 vs `-DOS01_SELFTEST=1`」差分 + `ktest_fault_active` 调用边断言。
+- **`8ff41f09`**：**`ARCH6_FSSTRESS_TEST` 退役**——套件并入 `OS01_USERSPACE_TEST=1` testd 镜像，`arch6_fsstress.py` 重写为 `MachineSession` + OS01EV v2；`config/inittab.arch6-fsstress` 删除；CI 入口改 `env QEMU_SMP=4 make SMP=4 test-qemu SUITE=arch6-fsstress`；实机 QEMU 12/12 worker + final PASS。顺带修复 `run_test.py` `TestRunner` 缺 `firmware` 属性（MachineSession 系 runner 经 run_test.py 分发必挂）。
+- **`5737c7aa`**：**FB_RESOLUTION_TEST 交叉层解耦**——`uapi/fb_test.h` 无条件进 sysroot、`mk/components/sysroot.mk` 缓存键去 flavor；`tools/tests/test_kernel_headers.py` 改钉无条件发布契约。`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 作为**显式例外**记录理由进 testing-policy（fd 表静态尺寸 / 运行期按 PID 布防不可用启动期 failpoint 表达）。
+- **`dd09e781`**：**link: 元数据化 167 条**手写规则 + `scan_tests.py` 新增 host-only `framework: none` 字段。
+- **`23976ac4`**：changelog / roadmap / 进度报告收尾。
 
-| Commit | 套件 | 合并 |
-| --- | --- | --- |
-| `1118edd2` … `1d038f05` | `sched_wait_futex` / `aarch64_pt` / `xhci` / `vfs_devfs` / `gui_widget` / `gui_integration` / `intr_standalone` / `vmm_standalone` | 26 → 8（已写入进度报告） |
-| `7783f1d1` | `test_gfx_libgfx_suite`（72 例） | `gfx_client` + `gfx_primitives` |
-| `c103db27` | `test_fb_state_suite`（33 例） | `fb_state` + `display_owner`（`fb_writers` **未并入**，原因见 §4） |
-| `08e576b7` | `test_net_lwip_suite`（16 例） | `net_device` + `net_lwip` |
-
-**最近一次全量验证**（`1d038f05` 时）：`make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host` 306/306 PASS；`make test-harness` 90 模块中 3 个因陈旧引用失败，已在 `ac1522c3` 修复并单独复验通过。
-**之后新增的 3 个套件（`7783f1d1`、`c103db27`、`08e576b7`）已在 `08e576b7` 上重跑全量 `make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：303 个二进制全部 PASS、退出码 0（输出中的 `ERROR: kernel selftest ...` 是 `test_kernel_selftest_result.py` 的负向用例，属预期）。`make test-harness` 在这 3 个套件之后尚未重跑。**
+### 续做批次
+- **`c92e96dd`**：link: 转换收口，累计 **177 条**（转换器三扩展：带引号 `-D` 保留、单依赖 `$<` 归一、同 tid 多 elf 规则取带配方的一条）；**8 对结构性手写**（源文件名≠二进制 id 的多源编译、wm 链接序敏感）——勿再尝试机械转换。
+- **`52017c18`**：**§3.2 runner 会话栈审计表**（进度报告 §4.4）——6 套件入口 runner 已上 MachineSession（arch10-capacity、arch6-fsstress、kernel-selftest、wm-all/wm、terminal-wm、gui-desktop + af_unix/ospkg/el0/pcie），**约 20 个 runner 模块仍是 ProcessSession 串口协议解析**，逐 runner 清单在该表。
+- **`39594d70`**：聚合簇 1——`test_mm_header_suite`（2→1，11 cases；节顺序即契约：vmm 头隔离检查先于私有头 include）。
+- **`f3c8379b`**：聚合簇 2——`test_poll_suite`（5→2，47 cases；mock 参数化 mode-flag 模式：`g_kmalloc_mode/g_wq_mode/g_sched_mode/g_vfs_read_mode/g_copy_*_fail`；断言 315 处逐类一致；`nofile64/test_poll_nofile64.elf` 保留为 `-DOS01_NOFILE_CAPACITY=64` 第二构建；`build_contract.sh` 契约分支随改名）。
+- **`baaf0cc2`**：聚合簇 3——`test_gicv3_suite`（3→1，26 cases；fatal 钩子 armed-longjmp 统一；**强-强冲突**以 `-Dgicv3_lpi_dispatch=g3i_impl_lpi_dispatch` 等三个 `-D` 编译生产源 flavor 解决）。
+- **`47f218f4`**：聚合簇 4——`test_xhci_ext_suite`（7→1，33 cases；两世界结构：RP1/Q8B mock 前端 vs DMA/HID 真实 `xhci_production.o`，九个驱动函数 `-D` flavor 共存；`test-host.mk` 两处悬空目标随改名修复）。
+- **实机回归闭环（全部 exit 0）**：`test-syscall` 183/183、`KERNEL_SELFTEST=1 test-kernel-selftest`、`phase-0`、`arch6-fsstress` 12/12、`resolution-fault`（`FB_RESOLUTION_TEST=1` 变体镜像 + QEMU 显示路径）。
+- 文档批次：`9068eb7d`、`532a797a`、`7d2cd713`、`fc8e0b7e`、`eca81139`、`d9ba1f0e`。
 
 ## 3. 未实施完毕的内容
 
-### 3.1 Phase 2.3：剩余 3 个跨层构建开关（未去宏化）
+### 3.1 Phase 2.3：两个显式例外开关（已裁决保留，勿重复尝试退役）
+| 开关 | 保留理由（已写入 testing-policy） |
+| --- | --- |
+| `CAPACITY_TEST` | `OS01_NOFILE_CAPACITY` 静态尺寸 `files_struct.fd[]/fd_reserved[]/fd_flags[]`（`kernel/include/fs/file.h:153-155`），运行期可调需动态 fd 表重构；容量夹具非单故障宏；产品默认 16→64 是 UAPI 可见变更 |
+| `FB_RESOLUTION_TEST` | `/dev/fbtest` 为运行期按 PID 一次性布防的 UAPI 控制设备（ioctl 布防/terminal 消费），启动期内核 failpoint 无法表达；与保留的 `DRIVER_MODEL_FAULT` 同构。交叉层耦合已解除（`5737c7aa`） |
 
-均仍存在于 `mk/project.mk`、`mk/components/test-qemu.mk`、`qemutests/suites.py`、`config/test-catalog.json`、`config/rootfs.mk` 等处：
+### 3.2 Phase 3 Task 3.1：约 20 个 ProcessSession runner 迁移（下一最大流）
+- 完整清单与证据在进度报告 §4.4。未迁移：aarch64 系（`uefi_smp`/`sched_tick`/`ap_scheduler`/`scheduler`/`user_runtime`/`gic_spi`/`sync_fault`/`serror`）、x86 boot 家族 5 个（boot-x86）、`driver_matrix_run`、`usb_boot/usb_hid`、`exception_trace`、`gui_test`、`monitor_test`、`terminal_present_test`、`doom_test`、`dynamic_smp_test`、`test_resolution_switcher` 故障路径、`x86_64_systest_repeat`、run_test.py 内联旧路径（phase-0/systest/network/inittab-phase/dynamic-smp-product/gfx）。
+- 迁移模式参照 `arch6_fsstress.py`（本批重写）与 `af_unix_e2e.py`：`MachineSession` + plan_text 注入 + `wait_for_event("end")` + `finish_testchan()` + `get_step_output()`。
+- **每迁一个 runner 实机 QEMU 验证**（本机 x86_64/aarch64 QEMU 11.1.4 均可用——旧 handoff「本机无 qemu-system-*」不成立）。
 
-| 开关 | 现状 | 难点 / 建议 |
-| --- | --- | --- |
-| `ARCH6_FSSTRESS_TEST` | 纯 rootfs/inittab 选择器（`config/rootfs.mk:5` 过滤用户程序），0 内核代码；被 `qemutests/test_arch6_fsstress.py` 锁定 | 可并入 `OS01_USERSPACE_TEST=1` + `inittab.testd` 的子选择；需同步改 `test_arch6_fsstress.py`、`test_boot_lifecycle.py:503-505`、`suites.py` |
-| `CAPACITY_TEST` | 切换编译期 `-DOS01_NOFILE_CAPACITY=64`（`kernel/include/config/limits.h`、`hosttests/mk/fs.mk`），并含 `test_arch10_capacity` 夹具 | 需改为运行期/`KTEST_FAILPOINT` 可调上限或保留为文档化例外；改动同时波及 `test_arch10_capacity_runner.py`、`test_doom_build_contract.py:446` |
-| `FB_RESOLUTION_TEST` | 决定 `/dev/fbtest` UAPI 头发布与 `mk/components/sysroot.mk:75-79` 缓存键 | 头文件发布需改为无条件或运行期开关；波及 `fb_resolution_profile_test.py`、`test_resolution_switcher.py:2112`、`hosttests/mk/display.mk` 的 `-DFB_RESOLUTION_TEST` |
+### 3.3 Phase 3 Task 3.3：退役旧 runner 绑定 harness 单测
+- 前提 = §3.2 迁移完成后旧解析函数删除，才删对应绑定单测并把有效参数拼装断言迁入 `test_machine_session.py`。当前 `make test-harness` 仍 90 模块。
 
-**用户硬性约束**：迁移到 `KTEST_FAILPOINT()` 时，**同时删除宏定义与 `#ifdef` 回退，不得保留双轨**；并把退役宏加入 `qemutests/test_retired_build_flags.py`。若某开关决定保留，需在 plan/文档中显式记录例外理由，不能沉默跳过。
+### 3.4 Phase 4 Task 4.5：继续聚合（294 → 80–120）+ `.mk` 瘦身（9,611 → `< 1,500`）
+- **已验证的聚合流水线**（每簇一个子代理，模板提交 `f3c8379b`/`baaf0cc2`/`47f218f4`）：四条筛选（同配置+共享框架+非 exit-status）→ 冲突符号逐个 diff → mode-flag mock 层（`g_*_mode` + setup 重置）→ 强-强冲突用 `-D` 重命名编译生产源 flavor → 场景 `primary.subcase` 重指向 + `distinct_risk` → 五条门禁（regen/check-catalog/check-scenarios/host-case+SHUFFLE/audit-overlap）→ 全量 `test-host`。
+- **候选簇**（同配置空 LINK_GROUP，纯逻辑无生产 mock）：boot 三件套（`test_boot_loader_suite`+`test_boot_uefi_aarch64_suite`+`test_usb_hid_report`，前两个是大套件）、RP1_MIP 三件套（`test_aarch64_bcm2712_mip`/`_msi`/`test_aarch64_rp1_irq`）、itimer 对（`test_itimer_dispatch`+`test_user_resident`）、`test_itimer_dispatch_a64`+`_frozen`、`test_aarch64_pcie_ecam`+`test_aarch64_virtio_mmio_map`、`test_kqueue`+`test_poll_signal_classification`、`test_tlb_serial_protocol`+`test_vmm_ack_wraparound`（有 LINK_GROUP）。
+- **大簇**：XHCI 邻域已并完；`test_percpu_layout` 型小簇已枯竭。剩余多为 2-3 件套。
+- **结构性手写**（勿再尝试转换）：8 对 link: 规则（见 §4.4）+ exit-status 测试按 plan 保持独立。
 
-### 3.2 Phase 3 Task 3.1：E2E Runner 迁移至 `MachineSession` + `OS01EV v2` + `testd`
+### 3.5 Phase 5 Task 5.3：收尾
+- 实机回归已闭环：syscall/selftest/phase-0/arch6/resolution-fault（全部 exit 0）。**剩余**：nightly QEMU 矩阵（boot-x86/usb-x86/doom/driver-model/dynamic-smp-all/aarch64 全家）在 CI 侧跑，或本机长跑；`.github/workflows/ci.yml` 与 `config/test-ci-schedule.json` 的预算核对。
+- 文档同步：testing-policy/build.md/filesystem.md/roadmap/changelog 已随批次更新；终态收口时再按最终指标刷一遍。
 
-- Plan 的 Batch A/B/C（`systest*`、`network`、`phase-0`、`monitor`、`gfx`/`gui`/`resolution`/`terminal-present`、`aarch64_uefi_smp`/`aarch64_user_runtime`/`usb_*`/`doom_test`/`test_dynlibc_product` 等）**未做系统性迁移核对**。`console-scrape-legacy` 豁免虽为 0，但这只说明 AST 门禁不再报旧抓取，**不等于**所有 runner 已走 `MachineSession`。需逐个 runner 核对并在报告里列出证据。
-- 注意 `make test-harness` 日志显示部分 runner 测试仍打印 `PASS:/FAIL: ... marker observed` 这类自由文本，需确认它们是被 mock 的测试输出还是真实 runner 路径。
-
-### 3.3 Phase 3 Task 3.3：退役旧 runner 绑定的 `harness` 单测
-
-- Plan 要求删除约 35–41 个与旧解析函数绑定的单测（`test_resolution_switcher.py`、`test_run_test_harness.py`、`test_aarch64_harness.py`、`test_gui_runner.py`、`test_terminal_present_runner.py` 等），并把有效参数拼装断言迁入 `test_machine_session.py`。
-- **完全未做**：`make test-harness` 仍为 90 模块（本会话没有减少）。前提是 §3.2 先把旧解析函数删掉。
-
-### 3.4 Phase 4 Task 4.5：宿主二进制聚合（306 → 80–120）+ `.mk` 瘦身（10,763 → `< 1,500`）
-
-当前每个聚合只减少 1–5 个二进制，按此速度远不足。建议：
-
-1. **批量化**：写脚本，对 `hosttests/mk/*.mk` 里「相同依赖对象列表」的目标自动聚类（本会话用的聚类脚本思路：展开 `\` 续行后按 `$(TEST_BLD)/test_X.elf: .o + deps` 分组）。
-2. **瘦身核心**：`.mk` 体积的主因是每个测试手写 `.o`/`.elf`/`.PHONY` 三段样板。`mk/generated/test-link-rules.mk` 已有 `link:` 元数据驱动机制（见 `docs/testing/testing-policy.md`），应让更多测试用 `@os01-test` 的 `link:` 字段声明，删掉手写规则，这是达到 `< 1,500` 行的唯一现实路径。
-3. 各 `.mk` 当前行数（建议优先级）：`sched.mk` 1869、`memory.mk` ~1500、`intr.mk` ~1100、`drivers.mk` ~1100、`libc.mk` 1077、`gui.mk` ~840、`fs.mk` ~800、`display.mk` ~500。
-4. 已识别、尚未聚合的相同依赖簇：
-   - `fs.mk`：`test_poll_requested` / `test_poll_waitqueue_handshake` / `test_poll_capacity` / `test_devfs_input_dispatch`（4 个；已确认符号冲突较多：`kmalloc`、`schedule`、`wait_queue_*`、`netconn_*` 等需 `static` 化/重命名）
-   - `framework.mk`：`test_ldso_units` / `test_page_table_runner` / `test_bootinfo_abi`
-   - `drivers.mk`：`test_block_device_ops` + `test_bcache`（需 `-Wl,--wrap=wait_queue_arm/sleep` 的取舍，链接选项不同，需小心）
-   - `intr.mk`：`test_trace_symbols_empty` / `test_trace_symbols_missing`（`-D` 不同，保持分开）
-   - 其余：`doom.mk`（`doom_input` + `doom_input_engine`，`__wrap_open/read/close` 重名）、`display.mk`（`gfx_file_lifecycle` + `gfx_device`，有 70 余个重名桩，成本高）、`terminal.mk`、`wm.mk`、`net.mk` 其余。
-5. 聚合模板与坑（本会话反复遇到）：
-   - 每个套件：新建 `hosttests/cases/test_<x>_suite.c`（头注释含 `@os01-test id/layer/subsystem/timing/tier/scenarios`），`TEST_FUNC` → `static void f(void)`，末尾 `HOST_CASE(HOSTTEST_SUITE_ID, name, setup, fn, NULL);` + `HOST_CASE_MAIN(HOSTTEST_SUITE_ID)`；删除旧 `.c` 与旧 `.mk` 规则；在 `config/test-scenarios.json` 用旧场景作模板合并为新场景（需 `component`、`behavior`、`assertions`、`failure_modes`、`primary`、`overlap_decision.distinct_risk` 等完整字段）；`make regen-test-catalog`。
-   - 合并后必须用 `--shuffle=42` 跑一遍：**全局状态泄漏**是主要失败原因（需要在 setup 里重置，如 `fb_resolution_runtime_reset()`、`dev0_xmit_return_code = 0`、`s_check_active_register_lock` 之类）。
-   - 同名静态函数/类型（如 `guard_probe_t`、`click_at`、`capture_region`）要加前缀。
-   - 有的测试必须保持独立编译（例：`test_vmm_semantic_header` 不能带 `-include test_platform.h`；`test_fb_writers` 需要 `-I libc/include` 且依赖 `pthread_barrier`，用 `FB_STATE_HOST_CFLAGS` 编译会因缺 libc 头失败，所以没和 `fb_state` 合并）。
-   - 改名/合并会连带影响 harness 测试里的硬编码引用（本会话已踩：`test_aarch64_harness.py` include 了 `test_aarch64_scratch_probe_logic.c`，`test_gfx_runner.py`、`test_os01_test_cli.py` 引用旧 suite 名）。**每次合并后 `grep -rn <旧名> qemutests tools mk config docs`**。
-
-### 3.5 Phase 5 Task 5.3：终态文档同步与全量回归
-
-- 同步 `docs/testing/testing-policy.md`、`docs/build/build.md`、`docs/roadmap.md`（`docs/` 只写现行内容，不写历史；`docs/archive/` 只读；`docs/superpowers/` 在文档清理时只读）。
-- 更新进度报告（含 §2 的 3 个新套件与最终指标），并写 `docs/changelog.md`。
-- 终态回归清单（全部需要新鲜输出作为证据）：
-  ```
-  make regen-test-catalog && make check-test-catalog && make check-scenarios
-  make audit-test-overlap && make test-framework-contract
-  python3 qemutests/assertion_policy_audit.py
-  python3 qemutests/boot_boundary_audit.py
-  make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host
-  make test-harness
-  make test-qemu SUITE=phase-0          # x86_64 引导冒烟
-  make OS01_SYSTEST=1 test-syscall      # 不得同时设 KERNEL_SELFTEST=1
-  make KERNEL_SELFTEST=1 test-kernel-selftest
-  双架构生产内核构建（x86_64-clang / aarch64-clang），确认 ktest_fault_active 调用点 0/0
-  ```
-- **本机无 `qemu-system-*`**：`make test-harness` 日志出现 `no-such-qemu`/`ProcessSession unavailable` 属于被 mock 的负面用例；但上面的 `test-qemu` / `test-syscall` / `test-kernel-selftest` 需要真实 QEMU，本会话**没有**在真机 QEMU 上复验这轮的 `TEST_MANIFEST` 合并（25 套件）在 CI/Nightly 中的实际行为，接手时需确认环境并补跑，或在报告里明确标注"未验证"。
-
-## 4. 已知风险 / 未验证项
-
-1. 新增的 3 个套件（`gfx_libgfx`、`fb_state`、`net_lwip`）已通过全量 `test-host`（303/303），但 `test-harness` 尚未复跑（需确认没有 harness 测试硬编码了 `test_gfx_client` / `test_gfx_primitives` / `test_fb_state` / `test_display_owner` / `test_net_device` / `test_net_lwip` 等旧名）。
-2. `TEST_MANIFEST` 收敛（47→25）在真实 QEMU 下的整套回归**未跑**；只通过了解析期与 harness 单测。
-3. `.github/workflows/ci.yml` 与 `config/test-ci-schedule.json` 当前 `check_ci_schedule` 通过，但没有核对合并后的套件在 PR/Nightly 的耗时预算。
-4. 进度报告中 `host` 条目口径（306 ELF / 309 目录项）在后续合并后已变，最终需以 `config/test-catalog.json` 重算。
-5. 各套件合并时有少量测试被改写以消除全局状态耦合（见 3.4 第 5 点）；这些改动只是 setup 重置，没有删除任何断言，但 review 时请重点看 `test_vfs_devfs_suite.c`、`test_net_lwip_suite.c`、`test_fb_state_suite.c`。
+## 4. 已知风险 / 注意事项
+1. **门禁速查**（每簇/每批后必跑）：`make regen-test-catalog && make check-test-catalog && make check-scenarios && make audit-test-overlap`；宿主改动后 `make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`（当前 exit 0）；harness 改动后 `make test-harness`（90/90）。
+2. **本机资源**：/tmp 是 20G tmpfs——并行 QEMU 矩阵曾打满（ENOSPC）；`make test-harness` 运行时勿并发其他 make/QEMU 任务（曾致 run 中断，与代码无关）。
+3. **新套件元数据必须有 `link:` 字段**，否则 scan_tests 不生成规则（`test-host-case` 会报 No rule）；`framework: none` 判定看剥离 `FRAMEWORK_INC` 之前的原始旗标；`LINK_*` 变量必须递归 `=`。
+4. **场景重指向**：`primary.subcase` 必须是 catalog 导出的 subcase 名；`distinct_risk` 记录同套件内各组的行为差异。
+5. 聚合断言零损失红线：合并前后 assert_* 宏逐类计数必须一致（三个先例均核对）。
+6. production ELF 的 `ktest_fault_active` 是**活跃调用点 0**（AArch64 ELF 保留无引用的中立自测运行时定义属预期，勿以 `nm | grep -c` 误报回归）。
 
 ## 5. 建议的接手顺序
-
-1. `git status` 确认干净 → 跑 `make test-harness`（`test-host` 已通过），重点 grep 旧测试名在 `qemutests/`、`tools/` 中的残留引用。
-2. 决定 §3.1 三个开关的去留（建议先做 `ARCH6_FSSTRESS_TEST`，最简单），按用户约束一步删除宏。
-3. 做 §3.4 的 `link:` 元数据化（最大收益），目标把 `.mk` 压到 `< 1,500` 行，同时继续聚合到 80–120 个二进制。
-4. 做 §3.2 / §3.3（需先逐个 runner 核实）。
-5. 做 §3.5：文档同步、changelog、终态全量回归，并只在所有指标有证据时才宣布完成。
+1. 继续 §3.4 聚合流水线（候选簇见 §3.4；每簇一个子代理 + 独立复核），目标 294→80-120；同步推进 `.mk` 瘦身（聚合是主杠杆）。
+2. §3.2 runner 迁移按 §4.4 清单从低耦合开始（建议顺序：`exception_trace`/`usb_boot`/`usb_hid` → boot 家族 → aarch64 系），每迁一个实机验证 + 更新豁免。
+3. §3.3：随 §3.2 逐批退役旧 harness 单测。
+4. §3.5：nightly 矩阵（CI 或本机长跑）+ 终态文档指标刷新 + GOAL_COMPLETE 判定（当前明确未达成）。
