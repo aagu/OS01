@@ -4161,6 +4161,18 @@
       "source": "qemutests/test_gui_input_runner.py"
     },
     {
+      "id": "test_gui_lifecycle",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.lifecycle.surface_layer_oom_pool_exhaustion"
+      ],
+      "source": "hosttests/cases/test_gui_lifecycle.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_gui_lvgl_integration",
       "layer": "host",
@@ -4229,6 +4241,18 @@
       "origin": {
         "from": "hosttests/inventory"
       }
+    },
+    {
+      "id": "test_gui_timing",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.timing.distribution_and_resize"
+      ],
+      "source": "hosttests/cases/test_gui_timing.c"
     },
     {
       "kind": "host_test",

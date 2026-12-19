@@ -260,7 +260,7 @@ Step 5 (集成验证) ──→ 所有 Step 完成后
 - **内嵌字体为 5 档 ASCII A8 位图**：`tools/gen_gfont.py --c-builtin` 生成的 `libgui/src/font_builtin.c` 提供 display / headline / title / body / label 五个主题角色（24 / 20 / 16 / 14 / 12 px），A8 抗锯齿。**无中文字形**——非 ASCII 码点需经 `.gfont` 外部字体接入。
 - **`.gfont` v1 按需加载已落地**：`libgui/include/gui/gui_resource.h` 提供 `gui_font_load_file()`（`lseek` + `read` 读入定容 LRU 字形缓存，默认 128 KiB）、`gui_font_unload()` 与 `gui_font_set_fallback()`；后者按主题角色绑定回退字体，渲染器在目标码点缺失时自动查询。
 - **图标**：内嵌 16×16 A8 图标（`libgui/src/icon_builtin.c`）；另有 16×24 指针图标由 `tools/gen_cursor_icon.py` 从 `libgui/assets/cursor-arrow.png` 离线生成（`libgui/src/cursor_icon.c`）。
-- **资源生命周期仍不完整**：`.gfont` 字体带引用计数与 LRU 缓存，但**无图片解码器**（全树无 PNG / JPEG 路径）、无 layer / surface 对象与引用计数。
+- **资源生命周期**：`.gfont` 字体带引用计数与 LRU 缓存；`WB-4`（2026-12-19）已补齐显式引用计数 `gui_surface_t` / `gui_layer_t`、16 MiB 表面预算（`GUI_SURFACE_BUDGET_BYTES`）、≤64 KiB 池优先 + mmap 回退与平台销毁零 UAF 迁移；**仍无图片解码器**（全树无 PNG / JPEG 路径）。
 - **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关。
 
 #### terminal 窗口化的既有支撑
@@ -271,24 +271,24 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 | 项 | 当前边界 / 后续工作 | 验收依据 |
 |----|---------------------|----------|
-| 帧耗时与呈现能力 | 分别测量绘制、复制、内核提交和等待开销，覆盖多分辨率及实际阴影/滚动/动画场景；按瓶颈优化。vsync、page flip、write-combining 或 GPU 后端另行设计；当前私有缓冲不保证无撕裂 | 记录帧耗时分布、CPU 占用与上传量；优化前后使用同一场景比较 |
-| 内存池与资源生命周期 | 评估现有每平台 1 MiB 匿名 mmap 池是否适合桌面；大型绘制缓冲使用 mmap，预算包含字体、图片、图层与多窗口 surface。测试反复创建/销毁、低内存和池耗尽，明确失败处理 | 内存占用有上限；长期运行无持续增长；耗尽不崩溃或破坏状态 |
+| 帧耗时与呈现能力 | **✅ 已随 `WB-4` 闭环**：新增纯 C11 零浮点统一帧时序子系统 `<gui/gui_timing.h>`（128 采样环形窗口、nearest-rank `p50`/`p95`/`p99`/`min`/`max`/`avg`、分阶段 `layout`/`draw`/`blit`/`present`/`total` 纳秒耗时与 `upload_bytes`/`dirty_rects`、分辨率切换重置与 EAGAIN 退避剔除）；vsync/page flip 仍属内核显示后端后续范围 | `test_gui_timing`（`CASE=timing`）与 `test-gui-host CASE=all` 全绿 |
+| 内存池与资源生命周期 | **✅ 已随 `WB-4` 闭环**：在 `<gui/gui_resource.h>` 新增显式引用计数 `gui_surface_t`（XRGB8888/ARGB8888，16 MiB 预算 `GUI_SURFACE_BUDGET_BYTES`，≤64 KiB 池优先 + mmap 回退，>64 KiB 直走匿名 mmap）与 `gui_layer_t`（每平台最多 32 层 `GUI_LAYER_MAX`，支持 z-order 控件前/后合成、不透明度、可见性与脏矩形失效，平台销毁前自动将池分配 surface 迁移至匿名 `mmap` 防止 UAF） | `test_gui_lifecycle`（`CASE=lifecycle`）覆盖反复创建销毁、16 MiB 预算超限、池耗尽与零 UAF 销毁 |
 | libc / 可选能力 | `lseek` 归位、图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
-| 构建与版本维护 | 持续验证无修改构建、配置/头文件变更重编、staging 孤立文件清除及已发布 sysroot 编译；审计实际 archive 与当前对象清单一致，删除源码时重建归档。保留固定版本，升级单独回归 | 增量结果与干净构建一致；无陈旧归档成员；符号审计与 GUI 回归通过 |
+| 构建与版本维护 | **✅ 已随 `WB-4` 闭环**：`libc/Makefile`（`libk.a`/`libm.a`）、`libgfx/Makefile`、`libwm/Makefile` 均补齐 `.lib*_objlist.stamp` + `rm -f $@` + 显式对象清单防陈旧成员残留；新增 `scripts/audit_archive_members.py`（`Counter` 多重集精确比对并拒绝非 `.o` 成员）与双架构离线 `test-archive-audit` 目标 | 双架构 `make test-archive-audit` 校验 12 份归档与 `ArchiveMemberContractTests` 全绿 |
 
-#### 帧耗时的现状边界
+#### 帧耗时的现状边界（`WB-4` 已闭环）
 
-**仍缺**：跨分辨率的帧耗时分布统计与统一帧时序子系统——现有计时是诊断级（内核 present 统计 `kernel/driver/gfx.c:352`、present A/B 诊断 ioctl `GFX_TEST_PRESENT_AB`（`kernel/driver/gfx.c:1081`）、Tetris 的 `elapsed_ns`（`user/tetris/tetris.c:259-264`）、terminal `[term-present]` 的 `begin_ns/end_ns/success_ns` 上报（`user/terminal/terminal_display.c:286-291`）），**全树无 frame-timing 符号**；`user/terminal/terminal.c:33` 的 `FRAME_INTERVAL_MS 33` 是**节流**常量而非计时测量。
+已通过 `libgui/include/gui/gui_timing.h` 与 `libgui/src/timing.c` 落地统一帧时序子系统（纯 C11、零浮点、零每帧堆分配）：提供 128 采样环形窗口、`gui_timing_get_summary()`（`min`/`max`/`avg`/`p50`/`p95`/`p99`）、`gui_timing_get_last_frame()`、`gui_timing_reset()` 与 `gui_timing_copy_samples()`，在 `libgui/src/render.c` 与 `platform.c` 记录 `layout_ns`/`draw_ns`/`blit_ns`/`present_ns`/`total_ns`/`upload_bytes`/`dirty_rects`，自动按分辨率切换隔离重置并剔除 `EAGAIN` 退避帧。内核侧 vsync / page flip 仍不在本项范围。
 
-#### 内存池的现状边界
+#### 内存池的现状边界（`WB-4` 已闭环）
 
-池已随 GUI-4 改为**每平台 1 MiB 匿名 mmap**（`libgui/internal/gui_pool_private.h` 的 `GUI_NATIVE_POOL_BYTES`；`libgui/src/native_pool.c` 实现 16 字节对齐边界标记双向合并分配器，`libgui/src/platform.c:345` 创建、平台销毁时 `munmap` 归还）——不再是每进程静态 BSS 数组，GUI 进程数增加不再是实打实的预算问题；大型绘制缓冲同样走 mmap（`libgui/src/platform.c:349-350` draw buffer、`:358-359` 离屏 shadow canvas，释放 `:436-438,515-517`）；已有内存**统计**接口 `gui_platform_stats.pool_total/pool_used/pool_max_used`（`libgui/include/gui/gui_platform.h:134-136`）。但**资源生命周期管理仍不完整**：`.gfont` 外部字体已带引用计数与 LRU 字形缓存，**图片解码器仍缺**（全树无 PNG / JPEG 路径）、无 layer / surface 对象与引用计数，反复创建/销毁、低内存、池耗尽测试亦未做。
+每平台 1 MiB 匿名 mmap 池（`GUI_NATIVE_POOL_BYTES`）与大缓冲 mmap 保持不变；`WB-4` 在 `<gui/gui_resource.h>` 与 `libgui/src/resource.c` 新增显式引用计数 `gui_surface_t` / `gui_layer_t` 生命周期管理（`GUI_SURFACE_BUDGET_BYTES = 16 MiB` 硬预算、≤64 KiB 池优先 + mmap 回退、`gui_platform_stats` 新增 `surface_count`/`surface_pool_bytes`/`surface_mmap_bytes`/`layer_count`、平台销毁时自动将仍存活的池分配 surface 迁移为匿名 `mmap` 实现零 UAF），并配套 `hosttests/cases/test_gui_lifecycle.c` 覆盖反复创建销毁、低内存/预算拒绝与池耗尽恢复。图片解码器（PNG/JPEG）仍不在本项范围。
 
 #### 构建与版本维护的现状边界
 
 **现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（`busybox` / `doomgeneric` / `dropbear` / `dte` / `lz4` / `musl-libc-algorithms` / `posix-uefi` / `sqlite3` / `tinycc` / `zstd`——**mbedtls 与 lwip 无 manifest**，分别走 `config/mbedtls-sources.mk` 与内核网络配置；LVGL 已随 GUI-4 移除）。
 
-**缺口**：「删除源码时重建归档」对 `libm.a` 与 `libc.a` 成立（libc.a 自 T3 起对象清单 stamp **普通前置** + `rm -f` 重建，2026-11-28，见 `libc/Makefile:142-151`），但 `libk.a` 直接 `ar rcs` 不删包（`libc/Makefile:153-155`）——删源码后旧成员会残留；且**没有任何目标断言「归档成员 == 当前对象清单」**（仅 mbedtls 有对应回归 `qemutests/test_build_incremental.py:88`）。
+**已闭环（`WB-4`）**：`libc/Makefile`（`libk.a`/`libm.a`）、`libgfx/Makefile` 与 `libwm/Makefile` 已全部对齐对象清单 stamp + `rm -f $@` + 显式对象列表（避免 `$^` 混入 `.stamp`）；新增 `scripts/audit_archive_members.py`（严格 `collections.Counter` 多重集相等，兼容 `libc.a` 跨目录同名 `.o` 并拒绝非 `.o` 成员）、双架构离线目标 `make PROFILE=<profile> test-archive-audit`（校验 6 个库构建目录与 staging 目录共 12 份归档）以及 `qemutests/test_build_incremental.py` 中的 `ArchiveMemberContractTests` 回归。
 
 ### aarch64 GUI 栈
 
@@ -302,7 +302,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 ### 依赖链
 
 ```
-P3 剩余：优化与验证项（帧耗时 / 内存池与资源生命周期 / libc 与可选能力 / 构建与版本维护）与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；
+P3 剩余：libc 与可选能力（`lseek` 归位 / 可选图片解码库）与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；帧耗时 / 资源生命周期 / 归档审计已随 WB-4 闭环；
      aarch64 显示驱动 ✅（2026-11-28），其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
 ```
 
