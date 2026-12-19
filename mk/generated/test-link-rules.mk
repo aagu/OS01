@@ -24,12 +24,6 @@ $(TEST_BLD)/test_aarch64_bcm2712_mip_msi.o: $(TEST_CASES)/test_aarch64_bcm2712_m
 $(TEST_BLD)/test_aarch64_bcm2712_mip_msi.elf: $(TEST_BLD)/test_aarch64_bcm2712_mip_msi.o $(LINK_GROUP_rp1-mip-msi)
 	$(HOST_CC) $(LINK_LDFLAGS_rp1-mip-msi) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_boot_desc.o: $(TEST_CASES)/test_aarch64_boot_desc.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-boot-desc)),$(LINK_CFLAGS_aarch64-boot-desc),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_boot_desc.elf: $(TEST_BLD)/test_aarch64_boot_desc.o $(LINK_GROUP_aarch64-boot-desc)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-boot-desc) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_boot_layout.o: $(TEST_CASES)/test_aarch64_boot_layout.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-boot-layout)),$(LINK_CFLAGS_aarch64-boot-layout),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -126,17 +120,17 @@ $(TEST_BLD)/test_aarch64_virtio_mmio_map.o: $(TEST_CASES)/test_aarch64_virtio_mm
 $(TEST_BLD)/test_aarch64_virtio_mmio_map.elf: $(TEST_BLD)/test_aarch64_virtio_mmio_map.o $(LINK_GROUP_aarch64-virtio-mmio-map)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-virtio-mmio-map) -o $@ $^
 
+$(TEST_BLD)/test_boot_abi_suite.o: $(TEST_CASES)/test_boot_abi_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-abi-suite)),$(LINK_CFLAGS_boot-abi-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_boot_abi_suite.elf: $(TEST_BLD)/test_boot_abi_suite.o $(LINK_GROUP_boot-abi-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_boot-abi-suite) -o $@ $^
+
 $(TEST_BLD)/test_boot_devpath.o: $(TEST_CASES)/test_boot_devpath.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-devpath)),$(LINK_CFLAGS_boot-devpath),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_devpath.elf: $(TEST_BLD)/test_boot_devpath.o $(LINK_GROUP_boot-devpath)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-devpath) -o $@ $^
-
-$(TEST_BLD)/test_boot_ext_tlv.o: $(TEST_CASES)/test_boot_ext_tlv.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-ext-tlv)),$(LINK_CFLAGS_boot-ext-tlv),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_boot_ext_tlv.elf: $(TEST_BLD)/test_boot_ext_tlv.o $(LINK_GROUP_boot-ext-tlv)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-ext-tlv) -o $@ $^
 
 $(TEST_BLD)/test_boot_loader_suite.o: $(TEST_CASES)/test_boot_loader_suite.c
 	@mkdir -p $(TEST_BLD)
