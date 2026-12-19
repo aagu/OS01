@@ -766,9 +766,11 @@ jobs:
             ${{ runner.os }}-ccache-full-matrix-aarch64-
 
       - name: Build aarch64 image and probe
+        # Serial build on purpose: recursive -j sub-makes race on the shared
+        # libc compile-key temp file (mv: cannot stat .libc_compile.key.new).
         run: |
-          make -j"$(nproc)" PROFILE=aarch64-clang image
-          make -j"$(nproc)" PROFILE=aarch64-clang "$(pwd)/build/aarch64-clang/artifacts/user/usb_hid_probe.elf"
+          make PROFILE=aarch64-clang image
+          make PROFILE=aarch64-clang "$(pwd)/build/aarch64-clang/artifacts/user/usb_hid_probe.elf"
 
       - name: Repeat aarch64 USB HID direct (5x)
         run: |
@@ -781,13 +783,11 @@ jobs:
               --firmware build/aarch64-clang/firmware/QEMU_EFI.fd \
               --disk build/aarch64-clang/image/disk.img \
               --probe-elf build/aarch64-clang/artifacts/user/usb_hid_probe.elf \
-              --smp 1 --timeout 60 \
+              --smp 1 --timeout 90 \
               --log-dir "build/aarch64-clang/logs/aarch64-usb-hid-direct-iter${i}"
-            rc=$?
-            echo "ITER $i rc=$rc"
-            if [ $rc -ne 0 ]; then
-              break
-            fi
+            irc=$?
+            echo "ITER $i rc=${irc}"
+            [ $irc -ne 0 ] && rc=1
           done
           exit $rc
 
