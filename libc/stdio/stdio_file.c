@@ -851,3 +851,13 @@ int fputs(const char *s, FILE *f)
     if (w < 0) return EOF;
     return (int)w;
 }
+
+#ifdef OS01_HOST_TEST
+void __os01_stdio_reset_stdin_for_test(void)
+{
+    stdio_stdin_state = (struct __FILE){
+        .fd = 0, .caps = __STDIO_READ, .pending = -1, .last_op = __STDIO_OP_NONE,
+        .owns_fd = 1,
+    };
+}
+#endif

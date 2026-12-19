@@ -389,61 +389,22 @@ $(OS01_LIBC_STREAM_DIR)/fcntl.o: $(LIBC_SRC)/unistd/fcntl.c
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
 
 
-# test_libc_stdio_io — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-stdio-io = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
-LINK_GROUP_libc-stdio-io = $(OS01_LIBC_STREAM_OBJS) $(OS01_LIBC_STREAM_DIR)/vasprintf.o $(OS01_LIBC_STREAM_DIR)/fcntl.o $(TEST_BLD)/libc_stream_runtime.o
-
-
-.PHONY: test-libc-stdio-io
-test-libc-stdio-io: $(TEST_BLD)/test_libc_stdio_io.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# ── libc completion: line group (T8) ─────────────────────────────
-# Dynamic line reading (getdelim/getline) + the standard character
-# interfaces.  Production stdio + the T8 getdelim.o; the descriptor
-# mock is the same one the stream/io groups use, and the allocation
-# failures come from -Wl,--wrap on malloc/realloc (armed counters in
-# the case file), so no mock allocator is needed.
+# ── libc completion: stream suite (T7 + T8 + T9) ─────────────────
 $(OS01_LIBC_STREAM_DIR)/getdelim.o: $(LIBC_SRC)/stdio/getdelim.c
 	@mkdir -p $(OS01_LIBC_STREAM_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
 
-
-# test_libc_line — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-line = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
-LINK_GROUP_libc-line = $(OS01_LIBC_STREAM_OBJS) $(OS01_LIBC_STREAM_DIR)/vasprintf.o $(OS01_LIBC_STREAM_DIR)/fcntl.o $(OS01_LIBC_STREAM_DIR)/getdelim.o $(TEST_BLD)/libc_stream_runtime.o
-LINK_LDFLAGS_libc-line = -Wl,--wrap=malloc -Wl,--wrap=realloc
-
-
-.PHONY: test-libc-line
-test-libc-line: $(TEST_BLD)/test_libc_line.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# ── libc completion: format group (T9) ───────────────────────────
-# Formatted fd IO (dprintf/vdprintf/asprintf) + the seek family
-# (stdio_seek.o) + the REAL lseek wrapper (unistd/lseek.o, explicit
-# rule like fcntl.o).  asprintf.o / stdio_seek.o ride the stream-dir
-# pattern rule; the descriptor mock forwards SYS_lseek/SYS_fcntl to
-# the host kernel, and allocation failures are --wrap armed again.
 $(OS01_LIBC_STREAM_DIR)/lseek.o: $(LIBC_SRC)/unistd/lseek.c
 	@mkdir -p $(OS01_LIBC_STREAM_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
 
+# test_libc_stream_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-stream-suite = $(HOST_CFLAGS) $(LIBC_INC) -I$(TEST_MOCK)
+LINK_GROUP_libc-stream-suite = $(OS01_LIBC_STREAM_OBJS) $(OS01_LIBC_STREAM_DIR)/fcntl.o $(OS01_LIBC_STREAM_DIR)/getdelim.o $(OS01_LIBC_STREAM_DIR)/vasprintf.o $(OS01_LIBC_STREAM_DIR)/asprintf.o $(OS01_LIBC_STREAM_DIR)/stdio_seek.o $(OS01_LIBC_STREAM_DIR)/lseek.o $(TEST_BLD)/libc_stream_runtime.o
+LINK_LDFLAGS_libc-stream-suite = -Wl,--wrap=malloc -Wl,--wrap=realloc
 
-# test_libc_stdio_format — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-stdio-format = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
-LINK_GROUP_libc-stdio-format = $(OS01_LIBC_STREAM_OBJS) $(OS01_LIBC_STREAM_DIR)/fcntl.o $(OS01_LIBC_STREAM_DIR)/getdelim.o $(OS01_LIBC_STREAM_DIR)/vasprintf.o $(OS01_LIBC_STREAM_DIR)/asprintf.o $(OS01_LIBC_STREAM_DIR)/stdio_seek.o $(OS01_LIBC_STREAM_DIR)/lseek.o $(TEST_BLD)/libc_stream_runtime.o
-LINK_LDFLAGS_libc-stdio-format = -Wl,--wrap=malloc
-
-
-.PHONY: test-libc-stdio-format
-test-libc-stdio-format: $(TEST_BLD)/test_libc_stdio_format.elf
+.PHONY: test-libc-stream-suite
+test-libc-stream-suite: $(TEST_BLD)/test_libc_stream_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \

@@ -6267,7 +6267,7 @@
       "owner": "host",
       "component": "libc",
       "behavior": "stdio",
-      "trigger": "host runner invokes test_libc_stdio_io.elf",
+      "trigger": "host runner invokes test_libc_stream_suite.elf",
       "assertions": [
         "fopen mode matrix opens r/w/a/r+/w+/a+ with the correct access and append flags; w truncates and a appends on a real file",
         "the e/x extensions, empty and malformed mode strings are rejected with EINVAL",
@@ -6278,12 +6278,12 @@
         "fcntl takes no vararg for F_GETFL/F_GETFD, one int for F_SETFL/F_SETFD/F_DUPFD, rejects unsupported commands with EINVAL and maps bad descriptors to EBADF"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_libc_stdio_io"
+        "assertion failure or exit-code mismatch in test_libc_stream_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_stdio_io.c",
-        "selector": "test_libc_stdio_io",
+        "source": "hosttests/cases/test_libc_stream_suite.c",
+        "selector": "test_libc_stream_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -6297,7 +6297,7 @@
       "owner": "host",
       "component": "libc",
       "behavior": "stdio",
-      "trigger": "host runner invokes test_libc_line.elf",
+      "trigger": "host runner invokes test_libc_stream_suite.elf",
       "assertions": [
         "getline returns lines with newline, empty lines, and the final segment without newline, then -1 with the EOF indicator; lengths and terminating NULs are exact",
         "getdelim honors a delimiter other than newline and includes it; embedded NUL bytes are preserved with the length contract",
@@ -6306,12 +6306,12 @@
         "fgets consumes nothing with n==1, returns lines with and without newline, and answers NULL at EOF; fgetc/getc/putc/fileno share the T5 stream state"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_libc_line"
+        "assertion failure or exit-code mismatch in test_libc_stream_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_line.c",
-        "selector": "test_libc_line",
+        "source": "hosttests/cases/test_libc_stream_suite.c",
+        "selector": "test_libc_stream_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -6325,7 +6325,7 @@
       "owner": "host",
       "component": "libc",
       "behavior": "stdio",
-      "trigger": "host runner invokes test_libc_stdio_format.elf",
+      "trigger": "host runner invokes test_libc_stream_suite.elf",
       "assertions": [
         "dprintf writes exact formatted bytes to a real descriptor; vdprintf and vasprintf each consume a va_copy so one va_list serves both",
         "an interrupted write is retried and a permanent write failure answers -1; an asprintf allocation failure leaves *strp NULL and the next call works",
@@ -6334,12 +6334,12 @@
         "rewind clears the error indicator; freopen re-points the SAME stream with a parsed mode (append verified), reopens stdin, rejects NULL paths with EINVAL and invalidates the old stream when the open fails"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_libc_stdio_format"
+        "assertion failure or exit-code mismatch in test_libc_stream_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_stdio_format.c",
-        "selector": "test_libc_stdio_format",
+        "source": "hosttests/cases/test_libc_stream_suite.c",
+        "selector": "test_libc_stream_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
