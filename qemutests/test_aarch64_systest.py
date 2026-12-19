@@ -140,6 +140,13 @@ class AArch64SystestTests(unittest.TestCase):
             "the aarch64 systest budget must cover the whole suite",
         )
 
+    def test_terminal_event_recognizes_suite_end(self):
+        """systest emits suite_end; the runner must stop QEMU on it."""
+        self.assertTrue(aarch64_systest.is_terminal_event({"ev": "suite_end"}))
+        self.assertTrue(aarch64_systest.is_terminal_event({"ev": "end"}))
+        self.assertTrue(aarch64_systest.is_terminal_event({"type": "end"}))
+        self.assertFalse(aarch64_systest.is_terminal_event({"ev": "case_end"}))
+
     def test_main_stops_on_first_failing_cpu_count(self):
         seen_cpus: list[int] = []
 
