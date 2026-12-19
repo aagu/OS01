@@ -8059,30 +8059,30 @@
       "source": "hosttests/cases/test_sdhci_suite.c"
     },
     {
-      "id": "test_serial_core",
+      "id": "test_serial_suite",
       "layer": "host",
       "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "drivers.serial.core"
-      ],
-      "link": "serial-core",
-      "source": "hosttests/cases/test_serial_core.c"
-    },
-    {
-      "id": "test_serial_udm",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
+        "drivers.serial.core",
         "drivers.serial.udm"
       ],
-      "link": "serial-udm",
-      "source": "hosttests/cases/test_serial_udm.c"
+      "link": "serial-suite",
+      "subcases": [
+        "test_port_registration_and_capacity",
+        "test_tx_crlf_and_legacy_facade",
+        "test_rx_drain_tty_ring_and_rearm",
+        "test_poll_all_filters_flag_and_ring_overflow",
+        "test_ns16550_arch_neutral_ops",
+        "test_ns16550_pl011_geni_compat_and_acpi_match",
+        "test_ops_mismatch_rejected",
+        "test_resources_inspect_and_deferred_publish",
+        "test_devfs_ops_read_write_poll",
+        "test_shutdown_and_remove"
+      ],
+      "source": "hosttests/cases/test_serial_suite.c"
     },
     {
       "id": "test_setres",

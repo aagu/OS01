@@ -1280,6 +1280,10 @@ LINK_GROUP_serial-udm := \
     $(TEST_BLD)/platform_bus_production.o \
     $(LIBC_OBJS)
 
+# Aggregated serial suite (@os01-test link: serial-suite)
+LINK_CFLAGS_serial-suite = $(SERIAL_UDM_HOST_CFLAGS)
+LINK_GROUP_serial-suite := $(LINK_GROUP_serial-udm)
+
 .PHONY: test-serial-udm
 test-serial-udm: $(TEST_BLD)/test_serial_udm.elf
 	$<
