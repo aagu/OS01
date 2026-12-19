@@ -1,12 +1,19 @@
 /* @os01-test
- * id: test_doom_runtime
+ * id: test_doom_runtime_suite
  * layer: host
  * subsystem: doom
  * timing: strict
  * tier: nightly
- * link: doom-runtime
+ * link: doom-runtime-suite
  * framework: none
- * scenarios: []
+ * scenarios: [doom.platform.runtime, doom.diag.observation]
+ */
+/*
+ * test_doom_runtime_suite.c — Aggregated Doom runtime & diagnostic host suite.
+ *
+ * Aggregates:
+ *   - test_doom_runtime.c (9 cases, 47 static asserts)
+ *   - test_doom_diag.c    (6 cases, 33 static asserts)
  */
 /*
  * test_doom_runtime.c — Doom platform runtime & shutdown host tests (T3)
@@ -36,6 +43,13 @@
 #include <gfx.h>
 #include "doom_runtime.h"
 #include "doom_os01.h"
+#include "diag.h"
+
+#define HOSTTEST_SUITE_ID "hosttests"
+
+extern ssize_t __real_read(int fd, void *buf, size_t count);
+extern int __real_close(int fd);
+static bool g_diag_mode = false;
 
 int DG_GetKey(int *pressed, unsigned char *key);
 uint32_t *DG_ScreenBuffer = NULL;
@@ -123,6 +137,7 @@ int __wrap_open(const char *path, int flags, ...)
 
 ssize_t __wrap_read(int fd, void *buf, size_t count)
 {
+    if (g_diag_mode) return __real_read(fd, buf, count);
     if (fd == FAKE_FB_FD) {
         size_t n = count < sizeof(g_fb_info) ? count : sizeof(g_fb_info);
         memcpy(buf, &g_fb_info, n);
@@ -137,6 +152,7 @@ ssize_t __wrap_read(int fd, void *buf, size_t count)
 
 int __wrap_close(int fd)
 {
+    if (g_diag_mode) return __real_close(fd);
     if (fd == FAKE_KBD_FD) {
         record_trace(TRACE_CLOSE_KBD);
         return 0;
@@ -490,20 +506,182 @@ static void test_dg_getkey_error_exits(void)
     doom_runtime_cleanup();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_failure_at_each_stage),
-    TEST_ENTRY(test_double_cleanup),
-    TEST_ENTRY(test_signal_handler_only_flag),
-    TEST_ENTRY(test_clock_failure_fatal),
-    TEST_ENTRY(test_sleep_eintr_remaining),
-    TEST_ENTRY(test_reject_unsafe_engine_args),
-    TEST_ENTRY(test_iwad_before_chdir),
-    TEST_ENTRY(test_missing_iwad_no_acquire),
-    TEST_ENTRY(test_dg_getkey_error_exits),
-TEST_LIST_END
+/* ── Group 2: test_doom_diag ── */
 
-int main(void)
+/* Define dummy key variables for host test linkage */
+int key_fire = 157;
+int key_use = 57;
+int key_speed = 182;
+int key_strafe = 184;
+int key_right = 205;
+int key_left = 203;
+int key_up = 200;
+int key_down = 208;
+
+static int pipe_fds[2];
+
+static void setup_pipe(void)
 {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+    g_diag_mode = true;
+    if (pipe(pipe_fds) < 0) {
+        perror("pipe");
+        exit(1);
+    }
+    doom_diag_set_output_fd(pipe_fds[1]);
 }
+
+static void teardown_pipe(void)
+{
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+    doom_diag_set_output_fd(-1);
+    g_diag_mode = false;
+}
+
+static void read_line(char *buf, size_t max_len)
+{
+    size_t idx = 0;
+    while (idx + 1 < max_len) {
+        char ch;
+        ssize_t n = read(pipe_fds[0], &ch, 1);
+        if (n <= 0) break;
+        buf[idx++] = ch;
+        if (ch == '\n') break;
+    }
+    buf[idx] = '\0';
+}
+
+static void test_diag_emit_and_sequence(void)
+{
+    doom_diag_init("testnonce123");
+    char line[512];
+
+    doom_diag_emit("test", "key=val");
+    read_line(line, sizeof(line));
+
+    assert_true(strstr(line, "[doom-diag] v=1") != NULL);
+    assert_true(strstr(line, "nonce=testnonce123") != NULL);
+    assert_true(strstr(line, "seq=1") != NULL);
+    assert_true(strstr(line, "type=test") != NULL);
+    assert_true(strstr(line, "key=val\n") != NULL);
+
+    /* Second emit must have seq=2 */
+    doom_diag_emit("test2", "a=b");
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "seq=2") != NULL);
+    assert_true(strstr(line, "type=test2") != NULL);
+}
+
+static void test_diag_first_frame(void)
+{
+    doom_diag_init("ffnonce");
+    char line[512];
+
+    assert_eq(0, doom_diag_first_frame_done());
+    doom_diag_first_frame();
+    assert_eq(1, doom_diag_first_frame_done());
+
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "type=ready") != NULL);
+    assert_true(strstr(line, "frames=1") != NULL);
+
+    /* Subsequent first_frame calls must be idempotent (no duplicate ready emit) */
+    doom_diag_first_frame();
+    assert_eq(1, doom_diag_first_frame_done());
+}
+
+static void test_diag_tic(void)
+{
+    doom_diag_init("ticnonce");
+    char line[512];
+
+    /* Tic with forwardmove=25 */
+    doom_diag_tic(10, 5, 1, 1, 100, 200, 3000, 25, 0, 0, 0);
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "type=tic") != NULL);
+    assert_true(strstr(line, "gametic=10") != NULL);
+    assert_true(strstr(line, "fwd=25") != NULL);
+
+    /* Key release (forwardmove=0) must still emit to prove UP zeroing */
+    doom_diag_tic(11, 6, 1, 1, 105, 200, 3000, 0, 0, 0, 0);
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "type=tic") != NULL);
+    assert_true(strstr(line, "gametic=11") != NULL);
+    assert_true(strstr(line, "fwd=0") != NULL);
+}
+
+static void test_diag_save_and_load(void)
+{
+    doom_diag_init("saveload");
+    char line[512];
+
+    doom_diag_save(0, "slot0name", 1, 50, 60, 1000, 100);
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "type=save") != NULL);
+    assert_true(strstr(line, "slot=0") != NULL);
+    assert_true(strstr(line, "desc=slot0name") != NULL);
+    assert_true(strstr(line, "hp=100") != NULL);
+
+    doom_diag_load(0, 1, 50, 60, 1000, 100);
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "type=load") != NULL);
+    assert_true(strstr(line, "slot=0") != NULL);
+    assert_true(strstr(line, "hp=100") != NULL);
+}
+
+static void test_diag_bindings(void)
+{
+    doom_diag_init("bindnonce");
+    char line[512];
+
+    doom_diag_bindings();
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "type=bindings") != NULL);
+    assert_true(strstr(line, "fire=157") != NULL);
+    assert_true(strstr(line, "use=57") != NULL);
+    assert_true(strstr(line, "speed=182") != NULL);
+}
+
+static void test_diag_summary(void)
+{
+    doom_diag_init("summnonce");
+    char line[512];
+
+    doom_diag_present_stat(0, 0, 0);
+    /* first present emits ready */
+    read_line(line, sizeof(line));
+
+    doom_diag_present_stat(1, EAGAIN, 0);
+    doom_diag_present_stat(-1, EIO, 0);
+    doom_diag_summary();
+    read_line(line, sizeof(line));
+    assert_true(strstr(line, "type=summary") != NULL);
+    assert_true(strstr(line, "frames=1") != NULL);
+    assert_true(strstr(line, "eagain=1") != NULL);
+    assert_true(strstr(line, "errs=1") != NULL);
+}
+
+static void setup_runtime_case(void)
+{
+    g_diag_mode = false;
+    reset_runtime_mocks();
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, failure_at_each_stage, setup_runtime_case, test_failure_at_each_stage, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, double_cleanup, setup_runtime_case, test_double_cleanup, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, signal_handler_only_flag, setup_runtime_case, test_signal_handler_only_flag, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, clock_failure_fatal, setup_runtime_case, test_clock_failure_fatal, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, sleep_eintr_remaining, setup_runtime_case, test_sleep_eintr_remaining, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, reject_unsafe_engine_args, setup_runtime_case, test_reject_unsafe_engine_args, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, iwad_before_chdir, setup_runtime_case, test_iwad_before_chdir, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, missing_iwad_no_acquire, setup_runtime_case, test_missing_iwad_no_acquire, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, dg_getkey_error_exits, setup_runtime_case, test_dg_getkey_error_exits, NULL);
+
+HOST_CASE(HOSTTEST_SUITE_ID, diag_emit_and_sequence, setup_pipe, test_diag_emit_and_sequence, teardown_pipe);
+HOST_CASE(HOSTTEST_SUITE_ID, diag_first_frame, setup_pipe, test_diag_first_frame, teardown_pipe);
+HOST_CASE(HOSTTEST_SUITE_ID, diag_tic, setup_pipe, test_diag_tic, teardown_pipe);
+HOST_CASE(HOSTTEST_SUITE_ID, diag_save_and_load, setup_pipe, test_diag_save_and_load, teardown_pipe);
+HOST_CASE(HOSTTEST_SUITE_ID, diag_bindings, setup_pipe, test_diag_bindings, teardown_pipe);
+HOST_CASE(HOSTTEST_SUITE_ID, diag_summary, setup_pipe, test_diag_summary, teardown_pipe);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

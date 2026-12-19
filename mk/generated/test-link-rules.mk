@@ -342,12 +342,6 @@ $(TEST_BLD)/test_doom_config.o: $(TEST_CASES)/test_doom_config.c
 $(TEST_BLD)/test_doom_config.elf: $(TEST_BLD)/test_doom_config.o $(LINK_GROUP_doom-config)
 	$(HOST_CC) $(LINK_LDFLAGS_doom-config) -o $@ $^
 
-$(TEST_BLD)/test_doom_diag.o: $(TEST_CASES)/test_doom_diag.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-diag)),$(LINK_CFLAGS_doom-diag),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_doom_diag.elf: $(TEST_BLD)/test_doom_diag.o $(LINK_GROUP_doom-diag)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-diag) -o $@ $^
-
 $(TEST_BLD)/test_doom_engine_exit.o: $(TEST_CASES)/test_doom_engine_exit.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-engine-exit)),$(LINK_CFLAGS_doom-engine-exit),$(HOST_CFLAGS)) -c $< -o $@
@@ -360,11 +354,11 @@ $(TEST_BLD)/test_doom_input_suite.o: $(TEST_CASES)/test_doom_input_suite.c
 $(TEST_BLD)/test_doom_input_suite.elf: $(TEST_BLD)/test_doom_input_suite.o $(LINK_GROUP_doom-input-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_doom-input-suite) -o $@ $^
 
-$(TEST_BLD)/test_doom_runtime.o: $(TEST_CASES)/test_doom_runtime.c
+$(TEST_BLD)/test_doom_runtime_suite.o: $(TEST_CASES)/test_doom_runtime_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-runtime)),$(LINK_CFLAGS_doom-runtime),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_doom_runtime.elf: $(TEST_BLD)/test_doom_runtime.o $(LINK_GROUP_doom-runtime)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-runtime) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-runtime-suite)),$(LINK_CFLAGS_doom-runtime-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_doom_runtime_suite.elf: $(TEST_BLD)/test_doom_runtime_suite.o $(LINK_GROUP_doom-runtime-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_doom-runtime-suite) -o $@ $^
 
 $(TEST_BLD)/test_doom_video.o: $(TEST_CASES)/test_doom_video.c
 	@mkdir -p $(TEST_BLD)

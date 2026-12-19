@@ -6561,24 +6561,6 @@
       ]
     },
     {
-      "id": "test_doom_diag",
-      "layer": "host",
-      "subsystem": "doom",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "doom-diag",
-      "framework": "none",
-      "source": "hosttests/cases/test_doom_diag.c",
-      "subject": "doom-diag",
-      "scope": "doom",
-      "requires": [
-        "package:doomgeneric",
-        "sysroot"
-      ]
-    },
-    {
       "id": "test_doom_engine_exit",
       "layer": "host",
       "subsystem": "doom",
@@ -6653,17 +6635,37 @@
       "requires": []
     },
     {
-      "id": "test_doom_runtime",
+      "id": "test_doom_runtime_suite",
       "layer": "host",
       "subsystem": "doom",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
-      "link": "doom-runtime",
+      "scenarios": [
+        "doom.platform.runtime",
+        "doom.diag.observation"
+      ],
+      "link": "doom-runtime-suite",
       "framework": "none",
-      "source": "hosttests/cases/test_doom_runtime.c",
-      "subject": "doom-runtime",
+      "subcases": [
+        "failure_at_each_stage",
+        "double_cleanup",
+        "signal_handler_only_flag",
+        "clock_failure_fatal",
+        "sleep_eintr_remaining",
+        "reject_unsafe_engine_args",
+        "iwad_before_chdir",
+        "missing_iwad_no_acquire",
+        "dg_getkey_error_exits",
+        "diag_emit_and_sequence",
+        "diag_first_frame",
+        "diag_tic",
+        "diag_save_and_load",
+        "diag_bindings",
+        "diag_summary"
+      ],
+      "source": "hosttests/cases/test_doom_runtime_suite.c",
+      "subject": "doom-runtime-suite",
       "scope": "doom",
       "requires": [
         "package:doomgeneric",

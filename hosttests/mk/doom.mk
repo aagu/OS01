@@ -245,34 +245,17 @@ $(DOOM_HOST_DIR)/doom_runtime.o: $(TESTS_DIR)/user/doom/doom_runtime.c
 	$(HOST_CC) $(DOOM_RUNTIME_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
 
-# test_doom_runtime — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_doom-runtime = $(DOOM_RUNTIME_HOST_CFLAGS)
-LINK_GROUP_doom-runtime = $(DOOM_HOST_DIR)/doom_os01.o $(DOOM_HOST_DIR)/doom_runtime.o $(DOOM_HOST_DIR)/doom_video.o $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/gfx_client_policy.o
-LINK_LDFLAGS_doom-runtime = -Wl,--wrap=open,--wrap=read,--wrap=close,--wrap=nanosleep,--wrap=clock_gettime,--wrap=abort,--wrap=exit
-
-
-.PHONY: test-doom-runtime
-test-doom-runtime: $(TEST_BLD)/test_doom_runtime.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# ── D06: diagnostic observation fixture ──────────────────────────────
-
-
 $(DOOM_HOST_DIR)/diag.o: $(TESTS_DIR)/user/doom/diag.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_RUNTIME_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
+# Aggregated Doom runtime + diagnostic suite (@os01-test link: doom-runtime-suite)
+LINK_CFLAGS_doom-runtime-suite = $(DOOM_RUNTIME_HOST_CFLAGS)
+LINK_GROUP_doom-runtime-suite = $(DOOM_HOST_DIR)/doom_os01.o $(DOOM_HOST_DIR)/doom_runtime.o $(DOOM_HOST_DIR)/doom_video.o $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/gfx_client_policy.o $(DOOM_HOST_DIR)/diag.o
+LINK_LDFLAGS_doom-runtime-suite = -Wl,--wrap=open,--wrap=read,--wrap=close,--wrap=nanosleep,--wrap=clock_gettime,--wrap=abort,--wrap=exit
 
-# test_doom_diag — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_doom-diag = $(DOOM_RUNTIME_HOST_CFLAGS)
-LINK_GROUP_doom-diag = $(DOOM_HOST_DIR)/diag.o
-
-
-.PHONY: test-doom-diag
-test-doom-diag: $(TEST_BLD)/test_doom_diag.elf
+.PHONY: test-doom-runtime test-doom-diag
+test-doom-runtime test-doom-diag: $(TEST_BLD)/test_doom_runtime_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \

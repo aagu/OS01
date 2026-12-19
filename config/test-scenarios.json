@@ -6870,7 +6870,7 @@
       "owner": "host",
       "component": "doom",
       "behavior": "runtime",
-      "trigger": "host runner invokes test_doom_runtime.elf",
+      "trigger": "host runner invokes test_doom_runtime_suite.elf",
       "assertions": [
         "test_doom_runtime passes all internal assertions"
       ],
@@ -6879,9 +6879,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_doom_runtime.c",
-        "selector": "test_doom_runtime",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_doom_runtime_suite.c",
+        "selector": "test_doom_runtime_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "failure_at_each_stage"
       },
       "supporting": [],
       "overlap_decision": {
@@ -6894,7 +6895,7 @@
       "owner": "host",
       "component": "doom",
       "behavior": "diag",
-      "trigger": "host runner invokes test_doom_diag.elf",
+      "trigger": "host runner invokes test_doom_runtime_suite.elf",
       "assertions": [
         "test_doom_diag passes all internal assertions"
       ],
@@ -6903,9 +6904,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_doom_diag.c",
-        "selector": "test_doom_diag",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_doom_runtime_suite.c",
+        "selector": "test_doom_runtime_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "diag_emit_and_sequence"
       },
       "supporting": [],
       "overlap_decision": {
