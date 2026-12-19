@@ -1205,6 +1205,13 @@ LINK_GROUP_q8b-fan := \
     $(TEST_BLD)/q8b_spmi_production.o \
     $(TEST_BLD)/q8b_fan_production.o
 
+# Aggregated fan suite (@os01-test link: fan-suite)
+LINK_CFLAGS_fan-suite = $(FAN_CORE_HOST_CFLAGS)
+LINK_GROUP_fan-suite := \
+    $(TEST_BLD)/fan_core_production.o \
+    $(TEST_BLD)/q8b_spmi_production.o \
+    $(TEST_BLD)/q8b_fan_production.o
+
 # VER-4: Architecture-neutral UDM platform bridge for serial/UART ports
 SERIAL_UDM_HOST_CFLAGS := $(BOOT_HOST_CFLAGS) -D__KERNEL_ARCH_CPU_H__
 
