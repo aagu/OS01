@@ -498,17 +498,17 @@ static inline int aarch64_ktest_config_get(
     if (!ctx || !boot_context_valid(ctx))
         return BOOT_EXT_ERR_INVALID;
     if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
-        return BOOT_EXT_ERR_NOT_FOUND;
+        return BOOT_EXT_OK;
     if (!boot_ext_validate_stream(ext_base, ctx->ext.size))
         return BOOT_EXT_ERR_INVALID;
 
     count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_KTEST_CONFIG);
     if (count == 0u)
-        return BOOT_EXT_ERR_NOT_FOUND;
+        return BOOT_EXT_OK;
     if (count > 1u)
         return BOOT_EXT_ERR_INVALID;
 
-    hdr = boot_ext_find(ext_base, ctx->ext.size, BOOT_EXT_A64_KTEST_CONFIG);
+    hdr = boot_ext_find(ext_base, ctx->ext.size, BOOT_EXT_A64_KTEST_CONFIG, 0u);
     if (!hdr || hdr->rev != 1u ||
         hdr->size != (uint32_t)sizeof(struct boot_ext_ktest_config))
         return BOOT_EXT_ERR_INVALID;

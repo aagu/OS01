@@ -25,6 +25,9 @@ endif
 ifeq ($(OS01_NETTEST),1)
 INITTAB_FILE := config/inittab.nettest
 endif
+ifeq ($(OS01_USERSPACE_TEST),1)
+INITTAB_FILE := config/inittab.testd
+endif
 ifeq ($(CAPACITY_TEST),1)
 INITTAB_FILE := config/inittab.arch10-capacity
 endif

@@ -2,7 +2,7 @@
 # Only immediate user/*/app.mk directories define applications; common/ has none.
 USER_SOURCE_DIR := $(OS01_ROOT)/user
 USER_APP_MAKEFILES := $(sort $(wildcard $(USER_SOURCE_DIR)/*/app.mk))
-ifneq ($(OS01_TESTD),1)
+ifeq ($(filter 1,$(OS01_TESTD) $(OS01_USERSPACE_TEST)),)
 USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/testd/app.mk,$(USER_APP_MAKEFILES))
 endif
 ifeq ($(filter 1,$(DOOM_TEST))$(filter doom-diag,$(USER_VARIANT)),)
@@ -18,7 +18,7 @@ endif
 ifneq ($(ITIMER_ACCEPTANCE),1)
 USER_FLAT_SOURCES := $(filter-out itimer_probe.c,$(USER_FLAT_SOURCES))
 endif
-ifneq ($(filter 1,$(OS01_SYSTEST) $(OS01_TESTD)),1)
+ifneq ($(filter 1,$(OS01_SYSTEST) $(OS01_TESTD) $(OS01_USERSPACE_TEST)),1)
 USER_FLAT_SOURCES := $(filter-out test_af_unix.c,$(USER_FLAT_SOURCES))
 endif
 # aarch64 network boot probe (roadmap P2 task 2): only the dedicated
