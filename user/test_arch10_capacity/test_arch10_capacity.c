@@ -226,10 +226,30 @@ static void test_limits(void)
         exit(1);
     }
 
-    // Lower soft limit to 4
-    struct rlimit low = { .rlim_cur = 4, .rlim_max = 64 };
+    // Find the lowest currently-free descriptor.  main() keeps the v2
+    // testchan fd open for the whole run, so fd 3 is already occupied;
+    // the limit probe must not assume it is free.
+    int next_free = 0;
+    while (next_free < 64) {
+        if (fcntl(next_free, F_GETFD) < 0) {
+            if (errno != EBADF) {
+                printf("fcntl probe fd %d failed: errno=%d\n", next_free, errno);
+                exit(1);
+            }
+            break;
+        }
+        next_free++;
+    }
+    if (next_free >= 64) {
+        printf("fd table unexpectedly full before limit probe\n");
+        exit(1);
+    }
+
+    // Lower the soft limit to leave exactly one free slot below it: the
+    // next open must succeed, the following one must fail with EMFILE.
+    struct rlimit low = { .rlim_cur = (rlim_t)(next_free + 1), .rlim_max = 64 };
     if (setrlimit(RLIMIT_NOFILE, &low) != 0) {
-        printf("setrlimit to 4 failed: errno=%d\n", errno);
+        printf("setrlimit to %d failed: errno=%d\n", next_free + 1, errno);
         exit(1);
     }
 
@@ -242,22 +262,26 @@ static void test_limits(void)
     }
     int prc = poll(pfds65, 65, 0);
     if (prc != -1 || errno != EINVAL) {
-        printf("poll 65 items with soft=4 did not fail with EINVAL: prc=%d errno=%d\n", prc, errno);
+        printf("poll 65 items with soft=%lu did not fail with EINVAL: prc=%d errno=%d\n",
+               (unsigned long)low.rlim_cur, prc, errno);
         exit(1);
     }
 
-    // 2. Occupy fd 3 (< 4), then next new fd installation (fd 4 >= 4) must fail EMFILE
-    int fd3 = open("/dev/null", O_RDONLY);
-    if (fd3 < 0) {
-        printf("open fd 3 failed: errno=%d\n", errno);
+    // 2. Occupy the only free slot (< soft), then the next new fd
+    // installation (>= soft) must fail EMFILE.
+    int low_fd = open("/dev/null", O_RDONLY);
+    if (low_fd != next_free) {
+        printf("open below soft limit expected fd %d, got %d errno=%d\n",
+               next_free, low_fd, errno);
         exit(1);
     }
     int nfd = open("/dev/null", O_RDONLY);
     if (nfd != -1 || errno != EMFILE) {
-        printf("open new fd with soft=4 did not fail with EMFILE: nfd=%d errno=%d\n", nfd, errno);
+        printf("open new fd with soft=%lu did not fail with EMFILE: nfd=%d errno=%d\n",
+               (unsigned long)low.rlim_cur, nfd, errno);
         exit(1);
     }
-    close(fd3);
+    close(low_fd);
 
     // 3. Already open high fd (20) continues to be accessible
     int flags = fcntl(high_fd, F_GETFL);

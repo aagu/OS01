@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -306,6 +307,54 @@ class TestBuildVariantIsolation(unittest.TestCase):
                          "the normal build must not compile the capacity fixture")
         self.assertIn("arch10_capacity_fixture", variant,
                       "the CAPACITY_TEST build must compile the capacity fixture")
+
+
+
+class TestCapacityGuestFdLimitContract(unittest.TestCase):
+    """Guest test_limits must account for already-open descriptors.
+
+    The MachineSession v2 migration opens /dev/testchan at startup; that
+    descriptor occupies fd 3, so lowering RLIMIT_NOFILE to 4 and assuming
+    fd 3 is free made the guest exit with EMFILE before emitting the limit
+    payload (CI run 50451201561).
+    """
+
+    def test_limits_probe_accounts_for_open_testchan_fd(self):
+        compiler = shutil.which("clang") or shutil.which("cc")
+        if not compiler:
+            self.skipTest("no host C compiler available")
+        guest_src = ROOT / "user" / "test_arch10_capacity" / "test_arch10_capacity.c"
+        with tempfile.TemporaryDirectory(prefix="arch10-limit-probe-") as td:
+            wrapper = Path(td) / "probe.c"
+            binary = Path(td) / "probe"
+            wrapper.write_text(
+                "#define main guest_capacity_main\n"
+                f'#include "{guest_src}"\n'
+                "#undef main\n"
+                "\n"
+                "int main(void) {\n"
+                "    struct rlimit lim = { .rlim_cur = 64, .rlim_max = 64 };\n"
+                "    if (setrlimit(RLIMIT_NOFILE, &lim) != 0) return 77;\n"
+                "    /* Simulate the v2 harness holding /dev/testchan open. */\n"
+                '    g_tc_fd = open("/dev/null", O_WRONLY | O_CLOEXEC);\n'
+                "    if (g_tc_fd < 0) return 78;\n"
+                "    test_limits();\n"
+                "    return 0;\n"
+                "}\n"
+            )
+            p = subprocess.run(
+                [compiler, "-std=gnu11", str(wrapper), "-o", str(binary)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(
+                p.returncode, 0,
+                f"host compile failed:\n{p.stdout}\n{p.stderr}")
+            r = subprocess.run(
+                [str(binary)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(
+                r.returncode, 0,
+                f"guest test_limits failed with fd 3 occupied:\n"
+                f"{r.stdout}\n{r.stderr}")
+            self.assertIn("[arch10-capacity] limit PASS", r.stdout)
 
 
 if __name__ == "__main__":
