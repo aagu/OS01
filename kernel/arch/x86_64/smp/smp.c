@@ -33,25 +33,37 @@ extern bool lapic_timer_start(uint32_t freq_hz);
 // 两侧握手自旋的统一上限（BSP 等 AP、AP 等 BSP 用同一宏）。
 #define SYNC_SPIN_LIMIT 1000000u
 
-// ── BOOT-1 fault-matrix injection (compile-flag controlled) ──────
-// The X86_SMP_BOOT_TEST_* macros arrive through KERNEL_EXTRA_CFLAGS and
-// exist ONLY in the isolated boot-lifecycle-<case> kernel variant.  A
-// normal build defines none of them: no injection code, no marker
-// strings (the suite's runner audits the normal ELF for exactly that).
-// CPU1 is always the fault target; the BSP budget is never changed.
-#if defined(X86_SMP_BOOT_TEST_DELAY_ONLINE) || \
+#include <selftest/ktest.h>
+
+// ── BOOT-1 fault-matrix injection ────────────────────────────────
+// Active under compile-time X86_SMP_BOOT_TEST_* OR runtime
+// KTEST_FAILPOINT("boot.lifecycle.*") in OS01_SELFTEST / OS01_TEST_FAULT
+// builds.  Normal production builds emit zero code and zero marker strings.
+#if defined(OS01_SELFTEST) || defined(OS01_TEST_FAULT) || \
+    defined(X86_SMP_BOOT_TEST_DELAY_ONLINE) || \
     defined(X86_SMP_BOOT_TEST_NO_ONLINE) || \
     defined(X86_SMP_BOOT_TEST_NO_SCHEDULER)
-#if defined(X86_SMP_BOOT_TEST_DELAY_ONLINE)
-#define BOOT1_FAULT_VARIANT_NAME "boot-lifecycle-delay-online"
-#elif defined(X86_SMP_BOOT_TEST_NO_ONLINE)
-#define BOOT1_FAULT_VARIANT_NAME "boot-lifecycle-no-online"
-#else
-#define BOOT1_FAULT_VARIANT_NAME "boot-lifecycle-no-scheduler"
-#endif
 static void boot1_fault_variant_identity(void)
 {
-    log_info("[boot-1] variant=" BOOT1_FAULT_VARIANT_NAME "\n");
+    if (KTEST_FAILPOINT("boot.lifecycle.delay_online")
+#if defined(X86_SMP_BOOT_TEST_DELAY_ONLINE)
+        || 1
+#endif
+    ) {
+        log_info("[boot-1] variant=boot-lifecycle-delay-online\n");
+    } else if (KTEST_FAILPOINT("boot.lifecycle.no_online")
+#if defined(X86_SMP_BOOT_TEST_NO_ONLINE)
+        || 1
+#endif
+    ) {
+        log_info("[boot-1] variant=boot-lifecycle-no-online\n");
+    } else if (KTEST_FAILPOINT("boot.lifecycle.no_scheduler")
+#if defined(X86_SMP_BOOT_TEST_NO_SCHEDULER)
+        || 1
+#endif
+    ) {
+        log_info("[boot-1] variant=boot-lifecycle-no-scheduler\n");
+    }
 }
 
 /* Called on the AP immediately BEFORE the online publication. */
@@ -59,30 +71,38 @@ static void boot1_fault_before_online(uint32_t cpu)
 {
     if (cpu != 1)
         return;
+    if (KTEST_FAILPOINT("boot.lifecycle.delay_online")
 #ifdef X86_SMP_BOOT_TEST_DELAY_ONLINE
-    log_info("[boot-1] delay cpu=1 spins=100000\n");
-    for (volatile uint32_t d = 0; d < 100000; d++)
-        arch_cpu_pause();
+        || 1
 #endif
+    ) {
+        log_info("[boot-1] delay cpu=1 spins=100000\n");
+        for (volatile uint32_t d = 0; d < 100000; d++)
+            arch_cpu_pause();
+    }
+    if (KTEST_FAILPOINT("boot.lifecycle.no_online")
 #ifdef X86_SMP_BOOT_TEST_NO_ONLINE
-    /* Never publish online: the BSP's required wait must time out. */
-    for (;;)
-        arch_cpu_pause();
+        || 1
 #endif
+    ) {
+        /* Never publish online: the BSP's required wait must time out. */
+        for (;;)
+            arch_cpu_pause();
+    }
 }
 
 /* Called on the AP immediately AFTER ipi_ready_publish_ap. */
 static void boot1_fault_after_ipi_ready(uint32_t cpu)
 {
+    if ((KTEST_FAILPOINT("boot.lifecycle.no_scheduler")
 #ifdef X86_SMP_BOOT_TEST_NO_SCHEDULER
-    if (cpu == 1) {
+         || 1
+#endif
+        ) && cpu == 1) {
         /* online/TSC/IPI all published; scheduler_ok never follows. */
         for (;;)
             arch_cpu_pause();
     }
-#else
-    (void)cpu;
-#endif
 }
 #else
 static inline void boot1_fault_variant_identity(void) {}
