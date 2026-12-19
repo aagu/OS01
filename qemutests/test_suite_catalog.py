@@ -83,16 +83,14 @@ class TestSuiteCatalogContract(unittest.TestCase):
             "systest",
             "inittab-phase",
             "network",
-            "gfx",
-            "resolution",
+            "display-smoke",
             "resolution-fault",
             "driver-model",
             "monitor",
             "terminal-present",
             "intr-x86",
             "boot-x86",
-            "gui",
-            "gui-desktop",
+            "gui-all",
         }
         for s in expected_x86_qemu:
             self.assertIn(s, self.record_map, f"Missing x86 test-qemu suite: {s}")

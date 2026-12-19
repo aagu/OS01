@@ -590,8 +590,7 @@ jobs:
               fi
             fi
           }
-          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui ) || true
-          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui-desktop ) || true
+          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui-all ) || true
           make -j"$(nproc)" test-qemu SUITE=wm-all
 
       - name: x86 guest nightly suites (terminal/USB)
@@ -609,7 +608,6 @@ jobs:
               fi
             fi
           }
-          make -j"$(nproc)" test-qemu SUITE=resolution
           # `env` keeps the flavor assignment process-local.
           env FB_RESOLUTION_TEST=1 make -j"$(nproc)" test-qemu SUITE=resolution
           ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=terminal-present ) || true
@@ -633,7 +631,7 @@ jobs:
         run: |
           make -j"$(nproc)" test-qemu SUITE=inittab-phase
           make -j"$(nproc)" test-qemu SUITE=network
-          make -j"$(nproc)" test-qemu SUITE=gfx
+          make -j"$(nproc)" test-qemu SUITE=display-smoke
           env CAPACITY_TEST=1 make -j"$(nproc)" test-qemu SUITE=arch10-capacity
           env QEMU_SMP=4 make -j"$(nproc)" ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress
           make -j"$(nproc)" test-qemu SUITE=intr-x86
@@ -718,36 +716,17 @@ jobs:
             make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
           done
 
-      - name: AArch64 AP cooperative scheduler P1
-        run: |
-          (
-            if ! make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-ap; then
-              echo "::warning::tolerant suite 'aarch64-sched-ap' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
-              sleep 10
-              make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-ap || {
-                echo "::warning::tolerant suite 'aarch64-sched-ap' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
-                true
-              }
-            fi
-          ) || true
       - name: AArch64 AP scheduler fatal-owner + P2 wakeup
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-aux
 
-      - name: AArch64 per-CPU tick accounting
-        # The dedicated sched-tick variant (KERNEL_VARIANT=sched-tick):
-        # the runner drives the frozen 1/2/4/8 x 2 matrix and rejects
-        # every per-CPU evidence deviation.  Tolerant (one retry): the
-        # 8-CPU matrix can lose a protocol line to concurrent-AP serial
-        # tearing (QEMU multi-thread TCG), which is transport noise, not
-        # a kernel behavior change (nightly 48560028736 cpus=8 START
-        # line torn; local 3/3 green).
+      - name: AArch64 AP cooperative scheduler P1 + per-CPU tick accounting
         run: |
           (
-            if ! make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-tick; then
-              echo "::warning::tolerant suite 'aarch64-sched-tick' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+            if ! make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-tolerant; then
+              echo "::warning::tolerant suite 'aarch64-sched-tolerant' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
               sleep 10
-              make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-tick || {
-                echo "::warning::tolerant suite 'aarch64-sched-tick' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+              make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-tolerant || {
+                echo "::warning::tolerant suite 'aarch64-sched-tolerant' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
                 true
               }
             fi

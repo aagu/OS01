@@ -361,7 +361,7 @@ $(error ERROR: QEMU_SMP_MATRIX cannot be combined with QEMU_SMP)
 endif
 endif
 endif
-TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services usb-x86 dynamic-smp-all wm-all
+TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services usb-x86 dynamic-smp-all wm-all display-smoke gui-all
 TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present terminal-wm gui gui-desktop wm dynamic-smp-product
 TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-x86 usb-boot usb-hid
 
@@ -560,6 +560,20 @@ test-qemu-dynamic-smp-all:
 test-qemu-wm-all:
 	$(MAKE) --no-print-directory test-qemu SUITE=wm
 	$(MAKE) --no-print-directory test-qemu SUITE=terminal-wm
+
+# Umbrella target combining x86_64 gfx + resolution smoke suites
+.PHONY: test-qemu-display-smoke
+test-qemu-display-smoke:
+	$(MAKE) --no-print-directory test-qemu SUITE=gfx
+	$(MAKE) --no-print-directory test-qemu SUITE=resolution
+
+# Umbrella target combining x86_64 gui + gui-desktop (both tolerant)
+.PHONY: test-qemu-gui-all
+test-qemu-gui-all:
+	@rc=0; \
+	  $(MAKE) --no-print-directory test-qemu SUITE=gui || rc=$$?; \
+	  $(MAKE) --no-print-directory test-qemu SUITE=gui-desktop || rc=$$?; \
+	  exit $$rc
 
 # Exercise repeated exec/exit through the normal terminal and ash path.
 .PHONY: test-syscall-repeat

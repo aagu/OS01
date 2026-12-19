@@ -53,10 +53,9 @@ SUITE_MAY_BE_EMPTY_FIELDS = frozenset({"prepare_target", "run_target"})
 VALID_KINDS = frozenset({"suite"})
 TOLERANT_ALLOWLIST = frozenset({
     "terminal-present",
-    "gui",
-    "gui-desktop",
+    "gui-all",
     "sched-ap",
-    "aarch64-sched-ap",
+    "aarch64-sched-tolerant",
 })
 VALID_TIERS = frozenset({"pr", "nightly"})
 VALID_ISOLATIONS = frozenset({"none", "fork"})
