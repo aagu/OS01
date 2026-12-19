@@ -7637,18 +7637,29 @@
       "requires": []
     },
     {
-      "id": "test_fan_core",
+      "id": "test_fan_suite",
       "layer": "host",
       "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "driver.thermal.fan_core"
+        "driver.thermal.fan_core",
+        "driver.aarch64.q8b_fan"
       ],
-      "link": "fan-core",
-      "source": "hosttests/cases/test_fan_core.c",
-      "subject": "fan-core",
+      "link": "fan-suite",
+      "subcases": [
+        "test_duty_raw_conversion",
+        "test_register_preserves_uefi_state_and_devfs_read",
+        "test_write_protocol_and_validation",
+        "test_watchdog_lifecycle_and_shutdown",
+        "test_spmi_find_owned_apid_multi_ee",
+        "test_spmi_cmd_encoding_and_errors",
+        "test_q8b_lpg3_verify_and_write_sequence",
+        "test_q8b_lpg3_rejects_bad_subtype"
+      ],
+      "source": "hosttests/cases/test_fan_suite.c",
+      "subject": "fan-suite",
       "scope": "core",
       "requires": []
     },
@@ -10055,22 +10066,6 @@
       "scenarios": [],
       "source": "hosttests/cases/test_pty_winsize.c",
       "subject": "hosttests/cases/test_pty_winsize.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_q8b_fan",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "driver.aarch64.q8b_fan"
-      ],
-      "link": "q8b-fan",
-      "source": "hosttests/cases/test_q8b_fan.c",
-      "subject": "q8b-fan",
       "scope": "core",
       "requires": []
     },

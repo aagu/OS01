@@ -198,11 +198,11 @@ $(TEST_BLD)/test_ext2_crash_consistency.o: $(TEST_CASES)/test_ext2_crash_consist
 $(TEST_BLD)/test_ext2_crash_consistency.elf: $(TEST_BLD)/test_ext2_crash_consistency.o $(LINK_GROUP_ext2-crash)
 	$(HOST_CC) $(LINK_LDFLAGS_ext2-crash) -o $@ $^
 
-$(TEST_BLD)/test_fan_core.o: $(TEST_CASES)/test_fan_core.c
+$(TEST_BLD)/test_fan_suite.o: $(TEST_CASES)/test_fan_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fan-core)),$(LINK_CFLAGS_fan-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_fan_core.elf: $(TEST_BLD)/test_fan_core.o $(LINK_GROUP_fan-core)
-	$(HOST_CC) $(LINK_LDFLAGS_fan-core) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fan-suite)),$(LINK_CFLAGS_fan-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_fan_suite.elf: $(TEST_BLD)/test_fan_suite.o $(LINK_GROUP_fan-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_fan-suite) -o $@ $^
 
 $(TEST_BLD)/test_fand_curve.o: $(TEST_CASES)/test_fand_curve.c
 	@mkdir -p $(TEST_BLD)
@@ -365,12 +365,6 @@ $(TEST_BLD)/test_procfs_stat_dynamic.o: $(TEST_CASES)/test_procfs_stat_dynamic.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-stat-dynamic)),$(LINK_CFLAGS_procfs-stat-dynamic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_procfs_stat_dynamic.elf: $(TEST_BLD)/test_procfs_stat_dynamic.o $(LINK_GROUP_procfs-stat-dynamic)
 	$(HOST_CC) $(LINK_LDFLAGS_procfs-stat-dynamic) -o $@ $^
-
-$(TEST_BLD)/test_q8b_fan.o: $(TEST_CASES)/test_q8b_fan.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_q8b-fan)),$(LINK_CFLAGS_q8b-fan),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_q8b_fan.elf: $(TEST_BLD)/test_q8b_fan.o $(LINK_GROUP_q8b-fan)
-	$(HOST_CC) $(LINK_LDFLAGS_q8b-fan) -o $@ $^
 
 $(TEST_BLD)/test_q8b_sdhci.o: $(TEST_CASES)/test_q8b_sdhci.c
 	@mkdir -p $(TEST_BLD)
