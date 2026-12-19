@@ -507,44 +507,14 @@ $(TEST_BLD)/aarch64_ipi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/ipi.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_ipi_broadcast.o: $(TEST_CASES)/test_aarch64_ipi_broadcast.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/ipi.h \
-		$(TESTS_DIR)/kernel/include/intr/ipi.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_ipi_broadcast.elf: $(TEST_BLD)/test_aarch64_ipi_broadcast.o \
+# Aggregated AArch64 IPI broadcast & GIC target probe suite (13 cases)
+LINK_CFLAGS_aarch64-ipi-suite = $(AARCH64_IPI_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(FRAMEWORK_INC) -idirafter $(TESTS_DIR)/libc/include
+LINK_GROUP_aarch64-ipi-suite := \
 		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/gic_driver_production.o \
 		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
 
-.PHONY: test_aarch64_ipi_broadcast
-test_aarch64_ipi_broadcast: $(TEST_BLD)/test_aarch64_ipi_broadcast.elf
-	$<
-
-# aarch64 gic_target_bit_init
-$(TEST_BLD)/test_aarch64_gic_target_probe.o: \
-		$(TEST_CASES)/test_aarch64_gic_target_probe.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/ipi.h \
-		$(TESTS_DIR)/kernel/include/intr/ipi.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -idirafter $(TESTS_DIR)/libc/include -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_gic_target_probe.elf: \
-		$(TEST_BLD)/test_aarch64_gic_target_probe.o \
-		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/gic_driver_production.o \
-		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_aarch64_gic_target_probe
-test_aarch64_gic_target_probe: $(TEST_BLD)/test_aarch64_gic_target_probe.elf
+.PHONY: test_aarch64_ipi_broadcast test_aarch64_gic_target_probe
+test_aarch64_ipi_broadcast test_aarch64_gic_target_probe: $(TEST_BLD)/test_aarch64_ipi_suite.elf
 	$<
 
 # TLB serial protocol
