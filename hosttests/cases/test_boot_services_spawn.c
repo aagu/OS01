@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: boot-services-spawn
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_boot_services_spawn.c — BOOT-5 Task 2 initial spawn placement & publication.

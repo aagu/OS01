@@ -4,6 +4,7 @@
  * subsystem: framework
  * timing: strict
  * tier: pr
+ * link: mock-core
  * mock: core
  * scenarios: [framework.mock.core]
  */

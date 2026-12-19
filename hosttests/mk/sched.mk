@@ -18,14 +18,11 @@ $(TEST_BLD)/boot_cpu_percpu_production.o: $(TESTS_DIR)/kernel/percpu/percpu.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT_CPU_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_boot_cpu_lifecycle.o: $(TEST_CASES)/test_boot_cpu_lifecycle.c \
-		$(TEST_MOCK)/boot_cpu_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT_CPU_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_boot_cpu_lifecycle.elf: $(TEST_BLD)/test_boot_cpu_lifecycle.o \
-		$(TEST_BLD)/boot_cpu_percpu_production.o
-	$(HOST_CC) -o $@ $^
+# test_boot_cpu_lifecycle — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-cpu-lifecycle = $(BOOT_CPU_HOST_CFLAGS)
+LINK_GROUP_boot-cpu-lifecycle = $(TEST_BLD)/boot_cpu_percpu_production.o
+
 
 X86_BOOT_SYNC_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC)
 X86_BOOT_SYNC_PROD_CFLAGS := $(X86_BOOT_SYNC_HOST_CFLAGS) \
@@ -38,14 +35,11 @@ $(TEST_BLD)/x86_boot_sync_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(X86_BOOT_SYNC_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_x86_smp_boot_sync.o: $(TEST_CASES)/test_x86_smp_boot_sync.c \
-		$(TEST_MOCK)/x86_smp_boot_sync_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(X86_BOOT_SYNC_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_x86_smp_boot_sync.elf: $(TEST_BLD)/test_x86_smp_boot_sync.o \
-		$(TEST_BLD)/x86_boot_sync_production.o
-	$(HOST_CC) -o $@ $^
+# test_x86_smp_boot_sync — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_x86-smp-boot-sync = $(X86_BOOT_SYNC_HOST_CFLAGS)
+LINK_GROUP_x86-smp-boot-sync = $(TEST_BLD)/x86_boot_sync_production.o
+
 
 # Focused dispatch (root entry: make test-boot-lifecycle-host CASE=...):
 #   construction — the real construction test + existing layout/publish
@@ -71,12 +65,11 @@ $(TEST_BLD)/syscall_dispatch_production.o: $(TESTS_DIR)/kernel/syscall/dispatch.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_syscall_dispatch.o: $(TEST_CASES)/test_syscall_dispatch.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_syscall_dispatch.elf: $(TEST_BLD)/test_syscall_dispatch.o $(TEST_BLD)/syscall_dispatch_production.o
-	$(HOST_CC) -o $@ $^
+# test_syscall_dispatch — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_syscall-dispatch = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
+LINK_GROUP_syscall-dispatch = $(TEST_BLD)/syscall_dispatch_production.o
+
 
 .PHONY: test-syscall-dispatch
 test-syscall-dispatch: $(TEST_BLD)/test_syscall_dispatch.elf \
@@ -127,18 +120,11 @@ $(TEST_BLD)/compat_fs_production.o: $(TESTS_DIR)/kernel/syscall/compat/fs.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_compat_linux.o: $(TEST_CASES)/test_compat_linux.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_compat_linux.elf: $(TEST_BLD)/test_compat_linux.o \
-    $(TEST_BLD)/sched_resource_production.o \
-    $(TEST_BLD)/syscall_dispatch_production.o \
-    $(TEST_BLD)/compat_dispatch_production.o \
-    $(TEST_BLD)/compat_table_x86_64_production.o \
-    $(TEST_BLD)/compat_proc_production.o \
-    $(TEST_BLD)/compat_fs_production.o
-	$(HOST_CC) -o $@ $^
+# test_compat_linux — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_compat-linux = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
+LINK_GROUP_compat-linux = $(TEST_BLD)/sched_resource_production.o $(TEST_BLD)/syscall_dispatch_production.o $(TEST_BLD)/compat_dispatch_production.o $(TEST_BLD)/compat_table_x86_64_production.o $(TEST_BLD)/compat_proc_production.o $(TEST_BLD)/compat_fs_production.o
+
 
 .PHONY: test-compat-linux
 test-compat-linux: $(TEST_BLD)/test_compat_linux.elf
@@ -163,9 +149,6 @@ $(TEST_BLD)/libc_resource_production.o: $(TESTS_DIR)/libc/resource/resource.c
 # Wait queue, completion & futex exact suite is declared via @os01-test (link: standalone)
 
 # Sync primitive test — compiles the real rwlock/seqlock implementations.
-$(TEST_BLD)/test_sync_primitives.o: $(TEST_CASES)/test_sync_primitives.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(SYNC_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/rwlock.o: $(TESTS_DIR)/kernel/sync/rwlock.c
 	@mkdir -p $(TEST_BLD)
@@ -175,9 +158,11 @@ $(TEST_BLD)/seqlock.o: $(TESTS_DIR)/kernel/sync/seqlock.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SYNC_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sync_primitives.elf: $(TEST_BLD)/test_sync_primitives.o \
-		$(TEST_BLD)/rwlock.o $(TEST_BLD)/seqlock.o
-	$(HOST_CC) -pthread -o $@ $^
+# test_sync_primitives — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_sync-primitives = $(SYNC_HOST_CFLAGS)
+LINK_GROUP_sync-primitives = $(TEST_BLD)/rwlock.o $(TEST_BLD)/seqlock.o
+LINK_LDFLAGS_sync-primitives = -pthread
+
 
 # Mutex handshake test
 MUTEX_HOST_CFLAGS := $(HOST_CFLAGS) -include $(TEST_MOCK)/mutex_runtime.h \
@@ -191,13 +176,12 @@ $(TEST_BLD)/mutex_wait.o: $(TESTS_DIR)/kernel/sync/wait.c $(TEST_MOCK)/mutex_run
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MUTEX_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_mutex_handshake.o: $(TEST_CASES)/test_mutex_handshake.c $(TEST_MOCK)/mutex_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(MUTEX_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_mutex_handshake.elf: $(TEST_BLD)/test_mutex_handshake.o \
-        $(TEST_BLD)/mutex_handshake.o $(TEST_BLD)/mutex_wait.o
-	$(HOST_CC) -Wl,--wrap=wait_queue_arm -Wl,--wrap=wait_queue_sleep -o $@ $^
+# test_mutex_handshake — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_mutex-handshake = $(MUTEX_HOST_CFLAGS)
+LINK_GROUP_mutex-handshake = $(TEST_BLD)/mutex_handshake.o $(TEST_BLD)/mutex_wait.o
+LINK_LDFLAGS_mutex-handshake = -Wl,--wrap=wait_queue_arm -Wl,--wrap=wait_queue_sleep
+
 
 # ap_work protocol hosttest (M3 Task 10)
 AP_WORK_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC)
@@ -210,29 +194,21 @@ $(TEST_BLD)/ap_work_production.o: $(TESTS_DIR)/kernel/arch/aarch64/smp/ap_work.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AP_WORK_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_ap_work_protocol.o: $(TEST_CASES)/test_ap_work_protocol.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/ap_work.h \
-		$(TEST_MOCK)/ap_work_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AP_WORK_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_ap_work_protocol.elf: $(TEST_BLD)/test_ap_work_protocol.o \
-		$(TEST_BLD)/ap_work_production.o
-	$(HOST_CC) -o $@ $^
+# test_ap_work_protocol — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_ap-work-protocol = $(AP_WORK_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_ap-work-protocol = $(TEST_BLD)/ap_work_production.o
+
 
 .PHONY: test_ap_work_protocol
 test_ap_work_protocol: $(TEST_BLD)/test_ap_work_protocol.elf
 	$<
 
 # percpu_t layout pin hosttest (M3 Task 9)
-$(TEST_BLD)/test_percpu_layout.o: $(TEST_CASES)/test_percpu_layout.c \
-		$(TESTS_DIR)/kernel/include/percpu/percpu.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC) \
-		-c $< -o $@
 
-$(TEST_BLD)/test_percpu_layout.elf: $(TEST_BLD)/test_percpu_layout.o
-	$(HOST_CC) -o $@ $^
+# test_percpu_layout — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_percpu-layout = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
+
 
 .PHONY: test_percpu_layout
 test_percpu_layout: $(TEST_BLD)/test_percpu_layout.elf
@@ -323,24 +299,12 @@ $(TEST_BLD)/lifecycle_stubs.o: $(TEST_MOCK)/lifecycle/lifecycle_stubs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LIFECYCLE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_process_image_lifecycle.o: $(TEST_CASES)/test_process_image_lifecycle.c \
-		$(TEST_MOCK)/lifecycle/lifecycle_stubs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(LIFECYCLE_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_process_image_lifecycle.elf: $(TEST_BLD)/test_process_image_lifecycle.o \
-		$(TEST_BLD)/brk_lifecycle_production.o \
-		$(TEST_BLD)/mmap_lifecycle_production.o \
-		$(TEST_BLD)/vma_production.o \
-		$(TEST_BLD)/vm_area_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_range_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_fault_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_cow_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_heap_lifecycle_production.o \
-		$(TEST_BLD)/mm_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(TEST_BLD)/lifecycle_stubs.o
-	$(HOST_CC) -Wl,--wrap=kmalloc,--wrap=kfree -o $@ $^
+# test_process_image_lifecycle — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_process-image-lifecycle = $(LIFECYCLE_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_process-image-lifecycle = $(TEST_BLD)/brk_lifecycle_production.o $(TEST_BLD)/mmap_lifecycle_production.o $(TEST_BLD)/vma_production.o $(TEST_BLD)/vm_area_lifecycle_production.o $(TEST_BLD)/user_vm_range_lifecycle_production.o $(TEST_BLD)/user_vm_fault_lifecycle_production.o $(TEST_BLD)/user_vm_cow_lifecycle_production.o $(TEST_BLD)/user_vm_heap_lifecycle_production.o $(TEST_BLD)/mm_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/lifecycle_stubs.o
+LINK_LDFLAGS_process-image-lifecycle = -Wl,--wrap=kmalloc,--wrap=kfree
+
 
 # Fork / teardown 4 KiB ownership test
 FORK_USER_MAP_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
@@ -406,22 +370,11 @@ $(TEST_BLD)/fork_user_map_stubs.o: $(TEST_MOCK)/fork_user_map/fork_user_map_stub
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FORK_USER_MAP_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_fork_user_map.o: $(TEST_CASES)/test_fork_user_map.c \
-		$(TEST_MOCK)/fork_user_map/fork_user_map_stubs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FORK_USER_MAP_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fork_user_map.elf: $(TEST_BLD)/test_fork_user_map.o \
-		$(TEST_BLD)/brk_fork_user_map_production.o \
-		$(TEST_BLD)/vma_fork_user_map_production.o \
-		$(TEST_BLD)/vm_area_fork_user_map_production.o \
-		$(TEST_BLD)/user_vm_fault_fork_user_map_production.o \
-		$(TEST_BLD)/user_vm_cow_fork_user_map_production.o \
-		$(TEST_BLD)/user_vm_heap_fork_user_map_production.o \
-		$(TEST_BLD)/mm_fork_user_map_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(TEST_BLD)/fork_user_map_stubs.o
-	$(HOST_CC) -o $@ $^
+# test_fork_user_map — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fork-user-map = $(FORK_USER_MAP_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_fork-user-map = $(TEST_BLD)/brk_fork_user_map_production.o $(TEST_BLD)/vma_fork_user_map_production.o $(TEST_BLD)/vm_area_fork_user_map_production.o $(TEST_BLD)/user_vm_fault_fork_user_map_production.o $(TEST_BLD)/user_vm_cow_fork_user_map_production.o $(TEST_BLD)/user_vm_heap_fork_user_map_production.o $(TEST_BLD)/mm_fork_user_map_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/fork_user_map_stubs.o
+
 
 # M3 Task 11: BSP double-state publish ordering
 GIC_MARKER_CFLAGS ?= $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
@@ -459,38 +412,22 @@ $(TEST_BLD)/clocksource_test_stubs.o: $(TEST_MOCK)/clocksource_test_stubs.c \
 	$(HOST_CC) $(CLOCKSOURCE_HOST_CFLAGS) \
 		$(CLOCKSOURCE_PREINCLUDE) -c $< -o $@
 
-$(TEST_BLD)/test_clocksource.o: $(TEST_CASES)/test_clocksource.c \
-		$(TESTS_DIR)/kernel/include/time/clocksource.h \
-		$(TESTS_DIR)/kernel/include/time/clocksource_internal.h \
-		$(TEST_MOCK)/clocksource_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(CLOCKSOURCE_HOST_CFLAGS) \
-		$(CLOCKSOURCE_PREINCLUDE) -c $< -o $@
 
-$(TEST_BLD)/test_clocksource.elf: $(TEST_BLD)/test_clocksource.o \
-		$(TEST_BLD)/clocksource_production.o \
-		$(TEST_BLD)/clocksource_test_stubs.o
-	$(HOST_CC) -o $@ $^
+# test_clocksource — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_clocksource = $(CLOCKSOURCE_HOST_CFLAGS) $(CLOCKSOURCE_PREINCLUDE)
+LINK_GROUP_clocksource = $(TEST_BLD)/clocksource_production.o $(TEST_BLD)/clocksource_test_stubs.o
+
 
 .PHONY: test_clocksource
 test_clocksource: $(TEST_BLD)/test_clocksource.elf
 	$<
 
 # M3.5 Task 23: smp_starting gate
-$(TEST_BLD)/test_smp_starting_gate.o: $(TEST_CASES)/test_smp_starting_gate.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_gate.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h \
-		$(TEST_MOCK)/vmm_gate_test_runtime.h \
-		$(TESTS_DIR)/kernel/arch/aarch64/memory/page_table.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/memory/vmm_backend.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VMM_GATE_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_smp_starting_gate.elf: $(TEST_BLD)/test_smp_starting_gate.o \
-		$(TEST_BLD)/vmm_gate_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_smp_starting_gate — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_smp-starting-gate = $(VMM_GATE_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"  $(LIBC_INC)
+LINK_GROUP_smp-starting-gate = $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/cpumask_production.o
+
 
 .PHONY: test_smp_starting_gate
 test_smp_starting_gate: $(TEST_BLD)/test_smp_starting_gate.elf
@@ -552,21 +489,14 @@ $(TEST_BLD)/switch_complete_boot_production.o: $(TESTS_DIR)/kernel/sched/boot.c 
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SWITCH_TAIL_PROD_CFLAGS) -DSWITCH_COMPLETE_WITH_PROD_CORE -c $< -o $@
 
-$(TEST_BLD)/test_switch_complete.o: $(TEST_CASES)/test_switch_complete.c \
-		$(TEST_MOCK)/switch_complete_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(SWITCH_TAIL_HOST_CFLAGS) -DSWITCH_COMPLETE_WITH_PROD_CORE -c $< -o $@
 
 # Phase 2: the production kthread.o now also carries the constructor,
 # which references the boot window — boot.o rides along (its window
 # simply stays closed through the tail cases).
-$(TEST_BLD)/test_switch_complete.elf: $(TEST_BLD)/test_switch_complete.o \
-		$(TEST_BLD)/switch_complete_tail_production.o \
-		$(TEST_BLD)/switch_complete_core_production.o \
-		$(TEST_BLD)/switch_complete_boot_production.o \
-		$(TEST_BLD)/sched_resource_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_switch_complete — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_switch-complete = $(SWITCH_TAIL_HOST_CFLAGS) -DSWITCH_COMPLETE_WITH_PROD_CORE
+LINK_GROUP_switch-complete = $(TEST_BLD)/switch_complete_tail_production.o $(TEST_BLD)/switch_complete_core_production.o $(TEST_BLD)/switch_complete_boot_production.o $(TEST_BLD)/sched_resource_production.o $(TEST_BLD)/cpumask_production.o
+
 
 .PHONY: test-switch-complete
 test-switch-complete: $(TEST_BLD)/test_switch_complete.elf
@@ -587,17 +517,11 @@ $(TEST_BLD)/sched_boot_production.o: $(TESTS_DIR)/kernel/sched/boot.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SWITCH_TAIL_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_kthread_ctor.o: $(TEST_CASES)/test_kthread_ctor.c \
-		$(TEST_MOCK)/switch_complete_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(SWITCH_TAIL_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_kthread_ctor.elf: $(TEST_BLD)/test_kthread_ctor.o \
-		$(TEST_BLD)/switch_complete_production.o \
-		$(TEST_BLD)/sched_boot_production.o \
-		$(TEST_BLD)/sched_resource_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_kthread_ctor — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_kthread-ctor = $(SWITCH_TAIL_HOST_CFLAGS)
+LINK_GROUP_kthread-ctor = $(TEST_BLD)/switch_complete_production.o $(TEST_BLD)/sched_boot_production.o $(TEST_BLD)/sched_resource_production.o $(TEST_BLD)/cpumask_production.o
+
 
 .PHONY: test-kthread-ctor
 test-kthread-ctor: $(TEST_BLD)/test_kthread_ctor.elf
@@ -624,16 +548,11 @@ $(TEST_BLD)/sched_notify_balance_production.o: $(TESTS_DIR)/kernel/sched/balance
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sched_notify.o: $(TEST_CASES)/test_sched_notify.c \
-		$(TEST_MOCK)/sched_notify_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(SCHED_NOTIFY_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sched_notify.elf: $(TEST_BLD)/test_sched_notify.o \
-		$(TEST_BLD)/sched_notify_core_production.o \
-		$(TEST_BLD)/sched_notify_balance_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_sched_notify — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_sched-notify = $(SCHED_NOTIFY_CFLAGS)
+LINK_GROUP_sched-notify = $(TEST_BLD)/sched_notify_core_production.o $(TEST_BLD)/sched_notify_balance_production.o $(TEST_BLD)/cpumask_production.o
+
 
 $(TEST_BLD)/sched_notify_x86_backend_production.o: \
 		$(TESTS_DIR)/kernel/arch/x86_64/cpu/sched_notify.c \
@@ -641,17 +560,11 @@ $(TEST_BLD)/sched_notify_x86_backend_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sched_notify_x86_backend.o: \
-		$(TEST_CASES)/test_sched_notify_x86_backend.c \
-		$(TEST_MOCK)/sched_notify_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(SCHED_NOTIFY_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sched_notify_x86_backend.elf: \
-		$(TEST_BLD)/test_sched_notify_x86_backend.o \
-		$(TEST_BLD)/sched_notify_x86_backend_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_sched_notify_x86_backend — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_sched-notify-x86-backend = $(SCHED_NOTIFY_CFLAGS)
+LINK_GROUP_sched-notify-x86-backend = $(TEST_BLD)/sched_notify_x86_backend_production.o $(TEST_BLD)/cpumask_production.o
+
 
 $(TEST_BLD)/sched_notify_aarch64_backend_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/cpu/sched_notify.c \
@@ -659,17 +572,11 @@ $(TEST_BLD)/sched_notify_aarch64_backend_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sched_notify_aarch64_backend.o: \
-		$(TEST_CASES)/test_sched_notify_aarch64_backend.c \
-		$(TEST_MOCK)/sched_notify_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(SCHED_NOTIFY_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sched_notify_aarch64_backend.elf: \
-		$(TEST_BLD)/test_sched_notify_aarch64_backend.o \
-		$(TEST_BLD)/sched_notify_aarch64_backend_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_sched_notify_aarch64_backend — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_sched-notify-aarch64-backend = $(SCHED_NOTIFY_CFLAGS)
+LINK_GROUP_sched-notify-aarch64-backend = $(TEST_BLD)/sched_notify_aarch64_backend_production.o $(TEST_BLD)/cpumask_production.o
+
 
 .PHONY: test-sched-notify
 test-sched-notify: $(TEST_BLD)/test_sched_notify.elf \
@@ -699,16 +606,12 @@ $(TEST_BLD)/sched_observer_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OBSERVER_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_sched_observer.o: \
-		$(TEST_CASES)/test_aarch64_sched_observer.c \
-		$(TEST_MOCK)/aarch64_sched_observer_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(OBSERVER_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_sched_observer.elf: \
-		$(TEST_BLD)/test_aarch64_sched_observer.o \
-		$(TEST_BLD)/sched_observer_production.o
-	$(HOST_CC) -pthread -o $@ $^
+# test_aarch64_sched_observer — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-sched-observer = $(OBSERVER_CFLAGS)
+LINK_GROUP_aarch64-sched-observer = $(TEST_BLD)/sched_observer_production.o
+LINK_LDFLAGS_aarch64-sched-observer = -pthread
+
 
 .PHONY: test-aarch64-sched-observer
 test-aarch64-sched-observer: $(TEST_BLD)/test_aarch64_sched_observer.elf
@@ -730,10 +633,6 @@ $(TEST_BLD)/blocker_core_production.o: $(TESTS_DIR)/kernel/sched/core.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BLOCKER_PROD_CFLAGS) -ffunction-sections -c $< -o $@
 
-$(TEST_BLD)/test_blocker_remote_wake.o: $(TEST_CASES)/test_blocker_remote_wake.c \
-		$(TEST_MOCK)/blocker_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(BLOCKER_CFLAGS) -c $< -o $@
 
 # --wrap=schedule: the spy counts calls while the production core.o
 # keeps calling (the cases that need the REAL schedule() call
@@ -749,22 +648,18 @@ $(TEST_BLD)/blocker_signal_production.o: $(TESTS_DIR)/kernel/sched/signal.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BLOCKER_PROD_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_blocker_remote_wake.elf: $(TEST_BLD)/test_blocker_remote_wake.o \
-		$(TEST_BLD)/blocker_core_production.o \
-		$(TEST_BLD)/blocker_balance_production.o \
-		$(TEST_BLD)/blocker_signal_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -Wl,--wrap=schedule -Wl,--gc-sections -o $@ $^
+# test_blocker_remote_wake — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_blocker-remote-wake = $(BLOCKER_CFLAGS)
+LINK_GROUP_blocker-remote-wake = $(TEST_BLD)/blocker_core_production.o $(TEST_BLD)/blocker_balance_production.o $(TEST_BLD)/blocker_signal_production.o $(TEST_BLD)/cpumask_production.o
+LINK_LDFLAGS_blocker-remote-wake = -Wl,--wrap=schedule -Wl,--gc-sections
 
-$(TEST_BLD)/test_signal_wait_rules.o: $(TEST_CASES)/test_signal_wait_rules.c \
-		$(TEST_MOCK)/blocker_runtime.h \
-		$(TESTS_DIR)/kernel/include/sched/signal.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(BLOCKER_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_signal_wait_rules.elf: $(TEST_BLD)/test_signal_wait_rules.o \
-		$(TEST_BLD)/blocker_signal_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
+# test_signal_wait_rules — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_signal-wait-rules = $(BLOCKER_CFLAGS) -ffunction-sections -fdata-sections
+LINK_GROUP_signal-wait-rules = $(TEST_BLD)/blocker_signal_production.o
+LINK_LDFLAGS_signal-wait-rules = -Wl,--gc-sections
+
 
 .PHONY: test-blocker-remote-wake
 test-blocker-remote-wake: $(TEST_BLD)/test_blocker_remote_wake.elf
@@ -833,21 +728,12 @@ $(TEST_BLD)/aarch64_sched_tick_rbtree.o: \
 # The test TU does NOT use FRAMEWORK_INC: the mock owns the whole
 # host surface (percpu_t, task_t, the lock recorder and the current
 # accessor), and test_platform.h would collide with it.
-$(TEST_BLD)/test_aarch64_sched_tick.o: \
-		$(TEST_CASES)/test_aarch64_sched_tick.c \
-		$(TEST_MOCK)/aarch64_sched_tick_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(SCHED_TICK_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_sched_tick.elf: \
-		$(TEST_BLD)/test_aarch64_sched_tick.o \
-		$(TEST_BLD)/aarch64_timer_production.o \
-		$(TEST_BLD)/aarch64_sched_tick_production.o \
-		$(TEST_BLD)/aarch64_fair_production.o \
-		$(TEST_BLD)/aarch64_accounting_production.o \
-		$(TEST_BLD)/aarch64_sched_tick_rbtree.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_aarch64_sched_tick — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-sched-tick = $(SCHED_TICK_CFLAGS)
+LINK_GROUP_aarch64-sched-tick = $(TEST_BLD)/aarch64_timer_production.o $(TEST_BLD)/aarch64_sched_tick_production.o $(TEST_BLD)/aarch64_fair_production.o $(TEST_BLD)/aarch64_accounting_production.o $(TEST_BLD)/aarch64_sched_tick_rbtree.o $(TEST_BLD)/cpumask_production.o
+LINK_LDFLAGS_aarch64-sched-tick = -Wl,--gc-sections
+
 
 .PHONY: test-aarch64-sched-tick-host
 test-aarch64-sched-tick-host: $(TEST_BLD)/test_aarch64_sched_tick.elf
@@ -1107,21 +993,12 @@ $(TEST_BLD)/boot5_mechanisms_task_arch.o: $(TESTS_DIR)/kernel/arch/x86_64/cpu/ta
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_boot_services_spawn.o: $(TEST_CASES)/test_boot_services_spawn.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_boot_services_spawn.elf: \
-		$(TEST_BLD)/test_boot_services_spawn.o \
-		$(TEST_BLD)/boot3_exec_production.o \
-		$(TEST_BLD)/boot3_user_stack_build_production.o \
-		$(TEST_BLD)/boot3_aslr_production.o \
-		$(TEST_BLD)/boot3_common_aslr_production.o \
-		$(TEST_BLD)/cpumask_production.o \
-		$(TEST_BLD)/boot5_balance_production.o \
-		$(TEST_BLD)/boot5_boot_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=sched_notify_remote -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
+# test_boot_services_spawn — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-services-spawn = $(BOOT3_HOST_CFLAGS)
+LINK_GROUP_boot-services-spawn = $(TEST_BLD)/boot3_exec_production.o $(TEST_BLD)/boot3_user_stack_build_production.o $(TEST_BLD)/boot3_aslr_production.o $(TEST_BLD)/boot3_common_aslr_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/boot5_balance_production.o $(TEST_BLD)/boot5_boot_production.o $(TEST_BLD)/cpumask_production.o
+LINK_LDFLAGS_boot-services-spawn = -Wl,--gc-sections -Wl,--wrap=sched_notify_remote -Wl,--wrap=malloc -Wl,--wrap=calloc
+
 
 # x86_64 ASLR spawn/exec integration tests (isolated non-privileged mmu.h mock)
 ASLR_EXEC_HOST_CFLAGS := -I$(TEST_MOCK)/aslr_exec -DOS01_HOST_SPINLOCK_T_PROVIDED $(BOOT3_HOST_CFLAGS)
@@ -1203,67 +1080,40 @@ $(TEST_BLD)/aslr_exec_shared_user_stack_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_x86_aslr_exec.o: $(TEST_CASES)/test_x86_aslr_exec.c \
-		$(TEST_MOCK)/aslr_exec/arch/x86_64/mmu.h \
-		$(TEST_MOCK)/aslr_exec/arch/irq.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -I$(TEST_INC) -c $< -o $@
 
-$(TEST_BLD)/test_x86_aslr_exec.elf: \
-		$(TEST_BLD)/test_x86_aslr_exec.o \
-		$(TEST_BLD)/aslr_exec_exec_production.o \
-		$(TEST_BLD)/aslr_exec_user_stack_build_production.o \
-		$(TEST_BLD)/aslr_exec_aslr_production.o \
-		$(TEST_BLD)/aslr_exec_common_aslr_production.o \
-		$(TEST_BLD)/cpumask_production.o \
-		$(TEST_BLD)/aslr_exec_mm_production.o \
-		$(TEST_BLD)/aslr_exec_sched_exec_production.o \
-		$(TEST_BLD)/aslr_exec_task_mm_production.o \
-		$(TEST_BLD)/aslr_exec_identity_production.o \
-		$(TEST_BLD)/aslr_exec_exit_production.o \
-		$(TEST_BLD)/aslr_exec_common_exit_production.o \
-		$(TEST_BLD)/aslr_exec_brk_production.o \
-		$(TEST_BLD)/aslr_exec_vm_area_production.o \
-		$(TEST_BLD)/aslr_exec_user_stack_production.o \
-		$(TEST_BLD)/aslr_exec_shared_user_stack_production.o
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=malloc -Wl,--wrap=calloc -o $@ $^
+# test_x86_aslr_exec — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_x86-aslr-exec = $(ASLR_EXEC_HOST_CFLAGS) -I$(TEST_INC)
+LINK_GROUP_x86-aslr-exec = $(TEST_BLD)/aslr_exec_exec_production.o $(TEST_BLD)/aslr_exec_user_stack_build_production.o $(TEST_BLD)/aslr_exec_aslr_production.o $(TEST_BLD)/aslr_exec_common_aslr_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/aslr_exec_mm_production.o $(TEST_BLD)/aslr_exec_sched_exec_production.o $(TEST_BLD)/aslr_exec_task_mm_production.o $(TEST_BLD)/aslr_exec_identity_production.o $(TEST_BLD)/aslr_exec_exit_production.o $(TEST_BLD)/aslr_exec_common_exit_production.o $(TEST_BLD)/aslr_exec_brk_production.o $(TEST_BLD)/aslr_exec_vm_area_production.o $(TEST_BLD)/aslr_exec_user_stack_production.o $(TEST_BLD)/aslr_exec_shared_user_stack_production.o
+LINK_LDFLAGS_x86-aslr-exec = -Wl,--gc-sections -Wl,--wrap=malloc -Wl,--wrap=calloc
 
-$(TEST_BLD)/test_boot_services_sequence.o: $(TEST_CASES)/test_boot_services_sequence.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1 -c $< -o $@
 
-$(TEST_BLD)/test_boot_services_sequence.elf: \
-		$(TEST_BLD)/test_boot_services_sequence.o \
-		$(TEST_BLD)/boot5_userspace_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
-$(TEST_BLD)/test_boot_services_services.o: $(TEST_CASES)/test_boot_services_services.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
+# test_boot_services_sequence — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-services-sequence = $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1
+LINK_GROUP_boot-services-sequence = $(TEST_BLD)/boot5_userspace_production.o
+LINK_LDFLAGS_boot-services-sequence = -Wl,--gc-sections
 
-$(TEST_BLD)/test_boot_services_services.elf: \
-		$(TEST_BLD)/test_boot_services_services.o \
-		$(TEST_BLD)/boot5_services_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
-$(TEST_BLD)/test_boot_services_late.o: $(TEST_CASES)/test_boot_services_late.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1 -c $< -o $@
 
-$(TEST_BLD)/test_boot_services_late.elf: \
-		$(TEST_BLD)/test_boot_services_late.o \
-		$(TEST_BLD)/boot5_late_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_boot_services_services — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-services-services = $(BOOT3_HOST_CFLAGS)
+LINK_GROUP_boot-services-services = $(TEST_BLD)/boot5_services_production.o
+LINK_LDFLAGS_boot-services-services = -Wl,--gc-sections
 
-$(TEST_BLD)/test_boot_services_mechanisms.o: $(TEST_CASES)/test_boot_services_mechanisms.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_boot_services_mechanisms.elf: \
-		$(TEST_BLD)/test_boot_services_mechanisms.o \
-		$(TEST_BLD)/boot5_mechanisms_sched_boot.o \
-		$(TEST_BLD)/boot5_mechanisms_task_arch.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
+# test_boot_services_late — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-services-late = $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1
+LINK_GROUP_boot-services-late = $(TEST_BLD)/boot5_late_production.o
+LINK_LDFLAGS_boot-services-late = -Wl,--gc-sections
+
+
+
+# test_boot_services_mechanisms — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-services-mechanisms = $(BOOT3_HOST_CFLAGS)
+LINK_GROUP_boot-services-mechanisms = $(TEST_BLD)/boot5_mechanisms_sched_boot.o $(TEST_BLD)/boot5_mechanisms_task_arch.o
+LINK_LDFLAGS_boot-services-mechanisms = -Wl,--gc-sections
+
 
 .PHONY: test_boot_services_spawn test_boot_services_sequence test_boot_services_services test_boot_services_late test_boot_services_mechanisms
 test_boot_services_spawn: $(TEST_BLD)/test_boot_services_spawn.elf
@@ -1418,9 +1268,6 @@ test_smp_boot_unified: $(TEST_BLD)/test_smp_boot_unified.elf
 # ── Shared waitpid + sys_native_waitpid (AArch64 M4.12) ────────────
 
 
-$(TEST_BLD)/test_waitpid.o: $(TEST_CASES)/test_waitpid.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) -c $< -o $@
 
 $(TEST_BLD)/wait_production.o: $(TESTS_DIR)/kernel/sched/wait.c
 	@mkdir -p $(TEST_BLD)
@@ -1430,11 +1277,10 @@ $(TEST_BLD)/sys_native_production.o: $(TESTS_DIR)/kernel/syscall/sys_native.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_waitpid.elf: \
-		$(TEST_BLD)/test_waitpid.o \
-		$(TEST_BLD)/wait_production.o \
-		$(TEST_BLD)/sys_native_production.o
-	$(HOST_CC) -o $@ $^
+# test_waitpid — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_waitpid = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
+LINK_GROUP_waitpid = $(TEST_BLD)/wait_production.o $(TEST_BLD)/sys_native_production.o
+
 
 .PHONY: test-waitpid
 test-waitpid: $(TEST_BLD)/test_waitpid.elf
@@ -1711,30 +1557,23 @@ $(TEST_BLD)/arch_fork_validate_stubs.o: \
 # NOTE: no $(FRAMEWORK_INC) here — it force-includes
 # hosttests/mock/test_platform.h, whose minimal rdtsc/spinlock_T clash
 # with the real kernel headers this test deliberately uses.
-$(TEST_BLD)/test_arch_fork_validate.o: \
-		$(TEST_CASES)/test_arch_fork_validate.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(ARCH_FORK_VALIDATE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_arch_fork_validate.elf: \
-		$(TEST_BLD)/test_arch_fork_validate.o \
-		$(TEST_BLD)/arch_fork_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(TEST_BLD)/arch_fork_validate_stubs.o
-	$(HOST_CC) -Wl,--wrap=calloc -o $@ $^
+# test_arch_fork_validate — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_arch-fork-validate = $(ARCH_FORK_VALIDATE_HOST_CFLAGS)
+LINK_GROUP_arch-fork-validate = $(TEST_BLD)/arch_fork_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/arch_fork_validate_stubs.o
+LINK_LDFLAGS_arch-fork-validate = -Wl,--wrap=calloc
+
 
 # ── thread_group_t lifecycle host test ──
-$(TEST_BLD)/test_thread_group.o: $(TEST_CASES)/test_thread_group.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TESTS_DIR)/hosttests/include -c $< -o $@
 
 $(TEST_BLD)/thread_group_production.o: $(TESTS_DIR)/kernel/sched/thread.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_thread_group.elf: $(TEST_BLD)/test_thread_group.o \
-		$(TEST_BLD)/thread_group_production.o
-	$(HOST_CC) -o $@ $^
+# test_thread_group — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_thread-group = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TESTS_DIR)/hosttests/include
+LINK_GROUP_thread-group = $(TEST_BLD)/thread_group_production.o
+
 
 # ── VER-3 mini-lockdep core unit test ──
 LOCKDEP_HOST_CFLAGS := $(HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 \
@@ -1746,15 +1585,11 @@ $(TEST_BLD)/lockdep_core.o: $(TESTS_DIR)/kernel/sync/lockdep.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LOCKDEP_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_lockdep.o: $(TEST_CASES)/test_lockdep.c \
-		$(TESTS_DIR)/kernel/include/sync/lockdep.h \
-		$(TESTS_DIR)/kernel/include/sync/lockdep_spin.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(LOCKDEP_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_lockdep.elf: $(TEST_BLD)/test_lockdep.o \
-		$(TEST_BLD)/lockdep_core.o
-	$(HOST_CC) -o $@ $^
+# test_lockdep — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_lockdep = $(LOCKDEP_HOST_CFLAGS)
+LINK_GROUP_lockdep = $(TEST_BLD)/lockdep_core.o
+
 
 # ── VER-3 deterministic concurrency + mini-lockdep host suites ──
 CONC_HOST_CFLAGS := $(HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 -DOS01_CONC_TEST=1 \
@@ -1793,38 +1628,23 @@ $(TEST_BLD)/conc_bcache_production.o: $(TESTS_DIR)/kernel/block/bcache.c $(TEST_
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_conc_mutex_futex.o: $(TEST_CASES)/test_conc_mutex_futex.c $(TEST_MOCK)/det_conc_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_conc_mutex_futex.elf: $(TEST_BLD)/test_conc_mutex_futex.o \
-		$(TEST_BLD)/conc_mutex_production.o \
-		$(TEST_BLD)/conc_wait_production.o \
-		$(TEST_BLD)/conc_futex_production.o \
-		$(TEST_BLD)/conc_futex_stubs.o \
-		$(TEST_BLD)/conc_det_sched.o \
-		$(TEST_BLD)/conc_lockdep_core.o
-	$(HOST_CC) -o $@ $^
+# test_conc_mutex_futex — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_conc-mutex-futex = $(CONC_RUNTIME_CFLAGS)
+LINK_GROUP_conc-mutex-futex = $(TEST_BLD)/conc_mutex_production.o $(TEST_BLD)/conc_wait_production.o $(TEST_BLD)/conc_futex_production.o $(TEST_BLD)/conc_futex_stubs.o $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
 
-$(TEST_BLD)/test_conc_bcache.o: $(TEST_CASES)/test_conc_bcache.c $(TEST_MOCK)/det_conc_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_conc_bcache.elf: $(TEST_BLD)/test_conc_bcache.o \
-		$(TEST_BLD)/conc_bcache_production.o \
-		$(TEST_BLD)/conc_wait_production.o \
-		$(TEST_BLD)/conc_det_sched.o \
-		$(TEST_BLD)/conc_lockdep_core.o
-	$(HOST_CC) -o $@ $^
 
-$(TEST_BLD)/test_conc_sched.o: $(TEST_CASES)/test_conc_sched.c $(TEST_MOCK)/det_conc_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
+# test_conc_bcache — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_conc-bcache = $(CONC_RUNTIME_CFLAGS)
+LINK_GROUP_conc-bcache = $(TEST_BLD)/conc_bcache_production.o $(TEST_BLD)/conc_wait_production.o $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
 
-$(TEST_BLD)/test_conc_sched.elf: $(TEST_BLD)/test_conc_sched.o \
-		$(TEST_BLD)/conc_det_sched.o \
-		$(TEST_BLD)/conc_lockdep_core.o
-	$(HOST_CC) -o $@ $^
+
+
+# test_conc_sched — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_conc-sched = $(CONC_RUNTIME_CFLAGS)
+LINK_GROUP_conc-sched = $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
+
 
 CONC_UNIX_CFLAGS = $(UNIX_SOCKET_HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 -DOS01_CONC_TEST=1
 
@@ -1850,20 +1670,9 @@ $(TEST_BLD)/conc_unix_mutex_production.o: $(TESTS_DIR)/kernel/sync/mutex.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_conc_unix_socket.o: $(TEST_CASES)/test_conc_unix_socket.c \
-		$(TEST_MOCK)/fd_install_test_runtime.h $(TEST_MOCK)/det_sched.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(CONC_UNIX_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_conc_unix_socket.elf: $(TEST_BLD)/test_conc_unix_socket.o \
-		$(TEST_BLD)/conc_unix_socket_production.o \
-		$(TEST_BLD)/conc_unix_poll_production.o \
-		$(TEST_BLD)/conc_unix_file_production.o \
-		$(TEST_BLD)/conc_unix_wait_production.o \
-		$(TEST_BLD)/conc_unix_mutex_production.o \
-		$(TEST_BLD)/fd_install_stubs.o \
-		$(TEST_BLD)/sched_resource_production.o \
-		$(VFS_APPEND_LINK_STUB_OBJ) \
-		$(TEST_BLD)/conc_det_sched.o \
-		$(TEST_BLD)/conc_lockdep_core.o
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=task_wake -o $@ $^
+# test_conc_unix_socket — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_conc-unix-socket = $(CONC_UNIX_CFLAGS)
+LINK_GROUP_conc-unix-socket = $(TEST_BLD)/conc_unix_socket_production.o $(TEST_BLD)/conc_unix_poll_production.o $(TEST_BLD)/conc_unix_file_production.o $(TEST_BLD)/conc_unix_wait_production.o $(TEST_BLD)/conc_unix_mutex_production.o $(TEST_BLD)/fd_install_stubs.o $(TEST_BLD)/sched_resource_production.o $(VFS_APPEND_LINK_STUB_OBJ) $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
+LINK_LDFLAGS_conc-unix-socket = -Wl,--gc-sections -Wl,--wrap=task_wake
+

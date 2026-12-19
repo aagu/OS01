@@ -4,6 +4,8 @@
  * subsystem: gui
  * timing: strict
  * tier: nightly
+ * link: input-route
+ * framework: none
  * scenarios: []
  */
 /*

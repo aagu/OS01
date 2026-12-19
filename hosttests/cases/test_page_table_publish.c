@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: page-table-publish
  * scenarios: []
  */
 #include "page_table_test_runner.h"

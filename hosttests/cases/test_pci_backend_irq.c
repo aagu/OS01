@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: pci-backend-irq
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_pci_backend_irq.c — ARCH-9 PCI backend, resources & IRQ tests */

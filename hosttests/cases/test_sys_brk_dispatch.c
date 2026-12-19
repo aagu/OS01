@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: sys-brk-dispatch
  * mock: mm-brk
  * isolation: none
  * scenarios: []

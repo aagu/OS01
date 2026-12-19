@@ -13,12 +13,11 @@ $(WM_HOST_DIR)/%.o: $(TESTS_DIR)/libwm/src/%.c
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_wm_proto.o: $(TEST_CASES)/test_wm_proto.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(WM_HOST_CFLAGS) -idirafter $(TEST_INC) -c $< -o $@
 
-$(TEST_BLD)/test_wm_proto.elf: $(TEST_BLD)/test_wm_proto.o $(WM_HOST_DIR)/wm_proto.o
-	$(HOST_CC) -o $@ $^
+# test_wm_proto — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_wm-proto = $(WM_HOST_CFLAGS) -idirafter $(TEST_INC)
+LINK_GROUP_wm-proto = $(WM_HOST_DIR)/wm_proto.o
+
 
 $(TEST_BLD)/test_wm_client.o: $(TEST_CASES)/test_wm_client.c
 	@mkdir -p $(TEST_BLD)

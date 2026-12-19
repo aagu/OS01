@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: ap-work-protocol
  * scenarios: []
  */
 /* hosttests/cases/test_ap_work_protocol.c — ap_work 协议单元测试（M3 Task 10

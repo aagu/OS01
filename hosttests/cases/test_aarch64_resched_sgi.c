@@ -4,6 +4,7 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: aarch64-resched-sgi
  * scenarios: []
  */
 /* hosttests/cases/test_aarch64_resched_sgi.c — P2 Task 1: the resched

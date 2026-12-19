@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: pr
+ * link: thread-group
+ * framework: none
  * isolation: none
  * scenarios: []
  */

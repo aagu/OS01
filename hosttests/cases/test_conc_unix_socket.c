@@ -4,6 +4,8 @@
  * subsystem: ipc
  * timing: strict
  * tier: pr
+ * link: conc-unix-socket
+ * framework: none
  * scenarios: [ipc.conc.unix_socket]
  */
 

@@ -4,6 +4,7 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: intr-standalone-suite
  * scenarios: []
  */
 /*

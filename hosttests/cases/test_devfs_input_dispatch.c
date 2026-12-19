@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: devfs-input-dispatch
+ * framework: none
  * scenarios: []
  */
 /*

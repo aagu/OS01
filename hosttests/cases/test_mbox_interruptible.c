@@ -4,6 +4,8 @@
  * subsystem: net
  * timing: strict
  * tier: pr
+ * link: mbox-interruptible
+ * framework: none
  */
 #include "test_framework.h"
 #include "../mock/mbox_interruptible_runtime.h"

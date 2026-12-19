@@ -4,6 +4,8 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: vmm-ack-wraparound
+ * framework: none
  * scenarios: []
  */
 #include "../mock/test_cpu_capacity.h"

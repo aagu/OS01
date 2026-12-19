@@ -9,12 +9,12 @@ $(TEST_BLD)/lwip_rand_production.o: $(TESTS_DIR)/kernel/net/lwip_sys_arch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LWIP_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_lwip_rand.o: $(TEST_CASES)/test_lwip_rand.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_lwip_rand.elf: $(TEST_BLD)/test_lwip_rand.o $(TEST_BLD)/lwip_rand_production.o
-	$(HOST_CC) -Wl,--wrap=get_random_bytes -o $@ $^
+# test_lwip_rand — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_lwip-rand = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
+LINK_GROUP_lwip-rand = $(TEST_BLD)/lwip_rand_production.o
+LINK_LDFLAGS_lwip-rand = -Wl,--wrap=get_random_bytes
+
 
 .PHONY: test_lwip_rand
 test_lwip_rand: $(TEST_BLD)/test_lwip_rand.elf
@@ -32,21 +32,11 @@ $(TEST_BLD)/net_lwip_production.o: $(TESTS_DIR)/kernel/net/lwip.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(NET_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_net_lwip_suite.o: $(TEST_CASES)/test_net_lwip_suite.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(NET_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_net_lwip_suite.elf: $(TEST_BLD)/test_net_lwip_suite.o \
-    $(TEST_BLD)/net_device_production.o \
-    $(TEST_BLD)/net_lwip_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
+# test_net_lwip_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_net-lwip-suite = $(NET_HOST_CFLAGS)
+LINK_GROUP_net-lwip-suite = $(TEST_BLD)/net_device_production.o $(TEST_BLD)/net_lwip_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+
 
 .PHONY: test-lwip
 test-lwip: $(TEST_BLD)/test_net_lwip_suite.elf
@@ -63,14 +53,12 @@ $(TEST_BLD)/mbox_sys_arch_production.o: $(TESTS_DIR)/kernel/net/sys_arch.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MBOX_INT_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_mbox_interruptible.o: $(TEST_CASES)/test_mbox_interruptible.c \
-		$(TEST_MOCK)/mbox_interruptible_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(MBOX_INT_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_mbox_interruptible.elf: $(TEST_BLD)/test_mbox_interruptible.o \
-		$(TEST_BLD)/mbox_sys_arch_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_mbox_interruptible — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_mbox-interruptible = $(MBOX_INT_CFLAGS)
+LINK_GROUP_mbox-interruptible = $(TEST_BLD)/mbox_sys_arch_production.o
+LINK_LDFLAGS_mbox-interruptible = -Wl,--gc-sections
+
 
 # ARCH-9 Phase C Task 10: socket readiness and default-iface queries
 SOCKET_HOST_CFLAGS := $(POLL_HOST_CFLAGS) -I$(TEST_MOCK) $(KERNEL_INC) $(LIBC_INC) \
@@ -80,16 +68,11 @@ $(TEST_BLD)/net_socket_production.o: $(TESTS_DIR)/kernel/net/socket.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SOCKET_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_socket_net_readiness.o: $(TEST_CASES)/test_socket_net_readiness.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(SOCKET_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_socket_net_readiness.elf: $(TEST_BLD)/test_socket_net_readiness.o \
-    $(TEST_BLD)/net_socket_production.o \
-    $(TEST_BLD)/net_lwip_production.o \
-    $(TEST_BLD)/net_device_production.o \
-    $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
+# test_socket_net_readiness — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_socket-net-readiness = $(SOCKET_HOST_CFLAGS)
+LINK_GROUP_socket-net-readiness = $(TEST_BLD)/net_socket_production.o $(TEST_BLD)/net_lwip_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
+
 
 .PHONY: test-socket
 test-socket: $(TEST_BLD)/test_socket_net_readiness.elf
@@ -103,24 +86,12 @@ $(TEST_BLD)/e1000_production.o: $(TESTS_DIR)/kernel/driver/e1000.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(E1000_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_e1000_instances.o: $(TEST_CASES)/test_e1000_instances.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(E1000_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_e1000_instances.elf: $(TEST_BLD)/test_e1000_instances.o \
-    $(TEST_BLD)/e1000_production.o \
-    $(TEST_BLD)/net_device_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(TEST_BLD)/pci_msi_production.o \
-    $(TEST_BLD)/irq_production.o \
-    $(TEST_BLD)/irq_route_production.o \
-    $(LIBC_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_e1000_instances — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_e1000-instances = $(E1000_HOST_CFLAGS)
+LINK_GROUP_e1000-instances = $(TEST_BLD)/e1000_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(TEST_BLD)/irq_route_production.o $(LIBC_OBJS)
+LINK_LDFLAGS_e1000-instances = -Wl,--gc-sections
+
 
 .PHONY: test-e1000
 test-e1000: $(TEST_BLD)/test_e1000_instances.elf
@@ -147,24 +118,11 @@ $(TEST_BLD)/virtio_net_core_production.o: $(TESTS_DIR)/kernel/driver/virtio_net_
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_virtio_net_instances.o: $(TEST_CASES)/test_virtio_net_instances.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_virtio_net_instances.elf: $(TEST_BLD)/test_virtio_net_instances.o \
-    $(TEST_BLD)/virtio_production.o \
-    $(TEST_BLD)/virtio_net_core_production.o \
-    $(TEST_BLD)/net_device_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(TEST_BLD)/pci_msi_production.o \
-    $(TEST_BLD)/irq_production.o \
-    $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
+# test_virtio_net_instances — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_virtio-net-instances = $(VIRTIO_HOST_CFLAGS)
+LINK_GROUP_virtio-net-instances = $(TEST_BLD)/virtio_production.o $(TEST_BLD)/virtio_net_core_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(LIBC_OBJS)
+
 
 .PHONY: test-virtio
 test-virtio: $(TEST_BLD)/test_virtio_net_instances.elf

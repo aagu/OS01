@@ -14,18 +14,12 @@
 test-monitor-file: $(TEST_BLD)/test_monitor_file.elf
 	$<
 
-$(TEST_BLD)/test_monitor_file.o: $(TEST_CASES)/test_monitor_file.c \
-		$(TEST_MOCK)/gfx_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GFX_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_monitor_file.elf: $(TEST_BLD)/test_monitor_file.o \
-		$(TEST_BLD)/gfx_devfs_production.o \
-		$(TEST_BLD)/gfx_file_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(NOFILE_SOFT_STUB_OBJ) \
-		$(VFS_APPEND_LINK_STUB_OBJ)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_monitor_file — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_monitor-file = $(GFX_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_monitor-file = $(TEST_BLD)/gfx_devfs_production.o $(TEST_BLD)/gfx_file_production.o $(TEST_BLD)/serial_sink_stub.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
+LINK_LDFLAGS_monitor-file = -Wl,--gc-sections
+
 
 # Monitor plan Task 2: per-CPU tick accounting.  Host-compiles the REAL
 # kernel/sched/accounting.c against mock/accounting_test_runtime.h,
@@ -46,15 +40,11 @@ $(TEST_BLD)/accounting_production.o: $(TESTS_DIR)/kernel/sched/accounting.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ACC_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_monitor_accounting.o: $(TEST_CASES)/test_monitor_accounting.c \
-		$(TEST_MOCK)/accounting_test_runtime.h \
-		$(TESTS_DIR)/kernel/include/sched/accounting.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(ACC_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_monitor_accounting.elf: $(TEST_BLD)/test_monitor_accounting.o \
-		$(TEST_BLD)/accounting_production.o
-	$(HOST_CC) -o $@ $^
+# test_monitor_accounting — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_monitor-accounting = $(ACC_HOST_CFLAGS)
+LINK_GROUP_monitor-accounting = $(TEST_BLD)/accounting_production.o
+
 
 $(TEST_BLD)/itimer_acc_itimer.o: $(TESTS_DIR)/kernel/time/itimer.c \
 		$(TEST_MOCK)/accounting_test_runtime.h \
@@ -62,17 +52,12 @@ $(TEST_BLD)/itimer_acc_itimer.o: $(TESTS_DIR)/kernel/time/itimer.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ACC_PROD_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_itimer_accounting.o: $(TEST_CASES)/test_itimer_accounting.c \
-		$(TEST_MOCK)/accounting_test_runtime.h \
-		$(TESTS_DIR)/kernel/include/sched/accounting.h \
-		$(TESTS_DIR)/kernel/include/time/itimer.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(ACC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_itimer_accounting.elf: $(TEST_BLD)/test_itimer_accounting.o \
-		$(TEST_BLD)/accounting_production.o \
-		$(TEST_BLD)/itimer_acc_itimer.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_itimer_accounting — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_itimer-accounting = $(ACC_HOST_CFLAGS) -ffunction-sections -fdata-sections
+LINK_GROUP_itimer-accounting = $(TEST_BLD)/accounting_production.o $(TEST_BLD)/itimer_acc_itimer.o
+LINK_LDFLAGS_itimer-accounting = -Wl,--gc-sections
+
 
 .PHONY: test-monitor-accounting
 test-monitor-accounting: $(TEST_BLD)/test_monitor_accounting.elf
@@ -89,20 +74,13 @@ test-monitor-accounting: $(TEST_BLD)/test_monitor_accounting.elf
 # memory.  Asserted: the 3-pages/1-in-use fixture T=6291456 /
 # U=2097152 / F=4194304, T==U+F across page alloc/free, in-pool 4KB
 # alloc/free leaving U untouched, T=0 → zero stats, Σzone summing.
-$(TEST_BLD)/test_monitor_pmm.o: $(TEST_CASES)/test_monitor_pmm.c \
-		$(TEST_MOCK)/pmm_include/arch/spinlock.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/memory.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC) -c $< -o $@
 
 # The monitor fixture defines its own normalize + boot reservations
 # (mm-architecture-boundaries Task 4): it links ONLY the zone stub.
-$(TEST_BLD)/test_monitor_pmm.elf: $(TEST_BLD)/test_monitor_pmm.o \
-		$(TEST_BLD)/pmm_production.o \
-		$(TEST_BLD)/pmm_arch_zone_stub.o \
-		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
+# test_monitor_pmm — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_monitor-pmm = $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC)
+LINK_GROUP_monitor-pmm = $(TEST_BLD)/pmm_production.o $(TEST_BLD)/pmm_arch_zone_stub.o $(TEST_BLD)/pmm_boot_production.o
+
 
 .PHONY: test-monitor-pmm
 test-monitor-pmm: $(TEST_BLD)/test_monitor_pmm.elf
@@ -210,21 +188,12 @@ LINK_GROUP_thermal-suite := \
 test-thermal-fixup test-thermal-affinity test-thermal-decode: $(TEST_BLD)/test_thermal_suite.elf
 	$<
 
-$(TEST_BLD)/test_monitor_procfs.o: $(TEST_CASES)/test_monitor_procfs.c \
-		$(TEST_MOCK)/procfs_test_runtime.h \
-		$(TESTS_DIR)/kernel/include/fs/procfs_fmt.h \
-		$(TESTS_DIR)/kernel/include/fs/procfs.h \
-		$(TESTS_DIR)/kernel/include/sched/accounting.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PROCFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_monitor_procfs.elf: $(TEST_BLD)/test_monitor_procfs.o \
-		$(TEST_BLD)/procfs_snap_production.o \
-		$(TEST_BLD)/procfs_fmt_production.o \
-		$(TEST_BLD)/identity_production.o \
-		$(TEST_BLD)/thermal_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_monitor_procfs — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_monitor-procfs = $(PROCFS_HOST_CFLAGS)
+LINK_GROUP_monitor-procfs = $(TEST_BLD)/procfs_snap_production.o $(TEST_BLD)/procfs_fmt_production.o $(TEST_BLD)/identity_production.o $(TEST_BLD)/thermal_production.o
+LINK_LDFLAGS_monitor-procfs = -Wl,--gc-sections
+
 
 .PHONY: test-monitor-procfs
 test-monitor-procfs: $(TEST_BLD)/test_monitor_procfs.elf
@@ -270,15 +239,12 @@ $(TEST_BLD)/monitor_collect_production.o: $(TESTS_DIR)/user/monitor/collect.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MONITOR_COLLECT_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_monitor_collect.o: $(TEST_CASES)/test_monitor_collect.c \
-		$(TESTS_DIR)/user/monitor/collect.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-	  -I$(TESTS_DIR)/user -c $< -o $@
 
-$(TEST_BLD)/test_monitor_collect.elf: $(TEST_BLD)/test_monitor_collect.o \
-		$(TEST_BLD)/monitor_collect_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_monitor_collect — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_monitor-collect = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user
+LINK_GROUP_monitor-collect = $(TEST_BLD)/monitor_collect_production.o
+LINK_LDFLAGS_monitor-collect = -Wl,--gc-sections
+
 
 .PHONY: test-monitor-collect
 test-monitor-collect: $(TEST_BLD)/test_monitor_collect.elf
@@ -315,16 +281,12 @@ $(TEST_BLD)/monitor_model_production.o: $(TESTS_DIR)/user/monitor/model.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MONITOR_MODEL_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_monitor_model.o: $(TEST_CASES)/test_monitor_model.c \
-		$(TESTS_DIR)/user/monitor/model.h \
-		$(TESTS_DIR)/user/monitor/collect.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-	  -I$(TESTS_DIR)/user -c $< -o $@
 
-$(TEST_BLD)/test_monitor_model.elf: $(TEST_BLD)/test_monitor_model.o \
-		$(TEST_BLD)/monitor_model_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_monitor_model — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_monitor-model = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user
+LINK_GROUP_monitor-model = $(TEST_BLD)/monitor_model_production.o
+LINK_LDFLAGS_monitor-model = -Wl,--gc-sections
+
 
 .PHONY: test-monitor-model
 test-monitor-model: $(TEST_BLD)/test_monitor_model.elf
@@ -383,19 +345,12 @@ $(TEST_BLD)/monitor_render_model.o: $(TESTS_DIR)/user/monitor/model.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MONITOR_RENDER_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_monitor_render.o: $(TEST_CASES)/test_monitor_render.c \
-		$(TESTS_DIR)/user/monitor/render.h \
-		$(TESTS_DIR)/user/monitor/model.h \
-		$(TESTS_DIR)/user/monitor/collect.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-	  -I$(TESTS_DIR)/user -c $< -o $@
 
-$(TEST_BLD)/test_monitor_render.elf: $(TEST_BLD)/test_monitor_render.o \
-		$(TEST_BLD)/monitor_render_production.o \
-		$(TEST_BLD)/monitor_main_production.o \
-		$(TEST_BLD)/monitor_render_model.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_monitor_render — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_monitor-render = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user
+LINK_GROUP_monitor-render = $(TEST_BLD)/monitor_render_production.o $(TEST_BLD)/monitor_main_production.o $(TEST_BLD)/monitor_render_model.o
+LINK_LDFLAGS_monitor-render = -Wl,--gc-sections
+
 
 .PHONY: test-monitor-render
 test-monitor-render: $(TEST_BLD)/test_monitor_render.elf

@@ -4,6 +4,8 @@
  * subsystem: display
  * timing: strict
  * tier: nightly
+ * link: gfx-libgfx-suite
+ * framework: none
  * scenarios: []
  */
 /*

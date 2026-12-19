@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: poll-requested
+ * framework: none
  * scenarios: []
  */
 /* Real production-path requested poll direction tests. */

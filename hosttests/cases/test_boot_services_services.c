@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: boot-services-services
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_boot_services_services.c — BOOT-5 Task 3 services test.

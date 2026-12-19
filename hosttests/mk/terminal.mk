@@ -6,12 +6,12 @@ $(TEST_BLD)/terminal_core.o: $(TESTS_DIR)/user/terminal/terminal_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -c $< -o $@
 
-$(TEST_BLD)/test_terminal_core.o: $(TEST_CASES)/test_terminal_core.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -c $< -o $@
 
-$(TEST_BLD)/test_terminal_core.elf: $(TEST_BLD)/test_terminal_core.o $(TEST_BLD)/terminal_core.o
-	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
+# test_terminal_core — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_terminal-core = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/terminal
+LINK_GROUP_terminal-core = $(TEST_BLD)/terminal_core.o
+LINK_LDFLAGS_terminal-core = -Wl,--wrap=malloc
+
 
 # Terminal damage helper — shared by fullscreen and WM renderers
 $(TEST_BLD)/terminal_damage.o: $(TESTS_DIR)/user/terminal/terminal_damage.c \
@@ -29,18 +29,11 @@ $(TEST_BLD)/terminal_render.o: $(TESTS_DIR)/user/terminal/terminal_render.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -c $< -o $@
 
-$(TEST_BLD)/test_terminal_render.o: $(TEST_CASES)/test_terminal_render.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -DREPO_ROOT=\"$(TESTS_DIR)\" -c $< -o $@
 
-$(TEST_BLD)/test_terminal_render.elf: $(TEST_BLD)/test_terminal_render.o \
-		$(TEST_BLD)/terminal_render.o \
-		$(TEST_BLD)/terminal_damage.o \
-		$(TEST_BLD)/terminal_core.o \
-		$(TEST_BLD)/libgfx_gfx_production.o \
-		$(TEST_BLD)/libgfx_line_production.o \
-		$(TEST_BLD)/libgfx_sprite_production.o
-	$(HOST_CC) -o $@ $^
+# test_terminal_render — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_terminal-render = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -DREPO_ROOT=\"$(TESTS_DIR)\"
+LINK_GROUP_terminal-render = $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+
 
 test-terminal-render: $(TEST_BLD)/test_terminal_render.elf
 	$<
@@ -59,21 +52,12 @@ $(TEST_BLD)/terminal_display.o: $(TESTS_DIR)/user/terminal/terminal_display.c \
 	$(HOST_CC) $(GFX_CLIENT_HOST_CFLAGS) -DFB_RESOLUTION_TEST -DUSER_DEBUG=1 \
 		-I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/user/common -c $< -o $@
 
-$(TEST_BLD)/test_terminal_display.o: $(TEST_CASES)/test_terminal_display.c \
-		$(TESTS_DIR)/user/terminal/terminal_display.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GFX_CLIENT_HOST_CFLAGS) -I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -c $< -o $@
 
-$(TEST_BLD)/test_terminal_display.elf: $(TEST_BLD)/test_terminal_display.o \
-		$(TEST_BLD)/terminal_display.o \
-		$(TEST_BLD)/user_log.o \
-		$(TEST_BLD)/terminal_render.o \
-		$(TEST_BLD)/terminal_damage.o \
-		$(TEST_BLD)/terminal_core.o \
-		$(TEST_BLD)/libgfx_gfx_production.o \
-		$(TEST_BLD)/libgfx_line_production.o \
-		$(TEST_BLD)/libgfx_sprite_production.o
-	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
+# test_terminal_display — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_terminal-display = $(GFX_CLIENT_HOST_CFLAGS) -I$(TEST_INC) -I$(TESTS_DIR)/user/terminal
+LINK_GROUP_terminal-display = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.o $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_LDFLAGS_terminal-display = -Wl,--wrap=malloc
+
 
 
 # Windowed terminal unit test — compiles REAL terminal_key.c + terminal_wm_render.c + terminal_core.c (zero <gfx.h> deps)
@@ -87,16 +71,12 @@ $(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
 
-$(TEST_BLD)/test_terminal_wm.o: $(TEST_CASES)/test_terminal_wm.c $(TESTS_DIR)/user/terminal/terminal_key.h $(TESTS_DIR)/user/terminal/terminal_wm_render.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
 
-$(TEST_BLD)/test_terminal_wm.elf: $(TEST_BLD)/test_terminal_wm.o \
-		$(TEST_BLD)/terminal_key.o \
-		$(TEST_BLD)/terminal_wm_render.o \
-		$(TEST_BLD)/terminal_damage.o \
-		$(TEST_BLD)/terminal_core.o
-	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
+# test_terminal_wm — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_terminal-wm = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include
+LINK_GROUP_terminal-wm = $(TEST_BLD)/terminal_key.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o
+LINK_LDFLAGS_terminal-wm = -Wl,--wrap=malloc
+
 
 test-terminal-display: $(TEST_BLD)/test_terminal_core.elf $(TEST_BLD)/test_terminal_render.elf $(TEST_BLD)/test_terminal_display.elf $(TEST_BLD)/test_terminal_wm.elf
 	$(TEST_BLD)/test_terminal_core.elf
@@ -123,13 +103,11 @@ $(TEST_BLD)/user_log.o: $(TESTS_DIR)/user/common/user_log.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DUSER_DEBUG=1 -I$(TESTS_DIR)/user/common -c $< -o $@
 
-$(TEST_BLD)/test_user_log.o: $(TEST_CASES)/test_user_log.c \
-		$(TESTS_DIR)/user/common/user_log.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) -DUSER_DEBUG=1 -I$(TESTS_DIR)/user/common -c $< -o $@
 
-$(TEST_BLD)/test_user_log.elf: $(TEST_BLD)/test_user_log.o $(TEST_BLD)/user_log.o
-	$(HOST_CC) -o $@ $^
+# test_user_log — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_user-log = $(HOST_CFLAGS)  -DUSER_DEBUG=1 -I$(TESTS_DIR)/user/common
+LINK_GROUP_user-log = $(TEST_BLD)/user_log.o
+
 
 $(TEST_BLD)/test_user_log_off.o: $(TEST_CASES)/test_user_log.c \
 		$(TESTS_DIR)/user/common/user_log.h

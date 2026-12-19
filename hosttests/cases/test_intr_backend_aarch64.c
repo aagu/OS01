@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: intr-backend-aarch64
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_intr_backend_aarch64.c

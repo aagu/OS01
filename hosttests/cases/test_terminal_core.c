@@ -4,6 +4,7 @@
  * subsystem: terminal
  * timing: strict
  * tier: nightly
+ * link: terminal-core
  * scenarios: []
  */
 /*

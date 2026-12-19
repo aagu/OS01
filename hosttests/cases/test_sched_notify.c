@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: sched-notify
  * scenarios: []
  */
 /* test_sched_notify.c — P1 Task 1: the production cross-CPU notify

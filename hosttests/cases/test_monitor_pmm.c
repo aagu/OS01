@@ -4,6 +4,8 @@
  * subsystem: monitor
  * timing: strict
  * tier: nightly
+ * link: monitor-pmm
+ * framework: none
  * scenarios: []
  */
 /*

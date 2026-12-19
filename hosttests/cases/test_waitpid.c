@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: waitpid
+ * framework: none
  * scenarios: []
  */
 #include "test_framework.h"

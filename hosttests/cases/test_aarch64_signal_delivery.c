@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: aarch64-signal-delivery
+ * framework: none
  * isolation: none
  * scenarios: []
  */

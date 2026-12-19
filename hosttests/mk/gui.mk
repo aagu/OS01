@@ -7,12 +7,11 @@ $(TEST_BLD)/tetris_logic.o: $(TESTS_DIR)/user/tetris/tetris_logic.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/tetris -c $< -o $@
 
-$(TEST_BLD)/test_tetris_logic.o: $(TEST_CASES)/test_tetris_logic.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/tetris -c $< -o $@
 
-$(TEST_BLD)/test_tetris_logic.elf: $(TEST_BLD)/test_tetris_logic.o $(TEST_BLD)/tetris_logic.o
-	$(HOST_CC) -o $@ $^
+# test_tetris_logic — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_tetris-logic = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/tetris
+LINK_GROUP_tetris-logic = $(TEST_BLD)/tetris_logic.o
+
 
 
 # GUI-3 Task 3: the desktop surface state machine.  Compiles the REAL
@@ -22,12 +21,11 @@ $(TEST_BLD)/desktop_state.o: $(TESTS_DIR)/user/desktop/desktop_state.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/desktop -c $< -o $@
 
-$(TEST_BLD)/test_desktop_state.o: $(TEST_CASES)/test_desktop_state.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/desktop -c $< -o $@
 
-$(TEST_BLD)/test_desktop_state.elf: $(TEST_BLD)/test_desktop_state.o $(TEST_BLD)/desktop_state.o
-	$(HOST_CC) -o $@ $^
+# test_desktop_state — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_desktop-state = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/desktop
+LINK_GROUP_desktop-state = $(TEST_BLD)/desktop_state.o
+
 
 # Gfx file-lifecycle test (Task 1): host-compiles the REAL
 
@@ -380,13 +378,10 @@ test-gui-desktop-shell: $(TEST_BLD)/test_desktop_shell.elf
 # code, not on its behaviour, so they are audited statically.  The
 # audit reads the real sources from the repository (the path comes from
 # the build system, never from the runtime cwd).
-$(TEST_BLD)/test_desktop_audit.o: $(TEST_CASES)/test_desktop_audit.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-	    -DGUI_DESKTOP_SRC=\"$(TESTS_DIR)/user/desktop\" -c $< -o $@
 
-$(TEST_BLD)/test_desktop_audit.elf: $(TEST_BLD)/test_desktop_audit.o
-	$(HOST_CC) -o $@ $^
+# test_desktop_audit — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_desktop-audit = $(HOST_CFLAGS)  $(LIBC_INC) -DGUI_DESKTOP_SRC=\"$(TESTS_DIR)/user/desktop\"
+
 
 .PHONY: test-gui-desktop-audit
 test-gui-desktop-audit: $(TEST_BLD)/test_desktop_audit.elf
@@ -497,14 +492,11 @@ test-gui-input-frame: $(TEST_BLD)/test_input_ps2_frame.elf
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
 
-$(TEST_BLD)/test_input_ps2_frame.o: $(TEST_CASES)/test_input_ps2_frame.c \
-		$(TESTS_DIR)/kernel/include/driver/input_ps2.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -c $< -o $@
 
-$(TEST_BLD)/test_input_ps2_frame.elf: $(TEST_BLD)/test_input_ps2_frame.o \
-		$(TEST_BLD)/input_ps2_production.o
-	$(HOST_CC) -o $@ $^
+# test_input_ps2_frame — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_input-ps2-frame = $(HOST_CFLAGS)  $(LIBC_INC) $(KERNEL_INC)
+LINK_GROUP_input-ps2-frame = $(TEST_BLD)/input_ps2_production.o
+
 
 # GUI-2 plan Task 3: the exclusive physical-input lease.  The route owns
 # the physical key state, the lease and the ACTIVE queues, so the fixture
@@ -535,11 +527,6 @@ ROUTE_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
     -include $(TEST_MOCK)/input_route_test_runtime.h \
     -I$(TEST_MOCK) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
 
-$(TEST_BLD)/test_input_route.o: $(TEST_CASES)/test_input_route.c \
-		$(TESTS_DIR)/kernel/include/driver/input_route.h \
-		$(TEST_MOCK)/input_route_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(ROUTE_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/input_route_production.o: $(TESTS_DIR)/kernel/driver/input_route.c \
 		$(TESTS_DIR)/kernel/include/driver/input_route.h \
@@ -552,11 +539,11 @@ $(TEST_BLD)/input_route_runtime.o: $(TEST_MOCK)/input_route_test_runtime.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ROUTE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_input_route.elf: $(TEST_BLD)/test_input_route.o \
-		$(TEST_BLD)/input_route_production.o \
-		$(TEST_BLD)/input_route_runtime.o \
-		$(TEST_BLD)/input_ps2_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_input_route — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_input-route = $(ROUTE_HOST_CFLAGS)
+LINK_GROUP_input-route = $(TEST_BLD)/input_route_production.o $(TEST_BLD)/input_route_runtime.o $(TEST_BLD)/input_ps2_production.o
+LINK_LDFLAGS_input-route = -Wl,--gc-sections
+
 
 # GUI-2 plan Task 4: the gfx input-lease UAPI.  The fixture host-
 # compiles the REAL kernel/driver/gfx.c (the GFX_BIND_INPUT /
@@ -575,30 +562,12 @@ GFX_INPUT_TEST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TEST_MOCK) \
     $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) -I$(TESTS_DIR)/libgfx \
     -D'errno=(*__errno_location())' -include $(TEST_INC)/gfx_client_errno.h
 
-$(TEST_BLD)/test_gfx_input.o: $(TEST_CASES)/test_gfx_input.c \
-		$(TESTS_DIR)/kernel/include/uapi/gfx.h \
-		$(TESTS_DIR)/kernel/include/driver/fb_state.h \
-		$(TESTS_DIR)/kernel/include/driver/input_route.h \
-		$(TESTS_DIR)/libgfx/gfx.h \
-		$(TEST_MOCK)/fb_mode_fixture.h \
-		$(TEST_MOCK)/fb_resolution_runtime.h \
-		$(TEST_INC)/test_framework.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GFX_INPUT_TEST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_gfx_input.elf: $(TEST_BLD)/test_gfx_input.o \
-		$(TEST_BLD)/gfx_production.o \
-		$(TEST_BLD)/fb_state.o \
-		$(TEST_BLD)/fb_map.o \
-		$(TEST_BLD)/fb_resolution_runtime.o \
-		$(TEST_BLD)/fb_mode_fixture.o \
-		$(TEST_BLD)/input_route_production.o \
-		$(TEST_BLD)/input_route_runtime.o \
-		$(TEST_BLD)/input_ps2_production.o \
-		$(TEST_BLD)/libgfx_gfx_production.o
-	$(HOST_CC) -lpthread \
-	    -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=malloc,--wrap=calloc,--wrap=free,--wrap=mmap,--wrap=munmap \
-	    -o $@ $^
+# test_gfx_input — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gfx-input = $(GFX_INPUT_TEST_CFLAGS)
+LINK_GROUP_gfx-input = $(TEST_BLD)/gfx_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_mode_fixture.o $(TEST_BLD)/input_route_production.o $(TEST_BLD)/input_route_runtime.o $(TEST_BLD)/input_ps2_production.o $(TEST_BLD)/libgfx_gfx_production.o
+LINK_LDFLAGS_gfx-input = -lpthread -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=malloc,--wrap=calloc,--wrap=free,--wrap=mmap,--wrap=munmap
+
 
 .PHONY: test-gui-gfx-input
 test-gui-gfx-input: $(TEST_BLD)/test_gfx_input.elf
@@ -631,12 +600,6 @@ test-gui-input-decode: $(TEST_BLD)/test_gui_input_decode.elf
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
 
-$(TEST_BLD)/test_gui_input_decode.o: $(TEST_CASES)/test_gui_input_decode.c \
-		$(TESTS_DIR)/libgui/include/gui/gui_input.h \
-		$(TESTS_DIR)/libgui/include/gui/gui_input_ps2.h \
-		$(TEST_INC)/test_framework.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GUI_INPUT_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/gui_input_ps2_production.o: $(TESTS_DIR)/libgui/src/input_ps2.c \
 		$(TESTS_DIR)/libgui/include/gui/gui_input.h \
@@ -644,9 +607,11 @@ $(TEST_BLD)/gui_input_ps2_production.o: $(TESTS_DIR)/libgui/src/input_ps2.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GUI_INPUT_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_gui_input_decode.elf: $(TEST_BLD)/test_gui_input_decode.o \
-		$(TEST_BLD)/gui_input_ps2_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_gui_input_decode — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gui-input-decode = $(GUI_INPUT_HOST_CFLAGS)
+LINK_GROUP_gui-input-decode = $(TEST_BLD)/gui_input_ps2_production.o
+LINK_LDFLAGS_gui-input-decode = -Wl,--gc-sections
+
 
 # GUI-2 plan Task 10 (fix round 1): the guest input probe's nonce rule.
 # The nonce is interpolated into the control file's path, so it must be
@@ -661,15 +626,11 @@ test-gui-input-nonce: $(TEST_BLD)/test_gui_input_nonce.elf
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
 
-$(TEST_BLD)/test_gui_input_nonce.o: $(TEST_CASES)/test_gui_input_nonce.c \
-		$(TESTS_DIR)/user/test_gui_input/gui_input_nonce.h \
-		$(TEST_INC)/test_framework.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/user/test_gui_input \
-	    -I$(TEST_INC) -c $< -o $@
 
-$(TEST_BLD)/test_gui_input_nonce.elf: $(TEST_BLD)/test_gui_input_nonce.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_gui_input_nonce — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gui-input-nonce = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/test_gui_input -I$(TEST_INC)
+LINK_LDFLAGS_gui-input-nonce = -Wl,--gc-sections
+
 
 # GUI-2 plan Task 6: the bounded input lifecycle, the FIFO, the fair pump
 # and the platform error convergence.  The fixture host-compiles the REAL

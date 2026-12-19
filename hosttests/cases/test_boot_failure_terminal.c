@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: boot-failure-terminal
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_boot_failure_terminal.c — BOOT-3 Task 2.

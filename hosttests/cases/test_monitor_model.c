@@ -4,6 +4,7 @@
  * subsystem: monitor
  * timing: strict
  * tier: nightly
+ * link: monitor-model
  * scenarios: []
  */
 /*

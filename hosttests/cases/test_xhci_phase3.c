@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: xhci-phase3
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_xhci_phase3.c — xHCI Host Controller Phase 3 unit tests */

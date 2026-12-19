@@ -4,6 +4,8 @@
  * subsystem: framework
  * timing: strict
  * tier: nightly
+ * link: bootinfo-abi
+ * framework: none
  * scenarios: []
  */
 /*

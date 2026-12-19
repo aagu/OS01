@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: intr-decode-aarch64
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_intr_decode_aarch64.c

@@ -4,6 +4,7 @@
  * subsystem: framework
  * timing: strict
  * tier: nightly
+ * link: page-table-runner
  * acceptance: exit-status
  * scenarios: []
  */

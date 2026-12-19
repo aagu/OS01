@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: poll-capacity
+ * framework: none
  * scenarios: []
  */
 /* @os01-test

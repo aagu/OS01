@@ -4,6 +4,7 @@
  * subsystem: libc
  * timing: strict
  * tier: nightly
+ * link: libc-stdio-registry
  * scenarios: []
  */
 /*

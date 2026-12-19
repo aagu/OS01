@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: kthread-ctor
  * scenarios: []
  */
 /* test_kthread_ctor.c — the arch-neutral kernel-thread constructor

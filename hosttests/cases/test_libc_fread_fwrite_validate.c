@@ -4,6 +4,7 @@
  * subsystem: libc
  * timing: strict
  * tier: nightly
+ * link: libc-fread-fwrite-validate
  * scenarios: []
  */
 /*

@@ -3714,6 +3714,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-backend-4k",
       "source": "hosttests/cases/test_aarch64_backend_4k.c"
     },
     {
@@ -3776,6 +3777,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-color-printk-abi",
+      "framework": "none",
       "source": "hosttests/cases/test_aarch64_color_printk_abi.c"
     },
     {
@@ -3835,6 +3838,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-idle-wakeup",
       "source": "hosttests/cases/test_aarch64_idle_wakeup.c"
     },
     {
@@ -3931,6 +3935,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-pt-split",
       "source": "hosttests/cases/test_aarch64_pt_split.c"
     },
     {
@@ -3941,6 +3946,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-pt-suite",
       "subcases": [
         "test_map_protnone_query_returns_e_prot_none_with_pa",
         "test_unmap_protnone_returns_pa_does_not_free",
@@ -3987,6 +3993,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-resched-sgi",
       "source": "hosttests/cases/test_aarch64_resched_sgi.c"
     },
     {
@@ -4076,6 +4083,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-sched-observer",
       "source": "hosttests/cases/test_aarch64_sched_observer.c"
     },
     {
@@ -4086,6 +4094,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-sched-tick",
+      "framework": "none",
       "source": "hosttests/cases/test_aarch64_sched_tick.c"
     },
     {
@@ -4096,6 +4106,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "aarch64-signal-delivery",
+      "framework": "none",
       "source": "hosttests/cases/test_aarch64_signal_delivery.c"
     },
     {
@@ -4219,6 +4231,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "ahci-lifecycle",
+      "framework": "none",
       "source": "hosttests/cases/test_ahci_lifecycle.c"
     },
     {
@@ -4229,6 +4243,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "ap-work-protocol",
       "source": "hosttests/cases/test_ap_work_protocol.c"
     },
     {
@@ -4280,6 +4295,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "arch-fork-validate",
+      "framework": "none",
       "source": "hosttests/cases/test_arch_fork_validate.c"
     },
     {
@@ -4290,6 +4307,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "arch-signal-delivery",
+      "framework": "none",
       "source": "hosttests/cases/test_arch_signal_delivery.c"
     },
     {
@@ -4325,6 +4344,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "arena-table-base-shift",
       "source": "hosttests/cases/test_arena_table_base_shift.c"
     },
     {
@@ -4355,6 +4375,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "bcache",
+      "framework": "none",
       "source": "hosttests/cases/test_bcache.c"
     },
     {
@@ -4365,6 +4387,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "bga-non-x86",
       "source": "hosttests/cases/test_bga_non_x86.c"
     },
     {
@@ -4375,6 +4398,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "bga-resolution",
       "source": "hosttests/cases/test_bga_resolution.c"
     },
     {
@@ -4385,6 +4409,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "block-device-ops",
+      "framework": "none",
       "source": "hosttests/cases/test_block_device_ops.c"
     },
     {
@@ -4395,6 +4421,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "blocker-remote-wake",
       "source": "hosttests/cases/test_blocker_remote_wake.c"
     },
     {
@@ -4494,6 +4521,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-cpu-lifecycle",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_cpu_lifecycle.c"
     },
     {
@@ -4554,6 +4583,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-failure-terminal",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_failure_terminal.c"
     },
     {
@@ -4564,6 +4595,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-irq-registration",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_irq_registration.c"
     },
     {
@@ -4676,6 +4709,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-services-late",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_services_late.c"
     },
     {
@@ -4686,6 +4721,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-services-mechanisms",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_services_mechanisms.c"
     },
     {
@@ -4696,6 +4733,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-services-sequence",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_services_sequence.c"
     },
     {
@@ -4706,6 +4745,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-services-services",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_services_services.c"
     },
     {
@@ -4716,6 +4757,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-services-spawn",
+      "framework": "none",
       "source": "hosttests/cases/test_boot_services_spawn.c"
     },
     {
@@ -4726,6 +4769,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "boot-services-vfs",
       "source": "hosttests/cases/test_boot_services_vfs.c"
     },
     {
@@ -4801,6 +4845,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "bootinfo-abi",
+      "framework": "none",
       "source": "hosttests/cases/test_bootinfo_abi.c"
     },
     {
@@ -4812,6 +4858,7 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-brk",
+      "link": "brk-pages",
       "source": "hosttests/cases/test_brk_pages.c"
     },
     {
@@ -4843,6 +4890,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "canon",
       "source": "hosttests/cases/test_canon.c"
     },
     {
@@ -4914,6 +4962,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "clocksource",
+      "framework": "none",
       "source": "hosttests/cases/test_clocksource.c"
     },
     {
@@ -4924,6 +4974,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "compat-linux",
+      "framework": "none",
       "source": "hosttests/cases/test_compat_linux.c"
     },
     {
@@ -4936,6 +4988,8 @@
       "scenarios": [
         "fs.conc.bcache"
       ],
+      "link": "conc-bcache",
+      "framework": "none",
       "source": "hosttests/cases/test_conc_bcache.c"
     },
     {
@@ -4948,6 +5002,8 @@
       "scenarios": [
         "sync.conc.mutex_futex"
       ],
+      "link": "conc-mutex-futex",
+      "framework": "none",
       "source": "hosttests/cases/test_conc_mutex_futex.c"
     },
     {
@@ -4960,6 +5016,8 @@
       "scenarios": [
         "sched.conc.rq_balance"
       ],
+      "link": "conc-sched",
+      "framework": "none",
       "source": "hosttests/cases/test_conc_sched.c"
     },
     {
@@ -4972,6 +5030,8 @@
       "scenarios": [
         "ipc.conc.unix_socket"
       ],
+      "link": "conc-unix-socket",
+      "framework": "none",
       "source": "hosttests/cases/test_conc_unix_socket.c"
     },
     {
@@ -5028,6 +5088,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "desktop-audit",
       "source": "hosttests/cases/test_desktop_audit.c"
     },
     {
@@ -5048,6 +5109,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "desktop-state",
       "source": "hosttests/cases/test_desktop_state.c"
     },
     {
@@ -5058,6 +5120,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "devfs-input-dispatch",
+      "framework": "none",
       "source": "hosttests/cases/test_devfs_input_dispatch.c"
     },
     {
@@ -5068,6 +5132,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "device-boot",
+      "framework": "none",
       "source": "hosttests/cases/test_device_boot.c"
     },
     {
@@ -5132,6 +5198,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "doom-config",
+      "framework": "none",
       "source": "hosttests/cases/test_doom_config.c"
     },
     {
@@ -5142,6 +5210,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "doom-diag",
+      "framework": "none",
       "source": "hosttests/cases/test_doom_diag.c"
     },
     {
@@ -5172,6 +5242,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "doom-input",
+      "framework": "none",
       "source": "hosttests/cases/test_doom_input.c"
     },
     {
@@ -5182,6 +5254,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "doom-input-engine",
+      "framework": "none",
       "source": "hosttests/cases/test_doom_input_engine.c"
     },
     {
@@ -5202,6 +5276,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "doom-runtime",
+      "framework": "none",
       "source": "hosttests/cases/test_doom_runtime.c"
     },
     {
@@ -5212,6 +5288,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "doom-video",
+      "framework": "none",
       "source": "hosttests/cases/test_doom_video.c"
     },
     {
@@ -5285,6 +5363,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "e1000-instances",
+      "framework": "none",
       "source": "hosttests/cases/test_e1000_instances.c"
     },
     {
@@ -5295,6 +5375,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "early-arena",
       "source": "hosttests/cases/test_early_arena.c"
     },
     {
@@ -5305,6 +5386,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "early-arena-exhaust",
       "source": "hosttests/cases/test_early_arena_exhaust.c"
     },
     {
@@ -5315,6 +5397,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "elf-layout",
+      "framework": "none",
       "source": "hosttests/cases/test_elf_layout.c"
     },
     {
@@ -5325,6 +5409,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "elf-load-4k",
+      "framework": "none",
       "source": "hosttests/cases/test_elf_load_4k.c"
     },
     {
@@ -5337,6 +5423,8 @@
       "scenarios": [
         "intr.exception_trace.unit"
       ],
+      "link": "exception-trace",
+      "framework": "none",
       "source": "hosttests/cases/test_exception_trace.c"
     },
     {
@@ -5446,6 +5534,7 @@
       "scenarios": [
         "display.fb.backend_remap"
       ],
+      "link": "fb-backend-remap",
       "source": "hosttests/cases/test_fb_backend_remap.c"
     },
     {
@@ -5456,6 +5545,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "fb-mtrr",
       "source": "hosttests/cases/test_fb_mtrr.c"
     },
     {
@@ -5476,6 +5566,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "fb-resolution-hooks",
       "source": "hosttests/cases/test_fb_resolution_hooks.c"
     },
     {
@@ -5486,6 +5577,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "fb-resolution-ioctl",
       "source": "hosttests/cases/test_fb_resolution_ioctl.c"
     },
     {
@@ -5496,6 +5588,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "fb-state-suite",
       "subcases": [
         "fb_test_headless_before_bootstrap",
         "fb_test_fb_write_view_admission",
@@ -5541,6 +5634,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "fb-uapi",
       "source": "hosttests/cases/test_fb_uapi.c"
     },
     {
@@ -5564,6 +5658,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "fb-writers",
       "source": "hosttests/cases/test_fb_writers.c"
     },
     {
@@ -5606,6 +5701,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "fork-user-map",
       "source": "hosttests/cases/test_fork_user_map.c"
     },
     {
@@ -5616,6 +5712,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "foundational-primitives",
       "source": "hosttests/cases/test_foundational_primitives.c"
     },
     {
@@ -5778,6 +5875,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gfx-device",
       "source": "hosttests/cases/test_gfx_device.c"
     },
     {
@@ -5798,6 +5896,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gfx-file-lifecycle",
       "source": "hosttests/cases/test_gfx_file_lifecycle.c"
     },
     {
@@ -5808,6 +5907,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gfx-input",
       "source": "hosttests/cases/test_gfx_input.c"
     },
     {
@@ -5818,6 +5918,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gfx-libgfx-suite",
+      "framework": "none",
       "subcases": [
         "client_test_open_happy_path",
         "client_test_open_enoint_normalized_to_enodev",
@@ -5912,6 +6014,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gic-driver",
       "source": "hosttests/cases/test_gic_driver.c"
     },
     {
@@ -5922,6 +6025,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gic-probe",
       "source": "hosttests/cases/test_gic_probe.c"
     },
     {
@@ -6004,6 +6108,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gui-input-decode",
+      "framework": "none",
       "source": "hosttests/cases/test_gui_input_decode.c"
     },
     {
@@ -6024,6 +6130,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "gui-input-nonce",
+      "framework": "none",
       "source": "hosttests/cases/test_gui_input_nonce.c"
     },
     {
@@ -6274,6 +6382,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "i8042-demux",
+      "framework": "none",
       "source": "hosttests/cases/test_i8042_demux.c"
     },
     {
@@ -6297,6 +6407,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "input-ps2-frame",
       "source": "hosttests/cases/test_input_ps2_frame.c"
     },
     {
@@ -6307,6 +6418,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "input-route",
+      "framework": "none",
       "source": "hosttests/cases/test_input_route.c"
     },
     {
@@ -6317,6 +6430,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "intr-backend-aarch64",
+      "framework": "none",
       "source": "hosttests/cases/test_intr_backend_aarch64.c"
     },
     {
@@ -6327,6 +6442,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "intr-backend-x86",
+      "framework": "none",
       "source": "hosttests/cases/test_intr_backend_x86.c"
     },
     {
@@ -6337,6 +6454,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "intr-decode-aarch64",
+      "framework": "none",
       "source": "hosttests/cases/test_intr_decode_aarch64.c"
     },
     {
@@ -6347,6 +6466,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "intr-decode-x86",
+      "framework": "none",
       "source": "hosttests/cases/test_intr_decode_x86.c"
     },
     {
@@ -6357,6 +6478,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "intr-dispatch",
+      "framework": "none",
       "source": "hosttests/cases/test_intr_dispatch.c"
     },
     {
@@ -6377,6 +6500,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "intr-irq-x86",
+      "framework": "none",
       "source": "hosttests/cases/test_intr_irq_x86.c"
     },
     {
@@ -6387,6 +6512,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "intr-standalone-suite",
       "subcases": [
         "ipi_pub_test_boot_publish_helpers",
         "ipi_pub_test_boot_debug_guards",
@@ -6424,6 +6550,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "irq-capacity",
       "source": "hosttests/cases/test_irq_capacity.c"
     },
     {
@@ -6434,6 +6561,7 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
+      "link": "itimer-accounting",
       "source": "hosttests/cases/test_itimer_accounting.c"
     },
     {
@@ -6561,6 +6689,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "kthread-ctor",
       "source": "hosttests/cases/test_kthread_ctor.c"
     },
     {
@@ -6571,6 +6700,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "lapic-nmi",
+      "framework": "none",
       "source": "hosttests/cases/test_lapic_nmi.c"
     },
     {
@@ -6583,6 +6714,7 @@
       "scenarios": [
         "userland.ldso.units"
       ],
+      "link": "ldso-units",
       "source": "hosttests/cases/test_ldso_units.c"
     },
     {
@@ -6593,6 +6725,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-alloc",
       "source": "hosttests/cases/test_libc_alloc.c"
     },
     {
@@ -6647,6 +6780,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-dir",
+      "framework": "none",
       "source": "hosttests/cases/test_libc_dir.c"
     },
     {
@@ -6657,6 +6792,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-environ",
       "source": "hosttests/cases/test_libc_environ.c"
     },
     {
@@ -6677,6 +6813,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-fread-fwrite-validate",
       "source": "hosttests/cases/test_libc_fread_fwrite_validate.c"
     },
     {
@@ -6697,6 +6834,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-line",
       "source": "hosttests/cases/test_libc_line.c"
     },
     {
@@ -6720,6 +6858,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-path",
+      "framework": "none",
       "source": "hosttests/cases/test_libc_path.c"
     },
     {
@@ -6740,6 +6880,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-shutdown",
       "source": "hosttests/cases/test_libc_shutdown.c"
     },
     {
@@ -6750,6 +6891,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-stdio-format",
       "source": "hosttests/cases/test_libc_stdio_format.c"
     },
     {
@@ -6760,6 +6902,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-stdio-io",
       "source": "hosttests/cases/test_libc_stdio_io.c"
     },
     {
@@ -6770,6 +6913,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-stdio-registry",
       "source": "hosttests/cases/test_libc_stdio_registry.c"
     },
     {
@@ -6817,6 +6961,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "libc-stream-state",
       "source": "hosttests/cases/test_libc_stream_state.c"
     },
     {
@@ -6849,6 +6994,8 @@
       "scenarios": [
         "sync.lockdep.core"
       ],
+      "link": "lockdep",
+      "framework": "none",
       "source": "hosttests/cases/test_lockdep.c"
     },
     {
@@ -6872,6 +7019,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "lwip-rand",
+      "framework": "none",
       "source": "hosttests/cases/test_lwip_rand.c"
     },
     {
@@ -6902,6 +7051,8 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
+      "link": "mbox-interruptible",
+      "framework": "none",
       "source": "hosttests/cases/test_mbox_interruptible.c"
     },
     {
@@ -6925,6 +7076,7 @@
         "framework.mock.core"
       ],
       "mock": "core",
+      "link": "mock-core",
       "source": "hosttests/cases/test_mock_core.c"
     },
     {
@@ -6945,6 +7097,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "monitor-accounting",
       "source": "hosttests/cases/test_monitor_accounting.c"
     },
     {
@@ -6955,6 +7108,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "monitor-collect",
       "source": "hosttests/cases/test_monitor_collect.c"
     },
     {
@@ -6965,6 +7119,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "monitor-file",
       "source": "hosttests/cases/test_monitor_file.c"
     },
     {
@@ -6985,6 +7140,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "monitor-model",
       "source": "hosttests/cases/test_monitor_model.c"
     },
     {
@@ -6995,6 +7151,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "monitor-pmm",
+      "framework": "none",
       "source": "hosttests/cases/test_monitor_pmm.c"
     },
     {
@@ -7006,6 +7164,7 @@
       "isolation": "none",
       "scenarios": [],
       "binaries": [],
+      "link": "monitor-procfs",
       "source": "hosttests/cases/test_monitor_procfs.c"
     },
     {
@@ -7016,6 +7175,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "monitor-render",
       "source": "hosttests/cases/test_monitor_render.c"
     },
     {
@@ -7036,6 +7196,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "mouse-init",
+      "framework": "none",
       "source": "hosttests/cases/test_mouse_init.c"
     },
     {
@@ -7046,6 +7208,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "mouse-proto",
+      "framework": "none",
       "source": "hosttests/cases/test_mouse_proto.c"
     },
     {
@@ -7056,6 +7220,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "mutex-handshake",
+      "framework": "none",
       "source": "hosttests/cases/test_mutex_handshake.c"
     },
     {
@@ -7095,6 +7261,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "net-lwip-suite",
+      "framework": "none",
       "subcases": [
         "dev_test_device_registration_validation",
         "dev_test_per_device_dispatch",
@@ -7169,6 +7337,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "page-table-cleanup",
       "source": "hosttests/cases/test_page_table_cleanup.c"
     },
     {
@@ -7179,6 +7348,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "page-table-contract",
       "source": "hosttests/cases/test_page_table_contract.c"
     },
     {
@@ -7209,6 +7379,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "page-table-layout",
       "source": "hosttests/cases/test_page_table_layout.c"
     },
     {
@@ -7219,6 +7390,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "page-table-publish",
       "source": "hosttests/cases/test_page_table_publish.c"
     },
     {
@@ -7230,6 +7402,7 @@
       "isolation": "none",
       "scenarios": [],
       "acceptance": "exit-status",
+      "link": "page-table-runner",
       "source": "hosttests/cases/test_page_table_runner.c"
     },
     {
@@ -7240,6 +7413,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "page-table-tree",
       "source": "hosttests/cases/test_page_table_tree.c"
     },
     {
@@ -7250,6 +7424,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "page-table-vmm",
       "source": "hosttests/cases/test_page_table_vmm.c"
     },
     {
@@ -7260,6 +7435,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "pci-backend-irq",
+      "framework": "none",
       "source": "hosttests/cases/test_pci_backend_irq.c"
     },
     {
@@ -7270,6 +7447,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "pci-devfs",
       "source": "hosttests/cases/test_pci_devfs.c"
     },
     {
@@ -7280,6 +7458,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "pci-driver-model",
+      "framework": "none",
       "source": "hosttests/cases/test_pci_driver_model.c"
     },
     {
@@ -7332,6 +7512,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "percpu-layout",
+      "framework": "none",
       "source": "hosttests/cases/test_percpu_layout.c"
     },
     {
@@ -7405,6 +7587,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "poll-capacity",
+      "framework": "none",
       "source": "hosttests/cases/test_poll_capacity.c"
     },
     {
@@ -7428,6 +7612,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "poll-requested",
+      "framework": "none",
       "source": "hosttests/cases/test_poll_requested.c"
     },
     {
@@ -7449,6 +7635,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "poll-waitqueue-handshake",
+      "framework": "none",
       "source": "hosttests/cases/test_poll_waitqueue_handshake.c"
     },
     {
@@ -7459,6 +7647,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "process-image-lifecycle",
       "source": "hosttests/cases/test_process_image_lifecycle.c"
     },
     {
@@ -7494,6 +7683,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "pty-winsize",
       "source": "hosttests/cases/test_pty_winsize.c"
     },
     {
@@ -7560,6 +7750,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "rtc-pie-calibration",
+      "framework": "none",
       "source": "hosttests/cases/test_rtc_pie_calibration.c"
     },
     {
@@ -7703,6 +7895,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "sched-notify",
       "source": "hosttests/cases/test_sched_notify.c"
     },
     {
@@ -7713,6 +7906,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "sched-notify-aarch64-backend",
       "source": "hosttests/cases/test_sched_notify_aarch64_backend.c"
     },
     {
@@ -7723,6 +7917,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "sched-notify-x86-backend",
       "source": "hosttests/cases/test_sched_notify_x86_backend.c"
     },
     {
@@ -7820,6 +8015,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "setres",
+      "framework": "none",
       "source": "hosttests/cases/test_setres.c"
     },
     {
@@ -7830,6 +8027,7 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
+      "link": "signal-wait-rules",
       "source": "hosttests/cases/test_signal_wait_rules.c"
     },
     {
@@ -7840,6 +8038,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "slab-layout-compute",
       "source": "hosttests/cases/test_slab_layout_compute.c"
     },
     {
@@ -7880,6 +8079,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "smp-starting-gate",
       "source": "hosttests/cases/test_smp_starting_gate.c"
     },
     {
@@ -7891,6 +8091,8 @@
       "isolation": "none",
       "scenarios": [],
       "binaries": [],
+      "link": "socket-net-readiness",
+      "framework": "none",
       "source": "hosttests/cases/test_socket_net_readiness.c"
     },
     {
@@ -7921,6 +8123,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "switch-complete",
       "source": "hosttests/cases/test_switch_complete.c"
     },
     {
@@ -7931,6 +8134,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "sync-primitives",
+      "framework": "none",
       "source": "hosttests/cases/test_sync_primitives.c"
     },
     {
@@ -7942,6 +8147,7 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-brk",
+      "link": "sys-brk-dispatch",
       "source": "hosttests/cases/test_sys_brk_dispatch.c"
     },
     {
@@ -7952,6 +8158,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "syscall-dispatch",
+      "framework": "none",
       "source": "hosttests/cases/test_syscall_dispatch.c"
     },
     {
@@ -7992,6 +8200,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "terminal-core",
       "source": "hosttests/cases/test_terminal_core.c"
     },
     {
@@ -8002,6 +8211,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "terminal-display",
+      "framework": "none",
       "source": "hosttests/cases/test_terminal_display.c"
     },
     {
@@ -8022,6 +8233,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "terminal-render",
       "source": "hosttests/cases/test_terminal_render.c"
     },
     {
@@ -8034,6 +8246,7 @@
       "scenarios": [
         "gui.terminal.windowed"
       ],
+      "link": "terminal-wm",
       "source": "hosttests/cases/test_terminal_wm.c"
     },
     {
@@ -8054,6 +8267,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "tetris-logic",
       "source": "hosttests/cases/test_tetris_logic.c"
     },
     {
@@ -8102,6 +8316,8 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [],
+      "link": "thread-group",
+      "framework": "none",
       "source": "hosttests/cases/test_thread_group.c"
     },
     {
@@ -8132,6 +8348,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "tlb-serial-protocol",
+      "framework": "none",
       "source": "hosttests/cases/test_tlb_serial_protocol.c"
     },
     {
@@ -8207,6 +8425,8 @@
       "scenarios": [
         "intr.unwind_aarch64.unit"
       ],
+      "link": "unwind-aarch64",
+      "framework": "none",
       "source": "hosttests/cases/test_unwind_aarch64.c"
     },
     {
@@ -8247,6 +8467,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "usb-devfs",
+      "framework": "none",
       "source": "hosttests/cases/test_usb_devfs.c"
     },
     {
@@ -8293,6 +8515,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "user-log",
       "source": "hosttests/cases/test_user_log.c"
     },
     {
@@ -8314,6 +8537,7 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-pranges",
+      "link": "user-protected-ranges",
       "source": "hosttests/cases/test_user_protected_ranges.c"
     },
     {
@@ -8350,6 +8574,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "user-vm",
       "source": "hosttests/cases/test_user_vm.c"
     },
     {
@@ -8394,6 +8619,7 @@
       "isolation": "none",
       "scenarios": [],
       "mock": "mm-uwrite-cow",
+      "link": "user-write-cow",
       "source": "hosttests/cases/test_user_write_cow.c"
     },
     {
@@ -8406,6 +8632,7 @@
       "scenarios": [
         "display.fb.vc_mbox_fb"
       ],
+      "link": "vc-mbox-fb",
       "source": "hosttests/cases/test_vc_mbox_fb.c"
     },
     {
@@ -8426,6 +8653,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "vfs-devfs-suite",
       "subcases": [
         "fs_registry_test_fs_register_and_find",
         "fs_registry_test_fs_register_invalid_and_duplicate",
@@ -8499,6 +8727,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "virtio-net-instances",
+      "framework": "none",
       "source": "hosttests/cases/test_virtio_net_instances.c"
     },
     {
@@ -8535,6 +8765,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "vmm-ack-wraparound",
+      "framework": "none",
       "source": "hosttests/cases/test_vmm_ack_wraparound.c"
     },
     {
@@ -8592,6 +8824,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "vmm-semantic-header",
+      "framework": "none",
       "source": "hosttests/cases/test_vmm_semantic_header.c"
     },
     {
@@ -8602,6 +8836,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "vmm-standalone-suite",
+      "framework": "none",
       "subcases": [
         "audit_all",
         "scratch_test_happy_path_two_cpus",
@@ -8624,6 +8860,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "waitpid",
+      "framework": "none",
       "source": "hosttests/cases/test_waitpid.c"
     },
     {
@@ -8660,6 +8898,8 @@
       "scenarios": [
         "gui.wm.proto"
       ],
+      "link": "wm-proto",
+      "framework": "none",
       "source": "hosttests/cases/test_wm_proto.c"
     },
     {
@@ -8685,6 +8925,8 @@
       "scenarios": [
         "memory.aslr.x86_exec"
       ],
+      "link": "x86-aslr-exec",
+      "framework": "none",
       "source": "hosttests/cases/test_x86_aslr_exec.c"
     },
     {
@@ -8697,6 +8939,7 @@
       "scenarios": [
         "memory.aslr.x86_mmap"
       ],
+      "link": "x86-aslr-mmap",
       "source": "hosttests/cases/test_x86_aslr_mmap.c"
     },
     {
@@ -8743,6 +8986,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "x86-smp-boot-sync",
+      "framework": "none",
       "source": "hosttests/cases/test_x86_smp_boot_sync.c"
     },
     {
@@ -8766,6 +9011,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "x86-vmm-backend",
       "source": "hosttests/cases/test_x86_vmm_backend.c"
     },
     {
@@ -8828,6 +9074,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "xhci-phase3",
+      "framework": "none",
       "source": "hosttests/cases/test_xhci_phase3.c"
     },
     {
@@ -8838,6 +9086,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [],
+      "link": "xhci-suite",
+      "framework": "none",
       "subcases": [
         "init_test_xhci_cap_parsing",
         "init_test_xhci_scratchpad_buffers",

@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: rtc-pie-calibration
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_rtc_pie_calibration.c — BOOT-2 Task 2.

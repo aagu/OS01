@@ -4,6 +4,7 @@
  * subsystem: terminal
  * timing: strict
  * tier: nightly
+ * link: user-log
  * scenarios: []
  */
 /* @os01-test

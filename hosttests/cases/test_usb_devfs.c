@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: usb-devfs
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_usb_devfs.c — USB devfs and lsusb unit tests */

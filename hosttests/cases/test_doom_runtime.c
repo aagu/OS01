@@ -4,6 +4,8 @@
  * subsystem: doom
  * timing: strict
  * tier: nightly
+ * link: doom-runtime
+ * framework: none
  * scenarios: []
  */
 /*

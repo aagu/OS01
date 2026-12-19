@@ -24,19 +24,12 @@ $(TEST_BLD)/gfx_file_production.o: $(TESTS_DIR)/kernel/fs/file.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GFX_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_gfx_file_lifecycle.o: $(TEST_CASES)/test_gfx_file_lifecycle.c \
-		$(TEST_MOCK)/gfx_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GFX_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_gfx_file_lifecycle.elf: $(TEST_BLD)/test_gfx_file_lifecycle.o \
-		$(TEST_BLD)/gfx_gfx_production.o \
-		$(TEST_BLD)/gfx_devfs_production.o \
-		$(TEST_BLD)/gfx_file_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(NOFILE_SOFT_STUB_OBJ) \
-		$(VFS_APPEND_LINK_STUB_OBJ)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_gfx_file_lifecycle — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gfx-file-lifecycle = $(GFX_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_gfx-file-lifecycle = $(TEST_BLD)/gfx_gfx_production.o $(TEST_BLD)/gfx_devfs_production.o $(TEST_BLD)/gfx_file_production.o $(TEST_BLD)/serial_sink_stub.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
+LINK_LDFLAGS_gfx-file-lifecycle = -Wl,--gc-sections
+
 
 test-gfx-file-lifecycle: $(TEST_BLD)/test_gfx_file_lifecycle.elf
 	$<
@@ -92,23 +85,12 @@ $(TEST_BLD)/test_gfx_fault_bridge.elf: $(TEST_BLD)/test_gfx_fault_bridge.o \
 test-gfx-fault-bridge: $(TEST_BLD)/test_gfx_fault_bridge.elf
 	$<
 
-$(TEST_BLD)/test_gfx_device.o: $(TEST_CASES)/test_gfx_device.c \
-		$(TESTS_DIR)/kernel/include/driver/gfx.h \
-		$(TESTS_DIR)/kernel/include/uapi/gfx.h \
-		$(TEST_MOCK)/gfx_test_runtime.h \
-		$(TEST_MOCK)/gfx_fault_bridge.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GFX_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TEST_MOCK) -c $< -o $@
 
-$(TEST_BLD)/test_gfx_device.elf: $(TEST_BLD)/test_gfx_device.o \
-		$(TEST_BLD)/gfx_gfx_production.o \
-		$(TEST_BLD)/gfx_devfs_production.o \
-		$(TEST_BLD)/gfx_file_production.o \
-		$(TEST_BLD)/gfx_fault_bridge.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(NOFILE_SOFT_STUB_OBJ) \
-		$(VFS_APPEND_LINK_STUB_OBJ)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_gfx_device — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gfx-device = $(GFX_HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
+LINK_GROUP_gfx-device = $(TEST_BLD)/gfx_gfx_production.o $(TEST_BLD)/gfx_devfs_production.o $(TEST_BLD)/gfx_file_production.o $(TEST_BLD)/gfx_fault_bridge.o $(TEST_BLD)/serial_sink_stub.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
+LINK_LDFLAGS_gfx-device = -Wl,--gc-sections
+
 
 test-gfx-device: $(TEST_BLD)/test_gfx_device.elf
 	$<
@@ -171,19 +153,12 @@ $(TEST_BLD)/libgfx_gfx_production.o: $(TESTS_DIR)/libgfx/gfx.c \
 # surface) — it only uses host libc functions (printf, exit, ...).
 # test_framework.h is host-safe (no OS01 headers) and resolves via
 # -I$(TEST_INC) above.
-$(TEST_BLD)/test_gfx_libgfx_suite.o: $(TEST_CASES)/test_gfx_libgfx_suite.c \
-		$(TESTS_DIR)/libgfx/gfx.h \
-		$(TESTS_DIR)/libgfx/internal.h \
-		$(TESTS_DIR)/kernel/include/uapi/gfx.h \
-		$(TEST_INC)/test_framework.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GFX_CLIENT_TEST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_gfx_libgfx_suite.elf: $(TEST_BLD)/test_gfx_libgfx_suite.o \
-		$(TEST_BLD)/libgfx_gfx_production.o \
-		$(TEST_BLD)/libgfx_line_production.o \
-		$(TEST_BLD)/libgfx_sprite_production.o
-	$(HOST_CC) -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=malloc,--wrap=calloc,--wrap=free,--wrap=mmap,--wrap=munmap -o $@ $^
+# test_gfx_libgfx_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gfx-libgfx-suite = $(GFX_CLIENT_TEST_CFLAGS)
+LINK_GROUP_gfx-libgfx-suite = $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_LDFLAGS_gfx-libgfx-suite = -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=malloc,--wrap=calloc,--wrap=free,--wrap=mmap,--wrap=munmap
+
 
 .PHONY: test-gfx-libgfx-suite
 test-gfx-libgfx-suite: $(TEST_BLD)/test_gfx_libgfx_suite.elf
@@ -255,29 +230,21 @@ $(TEST_BLD)/setres_cli.o: $(TESTS_DIR)/user/setres/setres.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SETRES_HOST_CFLAGS) -DSETRES_NO_MAIN -c $< -o $@
 
-$(TEST_BLD)/test_setres.o: $(TEST_CASES)/test_setres.c \
-		$(TESTS_DIR)/user/common/gfx_client_policy.h \
-		$(TESTS_DIR)/user/setres/setres_parse.h \
-		$(TESTS_DIR)/kernel/include/uapi/fb.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GFX_CLIENT_TEST_CFLAGS) -I$(TESTS_DIR)/user/setres -I$(TESTS_DIR)/user/common -D_GNU_SOURCE -c $< -o $@
 
-$(TEST_BLD)/test_setres.elf: $(TEST_BLD)/test_setres.o \
-		$(TEST_BLD)/setres_cli.o \
-		$(TEST_BLD)/setres_parse.o \
-		$(TEST_BLD)/gfx_client_policy.o
-	$(HOST_CC) -Wl,--wrap=open,--wrap=close,--wrap=ioctl -o $@ $^
+# test_setres — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_setres = $(GFX_CLIENT_TEST_CFLAGS) -I$(TESTS_DIR)/user/setres -I$(TESTS_DIR)/user/common -D_GNU_SOURCE
+LINK_GROUP_setres = $(TEST_BLD)/setres_cli.o $(TEST_BLD)/setres_parse.o $(TEST_BLD)/gfx_client_policy.o
+LINK_LDFLAGS_setres = -Wl,--wrap=open,--wrap=close,--wrap=ioctl
+
 
 test-clients: $(TEST_BLD)/test_setres.elf
 	$<
 
 # Framebuffer mode control ABI layout test (QEMU resolution switcher Task 1)
-$(TEST_BLD)/test_fb_uapi.o: $(TEST_CASES)/test_fb_uapi.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) -I$(TEST_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_uapi.elf: $(TEST_BLD)/test_fb_uapi.o
-	$(HOST_CC) -o $@ $^
+# test_fb_uapi — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fb-uapi = $(HOST_CFLAGS)  $(KERNEL_INC) -I$(TEST_INC)
+
 
 test-fb-uapi: $(TEST_BLD)/test_fb_uapi.elf
 	$<
@@ -333,15 +300,12 @@ $(TEST_BLD)/fb_copy_aarch64_production.o: $(TESTS_DIR)/kernel/driver/fb_copy.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(LINK_CFLAGS_fb-write-no-lease) -c $< -o $@
 
-$(TEST_BLD)/test_fb_state_suite.o: $(TEST_CASES)/test_fb_state_suite.c \
-		$(TEST_MOCK)/fb_mode_fixture.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_state_suite.elf: $(TEST_BLD)/test_fb_state_suite.o \
-		$(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o \
-		$(TEST_BLD)/fb_mode_fixture.o
-	$(HOST_CC) -lpthread -o $@ $^
+# test_fb_state_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fb-state-suite = $(FB_STATE_HOST_CFLAGS)
+LINK_GROUP_fb-state-suite = $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_mode_fixture.o
+LINK_LDFLAGS_fb-state-suite = -lpthread
+
 
 .PHONY: test-fb-state
 test-fb-state: $(TEST_BLD)/test_fb_state_suite.elf
@@ -358,12 +322,11 @@ $(TEST_BLD)/fb_mtrr.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/fb_mtrr.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_MTRR_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_fb_mtrr.o: $(TEST_CASES)/test_fb_mtrr.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_MTRR_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_mtrr.elf: $(TEST_BLD)/test_fb_mtrr.o $(TEST_BLD)/fb_mtrr.o
-	$(HOST_CC) -o $@ $^
+# test_fb_mtrr — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fb-mtrr = $(FB_MTRR_HOST_CFLAGS)
+LINK_GROUP_fb-mtrr = $(TEST_BLD)/fb_mtrr.o
+
 
 test-fb-mtrr: $(TEST_BLD)/test_fb_mtrr.elf
 	$<
@@ -391,14 +354,12 @@ $(TEST_BLD)/console_production.o: $(TESTS_DIR)/kernel/tty/console.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_WRITERS_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_fb_writers.o: $(TEST_CASES)/test_fb_writers.c \
-		$(TEST_MOCK)/fb_mode_fixture.h \
-		$(TESTS_DIR)/kernel/include/arch/fb_copy.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_WRITERS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_writers.elf: $(TEST_BLD)/test_fb_writers.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_mode_fixture.o $(TEST_BLD)/gfx_production.o $(TEST_BLD)/fb_production.o $(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o
-	$(HOST_CC) -lpthread -Wl,--wrap=fb_is_raw_writable_allowed -o $@ $^
+# test_fb_writers — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fb-writers = $(FB_WRITERS_HOST_CFLAGS)
+LINK_GROUP_fb-writers = $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_mode_fixture.o $(TEST_BLD)/gfx_production.o $(TEST_BLD)/fb_production.o $(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o
+LINK_LDFLAGS_fb-writers = -lpthread -Wl,--wrap=fb_is_raw_writable_allowed
+
 
 test-fb-writers: $(TEST_BLD)/test_fb_writers.elf
 	$<
@@ -412,31 +373,31 @@ $(TEST_BLD)/bga_production.o: $(TESTS_DIR)/kernel/arch/x86_64/driver/bga.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_bga_resolution.o: $(TEST_CASES)/test_bga_resolution.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_bga_resolution.elf: $(TEST_BLD)/test_bga_resolution.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
-	$(HOST_CC) -lpthread -o $@ $^
+# test_bga_resolution — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_bga-resolution = $(FB_STATE_HOST_CFLAGS)
+LINK_GROUP_bga-resolution = $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
+LINK_LDFLAGS_bga-resolution = -lpthread
 
-$(TEST_BLD)/test_bga_non_x86.o: $(TEST_CASES)/test_bga_non_x86.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_bga_non_x86.elf: $(TEST_BLD)/test_bga_non_x86.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
-	$(HOST_CC) -lpthread -o $@ $^
+
+# test_bga_non_x86 — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_bga-non-x86 = $(FB_STATE_HOST_CFLAGS)
+LINK_GROUP_bga-non-x86 = $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/pci_match_production.o
+LINK_LDFLAGS_bga-non-x86 = -lpthread
+
 
 test-bga: $(TEST_BLD)/test_bga_resolution.elf $(TEST_BLD)/test_bga_non_x86.elf
 	$(TEST_BLD)/test_bga_resolution.elf
 	$(TEST_BLD)/test_bga_non_x86.elf
 
 # Framebuffer safe ioctl and SET state machine test (QEMU resolution switcher Task 5)
-$(TEST_BLD)/test_fb_resolution_ioctl.o: $(TEST_CASES)/test_fb_resolution_ioctl.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_WRITERS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_resolution_ioctl.elf: $(TEST_BLD)/test_fb_resolution_ioctl.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_production.o $(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/pci_match_production.o
-	$(HOST_CC) -lpthread -o $@ $^
+# test_fb_resolution_ioctl — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fb-resolution-ioctl = $(FB_WRITERS_HOST_CFLAGS)
+LINK_GROUP_fb-resolution-ioctl = $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_production.o $(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o $(TEST_BLD)/bga_production.o $(TEST_BLD)/bochs_dispi_production.o $(TEST_BLD)/pci_match_production.o
+LINK_LDFLAGS_fb-resolution-ioctl = -lpthread
+
 
 test-fb-ioctl: $(TEST_BLD)/test_fb_resolution_ioctl.elf
 	$<
@@ -467,33 +428,23 @@ $(TEST_BLD)/fb_test.o: $(TESTS_DIR)/kernel/driver/fb_test.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_HOOKS_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_fb_resolution_hooks.o: $(TEST_CASES)/test_fb_resolution_hooks.c \
-		$(TEST_MOCK)/fb_resolution_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_HOOKS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_resolution_hooks.elf: $(TEST_BLD)/test_fb_resolution_hooks.o \
-		$(TEST_BLD)/fb_state_hooks.o $(TEST_BLD)/bga_hooks.o $(TEST_BLD)/bochs_dispi_hooks.o \
-		$(TEST_BLD)/fb_test.o $(TEST_BLD)/fb_map.o \
-		$(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_production.o \
-		$(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o \
-		$(TEST_BLD)/pci_match_production.o
-	$(HOST_CC) -lpthread -Wl,--wrap=fb_install_backend_ops -o $@ $^
+# test_fb_resolution_hooks — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fb-resolution-hooks = $(FB_HOOKS_HOST_CFLAGS)
+LINK_GROUP_fb-resolution-hooks = $(TEST_BLD)/fb_state_hooks.o $(TEST_BLD)/bga_hooks.o $(TEST_BLD)/bochs_dispi_hooks.o $(TEST_BLD)/fb_test.o $(TEST_BLD)/fb_map.o $(TEST_BLD)/fb_resolution_runtime.o $(TEST_BLD)/fb_production.o $(TEST_BLD)/fb_copy_production.o $(TEST_BLD)/console_production.o $(TEST_BLD)/pci_match_production.o
+LINK_LDFLAGS_fb-resolution-hooks = -lpthread -Wl,--wrap=fb_install_backend_ops
+
 
 test-fb-hooks: $(TEST_BLD)/test_fb_resolution_hooks.elf
 	$<
 
 # Architecture-neutral fb_backend_ops dynamic remap & rollback test (RPi 5 HDMI Task 2)
-$(TEST_BLD)/test_fb_backend_remap.o: $(TEST_CASES)/test_fb_backend_remap.c \
-		$(TESTS_DIR)/kernel/include/driver/fb_backend.h \
-		$(TESTS_DIR)/kernel/include/driver/fb_state.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_fb_backend_remap.elf: $(TEST_BLD)/test_fb_backend_remap.o \
-		$(TEST_BLD)/fb_state.o \
-		$(TEST_BLD)/fb_resolution_runtime.o
-	$(HOST_CC) -lpthread -o $@ $^
+# test_fb_backend_remap — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_fb-backend-remap = $(FB_STATE_HOST_CFLAGS)
+LINK_GROUP_fb-backend-remap = $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_resolution_runtime.o
+LINK_LDFLAGS_fb-backend-remap = -lpthread
+
 
 test-fb-backend-remap: $(TEST_BLD)/test_fb_backend_remap.elf
 	$<
@@ -506,16 +457,12 @@ $(TEST_BLD)/vc_mbox_fb_production.o: $(TESTS_DIR)/kernel/driver/vc_mbox_fb.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_vc_mbox_fb.o: $(TEST_CASES)/test_vc_mbox_fb.c \
-		$(TESTS_DIR)/kernel/include/driver/vc_mbox_fb.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_vc_mbox_fb.elf: $(TEST_BLD)/test_vc_mbox_fb.o \
-		$(TEST_BLD)/vc_mbox_fb_production.o \
-		$(TEST_BLD)/fb_state.o \
-		$(TEST_BLD)/fb_resolution_runtime.o
-	$(HOST_CC) -lpthread -Wl,--wrap=fb_install_backend_ops -o $@ $^
+# test_vc_mbox_fb — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_vc-mbox-fb = $(FB_STATE_HOST_CFLAGS)
+LINK_GROUP_vc-mbox-fb = $(TEST_BLD)/vc_mbox_fb_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_resolution_runtime.o
+LINK_LDFLAGS_vc-mbox-fb = -lpthread -Wl,--wrap=fb_install_backend_ops
+
 
 test-vc-mbox-fb: $(TEST_BLD)/test_vc_mbox_fb.elf
 	$<

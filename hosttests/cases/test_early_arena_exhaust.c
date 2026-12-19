@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: early-arena-exhaust
  * scenarios: []
  */
 #include "page_table_test_runner.h"

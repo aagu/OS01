@@ -4,6 +4,7 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: gic-probe
  * scenarios: []
  */
 /* hosttests/cases/test_gic_probe.c — gic_clobber_probe encoding contract (RED).

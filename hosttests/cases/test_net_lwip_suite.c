@@ -4,6 +4,8 @@
  * subsystem: net
  * timing: strict
  * tier: nightly
+ * link: net-lwip-suite
+ * framework: none
  * scenarios: []
  */
 /*

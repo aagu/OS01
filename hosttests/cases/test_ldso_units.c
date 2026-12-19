@@ -4,6 +4,7 @@
  * subsystem: userland-ldso
  * timing: strict
  * tier: nightly
+ * link: ldso-units
  * scenarios: [userland.ldso.units]
  */
 

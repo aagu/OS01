@@ -45,20 +45,16 @@ $(TEST_BLD)/aarch64_ram_map_stub.o: $(TEST_MOCK)/aarch64_ram_map_stub.c
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
 # Slab layout compute
-$(TEST_BLD)/test_slab_layout_compute.o: $(TEST_CASES)/test_slab_layout_compute.c \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/slab_test_stubs.o: $(TEST_MOCK)/slab_test_stubs.c \
 		$(TESTS_DIR)/kernel/include/memory/slab.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_slab_layout_compute.elf: $(TEST_BLD)/test_slab_layout_compute.o \
-		$(TEST_BLD)/slab_test_stubs.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -o $@ $^
+# test_slab_layout_compute — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_slab-layout-compute = $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC)  $(LIBC_INC)
+LINK_GROUP_slab-layout-compute = $(TEST_BLD)/slab_test_stubs.o $(LIBC_OBJS) $(MOCK_OBJS)
+
 
 
 
@@ -113,21 +109,11 @@ $(TEST_BLD)/brk_stubs.o: $(TEST_MOCK)/brk/brk_stubs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BRK_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_brk_pages.o: $(TEST_CASES)/test_brk_pages.c \
-		$(TEST_MOCK)/brk/brk_stubs.h \
-		$(TEST_INC)/mock_core.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BRK_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_brk_pages.elf: $(TEST_BLD)/test_brk_pages.o \
-		$(TEST_BLD)/brk_brk_production.o \
-		$(TEST_BLD)/vm_area_brk_production.o \
-		$(TEST_BLD)/user_vm_fault_brk_production.o \
-		$(TEST_BLD)/user_vm_cow_brk_production.o \
-		$(TEST_BLD)/user_vm_heap_brk_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(MOCK_PROFILE_mm-brk)
-	$(HOST_CC) -o $@ $^
+# test_brk_pages — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_brk-pages = $(BRK_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_brk-pages = $(TEST_BLD)/brk_brk_production.o $(TEST_BLD)/vm_area_brk_production.o $(TEST_BLD)/user_vm_fault_brk_production.o $(TEST_BLD)/user_vm_cow_brk_production.o $(TEST_BLD)/user_vm_heap_brk_production.o $(TEST_BLD)/user_resident_production.o $(MOCK_PROFILE_mm-brk)
+
 
 # SYS_brk dispatcher: the production syscall TU is linked so the
 # delegation contract is observed by running it, not by grepping it.
@@ -139,22 +125,11 @@ $(TEST_BLD)/sys_mm_production.o: $(TESTS_DIR)/kernel/syscall/sys_mm.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BRK_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_sys_brk_dispatch.o: $(TEST_CASES)/test_sys_brk_dispatch.c \
-		$(TEST_MOCK)/brk/brk_stubs.h \
-		$(TEST_INC)/mock_core.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BRK_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_sys_brk_dispatch.elf: $(TEST_BLD)/test_sys_brk_dispatch.o \
-		$(TEST_BLD)/sys_mm_production.o \
-		$(TEST_BLD)/brk_brk_production.o \
-		$(TEST_BLD)/vm_area_brk_production.o \
-		$(TEST_BLD)/user_vm_fault_brk_production.o \
-		$(TEST_BLD)/user_vm_cow_brk_production.o \
-		$(TEST_BLD)/user_vm_heap_brk_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(MOCK_PROFILE_mm-brk)
-	$(HOST_CC) -o $@ $^
+# test_sys_brk_dispatch — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_sys-brk-dispatch = $(BRK_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_sys-brk-dispatch = $(TEST_BLD)/sys_mm_production.o $(TEST_BLD)/brk_brk_production.o $(TEST_BLD)/vm_area_brk_production.o $(TEST_BLD)/user_vm_fault_brk_production.o $(TEST_BLD)/user_vm_cow_brk_production.o $(TEST_BLD)/user_vm_heap_brk_production.o $(TEST_BLD)/user_resident_production.o $(MOCK_PROFILE_mm-brk)
+
 
 # Protected ranges
 PRANGES_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
@@ -230,24 +205,11 @@ $(TEST_BLD)/pranges_stubs.o: $(TEST_MOCK)/pranges/pranges_stubs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PRANGES_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_user_protected_ranges.o: $(TEST_CASES)/test_user_protected_ranges.c \
-		$(TEST_MOCK)/pranges/pranges_stubs.h \
-		$(TEST_INC)/mock_core.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PRANGES_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_user_protected_ranges.elf: $(TEST_BLD)/test_user_protected_ranges.o \
-		$(TEST_BLD)/brk_pranges_production.o \
-		$(TEST_BLD)/mmap_pranges_production.o \
-		$(TEST_BLD)/vma_pranges_production.o \
-		$(TEST_BLD)/vm_area_pranges_production.o \
-		$(TEST_BLD)/user_vm_range_pranges_production.o \
-		$(TEST_BLD)/user_vm_fault_pranges_production.o \
-		$(TEST_BLD)/user_vm_cow_pranges_production.o \
-		$(TEST_BLD)/user_vm_heap_pranges_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(MOCK_PROFILE_mm-pranges)
-	$(HOST_CC) -o $@ $^
+# test_user_protected_ranges — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_user-protected-ranges = $(PRANGES_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_user-protected-ranges = $(TEST_BLD)/brk_pranges_production.o $(TEST_BLD)/mmap_pranges_production.o $(TEST_BLD)/vma_pranges_production.o $(TEST_BLD)/vm_area_pranges_production.o $(TEST_BLD)/user_vm_range_pranges_production.o $(TEST_BLD)/user_vm_fault_pranges_production.o $(TEST_BLD)/user_vm_cow_pranges_production.o $(TEST_BLD)/user_vm_heap_pranges_production.o $(TEST_BLD)/user_resident_production.o $(MOCK_PROFILE_mm-pranges)
+
 
 # User write COW
 UWRITE_COW_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
@@ -290,20 +252,11 @@ $(TEST_BLD)/uwrite_cow_stubs.o: $(TEST_MOCK)/uwrite_cow/uwrite_cow_stubs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UWRITE_COW_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_user_write_cow.o: $(TEST_CASES)/test_user_write_cow.c \
-		$(TEST_MOCK)/uwrite_cow/uwrite_cow_stubs.h \
-		$(TEST_INC)/mock_core.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(UWRITE_COW_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_user_write_cow.elf: $(TEST_BLD)/test_user_write_cow.o \
-		$(TEST_BLD)/uaccess_uwrite_cow_production.o \
-		$(TEST_BLD)/vm_area_uwrite_cow_production.o \
-		$(TEST_BLD)/user_vm_fault_uwrite_cow_production.o \
-		$(TEST_BLD)/user_vm_cow_uwrite_cow_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(MOCK_PROFILE_mm-uwrite-cow)
-	$(HOST_CC) -o $@ $^
+# test_user_write_cow — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_user-write-cow = $(UWRITE_COW_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_user-write-cow = $(TEST_BLD)/uaccess_uwrite_cow_production.o $(TEST_BLD)/vm_area_uwrite_cow_production.o $(TEST_BLD)/user_vm_fault_uwrite_cow_production.o $(TEST_BLD)/user_vm_cow_uwrite_cow_production.o $(TEST_BLD)/user_resident_production.o $(MOCK_PROFILE_mm-uwrite-cow)
+
 
 # PMM boot layout calculator
 PMM_BOOT_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC) \
@@ -316,14 +269,11 @@ $(TEST_BLD)/pmm_boot_production.o: $(TESTS_DIR)/kernel/memory/pmm_boot.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PMM_BOOT_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_layout.o: $(TEST_CASES)/test_page_table_layout.c \
-		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PMM_BOOT_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_layout.elf: $(TEST_BLD)/test_page_table_layout.o \
-		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
+# test_page_table_layout — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-layout = $(PMM_BOOT_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_page-table-layout = $(TEST_BLD)/pmm_boot_production.o
+
 
 .PHONY: test-page-table-layout
 test-page-table-layout: $(TEST_BLD)/test_page_table_layout.elf $(TEST_BLD)/test_page_table_runner.elf
@@ -370,35 +320,21 @@ LINK_GROUP_aarch64-device-window := \
     $(TEST_BLD)/device_window_production.o
 
 
-$(TEST_BLD)/test_early_arena.o: $(TEST_CASES)/test_early_arena.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_early_arena.elf: $(TEST_BLD)/test_early_arena.o \
-		$(TEST_BLD)/device_window_production.o \
-		$(TEST_BLD)/early_arena_production.o \
-		$(TEST_BLD)/pmm_production.o \
-		$(TEST_BLD)/pmm_arch_arm_production.o \
-		$(TEST_BLD)/aarch64_ram_map_stub.o \
-		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
+# test_early_arena — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_early-arena = $(EARLY_ARENA_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_early-arena = $(TEST_BLD)/device_window_production.o $(TEST_BLD)/early_arena_production.o $(TEST_BLD)/pmm_production.o $(TEST_BLD)/pmm_arch_arm_production.o $(TEST_BLD)/aarch64_ram_map_stub.o $(TEST_BLD)/pmm_boot_production.o
+
 
 $(TEST_BLD)/early_arena_exhaust_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/early_arena.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_early_arena_exhaust.o: $(TEST_CASES)/test_early_arena_exhaust.c \
-		$(TEST_INC)/page_table_test_runner.h \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_early_arena_exhaust.elf: $(TEST_BLD)/test_early_arena_exhaust.o $(TEST_BLD)/early_arena_exhaust_production.o $(TEST_BLD)/device_window_production.o $(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
+# test_early_arena_exhaust — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_early-arena-exhaust = $(EARLY_ARENA_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_early-arena-exhaust = $(TEST_BLD)/early_arena_exhaust_production.o $(TEST_BLD)/device_window_production.o $(TEST_BLD)/pmm_boot_production.o
+
 
 .PHONY: test-early-arena
 test-early-arena: $(TEST_BLD)/test_early_arena.elf $(TEST_BLD)/test_early_arena_exhaust.elf \
@@ -419,25 +355,11 @@ LINK_GROUP_arena-suite := \
 		$(TEST_BLD)/aarch64_ram_map_stub.o \
 		$(TEST_BLD)/pmm_boot_production.o
 
-$(TEST_BLD)/test_arena_table_base_shift.o: $(TEST_CASES)/test_arena_table_base_shift.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/runtime_tree.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_arena_table_base_shift.elf: $(TEST_BLD)/test_arena_table_base_shift.o \
-		$(TEST_BLD)/device_window_production.o \
-		$(TEST_BLD)/early_arena_production.o \
-		$(TEST_BLD)/pmm_production.o \
-		$(TEST_BLD)/pmm_arch_arm_production.o \
-		$(TEST_BLD)/aarch64_ram_map_stub.o \
-		$(TEST_BLD)/pmm_boot_production.o \
-		$(TEST_BLD)/runtime_tree_production.o
-	$(HOST_CC) -o $@ $^
+# test_arena_table_base_shift — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_arena-table-base-shift = $(EARLY_ARENA_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_arena-table-base-shift = $(TEST_BLD)/device_window_production.o $(TEST_BLD)/early_arena_production.o $(TEST_BLD)/pmm_production.o $(TEST_BLD)/pmm_arch_arm_production.o $(TEST_BLD)/aarch64_ram_map_stub.o $(TEST_BLD)/pmm_boot_production.o $(TEST_BLD)/runtime_tree_production.o
+
 
 # Runtime page-table tree builder
 RUNTIME_TREE_HOST_CFLAGS := $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(KERNEL_INC) \
@@ -452,16 +374,11 @@ $(TEST_BLD)/runtime_tree_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RUNTIME_TREE_HOST_CFLAGS) -Wframe-larger-than=1024 -Werror=frame-larger-than -c $< -o $@
 
-$(TEST_BLD)/test_page_table_tree.o: $(TEST_CASES)/test_page_table_tree.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/runtime_tree.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(RUNTIME_TREE_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_tree.elf: $(TEST_BLD)/test_page_table_tree.o \
-		$(TEST_BLD)/runtime_tree_production.o $(TEST_BLD)/device_window_production.o
-	$(HOST_CC) -o $@ $^
+# test_page_table_tree — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-tree = $(RUNTIME_TREE_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_page-table-tree = $(TEST_BLD)/runtime_tree_production.o $(TEST_BLD)/device_window_production.o
+
 
 .PHONY: test-page-table-tree
 test-page-table-tree: $(TEST_BLD)/test_page_table_tree.elf
@@ -480,18 +397,11 @@ $(TEST_BLD)/boot_direct_map_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PT_CONTRACT_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_contract.o: $(TEST_CASES)/test_page_table_contract.c \
-		$(TESTS_DIR)/kernel/include/arch/boot_memory.h \
-		$(TESTS_DIR)/kernel/include/memory/memory.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PT_CONTRACT_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_contract.elf: $(TEST_BLD)/test_page_table_contract.o \
-		$(TEST_BLD)/boot_direct_map_production.o
-	$(HOST_CC) -o $@ $^
+# test_page_table_contract — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-contract = $(PT_CONTRACT_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_page-table-contract = $(TEST_BLD)/boot_direct_map_production.o
+
 
 .PHONY: test-page-table-contract-x86
 test-page-table-contract-x86: $(TEST_BLD)/test_page_table_contract.elf $(TEST_BLD)/test_page_table_vmm.elf \
@@ -505,12 +415,12 @@ $(TEST_BLD)/page_table_vmm_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PT_CONTRACT_HOST_CFLAGS) $(LIBC_INC) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_page_table_vmm.o: $(TEST_CASES)/test_page_table_vmm.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PT_CONTRACT_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_vmm.elf: $(TEST_BLD)/test_page_table_vmm.o $(TEST_BLD)/page_table_vmm_production.o
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=calloc -o $@ $^
+# test_page_table_vmm — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-vmm = $(PT_CONTRACT_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_page-table-vmm = $(TEST_BLD)/page_table_vmm_production.o
+LINK_LDFLAGS_page-table-vmm = -Wl,--gc-sections -Wl,--wrap=calloc
+
 
 # aarch64 page table install & root publish
 PT_A64_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -DOS01_SELFTEST=1 -I$(TEST_MOCK)/page_table_aarch64_include -I$(TEST_MOCK)/page_table_include $(KERNEL_INC)
@@ -541,24 +451,24 @@ $(TEST_BLD)/page_table_smoke_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memo
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PT_A64_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_cleanup.o: $(TEST_CASES)/test_page_table_cleanup.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PT_A64_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_cleanup.elf: $(TEST_BLD)/test_page_table_cleanup.o $(TEST_BLD)/page_table_smoke_production.o
-	$(HOST_CC) -no-pie -o $@ $^
+# test_page_table_cleanup — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-cleanup = $(PT_A64_CFLAGS)
+LINK_GROUP_page-table-cleanup = $(TEST_BLD)/page_table_smoke_production.o
+LINK_LDFLAGS_page-table-cleanup = -no-pie
+
 
 # Page table publish
 $(TEST_BLD)/page_table_selftest_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/page_table_selftest.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -DOS01_SELFTEST=1 $(PMM_SHADOW_INC) -I$(TEST_MOCK)/page_table_aarch64_include -I$(TEST_MOCK)/page_table_include $(KERNEL_INC) -ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_page_table_publish.o: $(TEST_CASES)/test_page_table_publish.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PT_A64_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_publish.elf: $(TEST_BLD)/test_page_table_publish.o $(TEST_BLD)/page_table_selftest_production.o $(TEST_BLD)/device_window_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_page_table_publish — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-publish = $(PT_A64_CFLAGS)
+LINK_GROUP_page-table-publish = $(TEST_BLD)/page_table_selftest_production.o $(TEST_BLD)/device_window_production.o
+LINK_LDFLAGS_page-table-publish = -Wl,--gc-sections
+
 
 .PHONY: test-page-table-publish
 test-page-table-publish: $(TEST_BLD)/test_page_table_publish.elf
@@ -568,46 +478,20 @@ test-page-table-publish: $(TEST_BLD)/test_page_table_publish.elf
 VMM_AUDIT_CFLAGS := $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
                     -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h
 
-$(TEST_BLD)/test_vmm_standalone_suite.o: \
-		$(TEST_CASES)/test_vmm_standalone_suite.c \
-		$(TESTS_DIR)/kernel/memory/slab.c \
-		$(TESTS_DIR)/kernel/arch/x86_64/memory/vmm.c \
-		$(TESTS_DIR)/kernel/memory/tlb.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/memory/early_arena.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/memory/page_table.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/intr/ipi.c \
-		$(TESTS_DIR)/kernel/Makefile \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/boot/shootdown_probe.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VMM_AUDIT_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_vmm_standalone_suite.elf: \
-		$(TEST_BLD)/test_vmm_standalone_suite.o
-	$(HOST_CC) -o $@ $^
+# test_vmm_standalone_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_vmm-standalone-suite = $(VMM_AUDIT_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
+
 
 .PHONY: test_vmm_standalone_suite
 test_vmm_standalone_suite: $(TEST_BLD)/test_vmm_standalone_suite.elf
 	$<
 
 # Public VMM header contract (kept isolated without -include test_platform.h)
-$(TEST_BLD)/test_vmm_semantic_header.o: \
-		$(TEST_CASES)/test_vmm_semantic_header.c \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h \
-		$(TESTS_DIR)/kernel/include/memory/memory.h \
-		$(TESTS_DIR)/kernel/include/memory/vma.h \
-		$(TESTS_DIR)/kernel/include/arch/mmu.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/vmm.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/mmu.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/pte.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/pte_bits.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC) \
-		-c $< -o $@
 
-$(TEST_BLD)/test_vmm_semantic_header.elf: $(TEST_BLD)/test_vmm_semantic_header.o
-	$(HOST_CC) -o $@ $^
+# test_vmm_semantic_header — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_vmm-semantic-header = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
+
 
 .PHONY: test_vmm_semantic_header
 test_vmm_semantic_header: $(TEST_BLD)/test_vmm_semantic_header.elf
@@ -624,21 +508,12 @@ $(TEST_BLD)/x86_vmm_backend_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory
 		-DARCH_PAGE_OFFSET=0 \
 		-ffunction-sections -fdata-sections -c $< -o $@
 
-$(TEST_BLD)/test_x86_vmm_backend.o: $(TEST_CASES)/test_x86_vmm_backend.c \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/pte.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/pte_bits.h \
-		$(TESTS_DIR)/kernel/include/arch/mmu.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PT_CONTRACT_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-		-DARCH_PAGE_OFFSET=0 \
-		-c $< -o $@
 
-$(TEST_BLD)/test_x86_vmm_backend.elf: \
-		$(TEST_BLD)/test_x86_vmm_backend.o \
-		$(TEST_BLD)/x86_vmm_backend_production.o \
-		$(TEST_BLD)/user_resident_production.o
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=calloc -o $@ $^
+# test_x86_vmm_backend — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_x86-vmm-backend = $(PT_CONTRACT_HOST_CFLAGS)  $(LIBC_INC) -DARCH_PAGE_OFFSET=0
+LINK_GROUP_x86-vmm-backend = $(TEST_BLD)/x86_vmm_backend_production.o $(TEST_BLD)/user_resident_production.o
+LINK_LDFLAGS_x86-vmm-backend = -Wl,--gc-sections -Wl,--wrap=calloc
+
 
 # aarch64 page table primitives & backend
 AARCH64_PT_SW_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
@@ -656,19 +531,11 @@ $(TEST_BLD)/aarch64_pt_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_pt_suite.o: $(TEST_CASES)/test_aarch64_pt_suite.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
-		$(TESTS_DIR)/kernel/include/arch/spinlock.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_pt_suite.elf: \
-		$(TEST_BLD)/test_aarch64_pt_suite.o \
-		$(TEST_BLD)/aarch64_pt_production.o
-	$(HOST_CC) -o $@ $^
+# test_aarch64_pt_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-pt-suite = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
+LINK_GROUP_aarch64-pt-suite = $(TEST_BLD)/aarch64_pt_production.o
+
 
 .PHONY: test_aarch64_pt_suite
 test_aarch64_pt_suite: $(TEST_BLD)/test_aarch64_pt_suite.elf
@@ -696,15 +563,6 @@ $(TEST_BLD)/user_vm_leaf_backend_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_backend_4k.o: $(TEST_CASES)/test_aarch64_backend_4k.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/user_vm_leaf.h \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
 
 # The shared bounded writer, compiled against THIS fixture's
 # ARCH_PAGE_OFFSET so Phy_To_Virt() lands in the same direct-map
@@ -717,14 +575,11 @@ $(TEST_BLD)/user_stack_backend_4k_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_backend_4k.elf: \
-		$(TEST_BLD)/test_aarch64_backend_4k.o \
-		$(TEST_BLD)/aarch64_pt_production.o \
-		$(TEST_BLD)/vmm_backend_production.o \
-		$(TEST_BLD)/user_vm_leaf_backend_production.o \
-		$(TEST_BLD)/user_stack_backend_4k_production.o \
-		$(TEST_BLD)/vmm_gate_test_stubs.o
-	$(HOST_CC) -Wl,--wrap=aarch64_pt_replace_4k -o $@ $^
+# test_aarch64_backend_4k — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-backend-4k = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
+LINK_GROUP_aarch64-backend-4k = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/vmm_backend_production.o $(TEST_BLD)/user_vm_leaf_backend_production.o $(TEST_BLD)/user_stack_backend_4k_production.o $(TEST_BLD)/vmm_gate_test_stubs.o
+LINK_LDFLAGS_aarch64-backend-4k = -Wl,--wrap=aarch64_pt_replace_4k
+
 
 .PHONY: test_aarch64_backend_4k
 test_aarch64_backend_4k: $(TEST_BLD)/test_aarch64_backend_4k.elf
@@ -810,15 +665,6 @@ $(TEST_BLD)/shared_backing_production.o: $(TESTS_DIR)/kernel/memory/shared_backi
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -pthread -c $< -o $@
 
-$(TEST_BLD)/test_user_vm.o: $(TEST_CASES)/test_user_vm.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/user_vm_leaf.h \
-		$(TESTS_DIR)/kernel/include/memory/vma.h \
-		$(TESTS_DIR)/kernel/include/memory/shared_backing.h \
-		$(TEST_MOCK)/user_vm_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -pthread \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
 
 $(TEST_BLD)/user_vm_fault_production.o: $(TESTS_DIR)/kernel/memory/user_vm_fault.c \
 		$(TESTS_DIR)/kernel/include/memory/user_vm_fault.h \
@@ -843,21 +689,11 @@ $(TEST_BLD)/user_vm_heap_production.o: $(TESTS_DIR)/kernel/memory/user_vm_heap.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(USER_VM_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_user_vm.elf: \
-		$(TEST_BLD)/test_user_vm.o \
-		$(TEST_BLD)/user_vm_policy_production.o \
-		$(TEST_BLD)/user_vm_fork_production.o \
-		$(TEST_BLD)/vm_area_user_vm_production.o \
-		$(TEST_BLD)/user_vm_range_production.o \
-		$(TEST_BLD)/user_vm_fault_production.o \
-		$(TEST_BLD)/user_vm_cow_production.o \
-		$(TEST_BLD)/user_vm_heap_production.o \
-		$(TEST_BLD)/user_vm_transaction_production.o \
-		$(TEST_BLD)/user_vm_leaf_production.o \
-		$(TEST_BLD)/shared_backing_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(TEST_BLD)/user_vm_runtime.o
-	$(HOST_CC) -pthread -o $@ $^
+# test_user_vm — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_user-vm = $(USER_VM_HOST_CFLAGS) -pthread -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
+LINK_GROUP_user-vm = $(TEST_BLD)/user_vm_policy_production.o $(TEST_BLD)/user_vm_fork_production.o $(TEST_BLD)/vm_area_user_vm_production.o $(TEST_BLD)/user_vm_range_production.o $(TEST_BLD)/user_vm_fault_production.o $(TEST_BLD)/user_vm_cow_production.o $(TEST_BLD)/user_vm_heap_production.o $(TEST_BLD)/user_vm_transaction_production.o $(TEST_BLD)/user_vm_leaf_production.o $(TEST_BLD)/shared_backing_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/user_vm_runtime.o
+LINK_LDFLAGS_user-vm = -pthread
+
 
 .PHONY: test-user-vm
 test-user-vm: $(TEST_BLD)/test_user_vm.elf
@@ -884,17 +720,11 @@ $(TEST_BLD)/tlb_production.o: $(TESTS_DIR)/kernel/memory/tlb.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(TLB_SD_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_vmm_ack_wraparound.o: \
-		$(TEST_CASES)/test_vmm_ack_wraparound.c \
-		$(TEST_MOCK)/tlb_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(TLB_SD_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_vmm_ack_wraparound.elf: \
-		$(TEST_BLD)/test_vmm_ack_wraparound.o \
-		$(TEST_BLD)/tlb_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_vmm_ack_wraparound — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_vmm-ack-wraparound = $(TLB_SD_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC)
+LINK_GROUP_vmm-ack-wraparound = $(TEST_BLD)/tlb_production.o $(TEST_BLD)/cpumask_production.o
+
 
 .PHONY: test_vmm_ack_wraparound
 test_vmm_ack_wraparound: $(TEST_BLD)/test_vmm_ack_wraparound.elf
@@ -911,17 +741,11 @@ $(TEST_BLD)/vmm_gate_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/vmm_g
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VMM_GATE_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_foundational_primitives.o: $(TEST_CASES)/test_foundational_primitives.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_gate.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/dtb.h \
-		$(TEST_MOCK)/vmm_gate_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VMM_GATE_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_foundational_primitives.elf: $(TEST_BLD)/test_foundational_primitives.o \
-		$(TEST_BLD)/vmm_gate_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_foundational_primitives — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_foundational-primitives = $(VMM_GATE_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_foundational-primitives = $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/cpumask_production.o
+
 
 # Also linked into the four arch_vmm_* backend ELFs (aarch64 M4 plan
 # Task 2): supplies the user-mm ownership/runtime/busy and
@@ -937,22 +761,11 @@ test_foundational_primitives: $(TEST_BLD)/test_foundational_primitives.elf
 	$<
 
 # aarch64 pt split
-$(TEST_BLD)/test_aarch64_pt_split.o: $(TEST_CASES)/test_aarch64_pt_split.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_gate.h \
-		$(TESTS_DIR)/kernel/include/arch/spinlock.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_pt_split.elf: $(TEST_BLD)/test_aarch64_pt_split.o \
-		$(TEST_BLD)/aarch64_pt_production.o \
-		$(TEST_BLD)/vmm_gate_production.o \
-		$(TEST_BLD)/vmm_gate_test_stubs.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_aarch64_pt_split — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-pt-split = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
+LINK_GROUP_aarch64-pt-split = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
+
 
 .PHONY: test-aarch64-pt-split
 test-aarch64-pt-split: $(TEST_BLD)/test_aarch64_pt_split.elf
@@ -1106,28 +919,11 @@ $(TEST_BLD)/aslr_mmap_common_aslr_production.o: $(TESTS_DIR)/kernel/memory/aslr.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_MMAP_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_x86_aslr_mmap.o: $(TEST_CASES)/test_x86_aslr_mmap.c \
-		$(TEST_MOCK)/lifecycle/lifecycle_stubs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/aslr.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/user_layout.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(ASLR_MMAP_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_x86_aslr_mmap.elf: $(TEST_BLD)/test_x86_aslr_mmap.o \
-		$(TEST_BLD)/aslr_mmap_aslr_production.o \
-		$(TEST_BLD)/aslr_mmap_common_aslr_production.o \
-		$(TEST_BLD)/mmap_lifecycle_production.o \
-		$(TEST_BLD)/brk_lifecycle_production.o \
-		$(TEST_BLD)/vma_production.o \
-		$(TEST_BLD)/vm_area_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_range_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_fault_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_cow_lifecycle_production.o \
-		$(TEST_BLD)/user_vm_heap_lifecycle_production.o \
-		$(TEST_BLD)/mm_production.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(TEST_BLD)/lifecycle_stubs.o
-	$(HOST_CC) -o $@ $^
+# test_x86_aslr_mmap — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_x86-aslr-mmap = $(ASLR_MMAP_HOST_CFLAGS)
+LINK_GROUP_x86-aslr-mmap = $(TEST_BLD)/aslr_mmap_aslr_production.o $(TEST_BLD)/aslr_mmap_common_aslr_production.o $(TEST_BLD)/mmap_lifecycle_production.o $(TEST_BLD)/brk_lifecycle_production.o $(TEST_BLD)/vma_production.o $(TEST_BLD)/vm_area_lifecycle_production.o $(TEST_BLD)/user_vm_range_lifecycle_production.o $(TEST_BLD)/user_vm_fault_lifecycle_production.o $(TEST_BLD)/user_vm_cow_lifecycle_production.o $(TEST_BLD)/user_vm_heap_lifecycle_production.o $(TEST_BLD)/mm_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/lifecycle_stubs.o
+
 
 # AArch64 PCIe DTB topology parser (Phase-1)
 $(TEST_BLD)/aarch64_dtb_pcie_production.o: \

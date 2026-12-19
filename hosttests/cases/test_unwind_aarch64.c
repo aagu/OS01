@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: pr
+ * link: unwind-aarch64
+ * framework: none
  * scenarios: [intr.unwind_aarch64.unit]
  */
 #include <test_framework.h>

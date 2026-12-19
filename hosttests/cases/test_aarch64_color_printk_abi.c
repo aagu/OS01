@@ -4,6 +4,8 @@
  * subsystem: libc
  * timing: strict
  * tier: nightly
+ * link: aarch64-color-printk-abi
+ * framework: none
  * scenarios: []
  */
 /*

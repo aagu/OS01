@@ -4,6 +4,8 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: vmm-semantic-header
+ * framework: none
  * scenarios: []
  */
 /*

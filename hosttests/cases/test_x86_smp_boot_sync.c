@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: x86-smp-boot-sync
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_x86_smp_boot_sync.c — BOOT-1 bounded wait helper.

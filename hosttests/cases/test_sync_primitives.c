@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: sync-primitives
+ * framework: none
  * scenarios: []
  */
 #include "test_framework.h"

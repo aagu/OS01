@@ -97,37 +97,22 @@ LINK_GROUP_libc-stdio-suite := $(LIBC_OBJS) \
 		$(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/stdio_test_shims.o
 
 # stdio-registry cap / fdopen / slot-reuse tests
-$(TEST_BLD)/test_libc_stdio_registry.o: $(TEST_CASES)/test_libc_stdio_registry.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_stdio_registry.elf: \
-		$(TEST_BLD)/test_libc_stdio_registry.o \
-		$(TEST_BLD)/libc_stdio_file.o \
-		$(TEST_BLD)/libc_stdio_extras.o \
-		$(TEST_BLD)/libc_vsprintf.o \
-		$(TEST_BLD)/libc_printf.o \
-		$(TEST_BLD)/libc_floatconv.o \
-		$(TEST_BLD)/stdio_test_shims.o
-	$(HOST_CC) -o $@ $^
+# test_libc_stdio_registry — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-stdio-registry = $(HOST_CFLAGS) -I$(TEST_MOCK)  $(LIBC_INC)
+LINK_GROUP_libc-stdio-registry = $(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/libc_stdio_extras.o $(TEST_BLD)/libc_vsprintf.o $(TEST_BLD)/libc_printf.o $(TEST_BLD)/libc_floatconv.o $(TEST_BLD)/stdio_test_shims.o
+
 
 .PHONY: test-libc-stdio-registry
 test-libc-stdio-registry: $(TEST_BLD)/test_libc_stdio_registry.elf
 	$<
 
 # fread/fwrite stream-validation test
-$(TEST_BLD)/test_libc_fread_fwrite_validate.o: $(TEST_CASES)/test_libc_fread_fwrite_validate.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_fread_fwrite_validate.elf: \
-		$(TEST_BLD)/test_libc_fread_fwrite_validate.o \
-		$(TEST_BLD)/libc_stdio_file.o \
-		$(TEST_BLD)/libc_vsprintf.o \
-		$(TEST_BLD)/libc_printf.o \
-		$(TEST_BLD)/libc_floatconv.o \
-		$(TEST_BLD)/stdio_test_shims.o
-	$(HOST_CC) -o $@ $^
+# test_libc_fread_fwrite_validate — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-fread-fwrite-validate = $(HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_libc-fread-fwrite-validate = $(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/libc_vsprintf.o $(TEST_BLD)/libc_printf.o $(TEST_BLD)/libc_floatconv.o $(TEST_BLD)/stdio_test_shims.o
+
 
 .PHONY: test-libc-fread-fwrite-validate
 test-libc-fread-fwrite-validate: $(TEST_BLD)/test_libc_fread_fwrite_validate.elf
@@ -137,11 +122,6 @@ test-libc-fread-fwrite-validate: $(TEST_BLD)/test_libc_fread_fwrite_validate.elf
 PRINTK_ABI_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) \
 	-I$(TEST_MOCK)/aarch64_color_printk $(KERNEL_INC)
 
-$(TEST_BLD)/test_aarch64_color_printk_abi.o: $(TEST_CASES)/test_aarch64_color_printk_abi.c \
-		$(TESTS_DIR)/kernel/include/core/printk.h \
-		$(TESTS_DIR)/shared/include/core/bootinfo.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PRINTK_ABI_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/printk_production.o: \
 		$(TESTS_DIR)/kernel/core/printk.c \
@@ -200,12 +180,10 @@ $(TEST_BLD)/printk_capture.o: $(TEST_MOCK)/aarch64_color_printk/printk_capture.c
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) \
 		-I$(TEST_MOCK)/aarch64_color_printk $(KERNEL_INC) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_color_printk_abi.elf: \
-		$(TEST_BLD)/test_aarch64_color_printk_abi.o \
-		$(TEST_BLD)/printk_production.o \
-		$(TEST_BLD)/printk_capture.o \
-		| check-printk-fb-writer-lease-capability
-	$(HOST_CC) -o $@ $^
+# test_aarch64_color_printk_abi — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-color-printk-abi = $(PRINTK_ABI_HOST_CFLAGS)
+LINK_GROUP_aarch64-color-printk-abi = $(TEST_BLD)/printk_production.o $(TEST_BLD)/printk_capture.o | check-printk-fb-writer-lease-capability
+
 
 .PHONY: test-aarch64-color-printk-abi
 test-aarch64-color-printk-abi: $(TEST_BLD)/test_aarch64_color_printk_abi.elf
@@ -273,17 +251,11 @@ test-libc-api: $(TEST_BLD)/test_libc_api.elf
 # the production allocator grows its heap with SYS_brk, and the test
 # translation unit supplies the syscall boundary (host_test_syscall) plus
 # the ENOMEM growth fault injection.
-$(TEST_BLD)/test_libc_alloc.o: $(TEST_CASES)/test_libc_alloc.c \
-		$(TEST_MOCK)/libc_heap_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(OS01_LIBC_PREFIX_CFLAGS) \
-		$(OS01_LIBC_ALLOC_PREFIX_DEFS) $(FRAMEWORK_INC) $(LIBC_INC) \
-		-I$(TEST_MOCK) -c $< -o $@
 
-$(TEST_BLD)/test_libc_alloc.elf: $(TEST_BLD)/test_libc_alloc.o \
-		$(OS01_LIBC_PREFIX_OBJS) $(OS01_LIBC_ALLOC_OBJS)
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) -o $@ $^
+# test_libc_alloc — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-alloc = $(HOST_CFLAGS) $(OS01_LIBC_PREFIX_CFLAGS) $(OS01_LIBC_ALLOC_PREFIX_DEFS)  $(LIBC_INC) -I$(TEST_MOCK)
+LINK_GROUP_libc-alloc = $(OS01_LIBC_PREFIX_OBJS) $(OS01_LIBC_ALLOC_OBJS)
+
 
 .PHONY: test-libc-alloc
 test-libc-alloc: $(TEST_BLD)/test_libc_alloc.elf
@@ -321,15 +293,11 @@ $(OS01_LIBC_ENV_DIR)/%.o: $(LIBC_SRC)/stdlib/%.c
 	$(HOST_CC) $(HOST_CFLAGS) $(OS01_LIBC_ENV_PREFIX_DEFS) \
 		$(OS01_LIBC_ENV_ALLOC_DEFS) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_environ.o: $(TEST_CASES)/test_libc_environ.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(OS01_LIBC_ENV_PREFIX_DEFS) \
-		$(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_environ.elf: $(TEST_BLD)/test_libc_environ.o \
-		$(OS01_LIBC_ENV_OBJS)
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) -o $@ $^
+# test_libc_environ — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-environ = $(HOST_CFLAGS) $(OS01_LIBC_ENV_PREFIX_DEFS)  $(LIBC_INC)
+LINK_GROUP_libc-environ = $(OS01_LIBC_ENV_OBJS)
+
 
 .PHONY: test-libc-environ
 test-libc-environ: $(TEST_BLD)/test_libc_environ.elf
@@ -357,15 +325,11 @@ $(OS01_LIBC_SHUTDOWN_DIR)/%.o: $(LIBC_SRC)/unistd/%.c
 	@mkdir -p $(OS01_LIBC_SHUTDOWN_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) $(OS01_LIBC_SHUTDOWN_PREFIX_DEFS) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_shutdown.o: $(TEST_CASES)/test_libc_shutdown.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(OS01_LIBC_SHUTDOWN_PREFIX_DEFS) \
-		$(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_shutdown.elf: $(TEST_BLD)/test_libc_shutdown.o \
-		$(OS01_LIBC_SHUTDOWN_OBJS)
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) -o $@ $^
+# test_libc_shutdown — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-shutdown = $(HOST_CFLAGS) $(OS01_LIBC_SHUTDOWN_PREFIX_DEFS)  $(LIBC_INC)
+LINK_GROUP_libc-shutdown = $(OS01_LIBC_SHUTDOWN_OBJS)
+
 
 .PHONY: test-libc-shutdown
 test-libc-shutdown: $(TEST_BLD)/test_libc_shutdown.elf
@@ -412,15 +376,11 @@ $(TEST_BLD)/libc_stream_runtime.o: $(TEST_MOCK)/libc_stream_runtime.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_MOCK) -I$(TEST_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_stream_state.o: $(TEST_CASES)/test_libc_stream_state.c \
-		$(TEST_MOCK)/libc_stream_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TEST_MOCK) -c $< -o $@
 
-$(TEST_BLD)/test_libc_stream_state.elf: $(TEST_BLD)/test_libc_stream_state.o \
-		$(OS01_LIBC_STREAM_OBJS) \
-		$(TEST_BLD)/libc_stream_runtime.o
-	$(HOST_CC) -o $@ $^
+# test_libc_stream_state — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-stream-state = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
+LINK_GROUP_libc-stream-state = $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
+
 
 .PHONY: test-libc-stream-state
 test-libc-stream-state: $(TEST_BLD)/test_libc_stream_state.elf
@@ -440,17 +400,11 @@ $(OS01_LIBC_STREAM_DIR)/fcntl.o: $(LIBC_SRC)/unistd/fcntl.c
 	@mkdir -p $(OS01_LIBC_STREAM_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_stdio_io.o: $(TEST_CASES)/test_libc_stdio_io.c \
-        $(TEST_MOCK)/libc_stream_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TEST_MOCK) -c $< -o $@
 
-$(TEST_BLD)/test_libc_stdio_io.elf: $(TEST_BLD)/test_libc_stdio_io.o \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(OS01_LIBC_STREAM_DIR)/vasprintf.o \
-        $(OS01_LIBC_STREAM_DIR)/fcntl.o \
-        $(TEST_BLD)/libc_stream_runtime.o
-	$(HOST_CC) -o $@ $^
+# test_libc_stdio_io — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-stdio-io = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
+LINK_GROUP_libc-stdio-io = $(OS01_LIBC_STREAM_OBJS) $(OS01_LIBC_STREAM_DIR)/vasprintf.o $(OS01_LIBC_STREAM_DIR)/fcntl.o $(TEST_BLD)/libc_stream_runtime.o
+
 
 .PHONY: test-libc-stdio-io
 test-libc-stdio-io: $(TEST_BLD)/test_libc_stdio_io.elf
@@ -469,18 +423,12 @@ $(OS01_LIBC_STREAM_DIR)/getdelim.o: $(LIBC_SRC)/stdio/getdelim.c
 	@mkdir -p $(OS01_LIBC_STREAM_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_line.o: $(TEST_CASES)/test_libc_line.c \
-        $(TEST_MOCK)/libc_stream_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TEST_MOCK) -c $< -o $@
 
-$(TEST_BLD)/test_libc_line.elf: $(TEST_BLD)/test_libc_line.o \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(OS01_LIBC_STREAM_DIR)/vasprintf.o \
-        $(OS01_LIBC_STREAM_DIR)/fcntl.o \
-        $(OS01_LIBC_STREAM_DIR)/getdelim.o \
-        $(TEST_BLD)/libc_stream_runtime.o
-	$(HOST_CC) -Wl,--wrap=malloc -Wl,--wrap=realloc -o $@ $^
+# test_libc_line — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-line = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
+LINK_GROUP_libc-line = $(OS01_LIBC_STREAM_OBJS) $(OS01_LIBC_STREAM_DIR)/vasprintf.o $(OS01_LIBC_STREAM_DIR)/fcntl.o $(OS01_LIBC_STREAM_DIR)/getdelim.o $(TEST_BLD)/libc_stream_runtime.o
+LINK_LDFLAGS_libc-line = -Wl,--wrap=malloc -Wl,--wrap=realloc
+
 
 .PHONY: test-libc-line
 test-libc-line: $(TEST_BLD)/test_libc_line.elf
@@ -499,21 +447,12 @@ $(OS01_LIBC_STREAM_DIR)/lseek.o: $(LIBC_SRC)/unistd/lseek.c
 	@mkdir -p $(OS01_LIBC_STREAM_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_libc_stdio_format.o: $(TEST_CASES)/test_libc_stdio_format.c \
-        $(TEST_MOCK)/libc_stream_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TEST_MOCK) -c $< -o $@
 
-$(TEST_BLD)/test_libc_stdio_format.elf: $(TEST_BLD)/test_libc_stdio_format.o \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(OS01_LIBC_STREAM_DIR)/fcntl.o \
-        $(OS01_LIBC_STREAM_DIR)/getdelim.o \
-        $(OS01_LIBC_STREAM_DIR)/vasprintf.o \
-        $(OS01_LIBC_STREAM_DIR)/asprintf.o \
-        $(OS01_LIBC_STREAM_DIR)/stdio_seek.o \
-        $(OS01_LIBC_STREAM_DIR)/lseek.o \
-        $(TEST_BLD)/libc_stream_runtime.o
-	$(HOST_CC) -Wl,--wrap=malloc -o $@ $^
+# test_libc_stdio_format — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-stdio-format = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
+LINK_GROUP_libc-stdio-format = $(OS01_LIBC_STREAM_OBJS) $(OS01_LIBC_STREAM_DIR)/fcntl.o $(OS01_LIBC_STREAM_DIR)/getdelim.o $(OS01_LIBC_STREAM_DIR)/vasprintf.o $(OS01_LIBC_STREAM_DIR)/asprintf.o $(OS01_LIBC_STREAM_DIR)/stdio_seek.o $(OS01_LIBC_STREAM_DIR)/lseek.o $(TEST_BLD)/libc_stream_runtime.o
+LINK_LDFLAGS_libc-stdio-format = -Wl,--wrap=malloc
+
 
 .PHONY: test-libc-stdio-format
 test-libc-stdio-format: $(TEST_BLD)/test_libc_stdio_format.elf
@@ -871,24 +810,11 @@ PATH_TEST_CFLAGS := $(HOST_CFLAGS) $(OS01_LIBC_REMOVE_PREFIX_DEFS) \
     $(FRAMEWORK_INC) $(LIBC_INC) \
     -I$(TEST_MOCK)
 
-$(TEST_BLD)/test_libc_path.o: $(TEST_CASES)/test_libc_path.c \
-        $(TEST_MOCK)/libc_path_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PATH_TEST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_libc_path.elf: $(TEST_BLD)/test_libc_path.o \
-        $(TEST_BLD)/user-int/realpath.o \
-        $(TEST_BLD)/user-int/execl.o \
-        $(TEST_BLD)/user-int/execve.o \
-        $(TEST_BLD)/user-int/lstat.o \
-        $(TEST_BLD)/user-int/stat.o \
-        $(TEST_BLD)/user-int/readlink.o \
-        $(TEST_BLD)/user-int/getcwd.o \
-        $(OS01_LIBC_REMOVE_OBJS) \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(TEST_BLD)/libc_stream_runtime.o \
-        $(TEST_BLD)/libc_path_runtime.o
-	$(HOST_CC) -o $@ $^
+# test_libc_path — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-path = $(PATH_TEST_CFLAGS)
+LINK_GROUP_libc-path = $(TEST_BLD)/user-int/realpath.o $(TEST_BLD)/user-int/execl.o $(TEST_BLD)/user-int/execve.o $(TEST_BLD)/user-int/lstat.o $(TEST_BLD)/user-int/stat.o $(TEST_BLD)/user-int/readlink.o $(TEST_BLD)/user-int/getcwd.o $(OS01_LIBC_REMOVE_OBJS) $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o $(TEST_BLD)/libc_path_runtime.o
+
 
 .PHONY: test-libc-path
 test-libc-path: $(TEST_BLD)/test_libc_path.elf
@@ -932,25 +858,16 @@ $(TEST_BLD)/libc_dir_runtime.o: $(TEST_MOCK)/libc_dir_runtime.c \
 DIR_TEST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
     -I$(TEST_MOCK)
 
-$(TEST_BLD)/test_libc_dir.o: $(TEST_CASES)/test_libc_dir.c \
-        $(TEST_MOCK)/libc_dir_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(DIR_TEST_CFLAGS) -c $< -o $@
 
 # The malloc/realloc/free of the libc are interposed with the linker's
 # --wrap so that an allocation failure can be injected at a chosen point
 # (the group counts the live allocations to prove that the failure path
 # releases everything it took).
-$(TEST_BLD)/test_libc_dir.elf: $(TEST_BLD)/test_libc_dir.o \
-        $(TEST_BLD)/user-int/dirent.o \
-        $(TEST_BLD)/user-int/scandir.o \
-        $(TEST_BLD)/user-int/fstat.o \
-        $(TEST_BLD)/user-int/open.o \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(TEST_BLD)/libc_stream_runtime.o \
-        $(TEST_BLD)/libc_dir_runtime.o
-	$(HOST_CC) -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=free \
-	    -o $@ $^
+# test_libc_dir — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-dir = $(DIR_TEST_CFLAGS)
+LINK_GROUP_libc-dir = $(TEST_BLD)/user-int/dirent.o $(TEST_BLD)/user-int/scandir.o $(TEST_BLD)/user-int/fstat.o $(TEST_BLD)/user-int/open.o $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o $(TEST_BLD)/libc_dir_runtime.o
+LINK_LDFLAGS_libc-dir = -Wl,--wrap=malloc -Wl,--wrap=realloc -Wl,--wrap=free
+
 
 .PHONY: test-libc-dir
 test-libc-dir: $(TEST_BLD)/test_libc_dir.elf

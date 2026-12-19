@@ -4,6 +4,7 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: irq-capacity
  * scenarios: []
  */
 #include <test_framework.h>

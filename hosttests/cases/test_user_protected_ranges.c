@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: user-protected-ranges
  * mock: mm-pranges
  * isolation: none
  * scenarios: []

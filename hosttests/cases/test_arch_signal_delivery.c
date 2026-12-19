@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: arch-signal-delivery
+ * framework: none
  * isolation: none
  * scenarios: []
  */

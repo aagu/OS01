@@ -4,6 +4,7 @@
  * subsystem: display
  * timing: strict
  * tier: nightly
+ * link: bga-resolution
  * scenarios: []
  */
 /*

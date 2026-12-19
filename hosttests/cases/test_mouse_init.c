@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: mouse-init
+ * framework: none
  * scenarios: []
  */
 #include <stdint.h>

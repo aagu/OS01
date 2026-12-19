@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: pr
+ * link: x86-aslr-exec
+ * framework: none
  * isolation: none
  * scenarios: [memory.aslr.x86_exec]
  */

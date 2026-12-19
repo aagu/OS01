@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: i8042-demux
+ * framework: none
  * scenarios: []
  */
 /* test_i8042_demux.c — PS/2 mouse driver Task 4 hosttest (RED first).
