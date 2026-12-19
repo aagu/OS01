@@ -13,6 +13,7 @@
  */
 
 #include <selftest/boot_services_fixture.h>
+#include <selftest/ktest.h>
 #include <arch/cpu.h>
 #include <core/boot_failure.h>
 #include <fs/vfs.h>
@@ -34,6 +35,9 @@ static uint32_t s_snap_window_open = 0;
 
 void boot5_test_arm(void)
 {
+    if (!KTEST_FAILPOINT("boot.services.overlap")) {
+        return;
+    }
     log_info("[boot-5-test] variant=boot-services-overlap\n");
     __atomic_store_n(&s_armed, 1, __ATOMIC_RELEASE);
 }
@@ -70,6 +74,9 @@ void boot5_test_fs_locked(void)
 
 void boot5_test_after_init(void)
 {
+    if (!__atomic_load_n(&s_armed, __ATOMIC_ACQUIRE)) {
+        return;
+    }
     uint64_t deadline = jiffies + 200; /* 2.0 seconds at 100 Hz */
     while (!__atomic_load_n(&s_observed, __ATOMIC_ACQUIRE)) {
         if (jiffies >= deadline) {

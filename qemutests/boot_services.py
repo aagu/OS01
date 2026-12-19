@@ -253,10 +253,16 @@ def qemu_command(args: argparse.Namespace, *, testchan_log: str | None = None,
     extra: list[str] = []
     if args.case == CASE_NO_NET:
         extra = ["-nic", "none"]
-    elif args.case in (CASE_NORMAL, CASE_OVERLAP):
+    elif args.case == CASE_NORMAL:
         extra = [
             "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
             "-device", "e1000,netdev=net0",
+        ]
+    elif args.case == CASE_OVERLAP:
+        extra = [
+            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+            "-device", "e1000,netdev=net0",
+            "-fw_cfg", "name=opt/os01/test,string=ktest.fault=boot.services.overlap",
         ]
     return build_qemu_x86(
         qemu=str(getattr(args, "qemu", None) or "qemu-system-x86_64"),

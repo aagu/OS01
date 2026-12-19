@@ -52,8 +52,8 @@ void arch9_fault_set_card_msix(void) {
     s_nic_probe_count++;
 }
 #else
-/* DRIVER_MODEL_FAULT_NAME is injected as -DDRIVER_MODEL_FAULT_NAME=<slug> from
- * kernel/Makefile.  Convert the slug to the enum value at boot. */
+/* Fault slug is supplied at runtime via ktest_fault_name().
+ * Convert the slug to the enum value at boot. */
 static int s_active_fault = OS01_TEST_FAULT_NONE;
 
 /* IRQ-conflict tracking (production) — see header docstring. */
@@ -95,10 +95,9 @@ int arch9_fault_get_active(void)
 static int _fault_dispatch_at_init(void)
 {
     const char *rt = ktest_fault_name();
-    const char *slug = (rt && rt[0] != '\0') ? rt : DRIVER_MODEL_FAULT_NAME;
+    const char *slug = (rt && rt[0] != '\0') ? rt : "none";
     s_active_fault = resolve_slug(slug);
-    if (s_active_fault != OS01_TEST_FAULT_NONE ||
-        strcmp(DRIVER_MODEL_FAULT_NAME, "none") != 0) {
+    if (s_active_fault != OS01_TEST_FAULT_NONE) {
         log_info("arch9-fault: slug=%s active=%d\n", slug, s_active_fault);
     }
     return 0;
@@ -107,8 +106,7 @@ static int _fault_dispatch_at_init(void)
 /* One-shot dump so the matrix harness can grep the boot log. */
 static int _fault_dump_subsys_init(void)
 {
-    if (s_active_fault == OS01_TEST_FAULT_NONE &&
-        strcmp(DRIVER_MODEL_FAULT_NAME, "none") == 0) {
+    if (s_active_fault == OS01_TEST_FAULT_NONE) {
         return 0;
     }
     {
