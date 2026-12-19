@@ -42,15 +42,10 @@ $(TEST_BLD)/append_file_production.o: $(TESTS_DIR)/kernel/fs/file.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(APPEND_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_vfs_append.o: $(TEST_CASES)/test_vfs_append.c \
-        $(TEST_MOCK)/vfs_append_runtime.h \
-        $(TEST_MOCK)/vfs_ram_disk.h \
-        $(TESTS_DIR)/kernel/include/fs/vfs.h \
-        $(TESTS_DIR)/kernel/include/fs/file.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(APPEND_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_vfs_append.elf: $(TEST_BLD)/test_vfs_append.o \
+# Aggregated VFS atomic append & memfd seals suite (14 cases)
+LINK_CFLAGS_fs-memfd-append-suite = $(APPEND_HOST_CFLAGS) $(FRAMEWORK_INC)
+LINK_LDFLAGS_fs-memfd-append-suite = -Wl,--gc-sections
+LINK_GROUP_fs-memfd-append-suite := \
         $(TEST_BLD)/vfs_production.o \
         $(TEST_BLD)/dcache_production.o \
         $(TEST_BLD)/ext2_production.o \
@@ -62,36 +57,9 @@ $(TEST_BLD)/test_vfs_append.elf: $(TEST_BLD)/test_vfs_append.o \
         $(TEST_BLD)/serial_sink_stub.o \
         $(TEST_BLD)/rwlock.o \
         $(LIBC_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
-.PHONY: test-vfs-append
-test-vfs-append: $(TEST_BLD)/test_vfs_append.elf
-	$<
-
-$(TEST_BLD)/test_memfd_seals.o: $(TEST_CASES)/test_memfd_seals.c \
-        $(TEST_MOCK)/vfs_append_runtime.h \
-        $(TESTS_DIR)/kernel/include/fs/tmpfs.h \
-        $(TESTS_DIR)/kernel/include/fs/vfs.h \
-        $(TESTS_DIR)/kernel/include/fs/file.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(APPEND_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_memfd_seals.elf: $(TEST_BLD)/test_memfd_seals.o \
-        $(TEST_BLD)/vfs_production.o \
-        $(TEST_BLD)/dcache_production.o \
-        $(TEST_BLD)/ext2_production.o \
-        $(TEST_BLD)/fat_production.o \
-        $(TEST_BLD)/tmpfs_production.o \
-        $(TEST_BLD)/devfs_vfs_production.o \
-        $(TEST_BLD)/append_file_production.o \
-        $(TEST_BLD)/vfs_append_runtime.o \
-        $(TEST_BLD)/serial_sink_stub.o \
-        $(TEST_BLD)/rwlock.o \
-        $(LIBC_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-.PHONY: test-memfd-seals
-test-memfd-seals: $(TEST_BLD)/test_memfd_seals.elf
+.PHONY: test-vfs-append test-memfd-seals
+test-vfs-append test-memfd-seals: $(TEST_BLD)/test_fs_memfd_append_suite.elf
 	$<
 
 # Basic VFS & FAT32 tests
