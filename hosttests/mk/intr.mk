@@ -14,13 +14,10 @@
 
 
 # aarch64 EL1h sync diagnostic helper (Task 1)
-$(TEST_BLD)/test_aarch64_sync_fault.o: $(TEST_CASES)/test_aarch64_sync_fault.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/sync_fault.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_sync_fault.elf: $(TEST_BLD)/test_aarch64_sync_fault.o
-	$(HOST_CC) -o $@ $<
+# test_aarch64_sync_fault — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-sync-fault = $(HOST_CFLAGS)  $(KERNEL_INC)
+
 
 # Normalized event decoders
 X86_DECODE_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) \

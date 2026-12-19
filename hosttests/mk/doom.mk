@@ -92,19 +92,15 @@ $(DOOM_HOST_DIR)/i_system.o: $(DOOM_ENGINE_SRC)/i_system.c $(DOOM_HOST_DIR)/.pri
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_doom_engine_exit.o: $(TEST_CASES)/test_doom_engine_exit.c \
-		$(DOOM_HOST_DIR)/.private.stamp
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(DOOM_HOST_CFLAGS) \
-	    -DOS01_DOOM_NM='"$(NM_TOOL)"' \
-	    -DOS01_DOOM_PROD_OBJECT='"$(DOOM_PROD_OBJ_DIR)/i_system.o"' \
-	    -c $< -o $@
 
-$(TEST_BLD)/test_doom_engine_exit.elf: $(TEST_BLD)/test_doom_engine_exit.o \
-		$(DOOM_HOST_DIR)/i_system.o | $(DOOM_PROD_OBJ)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -Wl,--wrap=exit -o $@ \
-	    $(TEST_BLD)/test_doom_engine_exit.o $(DOOM_HOST_DIR)/i_system.o
+# test_doom_engine_exit — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_doom-engine-exit = $(DOOM_HOST_CFLAGS) -DOS01_DOOM_NM='"$(NM_TOOL)"' -DOS01_DOOM_PROD_OBJECT='"$(DOOM_PROD_OBJ_DIR)/i_system.o"'
+LINK_GROUP_doom-engine-exit = $(DOOM_HOST_DIR)/i_system.o
+LINK_LDFLAGS_doom-engine-exit = -Wl,--wrap=exit
+# The fixture inspects the shipped production object at RUN time (symbol-table
+# assertions); the order-only prerequisite makes sure a clean tree extracts it first.
+$(TEST_BLD)/test_doom_engine_exit.elf: | $(DOOM_PROD_OBJ)
+
 
 .PHONY: test-doom-engine-exit
 test-doom-engine-exit: $(TEST_BLD)/test_doom_engine_exit.elf

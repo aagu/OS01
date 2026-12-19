@@ -4,6 +4,7 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: aarch64-sync-fault
  * scenarios: []
  */
 /* hosttests/cases/test_aarch64_sync_fault.c — EL1h sync diagnostic helper RED (Task 1).

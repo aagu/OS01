@@ -70,17 +70,11 @@ $(TEST_BLD)/gfx_fault_bridge.o: $(TEST_MOCK)/gfx_fault_bridge.c \
 # Mirrors the GFX_CLIENT_*_CFLAGS pattern: errno must expand to glibc's
 # TLS accessor (hosttests/include/errno.h declares a non-TLS reference,
 # which trips the .tbss/.data mismatch at link time).
-$(TEST_BLD)/test_gfx_fault_bridge.o: $(TEST_CASES)/test_gfx_fault_bridge.c \
-		$(TEST_MOCK)/gfx_fault_bridge.h \
-		$(TEST_INC)/test_framework.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_MOCK) -I$(TEST_INC) \
-		-D'errno=(*__errno_location())' \
-		-include $(TEST_INC)/gfx_client_errno.h -c $< -o $@
 
-$(TEST_BLD)/test_gfx_fault_bridge.elf: $(TEST_BLD)/test_gfx_fault_bridge.o \
-		$(TEST_BLD)/gfx_fault_bridge.o
-	$(HOST_CC) -o $@ $^
+# test_gfx_fault_bridge — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gfx-fault-bridge = $(HOST_CFLAGS) -I$(TEST_MOCK) -I$(TEST_INC) -D'errno=(*__errno_location())' -include $(TEST_INC)/gfx_client_errno.h
+LINK_GROUP_gfx-fault-bridge = $(TEST_BLD)/gfx_fault_bridge.o
+
 
 test-gfx-fault-bridge: $(TEST_BLD)/test_gfx_fault_bridge.elf
 	$<

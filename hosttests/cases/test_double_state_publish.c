@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: double-state-publish
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_double_state_publish.c — M3 Task 11 BSP double-state

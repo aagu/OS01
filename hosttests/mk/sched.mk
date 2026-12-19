@@ -380,15 +380,10 @@ LINK_GROUP_fork-user-map = $(TEST_BLD)/brk_fork_user_map_production.o $(TEST_BLD
 GIC_MARKER_CFLAGS ?= $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
                      -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h
 
-$(TEST_BLD)/test_double_state_publish.o: $(TEST_CASES)/test_double_state_publish.c \
-		$(TESTS_DIR)/kernel/core/smp.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/boot/main.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/smp/smp.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GIC_MARKER_CFLAGS) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_double_state_publish.elf: $(TEST_BLD)/test_double_state_publish.o
-	$(HOST_CC) -o $@ $<
+# test_double_state_publish — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_double-state-publish = $(GIC_MARKER_CFLAGS) $(LIBC_INC)
+
 
 .PHONY: test_double_state_publish
 test_double_state_publish: $(TEST_BLD)/test_double_state_publish.elf

@@ -4,6 +4,8 @@
  * subsystem: libc
  * timing: strict
  * tier: nightly
+ * link: libc-integer
+ * framework: none
  * scenarios: []
  */
 /*
