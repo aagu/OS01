@@ -5002,7 +5002,7 @@
         "remote notify publishes need_resched before the arch hook fires",
         "invalid/not-ready targets are refused without publication",
         "the x86 backend sends 0x41 to arch_processor_id; the aarch64 backend is the documented P1 polling no-op",
-        "the blocker scan and blocker_wait respect the arch scan policy"
+        "the x86 and aarch64 backends scan blockers only on the BSP (APs skip); blocker_wait is independent of the scan policy"
       ],
       "failure_modes": [
         "P1 froze the notify/scan contracts; these drive the REAL core.c, balance.c and per-arch backends."

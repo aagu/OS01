@@ -334,6 +334,7 @@ KERNEL_C_SOURCES += \
     selftest/test_mutex.c \
     selftest/test_pgrp_signal.c \
     selftest/test_sched_accounting.c \
+    selftest/test_sched_scan_wake.c \
     selftest/test_sched_boot_probe.c \
     selftest/test_sync.c \
     selftest/test_thermal_affinity.c \

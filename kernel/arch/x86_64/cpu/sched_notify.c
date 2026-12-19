@@ -1,9 +1,12 @@
 /* x86_64 scheduling-policy backends (<arch/sched.h>, P1 spec §4).
  *
- * The x86 contract is unchanged by the AP cooperative scheduler work:
- * the default mask keeps its num_cpus reach, remote notification stays
- * the LAPIC resched IPI addressed by arch_processor_id, and every CPU
- * may scan the blocker list.
+ * The x86 contract keeps the default mask's num_cpus reach and the
+ * LAPIC resched IPI addressed by arch_processor_id.  Blocker scanning
+ * is centralized on the BSP: when many vCPUs share few host cores,
+ * every-CPU scans contend on the global task_list_lock in schedule()
+ * and stall fork/wake progress.  The BSP still scans every task,
+ * including AP waiters, and wakes them through task_wake()'s remote
+ * resched notification.  APs may still call blocker_wait().
  */
 #include <arch/sched.h>
 #include <percpu/percpu.h>
@@ -23,7 +26,7 @@ void arch_sched_notify_remote(unsigned cpu)
 
 bool arch_sched_scan_blockers(void)
 {
-    return true;
+    return cpu_id() == 0;
 }
 
 bool arch_task_migratable(const struct task_struct *task)

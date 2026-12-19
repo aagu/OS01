@@ -221,11 +221,13 @@ void arch_post_smp_selftest(void)
 #endif
 #ifdef OS01_SELFTEST
     serial_printk("[selftest] running built-in tests...\n");
-    /* P4 Task 12b: the last-CPU producer registers itself only above the
-     * historical 8-core gate; the declared selection must follow. */
+    /* The SMP-only late cases (x86_fork_truncate, sched_scan_wake)
+     * register at num_cpus >= 2; P4 Task 12b's last-CPU producer
+     * registers itself only above the historical 8-core gate; the
+     * declared selection must follow. */
     unsigned int expected_late = arch_selftest_expected_late();
     if (num_cpus >= 2U)
-        expected_late++;
+        expected_late += 2;
     if (num_cpus > 8U)
         expected_late++;
     selftest_begin_run(expected_late);
