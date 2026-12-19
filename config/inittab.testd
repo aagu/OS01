@@ -1,0 +1,4 @@
+# OS01 /etc/inittab (userspace-test / testd mode)
+# `once` (not `respawn`): one guest boot runs /bin/testd exactly once,
+# dispatching entries from /etc/test.plan and emitting OS01EV v2 events.
+tty1:once:/bin/testd
