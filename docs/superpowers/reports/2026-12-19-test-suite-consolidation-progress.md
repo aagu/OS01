@@ -1,0 +1,79 @@
+# TEST-2 测试套件合并与去宏化实施进度报告
+
+- **日期**：2026-12-19
+- **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
+- **分支**：`feat/test-2-consolidation`（基线 `master` `97057e38` + 补丁 `36d97ed6`，当前 `53` 个实现提交，最新提交 `bcf9d55c`）
+- **对应 Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
+
+## 1. 核心指标对比
+
+| 指标 | 基线（Phase 0） | 当前状态 |
+| --- | ---: | ---: |
+| 总目录条目（`config/test-catalog.json`） | 824 | **800** |
+| `host` 测试条目 / 二进制数 | 374 | **347**（15 组 `HOST_CASE` 聚合套件替代 40 个二进制） |
+| `console-scrape-legacy` 临时豁免 | 3 | **0** |
+| 退役编译期故障宏（`test_retired_build_flags.py`） | 0 | **35**（全仓 0 命中） |
+| `config/test-bridge.json` | 存在（226 条 legacy） | **已删除**（226/226 已迁移至 `@os01-test`） |
+| 跨层场景 `distinct_risk` 缺失数 | >0 | **0**（515 场景全部通过） |
+| 生产内核 `ktest_fault_active` 调用点（x86_64 / AArch64） | — | **0 / 0** |
+| `make test-harness`（90 模块） | 641.34s PASS | 89/90 PASS（612.44s）+ 唯一修复项 `test_arch10_capacity_runner` 11/11 PASS |
+| `hosttests/mk/*.mk` 总行数 | 11,650 | 11,705（目标 `< 1,500`，待 Phase 4.5） |
+
+## 2. 已完成里程碑
+
+### Phase 1：基础设施解锁与门禁修补（全部完成）
+- 两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` 可选 TLV（`BOOT_EXT_A64_KTEST_CONFIG`）+ FDT `qemu,fw-cfg-mmio` 读取。
+- `.ktest_cases` 链接器段统一调度器（`kernel/selftest/ktest_runner.c`）。
+- 正交 `OS01_USERSPACE_TEST=1` + `config/inittab.testd` 用户态测试镜像开关。
+- `no-freeform-console-scrape` AST 门禁激活，`console-scrape-legacy` 豁免清零（commit `d9983d5c`）。
+
+### Phase 2：内核故障点去宏化与退役门禁（部分完成）
+- **已迁移至 `KTEST_FAILPOINT()` 并彻底删除编译期宏（35 个宏，锁定于 `qemutests/test_retired_build_flags.py`）**：
+  - AArch64 M1：`AARCH64_M1_TEST`, `AARCH64_M1_SPARSE`, `AARCH64_EARLY_ARENA_EXHAUST`, `AARCH64_M1_TABLE_EXHAUST`, `AARCH64_M1_AP_BAD_ROOT`
+  - AArch64 异常/SMP/调度：`AARCH64_SYNC_FAULT_TEST`, `AARCH64_SMP_TEST_NO_ACK_CPU`, `AARCH64_SCHED_FAULT_{SP_TOP,SP_LOW,PC_LOW,PC_DATA}`, `AARCH64_EXCEPTION_TRACE_{TEST,READ,BAD_FP,TASK}`, `AARCH64_SERROR_TEST`, `AARCH64_SERROR_TEST_ORIGIN_{EL1T,EL1H,EL0T}`
+  - x86_64 启动矩阵：`BOOT_CONTRACT_CASE_{REVERSE,MISSING,CYCLE}`, `BOOT_FAILURE_CASE`, `X86_BOOT_IRQ_TIME_{RTC_TIMEOUT,FORCE_RTC,BSP_LAPIC_FAIL,UNSAFE_OPEN}`, `X86_SMP_BOOT_TEST_{DELAY_ONLINE,NO_ONLINE,NO_SCHEDULER}`, `BOOT_SERVICES_TEST_OVERLAP`, `DRIVER_MODEL_FAULT_NAME`
+  - x86_64 中断/异常探针：`X86_INTR_FAULT_TEST_{BP,NMI,TRACE_READ,TRACE_BAD_FP}`
+- **实机 QEMU 验证**：
+  - AArch64 单镜像 `build/aarch64-clang/image/selftest/disk.img`：**16/16 PASS**（M1×4、`sync-fault`、`no-ack`、`sched-fault`×4、`exception-trace`×3、`serror`×3）。
+  - x86_64 单镜像 `build/x86_64-clang/image/selftest/disk.img`：`intr-x86`（`bp`、`nmi`、`read`、`bad-fp`）**4/4 PASS**；`boot-services` `overlap` 证据 + `kernel-selftest` **49/49 PASS**。
+
+### Phase 4：声明式宿主测试收敛与首批聚合
+- 升级 `tools/tests/scan_tests.py`、`qemutests/scenario_catalog.py`、`hosttests/include/test_framework.h`（`HOST_CASE` / `HOST_CASE_MAIN` / `--list` / `--case=` / `--shuffle`）。
+- 226/226 legacy `host_test` 迁移至 `@os01-test`，彻底删除 `config/test-bridge.json`、`tools/tests/export_legacy_bridge.py`、`qemutests/test_bridge_export.py`。
+- **已完成 15 组 `HOST_CASE` 聚合套件（40 → 15 二进制，全部通过 `--shuffle=42` 与联合回归 `15/15 PASS`）**：
+  - `test_boot_uefi_aarch64_suite`（9 cases, 1022 assertions）
+  - `test_pci_extended_config_suite`（12 cases, 366 assertions，含 `pci_msi_core`）
+  - `test_ospkg_suite`（7 cases）
+  - `test_framework_suite`（15 cases, 100 assertions）
+  - `test_fan_suite`（8 cases, 110 assertions）
+  - `test_sdhci_suite`（19 cases, 279 assertions）
+  - `test_udm_suite`（20 cases, 1839 assertions）
+  - `test_boot_loader_suite`（30 cases, 161 assertions，含 `boot_devpath`）
+  - `test_boot_abi_suite`（13 cases, 320 assertions）
+  - `test_serial_suite`（10 cases, 165 assertions）
+  - `test_itimer_suite`（13 cases, 130 assertions）
+  - `test_net_eth_suite`（12 cases, 1582 assertions）
+  - `test_cpu_time_suite`（7 cases, 109 assertions）
+  - `test_fs_ipc_suite`（20 cases, 456 assertions）
+  - `test_user_vm_stack_suite`（17 cases, 289 assertions）
+
+### Phase 5.1 & 5.2：子用例目录化与重叠审计
+- `scan_tests.py` 扫描 `KTEST_CASE` / `SYSTEST_CASE` / `tests[]` / `selftest_register*` 至 `config/test-catalog.json`。
+- `make audit-test-overlap` 校验全部 515 个场景，`distinct_risk` 缺失数 `0`。
+
+## 3. 待办事项（尚未完成，未标记 `GOAL_COMPLETE`）
+
+1. **Phase 2.3 剩余跨层构建开关**：
+   - `CAPACITY_TEST=1`（绑定编译期数组上限 `-DOS01_NOFILE_CAPACITY=64`）
+   - `FB_RESOLUTION_TEST=1`（绑定 `/dev/fbtest` UAPI 头发布与 `mk/components/sysroot.mk` 缓存键）
+   - `ARCH6_FSSTRESS_TEST=1`、`TERM_PRESENT_TEST=1`（纯 `IMAGE_VARIANT`/`inittab` 选择器，待与 `inittab.testd` 收口）
+2. **Phase 3**：
+   - 批量将剩余 E2E runner 迁至 `MachineSession` + `OS01EV v2` + `testd`
+   - 合并 `qemutests/suites.py` 的 `TEST_MANIFEST` 至 20–25 条
+   - 退役与旧 parser 绑定的 `harness` 单元测试
+3. **Phase 4.5**：
+   - 继续聚合其余 `hosttests` 二进制（当前 347 → 目标 80–120）
+   - 瘦身 `hosttests/mk/*.mk`（当前 11,705 → 目标 `< 1,500` 行）
+4. **Phase 5.3**：
+   - 全部收口后同步 `docs/testing/testing-policy.md`、`docs/build/build.md`、`docs/roadmap.md`
+   - 复跑全量 `make test-harness` 及双架构 PR/Nightly QEMU 套件
