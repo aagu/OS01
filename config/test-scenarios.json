@@ -781,23 +781,25 @@
       "owner": "host",
       "component": "fs",
       "behavior": "devfs",
-      "trigger": "host runner invokes test_devfs_input_dispatch.elf",
+      "trigger": "host runner invokes test_poll_suite.elf (devfs-input-dispatch group of the aggregated fs poll suite)",
       "assertions": [
-        "test_devfs_input_dispatch passes all internal assertions"
+        "test_poll_suite passes all internal assertions, including the devfs-input-dispatch group cases (read_file/poll_file file identity, legacy fallback, bounce buffer, error propagation)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_devfs_input_dispatch"
+        "assertion failure or exit-code mismatch in test_poll_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_devfs_input_dispatch.c",
-        "selector": "test_devfs_input_dispatch",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_poll_suite.c",
+        "selector": "test_poll_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_file_identity_reaches_device"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying fs module input_dispatch behavior"
+        "reason": "Primary host unit test verifying fs module input_dispatch behavior",
+        "distinct_risk": "Covers the file-aware devfs dispatch: read_file/poll_file hooks receive distinct file identities, legacy node callbacks stay the fallback, the kernel bounce buffer never aliases user memory and read errors propagate; no other group drives devfs_register_chrdev device dispatch."
       }
     },
     {
@@ -3003,23 +3005,25 @@
       "owner": "host",
       "component": "fs",
       "behavior": "poll",
-      "trigger": "host runner invokes test_poll_requested.elf",
+      "trigger": "host runner invokes test_poll_suite.elf (poll-requested group of the aggregated fs poll suite)",
       "assertions": [
-        "test_poll_requested passes all internal assertions"
+        "test_poll_suite passes all internal assertions, including the poll-requested group cases (requested-direction policy, registration/cleanup, allocation bounds, fd_read errno contracts, select mapping)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_poll_requested"
+        "assertion failure or exit-code mismatch in test_poll_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_poll_requested.c",
-        "selector": "test_poll_requested",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_poll_suite.c",
+        "selector": "test_poll_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_requested_registration_policy"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying fs module requested behavior"
+        "reason": "Primary host unit test verifying fs module requested behavior",
+        "distinct_risk": "Covers the requested-events direction policy (poll_requested_read/write), fd registration and detached-entry cleanup, poll_table allocation bounds and the fd_read errno-preservation contract driven by the scripted vfs_read sequence; no other group in the suite scripts vfs_read or asserts the select reverse mapping."
       }
     },
     {
@@ -3027,23 +3031,25 @@
       "owner": "host",
       "component": "fs",
       "behavior": "poll",
-      "trigger": "host runner invokes test_poll_waitqueue_handshake.elf",
+      "trigger": "host runner invokes test_poll_suite.elf (poll-waitqueue-handshake group of the aggregated fs poll suite)",
       "assertions": [
-        "test_poll_waitqueue_handshake passes all internal assertions"
+        "test_poll_suite passes all internal assertions, including the waitqueue-handshake group cases (arm-recheck-schedule handshake, no residue on any return path, -EINTR without sleeping)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_poll_waitqueue_handshake"
+        "assertion failure or exit-code mismatch in test_poll_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_poll_waitqueue_handshake.c",
-        "selector": "test_poll_waitqueue_handshake",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_poll_suite.c",
+        "selector": "test_poll_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_poll_wake_between_scan1_and_arm_is_not_lost"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying fs module waitqueue_handshake behavior"
+        "reason": "Primary host unit test verifying fs module waitqueue_handshake behavior",
+        "distinct_risk": "Covers the do_poll_core arm-recheck-schedule handshake including both race windows driven from inside wait_queue_arm (wake between scan1 and arm must not be lost; wake between arm and schedule must not resleep) and the schedule entry-state observation; no other group drives the arm hook interleavings."
       }
     },
     {
@@ -3099,23 +3105,25 @@
       "owner": "host",
       "component": "fs",
       "behavior": "poll",
-      "trigger": "host runner invokes test_poll_capacity.elf",
+      "trigger": "host runner invokes test_poll_suite.elf (poll-capacity group of the aggregated fs poll suite)",
       "assertions": [
-        "test_poll_capacity passes all internal assertions"
+        "test_poll_suite passes all internal assertions, including the capacity group cases (soft-limit admission, two wait entries per descriptor, kmalloc/user-copy failure injection leaves no residue)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_poll_capacity"
+        "assertion failure or exit-code mismatch in test_poll_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_poll_capacity.c",
-        "selector": "test_poll_capacity",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_poll_suite.c",
+        "selector": "test_poll_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_poll_admits_the_soft_limit_and_refuses_one_more"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying fs module poll capacity behavior"
+        "reason": "Primary host unit test verifying fs module poll capacity behavior",
+        "distinct_risk": "Covers the per-call capacity contract: RLIMIT_NOFILE soft-limit admission, per-entry wait charging and heap buffer sizing, plus kmalloc and user-copy fault injection asserting no timeout node or entry residue; no other group injects allocation or copy failures."
       }
     },
     {
@@ -3123,23 +3131,25 @@
       "owner": "host",
       "component": "fs",
       "behavior": "poll",
-      "trigger": "host runner invokes test_poll_nofile64.elf (the NOFILE=64 build of the same production poll code)",
+      "trigger": "host runner invokes nofile64/test_poll_nofile64.elf (the NOFILE=64 second build of the aggregated fs poll suite)",
       "assertions": [
-        "test_poll_nofile64 passes all internal assertions"
+        "test_poll_nofile64 passes all internal assertions, including test_nofile64_admits_17_and_32_descriptors at the raised soft limit"
       ],
       "failure_modes": [
         "assertion failure or exit-code mismatch in test_poll_nofile64"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_poll_capacity.c",
+        "source": "hosttests/cases/test_poll_suite.c",
         "selector": "test_poll_nofile64",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_nofile64_admits_17_and_32_descriptors"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying fs module poll capacity behavior at the NOFILE=64 capacity"
+        "reason": "Primary host unit test verifying fs module poll capacity behavior at the NOFILE=64 capacity",
+        "distinct_risk": "Covers the NOFILE=64 layout: the SAME suite source rebuilt with OS01_NOFILE_CAPACITY=64 must admit 17, 32 and 64 descriptors; no other scenario rebuilds the suite at a raised soft limit (the 16-capacity default binary cannot compile this case)."
       }
     },
     {
