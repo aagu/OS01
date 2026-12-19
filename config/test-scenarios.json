@@ -10118,7 +10118,8 @@
           "layer": "host",
           "source": "hosttests/cases/test_x86_aslr_exec.c",
           "selector": "test_x86_aslr_exec",
-          "evidence": "HOSTTEST_PASS"
+          "evidence": "HOSTTEST_PASS",
+          "distinct_risk": "x86_64 exec() ASLR bias/layout integration distinct from generic ELF PIE 4K loader unit checks"
         }
       ],
       "overlap_decision": {

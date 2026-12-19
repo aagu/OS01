@@ -291,6 +291,7 @@ def main() -> int:
         help="Path to generated test catalog JSON (defaults to config/test-catalog.json if present)",
     )
     parser.add_argument("--check", action="store_true", help="Validate catalog and exit")
+    parser.add_argument("--overlap-report", action="store_true", help="Report cross-layer scenario overlaps and distinct_risk coverage")
     parser.add_argument("--root", default=".", help="Workspace root path")
     args = parser.parse_args()
 
@@ -336,6 +337,38 @@ def main() -> int:
         return 2
 
     scenarios = data.get("scenarios", [])
+    if args.overlap_report:
+        with_supp = []
+        missing_risk = []
+        by_layer: dict[str, int] = {}
+        for sc in scenarios:
+            if not isinstance(sc, dict):
+                continue
+            prim = sc.get("primary") or {}
+            layer = prim.get("layer", "unknown")
+            by_layer[layer] = by_layer.get(layer, 0) + 1
+            supps = sc.get("supporting") or []
+            if supps:
+                with_supp.append((sc.get("id", "?"), layer, supps))
+                for s in supps:
+                    if not isinstance(s, dict) or not (s.get("distinct_risk") or "").strip():
+                        missing_risk.append((sc.get("id", "?"), s.get("selector", "?") if isinstance(s, dict) else "?"))
+        print(f"=== Cross-layer overlap report ({len(scenarios)} scenarios) ===")
+        for layer, count in sorted(by_layer.items()):
+            print(f"  layer={layer}: {count}")
+        print(f"  scenarios with supporting layers: {len(with_supp)}")
+        print(f"  supporting entries missing distinct_risk: {len(missing_risk)}")
+        for sc_id, layer, supps in with_supp[:20]:
+            supp_desc = ", ".join(
+                f"{s.get('layer','?')}:{s.get('selector','?')}" for s in supps if isinstance(s, dict)
+            )
+            print(f"    {sc_id} [{layer}] + [{supp_desc}]")
+        if missing_risk:
+            print("ERROR: supporting entries missing distinct_risk:", file=sys.stderr)
+            for sc_id, sel in missing_risk:
+                print(f"  - {sc_id}: {sel}", file=sys.stderr)
+            return 2
+        return 0
     print(f"Catalog valid: {len(scenarios)} scenarios passed validation.")
     return 0
 

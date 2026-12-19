@@ -101,6 +101,10 @@ endif
 lib: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 	$(call require_capability,userland)
 
+.PHONY: audit-test-overlap
+audit-test-overlap:
+	python3 qemutests/scenario_catalog.py --root $(base) --overlap-report
+
 # ── Editor support: project-root sysroot for clangd ─────
 # .clangd still resolves its include paths through the legacy project-root
 # sysroot/ directory. The refactor publishes immutable sysroot generations
