@@ -4874,23 +4874,25 @@
       "owner": "host",
       "component": "drivers",
       "behavior": "xhci-dma",
-      "trigger": "host runner invokes test_xhci_dma.elf",
+      "trigger": "host runner invokes test_xhci_ext_suite.elf (xHCI DMA group of the aggregated extended-xHCI suite)",
       "assertions": [
-        "test_xhci_dma passes non-identity bus translation, sync ordering, boundary checks, and aarch64 PCI probe safety assertions"
+        "test_xhci_ext_suite passes all internal assertions, including the xHCI DMA group cases (non-identity bus translation and free-phys reclaim, DMA bounds and MMIO span checks, cache-sync ordering trace against doorbells, aarch64 PCI probe safety with runaway BOT injection, MSC boot-route slot marking, Q8B DMA window ranges through the noncoherent ops)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_xhci_dma"
+        "assertion failure or exit-code mismatch in test_xhci_ext_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_xhci_dma.c",
-        "selector": "test_xhci_dma",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_xhci_ext_suite.c",
+        "selector": "test_xhci_ext_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_non_identity_bus_and_free_phys"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying xHCI DMA ops, bus addressing, sync ordering, and aarch64 PCI safety"
+        "reason": "Primary host unit test verifying xHCI DMA ops, bus addressing, sync ordering, and aarch64 PCI safety",
+        "distinct_risk": "Covers the DMA-bus translation contract: phys!=bus buffers wired into DCBAAP/CRCR/ERSTBA, AC64 and 64KiB-boundary and tail-overflow rejections, doorbell-span validation before capabilities parse, the clean->cycle->doorbell and prepare->doorbell->invalidate sync orders, and free-slot Disable-Slot confirmation gating DMA release; no other group drives xhci_dma_alloc bounds or the aarch64 noncoherent window ops."
       }
     },
     {
@@ -4922,23 +4924,25 @@
       "owner": "host",
       "component": "drivers",
       "behavior": "xhci",
-      "trigger": "host runner invokes test_xhci_hid_desc.elf",
+      "trigger": "host runner invokes test_xhci_ext_suite.elf (xHCI HID descriptor group of the aggregated extended-xHCI suite)",
       "assertions": [
-        "test_xhci_hid_desc passes all internal assertions"
+        "test_xhci_ext_suite passes all internal assertions, including the xHCI HID descriptor group cases (boot HID config scanning with out-of-order/undersized/invalid candidates, MSC BOT collision precedence, interrupt endpoint interval/ESIT context payloads, hub status DCI discovery and TT location preservation)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_xhci_hid_desc"
+        "assertion failure or exit-code mismatch in test_xhci_ext_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_xhci_hid_desc.c",
-        "selector": "test_xhci_hid_desc",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_xhci_ext_suite.c",
+        "selector": "test_xhci_ext_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_hid_scan_config"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying xHCI Boot HID interface filtering and endpoint context configuration"
+        "reason": "Primary host unit test verifying xHCI HID config descriptor scanning and endpoint selection",
+        "distinct_risk": "Covers the boot-HID descriptor contract: per-kind lowest-interface selection, MPS/interval/bInterval validation per speed with the LS<10 clamp quirk, DCI ownership rules when MSC BOT shares the configuration, and endpoint-context encoding (Interval exponent, Max ESIT, hub DCI from verified alt-0 Intr IN); no other group drives xhci_hid_scan_config."
       }
     },
     {
@@ -4946,23 +4950,25 @@
       "owner": "host",
       "component": "drivers",
       "behavior": "xhci",
-      "trigger": "host runner invokes test_xhci_intr_in.elf",
+      "trigger": "host runner invokes test_xhci_ext_suite.elf (xHCI interrupt-IN group of the aggregated extended-xHCI suite)",
       "assertions": [
-        "test_xhci_intr_in passes all internal assertions"
+        "test_xhci_ext_suite passes all internal assertions, including the xHCI interrupt-IN group cases (HID event interleaving before command/EP0/bulk/recover/stop-EP completions, stale and duplicate event filtering, event and transfer ring wraps with ERDP/EHB, ownership pending states, bad-length residual handling, retire semantics, and Disable-Slot confirmed DMA teardown)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_xhci_intr_in"
+        "assertion failure or exit-code mismatch in test_xhci_ext_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_xhci_intr_in.c",
-        "selector": "test_xhci_intr_in",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_xhci_ext_suite.c",
+        "selector": "test_xhci_ext_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_async_interrupt_interleavings"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying xHCI interrupt IN transfer ring ring-doorbell and completion dispatch"
+        "reason": "Primary host unit test verifying the shared xHCI interrupt-IN completion path",
+        "distinct_risk": "Covers the async interrupt-IN contract: doorbell-silent prepare, one-pending-TD ownership, ED/wrong-ptr/wrong-slot/wrong-DCI stale event windows, cycle-toggled ring wraps on both event and transfer rings, late events after retire, bad-length refusing consumption without copy, and DMA page freed exactly once only after confirmed Disable Slot; no other group drives xhci_intr_in_pump_locked."
       }
     },
     {
@@ -4970,23 +4976,25 @@
       "owner": "host",
       "component": "drivers",
       "behavior": "xhci",
-      "trigger": "host runner invokes test_xhci_hid_service.elf",
+      "trigger": "host runner invokes test_xhci_ext_suite.elf (xHCI HID service group of the aggregated extended-xHCI suite)",
       "assertions": [
-        "test_xhci_hid_service passes all internal assertions"
+        "test_xhci_ext_suite passes all internal assertions, including the xHCI HID service group cases (bind fail-closed on composite/unconfigured/MSC-mixed/deep slots, hub monitor preceding payload with 100ms throttle and 64-event saturation, transport loss teardown with single release and no UAF, UDM group rollback and busy-PM unplug deferral)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_xhci_hid_service"
+        "assertion failure or exit-code mismatch in test_xhci_ext_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_xhci_hid_service.c",
-        "selector": "test_xhci_hid_service",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_xhci_ext_suite.c",
+        "selector": "test_xhci_ext_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_bind_and_fail_closed"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying xHCI HID driver binding, runtime service loop, and disconnect release"
+        "reason": "Primary host unit test verifying xHCI HID runtime binding, monitor, and teardown service",
+        "distinct_risk": "Covers the HID service contract: SET_PROTOCOL stall isolation rolling back whole slot groups, boot stage submitting no permanent HID TD, hub-monitor bitmaps fail-closed scoped to hubs only, io-lock held across no input delivery, detach-during-press emitting exactly one synthetic release, and DEV_PM_SUSPENDED deferring UDM unplug until the PM gate opens; no other group drives xhci_hid_service_once or xhci_hid_detach_controller."
       }
     },
     {
@@ -5108,25 +5116,25 @@
       "owner": "host",
       "component": "drivers",
       "behavior": "rp1_xhci_handoff",
-      "trigger": "host runner invokes test_aarch64_rp1_xhci.elf",
+      "trigger": "host runner invokes test_xhci_ext_suite.elf (RP1 xHCI group of the aggregated extended-xHCI suite)",
       "assertions": [
-        "RP1 DTB parser extracts BCM2712 RC and enabled snps,dwc3 host slots while rejecting disabled, duplicate, bad PCI cell, and wrong-RC nodes",
-        "WoR RC/RP1 decoder computes BAR1 CPU window and DMA aperture with outbound exclusion, skips indirect cfg when link down, and restores selector",
-        "Shared xhci_dwc3_check_host rejects a declared aperture (0x8000) shorter than the DWC3 globals window with -EINVAL before any MMIO read, and publish -ENOSPC rolls back via stop/free-DMA/kfree on confirmed halt or poison+retained+DEVICE_UNSAFE on unconfirmed halt, skipping successor slots"
+        "test_xhci_ext_suite passes all internal assertions, including the RP1 xHCI group cases (RP1 DWC3 DTB parse valid/disabled/bad-cell/dup-range/wrong-RC, WoR RC resource decode with config-selector save/restore, link-down and BME-off rollback, UDM platform binding for zero/two prepared controllers, short-aperture rejection before any MMIO read, publish-ENOSPC rollback incl. stop-timeout DEVICE_UNSAFE with poisoned + DMA-retained controller)"
       ],
       "failure_modes": [
-        "RP1 DTB or WoR BAR1/inbound/outbound decoding mismatch or selector leak"
+        "assertion failure or exit-code mismatch in test_xhci_ext_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_rp1_xhci.c",
-        "selector": "test_aarch64_rp1_xhci",
-        "evidence": "host test exit 0"
+        "source": "hosttests/cases/test_xhci_ext_suite.c",
+        "selector": "test_xhci_ext_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_rp1_udm_no_prepared_and_two_controllers"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying RPi5 RP1 xHCI DT discovery and WoR PCIe resource decoding"
+        "reason": "Primary host unit test verifying the RP1 xHCI DTB-to-UDM attach chain",
+        "distinct_risk": "Covers the RP1 xHCI attach contract end to end: FDT v17 parse of DWC3 host controllers with exclusions, BCM2712 RC WoR decode (bridge windows, inbound BAR2, RP1 BAR1) with cfg-selector save/restore on every failure path, UDM prepare->register->probe for prepared slots, and publish-failure rollback where stop-timeout promotes to DEVICE_UNSAFE retaining the poisoned controller; no other group drives rp1_xhci_attach_mmio or aarch64_rp1_pcie_resources."
       }
     },
     {
@@ -5159,24 +5167,25 @@
       "owner": "host",
       "component": "drivers",
       "behavior": "q8b_xhci_attach",
-      "trigger": "host runner invokes test_q8b_xhci_attach.elf",
+      "trigger": "host runner invokes test_xhci_ext_suite.elf (Q8B xHCI attach group of the aggregated extended-xHCI suite)",
       "assertions": [
-        "Q8B xHCI attach validates prepared q8b_usb_profile, maps MMIO/ECAM windows, and registers USB MSC device on success",
-        "Shared DWC3 check accepts a separate DWC3 window via GCTL.PRTCAP host fallback and rejects a 0x43-byte declared window with -EINVAL and zero MMIO reads; ring-programming pre-write failure records halted_confirmed and releases DMA plus controller without run/publish/port activity"
+        "test_xhci_ext_suite passes all internal assertions, including the Q8B xHCI attach group cases (takeover halt contract with captured board location, DMA lifetime across publish-ENOSPC / stop-timeout / port-probe poison, separate DWC3 window fallback and short-span rejection, program-rings pre-fail rollback, BOT poison stopping storage init, aarch64 vs x86_64 MSC dependency ordering, UDM platform binding and error isolation)"
       ],
       "failure_modes": [
-        "Missing or invalid Q8B USB profile or MMIO mapping failure during attach"
+        "assertion failure or exit-code mismatch in test_xhci_ext_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_q8b_xhci_attach.c",
-        "selector": "test_q8b_xhci_attach",
-        "evidence": "host test exit 0"
+        "source": "hosttests/cases/test_xhci_ext_suite.c",
+        "selector": "test_xhci_ext_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "q8b_takeover_halt_required"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying Dragon Q8B xHCI attach and USB MSC probing"
+        "reason": "Primary host unit test verifying Q8B xHCI attach, storage ordering, and UDM error isolation",
+        "distinct_risk": "Covers the Q8B USB takeover contract: DWC3 ID/mode gating, firmware-still-running DEVICE_UNSAFE with the fatal diagnostic captured before kfree poison, DMA page retention keyed on unconfirmed halts, subsys dependency ordering for usb-msc on the aarch64 table, and armed device_fail_unsafe longjmp when BOT poison stops the storage phase; no other group drives q8b_xhci_attach or the Q8B SMMU precheck path."
       }
     },
     {
@@ -9874,23 +9883,25 @@
       "owner": "host",
       "component": "drivers",
       "behavior": "irq",
-      "trigger": "host runner invokes test_aarch64_rp1_topology.elf",
+      "trigger": "host runner invokes test_xhci_ext_suite.elf (RP1 topology group of the aggregated extended-xHCI suite)",
       "assertions": [
-        "test_aarch64_rp1_topology passes all internal assertions"
+        "test_xhci_ext_suite passes all internal assertions, including the RP1 topology group cases (RP1 DTB IRQ topology and property-order invariance, endpoint/prepare boundaries with bounded MMIO/CFG access and handoff mismatch rejection, RP1 ethernet DTB parsing with legacy compat and MAC fallback, BAR1-DMA decode for 32/64-bit BAR0 widths)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_rp1_topology"
+        "assertion failure or exit-code mismatch in test_xhci_ext_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_rp1_topology.c",
-        "selector": "test_aarch64_rp1_topology",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_xhci_ext_suite.c",
+        "selector": "test_xhci_ext_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_dtb_irq_topology_and_edges"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying RP1 DTB interrupt topology and edge parsing plus endpoint and prepare boundaries"
+        "reason": "Primary host unit test verifying RP1 DTB interrupt topology and edge parsing",
+        "distinct_risk": "Covers the RP1 boot topology contract: GIC-400/MIP phandle resolution, UART inheritance vs explicit interrupt-parent, ambiguous-RC and offset-OOB fail-closed paths, MSI window claim/restore via the fake-RC translator, and boot-handoff BDF/entries mismatch rejection before any MSI-X table access; no other group drives aarch64_rp1_pcie_prepare or aarch64_dtb_parse_rp1_irq."
       }
     },
     {

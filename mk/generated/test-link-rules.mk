@@ -120,18 +120,6 @@ $(TEST_BLD)/test_aarch64_rp1_irq.o: $(TEST_CASES)/test_aarch64_rp1_irq.c
 $(TEST_BLD)/test_aarch64_rp1_irq.elf: $(TEST_BLD)/test_aarch64_rp1_irq.o $(LINK_GROUP_rp1-irq)
 	$(HOST_CC) $(LINK_LDFLAGS_rp1-irq) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_rp1_topology.o: $(TEST_CASES)/test_aarch64_rp1_topology.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-topology)),$(LINK_CFLAGS_rp1-topology),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_rp1_topology.elf: $(TEST_BLD)/test_aarch64_rp1_topology.o $(LINK_GROUP_rp1-topology)
-	$(HOST_CC) $(LINK_LDFLAGS_rp1-topology) -o $@ $^
-
-$(TEST_BLD)/test_aarch64_rp1_xhci.o: $(TEST_CASES)/test_aarch64_rp1_xhci.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-xhci)),$(LINK_CFLAGS_rp1-xhci),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_rp1_xhci.elf: $(TEST_BLD)/test_aarch64_rp1_xhci.o $(LINK_GROUP_rp1-xhci)
-	$(HOST_CC) $(LINK_LDFLAGS_rp1-xhci) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_sched_observer.o: $(TEST_CASES)/test_aarch64_sched_observer.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-sched-observer)),$(LINK_CFLAGS_aarch64-sched-observer),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -1182,12 +1170,6 @@ $(TEST_BLD)/test_pty_winsize.o: $(TEST_CASES)/test_pty_winsize.c
 $(TEST_BLD)/test_pty_winsize.elf: $(TEST_BLD)/test_pty_winsize.o $(LINK_GROUP_pty-winsize)
 	$(HOST_CC) $(LINK_LDFLAGS_pty-winsize) -o $@ $^
 
-$(TEST_BLD)/test_q8b_xhci_attach.o: $(TEST_CASES)/test_q8b_xhci_attach.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_q8b-xhci-attach)),$(LINK_CFLAGS_q8b-xhci-attach),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_q8b_xhci_attach.elf: $(TEST_BLD)/test_q8b_xhci_attach.o $(LINK_GROUP_q8b-xhci-attach)
-	$(HOST_CC) $(LINK_LDFLAGS_q8b-xhci-attach) -o $@ $^
-
 $(TEST_BLD)/test_q8b_xhci_resources.o: $(TEST_CASES)/test_q8b_xhci_resources.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_q8b-xhci-resources)),$(LINK_CFLAGS_q8b-xhci-resources),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -1578,29 +1560,11 @@ $(TEST_BLD)/test_x86_vmm_backend.o: $(TEST_CASES)/test_x86_vmm_backend.c
 $(TEST_BLD)/test_x86_vmm_backend.elf: $(TEST_BLD)/test_x86_vmm_backend.o $(LINK_GROUP_x86-vmm-backend)
 	$(HOST_CC) $(LINK_LDFLAGS_x86-vmm-backend) -o $@ $^
 
-$(TEST_BLD)/test_xhci_dma.o: $(TEST_CASES)/test_xhci_dma.c
+$(TEST_BLD)/test_xhci_ext_suite.o: $(TEST_CASES)/test_xhci_ext_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-dma)),$(LINK_CFLAGS_xhci-dma),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_xhci_dma.elf: $(TEST_BLD)/test_xhci_dma.o $(LINK_GROUP_xhci-dma)
-	$(HOST_CC) $(LINK_LDFLAGS_xhci-dma) -o $@ $^
-
-$(TEST_BLD)/test_xhci_hid_desc.o: $(TEST_CASES)/test_xhci_hid_desc.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-hid-desc)),$(LINK_CFLAGS_xhci-hid-desc),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_xhci_hid_desc.elf: $(TEST_BLD)/test_xhci_hid_desc.o $(LINK_GROUP_xhci-hid-desc)
-	$(HOST_CC) $(LINK_LDFLAGS_xhci-hid-desc) -o $@ $^
-
-$(TEST_BLD)/test_xhci_hid_service.o: $(TEST_CASES)/test_xhci_hid_service.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-hid-service)),$(LINK_CFLAGS_xhci-hid-service),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_xhci_hid_service.elf: $(TEST_BLD)/test_xhci_hid_service.o $(LINK_GROUP_xhci-hid-service)
-	$(HOST_CC) $(LINK_LDFLAGS_xhci-hid-service) -o $@ $^
-
-$(TEST_BLD)/test_xhci_intr_in.o: $(TEST_CASES)/test_xhci_intr_in.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-intr-in)),$(LINK_CFLAGS_xhci-intr-in),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_xhci_intr_in.elf: $(TEST_BLD)/test_xhci_intr_in.o $(LINK_GROUP_xhci-intr-in)
-	$(HOST_CC) $(LINK_LDFLAGS_xhci-intr-in) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-ext-suite)),$(LINK_CFLAGS_xhci-ext-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_xhci_ext_suite.elf: $(TEST_BLD)/test_xhci_ext_suite.o $(LINK_GROUP_xhci-ext-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_xhci-ext-suite) -o $@ $^
 
 $(TEST_BLD)/test_xhci_phase3.o: $(TEST_CASES)/test_xhci_phase3.c
 	@mkdir -p $(TEST_BLD)

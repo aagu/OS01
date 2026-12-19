@@ -4036,32 +4036,6 @@
       "source": "hosttests/cases/test_aarch64_rp1_irq.c"
     },
     {
-      "id": "test_aarch64_rp1_topology",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.irq.aarch64.rp1_topology"
-      ],
-      "link": "rp1-topology",
-      "source": "hosttests/cases/test_aarch64_rp1_topology.c"
-    },
-    {
-      "id": "test_aarch64_rp1_xhci",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.usb.aarch64.rp1"
-      ],
-      "link": "rp1-xhci",
-      "source": "hosttests/cases/test_aarch64_rp1_xhci.c"
-    },
-    {
       "id": "test_aarch64_sched_charge",
       "layer": "host",
       "subsystem": "sched",
@@ -7784,19 +7758,6 @@
       "source": "hosttests/cases/test_pty_winsize.c"
     },
     {
-      "id": "test_q8b_xhci_attach",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "driver.aarch64.q8b_xhci_attach"
-      ],
-      "link": "q8b-xhci-attach",
-      "source": "hosttests/cases/test_q8b_xhci_attach.c"
-    },
-    {
       "id": "test_q8b_xhci_resources",
       "layer": "host",
       "subsystem": "drivers",
@@ -9100,56 +9061,58 @@
       "source": "hosttests/cases/test_x86_vmm_backend.c"
     },
     {
-      "id": "test_xhci_dma",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.xhci.dma"
-      ],
-      "link": "xhci-dma",
-      "source": "hosttests/cases/test_xhci_dma.c"
-    },
-    {
-      "id": "test_xhci_hid_desc",
+      "id": "test_xhci_ext_suite",
       "layer": "host",
       "subsystem": "drivers",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [
-        "drivers.xhci.hid_desc"
-      ],
-      "link": "xhci-hid-desc",
-      "source": "hosttests/cases/test_xhci_hid_desc.c"
-    },
-    {
-      "id": "test_xhci_hid_service",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.xhci.hid_service"
-      ],
-      "link": "xhci-hid-service",
-      "source": "hosttests/cases/test_xhci_hid_service.c"
-    },
-    {
-      "id": "test_xhci_intr_in",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
+        "drivers.usb.aarch64.rp1",
+        "drivers.irq.aarch64.rp1_topology",
+        "driver.aarch64.q8b_xhci_attach",
+        "drivers.xhci.dma",
+        "drivers.xhci.hid_desc",
+        "drivers.xhci.hid_service",
         "drivers.xhci.intr_in"
       ],
-      "link": "xhci-intr-in",
-      "source": "hosttests/cases/test_xhci_intr_in.c"
+      "link": "xhci-ext-suite",
+      "subcases": [
+        "test_dtb_parse_valid_and_disabled",
+        "test_dtb_parse_rejects_bad_pci_cell_dup_and_wrong_rc",
+        "test_rp1_pcie_resources_wor_decode_and_exclusions",
+        "test_rp1_pcie_resources_link_down_and_selector_restore_on_fail",
+        "test_rp1_udm_no_prepared_and_two_controllers",
+        "test_rp1_attach_rejects_short_declared_span",
+        "test_rp1_publish_failure_rollback",
+        "q8b_takeover_halt_required",
+        "q8b_unpublished_host_dma_lifetime",
+        "q8b_dwc3_separate_window_fallback_and_short_span",
+        "q8b_program_ring_prefail_rollback",
+        "q8b_bot_poison_stops_storage",
+        "q8b_xhci_orders_msc",
+        "q8b_udm_platform_binding_and_error_isolation",
+        "test_non_identity_bus_and_free_phys",
+        "test_dma_bounds_and_mmio_spans",
+        "test_trace_sync_ordering",
+        "test_aarch64_pci_probe_safety",
+        "test_xhci_msc_boot_route_marks_matching_slot_only",
+        "test_q8b_dma_backing_ranges",
+        "test_hid_scan_config",
+        "test_mixed_msc_invalid_hid",
+        "test_interrupt_context_payload",
+        "test_bind_and_fail_closed",
+        "test_monitor_precedes_payload",
+        "test_transport_loss_and_teardown",
+        "test_udm_group_rollback_parent_and_busy_pm",
+        "test_async_interrupt_interleavings",
+        "test_interrupt_ownership",
+        "test_dtb_irq_topology_and_edges",
+        "test_endpoint_and_prepare_boundaries",
+        "test_dtb_rp1_eth_parsing",
+        "test_pcie_decode_bar1_dma_bar0_widths"
+      ],
+      "source": "hosttests/cases/test_xhci_ext_suite.c"
     },
     {
       "id": "test_xhci_phase3",
