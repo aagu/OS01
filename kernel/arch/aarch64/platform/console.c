@@ -109,9 +109,13 @@ static void aarch64_console_rx_handler(uint32_t intid, uint64_t param,
     if (!port)
         return;
 
-    (void)serial_core_rx_drain(port);
+    /* Clear the latched PL011 RX/RT status before draining.  Draining
+     * first leaves a window where a byte arriving after the final
+     * FIFO-empty check is wiped by the later ICR write while still
+     * unread, permanently stalling RX. */
     if (port->ops && port->ops->irq_clear)
         port->ops->irq_clear(port);
+    (void)serial_core_rx_drain(port);
 }
 
 /* RP1 MSI-X callback: drain FIFO without writing full PL011_ICR. */
