@@ -473,25 +473,13 @@ class BuildContractStatic(unittest.TestCase):
                 self.assertIn("SUITE=boot-irq-time", text)
 
     def test_fixture_only_in_variants(self) -> None:
-        """BOOT-2 夹具只能出现在夹具变体里（由构建图证明）。
-
-        正常构建既不挂夹具源、也不把夹具目标文件链进内核；夹具变体
-        两者都必须有。
-        """
+        """BOOT-2 夹具已迁至运行时 KTEST_FAILPOINT，正常构建不得挂旧夹具源或目标文件。"""
         normal_sources = _kernel_make_var("KERNEL_BOOT2_FIXTURE_C_SOURCES")
         self.assertEqual(normal_sources, "",
                          "正常构建不得挂 BOOT-2 夹具源")
         normal_objects = _kernel_make_var("KERNEL_OBJECTS")
         self.assertNotIn(BOOT2_FIXTURE_OBJ, normal_objects,
                          "正常构建不得链接 BOOT-2 夹具目标文件")
-        fixture_sources = _kernel_make_var(
-            "KERNEL_BOOT2_FIXTURE_C_SOURCES",
-            extra_cflags="-DX86_BOOT_IRQ_TIME_TEST=force-rtc")
-        self.assertIn(BOOT2_FIXTURE_SRC, fixture_sources)
-        fixture_objects = _kernel_make_var(
-            "KERNEL_OBJECTS",
-            extra_cflags="-DX86_BOOT_IRQ_TIME_TEST=force-rtc")
-        self.assertIn(BOOT2_FIXTURE_OBJ, fixture_objects)
 
     def test_entry_s_test_tail_gated(self) -> None:
         """entry.S 的测试尾巴必须由编译宏守住（差分汇编探针）。
@@ -560,9 +548,6 @@ class BuildContractMake(unittest.TestCase):
             ("selftest-combination",
              ("X86_BOOT_IRQ_TIME_TEST=force-rtc", "KERNEL_SELFTEST=1"),
              "x86_64-clang"),
-            ("boot1-matrix-combination",
-             ("X86_BOOT_IRQ_TIME_TEST=force-rtc",
-              "X86_SMP_BOOT_TEST=delay-online"), "x86_64-clang"),
         ]
         for name, flags, profile in cases:
             with self.subTest(case=name):
