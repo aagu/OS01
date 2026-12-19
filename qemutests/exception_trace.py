@@ -243,6 +243,7 @@ def qemu_command(args, *, dtb_path: str | None = None,
             extra=["-no-reboot"],
         )
     cpus = 2 if dtb_path else 1
+    case_slug = str(args.case).replace("-", "_")
     return build_qemu_aarch64(
         firmware=str(args.firmware),
         image=str(args.image),
@@ -253,7 +254,11 @@ def qemu_command(args, *, dtb_path: str | None = None,
         qemu=str(args.qemu),
         testchan_log=testchan_log,
         pvpanic=pvpanic,
-        extra=["-no-reboot"],
+        extra=[
+            "-no-reboot",
+            "-fw_cfg",
+            f"name=opt/os01/test,string=ktest.fault=aarch64.exception_trace.{case_slug}",
+        ],
     )
 
 

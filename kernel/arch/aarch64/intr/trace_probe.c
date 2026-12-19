@@ -12,7 +12,7 @@
 #include <memory/memory.h>
 #include <sched/task.h>
 
-#if defined(AARCH64_EXCEPTION_TRACE_READ)
+#if defined(OS01_SELFTEST)
 
 static _Noreturn void aarch64_trace_read_fail(const char *reason)
 {
@@ -96,10 +96,6 @@ void aarch64_exception_trace_read_run(void)
     }
 }
 
-#endif /* AARCH64_EXCEPTION_TRACE_READ */
-
-#if defined(AARCH64_EXCEPTION_TRACE_BAD_FP)
-
 extern void aarch64_trace_bad_fp_trigger(void);
 
 void aarch64_exception_trace_bad_fp_run(void)
@@ -111,10 +107,6 @@ void aarch64_exception_trace_bad_fp_run(void)
         arch_cpu_halt();
     }
 }
-
-#endif /* AARCH64_EXCEPTION_TRACE_BAD_FP */
-
-#if defined(AARCH64_EXCEPTION_TRACE_TASK)
 
 __attribute__((noinline))
 static void aarch64_trace_task_barrier(void)
@@ -182,4 +174,4 @@ void aarch64_exception_trace_task_start(void)
     }
 }
 
-#endif /* AARCH64_EXCEPTION_TRACE_TASK */
+#endif /* OS01_SELFTEST */

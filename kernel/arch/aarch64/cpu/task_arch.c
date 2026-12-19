@@ -586,14 +586,16 @@ void arch_aarch64_bsp_handoff(void)
     int selftest_failed = selftest_end_run();
     serial_printk("[selftest] done (failed=%u)\n",
                   (unsigned)selftest_failed);
-#elif defined(AARCH64_EXCEPTION_TRACE_TASK)
-    extern void aarch64_exception_trace_task_start(void);
-    aarch64_exception_trace_task_start();
 #elif defined(OS01_SELFTEST)
-    test_aarch64_scheduler_run();
-    int selftest_failed = selftest_end_run();
-    serial_printk("[selftest] done (failed=%u)\n",
-                  (unsigned)selftest_failed);
+    if (KTEST_FAILPOINT("aarch64.exception_trace.task")) {
+        extern void aarch64_exception_trace_task_start(void);
+        aarch64_exception_trace_task_start();
+    } else {
+        test_aarch64_scheduler_run();
+        int selftest_failed = selftest_end_run();
+        serial_printk("[selftest] done (failed=%u)\n",
+                      (unsigned)selftest_failed);
+    }
 #endif
     idle_resume();
     __builtin_unreachable();

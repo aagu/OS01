@@ -176,25 +176,13 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_SERROR_TEST='$(AARCH64_SERROR_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_EXCEPTION_TRACE_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
+ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_SERROR_TEST='$(AARCH64_SERROR_TEST)' cannot be combined with other compile-affecting test variants)
 endif
 # (no-ack conflict gate retired with compile-time macro)
 endif
 
-AARCH64_EXCEPTION_TRACE_TESTS_VALID := read bad-fp task
-ifneq ($(strip $(AARCH64_EXCEPTION_TRACE_TEST)),)
-ifeq ($(filter $(AARCH64_EXCEPTION_TRACE_TEST),$(AARCH64_EXCEPTION_TRACE_TESTS_VALID)),)
-$(error invalid AARCH64_EXCEPTION_TRACE_TEST='$(AARCH64_EXCEPTION_TRACE_TEST)'; valid: $(AARCH64_EXCEPTION_TRACE_TESTS_VALID))
-endif
-ifneq ($(KERNEL_SELFTEST),1)
-$(error AARCH64_EXCEPTION_TRACE_TEST='$(AARCH64_EXCEPTION_TRACE_TEST)' requires KERNEL_SELFTEST=1)
-endif
-ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_SERROR_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
-$(error AARCH64_EXCEPTION_TRACE_TEST='$(AARCH64_EXCEPTION_TRACE_TEST)' cannot be combined with other compile-affecting test variants)
-endif
-# (no-ack conflict gate retired with compile-time macro)
-endif
+# Exception trace probe retired — uses KTEST_FAILPOINT("aarch64.exception_trace.*").
 #
 # Sync fault probe retired — uses KTEST_FAILPOINT("aarch64.sync_fault").
 #
@@ -318,8 +306,6 @@ else ifneq ($(strip $(AARCH64_USER_RUNTIME_TEST)),)
 KERNEL_VARIANT := user-runtime-$(AARCH64_USER_RUNTIME_TEST)
 else ifneq ($(strip $(AARCH64_SERROR_TEST)),)
 KERNEL_VARIANT := serror-$(AARCH64_SERROR_TEST)
-else ifneq ($(strip $(AARCH64_EXCEPTION_TRACE_TEST)),)
-KERNEL_VARIANT := exception-trace-$(AARCH64_EXCEPTION_TRACE_TEST)
 else ifneq ($(filter 1,$(KERNEL_TEST_FORCE_NO_RNDRRS)),)
 KERNEL_VARIANT := weak-selftest
 else ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
