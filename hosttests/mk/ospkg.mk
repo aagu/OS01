@@ -7,10 +7,13 @@ OSPKG_SRC_DIR     := $(TESTS_DIR)/user/ospkg
 OSPKG_MBEDTLS_DIR := $(TESTS_DIR)/thirdpart/mbedtls
 OSPKG_ZSTD_DIR    := $(TESTS_DIR)/thirdpart/zstd/lib
 OSPKG_LZ4_DIR     := $(TESTS_DIR)/thirdpart/lz4/lib
+OSPKG_TRUST_JSON  := $(TESTS_DIR)/config/ospkg/trust-test.json
+OSPKG_TRUST_HEADER := $(TEST_BLD)/ospkg_trust_data.h
 
 OSPKG_HOST_CFLAGS := -std=gnu11 -Wall -Wextra -O2 -DOS01_HOST_TEST \
 	-DOSPKG_FIXTURE_DIR='"$(TESTS_DIR)/tools/tests/fixtures/ospkg-v2"' \
 	-I$(OSPKG_SRC_DIR) \
+	-I$(TEST_BLD) \
 	-I$(OSPKG_MBEDTLS_DIR)/include \
 	-I$(OSPKG_MBEDTLS_DIR)/library \
 	-I$(OSPKG_ZSTD_DIR) \
@@ -21,6 +24,11 @@ OSPKG_HOST_ZSTD_SRCS := $(ZSTD_COMMON_SOURCES) $(ZSTD_COMPRESS_SOURCES) $(ZSTD_D
 OSPKG_HOST_ZSTD_OBJS := $(patsubst %.c,$(TEST_BLD)/ospkg_zstd/%.o,$(OSPKG_HOST_ZSTD_SRCS))
 OSPKG_HOST_LZ4_OBJS  := $(patsubst %.c,$(TEST_BLD)/ospkg_lz4/%.o,$(LZ4_SOURCES))
 
+OSPKG_HOST_MBEDTLS_SRCS := \
+	sha256 platform_util bignum bignum_core bignum_mod bignum_mod_raw \
+	ecp ecp_curves ecdsa asn1parse asn1write constant_time oid
+OSPKG_HOST_MBEDTLS_OBJS := $(patsubst %,$(TEST_BLD)/ospkg_mbedtls_%.o,$(OSPKG_HOST_MBEDTLS_SRCS))
+
 OSPKG_HOST_OBJS := \
 	$(TEST_BLD)/ospkg_util.o \
 	$(TEST_BLD)/ospkg_index.o \
@@ -29,12 +37,17 @@ OSPKG_HOST_OBJS := \
 	$(TEST_BLD)/ospkg_db.o \
 	$(TEST_BLD)/ospkg_txn.o \
 	$(TEST_BLD)/ospkg_fetch.o \
+	$(TEST_BLD)/ospkg_verify.o \
+	$(TEST_BLD)/ospkg_repo.o \
 	$(TEST_BLD)/ospkg_apply.o \
 	$(TEST_BLD)/ospkg_main.o \
-	$(TEST_BLD)/ospkg_mbedtls_sha256.o \
-	$(TEST_BLD)/ospkg_mbedtls_platform_util.o \
+	$(OSPKG_HOST_MBEDTLS_OBJS) \
 	$(OSPKG_HOST_ZSTD_OBJS) \
 	$(OSPKG_HOST_LZ4_OBJS)
+
+$(OSPKG_TRUST_HEADER): $(OSPKG_TRUST_JSON) $(TESTS_DIR)/tools/pkg/trust_header.py $(wildcard $(TESTS_DIR)/tools/pkg/signing.py)
+	@mkdir -p $(dir $@)
+	python3 $(TESTS_DIR)/tools/pkg/trust_header.py --trust $(OSPKG_TRUST_JSON) --output $@
 
 $(TEST_BLD)/ospkg_util.o: $(OSPKG_SRC_DIR)/ospkg_util.c $(OSPKG_SRC_DIR)/ospkg.h
 	@mkdir -p $(TEST_BLD)
@@ -64,6 +77,14 @@ $(TEST_BLD)/ospkg_fetch.o: $(OSPKG_SRC_DIR)/ospkg_fetch.c $(OSPKG_SRC_DIR)/ospkg
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/ospkg_verify.o: $(OSPKG_SRC_DIR)/ospkg_verify.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_TRUST_HEADER)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/ospkg_repo.o: $(OSPKG_SRC_DIR)/ospkg_repo.c $(OSPKG_SRC_DIR)/ospkg.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/ospkg_apply.o: $(OSPKG_SRC_DIR)/ospkg_apply.c $(OSPKG_SRC_DIR)/ospkg.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
@@ -72,13 +93,9 @@ $(TEST_BLD)/ospkg_main.o: $(OSPKG_SRC_DIR)/main.c $(OSPKG_SRC_DIR)/ospkg.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/ospkg_mbedtls_sha256.o: $(OSPKG_MBEDTLS_DIR)/library/sha256.c $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h
+$(TEST_BLD)/ospkg_mbedtls_%.o: $(OSPKG_MBEDTLS_DIR)/library/%.c $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/ospkg_mbedtls_platform_util.o: $(OSPKG_MBEDTLS_DIR)/library/platform_util.c $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -Wno-unused-parameter -c $< -o $@
 
 $(TEST_BLD)/ospkg_zstd/%.o: $(OSPKG_ZSTD_DIR)/%.c
 	@mkdir -p $(dir $@)

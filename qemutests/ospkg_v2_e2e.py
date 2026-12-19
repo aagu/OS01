@@ -11,15 +11,19 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +42,8 @@ from qemutests.harness.qemu_cmd import (  # noqa: E402
     build_qemu_aarch64,
     build_qemu_x86,
 )
+from tools.pkg import release as pkg_release  # noqa: E402
+from tools.pkg import signing as pkg_signing  # noqa: E402
 
 LOCAL_REPO = "/opt/ospkg-v2/repo"
 SQLITE3_VERSION = "3.55.0"
@@ -60,6 +66,13 @@ AARCH64_EXTRA = (
     "-device", "virtio-net-device,netdev=net0",
     "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
 )
+X86_NET_EXTRA = (
+    "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+    "-device", "e1000,netdev=net0",
+)
+REPO_CONF_PATH = "/etc/ospkg/repo.conf"
+TRUST_TEST_PATH = _ROOT / "config" / "ospkg" / "trust-test.json"
+RELEASE_POLICY_PATH = _ROOT / "config" / "ospkg" / "release-policy.json"
 DEFAULT_TIMEOUT_SECONDS = 180.0
 
 
@@ -397,10 +410,14 @@ class Ctx:
         self.preinstalled = Path(args.preinstalled_image)
         self.uninstalled = Path(args.uninstalled_image)
         self.baseline: dict[str, object] = {}
+        self.signed: dict | None = None
 
-    def make_guest(self, disk: Path, case_dir: Path, label: str) -> Guest:
+    def make_guest(
+        self, disk: Path, case_dir: Path, label: str, *, network: bool = False
+    ) -> Guest:
         boot_dir = case_dir / label
         boot_dir.mkdir(parents=True, exist_ok=True)
+        timeout = max(self.args.timeout, 240.0) if network else self.args.timeout
         if self.arch == "aarch64":
             assert self.dtb is not None
             argv = build_qemu_aarch64(
@@ -423,8 +440,9 @@ class Ctx:
                 snapshot=False,
                 memory=512,
                 qemu=self.args.qemu,
+                extra=X86_NET_EXTRA if network else (),
             )
-        return Guest(argv, boot_dir, self.args.timeout, self.arch)
+        return Guest(argv, boot_dir, timeout, self.arch)
 
     def new_case(self, name: str, source: Path) -> tuple[Path, Path]:
         case_dir = self.run_dir / name
@@ -968,6 +986,798 @@ def case_corrupted_backup(ctx: Ctx) -> None:
             )
 
 
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):  # noqa: A002
+        pass
+
+
+class RepoServer:
+    """Host-side static HTTP server for a signed repository store."""
+
+    def __init__(self, root_dir: Path) -> None:
+        self.root_dir = Path(root_dir)
+        handler = partial(QuietHandler, directory=str(self.root_dir))
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self._stopped = False
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def stop(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5.0)
+
+
+def _require_signed(ctx: Ctx) -> dict:
+    if not ctx.signed:
+        raise RuntimeError("artifact.json is missing signed repository metadata")
+    return ctx.signed
+
+
+def _signed_trust_policy() -> tuple[list[dict], dict]:
+    trust = pkg_signing.load_trust(TRUST_TEST_PATH)
+    policy = json.loads(RELEASE_POLICY_PATH.read_text(encoding="utf-8"))
+    return trust, policy
+
+
+def _derive_test_key(key_id: str, channel: str, seed: bytes) -> dict:
+    scalar = hashlib.sha256(seed).hexdigest()
+    return pkg_signing.private_key_from_scalar(key_id, channel, scalar)
+
+
+def _channel_current_path(store: Path, info: dict, channel: str) -> Path:
+    return (
+        store
+        / "channels"
+        / channel
+        / info["arch"]
+        / info["platform"]
+        / info["abi"]
+        / "current"
+    )
+
+
+def _signed_case_store(ctx: Ctx, case_dir: Path) -> Path:
+    info = _require_signed(ctx)
+    src = Path(info["store"])
+    dst = case_dir / "signed-store"
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    for channel in ("testing", "stable"):
+        evidence = Path(info["initial"][channel])
+        dest = _channel_current_path(dst, info, channel)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(evidence, dest)
+    return dst
+
+
+def _host_verify(store: Path, info: dict, channel: str, trust: list[dict], policy: dict) -> dict:
+    return pkg_release.verify_channel(
+        store, info["profile"], channel, trust, policy
+    )
+
+
+def _assert_host_rejects(fn, label: str) -> None:
+    try:
+        fn()
+    except (pkg_release.ReleaseError, pkg_signing.SigningError):
+        return
+    raise AssertionError(f"{label}: host unexpectedly accepted invalid release input")
+
+
+def _write_repo_conf(
+    disk: Path, case_dir: Path, tag: str, port: int, channel: str
+) -> bytes:
+    conf = f"url=http://10.0.2.2:{port}\nchannel={channel}\n".encode("utf-8")
+    with disk_view(disk, case_dir, tag) as view:
+        if not view.exists("/etc/ospkg"):
+            raise AssertionError("prepared image is missing /etc/ospkg directory")
+        view.write(REPO_CONF_PATH, conf)
+    return conf
+
+
+def parse_signed_state(text: str) -> dict[str, object]:
+    lines = text.replace("\r", "").splitlines()
+    if len(lines) != 10 or lines[0] != "ospkg-signed-state-v2":
+        raise AssertionError(f"invalid signed state file: {text!r}")
+    if lines[1] != "format=2":
+        raise AssertionError(f"signed state missing format=2: {lines[1]!r}")
+    fields: dict[str, str] = {}
+    for index, key in enumerate(
+        ("channel", "arch", "platform", "abi", "sequence", "snapshot",
+         "release_sha256", "index_sha256"),
+        start=2,
+    ):
+        prefix = key + "="
+        if not lines[index].startswith(prefix):
+            raise AssertionError(
+                f"signed state line {index} expected {prefix!r}, got {lines[index]!r}"
+            )
+        fields[key] = lines[index][len(prefix):]
+    if not fields["sequence"].isdigit() or int(fields["sequence"]) <= 0:
+        raise AssertionError(f"signed state invalid sequence: {fields['sequence']!r}")
+    fields["sequence"] = int(fields["sequence"])
+    return fields
+
+
+def _cache_paths(info: dict, channel: str, sequence: int, snapshot: str) -> tuple[str, str]:
+    base = "/var/lib/pkg/cache"
+    state = (
+        f"{base}/signed-{channel}-{info['arch']}-{info['platform']}-"
+        f"{info['abi']}.state"
+    )
+    gen = (
+        f"{base}/signed-gen-{channel}-{info['arch']}-{info['platform']}-"
+        f"{info['abi']}-{sequence}-{snapshot}"
+    )
+    return state, gen
+
+
+def _read_guest_file(guest: Guest, path: str) -> str:
+    rc, out, _ = guest.run_cmd(f"/bin/cat {path}")
+    if rc != 0:
+        raise AssertionError(f"guest cat {path} failed rc={rc} out={out!r}")
+    return out
+
+
+def _guest_sha256(guest: Guest, path: str) -> str:
+    rc, out, _ = guest.run_cmd(f"/bin/busybox sha256sum {path}")
+    if rc != 0:
+        raise AssertionError(f"guest sha256sum {path} failed rc={rc} out={out!r}")
+    match = re.search(r"(?m)^([0-9a-f]{64})\s+\S", out)
+    if not match:
+        raise AssertionError(f"guest sha256sum {path}: malformed output {out!r}")
+    return match.group(1)
+
+
+def _capture_cache_hashes(guest: Guest, state_path: str, gen_dir: str) -> dict[str, str]:
+    result = {"state": _guest_sha256(guest, state_path)}
+    for name in ("current", "release.json", "release.sig", "INDEX.v2"):
+        result[name] = _guest_sha256(guest, f"{gen_dir}/{name}")
+    return result
+
+
+def _assert_cache_unchanged(
+    guest: Guest,
+    state_path: str,
+    gen_dir: str,
+    before: dict[str, str],
+    label: str,
+) -> None:
+    after = _capture_cache_hashes(guest, state_path, gen_dir)
+    if after != before:
+        raise AssertionError(
+            f"{label}: signed cache changed after rejected update: before={before} after={after}"
+        )
+
+
+def _assert_guest_current(
+    guest: Guest,
+    url: str,
+    dest: str,
+    expected_bytes: bytes,
+    channel: str,
+    sequence: int,
+    snapshot: str,
+    release_sha: str,
+    label: str,
+) -> None:
+    expected_sha = hashlib.sha256(expected_bytes).hexdigest()
+    cmd = (
+        f"i=0; while ! /bin/wget -T 5 -q -O {dest} {url}; do "
+        "i=$((i+1)); [ $i -ge 20 ] && break; sleep 1; done; "
+        f"/bin/busybox sha256sum {dest}"
+    )
+    rc, out, _ = guest.run_cmd(cmd)
+    if rc != 0 or expected_sha not in out:
+        raise AssertionError(
+            f"{label}: guest wget {url} failed rc={rc} out={out!r} expected={expected_sha}"
+        )
+    rc, body, _ = guest.run_cmd(f"/bin/cat {dest}")
+    if rc != 0:
+        raise AssertionError(f"{label}: guest cat {dest} failed rc={rc} out={body!r}")
+    lines = body.replace("\r", "").splitlines()
+    required = [
+        "ospkg-current-v2",
+        "format=2",
+        f"channel={channel}",
+        f"arch={guest.arch}",
+        f"sequence={sequence}",
+        f"snapshot={snapshot}",
+        f"release_sha256={release_sha}",
+    ]
+    for line in required:
+        if line not in lines:
+            raise AssertionError(
+                f"{label}: current pointer missing {line!r}; lines={lines}"
+            )
+
+
+def check_signed_sqlite(guest: Guest, label: str) -> None:
+    rc, out, _ = guest.run_cmd("/bin/sqlite3 --version")
+    if rc != 0 or SQLITE3_VERSION not in out:
+        raise AssertionError(f"{label}: sqlite3 --version rc={rc} out={out!r}")
+
+    rc, out, _ = guest.run_cmd(
+        "rm -f /sqlite-v2-check.db; printf '.mode list\\nCREATE TABLE t(x); INSERT INTO t VALUES(42); SELECT x FROM t;' "
+        "| /bin/sqlite3 /sqlite-v2-check.db"
+    )
+    if rc != 0 or not re.search(r"(?m)^42\s*$", out):
+        raise AssertionError(f"{label}: sqlite3 query failed rc={rc} out={out!r}")
+
+    rc, out, _ = guest.run_cmd("ospkg owner /bin/sqlite3")
+    if rc != 0 or "/bin/sqlite3\tsqlite3\t" not in out:
+        raise AssertionError(f"{label}: owner query failed rc={rc} out={out!r}")
+
+    rc, out, _ = guest.run_cmd("ospkg files sqlite3")
+    if rc != 0 or "/bin/sqlite3" not in out:
+        raise AssertionError(f"{label}: files query failed rc={rc} out={out!r}")
+
+    rc, out, _ = guest.run_cmd("ospkg verify")
+    if rc != 0:
+        raise AssertionError(f"{label}: verify failed rc={rc} out={out!r}")
+
+    rc, out, _ = guest.run_cmd("ospkg list")
+    if rc != 0 or not re.search(r"(?m)^sqlite3\s+.*\[installed\]", out):
+        raise AssertionError(f"{label}: list (installed) rc={rc} out={out!r}")
+
+
+def _signed_state_bytes(
+    info: dict,
+    channel: str,
+    sequence: int,
+    snapshot: str,
+    release_sha: str,
+    index_sha: str,
+) -> bytes:
+    return (
+        "ospkg-signed-state-v2\n"
+        "format=2\n"
+        f"channel={channel}\n"
+        f"arch={info['arch']}\n"
+        f"platform={info['platform']}\n"
+        f"abi={info['abi']}\n"
+        f"sequence={sequence}\n"
+        f"snapshot={snapshot}\n"
+        f"release_sha256={release_sha}\n"
+        f"index_sha256={index_sha}\n"
+    ).encode("utf-8")
+
+
+def _forged_stable_current(info: dict, testing_key: dict) -> bytes:
+    payload = {
+        "format": 2,
+        "channel": "stable",
+        "arch": info["arch"],
+        "platform": info["platform"],
+        "abi": info["abi"],
+        "sequence": 1,
+        "snapshot": info["snapshot_a"],
+        "release_sha256": info["release_sha_a"],
+    }
+    return pkg_signing.make_channel_current(payload, testing_key)
+
+
+def case_signed_channel_update_install(ctx: Ctx) -> None:
+    info = _require_signed(ctx)
+    case_dir, disk = ctx.new_case("signed_channel_update_install", ctx.uninstalled)
+    store = _signed_case_store(ctx, case_dir)
+    trust, policy = _signed_trust_policy()
+    arch = info["arch"]
+    platform = info["platform"]
+    abi = info["abi"]
+    profile = info["profile"]
+    snap_a = info["snapshot_a"]
+    snap_b = info["snapshot_b"]
+    release_sha_a = info["release_sha_a"]
+    testing_key = _derive_test_key("testing-1", "testing", b"os01-testing-v1")
+    stable_key = _derive_test_key("stable-1", "stable", b"os01-stable-v1")
+
+    testing_initial = Path(info["initial"]["testing"]).read_bytes()
+    stable_initial = Path(info["initial"]["stable"]).read_bytes()
+    testing_a = Path(info["snapshot_a_evidence"]["testing"]).read_bytes()
+    stable_a = Path(info["snapshot_a_evidence"]["stable"]).read_bytes()
+    if testing_a == stable_a:
+        raise AssertionError("testing and stable channel pointers must be signed differently")
+
+    testing_a_verified = pkg_signing.verify_channel_current(testing_a, trust, "testing")
+    stable_a_verified = pkg_signing.verify_channel_current(stable_a, trust, "stable")
+    for verified, key_id, channel in (
+        (testing_a_verified, "testing-1", "testing"),
+        (stable_a_verified, "stable-1", "stable"),
+    ):
+        payload = verified["payload"]
+        if (
+            payload["channel"] != channel
+            or payload["snapshot"] != snap_a
+            or payload["sequence"] != 1
+            or payload["release_sha256"] != release_sha_a
+            or verified["key_id"] != key_id
+        ):
+            raise AssertionError(
+                f"unexpected snapshot-a channel evidence for {channel}: {verified}"
+            )
+    if (
+        testing_a_verified["payload"]["release_sha256"]
+        != stable_a_verified["payload"]["release_sha256"]
+    ):
+        raise AssertionError("testing and stable promotion release_sha256 differ")
+
+    testing_initial_verified = pkg_signing.verify_channel_current(
+        testing_initial, trust, "testing"
+    )
+    stable_initial_verified = pkg_signing.verify_channel_current(
+        stable_initial, trust, "stable"
+    )
+    if (
+        testing_initial_verified["payload"]["snapshot"] != snap_b
+        or testing_initial_verified["payload"]["sequence"] != 2
+    ):
+        raise AssertionError(
+            f"unexpected testing initial pointer: {testing_initial_verified['payload']}"
+        )
+    if (
+        stable_initial_verified["payload"]["snapshot"] != snap_a
+        or stable_initial_verified["payload"]["sequence"] != 1
+    ):
+        raise AssertionError(
+            f"unexpected stable initial pointer: {stable_initial_verified['payload']}"
+        )
+
+    stable_v = _host_verify(store, info, "stable", trust, policy)
+    testing_v = _host_verify(store, info, "testing", trust, policy)
+    if (
+        stable_v["snapshot"] != snap_a
+        or stable_v["current"]["sequence"] != 1
+        or stable_v["current_key_id"] != "stable-1"
+        or stable_v["release_sha256"] != release_sha_a
+    ):
+        raise AssertionError(f"unexpected stable channel verification: {stable_v}")
+    if (
+        testing_v["snapshot"] != snap_b
+        or testing_v["current"]["sequence"] != 2
+        or testing_v["current_key_id"] != "testing-1"
+    ):
+        raise AssertionError(f"unexpected testing channel verification: {testing_v}")
+
+    lock_copy = case_dir / "lock.json"
+    shutil.copyfile(info["lock"], lock_copy)
+    old_lock_bytes = lock_copy.read_bytes()
+    _assert_host_rejects(
+        lambda: pkg_release.update_lock(
+            store, lock_copy, snap_b, "stable", None, trust, policy
+        ),
+        "update_lock stable to unpromoted testing snapshot",
+    )
+    if lock_copy.read_bytes() != old_lock_bytes:
+        raise AssertionError("failed stable lock update modified lock bytes")
+
+    stable_path = _channel_current_path(store, info, "stable")
+    stable_before_fail = stable_path.read_bytes()
+    _assert_host_rejects(
+        lambda: pkg_release.promote(
+            store, snap_b, 2, "stable", testing_key, trust, policy
+        ),
+        "promote stable with unauthorized testing key",
+    )
+    if stable_path.read_bytes() != stable_before_fail:
+        raise AssertionError("failed stable promotion advanced stable pointer")
+
+    pkg_release.update_lock(
+        store, lock_copy, snap_a, "stable", None, trust, policy
+    )
+    updated_lock = json.loads(lock_copy.read_text(encoding="utf-8"))
+    lock_entry = updated_lock["targets"][profile]
+    if (
+        lock_entry.get("channel") != "stable"
+        or lock_entry.get("channel_sequence") != 1
+        or lock_entry.get("snapshot") != snap_a
+        or lock_entry.get("release_sha256") != release_sha_a
+        or lock_entry.get("index_sha256") != stable_v["index_sha256"]
+    ):
+        raise AssertionError(f"updated lock entry is unexpected: {lock_entry}")
+
+    server = RepoServer(store)
+    server.start()
+    port = server.port
+    stopped = False
+    try:
+        repo_conf = _write_repo_conf(disk, case_dir, "pre0", port, "stable")
+        with ctx.make_guest(disk, case_dir, "boot1", network=True) as g:
+            g.wait_boot()
+            first = require_sentinel_line(g.sess.text, 0)
+            assert_sentinel(
+                first, txn="absent", sqlite3="absent", db_sqlite="absent",
+                files_sqlite="absent", reboot_pending="absent",
+            )
+
+            base_url = f"http://10.0.2.2:{port}"
+            _assert_guest_current(
+                g,
+                f"{base_url}/channels/stable/{arch}/{platform}/{abi}/current",
+                "/tmp/current",
+                stable_initial,
+                "stable",
+                1,
+                snap_a,
+                release_sha_a,
+                "signed_channel/stable-current",
+            )
+
+            rc, out, _ = g.run_cmd("ospkg update")
+            if (
+                rc != 0
+                or "updated signed index" not in out
+                or f"snapshot {snap_a}" not in out
+                or f"({len(info['package_names'])} packages for {arch}" not in out
+            ):
+                raise AssertionError(
+                    f"signed_channel: stable update failed rc={rc} out={out!r}"
+                )
+
+            state_path, gen_dir = _cache_paths(info, "stable", 1, snap_a)
+            state = parse_signed_state(_read_guest_file(g, state_path))
+            if (
+                state["channel"] != "stable"
+                or state["arch"] != arch
+                or state["platform"] != platform
+                or state["abi"] != abi
+                or state["sequence"] != 1
+                or state["snapshot"] != snap_a
+                or state["release_sha256"] != release_sha_a
+                or state["index_sha256"] != stable_v["index_sha256"]
+            ):
+                raise AssertionError(f"signed_channel: unexpected state: {state}")
+
+            hashes = _capture_cache_hashes(g, state_path, gen_dir)
+            expected_hashes = {
+                "state": hashlib.sha256(
+                    _signed_state_bytes(
+                        info, "stable", 1, snap_a, release_sha_a,
+                        stable_v["index_sha256"],
+                    )
+                ).hexdigest(),
+                "current": hashlib.sha256(stable_initial).hexdigest(),
+                "release.json": release_sha_a,
+                "release.sig": sha256_file(
+                    Path(info["store"]) / "snapshots" / snap_a / "release.sig"
+                ),
+                "INDEX.v2": stable_v["index_sha256"],
+            }
+            if hashes != expected_hashes:
+                raise AssertionError(
+                    f"signed_channel: cached generation hashes mismatch: "
+                    f"got={hashes} expected={expected_hashes}"
+                )
+
+            rc, out, _ = g.run_cmd("ospkg list")
+            if rc != 0 or not re.search(r"(?m)^sqlite3\s+.*\[available\]", out):
+                raise AssertionError(
+                    f"signed_channel: list (available) rc={rc} out={out!r}"
+                )
+
+            rc, out, _ = g.run_cmd("ospkg install sqlite3")
+            if (
+                rc != 0
+                or "installed sqlite3" not in out
+                or info["sqlite3"]["version"] not in out
+            ):
+                raise AssertionError(
+                    f"signed_channel: signed install failed rc={rc} out={out!r}"
+                )
+            check_signed_sqlite(g, "signed_channel/installed")
+
+            stable_path.write_bytes(testing_initial)
+            _assert_host_rejects(
+                lambda: _host_verify(store, info, "stable", trust, policy),
+                "testing pointer served as stable",
+            )
+            rc, out, _ = g.run_cmd("ospkg update")
+            if rc != 2 or "failed verification" not in out:
+                raise AssertionError(
+                    f"signed_channel: testing-as-stable update rc={rc} out={out!r}"
+                )
+            _assert_cache_unchanged(
+                g, state_path, gen_dir, hashes, "testing-pointer-as-stable"
+            )
+            check_signed_sqlite(g, "signed_channel/after-testing-pointer")
+
+            stable_path.write_bytes(_forged_stable_current(info, testing_key))
+            _assert_host_rejects(
+                lambda: _host_verify(store, info, "stable", trust, policy),
+                "stable pointer signed by testing key",
+            )
+            rc, out, _ = g.run_cmd("ospkg update")
+            if rc != 2 or "failed verification" not in out:
+                raise AssertionError(
+                    f"signed_channel: forged stable update rc={rc} out={out!r}"
+                )
+            _assert_cache_unchanged(
+                g, state_path, gen_dir, hashes, "forged-stable-pointer"
+            )
+            check_signed_sqlite(g, "signed_channel/after-forged-pointer")
+
+            stable_path.write_bytes(stable_initial)
+            promote3 = pkg_release.promote(
+                store, snap_a, 3, "stable", stable_key, trust, policy
+            )
+            if promote3["release_sha256"] != release_sha_a:
+                raise AssertionError("sequence-3 rollback rehearsal changed release digest")
+            seq3_pointer = stable_path.read_bytes()
+
+            rc, out, _ = g.run_cmd("ospkg update")
+            if rc != 0 or f"snapshot {snap_a}" not in out:
+                raise AssertionError(
+                    f"signed_channel: seq3 update failed rc={rc} out={out!r}"
+                )
+            state_path3, gen_dir3 = _cache_paths(info, "stable", 3, snap_a)
+            state3 = parse_signed_state(_read_guest_file(g, state_path3))
+            if (
+                state3["sequence"] != 3
+                or state3["snapshot"] != snap_a
+                or state3["release_sha256"] != release_sha_a
+            ):
+                raise AssertionError(f"signed_channel: unexpected seq3 state: {state3}")
+            hashes3 = _capture_cache_hashes(g, state_path3, gen_dir3)
+            check_signed_sqlite(g, "signed_channel/after-seq3")
+
+            stable_path.write_bytes(stable_initial)
+            rc, out, _ = g.run_cmd("ospkg update")
+            if rc != 2 or "sequence rollback" not in out:
+                raise AssertionError(
+                    f"signed_channel: rollback pointer update rc={rc} out={out!r}"
+                )
+            _assert_cache_unchanged(
+                g, state_path3, gen_dir3, hashes3, "sequence-rollback"
+            )
+            check_signed_sqlite(g, "signed_channel/after-seq-rollback")
+
+            stable_path.write_bytes(seq3_pointer)
+            rc, out, _ = g.run_cmd("ospkg remove sqlite3")
+            if rc != 0:
+                raise AssertionError(f"signed_channel: remove sqlite3 rc={rc} out={out!r}")
+            rc, _, _ = g.run_cmd("test ! -e /bin/sqlite3")
+            if rc != 0:
+                raise AssertionError("signed_channel: remove did not delete payload")
+
+            cache_path = (
+                f"/var/lib/pkg/cache/sqlite3-{info['sqlite3']['version']}.tar.zst"
+            )
+            obj_url = f"{base_url}/{info['sqlite3']['filename']}"
+            rc, out, _ = g.run_cmd(
+                f"/bin/wget -T 15 -q -O {cache_path} {obj_url} && "
+                f"/bin/busybox sha256sum {cache_path}"
+            )
+            if rc != 0 or info["sqlite3"]["sha256"] not in out:
+                raise AssertionError(
+                    f"signed_channel: guest wget object prefetch rc={rc} out={out!r}"
+                )
+
+            server.stop()
+            stopped = True
+
+            rc, out, _ = g.run_cmd("ospkg install sqlite3")
+            if (
+                rc != 0
+                or "installed sqlite3" not in out
+                or info["sqlite3"]["version"] not in out
+            ):
+                raise AssertionError(
+                    f"signed_channel: offline cached install rc={rc} out={out!r}"
+                )
+            check_signed_sqlite(g, "signed_channel/offline-installed")
+            ctx.poweroff_and_fsck(g, disk, "signed_channel_update_install")
+    finally:
+        if not stopped:
+            server.stop()
+
+    with disk_view(disk, case_dir, "post0") as view:
+        conf = view.read_text(REPO_CONF_PATH)
+        if conf is None or conf.encode("utf-8") != repo_conf:
+            raise AssertionError(f"signed_channel: repo.conf mismatch: {conf!r}")
+        state_local = (
+            f"/var/lib/pkg/cache/signed-stable-{arch}-{platform}-{abi}.state"
+        )
+        state = parse_signed_state(view.read_text(state_local) or "")
+        if (
+            state["channel"] != "stable"
+            or state["sequence"] != 3
+            or state["snapshot"] != snap_a
+            or state["release_sha256"] != release_sha_a
+            or state["index_sha256"] != stable_v["index_sha256"]
+        ):
+            raise AssertionError(f"signed_channel: disk state mismatch: {state}")
+        gen_local = (
+            f"/var/lib/pkg/cache/signed-gen-stable-{arch}-{platform}-{abi}-3-{snap_a}"
+        )
+        if not view.exists(gen_local + "/current"):
+            raise AssertionError("signed_channel: seq3 generation missing on disk")
+        if view.exists(TXN_PATH):
+            raise AssertionError("signed_channel: txn.log present after offline install")
+        payload = view.read("/bin/sqlite3")
+        if payload is None or payload != ctx.baseline["payload"]:
+            raise AssertionError("signed_channel: installed payload differs from baseline")
+        if db_entry_line(view, "sqlite3") is None:
+            raise AssertionError("signed_channel: installed.db missing sqlite3")
+        files = view.read(FILES_SQLITE_PATH)
+        if files is None or "/bin/sqlite3" not in file_list_paths(files):
+            raise AssertionError("signed_channel: files list missing /bin/sqlite3")
+        entries = parse_sentinel_text(view.read_text(SENTINEL_LOG) or "")
+        if len(entries) != 1:
+            raise AssertionError(f"signed_channel: expected 1 sentinel line, got {entries}")
+        assert_sentinel(entries[0], txn="absent", sqlite3="absent")
+
+
+def case_signed_testing_rollback(ctx: Ctx) -> None:
+    info = _require_signed(ctx)
+    case_dir, disk = ctx.new_case("signed_testing_rollback", ctx.preinstalled)
+    store = _signed_case_store(ctx, case_dir)
+    trust, policy = _signed_trust_policy()
+    arch = info["arch"]
+    platform = info["platform"]
+    abi = info["abi"]
+    profile = info["profile"]
+    snap_a = info["snapshot_a"]
+    snap_b = info["snapshot_b"]
+    release_sha_a = info["release_sha_a"]
+    testing_key = _derive_test_key("testing-1", "testing", b"os01-testing-v1")
+
+    testing_initial = Path(info["initial"]["testing"]).read_bytes()
+    stable_initial = Path(info["initial"]["stable"]).read_bytes()
+
+    stable_v = _host_verify(store, info, "stable", trust, policy)
+    testing_v = _host_verify(store, info, "testing", trust, policy)
+    if (
+        stable_v["snapshot"] != snap_a
+        or stable_v["current"]["sequence"] != 1
+        or stable_v["current_key_id"] != "stable-1"
+    ):
+        raise AssertionError(f"testing_rollback: unexpected stable channel: {stable_v}")
+    if (
+        testing_v["snapshot"] != snap_b
+        or testing_v["current"]["sequence"] != 2
+        or testing_v["current_key_id"] != "testing-1"
+    ):
+        raise AssertionError(f"testing_rollback: unexpected testing channel: {testing_v}")
+
+    lock_copy = case_dir / "lock.json"
+    shutil.copyfile(info["lock"], lock_copy)
+    old_lock_bytes = lock_copy.read_bytes()
+    _assert_host_rejects(
+        lambda: pkg_release.update_lock(
+            store, lock_copy, snap_b, "stable", None, trust, policy
+        ),
+        "testing_rollback: stable lock update to unpromoted snapshot",
+    )
+    if lock_copy.read_bytes() != old_lock_bytes:
+        raise AssertionError("testing_rollback: failed stable lock update changed lock")
+
+    server = RepoServer(store)
+    server.start()
+    port = server.port
+    stopped = False
+    try:
+        repo_conf = _write_repo_conf(disk, case_dir, "pre0", port, "testing")
+        with ctx.make_guest(disk, case_dir, "boot1", network=True) as g:
+            g.wait_boot()
+            first = require_sentinel_line(g.sess.text, 0)
+            assert_sentinel(
+                first, txn="absent", sqlite3="present", db_sqlite="present",
+                files_sqlite="present", reboot_pending="absent",
+            )
+
+            base_url = f"http://10.0.2.2:{port}"
+            _assert_guest_current(
+                g,
+                f"{base_url}/channels/testing/{arch}/{platform}/{abi}/current",
+                "/tmp/current",
+                testing_initial,
+                "testing",
+                2,
+                snap_b,
+                info["release_sha_b"],
+                "testing_rollback/testing-current",
+            )
+
+            rc, out, _ = g.run_cmd("ospkg update")
+            if rc != 0 or f"snapshot {snap_b}" not in out:
+                raise AssertionError(
+                    f"testing_rollback: testing update failed rc={rc} out={out!r}"
+                )
+            state_path, gen_dir = _cache_paths(info, "testing", 2, snap_b)
+            state = parse_signed_state(_read_guest_file(g, state_path))
+            if (
+                state["channel"] != "testing"
+                or state["arch"] != arch
+                or state["platform"] != platform
+                or state["abi"] != abi
+                or state["sequence"] != 2
+                or state["snapshot"] != snap_b
+                or state["release_sha256"] != info["release_sha_b"]
+                or state["index_sha256"] != testing_v["index_sha256"]
+            ):
+                raise AssertionError(f"testing_rollback: unexpected state: {state}")
+            check_signed_sqlite(g, "testing_rollback/after-update")
+
+            promote3 = pkg_release.promote(
+                store, snap_a, 3, "testing", testing_key, trust, policy
+            )
+            if promote3["release_sha256"] != release_sha_a:
+                raise AssertionError("testing_rollback: promotion changed release digest")
+
+            rc, out, _ = g.run_cmd("ospkg update")
+            if rc != 0 or f"snapshot {snap_a}" not in out:
+                raise AssertionError(
+                    f"testing_rollback: seq3 update failed rc={rc} out={out!r}"
+                )
+            state_path3, gen_dir3 = _cache_paths(info, "testing", 3, snap_a)
+            state3 = parse_signed_state(_read_guest_file(g, state_path3))
+            if (
+                state3["sequence"] != 3
+                or state3["snapshot"] != snap_a
+                or state3["release_sha256"] != release_sha_a
+            ):
+                raise AssertionError(f"testing_rollback: unexpected seq3 state: {state3}")
+            hashes3 = _capture_cache_hashes(g, state_path3, gen_dir3)
+            check_signed_sqlite(g, "testing_rollback/after-seq3")
+
+            testing_path = _channel_current_path(store, info, "testing")
+            seq3_pointer = testing_path.read_bytes()
+            testing_path.write_bytes(testing_initial)
+            rc, out, _ = g.run_cmd("ospkg update")
+            if rc != 2 or "sequence rollback" not in out:
+                raise AssertionError(
+                    f"testing_rollback: rollback pointer update rc={rc} out={out!r}"
+                )
+            _assert_cache_unchanged(
+                g, state_path3, gen_dir3, hashes3, "testing-rollback"
+            )
+            check_signed_sqlite(g, "testing_rollback/after-rollback-reject")
+
+            testing_path.write_bytes(seq3_pointer)
+            ctx.poweroff_and_fsck(g, disk, "signed_testing_rollback")
+    finally:
+        if not stopped:
+            server.stop()
+
+    with disk_view(disk, case_dir, "post0") as view:
+        conf = view.read_text(REPO_CONF_PATH)
+        if conf is None or conf.encode("utf-8") != repo_conf:
+            raise AssertionError(f"testing_rollback: repo.conf mismatch: {conf!r}")
+        state_local = (
+            f"/var/lib/pkg/cache/signed-testing-{arch}-{platform}-{abi}.state"
+        )
+        state = parse_signed_state(view.read_text(state_local) or "")
+        if (
+            state["channel"] != "testing"
+            or state["sequence"] != 3
+            or state["snapshot"] != snap_a
+            or state["release_sha256"] != release_sha_a
+            or state["index_sha256"] != stable_v["index_sha256"]
+        ):
+            raise AssertionError(f"testing_rollback: disk state mismatch: {state}")
+        gen_local = (
+            f"/var/lib/pkg/cache/signed-gen-testing-{arch}-{platform}-{abi}-3-{snap_a}"
+        )
+        if not view.exists(gen_local + "/current"):
+            raise AssertionError("testing_rollback: seq3 generation missing on disk")
+        if view.exists(TXN_PATH):
+            raise AssertionError("testing_rollback: unexpected txn.log")
+        ctx.check_preinstalled_baseline_view(view, "testing_rollback/post")
+        entries = parse_sentinel_text(view.read_text(SENTINEL_LOG) or "")
+        if len(entries) != 1:
+            raise AssertionError(f"testing_rollback: expected 1 sentinel line, got {entries}")
+        assert_sentinel(entries[0], txn="absent", sqlite3="present")
+
+
+
 CASES = [
     ("functional_preinstalled", case_functional_preinstalled),
     ("functional_uninstalled", case_functional_uninstalled),
@@ -976,6 +1786,8 @@ CASES = [
     ("db_published", case_db_published),
     ("rollback_mid", case_rollback_mid),
     ("corrupted_backup", case_corrupted_backup),
+    ("signed_channel_update_install", case_signed_channel_update_install),
+    ("signed_testing_rollback", case_signed_testing_rollback),
 ]
 
 
@@ -1027,6 +1839,14 @@ def run_e2e(args: argparse.Namespace) -> int:
         )
 
     ctx = Ctx(args, run_dir, dtb)
+    artifact_path = work_dir.parent / "artifact.json"
+    if artifact_path.is_file():
+        try:
+            artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            artifact = {}
+        if isinstance(artifact, dict) and isinstance(artifact.get("signed"), dict):
+            ctx.signed = artifact["signed"]
     ctx.baseline = _read_baseline(preinstalled, run_dir)
     selected = set(getattr(args, "case", None) or [])
     failures: list[tuple[str, str]] = []

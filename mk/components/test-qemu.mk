@@ -685,6 +685,7 @@ OSPKG_V2_PREP_DEPS := \
 	$(OS01_ROOT)/scripts/mk_pkg_repo.py \
 	$(wildcard $(OS01_ROOT)/tools/pkg/*.py) \
 	$(PKG_V2_CONFIG_FILES) \
+	$(wildcard $(OS01_ROOT)/config/ospkg/*) \
 	$(OS01_ROOT)/config/packages.lock \
 	$(OS01_ROOT)/config/inittab \
 	$(OS01_ROOT)/config/rootfs.mk \

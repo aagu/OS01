@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "store": {
+    "kind": "filesystem-static",
+    "url": "https://packages.os01.invalid/os01"
+  },
+  "support_days": 30,
+  "allowed_licenses": [
+    "MIT",
+    "Public-Domain",
+    "OS01",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "LGPL-2.1-or-later"
+  ],
+  "trust_config": "config/ospkg/trust.json",
+  "repository_config": "config/ospkg/repo.conf",
+  "retention": {
+    "mode": "reference-protected",
+    "retain_marker": "snapshots/<id>/retain",
+    "protect_active_locks": true,
+    "protect_active_leases": true,
+    "protect_channel_currents": true,
+    "protect_support_window": true
+  }
+}

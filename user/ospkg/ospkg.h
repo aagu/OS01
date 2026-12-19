@@ -270,6 +270,35 @@ typedef struct {
     char local_repo[OSPKG_MAX_PATH];
 } ospkg_ctx_t;
 
+typedef struct {
+    const char *key_id;
+    const char *channel;
+    const char *public_key;
+} ospkg_trust_key_t;
+
+typedef struct {
+    int  sequence;
+    char channel[16];
+    char arch[OSPKG_MAX_ARCH];
+    char platform[OSPKG_MAX_PLATFORM];
+    char abi[OSPKG_MAX_ABI];
+    char snapshot[OSPKG_MAX_SNAPSHOT];
+    char release_sha256[OSPKG_MAX_SHA256];
+    char key_id[64];
+} ospkg_channel_current_t;
+
+typedef struct {
+    char profile[OSPKG_MAX_TARGET];
+    char target[OSPKG_MAX_TARGET];
+    char arch[OSPKG_MAX_ARCH];
+    char platform[OSPKG_MAX_PLATFORM];
+    char abi[OSPKG_MAX_ABI];
+    char recipes_commit[41];
+    char sdk_sha256[OSPKG_MAX_SHA256];
+    char index[OSPKG_MAX_PATH];
+    char index_sha256[OSPKG_MAX_SHA256];
+} ospkg_release_target_t;
+
 /* ---- ospkg_util.c ---- */
 void ospkg_ctx_init(ospkg_ctx_t *ctx, const char *root_opt);
 int  ospkg_join_root(const ospkg_ctx_t *ctx, const char *abs_path,
@@ -323,6 +352,9 @@ int  ospkg_parse_index_v2_buf(const char *buf, size_t len,
                               const char *req_arch, const char *req_platform,
                               const char *req_abi, const char *req_target,
                               ospkg_index_t *out);
+int  ospkg_parse_index_v2_signed_buf(const char *buf, size_t len,
+                                     const ospkg_ctx_t *ctx, const char *snapshot,
+                                     ospkg_index_t *out);
 int  ospkg_load_index(const ospkg_ctx_t *ctx, ospkg_index_t *out);
 #ifdef OSPKG_TEST_LOCAL_REPO
 int  ospkg_load_local_repo_index(const ospkg_ctx_t *ctx, const char *repo_dir,
@@ -411,6 +443,28 @@ void ospkg_txn_clean_orphan_tmp(const ospkg_ctx_t *ctx);
 
 /* ---- ospkg_fetch.c ---- */
 int  ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes);
+
+/* ---- ospkg_verify.c (statically linked mbedTLS ECDSA P-256) ---- */
+int  ospkg_verify_ecdsa_sha256(const char *public_key_hex,
+                               const char *r_hex, const char *s_hex,
+                               const void *msg, size_t msg_len);
+bool ospkg_validate_snapshot_id(const char *s);
+int  ospkg_parse_verify_current(const ospkg_ctx_t *ctx, const char *channel,
+                                const char *buf, size_t len,
+                                ospkg_channel_current_t *out);
+int  ospkg_verify_release(const ospkg_ctx_t *ctx,
+                          const ospkg_channel_current_t *current,
+                          const char *release_buf, size_t release_len,
+                          const char *sig_buf, size_t sig_len,
+                          ospkg_release_target_t *out);
+
+/* ---- ospkg_repo.c (signed channel configuration, cache and update) ---- */
+int  ospkg_repo_conf_exists(const ospkg_ctx_t *ctx);
+int  ospkg_load_repo_conf(const ospkg_ctx_t *ctx, char *out_url, size_t url_sz,
+                          char *out_channel, size_t channel_sz);
+int  ospkg_update_signed_repo(const ospkg_ctx_t *ctx);
+int  ospkg_load_signed_index(const ospkg_ctx_t *ctx, const char *channel,
+                             ospkg_index_t *out);
 
 /* ---- ospkg_apply.c ---- */
 int  ospkg_apply_package(const ospkg_ctx_t *ctx,

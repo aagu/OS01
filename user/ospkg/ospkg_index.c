@@ -670,14 +670,30 @@ int ospkg_load_index(const ospkg_ctx_t *ctx, ospkg_index_t *out)
     return rc;
 }
 
-int ospkg_parse_index_v2_buf(const char *buf, size_t len,
-                              const char *req_arch, const char *req_platform,
-                              const char *req_abi, const char *req_target,
-                              ospkg_index_t *out)
+static bool signed_snapshot_starts_local(const char *s)
+{
+    static const char local[5] = { 'l', 'o', 'c', 'a', 'l' };
+    for (int i = 0; i < 5; i++) {
+        char c = s[i];
+        if (!c) return false;
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != local[i]) return false;
+    }
+    return true;
+}
+
+static int parse_index_v2_impl(const char *buf, size_t len,
+                               const char *req_arch, const char *req_platform,
+                               const char *req_abi, const char *req_target,
+                               const char *expected_channel,
+                               const char *expected_snapshot,
+                               bool strict_meta_keys,
+                               ospkg_index_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->format = 2;
-    if (!buf || !req_arch || !req_platform || !req_abi || !req_target) {
+    if (!buf || !req_arch || !req_platform || !req_abi || !req_target ||
+        !expected_channel) {
         return -1;
     }
     if (len > OSPKG_INDEX_MAX_BYTES || memchr(buf, '\0', len) != NULL) {
@@ -719,7 +735,7 @@ int ospkg_parse_index_v2_buf(const char *buf, size_t len,
                 cur = sp + 1;
                 if (*cur == '\0') goto fail; /* trailing/duplicate space */
             }
-            bool seen_key[8] = {false};
+            bool seen_key[7] = {false};
             static const char *const keys[7] = {
                 "format", "snapshot", "channel", "target", "arch", "platform", "abi"
             };
@@ -734,7 +750,10 @@ int ospkg_parse_index_v2_buf(const char *buf, size_t len,
                 for (int j = 0; j < 7; j++) {
                     if (strcmp(k, keys[j]) == 0) { ki = j; break; }
                 }
-                if (ki < 0) continue;
+                if (ki < 0) {
+                    if (strict_meta_keys) goto fail;
+                    continue;
+                }
                 if (seen_key[ki]) goto fail;
                 seen_key[ki] = true;
                 if (strlen(v) >= OSPKG_MAX_SNAPSHOT && ki == 1) goto fail;
@@ -743,10 +762,15 @@ int ospkg_parse_index_v2_buf(const char *buf, size_t len,
                     if (strcmp(v, "2") != 0) goto fail;
                     break;
                 case 1:
+                    if (!ospkg_validate_snapshot_id(v)) goto fail;
+                    if (expected_snapshot) {
+                        if (signed_snapshot_starts_local(v)) goto fail;
+                        if (strcmp(v, expected_snapshot) != 0) goto fail;
+                    }
                     snprintf(out->snapshot, sizeof(out->snapshot), "%s", v);
                     break;
                 case 2:
-                    if (strcmp(v, "local") != 0) goto fail;
+                    if (strcmp(v, expected_channel) != 0) goto fail;
                     break;
                 case 3:
                     if (!ospkg_validate_target(v) || strcmp(v, req_target) != 0) goto fail;
@@ -866,6 +890,29 @@ int ospkg_parse_index_v2_buf(const char *buf, size_t len,
 fail:
     ospkg_index_free(out);
     return -1;
+}
+
+int ospkg_parse_index_v2_buf(const char *buf, size_t len,
+                              const char *req_arch, const char *req_platform,
+                              const char *req_abi, const char *req_target,
+                              ospkg_index_t *out)
+{
+    return parse_index_v2_impl(buf, len, req_arch, req_platform, req_abi,
+                               req_target, "local", NULL, false, out);
+}
+
+int ospkg_parse_index_v2_signed_buf(const char *buf, size_t len,
+                                     const ospkg_ctx_t *ctx, const char *snapshot,
+                                     ospkg_index_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!ctx || !snapshot || !ospkg_validate_snapshot_id(snapshot)) return -1;
+    if (signed_snapshot_starts_local(snapshot)) return -1;
+    if (!ctx->has_platform || !ctx->platform[0] || !ctx->arch[0] || !ctx->target[0]) {
+        return -1;
+    }
+    return parse_index_v2_impl(buf, len, ctx->arch, ctx->platform, ctx->abi,
+                               ctx->target, "snapshot", snapshot, true, out);
 }
 
 #ifdef OSPKG_TEST_LOCAL_REPO

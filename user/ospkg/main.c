@@ -26,6 +26,30 @@ static void print_usage(void)
 
 static int cmd_update(const ospkg_ctx_t *ctx)
 {
+    if (ospkg_repo_conf_exists(ctx)) {
+        int rc = ospkg_update_signed_repo(ctx);
+        if (rc != OSPKG_OK) {
+            return rc;
+        }
+        char repo_url[OSPKG_MAX_URL];
+        char channel[16];
+        if (ospkg_load_repo_conf(ctx, repo_url, sizeof(repo_url),
+                                 channel, sizeof(channel)) != 0) {
+            return OSPKG_ERR_IO;
+        }
+        ospkg_index_t sidx;
+        if (ospkg_load_signed_index(ctx, channel, &sidx) != OSPKG_OK) {
+            fprintf(stderr, "ospkg: signed index failed verification after update\n");
+            return OSPKG_ERR_VERIFY;
+        }
+        size_t count = sidx.count;
+        char snap[OSPKG_MAX_SNAPSHOT];
+        snprintf(snap, sizeof(snap), "%s", sidx.snapshot);
+        ospkg_index_free(&sidx);
+        printf("ospkg: updated signed index (%zu packages for %s, snapshot %s)\n",
+               count, ctx->arch, snap);
+        return OSPKG_OK;
+    }
     char repo_url[OSPKG_MAX_URL];
     if (ospkg_load_sources_conf(ctx, repo_url, sizeof(repo_url)) != 0) {
         fprintf(stderr, "ospkg: invalid or missing /var/lib/pkg/sources.conf\n");
@@ -100,7 +124,13 @@ static int cmd_list(const ospkg_ctx_t *ctx)
         have_idx = (ospkg_load_local_repo_index(ctx, ctx->local_repo, &idx) == 0);
     } else
 #endif
-    {
+    if (ospkg_repo_conf_exists(ctx)) {
+        char repo_url[OSPKG_MAX_URL];
+        char channel[16];
+        have_idx = (ospkg_load_repo_conf(ctx, repo_url, sizeof(repo_url),
+                                         channel, sizeof(channel)) == 0 &&
+                    ospkg_load_signed_index(ctx, channel, &idx) == OSPKG_OK);
+    } else {
         have_idx = (ospkg_load_index(ctx, &idx) == 0);
     }
 
@@ -284,6 +314,23 @@ static int load_index_and_repo(const ospkg_ctx_t *ctx, char *repo_url,
         return OSPKG_OK;
     }
 #endif
+    if (ospkg_repo_conf_exists(ctx)) {
+        char channel[16];
+        if (ospkg_load_repo_conf(ctx, repo_url, repo_sz,
+                                 channel, sizeof(channel)) != 0) {
+            fprintf(stderr, "ospkg: invalid /etc/ospkg/repo.conf\n");
+            return OSPKG_ERR_IO;
+        }
+        if (ospkg_load_signed_index(ctx, channel, idx) != OSPKG_OK) {
+            fprintf(stderr,
+                    "ospkg: verified signed index missing or invalid; run 'ospkg update' first\n");
+            return OSPKG_ERR_IO;
+        }
+        if (idx->snapshot[0]) {
+            snprintf(out_ctx->snapshot, sizeof(out_ctx->snapshot), "%s", idx->snapshot);
+        }
+        return OSPKG_OK;
+    }
     if (ospkg_load_sources_conf(ctx, repo_url, repo_sz) != 0) {
         fprintf(stderr, "ospkg: invalid or missing /var/lib/pkg/sources.conf\n");
         return OSPKG_ERR_IO;

@@ -1197,7 +1197,17 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         }
 #endif
     } else {
-        snprintf(url, sizeof(url), "%s/%s/%s", repo_url, ctx->arch, entry->filename);
+        if (entry->format == 2) {
+            if (snprintf(url, sizeof(url), "%s/%s", repo_url, entry->filename) >=
+                (int)sizeof(url)) {
+                (void)do_abort_cleanup(ctx, &txn);
+                return OSPKG_ERR_IO;
+            }
+        } else if (snprintf(url, sizeof(url), "%s/%s/%s", repo_url, ctx->arch,
+                            entry->filename) >= (int)sizeof(url)) {
+            (void)do_abort_cleanup(ctx, &txn);
+            return OSPKG_ERR_IO;
+        }
         if (make_cache_pkg_path(ctx, entry->name, entry->version_str,
                                 pkg_archive_suffix(entry->filename),
                                 pkg_path, sizeof(pkg_path)) != 0) {
@@ -2882,8 +2892,13 @@ int ospkg_prepare_archive_path(const ospkg_ctx_t *ctx, const char *repo_url,
         return OSPKG_ERR_IO;
     }
     char url[OSPKG_MAX_URL + OSPKG_MAX_PATH];
-    if (snprintf(url, sizeof(url), "%s/%s/%s", repo_url, ctx->arch,
-                 entry->filename) >= (int)sizeof(url)) {
+    if (entry->format == 2) {
+        if (snprintf(url, sizeof(url), "%s/%s", repo_url, entry->filename) >=
+            (int)sizeof(url)) {
+            return OSPKG_ERR_IO;
+        }
+    } else if (snprintf(url, sizeof(url), "%s/%s/%s", repo_url, ctx->arch,
+                        entry->filename) >= (int)sizeof(url)) {
         return OSPKG_ERR_IO;
     }
     int rc = ospkg_fetch_url(url, pkg_path, entry->size);

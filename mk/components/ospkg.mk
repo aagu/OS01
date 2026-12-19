@@ -13,6 +13,8 @@ OSPKG_SRC_DIR    := $(OS01_ROOT)/user/ospkg
 OSPKG_MBEDTLS    := $(OS01_ROOT)/thirdpart/mbedtls
 OSPKG_BUILD_DIR  := $(BUILD_DIR)/user/ospkg$(if $(filter 1,$(OS01_SYSTEST)),/systest,)
 OSPKG_BIN        := $(USER_ARTIFACT_DIR)/ospkg.elf
+OSPKG_TRUST_JSON ?= $(OS01_ROOT)/config/ospkg/trust$(if $(filter 1,$(OS01_SYSTEST)),-test,).json
+OSPKG_TRUST_HEADER := $(OSPKG_BUILD_DIR)/ospkg_trust_data.h
 
 OSPKG_ARCH_CFLAGS := $(if $(OSPKG_A64),-fPIE,-fPIE -mcmodel=small -mno-red-zone)
 OSPKG_SYSTEST_DEF := $(if $(filter 1,$(OS01_SYSTEST)),-DOS01_SYSTEST=1,)
@@ -23,6 +25,7 @@ OSPKG_CFLAGS := \
 	--sysroot=$(SYSROOT) \
 	-isystem $(SYSROOT)/usr/include \
 	-I$(OSPKG_SRC_DIR) \
+	-I$(OSPKG_BUILD_DIR) \
 	-I$(OSPKG_MBEDTLS)/include \
 	-I$(OSPKG_MBEDTLS)/library \
 	-DMBEDTLS_CONFIG_FILE='<ospkg_mbedtls_config.h>' \
@@ -50,32 +53,37 @@ OSPKG_SRCS := \
 	ospkg_db.c \
 	ospkg_txn.c \
 	ospkg_fetch.c \
+	ospkg_verify.c \
+	ospkg_repo.c \
 	ospkg_apply.c \
 	main.c
 
+OSPKG_MBEDTLS_SRCS := \
+	sha256 platform_util bignum bignum_core bignum_mod bignum_mod_raw \
+	ecp ecp_curves ecdsa asn1parse asn1write constant_time oid
+
 OSPKG_OBJS := \
 	$(patsubst %.c,$(OSPKG_BUILD_DIR)/%.o,$(OSPKG_SRCS)) \
-	$(OSPKG_BUILD_DIR)/mbedtls_sha256.o \
-	$(OSPKG_BUILD_DIR)/mbedtls_platform_util.o
+	$(patsubst %,$(OSPKG_BUILD_DIR)/mbedtls_%.o,$(OSPKG_MBEDTLS_SRCS))
 
 ifneq ($(strip $(RUNTIME_TARGET_user)),)
 
-$(OSPKG_BUILD_DIR)/%.o: $(OSPKG_SRC_DIR)/%.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_SRC_DIR)/ospkg_codec.h $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(SYSROOT_STAMP)
+$(OSPKG_TRUST_HEADER): $(OSPKG_TRUST_JSON) $(OS01_ROOT)/tools/pkg/trust_header.py $(wildcard $(OS01_ROOT)/tools/pkg/signing.py)
+	@mkdir -p $(dir $@)
+	@python3 $(OS01_ROOT)/tools/pkg/trust_header.py --trust $(OSPKG_TRUST_JSON) --output $@
+
+$(OSPKG_BUILD_DIR)/%.o: $(OSPKG_SRC_DIR)/%.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_SRC_DIR)/ospkg_codec.h $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(OSPKG_TRUST_HEADER) $(SYSROOT_STAMP)
 	@mkdir -p $(dir $@)
 	@$(TARGET_CC) $(OSPKG_CFLAGS) -c $< -o $@
 
-$(OSPKG_BUILD_DIR)/mbedtls_sha256.o: $(OSPKG_MBEDTLS)/library/sha256.c $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(SYSROOT_STAMP)
+$(OSPKG_BUILD_DIR)/mbedtls_%.o: $(OSPKG_MBEDTLS)/library/%.c $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(SYSROOT_STAMP)
 	@mkdir -p $(dir $@)
 	@$(TARGET_CC) $(OSPKG_CFLAGS) -Wno-unused-parameter -c $< -o $@
 
-$(OSPKG_BUILD_DIR)/mbedtls_platform_util.o: $(OSPKG_MBEDTLS)/library/platform_util.c $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(SYSROOT_STAMP)
-	@mkdir -p $(dir $@)
-	@$(TARGET_CC) $(OSPKG_CFLAGS) -Wno-unused-parameter -c $< -o $@
-
-$(OSPKG_BIN): $(OSPKG_OBJS) $(SYSROOT_STAMP) $(OSPKG_LINKSCRIPT)
+$(OSPKG_BIN): $(OSPKG_OBJS) $(USER_RUNTIME_ARCHIVE) $(SYSROOT_STAMP) $(OSPKG_LINKSCRIPT)
 	@mkdir -p $(dir $@)
 	@echo "  [ospkg] LD  $(OSPKG_ARCH_DIR) -> $@"
-	@$(TARGET_CC) $(OSPKG_LDFLAGS) $(OSPKG_OBJS) -lzstd -llz4 -lc -o $@
+	@$(TARGET_CC) $(OSPKG_LDFLAGS) $(OSPKG_OBJS) $(USER_RUNTIME_ARCHIVE) -lzstd -llz4 -lc -o $@
 
 endif
 
@@ -167,3 +175,25 @@ pkg-repo: $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HOST_COMPRESS))
 	  --compressor "$(OSPKG_HOST_COMPRESS)" \
 	  --output "$(PKG_REPO_OUT)"
 endif
+
+# ---- Explicit lock update entry (never runs implicitly) ----
+PKG_RELEASE_STORE ?= $(OS01_ROOT)/build/ospkg-store
+PKG_RELEASE_POLICY ?= $(OS01_ROOT)/config/ospkg/release-policy.json
+PKG_RELEASE_TRUST ?= $(OS01_ROOT)/config/ospkg/trust.json
+PKG_LOCK_CHANNEL ?= stable
+PKG_LOCK_TARGETS ?=
+SNAPSHOT ?=
+
+.PHONY: pkg-lock
+pkg-lock:
+	@if [ -z "$(strip $(SNAPSHOT))" ]; then \
+	  echo "pkg-lock: SNAPSHOT=<id> is required" >&2; exit 2; \
+	fi
+	@python3 "$(OS01_ROOT)/tools/pkg/release.py" update-lock \
+	  --store "$(PKG_RELEASE_STORE)" \
+	  --lock "$(PKG_LOCK)" \
+	  --snapshot "$(SNAPSHOT)" \
+	  --channel "$(PKG_LOCK_CHANNEL)" \
+	  --policy "$(PKG_RELEASE_POLICY)" \
+	  --trust "$(PKG_RELEASE_TRUST)" \
+	  $(foreach t,$(PKG_LOCK_TARGETS),--target "$(t)")
