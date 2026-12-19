@@ -16,17 +16,7 @@
       "timing": "strict"
     },
     {
-      "suite": "aarch64-m3-probe",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-sched",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-sched-aux",
+      "suite": "aarch64-sched-strict",
       "tier": "nightly",
       "timing": "strict"
     },

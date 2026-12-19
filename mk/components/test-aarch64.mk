@@ -464,9 +464,9 @@ test-aarch64: MODE := $(MODE)
 # prep-sync-fault / _test-aarch64-run-sync-fault pair (Task 3 wires the
 # run target and harness parser; this umbrella already accepts the mode).
 .PHONY: _test-aarch64-prep-core _test-aarch64-run-core
-_test-aarch64-prep-core: _test-aarch64-prep-gic-spi _test-aarch64-prep-sync-fault _test-aarch64-prep-no-ack
+_test-aarch64-prep-core: _test-aarch64-prep-gic-spi _test-aarch64-prep-sync-fault _test-aarch64-prep-no-ack _test-aarch64-prep-m3-probe
 	@true
-_test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _test-aarch64-run-no-ack
+_test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _test-aarch64-run-no-ack _test-aarch64-run-m3-probe
 	@true
 
 .PHONY: _test-aarch64-prep-sched-aux _test-aarch64-run-sched-aux
@@ -475,6 +475,12 @@ _test-aarch64-prep-sched-aux: _test-aarch64-prep-sched-wake
 _test-aarch64-run-sched-aux:
 	$(MAKE) --no-print-directory test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner
 	$(MAKE) --no-print-directory _test-aarch64-run-sched-wake
+
+.PHONY: _test-aarch64-prep-sched-strict _test-aarch64-run-sched-strict
+_test-aarch64-prep-sched-strict: _test-aarch64-prep-sched _test-aarch64-prep-sched-aux
+	@true
+_test-aarch64-run-sched-strict: _test-aarch64-run-sched _test-aarch64-run-sched-aux
+	@true
 
 .PHONY: _test-aarch64-prep-sched-tolerant _test-aarch64-run-sched-tolerant
 _test-aarch64-prep-sched-tolerant: _test-aarch64-prep-sched-ap _test-aarch64-prep-sched-tick
@@ -489,8 +495,8 @@ test-aarch64:
 	$(call require_aarch64)
 	$(call require_capability,uefi)
 	@case "$(MODE)" in \
-	  core|sched-aux|sched-tolerant|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
-	  *) echo "MODE must be core|sched-aux|sched-tolerant|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
+	  core|sched-aux|sched-strict|sched-tolerant|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
+	  *) echo "MODE must be core|sched-aux|sched-strict|sched-tolerant|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
 	esac
 	@echo "  [test-aarch64] MODE=$(MODE) extra=$(TEST_AARCH64_EXTRA_$(MODE))"
 	$(MAKE) --no-print-directory _test-aarch64-prep-$(MODE)
