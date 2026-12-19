@@ -259,7 +259,13 @@ class ApHandoffCompileContract(unittest.TestCase):
         # 独立的链表节点 + 挂到全局任务链表（持全局锁）。
         self.assertTrue(unit.has_call(prepare, 'list_init'))
         self.assertTrue(unit.has_call(prepare, 'list_add_to_before'))
-        self.assertTrue(unit.refs_symbol(prepare, 'task_list_lock'))
+        # 锁地址可能被常量传播进同 TU 的静态 helper（-fno-inline 下
+        # arch_atomic_cas 会被特化成只操作 task_list_lock 的副本），
+        # 因此沿直接调用边查一层，仍然只认编译产物里的重定位证据。
+        lock_holders = [prepare] + unit.call_targets(prepare)
+        self.assertTrue(
+            any(unit.refs_symbol(fn, 'task_list_lock') for fn in lock_holders),
+            'prepare 必须在持有 task_list_lock 时挂入全局任务链表')
         self.assertTrue(unit.refs_symbol(prepare, 'idle_resume'))
         # 启动栈没有 current，构造器也不拥有 PID 分配。
         for banned in ('arch_current_task', 'get_current_task', 'alloc_pid'):

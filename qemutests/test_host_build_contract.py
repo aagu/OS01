@@ -28,7 +28,7 @@ VALID_GROUPS = {
     "framework", "libc", "memory", "sched", "fs", "intr",
     "drivers", "net", "display", "terminal", "monitor", "gui",
     "doom", "boot", "usb", "userland", "userland-ldso", "user",
-    "test-framework",
+    "sync", "ipc", "test-framework",
 }
 
 VALID_ACCEPTANCES = {"protocol-or-legacy", "exit-status", "expected-failure"}

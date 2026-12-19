@@ -157,6 +157,12 @@ class UserBuildTest(unittest.TestCase):
             (self.root / name).write_bytes(b'fixture')
         (config / 'passwd').write_bytes(b'fixture')
         (config / 'profile').write_bytes(b'fixture')
+        # config/rootfs.mk also ships the default wallpaper from
+        # $(OS01_ROOT)/assets/wallpapers/default.jpg; mirror that input so the
+        # manifest recipe's existence check matches the real checkout.
+        wallpaper = self.root / 'assets/wallpapers/default.jpg'
+        wallpaper.parent.mkdir(parents=True)
+        wallpaper.write_bytes(b'fixture')
         wrapper = self.root / 'root.mk'
         wrapper.write_text(f'OS01_ROOT := {self.root}\nPROFILE_CAPABILITIES := rootfs\nPROFILE := fixture\nBUILD_DIR := {self.root}/build\nUSER_ARTIFACT_DIR := {artifacts}\nKERNEL_ARTIFACT := {self.root}/kernel.bin\nINITTAB_FILE := {self.root}/inittab\ninclude {self.user}/apps.mk\nUSER_ARTIFACTS := $(addprefix $(USER_ARTIFACT_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))\ninclude {ROOT}/mk/components/image.mk\n.PHONY: FORCE\nFORCE:\n')
         manifest = self.root / 'build/image/rootfs.manifest'
