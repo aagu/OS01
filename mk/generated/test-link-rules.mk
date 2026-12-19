@@ -978,6 +978,12 @@ $(TEST_BLD)/test_mbox_interruptible.o: $(TEST_CASES)/test_mbox_interruptible.c
 $(TEST_BLD)/test_mbox_interruptible.elf: $(TEST_BLD)/test_mbox_interruptible.o $(LINK_GROUP_mbox-interruptible)
 	$(HOST_CC) $(LINK_LDFLAGS_mbox-interruptible) -o $@ $^
 
+$(TEST_BLD)/test_mm_header_suite.o: $(TEST_CASES)/test_mm_header_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mm-header-suite)),$(LINK_CFLAGS_mm-header-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_mm_header_suite.elf: $(TEST_BLD)/test_mm_header_suite.o $(LINK_GROUP_mm-header-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_mm-header-suite) -o $@ $^
+
 $(TEST_BLD)/test_mock_core.o: $(TEST_CASES)/test_mock_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mock-core)),$(LINK_CFLAGS_mock-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -1151,12 +1157,6 @@ $(TEST_BLD)/test_percpu_dynamic.o: $(TEST_CASES)/test_percpu_dynamic.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_percpu-dynamic)),$(LINK_CFLAGS_percpu-dynamic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_percpu_dynamic.elf: $(TEST_BLD)/test_percpu_dynamic.o $(LINK_GROUP_percpu-dynamic)
 	$(HOST_CC) $(LINK_LDFLAGS_percpu-dynamic) -o $@ $^
-
-$(TEST_BLD)/test_percpu_layout.o: $(TEST_CASES)/test_percpu_layout.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_percpu-layout)),$(LINK_CFLAGS_percpu-layout),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_percpu_layout.elf: $(TEST_BLD)/test_percpu_layout.o $(LINK_GROUP_percpu-layout)
-	$(HOST_CC) $(LINK_LDFLAGS_percpu-layout) -o $@ $^
 
 $(TEST_BLD)/test_pmm_reservation_suite.o: $(TEST_CASES)/test_pmm_reservation_suite.c
 	@mkdir -p $(TEST_BLD)
@@ -1541,12 +1541,6 @@ $(TEST_BLD)/test_vmm_gate_migration.o: $(TEST_CASES)/test_vmm_gate_migration.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-gate-migration)),$(LINK_CFLAGS_vmm-gate-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_vmm_gate_migration.elf: $(TEST_BLD)/test_vmm_gate_migration.o $(LINK_GROUP_vmm-gate-migration)
 	$(HOST_CC) $(LINK_LDFLAGS_vmm-gate-migration) -o $@ $^
-
-$(TEST_BLD)/test_vmm_semantic_header.o: $(TEST_CASES)/test_vmm_semantic_header.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-semantic-header)),$(LINK_CFLAGS_vmm-semantic-header),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_vmm_semantic_header.elf: $(TEST_BLD)/test_vmm_semantic_header.o $(LINK_GROUP_vmm-semantic-header)
-	$(HOST_CC) $(LINK_LDFLAGS_vmm-semantic-header) -o $@ $^
 
 $(TEST_BLD)/test_vmm_standalone_suite.o: $(TEST_CASES)/test_vmm_standalone_suite.c
 	@mkdir -p $(TEST_BLD)

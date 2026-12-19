@@ -1,13 +1,31 @@
 /* @os01-test
- * id: test_vmm_semantic_header
+ * id: test_mm_header_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
- * link: vmm-semantic-header
+ * link: mm-header-suite
  * framework: none
  * scenarios: []
  */
+/*
+ * Aggregated header-contract suite combining:
+ *   - test_vmm_semantic_header (7 cases): public VMM/MMU header boundary
+ *     (mm-architecture-boundaries Task 2)
+ *   - test_percpu_layout (4 cases): percpu_t byte layout pin
+ *     (aarch64 M3 plan Task 9)
+ *
+ * SECTION ORDER IS CONTRACTUAL: the vmm public-header isolation checks
+ * are evaluated BEFORE any private arch header include (sequential
+ * preprocessing), and the percpu section includes its headers after —
+ * percpu.h pulls sched/task.h whose transitive includes must never run
+ * before the isolation checks above.
+ */
+#define HOSTTEST_SUITE_ID mm_header_suite
+#include "test_framework.h"
+#include <stdint.h>
+
+/* ══ Section 1: vmm semantic header boundary ══ */
 /*
  * hosttests/cases/test_vmm_semantic_header.c — pin the public VMM/MMU
  * header boundary (mm-architecture-boundaries Task 2).
@@ -29,23 +47,20 @@
  *      and proves that referencing arch_vmm_query_4k / vmm_pt_walk /
  *      arch_get_page_table FAILS to compile after only the public
  *      headers.  A host TU cannot assert a compile failure, so this
- *      file pins the preprocessor-level half of the same contract.
+ *      section pins the preprocessor-level half of the same contract.
  *   3. After EXPLICITLY including the private headers, the ARM
  *      semantic bits + arch_vmm_* prototypes and the x86 raw API are
  *      available again (positive contract for the private layer).
  *
  * Checks 1-2 are evaluated BEFORE the private includes at the bottom
- * of this TU; the preprocessor processes sequentially, so the earlier
- * tests really do observe the public headers in isolation.
+ * of this section; the preprocessor processes sequentially, so the
+ * earlier tests really do observe the public headers in isolation.
  */
-#include <test_framework.h>
-#include <stdint.h>
-
 #include <memory/vmm.h>
 #include <memory/memory.h>
 #include <memory/vma.h>
 
-TEST_FUNC(public_headers_hide_semantic_and_hw_bits) {
+static void public_headers_hide_semantic_and_hw_bits(void) {
     /* ARM semantic bits: ARM-only, behind <arch/aarch64/vmm_backend.h>. */
 #if defined(VM_PRESENT) || defined(VM_WRITE) || defined(VM_USER) || \
     defined(VM_NO_EXEC) || defined(VM_HUGE) || defined(VM_NOCACHE) || \
@@ -57,7 +72,7 @@ TEST_FUNC(public_headers_hide_semantic_and_hw_bits) {
 #endif
 }
 
-TEST_FUNC(public_headers_hide_x86_hw_bits) {
+static void public_headers_hide_x86_hw_bits(void) {
 #if defined(PAGE_PRESENT) || defined(PAGE_RW) || defined(PAGE_USER) || \
     defined(PAGE_HUGE) || defined(PAGE_VALID) || defined(PAGE_WRITE) || \
     defined(PAGE_USER_PTE) || defined(PAGE_KERNEL_PGD) || \
@@ -68,7 +83,7 @@ TEST_FUNC(public_headers_hide_x86_hw_bits) {
 #endif
 }
 
-TEST_FUNC(public_headers_hide_pgd_shift_and_aliases) {
+static void public_headers_hide_pgd_shift_and_aliases(void) {
 #if defined(PAGE_PGD_SHIFT) || defined(get_cr3) || defined(flush_tlb) || \
     defined(switch_tlb)
     assert_true(0);   /* PGD shift / root alias leaked through a public header */
@@ -77,7 +92,7 @@ TEST_FUNC(public_headers_hide_pgd_shift_and_aliases) {
 #endif
 }
 
-TEST_FUNC(public_headers_do_not_pull_private_guards) {
+static void public_headers_do_not_pull_private_guards(void) {
     /* _ARCH_MMU_H is the narrowed arch FACADE (memory.h includes it for
      * ARCH_PAGE_OFFSET) — allowed.  The per-arch private headers must
      * NOT be pulled in transitively. */
@@ -90,7 +105,7 @@ TEST_FUNC(public_headers_do_not_pull_private_guards) {
 #endif
 }
 
-TEST_FUNC(public_tlb_shootdown_still_declared) {
+static void public_tlb_shootdown_still_declared(void) {
     /* The one thing the public VMM header still owns: the shared TLB
      * broadcast.  Taking its address fails to compile if the
      * declaration vanished. */
@@ -106,7 +121,7 @@ TEST_FUNC(public_tlb_shootdown_still_declared) {
 #include <arch/x86_64/vmm.h>
 #include <arch/x86_64/pte.h>
 
-TEST_FUNC(arm_semantic_layer_behind_private_header) {
+static void arm_semantic_layer_behind_private_header(void) {
 #if !defined(VM_PRESENT) || !defined(VM_WRITE) || !defined(VM_USER) || \
     !defined(VM_NO_EXEC) || !defined(VM_HUGE) || !defined(VM_NOCACHE) || \
     !defined(VM_PROTNONE) || !defined(VM_COW) || !defined(VM_SHARED_REF) || \
@@ -139,7 +154,7 @@ TEST_FUNC(arm_semantic_layer_behind_private_header) {
     assert_true(init && query_4k && map_2m);
 }
 
-TEST_FUNC(x86_private_layer_raw_api) {
+static void x86_private_layer_raw_api(void) {
     /* x86 raw prototypes: the walker and the checked boot helper. */
     uint64_t *(*walk)(uint64_t *, uint64_t, uint64_t, int) = vmm_pt_walk;
     int (*checked)(uint64_t *, size_t, uint64_t, uint64_t *) =
@@ -156,18 +171,9 @@ TEST_FUNC(x86_private_layer_raw_api) {
     assert_true(PAGE_PGD_SHIFT == 39);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(public_headers_hide_semantic_and_hw_bits),
-    TEST_ENTRY(public_headers_hide_x86_hw_bits),
-    TEST_ENTRY(public_headers_hide_pgd_shift_and_aliases),
-    TEST_ENTRY(public_headers_do_not_pull_private_guards),
-    TEST_ENTRY(public_tlb_shootdown_still_declared),
-    TEST_ENTRY(arm_semantic_layer_behind_private_header),
-    TEST_ENTRY(x86_private_layer_raw_api),
-TEST_LIST_END
-
-/* Link stubs: this is a header-contract TU.  It deliberately does not
- * link the x86 VMM TU or the ARM backend; only addresses are taken. */
+/* Link stubs: this is a header-contract suite.  It deliberately does
+ * not link the x86 VMM TU or the ARM backend; only addresses are
+ * taken. */
 void tlb_shootdown(void) { }
 int arch_vmm_init(void) { return 0; }
 int arch_vmm_query_4k(uint64_t *p, uint64_t v, uint64_t *po, uint32_t *vo) { (void)p;(void)v;(void)po;(void)vo; return 0; }
@@ -175,7 +181,77 @@ int arch_vmm_map_2m(uint64_t *p, uint64_t ph, uint64_t v, uint32_t f) { (void)p;
 uint64_t *vmm_pt_walk(uint64_t *p, uint64_t v, uint64_t f, int a) { (void)p;(void)v;(void)f;(void)a; return 0; }
 int vmm_get_next_level_checked(uint64_t *cur, size_t e, uint64_t fl, uint64_t *out) { (void)cur;(void)e;(void)fl;(void)out; return 0; }
 
-int main(void) {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+/* ══ Section 2: percpu_t layout pin ══ */
+/*
+ * hosttests/cases/test_percpu_layout.c — pin percpu_t byte layout
+ * (aarch64 M3 plan Task 9; fields landed in Task 7).
+ *
+ * Why: aarch64 head.S strides percpu_data[] with the numeric literal
+ * PERCPU_DATA_SIZE (assembly cannot run sizeof()), and
+ * kernel/percpu/percpu.c's percpu_init() deliberately stops its
+ * memset 8 bytes short of sizeof(percpu_t) so the ipi_ready/tlb_ack_gen
+ * tail survives re-init (one-shot publication semantics). Both facts
+ * are pinned at compile time by _Static_asserts in
+ * kernel/include/percpu/percpu.h and percpu.c; this suite repeats
+ * them at runtime so the layout contract is exercised by the host test
+ * suite too, not just by whichever TU happens to include the header.
+ *
+ * RED history: before Task 7 landed the fields, this TU would not even
+ * compile (__builtin_offsetof(percpu_t, ipi_ready) → no member). Task 7
+ * landed the fields + the 152 bump; M3 Task 12 later removed the legacy
+ * tlb_wanted/tlb_ack pair, shrinking the struct back to 144 — the
+ * `>= 152` assertion became stale and now pins == PERCPU_DATA_SIZE.
+ */
+#include <stddef.h>
+#include <percpu/percpu.h>
+
+/* Header-only TU: percpu.h pulls sched/task.h whose static inline
+ * wake/idle helpers reference idle_resume(); at -O0 clang emits the
+ * out-of-line copy, so provide a never-called stub to keep the link
+ * self-contained. */
+void idle_resume(void) {}
+
+static void test_percpu_t_size_bumped(void) {
+    /* M3 Task 12 removed the legacy tlb_wanted/tlb_ack pair, so the
+     * struct shrank back to 144 bytes (ipi_ready + tlb_ack_gen tail).
+     * Any future field addition must bump PERCPU_DATA_SIZE (and
+     * re-check asm stride sites). */
+    assert_true(sizeof(percpu_t) == PERCPU_DATA_SIZE);
 }
+
+static void test_percpu_t_field_offsets_aligned(void) {
+    /* Both M3 tail fields are uint32_t-class: 4-byte aligned is the
+     * architectural minimum for the LDR/LDAR accesses Task 16+ emits. */
+    assert_true(__builtin_offsetof(percpu_t, ipi_ready) % 4 == 0);
+    assert_true(__builtin_offsetof(percpu_t, tlb_ack_gen) % 4 == 0);
+}
+
+static void test_percpu_t_tail_is_last_8_bytes(void) {
+    /* percpu_init() memsets sizeof(percpu_t) - 8 bytes only; the M3
+     * tail must therefore be exactly the last 8 bytes. Mirrors the
+     * _Static_asserts in percpu.h/percpu.c. */
+    assert_eq(sizeof(percpu_t) - 8, __builtin_offsetof(percpu_t, ipi_ready));
+    assert_eq(sizeof(percpu_t) - 4, __builtin_offsetof(percpu_t, tlb_ack_gen));
+}
+
+static void test_static_assert_holds(void) {
+    /* The compile-time pin (same expression as the _Static_assert in
+     * percpu.h); here we observe it at runtime so a mismatch is a
+     * visible test failure rather than a build break in an unrelated TU. */
+    assert_true(sizeof(percpu_t) == PERCPU_DATA_SIZE);
+}
+
+/* ── Registration (no shared mutable state: no setup needed) ── */
+HOST_CASE(HOSTTEST_SUITE_ID, public_headers_hide_semantic_and_hw_bits, NULL, public_headers_hide_semantic_and_hw_bits, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, public_headers_hide_x86_hw_bits, NULL, public_headers_hide_x86_hw_bits, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, public_headers_hide_pgd_shift_and_aliases, NULL, public_headers_hide_pgd_shift_and_aliases, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, public_headers_do_not_pull_private_guards, NULL, public_headers_do_not_pull_private_guards, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, public_tlb_shootdown_still_declared, NULL, public_tlb_shootdown_still_declared, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, arm_semantic_layer_behind_private_header, NULL, arm_semantic_layer_behind_private_header, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, x86_private_layer_raw_api, NULL, x86_private_layer_raw_api, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_percpu_t_size_bumped, NULL, test_percpu_t_size_bumped, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_percpu_t_field_offsets_aligned, NULL, test_percpu_t_field_offsets_aligned, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_percpu_t_tail_is_last_8_bytes, NULL, test_percpu_t_tail_is_last_8_bytes, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_static_assert_holds, NULL, test_static_assert_holds, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

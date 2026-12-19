@@ -207,7 +207,6 @@ test_ap_work_protocol: $(TEST_BLD)/test_ap_work_protocol.elf
 # percpu_t layout pin hosttest (M3 Task 9)
 
 # test_percpu_layout — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_percpu-layout = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
 
 
 .PHONY: test_percpu_layout
