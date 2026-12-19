@@ -303,17 +303,12 @@ int ospkg_db_load(const ospkg_ctx_t *ctx, ospkg_db_t *db)
     return 0;
 }
 
-int ospkg_db_save(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
+int ospkg_db_serialize(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
+                       char **out_buf, size_t *out_len)
 {
-    char dir[OSPKG_MAX_PATH];
-    if (ospkg_pkg_path(ctx, "", dir, sizeof(dir)) != 0 ||
-        ospkg_mkdir_p(dir, 0755) != 0) {
-        return -1;
-    }
-    char p[OSPKG_MAX_PATH];
-    if (ospkg_pkg_path(ctx, "installed.db", p, sizeof(p)) != 0) {
-        return -1;
-    }
+    if (!ctx || !db || !out_buf) return -1;
+    *out_buf = NULL;
+    if (out_len) *out_len = 0;
 
     size_t cap = 4096;
     char *out = (char *)malloc(cap);
@@ -373,6 +368,48 @@ int ospkg_db_save(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
         used += l;
     }
 
+    *out_buf = out;
+    if (out_len) *out_len = used;
+    return 0;
+}
+
+int ospkg_db_content_sha256(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
+                            char out_hex[OSPKG_MAX_SHA256])
+{
+    char *buf = NULL;
+    size_t len = 0;
+    if (ospkg_db_serialize(ctx, db, &buf, &len) != 0) return -1;
+    int rc = ospkg_sha256_buf(buf, len, out_hex);
+    free(buf);
+    return rc;
+}
+
+int ospkg_db_file_sha256(const ospkg_ctx_t *ctx,
+                         char out_hex[OSPKG_MAX_SHA256])
+{
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "installed.db", p, sizeof(p)) != 0) {
+        return -1;
+    }
+    return ospkg_sha256_file(p, out_hex);
+}
+
+int ospkg_db_save(const ospkg_ctx_t *ctx, const ospkg_db_t *db)
+{
+    char dir[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "", dir, sizeof(dir)) != 0 ||
+        ospkg_mkdir_p(dir, 0755) != 0) {
+        return -1;
+    }
+    char p[OSPKG_MAX_PATH];
+    if (ospkg_pkg_path(ctx, "installed.db", p, sizeof(p)) != 0) {
+        return -1;
+    }
+    char *out = NULL;
+    size_t used = 0;
+    if (ospkg_db_serialize(ctx, db, &out, &used) != 0) {
+        return -1;
+    }
     int rc = ospkg_write_file_atomic(p, out, used, 0644);
     free(out);
     return rc;

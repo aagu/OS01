@@ -25,6 +25,7 @@ class MachineProfile:
     cpus: int = 2
     memory: int | str = "512"
     snapshot: bool = True
+    writable: bool = False
     pvpanic: bool = False
     fw_cfg_test: str | None = None
     has_display: bool = False
@@ -107,6 +108,7 @@ class MachineSession:
                 memory=self.profile.memory,
                 dtb=self.profile.dtb,
                 snapshot=self._active_snapshot,
+                writable=self.profile.writable,
                 qmp_socket=str(self.qmp_socket),
                 testchan_log=str(self.testchan_log),
                 testctl_socket=ctl_sock,

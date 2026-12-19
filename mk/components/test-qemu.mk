@@ -653,3 +653,85 @@ test-x86-pci-msi: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWAR
 	  --image "$(TEST_X86_PCI_MSI_IMG)" \
 	  --smp 2 --memory 512 --timeout 90 \
 	  --log-dir "$(BUILD_DIR)/logs/x86-pci-msi"
+
+
+# ── ospkg v2 dual-arch recovery/startup E2E ───────────────────
+# Prepares two writable v2 disk images (preinstalled SQLite3 + uninstalled)
+# from the task-5 pipeline in a dedicated build-tree directory, then runs
+# qemutests/ospkg_e2e.py --mode v2 against them.  Requires OS01_SYSTEST=1
+# (test-only --local-repo + sentinel payload) and must not be combined with
+# KERNEL_SELFTEST=1.
+ifneq ($(filter test-ospkg-v2,$(MAKECMDGOALS)),)
+ifneq ($(OS01_SYSTEST),1)
+$(error ERROR: test-ospkg-v2 requires OS01_SYSTEST=1 on the top-level make invocation)
+endif
+ifeq ($(KERNEL_SELFTEST),1)
+$(error ERROR: test-ospkg-v2 must NOT be combined with KERNEL_SELFTEST=1)
+endif
+ifneq ($(PROFILE),x86_64-clang)
+ifneq ($(PROFILE),aarch64-clang)
+$(error ERROR: test-ospkg-v2 requires PROFILE=x86_64-clang or PROFILE=aarch64-clang (got '$(PROFILE)'))
+endif
+endif
+endif
+
+OSPKG_V2_E2E_DIR := $(BUILD_DIR)/ospkg-v2-e2e
+OSPKG_V2_E2E_STAMP := $(OSPKG_V2_E2E_DIR)/.prepared.stamp
+OSPKG_V2_PREINSTALLED_IMAGE := $(OSPKG_V2_E2E_DIR)/preinstalled/disk.img
+OSPKG_V2_UNINSTALLED_IMAGE := $(OSPKG_V2_E2E_DIR)/uninstalled/disk.img
+OSPKG_V2_QEMU := $(if $(AARCH64_PLATFORM),$(AARCH64_QEMU),$(QEMU_BIN))
+OSPKG_V2_PREP_DEPS := \
+	$(OS01_ROOT)/scripts/prepare_ospkg_v2_e2e.py \
+	$(OS01_ROOT)/scripts/mk_pkg_repo.py \
+	$(wildcard $(OS01_ROOT)/tools/pkg/*.py) \
+	$(PKG_V2_CONFIG_FILES) \
+	$(OS01_ROOT)/config/packages.lock \
+	$(OS01_ROOT)/config/inittab \
+	$(OS01_ROOT)/config/rootfs.mk \
+	$(OS01_ROOT)/config/passwd \
+	$(OS01_ROOT)/config/profile \
+	$(OS01_ROOT)/tools/tests/fixtures/ospkg-v2/sentinel.sh \
+	$(USER_ARTIFACTS) \
+	$(OSPKG_BIN) \
+	$(USER_INTERP_RUNTIME) \
+	$(USER_ARTIFACT_DIR)/busybox.elf \
+	$(SYSROOT_STAMP) \
+	$(PKG_STAMP_DIR)/sqlite3.stamp \
+	$(IMAGE_UEFI_APP) \
+	$(IMAGE_KERNEL_SRC) \
+	$(HOST_MKDISK) \
+	$(OSPKG_HOST_COMPRESS) \
+	$(if $(AARCH64_PLATFORM),$(AARCH64_ESP_CONFIG))
+
+$(OSPKG_V2_E2E_STAMP): $(OSPKG_V2_PREP_DEPS)
+	@mkdir -p "$(OSPKG_V2_E2E_DIR)"
+	$(HOST_PYTHON3) "$(OS01_ROOT)/scripts/prepare_ospkg_v2_e2e.py" \
+	  --os01-root "$(OS01_ROOT)" \
+	  --build-dir "$(BUILD_DIR)" \
+	  --artifact-dir "$(USER_ARTIFACT_DIR)" \
+	  --sysroot "$(SYSROOT)" \
+	  --profile "$(PROFILE)" \
+	  --arch "$(PKG_ARCH_DIR)" \
+	  --platform "$(PKG_TARGET_PLATFORM)" \
+	  --abi "$(PKG_TARGET_ABI)" \
+	  --lock "$(PKG_LOCK)" \
+	  --compressor "$(OSPKG_HOST_COMPRESS)" \
+	  --mkdisk "$(HOST_MKDISK)" \
+	  --uefi-efi "$(IMAGE_UEFI_APP)" \
+	  --kernel-src "$(IMAGE_KERNEL_SRC)" \
+	  $(if $(AARCH64_PLATFORM),--esp-config "$(AARCH64_ESP_CONFIG)") \
+	  --inittab-template "$(OS01_ROOT)/config/inittab" \
+	  --out-dir "$(OSPKG_V2_E2E_DIR)"
+	@touch "$@"
+
+.PHONY: test-ospkg-v2
+test-ospkg-v2: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(OSPKG_V2_E2E_STAMP) $(UEFI_FIRMWARE))
+	$(call require_capability,userland)
+	$(HOST_PYTHON3) "$(OS01_ROOT)/qemutests/ospkg_e2e.py" --mode v2 \
+	  --arch "$(PKG_ARCH_DIR)" \
+	  --preinstalled-image "$(OSPKG_V2_PREINSTALLED_IMAGE)" \
+	  --uninstalled-image "$(OSPKG_V2_UNINSTALLED_IMAGE)" \
+	  --work-dir "$(OSPKG_V2_E2E_DIR)/runs" \
+	  --qemu "$(OSPKG_V2_QEMU)" \
+	  --firmware "$(UEFI_FIRMWARE)" \
+	  --timeout 180

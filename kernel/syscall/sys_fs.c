@@ -222,7 +222,7 @@ out:
     return ret;
 }
 
-static __attribute__((noinline)) int64_t sys_open_at(int dirfd, const char *path, int flags)
+static __attribute__((noinline)) int64_t sys_open_at(int dirfd, const char *path, int flags, uint32_t mode)
 {
     char *path_copy = NULL;
     file_t *f = NULL;
@@ -266,7 +266,7 @@ static __attribute__((noinline)) int64_t sys_open_at(int dirfd, const char *path
             }
             base_dir = base_buf;
         }
-        int create_rc = vfs_create_file(path_copy, base_dir, &node);
+        int create_rc = vfs_create_file_mode(path_copy, base_dir, mode, &node);
         if (base_buf) kfree(base_buf);
         if (create_rc < 0) {
             ret = create_rc;
@@ -518,13 +518,15 @@ rwv_done:
     case SYS_open: {
         syscall_result = sys_open_at(AT_FDCWD,
                                      (const char *)ctx->args[0],
-                                     (int)ctx->args[1]);
+                                     (int)ctx->args[1],
+                                     (uint32_t)ctx->args[2]);
         break;
     }
     case SYS_openat: {
         syscall_result = sys_open_at((int)ctx->args[0],
                                      (const char *)ctx->args[1],
-                                     (int)ctx->args[2]);
+                                     (int)ctx->args[2],
+                                     (uint32_t)ctx->args[3]);
         break;
     }
     case SYS_close: {

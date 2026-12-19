@@ -221,6 +221,65 @@ static int run_v2_args(const char *root, const char *const *extra, size_t n)
     return ospkg_main(argc, argv);
 }
 
+static int run_v2_with_failpoint(const char *root, const char *fail_at,
+                                const char *const *extra, size_t n)
+{
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        setenv("OSPKG_TEST_FAIL_AT", fail_at, 1);
+        int rc = run_v2_args(root, extra, n);
+        _exit(rc);
+    }
+    int st = 0;
+    assert(waitpid(pid, &st, 0) == pid);
+    assert(WIFEXITED(st));
+    return WEXITSTATUS(st);
+}
+
+static ospkg_txn_t load_txn_assert(const char *root, ospkg_state_t expected,
+                                   const char *pkg)
+{
+    ospkg_ctx_t ctx;
+    ospkg_ctx_init(&ctx, root);
+    assert(ospkg_txn_exists(&ctx));
+    ospkg_txn_t txn;
+    assert(ospkg_txn_load(&ctx, &txn) == 0);
+    assert(txn.state == expected);
+    assert(strcmp(txn.name, pkg) == 0);
+    return txn;
+}
+
+static void assert_db_missing(const char *root, const char *name)
+{
+    ospkg_ctx_t ctx;
+    ospkg_ctx_init(&ctx, root);
+    ospkg_db_t db;
+    assert(ospkg_db_load(&ctx, &db) == 0);
+    assert(ospkg_db_find_const(&db, name) == NULL);
+    ospkg_db_free(&db);
+}
+
+static char *read_all_or_die(const char *path, size_t *out_len)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    assert(ospkg_read_file_all(path, 65536, &buf, &len) == 0);
+    *out_len = len;
+    return buf;
+}
+
+static void assert_file_bytes_eq(const char *path, const char *expected,
+                                 size_t expected_len)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    assert(ospkg_read_file_all(path, 65536, &buf, &len) == 0);
+    assert(len == expected_len);
+    assert(memcmp(buf, expected, len) == 0);
+    free(buf);
+}
+
 static void make_v2_test_root(char *out, size_t out_sz)
 {
     char tmpl[] = "/tmp/ospkg_v2_txn_XXXXXX";
@@ -574,10 +633,224 @@ static void test_v2_sqlite3_scenarios(void)
     ospkg_rm_rf(root_post);
 }
 
+static void test_v2_recovery_boundaries(void)
+{
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    char valid_dir[OSPKG_MAX_PATH];
+    snprintf(valid_dir, sizeof(valid_dir), "%s/valid", OSPKG_FIXTURE_DIR);
+
+    const char *install_sqlite3[] = {
+        "--local-repo", valid_dir, "install", "sqlite3"
+    };
+    const char *remove_sqlite3[] = {
+        "--local-repo", valid_dir, "remove", "sqlite3"
+    };
+    const char *install_init[] = {
+        "--local-repo", valid_dir, "install", "init"
+    };
+    const char *remove_init[] = {
+        "--local-repo", valid_dir, "remove", "init"
+    };
+    const char *rollback_init[] = {
+        "--local-repo", valid_dir, "rollback", "init"
+    };
+    const char *recover[] = { "recover" };
+
+    char root[OSPKG_MAX_PATH];
+    char p_bin[OSPKG_MAX_PATH], p_txn[OSPKG_MAX_PATH], p_db[OSPKG_MAX_PATH],
+         p_fl[OSPKG_MAX_PATH];
+    char p_backup[OSPKG_MAX_PATH];
+
+    /* 1. Crash at DB_PUBLISHED: DB is durable, recover finishes commit,
+     * second recover is idempotent. */
+    make_v2_test_root(root, sizeof(root));
+    snprintf(p_bin, sizeof(p_bin), "%s/bin/sqlite3", root);
+    snprintf(p_txn, sizeof(p_txn), "%s/var/lib/pkg/state/txn.log", root);
+    assert(run_v2_with_failpoint(root, "DB_PUBLISHED", install_sqlite3, 4) == 99);
+    assert(file_exists(p_bin));
+    assert_db_disposition(root, "sqlite3", "explicit");
+    {
+        ospkg_txn_t txn = load_txn_assert(root, OSPKG_STATE_COMMIT, "sqlite3");
+        assert(txn.op == OSPKG_OP_INSTALL);
+        assert(txn.commit_db_changed == 1);
+        assert(txn.commit_db_sha256[0] != '\0');
+        assert(txn.post_commit_links == 1);
+    }
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    assert(!file_exists(p_txn));
+    assert(file_exists(p_bin));
+    assert_db_disposition(root, "sqlite3", "explicit");
+    {
+        ospkg_ctx_t ctx;
+        ospkg_ctx_init(&ctx, root);
+        assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
+    }
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    assert(!file_exists(p_txn));
+    assert(file_exists(p_bin));
+    ospkg_rm_rf(root);
+
+    /* 2. Crash at CLEANUP_MID: commit is already published, recover only
+     * cleans the transaction and keeps the new state. */
+    make_v2_test_root(root, sizeof(root));
+    snprintf(p_bin, sizeof(p_bin), "%s/bin/sqlite3", root);
+    snprintf(p_txn, sizeof(p_txn), "%s/var/lib/pkg/state/txn.log", root);
+    assert(run_v2_with_failpoint(root, "CLEANUP_MID", install_sqlite3, 4) == 99);
+    {
+        ospkg_txn_t txn = load_txn_assert(root, OSPKG_STATE_CLEANUP, "sqlite3");
+        assert(txn.op == OSPKG_OP_INSTALL);
+    }
+    assert(file_exists(p_bin));
+    assert_db_disposition(root, "sqlite3", "explicit");
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    assert(!file_exists(p_txn));
+    assert(file_exists(p_bin));
+    assert_db_disposition(root, "sqlite3", "explicit");
+    {
+        ospkg_ctx_t ctx;
+        ospkg_ctx_init(&ctx, root);
+        assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
+    }
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    ospkg_rm_rf(root);
+
+    /* 3. Crash at COMMIT_MID during v2 install: DB unpublished, recover rolls
+     * back the newly installed payload and DB entry. */
+    make_v2_test_root(root, sizeof(root));
+    snprintf(p_bin, sizeof(p_bin), "%s/bin/sqlite3", root);
+    snprintf(p_txn, sizeof(p_txn), "%s/var/lib/pkg/state/txn.log", root);
+    assert(run_v2_with_failpoint(root, "COMMIT_MID", install_sqlite3, 4) == 99);
+    {
+        ospkg_txn_t txn = load_txn_assert(root, OSPKG_STATE_COMMIT, "sqlite3");
+        assert(txn.op == OSPKG_OP_INSTALL);
+    }
+    assert_db_missing(root, "sqlite3");
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    assert(!file_exists(p_txn));
+    assert(!file_exists(p_bin));
+    assert_db_missing(root, "sqlite3");
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    {
+        ospkg_ctx_t ctx;
+        ospkg_ctx_init(&ctx, root);
+        assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
+    }
+    ospkg_rm_rf(root);
+
+    /* 4. Remove COMMIT_MID then a second crash at ROLLBACK_MID during
+     * recovery: recover completes the rollback and stays idempotent. */
+    make_v2_test_root(root, sizeof(root));
+    snprintf(p_bin, sizeof(p_bin), "%s/bin/sqlite3", root);
+    snprintf(p_txn, sizeof(p_txn), "%s/var/lib/pkg/state/txn.log", root);
+    assert(run_v2_args(root, install_sqlite3, 4) == OSPKG_OK);
+    assert(run_v2_with_failpoint(root, "COMMIT_MID", remove_sqlite3, 4) == 99);
+    {
+        ospkg_txn_t txn = load_txn_assert(root, OSPKG_STATE_COMMIT, "sqlite3");
+        assert(txn.op == OSPKG_OP_REMOVE);
+    }
+    assert(!file_exists(p_bin));
+    assert_db_disposition(root, "sqlite3", "explicit");
+    assert(run_v2_with_failpoint(root, "ROLLBACK_MID", recover, 1) == 99);
+    {
+        ospkg_txn_t txn = load_txn_assert(root, OSPKG_STATE_ROLLBACK_APPLY, "sqlite3");
+        assert(txn.op == OSPKG_OP_REMOVE);
+        assert(txn.discard_backup == 1);
+    }
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    assert(!file_exists(p_txn));
+    assert(file_exists(p_bin));
+    assert_db_disposition(root, "sqlite3", "explicit");
+    {
+        ospkg_ctx_t ctx;
+        ospkg_ctx_init(&ctx, root);
+        assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
+    }
+    assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+    ospkg_rm_rf(root);
+
+    /* 5. Corrupted required backup blocks rollback prevalidation without
+     * modifying txn, DB, file list, or evidence; restoring it unblocks recover. */
+    make_v2_test_root(root, sizeof(root));
+    snprintf(p_bin, sizeof(p_bin), "%s/bin/sqlite3", root);
+    snprintf(p_txn, sizeof(p_txn), "%s/var/lib/pkg/state/txn.log", root);
+    snprintf(p_db, sizeof(p_db), "%s/var/lib/pkg/installed.db", root);
+    snprintf(p_fl, sizeof(p_fl), "%s/var/lib/pkg/files/sqlite3.list", root);
+    snprintf(p_backup, sizeof(p_backup),
+             "%s/var/lib/pkg/backup/sqlite3.prev/rootfs/bin/sqlite3", root);
+    assert(run_v2_args(root, install_sqlite3, 4) == OSPKG_OK);
+    assert(run_v2_with_failpoint(root, "COMMIT_MID", remove_sqlite3, 4) == 99);
+    assert(file_exists(p_backup));
+    {
+        size_t orig_len = 0, db_len = 0, fl_len = 0, txn_len = 0;
+        char *orig = read_all_or_die(p_backup, &orig_len);
+        char *db_before = read_all_or_die(p_db, &db_len);
+        char *fl_before = read_all_or_die(p_fl, &fl_len);
+        char *txn_before = read_all_or_die(p_txn, &txn_len);
+        assert(orig_len > 0);
+        struct stat bst;
+        assert(stat(p_backup, &bst) == 0);
+        mode_t backup_mode = bst.st_mode & 07777u;
+        write_str(p_backup, "CORRUPTED-OSPKG-BACKUP-EVIDENCE\n");
+
+        assert(run_v2_args(root, recover, 1) == OSPKG_ERR_RECOVER);
+        {
+            ospkg_txn_t txn = load_txn_assert(root, OSPKG_STATE_COMMIT, "sqlite3");
+            assert(txn.op == OSPKG_OP_REMOVE);
+        }
+        assert_file_eq(p_backup, "CORRUPTED-OSPKG-BACKUP-EVIDENCE\n");
+        assert_file_eq(p_db, db_before);
+        assert_file_eq(p_fl, fl_before);
+        assert_file_eq(p_txn, txn_before);
+        assert(!file_exists(p_bin));
+        assert_db_disposition(root, "sqlite3", "explicit");
+
+        /* Repeated recover must keep failing without consuming evidence. */
+        assert(run_v2_args(root, recover, 1) == OSPKG_ERR_RECOVER);
+        assert_file_eq(p_backup, "CORRUPTED-OSPKG-BACKUP-EVIDENCE\n");
+        assert_file_eq(p_db, db_before);
+        assert_file_eq(p_txn, txn_before);
+
+        assert(ospkg_write_file_atomic(p_backup, orig, orig_len, backup_mode) == 0);
+        assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+        assert(!file_exists(p_txn));
+        assert_file_bytes_eq(p_bin, orig, orig_len);
+        assert_db_disposition(root, "sqlite3", "explicit");
+        {
+            ospkg_ctx_t ctx;
+            ospkg_ctx_init(&ctx, root);
+            assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
+        }
+        assert(run_v2_args(root, recover, 1) == OSPKG_OK);
+        free(orig);
+        free(db_before);
+        free(fl_before);
+        free(txn_before);
+    }
+    ospkg_rm_rf(root);
+
+    /* 6. Protected v2 package refuses online removal and rollback. */
+    make_v2_test_root(root, sizeof(root));
+    snprintf(p_bin, sizeof(p_bin), "%s/bin/init", root);
+    assert(run_v2_args(root, install_init, 4) == OSPKG_OK);
+    assert(file_exists(p_bin));
+    assert_db_disposition(root, "init", "protected");
+    assert(run_v2_args(root, remove_init, 4) == OSPKG_ERR_IO);
+    assert(run_v2_args(root, rollback_init, 4) == OSPKG_ERR_IO);
+    assert(file_exists(p_bin));
+    assert_db_disposition(root, "init", "protected");
+    {
+        ospkg_ctx_t ctx;
+        ospkg_ctx_init(&ctx, root);
+        assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
+    }
+    ospkg_rm_rf(root);
+}
+
 int main(void)
 {
     test_v2_lifecycle();
     test_v2_sqlite3_scenarios();
+    test_v2_recovery_boundaries();
     char base[] = "/tmp/ospkg_txn_XXXXXX";
     assert(mkdtemp(base) != NULL);
 

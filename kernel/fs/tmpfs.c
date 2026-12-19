@@ -396,7 +396,7 @@ static int tmpfs_vfs_readdir(struct vfs_node *node, uint64_t index,
 }
 
 static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
-                                          const char *name)
+                                          const char *name, uint32_t mode)
 {
     if (!dir || !name) return NULL;
     tmpfs_node_t *new_node = calloc(1, sizeof(tmpfs_node_t));
@@ -424,7 +424,7 @@ static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
     strcpy(new_node->name, name);
     new_node->type     = VFS_FILE;
     new_node->refcount = 2; // 1 for d->children[], 1 for vn
-    new_node->mode     = S_IFREG | 0755;
+    new_node->mode     = S_IFREG | (mode & 07777u);
     new_node->nlink    = 1;
     new_node->parent   = d;
 

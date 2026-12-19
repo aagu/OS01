@@ -1959,7 +1959,8 @@ const char *vfs_split_parent(const char *path, const char *cwd,
 }
 
 // ── Create a regular file ─────────────────────────────────────
-int vfs_create_file(const char *path, const char *cwd, vfs_node_t **out_node)
+int vfs_create_file_mode(const char *path, const char *cwd, uint32_t mode,
+                         vfs_node_t **out_node)
 {
     if (!out_node) return -EINVAL;
     *out_node = NULL;
@@ -2002,12 +2003,17 @@ int vfs_create_file(const char *path, const char *cwd, vfs_node_t **out_node)
         return -1;
     }
 
-    vfs_node_t *node = parent->i_ops->create(parent, name);
+    vfs_node_t *node = parent->i_ops->create(parent, name, mode);
     vfs_node_put(parent);
     vfs_ns_unlock();
     if (!node) return -EEXIST;
     *out_node = node;
     return 0;
+}
+
+int vfs_create_file(const char *path, const char *cwd, vfs_node_t **out_node)
+{
+    return vfs_create_file_mode(path, cwd, 0644u, out_node);
 }
 
 // ── Create a symbolic link ────────────────────────────────────

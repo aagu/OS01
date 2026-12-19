@@ -285,6 +285,7 @@ HELP_SEC_FRAMEWORK := \
 HELP_SEC_STANDALONE := \
 	'test-syscall' '(x86-qemu)' 'RETAINED ALIAS — see docs/build/build.md section 4 (AGENTS.md exact-target requirement; use OS01_SYSTEST=1 test-qemu SUITE=systest in new code)' \
 	'test-syscall-repeat' '(x86-qemu)' 'QEMU exec/exit stability through normal terminal (x86_64_systest_repeat.py)' \
+	'test-ospkg-v2' '(userland)' 'ospkg v2 dual-arch QEMU recovery/startup E2E (OS01_SYSTEST=1)' \
 	'test-user-canary' '(x86-qemu)' '6-step SSP / user-stack canary audit (spec 2026-09-17)' \
 	'test-pmm-boot-reservation' '(x86-qemu)' 'PMM boot-time memory reservation guard (host-only)'
 HELP_SEC_FOCUSED := \

@@ -11,7 +11,7 @@ OSPKG_LINKSCRIPT := $(OS01_ROOT)/libc/arch/$(OSPKG_ARCH_DIR)/user-pie.ld
 
 OSPKG_SRC_DIR    := $(OS01_ROOT)/user/ospkg
 OSPKG_MBEDTLS    := $(OS01_ROOT)/thirdpart/mbedtls
-OSPKG_BUILD_DIR  := $(BUILD_DIR)/user/ospkg
+OSPKG_BUILD_DIR  := $(BUILD_DIR)/user/ospkg$(if $(filter 1,$(OS01_SYSTEST)),/systest,)
 OSPKG_BIN        := $(USER_ARTIFACT_DIR)/ospkg.elf
 
 OSPKG_ARCH_CFLAGS := $(if $(OSPKG_A64),-fPIE,-fPIE -mcmodel=small -mno-red-zone)

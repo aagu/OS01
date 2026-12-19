@@ -227,6 +227,7 @@ typedef enum {
     OSPKG_STATE_COMMIT,
     OSPKG_STATE_ROLLBACK_APPLY,
     OSPKG_STATE_CLEANUP,
+    OSPKG_STATE_COMMITTED,
 } ospkg_state_t;
 
 typedef struct {
@@ -238,6 +239,12 @@ typedef struct {
     char          prev_version[OSPKG_MAX_VER];
     ospkg_type_t  type;
     char          pkg_sha256[OSPKG_MAX_SHA256];
+    char          commit_db_sha256[OSPKG_MAX_SHA256];
+    int           backup_manifest;
+    int           commit_db_changed;
+    int           post_commit_links;
+    int           reboot_required;
+    int           discard_backup;
 } ospkg_txn_t;
 
 typedef struct {
@@ -355,6 +362,12 @@ int  ospkg_verify_and_scan_pkg(const ospkg_ctx_t *ctx,
 /* ---- ospkg_db.c ---- */
 void ospkg_db_free(ospkg_db_t *db);
 int  ospkg_db_load(const ospkg_ctx_t *ctx, ospkg_db_t *db);
+int  ospkg_db_serialize(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
+                        char **out_buf, size_t *out_len);
+int  ospkg_db_content_sha256(const ospkg_ctx_t *ctx, const ospkg_db_t *db,
+                             char out_hex[OSPKG_MAX_SHA256]);
+int  ospkg_db_file_sha256(const ospkg_ctx_t *ctx,
+                          char out_hex[OSPKG_MAX_SHA256]);
 int  ospkg_db_save(const ospkg_ctx_t *ctx, const ospkg_db_t *db);
 ospkg_db_entry_t *ospkg_db_find(ospkg_db_t *db, const char *name);
 const ospkg_db_entry_t *ospkg_db_find_const(const ospkg_db_t *db, const char *name);

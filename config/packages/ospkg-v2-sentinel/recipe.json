@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "name": "ospkg-v2-sentinel",
+  "version": "0.1.0",
+  "revision": 1,
+  "domain": "runtime",
+  "type": "user",
+  "description": "OS01 ospkg v2 E2E boot sentinel (test only)",
+  "license": "MIT",
+  "protected": false,
+  "test_only": true,
+  "depends": [
+    "busybox"
+  ],
+  "conflicts": [],
+  "config_files": [],
+  "instance_dirs": [],
+  "services": [],
+  "applets": [],
+  "links": [],
+  "startup": [
+    {
+      "id": "ospkg-v2-sentinel",
+      "action": "sysinit",
+      "command": "/bin/busybox sh /usr/share/ospkg-v2/sentinel.sh"
+    }
+  ],
+  "files": [
+    {
+      "from": "source/tools/tests/fixtures/ospkg-v2/sentinel.sh",
+      "path": "/usr/share/ospkg-v2/sentinel.sh",
+      "mode": "0755"
+    }
+  ]
+}

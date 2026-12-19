@@ -254,15 +254,42 @@ static int atomic_install_boot_file(const char *src_path, const char *dst_path,
 
 /* ---- ABORT_CLEANUP & CLEANUP ---- */
 
+static bool backup_marker_matches(const char *prev_dir, const char *txn_id)
+{
+    char marker[OSPKG_MAX_PATH];
+    if (snprintf(marker, sizeof(marker), "%s/txn_id", prev_dir) >= (int)sizeof(marker)) {
+        return false;
+    }
+    char *buf = NULL;
+    size_t len = 0;
+    if (ospkg_read_file_all(marker, 256, &buf, &len) != 0) {
+        return false;
+    }
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r' ||
+                       buf[len - 1] == ' ' || buf[len - 1] == '\t')) {
+        buf[--len] = '\0';
+    }
+    bool match = (strcmp(buf, txn_id) == 0);
+    free(buf);
+    return match;
+}
+
 static int do_abort_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
 {
-    /* If BACKUP crashed mid-swap (.prev.old exists and .prev missing), restore .prev */
+    /* If BACKUP crashed mid-swap, discard the incomplete new snapshot and
+     * restore the previous one. Never remove a snapshot owned by another txn. */
     char prev_dir[OSPKG_MAX_PATH], old_dir[OSPKG_MAX_PATH], tmp_dir[OSPKG_MAX_PATH];
     if (make_backup_dir(ctx, txn->name, "prev", prev_dir, sizeof(prev_dir)) == 0 &&
         make_backup_dir(ctx, txn->name, "prev.old", old_dir, sizeof(old_dir)) == 0 &&
         make_backup_dir(ctx, txn->name, "prev.tmp", tmp_dir, sizeof(tmp_dir)) == 0) {
         struct stat st_prev, st_old;
-        if (stat(old_dir, &st_old) == 0 && stat(prev_dir, &st_prev) != 0) {
+        bool have_prev = (stat(prev_dir, &st_prev) == 0);
+        bool have_old = (stat(old_dir, &st_old) == 0);
+        if (have_prev && backup_marker_matches(prev_dir, txn->txn_id)) {
+            (void)ospkg_rm_rf(prev_dir);
+            have_prev = false;
+        }
+        if (have_old && !have_prev) {
             (void)rename(old_dir, prev_dir);
         }
         (void)ospkg_rm_rf(tmp_dir);
@@ -305,7 +332,7 @@ static int do_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
         unlink_cache_pkg_variants(ctx, txn->name, txn->target_version);
     }
 
-    if (txn->op == OSPKG_OP_ROLLBACK) {
+    if (txn->op == OSPKG_OP_ROLLBACK || txn->discard_backup) {
         char prev_dir[OSPKG_MAX_PATH];
         if (make_backup_dir(ctx, txn->name, "prev", prev_dir, sizeof(prev_dir)) == 0) {
             /* Clean consumed boot .BAK files listed in boot_bak.sha256 */
@@ -335,11 +362,202 @@ static int do_cleanup(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
 
 /* ---- Idempotent ROLLBACK_APPLY (used by crash recovery and ospkg rollback) ---- */
 
+static bool rollback_file_exists(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static bool backup_manifest_has_path(const char *prev_dir, const char *abs_path)
+{
+    char mp[OSPKG_MAX_PATH];
+    if (snprintf(mp, sizeof(mp), "%s/backup.sha256", prev_dir) >= (int)sizeof(mp)) {
+        return false;
+    }
+    ospkg_file_list_t m;
+    if (ospkg_files_list_load(mp, &m) != 0) return false;
+    bool hit = (ospkg_file_list_find_const(&m, abs_path) != NULL);
+    ospkg_file_list_free(&m);
+    return hit;
+}
+
+/* Validate every artifact required for rollback before changing any state. */
+static int prevalidate_rollback(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
+{
+    bool is_boot = (txn->type == OSPKG_TYPE_KERNEL || txn->type == OSPKG_TYPE_BOOT);
+    bool require_all = (txn->backup_manifest != 0);
+    char prev_dir[OSPKG_MAX_PATH];
+    if (make_backup_dir(ctx, txn->name, "prev", prev_dir, sizeof(prev_dir)) != 0) {
+        return OSPKG_ERR_RECOVER;
+    }
+    struct stat st_prev;
+    if (stat(prev_dir, &st_prev) != 0 || !S_ISDIR(st_prev.st_mode)) {
+        fprintf(stderr, "ospkg: no rollback snapshot found for %s\n", txn->name);
+        return OSPKG_ERR_RECOVER;
+    }
+
+    char marker[OSPKG_MAX_PATH];
+    snprintf(marker, sizeof(marker), "%s/txn_id", prev_dir);
+    if (require_all) {
+        if (!rollback_file_exists(marker)) {
+            fprintf(stderr, "ospkg: rollback snapshot marker missing for %s\n", txn->name);
+            return OSPKG_ERR_RECOVER;
+        }
+        if (txn->op != OSPKG_OP_ROLLBACK) {
+            char *mb = NULL;
+            size_t ml = 0;
+            if (ospkg_read_file_all(marker, 256, &mb, &ml) != 0) {
+                fprintf(stderr, "ospkg: cannot read rollback snapshot marker for %s\n",
+                        txn->name);
+                return OSPKG_ERR_RECOVER;
+            }
+            while (ml > 0 && (mb[ml - 1] == '\n' || mb[ml - 1] == '\r' ||
+                              mb[ml - 1] == ' ' || mb[ml - 1] == '\t')) {
+                mb[--ml] = '\0';
+            }
+            bool same = (strcmp(mb, txn->txn_id) == 0 && txn->txn_id[0] != '\0');
+            free(mb);
+            if (!same) {
+                fprintf(stderr, "ospkg: rollback snapshot does not belong to txn %s\n",
+                        txn->txn_id);
+                return OSPKG_ERR_RECOVER;
+            }
+        }
+    }
+
+    char p_pkginfo[OSPKG_MAX_PATH], p_prevlist[OSPKG_MAX_PATH], p_added[OSPKG_MAX_PATH];
+    snprintf(p_pkginfo, sizeof(p_pkginfo), "%s/PKGINFO.prev", prev_dir);
+    snprintf(p_prevlist, sizeof(p_prevlist), "%s/files.prev.list", prev_dir);
+    snprintf(p_added, sizeof(p_added), "%s/added.list", prev_dir);
+    if (require_all &&
+        (!rollback_file_exists(p_pkginfo) || !rollback_file_exists(p_prevlist) ||
+         !rollback_file_exists(p_added))) {
+        fprintf(stderr, "ospkg: required rollback metadata missing for %s\n", txn->name);
+        return OSPKG_ERR_RECOVER;
+    }
+
+    /* Validate PKGINFO.prev parses. */
+    char *pbuf = NULL;
+    size_t plen = 0;
+    if (ospkg_read_file_all(p_pkginfo, OSPKG_INDEX_MAX_LINE + 16, &pbuf, &plen) != 0) {
+        fprintf(stderr, "ospkg: cannot read PKGINFO.prev for %s\n", txn->name);
+        return OSPKG_ERR_RECOVER;
+    }
+    while (plen > 0 && (pbuf[plen - 1] == '\n' || pbuf[plen - 1] == '\r')) {
+        pbuf[--plen] = '\0';
+    }
+    if (strcmp(pbuf, "NONE") != 0) {
+        ospkg_db_entry_t pe;
+        if (ospkg_db_parse_entry_line(pbuf, &pe) != 0) {
+            fprintf(stderr, "ospkg: invalid PKGINFO.prev for %s\n", txn->name);
+            free(pbuf);
+            return OSPKG_ERR_RECOVER;
+        }
+    }
+    free(pbuf);
+
+    /* Validate added list and previous file list parse. */
+    ospkg_file_list_t tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    if (read_path_lines(p_added, &tmp) != 0) {
+        fprintf(stderr, "ospkg: invalid added.list for %s\n", txn->name);
+        return OSPKG_ERR_RECOVER;
+    }
+    ospkg_file_list_free(&tmp);
+    memset(&tmp, 0, sizeof(tmp));
+    if (ospkg_files_list_load(p_prevlist, &tmp) != 0) {
+        fprintf(stderr, "ospkg: invalid files.prev.list for %s\n", txn->name);
+        return OSPKG_ERR_RECOVER;
+    }
+    ospkg_file_list_free(&tmp);
+
+    /* Validate installed.db is readable before touching payload. */
+    ospkg_db_t db;
+    if (ospkg_db_load(ctx, &db) != 0) {
+        fprintf(stderr, "ospkg: cannot read installed.db before rollback of %s\n", txn->name);
+        return OSPKG_ERR_RECOVER;
+    }
+    ospkg_db_free(&db);
+
+    /* Verify every recorded backup file matches its recorded digest. */
+    if (require_all) {
+        char mpath[OSPKG_MAX_PATH];
+        snprintf(mpath, sizeof(mpath), "%s/backup.sha256", prev_dir);
+        if (!rollback_file_exists(mpath)) {
+            fprintf(stderr, "ospkg: backup manifest missing for %s\n", txn->name);
+            return OSPKG_ERR_RECOVER;
+        }
+        ospkg_file_list_t manifest;
+        if (ospkg_files_list_load(mpath, &manifest) != 0) {
+            fprintf(stderr, "ospkg: invalid backup manifest for %s\n", txn->name);
+            return OSPKG_ERR_RECOVER;
+        }
+        for (size_t i = 0; i < manifest.count; i++) {
+            const ospkg_file_entry_t *me = &manifest.entries[i];
+            if (!ospkg_validate_abs_path(me->path)) {
+                fprintf(stderr, "ospkg: invalid backup path %s\n", me->path);
+                ospkg_file_list_free(&manifest);
+                return OSPKG_ERR_RECOVER;
+            }
+            char bf[OSPKG_MAX_PATH];
+            if (snprintf(bf, sizeof(bf), "%s/rootfs%s", prev_dir, me->path) >=
+                (int)sizeof(bf)) {
+                ospkg_file_list_free(&manifest);
+                return OSPKG_ERR_RECOVER;
+            }
+            char sha[OSPKG_MAX_SHA256];
+            if (ospkg_sha256_file(bf, sha) != 0 || strcmp(sha, me->sha256) != 0) {
+                fprintf(stderr, "ospkg: backup corrupted: %s\n", bf);
+                ospkg_file_list_free(&manifest);
+                return OSPKG_ERR_RECOVER;
+            }
+        }
+        ospkg_file_list_free(&manifest);
+    }
+
+    /* Verify all boot .BAK files before modifying anything. */
+    if (is_boot) {
+        char bmanifest[OSPKG_MAX_PATH];
+        snprintf(bmanifest, sizeof(bmanifest), "%s/boot_bak.sha256", prev_dir);
+        if (require_all && !rollback_file_exists(bmanifest)) {
+            fprintf(stderr, "ospkg: boot backup manifest missing for %s\n", txn->name);
+            return OSPKG_ERR_RECOVER;
+        }
+        ospkg_file_list_t baks;
+        if (ospkg_files_list_load(bmanifest, &baks) != 0) {
+            fprintf(stderr, "ospkg: invalid boot backup manifest for %s\n", txn->name);
+            return OSPKG_ERR_RECOVER;
+        }
+        for (size_t i = 0; i < baks.count; i++) {
+            char dst[OSPKG_MAX_PATH], bak[OSPKG_MAX_PATH], sha[OSPKG_MAX_SHA256];
+            if (ospkg_join_root(ctx, baks.entries[i].path, dst, sizeof(dst)) != 0 ||
+                ospkg_boot_alt_path(dst, "BAK", bak, sizeof(bak)) != 0) {
+                ospkg_file_list_free(&baks);
+                return OSPKG_ERR_RECOVER;
+            }
+            if (ospkg_sha256_file(bak, sha) != 0 ||
+                strcmp(sha, baks.entries[i].sha256) != 0) {
+                fprintf(stderr, "ospkg: boot backup corrupted: %s\n", bak);
+                ospkg_file_list_free(&baks);
+                return OSPKG_ERR_RECOVER;
+            }
+        }
+        ospkg_file_list_free(&baks);
+    }
+    return OSPKG_OK;
+}
+
 static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
 {
     bool is_boot = (txn->type == OSPKG_TYPE_KERNEL || txn->type == OSPKG_TYPE_BOOT);
 
+    int pvrc = prevalidate_rollback(ctx, txn);
+    if (pvrc != OSPKG_OK) {
+        return pvrc;
+    }
+
     txn->state = OSPKG_STATE_ROLLBACK_APPLY;
+    txn->discard_backup = 1;
     if (ospkg_txn_save(ctx, txn) != 0) {
         return OSPKG_ERR_RECOVER;
     }
@@ -437,10 +655,17 @@ static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
                 }
                 if (prev_files.format == 2 &&
                     prev_files.entries[i].kind == OSPKG_NODE_SYMLINK) {
+                    bool required = txn->backup_manifest &&
+                        backup_manifest_has_path(prev_dir, prev_files.entries[i].path);
+                    if (txn->backup_manifest && !required) continue;
                     char *tbuf = NULL;
                     size_t tlen = 0;
                     if (ospkg_read_file_all(bak_file, OSPKG_MAX_SYMLINK_TARGET,
                                             &tbuf, &tlen) != 0) {
+                        if (required) {
+                            ospkg_file_list_free(&prev_files);
+                            return OSPKG_ERR_RECOVER;
+                        }
                         continue;
                     }
                     char dst[OSPKG_MAX_PATH];
@@ -464,8 +689,15 @@ static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
                     }
                     continue;
                 }
+                bool required = txn->backup_manifest &&
+                    backup_manifest_has_path(prev_dir, prev_files.entries[i].path);
+                if (txn->backup_manifest && !required) continue;
                 struct stat bst;
                 if (stat(bak_file, &bst) != 0) {
+                    if (required) {
+                        ospkg_file_list_free(&prev_files);
+                        return OSPKG_ERR_RECOVER;
+                    }
                     continue; /* wasn't backed up (e.g. unchanged) */
                 }
                 char dst[OSPKG_MAX_PATH];
@@ -576,6 +808,42 @@ static int do_rollback_apply(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
     return do_cleanup(ctx, txn);
 }
 
+static int do_finish_commit(const ospkg_ctx_t *ctx, ospkg_txn_t *txn)
+{
+    if (txn->state == OSPKG_STATE_COMMIT) {
+        if (txn->post_commit_links) {
+            ospkg_db_t db;
+            if (ospkg_db_load(ctx, &db) != 0) {
+                fprintf(stderr, "ospkg: cannot load installed.db to finish commit\n");
+                return OSPKG_ERR_RECOVER;
+            }
+            int lrc = ospkg_restore_system_links(ctx, &db, NULL);
+            ospkg_db_free(&db);
+            if (lrc != OSPKG_OK) {
+                fprintf(stderr, "ospkg: failed to restore system command links\n");
+                return OSPKG_ERR_RECOVER;
+            }
+        }
+        if (txn->reboot_required) {
+            if (ospkg_reboot_pending_write(ctx) != 0) {
+                fprintf(stderr, "ospkg: failed to record reboot_pending\n");
+                return OSPKG_ERR_RECOVER;
+            }
+        }
+        txn->state = OSPKG_STATE_COMMITTED;
+        if (ospkg_txn_save(ctx, txn) != 0) {
+            return OSPKG_ERR_RECOVER;
+        }
+    }
+    if (txn->state == OSPKG_STATE_COMMITTED) {
+        txn->state = OSPKG_STATE_CLEANUP;
+        if (ospkg_txn_save(ctx, txn) != 0) {
+            return OSPKG_ERR_RECOVER;
+        }
+    }
+    return do_cleanup(ctx, txn);
+}
+
 int ospkg_recover(const ospkg_ctx_t *ctx)
 {
     if (!ospkg_txn_exists(ctx)) {
@@ -596,11 +864,25 @@ int ospkg_recover(const ospkg_ctx_t *ctx)
     case OSPKG_STATE_STAGE:
     case OSPKG_STATE_BACKUP:
         return do_abort_cleanup(ctx, &txn);
-    case OSPKG_STATE_COMMIT:
-    case OSPKG_STATE_ROLLBACK_APPLY:
+    case OSPKG_STATE_COMMIT: {
+        bool published = false;
+        if (txn.commit_db_changed && txn.commit_db_sha256[0]) {
+            char cur[OSPKG_MAX_SHA256];
+            if (ospkg_db_file_sha256(ctx, cur) == 0 &&
+                strcmp(cur, txn.commit_db_sha256) == 0) {
+                published = true;
+            }
+        }
+        if (published) {
+            return do_finish_commit(ctx, &txn);
+        }
         return do_rollback_apply(ctx, &txn);
+    }
+    case OSPKG_STATE_COMMITTED:
     case OSPKG_STATE_CLEANUP:
         return do_cleanup(ctx, &txn);
+    case OSPKG_STATE_ROLLBACK_APPLY:
+        return do_rollback_apply(ctx, &txn);
     default:
         return OSPKG_ERR_RECOVER;
     }
@@ -654,12 +936,41 @@ static int disk_node_matches(const char *full, const ospkg_file_entry_t *e,
     return strcmp(sha, e->sha256) == 0 ? 0 : 2;
 }
 
+static int record_backup_manifest(ospkg_file_list_t *manifest,
+                                  const char *bak_dst, const char *abs_path)
+{
+    if (!manifest) return 0;
+    char sha[OSPKG_MAX_SHA256];
+    if (ospkg_sha256_file(bak_dst, sha) != 0) return -1;
+    return ospkg_file_list_push(manifest, abs_path, sha, 0644, 0);
+}
+
+static int write_backup_snapshot_meta(const char *btmp_dir, const char *txn_id,
+                                      const ospkg_file_list_t *manifest)
+{
+    char p[OSPKG_MAX_PATH];
+    if (snprintf(p, sizeof(p), "%s/txn_id", btmp_dir) >= (int)sizeof(p)) {
+        return -1;
+    }
+    char line[128];
+    int n = snprintf(line, sizeof(line), "%s\n", txn_id);
+    if (n <= 0 || (size_t)n >= sizeof(line) ||
+        ospkg_write_file_atomic(p, line, (size_t)n, 0644) != 0) {
+        return -1;
+    }
+    if (snprintf(p, sizeof(p), "%s/backup.sha256", btmp_dir) >= (int)sizeof(p)) {
+        return -1;
+    }
+    return ospkg_files_list_save(p, manifest);
+}
+
 /* Backup an existing node so rollback can restore it.
  * Symlinks are stored as their target text (as do_rollback_apply expects),
  * regular files as content copies. */
 static int backup_node_for_rollback(const char *full,
                                     const ospkg_file_entry_t *old,
-                                    const char *btmp_dir)
+                                    const char *btmp_dir,
+                                    ospkg_file_list_t *manifest)
 {
     struct stat st;
     if (lstat(full, &st) != 0) {
@@ -684,10 +995,16 @@ static int backup_node_for_rollback(const char *full,
                 }
             }
         }
-        return ospkg_write_file_atomic(bak_dst, tgt, strlen(tgt), 0600);
+        if (ospkg_write_file_atomic(bak_dst, tgt, strlen(tgt), 0600) != 0) {
+            return -1;
+        }
+        return record_backup_manifest(manifest, bak_dst, old->path);
     }
     if (!S_ISREG(st.st_mode)) return -1;
-    return ospkg_copy_file(full, bak_dst, (st.st_mode & 0755u) | 0600u);
+    if (ospkg_copy_file(full, bak_dst, (st.st_mode & 0755u) | 0600u) != 0) {
+        return -1;
+    }
+    return record_backup_manifest(manifest, bak_dst, old->path);
 }
 
 static bool is_v2_config_node(const ospkg_file_list_t *fl,
@@ -842,6 +1159,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
              prev_db ? prev_db->version_str : "-");
     txn.type = entry->type;
     snprintf(txn.pkg_sha256, sizeof(txn.pkg_sha256), "%s", entry->sha256);
+    txn.backup_manifest = 1;
 
     if (ospkg_txn_save(ctx, &txn) != 0) {
         return OSPKG_ERR_IO;
@@ -1042,10 +1360,11 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
     }
 
     /* Compute added.list, removed.list, and back up existing files */
-    ospkg_file_list_t added_list, removed_list, boot_baks;
+    ospkg_file_list_t added_list, removed_list, boot_baks, backup_manifest;
     memset(&added_list, 0, sizeof(added_list));
     memset(&removed_list, 0, sizeof(removed_list));
     memset(&boot_baks, 0, sizeof(boot_baks));
+    memset(&backup_manifest, 0, sizeof(backup_manifest));
     int backup_fail_rc = OSPKG_ERR_IO;
     int commit_fail_rc = OSPKG_ERR_IO;
 
@@ -1126,7 +1445,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
                     ospkg_file_list_push(&boot_baks, fe->path, bsha, 0644, 0) != 0) {
                     goto backup_fail;
                 }
-            } else if (backup_node_for_rollback(dst, old_fe, btmp_dir) != 0) {
+            } else if (backup_node_for_rollback(dst, old_fe, btmp_dir, &backup_manifest) != 0) {
                 goto backup_fail;
             }
             continue;
@@ -1160,6 +1479,9 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
             }
             if (ensure_parent_dir(bak_dst) != 0 ||
                 ospkg_copy_file(dst, bak_dst, (st.st_mode & 0755u) | 0600u) != 0) {
+                goto backup_fail;
+            }
+            if (record_backup_manifest(&backup_manifest, bak_dst, fe->path) != 0) {
                 goto backup_fail;
             }
         }
@@ -1236,7 +1558,7 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
             if (ospkg_file_list_push(&removed_list, old_fe->path, NULL, 0644, 0) != 0) {
                 goto backup_fail;
             }
-            if (exists && backup_node_for_rollback(dst, old_fe, btmp_dir) != 0) {
+            if (exists && backup_node_for_rollback(dst, old_fe, btmp_dir, &backup_manifest) != 0) {
                 goto backup_fail;
             }
             continue;
@@ -1276,6 +1598,9 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
                 ospkg_copy_file(dst, bak_dst, (st.st_mode & 0755u) | 0600u) != 0) {
                 goto backup_fail;
             }
+            if (record_backup_manifest(&backup_manifest, bak_dst, old_fe->path) != 0) {
+                goto backup_fail;
+            }
         }
     }
 
@@ -1292,6 +1617,9 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         if (ospkg_files_list_save(p_bbak, &boot_baks) != 0) {
             goto backup_fail;
         }
+    }
+    if (write_backup_snapshot_meta(btmp_dir, txn.txn_id, &backup_manifest) != 0) {
+        goto backup_fail;
     }
     (void)ospkg_fsync_dir(btmp_dir);
 
@@ -1467,38 +1795,37 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
         }
     }
 
-    if (ospkg_db_upsert(db, &new_db_ent) != 0 || ospkg_db_save(ctx, db) != 0) {
+    if (ospkg_db_upsert(db, &new_db_ent) != 0) {
         goto commit_fail;
     }
-
-    if ((is_v2_pkg || db->format == 2) &&
-        ospkg_restore_system_links(ctx, db, NULL) != OSPKG_OK) {
-        fprintf(stderr, "ospkg: failed to restore system command links\n");
-        commit_fail_rc = OSPKG_ERR_IO;
+    if (ospkg_db_content_sha256(ctx, db, txn.commit_db_sha256) != 0) {
         goto commit_fail;
     }
-
-    if (is_boot || info.reboot_required) {
-        (void)ospkg_reboot_pending_write(ctx);
+    txn.commit_db_changed = 1;
+    txn.post_commit_links = (is_v2_pkg || db->format == 2) ? 1 : 0;
+    txn.reboot_required = (is_boot || info.reboot_required) ? 1 : 0;
+    if (ospkg_txn_save(ctx, &txn) != 0) {
+        goto commit_fail;
     }
+    if (ospkg_db_save(ctx, db) != 0) {
+        goto commit_fail;
+    }
+    ospkg_maybe_fail("DB_PUBLISHED");
 
     ospkg_file_list_free(&added_list);
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
+    ospkg_file_list_free(&backup_manifest);
     ospkg_file_list_free(&prev_files);
     ospkg_file_list_free(&new_files);
 
-    /* ---- [CLEANUP] ---- */
-    txn.state = OSPKG_STATE_CLEANUP;
-    if (ospkg_txn_save(ctx, &txn) != 0) {
-        return OSPKG_ERR_RECOVER;
-    }
-    return do_cleanup(ctx, &txn);
+    return do_finish_commit(ctx, &txn);
 
 backup_fail:
     ospkg_file_list_free(&added_list);
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
+    ospkg_file_list_free(&backup_manifest);
     ospkg_file_list_free(&prev_files);
     ospkg_file_list_free(&new_files);
     (void)do_abort_cleanup(ctx, &txn);
@@ -1508,6 +1835,7 @@ commit_fail:
     ospkg_file_list_free(&added_list);
     ospkg_file_list_free(&removed_list);
     ospkg_file_list_free(&boot_baks);
+    ospkg_file_list_free(&backup_manifest);
     ospkg_file_list_free(&prev_files);
     ospkg_file_list_free(&new_files);
     fprintf(stderr, "ospkg: commit failed for %s; rolling back\n", entry->name);
@@ -1572,14 +1900,16 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
     snprintf(txn.prev_version, sizeof(txn.prev_version), "%s", ent->version_str);
     txn.type = ent->type;
     snprintf(txn.pkg_sha256, sizeof(txn.pkg_sha256), "%s", ent->sha256);
+    txn.backup_manifest = 1;
 
     if (ospkg_txn_save(ctx, &txn) != 0) {
         return OSPKG_ERR_IO;
     }
 
     char fl_path[OSPKG_MAX_PATH];
-    ospkg_file_list_t fl;
+    ospkg_file_list_t fl, backup_manifest;
     memset(&fl, 0, sizeof(fl));
+    memset(&backup_manifest, 0, sizeof(backup_manifest));
     if (make_files_list_path(ctx, name, fl_path, sizeof(fl_path)) != 0 ||
         ospkg_files_list_load(fl_path, &fl) != 0) {
         (void)do_abort_cleanup(ctx, &txn);
@@ -1591,6 +1921,7 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
         make_backup_dir(ctx, name, "prev", bprev_dir, sizeof(bprev_dir)) != 0 ||
         make_backup_dir(ctx, name, "prev.old", bold_dir, sizeof(bold_dir)) != 0) {
         ospkg_file_list_free(&fl);
+        ospkg_file_list_free(&backup_manifest);
         (void)do_abort_cleanup(ctx, &txn);
         return OSPKG_ERR_IO;
     }
@@ -1598,6 +1929,7 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
     (void)ospkg_rm_rf(btmp_dir);
     if (ospkg_mkdir_p(btmp_dir, 0755) != 0) {
         ospkg_file_list_free(&fl);
+        ospkg_file_list_free(&backup_manifest);
         (void)do_abort_cleanup(ctx, &txn);
         return OSPKG_ERR_IO;
     }
@@ -1616,6 +1948,7 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
         ospkg_files_list_save(p_flprev, &fl) != 0 ||
         ospkg_write_file_atomic(p_added, "", 0, 0644) != 0) {
         ospkg_file_list_free(&fl);
+        ospkg_file_list_free(&backup_manifest);
         (void)do_abort_cleanup(ctx, &txn);
         return OSPKG_ERR_IO;
     }
@@ -1628,12 +1961,26 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
         if (!is_boot) {
             char bak_dst[OSPKG_MAX_PATH];
             if (snprintf(bak_dst, sizeof(bak_dst), "%s/rootfs%s",
-                         btmp_dir, fl.entries[i].path) < (int)sizeof(bak_dst)) {
-                (void)ensure_parent_dir(bak_dst);
-                (void)ospkg_copy_file(dst, bak_dst, (st.st_mode & 0755u) | 0600u);
+                         btmp_dir, fl.entries[i].path) >= (int)sizeof(bak_dst) ||
+                ensure_parent_dir(bak_dst) != 0 ||
+                ospkg_copy_file(dst, bak_dst, (st.st_mode & 0755u) | 0600u) != 0 ||
+                record_backup_manifest(&backup_manifest, bak_dst,
+                                       fl.entries[i].path) != 0) {
+                ospkg_file_list_free(&fl);
+                ospkg_file_list_free(&backup_manifest);
+                (void)do_abort_cleanup(ctx, &txn);
+                return OSPKG_ERR_IO;
             }
         }
     }
+    if (write_backup_snapshot_meta(btmp_dir, txn.txn_id, &backup_manifest) != 0) {
+        ospkg_file_list_free(&fl);
+        ospkg_file_list_free(&backup_manifest);
+        (void)do_abort_cleanup(ctx, &txn);
+        return OSPKG_ERR_IO;
+    }
+    ospkg_file_list_free(&backup_manifest);
+    (void)ospkg_fsync_dir(btmp_dir);
 
     (void)ospkg_rm_rf(bold_dir);
     struct stat st_prev;
@@ -1671,13 +2018,20 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
 
     (void)unlink(fl_path);
     (void)ospkg_db_remove(db, name);
+    if (ospkg_db_content_sha256(ctx, db, txn.commit_db_sha256) != 0) {
+        return do_rollback_apply(ctx, &txn);
+    }
+    txn.commit_db_changed = 1;
+    txn.post_commit_links = 0;
+    txn.reboot_required = 0;
+    if (ospkg_txn_save(ctx, &txn) != 0) {
+        return do_rollback_apply(ctx, &txn);
+    }
     if (ospkg_db_save(ctx, db) != 0) {
         return do_rollback_apply(ctx, &txn);
     }
-
-    txn.state = OSPKG_STATE_CLEANUP;
-    (void)ospkg_txn_save(ctx, &txn);
-    return do_cleanup(ctx, &txn);
+    ospkg_maybe_fail("DB_PUBLISHED");
+    return do_finish_commit(ctx, &txn);
 }
 
 /* ---- Rollback ---- */
@@ -1685,6 +2039,12 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
 int ospkg_apply_rollback(const ospkg_ctx_t *ctx, const char *name, ospkg_db_t *db)
 {
     const ospkg_db_entry_t *ent = ospkg_db_find_const(db, name);
+    if (ent && ent->format == 2 &&
+        strcmp(ent->disposition, "protected") == 0) {
+        fprintf(stderr, "ospkg: refusing online rollback of protected package '%s'\n",
+                name);
+        return OSPKG_ERR_IO;
+    }
     char prev_dir[OSPKG_MAX_PATH];
     if (make_backup_dir(ctx, name, "prev", prev_dir, sizeof(prev_dir)) != 0) {
         return OSPKG_ERR_IO;
@@ -1708,6 +2068,15 @@ int ospkg_apply_rollback(const ospkg_ctx_t *ctx, const char *name, ospkg_db_t *d
     txn.type = ent ? ent->type : OSPKG_TYPE_USER;
     snprintf(txn.pkg_sha256, sizeof(txn.pkg_sha256), "%s",
              ent ? ent->sha256 : "-");
+    {
+        char mb[OSPKG_MAX_PATH];
+        struct stat mst;
+        if (snprintf(mb, sizeof(mb), "%s/backup.sha256", prev_dir) <
+                (int)sizeof(mb) &&
+            stat(mb, &mst) == 0 && S_ISREG(mst.st_mode)) {
+            txn.backup_manifest = 1;
+        }
+    }
 
     /* If package was removed or type unknown, infer type from PKGINFO.prev */
     if (!ent) {
@@ -1844,6 +2213,15 @@ static int pf_check_identity(const ospkg_index_entry_t *e,
     return 0;
 }
 
+static bool v2_reboot_pending_active(const ospkg_ctx_t *ctx)
+{
+    char stored_bid[64];
+    if (ospkg_reboot_pending_read(ctx, stored_bid, sizeof(stored_bid)) != 0) {
+        return false;
+    }
+    return strcmp(stored_bid, ctx->boot_id) == 0;
+}
+
 int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                          const ospkg_index_entry_t *const *plan,
                          size_t plan_count,
@@ -1879,6 +2257,25 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
         return OSPKG_ERR_VERIFY;
     }
 
+
+    if (has_v2 && !ctx->dry_run && v2_reboot_pending_active(ctx)) {
+        fprintf(stderr, "ospkg: reboot pending; refusing v2 write transaction\n");
+        return OSPKG_ERR_IO;
+    }
+    if (has_v2) {
+        size_t boot_count = 0;
+        for (size_t i = 0; i < plan_count; i++) {
+            if (plan[i]->type == OSPKG_TYPE_KERNEL ||
+                plan[i]->type == OSPKG_TYPE_BOOT) {
+                boot_count++;
+            }
+        }
+        if (boot_count > 0 && plan_count != 1) {
+            fprintf(stderr, "ospkg: kernel/boot package must be updated alone\n");
+            return OSPKG_ERR_VERIFY;
+        }
+    }
+
     /* Validate plan names, roots and metadata identity. */
     for (size_t i = 0; i < plan_count; i++) {
         for (size_t j = i + 1; j < plan_count; j++) {
@@ -1896,6 +2293,53 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             fprintf(stderr, "ospkg: package %s domain '%s' is not runtime\\n",
                     plan[i]->name, plan[i]->domain);
             return OSPKG_ERR_VERIFY;
+        }
+        if (plan[i]->format == 2) {
+            if (strcmp(plan[i]->domain, "runtime") != 0) {
+                fprintf(stderr, "ospkg: package %s domain '%s' is not runtime\n",
+                        plan[i]->name, plan[i]->domain);
+                return OSPKG_ERR_VERIFY;
+            }
+            if (strcmp(plan[i]->arch, ctx->arch) != 0) {
+                fprintf(stderr, "ospkg: package %s arch '%s' does not match '%s'\n",
+                        plan[i]->name, plan[i]->arch, ctx->arch);
+                return OSPKG_ERR_VERIFY;
+            }
+            bool is_boot_pkg = (plan[i]->type == OSPKG_TYPE_KERNEL ||
+                                plan[i]->type == OSPKG_TYPE_BOOT);
+            if (is_boot_pkg) {
+                if (strcmp(plan[i]->platform, "any") == 0 ||
+                    !ctx->has_platform ||
+                    strcmp(plan[i]->platform, ctx->platform) != 0 ||
+                    strcmp(plan[i]->abi, ctx->abi) != 0) {
+                    fprintf(stderr,
+                            "ospkg: kernel/boot package %s requires platform '%s' abi '%s'\n",
+                            plan[i]->name, plan[i]->platform, plan[i]->abi);
+                    return OSPKG_ERR_VERIFY;
+                }
+            } else {
+                if (strcmp(plan[i]->platform, "any") != 0 &&
+                    (!ctx->has_platform ||
+                     strcmp(plan[i]->platform, ctx->platform) != 0)) {
+                    fprintf(stderr, "ospkg: package %s requires platform '%s'\n",
+                            plan[i]->name, plan[i]->platform);
+                    return OSPKG_ERR_VERIFY;
+                }
+                if (strcmp(plan[i]->abi, "any") != 0 &&
+                    strcmp(plan[i]->abi, ctx->abi) != 0) {
+                    fprintf(stderr, "ospkg: package %s requires abi '%s'\n",
+                            plan[i]->name, plan[i]->abi);
+                    return OSPKG_ERR_VERIFY;
+                }
+            }
+            const ospkg_db_entry_t *inst = ospkg_db_find_const(db, plan[i]->name);
+            if (inst && inst->format == 2 &&
+                strcmp(inst->disposition, "protected") == 0) {
+                fprintf(stderr,
+                        "ospkg: refusing online change of protected package '%s'\n",
+                        plan[i]->name);
+                return OSPKG_ERR_IO;
+            }
         }
         const ospkg_file_list_t *fl = &file_lists[i];
         if (plan[i]->format == 2) {
@@ -2698,9 +3142,10 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
         }
     }
 
-    ospkg_file_list_t delete_fl, residue_fl;
+    ospkg_file_list_t delete_fl, residue_fl, backup_manifest;
     memset(&delete_fl, 0, sizeof(delete_fl));
     memset(&residue_fl, 0, sizeof(residue_fl));
+    memset(&backup_manifest, 0, sizeof(backup_manifest));
     delete_fl.format = 2;
     snprintf(delete_fl.owner, sizeof(delete_fl.owner), "%s", name);
     residue_fl.format = 2;
@@ -2815,6 +3260,11 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
         rc = OSPKG_OK;
         goto remove_done;
     }
+    if (v2_reboot_pending_active(ctx)) {
+        fprintf(stderr, "ospkg: reboot pending; refusing v2 write transaction\n");
+        rc = OSPKG_ERR_IO;
+        goto remove_done;
+    }
 
     ospkg_txn_t txn;
     memset(&txn, 0, sizeof(txn));
@@ -2829,6 +3279,7 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
     txn.type = ent ? ent->type : OSPKG_TYPE_USER;
     snprintf(txn.pkg_sha256, sizeof(txn.pkg_sha256), "%s",
              ent ? ent->sha256 : "-");
+    txn.backup_manifest = 1;
     if (ospkg_txn_save(ctx, &txn) != 0) {
         rc = OSPKG_ERR_IO;
         goto remove_done;
@@ -2885,11 +3336,16 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
             rc = OSPKG_ERR_IO;
             goto remove_done;
         }
-        if (backup_node_for_rollback(dst, &delete_fl.entries[i], btmp_dir) != 0) {
+        if (backup_node_for_rollback(dst, &delete_fl.entries[i], btmp_dir, &backup_manifest) != 0) {
             (void)do_abort_cleanup(ctx, &txn);
             rc = OSPKG_ERR_IO;
             goto remove_done;
         }
+    }
+    if (write_backup_snapshot_meta(btmp_dir, txn.txn_id, &backup_manifest) != 0) {
+        (void)do_abort_cleanup(ctx, &txn);
+        rc = OSPKG_ERR_IO;
+        goto remove_done;
     }
     (void)ospkg_fsync_dir(btmp_dir);
     ospkg_maybe_fail("BACKUP_PRE_SWAP");
@@ -2945,32 +3401,41 @@ int ospkg_apply_remove_ex(const ospkg_ctx_t *ctx, const char *name,
     } else {
         (void)unlink(fl_path);
     }
+    txn.commit_db_changed = 0;
+    txn.commit_db_sha256[0] = '\0';
     if (ent) {
         (void)ospkg_db_remove(db, name);
+        if (ospkg_db_content_sha256(ctx, db, txn.commit_db_sha256) != 0) {
+            rc = OSPKG_ERR_IO;
+            int rr = do_rollback_apply(ctx, &txn);
+            rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
+            goto remove_done;
+        }
+        txn.commit_db_changed = 1;
+    }
+    txn.post_commit_links = 1;
+    txn.reboot_required = 0;
+    if (ospkg_txn_save(ctx, &txn) != 0) {
+        rc = OSPKG_ERR_IO;
+        int rr = do_rollback_apply(ctx, &txn);
+        rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
+        goto remove_done;
+    }
+    if (ent) {
         if (ospkg_db_save(ctx, db) != 0) {
             rc = OSPKG_ERR_IO;
             int rr = do_rollback_apply(ctx, &txn);
             rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
             goto remove_done;
         }
+        ospkg_maybe_fail("DB_PUBLISHED");
     }
-    if (ospkg_restore_system_links(ctx, db, NULL) != OSPKG_OK) {
-        fprintf(stderr, "ospkg: failed to restore system command links\n");
-        rc = OSPKG_ERR_IO;
-        int rr = do_rollback_apply(ctx, &txn);
-        rc = (rr == OSPKG_OK) ? rc : OSPKG_ERR_RECOVER;
-        goto remove_done;
-    }
-    txn.state = OSPKG_STATE_CLEANUP;
-    if (ospkg_txn_save(ctx, &txn) != 0) {
-        rc = OSPKG_ERR_RECOVER;
-        goto remove_done;
-    }
-    rc = do_cleanup(ctx, &txn);
+    rc = do_finish_commit(ctx, &txn);
 
 remove_done:
     ospkg_file_list_free(&delete_fl);
     ospkg_file_list_free(&residue_fl);
+    ospkg_file_list_free(&backup_manifest);
     ospkg_file_list_free(&fl);
     return rc;
 }

@@ -186,6 +186,7 @@ def build_qemu_aarch64(
     usb_hub: bool = False,
     usb_input: str = "off",
     pci_rng: bool = True,
+    writable: bool = False,
 ) -> list[str]:
     """Build an aarch64 QEMU argv list with the paired virtio-rng device."""
     if usb_input not in ("off", "direct", "hub"):
@@ -209,7 +210,7 @@ def build_qemu_aarch64(
         # backend must be writable for guest writes to reach the overlay;
         # readonly=on would make every virtio-blk write fail with IOERR.
         # Keep the source image read-only when snapshot mode is off.
-        disk_ro = "" if snapshot else ",readonly=on"
+        disk_ro = "" if (snapshot or writable) else ",readonly=on"
         storage_args = [
             "-drive", f"if=none,file={image},format=raw{disk_ro},id=disk",
             "-device", "virtio-blk-device,drive=disk",

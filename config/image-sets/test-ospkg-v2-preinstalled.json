@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "test-ospkg-v2-preinstalled",
+  "allow_test_payload": true,
+  "require_init": true,
+  "roots": [
+    "base-files",
+    "init",
+    "libc",
+    "busybox",
+    "ospkg",
+    "fand",
+    "ospkg-v2-sentinel",
+    "sqlite3"
+  ]
+}

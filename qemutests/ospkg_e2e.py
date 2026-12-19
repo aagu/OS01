@@ -359,6 +359,7 @@ def _boot_profile(
         cpus=1,
         dtb=str(dtb) if dtb is not None else None,
         snapshot=False,
+        writable=True,
         interactive=True,
         pvpanic=True,
         qemu_bin=qemu,
@@ -605,11 +606,21 @@ def main() -> int:
     parser.add_argument("--firmware", default=None)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--keep-workdir", action="store_true")
+    parser.add_argument("--mode", choices=("v1", "v2"), default="v1",
+                        help="v1 keeps the legacy hand-built disk flow; v2 runs prepared v2 images")
+    parser.add_argument("--preinstalled-image", default=None)
+    parser.add_argument("--uninstalled-image", default=None)
+    parser.add_argument("--work-dir", default=None)
     args = parser.parse_args()
     if args.qemu is None:
         args.qemu = ARCH_CONFIG[args.arch]["default_qemu"]
     if args.firmware is None:
         args.firmware = _default_firmware(args.arch)
+    if args.mode == "v2":
+        if not args.preinstalled_image or not args.uninstalled_image or not args.work_dir:
+            parser.error("--mode v2 requires --preinstalled-image, --uninstalled-image and --work-dir")
+        from qemutests.ospkg_v2_e2e import run_e2e as run_v2_e2e
+        return run_v2_e2e(args)
     return run_e2e(args)
 
 
