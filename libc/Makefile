@@ -151,17 +151,30 @@ $(LIBC_ARCHIVE): $(LIBC_ALL_OBJS) $(LIBC_OBJLIST_STAMP)
 	@rm -f $@
 	$(TARGET_AR) rcs $@ $(LIBC_ALL_OBJS)
 
-$(LIBK_ARCHIVE): $(LIBK_ALL_OBJS)
+LIBK_OBJLIST_STAMP := $(LIBC_BUILD_DIR)/.libk_objlist.stamp
+$(LIBK_OBJLIST_STAMP): LIBC_OBJLIST_FORCE
 	@mkdir -p $(dir $@)
-	$(TARGET_AR) rcs $@ $^
+	@printf '%s\n' $(LIBK_ALL_OBJS) > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
+
+$(LIBK_ARCHIVE): $(LIBK_ALL_OBJS) $(LIBK_OBJLIST_STAMP)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_AR) rcs $@ $(LIBK_ALL_OBJS)
 
 # The archive is rebuilt from scratch: `ar rcs` only adds and replaces
 # members, so a source list that shrank would leave the removed members
 # behind in the published libm.a.
-$(LIBM_ARCHIVE): $(LIBM_OBJS)
+LIBM_OBJLIST_STAMP := $(LIBC_BUILD_DIR)/.libm_objlist.stamp
+$(LIBM_OBJLIST_STAMP): LIBC_OBJLIST_FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' $(LIBM_OBJS) > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
+
+$(LIBM_ARCHIVE): $(LIBM_OBJS) $(LIBM_OBJLIST_STAMP)
 	@mkdir -p $(dir $@)
 	@rm -f $@
-	$(TARGET_AR) rcs $@ $^
+	$(TARGET_AR) rcs $@ $(LIBM_OBJS)
 
 # ── libc.so (T3 shared libc, x86_64 only) ──────────────────
 # A dedicated -fPIC pass builds the SAME sources as libc.a into PIC

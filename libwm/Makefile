@@ -45,9 +45,16 @@ TARGET_AR ?= $(AR)
 
 all: $(ARCHIVE) $(SHARED)
 
-$(ARCHIVE): $(OBJS)
+LIBWM_OBJLIST_STAMP := $(BUILD_DIR)/.libwm_objlist.stamp
+$(LIBWM_OBJLIST_STAMP): LIBWM_KEY_FORCE
 	@mkdir -p $(dir $@)
-	$(TARGET_AR) rcs $@ $^
+	@printf '%s\n' $(OBJS) > $@.new
+	@cmp -s $@.new $@ && rm -f $@.new || mv -f $@.new $@
+
+$(ARCHIVE): $(OBJS) $(LIBWM_OBJLIST_STAMP)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_AR) rcs $@ $(OBJS)
 
 $(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBWM_COMPILE_KEY) $(LOCAL_MAKEFILE)
 	@mkdir -p $(dir $@)

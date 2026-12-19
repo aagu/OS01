@@ -75,9 +75,16 @@ TARGET_AR ?= $(AR)
 
 all: $(ARCHIVE) $(SHARED)
 
-$(ARCHIVE): $(OBJS)
+LIBGFX_OBJLIST_STAMP := $(BUILD_DIR)/.libgfx_objlist.stamp
+$(LIBGFX_OBJLIST_STAMP): LIBGFX_KEY_FORCE
 	@mkdir -p $(dir $@)
-	$(TARGET_AR) rcs $@ $^
+	@printf '%s\n' $(OBJS) > $@.new
+	@cmp -s $@.new $@ && rm -f $@.new || mv -f $@.new $@
+
+$(ARCHIVE): $(OBJS) $(LIBGFX_OBJLIST_STAMP)
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_AR) rcs $@ $(OBJS)
 
 $(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGFX_COMPILE_KEY) $(LOCAL_MAKEFILE)
 	@mkdir -p $(dir $@)

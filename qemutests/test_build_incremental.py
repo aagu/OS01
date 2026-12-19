@@ -807,5 +807,140 @@ class AssemblyAndHeaderDepContractTests(unittest.TestCase):
         self.assertEqual(mtimes_3["entry"], mtimes_2["entry"], "entry.o unexpectedly recompiled")
 
 
+
+class ArchiveMemberContractTests(unittest.TestCase):
+    """WB-4 archive stale-member prevention and audit script contracts."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="archive-contract-")
+        self.addCleanup(self.tmp.cleanup)
+        self.work_dir = Path(self.tmp.name)
+
+    def _make_dummy_obj(self, rel: str) -> Path:
+        obj = self.work_dir / rel
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        # Minimal non-empty payload; llvm-ar archives arbitrary bytes.
+        obj.write_bytes(b"\x7fELF" + rel.encode("utf-8"))
+        return obj
+
+    def test_audit_script_detects_stale_missing_and_non_object_members(self):
+        """audit_archive_members.py enforces Counter multiset equality and rejects non-.o members."""
+        script = ROOT / "scripts" / "audit_archive_members.py"
+        obj_a = self._make_dummy_obj("a/exit.o")
+        obj_b = self._make_dummy_obj("b/exit.o")
+        obj_c = self._make_dummy_obj("c/foo.o")
+        obj_stale = self._make_dummy_obj("d/stale.o")
+        stamp_file = self.work_dir / ".dummy_objlist.stamp"
+        archive = self.work_dir / "libdummy.a"
+
+        # 1. Exact multiset match (including duplicate basenames exit.o x2) -> PASS
+        stamp_file.write_text(f"{obj_a}\n{obj_b}\n{obj_c}\n", encoding="utf-8")
+        subprocess.run(
+            ["llvm-ar", "rcs", str(archive), str(obj_a), str(obj_b), str(obj_c)],
+            check=True,
+            capture_output=True,
+        )
+        res = subprocess.run(
+            ["python3", str(script), "--ar", "llvm-ar", "--check", f"{archive}:{stamp_file}"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        # 2. Stale/extra member injected into archive -> FAIL
+        subprocess.run(
+            ["llvm-ar", "rcs", str(archive), str(obj_stale)],
+            check=True,
+            capture_output=True,
+        )
+        res = subprocess.run(
+            ["python3", str(script), "--ar", "llvm-ar", "--check", f"{archive}:{stamp_file}"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("stale/unexpected", res.stderr)
+        self.assertIn("stale.o", res.stderr)
+
+        # 3. Missing member (stamp expects obj_stale too, archive lacks obj_c) -> FAIL
+        archive.unlink()
+        subprocess.run(
+            ["llvm-ar", "rcs", str(archive), str(obj_a), str(obj_b)],
+            check=True,
+            capture_output=True,
+        )
+        res = subprocess.run(
+            ["python3", str(script), "--ar", "llvm-ar", "--check", f"{archive}:{stamp_file}"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("missing expected", res.stderr)
+        self.assertIn("foo.o", res.stderr)
+
+        # 4. Non-.o member accidentally archived (e.g. .stamp via $^) -> FAIL
+        archive.unlink()
+        subprocess.run(
+            ["llvm-ar", "rcs", str(archive), str(obj_a), str(obj_b), str(obj_c), str(stamp_file)],
+            check=True,
+            capture_output=True,
+        )
+        res = subprocess.run(
+            ["python3", str(script), "--ar", "llvm-ar", "--check", f"{archive}:{stamp_file}"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("non-.o member", res.stderr)
+
+    def test_makefile_archive_rules_drop_stale_members_on_objlist_change(self):
+        """Injecting a stale member and shrinking objlist stamps forces clean archive rebuilds."""
+        res = _run_make("PROFILE=x86_64-clang", "test-archive-audit", timeout=300)
+        self.assertEqual(res.returncode, 0, f"Initial test-archive-audit failed:\n{res.stdout}\n{res.stderr}")
+
+        stale_obj = self.work_dir / "stale_wb4_probe.o"
+        subprocess.run(
+            ["clang", "-c", "-x", "c", "/dev/null", "-o", str(stale_obj)],
+            check=True,
+            capture_output=True,
+        )
+        build = ROOT / "build" / "x86_64-clang"
+        targets = [
+            (build / "libc" / "lib" / "libk.a", build / "libc" / ".libk_objlist.stamp"),
+            (build / "libc" / "lib" / "libm.a", build / "libc" / ".libm_objlist.stamp"),
+            (build / "libgfx" / "lib" / "libgfx.a", build / "libgfx" / ".libgfx_objlist.stamp"),
+            (build / "libwm" / "lib" / "libwm.a", build / "libwm" / ".libwm_objlist.stamp"),
+        ]
+        for archive, stamp in targets:
+            self.assertTrue(archive.is_file(), f"Missing archive {archive}")
+            self.assertTrue(stamp.is_file(), f"Missing stamp {stamp}")
+            # Simulate a previously archived object whose source was removed:
+            # append stale_obj to both archive and previous stamp contents.
+            subprocess.run(
+                ["llvm-ar", "rcs", str(archive), str(stale_obj)],
+                check=True,
+                capture_output=True,
+            )
+            stamp.write_text(stamp.read_text(encoding="utf-8") + f"{stale_obj}\n", encoding="utf-8")
+
+        # Invalidate staging input_key caches (simulating a source-list change) so
+        # staging invokes each library sub-make, which must detect the objlist stamp
+        # diff, rm -f $@, rebuild without the stale member, re-stage, and pass audit.
+        for name in ("libc", "libgfx", "libwm"):
+            key_file = build / "stamps" / f"{name}-install.stamp.input_key"
+            if key_file.exists():
+                key_file.unlink()
+        res = _run_make("PROFILE=x86_64-clang", "test-archive-audit", timeout=300)
+        self.assertEqual(res.returncode, 0, f"Rebuild test-archive-audit failed:\n{res.stdout}\n{res.stderr}")
+
+        for archive, _ in targets:
+            out = subprocess.run(
+                ["llvm-ar", "t", str(archive)],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.splitlines()
+            self.assertNotIn("stale_wb4_probe.o", out, f"Stale member lingered in {archive}")
+
 if __name__ == "__main__":
     unittest.main()

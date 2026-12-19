@@ -45,6 +45,7 @@ STATIC_AUDIT_TARGETS = \
   test-stack-frame-audit \
   test-driver-model-boundary \
   test-gui-build-audit \
+  test-archive-audit \
   test-intr-dispatch-audit \
   test-arch10-capacity-audit \
   test-assertion-policy \
@@ -80,6 +81,20 @@ STATIC_AUDIT_ARG_assertion-policy = python3 qemutests/assertion_policy_audit.py 
 # audit with stub readelf/objdump binaries, so it needs no build tree.
 STATIC_AUDIT_ARG_stack-canary-audit-cli = python3 qemutests/stack_canary_audit_test.py
 STATIC_AUDIT_ARG_boot-boundary = python3 qemutests/boot_boundary_audit.py --repo-root "$(OS01_ROOT)"
+STATIC_AUDIT_ARG_archive-audit = python3 scripts/audit_archive_members.py \
+  --ar "$(or $(TARGET_AR),$(LLVM_AR),llvm-ar)" \
+  --check "$(LIBC_BUILD_DIR)/lib/libc.a:$(LIBC_BUILD_DIR)/.libc_objlist.stamp" \
+  --check "$(STAGING_DIR)/libc/usr/lib/libc.a:$(LIBC_BUILD_DIR)/.libc_objlist.stamp" \
+  --check "$(LIBC_BUILD_DIR)/lib/libk.a:$(LIBC_BUILD_DIR)/.libk_objlist.stamp" \
+  --check "$(STAGING_DIR)/libc/usr/lib/libk.a:$(LIBC_BUILD_DIR)/.libk_objlist.stamp" \
+  --check "$(LIBC_BUILD_DIR)/lib/libm.a:$(LIBC_BUILD_DIR)/.libm_objlist.stamp" \
+  --check "$(STAGING_DIR)/libc/usr/lib/libm.a:$(LIBC_BUILD_DIR)/.libm_objlist.stamp" \
+  --check "$(LIBGFX_BUILD_DIR)/lib/libgfx.a:$(LIBGFX_BUILD_DIR)/.libgfx_objlist.stamp" \
+  --check "$(STAGING_DIR)/libgfx/usr/lib/libgfx.a:$(LIBGFX_BUILD_DIR)/.libgfx_objlist.stamp" \
+  --check "$(LIBWM_BUILD_DIR)/lib/libwm.a:$(LIBWM_BUILD_DIR)/.libwm_objlist.stamp" \
+  --check "$(STAGING_DIR)/libwm/usr/lib/libwm.a:$(LIBWM_BUILD_DIR)/.libwm_objlist.stamp" \
+  --check "$(LIBGUI_BUILD_DIR)/lib/libgui.a:$(LIBGUI_BUILD_DIR)/.libgui_objlist.stamp" \
+  --check "$(STAGING_DIR)/gui/usr/lib/libgui.a:$(LIBGUI_BUILD_DIR)/.libgui_objlist.stamp" 
 $(eval $(call _static_audit_rule,syscall-boundary,x86-qemu,))
 $(eval $(call _static_audit_rule,header-object-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,stack-frame-audit,kernel,))
@@ -90,6 +105,7 @@ $(eval $(call _static_audit_rule,arch10-capacity-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,assertion-policy,,))
 $(eval $(call _static_audit_rule,stack-canary-audit-cli,,))
 $(eval $(call _static_audit_rule,boot-boundary,,))
+$(eval $(call _static_audit_rule,archive-audit,userland,$(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR)/libgfx-install.stamp $(STAMPS_DIR)/libwm-install.stamp $(STAMPS_DIR)/gui-install.stamp))
 test-static-prereqs:
 	$(call require_capability,x86-qemu)
 	$(MAKE) --no-print-directory $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT)) $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))
