@@ -1145,18 +1145,14 @@ $(TEST_BLD)/slab_production.o: $(TESTS_DIR)/kernel/memory/slab.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(SLAB_SHADOW_INC) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_slab_idempotent_reservation.o: $(TEST_CASES)/test_slab_idempotent_reservation.c \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(SLAB_SHADOW_INC) $(KERNEL_INC) \
-		-I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
 $(TEST_BLD)/slab_color_stub.o: $(TEST_MOCK)/slab_color_stub.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_slab_idempotent_reservation.elf: $(TEST_BLD)/test_slab_idempotent_reservation.o \
+# Aggregated slab reservation suite (idempotent_reservation + basic_x86_count, 4 cases)
+LINK_CFLAGS_slab-reservation-suite = $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(SLAB_SHADOW_INC) $(KERNEL_INC) \
+		-I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC)
+LINK_GROUP_slab-reservation-suite := \
 		$(TEST_BLD)/slab_production.o \
 		$(TEST_BLD)/slab_color_stub.o \
 		$(TEST_BLD)/pmm_production.o \
@@ -1165,25 +1161,6 @@ $(TEST_BLD)/test_slab_idempotent_reservation.elf: $(TEST_BLD)/test_slab_idempote
 		$(TEST_BLD)/pmm_arch_zone_stub.o \
 		$(TEST_BLD)/pmm_boot_production.o \
 		$(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
-
-$(TEST_BLD)/test_slab_basic_x86_count.o: $(TEST_CASES)/test_slab_basic_x86_count.c \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(SLAB_SHADOW_INC) $(KERNEL_INC) \
-		-I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_slab_basic_x86_count.elf: $(TEST_BLD)/test_slab_basic_x86_count.o \
-		$(TEST_BLD)/slab_production.o \
-		$(TEST_BLD)/slab_color_stub.o \
-		$(TEST_BLD)/pmm_production.o \
-		$(TEST_BLD)/pmm_reserve_production.o \
-		$(TEST_BLD)/pmm_arch_normalize_stub.o \
-		$(TEST_BLD)/pmm_arch_zone_stub.o \
-		$(TEST_BLD)/pmm_boot_production.o \
-		$(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
 
 # ── AArch64 boot block ownership through M1 (LMA Task 4) ──────
 # The production early_arena.c / runtime_tree.c / ram_core.c compiled

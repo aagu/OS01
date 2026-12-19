@@ -396,6 +396,12 @@ $(TEST_BLD)/test_serial_suite.o: $(TEST_CASES)/test_serial_suite.c
 $(TEST_BLD)/test_serial_suite.elf: $(TEST_BLD)/test_serial_suite.o $(LINK_GROUP_serial-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_serial-suite) -o $@ $^
 
+$(TEST_BLD)/test_slab_reservation_suite.o: $(TEST_CASES)/test_slab_reservation_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_slab-reservation-suite)),$(LINK_CFLAGS_slab-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_slab_reservation_suite.elf: $(TEST_BLD)/test_slab_reservation_suite.o $(LINK_GROUP_slab-reservation-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_slab-reservation-suite) -o $@ $^
+
 $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-unified)),$(LINK_CFLAGS_smp-boot-unified),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
