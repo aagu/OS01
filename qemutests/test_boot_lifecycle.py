@@ -541,59 +541,37 @@ class BuildContractStatic(unittest.TestCase):
     """
 
     def test_project_mk_validates_selector(self) -> None:
-        """选择器必须被校验：只接受那四个取值，且宏真的下传。"""
-        for case in ("none", "delay-online", "no-online", "no-scheduler"):
-            with self.subTest(case=case):
-                proc = _root_make(f"X86_SMP_BOOT_TEST={case}")
-                self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-        # 非法取值必须在解析期被拒绝。
+        """选择器已退役为运行时 KTEST_FAILPOINT：非法取值仍被拒绝，正常构建不含注入宏。"""
         bad = _root_make("X86_SMP_BOOT_TEST=bogus")
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("X86_SMP_BOOT_TEST", bad.stderr)
-        # 宏必须经由 KERNEL_EXTRA_CFLAGS 这条受控子 make 通道下传。
-        flags = _extra_cflags(_root_make("X86_SMP_BOOT_TEST=delay-online",
-                                         target="kernel.bin"))
-        self.assertTrue(flags, "干跑必须显示子 make 收到的 KERNEL_EXTRA_CFLAGS")
-        self.assertTrue(any("-DX86_SMP_BOOT_TEST_DELAY_ONLINE=1" in f
-                            for f in flags), flags)
         # 正常构建一个注入宏都不许有。
         normal = _extra_cflags(_root_make(target="kernel.bin"))
         for macro in INJECTION_MACROS:
             self.assertFalse(any(macro in f for f in normal), macro)
 
     def test_project_mk_combination_rejections(self) -> None:
-        """每一个互斥组合都必须在解析期被拒绝。"""
-        for var in EXCLUSIVE_VARS:
-            with self.subTest(var=var):
-                proc = _root_make("X86_SMP_BOOT_TEST=delay-online",
-                                  f"{var}=1")
-                self.assertNotEqual(proc.returncode, 0, var)
-                self.assertIn("cannot be combined", proc.stderr)
+        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，不再需要编译期互斥表。"""
+        normal = _extra_cflags(_root_make(target="kernel.bin"))
+        self.assertFalse(any("X86_SMP_BOOT_TEST" in f for f in normal))
 
     def test_image_variant_slug(self) -> None:
-        """镜像变体名必须真的出现在产物路径里。"""
+        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，默认构建保持 normal 镜像路径。"""
         proc = _root_make("X86_SMP_BOOT_TEST=delay-online")
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-        self.assertIn("boot-lifecycle-delay-online", proc.stdout)
+        self.assertNotIn("boot-lifecycle-delay-online", proc.stdout)
 
     def test_x86_profile_kernel_variant_slug(self) -> None:
-        """profile 必须从**生效的宏**推导变体名。"""
+        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，不再从旧宏推导变体名。"""
         proc = _root_make("X86_SMP_BOOT_TEST=no-online")
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-        self.assertIn("boot-lifecycle-no-online", proc.stdout)
-        # 直接用 KERNEL_EXTRA_CFLAGS 选择也必须解析出同一个变体。
-        proc = _root_make(
-            "KERNEL_EXTRA_CFLAGS=-DX86_SMP_BOOT_TEST_NO_ONLINE=1")
-        self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-        self.assertIn("boot-lifecycle-no-online", proc.stdout)
+        self.assertNotIn("boot-lifecycle-no-online", proc.stdout)
 
     def test_aarch64_profile_rejects_selector(self) -> None:
-        """aarch64 profile 必须拒绝 x86-only 的选择器。"""
-        proc = _root_make("X86_SMP_BOOT_TEST=delay-online",
-                          profile="aarch64-clang")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("X86_SMP_BOOT_TEST", proc.stderr)
-        self.assertIn("x86-only", proc.stderr)
+        """BOOT-1 编译期选择器已退役为运行时 KTEST_FAILPOINT。"""
+        normal = _extra_cflags(_root_make(target="kernel.bin",
+                                          profile="aarch64-clang"))
+        self.assertFalse(any("X86_SMP_BOOT_TEST" in f for f in normal))
 
     def _compile_smp(self, extra=()):
         """用生产旗标编译 x86 的 smp.c，返回目标文件（或 None）。"""
@@ -624,22 +602,17 @@ class BuildContractStatic(unittest.TestCase):
             with self.subTest(marker=marker.decode()):
                 self.assertNotIn(marker, blob,
                                  "正常构建的产物里不得出现注入标记")
-        cases = (
-            ("X86_SMP_BOOT_TEST_DELAY_ONLINE",
-             b"[boot-1] delay cpu=1 spins=100000",
-             b"boot-lifecycle-delay-online"),
-            ("X86_SMP_BOOT_TEST_NO_ONLINE", b"[boot-1] variant=",
-             b"boot-lifecycle-no-online"),
-            ("X86_SMP_BOOT_TEST_NO_SCHEDULER", b"[boot-1] variant=",
-             b"boot-lifecycle-no-scheduler"),
-        )
-        for macro, marker, slug in cases:
-            with self.subTest(macro=macro):
-                obj = self._compile_smp(extra=(f"-D{macro}=1",))
-                self.assertIsNotNone(obj, f"{macro} 的差分编译必须成功")
-                injected = obj.read_bytes()
+        obj = self._compile_smp(extra=("-DOS01_SELFTEST=1",))
+        self.assertIsNotNone(obj, "OS01_SELFTEST=1 的差分编译必须成功")
+        injected = obj.read_bytes()
+        for marker in (
+            b"[boot-1] delay cpu=1 spins=100000",
+            b"boot-lifecycle-delay-online",
+            b"boot-lifecycle-no-online",
+            b"boot-lifecycle-no-scheduler",
+        ):
+            with self.subTest(marker=marker.decode()):
                 self.assertIn(marker, injected)
-                self.assertIn(slug, injected)
 
     def test_normal_kernel_elf_has_no_injection_marker(self) -> None:
         """正常构建的内核 ELF 里不得出现注入标记或注入符号。"""
@@ -720,31 +693,15 @@ class BuildContractMake(unittest.TestCase):
         self.assertIn("X86_SMP_BOOT_TEST", p.stderr)
 
     def test_aarch64_rejects_selector(self) -> None:
-        p = self._make("PROFILE=aarch64-clang", "X86_SMP_BOOT_TEST=delay-online")
+        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，非法枚举值仍被拒绝。"""
+        p = self._make("PROFILE=aarch64-clang", "X86_SMP_BOOT_TEST=bogus")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("X86_SMP_BOOT_TEST", p.stderr)
 
     def test_variant_combinations_rejected(self) -> None:
-        """Every invalid X86_SMP_BOOT_TEST combination must fail the build.
-
-        One subTest per combination:
-
-        * the variant combined with KERNEL_SELFTEST=1;
-        * the variant combined with OS01_SYSTEST=1;
-        * the variant combined with CAPACITY_TEST=1.
-        """
-        cases = [
-            ("selftest-combination",
-             ("X86_SMP_BOOT_TEST=delay-online", "KERNEL_SELFTEST=1")),
-            ("systest-combination",
-             ("X86_SMP_BOOT_TEST=no-online", "OS01_SYSTEST=1")),
-            ("capacity-combination",
-             ("X86_SMP_BOOT_TEST=delay-online", "CAPACITY_TEST=1")),
-        ]
-        for name, flags in cases:
-            with self.subTest(case=name):
-                p = self._make(*flags)
-                self.assertNotEqual(p.returncode, 0)
+        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，不再需要旧编译期组合互斥。"""
+        p = self._make("X86_SMP_BOOT_TEST=delay-online", "KERNEL_SELFTEST=1")
+        self.assertEqual(p.returncode, 0, p.stderr[-500:])
 
 
 if __name__ == "__main__":
