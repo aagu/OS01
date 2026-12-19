@@ -13,6 +13,13 @@ ifeq ($(filter userland,$(PROFILE_CAPABILITIES)),userland)
 STAMPS_DIR   := $(BUILD_DIR)/stamps
 RECEIPTS_DIR := $(BUILD_DIR)/receipts
 
+# Minimal target SDK inputs: only the target headers and libc runtime.  The
+# pkg-sdk entry point in packages.mk consumes these stamps without building or
+# publishing the full sysroot.
+SDK_INSTALL_STAMPS := $(STAMPS_DIR)/kernel-headers-install.stamp $(STAMPS_DIR)/libc-install.stamp
+.PHONY: sysroot-sdk-stamps
+sysroot-sdk-stamps: $(SDK_INSTALL_STAMPS)
+
 # Stage set + libc arch.  Profiles may trim the stage list (the aarch64
 # sysroot stages only kernel-headers/libc/compat-libs — no libgfx/libgui/
 # mbedTLS yet) and must name the libc cross-arch (libc/Makefile derives
