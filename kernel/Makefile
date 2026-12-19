@@ -1588,10 +1588,10 @@ install-headers:
 	rm -f $(INSTALL_ROOT)/usr/include/errno.h
 	@# The injection hooks are kernel-private even in the test configuration.
 	rm -f $(INSTALL_ROOT)/usr/include/driver/fb_test.h
-	@# Only the resolution-test sysroot publishes the userspace control ABI.
-ifneq ($(FB_RESOLUTION_TEST),1)
-	rm -f $(INSTALL_ROOT)/usr/include/uapi/fb_test.h
-endif
+	@# uapi/fb_test.h (the /dev/fbtest userspace control ABI) is staged
+	@# unconditionally: the sysroot cache key must not depend on the
+	@# resolution-test flavor, and the /dev/fbtest node only exists in the
+	@# resolution-test kernel — opening it in production userland just fails.
 	@# The physical input ROUTE and the PS/2 Set 1 framer are kernel-private
 	@# interfaces: the userspace input ABI is uapi/gfx.h + uapi/mouse.h, and
 	@# libgui decodes the raw Set 1 bytes itself (libgui/internal/gui_input_ps2.h
