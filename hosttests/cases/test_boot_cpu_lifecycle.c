@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: boot-cpu-lifecycle
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_boot_cpu_lifecycle.c — BOOT-1 construction contract.

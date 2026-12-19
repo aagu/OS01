@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: arena-table-base-shift
  * scenarios: []
  */
 /*

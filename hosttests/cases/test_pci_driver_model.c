@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: pci-driver-model
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_pci_driver_model.c — ARCH-9 PCI driver model and enumeration tests */

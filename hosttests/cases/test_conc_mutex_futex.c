@@ -4,6 +4,8 @@
  * subsystem: sync
  * timing: strict
  * tier: pr
+ * link: conc-mutex-futex
+ * framework: none
  * scenarios: [sync.conc.mutex_futex]
  */
 

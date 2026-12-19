@@ -20,14 +20,10 @@ LINK_GROUP_boot-abi-suite :=
 # includes user/ldso/ldso.c directly (one translation unit, statics
 # reachable) and links against nothing but libc.  -I$(TESTS_DIR) lets
 # the quoted include "user/ldso/ldso.c" resolve from the repo root.
-$(TEST_BLD)/test_ldso_units.o: $(TEST_CASES)/test_ldso_units.c \
-		$(TESTS_DIR)/user/ldso/ldso.c $(TESTS_DIR)/user/ldso/ldso_elf.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-		-I$(TESTS_DIR) -c $< -o $@
 
-$(TEST_BLD)/test_ldso_units.elf: $(TEST_BLD)/test_ldso_units.o
-	$(HOST_CC) -o $@ $^
+# test_ldso_units — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_ldso-units = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)
+
 
 
 $(TEST_BLD)/test_framework_contract.elf: $(TEST_CASES)/test_framework_contract.c
@@ -79,21 +75,13 @@ test-runtime-udivti3: $(TEST_BLD)/test_runtime_udivti3.elf
 	$<
 
 # page_table_runner meta-test
-$(TEST_BLD)/test_page_table_runner.o: $(TEST_CASES)/test_page_table_runner.c $(TEST_INC)/page_table_test_runner.h $(TEST_INC)/test_framework.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_page_table_runner.elf: $(TEST_BLD)/test_page_table_runner.o
-	$(HOST_CC) -o $@ $^
 
 # bootinfo ABI
-$(TEST_BLD)/test_bootinfo_abi.o: $(TEST_CASES)/test_bootinfo_abi.c \
-		$(TESTS_DIR)/shared/include/core/bootinfo.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/shared/include -c $< -o $@
 
-$(TEST_BLD)/test_bootinfo_abi.elf: $(TEST_BLD)/test_bootinfo_abi.o
-	$(HOST_CC) -o $@ $^
+# test_bootinfo_abi — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_bootinfo-abi = $(HOST_CFLAGS) -I$(TESTS_DIR)/shared/include
+
 
 .PHONY: test-bootinfo-abi
 test-bootinfo-abi: $(TEST_BLD)/test_bootinfo_abi.elf
@@ -120,12 +108,10 @@ $(TEST_BLD)/libmock-core.a: $(MOCK_CORE_OBJS)
 	rm -f $@
 	$(HOST_AR) rcs $@ $^
 
-$(TEST_BLD)/test_mock_core.o: $(TEST_CASES)/test_mock_core.c $(TEST_INC)/test_framework.h $(TEST_INC)/mock_core.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_mock_core.elf: $(TEST_BLD)/test_mock_core.o $(TEST_BLD)/libmock-core.a
-	$(HOST_CC) -o $@ $^
+# test_mock_core — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_GROUP_mock-core = $(TEST_BLD)/libmock-core.a
+
 
 # Fixture v2 (test_fixture_v2.o / .elf rules generated in mk/generated/test-link-rules.mk)
 

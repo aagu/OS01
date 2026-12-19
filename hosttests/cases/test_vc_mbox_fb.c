@@ -4,6 +4,7 @@
  * subsystem: display
  * timing: strict
  * tier: nightly
+ * link: vc-mbox-fb
  * scenarios: [display.fb.vc_mbox_fb]
  */
 #include <stddef.h>

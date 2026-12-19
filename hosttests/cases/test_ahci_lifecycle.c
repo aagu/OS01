@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: ahci-lifecycle
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_ahci_lifecycle.c — ARCH-9 AHCI lifecycle & timeout tests */

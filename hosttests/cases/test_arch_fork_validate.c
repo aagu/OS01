@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: arch-fork-validate
+ * framework: none
  * isolation: none
  * scenarios: []
  */

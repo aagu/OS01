@@ -4,6 +4,7 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: gic-driver
  * scenarios: []
  */
 /* hosttests/cases/test_gic_driver.c — GICv2 driver 单元测试（spec §4.1/G1）。

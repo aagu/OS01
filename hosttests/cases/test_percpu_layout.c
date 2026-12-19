@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: percpu-layout
+ * framework: none
  * scenarios: []
  */
 /*

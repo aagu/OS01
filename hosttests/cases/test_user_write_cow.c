@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: user-write-cow
  * mock: mm-uwrite-cow
  * isolation: none
  * scenarios: []

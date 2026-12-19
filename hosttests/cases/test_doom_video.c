@@ -4,6 +4,8 @@
  * subsystem: doom
  * timing: strict
  * tier: nightly
+ * link: doom-video
+ * framework: none
  * scenarios: []
  */
 /*

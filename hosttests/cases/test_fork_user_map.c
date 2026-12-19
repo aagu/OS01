@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: fork-user-map
  * scenarios: []
  */
 /*

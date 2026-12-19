@@ -4,6 +4,7 @@
  * subsystem: terminal
  * timing: strict
  * tier: nightly
+ * link: terminal-render
  * scenarios: []
  */
 /* hosttests/cases/test_terminal_render.c

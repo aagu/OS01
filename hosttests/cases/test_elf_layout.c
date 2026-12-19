@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: elf-layout
+ * framework: none
  * scenarios: []
  */
 /*

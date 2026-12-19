@@ -129,15 +129,11 @@ $(DOOM_HOST_DIR)/m_misc.o: $(DOOM_ENGINE_SRC)/m_misc.c $(DOOM_HOST_DIR)/.private
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_doom_config.o: $(TEST_CASES)/test_doom_config.c \
-		$(DOOM_HOST_DIR)/.private.stamp
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(DOOM_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_doom_config.elf: $(TEST_BLD)/test_doom_config.o \
-		$(DOOM_HOST_DIR)/m_config.o $(DOOM_HOST_DIR)/m_misc.o
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -o $@ $^
+# test_doom_config — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_doom-config = $(DOOM_HOST_CFLAGS)
+LINK_GROUP_doom-config = $(DOOM_HOST_DIR)/m_config.o $(DOOM_HOST_DIR)/m_misc.o
+
 
 .PHONY: test-doom-config
 test-doom-config: $(TEST_BLD)/test_doom_config.elf
@@ -167,15 +163,12 @@ $(DOOM_HOST_DIR)/gfx_client_policy.o: $(TESTS_DIR)/user/common/gfx_client_policy
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_VIDEO_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_doom_video.o: $(TEST_CASES)/test_doom_video.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(DOOM_VIDEO_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_doom_video.elf: $(TEST_BLD)/test_doom_video.o \
-		$(DOOM_HOST_DIR)/doom_video.o \
-		$(DOOM_HOST_DIR)/gfx_client_policy.o
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -Wl,--wrap=open,--wrap=read,--wrap=close -o $@ $^
+# test_doom_video — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_doom-video = $(DOOM_VIDEO_HOST_CFLAGS)
+LINK_GROUP_doom-video = $(DOOM_HOST_DIR)/doom_video.o $(DOOM_HOST_DIR)/gfx_client_policy.o
+LINK_LDFLAGS_doom-video = -Wl,--wrap=open,--wrap=read,--wrap=close
+
 
 .PHONY: test-doom-video
 test-doom-video: $(TEST_BLD)/test_doom_video.elf
@@ -216,28 +209,19 @@ $(DOOM_HOST_DIR)/d_event.o: $(DOOM_ENGINE_SRC)/d_event.c $(DOOM_HOST_DIR)/.priva
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_doom_input.o: $(TEST_CASES)/test_doom_input.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(DOOM_INPUT_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_doom_input_engine.o: $(TEST_CASES)/test_doom_input_engine.c \
-		$(DOOM_HOST_DIR)/.private.stamp
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(DOOM_INPUT_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_doom_input.elf: $(TEST_BLD)/test_doom_input.o \
-		$(DOOM_HOST_DIR)/doom_input.o \
-		$(DOOM_HOST_DIR)/input_ps2.o
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -Wl,--wrap=open,--wrap=read,--wrap=close -o $@ $^
+# test_doom_input — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_doom-input = $(DOOM_INPUT_HOST_CFLAGS)
+LINK_GROUP_doom-input = $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o
+LINK_LDFLAGS_doom-input = -Wl,--wrap=open,--wrap=read,--wrap=close
 
-$(TEST_BLD)/test_doom_input_engine.elf: $(TEST_BLD)/test_doom_input_engine.o \
-		$(DOOM_HOST_DIR)/doom_input.o \
-		$(DOOM_HOST_DIR)/input_ps2.o \
-		$(DOOM_HOST_DIR)/i_input.o \
-		$(DOOM_HOST_DIR)/d_event.o
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -Wl,--wrap=open,--wrap=read,--wrap=close -o $@ $^
+
+# test_doom_input_engine — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_doom-input-engine = $(DOOM_INPUT_HOST_CFLAGS)
+LINK_GROUP_doom-input-engine = $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/i_input.o $(DOOM_HOST_DIR)/d_event.o
+LINK_LDFLAGS_doom-input-engine = -Wl,--wrap=open,--wrap=read,--wrap=close
+
 
 .PHONY: test-doom-input
 test-doom-input: $(TEST_BLD)/test_doom_input.elf $(TEST_BLD)/test_doom_input_engine.elf
@@ -271,19 +255,12 @@ $(DOOM_HOST_DIR)/doom_runtime.o: $(TESTS_DIR)/user/doom/doom_runtime.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_RUNTIME_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_doom_runtime.o: $(TEST_CASES)/test_doom_runtime.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(DOOM_RUNTIME_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_doom_runtime.elf: $(TEST_BLD)/test_doom_runtime.o \
-		$(DOOM_HOST_DIR)/doom_os01.o \
-		$(DOOM_HOST_DIR)/doom_runtime.o \
-		$(DOOM_HOST_DIR)/doom_video.o \
-		$(DOOM_HOST_DIR)/doom_input.o \
-		$(DOOM_HOST_DIR)/input_ps2.o \
-		$(DOOM_HOST_DIR)/gfx_client_policy.o
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -Wl,--wrap=open,--wrap=read,--wrap=close,--wrap=nanosleep,--wrap=clock_gettime,--wrap=abort,--wrap=exit -o $@ $^
+# test_doom_runtime — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_doom-runtime = $(DOOM_RUNTIME_HOST_CFLAGS)
+LINK_GROUP_doom-runtime = $(DOOM_HOST_DIR)/doom_os01.o $(DOOM_HOST_DIR)/doom_runtime.o $(DOOM_HOST_DIR)/doom_video.o $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/gfx_client_policy.o
+LINK_LDFLAGS_doom-runtime = -Wl,--wrap=open,--wrap=read,--wrap=close,--wrap=nanosleep,--wrap=clock_gettime,--wrap=abort,--wrap=exit
+
 
 .PHONY: test-doom-runtime
 test-doom-runtime: $(TEST_BLD)/test_doom_runtime.elf
@@ -299,13 +276,11 @@ $(DOOM_HOST_DIR)/diag.o: $(TESTS_DIR)/user/doom/diag.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_RUNTIME_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_doom_diag.o: $(TEST_CASES)/test_doom_diag.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(DOOM_RUNTIME_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_doom_diag.elf: $(TEST_BLD)/test_doom_diag.o $(DOOM_HOST_DIR)/diag.o
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -o $@ $^
+# test_doom_diag — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_doom-diag = $(DOOM_RUNTIME_HOST_CFLAGS)
+LINK_GROUP_doom-diag = $(DOOM_HOST_DIR)/diag.o
+
 
 .PHONY: test-doom-diag
 test-doom-diag: $(TEST_BLD)/test_doom_diag.elf

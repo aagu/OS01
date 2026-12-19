@@ -4,6 +4,7 @@
  * subsystem: gui
  * timing: strict
  * tier: pr
+ * link: terminal-wm
  * scenarios: [gui.terminal.windowed]
  */
 #include "test_framework.h"

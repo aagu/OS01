@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: clocksource
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_clocksource.c — aarch64 Timer Task 1.1 RED

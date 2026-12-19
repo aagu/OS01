@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: compat-linux
+ * framework: none
  * scenarios: []
  */
 #include <errno.h>

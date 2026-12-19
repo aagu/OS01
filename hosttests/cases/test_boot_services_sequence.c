@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: boot-services-sequence
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_boot_services_sequence.c — BOOT-5 Task 3 sequence test.

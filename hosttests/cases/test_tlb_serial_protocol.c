@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: tlb-serial-protocol
+ * framework: none
  * scenarios: []
  */
 #include "../mock/test_cpu_capacity.h"

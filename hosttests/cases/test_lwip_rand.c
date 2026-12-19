@@ -4,6 +4,8 @@
  * subsystem: net
  * timing: strict
  * tier: nightly
+ * link: lwip-rand
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_lwip_rand.c — LWIP_RAND 调用路径白盒测试

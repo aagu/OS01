@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: aarch64-backend-4k
  * scenarios: []
  */
 /*

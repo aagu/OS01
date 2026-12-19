@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: blocker-remote-wake
  * scenarios: []
  */
 /* test_blocker_remote_wake.c — P2 Task 2: the REAL blocker protocol

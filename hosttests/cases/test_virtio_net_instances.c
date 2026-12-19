@@ -4,6 +4,8 @@
  * subsystem: net
  * timing: strict
  * tier: nightly
+ * link: virtio-net-instances
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_virtio_net_instances.c — virtio-net private instance, polling mode and

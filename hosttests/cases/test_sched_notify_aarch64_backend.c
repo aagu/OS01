@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: sched-notify-aarch64-backend
  * scenarios: []
  */
 /* test_sched_notify_aarch64_backend.c — P1 Task 1: the REAL aarch64

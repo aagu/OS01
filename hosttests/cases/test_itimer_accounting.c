@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: pr
+ * link: itimer-accounting
  */
 #include "test_framework.h"
 #include "../mock/accounting_test_runtime.h"

@@ -4,6 +4,7 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: aarch64-idle-wakeup
  * scenarios: []
  */
 /* test_aarch64_idle_wakeup.c — P2 Task 3: the REAL masked-WFI idle

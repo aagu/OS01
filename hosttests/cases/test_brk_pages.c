@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: brk-pages
  * mock: mm-brk
  * isolation: none
  * scenarios: []

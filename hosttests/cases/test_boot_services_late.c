@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: boot-services-late
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_boot_services_late.c — BOOT-5 Task 3 late selftests test.

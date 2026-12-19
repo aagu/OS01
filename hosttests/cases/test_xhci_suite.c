@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: xhci-suite
+ * framework: none
  * scenarios: []
  */
 /*

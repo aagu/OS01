@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: intr-irq-x86
+ * framework: none
  * scenarios: []
  */
 /* Real x86 IRQ backend/adapters/business; spies stop only hardware or fatal paths. */

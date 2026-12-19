@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: syscall-dispatch
+ * framework: none
  * scenarios: []
  */
 /* @os01-test

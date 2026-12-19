@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: x86-vmm-backend
  * scenarios: []
  */
 #include <arch/x86_64/vmm.h>

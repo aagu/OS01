@@ -4,6 +4,8 @@
  * subsystem: net
  * timing: strict
  * tier: nightly
+ * link: socket-net-readiness
+ * framework: none
  * binaries: []
  * scenarios: []
  */

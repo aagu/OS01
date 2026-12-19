@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: pr
+ * link: conc-bcache
+ * framework: none
  * scenarios: [fs.conc.bcache]
  */
 

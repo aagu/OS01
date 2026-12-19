@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: boot-irq-registration
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_boot_irq_registration.c — BOOT-2 Task 1.

@@ -59,7 +59,7 @@ TOLERANT_ALLOWLIST = frozenset({
 })
 VALID_TIERS = frozenset({"pr", "nightly"})
 VALID_ISOLATIONS = frozenset({"none", "fork"})
-HOST_ONLY_FIELDS = frozenset({"mock", "link", "isolation"})
+HOST_ONLY_FIELDS = frozenset({"mock", "link", "framework", "isolation"})
 ALLOWED_FIELDS = frozenset({
     "id",
     "layer",
@@ -69,6 +69,7 @@ ALLOWED_FIELDS = frozenset({
     "tier",
     "mock",
     "link",
+    "framework",
     "isolation",
     "acceptance",
     "sources",
@@ -382,6 +383,11 @@ def _validate_manifest(raw: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw["link"], str) or not raw["link"].strip():
             raise ManifestError("link must be a non-empty string")
         entry["link"] = raw["link"].strip()
+    if "framework" in raw and raw["framework"] is not None:
+        if raw["framework"] not in ("none", "default"):
+            raise ManifestError("framework must be 'none' or 'default'")
+        if raw["framework"] != "default":
+            entry["framework"] = raw["framework"]
     if "source" in raw and raw["source"] is not None:
         if not isinstance(raw["source"], str) or not raw["source"].strip():
             raise ManifestError("source must be a non-empty string")
@@ -887,10 +893,11 @@ def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
             else "$(HOST_CFLAGS)"
         )
         fork_flag = " -DTEST_ISOLATION_FORK=1" if isolation == "fork" else ""
+        fw_inc = "" if e.get("framework") == "none" else " $(FRAMEWORK_INC)"
         lr_lines.append("")
         lr_lines.append(f"$(TEST_BLD)/{tid}.o: $(TEST_CASES)/{tid}.c")
         lr_lines.append("\t@mkdir -p $(TEST_BLD)")
-        lr_lines.append(f"\t$(HOST_CC) {cflags}{fork_flag} $(FRAMEWORK_INC) -c $< -o $@")
+        lr_lines.append(f"\t$(HOST_CC) {cflags}{fork_flag}{fw_inc} -c $< -o $@")
         deps = [f"$(TEST_BLD)/{tid}.o"]
         if link:
             deps.append(f"$(LINK_GROUP_{link})")

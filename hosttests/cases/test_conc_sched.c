@@ -4,6 +4,8 @@
  * subsystem: sched
  * timing: strict
  * tier: pr
+ * link: conc-sched
+ * framework: none
  * scenarios: [sched.conc.rq_balance]
  */
 

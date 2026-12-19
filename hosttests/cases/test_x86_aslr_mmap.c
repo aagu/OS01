@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: pr
+ * link: x86-aslr-mmap
  * isolation: none
  * scenarios: [memory.aslr.x86_mmap]
  */

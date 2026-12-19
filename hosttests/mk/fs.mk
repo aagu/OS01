@@ -113,24 +113,12 @@ $(TEST_BLD)/devfs_vfs_production.o: $(TESTS_DIR)/kernel/fs/devfs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VFS_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_vfs_devfs_suite.o: $(TEST_CASES)/test_vfs_devfs_suite.c \
-		$(TESTS_DIR)/kernel/include/fs/vfs.h \
-		$(TESTS_DIR)/kernel/include/fs/devfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_vfs_devfs_suite.elf: $(TEST_BLD)/test_vfs_devfs_suite.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=kmalloc -o $@ $^
+# test_vfs_devfs_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_vfs-devfs-suite = $(VFS_HOST_CFLAGS)
+LINK_GROUP_vfs-devfs-suite = $(TEST_BLD)/vfs_production.o $(TEST_BLD)/dcache_production.o $(TEST_BLD)/ext2_production.o $(TEST_BLD)/fat_production.o $(TEST_BLD)/tmpfs_production.o $(TEST_BLD)/devfs_vfs_production.o $(TEST_BLD)/serial_sink_stub.o $(TEST_BLD)/rwlock.o $(LIBC_OBJS) $(MOCK_OBJS)
+LINK_LDFLAGS_vfs-devfs-suite = -Wl,--gc-sections -Wl,--wrap=kmalloc
+
 
 # ELF layout validator
 ELF_LAYOUT_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
@@ -142,14 +130,11 @@ $(TEST_BLD)/elf_layout.o: $(TESTS_DIR)/kernel/fs/elf_layout.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ELF_LAYOUT_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_elf_layout.o: $(TEST_CASES)/test_elf_layout.c \
-		$(TESTS_DIR)/kernel/include/fs/elf.h \
-		$(TESTS_DIR)/kernel/include/fs/elf_layout.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(ELF_LAYOUT_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_elf_layout.elf: $(TEST_BLD)/test_elf_layout.o $(TEST_BLD)/elf_layout.o
-	$(HOST_CC) -o $@ $^
+# test_elf_layout — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_elf-layout = $(ELF_LAYOUT_HOST_CFLAGS)
+LINK_GROUP_elf-layout = $(TEST_BLD)/elf_layout.o
+
 
 # Per-4 KiB ELF loader test
 ELF_LOAD_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
@@ -217,36 +202,22 @@ $(TEST_BLD)/elf_load_vm_area.o: $(TESTS_DIR)/kernel/memory/vm_area.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ELF_LOAD_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_elf_load_4k.o: $(TEST_CASES)/test_elf_load_4k.c \
-		$(TEST_MOCK)/elf_load/elf_load_stubs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(ELF_LOAD_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_elf_load_4k.elf: $(TEST_BLD)/test_elf_load_4k.o \
-		$(TEST_BLD)/elf_load_production.o \
-		$(TEST_BLD)/elf_load_common_production.o \
-		$(TEST_BLD)/elf_pie_production.o \
-		$(TEST_BLD)/elf_pie_common_production.o \
-		$(TEST_BLD)/elf_load_aslr_production.o \
-		$(TEST_BLD)/elf_load_common_aslr_production.o \
-		$(TEST_BLD)/elf_load_stubs.o \
-		$(TEST_BLD)/elf_load_vm_area.o \
-		$(TEST_BLD)/elf_layout.o \
-		$(TEST_BLD)/user_resident_production.o \
-		$(MOCK_OBJS)
-	$(HOST_CC) -o $@ $^
+# test_elf_load_4k — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_elf-load-4k = $(ELF_LOAD_HOST_CFLAGS)
+LINK_GROUP_elf-load-4k = $(TEST_BLD)/elf_load_production.o $(TEST_BLD)/elf_load_common_production.o $(TEST_BLD)/elf_pie_production.o $(TEST_BLD)/elf_pie_common_production.o $(TEST_BLD)/elf_load_aslr_production.o $(TEST_BLD)/elf_load_common_aslr_production.o $(TEST_BLD)/elf_load_stubs.o $(TEST_BLD)/elf_load_vm_area.o $(TEST_BLD)/elf_layout.o $(TEST_BLD)/user_resident_production.o $(MOCK_OBJS)
+
 
 # Canon line discipline test
 $(TEST_BLD)/canon.o: $(TESTS_DIR)/kernel/tty/canon.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -c $< -o $@
 
-$(TEST_BLD)/test_canon.o: $(TEST_CASES)/test_canon.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -c $< -o $@
 
-$(TEST_BLD)/test_canon.elf: $(TEST_BLD)/test_canon.o $(TEST_BLD)/canon.o
-	$(HOST_CC) -o $@ $^
+# test_canon — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_canon = $(HOST_CFLAGS)  $(LIBC_INC) $(KERNEL_INC)
+LINK_GROUP_canon = $(TEST_BLD)/canon.o
+
 
 # Poll test infrastructure
 $(TEST_BLD)/poll_production.o: $(TESTS_DIR)/kernel/fs/poll.c
@@ -325,18 +296,19 @@ LINK_CFLAGS_kqueue = $(POLL_HOST_CFLAGS)
 LINK_LDFLAGS_kqueue = -Wl,--gc-sections
 LINK_GROUP_kqueue := $(TEST_BLD)/kqueue_production.o $(POLL_PRODUCTION_OBJS)
 
-$(TEST_BLD)/test_poll_requested.o: $(TEST_CASES)/test_poll_requested.c
-	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_poll_requested.elf: $(TEST_BLD)/test_poll_requested.o $(POLL_PRODUCTION_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_poll_requested — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_poll-requested = $(POLL_HOST_CFLAGS)
+LINK_GROUP_poll-requested = $(POLL_PRODUCTION_OBJS)
+LINK_LDFLAGS_poll-requested = -Wl,--gc-sections
 
-$(TEST_BLD)/test_poll_waitqueue_handshake.o: $(TEST_CASES)/test_poll_waitqueue_handshake.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_poll_waitqueue_handshake.elf: $(TEST_BLD)/test_poll_waitqueue_handshake.o $(POLL_PRODUCTION_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
+# test_poll_waitqueue_handshake — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_poll-waitqueue-handshake = $(POLL_HOST_CFLAGS)
+LINK_GROUP_poll-waitqueue-handshake = $(POLL_PRODUCTION_OBJS)
+LINK_LDFLAGS_poll-waitqueue-handshake = -Wl,--gc-sections
+
 
 # ── ARCH-10 Task 7: the poll capacity contract ───────────────
 #
@@ -345,12 +317,12 @@ $(TEST_BLD)/test_poll_waitqueue_handshake.elf: $(TEST_BLD)/test_poll_waitqueue_h
 # bounded by the task's RLIMIT_NOFILE soft limit; both buffers are
 # heap-allocated; a wait chain that cannot be fully registered fails
 # with -ENOMEM instead of sleeping forever).
-$(TEST_BLD)/test_poll_capacity.o: $(TEST_CASES)/test_poll_capacity.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_poll_capacity.elf: $(TEST_BLD)/test_poll_capacity.o $(POLL_PRODUCTION_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_poll_capacity — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_poll-capacity = $(POLL_HOST_CFLAGS)
+LINK_GROUP_poll-capacity = $(POLL_PRODUCTION_OBJS)
+LINK_LDFLAGS_poll-capacity = -Wl,--gc-sections
+
 
 # ── ARCH-10 Task 7: the NOFILE=64 build of the SAME poll code ──
 #
@@ -448,17 +420,12 @@ $(TEST_BLD)/pty_file_production.o: $(TESTS_DIR)/kernel/fs/file.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PTY_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_pty_winsize.o: $(TEST_CASES)/test_pty_winsize.c \
-		$(TEST_MOCK)/pty_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PTY_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_pty_winsize.elf: $(TEST_BLD)/test_pty_winsize.o \
-		$(TEST_BLD)/pty_production.o \
-		$(TEST_BLD)/pty_file_production.o \
-		$(NOFILE_SOFT_STUB_OBJ) \
-		$(VFS_APPEND_LINK_STUB_OBJ)
-	$(HOST_CC) -Wl,--gc-sections -lpthread -o $@ $^
+# test_pty_winsize — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_pty-winsize = $(PTY_HOST_CFLAGS)
+LINK_GROUP_pty-winsize = $(TEST_BLD)/pty_production.o $(TEST_BLD)/pty_file_production.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
+LINK_LDFLAGS_pty-winsize = -Wl,--gc-sections -lpthread
+
 
 .PHONY: test-pty-winsize
 test-pty-winsize: $(TEST_BLD)/test_pty_winsize.elf
@@ -472,12 +439,12 @@ test-gui-devfs-input: $(TEST_BLD)/test_devfs_input_dispatch.elf
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
 
-$(TEST_BLD)/test_devfs_input_dispatch.o: $(TEST_CASES)/test_devfs_input_dispatch.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_devfs_input_dispatch.elf: $(TEST_BLD)/test_devfs_input_dispatch.o $(POLL_PRODUCTION_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_devfs_input_dispatch — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_devfs-input-dispatch = $(POLL_HOST_CFLAGS)
+LINK_GROUP_devfs-input-dispatch = $(POLL_PRODUCTION_OBJS)
+LINK_LDFLAGS_devfs-input-dispatch = -Wl,--gc-sections
+
 
 # ── ARCH-10 Task 6: NOFILE soft limit at descriptor installation ──
 #
@@ -603,26 +570,12 @@ $(TEST_BLD)/pci_devfs_production.o: $(TESTS_DIR)/kernel/bus/pci/pci_devfs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VFS_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_pci_devfs.o: $(TEST_CASES)/test_pci_devfs.c \
-		$(TESTS_DIR)/kernel/include/bus/pci/pci_devfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_pci_devfs.elf: $(TEST_BLD)/test_pci_devfs.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/pci_core_fs_production.o \
-		$(TEST_BLD)/pci_bar_fs_production.o \
-		$(TEST_BLD)/pci_devfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_pci_devfs — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_pci-devfs = $(VFS_HOST_CFLAGS)
+LINK_GROUP_pci-devfs = $(TEST_BLD)/vfs_production.o $(TEST_BLD)/dcache_production.o $(TEST_BLD)/ext2_production.o $(TEST_BLD)/fat_production.o $(TEST_BLD)/tmpfs_production.o $(TEST_BLD)/devfs_vfs_production.o $(TEST_BLD)/pci_core_fs_production.o $(TEST_BLD)/pci_bar_fs_production.o $(TEST_BLD)/pci_devfs_production.o $(TEST_BLD)/serial_sink_stub.o $(TEST_BLD)/rwlock.o $(LIBC_OBJS) $(MOCK_OBJS)
+LINK_LDFLAGS_pci-devfs = -Wl,--gc-sections
+
 
 # ── ext2 block-mapping test (direct / single- / double-indirect) ──
 #
@@ -701,15 +654,12 @@ $(TEST_BLD)/boot3_pty_production.o: $(TESTS_DIR)/kernel/tty/pty.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PTY_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_boot_failure_terminal.o: $(TEST_CASES)/test_boot_failure_terminal.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_boot_failure_terminal.elf: \
-		$(TEST_BLD)/test_boot_failure_terminal.o \
-		$(TEST_BLD)/boot3_tty_boot_production.o \
-		$(TEST_BLD)/boot3_pty_production.o
-	$(HOST_CC) -Wl,--gc-sections -lpthread -o $@ $^
+# test_boot_failure_terminal — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-failure-terminal = $(BOOT3_HOST_CFLAGS)
+LINK_GROUP_boot-failure-terminal = $(TEST_BLD)/boot3_tty_boot_production.o $(TEST_BLD)/boot3_pty_production.o
+LINK_LDFLAGS_boot-failure-terminal = -Wl,--gc-sections -lpthread
+
 
 .PHONY: test_boot_failure_terminal
 test_boot_failure_terminal: $(TEST_BLD)/test_boot_failure_terminal.elf
@@ -718,29 +668,12 @@ test_boot_failure_terminal: $(TEST_BLD)/test_boot_failure_terminal.elf
 # BOOT-5 Task 1: VFS bootstrap end contract test
 
 
-$(TEST_BLD)/test_boot_services_vfs.o: $(TEST_CASES)/test_boot_services_vfs.c \
-		$(TESTS_DIR)/kernel/include/fs/vfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_boot_services_vfs.elf: \
-		$(TEST_BLD)/test_boot_services_vfs.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(TEST_BLD)/boot3_exec_production.o \
-		$(TEST_BLD)/boot3_user_stack_build_production.o \
-		$(TEST_BLD)/boot3_aslr_production.o \
-		$(TEST_BLD)/boot3_common_aslr_production.o \
-		$(TEST_BLD)/cpumask_production.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=vfs_lookup -lpthread -o $@ $^
+# test_boot_services_vfs — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-services-vfs = $(VFS_HOST_CFLAGS)
+LINK_GROUP_boot-services-vfs = $(TEST_BLD)/vfs_production.o $(TEST_BLD)/dcache_production.o $(TEST_BLD)/ext2_production.o $(TEST_BLD)/fat_production.o $(TEST_BLD)/tmpfs_production.o $(TEST_BLD)/devfs_vfs_production.o $(TEST_BLD)/serial_sink_stub.o $(TEST_BLD)/rwlock.o $(TEST_BLD)/boot3_exec_production.o $(TEST_BLD)/boot3_user_stack_build_production.o $(TEST_BLD)/boot3_aslr_production.o $(TEST_BLD)/boot3_common_aslr_production.o $(TEST_BLD)/cpumask_production.o $(LIBC_OBJS) $(MOCK_OBJS)
+LINK_LDFLAGS_boot-services-vfs = -Wl,--gc-sections -Wl,--wrap=vfs_lookup -lpthread
+
 
 .PHONY: test_boot_services_vfs
 test_boot_services_vfs: $(TEST_BLD)/test_boot_services_vfs.elf

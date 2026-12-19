@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: switch-complete
  * scenarios: []
  */
 /* test_switch_complete.c — common switch tail task_switch_complete()

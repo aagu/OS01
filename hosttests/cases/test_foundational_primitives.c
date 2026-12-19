@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: foundational-primitives
  * scenarios: []
  */
 /* hosttests/cases/test_foundational_primitives.c — M3 Task 7 Step 4。

@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: intr-dispatch
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_intr_dispatch.c

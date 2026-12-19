@@ -4,6 +4,8 @@
  * subsystem: gui
  * timing: strict
  * tier: nightly
+ * link: gui-input-decode
+ * framework: none
  * scenarios: []
  */
 /*

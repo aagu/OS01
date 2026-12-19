@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: mouse-proto
+ * framework: none
  * scenarios: []
  */
 #include <driver/mouse_proto.h>

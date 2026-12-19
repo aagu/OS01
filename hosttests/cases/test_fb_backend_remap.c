@@ -4,6 +4,7 @@
  * subsystem: display
  * timing: strict
  * tier: nightly
+ * link: fb-backend-remap
  * scenarios: [display.fb.backend_remap]
  */
 #include <stddef.h>

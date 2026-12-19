@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: lapic-nmi
+ * framework: none
  * scenarios: []
  */
 /* Exercise the production MADT parser and routing; substitute MMIO only. */

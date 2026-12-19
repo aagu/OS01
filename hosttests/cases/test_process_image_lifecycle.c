@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: process-image-lifecycle
  * scenarios: []
  */
 /*

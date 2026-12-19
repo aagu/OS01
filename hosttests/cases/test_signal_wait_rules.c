@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: pr
+ * link: signal-wait-rules
  */
 #define BLOCKER_TEST_SPIES 1
 #include "test_framework.h"

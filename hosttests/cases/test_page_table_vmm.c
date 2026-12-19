@@ -4,6 +4,7 @@
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: page-table-vmm
  * scenarios: []
  */
 #include <arch/x86_64/vmm.h>

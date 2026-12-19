@@ -4,6 +4,8 @@
  * subsystem: drivers
  * timing: strict
  * tier: nightly
+ * link: device-boot
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_device_boot.c — ARCH-9 Phase 6 device coordinator & root filesystem tests */

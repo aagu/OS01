@@ -4,6 +4,7 @@
  * subsystem: gui
  * timing: strict
  * tier: nightly
+ * link: input-ps2-frame
  * scenarios: []
  */
 /*

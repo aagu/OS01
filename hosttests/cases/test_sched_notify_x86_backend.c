@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: sched-notify-x86-backend
  * scenarios: []
  */
 /* test_sched_notify_x86_backend.c — P1 Task 1: the REAL x86_64

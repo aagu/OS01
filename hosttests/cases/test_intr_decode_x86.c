@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: intr-decode-x86
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_intr_decode_x86.c

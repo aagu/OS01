@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: elf-load-4k
+ * framework: none
  * scenarios: []
  */
 #include <arch/x86_64/vmm.h>

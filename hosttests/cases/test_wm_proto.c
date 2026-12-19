@@ -4,6 +4,8 @@
  * subsystem: gui
  * timing: strict
  * tier: pr
+ * link: wm-proto
+ * framework: none
  * scenarios: [gui.wm.proto]
  */
 #include <test_framework.h>

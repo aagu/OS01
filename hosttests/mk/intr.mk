@@ -40,19 +40,11 @@ $(TEST_BLD)/x86_intr_decode_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(X86_DECODE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_decode_x86.o: $(TEST_CASES)/test_intr_decode_x86.c \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/intr_decode.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/intr_vectors.h \
-		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
-		$(TEST_MOCK)/intr_dispatch/x86_vectors_lit.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(X86_DECODE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_decode_x86.elf: $(TEST_BLD)/test_intr_decode_x86.o \
-		$(TEST_BLD)/x86_intr_decode_production.o
-	$(HOST_CC) -o $@ $^
+# test_intr_decode_x86 — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-decode-x86 = $(X86_DECODE_HOST_CFLAGS)
+LINK_GROUP_intr-decode-x86 = $(TEST_BLD)/x86_intr_decode_production.o
+
 
 $(TEST_BLD)/aarch64_intr_decode_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/intr/intr_decode.c \
@@ -64,21 +56,11 @@ $(TEST_BLD)/aarch64_intr_decode_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(A64_DECODE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_decode_aarch64.o: \
-		$(TEST_CASES)/test_intr_decode_aarch64.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/intr_decode.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/uaccess.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/sync_fault.h \
-		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/regs.h \
-		$(TEST_MOCK)/intr_dispatch/aarch64/arch/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(A64_DECODE_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_decode_aarch64.elf: \
-		$(TEST_BLD)/test_intr_decode_aarch64.o \
-		$(TEST_BLD)/aarch64_intr_decode_production.o
-	$(HOST_CC) -o $@ $^
+# test_intr_decode_aarch64 — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-decode-aarch64 = $(A64_DECODE_HOST_CFLAGS)
+LINK_GROUP_intr-decode-aarch64 = $(TEST_BLD)/aarch64_intr_decode_production.o
+
 
 # Common stateless dispatcher
 INTR_DISPATCH_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) \
@@ -92,19 +74,11 @@ $(TEST_BLD)/intr_dispatch_production.o: $(TESTS_DIR)/kernel/intr/dispatch.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(INTR_DISPATCH_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_dispatch.o: $(TEST_CASES)/test_intr_dispatch.c \
-		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
-		$(TESTS_DIR)/kernel/include/arch/intr.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
-		$(TEST_MOCK)/intr_dispatch/x86_vectors_lit.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(INTR_DISPATCH_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_dispatch.elf: \
-		$(TEST_BLD)/test_intr_dispatch.o \
-		$(TEST_BLD)/intr_dispatch_production.o
-	$(HOST_CC) -o $@ $^
+# test_intr_dispatch — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-dispatch = $(INTR_DISPATCH_HOST_CFLAGS)
+LINK_GROUP_intr-dispatch = $(TEST_BLD)/intr_dispatch_production.o
+
 
 # aarch64 routing backend
 A64_BACKEND_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) \
@@ -134,25 +108,11 @@ $(TEST_BLD)/intr_dispatch_aarch64_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(A64_BACKEND_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_backend_aarch64.o: \
-		$(TEST_CASES)/test_intr_backend_aarch64.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/intr_decode.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/intr_dispatch.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/user_task.h \
-		$(TESTS_DIR)/kernel/include/arch/intr.h \
-		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/regs.h \
-		$(TEST_MOCK)/intr_dispatch/aarch64/arch/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(A64_BACKEND_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_backend_aarch64.elf: \
-		$(TEST_BLD)/test_intr_backend_aarch64.o \
-		$(TEST_BLD)/aarch64_intr_backend_production.o \
-		$(TEST_BLD)/aarch64_intr_decode_production.o \
-		$(TEST_BLD)/intr_dispatch_aarch64_production.o
-	$(HOST_CC) -o $@ $^
+# test_intr_backend_aarch64 — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-backend-aarch64 = $(A64_BACKEND_HOST_CFLAGS)
+LINK_GROUP_intr-backend-aarch64 = $(TEST_BLD)/aarch64_intr_backend_production.o $(TEST_BLD)/aarch64_intr_decode_production.o $(TEST_BLD)/intr_dispatch_aarch64_production.o
+
 
 # x86_64 routing backend
 X86_BACKEND_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) \
@@ -170,25 +130,11 @@ $(TEST_BLD)/x86_intr_backend_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(X86_BACKEND_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_backend_x86.o: \
-		$(TEST_CASES)/test_intr_backend_x86.c \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/intr_dispatch.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/intr_decode.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/intr_vectors.h \
-		$(TESTS_DIR)/kernel/include/arch/intr.h \
-		$(TESTS_DIR)/kernel/include/intr/dispatch.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h \
-		$(TEST_MOCK)/intr_dispatch/x86_vectors_lit.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(X86_BACKEND_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_intr_backend_x86.elf: \
-		$(TEST_BLD)/test_intr_backend_x86.o \
-		$(TEST_BLD)/x86_intr_backend_production.o \
-		$(TEST_BLD)/x86_intr_decode_production.o \
-		$(TEST_BLD)/intr_dispatch_production.o
-	$(HOST_CC) -o $@ $^
+# test_intr_backend_x86 — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-backend-x86 = $(X86_BACKEND_HOST_CFLAGS)
+LINK_GROUP_intr-backend-x86 = $(TEST_BLD)/x86_intr_backend_production.o $(TEST_BLD)/x86_intr_decode_production.o $(TEST_BLD)/intr_dispatch_production.o
+
 
 # GICv2 driver
 GIC_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC)
@@ -207,12 +153,6 @@ $(TEST_BLD)/gic_driver_mmio_trace.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gic_d
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -DOS01_HOST_GIC_MMIO_READ_TRACE=1 -c $< -o $@
 
-$(TEST_BLD)/test_gic_driver.o: $(TEST_CASES)/test_gic_driver.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GIC_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
 # gic_driver.c now references the cpumask_* bitmap API for full-MPIDR
 # masks; the pure helpers need an allocator pair on the host.
@@ -220,9 +160,10 @@ $(TEST_BLD)/cpumask_alloc_stub.o: $(TEST_MOCK)/cpumask_alloc_stub.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_gic_driver.elf: $(TEST_BLD)/test_gic_driver.o $(TEST_BLD)/gic_driver_mmio_trace.o \
-		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
+# test_gic_driver — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gic-driver = $(GIC_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_gic-driver = $(TEST_BLD)/gic_driver_mmio_trace.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
+
 
 .PHONY: test_gic_driver
 test_gic_driver: $(TEST_BLD)/test_gic_driver.elf
@@ -518,17 +459,11 @@ test_aarch64_ipi_broadcast test_aarch64_gic_target_probe: $(TEST_BLD)/test_aarch
 	$<
 
 # TLB serial protocol
-$(TEST_BLD)/test_tlb_serial_protocol.o: \
-		$(TEST_CASES)/test_tlb_serial_protocol.c \
-		$(TEST_MOCK)/tlb_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(TLB_SD_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_tlb_serial_protocol.elf: \
-		$(TEST_BLD)/test_tlb_serial_protocol.o \
-		$(TEST_BLD)/tlb_production.o \
-		$(TEST_BLD)/cpumask_production.o
-	$(HOST_CC) -o $@ $^
+# test_tlb_serial_protocol — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_tlb-serial-protocol = $(TLB_SD_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC)
+LINK_GROUP_tlb-serial-protocol = $(TEST_BLD)/tlb_production.o $(TEST_BLD)/cpumask_production.o
+
 
 .PHONY: test_tlb_serial_protocol
 test_tlb_serial_protocol: $(TEST_BLD)/test_tlb_serial_protocol.elf
@@ -538,38 +473,21 @@ test_tlb_serial_protocol: $(TEST_BLD)/test_tlb_serial_protocol.elf
 X86_PUBLISH_CFLAGS := $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
                       -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h
 
-$(TEST_BLD)/test_intr_standalone_suite.o: \
-		$(TEST_CASES)/test_intr_standalone_suite.c \
-		$(TESTS_DIR)/kernel/core/smp.c \
-		$(TESTS_DIR)/kernel/arch/x86_64/smp/boot.c \
-		$(TESTS_DIR)/kernel/arch/x86_64/smp/smp.c \
-		$(TESTS_DIR)/kernel/arch/x86_64/intr/apic/ipi.c \
-		$(TESTS_DIR)/kernel/include/selftest/x86_intr.h \
-		$(TESTS_DIR)/kernel/intr/softirq.c \
-		$(TESTS_DIR)/kernel/include/intr/softirq.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(X86_PUBLISH_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) $(LIBC_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_intr_standalone_suite.elf: \
-		$(TEST_BLD)/test_intr_standalone_suite.o
-	$(HOST_CC) -o $@ $^
+# test_intr_standalone_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-standalone-suite = $(X86_PUBLISH_CFLAGS)  $(KERNEL_INC) $(LIBC_INC)
+
 
 .PHONY: test_intr_standalone_suite
 test_intr_standalone_suite: $(TEST_BLD)/test_intr_standalone_suite.elf
 	$<
 
 # GIC clobber-probe
-$(TEST_BLD)/test_gic_probe.o: $(TEST_CASES)/test_gic_probe.c \
-		$(TESTS_DIR)/kernel/arch/aarch64/intr/irq_probe.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GIC_HOST_CFLAGS) $(GIC_MARKER_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_gic_probe.elf: $(TEST_BLD)/test_gic_probe.o $(TEST_BLD)/gic_driver_production.o \
-		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
+# test_gic_probe — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_gic-probe = $(GIC_HOST_CFLAGS) $(GIC_MARKER_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_gic-probe = $(TEST_BLD)/gic_driver_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
+
 
 .PHONY: test_gic_probe
 test_gic_probe: $(TEST_BLD)/test_gic_probe.elf
@@ -603,12 +521,12 @@ $(TEST_BLD)/boot2-registration/runtime.o: $(TEST_MOCK)/boot_irq_time/runtime.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_boot_irq_registration.o: $(TEST_CASES)/test_boot_irq_registration.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_boot_irq_registration.elf: $(BOOT2_REG_OBJS) $(TEST_BLD)/test_boot_irq_registration.o
-	$(HOST_CC) -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections -o $@ $^
+# test_boot_irq_registration — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-irq-registration = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
+LINK_GROUP_boot-irq-registration = $(BOOT2_REG_OBJS)
+LINK_LDFLAGS_boot-irq-registration = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
+
 
 .PHONY: test_boot_irq_registration
 test_boot_irq_registration: $(TEST_BLD)/test_boot_irq_registration.elf
@@ -665,9 +583,6 @@ $(TEST_BLD)/test_boot_irq_context.o: $(TEST_CASES)/test_boot_irq_context.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_rtc_pie_calibration.o: $(TEST_CASES)/test_rtc_pie_calibration.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include -MMD -MP -c $< -o $@
 
 # Aggregated BOOT-2 irq-context & tick-handoff suite (11 cases)
 LINK_CFLAGS_boot-irq-suite = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
@@ -675,9 +590,11 @@ LINK_LDFLAGS_boot-irq-suite = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sec
 LINK_GROUP_boot-irq-suite := $(addprefix $(TEST_BLD)/boot2-context/,$(BOOT2_CONTEXT_SOURCES:.c=.o)) \
 		$(TEST_BLD)/boot2-context/runtime.o
 
-$(TEST_BLD)/test_rtc_pie_calibration.elf: $(addprefix $(TEST_BLD)/boot2-rtc/,$(BOOT2_RTC_SOURCES:.c=.o)) \
-		$(TEST_BLD)/boot2-rtc/runtime.o $(TEST_BLD)/test_rtc_pie_calibration.o
-	$(HOST_CC) -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections -o $@ $^
+# test_rtc_pie_calibration — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_rtc-pie-calibration = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
+LINK_GROUP_rtc-pie-calibration = $(addprefix $(TEST_BLD)/boot2-rtc/,$(BOOT2_RTC_SOURCES:.c=.o)) $(TEST_BLD)/boot2-rtc/runtime.o
+LINK_LDFLAGS_rtc-pie-calibration = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
+
 
 .PHONY: test_boot_irq_time_handoff test_boot_irq_time_context test_boot_irq_time_rtc
 test_boot_irq_time_handoff test_boot_irq_time_context: $(TEST_BLD)/test_boot_irq_suite.elf
@@ -706,16 +623,12 @@ $(TEST_BLD)/irq-chain/runtime.o: $(TEST_MOCK)/intr_irq/runtime.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_intr_irq_x86.o: $(TEST_CASES)/test_intr_irq_x86.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_intr_irq_x86.elf: $(IRQ_CHAIN_OBJS) \
-        $(TEST_BLD)/test_intr_irq_x86.o \
-        $(TEST_BLD)/x86_intr_backend_production.o \
-        $(TEST_BLD)/x86_intr_decode_production.o \
-        $(TEST_BLD)/intr_dispatch_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_intr_irq_x86 — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-irq-x86 = $(IRQ_CHAIN_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
+LINK_GROUP_intr-irq-x86 = $(IRQ_CHAIN_OBJS) $(TEST_BLD)/x86_intr_backend_production.o $(TEST_BLD)/x86_intr_decode_production.o $(TEST_BLD)/intr_dispatch_production.o
+LINK_LDFLAGS_intr-irq-x86 = -Wl,--gc-sections
+
 
 .PHONY: test-intr-irq-x86
 test-intr-irq-x86: $(TEST_BLD)/test_intr_irq_x86.elf
@@ -729,12 +642,12 @@ $(TEST_BLD)/lapic_nmi_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/nm
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -Wno-unused-function -ffunction-sections -fdata-sections $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_lapic_nmi.o: $(TEST_CASES)/test_lapic_nmi.c $(TESTS_DIR)/kernel/include/arch/x86_64/apic.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -Wno-unused-function -ffunction-sections -fdata-sections $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_lapic_nmi.elf: $(TEST_BLD)/test_lapic_nmi.o $(TEST_BLD)/lapic_nmi_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_lapic_nmi — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_lapic-nmi = $(HOST_CFLAGS) -Wno-unused-function -ffunction-sections -fdata-sections $(KERNEL_INC) $(LIBC_INC)
+LINK_GROUP_lapic-nmi = $(TEST_BLD)/lapic_nmi_production.o
+LINK_LDFLAGS_lapic-nmi = -Wl,--gc-sections
+
 
 .PHONY: test-lapic-nmi
 test-lapic-nmi: $(TEST_BLD)/test_lapic_nmi.elf
@@ -745,13 +658,6 @@ test-lapic-nmi: $(TEST_BLD)/test_lapic_nmi.elf
 # need_resched slot resolves through the host seam.
 
 
-$(TEST_BLD)/test_aarch64_resched_sgi.o: $(TEST_CASES)/test_aarch64_resched_sgi.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/ipi.h \
-		$(TESTS_DIR)/kernel/include/intr/ipi.h \
-		$(TESTS_DIR)/kernel/include/arch/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_IPI_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
 $(TEST_BLD)/resched_gic_driver_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gic_driver.c \
         $(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
@@ -760,10 +666,10 @@ $(TEST_BLD)/resched_gic_driver_production.o: $(TESTS_DIR)/kernel/arch/aarch64/in
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GIC_HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_resched_sgi.elf: $(TEST_BLD)/test_aarch64_resched_sgi.o \
-		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/resched_gic_driver_production.o \
-		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
+# test_aarch64_resched_sgi — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-resched-sgi = $(AARCH64_IPI_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_aarch64-resched-sgi = $(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/resched_gic_driver_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
+
 
 .PHONY: test-aarch64-resched-sgi
 test-aarch64-resched-sgi: $(TEST_BLD)/test_aarch64_resched_sgi.elf
@@ -783,14 +689,11 @@ $(TEST_BLD)/idle_wakeup_production.o: $(TESTS_DIR)/kernel/arch/aarch64/cpu/idle.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(IDLE_WAKE_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_idle_wakeup.o: $(TEST_CASES)/test_aarch64_idle_wakeup.c \
-		$(TEST_MOCK)/aarch64_idle_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FRAMEWORK_INC) $(IDLE_WAKE_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_idle_wakeup.elf: $(TEST_BLD)/test_aarch64_idle_wakeup.o \
-		$(TEST_BLD)/idle_wakeup_production.o
-	$(HOST_CC) -o $@ $^
+# test_aarch64_idle_wakeup — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-idle-wakeup = $(IDLE_WAKE_CFLAGS)
+LINK_GROUP_aarch64-idle-wakeup = $(TEST_BLD)/idle_wakeup_production.o
+
 
 .PHONY: test-aarch64-idle-wakeup
 test-aarch64-idle-wakeup: $(TEST_BLD)/test_aarch64_idle_wakeup.elf
@@ -821,19 +724,12 @@ $(TEST_BLD)/lapic_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/lapic.
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_irq_capacity.o: $(TEST_CASES)/test_irq_capacity.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(FRAMEWORK_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_irq_capacity.elf: $(TEST_BLD)/test_irq_capacity.o \
-        $(TEST_BLD)/intr_irq_production.o \
-        $(TEST_BLD)/arch_irq_hooks.o \
-        $(TEST_BLD)/irq_route_production.o \
-        $(TEST_BLD)/x86_msi_production.o \
-        $(TEST_BLD)/subsys_production.o \
-        $(TEST_BLD)/cpumask_production.o \
-        $(TEST_BLD)/lapic_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $(filter %.o,$^)
+# test_irq_capacity — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_irq-capacity = $(IRQ_CHAIN_HOST_CFLAGS)
+LINK_GROUP_irq-capacity = $(TEST_BLD)/intr_irq_production.o $(TEST_BLD)/arch_irq_hooks.o $(TEST_BLD)/irq_route_production.o $(TEST_BLD)/x86_msi_production.o $(TEST_BLD)/subsys_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/lapic_production.o
+LINK_LDFLAGS_irq-capacity = -Wl,--gc-sections
+
 
 .PHONY: test-irq-capacity
 test-irq-capacity: $(TEST_BLD)/test_irq_capacity.elf
@@ -928,20 +824,11 @@ $(TEST_BLD)/unwind_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(TRACE_WALKER_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_exception_trace.o: \
-		$(TEST_CASES)/test_exception_trace.c \
-		$(TESTS_DIR)/kernel/include/core/trace.h \
-		$(TESTS_DIR)/kernel/include/core/trace_symbols.h \
-		$(TESTS_DIR)/kernel/include/core/unwind.h \
-		$(TESTS_DIR)/kernel/include/arch/unwind.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(TRACE_WALKER_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_exception_trace.elf: \
-		$(TEST_BLD)/test_exception_trace.o \
-		$(TEST_BLD)/trace_production.o \
-		$(TEST_BLD)/unwind_production.o
-	$(HOST_CC) -o $@ $^
+# test_exception_trace — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_exception-trace = $(TRACE_WALKER_HOST_CFLAGS)
+LINK_GROUP_exception-trace = $(TEST_BLD)/trace_production.o $(TEST_BLD)/unwind_production.o
+
 
 # AArch64 unwind fixup & stack ownership tests (Task 4)
 A64_UNWIND_HOST_CFLAGS := -g -O0 -Wall -Wextra -Wno-unused-parameter -DOS01_HOST_TEST \
@@ -960,19 +847,11 @@ $(TEST_BLD)/aarch64_unwind_production.o: \
 	    -I$(TEST_MOCK)/intr_dispatch/aarch64 $(KERNEL_INC) $(LIBC_INC) \
 	    -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_unwind_aarch64.o: \
-		$(TEST_CASES)/test_unwind_aarch64.c \
-		$(TESTS_DIR)/kernel/include/arch/unwind.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/unwind.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/regs.h \
-		$(TEST_MOCK)/intr_dispatch/aarch64/arch/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(A64_UNWIND_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_unwind_aarch64.elf: \
-		$(TEST_BLD)/test_unwind_aarch64.o \
-		$(TEST_BLD)/aarch64_unwind_production.o
-	$(HOST_CC) -o $@ $^
+# test_unwind_aarch64 — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_unwind-aarch64 = $(A64_UNWIND_HOST_CFLAGS)
+LINK_GROUP_unwind-aarch64 = $(TEST_BLD)/aarch64_unwind_production.o
+
 
 # Softirq exchange-claim test (itimer Task 6)
 # ── x86 MADT two-pass parse + BSP=CPU 0 (remove-nr-cpus Task 4) ──
@@ -1057,13 +936,6 @@ $(TEST_BLD)/arch_signal_delivery_stubs.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_arch_signal_delivery.o: \
-		$(TEST_CASES)/test_arch_signal_delivery.c \
-		$(TEST_MOCK)/arch_signal_delivery/arch_signal_delivery_stubs.h \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/fpu.h \
-		$(TESTS_DIR)/kernel/include/uapi/time.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/arch_signal_delivery_signal_production.o: \
 		$(TESTS_DIR)/kernel/sched/signal.c \
@@ -1072,13 +944,11 @@ $(TEST_BLD)/arch_signal_delivery_signal_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_arch_signal_delivery.elf: \
-		$(TEST_BLD)/test_arch_signal_delivery.o \
-		$(TEST_BLD)/x86_trap_production.o \
-		$(TEST_BLD)/x86_syscall_frame_production.o \
-		$(TEST_BLD)/arch_signal_delivery_signal_production.o \
-		$(TEST_BLD)/arch_signal_delivery_stubs.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_arch_signal_delivery — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_arch-signal-delivery = $(ARCH_SIGNAL_DELIVERY_HOST_CFLAGS)
+LINK_GROUP_arch-signal-delivery = $(TEST_BLD)/x86_trap_production.o $(TEST_BLD)/x86_syscall_frame_production.o $(TEST_BLD)/arch_signal_delivery_signal_production.o $(TEST_BLD)/arch_signal_delivery_stubs.o
+LINK_LDFLAGS_arch-signal-delivery = -Wl,--gc-sections
+
 
 # ── AArch64 production-TU signal delivery behavior test ───────────────
 # Compiles the real kernel/arch/aarch64/intr/signal.c and kernel/sched/signal.c
@@ -1124,19 +994,9 @@ $(TEST_BLD)/aarch64_signal_delivery_stubs.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_SIGDELIV_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_signal_delivery.o: \
-		$(TEST_CASES)/test_aarch64_signal_delivery.c \
-		$(TEST_MOCK)/aarch64_signal_delivery/aarch64_signal_delivery_stubs.h \
-		$(TESTS_DIR)/kernel/include/arch/thread.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/regs.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/syscall.h \
-		$(AARCH64_SIGDELIV_MOCK_HDRS)
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_SIGDELIV_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_signal_delivery.elf: \
-		$(TEST_BLD)/test_aarch64_signal_delivery.o \
-		$(TEST_BLD)/aarch64_signal_production.o \
-		$(TEST_BLD)/aarch64_sigdeliv_signal_production.o \
-		$(TEST_BLD)/aarch64_signal_delivery_stubs.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+# test_aarch64_signal_delivery — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_aarch64-signal-delivery = $(AARCH64_SIGDELIV_CFLAGS)
+LINK_GROUP_aarch64-signal-delivery = $(TEST_BLD)/aarch64_signal_production.o $(TEST_BLD)/aarch64_sigdeliv_signal_production.o $(TEST_BLD)/aarch64_signal_delivery_stubs.o
+LINK_LDFLAGS_aarch64-signal-delivery = -Wl,--gc-sections
+

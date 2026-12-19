@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: pr
+ * link: exception-trace
+ * framework: none
  * scenarios: [intr.exception_trace.unit]
  */
 #include <test_framework.h>

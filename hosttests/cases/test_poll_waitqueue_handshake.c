@@ -4,6 +4,8 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: poll-waitqueue-handshake
+ * framework: none
  * scenarios: []
  */
 /* test_poll_waitqueue_handshake.c -- tests for the do_poll_core

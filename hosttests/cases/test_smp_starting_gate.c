@@ -4,6 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
+ * link: smp-starting-gate
  * scenarios: []
  */
 /* hosttests/cases/test_smp_starting_gate.c — M3.5 Task 23.

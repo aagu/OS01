@@ -4,6 +4,8 @@
  * subsystem: intr
  * timing: strict
  * tier: nightly
+ * link: intr-backend-x86
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_intr_backend_x86.c

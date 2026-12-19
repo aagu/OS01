@@ -4,6 +4,7 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
+ * link: vfs-devfs-suite
  * scenarios: []
  */
 /*

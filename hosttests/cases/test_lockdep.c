@@ -4,6 +4,8 @@
  * subsystem: sync
  * timing: strict
  * tier: pr
+ * link: lockdep
+ * framework: none
  * scenarios: [sync.lockdep.core]
  */
 #include "test_framework.h"

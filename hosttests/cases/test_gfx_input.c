@@ -4,6 +4,7 @@
  * subsystem: gui
  * timing: strict
  * tier: nightly
+ * link: gfx-input
  * scenarios: []
  */
 /*

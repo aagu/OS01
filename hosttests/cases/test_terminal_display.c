@@ -4,6 +4,8 @@
  * subsystem: terminal
  * timing: strict
  * tier: nightly
+ * link: terminal-display
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_terminal_display.c
