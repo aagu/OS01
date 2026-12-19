@@ -88,12 +88,13 @@ static int vcon_write_bytes(const void *buf, size_t len)
 
         virtio_mmio_queue_notify(&g_vcon_dev, VCON_TX_QUEUE);
 
-        uint16_t want = (uint16_t)(g_vcon_tx.last_used_idx + 1u);
-        uint32_t spin = 0u;
-        while (used->idx != want && spin < 2000000u) {
+        /* Wait for the device to consume this descriptor before the
+         * single shared TX buffer/descriptor may be reused.  A timed
+         * bail-out here would overwrite an in-flight frame and queue
+         * the same descriptor twice, duplicating/losing testchan
+         * frames under host CPU oversubscription. */
+        while (used->idx == g_vcon_tx.last_used_idx)
             __sync_synchronize();
-            spin++;
-        }
         g_vcon_tx.last_used_idx = used->idx;
 
         p += chunk;
