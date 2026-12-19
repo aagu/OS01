@@ -396,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--recipes-dir", type=Path, default=ROOT / "config" / "packages")
     p.add_argument("--external-config", type=Path, default=ROOT / "config" / "packages" / "external.json")
     p.add_argument("--set-dir", type=Path, default=ROOT / "config" / "image-sets")
-    p.add_argument("--set", dest="image_set", default="compat")
+    p.add_argument("--set", dest="image_set", default="base")
     p.add_argument("--arch", required=True, choices=ARCHES)
     p.add_argument("--artifact-dir", required=True)
     p.add_argument("--sysroot", required=True)

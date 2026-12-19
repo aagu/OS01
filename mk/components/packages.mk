@@ -24,7 +24,7 @@ GOAL ?= image
 # Keep a standalone fallback for component makefiles that skip project.mk.
 ifeq ($(origin IMAGE_SET),undefined)
 ifeq ($(origin IMAGE_SET_DEFAULT),undefined)
-IMAGE_SET_DEFAULT := compat
+IMAGE_SET_DEFAULT := base
 endif
 IMAGE_SET := $(IMAGE_SET_DEFAULT)
 endif

@@ -1070,7 +1070,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo", required=True, type=Path)
     ap.add_argument("--image-set-dir", required=True, type=Path)
-    ap.add_argument("--set", dest="image_set", default="compat")
+    ap.add_argument("--set", dest="image_set", default="base")
     ap.add_argument("--profile", required=True)
     ap.add_argument("--arch", required=True, choices=["x86_64", "aarch64"])
     ap.add_argument("--platform", required=True)

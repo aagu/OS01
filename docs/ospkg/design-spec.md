@@ -1,8 +1,15 @@
 # OS01 `ospkg` 在线包管理工具设计规范 (Design Spec)
 
-- **文档状态**: Approved (已通过新一轮深度工程评审)
+- **文档状态**: Approved (v1 历史设计；生效行为见下方“实施状态”与 [ospkg v2 设计](../superpowers/specs/2026-12-19-ospkg-v2-design.md))
 - **适用系统**: Craton (OS01) — `x86_64-clang` 与 `aarch64-clang` (`qemu-virt`, `rpi5`, `dragon-q8b`)
-- **前置依赖**: lwIP IPv4 有线网络、BusyBox (`wget`；`gunzip` 仅作为旧版 `.tar.gz` 兼容回退)、`thirdpart/zstd` (`libzstd.a`)、`thirdpart/lz4` (`liblz4.a`)、`thirdpart/mbedtls` (SHA-256)、VFS `rename()`/`fsync()`/`sync()`/`lstat()`、`FAT32` 同目录原子覆盖 `rename()` 与 LFN 写入、`/proc/platform` 与 `/proc/boot_id`
+- **前置依赖**: lwIP IPv4 有线网络、BusyBox (`wget`；`gunzip` 仅作为旧版 `.tar.gz` 兼容回退)、外部配方仓提供的 mbedTLS/zstd/lz4（v2 起不再使用 `thirdpart/` 旧输入）、VFS `rename()`/`fsync()`/`sync()`/`lstat()`、`FAT32` 同目录原子覆盖 `rename()` 与 LFN 写入、`/proc/platform` 与 `/proc/boot_id`
+
+> **2026-12-19 实施状态（ospkg v2）**：当前构建、锁与发布已采用 ospkg v2；第 2–8 节的 v1 `INDEX.txt` 静态仓库流程仅作历史参考，生效行为如下：
+> - 包格式为 v2（`PKGINFO`/`MANIFEST`、`INDEX.v2`、`release.json`、`objects/sha256`），目标按 `arch`/`platform`/`abi` 显式分离，宿主库与目标库按 `domain` 隔离；客体客户端校验签名、快照序号与摘要，失败仅保留已验证缓存。
+> - 构建与制镜由 `config/packages.lock` 解析声明式配方：原生包位于 `config/packages/`，第三方包来自外部配方仓固定提交的候选产物；禁止静默回退 `thirdpart/` 旧输入，发布任务拒绝 `PACKAGES_DIR` 本地覆盖。
+> - 镜像按 `config/image-sets/` 组合，默认集合为 `base`（`base-files`、`init`、`libc`、`busybox`、`ospkg`、`fand`），不包含 SSH、桌面、SDK、游戏或测试程序；`desktop`、`ssh`、`dev`、`games`、`compat` 与 `test-*` 通过 `IMAGE_SET=<name>` 显式选择，测试套件自动映射所需集合。默认集合产物位于 `build/<profile>/image/`，非默认集合位于 `build/<profile>/image/sets/<set>/`。
+> - `base` 带 `/etc/ospkg/repo.conf` 配置基线；可离线/在线按需 `ospkg update` 与 `ospkg install`，升级后 `ospkg verify` 仅报告预期的本地修改配置项。预算门禁 `make PROFILE=<profile> IMAGE_SET=base check-image-budget` 使用 `config/image-budget.json` 检查已用块、文件数、inode、最大事务预留量与剩余空间。
+> - 发布工作流为 `.github/workflows/packages.yml`：公共 PR 只运行无凭据检查；受信任务按 SDK 摘要生成 testing 快照、完成双架构制镜与客体验收后，才由独立频道签名晋级 stable。
 
 ---
 
@@ -308,7 +315,8 @@ pkg_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 ### 8.1 `Makefile` 集成 (`make pkg-repo`)
 
-在顶层 `Makefile` 中新增 `pkg-repo` 目标（并配套构建宿主机自包含压缩工具 `ospkg-compress`，链接 `thirdpart/zstd` 与 `thirdpart/lz4`），通过 `PKG_COMPRESSION ?= zstd`（可选 `zstd` / `lz4` / `gzip`）调用 `scripts/mk_pkg_repo.py` 自动打包：
+本节描述 v1 的 `pkg-repo` 静态仓库集成。自 2026-12-19 起，第三方依赖已迁移到外部配方仓与 ospkg v2 本地快照（`scripts/mk_pkg_repo.py --format 2`），`thirdpart/zstd`、`thirdpart/lz4` 旧输入已删除；当前 `PKG_COMPRESSION ?= zstd`（可选 `zstd` / `lz4` / `gzip`）由宿主静态压缩工具处理，本地快照按 `IMAGE_SET` 生成并供 v2 制镜器组合。历史 v1 行为如下：
+
 - `x86_64-clang`：打包 userland、`libc`（含 `/lib/ld.so` + `/lib/libc.so`）、`kernel-x86_64` 与 `boot-x86_64`（后两者 `platform=x86_64-uefi`）。
 - `aarch64-clang`：userland 与 `libc` 标为 `platform=any`；遍历 `AARCH64_PLATFORM`（`qemu-virt`, `rpi5`, `dragon-q8b`）生成带对应 `platform=` 标记的 `kernel-<plat>` 与 `boot-<plat>` 包并汇总至 `build/pkg-repo/aarch64/INDEX.txt`。
 
@@ -323,3 +331,5 @@ pkg_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 3. **QEMU 端到端闭环 (`qemutests/`)**：
    - 宿主机启动静态 HTTP 服务托管 `build/pkg-repo/`，QEMU 使用临时可写磁盘副本（不加 `snapshot=on`）；
    - 验证用户态升级与回滚、`/boot` 内核更新 + 跨 QEMU 重启验证新内核与 `reboot_pending` 自动清除、以及 `COMMIT` 中断后重启 `ospkg recover` 完整恢复。
+
+> 当前生效验证入口与方法见 [`docs/build/build.md`](../build/build.md)、[ospkg v2 设计](../superpowers/specs/2026-12-19-ospkg-v2-design.md) 以及 [`docs/superpowers/reports/`](../superpowers/reports/) 的验收报告；CI 的 `harness`、`x86-checks`、`aarch64-checks` 已包含镜像集合契约测试、双架构显式集合构建与 `base` 预算门禁。

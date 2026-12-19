@@ -15,10 +15,10 @@ OFFLINE ?= 0
 # `clean` removes them only when PROFILE == DEFAULT_PROFILE.
 DEFAULT_PROFILE ?= x86_64-clang
 # ── Image set selection ──────────────────────────────────────────
-# Migration default stays the compatible set until the dual-arch
-# acceptance, measured budgets, full regression and task-7 E2E pass; the
-# final default switch to base is a separate commit.
-IMAGE_SET_DEFAULT ?= compat
+# Default product image is the minimal bootable base set. Payload sets
+# (desktop/ssh/dev/games/compat/test-*) are selected explicitly with
+# IMAGE_SET=<name> or through the suite mapping below.
+IMAGE_SET_DEFAULT ?= base
 # Explicit IMAGE_SET (command line, environment or override) always wins.
 # Test suites that need payloads outside base select their set directory
 # automatically; recursive sub-makes inherit SUITE/MODE through MAKEFLAGS

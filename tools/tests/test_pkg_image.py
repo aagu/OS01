@@ -541,6 +541,25 @@ class ImageSetContractTests(unittest.TestCase):
             fand.get("startup"),
         )
 
+    def test_default_image_set_is_base_without_optional_payloads(self) -> None:
+        """The default selection must resolve to base and exclude optional
+        payloads (SSH, desktop, SDK, games, tests)."""
+        for arch, profile in (("x86_64", "x86_64-clang"), ("aarch64", "aarch64-clang")):
+            with self.subTest(arch=arch):
+                info = self._make_output(f"PROFILE={profile}", "print-image-set")
+                self.assertEqual(info["image_set_default"], "base")
+                self.assertEqual(info["image_set"], "base")
+                default_root = ROOT / "build" / profile / "image"
+                self.assertEqual(Path(info["image_set_root"]), default_root)
+                self.assertEqual(Path(info["disk_img"]), default_root / "disk.img")
+                closure = set(self._closure(info["image_set"], arch))
+                self.assertTrue(self.REQUIRED_BASE <= closure, sorted(closure))
+                self.assertFalse(
+                    closure & self.OPTIONAL_PAYLOADS,
+                    f"default set includes optional payloads for {arch}: "
+                    f"{sorted(closure & self.OPTIONAL_PAYLOADS)}",
+                )
+
     def test_explicit_sets_select_their_payloads(self) -> None:
         expectations = {
             "ssh": ({"dropbear", "fand"}, {"desktop", "tinycc", "games", "tests", "apps"}),
@@ -589,7 +608,8 @@ class ImageSetContractTests(unittest.TestCase):
             "PROFILE=x86_64-clang", "IMAGE_SET=base",
             "DRIVER_MODEL_FAULT=bad-nic-bar", "print-image-set",
         )
-        base_root = ROOT / "build" / "x86_64-clang" / "image" / "sets" / "base"
+        # base is the default set, so its image root is the default image root.
+        base_root = ROOT / "build" / "x86_64-clang" / "image"
         self.assertEqual(Path(variant["normal_image"]), base_root / "disk.img")
         self.assertEqual(Path(variant["image_dir"]), base_root / "driver-model-bad-nic-bar")
         self.assertEqual(

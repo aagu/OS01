@@ -72,7 +72,7 @@ ifeq ($(filter rootfs,$(PROFILE_CAPABILITIES)),rootfs)
 # build/<profile>/image/sets/<set>), so different sets never share a
 # writable test disk, staging tree or manifest. Recompute the same value
 # here as a fallback for direct component includes.
-IMAGE_SET_DEFAULT ?= compat
+IMAGE_SET_DEFAULT ?= base
 ifeq ($(origin IMAGE_SET),undefined)
 IMAGE_SET := $(IMAGE_SET_DEFAULT)
 endif

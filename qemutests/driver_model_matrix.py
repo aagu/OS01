@@ -340,7 +340,7 @@ def fault_variant_paths(fault):
     profile = os.environ.get("PROFILE", PROFILE)
     base = WORKTREE_ROOT / f"build/{profile}"
     image_set = os.environ.get("IMAGE_SET", "").strip()
-    image_set_default = os.environ.get("IMAGE_SET_DEFAULT", "compat").strip() or "compat"
+    image_set_default = os.environ.get("IMAGE_SET_DEFAULT", "base").strip() or "base"
     if image_set and image_set != image_set_default:
         image_root = base / "image" / "sets" / image_set
     else:
