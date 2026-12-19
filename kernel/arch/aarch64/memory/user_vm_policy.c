@@ -839,6 +839,75 @@ static void mmap_release_transient(vfs_node_t *file_node,
         vfs_node_put(file_node);
 }
 
+int user_vm_dev_mmap_commit(mm_t *mm, uint64_t hint, uint64_t alen,
+                            uint64_t vma_flags, uint64_t phys_base,
+                            uint64_t *out_addr)
+{
+    if (!mm || !out_addr || alen == 0 || (alen & ((uint64_t)PAGE_4K_SIZE - 1)))
+        return -EINVAL;
+    if (!phys_base || (phys_base & ((uint64_t)PAGE_4K_SIZE - 1)))
+        return -EINVAL;
+    if (alen > AARCH64_USER_LIMIT - USER_VM_MMAP_BASE)
+        return -ENOMEM;
+
+    uint64_t cand = 0;
+    if (hint != 0) {
+        if ((hint & ((uint64_t)PAGE_4K_SIZE - 1)) ||
+            hint < USER_VM_MMAP_BASE || hint >= AARCH64_USER_LIMIT ||
+            alen > AARCH64_USER_LIMIT - hint)
+            return -EINVAL;
+        if (range_free(mm, hint, hint + alen))
+            cand = hint;
+    }
+    if (cand == 0) {
+        uint64_t cursor = (mm->mmap_base >= USER_VM_MMAP_BASE &&
+                           mm->mmap_base < AARCH64_USER_LIMIT)
+                          ? PAGE_4K_ALIGN(mm->mmap_base)
+                          : USER_VM_MMAP_BASE;
+        for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
+            vma_t *v = container_of(p, vma_t, list);
+            if (v->vm_end <= cursor)
+                continue;
+            if (v->vm_start >= cursor && v->vm_start - cursor >= alen)
+                break;
+            if (v->vm_end > cursor)
+                cursor = v->vm_end;
+        }
+        if (cursor >= AARCH64_USER_LIMIT || alen > AARCH64_USER_LIMIT - cursor)
+            return -ENOMEM;
+        cand = cursor;
+    }
+
+    uint32_t dev_vm = (vma_flags & VMA_PROT_WRITE)
+                          ? (VM_USER_RW | VM_NO_EXEC)
+                          : (VM_USER_RO | VM_NO_EXEC);
+
+    vma_t *dv = kmalloc(sizeof(*dv));
+    if (!dv)
+        return -ENOMEM;
+    list_init(&dv->list);
+    dv->vm_start = cand;
+    dv->vm_end = cand + alen;
+    dv->vm_flags = vma_flags | VMA_SHARED | VMA_IO;
+    dv->vm_pgoff = 0;
+    dv->vm_file = NULL;
+    dv->vm_shared_backing = NULL;
+
+    for (uint64_t p = 0; p < alen; p += PAGE_4K_SIZE) {
+        int rc2 = user_vm_map_io_page(mm, cand + p, phys_base + p, dev_vm);
+        if (rc2 != 0) {
+            uint64_t *root = aarch64_user_vm_root_va(mm);
+            for (uint64_t q = 0; q < p; q += PAGE_4K_SIZE)
+                (void)arch_vmm_unmap_4k(root, cand + q, NULL, NULL);
+            kfree(dv);
+            return rc2;
+        }
+    }
+    vm_area_insert_sorted(mm, dv);
+    *out_addr = cand;
+    return 0;
+}
+
 int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6])
 {
     if (!mm || !args)

@@ -767,13 +767,13 @@ int fb_set_mode(const struct fb_set_mode_req *req)
         fb_control_unlock();
         return -EIO;
     }
-    if (!g_backend_ready) {
-        fb_control_unlock();
-        return -ENODEV;
-    }
     if (fb_is_compositor_active()) {
         fb_control_unlock();
         return -EACCES;
+    }
+    if (!g_backend_ready) {
+        fb_control_unlock();
+        return -ENODEV;
     }
 
     /* Check whitelist */

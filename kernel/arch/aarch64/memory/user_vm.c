@@ -31,6 +31,9 @@
 #include <stdint.h>
 #include <syscall/dispatch.h>
 #include <uapi/syscall.h>
+#include <fs/file.h>
+#include <fs/vfs.h>
+#include <string.h>
 #ifdef AARCH64_USER_RUNTIME_TEST
 #include <selftest/aarch64_user_runtime.h>
 #endif
@@ -352,6 +355,96 @@ void aarch64_vm_edit_end(void)
     exec_retire_a64_on_vm_edit_done(done_mm);
 }
 
+typedef struct {
+    mm_t *mm;
+    uint64_t hint;
+    uint64_t alen;
+    uint64_t vma_flags;
+    uint64_t mapped_va;
+} aarch64_dev_mmap_ctx_t;
+
+static int aarch64_dev_mmap_commit_cb(void *raw_ctx, uint64_t phys_base,
+                                      enum vm_device_cache cache)
+{
+    (void)cache;
+    aarch64_dev_mmap_ctx_t *ctx = (aarch64_dev_mmap_ctx_t *)raw_ctx;
+    if (!ctx || !ctx->mm)
+        return -EINVAL;
+    int rc = aarch64_vm_edit_begin(ctx->mm);
+    if (rc != 0)
+        return rc;
+    rc = user_vm_dev_mmap_commit(ctx->mm, ctx->hint, ctx->alen,
+                                 ctx->vma_flags, phys_base, &ctx->mapped_va);
+    aarch64_vm_edit_end();
+    return rc;
+}
+
+static bool aarch64_try_dev_mmap(mm_t *mm, const uint64_t args[6], int64_t *out_ret)
+{
+    uint64_t hint  = args[0];
+    uint64_t len   = args[1];
+    uint64_t prot  = args[2];
+    uint64_t flags = args[3];
+    uint64_t fd    = args[4];
+    uint64_t off   = args[5];
+
+    if ((flags & MAP_ANONYMOUS) != 0 || fd == UINT64_MAX || fd >= NOFILE)
+        return false;
+
+    extern files_t *user_vm_policy_files(void);
+    file_t *f = files_get_file(user_vm_policy_files(), (int)fd);
+    if (!f)
+        return false;
+
+    bool is_dev_ops = (f->type == FD_DEV && f->node &&
+                       f->node->f_ops && f->node->f_ops->mmap &&
+                       !(f->node->name && strcmp(f->node->name, "mem") == 0));
+    if (!is_dev_ops) {
+        files_put_file(f);
+        return false;
+    }
+
+    if (len == 0 || (off & ((uint64_t)PAGE_4K_SIZE - 1)) != 0 ||
+        (flags & MAP_SHARED) == 0 || (flags & MAP_PRIVATE) != 0 ||
+        (prot & ~(uint64_t)(PROT_READ | PROT_WRITE | PROT_EXEC)) != 0) {
+        files_put_file(f);
+        *out_ret = -EINVAL;
+        return true;
+    }
+
+    uint64_t alen = (len + (uint64_t)PAGE_4K_SIZE - 1) & ~((uint64_t)PAGE_4K_SIZE - 1);
+    if (alen < len) {
+        files_put_file(f);
+        *out_ret = -EINVAL;
+        return true;
+    }
+
+    uint64_t vma_flags = VMA_SHARED | VMA_IO;
+    if (prot & PROT_READ)  vma_flags |= VMA_PROT_READ;
+    if (prot & PROT_WRITE) vma_flags |= VMA_PROT_WRITE;
+    if (prot & PROT_EXEC)  vma_flags |= VMA_PROT_EXEC;
+
+    vma_t dv_req;
+    memset(&dv_req, 0, sizeof(dv_req));
+    dv_req.vm_start = 0;
+    dv_req.vm_end   = alen;
+    dv_req.vm_flags = vma_flags;
+    dv_req.vm_pgoff = off >> PAGE_4K_SHIFT;
+
+    aarch64_dev_mmap_ctx_t dctx = {
+        .mm        = mm,
+        .hint      = hint,
+        .alen      = alen,
+        .vma_flags = vma_flags,
+        .mapped_va = 0,
+    };
+
+    int rc = f->node->f_ops->mmap(f->node, (struct vma *)&dv_req, aarch64_dev_mmap_commit_cb, &dctx);
+    files_put_file(f);
+    *out_ret = (rc == 0) ? (int64_t)dctx.mapped_va : (int64_t)rc;
+    return true;
+}
+
 int64_t arch_syscall_user_vm(uint64_t nr, const uint64_t args[6])
 {
     if (!args)
@@ -360,6 +453,11 @@ int64_t arch_syscall_user_vm(uint64_t nr, const uint64_t args[6])
     struct aarch64_user_task *owner =
         aarch64_user_task_owner(aarch64_user_current_task());
     mm_t *mm = owner ? owner->vm.auth_mm : NULL;
+    if (nr == SYS_mmap && mm) {
+        int64_t dev_ret = 0;
+        if (aarch64_try_dev_mmap(mm, args, &dev_ret))
+            return dev_ret;
+    }
     int rc = aarch64_vm_edit_begin(mm);
     if (rc)
         return rc;

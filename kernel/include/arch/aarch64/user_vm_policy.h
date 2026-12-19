@@ -121,6 +121,9 @@ int64_t user_vm_brk(mm_t *mm, uint64_t addr);
  * Reserves a VMA; no physical page is allocated.  Returns the chosen
  * VA or a negative errno. */
 int64_t user_vm_mmap(mm_t *mm, const uint64_t args[6]);
+int user_vm_dev_mmap_commit(mm_t *mm, uint64_t hint, uint64_t alen,
+                            uint64_t vma_flags, uint64_t phys_base,
+                            uint64_t *out_addr);
 
 /* mprotect over mmap VMAs only.  Updates resident leaves of the
  * covered pages and the VMA description of the rest. */
