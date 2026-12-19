@@ -875,7 +875,7 @@ void arch_boot_smp_prepare(void)
 /* arch_boot_aps() is the unified kernel/core/smp.c orchestrator since
  * the SMP boot unification (spec 2026-11-19); the aarch64 backend
  * implements the arch/smp.h strong overrides in smp/smp.c.  The NO_ACK
- * fault (AARCH64_SMP_TEST_NO_ACK_CPU) is a stage-8 Fail-Closed stop
+ * fault (aarch64.smp.no_ack) is a stage-8 Fail-Closed stop
  * now — no runtime-qualification observation survives it. */
 
 void arch_boot_runtime(void)

@@ -1706,7 +1706,6 @@ class SchedMakeContractTests(unittest.TestCase):
             ("KERNEL_TEST_FORCE_NO_RNDRRS=1",),
             ("KERNEL_CANARY_SELFTEST=1",),
             ("OS01_SYSTEST=1",),
-            ("AARCH64_SMP_TEST_NO_ACK_CPU=1",),
         )
         for conflict in cases:
             with self.subTest(conflict=" ".join(conflict)):

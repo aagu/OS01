@@ -568,21 +568,12 @@ jobs:
       - name: AArch64 fault / SMP MODEs
         run: |
           export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
-          # MODE=no-ack has a parse-time gate demanding
-          # AARCH64_SMP_TEST_NO_ACK_CPU=1 against an already-injected
-          # image (mk/components/run.mk), so it cannot share the plain
-          # loop with the other MODEs: it needs its own clean → build
-          # injected → run → clean sequence (the recipe documented at
-          # the test-aarch64 no-ack gate).
-          for mode in smp gic-spi sync-fault m3-probe sched; do
+          # sync-fault and no-ack now reuse the single KERNEL_SELFTEST=1 image
+          # via runtime fw_cfg (opt/os01/test -> KTEST_FAILPOINT("aarch64.*")).
+          for mode in smp gic-spi sync-fault no-ack m3-probe sched; do
             echo "== aarch64 MODE=${mode} =="
             make PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
           done
-          echo "== aarch64 MODE=no-ack (injected image) =="
-          make PROFILE=aarch64-clang clean
-          make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 image || exit 1
-          make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 test-aarch64 MODE=no-ack || exit 1
-          make PROFILE=aarch64-clang clean
 
       - name: AArch64 AP cooperative scheduler P1
         run: |
