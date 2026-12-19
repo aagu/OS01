@@ -275,8 +275,14 @@ static int jpeg_build_huff(jpeg_huff_t *ht, const uint8_t counts[16],
     uint32_t code = 0u;
     size_t k = 0u;
     for (int bits = 1; bits <= 16; ++bits) {
+        if ((uint64_t)code + (uint64_t)counts[bits - 1] > (1ull << bits)) {
+            return -1;
+        }
         ht->delta[bits] = (int32_t)k - (int32_t)code;
         for (uint8_t j = 0u; j < counts[bits - 1]; ++j) {
+            if (k >= nsym) {
+                return -1;
+            }
             if (bits <= 8) {
                 uint32_t fill = 1u << (8 - bits);
                 uint32_t base = code << (8 - bits);
@@ -664,6 +670,11 @@ static int jpeg_parse_sof0(jpeg_dec_t *d, size_t seg_end)
         uint8_t vs = hv & 0x0Fu;
         if ((hs != 1u && hs != 2u) || (vs != 1u && vs != 2u) || tq >= 4u) {
             return -1;
+        }
+        for (uint8_t prev = 0u; prev < i; ++prev) {
+            if (d->comp[prev].id == cid) {
+                return -1;
+            }
         }
         d->comp[i].id = cid;
         d->comp[i].h_samp = hs;
@@ -1229,7 +1240,21 @@ int wm_wallpaper_load_file(wm_wallpaper_t *wp,
         return -1;
     }
 
-    int rc = wm_wallpaper_load_mem(wp, buf, fsize, dst_w, dst_h, mode, fallback_color);
+    uint32_t *decoded = NULL;
+    uint32_t sw = 0u, sh = 0u;
+    int rc = wm_wallpaper_decode_mem(buf, fsize, &decoded, &sw, &sh);
     free(buf);
-    return rc;
+    if (rc != 0) {
+        return -1;
+    }
+    uint32_t *fitted = fit_wallpaper(decoded, sw, sh, dst_w, dst_h, mode, fallback_color);
+    free(decoded);
+    if (!fitted) {
+        return -1;
+    }
+    free(wp->pixels);
+    wp->pixels = fitted;
+    wp->width = dst_w;
+    wp->height = dst_h;
+    return 0;
 }

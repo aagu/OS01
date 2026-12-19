@@ -786,6 +786,27 @@ static void test_wm_wallpaper_decode_scale_and_errors(void)
     static const uint8_t trunc_jpg[] = { 0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x02 };
     assert_eq(wm_wallpaper_load_mem(&wp, trunc_jpg, sizeof(trunc_jpg),
                                     64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    /* Malformed DHT with 3 1-bit codes (Kraft overflow) must be rejected without OOB write */
+    static const uint8_t bad_dht_jpg[] = {
+        0xFF, 0xD8,
+        0xFF, 0xC4, 0x00, 0x16, 0x00,
+        3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0x00, 0x01, 0x02,
+        0xFF, 0xD9
+    };
+    assert_eq(wm_wallpaper_load_mem(&wp, bad_dht_jpg, sizeof(bad_dht_jpg),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    /* Duplicate component ID in SOF0 must be rejected */
+    static const uint8_t dup_sof0_jpg[] = {
+        0xFF, 0xD8,
+        0xFF, 0xC0, 0x00, 0x11, 8, 0x00, 0x08, 0x00, 0x08, 3,
+        1, 0x11, 0,
+        1, 0x11, 0,
+        3, 0x11, 0,
+        0xFF, 0xD9
+    };
+    assert_eq(wm_wallpaper_load_mem(&wp, dup_sof0_jpg, sizeof(dup_sof0_jpg),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
     assert_eq(wm_wallpaper_load_file(&wp, "/nonexistent/wallpaper.jpg",
                                      64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
     wm_wallpaper_free(&wp);
