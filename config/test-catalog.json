@@ -6193,6 +6193,40 @@
       "source": "qemutests/test_framework_runner.py"
     },
     {
+      "id": "test_framework_suite",
+      "layer": "host",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.proto_v2.framing",
+        "test_framework.testchan.replay_and_framing",
+        "test_framework.pvpanic.notify",
+        "test_framework.testd.plan_parse",
+        "test_framework.ktest.runtime_config"
+      ],
+      "link": "test-framework-suite",
+      "subcases": [
+        "test_crc16_vector",
+        "test_frame_format_basic",
+        "test_frame_format_errors",
+        "test_jbuf_json_escaping",
+        "test_jbuf_overflow",
+        "test_early_buffer_replay",
+        "test_rejects_invalid_and_oversize",
+        "test_panic_emit",
+        "test_pvpanic_absent_noop",
+        "test_pvpanic_notify_masks_supported_bits",
+        "test_parse_valid_plan",
+        "test_parse_interactive_mode",
+        "test_parse_rejects_bad_lines",
+        "test_ktest_parse_and_failpoint",
+        "test_ktest_runner_filter"
+      ],
+      "source": "hosttests/cases/test_framework_suite.c"
+    },
+    {
       "id": "test_futex_exact",
       "layer": "host",
       "subsystem": "sched",
@@ -6856,19 +6890,6 @@
       "scenarios": [],
       "link": "kqueue",
       "source": "hosttests/cases/test_kqueue.c"
-    },
-    {
-      "id": "test_ktest_config",
-      "layer": "host",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.ktest.runtime_config"
-      ],
-      "link": "ktest-config",
-      "source": "hosttests/cases/test_ktest_config.c"
     },
     {
       "id": "test_kthread_ctor",
@@ -7743,19 +7764,6 @@
       "source": "hosttests/cases/test_pty_winsize.c"
     },
     {
-      "id": "test_pvpanic",
-      "layer": "host",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.pvpanic.notify"
-      ],
-      "link": "pvpanic",
-      "source": "hosttests/cases/test_pvpanic.c"
-    },
-    {
       "id": "test_q8b_fan",
       "layer": "host",
       "subsystem": "drivers",
@@ -8331,45 +8339,6 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_test_doctor.py"
-    },
-    {
-      "id": "test_test_proto",
-      "layer": "host",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.proto_v2.framing"
-      ],
-      "link": "test-proto",
-      "source": "hosttests/cases/test_test_proto.c"
-    },
-    {
-      "id": "test_testchan",
-      "layer": "host",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.testchan.replay_and_framing"
-      ],
-      "link": "testchan",
-      "source": "hosttests/cases/test_testchan.c"
-    },
-    {
-      "id": "test_testd_plan",
-      "layer": "host",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.testd.plan_parse"
-      ],
-      "link": "testd-plan",
-      "source": "hosttests/cases/test_testd_plan.c"
     },
     {
       "id": "test_tetris_logic",
