@@ -246,35 +246,17 @@ $(TEST_BLD)/test_boot_loader_suite.o: $(TEST_CASES)/test_boot_loader_suite.c
 $(TEST_BLD)/test_boot_loader_suite.elf: $(TEST_BLD)/test_boot_loader_suite.o $(LINK_GROUP_boot-loader-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-loader-suite) -o $@ $^
 
-$(TEST_BLD)/test_boot_services_late.o: $(TEST_CASES)/test_boot_services_late.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-late)),$(LINK_CFLAGS_boot-services-late),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_boot_services_late.elf: $(TEST_BLD)/test_boot_services_late.o $(LINK_GROUP_boot-services-late)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-services-late) -o $@ $^
-
-$(TEST_BLD)/test_boot_services_mechanisms.o: $(TEST_CASES)/test_boot_services_mechanisms.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-mechanisms)),$(LINK_CFLAGS_boot-services-mechanisms),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_boot_services_mechanisms.elf: $(TEST_BLD)/test_boot_services_mechanisms.o $(LINK_GROUP_boot-services-mechanisms)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-services-mechanisms) -o $@ $^
-
-$(TEST_BLD)/test_boot_services_sequence.o: $(TEST_CASES)/test_boot_services_sequence.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-sequence)),$(LINK_CFLAGS_boot-services-sequence),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_boot_services_sequence.elf: $(TEST_BLD)/test_boot_services_sequence.o $(LINK_GROUP_boot-services-sequence)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-services-sequence) -o $@ $^
-
-$(TEST_BLD)/test_boot_services_services.o: $(TEST_CASES)/test_boot_services_services.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-services)),$(LINK_CFLAGS_boot-services-services),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_boot_services_services.elf: $(TEST_BLD)/test_boot_services_services.o $(LINK_GROUP_boot-services-services)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-services-services) -o $@ $^
-
 $(TEST_BLD)/test_boot_services_spawn.o: $(TEST_CASES)/test_boot_services_spawn.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-spawn)),$(LINK_CFLAGS_boot-services-spawn),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_boot_services_spawn.elf: $(TEST_BLD)/test_boot_services_spawn.o $(LINK_GROUP_boot-services-spawn)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-services-spawn) -o $@ $^
+
+$(TEST_BLD)/test_boot_services_suite.o: $(TEST_CASES)/test_boot_services_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-suite)),$(LINK_CFLAGS_boot-services-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_boot_services_suite.elf: $(TEST_BLD)/test_boot_services_suite.o $(LINK_GROUP_boot-services-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_boot-services-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_services_vfs.o: $(TEST_CASES)/test_boot_services_vfs.c
 	@mkdir -p $(TEST_BLD)

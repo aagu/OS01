@@ -962,7 +962,14 @@ $(TEST_BLD)/boot5_boot_production.o: $(TESTS_DIR)/kernel/sched/boot.c
 
 $(TEST_BLD)/boot5_userspace_production.o: $(TESTS_DIR)/kernel/init/userspace.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1 -ffunction-sections -fdata-sections -c $< -o $@
+	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1 -ffunction-sections -fdata-sections \
+		-Dselftest_boot_creation_probe=seq_selftest_boot_creation_probe \
+		-Dselftest_boot_run_late=seq_selftest_boot_run_late \
+		-Dboot_services_prepare=seq_boot_services_prepare \
+		-Dboot_services_start=seq_boot_services_start \
+		-Darch_sched_boot_prepare=seq_arch_sched_boot_prepare \
+		-Darch_sched_boot_idle=seq_arch_sched_boot_idle \
+		-c $< -o $@
 
 $(TEST_BLD)/boot5_services_production.o: $(TESTS_DIR)/kernel/init/services.c
 	@mkdir -p $(TEST_BLD)
@@ -1075,43 +1082,15 @@ LINK_LDFLAGS_x86-aslr-exec = -Wl,--gc-sections -Wl,--wrap=malloc -Wl,--wrap=call
 
 
 
-# test_boot_services_sequence — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_boot-services-sequence = $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1
-LINK_GROUP_boot-services-sequence = $(TEST_BLD)/boot5_userspace_production.o
-LINK_LDFLAGS_boot-services-sequence = -Wl,--gc-sections
+# test_boot_services_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_boot-services-suite = $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1
+LINK_GROUP_boot-services-suite = $(TEST_BLD)/boot5_userspace_production.o $(TEST_BLD)/boot5_services_production.o $(TEST_BLD)/boot5_late_production.o $(TEST_BLD)/boot5_mechanisms_sched_boot.o $(TEST_BLD)/boot5_mechanisms_task_arch.o
+LINK_LDFLAGS_boot-services-suite = -Wl,--gc-sections
 
-
-
-# test_boot_services_services — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_boot-services-services = $(BOOT3_HOST_CFLAGS)
-LINK_GROUP_boot-services-services = $(TEST_BLD)/boot5_services_production.o
-LINK_LDFLAGS_boot-services-services = -Wl,--gc-sections
-
-
-
-# test_boot_services_late — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_boot-services-late = $(BOOT3_HOST_CFLAGS) -DOS01_SELFTEST=1
-LINK_GROUP_boot-services-late = $(TEST_BLD)/boot5_late_production.o
-LINK_LDFLAGS_boot-services-late = -Wl,--gc-sections
-
-
-
-# test_boot_services_mechanisms — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_boot-services-mechanisms = $(BOOT3_HOST_CFLAGS)
-LINK_GROUP_boot-services-mechanisms = $(TEST_BLD)/boot5_mechanisms_sched_boot.o $(TEST_BLD)/boot5_mechanisms_task_arch.o
-LINK_LDFLAGS_boot-services-mechanisms = -Wl,--gc-sections
-
-
-.PHONY: test_boot_services_spawn test_boot_services_sequence test_boot_services_services test_boot_services_late test_boot_services_mechanisms
+.PHONY: test_boot_services_spawn test_boot_services_suite test_boot_services_sequence test_boot_services_services test_boot_services_late test_boot_services_mechanisms
 test_boot_services_spawn: $(TEST_BLD)/test_boot_services_spawn.elf
 	$<
-test_boot_services_sequence: $(TEST_BLD)/test_boot_services_sequence.elf
-	$<
-test_boot_services_services: $(TEST_BLD)/test_boot_services_services.elf
-	$<
-test_boot_services_late: $(TEST_BLD)/test_boot_services_late.elf
-	$<
-test_boot_services_mechanisms: $(TEST_BLD)/test_boot_services_mechanisms.elf
+test_boot_services_suite test_boot_services_sequence test_boot_services_services test_boot_services_late test_boot_services_mechanisms: $(TEST_BLD)/test_boot_services_suite.elf
 	$<
 
 .PHONY: test_boot_task_init

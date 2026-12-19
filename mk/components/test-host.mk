@@ -204,7 +204,7 @@ $(eval $(call host_case_group,test-boot-failure-host,subsys log mounts terminal 
 
 $(eval $(call host_case_group,test-boot-contract-host,subsys cpu-prepare softirq sequence checks,rootfs,CASE,test_boot_contract_subsys test_boot_contract_cpu_prepare test_boot_contract_softirq test_boot_contract_sequence test_boot_contract_checks,subsys:test_boot_contract_subsys cpu-prepare:test_boot_contract_cpu_prepare softirq:test_boot_contract_softirq sequence:test_boot_contract_sequence checks:test_boot_contract_checks))
 
-$(eval $(call host_case_group,test-boot-services-host,vfs spawn sequence services late mechanisms,rootfs,CASE,test_boot_services_vfs test_boot_services_spawn test_boot_services_sequence test_boot_services_services test_boot_services_late test_boot_services_mechanisms,vfs:test_boot_services_vfs spawn:test_boot_services_spawn sequence:test_boot_services_sequence services:test_boot_services_services late:test_boot_services_late mechanisms:test_boot_services_mechanisms))
+$(eval $(call host_case_group,test-boot-services-host,vfs spawn suite sequence services late mechanisms,rootfs,CASE,test_boot_services_vfs test_boot_services_spawn test_boot_services_suite,vfs:test_boot_services_vfs spawn:test_boot_services_spawn suite:test_boot_services_suite sequence:test_boot_services_suite services:test_boot_services_suite late:test_boot_services_suite mechanisms:test_boot_services_suite))
 
 $(eval $(call host_case_group,test-boot-irq-time-host,registration context rtc handoff,rootfs,CASE,test_boot_irq_time_registration test_boot_irq_time_context test_boot_irq_time_rtc test_boot_irq_time_handoff,registration:test_boot_irq_time_registration context:test_boot_irq_time_context rtc:test_boot_irq_time_rtc handoff:test_boot_irq_time_handoff))
 
