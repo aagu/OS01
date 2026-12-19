@@ -6353,7 +6353,7 @@
       "owner": "host",
       "component": "libc",
       "behavior": "stdlib",
-      "trigger": "host runner invokes test_libc_integer.elf",
+      "trigger": "host runner invokes test_libc_parse_suite.elf",
       "assertions": [
         "the shared strtox core agrees with the standalone glibc oracle on the full deterministic-semantics table: values, endptr offsets and post-call errno for strtol/strtoull/strtoll/strtoumax",
         "strtoul/strtoull apply the sign by unsigned wrapping (strtoull(\"-1\") == ULLONG_MAX) but an overflowing run clamps to MAX without negating",
@@ -6366,8 +6366,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_integer.c",
-        "selector": "test_libc_integer",
+        "source": "hosttests/cases/test_libc_parse_suite.c",
+        "selector": "test_libc_parse_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -6381,7 +6381,7 @@
       "owner": "host",
       "component": "libc",
       "behavior": "stdlib",
-      "trigger": "host runner invokes test_libc_float_parse.elf",
+      "trigger": "host runner invokes test_libc_parse_suite.elf",
       "assertions": [
         "the musl floatscan port agrees with the standalone glibc oracle on the full float table by raw IEEE BIT PATTERNS (float 4B, double 8B, the 10 significant bytes of the x87 80-bit long double) plus consumed length and errno",
         "hex floats, INF/NAN (with sign and n-char payloads), negative zero, subnormals and overflow/underflow ERANGE all match glibc",
@@ -6393,8 +6393,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_float_parse.c",
-        "selector": "test_libc_float_parse",
+        "source": "hosttests/cases/test_libc_parse_suite.c",
+        "selector": "test_libc_parse_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -6408,7 +6408,7 @@
       "owner": "host",
       "component": "libc",
       "behavior": "stdio",
-      "trigger": "host runner invokes test_libc_scan.elf",
+      "trigger": "host runner invokes test_libc_parse_suite.elf",
       "assertions": [
         "the in-memory scanf core agrees with the standalone glibc oracle on the whole scan table: the conversion count AND the raw bytes of every argument slot (the conversion decides how many bytes are written, so a wrong store type, a wrongly NUL-terminated %3c or a suppressed conversion that wrongly consumed a va_arg all show up)",
         "every length modifier stores into its own type: %hhd/%hd/%d/%ld/%lld/%jd/%zu/%td and the unsigned spellings, plus %Lf into a long double and %f into a float",
@@ -6422,8 +6422,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_scan.c",
-        "selector": "test_libc_scan",
+        "source": "hosttests/cases/test_libc_parse_suite.c",
+        "selector": "test_libc_parse_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

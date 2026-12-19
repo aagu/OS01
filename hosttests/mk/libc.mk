@@ -494,18 +494,6 @@ INTEGER_TEST_CFLAGS := $(HOST_CFLAGS) $(OS01_LIBC_ABS_PREFIX_DEFS) \
     -D'STRTOX_ORACLE_PATH="$(TEST_BLD)/strtox_oracle"'
 
 
-# test_libc_integer — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-integer = $(INTEGER_TEST_CFLAGS)
-LINK_GROUP_libc-integer = $(TEST_BLD)/user-int/strtol.o $(TEST_BLD)/user-int/strtoll.o $(OS01_LIBC_ABS_OBJS) $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
-
-
-.PHONY: test-libc-integer
-$(TEST_BLD)/test_libc_integer.elf: | $(TEST_BLD)/strtox_oracle
-test-libc-integer: $(TEST_BLD)/test_libc_integer.elf $(TEST_BLD)/strtox_oracle
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
 
 # ── libc completion: float group (T11) ───────────────────────────
 # The musl floatscan port against the SHARED glibc oracle: the oracle
@@ -543,23 +531,11 @@ FLOAT_TEST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
 # possible answer.  It links into the same binary as the test
 # translation unit, so a header that defined the symbol twice would show
 # up as a duplicate definition.
-$(TEST_BLD)/user-float/fabs_probe.o: $(TEST_CASES)/test_libc_float_parse.c
+$(TEST_BLD)/user-float/fabs_probe.o: $(TEST_CASES)/test_libc_parse_suite.c
 	@mkdir -p $(TEST_BLD)/user-float
 	$(HOST_CC) $(FLOAT_TEST_CFLAGS) -DOS01_FABS_PROBE_TU -fno-builtin \
 	    -c $< -o $@
 
-# test_libc_float_parse — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-float-parse = $(FLOAT_TEST_CFLAGS)
-LINK_GROUP_libc-float-parse = $(TEST_BLD)/user-float/fabs_probe.o $(TEST_BLD)/user-int/strtod.o $(TEST_BLD)/user-int/floatscan.o $(OS01_LIBM_DIR)/fabs.o $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
-
-
-.PHONY: test-libc-float-parse
-$(TEST_BLD)/test_libc_float_parse.elf: | $(TEST_BLD)/floatscan_oracle
-test-libc-float-parse: $(TEST_BLD)/test_libc_float_parse.elf $(TEST_BLD)/floatscan_oracle
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
 
 # ── libc completion: scan group (T12) ────────────────────────────
 # The in-memory scanf core (libc/stdio/vsscanf.c + libc/stdio/sscanf.c)
@@ -597,14 +573,22 @@ SCAN_TEST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
     -D'SCANF_ORACLE_PATH="$(TEST_BLD)/scanf_oracle"'
 
 
-# test_libc_scan — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-scan = $(SCAN_TEST_CFLAGS)
-LINK_GROUP_libc-scan = $(TEST_BLD)/user-int/vsscanf.o $(TEST_BLD)/user-int/sscanf.o $(TEST_BLD)/user-int/strtol.o $(TEST_BLD)/user-int/floatscan.o $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
+# test_libc_parse_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+PARSE_SUITE_CFLAGS := $(HOST_CFLAGS) $(OS01_LIBC_ABS_PREFIX_DEFS) \
+    $(FRAMEWORK_INC) $(LIBC_INC) \
+    -I$(TESTS_DIR)/hosttests/data \
+    -Wno-format \
+    -D'STRTOX_ORACLE_PATH="$(TEST_BLD)/strtox_oracle"' \
+    -D'FLOATSCAN_ORACLE_PATH="$(TEST_BLD)/floatscan_oracle"' \
+    -D'SCANF_ORACLE_PATH="$(TEST_BLD)/scanf_oracle"' \
+    -Dfabs=$(OS01_LIBC_PREFIX)fabs
 
+LINK_CFLAGS_libc-parse-suite = $(PARSE_SUITE_CFLAGS)
+LINK_GROUP_libc-parse-suite = $(TEST_BLD)/user-float/fabs_probe.o $(TEST_BLD)/user-int/strtol.o $(TEST_BLD)/user-int/strtoll.o $(TEST_BLD)/user-int/strtod.o $(TEST_BLD)/user-int/floatscan.o $(TEST_BLD)/user-int/vsscanf.o $(TEST_BLD)/user-int/sscanf.o $(OS01_LIBM_DIR)/fabs.o $(OS01_LIBC_ABS_OBJS) $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
 
-.PHONY: test-libc-scan
-$(TEST_BLD)/test_libc_scan.elf: | $(TEST_BLD)/scanf_oracle
-test-libc-scan: $(TEST_BLD)/test_libc_scan.elf $(TEST_BLD)/scanf_oracle
+.PHONY: test-libc-parse-suite
+$(TEST_BLD)/test_libc_parse_suite.elf: | $(TEST_BLD)/strtox_oracle $(TEST_BLD)/floatscan_oracle $(TEST_BLD)/scanf_oracle
+test-libc-parse-suite: $(TEST_BLD)/test_libc_parse_suite.elf $(TEST_BLD)/strtox_oracle $(TEST_BLD)/floatscan_oracle $(TEST_BLD)/scanf_oracle
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \

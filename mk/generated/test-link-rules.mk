@@ -834,23 +834,11 @@ $(TEST_BLD)/test_libc_environ.o: $(TEST_CASES)/test_libc_environ.c
 $(TEST_BLD)/test_libc_environ.elf: $(TEST_BLD)/test_libc_environ.o $(LINK_GROUP_libc-environ)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-environ) -o $@ $^
 
-$(TEST_BLD)/test_libc_float_parse.o: $(TEST_CASES)/test_libc_float_parse.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-float-parse)),$(LINK_CFLAGS_libc-float-parse),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_libc_float_parse.elf: $(TEST_BLD)/test_libc_float_parse.o $(LINK_GROUP_libc-float-parse)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-float-parse) -o $@ $^
-
 $(TEST_BLD)/test_libc_fread_fwrite_validate.o: $(TEST_CASES)/test_libc_fread_fwrite_validate.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-fread-fwrite-validate)),$(LINK_CFLAGS_libc-fread-fwrite-validate),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_fread_fwrite_validate.elf: $(TEST_BLD)/test_libc_fread_fwrite_validate.o $(LINK_GROUP_libc-fread-fwrite-validate)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-fread-fwrite-validate) -o $@ $^
-
-$(TEST_BLD)/test_libc_integer.o: $(TEST_CASES)/test_libc_integer.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-integer)),$(LINK_CFLAGS_libc-integer),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_libc_integer.elf: $(TEST_BLD)/test_libc_integer.o $(LINK_GROUP_libc-integer)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-integer) -o $@ $^
 
 $(TEST_BLD)/test_libc_line.o: $(TEST_CASES)/test_libc_line.c
 	@mkdir -p $(TEST_BLD)
@@ -864,17 +852,17 @@ $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 $(TEST_BLD)/test_libc_math.elf: $(TEST_BLD)/test_libc_math.o $(LINK_GROUP_libc-math)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-math) -o $@ $^
 
+$(TEST_BLD)/test_libc_parse_suite.o: $(TEST_CASES)/test_libc_parse_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-parse-suite)),$(LINK_CFLAGS_libc-parse-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_libc_parse_suite.elf: $(TEST_BLD)/test_libc_parse_suite.o $(LINK_GROUP_libc-parse-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_libc-parse-suite) -o $@ $^
+
 $(TEST_BLD)/test_libc_path.o: $(TEST_CASES)/test_libc_path.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-path)),$(LINK_CFLAGS_libc-path),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_libc_path.elf: $(TEST_BLD)/test_libc_path.o $(LINK_GROUP_libc-path)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-path) -o $@ $^
-
-$(TEST_BLD)/test_libc_scan.o: $(TEST_CASES)/test_libc_scan.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-scan)),$(LINK_CFLAGS_libc-scan),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_libc_scan.elf: $(TEST_BLD)/test_libc_scan.o $(LINK_GROUP_libc-scan)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-scan) -o $@ $^
 
 $(TEST_BLD)/test_libc_shutdown.o: $(TEST_CASES)/test_libc_shutdown.c
 	@mkdir -p $(TEST_BLD)
