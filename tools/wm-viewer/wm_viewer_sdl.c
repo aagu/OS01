@@ -19,6 +19,7 @@ typedef struct wm_viewer_run_opts {
 } wm_viewer_run_opts_t;
 
 int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts);
+extern volatile sig_atomic_t g_stop;
 
 #ifndef WM_VIEWER_HEADLESS_ONLY
 
@@ -406,12 +407,12 @@ int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts)
             opts->bind_ip ? opts->bind_ip : "127.0.0.1",
             (unsigned)wm_viewer_core_get_port(backend.core));
 
-    while (!backend.quit) {
+    while (!backend.quit && !g_stop) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             handle_sdl_event(&backend, &ev);
         }
-        if (backend.quit) break;
+        if (backend.quit || g_stop) break;
         if (wm_viewer_core_poll_once(backend.core, 8) < 0) {
             break;
         }

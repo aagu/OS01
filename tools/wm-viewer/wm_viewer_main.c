@@ -20,7 +20,7 @@ typedef struct wm_viewer_run_opts {
 
 extern int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts);
 
-static volatile sig_atomic_t g_stop = 0;
+volatile sig_atomic_t g_stop = 0;
 
 static void on_signal(int sig)
 {
