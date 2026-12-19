@@ -704,6 +704,10 @@ jobs:
           path: |
             build/aarch64-clang/logs/tests/**
             build/aarch64-clang/test-results/**
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.log
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.json
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.txt
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.jsonl
           if-no-files-found: ignore
           retention-days: 14
 
