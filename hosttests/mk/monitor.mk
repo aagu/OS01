@@ -229,7 +229,7 @@ LINK_GROUP_procfs-fmt := \
 # close-before-next-open with max_open_fds <= baseline+2, overlong
 # files invalid, per-metric isolation, OOM round rollback (-ENOMEM).
 MONITOR_COLLECT_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user \
-    -Dopen=mon_test_open -Dclose=mon_test_close -Dread=mon_test_read \
+    -Dopen=mon_test_open -Dclose=mon_test_close -Dread=mon_main_read \
     -Dopendir=mon_test_opendir -Dreaddir=mon_test_readdir \
     -Dclosedir=mon_test_closedir \
     -Dmalloc=mon_test_malloc -Dfree=mon_test_free
@@ -240,14 +240,8 @@ $(TEST_BLD)/monitor_collect_production.o: $(TESTS_DIR)/user/monitor/collect.c \
 	$(HOST_CC) $(MONITOR_COLLECT_CFLAGS) -c $< -o $@
 
 
-# test_monitor_collect — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_monitor-collect = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user
-LINK_GROUP_monitor-collect = $(TEST_BLD)/monitor_collect_production.o
-LINK_LDFLAGS_monitor-collect = -Wl,--gc-sections
-
-
 .PHONY: test-monitor-collect
-test-monitor-collect: $(TEST_BLD)/test_monitor_collect.elf
+test-monitor-collect: $(TEST_BLD)/test_monitor_user_suite.elf
 	$<
 
 # Monitor plan Task 7: delta model + bounded history.  The fixture
@@ -282,14 +276,8 @@ $(TEST_BLD)/monitor_model_production.o: $(TESTS_DIR)/user/monitor/model.c \
 	$(HOST_CC) $(MONITOR_MODEL_CFLAGS) -c $< -o $@
 
 
-# test_monitor_model — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_monitor-model = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user
-LINK_GROUP_monitor-model = $(TEST_BLD)/monitor_model_production.o
-LINK_LDFLAGS_monitor-model = -Wl,--gc-sections
-
-
 .PHONY: test-monitor-model
-test-monitor-model: $(TEST_BLD)/test_monitor_model.elf
+test-monitor-model: $(TEST_BLD)/test_monitor_user_suite.elf
 	$<
 
 # Monitor plan Task 8: terminal dashboard, sampling loop and terminal
@@ -340,21 +328,13 @@ $(TEST_BLD)/monitor_main_production.o: $(TESTS_DIR)/user/monitor/monitor.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MONITOR_MAIN_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/monitor_render_model.o: $(TESTS_DIR)/user/monitor/model.c \
-		$(TESTS_DIR)/user/monitor/model.h \
-		$(TESTS_DIR)/user/monitor/collect.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(MONITOR_RENDER_CFLAGS) -c $< -o $@
-
-
-# test_monitor_render — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_monitor-render = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user
-LINK_GROUP_monitor-render = $(TEST_BLD)/monitor_render_production.o $(TEST_BLD)/monitor_main_production.o $(TEST_BLD)/monitor_render_model.o
-LINK_LDFLAGS_monitor-render = -Wl,--gc-sections
-
+# Aggregated monitor userland suite (@os01-test link: monitor-user-suite)
+LINK_CFLAGS_monitor-user-suite = $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user
+LINK_GROUP_monitor-user-suite = $(TEST_BLD)/monitor_collect_production.o $(TEST_BLD)/monitor_model_production.o $(TEST_BLD)/monitor_render_production.o $(TEST_BLD)/monitor_main_production.o
+LINK_LDFLAGS_monitor-user-suite = -Wl,--gc-sections
 
 .PHONY: test-monitor-render
-test-monitor-render: $(TEST_BLD)/test_monitor_render.elf
+test-monitor-render: $(TEST_BLD)/test_monitor_user_suite.elf
 	$<
 
 # Gfx device test (Task 2): host-compiles the REAL

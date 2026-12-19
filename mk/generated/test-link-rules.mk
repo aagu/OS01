@@ -936,23 +936,11 @@ $(TEST_BLD)/test_monitor_accounting.o: $(TEST_CASES)/test_monitor_accounting.c
 $(TEST_BLD)/test_monitor_accounting.elf: $(TEST_BLD)/test_monitor_accounting.o $(LINK_GROUP_monitor-accounting)
 	$(HOST_CC) $(LINK_LDFLAGS_monitor-accounting) -o $@ $^
 
-$(TEST_BLD)/test_monitor_collect.o: $(TEST_CASES)/test_monitor_collect.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-collect)),$(LINK_CFLAGS_monitor-collect),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_monitor_collect.elf: $(TEST_BLD)/test_monitor_collect.o $(LINK_GROUP_monitor-collect)
-	$(HOST_CC) $(LINK_LDFLAGS_monitor-collect) -o $@ $^
-
 $(TEST_BLD)/test_monitor_file.o: $(TEST_CASES)/test_monitor_file.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-file)),$(LINK_CFLAGS_monitor-file),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_monitor_file.elf: $(TEST_BLD)/test_monitor_file.o $(LINK_GROUP_monitor-file)
 	$(HOST_CC) $(LINK_LDFLAGS_monitor-file) -o $@ $^
-
-$(TEST_BLD)/test_monitor_model.o: $(TEST_CASES)/test_monitor_model.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-model)),$(LINK_CFLAGS_monitor-model),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_monitor_model.elf: $(TEST_BLD)/test_monitor_model.o $(LINK_GROUP_monitor-model)
-	$(HOST_CC) $(LINK_LDFLAGS_monitor-model) -o $@ $^
 
 $(TEST_BLD)/test_monitor_pmm.o: $(TEST_CASES)/test_monitor_pmm.c
 	@mkdir -p $(TEST_BLD)
@@ -966,11 +954,11 @@ $(TEST_BLD)/test_monitor_procfs.o: $(TEST_CASES)/test_monitor_procfs.c
 $(TEST_BLD)/test_monitor_procfs.elf: $(TEST_BLD)/test_monitor_procfs.o $(LINK_GROUP_monitor-procfs)
 	$(HOST_CC) $(LINK_LDFLAGS_monitor-procfs) -o $@ $^
 
-$(TEST_BLD)/test_monitor_render.o: $(TEST_CASES)/test_monitor_render.c
+$(TEST_BLD)/test_monitor_user_suite.o: $(TEST_CASES)/test_monitor_user_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-render)),$(LINK_CFLAGS_monitor-render),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_monitor_render.elf: $(TEST_BLD)/test_monitor_render.o $(LINK_GROUP_monitor-render)
-	$(HOST_CC) $(LINK_LDFLAGS_monitor-render) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-user-suite)),$(LINK_CFLAGS_monitor-user-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_monitor_user_suite.elf: $(TEST_BLD)/test_monitor_user_suite.o $(LINK_GROUP_monitor-user-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_monitor-user-suite) -o $@ $^
 
 $(TEST_BLD)/test_mouse_init.o: $(TEST_CASES)/test_mouse_init.c
 	@mkdir -p $(TEST_BLD)
