@@ -186,6 +186,16 @@ def _normalize_suite_calls(run_lines: list[str]) -> tuple[set[str], dict[str, bo
                 subshell_suites.append("kernel-selftest")
             continue
 
+        # 3b. standalone aarch64 GUI targets: test-aarch64-wm / test-aarch64-terminal-wm
+        m_a64_gui = re.search(r"\btest-aarch64-(terminal-wm|wm)\b", cmd)
+        if m_a64_gui:
+            sid = f"aarch64-{m_a64_gui.group(1)}"
+            suites.add(sid)
+            tolerated[sid] = tolerated.get(sid, False) or is_tolerated
+            if subshell_depth > 0:
+                subshell_suites.append(sid)
+            continue
+
         # 4. test-aarch64 MODE=...
         if "test-aarch64" in cmd:
             m_mode = re.search(r"\bMODE=([^\s;]+)", cmd)

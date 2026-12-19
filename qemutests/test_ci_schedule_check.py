@@ -136,6 +136,25 @@ class CiScheduleCheckTests(unittest.TestCase):
             )
             self.assertEqual(check_ci_schedule.main(tmp_root), 1)
 
+    def test_missing_aarch64_gui_nightly_target_fails(self):
+        """The standalone wm targets must count as nightly suites."""
+        import check_ci_schedule
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = self._copy_minimal_repo(Path(tmp))
+            ci_path = tmp_root / ".github" / "workflows" / "ci.yml"
+            ci_text = ci_path.read_text(encoding="utf-8")
+            self.assertIn("test-aarch64-terminal-wm", ci_text)
+            ci_path.write_text(
+                ci_text.replace(
+                    "make -j\"$(nproc)\" PROFILE=aarch64-clang test-aarch64-terminal-wm",
+                    "make -j\"$(nproc)\" PROFILE=aarch64-clang test-aarch64-term-wm",
+                ),
+                encoding="utf-8",
+            )
+            errors = check_ci_schedule.check(tmp_root)
+            self.assertTrue(any("aarch64-terminal-wm" in error for error in errors))
+
     def test_timing_mismatch_fails(self):
         import check_ci_schedule
 
