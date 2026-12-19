@@ -592,7 +592,7 @@ jobs:
           }
           ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui ) || true
           ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui-desktop ) || true
-          make -j"$(nproc)" test-qemu SUITE=wm
+          make -j"$(nproc)" test-qemu SUITE=wm-all
 
       - name: x86 guest nightly suites (terminal/USB)
         if: matrix.group == 'term'
@@ -616,7 +616,6 @@ jobs:
           # The usb-* suites keep their multi-target build prerequisites serial
           # (no -j) so the normal image and probe ELF never share the build root.
           make test-qemu SUITE=usb-x86
-          make -j"$(nproc)" test-qemu SUITE=terminal-wm
 
       - name: x86 guest nightly suites (boot/driver)
         if: matrix.group == 'boot'
