@@ -895,44 +895,15 @@ $(TEST_BLD)/test_user_vm.elf: \
 test-user-vm: $(TEST_BLD)/test_user_vm.elf
 	$<
 
-$(TEST_BLD)/test_vmm_replace_protocol.o: $(TEST_CASES)/test_vmm_replace_protocol.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_vmm_replace_protocol.elf: \
-		$(TEST_BLD)/test_vmm_replace_protocol.o \
+# Aggregated AArch64 vmm backend suite (replace_protocol + prot_none + arch_vmm_init, 21 cases)
+LINK_CFLAGS_vmm-backend-suite = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(FRAMEWORK_INC)
+LINK_GROUP_vmm-backend-suite := \
 		$(TEST_BLD)/aarch64_pt_production.o \
 		$(TEST_BLD)/vmm_backend_production.o \
 		$(TEST_BLD)/vmm_gate_test_stubs.o
-	$(HOST_CC) -o $@ $^
 
-.PHONY: test_vmm_replace_protocol
-test_vmm_replace_protocol: $(TEST_BLD)/test_vmm_replace_protocol.elf
-	$<
-
-$(TEST_BLD)/test_vmm_prot_none.o: $(TEST_CASES)/test_vmm_prot_none.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_vmm_prot_none.elf: \
-		$(TEST_BLD)/test_vmm_prot_none.o \
-		$(TEST_BLD)/aarch64_pt_production.o \
-		$(TEST_BLD)/vmm_backend_production.o \
-		$(TEST_BLD)/vmm_gate_test_stubs.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_vmm_prot_none
-test_vmm_prot_none: $(TEST_BLD)/test_vmm_prot_none.elf
+.PHONY: test_vmm_replace_protocol test_vmm_prot_none test_aarch64_arch_vmm_init
+test_vmm_replace_protocol test_vmm_prot_none test_aarch64_arch_vmm_init: $(TEST_BLD)/test_vmm_backend_suite.elf
 	$<
 
 # TLB shootdown infrastructure & ack wraparound
@@ -1039,28 +1010,6 @@ LINK_GROUP_aarch64-virtio-mmio-map := \
 	$(TEST_BLD)/vmm_gate_production.o \
 	$(TEST_BLD)/vmm_gate_test_stubs.o \
 	$(TEST_BLD)/cpumask_production.o
-
-# aarch64 arch_vmm_init
-$(TEST_BLD)/test_aarch64_arch_vmm_init.o: \
-		$(TEST_CASES)/test_aarch64_arch_vmm_init.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
-		$(TESTS_DIR)/kernel/include/memory/vmm.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_arch_vmm_init.elf: \
-		$(TEST_BLD)/test_aarch64_arch_vmm_init.o \
-		$(TEST_BLD)/aarch64_pt_production.o \
-		$(TEST_BLD)/vmm_backend_production.o \
-		$(TEST_BLD)/vmm_gate_test_stubs.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_aarch64_arch_vmm_init
-test_aarch64_arch_vmm_init: $(TEST_BLD)/test_aarch64_arch_vmm_init.elf
-	$<
 
 # aarch64 user ASID pool
 $(TEST_BLD)/aarch64_user_asid_production.o: \

@@ -510,6 +510,12 @@ $(TEST_BLD)/test_virtio_pci_net.o: $(TEST_CASES)/test_virtio_pci_net.c
 $(TEST_BLD)/test_virtio_pci_net.elf: $(TEST_BLD)/test_virtio_pci_net.o $(LINK_GROUP_virtio-pci-net)
 	$(HOST_CC) $(LINK_LDFLAGS_virtio-pci-net) -o $@ $^
 
+$(TEST_BLD)/test_vmm_backend_suite.o: $(TEST_CASES)/test_vmm_backend_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-backend-suite)),$(LINK_CFLAGS_vmm-backend-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_vmm_backend_suite.elf: $(TEST_BLD)/test_vmm_backend_suite.o $(LINK_GROUP_vmm-backend-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_vmm-backend-suite) -o $@ $^
+
 $(TEST_BLD)/test_vmm_gate_migration.o: $(TEST_CASES)/test_vmm_gate_migration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-gate-migration)),$(LINK_CFLAGS_vmm-gate-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

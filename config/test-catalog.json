@@ -3694,16 +3694,6 @@
       "source": "qemutests/test_aarch64_ap_scheduler.py"
     },
     {
-      "id": "test_aarch64_arch_vmm_init",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_arch_vmm_init.c"
-    },
-    {
       "id": "test_aarch64_aslr",
       "layer": "host",
       "subsystem": "memory",
@@ -8374,6 +8364,40 @@
       "source": "hosttests/cases/test_vmm_ack_wraparound.c"
     },
     {
+      "id": "test_vmm_backend_suite",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "vmm-backend-suite",
+      "subcases": [
+        "test_backend_class1_perm_only_routes_to_atomic",
+        "test_backend_class3_pa_change_routes_to_bbm",
+        "test_backend_class4a_protnone_stash_routes_to_bbm",
+        "test_backend_class4b_protnone_recovery_routes_to_bbm",
+        "test_primitive_class2_memtype_flip_routes_to_bbm",
+        "test_primitive_class2_memtype_flip_back_to_normal",
+        "test_backend_class2_memtype_flip_routes_to_bbm",
+        "test_primitive_class1_perm_only_routes_to_atomic",
+        "test_query_protnone_stash_returns_e_prot_none_with_phys",
+        "test_query_empty_slot_returns_enoent_not_e_prot_none",
+        "test_query_valid_returns_zero_with_phys_and_present",
+        "test_unmap_protnone_stash_returns_phys_and_does_not_free",
+        "test_update_valid_to_protnone_stashes_and_keeps_phys",
+        "test_update_protnone_back_to_valid_recovers_query",
+        "test_three_state_cycle_valid_then_protnone_then_unmap",
+        "test_map_after_protnone_unmap_succeeds_on_same_va",
+        "test_valid_ttbr1_pins_kernel_map",
+        "test_pa_zero_raw_zero_returns_einval",
+        "test_pa_zero_mask_only_nonbase_returns_einval",
+        "test_pa_at_1tib_boundary_returns_einval",
+        "test_pa_above_1tib_returns_einval"
+      ],
+      "source": "hosttests/cases/test_vmm_backend_suite.c"
+    },
+    {
       "id": "test_vmm_caller_audit",
       "layer": "host",
       "subsystem": "memory",
@@ -8395,26 +8419,6 @@
       ],
       "link": "vmm-gate-migration",
       "source": "hosttests/cases/test_vmm_gate_migration.c"
-    },
-    {
-      "id": "test_vmm_prot_none",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_vmm_prot_none.c"
-    },
-    {
-      "id": "test_vmm_replace_protocol",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_vmm_replace_protocol.c"
     },
     {
       "id": "test_vmm_semantic_header",
