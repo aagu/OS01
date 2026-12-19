@@ -4575,7 +4575,7 @@
       "owner": "host",
       "component": "sched",
       "behavior": "cross-CPU notification admission and arch backends",
-      "trigger": "host runner invokes test_sched_notify.elf, test_sched_notify_x86_backend.elf and test_sched_notify_aarch64_backend.elf",
+      "trigger": "host runner invokes test_sched_notify_suite.elf",
       "assertions": [
         "remote notify publishes need_resched before the arch hook fires",
         "invalid/not-ready targets are refused without publication",
@@ -4589,9 +4589,10 @@
       "reason": "P1 froze the notify/scan contracts; these drive the REAL core.c, balance.c and per-arch backends.",
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_sched_notify.c",
-        "selector": "test_sched_notify",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_sched_notify_suite.c",
+        "selector": "test_sched_notify_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "suite_notify_local_no_hook"
       },
       "supporting": [],
       "overlap_decision": {
@@ -4751,7 +4752,7 @@
       "owner": "host",
       "component": "sched",
       "behavior": "x86 notify backend",
-      "trigger": "host runner invokes test_sched_notify_x86_backend.elf",
+      "trigger": "host runner invokes test_sched_notify_suite.elf",
       "assertions": [
         "the x86 backend sends IPI_VECTOR_RESCHED (0x41) to the target's arch_processor_id",
         "the x86 default mask keeps the num_cpus reach and scan admission is unconditional"
@@ -4761,9 +4762,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_sched_notify_x86_backend.c",
-        "selector": "test_sched_notify_x86_backend",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_sched_notify_suite.c",
+        "selector": "test_sched_notify_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "suite_x86_backend"
       },
       "supporting": [],
       "overlap_decision": {
@@ -4776,7 +4778,7 @@
       "owner": "host",
       "component": "sched",
       "behavior": "aarch64 notify backend (P1 polling)",
-      "trigger": "host runner invokes test_sched_notify_aarch64_backend.elf",
+      "trigger": "host runner invokes test_sched_notify_suite.elf",
       "assertions": [
         "the aarch64 notify hook is the documented P1 polling no-op",
         "the default mask is the constant 1 and the scan policy is BSP-only"
@@ -4786,9 +4788,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_sched_notify_aarch64_backend.c",
-        "selector": "test_sched_notify_aarch64_backend",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_sched_notify_suite.c",
+        "selector": "test_sched_notify_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "suite_aarch64_backend"
       },
       "supporting": [],
       "overlap_decision": {

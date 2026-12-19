@@ -1158,23 +1158,11 @@ $(TEST_BLD)/test_sched_fork.o: $(TEST_CASES)/test_sched_fork.c
 $(TEST_BLD)/test_sched_fork.elf: $(TEST_BLD)/test_sched_fork.o $(LINK_GROUP_sched-fork)
 	$(HOST_CC) $(LINK_LDFLAGS_sched-fork) -o $@ $^
 
-$(TEST_BLD)/test_sched_notify.o: $(TEST_CASES)/test_sched_notify.c
+$(TEST_BLD)/test_sched_notify_suite.o: $(TEST_CASES)/test_sched_notify_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-notify)),$(LINK_CFLAGS_sched-notify),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_sched_notify.elf: $(TEST_BLD)/test_sched_notify.o $(LINK_GROUP_sched-notify)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-notify) -o $@ $^
-
-$(TEST_BLD)/test_sched_notify_aarch64_backend.o: $(TEST_CASES)/test_sched_notify_aarch64_backend.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-notify-aarch64-backend)),$(LINK_CFLAGS_sched-notify-aarch64-backend),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_sched_notify_aarch64_backend.elf: $(TEST_BLD)/test_sched_notify_aarch64_backend.o $(LINK_GROUP_sched-notify-aarch64-backend)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-notify-aarch64-backend) -o $@ $^
-
-$(TEST_BLD)/test_sched_notify_x86_backend.o: $(TEST_CASES)/test_sched_notify_x86_backend.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-notify-x86-backend)),$(LINK_CFLAGS_sched-notify-x86-backend),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_sched_notify_x86_backend.elf: $(TEST_BLD)/test_sched_notify_x86_backend.o $(LINK_GROUP_sched-notify-x86-backend)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-notify-x86-backend) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-notify-suite)),$(LINK_CFLAGS_sched-notify-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_sched_notify_suite.elf: $(TEST_BLD)/test_sched_notify_suite.o $(LINK_GROUP_sched-notify-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_sched-notify-suite) -o $@ $^
 
 $(TEST_BLD)/test_sched_wait_futex_suite.o: $(TEST_CASES)/test_sched_wait_futex_suite.c
 	@mkdir -p $(TEST_BLD)

@@ -1,53 +1,36 @@
 /* @os01-test
- * id: test_sched_notify
+ * id: test_sched_notify_suite
  * layer: host
  * subsystem: sched
  * timing: strict
  * tier: nightly
- * link: sched-notify
- * scenarios: []
+ * link: sched-notify-suite
+ * scenarios: [sched.notify.contracts, sched.notify.x86_backend, sched.notify.aarch64_backend]
  */
-/* test_sched_notify.c — P1 Task 1: the production cross-CPU notify
- * path and the blocker-scan admission policy (aarch64 AP cooperative
- * scheduler plan P1, Task 1 step 2).
- *
- * The REAL kernel/sched/core.c AND the REAL kernel/sched/balance.c are
- * host-compiled via ../mock/sched_notify_test_runtime.h; the arch
- * facade hooks are controllable spies in this TU (the REAL per-arch
- * backends are exercised by test_sched_notify_x86_backend.c and
- * test_sched_notify_aarch64_backend.c, which link those objects).
- *
- * Suites:
- *   1. local notify: no arch hook, no need_resched write.
- *   2. remote notify: need_resched published BEFORE the hook fires;
- *      the hook receives the target cpu.
- *   3. invalid target (>= num_cpus): refused, nothing published.
- *   4. not-ready target (beyond num_cpus / offline / scheduler_ok==0):
- *      refused, nothing published.
- *   5. blocker_wait with the scan policy closed: -EOPNOTSUPP, the
- *      condition callback is never read, no state is changed.
- *   6. schedule() with the scan policy closed: the scanner never runs
- *      (callback unread, task_list_lock untaken).
- *   7. schedule() with the scan policy open: the scanner wakes a
- *      blocked task on a remote CPU through the production
- *      blocker_wake -> task_wake path (need_resched published).
- *   8. the policy derives from cpu_id() when the arch does not pin it
- *      (aarch64 contract: BSP true, AP false).
- *   9. task_wake enqueues and publishes need_resched only for a remote
- *      target.
- *  10. task_finish_switch re-enqueues a wake-during-switch prev.
- *  11. blocker_wait with the policy open blocks and resumes through
- *      the REAL schedule().
+/*
+ * test_sched_notify_suite.c — aggregated sched_notify core + x86_64/aarch64
+ * backend host test suite (3 -> 1).
  */
-
-/* Selects the controllable arch-hook spy definitions in the mock
- * header (the backend binaries link the REAL backends instead and must
- * not define them).  Must be set BEFORE the mock include. */
-#define SCHED_NOTIFY_TEST_COMMON_SPIES 1
 
 #include "test_framework.h"
+#define SCHED_NOTIFY_TEST_COMMON_SPIES 1
 #include "../mock/sched_notify_test_runtime.h"
 #include <errno.h>
+#include <setjmp.h>
+#include "../mock/test_cpu_capacity.h"
+
+#define HOSTTEST_SUITE_ID "hosttests"
+
+/* Renamed production backend entry points (compiled with -D flavor prefixes). */
+void x86_arch_sched_notify_remote(uint32_t cpu);
+void x86_arch_kthread_default_mask(cpumask_t *out);
+bool x86_arch_sched_scan_blockers(void);
+
+void a64_arch_sched_notify_remote(uint32_t cpu);
+void a64_arch_kthread_default_mask(cpumask_t *out);
+bool a64_arch_sched_scan_blockers(void);
+
+/* ==================== CORE ==================== */
 
 static uint64_t _sn_words[16];
 static int _sn_idx;
@@ -351,20 +334,163 @@ static void suite_blocker_wait_open_flow(void)
     assert_true(sleeper.in_schedule == 0);
 }
 
-int main(void)
+/* ==================== X86 BACKEND ==================== */
+
+int mock_ipi_send_calls;
+uint32_t mock_ipi_dest_apic_id;
+uint8_t mock_ipi_vector;
+static void reset_ipi_spy(void)
 {
-    suite_notify_local_no_hook();
-    suite_notify_remote_order();
-    suite_notify_invalid();
-    suite_notify_not_ready();
-    suite_blocker_wait_policy_closed();
-    suite_schedule_scan_gate_closed();
-    suite_schedule_scan_gate_open();
-    suite_policy_derives_from_cpu_id();
-    suite_task_wake_publication();
-    suite_finish_switch_reenqueue();
-    suite_blocker_wait_open_flow();
-    printf("\n%s: %d total, %d passed, %d failed\n", "test_sched_notify",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
+    mock_ipi_send_calls = 0;
+    mock_ipi_dest_apic_id = 0;
+    mock_ipi_vector = 0;
 }
+
+static void suite_x86_backend(void)
+{
+    TEST_SUITE("x86 notify backend targets arch_processor_id on 0x41");
+    memset(percpu_data, 0, sizeof(percpu_data));
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
+        percpu_data[i].cpu_id = i;
+    num_cpus = 3;
+    percpu_data[2].arch_processor_id = 9;   /* APIC id != logical id */
+
+    reset_ipi_spy();
+    x86_arch_sched_notify_remote(2);
+    assert_eq(1, mock_ipi_send_calls);
+    assert_eq(9, (int)mock_ipi_dest_apic_id);
+    assert_eq(IPI_VECTOR_RESCHED, mock_ipi_vector);
+    assert_eq(0x41, (int)mock_ipi_vector);
+
+    TEST_SUITE("x86 default mask covers the whole live topology");
+    {
+        uint64_t word = 0;
+        cpumask_t out = { .bits = &word };
+        num_cpus = 4;
+        x86_arch_kthread_default_mask(&out);
+        assert_eq(0xFULL, word);
+        num_cpus = 8;
+        x86_arch_kthread_default_mask(&out);
+        assert_eq(0xFFULL, word);
+    }
+
+    TEST_SUITE("x86 scan policy is BSP-only");
+    mock_sched_this_cpu = &percpu_data[0];
+    assert_true(x86_arch_sched_scan_blockers() == true);
+    mock_sched_this_cpu = &percpu_data[1];
+    assert_true(x86_arch_sched_scan_blockers() == false);
+    mock_sched_this_cpu = &percpu_data[2];
+    assert_true(x86_arch_sched_scan_blockers() == false);
+
+}
+
+/* ==================== AARCH64 BACKEND ==================== */
+
+/* The kick fail-stop: the production loop never returns, so the test
+ * escapes through a longjmp from the mock halt. */
+extern int mock_halt_armed;
+extern void (*mock_halt_escape)(void);
+static jmp_buf halt_jb;
+static void halt_escape(void) { longjmp(halt_jb, 1); }
+
+static void suite_aarch64_backend(void)
+{
+    TEST_SUITE("aarch64 kick delivers SGI4 to an IPI-ready remote target");
+    memset(percpu_data, 0, sizeof(percpu_data));
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
+        percpu_data[i].cpu_id = i;
+    num_cpus = 4;
+    mock_sched_this_cpu = &percpu_data[0];
+    percpu_data[2].ipi_ready = 1;
+    percpu_data[2].need_resched = 1;   /* published by the common layer */
+
+    a64_arch_sched_notify_remote(2);
+    assert_eq(1, mock_ipi_broadcast_calls);
+    assert_eq(IPI_VECTOR_RESCHED, mock_broadcast_vector);
+    assert_eq(0x41, (int)mock_broadcast_vector);
+    assert_eq(1ULL << 2, mock_broadcast_mask);
+    /* the common layer's need_resched publication precedes the send */
+    assert_eq(1, (int)mock_broadcast_need_at_call);
+    assert_eq(0, mock_ipi_send_calls);   /* the x86 backend is untouched */
+
+    TEST_SUITE("kick requires ipi_ready, NOT scheduler_ok");
+    memset(percpu_data, 0, sizeof(percpu_data));
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
+        percpu_data[i].cpu_id = i;
+    num_cpus = 4;
+    percpu_data[1].ipi_ready = 1;
+    percpu_data[1].scheduler_ok = 0;   /* old work loop, takes SGIs */
+    mock_ipi_broadcast_calls = 0;
+    a64_arch_sched_notify_remote(1);
+    assert_eq(1, mock_ipi_broadcast_calls);
+    assert_eq(1ULL << 1, mock_broadcast_mask);
+
+    TEST_SUITE("kick to a not-IPI-ready target fail-stops without sending");
+    memset(percpu_data, 0, sizeof(percpu_data));
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
+        percpu_data[i].cpu_id = i;
+    num_cpus = 4;
+    percpu_data[3].ipi_ready = 0;
+    mock_ipi_broadcast_calls = 0;
+    mock_halt_armed = 1;
+    mock_halt_escape = halt_escape;
+    if (setjmp(halt_jb) == 0) {
+        a64_arch_sched_notify_remote(3);
+        assert_true(0);                   /* must not return */
+    }
+    mock_halt_escape = NULL;
+    assert_eq(-1, mock_halt_armed);       /* the stop was reached */
+    assert_eq(0, mock_ipi_broadcast_calls);
+
+    TEST_SUITE("local kick returns without an SGI");
+    memset(percpu_data, 0, sizeof(percpu_data));
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++)
+        percpu_data[i].cpu_id = i;
+    num_cpus = 4;
+    percpu_data[0].ipi_ready = 1;
+    mock_ipi_broadcast_calls = 0;
+    a64_arch_sched_notify_remote(0);
+    assert_eq(0, mock_ipi_broadcast_calls);
+
+    TEST_SUITE("aarch64 default mask is CPU 0 only");
+    {
+        uint64_t word = ~0ULL;
+        cpumask_t out = { .bits = &word };
+        a64_arch_kthread_default_mask(&out);
+        assert_eq(1ULL, word);
+    }
+
+    TEST_SUITE("aarch64 scan policy is BSP-only");
+    mock_sched_this_cpu = &percpu_data[0];
+    assert_true(a64_arch_sched_scan_blockers() == true);
+    mock_sched_this_cpu = &percpu_data[3];
+    assert_true(a64_arch_sched_scan_blockers() == false);
+
+}
+
+static void setup_backend_reset(void)
+{
+    reset_ipi_spy();
+    mock_ipi_broadcast_calls = 0;
+    mock_broadcast_vector = 0;
+    mock_broadcast_mask = 0;
+    mock_broadcast_need_at_call = 0;
+    mock_halt_armed = 0;
+    mock_halt_escape = NULL;
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, suite_notify_local_no_hook, NULL, suite_notify_local_no_hook, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_notify_remote_order, NULL, suite_notify_remote_order, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_notify_invalid, NULL, suite_notify_invalid, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_notify_not_ready, NULL, suite_notify_not_ready, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_blocker_wait_policy_closed, NULL, suite_blocker_wait_policy_closed, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_schedule_scan_gate_closed, NULL, suite_schedule_scan_gate_closed, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_schedule_scan_gate_open, NULL, suite_schedule_scan_gate_open, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_policy_derives_from_cpu_id, NULL, suite_policy_derives_from_cpu_id, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_task_wake_publication, NULL, suite_task_wake_publication, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_finish_switch_reenqueue, NULL, suite_finish_switch_reenqueue, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_blocker_wait_open_flow, NULL, suite_blocker_wait_open_flow, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_x86_backend, setup_backend_reset, suite_x86_backend, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, suite_aarch64_backend, setup_backend_reset, suite_aarch64_backend, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

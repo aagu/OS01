@@ -543,42 +543,35 @@ $(TEST_BLD)/sched_notify_balance_production.o: $(TESTS_DIR)/kernel/sched/balance
 	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) -c $< -o $@
 
 
-# test_sched_notify — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_sched-notify = $(SCHED_NOTIFY_CFLAGS)
-LINK_GROUP_sched-notify = $(TEST_BLD)/sched_notify_core_production.o $(TEST_BLD)/sched_notify_balance_production.o $(TEST_BLD)/cpumask_production.o
-
-
 $(TEST_BLD)/sched_notify_x86_backend_production.o: \
 		$(TESTS_DIR)/kernel/arch/x86_64/cpu/sched_notify.c \
 		$(TEST_MOCK)/sched_notify_test_runtime.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) -c $< -o $@
-
-
-# test_sched_notify_x86_backend — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_sched-notify-x86-backend = $(SCHED_NOTIFY_CFLAGS)
-LINK_GROUP_sched-notify-x86-backend = $(TEST_BLD)/sched_notify_x86_backend_production.o $(TEST_BLD)/cpumask_production.o
+	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) \
+		-Darch_kthread_default_mask=x86_arch_kthread_default_mask \
+		-Darch_sched_notify_remote=x86_arch_sched_notify_remote \
+		-Darch_sched_scan_blockers=x86_arch_sched_scan_blockers \
+		-c $< -o $@
 
 
 $(TEST_BLD)/sched_notify_aarch64_backend_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/cpu/sched_notify.c \
 		$(TEST_MOCK)/sched_notify_test_runtime.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(SCHED_NOTIFY_PROD_CFLAGS) \
+		-Darch_kthread_default_mask=a64_arch_kthread_default_mask \
+		-Darch_sched_notify_remote=a64_arch_sched_notify_remote \
+		-Darch_sched_scan_blockers=a64_arch_sched_scan_blockers \
+		-c $< -o $@
 
 
-# test_sched_notify_aarch64_backend — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_sched-notify-aarch64-backend = $(SCHED_NOTIFY_CFLAGS)
-LINK_GROUP_sched-notify-aarch64-backend = $(TEST_BLD)/sched_notify_aarch64_backend_production.o $(TEST_BLD)/cpumask_production.o
-
+# Aggregated sched_notify core + x86_64/aarch64 backend suite (@os01-test link: sched-notify-suite)
+LINK_CFLAGS_sched-notify-suite = $(SCHED_NOTIFY_CFLAGS)
+LINK_GROUP_sched-notify-suite = $(TEST_BLD)/sched_notify_core_production.o $(TEST_BLD)/sched_notify_balance_production.o $(TEST_BLD)/sched_notify_x86_backend_production.o $(TEST_BLD)/sched_notify_aarch64_backend_production.o $(TEST_BLD)/cpumask_production.o
 
 .PHONY: test-sched-notify
-test-sched-notify: $(TEST_BLD)/test_sched_notify.elf \
-                   $(TEST_BLD)/test_sched_notify_x86_backend.elf \
-                   $(TEST_BLD)/test_sched_notify_aarch64_backend.elf
-	$(TEST_BLD)/test_sched_notify.elf
-	$(TEST_BLD)/test_sched_notify_x86_backend.elf
-	$(TEST_BLD)/test_sched_notify_aarch64_backend.elf
+test-sched-notify: $(TEST_BLD)/test_sched_notify_suite.elf
+	$(TEST_BLD)/test_sched_notify_suite.elf
 
 # ── P1 Task 2: concurrency-safe scheduler observer ──────────────
 # Compiles the REAL kernel/selftest/aarch64_sched_observer.c against a
