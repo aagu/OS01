@@ -29,7 +29,7 @@ extern char **environ;
 #define DEFAULT_WIDTH      640u
 #define DEFAULT_HEIGHT     400u
 #define FRAME_INTERVAL_MS  33u
-#define PTY_TX_CAP         4096u
+#define PTY_TX_CAP         8192u
 #define PTY_TX_BURST_MAX   256u
 #define CHILD_FD_SWEEP_MAX 64
 
@@ -196,15 +196,44 @@ typedef struct {
     bool              pending_winsize;
     bool              probe_dirty;
 
+    /* Mouse drag selection state */
+    bool              sel_dragging;
+    bool              sel_active;
+    int               sel_anchor_row;
+    int               sel_anchor_col;
+    int               sel_end_row;
+    int               sel_end_col;
+
+    /* Async clipboard paste state */
+    bool              paste_pending;
+    uint32_t          paste_serial;
+
     uint64_t          key_events;
     uint64_t          resize_count;
     uint64_t          frames;
+    uint64_t          clipboard_copies;
+    uint64_t          clipboard_pastes;
 
-    /* 4 KiB non-blocking ring buffer for outgoing PTY master writes */
+    /* Heap-resident scratch for clipboard copy extraction */
+    char              clip_scratch[WM_CLIPBOARD_MAX_BYTES + 1u];
+
+    /* 8 KiB non-blocking ring buffer for outgoing PTY master writes */
     uint8_t           pty_tx_buf[PTY_TX_CAP];
     size_t            pty_tx_head;
     size_t            pty_tx_len;
 } term_wm_app_t;
+
+static void clear_selection(term_wm_app_t *app)
+{
+    if (!app) return;
+    app->sel_dragging = false;
+    if (app->sel_active) {
+        app->sel_active = false;
+        term_wm_render_set_selection(&app->render, false, 0, 0, 0, 0);
+        app->dirty_pending = true;
+        app->immediate_present = true;
+    }
+}
 
 static void pty_tx_enqueue(term_wm_app_t *app, const uint8_t *data, size_t n)
 {
@@ -275,7 +304,7 @@ static bool send_pty_winsize(term_wm_app_t *app)
 static void write_app_probe(term_wm_app_t *app)
 {
     if (!app->probe_path || !app->probe_path[0]) return;
-    char buf[512];
+    char buf[640];
     int n = snprintf(buf, sizeof(buf),
                      "ready=1\n"
                      "surface_id=%u\n"
@@ -288,6 +317,8 @@ static void write_app_probe(term_wm_app_t *app)
                      "key_events=%llu\n"
                      "resize_count=%llu\n"
                      "frames=%llu\n"
+                     "clipboard_copies=%llu\n"
+                     "clipboard_pastes=%llu\n"
                      "close_received=%d\n"
                      "shell_pid=%d\n"
                      "pty_path=%s\n",
@@ -301,6 +332,8 @@ static void write_app_probe(term_wm_app_t *app)
                      (unsigned long long)app->key_events,
                      (unsigned long long)app->resize_count,
                      (unsigned long long)app->frames,
+                     (unsigned long long)app->clipboard_copies,
+                     (unsigned long long)app->clipboard_pastes,
                      app->close_requested ? 1 : 0,
                      (int)app->ash_pid,
                      app->pty_path);
@@ -308,6 +341,22 @@ static void write_app_probe(term_wm_app_t *app)
         (void)write_file_atomic(app->probe_path, buf, (size_t)n);
     }
     app->probe_dirty = false;
+}
+
+/* ── OSC 52 callback ──────────────────────────────────────────────── */
+
+static void on_term_osc52(const uint8_t *data, size_t len, void *ctx)
+{
+    term_wm_app_t *app = (term_wm_app_t *)ctx;
+    if (!app || !app->client) return;
+    if (!wm_client_has_capability(app->client, WM_CAP_CLIPBOARD)) return;
+
+    size_t safe_len = term_utf8_truncate_len((const char *)data, len, WM_CLIPBOARD_MAX_BYTES);
+    if (wm_clipboard_set_text(app->client, (const char *)data, safe_len) == 0) {
+        (void)wm_client_flush(app->client);
+        app->clipboard_copies++;
+        app->probe_dirty = true;
+    }
 }
 
 /* ── libwm callbacks ──────────────────────────────────────────────── */
@@ -330,6 +379,133 @@ static void on_wm_focus(wm_surface_t *surface, const wm_evt_focus_t *ev, void *u
     }
 }
 
+static void on_wm_pointer(wm_surface_t *surface, const wm_evt_pointer_t *ev, void *user_data)
+{
+    (void)surface;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !ev || !app->font || app->core.rows <= 0 || app->core.cols <= 0) return;
+
+    int col = (ev->x > 0) ? (int)((uint32_t)ev->x / app->font->width) : 0;
+    int row = (ev->y > 0) ? (int)((uint32_t)ev->y / app->font->height) : 0;
+    if (col < 0) col = 0;
+    if (col >= app->core.cols) col = app->core.cols - 1;
+    if (row < 0) row = 0;
+    if (row >= app->core.rows) row = app->core.rows - 1;
+
+    if (ev->kind == WM_POINTER_BUTTON && (ev->changed_buttons & 0x01u) != 0u) {
+        if ((ev->buttons & 0x01u) != 0u) {
+            /* Left button press: anchor new drag, clear prior highlight. */
+            clear_selection(app);
+            app->sel_anchor_row = row;
+            app->sel_anchor_col = col;
+            app->sel_end_row = row;
+            app->sel_end_col = col;
+            app->sel_dragging = true;
+        } else {
+            /* Left button release: finish drag. Single click without drag leaves no selection. */
+            app->sel_dragging = false;
+        }
+    } else if (ev->kind == WM_POINTER_MOTION && app->sel_dragging) {
+        if (row != app->sel_end_row || col != app->sel_end_col) {
+            app->sel_end_row = row;
+            app->sel_end_col = col;
+            app->sel_active = true;
+            term_wm_render_set_selection(&app->render, true,
+                                         app->sel_anchor_row, app->sel_anchor_col,
+                                         app->sel_end_row, app->sel_end_col);
+            app->dirty_pending = true;
+            app->immediate_present = true;
+        }
+    }
+}
+
+static void do_clipboard_copy(term_wm_app_t *app)
+{
+    if (!app || !app->client) return;
+    if (!wm_client_has_capability(app->client, WM_CAP_CLIPBOARD)) return;
+
+    int r0, c0, r1, c1;
+    if (app->sel_active) {
+        r0 = app->sel_anchor_row;
+        c0 = app->sel_anchor_col;
+        r1 = app->sel_end_row;
+        c1 = app->sel_end_col;
+    } else {
+        /* Fallback: copy current cursor row (trimmed). */
+        r0 = app->core.row;
+        c0 = 0;
+        r1 = app->core.row;
+        c1 = (app->core.cols > 0) ? (app->core.cols - 1) : 0;
+    }
+
+    size_t raw_len = term_core_extract_selection(&app->core, r0, c0, r1, c1,
+                                                 app->clip_scratch,
+                                                 WM_CLIPBOARD_MAX_BYTES);
+    size_t safe_len = term_utf8_truncate_len(app->clip_scratch, raw_len,
+                                             WM_CLIPBOARD_MAX_BYTES);
+    if (wm_clipboard_set_text(app->client, app->clip_scratch, safe_len) == 0) {
+        (void)wm_client_flush(app->client);
+        app->clipboard_copies++;
+        app->probe_dirty = true;
+    }
+}
+
+static void do_clipboard_paste_request(term_wm_app_t *app)
+{
+    if (!app || !app->client) return;
+    if (!wm_client_has_capability(app->client, WM_CAP_CLIPBOARD)) return;
+
+    uint32_t serial = 0u;
+    if (wm_clipboard_request(app->client, &serial) == 0) {
+        app->paste_pending = true;
+        app->paste_serial = serial;
+        (void)wm_client_flush(app->client);
+    }
+}
+
+static void on_wm_clipboard_data(wm_client_t *client,
+                                 const wm_evt_clipboard_data_t *ev,
+                                 const uint8_t *data,
+                                 void *user_data)
+{
+    (void)client;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !ev) return;
+    if (!app->paste_pending || ev->serial != app->paste_serial) return;
+
+    app->paste_pending = false;
+
+    if (ev->byte_len > 0u && data) {
+        /* Filter 0x00 and normalize \r\n -> \n before enqueuing to PTY TX ring. */
+        size_t i = 0u;
+        while (i < ev->byte_len && app->pty_tx_len < PTY_TX_CAP) {
+            uint8_t b = data[i++];
+            if (b == 0x00u) continue;
+            if (b == '\r' && i < ev->byte_len && data[i] == '\n') {
+                b = '\n';
+                i++;
+            }
+            pty_tx_enqueue(app, &b, 1u);
+        }
+        pty_tx_drain(app);
+    }
+
+    app->clipboard_pastes++;
+    app->probe_dirty = true;
+}
+
+static void on_wm_error(wm_client_t *client, uint32_t object_id,
+                        const wm_evt_error_t *ev, void *user_data)
+{
+    (void)client;
+    (void)object_id;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !ev) return;
+    if (ev->req_type == WM_REQ_CLIPBOARD_GET) {
+        app->paste_pending = false;
+    }
+}
+
 static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_data)
 {
     (void)surface;
@@ -341,6 +517,15 @@ static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_
 
     app->key_events++;
     app->probe_dirty = true;
+
+    if (kr.action == TERM_KEY_ACTION_COPY) {
+        do_clipboard_copy(app);
+        return;
+    }
+    if (kr.action == TERM_KEY_ACTION_PASTE) {
+        do_clipboard_paste_request(app);
+        return;
+    }
 
     if (kr.send_sigint && app->pty_fd >= 0) {
         pid_t fg_pgrp = -1;
@@ -394,6 +579,8 @@ static void on_wm_configure(wm_surface_t *surface, const wm_evt_configure_t *ev,
         return;
     }
 
+    app->sel_dragging = false;
+    app->sel_active = false;
     term_wm_render_commit_shadow(&app->render, new_shadow, new_w, new_h);
     term_core_mark_all_dirty(&app->core);
     app->width = new_w;
@@ -421,6 +608,7 @@ static void on_wm_disconnect(wm_client_t *client, int err, void *user_data)
     (void)err;
     term_wm_app_t *app = (term_wm_app_t *)user_data;
     if (!app) return;
+    app->paste_pending = false;
     app->disconnected = true;
 }
 
@@ -557,12 +745,14 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
 {
     if (!font || font->width == 0u || font->height == 0u) return 1;
 
-    term_wm_app_t app;
-    memset(&app, 0, sizeof(app));
-    app.font = font;
-    app.pty_fd = -1;
-    app.ash_pid = -1;
-    app.probe_path = cfg ? cfg->probe_path : NULL;
+    term_wm_app_t *app = (term_wm_app_t *)calloc(1, sizeof(*app));
+    if (!app) return 1;
+
+    int rc = 1;
+    app->font = font;
+    app->pty_fd = -1;
+    app->ash_pid = -1;
+    app->probe_path = cfg ? cfg->probe_path : NULL;
 
     uint32_t init_w = (cfg && cfg->width  > 0u) ? cfg->width  : DEFAULT_WIDTH;
     uint32_t init_h = (cfg && cfg->height > 0u) ? cfg->height : DEFAULT_HEIGHT;
@@ -570,8 +760,8 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
     if (init_h < font->height)      init_h = font->height;
     if (init_w > WM_MAX_SURFACE_DIM) init_w = WM_MAX_SURFACE_DIM;
     if (init_h > WM_MAX_SURFACE_DIM) init_h = WM_MAX_SURFACE_DIM;
-    app.width = init_w;
-    app.height = init_h;
+    app->width = init_w;
+    app->height = init_h;
 
     const char *sock_path = (cfg && cfg->socket_path && cfg->socket_path[0])
         ? cfg->socket_path : getenv("WM_SOCKET");
@@ -586,23 +776,25 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
 
     wm_callbacks_t cbs;
     memset(&cbs, 0, sizeof(cbs));
-    cbs.on_configure  = on_wm_configure;
-    cbs.on_key        = on_wm_key;
-    cbs.on_focus      = on_wm_focus;
-    cbs.on_close      = on_wm_close;
-    cbs.on_disconnect = on_wm_disconnect;
+    cbs.on_configure      = on_wm_configure;
+    cbs.on_key            = on_wm_key;
+    cbs.on_pointer        = on_wm_pointer;
+    cbs.on_focus          = on_wm_focus;
+    cbs.on_close          = on_wm_close;
+    cbs.on_error          = on_wm_error;
+    cbs.on_disconnect     = on_wm_disconnect;
+    cbs.on_clipboard_data = on_wm_clipboard_data;
 
-    app.client = wm_connect(sock_path, &cbs, &app);
-    if (!app.client) {
-        return 1;
+    app->client = wm_connect(sock_path, &cbs, app);
+    if (!app->client) {
+        goto cleanup;
     }
 
-    app.surface = wm_surface_create(app.client, init_w, init_h,
-                                    WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
-                                    title);
-    if (!app.surface) {
-        wm_disconnect(app.client);
-        return 1;
+    app->surface = wm_surface_create(app->client, init_w, init_h,
+                                     WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                     title);
+    if (!app->surface) {
+        goto cleanup;
     }
 
     int init_cols = (int)(init_w / font->width);
@@ -610,47 +802,32 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
     if (init_cols < 1) init_cols = 1;
     if (init_rows < 1) init_rows = 1;
 
-    term_core_init(&app.core, init_rows, init_cols);
-    if (!app.core.main_buf || !app.core.alt_buf || !app.core.dirty) {
-        term_core_free(&app.core);
-        wm_surface_destroy(app.surface);
-        wm_disconnect(app.client);
-        return 1;
+    term_core_init(&app->core, init_rows, init_cols);
+    if (!app->core.main_buf || !app->core.alt_buf || !app->core.dirty) {
+        goto cleanup;
     }
+    term_core_set_osc52_cb(&app->core, on_term_osc52, app);
 
-    if (!term_wm_render_init(&app.render, font, &app.core, init_w, init_h,
+    if (!term_wm_render_init(&app->render, font, &app->core, init_w, init_h,
                              TERM_WM_FG, TERM_WM_BG, TERM_WM_CURSOR_UNFOCUSED)) {
-        term_core_free(&app.core);
-        wm_surface_destroy(app.surface);
-        wm_disconnect(app.client);
-        return 1;
+        goto cleanup;
     }
-    app.focused = true;
-    term_wm_render_set_focused(&app.render, true);
+    app->focused = true;
+    term_wm_render_set_focused(&app->render, true);
 
     /* Allocate PTY master and resolve unique slave path via ptsname_r(). */
-    app.pty_fd = open("/dev/ptmx", O_RDWR);
-    if (app.pty_fd < 0 || ptsname_r(app.pty_fd, app.pty_path, sizeof(app.pty_path)) != 0) {
-        if (app.pty_fd >= 0) close(app.pty_fd);
-        term_wm_render_free(&app.render);
-        term_core_free(&app.core);
-        wm_surface_destroy(app.surface);
-        wm_disconnect(app.client);
-        return 1;
+    app->pty_fd = open("/dev/ptmx", O_RDWR);
+    if (app->pty_fd < 0 || ptsname_r(app->pty_fd, app->pty_path, sizeof(app->pty_path)) != 0) {
+        goto cleanup;
     }
 
-    (void)send_pty_winsize(&app);
+    (void)send_pty_winsize(app);
 
     /* Create sync_pipe so child opens slave AFTER setsid() + TIOCSCTTY before
      * parent reads/writes PTY master or queries TIOCGPGRP. */
     int sync_pipe[2] = { -1, -1 };
     if (pipe(sync_pipe) != 0) {
-        close(app.pty_fd);
-        term_wm_render_free(&app.render);
-        term_core_free(&app.core);
-        wm_surface_destroy(app.surface);
-        wm_disconnect(app.client);
-        return 1;
+        goto cleanup;
     }
 
     struct stat st;
@@ -661,18 +838,13 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
     if (pid < 0) {
         close(sync_pipe[0]);
         close(sync_pipe[1]);
-        close(app.pty_fd);
-        term_wm_render_free(&app.render);
-        term_core_free(&app.core);
-        wm_surface_destroy(app.surface);
-        wm_disconnect(app.client);
-        return 1;
+        goto cleanup;
     }
 
     if (pid == 0) {
         close(sync_pipe[0]);
         (void)setsid();
-        int slave = open(app.pty_path, O_RDWR);
+        int slave = open(app->pty_path, O_RDWR);
         if (slave < 0) {
             char err_tag = 'E';
             (void)write(sync_pipe[1], &err_tag, 1u);
@@ -718,49 +890,44 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
     if (sr != 1 || sync_tag != 'O') {
         int wst = 0;
         (void)waitpid(pid, &wst, 0);
-        close(app.pty_fd);
-        term_wm_render_free(&app.render);
-        term_core_free(&app.core);
-        wm_surface_destroy(app.surface);
-        wm_disconnect(app.client);
-        return 1;
+        goto cleanup;
     }
 
-    app.ash_pid = pid;
+    app->ash_pid = pid;
 
-    int fl = fcntl(app.pty_fd, F_GETFL, 0);
+    int fl = fcntl(app->pty_fd, F_GETFL, 0);
     if (fl >= 0) {
-        (void)fcntl(app.pty_fd, F_SETFL, fl | O_NONBLOCK);
+        (void)fcntl(app->pty_fd, F_SETFL, fl | O_NONBLOCK);
     }
 
     /* Initial full-frame present + flush so WM maps the window immediately. */
     uint64_t last_present_ms = 0u;
-    app.dirty_pending = true;
-    app.immediate_present = true;
-    try_present_frame(&app, &last_present_ms);
-    write_app_probe(&app);
+    app->dirty_pending = true;
+    app->immediate_present = true;
+    try_present_frame(app, &last_present_ms);
+    write_app_probe(app);
 
     uint8_t pty_rx_buf[2048];
-    int wm_fd = wm_client_get_fd(app.client);
+    int wm_fd = wm_client_get_fd(app->client);
 
-    while (!app.close_requested && !app.disconnected && !app.shell_exited && !g_wm_stop) {
-        if (wm_client_has_pending_tx(app.client)) {
-            (void)wm_client_flush(app.client);
+    while (!app->close_requested && !app->disconnected && !app->shell_exited && !g_wm_stop) {
+        if (wm_client_has_pending_tx(app->client)) {
+            (void)wm_client_flush(app->client);
         }
 
         struct pollfd fds[2];
         fds[0].fd = wm_fd;
-        fds[0].events = POLLIN | (wm_client_has_pending_tx(app.client) ? POLLOUT : 0);
+        fds[0].events = POLLIN | (wm_client_has_pending_tx(app->client) ? POLLOUT : 0);
         fds[0].revents = 0;
 
-        fds[1].fd = app.pty_fd;
-        fds[1].events = POLLIN | (app.pty_tx_len > 0u ? POLLOUT : 0);
+        fds[1].fd = app->pty_fd;
+        fds[1].events = POLLIN | (app->pty_tx_len > 0u ? POLLOUT : 0);
         fds[1].revents = 0;
 
         int timeout_ms = 250;
-        if (app.immediate_present) {
+        if (app->immediate_present) {
             timeout_ms = 0;
-        } else if (app.dirty_pending || app.commit_backpressure) {
+        } else if (app->dirty_pending || app->commit_backpressure) {
             uint64_t now = monotonic_ms();
             uint64_t elapsed = (now >= last_present_ms) ? (now - last_present_ms) : FRAME_INTERVAL_MS;
             timeout_ms = (elapsed >= FRAME_INTERVAL_MS) ? 0 : (int)(FRAME_INTERVAL_MS - elapsed);
@@ -773,85 +940,89 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
 
         if (pr > 0) {
             if (fds[0].revents & POLLOUT) {
-                (void)wm_client_flush(app.client);
+                (void)wm_client_flush(app->client);
             }
             if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-                if (wm_client_dispatch(app.client) < 0 && !wm_client_is_connected(app.client)) {
-                    app.disconnected = true;
+                if (wm_client_dispatch(app->client) < 0 && !wm_client_is_connected(app->client)) {
+                    app->disconnected = true;
                 }
-                if (app.commit_backpressure) {
-                    app.immediate_present = true;
+                if (app->commit_backpressure) {
+                    app->immediate_present = true;
                 }
             }
             if (fds[1].revents & POLLOUT) {
-                pty_tx_drain(&app);
+                pty_tx_drain(app);
             }
             if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
                 for (int reads = 0; reads < 8; ++reads) {
-                    ssize_t n = read(app.pty_fd, pty_rx_buf, sizeof(pty_rx_buf));
+                    ssize_t n = read(app->pty_fd, pty_rx_buf, sizeof(pty_rx_buf));
                     if (n > 0) {
-                        bool prev_alt = app.core.alt_active;
+                        bool prev_alt = app->core.alt_active;
                         for (ssize_t i = 0; i < n; ++i) {
-                            if (term_core_input(&app.core, pty_rx_buf[i])) {
-                                app.dirty_pending = true;
+                            if (term_core_input(&app->core, pty_rx_buf[i])) {
+                                app->dirty_pending = true;
                             }
                         }
-                        if (app.core.alt_active != prev_alt) {
-                            app.immediate_present = true;
-                            app.probe_dirty = true;
+                        if (app->core.alt_active != prev_alt) {
+                            clear_selection(app);
+                            app->immediate_present = true;
+                            app->probe_dirty = true;
                         }
                     } else if (n == 0) {
-                        app.shell_exited = true;
+                        app->shell_exited = true;
                         break;
                     } else {
                         if (errno == EAGAIN) break;
                         if (errno == EINTR) continue;
-                        app.shell_exited = true;
+                        app->shell_exited = true;
                         break;
                     }
                 }
             }
         }
 
-        if (app.pending_winsize) {
-            (void)send_pty_winsize(&app);
+        if (app->pending_winsize) {
+            (void)send_pty_winsize(app);
         }
 
         /* Always check cursor/focus state before frame-commit gate (Spec §6.2). */
-        if (term_wm_render_cursor_update(&app.render)) {
-            app.dirty_pending = true;
+        if (term_wm_render_cursor_update(&app->render)) {
+            app->dirty_pending = true;
         }
 
-        if (app.dirty_pending || app.commit_backpressure) {
+        if (app->dirty_pending || app->commit_backpressure) {
             uint64_t now = monotonic_ms();
             uint64_t elapsed = (now >= last_present_ms) ? (now - last_present_ms) : FRAME_INTERVAL_MS;
-            if (app.immediate_present || elapsed >= FRAME_INTERVAL_MS) {
-                try_present_frame(&app, &last_present_ms);
+            if (app->immediate_present || elapsed >= FRAME_INTERVAL_MS) {
+                try_present_frame(app, &last_present_ms);
             }
         }
 
-        if (app.probe_dirty) {
-            write_app_probe(&app);
+        if (app->probe_dirty) {
+            write_app_probe(app);
         }
     }
 
-    if (app.shell_exited && !app.disconnected && (app.dirty_pending || term_wm_render_has_damage(&app.render))) {
-        try_present_frame(&app, &last_present_ms);
+    if (app->shell_exited && !app->disconnected && (app->dirty_pending || term_wm_render_has_damage(&app->render))) {
+        try_present_frame(app, &last_present_ms);
     }
 
-    write_app_probe(&app);
-    teardown_child_and_pty(&app);
+    write_app_probe(app);
+    rc = 0;
 
-    if (app.surface) {
-        wm_surface_destroy(app.surface);
-        app.surface = NULL;
+cleanup:
+    teardown_child_and_pty(app);
+    if (app->surface) {
+        wm_surface_destroy(app->surface);
+        app->surface = NULL;
     }
-    if (app.client) {
-        (void)wm_client_flush(app.client);
-        wm_disconnect(app.client);
-        app.client = NULL;
+    if (app->client) {
+        (void)wm_client_flush(app->client);
+        wm_disconnect(app->client);
+        app->client = NULL;
     }
-    term_wm_render_free(&app.render);
-    term_core_free(&app.core);
-    return 0;
+    term_wm_render_free(&app->render);
+    term_core_free(&app->core);
+    free(app);
+    return rc;
 }

@@ -25,6 +25,11 @@ typedef struct {
     int           last_cursor_row;
     bool          last_cursor_visible;
     bool          last_alt_active;
+    bool          sel_active;
+    int           sel_start_row;
+    int           sel_start_col;
+    int           sel_end_row;
+    int           sel_end_col;
     term_damage_t slot_damage[2]; /* Independent damage queues per SHM buffer slot */
     uint32_t      slot_gen[2];    /* Last committed buffer_gen per slot */
 } term_wm_render_t;
@@ -44,6 +49,9 @@ void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
 bool term_wm_render_resize(term_wm_render_t *r, uint32_t width, uint32_t height);
 
 void term_wm_render_set_focused(term_wm_render_t *r, bool focused);
+void term_wm_render_set_selection(term_wm_render_t *r, bool active,
+                                  int start_row, int start_col,
+                                  int end_row, int end_col);
 bool term_wm_render_cursor_update(term_wm_render_t *r);
 void term_wm_render_flush(term_wm_render_t *r);
 

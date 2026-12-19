@@ -40,6 +40,30 @@ static void add_damage_both(term_wm_render_t *r,
     term_damage_add(&r->slot_damage[1], x, y, w, h);
 }
 
+static bool cell_in_selection(const term_wm_render_t *r, int row, int col)
+{
+    if (!r || !r->sel_active) return false;
+    if (row < r->sel_start_row || row > r->sel_end_row) return false;
+    if (row == r->sel_start_row && row == r->sel_end_row) {
+        return col >= r->sel_start_col && col <= r->sel_end_col;
+    }
+    if (row == r->sel_start_row) return col >= r->sel_start_col;
+    if (row == r->sel_end_row)   return col <= r->sel_end_col;
+    return true;
+}
+
+static void mark_selection_dirty(term_wm_render_t *r, int r0, int r1)
+{
+    if (!r || !r->core || !r->core->dirty) return;
+    if (r0 < 0) r0 = 0;
+    if (r1 >= r->core->rows) r1 = r->core->rows - 1;
+    for (int row = r0; row <= r1; ++row) {
+        for (int col = 0; col < r->core->cols; ++col) {
+            r->core->dirty[row * r->core->cols + col] = true;
+        }
+    }
+}
+
 uint32_t *term_wm_render_alloc_shadow(uint32_t width, uint32_t height, uint32_t bg)
 {
     if (width == 0u || height == 0u) return NULL;
@@ -64,6 +88,7 @@ void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
     r->last_cursor_col = -1;
     r->last_cursor_row = -1;
     r->last_cursor_visible = false;
+    r->sel_active = false;
     mark_both_slots_full(r);
 }
 
@@ -118,6 +143,39 @@ void term_wm_render_set_focused(term_wm_render_t *r, bool focused)
     r->focused = focused;
 }
 
+void term_wm_render_set_selection(term_wm_render_t *r, bool active,
+                                  int start_row, int start_col,
+                                  int end_row, int end_col)
+{
+    if (!r) return;
+    if (active && (start_row > end_row || (start_row == end_row && start_col > end_col))) {
+        int tr = start_row; start_row = end_row; end_row = tr;
+        int tc = start_col; start_col = end_col; end_col = tc;
+    }
+
+    if (r->sel_active == active &&
+        (!active || (r->sel_start_row == start_row &&
+                     r->sel_start_col == start_col &&
+                     r->sel_end_row == end_row &&
+                     r->sel_end_col == end_col))) {
+        return;
+    }
+
+    if (r->sel_active) {
+        mark_selection_dirty(r, r->sel_start_row, r->sel_end_row);
+    }
+
+    r->sel_active = active;
+    r->sel_start_row = start_row;
+    r->sel_start_col = start_col;
+    r->sel_end_row = end_row;
+    r->sel_end_col = end_col;
+
+    if (r->sel_active) {
+        mark_selection_dirty(r, r->sel_start_row, r->sel_end_row);
+    }
+}
+
 bool term_wm_render_cursor_update(term_wm_render_t *r)
 {
     if (!r) return false;
@@ -164,6 +222,7 @@ void term_wm_render_flush(term_wm_render_t *r)
         mark_both_slots_full(r);
         term_core_mark_all_dirty(core);
         r->last_alt_active = core->alt_active;
+        r->sel_active = false;
         core->scroll_lines_pending = 0;
         r->last_cursor_row = -1;
         r->last_cursor_visible = false;
@@ -241,6 +300,11 @@ void term_wm_render_flush(term_wm_render_t *r)
 
                 uint32_t cell_fg, cell_bg;
                 term_cell_resolve_colors(cell, r->fg, r->bg, &cell_fg, &cell_bg);
+                if (cell_in_selection(r, row, col)) {
+                    uint32_t tmp = cell_fg;
+                    cell_fg = cell_bg;
+                    cell_bg = tmp;
+                }
                 draw_glyph_shadow(r, (uint32_t)col * font->width, py, mask, mask_stride,
                                   cell_fg, cell_bg);
                 term_core_clear_dirty(core, row, col);

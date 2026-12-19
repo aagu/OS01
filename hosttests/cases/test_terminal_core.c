@@ -501,6 +501,115 @@ TEST_FUNC(test_sgr_colors_and_attributes) {
     assert_eq(0u, c3->attrs);
 }
 
+
+typedef struct {
+    int    calls;
+    size_t last_len;
+    char   last_data[256];
+} osc52_capture_t;
+
+static void osc52_capture_cb(const uint8_t *data, size_t len, void *ctx)
+{
+    osc52_capture_t *cap = (osc52_capture_t *)ctx;
+    cap->calls++;
+    cap->last_len = len;
+    size_t copy = len < sizeof(cap->last_data) - 1u ? len : sizeof(cap->last_data) - 1u;
+    if (copy > 0u && data) memcpy(cap->last_data, data, copy);
+    cap->last_data[copy] = '\0';
+}
+
+TEST_FUNC(test_osc52_bel_st_empty_and_query_reject)
+{
+    reset();
+    osc52_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    term_core_set_osc52_cb(&core, osc52_capture_cb, &cap);
+
+    /* Valid BEL-terminated OSC 52 */
+    feed_str("\x1b]52;c;SGVsbG8=\x07");
+    assert_eq(1, cap.calls);
+    assert_eq(5u, cap.last_len);
+    assert_eq(0, strcmp(cap.last_data, "Hello"));
+
+    /* Valid ST-terminated OSC 52 fed byte-by-byte (split ESC and \) */
+    const char *st_seq = "\x1b]52;p;V29ybGQ=\x1b\\";
+    for (size_t i = 0; st_seq[i]; ++i) {
+        term_core_input(&core, (uint8_t)st_seq[i]);
+    }
+    assert_eq(2, cap.calls);
+    assert_eq(5u, cap.last_len);
+    assert_eq(0, strcmp(cap.last_data, "World"));
+
+    /* Empty selector allowed */
+    feed_str("\x1b]52;;YQ==\x07");
+    assert_eq(3, cap.calls);
+    assert_eq(1u, cap.last_len);
+    assert_eq('a', cap.last_data[0]);
+
+    /* Empty payload clears clipboard (len == 0) */
+    feed_str("\x1b]52;c;\x07");
+    assert_eq(4, cap.calls);
+    assert_eq(0u, cap.last_len);
+
+    /* '?' query must be silently rejected (no callback) */
+    feed_str("\x1b]52;c;?\x07");
+    assert_eq(4, cap.calls);
+}
+
+TEST_FUNC(test_osc52_invalid_base64_and_ctrl_abort)
+{
+    reset();
+    osc52_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    term_core_set_osc52_cb(&core, osc52_capture_cb, &cap);
+
+    /* Invalid selector 'x' */
+    feed_str("\x1b]52;x;SGVsbG8=\x07");
+    assert_eq(0, cap.calls);
+
+    /* Non-multiple-of-4 Base64 */
+    feed_str("\x1b]52;c;SGVsb\x07");
+    assert_eq(0, cap.calls);
+
+    /* Invalid character '!' */
+    feed_str("\x1b]52;c;SGVs!G8=\x07");
+    assert_eq(0, cap.calls);
+
+    /* Misplaced padding '=' */
+    feed_str("\x1b]52;c;SGV=bG8=\x07");
+    assert_eq(0, cap.calls);
+
+    /* Unexpected control byte 0x03 aborts OSC immediately; subsequent 'Z' prints */
+    feed_str("\x1b]52;c;SGVs\x03Z");
+    assert_eq(0, cap.calls);
+    assert_eq('Z', cell(core.main_buf, 0, 0)->glyph);
+}
+
+TEST_FUNC(test_selection_extract_and_utf8_truncate)
+{
+    reset();
+    feed_str("hello   \nworld!  ");
+
+    char buf[64];
+    /* Forward multi-line selection trims trailing spaces */
+    size_t n = term_core_extract_selection(&core, 0, 0, 1, 7, buf, sizeof(buf) - 1u);
+    buf[n] = '\0';
+    assert_eq(0, strcmp(buf, "hello\nworld!"));
+
+    /* Reversed endpoints normalize identically */
+    size_t n2 = term_core_extract_selection(&core, 1, 5, 0, 1, buf, sizeof(buf) - 1u);
+    buf[n2] = '\0';
+    assert_eq(0, strcmp(buf, "ello\nworld!"));
+
+    /* UTF-8 safe truncation: "a" (1B) + U+4E2D (3B: E4 B8 AD) + "b" (1B) = 5B */
+    const char utf8_s[] = { 'a', (char)0xE4, (char)0xB8, (char)0xAD, 'b' };
+    assert_eq(5u, term_utf8_truncate_len(utf8_s, 5u, 5u));
+    assert_eq(4u, term_utf8_truncate_len(utf8_s, 5u, 4u));
+    assert_eq(1u, term_utf8_truncate_len(utf8_s, 5u, 3u));
+    assert_eq(1u, term_utf8_truncate_len(utf8_s, 5u, 2u));
+    assert_eq(1u, term_utf8_truncate_len(utf8_s, 5u, 1u));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_init_blank),
     TEST_ENTRY(test_write_glyph),
@@ -526,6 +635,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_invalid_utf8_bytes_sanitized_to_space),
     TEST_ENTRY(test_alt_screen_preserves_cursor_across_xtsave),
     TEST_ENTRY(test_sgr_colors_and_attributes),
+    TEST_ENTRY(test_osc52_bel_st_empty_and_query_reject),
+    TEST_ENTRY(test_osc52_invalid_base64_and_ctrl_abort),
+    TEST_ENTRY(test_selection_extract_and_utf8_truncate),
 TEST_LIST_END
 
 int main() {

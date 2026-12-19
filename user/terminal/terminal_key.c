@@ -65,6 +65,23 @@ bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t 
         break;
     }
 
+    /* 2b. Clipboard shortcuts: exact Ctrl+Shift (no Alt) before plain Ctrl. */
+    if ((mods & TERM_MOD_CTRL) != 0u &&
+        (mods & TERM_MOD_SHIFT) != 0u &&
+        (mods & TERM_MOD_ALT) == 0u) {
+        char base = (char)gui_ps2_scancode_to_ascii(sc, 0, 0);
+        if (base == 'c' || base == 'v') {
+            if (ev->action != WM_KEY_DOWN) {
+                /* Swallow WM_KEY_REPEAT without leaking Ctrl+C/V to PTY. */
+                return false;
+            }
+            out->action = (base == 'c') ? TERM_KEY_ACTION_COPY : TERM_KEY_ACTION_PASTE;
+            out->len = 0u;
+            out->send_sigint = false;
+            return true;
+        }
+    }
+
     /* 3. Ctrl combinations (libgui sets codepoint=0 when Ctrl is held). */
     if ((mods & TERM_MOD_CTRL) != 0u) {
         char base = (char)gui_ps2_scancode_to_ascii(sc, 0, 0);

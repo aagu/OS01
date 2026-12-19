@@ -18,6 +18,13 @@
 #define TERM_ATTR_BOLD    0x01u
 #define TERM_ATTR_REVERSE 0x02u
 
+/* Maximum decoded OSC 52 clipboard payload bytes (matches WM_CLIPBOARD_MAX_BYTES). */
+#define TERM_OSC52_MAX_DECODED 3840u
+/* Lazy heap-allocated OSC 52 accumulator capacity (selector + ';' + Base64). */
+#define TERM_OSC52_BUF_CAP     5400u
+
+typedef void (*term_osc52_cb_t)(const uint8_t *data, size_t len, void *ctx);
+
 typedef struct {
     uint8_t  glyph;     // 0 = blank
     uint8_t  attrs;     // TERM_ATTR_*
@@ -62,6 +69,17 @@ typedef struct {
     uint32_t utf8_cp;
     uint8_t  utf8_rem;
 
+    // OSC 52 accumulator (lazy heap-allocated on first "52;" sequence)
+    char           *osc_buf;
+    size_t          osc_len;
+    size_t          osc_cap;
+    bool            osc_overflow;
+    bool            osc_is_dcs;
+    uint8_t         osc_hdr[4];
+    uint8_t         osc_hdr_len;
+    term_osc52_cb_t on_osc52;
+    void           *osc_ctx;
+
     // Active SGR state
     uint32_t cur_fg;
     uint32_t cur_bg;
@@ -89,12 +107,29 @@ int term_core_resize(term_core_t *t, int rows, int cols);
 // once, and on a zero-initialized (never-inited) core.
 void term_core_free(term_core_t *t);
 
+// Register an optional callback invoked on valid OSC 52 clipboard write sequences.
+void term_core_set_osc52_cb(term_core_t *t, term_osc52_cb_t cb, void *ctx);
+
 // Feed one output byte through the VT100 parser.  Returns true if any
 // cell changed or the cursor moved (caller may want to flush).
 bool term_core_input(term_core_t *t, uint8_t c);
 
 // Pointer to the ACTIVE buffer (main or alt), flat [rows * cols].
 term_cell_t *term_core_screen(term_core_t *t);
+
+// Extract text from the active screen buffer between normalized endpoints
+// (start_row, start_col) .. (end_row, end_col) inclusive. Blank glyphs become
+// spaces, trailing spaces on each line are trimmed, lines are joined with '\n',
+// and the result is bounded to max_bytes (returns byte count, NUL-terminates
+// if out has room).
+size_t term_core_extract_selection(const term_core_t *t,
+                                   int start_row, int start_col,
+                                   int end_row, int end_col,
+                                   char *out, size_t max_bytes);
+
+// Return the largest prefix length <= max_bytes of UTF-8 byte sequence s[0..len)
+// that does not split a multi-byte UTF-8 codepoint.
+size_t term_utf8_truncate_len(const char *s, size_t len, size_t max_bytes);
 
 // Dirty-cell queries for the renderer.
 bool term_core_is_dirty(term_core_t *t, int row, int col);

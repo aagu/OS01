@@ -567,6 +567,86 @@ TEST_FUNC(test_wm_render_damage_bridge_merge_terminates)
     term_core_free(&core);
 }
 
+
+TEST_FUNC(test_key_clipboard_shortcuts_and_ctrl_c_negative)
+{
+    term_key_result_t res;
+
+    /* Ctrl+Shift+C (scancode 0x2E) -> COPY, len=0, send_sigint=false */
+    wm_evt_key_t csc = make_key(0x2Eu, 0u, TERM_MOD_LCTRL | TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&csc, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_COPY);
+    assert_eq(res.len, 0u);
+    assert_false(res.send_sigint);
+
+    /* Ctrl+Shift+V (scancode 0x2F) -> PASTE, len=0, send_sigint=false */
+    wm_evt_key_t csv = make_key(0x2Fu, 0u, TERM_MOD_RCTRL | TERM_MOD_RSHIFT, 1u);
+    assert_true(term_key_translate(&csv, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_PASTE);
+    assert_eq(res.len, 0u);
+    assert_false(res.send_sigint);
+
+    /* WM_KEY_REPEAT on Ctrl+Shift+C/V must be swallowed without leaking to PTY */
+    wm_evt_key_t csc_rep = csc;
+    csc_rep.action = WM_KEY_REPEAT;
+    assert_false(term_key_translate(&csc_rep, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+    assert_eq(res.len, 0u);
+    assert_false(res.send_sigint);
+
+    wm_evt_key_t csv_rep = csv;
+    csv_rep.action = WM_KEY_REPEAT;
+    assert_false(term_key_translate(&csv_rep, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+
+    /* Ctrl+Shift+Alt+C must NOT trigger COPY */
+    wm_evt_key_t csac = make_key(0x2Eu, 0u, TERM_MOD_LCTRL | TERM_MOD_LSHIFT | TERM_MOD_LALT, 1u);
+    assert_true(term_key_translate(&csac, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+
+    /* Plain Ctrl+C (no Shift) must still emit 0x03 + send_sigint=true */
+    wm_evt_key_t cc = make_key(0x2Eu, 0u, TERM_MOD_LCTRL, 1u);
+    assert_true(term_key_translate(&cc, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+    assert_eq(res.len, 1u);
+    assert_eq(res.bytes[0], 0x03u);
+    assert_true(res.send_sigint);
+}
+
+TEST_FUNC(test_wm_render_selection_reverse_video)
+{
+    init_test_font();
+    term_core_t core; memset(&core, 0, sizeof(core));
+    term_core_init(&core, 2, 4);
+    core.cursor_visible = false;
+    const uint32_t W = 4u * TEST_FONT_W;
+    const uint32_t H = 2u * TEST_FONT_H;
+
+    term_wm_render_t r;
+    assert_true(term_wm_render_init(&r, &g_font.hdr, &core, W, H,
+                                    FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+
+    feed_str(&core, "ABCD");
+    term_wm_render_flush(&r);
+    /* Row 1 of glyph 'B' (col 1) is 0xFF (all FG pixels). */
+    assert_eq(r.shadow[1u * W + 1u * TEST_FONT_W], FG_COLOR);
+
+    /* Select col 1..2 on row 0 -> cell (0,1) flips FG<->BG. */
+    term_wm_render_set_selection(&r, true, 0, 1, 0, 2);
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[1u * W + 1u * TEST_FONT_W], BG_COLOR);
+    /* Unselected col 0 stays FG_COLOR. */
+    assert_eq(r.shadow[1u * W + 0u * TEST_FONT_W], FG_COLOR);
+
+    /* Clear selection -> restores FG_COLOR. */
+    term_wm_render_set_selection(&r, false, 0, 0, 0, 0);
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[1u * W + 1u * TEST_FONT_W], FG_COLOR);
+
+    term_wm_render_free(&r);
+    term_core_free(&core);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_key_printable_and_focus_guard),
     TEST_ENTRY(test_key_special_and_vt100_nav),
@@ -579,6 +659,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_wm_render_scroll_and_bounds_clipping),
     TEST_ENTRY(test_wm_render_two_phase_resize_padding_and_oom),
     TEST_ENTRY(test_wm_render_damage_bridge_merge_terminates),
+    TEST_ENTRY(test_key_clipboard_shortcuts_and_ctrl_c_negative),
+    TEST_ENTRY(test_wm_render_selection_reverse_video),
 TEST_LIST_END
 
 int main(void)

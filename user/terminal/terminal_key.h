@@ -19,15 +19,23 @@
 #define TERM_MOD_CTRL   (TERM_MOD_LCTRL  | TERM_MOD_RCTRL)
 #define TERM_MOD_ALT    (TERM_MOD_LALT   | TERM_MOD_RALT)
 
+typedef enum {
+    TERM_KEY_ACTION_NONE  = 0,
+    TERM_KEY_ACTION_COPY  = 1,
+    TERM_KEY_ACTION_PASTE = 2,
+} term_key_action_t;
+
 typedef struct {
-    uint8_t bytes[16];
-    size_t  len;
-    bool    send_sigint; /* true for Ctrl+C so caller can deliver SIGINT to fg pgrp */
+    uint8_t           bytes[16];
+    size_t            len;
+    bool              send_sigint; /* true for Ctrl+C so caller can deliver SIGINT to fg pgrp */
+    term_key_action_t action;      /* local terminal action (e.g. Ctrl+Shift+C/V) */
 } term_key_result_t;
 
-/* Translate a libwm key event into VT100/ASCII bytes for the PTY master.
- * Returns true if at least one byte was produced (out->len > 0), false if
- * the event should be ignored (unfocused, key release, pure modifier, etc.). */
+/* Translate a libwm key event into VT100/ASCII bytes for the PTY master or a
+ * local terminal action.  Returns true if at least one byte was produced
+ * (out->len > 0) or a local action was triggered (out->action != NONE), false
+ * if the event should be ignored (unfocused, key release, pure modifier, etc.). */
 bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t *out);
 
 #endif /* _TERMINAL_KEY_H */

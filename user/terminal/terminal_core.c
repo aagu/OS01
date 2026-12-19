@@ -4,7 +4,8 @@
 // host-testable.  Behaviour must match the original parser:
 //   CSI A/B/C/D (cursor), K (clear line), J (clear screen), H (home),
 //   ?25h/?25l (cursor visibility) + \n \r \b \t and printable glyphs.
-// NEW: \e[?1049h / \e[?1049l alternate-screen protocol (dual buffer).
+// NEW: \e[?1049h / \e[?1049l alternate-screen protocol (dual buffer),
+//      OSC 52 clipboard write (strict RFC 4648 Base64, query rejected).
 //
 // Screen buffers are dynamically allocated in term_core_init() to match the
 // real framebuffer dimensions; all access is via flat index (row * cols + col).
@@ -133,6 +134,127 @@ static void apply_sgr(term_core_t *t)
             }
         }
     }
+}
+
+/* ── Strict RFC 4648 Base64 decoder & OSC 52 dispatch ─────────────── */
+
+static int b64_val(uint8_t c)
+{
+    if (c >= 'A' && c <= 'Z') return (int)(c - 'A');
+    if (c >= 'a' && c <= 'z') return (int)(c - 'a' + 26);
+    if (c >= '0' && c <= '9') return (int)(c - '0' + 52);
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static bool is_ascii_ws(uint8_t c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/* Decode RFC 4648 Base64 (ignoring ASCII whitespace).
+ * Rejects any non-alphabet character, misplaced '=', non-multiple-of-4 length,
+ * or decoded size exceeding max_out. */
+static bool base64_decode_strict(const char *src, size_t src_len,
+                                 uint8_t *out, size_t max_out, size_t *out_len)
+{
+    uint32_t quad[4];
+    int qlen = 0;
+    int pad_count = 0;
+    bool finished = false;
+    size_t written = 0u;
+
+    for (size_t i = 0u; i < src_len; ++i) {
+        uint8_t c = (uint8_t)src[i];
+        if (is_ascii_ws(c)) continue;
+        if (finished) return false;
+
+        if (c == '=') {
+            if (qlen < 2) return false;
+            quad[qlen++] = 0u;
+            pad_count++;
+            if (qlen == 4) {
+                finished = true;
+            }
+        } else {
+            if (pad_count > 0) return false;
+            int v = b64_val(c);
+            if (v < 0) return false;
+            quad[qlen++] = (uint32_t)v;
+        }
+
+        if (qlen == 4) {
+            uint32_t v = (quad[0] << 18) | (quad[1] << 12) | (quad[2] << 6) | quad[3];
+            size_t emit = (size_t)(3 - pad_count);
+            if (written + emit > max_out) return false;
+            out[written++] = (uint8_t)((v >> 16) & 0xFFu);
+            if (emit >= 2u) out[written++] = (uint8_t)((v >> 8) & 0xFFu);
+            if (emit >= 3u) out[written++] = (uint8_t)(v & 0xFFu);
+            qlen = 0;
+            pad_count = 0;
+        }
+    }
+
+    if (qlen != 0) return false;
+    *out_len = written;
+    return true;
+}
+
+static void osc52_dispatch(term_core_t *t)
+{
+    if (!t || !t->on_osc52 || t->osc_is_dcs || t->osc_overflow) return;
+    if (t->osc_hdr_len != 3u || memcmp(t->osc_hdr, "52;", 3u) != 0) return;
+    if (!t->osc_buf) return;
+
+    /* Format after "52;": <selector>;<payload> */
+    const char *buf = t->osc_buf;
+    size_t len = t->osc_len;
+    size_t semi = 0u;
+    bool found = false;
+    for (size_t i = 0u; i < len; ++i) {
+        if (buf[i] == ';') {
+            semi = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) return;
+
+    /* Selector must be empty or consist solely of 'c', 'p', 's'. */
+    for (size_t i = 0u; i < semi; ++i) {
+        char sc = buf[i];
+        if (sc != 'c' && sc != 'p' && sc != 's') return;
+    }
+
+    const char *pay = buf + semi + 1u;
+    size_t pay_len = len - (semi + 1u);
+
+    /* Trim leading/trailing ASCII whitespace to check for '?' or empty clear. */
+    size_t start = 0u;
+    while (start < pay_len && is_ascii_ws((uint8_t)pay[start])) start++;
+    size_t end = pay_len;
+    while (end > start && is_ascii_ws((uint8_t)pay[end - 1u])) end--;
+
+    size_t trimmed_len = end - start;
+    if (trimmed_len == 0u) {
+        t->on_osc52((const uint8_t *)"", 0u, t->osc_ctx);
+        return;
+    }
+    if (trimmed_len == 1u && pay[start] == '?') {
+        /* Silently reject clipboard read queries (prevent exfiltration). */
+        return;
+    }
+
+    uint8_t *decoded = (uint8_t *)malloc(TERM_OSC52_MAX_DECODED);
+    if (!decoded) return;
+
+    size_t out_len = 0u;
+    if (base64_decode_strict(pay + start, trimmed_len, decoded,
+                             TERM_OSC52_MAX_DECODED, &out_len)) {
+        t->on_osc52(decoded, out_len, t->osc_ctx);
+    }
+    free(decoded);
 }
 
 static void clamp_cursor(term_core_t *t)
@@ -284,11 +406,78 @@ void term_core_free(term_core_t *t)
     free(t->main_buf); t->main_buf = NULL;
     free(t->alt_buf);  t->alt_buf  = NULL;
     free(t->dirty);    t->dirty    = NULL;
+    free(t->osc_buf);  t->osc_buf  = NULL;
+    t->osc_len = 0u;
+    t->osc_cap = 0u;
+}
+
+void term_core_set_osc52_cb(term_core_t *t, term_osc52_cb_t cb, void *ctx)
+{
+    if (!t) return;
+    t->on_osc52 = cb;
+    t->osc_ctx = ctx;
 }
 
 term_cell_t *term_core_screen(term_core_t *t)
 {
     return t->alt_active ? t->alt_buf : t->main_buf;
+}
+
+size_t term_utf8_truncate_len(const char *s, size_t len, size_t max_bytes)
+{
+    if (!s || max_bytes == 0u) return 0u;
+    if (len <= max_bytes) return len;
+    size_t i = max_bytes;
+    while (i > 0u && ((uint8_t)s[i] & 0xC0u) == 0x80u) {
+        i--;
+    }
+    return i;
+}
+
+size_t term_core_extract_selection(const term_core_t *t,
+                                   int start_row, int start_col,
+                                   int end_row, int end_col,
+                                   char *out, size_t max_bytes)
+{
+    if (!t || !out || max_bytes == 0u || t->rows <= 0 || t->cols <= 0) return 0u;
+    const term_cell_t *buf = t->alt_active ? t->alt_buf : t->main_buf;
+    if (!buf) return 0u;
+
+    start_row = clamp_i(start_row, 0, t->rows - 1);
+    end_row   = clamp_i(end_row,   0, t->rows - 1);
+    start_col = clamp_i(start_col, 0, t->cols - 1);
+    end_col   = clamp_i(end_col,   0, t->cols - 1);
+
+    if (start_row > end_row || (start_row == end_row && start_col > end_col)) {
+        int tr = start_row; start_row = end_row; end_row = tr;
+        int tc = start_col; start_col = end_col; end_col = tc;
+    }
+
+    size_t pos = 0u;
+    for (int r = start_row; r <= end_row && pos < max_bytes; ++r) {
+        int c0 = (r == start_row) ? start_col : 0;
+        int c1 = (r == end_row)   ? end_col   : (t->cols - 1);
+
+        int last_nonblank = c0 - 1;
+        for (int c = c1; c >= c0; --c) {
+            uint8_t g = buf[r * t->cols + c].glyph;
+            if (g != 0u && g != (uint8_t)' ') {
+                last_nonblank = c;
+                break;
+            }
+        }
+
+        for (int c = c0; c <= last_nonblank && pos < max_bytes; ++c) {
+            uint8_t g = buf[r * t->cols + c].glyph;
+            out[pos++] = (char)(g != 0u ? g : (uint8_t)' ');
+        }
+
+        if (r < end_row && pos < max_bytes) {
+            out[pos++] = '\n';
+        }
+    }
+
+    return pos;
 }
 
 bool term_core_is_dirty(term_core_t *t, int row, int col)
@@ -350,13 +539,48 @@ bool term_core_input(term_core_t *t, uint8_t c)
     }
     if (t->csi_state == CS_OSC) {
         if (c == 0x07) {
+            osc52_dispatch(t);
             t->csi_state = CS_NORMAL;
-        } else if (c == 0x1b) {
+            return false;
+        }
+        if (c == 0x1b) {
             t->csi_state = CS_OSC_ESC;
+            return false;
+        }
+        if (c < 0x20u && c != 0x09u && c != 0x0Au && c != 0x0Du) {
+            /* Unexpected control byte: abort OSC immediately to avoid swallowing output. */
+            t->osc_overflow = true;
+            t->osc_len = 0u;
+            t->csi_state = CS_NORMAL;
+            return false;
+        }
+        if (!t->osc_is_dcs && !t->osc_overflow) {
+            if (t->osc_hdr_len < 3u) {
+                t->osc_hdr[t->osc_hdr_len++] = c;
+                if (t->osc_hdr_len == 3u) {
+                    if (memcmp(t->osc_hdr, "52;", 3u) != 0) {
+                        t->osc_overflow = true;
+                    } else if (!t->osc_buf) {
+                        t->osc_buf = (char *)malloc(TERM_OSC52_BUF_CAP);
+                        if (t->osc_buf) {
+                            t->osc_cap = TERM_OSC52_BUF_CAP;
+                        } else {
+                            t->osc_overflow = true;
+                        }
+                    }
+                }
+            } else if (t->osc_buf && t->osc_len < t->osc_cap) {
+                t->osc_buf[t->osc_len++] = (char)c;
+            } else {
+                t->osc_overflow = true;
+            }
         }
         return false;
     }
     if (t->csi_state == CS_OSC_ESC) {
+        if (c == '\\') {
+            osc52_dispatch(t);
+        }
         t->csi_state = CS_NORMAL;
         return false;
     }
@@ -373,6 +597,10 @@ bool term_core_input(term_core_t *t, uint8_t c)
         }
         if (c == ']' || c == 'P') {
             t->csi_state = CS_OSC;
+            t->osc_len = 0u;
+            t->osc_overflow = false;
+            t->osc_hdr_len = 0u;
+            t->osc_is_dcs = (c == 'P');
             return false;
         }
         if (c == '(' || c == ')' || c == '*' || c == '+') {
