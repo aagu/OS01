@@ -1243,7 +1243,15 @@ $(TEST_BLD)/user_stack_build_a64_production.o: \
 # Aggregated user VM range + AArch64 user image/stack suite (@os01-test link: user-vm-stack-suite)
 LINK_CFLAGS_user-vm-stack-suite = $(USER_VM_HOST_CFLAGS) -pthread
 LINK_LDFLAGS_user-vm-stack-suite = -pthread
-LINK_GROUP_user-vm-stack-suite := $(LINK_GROUP_aarch64-user-image-stack)
+LINK_GROUP_user-vm-stack-suite := \
+    $(LINK_GROUP_user-vm) \
+    $(TEST_BLD)/aarch64_user_image_production.o \
+    $(TEST_BLD)/aarch64_user_elf_production.o \
+    $(TEST_BLD)/elf_layout_a64_production.o \
+    $(TEST_BLD)/user_stack_a64_production.o \
+    $(TEST_BLD)/elf_load_a64_production.o \
+    $(TEST_BLD)/elf_pie_a64_production.o \
+    $(TEST_BLD)/user_stack_build_a64_production.o
 
 # ── AArch64 cross-core IPI remote mm/TLB quiesce engine ─────────
 MM_QUIESCE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) \

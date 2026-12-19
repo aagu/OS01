@@ -1395,7 +1395,11 @@ $(TEST_BLD)/itimer_protocol_sync.o: $(TEST_MOCK)/itimer_protocol_sync.c \
 
 # Aggregated itimer math + protocol suite (@os01-test link: itimer-suite)
 LINK_CFLAGS_itimer-suite = $(ITIMER_PROTO_CFLAGS)
-LINK_GROUP_itimer-suite := $(LINK_GROUP_itimer-protocol)
+LINK_GROUP_itimer-suite := \
+    $(TEST_BLD)/itimer_protocol_timer.o \
+    $(TEST_BLD)/itimer_protocol_tick.o \
+    $(TEST_BLD)/itimer_protocol_itimer.o \
+    $(TEST_BLD)/itimer_protocol_sync.o
 LINK_LDFLAGS_itimer-suite = -lpthread
 
 # ── Dynamic cpumask_t unit tests (remove-nr-cpus Task 1) ────────

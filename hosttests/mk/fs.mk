@@ -698,4 +698,12 @@ LINK_CFLAGS_fs-ipc-suite = $(UNIX_SOCKET_HOST_CFLAGS)
 LINK_LDFLAGS_fs-ipc-suite := -Wl,--gc-sections
 LINK_GROUP_fs-ipc-suite := \
 	$(TEST_BLD)/flock_production.o \
-	$(LINK_GROUP_unix-socket)
+	$(TEST_BLD)/unix_socket_production.o \
+	$(TEST_BLD)/unix_poll_production.o \
+	$(TEST_BLD)/fd_install_file_production.o \
+	$(TEST_BLD)/fd_install_socket_production.o \
+	$(TEST_BLD)/fd_install_pty_production.o \
+	$(TEST_BLD)/fd_install_wait_production.o \
+	$(VFS_APPEND_LINK_STUB_OBJ) \
+	$(TEST_BLD)/sched_resource_production.o \
+	$(TEST_BLD)/fd_install_stubs.o

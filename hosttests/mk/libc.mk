@@ -212,6 +212,11 @@ $(LIBC_API_MANIFEST): $(TESTS_DIR)/scripts/audit_libc_api.py
 
 
 # test_libc_api — generated via link: metadata (see mk/generated/test-link-rules.mk)
+$(LIBC_API_PROBE_DIR):
+	@mkdir -p $@
+
+$(TEST_BLD)/test_libc_api.o: $(LIBC_API_MANIFEST)
+$(TEST_BLD)/test_libc_api.elf: | $(LIBC_API_PROBE_DIR)
 LINK_CFLAGS_libc-api = $(HOST_CFLAGS) $(OS01_LIBC_PREFIX_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK) -I$(TEST_BLD) -DOS01_API_CC='"$(HOST_CC)"' -DOS01_API_CXX='"$(HOST_CXX)"' -DOS01_API_NM='"$(NM_TOOL)"' -DOS01_API_INCLUDE_DIR='"$(LIBC_INC_DIR)"' -DOS01_API_PROBE_DIR='"$(LIBC_API_PROBE_DIR)"' -DOS01_API_PREFIX_DEFS='"$(OS01_LIBC_PREFIX_DEFS)"' -DOS01_API_PREFIXED_OBJS='"$(OS01_LIBC_PREFIX_OBJS)"'
 LINK_GROUP_libc-api = $(OS01_LIBC_PREFIX_OBJS)
 

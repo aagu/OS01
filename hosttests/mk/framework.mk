@@ -148,7 +148,11 @@ $(TEST_BLD)/timekeeping_production.o: $(TESTS_DIR)/kernel/time/timekeeping.c \
 
 # Aggregated CPU features + timekeeping suite (@os01-test link: cpu-time-suite)
 LINK_CFLAGS_cpu-time-suite = $(KERNEL_INC) $(FRAMEWORK_INC)
-LINK_GROUP_cpu-time-suite := $(LINK_GROUP_cpu-features) $(LINK_GROUP_timekeeping)
+LINK_GROUP_cpu-time-suite := \
+	$(TEST_BLD)/cpu_features_production.o \
+	$(TEST_BLD)/x86_cpu_features_production.o \
+	$(TEST_BLD)/aarch64_cpu_features_production.o \
+	$(TEST_BLD)/timekeeping_production.o
 
 # itimer pure math helpers (header-only)
 

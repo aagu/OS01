@@ -810,10 +810,24 @@ $(TEST_BLD)/device_pm_production.o: $(TESTS_DIR)/kernel/device/pm.c
 # Aggregated UDM suite (@os01-test link: udm-suite)
 LINK_CFLAGS_udm-suite = $(BOOT_HOST_CFLAGS)
 LINK_GROUP_udm-suite := \
-    $(LINK_GROUP_udm-buses) \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(TEST_BLD)/usb_bus_production.o \
+    $(TEST_BLD)/virtio_bus_production.o \
+    $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
+    $(TEST_BLD)/pci_match_production.o \
+    $(TEST_BLD)/pci_platform_production.o \
+    $(LIBC_OBJS) \
     $(TEST_BLD)/device_class_production.o \
     $(TEST_BLD)/device_inspect_production.o \
-    $(TEST_BLD)/device_pm_production.o
+    $(TEST_BLD)/device_pm_production.o \
+    $(TEST_BLD)/device_boot_production.o \
+    $(TEST_BLD)/blockdev_production.o \
+    $(TEST_BLD)/bcache_production.o \
+    $(TEST_BLD)/bcache_wait.o \
+    $(TEST_BLD)/arch6_bcache_runtime.o
 
 
 # UDM Task 4: VirtIO MMIO block device UDM binding
@@ -913,7 +927,19 @@ $(TEST_BLD)/q8b_sdhci_production.o: \
 # Aggregated SDHCI / SD-card / Q8B SDCC2 suite (@os01-test link: sdhci-suite)
 LINK_CFLAGS_sdhci-suite = $(SDHCI_HOST_CFLAGS)
 LINK_LDFLAGS_sdhci-suite = -lpthread
-LINK_GROUP_sdhci-suite := $(LINK_GROUP_q8b-sdhci)
+LINK_GROUP_sdhci-suite := \
+    $(TEST_BLD)/sdhci_production.o \
+    $(TEST_BLD)/sd_card_production.o \
+    $(TEST_BLD)/q8b_rpmh_production.o \
+    $(TEST_BLD)/q8b_sdhci_production.o \
+    $(TEST_BLD)/q8b_platform_res_production.o \
+    $(TEST_BLD)/blockdev_production.o \
+    $(TEST_BLD)/bcache_production.o \
+    $(TEST_BLD)/bcache_wait.o \
+    $(TEST_BLD)/arch6_bcache_runtime.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(LIBC_OBJS)
 
 
 # Architecture-neutral fan core driver
@@ -983,5 +1009,22 @@ $(TEST_BLD)/serial_udm_geni_production.o: $(TESTS_DIR)/kernel/driver/uart_geni.c
 
 # Aggregated serial suite (@os01-test link: serial-suite)
 LINK_CFLAGS_serial-suite = $(SERIAL_UDM_HOST_CFLAGS)
-LINK_GROUP_serial-suite := $(LINK_GROUP_serial-udm)
+LINK_GROUP_serial-suite := \
+    $(TEST_BLD)/serial_udm_production.o \
+    $(TEST_BLD)/serial_udm_core_production.o \
+    $(TEST_BLD)/serial_udm_ns16550_production.o \
+    $(TEST_BLD)/serial_udm_pl011_production.o \
+    $(TEST_BLD)/serial_udm_geni_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_class_production.o \
+    $(TEST_BLD)/device_inspect_production.o \
+    $(TEST_BLD)/device_pm_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(TEST_BLD)/pci_bus_production.o \
+    $(TEST_BLD)/pci_core_production.o \
+    $(TEST_BLD)/pci_bar_production.o \
+    $(TEST_BLD)/pci_match_production.o \
+    $(TEST_BLD)/pci_platform_production.o \
+    $(LIBC_OBJS) \
+    $(TEST_BLD)/mock_kernel.o
 
