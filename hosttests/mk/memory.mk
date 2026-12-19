@@ -429,70 +429,22 @@ $(TEST_BLD)/test_early_arena_exhaust.elf: $(TEST_BLD)/test_early_arena_exhaust.o
 
 .PHONY: test-early-arena
 test-early-arena: $(TEST_BLD)/test_early_arena.elf $(TEST_BLD)/test_early_arena_exhaust.elf \
-    $(TEST_BLD)/test_arena_layout_chain.elf \
-    $(TEST_BLD)/test_arena_2gib_boundary.elf \
-    $(TEST_BLD)/test_arena_candidate_slab_bytes.elf \
+    $(TEST_BLD)/test_arena_suite.elf \
     $(TEST_BLD)/test_arena_table_base_shift.elf
 	$(TEST_BLD)/test_early_arena.elf
 	$(TEST_BLD)/test_early_arena_exhaust.elf
-	$(TEST_BLD)/test_arena_layout_chain.elf
-	$(TEST_BLD)/test_arena_2gib_boundary.elf
-	$(TEST_BLD)/test_arena_candidate_slab_bytes.elf
+	$(TEST_BLD)/test_arena_suite.elf
 	$(TEST_BLD)/test_arena_table_base_shift.elf
 
-$(TEST_BLD)/test_arena_layout_chain.o: $(TEST_CASES)/test_arena_layout_chain.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_arena_layout_chain.elf: $(TEST_BLD)/test_arena_layout_chain.o \
+# Aggregated early_arena suite (layout_chain + 2gib_boundary + candidate_slab_bytes, 12 cases)
+LINK_CFLAGS_arena-suite = $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC)
+LINK_GROUP_arena-suite := \
 		$(TEST_BLD)/device_window_production.o \
 		$(TEST_BLD)/early_arena_production.o \
 		$(TEST_BLD)/pmm_production.o \
 		$(TEST_BLD)/pmm_arch_arm_production.o \
 		$(TEST_BLD)/aarch64_ram_map_stub.o \
 		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
-
-$(TEST_BLD)/test_arena_2gib_boundary.o: $(TEST_CASES)/test_arena_2gib_boundary.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_arena_2gib_boundary.elf: $(TEST_BLD)/test_arena_2gib_boundary.o \
-		$(TEST_BLD)/device_window_production.o \
-		$(TEST_BLD)/early_arena_production.o \
-		$(TEST_BLD)/pmm_production.o \
-		$(TEST_BLD)/pmm_arch_arm_production.o \
-		$(TEST_BLD)/aarch64_ram_map_stub.o \
-		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
-
-$(TEST_BLD)/test_arena_candidate_slab_bytes.o: $(TEST_CASES)/test_arena_candidate_slab_bytes.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm.h \
-		$(TESTS_DIR)/kernel/include/memory/pmm_boot.h \
-		$(TESTS_DIR)/kernel/include/memory/memory_map.h \
-		$(TESTS_DIR)/kernel/include/memory/slab.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_arena_candidate_slab_bytes.elf: $(TEST_BLD)/test_arena_candidate_slab_bytes.o \
-		$(TEST_BLD)/device_window_production.o \
-		$(TEST_BLD)/early_arena_production.o \
-		$(TEST_BLD)/pmm_production.o \
-		$(TEST_BLD)/pmm_arch_arm_production.o \
-		$(TEST_BLD)/aarch64_ram_map_stub.o \
-		$(TEST_BLD)/pmm_boot_production.o
-	$(HOST_CC) -o $@ $^
 
 $(TEST_BLD)/test_arena_table_base_shift.o: $(TEST_CASES)/test_arena_table_base_shift.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/early_arena.h \
