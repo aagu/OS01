@@ -6897,19 +6897,6 @@
       "requires": []
     },
     {
-      "id": "test_elf_validate",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_elf_validate.c",
-      "subject": "hosttests/cases/test_elf_validate.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_exception_trace",
       "layer": "host",
       "subsystem": "intr",
@@ -7039,19 +7026,6 @@
       "link": "fat32-atomic-rename",
       "source": "hosttests/cases/test_fat32_atomic_rename.c",
       "subject": "fat32-atomic-rename",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_fat32_basic",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_fat32_basic.c",
-      "subject": "hosttests/cases/test_fat32_basic.c",
       "scope": "core",
       "requires": []
     },
@@ -7321,6 +7295,40 @@
       ],
       "source": "hosttests/cases/test_framework_suite.c",
       "subject": "test-framework-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_fs_basic_suite",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "fs-basic-suite",
+      "subcases": [
+        "test_vfs_case_insensitive",
+        "test_vfs_readdir_root",
+        "test_vfs_read_file",
+        "test_vfs_path_tokenizer_simple",
+        "test_vfs_path_tokenizer_root",
+        "test_vfs_path_tokenizer_relative",
+        "test_vfs_path_tokenizer_trailing_slash",
+        "test_vfs_readdir_all_entries",
+        "test_fat32_cluster_to_sector",
+        "test_fat32_next_cluster_eoc",
+        "test_fat32_mount_validation",
+        "test_fat32_root_dir_empty",
+        "test_fat32_next_cluster_chain",
+        "test_elf_validate_valid",
+        "test_elf_validate_bad_magic",
+        "test_elf_validate_not_64bit",
+        "test_elf_validate_big_endian",
+        "test_elf_validate_truncated"
+      ],
+      "source": "hosttests/cases/test_fs_basic_suite.c",
+      "subject": "fs-basic-suite",
       "scope": "core",
       "requires": []
     },
@@ -10669,19 +10677,6 @@
       "source": "qemutests/test_verify_published_image.py",
       "subject": "qemutests/test_verify_published_image.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_vfs_basic",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_vfs_basic.c",
-      "subject": "hosttests/cases/test_vfs_basic.c",
-      "scope": "core",
       "requires": []
     },
     {

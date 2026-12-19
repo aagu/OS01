@@ -222,6 +222,12 @@ $(TEST_BLD)/test_framework_suite.o: $(TEST_CASES)/test_framework_suite.c
 $(TEST_BLD)/test_framework_suite.elf: $(TEST_BLD)/test_framework_suite.o $(LINK_GROUP_test-framework-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_test-framework-suite) -o $@ $^
 
+$(TEST_BLD)/test_fs_basic_suite.o: $(TEST_CASES)/test_fs_basic_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-basic-suite)),$(LINK_CFLAGS_fs-basic-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_fs_basic_suite.elf: $(TEST_BLD)/test_fs_basic_suite.o $(LINK_GROUP_fs-basic-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_fs-basic-suite) -o $@ $^
+
 $(TEST_BLD)/test_fs_ipc_suite.o: $(TEST_CASES)/test_fs_ipc_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-ipc-suite)),$(LINK_CFLAGS_fs-ipc-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

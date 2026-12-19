@@ -62,12 +62,9 @@ LINK_GROUP_fs-memfd-append-suite := \
 test-vfs-append test-memfd-seals: $(TEST_BLD)/test_fs_memfd_append_suite.elf
 	$<
 
-# Basic VFS & FAT32 tests
-$(TEST_BLD)/test_vfs_basic.elf: $(TEST_BLD)/test_vfs_basic.o $(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -o $@ $^
-
-$(TEST_BLD)/test_fat32_basic.elf: $(TEST_BLD)/test_fat32_basic.o $(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -o $@ $^
+# Aggregated basic VFS, FAT32 & ELF validate suite
+LINK_CFLAGS_fs-basic-suite = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) $(LIBC_INC)
+LINK_GROUP_fs-basic-suite := $(LIBC_OBJS) $(MOCK_OBJS)
 
 # Full VFS mock infrastructure
 VFS_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
@@ -187,10 +184,6 @@ $(TEST_BLD)/test_vfs_dcache.elf: $(TEST_BLD)/test_vfs_dcache.o \
 		$(TEST_BLD)/rwlock.o \
 		$(LIBC_OBJS) $(MOCK_OBJS)
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-# ELF validate test
-$(TEST_BLD)/test_elf_validate.elf: $(TEST_BLD)/test_elf_validate.o $(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -o $@ $^
 
 # ELF layout validator
 ELF_LAYOUT_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
