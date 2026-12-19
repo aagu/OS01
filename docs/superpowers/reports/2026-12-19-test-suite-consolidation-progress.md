@@ -155,7 +155,7 @@
 
 ### 4.5 续会话第二批（聚合首簇 + 收尾回归）
 
-- **`test-syscall` 实机补跑：183/183 PASS（exit 0）**——§3.5 回归清单又闭环一项。
+- **`test-syscall` 实机补跑：183/183 PASS（exit 0）**、**`KERNEL_SELFTEST=1 test-kernel-selftest` 实机补跑：PASS（exit 0）**——§3.5 回归清单两项闭环（均真实 QEMU）。
 - **聚合簇可行性盘点**：handoff §3.4.4 清单逐一核实——framework.mk 三件套中两个是 exit-status 契约（`test_page_table_runner` 故意失败验证退出码、`test_bootinfo_abi` 自带 main + `framework: none`），按 plan「exit-status 保持独立」**不可聚合**；fs.mk poll 四件套各自定义同名生产符号的**不同语义 mock**（`kfree`/`kmalloc` 跟踪计数/失败注入/透传三种、wait_queue 真实出队 vs no-op），聚合需先把 mock 参数化为运行时开关（长任务，非机械合并）。程序化扫描（同 cflags+同 LINK_GROUP+共享框架+无 mock 重定义+非 exit-status）全场只找出一个真正低风险簇。
 - **首簇落地（`39594d70`）**：`test_percpu_layout` + `test_vmm_semantic_header` → **`test_mm_header_suite`（11 cases，2 → 1）**。节顺序是契约：vmm 公共头隔离检查必须先于任何私有 arch 头 include，percpu 段的 include 排在其后。无共享可变状态（NULL setup），保留 `framework: none`。场景 `sched.percpu.layout` / `memory.vmm.semantic_header` 经 `primary.subcase` 重指向套件并记录 `distinct_risk`。验证：catalog 零漂移、check-scenarios 495、audit-test-overlap、`SHUFFLE=42` PASS、catalog 导出 11 个 subcase。**host 条目 306 → 305，TEST_BINS 301 → 300**。
 - **§3.2 runner 审计已入 §4.4**（6 套件已上 MachineSession，约 20 个 runner 模块待迁）。
