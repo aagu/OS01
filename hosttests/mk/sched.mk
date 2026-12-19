@@ -1073,9 +1073,13 @@ $(TEST_BLD)/boot3_test_task_init.o: $(TEST_CASES)/test_boot_task_init.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/boot3_userspace_production.o: $(TESTS_DIR)/kernel/init/userspace.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(TEST_BLD)/test_boot_task_init.elf: \
 		$(TEST_BLD)/boot3_test_task_init.o \
-		$(TEST_BLD)/boot5_userspace_production.o
+		$(TEST_BLD)/boot3_userspace_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 # ── BOOT-5 Task 2: initial spawn placement & publication ─────────
