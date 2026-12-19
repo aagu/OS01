@@ -32,7 +32,7 @@ Phase 1、Phase 2（除 §3.1）、Phase 3.2、Phase 4.1/4.4、Phase 5.1/5.2 已
 | `08e576b7` | `test_net_lwip_suite`（16 例） | `net_device` + `net_lwip` |
 
 **最近一次全量验证**（`1d038f05` 时）：`make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host` 306/306 PASS；`make test-harness` 90 模块中 3 个因陈旧引用失败，已在 `ac1522c3` 修复并单独复验通过。
-**之后新增的 3 个套件（`7783f1d1`、`c103db27`、`08e576b7`）只做了单套件验证，尚未重跑全量 `test-host` / `test-harness`**——接手后第一件事先跑一遍。
+**之后新增的 3 个套件（`7783f1d1`、`c103db27`、`08e576b7`）已在 `08e576b7` 上重跑全量 `make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：303 个二进制全部 PASS、退出码 0（输出中的 `ERROR: kernel selftest ...` 是 `test_kernel_selftest_result.py` 的负向用例，属预期）。`make test-harness` 在这 3 个套件之后尚未重跑。**
 
 ## 3. 未实施完毕的内容
 
@@ -99,7 +99,7 @@ Phase 1、Phase 2（除 §3.1）、Phase 3.2、Phase 4.1/4.4、Phase 5.1/5.2 已
 
 ## 4. 已知风险 / 未验证项
 
-1. 新增的 3 个套件（`gfx_libgfx`、`fb_state`、`net_lwip`）未跑全量 `test-host`。
+1. 新增的 3 个套件（`gfx_libgfx`、`fb_state`、`net_lwip`）已通过全量 `test-host`（303/303），但 `test-harness` 尚未复跑（需确认没有 harness 测试硬编码了 `test_gfx_client` / `test_gfx_primitives` / `test_fb_state` / `test_display_owner` / `test_net_device` / `test_net_lwip` 等旧名）。
 2. `TEST_MANIFEST` 收敛（47→25）在真实 QEMU 下的整套回归**未跑**；只通过了解析期与 harness 单测。
 3. `.github/workflows/ci.yml` 与 `config/test-ci-schedule.json` 当前 `check_ci_schedule` 通过，但没有核对合并后的套件在 PR/Nightly 的耗时预算。
 4. 进度报告中 `host` 条目口径（306 ELF / 309 目录项）在后续合并后已变，最终需以 `config/test-catalog.json` 重算。
@@ -107,7 +107,7 @@ Phase 1、Phase 2（除 §3.1）、Phase 3.2、Phase 4.1/4.4、Phase 5.1/5.2 已
 
 ## 5. 建议的接手顺序
 
-1. `git status` 确认干净 → 全量 `make test-host` + `make test-harness`，先确认 §2 的 3 个新套件无回归并提交（如需）。
+1. `git status` 确认干净 → 跑 `make test-harness`（`test-host` 已通过），重点 grep 旧测试名在 `qemutests/`、`tools/` 中的残留引用。
 2. 决定 §3.1 三个开关的去留（建议先做 `ARCH6_FSSTRESS_TEST`，最简单），按用户约束一步删除宏。
 3. 做 §3.4 的 `link:` 元数据化（最大收益），目标把 `.mk` 压到 `< 1,500` 行，同时继续聚合到 80–120 个二进制。
 4. 做 §3.2 / §3.3（需先逐个 runner 核实）。
