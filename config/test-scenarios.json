@@ -12095,9 +12095,10 @@
         "Lock contention or stale lock recovery fails"
       ],
       "primary": {
-        "source": "hosttests/cases/test_ospkg_core.c",
-        "selector": "test_ospkg_core",
-        "evidence": "PASS: test_ospkg_core",
+        "source": "hosttests/cases/test_ospkg_suite.c",
+        "selector": "test_ospkg_suite",
+        "subcase": "test_semver",
+        "evidence": "PASS: test_ospkg_suite",
         "layer": "host"
       },
       "supporting": [],
@@ -12123,9 +12124,10 @@
         "Rollback fails to restore previous version or leaves stale backup"
       ],
       "primary": {
-        "source": "hosttests/cases/test_ospkg_txn.c",
-        "selector": "test_ospkg_txn",
-        "evidence": "PASS: test_ospkg_txn",
+        "source": "hosttests/cases/test_ospkg_suite.c",
+        "selector": "test_ospkg_suite",
+        "subcase": "test_ospkg_txn",
+        "evidence": "PASS: test_ospkg_suite",
         "layer": "host"
       },
       "supporting": [],
