@@ -426,6 +426,12 @@ $(TEST_BLD)/test_sched_fork.o: $(TEST_CASES)/test_sched_fork.c
 $(TEST_BLD)/test_sched_fork.elf: $(TEST_BLD)/test_sched_fork.o $(LINK_GROUP_sched-fork)
 	$(HOST_CC) $(LINK_LDFLAGS_sched-fork) -o $@ $^
 
+$(TEST_BLD)/test_sched_wait_futex_suite.o: $(TEST_CASES)/test_sched_wait_futex_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_standalone)),$(LINK_CFLAGS_standalone),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_sched_wait_futex_suite.elf: $(TEST_BLD)/test_sched_wait_futex_suite.o $(LINK_GROUP_standalone)
+	$(HOST_CC) $(LINK_LDFLAGS_standalone) -o $@ $^
+
 $(TEST_BLD)/test_sdhci_suite.o: $(TEST_CASES)/test_sdhci_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sdhci-suite)),$(LINK_CFLAGS_sdhci-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

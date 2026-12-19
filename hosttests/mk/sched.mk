@@ -160,13 +160,7 @@ $(TEST_BLD)/libc_resource_production.o: $(TESTS_DIR)/libc/resource/resource.c
 # descriptor installation) is built by hosttests/mk/fs.mk — it links the
 # production descriptor-installation objects.
 
-# Standalone wait test
-$(TEST_BLD)/test_wait_basic.elf: $(TEST_BLD)/test_wait_basic.o
-	$(HOST_CC) -o $@ $<
-
-# Standalone exact-address futex test
-$(TEST_BLD)/test_futex_exact.elf: $(TEST_BLD)/test_futex_exact.o
-	$(HOST_CC) -o $@ $<
+# Wait queue, completion & futex exact suite is declared via @os01-test (link: standalone)
 
 # Sync primitive test — compiles the real rwlock/seqlock implementations.
 $(TEST_BLD)/test_sync_primitives.o: $(TEST_CASES)/test_sync_primitives.c

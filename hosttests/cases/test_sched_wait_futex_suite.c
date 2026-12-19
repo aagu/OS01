@@ -1,25 +1,16 @@
 /* @os01-test
- * id: test_wait_basic
+ * id: test_sched_wait_futex_suite
  * layer: host
  * subsystem: sched
  * timing: strict
- * tier: nightly
+ * tier: pr
+ * link: standalone
  * scenarios: []
  */
-/* test_wait_basic.c — unit tests for wait_queue + completion
- *
- * Self-contained: copies type definitions from kernel headers
- * rather than including them (avoids kernel include chain).
- *
- * Tests the pure-logic paths: init, wake_one, wake_all, complete.
- * wait_queue_sleep / wait_for_completion require schedule(),
- * which runs in QEMU — those are integration-tested by booting.
- */
-
-#include <stddef.h>
-#include <stdint.h>
-#include <stdbool.h>
+/* Aggregated wait_queue, completion, and exact-address futex host suite (12 cases). */
+#include "test_framework.h"
 #include <stdio.h>
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -294,23 +285,202 @@ static void test_complete_wakes_only_one(void)
  *  Runner
  * ═══════════════════════════════════════════════════════════ */
 
-int main(void)
+
+/* ── futex_exact cases ── */
+#define FUTEX_BUCKETS 64
+#define FX_TASK_RUNNING 0
+#define FX_TASK_INTERRUPTIBLE 1
+#define FX_TASK_UNINTERRUPTIBLE 2
+#define fx_container_of(ptr, type, member) ((type *)((char *)(ptr) - __builtin_offsetof(type, member)))
+typedef struct fx_list {
+    struct fx_list *next, *prev;
+} fx_list_t;
+
+static inline void fx_list_init(fx_list_t *e) { e->next = e; e->prev = e; }
+static inline int fx_list_is_empty(fx_list_t *e) { return e->next == e && e->prev == e; }
+static inline void __fx_list_add(fx_list_t *n, fx_list_t *p, fx_list_t *nx)
 {
-    printf("=== Test Runner: wait_queue + completion ===\n");
-
-    test_wq_init();
-    test_wq_wake_one_empty();
-    test_wq_wake_one_fifo();
-    test_wq_wake_all();
-    test_wq_wake_all_no_waiters();
-    test_completion_init();
-    test_complete_no_waiter();
-    test_complete_wakes_waiter();
-    test_complete_wakes_only_one();
-
-    printf("  Total: %d | Passed: %d | Failed: %d\n",
-           tests_run, tests_pass, tests_fail);
-    if (tests_fail == 0)
-        printf("  >>> ALL TESTS PASSED <<<\n");
-    return tests_fail ? 1 : 0;
+    nx->prev = n;
+    n->next = nx;
+    n->prev = p;
+    p->next = n;
 }
+static inline void fx_list_add_to_before(fx_list_t *h, fx_list_t *n) { __fx_list_add(n, h->prev, h); }
+static inline void fx_list_del_init(fx_list_t *e)
+{
+    e->prev->next = e->next;
+    e->next->prev = e->prev;
+    e->next = e;
+    e->prev = e;
+}
+
+#define fx_container_of(ptr, type, member) \
+    ((type *)((char *)(ptr) - __builtin_offsetof(type, member)))
+
+typedef struct mm_struct {
+    uint64_t *pgdir;
+} mm_t;
+
+typedef struct fx_task_struct {
+    int pid;
+    volatile int state;
+    mm_t *mm;
+    int woken_count;
+} fx_task_t;
+
+#define FUTEX_BUCKETS 64
+
+struct futex_bucket {
+    fx_list_t head;
+};
+
+struct futex_waiter {
+    fx_list_t node;
+    fx_task_t *task;
+    mm_t *mm;
+    uint64_t uaddr;
+    struct futex_bucket *bucket;
+    int woken;
+    int timed_out;
+};
+
+static struct futex_bucket g_buckets[FUTEX_BUCKETS];
+
+static void test_futex_init(void)
+{
+    for (int i = 0; i < FUTEX_BUCKETS; i++)
+        fx_list_init(&g_buckets[i].head);
+}
+
+static struct futex_bucket *test_futex_hash(mm_t *mm, uint64_t va)
+{
+    uint64_t key = (uint64_t)(uintptr_t)mm ^ (va >> 2) ^ (va >> 12);
+    return &g_buckets[key & (FUTEX_BUCKETS - 1)];
+}
+
+static int test_futex_wake_exact(mm_t *mm, uint64_t va, int val)
+{
+    if (val <= 0)
+        return 0;
+    struct futex_bucket *bucket = test_futex_hash(mm, va);
+    int woken = 0;
+    fx_list_t *node = bucket->head.next;
+    while (woken < val && node != &bucket->head) {
+        fx_list_t *next = node->next;
+        struct futex_waiter *w = fx_container_of(node, struct futex_waiter, node);
+        if (w->mm == mm && w->uaddr == va) {
+            fx_list_del_init(&w->node);
+            w->woken = 1;
+            w->task->woken_count++;
+            woken++;
+        }
+        node = next;
+    }
+    return woken;
+}
+
+static void test_futex_timeout_fire(struct futex_waiter *w)
+{
+    if (!fx_list_is_empty(&w->node)) {
+        fx_list_del_init(&w->node);
+        w->timed_out = 1;
+        w->task->woken_count++;
+    }
+}
+
+static void test_same_page_distinct_offsets_do_not_cross_wake(void)
+{
+    test_futex_init();
+    mm_t mm = { .pgdir = (uint64_t *)0x1000 };
+    fx_task_t t1 = { .pid = 10, .mm = &mm };
+    fx_task_t t2 = { .pid = 11, .mm = &mm };
+
+    /* Two addresses on the exact same 4 KiB page that collide in the same bucket. */
+    uint64_t va1 = 0x40001000ULL;
+    uint64_t va2 = 0x40001000ULL + (FUTEX_BUCKETS * 4ULL); /* same bucket, same page */
+
+    struct futex_bucket *b1 = test_futex_hash(&mm, va1);
+    struct futex_bucket *b2 = test_futex_hash(&mm, va2);
+    assert_eq((uintptr_t)b1, (uintptr_t)b2);
+
+    struct futex_waiter w1 = { .task = &t1, .mm = &mm, .uaddr = va1, .bucket = b1 };
+    struct futex_waiter w2 = { .task = &t2, .mm = &mm, .uaddr = va2, .bucket = b2 };
+    fx_list_init(&w1.node);
+    fx_list_init(&w2.node);
+    fx_list_add_to_before(&b1->head, &w1.node);
+    fx_list_add_to_before(&b2->head, &w2.node);
+
+    /* Waking va2 must wake ONLY t2, leaving t1 queued on va1. */
+    int n = test_futex_wake_exact(&mm, va2, 1);
+    assert_eq(n, 1);
+    assert_eq(t2.woken_count, 1);
+    assert_eq(w2.woken, 1);
+    assert_eq(t1.woken_count, 0);
+    assert_eq(w1.woken, 0);
+    assert_false(fx_list_is_empty(&w1.node));
+
+    /* Now waking va1 wakes t1. */
+    n = test_futex_wake_exact(&mm, va1, 1);
+    assert_eq(n, 1);
+    assert_eq(t1.woken_count, 1);
+    assert_eq(w1.woken, 1);
+    assert_true(fx_list_is_empty(&b1->head));
+}
+
+static void test_distinct_mm_same_va_do_not_cross_wake(void)
+{
+    test_futex_init();
+    mm_t mm1 = { .pgdir = (uint64_t *)0x1000 };
+    mm_t mm2 = { .pgdir = (uint64_t *)0x2000 };
+    fx_task_t t1 = { .pid = 20, .mm = &mm1 };
+    fx_task_t t2 = { .pid = 21, .mm = &mm2 };
+    uint64_t va = 0x50000040ULL;
+
+    struct futex_bucket *b1 = test_futex_hash(&mm1, va);
+    struct futex_bucket *b2 = test_futex_hash(&mm2, va);
+    struct futex_waiter w1 = { .task = &t1, .mm = &mm1, .uaddr = va, .bucket = b1 };
+    struct futex_waiter w2 = { .task = &t2, .mm = &mm2, .uaddr = va, .bucket = b2 };
+    fx_list_init(&w1.node);
+    fx_list_init(&w2.node);
+    fx_list_add_to_before(&b1->head, &w1.node);
+    fx_list_add_to_before(&b2->head, &w2.node);
+
+    assert_eq(test_futex_wake_exact(&mm1, va, 10), 1);
+    assert_eq(t1.woken_count, 1);
+    assert_eq(t2.woken_count, 0);
+}
+
+static void test_timeout_vs_wake_mutual_exclusion(void)
+{
+    test_futex_init();
+    mm_t mm = { .pgdir = (uint64_t *)0x1000 };
+    fx_task_t t = { .pid = 30, .mm = &mm };
+    uint64_t va = 0x60000080ULL;
+    struct futex_bucket *b = test_futex_hash(&mm, va);
+    struct futex_waiter w = { .task = &t, .mm = &mm, .uaddr = va, .bucket = b };
+    fx_list_init(&w.node);
+    fx_list_add_to_before(&b->head, &w.node);
+
+    /* Timeout fires first: waiter removed, timed_out set, later wake sees 0. */
+    test_futex_timeout_fire(&w);
+    assert_eq(w.timed_out, 1);
+    assert_eq(w.woken, 0);
+    assert_eq(t.woken_count, 1);
+    assert_eq(test_futex_wake_exact(&mm, va, 1), 0);
+}
+
+
+HOST_CASE(sched_wait_futex_suite, test_wq_init, NULL, test_wq_init, NULL);
+HOST_CASE(sched_wait_futex_suite, test_wq_wake_one_empty, NULL, test_wq_wake_one_empty, NULL);
+HOST_CASE(sched_wait_futex_suite, test_wq_wake_one_fifo, NULL, test_wq_wake_one_fifo, NULL);
+HOST_CASE(sched_wait_futex_suite, test_wq_wake_all, NULL, test_wq_wake_all, NULL);
+HOST_CASE(sched_wait_futex_suite, test_wq_wake_all_no_waiters, NULL, test_wq_wake_all_no_waiters, NULL);
+HOST_CASE(sched_wait_futex_suite, test_completion_init, NULL, test_completion_init, NULL);
+HOST_CASE(sched_wait_futex_suite, test_complete_no_waiter, NULL, test_complete_no_waiter, NULL);
+HOST_CASE(sched_wait_futex_suite, test_complete_wakes_waiter, NULL, test_complete_wakes_waiter, NULL);
+HOST_CASE(sched_wait_futex_suite, test_complete_wakes_only_one, NULL, test_complete_wakes_only_one, NULL);
+HOST_CASE(sched_wait_futex_suite, test_same_page_distinct_offsets_do_not_cross_wake, NULL, test_same_page_distinct_offsets_do_not_cross_wake, NULL);
+HOST_CASE(sched_wait_futex_suite, test_distinct_mm_same_va_do_not_cross_wake, NULL, test_distinct_mm_same_va_do_not_cross_wake, NULL);
+HOST_CASE(sched_wait_futex_suite, test_timeout_vs_wake_mutual_exclusion, NULL, test_timeout_vs_wake_mutual_exclusion, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
