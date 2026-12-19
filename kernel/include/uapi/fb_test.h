@@ -5,9 +5,10 @@
  * kernel/include/uapi/fb_test.h
  *
  * Test-only control ABI for the QEMU resolution switcher fault-injection
- * surface (spec §8).  This header is published ONLY in FB_RESOLUTION_TEST
- * builds: the production sysroot never installs it, no /dev/fbtest node
- * is registered, and no injection branch is compiled or linked.
+ * surface (spec §8).  The header is staged into every sysroot; the
+ * /dev/fbtest NODE is only registered by the resolution-test kernel, so
+ * in production userland opening the device simply fails.  The injection
+ * branches are compiled only in FB_RESOLUTION_TEST builds.
  *
  * The device is /dev/fbtest, driven by the guest helper
  * (user/test_resolution.c) and, for the terminal-ENOMEM hook, by

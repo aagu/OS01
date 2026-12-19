@@ -31,11 +31,13 @@ class KernelHeadersTest(unittest.TestCase):
         control = 'usr/include/uapi/fb_test.h'
         self.assertFalse((self.stage / private).exists(), result.stdout)
         self.assertNotIn(private, entries)
-        self.assertEqual((self.stage / control).is_file(), mode == 1)
-        self.assertEqual(control in entries, mode == 1)
-        if mode == 1:
-            self.assertEqual((self.stage / control).read_bytes(),
-                             (ROOT / 'kernel/include/uapi/fb_test.h').read_bytes())
+        # uapi/fb_test.h is staged unconditionally (the sysroot cache key
+        # must not depend on the resolution-test flavor); only the private
+        # injection hooks stay kernel-private.
+        self.assertTrue((self.stage / control).is_file())
+        self.assertIn(control, entries)
+        self.assertEqual((self.stage / control).read_bytes(),
+                         (ROOT / 'kernel/include/uapi/fb_test.h').read_bytes())
         self.assertTrue((self.stage / 'usr/include/uapi/fb.h').is_file())
 
     def test_clean_production_and_test_staging(self):

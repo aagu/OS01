@@ -313,6 +313,23 @@ CLI 直接按 `source` 推出单模块入口（`make test-harness HARNESS_MODULE
 内核自测、设备故障和 `FB_RESOLUTION_TEST` 保留在各自的测试构建中；独立的
 `OS01_TEST_GFX_PRESENT_AB` 仍是可选诊断，不进入普通镜像或日常门禁。
 
+**单故障宏退役的两个显式例外（TEST-2 Phase 2.3 裁决）。** 绝大多数单故障编译期宏已迁入
+`KTEST_FAILPOINT()` 并登记于 `qemutests/test_retired_build_flags.py`（denylist）；
+以下两个构建开关经裁决保留，理由记录如下：
+
+- **`FB_RESOLUTION_TEST`**：`/dev/fbtest` 是测试专用的 UAPI 控制设备，其故障注入是
+  **运行期、按 PID、一次性** 的（`user/test_resolution.c` 经 ioctl 布防，`terminal.elf`
+  在 prepare 路径消费一次 ENOMEM）——无法用启动期一次性布防的内核 `KTEST_FAILPOINT`
+  表达。这与保留的 `DRIVER_MODEL_FAULT` 变体开关同构：测试专用夹具设备只在测试变体
+  内核中链接。交叉层耦合已消除：`uapi/fb_test.h` 现无条件进 sysroot
+  （生产用户态 open `/dev/fbtest` 仅失败，不注册节点），`mk/components/sysroot.mk`
+  的内核头缓存键不再含任何测试 flavor。
+- **`CAPACITY_TEST`**：这是**容量/压力夹具**而非单故障宏——`-DOS01_NOFILE_CAPACITY=64`
+  静态决定 `files_struct` 内嵌数组的尺寸（`fd[]`/`fd_reserved[]`/`fd_flags[]`，
+  `kernel/include/fs/file.h`），运行期可调上限需要动态 fd 表重构（超出 TEST-2 范围）；
+  `poll64`/`block12`/`devfs40` 容量用例依赖编译期 64-fd 尺寸；把产品默认容量从 16 改为
+  64 是 UAPI 可见的 `RLIMIT_NOFILE` 行为变更，不属于测试体系收敛的授权范围。
+
 **CI 历史基线（2026-11-20 读取 GitHub Actions）。** 最近三次成功 PR：
 [11-20](https://github.com/aagu/OS01/actions/runs/44745773920)、
 [11-13](https://github.com/aagu/OS01/actions/runs/43348677936)、
