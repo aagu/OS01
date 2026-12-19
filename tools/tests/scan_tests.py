@@ -462,12 +462,16 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
     if host_dir.is_dir():
         for path in sorted(host_dir.glob("test_*.c")):
             rel = path.relative_to(root_path).as_posix()
+            text = path.read_text(encoding="utf-8")
             try:
-                manifests = parse_manifests(path.read_text(encoding="utf-8"))
+                manifests = parse_manifests(text)
             except ManifestError as exc:
                 raise ScanError(f"{rel}: {exc}") from exc
             if manifests:
+                subcases = scan_host_subcases(text)
                 for manifest in manifests:
+                    if subcases and "subcases" not in manifest:
+                        manifest["subcases"] = subcases
                     _record(manifest, rel)
             elif rel not in bridge_sources:
                 raise ScanError(f"unregistered host test without @os01-test or bridge entry: {rel}")
@@ -477,12 +481,16 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
     if qemu_dir.is_dir():
         for path in sorted(qemu_dir.glob("*.py")):
             rel = path.relative_to(root_path).as_posix()
+            text = path.read_text(encoding="utf-8")
             try:
-                manifests = parse_manifests(path.read_text(encoding="utf-8"))
+                manifests = parse_manifests(text)
             except ManifestError as exc:
                 raise ScanError(f"{rel}: {exc}") from exc
             if manifests:
+                subcases = scan_host_subcases(text)
                 for manifest in manifests:
+                    if subcases and "subcases" not in manifest:
+                        manifest["subcases"] = subcases
                     _record(manifest, rel)
             elif path.name.startswith("test_"):
                 if rel not in bridge_sources and rel not in ignored_sources:

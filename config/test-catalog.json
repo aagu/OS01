@@ -4394,19 +4394,6 @@
       "source": "hosttests/cases/test_aarch64_gic_target_probe.c"
     },
     {
-      "id": "test_aarch64_handoff_cache",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.aarch64_handoff_cache"
-      ],
-      "link": "aarch64-uefi-boot-memory",
-      "source": "hosttests/cases/test_aarch64_handoff_cache.c"
-    },
-    {
       "id": "test_aarch64_harness",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -4731,19 +4718,6 @@
       ],
       "link": "aarch64-topology-parse",
       "source": "hosttests/cases/test_aarch64_topology_parse.c"
-    },
-    {
-      "id": "test_aarch64_uefi_boot_memory",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.aarch64_memory"
-      ],
-      "link": "aarch64-uefi-boot-memory",
-      "source": "hosttests/cases/test_aarch64_uefi_boot_memory.c"
     },
     {
       "id": "test_aarch64_uefi_rp1_pci",
@@ -5315,6 +5289,31 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_boot_tick_handoff.c"
+    },
+    {
+      "id": "test_boot_uefi_aarch64_suite",
+      "layer": "host",
+      "subsystem": "boot",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "boot.uefi.aarch64_handoff_cache",
+        "boot.uefi.aarch64_memory"
+      ],
+      "link": "aarch64-uefi-boot-memory",
+      "subcases": [
+        "test_ctr_dminline_decode",
+        "test_unaligned_range_rounding",
+        "test_flush_all_handoff_regions_and_barriers",
+        "test_skip_absent_optional_regions",
+        "test_flush_external_ext_pages_and_bounds",
+        "test_flush_exact_kernel_spans_skips_holes",
+        "test_null_kernel_spans_and_zero_trampoline_safe",
+        "test_fw_dtb_readable_rules",
+        "test_early_mmio_map_safe_and_overlap_rules"
+      ],
+      "source": "hosttests/cases/test_boot_uefi_aarch64_suite.c"
     },
     {
       "id": "test_bootinfo_abi",
