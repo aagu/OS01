@@ -728,12 +728,13 @@ class M3ProbeProducerTests(unittest.TestCase):
         wrapper = root / "probe.c"
         # Reuse the existing MMU/IPI mocks, but execute the real inline
         # producer rather than copying its marker strings into Python.
-        fixture = ROOT / "hosttests/cases/test_aarch64_scratch_probe_logic.c"
+        fixture = ROOT / "hosttests/cases/test_vmm_standalone_suite.c"
         wrapper.write_text(
             '#define main probe_fixture_main\n'
             f'#include "{fixture}"\n'
             '#undef main\n'
             'int main(int argc, char **argv) {\n'
+            '  (void)probe_fixture_main;\n'
             '  if (argc > 1) test_ap_read_B_stale_fails();\n'
             '  else test_happy_path_two_cpus();\n'
             '  printf("%s", mock_log);\n'
