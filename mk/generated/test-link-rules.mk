@@ -666,23 +666,11 @@ $(TEST_BLD)/test_gic_probe.o: $(TEST_CASES)/test_gic_probe.c
 $(TEST_BLD)/test_gic_probe.elf: $(TEST_BLD)/test_gic_probe.o $(LINK_GROUP_gic-probe)
 	$(HOST_CC) $(LINK_LDFLAGS_gic-probe) -o $@ $^
 
-$(TEST_BLD)/test_gicv3_core.o: $(TEST_CASES)/test_gicv3_core.c
+$(TEST_BLD)/test_gicv3_suite.o: $(TEST_CASES)/test_gicv3_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-gicv3-core)),$(LINK_CFLAGS_aarch64-gicv3-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_gicv3_core.elf: $(TEST_BLD)/test_gicv3_core.o $(LINK_GROUP_aarch64-gicv3-core)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-gicv3-core) -o $@ $^
-
-$(TEST_BLD)/test_gicv3_its.o: $(TEST_CASES)/test_gicv3_its.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-gicv3-its)),$(LINK_CFLAGS_aarch64-gicv3-its),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_gicv3_its.elf: $(TEST_BLD)/test_gicv3_its.o $(LINK_GROUP_aarch64-gicv3-its)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-gicv3-its) -o $@ $^
-
-$(TEST_BLD)/test_gicv3_mpidr_ipi.o: $(TEST_CASES)/test_gicv3_mpidr_ipi.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-gicv3-ipi)),$(LINK_CFLAGS_aarch64-gicv3-ipi),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_gicv3_mpidr_ipi.elf: $(TEST_BLD)/test_gicv3_mpidr_ipi.o $(LINK_GROUP_aarch64-gicv3-ipi)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-gicv3-ipi) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gicv3-suite)),$(LINK_CFLAGS_gicv3-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_gicv3_suite.elf: $(TEST_BLD)/test_gicv3_suite.o $(LINK_GROUP_gicv3-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_gicv3-suite) -o $@ $^
 
 $(TEST_BLD)/test_gpt_bootdev.o: $(TEST_CASES)/test_gpt_bootdev.c
 	@mkdir -p $(TEST_BLD)
