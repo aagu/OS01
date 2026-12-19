@@ -10070,22 +10070,6 @@
       "requires": []
     },
     {
-      "id": "test_q8b_sdhci",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "driver.aarch64.q8b_sdhci"
-      ],
-      "link": "q8b-sdhci",
-      "source": "hosttests/cases/test_q8b_sdhci.c",
-      "subject": "q8b-sdhci",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_q8b_xhci_attach",
       "layer": "host",
       "subsystem": "drivers",
@@ -10378,34 +10362,41 @@
       "requires": []
     },
     {
-      "id": "test_sd_card",
+      "id": "test_sdhci_suite",
       "layer": "host",
       "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "driver.storage.sd_card"
+        "driver.storage.sdhci",
+        "driver.storage.sd_card",
+        "driver.aarch64.q8b_sdhci"
       ],
-      "link": "sd-card",
-      "source": "hosttests/cases/test_sd_card.c",
-      "subject": "sd-card",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_sdhci",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "driver.storage.sdhci"
+      "link": "sdhci-suite",
+      "subcases": [
+        "test_clock_and_caps_zero_fail_closed",
+        "test_1v8_takeover_and_broken_cd_quirk",
+        "test_r1b_busy_wait_and_error_recovery",
+        "test_unaligned_pio_read_write",
+        "test_adma2_12byte_descriptors_and_error_fallback",
+        "test_high_speed_cmd_reset_quirk_and_yield",
+        "test_sdhc_attach_io_chunking_and_shutdown",
+        "test_sdsc_csd_v1_and_naming",
+        "test_sdhc_high_speed_cmd6_switch_and_fallback",
+        "test_pwrctl_idempotent_and_combined_ack",
+        "test_reset_all_interleaves_pwrctl_and_gcc_zero_base_clock",
+        "test_attach_3v3_cold_pio_and_shutdown",
+        "test_attach_1v8_uhs_takeover_preserves_voltage_and_disables_dll",
+        "test_adma2_smmu_gating",
+        "test_cmd_db_lookup",
+        "test_rpmh_rsc_v27_and_v30_vrm",
+        "test_gcc_sdcc2_clock_switching_and_fallback",
+        "test_cold_3v3_vendor_spec_and_dll_cleanup",
+        "test_attach_3v3_cold_full_with_pmic_and_gcc"
       ],
-      "link": "sdhci",
-      "source": "hosttests/cases/test_sdhci.c",
-      "subject": "sdhci",
+      "source": "hosttests/cases/test_sdhci_suite.c",
+      "subject": "sdhci-suite",
       "scope": "core",
       "requires": []
     },
