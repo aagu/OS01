@@ -40,4 +40,17 @@
 #define AARCH64_USER_PIE_BIAS_END   (AARCH64_USER_PIE_BIAS_BASE + AARCH64_USER_PIE_BIAS_SPAN)
 #define AARCH64_USER_PIE_MAX_END    (AARCH64_USER_PIE_BIAS_END - UINT64_C(0x1000) + AARCH64_USER_PIE_LINK_END)
 
+/*
+ * ELF interpreter (ld.so) load window: a dedicated 64 MiB window of
+ * 4 KiB slots above the randomized stack window and below
+ * AARCH64_USER_MMAP_FLOOR.  The main PIE window lives inside the
+ * future brk heap range [main_end, USER_VM_HEAP_LIMIT); placing an
+ * interpreter there lets heap growth collide with its RO/RX leaves,
+ * so the interpreter gets its own disjoint window.
+ */
+#define AARCH64_USER_INTERP_BIAS_BASE UINT64_C(0x31000000)
+#define AARCH64_USER_INTERP_BIAS_BITS 14U
+#define AARCH64_USER_INTERP_BIAS_SPAN (UINT64_C(1) << (AARCH64_USER_INTERP_BIAS_BITS + 12U))
+#define AARCH64_USER_INTERP_BIAS_END  (AARCH64_USER_INTERP_BIAS_BASE + AARCH64_USER_INTERP_BIAS_SPAN)
+
 #endif /* _ARCH_AARCH64_USER_LAYOUT_H */

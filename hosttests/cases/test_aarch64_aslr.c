@@ -11,7 +11,8 @@
  * Host unit test for kernel/arch/aarch64/memory/aslr.c.
  * Verifies mmap_base & start_stack derivation bounds, 4 KiB alignment,
  * STRONG-only fail-closed behavior (-EAGAIN preserving existing values),
- * and NULL argument rejection (-EINVAL).
+ * NULL argument rejection (-EINVAL), and the dedicated ELF interpreter
+ * bias window staying disjoint from stack, heap PIE and mmap ranges.
  */
 
 #include "test_framework.h"
@@ -62,6 +63,15 @@ static void test_aarch64_aslr_derive_bounds(void)
     assert_eq(0ULL, stk_hi & 0xFFFULL);
     assert_true(stk_lo > AARCH64_USER_STACK_GUARD);
     assert_true(stk_hi + (uint64_t)AARCH64_PRODUCT_STACK_PAGES * 0x1000ULL <= 0x40000000ULL);
+
+    assert_eq(0ULL, AARCH64_USER_INTERP_BIAS_BASE & 0xFFFULL);
+    assert_true(AARCH64_USER_INTERP_BIAS_END > AARCH64_USER_INTERP_BIAS_BASE);
+    assert_true(AARCH64_USER_STACK_RND_END +
+                    (uint64_t)AARCH64_PRODUCT_STACK_PAGES * 0x1000ULL <=
+                AARCH64_USER_INTERP_BIAS_BASE);
+    assert_true(AARCH64_USER_INTERP_BIAS_END + AARCH64_USER_PIE_LINK_END <=
+                AARCH64_USER_MMAP_FLOOR);
+    assert_true(AARCH64_USER_INTERP_BIAS_BASE > AARCH64_USER_PIE_MAX_END);
 }
 
 static void test_aarch64_aslr_null_rejected(void)
@@ -69,6 +79,7 @@ static void test_aarch64_aslr_null_rejected(void)
     assert_eq(-EINVAL, aarch64_aslr_init_mmap_base(NULL));
     assert_eq(-EINVAL, aarch64_aslr_init_stack_base(NULL));
     assert_eq(-EINVAL, aarch64_aslr_get_pie_bias(NULL));
+    assert_eq(-EINVAL, aarch64_aslr_get_interp_bias(NULL));
 }
 
 static void test_aarch64_aslr_fail_closed_without_strong(void)
@@ -78,6 +89,7 @@ static void test_aarch64_aslr_fail_closed_without_strong(void)
     mm.mmap_base = 0x40000000ULL;
     mm.start_stack = AARCH64_USER_STACK_BASE;
     uint64_t pie_bias = 0x12345000ULL;
+    uint64_t interp_bias = 0x31005000ULL;
 
     g_strong_available = false;
     assert_eq(-EAGAIN, aarch64_aslr_init_mmap_base(&mm));
@@ -88,6 +100,9 @@ static void test_aarch64_aslr_fail_closed_without_strong(void)
 
     assert_eq(-EAGAIN, aarch64_aslr_get_pie_bias(&pie_bias));
     assert_eq(0x12345000ULL, pie_bias);
+
+    assert_eq(-EAGAIN, aarch64_aslr_get_interp_bias(&interp_bias));
+    assert_eq(0x31005000ULL, interp_bias);
 }
 
 static void test_aarch64_aslr_strong_randomizes_both(void)
@@ -96,9 +111,11 @@ static void test_aarch64_aslr_strong_randomizes_both(void)
     uint64_t mmaps[8];
     uint64_t stacks[8];
     uint64_t biases[8];
+    uint64_t interp_biases[8];
     int unique_mmap = 0;
     int unique_stack = 0;
     int unique_bias = 0;
+    int unique_interp = 0;
 
     for (int i = 0; i < 8; i++) {
         mm_t mm;
@@ -106,10 +123,12 @@ static void test_aarch64_aslr_strong_randomizes_both(void)
         mm.mmap_base = 0x40000000ULL;
         mm.start_stack = AARCH64_USER_STACK_BASE;
         uint64_t bias = 0;
+        uint64_t interp_bias = 0;
 
         assert_eq(0, aarch64_aslr_init_mmap_base(&mm));
         assert_eq(0, aarch64_aslr_init_stack_base(&mm));
         assert_eq(0, aarch64_aslr_get_pie_bias(&bias));
+        assert_eq(0, aarch64_aslr_get_interp_bias(&interp_bias));
 
         assert_eq(0ULL, mm.mmap_base & 0xFFFULL);
         assert_true(mm.mmap_base >= AARCH64_USER_MMAP_RND_BASE);
@@ -123,13 +142,23 @@ static void test_aarch64_aslr_strong_randomizes_both(void)
         assert_true(bias >= AARCH64_USER_PIE_BIAS_BASE);
         assert_true(bias < AARCH64_USER_PIE_BIAS_END);
 
+        assert_eq(0ULL, interp_bias & 0xFFFULL);
+        assert_true(interp_bias >= AARCH64_USER_INTERP_BIAS_BASE);
+        assert_true(interp_bias < AARCH64_USER_INTERP_BIAS_END);
+        assert_true(interp_bias >= AARCH64_USER_STACK_RND_END +
+                                     (uint64_t)AARCH64_PRODUCT_STACK_PAGES * 0x1000ULL);
+        assert_true(interp_bias + AARCH64_USER_PIE_LINK_END <=
+                    AARCH64_USER_MMAP_FLOOR);
+
         mmaps[i] = mm.mmap_base;
         stacks[i] = mm.start_stack;
         biases[i] = bias;
+        interp_biases[i] = interp_bias;
 
         bool seen_m = false;
         bool seen_s = false;
         bool seen_b = false;
+        bool seen_i = false;
         for (int j = 0; j < i; j++) {
             if (mmaps[j] == mmaps[i])
                 seen_m = true;
@@ -137,6 +166,8 @@ static void test_aarch64_aslr_strong_randomizes_both(void)
                 seen_s = true;
             if (biases[j] == biases[i])
                 seen_b = true;
+            if (interp_biases[j] == interp_biases[i])
+                seen_i = true;
         }
         if (!seen_m)
             unique_mmap++;
@@ -144,11 +175,14 @@ static void test_aarch64_aslr_strong_randomizes_both(void)
             unique_stack++;
         if (!seen_b)
             unique_bias++;
+        if (!seen_i)
+            unique_interp++;
     }
 
     assert_true(unique_mmap >= 7);
     assert_true(unique_stack >= 7);
     assert_true(unique_bias >= 7);
+    assert_true(unique_interp >= 7);
 }
 
 TEST_LIST_BEGIN

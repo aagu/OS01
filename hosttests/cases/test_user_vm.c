@@ -1821,6 +1821,81 @@ TEST_FUNC(test_brk_demand_oom_after_publish)
     destroy_mm(mm);
 }
 
+TEST_FUNC(test_brk_grow_rejects_foreign_leaf)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    uint64_t committed = HEAP_BASE + 2 * PAGE_4K_SIZE;
+    assert_eq((int64_t)committed, user_vm_brk(mm, committed));
+
+    /* Shape of an ELF interpreter leaf inside the heap window. */
+    uint64_t foreign_va = HEAP_BASE + 5 * PAGE_4K_SIZE;
+    uint64_t foreign_pa = alloc_4k_page();
+    assert_true(foreign_pa != 0);
+    write_page(foreign_pa, 0x5A);
+    assert_eq(0, user_vm_map_image_page(mm, foreign_va, foreign_pa,
+                                        VM_USER_RO | VM_NO_EXEC,
+                                        USER_VM_PAGE_ELF));
+
+    int allocs_before = user_vm_test_page_allocs();
+    int maps_before = user_vm_test_map_calls();
+    assert_eq(-ENOMEM, user_vm_brk(mm, HEAP_BASE + 8 * PAGE_4K_SIZE));
+    assert_eq((int64_t)committed, user_vm_brk(mm, 0));
+    assert_eq(allocs_before, user_vm_test_page_allocs());
+    assert_eq(maps_before, user_vm_test_map_calls());
+    vma_t *heap = NULL;
+    for (list_t *p = mm->vma_list.next; p != &mm->vma_list; p = p->next) {
+        vma_t *v = container_of(p, vma_t, list);
+        if (v->vm_flags & VMA_HEAP) {
+            heap = v;
+            break;
+        }
+    }
+    assert_not_null(heap);
+    assert_eq(committed, heap->vm_end);
+    assert_eq(1, user_vm_test_leaf_state(foreign_va));
+    assert_eq(foreign_pa, user_vm_test_leaf_pa(foreign_va));
+    assert_eq(0x5A, (int)((unsigned char *)Phy_To_Virt(foreign_pa))[0]);
+
+    /* A later shrink inside the committed range leaves it untouched. */
+    assert_eq((int64_t)(HEAP_BASE + PAGE_4K_SIZE),
+              user_vm_brk(mm, HEAP_BASE + PAGE_4K_SIZE));
+    assert_eq(1, user_vm_test_leaf_state(foreign_va));
+    assert_eq(foreign_pa, user_vm_test_leaf_pa(foreign_va));
+
+    destroy_mm(mm);
+}
+
+TEST_FUNC(test_brk_grow_rejects_foreign_stash)
+{
+    user_vm_test_reset();
+    mm_t *mm = new_mm(HEAP_BASE);
+    uint64_t committed = HEAP_BASE + PAGE_4K_SIZE;
+    assert_eq((int64_t)committed, user_vm_brk(mm, committed));
+
+    uint64_t foreign_va = HEAP_BASE + 2 * PAGE_4K_SIZE;
+    uint64_t foreign_pa = alloc_4k_page();
+    assert_true(foreign_pa != 0);
+    assert_eq(0, user_vm_map_image_page(mm, foreign_va, foreign_pa,
+                                        VM_USER_RO | VM_NO_EXEC,
+                                        USER_VM_PAGE_ELF));
+    uint64_t *root = aarch64_user_vm_root_va(mm);
+    assert_eq(0, arch_vmm_update_4k(root, foreign_pa, foreign_va,
+                                    VM_PROTNONE, NULL, NULL));
+    assert_eq(2, user_vm_test_leaf_state(foreign_va));
+
+    int allocs_before = user_vm_test_page_allocs();
+    int maps_before = user_vm_test_map_calls();
+    assert_eq(-ENOMEM, user_vm_brk(mm, HEAP_BASE + 4 * PAGE_4K_SIZE));
+    assert_eq((int64_t)committed, user_vm_brk(mm, 0));
+    assert_eq(allocs_before, user_vm_test_page_allocs());
+    assert_eq(maps_before, user_vm_test_map_calls());
+    assert_eq(2, user_vm_test_leaf_state(foreign_va));
+    assert_eq(foreign_pa, user_vm_test_leaf_pa(foreign_va));
+
+    destroy_mm(mm);
+}
+
 TEST_FUNC(test_brk_absent_tail_shrink_no_alloc)
 {
     user_vm_test_reset();
@@ -4098,6 +4173,8 @@ TEST_LIST_BEGIN    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
     TEST_ENTRY(test_brk_shrink_privatizes_shared_tail),
     TEST_ENTRY(test_brk_shrink_shared_tail_oom_preserves_state),
     TEST_ENTRY(test_brk_demand_oom_after_publish),
+    TEST_ENTRY(test_brk_grow_rejects_foreign_leaf),
+    TEST_ENTRY(test_brk_grow_rejects_foreign_stash),
     TEST_ENTRY(test_brk_absent_tail_shrink_no_alloc),
     TEST_ENTRY(test_prepare_copy_rejects_hole_without_allocating),
     TEST_ENTRY(test_prepare_copy_map_failure_preserves_three_sources),

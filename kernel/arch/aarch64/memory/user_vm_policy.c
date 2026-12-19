@@ -642,10 +642,21 @@ static void a64_heap_invariant_fail(void *ctxp, const char *reason)
     arch_user_vm_invariant(reason);
 }
 
+static bool a64_heap_range_occupied(void *ctxp, uint64_t start_va,
+                                    uint64_t end_va)
+{
+    struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
+    if (!ctx || start_va >= end_va)
+        return false;
+    return arch_user_vm_walk(ctx->root, start_va, end_va,
+                             stop_on_any_leaf_cb, NULL) != 0;
+}
+
 static const struct user_vm_heap_ops a64_heap_ops = {
     .mode = USER_VM_DEMAND,
     .heap_limit = USER_VM_HEAP_LIMIT,
     .vma_end_page_aligned = true,
+    .range_occupied = a64_heap_range_occupied,
     .query_tail = a64_heap_query_tail,
     .install_tail_cow = a64_heap_install_tail_cow,
     .zero_tail_bytes = a64_heap_zero_tail_bytes,

@@ -40,4 +40,13 @@ int aarch64_aslr_init_stack_base(mm_t *mm);
  */
 int aarch64_aslr_get_pie_bias(uint64_t *out_bias);
 
+/**
+ * Sample a 4 KiB-aligned ELF interpreter load bias in
+ * [AARCH64_USER_INTERP_BIAS_BASE, AARCH64_USER_INTERP_BIAS_END) using
+ * kernel_random_get_strong(). Fails closed with -EAGAIN (leaving
+ * *out_bias untouched) when STRONG entropy is unavailable, or -EINVAL
+ * if out_bias is NULL.
+ */
+int aarch64_aslr_get_interp_bias(uint64_t *out_bias);
+
 #endif /* _ARCH_AARCH64_ASLR_H */

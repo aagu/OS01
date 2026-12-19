@@ -138,6 +138,14 @@ int aarch64_aslr_get_pie_bias(uint64_t *out_bias)
     return 0;
 }
 
+int aarch64_aslr_get_interp_bias(uint64_t *out_bias)
+{
+    if (!out_bias)
+        return -EINVAL;
+    *out_bias = AARCH64_USER_INTERP_BIAS_BASE;
+    return 0;
+}
+
 #define AT_RANDOM_FILL 0xA0u
 
 void get_random_bytes(void *buf, size_t len)
