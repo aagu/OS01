@@ -825,30 +825,6 @@
       }
     },
     {
-      "id": "display.display.owner",
-      "owner": "host",
-      "component": "display",
-      "behavior": "display",
-      "trigger": "host runner invokes test_display_owner.elf",
-      "assertions": [
-        "test_display_owner passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_display_owner"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_display_owner.c",
-        "selector": "test_display_owner",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying display module owner behavior"
-      }
-    },
-    {
       "id": "sched.double.state_publish",
       "owner": "host",
       "component": "sched",
@@ -1150,30 +1126,6 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Primary host unit test verifying display module resolution_ioctl behavior"
-      }
-    },
-    {
-      "id": "display.fb.state",
-      "owner": "host",
-      "component": "display",
-      "behavior": "fb",
-      "trigger": "host runner invokes test_fb_state.elf",
-      "assertions": [
-        "test_fb_state passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_fb_state"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_fb_state.c",
-        "selector": "test_fb_state",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying display module state behavior"
       }
     },
     {
@@ -12644,6 +12596,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying display module client behavior",
         "distinct_risk": "Covers libgfx client lifecycle/errno/ioctl wrappers and Bresenham/sprite drawing primitives in one aggregated host suite."
+      }
+    },
+    {
+      "id": "display.fb.state_suite",
+      "owner": "host",
+      "component": "display",
+      "behavior": "fb_state_suite",
+      "trigger": "host runner invokes test_fb_state_suite.elf",
+      "assertions": [
+        "test_fb_state_suite passes all 33 internal test cases (fb_state, display_owner)"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_fb_state_suite"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_fb_state_suite.c",
+        "selector": "test_fb_state_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying display module owner behavior",
+        "distinct_risk": "Covers framebuffer state/mode transitions and display ownership coordinator in one aggregated host suite."
       }
     }
   ]
