@@ -624,15 +624,11 @@ jobs:
         run: |
           make -j"$(nproc)" test-qemu SUITE=driver-model
           make -j"$(nproc)" test-qemu SUITE=monitor
-          make -j"$(nproc)" test-qemu SUITE=boot-lifecycle
+          make -j"$(nproc)" test-qemu SUITE=boot-x86
           # Doom E2E suite (nightly/manual): requires external IWAD asset bridge
           if [ -n "$DOOM_IWAD_PATH" ]; then
             make -j"$(nproc)" DOOM_TEST=1 test-qemu SUITE=doom
           fi
-          make -j"$(nproc)" test-qemu SUITE=boot-irq-time
-          make -j"$(nproc)" test-qemu SUITE=boot-failure
-          make -j"$(nproc)" test-qemu SUITE=boot-contract
-          make -j"$(nproc)" test-qemu SUITE=boot-services
 
       - name: x86 guest nightly suites (core/misc)
         if: matrix.group == 'core'

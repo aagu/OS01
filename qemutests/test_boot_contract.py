@@ -403,7 +403,7 @@ class BuildContractStatic(unittest.TestCase):
 
     def test_catalog_and_scenario_registered(self) -> None:
         catalog_text = _read("mk/generated/test-dispatch.mk")
-        self.assertIn("boot-contract", catalog_text)
+        self.assertIn("boot-x86", catalog_text)
         scenarios_text = _read("config/test-scenarios.json")
         self.assertIn("boot-contract", scenarios_text)
 

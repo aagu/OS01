@@ -90,11 +90,7 @@ class TestSuiteCatalogContract(unittest.TestCase):
             "monitor",
             "terminal-present",
             "intr-x86",
-            "boot-lifecycle",
-            "boot-irq-time",
-            "boot-failure",
-            "boot-contract",
-            "boot-services",
+            "boot-x86",
             "gui",
             "gui-desktop",
         }
