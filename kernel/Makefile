@@ -738,15 +738,6 @@ endif
 # paths so production builds and selftest images stay fault-free.
 ifeq ($(ARCH),aarch64)
 # Sync fault probe retired — uses KTEST_FAILPOINT("aarch64.sync_fault").
-ifneq ($(strip $(AARCH64_SERROR_TEST)),)
-ifeq ($(AARCH64_SERROR_TEST),el1t)
-ALL_CFLAGS += -DAARCH64_SERROR_TEST=1 -DAARCH64_SERROR_TEST_ORIGIN_EL1T=1
-else ifeq ($(AARCH64_SERROR_TEST),el1h)
-ALL_CFLAGS += -DAARCH64_SERROR_TEST=1 -DAARCH64_SERROR_TEST_ORIGIN_EL1H=1
-else ifeq ($(AARCH64_SERROR_TEST),el0t)
-ALL_CFLAGS += -DAARCH64_SERROR_TEST=1 -DAARCH64_SERROR_TEST_ORIGIN_EL0T=1
-endif
-endif
 # The AArch64 port links the SAME fixed-number syscall table as the
 # other architectures, hiding every entry it does not serve: only the
 # four shared native entries (exit/getpid/getppid/clock_gettime) remain.

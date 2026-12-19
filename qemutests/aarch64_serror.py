@@ -266,6 +266,7 @@ def run_case(
             "-dtb", str(dtb_path),
             "-qmp", f"unix:{qmp_sock},server=on,wait=off",
             "-serial", "stdio", "-display", "none",
+            "-fw_cfg", f"name=opt/os01/test,string=ktest.fault=aarch64.serror.{origin}",
             "-no-reboot", "-no-shutdown",
         ]
 

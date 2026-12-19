@@ -109,7 +109,7 @@ $(eval $(call _aarch64_mode_gate,user-runtime,AARCH64_EL0_TEST AARCH64_SCHED_TES
 $(eval $(call _aarch64_mode_gate,sched-wake,AARCH64_SCHED_TEST))
 $(eval $(call _aarch64_mode_gate,sched-ap,AARCH64_SCHED_TEST))
 $(eval $(call _aarch64_mode_gate,lma-layout,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST))
-$(eval $(call _aarch64_mode_gate,serror,AARCH64_SERROR_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_EL0_TEST))
+$(eval $(call _aarch64_mode_gate,serror,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_EL0_TEST))
 ifneq ($(filter test-aarch64,$(MAKECMDGOALS)),)
 ifeq ($(MODE),sched)
 ifneq ($(filter 1,$(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
@@ -234,9 +234,9 @@ endef
 $(eval $(call _aarch64_prep,smp,1,))
 $(eval $(call _aarch64_prep,gic-spi,1,))
 $(eval $(call _aarch64_prep,sync-fault,1,))
-$(eval $(call _aarch64_prep,serror-el1t,1,AARCH64_SERROR_TEST=el1t))
-$(eval $(call _aarch64_prep,serror-el1h,1,AARCH64_SERROR_TEST=el1h))
-$(eval $(call _aarch64_prep,serror-el0t,1,AARCH64_SERROR_TEST=el0t))
+$(eval $(call _aarch64_prep,serror-el1t,1,))
+$(eval $(call _aarch64_prep,serror-el1h,1,))
+$(eval $(call _aarch64_prep,serror-el0t,1,))
 $(eval $(call _aarch64_prep,exception-trace-read,1,))
 $(eval $(call _aarch64_prep,exception-trace-bad-fp,1,))
 $(eval $(call _aarch64_prep,exception-trace-task,1,))
@@ -311,12 +311,12 @@ _test-aarch64-run-sync-fault:
 _test-aarch64-run-serror:
 	python3 qemutests/aarch64_serror.py \
 	  --timeout 60 \
-	  --el1t-image "$(call aarch64_variant_disk,serror-el1t)" \
-	  --el1t-elf "$(call aarch64_variant_kernel,serror-el1t)" \
-	  --el1h-image "$(call aarch64_variant_disk,serror-el1h)" \
-	  --el1h-elf "$(call aarch64_variant_kernel,serror-el1h)" \
-	  --el0t-image "$(call aarch64_variant_disk,serror-el0t)" \
-	  --el0t-elf "$(call aarch64_variant_kernel,serror-el0t)" \
+	  --el1t-image "$(BUILD_DIR)/image/selftest/disk.img" \
+	  --el1t-elf "$(BUILD_DIR)/kernel/selftest/kernel.elf" \
+	  --el1h-image "$(BUILD_DIR)/image/selftest/disk.img" \
+	  --el1h-elf "$(BUILD_DIR)/kernel/selftest/kernel.elf" \
+	  --el0t-image "$(BUILD_DIR)/image/selftest/disk.img" \
+	  --el0t-elf "$(BUILD_DIR)/kernel/selftest/kernel.elf" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" --qemu "$(AARCH64_QEMU)" \
 	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \
 	  --log-dir "$(OS01_ROOT)/test-results/aarch64-serror/$$(date -u +%Y%m%dT%H%M%S)-$$$$"

@@ -337,7 +337,7 @@ aarch64_el0_enter:
 .size aarch64_el0_enter, . - aarch64_el0_enter
 #endif
 
-#if AARCH64_SERROR_TEST
+#if defined(OS01_SELFTEST)
 .globl aarch64_serror_test_enter
 .type aarch64_serror_test_enter, %function
 aarch64_serror_test_enter:
