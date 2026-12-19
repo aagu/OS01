@@ -221,17 +221,8 @@ $(TEST_BLD)/bcm2712_mip_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/bcm2
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RP1_MIP_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_rp1-mip = $(RP1_MIP_HOST_CFLAGS) $(FRAMEWORK_INC)
-LINK_GROUP_rp1-mip := \
-    $(TEST_BLD)/rp1_mip_pcie_production.o \
-    $(TEST_BLD)/bcm2712_mip_production.o \
-    $(TEST_BLD)/gic_driver_mmio_trace.o \
-    $(TEST_BLD)/cpumask_production.o \
-    $(TEST_BLD)/cpumask_alloc_stub.o \
-    $(LIBC_OBJS)
-
 .PHONY: test-aarch64-bcm2712-mip
-test-aarch64-bcm2712-mip: $(TEST_BLD)/test_aarch64_bcm2712_mip.elf
+test-aarch64-bcm2712-mip: $(TEST_BLD)/test_rp1_mip_suite.elf
 	$<
 
 # BCM2712 MIP PCI MSI/MSI-X domain backend
@@ -288,23 +279,8 @@ $(TEST_BLD)/pci_msi_dispatch_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RP1_MIP_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_rp1-mip-msi = $(RP1_MIP_HOST_CFLAGS) $(FRAMEWORK_INC)
-LINK_GROUP_rp1-mip-msi := \
-    $(TEST_BLD)/bcm2712_mip_msi_production.o \
-    $(TEST_BLD)/bcm2712_mip_production.o \
-    $(TEST_BLD)/gicv2m_msi_mip_production.o \
-    $(TEST_BLD)/gic_spi_msi_production.o \
-    $(TEST_BLD)/pci_msi_mip_production.o \
-    $(TEST_BLD)/pci_msi_dispatch_production.o \
-    $(TEST_BLD)/pci_msi_table_production.o \
-    $(TEST_BLD)/rp1_mip_pcie_production.o \
-    $(TEST_BLD)/gic_driver_mmio_trace.o \
-    $(TEST_BLD)/cpumask_production.o \
-    $(TEST_BLD)/cpumask_alloc_stub.o \
-    $(LIBC_OBJS)
-
 .PHONY: test-aarch64-bcm2712-mip-msi
-test-aarch64-bcm2712-mip-msi: $(TEST_BLD)/test_aarch64_bcm2712_mip_msi.elf
+test-aarch64-bcm2712-mip-msi: $(TEST_BLD)/test_rp1_mip_suite.elf
 	$<
 
 # RP1 MSI-X interrupt service (Task 4)
@@ -318,18 +294,25 @@ $(TEST_BLD)/rp1_irq_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/rp1_irq.
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(RP1_MIP_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_rp1-irq = $(RP1_MIP_HOST_CFLAGS) $(FRAMEWORK_INC)
-LINK_GROUP_rp1-irq := \
+# Aggregated BCM2712 MIP + MSI + RP1 IRQ suite (@os01-test link: rp1-mip-suite)
+LINK_CFLAGS_rp1-mip-suite = $(RP1_MIP_HOST_CFLAGS) $(FRAMEWORK_INC)
+LINK_GROUP_rp1-mip-suite := \
     $(TEST_BLD)/rp1_irq_production.o \
-    $(TEST_BLD)/rp1_mip_pcie_production.o \
+    $(TEST_BLD)/bcm2712_mip_msi_production.o \
     $(TEST_BLD)/bcm2712_mip_production.o \
+    $(TEST_BLD)/gicv2m_msi_mip_production.o \
+    $(TEST_BLD)/gic_spi_msi_production.o \
+    $(TEST_BLD)/pci_msi_mip_production.o \
+    $(TEST_BLD)/pci_msi_dispatch_production.o \
+    $(TEST_BLD)/pci_msi_table_production.o \
+    $(TEST_BLD)/rp1_mip_pcie_production.o \
     $(TEST_BLD)/gic_driver_mmio_trace.o \
     $(TEST_BLD)/cpumask_production.o \
     $(TEST_BLD)/cpumask_alloc_stub.o \
     $(LIBC_OBJS)
 
 .PHONY: test-aarch64-rp1-irq
-test-aarch64-rp1-irq: $(TEST_BLD)/test_aarch64_rp1_irq.elf
+test-aarch64-rp1-irq: $(TEST_BLD)/test_rp1_mip_suite.elf
 	$<
 
 # RP1 console IRQ attach (Task 5)

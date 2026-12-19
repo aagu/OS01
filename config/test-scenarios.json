@@ -9825,7 +9825,7 @@
       "owner": "host",
       "component": "intr",
       "behavior": "aarch64",
-      "trigger": "host runner invokes test_aarch64_bcm2712_mip.elf",
+      "trigger": "host runner invokes test_rp1_mip_suite.elf",
       "assertions": [
         "test_aarch64_bcm2712_mip passes all internal assertions"
       ],
@@ -9834,9 +9834,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_bcm2712_mip.c",
-        "selector": "test_aarch64_bcm2712_mip",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_rp1_mip_suite.c",
+        "selector": "test_rp1_mip_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_inbound_window_borrow_program_and_conflicts"
       },
       "supporting": [],
       "overlap_decision": {
@@ -9849,7 +9850,7 @@
       "owner": "host",
       "component": "intr",
       "behavior": "aarch64",
-      "trigger": "host runner invokes test_aarch64_bcm2712_mip_msi.elf",
+      "trigger": "host runner invokes test_rp1_mip_suite.elf",
       "assertions": [
         "test_aarch64_bcm2712_mip_msi passes all internal assertions"
       ],
@@ -9858,9 +9859,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_bcm2712_mip_msi.c",
-        "selector": "test_aarch64_bcm2712_mip_msi",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_rp1_mip_suite.c",
+        "selector": "test_rp1_mip_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_supported_and_domain_selection"
       },
       "supporting": [],
       "overlap_decision": {
@@ -9897,7 +9899,7 @@
       "owner": "host",
       "component": "intr",
       "behavior": "aarch64",
-      "trigger": "host runner invokes test_aarch64_rp1_irq.elf",
+      "trigger": "host runner invokes test_rp1_mip_suite.elf",
       "assertions": [
         "test_aarch64_rp1_irq passes all internal assertions"
       ],
@@ -9906,9 +9908,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_rp1_irq.c",
-        "selector": "test_aarch64_rp1_irq",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_rp1_mip_suite.c",
+        "selector": "test_rp1_mip_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_two_sources_and_dispatch_order"
       },
       "supporting": [],
       "overlap_decision": {

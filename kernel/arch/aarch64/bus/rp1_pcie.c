@@ -497,3 +497,12 @@ int aarch64_rp1_msi_window_restore(const struct aarch64_rp1_irq_platform *p,
     win->programmed = false;
     return 0;
 }
+
+#ifdef OS01_HOST_TEST
+void aarch64_rp1_pcie_reset_for_test(void)
+{
+    for (size_t i = 0; i < BCM2712_EXTRA_WIN_COUNT; i++) {
+        s_extra_win_quarantined[i] = false;
+    }
+}
+#endif

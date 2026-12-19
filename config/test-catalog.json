@@ -4824,38 +4824,6 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_bcm2712_mip",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "intr.aarch64.bcm2712_mip"
-      ],
-      "link": "rp1-mip",
-      "source": "hosttests/cases/test_aarch64_bcm2712_mip.c",
-      "subject": "rp1-mip",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_bcm2712_mip_msi",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "intr.aarch64.bcm2712_mip_msi"
-      ],
-      "link": "rp1-mip-msi",
-      "source": "hosttests/cases/test_aarch64_bcm2712_mip_msi.c",
-      "subject": "rp1-mip-msi",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_aarch64_boot_layout",
       "layer": "host",
       "subsystem": "boot",
@@ -5172,22 +5140,6 @@
       "link": "rp1-eth",
       "source": "hosttests/cases/test_aarch64_rp1_eth.c",
       "subject": "rp1-eth",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_rp1_irq",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "intr.aarch64.rp1_msix"
-      ],
-      "link": "rp1-irq",
-      "source": "hosttests/cases/test_aarch64_rp1_irq.c",
-      "subject": "rp1-irq",
       "scope": "core",
       "requires": []
     },
@@ -9998,6 +9950,38 @@
       "source": "qemutests/test_retired_build_flags.py",
       "subject": "qemutests/test_retired_build_flags.py",
       "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "test_rp1_mip_suite",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "intr.aarch64.bcm2712_mip",
+        "intr.aarch64.bcm2712_mip_msi",
+        "intr.aarch64.rp1_msix"
+      ],
+      "link": "rp1-mip-suite",
+      "subcases": [
+        "test_inbound_window_borrow_program_and_conflicts",
+        "test_mip_slots_and_gic_spi_state",
+        "test_supported_and_domain_selection",
+        "test_msix_e2e_lifecycle_and_dispatch",
+        "test_spi_bind_errors_and_unbind_ownership",
+        "test_msix_table_mapping",
+        "test_coexistence_with_legacy_rp1_irq_and_window_borrow",
+        "test_multi_vector_msi_pow2_alignment_and_32bit_rejection",
+        "test_rollback_on_mip_write_failure_and_enospc",
+        "test_two_sources_and_dispatch_order",
+        "test_firmware_owner_and_rollbacks",
+        "test_release_and_coexistence"
+      ],
+      "source": "hosttests/cases/test_rp1_mip_suite.c",
+      "subject": "rp1-mip-suite",
+      "scope": "core",
       "requires": []
     },
     {
