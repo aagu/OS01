@@ -1782,6 +1782,70 @@ class SchedMakeContractTests(unittest.TestCase):
         self.assertNotIn("image/sched/", proc.stdout)
 
 
+class BootContractMakeOrderTests(unittest.TestCase):
+    """The shared boot matrix is serial-only and must stay serial under -j.
+
+    CI run 50451201561 invoked MODE=boot-contract with make -j; the
+    umbrella's sibling prerequisites raced the shared artifact/rootfs
+    builds and the normal disk.img.  Drive the real make graph in dry-run
+    mode with -j4 and pin the generated phase order.
+    """
+
+    TIMEOUT = 120
+
+    def test_boot_contract_matrix_stays_serial_under_j(self):
+        proc = subprocess.run(
+            ["make", "-n", "-j4", "PROFILE=aarch64-clang",
+             "test-aarch64", "MODE=boot-contract"],
+            cwd=str(ROOT), capture_output=True, text=True,
+            timeout=self.TIMEOUT)
+        self.assertEqual(
+            proc.returncode, 0,
+            f"make -n -j4 failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}")
+        out = proc.stdout
+        normal_image = str(ROOT / "build" / "aarch64-clang" /
+                           "image" / "disk.img")
+
+        def index(needle, *, last=False):
+            pos = out.rfind(needle) if last else out.find(needle)
+            self.assertGreaterEqual(
+                pos, 0, f"missing dry-run marker: {needle}")
+            return pos
+
+        markers = [
+            ("building the normal image",
+             index("building the normal image")),
+            ("normal image mkdisk",
+             index("mkdisk --output " + normal_image)),
+            ("normal hash before",
+             index("boot-contract-aarch64.normal.before")),
+            ("normal case 1cpu", index("case=normal cpus=1")),
+            ("normal case 4cpu", index("case=normal cpus=4")),
+            ("building reverse variant",
+             index("building the reverse variant")),
+            ("reverse rootfs build",
+             index("image/boot-contract-reverse/rootfs.manifest", last=True)),
+            ("reverse case", index("case=reverse cpus=2")),
+            ("building missing variant",
+             index("building the missing variant")),
+            ("missing rootfs build",
+             index("image/boot-contract-missing/rootfs.manifest", last=True)),
+            ("missing case", index("case=missing cpus=1")),
+            ("building cycle variant",
+             index("building the cycle variant")),
+            ("cycle rootfs build",
+             index("image/boot-contract-cycle/rootfs.manifest", last=True)),
+            ("cycle case", index("case=cycle cpus=1")),
+            ("normal hash after",
+             index("boot-contract-aarch64.normal.after")),
+        ]
+        for (prev_name, prev_pos), (name, pos) in zip(markers, markers[1:]):
+            self.assertLess(
+                prev_pos, pos,
+                f"boot-contract ordering violated: {prev_name}@{prev_pos} "
+                f"must precede {name}@{pos}")
+
+
 class LmaLayoutEvidenceTests(unittest.TestCase):
     """LMA Task 5 evidence fixtures for the direct runner's new modes.
 

@@ -165,12 +165,18 @@ _test-$(1)-normal-hash-check:
 .PHONY: _test-$(1)-normal-cases
 _test-$(1)-normal-cases:
 	$$(TEST_$(1)_NORMAL_LINES)
-# Prereq order is deliberate: normal image + hash FIRST, then the normal
+# Order is deliberate: normal image + hash FIRST, then the normal
 # matrix, then each fault variant (build + run), the hash re-check last.
-# Serial make only — the matrix depends on this strict ordering.
+# The umbrella drives each step with sequential recursive sub-makes
+# instead of sibling prerequisites: GNU make schedules sibling
+# prerequisites in parallel under -j, and concurrent variant builds race
+# the shared artifacts/rootfs and the normal image (CI 50451201561).
 .PHONY: $(or $(BM_UMBRELLA_$(1)),test-qemu-$(1))
-$(or $(BM_UMBRELLA_$(1)),test-qemu-$(1)): _test-$(1)-normal-image _test-$(1)-normal-cases $(foreach spec,$(filter variant:%,$(9)),_test-$(1)-variant-$(word 2,$(subst :, ,$(spec)))) _test-$(1)-normal-hash-check
-	@true
+$(or $(BM_UMBRELLA_$(1)),test-qemu-$(1)):
+	$$(MAKE) --no-print-directory _test-$(1)-normal-image
+	$$(MAKE) --no-print-directory _test-$(1)-normal-cases
+	$(foreach spec,$(filter variant:%,$(9)),$$(MAKE) --no-print-directory _test-$(1)-variant-$(word 2,$(subst :, ,$(spec))) || exit 1; )
+	$$(MAKE) --no-print-directory _test-$(1)-normal-hash-check
 endef
 
 BOOT_LIFECYCLE_TIMEOUT ?= 90
