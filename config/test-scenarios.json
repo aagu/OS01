@@ -2419,30 +2419,6 @@
       }
     },
     {
-      "id": "net.net.device",
-      "owner": "host",
-      "component": "net",
-      "behavior": "net",
-      "trigger": "host runner invokes test_net_device.elf",
-      "assertions": [
-        "test_net_device passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_net_device"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_net_device.c",
-        "selector": "test_net_device",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying net module device behavior"
-      }
-    },
-    {
       "id": "net.driver.cadence_gem",
       "owner": "host",
       "component": "net",
@@ -2515,30 +2491,6 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Covers Qualcomm QPS615 / Toshiba TC956x PCIe NIC driver and QCA8081 2.5G PHY state machine"
-      }
-    },
-    {
-      "id": "net.net.lwip",
-      "owner": "host",
-      "component": "net",
-      "behavior": "net",
-      "trigger": "host runner invokes test_net_lwip.elf",
-      "assertions": [
-        "test_net_lwip passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_net_lwip"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_net_lwip.c",
-        "selector": "test_net_lwip",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying net module lwip behavior"
       }
     },
     {
@@ -12717,6 +12669,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying display module owner behavior",
         "distinct_risk": "Covers framebuffer state/mode transitions and display ownership coordinator in one aggregated host suite."
+      }
+    },
+    {
+      "id": "net.lwip.suite",
+      "owner": "host",
+      "component": "net",
+      "behavior": "lwip_suite",
+      "trigger": "host runner invokes test_net_lwip_suite.elf",
+      "assertions": [
+        "test_net_lwip_suite passes all 16 internal test cases (net_device, net_lwip)"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_net_lwip_suite"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_net_lwip_suite.c",
+        "selector": "test_net_lwip_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying net module device behavior",
+        "distinct_risk": "Covers net_device registry and lwIP adapter/RX/TX/DHCP lifecycle in one aggregated host suite."
       }
     }
   ]
