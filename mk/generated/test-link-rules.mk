@@ -108,12 +108,6 @@ $(TEST_BLD)/test_aarch64_user_asid.o: $(TEST_CASES)/test_aarch64_user_asid.c
 $(TEST_BLD)/test_aarch64_user_asid.elf: $(TEST_BLD)/test_aarch64_user_asid.o $(LINK_GROUP_aarch64-user-asid)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-user-asid) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_user_image_stack.o: $(TEST_CASES)/test_aarch64_user_image_stack.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-user-image-stack)),$(LINK_CFLAGS_aarch64-user-image-stack),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_user_image_stack.elf: $(TEST_BLD)/test_aarch64_user_image_stack.o $(LINK_GROUP_aarch64-user-image-stack)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-user-image-stack) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_virtio_mmio_map.o: $(TEST_CASES)/test_aarch64_virtio_mmio_map.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-virtio-mmio-map)),$(LINK_CFLAGS_aarch64-virtio-mmio-map),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -426,11 +420,11 @@ $(TEST_BLD)/test_user_stack_writer.o: $(TEST_CASES)/test_user_stack_writer.c
 $(TEST_BLD)/test_user_stack_writer.elf: $(TEST_BLD)/test_user_stack_writer.o $(LINK_GROUP_user-stack-writer)
 	$(HOST_CC) $(LINK_LDFLAGS_user-stack-writer) -o $@ $^
 
-$(TEST_BLD)/test_user_vm_range.o: $(TEST_CASES)/test_user_vm_range.c
+$(TEST_BLD)/test_user_vm_stack_suite.o: $(TEST_CASES)/test_user_vm_stack_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-vm-range)),$(LINK_CFLAGS_user-vm-range),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_user_vm_range.elf: $(TEST_BLD)/test_user_vm_range.o $(LINK_GROUP_user-vm-range)
-	$(HOST_CC) $(LINK_LDFLAGS_user-vm-range) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-vm-stack-suite)),$(LINK_CFLAGS_user-vm-stack-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_user_vm_stack_suite.elf: $(TEST_BLD)/test_user_vm_stack_suite.o $(LINK_GROUP_user-vm-stack-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_user-vm-stack-suite) -o $@ $^
 
 $(TEST_BLD)/test_virtio_blk_udm.o: $(TEST_CASES)/test_virtio_blk_udm.c
 	@mkdir -p $(TEST_BLD)
