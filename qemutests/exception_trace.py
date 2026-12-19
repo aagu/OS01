@@ -231,6 +231,7 @@ def _build_diagnostic_dtb(qemu: str, out_dtb: Path) -> None:
 def qemu_command(args, *, dtb_path: str | None = None,
                  testchan_log: str | None = None, pvpanic: bool = False) -> list[str]:
     if args.profile.startswith("x86_64"):
+        case_slug = str(args.case).replace("-", "_")
         return build_qemu_x86(
             qemu=str(args.qemu),
             firmware=str(args.firmware),
@@ -240,7 +241,11 @@ def qemu_command(args, *, dtb_path: str | None = None,
             snapshot=True,
             testchan_log=testchan_log,
             pvpanic=pvpanic,
-            extra=["-no-reboot"],
+            extra=[
+                "-no-reboot",
+                "-fw_cfg",
+                f"name=opt/os01/test,string=ktest.fault=x86.intr_fault.trace_{case_slug}",
+            ],
         )
     cpus = 2 if dtb_path else 1
     case_slug = str(args.case).replace("-", "_")

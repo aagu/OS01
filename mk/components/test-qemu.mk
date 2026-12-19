@@ -231,14 +231,14 @@ INTR_X86_TIMEOUT ?= 120
 define _intr_x86_case
 .PHONY: _test-intr-x86-$(1)
 _test-intr-x86-$(1):
-	@echo "  [test-qemu] SUITE=intr-x86: building the isolated $(1) variant"
-	$$(MAKE) --no-print-directory X86_INTR_FAULT_TEST=$(2) image
+	@echo "  [test-qemu] SUITE=intr-x86: building the selftest image"
+	$$(MAKE) --no-print-directory KERNEL_SELFTEST=1 image
 	@echo "  [test-qemu] SUITE=intr-x86: running the $(1) case"
 	python3 $(3) --case $(4) \
 	  --timeout $$(INTR_X86_TIMEOUT) \
 	  --firmware "$$(OVMF_FIRMWARE)" \
-	  --image "$$(BUILD_DIR)/image/intr-x86-fault-$(2)/disk.img" \
-	  --elf "$$(BUILD_DIR)/kernel/intr-x86-fault-$(2)/kernel.elf" \
+	  --image "$$(BUILD_DIR)/image/selftest/disk.img" \
+	  --elf "$$(BUILD_DIR)/kernel/selftest/kernel.elf" \
 	  --nm "$$(LLVM_NM)" \
 	  --qemu "$$(QEMU_BIN)" \
 	  --build-dir "$$(abspath $$(BUILD_DIR))" --profile "$$(PROFILE)" \

@@ -375,16 +375,7 @@ KERNEL_EXTRA_CFLAGS ?=
 # (OS01_SUBMAKE_ALLOWED in mk/project.mk).  The probe source is added
 # to the source list ONLY when the macro is present, so the normal
 # build contains no probe object and no probe symbol at all.
-# The macro NAME is matched (not the whole flag), so the spelling stays
-# identical to mk/project.mk, the x86 profile and the C sources'
-# `#if defined(X86_INTR_FAULT_TEST_BP)`.
-ifneq ($(findstring X86_INTR_FAULT_TEST_BP,$(KERNEL_EXTRA_CFLAGS)),)
-KERNEL_X86_INTR_FAULT_C_SOURCES := $(ARCHDIR)/intr/fault_probe.c
-else ifneq ($(findstring X86_INTR_FAULT_TEST_NMI,$(KERNEL_EXTRA_CFLAGS)),)
-KERNEL_X86_INTR_FAULT_C_SOURCES := $(ARCHDIR)/intr/fault_probe.c
-else ifneq ($(findstring X86_INTR_FAULT_TEST_TRACE_READ,$(KERNEL_EXTRA_CFLAGS)),)
-KERNEL_X86_INTR_FAULT_C_SOURCES := $(ARCHDIR)/intr/fault_probe.c
-else ifneq ($(findstring X86_INTR_FAULT_TEST_TRACE_BAD_FP,$(KERNEL_EXTRA_CFLAGS)),)
+ifeq ($(ARCH):$(KERNEL_SELFTEST),x86_64:1)
 KERNEL_X86_INTR_FAULT_C_SOURCES := $(ARCHDIR)/intr/fault_probe.c
 KERNEL_X86_INTR_FAULT_S_SOURCES := $(ARCHDIR)/intr/fault_probe_bad_fp.S
 else

@@ -135,15 +135,8 @@ $(error KERNEL_UBSAN/KERNEL_KASAN on aarch64 is only supported on AARCH64_PLATFO
 endif
 endif
 
-# X86_INTR_FAULT_TEST is x86-only as well: the destructive #BP / NMI
-# probes target the x86 exception entries (int3 and the NMI gate).  The
-# probe-selection macro travels through KERNEL_EXTRA_CFLAGS, so reject a
-# non-empty selection here — this profile is also included directly by
-# the aarch64 kernel sub-make, which never sees mk/project.mk.
-X86_INTR_FAULT_CASE := $(if $(findstring X86_INTR_FAULT_TEST_BP,$(KERNEL_EXTRA_CFLAGS)),bp,$(if $(findstring X86_INTR_FAULT_TEST_NMI,$(KERNEL_EXTRA_CFLAGS)),nmi,$(if $(findstring X86_INTR_FAULT_TEST_TRACE_READ,$(KERNEL_EXTRA_CFLAGS)),trace-read,$(if $(findstring X86_INTR_FAULT_TEST_TRACE_BAD_FP,$(KERNEL_EXTRA_CFLAGS)),trace-bad-fp,))))
-ifneq ($(strip $(X86_INTR_FAULT_CASE)),)
-$(error X86_INTR_FAULT_TEST=$(X86_INTR_FAULT_CASE) is x86-only; the aarch64 profile must not select a destructive fault variant)
-endif
+# X86 intr-x86 fault probes retired — use KTEST_FAILPOINT("x86.intr_fault.*").
+X86_INTR_FAULT_CASE :=
 # X86_SMP_BOOT_TEST retired — boot-lifecycle faults use KTEST_FAILPOINT("boot.lifecycle.*").
 X86_SMP_BOOT_CASE :=
 # The selector contributes a single -DX86_BOOT_IRQ_TIME_TEST=<case>

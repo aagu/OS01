@@ -69,29 +69,12 @@ endif
 FB_RESOLUTION_TEST ?= 0
 $(eval $(call _require_bool_var,FB_RESOLUTION_TEST))
 
-# ── X86_INTR_FAULT_TEST — isolated destructive dispatch probe ────
-# Probe-selection macro travels through KERNEL_EXTRA_CFLAGS; the variant
-# slug is derived from that same macro.
+# ── X86_INTR_FAULT_TEST — retired (use KTEST_FAILPOINT("x86.intr_fault.*")) ──
 X86_INTR_FAULT_TEST ?=
 X86_INTR_FAULT_TESTS_VALID := none bp nmi trace-read trace-bad-fp
 $(eval $(call _require_enum_var,X86_INTR_FAULT_TEST,X86_INTR_FAULT_TESTS_VALID))
-ifeq ($(X86_INTR_FAULT_TEST),bp)
-X86_INTR_FAULT_CFLAGS := -DX86_INTR_FAULT_TEST_BP=1
-else ifeq ($(X86_INTR_FAULT_TEST),nmi)
-X86_INTR_FAULT_CFLAGS := -DX86_INTR_FAULT_TEST_NMI=1
-else ifeq ($(X86_INTR_FAULT_TEST),trace-read)
-X86_INTR_FAULT_CFLAGS := -DX86_INTR_FAULT_TEST_TRACE_READ=1
-else ifeq ($(X86_INTR_FAULT_TEST),trace-bad-fp)
-X86_INTR_FAULT_CFLAGS := -DX86_INTR_FAULT_TEST_TRACE_BAD_FP=1
-else
 X86_INTR_FAULT_CFLAGS :=
-endif
-ifneq ($(strip $(X86_INTR_FAULT_CFLAGS)),)
-ifeq ($(findstring $(X86_INTR_FAULT_CFLAGS),$(KERNEL_EXTRA_CFLAGS)),)
-override KERNEL_EXTRA_CFLAGS := $(strip $(KERNEL_EXTRA_CFLAGS) $(X86_INTR_FAULT_CFLAGS))
-endif
-endif
-X86_INTR_FAULT_CASE := $(if $(findstring X86_INTR_FAULT_TEST_BP,$(KERNEL_EXTRA_CFLAGS)),bp,$(if $(findstring X86_INTR_FAULT_TEST_NMI,$(KERNEL_EXTRA_CFLAGS)),nmi,$(if $(findstring X86_INTR_FAULT_TEST_TRACE_READ,$(KERNEL_EXTRA_CFLAGS)),trace-read,$(if $(findstring X86_INTR_FAULT_TEST_TRACE_BAD_FP,$(KERNEL_EXTRA_CFLAGS)),trace-bad-fp,))))
+X86_INTR_FAULT_CASE :=
 
 # ── X86_SMP_BOOT_TEST — retired (use KTEST_FAILPOINT("boot.lifecycle.*")) ──
 X86_SMP_BOOT_TEST ?=
@@ -204,7 +187,6 @@ endif
 ACTIVE_ISOLATED_VARIANTS := $(strip \
   $(if $(filter-out none,$(DRIVER_MODEL_FAULT)),DRIVER_MODEL_FAULT=$(DRIVER_MODEL_FAULT)) \
   $(if $(filter 1,$(FB_RESOLUTION_TEST)),FB_RESOLUTION_TEST=1) \
-  $(if $(strip $(X86_INTR_FAULT_CASE)),X86_INTR_FAULT_TEST=$(X86_INTR_FAULT_CASE)) \
   $(if $(strip $(X86_SMP_BOOT_CASE)),X86_SMP_BOOT_TEST=$(X86_SMP_BOOT_CASE)) \
   $(if $(strip $(X86_BOOT_IRQ_TIME_CASE)),X86_BOOT_IRQ_TIME_TEST=$(X86_BOOT_IRQ_TIME_CASE)) \
   $(if $(strip $(BOOT_FAILURE_CASE)),BOOT_FAILURE_TEST=$(BOOT_FAILURE_CASE)) \

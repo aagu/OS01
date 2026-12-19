@@ -425,7 +425,10 @@ def qemu_command(args, qmp_socket: str, *, testchan_log: str | None = None,
         snapshot=True,
         testchan_log=testchan_log,
         pvpanic=pvpanic,
-        extra=["-qmp", f"unix:{qmp_socket},server,nowait"],
+        extra=[
+            "-qmp", f"unix:{qmp_socket},server,nowait",
+            "-fw_cfg", f"name=opt/os01/test,string=ktest.fault=x86.intr_fault.{args.case}",
+        ],
     )
 
 
