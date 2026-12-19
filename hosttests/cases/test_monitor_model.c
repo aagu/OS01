@@ -1040,6 +1040,57 @@ static TEST_FUNC(test_process_rss_propagation)
     free_sample(&b);
 }
 
+
+static TEST_FUNC(test_model_64_cpu_delta)
+{
+    struct monitor_model *m = calloc(1, sizeof(*m));
+    struct monitor_sample *s1 = calloc(1, sizeof(*s1));
+    struct monitor_sample *s2 = calloc(1, sizeof(*s2));
+    assert_true(m != NULL && s1 != NULL && s2 != NULL);
+    monitor_model_init(m);
+
+    s1->stat_valid = 1;
+    s1->stat.sampled_ns = 1000000000ULL;
+    s1->stat.tick_hz = 100u;
+    s1->stat.ncpu = 64u;
+    s2->stat_valid = 1;
+    s2->stat.sampled_ns = 2000000000ULL;
+    s2->stat.tick_hz = 100u;
+    s2->stat.ncpu = 64u;
+
+    for (uint32_t i = 0; i < 64u; i++) {
+        s1->stat.cpu[i].cpu_id = i;
+        s1->stat.cpu[i].online = 1u;
+        s1->stat.cpu[i].valid = 1u;
+        s1->stat.cpu[i].epoch = 1u;
+        s1->stat.cpu[i].tick_hz = 100u;
+        s1->stat.cpu[i].busy_ticks = 10u;
+        s1->stat.cpu[i].idle_ticks = 10u;
+
+        s2->stat.cpu[i].cpu_id = i;
+        s2->stat.cpu[i].online = 1u;
+        s2->stat.cpu[i].valid = 1u;
+        s2->stat.cpu[i].epoch = 1u;
+        s2->stat.cpu[i].tick_hz = 100u;
+        s2->stat.cpu[i].busy_ticks = 10u + (i < 32u ? 100u : 0u);
+        s2->stat.cpu[i].idle_ticks = 10u + (i < 32u ? 0u : 100u);
+    }
+
+    assert_eq(monitor_model_update(m, s1), 0);
+    assert_eq(m->ncpu_rows, 64u);
+    assert_false(m->total_cpu.valid);
+
+    assert_eq(monitor_model_update(m, s2), 0);
+    assert_eq(m->ncpu_rows, 64u);
+    assert_true(m->total_cpu.valid);
+    assert_eq(m->total_cpu.percent_10000, 5000u);
+
+    monitor_model_destroy(m);
+    free(s2);
+    free(s1);
+    free(m);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_dual_core_deltas),
     TEST_ENTRY(test_rounding),
@@ -1060,6 +1111,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_model_init_on_garbage_memory),
     TEST_ENTRY(test_model_reset),
     TEST_ENTRY(test_process_rss_propagation),
+    TEST_ENTRY(test_model_64_cpu_delta),
 TEST_LIST_END
 
 int main(void)

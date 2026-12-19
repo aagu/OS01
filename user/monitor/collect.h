@@ -36,18 +36,19 @@ extern "C" {
  * kernel sizes /proc/stat from the boot-time topology (num_cpus), which
  * can exceed this cap; the read caps below mirror the kernel snapshot
  * capacities in kernel/fs/procfs_snap.c for that protocol scale. */
-#define MONITOR_MAX_CPU 8
+#define MONITOR_MAX_CPU       64
+#define MONITOR_STAT_HDR_CAP  128
+#define MONITOR_STAT_LINE_CAP 128
 
 /* comm/Name cap: 63 data bytes + terminator (kernel PROCFS_COMM_MAX). */
 #define MONITOR_COMM_MAX 64
 
 /* Read caps per statistics file (byte-matched to procfs_snap.c):
- *   status 4096; stat 1024 = 8-core protocol maximum text (3 header
- *   lines plus 8 "cpuN:" key=value lines of <= 100 bytes each);
+ *   status 4096; stat 8320 = 128 + 64 * 128 (64-core protocol maximum text);
  *   thermal/meminfo 512.  A file longer than its cap is invalid, never
  *   silently truncated. */
 #define MONITOR_STATUS_CAP  4096
-#define MONITOR_STAT_CAP    1024
+#define MONITOR_STAT_CAP    (MONITOR_STAT_HDR_CAP + MONITOR_MAX_CPU * MONITOR_STAT_LINE_CAP)
 #define MONITOR_THERMAL_CAP 512
 #define MONITOR_MEMINFO_CAP 512
 

@@ -407,8 +407,8 @@ static TEST_FUNC(test_stat_parse)
         "cpu0: online=1 valid=1 epoch=1 busy=2 idle=3\n";
     assert_eq(monitor_parse_stat(t, strlen(t), &s), -EINVAL);   /* dup cpu line */
     t = "Version:\t1\nSampleNs:\t5\nTickHz:\t100\n"
-        "cpu8: online=1 valid=1 epoch=1 busy=1 idle=1\n";
-    assert_eq(monitor_parse_stat(t, strlen(t), &s), -EINVAL);   /* beyond 8-core */
+        "cpu64: online=1 valid=1 epoch=1 busy=1 idle=1\n";
+    assert_eq(monitor_parse_stat(t, strlen(t), &s), -EINVAL);   /* beyond 64-core */
     t = "Version:\t1\nSampleNs:\t5\nTickHz:\t100\n"
         "cpu0: online=2 valid=1 epoch=1 busy=1 idle=1\n";
     assert_eq(monitor_parse_stat(t, strlen(t), &s), -EINVAL);   /* illegal online */
@@ -908,7 +908,7 @@ static TEST_FUNC(test_collect_dedup_enoent_invalid_drop)
 static TEST_FUNC(test_collect_overlong_and_metric_isolation)
 {
     struct monitor_sample s = { 0 };
-    static char big_stat[1200];
+    static char big_stat[MONITOR_STAT_CAP + 128];
     static char big_status[5000];
 
     fixture_reset(2);
@@ -1011,7 +1011,7 @@ static TEST_FUNC(test_collect_oom_rolls_back_round)
         fixture_dir(names, 20);
     }
 
-    mon_malloc_fail_after = 1;   /* initial array ok, growth fails */
+    mon_malloc_fail_after = 2;   /* stat_buf + initial array ok, growth fails */
     assert_eq(monitor_collect(&s), -ENOMEM);
     assert_null(s.processes);
     assert_eq(s.nprocesses, 0);
@@ -1084,7 +1084,7 @@ static TEST_FUNC(test_collect_read_cap_boundaries)
     };
     static const size_t chunks[] = { 0, 1, 7 };
     static const char *names[] = { "42", "7" };
-    char padded[MONITOR_STATUS_CAP + 2];
+    static char padded[MONITOR_STAT_CAP + 2];
     for (size_t f = 0; f < sizeof(files) / sizeof(files[0]); f++) {
         for (size_t c = 0; c < sizeof(chunks) / sizeof(chunks[0]); c++) {
             for (int delta = -1; delta <= 1; delta++) {
@@ -1296,6 +1296,41 @@ static TEST_FUNC(test_status_vmrss_parse)
     assert_eq(monitor_parse_status(buf, strlen(buf), &pr), -EINVAL);
 }
 
+
+static TEST_FUNC(test_parse_stat_16_and_64_cpus)
+{
+    static char text[MONITOR_STAT_CAP + 256];
+    struct monitor_stat_sample s;
+    int off = snprintf(text, sizeof(text), "Version: 1\nSampleNs: 9000\nTickHz: 100\n");
+    for (int i = 0; i < 16; i++) {
+        off += snprintf(text + off, sizeof(text) - (size_t)off,
+                        "cpu%d: online=1 valid=1 epoch=1 busy=%d idle=%d\n",
+                        i, 10 + i, 90 - i);
+    }
+    assert_eq(monitor_parse_stat(text, (size_t)off, &s), 0);
+    assert_eq(s.ncpu, 16u);
+    assert_eq(s.cpu[15].cpu_id, 15u);
+    assert_eq(s.cpu[15].busy_ticks, 25ULL);
+
+    /* Full 64-CPU snapshot (cpu0..cpu63) fits within MONITOR_STAT_CAP (8320) */
+    off = snprintf(text, sizeof(text), "Version: 1\nSampleNs: 9001\nTickHz: 100\n");
+    for (int i = 0; i < 64; i++) {
+        off += snprintf(text + off, sizeof(text) - (size_t)off,
+                        "cpu%d: online=1 valid=1 epoch=1 busy=%d idle=%d\n",
+                        i, i + 1, 100 + i);
+    }
+    assert_true((size_t)off <= MONITOR_STAT_CAP);
+    assert_eq(monitor_parse_stat(text, (size_t)off, &s), 0);
+    assert_eq(s.ncpu, 64u);
+    assert_eq(s.cpu[63].cpu_id, 63u);
+    assert_eq(s.cpu[63].busy_ticks, 64ULL);
+
+    /* 65th CPU (cpu64:) must be rejected cleanly without UB */
+    off += snprintf(text + off, sizeof(text) - (size_t)off,
+                    "cpu64: online=1 valid=1 epoch=1 busy=1 idle=1\n");
+    assert_eq(monitor_parse_stat(text, (size_t)off, &s), -EINVAL);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_stat_parse),
     TEST_ENTRY(test_meminfo_parse),
@@ -1312,6 +1347,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_collect_opendir_failure_distinguishable),
     TEST_ENTRY(test_sample_init_on_garbage_memory),
     TEST_ENTRY(test_status_vmrss_parse),
+    TEST_ENTRY(test_parse_stat_16_and_64_cpus),
 TEST_LIST_END
 
 int main(void)

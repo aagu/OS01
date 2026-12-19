@@ -1,0 +1,104 @@
+/* @os01-test
+ * id: test_monitor_wm_format
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: pr
+ */
+#include "test_framework.h"
+#include <monitor/monitor_wm_fmt.h>
+#include <string.h>
+
+TEST_FUNC(test_wm_fmt_summaries_invalid_and_valid)
+{
+    struct monitor_model m;
+    memset(&m, 0, sizeof(m));
+
+    char buf[96];
+    monitor_wm_fmt_cpu_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "CPU: -- (0 cores)"), 0);
+
+    monitor_wm_fmt_mem_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "MEM: --"), 0);
+
+    monitor_wm_fmt_thermal_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "TEMP: -- | Tasks: 0"), 0);
+
+    m.total_cpu.valid = true;
+    m.total_cpu.percent_10000 = 4255u; /* rounds to 42.6% */
+    m.ncpu_rows = 16u;
+    monitor_wm_fmt_cpu_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "CPU: 42.6% (16 cores)"), 0);
+
+    m.mem_valid = true;
+    m.mem_total_bytes = 512ULL * 1024ULL * 1024ULL;
+    m.mem_used_bytes  = 128ULL * 1024ULL * 1024ULL;
+    m.mem_pct.valid = true;
+    m.mem_pct.percent_10000 = 2500u;
+    monitor_wm_fmt_mem_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "MEM: 128/512 MiB (25.0%)"), 0);
+
+    m.thermal_valid = true;
+    m.thermal.state = MONITOR_THERMAL_STATE_OK;
+    m.thermal.temp_mc = 48350;
+    m.nproc_rows = 7u;
+    monitor_wm_fmt_thermal_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "TEMP: 48.3C | Tasks: 7"), 0);
+}
+
+TEST_FUNC(test_wm_fmt_cpu_rows_and_overflow)
+{
+    char buf[64];
+    struct monitor_cpu_row row;
+    memset(&row, 0, sizeof(row));
+    row.cpu_id = 3u;
+    row.online = true;
+    row.pct.valid = true;
+    row.pct.percent_10000 = 10000u;
+    monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "cpu3  100.0%"), 0);
+
+    row.online = false;
+    monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "cpu3  off"), 0);
+
+    /* Overflow hidden at <= 16 cores, shown at > 16 cores */
+    monitor_wm_fmt_cpu_overflow(16u, buf, sizeof(buf));
+    assert_eq(strcmp(buf, ""), 0);
+
+    monitor_wm_fmt_cpu_overflow(64u, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "+48 more CPUs"), 0);
+}
+
+TEST_FUNC(test_wm_fmt_proc_row_sanitizes_control_bytes)
+{
+    char buf[96];
+    struct monitor_process_row pr;
+    memset(&pr, 0, sizeof(pr));
+    pr.pid = 42u;
+    pr.state = 'R';
+    pr.cpu.valid = true;
+    pr.cpu.percent_10000 = 1230u;
+    pr.rss_valid = true;
+    pr.rss_bytes = 256ULL * 1024ULL;
+    memcpy(pr.comm, "ash\x1b\n!", 7u);
+
+    monitor_wm_fmt_proc_row(&pr, buf, sizeof(buf));
+    assert_true(strstr(buf, "42") != NULL);
+    assert_true(strstr(buf, "12.3%") != NULL);
+    assert_true(strstr(buf, "256K") != NULL);
+    assert_true(strstr(buf, "ash?\?!") != NULL);
+    assert_true(strchr(buf, 0x1b) == NULL);
+    assert_true(strchr(buf, '\n') == NULL);
+}
+
+TEST_LIST_BEGIN
+    TEST_ENTRY(test_wm_fmt_summaries_invalid_and_valid),
+    TEST_ENTRY(test_wm_fmt_cpu_rows_and_overflow),
+    TEST_ENTRY(test_wm_fmt_proc_row_sanitizes_control_bytes),
+TEST_LIST_END
+
+int main(void)
+{
+    RUN_ALL_TESTS();
+}

@@ -3,36 +3,19 @@
  * loop, poll/deadline scheduling and the single terminal exit path
  * (spec §7; docs/superpowers/specs/2026-10-09-monitor-design.md).
  *
- * Scheduling (plan Global Constraints / Task 8 Step 3):
- *   - the deadline is CLOCK_MONOTONIC, advanced by exactly 1e9 ns per
- *     round; the clock is never derived from wall time;
- *   - poll() waits on stdin AND the next deadline; on EINTR the
- *     remaining time is recomputed from the clock (a signal handler
- *     only sets an exit flag);
- *   - a collection that overruns skips the missed periods forward with
- *     the REAL elapsed time — the deadline jumps past whole seconds and
- *     exactly one sample is taken, never a busy catch-up loop.  The
- *     differential model consumes each file's own SampleNs, so the
- *     displayed Δt is real regardless of scheduling jitter;
- *   - the poll timeout in milliseconds is rounded UP and cannot
- *     overflow (the remaining span is bounded by one period).
- *
- * Terminal lifecycle:
- *   - TTY mode: switch to alternate screen (?1049h), clear + home,
- *     hide the cursor, save the original termios and strip ICANON/ECHO
- *     keeping ISIG; signal handlers only set an exit flag;
- *   - non-TTY or --samples: plain text, no escape bytes;
- *   - ALL exit paths converge on one cleanup block that restores the
- *     terminal (show cursor, restore main screen ?1049l) exactly once
- *     and releases the collection and model.  If the original termios
- *     was never obtained it is never written back (no uninitialized
- *     copy is pushed to the driver).
+ * Extended in WB-2:
+ *   - Heap-allocates struct monitor_model and struct monitor_sample to avoid
+ *     stack pressure at 64-CPU scale (MONITOR_MAX_CPU == 64).
+ *   - Supports --windowed [--socket <path>] [--width <px>] [--height <px>]
+ *     [--title <str>] [--probe <path>] (composable with --samples <N>).
+ *     Without --windowed, runs the unchanged CLI/TTY path.
  */
 
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <termios.h>
 #include <unistd.h>
@@ -45,6 +28,9 @@
 #include <monitor/model.h>
 
 #include "render.h"
+#ifndef MONITOR_HOST_TEST_NO_WM
+#include "monitor_wm.h"
+#endif
 
 #define MONITOR_PERIOD_NS 1000000000ULL   /* one sample per second */
 
@@ -84,6 +70,12 @@ static int parse_count(const char *s, int *out)
 int main(int argc, char **argv)
 {
     int samples = -1;          /* -1 = run until EOF / signal */
+    int windowed = 0;
+    const char *wm_socket = NULL;
+    const char *wm_title = NULL;
+    const char *wm_probe = NULL;
+    int wm_width = 0;
+    int wm_height = 0;
     int rc = 0;
     int interactive = 0;
 
@@ -101,16 +93,75 @@ int main(int argc, char **argv)
                 return 2;
             }
             i++;
+        } else if (strcmp(argv[i], "--windowed") == 0) {
+            windowed = 1;
+        } else if (strcmp(argv[i], "--socket") == 0) {
+            if (i + 1 >= argc) {
+                monitor_puts(stdout, "monitor: --socket requires a path\n");
+                return 2;
+            }
+            wm_socket = argv[++i];
+        } else if (strcmp(argv[i], "--title") == 0) {
+            if (i + 1 >= argc) {
+                monitor_puts(stdout, "monitor: --title requires a string\n");
+                return 2;
+            }
+            wm_title = argv[++i];
+        } else if (strcmp(argv[i], "--probe") == 0) {
+            if (i + 1 >= argc) {
+                monitor_puts(stdout, "monitor: --probe requires a path\n");
+                return 2;
+            }
+            wm_probe = argv[++i];
+        } else if (strcmp(argv[i], "--width") == 0) {
+            if (i + 1 >= argc || parse_count(argv[i + 1], &wm_width) != 0) {
+                monitor_puts(stdout, "monitor: --width requires a positive integer\n");
+                return 2;
+            }
+            i++;
+        } else if (strcmp(argv[i], "--height") == 0) {
+            if (i + 1 >= argc || parse_count(argv[i + 1], &wm_height) != 0) {
+                monitor_puts(stdout, "monitor: --height requires a positive integer\n");
+                return 2;
+            }
+            i++;
         } else {
             monitor_puts(stdout, "monitor: unknown argument\n");
             return 2;
         }
     }
 
-    struct monitor_model model;
-    struct monitor_sample sample;
-    monitor_model_init(&model);
-    monitor_sample_init(&sample);
+    if (windowed) {
+#ifndef MONITOR_HOST_TEST_NO_WM
+        struct monitor_wm_config wcfg;
+        memset(&wcfg, 0, sizeof(wcfg));
+        wcfg.socket_path = wm_socket;
+        wcfg.title = wm_title;
+        wcfg.probe_path = wm_probe;
+        wcfg.width = (uint32_t)(wm_width > 0 ? wm_width : 0);
+        wcfg.height = (uint32_t)(wm_height > 0 ? wm_height : 0);
+        wcfg.samples = samples;
+        return monitor_wm_run(&wcfg);
+#else
+        (void)wm_socket;
+        (void)wm_title;
+        (void)wm_probe;
+        (void)wm_width;
+        (void)wm_height;
+        return 2;
+#endif
+    }
+
+    struct monitor_model *model = calloc(1, sizeof(*model));
+    struct monitor_sample *sample = calloc(1, sizeof(*sample));
+    if (!model || !sample) {
+        free(sample);
+        free(model);
+        monitor_puts(stdout, "monitor: out of memory\n");
+        return 1;
+    }
+    monitor_model_init(model);
+    monitor_sample_init(sample);
 
     /* ── terminal setup ────────────────────────────────────────── */
     interactive = (samples < 0) &&
@@ -214,10 +265,10 @@ int main(int argc, char **argv)
             }
 
             /* ── one sample round ─────────────────────────────────── */
-            (void)monitor_collect(&sample);      /* failure => invalid round */
-            (void)monitor_model_update(&model, &sample);
-            monitor_render(stdout, &model, rows, cols);
-            monitor_sample_destroy(&sample);
+            (void)monitor_collect(sample);      /* failure => invalid round */
+            (void)monitor_model_update(model, sample);
+            monitor_render(stdout, model, rows, cols);
+            monitor_sample_destroy(sample);
             rounds++;
 
             /* Advance the deadline by whole periods, skipping any
@@ -238,7 +289,9 @@ cleanup:
             tcsetattr(STDIN_FILENO, TCSANOW, &orig);
         monitor_term_leave(stdout);
     }
-    monitor_sample_destroy(&sample);
-    monitor_model_destroy(&model);
+    monitor_sample_destroy(sample);
+    monitor_model_destroy(model);
+    free(sample);
+    free(model);
     return rc;
 }

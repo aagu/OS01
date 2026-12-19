@@ -295,7 +295,7 @@ int monitor_parse_stat(const char *text, size_t len,
     const char *p = text;
     const char *end = text + len;
     unsigned have = 0;
-    uint32_t seen_cpu = 0;   /* bitmask: cpuN already present */
+    uint64_t seen_cpu = 0;   /* bitmask: cpuN already present (up to 64 CPUs) */
     uint64_t version = 0;
 
     while (p < end) {
@@ -331,10 +331,10 @@ int monitor_parse_stat(const char *text, size_t len,
                 if (q >= le || *q != ':')
                     return -EINVAL;
                 if (idx >= MONITOR_MAX_CPU)
-                    return -EINVAL;   /* beyond the 8-core protocol */
-                if (seen_cpu & (uint32_t)(1u << idx))
+                    return -EINVAL;   /* beyond the 64-core protocol */
+                if (seen_cpu & (UINT64_C(1) << idx))
                     return -EINVAL;   /* duplicate cpuN line */
-                seen_cpu |= (uint32_t)(1u << idx);
+                seen_cpu |= (UINT64_C(1) << idx);
                 if (parse_cpu_line((uint32_t)idx,
                                    span_skip_ws(q + 1, le), le,
                                    &out->cpu[idx]) != 0)
@@ -826,10 +826,14 @@ int monitor_collect(struct monitor_sample *out)
     char buf[MONITOR_STATUS_CAP + 1];
     int64_t n;
 
-    n = read_file_bounded("/proc/stat", buf, MONITOR_STAT_CAP);
-    if (n >= 0 &&
-        monitor_parse_stat(buf, (size_t)n, &out->stat) == 0)
-        out->stat_valid = 1;
+    char *stat_buf = malloc(MONITOR_STAT_CAP + 1);
+    if (stat_buf) {
+        n = read_file_bounded("/proc/stat", stat_buf, MONITOR_STAT_CAP);
+        if (n >= 0 &&
+            monitor_parse_stat(stat_buf, (size_t)n, &out->stat) == 0)
+            out->stat_valid = 1;
+        free(stat_buf);
+    }
 
     n = read_file_bounded("/proc/thermal", buf, MONITOR_THERMAL_CAP);
     if (n >= 0 &&

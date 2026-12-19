@@ -399,7 +399,8 @@ MONITOR_MAIN_CFLAGS := $(MONITOR_RENDER_CFLAGS) \
     -Dread=mon_test_read \
     -Dmonitor_collect=mon_test_collect \
     -Dmonitor_sample_destroy=mon_test_sample_destroy \
-    -Derrno=mon_test_errno
+    -Derrno=mon_test_errno \
+    -DMONITOR_HOST_TEST_NO_WM
 MONITOR_RENDER_PROD_CFLAGS := $(MONITOR_RENDER_CFLAGS) -Dfprintf=mon_test_fprintf -Dfflush=mon_test_fflush
 
 $(TEST_BLD)/monitor_render_production.o: $(TESTS_DIR)/user/monitor/render.c \
@@ -478,3 +479,27 @@ $(TEST_BLD)/test_aarch64_thermal_decode.o: $(TEST_CASES)/test_aarch64_thermal_de
 $(TEST_BLD)/test_aarch64_thermal_decode.elf: $(TEST_BLD)/test_aarch64_thermal_decode.o \
 		$(TEST_BLD)/aarch64_thermal_decode_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
+# WB-2: decoupled monitor windowed text formatters (zero libgui/libwm deps)
+$(TEST_BLD)/monitor_wm_fmt_production.o: $(TESTS_DIR)/user/monitor/monitor_wm_fmt.c \
+		$(TESTS_DIR)/user/monitor/monitor_wm_fmt.h \
+		$(TESTS_DIR)/user/monitor/model.h \
+		$(TESTS_DIR)/user/monitor/collect.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(MONITOR_RENDER_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/test_monitor_wm_format.o: $(TEST_CASES)/test_monitor_wm_format.c \
+		$(TESTS_DIR)/user/monitor/monitor_wm_fmt.h \
+		$(TESTS_DIR)/user/monitor/model.h \
+		$(TESTS_DIR)/user/monitor/collect.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
+	  -I$(TESTS_DIR)/user -c $< -o $@
+
+$(TEST_BLD)/test_monitor_wm_format.elf: $(TEST_BLD)/test_monitor_wm_format.o \
+		$(TEST_BLD)/monitor_wm_fmt_production.o
+	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+
+.PHONY: test-monitor-wm-format
+test-monitor-wm-format: $(TEST_BLD)/test_monitor_wm_format.elf
+	$<
