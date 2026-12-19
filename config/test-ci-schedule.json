@@ -26,17 +26,12 @@
       "timing": "strict"
     },
     {
-      "suite": "aarch64-sched-ap",
-      "tier": "nightly",
-      "timing": "tolerant"
-    },
-    {
       "suite": "aarch64-sched-aux",
       "tier": "nightly",
       "timing": "strict"
     },
     {
-      "suite": "aarch64-sched-tick",
+      "suite": "aarch64-sched-tolerant",
       "tier": "nightly",
       "timing": "tolerant",
       "timing-note": "docs/testing/sched-tick-serial-tear.md"
@@ -72,6 +67,11 @@
       "timing": "strict"
     },
     {
+      "suite": "display-smoke",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
       "suite": "doom",
       "tier": "nightly",
       "timing": "strict"
@@ -87,17 +87,7 @@
       "timing": "strict"
     },
     {
-      "suite": "gfx",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "gui",
-      "tier": "nightly",
-      "timing": "tolerant"
-    },
-    {
-      "suite": "gui-desktop",
+      "suite": "gui-all",
       "tier": "nightly",
       "timing": "tolerant"
     },
@@ -129,11 +119,6 @@
     {
       "suite": "phase-0",
       "tier": "pr",
-      "timing": "strict"
-    },
-    {
-      "suite": "resolution",
-      "tier": "nightly",
       "timing": "strict"
     },
     {

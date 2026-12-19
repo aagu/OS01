@@ -471,8 +471,7 @@ jobs:
           }
           make test-qemu SUITE=inittab-phase
           make test-qemu SUITE=network
-          make test-qemu SUITE=gfx
-          make test-qemu SUITE=resolution
+          make test-qemu SUITE=display-smoke
           # `env` keeps the flavor assignment process-local.
           env FB_RESOLUTION_TEST=1 make test-qemu SUITE=resolution
           env CAPACITY_TEST=1 make test-qemu SUITE=arch10-capacity
@@ -489,8 +488,7 @@ jobs:
           # P4 Task 12 / 12b: dynamic-SMP high-core acceptance + product last-CPU user task.
           make test-qemu SUITE=dynamic-smp-all QEMU_SMP_MATRIX="16 65"
           make test-qemu SUITE=usb-x86
-          ( tolerant_suite make test-qemu SUITE=gui ) || true
-          ( tolerant_suite make test-qemu SUITE=gui-desktop ) || true
+          ( tolerant_suite make test-qemu SUITE=gui-all ) || true
           make test-qemu SUITE=wm-all
           make test-syscall-repeat
 
@@ -567,36 +565,17 @@ jobs:
             make PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
           done
 
-      - name: AArch64 AP cooperative scheduler P1
-        run: |
-          (
-            if ! make PROFILE=aarch64-clang test-aarch64 MODE=sched-ap; then
-              echo "::warning::tolerant suite 'aarch64-sched-ap' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
-              sleep 10
-              make PROFILE=aarch64-clang test-aarch64 MODE=sched-ap || {
-                echo "::warning::tolerant suite 'aarch64-sched-ap' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
-                true
-              }
-            fi
-          ) || true
       - name: AArch64 AP scheduler fatal-owner + P2 wakeup
         run: make PROFILE=aarch64-clang test-aarch64 MODE=sched-aux
 
-      - name: AArch64 per-CPU tick accounting
-        # The dedicated sched-tick variant (KERNEL_VARIANT=sched-tick):
-        # the runner drives the frozen 1/2/4/8 x 2 matrix and rejects
-        # every per-CPU evidence deviation.  Tolerant (one retry): the
-        # 8-CPU matrix can lose a protocol line to concurrent-AP serial
-        # tearing (QEMU multi-thread TCG), which is transport noise, not
-        # a kernel behavior change (nightly 48560028736 cpus=8 START
-        # line torn; local 3/3 green).
+      - name: AArch64 AP cooperative scheduler P1 + per-CPU tick accounting
         run: |
           (
-            if ! make PROFILE=aarch64-clang test-aarch64 MODE=sched-tick; then
-              echo "::warning::tolerant suite 'aarch64-sched-tick' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+            if ! make PROFILE=aarch64-clang test-aarch64 MODE=sched-tolerant; then
+              echo "::warning::tolerant suite 'aarch64-sched-tolerant' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
               sleep 10
-              make PROFILE=aarch64-clang test-aarch64 MODE=sched-tick || {
-                echo "::warning::tolerant suite 'aarch64-sched-tick' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+              make PROFILE=aarch64-clang test-aarch64 MODE=sched-tolerant || {
+                echo "::warning::tolerant suite 'aarch64-sched-tolerant' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
                 true
               }
             fi
