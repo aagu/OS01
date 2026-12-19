@@ -23,7 +23,7 @@
  *
  * The active fault is dispatched at RUNTIME via
  * arch9_fault_get_active(): the preprocessor sees a single -D
- * DRIVER_MODEL_FAULT_NAME=<slug> token and the dispatcher in test_fault.c
+ * runtime fault slug token and the dispatcher in test_fault.c
  * converts it to the OS01_TEST_FAULT_* enum value.  This sidesteps
  * the preprocessor's inability to substring-match in #if directives.
  */
