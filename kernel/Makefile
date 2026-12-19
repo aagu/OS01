@@ -796,14 +796,8 @@ ALL_CFLAGS += -DOS01_HAS_USERSPACE=0
 endif
 endif
 
-ifneq ($(strip $(AARCH64_M1_TEST)),)
-ifeq ($(ARCH),aarch64)
-ALL_CFLAGS += $(if $(filter sparse,$(AARCH64_M1_TEST)),-DAARCH64_M1_SPARSE=1)
-ALL_CFLAGS += $(if $(filter arena-exhaust,$(AARCH64_M1_TEST)),-DAARCH64_EARLY_ARENA_EXHAUST=1)
-ALL_CFLAGS += $(if $(filter table-exhaust,$(AARCH64_M1_TEST)),-DAARCH64_M1_TABLE_EXHAUST=1)
-ALL_CFLAGS += $(if $(filter ap-bad-root,$(AARCH64_M1_TEST)),-DAARCH64_M1_AP_BAD_ROOT=1)
-endif
-endif
+# AArch64 M1 fault variants are now driven at runtime by KTEST_FAILPOINT("aarch64.m1.*")
+# via Stage-1 boot_ext TLV (opt/os01/test). No compile-time -DAARCH64_M1_* flags.
 
 # aarch64 EL1 scheduler acceptance (P5 Task 3 / Ruling P5-1): each fault
 # selector maps to exactly ONE numeric compile define consumed by the

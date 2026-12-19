@@ -9,6 +9,7 @@
 #include <memory/pmm.h>
 #include <memory/pmm_arch.h>
 #include <log/log.h>
+#include <selftest/ktest.h>
 
 static enum { UNSTARTED, INITIALIZING, READY, FAILED } state;
 static struct MEMORY_RANGE ram[MEMORY_RANGE_MAX];
@@ -66,15 +67,14 @@ int arch_boot_direct_map_init(void)
         goto fail;
     pool_cursor = arena->table_base_pa;
     pool_end = arena->table_end_pa;
-#if AARCH64_M1_TABLE_EXHAUST
-    /* Isolated failure variant limits the real allocator, not validator. */
-    pool_end -= 4096;
-#endif
+    if (KTEST_FAILPOINT("aarch64.m1.table_exhaust")) {
+        /* Isolated failure variant limits the real allocator, not validator. */
+        pool_end -= 4096;
+    }
     rc = aarch64_runtime_tree_build(ram, ram_count, arena, &ops, &tree);
     if (rc) {
-#if AARCH64_M1_TABLE_EXHAUST
-        log_err("M1 FATAL reason=table-exhaust\n");
-#endif
+        if (KTEST_FAILPOINT("aarch64.m1.table_exhaust"))
+            log_err("M1 FATAL reason=table-exhaust\n");
         goto fail;
     }
     rc = aarch64_runtime_tree_validate(ram, ram_count, arena, &ops, &vbuf, &tree);

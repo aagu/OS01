@@ -44,7 +44,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <log/log.h>        /* log_err for the failure diagnostic
+#include <log/log.h>
+#include <selftest/ktest.h>        /* log_err for the failure diagnostic
                              * (brief: 失败打印需求/可用空间).  The
                              * host-test build stubs _log_err_impl
                              * via test_early_arena.c, so calling
@@ -245,13 +246,12 @@ static int count_buckets(const struct MEMORY_RANGE *ram, size_t count,
  * production no-space check; the published RAM map is unchanged. */
 static uint64_t candidate_window_end(uint64_t start, uint64_t end)
 {
-#if AARCH64_EARLY_ARENA_EXHAUST
-    (void)end;
-    return start;
-#else
+    if (KTEST_FAILPOINT("aarch64.m1.arena_exhaust")) {
+        (void)end;
+        return start;
+    }
     (void)start;
     return end;
-#endif
 }
 
 /* ── Shared formula chain (spec §3.2) ─────────────────────────
@@ -597,9 +597,8 @@ int aarch64_early_arena_prepare(const struct MEMORY_RANGE *ram, size_t count)
 
     int rc = aarch64_early_arena_plan(ram, count, &candidate_arena);
     if (rc != 0) {
-#if AARCH64_EARLY_ARENA_EXHAUST
-        if (rc == -ENOSPC) log_err("M1 FATAL reason=arena-exhaust\n");
-#endif
+        if (KTEST_FAILPOINT("aarch64.m1.arena_exhaust") && rc == -ENOSPC)
+            log_err("M1 FATAL reason=arena-exhaust\n");
         /* Print need/available diagnostic (brief requirement). PMM
          * state is not yet touched, so the canary invariant holds. */
         /* Detailed sizing only accepts validated PA40 ranges. Rewalking
