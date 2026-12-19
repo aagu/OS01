@@ -287,6 +287,11 @@ struct a64_start_ctx {
     struct smp_boot_topology_view *topo_view;
 };
 
+static uint32_t a64_no_ack_cpu(void)
+{
+    return KTEST_FAILPOINT("aarch64.smp.no_ack") ? 1u : 0u;
+}
+
 static int a64_start_publish(void *ctx, uint32_t cpu_count)
 {
     struct a64_start_ctx *c = ctx;
@@ -361,7 +366,7 @@ int arch_smp_boot_aps(uint32_t cpu_count, arch_smp_ap_entry_t entry,
              topology->conduit == PSCI_CONDUIT_HVC ? "hvc" : "smc");
     log_info("\n");
     log_info("[smp-test] no_ack_cpu=");
-    kputu(AARCH64_SMP_TEST_NO_ACK_CPU);
+    kputu(a64_no_ack_cpu());
     log_info("\n");
 
     /* A valid uniprocessor platform needs no PSCI transport for SMP,
@@ -577,7 +582,7 @@ void arch_smp_ap_post_online(uint32_t cpu_id, struct percpu *cpu)
      * common entry; the ACK is this AP's own slot publication.  The
      * NO_ACK injection suppresses only the ACK, never runtime online,
      * and grants no scheduler admission. */
-    if (cpu_id != AARCH64_SMP_TEST_NO_ACK_CPU)
+    if (cpu_id != a64_no_ack_cpu())
         boot_online_set(cpu_id);
     uint32_t command;
     do {

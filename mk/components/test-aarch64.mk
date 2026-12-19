@@ -67,10 +67,8 @@ test-aarch64-audit: $(BUILD_DIR)/artifacts/kernel.elf
 # no-ack mode only consumes an already injected image; switching the
 # compiled value needs the profile-clean sequence:
 #   make PROFILE=aarch64-clang clean
-#   make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 image
-#   make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 test-aarch64 MODE=no-ack
-#   make PROFILE=aarch64-clang clean
-#   make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+# no-ack now reuses the single KERNEL_SELFTEST=1 image via fw_cfg
+# (opt/os01/test -> KTEST_FAILPOINT("aarch64.smp.no_ack")).
 # gic-spi (spec §7.4, Task 2.3b) reuses the SMP suite's firmware/image/DTB
 # mechanism and asserts the PL011 "handled count=1" marker.
 .PHONY: test-aarch64
@@ -78,9 +76,7 @@ test-aarch64-audit: $(BUILD_DIR)/artifacts/kernel.elf
 # `make -n`. Keep this as a parse-time check.
 ifneq ($(filter test-aarch64,$(MAKECMDGOALS)),)
 ifeq ($(MODE),no-ack)
-ifneq ($(AARCH64_SMP_TEST_NO_ACK_CPU),1)
-$(error AARCH64_SMP_TEST_NO_ACK_CPU must be 1; clean and build the injected image first)
-endif
+# (no-ack no longer requires a dedicated compile-time image)
 endif
 endif
 # MODE=sched (spec §10.2, P5 Task 1): parse-time conflict rejection. The
@@ -108,21 +104,16 @@ $(if $(filter 1,$(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_
 $(if $(strip $(foreach v,$(2),$($(v))) $(KERNEL_SELFTEST)),$(error MODE=$(1) cannot be combined with $(subst $(space),/,$(2))/KERNEL_SELFTEST overrides — it sets its own),)
 ,),)
 endef
-$(eval $(call _aarch64_mode_gate,sched-tick,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_USER_RUNTIME_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,user-runtime,AARCH64_EL0_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,sched-wake,AARCH64_SCHED_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,sched-ap,AARCH64_SCHED_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,lma-layout,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,serror,AARCH64_SERROR_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_EL0_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
+$(eval $(call _aarch64_mode_gate,sched-tick,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_USER_RUNTIME_TEST))
+$(eval $(call _aarch64_mode_gate,user-runtime,AARCH64_EL0_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST))
+$(eval $(call _aarch64_mode_gate,sched-wake,AARCH64_SCHED_TEST))
+$(eval $(call _aarch64_mode_gate,sched-ap,AARCH64_SCHED_TEST))
+$(eval $(call _aarch64_mode_gate,lma-layout,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST))
+$(eval $(call _aarch64_mode_gate,serror,AARCH64_SERROR_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_EL0_TEST))
 ifneq ($(filter test-aarch64,$(MAKECMDGOALS)),)
 ifeq ($(MODE),sched)
 ifneq ($(filter 1,$(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
-$(error MODE=sched cannot be combined with sync-fault/weak-selftest/canary/OS01_SYSTEST)
-endif
-ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
-ifeq ($(filter 0,$(strip $(AARCH64_SMP_TEST_NO_ACK_CPU))),)
-$(error MODE=sched cannot be combined with AARCH64_SMP_TEST_NO_ACK_CPU=$(AARCH64_SMP_TEST_NO_ACK_CPU))
-endif
+$(error MODE=sched cannot be combined with weak-selftest/canary/OS01_SYSTEST)
 endif
 endif
 endif
@@ -273,10 +264,7 @@ $(eval $(call _aarch64_prep,sched-tick,1,AARCH64_SCHED_TICK_TEST=1))
 $(eval $(call _aarch64_prep,m3-probe,,))
 
 _test-aarch64-prep-no-ack:
-	@test "$(AARCH64_SMP_TEST_NO_ACK_CPU)" = 1 \
-	  || { echo "AARCH64_SMP_TEST_NO_ACK_CPU must be 1; clean and rebuild" >&2; exit 1; }
-	@test -f "$(DISK_IMG)" -a -f "$(AARCH64_UEFI_FIRMWARE)" \
-	  || { echo "Build the injected aarch64-uefi image first" >&2; exit 1; }
+	$(MAKE) KERNEL_SELFTEST=1 image
 # Run helpers (one per MODE) keep the python harness on its own recipe
 # line, after the pre-build. The python call therefore is NOT executed
 # under `-n` (per the dry-run contract).
@@ -306,8 +294,9 @@ _test-aarch64-run-lma-layout:
 _test-aarch64-run-no-ack:
 	python3 qemutests/aarch64_uefi_smp.py \
 	  --cpus 2 --repeat 1 --timeout 90 --expect-no-ack 1 \
+	  --fw-cfg-test ktest.fault=aarch64.smp.no_ack \
 	  $(TEST_AARCH64_EXTRA_no-ack) \
-	  $(call _aarch64_run_tail,$(DISK_IMG),$(OS01_ROOT)/test-results/aarch64-uefi-smp/$$(date -u +%Y%m%dT%H%M%S)-no-ack-$$$$)
+	  $(call _aarch64_run_tail,$(call aarch64_variant_disk,selftest),$(OS01_ROOT)/test-results/aarch64-uefi-smp/$$(date -u +%Y%m%dT%H%M%S)-no-ack-$$$$)
 _test-aarch64-run-gic-spi:
 	python3 qemutests/aarch64_gic_spi.py \
 	  --gic-version $(AARCH64_GIC_VERSION) \
@@ -385,10 +374,8 @@ _test-aarch64-prep-sched-all:
 	$(MAKE) --no-print-directory _test-aarch64-prep-sched-ordinary
 .PHONY: _test-aarch64-prep-sched-ordinary
 _test-aarch64-prep-sched-ordinary:
-	$(MAKE) AARCH64_SCHED_TEST= \
-	  AARCH64_SMP_TEST_NO_ACK_CPU=0 KERNEL_SELFTEST= image
-	$(MAKE) AARCH64_SCHED_TEST= \
-	  AARCH64_SMP_TEST_NO_ACK_CPU=0 KERNEL_SELFTEST=1 image
+	$(MAKE) AARCH64_SCHED_TEST= KERNEL_SELFTEST= image
+	$(MAKE) AARCH64_SCHED_TEST= KERNEL_SELFTEST=1 image
 
 # Per-variant runner args: the runner's --variant schema is fixed —
 # variant name + image + firmware + ELF; the positive case uses the
@@ -610,8 +597,8 @@ test-aarch64-usb-hid:
 # the matrix's normal/selftest artifact implicitly.
 .PHONY: _test-aarch64-prep-m1-ram _test-aarch64-run-m1-ram
 _test-aarch64-prep-m1-ram:
-	$(MAKE) KERNEL_SELFTEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
-	$(MAKE) KERNEL_SELFTEST=1 AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+	$(MAKE) KERNEL_SELFTEST= image
+	$(MAKE) KERNEL_SELFTEST=1 image
 _test-aarch64-run-m1-ram:
 	python3 qemutests/aarch64_m1_ap_tlbi.py --self-test \
 	  --llvm-objdump "$(or $(LLVM_OBJDUMP),llvm-objdump)" \
@@ -638,7 +625,7 @@ _test-aarch64-run-m1-ram:
 .PHONY: _test-aarch64-prep-m1-matrix _test-aarch64-run-m1-matrix
 _test-aarch64-prep-m1-matrix:
 	$(MAKE) image
-	$(MAKE) KERNEL_SELFTEST=1 AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+	$(MAKE) KERNEL_SELFTEST=1 image
 _test-aarch64-run-m1-matrix:
 	python3 qemutests/aarch64_m1_matrix.py \
 	  --normal-image "$(DISK_IMG)" \
@@ -659,7 +646,7 @@ AARCH64_M1_FAULT_CASES := m1-sparse:sparse:0 m1-arena-exhaust:arena-exhaust:0 m1
 define _aarch64_m1_pair
 .PHONY: _test-aarch64-prep-$(1) _test-aarch64-run-$(1)
 _test-aarch64-prep-$(1):
-	$$(MAKE) KERNEL_SELFTEST=1 AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+	$$(MAKE) KERNEL_SELFTEST=1 image
 _test-aarch64-run-$(1):
 	python3 qemutests/aarch64_m1_matrix.py --variant $(2) \
 	  --image "$$(call aarch64_variant_disk,selftest)" \

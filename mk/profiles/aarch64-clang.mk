@@ -179,11 +179,7 @@ endif
 ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_EXCEPTION_TRACE_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_SERROR_TEST='$(AARCH64_SERROR_TEST)' cannot be combined with other compile-affecting test variants)
 endif
-ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
-ifeq ($(filter 0,$(strip $(AARCH64_SMP_TEST_NO_ACK_CPU))),)
-$(error AARCH64_SERROR_TEST='$(AARCH64_SERROR_TEST)' cannot be combined with AARCH64_SMP_TEST_NO_ACK_CPU=$(AARCH64_SMP_TEST_NO_ACK_CPU))
-endif
-endif
+# (no-ack conflict gate retired with compile-time macro)
 endif
 
 AARCH64_EXCEPTION_TRACE_TESTS_VALID := read bad-fp task
@@ -197,11 +193,7 @@ endif
 ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(AARCH64_EL0_TEST) $(AARCH64_SERROR_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_EXCEPTION_TRACE_TEST='$(AARCH64_EXCEPTION_TRACE_TEST)' cannot be combined with other compile-affecting test variants)
 endif
-ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
-ifeq ($(filter 0,$(strip $(AARCH64_SMP_TEST_NO_ACK_CPU))),)
-$(error AARCH64_EXCEPTION_TRACE_TEST='$(AARCH64_EXCEPTION_TRACE_TEST)' cannot be combined with AARCH64_SMP_TEST_NO_ACK_CPU=$(AARCH64_SMP_TEST_NO_ACK_CPU))
-endif
-endif
+# (no-ack conflict gate retired with compile-time macro)
 endif
 #
 # Sync fault probe retired — uses KTEST_FAILPOINT("aarch64.sync_fault").
@@ -230,7 +222,7 @@ endif
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_AP_SCHED_TEST='$(AARCH64_AP_SCHED_TEST)' requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_SMP_TEST_NO_ACK_CPU) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
+ifneq ($(strip $(AARCH64_SCHED_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_AP_SCHED_TEST='$(AARCH64_AP_SCHED_TEST)' cannot be combined with other compile-affecting test variants)
 endif
 endif
@@ -255,11 +247,7 @@ endif
 ifneq ($(strip $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_SCHED_TICK_TEST='$(AARCH64_SCHED_TICK_TEST)' cannot be combined with other compile-affecting test variants)
 endif
-ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
-ifeq ($(filter 0,$(strip $(AARCH64_SMP_TEST_NO_ACK_CPU))),)
-$(error AARCH64_SCHED_TICK_TEST='$(AARCH64_SCHED_TICK_TEST)' cannot be combined with AARCH64_SMP_TEST_NO_ACK_CPU=$(AARCH64_SMP_TEST_NO_ACK_CPU))
-endif
-endif
+# (no-ack conflict gate retired with compile-time macro)
 endif
 
 # ── User runtime acceptance selector (AARCH64_USER_RUNTIME_TEST) ──
@@ -278,11 +266,7 @@ endif
 ifneq ($(strip $(AARCH64_EL0_TEST) $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST) $(BOOT_CONTRACT_CASE)),)
 $(error AARCH64_USER_RUNTIME_TEST='$(AARCH64_USER_RUNTIME_TEST)' cannot be combined with other compile-affecting test variants)
 endif
-ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
-ifeq ($(filter 0,$(strip $(AARCH64_SMP_TEST_NO_ACK_CPU))),)
-$(error AARCH64_USER_RUNTIME_TEST='$(AARCH64_USER_RUNTIME_TEST)' cannot be combined with AARCH64_SMP_TEST_NO_ACK_CPU=$(AARCH64_SMP_TEST_NO_ACK_CPU))
-endif
-endif
+# (no-ack conflict gate retired with compile-time macro)
 endif
 
 AARCH64_SCHED_TESTS_VALID := positive sp-top sp-low pc-low pc-data
@@ -296,11 +280,7 @@ endif
 ifneq ($(filter 1,$(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error AARCH64_SCHED_TEST='$(AARCH64_SCHED_TEST)' cannot be combined with sync-fault/weak-selftest/canary/OS01_SYSTEST)
 endif
-ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
-ifeq ($(filter 0,$(strip $(AARCH64_SMP_TEST_NO_ACK_CPU))),)
-$(error AARCH64_SCHED_TEST='$(AARCH64_SCHED_TEST)' cannot be combined with AARCH64_SMP_TEST_NO_ACK_CPU=$(AARCH64_SMP_TEST_NO_ACK_CPU))
-endif
-endif
+# (no-ack conflict gate retired with compile-time macro)
 endif
 ifneq ($(filter-out 0 1,$(AARCH64_EL0_TEST)),)
 $(error invalid AARCH64_EL0_TEST='$(AARCH64_EL0_TEST)'; expected 0 or 1)
@@ -309,7 +289,7 @@ ifeq ($(AARCH64_EL0_TEST),1)
 ifneq ($(KERNEL_SELFTEST),1)
 $(error AARCH64_EL0_TEST=1 requires KERNEL_SELFTEST=1)
 endif
-ifneq ($(strip $(BOOT_CONTRACT_CASE) $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(filter-out 0,$(AARCH64_SMP_TEST_NO_ACK_CPU) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST))),)
+ifneq ($(strip $(BOOT_CONTRACT_CASE) $(AARCH64_SCHED_TEST) $(AARCH64_AP_SCHED_TEST) $(AARCH64_SCHED_TICK_TEST) $(AARCH64_USER_RUNTIME_TEST) $(filter-out 0,$(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST))),)
 $(error AARCH64_EL0_TEST=1 cannot be combined with another test variant)
 endif
 KERNEL_VARIANT := m4-1
