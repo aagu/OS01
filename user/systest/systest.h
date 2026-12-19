@@ -40,6 +40,21 @@ typedef struct {
     int quick;           /* 1 = included by --quick */
 } test_case_t;
 
+/* Declarative subcase registration descriptor scanned by tools/tests/scan_tests.py. */
+typedef struct {
+    const char *suite;
+    const char *id;
+    test_fn fn;
+} systest_case_desc_t;
+
+#define SYSTEST_CASE(_suite, _id, _fn) \
+    static const systest_case_desc_t __systest_case_##_suite##_##_id \
+        __attribute__((used)) = { \
+            .suite = #_suite, \
+            .id = #_id, \
+            .fn = (_fn), \
+        }
+
 extern int fail_count;
 extern int pass_count;
 extern const char *case_skip_reason;
