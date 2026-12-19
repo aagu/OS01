@@ -72,7 +72,7 @@ typedef struct wm_req_attach_inline {
     uint32_t height;      /* 1..WM_MAX_SURFACE_DIM */
     uint32_t stride;      /* bytes per row，必须 >= width*4 且 4 字节对齐 */
     uint32_t format;      /* 必须为 WM_FORMAT_XRGB8888 */
-    uint32_t flags;       /* 保留，当前必须为 0 */
+    uint32_t byte_size;   /* 必须 >= stride * height 且 <= WM_MAX_SHM_BYTES */
 } wm_req_attach_inline_t; /* sizeof == 28 */
 
 typedef struct wm_req_put_pixels {
@@ -80,10 +80,10 @@ typedef struct wm_req_put_pixels {
     uint32_t buffer_gen;    /* 必须匹配该槽位已 attach 的 buffer_gen */
     uint32_t x;             /* 目标矩形左上角 x（surface 局部坐标） */
     uint32_t y;             /* 目标矩形左上角 y（surface 局部坐标） */
-    uint32_t width;         /* 矩形宽（>0，且 x + width <= slot.width） */
-    uint32_t height;        /* 矩形高（>0，且 y + height <= slot.height） */
+    uint32_t w;             /* 矩形宽（>0，且 x + w <= slot.width） */
+    uint32_t h;             /* 矩形高（>0，且 y + h <= slot.height） */
     uint32_t encoding;      /* WM_PIXEL_ENC_RAW 或 WM_PIXEL_ENC_LZ4 */
-    uint32_t raw_bytes;     /* 必须严格等于 (uint64_t)width * height * 4 且 <= WM_PIXEL_TILE_MAX_RAW */
+    uint32_t raw_bytes;     /* 必须严格等于 (uint64_t)w * h * 4 且 <= WM_PIXEL_TILE_MAX_RAW */
     uint32_t payload_bytes; /* 紧随结构体后的线负载字节数 */
     /* 紧随 payload_bytes 字节的像素数据（RAW 或 LZ4 压缩块） */
 } wm_req_put_pixels_t;      /* sizeof == 36 */

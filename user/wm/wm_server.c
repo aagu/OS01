@@ -1045,12 +1045,19 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
             c->drop_requested = true;
             return;
         }
+        if (!c->is_tcp && hello.client_version != WM_PROTO_VERSION) {
+            send_error(srv, client_idx, 0, WM_ERR_PROTOCOL,
+                       WM_REQ_HELLO, hello.client_version);
+            c->drop_requested = true;
+            return;
+        }
         c->greeted = true;
         c->capabilities = hello.capabilities;
         wm_evt_welcome_t welcome = {
             .server_version = c->is_tcp ? WM_PROTO_VERSION_V2 : WM_PROTO_VERSION,
             .capabilities = c->is_tcp
-                                ? (WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS)
+                                ? (hello.capabilities &
+                                   (WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS))
                                 : (WM_CAP_SHM_FD | WM_CAP_CLIPBOARD),
             .screen_width = (uint32_t)srv->scene.screen_w,
             .screen_height = (uint32_t)srv->scene.screen_h,

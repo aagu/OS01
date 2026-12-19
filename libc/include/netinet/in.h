@@ -16,6 +16,7 @@ extern "C" {
 #define IPPROTO_TCP     6
 #define IPPROTO_UDP     17
 #define IPPROTO_RAW     255
+#define IPPORT_RESERVED 1024
 
 /* Byte-order functions (POSIX) */
 uint16_t htons(uint16_t n);

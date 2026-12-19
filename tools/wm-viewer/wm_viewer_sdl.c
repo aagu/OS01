@@ -253,6 +253,8 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
         uint16_t ps2 = wm_viewer_sdl_scancode_to_ps2(ev->key.keysym.scancode);
         if (ps2 == 0) break;
         uint16_t mods = wm_viewer_sdl_mods_to_os01(ev->key.keysym.mod);
+        bool ctrl_alt = (mods & (WM_VIEWER_MOD_LCTRL | WM_VIEWER_MOD_RCTRL |
+                                 WM_VIEWER_MOD_LALT | WM_VIEWER_MOD_RALT)) != 0u;
         wm_evt_key_t kev;
         memset(&kev, 0, sizeof(kev));
         kev.physical_key = ps2;
@@ -262,7 +264,7 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
             kev.codepoint = 0u;
         } else {
             kev.action = ev->key.repeat ? WM_KEY_REPEAT : WM_KEY_DOWN;
-            kev.codepoint = wm_viewer_ps2_to_ascii(ps2, mods);
+            kev.codepoint = ctrl_alt ? 0u : wm_viewer_ps2_to_ascii(ps2, mods);
         }
         (void)wm_viewer_send_key(b->core, slot->viewer_win_id, &kev);
         break;

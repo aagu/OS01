@@ -363,10 +363,15 @@ int wm_client_send_msg_v2(wm_client_t *client,
         }
         if (client->tx_len - client->tx_off + need > tx_cap) {
             int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
-            if (rev < 0) {
+            if (rev <= 0) {
+                if (rev < 0) {
+                    return -1;
+                }
+                wm_client_mark_disconnected(client, ETIMEDOUT);
+                errno = ETIMEDOUT;
                 return -1;
             }
-            if (rev & (POLLERR | POLLHUP)) {
+            if (rev & (POLLERR | POLLHUP | POLLNVAL)) {
                 wm_client_mark_disconnected(client, EPIPE);
                 errno = EPIPE;
                 return -1;

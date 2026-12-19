@@ -10,6 +10,7 @@ PKG_CONFIG ?= pkg-config
 
 BUILD_DIR ?= $(OS01_ROOT)/build/tools/wm-viewer
 TARGET    ?= $(BUILD_DIR)/wm-viewer
+OBJ_DIR   := $(if $(filter 1,$(WM_VIEWER_HEADLESS)),$(BUILD_DIR)/headless,$(BUILD_DIR))
 
 CFLAGS_BASE := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE \
                -I$(OS01_ROOT)/libwm/include -I$(CURDIR)
@@ -31,11 +32,11 @@ else
 endif
 
 OBJS := \
-    $(BUILD_DIR)/wm_proto.o \
-    $(BUILD_DIR)/wm_lz4.o \
-    $(BUILD_DIR)/wm_viewer_core.o \
-    $(BUILD_DIR)/wm_viewer_sdl.o \
-    $(BUILD_DIR)/wm_viewer_main.o
+    $(OBJ_DIR)/wm_proto.o \
+    $(OBJ_DIR)/wm_lz4.o \
+    $(OBJ_DIR)/wm_viewer_core.o \
+    $(OBJ_DIR)/wm_viewer_sdl.o \
+    $(OBJ_DIR)/wm_viewer_main.o
 
 .PHONY: all clean headless
 
@@ -44,22 +45,22 @@ all: $(TARGET)
 headless:
 	@$(MAKE) WM_VIEWER_HEADLESS=1 TARGET=$(BUILD_DIR)/wm-viewer-headless all
 
-$(BUILD_DIR):
-	@mkdir -p $(BUILD_DIR)
+$(OBJ_DIR):
+	@mkdir -p $(OBJ_DIR)
 
-$(BUILD_DIR)/wm_proto.o: $(OS01_ROOT)/libwm/src/wm_proto.c $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(BUILD_DIR)
+$(OBJ_DIR)/wm_proto.o: $(OS01_ROOT)/libwm/src/wm_proto.c $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
-$(BUILD_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c | $(BUILD_DIR)
+$(OBJ_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -fvisibility=hidden -Wno-unused-function -c $< -o $@
 
-$(BUILD_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(BUILD_DIR)
+$(OBJ_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
-$(BUILD_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_keymap.h | $(BUILD_DIR)
+$(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_keymap.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
 
-$(BUILD_DIR)/wm_viewer_main.o: wm_viewer_main.c wm_viewer_core.h | $(BUILD_DIR)
+$(OBJ_DIR)/wm_viewer_main.o: wm_viewer_main.c wm_viewer_core.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
 
 $(TARGET): $(OBJS)
