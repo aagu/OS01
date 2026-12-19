@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_input_ps2_frame
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_input_ps2_frame.c — pure PS/2 Set 1 scan-sequence framer
  *

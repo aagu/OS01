@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_api
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_libc_api.c — OS01 libc completion, api group (T1).
  *

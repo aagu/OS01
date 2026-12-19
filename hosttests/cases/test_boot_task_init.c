@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_task_init
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_task_init.c — BOOT-3 Task 3 task_init / kernel_start_userspace startup barrier test.
  *
  * Verifies kernel_start_userspace() in kernel/init/userspace.c:

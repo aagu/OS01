@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_contract_softirq
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_contract_softirq.c — BOOT-4 Task 3.
  *
  * Unit tests verifying softirq initialization ordering with timer_init:

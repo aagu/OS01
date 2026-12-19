@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_tlb_serial_protocol
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "../mock/test_cpu_capacity.h"
 /* hosttests/cases/test_tlb_serial_protocol.c — M2/M3 Task 12 Step 1 (TDD).
  *

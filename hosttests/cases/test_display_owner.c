@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_display_owner
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_display_owner.c
  *

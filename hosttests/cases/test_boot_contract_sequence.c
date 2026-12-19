@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_contract_sequence
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_contract_sequence.c — BOOT-4 Task 3.
  *
  * Unit tests verifying the unified kernel_main boot orchestration sequence:

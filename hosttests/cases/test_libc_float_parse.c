@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_float_parse
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_float_parse.c — libc-completion Task T11: precision-aware
  * floating-point parsing.

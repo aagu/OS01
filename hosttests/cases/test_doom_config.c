@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_doom_config
+ * layer: host
+ * subsystem: doom
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * D03 T3 -- the Doom engine's configuration round-trip on OS01.
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_input_nonce
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gui_input_nonce.c — the GUI-2 input probe's nonce rule
  *

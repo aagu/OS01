@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_page_table_cleanup
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "page_table_test_runner.h"
 #include <errno.h>
 #include <string.h>

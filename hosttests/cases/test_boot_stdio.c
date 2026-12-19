@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_stdio
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_stdio.c — BOOT-3 Task 3 stdio transaction host test.
  *
  * Verifies sched_boot_prepare_stdio:

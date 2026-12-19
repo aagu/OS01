@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gic_probe
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_gic_probe.c — gic_clobber_probe encoding contract (RED).
  *
  * Bug: kernel/arch/aarch64/intr/irq_probe.c's inline-asm SGIR write computed

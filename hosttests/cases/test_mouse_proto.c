@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_mouse_proto
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <driver/mouse_proto.h>
 #include "test_framework.h"
 

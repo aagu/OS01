@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_environ
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_libc_environ.c — OS01 libc completion, env group (T3).
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_slab_idempotent_reservation
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_slab_idempotent_reservation.c — slab_init() must
  * be idempotent vs boot reservations (aarch64 M2/M3 plan Task 2).

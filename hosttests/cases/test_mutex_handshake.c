@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_mutex_handshake
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "test_framework.h"
 #include <sync/mutex.h>
 #include <setjmp.h>

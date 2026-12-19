@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_devfs_input_dispatch
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_devfs_input_dispatch.c — file-aware devfs read/poll dispatch
  *

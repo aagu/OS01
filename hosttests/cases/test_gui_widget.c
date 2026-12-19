@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_widget
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gui_widget.c — 公共控件句柄与注册表契约（GUI-2b Task 1）
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_nofile_limits
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_nofile_limits.c
  *

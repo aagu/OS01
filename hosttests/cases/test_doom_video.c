@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_doom_video
+ * layer: host
+ * subsystem: doom
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_doom_video.c — Doom platform video presentation host tests (T1)
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_lapic_nmi
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* Exercise the production MADT parser and routing; substitute MMIO only. */
 #include <assert.h>
 #include <stdio.h>

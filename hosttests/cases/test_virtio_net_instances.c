@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_virtio_net_instances
+ * layer: host
+ * subsystem: net
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_virtio_net_instances.c — virtio-net private instance, polling mode and
  * shared protocol core tests.
  *

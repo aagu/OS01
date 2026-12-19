@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_arena_layout_chain
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_arena_layout_chain.c — hosttest for early_arena §3.2 formula chain
  * (aarch64 M2/M3 plan Task 3).

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_arena_2gib_boundary
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_arena_2gib_boundary.c — hosttest for the 2 GiB preflight guard
  * (aarch64 M2/M3 plan Task 3).

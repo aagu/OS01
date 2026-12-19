@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gfx_device
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gfx_device.c — bounded /dev/gfx0 framebuffer present device
  *

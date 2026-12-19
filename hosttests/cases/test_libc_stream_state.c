@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_stream_state
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_libc_stream_state.c — the stream-state contract
  * of the OS01 libc (plan task T5).

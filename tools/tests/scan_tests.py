@@ -314,6 +314,11 @@ def _validate_manifest(raw: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw["mock"], str) or not raw["mock"].strip():
             raise ManifestError("mock must be a non-empty string")
         entry["mock"] = raw["mock"].strip()
+    if "acceptance" in raw and raw["acceptance"] is not None:
+        acc = raw["acceptance"]
+        if acc not in ("protocol-or-legacy", "expected-failure", "exit-status"):
+            raise ManifestError(f"invalid acceptance {acc!r}")
+        entry["acceptance"] = acc
     if "link" in raw and raw["link"] is not None:
         if not isinstance(raw["link"], str) or not raw["link"].strip():
             raise ManifestError("link must be a non-empty string")

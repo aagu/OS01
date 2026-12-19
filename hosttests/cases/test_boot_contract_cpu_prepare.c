@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_contract_cpu_prepare
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_contract_cpu_prepare.c — BOOT-4 Task 2.
  *
  * Unit tests for BSP CPU preparation semantics, deprecated wrapper compatibility,

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_canon
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_canon.c — canonical line discipline unit tests.
  *

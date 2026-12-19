@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_fread_fwrite_validate
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_libc_fread_fwrite_validate.c — fread/fwrite stream
  * validation contract (spec AAGU-4 §3.5 + cleanup plan Task 1).

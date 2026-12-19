@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_pty_winsize
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_pty_winsize.c — PTY master window resize notifications and SIGWINCH
  *

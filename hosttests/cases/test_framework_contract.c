@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_framework_contract
+ * layer: host
+ * subsystem: framework
+ * timing: strict
+ * tier: nightly
+ * acceptance: expected-failure
+ * scenarios: []
+ */
 /* test_framework_contract.c — negative contract binary for the test
  * framework itself (test-framework plan Task 1).
  *

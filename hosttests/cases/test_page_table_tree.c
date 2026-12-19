@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_page_table_tree
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_page_table_tree.c — runtime page-table builder and
  *                                    strict validator (aarch64 M1 plan

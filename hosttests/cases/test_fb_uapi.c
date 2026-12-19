@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_fb_uapi
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_fb_uapi.c — Framebuffer mode control ABI layout tests.
  *

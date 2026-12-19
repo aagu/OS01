@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_waitpid
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "test_framework.h"
 
 #include <errno.h>

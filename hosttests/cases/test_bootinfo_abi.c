@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_bootinfo_abi
+ * layer: host
+ * subsystem: framework
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * Host unit test for shared/include/core/bootinfo.h frozen v6 ABI.
  */

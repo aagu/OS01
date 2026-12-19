@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_getopt
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_libc_getopt.c — getopt option parsing tests
  *

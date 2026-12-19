@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_i8042_demux
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_i8042_demux.c — PS/2 mouse driver Task 4 hosttest (RED first).
  *
  * Host-compiles the REAL kernel/driver/i8042.c against a mock i8042 port

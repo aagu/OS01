@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_usb_devfs
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_usb_devfs.c — USB devfs and lsusb unit tests */
 #include "test_framework.h"
 #include <device/device.h>

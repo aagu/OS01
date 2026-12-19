@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_blocker_remote_wake
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_blocker_remote_wake.c — P2 Task 2: the REAL blocker protocol
  * (kernel/sched/core.c host-compiled via ../mock/blocker_runtime.h).
  *

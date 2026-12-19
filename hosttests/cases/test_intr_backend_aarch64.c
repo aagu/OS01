@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_intr_backend_aarch64
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_intr_backend_aarch64.c
  *
  * aarch64 routing backend (dispatch phase 1, Task 3).

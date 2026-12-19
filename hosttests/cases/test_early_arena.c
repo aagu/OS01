@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_early_arena
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_early_arena.c — aarch64 M1 early arena planner
  *                                          (aarch64 M1 plan Task 3).

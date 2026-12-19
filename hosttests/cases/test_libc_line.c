@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_line
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_line.c — libc-completion Task T8: dynamic line reading and
  * the standard character interfaces.

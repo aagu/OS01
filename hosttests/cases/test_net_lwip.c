@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_net_lwip
+ * layer: host
+ * subsystem: net
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_net_lwip.c — ARCH-9 unified lwIP adapter, readiness, and Task 9 mailbox tests */
 #include "test_framework.h"
 #include <bus/pci/driver.h>

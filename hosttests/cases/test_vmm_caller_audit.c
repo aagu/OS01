@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_vmm_caller_audit
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_vmm_caller_audit.c — M3.1 audit gate (Task 13), source-scan half.
  *

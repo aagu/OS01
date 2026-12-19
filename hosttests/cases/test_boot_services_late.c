@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_services_late
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_services_late.c — BOOT-5 Task 3 late selftests test.
  *
  * Verifies kernel/selftest/boot_late.c:

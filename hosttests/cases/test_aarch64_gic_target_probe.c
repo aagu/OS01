@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_gic_target_probe
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_aarch64_gic_target_probe.c — gic_target_bit_init
  * (M3 Task 8) 单元测试：从 GICD_ITARGETSR0 实测构建 per-CPU target byte。
  *

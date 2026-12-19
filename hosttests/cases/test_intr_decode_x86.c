@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_intr_decode_x86
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_intr_decode_x86.c
  *
  * x86_64 normalized interrupt-event decoder (dispatch phase 1, Task 1).

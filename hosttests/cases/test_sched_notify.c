@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_sched_notify
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_sched_notify.c — P1 Task 1: the production cross-CPU notify
  * path and the blocker-scan admission policy (aarch64 AP cooperative
  * scheduler plan P1, Task 1 step 2).

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_arch_vmm_init
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_aarch64_arch_vmm_init.c — aarch64 M3.5 Task 24
  * RED test: arch_vmm_init() production entry contract

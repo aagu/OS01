@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_pt_2m_block
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_aarch64_pt_2m_block.c — aarch64 M3.3 Task 18
  * RED test: 2 MiB block primitive contract (spec §5.2 / §4.4.5).

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_setres
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_setres.c — setres CLI + long-running gfx client policy
  * (QEMU resolution switcher, Task 8).

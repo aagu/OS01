@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_compat_linux
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_irq_context
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_irq_context.c — BOOT-2 Task 2.
  *
  * Compiles the REAL boot orchestrator (kernel/arch/x86_64/platform/

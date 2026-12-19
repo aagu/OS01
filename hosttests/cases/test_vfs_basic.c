@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_vfs_basic
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_vfs_basic.c — VFS core unit tests
  * Fully self-contained — re-defines minimal VFS types.

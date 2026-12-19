@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_kthread_ctor
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_kthread_ctor.c — the arch-neutral kernel-thread constructor
  * kthread_alloc_and_publish() + the boot creation window
  * (aarch64 EL1 scheduler plan Phase 2, Task 1 Step 2).

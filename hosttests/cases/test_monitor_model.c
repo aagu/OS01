@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_monitor_model
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_monitor_model.c — monitor plan Task 7: delta model and bounded
  * history (spec §2.3, §5.3, §7;

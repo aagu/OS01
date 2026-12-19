@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_monitor_file
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_monitor_file.c — VFS per-file snapshot lifecycle hooks
  *

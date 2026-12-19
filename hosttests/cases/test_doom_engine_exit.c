@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_doom_engine_exit
+ * layer: host
+ * subsystem: doom
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * D03 T2 -- the Doom engine's exit behaviour on OS01.
  *

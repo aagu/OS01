@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_pmm_basic
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_pmm_basic.c — Physical Memory Manager unit tests
  */

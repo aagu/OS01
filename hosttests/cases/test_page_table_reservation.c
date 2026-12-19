@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_page_table_reservation
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_page_table_reservation.c — range-based boot reservations +
  *                                            single-frame exact claim

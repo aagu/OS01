@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_pt_software_bits
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_aarch64_pt_software_bits.c — aarch64 M3.3 Task 16
  * Step 1 RED test: software-bit round-trip + PROT_NONE stash + block

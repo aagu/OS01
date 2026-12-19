@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_page_table_layout
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_page_table_layout.c — checked PMM metadata layout calculator
  *                                     (aarch64 M1 plan Task 1).

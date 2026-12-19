@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gfx_primitives
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gfx_primitives.c — libgfx 2D primitives (Task 4)
  *

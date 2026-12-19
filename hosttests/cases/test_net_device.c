@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_net_device
+ * layer: host
+ * subsystem: net
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_net_device.c — ARCH-9 net_device registry and dispatch tests */
 #include "test_framework.h"
 #include <net/device.h>

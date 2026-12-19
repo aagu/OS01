@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_xhci_phase3
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_xhci_phase3.c — xHCI Host Controller Phase 3 unit tests */
 #include "test_framework.h"
 #include <device/device.h>

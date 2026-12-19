@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_ap_work_protocol
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_ap_work_protocol.c — ap_work 协议单元测试（M3 Task 10
  * Step 1 RED）。
  *

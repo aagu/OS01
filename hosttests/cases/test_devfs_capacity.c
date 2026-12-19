@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_devfs_capacity
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_devfs_capacity.c — ARCH-10 Task 9: Dynamic devfs capacity and stability
  *

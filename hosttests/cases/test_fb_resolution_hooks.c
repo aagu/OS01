@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_fb_resolution_hooks
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_fb_resolution_hooks.c
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gfx_client
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gfx_client.c — libgfx client lifecycle (Task 3)
  *

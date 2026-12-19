@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_vfs_fs_registry
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "test_framework.h"
 #include <fs/vfs.h>
 #include <block/blockdev.h>

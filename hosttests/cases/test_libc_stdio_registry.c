@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_stdio_registry
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_libc_stdio_registry.c — P2-8 contract tests for the
  * libc FILE registry cap, the fdopen() path, and concurrent fopen+fclose

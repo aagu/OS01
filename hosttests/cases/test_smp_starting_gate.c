@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_smp_starting_gate
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_smp_starting_gate.c — M3.5 Task 23.
  *
  * Integration-behavior coverage for the smp_starting / ipi_ready_publish_and_count

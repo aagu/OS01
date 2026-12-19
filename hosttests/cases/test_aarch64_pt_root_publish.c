@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_pt_root_publish
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_aarch64_pt_root_publish.c — M3.4 Task 20.
  *
  * Split-protocol contract: publish the translation root in the global

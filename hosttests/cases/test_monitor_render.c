@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_monitor_render
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_monitor_render.c — monitor plan Task 8: terminal dashboard,
  * sampling loop and terminal lifecycle (spec §7;

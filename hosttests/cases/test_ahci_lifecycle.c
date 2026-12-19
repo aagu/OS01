@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_ahci_lifecycle
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_ahci_lifecycle.c — ARCH-9 AHCI lifecycle & timeout tests */
 #include "test_framework.h"
 #include <device/device.h>

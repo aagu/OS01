@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_rtc_pie_calibration
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_rtc_pie_calibration.c — BOOT-2 Task 2.
  *
  * Drives the REAL kernel/arch/x86_64/platform/rtc_pie.c transaction and

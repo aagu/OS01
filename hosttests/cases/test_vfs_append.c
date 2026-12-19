@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_vfs_append
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_vfs_append.c — libc-completion Task T6: kernel atomic append.
  *

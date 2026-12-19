@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_doom_input_engine
+ * layer: host
+ * subsystem: doom
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_doom_input_engine.c — Doom engine event loop integration host tests (T2)
  *

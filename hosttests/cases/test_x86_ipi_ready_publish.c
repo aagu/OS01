@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_x86_ipi_ready_publish
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_x86_ipi_ready_publish.c — M2/M3 Task 12 Step 4.
  *
  * Source-level contract check (mirrors test_gic_marker_lines.c): QEMU

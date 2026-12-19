@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_desktop_audit
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_desktop_audit.c — 桌面源码静态审计（GUI-3 Task 5）
  *

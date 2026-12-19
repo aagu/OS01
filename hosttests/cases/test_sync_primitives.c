@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_sync_primitives
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "test_framework.h"
 #include <sync/rwlock.h>
 #include <sync/seqlock.h>

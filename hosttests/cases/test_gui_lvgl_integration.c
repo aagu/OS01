@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_lvgl_integration
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "test_framework.h"
 #include <gui/gui_layout.h>
 #include <gui/gui_platform.h>

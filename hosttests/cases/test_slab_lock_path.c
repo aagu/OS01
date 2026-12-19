@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_slab_lock_path
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_slab_lock_path.c — hosttest that verifies slab.c no longer uses
  * inline pushfq/cli/sti/popfq for the lock path (v4 fix for v3 review

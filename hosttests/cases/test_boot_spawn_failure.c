@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_spawn_failure
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_spawn_failure.c — BOOT-3 Task 3 spawn failure barrier.
  *
  * Verifies spawn_user_task:

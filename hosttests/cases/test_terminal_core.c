@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_terminal_core
+ * layer: host
+ * subsystem: terminal
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_terminal_core.c — VT100 screen-model unit tests.
  *

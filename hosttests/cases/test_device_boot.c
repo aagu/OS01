@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_device_boot
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_device_boot.c — ARCH-9 Phase 6 device coordinator & root filesystem tests */
 #include "test_framework.h"
 #include <device/device.h>

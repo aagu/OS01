@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_sync_fault
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_aarch64_sync_fault.c — EL1h sync diagnostic helper RED (Task 1).
  *
  * Spec contract (design §4 / plan Task 1):

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_slab_basic_x86_count
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_slab_basic_x86_count.c — x86 baseline regression
  * for slab_init's frame-count arithmetic (aarch64 M2/M3 plan Task 2

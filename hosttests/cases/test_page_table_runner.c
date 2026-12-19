@@ -1,3 +1,12 @@
+/* @os01-test
+ * id: test_page_table_runner
+ * layer: host
+ * subsystem: framework
+ * timing: strict
+ * tier: nightly
+ * acceptance: exit-status
+ * scenarios: []
+ */
 /* A failed assertion must survive TEST_RESULTS and fail the process. */
 #include "page_table_test_runner.h"
 #include <sys/wait.h>

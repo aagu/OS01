@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_elf_load_4k
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <arch/x86_64/vmm.h>
 /*
  * test/cases/test_elf_load_4k.c — Host tests for the per-4 KiB ELF

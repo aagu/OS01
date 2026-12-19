@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_input_lvgl
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gui_input_lvgl.c — 原生输入分发、焦点导航、软件重复、指针拖拽、滚轮与光标集成测试
  */

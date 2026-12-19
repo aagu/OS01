@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_contract_checks
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_contract_checks.c — BOOT-4 Task 3.
  *
  * Unit tests verifying dual-architecture checkpoint capability validation:

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_elf_validate
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_elf_validate.c — ELF64 validation unit tests
  * Tests elf_validate logic without requiring QEMU or filesystem.

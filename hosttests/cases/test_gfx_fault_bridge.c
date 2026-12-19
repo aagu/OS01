@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gfx_fault_bridge
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_gfx_fault_bridge.c — host SIGSEGV bridge self-test.
  *
  * The bridge is built with HOST_CC/HOST_CFLAGS only — no kernel/libc

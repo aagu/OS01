@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_thermal_fixup
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_thermal_fixup.c — kernel/monitor thermal plan, Task 1 fixup host fixture.
  *
