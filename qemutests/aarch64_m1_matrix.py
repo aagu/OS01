@@ -145,6 +145,7 @@ def run_sparse_variant(args: argparse.Namespace, *, build_dir=None,
         "--cpus", "1", "--repeat", "1", "--timeout", str(args.timeout),
         "--ram-mib", "512", "--diagnostic-dtb", "auto",
         "--expect-m1", "--m1-variant", "sparse", "--expect-selftest",
+        "--fw-cfg-test", "ktest.fault=aarch64.m1.sparse",
         "--expect-gic", "--expect-clk",
     ]
     if build_dir:

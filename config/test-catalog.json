@@ -5893,6 +5893,16 @@
       "source": "qemutests/test_resolution_switcher.py"
     },
     {
+      "id": "test_retired_build_flags",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_retired_build_flags.py"
+    },
+    {
       "kind": "host_test",
       "id": "test_rtc_pie_calibration",
       "layer": "host",

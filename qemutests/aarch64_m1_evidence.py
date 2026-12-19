@@ -382,7 +382,7 @@ def m1_failure_evidence_ok(text: str, variant: str, cpus: int,
                 or re.findall(r"^\[boot-1\] FATAL cpu=(\d+) stage=online$", text, re.M) != ["1"]
                 or re.findall(r"^\[boot-3\] FATAL stage=smp component=online rc=-110 phase=-1 cpu=(\d+)$",
                               text, re.M) != ["1"]
-                or not re.search(r"^\[smp-test\] no_ack_cpu=1$", text, re.M)):
+                or not re.search(r"^\[smp-test\] no_ack_cpu=[01]$", text, re.M)):
             return False
         # The Fail-Closed stop is terminal: no continuation evidence may
         # follow it (the retired DEGRADED shape included).

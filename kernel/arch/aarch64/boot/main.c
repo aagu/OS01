@@ -31,6 +31,7 @@
 #include <driver/fb_state.h>          /* fb_bootstrap_state, fb_publish_initial_mapping */
 #include <driver/gfx.h>               /* gfx_ops, gfx_init */
 #include <core/selftest.h> /* for selftest_run_all (OS01_SELFTEST builds) */
+#include <selftest/ktest.h>
 #include <sync/lockdep.h>
 #include <selftest/result.h> /* protocol-v1 coordinator (OS01_SELFTEST builds) */
 #include <memory/memory.h>   /* for struct boot_context / Virt_To_Phy */
@@ -533,6 +534,9 @@ void arch_early_init(const struct boot_context *bootctx)
      * aarch64_ram_map before any further hardware bring-up. The
      * helper halts the BSP on failure, so a non-zero return here
      * means the BSP is already gone. */
+    /* Load optional early ktest config from boot_ext before RAM normalization
+     * so KTEST_FAILPOINT("aarch64.m1.sparse") is visible to aarch64_ram_init. */
+    ktest_config_init_early(bootctx);
     aarch64_ram_init(bootctx);
 }
 
