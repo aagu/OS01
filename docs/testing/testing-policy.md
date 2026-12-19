@@ -214,7 +214,7 @@ parse-time 校验，缺失生成片段即硬错误。
 
 ### 8.4 legacy 桥只减不增
 
-`config/test-bridge.json` 收录历史条目，**当前只剩 227 条宿主条目**——QEMU suite 与
+原 `config/test-bridge.json` 已完成全部 226 条宿主条目迁移并彻底退役——QEMU suite 与
 `qemutests/` 下的模块都已迁到 `@os01-test` 源码元数据，桥里不再有任何 suite 行。
 **桥只减不增**——新测试必须直接进 `@os01-test` 元数据，不得再往桥里加。
 
