@@ -91,6 +91,8 @@ ALLOWED_FIELDS = frozenset({
 
 _C_BLOCK_RE = re.compile(r"/\*\s*@os01-test\b(.*?)\*/", re.DOTALL)
 _HOST_CASE_RE = re.compile(r"\bHOST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
+_KTEST_CASE_RE = re.compile(r"(?m)^\s*KTEST_CASE(?:_EX)?\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
+_SYSTEST_CASE_RE = re.compile(r"(?m)^\s*SYSTEST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
 _PY_HEADER_RE = re.compile(r"^\s*#\s*@os01-test\s*$")
 
 
@@ -495,6 +497,42 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                 if manifests:
                     for manifest in manifests:
                         _record(manifest, rel)
+
+    # 4. Recursive KTEST_CASE / KTEST_CASE_EX scan in kernel/selftest/**/*.c
+    ks_root = root_path / "kernel" / "selftest"
+    if ks_root.is_dir():
+        for path in sorted(ks_root.rglob("*.c")):
+            rel = path.relative_to(root_path).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for m in _KTEST_CASE_RE.finditer(text):
+                suite_id, case_id = m.group(1), m.group(2)
+                _record({
+                    "id": f"ktest.{suite_id}.{case_id}",
+                    "layer": "kernel_selftest",
+                    "subsystem": suite_id,
+                    "timing": "strict",
+                    "tier": "nightly",
+                    "isolation": "none",
+                    "scenarios": [],
+                }, rel)
+
+    # 5. SYSTEST_CASE scan in user/systest/test_*.c
+    st_root = root_path / "user" / "systest"
+    if st_root.is_dir():
+        for path in sorted(st_root.glob("test_*.c")):
+            rel = path.relative_to(root_path).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for m in _SYSTEST_CASE_RE.finditer(text):
+                suite_id, case_id = m.group(1), m.group(2)
+                _record({
+                    "id": f"systest.{suite_id}.{case_id}",
+                    "layer": "systest",
+                    "subsystem": suite_id,
+                    "timing": "strict",
+                    "tier": "nightly",
+                    "isolation": "none",
+                    "scenarios": [],
+                }, rel)
 
     return entries
 

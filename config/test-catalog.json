@@ -968,6 +968,16 @@
       "source": "qemutests/kernel_runtime_link_test.py"
     },
     {
+      "id": "ktest.ktest.section_smoke",
+      "layer": "kernel_selftest",
+      "subsystem": "ktest",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "kernel/selftest/selftest.c"
+    },
+    {
       "id": "monitor",
       "layer": "qemu_e2e",
       "subsystem": "general",
