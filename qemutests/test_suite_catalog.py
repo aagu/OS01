@@ -106,10 +106,8 @@ class TestSuiteCatalogContract(unittest.TestCase):
 
         expected_aarch64 = {
             "aarch64-smp",
+            "aarch64-core",
             "aarch64-sched",
-            "aarch64-no-ack",
-            "aarch64-gic-spi",
-            "aarch64-sync-fault",
             "aarch64-m3-probe",
             "aarch64-m1-matrix",
             "aarch64-boot-contract",

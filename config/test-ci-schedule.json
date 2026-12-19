@@ -6,7 +6,7 @@
       "timing": "strict"
     },
     {
-      "suite": "aarch64-gic-spi",
+      "suite": "aarch64-core",
       "tier": "nightly",
       "timing": "strict"
     },
@@ -17,11 +17,6 @@
     },
     {
       "suite": "aarch64-m3-probe",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-no-ack",
       "tier": "nightly",
       "timing": "strict"
     },
@@ -54,11 +49,6 @@
     {
       "suite": "aarch64-smp",
       "tier": "pr",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-sync-fault",
-      "tier": "nightly",
       "timing": "strict"
     },
     {
