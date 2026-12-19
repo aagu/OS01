@@ -195,6 +195,8 @@ def run_expected_failure(args: argparse.Namespace, *, session_factory=None,
     command_args = argparse.Namespace(
         qemu=args.qemu, firmware=args.firmware, image=args.image, ram_mib=ram_mib)
     command = qemu_command(command_args, cpus, diagnostic)
+    fault_slug = args.variant.replace("-", "_")
+    command.extend(["-fw_cfg", f"name=opt/os01/test,string=ktest.fault=aarch64.m1.{fault_slug}"])
     metadata = {"command": command, "variant": args.variant, "cpus": cpus,
                 "ram_mib": ram_mib, "image": str(Path(args.image).resolve()),
                 "firmware": str(Path(args.firmware).resolve()),

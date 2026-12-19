@@ -12,6 +12,7 @@
 #include <memory/pmm.h>
 #include <memory/pmm_arch.h>
 #include <log/log.h>
+#include <selftest/ktest.h>
 
 #define PA_MASK UINT64_C(0x000000fffffff000)
 #define NX_FLAGS UINT64_C(0x60000000000705)
@@ -214,30 +215,30 @@ int aarch64_page_table_selftest(uint64_t root_pa)
                  (unsigned long)first_pa, (unsigned long)last_pa);
     }
     log_info("M1 WALK PASS frames=%lu\n", (unsigned long)total);
-#if AARCH64_M1_SPARSE
-    uint64_t *t = (uint64_t *)Phy_To_Virt(root_pa);
-    t = (uint64_t *)Phy_To_Virt(t[0] & PA_MASK);
-    t = (uint64_t *)Phy_To_Virt(t[1] & PA_MASK);
-    if (t[(UINT64_C(0x50000000) >> 21) & 511])
-        return -EIO;
-    struct Page *left = pmm_claim_free_frame(0x4fe00000, 0x50000000, false);
-    struct Page *right = pmm_claim_free_frame(0x50200000, 0x50400000, false);
-    if (!left || !right) {
-        if (left)
-            free_pages(left, 1);
-        if (right)
-            free_pages(right, 1);
-        return -ENOMEM;
+    if (KTEST_FAILPOINT("aarch64.m1.sparse")) {
+        uint64_t *t = (uint64_t *)Phy_To_Virt(root_pa);
+        t = (uint64_t *)Phy_To_Virt(t[0] & PA_MASK);
+        t = (uint64_t *)Phy_To_Virt(t[1] & PA_MASK);
+        if (t[(UINT64_C(0x50000000) >> 21) & 511])
+            return -EIO;
+        struct Page *left = pmm_claim_free_frame(0x4fe00000, 0x50000000, false);
+        struct Page *right = pmm_claim_free_frame(0x50200000, 0x50400000, false);
+        if (!left || !right) {
+            if (left)
+                free_pages(left, 1);
+            if (right)
+                free_pages(right, 1);
+            return -ENOMEM;
+        }
+        rc = frame_rw(left);
+        if (!rc)
+            rc = frame_rw(right);
+        free_pages(left, 1);
+        free_pages(right, 1);
+        if (rc)
+            return rc;
+        log_info("M1 SPARSE PASS left=0x4fe00000 right=0x50200000 hole=absent\n");
     }
-    rc = frame_rw(left);
-    if (!rc)
-        rc = frame_rw(right);
-    free_pages(left, 1);
-    free_pages(right, 1);
-    if (rc)
-        return rc;
-    log_info("M1 SPARSE PASS left=0x4fe00000 right=0x50200000 hole=absent\n");
-#endif
     log_info("M1 SELFTEST PASS\n");
     return 0;
 }

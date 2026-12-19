@@ -483,8 +483,8 @@ test-aarch64:
 	$(call require_aarch64)
 	$(call require_capability,uefi)
 	@case "$(MODE)" in \
-	  smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
-	  *) echo "MODE must be smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
+	  smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
+	  *) echo "MODE must be smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
 	esac
 	@echo "  [test-aarch64] MODE=$(MODE) extra=$(TEST_AARCH64_EXTRA_$(MODE))"
 	$(MAKE) --no-print-directory _test-aarch64-prep-$(MODE)
@@ -600,6 +600,26 @@ _test-aarch64-run-m1-ram:
 # The prep drops the variant tree first — the flag set is forced here,
 # and a stale object tree would keep the previous value (the same trap
 # the no-ack gate documents with its clean/build/clean recipe).
+.PHONY: _test-aarch64-prep-m1-matrix _test-aarch64-run-m1-matrix
+_test-aarch64-prep-m1-matrix:
+	$(MAKE) image
+	$(MAKE) KERNEL_SELFTEST=1 AARCH64_M1_TEST= AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+_test-aarch64-run-m1-matrix:
+	python3 qemutests/aarch64_m1_matrix.py \
+	  --normal-image "$(DISK_IMG)" \
+	  --selftest-image "$(call aarch64_variant_disk,selftest)" \
+	  --firmware "$(AARCH64_UEFI_FIRMWARE)" --qemu "$(AARCH64_QEMU)" \
+	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \
+	  --log-dir "$(OS01_ROOT)/test-results/m1-matrix"
+	@for v in sparse arena-exhaust table-exhaust ap-bad-root; do \
+	  echo "=== [m1-matrix] fault=$$v ==="; \
+	  python3 qemutests/aarch64_m1_matrix.py --variant $$v \
+	    --image "$(call aarch64_variant_disk,selftest)" \
+	    --firmware "$(AARCH64_UEFI_FIRMWARE)" --qemu "$(AARCH64_QEMU)" \
+	    --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \
+	    --log-dir "$(OS01_ROOT)/test-results/m1-matrix" || exit 1; \
+	done
+
 AARCH64_M1_FAULT_CASES := m1-sparse:sparse:0 m1-arena-exhaust:arena-exhaust:0 m1-table-exhaust:table-exhaust:0 m1-ap-bad-root:ap-bad-root:1
 define _aarch64_m1_pair
 .PHONY: _test-aarch64-prep-$(1) _test-aarch64-run-$(1)
