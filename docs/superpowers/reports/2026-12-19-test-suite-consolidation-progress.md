@@ -160,7 +160,14 @@
 - **首簇落地（`39594d70`）**：`test_percpu_layout` + `test_vmm_semantic_header` → **`test_mm_header_suite`（11 cases，2 → 1）**。节顺序是契约：vmm 公共头隔离检查必须先于任何私有 arch 头 include，percpu 段的 include 排在其后。无共享可变状态（NULL setup），保留 `framework: none`。场景 `sched.percpu.layout` / `memory.vmm.semantic_header` 经 `primary.subcase` 重指向套件并记录 `distinct_risk`。验证：catalog 零漂移、check-scenarios 495、audit-test-overlap、`SHUFFLE=42` PASS、catalog 导出 11 个 subcase。**host 条目 306 → 305，TEST_BINS 301 → 300**。
 - **§3.2 runner 审计已入 §4.4**（6 套件已上 MachineSession，约 20 个 runner 模块待迁）。
 
-### 4.6 遗留风险
+### 4.6 续会话第三批（poll 四件套聚合落地）
+
+- **fs poll 四件套聚合（`f3c8379b`，子代理执行、主会话独立复核）**：`test_poll_requested`(16) + `test_poll_waitqueue_handshake`(11) + `test_poll_capacity`(13) + `test_devfs_input_dispatch`(7) → **`test_poll_suite`（47 cases）**，断言零损失按宏逐类核对（315 处，101/77/79/58 与合并前完全一致）。mock 层参数化：`g_kmalloc_mode {PASSTHROUGH,TRACK,FAIL_INJECT}` / `g_wq_mode {NOOP,PR_COUNT,REAL}` / `g_sched_mode {OFF,PR,WH,PC}` / `g_task_wake_sets_running` / `g_vfs_read_mode` / `g_copy_*_fail`，各 setup 重指 `poll_test_current` 并清零本组计数（shuffle 安全）。验证：catalog 零漂移、495 场景、audit-test-overlap、双二进制 `SHUFFLE=42` PASS。
+- **实际是 5→2 而非 4→1**：`test_poll_capacity.c` 还产出 `nofile64/test_poll_nofile64.elf`（`fs.poll.nofile64` 场景 + 17/32 描述符断言依赖），保留为套件源的 `-DOS01_NOFILE_CAPACITY=64` 第二构建（16 容量跑 46 case，64 容量跑 47 case）。
+- **必要连带**：`qemutests/build_contract.sh` 的 host-test 契约分支硬断言 `test_poll_requested.elf` 存在——随改名改指 `test_poll_suite.elf`（legacy 分支 rg 禁用模式同步更新）；fs.mk 的 `test-gui-devfs-input` 便捷目标重指套件 elf。**host 条目 305→302，TEST_BINS 300→297**。
+- **§3.5 实机回归再闭环**：`KERNEL_SELFTEST=1 test-kernel-selftest` PASS（exit 0）、resolution-fault 套件 `FB_RESOLUTION_TEST=1` 实机 PASS（exit 0，sysroot 解耦后变体镜像 + QEMU 显示路径正常）。
+
+### 4.7 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
