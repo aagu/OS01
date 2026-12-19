@@ -76,6 +76,7 @@ jobs:
   # qemutests/test_ci_schedule_check.py, which statically checks this file.
   harness:
     name: framework regression
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.segments == 'aarch64') }}
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -131,6 +132,7 @@ jobs:
   # 8 CPUs on every PR.
   x86-checks:
     name: x86_64 checks
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.segments == 'aarch64') }}
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -262,6 +264,7 @@ jobs:
   # RAM-exhaustion matrix lives in the scheduled full-matrix job.
   aarch64-checks:
     name: aarch64 checks
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.segments == 'aarch64') }}
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -380,6 +383,7 @@ jobs:
   # which already builds the image they inspect.
   contract:
     name: build contract
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.segments == 'aarch64') }}
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -581,7 +585,7 @@ jobs:
 
   full-matrix-aarch64:
     name: full matrix aarch64
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.segments == 'all' || inputs.segments == 'aarch64'))
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.segments == 'all')
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -728,6 +732,77 @@ jobs:
           path: build/flake-ledger/**
           if-no-files-found: ignore
           retention-days: 30
+
+  usb-hid-diag:
+    name: usb-hid diag
+    if: github.event_name == 'workflow_dispatch' && inputs.segments == 'aarch64'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    timeout-minutes: 60
+    env:
+      COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: /tmp/ccache-full-matrix
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Verify toolchain
+        uses: ./.github/actions/verify-toolchain
+
+      - name: Cache ccache (full-matrix aarch64)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-full-matrix
+          key: ${{ runner.os }}-ccache-full-matrix-aarch64-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-full-matrix-aarch64-
+
+      - name: Build aarch64 image and probe
+        run: |
+          make -j"$(nproc)" PROFILE=aarch64-clang image
+          make -j"$(nproc)" PROFILE=aarch64-clang "$(pwd)/build/aarch64-clang/artifacts/user/usb_hid_probe.elf"
+
+      - name: Repeat aarch64 USB HID direct (5x)
+        run: |
+          set +e
+          rc=0
+          for i in 1 2 3 4 5; do
+            echo "=== USB HID ITER $i ==="
+            python3 qemutests/usb_hid.py --arch aarch64 --case direct \
+              --qemu qemu-system-aarch64 \
+              --firmware build/aarch64-clang/firmware/QEMU_EFI.fd \
+              --disk build/aarch64-clang/image/disk.img \
+              --probe-elf build/aarch64-clang/artifacts/user/usb_hid_probe.elf \
+              --smp 1 --timeout 60 \
+              --log-dir "build/aarch64-clang/logs/aarch64-usb-hid-direct-iter${i}"
+            rc=$?
+            echo "ITER $i rc=$rc"
+            if [ $rc -ne 0 ]; then
+              break
+            fi
+          done
+          exit $rc
+
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: usb-hid-diag-logs
+          path: |
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.log
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.json
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.txt
+            build/aarch64-clang/logs/aarch64-usb-hid-*/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
 
   # ── Master artifact publication (push to master only) ─────────
   # Runs only after the check jobs have all passed on master.
