@@ -175,7 +175,23 @@
 
 - **xHCI 扩展套件聚合（`47f218f4`，子代理执行、主会话独立复核）**：rp1_topology/rp1_xhci/q8b_xhci_attach/xhci_dma/xhci_hid_desc/xhci_hid_service/xhci_intr_in 七文件（5,160 行）→ **`test_xhci_ext_suite`（33 cases，7→1）**，断言零损失逐宏核对（638=638）。关键结构：七个源分两个世界——RP1/Q8B 组 mock 整个 xHCI 前端，DMA/HID 组链接真实 `xhci_production.o`；`xhci_reset/run/stop` 等九个驱动函数以 `-D` 重命名编译生产源 flavor（rp1x_/q8bx_ 前缀）共存于套件，mock 层 `xg_mode` 七组 setup 切换。共享单副本：日志桩、FDT v17 构建器、mock_xhci_read32/64（无 importer 删除）。**host 条目 300→294，TEST_BINS 295→289**。验证：catalog 零漂移、495 场景、SHUFFLE=42/7/1337 + --case 抽查、邻套件（test_xhci_suite/usb_devfs/q8b_xhci_resources/usb_msc）回归全绿；`test-host.mk` 两处悬空引用（rp1-irq-topology、HID passthrough 三目标）随改名修复。
 
-### 4.9 遗留风险
+### 4.9 续会话第六批（GUI / Terminal / Libc 7 簇聚合 + 存量 hosttest 构建修复）
+
+- **7 组 `HOST_CASE` 聚合套件落地（23 → 7 二进制，净减 16 个 host 二进制，全部通过 100% 静态断言逐宏核对 + `--shuffle=42/7/1337`）**：
+  1. `7afdb07` **`test_terminal_suite`**（4 → 1，85 cases，951/951 static asserts）：合并 `test_terminal_core`、`test_terminal_display`、`test_terminal_render`、`test_terminal_input_dispatch`。
+  2. `e72cd5c` **`test_wm_suite`**（3 → 1，14 cases，325/325 static asserts）：合并 `test_wm_dirty`、`test_wm_input`、`test_wm_layout`。
+  3. `90112ef` **`test_desktop_suite`**（3 → 1，38 cases，417/417 static asserts）：合并 `test_desktop_chrome`、`test_desktop_launcher`、`test_desktop_menu`。
+  4. `e0cde1c` **`test_gui_input_suite`**（4 → 1，67 cases，564/564 static asserts）：合并 `test_gui_focus`、`test_gui_hit_test`、`test_gui_input_routing`、`test_gui_text_input`。
+  5. `7edb0a1` **`test_gui_integration_suite`**（3 → 1，25 cases，360/360 static asserts）：将 `test_gui_theme`、`test_gui_theme_apply` 并入既有 `test_gui_integration_suite`。
+  6. `7d04411` **`test_libc_parse_suite`**（3 → 1，25 cases，255/255 static asserts）：合并 `test_libc_atoi`、`test_libc_ctype`、`test_libc_strtol`。
+  7. `21be175` **`test_libc_stream_suite`**（3 → 1，34 cases，262/262 static asserts）：合并 `test_libc_buffering`、`test_libc_file_ops`、`test_libc_printf`（在 `libc/stdio/stdio_file.c` 增加 `OS01_HOST_TEST` 专用的 `__os01_stdio_reset_stdin_for_test()` 以保障 shuffle 隔离）。
+- **存量 hosttest 构建缺陷修复（`bf80e7e`）**：全量审计 `hosttests/mk/*.mk` 时发现早期聚合/元数化遗留的 7 处悬空 `LINK_GROUP_*` 引用（`cpu-time-suite`、`udm-suite`、`sdhci-suite`、`serial-suite`、`fs-ipc-suite`、`user-vm-stack-suite`、`itimer-suite`）以及 `test_libc_api` 缺失 `$(LIBC_API_MANIFEST)` 与 order-only `$(LIBC_API_PROBE_DIR)` 目录创建依赖，已全部修复。
+- **指标与回归验证**：
+  - `config/test-catalog.json` 总条目 `725 → 709`（零漂移）；`host` 目录条目 `294 → 278`；`TEST_BINS` `289 → 275`；`hosttests/cases/test_*.c` `290 → 274`；`hosttests/mk/*.mk` `9,611 → 9,301` 行（-310 行）。
+  - `make regen-test-catalog check-test-catalog check-scenarios audit-test-overlap`：495 场景有效，`distinct_risk` 缺失 0。
+  - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**275/275 二进制全部 PASS（exit 0）**，含下游 Python 工具与 runner 单元测试。
+
+### 4.10 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
