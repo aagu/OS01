@@ -166,27 +166,20 @@ LINK_GROUP_gic-driver = $(TEST_BLD)/gic_driver_mmio_trace.o $(TEST_BLD)/cpumask_
 test_gic_driver: $(TEST_BLD)/test_gic_driver.elf
 	$<
 
-# GICv3 MPIDR/SGI1R redistributor enumeration (remove-nr-cpus Task 11).
-# Reuses the GICv2 driver object (target asm is compiled out on the host)
-# plus the production IPI router and the dynamic cpumask helpers.
+# Aggregated aarch64 GICv3 suite (core + ITS + MPIDR/IPI groups,
+# TEST-2 consolidation).  Reuses the GICv2 driver object (target asm is
+# compiled out on the host) plus the production IPI router and the
+# dynamic cpumask helpers.  gic_driver.c is linked through the
+# MMIO-trace object: its hooks are address-scoped to the core group's
+# register banks and fall through to plain volatile access everywhere
+# else, so one object also serves the IPI and ITS groups.  gicv3_its.c
+# is compiled with its three dispatcher/init entry points renamed
+# (g3i_impl_*) so the suite keeps the core group's counting mocks
+# under the canonical names and forwards to the real ITS
+# implementations in ITS mode.
 AARCH64_GICV3_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
-LINK_CFLAGS_aarch64-gicv3-ipi = $(AARCH64_GICV3_HOST_CFLAGS)
-LINK_GROUP_aarch64-gicv3-ipi := \
-	$(TEST_BLD)/gic_driver_production.o \
-	$(TEST_BLD)/aarch64_ipi_production.o \
-	$(TEST_BLD)/cpumask_production.o \
-	$(TEST_BLD)/cpumask_alloc_stub.o
 
-# GICv3 core controller contract host tests (with MMIO read/write trace seams).
-LINK_CFLAGS_aarch64-gicv3-core = $(AARCH64_GICV3_HOST_CFLAGS)
-LINK_GROUP_aarch64-gicv3-core := \
-	$(TEST_BLD)/gic_driver_mmio_trace.o \
-	$(TEST_BLD)/aarch64_ipi_production.o \
-	$(TEST_BLD)/cpumask_production.o \
-	$(TEST_BLD)/cpumask_alloc_stub.o
-
-# GICv3 LPI & ITS driver + PCI MSI/MSI-X domain backend host tests.
-$(TEST_BLD)/gicv3_its_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv3_its.c \
+$(TEST_BLD)/gicv3_its_suite_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv3_its.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/gicv3_its.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pcie.h \
@@ -194,13 +187,18 @@ $(TEST_BLD)/gicv3_its_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv3_
 		$(TESTS_DIR)/kernel/include/arch/aarch64/pci_msi.h \
 		$(TESTS_DIR)/kernel/include/bus/pci/pci.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_GICV3_HOST_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(AARCH64_GICV3_HOST_CFLAGS) \
+	    -Dgicv3_lpi_dispatch=g3i_impl_lpi_dispatch \
+	    -Dgicv3_lpi_init_cpu=g3i_impl_lpi_init_cpu \
+	    -Dgicv3_its_init_cpu=g3i_impl_its_init_cpu \
+	    -c $< -o $@
 
-LINK_CFLAGS_aarch64-gicv3-its = $(AARCH64_GICV3_HOST_CFLAGS)
-LINK_GROUP_aarch64-gicv3-its := \
-	$(TEST_BLD)/gicv3_its_production.o \
+LINK_CFLAGS_gicv3-suite = $(AARCH64_GICV3_HOST_CFLAGS)
+LINK_GROUP_gicv3-suite := \
+	$(TEST_BLD)/gic_driver_mmio_trace.o \
+	$(TEST_BLD)/gicv3_its_suite_production.o \
 	$(TEST_BLD)/pci_msi_table_production.o \
-	$(TEST_BLD)/gic_driver_production.o \
+	$(TEST_BLD)/aarch64_ipi_production.o \
 	$(TEST_BLD)/cpumask_production.o \
 	$(TEST_BLD)/cpumask_alloc_stub.o
 

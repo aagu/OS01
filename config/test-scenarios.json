@@ -177,23 +177,25 @@
       "owner": "host",
       "component": "intr",
       "behavior": "aarch64",
-      "trigger": "host runner invokes test_gicv3_mpidr_ipi.elf",
+      "trigger": "host runner invokes test_gicv3_suite.elf (mpidr-ipi group of the aggregated aarch64 GICv3 suite)",
       "assertions": [
-        "test_gicv3_mpidr_ipi passes all internal assertions"
+        "test_gicv3_suite passes all internal assertions, including the mpidr-ipi group cases (full-MPIDR ICC_SGI1R targeting, ipi.c v3 delivery, >128-CPU logical IPI, topology admission, GICD_IROUTER routing, explicit-cpu_id registration, fail-stop seam, dynamic trace evidence)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gicv3_mpidr_ipi"
+        "assertion failure or exit-code mismatch in test_gicv3_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gicv3_mpidr_ipi.c",
-        "selector": "test_gicv3_mpidr_ipi",
+        "source": "hosttests/cases/test_gicv3_suite.c",
+        "selector": "test_gicv3_suite",
+        "subcase": "suite_sgi1r_targets",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying GICv3 full-MPIDR IPI, redistributor enumeration and explicit CPU-id registration"
+        "reason": "Primary host unit test verifying GICv3 full-MPIDR IPI, redistributor enumeration and explicit CPU-id registration",
+        "distinct_risk": "Covers the 66/260-CPU ICC_SGI1R bit-layout oracle (Aff1/Aff0 split, SELF/OTHERS filters), ipi_broadcast/ipi_send_logical bypassing the 8-bit target-byte cache, and the admission rejections (Aff0>=16 alias, duplicate/missing redistributor, unterminated region, GICv2 >8 CPU, armed gic_init_fatal longjmp); no other group exercises the production ipi.c delivery path or gic_prepare_targets admission."
       }
     },
     {
@@ -201,23 +203,25 @@
       "owner": "host",
       "component": "intr",
       "behavior": "aarch64",
-      "trigger": "host runner invokes test_gicv3_core.elf",
+      "trigger": "host runner invokes test_gicv3_suite.elf (core-controller group of the aggregated aarch64 GICv3 suite)",
       "assertions": [
-        "test_gicv3_core passes all internal assertions"
+        "test_gicv3_suite passes all internal assertions, including the core-controller group cases (GICD_PIDR2 ArchRev validation, DS RMW + clean SPI init + RWP polling, ICC_* init & PMR readback + GICR_WAKER, SGI/PPI GICR_SGI_BASE routing, 64-bit GICD_IROUTER state, VLPIS stride / from_gicc discovery, same-cluster SGI1R coalescing, 24-bit LPI INTID dispatch)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gicv3_core"
+        "assertion failure or exit-code mismatch in test_gicv3_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gicv3_core.c",
-        "selector": "test_gicv3_core",
+        "source": "hosttests/cases/test_gicv3_suite.c",
+        "selector": "test_gicv3_suite",
+        "subcase": "suite_pidr2_validation",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying GICv3 core controller contracts"
+        "reason": "Primary host unit test verifying GICv3 core controller contracts",
+        "distinct_risk": "Covers the GICD/GICR register contract through the MMIO trace seams: PIDR2 ArchRev fail-closed, DS-dependent ARE/EnableGrp1 encoding, RWP countdown polling, WAKER stuck-asleep timeout, ICC PMR masking, SGI/PPI bank routing, VLPIS 256KiB vs 128KiB strides with ACPI GICC single frames, per-cluster SGI1R coalescing and the 1020..1023/1024..8191 INTID decode windows; no other group drives gic_dev_dispatch or gic_spi_get/restore_state."
       }
     },
     {
@@ -225,23 +229,25 @@
       "owner": "host",
       "component": "intr",
       "behavior": "aarch64",
-      "trigger": "host runner invokes test_gicv3_its.elf",
+      "trigger": "host runner invokes test_gicv3_suite.elf (LPI/ITS group of the aggregated aarch64 GICv3 suite)",
       "assertions": [
-        "test_gicv3_its passes all internal assertions"
+        "test_gicv3_suite passes all internal assertions, including the LPI/ITS group cases (LPI init firmware pre-enable fail-closed, single-level and PTA=0 MAPC batches, two-level indirect GITS_BASER + DeviceID bounds, MSI/MSI-X lifecycle with stalled-queue rollback, ACPI IORT closed-interval routing, non-coherent downgrade + PoC flush)"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gicv3_its"
+        "assertion failure or exit-code mismatch in test_gicv3_suite"
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gicv3_its.c",
-        "selector": "test_gicv3_its",
+        "source": "hosttests/cases/test_gicv3_suite.c",
+        "selector": "test_gicv3_suite",
+        "subcase": "test_lpi_init_and_firmware_pre_enable",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Primary host unit test verifying GICv3 LPI, ITS command/table contracts, and PCI MSI/MSI-X backend"
+        "reason": "Primary host unit test verifying GICv3 LPI, ITS command/table contracts, and PCI MSI/MSI-X backend",
+        "distinct_risk": "Covers the ITS command queue oracle (captured MAPD/MAPTI/INV/DISCARD/SYNC dwords), PROPBASER/PENDBASER shareability downgrade, flat vs two-level device table admission, MSI-X table mapping, event-id routing incl. IORT Single Mapping, and the stalled-CREADR bind rollback that leaves prop bytes disabled; no other group links gicv3_its.c or the PCI MSI domain ops."
       }
     },
     {
