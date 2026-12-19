@@ -1,48 +1,15 @@
 /* @os01-test
- * id: test_aarch64_pt_root_publish
+ * id: test_page_table_install_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: page-table-install-suite
  * scenarios: []
  */
-/* hosttests/cases/test_aarch64_pt_root_publish.c — M3.4 Task 20.
- *
- * Split-protocol contract: publish the translation root in the global
- * registry BEFORE installing it into TTBR1, and refuse to install when
- * the registry rejects the publish. Cases 1–3 (new root → is_published
- * true, duplicate publish → idempotent, 9 distinct roots → violation)
- * are pinned by test_foundational_primitives.c (21/21); this file pins
- * the M3.4-specific cases:
- *
- *   4. M1-installed kernel_map root → is_published true
- *      Source-scan: boot_direct_map.c must call
- *        aarch64_pt_root_publish(tree.root_pa)
- *      BEFORE
- *        aarch64_install_ttbr1(tree.root_pa)
- *      so the in-use root is always observable via
- *      aarch64_pt_root_is_published — the install cannot race the
- *      registry. Runtime: drive arch_boot_direct_map_init, then
- *      aarch64_pt_root_is_published(&installed_root) is true.
- *
- *   5. Scratch (unregistered) root → is_published false
- *      Runtime: a freshly-allocated scratch root (never published,
- *      never installed) is not in the registry. Split operations on
- *      such a root (Task 21) are allowed without prior publish —
- *      only TTBR-installed roots need to be in the registry.
- *
- *   6. Publish-failure injection → boot_direct_map keeps old root
- *      Source-scan: on aarch64_pt_root_publish returning false, the
- *      code MUST goto fail WITHOUT calling aarch64_install_ttbr1,
- *      so a publish-failure never installs the new root and the old
- *      installed_root (0 on first boot) stays installed.
- *
- * Pattern mirrors test_double_state_publish.c (source-scan via
- * OS01_KERNEL_SRC) and test_page_table_install.c (runtime integration via
- * the same boot_direct_map_init harness, links REAL vmm_gate.c not a
- * mock — see the Makefile rules for this test).
- */
+/* Aggregated AArch64 page table install & root publish host suite (7 cases). */
 #include "page_table_test_runner.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,11 +98,21 @@ void aarch64_install_ttbr1(uint64_t pa)
 }
 uint64_t aarch64_runtime_root_address(void) { return (uintptr_t)&published; }
 void aarch64_page_table_prune_warm(void) {}
-int aarch64_page_table_selftest(uint64_t pa) { (void)pa; return 0; }
+static int smoke_rc;
+int aarch64_page_table_selftest(uint64_t pa)
+{
+    if (smoke_rc == 0) {
+        assert_eq(pa, installed);
+        assert_false(arch_boot_direct_map_ready());
+        assert_eq(0, published);
+    }
+    return smoke_rc;
+}
 
 static void reset(void)
 {
     arch_boot_direct_map__test_reset();
+    smoke_rc = 0;
     installed = published = 0;
     install_calls = 0;
     arena = (struct aarch64_early_arena){
@@ -153,9 +130,9 @@ static void reset(void)
 
 /* Case 4 (runtime half): drive arch_boot_direct_map_init, then the
  * in-use root is observable via aarch64_pt_root_is_published. */
-TEST_FUNC(test_m1_installed_root_is_published)
+static void test_m1_installed_root_is_published(void)
 {
-    TEST_SUITE("runtime: M1-installed root is_published");
+    (void)("runtime: M1-installed root is_published");
     reset();
     assert_eq(0, arch_boot_direct_map_init());
     assert_true(arch_boot_direct_map_ready());
@@ -171,9 +148,9 @@ TEST_FUNC(test_m1_installed_root_is_published)
 }
 
 /* Case 5: scratch (unregistered) root → is_published false. */
-TEST_FUNC(test_scratch_root_is_not_published)
+static void test_scratch_root_is_not_published(void)
 {
-    TEST_SUITE("runtime: scratch root not published, split allowed");
+    (void)("runtime: scratch root not published, split allowed");
     reset();
     assert_eq(0, arch_boot_direct_map_init());
     /* A freshly-allocated scratch root, never published, never
@@ -199,9 +176,9 @@ TEST_FUNC(test_scratch_root_is_not_published)
  *   aarch64_install_ttbr1(tree.root_pa)
  * so the registry is never asked about a root that hasn't yet been
  * admitted. */
-TEST_FUNC(test_boot_direct_map_publish_before_install)
+static void test_boot_direct_map_publish_before_install(void)
 {
-    TEST_SUITE("source-scan: publish BEFORE install_ttbr1 in boot_direct_map.c");
+    (void)("source-scan: publish BEFORE install_ttbr1 in boot_direct_map.c");
     char path[512];
     snprintf(path, sizeof(path), "%s/kernel/arch/aarch64/memory/boot_direct_map.c",
              OS01_KERNEL_SRC);
@@ -240,9 +217,9 @@ TEST_FUNC(test_boot_direct_map_publish_before_install)
  * install via the fail label — and the fail label returns the error
  * code without touching installed_root.
  */
-TEST_FUNC(test_boot_direct_map_publish_failure_goto_fail)
+static void test_boot_direct_map_publish_failure_goto_fail(void)
 {
-    TEST_SUITE("source-scan: publish failure → goto fail, no install");
+    (void)("source-scan: publish failure → goto fail, no install");
     char path[512];
     snprintf(path, sizeof(path), "%s/kernel/arch/aarch64/memory/boot_direct_map.c",
              OS01_KERNEL_SRC);
@@ -293,22 +270,58 @@ TEST_FUNC(test_boot_direct_map_publish_failure_goto_fail)
     free(buf);
 }
 
-TEST_LIST_BEGIN
-TEST_ENTRY(test_m1_installed_root_is_published),
-    TEST_ENTRY(test_scratch_root_is_not_published),
-    TEST_ENTRY(test_boot_direct_map_publish_before_install),
-    TEST_ENTRY(test_boot_direct_map_publish_failure_goto_fail),
-    TEST_LIST_END
-    int main(void)
+
+static void test_ready_after_install_cleanup_and_validation(void)
 {
-    /* Same backing-region mmap as test_page_table_install.c — boot_direct_map.c
-     * routes its table allocator through pool_cursor/pool_end which
-     * touches the 0x40200000–0x41000000 region. */
-    void *p = mmap((void *)0x41000000, 0x200000, PROT_READ | PROT_WRITE,
-                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    if (p == MAP_FAILED)
-        return 2;
-    int failed = PAGE_TABLE_RUN_ALL_TESTS();
-    munmap(p, 0x200000);
-    return failed;
+    reset();
+    assert_false(arch_boot_direct_map_ready());
+    assert_eq(0, arch_boot_direct_map_init());
+    assert_true(arch_boot_direct_map_ready());
+    assert_eq(installed, published);
+    assert_eq(1, install_calls);
+    const struct MEMORY_RANGE *out = NULL;
+    size_t count = 0;
+    assert_eq(0, arch_boot_direct_map_ranges(&out, &count));
+    assert_eq(1, count);
+    assert_eq(ram.phys_start, out[0].phys_start);
+    assert_eq(-EALREADY, arch_boot_direct_map_init());
+    assert_eq(1, install_calls);
 }
+static void test_smoke_failure_never_publishes_and_cannot_retry(void)
+{
+    reset();
+    smoke_rc = -EIO;
+    assert_eq(-EIO, arch_boot_direct_map_init());
+    assert_false(arch_boot_direct_map_ready());
+    assert_eq(0, published);
+    assert_eq(-EALREADY, arch_boot_direct_map_init());
+}
+static void test_pool_exhaustion_before_install(void)
+{
+    reset();
+    arena.table_pages = 3;
+    arena.table_end_pa -= 4096;
+    assert_eq(-ENOMEM, arch_boot_direct_map_init());
+    assert_eq(0, install_calls);
+    assert_eq(0, published);
+}
+
+static void *g_backing = NULL;
+static void ensure_backing_setup(void)
+{
+    if (!g_backing) {
+        g_backing = mmap((void *)0x41000000, 0x200000, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+        assert_true(g_backing != MAP_FAILED);
+    }
+}
+
+HOST_CASE(page_table_install_suite, test_m1_installed_root_is_published, ensure_backing_setup, test_m1_installed_root_is_published, NULL);
+HOST_CASE(page_table_install_suite, test_scratch_root_is_not_published, ensure_backing_setup, test_scratch_root_is_not_published, NULL);
+HOST_CASE(page_table_install_suite, test_boot_direct_map_publish_before_install, ensure_backing_setup, test_boot_direct_map_publish_before_install, NULL);
+HOST_CASE(page_table_install_suite, test_boot_direct_map_publish_failure_goto_fail, ensure_backing_setup, test_boot_direct_map_publish_failure_goto_fail, NULL);
+HOST_CASE(page_table_install_suite, test_ready_after_install_cleanup_and_validation, ensure_backing_setup, test_ready_after_install_cleanup_and_validation, NULL);
+HOST_CASE(page_table_install_suite, test_smoke_failure_never_publishes_and_cannot_retry, ensure_backing_setup, test_smoke_failure_never_publishes_and_cannot_retry, NULL);
+HOST_CASE(page_table_install_suite, test_pool_exhaustion_before_install, ensure_backing_setup, test_pool_exhaustion_before_install, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
