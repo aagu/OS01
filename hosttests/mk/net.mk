@@ -231,7 +231,7 @@ $(TEST_BLD)/cadence_gem_production.o: $(TESTS_DIR)/kernel/driver/cadence_gem.c $
 
 
 .PHONY: test-cadence-gem
-test-cadence-gem: $(TEST_BLD)/test_cadence_gem.elf
+test-cadence-gem: $(TEST_BLD)/test_net_eth_suite.elf
 	$<
 
 # Synopsys DesignWare XGMAC v3.01a arch-neutral core driver host test
@@ -243,9 +243,6 @@ $(TEST_BLD)/dwxgmac_production.o: $(TESTS_DIR)/kernel/driver/dwxgmac.c $(TEST_MO
 	$(HOST_CC) $(DWXGMAC_HOST_CFLAGS) -c $< -o $@
 
 
-.PHONY: test-dwxgmac
-test-dwxgmac: $(TEST_BLD)/test_dwxgmac.elf
-	$<
 
 # Qualcomm QPS615 / Toshiba TC956x PCIe NIC driver host test
 $(TEST_BLD)/tc956x_net_production.o: $(TESTS_DIR)/kernel/driver/tc956x_net.c $(TEST_MOCK)/arch9/dwxgmac_runtime.h
@@ -262,9 +259,6 @@ LINK_GROUP_net-eth-suite := \
     $(TEST_BLD)/net_device_production.o \
     $(LIBC_OBJS)
 
-.PHONY: test-tc956x
-test-tc956x: $(TEST_BLD)/test_tc956x.elf
-	$<
 
 # Modern VirtIO 1.0+ PCI transport and virtio-net-pci driver host test
 $(TEST_BLD)/virtio_pci_production.o: $(TESTS_DIR)/kernel/bus/virtio/virtio_pci.c
