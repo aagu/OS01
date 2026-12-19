@@ -1,11 +1,1061 @@
 /* @os01-test
- * id: test_desktop_shell
+ * id: test_desktop_suite
  * layer: host
  * subsystem: gui
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * link: desktop-suite
+ * framework: none
+ * scenarios: [gui.desktop.state, gui.desktop.audit, gui.desktop.shell]
  */
+/* Aggregated desktop host suite (state + audit + shell). */
+#define HOSTTEST_SUITE_ID desktop_suite
+#include "test_framework.h"
+
+/* ══ Section 1: desktop_state ══ */
+/*
+ * test_desktop_state.c — 桌面外壳状态机契约测试（GUI-3 Task 3）
+ *
+ * 编译**真实的** user/desktop/desktop_state.c（纯 C，无 LVGL 依赖），
+ * 穷举 (状态 × 意图) 全组合，验证设计规范 §9.2 的第 1–7 条：
+ *   - 只允许规范列出的迁移，其余一律 DESKTOP_STATE_INVALID
+ *   - HOME + OPEN_APP(id) → APP
+ *   - APP + OPEN_APP(other) → INVALID（应用不允许叠加）
+ *   - HOME + ESC → HOME（不改变状态）
+ *   - BACK / ESC 在 DRAWER / SETTINGS / APP 上一律 → HOME
+ *   - OPEN_APP 缺 app_id 或 app_id 为空串 → INVALID
+ *   - 每个合法状态都有互不相同的名字
+ */
+
+#include "desktop_state.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define STATE_COUNT 4
+
+static const desktop_state_t g_states[STATE_COUNT] = {
+    DESKTOP_STATE_HOME,
+    DESKTOP_STATE_DRAWER,
+    DESKTOP_STATE_SETTINGS,
+    DESKTOP_STATE_APP,
+};
+
+static const desktop_intent_t g_intents[] = {
+    DESKTOP_INTENT_NONE,
+    DESKTOP_INTENT_OPEN_DRAWER,
+    DESKTOP_INTENT_OPEN_SETTINGS,
+    DESKTOP_INTENT_OPEN_APP,
+    DESKTOP_INTENT_BACK,
+    DESKTOP_INTENT_ESC,
+};
+
+#define INTENT_COUNT (sizeof(g_intents) / sizeof(g_intents[0]))
+
+static bool is_expected_state(desktop_state_t st)
+{
+    for (size_t i = 0; i < STATE_COUNT; i++) {
+        if (g_states[i] == st) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ── 断言 1：全组合的结果只能是合法状态或 INVALID ───────────────── */
+
+static void test_every_combination_yields_a_known_state(void)
+{
+    for (size_t i = 0; i < STATE_COUNT; i++) {
+        for (size_t j = 0; j < INTENT_COUNT; j++) {
+            desktop_state_t next = desktop_state_next(g_states[i], g_intents[j], "files");
+            assert_true(next == DESKTOP_STATE_INVALID || is_expected_state(next));
+        }
+    }
+}
+
+/* ── 断言 2：HOME + OPEN_APP → APP ──────────────────────────────── */
+
+static void test_home_opens_an_app(void)
+{
+    assert_eq(DESKTOP_STATE_APP,
+              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, "files"));
+    assert_eq(DESKTOP_STATE_APP,
+              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, "terminal"));
+}
+
+/* ── 断言 3：应用不允许叠加 ─────────────────────────────────────── */
+
+static void test_app_cannot_stack_another_app(void)
+{
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_APP, DESKTOP_INTENT_OPEN_APP, "files"));
+    /* 抽屉与设置同理：不能从非主屏直接跳到另一个表面。 */
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_DRAWER, DESKTOP_INTENT_OPEN_APP, "files"));
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_SETTINGS, DESKTOP_INTENT_OPEN_APP, "files"));
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_DRAWER, DESKTOP_INTENT_OPEN_SETTINGS, NULL));
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_SETTINGS, DESKTOP_INTENT_OPEN_DRAWER, NULL));
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_APP, DESKTOP_INTENT_OPEN_DRAWER, NULL));
+}
+
+/* ── 断言 4：ESC 在主屏上无副作用 ───────────────────────────────── */
+
+static void test_escape_on_home_changes_nothing(void)
+{
+    assert_eq(DESKTOP_STATE_HOME,
+              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_ESC, NULL));
+    assert_eq(DESKTOP_STATE_HOME,
+              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_BACK, NULL));
+}
+
+/* ── 断言 5：BACK / ESC 一律回主屏 ──────────────────────────────── */
+
+static void test_back_returns_to_home_from_every_surface(void)
+{
+    const desktop_state_t others[] = {
+        DESKTOP_STATE_DRAWER,
+        DESKTOP_STATE_SETTINGS,
+        DESKTOP_STATE_APP,
+    };
+
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        assert_eq(DESKTOP_STATE_HOME,
+                  desktop_state_next(others[i], DESKTOP_INTENT_BACK, NULL));
+        assert_eq(DESKTOP_STATE_HOME,
+                  desktop_state_next(others[i], DESKTOP_INTENT_ESC, NULL));
+    }
+}
+
+/* ── 断言 6：OPEN_APP 缺少有效 app_id 时非法 ────────────────────── */
+
+static void test_open_app_requires_an_app_id(void)
+{
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, NULL));
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, ""));
+}
+
+/* ── 断言 7：NONE 意图不改变状态 ────────────────────────────────── */
+
+static void test_none_intent_keeps_the_state(void)
+{
+    for (size_t i = 0; i < STATE_COUNT; i++) {
+        assert_eq(g_states[i],
+                  desktop_state_next(g_states[i], DESKTOP_INTENT_NONE, NULL));
+    }
+}
+
+/* ── 断言 8：状态名互不相同；非法状态有名字 ─────────────────────── */
+
+static void test_state_names_are_distinct(void)
+{
+    const char *home = desktop_state_name(DESKTOP_STATE_HOME);
+    const char *drawer = desktop_state_name(DESKTOP_STATE_DRAWER);
+    const char *settings = desktop_state_name(DESKTOP_STATE_SETTINGS);
+    const char *app = desktop_state_name(DESKTOP_STATE_APP);
+
+    assert_not_null(home);
+    assert_not_null(drawer);
+    assert_not_null(settings);
+    assert_not_null(app);
+
+    assert_true(home != drawer);
+    assert_true(home != settings);
+    assert_true(home != app);
+    assert_true(drawer != settings);
+    assert_true(drawer != app);
+    assert_true(settings != app);
+
+    /* 非法状态也有名字，便于诊断输出。 */
+    assert_not_null(desktop_state_name(DESKTOP_STATE_INVALID));
+
+    /* 合法性判定与枚举一致。 */
+    for (size_t i = 0; i < STATE_COUNT; i++) {
+        assert_true(desktop_state_is_valid(g_states[i]));
+    }
+    assert_false(desktop_state_is_valid(DESKTOP_STATE_INVALID));
+}
+
+/* ══ Section 2: desktop_audit ══ */
+/*
+ * test_desktop_audit.c — 桌面源码静态审计（GUI-3 Task 5）
+ *
+ * 宿主契约测试只能验证「行为」，而设计系统的「统一」与「不假装有窗口
+ * 系统」这两条是**代码形状**上的约束，必须静态审计才钉得住：
+ *
+ *   ① 不得出现颜色字面量（颜色只能来自 gui_theme_colors()）
+ *   ② 不得出现手绘 primitive（gfx_fill_rect / gfx_pixel / ...）——桌面是
+ *      LVGL 界面，不再自己画像素
+ *   ③ 不得直接打开输入设备（键鼠一律走 GUI-2 的输入通道）
+ *   ④ 不得包含 libgui 的私有头（业务应用只能用公共 API）
+ *   ⑤ 不得出现窗口装饰标识（minimize / maximize / window_decoration /
+ *      title_bar）——GUI-3 不实现窗口系统，因此不得画窗口装饰
+ *   ⑥ 不得出现字面量字号（字号只能经由 gui_theme_font_size() 取得）
+ *
+ * 审计对象：user/desktop/ 下的业务源码。
+ */
+
+#include <ctype.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifndef GUI_DESKTOP_SRC
+#error "GUI_DESKTOP_SRC must be defined to the desktop source directory"
+#endif
+
+/* 被审计的源文件 */
+static const char *const g_files[] = {
+    "desktop.c",
+    "desktop_shell.c",
+    "desktop_shell.h",
+    "desktop_apps.c",
+    "desktop_apps.h",
+    "desktop_registry.c",
+    "desktop_registry.h",
+    "desktop_state.c",
+    "desktop_state.h",
+    "app.mk",
+};
+
+#define FILE_COUNT (sizeof(g_files) / sizeof(g_files[0]))
+
+static char *slurp(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return NULL;
+    }
+    size_t cap = 1 << 16;
+    size_t len = 0;
+    char *buf = (char *)malloc(cap);
+    if (buf == NULL) {
+        fclose(f);
+        return NULL;
+    }
+    for (;;) {
+        if (len + 4096 + 1 > cap) {
+            size_t ncap = cap * 2;
+            char *nb = (char *)realloc(buf, ncap);
+            if (nb == NULL) {
+                free(buf);
+                fclose(f);
+                return NULL;
+            }
+            buf = nb;
+            cap = ncap;
+        }
+        size_t got = fread(buf + len, 1, 4096, f);
+        len += got;
+        if (got < 4096) {
+            break;
+        }
+    }
+    buf[len] = '\0';
+    fclose(f);
+    return buf;
+}
+
+/*
+ * 把注释内容替换成等长空格（保留偏移，便于报错定位）。
+ *
+ * 审计要看的是**代码**，不是散文：注释里写「不再 open("/dev/mouse")」
+ * 是在陈述约定，不是在违规。字符串字面量必须保留 —— 设备路径正是以
+ * 字符串形式出现的。
+ */
+/* ── C 翻译阶段 2：反斜杠-换行拼接（就地） ───────────────────────────
+ *
+ * 阶段 2 **无条件**删除"反斜杠 + 换行"，不管它在不在注释或字符串里。
+ * 因此它必须发生在阶段 3（注释）之前：否则
+ *   // hello\
+ *   #include <x.h>        会被当成"行注释到物理行末"，下一行的指令就漏出来了
+ * 而 C 的真实语义是拼接后整行都是注释。
+ *
+ * 就地拼接（压缩缓冲区），让 strip_comments 无论被谁调用都拿到
+ * 正确的顺序——调用方无法再把阶段顺序搞反。
+ */
+static void splice_lines_in_place(char *text)
+{
+    size_t j = 0;
+    for (size_t i = 0; text[i] != '\0'; ) {
+        if (text[i] == '\\') {
+            size_t k = i + 1;
+            if (text[k] == '\r') {
+                k++;
+            }
+            if (text[k] == '\n') {
+                i = k + 1;
+                continue;
+            }
+        }
+        text[j++] = text[i++];
+    }
+    text[j] = '\0';
+}
+
+static char *strip_comments(char *text, bool is_make)
+{
+    /* 阶段 2 必须先于阶段 3。 */
+    splice_lines_in_place(text);
+    size_t len = strlen(text);
+    size_t i = 0;
+    bool in_block = false;
+    bool in_line = false;
+    bool in_str = false;
+    bool in_chr = false;
+
+    while (i < len) {
+        char c = text[i];
+        char n = (i + 1 < len) ? text[i + 1] : '\0';
+
+        if (in_block) {
+            if (c == '*' && n == '/') {
+                text[i] = ' ';
+                text[i + 1] = ' ';
+                i += 2;
+                in_block = false;
+                continue;
+            }
+            if (c != '\n') {
+                text[i] = ' ';
+            }
+            i++;
+            continue;
+        }
+        if (in_line) {
+            if (c == '\n') {
+                in_line = false;
+            } else {
+                text[i] = ' ';
+            }
+            i++;
+            continue;
+        }
+        if (in_str) {
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (c == '"') {
+                in_str = false;
+            }
+            i++;
+            continue;
+        }
+        if (in_chr) {
+            if (c == '\\') {
+                i += 2;
+                continue;
+            }
+            if (c == '\'') {
+                in_chr = false;
+            }
+            i++;
+            continue;
+        }
+
+        if (is_make && c == '#') {
+            in_line = true;
+            text[i] = ' ';
+            i++;
+            continue;
+        }
+        if (!is_make && c == '/' && n == '*') {
+            in_block = true;
+            text[i] = ' ';
+            text[i + 1] = ' ';
+            i += 2;
+            continue;
+        }
+        if (!is_make && c == '/' && n == '/') {
+            in_line = true;
+            text[i] = ' ';
+            i++;
+            continue;
+        }
+        if (c == '"') {
+            in_str = true;
+            i++;
+            continue;
+        }
+        if (c == '\'') {
+            in_chr = true;
+            i++;
+            continue;
+        }
+        i++;
+    }
+    return text;
+}
+
+/* ── C 翻译阶段 2：反斜杠-换行拼接 ─────────────────────────────────
+ *
+ * 源文件里的反斜杠续行在 C 的**阶段 2**就消失了——它早于注释与字符串
+ * 的解释。审计必须按同样的顺序处理，否则
+ *   "hello\
+ *   #include <x.h>"      拼接后是字符串，不是指令
+ *   // hello\
+ *   #include <x.h>       拼接后是整行注释，不是指令
+ * 这两种输入会被误判成私有头，而
+ *   #include \
+ *    <x.h>                拼接后是真正的指令
+ * 又会被漏判。
+ */
+static char *splice_lines(const char *text)
+{
+    size_t len = strlen(text);
+    char *out = malloc(len + 1);
+    if (out == NULL) {
+        return NULL;
+    }
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] == '\\') {
+            size_t k = i + 1;
+            if (k < len && text[k] == '\r') {
+                k++;
+            }
+            if (k < len && text[k] == '\n') {
+                i = k;          /* drop the backslash and the newline */
+                continue;
+            }
+        }
+        out[j++] = text[i];
+    }
+    out[j] = '\0';
+    return out;
+}
+
+/* 把源文件读进来；读不到直接失败（审计必须真的看见源码）。 */
+static char *load(const char *name)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", GUI_DESKTOP_SRC, name);
+    char *text = slurp(path);
+    assert_not_null(text);
+    bool is_make = (strstr(name, ".mk") != NULL);
+    /* strip_comments 内部先做阶段 2 的拼接，再剥离注释。 */
+    return strip_comments(text, is_make);
+}
+
+/* 在 text 里找 needle；找到返回其偏移，否则返回 -1。 */
+static long find(const char *text, const char *needle)
+{
+    const char *hit = strstr(text, needle);
+    return hit ? (long)(hit - text) : -1;
+}
+
+/* 忽略大小写地找 needle。 */
+static long find_ci(const char *text, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    for (const char *p = text; *p != '\0'; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i] != '\0' &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            i++;
+        }
+        if (i == nlen) {
+            return (long)(p - text);
+        }
+    }
+    return -1;
+}
+
+/* ── 审计 ①：不得出现颜色字面量 ─────────────────────────────────── */
+
+static void test_no_color_literals_in_desktop_sources(void)
+{
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+
+        /* 颜色字面量：0x 后面跟 6~8 位十六进制。 */
+        const char *p = text;
+        while ((p = strstr(p, "0x")) != NULL) {
+            const char *q = p + 2;
+            size_t digits = 0;
+            while (digits < 8 && q[digits] != '\0' &&
+                   ((q[digits] >= '0' && q[digits] <= '9') ||
+                    (q[digits] >= 'a' && q[digits] <= 'f') ||
+                    (q[digits] >= 'A' && q[digits] <= 'F'))) {
+                digits++;
+            }
+            assert_true(digits < 6 || digits > 8);
+            p = q;
+        }
+        free(text);
+    }
+}
+
+/* ── 审计 ②：不得出现手绘 primitive ─────────────────────────────── */
+
+static void test_no_hand_drawn_primitives(void)
+{
+    static const char *const banned[] = {
+        "gfx_fill_rect", "gfx_pixel", "gfx_rect", "gfx_hline",
+        "gfx_vline", "gfx_line", "gfx_sprite", "font8x16",
+    };
+
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+        for (size_t j = 0; j < sizeof(banned) / sizeof(banned[0]); j++) {
+            assert_true(find(text, banned[j]) < 0);
+        }
+        free(text);
+    }
+}
+
+/* ── 审计 ③：不得直接打开输入设备 ───────────────────────────────── */
+
+static void test_no_direct_input_device_access(void)
+{
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+        assert_true(find(text, "/dev/keyboard") < 0);
+        assert_true(find(text, "/dev/mouse") < 0);
+        assert_true(find(text, "/dev/input") < 0);
+        free(text);
+    }
+}
+
+/* ── 审计 ④：不得包含 libgui 的私有头 ───────────────────────────── */
+
+/* The private bridge headers of libgui.  The published decoder API shares
+ * its basename with one of them: <gui/gui_input_ps2.h> is PUBLIC (D02),
+ * while <gui_input_ps2.h> (the internal bridge) is private.  A plain
+ * substring match would flag the published header as well, so the
+ * occurrence is checked against the FULL include token: only the exact
+ * published spelling "gui/<name>" is exempt, every other spelling of the
+ * same basename stays private.
+ *
+ * The same rule the build audit applies to the published tree (it accepts
+ * the header at usr/include/gui/<name> and rejects it everywhere else). */
+static const char *const g_private_headers[] = {
+    "gui_assert.h",
+    "gui_pool_private.h",
+    "gui_font_private.h",
+    "gui_render_private.h",
+    "gui_input_private.h",
+    "gui_platform_private.h",
+    "gui_tick.h",
+    "gui_widget_private.h",
+    "gui_cursor_icon.h",
+    "gui_input_ps2.h",
+};
+
+/* Only ONE private name has a published counterpart: the decoder API
+ * <gui/gui_input_ps2.h> (D02).  Every other private header is private in
+ * EVERY spelling — "gui/gui_input_private.h" is not a public header. */
+static bool has_public_counterpart(const char *name)
+{
+    return strcmp(name, "gui_input_ps2.h") == 0;
+}
+
+/* The published spelling of a private name is EXACTLY "gui/<name>".  A
+ * path that merely ends in "gui/<name>" ("evil/include/gui/<name>",
+ * "notgui/<name>") is a different include and stays private. */
+static bool is_published_spelling(const char *token, size_t len, const char *name)
+{
+    size_t nlen = strlen(name);
+    return len == 4 + nlen &&
+           memcmp(token, "gui/", 4) == 0 &&
+           memcmp(token + 4, name, nlen) == 0;
+}
+
+/* The last path component of an include token. */
+static const char *include_basename(const char *token, size_t len)
+{
+    const char *slash = NULL;
+    for (size_t i = 0; i < len; i++) {
+        if (token[i] == '/') {
+            slash = token + i;
+        }
+    }
+    return slash != NULL ? slash + 1 : token;
+}
+
+/* True when the include token names a private libgui header. */
+static bool token_is_private(const char *token, size_t len)
+{
+    const char *base = include_basename(token, len);
+    size_t blen = len - (size_t)(base - token);
+    for (size_t i = 0; i < sizeof(g_private_headers) / sizeof(g_private_headers[0]); i++) {
+        const char *name = g_private_headers[i];
+        if (blen != strlen(name) || memcmp(base, name, blen) != 0) {
+            continue;
+        }
+        /* Private — unless it is the exact published spelling. */
+        if (has_public_counterpart(name) && is_published_spelling(token, len, name)) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+/* Scan one logical line for an #include directive.
+ *
+ * `at_start` tracks "only whitespace so far on this line", which is what
+ * makes the '#' a directive introducer.  String literals, character
+ * literals and comments are skipped: an "#include" inside them is not an
+ * include.  *in_block carries the block-comment state across lines.
+ */
+static bool scan_logical_line(const char *line, size_t len, bool *in_block)
+{
+    bool in_string = false;
+    bool in_char = false;
+    bool at_start = true;
+    size_t i = 0;
+
+    while (i < len) {
+        char c = line[i];
+        if (*in_block) {
+            if (c == '*' && i + 1 < len && line[i + 1] == '/') {
+                *in_block = false;
+                i += 2;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        if (in_string) {
+            if (c == '\\' && i + 1 < len) {
+                i += 2;
+                continue;
+            }
+            if (c == '"') {
+                in_string = false;
+            }
+            i++;
+            continue;
+        }
+        if (in_char) {
+            if (c == '\\' && i + 1 < len) {
+                i += 2;
+                continue;
+            }
+            if (c == '\'') {
+                in_char = false;
+            }
+            i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && line[i + 1] == '*') {
+            *in_block = true;
+            i += 2;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && line[i + 1] == '/') {
+            return false;   /* the rest of the line is a comment */
+        }
+        if (c == '"') {
+            in_string = true;
+            at_start = false;
+            i++;
+            continue;
+        }
+        if (c == '\'') {
+            in_char = true;
+            at_start = false;
+            i++;
+            continue;
+        }
+        if (at_start && (c == ' ' || c == '\t')) {
+            i++;
+            continue;
+        }
+        if (at_start && c == '#') {
+            size_t j = i + 1;
+            while (j < len && (line[j] == ' ' || line[j] == '\t')) {
+                j++;
+            }
+            if (j + 7 <= len && strncmp(line + j, "include", 7) == 0 &&
+                !(j + 7 < len &&
+                  (isalnum((unsigned char)line[j + 7]) || line[j + 7] == '_'))) {
+                size_t k = j + 7;
+                while (k < len && (line[k] == ' ' || line[k] == '\t')) {
+                    k++;
+                }
+                if (k < len && (line[k] == '<' || line[k] == '"')) {
+                    char close = (line[k] == '<') ? '>' : '"';
+                    size_t start = k + 1;
+                    size_t end = start;
+                    while (end < len && line[end] != close) {
+                        end++;
+                    }
+                    if (end < len) {
+                        bool priv = token_is_private(line + start, end - start);
+                        i = end + 1;
+                        at_start = false;
+                        if (priv) {
+                            return true;
+                        }
+                        continue;
+                    }
+                }
+            }
+            at_start = false;
+            i++;
+            continue;
+        }
+        at_start = false;
+        i++;
+    }
+    return false;
+}
+
+static bool has_private_header(const char *text)
+{
+    /* 阶段 2 的拼接在这里也要做一次：调用方可能直接传入未处理的源码
+     * （单元测试就是如此）。已经拼接过的文本再拼接一次是恒等变换。 */
+    char *spliced = splice_lines(text);
+    if (spliced == NULL) {
+        return false;
+    }
+    bool found = false;
+    bool in_block = false;
+    const char *line = spliced;
+    while (*line != '\0' && !found) {
+        const char *eol = strchr(line, '\n');
+        size_t len = eol != NULL ? (size_t)(eol - line) : strlen(line);
+        found = scan_logical_line(line, len, &in_block);
+        line = eol != NULL ? eol + 1 : line + len;
+    }
+    free(spliced);
+    return found;
+}
+
+/* The published decoder API must be ACCEPTED and the private bridge must
+ * be REJECTED — the desktop sources may include <gui/gui_input_ps2.h>
+ * (D02 published it), but never <gui_input_ps2.h>. */
+static void test_published_ps2_header_is_not_a_private_header(void)
+{
+    /* the published form: allowed */
+    assert_false(has_private_header("#include <gui/gui_input_ps2.h>\n"));
+    assert_false(has_private_header("#include \"gui/gui_input_ps2.h\"\n"));
+
+    /* the internal bridge: forbidden */
+    assert_true(has_private_header("#include <gui_input_ps2.h>\n"));
+    assert_true(has_private_header("#include \"gui_input_ps2.h\"\n"));
+    assert_true(has_private_header(
+        "#include <libgui/internal/gui_input_ps2.h>\n"));
+
+    /* the other private headers stay forbidden in every spelling */
+    assert_true(has_private_header("#include <gui/gui_input_private.h>\n"));
+    assert_true(has_private_header("#include <gui_render_private.h>\n"));
+}
+
+/* Counterexamples for the include-token matcher: a substring algorithm
+ * misses the private spellings below and mis-reports the legal published
+ * spelling when it occurs more than once. */
+static void test_private_header_matcher_counterexamples(void)
+{
+    /* the legal published spelling, twice in a row: still legal */
+    assert_false(has_private_header(
+        "#include <gui/gui_input_ps2.h>\n#include <gui/gui_input_ps2.h>\n"));
+    assert_false(has_private_header(
+        "#include <gui/gui_input_ps2.h>\n#include \"gui/gui_input_ps2.h\"\n"));
+
+    /* public and private mixed: the private one must be caught */
+    assert_true(has_private_header(
+        "#include <gui/gui_input_ps2.h>\n#include <gui_input_ps2.h>\n"));
+    assert_true(has_private_header(
+        "#include <gui_input_ps2.h>\n#include <gui/gui_input_ps2.h>\n"));
+
+    /* a path that merely ENDS in "gui/<name>" is not the published one */
+    assert_true(has_private_header(
+        "#include <evil/include/gui/gui_input_ps2.h>\n"));
+    assert_true(has_private_header(
+        "#include <notgui/gui_input_ps2.h>\n"));
+
+    /* a relative path to the published header is still the bridge */
+    assert_true(has_private_header(
+        "#include \"../include/gui/gui_input_ps2.h\"\n"));
+    assert_true(has_private_header(
+        "#include \"libgui/internal/gui_input_ps2.h\"\n"));
+
+    /* other private headers keep the same rule */
+    assert_true(has_private_header(
+        "#include <gui/gui_input_private.h>\n"));
+    assert_false(has_private_header(
+        "#include <gui/gui_input.h>\n#include <gui/gui_input.h>\n"));
+}
+
+/* The C translation phase 2 (backslash-newline splicing) happens BEFORE
+ * comments and string literals are interpreted.  These cases pin both
+ * directions: a spliced include directive is a real directive, and an
+ * "#include" that ends up inside a string or a comment is not. */
+static void test_private_header_line_splicing(void)
+{
+    /* 期望值由 clang -E 实证（见 task-6 报告）：拼接后的输入要么真的
+     * 包含桥接头，要么根本没有。
+     *
+     * 注意：下面用字符串拼接写出"反斜杠 + 真实换行"。写成
+     * "#include \\\n <x.h>" 这种字面量是**错的**——C 编译器会在
+     * 编译字面量时把它自己拼掉，测试就退化成了单行输入。 */
+    const char *spliced_dir =
+        "#include \\" "\n <gui_input_ps2.h>\n";
+    const char *spliced_word =
+        "#inc\\" "\nlude <gui_input_ps2.h>\n";
+    const char *spliced_token =
+        "#include <gui_input_\\" "\nps2.h>\n";
+    const char *spliced_public =
+        "#include \\" "\n <gui/gui_input_ps2.h>\n";
+    const char *spliced_string =
+        "const char *s = \"hello\\" "\n#include <gui_input_ps2.h>\";\n";
+    const char *spliced_line_comment =
+        "// hello\\" "\n#include <gui_input_ps2.h>\n";
+    const char *spliced_block_then_directive =
+        "/* a\\" "\nb */ #include <gui_input_ps2.h>\n";
+    const char *spliced_block_inside =
+        "/* a\\" "\n#include <gui_input_ps2.h> */\n";
+
+    /* spliced directives: the bridge header IS included */
+    assert_true(has_private_header(spliced_dir));
+    assert_true(has_private_header(spliced_word));
+    assert_true(has_private_header(spliced_token));
+
+    /* the published spelling stays legal when it is spliced */
+    assert_false(has_private_header(spliced_public));
+
+    /* spliced into a string literal: not a directive */
+    assert_false(has_private_header(spliced_string));
+
+    /* spliced into a line comment: the WHOLE logical line is a comment */
+    assert_false(has_private_header(spliced_line_comment));
+
+    /* a block comment that ENDS before the directive: real directive */
+    assert_true(has_private_header(spliced_block_then_directive));
+
+    /* a block comment that CONTAINS the directive: not a directive */
+    assert_false(has_private_header(spliced_block_inside));
+
+    /* a plain string and a plain trailing comment stay ignored */
+    assert_false(has_private_header(
+        "const char *s = \"#include <gui_input_ps2.h>\";\n"));
+    assert_false(has_private_header(
+        "#include <gui/gui_input_ps2.h> /* #include <gui_input_ps2.h> */\n"));
+}
+
+/* The order of the C translation phases must not depend on the caller:
+ * stripping the comments first and matching afterwards must give the same
+ * answer as matching the raw source. */
+static void test_private_header_phase_order_independent(void)
+{
+    const char *cases[] = {
+        "// hello\\" "\n#include <gui_input_ps2.h>\n",
+        "/* a\\" "\n#include <gui_input_ps2.h> */\n",
+        "/* a\\" "\nb */ #include <gui_input_ps2.h>\n",
+        "const char *s = \"hello\\" "\n#include <gui_input_ps2.h>\";\n",
+        "#include \\" "\n <gui_input_ps2.h>\n",
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char *copy = malloc(strlen(cases[i]) + 1);
+        assert_not_null(copy);
+        strcpy(copy, cases[i]);
+        bool direct = has_private_header(copy);
+        free(copy);
+
+        char *copy2 = malloc(strlen(cases[i]) + 1);
+        assert_not_null(copy2);
+        strcpy(copy2, cases[i]);
+        char *stripped = strip_comments(copy2, false);
+        bool after_strip = has_private_header(stripped);
+        free(copy2);
+
+        assert_true(direct == after_strip);
+    }
+}
+
+static void test_no_private_libgui_headers(void)
+{
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+        assert_false(has_private_header(text));
+        free(text);
+    }
+}
+
+/* ── 审计 ⑤：不得出现窗口装饰标识 ───────────────────────────────── */
+
+static void test_no_window_decoration_identifiers(void)
+{
+    static const char *const banned[] = {
+        "minimize", "maximize", "window_decoration", "title_bar",
+        "window_title", "close_button", "minimize_button", "maximize_button",
+    };
+
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+        for (size_t j = 0; j < sizeof(banned) / sizeof(banned[0]); j++) {
+            assert_true(find_ci(text, banned[j]) < 0);
+        }
+        free(text);
+    }
+}
+
+/* ── 审计 ⑥：不得出现字面量字号 ─────────────────────────────────── */
+
+static void test_no_literal_font_sizes(void)
+{
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+
+        /* lv_obj_set_style_text_font(obj, <字号>, ...) 的字号位置必须是
+         * 一个表达式（来自 gui_theme_font_size / desktop_shell_font），
+         * 不能是字面量数字。 */
+        const char *p = text;
+        while ((p = strstr(p, "text_font")) != NULL) {
+            const char *comma = strchr(p, ',');
+            if (comma != NULL) {
+                const char *q = comma + 1;
+                while (*q == ' ' || *q == '\t') {
+                    q++;
+                }
+                assert_false(*q >= '0' && *q <= '9');
+            }
+            p += 9;
+        }
+        free(text);
+    }
+}
+
+/* ── 审计 ⑦：不得包含后端 include 或 lv_* 符号 ─────────────────── */
+
+static bool has_lv_symbol(const char *text)
+{
+    const char *p = text;
+    while ((p = strstr(p, "lv_")) != NULL) {
+        if (p == text || (!isalnum((unsigned char)*(p - 1)) && *(p - 1) != '_')) {
+            if (isalnum((unsigned char)*(p + 3))) {
+                return true;
+            }
+        }
+        p += 3;
+    }
+    return false;
+}
+
+static bool has_backend_include_or_symbol(const char *text)
+{
+    if (find_ci(text, "lvgl.h") >= 0 || find_ci(text, "lvgl/") >= 0 ||
+        find_ci(text, "thirdpart/lvgl") >= 0 || find_ci(text, "lv_conf.h") >= 0) {
+        return true;
+    }
+    if (has_lv_symbol(text)) {
+        return true;
+    }
+    return false;
+}
+
+static void test_no_backend_includes_or_symbols(void)
+{
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+        assert_false(has_backend_include_or_symbol(text));
+        free(text);
+    }
+}
+
+/* ── 审计 ⑧：不得出现旧 desktop_shell_focus_* 符号 ─────────────── */
+
+static bool has_legacy_focus(const char *text)
+{
+    /* 必须匹配 desktop_shell_focus_*，不能使用会误伤 gui_focus_move 的裸 substring focus_move */
+    return find(text, "desktop_shell_focus_") >= 0;
+}
+
+static void test_no_legacy_desktop_shell_focus(void)
+{
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+        assert_false(has_legacy_focus(text));
+        free(text);
+    }
+}
+
+/* ── 审计 ⑨：不得出现手工聚焦投递或后端地址转换 ─────────────────── */
+
+static bool has_manual_focus_or_backend_conversion(const char *text)
+{
+    static const char *const banned[] = {
+        "lv_group",
+        "LV_EVENT_FOCUSED",
+        "LV_EVENT_DEFOCUSED",
+        "LV_EVENT_CLICKED",
+        "lv_obj_t",
+        "lv_group_t",
+        "(lv_obj_t *)",
+        "(lv_group_t *)",
+    };
+    for (size_t i = 0; i < sizeof(banned) / sizeof(banned[0]); i++) {
+        if (find(text, banned[i]) >= 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void test_no_manual_focus_or_backend_conversion(void)
+{
+    for (size_t i = 0; i < FILE_COUNT; i++) {
+        char *text = load(g_files[i]);
+        assert_not_null(text);
+        assert_false(has_manual_focus_or_backend_conversion(text));
+        free(text);
+    }
+}
+
+/* ── 审计负 fixture：各项规则确实能捕获违规 ─────────────────────── */
+
+static void test_desktop_audit_negative_fixtures(void)
+{
+    /* ① 桌面偷偷引入后端 include */
+    char bad_inc[] = "#include <lvgl.h>\nint x = 0;\n";
+    assert_true(has_backend_include_or_symbol(bad_inc));
+
+    /* ② 桌面偷偷使用后端 lv_ 符号 */
+    char bad_sym[] = "void foo(void) { lv_obj_create(0); }\n";
+    assert_true(has_backend_include_or_symbol(bad_sym));
+
+    /* ③ 桌面引入私有头 */
+    char bad_priv[] = "#include <gui_widget_private.h>\n";
+    assert_true(has_private_header(bad_priv));
+
+    /* ④ 旧 desktop_shell_focus_* 调用 */
+    char bad_legacy[] = "desktop_shell_focus_add(shell, btn);\n";
+    assert_true(has_legacy_focus(bad_legacy));
+
+    /* ⑤ 手工聚焦投递或后端地址转换 */
+    char bad_manual[] = "lv_event_send(obj, LV_EVENT_FOCUSED, NULL);\n";
+    assert_true(has_manual_focus_or_backend_conversion(bad_manual));
+
+    char bad_cast[] = "lv_obj_t *target = (lv_obj_t *)handle;\n";
+    assert_true(has_manual_focus_or_backend_conversion(bad_cast));
+
+    /* ⑥ 正向控制：公共 API gui_focus_move 不被误伤 */
+    char good_focus[] = "int rc = gui_focus_move(input, GUI_FOCUS_FORWARD);\n";
+    assert_false(has_backend_include_or_symbol(good_focus));
+    assert_false(has_legacy_focus(good_focus));
+    assert_false(has_manual_focus_or_backend_conversion(good_focus));
+}
+
+/* ══ Section 3: desktop_shell ══ */
 /*
  * test_desktop_shell.c — 桌面外壳像素契约测试（GUI-3 Task 4 / GUI-2b Task 10）
  *
@@ -26,7 +1076,6 @@
  * （gui_focus_get），桌面不再有第二套焦点序列。
  */
 
-#include "test_framework.h"
 #include <gui/gui_focus.h>
 #include <gui/gui_layout.h>
 #include <gui/gui_platform.h>
@@ -222,7 +1271,7 @@ static void click_widget(gui_native_fixture_t *fx, gui_widget_t widget)
 
 /* ── 断言：主屏呈现各自的 elevation ─────────────────────────────── */
 
-TEST_FUNC(test_home_surface_matches_the_token_table)
+static void test_home_surface_matches_the_token_table(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -261,7 +1310,7 @@ TEST_FUNC(test_home_surface_matches_the_token_table)
 
 /* ── 断言：迁移后旧表面不残留 ───────────────────────────────────── */
 
-TEST_FUNC(test_surface_transition_leaves_no_residue)
+static void test_surface_transition_leaves_no_residue(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -295,7 +1344,7 @@ TEST_FUNC(test_surface_transition_leaves_no_residue)
 
 /* ── 断言：应用不允许叠加 ───────────────────────────────────────── */
 
-TEST_FUNC(test_app_cannot_stack_another_app)
+static void test_shell_app_cannot_stack_another_app(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -320,7 +1369,7 @@ TEST_FUNC(test_app_cannot_stack_another_app)
 
 /* ── 断言：注册表与启动器子集 ───────────────────────────────────── */
 
-TEST_FUNC(test_registry_and_launcher_subset)
+static void test_registry_and_launcher_subset(void)
 {
     assert_eq(4u, desktop_app_count());
     assert_eq(3u, desktop_app_launcher_count());
@@ -365,7 +1414,7 @@ TEST_FUNC(test_registry_and_launcher_subset)
 
 /* ── 断言：字号层级与 libgui 的令牌一致 ─────────────────────────── */
 
-TEST_FUNC(test_shell_font_mapping_matches_the_token_table)
+static void test_shell_font_mapping_matches_the_token_table(void)
 {
     gui_native_fixture_t fx;
     gui_widget_t root;
@@ -417,7 +1466,7 @@ TEST_FUNC(test_shell_font_mapping_matches_the_token_table)
 
 /* ── 断言：抽屉与设置表面呈现各自的 elevation ────────────────────── */
 
-TEST_FUNC(test_drawer_and_settings_surfaces)
+static void test_drawer_and_settings_surfaces(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -460,7 +1509,7 @@ TEST_FUNC(test_drawer_and_settings_surfaces)
 
 /* ── 断言：设置项变更立即生效并重建表面 ────────────────────────── */
 
-TEST_FUNC(test_setting_change_rebuilds_the_surface)
+static void test_setting_change_rebuilds_the_surface(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -543,7 +1592,7 @@ TEST_FUNC(test_setting_change_rebuilds_the_surface)
 
 /* ── 断言：四个内置应用都能启动、占满显示区、能退出 ─────────────── */
 
-TEST_FUNC(test_every_builtin_app_starts_fullscreen_and_exits)
+static void test_every_builtin_app_starts_fullscreen_and_exits(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -603,7 +1652,7 @@ TEST_FUNC(test_every_builtin_app_starts_fullscreen_and_exits)
 
 /* ── 断言：终端消费键入字符（走真实的合成输入路径） ─────────────── */
 
-TEST_FUNC(test_terminal_consumes_typed_characters)
+static void test_terminal_consumes_typed_characters(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -662,7 +1711,7 @@ TEST_FUNC(test_terminal_consumes_typed_characters)
 
 /* ── 断言：终端退出后焦点仍能导航到启动器第一个图标 ─────────────── */
 
-TEST_FUNC(test_focus_survives_terminal_exit)
+static void test_focus_survives_terminal_exit(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -716,7 +1765,7 @@ TEST_FUNC(test_focus_survives_terminal_exit)
 
 /* ── 断言：外壳必须拿到有效且关联的输入 ─────────────────────────── */
 
-TEST_FUNC(test_shell_requires_matching_input)
+static void test_shell_requires_matching_input(void)
 {
     gui_native_fixture_t fx;
     gui_input_t *foreign = NULL;
@@ -753,7 +1802,7 @@ TEST_FUNC(test_shell_requires_matching_input)
 
 /* ── 断言：时钟节流不影响终端的每轮刷新 ─────────────────────────── */
 
-TEST_FUNC(test_terminal_refreshes_within_clock_throttle)
+static void test_terminal_refreshes_within_clock_throttle(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -823,7 +1872,7 @@ TEST_FUNC(test_terminal_refreshes_within_clock_throttle)
 
 /* ── 断言：重建后的表面没有焦点，第一次 Tab 才落到首项 ───────────── */
 
-TEST_FUNC(test_rebuilt_surface_starts_without_focus)
+static void test_rebuilt_surface_starts_without_focus(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -886,7 +1935,7 @@ TEST_FUNC(test_rebuilt_surface_starts_without_focus)
 
 /* ── 断言：97 项文件导航全部可达（精确焦点循环） ───────────────── */
 
-TEST_FUNC(test_files_97_items_exact_focus_cycle)
+static void test_files_97_items_exact_focus_cycle(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -988,7 +2037,7 @@ TEST_FUNC(test_files_97_items_exact_focus_cycle)
 
 /* ── 断言：鼠标与键盘都能导航，返回逐层回退 ─────────────────────── */
 
-TEST_FUNC(test_file_navigation_mouse_and_keyboard_two_levels)
+static void test_file_navigation_mouse_and_keyboard_two_levels(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -1080,7 +2129,7 @@ TEST_FUNC(test_file_navigation_mouse_and_keyboard_two_levels)
 
 /* ── 断言：陈旧导航与 ESC 的优先级 ─────────────────────────────── */
 
-TEST_FUNC(test_stale_nav_and_esc_priority)
+static void test_stale_nav_and_esc_priority(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -1145,7 +2194,7 @@ TEST_FUNC(test_stale_nav_and_esc_priority)
 
 /* ── 断言：过长路径与打不开的目录都完整保留旧视图 ───────────────── */
 
-TEST_FUNC(test_nav_long_path_and_open_failure_leave_view)
+static void test_nav_long_path_and_open_failure_leave_view(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -1208,7 +2257,7 @@ TEST_FUNC(test_nav_long_path_and_open_failure_leave_view)
 
 /* ── 断言：提交阶段失败时清理未完成的树并返回错误 ───────────────── */
 
-TEST_FUNC(test_nav_build_failure_exits_cleanly)
+static void test_nav_build_failure_exits_cleanly(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -1284,7 +2333,7 @@ TEST_FUNC(test_nav_build_failure_exits_cleanly)
     remove_temp_tree(root);
 }
 
-TEST_FUNC(test_status_bar_exit_button_and_ctrl_q)
+static void test_status_bar_exit_button_and_ctrl_q(void)
 {
     gui_native_fixture_t fx;
     desktop_shell_t *shell;
@@ -1333,31 +2382,43 @@ TEST_FUNC(test_status_bar_exit_button_and_ctrl_q)
     gui_native_fixture_destroy(&fx);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_home_surface_matches_the_token_table),
-    TEST_ENTRY(test_surface_transition_leaves_no_residue),
-    TEST_ENTRY(test_app_cannot_stack_another_app),
-    TEST_ENTRY(test_registry_and_launcher_subset),
-    TEST_ENTRY(test_shell_font_mapping_matches_the_token_table),
-    TEST_ENTRY(test_drawer_and_settings_surfaces),
-    TEST_ENTRY(test_setting_change_rebuilds_the_surface),
-    TEST_ENTRY(test_every_builtin_app_starts_fullscreen_and_exits),
-    TEST_ENTRY(test_terminal_consumes_typed_characters),
-    TEST_ENTRY(test_focus_survives_terminal_exit),
-    TEST_ENTRY(test_shell_requires_matching_input),
-    TEST_ENTRY(test_terminal_refreshes_within_clock_throttle),
-    TEST_ENTRY(test_rebuilt_surface_starts_without_focus),
-    TEST_ENTRY(test_files_97_items_exact_focus_cycle),
-    TEST_ENTRY(test_file_navigation_mouse_and_keyboard_two_levels),
-    TEST_ENTRY(test_stale_nav_and_esc_priority),
-    TEST_ENTRY(test_nav_long_path_and_open_failure_leave_view),
-    TEST_ENTRY(test_nav_build_failure_exits_cleanly),
-    TEST_ENTRY(test_status_bar_exit_button_and_ctrl_q),
-TEST_LIST_END
+HOST_CASE(HOSTTEST_SUITE_ID, test_every_combination_yields_a_known_state, NULL, test_every_combination_yields_a_known_state, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_home_opens_an_app, NULL, test_home_opens_an_app, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_app_cannot_stack_another_app, NULL, test_app_cannot_stack_another_app, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_escape_on_home_changes_nothing, NULL, test_escape_on_home_changes_nothing, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_back_returns_to_home_from_every_surface, NULL, test_back_returns_to_home_from_every_surface, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_open_app_requires_an_app_id, NULL, test_open_app_requires_an_app_id, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_none_intent_keeps_the_state, NULL, test_none_intent_keeps_the_state, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_state_names_are_distinct, NULL, test_state_names_are_distinct, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_color_literals_in_desktop_sources, NULL, test_no_color_literals_in_desktop_sources, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_hand_drawn_primitives, NULL, test_no_hand_drawn_primitives, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_direct_input_device_access, NULL, test_no_direct_input_device_access, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_private_libgui_headers, NULL, test_no_private_libgui_headers, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_published_ps2_header_is_not_a_private_header, NULL, test_published_ps2_header_is_not_a_private_header, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_window_decoration_identifiers, NULL, test_no_window_decoration_identifiers, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_literal_font_sizes, NULL, test_no_literal_font_sizes, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_backend_includes_or_symbols, NULL, test_no_backend_includes_or_symbols, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_legacy_desktop_shell_focus, NULL, test_no_legacy_desktop_shell_focus, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_no_manual_focus_or_backend_conversion, NULL, test_no_manual_focus_or_backend_conversion, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_desktop_audit_negative_fixtures, NULL, test_desktop_audit_negative_fixtures, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_home_surface_matches_the_token_table, NULL, test_home_surface_matches_the_token_table, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_surface_transition_leaves_no_residue, NULL, test_surface_transition_leaves_no_residue, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shell_app_cannot_stack_another_app, NULL, test_shell_app_cannot_stack_another_app, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_registry_and_launcher_subset, NULL, test_registry_and_launcher_subset, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shell_font_mapping_matches_the_token_table, NULL, test_shell_font_mapping_matches_the_token_table, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_drawer_and_settings_surfaces, NULL, test_drawer_and_settings_surfaces, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_setting_change_rebuilds_the_surface, NULL, test_setting_change_rebuilds_the_surface, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_every_builtin_app_starts_fullscreen_and_exits, NULL, test_every_builtin_app_starts_fullscreen_and_exits, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_terminal_consumes_typed_characters, NULL, test_terminal_consumes_typed_characters, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_focus_survives_terminal_exit, NULL, test_focus_survives_terminal_exit, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shell_requires_matching_input, NULL, test_shell_requires_matching_input, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_terminal_refreshes_within_clock_throttle, NULL, test_terminal_refreshes_within_clock_throttle, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_rebuilt_surface_starts_without_focus, NULL, test_rebuilt_surface_starts_without_focus, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_files_97_items_exact_focus_cycle, NULL, test_files_97_items_exact_focus_cycle, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_file_navigation_mouse_and_keyboard_two_levels, NULL, test_file_navigation_mouse_and_keyboard_two_levels, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_stale_nav_and_esc_priority, NULL, test_stale_nav_and_esc_priority, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_nav_long_path_and_open_failure_leave_view, NULL, test_nav_long_path_and_open_failure_leave_view, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_nav_build_failure_exits_cleanly, NULL, test_nav_build_failure_exits_cleanly, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_status_bar_exit_button_and_ctrl_q, NULL, test_status_bar_exit_button_and_ctrl_q, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

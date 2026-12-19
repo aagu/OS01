@@ -14,17 +14,6 @@ LINK_GROUP_tetris-logic = $(TEST_BLD)/tetris_logic.o
 
 
 
-# GUI-3 Task 3: the desktop surface state machine.  Compiles the REAL
-# user/desktop/desktop_state.c (pure C, no LVGL dependency) so the
-# (state x intent) matrix can be exhausted on the host.
-$(TEST_BLD)/desktop_state.o: $(TESTS_DIR)/user/desktop/desktop_state.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/desktop -c $< -o $@
-
-
-# test_desktop_state — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_desktop-state = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/desktop
-LINK_GROUP_desktop-state = $(TEST_BLD)/desktop_state.o
 
 
 # Gfx file-lifecycle test (Task 1): host-compiles the REAL
@@ -320,21 +309,7 @@ test-gui-theme-apply: $(TEST_BLD)/test_gui_theme_apply.elf
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
 
-# ── GUI-3 Task 3: desktop surface state machine ───────────────────
-# The state machine is pure C (user/desktop/desktop_state.c), so this case
-# needs neither LVGL nor the platform: only the real state machine plus
-# the test TU.
-.PHONY: test-gui-desktop-state
-test-gui-desktop-state: $(TEST_BLD)/test_desktop_state.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# GUI-3 Task 4: the desktop shell.  Links the REAL desktop shell, registry
-# and state machine against the REAL LVGL and the REAL offscreen platform,
-# so the pixel assertions observe the production surfaces.  The shell needs
-# the LVGL headers and the libgui public headers.
+# ── GUI-3 desktop suite (state + audit + shell) ───────────────────
 GUI_DESKTOP_DIR := $(GUI_HOST_DIR)/desktop
 GUI_DESKTOP_OBJS := \
     $(GUI_DESKTOP_DIR)/desktop_shell.o \
@@ -346,51 +321,11 @@ $(GUI_DESKTOP_DIR)/%.o: $(TESTS_DIR)/user/desktop/%.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(GUI_DESKTOP_DIR)/test_desktop_shell.o: $(TEST_CASES)/test_desktop_shell.c \
-		$(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/desktop -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_desktop_shell.elf: \
-		$(GUI_DESKTOP_DIR)/test_desktop_shell.o \
-		$(GUI_DESKTOP_OBJS) \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_WIDGET_DIR)/gui_native_fixture.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-desktop-shell
-test-gui-desktop-shell: $(TEST_BLD)/test_desktop_shell.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# ── GUI-3 Task 5: desktop source audit ───────────────────────────
-# The design-system discipline ("colors come from the token table") and
-# the "no window system" promise are constraints on the SHAPE of the
-# code, not on its behaviour, so they are audited statically.  The
-# audit reads the real sources from the repository (the path comes from
-# the build system, never from the runtime cwd).
-
-# test_desktop_audit — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_desktop-audit = $(HOST_CFLAGS)  $(LIBC_INC) -DGUI_DESKTOP_SRC=\"$(TESTS_DIR)/user/desktop\"
-
-
-.PHONY: test-gui-desktop-audit
-test-gui-desktop-audit: $(TEST_BLD)/test_desktop_audit.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
+# test_desktop_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+$(TEST_BLD)/test_desktop_suite.o: | $(GUI_HOST_UAPI_HEADERS)
+LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/desktop -DGUI_DESKTOP_SRC=\"$(TESTS_DIR)/user/desktop\"
+LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(GUI_INTEGRATION_DIR)/gui_test_runtime.o $(GUI_INTEGRATION_DIR)/platform.o $(GUI_WIDGET_DIR)/gui_native_fixture.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_INTEGRATION_DIR)/tick.o $(GUI_INTEGRATION_DIR)/gfx_client_policy.o $(GUI_THEME_OBJS) $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
+LINK_LDFLAGS_desktop-suite = $(GUI_INTEGRATION_WRAPS) -lpthread -lm -lrt
 
 # ── GUI-2b Task 1: the native widget registry ─────────────────────
 # The widget fixture itself: the host-private native fixture plus the

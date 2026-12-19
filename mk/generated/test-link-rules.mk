@@ -384,17 +384,11 @@ $(TEST_BLD)/test_cpumask.o: $(TEST_CASES)/test_cpumask.c
 $(TEST_BLD)/test_cpumask.elf: $(TEST_BLD)/test_cpumask.o $(LINK_GROUP_cpumask)
 	$(HOST_CC) $(LINK_LDFLAGS_cpumask) -o $@ $^
 
-$(TEST_BLD)/test_desktop_audit.o: $(TEST_CASES)/test_desktop_audit.c
+$(TEST_BLD)/test_desktop_suite.o: $(TEST_CASES)/test_desktop_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_desktop-audit)),$(LINK_CFLAGS_desktop-audit),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_desktop_audit.elf: $(TEST_BLD)/test_desktop_audit.o $(LINK_GROUP_desktop-audit)
-	$(HOST_CC) $(LINK_LDFLAGS_desktop-audit) -o $@ $^
-
-$(TEST_BLD)/test_desktop_state.o: $(TEST_CASES)/test_desktop_state.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_desktop-state)),$(LINK_CFLAGS_desktop-state),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_desktop_state.elf: $(TEST_BLD)/test_desktop_state.o $(LINK_GROUP_desktop-state)
-	$(HOST_CC) $(LINK_LDFLAGS_desktop-state) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_desktop-suite)),$(LINK_CFLAGS_desktop-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_desktop_suite.elf: $(TEST_BLD)/test_desktop_suite.o $(LINK_GROUP_desktop-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_desktop-suite) -o $@ $^
 
 $(TEST_BLD)/test_device_boot.o: $(TEST_CASES)/test_device_boot.c
 	@mkdir -p $(TEST_BLD)

@@ -715,7 +715,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "desktop",
-      "trigger": "host runner invokes test_desktop_audit.elf",
+      "trigger": "host runner invokes test_desktop_suite.elf",
       "assertions": [
         "test_desktop_audit passes all internal assertions"
       ],
@@ -724,8 +724,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_desktop_audit.c",
-        "selector": "test_desktop_audit",
+        "source": "hosttests/cases/test_desktop_suite.c",
+        "selector": "test_desktop_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -739,7 +739,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "desktop",
-      "trigger": "host runner invokes test_desktop_shell.elf",
+      "trigger": "host runner invokes test_desktop_suite.elf",
       "assertions": [
         "test_desktop_shell passes all internal assertions"
       ],
@@ -748,8 +748,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_desktop_shell.c",
-        "selector": "test_desktop_shell",
+        "source": "hosttests/cases/test_desktop_suite.c",
+        "selector": "test_desktop_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -763,7 +763,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "desktop",
-      "trigger": "host runner invokes test_desktop_state.elf",
+      "trigger": "host runner invokes test_desktop_suite.elf",
       "assertions": [
         "test_desktop_state passes all internal assertions"
       ],
@@ -772,8 +772,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_desktop_state.c",
-        "selector": "test_desktop_state",
+        "source": "hosttests/cases/test_desktop_suite.c",
+        "selector": "test_desktop_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
