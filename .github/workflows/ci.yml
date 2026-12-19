@@ -490,8 +490,7 @@ jobs:
           make test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="16 65"
           # P4 Task 12b: product-image last-CPU user task (spec §4.1 item 5).
           make test-qemu SUITE=dynamic-smp-product QEMU_SMP_MATRIX="16 65"
-          make test-qemu SUITE=usb-boot
-          make test-qemu SUITE=usb-hid
+          make test-qemu SUITE=usb-x86
           ( tolerant_suite make test-qemu SUITE=gui ) || true
           ( tolerant_suite make test-qemu SUITE=gui-desktop ) || true
           make test-qemu SUITE=wm

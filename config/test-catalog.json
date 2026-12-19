@@ -8936,45 +8936,19 @@
       "source": "hosttests/cases/test_xhci_phase3.c"
     },
     {
-      "id": "usb-boot",
+      "id": "usb-x86",
       "layer": "qemu_e2e",
       "subsystem": "general",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [
-        "drivers.usb.boot.readonly"
-      ],
-      "kind": "suite",
-      "profile": "x86_64-clang",
-      "entrypoint": "test-qemu SUITE=usb-boot",
-      "capability": "x86-qemu",
-      "variant": "none",
-      "cpus": "1,2",
-      "memory_mib": 512,
-      "timeout_s": 120,
-      "image_policy": "isolated",
-      "resource": "exclusive",
-      "prepare_target": "",
-      "run_target": "",
-      "flavor": "",
-      "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.usb_boot",
-      "source": "qemutests/suites.py"
-    },
-    {
-      "id": "usb-hid",
-      "layer": "qemu_e2e",
-      "subsystem": "general",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
+        "drivers.usb.boot.readonly",
         "drivers.usb.hid.input"
       ],
       "kind": "suite",
       "profile": "x86_64-clang",
-      "entrypoint": "test-qemu SUITE=usb-hid",
+      "entrypoint": "test-qemu SUITE=usb-x86",
       "capability": "x86-qemu",
       "variant": "none",
       "cpus": "1,2",
@@ -8986,7 +8960,6 @@
       "run_target": "",
       "flavor": "",
       "image_var": "$(NORMAL_IMAGE)",
-      "runner_module": "qemutests.usb_hid",
       "source": "qemutests/suites.py"
     },
     {

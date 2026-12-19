@@ -349,9 +349,9 @@ $(error ERROR: QEMU_SMP_MATRIX cannot be combined with QEMU_SMP)
 endif
 endif
 endif
-TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services
+TEST_QEMU_DELEGATED_SUITES := intr-x86 boot-x86 boot-lifecycle boot-irq-time boot-failure boot-contract boot-services usb-x86
 TEST_QEMU_SKIP_HASH_SUITES := phase-0 gfx resolution driver-model monitor terminal-present terminal-wm gui gui-desktop wm dynamic-smp-product
-TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-boot usb-hid
+TEST_QEMU_SKIP_RUN_SUITES  := driver-model $(TEST_QEMU_DELEGATED_SUITES) usb-x86 usb-boot usb-hid
 
 # Shared doom asset gate + build (used by both test-qemu and _test-suite-prepare).
 # $(1)=exit-code
@@ -528,6 +528,12 @@ test-qemu-usb-hid: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAG
 	  --timeout "$(USB_HID_TIMEOUT)" \
 	  --log-dir "$(USB_HID_JOB_DIR)"; \
 	$(call usb_hash_after,$(USB_HID_JOB_DIR),test-qemu-usb-hid)
+
+# Umbrella target combining x86_64 USB boot + USB HID suites into SUITE=usb-x86
+.PHONY: test-qemu-usb-x86
+test-qemu-usb-x86:
+	$(MAKE) --no-print-directory test-qemu SUITE=usb-boot
+	$(MAKE) --no-print-directory test-qemu SUITE=usb-hid
 
 # Exercise repeated exec/exit through the normal terminal and ash path.
 .PHONY: test-syscall-repeat
