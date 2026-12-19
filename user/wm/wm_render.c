@@ -34,19 +34,10 @@ static void draw_text_builtin(gfx_handle_t *gfx, int32_t x, int32_t y,
         }
         if (g.bitmap && g.width > 0u && g.height > 0u &&
             g.width <= WM_GLYPH_MAX_DIM && g.height <= WM_GLYPH_MAX_DIM) {
-            uint32_t stride = (g.width + 7u) / 8u;
-            uint8_t mask[WM_GLYPH_MAX_DIM * (WM_GLYPH_MAX_DIM / 8u)];
-            memset(mask, 0, (size_t)g.height * stride);
-            for (uint32_t row = 0u; row < g.height; ++row) {
-                for (uint32_t col = 0u; col < g.width; ++col) {
-                    if (g.bitmap[row * g.width + col] >= 0x60u) {
-                        mask[row * stride + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7u));
-                    }
-                }
-            }
             int32_t gx = cx + g.bearing_x;
             int32_t gy = y + g.ascender - g.bearing_y;
-            gfx_draw_glyph(gfx, gx, gy, mask, stride, g.width, g.height, fg, 0, false);
+            gfx_draw_glyph_alpha(gfx, gx, gy, g.bitmap, g.width,
+                                 g.width, g.height, fg);
         }
         cx += adv;
     }
@@ -60,25 +51,8 @@ static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py)
         return;
     }
 
-    uint32_t w = icon->width;
-    uint32_t h = icon->height;
-    uint32_t stride = (w + 7u) / 8u;
-    uint32_t rgb[WM_CURSOR_MAX_DIM * WM_CURSOR_MAX_DIM];
-    uint8_t mask[WM_CURSOR_MAX_DIM * (WM_CURSOR_MAX_DIM / 8u)];
-    memset(mask, 0, (size_t)h * stride);
-
-    for (uint32_t row = 0u; row < h; ++row) {
-        for (uint32_t col = 0u; col < w; ++col) {
-            uint32_t argb = icon->pixels[row * w + col];
-            if ((argb >> 24) >= 0x80u) {
-                rgb[row * w + col] = argb & 0x00FFFFFFu;
-                mask[row * stride + (col >> 3)] |= (uint8_t)(0x80u >> (col & 7u));
-            } else {
-                rgb[row * w + col] = 0u;
-            }
-        }
-    }
-    gfx_sprite_blit_mask(gfx, px, py, rgb, w * 4u, mask, stride, w, h);
+    gfx_sprite_blit_argb(gfx, px, py, icon->pixels,
+                         icon->width * 4u, icon->width, icon->height);
 }
 
 static void draw_window_ssd(gfx_handle_t *gfx, const wm_window_t *w, bool is_focused)

@@ -77,6 +77,22 @@ static void intersect_rect(int32_t rx, int32_t ry, uint32_t rw, uint32_t rh,
     *out_h = (uint32_t)ih;
 }
 
+static inline uint32_t blend_over_rgb32(uint32_t dst, uint32_t src_rgb,
+                                        uint32_t a)
+{
+    uint32_t inv = 255u - a;
+    uint32_t sr = (src_rgb >> 16) & 0xFFu;
+    uint32_t sg = (src_rgb >> 8) & 0xFFu;
+    uint32_t sb = src_rgb & 0xFFu;
+    uint32_t dr = (dst >> 16) & 0xFFu;
+    uint32_t dg = (dst >> 8) & 0xFFu;
+    uint32_t db = dst & 0xFFu;
+    uint32_t r = (sr * a + dr * inv + 127u) / 255u;
+    uint32_t g = (sg * a + dg * inv + 127u) / 255u;
+    uint32_t b = (sb * a + db * inv + 127u) / 255u;
+    return (r << 16) | (g << 8) | b;
+}
+
 /* ── opaque / color-key sprite blit ──────────────────────────── */
 void gfx_sprite_blit(gfx_handle_t *h, int32_t dx, int32_t dy,
                      const uint32_t *src, uint32_t src_stride,
@@ -207,6 +223,58 @@ void gfx_sprite_blit_mask(gfx_handle_t *h, int32_t dx, int32_t dy,
     }
 }
 
+/* ── straight-alpha ARGB8888 sprite blit ─────────────────────── */
+void gfx_sprite_blit_argb(gfx_handle_t *h, int32_t dx, int32_t dy,
+                          const uint32_t *src, uint32_t src_stride,
+                          uint32_t src_w, uint32_t src_h)
+{
+    if (!h || !h->pixels || !src) return;
+    if (src_w == 0u || src_h == 0u) return;
+    if (src_w > UINT32_MAX / 4u || src_stride < src_w * 4u) return;
+    if (h->info.width == 0u || h->info.height == 0u) return;
+
+    int32_t vx = h->clip_x;
+    int32_t vy = h->clip_y;
+    uint32_t vw = h->clip_w;
+    uint32_t vh = h->clip_h;
+    if (vw == 0u || vh == 0u) return;
+
+    int32_t fx, fy;
+    uint32_t fw, fh;
+    intersect_rect(dx, dy, src_w, src_h,
+                   vx, vy, vw, vh,
+                   &fx, &fy, &fw, &fh);
+    if (fw == 0u || fh == 0u) return;
+    intersect_rect(fx, fy, fw, fh,
+                   0, 0, h->info.width, h->info.height,
+                   &fx, &fy, &fw, &fh);
+    if (fw == 0u || fh == 0u) return;
+
+    size_t width = (size_t)h->info.width;
+    size_t sx0 = (size_t)((int64_t)fx - (int64_t)dx);
+    size_t sy0 = (size_t)((int64_t)fy - (int64_t)dy);
+
+    for (uint32_t row = 0; row < fh; ++row) {
+        const uint8_t *src_row =
+            (const uint8_t *)src + (sy0 + (size_t)row) * (size_t)src_stride;
+        uint32_t *dst_row =
+            h->pixels + ((size_t)fy + (size_t)row) * width + (size_t)fx;
+        for (uint32_t col = 0; col < fw; ++col) {
+            uint32_t argb;
+            memcpy(&argb, src_row + (sx0 + (size_t)col) * 4u, sizeof(argb));
+            uint32_t a = argb >> 24;
+            if (a == 0u) {
+                continue;
+            }
+            if (a == 255u) {
+                dst_row[col] = argb & 0x00FFFFFFu;
+                continue;
+            }
+            dst_row[col] = blend_over_rgb32(dst_row[col], argb & 0x00FFFFFFu, a);
+        }
+    }
+}
+
 /* ── 1-bpp glyph / mask drawing ──────────────────────────────── */
 void gfx_draw_glyph(gfx_handle_t *h, int32_t dx, int32_t dy,
                     const uint8_t *mask, uint32_t mask_stride,
@@ -292,6 +360,57 @@ void gfx_draw_glyph(gfx_handle_t *h, int32_t dx, int32_t dy,
             } else if (bg_opaque) {
                 dst_row[col] = bgc;
             }
+        }
+    }
+}
+
+/* ── 8-bpp grayscale alpha glyph drawing ─────────────────────── */
+void gfx_draw_glyph_alpha(gfx_handle_t *h, int32_t dx, int32_t dy,
+                          const uint8_t *alpha, uint32_t alpha_stride,
+                          uint32_t w, uint32_t h_, uint32_t fgc)
+{
+    if (!h || !h->pixels || !alpha) return;
+    if (w == 0u || h_ == 0u) return;
+    if (alpha_stride < w) return;
+    if (h->info.width == 0u || h->info.height == 0u) return;
+
+    int32_t vx = h->clip_x;
+    int32_t vy = h->clip_y;
+    uint32_t vw = h->clip_w;
+    uint32_t vh = h->clip_h;
+    if (vw == 0u || vh == 0u) return;
+
+    int32_t fx, fy;
+    uint32_t fw, fh;
+    intersect_rect(dx, dy, w, h_,
+                   vx, vy, vw, vh,
+                   &fx, &fy, &fw, &fh);
+    if (fw == 0u || fh == 0u) return;
+    intersect_rect(fx, fy, fw, fh,
+                   0, 0, h->info.width, h->info.height,
+                   &fx, &fy, &fw, &fh);
+    if (fw == 0u || fh == 0u) return;
+
+    size_t width = (size_t)h->info.width;
+    size_t sx0 = (size_t)((int64_t)fx - (int64_t)dx);
+    size_t sy0 = (size_t)((int64_t)fy - (int64_t)dy);
+    uint32_t fg_rgb = fgc & 0x00FFFFFFu;
+
+    for (uint32_t row = 0; row < fh; ++row) {
+        const uint8_t *alpha_row =
+            alpha + (sy0 + (size_t)row) * (size_t)alpha_stride;
+        uint32_t *dst_row =
+            h->pixels + ((size_t)fy + (size_t)row) * width + (size_t)fx;
+        for (uint32_t col = 0; col < fw; ++col) {
+            uint32_t a = alpha_row[sx0 + (size_t)col];
+            if (a == 0u) {
+                continue;
+            }
+            if (a == 255u) {
+                dst_row[col] = fg_rgb;
+                continue;
+            }
+            dst_row[col] = blend_over_rgb32(dst_row[col], fg_rgb, a);
         }
     }
 }

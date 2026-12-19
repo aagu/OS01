@@ -295,6 +295,16 @@ void gfx_sprite_blit_mask(gfx_handle_t *h, int32_t dx, int32_t dy,
                           const uint8_t *mask, uint32_t mask_stride,
                           uint32_t src_w, uint32_t src_h);
 
+/* gfx_sprite_blit_argb: straight-alpha ARGB8888 (0xAARRGGBB) sprite
+ * blit blended over the destination buffer.  src_stride is the SOURCE
+ * byte stride (>= src_w*4).  Alpha 0 skips the pixel, 255 copies RGB24
+ * directly (clearing the top byte), and 1..254 blends per-channel as
+ * (src * a + dst * (255 - a) + 127) / 255.  Coordinates are view-local
+ * and clipped to the view AND the library-local clip rectangle. */
+void gfx_sprite_blit_argb(gfx_handle_t *h, int32_t dx, int32_t dy,
+                          const uint32_t *src, uint32_t src_stride,
+                          uint32_t src_w, uint32_t src_h);
+
 /* gfx_draw_glyph: 1-bpp bitmap / glyph drawing primitive (MSB-first).
  * mask_stride is in BYTES (>= ceil(w/8)); bit 7 of mask_row[i] is
  * the leftmost pixel of byte i (1 = fgc).
@@ -306,6 +316,17 @@ void gfx_draw_glyph(gfx_handle_t *h, int32_t dx, int32_t dy,
                     const uint8_t *mask, uint32_t mask_stride,
                     uint32_t w, uint32_t h_,
                     uint32_t fgc, uint32_t bgc, bool bg_opaque);
+
+/* gfx_draw_glyph_alpha: 8-bpp grayscale coverage glyph primitive.
+ * alpha_stride is in BYTES (>= w); each byte is coverage 0..255.
+ * Coverage 0 leaves destination untouched, 255 writes fgc (RGB24),
+ * and 1..254 blends fgc over destination per-channel as
+ * (fg * a + dst * (255 - a) + 127) / 255.  Coordinates dx, dy are
+ * view-local and clipped to the view AND the library-local clip
+ * rectangle. */
+void gfx_draw_glyph_alpha(gfx_handle_t *h, int32_t dx, int32_t dy,
+                          const uint8_t *alpha, uint32_t alpha_stride,
+                          uint32_t w, uint32_t h_, uint32_t fgc);
 
 /* gfx_scroll: shifts pixels within the view/clip by (dx, dy) and fills
  * newly exposed areas with fill_color.

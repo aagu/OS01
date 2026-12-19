@@ -1080,6 +1080,125 @@ TEST_FUNC(test_scroll_null_and_zero_safety)
     free(h);
 }
 
+TEST_FUNC(test_sprite_argb_alpha_blend)
+{
+    TEST_SUITE("sprite: ARGB8888 straight-alpha blend and byte stride");
+    reset_state();
+    gfx_handle_t *h = open_test_handle();
+
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x00204080u);
+
+    /* 3x2 ARGB8888 sprite packed with 13-byte row stride (1 byte padding). */
+    uint32_t row0[3] = {
+        0x00FF0000u, /* alpha=0 -> dst unchanged (0x00204080) */
+        0xFF102030u, /* alpha=255 -> opaque RGB24 (0x00102030) */
+        0x80FF8000u, /* alpha=128 over 0x204080 -> R=144(0x90), G=96(0x60), B=64(0x40) */
+    };
+    uint32_t row1[3] = {
+        0x40FFFFFFu, /* alpha=64 over 0x204080 -> R=88(0x58), G=112(0x70), B=160(0xA0) */
+        0x00000000u, /* alpha=0 -> dst unchanged */
+        0xFFABCDEFu, /* alpha=255 -> 0x00ABCDEF */
+    };
+    uint8_t bytes[2 * 13];
+    memset(bytes, 0xCC, sizeof(bytes));
+    memcpy(bytes + 0, row0, sizeof(row0));
+    memcpy(bytes + 13, row1, sizeof(row1));
+
+    gfx_sprite_blit_argb(h, 1, 1, (const uint32_t *)bytes, 13, 3, 2);
+
+    assert_eq(0x00204080u, *view_at(1, 1));
+    assert_eq(0x00102030u, *view_at(1, 2));
+    assert_eq(0x00906040u, *view_at(1, 3));
+    assert_eq(0x005870A0u, *view_at(2, 1));
+    assert_eq(0x00204080u, *view_at(2, 2));
+    assert_eq(0x00ABCDEFu, *view_at(2, 3));
+    assert_eq(0x00204080u, *view_at(0, 0));
+    assert_true(sentinels_intact());
+    free(h);
+}
+
+TEST_FUNC(test_sprite_argb_clipped_and_null_safety)
+{
+    TEST_SUITE("sprite: ARGB8888 clipping and NULL/stride guards");
+    reset_state();
+    gfx_handle_t *h = open_test_handle();
+
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x00101010u);
+    uint32_t src[4] = {
+        0xFF111111u, 0xFF222222u,
+        0xFF333333u, 0x80F0F0F0u,
+    };
+
+    /* Null / zero / under-stride guards are silent no-ops */
+    gfx_sprite_blit_argb(NULL, 0, 0, src, 8, 2, 2);
+    gfx_sprite_blit_argb(h, 0, 0, NULL, 8, 2, 2);
+    gfx_sprite_blit_argb(h, 0, 0, src, 8, 0, 2);
+    gfx_sprite_blit_argb(h, 0, 0, src, 8, 2, 0);
+    gfx_sprite_blit_argb(h, 0, 0, src, 4, 2, 2); /* stride < 2*4 */
+    assert_eq(0x00101010u, *view_at(0, 0));
+
+    /* Place at (-1, -1) so only bottom-right pixel (1,1) lands at (0,0) */
+    gfx_sprite_blit_argb(h, -1, -1, src, 8, 2, 2);
+    /* (0xF0 * 128 + 0x10 * 127 + 127) / 255 = (30720 + 2032 + 127) / 255 = 128 = 0x80 */
+    assert_eq(0x00808080u, *view_at(0, 0));
+    assert_eq(0x00101010u, *view_at(0, 1));
+    assert_eq(0x00101010u, *view_at(1, 0));
+    assert_true(sentinels_intact());
+    free(h);
+}
+
+TEST_FUNC(test_glyph_alpha_blend_and_stride)
+{
+    TEST_SUITE("glyph_alpha: 8-bpp coverage blend and stride padding");
+    reset_state();
+    gfx_handle_t *h = open_test_handle();
+
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x00204080u);
+
+    /* 3x2 alpha bitmap with stride=5 (2 padding bytes per row) */
+    const uint8_t alpha[2 * 5] = {
+        0u, 255u, 128u, 0xFFu, 0xFFu,
+        64u, 0u,  255u, 0xFFu, 0xFFu,
+    };
+    gfx_draw_glyph_alpha(h, 1, 1, alpha, 5, 3, 2, 0xAAFF8000u);
+
+    assert_eq(0x00204080u, *view_at(1, 1)); /* a=0 untouched */
+    assert_eq(0x00FF8000u, *view_at(1, 2)); /* a=255 fg RGB24 (top byte cleared) */
+    assert_eq(0x00906040u, *view_at(1, 3)); /* a=128 blended */
+    /* a=64: R=(255*64+32*191+127)/255=88(0x58), G=(128*64+64*191+127)/255=80(0x50), B=(0*64+128*191+127)/255=96(0x60) */
+    assert_eq(0x00585060u, *view_at(2, 1));
+    assert_eq(0x00204080u, *view_at(2, 2));
+    assert_eq(0x00FF8000u, *view_at(2, 3));
+    assert_true(sentinels_intact());
+    free(h);
+}
+
+TEST_FUNC(test_glyph_alpha_clipped_and_null_safety)
+{
+    TEST_SUITE("glyph_alpha: clipping and NULL/stride guards");
+    reset_state();
+    gfx_handle_t *h = open_test_handle();
+
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x00101010u);
+    const uint8_t alpha[4] = { 255u, 255u, 255u, 128u };
+
+    gfx_draw_glyph_alpha(NULL, 0, 0, alpha, 2, 2, 2, 0x00F0F0F0u);
+    gfx_draw_glyph_alpha(h, 0, 0, NULL, 2, 2, 2, 0x00F0F0F0u);
+    gfx_draw_glyph_alpha(h, 0, 0, alpha, 2, 0, 2, 0x00F0F0F0u);
+    gfx_draw_glyph_alpha(h, 0, 0, alpha, 2, 2, 0, 0x00F0F0F0u);
+    gfx_draw_glyph_alpha(h, 0, 0, alpha, 1, 2, 2, 0x00F0F0F0u); /* stride < w */
+    assert_eq(0x00101010u, *view_at(0, 0));
+
+    gfx_set_clip(h, 1, 1, 1, 1);
+    gfx_draw_glyph_alpha(h, 0, 0, alpha, 2, 2, 2, 0x00F0F0F0u);
+    assert_eq(0x00101010u, *view_at(0, 0));
+    assert_eq(0x00808080u, *view_at(1, 1));
+    assert_eq(0x00101010u, *view_at(1, 0));
+    assert_eq(0x00101010u, *view_at(0, 1));
+    assert_true(sentinels_intact());
+    free(h);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_pixel_inside_view),
     TEST_ENTRY(test_pixel_outside_view_no_op),
@@ -1122,6 +1241,10 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_scroll_exceeds_bounds),
     TEST_ENTRY(test_scroll_clipped),
     TEST_ENTRY(test_scroll_null_and_zero_safety),
+    TEST_ENTRY(test_sprite_argb_alpha_blend),
+    TEST_ENTRY(test_sprite_argb_clipped_and_null_safety),
+    TEST_ENTRY(test_glyph_alpha_blend_and_stride),
+    TEST_ENTRY(test_glyph_alpha_clipped_and_null_safety),
 TEST_LIST_END
 
 int main(void)
