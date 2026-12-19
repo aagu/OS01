@@ -4327,54 +4327,6 @@
       }
     },
     {
-      "id": "intr.x86.intr_probe",
-      "owner": "host",
-      "component": "intr",
-      "behavior": "x86",
-      "trigger": "host runner invokes test_x86_intr_probe.elf",
-      "assertions": [
-        "test_x86_intr_probe passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_x86_intr_probe"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_x86_intr_probe.c",
-        "selector": "test_x86_intr_probe",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying intr module intr_probe behavior"
-      }
-    },
-    {
-      "id": "intr.x86.ipi_ready_publish",
-      "owner": "host",
-      "component": "intr",
-      "behavior": "x86",
-      "trigger": "host runner invokes test_x86_ipi_ready_publish.elf",
-      "assertions": [
-        "test_x86_ipi_ready_publish passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_x86_ipi_ready_publish"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_x86_ipi_ready_publish.c",
-        "selector": "test_x86_ipi_ready_publish",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying intr module ipi_ready_publish behavior"
-      }
-    },
-    {
       "id": "memory.x86.vmm_backend",
       "owner": "host",
       "component": "memory",
@@ -10332,30 +10284,6 @@
       }
     },
     {
-      "id": "intr.softirq.claim",
-      "owner": "host",
-      "component": "intr",
-      "behavior": "softirq",
-      "trigger": "host runner invokes test_softirq_claim.elf",
-      "assertions": [
-        "test_softirq_claim passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_softirq_claim"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_softirq_claim.c",
-        "selector": "test_softirq_claim",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying softirq claim/coalesce/rearm budget semantics"
-      }
-    },
-    {
       "id": "sched.signal.wait_rules",
       "owner": "host",
       "component": "sched",
@@ -12737,6 +12665,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying gui module lvgl_integration behavior",
         "distinct_risk": "Covers real LVGL integration/lifecycle/OOM, builtin A8/.gfont LRU font loader, and extended slider/textinput/scroll/icon widgets in one aggregated host suite."
+      }
+    },
+    {
+      "id": "intr.standalone.suite",
+      "owner": "host",
+      "component": "intr",
+      "behavior": "standalone_suite",
+      "trigger": "host runner invokes test_intr_standalone_suite.elf",
+      "assertions": [
+        "test_intr_standalone_suite passes all 15 internal test cases (x86_ipi_ready_publish, x86_intr_probe, softirq_claim)"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_intr_standalone_suite"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_intr_standalone_suite.c",
+        "selector": "test_intr_standalone_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying intr module intr_probe behavior",
+        "distinct_risk": "Covers x86 IPI ready publish invariants, x86 interrupt probe verdict logic, and softirq claim/coalesce semantics in one aggregated host suite."
       }
     }
   ]

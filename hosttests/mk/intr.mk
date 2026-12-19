@@ -538,21 +538,24 @@ test_tlb_serial_protocol: $(TEST_BLD)/test_tlb_serial_protocol.elf
 X86_PUBLISH_CFLAGS := $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
                       -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h
 
-$(TEST_BLD)/test_x86_ipi_ready_publish.o: \
-		$(TEST_CASES)/test_x86_ipi_ready_publish.c \
+$(TEST_BLD)/test_intr_standalone_suite.o: \
+		$(TEST_CASES)/test_intr_standalone_suite.c \
 		$(TESTS_DIR)/kernel/core/smp.c \
 		$(TESTS_DIR)/kernel/arch/x86_64/smp/boot.c \
 		$(TESTS_DIR)/kernel/arch/x86_64/smp/smp.c \
-		$(TESTS_DIR)/kernel/arch/x86_64/intr/apic/ipi.c
+		$(TESTS_DIR)/kernel/arch/x86_64/intr/apic/ipi.c \
+		$(TESTS_DIR)/kernel/include/selftest/x86_intr.h \
+		$(TESTS_DIR)/kernel/intr/softirq.c \
+		$(TESTS_DIR)/kernel/include/intr/softirq.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(X86_PUBLISH_CFLAGS) $(LIBC_INC) -c $< -o $@
+	$(HOST_CC) $(X86_PUBLISH_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) $(LIBC_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/test_x86_ipi_ready_publish.elf: \
-		$(TEST_BLD)/test_x86_ipi_ready_publish.o
+$(TEST_BLD)/test_intr_standalone_suite.elf: \
+		$(TEST_BLD)/test_intr_standalone_suite.o
 	$(HOST_CC) -o $@ $^
 
-.PHONY: test_x86_ipi_ready_publish
-test_x86_ipi_ready_publish: $(TEST_BLD)/test_x86_ipi_ready_publish.elf
+.PHONY: test_intr_standalone_suite
+test_intr_standalone_suite: $(TEST_BLD)/test_intr_standalone_suite.elf
 	$<
 
 # GIC clobber-probe
@@ -721,13 +724,6 @@ test-intr-irq-x86: $(TEST_BLD)/test_intr_irq_x86.elf
 	    --timeout $(HOST_TEST_TIMEOUT) $<
 
 # x86 intr probe
-$(TEST_BLD)/test_x86_intr_probe.o: $(TEST_CASES)/test_x86_intr_probe.c $(TESTS_DIR)/kernel/include/selftest/x86_intr.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -idirafter $(TESTS_DIR)/kernel/include -c $< -o $@
-
-$(TEST_BLD)/test_x86_intr_probe.elf: $(TEST_BLD)/test_x86_intr_probe.o
-	$(HOST_CC) -o $@ $^
-
 # LAPIC NMI
 $(TEST_BLD)/lapic_nmi_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/nmi.c $(TESTS_DIR)/kernel/include/arch/x86_64/apic.h $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/acpi.c
 	@mkdir -p $(TEST_BLD)
@@ -979,15 +975,6 @@ $(TEST_BLD)/test_unwind_aarch64.elf: \
 	$(HOST_CC) -o $@ $^
 
 # Softirq exchange-claim test (itimer Task 6)
-$(TEST_BLD)/test_softirq_claim.o: $(TEST_CASES)/test_softirq_claim.c \
-		$(TESTS_DIR)/kernel/intr/softirq.c \
-		$(TESTS_DIR)/kernel/include/intr/softirq.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) $(LIBC_INC) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_softirq_claim.elf: $(TEST_BLD)/test_softirq_claim.o
-	$(HOST_CC) -o $@ $^
-
 # ── x86 MADT two-pass parse + BSP=CPU 0 (remove-nr-cpus Task 4) ──
 X86_MADT_PARSE_CFLAGS := $(HOST_CFLAGS) -Wno-unused-function -DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
 	-I$(TEST_MOCK)/x86_madt -I$(TEST_MOCK)/boot_irq_time \

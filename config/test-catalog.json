@@ -6301,6 +6301,33 @@
       "source": "hosttests/cases/test_intr_irq_x86.c"
     },
     {
+      "id": "test_intr_standalone_suite",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "subcases": [
+        "ipi_pub_test_boot_publish_helpers",
+        "ipi_pub_test_boot_debug_guards",
+        "ipi_pub_test_smp_call_sites",
+        "ipi_pub_test_ipi_handler_migrated",
+        "intr_probe_test_gate_mismatch",
+        "intr_probe_test_snapshot_equal",
+        "intr_probe_test_wait_state",
+        "intr_probe_test_ack_matches",
+        "intr_probe_test_spurious_verdict",
+        "intr_probe_test_live_verdicts",
+        "intr_probe_test_early_ticks_delayed_resched",
+        "intr_probe_test_worker_verdict",
+        "softirq_test_softirq_rearm_inside_action_preserved",
+        "softirq_test_softirq_coalesces_before_claim",
+        "softirq_test_softirq_shared_bit_cleared_on_claim_and_after_action"
+      ],
+      "source": "hosttests/cases/test_intr_standalone_suite.c"
+    },
+    {
       "id": "test_inventory",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -7780,16 +7807,6 @@
       "source": "hosttests/cases/test_socket_net_readiness.c"
     },
     {
-      "id": "test_softirq_claim",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_softirq_claim.c"
-    },
-    {
       "id": "test_stack_frame_audit",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -8605,26 +8622,6 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_x86_intr_fault.py"
-    },
-    {
-      "id": "test_x86_intr_probe",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_x86_intr_probe.c"
-    },
-    {
-      "id": "test_x86_ipi_ready_publish",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_x86_ipi_ready_publish.c"
     },
     {
       "id": "test_x86_madt_parse",
