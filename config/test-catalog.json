@@ -5760,16 +5760,6 @@
       "source": "hosttests/cases/test_fs_memfd_append_suite.c"
     },
     {
-      "id": "test_futex_exact",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_futex_exact.c"
-    },
-    {
       "id": "test_gfx_client",
       "layer": "host",
       "subsystem": "display",
@@ -7596,6 +7586,31 @@
       "source": "hosttests/cases/test_sched_notify_x86_backend.c"
     },
     {
+      "id": "test_sched_wait_futex_suite",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "standalone",
+      "subcases": [
+        "test_wq_init",
+        "test_wq_wake_one_empty",
+        "test_wq_wake_one_fifo",
+        "test_wq_wake_all",
+        "test_wq_wake_all_no_waiters",
+        "test_completion_init",
+        "test_complete_no_waiter",
+        "test_complete_wakes_waiter",
+        "test_complete_wakes_only_one",
+        "test_same_page_distinct_offsets_do_not_cross_wake",
+        "test_distinct_mm_same_va_do_not_cross_wake",
+        "test_timeout_vs_wake_mutual_exclusion"
+      ],
+      "source": "hosttests/cases/test_sched_wait_futex_suite.c"
+    },
+    {
       "id": "test_sdhci_suite",
       "layer": "host",
       "subsystem": "drivers",
@@ -8438,16 +8453,6 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_vmm_semantic_header.c"
-    },
-    {
-      "id": "test_wait_basic",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_wait_basic.c"
     },
     {
       "id": "test_waitpid",
