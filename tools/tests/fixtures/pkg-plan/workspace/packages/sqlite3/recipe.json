@@ -1,0 +1,55 @@
+{
+  "name": "sqlite3",
+  "version": "3.55.0",
+  "revision": 1,
+  "source_sha256": "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
+  "sources": [
+    "source.json",
+    "recipe.json",
+    "build.mk",
+    "export.py",
+    "config/"
+  ],
+  "build_requires": [
+    "host:clang",
+    "target:libc-dev"
+  ],
+  "outputs": [
+    {
+      "name": "sqlite3-dev",
+      "target": "sqlite3-dev",
+      "files": [
+        {
+          "from": "libsqlite3.a",
+          "path": "/usr/lib/libsqlite3.a",
+          "mode": "0644"
+        },
+        {
+          "from": "sqlite3.h",
+          "path": "/usr/include/sqlite3.h",
+          "mode": "0644"
+        },
+        {
+          "from": "sqlite3ext.h",
+          "path": "/usr/include/sqlite3ext.h",
+          "mode": "0644"
+        }
+      ]
+    },
+    {
+      "name": "sqlite3",
+      "target": "sqlite3.elf",
+      "requires": [
+        "sqlite3-dev",
+        "libc-dev"
+      ],
+      "files": [
+        {
+          "from": "sqlite3.elf",
+          "path": "/bin/sqlite3",
+          "mode": "0755"
+        }
+      ]
+    }
+  ]
+}

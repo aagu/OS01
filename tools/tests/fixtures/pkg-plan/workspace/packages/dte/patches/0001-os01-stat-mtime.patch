@@ -1,0 +1,14 @@
+--- a/src/util/time-util.h
++++ b/src/util/time-util.h
+@@ -11,6 +11,11 @@ static inline const struct timespec *get_stat_mtime(const struct stat *st)
+ {
+ #if defined(__APPLE__)
+     return &st->st_mtimespec;
++#elif defined(__OS01__)
++    static struct timespec ts;
++    ts.tv_sec = (time_t)st->st_mtime;
++    ts.tv_nsec = 0;
++    return &ts;
+ #else
+     return &st->st_mtim;
+ #endif

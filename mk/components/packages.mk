@@ -9,6 +9,35 @@ SDK_OUT_DIR ?= $(BUILD_DIR)/pkg/sdk
 SDK_JSON := $(SDK_OUT_DIR)/sdk.json
 SDK_ARCHIVE := $(SDK_OUT_DIR)/sdk.tar
 
+# ── Lock / plan explain (metadata only; never downloads or builds) ───────
+# PKG_FIXTURES selects the self-contained test fixture (lock, image-set roots,
+# local snapshot objects and cache).  Without it the production lock and
+# config/image-sets are used.
+PKG_FIXTURES ?=
+PKG_LOCK ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/config/packages.lock,$(OS01_ROOT)/config/packages.lock)
+PKG_IMAGE_SET_DIR ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/config/image-sets,$(OS01_ROOT)/config/image-sets)
+PKG_CACHE ?= $(if $(strip $(PKG_FIXTURES)),$(PKG_FIXTURES)/cache,)
+GOAL ?= image
+IMAGE_SET ?= base
+EXTRA_PKGS ?=
+
+.PHONY: pkg-explain
+pkg-explain:
+	@python3 "$(OS01_ROOT)/tools/pkg/plan.py" --explain \
+	  --profile "$(PROFILE)" \
+	  --lock "$(PKG_LOCK)" \
+	  --set-dir "$(PKG_IMAGE_SET_DIR)" \
+	  --set "$(IMAGE_SET)" \
+	  --goal "$(GOAL)" \
+	  $(if $(strip $(EXTRA_PKGS)),--extra-pkgs "$(EXTRA_PKGS)",) \
+	  $(if $(strip $(PKG_FIXTURES)),--snapshot-store "$(PKG_FIXTURES)",) \
+	  $(if $(strip $(PKG_CACHE)),--cache "$(PKG_CACHE)",) \
+	  $(if $(strip $(PACKAGES_DIR)),--packages-dir "$(PACKAGES_DIR)",) \
+	  $(if $(filter 1,$(OFFLINE)),--offline,) \
+	  $(if $(strip $(PKG_VARIANT)),--variant "$(PKG_VARIANT)",) \
+	  $(if $(strip $(PKG_MODE)),--mode "$(PKG_MODE)",) \
+	  $(if $(strip $(PKG_SDK_SHA256)),--sdk-sha256 "$(PKG_SDK_SHA256)",)
+
 .PHONY: pkg-sdk
 pkg-sdk: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SDK_INSTALL_STAMPS) $(SDK_LINKSCRIPT_SRC))
 	$(call require_capability,userland)
