@@ -1,6 +1,12 @@
 #include "wm_internal.h"
 
 #include <errno.h>
+#include <netinet/in.h>
+#if defined(__has_include)
+#if __has_include(<netinet/tcp.h>)
+#include <netinet/tcp.h>
+#endif
+#endif
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +20,14 @@ static bool wm_is_wouldblock(int err) {
 #else
     return err == EAGAIN;
 #endif
+}
+
+static uint8_t *wm_client_tx_ptr(wm_client_t *client) {
+    return client->tx_dyn_buf ? client->tx_dyn_buf : client->tx_buf;
+}
+
+static size_t wm_client_tx_cap(const wm_client_t *client) {
+    return client->tx_dyn_buf ? client->tx_cap : WM_TX_BUF_CAP;
 }
 
 static int wm_poll_once(int fd, short events, int timeout_ms) {
@@ -40,6 +54,123 @@ static int wm_poll_once(int fd, short events, int timeout_ms) {
         return -1;
     }
     return (int)pfd.revents;
+}
+
+static int wm_parse_ipv4(const char *str, struct in_addr *out) {
+    uint32_t octets[4];
+    const char *p = str;
+    if (!str || !out) {
+        return -1;
+    }
+    for (int i = 0; i < 4; i++) {
+        unsigned val = 0;
+        int digits = 0;
+        while (*p >= '0' && *p <= '9') {
+            val = val * 10u + (unsigned)(*p - '0');
+            if (val > 255u) {
+                return -1;
+            }
+            p++;
+            digits++;
+        }
+        if (digits == 0) {
+            return -1;
+        }
+        octets[i] = val;
+        if (i < 3) {
+            if (*p != '.') {
+                return -1;
+            }
+            p++;
+        }
+    }
+    if (*p != '\0') {
+        return -1;
+    }
+    out->s_addr = htonl((octets[0] << 24) | (octets[1] << 16) |
+                        (octets[2] << 8) | octets[3]);
+    return 0;
+}
+
+static int wm_parse_endpoint(const char *endpoint,
+                             wm_transport_kind_t *out_transport,
+                             const char **out_unix_path,
+                             struct sockaddr_in *out_sin) {
+    if (!endpoint || endpoint[0] == '\0' || !out_transport ||
+        !out_unix_path || !out_sin) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (strncmp(endpoint, "tcp://", 6) == 0) {
+        const char *host_start = endpoint + 6;
+        const char *colon = strrchr(host_start, ':');
+        char host[64];
+        size_t host_len;
+        unsigned long port_ul = 0;
+        const char *p;
+
+        if (!colon || colon == host_start || colon[1] == '\0') {
+            errno = EINVAL;
+            return -1;
+        }
+        host_len = (size_t)(colon - host_start);
+        if (host_len >= sizeof(host)) {
+            errno = EINVAL;
+            return -1;
+        }
+        memcpy(host, host_start, host_len);
+        host[host_len] = '\0';
+
+        for (p = colon + 1; *p != '\0'; p++) {
+            if (*p < '0' || *p > '9') {
+                errno = EINVAL;
+                return -1;
+            }
+            port_ul = port_ul * 10u + (unsigned long)(*p - '0');
+            if (port_ul > 65535u) {
+                errno = EINVAL;
+                return -1;
+            }
+        }
+        if (port_ul == 0u) {
+            errno = EINVAL;
+            return -1;
+        }
+
+        memset(out_sin, 0, sizeof(*out_sin));
+        out_sin->sin_family = AF_INET;
+        out_sin->sin_port = htons((uint16_t)port_ul);
+        if (strcmp(host, "localhost") == 0) {
+            out_sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        } else if (wm_parse_ipv4(host, &out_sin->sin_addr) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+
+        *out_transport = WM_TRANSPORT_TCP;
+        *out_unix_path = NULL;
+        return 0;
+    }
+
+    if (strncmp(endpoint, "unix://", 7) == 0) {
+        if (endpoint[7] == '\0') {
+            errno = EINVAL;
+            return -1;
+        }
+        *out_transport = WM_TRANSPORT_UNIX;
+        *out_unix_path = endpoint + 7;
+        return 0;
+    }
+
+    if (strstr(endpoint, "://") != NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    *out_transport = WM_TRANSPORT_UNIX;
+    *out_unix_path = endpoint;
+    return 0;
 }
 
 void wm_client_mark_disconnected(wm_client_t *client, int err) {
@@ -95,6 +226,8 @@ wm_surface_t *wm_client_find_surface(wm_client_t *client, uint32_t surface_id) {
 }
 
 int wm_client_flush(wm_client_t *client) {
+    uint8_t *tx_buf;
+
     if (!client) {
         errno = EINVAL;
         return -1;
@@ -104,9 +237,10 @@ int wm_client_flush(wm_client_t *client) {
         return -1;
     }
 
+    tx_buf = wm_client_tx_ptr(client);
     while (client->tx_off < client->tx_len) {
         size_t rem = client->tx_len - client->tx_off;
-        ssize_t n = send(client->fd, client->tx_buf + client->tx_off, rem,
+        ssize_t n = send(client->fd, tx_buf + client->tx_off, rem,
                          MSG_NOSIGNAL | MSG_DONTWAIT);
         if (n > 0) {
             client->tx_off += (size_t)n;
@@ -136,6 +270,8 @@ int wm_client_send_msg(wm_client_t *client,
                        uint32_t object_id,
                        const void *payload,
                        uint32_t payload_len) {
+    uint8_t *tx_buf;
+    size_t tx_cap;
     size_t need;
     size_t encoded_len = 0;
 
@@ -152,8 +288,10 @@ int wm_client_send_msg(wm_client_t *client,
         return -1;
     }
 
+    tx_buf = wm_client_tx_ptr(client);
+    tx_cap = wm_client_tx_cap(client);
     need = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
-    if (client->tx_len - client->tx_off + need > WM_TX_BUF_CAP) {
+    if (client->tx_len - client->tx_off + need > tx_cap) {
         if (wm_client_flush(client) < 0) {
             return -1;
         }
@@ -162,21 +300,94 @@ int wm_client_send_msg(wm_client_t *client,
     if (client->tx_off > 0u) {
         size_t pending = client->tx_len - client->tx_off;
         if (pending > 0u) {
-            memmove(client->tx_buf, client->tx_buf + client->tx_off, pending);
+            memmove(tx_buf, tx_buf + client->tx_off, pending);
         }
         client->tx_off = 0;
         client->tx_len = pending;
     }
 
-    if (WM_TX_BUF_CAP - client->tx_len < need) {
+    if (tx_cap - client->tx_len < need) {
         errno = EAGAIN;
         return -1;
     }
 
-    if (wm_proto_encode_frame(client->tx_buf + client->tx_len,
-                              WM_TX_BUF_CAP - client->tx_len,
+    if (wm_proto_encode_frame(tx_buf + client->tx_len,
+                              tx_cap - client->tx_len,
                               type, object_id, payload, payload_len,
                               &encoded_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    client->tx_len += encoded_len;
+
+    if (wm_client_flush(client) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int wm_client_send_msg_v2(wm_client_t *client,
+                          uint16_t type,
+                          uint32_t object_id,
+                          const void *payload,
+                          uint32_t payload_len) {
+    uint8_t *tx_buf;
+    size_t tx_cap;
+    size_t need;
+    size_t encoded_len = 0;
+
+    if (!client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = EPIPE;
+        return -1;
+    }
+    if (payload_len > WM_V2_MAX_PAYLOAD_BYTES) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+
+    tx_buf = wm_client_tx_ptr(client);
+    tx_cap = wm_client_tx_cap(client);
+    need = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (need > tx_cap) {
+        errno = EMSGSIZE;
+        return -1;
+    }
+
+    while (client->tx_len - client->tx_off + need > tx_cap) {
+        if (wm_client_flush(client) < 0) {
+            return -1;
+        }
+        if (client->tx_len - client->tx_off + need > tx_cap) {
+            int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+            if (rev < 0) {
+                return -1;
+            }
+            if (rev & (POLLERR | POLLHUP)) {
+                wm_client_mark_disconnected(client, EPIPE);
+                errno = EPIPE;
+                return -1;
+            }
+        }
+    }
+
+    if (client->tx_off > 0u) {
+        size_t pending = client->tx_len - client->tx_off;
+        if (pending > 0u) {
+            memmove(tx_buf, tx_buf + client->tx_off, pending);
+        }
+        client->tx_off = 0;
+        client->tx_len = pending;
+    }
+
+    if (wm_proto_encode_frame_ex(tx_buf + client->tx_len,
+                                 tx_cap - client->tx_len,
+                                 WM_PROTO_VERSION_V2, type, object_id,
+                                 payload, payload_len,
+                                 &encoded_len) != 0) {
         errno = EINVAL;
         return -1;
     }
@@ -196,6 +407,8 @@ int wm_client_send_msg_fd(wm_client_t *client,
                           int fd) {
     uint8_t frame[sizeof(wm_msg_hdr_t) + WM_MAX_PAYLOAD_BYTES];
     size_t encoded_len = 0;
+    uint8_t *tx_buf;
+    size_t tx_cap;
 
     if (!client || fd < 0) {
         errno = EINVAL;
@@ -285,14 +498,16 @@ int wm_client_send_msg_fd(wm_client_t *client,
         return -1;
     }
 
+    tx_buf = wm_client_tx_ptr(client);
+    tx_cap = wm_client_tx_cap(client);
     if ((size_t)n < encoded_len) {
         size_t rem = encoded_len - (size_t)n;
-        if (rem > WM_TX_BUF_CAP) {
+        if (rem > tx_cap) {
             wm_client_mark_disconnected(client, EMSGSIZE);
             errno = EMSGSIZE;
             return -1;
         }
-        memcpy(client->tx_buf, frame + (size_t)n, rem);
+        memcpy(tx_buf, frame + (size_t)n, rem);
         client->tx_off = 0;
         client->tx_len = rem;
         if (wm_client_flush(client) < 0) {
@@ -467,9 +682,10 @@ static int wm_client_drain_rx_frames(wm_client_t *client) {
         wm_msg_hdr_t hdr;
         const uint8_t *payload = NULL;
         size_t consumed = 0;
-        int rc = wm_proto_try_decode_frame(client->rx_buf + offset,
-                                           client->rx_len - offset,
-                                           &hdr, &payload, &consumed);
+        int rc = wm_proto_try_decode_frame_ex(client->rx_buf + offset,
+                                              client->rx_len - offset,
+                                              WM_MAX_PAYLOAD_BYTES,
+                                              &hdr, &payload, &consumed);
         if (rc == 0) {
             break;
         }
@@ -620,8 +836,13 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
 static int wm_client_handshake(wm_client_t *client) {
     wm_req_hello_t hello;
     memset(&hello, 0, sizeof(hello));
-    hello.client_version = WM_PROTO_VERSION;
-    hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD;
+    if (client->transport == WM_TRANSPORT_TCP) {
+        hello.client_version = WM_PROTO_VERSION_V2;
+        hello.capabilities = WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS;
+    } else {
+        hello.client_version = WM_PROTO_VERSION;
+        hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD;
+    }
 
     if (wm_client_send_msg(client, WM_REQ_HELLO, 0u, &hello, sizeof(hello)) < 0) {
         return -1;
@@ -664,8 +885,9 @@ static int wm_client_handshake(wm_client_t *client) {
         wm_msg_hdr_t hdr;
         const uint8_t *payload = NULL;
         size_t consumed = 0;
-        int rc = wm_proto_try_decode_frame(client->rx_buf, client->rx_len,
-                                           &hdr, &payload, &consumed);
+        int rc = wm_proto_try_decode_frame_ex(client->rx_buf, client->rx_len,
+                                              WM_MAX_PAYLOAD_BYTES,
+                                              &hdr, &payload, &consumed);
         if (rc == 0) {
             continue;
         }
@@ -681,8 +903,14 @@ static int wm_client_handshake(wm_client_t *client) {
 
         wm_evt_welcome_t welcome;
         memcpy(&welcome, payload, sizeof(welcome));
-        if (welcome.server_version != WM_PROTO_VERSION ||
+        if ((welcome.server_version != WM_PROTO_VERSION &&
+             welcome.server_version != WM_PROTO_VERSION_V2) ||
             welcome.screen_width == 0u || welcome.screen_height == 0u) {
+            errno = EPROTO;
+            return -1;
+        }
+        if (client->transport == WM_TRANSPORT_TCP &&
+            (welcome.capabilities & WM_CAP_INLINE_PIXELS) == 0u) {
             errno = EPROTO;
             return -1;
         }
@@ -692,6 +920,24 @@ static int wm_client_handshake(wm_client_t *client) {
         client->screen.format = welcome.format;
         client->screen.capabilities = welcome.capabilities;
         client->screen.server_version = welcome.server_version;
+
+        if (client->transport == WM_TRANSPORT_TCP) {
+            client->tx_dyn_buf = (uint8_t *)malloc(WM_V2_TX_BUF_CAP);
+            client->v2_tile_raw = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+            client->v2_tile_pkt = (uint8_t *)malloc(sizeof(wm_req_put_pixels_t) +
+                                                    WM_PIXEL_TILE_MAX_RAW);
+            if (!client->tx_dyn_buf || !client->v2_tile_raw || !client->v2_tile_pkt) {
+                free(client->tx_dyn_buf);
+                free(client->v2_tile_raw);
+                free(client->v2_tile_pkt);
+                client->tx_dyn_buf = NULL;
+                client->v2_tile_raw = NULL;
+                client->v2_tile_pkt = NULL;
+                errno = ENOMEM;
+                return -1;
+            }
+            client->tx_cap = WM_V2_TX_BUF_CAP;
+        }
 
         size_t rem = client->rx_len - consumed;
         if (rem > 0u) {
@@ -705,12 +951,40 @@ static int wm_client_handshake(wm_client_t *client) {
     return -1;
 }
 
+static int wm_connect_fd_nonblock(int fd, const struct sockaddr *sa, socklen_t salen) {
+    if (connect(fd, sa, salen) < 0) {
+        if (errno != EINPROGRESS) {
+            return -1;
+        }
+        int rev = wm_poll_once(fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+        if (rev < 0) {
+            return -1;
+        }
+        if (rev & (POLLERR | POLLHUP)) {
+            errno = ECONNREFUSED;
+            return -1;
+        }
+#ifdef SO_ERROR
+        {
+            int so_err = 0;
+            socklen_t so_len = sizeof(so_err);
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) < 0 || so_err != 0) {
+                errno = (so_err != 0) ? so_err : errno;
+                return -1;
+            }
+        }
+#endif
+    }
+    return 0;
+}
+
 wm_client_t *wm_connect(const char *socket_path,
                         const wm_callbacks_t *callbacks,
                         void *user_data) {
     const char *path = socket_path;
-    struct sockaddr_un addr;
-    size_t path_len;
+    wm_transport_kind_t transport = WM_TRANSPORT_UNIX;
+    const char *unix_path = NULL;
+    struct sockaddr_in sin;
     int fd = -1;
     wm_client_t *client = NULL;
 
@@ -721,52 +995,50 @@ wm_client_t *wm_connect(const char *socket_path,
         path = WM_DEFAULT_SOCKET_PATH;
     }
 
-    path_len = strlen(path);
-    if (path_len == 0u || path_len >= sizeof(addr.sun_path)) {
-        errno = ENAMETOOLONG;
+    if (wm_parse_endpoint(path, &transport, &unix_path, &sin) < 0) {
         return NULL;
     }
 
-    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) {
-        return NULL;
-    }
-
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    memcpy(addr.sun_path, path, path_len + 1u);
-
-    if (connect(fd, (const struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        if (errno != EINPROGRESS) {
-            int saved = errno;
-            close(fd);
-            errno = saved;
+    if (transport == WM_TRANSPORT_TCP) {
+        fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) {
             return NULL;
         }
-        int rev = wm_poll_once(fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
-        if (rev < 0) {
-            int saved = errno;
-            close(fd);
-            errno = saved;
-            return NULL;
-        }
-        if (rev & (POLLERR | POLLHUP)) {
-            close(fd);
-            errno = ECONNREFUSED;
-            return NULL;
-        }
-#ifdef SO_ERROR
+#ifdef TCP_NODELAY
         {
-            int so_err = 0;
-            socklen_t so_len = sizeof(so_err);
-            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) < 0 || so_err != 0) {
-                int saved = (so_err != 0) ? so_err : errno;
-                close(fd);
-                errno = saved;
-                return NULL;
-            }
+            int one = 1;
+            (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         }
 #endif
+        if (wm_connect_fd_nonblock(fd, (const struct sockaddr *)&sin, sizeof(sin)) < 0) {
+            int saved = errno;
+            close(fd);
+            errno = saved;
+            return NULL;
+        }
+    } else {
+        struct sockaddr_un addr;
+        size_t path_len = strlen(unix_path);
+        if (path_len == 0u || path_len >= sizeof(addr.sun_path)) {
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
+
+        fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0) {
+            return NULL;
+        }
+
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        memcpy(addr.sun_path, unix_path, path_len + 1u);
+
+        if (wm_connect_fd_nonblock(fd, (const struct sockaddr *)&addr, sizeof(addr)) < 0) {
+            int saved = errno;
+            close(fd);
+            errno = saved;
+            return NULL;
+        }
     }
 
     client = (wm_client_t *)calloc(1, sizeof(*client));
@@ -777,6 +1049,7 @@ wm_client_t *wm_connect(const char *socket_path,
     }
 
     client->fd = fd;
+    client->transport = transport;
     client->connected = true;
     if (callbacks) {
         client->callbacks = *callbacks;
@@ -785,6 +1058,9 @@ wm_client_t *wm_connect(const char *socket_path,
 
     if (wm_client_handshake(client) < 0) {
         int saved = errno;
+        free(client->tx_dyn_buf);
+        free(client->v2_tile_raw);
+        free(client->v2_tile_pkt);
         close(client->fd);
         free(client);
         errno = saved;
@@ -812,6 +1088,12 @@ void wm_disconnect(wm_client_t *client) {
         close(client->fd);
         client->fd = -1;
     }
+    free(client->tx_dyn_buf);
+    free(client->v2_tile_raw);
+    free(client->v2_tile_pkt);
+    client->tx_dyn_buf = NULL;
+    client->v2_tile_raw = NULL;
+    client->v2_tile_pkt = NULL;
     client->connected = false;
     free(client);
 }

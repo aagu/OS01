@@ -31,6 +31,8 @@ C_SOURCES := $(sort $(wildcard $(LIBWM_DIR)/src/*.c))
 OBJS      := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.o)))
 PIC_OBJS  := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.pic.o)))
 PIC_CFLAGS := $(subst -fPIE,-fPIC,$(CFLAGS))
+LZ4_EXTRA_CFLAGS := -fvisibility=hidden -Wno-unused-function
+LZ4_UPSTREAM_SRC := $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c
 
 ARCHIVE := $(BUILD_DIR)/lib/libwm.a
 SHARED  := $(BUILD_DIR)/lib/libwm.so
@@ -70,6 +72,24 @@ $(LIBWM_COMPILE_KEY): LIBWM_KEY_FORCE
 	@mkdir -p $(dir $@)
 	@printf '%s\n' 'compiler=$(EFFECTIVE_CC) toolchain=$(shell $(EFFECTIVE_CC) --version 2>/dev/null | head -1) cflags=$(strip $(CFLAGS))' > $@.new
 	@cmp -s $@.new $@ || mv -f $@.new $@
+
+$(BUILD_DIR)/wm_lz4.o: $(LIBWM_DIR)/src/wm_lz4.c \
+		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm.h \
+		$(LIBWM_DIR)/internal/wm_internal.h \
+		$(LZ4_UPSTREAM_SRC) \
+		$(LIBWM_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) $(LZ4_EXTRA_CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR)/wm_lz4.pic.o: $(LIBWM_DIR)/src/wm_lz4.c \
+		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm.h \
+		$(LIBWM_DIR)/internal/wm_internal.h \
+		$(LZ4_UPSTREAM_SRC) \
+		$(LIBWM_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(PIC_CFLAGS) $(LZ4_EXTRA_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/%.o: $(LIBWM_DIR)/src/%.c \
 		$(LIBWM_DIR)/include/wm/wm_proto.h \

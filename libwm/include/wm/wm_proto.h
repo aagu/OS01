@@ -12,14 +12,17 @@ extern "C" {
 #define WM_DEFAULT_SOCKET_PATH "/tmp/wm.sock"
 
 /* Wire framing constants (native little-endian: x86_64 and aarch64). */
-#define WM_PROTO_MAGIC       0x4D573130u /* "01WM" little-endian */
-#define WM_PROTO_VERSION     1u
-#define WM_MAX_PAYLOAD_BYTES 4096u
-#define WM_MAX_DAMAGE_RECTS  64u
-#define WM_TITLE_MAX         64u
-#define WM_SHM_NAME_MAX      64u
-#define WM_MAX_SURFACE_DIM   8192u
-#define WM_MAX_SHM_BYTES     (64u * 1024u * 1024u)
+#define WM_PROTO_MAGIC          0x4D573130u /* "01WM" little-endian */
+#define WM_PROTO_VERSION        1u
+#define WM_PROTO_VERSION_V2     2u
+#define WM_MAX_PAYLOAD_BYTES    4096u
+#define WM_V2_MAX_PAYLOAD_BYTES 65536u
+#define WM_PIXEL_TILE_MAX_RAW   61440u
+#define WM_MAX_DAMAGE_RECTS     64u
+#define WM_TITLE_MAX            64u
+#define WM_SHM_NAME_MAX         64u
+#define WM_MAX_SURFACE_DIM      8192u
+#define WM_MAX_SHM_BYTES        (64u * 1024u * 1024u)
 
 /* Pixel formats */
 #define WM_FORMAT_XRGB8888   0u
@@ -37,6 +40,8 @@ extern "C" {
 /* Capability bitmask (HELLO / WELCOME) */
 #define WM_CAP_SHM_FD        (1u << 0)
 #define WM_CAP_CLIPBOARD     (1u << 1)
+#define WM_CAP_INLINE_PIXELS (1u << 2)
+#define WM_CAP_LZ4_PIXELS    (1u << 3)
 
 /* Clipboard limits and MIME types */
 #define WM_CLIPBOARD_MAX_BYTES 3840u
@@ -62,6 +67,8 @@ typedef enum wm_msg_type {
     WM_REQ_ATTACH_SHM_FD   = 0x000Bu,
     WM_REQ_CLIPBOARD_SET   = 0x000Cu,
     WM_REQ_CLIPBOARD_GET   = 0x000Du,
+    WM_REQ_ATTACH_INLINE   = 0x000Eu,
+    WM_REQ_PUT_PIXELS      = 0x000Fu,
 
     /* Server -> Client events (0x0100..0x01FF) */
     WM_EVT_WELCOME         = 0x0100u,
@@ -77,6 +84,11 @@ typedef enum wm_msg_type {
     WM_EVT_CLIPBOARD_DATA    = 0x010Au,
     WM_EVT_CLIPBOARD_CHANGED = 0x010Bu
 } wm_msg_type_t;
+
+typedef enum wm_pixel_encoding {
+    WM_PIXEL_ENC_RAW = 0u,
+    WM_PIXEL_ENC_LZ4 = 1u
+} wm_pixel_encoding_t;
 
 typedef enum wm_pointer_kind {
     WM_POINTER_ENTER  = 0u,
@@ -165,6 +177,29 @@ typedef struct wm_req_attach_shm {
     uint32_t reserved;
     char shm_name[WM_SHM_NAME_MAX];
 } wm_req_attach_shm_t;
+
+typedef struct wm_req_attach_inline {
+    uint32_t buffer_id;
+    uint32_t buffer_gen;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t format;
+    uint32_t byte_size;
+} wm_req_attach_inline_t;
+
+typedef struct wm_req_put_pixels {
+    uint32_t buffer_id;
+    uint32_t buffer_gen;
+    uint32_t x;
+    uint32_t y;
+    uint32_t w;
+    uint32_t h;
+    uint32_t encoding;
+    uint32_t raw_bytes;
+    uint32_t payload_bytes;
+    /* Followed immediately by payload_bytes bytes on the wire. */
+} wm_req_put_pixels_t;
 
 typedef struct wm_req_damage {
     uint32_t count;
@@ -279,6 +314,8 @@ _Static_assert(sizeof(wm_evt_error_t) == 16, "wm_evt_error_t ABI");
 _Static_assert(sizeof(wm_req_create_surface_t) == 88, "wm_req_create_surface_t ABI");
 _Static_assert(sizeof(wm_req_set_title_t) == 64, "wm_req_set_title_t ABI");
 _Static_assert(sizeof(wm_req_attach_shm_t) == 96, "wm_req_attach_shm_t ABI");
+_Static_assert(sizeof(wm_req_attach_inline_t) == 28, "wm_req_attach_inline_t ABI");
+_Static_assert(sizeof(wm_req_put_pixels_t) == 36, "wm_req_put_pixels_t ABI");
 _Static_assert(sizeof(wm_req_damage_t) == 8, "wm_req_damage_t ABI");
 _Static_assert(sizeof(wm_req_commit_t) == 12, "wm_req_commit_t ABI");
 _Static_assert(sizeof(wm_req_ack_configure_t) == 8, "wm_req_ack_configure_t ABI");
@@ -299,20 +336,29 @@ _Static_assert(sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX
                "clipboard SET payload fits within WM_MAX_PAYLOAD_BYTES");
 _Static_assert(sizeof(wm_evt_clipboard_data_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX_PAYLOAD_BYTES,
                "clipboard DATA payload fits within WM_MAX_PAYLOAD_BYTES");
+_Static_assert(sizeof(wm_req_put_pixels_t) + WM_PIXEL_TILE_MAX_RAW <= WM_V2_MAX_PAYLOAD_BYTES,
+               "pixel tile raw payload fits within WM_V2_MAX_PAYLOAD_BYTES");
 #endif
 
 /*
  * Pure wire framing and validation helpers shared by libwm and server.
  */
 
-/* Encode a framed message into dst. Returns 0 on success, -1 on invalid args / buffer too small. */
+/* Encode a v1 framed message into dst. Returns 0 on success, -1 on invalid args / buffer too small. */
 int wm_proto_encode_frame(uint8_t *dst, size_t dst_cap,
                           uint16_t type, uint32_t object_id,
                           const void *payload, uint32_t payload_len,
                           size_t *out_len);
 
+/* Encode a v1 or v2 framed message into dst. Returns 0 on success, -1 on invalid args / buffer too small. */
+int wm_proto_encode_frame_ex(uint8_t *dst, size_t dst_cap,
+                             uint16_t version, uint16_t type,
+                             uint32_t object_id,
+                             const void *payload, uint32_t payload_len,
+                             size_t *out_len);
+
 /*
- * Try to decode one framed message from src[0..src_len).
+ * Try to decode one v1 framed message from src[0..src_len).
  * Returns:
  *   1  if a full valid frame was decoded (*out_consumed set to total frame bytes)
  *   0  if more bytes are needed
@@ -322,6 +368,26 @@ int wm_proto_try_decode_frame(const uint8_t *src, size_t src_len,
                               wm_msg_hdr_t *out_hdr,
                               const uint8_t **out_payload,
                               size_t *out_consumed);
+
+/*
+ * Try to decode one v1 or v2 framed message from src[0..src_len), enforcing
+ * max_payload (clamped to WM_MAX_PAYLOAD_BYTES for v1, WM_V2_MAX_PAYLOAD_BYTES for v2).
+ */
+int wm_proto_try_decode_frame_ex(const uint8_t *src, size_t src_len,
+                                 uint32_t max_payload,
+                                 wm_msg_hdr_t *out_hdr,
+                                 const uint8_t **out_payload,
+                                 size_t *out_consumed);
+
+/*
+ * Compress/decompress pixel tile payloads using embedded LZ4.
+ * Returns compressed/decompressed byte count (> 0) on success, -1 on error or overflow.
+ */
+int wm_proto_lz4_compress(const uint8_t *src, size_t src_len,
+                          uint8_t *dst, size_t dst_cap);
+
+int wm_proto_lz4_decompress(const uint8_t *src, size_t src_len,
+                            uint8_t *dst, size_t dst_cap);
 
 /*
  * Validate an on-wire shm short name (no leading '/') against the peer's

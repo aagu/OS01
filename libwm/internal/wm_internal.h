@@ -11,8 +11,14 @@
 #define WM_BUFFER_SLOTS        2u
 #define WM_RX_BUF_CAP          16384u
 #define WM_TX_BUF_CAP          16384u
+#define WM_V2_TX_BUF_CAP       (128u * 1024u)
 #define WM_HANDSHAKE_TIMEOUT_MS 5000
 #define WM_SHM_CREATE_RETRIES  8u
+
+typedef enum wm_transport_kind {
+    WM_TRANSPORT_UNIX = 0u,
+    WM_TRANSPORT_TCP  = 1u
+} wm_transport_kind_t;
 
 typedef struct wm_shm_slot {
     uint32_t *pixels;
@@ -23,6 +29,10 @@ typedef struct wm_shm_slot {
     uint32_t gen;
     bool busy;
     bool valid;
+    bool is_inline;
+    wm_rect_t pending_damage[WM_MAX_DAMAGE_RECTS];
+    uint32_t pending_damage_count;
+    bool full_damage_pending;
 } wm_shm_slot_t;
 
 struct wm_surface {
@@ -39,6 +49,7 @@ struct wm_surface {
 
 struct wm_client {
     int fd;
+    wm_transport_kind_t transport;
     bool connected;
     bool disconnect_notified;
     wm_callbacks_t callbacks;
@@ -56,8 +67,13 @@ struct wm_client {
     size_t rx_len;
 
     uint8_t tx_buf[WM_TX_BUF_CAP];
+    uint8_t *tx_dyn_buf;
+    size_t tx_cap;
     size_t tx_off;
     size_t tx_len;
+
+    uint8_t *v2_tile_raw;
+    uint8_t *v2_tile_pkt;
 };
 
 /* Internal helpers shared between wm_client.c and wm_surface.c */
@@ -66,6 +82,11 @@ int wm_client_send_msg(wm_client_t *client,
                        uint32_t object_id,
                        const void *payload,
                        uint32_t payload_len);
+int wm_client_send_msg_v2(wm_client_t *client,
+                          uint16_t type,
+                          uint32_t object_id,
+                          const void *payload,
+                          uint32_t payload_len);
 int wm_client_send_msg_fd(wm_client_t *client,
                           uint16_t type,
                           uint32_t object_id,

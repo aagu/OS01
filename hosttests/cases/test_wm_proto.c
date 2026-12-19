@@ -10,6 +10,7 @@
 #include <wm/wm_proto.h>
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void test_abi_sizes(void) {
@@ -22,6 +23,8 @@ static void test_abi_sizes(void) {
     assert_eq(sizeof(wm_req_create_surface_t), 88u);
     assert_eq(sizeof(wm_req_set_title_t), 64u);
     assert_eq(sizeof(wm_req_attach_shm_t), 96u);
+    assert_eq(sizeof(wm_req_attach_inline_t), 28u);
+    assert_eq(sizeof(wm_req_put_pixels_t), 36u);
     assert_eq(sizeof(wm_req_damage_t), 8u);
     assert_eq(sizeof(wm_req_commit_t), 12u);
     assert_eq(sizeof(wm_req_ack_configure_t), 8u);
@@ -34,6 +37,7 @@ static void test_abi_sizes(void) {
     assert_eq(sizeof(wm_evt_focus_t), 8u);
     assert_eq(sizeof(wm_evt_grab_state_t), 8u);
     assert_eq(sizeof(wm_evt_pong_t), 8u);
+    assert_true(sizeof(wm_req_put_pixels_t) + WM_PIXEL_TILE_MAX_RAW <= WM_V2_MAX_PAYLOAD_BYTES);
 }
 
 static void test_encode_decode_roundtrip_and_splitting(void) {
@@ -116,6 +120,93 @@ static void test_malformed_frames(void) {
     hdr.length = WM_MAX_PAYLOAD_BYTES + 1u;
     memcpy(buf, &hdr, sizeof(hdr));
     assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
+}
+
+static void test_v2_framing_and_lz4(void) {
+    TEST_SUITE("wm_proto v2 framing and embedded LZ4");
+
+    /* v2 large frame (> 4 KiB, <= 64 KiB) */
+    uint8_t *big_payload = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+    uint8_t *wire = (uint8_t *)malloc(sizeof(wm_msg_hdr_t) + WM_V2_MAX_PAYLOAD_BYTES);
+    assert_not_null(big_payload);
+    assert_not_null(wire);
+
+    for (size_t i = 0; i < WM_PIXEL_TILE_MAX_RAW; i++) {
+        big_payload[i] = (uint8_t)((i / 64u) & 0xFFu);
+    }
+
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame_ex(wire, sizeof(wm_msg_hdr_t) + WM_V2_MAX_PAYLOAD_BYTES,
+                                       WM_PROTO_VERSION_V2, WM_REQ_PUT_PIXELS, 7u,
+                                       big_payload, WM_PIXEL_TILE_MAX_RAW, &wlen), 0);
+    assert_eq(wlen, sizeof(wm_msg_hdr_t) + WM_PIXEL_TILE_MAX_RAW);
+
+    /* Strict v1 decoder must reject v2 frame */
+    wm_msg_hdr_t hdr;
+    const uint8_t *out_p = NULL;
+    size_t consumed = 0u;
+    assert_eq(wm_proto_try_decode_frame(wire, wlen, &hdr, &out_p, &consumed), -1);
+
+    /* v2 decoder with v1 cap rejects oversized v2 frame */
+    assert_eq(wm_proto_try_decode_frame_ex(wire, wlen, WM_MAX_PAYLOAD_BYTES,
+                                           &hdr, &out_p, &consumed), -1);
+
+    /* v2 decoder with v2 cap decodes cleanly */
+    assert_eq(wm_proto_try_decode_frame_ex(wire, wlen, WM_V2_MAX_PAYLOAD_BYTES,
+                                           &hdr, &out_p, &consumed), 1);
+    assert_eq(consumed, wlen);
+    assert_eq(hdr.version, WM_PROTO_VERSION_V2);
+    assert_eq(hdr.type, WM_REQ_PUT_PIXELS);
+    assert_eq(hdr.object_id, 7u);
+    assert_eq(hdr.length, WM_PIXEL_TILE_MAX_RAW);
+    assert_eq(memcmp(out_p, big_payload, WM_PIXEL_TILE_MAX_RAW), 0);
+
+    /* Reject invalid version 3 and > WM_V2_MAX_PAYLOAD_BYTES */
+    assert_eq(wm_proto_encode_frame_ex(wire, 128u, 3u, WM_REQ_PING, 0u, NULL, 0u, &wlen), -1);
+    assert_eq(wm_proto_encode_frame_ex(wire, sizeof(wm_msg_hdr_t) + WM_V2_MAX_PAYLOAD_BYTES,
+                                       WM_PROTO_VERSION_V2, WM_REQ_PUT_PIXELS, 1u,
+                                       big_payload, WM_V2_MAX_PAYLOAD_BYTES + 1u, &wlen), -1);
+
+    /* LZ4 round-trip on compressible UI pattern */
+    uint8_t *comp = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+    uint8_t *decomp = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+    assert_not_null(comp);
+    assert_not_null(decomp);
+
+    int clen = wm_proto_lz4_compress(big_payload, WM_PIXEL_TILE_MAX_RAW,
+                                     comp, WM_PIXEL_TILE_MAX_RAW);
+    assert_true(clen > 0 && (size_t)clen < WM_PIXEL_TILE_MAX_RAW / 4u);
+
+    int dlen = wm_proto_lz4_decompress(comp, (size_t)clen,
+                                       decomp, WM_PIXEL_TILE_MAX_RAW);
+    assert_eq(dlen, (int)WM_PIXEL_TILE_MAX_RAW);
+    assert_eq(memcmp(decomp, big_payload, WM_PIXEL_TILE_MAX_RAW), 0);
+
+    /* Corrupted LZ4 stream must be rejected cleanly */
+    comp[0] = 0xFFu;
+    comp[1] = 0xFFu;
+    assert_eq(wm_proto_lz4_decompress(comp, (size_t)clen, decomp, 16u), -1);
+
+    /* Incompressible pseudo-random data: compress into dst_cap == src_len fails or doesn't shrink */
+    uint32_t rng = 0xDEADBEEFu;
+    uint8_t noise[1024];
+    for (size_t i = 0; i < sizeof(noise); i++) {
+        rng = rng * 1664525u + 1013904223u;
+        noise[i] = (uint8_t)(rng >> 24);
+    }
+    int nclen = wm_proto_lz4_compress(noise, sizeof(noise), comp, sizeof(noise));
+    assert_true(nclen < 0 || (size_t)nclen >= sizeof(noise));
+
+    /* Invalid LZ4 arguments */
+    assert_eq(wm_proto_lz4_compress(NULL, 16u, comp, 16u), -1);
+    assert_eq(wm_proto_lz4_compress(noise, 0u, comp, 16u), -1);
+    assert_eq(wm_proto_lz4_decompress(NULL, 16u, decomp, 16u), -1);
+    assert_eq(wm_proto_lz4_decompress(comp, 0u, decomp, 16u), -1);
+
+    free(decomp);
+    free(comp);
+    free(wire);
+    free(big_payload);
 }
 
 static void test_shm_name_validation(void) {
@@ -218,6 +309,7 @@ int main(void) {
     test_abi_sizes();
     test_encode_decode_roundtrip_and_splitting();
     test_malformed_frames();
+    test_v2_framing_and_lz4();
     test_shm_name_validation();
     test_surface_dims_validation();
     test_clipboard_abi_and_framing();

@@ -61,6 +61,48 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
         return -1;
     }
 
+    if (surface->client->transport == WM_TRANSPORT_TCP) {
+        for (uint32_t slot = 0; slot < WM_BUFFER_SLOTS; slot++) {
+            uint32_t gen = wm_surface_next_gen(surface);
+            void *addr = mmap(NULL, byte_size, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (addr == MAP_FAILED) {
+                goto fail;
+            }
+
+            wm_req_attach_inline_t req;
+            memset(&req, 0, sizeof(req));
+            req.buffer_id = slot;
+            req.buffer_gen = gen;
+            req.width = width;
+            req.height = height;
+            req.stride = stride;
+            req.format = WM_FORMAT_XRGB8888;
+            req.byte_size = byte_size;
+
+            if (wm_client_send_msg_v2(surface->client, WM_REQ_ATTACH_INLINE,
+                                      surface->id, &req, (uint32_t)sizeof(req)) < 0) {
+                int saved = errno;
+                munmap(addr, byte_size);
+                errno = saved;
+                goto fail;
+            }
+
+            out_slots[slot].pixels = (uint32_t *)addr;
+            out_slots[slot].byte_size = byte_size;
+            out_slots[slot].width = width;
+            out_slots[slot].height = height;
+            out_slots[slot].stride = stride;
+            out_slots[slot].gen = gen;
+            out_slots[slot].busy = false;
+            out_slots[slot].valid = true;
+            out_slots[slot].is_inline = true;
+            out_slots[slot].pending_damage_count = 0u;
+            out_slots[slot].full_damage_pending = true;
+        }
+        return 0;
+    }
+
     pid = getpid();
     if (pid <= 0) {
         errno = EINVAL;
@@ -202,6 +244,7 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
         out_slots[slot].gen = gen;
         out_slots[slot].busy = false;
         out_slots[slot].valid = true;
+        out_slots[slot].is_inline = false;
     }
 
     return 0;
@@ -397,6 +440,40 @@ int wm_surface_acquire_buffer(wm_surface_t *surface, wm_buffer_t *out_buf) {
     return -1;
 }
 
+static bool wm_clip_rect(const wm_rect_t *in, uint32_t max_w, uint32_t max_h, wm_rect_t *out) {
+    if (!in || in->w == 0u || in->h == 0u || in->x >= max_w || in->y >= max_h) {
+        return false;
+    }
+    uint32_t w = in->w;
+    uint32_t h = in->h;
+    if (w > max_w - in->x) {
+        w = max_w - in->x;
+    }
+    if (h > max_h - in->y) {
+        h = max_h - in->y;
+    }
+    if (w == 0u || h == 0u) {
+        return false;
+    }
+    out->x = in->x;
+    out->y = in->y;
+    out->w = w;
+    out->h = h;
+    return true;
+}
+
+static void wm_slot_append_damage(wm_shm_slot_t *slot, const wm_rect_t *r) {
+    if (!slot || !slot->valid || slot->full_damage_pending) {
+        return;
+    }
+    if (slot->pending_damage_count >= WM_MAX_DAMAGE_RECTS) {
+        slot->full_damage_pending = true;
+        slot->pending_damage_count = 0u;
+        return;
+    }
+    slot->pending_damage[slot->pending_damage_count++] = *r;
+}
+
 int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t count) {
     uint8_t payload[sizeof(wm_req_damage_t) + WM_MAX_DAMAGE_RECTS * sizeof(wm_rect_t)];
     wm_req_damage_t hdr;
@@ -411,6 +488,19 @@ int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t co
         return -1;
     }
 
+    if (surface->client->transport == WM_TRANSPORT_TCP) {
+        for (uint32_t i = 0; i < count; i++) {
+            wm_rect_t clipped;
+            if (!wm_clip_rect(&rects[i], surface->width, surface->height, &clipped)) {
+                continue;
+            }
+            for (uint32_t s = 0; s < WM_BUFFER_SLOTS; s++) {
+                wm_slot_append_damage(&surface->slots[s], &clipped);
+            }
+        }
+        return 0;
+    }
+
     hdr.count = count;
     hdr.reserved = 0u;
     memcpy(payload, &hdr, sizeof(hdr));
@@ -419,6 +509,87 @@ int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t co
 
     return wm_client_send_msg(surface->client, WM_REQ_DAMAGE, surface->id,
                               payload, payload_len);
+}
+
+static int wm_surface_send_inline_rect(wm_surface_t *surface,
+                                       const wm_shm_slot_t *slot,
+                                       uint32_t buffer_id,
+                                       const wm_rect_t *rect) {
+    wm_client_t *client = surface->client;
+    wm_rect_t r;
+    uint32_t row_bytes;
+    uint32_t band_h;
+    bool use_lz4;
+
+    if (!wm_clip_rect(rect, slot->width, slot->height, &r)) {
+        return 0;
+    }
+    if (!client->v2_tile_raw || !client->v2_tile_pkt) {
+        errno = ENOMEM;
+        return -1;
+    }
+
+    row_bytes = r.w * 4u;
+    band_h = WM_PIXEL_TILE_MAX_RAW / row_bytes;
+    if (band_h == 0u) {
+        band_h = 1u;
+    }
+    use_lz4 = (client->screen.capabilities & WM_CAP_LZ4_PIXELS) != 0u;
+
+    for (uint32_t dy = 0; dy < r.h; ) {
+        uint32_t cur_h = r.h - dy;
+        if (cur_h > band_h) {
+            cur_h = band_h;
+        }
+        uint32_t raw_bytes = row_bytes * cur_h;
+        uint32_t y_off = r.y + dy;
+
+        for (uint32_t row = 0; row < cur_h; row++) {
+            const uint8_t *src_row =
+                (const uint8_t *)slot->pixels +
+                (size_t)(y_off + row) * (size_t)slot->stride +
+                (size_t)r.x * 4u;
+            memcpy(client->v2_tile_raw + (size_t)row * (size_t)row_bytes,
+                   src_row, row_bytes);
+        }
+
+        uint8_t *pkt_data = client->v2_tile_pkt + sizeof(wm_req_put_pixels_t);
+        uint32_t encoding = WM_PIXEL_ENC_RAW;
+        uint32_t payload_bytes = raw_bytes;
+
+        if (use_lz4) {
+            int clen = wm_proto_lz4_compress(client->v2_tile_raw, raw_bytes,
+                                             pkt_data, raw_bytes);
+            if (clen > 0 && (uint32_t)clen < raw_bytes) {
+                encoding = WM_PIXEL_ENC_LZ4;
+                payload_bytes = (uint32_t)clen;
+            }
+        }
+        if (encoding == WM_PIXEL_ENC_RAW) {
+            memcpy(pkt_data, client->v2_tile_raw, raw_bytes);
+        }
+
+        wm_req_put_pixels_t hdr;
+        hdr.buffer_id = buffer_id;
+        hdr.buffer_gen = slot->gen;
+        hdr.x = r.x;
+        hdr.y = y_off;
+        hdr.w = r.w;
+        hdr.h = cur_h;
+        hdr.encoding = encoding;
+        hdr.raw_bytes = raw_bytes;
+        hdr.payload_bytes = payload_bytes;
+        memcpy(client->v2_tile_pkt, &hdr, sizeof(hdr));
+
+        if (wm_client_send_msg_v2(client, WM_REQ_PUT_PIXELS, surface->id,
+                                  client->v2_tile_pkt,
+                                  (uint32_t)(sizeof(hdr) + payload_bytes)) < 0) {
+            return -1;
+        }
+        dy += cur_h;
+    }
+
+    return 0;
 }
 
 int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf) {
@@ -440,6 +611,22 @@ int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf) {
         return -1;
     }
 
+    if (slot->is_inline) {
+        if (slot->full_damage_pending || slot->pending_damage_count == 0u) {
+            wm_rect_t full = { 0u, 0u, slot->width, slot->height };
+            if (wm_surface_send_inline_rect(surface, slot, buf->buffer_id, &full) < 0) {
+                return -1;
+            }
+        } else {
+            for (uint32_t i = 0; i < slot->pending_damage_count; i++) {
+                if (wm_surface_send_inline_rect(surface, slot, buf->buffer_id,
+                                                &slot->pending_damage[i]) < 0) {
+                    return -1;
+                }
+            }
+        }
+    }
+
     req.buffer_id = buf->buffer_id;
     req.buffer_gen = buf->buffer_gen;
     req.flags = 0u;
@@ -449,6 +636,11 @@ int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf) {
                            &req, sizeof(req)) < 0) {
         slot->busy = false;
         return -1;
+    }
+
+    if (slot->is_inline) {
+        slot->pending_damage_count = 0u;
+        slot->full_damage_pending = false;
     }
 
     surface->next_acquire_slot = (buf->buffer_id + 1u) % WM_BUFFER_SLOTS;

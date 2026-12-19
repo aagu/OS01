@@ -117,6 +117,7 @@ $(STAMPS_DIR)/libwm-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
 	@mkdir -p $(dir $@) $(RECEIPTS_DIR)
 	@in_key=$$( { \
 	  find $(OS01_ROOT)/libwm -type f -exec sha256sum {} + 2>/dev/null | sort; \
+	  sha256sum $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c 2>/dev/null; \
 	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
 	  printf 'toolchain: %s\n' "$$($(CLANG) --version 2>/dev/null | head -1)"; \
 	  printf 'launcher: %s\n' "$(COMPILER_LAUNCHER)"; \

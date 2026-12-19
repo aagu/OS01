@@ -36,17 +36,26 @@ static size_t wm_format_u32_dec(uint32_t v, char *buf) {
     return n;
 }
 
-int wm_proto_encode_frame(uint8_t *dst, size_t dst_cap,
-                          uint16_t type, uint32_t object_id,
-                          const void *payload, uint32_t payload_len,
-                          size_t *out_len) {
+int wm_proto_encode_frame_ex(uint8_t *dst, size_t dst_cap,
+                             uint16_t version, uint16_t type,
+                             uint32_t object_id,
+                             const void *payload, uint32_t payload_len,
+                             size_t *out_len) {
     wm_msg_hdr_t hdr;
+    uint32_t max_payload;
     size_t total;
 
     if (!dst || !out_len) {
         return -1;
     }
-    if (payload_len > WM_MAX_PAYLOAD_BYTES) {
+    if (version == WM_PROTO_VERSION) {
+        max_payload = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_payload = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (payload_len > max_payload) {
         return -1;
     }
     if (payload_len > 0u && !payload) {
@@ -59,7 +68,7 @@ int wm_proto_encode_frame(uint8_t *dst, size_t dst_cap,
     }
 
     hdr.magic = WM_PROTO_MAGIC;
-    hdr.version = WM_PROTO_VERSION;
+    hdr.version = version;
     hdr.type = type;
     hdr.length = payload_len;
     hdr.object_id = object_id;
@@ -71,6 +80,62 @@ int wm_proto_encode_frame(uint8_t *dst, size_t dst_cap,
 
     *out_len = total;
     return 0;
+}
+
+int wm_proto_encode_frame(uint8_t *dst, size_t dst_cap,
+                          uint16_t type, uint32_t object_id,
+                          const void *payload, uint32_t payload_len,
+                          size_t *out_len) {
+    return wm_proto_encode_frame_ex(dst, dst_cap, WM_PROTO_VERSION,
+                                    type, object_id, payload, payload_len,
+                                    out_len);
+}
+
+int wm_proto_try_decode_frame_ex(const uint8_t *src, size_t src_len,
+                                 uint32_t max_payload,
+                                 wm_msg_hdr_t *out_hdr,
+                                 const uint8_t **out_payload,
+                                 size_t *out_consumed) {
+    wm_msg_hdr_t hdr;
+    uint32_t ver_cap;
+    uint32_t eff_cap;
+    size_t total;
+
+    if (!src || !out_hdr || !out_consumed) {
+        return -1;
+    }
+    if (src_len < sizeof(wm_msg_hdr_t)) {
+        return 0;
+    }
+
+    memcpy(&hdr, src, sizeof(hdr));
+    if (hdr.magic != WM_PROTO_MAGIC) {
+        return -1;
+    }
+    if (hdr.version == WM_PROTO_VERSION) {
+        ver_cap = WM_MAX_PAYLOAD_BYTES;
+    } else if (hdr.version == WM_PROTO_VERSION_V2) {
+        ver_cap = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+
+    eff_cap = (max_payload < ver_cap) ? max_payload : ver_cap;
+    if (hdr.length > eff_cap) {
+        return -1;
+    }
+
+    total = sizeof(wm_msg_hdr_t) + (size_t)hdr.length;
+    if (src_len < total) {
+        return 0;
+    }
+
+    *out_hdr = hdr;
+    if (out_payload) {
+        *out_payload = (hdr.length > 0u) ? (src + sizeof(wm_msg_hdr_t)) : NULL;
+    }
+    *out_consumed = total;
+    return 1;
 }
 
 int wm_proto_try_decode_frame(const uint8_t *src, size_t src_len,
