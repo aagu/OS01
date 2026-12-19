@@ -1,5 +1,6 @@
 #include <core/selftest.h>
 #include <selftest/result.h>   /* selftest_register / _register_late / coordinator */
+#include <selftest/ktest.h>
 #include <core/printk.h>
 #include <memory/slab.h>
 #include <memory/vmm.h>
@@ -182,6 +183,12 @@ int test_thermal_affinity(void);
 int test_thermal_decode(void);
 int test_sched_accounting(void);
 #endif
+
+static int ktest_section_smoke(void)
+{
+    return 0;
+}
+KTEST_CASE_EX(ktest, section_smoke, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_NONE, ktest_section_smoke);
 
 // ── Registration ───────────────────────────────────────────
 // Populated once per run by selftest_begin_run() (kernel/selftest/result.c),
