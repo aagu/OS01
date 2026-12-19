@@ -530,71 +530,8 @@ GUI_INPUT_HOST_CFLAGS := $(HOST_CFLAGS) \
     -I$(TEST_INC) $(LIBC_INC) \
     -D'errno=(*__errno_location())' -include $(TEST_INC)/gfx_client_errno.h
 
-.PHONY: test-gui-input-decode
-test-gui-input-decode: $(TEST_BLD)/test_gui_input_decode.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-
-$(TEST_BLD)/gui_input_ps2_production.o: $(TESTS_DIR)/libgui/src/input_ps2.c \
-		$(TESTS_DIR)/libgui/include/gui/gui_input.h \
-		$(TESTS_DIR)/libgui/include/gui/gui_input_ps2.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GUI_INPUT_HOST_CFLAGS) -c $< -o $@
-
-# test_gui_input_decode — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_gui-input-decode = $(GUI_INPUT_HOST_CFLAGS)
-LINK_GROUP_gui-input-decode = $(TEST_BLD)/gui_input_ps2_production.o
-LINK_LDFLAGS_gui-input-decode = -Wl,--gc-sections
-
-
-# GUI-2 plan Task 10 (fix round 1): the guest input probe's nonce rule.
-# The nonce is interpolated into the control file's path, so it must be
-# hex: a path escape is then impossible by construction.  The fixture
-# host-compiles the REAL rule (user/test_gui_input/gui_input_nonce.h, the
-# header the guest probe uses) and pins the accept / reject table and the
-# fixed control path shape.
-.PHONY: test-gui-input-nonce
-test-gui-input-nonce: $(TEST_BLD)/test_gui_input_nonce.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-
-# test_gui_input_nonce — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_gui-input-nonce = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/test_gui_input -I$(TEST_INC)
-LINK_LDFLAGS_gui-input-nonce = -Wl,--gc-sections
-
-
-# GUI-2 plan Task 6: the bounded input lifecycle, the FIFO, the fair pump
-# and the platform error convergence.  The fixture host-compiles the REAL
-# libgui input unit (libgui/src/input.c + libgui/src/input_lvgl.c), the
-# REAL platform (libgui/src/platform.c) and the REAL PS/2 decoder
-# (libgui/src/input_ps2.c) and links them against the recording runtime
-# in hosttests/mock/gui_test_runtime.{c,h} plus the REAL LVGL archive.
-#
-# The assertions observe the production code paths: the creation order
-# and its rollback, the FIFO capacity, the per-device pump budgets, the
-# poll-flag → error mapping and the platform terminal cleanup.  The LVGL
-# adapter hook is wrapped ONLY to inject a create failure; the real hook
-# is linked and used by every other assertion (including the 100
-# create/destroy cycles on the real LVGL release path).
+# ── GUI-2 input suite (decode + nonce + platform + lvgl) ──────────
 GUI_INPUT_DIR := $(GUI_HOST_DIR)/input
-
-.PHONY: test-gui-input-platform
-test-gui-input-platform: $(TEST_BLD)/test_gui_input_platform.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-$(GUI_INPUT_DIR)/test_gui_input_platform.o: $(TEST_CASES)/test_gui_input_platform.c \
-		$(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
 $(GUI_INPUT_DIR)/gui_test_runtime.o: $(TEST_MOCK)/gui_test_runtime.c $(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
@@ -608,13 +545,10 @@ $(GUI_INPUT_DIR)/tick.o: $(TESTS_DIR)/libgui/src/tick.c $(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(GUI_INPUT_DIR)/gfx_client_policy.o: $(TESTS_DIR)/user/common/gfx_client_policy.c
+$(GUI_INPUT_DIR)/gfx_client_policy.o: $(TESTS_DIR)/user/common/gfx_client_policy.c $(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-#
-# GUI-2 输入单元的共享链接包装：记录型 mock（设备 / 时钟 / gfx）与 LVGL 的
-# 观察点。两个 GUI 输入二进制共用这一份清单，避免两份列表各自漂移。
 GUI_INPUT_WRAPS_COMMON := \
     -Wl,--wrap=clock_gettime \
     -Wl,--wrap=calloc \
@@ -633,90 +567,13 @@ GUI_INPUT_WRAPS_COMMON := \
     -Wl,--wrap=gfx_sprite_blit \
     -Wl,--wrap=gfx_bind_input \
     -Wl,--wrap=gfx_unbind_input \
-    -Wl,--wrap=gfx_get_display_state \
-    
+    -Wl,--wrap=gfx_get_display_state
 
-# input-platform 额外把 lv_timer_handler 换成只计数的桩（不渲染）。
-GUI_INPUT_PLATFORM_WRAPS := $(GUI_INPUT_WRAPS_COMMON)
-
-$(TEST_BLD)/test_gui_input_platform.elf: \
-		$(GUI_INPUT_DIR)/test_gui_input_platform.o \
-		$(GUI_INPUT_DIR)/gui_test_runtime.o \
-		$(GUI_INPUT_DIR)/platform.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INPUT_DIR)/tick.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_INPUT_DIR)/gfx_client_policy.o \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INPUT_PLATFORM_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-# GUI-2 plan Task 7: the keyboard half of the LVGL adapter — keypad indev
-# behaviour, the software repeat policy, native shortcut delivery and the
-# in-process focus group with Tab navigation.
-#
-# The fixture host-compiles the REAL libgui input unit (libgui/src/input.c
-# + input_lvgl.c + input_focus.c), the REAL platform and the REAL PS/2
-# decoder, and links them against the recording runtime plus the REAL LVGL
-# archive.  Nothing under test is mocked: the keypad indev, the focus group
-# and the event handling are the production ones.
-#
-# Synthetic Set 1 bytes enter through the private injection bridge
-# (gui_input_test_feed_keybytes), which is compiled ONLY for the host build
-# (-DOS01_HOST_TEST) and therefore never reaches the public sysroot.
-GUI_INPUT_LVGL_DIR := $(GUI_HOST_DIR)/input_lvgl
-
-# The input-lvgl binary reuses the shared input wrapper set (the keypad read
-# observation point) but keeps the REAL lv_timer_handler: the focus outline is
-# asserted by sampling rendered pixels, so LVGL must actually refresh the
-# display (the shared mock replaces the timer handler with a counting stub
-# that never renders).
-GUI_INPUT_LVGL_WRAPS := $(GUI_INPUT_WRAPS_COMMON)
-
-.PHONY: test-gui-input-lvgl
-test-gui-input-lvgl: $(TEST_BLD)/test_gui_input_lvgl.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-$(GUI_INPUT_LVGL_DIR)/test_gui_input_lvgl.o: $(TEST_CASES)/test_gui_input_lvgl.c \
-		$(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_INPUT_LVGL_DIR)/gui_test_runtime.o: $(TEST_MOCK)/gui_test_runtime.c $(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_INPUT_LVGL_DIR)/platform.o: $(TESTS_DIR)/libgui/src/platform.c $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_INPUT_LVGL_DIR)/tick.o: $(TESTS_DIR)/libgui/src/tick.c $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_INPUT_LVGL_DIR)/gfx_client_policy.o: $(TESTS_DIR)/user/common/gfx_client_policy.c $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_input_lvgl.elf: \
-		$(GUI_INPUT_LVGL_DIR)/test_gui_input_lvgl.o \
-		$(GUI_INPUT_LVGL_DIR)/gui_test_runtime.o \
-		$(GUI_INPUT_LVGL_DIR)/platform.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INPUT_LVGL_DIR)/tick.o \
-		$(GUI_INPUT_LVGL_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INPUT_LVGL_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
+# test_gui_input_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+$(TEST_BLD)/test_gui_input_suite.o: | $(GUI_HOST_UAPI_HEADERS)
+LINK_CFLAGS_gui-input-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/test_gui_input
+LINK_GROUP_gui-input-suite = $(GUI_INPUT_DIR)/gui_test_runtime.o $(GUI_INPUT_DIR)/platform.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_THEME_OBJS) $(GUI_INPUT_DIR)/tick.o $(GUI_INPUT_DIR)/gfx_client_policy.o $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
+LINK_LDFLAGS_gui-input-suite = $(GUI_INPUT_WRAPS_COMMON) -lpthread -lm -lrt
 
 # GUI-5b: libgui GUI_MODE_WINDOWED + GUI_INPUT_WINDOWED over real libwm + mock WM server.
 $(GUI_HOST_DIR)/test_gui_windowed.o: $(TEST_CASES)/test_gui_windowed.c $(GUI_HOST_UAPI_HEADERS)

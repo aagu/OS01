@@ -1562,7 +1562,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_decode.elf",
+      "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
         "test_gui_input_decode passes all internal assertions"
       ],
@@ -1571,8 +1571,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gui_input_decode.c",
-        "selector": "test_gui_input_decode",
+        "source": "hosttests/cases/test_gui_input_suite.c",
+        "selector": "test_gui_input_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -1586,7 +1586,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_lvgl.elf",
+      "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
         "test_gui_input_lvgl passes all internal assertions"
       ],
@@ -1595,8 +1595,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gui_input_lvgl.c",
-        "selector": "test_gui_input_lvgl",
+        "source": "hosttests/cases/test_gui_input_suite.c",
+        "selector": "test_gui_input_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -1610,7 +1610,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_nonce.elf",
+      "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
         "test_gui_input_nonce passes all internal assertions"
       ],
@@ -1619,8 +1619,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gui_input_nonce.c",
-        "selector": "test_gui_input_nonce",
+        "source": "hosttests/cases/test_gui_input_suite.c",
+        "selector": "test_gui_input_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -1634,7 +1634,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "gui",
-      "trigger": "host runner invokes test_gui_input_platform.elf",
+      "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
         "test_gui_input_platform passes all internal assertions"
       ],
@@ -1643,8 +1643,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gui_input_platform.c",
-        "selector": "test_gui_input_platform",
+        "source": "hosttests/cases/test_gui_input_suite.c",
+        "selector": "test_gui_input_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

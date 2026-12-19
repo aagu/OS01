@@ -660,17 +660,11 @@ $(TEST_BLD)/test_gpt_bootdev.o: $(TEST_CASES)/test_gpt_bootdev.c
 $(TEST_BLD)/test_gpt_bootdev.elf: $(TEST_BLD)/test_gpt_bootdev.o $(LINK_GROUP_gpt-bootdev)
 	$(HOST_CC) $(LINK_LDFLAGS_gpt-bootdev) -o $@ $^
 
-$(TEST_BLD)/test_gui_input_decode.o: $(TEST_CASES)/test_gui_input_decode.c
+$(TEST_BLD)/test_gui_input_suite.o: $(TEST_CASES)/test_gui_input_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-input-decode)),$(LINK_CFLAGS_gui-input-decode),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_gui_input_decode.elf: $(TEST_BLD)/test_gui_input_decode.o $(LINK_GROUP_gui-input-decode)
-	$(HOST_CC) $(LINK_LDFLAGS_gui-input-decode) -o $@ $^
-
-$(TEST_BLD)/test_gui_input_nonce.o: $(TEST_CASES)/test_gui_input_nonce.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-input-nonce)),$(LINK_CFLAGS_gui-input-nonce),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_gui_input_nonce.elf: $(TEST_BLD)/test_gui_input_nonce.o $(LINK_GROUP_gui-input-nonce)
-	$(HOST_CC) $(LINK_LDFLAGS_gui-input-nonce) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-input-suite)),$(LINK_CFLAGS_gui-input-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_gui_input_suite.elf: $(TEST_BLD)/test_gui_input_suite.o $(LINK_GROUP_gui-input-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_gui-input-suite) -o $@ $^
 
 $(TEST_BLD)/test_i8042_demux.o: $(TEST_CASES)/test_i8042_demux.c
 	@mkdir -p $(TEST_BLD)
