@@ -287,6 +287,22 @@ def _external_package(
             f"external package {name!r} has invalid revision {revision!r}"
         )
     stage_name = entry.get("stage", entry.get("output", name))
+    if locked is not None:
+        if locked.get("publish", True) is False:
+            raise MissingOutputError(
+                f"external package {name!r} maps to non-publishable locked package {pkg_name!r}"
+            )
+        locked_outputs = locked.get("outputs") or {}
+        output_meta = locked_outputs.get(str(stage_name))
+        if output_meta is None:
+            raise MissingOutputError(
+                f"external package {name!r} stage {stage_name!r} is not a locked output of {pkg_name!r}"
+            )
+        domain = output_meta.get("domain", "target")
+        if domain != "target":
+            raise MissingOutputError(
+                f"external package {name!r} selected non-target output {pkg_name}:{stage_name} (domain {domain!r})"
+            )
     stage_root = build_dir / "pkg" / "packages" / pkg_name / str(stage_name)
     if not stage_root.is_dir():
         raise MissingOutputError(

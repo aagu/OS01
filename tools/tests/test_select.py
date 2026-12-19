@@ -70,6 +70,30 @@ def validate_host_selection(root: Path, scope: str | None, binaries: str | None)
         for token in entry.get("requires", []):
             if token == "sysroot":
                 continue
+            if token.startswith("package:"):
+                pkg_name = token[len("package:"):]
+                try:
+                    lock_doc = json.loads(
+                        (root / "config" / "packages.lock").read_text(encoding="utf-8")
+                    )
+                    targets = lock_doc.get("targets", {})
+                except (OSError, json.JSONDecodeError) as exc:
+                    errors.append(
+                        f"selected test '{tid}' (scope={escope}) cannot read package lock for '{token}': {exc}"
+                    )
+                    continue
+                missing_pkg = False
+                for target_entry in targets.values():
+                    pkg = (target_entry.get("packages") or {}).get(pkg_name)
+                    if not isinstance(pkg, dict) or pkg.get("source") != "external":
+                        missing_pkg = True
+                        break
+                if missing_pkg or not targets:
+                    errors.append(
+                        f"selected test '{tid}' (scope={escope}) requires external package '{pkg_name}' "
+                        f"in every locked target; dependency chain: {tid} [scope={escope}] -> {token} -> lock missing"
+                    )
+                continue
             target = _require_path(root, token)
             if target is None:
                 errors.append(

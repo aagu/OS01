@@ -25,6 +25,7 @@ include $(OS01_ROOT)/mk/tests/host-selection.mk
 include mk/common.mk
 include mock/profiles.mk
 include mk/registry.mk
+include mk/pkg-stages.mk
 
 # Subsystem host tests
 include mk/framework.mk

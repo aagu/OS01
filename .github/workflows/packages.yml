@@ -214,6 +214,13 @@ jobs:
           for name, locked in sorted(entry["packages"].items()):
               if locked.get("source") != "external":
                   continue
+              # Build-input recipes (mbedtls/zstd/lz4/tinycc/...) are marked
+              # publish:false and are not runtime image packages: they have no
+              # external.json metadata and are materialized on demand from the
+              # downloaded candidate trees by mk/components/packages.mk
+              # (--candidate-dir) when the target sysroot/artifacts need them.
+              if locked.get("publish", True) is False:
+                  continue
               found = candidates.get(name)
               if found is None:
                   raise SystemExit(f"missing candidate package tree for external package {name}")

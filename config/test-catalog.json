@@ -6722,9 +6722,9 @@
       "subject": "ospkg",
       "scope": "ospkg",
       "requires": [
-        "path:thirdpart/mbedtls",
-        "path:thirdpart/zstd",
-        "path:thirdpart/lz4"
+        "package:mbedtls",
+        "package:zstd",
+        "package:lz4"
       ]
     },
     {
@@ -6742,9 +6742,9 @@
       "subject": "ospkg",
       "scope": "ospkg",
       "requires": [
-        "path:thirdpart/mbedtls",
-        "path:thirdpart/zstd",
-        "path:thirdpart/lz4"
+        "package:mbedtls",
+        "package:zstd",
+        "package:lz4"
       ]
     },
     {

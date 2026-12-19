@@ -822,6 +822,33 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "license|unauthorized"):
             self.publish_one(repo_license, snapshot="snap-lic", sequence=1)
 
+    def test_non_publishable_build_inputs_are_not_required(self) -> None:
+        # Build-input packages (libc-dev, mbedtls/zstd/lz4 host+target outputs)
+        # are marked publish:false in the lock: release requires them to be
+        # absent from the local snapshot but rejects them if they are present.
+        repo = self.simple_repo("repo-publishable")
+        lock = make_lock(
+            {
+                "foo": {"version": "1.0.0", "revision": 1},
+                "libc-dev": {"version": "0.1.0", "revision": 1},
+                "mbedtls": {"version": "3.6.2", "revision": 1, "source": "external"},
+            }
+        )
+        packages = lock["targets"][PROFILE]["packages"]
+        packages["libc-dev"]["publish"] = False
+        packages["mbedtls"]["publish"] = False
+        result = self.publish_one(
+            repo, snapshot="snap-publishable", sequence=1, lock=lock, candidate_manifests=[]
+        )
+        self.assertEqual(sorted(result["packages"]), ["foo"])
+        foo_archive, foo_record = make_package("foo")
+        libc_archive, libc_record = make_package("libc-dev", version="0.1.0", revision=1)
+        leak_repo = make_local_repo(
+            self.base / "repo-leak", [(foo_archive, foo_record), (libc_archive, libc_record)]
+        )
+        with self.assertRaisesRegex(release.ReleaseError, "non-publishable|unauthorized"):
+            self.publish_one(leak_repo, snapshot="snap-leak", sequence=2, lock=lock)
+
     def test_publish_merges_native_and_external_candidates(self) -> None:
         native_archive, native_record = make_package("foo")
         ext_archive, ext_record = make_package("ext")

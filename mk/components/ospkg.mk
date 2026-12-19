@@ -2,15 +2,11 @@
 # Built strictly as static-PIE (-Wl,-pie -Wl,-Bstatic) so updating /lib/ld.so
 # or /lib/libc.so never breaks ospkg mid-transaction.
 
-include $(OS01_ROOT)/config/zstd-sources.mk
-include $(OS01_ROOT)/config/lz4-sources.mk
-
 OSPKG_ARCH_DIR   := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64,x86_64)
 OSPKG_A64        := $(filter aarch64-none-elf,$(RUNTIME_TARGET_user))
 OSPKG_LINKSCRIPT := $(OS01_ROOT)/libc/arch/$(OSPKG_ARCH_DIR)/user-pie.ld
 
 OSPKG_SRC_DIR    := $(OS01_ROOT)/user/ospkg
-OSPKG_MBEDTLS    := $(OS01_ROOT)/thirdpart/mbedtls
 OSPKG_BUILD_DIR  := $(BUILD_DIR)/user/ospkg$(if $(filter 1,$(OS01_SYSTEST)),/systest,)
 OSPKG_BIN        := $(USER_ARTIFACT_DIR)/ospkg.elf
 OSPKG_TRUST_JSON ?= $(OS01_ROOT)/config/ospkg/trust$(if $(filter 1,$(OS01_SYSTEST)),-test,).json
@@ -26,9 +22,7 @@ OSPKG_CFLAGS := \
 	-isystem $(SYSROOT)/usr/include \
 	-I$(OSPKG_SRC_DIR) \
 	-I$(OSPKG_BUILD_DIR) \
-	-I$(OSPKG_MBEDTLS)/include \
-	-I$(OSPKG_MBEDTLS)/library \
-	-DMBEDTLS_CONFIG_FILE='<ospkg_mbedtls_config.h>' \
+	-DMBEDTLS_USER_CONFIG_FILE='<mbedtls/os01_mbedtls_config.h>' \
 	-std=gnu11 -Wall -Wextra -O2 \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables \
 	-fstack-protector-strong \
@@ -58,13 +52,8 @@ OSPKG_SRCS := \
 	ospkg_apply.c \
 	main.c
 
-OSPKG_MBEDTLS_SRCS := \
-	sha256 platform_util bignum bignum_core bignum_mod bignum_mod_raw \
-	ecp ecp_curves ecdsa asn1parse asn1write constant_time oid
-
 OSPKG_OBJS := \
-	$(patsubst %.c,$(OSPKG_BUILD_DIR)/%.o,$(OSPKG_SRCS)) \
-	$(patsubst %,$(OSPKG_BUILD_DIR)/mbedtls_%.o,$(OSPKG_MBEDTLS_SRCS))
+	$(patsubst %.c,$(OSPKG_BUILD_DIR)/%.o,$(OSPKG_SRCS))
 
 ifneq ($(strip $(RUNTIME_TARGET_user)),)
 
@@ -76,14 +65,10 @@ $(OSPKG_BUILD_DIR)/%.o: $(OSPKG_SRC_DIR)/%.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_SR
 	@mkdir -p $(dir $@)
 	@$(TARGET_CC) $(OSPKG_CFLAGS) -c $< -o $@
 
-$(OSPKG_BUILD_DIR)/mbedtls_%.o: $(OSPKG_MBEDTLS)/library/%.c $(OSPKG_SRC_DIR)/ospkg_mbedtls_config.h $(SYSROOT_STAMP)
-	@mkdir -p $(dir $@)
-	@$(TARGET_CC) $(OSPKG_CFLAGS) -Wno-unused-parameter -c $< -o $@
-
 $(OSPKG_BIN): $(OSPKG_OBJS) $(USER_RUNTIME_ARCHIVE) $(SYSROOT_STAMP) $(OSPKG_LINKSCRIPT)
 	@mkdir -p $(dir $@)
 	@echo "  [ospkg] LD  $(OSPKG_ARCH_DIR) -> $@"
-	@$(TARGET_CC) $(OSPKG_LDFLAGS) $(OSPKG_OBJS) $(USER_RUNTIME_ARCHIVE) -lzstd -llz4 -lc -o $@
+	@$(TARGET_CC) $(OSPKG_LDFLAGS) $(OSPKG_OBJS) $(USER_RUNTIME_ARCHIVE) -lmbedtls -lzstd -llz4 -lc -o $@
 
 endif
 
@@ -93,38 +78,29 @@ OSPKG_HOST_TOOLS_DIR   := $(BUILD_DIR)/host-tools
 OSPKG_HOST_COMP_OBJDIR := $(OSPKG_HOST_TOOLS_DIR)/obj-ospkg-compress
 OSPKG_HOST_COMPRESS    := $(OSPKG_HOST_TOOLS_DIR)/ospkg-compress
 
-OSPKG_HOST_ZSTD_DIR    := $(OS01_ROOT)/thirdpart/zstd/lib
-OSPKG_HOST_LZ4_DIR     := $(OS01_ROOT)/thirdpart/lz4/lib
-OSPKG_HOST_ZSTD_SRCS   := $(ZSTD_COMMON_SOURCES) $(ZSTD_COMPRESS_SOURCES) $(ZSTD_DECOMPRESS_SOURCES)
-OSPKG_HOST_ZSTD_OBJS   := $(patsubst %.c,$(OSPKG_HOST_COMP_OBJDIR)/zstd/%.o,$(OSPKG_HOST_ZSTD_SRCS))
-OSPKG_HOST_LZ4_OBJS    := $(patsubst %.c,$(OSPKG_HOST_COMP_OBJDIR)/lz4/%.o,$(LZ4_SOURCES))
+OSPKG_HOST_ZSTD_STAGE  := $(PKG_PKG_ROOT)/zstd/zstd-host
+OSPKG_HOST_LZ4_STAGE   := $(PKG_PKG_ROOT)/lz4/lz4-host
+OSPKG_HOST_ZSTD_DIR    := $(OSPKG_HOST_ZSTD_STAGE)/usr/include
+OSPKG_HOST_LZ4_DIR     := $(OSPKG_HOST_LZ4_STAGE)/usr/include
+OSPKG_HOST_PKG_STAMPS  := $(PKG_STAMP_DIR)/zstd.stamp $(PKG_STAMP_DIR)/lz4.stamp
+OSPKG_HOST_LIBS        := $(OSPKG_HOST_ZSTD_STAGE)/usr/lib/libzstd.a $(OSPKG_HOST_LZ4_STAGE)/usr/lib/liblz4.a
 OSPKG_HOST_MAIN_OBJ    := $(OSPKG_HOST_COMP_OBJDIR)/ospkg_compress.o
 OSPKG_HOST_CODEC_OBJ   := $(OSPKG_HOST_COMP_OBJDIR)/ospkg_codec.o
 
-$(OSPKG_HOST_COMP_OBJDIR)/zstd/%.o: $(OSPKG_HOST_ZSTD_DIR)/%.c
-	@mkdir -p $(dir $@)
-	@$(OSPKG_HOST_CC) -std=gnu11 -O2 -w -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0 \
-	  -I$(OSPKG_HOST_ZSTD_DIR) -I$(OSPKG_HOST_ZSTD_DIR)/common -c $< -o $@
-
-$(OSPKG_HOST_COMP_OBJDIR)/lz4/%.o: $(OSPKG_HOST_LZ4_DIR)/%.c
-	@mkdir -p $(dir $@)
-	@$(OSPKG_HOST_CC) -std=gnu11 -O2 -w -DXXH_NAMESPACE=LZ4_ \
-	  -I$(OSPKG_HOST_LZ4_DIR) -c $< -o $@
-
-$(OSPKG_HOST_MAIN_OBJ): $(OS01_ROOT)/tools/ospkg_compress.c $(OS01_ROOT)/user/ospkg/ospkg_codec.h
+$(OSPKG_HOST_MAIN_OBJ): $(OS01_ROOT)/tools/ospkg_compress.c $(OS01_ROOT)/user/ospkg/ospkg_codec.h | $(OSPKG_HOST_PKG_STAMPS)
 	@mkdir -p $(dir $@)
 	@$(OSPKG_HOST_CC) -std=gnu11 -O2 -Wall -Wextra \
 	  -I$(OS01_ROOT)/user/ospkg -I$(OSPKG_HOST_ZSTD_DIR) -I$(OSPKG_HOST_LZ4_DIR) -c $< -o $@
 
-$(OSPKG_HOST_CODEC_OBJ): $(OS01_ROOT)/user/ospkg/ospkg_codec.c $(OS01_ROOT)/user/ospkg/ospkg_codec.h
+$(OSPKG_HOST_CODEC_OBJ): $(OS01_ROOT)/user/ospkg/ospkg_codec.c $(OS01_ROOT)/user/ospkg/ospkg_codec.h | $(OSPKG_HOST_PKG_STAMPS)
 	@mkdir -p $(dir $@)
 	@$(OSPKG_HOST_CC) -std=gnu11 -O2 -Wall -Wextra \
 	  -I$(OS01_ROOT)/user/ospkg -I$(OSPKG_HOST_ZSTD_DIR) -I$(OSPKG_HOST_LZ4_DIR) -c $< -o $@
 
-$(OSPKG_HOST_COMPRESS): $(OSPKG_HOST_MAIN_OBJ) $(OSPKG_HOST_CODEC_OBJ) $(OSPKG_HOST_ZSTD_OBJS) $(OSPKG_HOST_LZ4_OBJS)
+$(OSPKG_HOST_COMPRESS): $(OSPKG_HOST_MAIN_OBJ) $(OSPKG_HOST_CODEC_OBJ) | $(OSPKG_HOST_PKG_STAMPS)
 	@mkdir -p $(dir $@)
 	@echo "  [host]  LD  $@"
-	@$(OSPKG_HOST_CC) -O2 $^ -o $@
+	@$(OSPKG_HOST_CC) -O2 $^ $(OSPKG_HOST_LIBS) -o $@
 
 .PHONY: ospkg ospkg-compress pkg-repo
 ospkg: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(OSPKG_BIN))

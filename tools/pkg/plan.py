@@ -197,6 +197,9 @@ def _validate_outputs(recipe: dict[str, Any]) -> None:
         files = out.get("files")
         if not isinstance(files, list) or not files:
             raise PlanError(f"output {name!r} must declare files")
+        domain = out.get("domain", "target")
+        if domain not in ("target", "host"):
+            raise PlanError(f"output {name!r} has invalid domain {domain!r}")
         for spec in files:
             if not isinstance(spec, dict):
                 raise PlanError(f"output {name!r} file entry must be an object")
@@ -409,6 +412,8 @@ def _validate_target_entry(target_name: str, entry: Any) -> None:
         validate_digest(pkg.get("source_digest"), f"target {target_name}.package {pkg_name}.source_digest")
         if "recipe_path" in pkg:
             _validate_rel_path(pkg["recipe_path"], f"package {pkg_name}.recipe_path")
+        if "publish" in pkg and not isinstance(pkg["publish"], bool):
+            raise LockError(f"target {target_name}: package {pkg_name} publish must be a boolean")
         outputs = pkg.get("outputs")
         if not isinstance(outputs, dict) or not outputs:
             raise LockError(f"target {target_name}: package {pkg_name} must declare outputs")
@@ -420,6 +425,9 @@ def _validate_target_entry(target_name: str, entry: Any) -> None:
             seen_outputs.add(out_name)
             if not isinstance(out, dict):
                 raise LockError(f"target {target_name}: output {out_name} must be an object")
+            domain = out.get("domain", "target")
+            if domain not in ("target", "host"):
+                raise LockError(f"target {target_name}: output {out_name} has invalid domain {domain!r}")
             validate_digest(out.get("digest"), f"target {target_name}.output {out_name}.digest")
             size = out.get("size")
             if not isinstance(size, int) or isinstance(size, bool) or size < 0:

@@ -86,25 +86,17 @@ PKG_PKG_ROOT := $(BUILD_DIR)/pkg/packages
 PKG_STAMP_DIR := $(BUILD_DIR)/pkg/stamps
 
 ifeq ($(filter userland,$(PROFILE_CAPABILITIES)),userland)
-$(PKG_STAMP_DIR)/sqlite3.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS01_ROOT)/tools/pkg/plan.py $(OS01_ROOT)/tools/pkg/cache.py $(SDK_JSON)
+# Generic lock-driven materialization stamp for any external package/output.
+# A prebuilt candidate tree downloaded by the trusted release workflow
+# (build/<profile>/p-candidates) is consumed without a P checkout; source
+# builds require an explicit PACKAGES_DIR.
+$(PKG_STAMP_DIR)/%.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS01_ROOT)/tools/pkg/plan.py $(OS01_ROOT)/tools/pkg/cache.py $(SDK_JSON)
 	@mkdir -p "$(PKG_STAMP_DIR)"
 	@python3 "$(OS01_ROOT)/tools/pkg/materialize.py" \
 	  --profile "$(PKG_LOCK_TARGET)" --lock "$(PKG_LOCK)" \
-	  --package sqlite3 --stage-dir "$(PKG_PKG_ROOT)/sqlite3" \
+	  --package "$*" --stage-dir "$(PKG_PKG_ROOT)/$*" \
 	  --sdk-json "$(SDK_JSON)" \
-	  $(if $(strip $(PKG_CACHE)),--cache "$(PKG_CACHE)",) \
-	  $(if $(strip $(PACKAGES_DIR)),--packages-dir "$(PACKAGES_DIR)",) \
-	  $(if $(strip $(PKG_SOURCES_DIR)),--sources-dir "$(PKG_SOURCES_DIR)",) \
-	  $(if $(strip $(PKG_SOURCE_DIR)),--source-dir "$(PKG_SOURCE_DIR)",) \
-	  $(if $(filter 1,$(OFFLINE)),--offline,)
-	@touch $@
-
-$(PKG_STAMP_DIR)/dte.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS01_ROOT)/tools/pkg/plan.py $(OS01_ROOT)/tools/pkg/cache.py $(SDK_JSON)
-	@mkdir -p "$(PKG_STAMP_DIR)"
-	@python3 "$(OS01_ROOT)/tools/pkg/materialize.py" \
-	  --profile "$(PKG_LOCK_TARGET)" --lock "$(PKG_LOCK)" \
-	  --package dte --stage-dir "$(PKG_PKG_ROOT)/dte" \
-	  --sdk-json "$(SDK_JSON)" \
+	  $(if $(wildcard $(BUILD_DIR)/p-candidates),--candidate-dir "$(BUILD_DIR)/p-candidates",) \
 	  $(if $(strip $(PKG_CACHE)),--cache "$(PKG_CACHE)",) \
 	  $(if $(strip $(PACKAGES_DIR)),--packages-dir "$(PACKAGES_DIR)",) \
 	  $(if $(strip $(PKG_SOURCES_DIR)),--sources-dir "$(PKG_SOURCES_DIR)",) \

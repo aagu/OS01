@@ -83,7 +83,7 @@ ALLOWED_FIELDS = frozenset({
 }) | frozenset(SUITE_FIELDS) | frozenset(OPTIONAL_SUITE_FIELDS)
 
 SCOPE_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
-REQUIRE_RE = re.compile(r"^(sysroot|path:[A-Za-z0-9._/-]+|thirdpart:[a-z0-9._-]+)$")
+REQUIRE_RE = re.compile(r"^(sysroot|path:[A-Za-z0-9._/-]+|thirdpart:[a-z0-9._-]+|package:[a-z0-9._-]+)$")
 HOST_SCOPE_BY_SUBSYSTEM = {
     "framework": "core",
     "test-framework": "core",
@@ -113,7 +113,7 @@ SCOPE_REQUIRES_BY_SCOPE = {
     "gui": ["path:libgui"],
     "net": ["path:thirdpart/lwip"],
     "doom": ["path:thirdpart/doomgeneric", "sysroot"],
-    "ospkg": ["path:thirdpart/mbedtls", "path:thirdpart/zstd", "path:thirdpart/lz4"],
+    "ospkg": ["package:mbedtls", "package:zstd", "package:lz4"],
 }
 STATIC_REQUIRES_BY_ENTRYPOINT = {
     "test-header-object-audit": ["sysroot"],

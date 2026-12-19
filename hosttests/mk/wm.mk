@@ -1,8 +1,10 @@
 # libwm host objects & unit tests (GUI-5b)
 
 WM_HOST_DIR := $(TEST_BLD)/wm
+WM_HOST_LZ4_STAGE := $(HOST_PKG_ROOT)/lz4/lz4-host
 WM_HOST_CFLAGS := -g -O0 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -DOS01_HOST_TEST -MMD -MP \
-                  -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
+                  -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal \
+                  -I$(WM_HOST_LZ4_STAGE)/usr/include
 
 WM_HOST_OBJS := \
     $(WM_HOST_DIR)/wm_proto.o \
@@ -10,7 +12,7 @@ WM_HOST_OBJS := \
     $(WM_HOST_DIR)/wm_client.o \
     $(WM_HOST_DIR)/wm_surface.o
 
-$(WM_HOST_DIR)/wm_lz4.o: $(TESTS_DIR)/libwm/src/wm_lz4.c $(TESTS_DIR)/thirdpart/lz4/lib/lz4.c
+$(WM_HOST_DIR)/wm_lz4.o: $(TESTS_DIR)/libwm/src/wm_lz4.c $(WM_HOST_LZ4_STAGE)/usr/include/lz4/lz4.c | $(HOST_PKG_STAMP_DIR)/lz4.stamp
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_HOST_CFLAGS) -fvisibility=hidden -Wno-unused-function -c $< -o $@
 

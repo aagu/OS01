@@ -200,6 +200,12 @@ def _validate_candidate(
                 f"computed {actual_digest}"
             )
         lock_out = pkg_entry["outputs"][out_name]
+        cand_domain = out_entry.get("domain", "target")
+        lock_domain = lock_out.get("domain", "target")
+        if cand_domain not in ("target", "host") or cand_domain != lock_domain:
+            raise MaterializeError(
+                f"output domain mismatch for {package}:{out_name}: lock {lock_domain} != candidate {cand_domain}"
+            )
         if not override_changed:
             if actual_digest != lock_out["digest"]:
                 raise MaterializeError(
@@ -283,86 +289,127 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
                     "origin": "cache",
                 }
         else:
-            if packages_dir is None:
-                raise MaterializeError(
-                    f"package {args.package!r} needs a build (missing cached output) but PACKAGES_DIR is not set; "
-                    "refusing implicit fallback to legacy inputs"
+            prebuilt = None
+            cand_root = getattr(args, "candidate_dir", None)
+            if cand_root is not None:
+                cand_root = Path(cand_root).resolve()
+                if (cand_root / "candidate.json").is_file():
+                    prebuilt = cand_root
+                elif cand_root.is_dir():
+                    for probe in sorted(cand_root.rglob("candidate.json")):
+                        try:
+                            probe_doc = json.loads(probe.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError):
+                            continue
+                        if isinstance(probe_doc, dict) and probe_doc.get("name") == args.package:
+                            prebuilt = probe.parent
+                            break
+                if prebuilt is None:
+                    raise MaterializeError(
+                        f"candidate directory {cand_root} contains no candidate.json for {args.package!r}"
+                    )
+            if prebuilt is not None:
+                candidate, tar_bytes = _validate_candidate(
+                    prebuilt,
+                    package=args.package,
+                    pkg_entry=pkg_entry,
+                    target_entry=target_entry,
+                    override_changed=override_changed,
                 )
-            if not (packages_dir / "build.py").is_file() or not (packages_dir / "packages" / args.package / "recipe.json").is_file():
-                raise MaterializeError(
-                    f"PACKAGES_DIR {packages_dir} does not contain build.py and packages/{args.package}/recipe.json"
+                recipe_commit = candidate.get("recipe_commit", recipe_commit)
+                recipe_digest = candidate.get("recipe_digest", recipe_digest)
+                for out_name in outputs:
+                    tar = tar_bytes[out_name]
+                    digest = _sha256_bytes(tar)
+                    if not override_changed:
+                        cache.put(digest, tar, context=context)
+                    _extract_output_tar(tar, temp_stage / out_name)
+                    result_outputs[out_name] = {
+                        "digest": digest,
+                        "size": len(tar),
+                        "origin": "candidate",
+                    }
+            else:
+                if packages_dir is None:
+                    raise MaterializeError(
+                        f"package {args.package!r} needs a build (missing cached output) but PACKAGES_DIR is not set; "
+                        "refusing implicit fallback to legacy inputs"
+                    )
+                if not (packages_dir / "build.py").is_file() or not (packages_dir / "packages" / args.package / "recipe.json").is_file():
+                    raise MaterializeError(
+                        f"PACKAGES_DIR {packages_dir} does not contain build.py and packages/{args.package}/recipe.json"
+                    )
+                if not args.sdk_json:
+                    raise MaterializeError("building an external package requires --sdk-json")
+                sdk_path = Path(args.sdk_json).resolve()
+                if not sdk_path.is_file():
+                    raise MaterializeError(f"SDK manifest not found: {sdk_path}; run make pkg-sdk first")
+                try:
+                    sdk = json.loads(sdk_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise MaterializeError(f"cannot read SDK manifest: {exc}") from exc
+                if sdk.get("target") != target_entry["target"] or sdk.get("abi") != target_entry["abi"]:
+                    raise MaterializeError(
+                        f"SDK target/abi mismatch: lock {target_entry['target']}/{target_entry['abi']}, "
+                        f"SDK {sdk.get('target')}/{sdk.get('abi')}"
+                    )
+                if sdk.get("archive_sha256") != target_entry["sdk_sha256"]:
+                    raise MaterializeError(
+                        f"SDK digest mismatch: lock sdk_sha256={target_entry['sdk_sha256']}, "
+                        f"SDK archive_sha256={sdk.get('archive_sha256')}; building with a different SDK is refused"
+                    )
+                temp_build = Path(tempfile.mkdtemp(prefix=f".{args.package}.pbuild.", dir=stage_dir.parent))
+                candidate_dir = temp_build / "candidate"
+                cmd = [
+                    sys.executable,
+                    str(packages_dir / "build.py"),
+                    "--sdk",
+                    str(sdk_path),
+                    "--package",
+                    args.package,
+                    "--packages-root",
+                    str(packages_dir / "packages"),
+                    "--output-dir",
+                    str(candidate_dir),
+                ]
+                sources_dir = args.sources_dir or os.environ.get("OS01_PKG_SOURCES")
+                if sources_dir:
+                    cmd += ["--sources-dir", str(Path(sources_dir).resolve())]
+                source_dir = args.source_dir or os.environ.get("OS01_PKG_SOURCE_DIR")
+                if source_dir:
+                    cmd += ["--source-dir", str(Path(source_dir).resolve())]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+                if proc.returncode != 0:
+                    detail = (proc.stdout + "\n" + proc.stderr).strip()
+                    raise MaterializeError(f"recipe builder failed for {args.package}:\n{detail}")
+                candidate, tar_bytes = _validate_candidate(
+                    candidate_dir,
+                    package=args.package,
+                    pkg_entry=pkg_entry,
+                    target_entry=target_entry,
+                    override_changed=override_changed,
                 )
-            if not args.sdk_json:
-                raise MaterializeError("building an external package requires --sdk-json")
-            sdk_path = Path(args.sdk_json).resolve()
-            if not sdk_path.is_file():
-                raise MaterializeError(f"SDK manifest not found: {sdk_path}; run make pkg-sdk first")
-            try:
-                sdk = json.loads(sdk_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                raise MaterializeError(f"cannot read SDK manifest: {exc}") from exc
-            if sdk.get("target") != target_entry["target"] or sdk.get("abi") != target_entry["abi"]:
-                raise MaterializeError(
-                    f"SDK target/abi mismatch: lock {target_entry['target']}/{target_entry['abi']}, "
-                    f"SDK {sdk.get('target')}/{sdk.get('abi')}"
-                )
-            if sdk.get("archive_sha256") != target_entry["sdk_sha256"]:
-                raise MaterializeError(
-                    f"SDK digest mismatch: lock sdk_sha256={target_entry['sdk_sha256']}, "
-                    f"SDK archive_sha256={sdk.get('archive_sha256')}; building with a different SDK is refused"
-                )
-            temp_build = Path(tempfile.mkdtemp(prefix=f".{args.package}.pbuild.", dir=stage_dir.parent))
-            candidate_dir = temp_build / "candidate"
-            cmd = [
-                sys.executable,
-                str(packages_dir / "build.py"),
-                "--sdk",
-                str(sdk_path),
-                "--package",
-                args.package,
-                "--packages-root",
-                str(packages_dir / "packages"),
-                "--output-dir",
-                str(candidate_dir),
-            ]
-            sources_dir = args.sources_dir or os.environ.get("OS01_PKG_SOURCES")
-            if sources_dir:
-                cmd += ["--sources-dir", str(Path(sources_dir).resolve())]
-            source_dir = args.source_dir or os.environ.get("OS01_PKG_SOURCE_DIR")
-            if source_dir:
-                cmd += ["--source-dir", str(Path(source_dir).resolve())]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-            if proc.returncode != 0:
-                detail = (proc.stdout + "\n" + proc.stderr).strip()
-                raise MaterializeError(f"recipe builder failed for {args.package}:\n{detail}")
-            candidate, tar_bytes = _validate_candidate(
-                candidate_dir,
-                package=args.package,
-                pkg_entry=pkg_entry,
-                target_entry=target_entry,
-                override_changed=override_changed,
-            )
-            recipe_commit = candidate.get("recipe_commit", recipe_commit)
-            recipe_digest = candidate.get("recipe_digest", recipe_digest)
-            if override_changed:
-                state = package_workspace_state(packages_dir)
-                override_meta = {
-                    "commit": state.get("commit"),
-                    "dirty": state.get("dirty"),
-                    "worktree_digest": state.get("worktree_digest"),
-                    "recipe_digest": recipe_digest,
-                }
-            for out_name in outputs:
-                tar = tar_bytes[out_name]
-                digest = _sha256_bytes(tar)
-                if not override_changed:
-                    cache.put(digest, tar, context=context)
-                _extract_output_tar(tar, temp_stage / out_name)
-                result_outputs[out_name] = {
-                    "digest": digest,
-                    "size": len(tar),
-                    "origin": "override" if override_changed else "built",
-                }
+                recipe_commit = candidate.get("recipe_commit", recipe_commit)
+                recipe_digest = candidate.get("recipe_digest", recipe_digest)
+                if override_changed:
+                    state = package_workspace_state(packages_dir)
+                    override_meta = {
+                        "commit": state.get("commit"),
+                        "dirty": state.get("dirty"),
+                        "worktree_digest": state.get("worktree_digest"),
+                        "recipe_digest": recipe_digest,
+                    }
+                for out_name in outputs:
+                    tar = tar_bytes[out_name]
+                    digest = _sha256_bytes(tar)
+                    if not override_changed:
+                        cache.put(digest, tar, context=context)
+                    _extract_output_tar(tar, temp_stage / out_name)
+                    result_outputs[out_name] = {
+                        "digest": digest,
+                        "size": len(tar),
+                        "origin": "override" if override_changed else "built",
+                    }
 
         metadata = {
             "format": 1,
@@ -402,6 +449,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--packages-dir", type=Path, default=None)
     parser.add_argument("--sources-dir", type=Path, default=None)
     parser.add_argument("--source-dir", type=Path, default=None)
+    parser.add_argument("--candidate-dir", type=Path, default=None)
     parser.add_argument("--cache", type=Path, default=None)
     parser.add_argument("--snapshot-store", type=Path, default=None)
     parser.add_argument("--variant", default=None)

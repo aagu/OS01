@@ -629,7 +629,13 @@ def _validate_local_repo(
             )
         by_name[name] = rec
     for name in sorted(lock_packages):
-        if name not in by_name:
+        locked = lock_packages[name]
+        publishable = locked.get("publish", True) is not False
+        if name in by_name and not publishable:
+            raise UnauthorizedContentError(
+                f"local repository package {name} is marked non-publishable in lock for {profile}"
+            )
+        if publishable and name not in by_name:
             raise MissingPackageError(f"missing package {name} in local repository for {profile}")
 
     object_paths: dict[str, Path] = {}
@@ -722,6 +728,8 @@ def _validate_candidate_manifests(
         for name in sorted(lock_packages):
             locked = lock_packages[name]
             if locked.get("source") != "external":
+                continue
+            if locked.get("publish", True) is False:
                 continue
             matching_target = [
                 m for m in normalized

@@ -25,6 +25,7 @@ CFLAGS := --sysroot=$(STAGING_DIR)/libc \
           $(LIBWM_ARCH_CFLAGS) \
           -I$(LIBWM_DIR)/include \
           -I$(LIBWM_DIR)/internal \
+          -I$(STAGING_DIR)/lz4/usr/include \
           -isystem $(STAGING_DIR)/libc/usr/include
 
 C_SOURCES := $(sort $(wildcard $(LIBWM_DIR)/src/*.c))
@@ -32,7 +33,7 @@ OBJS      := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.o)))
 PIC_OBJS  := $(addprefix $(BUILD_DIR)/, $(notdir $(C_SOURCES:.c=.pic.o)))
 PIC_CFLAGS := $(subst -fPIE,-fPIC,$(CFLAGS))
 LZ4_EXTRA_CFLAGS := -fvisibility=hidden -Wno-unused-function
-LZ4_UPSTREAM_SRC := $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c
+LZ4_UPSTREAM_SRC := $(STAGING_DIR)/lz4/usr/include/lz4/lz4.c
 
 ARCHIVE := $(BUILD_DIR)/lib/libwm.a
 SHARED  := $(BUILD_DIR)/lib/libwm.so
