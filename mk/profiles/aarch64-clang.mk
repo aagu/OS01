@@ -416,12 +416,18 @@ SYSROOT_STAGES := kernel-headers libc libgfx libwm gui zstd lz4 sqlite3 compat-l
 # This profile does NOT include mk/toolchains/clang.mk — that is the x86
 # Clang-family discovery. The aarch64 toolchain is the arch-specific pair
 # below; the kernel's arch/aarch64/make.config re-asserts the same CC/LD.
-CC             := clang -target aarch64-none-elf
+# CC/LD themselves stay bare commands (the UEFI/gnu-efi inner make derives
+# the compiler binary as $(firstword $(CC))). The compiler launcher wraps
+# TARGET_CC/EFFECTIVE_CC the same way mk/toolchains/clang.mk does for x86;
+# TARGET_CCLD is deliberately left unwrapped for link invocations.
+COMPILER_LAUNCHER ?=
+AARCH64_CC_BASE := clang -target aarch64-none-elf
+CC             := $(AARCH64_CC_BASE)
 LD             := ld.lld -m aarch64elf
 TARGET_TRIPLE  := aarch64-none-elf
-TARGET_CC      ?= $(CC)
-TARGET_CCLD    ?= $(CC)
-EFFECTIVE_CC   ?= $(CC)
+TARGET_CC      ?= $(if $(strip $(COMPILER_LAUNCHER)),$(strip $(COMPILER_LAUNCHER)) )$(AARCH64_CC_BASE)
+TARGET_CCLD    ?= $(AARCH64_CC_BASE)
+EFFECTIVE_CC   ?= $(if $(strip $(COMPILER_LAUNCHER)),$(strip $(COMPILER_LAUNCHER)) )$(AARCH64_CC_BASE)
 # TARGET_LD is a whitelisted sub-make arg — it must be a BARE command (no
 # embedded flags, or the space splits the make command line). The aarch64
 # link emulation flag lives in LD / ARCH_LDFLAGS instead.

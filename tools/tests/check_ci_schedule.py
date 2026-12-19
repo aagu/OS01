@@ -303,14 +303,16 @@ def check(root: str | Path) -> list[str]:
         # SYSTEST_TIMEOUT here keeps the ceiling explicit and stops it
         # from silently regressing — the x86 full-matrix leg pins its
         # own budget the same way.
-        expected = [
-            "make",
+        expected = ["make"]
+        if job == "full-matrix-aarch64":
+            expected.append("-j$(nproc)")
+        expected.extend([
             "PROFILE=aarch64-clang",
             "test-aarch64",
             "MODE=systest",
             f"QEMU_SMP_MATRIX={cpus}",
             f"SYSTEST_TIMEOUT={AARCH64_SYSTEST_TIMEOUT}",
-        ]
+        ])
         lines = [
             line for step in steps if step["job"] == job
             for line in step["lines"]

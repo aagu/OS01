@@ -266,6 +266,9 @@ jobs:
     container:
       image: ghcr.io/aagu/os01-ci:latest
     timeout-minutes: 60
+    env:
+      COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: /tmp/ccache-aarch64
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -578,6 +581,9 @@ jobs:
     container:
       image: ghcr.io/aagu/os01-ci:latest
     timeout-minutes: 240
+    env:
+      COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: /tmp/ccache-full-matrix
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -602,7 +608,8 @@ jobs:
 
       - name: AArch64 fault / SMP MODEs
         run: |
-          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
+          # ccache environment (COMPILER_LAUNCHER/CCACHE_DIR) is job-wide
+          # so every step shares one compiler identity / staging key.
           # MODE=no-ack has a parse-time gate demanding
           # AARCH64_SMP_TEST_NO_ACK_CPU=1 against an already-injected
           # image (mk/components/run.mk), so it cannot share the plain
@@ -611,30 +618,30 @@ jobs:
           # the test-aarch64 no-ack gate).
           for mode in smp gic-spi sync-fault m3-probe sched; do
             echo "== aarch64 MODE=${mode} =="
-            make PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
+            make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
           done
           echo "== aarch64 MODE=no-ack (injected image) =="
           make PROFILE=aarch64-clang clean
-          make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 image || exit 1
-          make PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 test-aarch64 MODE=no-ack || exit 1
+          make -j"$(nproc)" PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 image || exit 1
+          make -j"$(nproc)" PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 test-aarch64 MODE=no-ack || exit 1
           make PROFILE=aarch64-clang clean
 
       - name: AArch64 AP cooperative scheduler P1
         run: |
           (
-            if ! make PROFILE=aarch64-clang test-aarch64 MODE=sched-ap; then
+            if ! make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-ap; then
               echo "::warning::tolerant suite 'aarch64-sched-ap' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
               sleep 10
-              make PROFILE=aarch64-clang test-aarch64 MODE=sched-ap || {
+              make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-ap || {
                 echo "::warning::tolerant suite 'aarch64-sched-ap' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
                 true
               }
             fi
           ) || true
-          make PROFILE=aarch64-clang test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner || exit 1
+          make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner || exit 1
 
       - name: AArch64 AP scheduler P2 wakeup
-        run: make PROFILE=aarch64-clang test-aarch64 MODE=sched-wake
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-wake
 
       - name: AArch64 per-CPU tick accounting
         # The dedicated sched-tick variant (KERNEL_VARIANT=sched-tick):
@@ -646,10 +653,10 @@ jobs:
         # line torn; local 3/3 green).
         run: |
           (
-            if ! make PROFILE=aarch64-clang test-aarch64 MODE=sched-tick; then
+            if ! make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-tick; then
               echo "::warning::tolerant suite 'aarch64-sched-tick' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
               sleep 10
-              make PROFILE=aarch64-clang test-aarch64 MODE=sched-tick || {
+              make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-tick || {
                 echo "::warning::tolerant suite 'aarch64-sched-tick' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
                 true
               }
@@ -660,23 +667,23 @@ jobs:
         run: |
           for mode in m1-ram m1-sparse m1-arena-exhaust m1-table-exhaust m1-ap-bad-root; do
             echo "== aarch64 MODE=${mode} =="
-            make PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
+            make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
           done
 
       - name: AArch64 boot stage contracts
-        run: make PROFILE=aarch64-clang test-aarch64 MODE=boot-contract
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=boot-contract
 
       - name: AArch64 USB HID E2E
-        run: make PROFILE=aarch64-clang test-aarch64-usb-hid
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64-usb-hid
 
       - name: AArch64 systest E2E (1, 2, and 4 CPUs)
         # Same whole-suite budget as the PR job (see there): the 4-CPU
         # leg costs the same per case, so the ceiling has to cover the
         # whole suite on a loaded runner too.
-        run: make PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2 4" SYSTEST_TIMEOUT=300
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2 4" SYSTEST_TIMEOUT=300
 
       - name: AArch64 GICv3 dynamic SMP product E2E (16 and 65 CPUs)
-        run: make PROFILE=aarch64-clang test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=dynamic-smp-product AARCH64_GIC_VERSION=3 AARCH64_SMP_MATRIX="16 65"
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=dynamic-smp-product AARCH64_GIC_VERSION=3 AARCH64_SMP_MATRIX="16 65"
 
       - name: Upload aarch64 run logs
         if: always()

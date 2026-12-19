@@ -257,12 +257,20 @@ EXCEPTION_TRACE_CASES_VALID := all read bad-fp task
 ifeq ($(filter $(EXCEPTION_TRACE_CASE),$(EXCEPTION_TRACE_CASES_VALID)),)
 $(error invalid EXCEPTION_TRACE_CASE='$(EXCEPTION_TRACE_CASE)'; valid: $(EXCEPTION_TRACE_CASES_VALID))
 endif
+# The aggregation targets below run their variant builds sequentially
+# through recursive make: a top-level `make -j` must parallelize each
+# individual image build, not multiple variant images that share the
+# profile build root (sysroot/UEFI receipts).
 .PHONY: _test-aarch64-prep-exception-trace
-_test-aarch64-prep-exception-trace: $(foreach c,$(if $(filter all,$(EXCEPTION_TRACE_CASE)),read bad-fp task,$(EXCEPTION_TRACE_CASE)),_test-aarch64-prep-exception-trace-$(c))
-	@true
+_test-aarch64-prep-exception-trace:
+	@for c in $(if $(filter all,$(EXCEPTION_TRACE_CASE)),read bad-fp task,$(EXCEPTION_TRACE_CASE)); do \
+	  $(MAKE) --no-print-directory _test-aarch64-prep-exception-trace-$$c || exit $$?; \
+	done
 .PHONY: _test-aarch64-prep-serror
-_test-aarch64-prep-serror: _test-aarch64-prep-serror-el1t _test-aarch64-prep-serror-el1h _test-aarch64-prep-serror-el0t
-	@true
+_test-aarch64-prep-serror:
+	$(MAKE) --no-print-directory _test-aarch64-prep-serror-el1t
+	$(MAKE) --no-print-directory _test-aarch64-prep-serror-el1h
+	$(MAKE) --no-print-directory _test-aarch64-prep-serror-el0t
 $(eval $(call _aarch64_prep,sched-wake,1,AARCH64_AP_SCHED_TEST=wake))
 $(eval $(call _aarch64_prep,sched-tick,1,AARCH64_SCHED_TICK_TEST=1))
 $(eval $(call _aarch64_prep,m3-probe,,))
@@ -371,7 +379,13 @@ _test-aarch64-prep-sched: _test-aarch64-prep-sched-$(SCHED_CASE)
 # The `all` runner also audits the ordinary normal + ordinary selftest
 # ELFs (`label=ordinary-*`), so `SCHED_CASE=all` must build them too —
 # a clean tree otherwise fails the audit with "ELF not found".
-_test-aarch64-prep-sched-all: $(foreach c,$(AARCH64_SCHED_CASES),_test-aarch64-prep-sched-$(c)) _test-aarch64-prep-sched-ordinary
+_test-aarch64-prep-sched-all:
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-positive
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-sp-top
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-sp-low
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-pc-low
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-pc-data
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-ordinary
 .PHONY: _test-aarch64-prep-sched-ordinary
 _test-aarch64-prep-sched-ordinary:
 	$(MAKE) AARCH64_SCHED_TEST= AARCH64_M1_TEST= AARCH64_SYNC_FAULT_TEST= \
