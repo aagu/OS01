@@ -7824,20 +7824,6 @@
       ]
     },
     {
-      "id": "test_fcntl_lock",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "fcntl-lock",
-      "source": "hosttests/cases/test_fcntl_lock.c",
-      "subject": "fcntl-lock",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_fixture_v2",
       "layer": "host",
       "subsystem": "framework",
@@ -7965,6 +7951,45 @@
       ],
       "source": "hosttests/cases/test_framework_suite.c",
       "subject": "test-framework-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_fs_ipc_suite",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "net.socket.unix_pair_whitebox",
+        "fs.flock.fcntl_record_lock"
+      ],
+      "link": "fs-ipc-suite",
+      "subcases": [
+        "test_unix_socket_read_shut_rd_commits",
+        "test_unix_socket_read_fault_does_not_consume",
+        "test_unix_socket_poll_owner_lifetime",
+        "test_unix_socket_poll_wakes_on_peer_close",
+        "test_unix_socket_blocking_read_enqueues",
+        "test_unix_socket_blocking_write_enqueues",
+        "test_unix_named_lifecycle_and_peercred",
+        "test_unix_msg_flags_and_sigpipe",
+        "test_unix_bind_vfs_validation_and_invalid_paths",
+        "test_unix_backlog_and_listener_close_drain",
+        "test_unix_scm_rights_single_and_max_fds",
+        "test_unix_scm_rights_stream_boundaries",
+        "test_unix_scm_rights_queue_backpressure_and_poll",
+        "test_unix_scm_rights_ctrunc_and_efault",
+        "test_shared_and_exclusive_conflicts",
+        "test_same_owner_split_upgrade_coalesce",
+        "test_whence_negative_len_and_eof",
+        "test_access_mode_and_inode_isolation",
+        "test_release_on_close",
+        "test_setlkw_blocks_until_holder_unlocks"
+      ],
+      "source": "hosttests/cases/test_fs_ipc_suite.c",
+      "subject": "fs-ipc-suite",
       "scope": "core",
       "requires": []
     },
@@ -10963,20 +10988,6 @@
       ],
       "source": "hosttests/cases/test_udm_suite.c",
       "subject": "udm-suite",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_unix_socket",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "unix-socket",
-      "source": "hosttests/cases/test_unix_socket.c",
-      "subject": "unix-socket",
       "scope": "core",
       "requires": []
     },

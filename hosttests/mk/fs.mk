@@ -947,3 +947,10 @@ LINK_GROUP_fcntl-lock := \
 	$(TEST_BLD)/fd_install_stubs.o \
 	$(TEST_BLD)/sched_resource_production.o \
 	$(VFS_APPEND_LINK_STUB_OBJ)
+
+# Aggregated Unix socket + fcntl record lock suite (@os01-test link: fs-ipc-suite)
+LINK_CFLAGS_fs-ipc-suite = $(UNIX_SOCKET_HOST_CFLAGS)
+LINK_LDFLAGS_fs-ipc-suite := -Wl,--gc-sections
+LINK_GROUP_fs-ipc-suite := \
+	$(TEST_BLD)/flock_production.o \
+	$(LINK_GROUP_unix-socket)

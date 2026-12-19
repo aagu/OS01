@@ -192,12 +192,6 @@ $(TEST_BLD)/test_fb_write_no_lease.o: $(TEST_CASES)/test_fb_write_no_lease.c
 $(TEST_BLD)/test_fb_write_no_lease.elf: $(TEST_BLD)/test_fb_write_no_lease.o $(LINK_GROUP_fb-write-no-lease)
 	$(HOST_CC) $(LINK_LDFLAGS_fb-write-no-lease) -o $@ $^
 
-$(TEST_BLD)/test_fcntl_lock.o: $(TEST_CASES)/test_fcntl_lock.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fcntl-lock)),$(LINK_CFLAGS_fcntl-lock),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_fcntl_lock.elf: $(TEST_BLD)/test_fcntl_lock.o $(LINK_GROUP_fcntl-lock)
-	$(HOST_CC) $(LINK_LDFLAGS_fcntl-lock) -o $@ $^
-
 $(TEST_BLD)/test_fixture_v2.o: $(TEST_CASES)/test_fixture_v2.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_ISOLATION_FORK=1 $(FRAMEWORK_INC) -c $< -o $@
@@ -209,6 +203,12 @@ $(TEST_BLD)/test_framework_suite.o: $(TEST_CASES)/test_framework_suite.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_test-framework-suite)),$(LINK_CFLAGS_test-framework-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_framework_suite.elf: $(TEST_BLD)/test_framework_suite.o $(LINK_GROUP_test-framework-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_test-framework-suite) -o $@ $^
+
+$(TEST_BLD)/test_fs_ipc_suite.o: $(TEST_CASES)/test_fs_ipc_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-ipc-suite)),$(LINK_CFLAGS_fs-ipc-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_fs_ipc_suite.elf: $(TEST_BLD)/test_fs_ipc_suite.o $(LINK_GROUP_fs-ipc-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_fs-ipc-suite) -o $@ $^
 
 $(TEST_BLD)/test_gicv3_core.o: $(TEST_CASES)/test_gicv3_core.c
 	@mkdir -p $(TEST_BLD)
@@ -401,12 +401,6 @@ $(TEST_BLD)/test_udm_suite.o: $(TEST_CASES)/test_udm_suite.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-suite)),$(LINK_CFLAGS_udm-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_udm_suite.elf: $(TEST_BLD)/test_udm_suite.o $(LINK_GROUP_udm-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_udm-suite) -o $@ $^
-
-$(TEST_BLD)/test_unix_socket.o: $(TEST_CASES)/test_unix_socket.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_unix-socket)),$(LINK_CFLAGS_unix-socket),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_unix_socket.elf: $(TEST_BLD)/test_unix_socket.o $(LINK_GROUP_unix-socket)
-	$(HOST_CC) $(LINK_LDFLAGS_unix-socket) -o $@ $^
 
 $(TEST_BLD)/test_usb_hid_report.o: $(TEST_CASES)/test_usb_hid_report.c
 	@mkdir -p $(TEST_BLD)
