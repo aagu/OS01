@@ -386,7 +386,7 @@ static inline void __host_case_register(struct host_case_node *node)
         } \
         free(__arr); \
         TEST_RESULTS(); \
-        printf("[TEST] END suite=%s total=%d passed=%d failed=%d skipped=0\n", \
+        printf("[TEST] END suite=%s total=%d passed=%d failed=%d skipped=%d\n", \
                _suite_id, __cap, __case_passed, __case_failed, 0); \
         return __test_stats.failed ? 1 : 0; \
     }
