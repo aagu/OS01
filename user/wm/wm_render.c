@@ -262,9 +262,19 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
         }
     }
 
-    /* 3. Compositor cursor layer */
-    gfx_set_clip(gfx, 0, 0, (uint32_t)scene->screen_w, (uint32_t)scene->screen_h);
-    draw_cursor(gfx, scene->ptr_x, scene->ptr_y);
+    /* 3. Compositor cursor layer — clip strictly to dirty rects that overlap
+     * the cursor so semi-transparent edge pixels are only alpha-blended once
+     * over freshly repainted background/windows, never accumulated across
+     * unrelated damage frames. */
+    if (wm_irect_valid(cur_cursor_clamped)) {
+        for (size_t i = 0; i < dirty_count; ++i) {
+            wm_irect_t inter;
+            if (wm_irect_intersect(dirty[i], cur_cursor_clamped, &inter)) {
+                gfx_set_clip(gfx, inter.x, inter.y, (uint32_t)inter.w, (uint32_t)inter.h);
+                draw_cursor(gfx, scene->ptr_x, scene->ptr_y);
+            }
+        }
+    }
 
     /* 4. Single atomic batch present */
     gfx_rect_t present_rects[GFX_PRESENT_RECTS_MAX];

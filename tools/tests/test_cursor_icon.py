@@ -159,7 +159,10 @@ class TestGeneratedAssets(unittest.TestCase):
                     self.assertEqual(255, alpha)
                     self.assertEqual(gen.OUTLINE_RGB, rgb)
                 else:
-                    self.assertTrue(0 < alpha < 255)
+                    self.assertTrue(
+                        (0 < alpha < 255)
+                        or (alpha == 255 and rgb != gen.FILL_RGB and rgb != gen.OUTLINE_RGB)
+                    )
 
     def test_png_decoder_reads_a_handmade_image(self) -> None:
         blob = make_png(2, 1, [[(10, 20, 30, 255), (40, 50, 60, 128)]])

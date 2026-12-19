@@ -223,6 +223,16 @@ def resize_coverage(mask: Mask, dst_w: int, dst_h: int) -> Coverage:
     return out
 
 
+def _blend_rgb(c0: int, c1: int, t: float) -> int:
+    """线性混合两个 24-bit RGB 颜色：t=0 返回 c0，t=1 返回 c1。"""
+    r0, g0, b0 = (c0 >> 16) & 0xFF, (c0 >> 8) & 0xFF, c0 & 0xFF
+    r1, g1, b1 = (c1 >> 16) & 0xFF, (c1 >> 8) & 0xFF, c1 & 0xFF
+    r = int(round(r0 + (r1 - r0) * t))
+    g = int(round(g0 + (g1 - g0) * t))
+    b = int(round(b0 + (b1 - b0) * t))
+    return (r << 16) | (g << 8) | b
+
+
 def compose(fill_cov: Coverage, outline_cov: Coverage) -> List[int]:
     """合成 16x24 的 ARGB8888 像素（0xAARRGGBB）。"""
     pixels: List[int] = []
@@ -230,14 +240,23 @@ def compose(fill_cov: Coverage, outline_cov: Coverage) -> List[int]:
         for i in range(ICON_W):
             cf = fill_cov[j][i]
             co = outline_cov[j][i]
-            alpha = int(round(min(1.0, cf + co) * 255))
-            rgb = FILL_RGB if cf >= co else OUTLINE_RGB
+            total = cf + co
+            if total <= 0.0:
+                pixels.append(FILL_RGB)
+                continue
+            alpha = int(round(min(1.0, total) * 255))
+            if alpha == 0:
+                pixels.append(FILL_RGB)
+                continue
+            if cf <= 0.0:
+                rgb = OUTLINE_RGB
+            elif co <= 0.0:
+                rgb = FILL_RGB
+            else:
+                rgb = _blend_rgb(FILL_RGB, OUTLINE_RGB, co / total)
             # 打包成 0xAARRGGBB：alpha 占最高字节，RGB 占低 24 位。
-            # 原生 ARGB8888 光标格式就是这个布局（内存字节序 B,G,R,A），
-            # 生成物头注释里的 "uint32 值即 0xAARRGGBB" 也是这个约定。
             pixels.append((alpha << 24) | rgb)
     return pixels
-
 
 def golden_rows(pixels: List[int]) -> List[str]:
     """黄金图每格的字符：'.' 透明 / 'F' 填充 / 'O' 描边 / 'a' 抗锯齿。"""
