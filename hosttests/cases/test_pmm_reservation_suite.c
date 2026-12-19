@@ -1,50 +1,15 @@
 /* @os01-test
- * id: test_page_table_reservation
+ * id: test_pmm_reservation_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
+ * link: pmm-reservation-suite
  * scenarios: []
  */
-/*
- * hosttests/cases/test_page_table_reservation.c — range-based boot reservations +
- *                                            single-frame exact claim
- *                                            (aarch64 M1 plan Task 2).
- *
- * Companion to test_page_table_layout.c. Task 1 extracted the PMM metadata
- * layout calculator; Task 2 replaces the legacy "walk page indices from
- * 0 up to walk_pages" reservation loop with a strategy-driven range
- * approach (pmm_arch_boot_reservations → pmm_reserve_boot_ranges) and
- * adds pmm_claim_free_frame for arena/M0 runtime single-frame claim.
- *
- * The tests link the REAL kernel/memory/pmm.c (the production object
- * that owns PMMngr and pmm_lock) and the REAL kernel/memory/pmm_arch.c
- * (the weak-default strategy). The fixture sets up PMMngr by hand so
- * the test exercises the helper's interaction with a multi-zone, non-
- * zero RAM-base bitmap — paths the legacy loop didn't have to reason
- * about.
- *
- * Fixture: three zones (ZONE_SPAN each) interleaved with holes
- * (HOLE_SPAN each), all 2 MiB-aligned. For nonzero-base tests the
- * lowest frame is at BASE > 0; RAM-relative bit indexing must follow.
- *
- *   base ─── Z0 ─── HOLE ─── Z1 ─── HOLE ─── Z2 ─── end
- *   BASE     ZONE_SPAN    ZONE_SPAN        ZONE_SPAN
- *
- * Assertions pin:
- *   - sparse zones (range crosses zone boundaries + holes)
- *   - non-zero lowest PA (range sits in the upper half of the bitmap)
- *   - arena in second zone (single-frame claim targets zone 1)
- *   - adjacent frames (back-to-back reservation boundary)
- *   - double / overlap reservation (idempotent: second call changes nothing)
- *   - invalid ranges (start > end, unaligned, NULL pm, NULL ranges w/ count)
- *   - exact claim: lowest / highest free frame, empty range, occupied range,
- *     bitmap changes under pmm_lock, never claim a hole
- *
- * Bitmap / counter / attribute / refcount assertions verify both the
- * happy paths and the "reserved → reserved" idempotence invariant.
- */
+/* Aggregated PMM RAM-relative index & page table reservation host suite. */
 #include "page_table_test_runner.h"
+
 #include <errno.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -167,7 +132,7 @@ static size_t count_reserved(uint64_t pa_lo, uint64_t pa_hi)
  * Reserve the first 64 frames of zone 0 + the first 64 frames of zone 2.
  * Holes (no entries in pages_struct) must NOT flip any bits. Zone 1's
  * frames stay free. */
-TEST_FUNC(test_reserve_sparse_zones)
+static void test_reserve_sparse_zones(void)
 {
     setup_sparse(0);
     uint64_t z0_start = fixture_lowest_pa;
@@ -190,7 +155,7 @@ TEST_FUNC(test_reserve_sparse_zones)
 }
 
 /* ── pmm_reserve_boot_ranges: non-zero lowest PA ────────── */
-TEST_FUNC(test_reserve_nonzero_base)
+static void test_reserve_nonzero_base(void)
 {
     const uint64_t base = 0x40000000ULL;   /* 1 GiB */
     setup_sparse(base);
@@ -210,7 +175,7 @@ TEST_FUNC(test_reserve_nonzero_base)
 }
 
 /* ── pmm_reserve_boot_ranges: arena in second zone ──────── */
-TEST_FUNC(test_reserve_arena_in_second_zone)
+static void test_reserve_arena_in_second_zone(void)
 {
     setup_sparse(0);
     uint64_t z1_start = fixture_lowest_pa + (ZONE_SPAN + HOLE_SPAN);
@@ -232,7 +197,7 @@ TEST_FUNC(test_reserve_arena_in_second_zone)
  * Reserve the trailing 16 frames of zone 0 AND the leading 16 frames of
  * zone 2 as two adjacent ranges. The bitmap must reflect the boundary
  * without bleed (zone 1 untouched, hole untouched). */
-TEST_FUNC(test_reserve_adjacent_frames)
+static void test_reserve_adjacent_frames(void)
 {
     setup_sparse(0);
     uint64_t z0_lo = fixture_lowest_pa + (ZONE_SPAN - 16 * PAGE_2M_SIZE);
@@ -259,7 +224,7 @@ TEST_FUNC(test_reserve_adjacent_frames)
 }
 
 /* ── pmm_reserve_boot_ranges: double reservation is idempotent ── */
-TEST_FUNC(test_reserve_idempotent)
+static void test_reserve_idempotent(void)
 {
     setup_sparse(0);
     uint64_t z0_lo = fixture_lowest_pa;
@@ -287,7 +252,7 @@ TEST_FUNC(test_reserve_idempotent)
 /* ── pmm_reserve_boot_ranges: overlapping ranges ──────────
  * Two ranges overlap by 4 frames. The overlap region must be reserved
  * exactly once; total counters across the union match the union size. */
-TEST_FUNC(test_reserve_overlapping_ranges)
+static void test_reserve_overlapping_ranges(void)
 {
     setup_sparse(0);
     uint64_t r1_lo = fixture_lowest_pa;
@@ -308,7 +273,7 @@ TEST_FUNC(test_reserve_overlapping_ranges)
 }
 
 /* ── pmm_reserve_boot_ranges: invalid inputs ────────────── */
-TEST_FUNC(test_reserve_invalid_inputs)
+static void test_reserve_invalid_inputs(void)
 {
     setup_sparse(0);
     /* count > 0 with NULL ranges */
@@ -339,7 +304,7 @@ TEST_FUNC(test_reserve_invalid_inputs)
 /* ── pmm_reserve_boot_ranges: bitmap/counter/attribute assertions ──
  * Verify the production helpers actually mark pages with the right
  * attribute, the right flags, the right counter delta. */
-TEST_FUNC(test_reserve_sets_attributes_and_counters)
+static void test_reserve_sets_attributes_and_counters(void)
 {
     setup_sparse(0);
     uint64_t lo = fixture_lowest_pa + 10 * PAGE_2M_SIZE;
@@ -369,7 +334,7 @@ TEST_FUNC(test_reserve_sets_attributes_and_counters)
 }
 
 /* ── pmm_claim_free_frame: lowest free frame ────────────── */
-TEST_FUNC(test_claim_lowest_free_frame)
+static void test_claim_lowest_free_frame(void)
 {
     setup_sparse(0);
     /* Reserve the first 4 frames so claim picks index 4. */
@@ -393,7 +358,7 @@ TEST_FUNC(test_claim_lowest_free_frame)
 }
 
 /* ── pmm_claim_free_frame: highest free frame ───────────── */
-TEST_FUNC(test_claim_highest_free_frame)
+static void test_claim_highest_free_frame(void)
 {
     setup_sparse(0);
     /* Reserve all but the last 2 frames of zone 0. */
@@ -413,7 +378,7 @@ TEST_FUNC(test_claim_highest_free_frame)
 }
 
 /* ── pmm_claim_free_frame: arena in zone 1 ──────────────── */
-TEST_FUNC(test_claim_arena_in_second_zone)
+static void test_claim_arena_in_second_zone(void)
 {
     setup_sparse(0);
     /* Request a single frame inside zone 1 — must skip zone 0 and the
@@ -428,7 +393,7 @@ TEST_FUNC(test_claim_arena_in_second_zone)
 }
 
 /* ── pmm_claim_free_frame: empty / occupied ranges ─────── */
-TEST_FUNC(test_claim_empty_or_occupied_returns_null)
+static void test_claim_empty_or_occupied_returns_null(void)
 {
     setup_sparse(0);
     /* Empty range (end <= start). */
@@ -449,7 +414,7 @@ TEST_FUNC(test_claim_empty_or_occupied_returns_null)
 }
 
 /* ── pmm_claim_free_frame: never claims a hole ──────────── */
-TEST_FUNC(test_claim_skips_hole)
+static void test_claim_skips_hole(void)
 {
     setup_sparse(0);
     /* Range starts in zone 0, extends through the hole into zone 1.
@@ -471,7 +436,7 @@ TEST_FUNC(test_claim_skips_hole)
  * "atomic" is misleading because the host shadow spinlock is a
  * no-op; this test really exercises the bitmap + counter side
  * effects of a single successful claim.) */
-TEST_FUNC(test_claim_updates_bitmap_and_counters)
+static void test_claim_updates_bitmap_and_counters(void)
 {
     setup_sparse(0);
     struct Page *p = pmm_claim_free_frame(fixture_lowest_pa,
@@ -486,7 +451,7 @@ TEST_FUNC(test_claim_updates_bitmap_and_counters)
 }
 
 /* ── pmm_claim_free_frame: invalid range returns NULL ───── */
-TEST_FUNC(test_claim_invalid_range)
+static void test_claim_invalid_range(void)
 {
     setup_sparse(0);
     /* end == start (zero length) */
@@ -499,7 +464,7 @@ TEST_FUNC(test_claim_invalid_range)
 }
 
 /* ── pmm_claim_free_frame: nonzero base ─────────────────── */
-TEST_FUNC(test_claim_nonzero_base)
+static void test_claim_nonzero_base(void)
 {
     const uint64_t base = 0x100000000ULL;   /* 4 GiB */
     setup_sparse(base);
@@ -511,27 +476,123 @@ TEST_FUNC(test_claim_nonzero_base)
     assert_true(fixture_bits[0] & 1UL);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_reserve_sparse_zones),
-    TEST_ENTRY(test_reserve_nonzero_base),
-    TEST_ENTRY(test_reserve_arena_in_second_zone),
-    TEST_ENTRY(test_reserve_adjacent_frames),
-    TEST_ENTRY(test_reserve_idempotent),
-    TEST_ENTRY(test_reserve_overlapping_ranges),
-    TEST_ENTRY(test_reserve_invalid_inputs),
-    TEST_ENTRY(test_reserve_sets_attributes_and_counters),
-    TEST_ENTRY(test_claim_lowest_free_frame),
-    TEST_ENTRY(test_claim_highest_free_frame),
-    TEST_ENTRY(test_claim_arena_in_second_zone),
-    TEST_ENTRY(test_claim_empty_or_occupied_returns_null),
-    TEST_ENTRY(test_claim_skips_hole),
-    TEST_ENTRY(test_claim_updates_bitmap_and_counters),
-    TEST_ENTRY(test_claim_invalid_range),
-    TEST_ENTRY(test_claim_nonzero_base),
-TEST_LIST_END
 
-int main(void)
+HOST_CASE(pmm_reservation_suite, test_reserve_sparse_zones, NULL, test_reserve_sparse_zones, NULL);
+HOST_CASE(pmm_reservation_suite, test_reserve_nonzero_base, NULL, test_reserve_nonzero_base, NULL);
+HOST_CASE(pmm_reservation_suite, test_reserve_arena_in_second_zone, NULL, test_reserve_arena_in_second_zone, NULL);
+HOST_CASE(pmm_reservation_suite, test_reserve_adjacent_frames, NULL, test_reserve_adjacent_frames, NULL);
+HOST_CASE(pmm_reservation_suite, test_reserve_idempotent, NULL, test_reserve_idempotent, NULL);
+HOST_CASE(pmm_reservation_suite, test_reserve_overlapping_ranges, NULL, test_reserve_overlapping_ranges, NULL);
+HOST_CASE(pmm_reservation_suite, test_reserve_invalid_inputs, NULL, test_reserve_invalid_inputs, NULL);
+HOST_CASE(pmm_reservation_suite, test_reserve_sets_attributes_and_counters, NULL, test_reserve_sets_attributes_and_counters, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_lowest_free_frame, NULL, test_claim_lowest_free_frame, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_highest_free_frame, NULL, test_claim_highest_free_frame, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_arena_in_second_zone, NULL, test_claim_arena_in_second_zone, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_empty_or_occupied_returns_null, NULL, test_claim_empty_or_occupied_returns_null, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_skips_hole, NULL, test_claim_skips_hole, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_updates_bitmap_and_counters, NULL, test_claim_updates_bitmap_and_counters, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_invalid_range, NULL, test_claim_invalid_range, NULL);
+HOST_CASE(pmm_reservation_suite, test_claim_nonzero_base, NULL, test_claim_nonzero_base, NULL);
+
+/* ── pmm_ram_rel_index cases ── */
+#define N_PAGES 64
+static uint64_t   bits_map[16];
+static struct Page pages[N_PAGES];
+static struct Zone  zone;
+
+static void setup(void)
 {
-    int failed = PAGE_TABLE_RUN_ALL_TESTS();
-    return failed;
+    memset(bits_map, 0, sizeof(bits_map));
+    memset(pages,   0, sizeof(pages));
+    memset(&zone,   0, sizeof(zone));
+
+    /* Nonzero RAM base: DRAM window [0x40000000, 0x40000000 + 128 MiB). */
+    const uint64_t base = 0x40000000ULL;
+    for (int i = 0; i < N_PAGES; i++) {
+        pages[i].zone_struct     = &zone;
+        pages[i].phy_address     = base + (uint64_t)i * PAGE_2M_SIZE;
+        pages[i].attribute       = 0;
+        pages[i].reference_count = 0;
+    }
+    zone.pages_group         = pages;
+    zone.pages_length        = N_PAGES;
+    zone.zone_start_address  = base;
+    zone.zone_end_address    = base + N_PAGES * PAGE_2M_SIZE;
+    zone.page_using_count    = 0;
+    zone.page_free_count     = N_PAGES;
+    zone.manager_struct      = &PMMngr;
+
+    PMMngr.bits_map      = bits_map;
+    PMMngr.pages_struct  = pages;
+    PMMngr.zones_struct  = &zone;
+    PMMngr.zones_size    = 1;
+    ZONE_DMA_INDEX       = 0;
 }
+
+static int bits_map_is_zero_except(uint64_t mask_word0)
+{
+    if (bits_map[0] != mask_word0) return 0;
+    for (size_t i = 1; i < sizeof(bits_map) / sizeof(bits_map[0]); i++)
+        if (bits_map[i] != 0) return 0;
+    return 1;
+}
+
+static void test_alloc_flips_ram_relative_bit(void)
+{
+    setup();
+    struct Page *p = alloc_pages(ZONE_DMA, 1, 0);
+    assert_not_null(p);
+    /* First free page is pages_struct[0] (relative index 0), and the
+     * allocator must flip bits_map bit 0 — not the absolute-index
+     * bit for PA 0x40000000 (word 8, bit 0). */
+    assert_true(p == &pages[0]);
+    assert_true(bits_map_is_zero_except(1UL));
+}
+
+static void test_alloc_two_pages_sets_two_bits(void)
+{
+    setup();
+    struct Page *p1 = alloc_pages(ZONE_DMA, 1, 0);
+    struct Page *p2 = alloc_pages(ZONE_DMA, 1, 0);
+    assert_not_null(p1);
+    assert_not_null(p2);
+    assert_true(p1 == &pages[0]);
+    assert_true(p2 == &pages[1]);
+    assert_true(bits_map_is_zero_except(3UL));
+    assert_eq(zone.page_using_count, 2UL);
+    assert_eq(zone.page_free_count, (uint64_t)(N_PAGES - 2));
+}
+
+static void test_free_clears_ram_relative_bit(void)
+{
+    setup();
+    struct Page *p = alloc_pages(ZONE_DMA, 1, 0);
+    assert_not_null(p);
+    assert_true(bits_map_is_zero_except(1UL));
+
+    free_pages(p, 1);
+    /* The freed page must clear relative bit 0, leaving the map
+     * entirely free again. */
+    assert_true(bits_map_is_zero_except(0UL));
+    assert_eq(zone.page_using_count, 0UL);
+    assert_eq(zone.page_free_count, (uint64_t)N_PAGES);
+}
+
+static void test_alloc_after_free_reuses_page(void)
+{
+    setup();
+    struct Page *p = alloc_pages(ZONE_DMA, 1, 0);
+    assert_not_null(p);
+    free_pages(p, 1);
+    /* With the bit correctly cleared, the same page must come back. */
+    struct Page *q = alloc_pages(ZONE_DMA, 1, 0);
+    assert_not_null(q);
+    assert_true(q == p);
+    assert_true(bits_map_is_zero_except(1UL));
+}
+HOST_CASE(pmm_reservation_suite, test_alloc_flips_ram_relative_bit, NULL, test_alloc_flips_ram_relative_bit, NULL);
+HOST_CASE(pmm_reservation_suite, test_alloc_two_pages_sets_two_bits, NULL, test_alloc_two_pages_sets_two_bits, NULL);
+HOST_CASE(pmm_reservation_suite, test_free_clears_ram_relative_bit, NULL, test_free_clears_ram_relative_bit, NULL);
+HOST_CASE(pmm_reservation_suite, test_alloc_after_free_reuses_page, NULL, test_alloc_after_free_reuses_page, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
