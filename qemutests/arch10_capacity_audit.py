@@ -4,7 +4,7 @@
 Validates:
 1. Single source of truth for compile-time capacity limits in
    kernel/include/config/limits.h — proven by a COMPILE-TIME probe: the
-   header must expose OS01_NOFILE_CAPACITY == 16, must not define NR_CPUS,
+   header must expose OS01_NOFILE_CAPACITY == 64, must not define NR_CPUS,
    and must stay a pure integer header (no C declarations).
 2. NR_CPUS is retired: no '#define NR_CPUS' may appear in production
    (kernel/, boot/) or host mock code. CPU capacity follows the firmware
@@ -94,7 +94,7 @@ def probe_capacity_limits(repo_root: Path) -> List[str]:
 
     The header is the single source of truth for the compile-time capacity
     limits, so the probe compiles a translation unit that consumes it:
-    OS01_NOFILE_CAPACITY must be 16, NR_CPUS must stay retired, and the
+    OS01_NOFILE_CAPACITY must be 64, NR_CPUS must stay retired, and the
     header must remain a pure integer header.
     """
     errors: List[str] = []
@@ -109,8 +109,8 @@ def probe_capacity_limits(repo_root: Path) -> List[str]:
         c_probe = tmpdir / "limits_probe.c"
         c_probe.write_text(
             "#include <config/limits.h>\n"
-            '_Static_assert(OS01_NOFILE_CAPACITY == 16,'
-            ' "OS01_NOFILE_CAPACITY must be 16");\n'
+            '_Static_assert(OS01_NOFILE_CAPACITY == 64,'
+            ' "OS01_NOFILE_CAPACITY must be 64");\n'
             "#ifdef NR_CPUS\n"
             '#error "NR_CPUS is retired: CPU capacity follows num_cpus at boot"\n'
             "#endif\n"

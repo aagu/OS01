@@ -367,7 +367,7 @@ TEST_FUNC(test_sys_resource_dispatch)
 
     /* setrlimit raise hard -> -EPERM */
     user_lim.cur = 10;
-    user_lim.max = 20;
+    user_lim.max = OS01_NOFILE_CAPACITY + 1;
     ctx = (syscall_ctx_t){
         .nr = SYS_setrlimit,
         .args = { OS01_RLIMIT_NOFILE, (uint64_t)&user_lim },

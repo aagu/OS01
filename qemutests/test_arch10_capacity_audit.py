@@ -40,13 +40,13 @@ class Arch10CapacityAuditTests(unittest.TestCase):
         #    TU carries the #error, so the diagnostic names the macro.
         limits_h = self.test_root / "kernel" / "include" / "config" / "limits.h"
         limits_h.parent.mkdir(parents=True, exist_ok=True)
-        limits_h.write_text("#define NR_CPUS 4\n#define OS01_NOFILE_CAPACITY 16\n")
+        limits_h.write_text("#define NR_CPUS 4\n#define OS01_NOFILE_CAPACITY 64\n")
         errs = arch10_capacity_audit.probe_capacity_limits(self.test_root)
         self.assertTrue(any("NR_CPUS is retired" in e for e in errs))
 
         # 3. Non-integer C constructs: the header must preprocess as
         #    assembly, so a typedef breaks it.
-        limits_h.write_text("#define OS01_NOFILE_CAPACITY 16\ntypedef int my_int;\n")
+        limits_h.write_text("#define OS01_NOFILE_CAPACITY 64\ntypedef int my_int;\n")
         errs = arch10_capacity_audit.probe_capacity_limits(self.test_root)
         self.assertTrue(any("pure integer config header" in e for e in errs))
 
@@ -60,7 +60,7 @@ class Arch10CapacityAuditTests(unittest.TestCase):
             "#ifndef _OS01_CONFIG_LIMITS_H\n"
             "#define _OS01_CONFIG_LIMITS_H\n"
             "#ifndef OS01_NOFILE_CAPACITY\n"
-            "#define OS01_NOFILE_CAPACITY 16\n"
+            "#define OS01_NOFILE_CAPACITY 64\n"
             "#endif\n"
             "#endif\n"
         )

@@ -18,7 +18,7 @@
  */
 
 #ifndef OS01_NOFILE_CAPACITY
-#define OS01_NOFILE_CAPACITY 16
+#define OS01_NOFILE_CAPACITY 64
 #endif
 
 #endif /* _OS01_CONFIG_LIMITS_H */

@@ -18,7 +18,7 @@
  *
  * The case is built TWICE from this single source:
  *
- *   test_poll_capacity.elf     the default build (OS01_NOFILE_CAPACITY=16)
+ *   test_poll_capacity.elf     the default build (OS01_NOFILE_CAPACITY=64)
  *   test_poll_nofile64.elf     the NOFILE64 build (OS01_NOFILE_CAPACITY=64,
  *                              separate object directory — the 16-layout
  *                              objects are never mixed with the 64-layout
@@ -39,10 +39,10 @@
 #include <limits.h>
 #include <string.h>
 
-/* This build's descriptor capacity: 16 by default, 64 in the
- * NOFILE64 build.  The soft limit the production code reads through
- * task_nofile_soft_current() is the same value in the host harness
- * (hosttests/mock/nofile_soft_stub.c reports OS01_NOFILE_CAPACITY). */
+/* This build's descriptor capacity: 64 by default.  The soft limit the
+ * production code reads through task_nofile_soft_current() is the same
+ * value in the host harness (hosttests/mock/nofile_soft_stub.c reports
+ * OS01_NOFILE_CAPACITY). */
 #define CAPACITY  OS01_NOFILE_CAPACITY
 
 /* ---------- Process-local task + descriptor table ---------- */
