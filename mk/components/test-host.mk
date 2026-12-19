@@ -56,10 +56,10 @@ SCENARIO_CATALOG_CHECK := python3 qemutests/scenario_catalog.py --root $(OS01_RO
 
 .PHONY: regen-test-catalog check-test-catalog check-scenarios check-ci-schedule check-ci-toolchain test-flake-report test-doctor
 regen-test-catalog:
-	python3 tools/tests/scan_tests.py --root $(OS01_ROOT) --bridge $(OS01_ROOT)/config/test-bridge.json --emit $(OS01_ROOT)
+	python3 tools/tests/scan_tests.py --root $(OS01_ROOT) --emit $(OS01_ROOT)
 	$(SCENARIO_CATALOG_CHECK)
 check-test-catalog:
-	python3 tools/tests/scan_tests.py --root $(OS01_ROOT) --bridge $(OS01_ROOT)/config/test-bridge.json --check-drift
+	python3 tools/tests/scan_tests.py --root $(OS01_ROOT) --check-drift
 check-scenarios:
 	$(SCENARIO_CATALOG_CHECK)
 check-ci-schedule:

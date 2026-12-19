@@ -2497,16 +2497,6 @@
       "source": "hosttests/cases/test_bootinfo_abi.c"
     },
     {
-      "id": "test_bridge_export",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "qemutests/test_bridge_export.py"
-    },
-    {
       "id": "test_brk_pages",
       "layer": "host",
       "subsystem": "memory",
