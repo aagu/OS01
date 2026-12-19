@@ -859,7 +859,8 @@ LINK_GROUP_boot-loader-suite := \
     $(TEST_BLD)/aarch64_boot_elf_default.o \
     $(TEST_BLD)/aarch64_boot_elf_alt.o \
     $(TEST_BLD)/aarch64_fdt_early_production.o \
-    $(TEST_BLD)/uefi_boot_config.o
+    $(TEST_BLD)/uefi_boot_config.o \
+    $(TEST_BLD)/uefi_boot_device.o
 
 # AArch64 UEFI boot memory & DTB window safety checks
 $(TEST_BLD)/aarch64_uefi_boot_memory.o: \
