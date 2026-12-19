@@ -318,11 +318,11 @@ $(TEST_BLD)/test_bootinfo_abi.o: $(TEST_CASES)/test_bootinfo_abi.c
 $(TEST_BLD)/test_bootinfo_abi.elf: $(TEST_BLD)/test_bootinfo_abi.o $(LINK_GROUP_bootinfo-abi)
 	$(HOST_CC) $(LINK_LDFLAGS_bootinfo-abi) -o $@ $^
 
-$(TEST_BLD)/test_brk_pages.o: $(TEST_CASES)/test_brk_pages.c
+$(TEST_BLD)/test_brk_suite.o: $(TEST_CASES)/test_brk_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_brk-pages)),$(LINK_CFLAGS_brk-pages),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_brk_pages.elf: $(TEST_BLD)/test_brk_pages.o $(LINK_GROUP_brk-pages) $(MOCK_PROFILE_mm-brk)
-	$(HOST_CC) $(LINK_LDFLAGS_brk-pages) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_brk-suite)),$(LINK_CFLAGS_brk-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_brk_suite.elf: $(TEST_BLD)/test_brk_suite.o $(LINK_GROUP_brk-suite) $(MOCK_PROFILE_mm-brk)
+	$(HOST_CC) $(LINK_LDFLAGS_brk-suite) -o $@ $^
 
 $(TEST_BLD)/test_canon.o: $(TEST_CASES)/test_canon.c
 	@mkdir -p $(TEST_BLD)
@@ -1205,12 +1205,6 @@ $(TEST_BLD)/test_sync_primitives.o: $(TEST_CASES)/test_sync_primitives.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sync-primitives)),$(LINK_CFLAGS_sync-primitives),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_sync_primitives.elf: $(TEST_BLD)/test_sync_primitives.o $(LINK_GROUP_sync-primitives)
 	$(HOST_CC) $(LINK_LDFLAGS_sync-primitives) -o $@ $^
-
-$(TEST_BLD)/test_sys_brk_dispatch.o: $(TEST_CASES)/test_sys_brk_dispatch.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sys-brk-dispatch)),$(LINK_CFLAGS_sys-brk-dispatch),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_sys_brk_dispatch.elf: $(TEST_BLD)/test_sys_brk_dispatch.o $(LINK_GROUP_sys-brk-dispatch) $(MOCK_PROFILE_mm-brk)
-	$(HOST_CC) $(LINK_LDFLAGS_sys-brk-dispatch) -o $@ $^
 
 $(TEST_BLD)/test_syscall_dispatch.o: $(TEST_CASES)/test_syscall_dispatch.c
 	@mkdir -p $(TEST_BLD)

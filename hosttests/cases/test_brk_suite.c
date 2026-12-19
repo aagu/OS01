@@ -1,57 +1,38 @@
 /* @os01-test
- * id: test_brk_pages
+ * id: test_brk_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
- * link: brk-pages
+ * link: brk-suite
  * mock: mm-brk
  * isolation: none
- * scenarios: []
+ * scenarios: [memory.brk.pages, memory.brk.dispatcher]
  */
 /*
- * test/cases/test_brk_pages.c — Host tests for the brk-page
- * ownership contract (Task 4, user heap/ELF isolation plan).
- *
- * Strategy C (Hybrid) — production-linked mm_set_brk via
- * hosttests/mock/brk/.
- *
- * Production-linked coverage compiles the REAL
- * kernel/memory/vma.c against a flat indexed PTE table that
- * supports PAGE_VALID + PAGE_COW + PAGE_PROTNONE flag bits.
- * mm_set_brk is exercised against observable state — every
- * alloc/free/map/unmap/COW-decrement is counted, every flush_tlb
- * call is recorded.
- *
- * The SYS_brk DISPATCHER contract (delegation to mm_set_brk, the
- * published result, the rejection paths) lives in the sibling
- * test_sys_brk_dispatch.c, which links the production
- * kernel/syscall/sys_mm.c and observes it by running it.
- *
- * Brief Step 1 coverage (test list below mirrors the brief
- * checklist — query / lower / upper bound / same-page growth /
- * multi-page zeroed growth / OOM rollback / shrink-with-COW /
- * partial-tail COW privatization / regrowth / zeroed-on-regrow).
+ * test_brk_suite.c — aggregated brk page-lifecycle and SYS_brk syscall
+ * dispatcher host test suite (2 -> 1).
  */
+
 #include "test_framework.h"
 #include "brk_stubs.h"
 #include <mock_core.h>
 
 #include <errno.h>
 #include <stdint.h>
-#include <stdbool.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 
-#include <fs/vfs.h>
+#include <syscall/dispatch.h>
+#include <uapi/syscall.h>
+#include <sync/futex.h>
 #include <memory/vma.h>
-#include <memory/vmm.h>
-#include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <arch/x86_64/vma.h>
 
+#define HOSTTEST_SUITE_ID "hosttests"
+
+/* ==================== BRK PAGES ==================== */
+
+#include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 /* Forward-declare mm_set_brk so the test builds RED before the
  * production declaration lands in kernel/include/memory/vma.h.
  * Once the production header gains the prototype, this forward
@@ -909,40 +890,182 @@ static void test_brk_result_set_on_success(void)
 
 /* ── Test list ─────────────────────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY_EX(test_brk_query_returns_current, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_query_with_null_result_pointer, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_lower_bound_returns_einval, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_upper_bound_returns_enomem, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_same_page_growth_no_new_pte, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_multipage_growth_each_page_zeroed, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_grow_rejects_foreign_page, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_grow_rejects_foreign_stash, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_multipage_growth_flushes_tlb, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_shrink_release_after_flush, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_shrink_tail_ref_until_sync, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_oom_on_second_page_rolls_back, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_log_alloc_fail_returns_enomem, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_partial_new_leaf_fail_preserves_old_leaf, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_shrink_across_page_releases_leaves, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_shrink_partial_tail_zeros, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_shrink_partial_tail_privatizes_cow, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_shrink_shared_tail_oom_preserves_state, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_shrink_release_cow_last_ref_frees, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_regrowth_returns_zeroed_pages, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_grow_then_shrink_preserves_cow_refs, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_brk_result_set_on_success, mock_reset_all, NULL),
-TEST_LIST_END
+/* ==================== SYS_BRK DISPATCH ==================== */
 
-/* NOTE: we intentionally do NOT call setbuf(stdout, NULL) — the
- * OS01 libc stub defines stdout as ((FILE*)2), which the host
- * libc's setbuf dereferences and SIGSEGVs.  Instead we use
- * fflush(stdout) after each TEST_SUITE boundary in the test
- * functions themselves; the [PASS]/[FAIL] prints come straight
- * through to the terminal unbuffered by default. */
+/* The production dispatcher under test (kernel/syscall/sys_mm.c). */
+int64_t sys_mm_dispatch(syscall_ctx_t *ctx);
 
-int main(void)
+/* ── Sibling cases of the same dispatcher ────────────────────
+ * Only the SYS_brk case is under test here: the VMA cases belong to the
+ * x86 VMA owner (covered by the mmap/mprotect systest cases) and the
+ * futex case belongs to the sync layer.  They are stubbed so that the
+ * production dispatcher TU links. */
+int64_t do_mmap(uint64_t addr, uint64_t length, uint64_t prot,
+                uint64_t flags, uint64_t fd, uint64_t offset)
 {
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
+    (void)addr; (void)length; (void)prot; (void)flags; (void)fd;
+    (void)offset;
+    return -ENOSYS;
 }
+
+int64_t do_mprotect(uint64_t addr, uint64_t length, uint64_t prot)
+{
+    (void)addr; (void)length; (void)prot;
+    return -ENOSYS;
+}
+
+int64_t do_munmap(uint64_t addr, uint64_t length)
+{
+    (void)addr; (void)length;
+    return -ENOSYS;
+}
+
+int64_t do_msync(uint64_t addr, uint64_t length, uint64_t flags)
+{
+    (void)addr; (void)length; (void)flags;
+    return -ENOSYS;
+}
+
+int do_futex_wait(int *uaddr, int val)
+{
+    (void)uaddr; (void)val;
+    return -ENOSYS;
+}
+
+int do_futex_wait_timeout(int *uaddr, int val, uint64_t timeout_ns)
+{
+    (void)uaddr; (void)val; (void)timeout_ns;
+    return -ENOSYS;
+}
+
+int do_futex_wake(int *uaddr, int val)
+{
+    (void)uaddr; (void)val;
+    return -ENOSYS;
+}
+
+static void dispatch_setup_mm(uint64_t elf_end)
+{
+    brk_stubs_reset();
+    mock_reset_all();
+    memset(&fixture_mm, 0, sizeof(fixture_mm));
+    list_init(&fixture_mm.vma_list);
+    /* Identity pgdir: any non-NULL pointer (the host walker uses
+     * identity Phy_To_Virt). */
+    fixture_mm.pgdir = (uint64_t *)0x100000ULL;
+    fixture_mm.mmap_base = 0x40000000UL;
+    int rc = mm_init_user_heap(&fixture_mm, elf_end);
+    assert_eq(0, rc);
+    /* The production dispatcher reaches the current task through
+     * brk_stub_current(); point it at this fixture. */
+    brk_stub_set_mm(&fixture_mm);
+}
+
+static int64_t call_brk(uint64_t requested)
+{
+    syscall_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.nr = SYS_brk;
+    ctx.args[0] = requested;
+    return sys_mm_dispatch(&ctx);
+}
+
+static void test_sys_brk_query_publishes_current_break(void)
+{
+    TEST_SUITE("SYS_brk — query publishes mm_set_brk's result, not the request");
+
+    dispatch_setup_mm(USER_CODE_ADDR + 0x1000);
+
+    uint64_t brk_now = fixture_mm.end_brk;
+    int64_t rc = call_brk(0);
+    /* mm_set_brk() wrote the current break through *result and the
+     * dispatcher must publish THAT value.  Echoing the request (0) would
+     * turn the query into a no-op. */
+    assert_true(brk_now != 0);
+    assert_eq((int64_t)brk_now, rc);
+}
+
+static void test_sys_brk_grow_publishes_new_break(void)
+{
+    TEST_SUITE("SYS_brk — grow publishes the committed break");
+
+    dispatch_setup_mm(USER_CODE_ADDR + 0x1000);
+
+    uint64_t wanted = fixture_mm.end_brk + 0x500;
+    int64_t rc = call_brk(wanted);
+    /* mm_set_brk() returns 0 on success but writes the NEW break through
+     * *result; the dispatcher publishes *result, so the syscall answers
+     * with the new break (classic brk() semantics) rather than with
+     * mm_set_brk()'s return code. */
+    assert_eq((int64_t)wanted, rc);
+    /* mm->end_brk is owned by mm_set_brk(); the dispatcher must reach it
+     * through that call, so the break really moved. */
+    assert_eq(wanted, fixture_mm.end_brk);
+}
+
+static void test_sys_brk_below_start_brk_is_rejected(void)
+{
+    TEST_SUITE("SYS_brk — request below start_brk is rejected, break untouched");
+
+    dispatch_setup_mm(USER_CODE_ADDR + 0x1000);
+
+    uint64_t before = fixture_mm.end_brk;
+    int64_t rc = call_brk(fixture_mm.start_brk - 1);
+    assert_eq((int64_t)-EINVAL, rc);
+    assert_eq(before, fixture_mm.end_brk);
+}
+
+static void test_sys_brk_above_heap_limit_is_rejected(void)
+{
+    TEST_SUITE("SYS_brk — request above the heap limit is rejected, break untouched");
+
+    dispatch_setup_mm(USER_CODE_ADDR + 0x1000);
+
+    uint64_t before = fixture_mm.end_brk;
+    int64_t rc = call_brk(HEAP_LIMIT + 1);
+    assert_eq((int64_t)-ENOMEM, rc);
+    assert_eq(before, fixture_mm.end_brk);
+}
+
+static void test_sys_brk_without_address_space_is_rejected(void)
+{
+    TEST_SUITE("SYS_brk — a task without an address space is rejected");
+
+    dispatch_setup_mm(USER_CODE_ADDR + 0x1000);
+    brk_stub_set_mm(NULL);
+
+    int64_t rc = call_brk(0);
+    assert_eq((int64_t)-ENOMEM, rc);
+}
+
+/* ── Test list ─────────────────────────────────────────────── */
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_query_returns_current, mock_reset_all, test_brk_query_returns_current, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_query_with_null_result_pointer, mock_reset_all, test_brk_query_with_null_result_pointer, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_lower_bound_returns_einval, mock_reset_all, test_brk_lower_bound_returns_einval, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_upper_bound_returns_enomem, mock_reset_all, test_brk_upper_bound_returns_enomem, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_same_page_growth_no_new_pte, mock_reset_all, test_brk_same_page_growth_no_new_pte, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_multipage_growth_each_page_zeroed, mock_reset_all, test_brk_multipage_growth_each_page_zeroed, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_grow_rejects_foreign_page, mock_reset_all, test_brk_grow_rejects_foreign_page, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_grow_rejects_foreign_stash, mock_reset_all, test_grow_rejects_foreign_stash, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_multipage_growth_flushes_tlb, mock_reset_all, test_brk_multipage_growth_flushes_tlb, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_shrink_release_after_flush, mock_reset_all, test_brk_shrink_release_after_flush, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_shrink_tail_ref_until_sync, mock_reset_all, test_brk_shrink_tail_ref_until_sync, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_oom_on_second_page_rolls_back, mock_reset_all, test_brk_oom_on_second_page_rolls_back, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_log_alloc_fail_returns_enomem, mock_reset_all, test_brk_log_alloc_fail_returns_enomem, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_partial_new_leaf_fail_preserves_old_leaf, mock_reset_all, test_brk_partial_new_leaf_fail_preserves_old_leaf, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_shrink_across_page_releases_leaves, mock_reset_all, test_brk_shrink_across_page_releases_leaves, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_shrink_partial_tail_zeros, mock_reset_all, test_brk_shrink_partial_tail_zeros, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_shrink_partial_tail_privatizes_cow, mock_reset_all, test_brk_shrink_partial_tail_privatizes_cow, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_shrink_shared_tail_oom_preserves_state, mock_reset_all, test_brk_shrink_shared_tail_oom_preserves_state, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_shrink_release_cow_last_ref_frees, mock_reset_all, test_brk_shrink_release_cow_last_ref_frees, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_regrowth_returns_zeroed_pages, mock_reset_all, test_brk_regrowth_returns_zeroed_pages, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_grow_then_shrink_preserves_cow_refs, mock_reset_all, test_brk_grow_then_shrink_preserves_cow_refs, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_brk_result_set_on_success, mock_reset_all, test_brk_result_set_on_success, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_sys_brk_query_publishes_current_break, mock_reset_all, test_sys_brk_query_publishes_current_break, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_sys_brk_grow_publishes_new_break, mock_reset_all, test_sys_brk_grow_publishes_new_break, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_sys_brk_below_start_brk_is_rejected, mock_reset_all, test_sys_brk_below_start_brk_is_rejected, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_sys_brk_above_heap_limit_is_rejected, mock_reset_all, test_sys_brk_above_heap_limit_is_rejected, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_sys_brk_without_address_space_is_rejected, mock_reset_all, test_sys_brk_without_address_space_is_rejected, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

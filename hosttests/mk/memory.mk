@@ -110,11 +110,6 @@ $(TEST_BLD)/brk_stubs.o: $(TEST_MOCK)/brk/brk_stubs.c \
 	$(HOST_CC) $(BRK_HOST_CFLAGS) -c $< -o $@
 
 
-# test_brk_pages — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_brk-pages = $(BRK_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_brk-pages = $(TEST_BLD)/brk_brk_production.o $(TEST_BLD)/vm_area_brk_production.o $(TEST_BLD)/user_vm_fault_brk_production.o $(TEST_BLD)/user_vm_cow_brk_production.o $(TEST_BLD)/user_vm_heap_brk_production.o $(TEST_BLD)/user_resident_production.o $(MOCK_PROFILE_mm-brk)
-
-
 # SYS_brk dispatcher: the production syscall TU is linked so the
 # delegation contract is observed by running it, not by grepping it.
 $(TEST_BLD)/sys_mm_production.o: $(TESTS_DIR)/kernel/syscall/sys_mm.c \
@@ -126,10 +121,9 @@ $(TEST_BLD)/sys_mm_production.o: $(TESTS_DIR)/kernel/syscall/sys_mm.c \
 	$(HOST_CC) $(BRK_HOST_CFLAGS) -c $< -o $@
 
 
-# test_sys_brk_dispatch — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_sys-brk-dispatch = $(BRK_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_sys-brk-dispatch = $(TEST_BLD)/sys_mm_production.o $(TEST_BLD)/brk_brk_production.o $(TEST_BLD)/vm_area_brk_production.o $(TEST_BLD)/user_vm_fault_brk_production.o $(TEST_BLD)/user_vm_cow_brk_production.o $(TEST_BLD)/user_vm_heap_brk_production.o $(TEST_BLD)/user_resident_production.o $(MOCK_PROFILE_mm-brk)
-
+# Aggregated brk pages + SYS_brk dispatch suite (@os01-test link: brk-suite)
+LINK_CFLAGS_brk-suite = $(BRK_HOST_CFLAGS) $(LIBC_INC)
+LINK_GROUP_brk-suite = $(TEST_BLD)/sys_mm_production.o $(TEST_BLD)/brk_brk_production.o $(TEST_BLD)/vm_area_brk_production.o $(TEST_BLD)/user_vm_fault_brk_production.o $(TEST_BLD)/user_vm_cow_brk_production.o $(TEST_BLD)/user_vm_heap_brk_production.o $(TEST_BLD)/user_resident_production.o $(MOCK_PROFILE_mm-brk)
 
 # Protected ranges
 PRANGES_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \

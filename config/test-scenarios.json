@@ -621,7 +621,7 @@
       "owner": "host",
       "component": "memory",
       "behavior": "brk",
-      "trigger": "host runner invokes test_brk_pages.elf",
+      "trigger": "host runner invokes test_brk_suite.elf",
       "assertions": [
         "test_brk_pages passes all internal assertions"
       ],
@@ -630,9 +630,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_brk_pages.c",
-        "selector": "test_brk_pages",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_brk_suite.c",
+        "selector": "test_brk_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_brk_query_returns_current"
       },
       "supporting": [],
       "overlap_decision": {
@@ -10940,7 +10941,7 @@
       "owner": "host",
       "component": "memory",
       "behavior": "brk",
-      "trigger": "host runner links the production SYS_brk dispatcher TU and invokes sys_mm_dispatch()",
+      "trigger": "host runner invokes test_brk_suite.elf",
       "assertions": [
         "the SYS_brk case delegates to mm_set_brk() instead of writing mm->end_brk behind mm_set_brk's back",
         "the SYS_brk case publishes the break mm_set_brk() stored, not the requested address",
@@ -10954,9 +10955,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_sys_brk_dispatch.c",
-        "selector": "test_sys_brk_dispatch",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_brk_suite.c",
+        "selector": "test_brk_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_sys_brk_query_publishes_current_break"
       },
       "supporting": [],
       "overlap_decision": {
