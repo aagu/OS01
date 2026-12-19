@@ -113,13 +113,14 @@ $(TEST_BLD)/devfs_vfs_production.o: $(TESTS_DIR)/kernel/fs/devfs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VFS_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_vfs_fs_registry.o: $(TEST_CASES)/test_vfs_fs_registry.c \
+$(TEST_BLD)/test_vfs_devfs_suite.o: $(TEST_CASES)/test_vfs_devfs_suite.c \
 		$(TESTS_DIR)/kernel/include/fs/vfs.h \
+		$(TESTS_DIR)/kernel/include/fs/devfs.h \
 		$(TEST_MOCK)/vfs_test_runtime.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_vfs_fs_registry.elf: $(TEST_BLD)/test_vfs_fs_registry.o \
+$(TEST_BLD)/test_vfs_devfs_suite.elf: $(TEST_BLD)/test_vfs_devfs_suite.o \
 		$(TEST_BLD)/vfs_production.o \
 		$(TEST_BLD)/dcache_production.o \
 		$(TEST_BLD)/ext2_production.o \
@@ -129,61 +130,7 @@ $(TEST_BLD)/test_vfs_fs_registry.elf: $(TEST_BLD)/test_vfs_fs_registry.o \
 		$(TEST_BLD)/serial_sink_stub.o \
 		$(TEST_BLD)/rwlock.o \
 		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-$(TEST_BLD)/test_vfs_iops_fops.o: $(TEST_CASES)/test_vfs_iops_fops.c \
-		$(TESTS_DIR)/kernel/include/fs/vfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_vfs_iops_fops.elf: $(TEST_BLD)/test_vfs_iops_fops.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-$(TEST_BLD)/test_vfs_mount_tree.o: $(TEST_CASES)/test_vfs_mount_tree.c \
-		$(TESTS_DIR)/kernel/include/fs/vfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_vfs_mount_tree.elf: $(TEST_BLD)/test_vfs_mount_tree.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-$(TEST_BLD)/test_vfs_dcache.o: $(TEST_CASES)/test_vfs_dcache.c \
-		$(TESTS_DIR)/kernel/include/fs/vfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_vfs_dcache.elf: $(TEST_BLD)/test_vfs_dcache.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=kmalloc -o $@ $^
 
 # ELF layout validator
 ELF_LAYOUT_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
@@ -530,49 +477,6 @@ $(TEST_BLD)/test_devfs_input_dispatch.o: $(TEST_CASES)/test_devfs_input_dispatch
 	$(HOST_CC) $(POLL_HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/test_devfs_input_dispatch.elf: $(TEST_BLD)/test_devfs_input_dispatch.o $(POLL_PRODUCTION_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-$(TEST_BLD)/test_devfs_capacity.o: $(TEST_CASES)/test_devfs_capacity.c \
-		$(TESTS_DIR)/kernel/include/fs/vfs.h \
-		$(TESTS_DIR)/kernel/include/fs/devfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_devfs_capacity.elf: $(TEST_BLD)/test_devfs_capacity.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
-	$(HOST_CC) -Wl,--gc-sections -Wl,--wrap=kmalloc -o $@ $^
-
-# ── ARCH-11: devfs sub-directory hierarchy ─────────────────────
-#
-# The case drives the PRODUCTION devfs tree: multi-component
-# registration paths, per-level lookup and readdir, and the path
-# validation rules.
-$(TEST_BLD)/test_devfs_hierarchy.o: $(TEST_CASES)/test_devfs_hierarchy.c \
-		$(TESTS_DIR)/kernel/include/fs/vfs.h \
-		$(TESTS_DIR)/kernel/include/fs/devfs.h \
-		$(TEST_MOCK)/vfs_test_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VFS_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_devfs_hierarchy.elf: $(TEST_BLD)/test_devfs_hierarchy.o \
-		$(TEST_BLD)/vfs_production.o \
-		$(TEST_BLD)/dcache_production.o \
-		$(TEST_BLD)/ext2_production.o \
-		$(TEST_BLD)/fat_production.o \
-		$(TEST_BLD)/tmpfs_production.o \
-		$(TEST_BLD)/devfs_vfs_production.o \
-		$(TEST_BLD)/serial_sink_stub.o \
-		$(TEST_BLD)/rwlock.o \
-		$(LIBC_OBJS) $(MOCK_OBJS)
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 # ── ARCH-10 Task 6: NOFILE soft limit at descriptor installation ──
