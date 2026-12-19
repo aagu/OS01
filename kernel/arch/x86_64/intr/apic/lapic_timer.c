@@ -135,11 +135,7 @@ void lapic_timer_calibrate(void)
 
 bool lapic_timer_start(uint32_t freq_hz)
 {
-    if ((KTEST_FAILPOINT("boot.irq_time.bsp_lapic_fail")
-#ifdef X86_BOOT_IRQ_TIME_BSP_LAPIC_FAIL
-         || 1
-#endif
-        ) && cpu_id() == 0) {
+    if (KTEST_FAILPOINT("boot.irq_time.bsp_lapic_fail") && cpu_id() == 0) {
         /* Isolated matrix: the BSP handoff attempt fails (PIT fallback);
          * AP starts (cpu_id != 0) are unaffected. */
         lapic_write(LAPIC_LVT_TIMER, LVT_MASK);

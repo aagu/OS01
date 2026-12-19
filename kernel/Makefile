@@ -407,50 +407,26 @@ endif
 # kernel/selftest/boot_irq_time_fixture.c is compiled ONLY for the
 # boot-irq-time fault variants; the normal build never links the
 # fixture (no fixture symbol, no marker string).
-ifneq ($(findstring X86_BOOT_IRQ_TIME_TEST=rtc-timeout,$(KERNEL_EXTRA_CFLAGS)),)
-KERNEL_BOOT2_IRQ_TIME_FLAGS := -DX86_BOOT_IRQ_TIME_TEST=1 -DX86_BOOT_IRQ_TIME_RTC_TIMEOUT=1 -DX86_BOOT_IRQ_TIME_FORCE_RTC=1
-else ifneq ($(findstring X86_BOOT_IRQ_TIME_TEST=force-rtc,$(KERNEL_EXTRA_CFLAGS)),)
-KERNEL_BOOT2_IRQ_TIME_FLAGS := -DX86_BOOT_IRQ_TIME_TEST=1 -DX86_BOOT_IRQ_TIME_FORCE_RTC=1
-else ifneq ($(findstring X86_BOOT_IRQ_TIME_TEST=bsp-lapic-fail,$(KERNEL_EXTRA_CFLAGS)),)
-KERNEL_BOOT2_IRQ_TIME_FLAGS := -DX86_BOOT_IRQ_TIME_TEST=1 -DX86_BOOT_IRQ_TIME_BSP_LAPIC_FAIL=1
-else ifneq ($(findstring X86_BOOT_IRQ_TIME_TEST=unsafe-open,$(KERNEL_EXTRA_CFLAGS)),)
-KERNEL_BOOT2_IRQ_TIME_FLAGS := -DX86_BOOT_IRQ_TIME_TEST=1 -DX86_BOOT_IRQ_TIME_UNSAFE_OPEN=1
-else
 KERNEL_BOOT2_IRQ_TIME_FLAGS :=
-endif
-ifneq ($(strip $(KERNEL_BOOT2_IRQ_TIME_FLAGS)),)
-# (ALL_CFLAGS is redefined below — the flag fold happens in the
-# DRIVER_MODEL_FAULT block area after that definition.)
-KERNEL_BOOT2_FIXTURE_C_SOURCES := selftest/boot_irq_time_fixture.c
-else
 KERNEL_BOOT2_FIXTURE_C_SOURCES :=
-endif
 
 # ── BOOT-3 failure policy fixture ───────────────────────────
-BOOT_FAILURE_CASE ?=
-ifneq ($(strip $(BOOT_FAILURE_CASE)),)
+# Driven at runtime by KTEST_FAILPOINT("boot.failure.*") in selftest builds.
+ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
 KERNEL_BOOT3_FIXTURE_C_SOURCES := selftest/boot_failure_fixture.c
-KERNEL_BOOT3_FLAGS := -DBOOT_FAILURE_CASE=\"$(BOOT_FAILURE_CASE)\"
 else
 KERNEL_BOOT3_FIXTURE_C_SOURCES :=
-KERNEL_BOOT3_FLAGS :=
 endif
+KERNEL_BOOT3_FLAGS :=
 
 # ── BOOT-4 stage contract fixture ───────────────────────────
-BOOT_CONTRACT_CASE ?=
-ifneq ($(strip $(BOOT_CONTRACT_CASE)),)
+# Driven at runtime by KTEST_FAILPOINT("boot.contract.*") in selftest builds.
+ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
 KERNEL_BOOT4_FIXTURE_C_SOURCES := selftest/boot_contract_fixture.c
-ifeq ($(BOOT_CONTRACT_CASE),reverse)
-KERNEL_BOOT4_FLAGS := -DBOOT_CONTRACT_TEST=reverse -DBOOT_CONTRACT_CASE_REVERSE=1
-else ifeq ($(BOOT_CONTRACT_CASE),missing)
-KERNEL_BOOT4_FLAGS := -DBOOT_CONTRACT_TEST=missing -DBOOT_CONTRACT_CASE_MISSING=1
-else ifeq ($(BOOT_CONTRACT_CASE),cycle)
-KERNEL_BOOT4_FLAGS := -DBOOT_CONTRACT_TEST=cycle -DBOOT_CONTRACT_CASE_CYCLE=1
-endif
 else
 KERNEL_BOOT4_FIXTURE_C_SOURCES :=
-KERNEL_BOOT4_FLAGS :=
 endif
+KERNEL_BOOT4_FLAGS :=
 
 # ── BOOT-5 scheduler and services fixture ───────────────────
 BOOT_SERVICES_CASE ?=

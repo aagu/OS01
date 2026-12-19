@@ -145,13 +145,8 @@ int rtc_pie_calibrate(uint64_t *tsc_hz_out, uint64_t *lapic_hz_out)
     rtc_pie_count = 0;
     rtc_pie_done = false;
     cmos_write(RTC_CMOS_REG_STATUS_B, (uint8_t)((save_b & (uint8_t)~(RTC_B_AIE | RTC_B_UIE)) | RTC_B_PIE));
-    if (!KTEST_FAILPOINT("boot.irq_time.rtc_timeout")
-#ifdef X86_BOOT_IRQ_TIME_RTC_TIMEOUT
-        && 0
-#endif
-    ) {
+    if (!KTEST_FAILPOINT("boot.irq_time.rtc_timeout"))
         irq_unmask(rtc_gsi);   /* rtc-timeout keeps the route masked */
-    }
     arch_local_irq_enable();          /* controlled window: IF=1 */
 
     /* ── 4. Foreground acquire wait: raw TSC + bounded pause budget. ── */

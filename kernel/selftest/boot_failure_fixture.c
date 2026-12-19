@@ -11,10 +11,6 @@
 #include <string.h>
 #include <errno.h>
 
-#ifndef BOOT_FAILURE_CASE
-#define BOOT_FAILURE_CASE "none"
-#endif
-
 static bool site_fired = false;
 static bool in_stdio_win = false;
 static int stdio_alloc_count = 0;
@@ -38,7 +34,7 @@ static const char *boot3_active_case(void)
     if (KTEST_FAILPOINT("boot.failure.stdio"))           return "stdio";
     if (KTEST_FAILPOINT("boot.failure.init"))            return "init";
     if (KTEST_FAILPOINT("boot.failure.child-fds"))       return "child-fds";
-    return BOOT_FAILURE_CASE;
+    return "none";
 }
 
 bool boot3_test_fail_site(const char *site)

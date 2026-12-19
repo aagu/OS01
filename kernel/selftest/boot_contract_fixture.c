@@ -28,11 +28,7 @@ static int boot4_noop_init(void)
 
 void boot4_test_register(void)
 {
-    if (KTEST_FAILPOINT("boot.contract.reverse")
-#if defined(BOOT_CONTRACT_CASE_REVERSE)
-        || 1
-#endif
-    ) {
+    if (KTEST_FAILPOINT("boot.contract.reverse")) {
         log_info("[boot-4-test] variant=boot-contract-reverse\n");
         register_subsys_deps("boot4-consumer", boot4_reverse_consumer_init,
                              SUBSYS_PHASE_DEVICE_IRQ, 0,
@@ -42,11 +38,7 @@ void boot4_test_register(void)
         return;
     }
 
-    if (KTEST_FAILPOINT("boot.contract.missing")
-#if defined(BOOT_CONTRACT_CASE_MISSING)
-        || 1
-#endif
-    ) {
+    if (KTEST_FAILPOINT("boot.contract.missing")) {
         log_info("[boot-4-test] variant=boot-contract-missing\n");
         register_subsys_deps("boot4-consumer", boot4_noop_init,
                              SUBSYS_PHASE_DEVICE_IRQ, 0,
@@ -54,11 +46,7 @@ void boot4_test_register(void)
         return;
     }
 
-    if (KTEST_FAILPOINT("boot.contract.cycle")
-#if defined(BOOT_CONTRACT_CASE_CYCLE)
-        || 1
-#endif
-    ) {
+    if (KTEST_FAILPOINT("boot.contract.cycle")) {
         log_info("[boot-4-test] variant=boot-contract-cycle\n");
         register_subsys_deps("boot4-consumer", boot4_noop_init,
                              SUBSYS_PHASE_DEVICE_IRQ, 0,
