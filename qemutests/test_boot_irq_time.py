@@ -465,12 +465,12 @@ class BuildContractStatic(unittest.TestCase):
                 runs = [step.get("run", "")
                         for step in workflow["jobs"]["full-matrix-x86"].get("steps", [])]
                 self.assertTrue(
-                    any("SUITE=boot-irq-time" in run for run in runs),
-                    "夜间 full-matrix-x86 必须跑 boot-irq-time")
+                    any("SUITE=boot-x86" in run for run in runs),
+                    "夜间 full-matrix-x86 必须跑 boot-x86")
             else:
                 # 没有 PyYAML 时退回对 CI 配置的结构断言（CI 配置不是
                 # 生产源码，属于允许的「配置元数据」）。
-                self.assertIn("SUITE=boot-irq-time", text)
+                self.assertIn("SUITE=boot-x86", text)
 
     def test_fixture_only_in_variants(self) -> None:
         """BOOT-2 夹具已迁至运行时 KTEST_FAILPOINT，正常构建不得挂旧夹具源或目标文件。"""
@@ -507,7 +507,7 @@ class BuildContractStatic(unittest.TestCase):
 
     def test_catalog_and_scenarios_registered(self) -> None:
         self.assertRegex(_read("mk/generated/test-dispatch.mk"),
-                         r"(?m)^boot-irq-time\tx86_64-clang\tx86-qemu\t")
+                         r"(?m)^boot-x86\tx86_64-clang\tx86-qemu\t")
         proc = subprocess.run(
             [sys.executable, "-m", "unittest", "qemutests.test_suite_catalog"],
             cwd=_ROOT, capture_output=True, text=True, timeout=600)

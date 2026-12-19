@@ -82,27 +82,7 @@
       "timing": "strict"
     },
     {
-      "suite": "boot-contract",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "boot-failure",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "boot-irq-time",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "boot-lifecycle",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "boot-services",
+      "suite": "boot-x86",
       "tier": "nightly",
       "timing": "strict"
     },

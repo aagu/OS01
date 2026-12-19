@@ -481,15 +481,11 @@ jobs:
           make test-qemu SUITE=monitor
           ( tolerant_suite make test-qemu SUITE=terminal-present ) || true
           make test-qemu SUITE=intr-x86
-          make test-qemu SUITE=boot-lifecycle
+          make test-qemu SUITE=boot-x86
           # Doom E2E suite (nightly/manual): requires external IWAD asset bridge
           if [ -n "$DOOM_IWAD_PATH" ]; then
             make DOOM_TEST=1 test-qemu SUITE=doom
           fi
-          make test-qemu SUITE=boot-irq-time
-          make test-qemu SUITE=boot-failure
-          make test-qemu SUITE=boot-contract
-          make test-qemu SUITE=boot-services
           # P4 Task 12: dynamic-SMP high-core acceptance (16/65 CPUs).
           make test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="16 65"
           # P4 Task 12b: product-image last-CPU user task (spec §4.1 item 5).

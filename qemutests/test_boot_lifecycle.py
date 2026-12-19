@@ -631,18 +631,18 @@ class BuildContractStatic(unittest.TestCase):
     def test_run_mk_registers_suite(self) -> None:
         """suite 必须登记在派发表里，并且真的会被派发。"""
         suites = _make_var("TEST_QEMU_DELEGATED_SUITES").split()
-        self.assertIn("boot-lifecycle", suites)
+        self.assertIn("boot-x86", suites)
         # 派发入口必须由同一个变量驱动：干跑一次 test-qemu。
-        proc = _root_make("test-qemu", "SUITE=boot-lifecycle",
+        proc = _root_make("test-qemu", "SUITE=boot-x86",
                           target="test-qemu")
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-        self.assertIn("SUITE=boot-lifecycle", proc.stdout)
+        self.assertIn("SUITE=boot-x86", proc.stdout)
 
     def test_catalog_entry_registered(self) -> None:
         """suite 必须登记在生成的派发目录里（生成物 = 目录元数据）。"""
         text = _read("mk/generated/test-dispatch.mk")
-        self.assertRegex(text, r"(?m)^boot-lifecycle\tx86_64-clang\tx86-qemu\t",
-                         "boot-lifecycle must be in the suite catalog")
+        self.assertRegex(text, r"(?m)^boot-x86\tx86_64-clang\tx86-qemu\t",
+                         "boot-x86 must be in the suite catalog")
 
     def test_suite_catalog_test_expects_entry(self) -> None:
         """suite 目录校验必须真的认得这个条目（跑它，而不是读它的源码）。"""
@@ -671,11 +671,11 @@ class BuildContractStatic(unittest.TestCase):
             job = workflow["jobs"]["full-matrix-x86"]
             self.assertGreaterEqual(job.get("timeout-minutes", 0), 20)
             runs = [step.get("run", "") for step in job.get("steps", [])]
-            self.assertTrue(any("SUITE=boot-lifecycle" in run for run in runs),
-                            "夜间 full-matrix-x86 必须跑 boot-lifecycle")
+            self.assertTrue(any("SUITE=boot-x86" in run for run in runs),
+                            "夜间 full-matrix-x86 必须跑 boot-x86")
             return
         # 没有 PyYAML 时退回对 CI 配置的结构断言（CI 配置不是生产源码）。
-        self.assertIn("SUITE=boot-lifecycle", text)
+        self.assertIn("SUITE=boot-x86", text)
         self.assertRegex(text, r"timeout-minutes:\s*([2-9]\d|[1-9]\d{2,})")
 
 
