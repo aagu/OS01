@@ -360,6 +360,12 @@ $(TEST_BLD)/test_pmm_reservation_suite.o: $(TEST_CASES)/test_pmm_reservation_sui
 $(TEST_BLD)/test_pmm_reservation_suite.elf: $(TEST_BLD)/test_pmm_reservation_suite.o $(LINK_GROUP_pmm-reservation-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_pmm-reservation-suite) -o $@ $^
 
+$(TEST_BLD)/test_pmm_slab_lock_suite.o: $(TEST_CASES)/test_pmm_slab_lock_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pmm-slab-lock-suite)),$(LINK_CFLAGS_pmm-slab-lock-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_pmm_slab_lock_suite.elf: $(TEST_BLD)/test_pmm_slab_lock_suite.o $(LINK_GROUP_pmm-slab-lock-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_pmm-slab-lock-suite) -o $@ $^
+
 $(TEST_BLD)/test_poll_signal_classification.o: $(TEST_CASES)/test_poll_signal_classification.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll)),$(LINK_CFLAGS_poll),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

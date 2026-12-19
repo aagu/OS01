@@ -9326,19 +9326,6 @@
       "requires": []
     },
     {
-      "id": "test_pmm_basic",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_pmm_basic.c",
-      "subject": "hosttests/cases/test_pmm_basic.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_pmm_boot_reservation",
       "layer": "host",
       "subsystem": "memory",
@@ -9385,6 +9372,28 @@
       ],
       "source": "hosttests/cases/test_pmm_reservation_suite.c",
       "subject": "pmm-reservation-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_pmm_slab_lock_suite",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "pmm-slab-lock-suite",
+      "subcases": [
+        "test_pmm_alloc_one",
+        "test_pmm_alloc_distinct",
+        "test_pmm_alloc_all",
+        "test_pmm_bits_map",
+        "test_slab_lock_path_no_inline_asm_tokens",
+        "test_slab_lock_path_uses_arch_irq_api"
+      ],
+      "source": "hosttests/cases/test_pmm_slab_lock_suite.c",
+      "subject": "pmm-slab-lock-suite",
       "scope": "core",
       "requires": []
     },
@@ -9912,19 +9921,6 @@
       "scenarios": [],
       "source": "hosttests/cases/test_slab_layout_compute.c",
       "subject": "hosttests/cases/test_slab_layout_compute.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_slab_lock_path",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_slab_lock_path.c",
-      "subject": "hosttests/cases/test_slab_lock_path.c",
       "scope": "core",
       "requires": []
     },
