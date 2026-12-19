@@ -12,15 +12,18 @@
 extern "C" {
 #endif
 
-#define WM_MAX_CLIENTS         16u
-#define WM_CLIENT_RX_CAP       8192u
-#define WM_CLIENT_TX_CAP       16384u
-#define WM_PENDING_RELEASE_CAP 16u
-#define WM_WIN_DAMAGE_CAP      64u
-#define WM_SERVER_MAX_RX_FDS   16u
+#define WM_MAX_CLIENTS             16u
+#define WM_CLIENT_RX_CAP           8192u
+#define WM_CLIENT_V2_RX_CAP        (72u * 1024u)
+#define WM_CLIENT_TX_CAP           16384u
+#define WM_CLIENT_MAX_INLINE_BYTES (64u * 1024u * 1024u)
+#define WM_PENDING_RELEASE_CAP     16u
+#define WM_WIN_DAMAGE_CAP          64u
+#define WM_SERVER_MAX_RX_FDS       16u
 
 typedef struct wm_shm_slot {
     bool     mapped;
+    bool     is_inline;
     uint32_t buffer_gen;
     uint32_t width;
     uint32_t height;
@@ -49,6 +52,7 @@ typedef struct wm_rx_fd {
 
 typedef struct wm_client_conn {
     bool       in_use;
+    bool       is_tcp;
     bool       greeted;
     bool       drop_requested;
     bool       kq_registered;
@@ -57,7 +61,10 @@ typedef struct wm_client_conn {
     uint32_t   peer_pid;
     uint32_t   capabilities;
     uint8_t    rx_buf[WM_CLIENT_RX_CAP];
+    uint8_t   *v2_rx_buf;
+    size_t     v2_rx_cap;
     size_t     rx_len;
+    uint64_t   inline_bytes_total;
     wm_rx_fd_t rx_fds[WM_SERVER_MAX_RX_FDS];
     size_t     rx_fd_count;
     uint8_t    tx_buf[WM_CLIENT_TX_CAP];
@@ -67,6 +74,9 @@ typedef struct wm_client_conn {
 typedef struct wm_server {
     int                listen_fd;
     char               sock_path[128];
+    int                tcp_listen_fd;
+    uint16_t           tcp_listen_port;
+    char               tcp_bind_addr[64];
     wm_scene_t         scene;
     wm_client_conn_t   clients[WM_MAX_CLIENTS];
     wm_win_shm_state_t win_shm[WM_MAX_WINDOWS];
@@ -78,10 +88,12 @@ typedef struct wm_server {
 
 void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h);
 int wm_server_listen(wm_server_t *srv, const char *sock_path);
+int wm_server_listen_tcp(wm_server_t *srv, const char *host_port);
 void wm_server_shutdown(wm_server_t *srv);
 
-/* Accept all pending connections from listen_fd (non-blocking). */
+/* Accept all pending connections from listen_fd / tcp_listen_fd (non-blocking). */
 void wm_server_accept_pending(wm_server_t *srv);
+void wm_server_accept_tcp_pending(wm_server_t *srv);
 
 /* Read and process incoming frames from client[idx]. */
 void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx);

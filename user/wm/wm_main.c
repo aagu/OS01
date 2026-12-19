@@ -26,7 +26,8 @@
 
 #define WM_UDATA_LISTEN ((void *)(uintptr_t)0xFFFF0001u)
 #define WM_UDATA_KBD    ((void *)(uintptr_t)0xFFFF0002u)
-#define WM_UDATA_MOUSE  ((void *)(uintptr_t)0xFFFF0003u)
+#define WM_UDATA_MOUSE      ((void *)(uintptr_t)0xFFFF0003u)
+#define WM_UDATA_TCP_LISTEN ((void *)(uintptr_t)0xFFFF0004u)
 
 #define WM_MAX_CHANGES  (4u + 2u * WM_MAX_CLIENTS)
 #define WM_MAX_EVENTS   (8u + 2u * WM_MAX_CLIENTS)
@@ -232,6 +233,7 @@ static int wm_kq_sync_clients(wm_server_t *srv, struct kevent *changes, int cap)
 int main(int argc, char **argv)
 {
     const char *sock_path = WM_DEFAULT_SOCKET_PATH;
+    const char *listen_tcp = NULL;
     const char *probe_nonce = NULL;
     const char *exec_cmd = NULL;
     const char *wallpaper_path = WM_DEFAULT_WALLPAPER_PATH;
@@ -242,6 +244,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
             sock_path = argv[++i];
+        } else if (strcmp(argv[i], "--listen-tcp") == 0 && i + 1 < argc) {
+            listen_tcp = argv[++i];
         } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
             probe_nonce = argv[++i];
         } else if (strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
@@ -340,6 +344,20 @@ int main(int argc, char **argv)
         gfx_close(gfx);
         return 1;
     }
+    if (listen_tcp && listen_tcp[0] != '\0') {
+        if (wm_server_listen_tcp(&srv, listen_tcp) != 0) {
+            fprintf(stderr, "wm: listen-tcp on '%s' failed (errno=%d)\n", listen_tcp, errno);
+            wm_server_shutdown(&srv);
+            gfx_unbind_input(gfx);
+            if (mouse_fd >= 0) {
+                close(mouse_fd);
+            }
+            close(kbd_fd);
+            gfx_release(gfx);
+            gfx_close(gfx);
+            return 1;
+        }
+    }
 
     int kq = kqueue();
     if (kq < 0) {
@@ -355,10 +373,14 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    struct kevent init_ev[6];
+    struct kevent init_ev[7];
     int ninit = 0;
     EV_SET(&init_ev[ninit++], (uintptr_t)srv.listen_fd, EVFILT_READ,
            EV_ADD, 0, 0, WM_UDATA_LISTEN);
+    if (srv.tcp_listen_fd >= 0) {
+        EV_SET(&init_ev[ninit++], (uintptr_t)srv.tcp_listen_fd, EVFILT_READ,
+               EV_ADD, 0, 0, WM_UDATA_TCP_LISTEN);
+    }
     EV_SET(&init_ev[ninit++], (uintptr_t)kbd_fd, EVFILT_READ,
            EV_ADD, 0, 0, WM_UDATA_KBD);
     if (mouse_fd >= 0) {
@@ -501,6 +523,8 @@ int main(int argc, char **argv)
             }
             if (ev->udata == WM_UDATA_LISTEN) {
                 wm_server_accept_pending(&srv);
+            } else if (ev->udata == WM_UDATA_TCP_LISTEN) {
+                wm_server_accept_tcp_pending(&srv);
             } else if (ev->udata == WM_UDATA_KBD) {
                 drain_keyboard(kbd_fd, &ps2, &srv.scene);
                 immediate_present = true;
