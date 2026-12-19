@@ -136,7 +136,13 @@ def test_arch10_capacity(tester) -> bool:
     """Entry point for qemutests/run_test.py dispatch."""
     image = getattr(tester, "disk_img", None)
     firmware = getattr(tester, "firmware", None)
-    smp = getattr(tester, "smp", 1)
+    # TestRunner leaves ``smp`` as None unless the suite passed an explicit
+    # SMP= override; the resolved value (kwarg > QEMU_SMP > default) lives
+    # in ``_effective_smp`` and is validated at module load.
+    smp = getattr(tester, "smp", None)
+    if smp is None:
+        smp = getattr(tester, "_effective_smp", 1)
+    smp = int(smp)
 
     if not image or not firmware:
         print("[arch10-capacity] ERROR: missing disk_img or firmware in tester", file=sys.stderr)

@@ -2661,5 +2661,15 @@ print("SCRIPT_MODE_OK", os.path.basename(target))
         self._assert_script_mode_imports("qemutests/driver_matrix_run.py")
 
 
+class RunnerFirmwareContractTests(unittest.TestCase):
+    """Suite dispatch helpers read tester.firmware (e.g. arch10-capacity)."""
+
+    def test_runner_exposes_module_firmware(self) -> None:
+        rt = _import_run_test()
+        tester = rt.TestRunner(disk_img="/tmp/fake-disk.img")
+        self.assertEqual(tester.firmware, rt.OVMF_FIRMWARE)
+        self.assertTrue(tester.firmware)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

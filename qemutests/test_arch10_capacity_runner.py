@@ -183,6 +183,54 @@ class TestCapacityRunner(unittest.TestCase):
             self.assertEqual(normal_img.read_text(), "NORMAL_IMAGE_DATA")
 
 
+class TestCapacityDispatch(unittest.TestCase):
+    """The run_test.py dispatch entry must feed the runner's resolved fields."""
+
+    def _tester(self, image, firmware, *, smp=None, effective_smp="1",
+                timeout=120):
+        class _Tester:
+            pass
+        tester = _Tester()
+        tester.disk_img = image
+        tester.firmware = firmware
+        tester.smp = smp
+        tester._effective_smp = effective_smp
+        tester.timeout = timeout
+        return tester
+
+    def test_dispatch_uses_effective_smp_and_firmware(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            img = Path(tmpdir) / "test_disk.img"
+            fw = Path(tmpdir) / "OVMF.fd"
+            img.touch()
+            fw.touch()
+            tester = self._tester(str(img), str(fw), smp=None,
+                                  effective_smp="2", timeout=77)
+            passed = cap.CapacityResult(passed=True)
+            with mock.patch.object(cap, "run_arch10_capacity",
+                                   return_value=passed) as run:
+                self.assertTrue(cap.test_arch10_capacity(tester))
+            kwargs = run.call_args.kwargs
+            self.assertEqual(kwargs["image_path"], str(img))
+            self.assertEqual(kwargs["firmware_path"], str(fw))
+            self.assertEqual(kwargs["smp"], 2)
+            self.assertEqual(kwargs["timeout"], 77)
+
+    def test_dispatch_prefers_explicit_smp(self):
+        tester = self._tester("img", "fw", smp=3, effective_smp="2")
+        passed = cap.CapacityResult(passed=True)
+        with mock.patch.object(cap, "run_arch10_capacity",
+                               return_value=passed) as run:
+            self.assertTrue(cap.test_arch10_capacity(tester))
+        self.assertEqual(run.call_args.kwargs["smp"], 3)
+
+    def test_dispatch_requires_firmware(self):
+        tester = self._tester("img", None, effective_smp="1")
+        with mock.patch.object(cap, "run_arch10_capacity") as run:
+            self.assertFalse(cap.test_arch10_capacity(tester))
+        run.assert_not_called()
+
+
 class TestBuildVariantIsolation(unittest.TestCase):
     """Test build variant rejection and directory isolation."""
 

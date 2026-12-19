@@ -131,6 +131,10 @@ class TestRunner:
                  smp=None, qemu_smp=None,
                  session_factory=None, suite="phase-0"):
         self.disk_img = disk_img
+        # The x86 UEFI firmware is resolved once at module load (see
+        # OVMF_FIRMWARE above) and exposed on the runner so suite dispatch
+        # helpers (e.g. arch10-capacity) don't have to re-read the env.
+        self.firmware = OVMF_FIRMWARE
         self.timeout = timeout
         self.extra_qemu_args = list(extra_qemu_args) if extra_qemu_args else []
         self.snapshot = snapshot
