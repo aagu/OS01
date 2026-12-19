@@ -2,7 +2,7 @@
 //
 // Two cases, each compiled into its OWN kernel/image variant:
 //
-//   X86_INTR_FAULT_TEST_BP  — a kernel-mode `int3` that reaches the
+//   x86.intr_fault.bp  — a kernel-mode `int3` that reaches the
 //       ORIGINAL #BP fatal handler
 //       (kernel/arch/x86_64/intr/trap.c::x86_handle_int3).  A resume
 //       label sits IMMEDIATELY AFTER the int3, so the saved RIP of the
@@ -10,7 +10,7 @@
 //       runner resolves the label from the VARIANT ELF symbol table
 //       and never from a hardcoded address.
 //
-//   X86_INTR_FAULT_TEST_NMI — the guest arms and waits; the runner
+//   x86.intr_fault.nmi — the guest arms and waits; the runner
 //       injects a REAL hardware NMI over QMP `inject-nmi`.  The wait
 //       path holds NO lock the fatal path takes (see the lock-free
 //       output helpers below): an injected NMI that landed inside the
@@ -24,11 +24,14 @@
 
 #include <stdint.h>
 
+#include <selftest/ktest.h>
 #include <core/printk.h>
 #include <driver/serial.h>
 #include <percpu/percpu.h>
 
 #include <arch/x86_64/intr_fault_probe.h>
+
+#if defined(OS01_SELFTEST)
 
 #ifndef OS01_STRINGIFY
 #define OS01_STRINGIFY_(x) #x
@@ -146,17 +149,13 @@ static void probe_check_precondition(void)
 // CSPRNG boot message uses) — printed by the probe itself so the
 // acceptance runner can prove the running kernel IS the fault variant
 // independently of the boot messages.
-static void probe_print_variant(void)
+static void probe_print_variant(const char *variant)
 {
-#ifdef KERNEL_VARIANT_NAME
-    probe_puts("[x86-intr-fault] variant=" OS01_STRINGIFY(KERNEL_VARIANT_NAME) "\n");
-#else
-    probe_puts("[x86-intr-fault] variant=default\n");
-#endif
+    probe_puts("[x86-intr-fault] variant=");
+    probe_puts(variant);
+    probe_putc('\n');
     probe_puts("[x86-intr-fault] stage=" X86_INTR_FAULT_STAGE "\n");
 }
-
-#if defined(X86_INTR_FAULT_TEST_BP)
 
 __attribute__((noinline))
 static void bp_probe_inner(void)
@@ -186,7 +185,7 @@ static void bp_probe(void)
     // this probe can write to the UART, so the marker can never be
     // interleaved with an IRQ handler's output.
     __asm__ __volatile__("cli" ::: "memory");
-    probe_print_variant();
+    probe_print_variant("intr-x86-fault-bp");
     probe_puts("[x86-intr-fault] bp armed\n");
 
     bp_probe_middle();
@@ -199,10 +198,6 @@ static void bp_probe(void)
     }
 }
 
-#endif /* X86_INTR_FAULT_TEST_BP */
-
-#if defined(X86_INTR_FAULT_TEST_NMI)
-
 __attribute__((noinline))
 static void nmi_probe(void)
 {
@@ -214,7 +209,7 @@ static void nmi_probe(void)
     // this probe can write to the UART, and no IRQ handler can take
     // the logger lock while the injected NMI may land.
     __asm__ __volatile__("cli" ::: "memory");
-    probe_print_variant();
+    probe_print_variant("intr-x86-fault-nmi");
     probe_puts("[x86-intr-fault] nmi armed\n");
 
     // The wait path: interrupts stay disabled, no logger lock is
@@ -232,9 +227,6 @@ static void nmi_probe(void)
     }
 }
 
-#endif /* X86_INTR_FAULT_TEST_NMI */
-
-#if defined(X86_INTR_FAULT_TEST_TRACE_READ)
 #include <string.h>
 #include <arch/x86_64/unwind.h>
 #include <arch/x86_64/vmm.h>
@@ -242,7 +234,7 @@ static void nmi_probe(void)
 #include <memory/pmm.h>
 #include <memory/memory.h>
 
-uint64_t x86_trace_read_intr_returns = 0;
+extern uint64_t selftest_x86_intr_returns[];
 
 static _Noreturn void trace_read_fail(const char *reason)
 {
@@ -260,14 +252,8 @@ static void trace_read_probe(void)
     probe_check_precondition();
 
     __asm__ __volatile__("cli" ::: "memory");
-    probe_print_variant();
-    probe_puts("[exception-trace] armed arch=x86_64 case=read variant="
-#ifdef KERNEL_VARIANT_NAME
-               OS01_STRINGIFY(KERNEL_VARIANT_NAME)
-#else
-               "default"
-#endif
-               "\n");
+    probe_print_variant("intr-x86-fault-trace-read");
+    probe_puts("[exception-trace] armed arch=x86_64 case=read variant=intr-x86-fault-trace-read\n");
 
     ptbl_t active_pgd = arch_get_page_table();
     const uint64_t va = UINT64_C(1) << PAGE_PGD_SHIFT;
@@ -319,11 +305,11 @@ static void trace_read_probe(void)
     const uintptr_t sentinel1 = UINT64_C(0xfeedface12345678);
     frame.next_fp = sentinel0;
     frame.return_pc = sentinel1;
-    uint64_t before_returns = x86_trace_read_intr_returns;
+    uint64_t before_returns = selftest_x86_intr_returns[0];
 
     bool cross_ok = x86_unwind_load_pair((uintptr_t)(va + PAGE_4K_SIZE - 8), &frame);
 
-    uint64_t after_returns = x86_trace_read_intr_returns;
+    uint64_t after_returns = selftest_x86_intr_returns[0];
     if (cross_ok) {
         trace_read_fail("cross_page_unexpected_ok");
     }
@@ -340,10 +326,6 @@ static void trace_read_probe(void)
     }
 }
 
-#endif /* X86_INTR_FAULT_TEST_TRACE_READ */
-
-#if defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP)
-
 extern void x86_trace_bad_fp_trigger(void);
 
 __attribute__((noinline))
@@ -352,14 +334,8 @@ static void bad_fp_probe(void)
     probe_check_precondition();
 
     __asm__ __volatile__("cli" ::: "memory");
-    probe_print_variant();
-    probe_puts("[exception-trace] armed arch=x86_64 case=bad-fp variant="
-#ifdef KERNEL_VARIANT_NAME
-               OS01_STRINGIFY(KERNEL_VARIANT_NAME)
-#else
-               "default"
-#endif
-               "\n");
+    probe_print_variant("intr-x86-fault-trace-bad-fp");
+    probe_puts("[exception-trace] armed arch=x86_64 case=bad-fp variant=intr-x86-fault-trace-bad-fp\n");
 
     x86_trace_bad_fp_trigger();
 
@@ -369,19 +345,17 @@ static void bad_fp_probe(void)
     }
 }
 
-#endif /* X86_INTR_FAULT_TEST_TRACE_BAD_FP */
-
 void x86_intr_fault_probe_run(void)
 {
-#if defined(X86_INTR_FAULT_TEST_BP)
-    bp_probe();
-#elif defined(X86_INTR_FAULT_TEST_NMI)
-    nmi_probe();
-#elif defined(X86_INTR_FAULT_TEST_TRACE_READ)
-    trace_read_probe();
-#elif defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP)
-    bad_fp_probe();
-#else
-#error "fault_probe.c compiled without a probe-selection macro"
-#endif
+    if (KTEST_FAILPOINT("x86.intr_fault.bp")) {
+        bp_probe();
+    } else if (KTEST_FAILPOINT("x86.intr_fault.nmi")) {
+        nmi_probe();
+    } else if (KTEST_FAILPOINT("x86.intr_fault.trace_read")) {
+        trace_read_probe();
+    } else if (KTEST_FAILPOINT("x86.intr_fault.trace_bad_fp")) {
+        bad_fp_probe();
+    }
 }
+
+#endif /* OS01_SELFTEST */

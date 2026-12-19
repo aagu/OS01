@@ -35,16 +35,8 @@ endif
 ifneq ($(strip $(AARCH64_USER_RUNTIME_TEST)),)
 $(error AARCH64_USER_RUNTIME_TEST='$(AARCH64_USER_RUNTIME_TEST)' is aarch64-only; the x86_64 profile must not select the user-runtime variant)
 endif
-# ── Isolated destructive dispatch probe (Task 5, spec §9.3) ──────
-# The probe-selection MACRO arrives through KERNEL_EXTRA_CFLAGS — the
-# channel that already crosses the controlled sub-make boundary
-# (mk/project.mk's OS01_SUBMAKE_ALLOWED).  The variant slug is derived
-# from that SAME macro, so the kernel build dir, the kernel artifact
-# and the image dir can never disagree with the compiled probe.
-#
-# The macro NAME (not the whole flag) is matched, so the spelling stays
-# identical to the C sources' `#if defined(X86_INTR_FAULT_TEST_BP)`.
-X86_INTR_FAULT_CASE := $(if $(findstring X86_INTR_FAULT_TEST_BP,$(KERNEL_EXTRA_CFLAGS)),bp,$(if $(findstring X86_INTR_FAULT_TEST_NMI,$(KERNEL_EXTRA_CFLAGS)),nmi,$(if $(findstring X86_INTR_FAULT_TEST_TRACE_READ,$(KERNEL_EXTRA_CFLAGS)),trace-read,$(if $(findstring X86_INTR_FAULT_TEST_TRACE_BAD_FP,$(KERNEL_EXTRA_CFLAGS)),trace-bad-fp,))))
+# X86 intr-x86 fault probes retired — use KTEST_FAILPOINT("x86.intr_fault.*").
+X86_INTR_FAULT_CASE :=
 # BOOT-1 CPU-lifecycle fault matrix retired — uses KTEST_FAILPOINT("boot.lifecycle.*").
 X86_SMP_BOOT_CASE :=
 # BOOT-2 early-IRQ/time fault matrix: same macro-derived case (the

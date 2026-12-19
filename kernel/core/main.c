@@ -32,7 +32,8 @@ _Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_SIZE,
 #include <init/userspace.h>   // kernel_start_userspace
 #endif
 
-#if defined(X86_INTR_FAULT_TEST_BP) || defined(X86_INTR_FAULT_TEST_NMI) || defined(X86_INTR_FAULT_TEST_TRACE_READ) || defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP)
+#if defined(OS01_SELFTEST) && defined(__x86_64__)
+#include <selftest/ktest.h>
 #include <arch/x86_64/intr_fault_probe.h>   // x86_intr_fault_probe_run
 #endif
 
@@ -120,9 +121,14 @@ int kernel_main(const struct boot_context *bootctx)
     // ═══ 5.2. Seed the CSPRNG pool ════════════════════════════
     random_init(arch_boot_context_virt(bootctx));
 
-#if defined(X86_INTR_FAULT_TEST_BP) || defined(X86_INTR_FAULT_TEST_NMI) || defined(X86_INTR_FAULT_TEST_TRACE_READ) || defined(X86_INTR_FAULT_TEST_TRACE_BAD_FP)
-    x86_intr_fault_probe_run();
-    for (;;) arch_cpu_halt();
+#if defined(OS01_SELFTEST) && defined(__x86_64__)
+    if (KTEST_FAILPOINT("x86.intr_fault.bp") ||
+        KTEST_FAILPOINT("x86.intr_fault.nmi") ||
+        KTEST_FAILPOINT("x86.intr_fault.trace_read") ||
+        KTEST_FAILPOINT("x86.intr_fault.trace_bad_fp")) {
+        x86_intr_fault_probe_run();
+        for (;;) arch_cpu_halt();
+    }
 #endif
 
 #if OS01_HAS_VFS
