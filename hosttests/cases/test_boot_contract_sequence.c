@@ -146,6 +146,12 @@ void arch_boot_percpu(void)
     trace_record("arch_boot_percpu");
 }
 
+int ktest_config_init_early(const void *bootctx)
+{
+    (void)bootctx;
+    trace_record("ktest_config_init_early");
+    return 0;
+}
 int ktest_config_init(void) { return 0; }
 void virtio_console_init(void) {}
 void pvpanic_init(void) {}
@@ -322,6 +328,7 @@ static void test_normal_sequence_order(void)
 
     /* Verify complete order */
     int idx_early = trace_find("arch_early_init");
+    int idx_ktest_early = trace_find("ktest_config_init_early");
     int idx_mem = trace_find("arch_boot_memory");
     int idx_preselftest = trace_find("arch_pre_subsys_selftest");
     int idx_ctrl = trace_find("arch_boot_controllers");
@@ -339,7 +346,8 @@ static void test_normal_sequence_order(void)
     int idx_task = trace_find("kernel_start_userspace");
 
     assert_true(idx_early >= 0);
-    assert_true(idx_mem > idx_early);
+    assert_true(idx_ktest_early > idx_early);
+    assert_true(idx_mem > idx_ktest_early);
     assert_true(idx_preselftest > idx_mem);
     assert_true(idx_ctrl > idx_preselftest);
     assert_true(idx_percpu > idx_ctrl);

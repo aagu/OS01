@@ -1389,6 +1389,92 @@ static void capture_boot_time(struct boot_context *ctx)
     }
 }
 
+static uint16_t ktest_bswap16(uint16_t x)
+{
+    return (uint16_t)((x << 8) | (x >> 8));
+}
+
+static uint32_t ktest_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
+
+static uint16_t ktest_be16(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static int ktest_str_eq_n(const char *a, const char *b, size_t max_len)
+{
+    for (size_t i = 0; i < max_len; i++) {
+        if (a[i] != b[i])
+            return 0;
+        if (a[i] == '\0')
+            return 1;
+    }
+    return 1;
+}
+
+static void capture_ktest_config(struct boot_context *ctx,
+                                 const void *fdt_blob, uint32_t fdt_size)
+{
+    uint64_t fw_base = 0u, fw_size = 0u;
+    if (!aarch64_fdt_find_fw_cfg_mmio(fdt_blob, fdt_size, &fw_base, &fw_size))
+        return;
+
+    volatile uint16_t *sel_reg = (volatile uint16_t *)(uintptr_t)(fw_base + 0x08u);
+    volatile uint8_t *data_reg = (volatile uint8_t *)(uintptr_t)(fw_base + 0x00u);
+
+    *sel_reg = ktest_bswap16(0x0000u); /* FW_CFG_SIGNATURE */
+    char sig[4];
+    for (int i = 0; i < 4; i++)
+        sig[i] = (char)*data_reg;
+    if (!(sig[0] == 'Q' && sig[1] == 'E' && sig[2] == 'M' && sig[3] == 'U'))
+        return;
+
+    *sel_reg = ktest_bswap16(0x0019u); /* FW_CFG_FILE_DIR */
+    uint8_t cnt_raw[4];
+    for (int i = 0; i < 4; i++)
+        cnt_raw[i] = *data_reg;
+    uint32_t count = ktest_be32(cnt_raw);
+    if (count > 256u)
+        count = 256u;
+
+    uint16_t f_sel = 0u;
+    uint32_t f_size = 0u;
+    int found = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint8_t ent[64];
+        for (int j = 0; j < 64; j++)
+            ent[j] = *data_reg;
+        if (!found && ktest_str_eq_n((const char *)(ent + 8), "opt/os01/test", 56)) {
+            f_size = ktest_be32(ent);
+            f_sel = ktest_be16(ent + 4);
+            found = 1;
+        }
+    }
+    if (!found || f_size == 0u)
+        return;
+
+    struct boot_ktest_config_info info;
+    memset(&info, 0, sizeof(info));
+    uint32_t to_read = (f_size < (BOOT_KTEST_CONFIG_MAX - 1u))
+                           ? f_size
+                           : (BOOT_KTEST_CONFIG_MAX - 1u);
+    *sel_reg = ktest_bswap16(f_sel);
+    for (uint32_t i = 0; i < to_read; i++)
+        info.data[i] = (char)*data_reg;
+    info.data[to_read] = '\0';
+    info.len = to_read;
+    info.reserved = 0u;
+
+    if (aarch64_boot_ext_append(ctx, BOOT_EXT_A64_KTEST_CONFIG, 1u, 0u,
+                                &info, sizeof(info)) != BOOT_EXT_OK) {
+        uefi_puts("UEFI-A64: warn: failed to append ktest config boot_ext\r\n");
+    }
+}
+
 efi_status_t arch_fill_firmware(struct boot_context *ctx,
                                 const struct uefi_boot_config *config,
                                 const struct uefi_boot_devpath_view *devpath)
@@ -1462,6 +1548,8 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
     }
 
     capture_boot_time(ctx);
+    if (config && config->platform == UEFI_BOOT_PLATFORM_QEMU_VIRT)
+        capture_ktest_config(ctx, (const void *)(uintptr_t)fdt_phys, fdt_size);
     status = capture_entropy(ctx);
     return status;
 }

@@ -20,8 +20,9 @@ struct ktest_case {
             .fn = (_fn), \
         }
 
-/* Runtime configuration loaded from QEMU fw_cfg (opt/os01/test) or cmdline. */
+/* Runtime configuration loaded from QEMU fw_cfg (opt/os01/test) or boot_ext. */
 int ktest_config_parse(const char *str);
+int ktest_config_init_early(const void *bootctx);
 int ktest_config_init(void);
 void ktest_config_reset(void);
 
@@ -36,6 +37,15 @@ int ktest_expect_panic(void);
 
 /* Returns the configured suite selector (or NULL if none). */
 const char *ktest_suite_filter(void);
+
+/* Returns the configured case selector (or NULL if none). */
+const char *ktest_case_filter(void);
+
+/* Returns the configured parameter string (or NULL if none). */
+const char *ktest_param_value(void);
+
+/* Returns 1 if configuration was loaded from early/late fw_cfg or boot_ext. */
+int ktest_config_is_loaded(void);
 
 /* KTEST_FAILPOINT(name):
  *   In production builds (!OS01_SELFTEST && !OS01_TEST_FAULT && !OS01_HOST_TEST),

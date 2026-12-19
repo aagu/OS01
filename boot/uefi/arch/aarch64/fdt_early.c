@@ -807,3 +807,115 @@ enum aarch64_fdt_scan_result aarch64_fdt_boot_scan(
 
     return AARCH64_FDT_SCAN_OK;
 }
+
+bool aarch64_fdt_find_fw_cfg_mmio(const void *blob, uint32_t size,
+                                  uint64_t *base_out, uint64_t *size_out)
+{
+    const uint8_t *bytes = (const uint8_t *)blob;
+    struct fdt_header_info hdr;
+    struct fdt_ancestry an;
+    uint32_t off;
+    unsigned depth = 0;
+
+    if (!base_out || !size_out || !fdt_validate_header(bytes, size, &hdr))
+        return false;
+    *base_out = 0u;
+    *size_out = 0u;
+
+    for (unsigned i = 0; i < sizeof(an); ++i)
+        ((uint8_t *)&an)[i] = 0;
+    an.address_cells[0] = 2u;
+    an.size_cells[0] = 1u;
+
+    off = hdr.off_struct;
+    while (off + 4u <= hdr.struct_end) {
+        uint32_t tok = load_be32(bytes + off);
+        off += 4u;
+
+        if (tok == FDT_BEGIN_NODE) {
+            uint32_t name_start = off;
+            while (off < hdr.struct_end && bytes[off] != 0)
+                off++;
+            if (off >= hdr.struct_end)
+                return false;
+            (void)name_start;
+            off = (off + 4u) & ~3u;
+            depth++;
+            if (depth > FDT_MAX_DEPTH)
+                return false;
+            an.address_cells[depth] = an.address_cells[depth - 1];
+            an.size_cells[depth] = an.size_cells[depth - 1];
+            an.compatible[depth] = NULL;
+            an.compat_len[depth] = 0;
+            an.reg[depth] = NULL;
+            an.reg_len[depth] = 0;
+            an.ranges[depth] = NULL;
+            an.ranges_len[depth] = 0;
+            an.has_ranges[depth] = false;
+            an.status[depth] = NULL;
+            an.status_len[depth] = 0;
+        } else if (tok == FDT_PROP) {
+            if (off + 8u > hdr.struct_end)
+                return false;
+            uint32_t plen = load_be32(bytes + off);
+            uint32_t nameoff = load_be32(bytes + off + 4u);
+            off += 8u;
+            if (off + plen > hdr.struct_end || hdr.off_strings + nameoff >= size)
+                return false;
+            const uint8_t *pname = bytes + hdr.off_strings + nameoff;
+            const uint8_t *plim = bytes + size;
+            const uint8_t *pval = bytes + off;
+            if (depth > 0) {
+                if (prop_name_is(pname, plim, "#address-cells") && plen == 4u)
+                    an.address_cells[depth] = load_be32(pval);
+                else if (prop_name_is(pname, plim, "#size-cells") && plen == 4u)
+                    an.size_cells[depth] = load_be32(pval);
+                else if (prop_name_is(pname, plim, "compatible")) {
+                    an.compatible[depth] = pval;
+                    an.compat_len[depth] = plen;
+                } else if (prop_name_is(pname, plim, "reg")) {
+                    an.reg[depth] = (const uint32_t *)(const void *)pval;
+                    an.reg_len[depth] = plen;
+                } else if (prop_name_is(pname, plim, "ranges")) {
+                    an.ranges[depth] = (const uint32_t *)(const void *)pval;
+                    an.ranges_len[depth] = plen;
+                    an.has_ranges[depth] = true;
+                } else if (prop_name_is(pname, plim, "status")) {
+                    an.status[depth] = pval;
+                    an.status_len[depth] = plen;
+                }
+            }
+            off = (off + plen + 3u) & ~3u;
+        } else if (tok == FDT_END_NODE) {
+            if (depth == 0)
+                return false;
+            if (depth >= 2u && an.compatible[depth] &&
+                compat_matches(an.compatible[depth], an.compat_len[depth],
+                               "qemu,fw-cfg-mmio") &&
+                node_is_enabled(an.status[depth], an.status_len[depth]) &&
+                an.reg[depth]) {
+                unsigned ac = an.address_cells[depth - 1];
+                unsigned sc = an.size_cells[depth - 1];
+                uint32_t need = (ac + sc) * 4u;
+                if (ac >= 1u && ac <= 2u && sc >= 1u && sc <= 2u &&
+                    an.reg_len[depth] >= need) {
+                    uint64_t addr = load_be_cells(an.reg[depth], ac);
+                    uint64_t rsz = load_be_cells(an.reg[depth] + ac, sc);
+                    if (rsz >= 0x10u && to_cpu_pa_legacy(&an, depth, rsz, &addr)) {
+                        *base_out = addr;
+                        *size_out = rsz;
+                        return true;
+                    }
+                }
+            }
+            depth--;
+        } else if (tok == FDT_NOP) {
+            continue;
+        } else if (tok == FDT_END) {
+            break;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}

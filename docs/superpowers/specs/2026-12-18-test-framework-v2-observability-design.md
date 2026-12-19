@@ -1,5 +1,7 @@
 # OS01 测试框架 v2：多维观测与防漂移架构设计规范（TEST-1）
 
+> **键名勘误说明（TEST-2）**：本文部分历史段落写作 `opt/os01.test`，代码与后续规范统一以 **`opt/os01/test`** 为唯一 `fw_cfg` 键名。
+
 > **日期**：2026-12-18　**状态**：已修订（v2.1，已吸收源码级评审意见并并入运行时故障注入与用例编写约束）　**基准**：`feat/wb1-kqueue-event-driven-wm` (`b6c2e27`)
 > **关联规范**：[`docs/testing/testing-policy.md`](../../testing/testing-policy.md) · [`docs/testing/sched-tick-serial-tear.md`](../../testing/sched-tick-serial-tear.md) · [`docs/superpowers/specs/2026-11-14-test-framework-design.md`](2026-11-14-test-framework-design.md)
 

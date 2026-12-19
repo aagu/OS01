@@ -88,6 +88,8 @@ int kernel_main(const struct boot_context *bootctx)
         }
     }
 
+    ktest_config_init_early(bootctx);
+
     // ═══ 2. Memory subsystem ═════════════════════════════════
     arch_boot_memory(bootctx);
 
