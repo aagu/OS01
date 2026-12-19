@@ -1,12 +1,260 @@
 /* @os01-test
- * id: test_aarch64_fdt_early
+ * id: test_boot_loader_suite
  * layer: host
  * subsystem: boot
  * timing: strict
- * tier: nightly
- * link: aarch64-fdt-early
- * scenarios: [boot.uefi.fdt_early.default]
+ * tier: pr
+ * link: boot-loader-suite
+ * scenarios: [boot.lma.validate_elf, boot.uefi.fdt_early.default, boot.uefi.config]
  */
+/* ── Aggregated from test_aarch64_boot_elf.c ── */
+/* AArch64 UEFI kernel-ELF validator, two layout instances (LMA Task 2).
+ *
+ * The production boot/uefi/arch/aarch64/elf.c is compiled TWICE from the
+ * same source: once with the default layout (0x40000000, exporting
+ * aarch64_elf_validate / aarch64_page_interval) and once with the
+ * relocated layout (AARCH64_BOOT_BLOCK_BASE=0x42000000, compile-time
+ * renamed to aarch64_elf_validate_alt / aarch64_page_interval_alt).
+ * One fixture builder emits synthetic ET_EXEC images from explicit
+ * expected addresses — the test never derives addresses from the
+ * production macros, so a stale default in loader.h cannot satisfy it.
+ *
+ * The default instance only accepts the valid default ELF. The alt
+ * instance accepts its valid relocated ELF and rejects one
+ * representative per invalid class: entry mismatch (the only class
+ * with a dedicated error category), a 3-byte file entry (incomplete
+ * instruction), a non-executable boot segment, a segment below the
+ * LMA, a broken high-half VMA/PA relation, and a segment whose
+ * memsz rounds past the handoff window.
+ */
+#include "test_framework.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "../../boot/uefi/arch/aarch64/loader.h"
+
+/* The relocated instance is the same production source compiled with
+ * -DAARCH64_BOOT_BLOCK_BASE=0x42000000 and renamed exports. */
+int aarch64_elf_validate_alt(const void *image, uint64_t image_size,
+                             uint64_t *entry_out);
+int aarch64_page_interval_alt(uint64_t paddr, uint64_t memsz,
+                              uint64_t *start_out, uint64_t *pages_out);
+
+#define FIXTURE_PAGE_OFFSET UINT64_C(0xffff000000000000)
+#define FIXTURE_DEFAULT_BASE UINT64_C(0x40000000)
+#define FIXTURE_ALT_BASE    UINT64_C(0x42000000)
+
+#define FIX_EHDR_SIZE 64
+#define FIX_PHOFF     FIX_EHDR_SIZE
+#define FIX_PHENTSIZE 56
+#define FIX_PAYLOAD   0x400
+#define FIX_MAX_SEGS  6
+#define FIX_BUF_SIZE  (FIX_PHOFF + FIX_MAX_SEGS * 0x1000 + FIX_PAYLOAD)
+
+struct fixture_seg {
+    uint32_t flags;
+    uint64_t vaddr;
+    uint64_t paddr;
+    uint64_t filesz;
+    uint64_t memsz;
+};
+
+struct elf_fixture {
+    uint64_t entry;
+    struct fixture_seg segs[FIX_MAX_SEGS];
+    uint16_t seg_count;
+};
+
+static void fill_valid_fixture(struct elf_fixture *f, uint64_t base)
+{
+    uint64_t entry = base + UINT64_C(0x80000);
+    uint64_t boot_block_end = base + UINT64_C(0x1000000);
+
+    memset(f, 0, sizeof(*f));
+    f->entry = entry;
+    f->seg_count = 4;
+    /* Identity boot segment: PF_R|PF_W|PF_X, 4-byte entry instruction
+     * fully covered by p_filesz. */
+    f->segs[0].flags = UINT32_C(7);
+    f->segs[0].vaddr = entry;
+    f->segs[0].paddr = entry;
+    f->segs[0].filesz = 8;
+    f->segs[0].memsz = 0x1000;
+    /* Two byte-disjoint segments sharing one allocation page. */
+    f->segs[1].flags = UINT32_C(5);
+    f->segs[1].vaddr = FIXTURE_PAGE_OFFSET + entry + UINT64_C(0x1000);
+    f->segs[1].paddr = entry + UINT64_C(0x1000);
+    f->segs[1].filesz = 0x800;
+    f->segs[1].memsz = 0x800;
+    f->segs[2].flags = UINT32_C(6);
+    f->segs[2].vaddr = FIXTURE_PAGE_OFFSET + entry + UINT64_C(0x1800);
+    f->segs[2].paddr = entry + UINT64_C(0x1800);
+    f->segs[2].filesz = 0x800;
+    f->segs[2].memsz = 0x800;
+    /* Final page abuts boot_block_end exactly (legal boundary). */
+    f->segs[3].flags = UINT32_C(6);
+    f->segs[3].vaddr = FIXTURE_PAGE_OFFSET + (boot_block_end - UINT64_C(0x1000));
+    f->segs[3].paddr = boot_block_end - UINT64_C(0x1000);
+    f->segs[3].filesz = 0x1000;
+    f->segs[3].memsz = 0x1000;
+}
+
+static void put_le16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void put_le32(uint8_t *p, uint32_t v)
+{
+    int i;
+    for (i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static void put_le64(uint8_t *p, uint64_t v)
+{
+    int i;
+    for (i = 0; i < 8; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static size_t build_elf(const struct elf_fixture *f, uint8_t *buf)
+{
+    uint16_t i;
+
+    memset(buf, 0, FIX_BUF_SIZE);
+    /* ELF64 little-endian ET_EXEC AArch64 header. */
+    buf[0] = 0x7f;
+    buf[1] = 'E';
+    buf[2] = 'L';
+    buf[3] = 'F';
+    buf[4] = 2;  /* ELFCLASS64 */
+    buf[5] = 1;  /* ELFDATA2LSB */
+    buf[6] = 1;  /* EV_CURRENT */
+    put_le16(buf + 16, 2);   /* e_type = ET_EXEC */
+    put_le16(buf + 18, 183); /* e_machine = EM_AARCH64 */
+    put_le32(buf + 20, 1);   /* e_version */
+    put_le64(buf + 24, f->entry);
+    put_le64(buf + 32, FIX_PHOFF);
+    put_le16(buf + 52, FIX_EHDR_SIZE);
+    put_le16(buf + 54, FIX_PHENTSIZE);
+    put_le16(buf + 56, f->seg_count);
+    for (i = 0; i < f->seg_count; i++) {
+        uint8_t *ph = buf + FIX_PHOFF + (size_t)i * FIX_PHENTSIZE;
+        uint64_t off = FIX_PAYLOAD + (uint64_t)i * 0x1000;
+
+        put_le32(ph + 0, 1);            /* p_type = PT_LOAD */
+        put_le32(ph + 4, f->segs[i].flags);
+        put_le64(ph + 8, off);          /* p_offset */
+        put_le64(ph + 16, f->segs[i].vaddr);
+        put_le64(ph + 24, f->segs[i].paddr);
+        put_le64(ph + 32, f->segs[i].filesz);
+        put_le64(ph + 40, f->segs[i].memsz);
+        put_le64(ph + 48, 0x1000);      /* p_align */
+    }
+    return FIX_PAYLOAD + (size_t)f->seg_count * 0x1000;
+}
+
+/* Two call entries, one per linked production instance. */
+static int validate_default(const void *image, uint64_t size, uint64_t *entry)
+{
+    return aarch64_elf_validate(image, size, entry);
+}
+
+static int validate_alt(const void *image, uint64_t size, uint64_t *entry)
+{
+    return aarch64_elf_validate_alt(image, size, entry);
+}
+
+static void expect_valid(int (*validate)(const void *, uint64_t, uint64_t *),
+                         const struct elf_fixture *f, uint64_t expect_entry)
+{
+    uint8_t buf[FIX_BUF_SIZE];
+    size_t size = build_elf(f, buf);
+    uint64_t entry = 0;
+
+    assert_eq(0, validate(buf, (uint64_t)size, &entry));
+    assert_eq(expect_entry, entry);
+}
+
+static void expect_reject(int (*validate)(const void *, uint64_t, uint64_t *),
+                          const struct elf_fixture *f)
+{
+    uint8_t buf[FIX_BUF_SIZE];
+    size_t size = build_elf(f, buf);
+    uint64_t entry = 0;
+
+    assert_true(validate(buf, (uint64_t)size, &entry) != 0);
+}
+
+static void test_default_layout_valid_elf(void)
+{
+    struct elf_fixture f;
+
+    fill_valid_fixture(&f, FIXTURE_DEFAULT_BASE);
+    expect_valid(validate_default, &f, FIXTURE_DEFAULT_BASE + UINT64_C(0x80000));
+}
+
+static void test_alt_layout_valid_elf(void)
+{
+    struct elf_fixture f;
+
+    fill_valid_fixture(&f, FIXTURE_ALT_BASE);
+    expect_valid(validate_alt, &f, FIXTURE_ALT_BASE + UINT64_C(0x80000));
+}
+
+static void test_alt_layout_rejections(void)
+{
+    struct elf_fixture f;
+    int rc;
+    uint8_t buf[FIX_BUF_SIZE];
+    size_t size;
+    uint64_t entry;
+
+    /* Entry mismatch: the only class with a dedicated error category. */
+    fill_valid_fixture(&f, FIXTURE_ALT_BASE);
+    f.entry = FIXTURE_DEFAULT_BASE + UINT64_C(0x80000);
+    size = build_elf(&f, buf);
+    rc = validate_alt(buf, (uint64_t)size, &entry);
+    assert_true(rc != 0);
+#ifdef AARCH64_ELF_ERR_ENTRY_MISMATCH
+    assert_eq(AARCH64_ELF_ERR_ENTRY_MISMATCH, rc);
+#endif
+
+    /* The 4-byte entry instruction only partly provided by the file. */
+    fill_valid_fixture(&f, FIXTURE_ALT_BASE);
+    f.segs[0].filesz = 3;
+    expect_reject(validate_alt, &f);
+
+    /* Boot segment without PF_X. */
+    fill_valid_fixture(&f, FIXTURE_ALT_BASE);
+    f.segs[0].flags = UINT32_C(6);
+    expect_reject(validate_alt, &f);
+
+    /* A second identity segment below the LMA. */
+    fill_valid_fixture(&f, FIXTURE_ALT_BASE);
+    f.seg_count = 5;
+    f.segs[4].flags = UINT32_C(7);
+    f.segs[4].vaddr = FIXTURE_ALT_BASE;
+    f.segs[4].paddr = FIXTURE_ALT_BASE;
+    f.segs[4].filesz = 0x100;
+    f.segs[4].memsz = 0x100;
+    expect_reject(validate_alt, &f);
+
+    /* High-half VMA/PA relation broken. */
+    fill_valid_fixture(&f, FIXTURE_ALT_BASE);
+    f.segs[1].vaddr += UINT64_C(0x1000);
+    expect_reject(validate_alt, &f);
+
+    /* p_memsz rounds past the handoff window. */
+    fill_valid_fixture(&f, FIXTURE_ALT_BASE);
+    f.segs[3].memsz = 0x2000;
+    expect_reject(validate_alt, &f);
+}
+
+/* ── Aggregated from test_aarch64_fdt_early.c ── */
 /* AArch64 loader early-MMIO FDT walker (boot/uefi/arch/aarch64/
  * fdt_early.c) — derives the early console PA and the 2 MiB Device
  * window from the firmware FDT (roadmap P2 hardcode item: head.S
@@ -670,26 +918,168 @@ static void test_fdt_boot_scan_rpi5_firmware_mode_and_partial_ranges(void)
                                     UINT64_C(0x1f00030000), &out));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_fdt_early_qemu_virt_shape),
-    TEST_ENTRY(test_fdt_early_gic_only),
-    TEST_ENTRY(test_fdt_early_uart_only),
-    TEST_ENTRY(test_fdt_early_unaligned_base_snapped_down),
-    TEST_ENTRY(test_fdt_early_no_match),
-    TEST_ENTRY(test_fdt_early_far_apart_devices_rejected),
-    TEST_ENTRY(test_fdt_early_one_cell_bus),
-    TEST_ENTRY(test_fdt_early_bad_magic),
-    TEST_ENTRY(test_fdt_early_truncated),
-    TEST_ENTRY(test_fdt_early_old_version),
-    TEST_ENTRY(test_fdt_early_unknown_token),
-    TEST_ENTRY(test_fdt_early_offsets_out_of_range),
-    TEST_ENTRY(test_fdt_early_unterminated_tree),
-    TEST_ENTRY(test_fdt_boot_scan_stdout_alias_and_nested_buses),
-    TEST_ENTRY(test_fdt_boot_scan_rejects_bad_stdout_and_missing_ranges),
-    TEST_ENTRY(test_fdt_boot_scan_rpi5_firmware_mode_and_partial_ranges),
-TEST_LIST_END
+/* ── Aggregated from test_uefi_boot_config.c ── */
+#include "../../boot/uefi/boot_config.h"
+#include <string.h>
 
-int main(void)
+static void test_missing_and_empty_defaults(void)
 {
-    return PAGE_TABLE_RUN_ALL_TESTS();
+    struct uefi_boot_config cfg;
+    unsigned err_line = 99u;
+
+    assert_eq(0, uefi_boot_config_parse(NULL, 0, true, &cfg, &err_line));
+    assert_eq(UEFI_BOOT_PLATFORM_AUTO, cfg.platform);
+    assert_eq(UEFI_BOOT_CONSOLE_DTB, cfg.console);
+    assert_eq(1440u, cfg.width);
+    assert_eq(900u, cfg.height);
+    assert_eq(0u, err_line);
+
+    assert_eq(0, uefi_boot_config_parse("", 0, false, &cfg, NULL));
+    assert_eq(UEFI_BOOT_PLATFORM_AUTO, cfg.platform);
+    assert_eq(UEFI_BOOT_CONSOLE_DTB, cfg.console);
+    assert_eq(1440u, cfg.width);
+    assert_eq(900u, cfg.height);
 }
+
+static void test_comments_crlf_tab_and_no_trailing_nl(void)
+{
+    static const char buf[] =
+        "# RPi5 config\r\n"
+        "  \t # indented comment\r\n"
+        "\r\n"
+        "  platform\trpi5  \r\n"
+        "console   rp1-header\t";
+    struct uefi_boot_config cfg;
+    unsigned err_line = 99u;
+
+    assert_eq(0, uefi_boot_config_parse(buf, sizeof(buf) - 1u, true, &cfg,
+                                        &err_line));
+    assert_eq(UEFI_BOOT_PLATFORM_RPI5, cfg.platform);
+    assert_eq(UEFI_BOOT_CONSOLE_RP1_HEADER, cfg.console);
+    assert_eq(1440u, cfg.width);
+    assert_eq(900u, cfg.height);
+    assert_eq(0u, err_line);
+}
+
+static void test_rp1_header_requires_explicit_rpi5(void)
+{
+    static const char only_console[] = "console rp1-header\n";
+    static const char auto_platform[] =
+        "platform auto\nconsole rp1-header\n";
+    static const char qemu_platform[] =
+        "platform qemu-virt\nconsole rp1-header\n";
+    struct uefi_boot_config cfg;
+    unsigned err_line = 0u;
+
+    assert_true(uefi_boot_config_parse(only_console, sizeof(only_console) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_true(uefi_boot_config_parse(auto_platform, sizeof(auto_platform) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_true(uefi_boot_config_parse(qemu_platform, sizeof(qemu_platform) - 1u,
+                                       true, &cfg, &err_line) < 0);
+}
+
+static void test_duplicate_console_and_platform_fail_on_aarch64(void)
+{
+    static const char dup_console[] =
+        "platform rpi5\n"
+        "console dtb\n"
+        "console rp1-header\n";
+    static const char dup_platform[] =
+        "platform qemu-virt\n"
+        "platform qemu-virt\n";
+    struct uefi_boot_config cfg;
+    unsigned err_line = 0u;
+
+    assert_true(uefi_boot_config_parse(dup_console, sizeof(dup_console) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_eq(3u, err_line);
+
+    err_line = 0u;
+    assert_true(uefi_boot_config_parse(dup_platform, sizeof(dup_platform) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_eq(2u, err_line);
+}
+
+static void test_bare_cr_embedded_nul_and_oversize(void)
+{
+    static const char bare_cr[] = "platform qemu-virt\rconsole dtb\n";
+    static const char embedded_nul[] = "platform qemu-virt\n\0console dtb\n";
+    char big[UEFI_BOOT_CONFIG_MAX_BYTES + 1u];
+    struct uefi_boot_config cfg;
+    unsigned err_line = 0u;
+
+    assert_true(uefi_boot_config_parse(bare_cr, sizeof(bare_cr) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_eq(1u, err_line);
+
+    err_line = 0u;
+    assert_true(uefi_boot_config_parse(embedded_nul, sizeof(embedded_nul) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_eq(2u, err_line);
+
+    memset(big, '#', UEFI_BOOT_CONFIG_MAX_BYTES);
+    big[UEFI_BOOT_CONFIG_MAX_BYTES] = '\n';
+    assert_true(uefi_boot_config_parse(big, sizeof(big), true, &cfg,
+                                       &err_line) < 0);
+
+    assert_eq(0, uefi_boot_config_parse(big, UEFI_BOOT_CONFIG_MAX_BYTES, true,
+                                        &cfg, &err_line));
+}
+
+static void test_unknown_keys_and_x86_resolution_rules(void)
+{
+    static const char aarch64_buf[] =
+        "kernel.arg console=ttyAMA0\n"
+        "console dtb\n"
+        "init.arg --quiet\n";
+    static const char x86_buf[] =
+        "platform rpi5\n"
+        "console rp1-header\n"
+        "resolution 800x600\n"
+        "resolution 1024x768\n"
+        "resolution 0x768\n"
+        "resolution 1024x0\n"
+        "resolution 999999999999x768\n"
+        "resolution 1280xabc\n"
+        "kernel.arg foo=bar\n";
+    struct uefi_boot_config cfg;
+
+    assert_eq(0, uefi_boot_config_parse(aarch64_buf, sizeof(aarch64_buf) - 1u,
+                                        true, &cfg, NULL));
+    assert_eq(UEFI_BOOT_PLATFORM_AUTO, cfg.platform);
+    assert_eq(UEFI_BOOT_CONSOLE_DTB, cfg.console);
+
+    assert_eq(0, uefi_boot_config_parse(x86_buf, sizeof(x86_buf) - 1u,
+                                        false, &cfg, NULL));
+    assert_eq(1024u, cfg.width);
+    assert_eq(768u, cfg.height);
+}
+
+HOST_CASE(boot_loader_suite, test_default_layout_valid_elf, NULL, test_default_layout_valid_elf, NULL)
+HOST_CASE(boot_loader_suite, test_alt_layout_valid_elf, NULL, test_alt_layout_valid_elf, NULL)
+HOST_CASE(boot_loader_suite, test_alt_layout_rejections, NULL, test_alt_layout_rejections, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_qemu_virt_shape, NULL, test_fdt_early_qemu_virt_shape, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_gic_only, NULL, test_fdt_early_gic_only, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_uart_only, NULL, test_fdt_early_uart_only, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_unaligned_base_snapped_down, NULL, test_fdt_early_unaligned_base_snapped_down, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_no_match, NULL, test_fdt_early_no_match, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_far_apart_devices_rejected, NULL, test_fdt_early_far_apart_devices_rejected, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_one_cell_bus, NULL, test_fdt_early_one_cell_bus, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_bad_magic, NULL, test_fdt_early_bad_magic, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_truncated, NULL, test_fdt_early_truncated, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_old_version, NULL, test_fdt_early_old_version, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_unknown_token, NULL, test_fdt_early_unknown_token, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_offsets_out_of_range, NULL, test_fdt_early_offsets_out_of_range, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_early_unterminated_tree, NULL, test_fdt_early_unterminated_tree, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_boot_scan_stdout_alias_and_nested_buses, NULL, test_fdt_boot_scan_stdout_alias_and_nested_buses, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_boot_scan_rejects_bad_stdout_and_missing_ranges, NULL, test_fdt_boot_scan_rejects_bad_stdout_and_missing_ranges, NULL)
+HOST_CASE(boot_loader_suite, test_fdt_boot_scan_rpi5_firmware_mode_and_partial_ranges, NULL, test_fdt_boot_scan_rpi5_firmware_mode_and_partial_ranges, NULL)
+HOST_CASE(boot_loader_suite, test_missing_and_empty_defaults, NULL, test_missing_and_empty_defaults, NULL)
+HOST_CASE(boot_loader_suite, test_comments_crlf_tab_and_no_trailing_nl, NULL, test_comments_crlf_tab_and_no_trailing_nl, NULL)
+HOST_CASE(boot_loader_suite, test_rp1_header_requires_explicit_rpi5, NULL, test_rp1_header_requires_explicit_rpi5, NULL)
+HOST_CASE(boot_loader_suite, test_duplicate_console_and_platform_fail_on_aarch64, NULL, test_duplicate_console_and_platform_fail_on_aarch64, NULL)
+HOST_CASE(boot_loader_suite, test_bare_cr_embedded_nul_and_oversize, NULL, test_bare_cr_embedded_nul_and_oversize, NULL)
+HOST_CASE(boot_loader_suite, test_unknown_keys_and_x86_resolution_rules, NULL, test_unknown_keys_and_x86_resolution_rules, NULL)
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

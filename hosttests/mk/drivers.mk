@@ -853,6 +853,14 @@ $(TEST_BLD)/uefi_boot_config.o: $(TESTS_DIR)/boot/uefi/boot_config.c \
 LINK_CFLAGS_uefi-boot-config = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC)
 LINK_GROUP_uefi-boot-config := $(TEST_BLD)/uefi_boot_config.o
 
+# Aggregated boot loader suite (@os01-test link: boot-loader-suite)
+LINK_CFLAGS_boot-loader-suite = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC)
+LINK_GROUP_boot-loader-suite := \
+    $(TEST_BLD)/aarch64_boot_elf_default.o \
+    $(TEST_BLD)/aarch64_boot_elf_alt.o \
+    $(TEST_BLD)/aarch64_fdt_early_production.o \
+    $(TEST_BLD)/uefi_boot_config.o
+
 # AArch64 UEFI boot memory & DTB window safety checks
 $(TEST_BLD)/aarch64_uefi_boot_memory.o: \
 		$(TESTS_DIR)/boot/uefi/arch/aarch64/boot_memory.c \

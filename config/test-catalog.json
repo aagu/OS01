@@ -4296,19 +4296,6 @@
       "source": "hosttests/cases/test_aarch64_boot_desc.c"
     },
     {
-      "id": "test_aarch64_boot_elf",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "boot.lma.validate_elf"
-      ],
-      "link": "aarch64-boot-elf",
-      "source": "hosttests/cases/test_aarch64_boot_elf.c"
-    },
-    {
       "id": "test_aarch64_boot_layout",
       "layer": "host",
       "subsystem": "boot",
@@ -4356,19 +4343,6 @@
       ],
       "link": "aarch64-dtb-pcie",
       "source": "hosttests/cases/test_aarch64_dtb_pcie.c"
-    },
-    {
-      "id": "test_aarch64_fdt_early",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.fdt_early.default"
-      ],
-      "link": "aarch64-fdt-early",
-      "source": "hosttests/cases/test_aarch64_fdt_early.c"
     },
     {
       "id": "test_aarch64_geni_console",
@@ -5169,6 +5143,48 @@
       "isolation": "none",
       "scenarios": [],
       "source": "qemutests/test_boot_lifecycle.py"
+    },
+    {
+      "id": "test_boot_loader_suite",
+      "layer": "host",
+      "subsystem": "boot",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "boot.lma.validate_elf",
+        "boot.uefi.fdt_early.default",
+        "boot.uefi.config"
+      ],
+      "link": "boot-loader-suite",
+      "subcases": [
+        "test_default_layout_valid_elf",
+        "test_alt_layout_valid_elf",
+        "test_alt_layout_rejections",
+        "test_fdt_early_qemu_virt_shape",
+        "test_fdt_early_gic_only",
+        "test_fdt_early_uart_only",
+        "test_fdt_early_unaligned_base_snapped_down",
+        "test_fdt_early_no_match",
+        "test_fdt_early_far_apart_devices_rejected",
+        "test_fdt_early_one_cell_bus",
+        "test_fdt_early_bad_magic",
+        "test_fdt_early_truncated",
+        "test_fdt_early_old_version",
+        "test_fdt_early_unknown_token",
+        "test_fdt_early_offsets_out_of_range",
+        "test_fdt_early_unterminated_tree",
+        "test_fdt_boot_scan_stdout_alias_and_nested_buses",
+        "test_fdt_boot_scan_rejects_bad_stdout_and_missing_ranges",
+        "test_fdt_boot_scan_rpi5_firmware_mode_and_partial_ranges",
+        "test_missing_and_empty_defaults",
+        "test_comments_crlf_tab_and_no_trailing_nl",
+        "test_rp1_header_requires_explicit_rpi5",
+        "test_duplicate_console_and_platform_fail_on_aarch64",
+        "test_bare_cr_embedded_nul_and_oversize",
+        "test_unknown_keys_and_x86_resolution_rules"
+      ],
+      "source": "hosttests/cases/test_boot_loader_suite.c"
     },
     {
       "id": "test_boot_services",
@@ -8490,19 +8506,6 @@
         "test_device_shutdown_all_order_and_filtering"
       ],
       "source": "hosttests/cases/test_udm_suite.c"
-    },
-    {
-      "id": "test_uefi_boot_config",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.config"
-      ],
-      "link": "uefi-boot-config",
-      "source": "hosttests/cases/test_uefi_boot_config.c"
     },
     {
       "id": "test_unix_socket",
