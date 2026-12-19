@@ -5391,6 +5391,44 @@
       "requires": []
     },
     {
+      "id": "test_accounting_suite",
+      "layer": "host",
+      "subsystem": "monitor",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "monitor.monitor.accounting",
+        "sched.itimer.accounting"
+      ],
+      "link": "accounting-suite",
+      "subcases": [
+        "busy_idle_and_runtime_accounting",
+        "scheduler_not_ready_drops_ticks",
+        "timer_not_started_reports_invalid",
+        "repeated_read_is_non_mutating",
+        "stop_and_restart_changes_epoch",
+        "duplicate_publish_keeps_epoch",
+        "bsp_pit_fallback_route_keeps_epoch",
+        "read_rejects_invalid_cpu",
+        "read_unenumerated_cpu_reports_offline",
+        "read_enumerated_cpu_tracks_online_flag",
+        "hot_path_locks_and_never_allocates",
+        "missing_idle_drops_ticks_and_recovers",
+        "read_copies_counters_inside_tick_writer_lock",
+        "kernel_tick_charges_stime_and_prof_only",
+        "user_tick_charges_utime_and_both_timers",
+        "idle_does_not_charge_original_task",
+        "kthread_charges_stime_only_and_never_itimer",
+        "disarmed_timers_never_underflow",
+        "periodic_reload_works_for_virt_and_prof"
+      ],
+      "source": "hosttests/cases/test_accounting_suite.c",
+      "subject": "accounting-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_ahci_lifecycle",
       "layer": "host",
       "subsystem": "drivers",
@@ -8370,20 +8408,6 @@
       "requires": []
     },
     {
-      "id": "test_itimer_accounting",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "itimer-accounting",
-      "source": "hosttests/cases/test_itimer_accounting.c",
-      "subject": "itimer-accounting",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_itimer_dispatch",
       "layer": "host",
       "subsystem": "sched",
@@ -9079,20 +9103,6 @@
       "source": "qemutests/test_mock_core_dup.py",
       "subject": "qemutests/test_mock_core_dup.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_monitor_accounting",
-      "layer": "host",
-      "subsystem": "monitor",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "monitor-accounting",
-      "source": "hosttests/cases/test_monitor_accounting.c",
-      "subject": "monitor-accounting",
-      "scope": "core",
       "requires": []
     },
     {

@@ -41,11 +41,6 @@ $(TEST_BLD)/accounting_production.o: $(TESTS_DIR)/kernel/sched/accounting.c \
 	$(HOST_CC) $(ACC_PROD_CFLAGS) -c $< -o $@
 
 
-# test_monitor_accounting — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_monitor-accounting = $(ACC_HOST_CFLAGS)
-LINK_GROUP_monitor-accounting = $(TEST_BLD)/accounting_production.o
-
-
 $(TEST_BLD)/itimer_acc_itimer.o: $(TESTS_DIR)/kernel/time/itimer.c \
 		$(TEST_MOCK)/accounting_test_runtime.h \
 		$(TESTS_DIR)/kernel/include/time/itimer.h
@@ -53,14 +48,13 @@ $(TEST_BLD)/itimer_acc_itimer.o: $(TESTS_DIR)/kernel/time/itimer.c \
 	$(HOST_CC) $(ACC_PROD_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
 
-# test_itimer_accounting — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_itimer-accounting = $(ACC_HOST_CFLAGS) -ffunction-sections -fdata-sections
-LINK_GROUP_itimer-accounting = $(TEST_BLD)/accounting_production.o $(TEST_BLD)/itimer_acc_itimer.o
-LINK_LDFLAGS_itimer-accounting = -Wl,--gc-sections
-
+# Aggregated monitor + itimer accounting suite (@os01-test link: accounting-suite)
+LINK_CFLAGS_accounting-suite = $(ACC_HOST_CFLAGS) -ffunction-sections -fdata-sections
+LINK_GROUP_accounting-suite = $(TEST_BLD)/accounting_production.o $(TEST_BLD)/itimer_acc_itimer.o
+LINK_LDFLAGS_accounting-suite = -Wl,--gc-sections
 
 .PHONY: test-monitor-accounting
-test-monitor-accounting: $(TEST_BLD)/test_monitor_accounting.elf
+test-monitor-accounting: $(TEST_BLD)/test_accounting_suite.elf
 	$<
 
 # Monitor plan Task 3: locked PMM usage snapshot.  Links the REAL

@@ -2191,7 +2191,7 @@
       "owner": "host",
       "component": "monitor",
       "behavior": "monitor",
-      "trigger": "host runner invokes test_monitor_accounting.elf",
+      "trigger": "host runner invokes test_accounting_suite.elf",
       "assertions": [
         "test_monitor_accounting passes all internal assertions"
       ],
@@ -2200,9 +2200,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_monitor_accounting.c",
-        "selector": "test_monitor_accounting",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_accounting_suite.c",
+        "selector": "test_accounting_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "busy_idle_and_runtime_accounting"
       },
       "supporting": [],
       "overlap_decision": {
@@ -10105,7 +10106,7 @@
       "owner": "host",
       "component": "sched",
       "behavior": "itimer",
-      "trigger": "host runner invokes test_itimer_accounting.elf",
+      "trigger": "host runner invokes test_accounting_suite.elf",
       "assertions": [
         "test_itimer_accounting passes all internal assertions"
       ],
@@ -10114,9 +10115,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_itimer_accounting.c",
-        "selector": "test_itimer_accounting",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_accounting_suite.c",
+        "selector": "test_accounting_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "kernel_tick_charges_stime_and_prof_only"
       },
       "supporting": [],
       "overlap_decision": {

@@ -1,47 +1,18 @@
 /* @os01-test
- * id: test_monitor_accounting
+ * id: test_accounting_suite
  * layer: host
  * subsystem: monitor
  * timing: strict
- * tier: nightly
- * link: monitor-accounting
- * scenarios: []
+ * tier: pr
+ * link: accounting-suite
+ * scenarios: [monitor.monitor.accounting, sched.itimer.accounting]
  */
 /*
- * test_monitor_accounting.c — per-CPU tick accounting
+ * test_accounting_suite.c — aggregated per-CPU tick & itimer accounting suite.
  *
- * Monitor plan Task 2 / monitor design spec §2
- * (docs/superpowers/specs/2026-10-09-monitor-design.md):
- *   - 100 idle samples + 100 busy samples → busy=idle=100 and the busy
- *     task's runtime_ticks == 100 (idle tasks never accumulate runtime);
- *   - ticks before the CPU's scheduler_ok are dropped;
- *   - a CPU whose timer start was published started=false reads
- *     valid=0 (unavailable, never 0%);
- *   - repeated reads copy without mutating;
- *   - a real stop / re-online cycle changes the epoch and resets the
- *     counters; re-publishing the same running parameters does not;
- *   - the production BSP route (LAPIC fail → PIT success publish →
- *     duplicate per-cpu-callback publish) ends valid=1 with the epoch
- *     unchanged;
- *   - an AP whose lapic_timer_start failed reads valid=0;
- *   - legal unenumerated CPU slots read online=0; enumerated slots
- *     follow the percpu online flag without resetting saved accounting;
- *   - the usage locks are really taken (irqsave spin path observed via
- *     poll_test_spinlock_acquire) and the hot path allocates nothing;
- *   - read-side counter copies occur between acquisition and release
- *     of the tick writer's lock, excluding post-release writer ticks.
- *
- * Build: the PRODUCTION kernel/sched/accounting.c is host-compiled via
- * accounting_test_runtime.h (test-controlled cpu_id()/percpu_data[]/
- * current); everything asserted here runs against that object.
- *
- * State note: the production usage[] array is static and persists
- * across sub-tests (there is no reset API), so every test works on its
- * own CPU id or reuses one with DELTAS around the operations under test.
- * CPU map: 0 = busy/idle counting, 4 = scheduler-not-ready,
- * 5 = BSP PIT-fallback route, 6 = stop/restart epoch, 7 = duplicate
- * publish, 1 = failed-AP unavailable. Online-boundary tests reuse 7
- * after an explicit timer stop/start, and read 2 without changing usage.
+ * Aggregates:
+ *   - test_monitor_accounting (13 cases)
+ *   - test_itimer_accounting  (6 cases)
  */
 
 #include "test_framework.h"
@@ -53,12 +24,18 @@
 #include <string.h>
 
 #include <sched/accounting.h>
-/* Included explicitly because the test TU does not preinclude it; the
- * production TU gets it via -include on the Makefile rule (pattern of
- * test_tlb_serial_protocol.c). */
+#include <time/itimer.h>
+#include <uapi/time.h>
 #include "../mock/accounting_test_runtime.h"
 #include "../mock/test_cpu_capacity.h"
 
+#define HOSTTEST_SUITE_ID "hosttests"
+
+/* ==================== MONITOR ACCOUNTING ==================== */
+
+/* Included explicitly because the test TU does not preinclude it; the
+ * production TU gets it via -include on the Makefile rule (pattern of
+ * test_tlb_serial_protocol.c). */
 /* ── Control surface (declared in accounting_test_runtime.h) ── */
 
 percpu_t percpu_data[TEST_MAX_CPUS];
@@ -127,11 +104,6 @@ static void reset_fixture_cpu(unsigned cpu)
     test_lock_acquires = 0;
 }
 
-void itimer_virt_prof_tick(task_t *cur, bool in_user)
-{
-    (void)cur;
-    (void)in_user;
-}
 
 /* N ticks with `cur` as the interrupted task. */
 static void run_ticks(unsigned n, task_t *cur)
@@ -547,25 +519,184 @@ TEST_FUNC(read_copies_counters_inside_tick_writer_lock) {
     assert_eq((uint64_t)9, fixture_busy.runtime_ticks);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(busy_idle_and_runtime_accounting),
-    TEST_ENTRY(scheduler_not_ready_drops_ticks),
-    TEST_ENTRY(timer_not_started_reports_invalid),
-    TEST_ENTRY(repeated_read_is_non_mutating),
-    TEST_ENTRY(stop_and_restart_changes_epoch),
-    TEST_ENTRY(duplicate_publish_keeps_epoch),
-    TEST_ENTRY(bsp_pit_fallback_route_keeps_epoch),
-    TEST_ENTRY(read_rejects_invalid_cpu),
-    TEST_ENTRY(read_unenumerated_cpu_reports_offline),
-    TEST_ENTRY(read_enumerated_cpu_tracks_online_flag),
-    TEST_ENTRY(hot_path_locks_and_never_allocates),
-    TEST_ENTRY(missing_idle_drops_ticks_and_recovers),
-    TEST_ENTRY(read_copies_counters_inside_tick_writer_lock),
-TEST_LIST_END
+/* ==================== ITIMER ACCOUNTING ==================== */
 
-int main(void) {
-    for (int i = 0; i < __test_table_size; i++) __test_table[i].fn();
-    int failed = __test_stats.failed;
-    TEST_RESULTS();
-    return failed != 0;
+/* Stubs for unused itimer.c symbols if not gc-collected */
+void itimer_real_disarm(struct task_struct *t) { (void)t; }
+int itimer_real_set(struct task_struct *t, uint64_t val_ns, uint64_t iv_ns,
+                    uint64_t *old_val_ns, uint64_t *old_iv_ns)
+{
+    (void)t; (void)val_ns; (void)iv_ns; (void)old_val_ns; (void)old_iv_ns;
+    return 0;
 }
+void itimer_real_get(struct task_struct *t, uint64_t *val_ns, uint64_t *iv_ns)
+{
+    (void)t;
+    if (val_ns) *val_ns = 0;
+    if (iv_ns) *iv_ns = 0;
+}
+
+static task_t itimer_fixture_idle;
+static task_t itimer_fixture_user;
+static task_t itimer_fixture_kthread;
+
+
+static void itimer_reset_env(void)
+{
+    memset(&percpu_data[8], 0, sizeof(percpu_data[8]));
+    percpu_data[8].cpu_id = 8;
+    percpu_data[8].online = 1;
+    percpu_data[8].scheduler_ok = 1;
+    memset(&itimer_fixture_idle, 0, sizeof(itimer_fixture_idle));
+    memset(&itimer_fixture_user, 0, sizeof(itimer_fixture_user));
+    memset(&itimer_fixture_kthread, 0, sizeof(itimer_fixture_kthread));
+    itimer_fixture_kthread.flags = PF_KTHREAD;
+    percpu_data[8].idle = &itimer_fixture_idle;
+    accounting_test_cpu = 8;
+    accounting_test_current = &itimer_fixture_user;
+
+    sched_accounting_init();
+    sched_accounting_cpu_start(8, 100, true);
+}
+
+TEST_FUNC(kernel_tick_charges_stime_and_prof_only)
+{
+    itimer_reset_env();
+    itimer_fixture_user.it_virt_expire_ticks = 2;
+    itimer_fixture_user.it_prof_expire_ticks = 1;
+
+    sched_account_tick(false);
+
+    assert_eq((uint64_t)0, itimer_fixture_user.utime_ticks);
+    assert_eq((uint64_t)1, itimer_fixture_user.stime_ticks);
+    assert_eq((uint64_t)2, itimer_fixture_user.it_virt_expire_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.it_prof_expire_ticks);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) == 0);
+}
+
+TEST_FUNC(user_tick_charges_utime_and_both_timers)
+{
+    itimer_reset_env();
+    itimer_fixture_user.it_virt_expire_ticks = 1;
+    itimer_fixture_user.it_prof_expire_ticks = 1;
+
+    sched_account_tick(true);
+
+    assert_eq((uint64_t)1, itimer_fixture_user.utime_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.stime_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.it_virt_expire_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.it_prof_expire_ticks);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) != 0);
+}
+
+TEST_FUNC(idle_does_not_charge_original_task)
+{
+    itimer_reset_env();
+    itimer_fixture_user.it_virt_expire_ticks = 3;
+    itimer_fixture_user.it_prof_expire_ticks = 3;
+    accounting_test_current = &itimer_fixture_idle;
+
+    sched_account_tick(false);
+    sched_account_tick(true);
+
+    assert_eq((uint64_t)0, itimer_fixture_user.utime_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.stime_ticks);
+    assert_eq((uint64_t)3, itimer_fixture_user.it_virt_expire_ticks);
+    assert_eq((uint64_t)3, itimer_fixture_user.it_prof_expire_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.signal);
+}
+
+TEST_FUNC(kthread_charges_stime_only_and_never_itimer)
+{
+    itimer_reset_env();
+    itimer_fixture_kthread.it_virt_expire_ticks = 1;
+    itimer_fixture_kthread.it_prof_expire_ticks = 1;
+    accounting_test_current = &itimer_fixture_kthread;
+
+    sched_account_tick(false);
+    sched_account_tick(true);
+
+    assert_eq((uint64_t)0, itimer_fixture_kthread.utime_ticks);
+    assert_eq((uint64_t)2, itimer_fixture_kthread.stime_ticks);
+    assert_eq((uint64_t)1, itimer_fixture_kthread.it_virt_expire_ticks);
+    assert_eq((uint64_t)1, itimer_fixture_kthread.it_prof_expire_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_kthread.signal);
+}
+
+TEST_FUNC(disarmed_timers_never_underflow)
+{
+    itimer_reset_env();
+    itimer_fixture_user.it_virt_expire_ticks = 0;
+    itimer_fixture_user.it_prof_expire_ticks = 0;
+
+    sched_account_tick(true);
+    sched_account_tick(false);
+
+    assert_eq((uint64_t)0, itimer_fixture_user.it_virt_expire_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.it_prof_expire_ticks);
+    assert_eq((uint64_t)0, itimer_fixture_user.signal);
+}
+
+TEST_FUNC(periodic_reload_works_for_virt_and_prof)
+{
+    itimer_reset_env();
+    itimer_fixture_user.it_virt_expire_ticks = 2;
+    itimer_fixture_user.it_virt_interval_ticks = 4;
+    itimer_fixture_user.it_prof_expire_ticks = 1;
+    itimer_fixture_user.it_prof_interval_ticks = 3;
+
+    /* Tick 1 (user): virt=1, prof fires -> reload 3 */
+    sched_account_tick(true);
+    assert_eq((uint64_t)1, itimer_fixture_user.it_virt_expire_ticks);
+    assert_eq((uint64_t)3, itimer_fixture_user.it_prof_expire_ticks);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) == 0);
+
+    /* Tick 2 (user): virt fires -> reload 4, prof=2 */
+    itimer_fixture_user.signal = 0;
+    sched_account_tick(true);
+    assert_eq((uint64_t)4, itimer_fixture_user.it_virt_expire_ticks);
+    assert_eq((uint64_t)2, itimer_fixture_user.it_prof_expire_ticks);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGVTALRM)) != 0);
+    assert_true((itimer_fixture_user.signal & (1ULL << SIGPROF)) == 0);
+}
+
+/* ── Per-case setup for shuffle isolation ────────────────────────── */
+static void setup_monitor_acc(void)
+{
+    num_cpus = TEST_MAX_CPUS;
+    sched_accounting_init();
+    /* Reset CPU 0 so busy_idle_and_runtime_accounting and
+     * read_copies_counters_inside_tick_writer_lock are order-independent. */
+    sched_accounting_cpu_start(0, 100, false);
+}
+
+static void setup_itimer_acc(void)
+{
+    num_cpus = TEST_MAX_CPUS;
+    sched_accounting_init();
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, busy_idle_and_runtime_accounting, setup_monitor_acc, busy_idle_and_runtime_accounting, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, scheduler_not_ready_drops_ticks, setup_monitor_acc, scheduler_not_ready_drops_ticks, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, timer_not_started_reports_invalid, setup_monitor_acc, timer_not_started_reports_invalid, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, repeated_read_is_non_mutating, setup_monitor_acc, repeated_read_is_non_mutating, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, stop_and_restart_changes_epoch, setup_monitor_acc, stop_and_restart_changes_epoch, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, duplicate_publish_keeps_epoch, setup_monitor_acc, duplicate_publish_keeps_epoch, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, bsp_pit_fallback_route_keeps_epoch, setup_monitor_acc, bsp_pit_fallback_route_keeps_epoch, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, read_rejects_invalid_cpu, setup_monitor_acc, read_rejects_invalid_cpu, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, read_unenumerated_cpu_reports_offline, setup_monitor_acc, read_unenumerated_cpu_reports_offline, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, read_enumerated_cpu_tracks_online_flag, setup_monitor_acc, read_enumerated_cpu_tracks_online_flag, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, hot_path_locks_and_never_allocates, setup_monitor_acc, hot_path_locks_and_never_allocates, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, missing_idle_drops_ticks_and_recovers, setup_monitor_acc, missing_idle_drops_ticks_and_recovers, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, read_copies_counters_inside_tick_writer_lock, setup_monitor_acc, read_copies_counters_inside_tick_writer_lock, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kernel_tick_charges_stime_and_prof_only, setup_itimer_acc, kernel_tick_charges_stime_and_prof_only, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, user_tick_charges_utime_and_both_timers, setup_itimer_acc, user_tick_charges_utime_and_both_timers, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, idle_does_not_charge_original_task, setup_itimer_acc, idle_does_not_charge_original_task, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kthread_charges_stime_only_and_never_itimer, setup_itimer_acc, kthread_charges_stime_only_and_never_itimer, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, disarmed_timers_never_underflow, setup_itimer_acc, disarmed_timers_never_underflow, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, periodic_reload_works_for_virt_and_prof, setup_itimer_acc, periodic_reload_works_for_virt_and_prof, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

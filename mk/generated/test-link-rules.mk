@@ -174,6 +174,12 @@ $(TEST_BLD)/test_aarch64_virtio_mmio_map.o: $(TEST_CASES)/test_aarch64_virtio_mm
 $(TEST_BLD)/test_aarch64_virtio_mmio_map.elf: $(TEST_BLD)/test_aarch64_virtio_mmio_map.o $(LINK_GROUP_aarch64-virtio-mmio-map)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-virtio-mmio-map) -o $@ $^
 
+$(TEST_BLD)/test_accounting_suite.o: $(TEST_CASES)/test_accounting_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_accounting-suite)),$(LINK_CFLAGS_accounting-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_accounting_suite.elf: $(TEST_BLD)/test_accounting_suite.o $(LINK_GROUP_accounting-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_accounting-suite) -o $@ $^
+
 $(TEST_BLD)/test_ahci_lifecycle.o: $(TEST_CASES)/test_ahci_lifecycle.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ahci-lifecycle)),$(LINK_CFLAGS_ahci-lifecycle),$(HOST_CFLAGS)) -c $< -o $@
@@ -744,12 +750,6 @@ $(TEST_BLD)/test_irq_capacity.o: $(TEST_CASES)/test_irq_capacity.c
 $(TEST_BLD)/test_irq_capacity.elf: $(TEST_BLD)/test_irq_capacity.o $(LINK_GROUP_irq-capacity)
 	$(HOST_CC) $(LINK_LDFLAGS_irq-capacity) -o $@ $^
 
-$(TEST_BLD)/test_itimer_accounting.o: $(TEST_CASES)/test_itimer_accounting.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-accounting)),$(LINK_CFLAGS_itimer-accounting),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_itimer_accounting.elf: $(TEST_BLD)/test_itimer_accounting.o $(LINK_GROUP_itimer-accounting)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-accounting) -o $@ $^
-
 $(TEST_BLD)/test_itimer_dispatch.o: $(TEST_CASES)/test_itimer_dispatch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch)),$(LINK_CFLAGS_itimer-dispatch),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -929,12 +929,6 @@ $(TEST_BLD)/test_mock_core.o: $(TEST_CASES)/test_mock_core.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mock-core)),$(LINK_CFLAGS_mock-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_mock_core.elf: $(TEST_BLD)/test_mock_core.o $(LINK_GROUP_mock-core) $(MOCK_PROFILE_core)
 	$(HOST_CC) $(LINK_LDFLAGS_mock-core) -o $@ $^
-
-$(TEST_BLD)/test_monitor_accounting.o: $(TEST_CASES)/test_monitor_accounting.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-accounting)),$(LINK_CFLAGS_monitor-accounting),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_monitor_accounting.elf: $(TEST_BLD)/test_monitor_accounting.o $(LINK_GROUP_monitor-accounting)
-	$(HOST_CC) $(LINK_LDFLAGS_monitor-accounting) -o $@ $^
 
 $(TEST_BLD)/test_monitor_file.o: $(TEST_CASES)/test_monitor_file.c
 	@mkdir -p $(TEST_BLD)
