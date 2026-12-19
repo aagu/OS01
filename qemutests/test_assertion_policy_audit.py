@@ -263,6 +263,28 @@ class AssertionPolicyAuditTests(unittest.TestCase):
         self.assertEqual(len(find_console_scrape_hits(bad)), 1)
         self.assertEqual(len(find_console_scrape_hits(good)), 0)
 
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fake_repo(root, "qemutests/bad_scrape.py", bad, exemptions=[])
+            proc = _run_audit(root)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("no-freeform-console-scrape", proc.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fake_repo(
+                root,
+                "qemutests/legacy_scrape.py",
+                bad,
+                exemptions=[{
+                    "path": "qemutests/legacy_scrape.py",
+                    "reason_class": "console-scrape-legacy",
+                    "policy_ref": "test",
+                }],
+            )
+            proc = _run_audit(root)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

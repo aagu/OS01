@@ -52,7 +52,7 @@ SELF_FILES = {
     "qemutests/assertion_policy_audit.py",
     "qemutests/test_assertion_policy_audit.py",
 }
-VALID_REASON_CLASSES = {"structural-invariant", "pending", "console-legacy", "tty-interactive"}
+VALID_REASON_CLASSES = {"structural-invariant", "pending", "console-legacy", "console-scrape-legacy", "tty-interactive"}
 REGEX_FUNCS = {"search", "match", "findall", "finditer", "fullmatch"}
 ASSERT_FUNCS = {"assertIn", "assertNotIn", "assertRegex", "assertNotRegex"}
 
@@ -432,6 +432,22 @@ def iter_python_files(repo_root: Path, scan_dirs: Iterable[str]) -> Iterable[tup
             yield path, rel
 
 
+def find_console_scrape_hits(source_text: str, rel_path: str = "<string>") -> list[tuple[int, str]]:
+    """AST rule (no-freeform-console-scrape): flag direct freeform matches on
+    variables named serial/console/stdout/output logs when not using testchan."""
+    hits: list[tuple[int, str]] = []
+    tree = ast.parse(source_text, filename=rel_path)
+    log_names = {"serial", "serial_log", "serial_out", "console", "console_out", "output"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            if node.comparators and isinstance(node.comparators[0], ast.Name) and node.comparators[0].id in log_names:
+                if any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
+                    if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+                        if "@OS01EV" not in node.left.value and "[TEST]" not in node.left.value:
+                            hits.append((node.lineno, f"freeform substring check on '{node.comparators[0].id}'"))
+    return hits
+
+
 def run_audit(
     repo_root: Path,
     exemptions_path: Path,
@@ -442,15 +458,26 @@ def run_audit(
 
     for path, rel in iter_python_files(repo_root, scan_dirs):
         hits = scan_python_file(path, rel)
-        if not hits:
-            continue
-        if rel in exemptions:
-            continue
-        for lineno, detail in hits:
-            violations.append(
-                f"{rel}:{lineno}: {detail} with text assertion "
-                "(not exempted in config/assertion-exemptions.json)"
-            )
+        if hits and rel not in exemptions:
+            for lineno, detail in hits:
+                violations.append(
+                    f"{rel}:{lineno}: {detail} with text assertion "
+                    "(not exempted in config/assertion-exemptions.json)"
+                )
+
+        try:
+            src = path.read_text(encoding="utf-8")
+            scrape_hits = find_console_scrape_hits(src, rel)
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            scrape_hits = []
+        if scrape_hits:
+            entry = exemptions.get(rel)
+            if not entry or entry.get("reason_class") != "console-scrape-legacy":
+                for lineno, detail in scrape_hits:
+                    violations.append(
+                        f"{rel}:{lineno}: {detail} "
+                        "(no-freeform-console-scrape; migrate to MachineSession/OS01EV v2)"
+                    )
 
     return (1 if violations else 0), violations
 
@@ -478,19 +505,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-
-def find_console_scrape_hits(source_text: str, rel_path: str = "<string>") -> list[tuple[int, str]]:
-    """AST rule (no-freeform-console-scrape): flag direct freeform matches on
-    variables named serial/console/stdout/output logs when not using testchan."""
-    hits: list[tuple[int, str]] = []
-    tree = ast.parse(source_text, filename=rel_path)
-    log_names = {"serial", "serial_log", "serial_out", "console", "console_out", "output"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Compare):
-            if node.comparators and isinstance(node.comparators[0], ast.Name) and node.comparators[0].id in log_names:
-                if any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
-                    if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
-                        if "@OS01EV" not in node.left.value and "[TEST]" not in node.left.value:
-                            hits.append((node.lineno, f"freeform substring check on '{node.comparators[0].id}'"))
-    return hits
