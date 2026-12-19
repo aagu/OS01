@@ -378,8 +378,7 @@ LINK_GROUP_page-table-contract = $(TEST_BLD)/boot_direct_map_production.o
 
 .PHONY: test-page-table-contract-x86
 test-page-table-contract-x86: $(TEST_BLD)/test_page_table_contract.elf $(TEST_BLD)/test_page_table_vmm.elf \
-    $(TEST_BLD)/test_page_table_install.elf $(TEST_BLD)/test_page_table_cleanup.elf \
-    $(TEST_BLD)/test_page_table_publish.elf
+    $(TEST_BLD)/test_page_table_install_suite.elf $(TEST_BLD)/test_page_table_a64_suite.elf
 	$(TEST_BLD)/test_page_table_contract.elf
 	$(TEST_BLD)/test_page_table_vmm.elf
 
@@ -413,9 +412,9 @@ LINK_GROUP_page-table-install-suite := \
 		$(TEST_BLD)/cpumask_production.o
 
 .PHONY: test-page-table-install test-aarch64-pt-root-publish
-test-page-table-install: $(TEST_BLD)/test_page_table_install_suite.elf
+test-page-table-install: $(TEST_BLD)/test_page_table_install_suite.elf $(TEST_BLD)/test_page_table_a64_suite.elf
 	$(TEST_BLD)/test_page_table_install_suite.elf
-	$(TEST_BLD)/test_page_table_cleanup.elf
+	$(TEST_BLD)/test_page_table_a64_suite.elf
 test-aarch64-pt-root-publish: $(TEST_BLD)/test_page_table_install_suite.elf
 	$(TEST_BLD)/test_page_table_install_suite.elf
 
@@ -425,26 +424,18 @@ $(TEST_BLD)/page_table_smoke_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memo
 	$(HOST_CC) $(PT_A64_CFLAGS) -c $< -o $@
 
 
-# test_page_table_cleanup — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_page-table-cleanup = $(PT_A64_CFLAGS)
-LINK_GROUP_page-table-cleanup = $(TEST_BLD)/page_table_smoke_production.o
-LINK_LDFLAGS_page-table-cleanup = -no-pie
-
-
 # Page table publish
 $(TEST_BLD)/page_table_selftest_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/page_table_selftest.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -DOS01_SELFTEST=1 $(PMM_SHADOW_INC) -I$(TEST_MOCK)/page_table_aarch64_include -I$(TEST_MOCK)/page_table_include $(KERNEL_INC) -ffunction-sections -fdata-sections -c $< -o $@
 
-
-# test_page_table_publish — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_page-table-publish = $(PT_A64_CFLAGS)
-LINK_GROUP_page-table-publish = $(TEST_BLD)/page_table_selftest_production.o $(TEST_BLD)/device_window_production.o
-LINK_LDFLAGS_page-table-publish = -Wl,--gc-sections
-
+# test_page_table_a64_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_page-table-a64-suite = $(PT_A64_CFLAGS) $(FRAMEWORK_INC)
+LINK_GROUP_page-table-a64-suite = $(TEST_BLD)/page_table_smoke_production.o $(TEST_BLD)/page_table_selftest_production.o $(TEST_BLD)/device_window_production.o
+LINK_LDFLAGS_page-table-a64-suite = -Wl,--gc-sections -no-pie
 
 .PHONY: test-page-table-publish
-test-page-table-publish: $(TEST_BLD)/test_page_table_publish.elf
+test-page-table-publish: $(TEST_BLD)/test_page_table_a64_suite.elf
 	$<
 
 # VMM audit gate

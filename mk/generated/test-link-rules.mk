@@ -912,11 +912,11 @@ $(TEST_BLD)/test_ospkg_suite.o: $(TEST_CASES)/test_ospkg_suite.c
 $(TEST_BLD)/test_ospkg_suite.elf: $(TEST_BLD)/test_ospkg_suite.o $(LINK_GROUP_ospkg)
 	$(HOST_CC) $(LINK_LDFLAGS_ospkg) -o $@ $^
 
-$(TEST_BLD)/test_page_table_cleanup.o: $(TEST_CASES)/test_page_table_cleanup.c
+$(TEST_BLD)/test_page_table_a64_suite.o: $(TEST_CASES)/test_page_table_a64_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-cleanup)),$(LINK_CFLAGS_page-table-cleanup),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_page_table_cleanup.elf: $(TEST_BLD)/test_page_table_cleanup.o $(LINK_GROUP_page-table-cleanup)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-cleanup) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-a64-suite)),$(LINK_CFLAGS_page-table-a64-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_page_table_a64_suite.elf: $(TEST_BLD)/test_page_table_a64_suite.o $(LINK_GROUP_page-table-a64-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_page-table-a64-suite) -o $@ $^
 
 $(TEST_BLD)/test_page_table_contract.o: $(TEST_CASES)/test_page_table_contract.c
 	@mkdir -p $(TEST_BLD)
@@ -935,12 +935,6 @@ $(TEST_BLD)/test_page_table_layout.o: $(TEST_CASES)/test_page_table_layout.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-layout)),$(LINK_CFLAGS_page-table-layout),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_page_table_layout.elf: $(TEST_BLD)/test_page_table_layout.o $(LINK_GROUP_page-table-layout)
 	$(HOST_CC) $(LINK_LDFLAGS_page-table-layout) -o $@ $^
-
-$(TEST_BLD)/test_page_table_publish.o: $(TEST_CASES)/test_page_table_publish.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-publish)),$(LINK_CFLAGS_page-table-publish),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_page_table_publish.elf: $(TEST_BLD)/test_page_table_publish.o $(LINK_GROUP_page-table-publish)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-publish) -o $@ $^
 
 $(TEST_BLD)/test_page_table_runner.o: $(TEST_CASES)/test_page_table_runner.c
 	@mkdir -p $(TEST_BLD)

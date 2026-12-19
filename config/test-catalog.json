@@ -9380,16 +9380,25 @@
       ]
     },
     {
-      "id": "test_page_table_cleanup",
+      "id": "test_page_table_a64_suite",
       "layer": "host",
       "subsystem": "memory",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
-      "link": "page-table-cleanup",
-      "source": "hosttests/cases/test_page_table_cleanup.c",
-      "subject": "page-table-cleanup",
+      "scenarios": [
+        "memory.page.table_cleanup",
+        "memory.page.table_publish"
+      ],
+      "link": "page-table-a64-suite",
+      "framework": "none",
+      "subcases": [
+        "every_partial_depth_detaches_before_free",
+        "unknown_table_retains_all_resources",
+        "outside_preferred_no_fallback_and_timeout_retains"
+      ],
+      "source": "hosttests/cases/test_page_table_a64_suite.c",
+      "subject": "page-table-a64-suite",
       "scope": "core",
       "requires": []
     },
@@ -9441,20 +9450,6 @@
       "link": "page-table-layout",
       "source": "hosttests/cases/test_page_table_layout.c",
       "subject": "page-table-layout",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_page_table_publish",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "page-table-publish",
-      "source": "hosttests/cases/test_page_table_publish.c",
-      "subject": "page-table-publish",
       "scope": "core",
       "requires": []
     },
