@@ -229,8 +229,6 @@ $(TEST_BLD)/cadence_gem_production.o: $(TESTS_DIR)/kernel/driver/cadence_gem.c $
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(CADENCE_GEM_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_cadence-gem = $(CADENCE_GEM_HOST_CFLAGS)
-LINK_GROUP_cadence-gem := $(TEST_BLD)/cadence_gem_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
 
 .PHONY: test-cadence-gem
 test-cadence-gem: $(TEST_BLD)/test_cadence_gem.elf
@@ -244,8 +242,6 @@ $(TEST_BLD)/dwxgmac_production.o: $(TESTS_DIR)/kernel/driver/dwxgmac.c $(TEST_MO
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(DWXGMAC_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_dwxgmac = $(DWXGMAC_HOST_CFLAGS)
-LINK_GROUP_dwxgmac := $(TEST_BLD)/dwxgmac_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
 
 .PHONY: test-dwxgmac
 test-dwxgmac: $(TEST_BLD)/test_dwxgmac.elf
@@ -256,8 +252,6 @@ $(TEST_BLD)/tc956x_net_production.o: $(TESTS_DIR)/kernel/driver/tc956x_net.c $(T
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(DWXGMAC_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_tc956x = $(DWXGMAC_HOST_CFLAGS)
-LINK_GROUP_tc956x := $(TEST_BLD)/tc956x_net_production.o $(TEST_BLD)/dwxgmac_production.o $(TEST_BLD)/net_device_production.o $(LIBC_OBJS)
 
 # Aggregated Ethernet MAC suite (@os01-test link: net-eth-suite)
 LINK_CFLAGS_net-eth-suite = $(CADENCE_GEM_HOST_CFLAGS)

@@ -1554,13 +1554,6 @@ $(TEST_BLD)/itimer_protocol_sync.o: $(TEST_MOCK)/itimer_protocol_sync.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -pthread -c $< -o $@
 
-LINK_CFLAGS_itimer-protocol = $(ITIMER_PROTO_CFLAGS)
-LINK_GROUP_itimer-protocol := \
-	$(TEST_BLD)/itimer_protocol_timer.o \
-	$(TEST_BLD)/itimer_protocol_tick.o \
-	$(TEST_BLD)/itimer_protocol_itimer.o \
-	$(TEST_BLD)/itimer_protocol_sync.o
-LINK_LDFLAGS_itimer-protocol = -lpthread
 
 # Aggregated itimer math + protocol suite (@os01-test link: itimer-suite)
 LINK_CFLAGS_itimer-suite = $(ITIMER_PROTO_CFLAGS)

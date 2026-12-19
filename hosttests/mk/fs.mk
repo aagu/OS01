@@ -707,16 +707,6 @@ $(TEST_BLD)/unix_poll_production.o: $(TESTS_DIR)/kernel/fs/poll.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UNIX_SOCKET_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_unix-socket := $(UNIX_SOCKET_HOST_CFLAGS)
-LINK_LDFLAGS_unix-socket := -Wl,--gc-sections
-LINK_GROUP_unix-socket := \
-	$(TEST_BLD)/unix_socket_production.o \
-	$(TEST_BLD)/unix_poll_production.o \
-	$(TEST_BLD)/fd_install_file_production.o \
-	$(TEST_BLD)/fd_install_wait_production.o \
-	$(TEST_BLD)/fd_install_stubs.o \
-	$(TEST_BLD)/sched_resource_production.o \
-	$(VFS_APPEND_LINK_STUB_OBJ)
 
 # ── ARCH-12: the PCI device namespace in devfs ────────────────
 #
@@ -938,15 +928,6 @@ $(TEST_BLD)/flock_production.o: $(TESTS_DIR)/kernel/fs/flock.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UNIX_SOCKET_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_fcntl-lock := $(UNIX_SOCKET_HOST_CFLAGS)
-LINK_LDFLAGS_fcntl-lock := -Wl,--gc-sections
-LINK_GROUP_fcntl-lock := \
-	$(TEST_BLD)/flock_production.o \
-	$(TEST_BLD)/fd_install_file_production.o \
-	$(TEST_BLD)/fd_install_wait_production.o \
-	$(TEST_BLD)/fd_install_stubs.o \
-	$(TEST_BLD)/sched_resource_production.o \
-	$(VFS_APPEND_LINK_STUB_OBJ)
 
 # Aggregated Unix socket + fcntl record lock suite (@os01-test link: fs-ipc-suite)
 LINK_CFLAGS_fs-ipc-suite = $(UNIX_SOCKET_HOST_CFLAGS)

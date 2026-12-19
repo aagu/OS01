@@ -281,16 +281,6 @@ $(TEST_BLD)/pci_msi_production.o: $(TESTS_DIR)/kernel/bus/pci/msi.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_pci-msi-core = $(PCI_HOST_CFLAGS)
-LINK_GROUP_pci-msi-core := \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(TEST_BLD)/pci_msi_production.o \
-    $(LIBC_OBJS)
 
 .PHONY: test-pci-msi-core
 test-pci-msi-core: $(TEST_BLD)/test_pci_msi_core.elf
@@ -573,8 +563,6 @@ $(TEST_BLD)/uefi_boot_device.o: $(TESTS_DIR)/boot/uefi/boot_device.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
-LINK_CFLAGS_boot-devpath = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC)
-LINK_GROUP_boot-devpath := $(TEST_BLD)/uefi_boot_device.o
 
 .PHONY: test-boot-devpath
 test-boot-devpath: $(TEST_BLD)/test_boot_devpath.elf
@@ -826,10 +814,6 @@ $(TEST_BLD)/aarch64_boot_elf_alt.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/elf.c \
 	  -Daarch64_elf_validate=aarch64_elf_validate_alt \
 	  -Daarch64_page_interval=aarch64_page_interval_alt -c $< -o $@
 
-LINK_CFLAGS_aarch64-boot-elf = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC)
-LINK_GROUP_aarch64-boot-elf := \
-    $(TEST_BLD)/aarch64_boot_elf_default.o \
-    $(TEST_BLD)/aarch64_boot_elf_alt.o
 
 # AArch64 loader early-MMIO FDT walker (roadmap P2 hardcode item:
 # head.S Device block slots come from the platform via boot_context).
@@ -841,9 +825,6 @@ $(TEST_BLD)/aarch64_fdt_early_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
 
-LINK_CFLAGS_aarch64-fdt-early = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC)
-LINK_GROUP_aarch64-fdt-early := \
-    $(TEST_BLD)/aarch64_fdt_early_production.o
 
 # UEFI ESP /config.txt parser (no firmware dependencies)
 $(TEST_BLD)/uefi_boot_config.o: $(TESTS_DIR)/boot/uefi/boot_config.c \
@@ -851,8 +832,6 @@ $(TEST_BLD)/uefi_boot_config.o: $(TESTS_DIR)/boot/uefi/boot_config.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
 
-LINK_CFLAGS_uefi-boot-config = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC)
-LINK_GROUP_uefi-boot-config := $(TEST_BLD)/uefi_boot_config.o
 
 # Aggregated boot loader suite (@os01-test link: boot-loader-suite)
 LINK_CFLAGS_boot-loader-suite = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC)
@@ -960,54 +939,18 @@ $(TEST_BLD)/uart_ns16550_production.o: $(TESTS_DIR)/kernel/driver/uart_ns16550.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SERIAL_CORE_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_serial-core = $(SERIAL_CORE_HOST_CFLAGS)
-LINK_GROUP_serial-core := \
-    $(TEST_BLD)/serial_core_production.o \
-    $(TEST_BLD)/uart_ns16550_production.o \
-    $(LIBC_OBJS)
 
 .PHONY: test-serial-core
 test-serial-core: $(TEST_BLD)/test_serial_core.elf
 	$<
 
 # UDM-1: Unified device core, resource model & multi-bus coordinator
-LINK_CFLAGS_udm-core = $(BOOT_HOST_CFLAGS)
-LINK_GROUP_udm-core := \
-    $(TEST_BLD)/device_boot_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/blockdev_production.o \
-    $(TEST_BLD)/bcache_production.o \
-    $(TEST_BLD)/bcache_wait.o \
-    $(TEST_BLD)/arch6_bcache_runtime.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(LIBC_OBJS)
 
 .PHONY: test-udm-core
 test-udm-core: $(TEST_BLD)/test_udm_core.elf
 	$<
 
 # UDM-2: Multi-bus integration (PCI / Platform / USB / VirtIO)
-LINK_CFLAGS_udm-buses = $(BOOT_HOST_CFLAGS)
-LINK_GROUP_udm-buses := \
-    $(TEST_BLD)/device_boot_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/platform_bus_production.o \
-    $(TEST_BLD)/usb_bus_production.o \
-    $(TEST_BLD)/virtio_bus_production.o \
-    $(TEST_BLD)/blockdev_production.o \
-    $(TEST_BLD)/bcache_production.o \
-    $(TEST_BLD)/bcache_wait.o \
-    $(TEST_BLD)/arch6_bcache_runtime.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(LIBC_OBJS)
 
 .PHONY: test-udm-buses
 test-udm-buses: $(TEST_BLD)/test_udm_buses.elf
@@ -1022,13 +965,6 @@ $(TEST_BLD)/device_inspect_production.o: $(TESTS_DIR)/kernel/device/inspect.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_udm-class-inspect = $(BOOT_HOST_CFLAGS)
-LINK_GROUP_udm-class-inspect := \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/device_class_production.o \
-    $(TEST_BLD)/device_inspect_production.o \
-    $(TEST_BLD)/platform_bus_production.o \
-    $(LIBC_OBJS)
 
 .PHONY: test-udm-class-inspect
 test-udm-class-inspect: $(TEST_BLD)/test_udm_class_inspect.elf
@@ -1039,13 +975,6 @@ $(TEST_BLD)/device_pm_production.o: $(TESTS_DIR)/kernel/device/pm.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_udm-hotplug-pm = $(BOOT_HOST_CFLAGS)
-LINK_GROUP_udm-hotplug-pm := \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/device_class_production.o \
-    $(TEST_BLD)/device_inspect_production.o \
-    $(TEST_BLD)/device_pm_production.o \
-    $(LIBC_OBJS)
 
 # Aggregated UDM suite (@os01-test link: udm-suite)
 LINK_CFLAGS_udm-suite = $(BOOT_HOST_CFLAGS)
@@ -1121,25 +1050,11 @@ $(TEST_BLD)/sd_card_production.o: $(TESTS_DIR)/kernel/driver/sd_card.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SDHCI_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_sdhci = $(SDHCI_HOST_CFLAGS)
-LINK_GROUP_sdhci := \
-    $(TEST_BLD)/sdhci_production.o \
-    $(LIBC_OBJS)
 
 .PHONY: test-sdhci
 test-sdhci: $(TEST_BLD)/test_sdhci.elf
 	$<
 
-LINK_CFLAGS_sd-card = $(SDHCI_HOST_CFLAGS)
-LINK_LDFLAGS_sd-card = -lpthread
-LINK_GROUP_sd-card := \
-    $(TEST_BLD)/sd_card_production.o \
-    $(TEST_BLD)/sdhci_production.o \
-    $(TEST_BLD)/blockdev_production.o \
-    $(TEST_BLD)/bcache_production.o \
-    $(TEST_BLD)/bcache_wait.o \
-    $(TEST_BLD)/arch6_bcache_runtime.o \
-    $(LIBC_OBJS)
 
 .PHONY: test-sd-card
 test-sd-card: $(TEST_BLD)/test_sd_card.elf
@@ -1172,21 +1087,6 @@ $(TEST_BLD)/q8b_sdhci_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SDHCI_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_q8b-sdhci = $(SDHCI_HOST_CFLAGS)
-LINK_LDFLAGS_q8b-sdhci = -lpthread
-LINK_GROUP_q8b-sdhci := \
-    $(TEST_BLD)/q8b_sdhci_production.o \
-    $(TEST_BLD)/q8b_rpmh_production.o \
-    $(TEST_BLD)/q8b_platform_res_production.o \
-    $(TEST_BLD)/sd_card_production.o \
-    $(TEST_BLD)/sdhci_production.o \
-    $(TEST_BLD)/blockdev_production.o \
-    $(TEST_BLD)/bcache_production.o \
-    $(TEST_BLD)/bcache_wait.o \
-    $(TEST_BLD)/arch6_bcache_runtime.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/platform_bus_production.o \
-    $(LIBC_OBJS)
 
 # Aggregated SDHCI / SD-card / Q8B SDCC2 suite (@os01-test link: sdhci-suite)
 LINK_CFLAGS_sdhci-suite = $(SDHCI_HOST_CFLAGS)
@@ -1205,9 +1105,6 @@ $(TEST_BLD)/fan_core_production.o: $(TESTS_DIR)/kernel/driver/fan.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FAN_CORE_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_fan-core = $(FAN_CORE_HOST_CFLAGS)
-LINK_GROUP_fan-core := \
-    $(TEST_BLD)/fan_core_production.o
 
 # Dragon Q8B SPMI v5 + LPG ch3 fan driver
 Q8B_FAN_HOST_CFLAGS := $(FAN_CORE_HOST_CFLAGS)
@@ -1223,10 +1120,6 @@ $(TEST_BLD)/q8b_fan_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_fa
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(Q8B_FAN_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_q8b-fan = $(Q8B_FAN_HOST_CFLAGS)
-LINK_GROUP_q8b-fan := \
-    $(TEST_BLD)/q8b_spmi_production.o \
-    $(TEST_BLD)/q8b_fan_production.o
 
 # Aggregated fan suite (@os01-test link: fan-suite)
 LINK_CFLAGS_fan-suite = $(FAN_CORE_HOST_CFLAGS)
@@ -1268,19 +1161,6 @@ $(TEST_BLD)/serial_udm_geni_production.o: $(TESTS_DIR)/kernel/driver/uart_geni.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SERIAL_UDM_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_serial-udm = $(SERIAL_UDM_HOST_CFLAGS)
-LINK_GROUP_serial-udm := \
-    $(TEST_BLD)/serial_udm_production.o \
-    $(TEST_BLD)/serial_udm_core_production.o \
-    $(TEST_BLD)/serial_udm_ns16550_production.o \
-    $(TEST_BLD)/serial_udm_pl011_production.o \
-    $(TEST_BLD)/serial_udm_geni_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/device_class_production.o \
-    $(TEST_BLD)/device_inspect_production.o \
-    $(TEST_BLD)/device_pm_production.o \
-    $(TEST_BLD)/platform_bus_production.o \
-    $(LIBC_OBJS)
 
 # Aggregated serial suite (@os01-test link: serial-suite)
 LINK_CFLAGS_serial-suite = $(SERIAL_UDM_HOST_CFLAGS)
