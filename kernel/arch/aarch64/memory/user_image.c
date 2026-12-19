@@ -219,8 +219,8 @@ static bool interp_bias_fits(mm_t *mm, const struct aarch64_elf_view *iv,
                              uint64_t main_lo, uint64_t main_hi)
 {
     if (interp_bias < 0x1000ULL ||
-        iv->heap_base > AARCH64_USER_STACK_GUARD ||
-        interp_bias > AARCH64_USER_STACK_GUARD - iv->heap_base)
+        iv->heap_base > AARCH64_USER_MMAP_FLOOR ||
+        interp_bias > AARCH64_USER_MMAP_FLOOR - iv->heap_base)
         return false;
     uint64_t ilo = interp_bias;
     uint64_t ihi = interp_bias + iv->heap_base;
@@ -285,7 +285,7 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
     uint64_t interp_bias = 0;
     bool placed = false;
     for (unsigned attempt = 0; attempt < AARCH64_ELF_INTERP_RETRIES; attempt++) {
-        rc = aarch64_aslr_get_pie_bias(&interp_bias);
+        rc = aarch64_aslr_get_interp_bias(&interp_bias);
         if (rc)
             break;
         if (interp_bias_fits(image->mm, iview, interp_bias, main_lo, main_hi)) {

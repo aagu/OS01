@@ -16,6 +16,12 @@ struct user_vm_heap_ops {
     int (*alloc_log)(void *ctx, uint64_t pages, void **log_out);
     void (*free_log)(void *ctx, void *log);
     bool (*leaf_occupied)(void *ctx, uint64_t va);
+    /* Optional DEMAND-mode guard: true iff [start_va, end_va) holds any
+     * existing leaf (present or stashed).  A demand heap grows its VMA
+     * without touching leaves, so a foreign image/interpreter leaf in
+     * the window must refuse the whole grow instead of letting later
+     * faults collide with it. */
+    bool (*range_occupied)(void *ctx, uint64_t start_va, uint64_t end_va);
     int (*map_new_page)(void *ctx, void *log, uint64_t va, uint64_t pa);
     void (*rollback_grow)(void *ctx, void *log);
 

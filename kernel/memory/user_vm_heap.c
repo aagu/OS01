@@ -50,7 +50,21 @@ int user_vm_heap_resize(mm_t *mm, uint64_t requested, uint64_t *result,
                                                         : requested;
 
     if (requested > end_brk) {
-        if (ops->mode == USER_VM_DEMAND || aligned_new <= aligned_old) {
+        if (aligned_new <= aligned_old) {
+            mm->end_brk = requested;
+            heap_vma->vm_end = target_vma_end;
+            if (result)
+                *result = requested;
+            return 0;
+        }
+
+        if (ops->mode == USER_VM_DEMAND) {
+            /* Demand growth only extends the VMA; refuse if the new
+             * pages are already occupied by a foreign leaf (for
+             * example an ELF interpreter placed in the heap window). */
+            if (ops->range_occupied &&
+                ops->range_occupied(ctx, aligned_old, aligned_new))
+                return -ENOMEM;
             mm->end_brk = requested;
             heap_vma->vm_end = target_vma_end;
             if (result)

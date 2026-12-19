@@ -108,3 +108,19 @@ int aslr_get_pie_bias(uint64_t *out_bias)
     *out_bias = ARCH_USER_PIE_BIAS_BASE + ((raw & mask) << 12U);
     return 0;
 }
+
+int aslr_get_bias_window(uint64_t *out_bias, uint64_t base, uint32_t bits)
+{
+    if (!out_bias || base == 0 || (base & 0xFFFULL) != 0 ||
+        bits == 0 || bits > 24U)
+        return -EINVAL;
+
+    uint64_t raw = 0;
+    int rc = aslr_sample_strong_u64(&raw);
+    if (rc != 0)
+        return rc;
+
+    uint64_t mask = (UINT64_C(1) << bits) - 1U;
+    *out_bias = base + ((raw & mask) << 12U);
+    return 0;
+}
