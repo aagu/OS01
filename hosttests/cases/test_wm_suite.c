@@ -1,0 +1,1624 @@
+/* @os01-test
+ * id: test_wm_suite
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: pr
+ * link: wm-suite
+ * framework: none
+ * scenarios: [gui.wm.proto, gui.wm.client, gui.wm.compositor]
+ */
+/* Aggregated libwm & compositor host suite (proto + client + compositor). */
+#define HOSTTEST_SUITE_ID wm_suite
+#include "test_framework.h"
+
+/* ══ Section 1: wm_proto ══ */
+#include <test_framework.h>
+#include <wm/wm_proto.h>
+
+#include <stdint.h>
+#include <string.h>
+
+static void test_abi_sizes(void) {
+    TEST_SUITE("wm_proto ABI sizes");
+    assert_eq(sizeof(wm_msg_hdr_t), 16u);
+    assert_eq(sizeof(wm_rect_t), 16u);
+    assert_eq(sizeof(wm_req_hello_t), 16u);
+    assert_eq(sizeof(wm_evt_welcome_t), 24u);
+    assert_eq(sizeof(wm_evt_error_t), 16u);
+    assert_eq(sizeof(wm_req_create_surface_t), 88u);
+    assert_eq(sizeof(wm_req_set_title_t), 64u);
+    assert_eq(sizeof(wm_req_attach_shm_t), 96u);
+    assert_eq(sizeof(wm_req_damage_t), 8u);
+    assert_eq(sizeof(wm_req_commit_t), 12u);
+    assert_eq(sizeof(wm_req_ack_configure_t), 8u);
+    assert_eq(sizeof(wm_req_grab_t), 8u);
+    assert_eq(sizeof(wm_req_ping_t), 8u);
+    assert_eq(sizeof(wm_evt_configure_t), 24u);
+    assert_eq(sizeof(wm_evt_buffer_release_t), 8u);
+    assert_eq(sizeof(wm_evt_key_t), 16u);
+    assert_eq(sizeof(wm_evt_pointer_t), 24u);
+    assert_eq(sizeof(wm_evt_focus_t), 8u);
+    assert_eq(sizeof(wm_evt_grab_state_t), 8u);
+    assert_eq(sizeof(wm_evt_pong_t), 8u);
+}
+
+static void test_encode_decode_roundtrip_and_splitting(void) {
+    TEST_SUITE("wm_proto encode/decode, partial reads, coalesced frames");
+    uint8_t buf[256];
+    size_t len1 = 0, len2 = 0;
+
+    wm_req_ping_t ping = { .serial = 0x12345678u, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u,
+                                    &ping, sizeof(ping), &len1), 0);
+    assert_eq(len1, sizeof(wm_msg_hdr_t) + sizeof(ping));
+
+    /* Append a second zero-length frame (WM_EVT_CLOSE) into the same buffer. */
+    assert_eq(wm_proto_encode_frame(buf + len1, sizeof(buf) - len1,
+                                    WM_EVT_CLOSE, 42u, NULL, 0u, &len2), 0);
+    assert_eq(len2, sizeof(wm_msg_hdr_t));
+
+    /* Byte-by-byte partial decode of frame 1 must return 0 until complete. */
+    wm_msg_hdr_t hdr;
+    const uint8_t *payload = NULL;
+    size_t consumed = 0;
+    for (size_t i = 0; i < len1; i++) {
+        assert_eq(wm_proto_try_decode_frame(buf, i, &hdr, &payload, &consumed), 0);
+    }
+
+    assert_eq(wm_proto_try_decode_frame(buf, len1 + len2, &hdr, &payload, &consumed), 1);
+    assert_eq(consumed, len1);
+    assert_eq(hdr.magic, WM_PROTO_MAGIC);
+    assert_eq(hdr.version, WM_PROTO_VERSION);
+    assert_eq(hdr.type, WM_REQ_PING);
+    assert_eq(hdr.object_id, 0u);
+    assert_eq(hdr.length, sizeof(ping));
+    assert_not_null(payload);
+
+    wm_req_ping_t decoded_ping;
+    memcpy(&decoded_ping, payload, sizeof(decoded_ping));
+    assert_eq(decoded_ping.serial, 0x12345678u);
+
+    /* Second coalesced frame decodes cleanly from buf + consumed. */
+    size_t consumed2 = 0;
+    assert_eq(wm_proto_try_decode_frame(buf + consumed, len2, &hdr, &payload, &consumed2), 1);
+    assert_eq(consumed2, len2);
+    assert_eq(hdr.type, WM_EVT_CLOSE);
+    assert_eq(hdr.object_id, 42u);
+    assert_eq(hdr.length, 0u);
+    assert_null(payload);
+}
+
+static void test_malformed_frames(void) {
+    TEST_SUITE("wm_proto malformed frames & arg checks");
+    uint8_t buf[64];
+    size_t out_len = 0;
+    wm_msg_hdr_t hdr;
+    const uint8_t *payload = NULL;
+    size_t consumed = 0;
+
+    /* Encode rejections */
+    assert_eq(wm_proto_encode_frame(NULL, sizeof(buf), WM_REQ_PING, 0u, NULL, 0u, &out_len), -1);
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u, NULL, 0u, NULL), -1);
+    assert_eq(wm_proto_encode_frame(buf, 8u, WM_REQ_PING, 0u, NULL, 0u, &out_len), -1);
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u, NULL, 4u, &out_len), -1);
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_PING, 0u, buf,
+                                    WM_MAX_PAYLOAD_BYTES + 1u, &out_len), -1);
+
+    /* Bad magic */
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_CLOSE, 1u, NULL, 0u, &out_len), 0);
+    buf[0] ^= 0xFFu;
+    assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
+
+    /* Bad version */
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_CLOSE, 1u, NULL, 0u, &out_len), 0);
+    memcpy(&hdr, buf, sizeof(hdr));
+    hdr.version = WM_PROTO_VERSION + 1u;
+    memcpy(buf, &hdr, sizeof(hdr));
+    assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
+
+    /* Oversized payload length */
+    assert_eq(wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_CLOSE, 1u, NULL, 0u, &out_len), 0);
+    memcpy(&hdr, buf, sizeof(hdr));
+    hdr.length = WM_MAX_PAYLOAD_BYTES + 1u;
+    memcpy(buf, &hdr, sizeof(hdr));
+    assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
+}
+
+static void test_shm_name_validation(void) {
+    TEST_SUITE("wm_proto_validate_shm_name");
+    assert_eq(wm_proto_validate_shm_name("wm_1234_1_1_0", 1234u), 0);
+    assert_eq(wm_proto_validate_shm_name("wm_42_9_100_1", 42u), 0);
+
+    /* Cross-PID spoof rejected */
+    assert_eq(wm_proto_validate_shm_name("wm_9999_1_1_0", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_12340_1_1_0", 1234u), -1);
+
+    /* Leading slash / path traversal / illegal chars / empty / peer_pid==0 */
+    assert_eq(wm_proto_validate_shm_name("/wm_1234_1_1_0", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_../etc", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_1..2", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_a/b", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_a b", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name(".wm_1234_1", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_1234_", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("", 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name(NULL, 1234u), -1);
+    assert_eq(wm_proto_validate_shm_name("wm_0_1_1_0", 0u), -1);
+
+    /* Non-NUL-terminated within WM_SHM_NAME_MAX */
+    char long_name[WM_SHM_NAME_MAX + 8];
+    memset(long_name, 'a', sizeof(long_name));
+    memcpy(long_name, "wm_1234_", 8);
+    long_name[WM_SHM_NAME_MAX + 7] = '\0';
+    assert_eq(wm_proto_validate_shm_name(long_name, 1234u), -1);
+}
+
+static void test_surface_dims_validation(void) {
+    TEST_SUITE("wm_proto_validate_surface_dims");
+    assert_eq(wm_proto_validate_surface_dims(640u, 480u, 640u * 4u,
+                                             WM_FORMAT_XRGB8888, 640u * 480u * 4u), 0);
+    assert_eq(wm_proto_validate_surface_dims(1u, 1u, 4u, WM_FORMAT_XRGB8888, 4u), 0);
+
+    /* Zero / oversized dims */
+    assert_eq(wm_proto_validate_surface_dims(0u, 480u, 4u, WM_FORMAT_XRGB8888, 4096u), -1);
+    assert_eq(wm_proto_validate_surface_dims(640u, 0u, 640u * 4u, WM_FORMAT_XRGB8888, 4096u), -1);
+    assert_eq(wm_proto_validate_surface_dims(WM_MAX_SURFACE_DIM + 1u, 1u,
+                                             (WM_MAX_SURFACE_DIM + 1u) * 4u,
+                                             WM_FORMAT_XRGB8888, 65536u), -1);
+
+    /* Bad format, short stride, unaligned stride, short byte_size, >64MiB overflow */
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 256u, 99u, 64u * 256u), -1);
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 252u, WM_FORMAT_XRGB8888, 64u * 256u), -1);
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 258u, WM_FORMAT_XRGB8888, 64u * 260u), -1);
+    assert_eq(wm_proto_validate_surface_dims(64u, 64u, 256u, WM_FORMAT_XRGB8888, 64u * 256u - 4u), -1);
+    assert_eq(wm_proto_validate_surface_dims(8192u, 8192u, 8192u * 4u,
+                                             WM_FORMAT_XRGB8888, WM_MAX_SHM_BYTES), -1);
+    assert_eq(wm_proto_validate_surface_dims(100u, 100u, 400u,
+                                             WM_FORMAT_XRGB8888, WM_MAX_SHM_BYTES + 4u), -1);
+}
+
+/* ══ Section 2: wm_client ══ */
+#include <test_framework.h>
+#include <wm/wm.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+/* ── Host Mock WM Server ─────────────────────────────────────────────── */
+
+typedef struct mock_slot {
+    uint32_t *pixels;
+    size_t byte_size;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t gen;
+    char shm_name[WM_SHM_NAME_MAX];
+    bool attached;
+} mock_slot_t;
+
+typedef struct mock_wm_server {
+    char sock_path[108];
+    int listen_fd;
+    int client_fd;
+    pthread_t thread;
+    pthread_mutex_t mu;
+    volatile bool stop;
+    bool running;
+
+    uint32_t peer_pid;
+    uint32_t surface_id;
+    char last_title[WM_TITLE_MAX];
+    uint32_t last_ack_serial;
+    uint32_t last_grab_mask;
+    uint32_t damage_count;
+    uint32_t commit_count;
+    uint32_t last_commit_buf_id;
+    uint32_t last_commit_buf_gen;
+    uint32_t last_commit_pixel0;
+    uint32_t last_commit_pixel_end;
+    bool hold_release;
+    mock_slot_t slots[2];
+} mock_wm_server_t;
+
+static int mock_send_frame(int fd, uint16_t type, uint32_t obj_id,
+                           const void *payload, uint32_t len) {
+    uint8_t frame[sizeof(wm_msg_hdr_t) + WM_MAX_PAYLOAD_BYTES];
+    size_t total = 0;
+    if (wm_proto_encode_frame(frame, sizeof(frame), type, obj_id, payload, len, &total) != 0) {
+        return -1;
+    }
+    size_t off = 0;
+    while (off < total) {
+        ssize_t n = send(fd, frame + off, total - off, MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+static void mock_unmap_slot(mock_slot_t *s) {
+    if (s->pixels && s->byte_size > 0u) {
+        munmap(s->pixels, s->byte_size);
+    }
+    memset(s, 0, sizeof(*s));
+}
+
+static void mock_handle_frame(mock_wm_server_t *srv,
+                              const wm_msg_hdr_t *hdr,
+                              const uint8_t *payload) {
+    pthread_mutex_lock(&srv->mu);
+    int cfd = srv->client_fd;
+
+    switch (hdr->type) {
+    case WM_REQ_HELLO: {
+        wm_evt_welcome_t w = {
+            .server_version = WM_PROTO_VERSION,
+            .capabilities = 0u,
+            .screen_width = 1024u,
+            .screen_height = 768u,
+            .format = WM_FORMAT_XRGB8888,
+            .reserved = 0u,
+        };
+        mock_send_frame(cfd, WM_EVT_WELCOME, 0u, &w, sizeof(w));
+        break;
+    }
+    case WM_REQ_CREATE_SURFACE: {
+        wm_req_create_surface_t req;
+        memcpy(&req, payload, sizeof(req));
+        srv->surface_id = req.surface_id;
+        memcpy(srv->last_title, req.title, sizeof(srv->last_title));
+        break;
+    }
+    case WM_REQ_SET_TITLE: {
+        wm_req_set_title_t req;
+        memcpy(&req, payload, sizeof(req));
+        memcpy(srv->last_title, req.title, sizeof(srv->last_title));
+        break;
+    }
+    case WM_REQ_ATTACH_SHM: {
+        wm_req_attach_shm_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (req.buffer_id >= 2u ||
+            wm_proto_validate_shm_name(req.shm_name, srv->peer_pid) != 0 ||
+            wm_proto_validate_surface_dims(req.width, req.height, req.stride,
+                                           req.format, req.byte_size) != 0) {
+            wm_evt_error_t err = { .code = WM_ERR_INVALID_ARG, .req_type = hdr->type };
+            mock_send_frame(cfd, WM_EVT_ERROR, hdr->object_id, &err, sizeof(err));
+            break;
+        }
+        char posix_name[WM_SHM_NAME_MAX + 2];
+        snprintf(posix_name, sizeof(posix_name), "/%s", req.shm_name);
+        int fd = shm_open(posix_name, O_RDONLY, 0);
+        if (fd < 0) {
+            wm_evt_error_t err = { .code = WM_ERR_SHM_FAILED, .req_type = hdr->type };
+            mock_send_frame(cfd, WM_EVT_ERROR, hdr->object_id, &err, sizeof(err));
+            break;
+        }
+        /* Server-side immediate shm_unlink contract (Spec §3.5). */
+        shm_unlink(posix_name);
+
+        struct stat st;
+        if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
+            (uint64_t)st.st_size < (uint64_t)req.byte_size) {
+            close(fd);
+            wm_evt_error_t err = { .code = WM_ERR_SHM_FAILED, .req_type = hdr->type };
+            mock_send_frame(cfd, WM_EVT_ERROR, hdr->object_id, &err, sizeof(err));
+            break;
+        }
+        void *addr = mmap(NULL, req.byte_size, PROT_READ, MAP_SHARED, fd, 0);
+        close(fd);
+        if (addr == MAP_FAILED) {
+            wm_evt_error_t err = { .code = WM_ERR_SHM_FAILED, .req_type = hdr->type };
+            mock_send_frame(cfd, WM_EVT_ERROR, hdr->object_id, &err, sizeof(err));
+            break;
+        }
+        mock_unmap_slot(&srv->slots[req.buffer_id]);
+        srv->slots[req.buffer_id].pixels = (uint32_t *)addr;
+        srv->slots[req.buffer_id].byte_size = req.byte_size;
+        srv->slots[req.buffer_id].width = req.width;
+        srv->slots[req.buffer_id].height = req.height;
+        srv->slots[req.buffer_id].stride = req.stride;
+        srv->slots[req.buffer_id].gen = req.buffer_gen;
+        memcpy(srv->slots[req.buffer_id].shm_name, req.shm_name, WM_SHM_NAME_MAX);
+        srv->slots[req.buffer_id].attached = true;
+        break;
+    }
+    case WM_REQ_DAMAGE: {
+        wm_req_damage_t req;
+        memcpy(&req, payload, sizeof(req));
+        srv->damage_count += req.count;
+        break;
+    }
+    case WM_REQ_COMMIT: {
+        wm_req_commit_t req;
+        memcpy(&req, payload, sizeof(req));
+        srv->commit_count++;
+        srv->last_commit_buf_id = req.buffer_id;
+        srv->last_commit_buf_gen = req.buffer_gen;
+        if (req.buffer_id < 2u && srv->slots[req.buffer_id].attached &&
+            srv->slots[req.buffer_id].gen == req.buffer_gen) {
+            mock_slot_t *s = &srv->slots[req.buffer_id];
+            srv->last_commit_pixel0 = s->pixels[0];
+            srv->last_commit_pixel_end = s->pixels[(s->byte_size / 4u) - 1u];
+        }
+        if (!srv->hold_release) {
+            wm_evt_buffer_release_t rel = {
+                .buffer_id = req.buffer_id,
+                .buffer_gen = req.buffer_gen,
+            };
+            mock_send_frame(cfd, WM_EVT_BUFFER_RELEASE, hdr->object_id, &rel, sizeof(rel));
+        }
+        break;
+    }
+    case WM_REQ_ACK_CONFIGURE: {
+        wm_req_ack_configure_t req;
+        memcpy(&req, payload, sizeof(req));
+        srv->last_ack_serial = req.serial;
+        break;
+    }
+    case WM_REQ_REQUEST_GRAB: {
+        wm_req_grab_t req;
+        memcpy(&req, payload, sizeof(req));
+        srv->last_grab_mask = req.grab_mask;
+        wm_evt_grab_state_t gs = { .grab_mask = req.grab_mask, .active = (req.grab_mask != 0u) ? 1u : 0u };
+        mock_send_frame(cfd, WM_EVT_GRAB_STATE, hdr->object_id, &gs, sizeof(gs));
+        break;
+    }
+    case WM_REQ_PING: {
+        wm_req_ping_t req;
+        memcpy(&req, payload, sizeof(req));
+        wm_evt_pong_t pong = { .serial = req.serial, .reserved = 0u };
+        mock_send_frame(cfd, WM_EVT_PONG, 0u, &pong, sizeof(pong));
+        break;
+    }
+    case WM_REQ_DESTROY_SURFACE:
+        mock_unmap_slot(&srv->slots[0]);
+        mock_unmap_slot(&srv->slots[1]);
+        break;
+    default:
+        break;
+    }
+
+    pthread_mutex_unlock(&srv->mu);
+}
+
+static void *mock_server_main(void *arg) {
+    mock_wm_server_t *srv = (mock_wm_server_t *)arg;
+    uint8_t rx[16384];
+    size_t rx_len = 0;
+
+    while (!srv->stop) {
+        struct pollfd pfd;
+        if (srv->client_fd < 0) {
+            pfd.fd = srv->listen_fd;
+            pfd.events = POLLIN;
+            int rc = poll(&pfd, 1, 20);
+            if (rc > 0 && (pfd.revents & POLLIN)) {
+                int cfd = accept(srv->listen_fd, NULL, NULL);
+                if (cfd >= 0) {
+                    struct ucred cred;
+                    socklen_t clen = sizeof(cred);
+                    memset(&cred, 0, sizeof(cred));
+                    if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0) {
+                        pthread_mutex_lock(&srv->mu);
+                        srv->peer_pid = (uint32_t)cred.pid;
+                        srv->client_fd = cfd;
+                        pthread_mutex_unlock(&srv->mu);
+                    } else {
+                        close(cfd);
+                    }
+                    rx_len = 0;
+                }
+            }
+            continue;
+        }
+
+        pfd.fd = srv->client_fd;
+        pfd.events = POLLIN;
+        int rc = poll(&pfd, 1, 20);
+        if (rc <= 0) {
+            continue;
+        }
+        if (pfd.revents & (POLLIN | POLLHUP | POLLERR)) {
+            ssize_t n = recv(srv->client_fd, rx + rx_len, sizeof(rx) - rx_len, MSG_DONTWAIT);
+            if (n <= 0) {
+                if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
+                    continue;
+                }
+                pthread_mutex_lock(&srv->mu);
+                if (srv->client_fd >= 0) {
+                    close(srv->client_fd);
+                    srv->client_fd = -1;
+                }
+                pthread_mutex_unlock(&srv->mu);
+                continue;
+            }
+            rx_len += (size_t)n;
+
+            size_t off = 0;
+            while (off < rx_len) {
+                wm_msg_hdr_t hdr;
+                const uint8_t *payload = NULL;
+                size_t consumed = 0;
+                int drc = wm_proto_try_decode_frame(rx + off, rx_len - off,
+                                                    &hdr, &payload, &consumed);
+                if (drc <= 0) {
+                    break;
+                }
+                mock_handle_frame(srv, &hdr, payload);
+                off += consumed;
+            }
+            if (off > 0u) {
+                memmove(rx, rx + off, rx_len - off);
+                rx_len -= off;
+            }
+        }
+    }
+    return NULL;
+}
+
+static int mock_server_start(mock_wm_server_t *srv) {
+    memset(srv, 0, sizeof(*srv));
+    srv->listen_fd = -1;
+    srv->client_fd = -1;
+    pthread_mutex_init(&srv->mu, NULL);
+
+    snprintf(srv->sock_path, sizeof(srv->sock_path), "/tmp/os01_wm_client_test_%d.sock",
+             (int)getpid());
+    unlink(srv->sock_path);
+
+    srv->listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (srv->listen_fd < 0) return -1;
+
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, srv->sock_path, sizeof(addr.sun_path) - 1u);
+    if (bind(srv->listen_fd, (const struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(srv->listen_fd);
+        return -1;
+    }
+    if (listen(srv->listen_fd, 4) < 0) {
+        close(srv->listen_fd);
+        unlink(srv->sock_path);
+        return -1;
+    }
+    srv->running = true;
+    if (pthread_create(&srv->thread, NULL, mock_server_main, srv) != 0) {
+        close(srv->listen_fd);
+        unlink(srv->sock_path);
+        return -1;
+    }
+    return 0;
+}
+
+static void mock_server_stop(mock_wm_server_t *srv) {
+    srv->stop = true;
+    if (srv->running) {
+        pthread_join(srv->thread, NULL);
+        srv->running = false;
+    }
+    mock_unmap_slot(&srv->slots[0]);
+    mock_unmap_slot(&srv->slots[1]);
+    if (srv->client_fd >= 0) close(srv->client_fd);
+    if (srv->listen_fd >= 0) close(srv->listen_fd);
+    unlink(srv->sock_path);
+    pthread_mutex_destroy(&srv->mu);
+}
+
+/* ── Client Callback Recorder ────────────────────────────────────────── */
+
+typedef struct cb_log {
+    int configure_calls;
+    wm_evt_configure_t last_cfg;
+    int key_calls;
+    wm_evt_key_t last_key;
+    int pointer_calls;
+    wm_evt_pointer_t last_ptr;
+    int focus_calls;
+    uint32_t last_focused;
+    int grab_calls;
+    wm_evt_grab_state_t last_grab;
+    int close_calls;
+    int error_calls;
+    wm_evt_error_t last_err;
+    int disconnect_calls;
+    int last_disconnect_err;
+} cb_log_t;
+
+static void cb_configure(wm_surface_t *s, const wm_evt_configure_t *ev, void *ud) {
+    (void)s;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->configure_calls++;
+    log->last_cfg = *ev;
+}
+static void cb_key(wm_surface_t *s, const wm_evt_key_t *ev, void *ud) {
+    (void)s;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->key_calls++;
+    log->last_key = *ev;
+}
+static void cb_pointer(wm_surface_t *s, const wm_evt_pointer_t *ev, void *ud) {
+    (void)s;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->pointer_calls++;
+    log->last_ptr = *ev;
+}
+static void cb_focus(wm_surface_t *s, const wm_evt_focus_t *ev, void *ud) {
+    (void)s;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->focus_calls++;
+    log->last_focused = ev->focused;
+}
+static void cb_grab(wm_surface_t *s, const wm_evt_grab_state_t *ev, void *ud) {
+    (void)s;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->grab_calls++;
+    log->last_grab = *ev;
+}
+static void cb_close(wm_surface_t *s, void *ud) {
+    (void)s;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->close_calls++;
+}
+static void cb_error(wm_client_t *c, uint32_t obj, const wm_evt_error_t *ev, void *ud) {
+    (void)c; (void)obj;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->error_calls++;
+    log->last_err = *ev;
+}
+static void cb_disconnect(wm_client_t *c, int err, void *ud) {
+    (void)c;
+    cb_log_t *log = (cb_log_t *)ud;
+    log->disconnect_calls++;
+    log->last_disconnect_err = err;
+}
+
+static void test_wm_client_end_to_end(void) {
+    printf("=== test_wm_client ===\n");
+
+    mock_wm_server_t srv;
+    assert_eq(mock_server_start(&srv), 0);
+
+    cb_log_t log;
+    memset(&log, 0, sizeof(log));
+    wm_callbacks_t cbs = {
+        .on_configure = cb_configure,
+        .on_key = cb_key,
+        .on_pointer = cb_pointer,
+        .on_focus = cb_focus,
+        .on_grab_state = cb_grab,
+        .on_close = cb_close,
+        .on_error = cb_error,
+        .on_disconnect = cb_disconnect,
+    };
+
+    TEST_SUITE("handshake & screen info");
+    wm_client_t *client = wm_connect(srv.sock_path, &cbs, &log);
+    assert_not_null(client);
+    assert_true(wm_client_is_connected(client));
+    assert_true(wm_client_get_fd(client) >= 0);
+
+    wm_screen_info_t info;
+    assert_eq(wm_client_get_screen_info(client, &info), 0);
+    assert_eq(info.width, 1024u);
+    assert_eq(info.height, 768u);
+    assert_eq(info.format, WM_FORMAT_XRGB8888);
+    assert_eq(info.server_version, WM_PROTO_VERSION);
+    assert_eq(srv.peer_pid, (uint32_t)getpid());
+
+    TEST_SUITE("surface create, server-side shm_unlink & pixel commit");
+    wm_surface_t *surf = wm_surface_create(client, 64u, 48u,
+                                           WM_SURFACE_FLAG_RESIZABLE | WM_SURFACE_FLAG_DECORATED,
+                                           "Hello WM");
+    assert_not_null(surf);
+    assert_eq(wm_surface_get_width(surf), 64u);
+    assert_eq(wm_surface_get_height(surf), 48u);
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+
+    /* Verify server attached both slots and unlinked shm immediately (re-open -> ENOENT). */
+    pthread_mutex_lock(&srv.mu);
+    assert_true(srv.slots[0].attached);
+    assert_true(srv.slots[1].attached);
+    assert_true(strcmp(srv.last_title, "Hello WM") == 0);
+    char check_name0[WM_SHM_NAME_MAX + 2];
+    char check_name1[WM_SHM_NAME_MAX + 2];
+    snprintf(check_name0, sizeof(check_name0), "/%s", srv.slots[0].shm_name);
+    snprintf(check_name1, sizeof(check_name1), "/%s", srv.slots[1].shm_name);
+    uint32_t old_gen0 = srv.slots[0].gen;
+    pthread_mutex_unlock(&srv.mu);
+
+    errno = 0;
+    assert_eq(shm_open(check_name0, O_RDONLY, 0), -1);
+    assert_eq(errno, ENOENT);
+    errno = 0;
+    assert_eq(shm_open(check_name1, O_RDONLY, 0), -1);
+    assert_eq(errno, ENOENT);
+
+    wm_buffer_t buf0;
+    assert_eq(wm_surface_acquire_buffer(surf, &buf0), 0);
+    assert_eq(buf0.width, 64u);
+    assert_eq(buf0.height, 48u);
+    assert_eq(buf0.stride, 64u * 4u);
+    buf0.pixels[0] = 0x00112233u;
+    buf0.pixels[(64u * 48u) - 1u] = 0x00AABBCCu;
+
+    wm_rect_t dmg = { 0u, 0u, 64u, 48u };
+    assert_eq(wm_surface_damage(surf, &dmg, 1u), 0);
+    assert_eq(wm_surface_commit(surf, &buf0), 0);
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+
+    pthread_mutex_lock(&srv.mu);
+    assert_eq(srv.commit_count, 1u);
+    assert_eq(srv.damage_count, 1u);
+    assert_eq(srv.last_commit_pixel0, 0x00112233u);
+    assert_eq(srv.last_commit_pixel_end, 0x00AABBCCu);
+    pthread_mutex_unlock(&srv.mu);
+
+    TEST_SUITE("double-buffer EAGAIN backpressure & release recovery");
+    pthread_mutex_lock(&srv.mu);
+    srv.hold_release = true;
+    pthread_mutex_unlock(&srv.mu);
+
+    wm_buffer_t b1, b2, b3;
+    assert_eq(wm_surface_acquire_buffer(surf, &b1), 0);
+    assert_eq(wm_surface_commit(surf, &b1), 0);
+    assert_eq(wm_surface_acquire_buffer(surf, &b2), 0);
+    assert_eq(wm_surface_commit(surf, &b2), 0);
+    assert_true(b1.buffer_id != b2.buffer_id);
+
+    errno = 0;
+    assert_eq(wm_surface_acquire_buffer(surf, &b3), -1);
+    assert_eq(errno, EAGAIN);
+
+    /* Server releases b1 -> client recovers. */
+    pthread_mutex_lock(&srv.mu);
+    wm_evt_buffer_release_t rel1 = { .buffer_id = b1.buffer_id, .buffer_gen = b1.buffer_gen };
+    mock_send_frame(srv.client_fd, WM_EVT_BUFFER_RELEASE, wm_surface_get_id(surf), &rel1, sizeof(rel1));
+    pthread_mutex_unlock(&srv.mu);
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+
+    assert_eq(wm_surface_acquire_buffer(surf, &b3), 0);
+    assert_eq(b3.buffer_id, b1.buffer_id);
+
+    TEST_SUITE("configure -> resize -> ack_configure & stale buffer_gen ABA protection");
+    pthread_mutex_lock(&srv.mu);
+    wm_evt_configure_t cfg = {
+        .serial = 77u, .width = 128u, .height = 96u, .state_flags = WM_STATE_ACTIVATED
+    };
+    mock_send_frame(srv.client_fd, WM_EVT_CONFIGURE, wm_surface_get_id(surf), &cfg, sizeof(cfg));
+    pthread_mutex_unlock(&srv.mu);
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+    assert_eq(log.configure_calls, 1);
+    assert_eq(log.last_cfg.serial, 77u);
+    assert_eq(log.last_cfg.width, 128u);
+    assert_eq(log.last_cfg.height, 96u);
+
+    assert_eq(wm_surface_resize(surf, 128u, 96u), 0);
+    assert_eq(wm_surface_get_width(surf), 128u);
+    assert_eq(wm_surface_get_height(surf), 96u);
+    assert_eq(wm_surface_ack_configure(surf, 77u), 0);
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+    assert_eq(srv.last_ack_serial, 77u);
+
+    /* Occupy both resized slots (hold_release is still true). */
+    wm_buffer_t nb0, nb1, nb_fail;
+    assert_eq(wm_surface_acquire_buffer(surf, &nb0), 0);
+    assert_eq(wm_surface_commit(surf, &nb0), 0);
+    assert_eq(wm_surface_acquire_buffer(surf, &nb1), 0);
+    assert_eq(wm_surface_commit(surf, &nb1), 0);
+
+    /* Inject stale release with old_gen0 for slot 0 -> MUST be ignored! */
+    pthread_mutex_lock(&srv.mu);
+    wm_evt_buffer_release_t stale_rel = { .buffer_id = 0u, .buffer_gen = old_gen0 };
+    mock_send_frame(srv.client_fd, WM_EVT_BUFFER_RELEASE, wm_surface_get_id(surf),
+                    &stale_rel, sizeof(stale_rel));
+    pthread_mutex_unlock(&srv.mu);
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+
+    errno = 0;
+    assert_eq(wm_surface_acquire_buffer(surf, &nb_fail), -1);
+    assert_eq(errno, EAGAIN);
+
+    /* Now release with the current gen -> succeeds. */
+    pthread_mutex_lock(&srv.mu);
+    wm_evt_buffer_release_t cur_rel = { .buffer_id = nb0.buffer_id, .buffer_gen = nb0.buffer_gen };
+    mock_send_frame(srv.client_fd, WM_EVT_BUFFER_RELEASE, wm_surface_get_id(surf),
+                    &cur_rel, sizeof(cur_rel));
+    srv.hold_release = false;
+    pthread_mutex_unlock(&srv.mu);
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+    assert_eq(wm_surface_acquire_buffer(surf, &nb_fail), 0);
+
+    TEST_SUITE("input, focus, grab_state, close callbacks & server disconnect");
+    assert_eq(wm_surface_set_title(surf, "Updated Title"), 0);
+    assert_eq(wm_surface_request_grab(surf, WM_GRAB_POINTER, 0u), 0);
+
+    pthread_mutex_lock(&srv.mu);
+    wm_evt_key_t kev = { .physical_key = 30u, .modifiers = 1u, .codepoint = 'A', .action = WM_KEY_DOWN };
+    wm_evt_pointer_t pev = { .x = 50, .y = 40, .kind = WM_POINTER_BUTTON, .buttons = 1u, .changed_buttons = 1u };
+    wm_evt_focus_t fev = { .focused = 1u };
+    mock_send_frame(srv.client_fd, WM_EVT_KEY, wm_surface_get_id(surf), &kev, sizeof(kev));
+    mock_send_frame(srv.client_fd, WM_EVT_POINTER, wm_surface_get_id(surf), &pev, sizeof(pev));
+    mock_send_frame(srv.client_fd, WM_EVT_FOCUS, wm_surface_get_id(surf), &fev, sizeof(fev));
+    mock_send_frame(srv.client_fd, WM_EVT_CLOSE, wm_surface_get_id(surf), NULL, 0u);
+    pthread_mutex_unlock(&srv.mu);
+
+    assert_eq(wm_client_roundtrip(client, 1000), 0);
+    assert_true(strcmp(srv.last_title, "Updated Title") == 0);
+    assert_eq(log.grab_calls, 1);
+    assert_eq(log.last_grab.grab_mask, WM_GRAB_POINTER);
+    assert_eq(log.last_grab.active, 1u);
+    assert_eq(log.key_calls, 1);
+    assert_eq(log.last_key.codepoint, (uint32_t)'A');
+    assert_eq(log.pointer_calls, 1);
+    assert_eq(log.last_ptr.x, 50);
+    assert_eq(log.last_ptr.y, 40);
+    assert_eq(log.focus_calls, 1);
+    assert_eq(log.last_focused, 1u);
+    assert_eq(log.close_calls, 1);
+
+    /* Server abruptly closes connection -> client detects EPIPE disconnect. */
+    pthread_mutex_lock(&srv.mu);
+    if (srv.client_fd >= 0) {
+        close(srv.client_fd);
+        srv.client_fd = -1;
+    }
+    pthread_mutex_unlock(&srv.mu);
+
+    /* Wait for POLLIN/POLLHUP on client fd and dispatch. */
+    struct pollfd cpfd = { .fd = wm_client_get_fd(client), .events = POLLIN };
+    assert_true(poll(&cpfd, 1, 1000) > 0);
+    errno = 0;
+    assert_eq(wm_client_dispatch(client), -1);
+    assert_eq(errno, EPIPE);
+    assert_false(wm_client_is_connected(client));
+    assert_eq(log.disconnect_calls, 1);
+
+    wm_surface_destroy(surf);
+    wm_disconnect(client);
+    mock_server_stop(&srv);
+}
+
+
+/* ══ Section 3: wm_compositor ══ */
+#include <test_framework.h>
+
+#include <wm/wm.h>
+#include <wm/wm_proto.h>
+#include "wm_rect.h"
+#include "wm_scene.h"
+#include "wm_server.h"
+#include "wm_wallpaper.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+/* ── 1. wm_rect Tests ─────────────────────────────────────────────────────── */
+
+static int64_t rect_area(wm_irect_t r)
+{
+    if (!wm_irect_valid(r)) {
+        return 0;
+    }
+    return (int64_t)r.w * (int64_t)r.h;
+}
+
+static void test_wm_rect_subtract_and_occlude(void)
+{
+    TEST_SUITE("wm_rect subtract, merge, and occlusion");
+
+    /* Disjoint */
+    wm_irect_t a = { 10, 10, 100, 80 };
+    wm_irect_t b = { 200, 200, 50, 50 };
+    wm_irect_t out[4];
+    size_t n = wm_irect_subtract(a, b, out);
+    assert_eq(n, 1u);
+    assert_eq(rect_area(out[0]), rect_area(a));
+
+    /* Fully covered */
+    wm_irect_t cover = { 0, 0, 300, 300 };
+    n = wm_irect_subtract(a, cover, out);
+    assert_eq(n, 0u);
+
+    /* 4-way split (hole in the middle) */
+    wm_irect_t hole = { 30, 30, 40, 30 };
+    n = wm_irect_subtract(a, hole, out);
+    assert_eq(n, 4u);
+    int64_t total_area = 0;
+    for (size_t i = 0; i < n; ++i) {
+        total_area += rect_area(out[i]);
+        for (size_t j = i + 1; j < n; ++j) {
+            wm_irect_t inter;
+            assert_false(wm_irect_intersect(out[i], out[j], &inter));
+        }
+    }
+    assert_eq(total_area, rect_area(a) - rect_area(hole));
+
+    /* Multi-layer occlusion */
+    wm_irect_t in_rects[1] = { { 0, 0, 200, 200 } };
+    wm_irect_t occs[2] = { { 0, 0, 100, 200 }, { 100, 0, 100, 200 } };
+    wm_irect_t vis[16];
+    size_t vis_n = wm_occlude_rects(in_rects, 1, occs, 2, vis, 16);
+    assert_eq(vis_n, 0u);
+
+    /* Exceeding WM_OCCLUDE_WORK_MAX / output cap folds to bounding box */
+    wm_irect_t many_in[2] = { { 0, 0, 400, 400 }, { 10, 10, 300, 300 } };
+    wm_irect_t many_occ[70];
+    for (int i = 0; i < 70; ++i) {
+        many_occ[i] = (wm_irect_t){ i * 5 + 1, i * 5 + 1, 2, 2 };
+    }
+    wm_irect_t folded[8];
+    vis_n = wm_occlude_rects(many_in, 2, many_occ, 70, folded, 4);
+    assert_true(vis_n >= 1u && vis_n <= 4u);
+}
+
+/* ── 2. wm_scene Tests ────────────────────────────────────────────────────── */
+
+typedef struct {
+    int configure_calls;
+    wm_evt_configure_t last_cfg;
+    int key_calls;
+    wm_evt_key_t last_key;
+    int pointer_calls;
+    wm_evt_pointer_t last_ptr;
+    int focus_calls;
+    wm_win_handle_t focus_wins[16];
+    uint32_t focus_vals[16];
+    int grab_calls;
+    wm_evt_grab_state_t last_grab;
+    int close_calls;
+    wm_win_handle_t last_close_win;
+} scene_rec_t;
+
+static void rec_configure(void *ctx, const wm_window_t *win, const wm_evt_configure_t *evt)
+{
+    (void)win;
+    scene_rec_t *r = (scene_rec_t *)ctx;
+    r->configure_calls++;
+    r->last_cfg = *evt;
+}
+
+static void rec_key(void *ctx, const wm_window_t *win, const wm_evt_key_t *evt)
+{
+    (void)win;
+    scene_rec_t *r = (scene_rec_t *)ctx;
+    r->key_calls++;
+    r->last_key = *evt;
+}
+
+static void rec_pointer(void *ctx, const wm_window_t *win, const wm_evt_pointer_t *evt)
+{
+    (void)win;
+    scene_rec_t *r = (scene_rec_t *)ctx;
+    r->pointer_calls++;
+    r->last_ptr = *evt;
+}
+
+static void rec_focus(void *ctx, const wm_window_t *win, const wm_evt_focus_t *evt)
+{
+    scene_rec_t *r = (scene_rec_t *)ctx;
+    if (r->focus_calls < 16) {
+        r->focus_wins[r->focus_calls] = win->handle;
+        r->focus_vals[r->focus_calls] = evt->focused;
+    }
+    r->focus_calls++;
+}
+
+static void rec_grab(void *ctx, const wm_window_t *win, const wm_evt_grab_state_t *evt)
+{
+    (void)win;
+    scene_rec_t *r = (scene_rec_t *)ctx;
+    r->grab_calls++;
+    r->last_grab = *evt;
+}
+
+static void rec_close(void *ctx, const wm_window_t *win)
+{
+    scene_rec_t *r = (scene_rec_t *)ctx;
+    r->close_calls++;
+    r->last_close_win = win->handle;
+}
+
+static void test_wm_scene_layout_ssd_and_interactions(void)
+{
+    TEST_SUITE("wm_scene cascade, Z-order, SSD hit-test, move/close/resize");
+
+    scene_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_scene_ops_t ops = {
+        .emit_configure = rec_configure,
+        .emit_key = rec_key,
+        .emit_pointer = rec_pointer,
+        .emit_focus = rec_focus,
+        .emit_grab_state = rec_grab,
+        .emit_close = rec_close,
+        .on_window_destroy = NULL,
+    };
+
+    wm_scene_t sc;
+    wm_scene_init(&sc, 1024, 768, &ops, &rec);
+
+    wm_window_t *w1 = wm_scene_create_window(&sc, 0, 1, 300, 200,
+                                             WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                             "Win1");
+    wm_window_t *w2 = wm_scene_create_window(&sc, 1, 1, 300, 200,
+                                             WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                             "");
+    assert_not_null(w1);
+    assert_not_null(w2);
+    assert_eq(w1->frame_x, 40);
+    assert_eq(w1->frame_y, 40);
+    assert_eq(w2->frame_x, 68);
+    assert_eq(w2->frame_y, 64);
+
+    wm_scene_mark_mapped(&sc, w1->handle);
+    wm_scene_mark_mapped(&sc, w2->handle);
+    assert_eq(sc.z_count, 2u);
+    assert_eq(sc.z_order[1], w2->handle);
+    assert_eq(sc.focused_win, w2->handle);
+
+    /* Raise w1 to top */
+    wm_scene_raise(&sc, w1->handle);
+    assert_eq(sc.z_order[1], w1->handle);
+
+    /* Hit test SSD zones on w1 */
+    wm_win_handle_t hit_w = 0;
+    wm_irect_t cr = wm_window_content_rect(w1);
+    wm_irect_t tr = wm_window_titlebar_rect(w1);
+    wm_irect_t cbr = wm_window_close_btn_rect(w1);
+    wm_irect_t rgr = wm_window_resize_grip_rect(w1);
+
+    assert_eq(wm_scene_hit_test(&sc, cr.x + 10, cr.y + 10, &hit_w), WM_HIT_CLIENT);
+    assert_eq(hit_w, w1->handle);
+    assert_eq(wm_scene_hit_test(&sc, tr.x + 10, tr.y + 10, &hit_w), WM_HIT_TITLEBAR);
+    assert_eq(wm_scene_hit_test(&sc, cbr.x + 2, cbr.y + 2, &hit_w), WM_HIT_CLOSE_BTN);
+    assert_eq(wm_scene_hit_test(&sc, rgr.x + rgr.w - 2, rgr.y + rgr.h - 2, &hit_w), WM_HIT_RESIZE_BR);
+    assert_eq(wm_scene_hit_test(&sc, 5, 5, &hit_w), WM_HIT_NONE);
+
+    /* Titlebar drag move + screen-edge clamping */
+    int32_t orig_x = w1->frame_x;
+    int32_t orig_y = w1->frame_y;
+    wm_scene_handle_pointer(&sc, tr.x + 10, tr.y + 10, 1u, 1u, 0);
+    wm_scene_handle_pointer(&sc, tr.x + 60, tr.y + 50, 1u, 0, 0);
+    assert_eq(w1->frame_x, orig_x + 50);
+    assert_eq(w1->frame_y, orig_y + 40);
+    /* Clamp near bottom-right edge */
+    wm_scene_handle_pointer(&sc, 2000, 2000, 1u, 0, 0);
+    assert_true(w1->frame_x <= sc.screen_w - WM_TITLE_KEEP_VISIBLE);
+    assert_true(w1->frame_y <= sc.screen_h - WM_SSD_TITLE_H);
+    wm_scene_handle_pointer(&sc, 500, 500, 0, 1u, 0);
+
+    /* Close button: press, move out, release -> NO close event */
+    cbr = wm_window_close_btn_rect(w1);
+    wm_scene_handle_pointer(&sc, cbr.x + 2, cbr.y + 2, 1u, 1u, 0);
+    wm_scene_handle_pointer(&sc, 10, 10, 0, 1u, 0);
+    assert_eq(rec.close_calls, 0);
+
+    /* Close button: press & release inside -> emits WM_EVT_CLOSE */
+    wm_scene_handle_pointer(&sc, cbr.x + 2, cbr.y + 2, 1u, 1u, 0);
+    wm_scene_handle_pointer(&sc, cbr.x + 2, cbr.y + 2, 0, 1u, 0);
+    assert_eq(rec.close_calls, 1);
+    assert_eq(rec.last_close_win, w1->handle);
+
+    /* Resize drag: emits CONFIGURE(RESIZING|ACTIVATED), keeps old content_w/h until commit */
+    rgr = wm_window_resize_grip_rect(w1);
+    int cfg_before = rec.configure_calls;
+    wm_scene_handle_pointer(&sc, rgr.x + 4, rgr.y + 4, 1u, 1u, 0);
+    wm_scene_handle_pointer(&sc, rgr.x + 44, rgr.y + 34, 1u, 0, 0);
+    assert_true(rec.configure_calls > cfg_before);
+    assert_true((rec.last_cfg.state_flags & WM_STATE_RESIZING) != 0);
+    assert_eq(w1->content_w, 300u);
+    assert_eq(w1->content_h, 200u);
+
+    /* Release clears RESIZING */
+    wm_scene_handle_pointer(&sc, rgr.x + 44, rgr.y + 34, 0, 1u, 0);
+    assert_true((rec.last_cfg.state_flags & WM_STATE_RESIZING) == 0);
+
+    /* Apply commit updates geometry atomically */
+    wm_scene_apply_commit_size(&sc, w1->handle, 340, 230);
+    assert_eq(w1->content_w, 340u);
+    assert_eq(w1->content_h, 230u);
+}
+
+static void test_wm_scene_focus_pointer_and_grab(void)
+{
+    TEST_SUITE("wm_scene focus pairs, pointer routing, and grab lifecycle");
+
+    scene_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_scene_ops_t ops = {
+        .emit_configure = rec_configure,
+        .emit_key = rec_key,
+        .emit_pointer = rec_pointer,
+        .emit_focus = rec_focus,
+        .emit_grab_state = rec_grab,
+        .emit_close = rec_close,
+        .on_window_destroy = NULL,
+    };
+
+    wm_scene_t sc;
+    wm_scene_init(&sc, 1024, 768, &ops, &rec);
+
+    wm_window_t *w1 = wm_scene_create_window(&sc, 0, 1, 200, 150, WM_SURFACE_FLAG_DECORATED, "A");
+    wm_window_t *w2 = wm_scene_create_window(&sc, 1, 1, 200, 150, WM_SURFACE_FLAG_DECORATED, "B");
+    wm_scene_mark_mapped(&sc, w1->handle);
+    wm_scene_mark_mapped(&sc, w2->handle);
+
+    /* Focus transition w2 -> w1 emits paired FOCUS(0) then FOCUS(1) */
+    rec.focus_calls = 0;
+    wm_scene_set_focus(&sc, w1->handle);
+    assert_eq(rec.focus_calls, 2);
+    assert_eq(rec.focus_wins[0], w2->handle);
+    assert_eq(rec.focus_vals[0], 0u);
+    assert_eq(rec.focus_wins[1], w1->handle);
+    assert_eq(rec.focus_vals[1], 1u);
+
+    /* Grab authorization: focused w1 succeeds, unfocused w2 denied with (0, 0) */
+    assert_eq(wm_scene_request_grab(&sc, w2->handle, WM_GRAB_POINTER | WM_GRAB_KEYBOARD, 0), 0);
+    assert_eq(rec.last_grab.grab_mask, 0u);
+    assert_eq(rec.last_grab.active, 0u);
+
+    assert_eq(wm_scene_request_grab(&sc, w1->handle, WM_GRAB_POINTER | WM_GRAB_KEYBOARD, 0), 0);
+    assert_eq(rec.last_grab.grab_mask, (WM_GRAB_POINTER | WM_GRAB_KEYBOARD));
+    assert_eq(rec.last_grab.active, 1u);
+
+    /* Pointer routes to grabbed w1 even outside its rect */
+    rec.pointer_calls = 0;
+    wm_scene_handle_pointer(&sc, 900, 700, 0, 0, 1);
+    assert_true(rec.pointer_calls >= 1);
+    assert_eq(rec.last_ptr.kind, WM_POINTER_WHEEL);
+
+    /* Ctrl+Alt+Esc safety escape releases all grabs */
+    wm_scene_release_all_grabs(&sc);
+    assert_eq(sc.pointer_grab_win, 0u);
+    assert_eq(sc.keyboard_grab_win, 0u);
+    assert_eq(rec.last_grab.active, 0u);
+}
+
+/* ── 3. wm_server AF_UNIX + SHM Integration Tests ─────────────────────────── */
+
+typedef struct {
+    wm_server_t *srv;
+    volatile bool stop;
+} srv_thread_t;
+
+static void *srv_loop(void *arg)
+{
+    srv_thread_t *st = (srv_thread_t *)arg;
+    while (!st->stop) {
+        wm_server_accept_pending(st->srv);
+        struct pollfd pfds[WM_MAX_CLIENTS + 1];
+        int map[WM_MAX_CLIENTS + 1];
+        nfds_t nfds = 0;
+        pfds[nfds].fd = st->srv->listen_fd;
+        pfds[nfds].events = POLLIN;
+        map[nfds] = -1;
+        nfds++;
+        for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+            if (!st->srv->clients[i].in_use) continue;
+            pfds[nfds].fd = st->srv->clients[i].fd;
+            pfds[nfds].events = POLLIN | (st->srv->clients[i].tx_len > 0 ? POLLOUT : 0);
+            map[nfds] = (int)i;
+            nfds++;
+        }
+        int r = poll(pfds, nfds, 10);
+        if (r > 0) {
+            if (pfds[0].revents & POLLIN) {
+                wm_server_accept_pending(st->srv);
+            }
+            for (nfds_t k = 1; k < nfds; ++k) {
+                int idx = map[k];
+                if (idx < 0 || !st->srv->clients[idx].in_use) continue;
+                if (pfds[k].revents & (POLLIN | POLLERR | POLLHUP)) {
+                    wm_server_handle_client_read(st->srv, (uint32_t)idx);
+                }
+                if (st->srv->clients[idx].in_use && (pfds[k].revents & POLLOUT)) {
+                    wm_server_flush_client(st->srv, (uint32_t)idx);
+                }
+            }
+        }
+        wm_server_drain_releases(st->srv);
+        wm_server_flush_all(st->srv);
+    }
+    return NULL;
+}
+
+typedef struct {
+    int configure_count;
+    int focus_count;
+    int close_count;
+    int error_count;
+} cli_rec_t;
+
+static void cli_on_configure(wm_surface_t *s, const wm_evt_configure_t *ev, void *ud)
+{
+    cli_rec_t *r = (cli_rec_t *)ud;
+    r->configure_count++;
+    wm_surface_ack_configure(s, ev->serial);
+}
+
+static void cli_on_focus(wm_surface_t *s, const wm_evt_focus_t *ev, void *ud)
+{
+    (void)s; (void)ev;
+    cli_rec_t *r = (cli_rec_t *)ud;
+    r->focus_count++;
+}
+
+static void cli_on_close(wm_surface_t *s, void *ud)
+{
+    (void)s;
+    cli_rec_t *r = (cli_rec_t *)ud;
+    r->close_count++;
+}
+
+static void cli_on_error(wm_client_t *c, uint32_t obj, const wm_evt_error_t *ev, void *ud)
+{
+    (void)c; (void)obj; (void)ev;
+    cli_rec_t *r = (cli_rec_t *)ud;
+    r->error_count++;
+}
+
+static void test_wm_server_af_unix_and_shm(void)
+{
+    TEST_SUITE("wm_server AF_UNIX + SHM lifecycle, double-commit, occlusion, reclaim");
+
+    char sock_path[128];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/test_wm_comp_%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    wm_server_t srv;
+    wm_server_init(&srv, 1024, 768);
+    assert_eq(wm_server_listen(&srv, sock_path), 0);
+
+    srv_thread_t st = { .srv = &srv, .stop = false };
+    pthread_t th;
+    assert_eq(pthread_create(&th, NULL, srv_loop, &st), 0);
+
+    cli_rec_t rec1;
+    memset(&rec1, 0, sizeof(rec1));
+    wm_callbacks_t cbs = {
+        .on_configure = cli_on_configure,
+        .on_focus = cli_on_focus,
+        .on_close = cli_on_close,
+        .on_error = cli_on_error,
+    };
+
+    wm_client_t *c1 = wm_connect(sock_path, &cbs, &rec1);
+    assert_not_null(c1);
+    wm_screen_info_t info;
+    assert_eq(wm_client_get_screen_info(c1, &info), 0);
+    assert_eq(info.width, 1024u);
+    assert_eq(info.height, 768u);
+
+    wm_surface_t *s1 = wm_surface_create(c1, 200, 150, WM_SURFACE_FLAG_DECORATED, "Client1");
+    assert_not_null(s1);
+    wm_client_roundtrip(c1, 200);
+
+    /* Double-buffer commit + alternating release + same-tick double commit */
+    wm_buffer_t b1, b2;
+    assert_eq(wm_surface_acquire_buffer(s1, &b1), 0);
+    b1.pixels[0] = 0x00112233u;
+    assert_eq(wm_surface_commit(s1, &b1), 0); /* commit without explicit damage */
+    wm_client_roundtrip(c1, 200);
+    assert_true(rec1.focus_count >= 1);
+
+    assert_eq(wm_surface_acquire_buffer(s1, &b2), 0);
+    wm_rect_t dmg = { 0, 0, 50, 50 };
+    assert_eq(wm_surface_damage(s1, &dmg, 1), 0);
+    assert_eq(wm_surface_commit(s1, &b2), 0);
+    wm_client_roundtrip(c1, 200);
+
+    /* b1 must be released so we can acquire again */
+    wm_buffer_t b3;
+    assert_eq(wm_surface_acquire_buffer(s1, &b3), 0);
+    assert_eq(wm_surface_commit(s1, &b3), 0);
+    wm_client_roundtrip(c1, 200);
+
+    /* Repeated uncommitted resize must not leak pending_slots */
+    assert_eq(wm_surface_resize(s1, 240, 180), 0);
+    assert_eq(wm_surface_resize(s1, 260, 190), 0);
+    wm_client_roundtrip(c1, 200);
+
+    /* Second client occluding s1; s1 still receives BUFFER_RELEASE */
+    cli_rec_t rec2;
+    memset(&rec2, 0, sizeof(rec2));
+    wm_client_t *c2 = wm_connect(sock_path, &cbs, &rec2);
+    assert_not_null(c2);
+    wm_surface_t *s2 = wm_surface_create(c2, 600, 500, WM_SURFACE_FLAG_DECORATED, "Occluder");
+    assert_not_null(s2);
+    wm_buffer_t bc2;
+    assert_eq(wm_surface_acquire_buffer(s2, &bc2), 0);
+    assert_eq(wm_surface_commit(s2, &bc2), 0);
+    wm_client_roundtrip(c2, 200);
+
+    assert_eq(wm_server_mapped_window_count(&srv), 2u);
+
+    /* Abrupt close on c2 reclaims its window atomically */
+    int fd2 = wm_client_get_fd(c2);
+    assert_true(fd2 >= 0);
+    wm_disconnect(c2);
+    for (int i = 0; i < 30; ++i) {
+        if (wm_server_mapped_window_count(&srv) == 1u) {
+            break;
+        }
+        usleep(10000);
+    }
+    assert_eq(wm_server_mapped_window_count(&srv), 1u);
+
+    wm_surface_destroy(s1);
+    wm_disconnect(c1);
+
+    st.stop = true;
+    pthread_join(th, NULL);
+    wm_server_shutdown(&srv);
+    unlink(sock_path);
+}
+
+
+static int send_raw_frame_opt_fd(int fd, uint16_t type, uint32_t obj_id,
+                                 const void *payload, uint32_t len, int attach_fd)
+{
+    uint8_t buf[256];
+    size_t out_len = 0;
+    if (wm_proto_encode_frame(buf, sizeof(buf), type, obj_id, payload, len, &out_len) != 0)
+        return -1;
+    struct iovec iov = { .iov_base = buf, .iov_len = out_len };
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } cbuf;
+    memset(&cbuf, 0, sizeof(cbuf));
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    if (attach_fd >= 0) {
+        msg.msg_control = cbuf.buf;
+        msg.msg_controllen = sizeof(cbuf.buf);
+        struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+        cm->cmsg_level = SOL_SOCKET;
+        cm->cmsg_type = SCM_RIGHTS;
+        cm->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(cm), &attach_fd, sizeof(int));
+    }
+    ssize_t n = sendmsg(fd, &msg, MSG_NOSIGNAL);
+    return (n == (ssize_t)out_len) ? 0 : -1;
+}
+
+static void test_wm_server_shm_fd_security_and_caps(void)
+{
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/test_wm_shmfd_%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    wm_server_t srv;
+    wm_server_init(&srv, 800, 600);
+    assert_eq(wm_server_listen(&srv, sock_path), 0);
+
+    srv_thread_t st = { .srv = &srv, .stop = false };
+    pthread_t th;
+    assert_eq(pthread_create(&th, NULL, srv_loop, &st), 0);
+
+    /* 1. Verify WM_CAP_SHM_FD is advertised in WELCOME */
+    cli_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_callbacks_t cbs = { .on_error = cli_on_error };
+    wm_client_t *c = wm_connect(sock_path, &cbs, &rec);
+    assert_not_null(c);
+    wm_screen_info_t info;
+    assert_eq(wm_client_get_screen_info(c, &info), 0);
+    assert_true((info.capabilities & WM_CAP_SHM_FD) != 0u);
+
+    wm_surface_t *s = wm_surface_create(c, 64, 64, WM_SURFACE_FLAG_DECORATED, "Sec");
+    assert_not_null(s);
+    assert_eq(wm_client_roundtrip(c, 200), 0);
+    assert_eq(rec.error_count, 0);
+
+    /* 2. Unsealed memfd (missing F_SEAL_SHRINK) -> WM_ERR_SHM_FAILED */
+    int unsealed = memfd_create("unsealed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert_true(unsealed >= 0);
+    assert_eq(ftruncate(unsealed, 64 * 64 * 4), 0);
+    wm_req_attach_shm_t req;
+    memset(&req, 0, sizeof(req));
+    req.buffer_id = 0;
+    req.buffer_gen = 99;
+    req.width = 64;
+    req.height = 64;
+    req.stride = 64 * 4;
+    req.format = WM_FORMAT_XRGB8888;
+    req.byte_size = 64 * 64 * 4;
+    assert_eq(send_raw_frame_opt_fd(wm_client_get_fd(c), WM_REQ_ATTACH_SHM_FD,
+                                    wm_surface_get_id(s), &req, sizeof(req), unsealed), 0);
+    close(unsealed);
+    assert_eq(wm_client_roundtrip(c, 200), 0);
+    assert_true(rec.error_count >= 1);
+
+    /* 3. ATTACH_SHM_FD without attached fd -> protocol error + drop */
+    assert_eq(send_raw_frame_opt_fd(wm_client_get_fd(c), WM_REQ_ATTACH_SHM_FD,
+                                    wm_surface_get_id(s), &req, sizeof(req), -1), 0);
+    for (int i = 0; i < 30 && wm_server_client_count(&srv) > 0u; ++i) {
+        usleep(10000);
+    }
+    assert_eq(wm_server_client_count(&srv), 0u);
+    wm_surface_destroy(s);
+    wm_disconnect(c);
+
+    /* 4. Stray fd attached to WM_REQ_PING -> protocol error + drop */
+    wm_client_t *c2 = wm_connect(sock_path, &cbs, &rec);
+    assert_not_null(c2);
+    int stray = memfd_create("stray", MFD_CLOEXEC);
+    assert_true(stray >= 0);
+    wm_req_ping_t ping = { .serial = 77, .reserved = 0 };
+    assert_eq(send_raw_frame_opt_fd(wm_client_get_fd(c2), WM_REQ_PING, 0,
+                                    &ping, sizeof(ping), stray), 0);
+    close(stray);
+    for (int i = 0; i < 30 && wm_server_client_count(&srv) > 0u; ++i) {
+        usleep(10000);
+    }
+    assert_eq(wm_server_client_count(&srv), 0u);
+    wm_disconnect(c2);
+
+    st.stop = true;
+    pthread_join(th, NULL);
+    wm_server_shutdown(&srv);
+    unlink(sock_path);
+}
+
+static void test_wm_scene_background_layer(void)
+{
+    wm_scene_t sc;
+    wm_scene_init(&sc, 1440, 900, NULL, NULL);
+
+    wm_window_t *norm = wm_scene_create_window(&sc, 0, 1, 400, 300,
+                                               WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                               "Normal");
+    assert_not_null(norm);
+    wm_scene_mark_mapped(&sc, norm->handle);
+
+    /* Background surface created AFTER a normal window must still sit at z_order[0]
+     * at (0, 0) borderless, and must not steal focus or raise above norm. */
+    wm_window_t *bg = wm_scene_create_window(&sc, 1, 1, 1440, 900,
+                                             WM_SURFACE_FLAG_BACKGROUND,
+                                             "Desktop");
+    assert_not_null(bg);
+    assert_eq(bg->frame_x, 0);
+    assert_eq(bg->frame_y, 0);
+    wm_irect_t fr = wm_window_frame_rect(bg);
+    assert_eq(fr.x, 0);
+    assert_eq(fr.y, 0);
+    assert_eq(fr.w, 1440);
+    assert_eq(fr.h, 900);
+    wm_scene_mark_mapped(&sc, bg->handle);
+
+    assert_eq(sc.z_count, 2u);
+    assert_eq(sc.z_order[0], bg->handle);
+    assert_eq(sc.z_order[1], norm->handle);
+    assert_eq(sc.focused_win, norm->handle);
+
+    /* Raising or clicking background keeps it below norm in Z-order. */
+    wm_scene_raise(&sc, bg->handle);
+    assert_eq(sc.z_order[0], bg->handle);
+    assert_eq(sc.z_order[1], norm->handle);
+    wm_scene_handle_pointer(&sc, 10, 10, 1u, 1u, 0);
+    assert_eq(sc.focused_win, bg->handle);
+    assert_eq(sc.z_order[0], bg->handle);
+    assert_eq(sc.z_order[1], norm->handle);
+}
+
+static void test_wm_rect_finalize_disjoint(void)
+{
+    /* Diagonal drag: old_fr and new_fr overlap heavily -> coalesced into 1 union rect */
+    wm_irect_t drag[8] = {
+        {100, 100, 400, 300},
+        {110, 108, 400, 300},
+    };
+    size_t n = 2;
+    wm_rect_list_finalize_disjoint(drag, &n, 8);
+    assert_eq(n, 1u);
+    assert_eq(drag[0].x, 100);
+    assert_eq(drag[0].y, 100);
+    assert_eq(drag[0].w, 410);
+    assert_eq(drag[0].h, 308);
+
+    /* Cross-shaped overlap where union area > sum of areas -> split disjoint & Y-sorted */
+    wm_irect_t cross[16] = {
+        {100, 0, 20, 200},
+        {0, 90, 220, 20},
+    };
+    n = 2;
+    wm_rect_list_finalize_disjoint(cross, &n, 16);
+    assert_true(n >= 3u);
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0u) {
+            assert_true(cross[i - 1u].y < cross[i].y ||
+                        (cross[i - 1u].y == cross[i].y && cross[i - 1u].x <= cross[i].x));
+        }
+        for (size_t j = i + 1u; j < n; ++j) {
+            assert_false(wm_irect_intersect(cross[i], cross[j], NULL));
+        }
+    }
+}
+
+
+/* ── Wallpaper Decoder & Scaler Tests ─────────────────────────────────────── */
+
+static void test_wm_wallpaper_decode_scale_and_errors(void)
+{
+    TEST_SUITE("wm_wallpaper JPEG/BMP/PPM decode, scaling, and error handling");
+
+    /* 1. Mode parsing */
+    wm_wallpaper_mode_t mode = WM_WALLPAPER_COVER;
+    assert_eq(wm_wallpaper_parse_mode("cover", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_COVER);
+    assert_eq(wm_wallpaper_parse_mode("contain", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_CONTAIN);
+    assert_eq(wm_wallpaper_parse_mode("stretch", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_STRETCH);
+    assert_eq(wm_wallpaper_parse_mode("center", &mode), 0);
+    assert_eq(mode, WM_WALLPAPER_CENTER);
+    assert_eq(wm_wallpaper_parse_mode("tile", &mode), -1);
+    assert_eq(wm_wallpaper_parse_mode(NULL, &mode), -1);
+
+    /* 2. Binary PPM (P6) with comment */
+    static const uint8_t ppm_2x2[] = {
+        'P','6','\n','#',' ','c','o','m','m','e','n','t','\n',
+        '2',' ','2','\n','2','5','5','\n',
+        0xFF, 0x00, 0x00,   0x00, 0xFF, 0x00,
+        0x00, 0x00, 0xFF,   0x12, 0x34, 0x56,
+    };
+    uint32_t *pix = NULL;
+    uint32_t w = 0, h = 0;
+    assert_eq(wm_wallpaper_decode_mem(ppm_2x2, sizeof(ppm_2x2), &pix, &w, &h), 0);
+    assert_eq(w, 2u);
+    assert_eq(h, 2u);
+    assert_eq(pix[0], 0x00FF0000u);
+    assert_eq(pix[1], 0x0000FF00u);
+    assert_eq(pix[2], 0x000000FFu);
+    assert_eq(pix[3], 0x00123456u);
+    free(pix);
+
+    /* 3. Uncompressed 24-bit bottom-up BMP (2x2 with 2-byte row padding) */
+    uint8_t bmp_2x2[54 + 16];
+    memset(bmp_2x2, 0, sizeof(bmp_2x2));
+    bmp_2x2[0] = 'B'; bmp_2x2[1] = 'M';
+    bmp_2x2[10] = 54; /* pixel offset */
+    bmp_2x2[14] = 40; /* BITMAPINFOHEADER */
+    bmp_2x2[18] = 2;  /* width = 2 */
+    bmp_2x2[22] = 2;  /* height = +2 (bottom-up) */
+    bmp_2x2[26] = 1;  /* planes = 1 */
+    bmp_2x2[28] = 24; /* bpp = 24 */
+    /* Bottom row (y=1): BGR = (0x56, 0x34, 0x12), (0xAA, 0xBB, 0xCC) */
+    bmp_2x2[54 + 0] = 0x56; bmp_2x2[54 + 1] = 0x34; bmp_2x2[54 + 2] = 0x12;
+    bmp_2x2[54 + 3] = 0xAA; bmp_2x2[54 + 4] = 0xBB; bmp_2x2[54 + 5] = 0xCC;
+    /* Top row (y=0): BGR = (0x00, 0x00, 0xFF), (0x00, 0xFF, 0x00) */
+    bmp_2x2[54 + 8] = 0x00; bmp_2x2[54 + 9] = 0x00; bmp_2x2[54 + 10] = 0xFF;
+    bmp_2x2[54 + 11] = 0x00; bmp_2x2[54 + 12] = 0xFF; bmp_2x2[54 + 13] = 0x00;
+
+    pix = NULL; w = 0; h = 0;
+    assert_eq(wm_wallpaper_decode_mem(bmp_2x2, sizeof(bmp_2x2), &pix, &w, &h), 0);
+    assert_eq(w, 2u);
+    assert_eq(h, 2u);
+    assert_eq(pix[0], 0x00FF0000u);
+    assert_eq(pix[1], 0x0000FF00u);
+    assert_eq(pix[2], 0x00123456u);
+    assert_eq(pix[3], 0x00CCBBAAu);
+    free(pix);
+
+    /* 4. Scaling modes (center & contain padding) */
+    wm_wallpaper_t wp;
+    wm_wallpaper_init(&wp);
+    assert_eq(wm_wallpaper_load_mem(&wp, ppm_2x2, sizeof(ppm_2x2),
+                                    8u, 4u, WM_WALLPAPER_CENTER, 0x001B2838u), 0);
+    assert_eq(wp.width, 8u);
+    assert_eq(wp.height, 4u);
+    assert_eq(wp.pixels[0], 0x001B2838u);
+    assert_eq(wp.pixels[1u * 8u + 3u], 0x00FF0000u);
+
+    assert_eq(wm_wallpaper_load_mem(&wp, ppm_2x2, sizeof(ppm_2x2),
+                                    8u, 4u, WM_WALLPAPER_CONTAIN, 0x001B2838u), 0);
+    assert_eq(wp.pixels[0], 0x001B2838u); /* left letterbox bar */
+    assert_eq(wp.pixels[7], 0x001B2838u); /* right letterbox bar */
+
+    /* 5. Real rootfs default wallpaper JPEG decode + cover scaling */
+#ifdef OS01_SOURCE_ROOT
+    const char *default_jpg = OS01_SOURCE_ROOT "/assets/wallpapers/default.jpg";
+    assert_eq(wm_wallpaper_load_file(&wp, default_jpg, 1024u, 768u,
+                                     WM_WALLPAPER_COVER, 0x001B2838u), 0);
+    assert_true(wp.pixels != NULL);
+    assert_eq(wp.width, 1024u);
+    assert_eq(wp.height, 768u);
+    /* Verify non-uniform, rich RGB content (not blank or solid fallback) */
+    uint32_t distinct = 0u;
+    uint32_t prev = wp.pixels[0];
+    for (uint32_t y = 0u; y < 768u; y += 32u) {
+        for (uint32_t x = 0u; x < 1024u; x += 32u) {
+            uint32_t c = wp.pixels[(size_t)y * 1024u + x];
+            if (c != prev) {
+                distinct++;
+                prev = c;
+            }
+        }
+    }
+    assert_true(distinct > 100u);
+#endif
+
+    /* 6. Malformed / missing inputs leave existing wallpaper intact and fail cleanly */
+    uint32_t *saved_ptr = wp.pixels;
+    static const uint8_t bad_magic[] = { 0x00, 0x01, 0x02, 0x03, 0x04 };
+    assert_eq(wm_wallpaper_load_mem(&wp, bad_magic, sizeof(bad_magic),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    assert_eq(wp.pixels, saved_ptr);
+    static const uint8_t trunc_jpg[] = { 0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x02 };
+    assert_eq(wm_wallpaper_load_mem(&wp, trunc_jpg, sizeof(trunc_jpg),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    /* Malformed DHT with 3 1-bit codes (Kraft overflow) must be rejected without OOB write */
+    static const uint8_t bad_dht_jpg[] = {
+        0xFF, 0xD8,
+        0xFF, 0xC4, 0x00, 0x16, 0x00,
+        3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0x00, 0x01, 0x02,
+        0xFF, 0xD9
+    };
+    assert_eq(wm_wallpaper_load_mem(&wp, bad_dht_jpg, sizeof(bad_dht_jpg),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    /* Duplicate component ID in SOF0 must be rejected */
+    static const uint8_t dup_sof0_jpg[] = {
+        0xFF, 0xD8,
+        0xFF, 0xC0, 0x00, 0x11, 8, 0x00, 0x08, 0x00, 0x08, 3,
+        1, 0x11, 0,
+        1, 0x11, 0,
+        3, 0x11, 0,
+        0xFF, 0xD9
+    };
+    assert_eq(wm_wallpaper_load_mem(&wp, dup_sof0_jpg, sizeof(dup_sof0_jpg),
+                                    64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    assert_eq(wm_wallpaper_load_file(&wp, "/nonexistent/wallpaper.jpg",
+                                     64u, 64u, WM_WALLPAPER_COVER, 0u), -1);
+    wm_wallpaper_free(&wp);
+    assert_true(wp.pixels == NULL);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_malformed_frames, NULL, test_malformed_frames, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shm_name_validation, NULL, test_shm_name_validation, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_surface_dims_validation, NULL, test_surface_dims_validation, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_client_end_to_end, NULL, test_wm_client_end_to_end, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_rect_subtract_and_occlude, NULL, test_wm_rect_subtract_and_occlude, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_rect_finalize_disjoint, NULL, test_wm_rect_finalize_disjoint, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_scene_layout_ssd_and_interactions, NULL, test_wm_scene_layout_ssd_and_interactions, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_scene_focus_pointer_and_grab, NULL, test_wm_scene_focus_pointer_and_grab, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_af_unix_and_shm, NULL, test_wm_server_af_unix_and_shm, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_shm_fd_security_and_caps, NULL, test_wm_server_shm_fd_security_and_caps, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_scene_background_layer, NULL, test_wm_scene_background_layer, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_wallpaper_decode_scale_and_errors, NULL, test_wm_wallpaper_decode_scale_and_errors, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

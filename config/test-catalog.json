@@ -11311,53 +11311,37 @@
       "requires": []
     },
     {
-      "id": "test_wm_client",
+      "id": "test_wm_suite",
       "layer": "host",
       "subsystem": "gui",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "gui.wm.client"
-      ],
-      "source": "hosttests/cases/test_wm_client.c",
-      "subject": "hosttests/cases/test_wm_client.c",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
-    },
-    {
-      "id": "test_wm_compositor",
-      "layer": "host",
-      "subsystem": "gui",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
+        "gui.wm.proto",
+        "gui.wm.client",
         "gui.wm.compositor"
       ],
-      "source": "hosttests/cases/test_wm_compositor.c",
-      "subject": "hosttests/cases/test_wm_compositor.c",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
-    },
-    {
-      "id": "test_wm_proto",
-      "layer": "host",
-      "subsystem": "gui",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "gui.wm.proto"
-      ],
-      "link": "wm-proto",
+      "link": "wm-suite",
       "framework": "none",
-      "source": "hosttests/cases/test_wm_proto.c",
-      "subject": "wm-proto",
+      "subcases": [
+        "test_abi_sizes",
+        "test_encode_decode_roundtrip_and_splitting",
+        "test_malformed_frames",
+        "test_shm_name_validation",
+        "test_surface_dims_validation",
+        "test_wm_client_end_to_end",
+        "test_wm_rect_subtract_and_occlude",
+        "test_wm_rect_finalize_disjoint",
+        "test_wm_scene_layout_ssd_and_interactions",
+        "test_wm_scene_focus_pointer_and_grab",
+        "test_wm_server_af_unix_and_shm",
+        "test_wm_server_shm_fd_security_and_caps",
+        "test_wm_scene_background_layer",
+        "test_wm_wallpaper_decode_scale_and_errors"
+      ],
+      "source": "hosttests/cases/test_wm_suite.c",
+      "subject": "wm-suite",
       "scope": "gui",
       "requires": [
         "path:libgui"

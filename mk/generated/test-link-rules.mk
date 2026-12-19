@@ -1488,11 +1488,11 @@ $(TEST_BLD)/test_waitpid.o: $(TEST_CASES)/test_waitpid.c
 $(TEST_BLD)/test_waitpid.elf: $(TEST_BLD)/test_waitpid.o $(LINK_GROUP_waitpid)
 	$(HOST_CC) $(LINK_LDFLAGS_waitpid) -o $@ $^
 
-$(TEST_BLD)/test_wm_proto.o: $(TEST_CASES)/test_wm_proto.c
+$(TEST_BLD)/test_wm_suite.o: $(TEST_CASES)/test_wm_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-proto)),$(LINK_CFLAGS_wm-proto),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_wm_proto.elf: $(TEST_BLD)/test_wm_proto.o $(LINK_GROUP_wm-proto)
-	$(HOST_CC) $(LINK_LDFLAGS_wm-proto) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-suite)),$(LINK_CFLAGS_wm-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_wm_suite.elf: $(TEST_BLD)/test_wm_suite.o $(LINK_GROUP_wm-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_wm-suite) -o $@ $^
 
 $(TEST_BLD)/test_x86_ap_gdt_tss.o: $(TEST_CASES)/test_x86_ap_gdt_tss.c
 	@mkdir -p $(TEST_BLD)

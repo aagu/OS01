@@ -11817,7 +11817,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "wm",
-      "trigger": "host runner invokes test_wm_proto.elf",
+      "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
         "test_wm_proto passes all internal assertions"
       ],
@@ -11826,8 +11826,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_wm_proto.c",
-        "selector": "test_wm_proto",
+        "source": "hosttests/cases/test_wm_suite.c",
+        "selector": "test_wm_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -11841,7 +11841,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "wm",
-      "trigger": "host runner invokes test_wm_client.elf",
+      "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
         "test_wm_client passes all internal assertions"
       ],
@@ -11850,8 +11850,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_wm_client.c",
-        "selector": "test_wm_client",
+        "source": "hosttests/cases/test_wm_suite.c",
+        "selector": "test_wm_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -11865,7 +11865,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "wm",
-      "trigger": "host runner invokes test_wm_compositor.elf",
+      "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
         "test_wm_compositor passes all internal assertions"
       ],
@@ -11874,8 +11874,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_wm_compositor.c",
-        "selector": "test_wm_compositor",
+        "source": "hosttests/cases/test_wm_suite.c",
+        "selector": "test_wm_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
