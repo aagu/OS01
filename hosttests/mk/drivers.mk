@@ -1037,6 +1037,14 @@ LINK_GROUP_udm-hotplug-pm := \
     $(TEST_BLD)/device_pm_production.o \
     $(LIBC_OBJS)
 
+# Aggregated UDM suite (@os01-test link: udm-suite)
+LINK_CFLAGS_udm-suite = $(BOOT_HOST_CFLAGS)
+LINK_GROUP_udm-suite := \
+    $(LINK_GROUP_udm-buses) \
+    $(TEST_BLD)/device_class_production.o \
+    $(TEST_BLD)/device_inspect_production.o \
+    $(TEST_BLD)/device_pm_production.o
+
 .PHONY: test-udm-hotplug-pm
 test-udm-hotplug-pm: $(TEST_BLD)/test_udm_hotplug_pm.elf
 	$<

@@ -444,29 +444,11 @@ $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpuma
 $(TEST_BLD)/test_tlb_shootdown_cpumask.elf: $(TEST_BLD)/test_tlb_shootdown_cpumask.o $(LINK_GROUP_tlb-shootdown-cpumask)
 	$(HOST_CC) $(LINK_LDFLAGS_tlb-shootdown-cpumask) -o $@ $^
 
-$(TEST_BLD)/test_udm_buses.o: $(TEST_CASES)/test_udm_buses.c
+$(TEST_BLD)/test_udm_suite.o: $(TEST_CASES)/test_udm_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-buses)),$(LINK_CFLAGS_udm-buses),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_udm_buses.elf: $(TEST_BLD)/test_udm_buses.o $(LINK_GROUP_udm-buses)
-	$(HOST_CC) $(LINK_LDFLAGS_udm-buses) -o $@ $^
-
-$(TEST_BLD)/test_udm_class_inspect.o: $(TEST_CASES)/test_udm_class_inspect.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-class-inspect)),$(LINK_CFLAGS_udm-class-inspect),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_udm_class_inspect.elf: $(TEST_BLD)/test_udm_class_inspect.o $(LINK_GROUP_udm-class-inspect)
-	$(HOST_CC) $(LINK_LDFLAGS_udm-class-inspect) -o $@ $^
-
-$(TEST_BLD)/test_udm_core.o: $(TEST_CASES)/test_udm_core.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-core)),$(LINK_CFLAGS_udm-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_udm_core.elf: $(TEST_BLD)/test_udm_core.o $(LINK_GROUP_udm-core)
-	$(HOST_CC) $(LINK_LDFLAGS_udm-core) -o $@ $^
-
-$(TEST_BLD)/test_udm_hotplug_pm.o: $(TEST_CASES)/test_udm_hotplug_pm.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-hotplug-pm)),$(LINK_CFLAGS_udm-hotplug-pm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_udm_hotplug_pm.elf: $(TEST_BLD)/test_udm_hotplug_pm.o $(LINK_GROUP_udm-hotplug-pm)
-	$(HOST_CC) $(LINK_LDFLAGS_udm-hotplug-pm) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-suite)),$(LINK_CFLAGS_udm-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_udm_suite.elf: $(TEST_BLD)/test_udm_suite.o $(LINK_GROUP_udm-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_udm-suite) -o $@ $^
 
 $(TEST_BLD)/test_uefi_boot_config.o: $(TEST_CASES)/test_uefi_boot_config.c
 	@mkdir -p $(TEST_BLD)

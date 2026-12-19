@@ -11855,8 +11855,9 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_udm_core.c",
-        "selector": "test_udm_core",
+        "source": "hosttests/cases/test_udm_suite.c",
+        "selector": "test_udm_suite",
+        "subcase": "test_resource_model",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -11885,8 +11886,9 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_udm_buses.c",
-        "selector": "test_udm_buses",
+        "source": "hosttests/cases/test_udm_suite.c",
+        "selector": "test_udm_suite",
+        "subcase": "test_platform_bus_dtb_and_acpi",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -11913,8 +11915,9 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_udm_class_inspect.c",
-        "selector": "test_udm_class_inspect",
+        "source": "hosttests/cases/test_udm_suite.c",
+        "selector": "test_udm_suite",
+        "subcase": "test_classes_and_devfs_publish",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -11941,8 +11944,9 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_udm_hotplug_pm.c",
-        "selector": "test_udm_hotplug_pm",
+        "source": "hosttests/cases/test_udm_suite.c",
+        "selector": "test_udm_suite",
+        "subcase": "test_hot_unplug_graceful_degradation",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
