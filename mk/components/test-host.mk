@@ -245,8 +245,7 @@ _test-aarch64-rp1-irq-host-run-handoff:
 .PHONY: _test-aarch64-rp1-irq-host-run-topology
 _test-aarch64-rp1-irq-host-run-topology:
 	@echo "  [test-aarch64-rp1-irq-host] topology"
-	$(call os01_submake,hosttests,test-aarch64-rp1-topology $(OS01_SUBMAKE_ARGS))
-	$(call os01_submake,hosttests,test-aarch64-rp1-xhci $(OS01_SUBMAKE_ARGS))
+	$(call os01_submake,hosttests,test-xhci-ext-suite $(OS01_SUBMAKE_ARGS))
 
 .PHONY: _test-aarch64-rp1-irq-host-run-mip
 _test-aarch64-rp1-irq-host-run-mip:
@@ -346,7 +345,7 @@ HOST_PASSTHROUGH_TARGETS := \
   test-gfx-file-lifecycle test-gfx-device test-gfx-fault-bridge \
   test-gfx-client test-gfx-primitives test-display-owner \
   test-intr-irq-x86 test-irq-capacity test-usb-hid-report \
-  test-xhci-hid-desc test-xhci-intr-in test-xhci-hid-service
+  test-xhci-ext-suite
 define _host_passthrough_rule
 .PHONY: $(1)
 $(1):

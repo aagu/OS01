@@ -436,53 +436,113 @@ LINK_GROUP_usb-hid-report := $(TEST_BLD)/usb_hid_report_production.o
 test-usb-hid-report test_usb_hid_report: $(TEST_BLD)/test_usb_hid_report.elf
 	$<
 
-# xHCI Boot HID config descriptor scanner & endpoint selection
-LINK_CFLAGS_xhci-hid-desc = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-hid-desc := \
-    $(TEST_BLD)/xhci_production.o \
-    $(TEST_BLD)/xhci_dma_production.o \
-    $(TEST_BLD)/xhci_pci_production.o \
-    $(TEST_BLD)/xhci_hub_production.o \
-    $(TEST_BLD)/xhci_hid_desc_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(LIBC_OBJS)
+# xHCI extended suite (TEST-2: 7 sources -> 1 binary).  The RP1 and Q8B
+# device-attach flavors need their own mock bindings for the shared xHCI
+# frontend seams while the DMA/HID groups exercise the real xhci.c, so
+# rp1_xhci.c / q8b_xhci.c / xhci_platform.c / xhci_msc.c are compiled
+# twice more with -D renames (rp1x_ / q8bx_ prefixes).
+$(TEST_BLD)/rp1x_xhci_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/rp1_xhci.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_xhci.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) \
+	  -Dxhci_unpublish_controller=rp1x_xhci_unpublish_controller \
+	  -Daarch64_boot_mmio_ctx_init=rp1x_aarch64_boot_mmio_ctx_init \
+	  -Daarch64_boot_mmio_map=rp1x_aarch64_boot_mmio_map \
+	  -Dxhci_dwc3_check_host=rp1x_dwc3_check_host \
+	  -Dxhci_platform_prepare=rp1x_xhci_platform_prepare \
+	  -Dxhci_platform_register_bind=rp1x_xhci_platform_register_bind \
+	  -Dxhci_platform_start=rp1x_xhci_platform_start \
+	  -c $< -o $@
 
-.PHONY: test-xhci-hid-desc test_xhci_hid_desc
-test-xhci-hid-desc test_xhci_hid_desc: $(TEST_BLD)/test_xhci_hid_desc.elf
-	$<
+$(TEST_BLD)/q8bx_xhci_attach_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_xhci.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_xhci.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_platform_res.h \
+		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) \
+	  -Dxhci_unpublish_controller=q8bx_xhci_unpublish_controller \
+	  -Dxhci_dwc3_check_host=q8bx_dwc3_check_host \
+	  -Dxhci_platform_prepare=q8bx_xhci_platform_prepare \
+	  -Dxhci_platform_register_bind=q8bx_xhci_platform_register_bind \
+	  -Dxhci_platform_start=q8bx_xhci_platform_start \
+	  -c $< -o $@
 
-# xHCI shared completion events & asynchronous Interrupt IN
-LINK_CFLAGS_xhci-intr-in = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-intr-in := \
-    $(TEST_BLD)/xhci_production.o \
-    $(TEST_BLD)/xhci_dma_production.o \
-    $(TEST_BLD)/xhci_pci_production.o \
-    $(TEST_BLD)/xhci_hub_production.o \
-    $(TEST_BLD)/xhci_hid_desc_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(LIBC_OBJS)
+# RP1-flavor platform xHCI frontend (read spy kept; frontend seams renamed)
+$(TEST_BLD)/rp1x_xhci_platform_production.o: $(TESTS_DIR)/kernel/driver/xhci_platform.c \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) -DOS01_XHCI_PLATFORM_READ_SPY \
+	  -Dxhci_dwc3_check_host=rp1x_dwc3_check_host \
+	  -Dxhci_platform_prepare=rp1x_xhci_platform_prepare \
+	  -Dxhci_platform_register_bind=rp1x_xhci_platform_register_bind \
+	  -Dxhci_platform_start=rp1x_xhci_platform_start \
+	  -Dxhci_alloc_dma=rp1x_xhci_alloc_dma \
+	  -Dxhci_free_dma=rp1x_xhci_free_dma \
+	  -Dxhci_parse_capabilities=rp1x_xhci_parse_capabilities \
+	  -Dxhci_probe_ports=rp1x_xhci_probe_ports \
+	  -Dxhci_program_rings=rp1x_xhci_program_rings \
+	  -Dxhci_publish_controller=rp1x_xhci_publish_controller \
+	  -Dxhci_reset=rp1x_xhci_reset \
+	  -Dxhci_run=rp1x_xhci_run \
+	  -Dxhci_stop=rp1x_xhci_stop \
+	  -Dxhci_test_platform_read32=rp1x_test_platform_read32 \
+	  -c $< -o $@
 
-.PHONY: test-xhci-intr-in test_xhci_intr_in
-test-xhci-intr-in test_xhci_intr_in: $(TEST_BLD)/test_xhci_intr_in.elf
-	$<
+# Q8B-flavor platform xHCI frontend (read spy kept; frontend seams renamed)
+$(TEST_BLD)/q8bx_xhci_platform_production.o: $(TESTS_DIR)/kernel/driver/xhci_platform.c \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) -DOS01_XHCI_PLATFORM_READ_SPY \
+	  -Dxhci_dwc3_check_host=q8bx_dwc3_check_host \
+	  -Dxhci_platform_prepare=q8bx_xhci_platform_prepare \
+	  -Dxhci_platform_register_bind=q8bx_xhci_platform_register_bind \
+	  -Dxhci_platform_start=q8bx_xhci_platform_start \
+	  -Dxhci_alloc_dma=q8bx_xhci_alloc_dma \
+	  -Dxhci_free_dma=q8bx_xhci_free_dma \
+	  -Dxhci_parse_capabilities=q8bx_xhci_parse_capabilities \
+	  -Dxhci_probe_ports=q8bx_xhci_probe_ports \
+	  -Dxhci_program_rings=q8bx_xhci_program_rings \
+	  -Dxhci_publish_controller=q8bx_xhci_publish_controller \
+	  -Dxhci_reset=q8bx_xhci_reset \
+	  -Dxhci_run=q8bx_xhci_run \
+	  -Dxhci_stop=q8bx_xhci_stop \
+	  -Dxhci_test_platform_read32=q8bx_test_platform_read32 \
+	  -c $< -o $@
 
-# xHCI Boot HID runtime service (binding, monitor, disconnect, teardown)
+# xHCI Boot HID runtime service production (binding, monitor, disconnect, teardown)
 $(TEST_BLD)/xhci_hid_production.o: $(TESTS_DIR)/kernel/driver/xhci_hid.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_xhci-hid-service = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-hid-service := \
+# Q8B-flavor MSC storage frontend (transfer/transport seams renamed;
+# xhci_controller_count/get, device_fail_unsafe and register_subsys_deps
+# stay plain so both flavors resolve the shared suite dispatchers)
+$(TEST_BLD)/q8bx_xhci_msc_production.o: $(TESTS_DIR)/kernel/driver/xhci_msc.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) \
+	  -Dusb_msc_probe=q8bx_usb_msc_probe \
+	  -Dxhci_bulk_transfer=q8bx_xhci_bulk_transfer \
+	  -Dxhci_clear_halt=q8bx_xhci_clear_halt \
+	  -Dxhci_control_no_data=q8bx_xhci_control_no_data \
+	  -Dxhci_recover_bulk_timeout=q8bx_xhci_recover_bulk_timeout \
+	  -Dxhci_slot_transport_usable=q8bx_xhci_slot_transport_usable \
+	  -Dxhci_speed_class=q8bx_xhci_speed_class \
+	  -Dxhci_stop=q8bx_xhci_stop \
+	  -Dxhci_msc_probe_controller=q8bx_xhci_msc_probe_controller \
+	  -Dxhci_msc__test_register=q8bx_xhci_msc__test_register \
+	  -c $< -o $@
+
+# test_xhci_ext_suite — aggregated RP1/Q8B/DMA/HID xHCI suite
+LINK_CFLAGS_xhci-ext-suite = $(XHCI_HOST_CFLAGS)
+LINK_GROUP_xhci-ext-suite := \
     $(TEST_BLD)/xhci_production.o \
     $(TEST_BLD)/xhci_dma_production.o \
     $(TEST_BLD)/xhci_pci_production.o \
@@ -490,11 +550,25 @@ LINK_GROUP_xhci-hid-service := \
     $(TEST_BLD)/xhci_hid_desc_production.o \
     $(TEST_BLD)/xhci_hid_production.o \
     $(TEST_BLD)/usb_hid_report_production.o \
+    $(TEST_BLD)/xhci_msc_production.o \
+    $(TEST_BLD)/q8bx_xhci_msc_production.o \
+    $(TEST_BLD)/aarch64_xhci_dma_production.o \
+    $(TEST_BLD)/rp1x_xhci_production.o \
+    $(TEST_BLD)/q8bx_xhci_attach_production.o \
+    $(TEST_BLD)/rp1x_xhci_platform_production.o \
+    $(TEST_BLD)/q8bx_xhci_platform_production.o \
+    $(TEST_BLD)/dtb_parse_rp1_production.o \
+    $(TEST_BLD)/rp1_pcie_production.o \
+    $(TEST_BLD)/rp1_pcie_hw_production.o \
+    $(TEST_BLD)/q8b_platform_res_production.o \
+    $(TEST_BLD)/q8b_xhci_resources_production.o \
     $(TEST_BLD)/device_core_production.o \
     $(TEST_BLD)/device_class_production.o \
     $(TEST_BLD)/device_pm_production.o \
     $(TEST_BLD)/usb_bus_production.o \
     $(TEST_BLD)/platform_bus_production.o \
+    $(TEST_BLD)/subsys_production.o \
+    $(TEST_BLD)/cpumask_production.o \
     $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
@@ -502,44 +576,20 @@ LINK_GROUP_xhci-hid-service := \
     $(TEST_BLD)/pci_platform_production.o \
     $(LIBC_OBJS)
 
-.PHONY: test-xhci-hid-service test_xhci_hid_service
-test-xhci-hid-service test_xhci_hid_service: $(TEST_BLD)/test_xhci_hid_service.elf
+.PHONY: test-xhci-ext-suite test_xhci_ext_suite
+test-xhci-ext-suite test_xhci_ext_suite: $(TEST_BLD)/test_xhci_ext_suite.elf
 	$<
 
-# xHCI DMA ops, non-identity bus addressing, cache sync ordering & aarch64 PCI probe
+# xHCI DMA ops production (shared: real suites + ext-suite)
 $(TEST_BLD)/xhci_dma_production.o: $(TESTS_DIR)/kernel/driver/xhci_dma.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
-
-# Shared platform xHCI frontend; the read spy maps xhci_read32 onto a
-# counting shim so short-aperture rejection can prove "no read happened".
-$(TEST_BLD)/xhci_platform_production.o: $(TESTS_DIR)/kernel/driver/xhci_platform.c \
-		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h \
-		$(TESTS_DIR)/kernel/include/driver/xhci.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(XHCI_HOST_CFLAGS) -DOS01_XHCI_PLATFORM_READ_SPY -c $< -o $@
 
 $(TEST_BLD)/aarch64_xhci_dma_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/xhci_dma.c \
 		$(TESTS_DIR)/kernel/include/arch/cache.h \
 		$(TESTS_DIR)/kernel/include/arch/barrier.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
-
-LINK_CFLAGS_xhci-dma = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-dma := \
-    $(TEST_BLD)/xhci_dma_production.o \
-    $(TEST_BLD)/aarch64_xhci_dma_production.o \
-    $(TEST_BLD)/xhci_production.o \
-    $(TEST_BLD)/xhci_pci_production.o \
-    $(TEST_BLD)/xhci_hub_production.o \
-    $(TEST_BLD)/xhci_hid_desc_production.o \
-    $(TEST_BLD)/xhci_msc_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o
 
 $(TEST_BLD)/dtb_parse_rp1_production.o: $(TESTS_DIR)/kernel/arch/aarch64/platform/dtb_parse_rp1.c
 	@mkdir -p $(TEST_BLD)
@@ -549,27 +599,6 @@ $(TEST_BLD)/rp1_pcie_production.o: $(TESTS_DIR)/kernel/arch/aarch64/bus/rp1_pcie
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/rp1_xhci_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/rp1_xhci.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_xhci.h \
-		$(TESTS_DIR)/kernel/include/driver/xhci.h \
-		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
-
-LINK_CFLAGS_rp1-xhci = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_rp1-xhci := \
-    $(TEST_BLD)/dtb_parse_rp1_production.o \
-    $(TEST_BLD)/rp1_pcie_production.o \
-    $(TEST_BLD)/rp1_xhci_production.o \
-    $(TEST_BLD)/xhci_platform_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/platform_bus_production.o \
-    $(LIBC_OBJS)
-
-.PHONY: test-aarch64-rp1-xhci
-test-aarch64-rp1-xhci: $(TEST_BLD)/test_aarch64_rp1_xhci.elf
-	$<
-
 $(TEST_BLD)/rp1_pcie_hw_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/bus/rp1_pcie_hw.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/rp1_pcie.h \
@@ -578,17 +607,6 @@ $(TEST_BLD)/rp1_pcie_hw_production.o: \
 		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
-
-LINK_CFLAGS_rp1-topology = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_rp1-topology := \
-    $(TEST_BLD)/dtb_parse_rp1_production.o \
-    $(TEST_BLD)/rp1_pcie_production.o \
-    $(TEST_BLD)/rp1_pcie_hw_production.o \
-    $(LIBC_OBJS)
-
-.PHONY: test-aarch64-rp1-topology
-test-aarch64-rp1-topology: $(TEST_BLD)/test_aarch64_rp1_topology.elf
-	$<
 
 $(TEST_BLD)/q8b_platform_res_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_platform_res.c \
@@ -615,31 +633,6 @@ LINK_GROUP_q8b-xhci-resources := \
     $(TEST_BLD)/q8b_xhci_resources_production.o \
     $(TEST_BLD)/boot_mmio_production.o \
     $(TEST_BLD)/aarch64_pt_production.o \
-    $(LIBC_OBJS)
-
-$(TEST_BLD)/q8b_xhci_attach_production.o: \
-		$(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_xhci.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_xhci.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/q8b_platform_res.h \
-		$(TESTS_DIR)/shared/include/arch/aarch64/q8b_usb_profile.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
-		$(TESTS_DIR)/kernel/include/driver/xhci.h \
-		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
-
-LINK_CFLAGS_q8b-xhci-attach = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_q8b-xhci-attach := \
-    $(TEST_BLD)/q8b_xhci_attach_production.o \
-    $(TEST_BLD)/q8b_xhci_resources_production.o \
-    $(TEST_BLD)/q8b_platform_res_production.o \
-    $(TEST_BLD)/aarch64_xhci_dma_production.o \
-    $(TEST_BLD)/xhci_msc_production.o \
-    $(TEST_BLD)/xhci_platform_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/platform_bus_production.o \
-    $(TEST_BLD)/subsys_production.o \
-    $(TEST_BLD)/cpumask_production.o \
     $(LIBC_OBJS)
 
 
