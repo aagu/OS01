@@ -78,6 +78,17 @@ _BEGIN_ID_RE = re.compile(r"^\[TEST\] BEGIN ([A-Za-z0-9_.-]+)\b", re.MULTILINE)
 # leg while still bounding a real hang.
 DEFAULT_TIMEOUT_S = 300
 
+# The protocol's historical terminal event is "end"; systest emits the
+# suite-level lifecycle name "suite_end".  Both mean the guest is done, so
+# the runner must stop QEMU immediately instead of burning the whole
+# failure-detection budget.
+TERMINAL_EVENT_TYPES = frozenset({"end", "suite_end"})
+
+
+def is_terminal_event(payload: dict[str, Any]) -> bool:
+    """Return True when a testchan payload closes the suite."""
+    return (payload.get("ev") or payload.get("type")) in TERMINAL_EVENT_TYPES
+
 
 from qemutests.boot_suite import (
     file_sha256 as _sha256_file,
@@ -268,12 +279,12 @@ def _execute_qemu_boot(
                     cow_sent += 1
             if reader is not None:
                 for ev in reader.poll():
-                    if (ev.payload.get("ev") or ev.payload.get("type")) == "end":
+                    if is_terminal_event(ev.payload):
                         stopped_by_runner = True
                         break
                 if stopped_by_runner:
                     break
-            elif re.search(rb"\[TEST\] END suite=systest [^\r\n]*\r?\n", buf):
+            if re.search(rb"\[TEST\] END suite=systest [^\r\n]*\r?\n", buf):
                 stopped_by_runner = True
                 break
             if proc.poll() is not None:
