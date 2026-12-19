@@ -1068,6 +1068,9 @@ def qemu_command(args: argparse.Namespace, cpus: int, diagnostic_dtb: str | None
     ]
     if diagnostic_dtb:
         command.extend(["-dtb", diagnostic_dtb])
+    fw_cfg_test = getattr(args, "fw_cfg_test", None)
+    if fw_cfg_test:
+        command.extend(["-fw_cfg", f"name=opt/os01/test,string={fw_cfg_test}"])
     return command
 
 
@@ -1347,6 +1350,8 @@ def main() -> int:
                              "with --expect-lma-base.")
     parser.add_argument("--m1-variant", choices=("normal", "sparse"), default="normal",
                         help="M1 acceptance variant (default: normal)")
+    parser.add_argument("--fw-cfg-test", default=None,
+                        help="optional opt/os01/test fw_cfg string passed to guest")
     parser.add_argument("--diagnostic-dtb", metavar="PATH_OR_AUTO",
                         help="firmware does not expose DTB via EFI config table: "
                              "use acpi=off and a QEMU-generated DTB. Pass an explicit "

@@ -62,12 +62,17 @@ def _known_names() -> set[str]:
 
 
 def _suite_entrypoints() -> list[tuple[str, str]]:
-    data = json.loads((ROOT / "config" / "test-bridge.json").read_text(encoding="utf-8"))
-    return [
-        (entry["id"], entry.get("entrypoint", ""))
-        for entry in data.get("entries", [])
-        if entry.get("kind") == "suite"
-    ]
+    data = json.loads((ROOT / "config" / "test-catalog.json").read_text(encoding="utf-8"))
+    out: list[tuple[str, str]] = []
+    for entry in data.get("entries", []):
+        if entry.get("kind") != "suite":
+            continue
+        eid = entry["id"]
+        if entry.get("entrypoint"):
+            out.append((eid, entry["entrypoint"]))
+        if entry.get("flavor"):
+            out.append((eid, entry["flavor"]))
+    return out
 
 
 def _workflow_make_lines() -> list[str]:

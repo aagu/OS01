@@ -277,7 +277,7 @@ int aarch64_page_table_probe_prepare(void)
             return -EIO;
     log_info("M1 PROBE PASS pa=%lx\n", (unsigned long)pa);
 #endif
-    /* The AARCH64_M1_AP_BAD_ROOT injection lives in the SMP publish
+    /* The aarch64.m1.ap_bad_root fault injection lives in the SMP publish
      * stage (arch/aarch64/smp/smp.c) now: the BSP's publish refuses a
      * zero runtime root (Fail-Closed), so the root can only be broken
      * AFTER the AP boot metadata is published. */
