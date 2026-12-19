@@ -8454,56 +8454,42 @@
       "source": "hosttests/cases/test_trace_symbols.c"
     },
     {
-      "id": "test_udm_buses",
+      "id": "test_udm_suite",
       "layer": "host",
       "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "drivers.udm.buses"
-      ],
-      "link": "udm-buses",
-      "source": "hosttests/cases/test_udm_buses.c"
-    },
-    {
-      "id": "test_udm_class_inspect",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.udm.class_inspect"
-      ],
-      "link": "udm-class-inspect",
-      "source": "hosttests/cases/test_udm_class_inspect.c"
-    },
-    {
-      "id": "test_udm_core",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.udm.core"
-      ],
-      "link": "udm-core",
-      "source": "hosttests/cases/test_udm_core.c"
-    },
-    {
-      "id": "test_udm_hotplug_pm",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
+        "drivers.udm.core",
+        "drivers.udm.buses",
+        "drivers.udm.class_inspect",
         "drivers.udm.hotplug_pm"
       ],
-      "link": "udm-hotplug-pm",
-      "source": "hosttests/cases/test_udm_hotplug_pm.c"
+      "link": "udm-suite",
+      "subcases": [
+        "test_resource_model",
+        "test_tree_refcount_and_quarantine",
+        "test_device_class_and_rollback",
+        "test_multibus_coordinator_and_binding",
+        "test_registry_locking_and_targeted_bind",
+        "test_platform_bus_dtb_and_acpi",
+        "test_usb_bus_matching_and_disconnect",
+        "test_virtio_unified_transport_and_multibus_boot",
+        "test_pci_udm_registration_and_capacity",
+        "test_xhci_controller_udm_parent_attribution",
+        "test_pci_unified_udm_binding_and_ownership",
+        "test_classes_and_devfs_publish",
+        "test_inspect_snapshot_format",
+        "test_inspect_128_devices_and_truncation",
+        "test_publish_block_node_contract",
+        "test_hot_unplug_graceful_degradation",
+        "test_recursive_hot_unplug_and_quarantine",
+        "test_pm_suspend_resume_order_and_rollback",
+        "test_lifecycle_gate_and_depth_guard",
+        "test_device_shutdown_all_order_and_filtering"
+      ],
+      "source": "hosttests/cases/test_udm_suite.c"
     },
     {
       "id": "test_uefi_boot_config",
