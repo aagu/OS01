@@ -10389,32 +10389,25 @@
       "requires": []
     },
     {
-      "id": "test_unwind_fixup_x86",
+      "id": "test_unwind_x86_suite",
       "layer": "host",
       "subsystem": "intr",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "intr.unwind_fixup_x86.unit"
-      ],
-      "source": "hosttests/cases/test_unwind_fixup_x86.c",
-      "subject": "hosttests/cases/test_unwind_fixup_x86.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_unwind_x86_stack",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
+        "intr.unwind_fixup_x86.unit",
         "intr.unwind_x86_stack.unit"
       ],
-      "source": "hosttests/cases/test_unwind_x86_stack.c",
-      "subject": "hosttests/cases/test_unwind_x86_stack.c",
+      "link": "unwind-x86-suite",
+      "subcases": [
+        "fixup_accepts_cpl0_read_pf_both_loads",
+        "fixup_rejects_non_matching_faults",
+        "x86_bsp_unpublished_and_ap_unpublished",
+        "x86_published_ap_and_ist_and_invalid_tss"
+      ],
+      "source": "hosttests/cases/test_unwind_x86_suite.c",
+      "subject": "unwind-x86-suite",
       "scope": "core",
       "requires": []
     },
