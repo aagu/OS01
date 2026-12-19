@@ -4561,16 +4561,6 @@
       "source": "hosttests/cases/test_boot_failure_terminal.c"
     },
     {
-      "id": "test_boot_irq_context",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_boot_irq_context.c"
-    },
-    {
       "id": "test_boot_irq_registration",
       "layer": "host",
       "subsystem": "intr",
@@ -4579,6 +4569,30 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_boot_irq_registration.c"
+    },
+    {
+      "id": "test_boot_irq_suite",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "boot-irq-suite",
+      "subcases": [
+        "orchestrator_order",
+        "pit_masked_before_runtime",
+        "runtime_first_tick_effects",
+        "pre_gs_poison",
+        "late_facade_verify_only",
+        "handoff_success_lapic",
+        "handoff_fallback_pit",
+        "handoff_no_pit_fatal",
+        "calibrate_bounded_stuck_tsc",
+        "start_rejects_zero_freq",
+        "div2_semantics_compat"
+      ],
+      "source": "hosttests/cases/test_boot_irq_suite.c"
     },
     {
       "id": "test_boot_irq_time",
@@ -4757,16 +4771,6 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_boot_task_init.c"
-    },
-    {
-      "id": "test_boot_tick_handoff",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_boot_tick_handoff.c"
     },
     {
       "id": "test_boot_uefi_aarch64_suite",
