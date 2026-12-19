@@ -9811,17 +9811,27 @@
       "requires": []
     },
     {
-      "id": "test_pci_extended_config",
+      "id": "test_pci_extended_config_suite",
       "layer": "host",
       "subsystem": "drivers",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "drivers.pci.extended_config"
+        "drivers.pci.extended_config",
+        "drivers.pci.phase2_bridge_dma"
       ],
       "link": "pci-extended-config",
-      "source": "hosttests/cases/test_pci_extended_config.c",
+      "subcases": [
+        "test_legacy_vs_ecam_config_limits",
+        "test_unprogrammed_mmio_bars_and_bar5_64bit",
+        "test_mmio64_below_4g_fallback_and_translation",
+        "test_non_identity_mmio32_above_4g_and_bridge_bus_range",
+        "test_swizzle_table",
+        "test_two_level_bridge_hierarchy_and_bme",
+        "test_dma_translation_core"
+      ],
+      "source": "hosttests/cases/test_pci_extended_config_suite.c",
       "subject": "pci-extended-config",
       "scope": "core",
       "requires": []
@@ -9839,22 +9849,6 @@
       "link": "pci-msi-core",
       "source": "hosttests/cases/test_pci_msi_core.c",
       "subject": "pci-msi-core",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_pci_phase2_bridge_dma",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.pci.phase2_bridge_dma"
-      ],
-      "link": "pci-extended-config",
-      "source": "hosttests/cases/test_pci_phase2_bridge_dma.c",
-      "subject": "pci-extended-config",
       "scope": "core",
       "requires": []
     },
