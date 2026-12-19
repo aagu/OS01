@@ -324,23 +324,11 @@ $(TEST_BLD)/test_compat_linux.o: $(TEST_CASES)/test_compat_linux.c
 $(TEST_BLD)/test_compat_linux.elf: $(TEST_BLD)/test_compat_linux.o $(LINK_GROUP_compat-linux)
 	$(HOST_CC) $(LINK_LDFLAGS_compat-linux) -o $@ $^
 
-$(TEST_BLD)/test_conc_bcache.o: $(TEST_CASES)/test_conc_bcache.c
+$(TEST_BLD)/test_conc_suite.o: $(TEST_CASES)/test_conc_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_conc-bcache)),$(LINK_CFLAGS_conc-bcache),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_conc_bcache.elf: $(TEST_BLD)/test_conc_bcache.o $(LINK_GROUP_conc-bcache)
-	$(HOST_CC) $(LINK_LDFLAGS_conc-bcache) -o $@ $^
-
-$(TEST_BLD)/test_conc_mutex_futex.o: $(TEST_CASES)/test_conc_mutex_futex.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_conc-mutex-futex)),$(LINK_CFLAGS_conc-mutex-futex),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_conc_mutex_futex.elf: $(TEST_BLD)/test_conc_mutex_futex.o $(LINK_GROUP_conc-mutex-futex)
-	$(HOST_CC) $(LINK_LDFLAGS_conc-mutex-futex) -o $@ $^
-
-$(TEST_BLD)/test_conc_sched.o: $(TEST_CASES)/test_conc_sched.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_conc-sched)),$(LINK_CFLAGS_conc-sched),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_conc_sched.elf: $(TEST_BLD)/test_conc_sched.o $(LINK_GROUP_conc-sched)
-	$(HOST_CC) $(LINK_LDFLAGS_conc-sched) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_conc-suite)),$(LINK_CFLAGS_conc-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_conc_suite.elf: $(TEST_BLD)/test_conc_suite.o $(LINK_GROUP_conc-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_conc-suite) -o $@ $^
 
 $(TEST_BLD)/test_conc_unix_socket.o: $(TEST_CASES)/test_conc_unix_socket.c
 	@mkdir -p $(TEST_BLD)

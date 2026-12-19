@@ -12327,7 +12327,7 @@
       "owner": "host",
       "component": "sync",
       "behavior": "deterministic_concurrency",
-      "trigger": "host runner invokes test_conc_mutex_futex.elf",
+      "trigger": "host runner invokes test_conc_suite.elf",
       "assertions": [
         "Verifies production mutex.c, wait.c, and futex.c under bounded-switch DFS, 200 seeded random interleavings, -EINTR rollback, timer_lock vs bucket->lock order, and negative lost-wakeup probe"
       ],
@@ -12338,9 +12338,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_conc_mutex_futex.c",
-        "selector": "test_conc_mutex_futex",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_conc_suite.c",
+        "selector": "test_conc_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "mutex_contention_dfs"
       },
       "supporting": [],
       "overlap_decision": {
@@ -12353,7 +12354,7 @@
       "owner": "host",
       "component": "fs",
       "behavior": "deterministic_concurrency",
-      "trigger": "host runner invokes test_conc_bcache.elf",
+      "trigger": "host runner invokes test_conc_suite.elf",
       "assertions": [
         "Verifies production block/bcache.c BC_BUSY fill/wait/wake handshake and g_bcache_lock/data_lock ordering under DFS and seeded random interleavings"
       ],
@@ -12365,9 +12366,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_conc_bcache.c",
-        "selector": "test_conc_bcache",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_conc_suite.c",
+        "selector": "test_conc_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "bcache_busy_fill_wait_dfs"
       },
       "supporting": [],
       "overlap_decision": {
@@ -12407,7 +12409,7 @@
       "owner": "host",
       "component": "sched",
       "behavior": "deterministic_concurrency",
-      "trigger": "host runner invokes test_conc_sched.elf",
+      "trigger": "host runner invokes test_conc_suite.elf",
       "assertions": [
         "Verifies dual-CPU address-ordered rq_lock nesting, task_list_lock -> rq_lock hierarchy, and negative inverted-order lockdep detection under DFS and seeded random interleavings"
       ],
@@ -12417,9 +12419,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_conc_sched.c",
-        "selector": "test_conc_sched",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_conc_suite.c",
+        "selector": "test_conc_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "sched_dual_rq_address_order_dfs"
       },
       "supporting": [],
       "overlap_decision": {

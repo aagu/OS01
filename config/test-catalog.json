@@ -6325,53 +6325,33 @@
       "requires": []
     },
     {
-      "id": "test_conc_bcache",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "fs.conc.bcache"
-      ],
-      "link": "conc-bcache",
-      "framework": "none",
-      "source": "hosttests/cases/test_conc_bcache.c",
-      "subject": "conc-bcache",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_conc_mutex_futex",
-      "layer": "host",
-      "subsystem": "sync",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "sync.conc.mutex_futex"
-      ],
-      "link": "conc-mutex-futex",
-      "framework": "none",
-      "source": "hosttests/cases/test_conc_mutex_futex.c",
-      "subject": "conc-mutex-futex",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_conc_sched",
+      "id": "test_conc_suite",
       "layer": "host",
       "subsystem": "sched",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
+        "fs.conc.bcache",
+        "sync.conc.mutex_futex",
         "sched.conc.rq_balance"
       ],
-      "link": "conc-sched",
+      "link": "conc-suite",
       "framework": "none",
-      "source": "hosttests/cases/test_conc_sched.c",
-      "subject": "conc-sched",
+      "subcases": [
+        "bcache_busy_fill_wait_dfs",
+        "bcache_write_read_flush_random",
+        "mutex_contention_dfs",
+        "mutex_interruptible_signal",
+        "futex_wait_wake_dfs",
+        "futex_timeout_wake_race_random",
+        "negative_lost_wakeup_probe",
+        "sched_dual_rq_address_order_dfs",
+        "sched_task_list_to_rq_order_random",
+        "sched_negative_inverted_order"
+      ],
+      "source": "hosttests/cases/test_conc_suite.c",
+      "subject": "conc-suite",
       "scope": "core",
       "requires": []
     },

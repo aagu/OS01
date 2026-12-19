@@ -1620,21 +1620,9 @@ $(TEST_BLD)/conc_bcache_production.o: $(TESTS_DIR)/kernel/block/bcache.c $(TEST_
 	$(HOST_CC) $(CONC_RUNTIME_CFLAGS) -c $< -o $@
 
 
-# test_conc_mutex_futex — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_conc-mutex-futex = $(CONC_RUNTIME_CFLAGS)
-LINK_GROUP_conc-mutex-futex = $(TEST_BLD)/conc_mutex_production.o $(TEST_BLD)/conc_wait_production.o $(TEST_BLD)/conc_futex_production.o $(TEST_BLD)/conc_futex_stubs.o $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
-
-
-
-# test_conc_bcache — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_conc-bcache = $(CONC_RUNTIME_CFLAGS)
-LINK_GROUP_conc-bcache = $(TEST_BLD)/conc_bcache_production.o $(TEST_BLD)/conc_wait_production.o $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
-
-
-
-# test_conc_sched — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_conc-sched = $(CONC_RUNTIME_CFLAGS)
-LINK_GROUP_conc-sched = $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
+# test_conc_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_conc-suite = $(CONC_RUNTIME_CFLAGS)
+LINK_GROUP_conc-suite = $(TEST_BLD)/conc_bcache_production.o $(TEST_BLD)/conc_mutex_production.o $(TEST_BLD)/conc_wait_production.o $(TEST_BLD)/conc_futex_production.o $(TEST_BLD)/conc_futex_stubs.o $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
 
 
 CONC_UNIX_CFLAGS = $(UNIX_SOCKET_HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 -DOS01_CONC_TEST=1
