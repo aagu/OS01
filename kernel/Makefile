@@ -254,7 +254,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     bus/pci/core.c bus/pci/bar.c bus/pci/match.c \
     bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c bus/pci/msi.c \
     bus/platform/core.c bus/usb/core.c bus/virtio/core.c bus/virtio/virtio_pci.c \
-    selftest/selftest.c selftest/result.c \
+    selftest/selftest.c selftest/result.c selftest/ktest_runner.c \
     selftest/test_slab_selftest.c selftest/test_arch_atomic_u64.c \
     selftest/test_exec_retire.c \
     $(KERNEL_TEST_FAULT_C_SOURCES) \

@@ -6,19 +6,44 @@
 /* Runtime test & fault-injection registry — zero-cost in production builds.
  * No .ko kernel modules or eBPF required. */
 
+enum ktest_phase {
+    KTEST_PHASE_PRE_SUBSYS   = 0,
+    KTEST_PHASE_POST_DEVICES = 1,
+    KTEST_PHASE_POST_SMP     = 2,
+};
+
+#define KTEST_FLAG_NONE         0u
+#define KTEST_FLAG_DESTRUCTIVE  (1u << 0)
+#define KTEST_FLAG_AARCH64_ONLY (1u << 1)
+#define KTEST_FLAG_X86_ONLY     (1u << 2)
+
 struct ktest_case {
     const char *id;
     const char *suite;
     int (*fn)(void);
+    enum ktest_phase phase;
+    uint32_t flags;
 };
 
-#define KTEST_CASE(_suite, _id, _fn) \
+#define KTEST_CASE_EX(_suite, _id, _phase, _flags, _fn) \
     static const struct ktest_case __ktest_case_##_id \
         __attribute__((used, section(".ktest_cases"))) = { \
             .id = #_id, \
             .suite = #_suite, \
             .fn = (_fn), \
+            .phase = (_phase), \
+            .flags = (_flags), \
         }
+
+#define KTEST_CASE(_suite, _id, _fn) \
+    KTEST_CASE_EX(_suite, _id, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_NONE, _fn)
+
+/* Filter check: returns 1 if tc should execute in the given phase. */
+int ktest_case_matches(const struct ktest_case *tc, enum ktest_phase phase);
+
+/* Execute all matching .ktest_cases entries for the given phase.
+ * Returns number of failed cases (0 on full pass). */
+int ktest_run_phase(enum ktest_phase phase);
 
 /* Runtime configuration loaded from QEMU fw_cfg (opt/os01/test) or boot_ext. */
 int ktest_config_parse(const char *str);

@@ -206,5 +206,10 @@ $(TEST_BLD)/ktest_config_production.o: $(TESTS_DIR)/kernel/selftest/ktest_config
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -c $< -o $@
 
+$(TEST_BLD)/ktest_runner_production.o: $(TESTS_DIR)/kernel/selftest/ktest_runner.c \
+		$(TESTS_DIR)/kernel/include/selftest/ktest.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -c $< -o $@
+
 LINK_CFLAGS_ktest-config := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -DOS01_HOST_TEST
-LINK_GROUP_ktest-config := $(TEST_BLD)/ktest_config_production.o
+LINK_GROUP_ktest-config := $(TEST_BLD)/ktest_config_production.o $(TEST_BLD)/ktest_runner_production.o

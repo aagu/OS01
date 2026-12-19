@@ -11,6 +11,7 @@
  */
 
 #include <selftest/result.h>
+#include <selftest/ktest.h>
 #include <core/printk.h>   /* serial_printk */
 #include <string.h>        /* strcmp */
 #include <driver/testchan.h>
@@ -178,6 +179,7 @@ int selftest_run_all(void)
     /* Legacy diagnostic summary — no longer a success gate. */
     serial_printk("[selftest] %d total: %d passed, %d failed\n",
                   early_count, early_count - failed, failed);
+    failed += ktest_run_phase(KTEST_PHASE_POST_DEVICES);
     return failed;
 }
 
