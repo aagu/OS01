@@ -1,79 +1,54 @@
 /* @os01-test
- * id: test_early_arena
+ * id: test_early_arena_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: nightly
- * link: early-arena
- * scenarios: []
+ * link: early-arena-suite
+ * scenarios: [memory.arena.table_base_shift, memory.early.arena, memory.early.arena_exhaust]
  */
 /*
- * hosttests/cases/test_early_arena.c — aarch64 M1 early arena planner
- *                                          (aarch64 M1 plan Task 3).
- *
- * Task 1 produced the checked PMM metadata layout calculator
- * (pmm_layout_calculate). Task 2 produced range-based boot
- * reservations + pmm_claim_free_frame. Task 3 stitches them into
- * the preflight arena planner that runs between aarch64_ram_init()
- * and pmm_init().
- *
- * The arena is the physical address range reserved for PMM metadata
- * + the strict M1 runtime page-table pool. It must:
- *
- *   - sit inside the RAM map AND in [AARCH64_M1_ARENA_LOW,
- *     AARCH64_M1_ARENA_HI) (the pre-MMU BSP uses M0's identity
- *     mapping at the head of LMA, so PA must be reachable via
- *     existing aliases);
- *   - be 2 MiB-aligned at both ends (matches PMM granule);
- *   - be large enough to hold align_up_4K(metadata_bytes) +
- *     table_pages * 4096, then rounded up to 2 MiB.
- *
- * The suite is pure: it does NOT exercise pmm_init, the PMM, or
- * any boot-time side effects. The planner (`aarch64_early_arena_plan`) must
- * not touch PMMngr.start_brk or any other global state on failure;
- * the tests prove that with a canary snapshot.
- *
- * Assertions pinned:
- *   - 512 MiB / 4 GiB / sparse / holes- contiguous windows.
- *   - First range too small, second range works.
- *   - kernel/handoff exclusion (no RAM in [0x40000000, 0x41000000)).
- *   - Only high window RAM (no [LOW, HI) intersection).
- *   - zone > 10 → -EINVAL.
- *   - Unaligned, unsorted, overlap → -EINVAL.
- *   - PA >= 1 TiB → -ERANGE.
- *   - RAM/D conflict (RAM overlaps [0x08000000, 0x0a000000)) → -EINVAL.
- *   - Overflow / no-space → fail without writing *out.
- *   - Failure preserves PMMngr.start_brk / candidate canary.
- *   - layout(base = arena base + OFFSET) consistent with pure
- *     pmm_layout_calculate sizing.
+ * test_early_arena_suite.c — aggregated AArch64 early_arena planning,
+ * exhaustion failpoint, and table-base shift host test suite (3 -> 1).
  */
-#include "page_table_test_runner.h"
+
+#include "test_framework.h"
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
-#include <sys/wait.h>
-/* Host libc timeout keeps malformed-diagnostic regression bounded. */
-extern unsigned int alarm(unsigned int seconds);
-extern int host_fork(void) __asm__("fork");
-extern int host_waitpid(int pid, int *status, int options) __asm__("waitpid");
-extern void host_exit(int status) __asm__("_exit");
 #include <string.h>
 
 #include <memory/memory_map.h>
 #include <memory/pmm.h>
 #include <memory/pmm_boot.h>
-#include <memory/pmm_arch.h>   /* pmm_arch_boot_reservations (Task 4) */
 #include <memory/slab.h>
 #include <arch/aarch64/early_arena.h>
+#include <memory/pmm_arch.h>
+#include <arch/aarch64/runtime_tree.h>
 #include <arch/aarch64/device_window.h>
 #include <core/bootinfo.h>
 #include <arch/mmu.h>
+#include <sys/wait.h>
 
+#define HOSTTEST_SUITE_ID "hosttests"
+
+extern void aarch64_early_arena_reset_for_test(void);
+extern struct Physical_Memory_Manager PMMngr;
+
+/* ==================== EARLY ARENA ==================== */
+
+/* Host libc timeout keeps malformed-diagnostic regression bounded. */
+extern unsigned int alarm(unsigned int seconds);
+extern int host_fork(void) __asm__("fork");
+extern int host_waitpid(int pid, int *status, int options) __asm__("waitpid");
+extern void host_exit(int status) __asm__("_exit");
+#include <memory/pmm_arch.h>   /* pmm_arch_boot_reservations (Task 4) */
 /* pmm.c external references — host stubs. Mirror what
  * test_page_table_reservation.c provides so the production pmm.o links. */
 int g_log_level = 3;
-int ktest_fault_active(const char *name) { (void)name; return 0; }
+static int g_exhaust_fault = 0;
+int ktest_fault_active(const char *name) { return g_exhaust_fault && name && strcmp(name, "aarch64.m1.arena_exhaust") == 0; }
 void _log_err_impl(const char *fmt, ...) { (void)fmt; }
 int color_printk(unsigned int FRcolor, unsigned int BKcolor,
                  const char *fmt, ...)
@@ -620,39 +595,225 @@ TEST_FUNC(test_layout_sizing_consistency)
     assert_true(got.layout.total_bytes       == pure.total_bytes);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_getter_returns_null_before_prepare),
-    TEST_ENTRY(test_happy_512_mib_low_window),
-    TEST_ENTRY(test_happy_4_gib_low_window),
-    TEST_ENTRY(test_first_range_too_small_second_works),
-    TEST_ENTRY(test_holes_between_ranges),
-    TEST_ENTRY(test_kernel_handoff_exclusion),
-    TEST_ENTRY(test_only_high_window_ram),
-    TEST_ENTRY(test_zone_count_overflow),
-    TEST_ENTRY(test_unaligned_start),
-    TEST_ENTRY(test_unaligned_end),
-    TEST_ENTRY(test_unsorted),
-    TEST_ENTRY(test_overlapping),
-    TEST_ENTRY(test_pa_at_pa_limit),
-    TEST_ENTRY(test_ram_d_conflict),
-    TEST_ENTRY(test_non_ram_type),
-    TEST_ENTRY(test_zero_count),
-    TEST_ENTRY(test_count_over_cap),
-    TEST_ENTRY(test_null_ram),
-    TEST_ENTRY(test_empty_range),
-    TEST_ENTRY(test_inverted_range),
-    TEST_ENTRY(test_device_window_conflict_follows_runtime_window),
-    TEST_ENTRY(test_failure_zeros_out),
-    TEST_ENTRY(test_prepare_rejects_invalid_inputs_without_diagnostic_walk),
-    TEST_ENTRY(test_prepare_failure_preserves_start_brk),
-    TEST_ENTRY(test_prepare_success_sets_start_brk),
-    TEST_ENTRY(test_arena_table_pool_inside_arena),
-    TEST_ENTRY(test_arena_size_matches_full_formula_chain),
-    TEST_ENTRY(test_layout_sizing_consistency),
-TEST_LIST_END
+/* ==================== EARLY ARENA EXHAUST ==================== */
 
-int main(void)
+TEST_FUNC(test_reduced_capacity_reaches_planner_no_space)
 {
-    int failed = PAGE_TABLE_RUN_ALL_TESTS();
-    return failed;
+    const struct MEMORY_RANGE ram = {
+        .phys_start = 0x41000000, .phys_end = 0x60000000, .type = MEMORY_TYPE_RAM};
+    struct aarch64_early_arena out;
+    assert_eq(-ENOSPC, aarch64_early_arena_plan(&ram, 1, &out));
+    assert_eq(0, out.base_pa);
+    PMMngr.start_brk = 0xdeadbeef;
+    assert_eq(-ENOSPC, aarch64_early_arena_prepare(&ram, 1));
+    assert_eq(0xdeadbeef, PMMngr.start_brk);
+    assert_null(aarch64_early_arena_get());
 }
+
+/* ==================== ARENA TABLE BASE SHIFT ==================== */
+
+#define T_PAGE_2M UINT64_C(0x200000)
+#define T_PAGE_4K UINT64_C(0x1000)
+
+#define T_ARENA_BASE UINT64_C(0x41000000)
+#define T_ARENA_SPAN (32ULL * 1024ULL * 1024ULL)   /* R = 32 MiB window */
+
+/* Largest table pool this fixture plans for: 32 MiB of R plus the
+ * fixed B and D windows → well under AARCH64_M1_TABLE_PAGES_MAX. */
+#define T_POOL_MAX 16u
+
+static void shift_build_single(uint64_t base, uint64_t end,
+                         struct MEMORY_RANGE out[1])
+{
+    out[0].phys_start = base;
+    out[0].phys_end   = end;
+    out[0].type       = MEMORY_TYPE_RAM;
+}
+
+static int plan_32m(struct aarch64_early_arena *out)
+{
+    struct MEMORY_RANGE ram[1];
+    shift_build_single(T_ARENA_BASE, T_ARENA_BASE + T_ARENA_SPAN, ram);
+    return aarch64_early_arena_plan(ram, 1, out);
+}
+
+/* ── Step 1: table_base_pa shifted past the slab pages ──────── */
+
+TEST_FUNC(test_shift_table_base_equals_slab_page_end)
+{
+    struct aarch64_early_arena a;
+    int rc = plan_32m(&a);
+    assert_eq(0, rc);
+    /* The pool starts where the 8 reserved 2 MiB slab pages end —
+     * NOT at the PMM metadata end (pre-Task-3 layout). */
+    assert_eq(a.slab_page_end_pa, a.table_base_pa);
+    /* slab_page_end_pa is 2 MiB aligned, so the base is too. */
+    assert_true((a.table_base_pa & (T_PAGE_2M - 1u)) == 0);
+    /* And the base really is past the PMM metadata end. */
+    assert_true(a.table_base_pa > a.base_pa + a.layout.end_of_struct_off);
+}
+
+TEST_FUNC(test_shift_table_end_inside_arena)
+{
+    struct aarch64_early_arena a;
+    int rc = plan_32m(&a);
+    assert_eq(0, rc);
+    assert_true(a.table_end_pa > a.table_base_pa);
+    assert_eq(a.table_base_pa + (uint64_t)a.table_pages * T_PAGE_4K,
+              a.table_end_pa);
+    assert_true(a.table_end_pa <= a.end_pa);
+    assert_true(a.table_pages > 0u);
+}
+
+/* ── Fake pool ops: PA cursor starts at arena.table_base_pa ───
+ *
+ * Each issued PA gets one 4 KiB host buffer so the builder can zero
+ * and write descriptors through the resolve()d VA — exactly the
+ * contract the production pool (boot_direct_map.c) satisfies. */
+typedef struct {
+    uint64_t next_pa;
+    uint64_t end_pa;                  /* pool ceiling */
+    uint64_t first_pa;                /* first PA ever issued */
+    int issued;
+    uint64_t pages[T_POOL_MAX][T_PAGE_4K / sizeof(uint64_t)];
+} shift_pool_t;
+
+static int shift_alloc(void *ctx, uint64_t *pa, uint64_t **va)
+{
+    shift_pool_t *p = (shift_pool_t *)ctx;
+    if (p->next_pa + T_PAGE_4K > p->end_pa) return -ENOMEM;
+    if ((size_t)p->issued >= T_POOL_MAX) return -ENOMEM;
+    *pa = p->next_pa;
+    if (p->issued == 0) p->first_pa = *pa;
+    *va = p->pages[p->issued];
+    p->next_pa += T_PAGE_4K;
+    ++p->issued;
+    return 0;
+}
+
+static uint64_t *shift_resolve(void *ctx, uint64_t pa)
+{
+    shift_pool_t *p = (shift_pool_t *)ctx;
+    int i;
+    if (pa < p->first_pa || pa >= p->next_pa) return NULL;
+    if ((pa & (T_PAGE_4K - 1u)) != 0u) return NULL;
+    i = (int)((pa - p->first_pa) / T_PAGE_4K);
+    if (i < 0 || i >= T_POOL_MAX) return NULL;
+    return p->pages[i];
+}
+
+/* ── Step 2: builder consumes pages from the shifted window ─── */
+
+TEST_FUNC(test_shift_builder_consumes_table_window)
+{
+    struct aarch64_early_arena a;
+    struct MEMORY_RANGE ram[1];
+    struct aarch64_runtime_tree tree;
+    struct aarch64_tree_ops ops;
+    shift_pool_t pool;
+    int rc = plan_32m(&a);
+    assert_eq(0, rc);
+
+    /* The fake pool draws from the arena's table window only. */
+    memset(&pool, 0, sizeof(pool));
+    pool.next_pa = a.table_base_pa;
+    pool.end_pa  = a.table_end_pa;
+
+    memset(&ops, 0, sizeof(ops));
+    ops.ctx = &pool;
+    ops.alloc = shift_alloc;
+    ops.resolve = shift_resolve;
+
+    shift_build_single(T_ARENA_BASE, T_ARENA_BASE + T_ARENA_SPAN, ram);
+    rc = aarch64_runtime_tree_build(ram, 1, &a, &ops, &tree);
+    assert_eq(0, rc);
+
+    /* Every issued PA lies inside [table_base_pa, table_end_pa). */
+    assert_true(pool.first_pa >= a.table_base_pa);
+    assert_true(pool.first_pa < a.table_end_pa);
+    assert_true(pool.next_pa <= a.table_end_pa);
+
+    /* The published tree metadata matches the consumed window. */
+    assert_eq(pool.first_pa, tree.root_pa);
+    assert_eq(pool.first_pa, tree.table_base_pa);
+    assert_eq(pool.next_pa, tree.table_used_end_pa);
+    assert_eq((size_t)(pool.next_pa - pool.first_pa) / 4096u,
+              tree.page_count);
+    assert_true(tree.page_count <= a.table_pages);
+}
+
+TEST_FUNC(test_shift_builder_exhausts_at_table_end)
+{
+    struct aarch64_early_arena a;
+    struct MEMORY_RANGE ram[1];
+    struct aarch64_runtime_tree tree;
+    struct aarch64_tree_ops ops;
+    shift_pool_t pool;
+    int rc = plan_32m(&a);
+    assert_eq(0, rc);
+
+    /* Cap the pool one page short of what the tree needs: the builder
+     * must report -ENOMEM instead of spilling past table_end_pa. */
+    memset(&pool, 0, sizeof(pool));
+    pool.next_pa = a.table_base_pa;
+    pool.end_pa  = a.table_end_pa - T_PAGE_4K;
+
+    memset(&ops, 0, sizeof(ops));
+    ops.ctx = &pool;
+    ops.alloc = shift_alloc;
+    ops.resolve = shift_resolve;
+
+    shift_build_single(T_ARENA_BASE, T_ARENA_BASE + T_ARENA_SPAN, ram);
+    rc = aarch64_runtime_tree_build(ram, 1, &a, &ops, &tree);
+    assert_eq(-ENOMEM, rc);
+    /* No page was ever issued past the real pool ceiling. */
+    assert_true(pool.next_pa <= a.table_end_pa);
+}
+
+static void setup_normal(void)
+{
+    g_exhaust_fault = 0;
+    aarch64_early_arena_reset_for_test();
+}
+
+static void setup_exhaust(void)
+{
+    g_exhaust_fault = 1;
+    aarch64_early_arena_reset_for_test();
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_getter_returns_null_before_prepare, setup_normal, test_getter_returns_null_before_prepare, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_happy_512_mib_low_window, setup_normal, test_happy_512_mib_low_window, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_happy_4_gib_low_window, setup_normal, test_happy_4_gib_low_window, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_first_range_too_small_second_works, setup_normal, test_first_range_too_small_second_works, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_holes_between_ranges, setup_normal, test_holes_between_ranges, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_kernel_handoff_exclusion, setup_normal, test_kernel_handoff_exclusion, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_only_high_window_ram, setup_normal, test_only_high_window_ram, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_zone_count_overflow, setup_normal, test_zone_count_overflow, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_unaligned_start, setup_normal, test_unaligned_start, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_unaligned_end, setup_normal, test_unaligned_end, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_unsorted, setup_normal, test_unsorted, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_overlapping, setup_normal, test_overlapping, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_pa_at_pa_limit, setup_normal, test_pa_at_pa_limit, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_ram_d_conflict, setup_normal, test_ram_d_conflict, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_non_ram_type, setup_normal, test_non_ram_type, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_zero_count, setup_normal, test_zero_count, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_count_over_cap, setup_normal, test_count_over_cap, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_null_ram, setup_normal, test_null_ram, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_empty_range, setup_normal, test_empty_range, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_inverted_range, setup_normal, test_inverted_range, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_device_window_conflict_follows_runtime_window, setup_normal, test_device_window_conflict_follows_runtime_window, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_failure_zeros_out, setup_normal, test_failure_zeros_out, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_prepare_rejects_invalid_inputs_without_diagnostic_walk, setup_normal, test_prepare_rejects_invalid_inputs_without_diagnostic_walk, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_prepare_failure_preserves_start_brk, setup_normal, test_prepare_failure_preserves_start_brk, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_prepare_success_sets_start_brk, setup_normal, test_prepare_success_sets_start_brk, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_arena_table_pool_inside_arena, setup_normal, test_arena_table_pool_inside_arena, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_arena_size_matches_full_formula_chain, setup_normal, test_arena_size_matches_full_formula_chain, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_layout_sizing_consistency, setup_normal, test_layout_sizing_consistency, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_reduced_capacity_reaches_planner_no_space, setup_exhaust, test_reduced_capacity_reaches_planner_no_space, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shift_table_base_equals_slab_page_end, setup_normal, test_shift_table_base_equals_slab_page_end, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shift_table_end_inside_arena, setup_normal, test_shift_table_end_inside_arena, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shift_builder_consumes_table_window, setup_normal, test_shift_builder_consumes_table_window, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_shift_builder_exhausts_at_table_end, setup_normal, test_shift_builder_exhausts_at_table_end, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

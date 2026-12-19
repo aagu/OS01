@@ -321,29 +321,15 @@ LINK_GROUP_aarch64-device-window := \
 
 
 
-# test_early_arena — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_early-arena = $(EARLY_ARENA_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_early-arena = $(TEST_BLD)/device_window_production.o $(TEST_BLD)/early_arena_production.o $(TEST_BLD)/pmm_production.o $(TEST_BLD)/pmm_arch_arm_production.o $(TEST_BLD)/aarch64_ram_map_stub.o $(TEST_BLD)/pmm_boot_production.o
-
-
-$(TEST_BLD)/early_arena_exhaust_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/early_arena.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) -c $< -o $@
-
-
-# test_early_arena_exhaust — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_early-arena-exhaust = $(EARLY_ARENA_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_early-arena-exhaust = $(TEST_BLD)/early_arena_exhaust_production.o $(TEST_BLD)/device_window_production.o $(TEST_BLD)/pmm_boot_production.o
-
+# Aggregated early_arena + exhaust + table-base-shift suite (@os01-test link: early-arena-suite)
+LINK_CFLAGS_early-arena-suite = $(EARLY_ARENA_HOST_CFLAGS) $(LIBC_INC)
+LINK_GROUP_early-arena-suite = $(TEST_BLD)/device_window_production.o $(TEST_BLD)/early_arena_production.o $(TEST_BLD)/pmm_production.o $(TEST_BLD)/pmm_arch_arm_production.o $(TEST_BLD)/aarch64_ram_map_stub.o $(TEST_BLD)/pmm_boot_production.o $(TEST_BLD)/runtime_tree_production.o
 
 .PHONY: test-early-arena
-test-early-arena: $(TEST_BLD)/test_early_arena.elf $(TEST_BLD)/test_early_arena_exhaust.elf \
-    $(TEST_BLD)/test_arena_suite.elf \
-    $(TEST_BLD)/test_arena_table_base_shift.elf
-	$(TEST_BLD)/test_early_arena.elf
-	$(TEST_BLD)/test_early_arena_exhaust.elf
+test-early-arena: $(TEST_BLD)/test_early_arena_suite.elf \
+    $(TEST_BLD)/test_arena_suite.elf
+	$(TEST_BLD)/test_early_arena_suite.elf
 	$(TEST_BLD)/test_arena_suite.elf
-	$(TEST_BLD)/test_arena_table_base_shift.elf
 
 # Aggregated early_arena suite (layout_chain + 2gib_boundary + candidate_slab_bytes, 12 cases)
 LINK_CFLAGS_arena-suite = $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC)
@@ -354,11 +340,6 @@ LINK_GROUP_arena-suite := \
 		$(TEST_BLD)/pmm_arch_arm_production.o \
 		$(TEST_BLD)/aarch64_ram_map_stub.o \
 		$(TEST_BLD)/pmm_boot_production.o
-
-
-# test_arena_table_base_shift — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_arena-table-base-shift = $(EARLY_ARENA_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_arena-table-base-shift = $(TEST_BLD)/device_window_production.o $(TEST_BLD)/early_arena_production.o $(TEST_BLD)/pmm_production.o $(TEST_BLD)/pmm_arch_arm_production.o $(TEST_BLD)/aarch64_ram_map_stub.o $(TEST_BLD)/pmm_boot_production.o $(TEST_BLD)/runtime_tree_production.o
 
 
 # Runtime page-table tree builder

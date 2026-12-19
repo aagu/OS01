@@ -723,3 +723,10 @@ int pmm_arch_boot_reservations(const struct pmm_layout *layout,
     out[0].end   = published_arena.end_pa;
     return 0;
 }
+#ifdef OS01_HOST_TEST
+void aarch64_early_arena_reset_for_test(void)
+{
+    published_arena = (struct aarch64_early_arena){0};
+    arena_prepared = 0;
+}
+#endif

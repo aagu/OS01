@@ -210,12 +210,6 @@ $(TEST_BLD)/test_arena_suite.o: $(TEST_CASES)/test_arena_suite.c
 $(TEST_BLD)/test_arena_suite.elf: $(TEST_BLD)/test_arena_suite.o $(LINK_GROUP_arena-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_arena-suite) -o $@ $^
 
-$(TEST_BLD)/test_arena_table_base_shift.o: $(TEST_CASES)/test_arena_table_base_shift.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_arena-table-base-shift)),$(LINK_CFLAGS_arena-table-base-shift),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_arena_table_base_shift.elf: $(TEST_BLD)/test_arena_table_base_shift.o $(LINK_GROUP_arena-table-base-shift)
-	$(HOST_CC) $(LINK_LDFLAGS_arena-table-base-shift) -o $@ $^
-
 $(TEST_BLD)/test_bcache.o: $(TEST_CASES)/test_bcache.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bcache)),$(LINK_CFLAGS_bcache),$(HOST_CFLAGS)) -c $< -o $@
@@ -456,17 +450,11 @@ $(TEST_BLD)/test_e1000_instances.o: $(TEST_CASES)/test_e1000_instances.c
 $(TEST_BLD)/test_e1000_instances.elf: $(TEST_BLD)/test_e1000_instances.o $(LINK_GROUP_e1000-instances)
 	$(HOST_CC) $(LINK_LDFLAGS_e1000-instances) -o $@ $^
 
-$(TEST_BLD)/test_early_arena.o: $(TEST_CASES)/test_early_arena.c
+$(TEST_BLD)/test_early_arena_suite.o: $(TEST_CASES)/test_early_arena_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_early-arena)),$(LINK_CFLAGS_early-arena),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_early_arena.elf: $(TEST_BLD)/test_early_arena.o $(LINK_GROUP_early-arena)
-	$(HOST_CC) $(LINK_LDFLAGS_early-arena) -o $@ $^
-
-$(TEST_BLD)/test_early_arena_exhaust.o: $(TEST_CASES)/test_early_arena_exhaust.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_early-arena-exhaust)),$(LINK_CFLAGS_early-arena-exhaust),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_early_arena_exhaust.elf: $(TEST_BLD)/test_early_arena_exhaust.o $(LINK_GROUP_early-arena-exhaust)
-	$(HOST_CC) $(LINK_LDFLAGS_early-arena-exhaust) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_early-arena-suite)),$(LINK_CFLAGS_early-arena-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_early_arena_suite.elf: $(TEST_BLD)/test_early_arena_suite.o $(LINK_GROUP_early-arena-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_early-arena-suite) -o $@ $^
 
 $(TEST_BLD)/test_elf_layout.o: $(TEST_CASES)/test_elf_layout.c
 	@mkdir -p $(TEST_BLD)

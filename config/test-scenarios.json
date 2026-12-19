@@ -451,7 +451,7 @@
       "owner": "host",
       "component": "memory",
       "behavior": "arena",
-      "trigger": "host runner invokes test_arena_table_base_shift.elf",
+      "trigger": "host runner invokes test_early_arena_suite.elf",
       "assertions": [
         "test_arena_table_base_shift passes all internal assertions"
       ],
@@ -460,9 +460,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_arena_table_base_shift.c",
-        "selector": "test_arena_table_base_shift",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_early_arena_suite.c",
+        "selector": "test_early_arena_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_shift_table_base_equals_slab_page_end"
       },
       "supporting": [],
       "overlap_decision": {
@@ -885,7 +886,7 @@
       "owner": "host",
       "component": "memory",
       "behavior": "early",
-      "trigger": "host runner invokes test_early_arena.elf",
+      "trigger": "host runner invokes test_early_arena_suite.elf",
       "assertions": [
         "test_early_arena passes all internal assertions"
       ],
@@ -894,9 +895,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_early_arena.c",
-        "selector": "test_early_arena",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_early_arena_suite.c",
+        "selector": "test_early_arena_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_happy_512_mib_low_window"
       },
       "supporting": [],
       "overlap_decision": {
@@ -909,7 +911,7 @@
       "owner": "host",
       "component": "memory",
       "behavior": "early",
-      "trigger": "host runner invokes test_early_arena_exhaust.elf",
+      "trigger": "host runner invokes test_early_arena_suite.elf",
       "assertions": [
         "test_early_arena_exhaust passes all internal assertions"
       ],
@@ -918,9 +920,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_early_arena_exhaust.c",
-        "selector": "test_early_arena_exhaust",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_early_arena_suite.c",
+        "selector": "test_early_arena_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "test_reduced_capacity_reaches_planner_no_space"
       },
       "supporting": [],
       "overlap_decision": {
