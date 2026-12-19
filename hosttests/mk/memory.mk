@@ -568,27 +568,29 @@ test-page-table-publish: $(TEST_BLD)/test_page_table_publish.elf
 VMM_AUDIT_CFLAGS := $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
                     -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h
 
-$(TEST_BLD)/test_vmm_caller_audit.o: \
-		$(TEST_CASES)/test_vmm_caller_audit.c \
+$(TEST_BLD)/test_vmm_standalone_suite.o: \
+		$(TEST_CASES)/test_vmm_standalone_suite.c \
 		$(TESTS_DIR)/kernel/memory/slab.c \
 		$(TESTS_DIR)/kernel/arch/x86_64/memory/vmm.c \
 		$(TESTS_DIR)/kernel/memory/tlb.c \
 		$(TESTS_DIR)/kernel/arch/aarch64/memory/early_arena.c \
 		$(TESTS_DIR)/kernel/arch/aarch64/memory/page_table.c \
 		$(TESTS_DIR)/kernel/arch/aarch64/intr/ipi.c \
-		$(TESTS_DIR)/kernel/Makefile
+		$(TESTS_DIR)/kernel/Makefile \
+		$(TESTS_DIR)/kernel/include/memory/vmm.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/boot/shootdown_probe.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(VMM_AUDIT_CFLAGS) $(LIBC_INC) -c $< -o $@
+	$(HOST_CC) $(VMM_AUDIT_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-$(TEST_BLD)/test_vmm_caller_audit.elf: \
-		$(TEST_BLD)/test_vmm_caller_audit.o
+$(TEST_BLD)/test_vmm_standalone_suite.elf: \
+		$(TEST_BLD)/test_vmm_standalone_suite.o
 	$(HOST_CC) -o $@ $^
 
-.PHONY: test_vmm_caller_audit
-test_vmm_caller_audit: $(TEST_BLD)/test_vmm_caller_audit.elf
+.PHONY: test_vmm_standalone_suite
+test_vmm_standalone_suite: $(TEST_BLD)/test_vmm_standalone_suite.elf
 	$<
 
-# Public VMM header contract
+# Public VMM header contract (kept isolated without -include test_platform.h)
 $(TEST_BLD)/test_vmm_semantic_header.o: \
 		$(TEST_CASES)/test_vmm_semantic_header.c \
 		$(TESTS_DIR)/kernel/include/memory/vmm.h \
@@ -993,19 +995,6 @@ SHOOTDOWN_PROBE_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) \
                         -I$(TEST_MOCK)/page_table_aarch64_include \
                         -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
 
-$(TEST_BLD)/test_aarch64_scratch_probe_logic.o: \
-		$(TEST_CASES)/test_aarch64_scratch_probe_logic.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/boot/shootdown_probe.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(SHOOTDOWN_PROBE_HOST_CFLAGS) -I$(TEST_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_scratch_probe_logic.elf: \
-		$(TEST_BLD)/test_aarch64_scratch_probe_logic.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_aarch64_scratch_probe_logic
-test_aarch64_scratch_probe_logic: $(TEST_BLD)/test_aarch64_scratch_probe_logic.elf
-	$<
 
 # Slab idempotent reservation & x86 count
 SLAB_SHADOW_INC := -I$(TEST_MOCK)/slab_include
