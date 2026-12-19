@@ -3924,36 +3924,6 @@
       "source": "hosttests/cases/test_aarch64_pcie_ecam.c"
     },
     {
-      "id": "test_aarch64_pt_2m_block",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_pt_2m_block.c"
-    },
-    {
-      "id": "test_aarch64_pt_locks",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_pt_locks.c"
-    },
-    {
-      "id": "test_aarch64_pt_software_bits",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_aarch64_pt_software_bits.c"
-    },
-    {
       "id": "test_aarch64_pt_split",
       "layer": "host",
       "subsystem": "memory",
@@ -3962,6 +3932,16 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_aarch64_pt_split.c"
+    },
+    {
+      "id": "test_aarch64_pt_suite",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "hosttests/cases/test_aarch64_pt_suite.c"
     },
     {
       "id": "test_aarch64_resched_sgi",

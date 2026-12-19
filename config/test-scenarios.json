@@ -245,54 +245,6 @@
       }
     },
     {
-      "id": "memory.aarch64.pt_2m_block",
-      "owner": "host",
-      "component": "memory",
-      "behavior": "aarch64",
-      "trigger": "host runner invokes test_aarch64_pt_2m_block.elf",
-      "assertions": [
-        "test_aarch64_pt_2m_block passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_pt_2m_block"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_aarch64_pt_2m_block.c",
-        "selector": "test_aarch64_pt_2m_block",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying memory module pt_2m_block behavior"
-      }
-    },
-    {
-      "id": "memory.aarch64.pt_locks",
-      "owner": "host",
-      "component": "memory",
-      "behavior": "aarch64",
-      "trigger": "host runner invokes test_aarch64_pt_locks.elf",
-      "assertions": [
-        "test_aarch64_pt_locks passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_pt_locks"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_aarch64_pt_locks.c",
-        "selector": "test_aarch64_pt_locks",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying memory module pt_locks behavior"
-      }
-    },
-    {
       "id": "memory.aarch64.pt_root_publish",
       "owner": "host",
       "component": "memory",
@@ -315,30 +267,6 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Primary host unit test verifying memory module pt_root_publish behavior"
-      }
-    },
-    {
-      "id": "memory.aarch64.pt_software_bits",
-      "owner": "host",
-      "component": "memory",
-      "behavior": "aarch64",
-      "trigger": "host runner invokes test_aarch64_pt_software_bits.elf",
-      "assertions": [
-        "test_aarch64_pt_software_bits passes all internal assertions"
-      ],
-      "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_pt_software_bits"
-      ],
-      "primary": {
-        "layer": "host",
-        "source": "hosttests/cases/test_aarch64_pt_software_bits.c",
-        "selector": "test_aarch64_pt_software_bits",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Primary host unit test verifying memory module pt_software_bits behavior"
       }
     },
     {
@@ -13068,6 +12996,31 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "Verifies KASan runtime shadow prepare/release and VMM pre-publish error propagation"
+      }
+    },
+    {
+      "id": "memory.aarch64.pt_suite",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "aarch64_pt_suite",
+      "trigger": "host runner invokes test_aarch64_pt_suite.elf",
+      "assertions": [
+        "test_aarch64_pt_suite passes all 34 internal test cases (software_bits, locks, 2m_block)"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_aarch64_pt_suite"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_pt_suite.c",
+        "selector": "test_aarch64_pt_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying memory module pt_software_bits behavior",
+        "distinct_risk": "Covers aarch64 page_table.c software-bit round-trips, pt_locks/pt_upper_lock init and lock order, and 2 MiB block descriptor contract in one aggregated host suite."
       }
     }
   ]

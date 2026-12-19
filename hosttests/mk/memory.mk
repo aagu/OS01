@@ -654,23 +654,7 @@ $(TEST_BLD)/aarch64_pt_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_pt_software_bits.o: \
-		$(TEST_CASES)/test_aarch64_pt_software_bits.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) $(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_pt_software_bits.elf: \
-		$(TEST_BLD)/test_aarch64_pt_software_bits.o \
-		$(TEST_BLD)/aarch64_pt_production.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_aarch64_pt_software_bits
-test_aarch64_pt_software_bits: $(TEST_BLD)/test_aarch64_pt_software_bits.elf
-	$<
-
-$(TEST_BLD)/test_aarch64_pt_locks.o: $(TEST_CASES)/test_aarch64_pt_locks.c \
+$(TEST_BLD)/test_aarch64_pt_suite.o: $(TEST_CASES)/test_aarch64_pt_suite.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
 		$(TESTS_DIR)/kernel/include/arch/spinlock.h
@@ -679,31 +663,13 @@ $(TEST_BLD)/test_aarch64_pt_locks.o: $(TEST_CASES)/test_aarch64_pt_locks.c \
 		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
 		$(FRAMEWORK_INC) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_pt_locks.elf: \
-		$(TEST_BLD)/test_aarch64_pt_locks.o \
+$(TEST_BLD)/test_aarch64_pt_suite.elf: \
+		$(TEST_BLD)/test_aarch64_pt_suite.o \
 		$(TEST_BLD)/aarch64_pt_production.o
 	$(HOST_CC) -o $@ $^
 
-.PHONY: test_aarch64_pt_locks
-test_aarch64_pt_locks: $(TEST_BLD)/test_aarch64_pt_locks.elf
-	$<
-
-$(TEST_BLD)/test_aarch64_pt_2m_block.o: $(TEST_CASES)/test_aarch64_pt_2m_block.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/page_table.h \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/vmm_backend.h \
-		$(TESTS_DIR)/kernel/include/arch/spinlock.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) \
-		-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-		$(FRAMEWORK_INC) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_pt_2m_block.elf: \
-		$(TEST_BLD)/test_aarch64_pt_2m_block.o \
-		$(TEST_BLD)/aarch64_pt_production.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_aarch64_pt_2m_block
-test_aarch64_pt_2m_block: $(TEST_BLD)/test_aarch64_pt_2m_block.elf
+.PHONY: test_aarch64_pt_suite
+test_aarch64_pt_suite: $(TEST_BLD)/test_aarch64_pt_suite.elf
 	$<
 
 $(TEST_BLD)/vmm_backend_production.o: \
