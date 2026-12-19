@@ -431,21 +431,28 @@ jobs:
   # The plan keeps the slow 1/2/4/8 CPU sweep and the RAM-exhaustion /
   # fault MODEs off every PR but on a nightly schedule and manual
   # dispatch, so the umbrella entry points never lose coverage.
-  # The nightly full matrix is split into two INDEPENDENT jobs that run
-  # in parallel: the x86 half (phase-0 → syscall E2E → guest nightly
-  # suites → build contract, ~30 min) and the aarch64 half (7 MODE/
-  # scheduler/contract steps, ~30 min).  They share nothing but the
-  # container image: separate BUILD trees, profiles and harnesses, so
-  # the serial wall clock (~60 min) drops to max(x86, aarch64) and a
-  # failure in one half never masks or delays the other.  Dispatch can
+  # The nightly full matrix is split into independent job groups that
+  # run in parallel: the x86 half fans out into four matrix groups
+  # (gui / term / boot / core, ~10–12 min each) and the aarch64 half
+  # (7 MODE/scheduler/contract steps, ~30 min).  They share nothing but
+  # the container image: separate BUILD trees, profiles and harnesses,
+  # so the serial wall clock drops to max of the parallel groups and a
+  # failure in one group never masks or delays the others.  Dispatch can
   # select a single segment with the `segments` input.
   full-matrix-x86:
-    name: full matrix x86
+    name: full matrix x86 (${{ matrix.group }})
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.segments == 'all' || inputs.segments == 'x86'))
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
     timeout-minutes: 240
+    env:
+      COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: /tmp/ccache-full-matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [gui, term, boot, core]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -463,36 +470,38 @@ jobs:
       # The full-matrix x86 half rebuilds ~12 kernel/image variants
       # (boot-failure, boot-contract, boot-services, intr-x86,
       # arch10-capacity, arch6-fsstress, doom, usb-*, resolution-fault,
-      # systest, nettest, selftest). Without a compiler cache every
-      # variant recompiles the whole kernel from scratch, which is the
-      # single largest wall-clock block of the nightly run.  The rolling
-      # key restores the newest previous cache (the exact key never
-      # pre-exists), and each run saves its refresh under a new key.
+      # systest, nettest, selftest).  The suites are split into four
+      # independent matrix groups so the single-core QEMU runs no longer
+      # serialize on one 4-core runner:
+      #   gui  — GUI/WM screenshot suites
+      #   term — terminal/WM/resolution/USB suites
+      #   boot — boot-* matrices + driver-model + monitor
+      #   core — phase-0, systest, misc suites + incremental contract
+      # Each group restores the shared rolling ccache and saves its own
+      # refresh under a group-specific key; log artifacts are unique per
+      # group (full-matrix-x86-test-logs-<group>).
       - name: Cache ccache (full-matrix x86)
         uses: actions/cache@v4
         with:
           path: /tmp/ccache-full-matrix
-          key: ${{ runner.os }}-ccache-full-matrix-x86-${{ github.run_id }}
+          key: ${{ runner.os }}-ccache-full-matrix-x86-${{ matrix.group }}-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-ccache-full-matrix-x86-
 
       - name: x86 phase-0 at 1/2/4/8 CPUs
+        if: matrix.group == 'core'
         run: |
-          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
           make -j"$(nproc)" test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2 4 8"
 
       - name: Syscall E2E at 1/2/4/8 CPUs
+        if: matrix.group == 'core'
         # Keep the 240s base timeout for loaded CI runners at high CPU counts.
         run: |
-          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
           make -j"$(nproc)" OS01_SYSTEST=1 SYSTEST_TIMEOUT=240 test-syscall QEMU_SMP_MATRIX="1 2 4 8"
 
-      - name: x86 guest nightly suites
+      - name: x86 guest nightly suites (GUI)
+        if: matrix.group == 'gui'
         run: |
-          # ccache: variant kernels below all rebuild through the same
-          # compiler wrapper, so a warm cache skips recompilation that
-          # already happened for phase-0/systest in this run.
-          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
           # Strict suites run directly with zero retry (fail fast).
           # Only timing='tolerant' suites (closed allowlist in config/test-ci-schedule.json)
           # use tolerant_suite() with one retry + || true subshell and ::warning:: ledger pointer.
@@ -507,23 +516,40 @@ jobs:
               fi
             fi
           }
-          # -j parallelizes each suite's own image/kernel build; the
-          # multi-phase umbrellas (boot-* matrices, intr-x86, driver-model)
-          # serialize their phases through recursive make.  The usb-* suites
-          # keep their multi-target build prerequisites serial (no -j) so the
-          # normal image and probe ELF never share the build root in parallel.
-          make -j"$(nproc)" test-qemu SUITE=inittab-phase
-          make -j"$(nproc)" test-qemu SUITE=network
-          make -j"$(nproc)" test-qemu SUITE=gfx
+          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui ) || true
+          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui-desktop ) || true
+          make -j"$(nproc)" test-qemu SUITE=wm
+
+      - name: x86 guest nightly suites (terminal/USB)
+        if: matrix.group == 'term'
+        run: |
+          # Only timing='tolerant' suites use tolerant_suite() (one retry + warning).
+          tolerant_suite() {
+            echo "== tolerant: $* =="
+            if ! "$@"; then
+              echo "::warning::tolerant suite '$*' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+              sleep 10
+              if ! "$@"; then
+                echo "::warning::tolerant suite '$*' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+                true
+              fi
+            fi
+          }
           make -j"$(nproc)" test-qemu SUITE=resolution
           # `env` keeps the flavor assignment process-local.
           env FB_RESOLUTION_TEST=1 make -j"$(nproc)" test-qemu SUITE=resolution
-          env CAPACITY_TEST=1 make -j"$(nproc)" test-qemu SUITE=arch10-capacity
-          env QEMU_SMP=4 make -j"$(nproc)" ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress
+          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=terminal-present ) || true
+          # The usb-* suites keep their multi-target build prerequisites serial
+          # (no -j) so the normal image and probe ELF never share the build root.
+          make test-qemu SUITE=usb-boot
+          make test-qemu SUITE=usb-hid
+          make -j"$(nproc)" test-qemu SUITE=terminal-wm
+
+      - name: x86 guest nightly suites (boot/driver)
+        if: matrix.group == 'boot'
+        run: |
           make -j"$(nproc)" test-qemu SUITE=driver-model
           make -j"$(nproc)" test-qemu SUITE=monitor
-          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=terminal-present ) || true
-          make -j"$(nproc)" test-qemu SUITE=intr-x86
           make -j"$(nproc)" test-qemu SUITE=boot-lifecycle
           # Doom E2E suite (nightly/manual): requires external IWAD asset bridge
           if [ -n "$DOOM_IWAD_PATH" ]; then
@@ -533,28 +559,32 @@ jobs:
           make -j"$(nproc)" test-qemu SUITE=boot-failure
           make -j"$(nproc)" test-qemu SUITE=boot-contract
           make -j"$(nproc)" test-qemu SUITE=boot-services
+
+      - name: x86 guest nightly suites (core/misc)
+        if: matrix.group == 'core'
+        run: |
+          make -j"$(nproc)" test-qemu SUITE=inittab-phase
+          make -j"$(nproc)" test-qemu SUITE=network
+          make -j"$(nproc)" test-qemu SUITE=gfx
+          env CAPACITY_TEST=1 make -j"$(nproc)" test-qemu SUITE=arch10-capacity
+          env QEMU_SMP=4 make -j"$(nproc)" ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress
+          make -j"$(nproc)" test-qemu SUITE=intr-x86
           # P4 Task 12: dynamic-SMP high-core acceptance (16/65 CPUs).
           make -j"$(nproc)" test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="16 65"
           # P4 Task 12b: product-image last-CPU user task (spec §4.1 item 5).
           make -j"$(nproc)" test-qemu SUITE=dynamic-smp-product QEMU_SMP_MATRIX="16 65"
-          make test-qemu SUITE=usb-boot
-          make test-qemu SUITE=usb-hid
-          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui ) || true
-          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui-desktop ) || true
-          make -j"$(nproc)" test-qemu SUITE=wm
-          make -j"$(nproc)" test-qemu SUITE=terminal-wm
           make test-syscall-repeat
 
       - name: Full incremental build contract (incl. BusyBox A->B->A)
+        if: matrix.group == 'core'
         run: |
-          export COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-full-matrix
           OS01_CONTRACT_FULL=1 make -j"$(nproc)" test-contract
 
       - name: Upload x86 run logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: full-matrix-x86-test-logs
+          name: full-matrix-x86-test-logs-${{ matrix.group }}
           path: |
             build/x86_64-clang/logs/tests/**
             build/x86_64-clang/test-results/**
@@ -574,7 +604,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: flake-ledger-x86
+          name: flake-ledger-x86-${{ matrix.group }}
           path: build/flake-ledger/**
           if-no-files-found: ignore
           retention-days: 30
