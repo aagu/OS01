@@ -666,6 +666,12 @@ $(TEST_BLD)/test_gui_input_suite.o: $(TEST_CASES)/test_gui_input_suite.c
 $(TEST_BLD)/test_gui_input_suite.elf: $(TEST_BLD)/test_gui_input_suite.o $(LINK_GROUP_gui-input-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_gui-input-suite) -o $@ $^
 
+$(TEST_BLD)/test_gui_integration_suite.o: $(TEST_CASES)/test_gui_integration_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-integration-suite)),$(LINK_CFLAGS_gui-integration-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_gui_integration_suite.elf: $(TEST_BLD)/test_gui_integration_suite.o $(LINK_GROUP_gui-integration-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_gui-integration-suite) -o $@ $^
+
 $(TEST_BLD)/test_i8042_demux.o: $(TEST_CASES)/test_i8042_demux.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_i8042-demux)),$(LINK_CFLAGS_i8042-demux),$(HOST_CFLAGS)) -c $< -o $@

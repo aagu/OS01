@@ -4,7 +4,9 @@
  * subsystem: gui
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * link: gui-integration-suite
+ * framework: none
+ * scenarios: [gui.gui.theme, gui.gui.theme_apply]
  */
 /*
  * Aggregated GUI integration suite combining:
@@ -900,6 +902,406 @@ static void test_scroll_and_icon_apis(void)
 }
 
 
+
+/* ══ Section 4: gui_theme ══ */
+/*
+ * test_gui_theme.c — Material 设计令牌表契约测试（GUI-3 Task 1）
+ *
+ * 覆盖设计规范 §9.1 的 9 组断言：色彩角色合法性、on_* 配对、字号层级、
+ * 间距刻度、圆角刻度、elevation 单调性、elevation 表面色序列、壁纸角色
+ * 独立、非法枚举。
+ *
+ * 本测试只编译 libgui/src/theme.c（纯令牌表，不含 LVGL），因此可以在
+ * 宿主侧独立验证设计系统的取值。
+ */
+
+#include <gui/gui_theme.h>
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* ── 断言 1：每个色彩角色都是合法的 0x00RRGGBB ──────────────────── */
+
+static void assert_color_role(uint32_t color, const char *name)
+{
+    /* 最高字节（A 位）必须为 0：令牌一律是 0x00RRGGBB 的 8 位写法。 */
+    assert_true((color >> 24) == 0u);
+    if ((color >> 24) != 0u) {
+        printf("  [role] %s: 0x%08X has a non-zero alpha byte\n",
+               name, (unsigned)color);
+    }
+    /* RGB 三通道不得全为 0（scrim / shadow 是纯黑，属于合法例外）。 */
+    if (color != 0x00000000u) {
+        assert_true((color & 0x00FFFFFFu) != 0u);
+        if ((color & 0x00FFFFFFu) == 0u) {
+            printf("  [role] %s: 0x%08X has all-zero RGB channels\n",
+                   name, (unsigned)color);
+        }
+    }
+}
+
+static void test_color_roles_are_wellformed(void)
+{
+    const gui_theme_colors_t *c = gui_theme_colors();
+    assert_not_null(c);
+
+    assert_color_role(c->primary, "primary");
+    assert_color_role(c->on_primary, "on_primary");
+    assert_color_role(c->primary_container, "primary_container");
+    assert_color_role(c->on_primary_container, "on_primary_container");
+    assert_color_role(c->secondary, "secondary");
+    assert_color_role(c->on_secondary, "on_secondary");
+    assert_color_role(c->secondary_container, "secondary_container");
+    assert_color_role(c->on_secondary_container, "on_secondary_container");
+    assert_color_role(c->tertiary, "tertiary");
+    assert_color_role(c->on_tertiary, "on_tertiary");
+    assert_color_role(c->tertiary_container, "tertiary_container");
+    assert_color_role(c->on_tertiary_container, "on_tertiary_container");
+    assert_color_role(c->error, "error");
+    assert_color_role(c->on_error, "on_error");
+    assert_color_role(c->error_container, "error_container");
+    assert_color_role(c->on_error_container, "on_error_container");
+    assert_color_role(c->success, "success");
+    assert_color_role(c->on_success, "on_success");
+    assert_color_role(c->success_container, "success_container");
+    assert_color_role(c->on_success_container, "on_success_container");
+    assert_color_role(c->surface, "surface");
+    assert_color_role(c->surface_dim, "surface_dim");
+    assert_color_role(c->on_surface, "on_surface");
+    assert_color_role(c->surface_variant, "surface_variant");
+    assert_color_role(c->on_surface_variant, "on_surface_variant");
+    assert_color_role(c->surface_container_low, "surface_container_low");
+    assert_color_role(c->surface_container, "surface_container");
+    assert_color_role(c->surface_container_high, "surface_container_high");
+    assert_color_role(c->surface_container_highest, "surface_container_highest");
+    assert_color_role(c->outline, "outline");
+    assert_color_role(c->outline_variant, "outline_variant");
+    assert_color_role(c->inverse_surface, "inverse_surface");
+    assert_color_role(c->inverse_on_surface, "inverse_on_surface");
+    assert_color_role(c->scrim, "scrim");
+    assert_color_role(c->shadow, "shadow");
+
+    /* scrim 与 shadow 是纯黑遮罩 / 阴影基色。 */
+    assert_eq(0x00000000u, c->scrim);
+    assert_eq(0x00000000u, c->shadow);
+}
+
+/* ── 断言 2：on_x 与 x 成对存在且取值不同 ───────────────────────── */
+
+static void test_on_color_pairs_differ_from_base(void)
+{
+    const gui_theme_colors_t *c = gui_theme_colors();
+
+    assert_true(c->on_primary != c->primary);
+    assert_true(c->on_primary_container != c->primary_container);
+    assert_true(c->on_secondary != c->secondary);
+    assert_true(c->on_secondary_container != c->secondary_container);
+    assert_true(c->on_tertiary != c->tertiary);
+    assert_true(c->on_tertiary_container != c->tertiary_container);
+    assert_true(c->on_error != c->error);
+    assert_true(c->on_error_container != c->error_container);
+    assert_true(c->on_success != c->success);
+    assert_true(c->on_success_container != c->success_container);
+    assert_true(c->on_surface != c->surface);
+    assert_true(c->on_surface_variant != c->surface_variant);
+    assert_true(c->inverse_on_surface != c->inverse_surface);
+}
+
+/* ── 断言 3：字号层级严格递减 ───────────────────────────────────── */
+
+static void test_font_scale_is_strictly_decreasing(void)
+{
+    int display  = gui_theme_font_size(GUI_THEME_FONT_DISPLAY);
+    int headline = gui_theme_font_size(GUI_THEME_FONT_HEADLINE);
+    int title    = gui_theme_font_size(GUI_THEME_FONT_TITLE);
+    int body     = gui_theme_font_size(GUI_THEME_FONT_BODY);
+    int label    = gui_theme_font_size(GUI_THEME_FONT_LABEL);
+
+    assert_eq(24, display);
+    assert_eq(20, headline);
+    assert_eq(16, title);
+    assert_eq(14, body);
+    assert_eq(12, label);
+
+    assert_true(display > headline);
+    assert_true(headline > title);
+    assert_true(title > body);
+    assert_true(body > label);
+}
+
+/* ── 断言 4：间距刻度严格递增 ───────────────────────────────────── */
+
+static void test_space_scale_is_strictly_increasing(void)
+{
+    int xs = gui_theme_space(GUI_THEME_SPACE_XS);
+    int sm = gui_theme_space(GUI_THEME_SPACE_SM);
+    int md = gui_theme_space(GUI_THEME_SPACE_MD);
+    int lg = gui_theme_space(GUI_THEME_SPACE_LG);
+    int xl = gui_theme_space(GUI_THEME_SPACE_XL);
+
+    assert_eq(4, xs);
+    assert_eq(8, sm);
+    assert_eq(16, md);
+    assert_eq(24, lg);
+    assert_eq(32, xl);
+
+    assert_true(xs < sm);
+    assert_true(sm < md);
+    assert_true(md < lg);
+    assert_true(lg < xl);
+}
+
+/* ── 断言 5：圆角刻度严格递增 ───────────────────────────────────── */
+
+static void test_radius_scale_is_strictly_increasing(void)
+{
+    int sm   = gui_theme_radius(GUI_THEME_RADIUS_SM);
+    int md   = gui_theme_radius(GUI_THEME_RADIUS_MD);
+    int lg   = gui_theme_radius(GUI_THEME_RADIUS_LG);
+    int xl   = gui_theme_radius(GUI_THEME_RADIUS_XL);
+    int full = gui_theme_radius(GUI_THEME_RADIUS_FULL);
+
+    assert_eq(4, sm);
+    assert_eq(8, md);
+    assert_eq(12, lg);
+    assert_eq(16, xl);
+    assert_eq(28, full);
+
+    assert_true(sm < md);
+    assert_true(md < lg);
+    assert_true(lg < xl);
+    assert_true(xl < full);
+}
+
+/* ── 断言 6：elevation 阴影单调不减，且 level 0 无阴影 ───────────── */
+
+static void test_elevation_shadow_is_monotonic(void)
+{
+    int prev_w = -1;
+    int prev_y = -1;
+    int prev_o = -1;
+
+    for (int level = GUI_THEME_ELEVATION_0; level <= GUI_THEME_ELEVATION_5; level++) {
+        int w = gui_theme_elevation_shadow_width((gui_theme_elevation_t)level);
+        int y = gui_theme_elevation_shadow_offset_y((gui_theme_elevation_t)level);
+        int o = gui_theme_elevation_shadow_opa((gui_theme_elevation_t)level);
+
+        assert_true(w >= 0);
+        assert_true(y >= 0);
+        assert_true(o >= 0);
+        assert_true(o <= 255);
+
+        assert_true(w >= prev_w);
+        assert_true(y >= prev_y);
+        assert_true(o >= prev_o);
+
+        prev_w = w;
+        prev_y = y;
+        prev_o = o;
+    }
+
+    /* elevation 0 是页面底：不得有阴影。 */
+    assert_eq(0, gui_theme_elevation_shadow_width(GUI_THEME_ELEVATION_0));
+    assert_eq(0, gui_theme_elevation_shadow_offset_y(GUI_THEME_ELEVATION_0));
+    assert_eq(0, gui_theme_elevation_shadow_opa(GUI_THEME_ELEVATION_0));
+
+    /* elevation 5 必须是最高层：三项都严格大于 0。 */
+    assert_true(gui_theme_elevation_shadow_width(GUI_THEME_ELEVATION_5) > 0);
+    assert_true(gui_theme_elevation_shadow_offset_y(GUI_THEME_ELEVATION_5) > 0);
+    assert_true(gui_theme_elevation_shadow_opa(GUI_THEME_ELEVATION_5) > 0);
+}
+
+/* ── 断言 7：elevation 表面色序列 ───────────────────────────────── */
+
+static void test_elevation_surface_sequence(void)
+{
+    const gui_theme_colors_t *c = gui_theme_colors();
+
+    assert_eq(c->surface,                   gui_theme_elevation_surface(GUI_THEME_ELEVATION_0));
+    assert_eq(c->surface_container_low,     gui_theme_elevation_surface(GUI_THEME_ELEVATION_1));
+    assert_eq(c->surface_container,         gui_theme_elevation_surface(GUI_THEME_ELEVATION_2));
+    assert_eq(c->surface_container_high,    gui_theme_elevation_surface(GUI_THEME_ELEVATION_3));
+    assert_eq(c->surface_container_highest, gui_theme_elevation_surface(GUI_THEME_ELEVATION_4));
+    assert_eq(c->surface_container_highest, gui_theme_elevation_surface(GUI_THEME_ELEVATION_5));
+
+    /* 层级越高表面越深：相邻层级不得相同（0..4 之间严格不同）。 */
+    assert_true(c->surface_container_low != c->surface);
+    assert_true(c->surface_container != c->surface_container_low);
+    assert_true(c->surface_container_high != c->surface_container);
+    assert_true(c->surface_container_highest != c->surface_container_high);
+}
+
+/* ── 断言 8：surface_dim 是与页面底色可区分的壁纸角色 ─────────────── */
+
+static void test_surface_dim_is_a_distinct_wallpaper_role(void)
+{
+    const gui_theme_colors_t *c = gui_theme_colors();
+    assert_not_null(c);
+
+    /* 壁纸角色必须是确定的取值。 */
+    assert_eq(0x00D8D2E4u, c->surface_dim);
+
+    /* 必须与页面底色可区分，否则壁纸与卡片撞色。 */
+    assert_true(c->surface_dim != c->surface);
+}
+
+/* ── 断言 9：非法枚举返回 -1 / 0xFFFFFFFF ───────────────────────── */
+
+static void test_invalid_enum_returns_error(void)
+{
+    assert_eq(-1, gui_theme_font_size((gui_theme_font_t)99));
+    assert_eq(-1, gui_theme_font_size((gui_theme_font_t)-1));
+    assert_eq(-1, gui_theme_space((gui_theme_space_t)99));
+    assert_eq(-1, gui_theme_space((gui_theme_space_t)-1));
+    assert_eq(-1, gui_theme_radius((gui_theme_radius_t)99));
+    assert_eq(-1, gui_theme_radius((gui_theme_radius_t)-1));
+    assert_eq(-1, gui_theme_elevation_shadow_width((gui_theme_elevation_t)99));
+    assert_eq(-1, gui_theme_elevation_shadow_offset_y((gui_theme_elevation_t)99));
+    assert_eq(-1, gui_theme_elevation_shadow_opa((gui_theme_elevation_t)99));
+    assert_eq(0xFFFFFFFFu, gui_theme_elevation_surface((gui_theme_elevation_t)99));
+    assert_eq(0xFFFFFFFFu, gui_theme_elevation_surface((gui_theme_elevation_t)-1));
+}
+
+/* ══ Section 5: gui_theme_apply ══ */
+/*
+ * test_gui_theme_apply.c — 原生 Material 主题解析契约测试（GUI-4）
+ *
+ * 验证 Material 令牌表在原生 libgui 主题解析层（theme_apply.c）正确落地：
+ *   - 平台创建后默认清屏背景为 surface
+ *   - CONTAINER / BUTTON / LABEL / SLIDER / TEXTINPUT 默认外观来自令牌表
+ *   - 按钮 hover / pressed / disabled / focused 四态样式与令牌表一致
+ *   - 焦点环为 2px primary 不透明轮廓且不改写圆角
+ *   - gui_theme_resolve_style 对 NULL 指针安全返回
+ */
+
+#include <gui/gui_layout.h>
+#include <gui/gui_platform.h>
+#include <gui/gui_theme.h>
+#include <gui/gui_widget.h>
+#include <gui_theme_private.h>
+#include <gui_widget_private.h>
+#include "gui_test_runtime.h"
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+static void test_theme_is_attached_and_screen_is_themed(void)
+{
+    gui_test_reset();
+
+    gui_config_t cfg = {
+        .mode = GUI_MODE_OFFSCREEN,
+        .width = 320,
+        .height = 240,
+        .buffer_lines = 40,
+    };
+
+    gui_platform_t *p = gui_platform_create(&cfg);
+    assert_not_null(p);
+
+    uint32_t delay = 0;
+    assert_eq(GUI_STATUS_OK, gui_platform_step(p, &delay));
+    assert_eq(gui_theme_colors()->surface, gui_platform_get_pixel(p, 16, 16));
+
+    gui_platform_destroy(p);
+}
+
+static void test_widget_styles_come_from_tokens(void)
+{
+    const gui_theme_colors_t *c = gui_theme_colors();
+    gui_appearance_t ap;
+    gui_resolved_style_t st;
+
+    /* 默认容器：elevation 2 表面 + radius_md + 无默认边框 + outline_variant 边框色 */
+    gui_widget_appearance_init(GUI_WIDGET_CONTAINER, false, &ap);
+    gui_theme_resolve_style(GUI_WIDGET_CONTAINER, &ap, true, false, false, false, &st);
+    assert_eq(gui_theme_elevation_surface(GUI_THEME_ELEVATION_2), st.bg_rgb);
+    assert_eq(gui_theme_radius(GUI_THEME_RADIUS_MD), st.radius);
+    assert_eq(0, st.border_w);
+    assert_eq(c->outline_variant, st.border_rgb);
+
+    /* 按钮：primary 底 + on_primary 文字 + radius_md + title 字号 */
+    gui_widget_appearance_init(GUI_WIDGET_BUTTON, false, &ap);
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, &ap, true, false, false, false, &st);
+    assert_eq(c->primary, st.bg_rgb);
+    assert_eq(c->on_primary, st.text_rgb);
+    assert_eq(gui_theme_radius(GUI_THEME_RADIUS_MD), st.radius);
+    assert_eq(GUI_THEME_FONT_TITLE, st.font);
+
+    /* 标签：on_surface 文字 + body 字号 */
+    gui_widget_appearance_init(GUI_WIDGET_LABEL, false, &ap);
+    gui_theme_resolve_style(GUI_WIDGET_LABEL, &ap, true, false, false, false, &st);
+    assert_eq(c->on_surface, st.text_rgb);
+    assert_eq(GUI_THEME_FONT_BODY, st.font);
+
+    /* 滑块与单行文本输入框 */
+    gui_widget_appearance_init(GUI_WIDGET_SLIDER, false, &ap);
+    gui_theme_resolve_style(GUI_WIDGET_SLIDER, &ap, true, false, false, false, &st);
+    assert_eq(c->on_surface, st.text_rgb);
+    assert_eq(c->primary, st.bg_rgb);
+
+    gui_widget_appearance_init(GUI_WIDGET_TEXTINPUT, false, &ap);
+    gui_theme_resolve_style(GUI_WIDGET_TEXTINPUT, &ap, true, false, false, false, &st);
+    assert_eq(c->on_surface, st.text_rgb);
+    assert_eq(1, st.border_w);
+}
+
+static void test_button_interaction_states(void)
+{
+    const gui_theme_colors_t *c = gui_theme_colors();
+    gui_appearance_t ap;
+    gui_resolved_style_t st;
+
+    gui_widget_appearance_init(GUI_WIDGET_BUTTON, false, &ap);
+
+    /* 默认态 */
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, &ap, true, false, false, false, &st);
+    assert_eq(c->primary, st.bg_rgb);
+    assert_eq(c->on_primary, st.text_rgb);
+
+    /* hover：secondary */
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, &ap, true, false, true, false, &st);
+    assert_eq(c->secondary, st.bg_rgb);
+
+    /* pressed：primary_container / on_primary_container */
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, &ap, true, false, false, true, &st);
+    assert_eq(c->primary_container, st.bg_rgb);
+    assert_eq(c->on_primary_container, st.text_rgb);
+
+    /* disabled：surface_variant，无焦点环 */
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, &ap, false, true, false, false, &st);
+    assert_eq(c->surface_variant, st.bg_rgb);
+    assert_eq(0, st.focus_ring_w);
+}
+
+static void test_focus_ring_is_2px_primary_and_keeps_radius(void)
+{
+    const gui_theme_colors_t *c = gui_theme_colors();
+    gui_appearance_t ap;
+    gui_resolved_style_t normal_st, focused_st;
+
+    gui_widget_appearance_init(GUI_WIDGET_BUTTON, false, &ap);
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, &ap, true, false, false, false, &normal_st);
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, &ap, true, true, false, false, &focused_st);
+
+    assert_eq(c->primary, focused_st.focus_ring_rgb);
+    assert_eq(2, focused_st.focus_ring_w);
+    assert_eq(255u, focused_st.focus_ring_opa);
+    assert_eq(normal_st.radius, focused_st.radius);
+}
+
+static void test_null_resolve_is_safe(void)
+{
+    gui_resolved_style_t st;
+    memset(&st, 0xAA, sizeof(st));
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, NULL, true, false, false, false, &st);
+    assert_eq(0u, st.bg_rgb);
+    assert_eq(0u, st.bg_opa);
+    gui_theme_resolve_style(GUI_WIDGET_BUTTON, NULL, true, false, false, false, NULL);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, lvgl_test_real_lvgl_rendering, reset_tamper, test_real_lvgl_rendering, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, lvgl_test_real_lvgl_lifecycle, reset_tamper, test_real_lvgl_lifecycle, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, lvgl_test_real_lvgl_pool_oom_fatal, reset_tamper, test_real_lvgl_pool_oom_fatal, NULL);
@@ -911,5 +1313,20 @@ HOST_CASE(HOSTTEST_SUITE_ID, font_test_gfont_invalid_files, reset_tamper, test_g
 HOST_CASE(HOSTTEST_SUITE_ID, wext_test_slider_contract_and_keyboard, reset_tamper, test_slider_contract_and_keyboard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, wext_test_textinput_editing_and_utf8_bounds, reset_tamper, test_textinput_editing_and_utf8_bounds, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, wext_test_scroll_and_icon_apis, reset_tamper, test_scroll_and_icon_apis, NULL);
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_color_roles_are_wellformed, reset_tamper, test_color_roles_are_wellformed, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_on_color_pairs_differ_from_base, reset_tamper, test_on_color_pairs_differ_from_base, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_font_scale_is_strictly_decreasing, reset_tamper, test_font_scale_is_strictly_decreasing, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_space_scale_is_strictly_increasing, reset_tamper, test_space_scale_is_strictly_increasing, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_radius_scale_is_strictly_increasing, reset_tamper, test_radius_scale_is_strictly_increasing, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_elevation_shadow_is_monotonic, reset_tamper, test_elevation_shadow_is_monotonic, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_elevation_surface_sequence, reset_tamper, test_elevation_surface_sequence, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_surface_dim_is_a_distinct_wallpaper_role, reset_tamper, test_surface_dim_is_a_distinct_wallpaper_role, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_invalid_enum_returns_error, reset_tamper, test_invalid_enum_returns_error, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_theme_is_attached_and_screen_is_themed, reset_tamper, test_theme_is_attached_and_screen_is_themed, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_widget_styles_come_from_tokens, reset_tamper, test_widget_styles_come_from_tokens, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_button_interaction_states, reset_tamper, test_button_interaction_states, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_focus_ring_is_2px_primary_and_keeps_radius, reset_tamper, test_focus_ring_is_2px_primary_and_keeps_radius, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_null_resolve_is_safe, reset_tamper, test_null_resolve_is_safe, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

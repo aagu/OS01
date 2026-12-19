@@ -1682,7 +1682,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "gui",
-      "trigger": "host runner invokes test_gui_theme.elf",
+      "trigger": "host runner invokes test_gui_integration_suite.elf",
       "assertions": [
         "test_gui_theme passes all internal assertions"
       ],
@@ -1691,8 +1691,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gui_theme.c",
-        "selector": "test_gui_theme",
+        "source": "hosttests/cases/test_gui_integration_suite.c",
+        "selector": "test_gui_integration_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -1706,7 +1706,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "gui",
-      "trigger": "host runner invokes test_gui_theme_apply.elf",
+      "trigger": "host runner invokes test_gui_integration_suite.elf",
       "assertions": [
         "test_gui_theme_apply passes all internal assertions"
       ],
@@ -1715,8 +1715,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gui_theme_apply.c",
-        "selector": "test_gui_theme_apply",
+        "source": "hosttests/cases/test_gui_integration_suite.c",
+        "selector": "test_gui_integration_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

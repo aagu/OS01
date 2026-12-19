@@ -7860,7 +7860,12 @@
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
+      "scenarios": [
+        "gui.gui.theme",
+        "gui.gui.theme_apply"
+      ],
+      "link": "gui-integration-suite",
+      "framework": "none",
       "subcases": [
         "lvgl_test_real_lvgl_rendering",
         "lvgl_test_real_lvgl_lifecycle",
@@ -7872,10 +7877,24 @@
         "font_test_gfont_invalid_files",
         "wext_test_slider_contract_and_keyboard",
         "wext_test_textinput_editing_and_utf8_bounds",
-        "wext_test_scroll_and_icon_apis"
+        "wext_test_scroll_and_icon_apis",
+        "test_color_roles_are_wellformed",
+        "test_on_color_pairs_differ_from_base",
+        "test_font_scale_is_strictly_decreasing",
+        "test_space_scale_is_strictly_increasing",
+        "test_radius_scale_is_strictly_increasing",
+        "test_elevation_shadow_is_monotonic",
+        "test_elevation_surface_sequence",
+        "test_surface_dim_is_a_distinct_wallpaper_role",
+        "test_invalid_enum_returns_error",
+        "test_theme_is_attached_and_screen_is_themed",
+        "test_widget_styles_come_from_tokens",
+        "test_button_interaction_states",
+        "test_focus_ring_is_2px_primary_and_keeps_radius",
+        "test_null_resolve_is_safe"
       ],
       "source": "hosttests/cases/test_gui_integration_suite.c",
-      "subject": "hosttests/cases/test_gui_integration_suite.c",
+      "subject": "gui-integration-suite",
       "scope": "gui",
       "requires": [
         "path:libgui"
@@ -7925,36 +7944,6 @@
       "subject": "qemutests/test_gui_runner.py",
       "scope": "harness",
       "requires": []
-    },
-    {
-      "id": "test_gui_theme",
-      "layer": "host",
-      "subsystem": "gui",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_gui_theme.c",
-      "subject": "hosttests/cases/test_gui_theme.c",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
-    },
-    {
-      "id": "test_gui_theme_apply",
-      "layer": "host",
-      "subsystem": "gui",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_gui_theme_apply.c",
-      "subject": "hosttests/cases/test_gui_theme_apply.c",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
     },
     {
       "id": "test_gui_timing",

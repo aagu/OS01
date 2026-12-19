@@ -190,10 +190,6 @@ $(GUI_INTEGRATION_DIR)/gui_test_runtime.o: $(TEST_MOCK)/gui_test_runtime.c $(TES
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST -MMD -MP -c $< -o $@
 
-$(GUI_INTEGRATION_DIR)/test_gui_integration_suite.o: $(TEST_CASES)/test_gui_integration_suite.c $(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST -MMD -MP -c $< -o $@
-
 GUI_INTEGRATION_WRAPS := \
     -Wl,--wrap=clock_gettime \
     -Wl,--wrap=calloc \
@@ -214,66 +210,6 @@ GUI_INTEGRATION_WRAPS := \
     -Wl,--wrap=gfx_unbind_input \
     -Wl,--wrap=gfx_get_display_state
 
-$(TEST_BLD)/test_gui_integration_suite.elf: \
-		$(GUI_INTEGRATION_DIR)/test_gui_integration_suite.o \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-lvgl
-test-gui-lvgl: $(TEST_BLD)/test_gui_integration_suite.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# ── GUI-3 Task 1: Material design token table ────────────────────
-# The token table (libgui/src/theme.c) is pure C with no LVGL dependency,
-# so this case links ONLY the token table plus the test TU: the design
-# system's values are verified without dragging in the LVGL archive.  The
-# assertions cover the spec §9.1 contract: well-formed color roles,
-# on_*/base pairing, strictly decreasing font scale, strictly increasing
-# space and radius scales, monotonic elevation shadows, the elevation
-# surface sequence, and -1 for every out-of-range enum.
-GUI_THEME_UNIT_DIR := $(GUI_HOST_DIR)/theme_unit
-GUI_THEME_UNIT_OBJS := $(GUI_THEME_UNIT_DIR)/theme.o
-
-$(GUI_THEME_UNIT_DIR)/%.o: $(TESTS_DIR)/libgui/src/%.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_THEME_UNIT_DIR)/test_gui_theme.o: $(TEST_CASES)/test_gui_theme.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_theme.elf: \
-		$(GUI_THEME_UNIT_DIR)/test_gui_theme.o \
-		$(GUI_THEME_UNIT_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test-gui-theme
-test-gui-theme: $(TEST_BLD)/test_gui_theme.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# ── GUI-3 Task 2: Material theme applied to LVGL ──────────────────
-# Links the REAL libgui/src/theme.c (token table) + theme_apply.c (LVGL
-# theme) + the REAL platform and the REAL LVGL archive, so the assertions
-# observe the production theme rather than a stub.  Covers: the theme is
-# attached to the display and re-application is idempotent; container /
-# button / label styles come from the token table; the focus ring is a
-# 2px primary outline; a NULL platform yields NULL + EINVAL.
 $(GUI_INTEGRATION_DIR)/theme.o: $(TESTS_DIR)/libgui/src/theme.c $(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST -MMD -MP -c $< -o $@
@@ -282,32 +218,11 @@ $(GUI_INTEGRATION_DIR)/theme_apply.o: $(TESTS_DIR)/libgui/src/theme_apply.c $(GU
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST -MMD -MP -c $< -o $@
 
-$(GUI_INTEGRATION_DIR)/test_gui_theme_apply.o: $(TEST_CASES)/test_gui_theme_apply.c $(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_theme_apply.elf: \
-		$(GUI_INTEGRATION_DIR)/test_gui_theme_apply.o \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INTEGRATION_DIR)/theme.o \
-		$(GUI_INTEGRATION_DIR)/theme_apply.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-theme-apply
-test-gui-theme-apply: $(TEST_BLD)/test_gui_theme_apply.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
+# test_gui_integration_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+$(TEST_BLD)/test_gui_integration_suite.o: | $(GUI_HOST_UAPI_HEADERS)
+LINK_CFLAGS_gui-integration-suite = $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST
+LINK_GROUP_gui-integration-suite = $(GUI_INTEGRATION_DIR)/gui_test_runtime.o $(GUI_INTEGRATION_DIR)/platform.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_THEME_OBJS) $(GUI_INTEGRATION_DIR)/tick.o $(GUI_INTEGRATION_DIR)/gfx_client_policy.o $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
+LINK_LDFLAGS_gui-integration-suite = $(GUI_INTEGRATION_WRAPS) -lpthread -lm -lrt
 
 # ── GUI-3 desktop suite (state + audit + shell) ───────────────────
 GUI_DESKTOP_DIR := $(GUI_HOST_DIR)/desktop
