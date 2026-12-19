@@ -33,7 +33,7 @@ uint32_t gui_color_blend_rgb(uint32_t dst_xrgb, uint32_t src_rgb, uint8_t alpha)
     return (r << 16) | (g << 8) | b;
 }
 
-static inline void blend_pixel(const gui_surface_t *s, int32_t sx, int32_t sy,
+static inline void blend_pixel(const gui_raster_target_t *s, int32_t sx, int32_t sy,
                                uint32_t rgb, uint8_t alpha)
 {
     int32_t bx = sx - s->origin_x;
@@ -46,7 +46,7 @@ static inline void blend_pixel(const gui_surface_t *s, int32_t sx, int32_t sy,
     }
 }
 
-void gui_prim_fill_rect(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_fill_rect(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                         uint32_t rgb, uint8_t alpha)
 {
     if (!s || !s->pixels || w <= 0 || h <= 0 || alpha == 0u) {
@@ -137,7 +137,7 @@ static uint8_t rrect_pixel_cov(int32_t px, int32_t py, int32_t x, int32_t y,
     return 255u;
 }
 
-void gui_prim_fill_rounded_rect(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_fill_rounded_rect(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                                 int32_t radius, uint32_t rgb, uint8_t alpha)
 {
     if (!s || !s->pixels || w <= 0 || h <= 0 || alpha == 0u) {
@@ -207,7 +207,7 @@ void gui_prim_fill_rounded_rect(const gui_surface_t *s, int32_t x, int32_t y, in
     }
 }
 
-void gui_prim_stroke_rounded_rect(const gui_surface_t *s, int32_t x, int32_t y, int32_t w,
+void gui_prim_stroke_rounded_rect(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w,
                                   int32_t h, int32_t radius, int32_t border_w, uint32_t rgb,
                                   uint8_t alpha)
 {
@@ -290,7 +290,7 @@ void gui_prim_stroke_rounded_rect(const gui_surface_t *s, int32_t x, int32_t y, 
     }
 }
 
-void gui_prim_draw_shadow(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_draw_shadow(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                           int32_t radius, int32_t shadow_w, int32_t offset_y, uint32_t rgb,
                           uint8_t max_opa)
 {
@@ -310,7 +310,7 @@ void gui_prim_draw_shadow(const gui_surface_t *s, int32_t x, int32_t y, int32_t 
     }
 }
 
-void gui_prim_blit_a8(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_blit_a8(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                       const uint8_t *alpha_map, int32_t map_stride, uint32_t rgb, uint8_t opa)
 {
     if (!s || !s->pixels || !alpha_map || w <= 0 || h <= 0 || opa == 0u) {
@@ -344,7 +344,7 @@ void gui_prim_blit_a8(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, i
     }
 }
 
-void gui_prim_blit_argb8888(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_blit_argb8888(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                             const uint32_t *src_argb, int32_t src_stride)
 {
     if (!s || !s->pixels || !src_argb || w <= 0 || h <= 0) {

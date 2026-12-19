@@ -131,6 +131,64 @@ bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
 int gui_widget_set_icon(gui_platform_t *platform, gui_widget_t widget,
                         gui_icon_id_t icon);
 
+
+/* ── WB-4: 显式引用计数 Surface / Layer 与平台资源预算 ──────────── */
+
+/* 平台级表面像素预算上限：16 MiB */
+#define GUI_SURFACE_BUDGET_BYTES   (16u * 1024u * 1024u)
+/* 表面单边最大尺寸（与平台视口上限一致） */
+#define GUI_SURFACE_MAX_DIM        4096u
+/* 单平台最大并发附着图层数 */
+#define GUI_LAYER_MAX              32u
+/* 小于等于此阈值的表面优先从平台原生内存池分配，更大表面走独立匿名 mmap */
+#define GUI_SURFACE_POOL_THRESHOLD (64u * 1024u)
+
+typedef struct gui_surface gui_surface_t;
+typedef struct gui_layer   gui_layer_t;
+
+/* Surface（引用计数像素缓冲） */
+gui_surface_t     *gui_surface_create(gui_platform_t *platform,
+                                      uint32_t width, uint32_t height,
+                                      gui_pixel_format_t format);
+gui_surface_t     *gui_surface_ref(gui_surface_t *surface);
+void               gui_surface_unref(gui_surface_t *surface);
+uint32_t           gui_surface_refcount(const gui_surface_t *surface);
+uint32_t           gui_surface_get_width(const gui_surface_t *surface);
+uint32_t           gui_surface_get_height(const gui_surface_t *surface);
+uint32_t           gui_surface_get_stride_px(const gui_surface_t *surface);
+gui_pixel_format_t gui_surface_get_format(const gui_surface_t *surface);
+uint32_t          *gui_surface_pixels(gui_surface_t *surface);
+
+/* Layer（引用计数合成图层） */
+gui_layer_t       *gui_layer_create(gui_platform_t *platform,
+                                    int32_t x, int32_t y, int32_t z_order);
+gui_layer_t       *gui_layer_ref(gui_layer_t *layer);
+void               gui_layer_unref(gui_layer_t *layer);
+uint32_t           gui_layer_refcount(const gui_layer_t *layer);
+int                gui_layer_set_surface(gui_layer_t *layer, gui_surface_t *surface);
+gui_surface_t     *gui_layer_get_surface(const gui_layer_t *layer);
+int                gui_layer_set_pos(gui_layer_t *layer, int32_t x, int32_t y);
+int                gui_layer_set_z_order(gui_layer_t *layer, int32_t z_order);
+int                gui_layer_set_opacity(gui_layer_t *layer, uint8_t opacity);
+int                gui_layer_set_visible(gui_layer_t *layer, bool visible);
+int                gui_layer_detach(gui_layer_t *layer);
+
+/* 资源生命周期与内存预算快照 */
+typedef struct {
+    uint32_t live_surfaces;
+    uint32_t live_layers;
+    uint32_t attached_layers;
+    uint32_t reserved;
+    uint64_t surface_bytes;          /* 当前存活表面总像素字节数（mmap + pool） */
+    uint64_t surface_max_bytes;      /* 历史峰值表面字节数 */
+    uint64_t surface_budget_bytes;   /* 预算上限（GUI_SURFACE_BUDGET_BYTES） */
+    uint64_t surface_mmap_bytes;     /* 其中走匿名 mmap 的字节数 */
+    uint64_t surface_pool_bytes;     /* 其中走原生内存池的字节数 */
+} gui_resource_stats_t;
+
+int gui_platform_get_resource_stats(const gui_platform_t *platform,
+                                    gui_resource_stats_t *out);
+
 #ifdef __cplusplus
 }
 #endif

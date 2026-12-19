@@ -121,6 +121,18 @@ struct gui_platform {
     /* WB-4: 统一帧耗时统计状态与单步暂存 */
     gui_timing_state_t timing;
     gui_step_timing_scratch_t step_timing;
+
+    /* WB-4: 显式引用计数 Surface / Layer 跟踪与预算记账 */
+    struct gui_surface *surface_head;
+    struct gui_layer   *layer_head;
+    uint64_t            layer_next_seq;
+    uint32_t            res_live_surfaces;
+    uint32_t            res_live_layers;
+    uint32_t            res_attached_layers;
+    uint64_t            res_surface_bytes;
+    uint64_t            res_surface_max_bytes;
+    uint64_t            res_surface_mmap_bytes;
+    uint64_t            res_surface_pool_bytes;
 };
 
 /* ── 平台内部辅助（platform.c 实现） ─────────────────────────────── */

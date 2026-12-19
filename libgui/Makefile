@@ -38,6 +38,7 @@ CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
 PLATFORM_C_SOURCES := $(LIBGUI_DIR)/src/platform.c \
                       $(LIBGUI_DIR)/src/tick.c \
                       $(LIBGUI_DIR)/src/timing.c \
+                      $(LIBGUI_DIR)/src/resource.c \
                       $(LIBGUI_DIR)/src/native_pool.c \
                       $(LIBGUI_DIR)/src/render_prim.c \
                       $(LIBGUI_DIR)/src/render.c \

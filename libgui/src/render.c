@@ -14,6 +14,7 @@
 #include <gui_font_private.h>
 #include <gui_input_private.h>
 #include <gui_tick.h>
+#include <gui_resource_private.h>
 #include <gui_platform_private.h>
 #include <gui_render_private.h>
 #include <gui_theme_private.h>
@@ -109,7 +110,7 @@ static int32_t measure_line_width(gui_platform_t *platform, gui_theme_font_t rol
     return w;
 }
 
-static void draw_text_line(gui_platform_t *platform, const gui_surface_t *s,
+static void draw_text_line(gui_platform_t *platform, const gui_raster_target_t *s,
                            gui_theme_font_t role, const char *start, const char *end,
                            int32_t pen_x, int32_t line_y, int32_t ascent,
                            uint32_t rgb, uint8_t opa)
@@ -129,7 +130,7 @@ static void draw_text_line(gui_platform_t *platform, const gui_surface_t *s,
     }
 }
 
-static void render_label_text(gui_platform_t *platform, const gui_surface_t *s,
+static void render_label_text(gui_platform_t *platform, const gui_raster_target_t *s,
                               const gui_widget_slot_t *slot, const gui_resolved_style_t *st,
                               int32_t box_x, int32_t box_y, int32_t box_w, int32_t box_h)
 {
@@ -140,7 +141,7 @@ static void render_label_text(gui_platform_t *platform, const gui_surface_t *s,
     int32_t line_h = bf ? (int32_t)bf->line_height : 16;
     int32_t ascent = bf ? (int32_t)bf->ascender : 12;
 
-    gui_surface_t clipped = *s;
+    gui_raster_target_t clipped = *s;
     gui_clip_t text_box = { box_x, box_y, box_x + box_w, box_y + box_h };
     if (!gui_clip_intersect(s->clip, text_box, &clipped.clip)) {
         return;
@@ -187,7 +188,7 @@ static void render_label_text(gui_platform_t *platform, const gui_surface_t *s,
     }
 }
 
-static void render_slider(const gui_surface_t *s, const gui_widget_slot_t *slot,
+static void render_slider(const gui_raster_target_t *s, const gui_widget_slot_t *slot,
                           const gui_resolved_style_t *st, bool enabled)
 {
     const gui_theme_colors_t *c = gui_theme_colors();
@@ -235,7 +236,7 @@ static void render_slider(const gui_surface_t *s, const gui_widget_slot_t *slot,
                                  knob_r * 2, knob_r * 2, knob_r, 1, c->surface, opa);
 }
 
-static void render_textinput(gui_platform_t *platform, const gui_surface_t *s,
+static void render_textinput(gui_platform_t *platform, const gui_raster_target_t *s,
                              const gui_widget_slot_t *slot, const gui_resolved_style_t *st,
                              bool focused, bool enabled)
 {
@@ -253,7 +254,7 @@ static void render_textinput(gui_platform_t *platform, const gui_surface_t *s,
     int32_t ascent = bf ? (int32_t)bf->ascender : 12;
     int32_t text_y = slot->geom_y + (slot->geom_height - line_h) / 2;
 
-    gui_surface_t clipped = *s;
+    gui_raster_target_t clipped = *s;
     gui_clip_t inner = { box_x, slot->geom_y + 2, box_x + box_w,
                          slot->geom_y + slot->geom_height - 2 };
     if (!gui_clip_intersect(s->clip, inner, &clipped.clip)) {
@@ -289,7 +290,7 @@ static void render_textinput(gui_platform_t *platform, const gui_surface_t *s,
     }
 }
 
-static void render_widget_recursive(gui_platform_t *platform, const gui_surface_t *s,
+static void render_widget_recursive(gui_platform_t *platform, const gui_raster_target_t *s,
                                     int32_t idx, bool ancestor_enabled)
 {
     if (idx < 0 || idx >= GUI_WIDGET_REGISTRY_CAPACITY) {
@@ -363,7 +364,7 @@ static void render_widget_recursive(gui_platform_t *platform, const gui_surface_
 
     /* 4. 子控件（按创建顺序绘制，裁剪到父容器边界） */
     if (slot->first_child_idx >= 0) {
-        gui_surface_t child_surf = *s;
+        gui_raster_target_t child_surf = *s;
         gui_clip_t self_box = {
             slot->geom_x,
             slot->geom_y,
@@ -412,7 +413,7 @@ static void render_widget_recursive(gui_platform_t *platform, const gui_surface_
     }
 }
 
-static void render_region_into_surface(gui_platform_t *platform, const gui_surface_t *s)
+static void render_region_into_surface(gui_platform_t *platform, const gui_raster_target_t *s)
 {
     const gui_theme_colors_t *c = gui_theme_colors();
 
@@ -420,6 +421,9 @@ static void render_region_into_surface(gui_platform_t *platform, const gui_surfa
     gui_prim_fill_rect(s, s->clip.x1, s->clip.y1,
                        s->clip.x2 - s->clip.x1, s->clip.y2 - s->clip.y1,
                        c->surface, 255u);
+
+    /* WB-4: 合成背景层（z_order < 0） */
+    gui_layer_composite_pass(platform, s, false);
 
     /* 按创建顺序渲染顶层根控件 */
     if (platform->registry) {
@@ -429,6 +433,9 @@ static void render_region_into_surface(gui_platform_t *platform, const gui_surfa
             ridx = platform->registry->slots[ridx].next_sibling_idx;
         }
     }
+
+    /* WB-4: 合成前景层（z_order >= 0） */
+    gui_layer_composite_pass(platform, s, true);
 
     /* 顶层叠加 ARGB8888 鼠标光标（窗口模式由合成器统一绘制，不自绘） */
     if (platform->mode != GUI_MODE_WINDOWED &&
@@ -491,7 +498,7 @@ void gui_render_frame(gui_platform_t *platform)
         uint64_t draw_ns = 0;
         uint64_t bytes = 0;
         for (uint32_t i = 0; i < count; i++) {
-            gui_surface_t s;
+            gui_raster_target_t s;
             s.pixels = platform->shadow_canvas;
             s.width = (int32_t)platform->width;
             s.height = (int32_t)platform->height;
@@ -552,7 +559,7 @@ void gui_render_frame(gui_platform_t *platform)
             }
             uint32_t sy = ry + y_off;
 
-            gui_surface_t s;
+            gui_raster_target_t s;
             s.pixels = platform->draw_buf;
             s.width = (int32_t)rw;
             s.height = (int32_t)sh;

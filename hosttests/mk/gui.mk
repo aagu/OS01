@@ -46,7 +46,8 @@ GUI_NATIVE_CORE_OBJS := \
     $(GUI_NATIVE_CORE_DIR)/icon_builtin.o \
     $(GUI_NATIVE_CORE_DIR)/render_prim.o \
     $(GUI_NATIVE_CORE_DIR)/render.o \
-    $(GUI_NATIVE_CORE_DIR)/timing.o
+    $(GUI_NATIVE_CORE_DIR)/timing.o \
+    $(GUI_NATIVE_CORE_DIR)/resource.o
 
 $(GUI_HOST_DIR)/include/uapi/gfx.h: $(TESTS_DIR)/kernel/include/uapi/gfx.h
 	@mkdir -p $(dir $@)
@@ -1036,6 +1037,34 @@ $(TEST_BLD)/test_gui_timing.elf: \
 
 .PHONY: test-gui-timing
 test-gui-timing: $(TEST_BLD)/test_gui_timing.elf
+	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
+	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
+	    --timeout $(HOST_TEST_TIMEOUT) \
+	    $<
+
+# WB-4: surface/layer explicit refcount, repeated create/destroy, low-memory fault injection, pool exhaustion.
+$(GUI_WIDGET_DIR)/test_gui_lifecycle.o: $(TEST_CASES)/test_gui_lifecycle.c \
+		$(TEST_MOCK)/gui_test_runtime.h \
+		$(GUI_HOST_UAPI_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
+
+$(TEST_BLD)/test_gui_lifecycle.elf: \
+		$(GUI_WIDGET_DIR)/test_gui_lifecycle.o \
+		$(GUI_WIDGET_UNIT_OBJS) \
+		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
+		$(GUI_INTEGRATION_DIR)/platform.o \
+		$(GUI_THEME_OBJS) \
+		$(GUI_INTEGRATION_DIR)/tick.o \
+		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
+		$(GUI_INPUT_UNIT_OBJS) \
+		$(GUI_NATIVE_CORE_OBJS) \
+		$(WM_HOST_OBJS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
+
+.PHONY: test-gui-lifecycle
+test-gui-lifecycle: $(TEST_BLD)/test_gui_lifecycle.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \

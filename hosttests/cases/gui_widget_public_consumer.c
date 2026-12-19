@@ -35,5 +35,13 @@ int gui_widget_public_consumer(void)
     int rrc = gui_platform_reset_frame_timing(0);
     (void)trc;
     (void)rrc;
+
+    gui_surface_t *surf = gui_surface_create(0, 0, 0, GUI_PIXEL_FORMAT_XRGB8888);
+    gui_layer_t *layer = gui_layer_create(0, 0, 0, 0);
+    gui_resource_stats_t rstats;
+    int rsrc = gui_platform_get_resource_stats(0, &rstats);
+    (void)surf;
+    (void)layer;
+    (void)rsrc;
     return 0;
 }

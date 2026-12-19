@@ -4,6 +4,7 @@
 #include <gui_input_private.h>
 #include <gui_platform_private.h>
 #include <gui_pool_private.h>
+#include <gui_resource_private.h>
 #include <gui_render_private.h>
 #include <gui_tick.h>
 #include <gui_widget_private.h>
@@ -528,6 +529,9 @@ void gui_platform_destroy(gui_platform_t *platform)
             platform->fallback_fonts[i] = NULL;
         }
     }
+
+    /* WB-4: 必须在销毁原生内存池之前解绑图层并迁出池内表面，避免悬空指针 */
+    gui_resource_detach_all(platform);
 
     gui_pool_destroy(platform->pool);
     platform->pool = NULL;

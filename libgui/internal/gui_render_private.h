@@ -36,7 +36,7 @@ typedef struct {
     int32_t   origin_x;  /* 缓冲左上角对应的屏幕 X 坐标 */
     int32_t   origin_y;  /* 缓冲左上角对应的屏幕 Y 坐标 */
     gui_clip_t clip;     /* 屏幕坐标系下的裁剪框 */
-} gui_surface_t;
+} gui_raster_target_t;
 
 /* ── 裁剪辅助 ─────────────────────────────────────────────────────── */
 
@@ -65,24 +65,24 @@ static inline bool gui_clip_intersect(gui_clip_t a, gui_clip_t b, gui_clip_t *ou
 
 uint32_t gui_color_blend_rgb(uint32_t dst_xrgb, uint32_t src_rgb, uint8_t alpha);
 
-void gui_prim_fill_rect(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_fill_rect(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                         uint32_t rgb, uint8_t alpha);
 
-void gui_prim_fill_rounded_rect(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_fill_rounded_rect(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                                 int32_t radius, uint32_t rgb, uint8_t alpha);
 
-void gui_prim_stroke_rounded_rect(const gui_surface_t *s, int32_t x, int32_t y, int32_t w,
+void gui_prim_stroke_rounded_rect(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w,
                                   int32_t h, int32_t radius, int32_t border_w, uint32_t rgb,
                                   uint8_t alpha);
 
-void gui_prim_draw_shadow(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_draw_shadow(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                           int32_t radius, int32_t shadow_w, int32_t offset_y, uint32_t rgb,
                           uint8_t max_opa);
 
-void gui_prim_blit_a8(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_blit_a8(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                       const uint8_t *alpha_map, int32_t map_stride, uint32_t rgb, uint8_t opa);
 
-void gui_prim_blit_argb8888(const gui_surface_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
+void gui_prim_blit_argb8888(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                             const uint32_t *src_argb, int32_t src_stride);
 
 /* ── 帧渲染与脏区调度（render.c 实现） ───────────────────────────── */
