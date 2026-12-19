@@ -202,6 +202,33 @@ class WmCaseRunner:
                 reasons.append(f"QMP screendump failed at {label}: {exc}")
             return None
 
+    def _screendump_until_change(
+        self,
+        label: str,
+        baseline: Surface,
+        min_diff: float,
+        reasons: Optional[List[str]] = None,
+        timeout: float = 2.0,
+    ) -> Optional[Surface]:
+        """Poll screendump until the compositor presents a changed frame.
+
+        WM probe state is written at the end of the event-loop iteration that
+        processed input, while presentation can be deferred to the 16 ms frame
+        timer.  A single immediate screendump can therefore race the pending
+        frame and capture the pre-event image.
+        """
+        deadline = time.monotonic() + timeout
+        shot: Optional[Surface] = None
+        while True:
+            shot = self._screendump(label, reasons)
+            if shot is None:
+                return None
+            if surface_diff(baseline, shot) >= min_diff:
+                return shot
+            if time.monotonic() >= deadline:
+                return shot
+            time.sleep(0.04)
+
     def _observe_check_panic(self, label: str, reasons: List[str]) -> bool:
         time.sleep(0.2)
         if _panic_in(self._serial_text()):
@@ -398,7 +425,9 @@ class WmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, f"client probes not ready: demo={demo_kv} gui={gui_kv}")
 
             time.sleep(0.5)
-            shot_three = self._screendump("02_three_windows", reasons)
+            shot_three = self._screendump_until_change(
+                "02_three_windows", terminal_shot, MIN_SURFACE_DIFF, reasons
+            )
             if shot_three is None or is_fault_pure_color(shot_three):
                 return self._fail(reasons, outcomes, case_name, "invalid screendump with 3 windows")
             if _distinct_colors(shot_three) < MIN_DISTINCT_COLORS:
@@ -442,7 +471,9 @@ class WmCaseRunner:
             if not wins or wins[-1]["id"] != demo_id:
                 return self._fail(reasons, outcomes, case_name, f"DemoA not raised to top: {wins}")
 
-            shot_raised = self._screendump("03_raise_focus", reasons)
+            shot_raised = self._screendump_until_change(
+                "03_raise_focus", shot_three, 0.002, reasons
+            )
             if shot_raised is None or surface_diff(shot_three, shot_raised) < 0.002:
                 return self._fail(reasons, outcomes, case_name, "screen did not reflect Z-order raise")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
@@ -508,7 +539,9 @@ class WmCaseRunner:
             if not demo_kv or int(demo_kv.get("width", "0")) <= orig_cw:
                 return self._fail(reasons, outcomes, case_name, f"client probe did not observe resize: {demo_kv}")
 
-            shot_resized = self._screendump("04_move_resize", reasons)
+            shot_resized = self._screendump_until_change(
+                "04_move_resize", shot_raised, 0.0005, reasons, timeout=1.0
+            )
             if shot_resized is None:
                 return self._fail(reasons, outcomes, case_name, "screendump failed after move/resize")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
@@ -594,7 +627,9 @@ class WmCaseRunner:
             if not wm_kv or int(wm_kv.get("windows", "0")) != 2:
                 return self._fail(reasons, outcomes, case_name, f"wm did not reclaim DemoA after SIGKILL: {wm_kv}")
 
-            shot_killed = self._screendump("05_after_sigkill", reasons)
+            shot_killed = self._screendump_until_change(
+                "05_after_sigkill", shot_resized, 0.002, reasons
+            )
             if shot_killed is None or surface_diff(shot_resized, shot_killed) < 0.002:
                 return self._fail(reasons, outcomes, case_name, "screen did not repaint after client SIGKILL")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
