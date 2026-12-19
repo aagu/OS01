@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_terminal_render
+ * layer: host
+ * subsystem: terminal
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_terminal_render.c
  *
  * Host unit test exercising the real user/terminal/terminal_render.c,

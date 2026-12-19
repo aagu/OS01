@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_e1000_instances
+ * layer: host
+ * subsystem: net
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_e1000_instances.c — ARCH-9 e1000 private instance and IRQ mode tests */
 #include "test_framework.h"
 #include <device/device.h>

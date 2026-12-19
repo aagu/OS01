@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_percpu_layout
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_percpu_layout.c — pin percpu_t byte layout
  * (aarch64 M3 plan Task 9; fields landed in Task 7).

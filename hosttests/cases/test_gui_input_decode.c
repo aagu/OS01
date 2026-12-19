@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_input_decode
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gui_input_decode.c — native input API + pure userspace PS/2 decoder
  *

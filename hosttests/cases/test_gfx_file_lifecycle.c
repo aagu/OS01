@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gfx_file_lifecycle
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gfx_file_lifecycle.c — per-file device ioctl/release lifecycle
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_sched_notify_aarch64_backend
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_sched_notify_aarch64_backend.c — P1 Task 1: the REAL aarch64
  * sched_notify backend (kernel/arch/aarch64/cpu/sched_notify.c) keeps
  * the P1 polling contract: the notify hook is an explicit no-op, the

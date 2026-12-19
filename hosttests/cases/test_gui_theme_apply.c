@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_theme_apply
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gui_theme_apply.c — 原生 Material 主题解析契约测试（GUI-4）
  *

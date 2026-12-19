@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_failure_mounts
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_failure_mounts.c — BOOT-3 Task 2.
  *
  * Verifies root filesystem requirement, optional mount degradation,

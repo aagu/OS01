@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_poll_requested
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* Real production-path requested poll direction tests. */
 
 #include <test_framework.h>

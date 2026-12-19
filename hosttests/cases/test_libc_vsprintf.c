@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_vsprintf
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_libc_vsprintf.c — vsprintf format string tests
  */

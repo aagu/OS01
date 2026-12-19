@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_pci_devfs
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_pci_devfs.c — ARCH-12: the PCI device namespace in devfs
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_x86_smp_boot_sync
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_x86_smp_boot_sync.c — BOOT-1 bounded wait helper.
  *
  * Links the REAL kernel/arch/x86_64/smp/boot_sync.c and pins the wait

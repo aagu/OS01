@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_irq_registration
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_irq_registration.c — BOOT-2 Task 1.
  *
  * Compiles the REAL kernel/intr/irq.c and the REAL

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_failure_subsys
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_failure_subsys.c — BOOT-3 Task 1.
  *
  * Unit tests for subsystem failure barriers, registration integrity,

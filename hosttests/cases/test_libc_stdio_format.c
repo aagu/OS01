@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_stdio_format
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_stdio_format.c — libc-completion Task T9: formatted fd IO
  * and stream positioning / re-opening.

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_irq_capacity
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <test_framework.h>
 #include <stdint.h>
 #include <stdbool.h>

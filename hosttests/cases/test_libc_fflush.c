@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_fflush
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_libc_fflush.c — fflush() contract tests
  *

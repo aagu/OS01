@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_services_spawn
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_services_spawn.c — BOOT-5 Task 2 initial spawn placement & publication.
  *
  * Verifies:

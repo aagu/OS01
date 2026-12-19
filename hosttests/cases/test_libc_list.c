@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_list
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_libc_list.c — Doubly-linked list tests
  */

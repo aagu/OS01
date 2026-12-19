@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_color_printk_abi
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_aarch64_color_printk_abi.c — color_printk / serial_printk ABI + behaviour.
  *

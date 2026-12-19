@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_thermal_decode
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_thermal_decode.c
  *

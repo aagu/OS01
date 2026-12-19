@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_failure_log
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_failure_log.c — BOOT-3 Task 1.
  *
  * Verifies the boot failure logging boundary over the UNIFIED log core:

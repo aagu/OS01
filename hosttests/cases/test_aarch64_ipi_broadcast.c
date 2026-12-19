@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_ipi_broadcast
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_aarch64_ipi_broadcast.c — aarch64 ipi_broadcast
  * (logical vector → SGI mapping) 单元测试（M3 Task 7 Step 1 RED）。
  *

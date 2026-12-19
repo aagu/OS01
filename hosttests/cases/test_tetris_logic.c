@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_tetris_logic
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_tetris_logic.c — tetris game logic unit tests.
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_failure_terminal
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_failure_terminal.c — BOOT-3 Task 2.
  *
  * Verifies terminal and PTY failure propagation:

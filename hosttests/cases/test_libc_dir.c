@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_dir
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_dir.c — libc-completion Task T15: the directory descriptor
  * and the sorted scan.

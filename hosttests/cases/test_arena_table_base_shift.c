@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_arena_table_base_shift
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_arena_table_base_shift.c — aarch64 M2/M3 plan Task 4.
  *

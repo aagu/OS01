@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_intr_dispatch
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_intr_dispatch.c
  *
  * Common stateless interrupt dispatcher (dispatch phase 1, Task 2).

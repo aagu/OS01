@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_early_arena_exhaust
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "page_table_test_runner.h"
 #include <errno.h>
 #include <memory/pmm.h>

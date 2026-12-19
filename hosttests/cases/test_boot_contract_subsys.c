@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_contract_subsys
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_contract_subsys.c — BOOT-4 Task 1.
  *
  * Unit tests for named boot phases, bounded dependency resolution,

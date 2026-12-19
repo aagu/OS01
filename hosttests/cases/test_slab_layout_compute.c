@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_slab_layout_compute
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_slab_layout_compute.c — hosttest for kernel/memory/slab.c slab_layout_compute
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_monitor_collect
+ * layer: host
+ * subsystem: monitor
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_monitor_collect.c — monitor plan Task 6: user-space collection
  * and strict parsing of the procfs statistics files (spec §4.1, §5.2,

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_bcache
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 // hosttests/cases/test_bcache.c — ARCH-6 block cache unit tests.
 //
 // Links the production kernel/block/bcache.c and kernel/sync/wait.c

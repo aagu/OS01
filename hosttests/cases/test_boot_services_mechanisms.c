@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_services_mechanisms
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_services_mechanisms.c — BOOT-5 Task 3 mechanisms test.
  *
  * Verifies arch_sched_boot_prepare and arch_sched_boot_idle mechanisms:

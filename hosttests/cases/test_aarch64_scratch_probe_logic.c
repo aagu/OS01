@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_scratch_probe_logic
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_aarch64_scratch_probe_logic.c — aarch64 M3.5
  * Task 25: M3-SHOOTDOWN-PROBE 7-step body harness (spec §7.3).
  *

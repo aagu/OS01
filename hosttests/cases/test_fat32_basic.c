@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_fat32_basic
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_fat32_basic.c — FAT32 filesystem unit tests
  * Self-contained — fake block device, test fat32_next_cluster,

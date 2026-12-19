@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_cpu_lifecycle
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_cpu_lifecycle.c — BOOT-1 construction contract.
  *
  * Links the REAL kernel/percpu/percpu.c and the REAL percpu_t and pins

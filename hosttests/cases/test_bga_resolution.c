@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_bga_resolution
+ * layer: host
+ * subsystem: display
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_bga_resolution.c
  *

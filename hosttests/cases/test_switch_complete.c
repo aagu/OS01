@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_switch_complete
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_switch_complete.c — common switch tail task_switch_complete()
  * (aarch64 EL1 scheduler plan Phase 1, Task 2).
  *

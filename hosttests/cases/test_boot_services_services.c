@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_services_services
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_services_services.c — BOOT-5 Task 3 services test.
  *
  * Verifies kernel/init/services.c:

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_fork_user_map
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_fork_user_map.c — Host tests for the fork /
  * teardown 4 KiB ownership hardening (Task 6, user heap/ELF

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_resched_sgi
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_aarch64_resched_sgi.c — P2 Task 1: the resched
  * SGI4 transport, driven against the REAL ipi.c + gic_driver.c with
  * mock MMIO (same pattern as test_aarch64_ipi_broadcast.c).

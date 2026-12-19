@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_lwip_rand
+ * layer: host
+ * subsystem: net
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_lwip_rand.c — LWIP_RAND 调用路径白盒测试
  * （spec 2026-09-17 §7 Layer 1）。
  * 链接生产源 kernel/net/lwip_sys_arch.c（host 编译，-I kernel/include），

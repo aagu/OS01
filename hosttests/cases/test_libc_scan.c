@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_scan
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_scan.c — libc-completion Task T12: the in-memory scanf core.
  *

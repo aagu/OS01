@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_pt_split
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_aarch64_pt_split.c — aarch64 M3.4 Task 21
  * RED→GREEN test: split_block_2m protocol contract (spec §5.3).

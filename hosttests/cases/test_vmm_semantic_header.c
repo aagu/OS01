@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_vmm_semantic_header
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_vmm_semantic_header.c — pin the public VMM/MMU
  * header boundary (mm-architecture-boundaries Task 2).

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_wait_basic
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_wait_basic.c — unit tests for wait_queue + completion
  *
  * Self-contained: copies type definitions from kernel headers

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_desktop_shell
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_desktop_shell.c — 桌面外壳像素契约测试（GUI-3 Task 4 / GUI-2b Task 10）
  *

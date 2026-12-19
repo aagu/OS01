@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_doom_diag
+ * layer: host
+ * subsystem: doom
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_doom_diag.c — Doom diagnostic logging & state observation host test
  */

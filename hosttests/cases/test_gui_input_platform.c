@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_input_platform
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gui_input_platform.c — 生命周期、FIFO、公平泵与平台错误收敛
  *

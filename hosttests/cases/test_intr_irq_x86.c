@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_intr_irq_x86
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* Real x86 IRQ backend/adapters/business; spies stop only hardware or fatal paths. */
 #include <test_framework.h>
 #include <setjmp.h>

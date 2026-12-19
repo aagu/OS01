@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_poll_waitqueue_handshake
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_poll_waitqueue_handshake.c -- tests for the do_poll_core
  * arm-recheck-schedule handshake (Task 3 of PS/2 mouse driver plan).
  *

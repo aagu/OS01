@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_platform
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "test_framework.h"
 #include <gui/gui_platform.h>
 #include <gui/gui_theme.h>

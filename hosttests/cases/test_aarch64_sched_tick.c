@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_sched_tick
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_aarch64_sched_tick.c — aarch64 per-CPU tick accounting:
  * Task 1 (frozen CNTP configuration + local timer start) and Task 2
  * (per-CPU scheduler tick accounting).

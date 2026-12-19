@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_process_image_lifecycle
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_process_image_lifecycle.c — Host tests for the
  * process-image lifecycle helpers (Task 3, user heap/ELF isolation

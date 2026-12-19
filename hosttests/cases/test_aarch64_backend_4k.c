@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_backend_4k
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_aarch64_backend_4k.c — aarch64 M3.3 Task 18
  * RED test: arch_vmm_* backend 12-legal + 4-reject combo matrix

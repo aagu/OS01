@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gic_driver
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_gic_driver.c — GICv2 driver 单元测试（spec §4.1/G1）。
  *
  * 编译【真实生产文件】kernel/arch/aarch64/intr/gic_driver.c（host clang，无修改），

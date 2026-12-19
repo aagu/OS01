@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_desktop_state
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_desktop_state.c — 桌面外壳状态机契约测试（GUI-3 Task 3）
  *

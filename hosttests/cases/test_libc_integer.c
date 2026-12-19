@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_integer
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_integer.c — libc-completion Task T10: integer conversion
  * boundaries and the intmax APIs.

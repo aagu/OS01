@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_foundational_primitives
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_foundational_primitives.c — M3 Task 7 Step 4。
  *
  * 编译【真实生产文件】kernel/arch/aarch64/memory/vmm_gate.c（host clang，

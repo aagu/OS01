@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_stdio_io
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_stdio_io.c — libc-completion Task T7: stream modes and
  * reliable item I/O.

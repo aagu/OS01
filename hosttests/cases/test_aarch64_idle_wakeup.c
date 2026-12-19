@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_idle_wakeup
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_aarch64_idle_wakeup.c — P2 Task 3: the REAL masked-WFI idle
  * step (kernel/arch/aarch64/cpu/idle.c host-compiled via
  * ../mock/aarch64_idle_runtime.h; the wait helper is a mock — the real

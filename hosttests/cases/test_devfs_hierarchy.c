@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_devfs_hierarchy
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_devfs_hierarchy.c — ARCH-11: devfs sub-directory support
  *

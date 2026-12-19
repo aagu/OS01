@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_page_table_contract
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <arch/x86_64/vmm.h>
 /*
  * hosttests/cases/test_page_table_contract.c — common boot direct-map contract

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_sched_layout_offsets
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_sched_layout_offsets.c — scheduler layout drift audit
  * (aarch64 EL1 scheduler plan, Phase 5 Task 4 / spec §10.1 items 1-2).
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_boot_tick_handoff
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_boot_tick_handoff.c — BOOT-2 Task 3.
  *
  * Drives the REAL kernel/arch/x86_64/platform/time.c (arch_tick_start

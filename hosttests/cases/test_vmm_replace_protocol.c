@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_vmm_replace_protocol
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <arch/aarch64/vmm_backend.h>
 /*
  * hosttests/cases/test_vmm_replace_protocol.c — aarch64 M3.3 Task 19

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_intr_backend_x86
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_intr_backend_x86.c
  *
  * x86_64 routing backend (phase2 installed exception coverage).

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_user_vm
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_user_vm.c — AArch64 M4 anonymous-VM policy.
  *

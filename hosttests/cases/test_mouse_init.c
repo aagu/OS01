@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_mouse_init
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

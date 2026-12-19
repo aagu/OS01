@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_doom_runtime
+ * layer: host
+ * subsystem: doom
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_doom_runtime.c — Doom platform runtime & shutdown host tests (T3)
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_vmm_ack_wraparound
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "../mock/test_cpu_capacity.h"
 #include <arch/aarch64/vmm_backend.h>
 /*

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_x86_vmm_backend
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include <arch/x86_64/vmm.h>
 /*
  * hosttests/cases/test_x86_vmm_backend.c — aarch64 M3.2 Task 15:

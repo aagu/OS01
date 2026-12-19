@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_elf_layout
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_elf_layout.c — ELF64 layout validator unit tests
  *

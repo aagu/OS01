@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_gui_theme
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_gui_theme.c — Material 设计令牌表契约测试（GUI-3 Task 1）
  *

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_libc_time
+ * layer: host
+ * subsystem: libc
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_libc_time.c — libc-completion Task T13: the calendar core, the
  * POSIX TZ rules and the time formatting.

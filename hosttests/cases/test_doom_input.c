@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_doom_input
+ * layer: host
+ * subsystem: doom
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_doom_input.c — Doom platform PS2 input adapter host tests (T2)
  *

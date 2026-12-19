@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_clocksource
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_clocksource.c — aarch64 Timer Task 1.1 RED
  *
  * Why this test exists:

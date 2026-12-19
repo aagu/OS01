@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_aarch64_pt_locks
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * hosttests/cases/test_aarch64_pt_locks.c — aarch64 M3.3 Task 17
  * RED test: pt_locks / pt_upper_lock static initializers + walk_to_l2

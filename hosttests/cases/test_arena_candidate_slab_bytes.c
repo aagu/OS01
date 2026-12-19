@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_arena_candidate_slab_bytes
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_arena_candidate_slab_bytes.c — hosttest for candidate scan
  * respecting the slab segment (aarch64 M2/M3 plan Task 3).

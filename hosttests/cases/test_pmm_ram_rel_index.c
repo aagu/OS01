@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_pmm_ram_rel_index
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test/cases/test_pmm_ram_rel_index.c — regression: alloc_pages /
  * free_pages must index bits_map RAM-relative.

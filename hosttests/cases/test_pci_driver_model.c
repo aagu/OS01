@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_pci_driver_model
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_pci_driver_model.c — ARCH-9 PCI driver model and enumeration tests */
 #include "test_framework.h"
 #include <device/device.h>

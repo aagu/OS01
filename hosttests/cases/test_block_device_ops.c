@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_block_device_ops
+ * layer: host
+ * subsystem: drivers
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_block_device_ops.c — ARCH-9 block ops & partition tests
  *
  * ARCH-10: the block registry is a dynamic list of individually

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_page_table_install
+ * layer: host
+ * subsystem: memory
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 #include "page_table_test_runner.h"
 #include <sys/mman.h>
 #include <errno.h>

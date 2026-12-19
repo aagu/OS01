@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_sched_notify_x86_backend
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* test_sched_notify_x86_backend.c — P1 Task 1: the REAL x86_64
  * sched_notify backend (kernel/arch/x86_64/cpu/sched_notify.c) sends
  * the resched IPI to the target's arch_processor_id on vector 0x41,

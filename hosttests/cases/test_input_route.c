@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_input_route
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /*
  * test_input_route.c — the exclusive physical-input lease
  *

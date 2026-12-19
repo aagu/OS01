@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_x86_intr_probe
+ * layer: host
+ * subsystem: intr
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* Controlled host coverage for the scheduled x86 IRQ probe decisions.
  *
  * The guest probe (kernel/selftest/test_x86_intr.c) routes every one of

@@ -1,3 +1,11 @@
+/* @os01-test
+ * id: test_double_state_publish
+ * layer: host
+ * subsystem: sched
+ * timing: strict
+ * tier: nightly
+ * scenarios: []
+ */
 /* hosttests/cases/test_double_state_publish.c — M3 Task 11 BSP double-state
  * publish ordering source-scan.
  *
