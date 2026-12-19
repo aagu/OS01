@@ -138,11 +138,11 @@ $(TEST_BLD)/test_boot_uefi_aarch64_suite.o: $(TEST_CASES)/test_boot_uefi_aarch64
 $(TEST_BLD)/test_boot_uefi_aarch64_suite.elf: $(TEST_BLD)/test_boot_uefi_aarch64_suite.o $(LINK_GROUP_aarch64-uefi-boot-memory)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
 
-$(TEST_BLD)/test_cpu_features.o: $(TEST_CASES)/test_cpu_features.c
+$(TEST_BLD)/test_cpu_time_suite.o: $(TEST_CASES)/test_cpu_time_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpu-features)),$(LINK_CFLAGS_cpu-features),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_cpu_features.elf: $(TEST_BLD)/test_cpu_features.o $(LINK_GROUP_cpu-features)
-	$(HOST_CC) $(LINK_LDFLAGS_cpu-features) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpu-time-suite)),$(LINK_CFLAGS_cpu-time-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_cpu_time_suite.elf: $(TEST_BLD)/test_cpu_time_suite.o $(LINK_GROUP_cpu-time-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_cpu-time-suite) -o $@ $^
 
 $(TEST_BLD)/test_cpumask.o: $(TEST_CASES)/test_cpumask.c
 	@mkdir -p $(TEST_BLD)
@@ -389,12 +389,6 @@ $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-unified)),$(LINK_CFLAGS_smp-boot-unified),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_smp_boot_unified.elf: $(TEST_BLD)/test_smp_boot_unified.o $(LINK_GROUP_smp-boot-unified)
 	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-unified) -o $@ $^
-
-$(TEST_BLD)/test_timekeeping.o: $(TEST_CASES)/test_timekeeping.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_timekeeping)),$(LINK_CFLAGS_timekeeping),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_timekeeping.elf: $(TEST_BLD)/test_timekeeping.o $(LINK_GROUP_timekeeping)
-	$(HOST_CC) $(LINK_LDFLAGS_timekeeping) -o $@ $^
 
 $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpumask.c
 	@mkdir -p $(TEST_BLD)

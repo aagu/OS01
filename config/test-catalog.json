@@ -7018,18 +7018,28 @@
       "requires": []
     },
     {
-      "id": "test_cpu_features",
+      "id": "test_cpu_time_suite",
       "layer": "host",
       "subsystem": "boot",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "arch.cpu_features.unit"
+        "arch.cpu_features.unit",
+        "sched.timekeeping.wall_clock"
       ],
-      "link": "cpu-features",
-      "source": "hosttests/cases/test_cpu_features.c",
-      "subject": "cpu-features",
+      "link": "cpu-time-suite",
+      "subcases": [
+        "test_feature_bit_layout",
+        "test_x86_cpuid_decode",
+        "test_aarch64_id_reg_decode",
+        "test_arch_cpu_features_live",
+        "suite_datetime_to_epoch",
+        "suite_epoch_to_datetime_roundtrip",
+        "suite_wall_clock_tracking"
+      ],
+      "source": "hosttests/cases/test_cpu_time_suite.c",
+      "subject": "cpu-time-suite",
       "scope": "core",
       "requires": []
     },
@@ -10842,22 +10852,6 @@
       "scenarios": [],
       "source": "hosttests/cases/test_thread_group.c",
       "subject": "hosttests/cases/test_thread_group.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_timekeeping",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "sched.timekeeping.wall_clock"
-      ],
-      "link": "timekeeping",
-      "source": "hosttests/cases/test_timekeeping.c",
-      "subject": "timekeeping",
       "scope": "core",
       "requires": []
     },
