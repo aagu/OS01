@@ -274,6 +274,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 | 帧耗时与呈现能力 | **✅ 已随 `WB-4` 闭环**：新增纯 C11 零浮点统一帧时序子系统 `<gui/gui_timing.h>`（128 采样环形窗口、nearest-rank `p50`/`p95`/`p99`/`min`/`max`/`avg`、分阶段 `layout`/`draw`/`blit`/`present`/`total` 纳秒耗时与 `upload_bytes`/`dirty_rects`、分辨率切换重置与 EAGAIN 退避剔除）；vsync/page flip 仍属内核显示后端后续范围 | `test_gui_timing`（`CASE=timing`）与 `test-gui-host CASE=all` 全绿 |
 | 内存池与资源生命周期 | **✅ 已随 `WB-4` 闭环**：在 `<gui/gui_resource.h>` 新增显式引用计数 `gui_surface_t`（XRGB8888/ARGB8888，16 MiB 预算 `GUI_SURFACE_BUDGET_BYTES`，≤64 KiB 池优先 + mmap 回退，>64 KiB 直走匿名 mmap）与 `gui_layer_t`（每平台最多 32 层 `GUI_LAYER_MAX`，支持 z-order 控件前/后合成、不透明度、可见性与脏矩形失效，平台销毁前自动将池分配 surface 迁移至匿名 `mmap` 防止 UAF） | `test_gui_lifecycle`（`CASE=lifecycle`）覆盖反复创建销毁、16 MiB 预算超限、池耗尽与零 UAF 销毁 |
 | libc / 可选能力 | `lseek` 归位、图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
+| wm-viewer 窗口外观 | 宿主机 SDL2 `wm-viewer` 窗口顶部标题栏为圆角边、底部为直角边，视觉不统一；后续统一窗口装饰圆角/直角策略（或改为客户端自绘窗口装饰） | 人工截图确认窗口四角装饰一致（待实现） |
 | 构建与版本维护 | **✅ 已随 `WB-4` 闭环**：`libc/Makefile`（`libk.a`/`libm.a`）、`libgfx/Makefile`、`libwm/Makefile` 均补齐 `.lib*_objlist.stamp` + `rm -f $@` + 显式对象清单防陈旧成员残留；新增 `scripts/audit_archive_members.py`（`Counter` 多重集精确比对并拒绝非 `.o` 成员）与双架构离线 `test-archive-audit` 目标 | 双架构 `make test-archive-audit` 校验 12 份归档与 `ArchiveMemberContractTests` 全绿 |
 
 #### 帧耗时的现状边界（`WB-4` 已闭环）
