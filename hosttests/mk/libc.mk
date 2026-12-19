@@ -86,13 +86,9 @@ $(TEST_BLD)/test_libc_math.elf: | $(TEST_BLD)/libm_oracle
 
 
 
-# getopt test links against libc_getopt.o whose globals are declared by <getopt.h>; build with -fcommon
-$(TEST_BLD)/test_libc_getopt.o: $(TEST_CASES)/test_libc_getopt.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -fcommon $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
-
-$(TEST_BLD)/test_libc_getopt.elf: $(TEST_BLD)/test_libc_getopt.o $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
+# Aggregated libc core suite (getopt + string + list, 21 cases); -fcommon for getopt globals
+LINK_CFLAGS_libc-core-suite = -fcommon $(FRAMEWORK_INC) $(LIBC_INC)
+LINK_GROUP_libc-core-suite := $(LIBC_OBJS)
 
 # vsprintf test exercises printf/vasprintf/write_all with the scripted write shim
 $(TEST_BLD)/test_libc_vsprintf.o: $(TEST_CASES)/test_libc_vsprintf.c
@@ -150,12 +146,6 @@ $(TEST_BLD)/test_libc_fread_fwrite_validate.elf: \
 .PHONY: test-libc-fread-fwrite-validate
 test-libc-fread-fwrite-validate: $(TEST_BLD)/test_libc_fread_fwrite_validate.elf
 	$<
-
-$(TEST_BLD)/test_libc_string.elf: $(TEST_BLD)/test_libc_string.o $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
-
-$(TEST_BLD)/test_libc_list.elf: $(TEST_BLD)/test_libc_list.o $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
 
 # color_printk / serial_printk ABI + behaviour
 PRINTK_ABI_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) \

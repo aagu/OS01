@@ -6458,6 +6458,40 @@
       "source": "hosttests/cases/test_libc_api.c"
     },
     {
+      "id": "test_libc_core_suite",
+      "layer": "host",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "libc-core-suite",
+      "subcases": [
+        "getopt_bundled",
+        "getopt_attached_value",
+        "getopt_separate_value",
+        "getopt_missing_arg_colon",
+        "getopt_dash_mode",
+        "getopt_double_dash",
+        "getopt_plus_stop",
+        "getopt_reset",
+        "memset",
+        "memcpy",
+        "memmove_forward",
+        "memmove_backward",
+        "strlen",
+        "strcmp",
+        "strncmp",
+        "strcpy",
+        "list_init_empty",
+        "list_add_behind",
+        "list_add_before",
+        "list_del",
+        "list_next_prev"
+      ],
+      "source": "hosttests/cases/test_libc_core_suite.c"
+    },
+    {
       "id": "test_libc_dir",
       "layer": "host",
       "subsystem": "libc",
@@ -6508,16 +6542,6 @@
       "source": "hosttests/cases/test_libc_fread_fwrite_validate.c"
     },
     {
-      "id": "test_libc_getopt",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_libc_getopt.c"
-    },
-    {
       "id": "test_libc_integer",
       "layer": "host",
       "subsystem": "libc",
@@ -6536,16 +6560,6 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_libc_line.c"
-    },
-    {
-      "id": "test_libc_list",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_libc_list.c"
     },
     {
       "id": "test_libc_math",
@@ -6629,16 +6643,6 @@
       "isolation": "none",
       "scenarios": [],
       "source": "hosttests/cases/test_libc_stream_state.c"
-    },
-    {
-      "id": "test_libc_string",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_libc_string.c"
     },
     {
       "id": "test_libc_time",
