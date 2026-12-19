@@ -4,6 +4,8 @@
  * subsystem: doom
  * timing: strict
  * tier: nightly
+ * link: doom-engine-exit
+ * framework: none
  * scenarios: []
  */
 /*

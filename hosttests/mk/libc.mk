@@ -210,23 +210,11 @@ $(LIBC_API_MANIFEST): $(TESTS_DIR)/scripts/audit_libc_api.py
 	@mkdir -p $(TEST_BLD)
 	python3 $< --emit-c-header $@
 
-$(TEST_BLD)/test_libc_api.o: $(TEST_CASES)/test_libc_api.c \
-		$(LIBC_API_MANIFEST) $(TEST_MOCK)/libc_completion_runtime.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(OS01_LIBC_PREFIX_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
-		-I$(TEST_MOCK) -I$(TEST_BLD) \
-		-DOS01_API_CC='"$(HOST_CC)"' \
-		-DOS01_API_CXX='"$(HOST_CXX)"' \
-		-DOS01_API_NM='"$(NM_TOOL)"' \
-		-DOS01_API_INCLUDE_DIR='"$(LIBC_INC_DIR)"' \
-		-DOS01_API_PROBE_DIR='"$(LIBC_API_PROBE_DIR)"' \
-		-DOS01_API_PREFIX_DEFS='"$(OS01_LIBC_PREFIX_DEFS)"' \
-		-DOS01_API_PREFIXED_OBJS='"$(OS01_LIBC_PREFIX_OBJS)"' \
-		-c $< -o $@
 
-$(TEST_BLD)/test_libc_api.elf: $(TEST_BLD)/test_libc_api.o $(OS01_LIBC_PREFIX_OBJS)
-	@mkdir -p $(LIBC_API_PROBE_DIR)
-	$(HOST_CC) -o $@ $^
+# test_libc_api — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-api = $(HOST_CFLAGS) $(OS01_LIBC_PREFIX_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK) -I$(TEST_BLD) -DOS01_API_CC='"$(HOST_CC)"' -DOS01_API_CXX='"$(HOST_CXX)"' -DOS01_API_NM='"$(NM_TOOL)"' -DOS01_API_INCLUDE_DIR='"$(LIBC_INC_DIR)"' -DOS01_API_PROBE_DIR='"$(LIBC_API_PROBE_DIR)"' -DOS01_API_PREFIX_DEFS='"$(OS01_LIBC_PREFIX_DEFS)"' -DOS01_API_PREFIXED_OBJS='"$(OS01_LIBC_PREFIX_OBJS)"'
+LINK_GROUP_libc-api = $(OS01_LIBC_PREFIX_OBJS)
+
 
 .PHONY: test-libc-api
 test-libc-api: $(TEST_BLD)/test_libc_api.elf
@@ -505,18 +493,11 @@ INTEGER_TEST_CFLAGS := $(HOST_CFLAGS) $(OS01_LIBC_ABS_PREFIX_DEFS) \
     -I$(TESTS_DIR)/hosttests/data \
     -D'STRTOX_ORACLE_PATH="$(TEST_BLD)/strtox_oracle"'
 
-$(TEST_BLD)/test_libc_integer.o: $(TEST_CASES)/test_libc_integer.c \
-        $(TESTS_DIR)/hosttests/data/strtox_cases.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(INTEGER_TEST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_libc_integer.elf: $(TEST_BLD)/test_libc_integer.o \
-        $(TEST_BLD)/user-int/strtol.o \
-        $(TEST_BLD)/user-int/strtoll.o \
-        $(OS01_LIBC_ABS_OBJS) \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(TEST_BLD)/libc_stream_runtime.o
-	$(HOST_CC) -o $@ $^
+# test_libc_integer — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-integer = $(INTEGER_TEST_CFLAGS)
+LINK_GROUP_libc-integer = $(TEST_BLD)/user-int/strtol.o $(TEST_BLD)/user-int/strtoll.o $(OS01_LIBC_ABS_OBJS) $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
+
 
 .PHONY: test-libc-integer
 $(TEST_BLD)/test_libc_integer.elf: | $(TEST_BLD)/strtox_oracle
@@ -554,10 +535,6 @@ FLOAT_TEST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
     -D'FLOATSCAN_ORACLE_PATH="$(TEST_BLD)/floatscan_oracle"' \
     -Dfabs=$(OS01_LIBC_PREFIX)fabs
 
-$(TEST_BLD)/test_libc_float_parse.o: $(TEST_CASES)/test_libc_float_parse.c \
-        $(TESTS_DIR)/hosttests/data/floatscan_cases.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(FLOAT_TEST_CFLAGS) -c $< -o $@
 
 # The second translation unit of the fabs probe: the SAME source compiled
 # with -DOS01_FABS_PROBE_TU, so it carries nothing but the probe function.
@@ -571,14 +548,10 @@ $(TEST_BLD)/user-float/fabs_probe.o: $(TEST_CASES)/test_libc_float_parse.c
 	$(HOST_CC) $(FLOAT_TEST_CFLAGS) -DOS01_FABS_PROBE_TU -fno-builtin \
 	    -c $< -o $@
 
-$(TEST_BLD)/test_libc_float_parse.elf: $(TEST_BLD)/test_libc_float_parse.o \
-        $(TEST_BLD)/user-float/fabs_probe.o \
-        $(TEST_BLD)/user-int/strtod.o \
-        $(TEST_BLD)/user-int/floatscan.o \
-        $(OS01_LIBM_DIR)/fabs.o \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(TEST_BLD)/libc_stream_runtime.o
-	$(HOST_CC) -o $@ $^
+# test_libc_float_parse — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-float-parse = $(FLOAT_TEST_CFLAGS)
+LINK_GROUP_libc-float-parse = $(TEST_BLD)/user-float/fabs_probe.o $(TEST_BLD)/user-int/strtod.o $(TEST_BLD)/user-int/floatscan.o $(OS01_LIBM_DIR)/fabs.o $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
+
 
 .PHONY: test-libc-float-parse
 $(TEST_BLD)/test_libc_float_parse.elf: | $(TEST_BLD)/floatscan_oracle
@@ -623,19 +596,11 @@ SCAN_TEST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
     -Wno-format \
     -D'SCANF_ORACLE_PATH="$(TEST_BLD)/scanf_oracle"'
 
-$(TEST_BLD)/test_libc_scan.o: $(TEST_CASES)/test_libc_scan.c \
-        $(TESTS_DIR)/hosttests/data/scan_cases.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(SCAN_TEST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_libc_scan.elf: $(TEST_BLD)/test_libc_scan.o \
-        $(TEST_BLD)/user-int/vsscanf.o \
-        $(TEST_BLD)/user-int/sscanf.o \
-        $(TEST_BLD)/user-int/strtol.o \
-        $(TEST_BLD)/user-int/floatscan.o \
-        $(OS01_LIBC_STREAM_OBJS) \
-        $(TEST_BLD)/libc_stream_runtime.o
-	$(HOST_CC) -o $@ $^
+# test_libc_scan — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-scan = $(SCAN_TEST_CFLAGS)
+LINK_GROUP_libc-scan = $(TEST_BLD)/user-int/vsscanf.o $(TEST_BLD)/user-int/sscanf.o $(TEST_BLD)/user-int/strtol.o $(TEST_BLD)/user-int/floatscan.o $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
+
 
 .PHONY: test-libc-scan
 $(TEST_BLD)/test_libc_scan.elf: | $(TEST_BLD)/scanf_oracle
@@ -712,22 +677,11 @@ TIME_TEST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \
     -I$(TESTS_DIR)/hosttests/data \
     -D'TIME_ORACLE_PATH="$(TEST_BLD)/time_oracle"'
 
-$(TEST_BLD)/test_libc_time.o: $(TEST_CASES)/test_libc_time.c \
-        $(TESTS_DIR)/hosttests/data/time_cases.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(TIME_TEST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_libc_time.elf: $(TEST_BLD)/test_libc_time.o \
-        $(TEST_BLD)/user-time/calendar.o \
-        $(TEST_BLD)/user-time/tz.o \
-        $(TEST_BLD)/user-time/strftime.o \
-        $(TEST_BLD)/user-time/time.o \
-        $(TEST_BLD)/user-time/time_r.o \
-        $(TEST_BLD)/user-time/strptime.o \
-        $(TEST_BLD)/user-time/ctype.o \
-        $(TEST_BLD)/user-time/string_extras.o \
-        $(TEST_BLD)/libc_time_runtime.o
-	$(HOST_CC) -o $@ $^
+# test_libc_time — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_libc-time = $(TIME_TEST_CFLAGS)
+LINK_GROUP_libc-time = $(TEST_BLD)/user-time/calendar.o $(TEST_BLD)/user-time/tz.o $(TEST_BLD)/user-time/strftime.o $(TEST_BLD)/user-time/time.o $(TEST_BLD)/user-time/time_r.o $(TEST_BLD)/user-time/strptime.o $(TEST_BLD)/user-time/ctype.o $(TEST_BLD)/user-time/string_extras.o $(TEST_BLD)/libc_time_runtime.o
+
 
 .PHONY: test-libc-time
 $(TEST_BLD)/test_libc_time.elf: | $(TEST_BLD)/time_oracle

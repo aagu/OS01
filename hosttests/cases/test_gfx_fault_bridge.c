@@ -4,6 +4,8 @@
  * subsystem: display
  * timing: strict
  * tier: nightly
+ * link: gfx-fault-bridge
+ * framework: none
  * scenarios: []
  */
 /* hosttests/cases/test_gfx_fault_bridge.c — host SIGSEGV bridge self-test.
