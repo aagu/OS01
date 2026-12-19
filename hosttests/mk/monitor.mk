@@ -404,7 +404,7 @@ test-monitor-render: $(TEST_BLD)/test_monitor_render.elf
 
 # Gfx device test (Task 2): host-compiles the REAL
 
-# ── RPi5 BCM2712 thermal DTB parser (host unit test) ──
+# ── AArch64 thermal suite (DTB parser + register decoder, 13 cases) ──
 AARCH64_THERMAL_DTB_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
                               -Wno-unused-function -DOS01_HOST_TEST \
                               $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
@@ -416,30 +416,17 @@ $(TEST_BLD)/dtb_parse_thermal_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_thermal_dtb.o: $(TEST_CASES)/test_aarch64_thermal_dtb.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_thermal_dtb.elf: $(TEST_BLD)/test_aarch64_thermal_dtb.o \
-		$(TEST_BLD)/dtb_parse_thermal_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
-
-# ── RPi5 BCM2712 thermal register decoder (host unit test) ──
 $(TEST_BLD)/aarch64_thermal_decode_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/cpu/thermal_decode.c \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_aarch64_thermal_decode.o: $(TEST_CASES)/test_aarch64_thermal_decode.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/thermal_dtb.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(AARCH64_THERMAL_DTB_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_aarch64_thermal_decode.elf: $(TEST_BLD)/test_aarch64_thermal_decode.o \
-		$(TEST_BLD)/aarch64_thermal_decode_production.o
-	$(HOST_CC) -Wl,--gc-sections -o $@ $^
+LINK_CFLAGS_aarch64-thermal-suite = $(AARCH64_THERMAL_DTB_CFLAGS)
+LINK_LDFLAGS_aarch64-thermal-suite = -Wl,--gc-sections
+LINK_GROUP_aarch64-thermal-suite := \
+	$(TEST_BLD)/dtb_parse_thermal_production.o \
+	$(TEST_BLD)/aarch64_thermal_decode_production.o
 
 # WB-2: decoupled monitor windowed text formatters (zero libgui/libwm deps)
 $(TEST_BLD)/monitor_wm_fmt_production.o: $(TESTS_DIR)/user/monitor/monitor_wm_fmt.c \

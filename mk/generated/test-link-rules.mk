@@ -90,6 +90,12 @@ $(TEST_BLD)/test_aarch64_rp1_xhci.o: $(TEST_CASES)/test_aarch64_rp1_xhci.c
 $(TEST_BLD)/test_aarch64_rp1_xhci.elf: $(TEST_BLD)/test_aarch64_rp1_xhci.o $(LINK_GROUP_rp1-xhci)
 	$(HOST_CC) $(LINK_LDFLAGS_rp1-xhci) -o $@ $^
 
+$(TEST_BLD)/test_aarch64_thermal_suite.o: $(TEST_CASES)/test_aarch64_thermal_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-thermal-suite)),$(LINK_CFLAGS_aarch64-thermal-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_thermal_suite.elf: $(TEST_BLD)/test_aarch64_thermal_suite.o $(LINK_GROUP_aarch64-thermal-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_aarch64-thermal-suite) -o $@ $^
+
 $(TEST_BLD)/test_aarch64_topology_parse.o: $(TEST_CASES)/test_aarch64_topology_parse.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-topology-parse)),$(LINK_CFLAGS_aarch64-topology-parse),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
