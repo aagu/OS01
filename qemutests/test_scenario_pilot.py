@@ -108,7 +108,6 @@ class ScenarioPilotTests(unittest.TestCase):
         cls.scenarios = cls.scenarios_data["scenarios"]
         cls.by_id = {sc["id"]: sc for sc in cls.scenarios}
         cls.catalog_data = json.loads((ROOT / "config/test-catalog.json").read_text(encoding="utf-8"))
-        cls.bridge_data = json.loads((ROOT / "config/test-bridge.json").read_text(encoding="utf-8"))
 
     def test_memory_and_sched_kernel_selftests_have_primary_scenarios(self) -> None:
         primary_selftest_selectors = {
@@ -145,12 +144,10 @@ class ScenarioPilotTests(unittest.TestCase):
         self.assertTrue(repl and repl in self.by_id, f"Invalid replacement: {repl!r}")
         self.assertEqual(self.by_id[repl]["overlap_decision"]["action"], "unique")
 
-    def test_test_slab_basic_removed_from_catalog_bridge_and_disk(self) -> None:
+    def test_test_slab_basic_removed_from_catalog_and_disk(self) -> None:
         self.assertFalse((ROOT / "hosttests/cases/test_slab_basic.c").exists())
         cat_ids = {e["id"] for e in self.catalog_data["entries"]}
         self.assertNotIn("test_slab_basic", cat_ids)
-        bridge_ids = {e["id"] for e in self.bridge_data["entries"]}
-        self.assertNotIn("test_slab_basic", bridge_ids)
 
 
 if __name__ == "__main__":

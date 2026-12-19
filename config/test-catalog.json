@@ -3095,19 +3095,6 @@
       "requires": []
     },
     {
-      "id": "test_bridge_export",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "qemutests/test_bridge_export.py",
-      "subject": "qemutests/test_bridge_export.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_brk_pages",
       "layer": "host",
       "subsystem": "memory",

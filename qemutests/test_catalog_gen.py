@@ -142,7 +142,7 @@ class CatalogGenTests(unittest.TestCase):
         expected_tsv_lines = set(_extract_catalog_mk_lines(ROOT / "mk" / "generated" / "test-dispatch.mk"))
 
         with tempfile.TemporaryDirectory() as tmp:
-            scan_tests.emit(str(ROOT), str(ROOT / "config" / "test-bridge.json"), tmp)
+            scan_tests.emit(str(ROOT), None, tmp)
             reg_text = (Path(tmp) / "mk" / "generated" / "test-registry.mk").read_text(encoding="utf-8")
             gen_inv_lines = {
                 line.split("+=", 1)[1].strip()
@@ -175,14 +175,14 @@ class CatalogGenTests(unittest.TestCase):
             for mod in hm_mods:
                 self.assertTrue(mod.startswith("qemutests."), msg=f"expected dotted module path, got {mod!r}")
             self.assertIn("qemutests.test_scan_tools", hm_mods)
-            self.assertIn("qemutests.test_bridge_export", hm_mods)
             self.assertIn("qemutests.test_catalog_gen", hm_mods)
             self.assertIn("qemutests.test_scenario_owner", hm_mods)
 
-    def test_bridge_has_zero_harness_modules_and_run_mk_includes_generated(self) -> None:
-        bridge = json.loads((ROOT / "config" / "test-bridge.json").read_text(encoding="utf-8"))
-        harness_in_bridge = [e for e in bridge["entries"] if e.get("kind") == "harness_module"]
-        self.assertEqual(len(harness_in_bridge), 0)
+    def test_bridge_retired_and_run_mk_includes_generated(self) -> None:
+        self.assertFalse(
+            (ROOT / "config" / "test-bridge.json").exists(),
+            "config/test-bridge.json has been retired and must not reappear",
+        )
         # The wiring lives in whichever mk/components/*.mk file owns the
         # harness rules -- the component split moves them between files,
         # so scan them all instead of pinning one file name.
@@ -229,14 +229,14 @@ class CatalogGenTests(unittest.TestCase):
     def test_drift_gate_fails_on_modified_catalog(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            scan_tests.emit(str(ROOT), str(ROOT / "config" / "test-bridge.json"), str(out))
+            scan_tests.emit(str(ROOT), None, str(out))
             self.assertEqual(
-                scan_tests.check_drift(str(ROOT), str(ROOT / "config" / "test-bridge.json"), str(out)),
+                scan_tests.check_drift(str(ROOT), None, str(out)),
                 [],
             )
             cat_file = out / "config" / "test-catalog.json"
             cat_file.write_text(cat_file.read_text(encoding="utf-8") + "\n# drift\n", encoding="utf-8")
-            drifted = scan_tests.check_drift(str(ROOT), str(ROOT / "config" / "test-bridge.json"), str(out))
+            drifted = scan_tests.check_drift(str(ROOT), None, str(out))
             self.assertIn("config/test-catalog.json", drifted)
 
 
