@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <stdbool.h>
+#include <selftest/ktest.h>
 #include <arch/x86_64/cpuid.h>   // cpuid()
 #include <arch/x86_64/apic.h>                 // lapic_timer_start / lapic_timer_set_premeasured
 #include <intr/interrupt.h>     // irq_mask / irq_unmask (PIT/LAPIC handoff)
@@ -33,11 +34,16 @@ uint64_t arch_cycle_freq(void)
         return cycle_freq_cache;
 
     uint32_t eax, ebx, ecx, edx;
-#ifndef X86_BOOT_IRQ_TIME_FORCE_RTC
-    cpuid(0x15, &eax, &ebx, &ecx, &edx);
-#else
-    eax = ebx = ecx = 0;   /* force-rtc: bypass the CPUID nominal answer */
+    if (KTEST_FAILPOINT("boot.irq_time.force_rtc") ||
+        KTEST_FAILPOINT("boot.irq_time.rtc_timeout")
+#ifdef X86_BOOT_IRQ_TIME_FORCE_RTC
+        || 1
 #endif
+    ) {
+        eax = ebx = ecx = 0;   /* force-rtc: bypass the CPUID nominal answer */
+    } else {
+        cpuid(0x15, &eax, &ebx, &ecx, &edx);
+    }
     if (ecx != 0 && eax != 0) {   // eax==0 防 boot 期 #DE（畸形/虚拟 CPU）
         /* CPUID answered: no RTC side effects at all. */
         cycle_freq_cache = (uint64_t)ecx * ebx / eax;

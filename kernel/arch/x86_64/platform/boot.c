@@ -80,10 +80,12 @@ const struct boot_context *arch_boot_context_virt(const struct boot_context *boo
 #include <driver/fb.h>
 #include <driver/fb_state.h>
 #include <log/log.h>
+#include <selftest/ktest.h>
 #include <driver/fb_test.h>
 #include <driver/gfx.h>
 #include <fs/devfs.h>
 #include <log/log.h>
+#include <selftest/ktest.h>
 #include <errno.h>
 #include <selftest/boot_failure_fixture.h>
 
@@ -156,27 +158,32 @@ void x86_64_boot_controllers(const struct boot_context *bootctx)
     }
     boot4_test_register();
 
-#if defined(X86_BOOT_IRQ_TIME_TEST)
-    {
-        /* Isolated variant identity (spec §7.2).  rtc-timeout implies
-         * FORCE_RTC, so the more specific case must win the #if. */
+    if (KTEST_FAILPOINT("boot.irq_time.rtc_timeout")
 #if defined(X86_BOOT_IRQ_TIME_RTC_TIMEOUT)
+        || 1
+#endif
+    ) {
         log_info("[boot-2-test] variant=boot-irq-time-rtc-timeout\n");
-#elif defined(X86_BOOT_IRQ_TIME_FORCE_RTC)
+    } else if (KTEST_FAILPOINT("boot.irq_time.force_rtc")
+#if defined(X86_BOOT_IRQ_TIME_FORCE_RTC)
+        || 1
+#endif
+    ) {
         log_info("[boot-2-test] variant=boot-irq-time-force-rtc\n");
-#elif defined(X86_BOOT_IRQ_TIME_BSP_LAPIC_FAIL)
+    } else if (KTEST_FAILPOINT("boot.irq_time.bsp_lapic_fail")
+#if defined(X86_BOOT_IRQ_TIME_BSP_LAPIC_FAIL)
+        || 1
+#endif
+    ) {
         log_info("[boot-2-test] variant=boot-irq-time-bsp-lapic-fail\n");
-#elif defined(X86_BOOT_IRQ_TIME_UNSAFE_OPEN)
-        log_info("[boot-2-test] variant=boot-irq-time-unsafe-open\n");
-#endif
-    }
-#endif
+    } else if (KTEST_FAILPOINT("boot.irq_time.unsafe_open")
 #if defined(X86_BOOT_IRQ_TIME_UNSAFE_OPEN)
-    /* unsafe-open: the controlled window is opened BEFORE the context
-     * exists — the state machine must fail closed here, before any
-     * sti/GS read. */
-    x86_boot_irq_calibration_begin();
+        || 1
 #endif
+    ) {
+        log_info("[boot-2-test] variant=boot-irq-time-unsafe-open\n");
+        x86_boot_irq_calibration_begin();
+    }
     /* BOOT-2 phased orchestration: controllers first */
     subsys_init_phase(SUBSYS_PHASE_CONTROLLERS);
 }
