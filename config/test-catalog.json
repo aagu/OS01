@@ -4283,19 +4283,6 @@
       "source": "hosttests/cases/test_aarch64_bcm2712_mip_msi.c"
     },
     {
-      "id": "test_aarch64_boot_desc",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "boot.aarch64.ap_boot_desc"
-      ],
-      "link": "aarch64-boot-desc",
-      "source": "hosttests/cases/test_aarch64_boot_desc.c"
-    },
-    {
       "id": "test_aarch64_boot_layout",
       "layer": "host",
       "subsystem": "boot",
@@ -4949,6 +4936,35 @@
       "source": "hosttests/cases/test_blocker_remote_wake.c"
     },
     {
+      "id": "test_boot_abi_suite",
+      "layer": "host",
+      "subsystem": "boot",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "boot.aarch64.ap_boot_desc",
+        "boot.ext.tlv_primitives"
+      ],
+      "link": "boot-abi-suite",
+      "subcases": [
+        "test_descriptor_offsets_and_production_ranges",
+        "test_start_sequence_failure_never_reaches_cpu_on",
+        "test_cpu64_idle_stack_alignment_and_ownership",
+        "test_cpu64_admission_requires_gate_and_ack",
+        "test_empty_and_alignment_rejected",
+        "test_append_iterate_find_and_padding_zero",
+        "test_malformed_stream_and_limits",
+        "test_aarch64_rp1_and_q8b_coexist_and_singleton",
+        "test_ext_alloc_two_tier_and_release",
+        "test_arch_required_boot_ext_gates",
+        "test_aarch64_pci_bars_tlv",
+        "test_aarch64_boot_time_tlv",
+        "test_aarch64_q8b_sdhci_tlv"
+      ],
+      "source": "hosttests/cases/test_boot_abi_suite.c"
+    },
+    {
       "id": "test_boot_contract",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -5030,19 +5046,6 @@
       ],
       "link": "boot-devpath",
       "source": "hosttests/cases/test_boot_devpath.c"
-    },
-    {
-      "id": "test_boot_ext_tlv",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "boot.ext.tlv_primitives"
-      ],
-      "link": "boot-ext-tlv",
-      "source": "hosttests/cases/test_boot_ext_tlv.c"
     },
     {
       "id": "test_boot_facade_headers",

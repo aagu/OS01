@@ -7,6 +7,10 @@ LINK_GROUP_standalone :=
 LINK_CFLAGS_boot-ext-tlv := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
 LINK_GROUP_boot-ext-tlv :=
 
+# Aggregated boot ABI/TLV suite (@os01-test link: boot-abi-suite)
+LINK_CFLAGS_boot-abi-suite = $(AARCH64_BOOT_DESC_CFLAGS) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
+LINK_GROUP_boot-abi-suite :=
+
 # Standalone OS01EV v2 protocol unit tests (@os01-test link: test-proto)
 LINK_CFLAGS_test-proto := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR)
 LINK_GROUP_test-proto :=
