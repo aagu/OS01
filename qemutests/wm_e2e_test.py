@@ -100,12 +100,18 @@ def _find_exposed_point(wins: List[Dict[str, Any]], target_idx: int) -> Tuple[in
         (target["fx"] + target["fw"] // 2, target["fy"] + 10),
         (target["cx"] + target["cw"] // 2, target["cy"] + target["ch"] // 2),
     ]
+    def _is_close_button(px: int, py: int) -> bool:
+        # SSD close button: 20x18 at (fx+fw-25, fy+3); clicking it closes the window.
+        return (target["fx"] + target["fw"] - 25 <= px < target["fx"] + target["fw"] - 5
+                and target["fy"] + 3 <= py < target["fy"] + 21)
+
     for px, py in candidates:
-        if _rect_contains(target, px, py) and not any(_rect_contains(u, px, py) for u in upper):
+        if (_rect_contains(target, px, py) and not _is_close_button(px, py)
+                and not any(_rect_contains(u, px, py) for u in upper)):
             return px, py
     for py in range(target["fy"] + 6, target["fy"] + target["fh"] - 4, 12):
         for px in range(target["fx"] + 6, target["fx"] + target["fw"] - 4, 12):
-            if not any(_rect_contains(u, px, py) for u in upper):
+            if not _is_close_button(px, py) and not any(_rect_contains(u, px, py) for u in upper):
                 return px, py
     return target["fx"] + 10, target["fy"] + 10
 

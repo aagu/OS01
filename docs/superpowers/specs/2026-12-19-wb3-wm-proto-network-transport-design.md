@@ -137,7 +137,7 @@ typedef enum wm_transport_kind {
 - 以 `"tcp://"` 开头 → `WM_TRANSPORT_TCP`，解析 `<host>:<port>`：
   - `<host>` 支持 `"localhost"`（映射 `127.0.0.1`）或标准 IPv4 点分十进制（经 `inet_pton(AF_INET, ...)` 校验）；
   - `<port>` 严格十进制整数 `1..65535`；非法格式直接返回 `NULL` 且 `errno = EINVAL`。
-  - 创建 `socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, IPPROTO_TCP)`，若平台定义 `TCP_NODELAY` 则开启 `setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one))`，非阻塞 `connect()` 后使用 `poll(POLLOUT, WM_HANDSHAKE_TIMEOUT_MS)` + `getsockopt(SOL_SOCKET, SO_ERROR, ...)` 等待建连完成。
+  - 创建 `socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)`，若平台定义 `TCP_NODELAY` 则开启 `setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one))`，`connect()` 完成后经 `fcntl(F_SETFL, O_NONBLOCK)` 切换为非阻塞（OS01 内核 AF_INET 暂未实现非阻塞 connect 完成通知），后续握手与收发均走非阻塞 + `poll(WM_HANDSHAKE_TIMEOUT_MS)`。
 - 其他任意非空字符串（如 `"/tmp/custom.sock"`）→ `WM_TRANSPORT_UNIX`，保持 100% 既有语义。
 
 ### 3.2 内置零冲突 LZ4 封装（`libwm/src/wm_lz4.c`）

@@ -36,10 +36,13 @@
 #define LWIP_RAW                0
 #define MEM_ALIGNMENT           8
 // MEM_SIZE not needed — MEM_LIBC_MALLOC uses OS01 kmalloc()
-#define MEMP_NUM_TCP_SEG        32
-#define MEMP_NUM_TCP_PCB        8
-#define MEMP_NUM_UDP_PCB        4
-#define MEMP_NUM_NETCONN        12
+#define MEMP_NUM_TCP_SEG        64
+#define MEMP_NUM_TCP_PCB        24
+#define MEMP_NUM_UDP_PCB        8
+#define MEMP_NUM_NETCONN        40
+// Enable the 127.0.0.1 loop interface so local TCP endpoints (wm_proto TCP,
+// SSH local/remote forwards) work on devices where no real NIC is needed.
+#define LWIP_NETIF_LOOPBACK     1
 #define PBUF_POOL_SIZE          16
 #define TCP_MSS                 1460
 #define TCP_SND_BUF             (8 * TCP_MSS)

@@ -20,12 +20,6 @@
 #include "lwip/ip_addr.h"   // ip4_addr_set_u32
 #endif
 
-// ── Socket state constants ─────────────────────────────────────
-#define SOCK_UNCONNECTED  0
-#define SOCK_CONNECTED    1
-#define SOCK_LISTENING    2
-#define SOCK_CLOSED       3
-
 // ── netconn event callback ─────────────────────────────────────
 // lwIP invokes this when a netconn event occurs (data arrived,
 // send space freed, error).  We use RCVPLUS to set rx_pending and
@@ -34,7 +28,7 @@ static void socket_netconn_cb(struct netconn *conn, enum netconn_evt evt, u16_t 
 {
     (void)conn; (void)len;
     if (evt != NETCONN_EVT_RCVPLUS && evt != NETCONN_EVT_RCVMINUS &&
-        evt != NETCONN_EVT_ERROR)
+        evt != NETCONN_EVT_ERROR && evt != NETCONN_EVT_SENDPLUS)
         return;
 
     // Find the socket owning this conn via callback_arg (set in
@@ -56,12 +50,19 @@ static void socket_netconn_cb(struct netconn *conn, enum netconn_evt evt, u16_t 
     socket_t *s = (socket_t *)arg;
 
     uint64_t flags = spin_lock_irqsave(&s->lock);
-    if (evt == NETCONN_EVT_RCVPLUS)
+    if (evt == NETCONN_EVT_RCVPLUS) {
         s->rx_pending++;
-    else if (evt == NETCONN_EVT_RCVMINUS && s->rx_pending > 0)
+    } else if (evt == NETCONN_EVT_RCVMINUS && s->rx_pending > 0) {
         s->rx_pending--;
-    else if (evt == NETCONN_EVT_ERROR)
-        s->rx_pending = 1;
+    } else if (evt == NETCONN_EVT_ERROR) {
+        if (s->state == SOCK_CONNECTING) {
+            s->state = SOCK_CLOSED;
+        } else {
+            s->rx_pending = 1;
+        }
+    } else if (evt == NETCONN_EVT_SENDPLUS && s->state == SOCK_CONNECTING) {
+        s->state = SOCK_CONNECTED;
+    }
 
     // Wake all poll waiters (same pattern as pipe_wake_readers).
     while (!list_is_empty(&s->poll_list)) {
@@ -97,6 +98,7 @@ socket_t *socket_alloc(int domain, int type, int protocol)
     s->protocol = protocol;
     s->state    = SOCK_UNCONNECTED;
     s->bound    = 0;
+    s->nonblock = 0;
     s->rx_pending = 0;
     s->rx_nb = NULL;
     s->rx_off = 0;
@@ -147,14 +149,21 @@ int64_t do_socket(int domain, int type, int protocol)
         return -ENETDOWN;
     }
 
-    socket_t *s = socket_alloc(domain, type, protocol);
+    bool nonblock = (type & SOCK_NONBLOCK) != 0;
+    int base_type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (base_type != SOCK_STREAM && base_type != SOCK_DGRAM) {
+        return -ESOCKTNOSUPPORT;
+    }
+
+    socket_t *s = socket_alloc(domain, base_type, protocol);
     if (!s) return -ENOMEM;
+    socket_set_nonblocking(s, nonblock ? 1 : 0);
 
     file_t *f = file_alloc();
     if (!f) { socket_free(s); return -ENOMEM; }
     f->type = FD_SOCKET;
     f->sock = s;
-    f->flags = O_RDWR;
+    f->flags = O_RDWR | (nonblock ? O_NONBLOCK : 0);
 
     int fd = fd_alloc(current->files, f);
     if (fd < 0) {
@@ -177,6 +186,9 @@ int64_t do_connect(int fd, uint32_t ip, uint16_t port)
 
     ip_addr_t addr;
     ip4_addr_set_u32(&addr, ip);
+    if (s->nonblock) {
+        s->state = SOCK_CONNECTING;
+    }
     if (signal_pending_fatal()) return -EINTR;
     err_t err = netconn_connect((struct netconn *)s->conn, &addr, port);
     if (signal_pending_fatal()) return -EINTR;
@@ -184,6 +196,19 @@ int64_t do_connect(int fd, uint32_t ip, uint16_t port)
         s->state = SOCK_CONNECTED;
         return 0;
     }
+#if defined(OS01_HOST_TEST)
+    if (err == ERR_WOULDBLOCK) {
+#else
+    if (err == ERR_INPROGRESS || err == ERR_WOULDBLOCK) {
+#endif
+        if (s->nonblock) {
+            s->state = SOCK_CONNECTING;
+            return -EINPROGRESS;
+        }
+        s->state = SOCK_UNCONNECTED;
+        return -ECONNREFUSED;
+    }
+    s->state = SOCK_UNCONNECTED;
     if (err == ERR_TIMEOUT) return -ETIMEDOUT;
     return -ECONNREFUSED;
 }
@@ -411,6 +436,7 @@ int64_t do_accept(int fd, uint32_t *out_ip, uint16_t *out_port)
     new_sock->protocol = listen_sock->protocol;
     new_sock->state    = SOCK_CONNECTED;
     new_sock->bound    = 0;
+    new_sock->nonblock = 0;
     new_sock->rx_pending = 0;
     new_sock->rx_nb = NULL;
     new_sock->rx_off = 0;
@@ -515,6 +541,7 @@ int64_t do_getpeername(int fd, void *addr_ptr, uint32_t *addrlen_ptr)
 void socket_set_nonblocking(socket_t *s, int nonblock)
 {
     if (!s || !s->conn) return;
+    s->nonblock = nonblock ? 1 : 0;
     netconn_set_nonblocking((struct netconn *)s->conn, nonblock ? 1 : 0);
 }
 

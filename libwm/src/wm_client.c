@@ -1,6 +1,7 @@
 #include "wm_internal.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #if defined(__has_include)
 #if __has_include(<netinet/tcp.h>)
@@ -1005,7 +1006,9 @@ wm_client_t *wm_connect(const char *socket_path,
     }
 
     if (transport == WM_TRANSPORT_TCP) {
-        fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        /* OS01 kernel AF_INET has no nonblocking-connect completion; connect
+         * synchronously, then switch the descriptor to nonblocking. */
+        fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (fd < 0) {
             return NULL;
         }
@@ -1015,7 +1018,14 @@ wm_client_t *wm_connect(const char *socket_path,
             (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         }
 #endif
-        if (wm_connect_fd_nonblock(fd, (const struct sockaddr *)&sin, sizeof(sin)) < 0) {
+        if (connect(fd, (const struct sockaddr *)&sin, sizeof(sin)) < 0) {
+            int saved = errno;
+            close(fd);
+            errno = saved;
+            return NULL;
+        }
+        int fl = fcntl(fd, F_GETFL, 0);
+        if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
             int saved = errno;
             close(fd);
             errno = saved;

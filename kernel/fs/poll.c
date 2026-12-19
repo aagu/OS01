@@ -325,6 +325,8 @@ uint32_t fd_poll_socket(file_t *f, uint32_t requested, poll_table_t *pt)
     uint64_t flags = spin_lock_irqsave(&s->lock);
     if (s->state == SOCK_CONNECTED) {
         revents |= POLLOUT;
+    } else if (s->state == SOCK_CLOSED) {
+        revents |= POLLERR | POLLHUP;
     }
     // netconn reports queued datagrams on unconnected UDP sockets too.
     // Connected sockets may also use rx_pending to report peer closure;
@@ -333,10 +335,10 @@ uint32_t fd_poll_socket(file_t *f, uint32_t requested, poll_table_t *pt)
         (s->state == SOCK_CONNECTED || s->state == SOCK_LISTENING ||
          (s->state == SOCK_UNCONNECTED && s->type == SOCK_DGRAM)))
         revents |= POLLIN | POLLRDNORM;
-    uint32_t read_class = POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND;
     bool socket_want_read = poll_requested_read(requested);
-    bool read_ready = (revents & requested & read_class) != 0;
-    if (socket_want_read && !read_ready && pt && !pt->triggered)
+    bool socket_want_write = (requested & (POLLOUT | POLLWRNORM | POLLWRBAND)) != 0;
+    if ((socket_want_read || socket_want_write) && !(revents & requested) &&
+        pt && !pt->triggered)
         poll_wait(pt, &s->poll_list, &s->lock);
     spin_unlock_irqrestore(&s->lock, flags);
     return revents;
