@@ -1204,3 +1204,54 @@ LINK_CFLAGS_q8b-fan = $(Q8B_FAN_HOST_CFLAGS)
 LINK_GROUP_q8b-fan := \
     $(TEST_BLD)/q8b_spmi_production.o \
     $(TEST_BLD)/q8b_fan_production.o
+
+# VER-4: Architecture-neutral UDM platform bridge for serial/UART ports
+SERIAL_UDM_HOST_CFLAGS := $(BOOT_HOST_CFLAGS) -D__KERNEL_ARCH_CPU_H__
+
+$(TEST_BLD)/serial_udm_production.o: $(TESTS_DIR)/kernel/driver/serial_udm.c \
+		$(TESTS_DIR)/kernel/include/driver/serial_udm.h \
+		$(TESTS_DIR)/kernel/include/driver/uart.h \
+		$(TESTS_DIR)/kernel/include/driver/uart_ns16550.h \
+		$(TESTS_DIR)/kernel/include/driver/uart_pl011.h \
+		$(TESTS_DIR)/kernel/include/driver/uart_geni.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SERIAL_UDM_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/serial_udm_core_production.o: $(TESTS_DIR)/kernel/driver/serial_core.c \
+		$(TESTS_DIR)/kernel/include/driver/uart.h \
+		$(TESTS_DIR)/kernel/include/driver/serial.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SERIAL_UDM_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/serial_udm_ns16550_production.o: $(TESTS_DIR)/kernel/driver/uart_ns16550.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_ns16550.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SERIAL_UDM_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/serial_udm_pl011_production.o: $(TESTS_DIR)/kernel/driver/uart_pl011.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_pl011.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SERIAL_UDM_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/serial_udm_geni_production.o: $(TESTS_DIR)/kernel/driver/uart_geni.c \
+		$(TESTS_DIR)/kernel/include/driver/uart_geni.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SERIAL_UDM_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_serial-udm = $(SERIAL_UDM_HOST_CFLAGS)
+LINK_GROUP_serial-udm := \
+    $(TEST_BLD)/serial_udm_production.o \
+    $(TEST_BLD)/serial_udm_core_production.o \
+    $(TEST_BLD)/serial_udm_ns16550_production.o \
+    $(TEST_BLD)/serial_udm_pl011_production.o \
+    $(TEST_BLD)/serial_udm_geni_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_class_production.o \
+    $(TEST_BLD)/device_inspect_production.o \
+    $(TEST_BLD)/device_pm_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(LIBC_OBJS)
+
+.PHONY: test-serial-udm
+test-serial-udm: $(TEST_BLD)/test_serial_udm.elf
+	$<

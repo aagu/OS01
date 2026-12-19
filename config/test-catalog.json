@@ -6134,6 +6134,19 @@
       "source": "hosttests/cases/test_serial_core.c"
     },
     {
+      "id": "test_serial_udm",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.serial.udm"
+      ],
+      "link": "serial-udm",
+      "source": "hosttests/cases/test_serial_udm.c"
+    },
+    {
       "kind": "host_test",
       "id": "test_setres",
       "layer": "host",

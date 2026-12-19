@@ -456,6 +456,12 @@ $(TEST_BLD)/test_serial_core.o: $(TEST_CASES)/test_serial_core.c
 $(TEST_BLD)/test_serial_core.elf: $(TEST_BLD)/test_serial_core.o $(LINK_GROUP_serial-core)
 	$(HOST_CC) $(LINK_LDFLAGS_serial-core) -o $@ $^
 
+$(TEST_BLD)/test_serial_udm.o: $(TEST_CASES)/test_serial_udm.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_serial-udm)),$(LINK_CFLAGS_serial-udm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_serial_udm.elf: $(TEST_BLD)/test_serial_udm.o $(LINK_GROUP_serial-udm)
+	$(HOST_CC) $(LINK_LDFLAGS_serial-udm) -o $@ $^
+
 $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-unified)),$(LINK_CFLAGS_smp-boot-unified),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
