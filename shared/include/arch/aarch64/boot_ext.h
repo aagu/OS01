@@ -18,6 +18,9 @@
 #define BOOT_EXT_A64_PCI_BARS      BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 4u)
 #define BOOT_EXT_A64_BOOT_TIME     BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 5u)
 #define BOOT_EXT_A64_Q8B_SDHCI     BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 6u)
+#define BOOT_EXT_A64_KTEST_CONFIG  BOOT_EXT_TYPE(BOOT_EXT_NS_AARCH64, 7u)
+
+#define BOOT_KTEST_CONFIG_MAX      256u
 
 #define BOOT_Q8B_SDHCI_SOURCE_BASE 0x100u
 
@@ -130,6 +133,17 @@ struct boot_ext_boot_time {
     struct boot_time_info  info;
 };
 
+struct boot_ktest_config_info {
+    uint32_t len;
+    uint32_t reserved;
+    char     data[BOOT_KTEST_CONFIG_MAX];
+};
+
+struct boot_ext_ktest_config {
+    struct boot_ext_header        hdr;
+    struct boot_ktest_config_info info;
+};
+
 _Static_assert(sizeof(struct boot_rp1_pci_info) == 40u, "boot_rp1_pci_info size");
 _Static_assert(sizeof(struct boot_q8b_usb_info) == 8u, "boot_q8b_usb_info size");
 _Static_assert(sizeof(struct boot_pci_bdf) == 8u, "boot_pci_bdf size");
@@ -144,6 +158,8 @@ _Static_assert(sizeof(struct boot_ext_pci_allowlist) == 536u, "boot_ext_pci_allo
 _Static_assert(sizeof(struct boot_ext_pci_bars) == 2072u, "boot_ext_pci_bars size");
 _Static_assert(sizeof(struct boot_time_info) == 24u, "boot_time_info size");
 _Static_assert(sizeof(struct boot_ext_boot_time) == 40u, "boot_ext_boot_time size");
+_Static_assert(sizeof(struct boot_ktest_config_info) == 264u, "boot_ktest_config_info size");
+_Static_assert(sizeof(struct boot_ext_ktest_config) == 280u, "boot_ext_ktest_config size");
 
 static inline int aarch64_rp1_pci_handoff_get(
     const struct boot_context *ctx,
@@ -467,6 +483,46 @@ static inline int aarch64_boot_time_get(
     return BOOT_EXT_OK;
 }
 
+static inline int aarch64_ktest_config_get(
+    const struct boot_context *ctx,
+    const void *ext_base,
+    const struct boot_ktest_config_info **out)
+{
+    uint32_t count;
+    const struct boot_ext_header *hdr;
+    const struct boot_ext_ktest_config *rec;
+
+    if (out)
+        *out = (const struct boot_ktest_config_info *)0;
+
+    if (!ctx || !boot_context_valid(ctx))
+        return BOOT_EXT_ERR_INVALID;
+    if ((ctx->flags & BOOT_CONTEXT_HAS_EXT) == 0u)
+        return BOOT_EXT_ERR_NOT_FOUND;
+    if (!boot_ext_validate_stream(ext_base, ctx->ext.size))
+        return BOOT_EXT_ERR_INVALID;
+
+    count = boot_ext_count(ext_base, ctx->ext.size, BOOT_EXT_A64_KTEST_CONFIG);
+    if (count == 0u)
+        return BOOT_EXT_ERR_NOT_FOUND;
+    if (count > 1u)
+        return BOOT_EXT_ERR_INVALID;
+
+    hdr = boot_ext_find(ext_base, ctx->ext.size, BOOT_EXT_A64_KTEST_CONFIG);
+    if (!hdr || hdr->rev != 1u ||
+        hdr->size != (uint32_t)sizeof(struct boot_ext_ktest_config))
+        return BOOT_EXT_ERR_INVALID;
+
+    rec = (const struct boot_ext_ktest_config *)(const void *)hdr;
+    if (rec->info.reserved != 0u || rec->info.len >= BOOT_KTEST_CONFIG_MAX ||
+        rec->info.data[rec->info.len] != '\0')
+        return BOOT_EXT_ERR_INVALID;
+
+    if (out)
+        *out = &rec->info;
+    return BOOT_EXT_OK;
+}
+
 static inline int aarch64_boot_ext_check_required_at(
     const struct boot_context *ctx,
     const void *ext_base)
@@ -478,6 +534,7 @@ static inline int aarch64_boot_ext_check_required_at(
     uint32_t pci_al_count = 0u;
     uint32_t pci_bars_count = 0u;
     uint32_t boot_time_count = 0u;
+    uint32_t ktest_cfg_count = 0u;
 
     if (!ctx || !boot_context_valid(ctx))
         return BOOT_EXT_ERR_INVALID;
@@ -524,6 +581,12 @@ static inline int aarch64_boot_ext_check_required_at(
             if (boot_time_count > 1u ||
                 aarch64_boot_time_get(ctx, ext_base,
                                       (const struct boot_time_info **)0) != BOOT_EXT_OK)
+                return BOOT_EXT_ERR_INVALID;
+        } else if (cur->type == BOOT_EXT_A64_KTEST_CONFIG) {
+            ktest_cfg_count++;
+            if (ktest_cfg_count > 1u ||
+                aarch64_ktest_config_get(ctx, ext_base,
+                                         (const struct boot_ktest_config_info **)0) != BOOT_EXT_OK)
                 return BOOT_EXT_ERR_INVALID;
         } else if ((cur->flags & BOOT_EXT_FLAG_REQUIRED) != 0u) {
             return BOOT_EXT_ERR_UNSUPPORTED;

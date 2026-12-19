@@ -128,6 +128,8 @@ int aarch64_fdt_early_mmio(const void *fdt, uint32_t fdt_size,
 enum aarch64_fdt_scan_result aarch64_fdt_boot_scan(
     const void *blob, uint32_t size, const char *required_compatible,
     uint64_t firmware_console_pa, struct aarch64_early_mmio_handoff *out);
+bool aarch64_fdt_find_fw_cfg_mmio(const void *blob, uint32_t size,
+                                  uint64_t *base_out, uint64_t *size_out);
 
 #include <arch/aarch64/acpi.h>
 
