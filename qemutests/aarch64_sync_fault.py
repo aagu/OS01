@@ -343,6 +343,7 @@ def qemu_command(args: argparse.Namespace) -> list[str]:
         "-device", "virtio-blk-device,drive=disk",
         "-serial", "stdio", "-display", "none",
         "-no-reboot", "-no-shutdown",
+        "-fw_cfg", "name=opt/os01/test,string=ktest.fault=aarch64.sync_fault",
     ]
 
 
