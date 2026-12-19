@@ -477,12 +477,18 @@ test-aarch64: MODE := $(MODE)
 # sync-fault is added to the gate in line with the dedicated _test-aarch64-
 # prep-sync-fault / _test-aarch64-run-sync-fault pair (Task 3 wires the
 # run target and harness parser; this umbrella already accepts the mode).
+.PHONY: _test-aarch64-prep-core _test-aarch64-run-core
+_test-aarch64-prep-core: _test-aarch64-prep-gic-spi _test-aarch64-prep-sync-fault _test-aarch64-prep-no-ack
+	@true
+_test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _test-aarch64-run-no-ack
+	@true
+
 test-aarch64:
 	$(call require_aarch64)
 	$(call require_capability,uefi)
 	@case "$(MODE)" in \
-	  smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
-	  *) echo "MODE must be smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
+	  core|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest) ;; \
+	  *) echo "MODE must be core|smp|no-ack|gic-spi|sync-fault|serror|exception-trace|m3-probe|sched|sched-ap|sched-wake|sched-tick|user-runtime|m1-matrix|m1-ram|m1-sparse|m1-arena-exhaust|m1-table-exhaust|m1-ap-bad-root|boot-contract|lma-layout|systest|el0-selftest, got '$(MODE)'" >&2; exit 1;; \
 	esac
 	@echo "  [test-aarch64] MODE=$(MODE) extra=$(TEST_AARCH64_EXTRA_$(MODE))"
 	$(MAKE) --no-print-directory _test-aarch64-prep-$(MODE)

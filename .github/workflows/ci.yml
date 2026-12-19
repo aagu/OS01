@@ -717,7 +717,7 @@ jobs:
           # so every step shares one compiler identity / staging key.
           # sync-fault and no-ack now reuse the single KERNEL_SELFTEST=1 image
           # via runtime fw_cfg (opt/os01/test -> KTEST_FAILPOINT("aarch64.*")).
-          for mode in smp gic-spi sync-fault no-ack m3-probe sched; do
+          for mode in smp core m3-probe sched; do
             echo "== aarch64 MODE=${mode} =="
             make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
           done
