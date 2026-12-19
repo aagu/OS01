@@ -122,7 +122,7 @@ def hub_evidence(
     """True iff serial proves ordered UEFI GUID -> USB2 hub -> BOT child -> usba -> markers."""
     if not serial or not expected_guid or not root_marker or not esp_marker:
         return False
-    if "FATAL stage=" in serial:
+    if re.search(r"\bFATAL\s+stage=", serial):
         return False
     target_guid = expected_guid.lower()
     stage = 0

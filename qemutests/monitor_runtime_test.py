@@ -157,14 +157,14 @@ def check_no_host_backfill(probe: Path, llvm_readobj: str | None) -> None:
     )
     if result.returncode != 0:
         fail(f"llvm-readobj failed on {probe}:\n{result.stdout}{result.stderr}")
-    output = result.stdout
-    if "Machine: EM_X86_64" not in output:
-        fail(f"probe ELF is not an x86_64 target image:\n{output}")
-    if "Type: Executable" not in output:
-        fail(f"probe ELF is not a static executable:\n{output}")
+    readobj_text = result.stdout
+    if "Machine: EM_X86_64" not in readobj_text:
+        fail(f"probe ELF is not an x86_64 target image:\n{readobj_text}")
+    if "Type: Executable" not in readobj_text:
+        fail(f"probe ELF is not a static executable:\n{readobj_text}")
     for forbidden in ("INTERP", "DYNAMIC"):
-        if forbidden in output:
-            fail(f"probe ELF carries a {forbidden} program header (host-style link):\n{output}")
+        if forbidden in readobj_text:
+            fail(f"probe ELF carries a {forbidden} program header (host-style link):\n{readobj_text}")
 
 
 def check_unsupported_provider_rejected(repo_root: Path, profile: str, make: str) -> None:
