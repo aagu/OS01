@@ -612,12 +612,10 @@ jobs:
             fi
           ) || true
 
-      - name: AArch64 M1 RAM-exhaustion MODEs
+      - name: AArch64 M1 RAM-exhaustion matrix
         run: |
-          for mode in m1-ram m1-sparse m1-arena-exhaust m1-table-exhaust m1-ap-bad-root; do
-            echo "== aarch64 MODE=${mode} =="
-            make PROFILE=aarch64-clang test-aarch64 MODE="${mode}" || exit 1
-          done
+          echo "== aarch64 MODE=m1-matrix =="
+          make PROFILE=aarch64-clang test-aarch64 MODE=m1-matrix
 
       - name: AArch64 boot stage contracts
         run: make PROFILE=aarch64-clang test-aarch64 MODE=boot-contract
