@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Guard: every build flag a committed suite invocation sets must exist.
 
-Suite entrypoints (config/test-bridge.json) and the CI workflow both pass
+Suite entrypoints (config/test-catalog.json) and the CI workflow both pass
 build-flavor variables on the make command line (CAPACITY_TEST=1,
 ARCH6_FSSTRESS_TEST=1, FB_RESOLUTION_TEST=1, ...).  When such a variable
 is renamed in the build system but the catalog or the workflow keeps the
