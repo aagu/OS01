@@ -269,6 +269,7 @@ LINK_GROUP_pci-extended-config := \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
     $(TEST_BLD)/pci_platform_production.o \
+    $(TEST_BLD)/pci_msi_production.o \
     $(LIBC_OBJS)
 
 .PHONY: test-pci-extended-config
