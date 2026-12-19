@@ -1170,6 +1170,11 @@ LINK_GROUP_q8b-sdhci := \
     $(TEST_BLD)/platform_bus_production.o \
     $(LIBC_OBJS)
 
+# Aggregated SDHCI / SD-card / Q8B SDCC2 suite (@os01-test link: sdhci-suite)
+LINK_CFLAGS_sdhci-suite = $(SDHCI_HOST_CFLAGS)
+LINK_LDFLAGS_sdhci-suite = -lpthread
+LINK_GROUP_sdhci-suite := $(LINK_GROUP_q8b-sdhci)
+
 .PHONY: test-q8b-sdhci
 test-q8b-sdhci: $(TEST_BLD)/test_q8b_sdhci.elf
 	$<
