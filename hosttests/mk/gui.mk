@@ -410,21 +410,14 @@ $(GUI_WIDGET_DIR)/gui_native_fixture.o: $(TEST_MOCK)/gui_native_fixture.c \
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(GUI_WIDGET_DIR)/test_gui_widget.o: $(TEST_CASES)/test_gui_widget.c \
+$(GUI_WIDGET_DIR)/test_gui_widget_suite.o: $(TEST_CASES)/test_gui_widget_suite.c \
 		$(TEST_MOCK)/gui_native_fixture.h \
 		$(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-# GUI-2b Task 4: the typed geometry / layout / text-mode contract.
-$(GUI_WIDGET_DIR)/test_gui_widget_layout.o: $(TEST_CASES)/test_gui_widget_layout.c \
-		$(TEST_MOCK)/gui_native_fixture.h \
-		$(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_widget_layout.elf: \
-		$(GUI_WIDGET_DIR)/test_gui_widget_layout.o \
+$(TEST_BLD)/test_gui_widget_suite.elf: \
+		$(GUI_WIDGET_DIR)/test_gui_widget_suite.o \
 		$(GUI_WIDGET_DIR)/gui_native_fixture.o \
 		$(GUI_WIDGET_UNIT_OBJS) \
 		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
@@ -438,116 +431,12 @@ $(TEST_BLD)/test_gui_widget_layout.elf: \
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
-.PHONY: test-gui-widget-layout
-test-gui-widget-layout: $(TEST_BLD)/test_gui_widget_layout.elf
+.PHONY: test-gui-widget-suite
+test-gui-widget-suite: $(TEST_BLD)/test_gui_widget_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
-
-# GUI-2b Task 5: the Material appearance contract.  The fixture's
-# focus-visual helper lets the test observe the theme's focus ring through
-# the public API only.
-$(GUI_WIDGET_DIR)/test_gui_widget_appearance.o: $(TEST_CASES)/test_gui_widget_appearance.c \
-		$(TEST_MOCK)/gui_native_fixture.h \
-		$(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_widget_appearance.elf: \
-		$(GUI_WIDGET_DIR)/test_gui_widget_appearance.o \
-		$(GUI_WIDGET_DIR)/gui_native_fixture.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-widget-appearance
-test-gui-widget-appearance: $(TEST_BLD)/test_gui_widget_appearance.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# GUI-2b Task 6: the native event bridge and the platform statistics.
-$(GUI_WIDGET_DIR)/test_gui_widget_event.o: $(TEST_CASES)/test_gui_widget_event.c \
-		$(TEST_MOCK)/gui_native_fixture.h \
-		$(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_widget_event.elf: \
-		$(GUI_WIDGET_DIR)/test_gui_widget_event.o \
-		$(GUI_WIDGET_DIR)/gui_native_fixture.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-widget-event
-test-gui-widget-event: $(TEST_BLD)/test_gui_widget_event.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-# GUI-2b Task 7: the single focus engine (native + diagnostic registration).
-$(GUI_WIDGET_DIR)/test_gui_focus.o: $(TEST_CASES)/test_gui_focus.c \
-		$(TEST_MOCK)/gui_native_fixture.h \
-		$(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/test_gui_focus.elf: \
-		$(GUI_WIDGET_DIR)/test_gui_focus.o \
-		$(GUI_WIDGET_DIR)/gui_native_fixture.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
-
-.PHONY: test-gui-focus
-test-gui-focus: $(TEST_BLD)/test_gui_focus.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
-
-$(TEST_BLD)/test_gui_widget.elf: \
-		$(GUI_WIDGET_DIR)/test_gui_widget.o \
-		$(GUI_WIDGET_DIR)/gui_native_fixture.o \
-		$(GUI_WIDGET_UNIT_OBJS) \
-		$(GUI_INTEGRATION_DIR)/gui_test_runtime.o \
-		$(GUI_INTEGRATION_DIR)/platform.o \
-		$(GUI_THEME_OBJS) \
-		$(GUI_INTEGRATION_DIR)/tick.o \
-		$(GUI_INTEGRATION_DIR)/gfx_client_policy.o \
-		$(GUI_INPUT_UNIT_OBJS) \
-		$(GUI_NATIVE_CORE_OBJS) \
-		$(WM_HOST_OBJS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
 
 # The publication boundary of the widget API: a PURE type consumer (only
 # the published headers) must compile as C11 and as C++17, and the
@@ -589,11 +478,11 @@ gui-widget-public-types:
 	@echo "  [gui-widget] public type consumer: PASS"
 
 .PHONY: test-gui-widget
-test-gui-widget: gui-widget-public-types $(TEST_BLD)/test_gui_widget.elf
+test-gui-widget: gui-widget-public-types $(TEST_BLD)/test_gui_widget_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $(TEST_BLD)/test_gui_widget.elf
+	    $(TEST_BLD)/test_gui_widget_suite.elf
 
 # GUI-2 plan Task 1: file-aware devfs read/poll dispatch.  Host-compiles
 # the REAL kernel/fs/devfs.c + kernel/fs/file.c + kernel/fs/poll.c
