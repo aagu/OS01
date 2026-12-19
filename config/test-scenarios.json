@@ -5578,7 +5578,7 @@
       "owner": "host",
       "component": "smp",
       "behavior": "boot2-irq-time",
-      "trigger": "host runner invokes test_boot_irq_registration.elf",
+      "trigger": "host runner invokes test_boot_irq_rtc_suite.elf",
       "assertions": [
         "runner exits 0 with archived metadata"
       ],
@@ -5587,9 +5587,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_boot_irq_registration.c",
-        "selector": "test_boot_irq_registration",
-        "evidence": "RUNNER_EXIT_0_AND_ARCHIVED_METADATA"
+        "source": "hosttests/cases/test_boot_irq_rtc_suite.c",
+        "selector": "test_boot_irq_rtc_suite",
+        "evidence": "RUNNER_EXIT_0_AND_ARCHIVED_METADATA",
+        "subcase": "reg_no_autoen_never_enables"
       },
       "supporting": [],
       "overlap_decision": {
@@ -5627,7 +5628,7 @@
       "owner": "host",
       "component": "smp",
       "behavior": "boot2-irq-time",
-      "trigger": "host runner invokes test_rtc_pie_calibration.elf",
+      "trigger": "host runner invokes test_boot_irq_rtc_suite.elf",
       "assertions": [
         "runner exits 0 with archived metadata"
       ],
@@ -5636,9 +5637,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_rtc_pie_calibration.c",
-        "selector": "test_rtc_pie_calibration",
-        "evidence": "RUNNER_EXIT_0_AND_ARCHIVED_METADATA"
+        "source": "hosttests/cases/test_boot_irq_rtc_suite.c",
+        "selector": "test_boot_irq_rtc_suite",
+        "evidence": "RUNNER_EXIT_0_AND_ARCHIVED_METADATA",
+        "subcase": "rtc_success_256_pf_samples"
       },
       "supporting": [],
       "overlap_decision": {

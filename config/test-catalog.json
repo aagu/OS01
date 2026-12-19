@@ -5807,17 +5807,35 @@
       "requires": []
     },
     {
-      "id": "test_boot_irq_registration",
+      "id": "test_boot_irq_rtc_suite",
       "layer": "host",
       "subsystem": "intr",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
-      "link": "boot-irq-registration",
+      "scenarios": [
+        "smp.boot2.registration_host",
+        "smp.boot2.rtc_host"
+      ],
+      "link": "boot-irq-rtc-suite",
       "framework": "none",
-      "source": "hosttests/cases/test_boot_irq_registration.c",
-      "subject": "boot-irq-registration",
+      "subcases": [
+        "reg_no_autoen_never_enables",
+        "reg_legacy_registration_autoen",
+        "reg_pic_slave_requires_cascade",
+        "reg_pic_disable_keeps_other_slave",
+        "reg_install_failure_does_not_enable",
+        "rtc_no_pf_but_af_counts_nothing",
+        "rtc_success_256_pf_samples",
+        "rtc_bad_preconditions",
+        "rtc_registration_failure_clean",
+        "rtc_stuck_tsc_budget",
+        "rtc_freq_cache_rtc_path",
+        "rtc_freq_cache_cpuid_path",
+        "rtc_saturation_257th_never_rewrites"
+      ],
+      "source": "hosttests/cases/test_boot_irq_rtc_suite.c",
+      "subject": "boot-irq-rtc-suite",
       "scope": "core",
       "requires": []
     },
@@ -9933,21 +9951,6 @@
       ],
       "source": "hosttests/cases/test_rp1_mip_suite.c",
       "subject": "rp1-mip-suite",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_rtc_pie_calibration",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "rtc-pie-calibration",
-      "framework": "none",
-      "source": "hosttests/cases/test_rtc_pie_calibration.c",
-      "subject": "rtc-pie-calibration",
       "scope": "core",
       "requires": []
     },

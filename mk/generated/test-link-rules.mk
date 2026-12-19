@@ -228,11 +228,11 @@ $(TEST_BLD)/test_boot_failure_terminal.o: $(TEST_CASES)/test_boot_failure_termin
 $(TEST_BLD)/test_boot_failure_terminal.elf: $(TEST_BLD)/test_boot_failure_terminal.o $(LINK_GROUP_boot-failure-terminal)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-failure-terminal) -o $@ $^
 
-$(TEST_BLD)/test_boot_irq_registration.o: $(TEST_CASES)/test_boot_irq_registration.c
+$(TEST_BLD)/test_boot_irq_rtc_suite.o: $(TEST_CASES)/test_boot_irq_rtc_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-irq-registration)),$(LINK_CFLAGS_boot-irq-registration),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_boot_irq_registration.elf: $(TEST_BLD)/test_boot_irq_registration.o $(LINK_GROUP_boot-irq-registration)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-irq-registration) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-irq-rtc-suite)),$(LINK_CFLAGS_boot-irq-rtc-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_boot_irq_rtc_suite.elf: $(TEST_BLD)/test_boot_irq_rtc_suite.o $(LINK_GROUP_boot-irq-rtc-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_boot-irq-rtc-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_irq_suite.o: $(TEST_CASES)/test_boot_irq_suite.c
 	@mkdir -p $(TEST_BLD)
@@ -1043,12 +1043,6 @@ $(TEST_BLD)/test_rp1_mip_suite.o: $(TEST_CASES)/test_rp1_mip_suite.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-mip-suite)),$(LINK_CFLAGS_rp1-mip-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_rp1_mip_suite.elf: $(TEST_BLD)/test_rp1_mip_suite.o $(LINK_GROUP_rp1-mip-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_rp1-mip-suite) -o $@ $^
-
-$(TEST_BLD)/test_rtc_pie_calibration.o: $(TEST_CASES)/test_rtc_pie_calibration.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rtc-pie-calibration)),$(LINK_CFLAGS_rtc-pie-calibration),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_rtc_pie_calibration.elf: $(TEST_BLD)/test_rtc_pie_calibration.o $(LINK_GROUP_rtc-pie-calibration)
-	$(HOST_CC) $(LINK_LDFLAGS_rtc-pie-calibration) -o $@ $^
 
 $(TEST_BLD)/test_sched_aarch64_migration.o: $(TEST_CASES)/test_sched_aarch64_migration.c
 	@mkdir -p $(TEST_BLD)

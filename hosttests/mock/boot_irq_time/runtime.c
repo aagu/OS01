@@ -145,6 +145,7 @@ static unsigned long pending_latch;
 uint8_t boot2_imr_get(uint16_t port) { return port_model[port]; }
 void boot2_imr_set(uint16_t port, uint8_t value) { port_model[port] = value; }
 unsigned long boot2_pending_get(void) { return pending_latch; }
+void boot2_pending_reset(void) { pending_latch = 0; }
 
 /* CMOS access counter (cache-path assertions). */
 unsigned long boot2_cmos_accesses;

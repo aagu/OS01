@@ -478,43 +478,7 @@ test_gic_probe: $(TEST_BLD)/test_gic_probe.elf
 
 BOOT2_REG_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
     -DOS01_HOST_TEST -I$(TEST_MOCK)/boot_irq_time -I$(TEST_INC) $(KERNEL_INC)
-BOOT2_REG_SOURCES := intr/irq.c \
-    arch/x86_64/intr/irq_route.c arch/x86_64/intr/irq_hooks.c \
-    arch/x86_64/intr/irq_entry.c arch/x86_64/intr/vector_dispatch.c \
-    arch/x86_64/intr/pic_8259a.c \
-    arch/x86_64/intr/apic/ioapic.c intr/dispatch.c \
-    arch/x86_64/intr/dispatch.c intr/bad_event.c \
-    arch/x86_64/intr/intr_decode.c \
-    arch/x86_64/intr/apic/lapic_timer.c arch/x86_64/platform/time.c \
-    time/tick.c time/timer.c intr/softirq.c
-BOOT2_REG_OBJS := $(TEST_BLD)/boot2-registration/runtime.o \
-    $(addprefix $(TEST_BLD)/boot2-registration/,$(BOOT2_REG_SOURCES:.c=.o))
-
-$(TEST_BLD)/boot2-registration/%.o: $(TESTS_DIR)/kernel/%.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/boot2-registration/runtime.o: $(TEST_MOCK)/boot_irq_time/runtime.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
-
-
-# test_boot_irq_registration — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_boot-irq-registration = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
-LINK_GROUP_boot-irq-registration = $(BOOT2_REG_OBJS)
-LINK_LDFLAGS_boot-irq-registration = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
-
-
-.PHONY: test_boot_irq_registration
-test_boot_irq_registration: $(TEST_BLD)/test_boot_irq_registration.elf
-	$<
-
-# Focused BOOT-2 groups.  Task 1 ships the registration group; the
-# context / rtc / handoff groups are added by their own tasks — the root
-# dispatcher already accepts their CASE names, and a missing group
-# target must never block the registration RED.
-.PHONY: test_boot_irq_time_registration
-test_boot_irq_time_registration: test_boot_irq_registration
+# test_boot_irq_registration folded into test_boot_irq_rtc_suite below
 
 # Context + RTC groups (BOOT-2 Task 2).  Both compile the REAL chain
 # (registry/dispatch/PIC/IOAPIC-link/pit/tick/timer/softirq) plus, for
@@ -567,16 +531,15 @@ LINK_LDFLAGS_boot-irq-suite = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sec
 LINK_GROUP_boot-irq-suite := $(addprefix $(TEST_BLD)/boot2-context/,$(BOOT2_CONTEXT_SOURCES:.c=.o)) \
 		$(TEST_BLD)/boot2-context/runtime.o
 
-# test_rtc_pie_calibration — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_rtc-pie-calibration = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
-LINK_GROUP_rtc-pie-calibration = $(addprefix $(TEST_BLD)/boot2-rtc/,$(BOOT2_RTC_SOURCES:.c=.o)) $(TEST_BLD)/boot2-rtc/runtime.o
-LINK_LDFLAGS_rtc-pie-calibration = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
+# Aggregated BOOT-2 irq-registration + rtc-pie-calibration suite (@os01-test link: boot-irq-rtc-suite)
+LINK_CFLAGS_boot-irq-rtc-suite = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
+LINK_GROUP_boot-irq-rtc-suite = $(addprefix $(TEST_BLD)/boot2-rtc/,$(BOOT2_RTC_SOURCES:.c=.o)) $(TEST_BLD)/boot2-rtc/runtime.o
+LINK_LDFLAGS_boot-irq-rtc-suite = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
 
-
-.PHONY: test_boot_irq_time_handoff test_boot_irq_time_context test_boot_irq_time_rtc
+.PHONY: test_boot_irq_time_handoff test_boot_irq_time_context test_boot_irq_time_rtc test_boot_irq_time_registration test_boot_irq_registration
 test_boot_irq_time_handoff test_boot_irq_time_context: $(TEST_BLD)/test_boot_irq_suite.elf
 	$<
-test_boot_irq_time_rtc: $(TEST_BLD)/test_rtc_pie_calibration.elf
+test_boot_irq_time_rtc test_boot_irq_time_registration test_boot_irq_registration: $(TEST_BLD)/test_boot_irq_rtc_suite.elf
 	$<
 
 
