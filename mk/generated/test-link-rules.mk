@@ -276,17 +276,11 @@ $(TEST_BLD)/test_itimer_dispatch_frozen.o: $(TEST_CASES)/test_itimer_dispatch_fr
 $(TEST_BLD)/test_itimer_dispatch_frozen.elf: $(TEST_BLD)/test_itimer_dispatch_frozen.o $(LINK_GROUP_itimer-dispatch-frozen)
 	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-frozen) -o $@ $^
 
-$(TEST_BLD)/test_itimer_math.o: $(TEST_CASES)/test_itimer_math.c
+$(TEST_BLD)/test_itimer_suite.o: $(TEST_CASES)/test_itimer_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-math)),$(LINK_CFLAGS_itimer-math),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_itimer_math.elf: $(TEST_BLD)/test_itimer_math.o $(LINK_GROUP_itimer-math)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-math) -o $@ $^
-
-$(TEST_BLD)/test_itimer_protocol.o: $(TEST_CASES)/test_itimer_protocol.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-protocol)),$(LINK_CFLAGS_itimer-protocol),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_itimer_protocol.elf: $(TEST_BLD)/test_itimer_protocol.o $(LINK_GROUP_itimer-protocol)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-protocol) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-suite)),$(LINK_CFLAGS_itimer-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_itimer_suite.elf: $(TEST_BLD)/test_itimer_suite.o $(LINK_GROUP_itimer-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_itimer-suite) -o $@ $^
 
 $(TEST_BLD)/test_kasan_boundaries.o: $(TEST_CASES)/test_kasan_boundaries.c
 	@mkdir -p $(TEST_BLD)

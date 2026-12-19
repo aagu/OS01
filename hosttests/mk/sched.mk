@@ -1562,6 +1562,11 @@ LINK_GROUP_itimer-protocol := \
 	$(TEST_BLD)/itimer_protocol_sync.o
 LINK_LDFLAGS_itimer-protocol = -lpthread
 
+# Aggregated itimer math + protocol suite (@os01-test link: itimer-suite)
+LINK_CFLAGS_itimer-suite = $(ITIMER_PROTO_CFLAGS)
+LINK_GROUP_itimer-suite := $(LINK_GROUP_itimer-protocol)
+LINK_LDFLAGS_itimer-suite = -lpthread
+
 # ── Dynamic cpumask_t unit tests (remove-nr-cpus Task 1) ────────
 CPUMASK_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
 	-ffunction-sections -fdata-sections -include $(TEST_MOCK)/test_platform.h

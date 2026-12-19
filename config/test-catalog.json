@@ -8843,30 +8843,34 @@
       "requires": []
     },
     {
-      "id": "test_itimer_math",
+      "id": "test_itimer_suite",
       "layer": "host",
       "subsystem": "sched",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
-      "scenarios": [],
-      "link": "itimer-math",
-      "source": "hosttests/cases/test_itimer_math.c",
-      "subject": "itimer-math",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_itimer_protocol",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "itimer-protocol",
-      "source": "hosttests/cases/test_itimer_protocol.c",
-      "subject": "itimer-protocol",
+      "scenarios": [
+        "sched.itimer.math",
+        "sched.itimer.protocol"
+      ],
+      "link": "itimer-suite",
+      "subcases": [
+        "test_ns_to_ticks_ceil",
+        "test_alarm_round_sec",
+        "test_timeval_valid_and_to_ns",
+        "test_delay_representable",
+        "test_next_anchor",
+        "test_remaining",
+        "test_fire_and_cancel_orders",
+        "test_replace_and_exit_orders",
+        "test_invalid_replace_preserves_old",
+        "test_early_rearm_and_periodic_coalesce",
+        "test_generic_timer_and_tick",
+        "test_threaded_overlap",
+        "test_timer_rearm_if_idle"
+      ],
+      "source": "hosttests/cases/test_itimer_suite.c",
+      "subject": "itimer-suite",
       "scope": "core",
       "requires": []
     },
