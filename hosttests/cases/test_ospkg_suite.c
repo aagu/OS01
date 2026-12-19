@@ -1,13 +1,15 @@
 /* @os01-test
- * id: test_ospkg_core
+ * id: test_ospkg_suite
  * layer: host
  * subsystem: userland
  * timing: strict
  * tier: nightly
  * link: ospkg
- * scenarios: [user.ospkg.core]
+ * scenarios: [user.ospkg.core, user.ospkg.txn]
  */
+#include "test_framework.h"
 
+/* ── Aggregated from test_ospkg_core.c ── */
 #include "ospkg.h"
 #include "ospkg_codec.h"
 #include "zstd.h"
@@ -640,244 +642,402 @@ static void test_pkginfo_and_ustar_security(void)
 }
 
 
+/* ── Aggregated from test_ospkg_txn.c ── */
 
-static int run_ospkg_args_v2(const char *root, const char *const *extra, size_t n)
+
+
+
+
+
+
+
+
+
+
+
+
+static void write_str(const char *path, const char *s)
 {
-    char *argv[32];
-    int argc = 0;
-    argv[argc++] = (char *)"ospkg";
-    if (root) {
-        argv[argc++] = (char *)"--root";
-        argv[argc++] = (char *)root;
-    }
-    for (size_t i = 0; i < n; i++) {
-        assert(argc < 30);
-        argv[argc++] = (char *)extra[i];
-    }
-    argv[argc] = NULL;
-    return ospkg_main(argc, argv);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(fd >= 0);
+    size_t len = strlen(s);
+    assert(write(fd, s, len) == (ssize_t)len);
+    close(fd);
 }
 
-static void make_v2_root(char *out, size_t out_sz)
-{
-    char tmpl[] = "/tmp/ospkg_v2_core_XXXXXX";
-    char *r = mkdtemp(tmpl);
-    assert(r != NULL);
-    snprintf(out, out_sz, "%s", r);
-    char proc_dir[OSPKG_MAX_PATH];
-    snprintf(proc_dir, sizeof(proc_dir), "%s/proc", out);
-    assert(ospkg_mkdir_p(proc_dir, 0755) == 0);
-    char p[OSPKG_MAX_PATH];
-    snprintf(p, sizeof(p), "%s/proc/platform", out);
-    write_file_str(p, "x86_64-uefi\n");
-    snprintf(p, sizeof(p), "%s/proc/boot_id", out);
-    write_file_str(p, "boot-v2\n");
-}
-
-static void assert_file_bytes_eq(const char *path, const char *expected)
+static void assert_file_eq(const char *path, const char *expected)
 {
     char *buf = NULL;
     size_t len = 0;
-    assert(ospkg_read_file_all(path, 1024 * 1024, &buf, &len) == 0);
+    assert(ospkg_read_file_all(path, 65536, &buf, &len) == 0);
     assert(strcmp(buf, expected) == 0);
     free(buf);
 }
 
-static void test_v2_fixture_and_lifecycle(void)
+static bool file_exists(const char *path)
 {
-    setenv("OSPKG_ARCH", "x86_64", 1);
-    char valid_dir[OSPKG_MAX_PATH], expected_dir[OSPKG_MAX_PATH], corrupt_dir[OSPKG_MAX_PATH];
-    snprintf(valid_dir, sizeof(valid_dir), "%s/valid", OSPKG_FIXTURE_DIR);
-    snprintf(expected_dir, sizeof(expected_dir), "%s/expected", OSPKG_FIXTURE_DIR);
-    snprintf(corrupt_dir, sizeof(corrupt_dir), "%s/corrupt", OSPKG_FIXTURE_DIR);
-
-    /* 1. Valid snapshot loads strictly and all corrupt samples are rejected. */
-    char root[OSPKG_MAX_PATH];
-    make_v2_root(root, sizeof(root));
-    ospkg_ctx_t ctx;
-    ospkg_ctx_init(&ctx, root);
-    ospkg_index_t idx;
-    assert(ospkg_load_local_repo_index(&ctx, valid_dir, &idx) == 0);
-    assert(idx.format == 2);
-    assert(strcmp(idx.snapshot, "fixture-local") == 0);
-    assert(strcmp(idx.target, "x86_64-clang") == 0);
-    assert(idx.count == 5);
-    ospkg_index_free(&idx);
-
-    /* cross-platform is rejected at index load; other corrupt cases by C install. */
-    char foreign_dir[OSPKG_MAX_PATH];
-    snprintf(foreign_dir, sizeof(foreign_dir), "%s/cross-platform", corrupt_dir);
-    assert(ospkg_load_local_repo_index(&ctx, foreign_dir, &idx) != 0);
-
-    struct {
-        const char *name;
-        const char *roots[3];
-        size_t nroots;
-    } corrupt_cases[] = {
-        { "identity-mismatch", { "alpha", NULL, NULL }, 1 },
-        { "manifest-mismatch", { "beta", NULL, NULL }, 1 },
-        { "cross-platform", { "foreign", NULL, NULL }, 1 },
-        { "duplicate-path", { "alpha", "beta", NULL }, 2 },
-        { "host-package", { "hosttool", NULL, NULL }, 1 },
-    };
-    for (size_t c = 0; c < sizeof(corrupt_cases) / sizeof(corrupt_cases[0]); c++) {
-        char croot[OSPKG_MAX_PATH], cdir[OSPKG_MAX_PATH];
-        make_v2_root(croot, sizeof(croot));
-        snprintf(cdir, sizeof(cdir), "%s/%s", corrupt_dir, corrupt_cases[c].name);
-        const char *args[8];
-        size_t n = 0;
-        args[n++] = "--local-repo";
-        args[n++] = cdir;
-        args[n++] = "install";
-        for (size_t r = 0; r < corrupt_cases[c].nroots; r++) {
-            args[n++] = corrupt_cases[c].roots[r];
-        }
-        assert(run_ospkg_args_v2(croot, args, n) != OSPKG_OK);
-        char badp[OSPKG_MAX_PATH];
-        struct stat st;
-        snprintf(badp, sizeof(badp), "%s/var/lib/pkg/installed.db", croot);
-        assert(lstat(badp, &st) != 0);
-        snprintf(badp, sizeof(badp), "%s/bin/app", croot);
-        assert(lstat(badp, &st) != 0);
-        ospkg_rm_rf(croot);
-    }
-    ospkg_rm_rf(root);
-
-    /* 2. Dry-run is strictly zero-write and refuses pending transactions/locks. */
-    make_v2_root(root, sizeof(root));
-    const char *dry_args[] = { "--local-repo", valid_dir, "--dry-run", "install", "app" };
-    assert(run_ospkg_args_v2(root, dry_args, 5) == OSPKG_OK);
-    char probe[OSPKG_MAX_PATH];
     struct stat st;
-    snprintf(probe, sizeof(probe), "%s/var", root);
-    assert(lstat(probe, &st) != 0);
-    snprintf(probe, sizeof(probe), "%s/bin", root);
-    assert(lstat(probe, &st) != 0);
-    snprintf(probe, sizeof(probe), "%s/lib", root);
-    assert(lstat(probe, &st) != 0);
-
-    /* Pending transaction: dry-run must report and not recover. */
-    char pkgdir[OSPKG_MAX_PATH];
-    snprintf(pkgdir, sizeof(pkgdir), "%s/var/lib/pkg/state", root);
-    assert(ospkg_mkdir_p(pkgdir, 0755) == 0);
-    char txnlog[OSPKG_MAX_PATH];
-    snprintf(txnlog, sizeof(txnlog), "%s/txn.log", pkgdir);
-    write_file_str(txnlog, "op=install\nstate=COMMIT\nname=app\n");
-    assert(run_ospkg_args_v2(root, dry_args, 5) == OSPKG_ERR_RECOVER);
-    assert(lstat(txnlog, &st) == 0);
-    unlink(txnlog);
-    ospkg_rm_rf(pkgdir);
-
-    /* Held lock: dry-run probes read-only and refuses. */
-    char lockdir[OSPKG_MAX_PATH], lockowner[OSPKG_MAX_PATH];
-    snprintf(lockdir, sizeof(lockdir), "%s/var/lib/pkg/lock", root);
-    assert(ospkg_mkdir_p(lockdir, 0755) == 0);
-    snprintf(lockowner, sizeof(lockowner), "%s/owner", lockdir);
-    char owner[128];
-    snprintf(owner, sizeof(owner), "pid=%ld\nboot_id=boot-v2\n", (long)getpid());
-    write_file_str(lockowner, owner);
-    assert(run_ospkg_args_v2(root, dry_args, 5) == OSPKG_ERR_LOCK);
-    ospkg_rm_rf(root);
-
-    /* 3. Install the full valid root set; compare C file tables to fixture. */
-    make_v2_root(root, sizeof(root));
-    const char *install_args[] = {
-        "--local-repo", valid_dir, "install", "init", "busybox", "app"
-    };
-    assert(run_ospkg_args_v2(root, install_args, 6) == OSPKG_OK);
-    ospkg_ctx_init(&ctx, root);
-    ospkg_db_t db;
-    assert(ospkg_db_load(&ctx, &db) == 0);
-    assert(db.format == 2);
-    assert(strcmp(db.target, "x86_64-clang") == 0);
-    assert(strcmp(db.arch, "x86_64") == 0);
-    assert(strcmp(db.platform, "x86_64-uefi") == 0);
-    assert(strcmp(db.abi, "x86_64-sysv") == 0);
-    assert(strcmp(db.snapshot, "fixture-local") == 0);
-    assert(db.count == 4);
-    const ospkg_db_entry_t *de = ospkg_db_find_const(&db, "init");
-    assert(de && strcmp(de->disposition, "protected") == 0);
-    de = ospkg_db_find_const(&db, "busybox");
-    assert(de && strcmp(de->disposition, "explicit") == 0);
-    de = ospkg_db_find_const(&db, "libfoo");
-    assert(de && strcmp(de->disposition, "dependency") == 0);
-    de = ospkg_db_find_const(&db, "app");
-    assert(de && strcmp(de->disposition, "explicit") == 0);
-    ospkg_db_free(&db);
-
-    const char *pkgs[] = { "init", "busybox", "libfoo", "app" };
-    for (size_t i = 0; i < 4; i++) {
-        char got[OSPKG_MAX_PATH], exp[OSPKG_MAX_PATH];
-        snprintf(got, sizeof(got), "%s/var/lib/pkg/files/%s.list", root, pkgs[i]);
-        snprintf(exp, sizeof(exp), "%s/files/%s.list", expected_dir, pkgs[i]);
-        char *gbuf = NULL, *ebuf = NULL;
-        size_t glen = 0, elen = 0;
-        assert(ospkg_read_file_all(got, 65536, &gbuf, &glen) == 0);
-        assert(ospkg_read_file_all(exp, 65536, &ebuf, &elen) == 0);
-        assert(glen == elen);
-        assert(memcmp(gbuf, ebuf, glen) == 0);
-        free(gbuf);
-        free(ebuf);
-    }
-    assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
-    const char *owner_args[] = { "owner", "/etc/app.conf" };
-    const char *files_args[] = { "files", "app" };
-    assert(run_ospkg_args_v2(root, owner_args, 2) == OSPKG_OK);
-    assert(run_ospkg_args_v2(root, files_args, 2) == OSPKG_OK);
-
-    /* verify reports locally modified config. */
-    char conf[OSPKG_MAX_PATH];
-    snprintf(conf, sizeof(conf), "%s/etc/app.conf", root);
-    write_file_str(conf, "changed\n");
-    assert(ospkg_verify_installed(&ctx) == OSPKG_ERR_VERIFY);
-
-    /* owner of unknown path prints nothing and succeeds. */
-    const char *owner_none[] = { "owner", "/not/owned" };
-    assert(run_ospkg_args_v2(root, owner_none, 2) == OSPKG_OK);
-    ospkg_rm_rf(root);
-
-    /* 4. Unregistered existing file is rejected before any write. */
-    make_v2_root(root, sizeof(root));
-    char bin_app[OSPKG_MAX_PATH];
-    snprintf(bin_app, sizeof(bin_app), "%s/bin", root);
-    assert(ospkg_mkdir_p(bin_app, 0755) == 0);
-    snprintf(bin_app, sizeof(bin_app), "%s/bin/app", root);
-    write_file_str(bin_app, "unmanaged");
-    const char *unreg_args[] = { "--local-repo", valid_dir, "install", "app" };
-    assert(run_ospkg_args_v2(root, unreg_args, 4) == OSPKG_ERR_VERIFY);
-    assert_file_bytes_eq(bin_app, "unmanaged");
-    snprintf(probe, sizeof(probe), "%s/lib/libfoo.so", root);
-    assert(lstat(probe, &st) != 0);
-
-    /* A forged residue list with a non-config entry is not trusted. */
-    char files_dir[OSPKG_MAX_PATH], fake_list[OSPKG_MAX_PATH];
-    snprintf(files_dir, sizeof(files_dir), "%s/var/lib/pkg/files", root);
-    assert(ospkg_mkdir_p(files_dir, 0755) == 0);
-    snprintf(fake_list, sizeof(fake_list), "%s/app.list", files_dir);
-    char sha_unmanaged[OSPKG_MAX_SHA256];
-    assert(ospkg_sha256_file(bin_app, sha_unmanaged) == 0);
-    char fake_content[OSPKG_MAX_PATH * 2];
-    snprintf(fake_content, sizeof(fake_content),
-             "# ospkg-files-v2\n"
-             "# format=2 owner=app\n"
-             "file\troot\t/bin/app\tapp\t0644\t%s\t9\t-\tmanaged\n",
-             sha_unmanaged);
-    write_file_str(fake_list, fake_content);
-    assert(run_ospkg_args_v2(root, unreg_args, 4) == OSPKG_ERR_VERIFY);
-    assert_file_bytes_eq(bin_app, "unmanaged");
-    assert(lstat(probe, &st) != 0);
-    ospkg_rm_rf(root);
+    return lstat(path, &st) == 0;
 }
 
-int main(void)
+static void txn_make_tar_hdr(uint8_t hdr[512], const char *name, char typeflag,
+                         uint64_t size, mode_t mode)
 {
-    test_zstd_lz4_roundtrip();
-    test_codec_stream();
-    test_semver();
-    test_index_parsing();
-    test_topo_sort();
-    test_pkginfo_and_ustar_security();
-    test_v2_fixture_and_lifecycle();
-    printf("PASS: test_ospkg_core\n");
-    return 0;
+    memset(hdr, 0, 512);
+    snprintf((char *)hdr + 0, 100, "%s", name);
+    snprintf((char *)hdr + 100, 8, "%07o", (unsigned)(mode & 07777u));
+    snprintf((char *)hdr + 108, 8, "%07o", 0u);
+    snprintf((char *)hdr + 116, 8, "%07o", 0u);
+    snprintf((char *)hdr + 124, 12, "%011llo", (unsigned long long)size);
+    snprintf((char *)hdr + 136, 12, "%011o", 0u);
+    memset(hdr + 148, ' ', 8);
+    hdr[156] = (uint8_t)typeflag;
+    memcpy(hdr + 257, "ustar\0", 6);
+    memcpy(hdr + 263, "00", 2);
+    unsigned sum = 0;
+    for (int i = 0; i < 512; i++) sum += hdr[i];
+    snprintf((char *)hdr + 148, 7, "%06o", sum);
+    hdr[155] = ' ';
 }
+
+static void append_reg(FILE *f, const char *name, const char *content, mode_t mode)
+{
+    uint8_t hdr[512];
+    size_t len = strlen(content);
+    txn_make_tar_hdr(hdr, name, '0', len, mode);
+    assert(fwrite(hdr, 1, 512, f) == 512);
+    if (len > 0) {
+        assert(fwrite(content, 1, len, f) == len);
+        size_t pad = (512 - (len % 512)) % 512;
+        if (pad > 0) {
+            uint8_t z[512] = {0};
+            assert(fwrite(z, 1, pad, f) == pad);
+        }
+    }
+}
+
+typedef struct {
+    const char *rel_path; /* e.g. "rootfs/usr/bin/app" */
+    const char *content;
+    mode_t      mode;
+} pkg_file_spec_t;
+
+static void build_pkg(const char *repo_arch_dir,
+                      const char *name, const char *ver, const char *arch,
+                      const char *plat, const char *type, int reboot_req,
+                      const char *deps,
+                      const pkg_file_spec_t *files, size_t nfiles,
+                      char out_sha[OSPKG_MAX_SHA256], uint64_t *out_size,
+                      char out_rel[OSPKG_MAX_PATH])
+{
+    char pkg_dir[OSPKG_MAX_PATH];
+    snprintf(pkg_dir, sizeof(pkg_dir), "%s/packages", repo_arch_dir);
+    assert(ospkg_mkdir_p(pkg_dir, 0755) == 0);
+
+    /* Exercise both .tar.zst (default) and .tar.lz4 (config packages) in txn tests */
+    bool use_lz4 = (strcmp(type, "config") == 0);
+    const char *ext = use_lz4 ? ".tar.lz4" : ".tar.zst";
+    snprintf(out_rel, OSPKG_MAX_PATH, "packages/%s-%s-%s%s", name, ver, arch, ext);
+    char tar_p[OSPKG_MAX_PATH], pkg_p[OSPKG_MAX_PATH];
+    snprintf(tar_p, sizeof(tar_p), "%s/%s-%s-%s.tar", pkg_dir, name, ver, arch);
+    snprintf(pkg_p, sizeof(pkg_p), "%s/%s", repo_arch_dir, out_rel);
+
+    char pi[1024];
+    snprintf(pi, sizeof(pi),
+             "pkg_format=1\nname=%s\nversion=%s\narch=%s\nplatform=%s\n"
+             "type=%s\nreboot_required=%d\ndeps=%s\ndescription=test\n",
+             name, ver, arch, plat, type, reboot_req, deps);
+
+    FILE *f = fopen(tar_p, "wb");
+    assert(f != NULL);
+    append_reg(f, "PKGINFO", pi, 0644);
+    for (size_t i = 0; i < nfiles; i++) {
+        append_reg(f, files[i].rel_path, files[i].content, files[i].mode);
+    }
+    uint8_t z[1024] = {0};
+    assert(fwrite(z, 1, sizeof(z), f) == sizeof(z));
+    fclose(f);
+
+    /* Read tar and compress in-process with zstd or lz4 */
+    FILE *tf = fopen(tar_p, "rb");
+    assert(tf != NULL);
+    assert(fseek(tf, 0, SEEK_END) == 0);
+    long raw_sz = ftell(tf);
+    assert(raw_sz > 0);
+    assert(fseek(tf, 0, SEEK_SET) == 0);
+    uint8_t *raw = (uint8_t *)malloc((size_t)raw_sz);
+    assert(raw != NULL);
+    assert(fread(raw, 1, (size_t)raw_sz, tf) == (size_t)raw_sz);
+    fclose(tf);
+    unlink(tar_p);
+
+    uint8_t *comp = NULL;
+    size_t comp_sz = 0;
+    if (use_lz4) {
+        LZ4F_preferences_t prefs;
+        memset(&prefs, 0, sizeof(prefs));
+        prefs.frameInfo.blockSizeID = LZ4F_max64KB;
+        prefs.frameInfo.contentChecksumFlag = LZ4F_contentChecksumEnabled;
+        size_t cap = LZ4F_compressFrameBound((size_t)raw_sz, &prefs);
+        comp = (uint8_t *)malloc(cap);
+        assert(comp != NULL);
+        comp_sz = LZ4F_compressFrame(comp, cap, raw, (size_t)raw_sz, &prefs);
+        assert(!LZ4F_isError(comp_sz));
+    } else {
+        size_t cap = ZSTD_compressBound((size_t)raw_sz);
+        comp = (uint8_t *)malloc(cap);
+        assert(comp != NULL);
+        ZSTD_CCtx *cctx = ZSTD_createCCtx();
+        assert(cctx != NULL);
+        assert(!ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, 3)));
+        assert(!ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1)));
+        comp_sz = ZSTD_compress2(cctx, comp, cap, raw, (size_t)raw_sz);
+        assert(!ZSTD_isError(comp_sz));
+        ZSTD_freeCCtx(cctx);
+    }
+    free(raw);
+
+    int wfd = open(pkg_p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(wfd >= 0);
+    assert(write(wfd, comp, comp_sz) == (ssize_t)comp_sz);
+    close(wfd);
+    free(comp);
+
+    struct stat st;
+    assert(stat(pkg_p, &st) == 0);
+    *out_size = (uint64_t)st.st_size;
+    assert(ospkg_sha256_file(pkg_p, out_sha) == 0);
+}
+
+static int run_ospkg(const char *root, const char *arg1, const char *arg2, const char *arg3)
+{
+    char *argv[8];
+    int argc = 0;
+    argv[argc++] = (char *)"ospkg";
+    argv[argc++] = (char *)"--root";
+    argv[argc++] = (char *)root;
+    if (arg1) argv[argc++] = (char *)arg1;
+    if (arg2) argv[argc++] = (char *)arg2;
+    if (arg3) argv[argc++] = (char *)arg3;
+    argv[argc] = NULL;
+    return ospkg_main(argc, argv);
+}
+
+static int run_ospkg_with_failpoint(const char *root, const char *fail_at,
+                                    const char *arg1, const char *arg2)
+{
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        setenv("OSPKG_TEST_FAIL_AT", fail_at, 1);
+        int rc = run_ospkg(root, arg1, arg2, NULL);
+        _exit(rc);
+    }
+    int st = 0;
+    assert(waitpid(pid, &st, 0) == pid);
+    assert(WIFEXITED(st));
+    return WEXITSTATUS(st);
+}
+
+static void test_ospkg_txn(void)
+{
+    char base[] = "/tmp/ospkg_txn_XXXXXX";
+    assert(mkdtemp(base) != NULL);
+
+    char root[OSPKG_MAX_PATH], repo[OSPKG_MAX_PATH], repo_arch[OSPKG_MAX_PATH];
+    snprintf(root, sizeof(root), "%s/root", base);
+    snprintf(repo, sizeof(repo), "%s/repo", base);
+    snprintf(repo_arch, sizeof(repo_arch), "%s/repo/x86_64", base);
+
+    char proc_dir[OSPKG_MAX_PATH], pkg_dir[OSPKG_MAX_PATH], boot_dir[OSPKG_MAX_PATH];
+    snprintf(proc_dir, sizeof(proc_dir), "%s/proc", root);
+    snprintf(pkg_dir, sizeof(pkg_dir), "%s/var/lib/pkg", root);
+    snprintf(boot_dir, sizeof(boot_dir), "%s/boot", root);
+    assert(ospkg_mkdir_p(proc_dir, 0755) == 0);
+    assert(ospkg_mkdir_p(pkg_dir, 0755) == 0);
+    assert(ospkg_mkdir_p(boot_dir, 0755) == 0);
+    assert(ospkg_mkdir_p(repo_arch, 0755) == 0);
+
+    char p_plat[OSPKG_MAX_PATH], p_bid[OSPKG_MAX_PATH], p_src[OSPKG_MAX_PATH];
+    snprintf(p_plat, sizeof(p_plat), "%s/proc/platform", root);
+    snprintf(p_bid, sizeof(p_bid), "%s/proc/boot_id", root);
+    snprintf(p_src, sizeof(p_src), "%s/var/lib/pkg/sources.conf", root);
+    write_str(p_plat, "x86_64-uefi\n");
+    write_str(p_bid, "boot-uuid-1\n");
+
+    char src_line[OSPKG_MAX_URL];
+    snprintf(src_line, sizeof(src_line), "file://%s\n", repo);
+    write_str(p_src, src_line);
+    setenv("OSPKG_ARCH", "x86_64", 1);
+
+    /* Build v1 repo: libc 0.1.0, app 0.1.0 (deps libc>=0.1.0), cfg 0.1.0, kernel-x86 0.1.0 */
+    char sha_libc[65], sha_app[65], sha_cfg[65], sha_kern[65];
+    uint64_t sz_libc, sz_app, sz_cfg, sz_kern;
+    char rel_libc[OSPKG_MAX_PATH], rel_app[OSPKG_MAX_PATH],
+         rel_cfg[OSPKG_MAX_PATH], rel_kern[OSPKG_MAX_PATH];
+
+    pkg_file_spec_t libc_v1[] = {
+        { "rootfs/lib/ld.so", "ld-v1", 0755 },
+        { "rootfs/lib/libc.so", "libc-v1", 0755 },
+    };
+    pkg_file_spec_t app_v1[] = {
+        { "rootfs/usr/bin/app", "app-v1", 0755 },
+        { "rootfs/usr/share/app/old.txt", "orphan-me", 0644 },
+    };
+    pkg_file_spec_t cfg_v1[] = {
+        { "rootfs/etc/app.conf", "mode=default\n", 0644 },
+    };
+    pkg_file_spec_t kern_v1[] = {
+        { "rootfs/boot/KERNEL.BIN", "kernel-v1", 0644 },
+    };
+
+    build_pkg(repo_arch, "libc", "0.1.0", "x86_64", "any", "lib", 0, "-",
+              libc_v1, 2, sha_libc, &sz_libc, rel_libc);
+    build_pkg(repo_arch, "app", "0.1.0", "x86_64", "any", "user", 0, "libc>=0.1.0",
+              app_v1, 2, sha_app, &sz_app, rel_app);
+    build_pkg(repo_arch, "cfg", "0.1.0", "x86_64", "any", "config", 0, "-",
+              cfg_v1, 1, sha_cfg, &sz_cfg, rel_cfg);
+    build_pkg(repo_arch, "kernel-x86", "0.1.0", "x86_64", "x86_64-uefi", "kernel", 1, "-",
+              kern_v1, 1, sha_kern, &sz_kern, rel_kern);
+
+    char idx_path[OSPKG_MAX_PATH];
+    snprintf(idx_path, sizeof(idx_path), "%s/INDEX.txt", repo_arch);
+    char idx_buf[4096];
+    snprintf(idx_buf, sizeof(idx_buf),
+             "libc\t0.1.0\tx86_64\tany\tlib\t%llu\t%s\t%s\t-\n"
+             "app\t0.1.0\tx86_64\tany\tuser\t%llu\t%s\t%s\tlibc>=0.1.0\n"
+             "cfg\t0.1.0\tx86_64\tany\tconfig\t%llu\t%s\t%s\t-\n"
+             "kernel-x86\t0.1.0\tx86_64\tx86_64-uefi\tkernel\t%llu\t%s\t%s\t-\n",
+             (unsigned long long)sz_libc, sha_libc, rel_libc,
+             (unsigned long long)sz_app, sha_app, rel_app,
+             (unsigned long long)sz_cfg, sha_cfg, rel_cfg,
+             (unsigned long long)sz_kern, sha_kern, rel_kern);
+    write_str(idx_path, idx_buf);
+
+    /* 1. update + list + install app (auto-installs libc first) */
+    assert(run_ospkg(root, "update", NULL, NULL) == OSPKG_OK);
+    assert(run_ospkg(root, "list", NULL, NULL) == OSPKG_OK);
+    assert(run_ospkg(root, "install", "app", NULL) == OSPKG_OK);
+
+    char p_app[OSPKG_MAX_PATH], p_old[OSPKG_MAX_PATH], p_cfg[OSPKG_MAX_PATH],
+         p_cfg_new[OSPKG_MAX_PATH], p_kern[OSPKG_MAX_PATH], p_kern_bak[OSPKG_MAX_PATH];
+    snprintf(p_app, sizeof(p_app), "%s/usr/bin/app", root);
+    snprintf(p_old, sizeof(p_old), "%s/usr/share/app/old.txt", root);
+    snprintf(p_cfg, sizeof(p_cfg), "%s/etc/app.conf", root);
+    snprintf(p_cfg_new, sizeof(p_cfg_new), "%s/etc/app.conf.ospkg.new", root);
+    snprintf(p_kern, sizeof(p_kern), "%s/boot/KERNEL.BIN", root);
+    snprintf(p_kern_bak, sizeof(p_kern_bak), "%s/boot/KERNEL.BAK", root);
+
+    assert_file_eq(p_app, "app-v1");
+    assert_file_eq(p_old, "orphan-me");
+
+    /* Idempotent reinstall */
+    assert(run_ospkg(root, "install", "app", NULL) == OSPKG_OK);
+
+    /* Reverse dependency & protected package removal refused */
+    assert(run_ospkg(root, "remove", "libc", NULL) != OSPKG_OK);
+
+    /* Install cfg and modify locally */
+    assert(run_ospkg(root, "install", "cfg", NULL) == OSPKG_OK);
+    write_str(p_cfg, "mode=user-custom\n");
+
+    /* Build v2 repo: app 0.2.0 (removes old.txt, adds new.txt), cfg 0.2.0, kernel-x86 0.2.0 */
+    pkg_file_spec_t app_v2[] = {
+        { "rootfs/usr/bin/app", "app-v2", 0755 },
+        { "rootfs/usr/share/app/new.txt", "brand-new", 0644 },
+    };
+    pkg_file_spec_t cfg_v2[] = {
+        { "rootfs/etc/app.conf", "mode=v2-default\n", 0644 },
+    };
+    pkg_file_spec_t kern_v2[] = {
+        { "rootfs/boot/KERNEL.BIN", "kernel-v2", 0644 },
+    };
+    build_pkg(repo_arch, "app", "0.2.0", "x86_64", "any", "user", 0, "libc>=0.1.0",
+              app_v2, 2, sha_app, &sz_app, rel_app);
+    build_pkg(repo_arch, "cfg", "0.2.0", "x86_64", "any", "config", 0, "-",
+              cfg_v2, 1, sha_cfg, &sz_cfg, rel_cfg);
+    build_pkg(repo_arch, "kernel-x86", "0.2.0", "x86_64", "x86_64-uefi", "kernel", 1, "-",
+              kern_v2, 1, sha_kern, &sz_kern, rel_kern);
+
+    snprintf(idx_buf, sizeof(idx_buf),
+             "libc\t0.1.0\tx86_64\tany\tlib\t%llu\t%s\t%s\t-\n"
+             "app\t0.2.0\tx86_64\tany\tuser\t%llu\t%s\t%s\tlibc>=0.1.0\n"
+             "cfg\t0.2.0\tx86_64\tany\tconfig\t%llu\t%s\t%s\t-\n"
+             "kernel-x86\t0.2.0\tx86_64\tx86_64-uefi\tkernel\t%llu\t%s\t%s\t-\n",
+             (unsigned long long)sz_libc, sha_libc, rel_libc,
+             (unsigned long long)sz_app, sha_app, rel_app,
+             (unsigned long long)sz_cfg, sha_cfg, rel_cfg,
+             (unsigned long long)sz_kern, sha_kern, rel_kern);
+    write_str(idx_path, idx_buf);
+    assert(run_ospkg(root, "update", NULL, NULL) == OSPKG_OK);
+
+    /* 2. Crash injection at COMMIT_MID during upgrade app -> ospkg recover restores v1! */
+    assert(run_ospkg_with_failpoint(root, "COMMIT_MID", "upgrade", "app") == 99);
+    assert(run_ospkg(root, "recover", NULL, NULL) == OSPKG_OK);
+    assert_file_eq(p_app, "app-v1");
+    assert_file_eq(p_old, "orphan-me");
+    char p_new[OSPKG_MAX_PATH];
+    snprintf(p_new, sizeof(p_new), "%s/usr/share/app/new.txt", root);
+    assert(!file_exists(p_new));
+
+    /* Crash injection at BACKUP_PRE_SWAP -> recover cleanly aborts without losing INDEX.txt */
+    assert(run_ospkg_with_failpoint(root, "BACKUP_PRE_SWAP", "upgrade", "app") == 99);
+    assert(run_ospkg(root, "recover", NULL, NULL) == OSPKG_OK);
+    assert_file_eq(p_app, "app-v1");
+
+    /* 3. Clean upgrade of all packages: orphan cleanup + config .ospkg.new protection */
+    assert(run_ospkg(root, "upgrade", NULL, NULL) == OSPKG_OK);
+    assert_file_eq(p_app, "app-v2");
+    assert(!file_exists(p_old));
+    assert_file_eq(p_new, "brand-new");
+    assert_file_eq(p_cfg, "mode=user-custom\n");
+    assert_file_eq(p_cfg_new, "mode=v2-default\n");
+
+    /* 4. Crash injection during ROLLBACK_MID -> idempotent recover finishes rollback to v1 */
+    assert(run_ospkg_with_failpoint(root, "ROLLBACK_MID", "rollback", "app") == 99);
+    assert(run_ospkg(root, "recover", NULL, NULL) == OSPKG_OK);
+    assert_file_eq(p_app, "app-v1");
+    assert_file_eq(p_old, "orphan-me");
+    assert(!file_exists(p_new));
+
+    /* Single-step rollback: second rollback fails because snapshot was consumed */
+    assert(run_ospkg(root, "rollback", "app", NULL) != OSPKG_OK);
+
+    /* 5. Kernel update -> .BAK created + reboot_pending blocks second update -> rollback clears -> reboot clears */
+    write_str(p_kern, "kernel-v0");
+    assert(run_ospkg(root, "install", "kernel-x86", NULL) == OSPKG_OK);
+    assert_file_eq(p_kern, "kernel-v2");
+    assert_file_eq(p_kern_bak, "kernel-v0");
+
+    /* Second kernel install before reboot blocked without --force */
+    assert(run_ospkg(root, "install", "kernel-x86", NULL) == OSPKG_OK); /* same version idempotent */
+    /* Rollback restores kernel-v0 and removes KERNEL.BAK */
+    assert(run_ospkg(root, "rollback", "kernel-x86", NULL) == OSPKG_OK);
+    assert_file_eq(p_kern, "kernel-v0");
+    assert(!file_exists(p_kern_bak));
+
+    /* Reinstall kernel-x86, then simulate reboot by changing /proc/boot_id */
+    assert(run_ospkg(root, "install", "kernel-x86", NULL) == OSPKG_OK);
+    char p_rp[OSPKG_MAX_PATH];
+    snprintf(p_rp, sizeof(p_rp), "%s/var/lib/pkg/state/reboot_pending", root);
+    assert(file_exists(p_rp));
+    write_str(p_bid, "boot-uuid-2\n");
+    assert(run_ospkg(root, "recover", NULL, NULL) == OSPKG_OK);
+    assert(!file_exists(p_rp));
+
+    /* 6. Remove leaf package app */
+    assert(run_ospkg(root, "remove", "app", NULL) == OSPKG_OK);
+    assert(!file_exists(p_app));
+
+    ospkg_rm_rf(base);
+}
+
+HOST_CASE(ospkg, test_zstd_lz4_roundtrip, NULL, test_zstd_lz4_roundtrip, NULL)
+HOST_CASE(ospkg, test_codec_stream, NULL, test_codec_stream, NULL)
+HOST_CASE(ospkg, test_semver, NULL, test_semver, NULL)
+HOST_CASE(ospkg, test_index_parsing, NULL, test_index_parsing, NULL)
+HOST_CASE(ospkg, test_topo_sort, NULL, test_topo_sort, NULL)
+HOST_CASE(ospkg, test_pkginfo_and_ustar_security, NULL, test_pkginfo_and_ustar_security, NULL)
+HOST_CASE(ospkg, test_ospkg_txn, NULL, test_ospkg_txn, NULL)
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

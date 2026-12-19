@@ -9614,37 +9614,27 @@
       "requires": []
     },
     {
-      "id": "test_ospkg_core",
+      "id": "test_ospkg_suite",
       "layer": "host",
       "subsystem": "userland",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [
-        "user.ospkg.core"
-      ],
-      "link": "ospkg",
-      "source": "hosttests/cases/test_ospkg_core.c",
-      "subject": "ospkg",
-      "scope": "ospkg",
-      "requires": [
-        "package:mbedtls",
-        "package:zstd",
-        "package:lz4"
-      ]
-    },
-    {
-      "id": "test_ospkg_txn",
-      "layer": "host",
-      "subsystem": "userland",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
+        "user.ospkg.core",
         "user.ospkg.txn"
       ],
       "link": "ospkg",
-      "source": "hosttests/cases/test_ospkg_txn.c",
+      "subcases": [
+        "test_zstd_lz4_roundtrip",
+        "test_codec_stream",
+        "test_semver",
+        "test_index_parsing",
+        "test_topo_sort",
+        "test_pkginfo_and_ustar_security",
+        "test_ospkg_txn"
+      ],
+      "source": "hosttests/cases/test_ospkg_suite.c",
       "subject": "ospkg",
       "scope": "ospkg",
       "requires": [

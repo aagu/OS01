@@ -330,16 +330,10 @@ $(TEST_BLD)/test_netmodeltest_probe.o: $(TEST_CASES)/test_netmodeltest_probe.c
 $(TEST_BLD)/test_netmodeltest_probe.elf: $(TEST_BLD)/test_netmodeltest_probe.o $(LINK_GROUP_netmodeltest-probe)
 	$(HOST_CC) $(LINK_LDFLAGS_netmodeltest-probe) -o $@ $^
 
-$(TEST_BLD)/test_ospkg_core.o: $(TEST_CASES)/test_ospkg_core.c
+$(TEST_BLD)/test_ospkg_suite.o: $(TEST_CASES)/test_ospkg_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ospkg)),$(LINK_CFLAGS_ospkg),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_ospkg_core.elf: $(TEST_BLD)/test_ospkg_core.o $(LINK_GROUP_ospkg)
-	$(HOST_CC) $(LINK_LDFLAGS_ospkg) -o $@ $^
-
-$(TEST_BLD)/test_ospkg_txn.o: $(TEST_CASES)/test_ospkg_txn.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ospkg)),$(LINK_CFLAGS_ospkg),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_ospkg_txn.elf: $(TEST_BLD)/test_ospkg_txn.o $(LINK_GROUP_ospkg)
+$(TEST_BLD)/test_ospkg_suite.elf: $(TEST_BLD)/test_ospkg_suite.o $(LINK_GROUP_ospkg)
 	$(HOST_CC) $(LINK_LDFLAGS_ospkg) -o $@ $^
 
 $(TEST_BLD)/test_pci_extended_config_suite.o: $(TEST_CASES)/test_pci_extended_config_suite.c
