@@ -579,10 +579,8 @@ jobs:
               }
             fi
           ) || true
-          make PROFILE=aarch64-clang test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner || exit 1
-
-      - name: AArch64 AP scheduler P2 wakeup
-        run: make PROFILE=aarch64-clang test-aarch64 MODE=sched-wake
+      - name: AArch64 AP scheduler fatal-owner + P2 wakeup
+        run: make PROFILE=aarch64-clang test-aarch64 MODE=sched-aux
 
       - name: AArch64 per-CPU tick accounting
         # The dedicated sched-tick variant (KERNEL_VARIANT=sched-tick):
