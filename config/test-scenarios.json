@@ -3537,7 +3537,7 @@
       "owner": "host",
       "component": "terminal",
       "behavior": "terminal",
-      "trigger": "host runner invokes test_terminal_core.elf",
+      "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
         "test_terminal_core passes all internal assertions"
       ],
@@ -3546,8 +3546,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_terminal_core.c",
-        "selector": "test_terminal_core",
+        "source": "hosttests/cases/test_terminal_suite.c",
+        "selector": "test_terminal_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [
@@ -3569,7 +3569,7 @@
       "owner": "host",
       "component": "terminal",
       "behavior": "terminal",
-      "trigger": "host runner invokes test_terminal_display.elf",
+      "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
         "test_terminal_display passes all internal assertions"
       ],
@@ -3578,8 +3578,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_terminal_display.c",
-        "selector": "test_terminal_display",
+        "source": "hosttests/cases/test_terminal_suite.c",
+        "selector": "test_terminal_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [
@@ -3601,7 +3601,7 @@
       "owner": "host",
       "component": "terminal",
       "behavior": "terminal",
-      "trigger": "host runner invokes test_terminal_render.elf",
+      "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
         "test_terminal_render passes all internal assertions"
       ],
@@ -3610,8 +3610,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_terminal_render.c",
-        "selector": "test_terminal_render",
+        "source": "hosttests/cases/test_terminal_suite.c",
+        "selector": "test_terminal_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [
@@ -12025,7 +12025,7 @@
       "owner": "host",
       "component": "gui",
       "behavior": "terminal",
-      "trigger": "host runner invokes test_terminal_wm.elf",
+      "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
         "test_terminal_wm passes all key translation, double-buffered surface rendering, cursor, alt-screen, scroll, and two-phase resize OOM assertions"
       ],
@@ -12034,8 +12034,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_terminal_wm.c",
-        "selector": "test_terminal_wm",
+        "source": "hosttests/cases/test_terminal_suite.c",
+        "selector": "test_terminal_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

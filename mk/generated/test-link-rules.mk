@@ -1308,29 +1308,11 @@ $(TEST_BLD)/test_syscall_dispatch.o: $(TEST_CASES)/test_syscall_dispatch.c
 $(TEST_BLD)/test_syscall_dispatch.elf: $(TEST_BLD)/test_syscall_dispatch.o $(LINK_GROUP_syscall-dispatch)
 	$(HOST_CC) $(LINK_LDFLAGS_syscall-dispatch) -o $@ $^
 
-$(TEST_BLD)/test_terminal_core.o: $(TEST_CASES)/test_terminal_core.c
+$(TEST_BLD)/test_terminal_suite.o: $(TEST_CASES)/test_terminal_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-core)),$(LINK_CFLAGS_terminal-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_terminal_core.elf: $(TEST_BLD)/test_terminal_core.o $(LINK_GROUP_terminal-core)
-	$(HOST_CC) $(LINK_LDFLAGS_terminal-core) -o $@ $^
-
-$(TEST_BLD)/test_terminal_display.o: $(TEST_CASES)/test_terminal_display.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-display)),$(LINK_CFLAGS_terminal-display),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_terminal_display.elf: $(TEST_BLD)/test_terminal_display.o $(LINK_GROUP_terminal-display)
-	$(HOST_CC) $(LINK_LDFLAGS_terminal-display) -o $@ $^
-
-$(TEST_BLD)/test_terminal_render.o: $(TEST_CASES)/test_terminal_render.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-render)),$(LINK_CFLAGS_terminal-render),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_terminal_render.elf: $(TEST_BLD)/test_terminal_render.o $(LINK_GROUP_terminal-render)
-	$(HOST_CC) $(LINK_LDFLAGS_terminal-render) -o $@ $^
-
-$(TEST_BLD)/test_terminal_wm.o: $(TEST_CASES)/test_terminal_wm.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-wm)),$(LINK_CFLAGS_terminal-wm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_terminal_wm.elf: $(TEST_BLD)/test_terminal_wm.o $(LINK_GROUP_terminal-wm)
-	$(HOST_CC) $(LINK_LDFLAGS_terminal-wm) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-suite)),$(LINK_CFLAGS_terminal-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_terminal_suite.elf: $(TEST_BLD)/test_terminal_suite.o $(LINK_GROUP_terminal-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_terminal-suite) -o $@ $^
 
 $(TEST_BLD)/test_tetris_logic.o: $(TEST_CASES)/test_tetris_logic.c
 	@mkdir -p $(TEST_BLD)

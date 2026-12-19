@@ -7,10 +7,6 @@ $(TEST_BLD)/terminal_core.o: $(TESTS_DIR)/user/terminal/terminal_core.c
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -c $< -o $@
 
 
-# test_terminal_core — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_terminal-core = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/terminal
-LINK_GROUP_terminal-core = $(TEST_BLD)/terminal_core.o
-LINK_LDFLAGS_terminal-core = -Wl,--wrap=malloc
 
 
 # Terminal damage helper — shared by fullscreen and WM renderers
@@ -30,13 +26,6 @@ $(TEST_BLD)/terminal_render.o: $(TESTS_DIR)/user/terminal/terminal_render.c \
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -c $< -o $@
 
 
-# test_terminal_render — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_terminal-render = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx $(KERNEL_INC) -DREPO_ROOT=\"$(TESTS_DIR)\"
-LINK_GROUP_terminal-render = $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
-
-
-test-terminal-render: $(TEST_BLD)/test_terminal_render.elf
-	$<
 
 # Terminal display transaction test — REAL user/terminal/terminal_display.c with an
 # injected libgfx/FBIOGET_STATE backend; malloc is wrapped for ENOMEM injection.
@@ -53,10 +42,6 @@ $(TEST_BLD)/terminal_display.o: $(TESTS_DIR)/user/terminal/terminal_display.c \
 		-I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/user/common -c $< -o $@
 
 
-# test_terminal_display — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_terminal-display = $(GFX_CLIENT_HOST_CFLAGS) -I$(TEST_INC) -I$(TESTS_DIR)/user/terminal
-LINK_GROUP_terminal-display = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.o $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
-LINK_LDFLAGS_terminal-display = -Wl,--wrap=malloc
 
 
 
@@ -72,17 +57,13 @@ $(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
 
 
-# test_terminal_wm — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_terminal-wm = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include
-LINK_GROUP_terminal-wm = $(TEST_BLD)/terminal_key.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o
-LINK_LDFLAGS_terminal-wm = -Wl,--wrap=malloc
+# test_terminal_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_terminal-suite = $(GFX_CLIENT_HOST_CFLAGS) -I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libgui/include -DREPO_ROOT=\"$(TESTS_DIR)\"
+LINK_GROUP_terminal-suite = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.o $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_key.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_LDFLAGS_terminal-suite = -Wl,--wrap=malloc
 
-
-test-terminal-display: $(TEST_BLD)/test_terminal_core.elf $(TEST_BLD)/test_terminal_render.elf $(TEST_BLD)/test_terminal_display.elf $(TEST_BLD)/test_terminal_wm.elf
-	$(TEST_BLD)/test_terminal_core.elf
-	$(TEST_BLD)/test_terminal_render.elf
-	$(TEST_BLD)/test_terminal_display.elf
-	$(TEST_BLD)/test_terminal_wm.elf
+test-terminal-suite: $(TEST_BLD)/test_terminal_suite.elf
+	$<
 
 # ── User-space debug log facade (user/common/user_log.c) ────────────
 # The log_debug() facade the terminal's [term-present] / [term-probe]
