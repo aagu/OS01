@@ -1,10 +1,11 @@
 /* @os01-test
- * id: test_vfs_append
+ * id: test_fs_memfd_append_suite
  * layer: host
  * subsystem: fs
  * timing: strict
- * tier: nightly
- * scenarios: []
+ * tier: pr
+ * link: fs-memfd-append-suite
+ * scenarios: [fs.vfs.atomic_append, fs.tmpfs.memfd_seals]
  */
 /*
  * test_vfs_append.c — libc-completion Task T6: kernel atomic append.
@@ -55,6 +56,8 @@
 
 #include <fs/vfs.h>
 #include <fs/file.h>
+#include <stdint.h>
+#include <fs/tmpfs.h>
 #include <block/blockdev.h>
 #include <memory/uaccess.h>      /* UACCESS_BOUNCE_SIZE */
 
@@ -261,19 +264,19 @@ static const vfs_file_ops_t s_readonly_fops = {
 
 /* ── tmpfs section ──────────────────────────────────────────── */
 
-TEST_FUNC(test_append_two_independent_opens_tmpfs) {
+static void test_append_two_independent_opens_tmpfs(void) {
     vfs_init();
     assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
     append_two_independent_opens("/a.txt");
 }
 
-TEST_FUNC(test_append_shared_stale_offset_tmpfs) {
+static void test_append_shared_stale_offset_tmpfs(void) {
     vfs_init();
     assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
     append_shared_stale_offset("/a.txt");
 }
 
-TEST_FUNC(test_append_bounce_short_write_tmpfs) {
+static void test_append_bounce_short_write_tmpfs(void) {
     vfs_init();
     assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
 
@@ -314,7 +317,7 @@ TEST_FUNC(test_append_bounce_short_write_tmpfs) {
     close_vfs_file(f);
 }
 
-TEST_FUNC(test_append_efault_commits_nothing_tmpfs) {
+static void test_append_efault_commits_nothing_tmpfs(void) {
     vfs_init();
     assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
 
@@ -343,7 +346,7 @@ TEST_FUNC(test_append_efault_commits_nothing_tmpfs) {
     close_vfs_file(f);
 }
 
-TEST_FUNC(test_append_enomem_commits_nothing_tmpfs) {
+static void test_append_enomem_commits_nothing_tmpfs(void) {
     vfs_init();
     assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
 
@@ -370,7 +373,7 @@ TEST_FUNC(test_append_enomem_commits_nothing_tmpfs) {
     close_vfs_file(f);
 }
 
-TEST_FUNC(test_append_after_truncate_lands_at_zero_tmpfs) {
+static void test_append_after_truncate_lands_at_zero_tmpfs(void) {
     vfs_init();
     assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
 
@@ -396,7 +399,7 @@ TEST_FUNC(test_append_after_truncate_lands_at_zero_tmpfs) {
     close_vfs_file(f);
 }
 
-TEST_FUNC(test_append_dispatch_erofs_eopnotsupp_and_dev) {
+static void test_append_dispatch_erofs_eopnotsupp_and_dev(void) {
     vfs_init();
     assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
 
@@ -453,7 +456,7 @@ TEST_FUNC(test_append_dispatch_erofs_eopnotsupp_and_dev) {
 
 /* ── ext2 section ───────────────────────────────────────────── */
 
-TEST_FUNC(test_append_two_independent_opens_ext2) {
+static void test_append_two_independent_opens_ext2(void) {
     vfs_init();
     format_mock_ext2_disk();
     assert_eq(0, vfs_mount_fs("ext2", "/", &s_ram_block_dev, NULL));
@@ -463,7 +466,7 @@ TEST_FUNC(test_append_two_independent_opens_ext2) {
 
 /* ── FAT32 section ──────────────────────────────────────────── */
 
-TEST_FUNC(test_append_two_independent_opens_fat) {
+static void test_append_two_independent_opens_fat(void) {
     vfs_init();
     format_mock_fat32_disk();
     assert_eq(0, vfs_mount_fs("vfat", "/", &s_ram_block_dev, NULL));
@@ -471,20 +474,235 @@ TEST_FUNC(test_append_two_independent_opens_fat) {
     append_shared_stale_offset("/b.txt");
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_append_two_independent_opens_tmpfs),
-    TEST_ENTRY(test_append_shared_stale_offset_tmpfs),
-    TEST_ENTRY(test_append_bounce_short_write_tmpfs),
-    TEST_ENTRY(test_append_efault_commits_nothing_tmpfs),
-    TEST_ENTRY(test_append_enomem_commits_nothing_tmpfs),
-    TEST_ENTRY(test_append_after_truncate_lands_at_zero_tmpfs),
-    TEST_ENTRY(test_append_dispatch_erofs_eopnotsupp_and_dev),
-    TEST_ENTRY(test_append_two_independent_opens_ext2),
-    TEST_ENTRY(test_append_two_independent_opens_fat),
-TEST_LIST_END
 
-int main(void)
+/* ── memfd_seals cases (from test_memfd_seals.c) ── */
+static vfs_node_t *g_writable_node = NULL;
+static uint32_t g_writable_refs = 0;
+
+uint32_t shared_backing_writable_count(vfs_node_t *node)
 {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+    if (node && node == g_writable_node)
+        return g_writable_refs;
+    return 0;
 }
+
+static void init_vfs_once(void)
+{
+    static int inited = 0;
+    if (inited) return;
+    inited = 1;
+    vfs_init();
+    assert_eq(0, vfs_mount_fs("tmpfs", "/", NULL, NULL));
+}
+
+static file_t *wrap_node_file(vfs_node_t *node, int flags)
+{
+    file_t *f = file_alloc();
+    assert_not_null(f);
+    vfs_node_get(node);
+    f->type = FD_VFS;
+    f->node = node;
+    f->flags = flags;
+    f->offset = 0;
+    return f;
+}
+
+
+static void test_memfd_create_validation_and_default_seals(void)
+{
+    init_vfs_once();
+    vfs_node_t *n1 = NULL, *n2 = NULL;
+
+    /* Bad flags */
+    assert_eq(-EINVAL, tmpfs_memfd_create("bad", 0x8000u, &n1));
+    assert_null(n1);
+
+    /* Null name or out_node */
+    assert_eq(-EINVAL, tmpfs_memfd_create(NULL, 0, &n1));
+    assert_eq(-EINVAL, tmpfs_memfd_create("ok", 0, NULL));
+
+    /* Oversized name (> 249 bytes) */
+    char long_name[260];
+    memset(long_name, 'a', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = '\0';
+    assert_eq(-EINVAL, tmpfs_memfd_create(long_name, MFD_ALLOW_SEALING, &n1));
+
+    /* Without MFD_ALLOW_SEALING => default F_SEAL_SEAL */
+    assert_eq(0, tmpfs_memfd_create("noseal", MFD_CLOEXEC, &n1));
+    assert_not_null(n1);
+    uint32_t seals = 0;
+    assert_eq(0, tmpfs_memfd_get_seals(n1, &seals));
+    assert_eq(F_SEAL_SEAL, seals);
+    assert_eq(-EPERM, tmpfs_memfd_add_seals(n1, F_SEAL_SHRINK));
+
+    /* With MFD_ALLOW_SEALING => seals == 0 and distinct inode */
+    assert_eq(0, tmpfs_memfd_create("sealable", MFD_ALLOW_SEALING, &n2));
+    assert_not_null(n2);
+    assert_true(n1->ino != 0 && n2->ino != 0 && n1->ino != n2->ino);
+    assert_eq(0, tmpfs_memfd_get_seals(n2, &seals));
+    assert_eq(0u, seals);
+
+    /* Unknown seal bits rejected */
+    assert_eq(-EINVAL, tmpfs_memfd_add_seals(n2, 0x1000u));
+
+    vfs_node_put(n1);
+    vfs_node_put(n2);
+}
+
+static void test_memfd_non_memfd_tmpfs_rejects_seals(void)
+{
+    init_vfs_once();
+    vfs_node_t *regular = NULL;
+    assert_eq(0, vfs_create_file("/regular_tmpfs_file", "/", &regular));
+    assert_not_null(regular);
+
+    uint32_t seals = 0;
+    assert_eq(-EINVAL, tmpfs_memfd_get_seals(regular, &seals));
+    assert_eq(-EINVAL, tmpfs_memfd_add_seals(regular, F_SEAL_SHRINK));
+
+    vfs_node_put(regular);
+}
+
+static void test_memfd_seal_shrink_and_grow(void)
+{
+    init_vfs_once();
+    vfs_node_t *node = NULL;
+    assert_eq(0, tmpfs_memfd_create("sg", MFD_ALLOW_SEALING, &node));
+
+    file_t *f = wrap_node_file(node, O_RDWR);
+    const char payload[16] = "0123456789abcdef";
+    assert_eq(16, fd_write(f, payload, 16));
+    assert_eq(16u, node->size);
+
+    /* Add F_SEAL_SHRINK */
+    assert_eq(0, tmpfs_memfd_add_seals(node, F_SEAL_SHRINK));
+    assert_eq(-EPERM, vfs_truncate(node, 8));
+    assert_eq(16u, node->size);
+    assert_eq(0, vfs_truncate(node, 16));
+    assert_eq(0, vfs_truncate(node, 32));
+    assert_eq(32u, node->size);
+
+    /* Add F_SEAL_GROW */
+    assert_eq(0, tmpfs_memfd_add_seals(node, F_SEAL_GROW));
+    assert_eq(-EPERM, vfs_truncate(node, 64));
+    assert_eq(32u, node->size);
+
+    /* In-place write within size succeeds */
+    f->offset = 0;
+    assert_eq(16, fd_write(f, "ABCDEFGHIJKLMNOP", 16));
+    assert_eq(32u, node->size);
+
+    /* Write extending past EOF is rejected */
+    f->offset = 24;
+    assert_eq(-EPERM, fd_write(f, payload, 16));
+    assert_eq(24u, f->offset);
+    assert_eq(32u, node->size);
+
+    /* O_APPEND write is rejected under F_SEAL_GROW */
+    file_t *fa = wrap_node_file(node, O_RDWR | O_APPEND);
+    assert_eq(-EPERM, fd_write(fa, "x", 1));
+    assert_eq(32u, node->size);
+
+    file_put(fa);
+    file_put(f);
+    vfs_node_put(node);
+}
+
+static void test_memfd_oversized_write_atomic_reject(void)
+{
+    init_vfs_once();
+    vfs_node_t *node = NULL;
+    assert_eq(0, tmpfs_memfd_create("big", MFD_ALLOW_SEALING, &node));
+
+    assert_eq(0, vfs_truncate(node, 1024));
+    assert_eq(0, tmpfs_memfd_add_seals(node, F_SEAL_GROW));
+
+    /* Write > UACCESS_BOUNCE_SIZE starting at offset 0: must fail BEFORE
+     * touching any bytes, even though the first chunk fits within 1024. */
+    size_t big_sz = UACCESS_BOUNCE_SIZE + 512;
+    char *buf = malloc(big_sz);
+    assert_not_null(buf);
+    memset(buf, 'Z', big_sz);
+
+    file_t *f = wrap_node_file(node, O_RDWR);
+    f->offset = 0;
+    assert_eq(-EPERM, fd_write(f, buf, big_sz));
+    assert_eq(0u, f->offset);
+    assert_eq(1024u, node->size);
+
+    /* Verify first byte is still 0 (nothing partially written). */
+    char check[16];
+    assert_eq(16, vfs_read(node, 0, 16, check));
+    for (int i = 0; i < 16; i++)
+        assert_eq(0, check[i]);
+
+    free(buf);
+    file_put(f);
+    vfs_node_put(node);
+}
+
+static void test_memfd_seal_write_ebusy_and_future_write_writeback(void)
+{
+    init_vfs_once();
+    vfs_node_t *node = NULL;
+    assert_eq(0, tmpfs_memfd_create("wr", MFD_ALLOW_SEALING, &node));
+    assert_eq(0, vfs_truncate(node, 64));
+
+    /* Simulate active writable MAP_SHARED mapping */
+    g_writable_node = node;
+    g_writable_refs = 1;
+
+    /* F_SEAL_WRITE must return -EBUSY while writable mappings exist */
+    assert_eq(-EBUSY, tmpfs_memfd_add_seals(node, F_SEAL_WRITE));
+    uint32_t seals = 0;
+    assert_eq(0, tmpfs_memfd_get_seals(node, &seals));
+    assert_eq(0u, seals);
+
+    /* F_SEAL_FUTURE_WRITE is allowed even while writable mappings exist */
+    assert_eq(0, tmpfs_memfd_add_seals(node, F_SEAL_FUTURE_WRITE));
+    assert_eq(0, tmpfs_memfd_get_seals(node, &seals));
+    assert_eq(F_SEAL_FUTURE_WRITE, seals);
+
+    /* fd_write and vfs_truncate are blocked by F_SEAL_FUTURE_WRITE */
+    file_t *f = wrap_node_file(node, O_RDWR);
+    assert_eq(-EPERM, fd_write(f, "nope", 4));
+    assert_eq(-EPERM, vfs_truncate(node, 32));
+
+    /* Direct vfs_write (used by shared_backing writeback) remains unblocked */
+    char wb[4] = {'w', 'b', 'o', 'k'};
+    assert_eq(4, vfs_write(node, 0, 4, wb));
+    char rd[4] = {0};
+    assert_eq(4, vfs_read(node, 0, 4, rd));
+    assert_eq(0, memcmp(rd, "wbok", 4));
+
+    /* Once writable mapping drops, F_SEAL_WRITE succeeds */
+    g_writable_refs = 0;
+    assert_eq(0, tmpfs_memfd_add_seals(node, F_SEAL_WRITE | F_SEAL_SEAL));
+    assert_eq(0, tmpfs_memfd_get_seals(node, &seals));
+    assert_eq(F_SEAL_FUTURE_WRITE | F_SEAL_WRITE | F_SEAL_SEAL, seals);
+
+    /* Further sealing is permanently blocked by F_SEAL_SEAL */
+    assert_eq(-EPERM, tmpfs_memfd_add_seals(node, F_SEAL_SHRINK));
+
+    g_writable_node = NULL;
+    file_put(f);
+    vfs_node_put(node);
+}
+
+
+HOST_CASE(fs_memfd_append_suite, test_append_two_independent_opens_tmpfs, NULL, test_append_two_independent_opens_tmpfs, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_shared_stale_offset_tmpfs, NULL, test_append_shared_stale_offset_tmpfs, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_bounce_short_write_tmpfs, NULL, test_append_bounce_short_write_tmpfs, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_efault_commits_nothing_tmpfs, NULL, test_append_efault_commits_nothing_tmpfs, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_enomem_commits_nothing_tmpfs, NULL, test_append_enomem_commits_nothing_tmpfs, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_after_truncate_lands_at_zero_tmpfs, NULL, test_append_after_truncate_lands_at_zero_tmpfs, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_dispatch_erofs_eopnotsupp_and_dev, NULL, test_append_dispatch_erofs_eopnotsupp_and_dev, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_two_independent_opens_ext2, NULL, test_append_two_independent_opens_ext2, NULL);
+HOST_CASE(fs_memfd_append_suite, test_append_two_independent_opens_fat, NULL, test_append_two_independent_opens_fat, NULL);
+HOST_CASE(fs_memfd_append_suite, test_memfd_create_validation_and_default_seals, NULL, test_memfd_create_validation_and_default_seals, NULL);
+HOST_CASE(fs_memfd_append_suite, test_memfd_non_memfd_tmpfs_rejects_seals, NULL, test_memfd_non_memfd_tmpfs_rejects_seals, NULL);
+HOST_CASE(fs_memfd_append_suite, test_memfd_seal_shrink_and_grow, NULL, test_memfd_seal_shrink_and_grow, NULL);
+HOST_CASE(fs_memfd_append_suite, test_memfd_oversized_write_atomic_reject, NULL, test_memfd_oversized_write_atomic_reject, NULL);
+HOST_CASE(fs_memfd_append_suite, test_memfd_seal_write_ebusy_and_future_write_writeback, NULL, test_memfd_seal_write_ebusy_and_future_write_writeback, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

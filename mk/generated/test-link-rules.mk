@@ -228,6 +228,12 @@ $(TEST_BLD)/test_fs_ipc_suite.o: $(TEST_CASES)/test_fs_ipc_suite.c
 $(TEST_BLD)/test_fs_ipc_suite.elf: $(TEST_BLD)/test_fs_ipc_suite.o $(LINK_GROUP_fs-ipc-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_fs-ipc-suite) -o $@ $^
 
+$(TEST_BLD)/test_fs_memfd_append_suite.o: $(TEST_CASES)/test_fs_memfd_append_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-memfd-append-suite)),$(LINK_CFLAGS_fs-memfd-append-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_fs_memfd_append_suite.elf: $(TEST_BLD)/test_fs_memfd_append_suite.o $(LINK_GROUP_fs-memfd-append-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_fs-memfd-append-suite) -o $@ $^
+
 $(TEST_BLD)/test_gicv3_core.o: $(TEST_CASES)/test_gicv3_core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-gicv3-core)),$(LINK_CFLAGS_aarch64-gicv3-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

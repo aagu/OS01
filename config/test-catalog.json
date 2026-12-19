@@ -7364,6 +7364,39 @@
       "requires": []
     },
     {
+      "id": "test_fs_memfd_append_suite",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "fs.vfs.atomic_append",
+        "fs.tmpfs.memfd_seals"
+      ],
+      "link": "fs-memfd-append-suite",
+      "subcases": [
+        "test_append_two_independent_opens_tmpfs",
+        "test_append_shared_stale_offset_tmpfs",
+        "test_append_bounce_short_write_tmpfs",
+        "test_append_efault_commits_nothing_tmpfs",
+        "test_append_enomem_commits_nothing_tmpfs",
+        "test_append_after_truncate_lands_at_zero_tmpfs",
+        "test_append_dispatch_erofs_eopnotsupp_and_dev",
+        "test_append_two_independent_opens_ext2",
+        "test_append_two_independent_opens_fat",
+        "test_memfd_create_validation_and_default_seals",
+        "test_memfd_non_memfd_tmpfs_rejects_seals",
+        "test_memfd_seal_shrink_and_grow",
+        "test_memfd_oversized_write_atomic_reject",
+        "test_memfd_seal_write_ebusy_and_future_write_writeback"
+      ],
+      "source": "hosttests/cases/test_fs_memfd_append_suite.c",
+      "subject": "fs-memfd-append-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_futex_exact",
       "layer": "host",
       "subsystem": "sched",
@@ -8744,21 +8777,6 @@
       "requires": [
         "path:thirdpart/lwip"
       ]
-    },
-    {
-      "id": "test_memfd_seals",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "fs.tmpfs.memfd_seals"
-      ],
-      "source": "hosttests/cases/test_memfd_seals.c",
-      "subject": "hosttests/cases/test_memfd_seals.c",
-      "scope": "core",
-      "requires": []
     },
     {
       "id": "test_mm_header_boundary",
@@ -10651,19 +10669,6 @@
       "source": "qemutests/test_verify_published_image.py",
       "subject": "qemutests/test_verify_published_image.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_vfs_append",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_vfs_append.c",
-      "subject": "hosttests/cases/test_vfs_append.c",
-      "scope": "core",
       "requires": []
     },
     {
