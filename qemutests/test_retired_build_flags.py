@@ -21,6 +21,7 @@ TEST_MANIFEST = {
 # Single-fault compile-time macros that have been retired in favor of
 # KTEST_FAILPOINT() + opt/os01/test runtime configuration.
 RETIRED_MACROS: tuple[str, ...] = (
+    "AARCH64_M1_TEST",
     "AARCH64_M1_SPARSE",
     "AARCH64_EARLY_ARENA_EXHAUST",
     "AARCH64_M1_TABLE_EXHAUST",

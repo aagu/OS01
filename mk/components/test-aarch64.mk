@@ -108,19 +108,16 @@ $(if $(filter 1,$(AARCH64_SYNC_FAULT_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERN
 $(if $(strip $(foreach v,$(2),$($(v))) $(KERNEL_SELFTEST)),$(error MODE=$(1) cannot be combined with $(subst $(space),/,$(2))/KERNEL_SELFTEST overrides — it sets its own),)
 ,),)
 endef
-$(eval $(call _aarch64_mode_gate,sched-tick,AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_USER_RUNTIME_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,user-runtime,AARCH64_EL0_TEST AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,sched-wake,AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,sched-ap,AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,lma-layout,AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
-$(eval $(call _aarch64_mode_gate,serror,AARCH64_SERROR_TEST AARCH64_M1_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_EL0_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
+$(eval $(call _aarch64_mode_gate,sched-tick,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_USER_RUNTIME_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
+$(eval $(call _aarch64_mode_gate,user-runtime,AARCH64_EL0_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
+$(eval $(call _aarch64_mode_gate,sched-wake,AARCH64_SCHED_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
+$(eval $(call _aarch64_mode_gate,sched-ap,AARCH64_SCHED_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
+$(eval $(call _aarch64_mode_gate,lma-layout,AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
+$(eval $(call _aarch64_mode_gate,serror,AARCH64_SERROR_TEST AARCH64_SCHED_TEST AARCH64_AP_SCHED_TEST AARCH64_SCHED_TICK_TEST AARCH64_USER_RUNTIME_TEST AARCH64_EL0_TEST AARCH64_SMP_TEST_NO_ACK_CPU))
 ifneq ($(filter test-aarch64,$(MAKECMDGOALS)),)
 ifeq ($(MODE),sched)
 ifneq ($(filter 1,$(AARCH64_SYNC_FAULT_TEST) $(KERNEL_TEST_FORCE_NO_RNDRRS) $(KERNEL_CANARY_SELFTEST) $(OS01_SYSTEST)),)
 $(error MODE=sched cannot be combined with sync-fault/weak-selftest/canary/OS01_SYSTEST)
-endif
-ifneq ($(strip $(AARCH64_M1_TEST)),)
-$(error MODE=sched cannot be combined with AARCH64_M1_TEST='$(AARCH64_M1_TEST)')
 endif
 ifneq ($(strip $(AARCH64_SMP_TEST_NO_ACK_CPU)),)
 ifeq ($(filter 0,$(strip $(AARCH64_SMP_TEST_NO_ACK_CPU))),)
@@ -388,9 +385,9 @@ _test-aarch64-prep-sched-all:
 	$(MAKE) --no-print-directory _test-aarch64-prep-sched-ordinary
 .PHONY: _test-aarch64-prep-sched-ordinary
 _test-aarch64-prep-sched-ordinary:
-	$(MAKE) AARCH64_SCHED_TEST= AARCH64_M1_TEST= AARCH64_SYNC_FAULT_TEST= \
+	$(MAKE) AARCH64_SCHED_TEST= AARCH64_SYNC_FAULT_TEST= \
 	  AARCH64_SMP_TEST_NO_ACK_CPU=0 KERNEL_SELFTEST= image
-	$(MAKE) AARCH64_SCHED_TEST= AARCH64_M1_TEST= AARCH64_SYNC_FAULT_TEST= \
+	$(MAKE) AARCH64_SCHED_TEST= AARCH64_SYNC_FAULT_TEST= \
 	  AARCH64_SMP_TEST_NO_ACK_CPU=0 KERNEL_SELFTEST=1 image
 
 # Per-variant runner args: the runner's --variant schema is fixed —
@@ -613,8 +610,8 @@ test-aarch64-usb-hid:
 # the matrix's normal/selftest artifact implicitly.
 .PHONY: _test-aarch64-prep-m1-ram _test-aarch64-run-m1-ram
 _test-aarch64-prep-m1-ram:
-	$(MAKE) KERNEL_SELFTEST= AARCH64_M1_TEST= AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
-	$(MAKE) KERNEL_SELFTEST=1 AARCH64_M1_TEST= AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+	$(MAKE) KERNEL_SELFTEST= AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+	$(MAKE) KERNEL_SELFTEST=1 AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
 _test-aarch64-run-m1-ram:
 	python3 qemutests/aarch64_m1_ap_tlbi.py --self-test \
 	  --llvm-objdump "$(or $(LLVM_OBJDUMP),llvm-objdump)" \
@@ -626,11 +623,9 @@ _test-aarch64-run-m1-ram:
 	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)" \
 	  --log-dir "$(OS01_ROOT)/test-results/m1-ram"
 
-# M1 fault cases share one prep/run pair shape: prep drives the
-# controlled sub-make with KERNEL_SELFTEST=1 + AARCH64_M1_TEST=<variant>;
-# run consumes the m1-<variant> disk through aarch64_m1_matrix.py.
-# m1-ram above is deliberately explicit (it needs the normal AND the
-# selftest image).
+# M1 fault cases now reuse the single KERNEL_SELFTEST=1 image via
+# runtime fw_cfg (opt/os01/test -> KTEST_FAILPOINT("aarch64.m1.*")).
+# Legacy MODE=m1-<variant> targets delegate to the same single image.
 #
 # The third field is the no-ACK CPU index the image is built with: 0
 # leaves the BSP alone, 1 makes the AP withhold its boot ACK — the
@@ -643,7 +638,7 @@ _test-aarch64-run-m1-ram:
 .PHONY: _test-aarch64-prep-m1-matrix _test-aarch64-run-m1-matrix
 _test-aarch64-prep-m1-matrix:
 	$(MAKE) image
-	$(MAKE) KERNEL_SELFTEST=1 AARCH64_M1_TEST= AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
+	$(MAKE) KERNEL_SELFTEST=1 AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
 _test-aarch64-run-m1-matrix:
 	python3 qemutests/aarch64_m1_matrix.py \
 	  --normal-image "$(DISK_IMG)" \
@@ -664,11 +659,10 @@ AARCH64_M1_FAULT_CASES := m1-sparse:sparse:0 m1-arena-exhaust:arena-exhaust:0 m1
 define _aarch64_m1_pair
 .PHONY: _test-aarch64-prep-$(1) _test-aarch64-run-$(1)
 _test-aarch64-prep-$(1):
-	rm -rf "$(BUILD_DIR)/kernel/$(1)" "$(IMAGE_SET_ROOT)/$(1)"
-	$$(MAKE) KERNEL_SELFTEST=1 AARCH64_M1_TEST=$(2) AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=$(3) image
+	$$(MAKE) KERNEL_SELFTEST=1 AARCH64_SYNC_FAULT_TEST= AARCH64_SMP_TEST_NO_ACK_CPU=0 image
 _test-aarch64-run-$(1):
 	python3 qemutests/aarch64_m1_matrix.py --variant $(2) \
-	  --image "$$(call aarch64_variant_disk,$(1))" \
+	  --image "$$(call aarch64_variant_disk,selftest)" \
 	  --firmware "$$(AARCH64_UEFI_FIRMWARE)" --qemu "$$(AARCH64_QEMU)" \
 	  --build-dir "$$(BUILD_DIR)" --profile "$$(PROFILE)" \
 	  --log-dir "$$(OS01_ROOT)/test-results/$(1)"

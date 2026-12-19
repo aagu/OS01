@@ -806,7 +806,7 @@ endif
 # (normal / ordinary selftest) — contributes no define, so those ELFs
 # carry no injection symbol at all (asserted by the harness nm audit).
 # The names deliberately do not collide with DRIVER_MODEL_FAULT /
-# FB_RESOLUTION_TEST / AARCH64_M1_TEST / AARCH64_SYNC_FAULT_TEST.
+# FB_RESOLUTION_TEST / AARCH64_SYNC_FAULT_TEST.
 ifneq ($(strip $(AARCH64_SCHED_TEST)),)
 ifeq ($(ARCH),aarch64)
 ALL_CFLAGS += $(if $(filter sp-top,$(AARCH64_SCHED_TEST)),-DAARCH64_SCHED_FAULT_SP_TOP=1)

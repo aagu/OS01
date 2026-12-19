@@ -1704,7 +1704,6 @@ class SchedMakeContractTests(unittest.TestCase):
     def test_mode_sched_conflicts_rejected_at_parse_time(self):
         cases = (
             ("AARCH64_SYNC_FAULT_TEST=1", "KERNEL_SELFTEST=1"),
-            ("AARCH64_M1_TEST=sparse", "KERNEL_SELFTEST=1"),
             ("KERNEL_TEST_FORCE_NO_RNDRRS=1",),
             ("KERNEL_CANARY_SELFTEST=1",),
             ("OS01_SYSTEST=1",),
