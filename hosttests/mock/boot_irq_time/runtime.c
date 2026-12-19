@@ -102,6 +102,11 @@ __attribute__((weak)) int task_send_signal(int pid, int sig)
     (void)pid; (void)sig;
     return 0;
 }
+__attribute__((weak)) int ktest_fault_active(const char *name)
+{
+    (void)name;
+    return 0;
+}
 uint64_t boot2_rdtscp_value;
 uint64_t rdtscp_serialized(void) { return boot2_rdtscp_value; }
 uint64_t boot2_rdtscp_value;

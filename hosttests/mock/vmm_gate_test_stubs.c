@@ -107,3 +107,14 @@ bool pmm_4k_page_allocated(uint64_t pa)
             return true;
     return false;
 }
+
+__attribute__((weak)) int ktest_fault_active(const char *name)
+{
+    (void)name;
+    return 0;
+}
+
+__attribute__((weak)) void _log_err_impl(const char *fmt, ...)
+{
+    (void)fmt;
+}

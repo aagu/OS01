@@ -117,6 +117,8 @@ void boot3_test_sentinel(const char *name) { (void)name; }
 void vfs_end_bootstrap(void) { record_seq("end"); }
 
 void boot3_test_spawn_enter(void) {}
+void boot5_test_arm(void) {}
+void boot5_test_after_init(void) {}
 const char *boot3_test_init_path(void) { return "/bin/init"; }
 int64_t spawn_user_task(const char *path, const char *const *argv)
 {
