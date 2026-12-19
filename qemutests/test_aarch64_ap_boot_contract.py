@@ -166,10 +166,11 @@ __attribute__((used)) static uint32_t (*const p_bad)(uint64_t) =
 
 
 def _ack_gates(events, ack):
-    """ACK 调用之前的「闸门」事件（与 NO_ACK_CPU 有关的比较/条件分支）。
+    """ACK 调用之前的「闸门」事件（与 NO_ACK 故障点有关的比较/条件分支）。
 
-    编译产物里这道闸门有两种形态：NO_ACK_CPU 为 0 时是一条 cbz，
-    为非 0 时是 cmp + 条件分支；两种都算数。
+    编译产物里这道闸门有两种形态：故障点折叠为常量 0（生产旗标）时
+    是一条 cbz，活跃时（自测旗标）是比较 a64_no_ack_cpu 返回值的
+    cmp + 条件分支；两种都算数。
     """
     gates = []
     for event in events[:ack]:
@@ -416,7 +417,15 @@ class Boot1PublicationCompileContract(unittest.TestCase):
                         'online 的 release 发布必须严格早于 post-online 握手')
 
     def test_no_ack_injection_gates_only_the_ack(self):
-        """NO_ACK 注入只关掉 ACK，绝不动 online 的发布。"""
+        """NO_ACK 注入只关掉 ACK，绝不动 online 的发布。
+
+        NO_ACK 已迁移为运行期故障点 ``KTEST_FAILPOINT("aarch64.smp.no_ack")``。
+        差分探针编译两份 SMP_C：生产旗标（故障点折叠为常量 0）与自测旗标
+        （``-DOS01_SELFTEST=1``，故障点活跃、调用 ktest_fault_active）。
+        ACK 前的闸门必须跟着变——生产形态是「常量 0 的 cbz」，活跃形态
+        是「比较 a64_no_ack_cpu 返回值的 cmp」——这才证明这道闸门真的由
+        那个故障点驱动（而不是别的巧合分支）。
+        """
         unit = self.unit(SMP_C)
         post = 'arch_smp_ap_post_online'
         events = unit.events(post)
@@ -428,14 +437,14 @@ class Boot1PublicationCompileContract(unittest.TestCase):
         self.assertIsNotNone(ack, 'post-online 钩子必须发出 boot-slot ACK')
         gates = _ack_gates(events, ack)
         self.assertTrue(gates, 'ACK 之前必须有 NO_ACK 闸门')
-        # 差分探针：换一个 NO_ACK_CPU 值，闸门必须跟着变——这才证明
-        # 这道闸门真的由那个宏驱动（而不是别的巧合分支）。
+        # 差分探针：把故障点编译为活动态（自测构建的真实旗标，见
+        # kernel/Makefile 的 -DOS01_SELFTEST=1），闸门必须跟着变。
         alt = kbp.compile_probe(
-            AARCH64, SMP_C, probe_dir(), extra_flags=DIAG_FLAGS,
-            replace=(('-DAARCH64_SMP_TEST_NO_ACK_CPU=0',
-                      '-DAARCH64_SMP_TEST_NO_ACK_CPU=1'),))
+            AARCH64, SMP_C, probe_dir(),
+            extra_flags=DIAG_FLAGS + ('-DOS01_SELFTEST=1',))
         self.assertIsNotNone(alt, '差分探针必须编译通过')
-        alt_events = kbp.ObjectFacts(alt).events(post)
+        alt_facts = kbp.ObjectFacts(alt)
+        alt_events = alt_facts.events(post)
         alt_ack = None
         for idx, ev in enumerate(alt_events):
             if ev[0] == 'call' and ev[1] == 'boot_online_set':
@@ -444,11 +453,21 @@ class Boot1PublicationCompileContract(unittest.TestCase):
         self.assertIsNotNone(alt_ack)
         alt_gates = _ack_gates(alt_events, alt_ack)
         self.assertNotEqual(gates, alt_gates,
-                            'NO_ACK_CPU 必须真的驱动 ACK 闸门')
-        self.assertTrue(
-            any(gate[0] == 'imm' and gate[1][0].startswith('cmp')
-                and gate[1][1] == 1 for gate in alt_gates),
-            'NO_ACK_CPU=1 时闸门必须比较那个立即数')
+                            'NO_ACK failpoint 必须真的驱动 ACK 闸门')
+        # 活跃形态的闸门证据：ACK 之前调用故障点选择器 a64_no_ack_cpu，
+        # 并对其返回值做寄存器比较 + 条件分支（生产形态里调用被常量折叠，
+        # 只剩一条对 cpu_id 的裸 cbz）。
+        pre_ack_ops = list(alt_events[:alt_ack])
+        self.assertIn(('call', 'a64_no_ack_cpu'), pre_ack_ops,
+                      '活跃形态必须在 ACK 之前调用 a64_no_ack_cpu')
+        pre_ack_mnemonics = [ev[1] for ev in pre_ack_ops if ev[0] == 'other']
+        self.assertIn('cmp', pre_ack_mnemonics,
+                      '活跃形态闸门必须比较 a64_no_ack_cpu 的返回值')
+        # a64_no_ack_cpu 的主体必须调用 ktest_fault_active——闸门由
+        # KTEST_FAILPOINT("aarch64.smp.no_ack") 驱动。
+        self.assertIn(('call', 'ktest_fault_active'),
+                      list(alt_facts.events('a64_no_ack_cpu')))
+        self.assertIn(b'aarch64.smp.no_ack', alt_facts.raw_bytes())
 
     def test_no_ack_fails_closed_at_stage_online(self):
         """NO_ACK 的 AP 在 stage 8 fail-closed，没有降级观测。"""
