@@ -203,21 +203,42 @@ jobs:
           retention-days: 7
 
       - name: Host unit tests
+        # Same launcher/ccache keys as the disk.img build above so the
+        # staging/sysroot inputs stay unchanged and hosttest compilation
+        # can reuse the cache across runs.
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-x86
         run: make -j"$(nproc)" HOST_TEST_JOBS="$(nproc)" test-host
 
       # The static-audit bucket: runs all 14 static audits (runtime, stack-canary,
       # validate-kernel, kernel-layout, user-canary, syscall-boundary, gui-build, etc.)
       # in one shot without redundant individual step invocations.
       - name: Static audits
+        # CCACHE keys match the disk.img build: without it the prerequisite
+        # build recompiles the kernel with different flags and invalidates
+        # the image for the cached E2E steps below.
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-x86
         run: make PROFILE=x86_64-clang test-static
 
       - name: x86 phase-0 E2E (1/2 CPUs)
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-x86
         run: make test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2"
 
       - name: Syscall E2E (1/2 CPUs)
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-x86
         run: make OS01_SYSTEST=1 test-syscall QEMU_SMP_MATRIX="1 2"
 
       - name: Kernel selftest (8 CPUs)
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-x86
         run: make KERNEL_SELFTEST=1 KERNEL_SELFTEST_SMP=8 test-kernel-selftest
 
       # Every runner archives its run under build/<profile>/logs/tests/
@@ -310,6 +331,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The aarch64 build contract runs here rather than in the x86
+      # contract job: it reuses the UEFI image built and verified above
+      # (no fresh aarch64 image reconstruction) and only adds the two
+      # contract modes (aarch64 + targets).  It runs before the guest
+      # tests so their variant builds cannot stale the normal image.
+      - name: aarch64 build contract
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-aarch64
+        run: >-
+          make -j"$(nproc)"
+          CC="clang -target aarch64-none-elf"
+          LD="ld.lld -m aarch64elf"
+          AR=llvm-ar
+          PROFILE=aarch64-clang test-contract
+
       - name: AArch64 SMP smoke (includes 2 CPUs)
         run: make PROFILE=aarch64-clang test-aarch64 MODE=smp
 
@@ -336,7 +373,8 @@ jobs:
   # These tests deliberately `make clean` at the end — they assert the
   # build-system contract, not the produced binaries. Run in their own
   # job so the destructive clean cannot break x86-checks or
-  # aarch64-checks.
+  # aarch64-checks.  The aarch64 contract modes run in aarch64-checks,
+  # which already builds the image they inspect.
   contract:
     name: build contract
     runs-on: ubuntu-24.04
@@ -374,9 +412,6 @@ jobs:
 
       - name: x86_64 build contract
         run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-contract test-contract
-
-      - name: aarch64 build contract
-        run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-contract PROFILE=aarch64-clang test-contract
 
       - name: Upload run logs on failure
         if: failure()
