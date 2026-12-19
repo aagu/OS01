@@ -124,3 +124,11 @@ sysroot: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 .PHONY: user
 user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(TINYCC_BIN) $(TINYCC_LIBTCC1) $(TINYCC_CRTI_O) $(TINYCC_CRTN_O) $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf)
 	$(call require_capability,userland)
+
+# ── Native host workstation viewer (WB-3) ───────────────
+.PHONY: wm-viewer wm-viewer-headless
+wm-viewer:
+	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base)
+
+wm-viewer-headless:
+	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) headless

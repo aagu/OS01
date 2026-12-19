@@ -1,0 +1,69 @@
+# Native host workstation viewer for OS01 wm_proto v2 over TCP/SSH
+#
+# Usage:
+#   make -C tools/wm-viewer                     # auto-detects SDL2 via pkg-config
+#   make -C tools/wm-viewer WM_VIEWER_HEADLESS=1 # headless-only build (no SDL2 required)
+
+OS01_ROOT ?= $(abspath ../..)
+CC        ?= cc
+PKG_CONFIG ?= pkg-config
+
+BUILD_DIR ?= $(OS01_ROOT)/build/tools/wm-viewer
+TARGET    ?= $(BUILD_DIR)/wm-viewer
+
+CFLAGS_BASE := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE \
+               -I$(OS01_ROOT)/libwm/include -I$(CURDIR)
+
+ifeq ($(WM_VIEWER_HEADLESS),1)
+    HAS_SDL2 := 0
+else
+    HAS_SDL2 := $(shell $(PKG_CONFIG) --exists sdl2 2>/dev/null && echo 1 || echo 0)
+endif
+
+ifeq ($(HAS_SDL2),1)
+    SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2)
+    SDL_LIBS   := $(shell $(PKG_CONFIG) --libs sdl2)
+    MODE_FLAGS := $(SDL_CFLAGS)
+    MODE_LIBS  := $(SDL_LIBS)
+else
+    MODE_FLAGS := -DWM_VIEWER_HEADLESS_ONLY
+    MODE_LIBS  :=
+endif
+
+OBJS := \
+    $(BUILD_DIR)/wm_proto.o \
+    $(BUILD_DIR)/wm_lz4.o \
+    $(BUILD_DIR)/wm_viewer_core.o \
+    $(BUILD_DIR)/wm_viewer_sdl.o \
+    $(BUILD_DIR)/wm_viewer_main.o
+
+.PHONY: all clean headless
+
+all: $(TARGET)
+
+headless:
+	@$(MAKE) WM_VIEWER_HEADLESS=1 TARGET=$(BUILD_DIR)/wm-viewer-headless all
+
+$(BUILD_DIR):
+	@mkdir -p $(BUILD_DIR)
+
+$(BUILD_DIR)/wm_proto.o: $(OS01_ROOT)/libwm/src/wm_proto.c $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+$(BUILD_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS_BASE) -fvisibility=hidden -Wno-unused-function -c $< -o $@
+
+$(BUILD_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+$(BUILD_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_keymap.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/wm_viewer_main.o: wm_viewer_main.c wm_viewer_core.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
+
+$(TARGET): $(OBJS)
+	$(CC) -o $@ $^ $(MODE_LIBS)
+
+clean:
+	rm -rf $(BUILD_DIR)

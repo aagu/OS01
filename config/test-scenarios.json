@@ -12504,6 +12504,30 @@
       }
     },
     {
+      "id": "gui.wm.tcp_transport",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "wm",
+      "trigger": "host runner invokes test_wm_tcp.elf",
+      "assertions": [
+        "test_wm_tcp passes wm_proto v2 TCP capability negotiation, SHM permission rejection, alternating-slot partial damage, LZ4/RAW pixel tiles, resize dual-slot promotion, input/clipboard/2-frame pacing, and disconnect cleanup for both user/wm and tools/wm-viewer"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_wm_tcp"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_wm_tcp.c",
+        "selector": "test_wm_tcp",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host integration test verifying wm_proto v2 TCP/LZ4 transport against both user/wm and tools/wm-viewer"
+      }
+    },
+    {
       "id": "gui.wm.e2e",
       "owner": "qemu_e2e",
       "component": "gui",
