@@ -122,8 +122,9 @@ sysroot: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 
 # ── User programs ───────────────────────────────────────
 
-# user = the profile's user ELFs + BusyBox (mk/components/user.mk), all
-# built against the leased immutable sysroot generation. Only defined for
+# user = the profile's user ELFs plus the external package adapter
+# artifacts (busybox/dropbear/sqlite3/dte; mk/components/*.mk), all built
+# against the leased immutable sysroot generation. Only defined for
 # userland-capable profiles; on others the recipe fires the capability gate.
 .PHONY: user
 user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf)
@@ -131,8 +132,8 @@ user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_A
 
 # ── Native host workstation viewer (WB-3) ───────────────
 .PHONY: wm-viewer wm-viewer-headless
-wm-viewer:
-	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base)
+wm-viewer: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/lz4.stamp)
+	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) PROFILE=$(PROFILE)
 
-wm-viewer-headless:
-	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) headless
+wm-viewer-headless: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/lz4.stamp)
+	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) PROFILE=$(PROFILE) headless

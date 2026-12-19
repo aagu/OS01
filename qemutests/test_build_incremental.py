@@ -17,6 +17,7 @@ TEST_MANIFEST = {
 }
 
 
+import filecmp
 import os
 from pathlib import Path
 import shutil
@@ -104,75 +105,85 @@ class MbedTLSContractTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.work_dir = Path(self.tmp.name)
 
-    def test_mbedtls_compile_failure_does_not_publish(self):
-        """When mbedtls compilation encounters an error, build must fail and stamp/receipt must not be published."""
-        # Create a failing compiler wrapper
-        wrapper = self.work_dir / "failing-cc"
-        wrapper.write_text(
-            '#!/bin/sh\n'
-            'for arg in "$@"; do\n'
-            '  if [ "$arg" = "aes.c" ] || echo "$arg" | grep -q "/aes\\.c$"; then\n'
-            '    echo "INJECTED COMPILATION ERROR" >&2\n'
-            '    exit 1\n'
-            '  fi\n'
-            'done\n'
-            'exec clang "$@"\n'
-        )
-        wrapper.chmod(0o755)
+    def test_missing_materialized_mbedtls_does_not_publish(self):
+        """A missing materialized mbedtls stage must fail without touching the stamp/receipt."""
+        build = ROOT / "build" / "x86_64-clang"
+        stamp = build / "stamps" / "mbedtls-install.stamp"
+        receipt = build / "stamps" / "mbedtls-install.stamp.receipt"
+        stamp_mtime_before = stamp.stat().st_mtime_ns if stamp.exists() else None
+        receipt_mtime_before = receipt.stat().st_mtime_ns if receipt.exists() else None
 
-        stamp = ROOT / "build" / "x86_64-clang" / "stamps" / "mbedtls-install.stamp"
-        receipt = ROOT / "build" / "x86_64-clang" / "stamps" / "mbedtls-install.stamp.receipt"
-        stamp_mtime_before = stamp.stat().st_mtime if stamp.exists() else None
-        receipt_mtime_before = receipt.stat().st_mtime if receipt.exists() else None
+        fake_pkg_root = self.work_dir / "pkg" / "packages"
+        fake_stamp_dir = self.work_dir / "pkg" / "stamps"
+        fake_pkg_root.mkdir(parents=True)
+        fake_stamp_dir.mkdir(parents=True)
+        fake_stamp = fake_stamp_dir / "mbedtls.stamp"
+        fake_stamp.write_text("materialized\n")
 
-        # TARGET_CC is set on the command line, so it overrides the
-        # launcher-prefixed toolchain and the injected wrapper still runs;
-        # keep the shared launcher env so the unrelated staging stages
-        # (libc/libgfx/libwm/gui) do not see a different input key.
-        res = _run_make(
-            "PROFILE=x86_64-clang",
-            f"TARGET_CC={wrapper}",
-            "sysroot",
+        # -o prevents make from remaking the fake materialization stamp through
+        # the packages.mk pattern rule so only the staging import rule runs.
+        res = subprocess.run(
+            [
+                "make", "--no-print-directory", "-o", str(fake_stamp),
+                "PROFILE=x86_64-clang",
+                f"PKG_PKG_ROOT={fake_pkg_root}",
+                f"PKG_STAMP_DIR={fake_stamp_dir}",
+                str(stamp),
+            ],
+            cwd=ROOT,
+            env=_make_env(),
+            capture_output=True,
+            text=True,
             timeout=60,
         )
 
-        # Must fail
-        self.assertNotEqual(res.returncode, 0, f"make sysroot unexpectedly succeeded with failing compiler:\n{res.stdout}")
-        self.assertIn("INJECTED COMPILATION ERROR", res.stderr + res.stdout)
+        self.assertNotEqual(
+            res.returncode,
+            0,
+            f"make mbedtls-install unexpectedly succeeded without materialized stage:\n"
+            f"{res.stdout}\n{res.stderr}",
+        )
+        self.assertIn("missing materialized mbedtls", res.stderr + res.stdout)
 
-        # Stamp and receipt must not have been updated
         if stamp_mtime_before is not None:
-            self.assertEqual(stamp.stat().st_mtime, stamp_mtime_before, "Stamp was touched despite compile failure")
+            self.assertEqual(stamp.stat().st_mtime_ns, stamp_mtime_before,
+                             "Stamp was touched despite missing materialized stage")
         else:
-            self.assertFalse(stamp.exists(), "Stamp was created despite compile failure")
+            self.assertFalse(stamp.exists(), "Stamp was created despite missing materialized stage")
 
         if receipt_mtime_before is not None:
-            self.assertEqual(receipt.stat().st_mtime, receipt_mtime_before, "Receipt was updated despite compile failure")
+            self.assertEqual(receipt.stat().st_mtime_ns, receipt_mtime_before,
+                             "Receipt was updated despite missing materialized stage")
         else:
-            self.assertFalse(receipt.exists(), "Receipt was created despite compile failure")
+            self.assertFalse(receipt.exists(), "Receipt was created despite missing materialized stage")
 
-    def test_mbedtls_libc_header_change_rebuilds(self):
-        """Changes to consumed libc headers must invalidate mbedtls input digest."""
-        # Query digest with normal libc header vs modified libc header
-        libc_hdr = ROOT / "build" / "x86_64-clang" / "staging" / "libc" / "usr" / "include" / "string.h"
-        if not libc_hdr.exists():
-            self.skipTest("staging/libc/usr/include/string.h does not exist")
-
-        # Read mbedtls receipt
+    def test_mbedtls_external_staging_unchanged(self):
+        """The external mbedtls stage is imported once and stays unchanged on no-op sysroot."""
+        materialized = ROOT / "build" / "x86_64-clang" / "pkg" / "packages" / "mbedtls" / "mbedtls-dev" / "usr"
+        if not materialized.is_dir():
+            self.skipTest("materialized mbedtls-dev stage does not exist")
         receipt_file = ROOT / "build" / "x86_64-clang" / "stamps" / "mbedtls-install.stamp.receipt"
         if not receipt_file.exists():
             self.skipTest("mbedtls receipt does not exist")
 
-        receipt_content = receipt_file.read_text().strip()
-        self.assertGreater(len(receipt_content), 0)
+        res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
+        self.assertEqual(res.returncode, 0, f"make sysroot failed:\n{res.stdout}\n{res.stderr}")
+        res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=120)
+        self.assertEqual(res.returncode, 0, f"make sysroot no-op failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("[mbedtls] external mbedtls-dev staging unchanged", res.stdout)
 
-        # Dry run of make sysroot when nothing changed should show mbedtls input unchanged
-        res = _run_make("PROFILE=x86_64-clang", "sysroot", timeout=60)
-        self.assertEqual(res.returncode, 0)
-        self.assertIn("[mbedtls] input unchanged", res.stdout)
+        digest_cmd = (
+            f'find "{materialized}" -type f -exec sha256sum {{}} + | '
+            'sort | sha256sum | cut -d" " -f1'
+        )
+        digest = subprocess.run(
+            ["bash", "-c", digest_cmd], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        self.assertEqual(receipt_file.read_text().strip(), digest)
+        self.assertGreater(len(digest), 0)
 
     def test_mbedtls_source_removal_drops_archive_member(self):
-        """Removing a source from MBEDTLS_SOURCES must result in that member being dropped from libmbedtls.a."""
+        """The imported external libmbedtls.a exposes the expected object members."""
         archive = ROOT / "build" / "x86_64-clang" / "staging" / "mbedtls" / "usr" / "lib" / "libmbedtls.a"
         if not archive.exists():
             self.skipTest("libmbedtls.a does not exist")
@@ -503,49 +514,27 @@ class UserContractTests(unittest.TestCase):
 
 @unittest.skipUnless(
     os.environ.get("OS01_CONTRACT_FULL") == "1",
-    "heavyweight 2x busybox rebuild; set OS01_CONTRACT_FULL=1 to run",
+    "external busybox contract; set OS01_CONTRACT_FULL=1 to run",
 )
 class BusyboxContractTests(unittest.TestCase):
-    def test_busybox_config_a_b_a(self):
-        """Modifying config/busybox.config.in must change receipt and rebuild; reverting must revert receipt."""
-        config_in = ROOT / "config" / "busybox.config.in"
-        receipt_file = ROOT / "build" / "x86_64-clang" / "receipts" / "busybox.stamp.receipt"
-        busybox_elf = ROOT / "build" / "x86_64-clang" / "artifacts" / "user" / "busybox.elf"
-        self.assertTrue(config_in.exists())
-        self.assertTrue(receipt_file.exists())
-
-        # The nightly suites can leave a staging touch un-collected (an
-        # install stamp newer than sysroot.stamp — a publish happens only
-        # when a make chain actually requests SYSROOT_STAMP, and some
-        # suite targets touch staging without requesting it).  The busybox
-        # digest embeds the sysroot generation id (it feeds the generated
-        # .config's paths), so reading receipt_a before collecting that
-        # debt makes phase B's make publish mid-test and phase C can never
-        # reproduce receipt_a (nightly run 48498093676).  Settle first so
-        # receipt_a describes the CURRENT generation.
-        res = _run_make("PROFILE=x86_64-clang", "sysroot", "user", timeout=300)
-        self.assertEqual(res.returncode, 0, f"pre-ABA settle failed: {res.stderr}")
-
-        receipt_a = receipt_file.read_text().strip()
-        orig_config = config_in.read_text()
-
-        try:
-            # Modify config with a comment
-            config_in.write_text(orig_config + "\n# test busybox config aba probe\n")
-
-            res = _run_make("PROFILE=x86_64-clang", str(busybox_elf), timeout=180)
-            self.assertEqual(res.returncode, 0, f"make busybox failed: {res.stderr}")
-            receipt_b = receipt_file.read_text().strip()
-            self.assertNotEqual(receipt_b, receipt_a)
-
-            # Revert config
-            config_in.write_text(orig_config)
-            res = _run_make("PROFILE=x86_64-clang", str(busybox_elf), timeout=180)
-            self.assertEqual(res.returncode, 0, f"make busybox revert failed: {res.stderr}")
-            receipt_c = receipt_file.read_text().strip()
-            self.assertEqual(receipt_c, receipt_a)
-        finally:
-            config_in.write_text(orig_config)
+    def test_busybox_artifact_matches_materialized_output(self):
+        """The busybox artifact copies the materialized external package output."""
+        artifact = ROOT / "build" / "x86_64-clang" / "artifacts" / "user" / "busybox.elf"
+        materialized = (
+            ROOT / "build" / "x86_64-clang" / "pkg" / "packages"
+            / "busybox" / "busybox" / "bin" / "busybox"
+        )
+        res = _run_make("PROFILE=x86_64-clang", str(artifact), timeout=300)
+        self.assertEqual(res.returncode, 0,
+                         f"make busybox artifact failed:\n{res.stdout}\n{res.stderr}")
+        self.assertFalse((ROOT / "config" / "busybox.config.in").exists(),
+                         "legacy busybox config input must be removed")
+        self.assertTrue(materialized.is_file(),
+                        f"missing materialized busybox output {materialized}")
+        self.assertTrue(artifact.is_file(), f"missing busybox artifact {artifact}")
+        self.assertTrue(filecmp.cmp(artifact, materialized, shallow=False),
+                        "busybox.elf must equal the materialized package binary")
+        self.assertEqual(artifact.stat().st_mode & 0o777, 0o755)
 
 
 class StagingFastPathContractTests(unittest.TestCase):

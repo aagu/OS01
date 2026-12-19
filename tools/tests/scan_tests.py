@@ -112,7 +112,7 @@ HOST_SCOPE_BY_SUBSYSTEM = {
 SCOPE_REQUIRES_BY_SCOPE = {
     "gui": ["path:libgui"],
     "net": ["path:thirdpart/lwip"],
-    "doom": ["path:thirdpart/doomgeneric", "sysroot"],
+    "doom": ["package:doomgeneric", "sysroot"],
     "ospkg": ["package:mbedtls", "package:zstd", "package:lz4"],
 }
 STATIC_REQUIRES_BY_ENTRYPOINT = {

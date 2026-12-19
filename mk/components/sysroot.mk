@@ -1,6 +1,6 @@
 # ── Sysroot generation publisher — the single writer ─────────────
 # (spec: mk/components/sysroot.mk). Consumes the component staging trees
-# (kernel-headers, libc, mbedtls, compat-libs) and assembles an immutable
+# (kernel-headers, libc, external library stages, compat-libs) and assembles an immutable
 # generation under $(SYSROOT_GENERATIONS_DIR)/<id>, then atomically re-points
 # the $(SYSROOT) symlink at it. NO other module writes into a generation or
 # the sysroot: component installs only ever write $(STAGING_DIR)/<component>.
@@ -184,13 +184,14 @@ $(STAMPS_DIR)/lz4-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DI
 	$(call import_locked_stage,lz4,lz4-dev,liblz4.a)
 
 
-# ── sqlite3 adapter (v3.55.0): lock-selected legacy or external ──
-# External mode imports sqlite3-dev from the lock-selected pilot package
-# (tools/pkg/materialize.py); legacy mode keeps the old fetch + compile path.
-ifeq ($(filter legacy external,$(PKG_SQLITE3_SOURCE)),)
-$(error cannot determine sqlite3 source from $(PKG_LOCK) target $(PKG_LOCK_TARGET) (got '$(PKG_SQLITE3_SOURCE)'))
-endif
+# ── sqlite3 adapter (v3.55.0): locked external package ─────────
+# Imports sqlite3-dev from the lock-selected external package
+# (tools/pkg/materialize.py). Only the external lock source is accepted.
 ifeq ($(PKG_SQLITE3_SOURCE),external)
+else
+$(error sqlite3 source must be external from $(PKG_LOCK) target $(PKG_LOCK_TARGET) (got '$(PKG_SQLITE3_SOURCE)'))
+endif
+
 SQLITE3_STAGING := $(STAGING_DIR)/sqlite3
 $(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/sqlite3.stamp FORCE
 	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
@@ -217,70 +218,6 @@ $(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAM
 	else \
 	  echo "  [sqlite3] external sqlite3-dev staging unchanged"; \
 	fi
-else
-# Static libsqlite3.a + public headers (sqlite3.h, sqlite3ext.h) staged into
-# $(STAGING_DIR)/sqlite3 with content-gated input digest. Upstream amalgamation
-# is fetched and SHA-256-verified on demand by scripts/fetch_sqlite3.py.
--include $(OS01_ROOT)/thirdpart/sqlite3.manifest
-include $(OS01_ROOT)/config/sqlite3/sqlite3-flags.mk
-
-SQLITE3_SRC_DIR   := $(OS01_ROOT)/$(SQLITE3_SOURCE)
-SQLITE3_BUILD_DIR := $(BUILD_DIR)/thirdparty/sqlite3-build
-SQLITE3_STAGING   := $(STAGING_DIR)/sqlite3
-# Shared fetch stamp (rule in sqlite3.mk): the sysroot stage and the CLI
-# build both need the amalgamation present before make resolves sources.
-SQLITE3_FETCH_STAMP ?= $(STAMPS_DIR)/sqlite3-fetch.stamp
-SQLITE3_LIB_CFLAGS := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
-                      -std=gnu11 -O2 -w -ffreestanding -fno-builtin -fno-stack-protector \
-                      -fno-asynchronous-unwind-tables -fno-unwind-tables \
-                      -ffunction-sections -fdata-sections \
-                      $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone) \
-                      $(SQLITE3_FEATURE_DEFS) \
-                      -I$(SQLITE3_SRC_DIR)
-
-$(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(SQLITE3_FETCH_STAMP) FORCE
-	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
-	@digest=$$( { cd $(OS01_ROOT) && \
-	  sha256sum "$(SQLITE3_SOURCE)/sqlite3.c"; \
-	  for h in $(SQLITE3_PUBLIC_HEADERS); do \
-	    sha256sum "$(SQLITE3_SOURCE)/$$h"; \
-	  done; \
-	  sha256sum thirdpart/sqlite3.manifest config/sqlite3/sqlite3-flags.mk; \
-	  if [ -d $(STAGING_DIR)/libc/usr/include ]; then \
-	    find $(STAGING_DIR)/libc/usr/include -type f -exec sha256sum {} + 2>/dev/null | sort; \
-	  fi; \
-	  printf 'compiler: %s\n' "$(TARGET_CC)"; \
-	  printf 'toolchain: %s\n' "$$($(TARGET_CC) --version 2>/dev/null | head -1)"; \
-	  printf 'flags: %s\n' "$(SQLITE3_LIB_CFLAGS)"; \
-	  printf 'ar: %s\n' "$$($(LLVM_AR) --version 2>/dev/null | head -1)"; \
-	} | sha256sum | cut -d' ' -f1 ); \
-	old=""; \
-	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
-	if [ "$$digest" != "$$old" ] || [ ! -d "$(SQLITE3_STAGING)" ]; then \
-	  echo "  [sqlite3] input changed, rebuilding libsqlite3.a staging"; \
-	  printf '%s\n' "$$digest" > "$(RECEIPTS_DIR)/sqlite3.input.digest"; \
-	  rm -rf $(SQLITE3_BUILD_DIR) $(SQLITE3_STAGING).tmp; \
-	  mkdir -p $(SQLITE3_BUILD_DIR) $(SQLITE3_STAGING).tmp/usr/lib $(SQLITE3_STAGING).tmp/usr/include; \
-	  set -e; \
-	  if ! $(TARGET_CC) $(SQLITE3_LIB_CFLAGS) -c "$(SQLITE3_SRC_DIR)/sqlite3.c" -o "$(SQLITE3_BUILD_DIR)/sqlite3.o"; then \
-	    echo "  [sqlite3] ERROR: compilation failed" >&2; \
-	    rm -rf $(SQLITE3_STAGING).tmp; \
-	    exit 1; \
-	  fi; \
-	  $(LLVM_AR) rcs $(SQLITE3_STAGING).tmp/usr/lib/libsqlite3.a $(SQLITE3_BUILD_DIR)/sqlite3.o; \
-	  for h in $(SQLITE3_PUBLIC_HEADERS); do \
-	    cp --preserve=timestamps "$(SQLITE3_SRC_DIR)/$$h" "$(SQLITE3_STAGING).tmp/usr/include/$$h"; \
-	  done; \
-	  find $(SQLITE3_STAGING).tmp -type f ! -name manifest | sed 's|^$(SQLITE3_STAGING).tmp/||' | sort > $(SQLITE3_STAGING).tmp/manifest; \
-	  rm -rf $(SQLITE3_STAGING); \
-	  mv $(SQLITE3_STAGING).tmp $(SQLITE3_STAGING); \
-	  printf '%s\n' "$$digest" > "$@.receipt"; \
-	  touch "$@"; \
-	else \
-	  echo "  [sqlite3] input unchanged"; \
-	fi
-
-endif # external vs legacy sqlite3 adapter
 
 # ── compat-libs staging (R8) ─────────────────────────────────────
 # librt.a stub for the BusyBox link — staged ONLY here and assembled into

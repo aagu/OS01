@@ -21,7 +21,6 @@ kernel/.stage1
 kernel/.stage2
 /build/
 config/fsroot/
-config/busybox.config
 .superpowers/
 .worktrees/
 tools/mkdisk
@@ -33,8 +32,4 @@ tools/qemu-mouse/xdrive
 test-results/
 __pycache__/
 .ua
-config/dropbear/id_ed25519
-config/dropbear/id_ed25519.pub
-config/dropbear/dropbear_ed25519_host_key
 .zed/.qemu.pid
-thirdpart/sqlite3/

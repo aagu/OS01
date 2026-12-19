@@ -28,11 +28,13 @@ echo "[user-canary] 4/6 busybox.elf links SSP in"
   | awk '$1=="__stack_chk_fail" && $2=="T" {f=1} END {exit !f}' \
   || { echo "ERROR: busybox.elf has no resolved __stack_chk_fail"; exit 1; }
 
-echo "[user-canary] 5/6 SSP flags in all three compile switches"
-for f in libc/Makefile user/Makefile config/busybox.config.in; do
+echo "[user-canary] 5/6 SSP flags in in-tree compile switches"
+for f in libc/Makefile user/Makefile; do
   grep -q -- "-fstack-protector-strong" "$f" \
     || { echo "ERROR: $f lacks -fstack-protector-strong"; exit 1; }
 done
+# BusyBox is built by the external package recipe with -fstack-protector-strong;
+# step 4 above verifies the linked busybox.elf carries the resolved symbol.
 if grep -v "^LIBK_CFLAGS" libc/Makefile | grep -q -- "-fno-stack-protector"; then
   echo "ERROR: stray -fno-stack-protector in libc/Makefile (non-LIBK line)"; exit 1
 fi

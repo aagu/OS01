@@ -3897,7 +3897,7 @@
       "subject": "hosttests/cases/test_doom_config.c",
       "scope": "doom",
       "requires": [
-        "path:thirdpart/doomgeneric",
+        "package:doomgeneric",
         "sysroot"
       ]
     },
@@ -3918,7 +3918,7 @@
       "subject": "hosttests/cases/test_doom_diag.c",
       "scope": "doom",
       "requires": [
-        "path:thirdpart/doomgeneric",
+        "package:doomgeneric",
         "sysroot"
       ]
     },
@@ -3939,7 +3939,7 @@
       "subject": "hosttests/cases/test_doom_engine_exit.c",
       "scope": "doom",
       "requires": [
-        "path:thirdpart/doomgeneric",
+        "package:doomgeneric",
         "sysroot"
       ]
     },
@@ -3973,7 +3973,7 @@
       "subject": "hosttests/cases/test_doom_input.c",
       "scope": "doom",
       "requires": [
-        "path:thirdpart/doomgeneric",
+        "package:doomgeneric",
         "sysroot"
       ]
     },
@@ -3994,7 +3994,7 @@
       "subject": "hosttests/cases/test_doom_input_engine.c",
       "scope": "doom",
       "requires": [
-        "path:thirdpart/doomgeneric",
+        "package:doomgeneric",
         "sysroot"
       ]
     },
@@ -4028,7 +4028,7 @@
       "subject": "hosttests/cases/test_doom_runtime.c",
       "scope": "doom",
       "requires": [
-        "path:thirdpart/doomgeneric",
+        "package:doomgeneric",
         "sysroot"
       ]
     },
@@ -4049,7 +4049,7 @@
       "subject": "hosttests/cases/test_doom_video.c",
       "scope": "doom",
       "requires": [
-        "path:thirdpart/doomgeneric",
+        "package:doomgeneric",
         "sysroot"
       ]
     },

@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
-"""D03 — the Doom engine build contract.
+"""D03 — the Doom engine consumption contract.
 
-The contract this module pins (D03 plan Task 1 / D03 spec):
+The contract this module pins (D03 plan Task 1 / D03 spec, adapted for the
+external doomgeneric package):
 
-  * the upstream is PINNED: the manifest revision equals the submodule
-    HEAD, and a wrong revision is a hard error with a locating message;
-  * the engine is EXACTLY 80 explicit translation units exported from
-    Makefile.soso (doomgeneric_soso.c removed) with no platform entry
-    point — no wildcards, so an upstream change cannot silently add or
-    drop a unit;
-  * the engine is built only for a userland profile: aarch64 has no
-    userland capability and must never pull the engine up;
-  * EVERY build input — the upstream content, the upstream commit, the
-    unit list, the patch contents and their order, the toolchain and all
-    compile macros — is part of the rebuild key;
+  * the engine is consumed ONLY from the materialized locked external package
+    stage (build/<profile>/pkg/packages/doomgeneric/doomgeneric-dev); there is
+    no local thirdpart engine build path;
+  * the engine archive is EXACTLY 80 explicit member objects with no platform
+    entry point (doomgeneric_soso.o removed);
+  * provenance (pinned commit, ordered patch list with matching SHA256) ships
+    in the stage's notice files;
+  * a missing materialized stamp or archive is a hard error with a locating
+    message — never a silent fallback;
   * the production objects carry no system()/fscanf() dependency: the
-    OS01 patch removes the zenity path instead of stubbing it out.
-
-The archive-level assertions build the REAL archive through the REAL
-user sub-make, in an isolated BUILD_DIR, against the profile's leased
-sysroot generation.
+    OS01 patch removes the zenity path instead of stubbing it out;
+  * the engine is built only for a userland profile;
+  * adapter objects depend on the materialized package stamp.
 """
 from __future__ import annotations
 TEST_MANIFEST = {
@@ -33,10 +30,9 @@ TEST_MANIFEST = {
 }
 
 
-import os
+import hashlib
 import json
-import re
-import shutil
+import os
 import subprocess
 import tempfile
 import unittest
@@ -53,52 +49,29 @@ ROOT = Path(__file__).resolve().parents[1]
 PROFILE = os.environ.get("PROFILE", "x86_64-clang")
 PROFILE_FILE = ROOT / "mk" / "profiles" / f"{PROFILE}.mk"
 
-MANIFEST = ROOT / "thirdpart" / "doomgeneric.manifest"
-SOURCES_MK = ROOT / "thirdpart" / "doomgeneric-sources.mk"
-UPSTREAM = ROOT / "thirdpart" / "doomgeneric"
-PATCH_DIR = ROOT / "thirdpart" / "patches" / "doomgeneric"
+PKG_STAGE = ROOT / "build" / PROFILE / "pkg" / "packages" / "doomgeneric" / "doomgeneric-dev"
+PKG_STAMP = ROOT / "build" / PROFILE / "pkg" / "stamps" / "doomgeneric.stamp"
+ARCHIVE = PKG_STAGE / "usr" / "lib" / "libdoom-engine.a"
+DIAG_ARCHIVE = PKG_STAGE / "usr" / "lib" / "libdoom-engine-diag.a"
+SRC_DIR = PKG_STAGE / "usr" / "src" / "doomgeneric"
+DOC_DIR = PKG_STAGE / "usr" / "share" / "doc" / "doom"
+LICENSE = PKG_STAGE / "usr" / "share" / "licenses" / "doom" / "LICENSE"
 
 # The upstream revision the D03 spec pins.
 PINNED_REVISION = "e257a09527062bfb986b6e5e0780839b6cbd5b71"
 EXPECTED_UNIT_COUNT = 80
+EXPECTED_PATCHES = [
+    "0001-os01-no-zenity.patch",
+    "0002-os01-quit.patch",
+    "0003-os01-config.patch",
+    "0004-os01-input-budget.patch",
+    "0005-os01-test-observe.patch",
+]
 
 # The platform entry points the fixed list must never contain.
 FORBIDDEN_UNIT_MARKERS = (
     "sdl", "xlib", "allegro", "win", "emscripten", "soso", "linuxvt", "djgpp",
 )
-
-
-def read(path: Path) -> str:
-    return path.read_text()
-
-
-def stamp_digest(stamp: Path) -> str:
-    """The content of an engine source stamp.
-
-    The stamp is a BUILD ARTEFACT (the engine input digest), so it is
-    read as bytes: reading it as text would look like a production
-    source read to the assertion policy gate
-    (docs/testing/testing-policy.md 7).
-    """
-    return stamp.read_bytes().decode("utf-8").strip()
-
-
-def manifest_revision() -> str:
-    m = re.search(r"DOOMGENERIC_REVISION\s*:=\s*([0-9a-f]{40})", read(MANIFEST))
-    return m.group(1) if m else ""
-
-
-def unit_list() -> list[str]:
-    text = read(SOURCES_MK)
-    body = text.split("DOOMGENERIC_UNITS :=", 1)[1]
-    body = body.split("\n\n", 1)[0]
-    units = []
-    for line in body.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        units.append(line.replace("\\", "").strip())
-    return [u for u in units if u]
 
 
 def run_user_make(*args: str, timeout: int = 1800) -> subprocess.CompletedProcess:
@@ -114,19 +87,6 @@ def run_user_make(*args: str, timeout: int = 1800) -> subprocess.CompletedProces
 def run_make(*args: str, timeout: int = 1800) -> subprocess.CompletedProcess:
     cmd = ["make", "--no-print-directory", f"PROFILE={PROFILE}", *args]
     return subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
-
-
-def engine_dir(build_dir: Path) -> Path:
-    # USER_BUILD_DIR is $(BUILD_DIR)/user; the archive lives under it.
-    return build_dir / "user" / "obj" / "doom-engine"
-
-
-def stamp_path(build_dir: Path) -> Path:
-    return engine_dir(build_dir) / ".doom-source.stamp"
-
-
-def archive_path(build_dir: Path) -> Path:
-    return engine_dir(build_dir) / "libdoom-engine.a"
 
 
 def archive_members(archive: Path) -> list[str]:
@@ -167,23 +127,17 @@ class DoomBuildContract(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory(prefix="doom-build-contract-")
-        cls.work = Path(cls._tmp.name)
-        cls.build_dir = cls.work / "build"
-        cls.sysroot = ROOT / "build" / PROFILE / "sysroot"
-        if not (cls.sysroot / "usr" / "lib" / "libc.a").is_file():
-            # The engine compiles against the leased immutable generation:
-            # build it once when the tree does not have it yet.
-            r = run_make("sysroot")
+        if not PKG_STAMP.is_file() or not ARCHIVE.is_file():
+            r = run_make(str(PKG_STAMP), timeout=1800)
             if r.returncode != 0:
-                raise unittest.SkipTest(
-                    "the profile sysroot could not be built for the archive "
-                    "contract:\n" + r.stdout[-2000:] + r.stderr[-2000:])
-        cls.archive = None
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
+                raise AssertionError(
+                    "the external doomgeneric package could not be materialized:\n"
+                    + r.stdout[-2000:] + r.stderr[-2000:]
+                )
+        if not PKG_STAMP.is_file():
+            raise AssertionError(f"missing materialized doomgeneric stamp: {PKG_STAMP}")
+        if not ARCHIVE.is_file():
+            raise AssertionError(f"missing materialized doom engine archive: {ARCHIVE}")
 
     # ── helpers ────────────────────────────────────────────────
     @property
@@ -194,81 +148,54 @@ class DoomBuildContract(unittest.TestCase):
     def build_archive(self, build_dir: Path, *extra: str) -> subprocess.CompletedProcess:
         return run_user_make(
             f"BUILD_DIR={build_dir}",
-            f"SYSROOT_DIR={self.sysroot}",
+            f"SYSROOT_DIR={ROOT / 'build' / PROFILE / 'sysroot'}",
             *extra,
             "doom-engine-archive",
         )
 
-    def build_stamp(self, build_dir: Path, *extra: str) -> subprocess.CompletedProcess:
-        return run_user_make(
-            f"BUILD_DIR={build_dir}",
-            f"SYSROOT_DIR={self.sysroot}",
-            *extra,
-            str(stamp_path(build_dir)),
-        )
-
-    def ensure_archive(self) -> Path:
-        if self.archive is None:
-            r = self.build_archive(self.build_dir)
-            if r.returncode != 0:
-                self.fail("the engine archive did not build:\n"
-                          + r.stdout[-4000:] + r.stderr[-4000:])
-            self.archive = archive_path(self.build_dir)
-        return self.archive
-
     # ── the contract ───────────────────────────────────────────
     def test_engine_source_inventory(self):
-        """Exactly 80 explicit units, no platform entry point."""
-        units = unit_list()
-        self.assertEqual(len(units), EXPECTED_UNIT_COUNT,
-                         f"the unit list must hold exactly {EXPECTED_UNIT_COUNT} "
-                         f"units, got {len(units)}")
-        self.assertEqual(len(set(units)), len(units),
-                         "the unit list must not repeat a unit")
-        for unit in units:
-            self.assertTrue(unit.endswith(".c"), unit)
+        """Exactly 80 archive objects from the materialized stage, no platform entry point."""
+        members = archive_members(ARCHIVE)
+        self.assertEqual(len(members), EXPECTED_UNIT_COUNT,
+                         f"the engine archive must hold exactly {EXPECTED_UNIT_COUNT} "
+                         f"objects, got {len(members)}")
+        self.assertEqual(len(set(members)), len(members),
+                         "the engine archive must not repeat a member")
+        for member in members:
+            self.assertTrue(member.endswith(".o"), member)
             for marker in FORBIDDEN_UNIT_MARKERS:
-                self.assertNotIn(marker, unit.lower(),
-                                 f"{unit} is a platform entry point")
-        # The units the spec names explicitly.
-        for required in ("dummy.c", "doomgeneric.c", "i_input.c", "i_video.c"):
-            self.assertIn(required, units)
-        self.assertNotIn("doomgeneric_soso.c", units)
+                self.assertNotIn(marker, member.lower(),
+                                 f"{member} is a platform entry point")
+        for required in ("dummy.o", "doomgeneric.o", "i_input.o", "i_video.o"):
+            self.assertIn(required, members)
+        self.assertNotIn("doomgeneric_soso.o", members)
+        self.assertTrue(DIAG_ARCHIVE.is_file(),
+                        f"the diagnostic archive must be materialized: {DIAG_ARCHIVE}")
 
-        # The list is explicit: no wildcards, no shell discovery.
-        text = read(SOURCES_MK)
-        self.assertNotIn("$(shell", text)
-        self.assertNotIn("$(wildcard", text)
-        self.assertNotIn("find ", text)
+        # The patched source tree shipped with the stage is the include source.
+        for required in ("doomgeneric.h", "m_config.c", "i_system.c", "dummy.c"):
+            self.assertTrue((SRC_DIR / required).is_file(),
+                            f"{required} is missing from the materialized stage")
 
-        # Every unit exists in the pinned upstream.
-        for unit in units:
-            self.assertTrue((UPSTREAM / "doomgeneric" / unit).is_file(),
-                            f"{unit} is missing from the upstream tree")
-
-        # -- the engine is gated on the userland capability ---------
-        # Observed from the EVALUATED variables of the user sub-build:
-        # with the capability present the engine archive is part of the
-        # build, and with it removed the gate closes and no engine
-        # archive is defined at all.  (The aarch64 profile gained the
-        # userland capability in 2026-11, so the gate can no longer be
-        # demonstrated with aarch64 alone.)
-        self.assertTrue(
-            make_var(ROOT, "user/Makefile", "DOOM_ARCHIVE", *self.profile_args),
-            "a userland profile must define the engine archive")
+        # The engine is gated on the userland capability.
+        archive_var = make_var(ROOT, "user/Makefile", "DOOM_ARCHIVE", *self.profile_args)
+        self.assertTrue(archive_var,
+                        "a userland profile must define the engine archive")
+        self.assertEqual(Path(archive_var).resolve(), ARCHIVE.resolve())
         self.assertEqual(
             make_var(ROOT, "user/Makefile", "DOOM_ARCHIVE", *self.profile_args,
                      "PROFILE_CAPABILITIES=kernel uefi"),
             "",
-            "a profile without the userland capability must not build "
-            "the engine")
+            "a profile without the userland capability must not expose the engine")
 
-        # -- the adapter objects depend on the private source stamp --
+        # Adapter objects depend on the materialized package stamp.
         stamp = make_var(ROOT, "user/Makefile", "DOOM_SOURCE_STAMP",
                          *self.profile_args)
+        self.assertTrue(stamp, "the engine materialization stamp must be defined")
+        self.assertEqual(Path(stamp).resolve(), PKG_STAMP.resolve())
         adapters = make_var(ROOT, "user/Makefile", "DOOM_ADAPTER_OBJECTS",
                             *self.profile_args).split()
-        self.assertTrue(stamp, "the engine source stamp must be defined")
         self.assertTrue(adapters, "the doom adapter objects must be defined")
         database = make_database(ROOT, "-C", "user", "all",
                                  extra=list(self.profile_args))
@@ -277,118 +204,71 @@ class DoomBuildContract(unittest.TestCase):
                      if line.startswith(obj + ":")]
             self.assertTrue(rules, f"{obj} must have a make rule")
             self.assertTrue(any(stamp in rule for rule in rules),
-                            f"{obj} must depend on the private source stamp")
+                            f"{obj} must depend on the materialized source stamp")
 
-    def test_engine_manifest_pins_the_submodule(self):
-        """The manifest pins the upstream revision."""
-        self.assertEqual(manifest_revision(), PINNED_REVISION,
-                         "the manifest must pin the D03 upstream revision")
-        head = subprocess.run(["git", "-C", str(UPSTREAM), "rev-parse", "HEAD"],
-                               capture_output=True, text=True)
-        if head.returncode == 0:
-            self.assertEqual(head.stdout.strip(), PINNED_REVISION,
-                             "the submodule must be at the pinned revision")
+    def test_engine_provenance_and_patches(self):
+        """The materialized stage ships the pinned revision and ordered patch digests."""
+        self.assertTrue(LICENSE.is_file(), f"missing license in stage: {LICENSE}")
+        source_text = (DOC_DIR / "SOURCE.txt").read_text()
+        self.assertIn(PINNED_REVISION, source_text)
+        self.assertIn("doomgeneric", source_text)
 
-    def test_engine_bad_revision_is_rejected(self):
-        """A wrong upstream revision is a hard error with a locating message."""
-        bad_manifest = self.work / "bad.manifest"
-        bad_manifest.write_text(
-            "DOOMGENERIC_SOURCE   := thirdpart/doomgeneric\n"
-            f"DOOMGENERIC_REVISION := {'0' * 40}\n"
-        )
-        r = self.build_stamp(self.work / "bad-build",
-                             f"DOOM_MANIFEST={bad_manifest}")
-        self.assertNotEqual(r.returncode, 0,
-                            "a wrong upstream revision must fail the build")
-        out = r.stdout + r.stderr
-        self.assertIn("pins", out,
-                      "the failure must name the revision conflict")
-        self.assertIn("0" * 40, out,
-                      "the failure must show the pinned revision")
+        patches_text = (DOC_DIR / "PATCHES.txt").read_text()
+        pos = -1
+        for patch_name in EXPECTED_PATCHES:
+            patch_file = DOC_DIR / "patches" / patch_name
+            self.assertTrue(patch_file.is_file(),
+                            f"{patch_name} is missing from the materialized stage")
+            sha256 = hashlib.sha256(patch_file.read_bytes()).hexdigest()
+            new_pos = patches_text.find(patch_name)
+            self.assertGreater(new_pos, pos,
+                               f"{patch_name} not in expected order in PATCHES.txt")
+            pos = new_pos
+            self.assertIn(sha256, patches_text)
 
-    def test_engine_input_rebuild(self):
-        """Every build input is part of the rebuild key."""
-        base = self.work / "digest-build"
-        r = self.build_stamp(base)
-        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        stamp = stamp_path(base)
-        self.assertTrue(stamp.is_file(), "the engine source stamp must exist")
-        first = stamp_digest(stamp)
-        self.assertTrue(first, "the stamp must carry the input digest")
+    def test_missing_materialized_stage_fails_hard(self):
+        """A missing materialized stamp or archive fails explicitly; no legacy fallback."""
+        with tempfile.TemporaryDirectory(prefix="doom-missing-stamp-") as tmp:
+            base = Path(tmp)
+            r = self.build_archive(
+                base / "build",
+                f"DOOM_PKG_ROOT={base / 'empty-pkg'}",
+                f"DOOM_SOURCE_STAMP={base / 'missing.stamp'}",
+            )
+            self.assertNotEqual(r.returncode, 0,
+                                "a missing materialized stamp must fail the build")
+            out = r.stdout + r.stderr
+            self.assertIn("not materialized", out,
+                          "the failure must name the missing materialization")
 
-        # (a) a changed patch
-        patch_copy = self.work / "patches"
-        shutil.copytree(PATCH_DIR, patch_copy)
-        target = patch_copy / "0001-os01-no-zenity.patch"
-        target.write_text(target.read_text().replace(
-            "// OS01: there is no GUI error box.",
-            "// OS01: there is no GUI error box (changed input)."))
-        r = self.build_stamp(base, f"DOOM_PATCH_DIR={patch_copy}")
-        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_patch = stamp_digest(stamp)
-        self.assertNotEqual(after_patch, first,
-                            "a changed patch must change the rebuild key")
-
-        # (b) a changed unit list
-        sources_copy = self.work / "doomgeneric-sources.mk"
-        sources_copy.write_text(read(SOURCES_MK) + "\n# changed input\n")
-        r = self.build_stamp(base, f"DOOM_SOURCES_MK={sources_copy}")
-        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_units = stamp_digest(stamp)
-        self.assertNotEqual(after_units, after_patch,
-                            "a changed unit list must change the rebuild key")
-
-        # (c) changed compile macros
-        r = self.build_stamp(base, "DOOM_ENGINE_DEFS=-DNORMALUNIX -DOS01_DOOM -DOS01_EXTRA_MACRO")
-        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_defs = stamp_digest(stamp)
-        self.assertNotEqual(after_defs, after_units,
-                            "changed compile macros must change the rebuild key")
-
-        # (d) changed upstream source content
-        upstream_copy = self.work / "upstream"
-        shutil.copytree(UPSTREAM, upstream_copy, symlinks=True)
-        gitfile = upstream_copy / ".git"
-        if gitfile.is_file():
-            text = gitfile.read_text().strip()
-            if text.startswith("gitdir:"):
-                rel = text.split(":", 1)[1].strip()
-                gitfile.write_text(f"gitdir: {(UPSTREAM / rel).resolve()}\n")
-        edited = upstream_copy / "doomgeneric" / "dummy.c"
-        edited.write_text(edited.read_text() + "\n/* changed input */\n")
-        r = self.build_stamp(base, f"DOOM_UPSTREAM={upstream_copy}")
-        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        after_source = stamp_digest(stamp)
-        self.assertNotEqual(after_source, after_defs,
-                            "changed upstream content must change the rebuild key")
-
-        # The archive itself is rebuilt when the key moves.
-        archive = self.ensure_archive()
-        before_mtime = archive.stat().st_mtime_ns
-        r = self.build_archive(self.build_dir, f"DOOM_PATCH_DIR={patch_copy}")
-        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
-        self.assertGreater(archive.stat().st_mtime_ns, before_mtime,
-                           "a changed input must rebuild the archive")
+        with tempfile.TemporaryDirectory(prefix="doom-missing-archive-") as tmp:
+            base = Path(tmp)
+            fake_stamp = base / "fake.stamp"
+            fake_stamp.write_text("materialized\n")
+            r = self.build_archive(
+                base / "build",
+                f"DOOM_PKG_ROOT={base / 'empty-pkg'}",
+                f"DOOM_SOURCE_STAMP={fake_stamp}",
+            )
+            self.assertNotEqual(r.returncode, 0,
+                                "a missing materialized archive must fail the build")
+            out = r.stdout + r.stderr
+            self.assertIn("missing doom engine archive", out)
 
     def test_engine_no_system_dependency(self):
         """The production objects carry no system()/fscanf() dependency."""
-        archive = self.ensure_archive()
-        members = archive_members(archive)
-        self.assertEqual(len(members), EXPECTED_UNIT_COUNT,
-                         f"the archive must hold {EXPECTED_UNIT_COUNT} objects, "
-                         f"got {len(members)}")
+        members = archive_members(ARCHIVE)
         self.assertIn("i_system.o", members)
 
-        syms = undefined_symbols(archive)
+        syms = undefined_symbols(ARCHIVE)
         for forbidden in ("system", "fscanf", "vfscanf", "scanf"):
             self.assertNotIn(forbidden, syms,
                              f"the archive must not depend on {forbidden}()")
-        i_system = member_undefined(archive, "i_system.o")
+        i_system = member_undefined(ARCHIVE, "i_system.o")
         self.assertNotIn("system", i_system,
                          "the production i_system object must not reference system()")
 
-        # The DG_* platform interface stays UNDEFINED on purpose: D04
-        # provides it.  The archive is not a linkable program yet.
+        # The DG_* platform interface stays UNDEFINED on purpose: D04 provides it.
         dg = {s for s in syms if s.startswith("DG_")}
         self.assertTrue(dg, "the archive must still expose the DG_* platform interface")
 
@@ -398,31 +278,49 @@ class DoomBuildContract(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0,
                             "an unknown DOOM_CASE must fail")
         self.assertIn("unknown DOOM_CASE", r.stdout + r.stderr,
-                            "the failure must name the unknown case")
+                      "the failure must name the unknown case")
 
     def test_final_elf_link(self):
-        """Production user build produces /bin/doom without undefined symbols or LVGL platform."""
+        """Production user build produces /bin/doom from the materialized archive."""
         r = run_make("user")
         self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr[-2000:])
         elf = ROOT / "build" / PROFILE / "user" / "doom.elf"
         self.assertTrue(elf.is_file(), f"{elf} must be published by make user")
         nm = os.environ.get("LLVM_NM", "nm")
         res = subprocess.run([nm, "-u", str(elf)], capture_output=True, text=True, check=True)
-        self.assertEqual(res.stdout.strip(), "", "final ELF must have no undefined symbols")
+        imports = {line.split()[-1] for line in res.stdout.splitlines() if line.split()}
+        runtime_dir = ROOT / "build" / PROFILE / "sysroot" / "usr" / "lib"
+        exports: set[str] = set()
+        for lib in ("libc.so", "libm.so", "libgfx.so", "libwm.so", "libgui.so"):
+            lib_path = runtime_dir / lib
+            self.assertTrue(lib_path.is_file(), f"missing runtime library {lib_path}")
+            lib_out = subprocess.run(
+                ["llvm-nm", "--defined-only", str(lib_path)],
+                capture_output=True, text=True, check=True,
+            ).stdout
+            for line in lib_out.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[-2].upper() in ("T", "D", "B", "R", "W", "V", "I"):
+                    exports.add(parts[-1])
+        self.assertEqual(
+            sorted(imports - exports), [],
+            "final ELF must have no undefined symbols outside the runtime libraries",
+        )
         res_all = subprocess.run([nm, str(elf)], capture_output=True, text=True, check=True)
         for sym in ("gui_platform_create", "lv_init", "lv_display_create"):
             self.assertNotIn(sym, res_all.stdout, f"{sym} must not be linked into doom.elf")
 
-        # The adapter and the engine both target 320x200: the dimensions
-        # travel in the compile commands, not in a makefile's text.
+        # The OS01 adapter compiles for 320x200; the engine archive is consumed
+        # from the materialized stage, never rebuilt from legacy sources.
         dry = make_dry_run(ROOT, "-B", "-C", "user", "all",
                            extra=list(self.profile_args))
-        for source in ("doom/doom_os01.c",
-                       "doom-upstream/doomgeneric/dummy.c"):
-            command = compile_command(dry, source)
-            self.assertTrue(command, f"the dry run must compile {source}")
-            self.assertIn("-DDOOMGENERIC_RESX=320", command, source)
-            self.assertIn("-DDOOMGENERIC_RESY=200", command, source)
+        command = compile_command(dry, "doom/doom_os01.c")
+        self.assertTrue(command, "the dry run must compile doom/doom_os01.c")
+        self.assertIn("-DDOOMGENERIC_RESX=320", command)
+        self.assertIn("-DDOOMGENERIC_RESY=200", command)
+        self.assertIn(str(ARCHIVE), dry,
+                      "the link must consume the materialized engine archive")
+        self.assertNotIn("thirdpart/doomgeneric", dry)
 
 
 class DoomSuiteBuildContractTests(unittest.TestCase):

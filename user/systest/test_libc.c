@@ -326,8 +326,8 @@ void test_stdio_modes(void)
 // ── T8: BusyBox line applets through the libc getline (libc
 //    completion plan) ──
 //
-// getdelim/getline now exist in libc.a and the BusyBox private build
-// carries -DHAVE_GETLINE=1 (config/busybox.config.in).  NOTE: busybox
+// getdelim/getline now exist in libc.a and the external BusyBox package
+// recipe carries -DHAVE_GETLINE=1.  NOTE: busybox
 // 1.36.1's own getline call sites sit inside #if 0, so nothing in
 // THIS binary references getline today — head/tail extract lines via
 // bb_get_chunk_from_file, an fgetc loop.  That is exactly why this

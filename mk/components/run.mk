@@ -248,8 +248,8 @@ HELP_SEC_BUILD := \
 	'disk.img' '(rootfs)' 'Build the normal disk image (default goal)' \
 	'kernel' '(kernel)' 'Build the profile kernel artifact (kernel.bin / kernel.elf)' \
 	'kernel.bin' '(rootfs)' 'Project-root kernel copy (cmp-guarded)' \
-	'lib' '(userland)' 'Build the sysroot (libc, mbedtls, etc.)' \
-	'user' '(userland)' 'Build userland ELFs (incl. busybox.elf)' \
+	'lib' '(userland)' 'Build the sysroot (libc, imported library stages, etc.)' \
+	'user' '(userland)' 'Build userland ELFs and adapter artifacts' \
 	'image' '(rootfs)' 'Active profile disk image (variant-resolved)' \
 	'sysroot' '(userland)' 'Project-root sysroot/ symlink for clangd (editor)'
 HELP_SEC_RUN := \

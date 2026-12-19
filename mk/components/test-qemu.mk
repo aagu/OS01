@@ -695,7 +695,7 @@ OSPKG_V2_PREP_DEPS := \
 	$(USER_ARTIFACTS) \
 	$(OSPKG_BIN) \
 	$(USER_INTERP_RUNTIME) \
-	$(USER_ARTIFACT_DIR)/busybox.elf \
+	$(PKG_STAMP_DIR)/busybox.stamp \
 	$(SYSROOT_STAMP) \
 	$(PKG_STAMP_DIR)/sqlite3.stamp \
 	$(IMAGE_UEFI_APP) \

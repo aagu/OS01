@@ -21,17 +21,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SUBMODULE_DIRS = [
     "thirdpart/posix-uefi",
-    "thirdpart/busybox-1.36.1",
     "thirdpart/lwip",
-    "thirdpart/mbedtls",
-    "thirdpart/doomgeneric",
-    "thirdpart/dropbear",
-    "thirdpart/zstd",
-    "thirdpart/lz4",
-    "thirdpart/tinycc",
-    "thirdpart/dte",
 ]
-OPTIONAL_DIRS = SUBMODULE_DIRS + ["thirdpart/sqlite3"]
+OPTIONAL_DIRS = list(SUBMODULE_DIRS)
 
 
 def _copy_no_submodules(dst: Path) -> None:
@@ -103,16 +95,6 @@ class ScopedTestExecution(unittest.TestCase):
         cls.marker = cls.base / "downloader.marker"
         cls.shim_dir = cls.base / "shims"
         _write_downloader_shims(cls.shim_dir, cls.marker)
-        # Make any accidental downloader invocation fail immediately and
-        # record it; the real fetch script must not even be executed.
-        fetch = cls.src / "scripts" / "fetch_sqlite3.py"
-        fetch.write_text(
-            "#!/usr/bin/env python3\n"
-            "import os, pathlib, sys\n"
-            "pathlib.Path(os.environ['OS01_TEST_DOWNLOADER_MARKER']).write_text('fetch_sqlite3.py')\n"
-            "sys.exit(111)\n",
-            encoding="utf-8",
-        )
         cls.env = os.environ.copy()
         cls.env.update(
             {
@@ -156,12 +138,13 @@ class ScopedTestExecution(unittest.TestCase):
                 self.assertFalse((profile / "sysroot-generations").exists(), f"{label}: sysroot generation created")
                 stamps = profile / "stamps"
                 self.assertFalse((stamps / "sysroot.stamp").exists(), f"{label}: sysroot stamp created")
-                self.assertFalse((stamps / "sqlite3-fetch.stamp").exists(), f"{label}: sqlite3 fetch stamp created")
-                thirdparty = profile / "thirdparty"
-                if thirdparty.exists():
-                    touched = sorted(p.name for p in thirdparty.iterdir()
-                                     if p.name.startswith(("mbedtls", "zstd", "lz4", "sqlite3", "dte", "lwip", "busybox", "doom", "dropbear", "tinycc")))
-                    self.assertEqual(touched, [], f"{label}: optional thirdparty stages touched: {touched}")
+                pkg = profile / "pkg"
+                if pkg.exists():
+                    self.assertFalse((pkg / "packages").exists(), f"{label}: external package stage materialized")
+                    pkg_stamps = pkg / "stamps"
+                    if pkg_stamps.exists():
+                        touched = sorted(p.name for p in pkg_stamps.iterdir())
+                        self.assertEqual(touched, [], f"{label}: package stamps created: {touched}")
         self.assertEqual(_snapshot_optional(self.src), self.optional_before,
                          f"{label}: optional source directories were modified")
 
