@@ -8133,6 +8133,36 @@
       "requires": []
     },
     {
+      "id": "test_intr_standalone_suite",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "subcases": [
+        "ipi_pub_test_boot_publish_helpers",
+        "ipi_pub_test_boot_debug_guards",
+        "ipi_pub_test_smp_call_sites",
+        "ipi_pub_test_ipi_handler_migrated",
+        "intr_probe_test_gate_mismatch",
+        "intr_probe_test_snapshot_equal",
+        "intr_probe_test_wait_state",
+        "intr_probe_test_ack_matches",
+        "intr_probe_test_spurious_verdict",
+        "intr_probe_test_live_verdicts",
+        "intr_probe_test_early_ticks_delayed_resched",
+        "intr_probe_test_worker_verdict",
+        "softirq_test_softirq_rearm_inside_action_preserved",
+        "softirq_test_softirq_coalesces_before_claim",
+        "softirq_test_softirq_shared_bit_cleared_on_claim_and_after_action"
+      ],
+      "source": "hosttests/cases/test_intr_standalone_suite.c",
+      "subject": "hosttests/cases/test_intr_standalone_suite.c",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_inventory",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -10002,19 +10032,6 @@
       ]
     },
     {
-      "id": "test_softirq_claim",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_softirq_claim.c",
-      "subject": "hosttests/cases/test_softirq_claim.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_stack_frame_audit",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -11054,32 +11071,6 @@
       "source": "qemutests/test_x86_intr_fault.py",
       "subject": "qemutests/test_x86_intr_fault.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_x86_intr_probe",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_x86_intr_probe.c",
-      "subject": "hosttests/cases/test_x86_intr_probe.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_x86_ipi_ready_publish",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "source": "hosttests/cases/test_x86_ipi_ready_publish.c",
-      "subject": "hosttests/cases/test_x86_ipi_ready_publish.c",
-      "scope": "core",
       "requires": []
     },
     {
