@@ -750,7 +750,7 @@ void arch_boot_controllers(const struct boot_context *bootctx)
             (uint64_t)bootctx->early_mmio.reserved << 21);
     }
     __asm__ __volatile__("msr daifclr, #4\n\tisb" ::: "memory");
-#if AARCH64_SERROR_TEST
+#if defined(OS01_SELFTEST)
     {
         extern void aarch64_serror_test_record_daif(uint32_t cpu_id, uint64_t daif);
         uint64_t daif = 0;
@@ -919,18 +919,18 @@ void arch_boot_runtime(void)
     }
 }
 
-#if AARCH64_SERROR_TEST
+#if defined(OS01_SELFTEST)
 /* The SERROR diagnostic deliberately exercises exactly the BSP and the
  * first AP (the post-check reads samples 0 and 1).  Its per-CPU sample
  * storage is therefore bounded by the DIAGNOSTIC's fixed participation
  * set, not by a compile-time global CPU capacity. */
-#define AARCH64_SERROR_TEST_SAMPLE_CPUS 2u
-static volatile uint64_t serror_daif_sample[AARCH64_SERROR_TEST_SAMPLE_CPUS];
-static volatile uint32_t serror_daif_valid[AARCH64_SERROR_TEST_SAMPLE_CPUS];
+#define A64_SERROR_SAMPLE_CPUS 2u
+static volatile uint64_t serror_daif_sample[A64_SERROR_SAMPLE_CPUS];
+static volatile uint32_t serror_daif_valid[A64_SERROR_SAMPLE_CPUS];
 
 void aarch64_serror_test_record_daif(uint32_t cpu_id, uint64_t daif)
 {
-    if (cpu_id >= AARCH64_SERROR_TEST_SAMPLE_CPUS) return;
+    if (cpu_id >= A64_SERROR_SAMPLE_CPUS) return;
     serror_daif_sample[cpu_id] = daif;
     __atomic_store_n(&serror_daif_valid[cpu_id], 1u, __ATOMIC_RELEASE);
 }
@@ -960,52 +960,57 @@ void arch_post_smp_selftest(void)
 #ifdef CONFIG_KERNEL_LOCKDEP
     (void)lockdep_run_boot_selftest();
 #endif
-#if AARCH64_SERROR_TEST
-    if (dtb_cpu_count() < 2 ||
-        __atomic_load_n(&percpu_data[1].online, __ATOMIC_ACQUIRE) == 0) {
-        kputs("[aarch64-serror-test] FAIL ap not online\n");
-        for (;;) arch_cpu_halt();
+#if defined(OS01_SELFTEST)
+    {
+        const char *origin = NULL;
+        uint64_t slot = 0u;
+        uint64_t spsr = 0u;
+        if (KTEST_FAILPOINT("aarch64.serror.el1t")) {
+            origin = "el1t";
+            slot = 0x180u;
+            spsr = 0x244u;
+        } else if (KTEST_FAILPOINT("aarch64.serror.el1h")) {
+            origin = "el1h";
+            slot = 0x380u;
+            spsr = 0x245u;
+        } else if (KTEST_FAILPOINT("aarch64.serror.el0t")) {
+            origin = "el0t";
+            slot = 0x580u;
+            spsr = 0x240u;
+        }
+        if (origin != NULL) {
+            if (dtb_cpu_count() < 2 ||
+                __atomic_load_n(&percpu_data[1].online, __ATOMIC_ACQUIRE) == 0) {
+                kputs("[aarch64-serror-test] FAIL ap not online\n");
+                for (;;) arch_cpu_halt();
+            }
+            if (__atomic_load_n(&serror_daif_valid[0], __ATOMIC_ACQUIRE) == 0 ||
+                __atomic_load_n(&serror_daif_valid[1], __ATOMIC_ACQUIRE) == 0) {
+                kputs("[aarch64-serror-test] FAIL missing daif sample\n");
+                for (;;) arch_cpu_halt();
+            }
+            for (uint32_t c = 0; c < 2u; c++) {
+                uint64_t d = serror_daif_sample[c];
+                uint32_t a = (uint32_t)((d >> 8) & 1u);
+                uint32_t i = (uint32_t)((d >> 7) & 1u);
+                kputs("[aarch64-serror-test] daif cpu=");
+                kputu(c);
+                kputs(" a=");
+                kputu(a);
+                kputs(" i=");
+                kputu(i);
+                kputs("\n");
+            }
+            uint64_t mpidr = 0;
+            __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr));
+            kputs("[aarch64-serror-test] armed origin=");
+            kputs(origin);
+            kputs(" mpidr=0x");
+            serror_put_hex64(mpidr);
+            kputs("\n");
+            aarch64_serror_test_enter(slot, spsr, 0u);
+        }
     }
-    if (__atomic_load_n(&serror_daif_valid[0], __ATOMIC_ACQUIRE) == 0 ||
-        __atomic_load_n(&serror_daif_valid[1], __ATOMIC_ACQUIRE) == 0) {
-        kputs("[aarch64-serror-test] FAIL missing daif sample\n");
-        for (;;) arch_cpu_halt();
-    }
-    for (uint32_t c = 0; c < 2u; c++) {
-        uint64_t d = serror_daif_sample[c];
-        uint32_t a = (uint32_t)((d >> 8) & 1u);
-        uint32_t i = (uint32_t)((d >> 7) & 1u);
-        kputs("[aarch64-serror-test] daif cpu=");
-        kputu(c);
-        kputs(" a=");
-        kputu(a);
-        kputs(" i=");
-        kputu(i);
-        kputs("\n");
-    }
-    uint64_t mpidr = 0;
-    __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr));
-#if defined(AARCH64_SERROR_TEST_ORIGIN_EL1T)
-    const char *origin = "el1t";
-    uint64_t slot = 0x180u;
-    uint64_t spsr = 0x244u;
-#elif defined(AARCH64_SERROR_TEST_ORIGIN_EL1H)
-    const char *origin = "el1h";
-    uint64_t slot = 0x380u;
-    uint64_t spsr = 0x245u;
-#elif defined(AARCH64_SERROR_TEST_ORIGIN_EL0T)
-    const char *origin = "el0t";
-    uint64_t slot = 0x580u;
-    uint64_t spsr = 0x240u;
-#else
-#error "AARCH64_SERROR_TEST requires an origin define"
-#endif
-    kputs("[aarch64-serror-test] armed origin=");
-    kputs(origin);
-    kputs(" mpidr=0x");
-    serror_put_hex64(mpidr);
-    kputs("\n");
-    aarch64_serror_test_enter(slot, spsr, 0u);
 #endif
 #if AARCH64_EL0_TEST
     extern int test_aarch64_el0_irq(void);
