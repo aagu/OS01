@@ -120,6 +120,12 @@ $(TEST_BLD)/test_aarch64_virtio_mmio_map.o: $(TEST_CASES)/test_aarch64_virtio_mm
 $(TEST_BLD)/test_aarch64_virtio_mmio_map.elf: $(TEST_BLD)/test_aarch64_virtio_mmio_map.o $(LINK_GROUP_aarch64-virtio-mmio-map)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-virtio-mmio-map) -o $@ $^
 
+$(TEST_BLD)/test_arena_suite.o: $(TEST_CASES)/test_arena_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_arena-suite)),$(LINK_CFLAGS_arena-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_arena_suite.elf: $(TEST_BLD)/test_arena_suite.o $(LINK_GROUP_arena-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_arena-suite) -o $@ $^
+
 $(TEST_BLD)/test_boot_abi_suite.o: $(TEST_CASES)/test_boot_abi_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-abi-suite)),$(LINK_CFLAGS_boot-abi-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
