@@ -49,8 +49,9 @@ _test-driver-model-run:
 # parked follow-up resolved in Task 12):
 #   make test-qemu SUITE=driver-model DRIVER_MATRIX_DRIVER_SMP=1
 #   make test-qemu SUITE=driver-model DRIVER_MATRIX_DRIVER_SMP="1 2 4"
-test-qemu-driver-model: _test-driver-model-prep _test-driver-model-run
-	@true
+test-qemu-driver-model:
+	$(MAKE) --no-print-directory _test-driver-model-prep
+	$(MAKE) --no-print-directory _test-driver-model-run
 
 # ── x86 boot-* QEMU fault matrices (shared generator) ───────────
 # The five SUITE=boot-* matrices share one skeleton: build the normal
@@ -256,8 +257,11 @@ $(eval $(call _intr_x86_case,trace-read,trace-read,qemutests/exception_trace.py 
 $(eval $(call _intr_x86_case,trace-bad-fp,trace-bad-fp,qemutests/exception_trace.py --profile "$$(PROFILE)",bad-fp))
 
 .PHONY: test-qemu-intr-x86
-test-qemu-intr-x86: _test-intr-x86-bp _test-intr-x86-nmi _test-intr-x86-trace-read _test-intr-x86-trace-bad-fp
-	@true
+test-qemu-intr-x86:
+	$(MAKE) --no-print-directory _test-intr-x86-bp
+	$(MAKE) --no-print-directory _test-intr-x86-nmi
+	$(MAKE) --no-print-directory _test-intr-x86-trace-read
+	$(MAKE) --no-print-directory _test-intr-x86-trace-bad-fp
 
 # Per-SUITE lookups (TEST_QEMU_SUITE_IDS, TEST_QEMU_FLAVOR_*, TEST_QEMU_IMG_*)
 # and TEST_SUITE_CATALOG_DATA are generated into mk/generated/test-dispatch.mk.

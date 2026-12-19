@@ -154,10 +154,26 @@ static int child_memory_evidence(void)
     return 0;
 }
 
+/* Architecture pause hint for spin-waiting user tasks.  A tight spin
+ * leaves every vCPU thread runnable on the host; under QEMU TCG with
+ * many vCPUs sharing few host cores, that can starve the parent while
+ * it is still forking the batch.  PAUSE/YIELD keeps the task RUNNABLE
+ * (so the scheduler's placement still sees it on the runqueue) while
+ * letting the host schedule the other vCPU threads. */
+static inline void spin_hint(void)
+{
+#if defined(__x86_64__)
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield" ::: "memory");
+#endif
+}
+
 static void shared_spin_lock(volatile int *lock)
 {
     while (__atomic_exchange_n(lock, 1, __ATOMIC_ACQUIRE)) {
         /* bounded: holders only wrap one printf */
+        spin_hint();
     }
 }
 
@@ -175,6 +191,7 @@ static int child_body(volatile int *state, int cpus, int last)
      * placement path sees a loaded runqueue and spans every CPU. */
     while (*spawning) {
         /* bounded by the parent: it clears the flag after the batch */
+        spin_hint();
     }
 
     int cpu = self_status_cpu();

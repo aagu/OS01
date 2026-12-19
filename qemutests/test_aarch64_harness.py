@@ -1846,6 +1846,55 @@ class BootContractMakeOrderTests(unittest.TestCase):
                 f"must precede {name}@{pos}")
 
 
+class UsbHidMakeOrderTests(unittest.TestCase):
+    """The aarch64 USB HID target must build image then probe under -j.
+
+    CI run 50454665772 invoked test-aarch64-usb-hid with make -j; the
+    single recursive make line requested `image` and the probe ELF as
+    two concurrent goals, racing the shared build root.  Pin the split
+    recursive invocations so the image finishes before the probe goal.
+    """
+
+    TIMEOUT = 120
+
+    def test_usb_hid_builds_image_before_probe_under_j(self):
+        proc = subprocess.run(
+            ["make", "-n", "-j4", "PROFILE=aarch64-clang",
+             "test-aarch64-usb-hid"],
+            cwd=str(ROOT), capture_output=True, text=True,
+            timeout=self.TIMEOUT)
+        self.assertEqual(
+            proc.returncode, 0,
+            f"make -n -j4 failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}")
+        out = proc.stdout
+        normal_image = str(ROOT / "build" / "aarch64-clang" /
+                           "image" / "disk.img")
+        probe_elf = str(ROOT / "build" / "aarch64-clang" /
+                        "artifacts" / "user" / "usb_hid_probe.elf")
+
+        def index(needle):
+            pos = out.find(needle)
+            self.assertGreaterEqual(
+                pos, 0, f"missing dry-run marker: {needle}")
+            return pos
+
+        markers = [
+            ("image sub-make",
+             index("make --no-print-directory image")),
+            ("image mkdisk",
+             index("mkdisk --output " + normal_image)),
+            ("probe sub-make",
+             index("make --no-print-directory " + probe_elf)),
+            ("usb-hid runner",
+             index("python3 qemutests/usb_hid.py")),
+        ]
+        for (prev_name, prev_pos), (name, pos) in zip(markers, markers[1:]):
+            self.assertLess(
+                prev_pos, pos,
+                f"usb-hid ordering violated: {prev_name}@{prev_pos} "
+                f"must precede {name}@{pos}")
+
+
 class LmaLayoutEvidenceTests(unittest.TestCase):
     """LMA Task 5 evidence fixtures for the direct runner's new modes.
 

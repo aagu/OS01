@@ -70,6 +70,9 @@ class CiScheduleCheckTests(unittest.TestCase):
              "full-matrix-x86", "systest"),
             ("OS01_SYSTEST=1 SYSTEST_TIMEOUT=240 test-syscall", "OS01_SYSTEST=1 test-syscall",
              "full-matrix-x86", "systest"),
+            ('make -j"$(nproc)" OS01_SYSTEST=1 SYSTEST_TIMEOUT=240 test-syscall',
+             "make OS01_SYSTEST=1 SYSTEST_TIMEOUT=240 test-syscall",
+             "full-matrix-x86", "systest"),
             ('run: make test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2"',
              'run: |\n          QEMU_SMP=1 make test-qemu SUITE=phase-0\n'
              '          make test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2"',
@@ -127,10 +130,10 @@ class CiScheduleCheckTests(unittest.TestCase):
             tmp_root = self._copy_minimal_repo(Path(tmp))
             ci_path = tmp_root / ".github" / "workflows" / "ci.yml"
             ci_text = ci_path.read_text(encoding="utf-8")
-            self.assertIn("make test-qemu SUITE=network", ci_text)
+            self.assertIn('make -j"$(nproc)" test-qemu SUITE=network', ci_text)
             ci_path.write_text(
-                ci_text.replace("          suite make test-qemu SUITE=network\n", "").replace(
-                    "          make test-qemu SUITE=network\n", ""
+                ci_text.replace(
+                    '          make -j"$(nproc)" test-qemu SUITE=network\n', ""
                 ),
                 encoding="utf-8",
             )
@@ -177,8 +180,8 @@ class CiScheduleCheckTests(unittest.TestCase):
             ci_text = ci_path.read_text(encoding="utf-8")
             ci_path.write_text(
                 ci_text.replace(
-                    "make test-qemu SUITE=network",
-                    "( tolerant_suite make test-qemu SUITE=network ) || true",
+                    'make -j"$(nproc)" test-qemu SUITE=network',
+                    '( tolerant_suite make -j"$(nproc)" test-qemu SUITE=network ) || true',
                 ),
                 encoding="utf-8",
             )

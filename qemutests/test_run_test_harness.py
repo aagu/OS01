@@ -1969,6 +1969,31 @@ class DriverModelSuiteTests(unittest.TestCase):
         # timeout/FAIL.
         self.assertFalse(ok)
 
+    def test_driver_model_expect_boot_failure_stops_on_panic(self) -> None:
+        """An expected-boot-failure case must stop once the panic is seen.
+
+        no-ahci/empty-ahci previously waited the full per-case deadline
+        (45s each) even after both the boot marker and kernel panic were
+        already on the serial log.  The early stop keeps the outcome but
+        removes ~3 min from the nightly driver-model matrix.
+        """
+        import time as _time
+        chunks = [
+            b"OS01 Init v1.0\n",
+            b"[kernel panic] no ahci media\n",
+        ]
+        started = _time.monotonic()
+        ok, log_text, ev = self._run_case_through_fake(
+            "no-ahci", chunks, smp=1, timeout=3,
+        )
+        elapsed = _time.monotonic() - started
+        self.assertTrue(ok, f"no-ahci expected-boot-failure must pass: {ev!r}")
+        self.assertIn("[kernel panic]", log_text)
+        self.assertLess(
+            elapsed, 1.5,
+            "expected-boot-failure case must stop as soon as boot markers "
+            "and the panic are present, not wait out the full timeout")
+
     def test_driver_model_late_panic_in_observe_window(self) -> None:
         """A kernel panic arriving after a PASS marker must remain
         visible to the harness."""

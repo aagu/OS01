@@ -420,6 +420,7 @@ def _run_case_body(case, smp, timeout, session_factory, archive):
         sent_cmd = False
         result_passed = False
         result_failed = False
+        expect_boot_failure = bool(c.get("expect_boot_failure"))
         # Mirror the live ProcessSession text to the forensic log so
         # the existing ``log_path`` references work.  The matrix
         # parser inspects ``log_text`` directly so we don't have to
@@ -460,6 +461,21 @@ def _run_case_body(case, smp, timeout, session_factory, archive):
                 if "[netmodeltest] RESULT: FAIL" in log_text:
                     result_failed = True
                     break
+                # Expect-boot-failure cases (no-ahci/empty-ahci) normally
+                # wait out the full per-case deadline only to convert the
+                # panic into a PASS afterwards.  Stop as soon as both the
+                # boot markers and the panic are on the serial log instead
+                # of burning the whole timeout per case.
+                if expect_boot_failure:
+                    boot_markers_present = (
+                        "OS01 Init v1.0" in log_text
+                        or "percpu:" in log_text
+                    )
+                    panic_present = (
+                        "[kernel panic]" in log_text or "FATAL" in log_text
+                    )
+                    if boot_markers_present and panic_present:
+                        break
         finally:
             try:
                 process.close()

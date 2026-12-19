@@ -815,6 +815,67 @@ class RedFailureMaskingDemo(unittest.TestCase):
             )
 
 
+class ParallelUmbrellaOrderTests(unittest.TestCase):
+    """The x86 multi-phase umbrellas must stay serial under make -j.
+
+    CI's x86 nightly step runs each suite with -j.  intr-x86 and
+    driver-model originally used prerequisite lists that would make GNU
+    make launch the sub-phases concurrently against the shared build
+    root once -j is enabled; pin the sequential recipe order in dry-run
+    mode.  (The same parallel-build race hit aarch64 usb-hid in CI run
+    50454665772.)
+    """
+
+    TIMEOUT = 120
+
+    def _dry_run(self, *args):
+        proc = subprocess.run(
+            ["make", "-n", "-j4", "PROFILE=x86_64-clang", *args],
+            cwd=ROOT, capture_output=True, text=True, timeout=self.TIMEOUT)
+        self.assertEqual(
+            proc.returncode, 0,
+            f"make -n -j4 failed:\n{proc.stdout[-2000:]}\n{proc.stderr[-2000:]}")
+        return proc.stdout
+
+    def _assert_ordered(self, out, markers, label):
+        def index(needle):
+            pos = out.find(needle)
+            self.assertGreaterEqual(
+                pos, 0, f"missing {label} dry-run marker: {needle}")
+            return pos
+        positions = [(name, index(needle)) for name, needle in markers]
+        for (prev_name, prev_pos), (name, pos) in zip(positions, positions[1:]):
+            self.assertLess(
+                prev_pos, pos,
+                f"{label} ordering violated: {prev_name}@{prev_pos} "
+                f"must precede {name}@{pos}")
+
+    def test_driver_model_umbrella_is_serial_under_j(self):
+        out = self._dry_run("test-qemu", "SUITE=driver-model")
+        normal_image = str(ROOT / "build" / "x86_64-clang" /
+                           "image" / "disk.img")
+        self._assert_ordered(out, [
+            ("image mkdisk", "mkdisk --output " + normal_image),
+            ("driver matrix runner",
+             "python3 qemutests/driver_matrix_run.py"),
+        ], "driver-model")
+
+    def test_intr_x86_umbrella_is_serial_under_j(self):
+        out = self._dry_run("test-qemu", "SUITE=intr-x86")
+        phases = [
+            "building the isolated bp variant",
+            "running the bp case",
+            "building the isolated nmi variant",
+            "running the nmi case",
+            "building the isolated trace-read variant",
+            "running the trace-read case",
+            "building the isolated trace-bad-fp variant",
+            "running the trace-bad-fp case",
+        ]
+        self._assert_ordered(
+            out, [(p, p) for p in phases], "intr-x86")
+
+
 class ProductionRecipeShortCircuitPinnedTests(unittest.TestCase):
     """Pin the production recipe's ``|| exit`` short-circuiting contract.
 

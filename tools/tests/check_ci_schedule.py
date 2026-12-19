@@ -271,14 +271,14 @@ def check(root: str | Path) -> list[str]:
     for job, cpus in (("x86-checks", "1 2"), ("full-matrix-x86", "1 2 4 8")):
         for suite in ("phase-0", "systest"):
             expected = ["make"]
+            if job == "full-matrix-x86":
+                expected.append("-j$(nproc)")
             if suite == "systest":
                 expected.append("OS01_SYSTEST=1")
                 if job == "full-matrix-x86":
                     expected.append("SYSTEST_TIMEOUT=240")
                 expected.append("test-syscall")
             else:
-                if job == "full-matrix-x86":
-                    expected.append("-j$(nproc)")
                 expected.extend(["test-qemu", "SUITE=phase-0"])
             expected.append(f"QEMU_SMP_MATRIX={cpus}")
             lines = [

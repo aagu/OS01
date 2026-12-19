@@ -581,9 +581,11 @@ def test_dynamic_smp_product(tester):
     """
     cpus = max(1, int(getattr(tester, "_effective_smp", "1") or 1))
     # High-core product boots plus the bounded fork/exec batch need more
-    # than the framework's 60 s default.  Set before start_qemu(): the
-    # session's overall deadline is captured at spawn time.
-    tester.timeout = max(tester.timeout, 90 + 2 * cpus)
+    # than the framework's 60 s default, and a loaded CI runner with 65
+    # vCPUs sharing 4 host cores runs QEMU TCG well below local speed.
+    # Set before start_qemu(): the session's overall deadline is captured
+    # at spawn time.
+    tester.timeout = max(tester.timeout, 120 + 3 * cpus)
     tester.start_qemu(serial_stdio=True)
 
     if not tester.read_until("init: running as PID 1", timeout=tester.timeout):

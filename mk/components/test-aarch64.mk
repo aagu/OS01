@@ -599,7 +599,8 @@ AARCH64_USB_HID_CASE ?= direct
 test-aarch64-usb-hid:
 	$(call require_aarch64)
 	$(call require_capability,uefi)
-	$(MAKE) --no-print-directory image $(USER_ARTIFACT_DIR)/usb_hid_probe.elf
+	$(MAKE) --no-print-directory image
+	$(MAKE) --no-print-directory $(USER_ARTIFACT_DIR)/usb_hid_probe.elf
 	python3 qemutests/usb_hid.py --arch aarch64 --case "$(AARCH64_USB_HID_CASE)" \
 	  --qemu "$(AARCH64_QEMU)" --firmware "$(AARCH64_UEFI_FIRMWARE)" \
 	  --disk "$(DISK_IMG)" \
