@@ -254,7 +254,15 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
     cache = Cache(args.cache) if args.cache else Cache()
 
     packages_dir = Path(args.packages_dir).resolve() if args.packages_dir else None
-    overrides: dict[str, Any] = {"cache": cache, "offline": bool(args.offline), "variant": variant, "mode": mode}
+    # Materialize only this package's outputs: runtime edges belong to image
+    # composition and must not make an otherwise cached output look buildable.
+    overrides: dict[str, Any] = {
+        "cache": cache,
+        "offline": bool(args.offline),
+        "variant": variant,
+        "mode": mode,
+        "follow_runtime": False,
+    }
     if packages_dir is not None:
         overrides["packages_dir"] = packages_dir
     if args.snapshot_store:
@@ -266,12 +274,16 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
     except (PlanError, CacheError) as exc:
         raise MaterializeError(str(exc)) from exc
 
-    plan_by_name = {item["name"]: item for item in plan}
+    own_outputs = set(outputs)
     override_changed = any(
-        item["action"] == "build" and "local recipe override" in item["reason"]
+        item["action"] == "build"
+        and item["name"] in own_outputs
+        and "local recipe override" in item["reason"]
         for item in plan
     )
-    needs_build = any(item["action"] != "hit" for item in plan)
+    needs_build = any(
+        item["action"] != "hit" for item in plan if item["name"] in own_outputs
+    )
 
     stage_dir = Path(args.stage_dir).resolve()
     stage_dir.parent.mkdir(parents=True, exist_ok=True)

@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -25,6 +27,7 @@ from tools.pkg.plan import (  # noqa: E402
     LockError,
     OfflineMissingError,
     PlanError,
+    compute_output_fingerprint,
     load_image_set,
     load_lock,
     package_workspace_state,
@@ -368,6 +371,184 @@ class PkgPlanTests(unittest.TestCase):
             (bad_ws / "packages" / "sqlite3" / "undeclared.txt").write_text("nope\n")
             with self.assertRaises(PlanError):
                 self._resolve(packages_dir=bad_ws)
+
+    def test_materialize_hit_ignores_missing_runtime_dependency(self) -> None:
+        """A cached external output must not require cached runtime edges."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cache_root = tmp / "cache"
+            payload = b"runtime-independent external tool\n"
+            tar_buffer = io.BytesIO()
+            with tarfile.open(fileobj=tar_buffer, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+                info = tarfile.TarInfo(name="bin/tool")
+                info.size = len(payload)
+                info.mtime = 0
+                info.mode = 0o755
+                info.uid = 0
+                info.gid = 0
+                tar.addfile(info, io.BytesIO(payload))
+            tar_bytes = tar_buffer.getvalue()
+            digest = sha256(tar_bytes)
+            Cache(cache_root).put(digest, tar_bytes, context=X86_CONTEXT)
+
+            target = "x86_64-unknown-none"
+            abi = "x86_64-sysv"
+            platform = "x86_64-uefi"
+            sdk_sha = sha256(b"fixture-sdk-materialize")
+            runtime_digest = sha256(b"missing native libc object")
+
+            def output_entry(
+                pkg_name: str,
+                out_name: str,
+                version: str,
+                source: str,
+                recipe_digest: str,
+                source_digest: str,
+                out_digest: str,
+                size: int,
+                runtime_edges: list[str],
+            ) -> dict:
+                node = {
+                    "package": pkg_name,
+                    "name": out_name,
+                    "version": version,
+                    "revision": 1,
+                    "source": source,
+                    "recipe_digest": recipe_digest,
+                    "source_digest": source_digest,
+                    "sdk_sha256": sdk_sha,
+                    "target": target,
+                    "abi": abi,
+                    "platform": platform,
+                    "arch": "x86_64",
+                    "variant": "normal",
+                    "mode": "release",
+                    "digest": out_digest,
+                    "size": size,
+                    "build_edges": [],
+                    "runtime_edges": runtime_edges,
+                }
+                return {
+                    "digest": out_digest,
+                    "size": size,
+                    "fingerprint": compute_output_fingerprint(node, []),
+                    "build_edges": [],
+                    "runtime_edges": runtime_edges,
+                    "build_inputs": [],
+                }
+
+            libc_recipe = sha256(b"native:libc:recipe")
+            libc_source = sha256(b"native:libc:source")
+            tool_recipe = sha256(b"external:tool:recipe")
+            tool_source = sha256(b"external:tool:source")
+            lock = {
+                "format": 2,
+                "targets": {
+                    "x86_64-clang": {
+                        "snapshot": "local-fixture-materialize",
+                        "channel": "local",
+                        "recipes_commit": "a" * 40,
+                        "sdk_sha256": sdk_sha,
+                        "target": target,
+                        "abi": abi,
+                        "platform": platform,
+                        "arch": "x86_64",
+                        "variant": "normal",
+                        "mode": "release",
+                        "packages": {
+                            "libc": {
+                                "version": "0.1.0",
+                                "revision": 1,
+                                "source": "native",
+                                "recipe_digest": libc_recipe,
+                                "source_digest": libc_source,
+                                "outputs": {
+                                    "libc": output_entry(
+                                        "libc",
+                                        "libc",
+                                        "0.1.0",
+                                        "native",
+                                        libc_recipe,
+                                        libc_source,
+                                        runtime_digest,
+                                        len(b"missing native libc object"),
+                                        [],
+                                    )
+                                },
+                            },
+                            "tool": {
+                                "version": "1.0.0",
+                                "revision": 1,
+                                "source": "external",
+                                "recipe_digest": tool_recipe,
+                                "source_digest": tool_source,
+                                "outputs": {
+                                    "tool": output_entry(
+                                        "tool",
+                                        "tool",
+                                        "1.0.0",
+                                        "external",
+                                        tool_recipe,
+                                        tool_source,
+                                        digest,
+                                        len(tar_bytes),
+                                        ["libc"],
+                                    )
+                                },
+                            },
+                        },
+                    }
+                },
+            }
+            validate_lock(lock)
+            # Default resolution follows runtime edges and notices the missing
+            # native libc object; materialize must scope to the package output.
+            with self.assertRaises(OfflineMissingError):
+                resolve(
+                    ["tool"],
+                    "x86_64-clang",
+                    lock,
+                    {"cache": cache_root, "offline": True},
+                )
+            scoped = resolve(
+                ["tool"],
+                "x86_64-clang",
+                lock,
+                {"cache": cache_root, "offline": True, "follow_runtime": False},
+            )
+            self.assertEqual([entry["name"] for entry in scoped], ["tool"])
+            self.assertEqual(scoped[0]["action"], "hit")
+
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+            stage = tmp / "stage" / "tool"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "pkg" / "materialize.py"),
+                    "--profile",
+                    "x86_64-clang",
+                    "--lock",
+                    str(lock_path),
+                    "--package",
+                    "tool",
+                    "--stage-dir",
+                    str(stage),
+                    "--cache",
+                    str(cache_root),
+                    "--offline",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((stage / "tool" / "bin" / "tool").read_bytes(), payload)
+            metadata = json.loads((stage / "materialize.json").read_text(encoding="utf-8"))
+            self.assertEqual(metadata["outputs"]["tool"]["origin"], "cache")
+            self.assertEqual(metadata["outputs"]["tool"]["digest"], digest)
+            self.assertFalse((cache_root / runtime_digest).exists())
 
     def test_explain_cli_is_plan_only_and_never_downloads(self) -> None:
         with tempfile.TemporaryDirectory() as td:

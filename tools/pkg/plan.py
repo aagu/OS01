@@ -697,6 +697,8 @@ def _select_nodes(
     roots: list[str],
     dirty: dict[str, str],
     target_name: str,
+    *,
+    follow_runtime: bool = True,
 ) -> tuple[set[str], set[str]]:
     selected: set[str] = set()
     runtime_flag: set[str] = set()
@@ -711,12 +713,12 @@ def _select_nodes(
         name, kind = work.pop(0)
         if name not in graph:
             raise PlanError(f"dependency {name!r} is not in lock target {target_name!r}")
-        if kind == "runtime":
+        if kind == "runtime" and follow_runtime:
             runtime_flag.add(name)
         newly_selected = name not in selected
         if newly_selected:
             selected.add(name)
-        if name in runtime_flag and name not in expanded_runtime:
+        if follow_runtime and name in runtime_flag and name not in expanded_runtime:
             expanded_runtime.add(name)
             for edge in graph[name]["runtime_edges"]:
                 if edge not in graph:
@@ -839,7 +841,7 @@ def resolve(
     lock: the complete lock object (format 2)
     overrides: optional mapping with keys:
       packages_dir, packages, cache, offline, snapshot_store,
-      variant, mode, sdk_sha256, prepare_prefix
+      variant, mode, sdk_sha256, prepare_prefix, follow_runtime
     """
     validate_lock(lock)
     if target not in lock["targets"]:
@@ -887,6 +889,7 @@ def resolve(
     variant = opts.get("variant") or target_entry.get("variant", "normal")
     mode = opts.get("mode") or target_entry.get("mode", "release")
     offline = bool(opts.get("offline", False))
+    follow_runtime = bool(opts.get("follow_runtime", True))
     cache_arg = opts.get("cache")
     cache = cache_arg if isinstance(cache_arg, Cache) else Cache(cache_arg)
     snapshot_store = opts.get("snapshot_store")
@@ -910,7 +913,9 @@ def resolve(
         loop_guard += 1
         if loop_guard > len(graph) + 4:
             raise PlanError("resolution did not converge")
-        selected, runtime_flag = _select_nodes(graph, root_list, dirty, target)
+        selected, runtime_flag = _select_nodes(
+            graph, root_list, dirty, target, follow_runtime=follow_runtime
+        )
         added_dirty = False
         for name in sorted(selected):
             if name in dirty:
@@ -962,7 +967,9 @@ def resolve(
             if name in dirty:
                 cache_hits.pop(name, None)
 
-    selected, runtime_flag = _select_nodes(graph, root_list, dirty, target)
+    selected, runtime_flag = _select_nodes(
+        graph, root_list, dirty, target, follow_runtime=follow_runtime
+    )
     order, deps = _topological_order(graph, selected, runtime_flag, dirty, root_list)
     chains = _build_chains(deps, root_list, selected)
 
