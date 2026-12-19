@@ -115,11 +115,7 @@ class TestSuiteCatalogContract(unittest.TestCase):
             "aarch64-gic-spi",
             "aarch64-sync-fault",
             "aarch64-m3-probe",
-            "aarch64-m1-ram",
-            "aarch64-m1-sparse",
-            "aarch64-m1-arena-exhaust",
-            "aarch64-m1-table-exhaust",
-            "aarch64-m1-ap-bad-root",
+            "aarch64-m1-matrix",
             "aarch64-boot-contract",
         }
         for s in expected_aarch64:

@@ -11,27 +11,7 @@
       "timing": "strict"
     },
     {
-      "suite": "aarch64-m1-ap-bad-root",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-m1-arena-exhaust",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-m1-ram",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-m1-sparse",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
-      "suite": "aarch64-m1-table-exhaust",
+      "suite": "aarch64-m1-matrix",
       "tier": "nightly",
       "timing": "strict"
     },
