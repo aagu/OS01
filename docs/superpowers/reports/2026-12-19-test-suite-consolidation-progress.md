@@ -167,7 +167,11 @@
 - **必要连带**：`qemutests/build_contract.sh` 的 host-test 契约分支硬断言 `test_poll_requested.elf` 存在——随改名改指 `test_poll_suite.elf`（legacy 分支 rg 禁用模式同步更新）；fs.mk 的 `test-gui-devfs-input` 便捷目标重指套件 elf。**host 条目 305→302，TEST_BINS 300→297**。
 - **§3.5 实机回归再闭环**：`KERNEL_SELFTEST=1 test-kernel-selftest` PASS（exit 0）、resolution-fault 套件 `FB_RESOLUTION_TEST=1` 实机 PASS（exit 0，sysroot 解耦后变体镜像 + QEMU 显示路径正常）。
 
-### 4.7 遗留风险
+### 4.7 续会话第四批（GICv3 三件套聚合）
+
+- **aarch64 GICv3 聚合（`baaf0cc2`，子代理执行、主会话独立复核）**：`test_gicv3_core`(8) + `test_gicv3_its`(6) + `test_gicv3_mpidr_ipi`(12) → **`test_gicv3_suite`（26 cases）**，断言零损失（199 eq / 43 true / 2 false / 1 null = 245 逐类一致）。冲突处理：语义逐字相同的 platform stub 上移共享层；fatal 钩子采用 mpidr_ipi 的 armed-longjmp 形式（未臂位时 fprintf+exit(2) 与 core 版语义一致）；**强-强冲突**（core 的 lpi 计数 mock 与 gicv3_its.c 真实实现同名）以 `-Dgicv3_lpi_dispatch=g3i_impl_lpi_dispatch` 等三个 -D 编译出 `gicv3_its_suite_production.o`——套件在规范名下保留 mock 并在 ITS 模式转发真实实现，两种语义均完整可达。IAR1 寄存器 mock 按模式复刻 weak 默认，防 shuffle 跨组污染。验证：catalog 零漂移、495 场景、audit-test-overlap、SHUFFLE=42/7/1337 全 PASS。**host 条目 302→300，TEST_BINS 297→295**。
+
+### 4.8 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
