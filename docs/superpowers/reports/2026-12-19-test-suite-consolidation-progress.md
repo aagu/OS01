@@ -2,23 +2,23 @@
 
 - **日期**：2026-12-19
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（基线 `master` `97057e38` + 补丁 `36d97ed6`，当前 `76` 个实现提交，最新提交 `3e7912c0`）
+- **分支**：`feat/test-2-consolidation`（基线 `master` `97057e38` + 补丁 `36d97ed6`，当前 `80` 个实现提交，最新提交 `1ba009f2`）
 - **对应 Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 
 ## 1. 核心指标对比
 
 | 指标 | 基线（Phase 0） | 当前状态 |
 | --- | ---: | ---: |
-| 总目录条目（`config/test-catalog.json`） | 824 | **767** |
+| 总目录条目（`config/test-catalog.json`） | 824 | **763** |
 | `TEST_MANIFEST` 套件数（`qemutests/suites.py`） | 47 | **25**（-46.8%，**已达成 20–25 目标**） |
-| `host` 测试条目 / 二进制数 | 374 | **336**（23 组 `HOST_CASE` 聚合套件替代 59 个二进制；全量 `test-host` **333/333 PASS**） |
+| `host` 测试条目 / 二进制数 | 374 | **332**（27 组 `HOST_CASE` 聚合套件替代 67 个二进制；全量 `test-host` **333/333 PASS**） |
 | `console-scrape-legacy` 临时豁免 | 3 | **0** |
 | 退役编译期故障宏（`test_retired_build_flags.py`） | 0 | **35**（全仓 0 命中） |
 | `config/test-bridge.json` | 存在（226 条 legacy） | **已删除**（226/226 已迁移至 `@os01-test`） |
 | 跨层场景 `distinct_risk` 缺失数 | >0 | **0**（515 场景全部通过） |
 | 生产内核 `ktest_fault_active` 调用点（x86_64 / AArch64） | — | **0 / 0** |
 | `make test-harness`（90 模块） | 641.34s PASS | 89/90 PASS（612.44s）+ 唯一修复项 `test_arch10_capacity_runner` 11/11 PASS |
-| `hosttests/mk/*.mk` 总行数 | 11,650 | **11,290**（目标 `< 1,500`，待 Phase 4.5） |
+| `hosttests/mk/*.mk` 总行数 | 11,650 | **11,238**（目标 `< 1,500`，待 Phase 4.5） |
 
 ## 2. 已完成里程碑
 
@@ -54,7 +54,7 @@
 ### Phase 4：声明式宿主测试收敛与首批聚合
 - 升级 `tools/tests/scan_tests.py`、`qemutests/scenario_catalog.py`、`hosttests/include/test_framework.h`（`HOST_CASE` / `HOST_CASE_MAIN` / `--list` / `--case=` / `--shuffle`）。
 - 226/226 legacy `host_test` 迁移至 `@os01-test`，彻底删除 `config/test-bridge.json`、`tools/tests/export_legacy_bridge.py`、`qemutests/test_bridge_export.py`。
-- **已完成 23 组 `HOST_CASE` 聚合套件（59 → 23 二进制，全部通过 `--shuffle=42`；全量 `make test-host` 333/333 PASS）**：
+- **已完成 27 组 `HOST_CASE` 聚合套件（67 → 27 二进制，全部通过 `--shuffle=42`；全量 `make test-host` 333/333 PASS）**：
   - `test_boot_uefi_aarch64_suite`（9 cases, 1022 assertions）
   - `test_pci_extended_config_suite`（12 cases, 366 assertions，含 `pci_msi_core`）
   - `test_ospkg_suite`（7 cases）
@@ -78,6 +78,10 @@
   - `test_libc_stdio_suite`（24 cases, 89 assertions，`32136280`）
   - `test_slab_reservation_suite`（4 cases, 60 assertions，`bd6de0d0`）
   - `test_aarch64_ipi_suite`（13 cases, 39 assertions，`3e7912c0`）
+  - `test_page_table_install_suite`（7 cases, 50 assertions，`c9f0c0b6`）
+  - `test_boot_irq_suite`（11 cases, 22 assertions，`a2a1370c`）
+  - `test_pmm_reservation_suite`（20 cases, 496 assertions，`0e72eecc`）
+  - `test_pmm_slab_lock_suite`（6 cases, 20 assertions，`1ba009f2`）
 - **终态门禁复验**：`make audit-test-overlap`（0 缺失 `distinct_risk`）、`make test-framework-contract`（PASS）、`make check-test-catalog`（零漂移）、`make check-scenarios`（515 场景有效）、`assertion_policy_audit.py`（PASS）、`boot_boundary_audit.py`（PASS）。
 - **全量宿主回归修复（`9fd264ef`, `4bda8064`）**：补齐 `early_arena`、`boot_direct_map`、`boot_irq_time`、`boot5` 的 `ktest_fault_active` / `_log_err_impl` / `boot5_test_*` 桩，移除 `memory.mk` 残留的 `-DAARCH64_EARLY_ARENA_EXHAUST=1`，并为 `test_boot_task_init.elf` 提供非 selftest 的 `boot3_userspace_production.o`；`make PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host` **333/333 PASS**。
 
