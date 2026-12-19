@@ -407,11 +407,11 @@ $(TEST_BLD)/xhci_hid_desc_production.o: $(TESTS_DIR)/kernel/driver/xhci_hid_desc
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_xhci_init.o: $(TEST_CASES)/test_xhci_init.c
+$(TEST_BLD)/test_xhci_suite.o: $(TEST_CASES)/test_xhci_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/test_xhci_init.elf: $(TEST_BLD)/test_xhci_init.o \
+$(TEST_BLD)/test_xhci_suite.elf: $(TEST_BLD)/test_xhci_suite.o \
     $(TEST_BLD)/xhci_production.o \
     $(TEST_BLD)/xhci_dma_production.o \
     $(TEST_BLD)/xhci_pci_production.o \
@@ -427,30 +427,7 @@ $(TEST_BLD)/test_xhci_init.elf: $(TEST_BLD)/test_xhci_init.o \
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test-xhci
-test-xhci: $(TEST_BLD)/test_xhci_init.elf
-	$<
-
-$(TEST_BLD)/test_xhci_phase2.o: $(TEST_CASES)/test_xhci_phase2.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_xhci_phase2.elf: $(TEST_BLD)/test_xhci_phase2.o \
-    $(TEST_BLD)/xhci_production.o \
-    $(TEST_BLD)/xhci_dma_production.o \
-    $(TEST_BLD)/xhci_pci_production.o \
-    $(TEST_BLD)/xhci_hub_production.o \
-    $(TEST_BLD)/xhci_hid_desc_production.o \
-    $(TEST_BLD)/device_core_production.o \
-    $(TEST_BLD)/pci_bus_production.o \
-    $(TEST_BLD)/pci_core_production.o \
-    $(TEST_BLD)/pci_bar_production.o \
-    $(TEST_BLD)/pci_match_production.o \
-    $(TEST_BLD)/pci_platform_production.o \
-    $(LIBC_OBJS)
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test-xhci-phase2
-test-xhci-phase2: $(TEST_BLD)/test_xhci_phase2.elf
+test-xhci: $(TEST_BLD)/test_xhci_suite.elf
 	$<
 
 $(TEST_BLD)/xhci_msc_production.o: $(TESTS_DIR)/kernel/driver/xhci_msc.c
