@@ -95,12 +95,20 @@ static int parse_service(const char *service, const struct addrinfo *hints,
 int getaddrinfo(const char *node, const char *service,
                 const struct addrinfo *hints, struct addrinfo **res)
 {
-    if (!node || !res) return EAI_NONAME;
+    if (!res) return EAI_NONAME;
     *res = NULL;
 
     uint16_t service_port;
     int service_err = parse_service(service, hints, &service_port);
     if (service_err) return service_err;
+
+    /* POSIX: NULL node means loopback, or wildcard with AI_PASSIVE. */
+    if (!node) {
+        uint32_t addr = (hints && (hints->ai_flags & AI_PASSIVE))
+                            ? INADDR_ANY
+                            : htonl(INADDR_LOOPBACK);
+        return make_result(addr, service_port, hints, res);
+    }
 
     // Try dotted-quad first.
     struct in_addr ip;

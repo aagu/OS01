@@ -390,6 +390,17 @@ static int usb_msc_flush(block_device_t *dev)
 
     if (locked)
         mutex_unlock(&m->lock);
+
+    /* Some USB flash drives reject SYNCHRONIZE CACHE with CHECK CONDITION;
+     * WRITE(10) already completed, so treat it as a best-effort cache flush. */
+    if (rc == -EIO) {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            log_warn("usb_msc: SYNCHRONIZE CACHE unsupported, continuing without device cache flush\n");
+        }
+        return 0;
+    }
     return rc;
 }
 
