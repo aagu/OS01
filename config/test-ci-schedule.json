@@ -162,17 +162,12 @@
       "timing": "tolerant"
     },
     {
-      "suite": "terminal-wm",
-      "tier": "nightly",
-      "timing": "strict"
-    },
-    {
       "suite": "usb-x86",
       "tier": "nightly",
       "timing": "strict"
     },
     {
-      "suite": "wm",
+      "suite": "wm-all",
       "tier": "nightly",
       "timing": "strict"
     }
