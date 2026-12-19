@@ -309,9 +309,7 @@ $(TEST_BLD)/device_window_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(EARLY_ARENA_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_aarch64-device-window = $(EARLY_ARENA_HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC)
-LINK_GROUP_aarch64-device-window := \
-    $(TEST_BLD)/device_window_production.o
+# test_aarch64_device_window folded into test_arena_suite
 
 
 

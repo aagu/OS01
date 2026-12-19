@@ -9222,7 +9222,7 @@
       "owner": "host",
       "component": "memory",
       "behavior": "device_window",
-      "trigger": "host runner invokes test_aarch64_device_window.elf",
+      "trigger": "host runner invokes test_arena_suite.elf",
       "assertions": [
         "test_aarch64_device_window passes all internal assertions"
       ],
@@ -9231,9 +9231,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_device_window.c",
-        "selector": "test_aarch64_device_window",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_arena_suite.c",
+        "selector": "test_arena_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "device_window_valid_handoff_adopted"
       },
       "supporting": [],
       "overlap_decision": {

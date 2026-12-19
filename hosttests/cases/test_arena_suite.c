@@ -5,9 +5,9 @@
  * timing: strict
  * tier: nightly
  * link: arena-suite
- * scenarios: []
+ * scenarios: [memory.device_window.handoff]
  */
-/* Aggregated early_arena host suite (12 cases: layout_chain + 2gib_boundary + candidate_slab_bytes). */
+/* Aggregated early_arena & device_window host suite (21 cases: layout_chain + 2gib_boundary + candidate_slab_bytes + device_window). */
 #include "page_table_test_runner.h"
 #include <errno.h>
 #include <stdarg.h>
@@ -22,6 +22,9 @@
 #include <memory/pmm.h>
 #include <memory/pmm_boot.h>
 #include <memory/slab.h>
+#include <core/bootinfo.h>
+#include <arch/aarch64/device_window.h>
+#include <arch/aarch64/boot_layout.h>
 
 int g_log_level = 3;
 int ktest_fault_active(const char *name) { (void)name; return 0; }
@@ -350,4 +353,182 @@ HOST_CASE(arena_suite, candidate_scan_includes_slab_bytes, NULL, test_candidate_
 HOST_CASE(arena_suite, first_range_2mib_rejected, NULL, test_first_range_2mib_rejected, NULL);
 HOST_CASE(arena_suite, candidate_with_full_room_succeeds, NULL, test_candidate_with_full_room_succeeds, NULL);
 
+/* ── aarch64_device_window cases ── */
+static struct aarch64_device_window dw_dev;
+static struct boot_context dw_ctx;
+
+static void dw_expect_window(uint64_t base, uint64_t end)
+{
+    aarch64_device_window_get(&dw_dev);
+    assert_eq(base, dw_dev.base_pa);
+    assert_eq(end, dw_dev.end_pa);
+}
+
+static void dw_reset(void)
+{
+    memset(&dw_ctx, 0, sizeof(dw_ctx));
+    boot_context_init(&dw_ctx);
+    aarch64_device_window_init(NULL);
+}
+
+static void dw_teardown(void)
+{
+    aarch64_device_window_init(NULL);
+}
+
+static void test_device_window_fallback_without_init(void)
+{
+    aarch64_device_window_init(NULL);
+    dw_expect_window(AARCH64_BOOT_DEVICE_BASE, AARCH64_BOOT_DEVICE_END);
+}
+
+static void test_device_window_flagless_handoff_keeps_fallback(void)
+{
+    dw_reset();
+    aarch64_device_window_init(&dw_ctx);
+    dw_expect_window(AARCH64_BOOT_DEVICE_BASE, AARCH64_BOOT_DEVICE_END);
+}
+
+static void test_device_window_valid_handoff_adopted(void)
+{
+    dw_reset();
+    dw_ctx.early_mmio.console_base = 0x09000000;
+    dw_ctx.early_mmio.device_base = 0x08000000;
+    dw_ctx.early_mmio.device_blocks = 9;
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO;
+    aarch64_device_window_init(&dw_ctx);
+    dw_expect_window(UINT64_C(0x08000000), UINT64_C(0x09200000));
+}
+
+static void test_device_window_null_reset(void)
+{
+    test_device_window_valid_handoff_adopted();
+    aarch64_device_window_init(NULL);
+    dw_expect_window(AARCH64_BOOT_DEVICE_BASE, AARCH64_BOOT_DEVICE_END);
+}
+
+static void test_device_window_unaligned_base_rejected(void)
+{
+    dw_reset();
+    dw_ctx.early_mmio.device_base = 0x08001000;
+    dw_ctx.early_mmio.device_blocks = 4;
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO;
+    aarch64_device_window_init(&dw_ctx);
+    dw_expect_window(AARCH64_BOOT_DEVICE_BASE, AARCH64_BOOT_DEVICE_END);
+}
+
+static void test_device_window_zero_blocks_rejected(void)
+{
+    dw_reset();
+    dw_ctx.early_mmio.device_base = 0x08000000;
+    dw_ctx.early_mmio.device_blocks = 0;
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO;
+    aarch64_device_window_init(&dw_ctx);
+    dw_expect_window(AARCH64_BOOT_DEVICE_BASE, AARCH64_BOOT_DEVICE_END);
+}
+
+static void test_device_window_over_cap_rejected(void)
+{
+    dw_reset();
+    dw_ctx.early_mmio.device_base = 0x08000000;
+    dw_ctx.early_mmio.device_blocks = 1025;
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO;
+    aarch64_device_window_init(&dw_ctx);
+    dw_expect_window(AARCH64_BOOT_DEVICE_BASE, AARCH64_BOOT_DEVICE_END);
+}
+
+static void test_device_window_cap_boundary_adopted(void)
+{
+    dw_reset();
+    dw_ctx.early_mmio.console_base = UINT64_C(0x1f00030000);
+    dw_ctx.early_mmio.device_base = UINT64_C(0x107fe00000);
+    dw_ctx.early_mmio.device_blocks = 1;
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO |
+                    BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
+    assert_true(aarch64_early_mmio_valid(&dw_ctx));
+    aarch64_device_window_init(&dw_ctx);
+    {
+        struct aarch64_device_windows wins;
+        aarch64_device_windows_get(&wins);
+        assert_eq(2u, wins.count);
+        assert_eq(UINT64_C(0x107fe00000), wins.window[0].base_pa);
+        assert_eq(UINT64_C(0x1080000000), wins.window[0].end_pa);
+        assert_eq(UINT64_C(0x1f00000000), wins.window[1].base_pa);
+        assert_eq(UINT64_C(0x1f00200000), wins.window[1].end_pa);
+    }
+}
+
+static void test_device_window_dedup_and_validation_negatives(void)
+{
+    struct aarch64_device_windows wins;
+
+    dw_reset();
+    dw_ctx.early_mmio.device_base = UINT64_C(0x1000000000);
+    dw_ctx.early_mmio.device_blocks = 2;
+    dw_ctx.early_mmio.console_base = UINT64_C(0x1000200000);
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO |
+                    BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
+    assert_true(aarch64_early_mmio_valid(&dw_ctx));
+    aarch64_device_window_init(&dw_ctx);
+    aarch64_device_windows_get(&wins);
+    assert_eq(1u, wins.count);
+
+    dw_reset();
+    dw_ctx.early_mmio.device_base = 0x08000000;
+    dw_ctx.early_mmio.device_blocks = 9;
+    dw_ctx.early_mmio.console_base = 0x09000000;
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO;
+    assert_true(aarch64_early_mmio_valid(&dw_ctx));
+
+    dw_ctx.magic ^= 1u;
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+    dw_ctx.magic = BOOT_CONTEXT_MAGIC;
+
+    dw_ctx.version = 2u;
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+    dw_ctx.version = BOOT_CONTEXT_VERSION;
+
+    dw_ctx.size = 176u;
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+    dw_ctx.size = sizeof(dw_ctx);
+
+    dw_ctx.flags &= ~BOOT_CONTEXT_HAS_EARLY_MMIO;
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+    dw_ctx.flags |= BOOT_CONTEXT_HAS_EARLY_MMIO;
+
+    dw_ctx.early_mmio.console_base = 0x09000002;
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+
+    dw_ctx.early_mmio.console_base = UINT64_C(0x09200000) - 0x40u;
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+
+    dw_ctx.early_mmio.device_base = UINT64_C(0x107fe00000);
+    dw_ctx.early_mmio.device_blocks = 1;
+    dw_ctx.early_mmio.console_base = UINT64_C(0x1f001fffc0);
+    dw_ctx.flags |= BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+    dw_ctx.flags &= ~BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
+
+    dw_ctx.early_mmio.device_base = UINT64_C(0x7fe00000);
+    dw_ctx.early_mmio.device_blocks = 2;
+    dw_ctx.early_mmio.console_base = UINT64_C(0x7fe00000);
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+
+    dw_ctx.early_mmio.device_base = UINT64_C(0xbfe00000);
+    dw_ctx.early_mmio.device_blocks = 2;
+    dw_ctx.early_mmio.console_base = UINT64_C(0xbfe00000);
+    assert_false(aarch64_early_mmio_valid(&dw_ctx));
+}
+
+HOST_CASE(arena_suite, device_window_fallback_without_init, dw_reset, test_device_window_fallback_without_init, dw_teardown);
+HOST_CASE(arena_suite, device_window_flagless_handoff_keeps_fallback, dw_reset, test_device_window_flagless_handoff_keeps_fallback, dw_teardown);
+HOST_CASE(arena_suite, device_window_valid_handoff_adopted, dw_reset, test_device_window_valid_handoff_adopted, dw_teardown);
+HOST_CASE(arena_suite, device_window_null_reset, dw_reset, test_device_window_null_reset, dw_teardown);
+HOST_CASE(arena_suite, device_window_unaligned_base_rejected, dw_reset, test_device_window_unaligned_base_rejected, dw_teardown);
+HOST_CASE(arena_suite, device_window_zero_blocks_rejected, dw_reset, test_device_window_zero_blocks_rejected, dw_teardown);
+HOST_CASE(arena_suite, device_window_over_cap_rejected, dw_reset, test_device_window_over_cap_rejected, dw_teardown);
+HOST_CASE(arena_suite, device_window_cap_boundary_adopted, dw_reset, test_device_window_cap_boundary_adopted, dw_teardown);
+HOST_CASE(arena_suite, device_window_dedup_and_validation_negatives, dw_reset, test_device_window_dedup_and_validation_negatives, dw_teardown);
+
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
+

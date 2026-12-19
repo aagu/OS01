@@ -30,12 +30,6 @@ $(TEST_BLD)/test_aarch64_color_printk_abi.o: $(TEST_CASES)/test_aarch64_color_pr
 $(TEST_BLD)/test_aarch64_color_printk_abi.elf: $(TEST_BLD)/test_aarch64_color_printk_abi.o $(LINK_GROUP_aarch64-color-printk-abi)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-color-printk-abi) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_device_window.o: $(TEST_CASES)/test_aarch64_device_window.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-device-window)),$(LINK_CFLAGS_aarch64-device-window),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_device_window.elf: $(TEST_BLD)/test_aarch64_device_window.o $(LINK_GROUP_aarch64-device-window)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-device-window) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_dtb_pcie.o: $(TEST_CASES)/test_aarch64_dtb_pcie.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-dtb-pcie)),$(LINK_CFLAGS_aarch64-dtb-pcie),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
