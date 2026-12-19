@@ -486,10 +486,8 @@ jobs:
           if [ -n "$DOOM_IWAD_PATH" ]; then
             make DOOM_TEST=1 test-qemu SUITE=doom
           fi
-          # P4 Task 12: dynamic-SMP high-core acceptance (16/65 CPUs).
-          make test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="16 65"
-          # P4 Task 12b: product-image last-CPU user task (spec §4.1 item 5).
-          make test-qemu SUITE=dynamic-smp-product QEMU_SMP_MATRIX="16 65"
+          # P4 Task 12 / 12b: dynamic-SMP high-core acceptance + product last-CPU user task.
+          make test-qemu SUITE=dynamic-smp-all QEMU_SMP_MATRIX="16 65"
           make test-qemu SUITE=usb-x86
           ( tolerant_suite make test-qemu SUITE=gui ) || true
           ( tolerant_suite make test-qemu SUITE=gui-desktop ) || true
