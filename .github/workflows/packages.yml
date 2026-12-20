@@ -1,0 +1,756 @@
+# OS01 — signed ospkg v2 package release workflow.
+#
+# Public pull requests and master pushes run only the release-pipeline unit
+# tests with no signing credentials and no publishing permission.  Trusted
+# workflow_dispatch runs build both target local snapshots from the checked
+# lock, merge the native package outputs with the external candidate manifest
+# and package trees produced by a trusted aagu/os01-packages workflow run,
+# publish a signed testing snapshot, verify it and run dual-architecture
+# image + guest acceptance, and only then independently sign and conditionally
+# update the stable channel pointer.
+#
+# Invariants:
+#   - PACKAGES_DIR is never accepted for release builds; release.py also
+#     rejects an override environment at publish time.
+#   - Missing packages, local override snapshots, cross-platform inputs,
+#     unauthorized/test-only content and license violations fail closed in
+#     tools/pkg/release.py.
+#   - testing publishing and stable promotion use separate environments and
+#     separate channel signing keys (OSPKG_TESTING_KEY / OSPKG_STABLE_KEY).
+#   - A failure in build, publish-testing or either acceptance leg prevents
+#     the stable promotion job from running; the previous stable pointer is
+#     never rewritten by a failed run.
+name: packages
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: 'Official snapshot id (must not start with local)'
+        required: true
+        type: string
+      testing_sequence:
+        description: 'Positive sequence for the testing channel pointer'
+        required: true
+        type: string
+      stable_sequence:
+        description: 'Positive sequence for the stable channel pointer'
+        required: true
+        type: string
+      image_set:
+        description: 'Image set whose package closure is built into each local snapshot'
+        required: true
+        default: compat
+        type: string
+      packages_run_id:
+        description: 'Trusted aagu/os01-packages workflow run id carrying candidate manifest + package trees'
+        required: true
+        type: string
+      promote_stable:
+        description: 'Promote the accepted snapshot to stable after both targets pass'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  packages: read
+  actions: read
+
+concurrency:
+  group: packages-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ── Public checks (PR + master push; no signing or release secrets) ──
+  check:
+    name: release pipeline unit tests
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Verify toolchain
+        uses: ./.github/actions/verify-toolchain
+
+      - name: Release pipeline tests (no credentials)
+        run: |
+          set -euo pipefail
+          python3 -m py_compile \
+            tools/pkg/release.py tools/pkg/signing.py tools/pkg/trust_header.py \
+            tools/pkg/gcs_store.py tools/pkg/keygen.py \
+            scripts/prepare_ospkg_v2_e2e.py qemutests/ospkg_v2_e2e.py
+          python3 tools/tests/test_pkg_release.py
+          python3 tools/tests/test_pkg_image.py
+          python3 tools/tests/test_pkg_gcs_store.py
+          python3 tools/tests/test_pkg_keygen.py
+
+  # ── Trusted build: verify SDK/lock and produce both local v2 repos ──
+  build-targets:
+    name: build release inputs (${{ matrix.profile }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [x86_64-clang, aarch64-clang]
+    env:
+      PROFILE: ${{ matrix.profile }}
+      IMAGE_SET: ${{ inputs.image_set }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Verify toolchain
+        uses: ./.github/actions/verify-toolchain
+
+      - name: Resolve lock target metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          profile = os.environ["PROFILE"]
+          lock = json.loads(open("config/packages.lock", encoding="utf-8").read())
+          entry = lock["targets"][profile]
+          for key in ("arch", "platform", "abi", "target", "sdk_sha256", "recipes_commit"):
+              print(f"{key}={entry[key]}")
+          PY
+
+      - name: Download candidate manifest from aagu/os01-packages
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-manifest-${{ matrix.profile }}-${{ steps.meta.outputs.sdk_sha256 }}
+          run-id: ${{ inputs.packages_run_id }}
+          repository: aagu/os01-packages
+          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
+          path: build/${{ matrix.profile }}/p-candidate-manifest
+
+      - name: Download candidate package trees from aagu/os01-packages
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-packages-${{ matrix.profile }}-${{ steps.meta.outputs.sdk_sha256 }}
+          run-id: ${{ inputs.packages_run_id }}
+          repository: aagu/os01-packages
+          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
+          path: build/${{ matrix.profile }}/p-candidates
+
+      - name: Export SDK and verify it matches the locked digest
+        run: |
+          set -euo pipefail
+          make pkg-sdk PROFILE="$PROFILE"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          profile = os.environ["PROFILE"]
+          entry = json.loads(Path("config/packages.lock").read_text(encoding="utf-8"))["targets"][profile]
+          sdk = json.loads((Path("build") / profile / "pkg" / "sdk" / "sdk.json").read_text(encoding="utf-8"))
+          for field, expected in (
+              ("profile", profile),
+              ("target", entry["target"]),
+              ("abi", entry["abi"]),
+              ("archive_sha256", entry["sdk_sha256"]),
+          ):
+              if sdk.get(field) != expected:
+                  raise SystemExit(
+                      f"SDK {field} {sdk.get(field)!r} does not match lock {expected!r}"
+                  )
+          print(f"sdk verified: {profile} sha256={entry['sdk_sha256']}")
+          PY
+
+      - name: Merge external candidate trees into O staging roots
+        run: |
+          set -euo pipefail
+          test -z "${PACKAGES_DIR:-}" || {
+            echo "PACKAGES_DIR local override is forbidden for release builds" >&2
+            exit 1
+          }
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, sys
+          from pathlib import Path
+
+          profile = os.environ["PROFILE"]
+          entry = json.loads(Path("config/packages.lock").read_text(encoding="utf-8"))["targets"][profile]
+          manifests = sorted((Path("build") / profile / "p-candidate-manifest").rglob("*.json"))
+          if len(manifests) != 1:
+              raise SystemExit(f"expected one candidate manifest, found {manifests}")
+          manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+          for field in ("profile", "target", "arch", "platform", "abi", "sdk_sha256", "recipes_commit"):
+              if manifest.get(field) != entry.get(field):
+                  raise SystemExit(
+                      f"candidate manifest {field} {manifest.get(field)!r} does not match lock {entry.get(field)!r}"
+                  )
+
+          external = json.loads(Path("config/packages/external.json").read_text(encoding="utf-8"))["packages"]
+          candidates = {}
+          for path in sorted((Path("build") / profile / "p-candidates").rglob("candidate.json")):
+              doc = json.loads(path.read_text(encoding="utf-8"))
+              name = doc.get("name")
+              if isinstance(name, str) and name:
+                  candidates[name] = (path.parent, doc)
+
+          staged = []
+          for name, locked in sorted(entry["packages"].items()):
+              if locked.get("source") != "external":
+                  continue
+              # Build-input recipes (mbedtls/zstd/lz4/doomgeneric/...) are
+              # marked publish:false and are not runtime image packages: they
+              # have no external.json metadata and are materialized on demand
+              # from the downloaded candidate trees by
+              # mk/components/packages.mk (--candidate-dir) when the target
+              # sysroot/artifacts need them.
+              if locked.get("publish", True) is False:
+                  continue
+              found = candidates.get(name)
+              if found is None:
+                  raise SystemExit(f"missing candidate package tree for external package {name}")
+              candidate_dir, candidate = found
+              if candidate.get("version") != locked["version"] or candidate.get("revision") != locked["revision"]:
+                  raise SystemExit(f"external package {name}: candidate identity does not match lock")
+              if candidate.get("recipe_commit") != entry["recipes_commit"]:
+                  raise SystemExit(f"external package {name}: candidate recipe_commit does not match lock")
+              manifest_entry = manifest.get("packages", {}).get(name)
+              if not isinstance(manifest_entry, dict):
+                  raise SystemExit(f"external package {name}: missing candidate manifest entry")
+              if candidate.get("recipe_digest") != manifest_entry.get("recipe_digest"):
+                  raise SystemExit(f"external package {name}: candidate recipe_digest does not match manifest")
+              csdk = candidate.get("sdk") or {}
+              for ck, lk in (
+                  ("profile", "profile"),
+                  ("target", "target"),
+                  ("abi", "abi"),
+                  ("archive_sha256", "sdk_sha256"),
+              ):
+                  if csdk.get(ck) != entry[lk]:
+                      raise SystemExit(f"external package {name}: candidate SDK {ck} does not match lock")
+              meta = external.get(name)
+              if not isinstance(meta, dict):
+                  raise SystemExit(f"external package {name}: missing external.json metadata")
+              stage = meta.get("stage", meta.get("output", name))
+              src = candidate_dir / "staging" / stage
+              if not src.is_dir():
+                  raise SystemExit(f"external package {name}: missing staged output {src}")
+              output = candidate.get("outputs", {}).get(stage)
+              if isinstance(output, dict):
+                  for file_entry in output.get("files", []):
+                      staged_path = candidate_dir / "staging" / file_entry["stage"]
+                      if not staged_path.is_file():
+                          raise SystemExit(f"external package {name}: missing staged file {staged_path}")
+                      data = staged_path.read_bytes()
+                      if hashlib.sha256(data).hexdigest() != file_entry["sha256"]:
+                          raise SystemExit(f"external package {name}: staged file digest mismatch: {staged_path}")
+                      if len(data) != file_entry["size"]:
+                          raise SystemExit(f"external package {name}: staged file size mismatch: {staged_path}")
+              dest = Path("build") / profile / "pkg" / "packages" / name / stage
+              if dest.exists():
+                  shutil.rmtree(dest)
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copytree(src, dest)
+              staged.append(name)
+          print(f"merged external candidate stages: {', '.join(staged) if staged else '(none)'}")
+          PY
+
+      - name: Build native package outputs and local v2 snapshot
+        run: |
+          set -euo pipefail
+          test -z "${PACKAGES_DIR:-}" || {
+            echo "PACKAGES_DIR local override is forbidden for release builds" >&2
+            exit 1
+          }
+          make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET="$IMAGE_SET" \
+            PKG_FORMAT=2 REPO_OUT="build/$PROFILE/release-repo" pkg-repo
+
+      - name: Bundle release inputs
+        run: |
+          set -euo pipefail
+          bundle="build/$PROFILE/release-bundle"
+          rm -rf "$bundle"
+          mkdir -p "$bundle"
+          cp -a "build/$PROFILE/release-repo" "$bundle/release-repo"
+          manifest="$(find "build/$PROFILE/p-candidate-manifest" -type f -name '*.json' -print -quit)"
+          test -n "$manifest"
+          cp "$manifest" "$bundle/candidate-manifest.json"
+          cp "build/$PROFILE/pkg/sdk/sdk.json" "$bundle/sdk.json"
+          python3 - "$bundle/sdk.json" > "$bundle/target.json" <<'PY'
+          import json, os, sys
+          profile = os.environ["PROFILE"]
+          sdk = json.load(open(sys.argv[1], encoding="utf-8"))
+          lock = json.load(open("config/packages.lock", encoding="utf-8"))["targets"][profile]
+          print(json.dumps({
+              "profile": profile,
+              "target": lock["target"],
+              "arch": lock["arch"],
+              "platform": lock["platform"],
+              "abi": lock["abi"],
+              "recipes_commit": lock["recipes_commit"],
+              "sdk_sha256": lock["sdk_sha256"],
+              "snapshot": lock.get("snapshot"),
+          }, indent=2, sort_keys=True))
+          PY
+          sha256sum "$bundle/release-repo/INDEX.v2" "$bundle/candidate-manifest.json" > "$bundle/SHA256SUMS"
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ matrix.profile }}
+          path: build/${{ matrix.profile }}/release-bundle
+          if-no-files-found: error
+          retention-days: 14
+
+  # ── Publish signed testing snapshot with the testing channel key ──
+  publish-testing:
+    name: publish signed testing snapshot
+    needs: [build-targets]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    environment: package-release
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Validate GCP Workload Identity variables
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" || {
+            echo "GCP_WORKLOAD_IDENTITY_PROVIDER repository variable is not set" >&2
+            exit 1
+          }
+          test -n "${GCP_SERVICE_ACCOUNT:-}" || {
+            echo "GCP_SERVICE_ACCOUNT repository variable is not set" >&2
+            exit 1
+          }
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Download x86_64 release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-x86_64-clang
+          path: build/bundles/x86_64-clang
+
+      - name: Download aarch64 release bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-aarch64-clang
+          path: build/bundles/aarch64-clang
+
+      - name: Publish testing snapshot to GCS
+        env:
+          OSPKG_TESTING_KEY: ${{ secrets.OSPKG_TESTING_KEY }}
+          GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+          SEQUENCE: ${{ inputs.testing_sequence }}
+        run: |
+          set -euo pipefail
+          test -z "${PACKAGES_DIR:-}" || {
+            echo "PACKAGES_DIR local override is forbidden for release publishing" >&2
+            exit 1
+          }
+          test -n "${OSPKG_TESTING_KEY:-}" || {
+            echo "OSPKG_TESTING_KEY secret is not configured" >&2
+            exit 1
+          }
+          test -n "${GCS_ACCESS_TOKEN:-}" || {
+            echo "GCS_ACCESS_TOKEN is empty (WIF authentication failed)" >&2
+            exit 1
+          }
+          key="$RUNNER_TEMP/ospkg-testing-key.json"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s' "$OSPKG_TESTING_KEY" > "$key"
+          mkdir -p build/ospkg-store
+          python3 tools/pkg/gcs_store.py fetch-channels \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel testing
+          python3 tools/pkg/release.py publish \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --key-file "$key" \
+            --channel testing \
+            --sequence "$SEQUENCE" \
+            --snapshot "$SNAPSHOT" \
+            --target "x86_64-clang=build/bundles/x86_64-clang/release-repo" \
+            --target "aarch64-clang=build/bundles/aarch64-clang/release-repo" \
+            --candidate-manifest build/bundles/x86_64-clang/candidate-manifest.json \
+            --candidate-manifest build/bundles/aarch64-clang/candidate-manifest.json \
+            > build/publish-testing-result.json
+          for profile in x86_64-clang aarch64-clang; do
+            python3 tools/pkg/release.py verify \
+              --store build/ospkg-store \
+              --policy config/ospkg/release-policy.json \
+              --trust config/ospkg/trust.json \
+              --target "$profile" \
+              --channel testing \
+              > "build/verify-testing-local-$profile.json"
+          done
+          python3 tools/pkg/gcs_store.py push \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel testing \
+            > build/push-testing-result.json
+          expected_sha="$(python3 -c 'import json; print(json.load(open("build/publish-testing-result.json"))["release_sha256"])')"
+          for profile in x86_64-clang aarch64-clang; do
+            python3 tools/pkg/gcs_store.py verify-public \
+              --lock config/packages.lock \
+              --policy config/ospkg/release-policy.json \
+              --trust config/ospkg/trust.json \
+              --target "$profile" \
+              --channel testing \
+              --expect-snapshot "$SNAPSHOT" \
+              --expect-sequence "$SEQUENCE" \
+              --expect-release-sha256 "$expected_sha" \
+              > "build/verify-testing-$profile.json"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          snap = Path("build/publish-testing-result.json")
+          published = json.loads(snap.read_text(encoding="utf-8"))
+          verifies = [
+              json.loads(Path(f"build/verify-testing-{p}.json").read_text(encoding="utf-8"))
+              for p in ("x86_64-clang", "aarch64-clang")
+          ]
+          shas = {v["release_sha256"] for v in verifies}
+          if len(shas) != 1:
+              raise SystemExit(f"testing release_sha256 differs across targets: {sorted(shas)}")
+          if published["release_sha256"] not in shas:
+              raise SystemExit("published release_sha256 does not match verified pointer")
+          for v in verifies:
+              if v["snapshot"] != published["snapshot"] or v["current"]["sequence"] != published["sequence"]:
+                  raise SystemExit("verified testing pointer does not match publish result")
+          print(
+              f"testing published & publicly verified: snapshot={published['snapshot']} "
+              f"sequence={published['sequence']} release_sha256={published['release_sha256']}"
+          )
+          PY
+
+      - name: Upload testing store artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ospkg-store-testing-${{ inputs.snapshot }}
+          path: |
+            build/ospkg-store
+            build/publish-testing-result.json
+            build/verify-testing-x86_64-clang.json
+            build/verify-testing-aarch64-clang.json
+          if-no-files-found: error
+          retention-days: 14
+
+  # ── Dual-architecture image build + signed repository guest acceptance ──
+  acceptance:
+    name: acceptance (${{ matrix.profile }})
+    needs: [publish-testing]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [x86_64-clang, aarch64-clang]
+    env:
+      PROFILE: ${{ matrix.profile }}
+      CCACHE_DIR: /tmp/ccache-ospkg-${{ matrix.profile }}
+      COMPILER_LAUNCHER: ccache
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Verify toolchain
+        uses: ./.github/actions/verify-toolchain
+
+      - name: Download published testing store
+        uses: actions/download-artifact@v4
+        with:
+          name: ospkg-store-testing-${{ inputs.snapshot }}
+          path: build
+
+      - name: Verify published testing snapshot anonymously on public GCS
+        run: |
+          set -euo pipefail
+          python3 tools/pkg/gcs_store.py verify-public \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --target "$PROFILE" \
+            --channel testing \
+            --expect-snapshot "$EXPECTED_SNAPSHOT" \
+            --expect-sequence "$EXPECTED_SEQUENCE" \
+            > "build/verify-acceptance-$PROFILE.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          profile = os.environ["PROFILE"]
+          info = json.loads(Path(f"build/verify-acceptance-{profile}.json").read_text(encoding="utf-8"))
+          if info["snapshot"] != os.environ["EXPECTED_SNAPSHOT"]:
+              raise SystemExit(f"verified snapshot {info['snapshot']!r} != expected")
+          print(f"accepted public testing snapshot {info['snapshot']} for {profile} sha256={info['release_sha256']}")
+          PY
+        env:
+          EXPECTED_SNAPSHOT: ${{ inputs.snapshot }}
+          EXPECTED_SEQUENCE: ${{ inputs.testing_sequence }}
+
+      - name: Build target image
+        run: make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET=base image
+
+      - name: Signed repository guest E2E (dual architecture)
+        run: make OS01_SYSTEST=1 PROFILE="$PROFILE" test-ospkg-v2
+
+      - name: Upload acceptance logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-acceptance-logs-${{ matrix.profile }}
+          path: |
+            build/${{ matrix.profile }}/logs/tests/**
+            build/${{ matrix.profile }}/test-results/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ── Independent stable channel signing after both acceptance legs pass ──
+  promote-stable:
+    name: promote accepted snapshot to stable
+    needs: [acceptance]
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_stable
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    environment: package-release-stable
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Mark workspace + submodules as git-safe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Validate GCP Workload Identity variables
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" || {
+            echo "GCP_WORKLOAD_IDENTITY_PROVIDER repository variable is not set" >&2
+            exit 1
+          }
+          test -n "${GCP_SERVICE_ACCOUNT:-}" || {
+            echo "GCP_SERVICE_ACCOUNT repository variable is not set" >&2
+            exit 1
+          }
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Download accepted testing store
+        uses: actions/download-artifact@v4
+        with:
+          name: ospkg-store-testing-${{ inputs.snapshot }}
+          path: build
+
+      - name: Promote snapshot to stable and push to GCS
+        env:
+          OSPKG_STABLE_KEY: ${{ secrets.OSPKG_STABLE_KEY }}
+          GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+          TESTING_SEQUENCE: ${{ inputs.testing_sequence }}
+          STABLE_SEQUENCE: ${{ inputs.stable_sequence }}
+        run: |
+          set -euo pipefail
+          test -z "${PACKAGES_DIR:-}" || {
+            echo "PACKAGES_DIR local override is forbidden for release promotion" >&2
+            exit 1
+          }
+          test -n "${OSPKG_STABLE_KEY:-}" || {
+            echo "OSPKG_STABLE_KEY secret is not configured" >&2
+            exit 1
+          }
+          test -n "${GCS_ACCESS_TOKEN:-}" || {
+            echo "GCS_ACCESS_TOKEN is empty (WIF authentication failed)" >&2
+            exit 1
+          }
+          python3 tools/pkg/gcs_store.py fetch-channels \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel testing \
+            --channel stable
+          for profile in x86_64-clang aarch64-clang; do
+            python3 tools/pkg/release.py verify \
+              --store build/ospkg-store \
+              --policy config/ospkg/release-policy.json \
+              --trust config/ospkg/trust.json \
+              --target "$profile" \
+              --channel testing \
+              > "build/pre-promote-testing-$profile.json"
+          done
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          for profile in ("x86_64-clang", "aarch64-clang"):
+              info = json.loads(Path(f"build/pre-promote-testing-{profile}.json").read_text(encoding="utf-8"))
+              if info["snapshot"] != os.environ["SNAPSHOT"]:
+                  raise SystemExit(f"testing target {profile} points at {info['snapshot']!r}, not {os.environ['SNAPSHOT']!r}")
+              if info["current"]["sequence"] != int(os.environ["TESTING_SEQUENCE"]):
+                  raise SystemExit(f"testing target {profile} sequence mismatch")
+          PY
+          key="$RUNNER_TEMP/ospkg-stable-key.json"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s' "$OSPKG_STABLE_KEY" > "$key"
+          python3 tools/pkg/release.py promote \
+            --store build/ospkg-store \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --key-file "$key" \
+            --channel stable \
+            --sequence "$STABLE_SEQUENCE" \
+            --snapshot "$SNAPSHOT" \
+            > build/promote-stable-result.json
+          for profile in x86_64-clang aarch64-clang; do
+            python3 tools/pkg/release.py verify \
+              --store build/ospkg-store \
+              --policy config/ospkg/release-policy.json \
+              --trust config/ospkg/trust.json \
+              --target "$profile" \
+              --channel stable \
+              > "build/verify-stable-local-$profile.json"
+          done
+          python3 tools/pkg/gcs_store.py push \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel stable \
+            > build/push-stable-result.json
+          expected_sha="$(python3 -c 'import json; print(json.load(open("build/promote-stable-result.json"))["release_sha256"])')"
+          for profile in x86_64-clang aarch64-clang; do
+            python3 tools/pkg/gcs_store.py verify-public \
+              --lock config/packages.lock \
+              --policy config/ospkg/release-policy.json \
+              --trust config/ospkg/trust.json \
+              --target "$profile" \
+              --channel stable \
+              --expect-snapshot "$SNAPSHOT" \
+              --expect-sequence "$STABLE_SEQUENCE" \
+              --expect-release-sha256 "$expected_sha" \
+              > "build/verify-stable-$profile.json"
+          done
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          published = json.loads(Path("build/publish-testing-result.json").read_text(encoding="utf-8"))
+          promoted = json.loads(Path("build/promote-stable-result.json").read_text(encoding="utf-8"))
+          if promoted["release_sha256"] != published["release_sha256"]:
+              raise SystemExit("stable promotion changed the snapshot release_sha256")
+          testing_shas = {
+              json.loads(Path(f"build/pre-promote-testing-{p}.json").read_text(encoding="utf-8"))["release_sha256"]
+              for p in ("x86_64-clang", "aarch64-clang")
+          }
+          stable_shas = {
+              json.loads(Path(f"build/verify-stable-{p}.json").read_text(encoding="utf-8"))["release_sha256"]
+              for p in ("x86_64-clang", "aarch64-clang")
+          }
+          if testing_shas != stable_shas or promoted["release_sha256"] not in stable_shas:
+              raise SystemExit("stable snapshot release differs from accepted testing snapshot")
+          for p in ("x86_64-clang", "aarch64-clang"):
+              info = json.loads(Path(f"build/verify-stable-{p}.json").read_text(encoding="utf-8"))
+              if info["snapshot"] != os.environ["SNAPSHOT"]:
+                  raise SystemExit(f"stable target {p} points at unexpected snapshot")
+              if info["current"]["sequence"] != int(os.environ["STABLE_SEQUENCE"]):
+                  raise SystemExit(f"stable target {p} sequence mismatch")
+          print(
+              f"stable promoted and verified: snapshot={os.environ['SNAPSHOT']} "
+              f"sequence={os.environ['STABLE_SEQUENCE']} release_sha256={promoted['release_sha256']}"
+          )
+          PY
+
+      - name: Upload released store artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ospkg-store-released-${{ inputs.snapshot }}
+          path: |
+            build/ospkg-store
+            build/promote-stable-result.json
+            build/verify-stable-x86_64-clang.json
+            build/verify-stable-aarch64-clang.json
+          if-no-files-found: error
+          retention-days: 30
