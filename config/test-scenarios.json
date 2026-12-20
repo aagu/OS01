@@ -10811,8 +10811,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_vmm_gate_migration.c",
-        "selector": "test_vmm_gate_migration",
+        "source": "hosttests/cases/test_vmm_gate_suite.c",
+        "selector": "test_vmm_gate_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

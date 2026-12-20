@@ -1346,17 +1346,6 @@ LINK_GROUP_sched-cpumask := \
 	$(TEST_BLD)/sched_resource_production.o \
 	$(TEST_BLD)/cpumask_production.o
 
-# ── vmm_gate early-slot migration + 65-CPU consumers (remove-nr-cpus
-# P3 Task 7).  The case links the REAL vmm_gate.c (memory.mk's
-# vmm_gate_production.o, compiled against mock/vmm_gate_test_runtime.h)
-# and the REAL cpumask.c; the case file owns the 66-slot percpu fixture.
-VMM_GATE_MIG_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC) \
-	-DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_CFLAGS_vmm-gate-migration = $(VMM_GATE_MIG_CFLAGS)
-LINK_GROUP_vmm-gate-migration := \
-	$(TEST_BLD)/vmm_gate_production.o \
-	$(TEST_BLD)/cpumask_production.o
-
 # ── Dynamic percpu_data + early BSP slot (remove-nr-cpus Task 6) ──
 PERCPU_DYN_CFLAGS := $(HOST_CFLAGS) -Wno-unused-function \
 	-DOS01_HOST_PERCPU_T_PROVIDED -DOS01_HOST_SPINLOCK_T_PROVIDED \
