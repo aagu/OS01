@@ -1,10 +1,16 @@
 /* @os01-test
- * id: test_kqueue
+ * id: test_kqueue_poll_suite
  * layer: host
  * subsystem: fs
  * timing: strict
  * tier: pr
  * link: kqueue
+ * scenarios: [fs.kqueue.core, fs.poll.signal_classification]
+ */
+/*
+ * Aggregates:
+ *   - test_kqueue.c                      (10 cases, 89 static asserts)
+ *   - test_poll_signal_classification.c  ( 6 cases, 33 static asserts)
  */
 /* test_kqueue.c — unit tests for BSD kqueue/kevent core (kernel/fs/kqueue.c).
  *
@@ -126,12 +132,23 @@ void wait_queue_sleep(wait_queue_t *wq)
 /* ---------- schedule mock ---------- */
 
 typedef void (*sched_hook_fn)(void);
+static bool g_poll_sig_mode = false;
+static int  schedule_call_count = 0;
+static bool schedule_jiffies_bump_enabled = false;
+static files_t test_files;
+
 static sched_hook_fn schedule_hook = NULL;
 static int schedule_calls = 0;
 static uint64_t observed_kq_sig_interest = 0;
 
 void schedule(void)
 {
+    if (g_poll_sig_mode) {
+        schedule_call_count++;
+        if (schedule_jiffies_bump_enabled)
+            jiffies += 1;
+        return;
+    }
     schedule_calls++;
     observed_kq_sig_interest = __atomic_load_n(&current->kq_sig_interest, __ATOMIC_ACQUIRE);
     if (schedule_hook)
@@ -144,6 +161,7 @@ void schedule(void)
 
 static void reset_env(void)
 {
+    g_poll_sig_mode = false;
     if (test_files_ptr) {
         files_free(test_files_ptr);
         test_files_ptr = NULL;
@@ -533,17 +551,280 @@ static void test_errors_receipt_nested_and_capacity(void)
     fd_close(test_files_ptr, kq);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_create_and_cloexec),
-    TEST_ENTRY(test_fd_read_write_eof_and_delete),
-    TEST_ENTRY(test_ev_clear_edge_reset),
-    TEST_ENTRY(test_fd_close_reuse_no_pollution),
-    TEST_ENTRY(test_fd_dup2_overwrite_purges_old_knote),
-    TEST_ENTRY(test_files_dup_does_not_inherit_kqueue),
-    TEST_ENTRY(test_evfilt_timer),
-    TEST_ENTRY(test_evfilt_signal_and_eintr),
-    TEST_ENTRY(test_evfilt_user),
-    TEST_ENTRY(test_errors_receipt_nested_and_capacity),
-TEST_LIST_END
+/* ══ Section 2: poll/select signal classification (6 cases) ══════ */
+/* ---------- Mock pipe for FD_PIPE fd ---------- */
 
-TEST_MAIN()
+static pipe_t mock_pipe;
+static bool   mock_pipe_inited;
+
+static void mock_pipe_init(void)
+{
+    if (mock_pipe_inited) return;
+    memset(&mock_pipe, 0, sizeof(mock_pipe));
+    mock_pipe.buf = malloc(PIPE_SIZE);
+    spin_init(&mock_pipe.lock);
+    list_init(&mock_pipe.read_poll);
+    list_init(&mock_pipe.write_poll);
+    mock_pipe.readers = 1;
+    mock_pipe.writers = 1;
+    mock_pipe_inited = true;
+}
+
+static file_t make_pipe_reader_file(void)
+{
+    file_t f = {
+        .type = FD_PIPE,
+        .refcount = 1,
+        .flags = O_RDONLY | O_NONBLOCK,
+        .pipe = &mock_pipe,
+    };
+    return f;
+}
+
+/* ---------- poll_timeout registry introspection ---------- */
+
+extern spinlock_T            poll_timeout_lock;
+extern poll_timeout_node_t  *poll_timeout_head;
+
+static bool poll_tmo_head_contains(poll_table_t *pt)
+{
+    uint64_t flags = spin_lock_irqsave(&poll_timeout_lock);
+    bool found = false;
+    for (poll_timeout_node_t *n = poll_timeout_head; n; n = n->next) {
+        if (n == &pt->tmo) { found = true; break; }
+    }
+    spin_unlock_irqrestore(&poll_timeout_lock, flags);
+    return found;
+}
+
+/* ---------- Test runtime fixtures ---------- */
+
+static void dummy_handler(int sig) { (void)sig; }
+
+static void reset_runtime(void)
+{
+    g_poll_sig_mode = true;
+    memset(&test_task, 0, sizeof(test_task));
+    memset(&test_files, 0, sizeof(test_files));
+    schedule_call_count = 0;
+    schedule_jiffies_bump_enabled = false;
+    test_task.addr_limit = UINT64_MAX;
+    test_task.files = &test_files;
+    test_task.state = TASK_RUNNING;
+    list_init(&test_task.io_wait_node);
+    jiffies = 0;
+    mock_pipe_init();
+}
+
+static int64_t run_poll_core(struct pollfd *pfds, int nfds,
+                             int64_t timeout_val, poll_table_t *pt)
+{
+    schedule_call_count = 0;
+    return do_poll_core(pfds, (uint32_t)nfds, timeout_val, pt);
+}
+
+/* Run one poll with a 1 ms timeout.  The schedule mock bumps jiffies, so
+ * the deadline expires on the first sleep and the poll returns 0 — i.e.
+ * "waited, nothing ready" instead of "-EINTR". */
+static int64_t run_poll_with_timeout(struct pollfd *pfds, int nfds,
+                                     poll_table_t *pt)
+{
+    schedule_jiffies_bump_enabled = true;
+    int64_t got = run_poll_core(pfds, nfds, 1, pt);
+    schedule_jiffies_bump_enabled = false;
+    return got;
+}
+
+/* ============================================================
+ * Classification cases
+ * ============================================================ */
+
+TEST_FUNC(test_default_ignored_signal_does_not_abort_the_wait)
+{
+    /* SIGCHLD's default action is "ignore" — a child exiting must not
+     * turn a healthy poll into -EINTR. */
+    reset_runtime();
+
+    file_t f = make_pipe_reader_file();
+    test_files.fd[0] = &f;
+    struct pollfd pfds[1] = {
+        { .fd = 0, .events = POLLIN, .revents = 0 },
+    };
+
+    current->signal = (int64_t)(1ULL << SIGCHLD);
+    current->blocked = 0;
+
+    poll_table_t pt = {0};
+    assert_eq(0, poll_table_setup(&pt, 2));
+
+    int64_t got = run_poll_with_timeout(pfds, 1, &pt);
+    assert_eq(0, got);
+    assert_true(schedule_call_count >= 1);   /* it really waited */
+    assert_eq(TASK_RUNNING, current->state);
+    assert_true(list_is_empty(&pt.wq.head));
+    assert_false(poll_tmo_head_contains(&pt));
+
+    poll_table_destroy(&pt);
+}
+
+TEST_FUNC(test_ignored_signal_does_not_abort_the_wait)
+{
+    /* SIG_IGN is never a wait aborter. */
+    reset_runtime();
+
+    file_t f = make_pipe_reader_file();
+    test_files.fd[0] = &f;
+    struct pollfd pfds[1] = {
+        { .fd = 0, .events = POLLIN, .revents = 0 },
+    };
+
+    current->sighand[SIGTERM].sa_handler = SIG_IGN;
+    current->signal = (int64_t)(1ULL << SIGTERM);
+    current->blocked = 0;
+
+    poll_table_t pt = {0};
+    assert_eq(0, poll_table_setup(&pt, 2));
+
+    int64_t got = run_poll_with_timeout(pfds, 1, &pt);
+    assert_eq(0, got);
+    assert_true(schedule_call_count >= 1);
+    assert_eq(TASK_RUNNING, current->state);
+    assert_false(poll_tmo_head_contains(&pt));
+
+    poll_table_destroy(&pt);
+}
+
+TEST_FUNC(test_blocked_signal_does_not_abort_the_wait)
+{
+    /* A blocked signal is not delivered, so it cannot abort the wait.
+     * The blocked mask is indexed by signal NUMBER - 1 (bit N == signal
+     * N+1), the pending mask by signal NUMBER. */
+    reset_runtime();
+
+    file_t f = make_pipe_reader_file();
+    test_files.fd[0] = &f;
+    struct pollfd pfds[1] = {
+        { .fd = 0, .events = POLLIN, .revents = 0 },
+    };
+
+    current->signal = (int64_t)(1ULL << SIGALRM);
+    current->blocked = (int64_t)(1ULL << (SIGALRM - 1));
+
+    poll_table_t pt = {0};
+    assert_eq(0, poll_table_setup(&pt, 2));
+
+    int64_t got = run_poll_with_timeout(pfds, 1, &pt);
+    assert_eq(0, got);
+    assert_true(schedule_call_count >= 1);
+    assert_eq(TASK_RUNNING, current->state);
+    assert_false(poll_tmo_head_contains(&pt));
+
+    poll_table_destroy(&pt);
+}
+
+TEST_FUNC(test_pid1_default_signal_does_not_abort_the_wait)
+{
+    /* PID 1 ignores default-terminating signals. */
+    reset_runtime();
+
+    file_t f = make_pipe_reader_file();
+    test_files.fd[0] = &f;
+    struct pollfd pfds[1] = {
+        { .fd = 0, .events = POLLIN, .revents = 0 },
+    };
+
+    current->pid = 1;
+    current->signal = (int64_t)(1ULL << SIGTERM);
+    current->blocked = 0;
+
+    poll_table_t pt = {0};
+    assert_eq(0, poll_table_setup(&pt, 2));
+
+    int64_t got = run_poll_with_timeout(pfds, 1, &pt);
+    assert_eq(0, got);
+    assert_true(schedule_call_count >= 1);
+    assert_eq(TASK_RUNNING, current->state);
+    assert_false(poll_tmo_head_contains(&pt));
+
+    poll_table_destroy(&pt);
+}
+
+TEST_FUNC(test_handler_signal_aborts_the_wait_with_eintr)
+{
+    /* A signal with a handler installed aborts the wait with -EINTR and
+     * without ever sleeping. */
+    reset_runtime();
+
+    file_t f = make_pipe_reader_file();
+    test_files.fd[0] = &f;
+    struct pollfd pfds[1] = {
+        { .fd = 0, .events = POLLIN, .revents = 0 },
+    };
+
+    current->sighand[SIGALRM].sa_handler = dummy_handler;
+    current->signal = (int64_t)(1ULL << SIGALRM);
+    current->blocked = 0;
+
+    poll_table_t pt = {0};
+    assert_eq(0, poll_table_setup(&pt, 2));
+
+    int64_t got = run_poll_core(pfds, 1, -1 /* infinite */, &pt);
+    assert_eq(-(int64_t)EINTR, got);
+    assert_eq(0, schedule_call_count);
+    assert_eq(TASK_RUNNING, current->state);
+    assert_true(list_is_empty(&pt.wq.head));
+    assert_false(poll_tmo_head_contains(&pt));
+
+    poll_table_destroy(&pt);
+}
+
+TEST_FUNC(test_default_terminating_signal_aborts_the_wait_with_eintr)
+{
+    /* SIGTERM's default action terminates the process — the wait must be
+     * interrupted so the signal can be delivered on the way out. */
+    reset_runtime();
+
+    file_t f = make_pipe_reader_file();
+    test_files.fd[0] = &f;
+    struct pollfd pfds[1] = {
+        { .fd = 0, .events = POLLIN, .revents = 0 },
+    };
+
+    current->signal = (int64_t)(1ULL << SIGTERM);
+    current->blocked = 0;
+
+    poll_table_t pt = {0};
+    assert_eq(0, poll_table_setup(&pt, 2));
+
+    int64_t got = run_poll_core(pfds, 1, -1 /* infinite */, &pt);
+    assert_eq(-(int64_t)EINTR, got);
+    assert_eq(0, schedule_call_count);
+    assert_eq(TASK_RUNNING, current->state);
+    assert_true(list_is_empty(&pt.wq.head));
+    assert_false(poll_tmo_head_contains(&pt));
+
+    poll_table_destroy(&pt);
+}
+
+
+/* ── Section 1 cases: BSD kqueue/kevent (10 cases) ──────────────── */
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_create_and_cloexec, NULL, test_create_and_cloexec, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_fd_read_write_eof_and_delete, NULL, test_fd_read_write_eof_and_delete, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_ev_clear_edge_reset, NULL, test_ev_clear_edge_reset, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_fd_close_reuse_no_pollution, NULL, test_fd_close_reuse_no_pollution, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_fd_dup2_overwrite_purges_old_knote, NULL, test_fd_dup2_overwrite_purges_old_knote, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_files_dup_does_not_inherit_kqueue, NULL, test_files_dup_does_not_inherit_kqueue, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_evfilt_timer, NULL, test_evfilt_timer, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_evfilt_signal_and_eintr, NULL, test_evfilt_signal_and_eintr, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_evfilt_user, NULL, test_evfilt_user, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, kqueue_errors_receipt_nested_and_capacity, NULL, test_errors_receipt_nested_and_capacity, NULL);
+
+/* ── Section 2 cases: poll signal classification (6 cases) ──────── */
+HOST_CASE(HOSTTEST_SUITE_ID, poll_sig_default_ignored_does_not_abort, NULL, test_default_ignored_signal_does_not_abort_the_wait, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, poll_sig_ignored_does_not_abort, NULL, test_ignored_signal_does_not_abort_the_wait, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, poll_sig_blocked_does_not_abort, NULL, test_blocked_signal_does_not_abort_the_wait, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, poll_sig_pid1_default_does_not_abort, NULL, test_pid1_default_signal_does_not_abort_the_wait, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, poll_sig_handler_aborts_with_eintr, NULL, test_handler_signal_aborts_the_wait_with_eintr, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, poll_sig_default_terminating_aborts_with_eintr, NULL, test_default_terminating_signal_aborts_the_wait_with_eintr, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

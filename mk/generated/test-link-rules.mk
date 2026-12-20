@@ -690,10 +690,10 @@ $(TEST_BLD)/test_kasan_boundaries.o: $(TEST_CASES)/test_kasan_boundaries.c
 $(TEST_BLD)/test_kasan_boundaries.elf: $(TEST_BLD)/test_kasan_boundaries.o $(LINK_GROUP_kasan-boundaries)
 	$(HOST_CC) $(LINK_LDFLAGS_kasan-boundaries) -o $@ $^
 
-$(TEST_BLD)/test_kqueue.o: $(TEST_CASES)/test_kqueue.c
+$(TEST_BLD)/test_kqueue_poll_suite.o: $(TEST_CASES)/test_kqueue_poll_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kqueue)),$(LINK_CFLAGS_kqueue),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_kqueue.elf: $(TEST_BLD)/test_kqueue.o $(LINK_GROUP_kqueue)
+$(TEST_BLD)/test_kqueue_poll_suite.elf: $(TEST_BLD)/test_kqueue_poll_suite.o $(LINK_GROUP_kqueue)
 	$(HOST_CC) $(LINK_LDFLAGS_kqueue) -o $@ $^
 
 $(TEST_BLD)/test_kthread_ctor.o: $(TEST_CASES)/test_kthread_ctor.c
@@ -983,12 +983,6 @@ $(TEST_BLD)/test_pmm_slab_lock_suite.o: $(TEST_CASES)/test_pmm_slab_lock_suite.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pmm-slab-lock-suite)),$(LINK_CFLAGS_pmm-slab-lock-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_pmm_slab_lock_suite.elf: $(TEST_BLD)/test_pmm_slab_lock_suite.o $(LINK_GROUP_pmm-slab-lock-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_pmm-slab-lock-suite) -o $@ $^
-
-$(TEST_BLD)/test_poll_signal_classification.o: $(TEST_CASES)/test_poll_signal_classification.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll)),$(LINK_CFLAGS_poll),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_poll_signal_classification.elf: $(TEST_BLD)/test_poll_signal_classification.o $(LINK_GROUP_poll)
-	$(HOST_CC) $(LINK_LDFLAGS_poll) -o $@ $^
 
 $(TEST_BLD)/test_poll_suite.o: $(TEST_CASES)/test_poll_suite.c
 	@mkdir -p $(TEST_BLD)

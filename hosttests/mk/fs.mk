@@ -277,14 +277,6 @@ POLL_PRODUCTION_OBJS := \
     $(NOFILE_SOFT_STUB_OBJ) \
     $(VFS_APPEND_LINK_STUB_OBJ)
 
-# Production link group for the poll/select host tests (consumed by the
-# generated rules in mk/generated/test-link-rules.mk for entries with
-# `link: poll`).  The group carries the REAL poll/select sources plus the
-# REAL wait-interruption classification (kernel/sched/signal.c).
-LINK_CFLAGS_poll = $(POLL_HOST_CFLAGS)
-LINK_LDFLAGS_poll = -Wl,--gc-sections
-LINK_GROUP_poll := $(POLL_PRODUCTION_OBJS)
-
 # BSD kqueue/kevent host test link group (link: kqueue).
 $(TEST_BLD)/kqueue_production.o: $(TESTS_DIR)/kernel/fs/kqueue.c \
 		$(TESTS_DIR)/kernel/include/fs/kqueue.h \
