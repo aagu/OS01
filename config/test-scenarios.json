@@ -11813,8 +11813,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_fand_curve.c",
-        "selector": "test_fand_curve",
+        "source": "hosttests/cases/test_fan_suite.c",
+        "selector": "test_fan_suite",
         "evidence": "host test exit 0"
       },
       "supporting": [],

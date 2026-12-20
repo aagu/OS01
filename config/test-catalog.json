@@ -7020,7 +7020,8 @@
       "isolation": "none",
       "scenarios": [
         "driver.thermal.fan_core",
-        "driver.aarch64.q8b_fan"
+        "driver.aarch64.q8b_fan",
+        "user.fand.curve"
       ],
       "link": "fan-suite",
       "subcases": [
@@ -7031,26 +7032,14 @@
         "test_spmi_find_owned_apid_multi_ee",
         "test_spmi_cmd_encoding_and_errors",
         "test_q8b_lpg3_verify_and_write_sequence",
-        "test_q8b_lpg3_rejects_bad_subtype"
+        "test_q8b_lpg3_rejects_bad_subtype",
+        "test_parse_thermal_ok_and_errors",
+        "test_parse_config_custom_and_fallback",
+        "test_hysteresis_and_moving_average",
+        "test_failsafe_on_errors_and_stale_sample_ns"
       ],
       "source": "hosttests/cases/test_fan_suite.c",
       "subject": "fan-suite",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_fand_curve",
-      "layer": "host",
-      "subsystem": "user",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "user.fand.curve"
-      ],
-      "link": "fand-curve",
-      "source": "hosttests/cases/test_fand_curve.c",
-      "subject": "fand-curve",
       "scope": "core",
       "requires": []
     },

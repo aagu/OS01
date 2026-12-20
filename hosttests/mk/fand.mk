@@ -10,5 +10,3 @@ $(TEST_BLD)/fand_curve_host.o: $(FAND_SRC_DIR)/fand_curve.c $(FAND_SRC_DIR)/fand
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(FAND_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_fand-curve = $(FAND_HOST_CFLAGS)
-LINK_GROUP_fand-curve := $(TEST_BLD)/fand_curve_host.o

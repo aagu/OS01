@@ -962,11 +962,12 @@ $(TEST_BLD)/q8b_fan_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/q8b_fa
 
 
 # Aggregated fan suite (@os01-test link: fan-suite)
-LINK_CFLAGS_fan-suite = $(FAN_CORE_HOST_CFLAGS)
+LINK_CFLAGS_fan-suite = $(FAN_CORE_HOST_CFLAGS) -I$(TESTS_DIR)/user/fand
 LINK_GROUP_fan-suite := \
     $(TEST_BLD)/fan_core_production.o \
     $(TEST_BLD)/q8b_spmi_production.o \
-    $(TEST_BLD)/q8b_fan_production.o
+    $(TEST_BLD)/q8b_fan_production.o \
+    $(TEST_BLD)/fand_curve_host.o
 
 # VER-4: Architecture-neutral UDM platform bridge for serial/UART ports
 SERIAL_UDM_HOST_CFLAGS := $(BOOT_HOST_CFLAGS) -D__KERNEL_ARCH_CPU_H__

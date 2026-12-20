@@ -396,12 +396,6 @@ $(TEST_BLD)/test_fan_suite.o: $(TEST_CASES)/test_fan_suite.c
 $(TEST_BLD)/test_fan_suite.elf: $(TEST_BLD)/test_fan_suite.o $(LINK_GROUP_fan-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_fan-suite) -o $@ $^
 
-$(TEST_BLD)/test_fand_curve.o: $(TEST_CASES)/test_fand_curve.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fand-curve)),$(LINK_CFLAGS_fand-curve),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_fand_curve.elf: $(TEST_BLD)/test_fand_curve.o $(LINK_GROUP_fand-curve)
-	$(HOST_CC) $(LINK_LDFLAGS_fand-curve) -o $@ $^
-
 $(TEST_BLD)/test_fat32_atomic_rename.o: $(TEST_CASES)/test_fat32_atomic_rename.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fat32-atomic-rename)),$(LINK_CFLAGS_fat32-atomic-rename),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
