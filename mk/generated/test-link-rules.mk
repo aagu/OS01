@@ -714,12 +714,6 @@ $(TEST_BLD)/test_lockdep.o: $(TEST_CASES)/test_lockdep.c
 $(TEST_BLD)/test_lockdep.elf: $(TEST_BLD)/test_lockdep.o $(LINK_GROUP_lockdep)
 	$(HOST_CC) $(LINK_LDFLAGS_lockdep) -o $@ $^
 
-$(TEST_BLD)/test_lsblk.o: $(TEST_CASES)/test_lsblk.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-fmt)),$(LINK_CFLAGS_procfs-fmt),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_lsblk.elf: $(TEST_BLD)/test_lsblk.o $(LINK_GROUP_procfs-fmt)
-	$(HOST_CC) $(LINK_LDFLAGS_procfs-fmt) -o $@ $^
-
 $(TEST_BLD)/test_mbox_interruptible.o: $(TEST_CASES)/test_mbox_interruptible.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mbox-interruptible)),$(LINK_CFLAGS_mbox-interruptible),$(HOST_CFLAGS)) -c $< -o $@

@@ -192,9 +192,6 @@ LINK_LDFLAGS_procfs-suite = -Wl,--gc-sections
 test-monitor-procfs: $(TEST_BLD)/test_procfs_suite.elf
 	$<
 
-LINK_CFLAGS_procfs-fmt := $(FMT_HOST_CFLAGS)
-LINK_GROUP_procfs-fmt := \
-	$(TEST_BLD)/procfs_fmt_production.o
 
 # Monitor plan Task 6: user-space collection + strict parsing.  The
 # fixture drives the REAL user/monitor/collect.c (freestanding userland

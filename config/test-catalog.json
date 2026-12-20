@@ -8875,22 +8875,6 @@
       "requires": []
     },
     {
-      "id": "test_lsblk",
-      "layer": "host",
-      "subsystem": "userland",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "userland.lsblk.basic"
-      ],
-      "link": "procfs-fmt",
-      "source": "hosttests/cases/test_lsblk.c",
-      "subject": "procfs-fmt",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_machine_session",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -9706,7 +9690,8 @@
       "isolation": "none",
       "scenarios": [
         "monitor.procfs.host",
-        "fs.procfs.stat.dynamic"
+        "fs.procfs.stat.dynamic",
+        "userland.lsblk.basic"
       ],
       "link": "procfs-suite",
       "framework": "none",
@@ -9729,7 +9714,11 @@
         "devices_snapshot_segmented_and_oom",
         "malloc_balance_zero",
         "public_snapshot_renders_all_cpus",
-        "formatter_65_and_buffer_boundaries"
+        "formatter_65_and_buffer_boundaries",
+        "procfs_fmt_block_basic",
+        "procfs_fmt_mounts_basic",
+        "lsblk_size_formatting",
+        "lsblk_parse_and_render"
       ],
       "source": "hosttests/cases/test_procfs_suite.c",
       "subject": "procfs-suite",

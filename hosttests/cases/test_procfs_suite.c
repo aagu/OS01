@@ -6,7 +6,7 @@
  * tier: pr
  * link: procfs-suite
  * framework: none
- * scenarios: [monitor.procfs.host, fs.procfs.stat.dynamic]
+ * scenarios: [monitor.procfs.host, fs.procfs.stat.dynamic, userland.lsblk.basic]
  */
 /*
  * test_monitor_procfs.c — task identity + procfs snapshot producers
@@ -1393,5 +1393,124 @@ HOST_CASE(HOSTTEST_SUITE_ID, devices_snapshot_segmented_and_oom, NULL, case_test
 HOST_CASE(HOSTTEST_SUITE_ID, malloc_balance_zero, NULL, case_test_malloc_balance_zero, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, public_snapshot_renders_all_cpus, setup_stat_dynamic, case_test_public_snapshot_renders_all_cpus, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, formatter_65_and_buffer_boundaries, setup_stat_dynamic, case_test_formatter_65_and_buffer_boundaries, NULL);
+
+
+/* =========================================================================
+ * Folded from test_lsblk.c: /proc/block, /proc/mounts formatters & lsblk
+ * ========================================================================= */
+#ifndef OS01_HOST_TEST
+#define OS01_HOST_TEST
+#endif
+#include "../../user/lsblk.c"
+
+static void case_test_procfs_fmt_block_basic(void)
+{
+    struct procfs_block_entry devs[3] = {
+        { .name = "hda",  .parent = "",    .sector_count = 409600, .sector_size = 512, .is_partition = 0, .ro = 0, .present = 1 },
+        { .name = "hda1", .parent = "hda", .sector_count = 65536,  .sector_size = 512, .is_partition = 1, .ro = 0, .present = 1 },
+        { .name = "hda2", .parent = "hda", .sector_count = 327680, .sector_size = 512, .is_partition = 1, .ro = 1, .present = 1 },
+    };
+
+    char buf[512];
+    int n = procfs_fmt_block(devs, 3, buf, sizeof(buf));
+    assert_true(n > 0);
+    assert_true(strstr(buf, "# name kind parent sector_size sector_count ro present\n") != NULL);
+    assert_true(strstr(buf, "hda disk - 512 409600 0 1\n") != NULL);
+    assert_true(strstr(buf, "hda1 part hda 512 65536 0 1\n") != NULL);
+    assert_true(strstr(buf, "hda2 part hda 512 327680 1 1\n") != NULL);
+
+    /* Exact-fit vs 1-byte short overflow check */
+    assert_eq(procfs_fmt_block(devs, 3, buf, (size_t)n + 1), n);
+    assert_eq(procfs_fmt_block(devs, 3, buf, (size_t)n), -EOVERFLOW);
+    assert_eq(procfs_fmt_block(NULL, 1, buf, sizeof(buf)), -EINVAL);
+}
+
+static void case_test_procfs_fmt_mounts_basic(void)
+{
+    struct procfs_mount_entry mnts[2] = {
+        { .source = "/dev/hda2", .target = "/",     .fstype = "ext2",  .flags = 0 },
+        { .source = "/dev/hda1", .target = "/boot", .fstype = "fat32", .flags = 1 },
+    };
+
+    char buf[512];
+    int n = procfs_fmt_mounts(mnts, 2, buf, sizeof(buf));
+    assert_true(n > 0);
+    assert_true(strstr(buf, "/dev/hda2 / ext2 rw 0 0\n") != NULL);
+    assert_true(strstr(buf, "/dev/hda1 /boot fat32 ro 0 0\n") != NULL);
+    assert_eq(procfs_fmt_mounts(mnts, 2, buf, (size_t)n), -EOVERFLOW);
+    assert_eq(procfs_fmt_mounts(NULL, 0, buf, sizeof(buf)), 0);
+}
+
+static void case_test_lsblk_size_formatting(void)
+{
+    char out[32];
+    assert_true(lsblk_format_size(512, false, out, sizeof(out)) > 0);
+    assert_true(strcmp(out, "512B") == 0);
+
+    assert_true(lsblk_format_size(32ULL * 1024 * 1024, false, out, sizeof(out)) > 0);
+    assert_true(strcmp(out, "32M") == 0);
+
+    assert_true(lsblk_format_size(1536ULL * 1024 * 1024, false, out, sizeof(out)) > 0);
+    assert_true(strcmp(out, "1.5G") == 0);
+
+    assert_true(lsblk_format_size(32ULL * 1024 * 1024, true, out, sizeof(out)) > 0);
+    assert_true(strcmp(out, "33554432") == 0);
+}
+
+static void case_test_lsblk_parse_and_render(void)
+{
+    struct procfs_block_entry b_entries[3] = {
+        { .name = "sda",  .parent = "",    .sector_count = 409600, .sector_size = 512, .is_partition = 0, .ro = 0, .present = 1 },
+        { .name = "sda1", .parent = "sda", .sector_count = 65536,  .sector_size = 512, .is_partition = 1, .ro = 0, .present = 1 },
+        { .name = "sda2", .parent = "sda", .sector_count = 327680, .sector_size = 512, .is_partition = 1, .ro = 0, .present = 1 },
+    };
+    struct procfs_mount_entry m_entries[3] = {
+        { .source = "procfs",    .target = "/proc", .fstype = "procfs", .flags = 0 },
+        { .source = "/dev/sda2", .target = "/",     .fstype = "ext2",   .flags = 0 },
+        { .source = "/dev/sda1", .target = "/boot", .fstype = "fat32",  .flags = 0 },
+    };
+
+    char blk_text[512], mnt_text[512];
+    assert_true(procfs_fmt_block(b_entries, 3, blk_text, sizeof(blk_text)) > 0);
+    assert_true(procfs_fmt_mounts(m_entries, 3, mnt_text, sizeof(mnt_text)) > 0);
+
+    struct lsblk_dev devs[LSBLK_MAX_DEVS];
+    int ndevs = lsblk_parse_block_text(blk_text, devs, LSBLK_MAX_DEVS);
+    assert_eq(ndevs, 3);
+
+    struct lsblk_mount mounts[LSBLK_MAX_MOUNTS];
+    int nmounts = lsblk_parse_mounts_text(mnt_text, mounts, LSBLK_MAX_MOUNTS);
+    assert_eq(nmounts, 2);
+
+    attach_mounts(devs, (size_t)ndevs, mounts, (size_t)nmounts);
+    assert_true(strcmp(devs[1].mountpoint, "/boot") == 0);
+    assert_true(strcmp(devs[1].fstype, "fat32") == 0);
+    assert_true(strcmp(devs[2].mountpoint, "/") == 0);
+    assert_true(strcmp(devs[2].fstype, "ext2") == 0);
+
+    struct lsblk_opts opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.ascii = true;
+    opts.cols[0] = COL_NAME;
+    opts.cols[1] = COL_SIZE;
+    opts.cols[2] = COL_RO;
+    opts.cols[3] = COL_TYPE;
+    opts.cols[4] = COL_MOUNTPOINT;
+    opts.ncol = 5;
+
+    char render_buf[1024];
+    assert_eq(lsblk_render_buf(devs, (size_t)ndevs, &opts, render_buf, sizeof(render_buf)), 0);
+
+    assert_true(strstr(render_buf, "NAME") != NULL);
+    assert_true(strstr(render_buf, "sda ") != NULL);
+    assert_true(strstr(render_buf, "|-sda1") != NULL);
+    assert_true(strstr(render_buf, "`-sda2") != NULL);
+    assert_true(strstr(render_buf, "/boot") != NULL);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, procfs_fmt_block_basic, NULL, case_test_procfs_fmt_block_basic, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, procfs_fmt_mounts_basic, NULL, case_test_procfs_fmt_mounts_basic, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, lsblk_size_formatting, NULL, case_test_lsblk_size_formatting, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, lsblk_parse_and_render, NULL, case_test_lsblk_parse_and_render, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
