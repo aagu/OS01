@@ -257,7 +257,26 @@
   - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
   - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**231/231 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
 
-### 4.14 遗留风险
+### 4.14 续会话第十一批（VMM-Gate / Framework / FS-Basic / Fan / Slab-Reservation / SMP-Boot-Sync / Sync-Primitives / Net-LwIP / User-Memory-Helpers / Libc-Env-Shutdown / FS-Memfd-Append 11 簇聚合）
+
+- **11 组 `HOST_CASE` 聚合套件落地（22 → 11 源文件，净减 11 个 host 二进制与测试源文件，全部通过 100% 静态断言核对 + `--shuffle=42/7/1337`）**：
+  1. `8b83301` **`test_vmm_gate_suite`**（2 → 1，88 静态断言零损失）：将 `test_vmm_gate_migration` 并入既有 `test_vmm_gate_suite`（扩展 `mock_percpu_data` 至 66 槽位并提供可配置 `percpu_table_capacity()`，`fork()` 隔离运行，tier 由 `nightly` 提升为 `pr`）。
+  2. `7ae8331` **`test_framework_suite`**（2 → 1，19 cases，119/119 static asserts）：将 `test_mock_core` 并入既有 `test_framework_suite`（链接 `libmock-core.a`）。
+  3. `44aec55` **`test_fs_basic_suite`**（2 → 1，23 cases，63/63 static asserts）：将 `test_canon` 并入既有 `test_fs_basic_suite`（追加 `canon.o`）。
+  4. `2bc80c5` **`test_fan_suite`**（2 → 1，12 cases，144 static asserts，152/152 runtime asserts）：将 `test_fand_curve` 并入既有 `test_fan_suite`（追加 `-I$(TESTS_DIR)/user/fand` 与 `fand_curve_host.o`）。
+  5. `e985601` **`test_slab_reservation_suite`**（2 → 1，7 cases，30 static asserts，66/66 runtime asserts）：将 `test_slab_layout_compute` 并入既有 `test_slab_reservation_suite`（直接复用既有 `slab_production.o`）。
+  6. `042b38b` **`test_smp_boot_sync_suite`**（2 → 1，10 cases，33/33 static asserts）：合并 `test_boot_cpu_lifecycle`、`test_x86_smp_boot_sync`（保留 `framework: none` 避免与 `<percpu/percpu.h>` 冲突）。
+  7. `952ca6f` **`test_sync_primitives_suite`**（2 → 1，12 cases，53 static asserts，61/61 runtime asserts）：合并 `test_sync_primitives`、`test_mutex_handshake`（使用 `-pthread -Wl,--wrap=wait_queue_arm -Wl,--wrap=wait_queue_sleep` 隔离握手钩子）。
+  8. `3769002` **`test_net_lwip_suite`**（2 → 1，17 cases，171/171 static asserts）：将 `test_lwip_rand` 并入既有 `test_net_lwip_suite`（追加 `lwip_rand_production.o` 与 `-Wl,--wrap=get_random_bytes`）。
+  9. `5d15244` **`test_user_memory_helpers_suite`**（2 → 1，6 cases，142 static asserts，194/194 runtime asserts）：合并 `test_user_stack_writer`、`test_user_resident`。
+  10. `f68c3de` **`test_libc_env_shutdown_suite`**（2 → 1，12 cases，109 static asserts，203/203 runtime asserts）：合并 `test_libc_environ`、`test_libc_shutdown`（在 `sys_reset()` 中增加 `errno = 0;` 复位，消除 `allocation_failure_preserves` 残留 `ENOMEM` 导致的乱序失败）。
+  11. `df3be9f` **`test_fs_memfd_append_suite`**（2 → 1，17 cases，181 static asserts，253/253 runtime asserts）：将 `test_fat32_atomic_rename` 并入既有 `test_fs_memfd_append_suite`（在 `block_device_write()` 中新增默认关闭的写监视钩子）。
+- **指标与回归验证**：
+  - `config/test-catalog.json` 总条目 `664 → 653`（零漂移）；`host` 目录条目 `233 → 222`；`hosttests/cases/test_*.c` `229 → 218`；`run_hosttests` 运行二进制数 `231 → 220`（累计较基线 294 净减 **74** 个）；`hosttests/mk/*.mk` `8,933 → 8,888` 行（-45 行）。
+  - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
+  - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**220/220 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
+
+### 4.15 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
