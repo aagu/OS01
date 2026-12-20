@@ -8903,23 +8903,6 @@
       "requires": []
     },
     {
-      "id": "test_lwip_rand",
-      "layer": "host",
-      "subsystem": "net",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "lwip-rand",
-      "framework": "none",
-      "source": "hosttests/cases/test_lwip_rand.c",
-      "subject": "lwip-rand",
-      "scope": "net",
-      "requires": [
-        "path:thirdpart/lwip"
-      ]
-    },
-    {
       "id": "test_machine_session",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -9249,7 +9232,8 @@
         "lwip_test_no_duplicate_driver_init",
         "lwip_test_two_cards_real_matcher",
         "lwip_test_dhcp_failure_keeps_adapter",
-        "lwip_test_net_lwip_shutdown"
+        "lwip_test_net_lwip_shutdown",
+        "lwip_test_rand_forwarding"
       ],
       "source": "hosttests/cases/test_net_lwip_suite.c",
       "subject": "net-lwip-suite",

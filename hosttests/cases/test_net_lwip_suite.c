@@ -1009,6 +1009,37 @@ static void test_net_lwip_shutdown(void)
 }
 
 
+
+/* ── Folded from test_lwip_rand.c ── */
+static int    lwip_rand_wrap_calls;
+static size_t lwip_rand_wrap_len;
+
+void __wrap_get_random_bytes(void *buf, size_t len)
+{
+    lwip_rand_wrap_calls++;
+    lwip_rand_wrap_len = len;
+    /* 0xDEADBEEF, little-endian */
+    ((uint8_t *)buf)[0] = 0xEF;
+    ((uint8_t *)buf)[1] = 0xBE;
+    ((uint8_t *)buf)[2] = 0xAD;
+    ((uint8_t *)buf)[3] = 0xDE;
+}
+
+extern uint32_t lwip_getrandom_u32(void);
+
+static void test_lwip_rand_forwarding(void)
+{
+    lwip_rand_wrap_calls = 0;
+    lwip_rand_wrap_len = 0;
+    uint32_t v = lwip_getrandom_u32();
+    assert_eq(1, lwip_rand_wrap_calls);
+    assert_eq((size_t)4, lwip_rand_wrap_len);
+    assert_eq(0xDEADBEEFu, v);
+    (void)lwip_getrandom_u32();
+    assert_eq(2, lwip_rand_wrap_calls);
+}
+
+
 HOST_CASE(HOSTTEST_SUITE_ID, dev_test_device_registration_validation, NULL, test_device_registration_validation, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, dev_test_per_device_dispatch, NULL, test_per_device_dispatch, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, dev_test_pbuf_ownership, NULL, test_pbuf_ownership, NULL);
@@ -1025,5 +1056,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, lwip_test_no_duplicate_driver_init, NULL, test_no_d
 HOST_CASE(HOSTTEST_SUITE_ID, lwip_test_two_cards_real_matcher, NULL, test_two_cards_real_matcher, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, lwip_test_dhcp_failure_keeps_adapter, NULL, test_dhcp_failure_keeps_adapter, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, lwip_test_net_lwip_shutdown, NULL, test_net_lwip_shutdown, NULL);
+
+HOST_CASE(HOSTTEST_SUITE_ID, lwip_test_rand_forwarding, NULL, test_lwip_rand_forwarding, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -10,14 +10,10 @@ $(TEST_BLD)/lwip_rand_production.o: $(TESTS_DIR)/kernel/net/lwip_sys_arch.c
 	$(HOST_CC) $(LWIP_HOST_CFLAGS) -c $< -o $@
 
 
-# test_lwip_rand — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_lwip-rand = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
-LINK_GROUP_lwip-rand = $(TEST_BLD)/lwip_rand_production.o
-LINK_LDFLAGS_lwip-rand = -Wl,--wrap=get_random_bytes
 
 
 .PHONY: test_lwip_rand
-test_lwip_rand: $(TEST_BLD)/test_lwip_rand.elf
+test_lwip_rand: $(TEST_BLD)/test_net_lwip_suite.elf
 	$<
 
 # ARCH-9 Phase C: net_device registry and lwIP adapter
@@ -35,7 +31,8 @@ $(TEST_BLD)/net_lwip_production.o: $(TESTS_DIR)/kernel/net/lwip.c
 
 # test_net_lwip_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_net-lwip-suite = $(NET_HOST_CFLAGS)
-LINK_GROUP_net-lwip-suite = $(TEST_BLD)/net_device_production.o $(TEST_BLD)/net_lwip_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_LDFLAGS_net-lwip-suite = -Wl,--wrap=get_random_bytes
+LINK_GROUP_net-lwip-suite = $(TEST_BLD)/lwip_rand_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/net_lwip_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-lwip

@@ -2181,8 +2181,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_lwip_rand.c",
-        "selector": "test_lwip_rand",
+        "source": "hosttests/cases/test_net_lwip_suite.c",
+        "selector": "test_net_lwip_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

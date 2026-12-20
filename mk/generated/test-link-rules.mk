@@ -732,12 +732,6 @@ $(TEST_BLD)/test_lsblk.o: $(TEST_CASES)/test_lsblk.c
 $(TEST_BLD)/test_lsblk.elf: $(TEST_BLD)/test_lsblk.o $(LINK_GROUP_procfs-fmt)
 	$(HOST_CC) $(LINK_LDFLAGS_procfs-fmt) -o $@ $^
 
-$(TEST_BLD)/test_lwip_rand.o: $(TEST_CASES)/test_lwip_rand.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_lwip-rand)),$(LINK_CFLAGS_lwip-rand),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_lwip_rand.elf: $(TEST_BLD)/test_lwip_rand.o $(LINK_GROUP_lwip-rand)
-	$(HOST_CC) $(LINK_LDFLAGS_lwip-rand) -o $@ $^
-
 $(TEST_BLD)/test_mbox_interruptible.o: $(TEST_CASES)/test_mbox_interruptible.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mbox-interruptible)),$(LINK_CFLAGS_mbox-interruptible),$(HOST_CFLAGS)) -c $< -o $@
