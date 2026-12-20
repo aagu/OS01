@@ -324,12 +324,6 @@ $(TEST_BLD)/test_doom_runtime_suite.o: $(TEST_CASES)/test_doom_runtime_suite.c
 $(TEST_BLD)/test_doom_runtime_suite.elf: $(TEST_BLD)/test_doom_runtime_suite.o $(LINK_GROUP_doom-runtime-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_doom-runtime-suite) -o $@ $^
 
-$(TEST_BLD)/test_doom_video.o: $(TEST_CASES)/test_doom_video.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-video)),$(LINK_CFLAGS_doom-video),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_doom_video.elf: $(TEST_BLD)/test_doom_video.o $(LINK_GROUP_doom-video)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-video) -o $@ $^
-
 $(TEST_BLD)/test_double_state_publish.o: $(TEST_CASES)/test_double_state_publish.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_double-state-publish)),$(LINK_CFLAGS_double-state-publish),$(HOST_CFLAGS)) -c $< -o $@

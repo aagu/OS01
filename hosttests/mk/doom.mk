@@ -160,14 +160,8 @@ $(DOOM_HOST_DIR)/gfx_client_policy.o: $(TESTS_DIR)/user/common/gfx_client_policy
 	$(HOST_CC) $(DOOM_VIDEO_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
 
-# test_doom_video — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_doom-video = $(DOOM_VIDEO_HOST_CFLAGS)
-LINK_GROUP_doom-video = $(DOOM_HOST_DIR)/doom_video.o $(DOOM_HOST_DIR)/gfx_client_policy.o
-LINK_LDFLAGS_doom-video = -Wl,--wrap=open,--wrap=read,--wrap=close
-
-
 .PHONY: test-doom-video
-test-doom-video: $(TEST_BLD)/test_doom_video.elf
+test-doom-video: $(TEST_BLD)/test_doom_runtime_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
