@@ -171,6 +171,10 @@ class GcsClient:
         url = self.target.public_url(name)
         headers: dict[str, str] = {}
         if name.startswith("channels/"):
+            import time
+
+            sep = "&" if "?" in url else "?"
+            url = f"{url}{sep}t={time.time_ns()}"
             headers["Cache-Control"] = "no-cache"
         status, _headers, body = _http_request("GET", url, headers=headers)
         if status == 404 and missing_ok:
