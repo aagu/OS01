@@ -167,7 +167,10 @@ class GcsClient:
 
     def public_get(self, name: str, *, missing_ok: bool = False) -> bytes | None:
         url = self.target.public_url(name)
-        status, _headers, body = _http_request("GET", url)
+        headers: dict[str, str] = {}
+        if name.startswith("channels/"):
+            headers["Cache-Control"] = "no-cache"
+        status, _headers, body = _http_request("GET", url, headers=headers)
         if status == 404 and missing_ok:
             return None
         if status != 200:
