@@ -14,19 +14,9 @@ void arch_context_run_deferred_work(void)
 bool arch_context_reschedule_return(struct pt_regs *frame)
 {
     (void)frame;
-    uint64_t need_resched = 0;
-
-    __asm__ volatile("movq %%gs:%c1, %0"
-                     : "=r"(need_resched)
-                     : "i"(PERCPU_NEED_RESCHED_OFFSET)
-                     : "memory");
-    if (need_resched) {
-        __asm__ volatile("movq $0, %%gs:%c0"
-                         :
-                         : "i"(PERCPU_NEED_RESCHED_OFFSET)
-                         : "memory");
+    /* Only the rq_lock-protected pick in schedule() consumes the request. */
+    if (__atomic_load_n(&this_cpu()->need_resched, __ATOMIC_ACQUIRE))
         schedule();
-    }
     return true;
 }
 

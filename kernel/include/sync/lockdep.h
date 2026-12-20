@@ -31,6 +31,7 @@ typedef enum {
     LOCKDEP_ERR_UNLOCK_MISMATCH = 4,
     LOCKDEP_ERR_IRQ_INVERSION   = 5,
     LOCKDEP_ERR_STACK_OVERFLOW  = 6,
+    LOCKDEP_ERR_SCHEDULE_IN_ATOMIC = 7,
 } lockdep_err_t;
 
 /* Overflow diagnostic bitmask returned by lockdep_overflow_flags(). */
@@ -101,6 +102,7 @@ void lockdep_post_acquire(const void *lock, lockdep_kind_t kind,
 void lockdep_release(const void *lock, lockdep_kind_t kind,
                      const char *file, uint32_t line);
 
+void lockdep_check_schedule(const char *file, uint32_t line);
 void lockdep_check_may_sleep(const char *file, uint32_t line);
 void lockdep_assert_no_locks(const void *task_ptr, const char *file, uint32_t line);
 void lockdep_task_free(const void *task_ptr);
@@ -137,6 +139,7 @@ lockdep_ctx_t *lockdep_host_get_ctx(void);
 #define lockdep_pre_acquire(l, k, sc, is, nm, f, ln)         ((void)0)
 #define lockdep_post_acquire(l, k, sc, is, nm, f, ln)        ((void)0)
 #define lockdep_release(l, k, f, ln)                         ((void)0)
+#define lockdep_check_schedule(f, ln)                        ((void)0)
 #define lockdep_check_may_sleep(f, ln)                       ((void)0)
 #define lockdep_assert_no_locks(t, f, ln)                    ((void)0)
 #define lockdep_task_free(t)                                 ((void)0)

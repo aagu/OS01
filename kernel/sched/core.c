@@ -1,4 +1,6 @@
 #include <sched/task.h>
+#include <sched/preempt.h>
+#include <sync/lockdep.h>
 #include <sched/thread.h>
 #include <sched/signal.h>
 #include <sched/internal.h>
@@ -635,6 +637,15 @@ void schedule(void)
     if (!rq || !__atomic_load_n(&rq->scheduler_ok, __ATOMIC_ACQUIRE))
         return;
 
+    /* IRQ-return preemption is filtered before reaching this point.
+     * An explicit schedule under a spinlock is a caller bug. Never let
+     * another task inherit this CPU's nonzero nesting depth. */
+    lockdep_check_schedule(__FILE__, __LINE__);
+    if (preempt_count()) {
+        __atomic_store_n(&rq->need_resched, 1, __ATOMIC_RELEASE);
+        return;
+    }
+
     // [FIX] Nested-schedule guard (Linux preempt_count idea):
     // the resume path re-opens IRQs before the epilogue returns, so
     // a tick in that window calls do_resched -> schedule() on top of
@@ -871,6 +882,10 @@ void *fpu_area_alloc(void)
 void context_run_return_work(struct pt_regs *frame, enum context_return_mode mode)
 {
     if (mode == CONTEXT_RETURN_FULL) {
+        /* Leave need_resched pending. Deferred work may itself take a
+         * lock held by the interrupted task. */
+        if (preempt_count())
+            return;
         arch_context_run_deferred_work();
         if (!arch_context_reschedule_return(frame))
             return;

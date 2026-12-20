@@ -430,6 +430,7 @@ static const char *err_to_str(lockdep_err_t err)
     case LOCKDEP_ERR_SLEEP_IN_ATOMIC: return "SLEEP_IN_ATOMIC";
     case LOCKDEP_ERR_UNLOCK_MISMATCH: return "UNLOCK_MISMATCH";
     case LOCKDEP_ERR_IRQ_INVERSION:   return "IRQ_INVERSION";
+    case LOCKDEP_ERR_SCHEDULE_IN_ATOMIC: return "SCHEDULE_IN_ATOMIC";
     case LOCKDEP_ERR_STACK_OVERFLOW:  return "STACK_OVERFLOW";
     default:                          return "UNKNOWN";
     }
@@ -776,7 +777,7 @@ void lockdep_release(const void *lock, lockdep_kind_t kind,
     }
 }
 
-void lockdep_check_may_sleep(const char *file, uint32_t line)
+static void check_atomic_context(lockdep_err_t err, const char *file, uint32_t line)
 {
     lockdep_violation_t v;
     bool has_violation = false;
@@ -792,14 +793,19 @@ void lockdep_check_may_sleep(const char *file, uint32_t line)
     }
     if (ctx->spin_depth > 0) {
         lockdep_zero_mem(&v, sizeof(v));
-        v.err = LOCKDEP_ERR_SLEEP_IN_ATOMIC;
+        v.err = err;
         v.file = file;
         v.line = line;
-        if (ctx->depth > 0) {
-            v.held_class = ctx->stack[ctx->depth - 1].class_id;
+        for (unsigned i = ctx->depth; i > 0; --i) {
+            const lockdep_held_entry_t *held = &ctx->stack[i - 1];
+            if (held->kind != LOCKDEP_KIND_SPIN)
+                continue;
+            v.lock_ptr = held->lock_ptr;
+            v.held_class = held->class_id;
             v.held_name = g_classes[v.held_class].name;
+            break;
         }
-        v.new_name = "<sleep>";
+        v.new_name = err == LOCKDEP_ERR_SCHEDULE_IN_ATOMIC ? "<schedule>" : "<sleep>";
         g_violation_count++;
         cb = g_violation_cb;
         ctx->reentrant_guard = 1;
@@ -813,6 +819,16 @@ void lockdep_check_may_sleep(const char *file, uint32_t line)
         ctx->reentrant_guard = 0;
         raw_spin_unlock_irqrestore(&g_lockdep_raw_lock, flags);
     }
+}
+
+void lockdep_check_may_sleep(const char *file, uint32_t line)
+{
+    check_atomic_context(LOCKDEP_ERR_SLEEP_IN_ATOMIC, file, line);
+}
+
+void lockdep_check_schedule(const char *file, uint32_t line)
+{
+    check_atomic_context(LOCKDEP_ERR_SCHEDULE_IN_ATOMIC, file, line);
 }
 
 void lockdep_assert_no_locks(const void *task_ptr, const char *file, uint32_t line)

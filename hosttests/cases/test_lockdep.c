@@ -311,7 +311,31 @@ TEST_FUNC(test_range_fast_path_and_overflow_guard)
     assert_true((lockdep_overflow_flags() & LOCKDEP_OVF_CLASSES) != 0);
 }
 
+TEST_FUNC(test_schedule_in_atomic)
+{
+    reset_test_lockdep();
+    spinlock_T a = SPINLOCK_INIT, b = SPINLOCK_INIT;
+    spin_init(&a);
+    spin_init(&b);
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(0, g_v_count);
+    spin_lock(&a);
+    uint64_t flags = spin_lock_irqsave(&b);
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SCHEDULE_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.lock_ptr == &b);
+    spin_unlock_irqrestore(&b, flags);
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(2, g_v_count);
+    assert_true(g_last_v.lock_ptr == &a);
+    spin_unlock(&a);
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(2, g_v_count);
+}
+
 TEST_LIST_BEGIN
+    TEST_ENTRY(test_schedule_in_atomic),
     TEST_ENTRY(test_abba_two_node),
     TEST_ENTRY(test_abba_three_node),
     TEST_ENTRY(test_subclass_cross_class_cycle_not_missed),

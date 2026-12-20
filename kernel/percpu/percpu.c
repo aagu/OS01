@@ -1,5 +1,10 @@
 #include <percpu/percpu.h>
 #include <arch/cpu.h>
+#include <sched/preempt.h>
+#if !defined(OS01_HOST_TEST) && !__STDC_HOSTED__
+#include <arch/irq.h>
+#include <core/assert.h>
+#endif
 #include <memory/slab.h>
 #include <errno.h>
 #include <stddef.h>
@@ -9,6 +14,40 @@ static percpu_t bsp_boot_percpu;
 percpu_t *percpu_data = &bsp_boot_percpu;
 static uint32_t percpu_capacity = 1u;
 uint32_t num_cpus;
+
+#if !defined(OS01_HOST_TEST) && !__STDC_HOSTED__
+static bool percpu_base_ready;
+
+uint32_t preempt_count(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return 0;
+    return __atomic_load_n(&this_cpu()->preempt_count, __ATOMIC_RELAXED);
+}
+
+void preempt_disable(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return;
+    /* Pin the CPU across lookup and increment. An IRQ before the first
+     * increment could otherwise move us to another run queue. */
+    arch_irq_state_t flags = arch_local_irq_save();
+    percpu_t *cpu = this_cpu();
+    cpu->preempt_count++;
+    arch_local_irq_restore(flags);
+}
+
+void preempt_enable(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return;
+    arch_irq_state_t flags = arch_local_irq_save();
+    percpu_t *cpu = this_cpu();
+    ASSERT(cpu->preempt_count != 0);
+    cpu->preempt_count--;
+    arch_local_irq_restore(flags);
+}
+#endif
 
 uint32_t percpu_table_capacity(void)
 {
@@ -25,6 +64,9 @@ void percpu_init_bsp_early(void)
     __atomic_store_n(&percpu_data, &bsp_boot_percpu, __ATOMIC_RELEASE);
     __atomic_store_n(&percpu_capacity, 1u, __ATOMIC_RELEASE);
     arch_set_percpu_base(&bsp_boot_percpu);
+#if !defined(OS01_HOST_TEST) && !__STDC_HOSTED__
+    __atomic_store_n(&percpu_base_ready, true, __ATOMIC_RELEASE);
+#endif
 }
 
 int percpu_alloc_table(uint32_t discovered_cpus)

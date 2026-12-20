@@ -755,7 +755,9 @@ static void *vm_stress_worker(void *arg)
 {
     struct vm_stress_ctx *c = (struct vm_stress_ctx *)arg;
     c->ok = 1;
-    for (int i = 0; i < 48; i++) {
+    // Span multiple timer ticks so IRQ-return scheduling overlaps VM
+    // edits while sibling threads fault in their anonymous pages.
+    for (int i = 0; i < 4096; i++) {
         unsigned char *p = (unsigned char *)mmap(
             NULL, 4096, PROT_READ | PROT_WRITE,
             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);

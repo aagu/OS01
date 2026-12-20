@@ -37,6 +37,7 @@
 #include <errno.h>
 #include <stdint.h>
 
+#include <arch/irq.h>
 #include <arch/cpu.h>          /* cpu_id, arch_cpu_pause */
 #include <core/printk.h>       /* serial_printk */
 #include <lib/cpumask.h>       /* num_cpus */
@@ -223,8 +224,31 @@ static int acc_phase(unsigned target, const char *tag,
     return 0;
 }
 
+/* Simulate an IRQ return with a pending tick while the interrupted
+ * task holds a plain lock. Only the unlocked return may consume it. */
+static bool check_preempt_return(void)
+{
+    spinlock_T lock = SPINLOCK_INIT;
+    pt_regs_t frame = {0};
+    uint64_t flags = arch_local_irq_save();
+    percpu_t *cpu = this_cpu();
+    uint64_t before = cpu->schedule_count;
+    spin_lock(&lock);
+    __atomic_store_n(&cpu->need_resched, 1, __ATOMIC_RELEASE);
+    context_run_return_work(&frame, CONTEXT_RETURN_FULL);
+    bool pending = cpu->schedule_count == before &&
+                   __atomic_load_n(&cpu->need_resched, __ATOMIC_ACQUIRE);
+    spin_unlock(&lock);
+    context_run_return_work(&frame, CONTEXT_RETURN_FULL);
+    bool ran = cpu->schedule_count != before;
+    arch_local_irq_restore(flags);
+    return pending && ran && preempt_count() == 0;
+}
+
 int test_sched_accounting(void)
 {
+    if (!check_preempt_return())
+        return -1;
     struct cpu_usage_snapshot snap;
     uint32_t my = cpu_id();
     unsigned t1 = UINT32_MAX, t2 = UINT32_MAX;
