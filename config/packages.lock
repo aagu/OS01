@@ -599,8 +599,8 @@
         }
       },
       "platform": "qemu-virt",
-      "recipes_commit": "2c3949ffb587b43e27558cf462811754b700c611",
-      "sdk_sha256": "0c533bd92ffcbe6d32aebea4218a4a51bf11ebc204b7618bc21d924b35e689cd",
+      "recipes_commit": "d35e56e8f459fa959066c9153addf075aa55dadb",
+      "sdk_sha256": "6ab02c8befa81e0330fb68c90079ca2a3ec5d6a0fbe483ab39652232aa436d4e",
       "snapshot": "local-v2-2026-12-19",
       "target": "aarch64-none-elf",
       "variant": "normal"
@@ -1203,8 +1203,8 @@
         }
       },
       "platform": "x86_64-uefi",
-      "recipes_commit": "2c3949ffb587b43e27558cf462811754b700c611",
-      "sdk_sha256": "20c806af3b4c21d588647401cd4152bfa35b2082439223fbb74bd114a8a0015a",
+      "recipes_commit": "d35e56e8f459fa959066c9153addf075aa55dadb",
+      "sdk_sha256": "44801f00d25a1415f57a506479744be06d8f664b595d186513195e5063456eda",
       "snapshot": "local-v2-2026-12-19",
       "target": "x86_64-unknown-none",
       "variant": "normal"

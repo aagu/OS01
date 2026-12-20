@@ -45,9 +45,23 @@ on:
         required: true
         default: compat
         type: string
-      packages_run_id:
-        description: 'Trusted aagu/os01-packages workflow run id carrying candidate manifest + package trees'
+      packages_run_id_x86_64:
+        description: 'Trusted aagu/os01-packages workflow run id for x86_64-clang'
         required: true
+        type: string
+      packages_run_id_aarch64:
+        description: 'Trusted aagu/os01-packages workflow run id for aarch64-clang'
+        required: true
+        type: string
+      packages_artifact_sha256_x86_64:
+        description: 'Optional artifact name sha256 suffix for x86_64-clang (defaults to lock sdk_sha256)'
+        required: false
+        default: ''
+        type: string
+      packages_artifact_sha256_aarch64:
+        description: 'Optional artifact name sha256 suffix for aarch64-clang (defaults to lock sdk_sha256)'
+        required: false
+        default: ''
         type: string
       promote_stable:
         description: 'Promote the accepted snapshot to stable after both targets pass'
@@ -134,6 +148,11 @@ jobs:
 
       - name: Resolve lock target metadata
         id: meta
+        env:
+          PACKAGES_RUN_ID_X86_64: ${{ inputs.packages_run_id_x86_64 }}
+          PACKAGES_RUN_ID_AARCH64: ${{ inputs.packages_run_id_aarch64 }}
+          PACKAGES_ARTIFACT_SHA256_X86_64: ${{ inputs.packages_artifact_sha256_x86_64 }}
+          PACKAGES_ARTIFACT_SHA256_AARCH64: ${{ inputs.packages_artifact_sha256_aarch64 }}
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -143,13 +162,21 @@ jobs:
           entry = lock["targets"][profile]
           for key in ("arch", "platform", "abi", "target", "sdk_sha256", "recipes_commit"):
               print(f"{key}={entry[key]}")
+          if profile == "x86_64-clang":
+              run_id = os.environ["PACKAGES_RUN_ID_X86_64"]
+              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_X86_64"] or entry["sdk_sha256"]
+          else:
+              run_id = os.environ["PACKAGES_RUN_ID_AARCH64"]
+              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_AARCH64"] or entry["sdk_sha256"]
+          print(f"packages_run_id={run_id}")
+          print(f"artifact_sha256={art_sha}")
           PY
 
       - name: Download candidate manifest from aagu/os01-packages
         uses: actions/download-artifact@v4
         with:
-          name: candidate-manifest-${{ matrix.profile }}-${{ steps.meta.outputs.sdk_sha256 }}
-          run-id: ${{ inputs.packages_run_id }}
+          name: candidate-manifest-${{ matrix.profile }}-${{ steps.meta.outputs.artifact_sha256 }}
+          run-id: ${{ steps.meta.outputs.packages_run_id }}
           repository: aagu/os01-packages
           github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
           path: build/${{ matrix.profile }}/p-candidate-manifest
@@ -157,8 +184,8 @@ jobs:
       - name: Download candidate package trees from aagu/os01-packages
         uses: actions/download-artifact@v4
         with:
-          name: candidate-packages-${{ matrix.profile }}-${{ steps.meta.outputs.sdk_sha256 }}
-          run-id: ${{ inputs.packages_run_id }}
+          name: candidate-packages-${{ matrix.profile }}-${{ steps.meta.outputs.artifact_sha256 }}
+          run-id: ${{ steps.meta.outputs.packages_run_id }}
           repository: aagu/os01-packages
           github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
           path: build/${{ matrix.profile }}/p-candidates
@@ -203,7 +230,11 @@ jobs:
           if len(manifests) != 1:
               raise SystemExit(f"expected one candidate manifest, found {manifests}")
           manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
-          for field in ("profile", "target", "arch", "platform", "abi", "sdk_sha256", "recipes_commit"):
+          if manifest.get("profile") != profile:
+              raise SystemExit(
+                  f"candidate manifest profile {manifest.get('profile')!r} does not match {profile!r}"
+              )
+          for field in ("target", "arch", "platform", "abi", "sdk_sha256", "recipes_commit"):
               if manifest.get(field) != entry.get(field):
                   raise SystemExit(
                       f"candidate manifest {field} {manifest.get(field)!r} does not match lock {entry.get(field)!r}"
