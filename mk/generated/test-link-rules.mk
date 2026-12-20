@@ -780,12 +780,6 @@ $(TEST_BLD)/test_mouse_proto.o: $(TEST_CASES)/test_mouse_proto.c
 $(TEST_BLD)/test_mouse_proto.elf: $(TEST_BLD)/test_mouse_proto.o $(LINK_GROUP_mouse-proto)
 	$(HOST_CC) $(LINK_LDFLAGS_mouse-proto) -o $@ $^
 
-$(TEST_BLD)/test_mutex_handshake.o: $(TEST_CASES)/test_mutex_handshake.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mutex-handshake)),$(LINK_CFLAGS_mutex-handshake),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_mutex_handshake.elf: $(TEST_BLD)/test_mutex_handshake.o $(LINK_GROUP_mutex-handshake)
-	$(HOST_CC) $(LINK_LDFLAGS_mutex-handshake) -o $@ $^
-
 $(TEST_BLD)/test_net_eth_suite.o: $(TEST_CASES)/test_net_eth_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_net-eth-suite)),$(LINK_CFLAGS_net-eth-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -1002,11 +996,11 @@ $(TEST_BLD)/test_switch_complete.o: $(TEST_CASES)/test_switch_complete.c
 $(TEST_BLD)/test_switch_complete.elf: $(TEST_BLD)/test_switch_complete.o $(LINK_GROUP_switch-complete)
 	$(HOST_CC) $(LINK_LDFLAGS_switch-complete) -o $@ $^
 
-$(TEST_BLD)/test_sync_primitives.o: $(TEST_CASES)/test_sync_primitives.c
+$(TEST_BLD)/test_sync_primitives_suite.o: $(TEST_CASES)/test_sync_primitives_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sync-primitives)),$(LINK_CFLAGS_sync-primitives),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_sync_primitives.elf: $(TEST_BLD)/test_sync_primitives.o $(LINK_GROUP_sync-primitives)
-	$(HOST_CC) $(LINK_LDFLAGS_sync-primitives) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sync-primitives-suite)),$(LINK_CFLAGS_sync-primitives-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_sync_primitives_suite.elf: $(TEST_BLD)/test_sync_primitives_suite.o $(LINK_GROUP_sync-primitives-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_sync-primitives-suite) -o $@ $^
 
 $(TEST_BLD)/test_syscall_dispatch.o: $(TEST_CASES)/test_syscall_dispatch.c
 	@mkdir -p $(TEST_BLD)

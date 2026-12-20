@@ -2425,8 +2425,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_mutex_handshake.c",
-        "selector": "test_mutex_handshake",
+        "source": "hosttests/cases/test_sync_primitives_suite.c",
+        "selector": "test_sync_primitives_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -3477,8 +3477,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_sync_primitives.c",
-        "selector": "test_sync_primitives",
+        "source": "hosttests/cases/test_sync_primitives_suite.c",
+        "selector": "test_sync_primitives_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

@@ -155,10 +155,6 @@ $(TEST_BLD)/seqlock.o: $(TESTS_DIR)/kernel/sync/seqlock.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SYNC_HOST_CFLAGS) -c $< -o $@
 
-# test_sync_primitives — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_sync-primitives = $(SYNC_HOST_CFLAGS)
-LINK_GROUP_sync-primitives = $(TEST_BLD)/rwlock.o $(TEST_BLD)/seqlock.o
-LINK_LDFLAGS_sync-primitives = -pthread
 
 
 # Mutex handshake test
@@ -174,10 +170,10 @@ $(TEST_BLD)/mutex_wait.o: $(TESTS_DIR)/kernel/sync/wait.c $(TEST_MOCK)/mutex_run
 	$(HOST_CC) $(MUTEX_HOST_CFLAGS) -c $< -o $@
 
 
-# test_mutex_handshake — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_mutex-handshake = $(MUTEX_HOST_CFLAGS)
-LINK_GROUP_mutex-handshake = $(TEST_BLD)/mutex_handshake.o $(TEST_BLD)/mutex_wait.o
-LINK_LDFLAGS_mutex-handshake = -Wl,--wrap=wait_queue_arm -Wl,--wrap=wait_queue_sleep
+# Aggregated sync primitives + mutex handshake suite (@os01-test link: sync-primitives-suite)
+LINK_CFLAGS_sync-primitives-suite = $(MUTEX_HOST_CFLAGS)
+LINK_GROUP_sync-primitives-suite = $(TEST_BLD)/rwlock.o $(TEST_BLD)/seqlock.o $(TEST_BLD)/mutex_handshake.o $(TEST_BLD)/mutex_wait.o
+LINK_LDFLAGS_sync-primitives-suite = -pthread -Wl,--wrap=wait_queue_arm -Wl,--wrap=wait_queue_sleep
 
 
 # ap_work protocol hosttest (M3 Task 10)
