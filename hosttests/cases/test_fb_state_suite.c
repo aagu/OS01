@@ -2862,4 +2862,52 @@ HOST_CASE(HOSTTEST_SUITE_ID, remap_test_rollback_with_new_pa_commits_and_calls_p
 HOST_CASE(HOSTTEST_SUITE_ID, remap_test_rollback_same_pa_clears_old_stride_and_calls_post_commit_false, reset_failed, test_rollback_same_pa_clears_old_stride_and_calls_post_commit_false, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, remap_test_invalid_result_and_failed_backend_trip_fuse, reset_failed, test_invalid_result_and_failed_backend_trip_fuse, NULL);
 
+
+/* ==== Folded from test_fb_uapi.c ==== */
+static void test_fb_uapi_layout(void) {
+    /* 1. struct sizes & alignments */
+    assert_eq(20, sizeof(struct fb_info));
+    assert_eq(332, sizeof(struct fb_modes_req));
+    assert_eq(4, _Alignof(struct fb_modes_req));
+    assert_eq(12, sizeof(struct fb_set_mode_req));
+    assert_eq(32, sizeof(struct fb_state));
+
+    /* 2. struct fb_state member offsets */
+    assert_eq(0, offsetof(struct fb_state, info));
+    assert_eq(20, offsetof(struct fb_state, reserved));
+    assert_eq(24, offsetof(struct fb_state, generation));
+
+    /* 3. Original fb_info field order and offsets */
+    assert_eq(0, offsetof(struct fb_info, width));
+    assert_eq(4, offsetof(struct fb_info, height));
+    assert_eq(8, offsetof(struct fb_info, stride));
+    assert_eq(12, offsetof(struct fb_info, bpp));
+    assert_eq(16, offsetof(struct fb_info, format));
+
+    /* 4. struct fb_modes_req member offsets */
+    assert_eq(0, offsetof(struct fb_modes_req, capacity));
+    assert_eq(4, offsetof(struct fb_modes_req, count));
+    assert_eq(8, offsetof(struct fb_modes_req, total));
+    assert_eq(12, offsetof(struct fb_modes_req, modes));
+
+    /* 5. struct fb_set_mode_req member offsets */
+    assert_eq(0, offsetof(struct fb_set_mode_req, width));
+    assert_eq(4, offsetof(struct fb_set_mode_req, height));
+    assert_eq(8, offsetof(struct fb_set_mode_req, bpp));
+
+    /* 6. Five ioctl command numbers */
+    assert_eq(0x00004601, FBIOSURRENDER);
+    assert_eq(0x00004602, FBIOGET_MODES);
+    assert_eq(0x00004603, FBIOSET_MODE);
+    assert_eq(0x00004604, FBIOGET_CURR_MODE);
+    assert_eq(0x00004605, FBIOGET_STATE);
+
+    /* 7. Constants */
+    assert_eq(16, FB_MAX_MODES);
+    assert_eq(0, FB_FORMAT_RGB32);
+}
+
+
+HOST_CASE(HOSTTEST_SUITE_ID, uapi_test_fb_uapi_layout, reset_failed, test_fb_uapi_layout, NULL);
+
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

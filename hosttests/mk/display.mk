@@ -236,11 +236,8 @@ test-clients: $(TEST_BLD)/test_setres.elf
 
 # Framebuffer mode control ABI layout test (QEMU resolution switcher Task 1)
 
-# test_fb_uapi — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_fb-uapi = $(HOST_CFLAGS)  $(KERNEL_INC) -I$(TEST_INC)
-
-
-test-fb-uapi: $(TEST_BLD)/test_fb_uapi.elf
+.PHONY: test-fb-uapi
+test-fb-uapi: $(TEST_BLD)/test_fb_state_suite.elf
 	$<
 
 # Framebuffer state coordinator & checked mapping test (QEMU resolution switcher Task 2)

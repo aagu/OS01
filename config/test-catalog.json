@@ -7163,26 +7163,11 @@
         "remap_test_dynamic_remap_success_updates_pos_before_post_commit",
         "remap_test_rollback_with_new_pa_commits_and_calls_post_commit_true",
         "remap_test_rollback_same_pa_clears_old_stride_and_calls_post_commit_false",
-        "remap_test_invalid_result_and_failed_backend_trip_fuse"
+        "remap_test_invalid_result_and_failed_backend_trip_fuse",
+        "uapi_test_fb_uapi_layout"
       ],
       "source": "hosttests/cases/test_fb_state_suite.c",
       "subject": "fb-state-suite",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
-    },
-    {
-      "id": "test_fb_uapi",
-      "layer": "host",
-      "subsystem": "display",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "fb-uapi",
-      "source": "hosttests/cases/test_fb_uapi.c",
-      "subject": "fb-uapi",
       "scope": "gui",
       "requires": [
         "path:libgui"

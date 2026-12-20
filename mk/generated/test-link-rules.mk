@@ -456,12 +456,6 @@ $(TEST_BLD)/test_fb_state_suite.o: $(TEST_CASES)/test_fb_state_suite.c
 $(TEST_BLD)/test_fb_state_suite.elf: $(TEST_BLD)/test_fb_state_suite.o $(LINK_GROUP_fb-state-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_fb-state-suite) -o $@ $^
 
-$(TEST_BLD)/test_fb_uapi.o: $(TEST_CASES)/test_fb_uapi.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-uapi)),$(LINK_CFLAGS_fb-uapi),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_fb_uapi.elf: $(TEST_BLD)/test_fb_uapi.o $(LINK_GROUP_fb-uapi)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-uapi) -o $@ $^
-
 $(TEST_BLD)/test_fb_write_no_lease.o: $(TEST_CASES)/test_fb_write_no_lease.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-write-no-lease)),$(LINK_CFLAGS_fb-write-no-lease),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
