@@ -8652,20 +8652,6 @@
       "requires": []
     },
     {
-      "id": "test_libc_fread_fwrite_validate",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "libc-fread-fwrite-validate",
-      "source": "hosttests/cases/test_libc_fread_fwrite_validate.c",
-      "subject": "libc-fread-fwrite-validate",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_libc_math",
       "layer": "host",
       "subsystem": "libc",
@@ -8757,20 +8743,6 @@
       "requires": []
     },
     {
-      "id": "test_libc_stdio_registry",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "libc-stdio-registry",
-      "source": "hosttests/cases/test_libc_stdio_registry.c",
-      "subject": "libc-stdio-registry",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_libc_stdio_suite",
       "layer": "host",
       "subsystem": "libc",
@@ -8803,7 +8775,17 @@
         "test_fflush_does_not_emit_extra_writes",
         "test_fflush_unknown_pointer_returns_eof",
         "test_fflush_fopen_then_fflush_returns_zero",
-        "test_fflush_after_fclose_returns_eof"
+        "test_fflush_after_fclose_returns_eof",
+        "test_open_files_max_exhaustion_returns_null_enomem",
+        "test_fdopen_registers_file",
+        "test_fclose_releases_slot_for_reuse",
+        "test_fread_fwrite_on_unregistered_stream_is_rejected",
+        "test_fileno_getc_putc_fgets_fputc_fputs_unregistered_rejected",
+        "test_rapid_fopen_fclose_interleave_no_slot_leak",
+        "test_fread_unregistered_stream_returns_zero",
+        "test_fwrite_unregistered_stream_returns_zero",
+        "test_fread_overflow_returns_zero_no_consumption",
+        "test_fread_partial_item_eof"
       ],
       "source": "hosttests/cases/test_libc_stdio_suite.c",
       "subject": "libc-stdio-suite",

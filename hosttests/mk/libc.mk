@@ -90,33 +90,12 @@ $(TEST_BLD)/test_libc_math.elf: | $(TEST_BLD)/libm_oracle
 LINK_CFLAGS_libc-core-suite = -fcommon $(FRAMEWORK_INC) $(LIBC_INC)
 LINK_GROUP_libc-core-suite := $(LIBC_OBJS)
 
-# Aggregated libc stdio suite (vsprintf + fflush)
+# Aggregated libc stdio suite (vsprintf + fflush + stdio_registry + fread_fwrite_validate)
 LINK_CFLAGS_libc-stdio-suite = $(HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC)
 LINK_GROUP_libc-stdio-suite := $(LIBC_OBJS) \
 		$(TEST_BLD)/libc_vasprintf.o $(TEST_BLD)/libc_printf.o \
-		$(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/stdio_test_shims.o
-
-# stdio-registry cap / fdopen / slot-reuse tests
-
-# test_libc_stdio_registry — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-stdio-registry = $(HOST_CFLAGS) -I$(TEST_MOCK)  $(LIBC_INC)
-LINK_GROUP_libc-stdio-registry = $(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/libc_stdio_extras.o $(TEST_BLD)/libc_vsprintf.o $(TEST_BLD)/libc_printf.o $(TEST_BLD)/libc_floatconv.o $(TEST_BLD)/stdio_test_shims.o
-
-
-.PHONY: test-libc-stdio-registry
-test-libc-stdio-registry: $(TEST_BLD)/test_libc_stdio_registry.elf
-	$<
-
-# fread/fwrite stream-validation test
-
-# test_libc_fread_fwrite_validate — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-fread-fwrite-validate = $(HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_libc-fread-fwrite-validate = $(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/libc_vsprintf.o $(TEST_BLD)/libc_printf.o $(TEST_BLD)/libc_floatconv.o $(TEST_BLD)/stdio_test_shims.o
-
-
-.PHONY: test-libc-fread-fwrite-validate
-test-libc-fread-fwrite-validate: $(TEST_BLD)/test_libc_fread_fwrite_validate.elf
-	$<
+		$(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/libc_stdio_extras.o \
+		$(TEST_BLD)/stdio_test_shims.o
 
 # color_printk / serial_printk ABI + behaviour
 PRINTK_ABI_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) \

@@ -7,7 +7,8 @@
  * link: libc-stdio-suite
  * scenarios: []
  */
-/* Aggregated libc stdio host suite (vsprintf + fflush). */
+/* Aggregated libc stdio host suite (vsprintf + fflush + stdio_registry + fread_fwrite_validate). */
+#define _GNU_SOURCE
 #include "test_framework.h"
 
 #include <string.h>
@@ -16,6 +17,12 @@
 #include <stdlib.h>
 #include <sys/types.h>
 #include "stdio_test_shims.h"
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+extern ssize_t pwrite(int fd, const void *buf, size_t count, off_t offset);
+extern off_t   lseek(int fd, off_t offset, int whence);
+
 
 extern int vsprintf(char *buf, const char *fmt, va_list args);
 extern int sprintf(char *buf, const char *fmt, ...);
@@ -413,5 +420,371 @@ HOST_CASE(libc_stdio_suite, test_fflush_does_not_emit_extra_writes, NULL, test_f
 HOST_CASE(libc_stdio_suite, test_fflush_unknown_pointer_returns_eof, NULL, test_fflush_unknown_pointer_returns_eof, NULL);
 HOST_CASE(libc_stdio_suite, test_fflush_fopen_then_fflush_returns_zero, NULL, test_fflush_fopen_then_fflush_returns_zero, NULL);
 HOST_CASE(libc_stdio_suite, test_fflush_after_fclose_returns_eof, NULL, test_fflush_after_fclose_returns_eof, NULL);
+
+
+/* ==== Folded from test_libc_stdio_registry.c ==== */
+/* OPEN_FILES_MAX is a private #define in libc/stdio/stdio_file.c — the
+ * hosttest must agree on the cap, so mirror it here. If the upstream
+ * value changes, this constant must change with it; the test_libc_fflush
+ * suite already does this same kind of mirroring. */
+#define OPEN_FILES_MAX_MIRROR  32
+
+/* Make a unique temp file, return its path. Uses mkstemp for the fd,
+ * then transfers ownership to fopen() via path-based fopen+fclose of
+ * a throwaway probe to keep the test driver happy on cleanup. The
+ * returned path is malloc'd; caller frees. */
+static char *make_tmpfile(void)
+{
+    char tmpl[] = "/tmp/test_stdio_registry_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+    close(fd);    /* fopen() will reopen by path */
+    return strdup(tmpl);
+}
+
+static void test_open_files_max_exhaustion_returns_null_enomem(void) {
+    /* Open OPEN_FILES_MAX_MIRROR files, all distinct paths. The 33rd
+     * fopen() must fail with NULL and errno=ENOMEM. */
+    char *paths[OPEN_FILES_MAX_MIRROR + 2];
+    void *fps   [OPEN_FILES_MAX_MIRROR + 2];
+
+    for (int i = 0; i < OPEN_FILES_MAX_MIRROR; i++) {
+        paths[i] = make_tmpfile();
+        fps[i] = fopen(paths[i], "w");
+        assert_not_null(fps[i]);    /* sanity: should fit in cap */
+    }
+
+    /* One over the cap — must fail. */
+    paths[OPEN_FILES_MAX_MIRROR] = make_tmpfile();
+    errno = 0;
+    fps[OPEN_FILES_MAX_MIRROR] = fopen(paths[OPEN_FILES_MAX_MIRROR], "w");
+    assert_null(fps[OPEN_FILES_MAX_MIRROR]);
+    assert_eq(errno, ENOMEM);
+
+    /* Cleanup. */
+    for (int i = 0; i < OPEN_FILES_MAX_MIRROR; i++) {
+        int rc = fclose(fps[i]);
+        assert_eq(rc, 0);
+        unlink(paths[i]);
+        free(paths[i]);
+    }
+    unlink(paths[OPEN_FILES_MAX_MIRROR]);
+    free(paths[OPEN_FILES_MAX_MIRROR]);
+}
+
+static void test_fdopen_registers_file(void) {
+    /* fdopen() wraps an existing fd and must register the FILE so the
+     * registry accepts it for fwrite/fread/fflush. Pre-fix fwrite and
+     * fread had explicit is_open_file() checks; the contract under test
+     * here is that fdopen's output satisfies that check. */
+    char tmpl[] = "/tmp/test_fdopen_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+
+    void *fp = fdopen(fd, "w");
+    assert_not_null(fp);
+
+    /* fwrite on the registered FILE must succeed (return 1 = one
+     * element written). Pre-fix fwrite's sentinel check rejected fd 1/2
+     * (stdout/stderr) but accepted arbitrary registered FILEs — fdopen
+     * must hit the latter path. */
+    size_t n = fwrite("x", 1, 1, fp);
+    assert_eq(n, 1);
+
+    /* fflush must accept it (returns 0; pre-fix returned -1 for
+     * unregistered FILEs but accepted registered ones). */
+    int rc = fflush(fp);
+    assert_eq(rc, 0);
+
+    /* fclose must succeed. */
+    rc = fclose(fp);
+    assert_eq(rc, 0);
+
+    unlink(tmpl);
+}
+
+static void test_fclose_releases_slot_for_reuse(void) {
+    /* Slot reuse: open a FILE, close it, open another — the second
+     * fopen must succeed (i.e. the registry slot was released by the
+     * close, not leaked). Without this guarantee the 32-slot cap
+     * would behave like a per-process leak that eventually freezes
+     * the workload. */
+    char *path1 = make_tmpfile();
+    char *path2 = make_tmpfile();
+
+    void *fp1 = fopen(path1, "w");
+    assert_not_null(fp1);
+    int rc = fclose(fp1);
+    assert_eq(rc, 0);
+
+    /* fp1 is now invalid; fflush must reject it. */
+    assert_eq(fflush(fp1), -1);
+
+    /* The slot fp1 occupied must be reusable. */
+    void *fp2 = fopen(path2, "w");
+    assert_not_null(fp2);
+
+    /* Sanity: fp2 must be registered in the open_files registry (stdio_file.c
+     * allocates FILE via calloc/free, so pointer identity with fp1 depends on
+     * glibc tcache fill state rather than registry slot reuse). */
+    assert_eq(fflush(fp2), 0);
+
+    rc = fclose(fp2);
+    assert_eq(rc, 0);
+
+    unlink(path1); free(path1);
+    unlink(path2); free(path2);
+}
+
+static void test_fread_fwrite_on_unregistered_stream_is_rejected(void) {
+    /* Regression guard for the P1-5 cleanup: a mini_file_t that was
+     * NOT registered via fopen()/fdopen() must be rejected by both
+     * fread and fwrite (return 0). Pre-fix fread/fwrite dereferenced
+     * any non-sentinel pointer, including arbitrary struct addresses,
+     * which produced arbitrary fd reads/writes — a real footgun.
+     *
+     * Mirrors test_libc_fread_fwrite_validate's two RED→GREEN cases
+     * but co-locates them with the new registry tests for the cleanup
+     * batch. */
+    char tmpl[] = "/tmp/test_unreg_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+    pwrite(fd, "x", 1, 0);   /* host syscall; bypasses stdio shims */
+
+    /* A stream-shaped object that the libc never handed out.  The
+     * public header no longer publishes a stream layout, so the test
+     * builds its own; the point is that the libc must reject it
+     * instead of reading a descriptor out of it. */
+    struct { int fd; int mode; } fake = { .fd = fd, .mode = 0 };
+    char buf[4] = {0};
+    assert_eq(fread(buf, 1, sizeof buf, (FILE *)&fake), 0);
+
+    fake.mode = 1;
+    assert_eq(fwrite("x", 1, 1, (FILE *)&fake), 0);
+
+    close(fd);
+    unlink(tmpl);
+}
+
+static void test_fileno_getc_putc_fgets_fputc_fputs_unregistered_rejected(void) {
+    /* P1-5 review round 2: every FILE consumer must reject unknown /
+     * unregistered FILE*. Before this commit, fileno_unlocked()
+     * dereferenced any non-NULL pointer as a mini_file_t and returned
+     * the struct's fd field — an arbitrary value. getc_unlocked /
+     * putc_unlocked / fgets_unlocked all called into fileno_unlocked,
+     * so they inherited the bug. fputc / fputs in stdio_file.c had the
+     * same root cause. The fix routes every consumer through
+     * file_to_fd(); these assertions pin the contract. */
+    void *bogus = (void *)0xdeadbeef;
+
+    /* fileno_unlocked must return -1 (registry rejects). */
+    assert_eq(fileno_unlocked(bogus), -1);
+
+    /* getc_unlocked must return EOF on unregistered stream. */
+    assert_eq(getc_unlocked(bogus), EOF);
+
+    /* putc_unlocked must return EOF (the pre-fix version returned 'c'
+     * on success — it never failed even when it shouldn't have run). */
+    assert_eq(putc_unlocked('x', bogus), EOF);
+
+    /* fgets_unlocked must return NULL on unregistered stream. */
+    char buf[8] = {0};
+    assert_null(fgets_unlocked(buf, sizeof buf, bogus));
+
+    /* fputc / fputs in stdio_file.c: same contract — EOF on
+     * unregistered stream, no arbitrary-fd write. */
+    assert_eq(fputc('x', bogus), EOF);
+    assert_eq(fputs("hello", bogus), EOF);
+
+    /* Sanity: file_to_fd() on a registered FILE returns the real fd.
+     * We don't push a real byte through getc/putc/fgets here because
+     * OS01's libc `syscall()` inline uses int $0x80 (32-bit ABI),
+     * which doesn't work in the host glibc 64-bit environment the
+     * test runs under. The P0-3 _Static_assert + the registered-FAINK
+     * check below exercise file_to_fd's contract independently of the
+     * syscall path; the I/O success-path is exercised by QEMU systest
+     * (test-syscall) which boots the real OS01 kernel. */
+    char tmpl[] = "/tmp/test_unreg_consumers_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+    pwrite(fd, "x", 1, 0);
+    off_t off = lseek(fd, 0, 0);
+    assert_eq(off, 0);
+
+    void *fp = fdopen(fd, "w");
+    assert_not_null(fp);
+
+    /* fileno_unlocked must return the real fd — this exercises the
+     * file_to_fd path end-to-end (sentinel check, registry check,
+     * mini_file_t deref) without invoking the broken int $0x80
+     * syscall path. A pre-fix regression where fileno_unlocked went
+     * straight to mini_file_t->fd would still pass this assertion
+     * (the fd is correct), but the unregistered-rejection assertions
+     * above would fail. Both together pin the contract. */
+    int got_fd = fileno_unlocked(fp);
+    assert_eq(got_fd, fd);
+
+    int rc = fclose(fp);
+    assert_eq(rc, 0);
+    unlink(tmpl);
+}
+
+static void test_rapid_fopen_fclose_interleave_no_slot_leak(void) {
+    /* P2-8 review round 2 stress test: rapidly interleave fopen / fclose
+     * across a small set of paths to exercise the scan-on-register path
+     * under load. Without this, the sequential exhaustion test could
+     * pass even if the slot bookkeeping drifted on rapid reuse.
+     *
+     * Note: this is a STRESS test on the slot-reuse algorithm, NOT a
+     * concurrent test. OS01's libc targets single-threaded userspace
+     * (per-process single thread — see file_to_fd's contract in
+     * stdio_internal.h), so multi-threaded synchronization is not in
+     * scope for this libc. The interleaving here exercises:
+     *   - scan-on-register finding the freshly-freed slot
+     *   - open_files_count not drifting across many fopen/fclose pairs
+     *   - no double-free or stale-pointer reuse
+     * If any of those drift, this loop would either run out of slots
+     * prematurely (false ENOMEM) or produce a corrupt file_to_fd()
+     * return on a later fopen's FILE*. */
+    enum { N_PATHS = 8, N_CYCLES = 256 };
+    char *paths[N_PATHS];
+    void *fps[N_PATHS];
+
+    for (int i = 0; i < N_PATHS; i++) {
+        paths[i] = make_tmpfile();
+        assert_not_null(paths[i]);
+    }
+
+    for (int cycle = 0; cycle < N_CYCLES; cycle++) {
+        /* Open all N_PATHS files. */
+        for (int i = 0; i < N_PATHS; i++) {
+            fps[i] = fopen(paths[i], "w");
+            assert_not_null(fps[i]);
+        }
+        /* Close them in reverse order to exercise slot reuse from
+         * different positions in the registry array. */
+        for (int i = N_PATHS - 1; i >= 0; i--) {
+            int rc = fclose(fps[i]);
+            assert_eq(rc, 0);
+            /* After close, the slot must be reusable — fflush must
+             * reject the now-stale pointer. */
+            assert_eq(fflush(fps[i]), -1);
+        }
+    }
+
+    /* After N_PATHS * N_CYCLES = 2048 fopen/fclose pairs, the registry
+     * should still have plenty of slots left (no leak). One more round
+     * must succeed. */
+    for (int i = 0; i < N_PATHS; i++) {
+        fps[i] = fopen(paths[i], "w");
+        assert_not_null(fps[i]);
+        int rc = fclose(fps[i]);
+        assert_eq(rc, 0);
+    }
+
+    for (int i = 0; i < N_PATHS; i++) {
+        unlink(paths[i]);
+        free(paths[i]);
+    }
+}
+
+
+HOST_CASE(libc_stdio_suite, test_open_files_max_exhaustion_returns_null_enomem, NULL, test_open_files_max_exhaustion_returns_null_enomem, NULL);
+HOST_CASE(libc_stdio_suite, test_fdopen_registers_file, NULL, test_fdopen_registers_file, NULL);
+HOST_CASE(libc_stdio_suite, test_fclose_releases_slot_for_reuse, NULL, test_fclose_releases_slot_for_reuse, NULL);
+HOST_CASE(libc_stdio_suite, test_fread_fwrite_on_unregistered_stream_is_rejected, NULL, test_fread_fwrite_on_unregistered_stream_is_rejected, NULL);
+HOST_CASE(libc_stdio_suite, test_fileno_getc_putc_fgets_fputc_fputs_unregistered_rejected, NULL, test_fileno_getc_putc_fgets_fputc_fputs_unregistered_rejected, NULL);
+HOST_CASE(libc_stdio_suite, test_rapid_fopen_fclose_interleave_no_slot_leak, NULL, test_rapid_fopen_fclose_interleave_no_slot_leak, NULL);
+
+/* ==== Folded from test_libc_fread_fwrite_validate.c ==== */
+static void test_fread_unregistered_stream_returns_zero(void) {
+    /* Pre-fix: fread dereferences fake->fd, reads 1 byte from file, returns 1.
+     * Post-fix: fread checks is_open_file(fake), not registered, returns 0. */
+    char tmpl[] = "/tmp/test_fread_validate_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+
+    /* Populate the file via pwrite (bypasses the host shim's write override). */
+    ssize_t w = pwrite(fd, "x", 1, 0);
+    assert_eq(w, 1);
+    off_t off = lseek(fd, 0, 0);  /* 0 == SEEK_SET */
+    assert_eq(off, 0);
+
+    /* A stream-shaped object the libc never handed out: the public
+     * header keeps FILE opaque, so the test builds its own.  The libc
+     * must reject it instead of reading a descriptor out of it. */
+    struct { int fd; int mode; } fake = { .fd = fd, .mode = 0 };
+    char buf[4] = {0};
+    size_t n = fread(buf, 1, sizeof buf, (FILE *)&fake);
+    /* Post-fix expectation: unregistered stream → 0 bytes read. */
+    assert_eq(n, 0);
+
+    close(fd);
+    unlink(tmpl);
+}
+
+static void test_fwrite_unregistered_stream_returns_zero(void) {
+    /* Pre-fix: fwrite calls write(mf->fd, ...). For an unregistered stream
+     * the shim still returns count → fwrite returns 1.
+     * Post-fix: fwrite checks is_open_file, returns 0.
+     * The shim never forwards non-1/2 fds to the kernel, so no SIGPIPE
+     * risk; the read end is irrelevant since this is a regular file. */
+    char tmpl[] = "/tmp/test_fwrite_validate_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+
+    struct { int fd; int mode; } fake = { .fd = fd, .mode = 1 };
+    size_t n = fwrite("x", 1, 1, (FILE *)&fake);
+    assert_eq(n, 0);    /* post-fix: not registered */
+
+    close(fd);
+    unlink(tmpl);
+}
+
+/* T7: a size*nmemb multiplication overflow must answer 0 without a
+ * syscall — proven with a REAL populated file: the byte must still be
+ * there for the following well-formed read. */
+static void test_fread_overflow_returns_zero_no_consumption(void) {
+    char tmpl[] = "/tmp/test_fread_ovf_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+    assert_eq(1, (ssize_t)pwrite(fd, "x", 1, 0));
+    assert_eq(0, (off_t)lseek(fd, 0, 0));
+
+    FILE *f = fdopen(fd, "r");
+    assert_not_null(f);
+    char buf[4];
+    size_t huge = (size_t)-1 / 2;
+    assert_eq(0, (int)fread(buf, huge, 3, f));   /* 3 > SIZE_MAX/huge */
+    assert_eq(0, feof(f));                       /* nothing was read */
+    assert_eq(1, (int)fread(buf, 1, 1, f));      /* file position intact */
+    assert_eq('x', buf[0]);
+    fclose(f);
+    unlink(tmpl);
+}
+
+/* T7: a partial item at EOF returns the FULL-item count and sets EOF. */
+static void test_fread_partial_item_eof(void) {
+    char tmpl[] = "/tmp/test_fread_partial_XXXXXX";
+    int fd = mkstemp(tmpl);
+    assert_true(fd >= 0);
+    assert_eq(10, (ssize_t)pwrite(fd, "0123456789", 10, 0));
+    assert_eq(0, (off_t)lseek(fd, 0, 0));
+
+    FILE *f = fdopen(fd, "r");
+    assert_not_null(f);
+    char buf[16];
+    /* 3 items of 4 requested, 10 bytes exist: 2 full items. */
+    assert_eq(2, (int)fread(buf, 4, 3, f));
+    assert_eq(1, feof(f));
+    fclose(f);
+    unlink(tmpl);
+}
+
+
+HOST_CASE(libc_stdio_suite, test_fread_unregistered_stream_returns_zero, NULL, test_fread_unregistered_stream_returns_zero, NULL);
+HOST_CASE(libc_stdio_suite, test_fwrite_unregistered_stream_returns_zero, NULL, test_fwrite_unregistered_stream_returns_zero, NULL);
+HOST_CASE(libc_stdio_suite, test_fread_overflow_returns_zero_no_consumption, NULL, test_fread_overflow_returns_zero_no_consumption, NULL);
+HOST_CASE(libc_stdio_suite, test_fread_partial_item_eof, NULL, test_fread_partial_item_eof, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

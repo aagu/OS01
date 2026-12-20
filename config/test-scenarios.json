@@ -2033,7 +2033,7 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_fread_fwrite_validate.c",
+        "source": "hosttests/cases/test_libc_stdio_suite.c",
         "selector": "test_libc_fread_fwrite_validate",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
@@ -2107,7 +2107,7 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_stdio_registry.c",
+        "source": "hosttests/cases/test_libc_stdio_suite.c",
         "selector": "test_libc_stdio_registry",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
