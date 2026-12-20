@@ -320,6 +320,17 @@ def parse_gpt_rootfs_offset(image: Path) -> tuple[int, int]:
     raise ImageIsolationError("no Linux rootfs partition found")
 
 
+def _default_raw_inittab_path() -> Path:
+    cfg_path = _ROOT / "config" / "debt-probes.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    for entry in cfg.get("direct_consumers", []):
+        if entry.get("consumer") == "qemutests/test_resolution_switcher.py":
+            inputs = entry.get("inputs", [])
+            if inputs:
+                return _ROOT / inputs[0]
+    raise ImageIsolationError("missing resolution consumer template in config/debt-probes.json")
+
+
 def prepare_raw_inittab_image(source: Path, destination: Path, inittab_src: Optional[Path] = None) -> Path:
     """Copy ``source`` to ``destination`` and replace /etc/inittab with display-raw inittab.
 
@@ -330,7 +341,7 @@ def prepare_raw_inittab_image(source: Path, destination: Path, inittab_src: Opti
     if not source.is_file():
         raise ImageIsolationError(f"source image missing: {source}")
     if inittab_src is None:
-        inittab_src = _ROOT / "config" / "inittab.display-raw"
+        inittab_src = _default_raw_inittab_path()
     inittab_src = Path(inittab_src)
     if not inittab_src.is_file():
         raise ImageIsolationError(f"inittab file missing: {inittab_src}")

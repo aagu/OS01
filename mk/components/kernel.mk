@@ -87,3 +87,13 @@ $(AARCH64_KERNEL_ARTIFACT): $(LIBC_BUILD_DIR)/lib/libk.a FORCE
 	@cmp -s $(KERNEL_BUILD_DIR)/kernel.elf $@ || cp $(KERNEL_BUILD_DIR)/kernel.elf $@
 
 endif
+
+# ── Read-only kernel source query for debt governance ────────
+.PHONY: print-debt-kernel-sources
+ifdef AARCH64_PLATFORM
+print-debt-kernel-sources:
+	@$(call os01_submake_cmd,kernel,-s --no-print-directory print-debt-kernel-sources ARCH=aarch64 $(OS01_SUBMAKE_ARGS))
+else ifdef KERNEL_ARTIFACT
+print-debt-kernel-sources:
+	@$(call os01_submake_cmd,kernel,-s --no-print-directory print-debt-kernel-sources ARCH=x86_64 $(OS01_SUBMAKE_ARGS))
+endif

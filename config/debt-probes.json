@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "name": "x86_64-clang",
+      "arch": "x86_64"
+    },
+    {
+      "name": "aarch64-clang",
+      "arch": "aarch64"
+    }
+  ],
+  "image_variants": [
+    {
+      "id": "default",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": [],
+      "source": "Makefile (default)"
+    },
+    {
+      "id": "selftest",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["KERNEL_SELFTEST=1"],
+      "source": "Makefile (KERNEL_SELFTEST=1)"
+    },
+    {
+      "id": "systest",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["OS01_SYSTEST=1"],
+      "source": "Makefile (OS01_SYSTEST=1)"
+    },
+    {
+      "id": "nettest",
+      "profiles": ["x86_64-clang"],
+      "args": ["OS01_NETTEST=1"],
+      "source": "Makefile (OS01_NETTEST=1)"
+    },
+    {
+      "id": "userspace-test",
+      "profiles": ["x86_64-clang"],
+      "args": ["OS01_USERSPACE_TEST=1"],
+      "source": "Makefile (OS01_USERSPACE_TEST=1)"
+    },
+    {
+      "id": "capacity",
+      "profiles": ["x86_64-clang"],
+      "args": ["CAPACITY_TEST=1"],
+      "source": "Makefile (CAPACITY_TEST=1)"
+    },
+    {
+      "id": "resolution",
+      "profiles": ["x86_64-clang"],
+      "args": ["FB_RESOLUTION_TEST=1"],
+      "source": "qemutests/test_resolution_switcher.py (FB_RESOLUTION_TEST=1)"
+    },
+    {
+      "id": "inittab-phase",
+      "profiles": ["x86_64-clang"],
+      "args": ["INITTAB_FILE=config/inittab.test"],
+      "source": "config/inittab.test"
+    }
+  ],
+  "kernel_variants": [
+    {
+      "id": "default",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": [],
+      "source": "Makefile (default)"
+    },
+    {
+      "id": "selftest",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["KERNEL_SELFTEST=1"],
+      "source": "Makefile (KERNEL_SELFTEST=1)"
+    },
+    {
+      "id": "systest",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["OS01_SYSTEST=1"],
+      "source": "Makefile (OS01_SYSTEST=1)"
+    },
+    {
+      "id": "lockdep",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["KERNEL_LOCKDEP=1"],
+      "source": "kernel/Makefile (KERNEL_LOCKDEP=1)"
+    },
+    {
+      "id": "sanitizer-ubsan",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["KERNEL_UBSAN=1", "KERNEL_SANITIZER_TEST=ubsan"],
+      "source": "kernel/Makefile (KERNEL_UBSAN=1)"
+    },
+    {
+      "id": "sanitizer-kasan",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["KERNEL_KASAN=1", "KERNEL_SANITIZER_TEST=kasan"],
+      "source": "kernel/Makefile (KERNEL_KASAN=1)"
+    },
+    {
+      "id": "aarch64-el0-test",
+      "profiles": ["aarch64-clang"],
+      "args": ["KERNEL_SELFTEST=1", "AARCH64_EL0_TEST=1"],
+      "source": "kernel/Makefile (AARCH64_EL0_TEST=1)"
+    },
+    {
+      "id": "aarch64-user-runtime-smp",
+      "profiles": ["aarch64-clang"],
+      "args": ["KERNEL_SELFTEST=1", "AARCH64_USER_RUNTIME_TEST=smp"],
+      "source": "kernel/Makefile (AARCH64_USER_RUNTIME_TEST=smp)"
+    },
+    {
+      "id": "aarch64-user-runtime-migration",
+      "profiles": ["aarch64-clang"],
+      "args": ["KERNEL_SELFTEST=1", "AARCH64_USER_RUNTIME_TEST=migration"],
+      "source": "kernel/Makefile (AARCH64_USER_RUNTIME_TEST=migration)"
+    }
+  ],
+  "direct_consumers": [
+    {
+      "id": "direct:resolution-display-raw",
+      "kind": "image",
+      "consumer": "qemutests/test_resolution_switcher.py",
+      "inputs": ["config/inittab.display-raw"]
+    }
+  ],
+  "coverage_gaps": [
+    "Physical hardware profiles and board-specific bring-up options are not probed automatically.",
+    "Cross-combinations of multiple optional kernel switches (e.g. lockdep + sanitizer) are not enumerated.",
+    "Manual INITTAB_FILE overrides outside registered variants and direct consumers are not probed.",
+    "Non-kernel .c/.S files (boot/, libc/, user/, runtime/, hosttests/) are outside the v1 code probe scope."
+  ]
+}

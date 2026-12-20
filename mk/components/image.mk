@@ -181,6 +181,12 @@ ifeq ($(wildcard $(IMAGE_SET_INITTAB_FILE)),)
 IMAGE_SET_INITTAB_FILE := $(INITTAB_FILE)
 endif
 IMAGE_COMPOSE_INITTAB_FILE := $(if $(PKG_COMPOSE_ACTIVE),$(IMAGE_SET_INITTAB_FILE),$(INITTAB_FILE))
+AARCH64_SELFTEST_INITTAB := $(OS01_ROOT)/config/inittab
+DEBT_IMAGE_INITTAB_INPUT := $(if $(filter 1,$(PKG_COMPOSE_ACTIVE)),$(IMAGE_COMPOSE_INITTAB_FILE),$(if $(filter selftest,$(if $(AARCH64_PLATFORM),$(IMAGE_VARIANT))),$(AARCH64_SELFTEST_INITTAB),$(INITTAB_FILE)))
+
+.PHONY: print-debt-image-inputs
+print-debt-image-inputs:
+	@printf 'inittab\t%s\n' '$(DEBT_IMAGE_INITTAB_INPUT)'
 
 ifeq ($(PKG_COMPOSE_ACTIVE),1)
 
@@ -278,10 +284,10 @@ $(AARCH64_SELFTEST_MARKER): FORCE
 	@printf 'OS01-AARCH64-VFS-SELFTEST-MARKER\nline2-second-marker-content\n' > $@.tmp
 	@mv $@.tmp $@
 
-$(ROOTFS_MANIFEST): $(AARCH64_SELFTEST_MARKER) $(OS01_ROOT)/config/inittab
+$(ROOTFS_MANIFEST): $(AARCH64_SELFTEST_MARKER) $(AARCH64_SELFTEST_INITTAB)
 	@mkdir -p $(dir $@)
 	@rm -f $@.tmp
-	@printf 'file\t/etc/inittab\t$(OS01_ROOT)/config/inittab\t0644\n' > $@.tmp
+	@printf 'file\t/etc/inittab\t$(AARCH64_SELFTEST_INITTAB)\t0644\n' > $@.tmp
 	@printf 'file\t/etc/vfs-selftest.txt\t$(AARCH64_SELFTEST_MARKER)\t0644\n' >> $@.tmp
 	@mv $@.tmp $@
 
