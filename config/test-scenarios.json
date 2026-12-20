@@ -4851,8 +4851,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_blocker_remote_wake.c",
-        "selector": "test_blocker_remote_wake",
+        "source": "hosttests/cases/test_blocker_signal_suite.c",
+        "selector": "test_blocker_signal_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -10194,8 +10194,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_signal_wait_rules.c",
-        "selector": "test_signal_wait_rules",
+        "source": "hosttests/cases/test_blocker_signal_suite.c",
+        "selector": "test_blocker_signal_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

@@ -180,11 +180,11 @@ $(TEST_BLD)/test_block_device_ops.o: $(TEST_CASES)/test_block_device_ops.c
 $(TEST_BLD)/test_block_device_ops.elf: $(TEST_BLD)/test_block_device_ops.o $(LINK_GROUP_block-device-ops)
 	$(HOST_CC) $(LINK_LDFLAGS_block-device-ops) -o $@ $^
 
-$(TEST_BLD)/test_blocker_remote_wake.o: $(TEST_CASES)/test_blocker_remote_wake.c
+$(TEST_BLD)/test_blocker_signal_suite.o: $(TEST_CASES)/test_blocker_signal_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_blocker-remote-wake)),$(LINK_CFLAGS_blocker-remote-wake),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_blocker_remote_wake.elf: $(TEST_BLD)/test_blocker_remote_wake.o $(LINK_GROUP_blocker-remote-wake)
-	$(HOST_CC) $(LINK_LDFLAGS_blocker-remote-wake) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_blocker-signal-suite)),$(LINK_CFLAGS_blocker-signal-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_blocker_signal_suite.elf: $(TEST_BLD)/test_blocker_signal_suite.o $(LINK_GROUP_blocker-signal-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_blocker-signal-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_abi_suite.o: $(TEST_CASES)/test_boot_abi_suite.c
 	@mkdir -p $(TEST_BLD)
@@ -1007,12 +1007,6 @@ $(TEST_BLD)/test_setres.o: $(TEST_CASES)/test_setres.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_setres)),$(LINK_CFLAGS_setres),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_setres.elf: $(TEST_BLD)/test_setres.o $(LINK_GROUP_setres)
 	$(HOST_CC) $(LINK_LDFLAGS_setres) -o $@ $^
-
-$(TEST_BLD)/test_signal_wait_rules.o: $(TEST_CASES)/test_signal_wait_rules.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_signal-wait-rules)),$(LINK_CFLAGS_signal-wait-rules),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_signal_wait_rules.elf: $(TEST_BLD)/test_signal_wait_rules.o $(LINK_GROUP_signal-wait-rules)
-	$(HOST_CC) $(LINK_LDFLAGS_signal-wait-rules) -o $@ $^
 
 $(TEST_BLD)/test_slab_layout_compute.o: $(TEST_CASES)/test_slab_layout_compute.c
 	@mkdir -p $(TEST_BLD)

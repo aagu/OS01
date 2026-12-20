@@ -635,21 +635,13 @@ $(TEST_BLD)/blocker_signal_production.o: $(TESTS_DIR)/kernel/sched/signal.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BLOCKER_PROD_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
-# test_blocker_remote_wake — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_blocker-remote-wake = $(BLOCKER_CFLAGS)
-LINK_GROUP_blocker-remote-wake = $(TEST_BLD)/blocker_core_production.o $(TEST_BLD)/blocker_balance_production.o $(TEST_BLD)/blocker_signal_production.o $(TEST_BLD)/cpumask_production.o
-LINK_LDFLAGS_blocker-remote-wake = -Wl,--wrap=schedule -Wl,--gc-sections
+# Aggregated blocker + signal wait rules suite (@os01-test link: blocker-signal-suite)
+LINK_CFLAGS_blocker-signal-suite = $(BLOCKER_CFLAGS) -ffunction-sections -fdata-sections
+LINK_GROUP_blocker-signal-suite = $(TEST_BLD)/blocker_core_production.o $(TEST_BLD)/blocker_balance_production.o $(TEST_BLD)/blocker_signal_production.o $(TEST_BLD)/cpumask_production.o
+LINK_LDFLAGS_blocker-signal-suite = -Wl,--wrap=schedule -Wl,--wrap=task_wake -Wl,--gc-sections
 
-
-
-# test_signal_wait_rules — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_signal-wait-rules = $(BLOCKER_CFLAGS) -ffunction-sections -fdata-sections
-LINK_GROUP_signal-wait-rules = $(TEST_BLD)/blocker_signal_production.o
-LINK_LDFLAGS_signal-wait-rules = -Wl,--gc-sections
-
-
-.PHONY: test-blocker-remote-wake
-test-blocker-remote-wake: $(TEST_BLD)/test_blocker_remote_wake.elf
+.PHONY: test-blocker-remote-wake test-blocker-signal-suite
+test-blocker-remote-wake test-blocker-signal-suite: $(TEST_BLD)/test_blocker_signal_suite.elf
 	$<
 
 # ── aarch64 per-CPU tick accounting (Task 1 + Task 2) ───────────
