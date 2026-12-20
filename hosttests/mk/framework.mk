@@ -109,8 +109,6 @@ $(TEST_BLD)/libmock-core.a: $(MOCK_CORE_OBJS)
 	$(HOST_AR) rcs $@ $^
 
 
-# test_mock_core — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_GROUP_mock-core = $(TEST_BLD)/libmock-core.a
 
 
 # Fixture v2 (test_fixture_v2.o / .elf rules generated in mk/generated/test-link-rules.mk)
@@ -203,4 +201,5 @@ LINK_GROUP_test-framework-suite := \
 	$(TEST_BLD)/pvpanic_production.o \
 	$(TEST_BLD)/testd_plan_production.o \
 	$(TEST_BLD)/ktest_config_production.o \
-	$(TEST_BLD)/ktest_runner_production.o
+	$(TEST_BLD)/ktest_runner_production.o \
+	$(TEST_BLD)/libmock-core.a

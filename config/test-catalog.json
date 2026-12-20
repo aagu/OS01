@@ -7339,7 +7339,8 @@
         "test_framework.testchan.replay_and_framing",
         "test_framework.pvpanic.notify",
         "test_framework.testd.plan_parse",
-        "test_framework.ktest.runtime_config"
+        "test_framework.ktest.runtime_config",
+        "framework.mock.core"
       ],
       "link": "test-framework-suite",
       "subcases": [
@@ -7357,7 +7358,11 @@
         "test_parse_interactive_mode",
         "test_parse_rejects_bad_lines",
         "test_ktest_parse_and_failpoint",
-        "test_ktest_runner_filter"
+        "test_ktest_runner_filter",
+        "test_kmalloc_counting_and_fail_next",
+        "test_printk_capture",
+        "test_reset_all_clears_state",
+        "test_log_noop_cluster"
       ],
       "source": "hosttests/cases/test_framework_suite.c",
       "subject": "test-framework-suite",
@@ -9030,23 +9035,6 @@
       ],
       "source": "hosttests/cases/test_mm_header_suite.c",
       "subject": "mm-header-suite",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_mock_core",
-      "layer": "host",
-      "subsystem": "framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "framework.mock.core"
-      ],
-      "mock": "core",
-      "link": "mock-core",
-      "source": "hosttests/cases/test_mock_core.c",
-      "subject": "mock-core",
       "scope": "core",
       "requires": []
     },

@@ -768,12 +768,6 @@ $(TEST_BLD)/test_mm_header_suite.o: $(TEST_CASES)/test_mm_header_suite.c
 $(TEST_BLD)/test_mm_header_suite.elf: $(TEST_BLD)/test_mm_header_suite.o $(LINK_GROUP_mm-header-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_mm-header-suite) -o $@ $^
 
-$(TEST_BLD)/test_mock_core.o: $(TEST_CASES)/test_mock_core.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mock-core)),$(LINK_CFLAGS_mock-core),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_mock_core.elf: $(TEST_BLD)/test_mock_core.o $(LINK_GROUP_mock-core) $(MOCK_PROFILE_core)
-	$(HOST_CC) $(LINK_LDFLAGS_mock-core) -o $@ $^
-
 $(TEST_BLD)/test_monitor_file.o: $(TEST_CASES)/test_monitor_file.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-file)),$(LINK_CFLAGS_monitor-file),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
