@@ -6177,6 +6177,23 @@
       "requires": []
     },
     {
+      "id": "test_bugreport_logic",
+      "layer": "host",
+      "subsystem": "monitor",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "userland.bugreport.host"
+      ],
+      "link": "bugreport-logic",
+      "framework": "none",
+      "source": "hosttests/cases/test_bugreport_logic.c",
+      "subject": "bugreport-logic",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_build_flag_names",
       "layer": "harness",
       "subsystem": "test-framework",

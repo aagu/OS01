@@ -12803,6 +12803,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying static .bss kernel log ring buffer and O(1) cursor reader semantics"
       }
+    },
+    {
+      "id": "userland.bugreport.host",
+      "owner": "host",
+      "component": "monitor",
+      "behavior": "bugreport_logic_host",
+      "trigger": "host runner invokes test_bugreport_logic.elf",
+      "assertions": [
+        "bugreport config parser, URL parser, JSON escaping, and POSIX ustar header checksum pass all checks"
+      ],
+      "failure_modes": [
+        "malformed ustar checksum breaks tar extraction",
+        "invalid URL or config accepted without rejection"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_bugreport_logic.c",
+        "selector": "test_bugreport_logic",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying user/bugreport config, URL, JSON escaping, and ustar tar encoder logic"
+      }
     }
   ]
 }

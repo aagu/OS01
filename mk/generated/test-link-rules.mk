@@ -252,6 +252,12 @@ $(TEST_BLD)/test_brk_suite.o: $(TEST_CASES)/test_brk_suite.c
 $(TEST_BLD)/test_brk_suite.elf: $(TEST_BLD)/test_brk_suite.o $(LINK_GROUP_brk-suite) $(MOCK_PROFILE_mm-brk)
 	$(HOST_CC) $(LINK_LDFLAGS_brk-suite) -o $@ $^
 
+$(TEST_BLD)/test_bugreport_logic.o: $(TEST_CASES)/test_bugreport_logic.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bugreport-logic)),$(LINK_CFLAGS_bugreport-logic),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_bugreport_logic.elf: $(TEST_BLD)/test_bugreport_logic.o $(LINK_GROUP_bugreport-logic)
+	$(HOST_CC) $(LINK_LDFLAGS_bugreport-logic) -o $@ $^
+
 $(TEST_BLD)/test_clocksource.o: $(TEST_CASES)/test_clocksource.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_clocksource)),$(LINK_CFLAGS_clocksource),$(HOST_CFLAGS)) -c $< -o $@

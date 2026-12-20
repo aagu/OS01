@@ -693,3 +693,16 @@ $(TEST_BLD)/klog_ring_production.o: $(TESTS_DIR)/kernel/log/klog_ring.c $(TESTS_
 
 LINK_CFLAGS_klog-ring = $(KLOG_RING_HOST_CFLAGS)
 LINK_GROUP_klog-ring = $(TEST_BLD)/klog_ring_production.o
+
+# Userland bugreport pure-logic host tests (Phase 3)
+BUGREPORT_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/user/bugreport
+$(TEST_BLD)/bugreport_config.o: $(TESTS_DIR)/user/bugreport/config.c $(TESTS_DIR)/user/bugreport/bugreport.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BUGREPORT_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/bugreport_tar.o: $(TESTS_DIR)/user/bugreport/tar.c $(TESTS_DIR)/user/bugreport/bugreport.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(BUGREPORT_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_bugreport-logic = $(BUGREPORT_HOST_CFLAGS)
+LINK_GROUP_bugreport-logic = $(TEST_BLD)/bugreport_config.o $(TEST_BLD)/bugreport_tar.o
