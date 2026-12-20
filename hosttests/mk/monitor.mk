@@ -11,14 +11,8 @@
 # vfs_file_open, vfs_file_read, vfs_file_release, fd_read,
 # devfs_register_chrdev, devfs_open_node, devfs_release_file.
 .PHONY: test-monitor-file
-test-monitor-file: $(TEST_BLD)/test_monitor_file.elf
+test-monitor-file: $(TEST_BLD)/test_file_lifecycle_suite.elf
 	$<
-
-
-# test_monitor_file — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_monitor-file = $(GFX_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_monitor-file = $(TEST_BLD)/gfx_devfs_production.o $(TEST_BLD)/gfx_file_production.o $(TEST_BLD)/serial_sink_stub.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
-LINK_LDFLAGS_monitor-file = -Wl,--gc-sections
 
 
 # Monitor plan Task 2: per-CPU tick accounting.  Host-compiles the REAL

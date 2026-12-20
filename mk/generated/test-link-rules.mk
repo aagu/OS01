@@ -414,6 +414,12 @@ $(TEST_BLD)/test_fb_writers.o: $(TEST_CASES)/test_fb_writers.c
 $(TEST_BLD)/test_fb_writers.elf: $(TEST_BLD)/test_fb_writers.o $(LINK_GROUP_fb-writers)
 	$(HOST_CC) $(LINK_LDFLAGS_fb-writers) -o $@ $^
 
+$(TEST_BLD)/test_file_lifecycle_suite.o: $(TEST_CASES)/test_file_lifecycle_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_file-lifecycle-suite)),$(LINK_CFLAGS_file-lifecycle-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_file_lifecycle_suite.elf: $(TEST_BLD)/test_file_lifecycle_suite.o $(LINK_GROUP_file-lifecycle-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_file-lifecycle-suite) -o $@ $^
+
 $(TEST_BLD)/test_fixture_v2.o: $(TEST_CASES)/test_fixture_v2.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_ISOLATION_FORK=1 $(FRAMEWORK_INC) -c $< -o $@
@@ -461,12 +467,6 @@ $(TEST_BLD)/test_gfx_fault_bridge.o: $(TEST_CASES)/test_gfx_fault_bridge.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-fault-bridge)),$(LINK_CFLAGS_gfx-fault-bridge),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_gfx_fault_bridge.elf: $(TEST_BLD)/test_gfx_fault_bridge.o $(LINK_GROUP_gfx-fault-bridge)
 	$(HOST_CC) $(LINK_LDFLAGS_gfx-fault-bridge) -o $@ $^
-
-$(TEST_BLD)/test_gfx_file_lifecycle.o: $(TEST_CASES)/test_gfx_file_lifecycle.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-file-lifecycle)),$(LINK_CFLAGS_gfx-file-lifecycle),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_gfx_file_lifecycle.elf: $(TEST_BLD)/test_gfx_file_lifecycle.o $(LINK_GROUP_gfx-file-lifecycle)
-	$(HOST_CC) $(LINK_LDFLAGS_gfx-file-lifecycle) -o $@ $^
 
 $(TEST_BLD)/test_gfx_input.o: $(TEST_CASES)/test_gfx_input.c
 	@mkdir -p $(TEST_BLD)
@@ -701,12 +701,6 @@ $(TEST_BLD)/test_mm_header_suite.o: $(TEST_CASES)/test_mm_header_suite.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mm-header-suite)),$(LINK_CFLAGS_mm-header-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_mm_header_suite.elf: $(TEST_BLD)/test_mm_header_suite.o $(LINK_GROUP_mm-header-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_mm-header-suite) -o $@ $^
-
-$(TEST_BLD)/test_monitor_file.o: $(TEST_CASES)/test_monitor_file.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-file)),$(LINK_CFLAGS_monitor-file),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_monitor_file.elf: $(TEST_BLD)/test_monitor_file.o $(LINK_GROUP_monitor-file)
-	$(HOST_CC) $(LINK_LDFLAGS_monitor-file) -o $@ $^
 
 $(TEST_BLD)/test_monitor_pmm.o: $(TEST_CASES)/test_monitor_pmm.c
 	@mkdir -p $(TEST_BLD)

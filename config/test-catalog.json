@@ -7175,6 +7175,42 @@
       ]
     },
     {
+      "id": "test_file_lifecycle_suite",
+      "layer": "host",
+      "subsystem": "display",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "display.gfx.file_lifecycle",
+        "monitor.monitor.file"
+      ],
+      "link": "file-lifecycle-suite",
+      "subcases": [
+        "read_preserves_cow_allocation_error",
+        "pipe_preserves_cow_allocation_error",
+        "devfs_open_attaches_node_ref",
+        "devfs_ioctl_file_dispatch",
+        "release_fires_once_on_final_drop",
+        "legacy_node_ioctl_when_no_file_callback",
+        "ioctl_reaches_file_via_fdioctl",
+        "regular_file_cannot_dispatch_device_callbacks",
+        "abi_struct_sizes",
+        "gfx_dup_close_restores_only_on_final_close",
+        "snapshot_split_read_is_stable",
+        "duplicate_release_once",
+        "orphan_fs_private_without_node_is_safe",
+        "failed_open_cleanup",
+        "user_copy_fault_preserves_offset"
+      ],
+      "source": "hosttests/cases/test_file_lifecycle_suite.c",
+      "subject": "file-lifecycle-suite",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_fixture_v2",
       "layer": "host",
       "subsystem": "framework",
@@ -7441,22 +7477,6 @@
       "framework": "none",
       "source": "hosttests/cases/test_gfx_fault_bridge.c",
       "subject": "gfx-fault-bridge",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
-    },
-    {
-      "id": "test_gfx_file_lifecycle",
-      "layer": "host",
-      "subsystem": "display",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "gfx-file-lifecycle",
-      "source": "hosttests/cases/test_gfx_file_lifecycle.c",
-      "subject": "gfx-file-lifecycle",
       "scope": "gui",
       "requires": [
         "path:libgui"
@@ -8924,20 +8944,6 @@
       "source": "qemutests/test_mock_core_dup.py",
       "subject": "qemutests/test_mock_core_dup.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_monitor_file",
-      "layer": "host",
-      "subsystem": "monitor",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "monitor-file",
-      "source": "hosttests/cases/test_monitor_file.c",
-      "subject": "monitor-file",
-      "scope": "core",
       "requires": []
     },
     {

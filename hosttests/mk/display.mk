@@ -25,13 +25,12 @@ $(TEST_BLD)/gfx_file_production.o: $(TESTS_DIR)/kernel/fs/file.c \
 	$(HOST_CC) $(GFX_HOST_CFLAGS) -c $< -o $@
 
 
-# test_gfx_file_lifecycle — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_gfx-file-lifecycle = $(GFX_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_gfx-file-lifecycle = $(TEST_BLD)/gfx_gfx_production.o $(TEST_BLD)/gfx_devfs_production.o $(TEST_BLD)/gfx_file_production.o $(TEST_BLD)/serial_sink_stub.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
-LINK_LDFLAGS_gfx-file-lifecycle = -Wl,--gc-sections
+# test_file_lifecycle_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_file-lifecycle-suite = $(GFX_HOST_CFLAGS)  $(LIBC_INC)
+LINK_GROUP_file-lifecycle-suite = $(TEST_BLD)/gfx_gfx_production.o $(TEST_BLD)/gfx_devfs_production.o $(TEST_BLD)/gfx_file_production.o $(TEST_BLD)/serial_sink_stub.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
+LINK_LDFLAGS_file-lifecycle-suite = -Wl,--gc-sections
 
-
-test-gfx-file-lifecycle: $(TEST_BLD)/test_gfx_file_lifecycle.elf
+test-gfx-file-lifecycle: $(TEST_BLD)/test_file_lifecycle_suite.elf
 	$<
 
 

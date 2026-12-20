@@ -1472,7 +1472,7 @@
       "owner": "host",
       "component": "display",
       "behavior": "gfx",
-      "trigger": "host runner invokes test_gfx_file_lifecycle.elf",
+      "trigger": "host runner invokes test_file_lifecycle_suite.elf",
       "assertions": [
         "test_gfx_file_lifecycle passes all internal assertions"
       ],
@@ -1481,9 +1481,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gfx_file_lifecycle.c",
-        "selector": "test_gfx_file_lifecycle",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_file_lifecycle_suite.c",
+        "selector": "test_file_lifecycle_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "devfs_open_attaches_node_ref"
       },
       "supporting": [],
       "overlap_decision": {
@@ -2248,7 +2249,7 @@
       "owner": "host",
       "component": "monitor",
       "behavior": "monitor",
-      "trigger": "host runner invokes test_monitor_file.elf",
+      "trigger": "host runner invokes test_file_lifecycle_suite.elf",
       "assertions": [
         "test_monitor_file passes all internal assertions"
       ],
@@ -2257,9 +2258,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_monitor_file.c",
-        "selector": "test_monitor_file",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_file_lifecycle_suite.c",
+        "selector": "test_file_lifecycle_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "snapshot_split_read_is_stable"
       },
       "supporting": [],
       "overlap_decision": {
