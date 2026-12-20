@@ -45,24 +45,6 @@ on:
         required: true
         default: compat
         type: string
-      packages_run_id_x86_64:
-        description: 'Trusted aagu/os01-packages workflow run id for x86_64-clang'
-        required: true
-        type: string
-      packages_run_id_aarch64:
-        description: 'Trusted aagu/os01-packages workflow run id for aarch64-clang'
-        required: true
-        type: string
-      packages_artifact_sha256_x86_64:
-        description: 'Optional artifact name sha256 suffix for x86_64-clang (defaults to lock sdk_sha256)'
-        required: false
-        default: ''
-        type: string
-      packages_artifact_sha256_aarch64:
-        description: 'Optional artifact name sha256 suffix for aarch64-clang (defaults to lock sdk_sha256)'
-        required: false
-        default: ''
-        type: string
       promote_stable:
         description: 'Promote the accepted snapshot to stable after both targets pass'
         required: true
@@ -110,11 +92,12 @@ jobs:
           set -euo pipefail
           python3 -m py_compile \
             tools/pkg/release.py tools/pkg/signing.py tools/pkg/trust_header.py \
-            tools/pkg/gcs_store.py tools/pkg/keygen.py \
+            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/keygen.py \
             scripts/prepare_ospkg_v2_e2e.py qemutests/ospkg_v2_e2e.py
           python3 tools/tests/test_pkg_release.py
           python3 tools/tests/test_pkg_image.py
           python3 tools/tests/test_pkg_gcs_store.py
+          python3 tools/tests/test_pkg_candidates_store.py
           python3 tools/tests/test_pkg_keygen.py
 
   # ── Trusted build: verify SDK/lock and produce both local v2 repos ──
@@ -146,49 +129,15 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
-      - name: Resolve lock target metadata
-        id: meta
-        env:
-          PACKAGES_RUN_ID_X86_64: ${{ inputs.packages_run_id_x86_64 }}
-          PACKAGES_RUN_ID_AARCH64: ${{ inputs.packages_run_id_aarch64 }}
-          PACKAGES_ARTIFACT_SHA256_X86_64: ${{ inputs.packages_artifact_sha256_x86_64 }}
-          PACKAGES_ARTIFACT_SHA256_AARCH64: ${{ inputs.packages_artifact_sha256_aarch64 }}
+      - name: Fetch lock-verified candidate manifest and package trees from GCS
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
-          profile = os.environ["PROFILE"]
-          lock = json.loads(open("config/packages.lock", encoding="utf-8").read())
-          entry = lock["targets"][profile]
-          for key in ("arch", "platform", "abi", "target", "sdk_sha256", "recipes_commit"):
-              print(f"{key}={entry[key]}")
-          if profile == "x86_64-clang":
-              run_id = os.environ["PACKAGES_RUN_ID_X86_64"]
-              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_X86_64"] or entry["sdk_sha256"]
-          else:
-              run_id = os.environ["PACKAGES_RUN_ID_AARCH64"]
-              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_AARCH64"] or entry["sdk_sha256"]
-          print(f"packages_run_id={run_id}")
-          print(f"artifact_sha256={art_sha}")
-          PY
-
-      - name: Download candidate manifest from aagu/os01-packages
-        uses: actions/download-artifact@v4
-        with:
-          name: candidate-manifest-${{ matrix.profile }}-${{ steps.meta.outputs.artifact_sha256 }}
-          run-id: ${{ steps.meta.outputs.packages_run_id }}
-          repository: aagu/os01-packages
-          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
-          path: build/${{ matrix.profile }}/p-candidate-manifest
-
-      - name: Download candidate package trees from aagu/os01-packages
-        uses: actions/download-artifact@v4
-        with:
-          name: candidate-packages-${{ matrix.profile }}-${{ steps.meta.outputs.artifact_sha256 }}
-          run-id: ${{ steps.meta.outputs.packages_run_id }}
-          repository: aagu/os01-packages
-          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
-          path: build/${{ matrix.profile }}/p-candidates
+          python3 tools/pkg/candidates_store.py fetch \
+            --lock config/packages.lock \
+            --profile "$PROFILE" \
+            --policy config/ospkg/release-policy.json \
+            --out-dir "build/$PROFILE/p-candidates" \
+            --manifest-out "build/$PROFILE/p-candidate-manifest/candidate-manifest.json"
 
       - name: Export SDK and verify it matches the locked digest
         run: |
@@ -608,38 +557,14 @@ jobs:
           EXPECTED_SNAPSHOT: ${{ inputs.snapshot }}
           EXPECTED_SEQUENCE: ${{ inputs.testing_sequence }}
 
-      - name: Resolve lock target metadata
-        id: meta
-        env:
-          PACKAGES_RUN_ID_X86_64: ${{ inputs.packages_run_id_x86_64 }}
-          PACKAGES_RUN_ID_AARCH64: ${{ inputs.packages_run_id_aarch64 }}
-          PACKAGES_ARTIFACT_SHA256_X86_64: ${{ inputs.packages_artifact_sha256_x86_64 }}
-          PACKAGES_ARTIFACT_SHA256_AARCH64: ${{ inputs.packages_artifact_sha256_aarch64 }}
+      - name: Fetch lock-verified candidate package trees from GCS
         run: |
           set -euo pipefail
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
-          profile = os.environ["PROFILE"]
-          lock = json.loads(open("config/packages.lock", encoding="utf-8").read())
-          entry = lock["targets"][profile]
-          if profile == "x86_64-clang":
-              run_id = os.environ["PACKAGES_RUN_ID_X86_64"]
-              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_X86_64"] or entry["sdk_sha256"]
-          else:
-              run_id = os.environ["PACKAGES_RUN_ID_AARCH64"]
-              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_AARCH64"] or entry["sdk_sha256"]
-          print(f"packages_run_id={run_id}")
-          print(f"artifact_sha256={art_sha}")
-          PY
-
-      - name: Download candidate package trees from aagu/os01-packages
-        uses: actions/download-artifact@v4
-        with:
-          name: candidate-packages-${{ matrix.profile }}-${{ steps.meta.outputs.artifact_sha256 }}
-          run-id: ${{ steps.meta.outputs.packages_run_id }}
-          repository: aagu/os01-packages
-          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
-          path: build/${{ matrix.profile }}/p-candidates
+          python3 tools/pkg/candidates_store.py fetch \
+            --lock config/packages.lock \
+            --profile "$PROFILE" \
+            --policy config/ospkg/release-policy.json \
+            --out-dir "build/$PROFILE/p-candidates"
 
       - name: Build target image
         run: make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET=base image
