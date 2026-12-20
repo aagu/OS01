@@ -1,8 +1,8 @@
 # TEST-2 测试套件合并：交接文档（Handoff）
 
-- **日期**：2026-12-20（第十版，接手 + 十轮续做后更新）
+- **日期**：2026-12-20（第十一版，切入 Phase 3 QEMU runner 迁移首批后更新）
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（在第十一批 `6e5e103` 基础上新增 **11** 个聚合提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 64 个代码/构建提交）
+- **分支**：`feat/test-2-consolidation`（在第十二批 `74343b6` 基础上新增 **4** 个 Phase 3 代码/单测提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 68 个代码/构建提交）
 - **Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 - **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（§4 含逐批台账，为最新事实来源）
 - **状态**：**目标未全部达成，不得标记 GOAL_COMPLETE。**
@@ -119,6 +119,12 @@
 - **`c4287ac`**：聚合簇 65——`test_aarch64_ipi_suite`（2→1，32 cases，238/238 static asserts，合入 `test_gic_driver`，统一 `gic_driver_mmio_trace.o` 并删冗余 `resched_gic_driver_production.o`，`--shuffle=42/7/1337` PASS）。
 - **`b866923`**：聚合簇 66——`test_cpumask_suite`（2→1，12 cases，110/110 static asserts，合并 `cpumask` + `sched_cpumask`，`--shuffle=42/7/1337` PASS）。全量 `test-host` **209/209 PASS**（exit 0）。
 
+### 续做批次（Phase 3 第一批，基于 `74343b6`）
+- **`ee319ef`**：`MachineSession` / `MachineProfile` 增强——补齐 `gic_version`、`returncode`/`stopped_by_runner`/`timed_out` 与 `read_serial()`/`text`/`wait_serial()`/`observe_serial()`（21/21 单测 PASS）。
+- **`b3ebec9`**：迁移 `qemutests/pci_msi_e2e.py` 至 `MachineSession` 并同步 `msi_selftest.c` 标记；**实机 QEMU (`x86_64`) PASS**。
+- **`b48c6d1`**：迁移 `qemutests/exception_trace.py` 至 `MachineSession` 并更新 `test_exception_trace.py`（4/4 PASS）；**实机 QEMU (`trace-read`/`trace-bad-fp`) PASS**。
+- **`e7974f2`**：迁移 `qemutests/x86_intr_fault.py` 至 `MachineSession`（复用 `session.qmp`），更新 `test_x86_intr_fault.py`（41/41 PASS，含 LLVM 19 `llvm-objdump` 兼容），补充 `probe_print_variant` 至 `_BP_PROBE_FUNCTIONS`；**实机 QEMU `SUITE=intr-x86` 全部 4 用例（`bp`/`nmi`/`trace-read`/`trace-bad-fp`）PASS**。
+
 ## 3. 未实施完毕的内容
 
 ### 3.1 Phase 2.3：两个显式例外开关（已裁决保留，勿重复尝试退役）
@@ -127,8 +133,9 @@
 | `CAPACITY_TEST` | `OS01_NOFILE_CAPACITY` 静态尺寸 `files_struct.fd[]/fd_reserved[]/fd_flags[]`（`kernel/include/fs/file.h:153-155`），运行期可调需动态 fd 表重构；容量夹具非单故障宏；产品默认 16→64 是 UAPI 可见变更 |
 | `FB_RESOLUTION_TEST` | `/dev/fbtest` 为运行期按 PID 一次性布防的 UAPI 控制设备（ioctl 布防/terminal 消费），启动期内核 failpoint 无法表达；与保留的 `DRIVER_MODEL_FAULT` 同构。交叉层耦合已解除（`5737c7aa`） |
 
-### 3.2 Phase 3 Task 3.1：约 20 个 ProcessSession runner 迁移（下一最大流）
-- 完整清单与证据在进度报告 §4.4。未迁移：aarch64 系（`uefi_smp`/`sched_tick`/`ap_scheduler`/`scheduler`/`user_runtime`/`gic_spi`/`sync_fault`/`serror`）、x86 boot 家族 5 个（boot-x86）、`driver_matrix_run`、`usb_boot/usb_hid`、`exception_trace`、`gui_test`、`monitor_test`、`terminal_present_test`、`doom_test`、`dynamic_smp_test`、`test_resolution_switcher` 故障路径、`x86_64_systest_repeat`、run_test.py 内联旧路径（phase-0/systest/network/inittab-phase/dynamic-smp-product/gfx）。
+### 3.2 Phase 3 Task 3.1：剩余 27 个 ProcessSession QEMU runner 迁移（当前主线，已完成 3 个）
+- 已完成并实机 QEMU 验证：`pci_msi_e2e.py`、`exception_trace.py`、`x86_intr_fault.py`（Phase 3 第一批，详见进度报告 §4.16）。
+- 未迁移（27 个）：aarch64 系（`aarch64_uefi_smp`/`aarch64_sched_tick`/`aarch64_ap_scheduler`/`aarch64_scheduler`/`aarch64_user_runtime`/`aarch64_gic_spi`/`aarch64_sync_fault`/`aarch64_serror`/`aarch64_boot_logo`/`aarch64_m1_matrix`/`aarch64_m3_probe`/`aarch64_usb_boot`/`aarch64_network_boot`/`aarch64_network_e2e`）、x86 boot 家族 5 个（`boot_contract`/`boot_failure`/`boot_irq_time`/`boot_lifecycle`/`boot_services`）、`driver_matrix_run`、`usb_boot`/`usb_hid`、`gui_test`、`monitor_test`、`terminal_present_test`、`doom_test`、`run_test.py` 内联旧路径（phase-0/systest/network/inittab-phase/dynamic-smp-product/gfx）。
 - 迁移模式参照 `arch6_fsstress.py`（本批重写）与 `af_unix_e2e.py`：`MachineSession` + plan_text 注入 + `wait_for_event("end")` + `finish_testchan()` + `get_step_output()`。
 - **每迁一个 runner 实机 QEMU 验证**（本机 x86_64/aarch64 QEMU 11.1.4 均可用——旧 handoff「本机无 qemu-system-*」不成立）。
 

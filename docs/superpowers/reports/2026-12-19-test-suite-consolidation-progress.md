@@ -295,7 +295,24 @@
   - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
   - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**209/209 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
 
-### 4.16 遗留风险
+### 4.16 Phase 3 第一批（MachineSession 增强 + `pci_msi_e2e` / `exception_trace` / `x86_intr_fault` 迁移与实机 QEMU 验证）
+
+- **`MachineSession` 基础设施增强（`ee319ef`）**：
+  - `build_qemu_aarch64()` 与 `MachineProfile` 新增 `gic_version` 参数，支持 aarch64 场景按需指定 GIC 版本（如 GICv3）。
+  - `MachineSession` 新增 `returncode`、`stopped_by_runner`、`timed_out`、`read_serial()`、`text`、`wait_serial()`、`observe_serial()`，统一支撑纯串口探针、故障注入与 post-diagnostic 观察窗口类 runner 的迁移，无需各 runner 重复封装子进程与串口轮询。
+  - 验证：`python3 -m unittest qemutests.test_machine_session qemutests.test_harness_qemu_cmd` **21/21 PASS**。
+- **3 个 QEMU E2E runner 迁离 `ProcessSession` 至 `MachineSession`（全部实机 QEMU 验证通过）**：
+  1. `b3ebec9` **`qemutests/pci_msi_e2e.py`**：迁至 `MachineProfile` + `MachineSession`（`pvpanic=True`、`snapshot=True`、`gic_version`、`wait_serial()`、`finish_testchan()`、`capture_failure()`）；同步修复既有过期的 `REQUIRED_MARKERS`，与 `kernel/bus/pci/msi_selftest.c` 保持一致（`probing xHCI `、`MSIX_DELIVERY PASS`、`MSIX_MASK PASS`、`MSI_DELIVERY PASS`、`ALL PASS`）。**实机 QEMU 验证**：`python3 qemutests/pci_msi_e2e.py --arch x86_64 ...` **PASS**。
+  2. `b48c6d1` **`qemutests/exception_trace.py` + `qemutests/test_exception_trace.py`**：迁至 `MachineProfile` + `MachineSession`（`fw_cfg_test`、`pvpanic=True`、`snapshot=True`、`extra_qemu_args=["-no-reboot"]`），单测切至 `_FakeMachineSession`（4/4 PASS）。**实机 QEMU 验证**：`test-qemu SUITE=intr-x86` 下 `trace-read` 与 `trace-bad-fp` 均 **PASS**。
+  3. `e7974f2` **`qemutests/x86_intr_fault.py` + `qemutests/test_x86_intr_fault.py`**：迁离 `ProcessSession` 与手写 `QmpClient`，改为复用 `MachineSession` 及 `session.qmp.execute("inject-nmi", ...)`；单测切至 `MachineSession` 接口并兼容 LLVM 19 `llvm-objdump` 立即数注释格式（`# imm = 0xC0000101`，41/41 PASS）；补充 `_BP_PROBE_FUNCTIONS` 对 `fault_probe.c` 邻接静态函数 `probe_print_variant` 的兼容（统一 `selftest` 镜像 `kallsyms` 符号归属）。**实机 QEMU 验证**：`TMPDIR=/tmp make OVMF_FIRMWARE=/usr/share/OVMF/OVMF_CODE.fd test-qemu SUITE=intr-x86` 全部 4 用例（`bp`、`nmi`、`trace-read`、`trace-bad-fp`）**4/4 PASS**。
+- **门禁与回归验证**：
+  - `make regen-test-catalog check-test-catalog check-scenarios audit-test-overlap`：642 条目零漂移，495 场景有效，`distinct_risk` 缺失 0。
+  - `python3 qemutests/assertion_policy_audit.py`：**PASS**（`console-scrape-legacy` 豁免保持 0）。
+  - `python3 tools/tests/check_ci_schedule.py`：**OK**。
+  - `qemutests` 全量 90 个 harness 单测模块：**89/90 PASS**（唯一失败为既有未触及的 `test_aarch64_ap_boot_contract::test_no_ack_fails_closed_at_stage_online`，与本批改动无关）。
+  - 剩余使用 `ProcessSession` 的 QEMU runner 数：`30 → 27`。
+
+### 4.17 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
