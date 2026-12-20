@@ -1,0 +1,65 @@
+name: candidates-gc
+
+on:
+  schedule:
+    # Weekly Sunday 04:00 UTC
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report expired candidates without deleting from GCS'
+        required: true
+        type: boolean
+        default: true
+      grace_days:
+        description: 'Protect candidates newer than N days'
+        required: true
+        type: string
+        default: '14'
+      keep_recent:
+        description: 'Protect the newest N candidates per profile'
+        required: true
+        type: string
+        default: '2'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  gc-candidates:
+    name: lock-aware GCS candidates GC
+    runs-on: ubuntu-24.04
+    environment: package-candidates-gc
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Run lock-aware candidates GC
+        env:
+          GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
+          DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
+          GRACE_DAYS: ${{ github.event_name == 'schedule' && '14' || inputs.grace_days }}
+          KEEP_RECENT: ${{ github.event_name == 'schedule' && '2' || inputs.keep_recent }}
+        run: |
+          set -euo pipefail
+          args=(
+            --lock config/packages.lock
+            --policy config/ospkg/release-policy.json
+            --grace-days "$GRACE_DAYS"
+            --keep-recent "$KEEP_RECENT"
+          )
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 tools/pkg/candidates_store.py gc "${args[@]}"
