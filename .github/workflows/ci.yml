@@ -554,6 +554,15 @@ jobs:
       # Each group restores the shared rolling ccache and saves its own
       # refresh under a group-specific key; log artifacts are unique per
       # group (full-matrix-x86-test-logs-<group>).
+      - name: Download x86_64 candidate package trees
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-packages-x86_64-clang-099246d41e5ce6024d821b725158eb9110a1b593bf74226076bba2cf7a9dd799
+          run-id: '50579378601'
+          repository: aagu/os01-packages
+          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
+          path: build/x86_64-clang/p-candidates
+
       - name: Cache ccache (full-matrix x86)
         uses: actions/cache@v4
         with:
@@ -694,6 +703,15 @@ jobs:
 
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
+
+      - name: Download aarch64 candidate package trees
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-packages-aarch64-clang-90a75ae53a36caad643e1877e8757cff8e2c211d7d378d5072cd40982e756a09
+          run-id: '50579381828'
+          repository: aagu/os01-packages
+          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
+          path: build/aarch64-clang/p-candidates
 
       - name: Cache ccache (full-matrix aarch64)
         uses: actions/cache@v4
