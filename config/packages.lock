@@ -77,7 +77,7 @@
               "domain": "target",
               "fingerprint": "3a4743541caf1fa3191c7cc29b0e829a9a83e3a717af64711b215b92b3dc436b",
               "runtime_edges": [],
-              "size": 605116
+              "size": 614400
             }
           },
           "recipe_digest": "2a95288edf42b285c94b38089a8e62e0545de143e4c867e1ba6488c7ff8d48da",
@@ -146,7 +146,7 @@
               "domain": "target",
               "fingerprint": "e1c9bd038c3106739846f4be37a826a518700c5d11ab2233ab0194910554549c",
               "runtime_edges": [],
-              "size": 4039867
+              "size": 4208640
             }
           },
           "publish": false,
@@ -176,7 +176,7 @@
               "runtime_edges": [
                 "busybox"
               ],
-              "size": 295684
+              "size": 307200
             }
           },
           "recipe_digest": "f2a50fdf34c5c74942060c554fac89a738ab7a109084368795d59c9cf46373e0",
@@ -203,7 +203,7 @@
               "domain": "target",
               "fingerprint": "2c8d6eda92a19dfa2a66151f623507dbba7f7eac92c4b6164094c35411605476",
               "runtime_edges": [],
-              "size": 583384
+              "size": 593920
             }
           },
           "recipe_digest": "4ad9dd184a4cf19f9ec27985907d738cd644c63b06517ebc2aad4ae5df90d64c",
@@ -371,7 +371,7 @@
               "domain": "target",
               "fingerprint": "c84680ff880939134a436b84d275f5721af6ceb774f298f591c6e61e1fd698f0",
               "runtime_edges": [],
-              "size": 382690
+              "size": 389120
             },
             "lz4-host": {
               "build_edges": [],
@@ -380,7 +380,7 @@
               "domain": "host",
               "fingerprint": "a32c60ff631278bb3adcd61adef1417ecfe52c217648dcd52769cb7fa29a6ac9",
               "runtime_edges": [],
-              "size": 392282
+              "size": 399360
             }
           },
           "publish": false,
@@ -408,7 +408,7 @@
               "domain": "target",
               "fingerprint": "143f05124630348319abcfd690e0f98f06fa426392f0d4244b5ffe72490c79a1",
               "runtime_edges": [],
-              "size": 3197723
+              "size": 3276800
             },
             "mbedtls-host": {
               "build_edges": [],
@@ -417,7 +417,7 @@
               "domain": "host",
               "fingerprint": "89e225f8d25a1e9e96b18bead8bc3123eb1fb7f09757fc22ed9c0cd163a3ce51",
               "runtime_edges": [],
-              "size": 3203209
+              "size": 3287040
             }
           },
           "publish": false,
@@ -469,7 +469,7 @@
               "domain": "target",
               "fingerprint": "60e4a159e66577585c808534ad14e9a65fb9979b6cd58a4034e5d4d1c36db4fe",
               "runtime_edges": [],
-              "size": 1750640
+              "size": 1761280
             },
             "sqlite3-dev": {
               "build_edges": [
@@ -486,7 +486,7 @@
               "domain": "target",
               "fingerprint": "a8be9bd35d016521eb44a24ff3c1daed0fbde06a4c665d810e5e31b113d4950e",
               "runtime_edges": [],
-              "size": 2977910
+              "size": 2990080
             }
           },
           "recipe_digest": "6e6b429493652b45646537567222e2d55b8171e821f7dbe7df299f3e5443d9f5",
@@ -550,7 +550,7 @@
               "runtime_edges": [
                 "libc"
               ],
-              "size": 1223940
+              "size": 1310720
             }
           },
           "recipe_digest": "e16743e5a4890a75bf5f5f5d552b6ef09a356e8946f25ad1ef6e951bfb423877",
@@ -577,7 +577,7 @@
               "domain": "target",
               "fingerprint": "801d0ed81aa74998892ab5fd86fe03608cfcd52e9c38ad39b6fec711fa045ca9",
               "runtime_edges": [],
-              "size": 704082
+              "size": 716800
             },
             "zstd-host": {
               "build_edges": [],
@@ -586,7 +586,7 @@
               "domain": "host",
               "fingerprint": "1637d9bba1910b23cc4c968db0c5720a00d9d40727382291a37acdab27d7cbc6",
               "runtime_edges": [],
-              "size": 912890
+              "size": 921600
             }
           },
           "publish": false,
@@ -681,7 +681,7 @@
               "domain": "target",
               "fingerprint": "12d87af99de1e08da68bd5004f6f191ced14a83c21dc53693c7106dcfcb7c6c9",
               "runtime_edges": [],
-              "size": 518292
+              "size": 522240
             }
           },
           "recipe_digest": "2a95288edf42b285c94b38089a8e62e0545de143e4c867e1ba6488c7ff8d48da",
@@ -750,7 +750,7 @@
               "domain": "target",
               "fingerprint": "ed685ff8e2b06a861cec8941de584d240402f2df2fb765ca820287a42ef5a8ca",
               "runtime_edges": [],
-              "size": 3862739
+              "size": 4034560
             }
           },
           "publish": false,
@@ -780,7 +780,7 @@
               "runtime_edges": [
                 "busybox"
               ],
-              "size": 282316
+              "size": 286720
             }
           },
           "recipe_digest": "f2a50fdf34c5c74942060c554fac89a738ab7a109084368795d59c9cf46373e0",
@@ -807,7 +807,7 @@
               "domain": "target",
               "fingerprint": "882aad0aa4ab141f2ea2d56bed3717a21c192250f9bd32eef3dfa22dea07ecde",
               "runtime_edges": [],
-              "size": 551168
+              "size": 552960
             }
           },
           "recipe_digest": "4ad9dd184a4cf19f9ec27985907d738cd644c63b06517ebc2aad4ae5df90d64c",
@@ -975,7 +975,7 @@
               "domain": "target",
               "fingerprint": "b1f48bf4084b5e1d07aae3ddef0e491686a683fe54f3fa7868f52097e6c590b2",
               "runtime_edges": [],
-              "size": 415002
+              "size": 419840
             },
             "lz4-host": {
               "build_edges": [],
@@ -984,7 +984,7 @@
               "domain": "host",
               "fingerprint": "b818e1e85d7648bc736c31a05969f90b22110c69aca7720acb4f0270ee05d114",
               "runtime_edges": [],
-              "size": 392282
+              "size": 399360
             }
           },
           "publish": false,
@@ -1012,7 +1012,7 @@
               "domain": "target",
               "fingerprint": "79168b1fff16922735c39960a3f53b9c430b33993231f7098750e04f747da03d",
               "runtime_edges": [],
-              "size": 3186257
+              "size": 3266560
             },
             "mbedtls-host": {
               "build_edges": [],
@@ -1021,7 +1021,7 @@
               "domain": "host",
               "fingerprint": "cc2f7cda625fd98c8bd3f363c2bcd71f267a89c6dfdbf523284c1d3357976ab4",
               "runtime_edges": [],
-              "size": 3203209
+              "size": 3287040
             }
           },
           "publish": false,
@@ -1073,7 +1073,7 @@
               "domain": "target",
               "fingerprint": "605f45fbc6dacef99396091eafca3e99c7b2b1ea29776cd2fbfd31d3dbfce2ba",
               "runtime_edges": [],
-              "size": 1773424
+              "size": 1781760
             },
             "sqlite3-dev": {
               "build_edges": [
@@ -1090,7 +1090,7 @@
               "domain": "target",
               "fingerprint": "9f6be6fcc598657c725b8acd6beaa758812649c4fd4fce307ccfdfede2a015c4",
               "runtime_edges": [],
-              "size": 2962486
+              "size": 2969600
             }
           },
           "recipe_digest": "6e6b429493652b45646537567222e2d55b8171e821f7dbe7df299f3e5443d9f5",
@@ -1154,7 +1154,7 @@
               "runtime_edges": [
                 "libc"
               ],
-              "size": 1196176
+              "size": 1290240
             }
           },
           "recipe_digest": "e16743e5a4890a75bf5f5f5d552b6ef09a356e8946f25ad1ef6e951bfb423877",
@@ -1181,7 +1181,7 @@
               "domain": "target",
               "fingerprint": "dca969437a141ebc3f0a26ab84d144d04e1dd4866e9589a93adf6c59c44449e7",
               "runtime_edges": [],
-              "size": 851538
+              "size": 860160
             },
             "zstd-host": {
               "build_edges": [],
@@ -1190,7 +1190,7 @@
               "domain": "host",
               "fingerprint": "721b7b3d02690061073009023a244ea9c042ccebaa4024be01b28b7149c66735",
               "runtime_edges": [],
-              "size": 912890
+              "size": 921600
             }
           },
           "publish": false,
