@@ -1,5 +1,5 @@
 /* hosttests/data/strtox_cases.h — the deterministic-semantics table
- * shared by the T10 integer-conversion test (test_libc_integer.c,
+ * shared by the T10 integer-conversion test (test_libc_parse_suite.c,
  * linked against the OS01 libc) and the standalone glibc oracle
  * (hosttests/oracle/strtox_oracle.c, compiled with NO OS01 includes so
  * it cannot help but use the host's strto* family).  Both processes

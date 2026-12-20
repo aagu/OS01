@@ -405,5 +405,5 @@ CI 整轮耗时有待改动后的远端运行验证。
 ### 并发确定性与锁序回归套件（VER-3）
 
 - **锁序检查器单测**：`test_lockdep` 验证 `mini-lockdep` 的 5 类违约检测（AB-BA、自死锁/非法 subclass、sleep-in-atomic、解锁失配、IRQ-safety 反转）、`spin_lock_nested` 合法嵌套与 Knuth Algorithm R 侧表回收。
-- **生产 TU 确定性并发回归**：`test_conc_mutex_futex`、`test_conc_bcache`、`test_conc_unix_socket`、`test_conc_sched` 将生产内核源码编译接入 `det_sched` 协作式调度器，通过有界切换 DFS 与 seeded PRNG 覆盖并发交错并包含负向丢唤醒/锁序反转探针。
-- **运行命令**：`make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_lockdep test_conc_mutex_futex test_conc_bcache test_conc_unix_socket test_conc_sched"`。
+- **生产 TU 确定性并发回归**：`test_conc_suite`（`mutex_futex` / `bcache` / `sched` 三组 `HOST_CASE`，将 `test_conc_mutex_futex`、`test_conc_bcache`、`test_conc_sched` 聚合）与 `test_conc_unix_socket` 将生产内核源码编译接入 `det_sched` 协作式调度器，通过有界切换 DFS 与 seeded PRNG 覆盖并发交错并包含负向丢唤醒/锁序反转探针。
+- **运行命令**：`make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_lockdep test_conc_suite test_conc_unix_socket"`。

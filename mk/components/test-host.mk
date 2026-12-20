@@ -227,7 +227,7 @@ test-aarch64-sched-tick-host:
 $(eval $(call host_case_group,test-m1-host,m1-layout m1-reservation m1-arena m1-tree m1-contract-x86 m1-install m1-publish,rootfs,CASE,,m1-layout:test-m1-layout m1-reservation:test-m1-reservation m1-arena:test-m1-arena m1-tree:test-m1-tree m1-contract-x86:test-m1-contract-x86 m1-install:test-m1-install m1-publish:test-m1-publish))
 
 # ARCH-9 driver model host tests.
-$(eval $(call host_case_group,test-arch9-host,block pci pci-extended backend ahci device-boot net lwip e1000 virtio socket cadence-gem,rootfs,CASE,,block:test-block pci:test-pci pci-extended:test-pci-extended-config backend:test-backend ahci:test-ahci device-boot:test-device-boot net:test-net lwip:test-lwip e1000:test-e1000 virtio:test-virtio socket:test-socket cadence-gem:test-cadence-gem))
+$(eval $(call host_case_group,test-arch9-host,block pci pci-extended backend ahci device-boot net lwip e1000 virtio socket cadence-gem,rootfs,CASE,,block:test-block pci:test-pci pci-extended:test-pci-extended-config backend:test-backend ahci:test-ahci device-boot:test-device-boot net:test-lwip lwip:test-lwip e1000:test-e1000 virtio:test-virtio socket:test-socket cadence-gem:test-cadence-gem))
 
 # AArch64 PCIe Phase-1 host tests (DTB parser & ECAM MMIO).
 $(eval $(call host_case_group,test-aarch64-pcie-host,dtb-pcie ecam,rootfs,CASE,,dtb-pcie:test-aarch64-dtb-pcie ecam:test-aarch64-pcie-ecam))
@@ -258,7 +258,7 @@ _test-aarch64-rp1-irq-host-run-mip:
 # clients, hooks, or all (default).  Unregistered/unknown cases abort
 # non-zero via the generated catch-all.  hooks is an explicit rule: it
 # also runs the python resolution-profile harness.
-$(eval $(call host_case_group,test-resolution-host,uapi state remap vcmbox writers bga ioctl pty terminal clients hooks,rootfs,RES_CASE,,uapi:test-fb-uapi state:test-fb-state remap:test-fb-backend-remap vcmbox:test-vc-mbox-fb writers:test-fb-writers bga:test-bga ioctl:test-fb-ioctl pty:test-pty-winsize terminal:test-terminal-display clients:test-clients))
+$(eval $(call host_case_group,test-resolution-host,uapi state remap vcmbox writers bga ioctl pty terminal clients hooks,rootfs,RES_CASE,,uapi:test-fb-uapi state:test-fb-state remap:test-fb-backend-remap vcmbox:test-vc-mbox-fb writers:test-fb-writers bga:test-bga ioctl:test-fb-ioctl pty:test-pty-winsize terminal:test-terminal-suite clients:test-clients))
 
 .PHONY: _test-resolution-host-run-hooks
 _test-resolution-host-run-hooks:
@@ -272,7 +272,7 @@ _test-resolution-host-run-hooks:
 # CASE accepts any registered case or all (default); unknown cases abort
 # non-zero before invoking submake.  The per-case spec contracts live in
 # the matching hosttests/cases/test_gui_* sources and plan docs, not here.
-$(eval $(call host_case_group,test-gui-host,platform lvgl devfs-input input-frame input-route input-decode input-nonce input-platform input-lvgl theme theme-apply desktop-state desktop-shell desktop-audit widget widget-layout widget-appearance widget-event focus font widgets-ext windowed timing lifecycle,rootfs,CASE,,platform:test-gui-platform lvgl:test-gui-lvgl devfs-input:test-gui-devfs-input input-frame:test-gui-input-frame input-route:test-gui-input-route input-decode:test-gui-input-decode input-nonce:test-gui-input-nonce input-platform:test-gui-input-platform input-lvgl:test-gui-input-lvgl theme:test-gui-theme theme-apply:test-gui-theme-apply desktop-state:test-gui-desktop-state desktop-shell:test-gui-desktop-shell desktop-audit:test-gui-desktop-audit widget:test-gui-widget widget-layout:test-gui-widget-layout widget-appearance:test-gui-widget-appearance widget-event:test-gui-widget-event focus:test-gui-focus font:test-gui-font widgets-ext:test-gui-widgets-ext windowed:test-gui-windowed timing:test-gui-timing lifecycle:test-gui-lifecycle))
+$(eval $(call host_case_group,test-gui-host,platform lvgl devfs-input input-frame input-route input-decode input-nonce input-platform input-lvgl theme theme-apply desktop-state desktop-shell desktop-audit widget widget-layout widget-appearance widget-event focus font widgets-ext windowed timing lifecycle,rootfs,CASE,,platform:test-gui-platform lvgl:test-gui-integration-suite devfs-input:test-gui-devfs-input input-frame:test-gui-input-frame input-route:test-gui-input-route input-decode:test-gui-input-suite input-nonce:test-gui-input-suite input-platform:test-gui-input-suite input-lvgl:test-gui-input-suite theme:test-gui-integration-suite theme-apply:test-gui-integration-suite desktop-state:test-gui-desktop-suite desktop-shell:test-gui-desktop-suite desktop-audit:test-gui-desktop-suite widget:test-gui-widget widget-layout:test-gui-widget-suite widget-appearance:test-gui-widget-suite widget-event:test-gui-widget-suite focus:test-gui-widget-suite font:test-gui-integration-suite widgets-ext:test-gui-integration-suite windowed:test-gui-windowed timing:test-gui-timing lifecycle:test-gui-lifecycle))
 
 # ── D03: the Doom engine work package ───────────────────────────
 # make test-doom-host DOOM_CASE=build|config|video|input|runtime|diag|all.
@@ -411,7 +411,7 @@ DRIVER_MATRIX_DRIVER_SMP ?=
 # falls to the catch-all — it must never be reported as a pass.  Each
 # completion task appends its mapping entry; `all` (default) runs the
 # delivered groups.
-LIBC_HOST_MAPPING := api:test-libc-api alloc:test-libc-alloc env:test-libc-environ shutdown:test-libc-shutdown stream:test-libc-stream-state append:test-vfs-append io:test-libc-stdio-io line:test-libc-line format:test-libc-stdio-format integer:test-libc-integer float:test-libc-float-parse scan:test-libc-scan time:test-libc-time dir:test-libc-dir path:test-libc-path
+LIBC_HOST_MAPPING := api:test-libc-api alloc:test-libc-alloc env:test-libc-environ shutdown:test-libc-shutdown stream:test-libc-stream-state append:test-vfs-append io:test-libc-stream-suite line:test-libc-stream-suite format:test-libc-stream-suite integer:test-libc-parse-suite float:test-libc-parse-suite scan:test-libc-parse-suite time:test-libc-time dir:test-libc-dir path:test-libc-path
 LIBC_HOST_DELIVERED_CASES := $(foreach kv,$(LIBC_HOST_MAPPING),$(word 1,$(subst :, ,$(kv))))
 LIBC_HOST_CASES := $(LIBC_HOST_DELIVERED_CASES) regex
 

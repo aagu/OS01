@@ -48,7 +48,7 @@
 #include <selftest/ktest.h>        /* log_err for the failure diagnostic
                              * (brief: 失败打印需求/可用空间).  The
                              * host-test build stubs _log_err_impl
-                             * via test_early_arena.c, so calling
+                             * via test_early_arena_suite.c, so calling
                              * log_err from this TU is safe under
                              * the test link. */
 #include <memory/memory_map.h>

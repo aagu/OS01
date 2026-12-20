@@ -1,7 +1,7 @@
 /*
  * test/mock/brk/brk_runtime.h — Host runtime stub for compiling
  * the REAL kernel/memory/vma.c against the brk-page host harness
- * (test_brk_pages.c).
+ * (test_brk_suite.c).
  *
  * Mirrors the lifecycle/elf_load patterns: the production vma.c
  * transitively includes heavy headers (<sched/task.h>,

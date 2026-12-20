@@ -178,13 +178,13 @@
 ### 4.9 续会话第六批（GUI / Terminal / Libc 7 簇聚合 + 存量 hosttest 构建修复）
 
 - **7 组 `HOST_CASE` 聚合套件落地（23 → 7 二进制，净减 16 个 host 二进制，全部通过 100% 静态断言逐宏核对 + `--shuffle=42/7/1337`）**：
-  1. `7afdb07` **`test_terminal_suite`**（4 → 1，85 cases，951/951 static asserts）：合并 `test_terminal_core`、`test_terminal_display`、`test_terminal_render`、`test_terminal_input_dispatch`。
-  2. `e72cd5c` **`test_wm_suite`**（3 → 1，14 cases，325/325 static asserts）：合并 `test_wm_dirty`、`test_wm_input`、`test_wm_layout`。
-  3. `90112ef` **`test_desktop_suite`**（3 → 1，38 cases，417/417 static asserts）：合并 `test_desktop_chrome`、`test_desktop_launcher`、`test_desktop_menu`。
-  4. `e0cde1c` **`test_gui_input_suite`**（4 → 1，67 cases，564/564 static asserts）：合并 `test_gui_focus`、`test_gui_hit_test`、`test_gui_input_routing`、`test_gui_text_input`。
+  1. `7afdb07` **`test_terminal_suite`**（4 → 1，85 cases，951/951 static asserts）：合并 `test_terminal_core`、`test_terminal_display`、`test_terminal_render`、`test_terminal_wm`。
+  2. `e72cd5c` **`test_wm_suite`**（3 → 1，14 cases，325/325 static asserts）：合并 `test_wm_client`、`test_wm_compositor`、`test_wm_proto`。
+  3. `90112ef` **`test_desktop_suite`**（3 → 1，38 cases，417/417 static asserts）：合并 `test_desktop_audit`、`test_desktop_state`、`test_desktop_shell`。
+  4. `e0cde1c` **`test_gui_input_suite`**（4 → 1，67 cases，564/564 static asserts）：合并 `test_gui_input_decode`、`test_gui_input_lvgl`、`test_gui_input_nonce`、`test_gui_input_platform`。
   5. `7edb0a1` **`test_gui_integration_suite`**（3 → 1，25 cases，360/360 static asserts）：将 `test_gui_theme`、`test_gui_theme_apply` 并入既有 `test_gui_integration_suite`。
-  6. `7d04411` **`test_libc_parse_suite`**（3 → 1，25 cases，255/255 static asserts）：合并 `test_libc_atoi`、`test_libc_ctype`、`test_libc_strtol`。
-  7. `21be175` **`test_libc_stream_suite`**（3 → 1，34 cases，262/262 static asserts）：合并 `test_libc_buffering`、`test_libc_file_ops`、`test_libc_printf`（在 `libc/stdio/stdio_file.c` 增加 `OS01_HOST_TEST` 专用的 `__os01_stdio_reset_stdin_for_test()` 以保障 shuffle 隔离）。
+  6. `7d04411` **`test_libc_parse_suite`**（3 → 1，25 cases，255/255 static asserts）：合并 `test_libc_integer`、`test_libc_float_parse`、`test_libc_scan`。
+  7. `21be175` **`test_libc_stream_suite`**（3 → 1，34 cases，262/262 static asserts）：合并 `test_libc_stdio_io`、`test_libc_line`、`test_libc_stdio_format`（在 `libc/stdio/stdio_file.c` 增加 `OS01_HOST_TEST` 专用的 `__os01_stdio_reset_stdin_for_test()` 以保障 shuffle 隔离）。
 - **存量 hosttest 构建缺陷修复（`bf80e7e`）**：全量审计 `hosttests/mk/*.mk` 时发现早期聚合/元数化遗留的 7 处悬空 `LINK_GROUP_*` 引用（`cpu-time-suite`、`udm-suite`、`sdhci-suite`、`serial-suite`、`fs-ipc-suite`、`user-vm-stack-suite`、`itimer-suite`）以及 `test_libc_api` 缺失 `$(LIBC_API_MANIFEST)` 与 order-only `$(LIBC_API_PROBE_DIR)` 目录创建依赖，已全部修复。
 - **指标与回归验证**：
   - `config/test-catalog.json` 总条目 `725 → 709`（零漂移）；`host` 目录条目 `294 → 278`；`TEST_BINS` `289 → 275`；`hosttests/cases/test_*.c` `290 → 274`；`hosttests/mk/*.mk` `9,611 → 9,301` 行（-310 行）。

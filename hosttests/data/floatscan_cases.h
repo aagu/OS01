@@ -1,5 +1,5 @@
 /* hosttests/data/floatscan_cases.h — the deterministic float-parse
- * table shared by the T11 test (test_libc_float_parse.c, linked
+ * table shared by the T11 test (test_libc_parse_suite.c, linked
  * against the OS01 libc) and the standalone glibc oracle
  * (hosttests/oracle/floatscan_oracle.c, compiled with NO OS01
  * includes).  Both sides run strtod/strtof/strtold over every row and

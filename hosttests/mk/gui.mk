@@ -242,6 +242,13 @@ LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/desktop -DGUI
 LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(GUI_INTEGRATION_DIR)/gui_test_runtime.o $(GUI_INTEGRATION_DIR)/platform.o $(GUI_WIDGET_DIR)/gui_native_fixture.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_INTEGRATION_DIR)/tick.o $(GUI_INTEGRATION_DIR)/gfx_client_policy.o $(GUI_THEME_OBJS) $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
 LINK_LDFLAGS_desktop-suite = $(GUI_INTEGRATION_WRAPS) -lpthread -lm -lrt
 
+.PHONY: test-gui-desktop-suite
+test-gui-desktop-suite: $(TEST_BLD)/test_desktop_suite.elf
+	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
+	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
+	    --timeout $(HOST_TEST_TIMEOUT) \
+	    $<
+
 # ── GUI-2b Task 1: the native widget registry ─────────────────────
 # The widget fixture itself: the host-private native fixture plus the
 # public-contract test case.
@@ -275,6 +282,13 @@ $(TEST_BLD)/test_gui_widget_suite.elf: \
 		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_INTEGRATION_WRAPS) -o $@ $^ -lpthread -lm -lrt
+
+.PHONY: test-gui-integration-suite
+test-gui-integration-suite: $(TEST_BLD)/test_gui_integration_suite.elf
+	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
+	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
+	    --timeout $(HOST_TEST_TIMEOUT) \
+	    $<
 
 .PHONY: test-gui-widget-suite
 test-gui-widget-suite: $(TEST_BLD)/test_gui_widget_suite.elf
@@ -489,6 +503,13 @@ $(TEST_BLD)/test_gui_input_suite.o: | $(GUI_HOST_UAPI_HEADERS)
 LINK_CFLAGS_gui-input-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/test_gui_input
 LINK_GROUP_gui-input-suite = $(GUI_INPUT_DIR)/gui_test_runtime.o $(GUI_INPUT_DIR)/platform.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_THEME_OBJS) $(GUI_INPUT_DIR)/tick.o $(GUI_INPUT_DIR)/gfx_client_policy.o $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
 LINK_LDFLAGS_gui-input-suite = $(GUI_INPUT_WRAPS_COMMON) -lpthread -lm -lrt
+
+.PHONY: test-gui-input-suite
+test-gui-input-suite: $(TEST_BLD)/test_gui_input_suite.elf
+	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
+	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
+	    --timeout $(HOST_TEST_TIMEOUT) \
+	    $<
 
 # GUI-5b: libgui GUI_MODE_WINDOWED + GUI_INPUT_WINDOWED over real libwm + mock WM server.
 $(GUI_HOST_DIR)/test_gui_windowed.o: $(TEST_CASES)/test_gui_windowed.c $(GUI_HOST_UAPI_HEADERS)

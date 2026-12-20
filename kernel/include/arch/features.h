@@ -153,4 +153,20 @@
 #endif
 #endif
 
+/* Destructive x86 interrupt-dispatch probe (kernel/arch/x86_64/intr/
+ * fault_probe.c, linked only by the KERNEL_SELFTEST=1 x86_64 build).
+ * kernel_main consults this gate for the "x86.intr_fault.*" failpoints
+ * instead of testing __x86_64__ itself, so the arch-neutral core carries
+ * no architecture ifdef.  aarch64 selftest variants compile the call
+ * sites out, so those failpoints have no effect there. */
+#ifndef OS01_HAS_INTR_FAULT_PROBE
+#if defined(__aarch64__)
+#define OS01_HAS_INTR_FAULT_PROBE 0
+#elif defined(__x86_64__)
+#define OS01_HAS_INTR_FAULT_PROBE 1
+#else
+#define OS01_HAS_INTR_FAULT_PROBE 0
+#endif
+#endif
+
 #endif /* ARCH_FEATURES_H */

@@ -453,10 +453,10 @@
       "behavior": "arena",
       "trigger": "host runner invokes test_early_arena_suite.elf",
       "assertions": [
-        "test_arena_table_base_shift passes all internal assertions"
+        "test_early_arena_suite passes all internal assertions, including the arena-table-base-shift group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_arena_table_base_shift"
+        "assertion failure or exit-code mismatch in test_early_arena_suite"
       ],
       "primary": {
         "layer": "host",
@@ -502,10 +502,10 @@
       "behavior": "bga",
       "trigger": "host runner invokes test_fb_state_suite.elf",
       "assertions": [
-        "test_bga_resolution passes all internal assertions"
+        "test_fb_state_suite passes all internal assertions, including the bga-resolution group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_bga_resolution"
+        "assertion failure or exit-code mismatch in test_fb_state_suite"
       ],
       "primary": {
         "layer": "host",
@@ -623,10 +623,10 @@
       "behavior": "brk",
       "trigger": "host runner invokes test_brk_suite.elf",
       "assertions": [
-        "test_brk_pages passes all internal assertions"
+        "test_brk_suite passes all internal assertions, including the brk-pages group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_brk_pages"
+        "assertion failure or exit-code mismatch in test_brk_suite"
       ],
       "primary": {
         "layer": "host",
@@ -720,10 +720,10 @@
       "behavior": "desktop",
       "trigger": "host runner invokes test_desktop_suite.elf",
       "assertions": [
-        "test_desktop_audit passes all internal assertions"
+        "test_desktop_suite passes all internal assertions, including the desktop-audit group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_desktop_audit"
+        "assertion failure or exit-code mismatch in test_desktop_suite"
       ],
       "primary": {
         "layer": "host",
@@ -744,10 +744,10 @@
       "behavior": "desktop",
       "trigger": "host runner invokes test_desktop_suite.elf",
       "assertions": [
-        "test_desktop_shell passes all internal assertions"
+        "test_desktop_suite passes all internal assertions, including the desktop-shell group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_desktop_shell"
+        "assertion failure or exit-code mismatch in test_desktop_suite"
       ],
       "primary": {
         "layer": "host",
@@ -768,10 +768,10 @@
       "behavior": "desktop",
       "trigger": "host runner invokes test_desktop_suite.elf",
       "assertions": [
-        "test_desktop_state passes all internal assertions"
+        "test_desktop_suite passes all internal assertions, including the desktop-state group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_desktop_state"
+        "assertion failure or exit-code mismatch in test_desktop_suite"
       ],
       "primary": {
         "layer": "host",
@@ -890,10 +890,10 @@
       "behavior": "early",
       "trigger": "host runner invokes test_early_arena_suite.elf",
       "assertions": [
-        "test_early_arena passes all internal assertions"
+        "test_early_arena_suite passes all internal assertions, including the early-arena group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_early_arena"
+        "assertion failure or exit-code mismatch in test_early_arena_suite"
       ],
       "primary": {
         "layer": "host",
@@ -915,10 +915,10 @@
       "behavior": "early",
       "trigger": "host runner invokes test_early_arena_suite.elf",
       "assertions": [
-        "test_early_arena_exhaust passes all internal assertions"
+        "test_early_arena_suite passes all internal assertions, including the early-arena-exhaust group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_early_arena_exhaust"
+        "assertion failure or exit-code mismatch in test_early_arena_suite"
       ],
       "primary": {
         "layer": "host",
@@ -1572,10 +1572,10 @@
       "behavior": "gui",
       "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
-        "test_gui_input_decode passes all internal assertions"
+        "test_gui_input_suite passes all internal assertions, including the gui-input-decode group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_decode"
+        "assertion failure or exit-code mismatch in test_gui_input_suite"
       ],
       "primary": {
         "layer": "host",
@@ -1596,10 +1596,10 @@
       "behavior": "gui",
       "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
-        "test_gui_input_lvgl passes all internal assertions"
+        "test_gui_input_suite passes all internal assertions, including the gui-input-lvgl group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_lvgl"
+        "assertion failure or exit-code mismatch in test_gui_input_suite"
       ],
       "primary": {
         "layer": "host",
@@ -1620,10 +1620,10 @@
       "behavior": "gui",
       "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
-        "test_gui_input_nonce passes all internal assertions"
+        "test_gui_input_suite passes all internal assertions, including the gui-input-nonce group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_nonce"
+        "assertion failure or exit-code mismatch in test_gui_input_suite"
       ],
       "primary": {
         "layer": "host",
@@ -1644,10 +1644,10 @@
       "behavior": "gui",
       "trigger": "host runner invokes test_gui_input_suite.elf",
       "assertions": [
-        "test_gui_input_platform passes all internal assertions"
+        "test_gui_input_suite passes all internal assertions, including the gui-input-platform group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_input_platform"
+        "assertion failure or exit-code mismatch in test_gui_input_suite"
       ],
       "primary": {
         "layer": "host",
@@ -1692,10 +1692,10 @@
       "behavior": "gui",
       "trigger": "host runner invokes test_gui_integration_suite.elf",
       "assertions": [
-        "test_gui_theme passes all internal assertions"
+        "test_gui_integration_suite passes all internal assertions, including the gui-theme group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_theme"
+        "assertion failure or exit-code mismatch in test_gui_integration_suite"
       ],
       "primary": {
         "layer": "host",
@@ -1716,10 +1716,10 @@
       "behavior": "gui",
       "trigger": "host runner invokes test_gui_integration_suite.elf",
       "assertions": [
-        "test_gui_theme_apply passes all internal assertions"
+        "test_gui_integration_suite passes all internal assertions, including the gui-theme-apply group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_gui_theme_apply"
+        "assertion failure or exit-code mismatch in test_gui_integration_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2205,10 +2205,10 @@
       "behavior": "monitor",
       "trigger": "host runner invokes test_accounting_suite.elf",
       "assertions": [
-        "test_monitor_accounting passes all internal assertions"
+        "test_accounting_suite passes all internal assertions, including the monitor-accounting group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_monitor_accounting"
+        "assertion failure or exit-code mismatch in test_accounting_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2230,10 +2230,10 @@
       "behavior": "monitor",
       "trigger": "host runner invokes test_monitor_user_suite.elf",
       "assertions": [
-        "test_monitor_collect passes all internal assertions"
+        "test_monitor_user_suite passes all internal assertions, including the monitor-collect group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_monitor_collect"
+        "assertion failure or exit-code mismatch in test_monitor_user_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2280,10 +2280,10 @@
       "behavior": "monitor",
       "trigger": "host runner invokes test_monitor_user_suite.elf",
       "assertions": [
-        "test_monitor_model passes all internal assertions"
+        "test_monitor_user_suite passes all internal assertions, including the monitor-model group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_monitor_model"
+        "assertion failure or exit-code mismatch in test_monitor_user_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2330,10 +2330,10 @@
       "behavior": "monitor",
       "trigger": "host runner invokes test_monitor_user_suite.elf",
       "assertions": [
-        "test_monitor_render passes all internal assertions"
+        "test_monitor_user_suite passes all internal assertions, including the monitor-render group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_monitor_render"
+        "assertion failure or exit-code mismatch in test_monitor_user_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2524,12 +2524,12 @@
       "owner": "host",
       "component": "memory",
       "behavior": "page",
-      "trigger": "host runner invokes test_page_table_cleanup.elf",
+      "trigger": "host runner invokes test_page_table_a64_suite.elf (page-table-cleanup group of the aggregated page table a64 suite)",
       "assertions": [
-        "test_page_table_cleanup passes all internal assertions"
+        "test_page_table_a64_suite passes all internal assertions, including the page-table-cleanup group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_page_table_cleanup"
+        "assertion failure or exit-code mismatch in test_page_table_a64_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2549,12 +2549,12 @@
       "owner": "host",
       "component": "memory",
       "behavior": "page",
-      "trigger": "host runner invokes test_page_table_contract.elf",
+      "trigger": "host runner invokes test_page_table_contract_suite.elf (page-table-contract group of the aggregated page table contract suite)",
       "assertions": [
-        "test_page_table_contract passes all internal assertions"
+        "test_page_table_contract_suite passes all internal assertions, including the page-table-contract group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_page_table_contract"
+        "assertion failure or exit-code mismatch in test_page_table_contract_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2623,12 +2623,12 @@
       "owner": "host",
       "component": "memory",
       "behavior": "page",
-      "trigger": "host runner invokes test_page_table_publish.elf",
+      "trigger": "host runner invokes test_page_table_a64_suite.elf (page-table-publish group of the aggregated page table a64 suite)",
       "assertions": [
-        "test_page_table_publish passes all internal assertions"
+        "test_page_table_a64_suite passes all internal assertions, including the page-table-publish group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_page_table_publish"
+        "assertion failure or exit-code mismatch in test_page_table_a64_suite"
       ],
       "primary": {
         "layer": "host",
@@ -2721,12 +2721,12 @@
       "owner": "host",
       "component": "memory",
       "behavior": "page",
-      "trigger": "host runner invokes test_page_table_vmm.elf",
+      "trigger": "host runner invokes test_page_table_contract_suite.elf (page-table-vmm group of the aggregated page table contract suite)",
       "assertions": [
-        "test_page_table_vmm passes all internal assertions"
+        "test_page_table_contract_suite passes all internal assertions, including the page-table-vmm group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_page_table_vmm"
+        "assertion failure or exit-code mismatch in test_page_table_contract_suite"
       ],
       "primary": {
         "layer": "host",
@@ -3561,10 +3561,10 @@
       "behavior": "terminal",
       "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
-        "test_terminal_core passes all internal assertions"
+        "test_terminal_suite passes all internal assertions, including the terminal-core group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_terminal_core"
+        "assertion failure or exit-code mismatch in test_terminal_suite"
       ],
       "primary": {
         "layer": "host",
@@ -3593,10 +3593,10 @@
       "behavior": "terminal",
       "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
-        "test_terminal_display passes all internal assertions"
+        "test_terminal_suite passes all internal assertions, including the terminal-display group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_terminal_display"
+        "assertion failure or exit-code mismatch in test_terminal_suite"
       ],
       "primary": {
         "layer": "host",
@@ -3625,10 +3625,10 @@
       "behavior": "terminal",
       "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
-        "test_terminal_render passes all internal assertions"
+        "test_terminal_suite passes all internal assertions, including the terminal-render group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_terminal_render"
+        "assertion failure or exit-code mismatch in test_terminal_suite"
       ],
       "primary": {
         "layer": "host",
@@ -3756,10 +3756,10 @@
       "behavior": "tlb",
       "trigger": "host runner invokes test_tlb_protocol_suite.elf",
       "assertions": [
-        "test_tlb_serial_protocol passes all internal assertions"
+        "test_tlb_protocol_suite passes all internal assertions, including the tlb-serial-protocol group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_tlb_serial_protocol"
+        "assertion failure or exit-code mismatch in test_tlb_protocol_suite"
       ],
       "primary": {
         "layer": "host",
@@ -4050,10 +4050,10 @@
       "behavior": "vmm",
       "trigger": "host runner invokes test_tlb_protocol_suite.elf",
       "assertions": [
-        "test_vmm_ack_wraparound passes all internal assertions"
+        "test_tlb_protocol_suite passes all internal assertions, including the vmm-ack-wraparound group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_vmm_ack_wraparound"
+        "assertion failure or exit-code mismatch in test_tlb_protocol_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6396,7 +6396,7 @@
         "strtoll/strtoull use the long long caps (LLONG_MIN/MAX and ULLONG_MAX boundaries exact, not truncation casts); strtoimax/strtoumax and atoll deliver the intmax interfaces"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_libc_integer"
+        "assertion failure or exit-code mismatch in test_libc_parse_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6423,7 +6423,7 @@
         "no-conversion preserves errno with endptr at nptr; \"1e+\" consumes one character; overflow answers inf+ERANGE and underflow 0+ERANGE"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_libc_float_parse"
+        "assertion failure or exit-code mismatch in test_libc_parse_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6452,7 +6452,7 @@
         "an unsupported conversion or an illegal length-modifier combination terminates the scan explicitly and consumes no further argument"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_libc_scan"
+        "assertion failure or exit-code mismatch in test_libc_parse_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6839,10 +6839,10 @@
       "behavior": "input",
       "trigger": "host runner invokes test_doom_input_suite.elf",
       "assertions": [
-        "test_doom_input passes all internal assertions"
+        "test_doom_input_suite passes all internal assertions, including the doom-input group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_doom_input"
+        "assertion failure or exit-code mismatch in test_doom_input_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6864,10 +6864,10 @@
       "behavior": "input",
       "trigger": "host runner invokes test_doom_input_suite.elf",
       "assertions": [
-        "test_doom_input_engine passes all internal assertions"
+        "test_doom_input_suite passes all internal assertions, including the doom-input-engine group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_doom_input_engine"
+        "assertion failure or exit-code mismatch in test_doom_input_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6889,10 +6889,10 @@
       "behavior": "runtime",
       "trigger": "host runner invokes test_doom_runtime_suite.elf",
       "assertions": [
-        "test_doom_runtime passes all internal assertions"
+        "test_doom_runtime_suite passes all internal assertions, including the doom-runtime group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_doom_runtime"
+        "assertion failure or exit-code mismatch in test_doom_runtime_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6914,10 +6914,10 @@
       "behavior": "diag",
       "trigger": "host runner invokes test_doom_runtime_suite.elf",
       "assertions": [
-        "test_doom_diag passes all internal assertions"
+        "test_doom_runtime_suite passes all internal assertions, including the doom-diag group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_doom_diag"
+        "assertion failure or exit-code mismatch in test_doom_runtime_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6961,12 +6961,12 @@
       "owner": "host",
       "component": "monitor",
       "behavior": "procfs_host",
-      "trigger": "host target invokes test_monitor_procfs",
+      "trigger": "host runner invokes test_procfs_suite.elf (monitor-procfs group of the aggregated procfs suite)",
       "assertions": [
-        "test_monitor_procfs passes all internal assertions"
+        "test_procfs_suite passes all internal assertions, including the monitor-procfs group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_monitor_procfs"
+        "assertion failure or exit-code mismatch in test_procfs_suite"
       ],
       "primary": {
         "layer": "host",
@@ -6978,7 +6978,7 @@
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Placeholder scenario for test_monitor_procfs pending Task 7 owner backfill"
+        "reason": "Primary host unit test verifying the procfs per-task status field format (status_format case of the aggregated test_procfs_suite)"
       }
     },
     {
@@ -9248,10 +9248,10 @@
       "behavior": "device_window",
       "trigger": "host runner invokes test_arena_suite.elf",
       "assertions": [
-        "test_aarch64_device_window passes all internal assertions"
+        "test_arena_suite passes all internal assertions, including the aarch64-device-window group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_device_window"
+        "assertion failure or exit-code mismatch in test_arena_suite"
       ],
       "primary": {
         "layer": "host",
@@ -9854,10 +9854,10 @@
       "behavior": "aarch64",
       "trigger": "host runner invokes test_rp1_mip_suite.elf",
       "assertions": [
-        "test_aarch64_bcm2712_mip passes all internal assertions"
+        "test_rp1_mip_suite passes all internal assertions, including the aarch64-bcm2712-mip group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_bcm2712_mip"
+        "assertion failure or exit-code mismatch in test_rp1_mip_suite"
       ],
       "primary": {
         "layer": "host",
@@ -9879,10 +9879,10 @@
       "behavior": "aarch64",
       "trigger": "host runner invokes test_rp1_mip_suite.elf",
       "assertions": [
-        "test_aarch64_bcm2712_mip_msi passes all internal assertions"
+        "test_rp1_mip_suite passes all internal assertions, including the aarch64-bcm2712-mip-msi group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_bcm2712_mip_msi"
+        "assertion failure or exit-code mismatch in test_rp1_mip_suite"
       ],
       "primary": {
         "layer": "host",
@@ -9928,10 +9928,10 @@
       "behavior": "aarch64",
       "trigger": "host runner invokes test_rp1_mip_suite.elf",
       "assertions": [
-        "test_aarch64_rp1_irq passes all internal assertions"
+        "test_rp1_mip_suite passes all internal assertions, including the aarch64-rp1-irq group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_aarch64_rp1_irq"
+        "assertion failure or exit-code mismatch in test_rp1_mip_suite"
       ],
       "primary": {
         "layer": "host",
@@ -10148,10 +10148,10 @@
       "behavior": "itimer",
       "trigger": "host runner invokes test_accounting_suite.elf",
       "assertions": [
-        "test_itimer_accounting passes all internal assertions"
+        "test_accounting_suite passes all internal assertions, including the itimer-accounting group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_itimer_accounting"
+        "assertion failure or exit-code mismatch in test_accounting_suite"
       ],
       "primary": {
         "layer": "host",
@@ -10788,9 +10788,9 @@
       "owner": "host",
       "component": "fs",
       "behavior": "procfs_stat_dynamic",
-      "trigger": "host runner invokes test_procfs_stat_dynamic.elf",
+      "trigger": "host runner invokes test_procfs_suite.elf (procfs-stat-dynamic group of the aggregated procfs suite)",
       "assertions": [
-        "test_procfs_stat_dynamic passes all internal assertions for procfs /proc/stat dynamic snapshot sizing and 65-core text output"
+        "test_procfs_suite passes all internal assertions for procfs /proc/stat dynamic snapshot sizing and 65-core text output"
       ],
       "failure_modes": [
         "dynamic /proc/stat snapshot allocation or text-buffer sizing regressions"
@@ -11501,10 +11501,10 @@
       "behavior": "fb",
       "trigger": "host runner invokes test_fb_state_suite.elf",
       "assertions": [
-        "test_fb_backend_remap passes all internal assertions"
+        "test_fb_state_suite passes all internal assertions, including the fb-backend-remap group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_fb_backend_remap"
+        "assertion failure or exit-code mismatch in test_fb_state_suite"
       ],
       "primary": {
         "layer": "host",
@@ -11868,10 +11868,10 @@
       "behavior": "wm",
       "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
-        "test_wm_proto passes all internal assertions"
+        "test_wm_suite passes all internal assertions, including the wm-proto group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_wm_proto"
+        "assertion failure or exit-code mismatch in test_wm_suite"
       ],
       "primary": {
         "layer": "host",
@@ -11892,10 +11892,10 @@
       "behavior": "wm",
       "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
-        "test_wm_client passes all internal assertions"
+        "test_wm_suite passes all internal assertions, including the wm-client group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_wm_client"
+        "assertion failure or exit-code mismatch in test_wm_suite"
       ],
       "primary": {
         "layer": "host",
@@ -11916,10 +11916,10 @@
       "behavior": "wm",
       "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
-        "test_wm_compositor passes all internal assertions"
+        "test_wm_suite passes all internal assertions, including the wm-compositor group cases"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_wm_compositor"
+        "assertion failure or exit-code mismatch in test_wm_suite"
       ],
       "primary": {
         "layer": "host",
@@ -12076,10 +12076,10 @@
       "behavior": "terminal",
       "trigger": "host runner invokes test_terminal_suite.elf",
       "assertions": [
-        "test_terminal_wm passes all key translation, double-buffered surface rendering, cursor, alt-screen, scroll, and two-phase resize OOM assertions"
+        "test_terminal_suite passes all key translation, double-buffered surface rendering, cursor, alt-screen, scroll, and two-phase resize OOM assertions"
       ],
       "failure_modes": [
-        "assertion failure or exit-code mismatch in test_terminal_wm"
+        "assertion failure or exit-code mismatch in test_terminal_suite"
       ],
       "primary": {
         "layer": "host",

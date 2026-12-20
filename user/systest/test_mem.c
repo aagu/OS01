@@ -70,7 +70,7 @@ void test_brk(void)
 // Either way, the read should return the expected bytes — this
 // case is a regression test for the new contract, not a strict
 // RED mechanism.  The strict RED for the spec contract lives
-// in hosttests/cases/test_brk_pages.c (production-linked against
+// in hosttests/cases/test_brk_suite.c (production-linked against
 // the real vma.c + observable PTE state).
 void test_brk_read_fresh_page(void)
 {

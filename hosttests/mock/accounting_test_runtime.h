@@ -11,7 +11,7 @@
  *   - PRODUCTION OBJECT (kernel/sched/accounting.c): this header is the
  *     only preinclude; it provides the whole platform surface with a
  *     test-controlled cpu_id() / percpu_data[] / current.
- *   - TEST TU (test_monitor_accounting.c): FRAMEWORK_INC preincludes
+ *   - TEST TU (test_accounting_suite.c): FRAMEWORK_INC preincludes
  *     test_platform.h FIRST (its TEST_PLATFORM_H guard is then set and
  *     its TEST_MAX_CPUS / spinlock stubs with the poll_test_spinlock_acquire
  *     observation hook / percpu_t are reused); this header then only

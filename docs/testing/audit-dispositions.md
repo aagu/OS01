@@ -39,8 +39,8 @@
 
 | 原件 | 处置 | 取代者 |
 |---|---|---|
-| `qemutests/test_brk_source_scan.py` | **删除** | `hosttests/cases/test_sys_brk_dispatch.c`：链接真实 `kernel/syscall/sys_mm.c`，观察派发器发布的 break |
-| `hosttests/cases/test_brk_pages.c` 的 4 个源码扫描函数 | **删除** | 同上（同一 host 二进制内） |
+| `qemutests/test_brk_source_scan.py` | **删除** | `hosttests/cases/test_brk_suite.c` 的 `SYS_brk` 派发组（原 `test_sys_brk_dispatch.c`）：链接真实 `kernel/syscall/sys_mm.c`，观察派发器发布的 break |
+| `hosttests/cases/test_brk_pages.c` 的 4 个源码扫描函数 | **删除** | 同上（同一 host 二进制内；原 `test_brk_pages.c` 的页生命周期用例现为其所在的 `test_brk_suite`） |
 | `hosttests/cases/test_boot_contract_cpu_prepare.c` / `test_boot_contract_softirq.c` / `test_fork_user_map.c` 的 4 个源码契约函数 | **删除** | 既有行为测试已覆盖 |
 | `hosttests/cases/test_process_image_lifecycle.c` 的 4 个源码契约函数 | **删除** | `hosttests/cases/test_x86_aslr_exec.c` 的失败路径断言（spawn/exec 的 `enqueue_calls == 0`、`vma_free_all_calls`、`switch_mm_calls`）与 `kernel/selftest/test_exec_retire.c` 的实机证据 |
 | `hosttests/cases/test_gic_marker_lines.c`（整文件） | **删除** | `qemutests/aarch64_uefi_smp.py` 的 `gic_evidence_ok()`：真实 serial 里 4 个 marker 各恰好出现一次 |

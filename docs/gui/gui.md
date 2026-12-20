@@ -471,7 +471,7 @@ make PROFILE=x86_64-clang test-gui-host CASE=all
 make PROFILE=x86_64-clang test-qemu SUITE=gui
 ```
 
-`CASE` 的合法取值：`platform`、`lvgl`、`devfs-input`、`input-frame`、`input-route`、`input-decode`、`input-nonce`、`input-platform`、`input-lvgl`（全部从仓库根 make 入口运行，不使用 `make -C hosttests`）。
+`CASE` 的合法取值：`platform`、`lvgl`、`devfs-input`、`input-frame`、`input-route`、`input-decode`、`input-nonce`、`input-platform`、`input-lvgl`、`theme`、`theme-apply`、`desktop-state`、`desktop-shell`、`desktop-audit`、`widget`、`widget-layout`、`widget-appearance`、`widget-event`、`focus`、`font`、`widgets-ext`、`windowed`（全部从仓库根 make 入口运行，不使用 `make -C hosttests`）。宿主测试聚合为 `HOST_CASE` 套件后，CASE 名保持不变但落到套件：`input-decode` / `input-nonce` / `input-platform` / `input-lvgl` 运行 `test_gui_input_suite`，`lvgl` / `theme` / `theme-apply` / `font` / `widgets-ext` 运行 `test_gui_integration_suite`，`desktop-state` / `desktop-shell` / `desktop-audit` 运行 `test_desktop_suite`，`widget-layout` / `widget-appearance` / `widget-event` / `focus` 运行 `test_gui_widget_suite`。
 
 
 ## GUI-3 Material 风格桌面（2026-10-24 闭环）
@@ -571,11 +571,11 @@ GUI-3 只启用 Montserrat（12/14/16/20/24），**没有汉字字形**——中
 
 | 层次 | 手段 | 覆盖 |
 |------|------|------|
-| 令牌 / 主题 | `hosttests/cases/test_gui_theme.c`、`test_gui_theme_apply.c` | 令牌取值、非法枚举、五类交互状态 |
-| 状态机 | `hosttests/cases/test_desktop_state.c` | 迁移集合穷举 |
-| 外壳与像素 | `hosttests/cases/test_desktop_shell.c` | 表面像素、四个应用逐一启动 / 全屏 / 退出、终端消费字符、退出后焦点仍可导航 |
-| 光标与壁纸 | `tools/tests/test_cursor_icon.py`、`hosttests/cases/test_desktop_shell.c`、`qemutests/gui_desktop_test.py` | 生成物与生成器一致（`--check`）、五种壁纸映射逐一钉住、QEMU 截图里壁纸是 `#D8D2E4` 且屏幕中心能看到深色箭头光标 |
-| 静态审计 | `hosttests/cases/test_desktop_audit.c` | 禁颜色字面量、禁裸字号、禁手绘 primitive、禁直开设备、禁私有头、禁窗口装饰标识 |
+| 令牌 / 主题 | `hosttests/cases/test_gui_integration_suite.c`（theme / theme-apply 组） | 令牌取值、非法枚举、五类交互状态 |
+| 状态机 | `hosttests/cases/test_desktop_suite.c`（状态机组） | 迁移集合穷举 |
+| 外壳与像素 | `hosttests/cases/test_desktop_suite.c`（外壳与像素组） | 表面像素、四个应用逐一启动 / 全屏 / 退出、终端消费字符、退出后焦点仍可导航 |
+| 光标与壁纸 | `tools/tests/test_cursor_icon.py`、`hosttests/cases/test_desktop_suite.c`、`qemutests/gui_desktop_test.py` | 生成物与生成器一致（`--check`）、五种壁纸映射逐一钉住、QEMU 截图里壁纸是 `#D8D2E4` 且屏幕中心能看到深色箭头光标 |
+| 静态审计 | `hosttests/cases/test_desktop_suite.c`（静态审计组） | 禁颜色字面量、禁裸字号、禁手绘 primitive、禁直开设备、禁私有头、禁窗口装饰标识 |
 | QEMU 端到端 | `qemutests/gui_desktop_test.py`（`SUITE=gui-desktop`） | 冒烟、桌面接管显示、真实 PS/2 按键启动应用并返回、杀掉桌面后 guest 仍存活；SMP 1/2 |
 | 门禁收尾 | `qemutests/test_gui_desktop_runner.py` | 收尾必须真的杀掉 QEMU；信号路径必须杀掉进程组；子进程随父进程而死（PDEATHSIG） |
 

@@ -1,5 +1,5 @@
 /* hosttests/data/scan_cases.h — the scanf behaviour table shared by the
- * T12 test (hosttests/cases/test_libc_scan.c, linked against the OS01
+ * T12 test (hosttests/cases/test_libc_parse_suite.c, linked against the OS01
  * libc) and the standalone glibc oracle (hosttests/oracle/scanf_oracle.c,
  * compiled with NO OS01 include paths).
  *
@@ -159,7 +159,7 @@ static const struct scan_case scan_cases[] = {
     /* NOTE: a %c whose width exceeds the remaining input is NOT listed
      * here: glibc does not fix that answer across versions (2.39
      * returns 1, 2.42 returns -1).  OS01's strict answer is asserted
-     * directly in test_libc_scan.c instead. */
+     * directly in test_libc_parse_suite.c instead. */
 };
 
 #define SCAN_CASE_COUNT ((int)(sizeof(scan_cases) / sizeof(scan_cases[0])))

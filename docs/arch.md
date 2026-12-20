@@ -209,6 +209,7 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 | `OS01_HAS_PCI` | 1 | 1 | 2026-11-27 PCIe 一期闭环；**2026-11-28 xHCI / Bochs Display 走 PCIe 接入** |
 | `OS01_HAS_NET` | 1 | **1（产品）/ 0（自测）** | 产品内核 `-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`（`kernel/arch/aarch64/make.config:52` + `kernel/Makefile` 网络源表），13 项 native socket syscall（52–64）随门开放；精简自测变体仍为 0，52–64 无 handler、真实 SVC 返回 `-ENOSYS`。QEMU `virt` 默认启用 modern virtio-mmio 网卡与 SSH 端口转发（`AARCH64_NET=on`，`hostfwd=tcp:127.0.0.1:2222-:22`，可传 `AARCH64_NET=off` 关闭）；`/proc/netstat` 暴露 IRQ / 轮询唤醒归因。**2026-12-09 新增 RPi 5 板载千兆网卡驱动**（架构中立 `kernel/driver/cadence_gem.c` + aarch64 侧 `kernel/arch/aarch64/driver/rp1_eth.c`）；**2026-12-11 新增 Dragon Q8B PCIe 网卡驱动**（架构中立 XGMAC 核心 `kernel/driver/dwxgmac.c` + `kernel/driver/tc956x_net.c`），见 [`driver/driver.md`](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) 与 [`driver/driver.md`](driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11) |
 | `OS01_HAS_USB` | 1 | 1 | **2026-11-29 翻门**：仅门控 `usb_devfs` 的延迟发布器 initcall（`kernel/driver/usb_devfs.c`，在 `fs_boot_prepare()` 中由 `devfs_publish_deferred()` 自动刷出）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
+| `OS01_HAS_INTR_FAULT_PROBE` | 1 | 0 | 破坏性 x86 中断派发探针（`kernel/arch/x86_64/intr/fault_probe.c`，仅 `KERNEL_SELFTEST=1` 的 x86_64 构建链接）。`kernel/core/main.c` 以此门包裹 `x86.intr_fault.*` failpoint 调用点，不在架构中立代码里直接判断 `__x86_64__`；aarch64 自测变体不编译这些调用点，注入 `x86.intr_fault.*` 在其上无效 |
 
 ### 缺口 1：PCIe 总线二期与设备生态
 

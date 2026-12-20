@@ -1,7 +1,7 @@
 /*
  * test/mock/brk/brk_stubs.h — Stubs that let the production
  * kernel/memory/vma.c compile and run for the brk-page ownership
- * test (hosttests/cases/test_brk_pages.c).
+ * test (hosttests/cases/test_brk_suite.c).
  *
  * What is stubbed (and why):
  *   - alloc_4k_page / free_4k_page: 4 KiB-aligned host-heap pool

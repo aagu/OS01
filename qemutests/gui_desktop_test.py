@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """OS01 GUI-3 Material 桌面的 QEMU 端到端门禁。
 
-宿主侧的像素契约在 ``hosttests/cases/test_desktop_shell.c`` 里；那里用
+宿主侧的像素契约在 ``hosttests/cases/test_desktop_suite.c`` 里；那里用
 真实 LVGL + 真实离屏平台跑，但跑在宿主机上。这里补上**只能在真机上证伪**
 的部分：
 

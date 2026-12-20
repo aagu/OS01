@@ -442,7 +442,7 @@ Brief Step 3 要求新增 QEMU 子模式 `MODE=ipc-noready` 验证「shootdown �
 就绪者、未就绪 AP 的 gen 不变」。经评估 `mk/components/run.mk` 新增模式的
 改版成本（prep/run helper 对 + image 变体 + harness parser）与收益不成
 比例——该行为本质是 `tlb_shootdown` 的目标集过滤逻辑，已在 hosttest 层
-覆盖：`test_tlb_serial_protocol.c` 新增
+覆盖：`test_tlb_protocol_suite.c`（原 `test_tlb_serial_protocol.c`）的
 `case_unready_gen_defers_until_ready`（online 但 `ipi_ready=0` 的 AP
 gen 不变 → 发布 ready → 下一次 shootdown gen 恰 +1 → 再一次再 +1），
 连同既有的 `case_mask_excludes_unready_offline_self`。QEMU 侧由
@@ -619,7 +619,7 @@ aarch64 侧集中在 `kernel/arch/aarch64/memory/user_vm_policy.c`。
 ### 测试
 
 - 宿主：`test_user_resident.c`（记账与释放）、`test_process_image_lifecycle.c`（生命周期快照）、
-  `test_monitor_procfs.c`（status 字段）、`test_monitor_{collect,model,render}.c`
-  （缺字段 / 零值 / 溢出 / 窄终端）。
+  `test_procfs_suite.c`（status 字段，原 `test_monitor_procfs.c`）、`test_monitor_user_suite.c`
+  （缺字段 / 零值 / 溢出 / 窄终端，原 `test_monitor_{collect,model,render}.c`）。
 - systest（`user/systest/test_mem.c:2774` 的 `proc_status_vmrss`）：触页 +16 kB、`PROT_NONE` 保留、
   fork + COW 父子各计一次、僵尸报 0、exec 换映像归零、共享页 `munmap` 后 -4 kB。

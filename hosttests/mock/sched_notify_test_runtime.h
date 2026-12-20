@@ -20,7 +20,7 @@
  *     core/assert.h and intr/ipi.h via their guards and provides the
  *     surface below.  The REAL <arch/sched.h> facade header is small
  *     and host-safe: it is NOT skipped.
- *   - TEST TU (test_sched_notify.c and the two backend mini-TUs):
+ *   - TEST TU (test_sched_notify_suite.c, formerly test_sched_notify.c and the two backend mini-TUs):
  *     FRAMEWORK_INC preincludes test_platform.h FIRST (defining
  *     TEST_PLATFORM_H); this header then DEFINES the whole control/spy
  *     layer.  Exactly one test TU is linked per binary.

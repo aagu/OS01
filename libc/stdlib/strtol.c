@@ -2,7 +2,7 @@
 // the long/unsigned-long spellings.
 //
 // What the previous implementation got wrong, and what the core now
-// does instead (each item is pinned by test_libc_integer.c):
+// does instead (each item is pinned by test_libc_parse_suite.c):
 //   - strtoul("-1") returned 1: the sign was parsed but never applied.
 //     Unsigned wrapping is the POSIX answer: strtoul("-1") == ULONG_MAX.
 //   - LONG_MIN saturated via -(LONG_MAX)-1 arithmetic on a signed long

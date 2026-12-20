@@ -27,12 +27,12 @@ append）外加 shutdown（由 guest 的 nettest 用例验收）—— 详见验
 | shutdown | T4 | `shutdown` 接真实 syscall | `test_libc_shutdown`（3 例） | `fa26649f` |
 | stream | T5 | `feof`/`ferror`/`clearerr`/`ungetc`（含 unlocked 版）与标准流生命周期 | `test_libc_stream_state`（13 例 / 324 断言） | `cec5e02c` |
 | append | T6 | 内核真实 `O_APPEND` 原子追加（跨独立 fd/节点） | `test_vfs_append`（9 例） | `8f1f00d6` |
-| io | T7 | `fopen`/`fdopen`/`fclose`/`fread`/`fwrite` + 真实 `fcntl` | `test_libc_stdio_io`（13 例） | `df385814` |
-| line | T8 | `fgetc`/`getc`/`putc`/`fileno`/`fgets`/`getdelim`/`getline`（含 unlocked 版） | `test_libc_line`（11 例） | `3fd09345`、`a37cd43f` |
-| format | T9 | `dprintf`/`vdprintf`/`asprintf` + `fseek`/`fseeko`/`ftell`/`ftello`/`rewind`/`freopen` | `test_libc_stdio_format`（10 例） | `286b95d2`、`a37cd43f` |
-| integer | T10 | `strtol`/`strtoul`/`strtoll`/`strtoull`/`atoi`/`atol`/`atoll`/`strtoimax`/`strtoumax` | `test_libc_integer`（7 例） | `606fc3c0` |
-| float | T11 | `strtod`/`strtof`/`strtold`/`atof`（按目标精度） | `test_libc_float_parse`（3 例） | `7815e7ac` |
-| scan | T12 | `sscanf`/`vsscanf`（宽度、长度修饰符、`%n`、扫描集） | `test_libc_scan`（13 例） | `825141c2`、`1d0ebc97` |
+| io | T7 | `fopen`/`fdopen`/`fclose`/`fread`/`fwrite` + 真实 `fcntl` | `test_libc_stream_suite`（io 组 13 例） | `df385814` |
+| line | T8 | `fgetc`/`getc`/`putc`/`fileno`/`fgets`/`getdelim`/`getline`（含 unlocked 版） | `test_libc_stream_suite`（line 组 11 例） | `3fd09345`、`a37cd43f` |
+| format | T9 | `dprintf`/`vdprintf`/`asprintf` + `fseek`/`fseeko`/`ftell`/`ftello`/`rewind`/`freopen` | `test_libc_stream_suite`（format 组 10 例） | `286b95d2`、`a37cd43f` |
+| integer | T10 | `strtol`/`strtoul`/`strtoll`/`strtoull`/`atoi`/`atol`/`atoll`/`strtoimax`/`strtoumax` | `test_libc_parse_suite`（integer 组 8 例） | `606fc3c0` |
+| float | T11 | `strtod`/`strtof`/`strtold`/`atof`（按目标精度） | `test_libc_parse_suite`（float 组 4 例） | `7815e7ac` |
+| scan | T12 | `sscanf`/`vsscanf`（宽度、长度修饰符、`%n`、扫描集） | `test_libc_parse_suite`（scan 组 13 例） | `825141c2`、`1d0ebc97` |
 | time | T13 | `gmtime`/`localtime`/`_r`、`mktime`、`strftime`、`strptime`、`asctime`/`ctime`/`_r`、`tzset`、`timegm`、`difftime`、`clock` | `test_libc_time`（10 例） | `4dcf0693`、`b7c33ba6` |
 | path | T14 | `realpath` + `execl`/`execlp`/`execle`（`execvp` 的 PATH 搜索） | `test_libc_path`（24 例） | `7aeb732a`、`5f2d8936`、`77061c8d` |
 | dir | T15 | `opendir`/`readdir`/`closedir`/`dirfd`/`fdopendir`/`scandir`/`alphasort` | `test_libc_dir`（19 例） | `785e676f`、`22d2d5c3` |

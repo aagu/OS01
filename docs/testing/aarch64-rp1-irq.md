@@ -14,6 +14,8 @@ Branch: `feat/aarch64-rp1-irq`
 - `make PROFILE=x86_64-clang test-aarch64-rp1-irq-host CASE=console`: PASS (`test_aarch64_rp1_console` 28/28, `OS01_SELFTEST` compile check clean)
 - `make PROFILE=x86_64-clang check-test-catalog test-host test-static`: PASS
 
+> **2026-12-20 更新**：`test_aarch64_bcm2712_mip`、`test_aarch64_bcm2712_mip_msi` 与 `test_aarch64_rp1_irq` 已聚合为 `test_rp1_mip_suite`（TEST-2 宿主套件合并）。`CASE=mip` 与 `CASE=irq` 两个入口仍然可用，现在运行的都是该套件；上面的计数是 2026-11-28 当时的结果。
+
 ## 2. QEMU `qemu-virt` Regression (PASS)
 
 - `make PROFILE=aarch64-clang AARCH64_PLATFORM=qemu-virt test-aarch64 MODE=gic-spi`: PASS

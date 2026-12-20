@@ -10,7 +10,7 @@
  *
  * The rule lives in this header so that the guest probe
  * (user/test_gui_input/test_gui_input.c) and the host test
- * (hosttests/cases/test_gui_input_nonce.c) exercise the SAME code.
+ * (the nonce part of hosttests/cases/test_gui_input_suite.c) exercise the SAME code.
  *
  * The header is deliberately dependency-free (no LVGL, no libgui) so that
  * it can be compiled for the host as well as for the target.

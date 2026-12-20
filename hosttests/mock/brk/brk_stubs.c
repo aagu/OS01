@@ -1,6 +1,6 @@
 /*
  * test/mock/brk/brk_stubs.c — Stub implementations for the brk-
- * page ownership test (hosttests/cases/test_brk_pages.c).
+ * page ownership test (hosttests/cases/test_brk_suite.c).
  *
  * Strategy C (Hybrid): the test compiles the REAL
  * kernel/memory/vma.c so mm_set_brk is exercised against observable

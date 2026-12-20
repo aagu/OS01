@@ -1632,14 +1632,18 @@ def audit_host_fixture_contract(
             "host fixture contract: hosttests/mk/gui.mk still references LVGL archive or sources"
         )
 
-    # (b) the mock fixture and the native integration fixture use separate object dirs
+    # (b) the input fixtures keep an isolated object directory.  Since the
+    #     HOST_CASE aggregation the mock fixture and the native integration
+    #     fixture are one suite (test_gui_input_suite) built in GUI_INPUT_DIR;
+    #     the pre-aggregation GUI_INPUT_LVGL_DIR is optional, but must never
+    #     collapse into GUI_INPUT_DIR while it is declared.
     mock_dir = re.search(r"^\s*GUI_INPUT_DIR\s*:?=\s*(\S+)", text, re.M)
     real_dir = re.search(r"^\s*GUI_INPUT_LVGL_DIR\s*:?=\s*(\S+)", text, re.M)
-    if not mock_dir or not real_dir:
+    if not mock_dir:
         errors.append(
-            "host fixture contract: GUI_INPUT_DIR / GUI_INPUT_LVGL_DIR are not both declared"
+            "host fixture contract: GUI_INPUT_DIR is not declared"
         )
-    elif mock_dir.group(1) == real_dir.group(1):
+    elif real_dir and mock_dir.group(1) == real_dir.group(1):
         errors.append(
             "host fixture contract: the input-platform mock fixture and the "
             "native integration fixture share the object directory "
@@ -1850,7 +1854,8 @@ def audit_gui_input_probe_nonce(
     """Compile-time proof that the probe's nonce rule is published.
 
     The nonce rule lives in its own header because the host test
-    (hosttests/cases/test_gui_input_nonce.c) compiles the REAL rule.
+    (the nonce part of hosttests/cases/test_gui_input_suite.c) compiles the
+    REAL rule.
     An independent translation unit includes the header and uses the two
     entry points and the length limit: a successful compile proves that
     the symbols and the macro exist and that an outside consumer can
@@ -2663,17 +2668,21 @@ def _generation_snapshots(
 def _incremental_paths(
     repo_root: Path, build_dir: Path, header_name: str = "gui_input.h"
 ) -> dict[str, Path]:
+    # Each entry is the ELF that `make test-gui-host CASE=<case>` relinks for
+    # that header (the _touch_check_hdr call sites in mk/components/test-static.mk);
+    # the touch phase asserts this file was relinked, so a name that no longer
+    # exists silently disables the check.
     consumer_fixtures = {
-        "gui_input.h": "test_gui_input_decode.elf",
-        "gui_widget.h": "test_gui_widget.elf",
-        "gui_layout.h": "test_gui_widget_layout.elf",
-        "gui_event.h": "test_gui_widget_event.elf",
-        "gui_focus.h": "test_gui_focus.elf",
+        "gui_input.h": "test_gui_input_suite.elf",
+        "gui_widget.h": "test_gui_widget_suite.elf",
+        "gui_layout.h": "test_gui_widget_suite.elf",
+        "gui_event.h": "test_gui_widget_suite.elf",
+        "gui_focus.h": "test_gui_widget_suite.elf",
         # D02: the published PS/2 decoder header — its consumer is the
         # input-decode fixture, which compiles against the public path.
-        "gui_input_ps2.h": "test_gui_input_decode.elf",
+        "gui_input_ps2.h": "test_gui_input_suite.elf",
     }
-    fixture_name = consumer_fixtures.get(header_name, "test_gui_input_decode.elf")
+    fixture_name = consumer_fixtures.get(header_name, "test_gui_input_suite.elf")
     return {
         "obj_root": build_dir / "libgui" / "obj",
         "archive": build_dir / "libgui" / "lib" / "libgui.a",

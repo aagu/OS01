@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 // Terminal core — VT100 screen model + CSI parser, pure logic.
-// No fb/OS/IO dependencies — host-testable (test/cases/test_terminal_core.c).
+// No fb/OS/IO dependencies — host-testable (hosttests/cases/test_terminal_suite.c).
 //
 // terminal.elf drives: feed bytes → term_core_input() → render dirty cells
 // via term_core_is_dirty()/term_core_clear_dirty() + term_core_screen().

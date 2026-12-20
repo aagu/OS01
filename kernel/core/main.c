@@ -32,7 +32,7 @@ _Static_assert(sizeof(struct boot_context) == BOOT_CONTEXT_SIZE,
 #include <init/userspace.h>   // kernel_start_userspace
 #endif
 
-#if defined(OS01_SELFTEST) && defined(__x86_64__)
+#if defined(OS01_SELFTEST) && OS01_HAS_INTR_FAULT_PROBE
 #include <selftest/ktest.h>
 #include <arch/x86_64/intr_fault_probe.h>   // x86_intr_fault_probe_run
 #endif
@@ -121,7 +121,7 @@ int kernel_main(const struct boot_context *bootctx)
     // ═══ 5.2. Seed the CSPRNG pool ════════════════════════════
     random_init(arch_boot_context_virt(bootctx));
 
-#if defined(OS01_SELFTEST) && defined(__x86_64__)
+#if defined(OS01_SELFTEST) && OS01_HAS_INTR_FAULT_PROBE
     if (KTEST_FAILPOINT("x86.intr_fault.bp") ||
         KTEST_FAILPOINT("x86.intr_fault.nmi") ||
         KTEST_FAILPOINT("x86.intr_fault.trace_read") ||
