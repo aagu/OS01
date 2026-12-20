@@ -969,7 +969,8 @@ def read_release(repo: Path) -> dict[str, Any]:
 
     path = repo / "release.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        with path.open("r", encoding="utf-8") as fp:
+            data = json.load(fp)
     except (OSError, ValueError) as exc:
         raise FormatError(f"cannot read {path}: {exc}") from exc
     if not isinstance(data, dict) or data.get("format") != 2:
