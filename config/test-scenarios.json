@@ -6658,8 +6658,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_environ.c",
-        "selector": "test_libc_environ",
+        "source": "hosttests/cases/test_libc_env_shutdown_suite.c",
+        "selector": "test_libc_env_shutdown_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [
@@ -6692,8 +6692,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_shutdown.c",
-        "selector": "test_libc_shutdown",
+        "source": "hosttests/cases/test_libc_env_shutdown_suite.c",
+        "selector": "test_libc_env_shutdown_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [

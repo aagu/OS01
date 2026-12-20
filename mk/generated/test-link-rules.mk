@@ -672,11 +672,11 @@ $(TEST_BLD)/test_libc_dir.o: $(TEST_CASES)/test_libc_dir.c
 $(TEST_BLD)/test_libc_dir.elf: $(TEST_BLD)/test_libc_dir.o $(LINK_GROUP_libc-dir)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-dir) -o $@ $^
 
-$(TEST_BLD)/test_libc_environ.o: $(TEST_CASES)/test_libc_environ.c
+$(TEST_BLD)/test_libc_env_shutdown_suite.o: $(TEST_CASES)/test_libc_env_shutdown_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-environ)),$(LINK_CFLAGS_libc-environ),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_libc_environ.elf: $(TEST_BLD)/test_libc_environ.o $(LINK_GROUP_libc-environ)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-environ) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-env-shutdown-suite)),$(LINK_CFLAGS_libc-env-shutdown-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_libc_env_shutdown_suite.elf: $(TEST_BLD)/test_libc_env_shutdown_suite.o $(LINK_GROUP_libc-env-shutdown-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_libc-env-shutdown-suite) -o $@ $^
 
 $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 	@mkdir -p $(TEST_BLD)
@@ -695,12 +695,6 @@ $(TEST_BLD)/test_libc_path.o: $(TEST_CASES)/test_libc_path.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-path)),$(LINK_CFLAGS_libc-path),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_libc_path.elf: $(TEST_BLD)/test_libc_path.o $(LINK_GROUP_libc-path)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-path) -o $@ $^
-
-$(TEST_BLD)/test_libc_shutdown.o: $(TEST_CASES)/test_libc_shutdown.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-shutdown)),$(LINK_CFLAGS_libc-shutdown),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_libc_shutdown.elf: $(TEST_BLD)/test_libc_shutdown.o $(LINK_GROUP_libc-shutdown)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-shutdown) -o $@ $^
 
 $(TEST_BLD)/test_libc_stdio_suite.o: $(TEST_CASES)/test_libc_stdio_suite.c
 	@mkdir -p $(TEST_BLD)

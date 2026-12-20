@@ -1,51 +1,14 @@
 /* @os01-test
- * id: test_libc_environ
+ * id: test_libc_env_shutdown_suite
  * layer: host
  * subsystem: libc
  * timing: strict
  * tier: nightly
- * link: libc-environ
+ * link: libc-env-shutdown-suite
  * scenarios: []
  */
-/*
- * hosttests/cases/test_libc_environ.c — OS01 libc completion, env group (T3).
- *
- * The env group checks the OS01 environment's CONTRACTS:
- *
- *   setenv_visible             a variable set with setenv() is visible to
- *                              getenv() right away, and it is in the public
- *                              `environ` array
- *   overwrite_and_remove       overwrite=0 keeps the old value, overwrite=1
- *                              replaces it, unsetenv() removes it, and
- *                              removing a variable that is not there is not
- *                              an error
- *   preserve_inherited         the inherited entries survive a mutation
- *   putenv_borrowed            putenv() borrows the caller's string: the
- *                              libc sees the change and never frees it
- *   invalid_name               an empty name, a name with '=' and a NULL
- *                              value are EINVAL, and the environment is
- *                              untouched
- *   duplicate_inherited_unset  unsetenv() removes EVERY entry with that
- *                              name, not just the first one
- *   many_entries               40 variables and a 1024 byte value survive
- *   clearenv_then_set          clearenv() empties the environment without
- *                              freeing the inherited block, and the
- *                              environment can be built again afterwards
- *   allocation_failure_preserves
- *                              a failed allocation leaves the environment
- *                              and the old value exactly as they were
- *
- * The binary links the REAL production environment module
- * (libc/stdlib/environ.c) under the `os01_` prefix (see hosttests/mk/
- * libc.mk), so a call in this file can never resolve to the host libc's
- * same-named implementation.
- *
- * The allocator is the one boundary that is replaced: the module
- * allocates its strings and its table through malloc/free/realloc, and
- * the test supplies a ledger for those three entry points so a chosen
- * allocation can be made to fail and so the test can see which strings
- * the libc owns.
- */
+/* Aggregated OS01 libc environment & shutdown wrapper host suite
+ * (consolidates test_libc_environ and test_libc_shutdown). */
 #include <errno.h>
 #include "test_framework.h"
 
@@ -468,20 +431,129 @@ TEST_FUNC(allocation_failure_preserves)
     env_case_end();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(setenv_visible),
-    TEST_ENTRY(overwrite_and_remove),
-    TEST_ENTRY(preserve_inherited),
-    TEST_ENTRY(putenv_borrowed),
-    TEST_ENTRY(invalid_name),
-    TEST_ENTRY(duplicate_inherited_unset),
-    TEST_ENTRY(many_entries),
-    TEST_ENTRY(clearenv_then_set),
-    TEST_ENTRY(allocation_failure_preserves),
-TEST_LIST_END
+/* ── Aggregated from test_libc_shutdown.c ── */
+#include <stdint.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
 
-int main(void)
+/* errno is a plain global in the OS01 libc; the host glibc does not
+ * export one, so the test provides it (the production object
+ * references it). */
+
+/* ── the syscall boundary ─────────────────────────────────────────
+ * The production wrapper calls SYS_shutdown through this hook.  The
+ * test records what was asked for and answers with whatever the case
+ * wants the kernel to answer. */
+static uint64_t sys_last_nr;
+static uint64_t sys_last_arg1;
+static uint64_t sys_last_arg2;
+static int      sys_call_count;
+static int64_t  sys_answer;
+
+static void sys_reset(int64_t answer)
 {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+    errno = 0;
+    sys_last_nr = 0;
+    sys_last_arg1 = 0;
+    sys_last_arg2 = 0;
+    sys_call_count = 0;
+    sys_answer = answer;
 }
+
+int64_t host_test_syscall(uint64_t nr, uint64_t arg1, uint64_t arg2, uint64_t arg3)
+{
+    (void)arg3;
+    sys_last_nr = nr;
+    sys_last_arg1 = arg1;
+    sys_last_arg2 = arg2;
+    sys_call_count++;
+    return sys_answer;
+}
+
+/* ── the cases ────────────────────────────────────────────────────── */
+
+TEST_FUNC(shutdown_forwards_args)
+{
+    sys_reset(0);
+
+    int rc = shutdown(7, SHUT_WR);
+    assert_eq(0, rc);
+    assert_eq(0, errno);
+
+    /* exactly one syscall, and it is the shutdown one */
+    assert_eq(1, sys_call_count);
+    assert_eq(SYS_shutdown, (int)sys_last_nr);
+    assert_eq(7, (int)sys_last_arg1);
+    assert_eq(SHUT_WR, (int)sys_last_arg2);
+
+    /* the other two directions travel the same way */
+    sys_reset(0);
+    assert_eq(0, shutdown(3, SHUT_RD));
+    assert_eq(1, sys_call_count);
+    assert_eq(3, (int)sys_last_arg1);
+    assert_eq(SHUT_RD, (int)sys_last_arg2);
+
+    sys_reset(0);
+    assert_eq(0, shutdown(4, SHUT_RDWR));
+    assert_eq(1, sys_call_count);
+    assert_eq(4, (int)sys_last_arg1);
+    assert_eq(SHUT_RDWR, (int)sys_last_arg2);
+}
+
+TEST_FUNC(shutdown_errno)
+{
+    /* the kernel's -EBADF (a closed or unknown fd) */
+    sys_reset(-EBADF);
+    errno = 0;
+
+    int rc = shutdown(9, SHUT_RDWR);
+    assert_eq(-1, rc);
+    assert_eq(EBADF, errno);
+    assert_eq(1, sys_call_count);
+    assert_eq(SYS_shutdown, (int)sys_last_nr);
+    assert_eq(9, (int)sys_last_arg1);
+
+    /* the kernel's -ENOTCONN (a socket that is not connected) */
+    sys_reset(-ENOTCONN);
+    errno = 0;
+    rc = shutdown(9, SHUT_WR);
+    assert_eq(-1, rc);
+    assert_eq(ENOTCONN, errno);
+}
+
+TEST_FUNC(shutdown_invalid_how)
+{
+    /* The kernel maps every `how` it does not know to "neither
+     * direction" (kernel/net/socket.c: do_shutdown), so an invalid
+     * value would be accepted there.  The wrapper rejects it first. */
+    sys_reset(0);
+    errno = 0;
+
+    int rc = shutdown(5, 99);
+    assert_eq(-1, rc);
+    assert_eq(EINVAL, errno);
+    /* no syscall was issued at all */
+    assert_eq(0, sys_call_count);
+
+    /* a negative `how` is invalid too */
+    errno = 0;
+    rc = shutdown(5, -1);
+    assert_eq(-1, rc);
+    assert_eq(EINVAL, errno);
+    assert_eq(0, sys_call_count);
+}
+
+HOST_CASE(libc_env_shutdown_suite, setenv_visible, NULL, setenv_visible, NULL);
+HOST_CASE(libc_env_shutdown_suite, overwrite_and_remove, NULL, overwrite_and_remove, NULL);
+HOST_CASE(libc_env_shutdown_suite, preserve_inherited, NULL, preserve_inherited, NULL);
+HOST_CASE(libc_env_shutdown_suite, putenv_borrowed, NULL, putenv_borrowed, NULL);
+HOST_CASE(libc_env_shutdown_suite, invalid_name, NULL, invalid_name, NULL);
+HOST_CASE(libc_env_shutdown_suite, duplicate_inherited_unset, NULL, duplicate_inherited_unset, NULL);
+HOST_CASE(libc_env_shutdown_suite, many_entries, NULL, many_entries, NULL);
+HOST_CASE(libc_env_shutdown_suite, clearenv_then_set, NULL, clearenv_then_set, NULL);
+HOST_CASE(libc_env_shutdown_suite, allocation_failure_preserves, NULL, allocation_failure_preserves, NULL);
+HOST_CASE(libc_env_shutdown_suite, shutdown_forwards_args, NULL, shutdown_forwards_args, NULL);
+HOST_CASE(libc_env_shutdown_suite, shutdown_errno, NULL, shutdown_errno, NULL);
+HOST_CASE(libc_env_shutdown_suite, shutdown_invalid_how, NULL, shutdown_invalid_how, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

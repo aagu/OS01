@@ -266,13 +266,10 @@ $(OS01_LIBC_ENV_DIR)/%.o: $(LIBC_SRC)/stdlib/%.c
 		$(OS01_LIBC_ENV_ALLOC_DEFS) $(LIBC_INC) -c $< -o $@
 
 
-# test_libc_environ — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-environ = $(HOST_CFLAGS) $(OS01_LIBC_ENV_PREFIX_DEFS)  $(LIBC_INC)
-LINK_GROUP_libc-environ = $(OS01_LIBC_ENV_OBJS)
 
 
 .PHONY: test-libc-environ
-test-libc-environ: $(TEST_BLD)/test_libc_environ.elf
+test-libc-environ: $(TEST_BLD)/test_libc_env_shutdown_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
@@ -298,13 +295,13 @@ $(OS01_LIBC_SHUTDOWN_DIR)/%.o: $(LIBC_SRC)/unistd/%.c
 	$(HOST_CC) $(HOST_CFLAGS) $(OS01_LIBC_SHUTDOWN_PREFIX_DEFS) $(LIBC_INC) -c $< -o $@
 
 
-# test_libc_shutdown — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-shutdown = $(HOST_CFLAGS) $(OS01_LIBC_SHUTDOWN_PREFIX_DEFS)  $(LIBC_INC)
-LINK_GROUP_libc-shutdown = $(OS01_LIBC_SHUTDOWN_OBJS)
+# Aggregated libc environ + shutdown suite (@os01-test link: libc-env-shutdown-suite)
+LINK_CFLAGS_libc-env-shutdown-suite = $(HOST_CFLAGS) $(OS01_LIBC_ENV_PREFIX_DEFS) $(OS01_LIBC_SHUTDOWN_PREFIX_DEFS) $(LIBC_INC)
+LINK_GROUP_libc-env-shutdown-suite = $(OS01_LIBC_ENV_OBJS) $(OS01_LIBC_SHUTDOWN_OBJS)
 
 
 .PHONY: test-libc-shutdown
-test-libc-shutdown: $(TEST_BLD)/test_libc_shutdown.elf
+test-libc-shutdown: $(TEST_BLD)/test_libc_env_shutdown_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
