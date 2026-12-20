@@ -1,6 +1,13 @@
 ROOT_MAKEFILE := $(abspath $(lastword $(MAKEFILE_LIST)))
 base := $(patsubst %/,%,$(dir $(ROOT_MAKEFILE)))
 
+# Lightweight governance branch: skip product profile/component loading when
+# every requested goal is a debt governance entry point.
+_DEBT_GOALS := check-debt report-debt
+_DEBT_ONLY := $(if $(MAKECMDGOALS),$(if $(filter-out $(_DEBT_GOALS),$(MAKECMDGOALS)),,1))
+include $(base)/mk/debt.mk
+ifneq ($(_DEBT_ONLY),1)
+
 # D05: Do not export or expand Doom asset variables across recursive makes or early shells
 unexport DOOM_IWAD DOOM_IWAD_SHA256 DOOM_IWAD_LICENSE DOOM_IWAD_SOURCE
 
@@ -141,3 +148,4 @@ wm-viewer: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/lz4.
 
 wm-viewer-headless: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/lz4.stamp)
 	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) PROFILE=$(PROFILE) headless
+endif
