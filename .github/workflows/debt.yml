@@ -28,14 +28,20 @@ jobs:
         run: make report-debt DEBT_OUTPUT=build/debt
 
       - name: Append report summary
-        if: always() && hashFiles('build/debt/report.md') != ''
-        run: cat build/debt/report.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+        run: |
+          if [ -f build/debt/report.md ]; then
+            cat build/debt/report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Debt report markdown was not generated." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload debt report artifacts
-        if: always() && (hashFiles('build/debt/report.md') != '' || hashFiles('build/debt/report.json') != '')
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: debt-report-${{ github.sha }}
+          if-no-files-found: warn
           path: |
             build/debt/report.md
             build/debt/report.json
