@@ -666,6 +666,113 @@ static void test_elf_validate_truncated(void) {
 }
 
 
+/* ── Aggregated from test_canon.c ── */
+#include <tty/canon.h>
+#include <string.h>
+#include <stdlib.h>
+
+#define RING_SZ 16
+
+/* Simulated input ring (like tty ring: producer head, consumer tail) */
+static void canon_push(char *ring, int *head, char c)
+{
+    ring[*head] = c;
+    *head = (*head + 1) % RING_SZ;
+}
+
+TEST_FUNC(test_no_line_no_read) {
+    char ring[RING_SZ] = {0};
+    int head = 0, tail = 0;
+    canon_buf_t cb = {{0}, 0};
+
+    canon_push(ring, &head, 'a');
+    canon_push(ring, &head, 'b');
+    canon_accumulate(&cb, ring, &head, &tail, RING_SZ);
+    assert_eq(2, cb.len);
+
+    char buf[16];
+    assert_eq(0, canon_read(&cb, buf, sizeof(buf)));
+    assert_eq(2, cb.len);   /* incomplete line stays buffered */
+}
+
+TEST_FUNC(test_complete_line) {
+    char ring[RING_SZ] = {0};
+    int head = 0, tail = 0;
+    canon_buf_t cb = {{0}, 0};
+
+    canon_push(ring, &head, 'h');
+    canon_push(ring, &head, 'i');
+    canon_push(ring, &head, '\n');
+    canon_accumulate(&cb, ring, &head, &tail, RING_SZ);
+
+    char buf[16];
+    assert_eq(3, canon_read(&cb, buf, sizeof(buf)));
+    assert_mem_eq("hi\n", buf, 3);
+    assert_eq(0, cb.len);   /* drained */
+}
+
+TEST_FUNC(test_multiline_remainder) {
+    char ring[RING_SZ] = {0};
+    int head = 0, tail = 0;
+    canon_buf_t cb = {{0}, 0};
+
+    canon_push(ring, &head, 'a');
+    canon_push(ring, &head, '\n');
+    canon_push(ring, &head, 'b');          /* second line partial */
+    canon_accumulate(&cb, ring, &head, &tail, RING_SZ);
+
+    char buf[16];
+    assert_eq(2, canon_read(&cb, buf, sizeof(buf)));
+    assert_mem_eq("a\n", buf, 2);
+    assert_eq(2, tail);              /* 'b' still in the ring, not consumed */
+
+    assert_eq(0, canon_read(&cb, buf, sizeof(buf)));  /* canon empty — nothing */
+
+    canon_push(ring, &head, '\n');         /* complete the second line */
+    canon_accumulate(&cb, ring, &head, &tail, RING_SZ);
+    assert_eq(2, canon_read(&cb, buf, sizeof(buf)));
+    assert_mem_eq("b\n", buf, 2);
+}
+
+TEST_FUNC(test_short_user_buffer) {
+    char ring[RING_SZ] = {0};
+    int head = 0, tail = 0;
+    canon_buf_t cb = {{0}, 0};
+
+    canon_push(ring, &head, 'h');
+    canon_push(ring, &head, 'e');
+    canon_push(ring, &head, 'l');
+    canon_push(ring, &head, 'l');
+    canon_push(ring, &head, 'o');
+    canon_push(ring, &head, '\n');
+    canon_accumulate(&cb, ring, &head, &tail, RING_SZ);
+
+    char buf[3];
+    assert_eq(3, canon_read(&cb, buf, sizeof(buf)));
+    assert_mem_eq("hel", buf, 3);
+    assert_eq(3, cb.len);            /* remainder kept */
+
+    assert_eq(3, canon_read(&cb, buf, sizeof(buf)));
+    assert_mem_eq("lo\n", buf, 3);
+    assert_eq(0, cb.len);            /* drained */
+}
+
+TEST_FUNC(test_canon_buf_full) {
+    /* ring must be larger than the canon buffer to fill it */
+    #define BIG_RING (CANON_BUF_SIZE * 2)
+    char ring[BIG_RING] = {0};
+    int head = 0, tail = 0;
+    canon_buf_t cb = {{0}, 0};
+
+    for (int i = 0; i < CANON_BUF_SIZE + 10; i++) {
+        ring[head] = 'x';              /* no newline — fills canon buffer */
+        head = (head + 1) % BIG_RING;
+    }
+    canon_accumulate(&cb, ring, &head, &tail, BIG_RING);
+    assert_eq(CANON_BUF_SIZE, cb.len);
+    #undef BIG_RING
+}
+
 HOST_CASE(fs_basic_suite, test_vfs_case_insensitive, NULL, test_vfs_case_insensitive, NULL);
 HOST_CASE(fs_basic_suite, test_vfs_readdir_root, NULL, test_vfs_readdir_root, NULL);
 HOST_CASE(fs_basic_suite, test_vfs_read_file, NULL, test_vfs_read_file, NULL);
@@ -684,5 +791,11 @@ HOST_CASE(fs_basic_suite, test_elf_validate_bad_magic, NULL, test_elf_validate_b
 HOST_CASE(fs_basic_suite, test_elf_validate_not_64bit, NULL, test_elf_validate_not_64bit, NULL);
 HOST_CASE(fs_basic_suite, test_elf_validate_big_endian, NULL, test_elf_validate_big_endian, NULL);
 HOST_CASE(fs_basic_suite, test_elf_validate_truncated, NULL, test_elf_validate_truncated, NULL);
+
+HOST_CASE(fs_basic_suite, test_no_line_no_read, NULL, test_no_line_no_read, NULL);
+HOST_CASE(fs_basic_suite, test_complete_line, NULL, test_complete_line, NULL);
+HOST_CASE(fs_basic_suite, test_multiline_remainder, NULL, test_multiline_remainder, NULL);
+HOST_CASE(fs_basic_suite, test_short_user_buffer, NULL, test_short_user_buffer, NULL);
+HOST_CASE(fs_basic_suite, test_canon_buf_full, NULL, test_canon_buf_full, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

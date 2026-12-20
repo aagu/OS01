@@ -655,8 +655,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_canon.c",
-        "selector": "test_canon",
+        "source": "hosttests/cases/test_fs_basic_suite.c",
+        "selector": "test_fs_basic_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

@@ -64,7 +64,7 @@ test-vfs-append test-memfd-seals: $(TEST_BLD)/test_fs_memfd_append_suite.elf
 
 # Aggregated basic VFS, FAT32 & ELF validate suite
 LINK_CFLAGS_fs-basic-suite = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(KERNEL_INC) $(LIBC_INC)
-LINK_GROUP_fs-basic-suite := $(LIBC_OBJS) $(MOCK_OBJS)
+LINK_GROUP_fs-basic-suite := $(TEST_BLD)/canon.o $(LIBC_OBJS) $(MOCK_OBJS)
 
 # Full VFS mock infrastructure
 VFS_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
@@ -214,9 +214,6 @@ $(TEST_BLD)/canon.o: $(TESTS_DIR)/kernel/tty/canon.c
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) -c $< -o $@
 
 
-# test_canon — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_canon = $(HOST_CFLAGS)  $(LIBC_INC) $(KERNEL_INC)
-LINK_GROUP_canon = $(TEST_BLD)/canon.o
 
 
 # Poll test infrastructure

@@ -264,12 +264,6 @@ $(TEST_BLD)/test_brk_suite.o: $(TEST_CASES)/test_brk_suite.c
 $(TEST_BLD)/test_brk_suite.elf: $(TEST_BLD)/test_brk_suite.o $(LINK_GROUP_brk-suite) $(MOCK_PROFILE_mm-brk)
 	$(HOST_CC) $(LINK_LDFLAGS_brk-suite) -o $@ $^
 
-$(TEST_BLD)/test_canon.o: $(TEST_CASES)/test_canon.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_canon)),$(LINK_CFLAGS_canon),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_canon.elf: $(TEST_BLD)/test_canon.o $(LINK_GROUP_canon)
-	$(HOST_CC) $(LINK_LDFLAGS_canon) -o $@ $^
-
 $(TEST_BLD)/test_clocksource.o: $(TEST_CASES)/test_clocksource.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_clocksource)),$(LINK_CFLAGS_clocksource),$(HOST_CFLAGS)) -c $< -o $@
