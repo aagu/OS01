@@ -16,18 +16,12 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:  # noqa: E402
-    from qemutests.harness.process import ProcessSession
-except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
-
-try:  # noqa: E402
     from qemutests.harness.result import RunArchive
 except ImportError:  # pragma: no cover
     RunArchive = None  # type: ignore[assignment]
 
 from qemutests.boot_suite import write_suite_report as _shared_write_suite_report  # noqa: E402
-from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
-from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 
 SUITE = "exception-trace"
 CASE_READ = "read"
@@ -228,43 +222,42 @@ def _build_diagnostic_dtb(qemu: str, out_dtb: Path) -> None:
     sparse.unlink(missing_ok=True)
 
 
-def qemu_command(args, *, dtb_path: str | None = None,
-                 testchan_log: str | None = None, pvpanic: bool = False) -> list[str]:
+def build_profile(args, *, dtb_path: str | None = None) -> MachineProfile:
+    case_slug = str(args.case).replace("-", "_")
     if args.profile.startswith("x86_64"):
-        case_slug = str(args.case).replace("-", "_")
-        return build_qemu_x86(
-            qemu=str(args.qemu),
+        return MachineProfile(
+            arch="x86_64",
             firmware=str(args.firmware),
             image=str(args.image),
-            smp=1,
-            serial="stdio",
+            cpus=1,
+            memory="512",
             snapshot=True,
-            testchan_log=testchan_log,
-            pvpanic=pvpanic,
-            extra=[
-                "-no-reboot",
-                "-fw_cfg",
-                f"name=opt/os01/test,string=ktest.fault=x86.intr_fault.trace_{case_slug}",
-            ],
+            pvpanic=True,
+            fw_cfg_test=f"ktest.fault=x86.intr_fault.trace_{case_slug}",
+            kernel_elf=str(args.elf),
+            qemu_bin=str(args.qemu),
+            extra_qemu_args=["-no-reboot"],
         )
     cpus = 2 if dtb_path else 1
-    case_slug = str(args.case).replace("-", "_")
-    return build_qemu_aarch64(
+    return MachineProfile(
+        arch="aarch64",
         firmware=str(args.firmware),
         image=str(args.image),
         cpus=cpus,
-        dtb=dtb_path,
-        snapshot=True,
         memory="512",
-        qemu=str(args.qemu),
-        testchan_log=testchan_log,
-        pvpanic=pvpanic,
-        extra=[
-            "-no-reboot",
-            "-fw_cfg",
-            f"name=opt/os01/test,string=ktest.fault=aarch64.exception_trace.{case_slug}",
-        ],
+        snapshot=True,
+        pvpanic=True,
+        dtb=dtb_path,
+        fw_cfg_test=f"ktest.fault=aarch64.exception_trace.{case_slug}",
+        kernel_elf=str(args.elf),
+        qemu_bin=str(args.qemu),
+        extra_qemu_args=["-no-reboot"],
     )
+
+
+def qemu_command(args, *, dtb_path: str | None = None,
+                 run_dir: Path | None = None) -> list[str]:
+    return MachineSession(build_profile(args, dtb_path=dtb_path), run_dir=run_dir).build_command()
 
 
 def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
@@ -275,11 +268,7 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
         return 2
 
     is_real_session = (session_factory is None)
-    if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
-        print(f"[{SUITE}] ERROR: ProcessSession is unavailable")
-        return 2
+    factory = session_factory or MachineSession
 
     archive = None
     if getattr(args, "build_dir", None) and RunArchive is not None:
@@ -303,28 +292,23 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
             return 2
 
     dtb_path = None
-    if arch == "aarch64" and case == CASE_TASK and session_factory is ProcessSession:
+    if arch == "aarch64" and case == CASE_TASK and is_real_session:
         dtb_file = run_dir / "virt.dtb"
         _build_diagnostic_dtb(str(args.qemu), dtb_file)
         dtb_path = str(dtb_file)
 
-    testchan_log = run_dir / "testchan.log"
-    command = qemu_command(
-        args, dtb_path=dtb_path,
-        testchan_log=(str(testchan_log) if is_real_session else None),
-        pvpanic=is_real_session,
-    )
-
+    profile = build_profile(args, dtb_path=dtb_path)
     session = None
+    command: list[str] = []
     errors: list[str] = []
+    v2_errors: list[str] = []
     spawn_error = None
+    deadline = started + float(args.timeout)
     try:
-        session = session_factory(
-            argv=command, run_dir=run_dir, timeout_s=args.timeout
-        )
+        session = factory(profile, run_dir=run_dir)
+        if hasattr(session, "build_command"):
+            command = session.build_command()
         session.start()
-        deadline = session.deadline
-        seen = ""
 
         if case == CASE_READ:
             done_re = re.compile(
@@ -335,28 +319,35 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
         else:
             done_re = _BT_END_RE
 
-        def check_done(suffix: str) -> bool:
-            return done_re.search((seen + suffix).replace("\r", "")) is not None
+        def check_done(buf: str) -> bool:
+            return done_re.search(buf.replace("\r", "")) is not None
 
-        session.wait_for(check_done)
-        if session.timed_out:
+        _text, timed_out_wait = session.wait_serial(check_done, timeout=float(args.timeout))
+        if timed_out_wait:
             errors.append("timeout before completion marker")
         else:
             remaining = deadline - time.monotonic()
             if remaining > 0:
-                session.observe(min(OBSERVE_SECONDS, remaining))
+                session.observe_serial(min(OBSERVE_SECONDS, remaining))
         if time.monotonic() >= deadline:
             errors.append("overall deadline expired")
+
+        if hasattr(session, "finish_testchan"):
+            v2_res = session.finish_testchan()
+            for perr in v2_res.errors:
+                v2_errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+
+        pre_ok, _ = trace_evidence(
+            session.text, case=case, variant=variant, arch=arch, resume_addr=resume_addr
+        )
+        if (not pre_ok or errors or v2_errors or timed_out_wait) and hasattr(session, "capture_failure"):
+            session.capture_failure(f"exception_trace_{case}_failure")
     except Exception as exc:  # noqa: BLE001
         spawn_error = exc
     finally:
         if session is not None:
             try:
                 session.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                session.close()
             except Exception:  # noqa: BLE001
                 pass
 
@@ -376,7 +367,7 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
             status="ERROR",
             runner_exit_code=2,
             errors=[f"spawn error: {spawn_error}"],
-            cpu=1,
+            cpu=profile.cpus,
             firmware=args.firmware,
             image=args.image,
         )
@@ -386,15 +377,11 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
         text, case=case, variant=variant, arch=arch, resume_addr=resume_addr
     )
     errors.extend(ev_errors)
+    errors.extend(v2_errors)
     if not stopped_by_runner and not timed_out:
         errors.append("QEMU exited on its own before runner stop")
 
     passed = ev_ok and not errors and not timed_out and stopped_by_runner
-    if is_real_session and testchan_log.exists():
-        v2_res = TestChanReader(testchan_log).finish()
-        for perr in v2_res.errors:
-            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
-            passed = False
     status = "PASS" if passed else "FAIL"
     exit_code = 0 if passed else 1
 
@@ -426,7 +413,7 @@ def run_case(args, *, session_factory=None, symbol_resolver=None) -> int:
         status=status,
         runner_exit_code=exit_code,
         errors=errors,
-        cpu=1,
+        cpu=profile.cpus,
         firmware=args.firmware,
         image=args.image,
     )

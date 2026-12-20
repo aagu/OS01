@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import tempfile
-import time
 import unittest
 from types import SimpleNamespace
 
 from qemutests import exception_trace
+from qemutests.harness.proto_v2 import TestChanResult
 
 TEST_MANIFEST = {
     "id": "test_exception_trace_runner",
@@ -20,27 +20,36 @@ TEST_MANIFEST = {
 }
 
 
-class _FakeSession:
-    def __init__(self, *, text: str, timed_out: bool = False, stopped_by_runner: bool = True):
+class _FakeMachineSession:
+    def __init__(self, profile, run_dir=None, *, text: str, timed_out: bool = False, stopped_by_runner: bool = True):
+        self.profile = profile
+        self.run_dir = run_dir
         self.text = text
         self.timed_out = timed_out
         self.stopped_by_runner = stopped_by_runner
         self.returncode = None if stopped_by_runner else 0
-        self.deadline = time.monotonic() + 30.0
+        self.captured_reasons: list[str] = []
+
+    def build_command(self) -> list[str]:
+        return [self.profile.qemu_bin or "qemu", "-fw_cfg", f"name=opt/os01/test,string={self.profile.fw_cfg_test}"]
 
     def start(self) -> None:
         pass
 
-    def wait_for(self, pred) -> None:
+    def wait_serial(self, pred, *, timeout: float = 60.0, poll: float = 0.05) -> tuple[str, bool]:
         pred(self.text)
+        return self.text, self.timed_out
 
-    def observe(self, _secs: float) -> None:
-        pass
+    def observe_serial(self, _secs: float) -> str:
+        return self.text
+
+    def finish_testchan(self) -> TestChanResult:
+        return TestChanResult()
+
+    def capture_failure(self, reason: str) -> None:
+        self.captured_reasons.append(reason)
 
     def stop(self) -> None:
-        pass
-
-    def close(self) -> None:
         pass
 
 
@@ -101,27 +110,32 @@ class ExceptionTraceTests(unittest.TestCase):
 
             rc_self_exit = exception_trace.run_case(
                 args,
-                session_factory=lambda **_kw: _FakeSession(
-                    text=good_log, timed_out=False, stopped_by_runner=False
+                session_factory=lambda profile, run_dir=None: _FakeMachineSession(
+                    profile, run_dir, text=good_log, timed_out=False, stopped_by_runner=False
                 ),
             )
             self.assertEqual(rc_self_exit, 1)
 
             rc_timeout = exception_trace.run_case(
                 args,
-                session_factory=lambda **_kw: _FakeSession(
-                    text="", timed_out=True, stopped_by_runner=True
+                session_factory=lambda profile, run_dir=None: _FakeMachineSession(
+                    profile, run_dir, text="", timed_out=True, stopped_by_runner=True
                 ),
             )
             self.assertEqual(rc_timeout, 1)
 
-            rc_ok = exception_trace.run_case(
-                args,
-                session_factory=lambda **_kw: _FakeSession(
-                    text=good_log, timed_out=False, stopped_by_runner=True
-                ),
-            )
+            seen_profiles = []
+            def _ok_factory(profile, run_dir=None):
+                seen_profiles.append(profile)
+                return _FakeMachineSession(
+                    profile, run_dir, text=good_log, timed_out=False, stopped_by_runner=True
+                )
+
+            rc_ok = exception_trace.run_case(args, session_factory=_ok_factory)
             self.assertEqual(rc_ok, 0)
+            self.assertEqual(len(seen_profiles), 1)
+            self.assertTrue(seen_profiles[0].pvpanic)
+            self.assertEqual(seen_profiles[0].fw_cfg_test, "ktest.fault=x86.intr_fault.trace_read")
 
     def test_bad_fp_evidence_requires_single_frame_matching_resume(self) -> None:
         resume = 0xFFFF800000105500
