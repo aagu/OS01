@@ -459,13 +459,8 @@ test_intr_standalone_suite: $(TEST_BLD)/test_intr_standalone_suite.elf
 
 # GIC clobber-probe
 
-# test_gic_probe — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_gic-probe = $(GIC_HOST_CFLAGS) $(GIC_MARKER_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_gic-probe = $(TEST_BLD)/gic_driver_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
-
-
 .PHONY: test_gic_probe
-test_gic_probe: $(TEST_BLD)/test_gic_probe.elf
+test_gic_probe: $(TEST_BLD)/test_aarch64_ipi_suite.elf
 	$<
 
 # ── BOOT-2 boot-irq-time host tests ─────────────────────────────

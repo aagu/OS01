@@ -4921,7 +4921,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [
-        "sched.p2.aarch64_resched_sgi"
+        "sched.p2.aarch64_resched_sgi",
+        "intr.gic.probe"
       ],
       "link": "aarch64-ipi-suite",
       "subcases": [
@@ -4943,7 +4944,9 @@
         "resched_duplicate_sgi_merges",
         "resched_spurious_no_eoi",
         "resched_ppi_eoi_once",
-        "resched_ppi_spurious_not_eoied"
+        "resched_ppi_spurious_not_eoied",
+        "gic_probe_send_sgi_self_sgi2_encoding",
+        "gic_probe_irq_probe_asm_produces_target"
       ],
       "source": "hosttests/cases/test_aarch64_ipi_suite.c",
       "subject": "aarch64-ipi-suite",
@@ -7602,20 +7605,6 @@
       "link": "gic-driver",
       "source": "hosttests/cases/test_gic_driver.c",
       "subject": "gic-driver",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_gic_probe",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "gic-probe",
-      "source": "hosttests/cases/test_gic_probe.c",
-      "subject": "gic-probe",
       "scope": "core",
       "requires": []
     },

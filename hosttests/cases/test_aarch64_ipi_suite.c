@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: aarch64-ipi-suite
- * scenarios: [sched.p2.aarch64_resched_sgi]
+ * scenarios: [sched.p2.aarch64_resched_sgi, intr.gic.probe]
  */
 /* Aggregated AArch64 IPI broadcast & GIC target probe host suite (13 cases). */
 #include <test_framework.h>
@@ -626,5 +626,95 @@ HOST_CASE(aarch64_ipi_suite, resched_duplicate_sgi_merges, NULL, suite_duplicate
 HOST_CASE(aarch64_ipi_suite, resched_spurious_no_eoi, NULL, suite_spurious_no_eoi, NULL);
 HOST_CASE(aarch64_ipi_suite, resched_ppi_eoi_once, NULL, suite_ppi_eoi_once, NULL);
 HOST_CASE(aarch64_ipi_suite, resched_ppi_spurious_not_eoied, NULL, suite_ppi_spurious_not_eoied, NULL);
+
+
+/* =========================================================================
+ * Folded from test_gic_probe.c: gic_clobber_probe encoding contract
+ * ========================================================================= */
+static void gic_probe_mock_reset(uint32_t typer_itlines)
+{
+    for (unsigned i = 0; i < 0x400; ++i) gicd_mock[i] = 0;
+    for (unsigned i = 0; i < 0x20; ++i) gicc_mock[i] = 0;
+    gicd_mock[0x004 / 4] = typer_itlines & 0x1fu;
+    gicd_mock[0x008 / 4] = 0x0200143b;          /* QEMU virt GICv2 IIDR */
+}
+
+static void suite_send_sgi_self_sgi2_encoding(void)
+{
+    gic_probe_mock_reset(2);
+    assert_eq(0, gic_dev_init(&dev, gicd_mock, gicc_mock));
+    gic_send_sgi(&dev, 2, 0, GICD_SGIR_FILTER_SELF);
+    uint32_t sgir = gicd_mock[M_GICD_SGIR / 4];
+    assert_eq((int)0x02000002, (int)sgir);
+    assert_eq(2, (int)(sgir & 0xfu));
+    assert_eq(2, (int)((sgir >> 24) & 0x3u));
+}
+
+static int gic_probe_slurp_file(const char *path, char **out_buf)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) { *out_buf = NULL; return -1; }
+    size_t cap = 4096, n = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) { fclose(fp); return -1; }
+    for (;;) {
+        if (n + 1024 > cap) {
+            size_t nc = cap * 2;
+            char *nb = (char *)realloc(buf, nc);
+            if (!nb) { free(buf); fclose(fp); return -1; }
+            buf = nb; cap = nc;
+        }
+        size_t got = fread(buf + n, 1, 1024, fp);
+        n += got;
+        if (got < 1024) break;
+    }
+    fclose(fp);
+    buf[n] = '\0';
+    *out_buf = buf;
+    return 0;
+}
+
+static void suite_irq_probe_asm_produces_target(void)
+{
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/kernel/arch/aarch64/intr/irq_probe.c",
+             OS01_KERNEL_SRC);
+    char *src = NULL;
+    int rc = gic_probe_slurp_file(path, &src);
+    if (rc != 0 || !src) {
+        printf("  [FAIL] irq_probe.c missing — expected file present "
+               "(Task 2.2 GREEN must create it)\n");
+        __test_stats.failed++; __test_stats.total++;
+        return;
+    }
+    bool has_sgi_imm = strstr(src, "#2") != NULL || strstr(src, "#0x2") != NULL;
+    bool has_self_filter = strstr(src, "lsl #24") != NULL
+                        || strstr(src, "lsl #16") != NULL;
+    bool buggy_literal = strstr(src, "x10, #0x200") != NULL
+                       && strstr(src, "#0x0002, lsl #16") != NULL;
+    if (buggy_literal) {
+        printf("  [FAIL] irq_probe.c asm contains the known-buggy literal\n");
+        __test_stats.failed++; __test_stats.total++;
+        free(src);
+        return;
+    }
+    if (!has_sgi_imm) {
+        printf("  [FAIL] irq_probe.c asm has no immediate matching SGI 2\n");
+        __test_stats.failed++; __test_stats.total++;
+        free(src);
+        return;
+    }
+    if (!has_self_filter) {
+        printf("  [FAIL] irq_probe.c asm has no lsl #24 or lsl #16 shift\n");
+        __test_stats.failed++; __test_stats.total++;
+        free(src);
+        return;
+    }
+    __test_stats.passed++; __test_stats.total++;
+    free(src);
+}
+
+HOST_CASE(aarch64_ipi_suite, gic_probe_send_sgi_self_sgi2_encoding, NULL, suite_send_sgi_self_sgi2_encoding, NULL);
+HOST_CASE(aarch64_ipi_suite, gic_probe_irq_probe_asm_produces_target, NULL, suite_irq_probe_asm_produces_target, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
