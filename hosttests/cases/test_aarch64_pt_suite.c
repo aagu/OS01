@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: aarch64-pt-suite
- * scenarios: [memory.aarch64.pt_split]
+ * scenarios: [memory.aarch64.pt_split, memory.asid.pool_reclaim]
  */
 /*
  * Aggregated aarch64 page-table suite combining:
@@ -2182,5 +2182,72 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_split_concurrent_split_returns_eagain, ensure_
 HOST_CASE(HOSTTEST_SUITE_ID, test_split_empty_slot_returns_enoent, ensure_kernel_window, test_split_empty_slot_returns_enoent, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_split_invalid_inputs_return_einval, ensure_kernel_window, test_split_invalid_inputs_return_einval, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_split_published_root_no_alloc_no_touch, ensure_kernel_window, test_split_published_root_no_alloc_no_touch, NULL);
+
+
+/* ==== Folded from test_aarch64_user_asid.c ==== */
+#include <arch/aarch64/user_asid.h>
+
+static bool g_in_tlbi_cb;
+static int g_tlbi_calls;
+static uint8_t g_tlbi_last_asid;
+static uint8_t g_alloc_during_tlbi;
+
+/* Strong override of the weak TLBI hook in user_asid.c. */
+void aarch64_asid_tlbi(uint8_t asid)
+{
+    g_tlbi_calls++;
+    g_tlbi_last_asid = asid;
+    if (g_in_tlbi_cb)
+        g_alloc_during_tlbi = aarch64_asid_alloc();
+}
+
+static void test_asid_pool_exhaust_and_reclaim_after_tlbi(void) {
+    bool seen[256];
+    uint8_t tags[255];
+    memset(seen, 0, sizeof(seen));
+
+    for (int i = 0; i < 255; i++) {
+        uint8_t tag = aarch64_asid_alloc();
+        assert_true(tag >= 1 && tag <= 255);
+        assert_false(seen[tag]);
+        seen[tag] = true;
+        tags[i] = tag;
+    }
+
+    /* 256th allocation must fall back to 0. */
+    assert_eq(0, (int)aarch64_asid_alloc());
+
+    /* Releasing tag 0 must be a no-op. */
+    g_tlbi_calls = 0;
+    g_in_tlbi_cb = false;
+    aarch64_asid_release(0);
+    assert_eq(0, g_tlbi_calls);
+    assert_eq(0, (int)aarch64_asid_alloc());
+
+    /* Release one non-zero tag; inside TLBI callback, alloc must still return 0. */
+    uint8_t target = tags[42];
+    g_tlbi_calls = 0;
+    g_tlbi_last_asid = 0;
+    g_alloc_during_tlbi = 0xff;
+    g_in_tlbi_cb = true;
+    aarch64_asid_release(target);
+    g_in_tlbi_cb = false;
+
+    assert_eq(1, g_tlbi_calls);
+    assert_eq((int)target, (int)g_tlbi_last_asid);
+    assert_eq(0, (int)g_alloc_during_tlbi);
+
+    /* After TLBI completion, allocating must return the same tag. */
+    uint8_t reallocated = aarch64_asid_alloc();
+    assert_eq((int)target, (int)reallocated);
+
+    /* Clean up all 255 tags. */
+    for (int i = 0; i < 255; i++) {
+        aarch64_asid_release(tags[i]);
+    }
+}
+
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_asid_pool_exhaust_and_reclaim_after_tlbi, NULL, test_asid_pool_exhaust_and_reclaim_after_tlbi, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

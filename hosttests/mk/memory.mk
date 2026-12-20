@@ -490,7 +490,7 @@ $(TEST_BLD)/aarch64_pt_production.o: \
 
 # test_aarch64_pt_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_aarch64-pt-suite = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_GROUP_aarch64-pt-suite = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
+LINK_GROUP_aarch64-pt-suite = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/aarch64_user_asid_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
 
 
 .PHONY: test_aarch64_pt_suite

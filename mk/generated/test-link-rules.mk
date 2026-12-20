@@ -132,12 +132,6 @@ $(TEST_BLD)/test_aarch64_uefi_rp1_pci.o: $(TEST_CASES)/test_aarch64_uefi_rp1_pci
 $(TEST_BLD)/test_aarch64_uefi_rp1_pci.elf: $(TEST_BLD)/test_aarch64_uefi_rp1_pci.o $(LINK_GROUP_rp1-uefi-pci)
 	$(HOST_CC) $(LINK_LDFLAGS_rp1-uefi-pci) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_user_asid.o: $(TEST_CASES)/test_aarch64_user_asid.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-user-asid)),$(LINK_CFLAGS_aarch64-user-asid),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_user_asid.elf: $(TEST_BLD)/test_aarch64_user_asid.o $(LINK_GROUP_aarch64-user-asid)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-user-asid) -o $@ $^
-
 $(TEST_BLD)/test_accounting_suite.o: $(TEST_CASES)/test_accounting_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_accounting-suite)),$(LINK_CFLAGS_accounting-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

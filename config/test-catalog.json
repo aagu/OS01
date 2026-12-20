@@ -5049,7 +5049,8 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [
-        "memory.aarch64.pt_split"
+        "memory.aarch64.pt_split",
+        "memory.asid.pool_reclaim"
       ],
       "link": "aarch64-pt-suite",
       "subcases": [
@@ -5094,7 +5095,8 @@
         "test_split_concurrent_split_returns_eagain",
         "test_split_empty_slot_returns_enoent",
         "test_split_invalid_inputs_return_einval",
-        "test_split_published_root_no_alloc_no_touch"
+        "test_split_published_root_no_alloc_no_touch",
+        "test_asid_pool_exhaust_and_reclaim_after_tlbi"
       ],
       "source": "hosttests/cases/test_aarch64_pt_suite.c",
       "subject": "aarch64-pt-suite",
@@ -5312,22 +5314,6 @@
       "source": "qemutests/test_aarch64_usb_boot.py",
       "subject": "qemutests/test_aarch64_usb_boot.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_user_asid",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "memory.asid.pool_reclaim"
-      ],
-      "link": "aarch64-user-asid",
-      "source": "hosttests/cases/test_aarch64_user_asid.c",
-      "subject": "aarch64-user-asid",
-      "scope": "core",
       "requires": []
     },
     {
