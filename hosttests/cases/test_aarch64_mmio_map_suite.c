@@ -1,15 +1,23 @@
 /* @os01-test
- * id: test_aarch64_pcie_ecam
+ * id: test_aarch64_mmio_map_suite
  * layer: host
  * subsystem: memory
  * timing: strict
  * tier: pr
- * link: aarch64-pcie-ecam
- * scenarios: [memory.aarch64.pcie_ecam]
+ * link: aarch64-mmio-map-suite
+ * scenarios: [memory.aarch64.pcie_ecam, memory.aarch64.virtio_mmio_map]
+ */
+/*
+ * Aggregates:
+ *   - test_aarch64_pcie_ecam.c       (17 cases, 237 static asserts)
+ *   - test_aarch64_virtio_mmio_map.c ( 4 cases, 28 static asserts)
  */
 #include "test_framework.h"
 #include <arch/pci.h>
 #include <arch/aarch64/pcie.h>
+#include <arch/virtio_mmio.h>
+#include <arch/aarch64/virtio_mmio.h>
+#include <arch/aarch64/dtb.h>
 #include <arch/aarch64/rp1_pcie.h>
 #include <arch/aarch64/gic.h>
 #include <arch/pci_msi.h>
@@ -98,6 +106,18 @@ uint64_t aarch64_read_ttbr1(void)
 
 void tlb_invalidate_local(uint64_t va) { (void)va; }
 void tlb_shootdown_all(uint64_t va) { (void)va; }
+
+
+static struct aarch64_virtio_mmio_slot mock_slots[AARCH64_VIRTIO_MMIO_MAX];
+static uint32_t mock_slot_count;
+
+uint32_t dtb_virtio_mmio_count(void) { return mock_slot_count; }
+const struct aarch64_virtio_mmio_slot *dtb_virtio_mmio_get(uint32_t i)
+{
+    if (i >= mock_slot_count)
+        return NULL;
+    return &mock_slots[i];
+}
 
 const struct aarch64_pcie_topology *aarch64_pcie_topology_get(void)
 {
@@ -1334,26 +1354,178 @@ static void case_stage3_virtio_pci_behind_bridge_bar_premap(void)
     assert_eq((uintptr_t)(ARCH_PAGE_OFFSET + 0x8000000000ULL), (uintptr_t)va);
 }
 
-int main(void)
+
+/* ══ Section 2: aarch64 virtio-mmio map (4 cases) ═══════════════ */
+static void vmmio_setup_fixture(struct boot_context *ctx,
+                          const struct test_efi_desc *descs,
+                          uint32_t desc_count)
 {
-    TEST_SUITE("aarch64_pcie_ecam");
-    run_isolated(case_zero_roots_graceful_fallback);
-    run_isolated(case_m0_memory_map_bounds);
-    run_isolated(case_ram_pa_limit_and_partial_conflict);
-    run_isolated(case_ecam_access_ranges_and_errors);
-    run_isolated(case_ecam_interrupt_map_routing);
-    run_isolated(case_ecam_mmio_window_bounds_and_isolation);
-    run_isolated(case_ecam_gicv2m_msix);
-    run_isolated(case_scratch_probe_va_outside_pcie_device_windows);
-    run_isolated(case_ecam_xhci_high_bar0_mapping);
-    run_isolated(case_bar_sizing_gate_and_bochs_bar0);
-    run_isolated(case_gicv2m_msi_supported_and_clamping);
-    run_isolated(case_gicv2m_msi_alloc_pow2_skip_static_and_rollback);
-    run_isolated(case_gicv2m_msi_bind_dispatch_unbind);
-    run_isolated(case_bcm2712_rp1_pci_root_backend);
-    run_isolated(case_bridge_intx_swizzle_and_cycle_guard);
-    run_isolated(case_dma_translation_identity_offset_and_bounds);
-    run_isolated(case_stage3_virtio_pci_behind_bridge_bar_premap);
-    TEST_RESULTS();
-    return __test_stats.failed ? 1 : 0;
+    s_mock_qemu_virt = true;
+    pt_arena = mmap((void *)(uintptr_t)(ARCH_PAGE_OFFSET + 0x100000u),
+                    pt_arena_size, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert_true(pt_arena != MAP_FAILED);
+    pt_arena_used = 0;
+
+    mmap_low = mmap((void *)(uintptr_t)0x20000000u, 0x10000u,
+                    PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert_true(mmap_low != MAP_FAILED);
+    memcpy(mmap_low, descs, (size_t)desc_count * sizeof(*descs));
+
+    aarch64_pt_init_locks();
+    mock_root_pa = alloc_4k_page();
+    mock_root = (uint64_t *)(uintptr_t)(mock_root_pa + ARCH_PAGE_OFFSET);
+    ttbr1_read_count = 0;
+    mock_slot_count = 0;
+
+    boot_context_init(ctx);
+    ctx->flags = BOOT_CONTEXT_HAS_MEMORY_MAP;
+    ctx->memory.entries = (uint64_t)(uintptr_t)mmap_low;
+    ctx->memory.entry_size = sizeof(*descs);
+    ctx->memory.entry_count = desc_count;
+    ctx->memory.format = BOOT_MEMORY_FORMAT_UEFI_RAW;
+    ctx->memory.descriptor_version = 1;
 }
+
+
+static void case_zero_slots_no_ttbr1(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u }
+    };
+    vmmio_setup_fixture(&ctx, descs, 1u);
+    assert_eq(0, aarch64_virtio_mmio_prepare(&ctx));
+    assert_eq(0u, ttbr1_read_count);
+}
+
+static void case_merge_and_cross_block_and_smp_gate(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u }
+    };
+    uint64_t desc = 0;
+
+    vmmio_setup_fixture(&ctx, descs, 1u);
+    mock_slot_count = 3u;
+    mock_slots[0].base = UINT64_C(0x0a000000);
+    mock_slots[1].base = UINT64_C(0x0a000200);
+    mock_slots[2].base = UINT64_C(0x0a1fff00); /* crosses 0x0a200000 */
+
+    assert_eq(0, aarch64_virtio_mmio_prepare(&ctx));
+    assert_eq(0, aarch64_pt_read_l2_desc(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a000000), &desc));
+    assert_eq(aarch64_pt_encode_block_desc(UINT64_C(0x0a000000), AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE, 0), desc);
+    assert_eq(0, aarch64_pt_read_l2_desc(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a200000), &desc));
+    assert_eq(aarch64_pt_encode_block_desc(UINT64_C(0x0a200000), AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE, 0), desc);
+
+    /* After prepare, entering SMP gate and calling arch_virtio_mmio_map_early()
+     * must return 0 without reading TTBR1 or touching page tables. */
+    unsigned reads_before = ttbr1_read_count;
+    smp_starting_enter();
+    assert_eq(0, arch_virtio_mmio_map_early());
+    assert_eq(reads_before, ttbr1_read_count);
+}
+
+static void case_idempotent_existing_device_block(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u }
+    };
+    vmmio_setup_fixture(&ctx, descs, 1u);
+    assert_eq(0, aarch64_pt_map_2m_block(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a000000),
+                                         UINT64_C(0x0a000000),
+                                         AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE));
+    mock_slot_count = 1u;
+    mock_slots[0].base = UINT64_C(0x0a000000);
+    assert_eq(0, aarch64_virtio_mmio_prepare(&ctx));
+}
+
+static void case_conflicts_leave_descriptor_untouched(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[2] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x40000000u, .num_pages = 0x1000u },
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0x0c000000u, .num_pages = 1u }, /* < 2 MiB RAM */
+    };
+    uint64_t desc = 0;
+
+    /* 1. Normal block conflict */
+    vmmio_setup_fixture(&ctx, descs, 2u);
+    assert_eq(0, aarch64_pt_map_2m_block(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a000000),
+                                         UINT64_C(0x0a000000), AARCH64_PT_KERNEL_RW));
+    uint64_t normal_desc = 0;
+    assert_eq(0, aarch64_pt_read_l2_desc(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a000000), &normal_desc));
+    assert_eq(AARCH64_PT_ECONFLICT, aarch64_pt_ensure_device_2m(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a000000), UINT64_C(0x0a000000)));
+    assert_eq(0, aarch64_pt_read_l2_desc(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a000000), &desc));
+    assert_eq(normal_desc, desc);
+
+    /* 2. Wrong PA conflict */
+    assert_eq(0, aarch64_pt_map_2m_block(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a200000),
+                                         UINT64_C(0x0a400000), AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE));
+    assert_eq(AARCH64_PT_ECONFLICT, aarch64_pt_ensure_device_2m(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a200000), UINT64_C(0x0a200000)));
+
+    /* 3. L3 table conflict */
+    assert_eq(0, aarch64_pt_map_4k(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a400000),
+                                   UINT64_C(0x0a400000), AARCH64_PT_KERNEL_RW | AARCH64_PT_DEVICE));
+    assert_eq(AARCH64_PT_ECONFLICT, aarch64_pt_ensure_device_2m(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a400000), UINT64_C(0x0a400000)));
+
+    /* 4. Non-empty software descriptor conflict (PROTNONE) */
+    assert_eq(0, aarch64_pt_map_4k_new(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a600000),
+                                       UINT64_C(0x0a600000), AARCH64_PT_KERNEL_RW, AARCH64_PT_SOFTWARE_PROTNONE));
+    assert_eq(AARCH64_PT_ECONFLICT, aarch64_pt_ensure_device_2m(mock_root, ARCH_PAGE_OFFSET + UINT64_C(0x0a600000), UINT64_C(0x0a600000)));
+
+    /* 5. Small (< 2 MiB) RAM overlap rejected */
+    mock_slot_count = 1u;
+    mock_slots[0].base = UINT64_C(0x0c000000);
+    assert_true(aarch64_virtio_mmio_prepare(&ctx) < 0);
+}
+
+
+static void iso_case_zero_roots_graceful_fallback(void) { run_isolated(case_zero_roots_graceful_fallback); }
+static void iso_case_m0_memory_map_bounds(void) { run_isolated(case_m0_memory_map_bounds); }
+static void iso_case_ram_pa_limit_and_partial_conflict(void) { run_isolated(case_ram_pa_limit_and_partial_conflict); }
+static void iso_case_ecam_access_ranges_and_errors(void) { run_isolated(case_ecam_access_ranges_and_errors); }
+static void iso_case_ecam_interrupt_map_routing(void) { run_isolated(case_ecam_interrupt_map_routing); }
+static void iso_case_ecam_mmio_window_bounds_and_isolation(void) { run_isolated(case_ecam_mmio_window_bounds_and_isolation); }
+static void iso_case_ecam_gicv2m_msix(void) { run_isolated(case_ecam_gicv2m_msix); }
+static void iso_case_scratch_probe_va_outside_pcie_device_windows(void) { run_isolated(case_scratch_probe_va_outside_pcie_device_windows); }
+static void iso_case_ecam_xhci_high_bar0_mapping(void) { run_isolated(case_ecam_xhci_high_bar0_mapping); }
+static void iso_case_bar_sizing_gate_and_bochs_bar0(void) { run_isolated(case_bar_sizing_gate_and_bochs_bar0); }
+static void iso_case_gicv2m_msi_supported_and_clamping(void) { run_isolated(case_gicv2m_msi_supported_and_clamping); }
+static void iso_case_gicv2m_msi_alloc_pow2_skip_static_and_rollback(void) { run_isolated(case_gicv2m_msi_alloc_pow2_skip_static_and_rollback); }
+static void iso_case_gicv2m_msi_bind_dispatch_unbind(void) { run_isolated(case_gicv2m_msi_bind_dispatch_unbind); }
+static void iso_case_bcm2712_rp1_pci_root_backend(void) { run_isolated(case_bcm2712_rp1_pci_root_backend); }
+static void iso_case_bridge_intx_swizzle_and_cycle_guard(void) { run_isolated(case_bridge_intx_swizzle_and_cycle_guard); }
+static void iso_case_dma_translation_identity_offset_and_bounds(void) { run_isolated(case_dma_translation_identity_offset_and_bounds); }
+static void iso_case_stage3_virtio_pci_behind_bridge_bar_premap(void) { run_isolated(case_stage3_virtio_pci_behind_bridge_bar_premap); }
+static void iso_case_zero_slots_no_ttbr1(void) { run_isolated(case_zero_slots_no_ttbr1); }
+static void iso_case_merge_and_cross_block_and_smp_gate(void) { run_isolated(case_merge_and_cross_block_and_smp_gate); }
+static void iso_case_idempotent_existing_device_block(void) { run_isolated(case_idempotent_existing_device_block); }
+static void iso_case_conflicts_leave_descriptor_untouched(void) { run_isolated(case_conflicts_leave_descriptor_untouched); }
+
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_zero_roots_graceful_fallback, NULL, iso_case_zero_roots_graceful_fallback, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_m0_memory_map_bounds, NULL, iso_case_m0_memory_map_bounds, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_ram_pa_limit_and_partial_conflict, NULL, iso_case_ram_pa_limit_and_partial_conflict, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_ecam_access_ranges_and_errors, NULL, iso_case_ecam_access_ranges_and_errors, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_ecam_interrupt_map_routing, NULL, iso_case_ecam_interrupt_map_routing, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_ecam_mmio_window_bounds_and_isolation, NULL, iso_case_ecam_mmio_window_bounds_and_isolation, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_ecam_gicv2m_msix, NULL, iso_case_ecam_gicv2m_msix, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_scratch_probe_va_outside_pcie_device_windows, NULL, iso_case_scratch_probe_va_outside_pcie_device_windows, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_ecam_xhci_high_bar0_mapping, NULL, iso_case_ecam_xhci_high_bar0_mapping, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_bar_sizing_gate_and_bochs_bar0, NULL, iso_case_bar_sizing_gate_and_bochs_bar0, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_gicv2m_msi_supported_and_clamping, NULL, iso_case_gicv2m_msi_supported_and_clamping, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_gicv2m_msi_alloc_pow2_skip_static_and_rollback, NULL, iso_case_gicv2m_msi_alloc_pow2_skip_static_and_rollback, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_gicv2m_msi_bind_dispatch_unbind, NULL, iso_case_gicv2m_msi_bind_dispatch_unbind, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_bcm2712_rp1_pci_root_backend, NULL, iso_case_bcm2712_rp1_pci_root_backend, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_bridge_intx_swizzle_and_cycle_guard, NULL, iso_case_bridge_intx_swizzle_and_cycle_guard, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_dma_translation_identity_offset_and_bounds, NULL, iso_case_dma_translation_identity_offset_and_bounds, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_stage3_virtio_pci_behind_bridge_bar_premap, NULL, iso_case_stage3_virtio_pci_behind_bridge_bar_premap, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, vmmio_case_zero_slots_no_ttbr1, NULL, iso_case_zero_slots_no_ttbr1, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, vmmio_case_merge_and_cross_block_and_smp_gate, NULL, iso_case_merge_and_cross_block_and_smp_gate, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, vmmio_case_idempotent_existing_device_block, NULL, iso_case_idempotent_existing_device_block, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, vmmio_case_conflicts_leave_descriptor_untouched, NULL, iso_case_conflicts_leave_descriptor_untouched, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

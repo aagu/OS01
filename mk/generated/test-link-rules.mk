@@ -60,11 +60,11 @@ $(TEST_BLD)/test_aarch64_mm_quiesce.o: $(TEST_CASES)/test_aarch64_mm_quiesce.c
 $(TEST_BLD)/test_aarch64_mm_quiesce.elf: $(TEST_BLD)/test_aarch64_mm_quiesce.o $(LINK_GROUP_aarch64-mm-quiesce)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-mm-quiesce) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_pcie_ecam.o: $(TEST_CASES)/test_aarch64_pcie_ecam.c
+$(TEST_BLD)/test_aarch64_mmio_map_suite.o: $(TEST_CASES)/test_aarch64_mmio_map_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-pcie-ecam)),$(LINK_CFLAGS_aarch64-pcie-ecam),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_pcie_ecam.elf: $(TEST_BLD)/test_aarch64_pcie_ecam.o $(LINK_GROUP_aarch64-pcie-ecam)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-pcie-ecam) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-mmio-map-suite)),$(LINK_CFLAGS_aarch64-mmio-map-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_mmio_map_suite.elf: $(TEST_BLD)/test_aarch64_mmio_map_suite.o $(LINK_GROUP_aarch64-mmio-map-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_aarch64-mmio-map-suite) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_pt_suite.o: $(TEST_CASES)/test_aarch64_pt_suite.c
 	@mkdir -p $(TEST_BLD)
@@ -137,12 +137,6 @@ $(TEST_BLD)/test_aarch64_user_asid.o: $(TEST_CASES)/test_aarch64_user_asid.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-user-asid)),$(LINK_CFLAGS_aarch64-user-asid),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_user_asid.elf: $(TEST_BLD)/test_aarch64_user_asid.o $(LINK_GROUP_aarch64-user-asid)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-user-asid) -o $@ $^
-
-$(TEST_BLD)/test_aarch64_virtio_mmio_map.o: $(TEST_CASES)/test_aarch64_virtio_mmio_map.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-virtio-mmio-map)),$(LINK_CFLAGS_aarch64-virtio-mmio-map),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_virtio_mmio_map.elf: $(TEST_BLD)/test_aarch64_virtio_mmio_map.o $(LINK_GROUP_aarch64-virtio-mmio-map)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-virtio-mmio-map) -o $@ $^
 
 $(TEST_BLD)/test_accounting_suite.o: $(TEST_CASES)/test_accounting_suite.c
 	@mkdir -p $(TEST_BLD)

@@ -723,16 +723,6 @@ $(TEST_BLD)/aarch64_virtio_mmio_production.o: \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_aarch64-virtio-mmio-map = $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
-	-I$(TEST_MOCK)/page_table_aarch64_include \
-	$(KERNEL_INC) -idirafter $(TESTS_DIR)/libc/include $(FRAMEWORK_INC)
-LINK_GROUP_aarch64-virtio-mmio-map := \
-	$(TEST_BLD)/aarch64_virtio_mmio_production.o \
-	$(TEST_BLD)/aarch64_pt_production.o \
-	$(TEST_BLD)/vmm_gate_production.o \
-	$(TEST_BLD)/vmm_gate_test_stubs.o \
-	$(TEST_BLD)/cpumask_production.o
-
 # aarch64 user ASID pool
 $(TEST_BLD)/aarch64_user_asid_production.o: \
 		$(TESTS_DIR)/kernel/arch/aarch64/memory/user_asid.c \
@@ -919,12 +909,13 @@ $(TEST_BLD)/gicv2m_msi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gicv2
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(AARCH64_PT_SW_HOST_CFLAGS) -DAARCH64_PCIE_HOST_TEST=1 -DOS01_HOST_TEST=1 -c $< -o $@
 
-LINK_CFLAGS_aarch64-pcie-ecam = $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
+LINK_CFLAGS_aarch64-mmio-map-suite = $(HOST_CFLAGS) -DOS01_SELFTEST=1 \
 	-I$(TEST_MOCK)/page_table_aarch64_include \
 	$(KERNEL_INC) -idirafter $(TESTS_DIR)/libc/include \
 	-DAARCH64_PCIE_HOST_TEST=1 -DOS01_HOST_TEST=1 $(FRAMEWORK_INC)
-LINK_GROUP_aarch64-pcie-ecam := \
+LINK_GROUP_aarch64-mmio-map-suite := \
 	$(TEST_BLD)/aarch64_pcie_production.o \
+	$(TEST_BLD)/aarch64_virtio_mmio_production.o \
 	$(TEST_BLD)/gicv2m_msi_production.o \
 	$(TEST_BLD)/gic_spi_msi_production.o \
 	$(TEST_BLD)/pci_msi_table_production.o \
@@ -938,8 +929,8 @@ LINK_GROUP_aarch64-pcie-ecam := \
 	$(TEST_BLD)/serial_sink_stub.o \
 	$(LIBC_OBJS)
 
-.PHONY: test-aarch64-pcie-ecam
-test-aarch64-pcie-ecam: $(TEST_BLD)/test_aarch64_pcie_ecam.elf
+.PHONY: test-aarch64-pcie-ecam test-aarch64-mmio-map-suite
+test-aarch64-pcie-ecam test-aarch64-mmio-map-suite: $(TEST_BLD)/test_aarch64_mmio_map_suite.elf
 	$<
 
 # ── Dynamic TLB shootdown + PSCI boot cpumask tests (Task 3) ───

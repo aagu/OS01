@@ -4959,6 +4959,46 @@
       "requires": []
     },
     {
+      "id": "test_aarch64_mmio_map_suite",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.aarch64.pcie_ecam",
+        "memory.aarch64.virtio_mmio_map"
+      ],
+      "link": "aarch64-mmio-map-suite",
+      "subcases": [
+        "ecam_case_zero_roots_graceful_fallback",
+        "ecam_case_m0_memory_map_bounds",
+        "ecam_case_ram_pa_limit_and_partial_conflict",
+        "ecam_case_ecam_access_ranges_and_errors",
+        "ecam_case_ecam_interrupt_map_routing",
+        "ecam_case_ecam_mmio_window_bounds_and_isolation",
+        "ecam_case_ecam_gicv2m_msix",
+        "ecam_case_scratch_probe_va_outside_pcie_device_windows",
+        "ecam_case_ecam_xhci_high_bar0_mapping",
+        "ecam_case_bar_sizing_gate_and_bochs_bar0",
+        "ecam_case_gicv2m_msi_supported_and_clamping",
+        "ecam_case_gicv2m_msi_alloc_pow2_skip_static_and_rollback",
+        "ecam_case_gicv2m_msi_bind_dispatch_unbind",
+        "ecam_case_bcm2712_rp1_pci_root_backend",
+        "ecam_case_bridge_intx_swizzle_and_cycle_guard",
+        "ecam_case_dma_translation_identity_offset_and_bounds",
+        "ecam_case_stage3_virtio_pci_behind_bridge_bar_premap",
+        "vmmio_case_zero_slots_no_ttbr1",
+        "vmmio_case_merge_and_cross_block_and_smp_gate",
+        "vmmio_case_idempotent_existing_device_block",
+        "vmmio_case_conflicts_leave_descriptor_untouched"
+      ],
+      "source": "hosttests/cases/test_aarch64_mmio_map_suite.c",
+      "subject": "aarch64-mmio-map-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_aarch64_network_boot",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -4999,22 +5039,6 @@
       "source": "qemutests/test_aarch64_pcie.py",
       "subject": "qemutests/test_aarch64_pcie.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_pcie_ecam",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "memory.aarch64.pcie_ecam"
-      ],
-      "link": "aarch64-pcie-ecam",
-      "source": "hosttests/cases/test_aarch64_pcie_ecam.c",
-      "subject": "aarch64-pcie-ecam",
-      "scope": "core",
       "requires": []
     },
     {
@@ -5303,22 +5327,6 @@
       "link": "aarch64-user-asid",
       "source": "hosttests/cases/test_aarch64_user_asid.c",
       "subject": "aarch64-user-asid",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_virtio_mmio_map",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "memory.aarch64.virtio_mmio_map"
-      ],
-      "link": "aarch64-virtio-mmio-map",
-      "source": "hosttests/cases/test_aarch64_virtio_mmio_map.c",
-      "subject": "aarch64-virtio-mmio-map",
       "scope": "core",
       "requires": []
     },
