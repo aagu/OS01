@@ -19,9 +19,6 @@ $(TEST_BLD)/boot_cpu_percpu_production.o: $(TESTS_DIR)/kernel/percpu/percpu.c \
 	$(HOST_CC) $(BOOT_CPU_PROD_CFLAGS) -c $< -o $@
 
 
-# test_boot_cpu_lifecycle — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_boot-cpu-lifecycle = $(BOOT_CPU_HOST_CFLAGS)
-LINK_GROUP_boot-cpu-lifecycle = $(TEST_BLD)/boot_cpu_percpu_production.o
 
 
 X86_BOOT_SYNC_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC)
@@ -36,9 +33,9 @@ $(TEST_BLD)/x86_boot_sync_production.o: \
 	$(HOST_CC) $(X86_BOOT_SYNC_PROD_CFLAGS) -c $< -o $@
 
 
-# test_x86_smp_boot_sync — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_x86-smp-boot-sync = $(X86_BOOT_SYNC_HOST_CFLAGS)
-LINK_GROUP_x86-smp-boot-sync = $(TEST_BLD)/x86_boot_sync_production.o
+# Aggregated BOOT-1 CPU lifecycle + x86 SMP boot sync suite (@os01-test link: smp-boot-sync-suite)
+LINK_CFLAGS_smp-boot-sync-suite = $(BOOT_CPU_HOST_CFLAGS)
+LINK_GROUP_smp-boot-sync-suite = $(TEST_BLD)/boot_cpu_percpu_production.o $(TEST_BLD)/x86_boot_sync_production.o
 
 
 # Focused dispatch (root entry: make test-boot-lifecycle-host CASE=...):
@@ -47,12 +44,12 @@ LINK_GROUP_x86-smp-boot-sync = $(TEST_BLD)/x86_boot_sync_production.o
 #   wait         — only the bounded-wait helper test
 #   all          — both groups
 .PHONY: test_boot_lifecycle_construction test_boot_lifecycle_wait test_boot_lifecycle_all
-test_boot_lifecycle_construction: $(TEST_BLD)/test_boot_cpu_lifecycle.elf \
+test_boot_lifecycle_construction: $(TEST_BLD)/test_smp_boot_sync_suite.elf \
 		test_percpu_layout test_double_state_publish
-	$(TEST_BLD)/test_boot_cpu_lifecycle.elf
+	$(TEST_BLD)/test_smp_boot_sync_suite.elf
 
-test_boot_lifecycle_wait: $(TEST_BLD)/test_x86_smp_boot_sync.elf
-	$(TEST_BLD)/test_x86_smp_boot_sync.elf
+test_boot_lifecycle_wait: $(TEST_BLD)/test_smp_boot_sync_suite.elf
+	$(TEST_BLD)/test_smp_boot_sync_suite.elf
 
 test_boot_lifecycle_all: test_boot_lifecycle_construction test_boot_lifecycle_wait \
 	test_tlb_serial_protocol

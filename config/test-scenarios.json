@@ -5471,8 +5471,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_boot_cpu_lifecycle.c",
-        "selector": "test_boot_cpu_lifecycle",
+        "source": "hosttests/cases/test_smp_boot_sync_suite.c",
+        "selector": "test_smp_boot_sync_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -5495,8 +5495,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_x86_smp_boot_sync.c",
-        "selector": "test_x86_smp_boot_sync",
+        "source": "hosttests/cases/test_smp_boot_sync_suite.c",
+        "selector": "test_smp_boot_sync_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

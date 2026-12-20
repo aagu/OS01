@@ -192,12 +192,6 @@ $(TEST_BLD)/test_boot_abi_suite.o: $(TEST_CASES)/test_boot_abi_suite.c
 $(TEST_BLD)/test_boot_abi_suite.elf: $(TEST_BLD)/test_boot_abi_suite.o $(LINK_GROUP_boot-abi-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-abi-suite) -o $@ $^
 
-$(TEST_BLD)/test_boot_cpu_lifecycle.o: $(TEST_CASES)/test_boot_cpu_lifecycle.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-cpu-lifecycle)),$(LINK_CFLAGS_boot-cpu-lifecycle),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_boot_cpu_lifecycle.elf: $(TEST_BLD)/test_boot_cpu_lifecycle.o $(LINK_GROUP_boot-cpu-lifecycle)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-cpu-lifecycle) -o $@ $^
-
 $(TEST_BLD)/test_boot_failure_terminal.o: $(TEST_CASES)/test_boot_failure_terminal.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-failure-terminal)),$(LINK_CFLAGS_boot-failure-terminal),$(HOST_CFLAGS)) -c $< -o $@
@@ -984,6 +978,12 @@ $(TEST_BLD)/test_slab_reservation_suite.o: $(TEST_CASES)/test_slab_reservation_s
 $(TEST_BLD)/test_slab_reservation_suite.elf: $(TEST_BLD)/test_slab_reservation_suite.o $(LINK_GROUP_slab-reservation-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_slab-reservation-suite) -o $@ $^
 
+$(TEST_BLD)/test_smp_boot_sync_suite.o: $(TEST_CASES)/test_smp_boot_sync_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-sync-suite)),$(LINK_CFLAGS_smp-boot-sync-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_smp_boot_sync_suite.elf: $(TEST_BLD)/test_smp_boot_sync_suite.o $(LINK_GROUP_smp-boot-sync-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-sync-suite) -o $@ $^
+
 $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-unified)),$(LINK_CFLAGS_smp-boot-unified),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -1217,12 +1217,6 @@ $(TEST_BLD)/test_x86_madt_parse.o: $(TEST_CASES)/test_x86_madt_parse.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-madt-parse)),$(LINK_CFLAGS_x86-madt-parse),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_madt_parse.elf: $(TEST_BLD)/test_x86_madt_parse.o $(LINK_GROUP_x86-madt-parse)
 	$(HOST_CC) $(LINK_LDFLAGS_x86-madt-parse) -o $@ $^
-
-$(TEST_BLD)/test_x86_smp_boot_sync.o: $(TEST_CASES)/test_x86_smp_boot_sync.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-smp-boot-sync)),$(LINK_CFLAGS_x86-smp-boot-sync),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_x86_smp_boot_sync.elf: $(TEST_BLD)/test_x86_smp_boot_sync.o $(LINK_GROUP_x86-smp-boot-sync)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-smp-boot-sync) -o $@ $^
 
 $(TEST_BLD)/test_x86_user_stack.o: $(TEST_CASES)/test_x86_user_stack.c
 	@mkdir -p $(TEST_BLD)
