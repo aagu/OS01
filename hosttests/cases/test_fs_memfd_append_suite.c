@@ -5,7 +5,7 @@
  * timing: strict
  * tier: pr
  * link: fs-memfd-append-suite
- * scenarios: [fs.vfs.atomic_append, fs.tmpfs.memfd_seals]
+ * scenarios: [fs.vfs.atomic_append, fs.tmpfs.memfd_seals, fs.fat32.atomic_rename]
  */
 /*
  * test_vfs_append.c — libc-completion Task T6: kernel atomic append.
@@ -85,9 +85,52 @@ int block_device_read(block_device_t *dev, uint64_t lba, uint32_t count, void *b
     return dev->ops->read(dev, lba, count, buf);
 }
 
+/* Write-watch instrumentation for FAT32 atomic dirent overwrite tests */
+static int      s_watch_active = 0;
+static uint64_t s_watch_lba = 0;
+static int      s_watch_writes = 0;
+static int      s_watch_dst_missing_ever = 0;
+static int      s_watch_src_deleted_before_dst_updated = 0;
+static uint32_t s_watch_expected_new_size = 0;
+static int      s_watch_dst_updated_seen = 0;
+
+static int find_83_entry(const uint8_t *sec, const char name11[11], uint32_t *out_size)
+{
+    for (int off = 0; off < 512; off += 32) {
+        if (sec[off] == 0x00) break;
+        if (sec[off] == 0xE5) continue;
+        if (memcmp(sec + off, name11, 11) == 0) {
+            if (out_size) {
+                uint32_t sz = (uint32_t)sec[off + 28] |
+                              ((uint32_t)sec[off + 29] << 8) |
+                              ((uint32_t)sec[off + 30] << 16) |
+                              ((uint32_t)sec[off + 31] << 24);
+                *out_size = sz;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int block_device_write(block_device_t *dev, uint64_t lba, uint32_t count, const void *buf)
 {
     if (!dev || !dev->ops || !dev->ops->write) return -EIO;
+    if (s_watch_active && lba <= s_watch_lba && s_watch_lba < lba + count) {
+        const uint8_t *sec = (const uint8_t *)buf + (s_watch_lba - lba) * 512;
+        uint32_t dst_sz = 0;
+        int has_dst = find_83_entry(sec, "KERNEL  BIN", &dst_sz);
+        int has_src = find_83_entry(sec, "KERNEL  NEW", NULL);
+        s_watch_writes++;
+        if (!has_dst) {
+            s_watch_dst_missing_ever = 1;
+        } else if (dst_sz == s_watch_expected_new_size) {
+            s_watch_dst_updated_seen = 1;
+        }
+        if (!has_src && !s_watch_dst_updated_seen) {
+            s_watch_src_deleted_before_dst_updated = 1;
+        }
+    }
     return dev->ops->write(dev, lba, count, buf);
 }
 
@@ -690,6 +733,126 @@ static void test_memfd_seal_write_ebusy_and_future_write_writeback(void)
 }
 
 
+/* ── Folded from test_fat32_atomic_rename.c ── */
+/* ── Helpers ────────────────────────────────────────────────── */
+static int write_entire_file(const char *path, const char *data, size_t len)
+{
+    vfs_node_t *node = NULL;
+    int rc = vfs_create_file(path, "/", &node);
+    if (rc != 0 || !node) return -1;
+    int wr = vfs_write(node, 0, len, (void *)data);
+    vfs_node_put(node);
+    return (wr == (int)len) ? 0 : -1;
+}
+
+static int read_entire_file(const char *path, char *buf, size_t cap, size_t *out_len)
+{
+    vfs_node_t *node = vfs_lookup(path);
+    if (!node) return -ENOENT;
+    size_t sz = (size_t)node->size;
+    if (sz > cap) {
+        vfs_node_put(node);
+        return -ENOSPC;
+    }
+    int rd = vfs_read(node, 0, sz, buf);
+    vfs_node_put(node);
+    if (rd != (int)sz) return -EIO;
+    if (out_len) *out_len = sz;
+    return 0;
+}
+
+/* ── Tests ──────────────────────────────────────────────────── */
+TEST_FUNC(test_fat32_atomic_rename_inplace_no_missing_window) {
+    vfs_init();
+    format_mock_fat32_disk();
+    assert_eq(0, vfs_mount_fs("vfat", "/", &s_ram_block_dev, NULL));
+
+    const char *v1 = "OLD_KERNEL_V1_PAYLOAD";
+    const char *v2 = "NEW_KERNEL_V2_PAYLOAD_LONGER_IMAGE";
+    assert_eq(0, write_entire_file("/KERNEL.BIN", v1, strlen(v1)));
+    assert_eq(0, write_entire_file("/KERNEL.NEW", v2, strlen(v2)));
+
+    /* Root dir LBA in format_mock_fat32_disk(): reserved(32) + 2 * fat_sz(64) = 160 */
+    s_watch_lba = 32 + 2 * 16;
+    s_watch_writes = 0;
+    s_watch_dst_missing_ever = 0;
+    s_watch_src_deleted_before_dst_updated = 0;
+    s_watch_expected_new_size = (uint32_t)strlen(v2);
+    s_watch_dst_updated_seen = 0;
+    s_watch_active = 1;
+
+    int rc = vfs_rename("/KERNEL.NEW", "/KERNEL.BIN", "/");
+    s_watch_active = 0;
+
+    assert_eq(0, rc);
+    assert_true(s_watch_writes > 0);
+    assert_eq(0, s_watch_dst_missing_ever);
+    assert_eq(0, s_watch_src_deleted_before_dst_updated);
+    assert_eq(1, s_watch_dst_updated_seen);
+
+    char buf[128];
+    size_t len = 0;
+    assert_eq(0, read_entire_file("/KERNEL.BIN", buf, sizeof(buf), &len));
+    assert_eq(strlen(v2), len);
+    assert_mem_eq(v2, buf, len);
+    assert_null(vfs_lookup("/KERNEL.NEW"));
+}
+
+TEST_FUNC(test_fat32_atomic_rename_while_target_open) {
+    vfs_init();
+    format_mock_fat32_disk();
+    assert_eq(0, vfs_mount_fs("vfat", "/", &s_ram_block_dev, NULL));
+
+    const char *v1 = "OPEN_V1_CONTENT";
+    const char *v2 = "REPLACED_V2_CONTENT_DATA";
+    assert_eq(0, write_entire_file("/KERNEL.BIN", v1, strlen(v1)));
+    assert_eq(0, write_entire_file("/KERNEL.NEW", v2, strlen(v2)));
+
+    /* Hold an open reference to the old target across rename */
+    vfs_node_t *old_node = vfs_lookup("/KERNEL.BIN");
+    assert_not_null(old_node);
+
+    assert_eq(0, vfs_rename("/KERNEL.NEW", "/KERNEL.BIN", "/"));
+
+    /* New lookup sees v2 */
+    char buf[64];
+    size_t len = 0;
+    assert_eq(0, read_entire_file("/KERNEL.BIN", buf, sizeof(buf), &len));
+    assert_eq(strlen(v2), len);
+    assert_mem_eq(v2, buf, len);
+
+    /* Open handle still reads v1 until released */
+    char old_buf[64];
+    int rd = vfs_read(old_node, 0, strlen(v1), old_buf);
+    assert_eq((int)strlen(v1), rd);
+    assert_mem_eq(v1, old_buf, strlen(v1));
+
+    vfs_node_put(old_node);
+}
+
+TEST_FUNC(test_fat32_atomic_rename_subdir_efi) {
+    vfs_init();
+    format_mock_fat32_disk();
+    assert_eq(0, vfs_mount_fs("vfat", "/", &s_ram_block_dev, NULL));
+
+    assert_eq(0, vfs_mkdir("/EFI", "/"));
+    assert_eq(0, vfs_mkdir("/EFI/BOOT", "/"));
+
+    const char *e1 = "EFI_LOADER_V1";
+    const char *e2 = "EFI_LOADER_V2_UPDATED";
+    assert_eq(0, write_entire_file("/EFI/BOOT/BOOTAA64.EFI", e1, strlen(e1)));
+    assert_eq(0, write_entire_file("/EFI/BOOT/BOOTAA64.NEW", e2, strlen(e2)));
+
+    assert_eq(0, vfs_rename("/EFI/BOOT/BOOTAA64.NEW", "/EFI/BOOT/BOOTAA64.EFI", "/"));
+
+    char buf[64];
+    size_t len = 0;
+    assert_eq(0, read_entire_file("/EFI/BOOT/BOOTAA64.EFI", buf, sizeof(buf), &len));
+    assert_eq(strlen(e2), len);
+    assert_mem_eq(e2, buf, len);
+    assert_null(vfs_lookup("/EFI/BOOT/BOOTAA64.NEW"));
+}
+
 HOST_CASE(fs_memfd_append_suite, test_append_two_independent_opens_tmpfs, NULL, test_append_two_independent_opens_tmpfs, NULL);
 HOST_CASE(fs_memfd_append_suite, test_append_shared_stale_offset_tmpfs, NULL, test_append_shared_stale_offset_tmpfs, NULL);
 HOST_CASE(fs_memfd_append_suite, test_append_bounce_short_write_tmpfs, NULL, test_append_bounce_short_write_tmpfs, NULL);
@@ -704,5 +867,9 @@ HOST_CASE(fs_memfd_append_suite, test_memfd_non_memfd_tmpfs_rejects_seals, NULL,
 HOST_CASE(fs_memfd_append_suite, test_memfd_seal_shrink_and_grow, NULL, test_memfd_seal_shrink_and_grow, NULL);
 HOST_CASE(fs_memfd_append_suite, test_memfd_oversized_write_atomic_reject, NULL, test_memfd_oversized_write_atomic_reject, NULL);
 HOST_CASE(fs_memfd_append_suite, test_memfd_seal_write_ebusy_and_future_write_writeback, NULL, test_memfd_seal_write_ebusy_and_future_write_writeback, NULL);
+
+HOST_CASE(fs_memfd_append_suite, test_fat32_atomic_rename_inplace_no_missing_window, NULL, test_fat32_atomic_rename_inplace_no_missing_window, NULL);
+HOST_CASE(fs_memfd_append_suite, test_fat32_atomic_rename_while_target_open, NULL, test_fat32_atomic_rename_while_target_open, NULL);
+HOST_CASE(fs_memfd_append_suite, test_fat32_atomic_rename_subdir_efi, NULL, test_fat32_atomic_rename_subdir_efi, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

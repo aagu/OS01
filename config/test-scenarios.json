@@ -11547,8 +11547,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_fat32_atomic_rename.c",
-        "selector": "test_fat32_atomic_rename",
+        "source": "hosttests/cases/test_fs_memfd_append_suite.c",
+        "selector": "test_fs_memfd_append_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

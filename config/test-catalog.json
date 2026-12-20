@@ -7029,22 +7029,6 @@
       "requires": []
     },
     {
-      "id": "test_fat32_atomic_rename",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "fs.fat32.atomic_rename"
-      ],
-      "link": "fat32-atomic-rename",
-      "source": "hosttests/cases/test_fat32_atomic_rename.c",
-      "subject": "fat32-atomic-rename",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_fb_mtrr",
       "layer": "host",
       "subsystem": "display",
@@ -7416,7 +7400,8 @@
       "isolation": "none",
       "scenarios": [
         "fs.vfs.atomic_append",
-        "fs.tmpfs.memfd_seals"
+        "fs.tmpfs.memfd_seals",
+        "fs.fat32.atomic_rename"
       ],
       "link": "fs-memfd-append-suite",
       "subcases": [
@@ -7433,7 +7418,10 @@
         "test_memfd_non_memfd_tmpfs_rejects_seals",
         "test_memfd_seal_shrink_and_grow",
         "test_memfd_oversized_write_atomic_reject",
-        "test_memfd_seal_write_ebusy_and_future_write_writeback"
+        "test_memfd_seal_write_ebusy_and_future_write_writeback",
+        "test_fat32_atomic_rename_inplace_no_missing_window",
+        "test_fat32_atomic_rename_while_target_open",
+        "test_fat32_atomic_rename_subdir_efi"
       ],
       "source": "hosttests/cases/test_fs_memfd_append_suite.c",
       "subject": "fs-memfd-append-suite",

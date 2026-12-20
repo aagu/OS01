@@ -390,12 +390,6 @@ $(TEST_BLD)/test_fan_suite.o: $(TEST_CASES)/test_fan_suite.c
 $(TEST_BLD)/test_fan_suite.elf: $(TEST_BLD)/test_fan_suite.o $(LINK_GROUP_fan-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_fan-suite) -o $@ $^
 
-$(TEST_BLD)/test_fat32_atomic_rename.o: $(TEST_CASES)/test_fat32_atomic_rename.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fat32-atomic-rename)),$(LINK_CFLAGS_fat32-atomic-rename),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_fat32_atomic_rename.elf: $(TEST_BLD)/test_fat32_atomic_rename.o $(LINK_GROUP_fat32-atomic-rename)
-	$(HOST_CC) $(LINK_LDFLAGS_fat32-atomic-rename) -o $@ $^
-
 $(TEST_BLD)/test_fb_mtrr.o: $(TEST_CASES)/test_fb_mtrr.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-mtrr)),$(LINK_CFLAGS_fb-mtrr),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
