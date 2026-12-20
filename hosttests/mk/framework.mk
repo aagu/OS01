@@ -154,7 +154,6 @@ LINK_GROUP_cpu-time-suite := \
 
 # itimer pure math helpers (header-only)
 
-LINK_GROUP_init-backoff :=
 
 # testchan host tests (@os01-test link: testchan)
 $(TEST_BLD)/testchan_production.o: $(TESTS_DIR)/kernel/driver/testchan.c \

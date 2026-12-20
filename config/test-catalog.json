@@ -8124,22 +8124,6 @@
       "requires": []
     },
     {
-      "id": "test_init_backoff",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "sched.init.restart_backoff"
-      ],
-      "link": "init-backoff",
-      "source": "hosttests/cases/test_init_backoff.c",
-      "subject": "init-backoff",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_input_ps2_frame",
       "layer": "host",
       "subsystem": "gui",
@@ -10050,7 +10034,9 @@
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
-      "scenarios": [],
+      "scenarios": [
+        "sched.init.restart_backoff"
+      ],
       "link": "standalone",
       "subcases": [
         "test_wq_init",
@@ -10064,7 +10050,9 @@
         "test_complete_wakes_only_one",
         "test_same_page_distinct_offsets_do_not_cross_wake",
         "test_distinct_mm_same_va_do_not_cross_wake",
-        "test_timeout_vs_wake_mutual_exclusion"
+        "test_timeout_vs_wake_mutual_exclusion",
+        "test_exponential_backoff_and_cap",
+        "test_stable_run_resets_backoff"
       ],
       "source": "hosttests/cases/test_sched_wait_futex_suite.c",
       "subject": "standalone",

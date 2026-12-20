@@ -534,12 +534,6 @@ $(TEST_BLD)/test_i8042_demux.o: $(TEST_CASES)/test_i8042_demux.c
 $(TEST_BLD)/test_i8042_demux.elf: $(TEST_BLD)/test_i8042_demux.o $(LINK_GROUP_i8042-demux)
 	$(HOST_CC) $(LINK_LDFLAGS_i8042-demux) -o $@ $^
 
-$(TEST_BLD)/test_init_backoff.o: $(TEST_CASES)/test_init_backoff.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_init-backoff)),$(LINK_CFLAGS_init-backoff),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_init_backoff.elf: $(TEST_BLD)/test_init_backoff.o $(LINK_GROUP_init-backoff)
-	$(HOST_CC) $(LINK_LDFLAGS_init-backoff) -o $@ $^
-
 $(TEST_BLD)/test_input_ps2_frame.o: $(TEST_CASES)/test_input_ps2_frame.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_input-ps2-frame)),$(LINK_CFLAGS_input-ps2-frame),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
