@@ -3404,8 +3404,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_slab_layout_compute.c",
-        "selector": "test_slab_layout_compute",
+        "source": "hosttests/cases/test_slab_reservation_suite.c",
+        "selector": "test_slab_reservation_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

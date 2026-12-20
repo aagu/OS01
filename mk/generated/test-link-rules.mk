@@ -978,12 +978,6 @@ $(TEST_BLD)/test_setres.o: $(TEST_CASES)/test_setres.c
 $(TEST_BLD)/test_setres.elf: $(TEST_BLD)/test_setres.o $(LINK_GROUP_setres)
 	$(HOST_CC) $(LINK_LDFLAGS_setres) -o $@ $^
 
-$(TEST_BLD)/test_slab_layout_compute.o: $(TEST_CASES)/test_slab_layout_compute.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_slab-layout-compute)),$(LINK_CFLAGS_slab-layout-compute),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_slab_layout_compute.elf: $(TEST_BLD)/test_slab_layout_compute.o $(LINK_GROUP_slab-layout-compute)
-	$(HOST_CC) $(LINK_LDFLAGS_slab-layout-compute) -o $@ $^
-
 $(TEST_BLD)/test_slab_reservation_suite.o: $(TEST_CASES)/test_slab_reservation_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_slab-reservation-suite)),$(LINK_CFLAGS_slab-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

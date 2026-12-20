@@ -10226,20 +10226,6 @@
       ]
     },
     {
-      "id": "test_slab_layout_compute",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "slab-layout-compute",
-      "source": "hosttests/cases/test_slab_layout_compute.c",
-      "subject": "slab-layout-compute",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_slab_reservation_suite",
       "layer": "host",
       "subsystem": "memory",
@@ -10252,7 +10238,10 @@
         "test_8page_loop_idempotent_vs_boot_reservation",
         "test_clean_boot_marks_each_frame_once",
         "test_jloop_and_8page_both_idempotent",
-        "test_x86_baseline_marks_exactly_9_frames"
+        "test_x86_baseline_marks_exactly_9_frames",
+        "test_meta_bytes_matches_spec_formula",
+        "test_layout_is_pure",
+        "test_layout_positive"
       ],
       "source": "hosttests/cases/test_slab_reservation_suite.c",
       "subject": "slab-reservation-suite",

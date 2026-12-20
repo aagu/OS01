@@ -51,9 +51,6 @@ $(TEST_BLD)/slab_test_stubs.o: $(TEST_MOCK)/slab_test_stubs.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-# test_slab_layout_compute — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_slab-layout-compute = $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC)  $(LIBC_INC)
-LINK_GROUP_slab-layout-compute = $(TEST_BLD)/slab_test_stubs.o $(LIBC_OBJS) $(MOCK_OBJS)
 
 
 
