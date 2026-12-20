@@ -1627,3 +1627,35 @@ ifeq ($(ARCH),x86_64)
 ALL_DEPS += $(BUILD_DIR)/$(ARCHDIR)/trampoline.d
 endif
 -include $(ALL_DEPS)
+
+# ── Read-only source inventory query for debt governance ────
+KERNEL_KALLSYMS_SRC := core/kallsyms.c
+KERNEL_DEBT_SPECIAL_SOURCES := $(KERNEL_KALLSYMS_SRC)
+ifeq ($(ARCH),x86_64)
+KERNEL_DEBT_SPECIAL_SOURCES += $(ARCHDIR)/trampoline.S
+endif
+ifeq ($(ARCH):$(AARCH64_EL0_TEST),aarch64:1)
+KERNEL_DEBT_SPECIAL_SOURCES += \
+	selftest/fixtures/aarch64_el0.S \
+	selftest/fixtures/aarch64_user_task.S \
+	selftest/fixtures/aarch64_user_svc_uaccess.S \
+	selftest/fixtures/aarch64_user_vm.S \
+	selftest/fixtures/aarch64_user_fork_cow.S \
+	selftest/fixtures/aarch64_user_waitpid.S \
+	selftest/fixtures/aarch64_exit_retire.S \
+	selftest/fixtures/aarch64_user_exec.S \
+	selftest/fixtures/aarch64_user_signal.S
+endif
+ifeq ($(ARCH),aarch64)
+ifneq ($(strip $(AARCH64_USER_RUNTIME_TEST)),)
+ifeq ($(AARCH64_USER_RUNTIME_TEST),migration)
+KERNEL_DEBT_SPECIAL_SOURCES += selftest/fixtures/aarch64_user_migration.S
+else
+KERNEL_DEBT_SPECIAL_SOURCES += selftest/fixtures/aarch64_user_runtime.S
+endif
+endif
+endif
+
+.PHONY: print-debt-kernel-sources
+print-debt-kernel-sources:
+	@for s in $(sort $(ALL_C_SOURCES) $(ALL_S_SOURCES) $(KERNEL_DEBT_SPECIAL_SOURCES)); do printf 'source\t%s\n' "$$s"; done
