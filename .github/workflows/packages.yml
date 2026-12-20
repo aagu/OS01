@@ -92,9 +92,12 @@ jobs:
           set -euo pipefail
           python3 -m py_compile \
             tools/pkg/release.py tools/pkg/signing.py tools/pkg/trust_header.py \
+            tools/pkg/gcs_store.py tools/pkg/keygen.py \
             scripts/prepare_ospkg_v2_e2e.py qemutests/ospkg_v2_e2e.py
           python3 tools/tests/test_pkg_release.py
           python3 tools/tests/test_pkg_image.py
+          python3 tools/tests/test_pkg_gcs_store.py
+          python3 tools/tests/test_pkg_keygen.py
 
   # ── Trusted build: verify SDK/lock and produce both local v2 repos ──
   build-targets:
@@ -327,6 +330,10 @@ jobs:
     container:
       image: ghcr.io/aagu/os01-ci:latest
     environment: package-release
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -338,6 +345,30 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Validate GCP Workload Identity variables
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" || {
+            echo "GCP_WORKLOAD_IDENTITY_PROVIDER repository variable is not set" >&2
+            exit 1
+          }
+          test -n "${GCP_SERVICE_ACCOUNT:-}" || {
+            echo "GCP_SERVICE_ACCOUNT repository variable is not set" >&2
+            exit 1
+          }
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
 
       - name: Download x86_64 release bundle
         uses: actions/download-artifact@v4
@@ -351,9 +382,10 @@ jobs:
           name: release-bundle-aarch64-clang
           path: build/bundles/aarch64-clang
 
-      - name: Publish testing snapshot
+      - name: Publish testing snapshot to GCS
         env:
           OSPKG_TESTING_KEY: ${{ secrets.OSPKG_TESTING_KEY }}
+          GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
           SNAPSHOT: ${{ inputs.snapshot }}
           SEQUENCE: ${{ inputs.testing_sequence }}
         run: |
@@ -366,11 +398,21 @@ jobs:
             echo "OSPKG_TESTING_KEY secret is not configured" >&2
             exit 1
           }
+          test -n "${GCS_ACCESS_TOKEN:-}" || {
+            echo "GCS_ACCESS_TOKEN is empty (WIF authentication failed)" >&2
+            exit 1
+          }
           key="$RUNNER_TEMP/ospkg-testing-key.json"
           trap 'rm -f "$key"' EXIT
           umask 077
           printf '%s' "$OSPKG_TESTING_KEY" > "$key"
           mkdir -p build/ospkg-store
+          python3 tools/pkg/gcs_store.py fetch-channels \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel testing
           python3 tools/pkg/release.py publish \
             --store build/ospkg-store \
             --lock config/packages.lock \
@@ -392,6 +434,26 @@ jobs:
               --trust config/ospkg/trust.json \
               --target "$profile" \
               --channel testing \
+              > "build/verify-testing-local-$profile.json"
+          done
+          python3 tools/pkg/gcs_store.py push \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel testing \
+            > build/push-testing-result.json
+          expected_sha="$(python3 -c 'import json; print(json.load(open("build/publish-testing-result.json"))["release_sha256"])')"
+          for profile in x86_64-clang aarch64-clang; do
+            python3 tools/pkg/gcs_store.py verify-public \
+              --lock config/packages.lock \
+              --policy config/ospkg/release-policy.json \
+              --trust config/ospkg/trust.json \
+              --target "$profile" \
+              --channel testing \
+              --expect-snapshot "$SNAPSHOT" \
+              --expect-sequence "$SEQUENCE" \
+              --expect-release-sha256 "$expected_sha" \
               > "build/verify-testing-$profile.json"
           done
           python3 - <<'PY'
@@ -412,7 +474,7 @@ jobs:
               if v["snapshot"] != published["snapshot"] or v["current"]["sequence"] != published["sequence"]:
                   raise SystemExit("verified testing pointer does not match publish result")
           print(
-              f"testing verified: snapshot={published['snapshot']} "
+              f"testing published & publicly verified: snapshot={published['snapshot']} "
               f"sequence={published['sequence']} release_sha256={published['release_sha256']}"
           )
           PY
@@ -466,15 +528,17 @@ jobs:
           name: ospkg-store-testing-${{ inputs.snapshot }}
           path: build
 
-      - name: Verify published testing snapshot against production trust root
+      - name: Verify published testing snapshot anonymously on public GCS
         run: |
           set -euo pipefail
-          python3 tools/pkg/release.py verify \
-            --store build/ospkg-store \
+          python3 tools/pkg/gcs_store.py verify-public \
+            --lock config/packages.lock \
             --policy config/ospkg/release-policy.json \
             --trust config/ospkg/trust.json \
             --target "$PROFILE" \
             --channel testing \
+            --expect-snapshot "$EXPECTED_SNAPSHOT" \
+            --expect-sequence "$EXPECTED_SEQUENCE" \
             > "build/verify-acceptance-$PROFILE.json"
           python3 - <<'PY'
           import json, os
@@ -483,10 +547,11 @@ jobs:
           info = json.loads(Path(f"build/verify-acceptance-{profile}.json").read_text(encoding="utf-8"))
           if info["snapshot"] != os.environ["EXPECTED_SNAPSHOT"]:
               raise SystemExit(f"verified snapshot {info['snapshot']!r} != expected")
-          print(f"accepted testing snapshot {info['snapshot']} for {profile} sha256={info['release_sha256']}")
+          print(f"accepted public testing snapshot {info['snapshot']} for {profile} sha256={info['release_sha256']}")
           PY
         env:
           EXPECTED_SNAPSHOT: ${{ inputs.snapshot }}
+          EXPECTED_SEQUENCE: ${{ inputs.testing_sequence }}
 
       - name: Build target image
         run: make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET=base image
@@ -514,6 +579,10 @@ jobs:
     container:
       image: ghcr.io/aagu/os01-ci:latest
     environment: package-release-stable
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -526,15 +595,40 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
 
+      - name: Validate GCP Workload Identity variables
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" || {
+            echo "GCP_WORKLOAD_IDENTITY_PROVIDER repository variable is not set" >&2
+            exit 1
+          }
+          test -n "${GCP_SERVICE_ACCOUNT:-}" || {
+            echo "GCP_SERVICE_ACCOUNT repository variable is not set" >&2
+            exit 1
+          }
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
       - name: Download accepted testing store
         uses: actions/download-artifact@v4
         with:
           name: ospkg-store-testing-${{ inputs.snapshot }}
           path: build
 
-      - name: Promote snapshot to stable with stable channel key
+      - name: Promote snapshot to stable and push to GCS
         env:
           OSPKG_STABLE_KEY: ${{ secrets.OSPKG_STABLE_KEY }}
+          GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
           SNAPSHOT: ${{ inputs.snapshot }}
           TESTING_SEQUENCE: ${{ inputs.testing_sequence }}
           STABLE_SEQUENCE: ${{ inputs.stable_sequence }}
@@ -548,6 +642,17 @@ jobs:
             echo "OSPKG_STABLE_KEY secret is not configured" >&2
             exit 1
           }
+          test -n "${GCS_ACCESS_TOKEN:-}" || {
+            echo "GCS_ACCESS_TOKEN is empty (WIF authentication failed)" >&2
+            exit 1
+          }
+          python3 tools/pkg/gcs_store.py fetch-channels \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel testing \
+            --channel stable
           for profile in x86_64-clang aarch64-clang; do
             python3 tools/pkg/release.py verify \
               --store build/ospkg-store \
@@ -587,6 +692,26 @@ jobs:
               --trust config/ospkg/trust.json \
               --target "$profile" \
               --channel stable \
+              > "build/verify-stable-local-$profile.json"
+          done
+          python3 tools/pkg/gcs_store.py push \
+            --store build/ospkg-store \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --trust config/ospkg/trust.json \
+            --channel stable \
+            > build/push-stable-result.json
+          expected_sha="$(python3 -c 'import json; print(json.load(open("build/promote-stable-result.json"))["release_sha256"])')"
+          for profile in x86_64-clang aarch64-clang; do
+            python3 tools/pkg/gcs_store.py verify-public \
+              --lock config/packages.lock \
+              --policy config/ospkg/release-policy.json \
+              --trust config/ospkg/trust.json \
+              --target "$profile" \
+              --channel stable \
+              --expect-snapshot "$SNAPSHOT" \
+              --expect-sequence "$STABLE_SEQUENCE" \
+              --expect-release-sha256 "$expected_sha" \
               > "build/verify-stable-$profile.json"
           done
           python3 - <<'PY'

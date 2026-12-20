@@ -1,8 +1,8 @@
 {
   "format": 1,
   "store": {
-    "kind": "filesystem-static",
-    "url": "https://packages.os01.invalid/os01"
+    "kind": "gcs-static",
+    "url": "https://storage.googleapis.com/craton-repo"
   },
   "support_days": 30,
   "allowed_licenses": [
