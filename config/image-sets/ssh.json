@@ -9,6 +9,7 @@
     "busybox",
     "ospkg",
     "dropbear",
-    "fand"
+    "fand",
+    "bugreport"
   ]
 }

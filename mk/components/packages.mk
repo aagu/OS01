@@ -40,7 +40,7 @@ PKG_PRODUCTION_SET_DIR ?= $(OS01_ROOT)/config/image-sets
 # Native recipes read these version-controlled config files through
 # source/config/... tokens; they are package content, so a change must
 # rebuild the local v2 repo stamp and recompose the image.
-PKG_NATIVE_SOURCE_FILES := $(OS01_ROOT)/config/passwd $(OS01_ROOT)/config/profile $(OS01_ROOT)/config/ospkg/repo.conf
+PKG_NATIVE_SOURCE_FILES := $(OS01_ROOT)/config/passwd $(OS01_ROOT)/config/profile $(OS01_ROOT)/config/ospkg/repo.conf $(OS01_ROOT)/config/bugreport.conf
 PKG_V2_CONFIG_FILES := $(wildcard $(PKG_NATIVE_RECIPES_DIR)/*/recipe.json) $(PKG_EXTERNAL_CONFIG) $(wildcard $(PKG_PRODUCTION_SET_DIR)/*.json) $(PKG_NATIVE_SOURCE_FILES)
 
 # Convert tools/pkg/native.py prereqs tokens into concrete Make prerequisites.

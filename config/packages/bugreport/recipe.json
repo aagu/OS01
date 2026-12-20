@@ -1,0 +1,37 @@
+{
+  "applets": [],
+  "config_files": [
+    "/etc/bugreport.conf"
+  ],
+  "conflicts": [],
+  "depends": [
+    "libc"
+  ],
+  "description": "OS01 diagnostic collector and LAN bugreport uploader",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/bugreport.elf",
+      "mode": "0755",
+      "path": "/bin/bugreport"
+    },
+    {
+      "from": "source/config/bugreport.conf",
+      "mode": "0644",
+      "path": "/etc/bugreport.conf"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "bugreport",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "user",
+  "version": "0.1.0"
+}

@@ -16,6 +16,7 @@
     "apps",
     "tests",
     "sqlite3",
-    "dte"
+    "dte",
+    "bugreport"
   ]
 }
