@@ -16,6 +16,7 @@
 #include <uapi/fb.h>
 #include <uapi/mouse.h>
 #include <wm/wm_proto.h>
+#include <wm/wm_scale.h>
 
 #include "wm_render.h"
 #include "wm_scene.h"
@@ -58,6 +59,7 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     h = (h ^ sc->focused_win) * 16777619u;
     h = (h ^ sc->pointer_grab_win) * 16777619u;
     h = (h ^ sc->keyboard_grab_win) * 16777619u;
+    h = (h ^ sc->scale_pct) * 16777619u;
     h = (h ^ (uint32_t)sc->ptr_x) * 16777619u;
     h = (h ^ (uint32_t)sc->ptr_y) * 16777619u;
     h = (h ^ srv->clipboard_gen) * 16777619u;
@@ -90,10 +92,10 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
         return;
     }
     fprintf(fp,
-            "ready=1\nscreen_w=%d\nscreen_h=%d\nclients=%u\nwindows=%u\n"
+            "ready=1\nscale_pct=%u\nphys_w=%d\nphys_h=%d\nscreen_w=%d\nscreen_h=%d\nclients=%u\nwindows=%u\n"
             "focused=%u\npointer_grab=%u\nkeyboard_grab=%u\nptr_x=%d\nptr_y=%d\n"
             "wallpaper=%d\nloop_wakes=%llu\nclip_gen=%u\nclip_len=%u\n",
-            sc->screen_w, sc->screen_h,
+            sc->scale_pct, sc->phys_w, sc->phys_h, sc->screen_w, sc->screen_h,
             wm_server_client_count(srv),
             wm_server_mapped_window_count(srv),
             sc->focused_win,
@@ -159,8 +161,8 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
         return;
     }
     mouse_event_t evs[32];
-    int32_t acc_x = scene->ptr_x;
-    int32_t acc_y = scene->ptr_y;
+    int32_t acc_x = scene->phys_ptr_x;
+    int32_t acc_y = scene->phys_ptr_y;
     uint8_t cur_buttons = scene->ptr_buttons;
     bool has_pending_motion = false;
 
@@ -177,13 +179,13 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
             acc_y += (int32_t)me->dy;
             if (acc_x < 0) {
                 acc_x = 0;
-            } else if (scene->screen_w > 0 && acc_x >= scene->screen_w) {
-                acc_x = scene->screen_w - 1;
+            } else if (scene->phys_w > 0 && acc_x >= scene->phys_w) {
+                acc_x = scene->phys_w - 1;
             }
             if (acc_y < 0) {
                 acc_y = 0;
-            } else if (scene->screen_h > 0 && acc_y >= scene->screen_h) {
-                acc_y = scene->screen_h - 1;
+            } else if (scene->phys_h > 0 && acc_y >= scene->phys_h) {
+                acc_y = scene->phys_h - 1;
             }
 
             if (changed == 0u && me->wheel == 0) {
@@ -192,14 +194,14 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
             }
             has_pending_motion = false;
             cur_buttons = me->buttons;
-            wm_scene_handle_pointer(scene, acc_x, acc_y, me->buttons, changed, me->wheel);
-            acc_x = scene->ptr_x;
-            acc_y = scene->ptr_y;
+            wm_scene_handle_pointer_phys(scene, acc_x, acc_y, me->buttons, changed, me->wheel);
+            acc_x = scene->phys_ptr_x;
+            acc_y = scene->phys_ptr_y;
             cur_buttons = scene->ptr_buttons;
         }
     }
     if (has_pending_motion) {
-        wm_scene_handle_pointer(scene, acc_x, acc_y, cur_buttons, 0u, 0);
+        wm_scene_handle_pointer_phys(scene, acc_x, acc_y, cur_buttons, 0u, 0);
     }
 }
 
@@ -240,6 +242,16 @@ int main(int argc, char **argv)
     bool wallpaper_explicit = false;
     bool disable_wallpaper = false;
     wm_wallpaper_mode_t wallpaper_mode = WM_WALLPAPER_COVER;
+    uint32_t init_scale_pct = WM_SCALE_PCT_100;
+    bool scale_explicit = false;
+
+    const char *env_scale = getenv("OS01_SCALE");
+    if (env_scale && env_scale[0] != '\0') {
+        uint32_t parsed = 0;
+        if (wm_scale_parse(env_scale, &parsed)) {
+            init_scale_pct = parsed;
+        }
+    }
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
@@ -262,6 +274,15 @@ int main(int argc, char **argv)
                         argv[i]);
                 return 1;
             }
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            const char *val = argv[++i];
+            uint32_t parsed = 0;
+            if (!wm_scale_parse(val, &parsed)) {
+                fprintf(stderr, "wm: invalid scale '%s' (expected 100|125|150|200)\n", val);
+                return 1;
+            }
+            init_scale_pct = parsed;
+            scale_explicit = true;
         } else {
             fprintf(stderr, "wm: unknown argument '%s'\n", argv[i]);
             return 1;
@@ -331,8 +352,9 @@ int main(int argc, char **argv)
     uint16_t init_mod = (ist.initial_modifiers & 1u) ? GUI_MOD_CAPS : 0u;
     gui_ps2_init(&ps2, init_mod);
 
+    (void)scale_explicit;
     static wm_server_t srv;
-    wm_server_init(&srv, (int32_t)fb.width, (int32_t)fb.height);
+    wm_server_init_scaled(&srv, (int32_t)fb.width, (int32_t)fb.height, init_scale_pct);
     if (wm_server_listen(&srv, sock_path) != 0) {
         fprintf(stderr, "wm: listen on '%s' failed (errno=%d)\n", sock_path, errno);
         gfx_unbind_input(gfx);
@@ -561,8 +583,8 @@ int main(int argc, char **argv)
         uint64_t now_ms = monotonic_ms();
         gui_ps2_expire(&ps2, now_ms);
         bool cursor_dirty = !rs.has_prev_cursor ||
-                            rs.prev_cursor_rect.x != srv.scene.ptr_x ||
-                            rs.prev_cursor_rect.y != srv.scene.ptr_y;
+                            rs.prev_cursor_rect.x != srv.scene.phys_ptr_x ||
+                            rs.prev_cursor_rect.y != srv.scene.phys_ptr_y;
         bool frame_dirty = (srv.scene.damage_count > 0u) || cursor_dirty;
         if (frame_dirty) {
             if (immediate_present ||

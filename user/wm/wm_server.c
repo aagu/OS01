@@ -250,7 +250,14 @@ static void ops_on_window_destroy(void *ctx, wm_window_t *win)
     }
 }
 
-void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h)
+static void ops_on_scale_request(void *ctx, uint32_t new_scale_pct)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    (void)wm_server_set_scale(srv, new_scale_pct);
+}
+
+void wm_server_init_scaled(wm_server_t *srv, int32_t phys_w, int32_t phys_h,
+                           uint32_t scale_pct)
 {
     memset(srv, 0, sizeof(*srv));
     srv->listen_fd = -1;
@@ -266,8 +273,96 @@ void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h)
         .emit_grab_state = ops_emit_grab_state,
         .emit_close = ops_emit_close,
         .on_window_destroy = ops_on_window_destroy,
+        .on_scale_request = ops_on_scale_request,
     };
-    wm_scene_init(&srv->scene, screen_w, screen_h, &ops, srv);
+    wm_scene_init_scaled(&srv->scene, phys_w, phys_h, scale_pct, &ops, srv);
+}
+
+void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h)
+{
+    wm_server_init_scaled(srv, screen_w, screen_h, WM_SCALE_PCT_100);
+}
+
+bool wm_server_set_scale(wm_server_t *srv, uint32_t new_scale_pct)
+{
+    if (!srv || !wm_scene_set_scale(&srv->scene, new_scale_pct)) {
+        return false;
+    }
+
+    wm_evt_output_scale_t sev = {
+        .scale_pct = srv->scene.scale_pct,
+        .logical_width = (uint32_t)srv->scene.screen_w,
+        .logical_height = (uint32_t)srv->scene.screen_h,
+        .phys_width = (uint32_t)srv->scene.phys_w,
+        .phys_height = (uint32_t)srv->scene.phys_h,
+        .reserved = 0u,
+    };
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        wm_client_conn_t *c = &srv->clients[i];
+        if (c->in_use && c->greeted && !c->drop_requested &&
+            (c->capabilities & WM_CAP_SCALE) != 0u) {
+            queue_client_frame(srv, i, WM_EVT_OUTPUT_SCALE, 0u,
+                               &sev, sizeof(sev));
+        }
+    }
+
+    uint32_t max_w = srv->scene.screen_w < (int32_t)WM_MAX_SURFACE_DIM
+                         ? (uint32_t)srv->scene.screen_w
+                         : WM_MAX_SURFACE_DIM;
+    uint32_t max_h = srv->scene.screen_h < (int32_t)WM_MAX_SURFACE_DIM
+                         ? (uint32_t)srv->scene.screen_h
+                         : WM_MAX_SURFACE_DIM;
+    if (max_w < (uint32_t)WM_MIN_CONTENT_W) {
+        max_w = (uint32_t)WM_MIN_CONTENT_W;
+    }
+    if (max_h < (uint32_t)WM_MIN_CONTENT_H) {
+        max_h = (uint32_t)WM_MIN_CONTENT_H;
+    }
+
+    for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
+        wm_window_t *w = &srv->scene.windows[i];
+        if (!w->in_use || !w->mapped || w->client_idx >= WM_MAX_CLIENTS) {
+            continue;
+        }
+        wm_client_conn_t *c = &srv->clients[w->client_idx];
+        if (!c->in_use || !c->greeted || c->drop_requested) {
+            continue;
+        }
+        uint32_t target_w = w->content_w;
+        uint32_t target_h = w->content_h;
+        bool clamped = false;
+        if ((w->flags & WM_SURFACE_FLAG_RESIZABLE) != 0u) {
+            if (target_w > max_w) {
+                target_w = max_w;
+                clamped = true;
+            }
+            if (target_h > max_h) {
+                target_h = max_h;
+                clamped = true;
+            }
+        }
+        if (clamped || (c->capabilities & WM_CAP_SCALE) != 0u) {
+            srv->scene.next_serial++;
+            if (srv->scene.next_serial == 0u) {
+                srv->scene.next_serial = 1u;
+            }
+            w->pending_cfg_serial = srv->scene.next_serial;
+            wm_evt_configure_t cfg = {
+                .serial = w->pending_cfg_serial,
+                .width = target_w,
+                .height = target_h,
+                .state_flags = (srv->scene.focused_win == w->handle)
+                                   ? WM_STATE_ACTIVATED
+                                   : 0u,
+                .reserved0 = 0u,
+                .reserved1 = 0u,
+            };
+            queue_client_frame(srv, w->client_idx, WM_EVT_CONFIGURE,
+                               w->surface_id, &cfg, sizeof(cfg));
+        }
+    }
+
+    return true;
 }
 
 int wm_server_listen(wm_server_t *srv, const char *sock_path)
@@ -998,12 +1093,26 @@ static void handle_commit(wm_server_t *srv, uint32_t client_idx,
     wst->active_slot = req.buffer_id;
     wst->active_gen = req.buffer_gen;
 
+    uint32_t bscale = wm_scale_is_valid(wst->pending_buffer_scale_pct)
+                          ? wst->pending_buffer_scale_pct
+                          : WM_SCALE_PCT_100;
+    wst->slots[wst->active_slot].buffer_scale_pct = bscale;
+
     const wm_shm_slot_t *active = &wst->slots[wst->active_slot];
-    bool size_changed = (active->width != win->content_w ||
-                         active->height != win->content_h);
-    if (size_changed) {
-        wm_scene_apply_commit_size(&srv->scene, win->handle,
-                                   active->width, active->height);
+    uint32_t exp_pw = wm_scale_to_phys_u32(win->content_w, bscale);
+    uint32_t exp_ph = wm_scale_to_phys_u32(win->content_h, bscale);
+    if (active->width != exp_pw || active->height != exp_ph) {
+        uint32_t new_lw = wm_scale_to_logical_round_u32(active->width, bscale);
+        uint32_t new_lh = wm_scale_to_logical_round_u32(active->height, bscale);
+        if (new_lw == 0u) {
+            new_lw = 1u;
+        }
+        if (new_lh == 0u) {
+            new_lh = 1u;
+        }
+        if (new_lw != win->content_w || new_lh != win->content_h) {
+            wm_scene_apply_commit_size(&srv->scene, win->handle, new_lw, new_lh);
+        }
     }
 
     bool first_map = !win->mapped;
@@ -1016,8 +1125,9 @@ static void handle_commit(wm_server_t *srv, uint32_t client_idx,
                                              (int32_t)win->content_h});
     } else {
         for (size_t i = 0; i < wst->pending_damage_count; ++i) {
-            wm_scene_damage_content(&srv->scene, win->handle,
-                                    wst->pending_damage[i]);
+            wm_scene_damage_buffer(&srv->scene, win->handle,
+                                   wst->pending_damage[i],
+                                   active->width, active->height);
         }
     }
     wst->pending_damage_count = 0u;
@@ -1057,12 +1167,14 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
             .server_version = c->is_tcp ? WM_PROTO_VERSION_V2 : WM_PROTO_VERSION,
             .capabilities = c->is_tcp
                                 ? (hello.capabilities &
-                                   (WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS))
-                                : (WM_CAP_SHM_FD | WM_CAP_CLIPBOARD),
+                                   (WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS |
+                                    WM_CAP_LZ4_PIXELS | WM_CAP_SCALE))
+                                : (WM_CAP_SHM_FD | WM_CAP_CLIPBOARD |
+                                   (hello.capabilities & WM_CAP_SCALE)),
             .screen_width = (uint32_t)srv->scene.screen_w,
             .screen_height = (uint32_t)srv->scene.screen_h,
             .format = WM_FORMAT_XRGB8888,
-            .reserved = 0,
+            .scale_pct = srv->scene.scale_pct,
         };
         queue_client_frame(srv, client_idx, WM_EVT_WELCOME, 0,
                            &welcome, sizeof(welcome));
@@ -1372,6 +1484,52 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
             send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
                        WM_REQ_REQUEST_GRAB, req.grab_mask);
         }
+        return;
+    }
+
+    case WM_REQ_SET_SCALE: {
+        if (c->is_tcp) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PERMISSION,
+                       WM_REQ_SET_SCALE, 0u);
+            return;
+        }
+        if (hdr->object_id != 0u || hdr->length != sizeof(wm_req_set_scale_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_SET_SCALE, hdr->length);
+            return;
+        }
+        wm_req_set_scale_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (req.reserved != 0u || !wm_scale_is_valid(req.scale_pct)) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                       WM_REQ_SET_SCALE, req.scale_pct);
+            return;
+        }
+        (void)wm_server_set_scale(srv, req.scale_pct);
+        return;
+    }
+
+    case WM_REQ_SET_BUFFER_SCALE: {
+        if (hdr->length != sizeof(wm_req_set_buffer_scale_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_SET_BUFFER_SCALE, hdr->length);
+            return;
+        }
+        wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                         hdr->object_id);
+        if (!w) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_SET_BUFFER_SCALE, hdr->object_id);
+            return;
+        }
+        wm_req_set_buffer_scale_t req;
+        memcpy(&req, payload, sizeof(req));
+        if (req.reserved != 0u || !wm_scale_is_valid(req.scale_pct)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_SET_BUFFER_SCALE, req.scale_pct);
+            return;
+        }
+        srv->win_shm[w->handle - 1u].pending_buffer_scale_pct = req.scale_pct;
         return;
     }
 

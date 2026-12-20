@@ -42,6 +42,7 @@ void term_wm_render_free(term_wm_render_t *r);
 /* Two-phase atomic resize helpers so caller can keep old shadow intact if
  * wm_surface_resize() or term_core_resize() fails. */
 uint32_t *term_wm_render_alloc_shadow(uint32_t width, uint32_t height, uint32_t bg);
+void term_wm_render_set_font(term_wm_render_t *r, const psf2_t *font);
 void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
                                   uint32_t width, uint32_t height);
 

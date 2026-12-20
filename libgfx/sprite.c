@@ -512,3 +512,72 @@ void gfx_scroll(gfx_handle_t *h, int32_t dx, int32_t dy, uint32_t fill_color)
         }
     }
 }
+
+/* ── scaled opaque sprite blit (nearest-neighbor + 2x fast path) ── */
+void gfx_sprite_blit_scaled(gfx_handle_t *h,
+                            int32_t dst_x, int32_t dst_y,
+                            uint32_t dst_w, uint32_t dst_h,
+                            const uint32_t *src, uint32_t src_stride,
+                            uint32_t src_w, uint32_t src_h)
+{
+    if (!h || !h->pixels || !src) return;
+    if (src_w == 0u || src_h == 0u || dst_w == 0u || dst_h == 0u) return;
+    if (src_w > UINT32_MAX / 4u || src_stride < src_w * 4u) return;
+    if (h->info.width == 0u || h->info.height == 0u) return;
+    if (h->clip_w == 0u || h->clip_h == 0u) return;
+
+    if (dst_w == src_w && dst_h == src_h) {
+        gfx_sprite_blit(h, dst_x, dst_y, src, src_stride,
+                        src_w, src_h, false, 0u);
+        return;
+    }
+
+    int32_t fx, fy;
+    uint32_t fw, fh;
+    intersect_rect(dst_x, dst_y, dst_w, dst_h,
+                   h->clip_x, h->clip_y, h->clip_w, h->clip_h,
+                   &fx, &fy, &fw, &fh);
+    if (fw == 0u || fh == 0u) return;
+    intersect_rect(fx, fy, fw, fh,
+                   0, 0, h->info.width, h->info.height,
+                   &fx, &fy, &fw, &fh);
+    if (fw == 0u || fh == 0u) return;
+
+    size_t width = (size_t)h->info.width;
+    const uint8_t *src_bytes = (const uint8_t *)src;
+    uint64_t ox0 = (uint64_t)((int64_t)fx - (int64_t)dst_x);
+    uint64_t oy0 = (uint64_t)((int64_t)fy - (int64_t)dst_y);
+
+    /* Exact 2x integer fast path */
+    if (dst_w == src_w * 2u && dst_h == src_h * 2u) {
+        for (uint32_t j = 0u; j < fh; j++) {
+            uint64_t sy = (oy0 + (uint64_t)j) >> 1;
+            if (sy >= (uint64_t)src_h) sy = (uint64_t)src_h - 1u;
+            const uint8_t *srow = src_bytes + (size_t)sy * (size_t)src_stride;
+            uint32_t *drow = h->pixels + (size_t)(fy + (int32_t)j) * width + (size_t)fx;
+            for (uint32_t i = 0u; i < fw; i++) {
+                uint64_t sx = (ox0 + (uint64_t)i) >> 1;
+                if (sx >= (uint64_t)src_w) sx = (uint64_t)src_w - 1u;
+                uint32_t px;
+                memcpy(&px, srow + (size_t)sx * 4u, sizeof(px));
+                drow[i] = px;
+            }
+        }
+        return;
+    }
+
+    /* General 64-bit integer nearest-neighbor path */
+    for (uint32_t j = 0u; j < fh; j++) {
+        uint64_t sy = ((oy0 + (uint64_t)j) * (uint64_t)src_h) / (uint64_t)dst_h;
+        if (sy >= (uint64_t)src_h) sy = (uint64_t)src_h - 1u;
+        const uint8_t *srow = src_bytes + (size_t)sy * (size_t)src_stride;
+        uint32_t *drow = h->pixels + (size_t)(fy + (int32_t)j) * width + (size_t)fx;
+        for (uint32_t i = 0u; i < fw; i++) {
+            uint64_t sx = ((ox0 + (uint64_t)i) * (uint64_t)src_w) / (uint64_t)dst_w;
+            if (sx >= (uint64_t)src_w) sx = (uint64_t)src_w - 1u;
+            uint32_t px;
+            memcpy(&px, srow + (size_t)sx * 4u, sizeof(px));
+            drow[i] = px;
+        }
+    }
+}

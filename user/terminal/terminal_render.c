@@ -165,10 +165,13 @@ void term_render_flush(term_render_t *r)
     if (core->cursor_visible &&
         core->row >= 0 && core->row < core->rows &&
         core->col >= 0 && core->col < core->cols) {
+        uint32_t uh = (font->height > 16u) ? 2u : 1u;
         uint32_t cx = (uint32_t)core->col * font->width;
-        uint32_t cy = (uint32_t)(core->row + 1) * font->height - 1u;
-        term_damage_add(&r->pending_damage, cx, cy, font->width, 1u);
-        gfx_hline(r->gfx, (int32_t)cx, (int32_t)cy, font->width, r->fg);
+        uint32_t cy = (uint32_t)(core->row + 1) * font->height - uh;
+        term_damage_add(&r->pending_damage, cx, cy, font->width, uh);
+        for (uint32_t u = 0u; u < uh; ++u) {
+            gfx_hline(r->gfx, (int32_t)cx, (int32_t)(cy + u), font->width, r->fg);
+        }
     }
 
     /* Final stable order before returning to display. */

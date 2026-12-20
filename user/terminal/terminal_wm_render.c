@@ -77,6 +77,19 @@ uint32_t *term_wm_render_alloc_shadow(uint32_t width, uint32_t height, uint32_t 
     return buf;
 }
 
+void term_wm_render_set_font(term_wm_render_t *r, const psf2_t *font)
+{
+    if (!r || !font) return;
+    r->font = font;
+    r->last_cursor_col = -1;
+    r->last_cursor_row = -1;
+    r->last_cursor_visible = false;
+    if (r->shadow && r->width > 0u && r->height > 0u) {
+        fill_u32(r->shadow, (size_t)r->width * (size_t)r->height, r->bg);
+    }
+    mark_both_slots_full(r);
+}
+
 void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
                                   uint32_t width, uint32_t height)
 {
@@ -316,15 +329,19 @@ void term_wm_render_flush(term_wm_render_t *r)
     if (core->cursor_visible &&
         core->row >= 0 && core->row < core->rows &&
         core->col >= 0 && core->col < core->cols) {
+        uint32_t uh = (font->height > 16u) ? 2u : 1u;
         uint32_t cx = (uint32_t)core->col * font->width;
-        uint32_t cy = (uint32_t)(core->row + 1) * font->height - 1u;
+        uint32_t cy = (uint32_t)(core->row + 1) * font->height - uh;
         if (cx < r->width && cy < r->height) {
             uint32_t cw = (font->width <= r->width - cx) ? font->width : (r->width - cx);
+            uint32_t ch = (uh <= r->height - cy) ? uh : (r->height - cy);
             uint32_t cur_color = r->focused ? r->fg : r->cursor_unfocused_fg;
-            add_damage_both(r, cx, cy, cw, 1u);
-            uint32_t *drow = r->shadow + (size_t)cy * (size_t)r->width + cx;
-            for (uint32_t i = 0u; i < cw; ++i) {
-                drow[i] = cur_color;
+            add_damage_both(r, cx, cy, cw, ch);
+            for (uint32_t u = 0u; u < ch; ++u) {
+                uint32_t *drow = r->shadow + (size_t)(cy + u) * (size_t)r->width + cx;
+                for (uint32_t i = 0u; i < cw; ++i) {
+                    drow[i] = cur_color;
+                }
             }
         }
     }

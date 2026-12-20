@@ -1,5 +1,6 @@
 #include "terminal_wm.h"
 #include "terminal_core.h"
+#include "terminal_fonts.h"
 #include "terminal_key.h"
 #include "terminal_wm_render.h"
 
@@ -20,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <wm/wm.h>
+#include <wm/wm_scale.h>
 
 extern char **environ;
 
@@ -186,6 +188,10 @@ typedef struct {
 
     uint32_t          width;
     uint32_t          height;
+    uint32_t          phys_w;
+    uint32_t          phys_h;
+    uint32_t          wm_scale_pct;
+    int32_t           local_zoom_steps;
     bool              focused;
     bool              close_requested;
     bool              disconnected;
@@ -291,8 +297,8 @@ static bool send_pty_winsize(term_wm_app_t *app)
     struct winsize ws;
     ws.ws_row    = (unsigned short)app->core.rows;
     ws.ws_col    = (unsigned short)app->core.cols;
-    ws.ws_xpixel = (unsigned short)app->width;
-    ws.ws_ypixel = (unsigned short)app->height;
+    ws.ws_xpixel = (unsigned short)app->phys_w;
+    ws.ws_ypixel = (unsigned short)app->phys_h;
     if (ioctl(app->pty_fd, TIOCSWINSZ, &ws) < 0) {
         app->pending_winsize = true;
         return false;
@@ -308,6 +314,10 @@ static void write_app_probe(term_wm_app_t *app)
     int n = snprintf(buf, sizeof(buf),
                      "ready=1\n"
                      "surface_id=%u\n"
+                     "scale_pct=%u\n"
+                     "font_scale_pct=%u\n"
+                     "phys_w=%u\n"
+                     "phys_h=%u\n"
                      "width=%u\n"
                      "height=%u\n"
                      "rows=%d\n"
@@ -323,6 +333,10 @@ static void write_app_probe(term_wm_app_t *app)
                      "shell_pid=%d\n"
                      "pty_path=%s\n",
                      app->surface ? wm_surface_get_id(app->surface) : 0u,
+                     app->wm_scale_pct,
+                     wm_scale_step_n(app->wm_scale_pct, app->local_zoom_steps),
+                     app->phys_w,
+                     app->phys_h,
                      app->width,
                      app->height,
                      app->core.rows,
@@ -385,8 +399,10 @@ static void on_wm_pointer(wm_surface_t *surface, const wm_evt_pointer_t *ev, voi
     term_wm_app_t *app = (term_wm_app_t *)user_data;
     if (!app || !ev || !app->font || app->core.rows <= 0 || app->core.cols <= 0) return;
 
-    int col = (ev->x > 0) ? (int)((uint32_t)ev->x / app->font->width) : 0;
-    int row = (ev->y > 0) ? (int)((uint32_t)ev->y / app->font->height) : 0;
+    int32_t px = (ev->x > 0) ? wm_scale_to_phys_i32(ev->x, app->wm_scale_pct) : 0;
+    int32_t py = (ev->y > 0) ? wm_scale_to_phys_i32(ev->y, app->wm_scale_pct) : 0;
+    int col = (px > 0) ? (int)((uint32_t)px / app->font->width) : 0;
+    int row = (py > 0) ? (int)((uint32_t)py / app->font->height) : 0;
     if (col < 0) col = 0;
     if (col >= app->core.cols) col = app->core.cols - 1;
     if (row < 0) row = 0;
@@ -506,6 +522,128 @@ static void on_wm_error(wm_client_t *client, uint32_t object_id,
     }
 }
 
+static void reconfigure_window(term_wm_app_t *app,
+                               uint32_t new_logical_w,
+                               uint32_t new_logical_h,
+                               uint32_t new_wm_scale,
+                               int32_t new_zoom_steps)
+{
+    if (!app || !app->surface || new_logical_w == 0u || new_logical_h == 0u) return;
+    if (!wm_scale_is_valid(new_wm_scale)) new_wm_scale = WM_SCALE_PCT_100;
+    if (new_zoom_steps < -3) new_zoom_steps = -3;
+    if (new_zoom_steps > 3)  new_zoom_steps = 3;
+
+    if (new_logical_w > WM_MAX_SURFACE_DIM) new_logical_w = WM_MAX_SURFACE_DIM;
+    if (new_logical_h > WM_MAX_SURFACE_DIM) new_logical_h = WM_MAX_SURFACE_DIM;
+
+    uint32_t new_phys_w = wm_scale_to_phys_u32(new_logical_w, new_wm_scale);
+    uint32_t new_phys_h = wm_scale_to_phys_u32(new_logical_h, new_wm_scale);
+    if (new_phys_w > WM_MAX_SURFACE_DIM) new_phys_w = WM_MAX_SURFACE_DIM;
+    if (new_phys_h > WM_MAX_SURFACE_DIM) new_phys_h = WM_MAX_SURFACE_DIM;
+
+    uint32_t font_scale = wm_scale_step_n(new_wm_scale, new_zoom_steps);
+    const psf2_t *new_font = term_font_for_scale(font_scale);
+    if (!new_font) new_font = app->font;
+    if (!new_font || new_font->width == 0u || new_font->height == 0u) return;
+
+    bool dims_changed = (new_phys_w != app->phys_w || new_phys_h != app->phys_h);
+    bool font_changed = (new_font != app->font);
+    bool scale_changed = (new_wm_scale != app->wm_scale_pct);
+    if (!dims_changed && !font_changed && !scale_changed &&
+        new_logical_w == app->width && new_logical_h == app->height) {
+        return;
+    }
+
+    int new_cols = (int)(new_phys_w / new_font->width);
+    int new_rows = (int)(new_phys_h / new_font->height);
+    if (new_cols < 1) new_cols = 1;
+    if (new_rows < 1) new_rows = 1;
+
+    if (dims_changed) {
+        uint32_t *new_shadow = term_wm_render_alloc_shadow(new_phys_w, new_phys_h, TERM_WM_BG);
+        if (!new_shadow) return;
+
+        if (wm_surface_resize(app->surface, new_phys_w, new_phys_h) != 0) {
+            free(new_shadow);
+            return;
+        }
+        if (term_core_resize(&app->core, new_rows, new_cols) != 0) {
+            free(new_shadow);
+            (void)wm_surface_resize(app->surface, app->phys_w, app->phys_h);
+            return;
+        }
+        (void)wm_surface_set_buffer_scale(app->surface, new_wm_scale);
+        term_wm_render_commit_shadow(&app->render, new_shadow, new_phys_w, new_phys_h);
+        if (font_changed) {
+            term_wm_render_set_font(&app->render, new_font);
+        }
+    } else {
+        if (new_rows != app->core.rows || new_cols != app->core.cols) {
+            if (term_core_resize(&app->core, new_rows, new_cols) != 0) {
+                return;
+            }
+        }
+        if (scale_changed) {
+            (void)wm_surface_set_buffer_scale(app->surface, new_wm_scale);
+        }
+        if (font_changed) {
+            term_wm_render_set_font(&app->render, new_font);
+        }
+    }
+
+    app->sel_dragging = false;
+    app->sel_active = false;
+    app->font = new_font;
+    app->width = new_logical_w;
+    app->height = new_logical_h;
+    app->phys_w = new_phys_w;
+    app->phys_h = new_phys_h;
+    app->wm_scale_pct = new_wm_scale;
+    app->local_zoom_steps = new_zoom_steps;
+    term_core_mark_all_dirty(&app->core);
+    app->resize_count++;
+    app->dirty_pending = true;
+    app->immediate_present = true;
+    app->probe_dirty = true;
+
+    (void)send_pty_winsize(app);
+}
+
+static void on_term_osc_scale(term_scale_req_kind_t kind, uint32_t pct, void *ctx)
+{
+    term_wm_app_t *app = (term_wm_app_t *)ctx;
+    if (!app) return;
+    int32_t next_zoom = app->local_zoom_steps;
+    switch (kind) {
+    case TERM_SCALE_REQ_UP:
+        next_zoom = app->local_zoom_steps + 1;
+        break;
+    case TERM_SCALE_REQ_DOWN:
+        next_zoom = app->local_zoom_steps - 1;
+        break;
+    case TERM_SCALE_REQ_RESET:
+        next_zoom = 0;
+        break;
+    case TERM_SCALE_REQ_SET: {
+        int32_t base_idx = (int32_t)wm_scale_index(app->wm_scale_pct);
+        int32_t tgt_idx = (int32_t)wm_scale_index(pct);
+        next_zoom = tgt_idx - base_idx;
+        break;
+    }
+    }
+    reconfigure_window(app, app->width, app->height, app->wm_scale_pct, next_zoom);
+}
+
+static void on_wm_output_scale(wm_client_t *client,
+                               const wm_evt_output_scale_t *ev,
+                               void *user_data)
+{
+    (void)client;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !ev) return;
+    reconfigure_window(app, app->width, app->height, ev->scale_pct, app->local_zoom_steps);
+}
+
 static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_data)
 {
     (void)surface;
@@ -524,6 +662,20 @@ static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_
     }
     if (kr.action == TERM_KEY_ACTION_PASTE) {
         do_clipboard_paste_request(app);
+        return;
+    }
+    if (kr.action == TERM_KEY_ACTION_ZOOM_IN) {
+        reconfigure_window(app, app->width, app->height, app->wm_scale_pct,
+                           app->local_zoom_steps + 1);
+        return;
+    }
+    if (kr.action == TERM_KEY_ACTION_ZOOM_OUT) {
+        reconfigure_window(app, app->width, app->height, app->wm_scale_pct,
+                           app->local_zoom_steps - 1);
+        return;
+    }
+    if (kr.action == TERM_KEY_ACTION_ZOOM_RESET) {
+        reconfigure_window(app, app->width, app->height, app->wm_scale_pct, 0);
         return;
     }
 
@@ -551,46 +703,8 @@ static void on_wm_configure(wm_surface_t *surface, const wm_evt_configure_t *ev,
     /* Protocol requirement: always acknowledge configure serial. */
     (void)wm_surface_ack_configure(surface, ev->serial);
 
-    uint32_t new_w = ev->width;
-    uint32_t new_h = ev->height;
-    if (new_w == 0u || new_h == 0u) return;
-    if (new_w > WM_MAX_SURFACE_DIM) new_w = WM_MAX_SURFACE_DIM;
-    if (new_h > WM_MAX_SURFACE_DIM) new_h = WM_MAX_SURFACE_DIM;
-    if (new_w == app->width && new_h == app->height) return;
-
-    int new_cols = (int)(new_w / app->font->width);
-    int new_rows = (int)(new_h / app->font->height);
-    if (new_cols < 1) new_cols = 1;
-    if (new_rows < 1) new_rows = 1;
-
-    /* Two-phase atomic resize: allocate shadow first, resize SHM surface,
-     * resize term_core (checked!), then commit shadow. Roll back on failure. */
-    uint32_t *new_shadow = term_wm_render_alloc_shadow(new_w, new_h, TERM_WM_BG);
-    if (!new_shadow) return;
-
-    if (wm_surface_resize(surface, new_w, new_h) != 0) {
-        free(new_shadow);
-        return;
-    }
-
-    if (term_core_resize(&app->core, new_rows, new_cols) != 0) {
-        free(new_shadow);
-        (void)wm_surface_resize(surface, app->width, app->height);
-        return;
-    }
-
-    app->sel_dragging = false;
-    app->sel_active = false;
-    term_wm_render_commit_shadow(&app->render, new_shadow, new_w, new_h);
-    term_core_mark_all_dirty(&app->core);
-    app->width = new_w;
-    app->height = new_h;
-    app->resize_count++;
-    app->dirty_pending = true;
-    app->immediate_present = true;
-    app->probe_dirty = true;
-
-    (void)send_pty_winsize(app);
+    reconfigure_window(app, ev->width, ev->height,
+                       app->wm_scale_pct, app->local_zoom_steps);
 }
 
 static void on_wm_close(wm_surface_t *surface, void *user_data)
@@ -784,21 +898,38 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
     cbs.on_error          = on_wm_error;
     cbs.on_disconnect     = on_wm_disconnect;
     cbs.on_clipboard_data = on_wm_clipboard_data;
+    cbs.on_output_scale   = on_wm_output_scale;
 
     app->client = wm_connect(sock_path, &cbs, app);
     if (!app->client) {
         goto cleanup;
     }
 
-    app->surface = wm_surface_create(app->client, init_w, init_h,
-                                     WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
-                                     title);
+    wm_screen_info_t sinfo;
+    memset(&sinfo, 0, sizeof(sinfo));
+    (void)wm_client_get_screen_info(app->client, &sinfo);
+    app->wm_scale_pct = wm_scale_is_valid(sinfo.scale_pct) ? sinfo.scale_pct : WM_SCALE_PCT_100;
+    app->local_zoom_steps = 0;
+
+    const psf2_t *init_font = term_font_for_scale(app->wm_scale_pct);
+    if (init_font) {
+        app->font = init_font;
+    }
+    app->phys_w = wm_scale_to_phys_u32(init_w, app->wm_scale_pct);
+    app->phys_h = wm_scale_to_phys_u32(init_h, app->wm_scale_pct);
+    if (app->phys_w > WM_MAX_SURFACE_DIM) app->phys_w = WM_MAX_SURFACE_DIM;
+    if (app->phys_h > WM_MAX_SURFACE_DIM) app->phys_h = WM_MAX_SURFACE_DIM;
+
+    app->surface = wm_surface_create_scaled(app->client, init_w, init_h,
+                                            app->wm_scale_pct,
+                                            WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                            title);
     if (!app->surface) {
         goto cleanup;
     }
 
-    int init_cols = (int)(init_w / font->width);
-    int init_rows = (int)(init_h / font->height);
+    int init_cols = (int)(app->phys_w / app->font->width);
+    int init_rows = (int)(app->phys_h / app->font->height);
     if (init_cols < 1) init_cols = 1;
     if (init_rows < 1) init_rows = 1;
 
@@ -807,8 +938,9 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
         goto cleanup;
     }
     term_core_set_osc52_cb(&app->core, on_term_osc52, app);
+    term_core_set_scale_cb(&app->core, on_term_osc_scale, app);
 
-    if (!term_wm_render_init(&app->render, font, &app->core, init_w, init_h,
+    if (!term_wm_render_init(&app->render, app->font, &app->core, app->phys_w, app->phys_h,
                              TERM_WM_FG, TERM_WM_BG, TERM_WM_CURSOR_UNFOCUSED)) {
         goto cleanup;
     }

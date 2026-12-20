@@ -757,6 +757,74 @@ TEST_FUNC(test_platform_batch_empty_pending_present_full)
     gui_platform_destroy(p);
 }
 
+
+TEST_FUNC(test_platform_hidpi_scaling_offscreen_and_assets)
+{
+    gui_test_reset();
+
+    /* Scaled cursor assets: 4 HiDPI sizes */
+    const gui_bitmap_argb8888_t *c100 = gui_cursor_icon_get_scaled(100u);
+    const gui_bitmap_argb8888_t *c125 = gui_cursor_icon_get_scaled(125u);
+    const gui_bitmap_argb8888_t *c150 = gui_cursor_icon_get_scaled(150u);
+    const gui_bitmap_argb8888_t *c200 = gui_cursor_icon_get_scaled(200u);
+    assert_not_null(c100);
+    assert_eq(16u, c100->width); assert_eq(24u, c100->height);
+    assert_eq(20u, c125->width); assert_eq(30u, c125->height);
+    assert_eq(24u, c150->width); assert_eq(36u, c150->height);
+    assert_eq(32u, c200->width); assert_eq(48u, c200->height);
+
+    /* Scaled builtin A8 ASCII glyphs strictly grow with scale */
+    gui_builtin_ascii_glyph_t g100, g150, g200;
+    assert_true(gui_builtin_ascii_glyph_scaled(GUI_THEME_FONT_BODY, 100u, 'A', &g100));
+    assert_true(gui_builtin_ascii_glyph_scaled(GUI_THEME_FONT_BODY, 150u, 'A', &g150));
+    assert_true(gui_builtin_ascii_glyph_scaled(GUI_THEME_FONT_BODY, 200u, 'A', &g200));
+    assert_true(g150.line_height > g100.line_height);
+    assert_true(g200.line_height > g150.line_height);
+    assert_true(g200.advance > g100.advance);
+
+    /* Offscreen platform logical vs physical dimensions across scale changes */
+    gui_config_t cfg = {
+        .mode = GUI_MODE_OFFSCREEN,
+        .width = 120,
+        .height = 80,
+    };
+    gui_platform_t *plat = gui_platform_create(&cfg);
+    assert_not_null(plat);
+    assert_eq(100u, gui_platform_get_scale_pct(plat));
+    assert_eq(120u, gui_platform_get_width(plat));
+    assert_eq(80u, gui_platform_get_height(plat));
+    assert_eq(120u, gui_platform_get_physical_width(plat));
+    assert_eq(80u, gui_platform_get_physical_height(plat));
+
+    /* Invalid scale rejected */
+    errno = 0;
+    assert_eq(-1, gui_platform_set_scale_pct(plat, 133u));
+    assert_eq(EINVAL, errno);
+
+    /* Switch to 150%: logical stays 120x80, physical becomes 180x120 */
+    assert_eq(0, gui_platform_set_scale_pct(plat, 150u));
+    assert_eq(150u, gui_platform_get_scale_pct(plat));
+    assert_eq(120u, gui_platform_get_width(plat));
+    assert_eq(80u, gui_platform_get_height(plat));
+    assert_eq(180u, gui_platform_get_physical_width(plat));
+    assert_eq(120u, gui_platform_get_physical_height(plat));
+
+    uint32_t delay = 0;
+    assert_eq(GUI_STATUS_OK, gui_platform_step(plat, &delay));
+    /* Physical pixels beyond 120x80 (e.g., 179,119) are readable; 180,0 is OOB */
+    assert_true(gui_platform_get_pixel(plat, 179u, 119u) != 0xFFFFFFFFu);
+    assert_eq(0xFFFFFFFFu, gui_platform_get_pixel(plat, 180u, 0u));
+
+    /* Switch to 200%: physical becomes 240x160 */
+    assert_eq(0, gui_platform_set_scale_pct(plat, 200u));
+    assert_eq(240u, gui_platform_get_physical_width(plat));
+    assert_eq(160u, gui_platform_get_physical_height(plat));
+    assert_eq(GUI_STATUS_OK, gui_platform_step(plat, &delay));
+    assert_true(gui_platform_get_pixel(plat, 239u, 159u) != 0xFFFFFFFFu);
+
+    gui_platform_destroy(plat);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_platform_batch_retry_keeps_dirty),
     TEST_ENTRY(test_platform_batch_overflow_falls_back_full),
@@ -773,6 +841,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_wait_and_null_out),
     TEST_ENTRY(test_clock_failures),
     TEST_ENTRY(test_status_reason),
+    TEST_ENTRY(test_platform_hidpi_scaling_offscreen_and_assets),
 TEST_LIST_END
 
 int main(void)

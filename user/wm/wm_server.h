@@ -30,6 +30,7 @@ typedef struct wm_shm_slot {
     uint32_t stride;
     uint32_t format;
     uint32_t byte_size;
+    uint32_t buffer_scale_pct;
     void    *addr;
 } wm_shm_slot_t;
 
@@ -39,6 +40,7 @@ typedef struct wm_win_shm_state {
     bool                    has_active;
     uint32_t                active_slot;
     uint32_t                active_gen;
+    uint32_t                pending_buffer_scale_pct;
     wm_evt_buffer_release_t pending_release[WM_PENDING_RELEASE_CAP];
     size_t                  pending_release_count;
     wm_irect_t              pending_damage[WM_WIN_DAMAGE_CAP];
@@ -87,6 +89,9 @@ typedef struct wm_server {
 } wm_server_t;
 
 void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h);
+void wm_server_init_scaled(wm_server_t *srv, int32_t phys_w, int32_t phys_h,
+                           uint32_t scale_pct);
+bool wm_server_set_scale(wm_server_t *srv, uint32_t new_scale_pct);
 int wm_server_listen(wm_server_t *srv, const char *sock_path);
 int wm_server_listen_tcp(wm_server_t *srv, const char *host_port);
 void wm_server_shutdown(wm_server_t *srv);

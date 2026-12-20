@@ -12,7 +12,7 @@
     第 0 步  用 alpha > 128 的像素定出本体 bbox 并裁剪
     第 1 步  剔投影：alpha <= 128 的像素不参与剪影
     第 2 步  按整数亮度拆成填充区 / 描边区两张覆盖图
-    第 3 步  两张覆盖图各自面积加权缩放到 16x24
+    第 3 步  两张覆盖图各自面积加权缩放到 16x24 / 20x30 / 24x36 / 32x48
     第 4 步  合成：alpha = 两区覆盖之和，颜色按覆盖占比归属
 
 只依赖标准库（zlib + struct 自带 PNG 解码），不引入第三方依赖。
@@ -34,6 +34,14 @@ OUT_GOLDEN = os.path.join(REPO_ROOT, "libgui", "assets", "cursor-arrow-16x24.txt
 
 ICON_W = 16
 ICON_H = 24
+
+# HiDPI 4 档光标尺寸（与 wm_scale_index() 顺序一致：100%, 125%, 150%, 200%）
+SCALED_SIZES: Tuple[Tuple[int, int, int], ...] = (
+    (100, 16, 24),
+    (125, 20, 30),
+    (150, 24, 36),
+    (200, 32, 48),
+)
 
 # 图标烘焙的调色板：填充 #1A1C1E / 描边 #FDFCFF。
 # 一深一浅 —— 浅底显黑、深底显白（spec §4.3）。
@@ -233,11 +241,12 @@ def _blend_rgb(c0: int, c1: int, t: float) -> int:
     return (r << 16) | (g << 8) | b
 
 
-def compose(fill_cov: Coverage, outline_cov: Coverage) -> List[int]:
-    """合成 16x24 的 ARGB8888 像素（0xAARRGGBB）。"""
+def compose(fill_cov: Coverage, outline_cov: Coverage,
+            dst_w: int = ICON_W, dst_h: int = ICON_H) -> List[int]:
+    """合成 dst_w x dst_h 的 ARGB8888 像素（0xAARRGGBB）。"""
     pixels: List[int] = []
-    for j in range(ICON_H):
-        for i in range(ICON_W):
+    for j in range(dst_h):
+        for i in range(dst_w):
             cf = fill_cov[j][i]
             co = outline_cov[j][i]
             total = cf + co
@@ -257,6 +266,7 @@ def compose(fill_cov: Coverage, outline_cov: Coverage) -> List[int]:
             # 打包成 0xAARRGGBB：alpha 占最高字节，RGB 占低 24 位。
             pixels.append((alpha << 24) | rgb)
     return pixels
+
 
 def golden_rows(pixels: List[int]) -> List[str]:
     """黄金图每格的字符：'.' 透明 / 'F' 填充 / 'O' 描边 / 'a' 抗锯齿。"""
@@ -279,8 +289,8 @@ def golden_rows(pixels: List[int]) -> List[str]:
     return rows
 
 
-def render_c_source(pixels: List[int]) -> str:
-    """产出 libgui/src/cursor_icon.c 的全文。"""
+def render_c_source(scaled_pixels: List[Tuple[int, int, int, List[int]]]) -> str:
+    """产出 libgui/src/cursor_icon.c 的全文（含 4 档 HiDPI 尺寸）。"""
     lines: List[str] = []
     lines.append("/*")
     lines.append(" * cursor_icon.c — 由 tools/gen_cursor_icon.py 生成，请勿手改。")
@@ -288,21 +298,33 @@ def render_c_source(pixels: List[int]) -> str:
     lines.append(" * 源图：  libgui/assets/cursor-arrow.png")
     lines.append(" * 黄金图：libgui/assets/cursor-arrow-16x24.txt")
     lines.append(" * 规范：  docs/superpowers/specs/2026-10-24-gui-3-pointer-and-wallpaper-design.md §4")
+    lines.append(" *         docs/superpowers/specs/2026-12-20-tui-gui-scaling-design.md")
     lines.append(" */")
     lines.append("")
     lines.append("#include <gui_cursor_icon.h>")
     lines.append("")
-    lines.append("/* 16x24 ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */")
-    lines.append("static const uint32_t gui_cursor_pixels[%d * %d] = {" % (ICON_W, ICON_H))
-    for j in range(ICON_H):
-        row = pixels[j * ICON_W:(j + 1) * ICON_W]
-        lines.append("    " + " ".join("0x%08Xu," % value for value in row))
-    lines.append("};")
-    lines.append("")
+
+    for scale_pct, w, h, pixels in scaled_pixels:
+        lines.append("/* %d%% (%dx%d) ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */"
+                     % (scale_pct, w, h))
+        lines.append("static const uint32_t gui_cursor_pixels_%d[%d * %d] = {"
+                     % (scale_pct, w, h))
+        for j in range(h):
+            row = pixels[j * w:(j + 1) * w]
+            lines.append("    " + " ".join("0x%08Xu," % value for value in row))
+        lines.append("};")
+        lines.append("")
+
     lines.append("const gui_bitmap_argb8888_t gui_cursor_icon = {")
     lines.append("    .width  = %d," % ICON_W)
     lines.append("    .height = %d," % ICON_H)
-    lines.append("    .pixels = gui_cursor_pixels,")
+    lines.append("    .pixels = gui_cursor_pixels_100,")
+    lines.append("};")
+    lines.append("")
+    lines.append("const gui_bitmap_argb8888_t gui_cursor_icons_scaled[4] = {")
+    for scale_pct, w, h, _pixels in scaled_pixels:
+        lines.append("    { .width = %d, .height = %d, .pixels = gui_cursor_pixels_%d },"
+                     % (w, h, scale_pct))
     lines.append("};")
     lines.append("")
     return "\n".join(lines)
@@ -332,10 +354,16 @@ def build_outputs() -> Tuple[str, str]:
     _width, _height, pixels = decode_png(SRC_PNG)
     body = crop(pixels, body_bbox(pixels))
     fill, outline = split_masks(body)
-    fill_cov = resize_coverage(fill, ICON_W, ICON_H)
-    outline_cov = resize_coverage(outline, ICON_W, ICON_H)
-    composed = compose(fill_cov, outline_cov)
-    return render_c_source(composed), render_golden(golden_rows(composed))
+    scaled_pixels: List[Tuple[int, int, int, List[int]]] = []
+    composed_100: List[int] = []
+    for scale_pct, dst_w, dst_h in SCALED_SIZES:
+        fill_cov = resize_coverage(fill, dst_w, dst_h)
+        outline_cov = resize_coverage(outline, dst_w, dst_h)
+        composed = compose(fill_cov, outline_cov, dst_w, dst_h)
+        scaled_pixels.append((scale_pct, dst_w, dst_h, composed))
+        if scale_pct == 100:
+            composed_100 = composed
+    return render_c_source(scaled_pixels), render_golden(golden_rows(composed_100))
 
 
 def diff_text(expected: str, actual: str, path: str) -> Optional[str]:

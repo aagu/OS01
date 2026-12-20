@@ -55,3 +55,20 @@ $(TEST_BLD)/test_wm_tcp.o: $(TEST_CASES)/test_wm_tcp.c
 
 $(TEST_BLD)/test_wm_tcp.elf: $(TEST_BLD)/test_wm_tcp.o $(WM_HOST_DIR)/wm_viewer_core.o $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS)
 	$(HOST_CC) -o $@ $^ -lrt -lpthread
+
+# setscale CLI host unit test (HiDPI scaling)
+$(TEST_BLD)/setscale_cli.o: $(TESTS_DIR)/user/setscale/setscale.c \
+		$(TESTS_DIR)/libwm/include/wm/wm.h \
+		$(TESTS_DIR)/libwm/include/wm/wm_scale.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -D_GNU_SOURCE -DSETSCALE_NO_MAIN -I$(TESTS_DIR)/libwm/include -c $< -o $@
+
+$(TEST_BLD)/test_setscale.o: $(TEST_CASES)/test_setscale.c \
+		$(TESTS_DIR)/libwm/include/wm/wm_scale.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -D_GNU_SOURCE $(FRAMEWORK_INC) -I$(TESTS_DIR)/libwm/include -c $< -o $@
+
+$(TEST_BLD)/test_setscale.elf: $(TEST_BLD)/test_setscale.o \
+		$(TEST_BLD)/setscale_cli.o \
+		$(WM_HOST_OBJS)
+	$(HOST_CC) -pthread -o $@ $^

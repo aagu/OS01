@@ -1,9 +1,10 @@
 /*
- * render.c — 原生控件树渲染、脏区调度与条带上传（GUI-4）
+ * render.c — 原生控件树渲染、脏区调度与条带上传（GUI-4 + HiDPI）
  *
  * 屏幕模式严格按 platform->buffer_lines 分水平条带光栅化到 draw_buf 并经
- * gfx_sprite_blit 上传；离屏模式直接光栅化到 shadow_canvas。光标在每个脏区
- * 末按裁剪框叠加，保证与控件树严格同帧呈现。
+ * gfx_sprite_blit 上传；离屏/窗口模式直接光栅化到物理分辨率 shadow_canvas。
+ * 所有控件布局保持在逻辑坐标系，渲染阶段统一按 platform->scale_pct 映射到
+ * 物理像素并使用对应字号的内嵌 A8 字体与多档光标资产。
  */
 
 #include <gui/gui_layout.h>
@@ -20,13 +21,49 @@
 #include <gui_theme_private.h>
 #include <gui_widget_private.h>
 #include <gfx.h>
+#include <wm/wm_scale.h>
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-/* ── 脏区标记 ─────────────────────────────────────────────────────── */
+/* ── 逻辑→物理像素缩放辅助 ─────────────────────────────────────────── */
+
+static inline uint32_t eff_scale(const gui_platform_t *p)
+{
+    return (p && wm_scale_is_valid(p->scale_pct)) ? p->scale_pct : WM_SCALE_PCT_100;
+}
+
+static inline int32_t sx_i32(int32_t v, uint32_t sc)
+{
+    return wm_scale_to_phys_i32(v, sc);
+}
+
+static inline int32_t sx_dim(int32_t v, uint32_t sc)
+{
+    if (v <= 0) {
+        return 0;
+    }
+    int32_t r = wm_scale_to_phys_i32(v, sc);
+    return r > 0 ? r : 1;
+}
+
+static inline void scale_box(int32_t lx, int32_t ly, int32_t lw, int32_t lh,
+                             uint32_t sc, int32_t *px, int32_t *py,
+                             int32_t *pw, int32_t *ph)
+{
+    int32_t x1 = wm_scale_to_phys_i32(lx, sc);
+    int32_t y1 = wm_scale_to_phys_i32(ly, sc);
+    int32_t x2 = wm_scale_to_phys_i32(lx + lw, sc);
+    int32_t y2 = wm_scale_to_phys_i32(ly + lh, sc);
+    *px = x1;
+    *py = y1;
+    *pw = (x2 > x1) ? (x2 - x1) : 0;
+    *ph = (y2 > y1) ? (y2 - y1) : 0;
+}
+
+/* ── 脏区标记（输入逻辑坐标，内部转换为物理坐标存储） ───────────────── */
 
 void gui_platform_mark_full_dirty(gui_platform_t *platform)
 {
@@ -65,15 +102,44 @@ void gui_platform_mark_dirty_rect(gui_platform_t *platform, int32_t x, int32_t y
     if (x1 >= x2 || y1 >= y2) {
         return;
     }
+
+    uint32_t sc = eff_scale(platform);
+    int32_t px = 0, py = 0;
+    uint32_t pw = 0, ph = 0;
+    wm_scale_rect_to_phys(x1, y1, (uint32_t)(x2 - x1), (uint32_t)(y2 - y1),
+                          sc, &px, &py, &pw, &ph);
+    if (px < 0) {
+        if ((int64_t)pw + px <= 0) return;
+        pw = (uint32_t)((int64_t)pw + px);
+        px = 0;
+    }
+    if (py < 0) {
+        if ((int64_t)ph + py <= 0) return;
+        ph = (uint32_t)((int64_t)ph + py);
+        py = 0;
+    }
+    if ((uint32_t)px >= platform->phys_w || (uint32_t)py >= platform->phys_h) {
+        return;
+    }
+    if (pw > platform->phys_w - (uint32_t)px) {
+        pw = platform->phys_w - (uint32_t)px;
+    }
+    if (ph > platform->phys_h - (uint32_t)py) {
+        ph = platform->phys_h - (uint32_t)py;
+    }
+    if (pw == 0u || ph == 0u) {
+        return;
+    }
+
     if (platform->render_dirty_count >= GUI_DIRTY_MAX) {
         gui_platform_mark_full_dirty(platform);
         return;
     }
     gfx_rect_t *r = &platform->render_dirty[platform->render_dirty_count++];
-    r->x = (uint32_t)x1;
-    r->y = (uint32_t)y1;
-    r->w = (uint32_t)(x2 - x1);
-    r->h = (uint32_t)(y2 - y1);
+    r->x = (uint32_t)px;
+    r->y = (uint32_t)py;
+    r->w = pw;
+    r->h = ph;
 }
 
 static void record_present_dirty(gui_platform_t *platform, uint32_t x, uint32_t y,
@@ -94,17 +160,18 @@ static void record_present_dirty(gui_platform_t *platform, uint32_t x, uint32_t 
     platform->dirty_count++;
 }
 
-/* ── 文本与控件内容渲染 ───────────────────────────────────────────── */
+/* ── 文本与控件内容渲染（物理像素坐标） ────────────────────────────── */
 
 static int32_t measure_line_width(gui_platform_t *platform, gui_theme_font_t role,
                                   const char *start, const char *end)
 {
+    uint32_t sc = eff_scale(platform);
     int32_t w = 0;
     const char *p = start;
     while (p < end) {
         uint32_t cp = gui_font_utf8_next(&p);
         gui_glyph_view_t g;
-        gui_font_lookup_glyph(role, platform->fallback_fonts[role], cp, &g);
+        gui_font_lookup_glyph_scaled(role, sc, platform->fallback_fonts[role], cp, &g);
         w += (int32_t)g.advance;
     }
     return w;
@@ -115,11 +182,12 @@ static void draw_text_line(gui_platform_t *platform, const gui_raster_target_t *
                            int32_t pen_x, int32_t line_y, int32_t ascent,
                            uint32_t rgb, uint8_t opa)
 {
+    uint32_t sc = eff_scale(platform);
     const char *p = start;
     while (p < end) {
         uint32_t cp = gui_font_utf8_next(&p);
         gui_glyph_view_t g;
-        gui_font_lookup_glyph(role, platform->fallback_fonts[role], cp, &g);
+        gui_font_lookup_glyph_scaled(role, sc, platform->fallback_fonts[role], cp, &g);
         if (g.width > 0 && g.height > 0 && g.bitmap != NULL) {
             int32_t gx = pen_x + (int32_t)g.bearing_x;
             int32_t gy = line_y + ascent - (int32_t)g.bearing_y;
@@ -137,9 +205,10 @@ static void render_label_text(gui_platform_t *platform, const gui_raster_target_
     if (!slot->text || slot->text[0] == '\0' || box_w <= 0 || box_h <= 0) {
         return;
     }
-    const gui_builtin_font_t *bf = gui_font_get_builtin(st->font);
-    int32_t line_h = bf ? (int32_t)bf->line_height : 16;
-    int32_t ascent = bf ? (int32_t)bf->ascender : 12;
+    uint32_t sc = eff_scale(platform);
+    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(st->font, sc);
+    int32_t line_h = bf ? (int32_t)bf->line_height : sx_dim(16, sc);
+    int32_t ascent = bf ? (int32_t)bf->ascender : sx_dim(12, sc);
 
     gui_raster_target_t clipped = *s;
     gui_clip_t text_box = { box_x, box_y, box_x + box_w, box_y + box_h };
@@ -165,7 +234,7 @@ static void render_label_text(gui_platform_t *platform, const gui_raster_target_
             const char *prev = p;
             uint32_t cp = gui_font_utf8_next(&p);
             gui_glyph_view_t g;
-            gui_font_lookup_glyph(st->font, platform->fallback_fonts[st->font], cp, &g);
+            gui_font_lookup_glyph_scaled(st->font, sc, platform->fallback_fonts[st->font], cp, &g);
             if (wrap && line_w > 0 && line_w + (int32_t)g.advance > box_w) {
                 p = prev;
                 line_end = prev;
@@ -188,20 +257,23 @@ static void render_label_text(gui_platform_t *platform, const gui_raster_target_
     }
 }
 
-static void render_slider(const gui_raster_target_t *s, const gui_widget_slot_t *slot,
+static void render_slider(gui_platform_t *platform, const gui_raster_target_t *s,
+                          const gui_widget_slot_t *slot,
                           const gui_resolved_style_t *st, bool enabled)
 {
     const gui_theme_colors_t *c = gui_theme_colors();
-    int32_t x = slot->geom_x;
-    int32_t y = slot->geom_y;
-    int32_t w = slot->geom_width;
-    int32_t h = slot->geom_height;
+    uint32_t sc = eff_scale(platform);
+    int32_t x = 0, y = 0, w = 0, h = 0;
+    scale_box(slot->geom_x, slot->geom_y, slot->geom_width, slot->geom_height,
+              sc, &x, &y, &w, &h);
     if (w <= 4 || h <= 4) {
         return;
     }
 
-    int32_t knob_r = 8;
-    int32_t track_h = 6;
+    int32_t knob_r = sx_dim(8, sc);
+    int32_t track_h = sx_dim(6, sc);
+    int32_t track_r = sx_dim(3, sc);
+    int32_t stroke_w = sx_dim(1, sc);
     int32_t track_x = x + knob_r;
     int32_t track_w = w - 2 * knob_r;
     if (track_w < 2) {
@@ -212,7 +284,7 @@ static void render_slider(const gui_raster_target_t *s, const gui_widget_slot_t 
     uint8_t opa = enabled ? 255u : 128u;
 
     /* 轨道底色 */
-    gui_prim_fill_rounded_rect(s, track_x, track_y, track_w, track_h, 3,
+    gui_prim_fill_rounded_rect(s, track_x, track_y, track_w, track_h, track_r,
                                c->surface_variant, opa);
 
     /* 计算填充占比 */
@@ -224,7 +296,7 @@ static void render_slider(const gui_raster_target_t *s, const gui_widget_slot_t 
 
     uint32_t accent = enabled ? st->bg_rgb : c->on_surface_variant;
     if (fill_w > 0) {
-        gui_prim_fill_rounded_rect(s, track_x, track_y, fill_w, track_h, 3, accent, opa);
+        gui_prim_fill_rounded_rect(s, track_x, track_y, fill_w, track_h, track_r, accent, opa);
     }
 
     /* 滑块旋钮 */
@@ -233,7 +305,7 @@ static void render_slider(const gui_raster_target_t *s, const gui_widget_slot_t 
     gui_prim_fill_rounded_rect(s, knob_cx - knob_r, knob_cy - knob_r,
                                knob_r * 2, knob_r * 2, knob_r, accent, opa);
     gui_prim_stroke_rounded_rect(s, knob_cx - knob_r, knob_cy - knob_r,
-                                 knob_r * 2, knob_r * 2, knob_r, 1, c->surface, opa);
+                                 knob_r * 2, knob_r * 2, knob_r, stroke_w, c->surface, opa);
 }
 
 static void render_textinput(gui_platform_t *platform, const gui_raster_target_t *s,
@@ -241,22 +313,26 @@ static void render_textinput(gui_platform_t *platform, const gui_raster_target_t
                              bool focused, bool enabled)
 {
     const gui_theme_colors_t *c = gui_theme_colors();
-    int32_t pad_l = slot->pad_left > 0 ? slot->pad_left : 8;
-    int32_t pad_r = slot->pad_right > 0 ? slot->pad_right : 8;
-    int32_t box_x = slot->geom_x + pad_l;
-    int32_t box_w = slot->geom_width - pad_l - pad_r;
+    uint32_t sc = eff_scale(platform);
+    int32_t gx = 0, gy = 0, gw = 0, gh = 0;
+    scale_box(slot->geom_x, slot->geom_y, slot->geom_width, slot->geom_height,
+              sc, &gx, &gy, &gw, &gh);
+    int32_t pad_l = sx_dim(slot->pad_left > 0 ? slot->pad_left : 8, sc);
+    int32_t pad_r = sx_dim(slot->pad_right > 0 ? slot->pad_right : 8, sc);
+    int32_t box_x = gx + pad_l;
+    int32_t box_w = gw - pad_l - pad_r;
     if (box_w <= 0) {
         return;
     }
 
-    const gui_builtin_font_t *bf = gui_font_get_builtin(st->font);
-    int32_t line_h = bf ? (int32_t)bf->line_height : 16;
-    int32_t ascent = bf ? (int32_t)bf->ascender : 12;
-    int32_t text_y = slot->geom_y + (slot->geom_height - line_h) / 2;
+    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(st->font, sc);
+    int32_t line_h = bf ? (int32_t)bf->line_height : sx_dim(16, sc);
+    int32_t ascent = bf ? (int32_t)bf->ascender : sx_dim(12, sc);
+    int32_t text_y = gy + (gh - line_h) / 2;
+    int32_t clip_m = sx_dim(2, sc);
 
     gui_raster_target_t clipped = *s;
-    gui_clip_t inner = { box_x, slot->geom_y + 2, box_x + box_w,
-                         slot->geom_y + slot->geom_height - 2 };
+    gui_clip_t inner = { box_x, gy + clip_m, box_x + box_w, gy + gh - clip_m };
     if (!gui_clip_intersect(s->clip, inner, &clipped.clip)) {
         return;
     }
@@ -267,9 +343,10 @@ static void render_textinput(gui_platform_t *platform, const gui_raster_target_t
     if (cur > len) cur = len;
 
     int32_t cursor_px = measure_line_width(platform, st->font, txt, txt + cur);
-    int32_t scroll_x = slot->textinput_scroll_x;
-    if (cursor_px - scroll_x > box_w - 4) {
-        scroll_x = cursor_px - (box_w - 4);
+    int32_t scroll_x = sx_i32(slot->textinput_scroll_x, sc);
+    int32_t caret_pad = sx_dim(4, sc);
+    if (cursor_px - scroll_x > box_w - caret_pad) {
+        scroll_x = cursor_px - (box_w - caret_pad);
     }
     if (cursor_px - scroll_x < 0) {
         scroll_x = cursor_px;
@@ -283,10 +360,11 @@ static void render_textinput(gui_platform_t *platform, const gui_raster_target_t
                        box_x - scroll_x, text_y, ascent, st->text_rgb, st->text_opa);
     }
 
-    /* 聚焦时绘制 2px 插入符 */
+    /* 聚焦时绘制缩放插入符 */
     if (focused && enabled) {
         int32_t caret_x = box_x + cursor_px - scroll_x;
-        gui_prim_fill_rect(&clipped, caret_x, text_y, 2, line_h, c->primary, 255u);
+        int32_t caret_w = sx_dim(2, sc);
+        gui_prim_fill_rect(&clipped, caret_x, text_y, caret_w, line_h, c->primary, 255u);
     }
 }
 
@@ -305,6 +383,7 @@ static void render_widget_recursive(gui_platform_t *platform, const gui_raster_t
         return;
     }
 
+    uint32_t sc = eff_scale(platform);
     bool enabled = ancestor_enabled && ((slot->flags & GUI_WIDGET_FLAG_ENABLED) != 0u);
     bool focused = (slot->state_flags & GUI_WIDGET_STATE_FOCUSED) != 0u;
     bool hovered = (slot->state_flags & GUI_WIDGET_STATE_HOVERED) != 0u;
@@ -313,13 +392,23 @@ static void render_widget_recursive(gui_platform_t *platform, const gui_raster_t
     gui_resolved_style_t st;
     gui_theme_resolve_style(slot->kind, &slot->appearance, enabled, focused, hovered, pressed, &st);
 
+    int32_t gx = 0, gy = 0, gw = 0, gh = 0;
+    scale_box(slot->geom_x, slot->geom_y, slot->geom_width, slot->geom_height,
+              sc, &gx, &gy, &gw, &gh);
+
+    int32_t p_radius = sx_dim(st.radius, sc);
+    int32_t p_shadow_w = sx_dim(st.shadow_w, sc);
+    int32_t p_shadow_oy = sx_i32(st.shadow_offset_y, sc);
+    int32_t p_border_w = sx_dim(st.border_w, sc);
+    int32_t p_focus_w = sx_dim(st.focus_ring_w, sc);
+
     /* 阴影可能超出控件自身边界，先以扩展边界判断是否与当前裁剪区相交 */
-    int32_t pad_shadow = st.shadow_w + st.shadow_offset_y + 2;
+    int32_t pad_shadow = p_shadow_w + (p_shadow_oy > 0 ? p_shadow_oy : -p_shadow_oy) + sx_dim(2, sc);
     gui_clip_t ext_box = {
-        slot->geom_x - pad_shadow,
-        slot->geom_y - pad_shadow,
-        slot->geom_x + slot->geom_width + pad_shadow,
-        slot->geom_y + slot->geom_height + pad_shadow
+        gx - pad_shadow,
+        gy - pad_shadow,
+        gx + gw + pad_shadow,
+        gy + gh + pad_shadow
     };
     gui_clip_t dummy;
     if (!gui_clip_intersect(ext_box, s->clip, &dummy)) {
@@ -327,50 +416,47 @@ static void render_widget_recursive(gui_platform_t *platform, const gui_raster_t
     }
 
     /* 1. 阴影 */
-    if (st.shadow_w > 0 && st.shadow_opa > 0u && slot->geom_width > 0 && slot->geom_height > 0) {
-        gui_prim_draw_shadow(s, slot->geom_x, slot->geom_y, slot->geom_width, slot->geom_height,
-                             st.radius, st.shadow_w, st.shadow_offset_y,
+    if (p_shadow_w > 0 && st.shadow_opa > 0u && gw > 0 && gh > 0) {
+        gui_prim_draw_shadow(s, gx, gy, gw, gh,
+                             p_radius, p_shadow_w, p_shadow_oy,
                              st.shadow_rgb, st.shadow_opa);
     }
 
     /* 2. 背景（SLIDER 自绘轨道与旋钮，不整块填满） */
-    if (slot->kind != GUI_WIDGET_SLIDER && st.bg_opa > 0u &&
-        slot->geom_width > 0 && slot->geom_height > 0) {
-        gui_prim_fill_rounded_rect(s, slot->geom_x, slot->geom_y,
-                                   slot->geom_width, slot->geom_height,
-                                   st.radius, st.bg_rgb, st.bg_opa);
+    if (slot->kind != GUI_WIDGET_SLIDER && st.bg_opa > 0u && gw > 0 && gh > 0) {
+        gui_prim_fill_rounded_rect(s, gx, gy, gw, gh,
+                                   p_radius, st.bg_rgb, st.bg_opa);
     }
 
     /* 3. 控件特有内容 */
     if (slot->kind == GUI_WIDGET_LABEL) {
-        int32_t bx = slot->geom_x + slot->pad_left;
-        int32_t by = slot->geom_y + slot->pad_top;
-        int32_t bw = slot->geom_width - slot->pad_left - slot->pad_right;
-        int32_t bh = slot->geom_height - slot->pad_top - slot->pad_bottom;
+        int32_t bx = 0, by = 0, bw = 0, bh = 0;
+        scale_box(slot->geom_x + slot->pad_left,
+                  slot->geom_y + slot->pad_top,
+                  slot->geom_width - slot->pad_left - slot->pad_right,
+                  slot->geom_height - slot->pad_top - slot->pad_bottom,
+                  sc, &bx, &by, &bw, &bh);
         render_label_text(platform, s, slot, &st, bx, by, bw, bh);
     } else if (slot->kind == GUI_WIDGET_SLIDER) {
-        render_slider(s, slot, &st, enabled);
+        render_slider(platform, s, slot, &st, enabled);
     } else if (slot->kind == GUI_WIDGET_TEXTINPUT) {
         render_textinput(platform, s, slot, &st, focused, enabled);
     } else if (slot->kind == GUI_WIDGET_BUTTON && slot->icon != GUI_ICON_NONE) {
         const uint8_t *bmp = gui_icon_get_bitmap(slot->icon);
         if (bmp) {
-            int32_t ix = slot->geom_x + (slot->geom_width - GUI_ICON_SIZE) / 2;
-            int32_t iy = slot->geom_y + (slot->geom_height - GUI_ICON_SIZE) / 2;
-            gui_prim_blit_a8(s, ix, iy, GUI_ICON_SIZE, GUI_ICON_SIZE,
-                             bmp, GUI_ICON_SIZE, st.text_rgb, st.text_opa);
+            int32_t icon_sz = sx_dim((int32_t)GUI_ICON_SIZE, sc);
+            int32_t ix = gx + (gw - icon_sz) / 2;
+            int32_t iy = gy + (gh - icon_sz) / 2;
+            gui_prim_blit_a8_scaled(s, ix, iy, icon_sz, icon_sz,
+                                    bmp, (int32_t)GUI_ICON_SIZE, (int32_t)GUI_ICON_SIZE,
+                                    (int32_t)GUI_ICON_SIZE, st.text_rgb, st.text_opa);
         }
     }
 
     /* 4. 子控件（按创建顺序绘制，裁剪到父容器边界） */
     if (slot->first_child_idx >= 0) {
         gui_raster_target_t child_surf = *s;
-        gui_clip_t self_box = {
-            slot->geom_x,
-            slot->geom_y,
-            slot->geom_x + slot->geom_width,
-            slot->geom_y + slot->geom_height
-        };
+        gui_clip_t self_box = { gx, gy, gx + gw, gy + gh };
         if (gui_clip_intersect(s->clip, self_box, &child_surf.clip)) {
             int32_t cidx = slot->first_child_idx;
             while (cidx >= 0 && cidx < GUI_WIDGET_REGISTRY_CAPACITY) {
@@ -383,32 +469,34 @@ static void render_widget_recursive(gui_platform_t *platform, const gui_raster_t
     /* 5. 可滚动容器的细滚动条指示器 */
     if (slot->scroll_v && slot->content_h > slot->geom_height && slot->geom_height > 8) {
         const gui_theme_colors_t *c = gui_theme_colors();
-        int32_t track_h = slot->geom_height - 4;
+        int32_t sb_pad = sx_dim(2, sc);
+        int32_t sb_w = sx_dim(3, sc);
+        int32_t sb_off = sx_dim(5, sc);
+        int32_t sb_r = sx_dim(1, sc);
+        int32_t track_h = gh - 2 * sb_pad;
         int32_t thumb_h = (int32_t)(((int64_t)track_h * (int64_t)slot->geom_height)
                                     / (int64_t)slot->content_h);
-        if (thumb_h < 12) thumb_h = 12;
+        int32_t min_thumb = sx_dim(12, sc);
+        if (thumb_h < min_thumb) thumb_h = min_thumb;
         if (thumb_h > track_h) thumb_h = track_h;
         int32_t max_scroll = slot->content_h - slot->geom_height;
-        int32_t thumb_y = slot->geom_y + 2;
+        int32_t thumb_y = gy + sb_pad;
         if (max_scroll > 0 && track_h > thumb_h) {
             thumb_y += (int32_t)(((int64_t)(track_h - thumb_h) * (int64_t)slot->scroll_y)
                                  / (int64_t)max_scroll);
         }
-        gui_prim_fill_rounded_rect(s, slot->geom_x + slot->geom_width - 5, thumb_y,
-                                   3, thumb_h, 1, c->outline_variant, 200u);
+        gui_prim_fill_rounded_rect(s, gx + gw - sb_off, thumb_y,
+                                   sb_w, thumb_h, sb_r, c->outline_variant, 200u);
     }
 
     /* 6. 普通边框与焦点环（焦点环绘制在最外层，不被背景或子项遮挡） */
-    if (st.border_w > 0 && st.border_opa > 0u && slot->geom_width > 0 && slot->geom_height > 0) {
-        gui_prim_stroke_rounded_rect(s, slot->geom_x, slot->geom_y,
-                                     slot->geom_width, slot->geom_height,
-                                     st.radius, st.border_w, st.border_rgb, st.border_opa);
+    if (p_border_w > 0 && st.border_opa > 0u && gw > 0 && gh > 0) {
+        gui_prim_stroke_rounded_rect(s, gx, gy, gw, gh,
+                                     p_radius, p_border_w, st.border_rgb, st.border_opa);
     }
-    if (st.focus_ring_w > 0 && st.focus_ring_opa > 0u &&
-        slot->geom_width > 0 && slot->geom_height > 0) {
-        gui_prim_stroke_rounded_rect(s, slot->geom_x, slot->geom_y,
-                                     slot->geom_width, slot->geom_height,
-                                     st.radius, st.focus_ring_w,
+    if (p_focus_w > 0 && st.focus_ring_opa > 0u && gw > 0 && gh > 0) {
+        gui_prim_stroke_rounded_rect(s, gx, gy, gw, gh,
+                                     p_radius, p_focus_w,
                                      st.focus_ring_rgb, st.focus_ring_opa);
     }
 }
@@ -440,13 +528,15 @@ static void render_region_into_surface(gui_platform_t *platform, const gui_raste
     /* 顶层叠加 ARGB8888 鼠标光标（窗口模式由合成器统一绘制，不自绘） */
     if (platform->mode != GUI_MODE_WINDOWED &&
         platform->input && platform->input->dispatch.cursor_shown) {
+        uint32_t sc = eff_scale(platform);
+        const gui_bitmap_argb8888_t *cur = gui_cursor_icon_get_scaled(sc);
         gui_prim_blit_argb8888(s,
-                               platform->input->dispatch.cursor_x,
-                               platform->input->dispatch.cursor_y,
-                               (int32_t)gui_cursor_icon.width,
-                               (int32_t)gui_cursor_icon.height,
-                               gui_cursor_icon.pixels,
-                               (int32_t)gui_cursor_icon.width);
+                               sx_i32(platform->input->dispatch.cursor_x, sc),
+                               sx_i32(platform->input->dispatch.cursor_y, sc),
+                               (int32_t)cur->width,
+                               (int32_t)cur->height,
+                               cur->pixels,
+                               (int32_t)cur->width);
     }
 }
 
@@ -477,8 +567,8 @@ void gui_render_frame(gui_platform_t *platform)
     if (was_full) {
         rects[0].x = 0;
         rects[0].y = 0;
-        rects[0].w = platform->width;
-        rects[0].h = platform->height;
+        rects[0].w = platform->phys_w;
+        rects[0].h = platform->phys_h;
         count = 1;
     } else {
         count = platform->render_dirty_count;
@@ -500,9 +590,9 @@ void gui_render_frame(gui_platform_t *platform)
         for (uint32_t i = 0; i < count; i++) {
             gui_raster_target_t s;
             s.pixels = platform->shadow_canvas;
-            s.width = (int32_t)platform->width;
-            s.height = (int32_t)platform->height;
-            s.stride_px = (int32_t)platform->width;
+            s.width = (int32_t)platform->phys_w;
+            s.height = (int32_t)platform->phys_h;
+            s.stride_px = (int32_t)platform->phys_w;
             s.origin_x = 0;
             s.origin_y = 0;
             s.clip.x1 = (int32_t)rects[i].x;

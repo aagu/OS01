@@ -213,6 +213,12 @@ bool terminal_display_winsize(const terminal_display_t *d,
                               unsigned short *rows, unsigned short *cols,
                               unsigned short *xpix, unsigned short *ypix);
 
+/* Switch active PSF2 font at runtime, resizing term_core atomically,
+ * marking pending_winsize, and redrawing/presenting the display.
+ * Returns 0 on success, -1 on failure (errno=EINVAL/ENOMEM; state unchanged). */
+int terminal_display_set_font(terminal_display_t *d, const psf2_t *new_font,
+                              uint64_t now_ms);
+
 /* Close the current view exactly once (idempotent). */
 void terminal_display_close(terminal_display_t *d);
 

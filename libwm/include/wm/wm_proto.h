@@ -42,6 +42,7 @@ extern "C" {
 #define WM_CAP_CLIPBOARD     (1u << 1)
 #define WM_CAP_INLINE_PIXELS (1u << 2)
 #define WM_CAP_LZ4_PIXELS    (1u << 3)
+#define WM_CAP_SCALE         (1u << 4)
 
 /* Clipboard limits and MIME types */
 #define WM_CLIPBOARD_MAX_BYTES 3840u
@@ -69,6 +70,8 @@ typedef enum wm_msg_type {
     WM_REQ_CLIPBOARD_GET   = 0x000Du,
     WM_REQ_ATTACH_INLINE   = 0x000Eu,
     WM_REQ_PUT_PIXELS      = 0x000Fu,
+    WM_REQ_SET_SCALE       = 0x0010u,
+    WM_REQ_SET_BUFFER_SCALE = 0x0011u,
 
     /* Server -> Client events (0x0100..0x01FF) */
     WM_EVT_WELCOME         = 0x0100u,
@@ -82,7 +85,8 @@ typedef enum wm_msg_type {
     WM_EVT_CLOSE             = 0x0108u,
     WM_EVT_PONG              = 0x0109u,
     WM_EVT_CLIPBOARD_DATA    = 0x010Au,
-    WM_EVT_CLIPBOARD_CHANGED = 0x010Bu
+    WM_EVT_CLIPBOARD_CHANGED = 0x010Bu,
+    WM_EVT_OUTPUT_SCALE      = 0x010Cu
 } wm_msg_type_t;
 
 typedef enum wm_pixel_encoding {
@@ -142,7 +146,7 @@ typedef struct wm_evt_welcome {
     uint32_t screen_width;
     uint32_t screen_height;
     uint32_t format;
-    uint32_t reserved;
+    uint32_t scale_pct;
 } wm_evt_welcome_t;
 
 typedef struct wm_evt_error {
@@ -305,6 +309,25 @@ typedef struct wm_evt_clipboard_changed {
     uint32_t reserved;
 } wm_evt_clipboard_changed_t;
 
+typedef struct wm_req_set_scale {
+    uint32_t scale_pct;
+    uint32_t reserved;
+} wm_req_set_scale_t;
+
+typedef struct wm_req_set_buffer_scale {
+    uint32_t scale_pct;
+    uint32_t reserved;
+} wm_req_set_buffer_scale_t;
+
+typedef struct wm_evt_output_scale {
+    uint32_t scale_pct;
+    uint32_t logical_width;
+    uint32_t logical_height;
+    uint32_t phys_width;
+    uint32_t phys_height;
+    uint32_t reserved;
+} wm_evt_output_scale_t;
+
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(wm_msg_hdr_t) == 16, "wm_msg_hdr_t ABI");
 _Static_assert(sizeof(wm_rect_t) == 16, "wm_rect_t ABI");
@@ -332,6 +355,9 @@ _Static_assert(sizeof(wm_req_clipboard_set_t) == 16, "wm_req_clipboard_set_t ABI
 _Static_assert(sizeof(wm_req_clipboard_get_t) == 8, "wm_req_clipboard_get_t ABI");
 _Static_assert(sizeof(wm_evt_clipboard_data_t) == 16, "wm_evt_clipboard_data_t ABI");
 _Static_assert(sizeof(wm_evt_clipboard_changed_t) == 16, "wm_evt_clipboard_changed_t ABI");
+_Static_assert(sizeof(wm_req_set_scale_t) == 8, "wm_req_set_scale_t ABI");
+_Static_assert(sizeof(wm_req_set_buffer_scale_t) == 8, "wm_req_set_buffer_scale_t ABI");
+_Static_assert(sizeof(wm_evt_output_scale_t) == 24, "wm_evt_output_scale_t ABI");
 _Static_assert(sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX_PAYLOAD_BYTES,
                "clipboard SET payload fits within WM_MAX_PAYLOAD_BYTES");
 _Static_assert(sizeof(wm_evt_clipboard_data_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX_PAYLOAD_BYTES,

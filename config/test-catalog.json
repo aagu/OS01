@@ -7611,7 +7611,9 @@
         "prim_test_sprite_argb_alpha_blend",
         "prim_test_sprite_argb_clipped_and_null_safety",
         "prim_test_glyph_alpha_blend_and_stride",
-        "prim_test_glyph_alpha_clipped_and_null_safety"
+        "prim_test_glyph_alpha_clipped_and_null_safety",
+        "prim_test_sprite_blit_scaled_modes_and_clip",
+        "prim_test_glyph_mask_stride_2"
       ],
       "source": "hosttests/cases/test_gfx_libgfx_suite.c",
       "subject": "gfx-libgfx-suite",
@@ -10121,6 +10123,23 @@
       ]
     },
     {
+      "id": "test_setscale",
+      "layer": "host",
+      "subsystem": "display",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "display.setscale.contract"
+      ],
+      "source": "hosttests/cases/test_setscale.c",
+      "subject": "hosttests/cases/test_setscale.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_slab_reservation_suite",
       "layer": "host",
       "subsystem": "memory",
@@ -10445,7 +10464,10 @@
         "test_wm_render_two_phase_resize_padding_and_oom",
         "test_wm_render_damage_bridge_merge_terminates",
         "test_key_clipboard_shortcuts_and_ctrl_c_negative",
-        "test_wm_render_selection_reverse_video"
+        "test_wm_render_selection_reverse_video",
+        "test_osc701_scale_request",
+        "test_terminal_display_set_font_resize_and_rollback",
+        "test_key_zoom_shortcuts_and_wm_font_switch"
       ],
       "source": "hosttests/cases/test_terminal_suite.c",
       "subject": "terminal-suite",
@@ -11223,7 +11245,9 @@
         "test_wm_server_shm_fd_security_and_caps",
         "test_wm_scene_background_layer",
         "test_wm_wallpaper_decode_scale_and_errors",
-        "test_wm_server_clipboard_ipc"
+        "test_wm_server_clipboard_ipc",
+        "test_scale_math_and_proto_v2_extensions",
+        "test_wm_hidpi_scaling_and_runtime_switch"
       ],
       "source": "hosttests/cases/test_wm_suite.c",
       "subject": "wm-suite",

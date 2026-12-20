@@ -15,6 +15,7 @@
 /* ══ Section 1: wm_proto ══ */
 #include <test_framework.h>
 #include <wm/wm_proto.h>
+#include <wm/wm_scale.h>
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -310,6 +311,99 @@ static void test_clipboard_abi_and_framing(void) {
     assert_eq(memcmp(out_p + sizeof(dec), msg, mlen), 0);
 }
 
+static void test_scale_math_and_proto_v2_extensions(void) {
+    assert_true(wm_scale_is_valid(100u));
+    assert_true(wm_scale_is_valid(125u));
+    assert_true(wm_scale_is_valid(150u));
+    assert_true(wm_scale_is_valid(200u));
+    assert_false(wm_scale_is_valid(0u));
+    assert_false(wm_scale_is_valid(175u));
+
+    assert_eq(wm_scale_index(100u), 0u);
+    assert_eq(wm_scale_index(125u), 1u);
+    assert_eq(wm_scale_index(150u), 2u);
+    assert_eq(wm_scale_index(200u), 3u);
+
+    assert_eq(wm_scale_step(100u, 1), 125u);
+    assert_eq(wm_scale_step(125u, 1), 150u);
+    assert_eq(wm_scale_step(150u, 1), 200u);
+    assert_eq(wm_scale_step(200u, 1), 200u);
+    assert_eq(wm_scale_step(100u, -1), 100u);
+    assert_eq(wm_scale_step_n(100u, 2), 150u);
+    assert_eq(wm_scale_step_n(200u, -3), 100u);
+
+    uint32_t parsed = 0u;
+    assert_true(wm_scale_parse("100", &parsed) && parsed == 100u);
+    assert_true(wm_scale_parse("1.25", &parsed) && parsed == 125u);
+    assert_true(wm_scale_parse("150%", &parsed) && parsed == 150u);
+    assert_true(wm_scale_parse("2.0", &parsed) && parsed == 200u);
+    assert_false(wm_scale_parse("175", &parsed));
+    assert_false(wm_scale_parse("", &parsed));
+
+    /* 1280x720 logical extents at 100/125/150/200 */
+    assert_eq(wm_scale_to_logical_floor_u32(1280u, 100u), 1280u);
+    assert_eq(wm_scale_to_logical_floor_u32(720u, 100u), 720u);
+    assert_eq(wm_scale_to_logical_floor_u32(1280u, 125u), 1024u);
+    assert_eq(wm_scale_to_logical_floor_u32(720u, 125u), 576u);
+    assert_eq(wm_scale_to_logical_floor_u32(1280u, 150u), 853u);
+    assert_eq(wm_scale_to_logical_floor_u32(720u, 150u), 480u);
+    assert_eq(wm_scale_to_logical_floor_u32(1280u, 200u), 640u);
+    assert_eq(wm_scale_to_logical_floor_u32(720u, 200u), 360u);
+
+    /* Round-trip reconciliation without 1px drift at 125/150/200 */
+    for (uint32_t lw = 100u; lw <= 1280u; lw += 37u) {
+        assert_eq(wm_scale_to_logical_round_u32(wm_scale_to_phys_u32(lw, 125u), 125u), lw);
+        assert_eq(wm_scale_to_logical_round_u32(wm_scale_to_phys_u32(lw, 150u), 150u), lw);
+        assert_eq(wm_scale_to_logical_round_u32(wm_scale_to_phys_u32(lw, 200u), 200u), lw);
+    }
+
+    /* Edge-based rect conversion: adjacent logical rects leave zero cracks/overlaps */
+    static const uint32_t k_scales[4] = {100u, 125u, 150u, 200u};
+    for (size_t s = 0; s < 4; s++) {
+        int32_t px1 = 0, py1 = 0, px2 = 0, py2 = 0;
+        uint32_t pw1 = 0, ph1 = 0, pw2 = 0, ph2 = 0;
+        wm_scale_rect_to_phys(13, 17, 101u, 55u, k_scales[s], &px1, &py1, &pw1, &ph1);
+        wm_scale_rect_to_phys(114, 17, 73u, 55u, k_scales[s], &px2, &py2, &pw2, &ph2);
+        assert_eq(px1 + (int32_t)pw1, px2);
+        assert_eq(py1, py2);
+        assert_eq(ph1, ph2);
+    }
+
+    /* Negative signed coordinate conversion */
+    assert_eq(wm_scale_to_phys_i32(-10, 150u), -15);
+    assert_eq(wm_scale_to_logical_i32(-15, 150u), -10);
+
+    /* New wire structs ABI & framing */
+    assert_eq(sizeof(wm_req_set_scale_t), 8u);
+    assert_eq(sizeof(wm_req_set_buffer_scale_t), 8u);
+    assert_eq(sizeof(wm_evt_output_scale_t), 24u);
+    assert_eq(sizeof(wm_evt_welcome_t), 24u);
+
+    wm_evt_output_scale_t ev = {
+        .scale_pct = 150u,
+        .logical_width = 853u,
+        .logical_height = 480u,
+        .phys_width = 1280u,
+        .phys_height = 720u,
+        .reserved = 0u,
+    };
+    uint8_t wire[sizeof(wm_msg_hdr_t) + sizeof(ev)];
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame(wire, sizeof(wire), WM_EVT_OUTPUT_SCALE, 0u,
+                                    &ev, (uint32_t)sizeof(ev), &wlen), 0);
+    wm_msg_hdr_t hdr;
+    const uint8_t *out_p = NULL;
+    size_t consumed = 0u;
+    assert_eq(wm_proto_try_decode_frame(wire, wlen, &hdr, &out_p, &consumed), 1);
+    assert_eq(hdr.type, WM_EVT_OUTPUT_SCALE);
+    assert_eq(hdr.length, (uint32_t)sizeof(ev));
+    wm_evt_output_scale_t dec;
+    memcpy(&dec, out_p, sizeof(dec));
+    assert_eq(dec.scale_pct, 150u);
+    assert_eq(dec.logical_width, 853u);
+    assert_eq(dec.phys_width, 1280u);
+}
+
 /* ══ Section 2: wm_client ══ */
 #include <test_framework.h>
 #include <wm/wm.h>
@@ -406,7 +500,7 @@ static void mock_handle_frame(mock_wm_server_t *srv,
             .screen_width = 1024u,
             .screen_height = 768u,
             .format = WM_FORMAT_XRGB8888,
-            .reserved = 0u,
+            .scale_pct = 0u,
         };
         mock_send_frame(cfd, WM_EVT_WELCOME, 0u, &w, sizeof(w));
         break;
@@ -935,6 +1029,7 @@ static void test_wm_client_end_to_end(void) {
 
 #include <wm/wm.h>
 #include <wm/wm_proto.h>
+#include <wm/wm_scale.h>
 #include "wm_rect.h"
 #include "wm_scene.h"
 #include "wm_server.h"
@@ -1962,6 +2057,275 @@ static void test_wm_server_clipboard_ipc(void)
     unlink(sock_path);
 }
 
+typedef struct scale_cb_state {
+    uint32_t output_scale_calls;
+    uint32_t last_scale_pct;
+    uint32_t last_logical_w;
+    uint32_t last_logical_h;
+    uint32_t last_phys_w;
+    uint32_t last_phys_h;
+    uint32_t configure_calls;
+    uint32_t last_cfg_w;
+    uint32_t last_cfg_h;
+} scale_cb_state_t;
+
+static void test_on_output_scale(wm_client_t *client,
+                                 const wm_evt_output_scale_t *evt,
+                                 void *user_data)
+{
+    (void)client;
+    scale_cb_state_t *st = (scale_cb_state_t *)user_data;
+    st->output_scale_calls++;
+    st->last_scale_pct = evt->scale_pct;
+    st->last_logical_w = evt->logical_width;
+    st->last_logical_h = evt->logical_height;
+    st->last_phys_w = evt->phys_width;
+    st->last_phys_h = evt->phys_height;
+}
+
+static void test_on_scale_configure(wm_surface_t *surface,
+                                    const wm_evt_configure_t *evt,
+                                    void *user_data)
+{
+    (void)surface;
+    scale_cb_state_t *st = (scale_cb_state_t *)user_data;
+    st->configure_calls++;
+    st->last_cfg_w = evt->width;
+    st->last_cfg_h = evt->height;
+}
+
+static void test_wm_hidpi_scaling_and_runtime_switch(void)
+{
+    char sock_path[128];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/wm-scale-test-%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_true(srv != NULL);
+    wm_server_init_scaled(srv, 1280, 720, WM_SCALE_PCT_150);
+    assert_eq(srv->scene.phys_w, 1280);
+    assert_eq(srv->scene.phys_h, 720);
+    assert_eq(srv->scene.scale_pct, WM_SCALE_PCT_150);
+    assert_eq(srv->scene.screen_w, 853);
+    assert_eq(srv->scene.screen_h, 480);
+
+    /* Physical pointer maps cleanly to logical coordinates */
+    wm_scene_handle_pointer_phys(&srv->scene, 300, 150, 0, 0, 0);
+    assert_eq(srv->scene.phys_ptr_x, 300);
+    assert_eq(srv->scene.phys_ptr_y, 150);
+    assert_eq(srv->scene.ptr_x, 200);
+    assert_eq(srv->scene.ptr_y, 100);
+
+    assert_eq(wm_server_listen(srv, sock_path), 0);
+
+    scale_cb_state_t st;
+    memset(&st, 0, sizeof(st));
+    wm_callbacks_t cbs;
+    memset(&cbs, 0, sizeof(cbs));
+    cbs.on_output_scale = test_on_output_scale;
+    cbs.on_configure = test_on_scale_configure;
+
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert_true(fd >= 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1u);
+    assert_eq(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
+
+    uint8_t wbuf[256];
+    size_t wlen = 0;
+    wm_req_hello_t hello = {
+        .client_version = WM_PROTO_VERSION,
+        .capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_SCALE,
+    };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_HELLO, 0u,
+                                    &hello, sizeof(hello), &wlen), 0);
+    assert_eq(send(fd, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+
+    uint8_t rbuf[1024];
+    ssize_t rn = recv(fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    wm_msg_hdr_t rhdr;
+    const uint8_t *rpay = NULL;
+    size_t rcons = 0;
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_WELCOME);
+    wm_evt_welcome_t wel;
+    memcpy(&wel, rpay, sizeof(wel));
+    assert_true((wel.capabilities & WM_CAP_SCALE) != 0u);
+    assert_eq(wel.scale_pct, WM_SCALE_PCT_150);
+    assert_eq(wel.screen_width, 853u);
+    assert_eq(wel.screen_height, 480u);
+
+    /* Create surface (301x201 logical) and set buffer scale 150% -> physical 452x302 */
+    wm_req_create_surface_t cs;
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 1u;
+    cs.width = 301u;
+    cs.height = 201u;
+    cs.flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+    strncpy(cs.title, "HiDPI", sizeof(cs.title) - 1u);
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_SURFACE, 1u,
+                                    &cs, sizeof(cs), &wlen), 0);
+    assert_eq(send(fd, wbuf, wlen, 0), (ssize_t)wlen);
+
+    wm_req_set_buffer_scale_t sbs = { .scale_pct = WM_SCALE_PCT_150, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_SET_BUFFER_SCALE, 1u,
+                                    &sbs, sizeof(sbs), &wlen), 0);
+    assert_eq(send(fd, wbuf, wlen, 0), (ssize_t)wlen);
+
+    uint32_t phys_w = wm_scale_to_phys_u32(301u, WM_SCALE_PCT_150);
+    uint32_t phys_h = wm_scale_to_phys_u32(201u, WM_SCALE_PCT_150);
+    assert_eq(phys_w, 452u);
+    assert_eq(phys_h, 302u);
+
+    char shm_name[64];
+    char shm_path[64];
+    snprintf(shm_name, sizeof(shm_name), "wm_%u_1_0_1", (unsigned)getpid());
+    snprintf(shm_path, sizeof(shm_path), "/%s", shm_name);
+    shm_unlink(shm_path);
+    int sfd = shm_open(shm_path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    assert_true(sfd >= 0);
+    uint32_t stride = phys_w * 4u;
+    uint32_t bsize = stride * phys_h;
+    assert_eq(ftruncate(sfd, (off_t)bsize), 0);
+
+    wm_req_attach_shm_t ash;
+    memset(&ash, 0, sizeof(ash));
+    ash.buffer_id = 0u;
+    ash.buffer_gen = 1u;
+    ash.width = phys_w;
+    ash.height = phys_h;
+    ash.stride = stride;
+    ash.format = WM_FORMAT_XRGB8888;
+    ash.byte_size = bsize;
+    strncpy(ash.shm_name, shm_name, sizeof(ash.shm_name) - 1u);
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_ATTACH_SHM, 1u,
+                                    &ash, sizeof(ash), &wlen), 0);
+    assert_eq(send(fd, wbuf, wlen, 0), (ssize_t)wlen);
+    close(sfd);
+
+    wm_req_commit_t cmt = { .buffer_id = 0u, .buffer_gen = 1u, .flags = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_COMMIT, 1u,
+                                    &cmt, sizeof(cmt), &wlen), 0);
+    assert_eq(send(fd, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 6);
+
+    wm_window_t *win = wm_scene_find_by_client_surface(&srv->scene, 0u, 1u);
+    assert_true(win != NULL && win->mapped);
+    assert_eq(win->content_w, 301u);
+    assert_eq(win->content_h, 201u);
+    const wm_shm_slot_t *slot = wm_server_get_active_slot(srv, win->handle);
+    assert_true(slot != NULL);
+    assert_eq(slot->width, 452u);
+    assert_eq(slot->height, 302u);
+    assert_eq(slot->buffer_scale_pct, WM_SCALE_PCT_150);
+
+    (void)recv(fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+
+    wm_req_set_scale_t ss = { .scale_pct = WM_SCALE_PCT_200, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_SET_SCALE, 0u,
+                                    &ss, sizeof(ss), &wlen), 0);
+    assert_eq(send(fd, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 6);
+
+    assert_eq(srv->scene.scale_pct, WM_SCALE_PCT_200);
+    assert_eq(srv->scene.screen_w, 640);
+    assert_eq(srv->scene.screen_h, 360);
+
+    rn = recv(fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    size_t off = 0;
+    bool got_scale = false;
+    bool got_cfg = false;
+    while (off < (size_t)rn) {
+        int rc = wm_proto_try_decode_frame(rbuf + off, (size_t)rn - off,
+                                           &rhdr, &rpay, &rcons);
+        assert_eq(rc, 1);
+        if (rhdr.type == WM_EVT_OUTPUT_SCALE) {
+            wm_evt_output_scale_t sev;
+            memcpy(&sev, rpay, sizeof(sev));
+            assert_eq(sev.scale_pct, WM_SCALE_PCT_200);
+            assert_eq(sev.logical_width, 640u);
+            assert_eq(sev.logical_height, 360u);
+            assert_eq(sev.phys_width, 1280u);
+            assert_eq(sev.phys_height, 720u);
+            got_scale = true;
+        } else if (rhdr.type == WM_EVT_CONFIGURE) {
+            got_cfg = true;
+        }
+        off += rcons;
+    }
+    assert_true(got_scale);
+    assert_true(got_cfg);
+
+    assert_eq(wm_scene_request_grab(&srv->scene, win->handle, WM_GRAB_KEYBOARD, 0u), 0);
+    assert_eq(srv->scene.keyboard_grab_win, win->handle);
+
+    wm_evt_key_t kminus = {
+        .physical_key = 0x0Cu,
+        .modifiers = WM_MOD_LCTRL_BIT | WM_MOD_LALT_BIT,
+        .codepoint = '-',
+        .action = WM_KEY_DOWN,
+        .reserved = 0u,
+    };
+    wm_scene_handle_key(&srv->scene, &kminus);
+    assert_eq(srv->scene.scale_pct, WM_SCALE_PCT_150);
+
+    wm_evt_key_t kplus = {
+        .physical_key = 0x0Du,
+        .modifiers = WM_MOD_LCTRL_BIT | WM_MOD_LALT_BIT,
+        .codepoint = '=',
+        .action = WM_KEY_DOWN,
+        .reserved = 0u,
+    };
+    wm_scene_handle_key(&srv->scene, &kplus);
+    assert_eq(srv->scene.scale_pct, WM_SCALE_PCT_200);
+
+    wm_evt_key_t kzero = {
+        .physical_key = 0x0Bu,
+        .modifiers = WM_MOD_LCTRL_BIT | WM_MOD_LALT_BIT,
+        .codepoint = '0',
+        .action = WM_KEY_DOWN,
+        .reserved = 0u,
+    };
+    wm_scene_handle_key(&srv->scene, &kzero);
+    assert_eq(srv->scene.scale_pct, WM_SCALE_PCT_100);
+    assert_eq(srv->scene.screen_w, 1280);
+    assert_eq(srv->scene.screen_h, 720);
+
+    pump_server_clients(srv, 4);
+    while (recv(fd, rbuf, sizeof(rbuf), MSG_DONTWAIT) > 0) {
+    }
+    srv->clients[0].is_tcp = true;
+    srv->clients[0].v2_rx_buf = (uint8_t *)malloc(WM_CLIENT_V2_RX_CAP);
+    srv->clients[0].v2_rx_cap = WM_CLIENT_V2_RX_CAP;
+    wm_req_set_scale_t ss2 = { .scale_pct = WM_SCALE_PCT_150, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_SET_SCALE, 0u,
+                                    &ss2, sizeof(ss2), &wlen), 0);
+    assert_eq(send(fd, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+    assert_eq(srv->scene.scale_pct, WM_SCALE_PCT_100);
+    rn = recv(fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_ERROR);
+    wm_evt_error_t err;
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_PERMISSION);
+    assert_eq(err.req_type, WM_REQ_SET_SCALE);
+
+    close(fd);
+    (void)cbs;
+    (void)st;
+    wm_server_shutdown(srv);
+    free(srv);
+    shm_unlink(shm_path);
+    unlink(sock_path);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_malformed_frames, NULL, test_malformed_frames, NULL);
@@ -1979,5 +2343,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_shm_fd_security_and_caps, NULL, test
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_scene_background_layer, NULL, test_wm_scene_background_layer, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_wallpaper_decode_scale_and_errors, NULL, test_wm_wallpaper_decode_scale_and_errors, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_clipboard_ipc, NULL, test_wm_server_clipboard_ipc, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_scale_math_and_proto_v2_extensions, NULL, test_scale_math_and_proto_v2_extensions, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_hidpi_scaling_and_runtime_switch, NULL, test_wm_hidpi_scaling_and_runtime_switch, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

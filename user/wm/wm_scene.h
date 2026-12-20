@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <wm/wm_proto.h>
+#include <wm/wm_scale.h>
 #include "wm_rect.h"
 
 #ifdef __cplusplus
@@ -76,9 +77,13 @@ typedef struct wm_scene_ops {
                             const wm_evt_grab_state_t *evt);
     void (*emit_close)(void *ctx, const wm_window_t *win);
     void (*on_window_destroy)(void *ctx, wm_window_t *win);
+    void (*on_scale_request)(void *ctx, uint32_t new_scale_pct);
 } wm_scene_ops_t;
 
 typedef struct wm_scene {
+    int32_t            phys_w;
+    int32_t            phys_h;
+    uint32_t           scale_pct;
     int32_t            screen_w;
     int32_t            screen_h;
     wm_window_t        windows[WM_MAX_WINDOWS];
@@ -101,6 +106,8 @@ typedef struct wm_scene {
     bool               resize_changed;
     uint32_t           cascade_idx;
     uint32_t           next_serial;
+    int32_t            phys_ptr_x;
+    int32_t            phys_ptr_y;
     int32_t            ptr_x;
     int32_t            ptr_y;
     uint8_t            ptr_buttons;
@@ -112,6 +119,10 @@ typedef struct wm_scene {
 
 void wm_scene_init(wm_scene_t *scene, int32_t screen_w, int32_t screen_h,
                    const wm_scene_ops_t *ops, void *ops_ctx);
+void wm_scene_init_scaled(wm_scene_t *scene, int32_t phys_w, int32_t phys_h,
+                          uint32_t scale_pct, const wm_scene_ops_t *ops,
+                          void *ops_ctx);
+bool wm_scene_set_scale(wm_scene_t *scene, uint32_t new_scale_pct);
 
 wm_window_t *wm_scene_get_window(wm_scene_t *scene, wm_win_handle_t h);
 const wm_window_t *wm_scene_get_window_const(const wm_scene_t *scene, wm_win_handle_t h);
@@ -133,7 +144,10 @@ void wm_scene_destroy_window(wm_scene_t *scene, wm_win_handle_t h);
 
 void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title);
 void wm_scene_damage_screen(wm_scene_t *scene, wm_irect_t rect);
+void wm_scene_damage_logical(wm_scene_t *scene, wm_irect_t logical_rect);
 void wm_scene_damage_content(wm_scene_t *scene, wm_win_handle_t h, wm_irect_t local_rect);
+void wm_scene_damage_buffer(wm_scene_t *scene, wm_win_handle_t h,
+                            wm_irect_t buf_rect, uint32_t buf_w, uint32_t buf_h);
 void wm_scene_clear_damage(wm_scene_t *scene);
 
 void wm_scene_raise(wm_scene_t *scene, wm_win_handle_t h);
@@ -156,6 +170,9 @@ void wm_scene_release_all_grabs(wm_scene_t *scene);
 void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
                              uint8_t buttons, uint8_t changed_buttons,
                              int8_t wheel);
+void wm_scene_handle_pointer_phys(wm_scene_t *scene, int32_t phys_x, int32_t phys_y,
+                                  uint8_t buttons, uint8_t changed_buttons,
+                                  int8_t wheel);
 void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key);
 
 #ifdef __cplusplus

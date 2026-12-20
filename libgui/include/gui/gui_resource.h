@@ -97,6 +97,7 @@ typedef struct {
  * @brief 获取内嵌 16x24 ARGB8888 箭头光标资产（零控件依赖）
  */
 const gui_bitmap_argb8888_t *gui_cursor_icon_get(void);
+const gui_bitmap_argb8888_t *gui_cursor_icon_get_scaled(uint32_t scale_pct);
 
 /**
  * @brief 内嵌 ASCII A8 字形视图（零控件依赖）
@@ -119,6 +120,9 @@ typedef struct {
  */
 bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
                              gui_builtin_ascii_glyph_t *out);
+bool gui_builtin_ascii_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                    uint32_t codepoint,
+                                    gui_builtin_ascii_glyph_t *out);
 
 /**
  * @brief 给按钮或标签设置内嵌图标（GUI_ICON_NONE 表示清除）

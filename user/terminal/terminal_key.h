@@ -20,9 +20,12 @@
 #define TERM_MOD_ALT    (TERM_MOD_LALT   | TERM_MOD_RALT)
 
 typedef enum {
-    TERM_KEY_ACTION_NONE  = 0,
-    TERM_KEY_ACTION_COPY  = 1,
-    TERM_KEY_ACTION_PASTE = 2,
+    TERM_KEY_ACTION_NONE       = 0,
+    TERM_KEY_ACTION_COPY       = 1,
+    TERM_KEY_ACTION_PASTE      = 2,
+    TERM_KEY_ACTION_ZOOM_IN    = 3,
+    TERM_KEY_ACTION_ZOOM_OUT   = 4,
+    TERM_KEY_ACTION_ZOOM_RESET = 5,
 } term_key_action_t;
 
 typedef struct {

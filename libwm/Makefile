@@ -76,6 +76,7 @@ $(LIBWM_COMPILE_KEY): LIBWM_KEY_FORCE
 
 $(BUILD_DIR)/wm_lz4.o: $(LIBWM_DIR)/src/wm_lz4.c \
 		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm_scale.h \
 		$(LIBWM_DIR)/include/wm/wm.h \
 		$(LIBWM_DIR)/internal/wm_internal.h \
 		$(LZ4_UPSTREAM_SRC) \
@@ -85,6 +86,7 @@ $(BUILD_DIR)/wm_lz4.o: $(LIBWM_DIR)/src/wm_lz4.c \
 
 $(BUILD_DIR)/wm_lz4.pic.o: $(LIBWM_DIR)/src/wm_lz4.c \
 		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm_scale.h \
 		$(LIBWM_DIR)/include/wm/wm.h \
 		$(LIBWM_DIR)/internal/wm_internal.h \
 		$(LZ4_UPSTREAM_SRC) \
@@ -94,6 +96,7 @@ $(BUILD_DIR)/wm_lz4.pic.o: $(LIBWM_DIR)/src/wm_lz4.c \
 
 $(BUILD_DIR)/%.o: $(LIBWM_DIR)/src/%.c \
 		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm_scale.h \
 		$(LIBWM_DIR)/include/wm/wm.h \
 		$(LIBWM_DIR)/internal/wm_internal.h \
 		$(LIBWM_COMPILE_KEY)
@@ -102,6 +105,7 @@ $(BUILD_DIR)/%.o: $(LIBWM_DIR)/src/%.c \
 
 $(BUILD_DIR)/%.pic.o: $(LIBWM_DIR)/src/%.c \
 		$(LIBWM_DIR)/include/wm/wm_proto.h \
+		$(LIBWM_DIR)/include/wm/wm_scale.h \
 		$(LIBWM_DIR)/include/wm/wm.h \
 		$(LIBWM_DIR)/internal/wm_internal.h \
 		$(LIBWM_COMPILE_KEY)
@@ -113,6 +117,7 @@ install: $(ARCHIVE) $(SHARED)
 	rm -rf $(INSTALL_ROOT)
 	mkdir -p $(INSTALL_ROOT)/usr/include/wm $(INSTALL_ROOT)/usr/lib
 	cp $(LIBWM_DIR)/include/wm/wm_proto.h $(INSTALL_ROOT)/usr/include/wm/wm_proto.h
+	cp $(LIBWM_DIR)/include/wm/wm_scale.h $(INSTALL_ROOT)/usr/include/wm/wm_scale.h
 	cp $(LIBWM_DIR)/include/wm/wm.h $(INSTALL_ROOT)/usr/include/wm/wm.h
 	cp $(ARCHIVE) $(INSTALL_ROOT)/usr/lib/libwm.a
 	cp $(SHARED) $(INSTALL_ROOT)/usr/lib/libwm.so

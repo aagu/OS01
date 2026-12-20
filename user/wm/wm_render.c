@@ -1,6 +1,7 @@
 #include "wm_render.h"
 
 #include <gui/gui_resource.h>
+#include <wm/wm_scale.h>
 #include <string.h>
 
 #define WM_WALLPAPER_COLOR      0x001B2838u
@@ -13,16 +14,32 @@
 #define WM_SSD_CLOSE_FG         0x00FFFFFFu
 #define WM_SSD_GRIP_COLOR       0x008A95A5u
 
-#define WM_GLYPH_MAX_DIM  32u
-#define WM_CURSOR_MAX_DIM 32u
+#define WM_GLYPH_MAX_DIM  64u
+#define WM_CURSOR_MAX_DIM 64u
+
+static wm_irect_t scale_irect(wm_irect_t r, uint32_t scale_pct)
+{
+    wm_irect_t out = {0, 0, 0, 0};
+    if (r.w <= 0 || r.h <= 0) {
+        return out;
+    }
+    uint32_t pw = 0, ph = 0;
+    wm_scale_rect_to_phys(r.x, r.y, (uint32_t)r.w, (uint32_t)r.h, scale_pct,
+                          &out.x, &out.y, &pw, &ph);
+    out.w = (int32_t)pw;
+    out.h = (int32_t)ph;
+    return out;
+}
 
 static void draw_text_builtin(gfx_handle_t *gfx, int32_t x, int32_t y,
-                              const char *text, int32_t max_right, uint32_t fg)
+                              const char *text, int32_t max_right, uint32_t fg,
+                              uint32_t scale_pct)
 {
     int32_t cx = x;
     for (size_t i = 0; text[i] != '\0'; ++i) {
         gui_builtin_ascii_glyph_t g;
-        if (!gui_builtin_ascii_glyph(GUI_THEME_FONT_LABEL, (uint8_t)text[i], &g)) {
+        if (!gui_builtin_ascii_glyph_scaled(GUI_THEME_FONT_LABEL, scale_pct,
+                                            (uint8_t)text[i], &g)) {
             break;
         }
         int32_t adv = (int32_t)g.advance;
@@ -43,9 +60,9 @@ static void draw_text_builtin(gfx_handle_t *gfx, int32_t x, int32_t y,
     }
 }
 
-static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py)
+static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py, uint32_t scale_pct)
 {
-    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get();
+    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get_scaled(scale_pct);
     if (!icon || !icon->pixels || icon->width == 0u || icon->height == 0u ||
         icon->width > WM_CURSOR_MAX_DIM || icon->height > WM_CURSOR_MAX_DIM) {
         return;
@@ -55,39 +72,88 @@ static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py)
                          icon->width * 4u, icon->width, icon->height);
 }
 
-static void draw_window_ssd(gfx_handle_t *gfx, const wm_window_t *w, bool is_focused)
+static void draw_window_ssd(gfx_handle_t *gfx, const wm_window_t *w,
+                            bool is_focused, uint32_t scale_pct)
 {
     if ((w->flags & WM_SURFACE_FLAG_DECORATED) == 0u) {
         return;
     }
-    wm_irect_t fr = wm_window_frame_rect(w);
+    wm_irect_t fr = scale_irect(wm_window_frame_rect(w), scale_pct);
+    wm_irect_t cr = scale_irect(wm_window_content_rect(w), scale_pct);
+    if (!wm_irect_valid(fr)) {
+        return;
+    }
+
+    int32_t title_h = cr.y - fr.y;
+    int32_t left_b = cr.x - fr.x;
+    int32_t right_b = (fr.x + fr.w) - (cr.x + cr.w);
+    int32_t bottom_b = (fr.y + fr.h) - (cr.y + cr.h);
+    if (title_h < 0) {
+        title_h = 0;
+    }
+    if (left_b < 0) {
+        left_b = 0;
+    }
+    if (right_b < 0) {
+        right_b = 0;
+    }
+    if (bottom_b < 0) {
+        bottom_b = 0;
+    }
+
     uint32_t border_col = is_focused ? WM_SSD_BORDER_ACTIVE : WM_SSD_BORDER_INACTIVE;
     uint32_t title_col = is_focused ? WM_SSD_TITLE_ACTIVE : WM_SSD_TITLE_INACTIVE;
 
     /* Outer border & titlebar fill */
-    gfx_fill_rect(gfx, fr.x, fr.y, (uint32_t)fr.w, WM_SSD_TITLE_H, title_col);
-    gfx_fill_rect(gfx, fr.x, fr.y + WM_SSD_TITLE_H, WM_SSD_BORDER,
-                  (uint32_t)(fr.h - WM_SSD_TITLE_H), border_col);
-    gfx_fill_rect(gfx, fr.x + fr.w - WM_SSD_BORDER, fr.y + WM_SSD_TITLE_H,
-                  WM_SSD_BORDER, (uint32_t)(fr.h - WM_SSD_TITLE_H), border_col);
-    gfx_fill_rect(gfx, fr.x, fr.y + fr.h - WM_SSD_BORDER,
-                  (uint32_t)fr.w, WM_SSD_BORDER, border_col);
+    if (title_h > 0) {
+        gfx_fill_rect(gfx, fr.x, fr.y, (uint32_t)fr.w, (uint32_t)title_h, title_col);
+    }
+    if (fr.h > title_h) {
+        uint32_t side_h = (uint32_t)(fr.h - title_h);
+        if (left_b > 0) {
+            gfx_fill_rect(gfx, fr.x, fr.y + title_h, (uint32_t)left_b, side_h, border_col);
+        }
+        if (right_b > 0) {
+            gfx_fill_rect(gfx, fr.x + fr.w - right_b, fr.y + title_h,
+                          (uint32_t)right_b, side_h, border_col);
+        }
+    }
+    if (bottom_b > 0) {
+        gfx_fill_rect(gfx, fr.x, fr.y + fr.h - bottom_b,
+                      (uint32_t)fr.w, (uint32_t)bottom_b, border_col);
+    }
     gfx_rect(gfx, fr.x, fr.y, (uint32_t)fr.w, (uint32_t)fr.h, border_col);
 
     /* Close button */
-    wm_irect_t cb = wm_window_close_btn_rect(w);
-    gfx_fill_rect(gfx, cb.x, cb.y, (uint32_t)cb.w, (uint32_t)cb.h, WM_SSD_CLOSE_BG);
-    draw_text_builtin(gfx, cb.x + 5, cb.y + 3, "X", cb.x + cb.w, WM_SSD_CLOSE_FG);
+    wm_irect_t cb = scale_irect(wm_window_close_btn_rect(w), scale_pct);
+    if (wm_irect_valid(cb)) {
+        gfx_fill_rect(gfx, cb.x, cb.y, (uint32_t)cb.w, (uint32_t)cb.h, WM_SSD_CLOSE_BG);
+        draw_text_builtin(gfx,
+                          cb.x + wm_scale_to_phys_i32(5, scale_pct),
+                          cb.y + wm_scale_to_phys_i32(3, scale_pct),
+                          "X", cb.x + cb.w, WM_SSD_CLOSE_FG, scale_pct);
+    }
 
     /* Title text (fallback to "OS01 Window" if empty) */
     const char *title = (w->title[0] != '\0') ? w->title : "OS01 Window";
-    draw_text_builtin(gfx, fr.x + 8, fr.y + 5, title, cb.x - 6, WM_SSD_TITLE_TEXT);
+    int32_t title_right = wm_irect_valid(cb)
+                              ? (cb.x - wm_scale_to_phys_i32(6, scale_pct))
+                              : (fr.x + fr.w - right_b);
+    draw_text_builtin(gfx,
+                      fr.x + wm_scale_to_phys_i32(8, scale_pct),
+                      fr.y + wm_scale_to_phys_i32(5, scale_pct),
+                      title, title_right, WM_SSD_TITLE_TEXT, scale_pct);
 
     /* Resize grip marker on bottom-right corner */
     if ((w->flags & WM_SURFACE_FLAG_RESIZABLE) != 0u) {
-        wm_irect_t rg = wm_window_resize_grip_rect(w);
-        gfx_fill_rect(gfx, rg.x + 4, rg.y + rg.h - 4, 6, 2, WM_SSD_GRIP_COLOR);
-        gfx_fill_rect(gfx, rg.x + rg.w - 4, rg.y + 4, 2, 6, WM_SSD_GRIP_COLOR);
+        wm_irect_t rg = scale_irect(wm_window_resize_grip_rect(w), scale_pct);
+        if (wm_irect_valid(rg)) {
+            int32_t off = wm_scale_to_phys_i32(4, scale_pct);
+            uint32_t bar_l = wm_scale_to_phys_u32(6u, scale_pct);
+            uint32_t bar_t = wm_scale_to_phys_u32(2u, scale_pct);
+            gfx_fill_rect(gfx, rg.x + off, rg.y + rg.h - off, bar_l, bar_t, WM_SSD_GRIP_COLOR);
+            gfx_fill_rect(gfx, rg.x + rg.w - off, rg.y + off, bar_t, bar_l, WM_SSD_GRIP_COLOR);
+        }
     }
 }
 
@@ -126,18 +192,24 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     }
 
     wm_scene_t *scene = &srv->scene;
-    const gui_bitmap_argb8888_t *cursor = gui_cursor_icon_get();
+    uint32_t scale_pct = scene->scale_pct;
+    int32_t phys_w = scene->phys_w;
+    int32_t phys_h = scene->phys_h;
+
+    const gui_bitmap_argb8888_t *cursor = gui_cursor_icon_get_scaled(scale_pct);
     wm_irect_t cur_cursor = {
-        .x = scene->ptr_x,
-        .y = scene->ptr_y,
+        .x = scene->phys_ptr_x,
+        .y = scene->phys_ptr_y,
         .w = cursor ? (int32_t)cursor->width : 0,
         .h = cursor ? (int32_t)cursor->height : 0,
     };
-    wm_irect_t cur_cursor_clamped = wm_irect_clamp(cur_cursor, scene->screen_w, scene->screen_h);
+    wm_irect_t cur_cursor_clamped = wm_irect_clamp(cur_cursor, phys_w, phys_h);
 
     bool cursor_moved = !rs->has_prev_cursor ||
                         rs->prev_cursor_rect.x != cur_cursor_clamped.x ||
-                        rs->prev_cursor_rect.y != cur_cursor_clamped.y;
+                        rs->prev_cursor_rect.y != cur_cursor_clamped.y ||
+                        rs->prev_cursor_rect.w != cur_cursor_clamped.w ||
+                        rs->prev_cursor_rect.h != cur_cursor_clamped.h;
 
     if (scene->damage_count == 0u && !cursor_moved) {
         return;
@@ -147,15 +219,15 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     size_t dirty_count = 0;
     for (size_t i = 0; i < scene->damage_count; ++i) {
         wm_rect_list_push(dirty, &dirty_count, GFX_PRESENT_RECTS_MAX,
-                          scene->damage[i], scene->screen_w, scene->screen_h);
+                          scene->damage[i], phys_w, phys_h);
     }
     if (cursor_moved) {
         if (rs->has_prev_cursor) {
             wm_rect_list_push(dirty, &dirty_count, GFX_PRESENT_RECTS_MAX,
-                              rs->prev_cursor_rect, scene->screen_w, scene->screen_h);
+                              rs->prev_cursor_rect, phys_w, phys_h);
         }
         wm_rect_list_push(dirty, &dirty_count, GFX_PRESENT_RECTS_MAX,
-                          cur_cursor_clamped, scene->screen_w, scene->screen_h);
+                          cur_cursor_clamped, phys_w, phys_h);
     }
 
     if (dirty_count == 0u) {
@@ -167,7 +239,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
 
     wm_rect_list_finalize_disjoint(dirty, &dirty_count, GFX_PRESENT_RECTS_MAX);
 
-    /* Collect all mapped window frame rectangles in Z-order */
+    /* Collect all mapped window frame rectangles in Z-order (physical pixels) */
     wm_irect_t frames[WM_MAX_WINDOWS];
     const wm_window_t *mapped_wins[WM_MAX_WINDOWS];
     size_t mapped_n = 0;
@@ -175,8 +247,8 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
         const wm_window_t *w = wm_scene_get_window_const(scene, scene->z_order[zi]);
         if (w && w->mapped) {
             mapped_wins[mapped_n] = w;
-            frames[mapped_n] = wm_irect_clamp(wm_window_frame_rect(w),
-                                              scene->screen_w, scene->screen_h);
+            frames[mapped_n] = wm_irect_clamp(scale_irect(wm_window_frame_rect(w), scale_pct),
+                                              phys_w, phys_h);
             mapped_n++;
         }
     }
@@ -185,12 +257,12 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     wm_irect_t bg_rects[GFX_PRESENT_RECTS_MAX];
     size_t bg_n = wm_occlude_rects(dirty, dirty_count, frames, mapped_n,
                                    bg_rects, GFX_PRESENT_RECTS_MAX);
-    gfx_set_clip(gfx, 0, 0, (uint32_t)scene->screen_w, (uint32_t)scene->screen_h);
+    gfx_set_clip(gfx, 0, 0, (uint32_t)phys_w, (uint32_t)phys_h);
     for (size_t i = 0; i < bg_n; ++i) {
         wm_irect_t r = bg_rects[i];
         if (rs->wallpaper.pixels &&
-            rs->wallpaper.width == (uint32_t)scene->screen_w &&
-            rs->wallpaper.height == (uint32_t)scene->screen_h) {
+            rs->wallpaper.width == (uint32_t)phys_w &&
+            rs->wallpaper.height == (uint32_t)phys_h) {
             const uint32_t *src = rs->wallpaper.pixels +
                                   (size_t)r.y * (size_t)rs->wallpaper.width +
                                   (size_t)r.x;
@@ -218,7 +290,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
             wm_irect_t inter;
             if (wm_irect_intersect(dirty[di], fr, &inter)) {
                 wm_rect_list_push(win_dirty, &wd_n, GFX_PRESENT_RECTS_MAX,
-                                  inter, scene->screen_w, scene->screen_h);
+                                  inter, phys_w, phys_h);
             }
         }
         if (wd_n == 0u) {
@@ -236,27 +308,36 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
         }
 
         const wm_shm_slot_t *slot = wm_server_get_active_slot(srv, w->handle);
-        wm_irect_t cr = wm_window_content_rect(w);
+        wm_irect_t pcr = scale_irect(wm_window_content_rect(w), scale_pct);
         bool is_focused = (scene->focused_win == w->handle);
 
         for (size_t vi = 0; vi < vis_n; ++vi) {
             wm_irect_t r = vis[vi];
             gfx_set_clip(gfx, r.x, r.y, (uint32_t)r.w, (uint32_t)r.h);
-            draw_window_ssd(gfx, w, is_focused);
+            draw_window_ssd(gfx, w, is_focused, scale_pct);
 
             wm_irect_t c;
-            if (slot && slot->addr && wm_irect_intersect(r, cr, &c)) {
-                int32_t src_x = c.x - cr.x;
-                int32_t src_y = c.y - cr.y;
-                if (src_x >= 0 && src_y >= 0 &&
-                    (uint32_t)(src_x + c.w) <= slot->width &&
-                    (uint32_t)(src_y + c.h) <= slot->height) {
-                    const uint8_t *base = (const uint8_t *)slot->addr;
-                    const uint32_t *src_ptr = (const uint32_t *)(
-                        base + (size_t)src_y * (size_t)slot->stride +
-                        (size_t)src_x * 4u);
-                    gfx_sprite_blit(gfx, c.x, c.y, src_ptr, slot->stride,
-                                    (uint32_t)c.w, (uint32_t)c.h, false, 0);
+            if (slot && slot->addr && wm_irect_intersect(r, pcr, &c)) {
+                if (slot->width == (uint32_t)pcr.w && slot->height == (uint32_t)pcr.h) {
+                    int32_t src_x = c.x - pcr.x;
+                    int32_t src_y = c.y - pcr.y;
+                    if (src_x >= 0 && src_y >= 0 &&
+                        (uint32_t)(src_x + c.w) <= slot->width &&
+                        (uint32_t)(src_y + c.h) <= slot->height) {
+                        const uint8_t *base = (const uint8_t *)slot->addr;
+                        const uint32_t *src_ptr = (const uint32_t *)(
+                            base + (size_t)src_y * (size_t)slot->stride +
+                            (size_t)src_x * 4u);
+                        gfx_sprite_blit(gfx, c.x, c.y, src_ptr, slot->stride,
+                                        (uint32_t)c.w, (uint32_t)c.h, false, 0);
+                    }
+                } else if (slot->width > 0u && slot->height > 0u &&
+                           pcr.w > 0 && pcr.h > 0) {
+                    gfx_sprite_blit_scaled(gfx, pcr.x, pcr.y,
+                                           (uint32_t)pcr.w, (uint32_t)pcr.h,
+                                           (const uint32_t *)slot->addr,
+                                           slot->stride,
+                                           slot->width, slot->height);
                 }
             }
         }
@@ -271,7 +352,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
             wm_irect_t inter;
             if (wm_irect_intersect(dirty[i], cur_cursor_clamped, &inter)) {
                 gfx_set_clip(gfx, inter.x, inter.y, (uint32_t)inter.w, (uint32_t)inter.h);
-                draw_cursor(gfx, scene->ptr_x, scene->ptr_y);
+                draw_cursor(gfx, scene->phys_ptr_x, scene->phys_ptr_y, scale_pct);
             }
         }
     }
