@@ -533,6 +533,112 @@ static void test_sgr_colors_and_attributes(void) {
     assert_eq(0u, c3->bg);
     assert_eq(0u, c3->attrs);
 }
+
+typedef struct {
+    int    calls;
+    size_t last_len;
+    char   last_data[256];
+} osc52_capture_t;
+
+static void osc52_capture_cb(const uint8_t *data, size_t len, void *ctx)
+{
+    osc52_capture_t *cap = (osc52_capture_t *)ctx;
+    cap->calls++;
+    cap->last_len = len;
+    size_t copy = len < sizeof(cap->last_data) - 1u ? len : sizeof(cap->last_data) - 1u;
+    if (copy > 0u && data) memcpy(cap->last_data, data, copy);
+    cap->last_data[copy] = '\0';
+}
+
+static void test_osc52_bel_st_empty_and_query_reject(void) {
+    reset();
+    osc52_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    term_core_set_osc52_cb(&core, osc52_capture_cb, &cap);
+
+    /* Valid BEL-terminated OSC 52 */
+    core_feed_str("\x1b]52;c;SGVsbG8=\x07");
+    assert_eq(1, cap.calls);
+    assert_eq(5u, cap.last_len);
+    assert_eq(0, strcmp(cap.last_data, "Hello"));
+
+    /* Valid ST-terminated OSC 52 fed byte-by-byte (split ESC and \) */
+    const char *st_seq = "\x1b]52;p;V29ybGQ=\x1b\\";
+    for (size_t i = 0; st_seq[i]; ++i) {
+        term_core_input(&core, (uint8_t)st_seq[i]);
+    }
+    assert_eq(2, cap.calls);
+    assert_eq(5u, cap.last_len);
+    assert_eq(0, strcmp(cap.last_data, "World"));
+
+    /* Empty selector allowed */
+    core_feed_str("\x1b]52;;YQ==\x07");
+    assert_eq(3, cap.calls);
+    assert_eq(1u, cap.last_len);
+    assert_eq('a', cap.last_data[0]);
+
+    /* Empty payload clears clipboard (len == 0) */
+    core_feed_str("\x1b]52;c;\x07");
+    assert_eq(4, cap.calls);
+    assert_eq(0u, cap.last_len);
+
+    /* '?' query must be silently rejected (no callback) */
+    core_feed_str("\x1b]52;c;?\x07");
+    assert_eq(4, cap.calls);
+}
+
+static void test_osc52_invalid_base64_and_ctrl_abort(void) {
+    reset();
+    osc52_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    term_core_set_osc52_cb(&core, osc52_capture_cb, &cap);
+
+    /* Invalid selector 'x' */
+    core_feed_str("\x1b]52;x;SGVsbG8=\x07");
+    assert_eq(0, cap.calls);
+
+    /* Non-multiple-of-4 Base64 */
+    core_feed_str("\x1b]52;c;SGVsb\x07");
+    assert_eq(0, cap.calls);
+
+    /* Invalid character '!' */
+    core_feed_str("\x1b]52;c;SGVs!G8=\x07");
+    assert_eq(0, cap.calls);
+
+    /* Misplaced padding '=' */
+    core_feed_str("\x1b]52;c;SGV=bG8=\x07");
+    assert_eq(0, cap.calls);
+
+    /* Unexpected control byte 0x03 aborts OSC immediately; subsequent 'Z' prints */
+    core_feed_str("\x1b]52;c;SGVs\x03Z");
+    assert_eq(0, cap.calls);
+    assert_eq('Z', cell(core.main_buf, 0, 0)->glyph);
+}
+
+static void test_selection_extract_and_utf8_truncate(void) {
+    reset();
+    core_feed_str("hello   \nworld!  ");
+
+    char buf[64];
+    /* Forward multi-line selection trims trailing spaces */
+    size_t n = term_core_extract_selection(&core, 0, 0, 1, 7, buf, sizeof(buf) - 1u);
+    buf[n] = '\0';
+    assert_eq(0, strcmp(buf, "hello\nworld!"));
+
+    /* Reversed endpoints normalize identically */
+    size_t n2 = term_core_extract_selection(&core, 1, 5, 0, 1, buf, sizeof(buf) - 1u);
+    buf[n2] = '\0';
+    assert_eq(0, strcmp(buf, "ello\nworld!"));
+
+    /* UTF-8 safe truncation: "a" (1B) + U+4E2D (3B: E4 B8 AD) + "b" (1B) = 5B */
+    const char utf8_s[] = { 'a', (char)0xE4, (char)0xB8, (char)0xAD, 'b' };
+    assert_eq(5u, term_utf8_truncate_len(utf8_s, 5u, 5u));
+    assert_eq(4u, term_utf8_truncate_len(utf8_s, 5u, 4u));
+    assert_eq(1u, term_utf8_truncate_len(utf8_s, 5u, 3u));
+    assert_eq(1u, term_utf8_truncate_len(utf8_s, 5u, 2u));
+    assert_eq(1u, term_utf8_truncate_len(utf8_s, 5u, 1u));
+}
+
 #undef R
 #undef C
 /* ══ Section 2: terminal_render ══ */
@@ -4343,6 +4449,86 @@ static void test_wm_render_damage_bridge_merge_terminates(void)
     term_core_free(&core);
 }
 
+TEST_FUNC(test_key_clipboard_shortcuts_and_ctrl_c_negative)
+{
+    term_key_result_t res;
+
+    /* Ctrl+Shift+C (scancode 0x2E) -> COPY, len=0, send_sigint=false */
+    wm_evt_key_t csc = make_key(0x2Eu, 0u, TERM_MOD_LCTRL | TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&csc, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_COPY);
+    assert_eq(res.len, 0u);
+    assert_false(res.send_sigint);
+
+    /* Ctrl+Shift+V (scancode 0x2F) -> PASTE, len=0, send_sigint=false */
+    wm_evt_key_t csv = make_key(0x2Fu, 0u, TERM_MOD_RCTRL | TERM_MOD_RSHIFT, 1u);
+    assert_true(term_key_translate(&csv, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_PASTE);
+    assert_eq(res.len, 0u);
+    assert_false(res.send_sigint);
+
+    /* WM_KEY_REPEAT on Ctrl+Shift+C/V must be swallowed without leaking to PTY */
+    wm_evt_key_t csc_rep = csc;
+    csc_rep.action = WM_KEY_REPEAT;
+    assert_false(term_key_translate(&csc_rep, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+    assert_eq(res.len, 0u);
+    assert_false(res.send_sigint);
+
+    wm_evt_key_t csv_rep = csv;
+    csv_rep.action = WM_KEY_REPEAT;
+    assert_false(term_key_translate(&csv_rep, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+
+    /* Ctrl+Shift+Alt+C must NOT trigger COPY */
+    wm_evt_key_t csac = make_key(0x2Eu, 0u, TERM_MOD_LCTRL | TERM_MOD_LSHIFT | TERM_MOD_LALT, 1u);
+    assert_true(term_key_translate(&csac, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+
+    /* Plain Ctrl+C (no Shift) must still emit 0x03 + send_sigint=true */
+    wm_evt_key_t cc = make_key(0x2Eu, 0u, TERM_MOD_LCTRL, 1u);
+    assert_true(term_key_translate(&cc, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+    assert_eq(res.len, 1u);
+    assert_eq(res.bytes[0], 0x03u);
+    assert_true(res.send_sigint);
+}
+
+TEST_FUNC(test_wm_render_selection_reverse_video)
+{
+    init_test_font();
+    term_core_t core; memset(&core, 0, sizeof(core));
+    term_core_init(&core, 2, 4);
+    core.cursor_visible = false;
+    const uint32_t W = 4u * TEST_FONT_W;
+    const uint32_t H = 2u * TEST_FONT_H;
+
+    term_wm_render_t r;
+    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H,
+                                    FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+
+    feed_str(&core, "ABCD");
+    term_wm_render_flush(&r);
+    /* Row 1 of glyph 'B' (col 1) is 0xFF (all FG pixels). */
+    assert_eq(r.shadow[1u * W + 1u * TEST_FONT_W], FG_COLOR);
+
+    /* Select col 1..2 on row 0 -> cell (0,1) flips FG<->BG. */
+    term_wm_render_set_selection(&r, true, 0, 1, 0, 2);
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[1u * W + 1u * TEST_FONT_W], BG_COLOR);
+    /* Unselected col 0 stays FG_COLOR. */
+    assert_eq(r.shadow[1u * W + 0u * TEST_FONT_W], FG_COLOR);
+
+    /* Clear selection -> restores FG_COLOR. */
+    term_wm_render_set_selection(&r, false, 0, 0, 0, 0);
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[1u * W + 1u * TEST_FONT_W], FG_COLOR);
+
+    term_wm_render_free(&r);
+    term_core_free(&core);
+}
+
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_init_blank, suite_reset_malloc, test_init_blank, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_write_glyph, suite_reset_malloc, test_write_glyph, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_newline_cursor, suite_reset_malloc, test_newline_cursor, suite_reset_malloc);
@@ -4367,8 +4553,11 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_tui_csi_params_sgr_osc_utf8, suite_reset_mallo
 HOST_CASE(HOSTTEST_SUITE_ID, test_invalid_utf8_bytes_sanitized_to_space, suite_reset_malloc, test_invalid_utf8_bytes_sanitized_to_space, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_alt_screen_preserves_cursor_across_xtsave, suite_reset_malloc, test_alt_screen_preserves_cursor_across_xtsave, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_sgr_colors_and_attributes, suite_reset_malloc, test_sgr_colors_and_attributes, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_osc52_bel_st_empty_and_query_reject, suite_reset_malloc, test_osc52_bel_st_empty_and_query_reject, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_font_validation, suite_reset_malloc, test_font_validation, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_osc52_invalid_base64_and_ctrl_abort, suite_reset_malloc, test_osc52_invalid_base64_and_ctrl_abort, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_render_high_bit_chars, suite_reset_malloc, test_render_high_bit_chars, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_selection_extract_and_utf8_truncate, suite_reset_malloc, test_selection_extract_and_utf8_truncate, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_render_cursor_underline_movement, suite_reset_malloc, test_render_cursor_underline_movement, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_render_cursor_hide_and_clear, suite_reset_malloc, test_render_cursor_hide_and_clear, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_render_alt_screen_pixel_restoration, suite_reset_malloc, test_render_alt_screen_pixel_restoration, suite_reset_malloc);
@@ -4428,5 +4617,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_alt_screen_clear_and_restore, suite_
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_scroll_and_bounds_clipping, suite_reset_malloc, test_wm_render_scroll_and_bounds_clipping, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_two_phase_resize_padding_and_oom, suite_reset_malloc, test_wm_render_two_phase_resize_padding_and_oom, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_damage_bridge_merge_terminates, suite_reset_malloc, test_wm_render_damage_bridge_merge_terminates, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_key_clipboard_shortcuts_and_ctrl_c_negative, suite_reset_malloc, test_key_clipboard_shortcuts_and_ctrl_c_negative, suite_reset_malloc);
 
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_selection_reverse_video, suite_reset_malloc, test_wm_render_selection_reverse_video, suite_reset_malloc);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

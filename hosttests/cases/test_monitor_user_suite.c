@@ -1291,6 +1291,41 @@ static TEST_FUNC(test_status_vmrss_parse)
     assert_eq(monitor_parse_status(buf, strlen(buf), &pr), -EINVAL);
 }
 
+static TEST_FUNC(test_parse_stat_16_and_64_cpus)
+{
+    static char text[MONITOR_STAT_CAP + 256];
+    struct monitor_stat_sample s;
+    int off = snprintf(text, sizeof(text), "Version: 1\nSampleNs: 9000\nTickHz: 100\n");
+    for (int i = 0; i < 16; i++) {
+        off += snprintf(text + off, sizeof(text) - (size_t)off,
+                        "cpu%d: online=1 valid=1 epoch=1 busy=%d idle=%d\n",
+                        i, 10 + i, 90 - i);
+    }
+    assert_eq(monitor_parse_stat(text, (size_t)off, &s), 0);
+    assert_eq(s.ncpu, 16u);
+    assert_eq(s.cpu[15].cpu_id, 15u);
+    assert_eq(s.cpu[15].busy_ticks, 25ULL);
+
+    /* Full 64-CPU snapshot (cpu0..cpu63) fits within MONITOR_STAT_CAP (8320) */
+    off = snprintf(text, sizeof(text), "Version: 1\nSampleNs: 9001\nTickHz: 100\n");
+    for (int i = 0; i < 64; i++) {
+        off += snprintf(text + off, sizeof(text) - (size_t)off,
+                        "cpu%d: online=1 valid=1 epoch=1 busy=%d idle=%d\n",
+                        i, i + 1, 100 + i);
+    }
+    assert_true((size_t)off <= MONITOR_STAT_CAP);
+    assert_eq(monitor_parse_stat(text, (size_t)off, &s), 0);
+    assert_eq(s.ncpu, 64u);
+    assert_eq(s.cpu[63].cpu_id, 63u);
+    assert_eq(s.cpu[63].busy_ticks, 64ULL);
+
+    /* 65th CPU (cpu64:) must be rejected cleanly without UB */
+    off += snprintf(text + off, sizeof(text) - (size_t)off,
+                    "cpu64: online=1 valid=1 epoch=1 busy=1 idle=1\n");
+    assert_eq(monitor_parse_stat(text, (size_t)off, &s), -EINVAL);
+}
+
+
 /* ==================== MODEL ==================== */
 
 /* ── Production seam: the model TU is compiled with malloc/free
@@ -2284,6 +2319,57 @@ static TEST_FUNC(test_process_rss_propagation)
     free_sample(&b);
 }
 
+static TEST_FUNC(test_model_64_cpu_delta)
+{
+    struct monitor_model *m = calloc(1, sizeof(*m));
+    struct monitor_sample *s1 = calloc(1, sizeof(*s1));
+    struct monitor_sample *s2 = calloc(1, sizeof(*s2));
+    assert_true(m != NULL && s1 != NULL && s2 != NULL);
+    monitor_model_init(m);
+
+    s1->stat_valid = 1;
+    s1->stat.sampled_ns = 1000000000ULL;
+    s1->stat.tick_hz = 100u;
+    s1->stat.ncpu = 64u;
+    s2->stat_valid = 1;
+    s2->stat.sampled_ns = 2000000000ULL;
+    s2->stat.tick_hz = 100u;
+    s2->stat.ncpu = 64u;
+
+    for (uint32_t i = 0; i < 64u; i++) {
+        s1->stat.cpu[i].cpu_id = i;
+        s1->stat.cpu[i].online = 1u;
+        s1->stat.cpu[i].valid = 1u;
+        s1->stat.cpu[i].epoch = 1u;
+        s1->stat.cpu[i].tick_hz = 100u;
+        s1->stat.cpu[i].busy_ticks = 10u;
+        s1->stat.cpu[i].idle_ticks = 10u;
+
+        s2->stat.cpu[i].cpu_id = i;
+        s2->stat.cpu[i].online = 1u;
+        s2->stat.cpu[i].valid = 1u;
+        s2->stat.cpu[i].epoch = 1u;
+        s2->stat.cpu[i].tick_hz = 100u;
+        s2->stat.cpu[i].busy_ticks = 10u + (i < 32u ? 100u : 0u);
+        s2->stat.cpu[i].idle_ticks = 10u + (i < 32u ? 0u : 100u);
+    }
+
+    assert_eq(monitor_model_update(m, s1), 0);
+    assert_eq(m->ncpu_rows, 64u);
+    assert_false(m->total_cpu.valid);
+
+    assert_eq(monitor_model_update(m, s2), 0);
+    assert_eq(m->ncpu_rows, 64u);
+    assert_true(m->total_cpu.valid);
+    assert_eq(m->total_cpu.percent_10000, 5000u);
+
+    monitor_model_destroy(m);
+    free(s2);
+    free(s1);
+    free(m);
+}
+
+
 /* ==================== RENDER ==================== */
 
 /* Production monitor.c is compiled with -Dmain=monitor_main so the
@@ -3245,6 +3331,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_collect_null_and_pid_validation, setup_collect
 HOST_CASE(HOSTTEST_SUITE_ID, test_collect_opendir_failure_distinguishable, setup_collect, test_collect_opendir_failure_distinguishable, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_sample_init_on_garbage_memory, setup_collect, test_sample_init_on_garbage_memory, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_status_vmrss_parse, setup_collect, test_status_vmrss_parse, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_parse_stat_16_and_64_cpus, setup_collect, test_parse_stat_16_and_64_cpus, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_dual_core_deltas, setup_model, test_dual_core_deltas, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_rounding, setup_model, test_rounding, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_invalid_cases_rebuild_baseline, setup_model, test_invalid_cases_rebuild_baseline, NULL);
@@ -3264,6 +3351,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_offline_cpu_skipped, setup_model, test_offline
 HOST_CASE(HOSTTEST_SUITE_ID, test_model_init_on_garbage_memory, setup_model, test_model_init_on_garbage_memory, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_model_reset, setup_model, test_model_reset, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_process_rss_propagation, setup_model, test_process_rss_propagation, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_model_64_cpu_delta, setup_model, test_model_64_cpu_delta, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_percent_and_invalid, setup_render, test_percent_and_invalid, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_pmm_label, setup_render, test_pmm_label, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_thermal_source_labels, setup_render, test_thermal_source_labels, NULL);

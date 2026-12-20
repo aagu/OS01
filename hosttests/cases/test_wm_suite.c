@@ -17,6 +17,7 @@
 #include <wm/wm_proto.h>
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void test_abi_sizes(void) {
@@ -29,6 +30,8 @@ static void test_abi_sizes(void) {
     assert_eq(sizeof(wm_req_create_surface_t), 88u);
     assert_eq(sizeof(wm_req_set_title_t), 64u);
     assert_eq(sizeof(wm_req_attach_shm_t), 96u);
+    assert_eq(sizeof(wm_req_attach_inline_t), 28u);
+    assert_eq(sizeof(wm_req_put_pixels_t), 36u);
     assert_eq(sizeof(wm_req_damage_t), 8u);
     assert_eq(sizeof(wm_req_commit_t), 12u);
     assert_eq(sizeof(wm_req_ack_configure_t), 8u);
@@ -41,6 +44,7 @@ static void test_abi_sizes(void) {
     assert_eq(sizeof(wm_evt_focus_t), 8u);
     assert_eq(sizeof(wm_evt_grab_state_t), 8u);
     assert_eq(sizeof(wm_evt_pong_t), 8u);
+    assert_true(sizeof(wm_req_put_pixels_t) + WM_PIXEL_TILE_MAX_RAW <= WM_V2_MAX_PAYLOAD_BYTES);
 }
 
 static void test_encode_decode_roundtrip_and_splitting(void) {
@@ -124,6 +128,93 @@ static void test_malformed_frames(void) {
     memcpy(buf, &hdr, sizeof(hdr));
     assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &payload, &consumed), -1);
 }
+static void test_v2_framing_and_lz4(void) {
+    TEST_SUITE("wm_proto v2 framing and embedded LZ4");
+
+    /* v2 large frame (> 4 KiB, <= 64 KiB) */
+    uint8_t *big_payload = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+    uint8_t *wire = (uint8_t *)malloc(sizeof(wm_msg_hdr_t) + WM_V2_MAX_PAYLOAD_BYTES);
+    assert_not_null(big_payload);
+    assert_not_null(wire);
+
+    for (size_t i = 0; i < WM_PIXEL_TILE_MAX_RAW; i++) {
+        big_payload[i] = (uint8_t)((i / 64u) & 0xFFu);
+    }
+
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame_ex(wire, sizeof(wm_msg_hdr_t) + WM_V2_MAX_PAYLOAD_BYTES,
+                                       WM_PROTO_VERSION_V2, WM_REQ_PUT_PIXELS, 7u,
+                                       big_payload, WM_PIXEL_TILE_MAX_RAW, &wlen), 0);
+    assert_eq(wlen, sizeof(wm_msg_hdr_t) + WM_PIXEL_TILE_MAX_RAW);
+
+    /* Strict v1 decoder must reject v2 frame */
+    wm_msg_hdr_t hdr;
+    const uint8_t *out_p = NULL;
+    size_t consumed = 0u;
+    assert_eq(wm_proto_try_decode_frame(wire, wlen, &hdr, &out_p, &consumed), -1);
+
+    /* v2 decoder with v1 cap rejects oversized v2 frame */
+    assert_eq(wm_proto_try_decode_frame_ex(wire, wlen, WM_MAX_PAYLOAD_BYTES,
+                                           &hdr, &out_p, &consumed), -1);
+
+    /* v2 decoder with v2 cap decodes cleanly */
+    assert_eq(wm_proto_try_decode_frame_ex(wire, wlen, WM_V2_MAX_PAYLOAD_BYTES,
+                                           &hdr, &out_p, &consumed), 1);
+    assert_eq(consumed, wlen);
+    assert_eq(hdr.version, WM_PROTO_VERSION_V2);
+    assert_eq(hdr.type, WM_REQ_PUT_PIXELS);
+    assert_eq(hdr.object_id, 7u);
+    assert_eq(hdr.length, WM_PIXEL_TILE_MAX_RAW);
+    assert_eq(memcmp(out_p, big_payload, WM_PIXEL_TILE_MAX_RAW), 0);
+
+    /* Reject invalid version 3 and > WM_V2_MAX_PAYLOAD_BYTES */
+    assert_eq(wm_proto_encode_frame_ex(wire, 128u, 3u, WM_REQ_PING, 0u, NULL, 0u, &wlen), -1);
+    assert_eq(wm_proto_encode_frame_ex(wire, sizeof(wm_msg_hdr_t) + WM_V2_MAX_PAYLOAD_BYTES,
+                                       WM_PROTO_VERSION_V2, WM_REQ_PUT_PIXELS, 1u,
+                                       big_payload, WM_V2_MAX_PAYLOAD_BYTES + 1u, &wlen), -1);
+
+    /* LZ4 round-trip on compressible UI pattern */
+    uint8_t *comp = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+    uint8_t *decomp = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+    assert_not_null(comp);
+    assert_not_null(decomp);
+
+    int clen = wm_proto_lz4_compress(big_payload, WM_PIXEL_TILE_MAX_RAW,
+                                     comp, WM_PIXEL_TILE_MAX_RAW);
+    assert_true(clen > 0 && (size_t)clen < WM_PIXEL_TILE_MAX_RAW / 4u);
+
+    int dlen = wm_proto_lz4_decompress(comp, (size_t)clen,
+                                       decomp, WM_PIXEL_TILE_MAX_RAW);
+    assert_eq(dlen, (int)WM_PIXEL_TILE_MAX_RAW);
+    assert_eq(memcmp(decomp, big_payload, WM_PIXEL_TILE_MAX_RAW), 0);
+
+    /* Corrupted LZ4 stream must be rejected cleanly */
+    comp[0] = 0xFFu;
+    comp[1] = 0xFFu;
+    assert_eq(wm_proto_lz4_decompress(comp, (size_t)clen, decomp, 16u), -1);
+
+    /* Incompressible pseudo-random data: compress into dst_cap == src_len fails or doesn't shrink */
+    uint32_t rng = 0xDEADBEEFu;
+    uint8_t noise[1024];
+    for (size_t i = 0; i < sizeof(noise); i++) {
+        rng = rng * 1664525u + 1013904223u;
+        noise[i] = (uint8_t)(rng >> 24);
+    }
+    int nclen = wm_proto_lz4_compress(noise, sizeof(noise), comp, sizeof(noise));
+    assert_true(nclen < 0 || (size_t)nclen >= sizeof(noise));
+
+    /* Invalid LZ4 arguments */
+    assert_eq(wm_proto_lz4_compress(NULL, 16u, comp, 16u), -1);
+    assert_eq(wm_proto_lz4_compress(noise, 0u, comp, 16u), -1);
+    assert_eq(wm_proto_lz4_decompress(NULL, 16u, decomp, 16u), -1);
+    assert_eq(wm_proto_lz4_decompress(comp, 0u, decomp, 16u), -1);
+
+    free(decomp);
+    free(comp);
+    free(wire);
+    free(big_payload);
+}
+
 
 static void test_shm_name_validation(void) {
     TEST_SUITE("wm_proto_validate_shm_name");
@@ -176,6 +267,47 @@ static void test_surface_dims_validation(void) {
                                              WM_FORMAT_XRGB8888, WM_MAX_SHM_BYTES), -1);
     assert_eq(wm_proto_validate_surface_dims(100u, 100u, 400u,
                                              WM_FORMAT_XRGB8888, WM_MAX_SHM_BYTES + 4u), -1);
+}
+static void test_clipboard_abi_and_framing(void) {
+    TEST_SUITE("wm_proto_clipboard");
+    assert_eq(sizeof(wm_req_clipboard_set_t), 16u);
+    assert_eq(sizeof(wm_req_clipboard_get_t), 8u);
+    assert_eq(sizeof(wm_evt_clipboard_data_t), 16u);
+    assert_eq(sizeof(wm_evt_clipboard_changed_t), 16u);
+    assert_true(sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES <= WM_MAX_PAYLOAD_BYTES);
+
+    const char *msg = "hello os01 workbench";
+    size_t mlen = strlen(msg);
+    uint8_t payload[sizeof(wm_req_clipboard_set_t) + 64];
+    wm_req_clipboard_set_t req = {
+        .mime_type = WM_CLIP_MIME_TEXT_UTF8,
+        .byte_len = (uint32_t)mlen,
+        .serial = 42u,
+        .reserved = 0u,
+    };
+    memcpy(payload, &req, sizeof(req));
+    memcpy(payload + sizeof(req), msg, mlen);
+
+    uint8_t wire[sizeof(wm_msg_hdr_t) + sizeof(payload)];
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame(wire, sizeof(wire), WM_REQ_CLIPBOARD_SET, 0u,
+                                    payload, (uint32_t)(sizeof(req) + mlen), &wlen), 0);
+
+    wm_msg_hdr_t hdr;
+    const uint8_t *out_p = NULL;
+    size_t consumed = 0u;
+    assert_eq(wm_proto_try_decode_frame(wire, wlen, &hdr, &out_p, &consumed), 1);
+    assert_eq(consumed, wlen);
+    assert_eq(hdr.type, WM_REQ_CLIPBOARD_SET);
+    assert_eq(hdr.object_id, 0u);
+    assert_eq(hdr.length, (uint32_t)(sizeof(req) + mlen));
+
+    wm_req_clipboard_set_t dec;
+    memcpy(&dec, out_p, sizeof(dec));
+    assert_eq(dec.mime_type, WM_CLIP_MIME_TEXT_UTF8);
+    assert_eq(dec.byte_len, (uint32_t)mlen);
+    assert_eq(dec.serial, 42u);
+    assert_eq(memcmp(out_p + sizeof(dec), msg, mlen), 0);
 }
 
 /* ══ Section 2: wm_client ══ */
@@ -819,6 +951,7 @@ static void test_wm_client_end_to_end(void) {
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 /* ── 1. wm_rect Tests ─────────────────────────────────────────────────────── */
@@ -1605,12 +1738,237 @@ static void test_wm_wallpaper_decode_scale_and_errors(void)
     wm_wallpaper_free(&wp);
     assert_true(wp.pixels == NULL);
 }
+typedef struct {
+    int data_calls;
+    int changed_calls;
+    int error_calls;
+    uint32_t last_serial;
+    uint32_t last_gen;
+    uint32_t last_changed_gen;
+    uint32_t last_changed_len;
+    uint32_t last_err_code;
+    char text[WM_CLIPBOARD_MAX_BYTES + 1];
+    size_t text_len;
+} clip_test_state_t;
+
+static void clip_on_data(wm_client_t *c, const wm_evt_clipboard_data_t *ev,
+                         const uint8_t *data, void *ud)
+{
+    (void)c;
+    clip_test_state_t *st = (clip_test_state_t *)ud;
+    st->data_calls++;
+    st->last_serial = ev->serial;
+    st->last_gen = ev->generation;
+    st->text_len = ev->byte_len;
+    if (ev->byte_len > 0u && data) {
+        memcpy(st->text, data, ev->byte_len);
+    }
+    st->text[ev->byte_len] = '\0';
+}
+
+static void clip_on_changed(wm_client_t *c, const wm_evt_clipboard_changed_t *ev, void *ud)
+{
+    (void)c;
+    clip_test_state_t *st = (clip_test_state_t *)ud;
+    st->changed_calls++;
+    st->last_changed_gen = ev->generation;
+    st->last_changed_len = ev->byte_len;
+}
+
+static void clip_on_error(wm_client_t *c, uint32_t oid, const wm_evt_error_t *ev, void *ud)
+{
+    (void)c;
+    (void)oid;
+    clip_test_state_t *st = (clip_test_state_t *)ud;
+    st->error_calls++;
+    st->last_err_code = ev->code;
+}
+
+static void pump_server_clients(wm_server_t *srv, int rounds)
+{
+    for (int r = 0; r < rounds; ++r) {
+        wm_server_accept_pending(srv);
+        for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+            if (srv->clients[i].in_use) {
+                wm_server_handle_client_read(srv, i);
+                wm_server_flush_client(srv, i);
+            }
+        }
+        usleep(2000);
+    }
+}
+
+static void test_wm_server_clipboard_ipc(void)
+{
+    TEST_SUITE("wm_server_clipboard_ipc");
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/test-wm-clip-%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_true(srv != NULL);
+    wm_server_init(srv, 800, 600);
+    assert_eq(wm_server_listen(srv, sock_path), 0);
+
+    clip_test_state_t st_a, st_b;
+    memset(&st_a, 0, sizeof(st_a));
+    memset(&st_b, 0, sizeof(st_b));
+    wm_callbacks_t cbs = {
+        .on_error = clip_on_error,
+        .on_clipboard_data = clip_on_data,
+        .on_clipboard_changed = clip_on_changed,
+    };
+
+    /* Connect client A and B using non-blocking helper thread? No: wm_connect blocks in handshake,
+     * so connect via raw AF_UNIX first to test capability gating, and pump server in a thread for libwm! */
+    /* 1. Raw client without WM_CAP_CLIPBOARD must get WM_ERR_PROTOCOL on SET/GET. */
+    int raw_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert_true(raw_fd >= 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1u);
+    assert_eq(connect(raw_fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
+
+    wm_req_hello_t hello_nocap = { .client_version = WM_PROTO_VERSION, .capabilities = 0u };
+    uint8_t wbuf[256];
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_HELLO, 0u,
+                                    &hello_nocap, sizeof(hello_nocap), &wlen), 0);
+    assert_eq(send(raw_fd, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+
+    uint8_t rbuf[512];
+    ssize_t rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    wm_msg_hdr_t rhdr;
+    const uint8_t *rpay = NULL;
+    size_t rcons = 0u;
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_WELCOME);
+    wm_evt_welcome_t wel;
+    memcpy(&wel, rpay, sizeof(wel));
+    assert_true((wel.capabilities & WM_CAP_CLIPBOARD) != 0u);
+
+    /* Send GET without capability -> WM_ERR_PROTOCOL */
+    wm_req_clipboard_get_t g0 = { .serial = 1u, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CLIPBOARD_GET, 0u,
+                                    &g0, sizeof(g0), &wlen), 0);
+    assert_eq(send(raw_fd, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+    rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_ERROR);
+    wm_evt_error_t er;
+    memcpy(&er, rpay, sizeof(er));
+    assert_eq(er.code, WM_ERR_PROTOCOL);
+    close(raw_fd);
+    pump_server_clients(srv, 2);
+
+    /* 2. Raw client WITH WM_CAP_CLIPBOARD: malformed SET (bad object_id, bad byte_len, reserved!=0) */
+    int fd_a = socket(AF_UNIX, SOCK_STREAM, 0);
+    int fd_b = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert_true(fd_a >= 0 && fd_b >= 0);
+    assert_eq(connect(fd_a, (struct sockaddr *)&addr, sizeof(addr)), 0);
+    assert_eq(connect(fd_b, (struct sockaddr *)&addr, sizeof(addr)), 0);
+
+    wm_req_hello_t hello_cap = {
+        .client_version = WM_PROTO_VERSION,
+        .capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD,
+    };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_HELLO, 0u,
+                                    &hello_cap, sizeof(hello_cap), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    assert_eq(send(fd_b, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+    (void)recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    (void)recv(fd_b, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+
+    /* Invalid SET: object_id != 0 -> WM_ERR_INVALID_ARG, clipboard stays empty */
+    wm_req_clipboard_set_t bad_set = {
+        .mime_type = WM_CLIP_MIME_TEXT_UTF8,
+        .byte_len = 0u,
+        .serial = 1u,
+        .reserved = 0u,
+    };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CLIPBOARD_SET, 7u,
+                                    &bad_set, sizeof(bad_set), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 3);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_ERROR);
+    memcpy(&er, rpay, sizeof(er));
+    assert_eq(er.code, WM_ERR_INVALID_ARG);
+    assert_eq(srv->clipboard_gen, 0u);
+
+    /* Valid SET from client A -> client B gets WM_EVT_CLIPBOARD_CHANGED */
+    const char *sample = "int main(){return 0;}";
+    uint32_t slen = (uint32_t)strlen(sample);
+    uint8_t set_pay[sizeof(wm_req_clipboard_set_t) + 64];
+    wm_req_clipboard_set_t good_set = {
+        .mime_type = WM_CLIP_MIME_TEXT_UTF8,
+        .byte_len = slen,
+        .serial = 2u,
+        .reserved = 0u,
+    };
+    memcpy(set_pay, &good_set, sizeof(good_set));
+    memcpy(set_pay + sizeof(good_set), sample, slen);
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CLIPBOARD_SET, 0u,
+                                    set_pay, (uint32_t)(sizeof(good_set) + slen), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+    assert_eq(srv->clipboard_gen, 1u);
+    assert_eq(srv->clipboard_len, slen);
+
+    rn = recv(fd_b, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_CLIPBOARD_CHANGED);
+    wm_evt_clipboard_changed_t chg;
+    memcpy(&chg, rpay, sizeof(chg));
+    assert_eq(chg.generation, 1u);
+    assert_eq(chg.byte_len, slen);
+
+    /* Disconnect source client A -> clipboard persists; client B GETs exact text */
+    close(fd_a);
+    pump_server_clients(srv, 3);
+    assert_eq(srv->clipboard_gen, 1u);
+
+    wm_req_clipboard_get_t g1 = { .serial = 99u, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CLIPBOARD_GET, 0u,
+                                    &g1, sizeof(g1), &wlen), 0);
+    assert_eq(send(fd_b, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+    rn = recv(fd_b, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_CLIPBOARD_DATA);
+    wm_evt_clipboard_data_t evd;
+    memcpy(&evd, rpay, sizeof(evd));
+    assert_eq(evd.serial, 99u);
+    assert_eq(evd.generation, 1u);
+    assert_eq(evd.byte_len, slen);
+    assert_eq(memcmp(rpay + sizeof(evd), sample, slen), 0);
+
+    close(fd_b);
+    (void)cbs;
+    (void)st_a;
+    (void)st_b;
+    wm_server_shutdown(srv);
+    free(srv);
+    unlink(sock_path);
+}
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_malformed_frames, NULL, test_malformed_frames, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_v2_framing_and_lz4, NULL, test_v2_framing_and_lz4, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_shm_name_validation, NULL, test_shm_name_validation, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_surface_dims_validation, NULL, test_surface_dims_validation, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_clipboard_abi_and_framing, NULL, test_clipboard_abi_and_framing, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_client_end_to_end, NULL, test_wm_client_end_to_end, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_rect_subtract_and_occlude, NULL, test_wm_rect_subtract_and_occlude, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_rect_finalize_disjoint, NULL, test_wm_rect_finalize_disjoint, NULL);
@@ -1620,5 +1978,6 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_af_unix_and_shm, NULL, test_wm_serve
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_shm_fd_security_and_caps, NULL, test_wm_server_shm_fd_security_and_caps, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_scene_background_layer, NULL, test_wm_scene_background_layer, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_wallpaper_decode_scale_and_errors, NULL, test_wm_wallpaper_decode_scale_and_errors, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_clipboard_ipc, NULL, test_wm_server_clipboard_ipc, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

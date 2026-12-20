@@ -12711,7 +12711,7 @@
       "behavior": "libgfx_suite",
       "trigger": "host runner invokes test_gfx_libgfx_suite.elf",
       "assertions": [
-        "test_gfx_libgfx_suite passes all 72 internal test cases (gfx_client, gfx_primitives)"
+        "test_gfx_libgfx_suite passes all 76 internal test cases (gfx_client, gfx_primitives)"
       ],
       "failure_modes": [
         "assertion failure or exit-code mismatch in test_gfx_libgfx_suite"
