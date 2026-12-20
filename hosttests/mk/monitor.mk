@@ -213,7 +213,7 @@ LINK_GROUP_procfs-fmt := \
 # close-before-next-open with max_open_fds <= baseline+2, overlong
 # files invalid, per-metric isolation, OOM round rollback (-ENOMEM).
 MONITOR_COLLECT_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user \
-    -Dopen=mon_test_open -Dclose=mon_test_close -Dread=mon_main_read \
+    -Dopen=mon_test_open -Dclose=mon_test_close -Dread=mon_test_read \
     -Dopendir=mon_test_opendir -Dreaddir=mon_test_readdir \
     -Dclosedir=mon_test_closedir \
     -Dmalloc=mon_test_malloc -Dfree=mon_test_free
@@ -291,7 +291,7 @@ MONITOR_MAIN_CFLAGS := $(MONITOR_RENDER_CFLAGS) \
     -Dpoll=mon_test_poll \
     -Dclock_gettime=mon_test_clock_gettime \
     -Dsignal=mon_test_signal \
-    -Dread=mon_test_read \
+    -Dread=mon_main_read \
     -Dmonitor_collect=mon_test_collect \
     -Dmonitor_sample_destroy=mon_test_sample_destroy \
     -Derrno=mon_test_errno \
