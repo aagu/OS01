@@ -21,6 +21,7 @@ kernel/.stage1
 kernel/.stage2
 /build/
 config/fsroot/
+config/dropbear/
 .superpowers/
 .worktrees/
 tools/mkdisk
