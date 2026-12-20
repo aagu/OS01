@@ -37,6 +37,7 @@ class MachineProfile:
     interactive: bool = False
     pci_rng: bool = True
     usb_input: str = "off"
+    gic_version: int = 2
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -72,6 +73,9 @@ class MachineSession:
         self._active_image: str = profile.image
         self._active_snapshot: bool = profile.snapshot
         self._exec_seq = 0
+        self.returncode: int | None = None
+        self.stopped_by_runner: bool = False
+        self.timed_out: bool = False
 
     def build_command(self) -> list[str]:
         ctl_sock = str(self.testctl_socket) if self.profile.interactive else None
@@ -117,6 +121,7 @@ class MachineSession:
                 modern_virtio_mmio=self.profile.modern_virtio_mmio,
                 pci_rng=self.profile.pci_rng,
                 usb_input=self.profile.usb_input,
+                gic_version=self.profile.gic_version,
                 extra=self.profile.extra_qemu_args,
                 **kw,
             )
@@ -241,6 +246,50 @@ class MachineSession:
         self.reader.poll()
         return self.reader.get_output(step_id)
 
+    def read_serial(self) -> str:
+        if not self.serial_log.exists():
+            return ""
+        try:
+            return self.serial_log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    @property
+    def text(self) -> str:
+        return self.read_serial()
+
+    def wait_serial(
+        self,
+        predicate,
+        *,
+        timeout: float = 30.0,
+        poll_interval: float = 0.05,
+    ) -> tuple[str, bool]:
+        deadline = time.monotonic() + float(timeout)
+        while True:
+            text = self.read_serial()
+            if predicate(text):
+                return text, False
+            if self.proc is not None and self.proc.poll() is not None:
+                text = self.read_serial()
+                if predicate(text):
+                    return text, False
+                return text, False
+            if time.monotonic() >= deadline:
+                self.timed_out = True
+                return self.read_serial(), True
+            time.sleep(poll_interval)
+
+    def observe_serial(self, seconds: float, *, poll_interval: float = 0.05) -> str:
+        if seconds <= 0:
+            return self.read_serial()
+        deadline = time.monotonic() + float(seconds)
+        while time.monotonic() < deadline:
+            if self.proc is not None and self.proc.poll() is not None:
+                break
+            time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
+        return self.read_serial()
+
     def exec_cmd(
         self,
         cmd: str,
@@ -332,6 +381,9 @@ class MachineSession:
         return self.reader.finish()
 
     def stop(self) -> None:
+        was_alive = self.proc is not None and self.proc.poll() is None
+        if self.proc is not None and not was_alive:
+            self.returncode = self.proc.returncode
         if self._ctl_sock is not None:
             try:
                 self._ctl_sock.close()
@@ -342,6 +394,8 @@ class MachineSession:
             self.qmp.quit()
             self.qmp = None
         if self.proc is not None:
+            if was_alive:
+                self.stopped_by_runner = True
             if self.proc.poll() is None:
                 self.proc.terminate()
                 try:
@@ -349,6 +403,7 @@ class MachineSession:
                 except subprocess.TimeoutExpired:
                     self.proc.kill()
                     self.proc.wait(timeout=3.0)
+            self.returncode = self.proc.returncode
             self.proc = None
         if self._serial_fp is not None:
             self._serial_fp.close()
