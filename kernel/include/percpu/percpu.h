@@ -82,6 +82,7 @@ typedef struct percpu {
     uint64_t min_vruntime;      // per-CPU tracking of minimum vruntime
     spinlock_T rq_lock;          // protects rbtree operations
     uint32_t nr_running;         // count of tasks on runqueue (excl. idle)
+    uint32_t preempt_count;     // local nesting depth, including IRQ spinlocks
     uint64_t watchdog_counter;  // incremented each timer tick, reset by schedule()
     uint64_t tsc_boot;          // TSC value after AP startup (for warp check)
     uint64_t tsc_sync_go;       // BSP→AP：发起 TSC 握手采样

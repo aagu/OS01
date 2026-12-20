@@ -92,19 +92,28 @@ static int test_spinlock_basic(void)
 {
     spinlock_T lock;
     spin_init(&lock);
-    uint64_t flags;
-    flags = spin_lock_irqsave(&lock);
+    uint32_t depth = preempt_count();
+    spinlock_T outer = SPINLOCK_INIT;
+    spin_lock(&outer);
+    bool balanced = preempt_count() == depth + 1;
+    uint64_t flags = spin_lock_irqsave_nested(&lock, 1);
+    balanced &= preempt_count() == depth + 2;
     bool acquired_while_held = spin_trylock(&lock);
 #if defined(__x86_64__)
     /* An x86 spin_lock waiter decrements the held lock word below zero. */
     lock.lock = (unsigned long)-1;
     acquired_while_held |= spin_trylock(&lock) != 0;
 #endif
+    balanced &= preempt_count() == depth + 2;
     spin_unlock_irqrestore(&lock, flags);
+    balanced &= preempt_count() == depth + 1;
+    spin_unlock(&outer);
+    balanced &= preempt_count() == depth;
     if (acquired_while_held || !spin_trylock(&lock))
         return -1;
+    balanced &= preempt_count() == depth + 1;
     spin_unlock(&lock);
-    return 0;
+    return balanced && preempt_count() == depth ? 0 : -1;
 }
 
 #if !defined(__aarch64__)
