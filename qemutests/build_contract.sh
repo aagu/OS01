@@ -288,38 +288,32 @@ EOF
              dry_aarch64=$(make -n PROFILE=aarch64-clang AARCH64_SMP_TEST_NO_ACK_CPU=1 kernel)
              ! echo "$dry_aarch64" | grep -q busybox
              ! echo "$dry_aarch64" | grep -q sysroot-generations
-             # ── aarch64 EL1 sync fault isolation (spec §5) ───────
-             # test-aarch64 MODE=sync-fault must select the dedicated
-             # variant (kernel/image under sync-fault/, not selftest/)
-             # and propagate the fault injection flag through the
-             # controlled sub-make boundary into the kernel compile.
-             # `|| true` swallows make's exit-2 (the umbrella's
-             # _test-aarch64-run-sync-fault target is Task 3's harness
-             # and intentionally absent here — only its build prep
-             # matters for the contract).
+             # ── aarch64 EL1 sync fault runtime dispatch (TEST-2) ──
+             # MODE=sync-fault no longer builds a dedicated variant: the
+             # prep reuses the single KERNEL_SELFTEST=1 selftest image and
+             # qemutests/aarch64_sync_fault.py dispatches the EL1h sync
+             # fatal probe at runtime (fw_cfg ktest faultpoint) against
+             # the selftest kernel ELF.  The retired compile-time flag
+             # must not pass through the sub-make nor resurrect the
+             # sync-fault variant directories.
              drain_sf=$(make -n PROFILE=aarch64-clang test-aarch64 MODE=sync-fault 2>&1 || true)
-             echo "$drain_sf" | grep -qF "KERNEL_SELFTEST=1 " \
-               && echo "$drain_sf" | grep -qF "AARCH64_SYNC_FAULT_TEST=1 " \
-               && echo "$drain_sf" | grep -qF "image" \
-               || { echo "targets: sync-fault prep did not select KERNEL_SELFTEST=1+AARCH64_SYNC_FAULT_TEST=1+image" >&2; exit 1; }
-             echo "$drain_sf" | grep -F "kernel/sync-fault/" >/dev/null \
-               || { echo "targets: sync-fault did not isolate kernel build dir" >&2; exit 1; }
-             echo "$drain_sf" | grep -F "image/sync-fault/" >/dev/null \
-               || { echo "targets: sync-fault did not isolate image build dir" >&2; exit 1; }
-             echo "$drain_sf" | grep -F "image/selftest/disk.img" >/dev/null \
-               && { echo "targets: sync-fault must NOT reuse the selftest image path" >&2; exit 1; }
-             # sync-fault must win the variant chain even when
-             # KERNEL_TEST_FORCE_NO_RNDRRS=1 is also set; otherwise the
-             # build would drop the image under image/weak-selftest/
-             # while the harness reads image/sync-fault/ (P2 of the
-             # AAGU-39 review).
-             drain_sf_rnd=$(make -n PROFILE=aarch64-clang KERNEL_SELFTEST=1 \
-               AARCH64_SYNC_FAULT_TEST=1 KERNEL_TEST_FORCE_NO_RNDRRS=1 \
-               image 2>&1 || true)
-             echo "$drain_sf_rnd" | grep -F "kernel/sync-fault/" >/dev/null \
-               || { echo "targets: sync-fault+NO_RNDRRS must still select sync-fault variant" >&2; exit 1; }
-             echo "$drain_sf_rnd" | grep -F "kernel/weak-selftest/" >/dev/null \
-               && { echo "targets: sync-fault+NO_RNDRRS must not drop into weak-selftest/" >&2; exit 1; }
+             echo "$drain_sf" | grep -qF "_test-aarch64-prep-sync-fault" \
+               || { echo "targets: sync-fault dry-run missing the prep hook" >&2; exit 1; }
+             echo "$drain_sf" | grep -qF "KERNEL_SELFTEST=1" \
+               || { echo "targets: sync-fault prep did not select KERNEL_SELFTEST=1" >&2; exit 1; }
+             ! echo "$drain_sf" | grep -qF "AARCH64_SYNC_FAULT_TEST=1" \
+               || { echo "targets: sync-fault prep still passes the retired AARCH64_SYNC_FAULT_TEST" >&2; exit 1; }
+             echo "$drain_sf" | grep -qF "image/selftest/" \
+               || { echo "targets: sync-fault must reuse the selftest image paths" >&2; exit 1; }
+             echo "$drain_sf" | grep -qF "kernel/selftest/kernel.elf" \
+               || { echo "targets: sync-fault runner must resolve the selftest kernel ELF" >&2; exit 1; }
+             echo "$drain_sf" | grep -qF "aarch64_sync_fault.py" \
+               || { echo "targets: sync-fault must drive qemutests/aarch64_sync_fault.py" >&2; exit 1; }
+             echo "$drain_sf" | grep -qF "kernel/sync-fault/" \
+               && { echo "targets: sync-fault must not build a dedicated variant dir" >&2; exit 1; }
+             drain_sf_rnd=$(make -n PROFILE=aarch64-clang AARCH64_SYNC_FAULT_TEST=1 image 2>&1 || true)
+             echo "$drain_sf_rnd" | grep -qF "image/sync-fault/" \
+               && { echo "targets: the retired AARCH64_SYNC_FAULT_TEST still selects a sync-fault variant" >&2; exit 1; }
              # x86 profile must reject the MODE: no aarch64-sync-test is
              # ever built for x86_64, so the umbrella gate must fail it
              # cleanly (parse-time error inside test-aarch64).

@@ -864,18 +864,31 @@ class ParallelUmbrellaOrderTests(unittest.TestCase):
 
     def test_intr_x86_umbrella_is_serial_under_j(self):
         out = self._dry_run("test-qemu", "SUITE=intr-x86")
-        phases = [
-            "building the isolated bp variant",
-            "running the bp case",
-            "building the isolated nmi variant",
-            "running the nmi case",
-            "building the isolated trace-read variant",
-            "running the trace-read case",
-            "building the isolated trace-bad-fp variant",
-            "running the trace-bad-fp case",
-        ]
-        self._assert_ordered(
-            out, [(p, p) for p in phases], "intr-x86")
+        # The KTEST_FAILPOINT migration replaced the four isolated fault
+        # variants with one shared selftest image; each case still
+        # pre-builds it on its own recipe line and runs its runner on
+        # the next line, and the umbrella chains bp -> nmi ->
+        # trace-read -> trace-bad-fp through recursive make, so the
+        # sequence must stay serial under -j.
+        cases = ("bp", "nmi", "trace-read", "trace-bad-fp")
+        build_marker = "building the selftest image"
+        pos = out.find(build_marker)
+        self.assertGreaterEqual(
+            pos, 0,
+            "missing intr-x86 dry-run marker: building the selftest image")
+        for case in cases:
+            run_marker = f"running the {case} case"
+            nxt = out.find(run_marker, pos)
+            self.assertGreaterEqual(
+                nxt, 0,
+                f"missing intr-x86 dry-run marker: {run_marker}")
+            self.assertGreaterEqual(
+                out.count(build_marker, pos, nxt), 1,
+                f"intr-x86 case {case} has no build phase before its run")
+            pos = nxt
+        self.assertGreaterEqual(
+            out.count(build_marker), len(cases),
+            "intr-x86 dry-run lost the per-case pre-builds")
 
 
 class ProductionRecipeShortCircuitPinnedTests(unittest.TestCase):
