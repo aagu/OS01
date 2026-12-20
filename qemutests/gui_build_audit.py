@@ -1910,7 +1910,8 @@ def audit_gui_input_probe_install(
     # The probe must be installed in the published image.  The image may not
     # have been built yet, so a missing manifest is not an error; a manifest
     # that exists without the probe IS.
-    manifest = build_dir / "image" / "rootfs.manifest"
+    compat_manifest = build_dir / "image" / "sets" / "compat" / "rootfs.manifest"
+    manifest = compat_manifest if compat_manifest.is_file() else (build_dir / "image" / "rootfs.manifest")
     if not manifest.is_file():
         return
 
