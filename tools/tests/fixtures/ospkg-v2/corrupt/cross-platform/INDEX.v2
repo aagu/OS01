@@ -1,0 +1,3 @@
+# ospkg-index-v2
+# format=2 snapshot=fixture-local channel=local target=x86_64-clang arch=x86_64 platform=x86_64-uefi abi=x86_64-sysv
+foreign	1.0.0	1	runtime	aarch64	any	aarch64-aapcs	user	513	44ad8c759d31dd73ee952c7fdfc66baf008000373e2eb3c72d82f799f0f56325	objects/sha256/44ad8c759d31dd73ee952c7fdfc66baf008000373e2eb3c72d82f799f0f56325	-	-	bc732dc0617c1547132d9b37c26f44058cd28a6b56e12f885278c2b363580f48

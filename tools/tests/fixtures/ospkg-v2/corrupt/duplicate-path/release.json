@@ -1,0 +1,11 @@
+{
+  "abi": "x86_64-sysv",
+  "arch": "x86_64",
+  "channel": "local",
+  "format": 2,
+  "index": "INDEX.v2",
+  "index_sha256": "fbb88b2a96ad361bbbd6ad241ddb958079e2bace991a5c0a39cd51d2e7ce2d20",
+  "platform": "x86_64-uefi",
+  "snapshot": "fixture-local",
+  "target": "x86_64-clang"
+}

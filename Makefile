@@ -42,18 +42,22 @@ INITTAB_FILE := $(if $(filter aarch64-clang,$(PROFILE)),config/inittab.aarch64,c
 endif
 
 include $(base)/mk/project.mk
+# Test selection is resolved from generated metadata before any component or
+# test rule is loaded, so unselected dependencies never enter the graph.
+include $(OS01_ROOT)/mk/generated/test-scope.mk
+include $(OS01_ROOT)/mk/tests/host-selection.mk
 # Cross-component dependency graph (spec: mk/components/*.mk is the only
 # place that wires components together). sysroot.mk is the single writer of
 # the sysroot; runtime.mk owns compiler-runtime provider resolution and
 # variant artifacts; kernel.mk owns the kernel artifact; uefi.mk owns the
 # UEFI runtime adapter + EFI apps; image.mk owns the rootfs manifest and the
 # disk images; run.mk owns the run/debug/test/validate/clean entry points.
+include $(base)/mk/components/packages.mk
 include $(base)/mk/components/sysroot.mk
 include $(base)/mk/components/runtime.mk
 include $(base)/mk/components/kernel.mk
 include $(base)/mk/components/user.mk
 include $(base)/mk/components/dropbear.mk
-include $(base)/mk/components/tinycc.mk
 include $(base)/mk/components/ospkg.mk
 include $(base)/mk/components/sqlite3.mk
 include $(base)/mk/components/dte.mk
@@ -118,17 +122,18 @@ sysroot: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP))
 
 # ── User programs ───────────────────────────────────────
 
-# user = the profile's user ELFs + BusyBox (mk/components/user.mk), all
-# built against the leased immutable sysroot generation. Only defined for
+# user = the profile's user ELFs plus the external package adapter
+# artifacts (busybox/dropbear/sqlite3/dte; mk/components/*.mk), all built
+# against the leased immutable sysroot generation. Only defined for
 # userland-capable profiles; on others the recipe fires the capability gate.
 .PHONY: user
-user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(TINYCC_BIN) $(TINYCC_LIBTCC1) $(TINYCC_CRTI_O) $(TINYCC_CRTN_O) $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf)
+user: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf)
 	$(call require_capability,userland)
 
 # ── Native host workstation viewer (WB-3) ───────────────
 .PHONY: wm-viewer wm-viewer-headless
-wm-viewer:
-	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base)
+wm-viewer: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/lz4.stamp)
+	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) PROFILE=$(PROFILE)
 
-wm-viewer-headless:
-	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) headless
+wm-viewer-headless: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/lz4.stamp)
+	@$(MAKE) -C tools/wm-viewer OS01_ROOT=$(base) PROFILE=$(PROFILE) headless

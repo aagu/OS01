@@ -565,6 +565,94 @@ static void run_testd_if_present(void)
     do_shutdown(RB_POWER_OFF);
 }
 
+// ── Synchronous pre-boot recovery ───────────────────────────
+// Runs before testd and inittab processing. Any failure enters a protected
+// BusyBox maintenance shell without starting optional services.
+static int run_ospkg_recover_sync(void)
+{
+    int fd = open("/bin/ospkg", O_RDONLY);
+    if (fd < 0) {
+        printf("init: ospkg recover failed: /bin/ospkg unavailable (errno=%d)\n", errno);
+        return -1;
+    }
+    close(fd);
+
+    printf("init: running /bin/ospkg recover\n");
+    pid_t pid = fork();
+    if (pid < 0) {
+        printf("init: ospkg recover failed: fork error (errno=%d)\n", errno);
+        return -1;
+    }
+    if (pid == 0) {
+        char *argv[] = { "/bin/ospkg", "recover", NULL };
+        char *envp[] = { "PATH=/bin:/sbin:/usr/bin:/usr/sbin", NULL };
+        execve("/bin/ospkg", argv, envp);
+        printf("init: exec /bin/ospkg failed (errno=%d)\n", errno);
+        _exit(127);
+    }
+
+    int status = 0;
+    pid_t w;
+    do {
+        w = waitpid(pid, &status, 0);
+    } while (w < 0 && errno == EINTR);
+    if (w != pid || status != 0) {
+        printf("init: ospkg recover failed (status=%d)\n", status);
+        return -1;
+    }
+    printf("init: ospkg recover completed\n");
+    return 0;
+}
+
+static void handle_shutdown_signal(void)
+{
+    if (!shutdown_signal)
+        return;
+    int cmd = RB_POWER_OFF;
+    if (shutdown_signal == SIGTERM)
+        cmd = RB_AUTOBOOT;
+    printf("init: received signal %d, shutting down...\n", shutdown_signal);
+    do_shutdown(cmd);
+}
+
+static void run_maintenance_shell(void)
+{
+    printf("init: entering BusyBox maintenance shell\n");
+    for (;;) {
+        handle_shutdown_signal();
+        pid_t pid = fork();
+        if (pid < 0) {
+            printf("init: maintenance shell fork failed (errno=%d)\n", errno);
+            poll(NULL, 0, 100);
+            continue;
+        }
+        if (pid == 0) {
+            char *argv[] = { "/bin/busybox", "ash", NULL };
+            char *envp[] = {
+                "PATH=/bin:/sbin:/usr/bin:/usr/sbin",
+                "HOME=/",
+                "TERM=linux",
+                NULL
+            };
+            execve("/bin/busybox", argv, envp);
+            printf("init: maintenance shell exec failed (errno=%d)\n", errno);
+            _exit(127);
+        }
+        int status = 0;
+        for (;;) {
+            handle_shutdown_signal();
+            pid_t w = waitpid(pid, &status, WNOHANG);
+            if (w == pid)
+                break;
+            if (w < 0 && errno != EINTR)
+                break;
+            poll(NULL, 0, 50);
+        }
+        handle_shutdown_signal();
+        printf("init: maintenance shell exited (status=%d), restarting\n", status);
+    }
+}
+
 // ── Main ────────────────────────────────────────────────────
 int main(void)
 {
@@ -593,6 +681,11 @@ int main(void)
 
     // 3. Ensure stdin/stdout/stderr are open
     // They should already be inherited from the kernel init thread.
+
+    // 3a. Synchronous transaction recovery before any service or testd.
+    if (run_ospkg_recover_sync() != 0) {
+        run_maintenance_shell();
+    }
 
     // 3b. Non-interactive testd mode when /etc/test.plan is present
     run_testd_if_present();

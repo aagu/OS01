@@ -1511,7 +1511,7 @@ int fat_truncate(vfs_node_t *node, uint64_t new_size)
 
 // ── Create a new regular file ─────────────────────────────
 // Returns a vfs_node_t* or NULL on error.
-struct vfs_node *fat_create(vfs_node_t *dir, const char *name)
+struct vfs_node *fat_create(vfs_node_t *dir, const char *name, uint32_t mode)
 {
     if (!dir || !dir->mount || !name) return NULL;
     fat32_fs_t *fs = (fat32_fs_t *)dir->mount->fs_data;
@@ -1582,7 +1582,7 @@ struct vfs_node *fat_create(vfs_node_t *dir, const char *name)
     node->ino      = obj->object_id;
     node->fs_data  = obj;
     node->size     = 0;
-    node->mode     = S_IFREG | 0755;
+    node->mode     = S_IFREG | (mode & 07777u);
     node->nlink    = 1;
     node->mount    = dir->mount;
     node->parent   = vfs_node_get(dir);

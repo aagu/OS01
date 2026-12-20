@@ -1,0 +1,3 @@
+# ospkg-commands-v2 format=2
+generated	/bin/echo	busybox	/bin/busybox
+generated	/bin/sh	busybox	/bin/busybox

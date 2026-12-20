@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "base",
+  "roots": [
+    "base-files",
+    "init",
+    "libc",
+    "busybox",
+    "ospkg",
+    "fand"
+  ]
+}

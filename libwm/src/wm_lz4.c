@@ -22,7 +22,7 @@
 #define LZ4_decompress_safe_partial_forceExtDict wm_lz4_priv_decompress_safe_partial_forceExtDict
 #define LZ4_loadDict_internal                    wm_lz4_priv_loadDict_internal
 
-#include "../../thirdpart/lz4/lib/lz4.c"
+#include <lz4/lz4.c>
 
 __attribute__((visibility("default")))
 int wm_proto_lz4_compress(const uint8_t *src, size_t src_len,

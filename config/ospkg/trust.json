@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "keys": [
+    {
+      "alg": "ecdsa-p256-sha256",
+      "channel": "testing",
+      "key_id": "os01-testing-2026-12",
+      "public_key": "04b97191f8a9b0a384a025f41351ace4cf862b2149daa6c3edc6e9f2cef23c62af93208b8a5ae25f002c37b6152b83724bf8cbf8687a824117d7f1fc7ba8c71201"
+    },
+    {
+      "alg": "ecdsa-p256-sha256",
+      "channel": "stable",
+      "key_id": "os01-stable-2026-12",
+      "public_key": "045c349b6e66568412bf8ff6b41b898f3f644f12fc306e4ff1f0f6d3ea0812d736b60e86b51ac155173b9251b87c770fc357713e70accf79472ecf5b02cedde6ec"
+    }
+  ]
+}

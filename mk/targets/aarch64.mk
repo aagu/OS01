@@ -33,9 +33,9 @@ AARCH64_KERNEL_ELF    := $(KERNEL_BUILD_DIR)/kernel.elf
 AARCH64_HEAD_OBJECT   := $(KERNEL_BUILD_DIR)/arch/aarch64/head.o
 
 # Backward-compat alias; image.mk owns $(DISK_IMG).
-AARCH64_UEFI_DISK     ?= $(BUILD_DIR)/image$(if $(IMAGE_SUBDIR),/$(IMAGE_SUBDIR))/disk.img
+AARCH64_UEFI_DISK     ?= $(IMAGE_SET_ROOT)$(if $(IMAGE_SUBDIR),/$(IMAGE_SUBDIR))/disk.img
 
 # Helper functions for cross-variant artifact paths consumed by test runners
 # in mk/components/run.mk when the outer make has no KERNEL_VARIANT set.
-aarch64_variant_disk   = $(BUILD_DIR)/image/$(1)/disk.img
+aarch64_variant_disk   = $(IMAGE_SET_ROOT)/$(1)/disk.img
 aarch64_variant_kernel = $(BUILD_DIR)/kernel/$(1)/kernel.elf

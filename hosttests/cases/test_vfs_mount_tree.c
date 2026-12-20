@@ -302,7 +302,7 @@ static int root_with_file_mount(struct vfs_mount *mp, block_device_t *dev, void 
     if (!t || !t->mount) return -ENODEV;
     int rc = t->mount(mp, dev, data);
     if (rc < 0) return rc;
-    vfs_node_t *f = mp->root->i_ops->create(mp->root, "conflict_file");
+    vfs_node_t *f = mp->root->i_ops->create(mp->root, "conflict_file", 0644);
     if (f) {
         vfs_node_put(f);
     }

@@ -206,10 +206,12 @@ class UserBuildTest(unittest.TestCase):
         self.assertNotIn('clang ', second)
         self.assertNotIn('ld.lld ', second)
 
-        # BusyBox adapter keeps intermediate links free of final static-pie flags
+        # BusyBox is consumed from the materialized external package stage;
+        # the legacy thirdpart adapter is gone.
         user_mk = (ROOT / 'mk/components/user.mk').read_text()
-        self.assertIn('CONFIG_EXTRA_LDFLAGS=\\"\\"', user_mk)
-        self.assertIn('CFLAGS_busybox="-static-pie -Wl,-pie -Wl,-Bstatic -nostdlib', user_mk)
+        self.assertIn('$(PKG_PKG_ROOT)/busybox/busybox/bin/busybox', user_mk)
+        self.assertIn('$(PKG_STAMP_DIR)/busybox.stamp', user_mk)
+        self.assertNotIn('thirdpart/busybox', user_mk)
 
 
 if __name__ == '__main__':

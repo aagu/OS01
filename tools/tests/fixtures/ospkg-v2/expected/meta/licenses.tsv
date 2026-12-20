@@ -1,0 +1,5 @@
+# ospkg-licenses-v2 format=2
+app	user	MIT	/usr/share/licenses/app/LICENSE
+busybox	user	GPL-2.0-only	-
+init	user	OS01	-
+libfoo	lib	BSD-2-Clause	-

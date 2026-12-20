@@ -74,8 +74,7 @@ If:
 CompileFlags:
   Add:
     - -I/home/aagu/OS01/user/ospkg
-    - -I/home/aagu/OS01/thirdpart/mbedtls/include
-    - -I/home/aagu/OS01/thirdpart/mbedtls/library
+    - -I/home/aagu/OS01/build/x86_64-clang/pkg/packages/mbedtls/mbedtls-dev/usr/include
     - -DMBEDTLS_CONFIG_FILE='<ospkg_mbedtls_config.h>'
 
 ---
@@ -112,6 +111,5 @@ If:
 CompileFlags:
   Add:
     - -I/home/aagu/OS01/user/ospkg
-    - -I/home/aagu/OS01/thirdpart/mbedtls/include
-    - -I/home/aagu/OS01/thirdpart/mbedtls/library
+    - -I/home/aagu/OS01/build/x86_64-clang/pkg/packages/mbedtls/mbedtls-host/usr/include
     - -DMBEDTLS_CONFIG_FILE='<ospkg_mbedtls_config.h>'

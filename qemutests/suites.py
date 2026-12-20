@@ -732,7 +732,7 @@ TEST_MANIFEST = [
         "prepare_target": "_test-suite-prepare",
         "run_target": "_test-suite-run",
         "flavor": "OS01_TESTD=1",
-        "image_var": "$(BUILD_DIR)/image/testd/disk.img",
+        "image_var": "$(IMAGE_SET_ROOT)/testd/disk.img",
         "runner_module": "qemutests.gui_desktop_test",
     },
     {
@@ -778,7 +778,7 @@ TEST_MANIFEST = [
         "prepare_target": "_test-suite-prepare",
         "run_target": "_test-suite-run",
         "flavor": "",
-        "image_var": "$(BUILD_DIR)/image/intr-x86-fault-bp/disk.img",
+        "image_var": "$(IMAGE_SET_ROOT)/intr-x86-fault-bp/disk.img",
     },
     {
         "kind": "suite",
@@ -998,7 +998,7 @@ TEST_MANIFEST = [
         "prepare_target": "_test-suite-prepare",
         "run_target": "_test-suite-run",
         "flavor": "OS01_TESTD=1",
-        "image_var": "$(BUILD_DIR)/image/testd/disk.img",
+        "image_var": "$(IMAGE_SET_ROOT)/testd/disk.img",
         "runner_module": "qemutests.terminal_wm_e2e",
     },
     {
@@ -1067,7 +1067,7 @@ TEST_MANIFEST = [
         "prepare_target": "_test-suite-prepare",
         "run_target": "_test-suite-run",
         "flavor": "OS01_TESTD=1",
-        "image_var": "$(BUILD_DIR)/image/testd/disk.img",
+        "image_var": "$(IMAGE_SET_ROOT)/testd/disk.img",
         "runner_module": "qemutests.wm_e2e_test",
     },
 ]

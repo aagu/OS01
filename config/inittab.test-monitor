@@ -1,0 +1,6 @@
+# OS01 /etc/inittab
+# Format: id:action:process
+# Actions: sysinit, wait, once, respawn, askfirst
+
+# Monitor test image (test-monitor set); desktop startup owns tty1.
+tty1:respawn:/bin/terminal

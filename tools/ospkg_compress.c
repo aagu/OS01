@@ -1,7 +1,7 @@
 /*
  * tools/ospkg_compress.c — Host compression helper for OS01 ospkg packages.
  *
- * Uses OS01's pinned thirdpart/zstd and thirdpart/lz4 sources so mk_pkg_repo.py
+ * Uses the materialized host zstd and lz4 package stages so mk_pkg_repo.py
  * and host/QEMU tests can build deterministic .tar.zst and .tar.lz4 packages
  * without depending on external host CLI tools or Python bindings.
  *

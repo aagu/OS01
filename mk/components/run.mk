@@ -226,6 +226,17 @@ print-run-paths:
 	@echo firmware=$(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),,$(abspath $(UEFI_FIRMWARE)))
 	@echo image=$(abspath $(DISK_IMG))
 
+# Prints the resolved image-set selection and paths (cheap introspection for
+# tests/CI; no build is triggered). Both lines are key=value for easy parsing.
+.PHONY: print-image-set
+print-image-set:
+	@echo image_set=$(IMAGE_SET)
+	@echo image_set_default=$(IMAGE_SET_DEFAULT)
+	@echo image_set_root=$(abspath $(IMAGE_SET_ROOT))
+	@echo normal_image=$(abspath $(NORMAL_IMAGE))
+	@echo image_dir=$(abspath $(IMAGE_DIR))
+	@echo disk_img=$(abspath $(DISK_IMG))
+
 .PHONY: print-user-paths
 print-user-paths:
 	@echo user_build_dir=$(abspath $(USER_BUILD_DIR))
@@ -248,8 +259,8 @@ HELP_SEC_BUILD := \
 	'disk.img' '(rootfs)' 'Build the normal disk image (default goal)' \
 	'kernel' '(kernel)' 'Build the profile kernel artifact (kernel.bin / kernel.elf)' \
 	'kernel.bin' '(rootfs)' 'Project-root kernel copy (cmp-guarded)' \
-	'lib' '(userland)' 'Build the sysroot (libc, mbedtls, etc.)' \
-	'user' '(userland)' 'Build userland ELFs (incl. busybox.elf)' \
+	'lib' '(userland)' 'Build the sysroot (libc, imported library stages, etc.)' \
+	'user' '(userland)' 'Build userland ELFs and adapter artifacts' \
 	'image' '(rootfs)' 'Active profile disk image (variant-resolved)' \
 	'sysroot' '(userland)' 'Project-root sysroot/ symlink for clangd (editor)'
 HELP_SEC_RUN := \
@@ -285,6 +296,7 @@ HELP_SEC_FRAMEWORK := \
 HELP_SEC_STANDALONE := \
 	'test-syscall' '(x86-qemu)' 'RETAINED ALIAS — see docs/build/build.md section 4 (AGENTS.md exact-target requirement; use OS01_SYSTEST=1 test-qemu SUITE=systest in new code)' \
 	'test-syscall-repeat' '(x86-qemu)' 'QEMU exec/exit stability through normal terminal (x86_64_systest_repeat.py)' \
+	'test-ospkg-v2' '(userland)' 'ospkg v2 dual-arch QEMU recovery/startup E2E (OS01_SYSTEST=1)' \
 	'test-user-canary' '(x86-qemu)' '6-step SSP / user-stack canary audit (spec 2026-09-17)' \
 	'test-pmm-boot-reservation' '(x86-qemu)' 'PMM boot-time memory reservation guard (host-only)'
 HELP_SEC_FOCUSED := \
@@ -482,7 +494,7 @@ clean-driver-model-fixture:
 	@echo "  [clean-driver-model-fixture] DRIVER_MODEL_FAULT=$(DRIVER_MODEL_FAULT)"
 	rm -rf "$(BUILD_DIR)/kernel/driver-model-$(DRIVER_MODEL_FAULT)"
 	rm -rf "$(BUILD_DIR)/artifacts/kernel/driver-model-$(DRIVER_MODEL_FAULT)"
-	rm -rf "$(BUILD_DIR)/image/driver-model-$(DRIVER_MODEL_FAULT)"
+	rm -rf "$(IMAGE_SET_ROOT)/driver-model-$(DRIVER_MODEL_FAULT)"
 endif
 
 

@@ -1,0 +1,2 @@
+# ospkg-startup-v2 format=2
+tty1	respawn	/bin/busybox ash	init

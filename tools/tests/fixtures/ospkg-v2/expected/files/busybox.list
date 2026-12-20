@@ -1,0 +1,3 @@
+# ospkg-files-v2
+# format=2 owner=busybox
+file	root	/bin/busybox	busybox	0755	5f0762e12e0ee8ff08f970eede37d5c928d8ac72d5853bfde5c5e9119ac7fb24	64	-	managed

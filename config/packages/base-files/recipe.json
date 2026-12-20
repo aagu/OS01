@@ -1,0 +1,42 @@
+{
+  "applets": [],
+  "config_files": [
+    "/etc/passwd",
+    "/etc/profile",
+    "/etc/ospkg/repo.conf"
+  ],
+  "conflicts": [],
+  "depends": [],
+  "description": "Base root filesystem configuration",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "source/config/passwd",
+      "mode": "0644",
+      "path": "/etc/passwd"
+    },
+    {
+      "from": "source/config/profile",
+      "mode": "0644",
+      "path": "/etc/profile"
+    },
+    {
+      "from": "source/config/ospkg/repo.conf",
+      "mode": "0644",
+      "path": "/etc/ospkg/repo.conf"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "base-files",
+  "protected": true,
+  "revision": 3,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "config",
+  "version": "0.1.0"
+}

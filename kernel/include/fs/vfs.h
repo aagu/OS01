@@ -65,7 +65,8 @@ typedef struct vfs_inode_ops {
     void             (*evict_node)(struct vfs_node *node);
 
     // Namespace & metadata mutation hooks
-    struct vfs_node *(*create)(struct vfs_node *dir, const char *name);
+    struct vfs_node *(*create)(struct vfs_node *dir, const char *name,
+                               uint32_t mode);
     int              (*unlink)(struct vfs_node *dir, const char *name);
     struct vfs_node *(*mkdir)(struct vfs_node *dir, const char *name);
     int              (*rmdir)(struct vfs_node *dir, const char *name);
@@ -250,6 +251,8 @@ int vfs_snapshot_mounts(vfs_mount_snap_t *out, size_t max_entries);
 int vfs_generic_getattr(vfs_node_t *node, struct stat *buf);
 int vfs_generic_lookup_by_readdir(vfs_node_t *dir, const char *name,
                                   vfs_node_t **out);
+int vfs_create_file_mode(const char *path, const char *cwd, uint32_t mode,
+                         vfs_node_t **out_node);
 int vfs_create_file(const char *path, const char *cwd, vfs_node_t **out_node);
 int vfs_symlink(const char *target, const char *linkpath, const char *cwd);
 

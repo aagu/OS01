@@ -43,7 +43,7 @@ ifneq ($(strip $(USER_EXCLUDED_PROGRAMS)),)
 USER_PROGRAMS := $(filter-out $(USER_EXCLUDED_PROGRAMS),$(USER_PROGRAMS))
 endif
 ifneq ($(filter busybox,$(USER_PROGRAMS)),)
-$(error user program name busybox is reserved for the BusyBox adapter)
+$(error user program name busybox is reserved for the external busybox package)
 endif
 
 # Reset each manifest's inputs and snapshot immediately: no cross-app leakage.

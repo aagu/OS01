@@ -1,0 +1,5 @@
+# ospkg-files-v2
+# format=2 owner=app
+file	root	/bin/app	app	0755	5f0762e12e0ee8ff08f970eede37d5c928d8ac72d5853bfde5c5e9119ac7fb24	64	-	managed
+file	root	/etc/app.conf	app	0644	16f4affa3003cb1ae3f22d5e0be86a5b6fc16bbf40662629df0aa5ad0ff52e15	10	16f4affa3003cb1ae3f22d5e0be86a5b6fc16bbf40662629df0aa5ad0ff52e15	config
+file	root	/usr/share/licenses/app/LICENSE	app	0644	be21558a891a4bfecb04fe90ab671d8593550761eb3d9d014f43d1ed7663178d	20	-	managed

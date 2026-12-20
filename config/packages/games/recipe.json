@@ -1,0 +1,83 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [
+    "libgui",
+    "libc"
+  ],
+  "description": "Doom engine, Tetris and distributed game notices",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/doom.elf",
+      "mode": "0755",
+      "path": "/bin/doom"
+    },
+    {
+      "from": "artifact/tetris.elf",
+      "mode": "0755",
+      "path": "/bin/tetris"
+    },
+    {
+      "from": "artifact/tetris_dump.elf",
+      "mode": "0755",
+      "path": "/bin/tetris_dump"
+    },
+    {
+      "from": "doom-notice/PATCHES.txt",
+      "mode": "0644",
+      "path": "/usr/share/doc/doom/PATCHES.txt"
+    },
+    {
+      "from": "doom-notice/SOURCE.txt",
+      "mode": "0644",
+      "path": "/usr/share/doc/doom/SOURCE.txt"
+    },
+    {
+      "from": "doom-notice/patches/0001-os01-no-zenity.patch",
+      "mode": "0644",
+      "path": "/usr/share/doc/doom/patches/0001-os01-no-zenity.patch"
+    },
+    {
+      "from": "doom-notice/patches/0002-os01-quit.patch",
+      "mode": "0644",
+      "path": "/usr/share/doc/doom/patches/0002-os01-quit.patch"
+    },
+    {
+      "from": "doom-notice/patches/0003-os01-config.patch",
+      "mode": "0644",
+      "path": "/usr/share/doc/doom/patches/0003-os01-config.patch"
+    },
+    {
+      "from": "doom-notice/patches/0004-os01-input-budget.patch",
+      "mode": "0644",
+      "path": "/usr/share/doc/doom/patches/0004-os01-input-budget.patch"
+    },
+    {
+      "from": "doom-notice/patches/0005-os01-test-observe.patch",
+      "mode": "0644",
+      "path": "/usr/share/doc/doom/patches/0005-os01-test-observe.patch"
+    },
+    {
+      "from": "doom-notice/LICENSE",
+      "mode": "0644",
+      "path": "/usr/share/licenses/doom/LICENSE"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "GPL-2.0-only",
+  "license_files": [
+    "/usr/share/licenses/doom/LICENSE"
+  ],
+  "links": [],
+  "name": "games",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "user",
+  "version": "0.1.0"
+}

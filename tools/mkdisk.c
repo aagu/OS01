@@ -10,8 +10,10 @@
 //   symlink<TAB>destination<TAB>target
 // All temporary files live in --temp-dir (never /tmp) and the final image
 // is --output (never a hardcoded "disk.img"), so parallel profiles cannot
-// collide. The ESP carries BOOTX64.EFI plus the manifest's /kernel.bin entry
-// (the bootloader reads kernel.bin from the ESP).
+// collide. The ext2 layout (dir/file/symlink rows) and the ESP layout
+// (--esp-manifest dir/file rows; legacy --efi/--esp-kernel-src flags remain
+// accepted) are both explicit inputs: mkdisk no longer invents rootfs or ESP
+// directory sets beyond automatic parent directories of manifest paths.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -165,8 +167,12 @@ static void run_debugfs(const char *fmt, ...)
     }
 }
 
+#define MANIFEST_FILE    0
+#define MANIFEST_SYMLINK 1
+#define MANIFEST_DIR     2
+
 typedef struct {
-    int is_symlink;
+    int kind;
     char dest[512];
     char src[1024];
     char mode[64];
@@ -190,7 +196,7 @@ static int read_manifest(const char *path, manifest_entry_t **entries_out)
         char *rest = strchr(line, '\t');
         if (!rest) continue;
         *rest++ = 0;
-        if (strcmp(line, "file") && strcmp(line, "symlink"))
+        if (strcmp(line, "file") && strcmp(line, "symlink") && strcmp(line, "dir"))
             continue;   // unknown row type: ignore
         if (n >= cap) {
             int new_cap = cap ? cap * 2 : 128;
@@ -222,7 +228,7 @@ static int read_manifest(const char *path, manifest_entry_t **entries_out)
                     free(entries); fclose(f); return -1;
                 }
             }
-            entries[n].is_symlink = 0;
+            entries[n].kind = MANIFEST_FILE;
             snprintf(entries[n].dest,   sizeof(entries[n].dest),   "%s", dest);
             snprintf(entries[n].src,    sizeof(entries[n].src),    "%s", src);
             snprintf(entries[n].mode,   sizeof(entries[n].mode),   "%s", mode);
@@ -230,11 +236,27 @@ static int read_manifest(const char *path, manifest_entry_t **entries_out)
         } else if (!strcmp(line, "symlink")) {
             // symlink<TAB>dest<TAB>target
             char *dest = rest;
-            char *p1 = strchr(dest, '\t'); if (!p1) continue; *p1++ = 0;
+            char *p1 = strchr(dest, '\t');
+            if (!p1) { fprintf(stderr, "ERROR: malformed symlink row '%s' (missing target field)\n", dest); free(entries); fclose(f); return -1; }
+            *p1++ = 0;
             char *target = p1;
-            entries[n].is_symlink = 1;
+            if (!*dest || dest[0] != '/' || !*target) {
+                fprintf(stderr, "ERROR: invalid symlink row dest='%s' target='%s'\n", dest, target);
+                free(entries); fclose(f); return -1;
+            }
+            entries[n].kind = MANIFEST_SYMLINK;
             snprintf(entries[n].dest,   sizeof(entries[n].dest),   "%s", dest);
             snprintf(entries[n].target, sizeof(entries[n].target), "%s", target);
+            n++;
+        } else {
+            // dir<TAB>dest
+            char *dest = rest;
+            if (!*dest || dest[0] != '/') {
+                fprintf(stderr, "ERROR: invalid dir row '%s'\n", dest);
+                free(entries); fclose(f); return -1;
+            }
+            entries[n].kind = MANIFEST_DIR;
+            snprintf(entries[n].dest, sizeof(entries[n].dest), "%s", dest);
             n++;
         }
     }
@@ -250,6 +272,7 @@ static int dirs_cap = 0;
 
 static void add_dir(const char *d)
 {
+    if (!*d || !strcmp(d, "/")) return;
     for (int i = 0; i < ndirs; i++)
         if (!strcmp(dirs[i], d)) return;
     if (ndirs >= dirs_cap) {
@@ -279,6 +302,103 @@ static void add_parent_dirs(const char *dest)
     }
 }
 
+static int dir_depth(const char *d)
+{
+    int n = 0;
+    for (; *d; d++) if (*d == '/') n++;
+    return n;
+}
+
+static int dir_cmp(const void *a, const void *b)
+{
+    const char *da = (const char *)a;
+    const char *db = (const char *)b;
+    int ha = dir_depth(da), hb = dir_depth(db);
+    if (ha != hb) return ha - hb;
+    return strcmp(da, db);
+}
+
+static void sort_dirs(void)
+{
+    if (ndirs > 1)
+        qsort(dirs, (size_t)ndirs, sizeof(*dirs), dir_cmp);
+}
+
+typedef struct {
+    int is_dir;
+    char path[512];
+    char src[1024];
+} esp_entry_t;
+
+static int esp_cmp(const void *a, const void *b)
+{
+    const esp_entry_t *ea = (const esp_entry_t *)a;
+    const esp_entry_t *eb = (const esp_entry_t *)b;
+    int ha = dir_depth(ea->path), hb = dir_depth(eb->path);
+    if (ha != hb) return ha - hb;
+    if (ea->is_dir != eb->is_dir) return ea->is_dir ? -1 : 1;
+    return strcmp(ea->path, eb->path);
+}
+
+static int read_esp_manifest(const char *path, esp_entry_t **out, int *count)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) { perror(path); return -1; }
+    char line[2048];
+    esp_entry_t *entries = NULL;
+    int n = 0, cap = 0;
+    while (fgets(line, sizeof(line), f)) {
+        size_t len = strlen(line);
+        while (len && (line[len-1] == '\n' || line[len-1] == '\r')) line[--len] = 0;
+        if (!len) continue;
+        char *rest = strchr(line, '\t');
+        if (!rest) {
+            fprintf(stderr, "ERROR: malformed esp manifest row '%s'\n", line);
+            free(entries); fclose(f); return -1;
+        }
+        *rest++ = 0;
+        if (n >= cap) {
+            int new_cap = cap ? cap * 2 : 16;
+            esp_entry_t *tmp = realloc(entries, (size_t)new_cap * sizeof(*entries));
+            if (!tmp) { perror("realloc"); free(entries); fclose(f); return -1; }
+            entries = tmp; cap = new_cap;
+        }
+        memset(&entries[n], 0, sizeof(entries[n]));
+        if (!strcmp(line, "dir")) {
+            if (!*rest || rest[0] != '/') {
+                fprintf(stderr, "ERROR: invalid ESP dir row '%s'\n", rest);
+                free(entries); fclose(f); return -1;
+            }
+            entries[n].is_dir = 1;
+            snprintf(entries[n].path, sizeof(entries[n].path), "%s", rest);
+        } else if (!strcmp(line, "file")) {
+            char *dest = rest;
+            char *p1 = strchr(dest, '\t');
+            if (!p1) {
+                fprintf(stderr, "ERROR: malformed ESP file row '%s'\n", dest);
+                free(entries); fclose(f); return -1;
+            }
+            *p1++ = 0;
+            if (!*dest || dest[0] != '/' || !*p1) {
+                fprintf(stderr, "ERROR: invalid ESP file row dest='%s' src='%s'\n", dest, p1);
+                free(entries); fclose(f); return -1;
+            }
+            entries[n].is_dir = 0;
+            snprintf(entries[n].path, sizeof(entries[n].path), "%s", dest);
+            snprintf(entries[n].src,  sizeof(entries[n].src),  "%s", p1);
+        } else {
+            fprintf(stderr, "ERROR: unknown ESP manifest row type '%s'\n", line);
+            free(entries); fclose(f); return -1;
+        }
+        n++;
+    }
+    fclose(f);
+    if (n > 1) qsort(entries, (size_t)n, sizeof(*entries), esp_cmp);
+    *out = entries;
+    *count = n;
+    return n;
+}
+
 static void run_argv(char *const argv[])
 {
     pid_t pid = fork();
@@ -306,6 +426,7 @@ int main(int argc, char **argv)
 {
     const char *efi_path       = NULL;
     const char *manifest_path  = NULL;
+    const char *esp_manifest   = NULL;
     const char *esp_kernel     = "kernel.bin";
     const char *esp_kernel_src_arg = NULL;
     const char *esp_config     = NULL;
@@ -315,12 +436,16 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--efi") && i+1 < argc)            efi_path      = argv[++i];
         else if (!strcmp(argv[i], "--temp-dir") && i+1 < argc)       temp_dir      = argv[++i];
         else if (!strcmp(argv[i], "--rootfs-manifest") && i+1 < argc) manifest_path = argv[++i];
+        else if (!strcmp(argv[i], "--esp-manifest") && i+1 < argc)   esp_manifest  = argv[++i];
         else if (!strcmp(argv[i], "--esp-kernel") && i+1 < argc)     esp_kernel    = argv[++i];
         else if (!strcmp(argv[i], "--esp-kernel-src") && i+1 < argc) esp_kernel_src_arg = argv[++i];
         else if (!strcmp(argv[i], "--esp-config") && i+1 < argc)     esp_config    = argv[++i];
     }
-    if (!output_path || !efi_path || !temp_dir || !manifest_path) {
-        fprintf(stderr, "Usage: mkdisk --output <image> --efi BOOTX64.EFI --temp-dir <dir> --rootfs-manifest <file>\n");
+    if (!output_path || !temp_dir || !manifest_path ||
+        (!!efi_path == !!esp_manifest)) {
+        fprintf(stderr,
+                "Usage: mkdisk --output <image> (--efi BOOTX64.EFI | --esp-manifest <file>)\n"
+                "       --temp-dir <dir> --rootfs-manifest <file>\n");
         return 1;
     }
 
@@ -382,16 +507,26 @@ int main(int argc, char **argv)
 
     // The bootloader reads the ESP kernel from the ESP; --esp-kernel-src
     // supplies it directly, or else the manifest's /<esp-kernel> file entry
-    // (default /kernel.bin, x86 layout) is used as a fallback.
+    // (default /kernel.bin, x86 layout) is used as a fallback.  This legacy
+    // lookup only applies to --efi mode; --esp-manifest lists every ESP row.
     const char *esp_kernel_src = esp_kernel_src_arg;
-    if (!esp_kernel_src) {
+    if (!esp_manifest && !esp_kernel_src) {
         char esp_kernel_dest[64];
         snprintf(esp_kernel_dest, sizeof(esp_kernel_dest), "/%s", esp_kernel);
         for (int i = 0; i < nentries; i++) {
-            if (!entries[i].is_symlink && !strcmp(entries[i].dest, esp_kernel_dest)) {
+            if (entries[i].kind == MANIFEST_FILE && !strcmp(entries[i].dest, esp_kernel_dest)) {
                 esp_kernel_src = entries[i].src;
                 break;
             }
+        }
+    }
+
+    esp_entry_t *esp_entries = NULL;
+    int nesp = 0;
+    if (esp_manifest) {
+        if (read_esp_manifest(esp_manifest, &esp_entries, &nesp) < 0) {
+            free(entries);
+            return 1;
         }
     }
 
@@ -399,16 +534,73 @@ int main(int argc, char **argv)
     printf("Building ESP partition...\n");
     run_cmd("dd if=/dev/zero of=%s bs=1M count=%d 2>/dev/null", esp_tmp, FAT32_SIZE_MB);
     run_cmd("mkfs.vfat -F 32 %s 2>/dev/null", esp_tmp);
-    run_cmd("mmd -i %s ::/EFI 2>/dev/null", esp_tmp);
-    run_cmd("mmd -i %s ::/EFI/BOOT 2>/dev/null", esp_tmp);
-    run_cmd("mcopy -i %s %s ::/EFI/BOOT 2>/dev/null", esp_tmp, efi_path);
-    if (esp_kernel_src)
-        run_cmd("mcopy -i %s %s ::/%s 2>/dev/null", esp_tmp, esp_kernel_src, esp_kernel);
-    if (esp_config) {
-        char *const mcopy_argv[] = {
-            "mcopy", "-i", esp_tmp, (char *)esp_config, "::/config.txt", NULL
-        };
-        run_argv(mcopy_argv);
+    if (esp_manifest) {
+        char (*esp_dirs)[256] = NULL;
+        int esp_ndirs = 0, esp_cap = 0;
+        for (int i = 0; i < nesp; i++) {
+            char buf[512];
+            if (esp_entries[i].is_dir)
+                snprintf(buf, sizeof(buf), "%s", esp_entries[i].path);
+            else
+                snprintf(buf, sizeof(buf), "%s", esp_entries[i].path);
+            // Add the path itself (when dir) and every parent directory.
+            if (esp_entries[i].is_dir && *buf && strcmp(buf, "/")) {
+                int dup = 0;
+                for (int k = 0; k < esp_ndirs; k++)
+                    if (!strcmp(esp_dirs[k], buf)) { dup = 1; break; }
+                if (!dup) {
+                    if (esp_ndirs >= esp_cap) {
+                        int nc = esp_cap ? esp_cap * 2 : 16;
+                        char (*tmp)[256] = realloc(esp_dirs, (size_t)nc * sizeof(*esp_dirs));
+                        if (!tmp) { perror("realloc"); free(esp_dirs); free(esp_entries); free(entries); return 1; }
+                        esp_dirs = tmp; esp_cap = nc;
+                    }
+                    snprintf(esp_dirs[esp_ndirs++], 256, "%s", buf);
+                }
+            }
+            for (char *p = buf; *p; p++) {
+                if (*p == '/') {
+                    *p = 0;
+                    if (buf[0] && strcmp(buf, "/")) {
+                        int dup = 0;
+                        for (int k = 0; k < esp_ndirs; k++)
+                            if (!strcmp(esp_dirs[k], buf)) { dup = 1; break; }
+                        if (!dup) {
+                            if (esp_ndirs >= esp_cap) {
+                                int nc = esp_cap ? esp_cap * 2 : 16;
+                                char (*tmp)[256] = realloc(esp_dirs, (size_t)nc * sizeof(*esp_dirs));
+                                if (!tmp) { perror("realloc"); free(esp_dirs); free(esp_entries); free(entries); return 1; }
+                                esp_dirs = tmp; esp_cap = nc;
+                            }
+                            snprintf(esp_dirs[esp_ndirs++], 256, "%s", buf);
+                        }
+                    }
+                    *p = '/';
+                }
+            }
+        }
+        if (esp_ndirs > 1)
+            qsort(esp_dirs, (size_t)esp_ndirs, sizeof(*esp_dirs), dir_cmp);
+        for (int i = 0; i < esp_ndirs; i++)
+            run_cmd("mmd -i %s ::%s 2>/dev/null", esp_tmp, esp_dirs[i]);
+        for (int i = 0; i < nesp; i++) {
+            if (esp_entries[i].is_dir) continue;
+            run_cmd("mcopy -i %s %s ::%s 2>/dev/null",
+                    esp_tmp, esp_entries[i].src, esp_entries[i].path);
+        }
+        free(esp_dirs);
+    } else {
+        run_cmd("mmd -i %s ::/EFI 2>/dev/null", esp_tmp);
+        run_cmd("mmd -i %s ::/EFI/BOOT 2>/dev/null", esp_tmp);
+        run_cmd("mcopy -i %s %s ::/EFI/BOOT 2>/dev/null", esp_tmp, efi_path);
+        if (esp_kernel_src)
+            run_cmd("mcopy -i %s %s ::/%s 2>/dev/null", esp_tmp, esp_kernel_src, esp_kernel);
+        if (esp_config) {
+            char *const mcopy_argv[] = {
+                "mcopy", "-i", esp_tmp, (char *)esp_config, "::/config.txt", NULL
+            };
+            run_argv(mcopy_argv);
+        }
     }
     run_cmd("dd if=%s of=%s bs=512 seek=%lu conv=notrunc 2>/dev/null",
             esp_tmp, output_path, (unsigned long)PART1_START);
@@ -418,22 +610,22 @@ int main(int argc, char **argv)
     run_cmd("dd if=/dev/zero of=%s bs=1M count=%d 2>/dev/null", rootfs_tmp, EXT2_SIZE_MB);
     run_cmd("mke2fs -t ext2 -I 128 -b 4096 %s 2>/dev/null", rootfs_tmp);
 
-    // Explicit layout dirs (kept from the legacy builder) plus every parent
-    // directory of the manifest destinations.
-    add_dir("/bin");
-    add_dir("/home");
-    add_dir("/etc");
-    add_dir("/etc/dropbear");
-    add_dir("/opt");
-    add_dir("/opt/test");
-    for (int i = 0; i < nentries; i++)
+    // Explicit layout comes from the manifest's dir rows; every parent
+    // directory of a manifest destination is still added automatically.
+    for (int i = 0; i < nentries; i++) {
+        if (entries[i].kind == MANIFEST_DIR)
+            add_dir(entries[i].dest);
         add_parent_dirs(entries[i].dest);
+    }
+    sort_dirs();
     for (int i = 0; i < ndirs; i++)
         run_debugfs("debugfs -w -R \"mkdir %s\" %s", dirs[i], rootfs_tmp);
 
     // Fill the root from the manifest rows.
     for (int i = 0; i < nentries; i++) {
-        if (entries[i].is_symlink) {
+        if (entries[i].kind == MANIFEST_DIR) {
+            continue;
+        } else if (entries[i].kind == MANIFEST_SYMLINK) {
             run_debugfs("debugfs -w -R \"symlink %s %s\" %s",
                         entries[i].dest, entries[i].target, rootfs_tmp);
         } else {
@@ -501,5 +693,6 @@ int main(int argc, char **argv)
            (unsigned)((TOTAL_SIZE) / 1024 / 1024));
     free(entries);
     free(dirs);
+    free(esp_entries);
     return 0;
 }

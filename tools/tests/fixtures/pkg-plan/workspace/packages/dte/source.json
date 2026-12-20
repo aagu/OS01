@@ -1,0 +1,9 @@
+{
+  "name": "dte",
+  "os01_path": "thirdpart/dte",
+  "source": {
+    "kind": "git",
+    "url": "https://github.com/craigbarnes/dte.git",
+    "commit": "892aade3b33fce047b89d5daaff3c5775b50452f"
+  }
+}

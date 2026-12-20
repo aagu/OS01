@@ -1,6 +1,14 @@
 #ifndef OSPKG_MBEDTLS_CONFIG_H
 #define OSPKG_MBEDTLS_CONFIG_H
 
+/* Minimal mbedTLS 3.6 ECDSA P-256 verification configuration for ospkg. */
 #define MBEDTLS_SHA256_C
+#define MBEDTLS_BIGNUM_C
+#define MBEDTLS_ECP_C
+#define MBEDTLS_ECP_DP_SECP256R1_ENABLED
+#define MBEDTLS_ECDSA_C
+#define MBEDTLS_ASN1_PARSE_C
+#define MBEDTLS_ASN1_WRITE_C
+#define MBEDTLS_OID_C
 
 #endif /* OSPKG_MBEDTLS_CONFIG_H */

@@ -27,7 +27,8 @@ typedef struct vfs_inode_ops {
                                struct vfs_node **out);
     int              (*getattr)(struct vfs_node *node, struct stat *buf);
     void             (*evict_node)(struct vfs_node *node);
-    struct vfs_node *(*create)(struct vfs_node *dir, const char *name);
+    struct vfs_node *(*create)(struct vfs_node *dir, const char *name,
+                               uint32_t mode);
     int              (*unlink)(struct vfs_node *dir, const char *name);
     struct vfs_node *(*mkdir)(struct vfs_node *dir, const char *name);
     int              (*rmdir)(struct vfs_node *dir, const char *name);
@@ -158,6 +159,8 @@ int vfs_mount(const char *path, block_device_t *dev,
 int vfs_generic_getattr(vfs_node_t *node, struct stat *buf);
 int vfs_generic_lookup_by_readdir(vfs_node_t *dir, const char *name,
                                   vfs_node_t **out);
+int vfs_create_file_mode(const char *path, const char *cwd, uint32_t mode,
+                         vfs_node_t **out_node);
 int vfs_create_file(const char *path, const char *cwd, vfs_node_t **out_node);
 int vfs_symlink(const char *target, const char *linkpath, const char *cwd);
 

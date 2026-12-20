@@ -8,19 +8,18 @@ The contract:
     /usr/share/doc/doom/PATCHES.txt
     /usr/share/doc/doom/patches/<filename>
 - This does not depend on whether an IWAD is present (engine notice without WAD).
-- SOURCE.txt records repository origin and pinned commit.
-- PATCHES.txt records ordered patch list, reasons, and SHA256 hashes matching files.
-- Modifying a patch in place re-keys and updates notice artifacts.
-- Missing license or patch file fails with non-zero exit and rejects publishing.
+- The notice rule copies the materialized external doomgeneric package stage
+  verbatim; a missing license, source text, patch list or patches directory
+  fails with non-zero exit and rejects publishing.
+- Re-materializing a changed stage (stamp newer than the notice) recopies the
+  updated patch and PATCHES.txt.
 """
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,173 +34,217 @@ TEST_MANIFEST = {
 }
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "prepare_doom_engine_notice.py"
-MANIFEST = ROOT / "thirdpart" / "doomgeneric.manifest"
-LICENSE_FILE = ROOT / "thirdpart" / "doomgeneric" / "LICENSE"
-PATCH_DIR = ROOT / "thirdpart" / "patches" / "doomgeneric"
+PINNED_REVISION = "e257a09527062bfb986b6e5e0780839b6cbd5b71"
+EXPECTED_PATCHES = [
+    "0001-os01-no-zenity.patch",
+    "0002-os01-quit.patch",
+    "0003-os01-config.patch",
+    "0004-os01-input-budget.patch",
+    "0005-os01-test-observe.patch",
+]
 
 
 class DoomEngineNoticeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.out_dir = Path(self.tmp.name) / "notice"
+        self.base = Path(self.tmp.name)
+        self.build_dir = self.base / "build"
+        self.pkg_root = self.base / "pkg" / "packages"
+        self.stage = self.pkg_root / "doomgeneric" / "doomgeneric-dev"
+        self.stamp = self.base / "pkg" / "stamps" / "doomgeneric.stamp"
+        self.stamp.parent.mkdir(parents=True)
+        self.stamp.write_text("materialized\n")
 
-    def run_script(self, manifest, license_path, patch_dir, out_dir, check=True):
-        cmd = [
-            sys.executable,
-            str(SCRIPT),
-            "--manifest",
-            str(manifest),
-            "--license",
-            str(license_path),
-            "--patch-dir",
-            str(patch_dir),
-            "--output-dir",
-            str(out_dir),
+    def _write_patches_txt(self, doc_dir: Path, patches: dict[str, bytes]) -> None:
+        lines = [
+            "OS01 Doomgeneric Applied Patches (in application order):",
+            "Order Filename                            SHA256",
         ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for index, name in enumerate(EXPECTED_PATCHES, start=1):
+            sha = hashlib.sha256(patches[name]).hexdigest()
+            lines.append(f"{index:02d}    {name:<36}{sha}")
+        (doc_dir / "PATCHES.txt").write_text("\n".join(lines) + "\n")
+
+    def _create_stage(self, patches: dict[str, bytes] | None = None) -> None:
+        if self.stage.exists():
+            shutil.rmtree(self.stage)
+        doc = self.stage / "usr" / "share" / "doc" / "doom"
+        lic = self.stage / "usr" / "share" / "licenses" / "doom"
+        (doc / "patches").mkdir(parents=True)
+        lic.mkdir(parents=True)
+        (lic / "LICENSE").write_text("GPL-2.0 fake license text\n")
+        (doc / "SOURCE.txt").write_text(
+            "Package: doomgeneric (OS01 port)\n"
+            "Upstream Repository: https://github.com/ozkl/doomgeneric\n"
+            f"Pinned Revision: {PINNED_REVISION}\n"
+        )
+        if patches is None:
+            patches = {name: f"patch {name}\n".encode() for name in EXPECTED_PATCHES}
+        self.patches = patches
+        for name in EXPECTED_PATCHES:
+            (doc / "patches" / name).write_bytes(patches[name])
+        self._write_patches_txt(doc, patches)
+
+    def _write_wrapper(self) -> Path:
+        wrapper = self.base / "notice.mk"
+        wrapper.write_text(f"""
+OS01_ROOT := {ROOT}
+PROFILE := x86_64-clang
+PROFILE_CAPABILITIES := rootfs
+BUILD_DIR := {self.build_dir}
+PKG_PKG_ROOT := {self.pkg_root}
+PKG_STAMP_DIR := {self.stamp.parent}
+USER_ARTIFACT_DIR := {self.base}/artifacts
+KERNEL_ARTIFACT := {self.base}/kernel.bin
+INITTAB_FILE := {ROOT}/config/inittab
+IMAGE_VARIANT := notice-test
+DOOM_ASSET_COUNT := 0
+include {ROOT}/mk/components/image.mk
+""")
+        return wrapper
+
+    def _run_notice(self, *, check: bool = True) -> subprocess.CompletedProcess[str]:
+        wrapper = self._write_wrapper()
+        target = self.build_dir / "doom-notice" / ".doom_notice.stamp"
+        res = subprocess.run(
+            ["make", "--no-print-directory", "-f", str(wrapper), str(target)],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         if check and res.returncode != 0:
-            raise RuntimeError(f"Script failed (exit {res.returncode}):\n{res.stderr}\n{res.stdout}")
+            raise AssertionError(
+                f"notice build failed (exit {res.returncode}):\n{res.stdout}\n{res.stderr}"
+            )
         return res
 
     def test_notice_records_commit_and_patch_order(self):
-        """Verify real repository manifest, license, and patches produce exact notice artifacts."""
-        self.assertTrue(SCRIPT.is_file(), f"Missing script {SCRIPT}")
-        res = self.run_script(MANIFEST, LICENSE_FILE, PATCH_DIR, self.out_dir)
-        self.assertEqual(res.returncode, 0)
+        """The notice rule copies the materialized stage's license and provenance verbatim."""
+        self._create_stage()
+        self._run_notice()
 
-        license_out = self.out_dir / "LICENSE"
-        source_out = self.out_dir / "SOURCE.txt"
-        patches_out = self.out_dir / "PATCHES.txt"
-        patches_sub = self.out_dir / "patches"
+        notice = self.build_dir / "doom-notice"
+        license_out = notice / "LICENSE"
+        source_out = notice / "SOURCE.txt"
+        patches_out = notice / "PATCHES.txt"
+        patches_sub = notice / "patches"
+        staged = self.stage / "usr" / "share" / "doc" / "doom"
 
         self.assertTrue(license_out.is_file())
         self.assertTrue(source_out.is_file())
         self.assertTrue(patches_out.is_file())
         self.assertTrue(patches_sub.is_dir())
-
-        # Check LICENSE verbatim
-        self.assertEqual(license_out.read_bytes(), LICENSE_FILE.read_bytes())
-
-        # Check SOURCE.txt records commit
+        self.assertEqual(
+            license_out.read_bytes(),
+            (self.stage / "usr" / "share" / "licenses" / "doom" / "LICENSE").read_bytes(),
+        )
         source_text = source_out.read_text()
-        self.assertIn("e257a09527062bfb986b6e5e0780839b6cbd5b71", source_text)
+        self.assertIn(PINNED_REVISION, source_text)
         self.assertIn("doomgeneric", source_text)
 
-        # Check PATCHES.txt records ordered list with sha256
         patches_text = patches_out.read_text()
-        expected_patches = [
-            "0001-os01-no-zenity.patch",
-            "0002-os01-quit.patch",
-            "0003-os01-config.patch",
-            "0004-os01-input-budget.patch",
-            "0005-os01-test-observe.patch",
-        ]
         pos = -1
-        for patch_name in expected_patches:
-            patch_file = PATCH_DIR / patch_name
+        for patch_name in EXPECTED_PATCHES:
+            patch_file = staged / "patches" / patch_name
             self.assertTrue(patch_file.is_file())
             sha256 = hashlib.sha256(patch_file.read_bytes()).hexdigest()
-
-            # Must appear in order
             new_pos = patches_text.find(patch_name)
             self.assertGreater(new_pos, pos, f"{patch_name} not in expected order in PATCHES.txt")
             pos = new_pos
-
-            # Must contain sha256
             self.assertIn(sha256, patches_text)
-
-            # Must have copied patch file
             staged_patch = patches_sub / patch_name
             self.assertTrue(staged_patch.is_file())
             self.assertEqual(staged_patch.read_bytes(), patch_file.read_bytes())
 
     def test_missing_engine_material_fails(self):
-        """Missing LICENSE or patch file fails with non-zero exit without partial stamp."""
-        self.assertTrue(SCRIPT.is_file(), f"Missing script {SCRIPT}")
-        # Missing license
-        bogus_license = Path(self.tmp.name) / "nonexistent-license"
-        res = self.run_script(MANIFEST, bogus_license, PATCH_DIR, self.out_dir, check=False)
-        self.assertNotEqual(res.returncode, 0)
-        self.assertFalse((self.out_dir / ".doom_notice.stamp").exists())
+        """Missing LICENSE, SOURCE, PATCHES or patches fails without publishing the stamp."""
+        target = self.build_dir / "doom-notice" / ".doom_notice.stamp"
 
-        # Missing patch directory / file
-        fake_patch_dir = Path(self.tmp.name) / "empty-patches"
-        fake_patch_dir.mkdir()
-        res = self.run_script(MANIFEST, LICENSE_FILE, fake_patch_dir, self.out_dir, check=False)
+        self._create_stage()
+        (self.stage / "usr" / "share" / "licenses" / "doom" / "LICENSE").unlink()
+        res = self._run_notice(check=False)
         self.assertNotEqual(res.returncode, 0)
-        self.assertFalse((self.out_dir / ".doom_notice.stamp").exists())
+        self.assertIn("missing doomgeneric LICENSE", res.stdout + res.stderr)
+        self.assertFalse(target.exists())
+
+        self._create_stage()
+        (self.stage / "usr" / "share" / "doc" / "doom" / "PATCHES.txt").unlink()
+        res = self._run_notice(check=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("missing doomgeneric PATCHES.txt", res.stdout + res.stderr)
+        self.assertFalse(target.exists())
+
+        self._create_stage()
+        shutil.rmtree(self.stage / "usr" / "share" / "doc" / "doom" / "patches")
+        res = self._run_notice(check=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("missing doomgeneric patches", res.stdout + res.stderr)
+        self.assertFalse(target.exists())
 
     def test_patch_same_path_rekeys_notice(self):
-        """In-place modification of a patch updates the SHA256 and copied content."""
-        self.assertTrue(SCRIPT.is_file(), f"Missing script {SCRIPT}")
-        # Setup fixture with copy of patches and manifest
-        fixture_dir = Path(self.tmp.name) / "fixture"
-        fixture_patches = fixture_dir / "patches"
-        fixture_patches.mkdir(parents=True)
-        shutil.copy(MANIFEST, fixture_dir / "manifest")
-        shutil.copy(LICENSE_FILE, fixture_dir / "LICENSE")
+        """Updating a patch in the stage and re-keying the stamp recopies the notice."""
+        self._create_stage()
+        self._run_notice()
+        notice = self.build_dir / "doom-notice"
+        orig_patches_text = (notice / "PATCHES.txt").read_text()
+        orig_patch = (notice / "patches" / "0005-os01-test-observe.patch").read_bytes()
 
-        expected_patches = [
-            "0001-os01-no-zenity.patch",
-            "0002-os01-quit.patch",
-            "0003-os01-config.patch",
-            "0004-os01-input-budget.patch",
-            "0005-os01-test-observe.patch",
-        ]
-        for p in expected_patches:
-            shutil.copy(PATCH_DIR / p, fixture_patches / p)
+        updated = self.patches["0005-os01-test-observe.patch"] + b"\n# modified test comment\n"
+        self._create_stage({**self.patches, "0005-os01-test-observe.patch": updated})
+        new_sha = hashlib.sha256(updated).hexdigest()
+        notice_stamp = notice / ".doom_notice.stamp"
+        stamp_ns = self.stamp.stat().st_mtime_ns
+        target_ns = notice_stamp.stat().st_mtime_ns
+        later = max(stamp_ns, target_ns) + 2_000_000_000
+        os.utime(self.stamp, ns=(later, later))
 
-        # Run 1
-        res1 = self.run_script(fixture_dir / "manifest", fixture_dir / "LICENSE", fixture_patches, self.out_dir)
-        self.assertEqual(res1.returncode, 0)
-        orig_patches_text = (self.out_dir / "PATCHES.txt").read_text()
-
-        # Modify 0005 in place
-        target_patch = fixture_patches / "0005-os01-test-observe.patch"
-        with open(target_patch, "a") as f:
-            f.write("\n# modified test comment\n")
-        new_sha = hashlib.sha256(target_patch.read_bytes()).hexdigest()
-
-        # Run 2
-        res2 = self.run_script(fixture_dir / "manifest", fixture_dir / "LICENSE", fixture_patches, self.out_dir)
-        self.assertEqual(res2.returncode, 0)
-        new_patches_text = (self.out_dir / "PATCHES.txt").read_text()
-
+        self._run_notice()
+        new_patches_text = (notice / "PATCHES.txt").read_text()
         self.assertNotEqual(orig_patches_text, new_patches_text)
         self.assertIn(new_sha, new_patches_text)
-        self.assertEqual((self.out_dir / "patches" / "0005-os01-test-observe.patch").read_bytes(), target_patch.read_bytes())
+        self.assertEqual(
+            (notice / "patches" / "0005-os01-test-observe.patch").read_bytes(),
+            updated,
+        )
+        self.assertNotEqual(
+            (notice / "patches" / "0005-os01-test-observe.patch").read_bytes(),
+            orig_patch,
+        )
 
     def test_engine_notice_without_wad(self):
         """Check rootfs integration: when doom is in ROOTFS_USER_PROGRAMS without WAD, license files are present."""
-        wrapper = Path(self.tmp.name) / "rootfs_check.mk"
+        wrapper = self.base / "rootfs_check.mk"
         wrapper.write_text(f"""
 OS01_ROOT := {ROOT}
 PROFILE := x86_64-clang
 USER_PROGRAMS := doom hello
-USER_ARTIFACT_DIR := {Path(self.tmp.name)}/artifacts
-KERNEL_ARTIFACT := {Path(self.tmp.name)}/kernel.bin
+USER_ARTIFACT_DIR := {self.base}/artifacts
+KERNEL_ARTIFACT := {self.base}/kernel.bin
 INITTAB_FILE := {ROOT}/config/inittab
-BUILD_DIR := {Path(self.tmp.name)}/build
+BUILD_DIR := {self.base}/build
 DOOM_ASSET_COUNT := 0
 include {ROOT}/config/rootfs.mk
 .PHONY: check
 check:
-\t@echo "FILES=$(ROOTFS_FILES)"
+	@echo "FILES=$(ROOTFS_FILES)"
 """)
-        res = subprocess.run(["make", "-f", str(wrapper), "check"], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        res = subprocess.run(
+            ["make", "-f", str(wrapper), "check"],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         self.assertEqual(res.returncode, 0, res.stderr)
         stdout = res.stdout
 
-        # Verify notice files are included in rootfs files
         self.assertIn("/usr/share/licenses/doom/LICENSE=", stdout)
         self.assertIn("/usr/share/doc/doom/SOURCE.txt=", stdout)
         self.assertIn("/usr/share/doc/doom/PATCHES.txt=", stdout)
         self.assertIn("/usr/share/doc/doom/patches/0001-os01-no-zenity.patch=", stdout)
         self.assertIn("/usr/share/doc/doom/patches/0005-os01-test-observe.patch=", stdout)
-
-        # Verify IWAD is NOT included when DOOM_ASSET_COUNT is not 4
         self.assertNotIn("/usr/share/games/doom/iwad.wad=", stdout)
 
 

@@ -852,8 +852,10 @@ class ParallelUmbrellaOrderTests(unittest.TestCase):
 
     def test_driver_model_umbrella_is_serial_under_j(self):
         out = self._dry_run("test-qemu", "SUITE=driver-model")
+        # SUITE=driver-model maps to the test-driver image set; its
+        # set-scoped normal image lives under image/sets/test-driver/.
         normal_image = str(ROOT / "build" / "x86_64-clang" /
-                           "image" / "disk.img")
+                           "image" / "sets" / "test-driver" / "disk.img")
         self._assert_ordered(out, [
             ("image mkdisk", "mkdisk --output " + normal_image),
             ("driver matrix runner",

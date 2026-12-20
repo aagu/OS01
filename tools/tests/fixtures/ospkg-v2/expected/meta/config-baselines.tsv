@@ -1,0 +1,3 @@
+# ospkg-config-baselines-v2 format=2
+/etc/app.conf	app	16f4affa3003cb1ae3f22d5e0be86a5b6fc16bbf40662629df0aa5ad0ff52e15	package-config
+/etc/inittab	system	f7b990a12144b13ab4035f3710c32289278195bea30aec5bce72f0ad9c5da5cd	generated-inittab

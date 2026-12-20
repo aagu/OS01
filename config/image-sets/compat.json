@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "compat",
+  "roots": [
+    "base-files",
+    "init",
+    "libc",
+    "busybox",
+    "ospkg",
+    "dropbear",
+    "fand",
+    "desktop",
+    "tinycc",
+    "games",
+    "apps",
+    "tests",
+    "sqlite3",
+    "dte"
+  ]
+}

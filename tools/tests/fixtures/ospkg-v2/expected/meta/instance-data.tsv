@@ -1,0 +1,3 @@
+# ospkg-instance-data-v2 format=2
+/home	system	keep
+/var/lib/app	app	keep

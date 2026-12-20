@@ -339,23 +339,29 @@ def fault_variant_paths(fault):
         raise ValueError(f"unknown fault {fault!r}")
     profile = os.environ.get("PROFILE", PROFILE)
     base = WORKTREE_ROOT / f"build/{profile}"
+    image_set = os.environ.get("IMAGE_SET", "").strip()
+    image_set_default = os.environ.get("IMAGE_SET_DEFAULT", "base").strip() or "base"
+    if image_set and image_set != image_set_default:
+        image_root = base / "image" / "sets" / image_set
+    else:
+        image_root = base / "image"
     if fault == "none":
         # Canonical (normal) build — no test_fault.c is compiled in,
         # no driver-model-<fault>/ suffix anywhere.
         return {
             "kernel_build": base / "kernel",
             "kernel_artifact": base / "artifacts/kernel.bin",
-            "image_dir": base / "image",
-            "manifest": base / "image/rootfs.manifest",
-            "disk_img": base / "image/disk.img",
+            "image_dir": image_root,
+            "manifest": image_root / "rootfs.manifest",
+            "disk_img": image_root / "disk.img",
         }
     slug = f"driver-model-{fault}"
     return {
         "kernel_build": base / "kernel" / slug,
         "kernel_artifact": base / "artifacts/kernel" / slug / "kernel.bin",
-        "image_dir": base / "image" / slug,
-        "manifest": base / "image" / slug / "rootfs.manifest",
-        "disk_img": base / "image" / slug / "disk.img",
+        "image_dir": image_root / slug,
+        "manifest": image_root / slug / "rootfs.manifest",
+        "disk_img": image_root / slug / "disk.img",
     }
 
 

@@ -1,0 +1,126 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [
+    "libc",
+    "libgui"
+  ],
+  "description": "OS01 validation and test programs",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/canary_dump.elf",
+      "mode": "0755",
+      "path": "/bin/canary_dump"
+    },
+    {
+      "from": "artifact/canary_smash.elf",
+      "mode": "0755",
+      "path": "/bin/canary_smash"
+    },
+    {
+      "from": "artifact/dynamic_smp_probe.elf",
+      "mode": "0755",
+      "path": "/bin/dynamic_smp_probe"
+    },
+    {
+      "from": "artifact/fb_pixel_test.elf",
+      "mode": "0755",
+      "path": "/bin/fb_pixel_test"
+    },
+    {
+      "from": "artifact/setres.elf",
+      "mode": "0755",
+      "path": "/bin/setres"
+    },
+    {
+      "from": "artifact/sigtest.elf",
+      "mode": "0755",
+      "path": "/bin/sigtest"
+    },
+    {
+      "from": "artifact/smp_stress.elf",
+      "mode": "0755",
+      "path": "/bin/smp_stress"
+    },
+    {
+      "from": "artifact/systest.elf",
+      "mode": "0755",
+      "path": "/bin/systest"
+    },
+    {
+      "from": "artifact/test_cow.elf",
+      "mode": "0755",
+      "path": "/bin/test_cow"
+    },
+    {
+      "from": "artifact/test_display_owner.elf",
+      "mode": "0755",
+      "path": "/bin/test_display_owner"
+    },
+    {
+      "from": "artifact/test_fork_mmap.elf",
+      "mode": "0755",
+      "path": "/bin/test_fork_mmap"
+    },
+    {
+      "from": "artifact/test_fp.elf",
+      "mode": "0755",
+      "path": "/bin/test_fp"
+    },
+    {
+      "from": "artifact/test_gfx.elf",
+      "mode": "0755",
+      "path": "/bin/test_gfx"
+    },
+    {
+      "from": "artifact/test_gui_fault.elf",
+      "mode": "0755",
+      "path": "/bin/test_gui_fault"
+    },
+    {
+      "from": "artifact/test_gui_input.elf",
+      "mode": "0755",
+      "path": "/bin/test_gui_input"
+    },
+    {
+      "from": "artifact/test_lvgl.elf",
+      "mode": "0755",
+      "path": "/bin/test_lvgl"
+    },
+    {
+      "from": "artifact/test_map_shared.elf",
+      "mode": "0755",
+      "path": "/bin/test_map_shared"
+    },
+    {
+      "from": "artifact/test_mmap.elf",
+      "mode": "0755",
+      "path": "/bin/test_mmap"
+    },
+    {
+      "from": "artifact/test_monitor.elf",
+      "mode": "0755",
+      "path": "/bin/test_monitor"
+    },
+    {
+      "from": "artifact/test_terminal_screen.elf",
+      "mode": "0755",
+      "path": "/bin/test_terminal_screen"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "tests",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "user",
+  "version": "0.1.0"
+}

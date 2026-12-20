@@ -11,9 +11,12 @@ PKG_CONFIG ?= pkg-config
 BUILD_DIR ?= $(OS01_ROOT)/build/tools/wm-viewer
 TARGET    ?= $(BUILD_DIR)/wm-viewer
 OBJ_DIR   := $(if $(filter 1,$(WM_VIEWER_HEADLESS)),$(BUILD_DIR)/headless,$(BUILD_DIR))
+PROFILE   ?= x86_64-clang
+WM_VIEWER_LZ4_STAGE ?= $(OS01_ROOT)/build/$(PROFILE)/pkg/packages/lz4/lz4-host
 
 CFLAGS_BASE := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE \
-               -I$(OS01_ROOT)/libwm/include -I$(CURDIR)
+               -I$(OS01_ROOT)/libwm/include -I$(CURDIR) \
+               -I$(WM_VIEWER_LZ4_STAGE)/usr/include
 
 ifeq ($(WM_VIEWER_HEADLESS),1)
     HAS_SDL2 := 0
@@ -51,7 +54,10 @@ $(OBJ_DIR):
 $(OBJ_DIR)/wm_proto.o: $(OS01_ROOT)/libwm/src/wm_proto.c $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
-$(OBJ_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c | $(OBJ_DIR)
+$(OBJ_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(WM_VIEWER_LZ4_STAGE)/usr/include/lz4/lz4.c | $(OBJ_DIR)
+	@test -f "$(WM_VIEWER_LZ4_STAGE)/usr/include/lz4/lz4.c" || { \
+	  echo "ERROR: missing materialized host lz4 source $(WM_VIEWER_LZ4_STAGE)/usr/include/lz4/lz4.c" >&2; \
+	  exit 1; }
 	$(CC) $(CFLAGS_BASE) -fvisibility=hidden -Wno-unused-function -c $< -o $@
 
 $(OBJ_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)

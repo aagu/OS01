@@ -14,6 +14,7 @@ const char *ospkg_op_to_str(ospkg_op_t op)
     case OSPKG_OP_UPGRADE:  return "upgrade";
     case OSPKG_OP_REMOVE:   return "remove";
     case OSPKG_OP_ROLLBACK: return "rollback";
+    case OSPKG_OP_PURGE:    return "purge";
     default:                return "none";
     }
 }
@@ -25,6 +26,7 @@ ospkg_op_t ospkg_op_from_str(const char *s)
     if (strcmp(s, "upgrade") == 0)  return OSPKG_OP_UPGRADE;
     if (strcmp(s, "remove") == 0)   return OSPKG_OP_REMOVE;
     if (strcmp(s, "rollback") == 0) return OSPKG_OP_ROLLBACK;
+    if (strcmp(s, "purge") == 0)    return OSPKG_OP_PURGE;
     return OSPKG_OP_NONE;
 }
 
@@ -38,6 +40,7 @@ const char *ospkg_state_to_str(ospkg_state_t st)
     case OSPKG_STATE_COMMIT:         return "COMMIT";
     case OSPKG_STATE_ROLLBACK_APPLY: return "ROLLBACK_APPLY";
     case OSPKG_STATE_CLEANUP:        return "CLEANUP";
+    case OSPKG_STATE_COMMITTED:      return "COMMITTED";
     default:                         return "IDLE";
     }
 }
@@ -52,6 +55,7 @@ ospkg_state_t ospkg_state_from_str(const char *s)
     if (strcmp(s, "COMMIT") == 0)         return OSPKG_STATE_COMMIT;
     if (strcmp(s, "ROLLBACK_APPLY") == 0) return OSPKG_STATE_ROLLBACK_APPLY;
     if (strcmp(s, "CLEANUP") == 0)        return OSPKG_STATE_CLEANUP;
+    if (strcmp(s, "COMMITTED") == 0)      return OSPKG_STATE_COMMITTED;
     return OSPKG_STATE_IDLE;
 }
 
@@ -111,6 +115,24 @@ int ospkg_txn_load(const ospkg_ctx_t *ctx, ospkg_txn_t *out)
                 out->type = ospkg_type_from_str(v);
             } else if (strcmp(k, "pkg_sha256") == 0) {
                 snprintf(out->pkg_sha256, sizeof(out->pkg_sha256), "%s", v);
+            } else if (strcmp(k, "commit_db_sha256") == 0) {
+                if (strcmp(v, "-") != 0) {
+                    if (!ospkg_validate_sha256(v)) {
+                        free(buf);
+                        return -1;
+                    }
+                    snprintf(out->commit_db_sha256, sizeof(out->commit_db_sha256), "%s", v);
+                }
+            } else if (strcmp(k, "backup_manifest") == 0) {
+                out->backup_manifest = (strcmp(v, "1") == 0) ? 1 : 0;
+            } else if (strcmp(k, "commit_db_changed") == 0) {
+                out->commit_db_changed = (strcmp(v, "1") == 0) ? 1 : 0;
+            } else if (strcmp(k, "post_commit_links") == 0) {
+                out->post_commit_links = (strcmp(v, "1") == 0) ? 1 : 0;
+            } else if (strcmp(k, "reboot_required") == 0) {
+                out->reboot_required = (strcmp(v, "1") == 0) ? 1 : 0;
+            } else if (strcmp(k, "discard_backup") == 0) {
+                out->discard_backup = (strcmp(v, "1") == 0) ? 1 : 0;
             }
         }
         if (!nl) break;
@@ -136,7 +158,7 @@ int ospkg_txn_save(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
     if (ospkg_pkg_path(ctx, "state/txn.log", p, sizeof(p)) != 0) {
         return -1;
     }
-    char body[1024];
+    char body[4096];
     int n = snprintf(body, sizeof(body),
                      "txn_id=%s\n"
                      "op=%s\n"
@@ -145,7 +167,13 @@ int ospkg_txn_save(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
                      "target_version=%s\n"
                      "prev_version=%s\n"
                      "type=%s\n"
-                     "pkg_sha256=%s\n",
+                     "pkg_sha256=%s\n"
+                     "commit_db_sha256=%s\n"
+                     "backup_manifest=%d\n"
+                     "commit_db_changed=%d\n"
+                     "post_commit_links=%d\n"
+                     "reboot_required=%d\n"
+                     "discard_backup=%d\n",
                      txn->txn_id[0] ? txn->txn_id : "0",
                      ospkg_op_to_str(txn->op),
                      ospkg_state_to_str(txn->state),
@@ -153,7 +181,13 @@ int ospkg_txn_save(const ospkg_ctx_t *ctx, const ospkg_txn_t *txn)
                      txn->target_version[0] ? txn->target_version : "-",
                      txn->prev_version[0] ? txn->prev_version : "-",
                      ospkg_type_to_str(txn->type),
-                     txn->pkg_sha256[0] ? txn->pkg_sha256 : "-");
+                     txn->pkg_sha256[0] ? txn->pkg_sha256 : "-",
+                     txn->commit_db_sha256[0] ? txn->commit_db_sha256 : "-",
+                     txn->backup_manifest ? 1 : 0,
+                     txn->commit_db_changed ? 1 : 0,
+                     txn->post_commit_links ? 1 : 0,
+                     txn->reboot_required ? 1 : 0,
+                     txn->discard_backup ? 1 : 0);
     if (n <= 0 || (size_t)n >= sizeof(body)) {
         return -1;
     }

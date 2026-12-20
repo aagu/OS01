@@ -1,0 +1,7 @@
+# ospkg-reserved-v2 format=2
+/var/lib/pkg/files/app.list	manager-reserved
+/var/lib/pkg/files/busybox.list	manager-reserved
+/var/lib/pkg/files/init.list	manager-reserved
+/var/lib/pkg/files/libfoo.list	manager-reserved
+/var/lib/pkg/installed.db	manager-reserved
+/var/lib/pkg/system.list	manager-reserved

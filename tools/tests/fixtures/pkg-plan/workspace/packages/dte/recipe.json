@@ -1,0 +1,43 @@
+{
+  "name": "dte",
+  "version": "1.11.1",
+  "revision": 1,
+  "sources": [
+    "source.json",
+    "recipe.json",
+    "build.mk",
+    "export.py",
+    "patches/",
+    "config/"
+  ],
+  "patches": [
+    {
+      "file": "patches/0001-os01-stat-mtime.patch",
+      "sha256": "38fba251704105c3057ccc248dabd966c25d82ab9dbb1535b4cc8585e14e2581"
+    },
+    {
+      "file": "patches/0002-os01-zero-len-rw.patch",
+      "sha256": "184097055c1eb2b58ca1046085d131ee08eefe061aafd65aa8254ac1432925fd"
+    }
+  ],
+  "build_requires": [
+    "host:clang",
+    "target:libc-dev"
+  ],
+  "outputs": [
+    {
+      "name": "dte",
+      "target": "dte.elf",
+      "requires": [
+        "libc-dev"
+      ],
+      "files": [
+        {
+          "from": "dte.elf",
+          "path": "/bin/dte",
+          "mode": "0755"
+        }
+      ]
+    }
+  ]
+}

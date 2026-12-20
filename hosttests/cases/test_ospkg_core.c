@@ -639,6 +639,236 @@ static void test_pkginfo_and_ustar_security(void)
     ospkg_rm_rf(tmpdir);
 }
 
+
+
+static int run_ospkg_args_v2(const char *root, const char *const *extra, size_t n)
+{
+    char *argv[32];
+    int argc = 0;
+    argv[argc++] = (char *)"ospkg";
+    if (root) {
+        argv[argc++] = (char *)"--root";
+        argv[argc++] = (char *)root;
+    }
+    for (size_t i = 0; i < n; i++) {
+        assert(argc < 30);
+        argv[argc++] = (char *)extra[i];
+    }
+    argv[argc] = NULL;
+    return ospkg_main(argc, argv);
+}
+
+static void make_v2_root(char *out, size_t out_sz)
+{
+    char tmpl[] = "/tmp/ospkg_v2_core_XXXXXX";
+    char *r = mkdtemp(tmpl);
+    assert(r != NULL);
+    snprintf(out, out_sz, "%s", r);
+    char proc_dir[OSPKG_MAX_PATH];
+    snprintf(proc_dir, sizeof(proc_dir), "%s/proc", out);
+    assert(ospkg_mkdir_p(proc_dir, 0755) == 0);
+    char p[OSPKG_MAX_PATH];
+    snprintf(p, sizeof(p), "%s/proc/platform", out);
+    write_file_str(p, "x86_64-uefi\n");
+    snprintf(p, sizeof(p), "%s/proc/boot_id", out);
+    write_file_str(p, "boot-v2\n");
+}
+
+static void assert_file_bytes_eq(const char *path, const char *expected)
+{
+    char *buf = NULL;
+    size_t len = 0;
+    assert(ospkg_read_file_all(path, 1024 * 1024, &buf, &len) == 0);
+    assert(strcmp(buf, expected) == 0);
+    free(buf);
+}
+
+static void test_v2_fixture_and_lifecycle(void)
+{
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    char valid_dir[OSPKG_MAX_PATH], expected_dir[OSPKG_MAX_PATH], corrupt_dir[OSPKG_MAX_PATH];
+    snprintf(valid_dir, sizeof(valid_dir), "%s/valid", OSPKG_FIXTURE_DIR);
+    snprintf(expected_dir, sizeof(expected_dir), "%s/expected", OSPKG_FIXTURE_DIR);
+    snprintf(corrupt_dir, sizeof(corrupt_dir), "%s/corrupt", OSPKG_FIXTURE_DIR);
+
+    /* 1. Valid snapshot loads strictly and all corrupt samples are rejected. */
+    char root[OSPKG_MAX_PATH];
+    make_v2_root(root, sizeof(root));
+    ospkg_ctx_t ctx;
+    ospkg_ctx_init(&ctx, root);
+    ospkg_index_t idx;
+    assert(ospkg_load_local_repo_index(&ctx, valid_dir, &idx) == 0);
+    assert(idx.format == 2);
+    assert(strcmp(idx.snapshot, "fixture-local") == 0);
+    assert(strcmp(idx.target, "x86_64-clang") == 0);
+    assert(idx.count == 5);
+    ospkg_index_free(&idx);
+
+    /* cross-platform is rejected at index load; other corrupt cases by C install. */
+    char foreign_dir[OSPKG_MAX_PATH];
+    snprintf(foreign_dir, sizeof(foreign_dir), "%s/cross-platform", corrupt_dir);
+    assert(ospkg_load_local_repo_index(&ctx, foreign_dir, &idx) != 0);
+
+    struct {
+        const char *name;
+        const char *roots[3];
+        size_t nroots;
+    } corrupt_cases[] = {
+        { "identity-mismatch", { "alpha", NULL, NULL }, 1 },
+        { "manifest-mismatch", { "beta", NULL, NULL }, 1 },
+        { "cross-platform", { "foreign", NULL, NULL }, 1 },
+        { "duplicate-path", { "alpha", "beta", NULL }, 2 },
+        { "host-package", { "hosttool", NULL, NULL }, 1 },
+    };
+    for (size_t c = 0; c < sizeof(corrupt_cases) / sizeof(corrupt_cases[0]); c++) {
+        char croot[OSPKG_MAX_PATH], cdir[OSPKG_MAX_PATH];
+        make_v2_root(croot, sizeof(croot));
+        snprintf(cdir, sizeof(cdir), "%s/%s", corrupt_dir, corrupt_cases[c].name);
+        const char *args[8];
+        size_t n = 0;
+        args[n++] = "--local-repo";
+        args[n++] = cdir;
+        args[n++] = "install";
+        for (size_t r = 0; r < corrupt_cases[c].nroots; r++) {
+            args[n++] = corrupt_cases[c].roots[r];
+        }
+        assert(run_ospkg_args_v2(croot, args, n) != OSPKG_OK);
+        char badp[OSPKG_MAX_PATH];
+        struct stat st;
+        snprintf(badp, sizeof(badp), "%s/var/lib/pkg/installed.db", croot);
+        assert(lstat(badp, &st) != 0);
+        snprintf(badp, sizeof(badp), "%s/bin/app", croot);
+        assert(lstat(badp, &st) != 0);
+        ospkg_rm_rf(croot);
+    }
+    ospkg_rm_rf(root);
+
+    /* 2. Dry-run is strictly zero-write and refuses pending transactions/locks. */
+    make_v2_root(root, sizeof(root));
+    const char *dry_args[] = { "--local-repo", valid_dir, "--dry-run", "install", "app" };
+    assert(run_ospkg_args_v2(root, dry_args, 5) == OSPKG_OK);
+    char probe[OSPKG_MAX_PATH];
+    struct stat st;
+    snprintf(probe, sizeof(probe), "%s/var", root);
+    assert(lstat(probe, &st) != 0);
+    snprintf(probe, sizeof(probe), "%s/bin", root);
+    assert(lstat(probe, &st) != 0);
+    snprintf(probe, sizeof(probe), "%s/lib", root);
+    assert(lstat(probe, &st) != 0);
+
+    /* Pending transaction: dry-run must report and not recover. */
+    char pkgdir[OSPKG_MAX_PATH];
+    snprintf(pkgdir, sizeof(pkgdir), "%s/var/lib/pkg/state", root);
+    assert(ospkg_mkdir_p(pkgdir, 0755) == 0);
+    char txnlog[OSPKG_MAX_PATH];
+    snprintf(txnlog, sizeof(txnlog), "%s/txn.log", pkgdir);
+    write_file_str(txnlog, "op=install\nstate=COMMIT\nname=app\n");
+    assert(run_ospkg_args_v2(root, dry_args, 5) == OSPKG_ERR_RECOVER);
+    assert(lstat(txnlog, &st) == 0);
+    unlink(txnlog);
+    ospkg_rm_rf(pkgdir);
+
+    /* Held lock: dry-run probes read-only and refuses. */
+    char lockdir[OSPKG_MAX_PATH], lockowner[OSPKG_MAX_PATH];
+    snprintf(lockdir, sizeof(lockdir), "%s/var/lib/pkg/lock", root);
+    assert(ospkg_mkdir_p(lockdir, 0755) == 0);
+    snprintf(lockowner, sizeof(lockowner), "%s/owner", lockdir);
+    char owner[128];
+    snprintf(owner, sizeof(owner), "pid=%ld\nboot_id=boot-v2\n", (long)getpid());
+    write_file_str(lockowner, owner);
+    assert(run_ospkg_args_v2(root, dry_args, 5) == OSPKG_ERR_LOCK);
+    ospkg_rm_rf(root);
+
+    /* 3. Install the full valid root set; compare C file tables to fixture. */
+    make_v2_root(root, sizeof(root));
+    const char *install_args[] = {
+        "--local-repo", valid_dir, "install", "init", "busybox", "app"
+    };
+    assert(run_ospkg_args_v2(root, install_args, 6) == OSPKG_OK);
+    ospkg_ctx_init(&ctx, root);
+    ospkg_db_t db;
+    assert(ospkg_db_load(&ctx, &db) == 0);
+    assert(db.format == 2);
+    assert(strcmp(db.target, "x86_64-clang") == 0);
+    assert(strcmp(db.arch, "x86_64") == 0);
+    assert(strcmp(db.platform, "x86_64-uefi") == 0);
+    assert(strcmp(db.abi, "x86_64-sysv") == 0);
+    assert(strcmp(db.snapshot, "fixture-local") == 0);
+    assert(db.count == 4);
+    const ospkg_db_entry_t *de = ospkg_db_find_const(&db, "init");
+    assert(de && strcmp(de->disposition, "protected") == 0);
+    de = ospkg_db_find_const(&db, "busybox");
+    assert(de && strcmp(de->disposition, "explicit") == 0);
+    de = ospkg_db_find_const(&db, "libfoo");
+    assert(de && strcmp(de->disposition, "dependency") == 0);
+    de = ospkg_db_find_const(&db, "app");
+    assert(de && strcmp(de->disposition, "explicit") == 0);
+    ospkg_db_free(&db);
+
+    const char *pkgs[] = { "init", "busybox", "libfoo", "app" };
+    for (size_t i = 0; i < 4; i++) {
+        char got[OSPKG_MAX_PATH], exp[OSPKG_MAX_PATH];
+        snprintf(got, sizeof(got), "%s/var/lib/pkg/files/%s.list", root, pkgs[i]);
+        snprintf(exp, sizeof(exp), "%s/files/%s.list", expected_dir, pkgs[i]);
+        char *gbuf = NULL, *ebuf = NULL;
+        size_t glen = 0, elen = 0;
+        assert(ospkg_read_file_all(got, 65536, &gbuf, &glen) == 0);
+        assert(ospkg_read_file_all(exp, 65536, &ebuf, &elen) == 0);
+        assert(glen == elen);
+        assert(memcmp(gbuf, ebuf, glen) == 0);
+        free(gbuf);
+        free(ebuf);
+    }
+    assert(ospkg_verify_installed(&ctx) == OSPKG_OK);
+    const char *owner_args[] = { "owner", "/etc/app.conf" };
+    const char *files_args[] = { "files", "app" };
+    assert(run_ospkg_args_v2(root, owner_args, 2) == OSPKG_OK);
+    assert(run_ospkg_args_v2(root, files_args, 2) == OSPKG_OK);
+
+    /* verify reports locally modified config. */
+    char conf[OSPKG_MAX_PATH];
+    snprintf(conf, sizeof(conf), "%s/etc/app.conf", root);
+    write_file_str(conf, "changed\n");
+    assert(ospkg_verify_installed(&ctx) == OSPKG_ERR_VERIFY);
+
+    /* owner of unknown path prints nothing and succeeds. */
+    const char *owner_none[] = { "owner", "/not/owned" };
+    assert(run_ospkg_args_v2(root, owner_none, 2) == OSPKG_OK);
+    ospkg_rm_rf(root);
+
+    /* 4. Unregistered existing file is rejected before any write. */
+    make_v2_root(root, sizeof(root));
+    char bin_app[OSPKG_MAX_PATH];
+    snprintf(bin_app, sizeof(bin_app), "%s/bin", root);
+    assert(ospkg_mkdir_p(bin_app, 0755) == 0);
+    snprintf(bin_app, sizeof(bin_app), "%s/bin/app", root);
+    write_file_str(bin_app, "unmanaged");
+    const char *unreg_args[] = { "--local-repo", valid_dir, "install", "app" };
+    assert(run_ospkg_args_v2(root, unreg_args, 4) == OSPKG_ERR_VERIFY);
+    assert_file_bytes_eq(bin_app, "unmanaged");
+    snprintf(probe, sizeof(probe), "%s/lib/libfoo.so", root);
+    assert(lstat(probe, &st) != 0);
+
+    /* A forged residue list with a non-config entry is not trusted. */
+    char files_dir[OSPKG_MAX_PATH], fake_list[OSPKG_MAX_PATH];
+    snprintf(files_dir, sizeof(files_dir), "%s/var/lib/pkg/files", root);
+    assert(ospkg_mkdir_p(files_dir, 0755) == 0);
+    snprintf(fake_list, sizeof(fake_list), "%s/app.list", files_dir);
+    char sha_unmanaged[OSPKG_MAX_SHA256];
+    assert(ospkg_sha256_file(bin_app, sha_unmanaged) == 0);
+    char fake_content[OSPKG_MAX_PATH * 2];
+    snprintf(fake_content, sizeof(fake_content),
+             "# ospkg-files-v2\n"
+             "# format=2 owner=app\n"
+             "file\troot\t/bin/app\tapp\t0644\t%s\t9\t-\tmanaged\n",
+             sha_unmanaged);
+    write_file_str(fake_list, fake_content);
+    assert(run_ospkg_args_v2(root, unreg_args, 4) == OSPKG_ERR_VERIFY);
+    assert_file_bytes_eq(bin_app, "unmanaged");
+    assert(lstat(probe, &st) != 0);
+    ospkg_rm_rf(root);
+}
+
 int main(void)
 {
     test_zstd_lz4_roundtrip();
@@ -647,6 +877,7 @@ int main(void)
     test_index_parsing();
     test_topo_sort();
     test_pkginfo_and_ustar_security();
+    test_v2_fixture_and_lifecycle();
     printf("PASS: test_ospkg_core\n");
     return 0;
 }

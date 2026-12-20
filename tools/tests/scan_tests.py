@@ -77,7 +77,51 @@ ALLOWED_FIELDS = frozenset({
     "kind",
     "entrypoint",
     "profile",
+    "scope",
+    "requires",
+    "subject",
 }) | frozenset(SUITE_FIELDS) | frozenset(OPTIONAL_SUITE_FIELDS)
+
+SCOPE_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+REQUIRE_RE = re.compile(r"^(sysroot|path:[A-Za-z0-9._/-]+|thirdpart:[a-z0-9._-]+|package:[a-z0-9._-]+)$")
+HOST_SCOPE_BY_SUBSYSTEM = {
+    "framework": "core",
+    "test-framework": "core",
+    "libc": "core",
+    "memory": "core",
+    "sched": "core",
+    "fs": "core",
+    "intr": "core",
+    "drivers": "core",
+    "boot": "core",
+    "monitor": "core",
+    "userland": "core",
+    "userland-ldso": "core",
+    "user": "core",
+    "usb": "core",
+    "ipc": "core",
+    "sync": "core",
+    "gui": "gui",
+    "display": "gui",
+    "wm": "gui",
+    "terminal": "gui",
+    "net": "net",
+    "doom": "doom",
+    "ospkg": "ospkg",
+}
+SCOPE_REQUIRES_BY_SCOPE = {
+    "gui": ["path:libgui"],
+    "net": ["path:thirdpart/lwip"],
+    "doom": ["package:doomgeneric", "sysroot"],
+    "ospkg": ["package:mbedtls", "package:zstd", "package:lz4"],
+}
+STATIC_REQUIRES_BY_ENTRYPOINT = {
+    "test-header-object-audit": ["sysroot"],
+    "test-gui-build-audit": ["sysroot"],
+    "test-archive-audit": ["sysroot"],
+    "test-user-canary": ["sysroot"],
+    "test-kernel-runtime-link": ["sysroot"],
+}
 
 _C_BLOCK_RE = re.compile(r"/\*\s*@os01-test\b(.*?)\*/", re.DOTALL)
 _PY_HEADER_RE = re.compile(r"^\s*#\s*@os01-test\s*$")
@@ -318,6 +362,36 @@ def _validate_manifest(raw: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw["timing-note"], str) or not raw["timing-note"].strip():
             raise ManifestError("timing-note must be a non-empty string")
         entry["timing-note"] = raw["timing-note"].strip()
+    if "scope" in raw and raw["scope"] is not None:
+        scope = raw["scope"]
+        if not isinstance(scope, str) or not SCOPE_RE.fullmatch(scope.strip()):
+            raise ManifestError(f"invalid scope {scope!r}; expected a lowercase token")
+        entry["scope"] = scope.strip()
+    if "requires" in raw and raw["requires"] is not None:
+        requires = raw["requires"]
+        if isinstance(requires, str):
+            text = requires.strip()
+            if text in ("", "[]"):
+                requires = []
+            else:
+                if text.startswith("[") and text.endswith("]"):
+                    text = text[1:-1]
+                requires = [part.strip().strip("\"'") for part in text.replace(",", " ").split() if part.strip().strip("\"'")]
+        if not isinstance(requires, list) or any(not isinstance(item, str) or not item.strip() for item in requires):
+            raise ManifestError("requires must be a list of non-empty dependency tokens")
+        normalized: list[str] = []
+        for item in requires:
+            token = item.strip()
+            if not REQUIRE_RE.fullmatch(token):
+                raise ManifestError(f"invalid requires token {token!r}")
+            if token not in normalized:
+                normalized.append(token)
+        entry["requires"] = normalized
+    if "subject" in raw and raw["subject"] is not None:
+        subject = raw["subject"]
+        if not isinstance(subject, str) or not subject.strip():
+            raise ManifestError("subject must be a non-empty string")
+        entry["subject"] = subject.strip()
     return entry
 
 
@@ -338,6 +412,101 @@ def _validate_entry_timing(entry: dict[str, Any], root_path: Path) -> None:
             raise ScanError(
                 f"entry {tid!r} has timing-note={note!r} which does not point to an existing file"
             )
+
+
+def _classify_entry(entry: dict[str, Any]) -> None:
+    """Ensure every catalog entry exposes scope, requires (explicit list) and subject."""
+    entry.setdefault("subject", entry.get("link") or entry.get("source") or entry["id"])
+    if entry.get("layer") == "host":
+        scope = entry.get("scope")
+        if scope is None:
+            subsystem = entry.get("subsystem", "")
+            if subsystem == "ospkg" or entry.get("link") == "ospkg":
+                scope = "ospkg"
+            elif subsystem in HOST_SCOPE_BY_SUBSYSTEM:
+                scope = HOST_SCOPE_BY_SUBSYSTEM[subsystem]
+            else:
+                raise ScanError(f"unclassified host test {entry['id']!r}: unknown subsystem {subsystem!r}")
+            entry["scope"] = scope
+        if "requires" not in entry:
+            entry["requires"] = list(SCOPE_REQUIRES_BY_SCOPE.get(entry["scope"], []))
+    else:
+        if "scope" not in entry:
+            entry["scope"] = entry.get("layer", "general")
+        if "requires" not in entry:
+            requires = []
+            if entry.get("layer") == "static":
+                requires = list(STATIC_REQUIRES_BY_ENTRYPOINT.get(entry.get("entrypoint", ""), []))
+            entry["requires"] = requires
+    scope = entry.get("scope")
+    if not isinstance(scope, str) or not SCOPE_RE.fullmatch(scope):
+        raise ScanError(f"entry {entry.get('id')!r} has invalid scope {scope!r}")
+    requires = entry.get("requires")
+    if not isinstance(requires, list):
+        raise ScanError(f"entry {entry.get('id')!r} requires must be a list")
+    for token in requires:
+        if not isinstance(token, str) or not REQUIRE_RE.fullmatch(token):
+            raise ScanError(f"entry {entry.get('id')!r} has invalid requires token {token!r}")
+    subject = entry.get("subject")
+    if not isinstance(subject, str) or not subject.strip():
+        raise ScanError(f"entry {entry.get('id')!r} is missing a subject")
+
+
+def _host_rulefiles(root_path: Path, host_entries: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Map each host test id to the hosttests/mk files that define its rules."""
+    mk_dir = root_path / "hosttests" / "mk"
+    if not mk_dir.is_dir():
+        return {entry["id"]: [] for entry in host_entries}
+    texts: dict[str, str] = {}
+    for path in sorted(mk_dir.glob("*.mk")):
+        texts[path.name] = path.read_text(encoding="utf-8")
+    definers: dict[str, set[str]] = {}
+    assign_re = re.compile(r"^\s*(?:define\s+)?([A-Za-z_][A-Za-z0-9_-]*)\s*(?::=|\+=|\?=|=)", re.MULTILINE)
+    define_re = re.compile(r"^\s*define\s+([A-Za-z_][A-Za-z0-9_-]*)", re.MULTILINE)
+    for name, text in texts.items():
+        for var in assign_re.findall(text) + define_re.findall(text):
+            definers.setdefault(var, set()).add(name)
+    result: dict[str, list[str]] = {}
+    ref_re = re.compile(r"\$\(([A-Za-z_][A-Za-z0-9_-]*)\)|\$\{([A-Za-z_][A-Za-z0-9_-]*)\}")
+    for entry in host_entries:
+        tid = entry["id"]
+        binaries = entry.get("binaries", [tid])
+        tokens = [tid] + list(binaries)
+        seeds: set[str] = set()
+        for name, text in texts.items():
+            if any(token and re.search(r"(?<![A-Za-z0-9_])" + re.escape(token) + r"(?![A-Za-z0-9_])", text) for token in tokens):
+                seeds.add(name)
+        if entry.get("link"):
+            link = entry["link"]
+            for var in (f"LINK_GROUP_{link}", f"LINK_CFLAGS_{link}", f"LINK_LDFLAGS_{link}"):
+                seeds.update(definers.get(var, set()))
+        if entry.get("mock"):
+            seeds.update(definers.get(f"MOCK_PROFILE_{entry['mock']}", set()))
+        obj_target_re = re.compile(r"^\s*\$\(TEST_BLD\)/([A-Za-z0-9_.-]+\.(?:o|a))\s*:", re.MULTILINE)
+        obj_ref_re = re.compile(r"\$\(TEST_BLD\)/([A-Za-z0-9_.-]+\.(?:o|a))")
+        obj_definers: dict[str, set[str]] = {}
+        for name, text in texts.items():
+            for obj in obj_target_re.findall(text):
+                obj_definers.setdefault(obj, set()).add(name)
+        changed = True
+        while changed:
+            changed = False
+            for name in list(seeds):
+                text = texts.get(name, "")
+                for a, b in ref_re.findall(text):
+                    for extra in definers.get(a or b, set()):
+                        if extra not in seeds:
+                            seeds.add(extra)
+                            changed = True
+                for obj in obj_ref_re.findall(text):
+                    for extra in obj_definers.get(obj, set()):
+                        if extra not in seeds:
+                            seeds.add(extra)
+                            changed = True
+        seeds.discard("registry.mk")
+        seeds.discard("runner.mk")
+        result[tid] = sorted(seeds)
+    return result
 
 
 def parse_manifests(text: str) -> list[dict[str, Any]]:
@@ -473,6 +642,7 @@ GENERATED_REL_PATHS = (
     "mk/generated/test-link-rules.mk",
     "mk/generated/test-dispatch.mk",
     "mk/generated/test-harness-modules.mk",
+    "mk/generated/test-scope.mk",
     "config/test-ci-schedule.json",
 )
 
@@ -528,6 +698,7 @@ def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
     suite_ids = {entry["id"] for entry in merged_entries if entry.get("kind") == "suite"}
     for item in merged_entries:
         _validate_entry_timing(item, root_path)
+        _classify_entry(item)
         if "suite" in item and item["suite"] not in suite_ids:
             raise ScanError(f"{item['source']}: unknown parent suite {item['suite']!r}")
         if "suite" in item and not re.fullmatch(
@@ -658,6 +829,40 @@ def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
         "TEST_HARNESS_MODULES := " + " ".join(harness_mods),
     ]
     _write_if_changed(out_root / "mk" / "generated" / "test-harness-modules.mk", "\n".join(hm_lines) + "\n")
+
+    # 4b. mk/generated/test-scope.mk — per-entry scope/requires/subject and
+    # host rule-file mapping used by the Make selection layer.
+    host_rulefiles = _host_rulefiles(root_path, host_entries)
+    scope_lines = [
+        "# Auto-generated by tools/tests/scan_tests.py — DO NOT EDIT.",
+        "HOST_TEST_ENTRIES :=" + " " + " ".join(sorted(e["id"] for e in host_entries)),
+        "HOST_TEST_SCOPES := " + " ".join(sorted({e["scope"] for e in host_entries})),
+        "HOST_TEST_ALL_BINARIES :=" + " " + " ".join(sorted({b for e in host_entries for b in e.get("binaries", [e["id"]])})),
+        "HOST_TEST_RUNNABLE_BINS :=" + " " + " ".join(sorted({b for e in host_entries if e.get("acceptance", "protocol-or-legacy") != "expected-failure" for b in e.get("binaries", [e["id"]])})),
+    ]
+    for e in sorted(host_entries, key=lambda x: x["id"]):
+        tid = e["id"]
+        bins = e.get("binaries", [tid])
+        scope_lines.append(f"HOST_TEST_SCOPE_{tid} := {e['scope']}")
+        scope_lines.append(f"HOST_TEST_REQUIRES_{tid} := {' '.join(e['requires'])}")
+        scope_lines.append(f"HOST_TEST_SUBJECT_{tid} := {e['subject']}")
+        scope_lines.append(f"HOST_TEST_BINARIES_{tid} := {' '.join(bins)}")
+        for b in bins:
+            scope_lines.append(f"HOST_TEST_ENTRY_OF_BIN_{b} := {tid}")
+        scope_lines.append(f"HOST_TEST_RULEFILES_{tid} := {' '.join(host_rulefiles.get(tid, []))}")
+    static_cases: list[tuple[str, str, list[str]]] = []
+    for e in merged_entries:
+        if e.get("layer") != "static":
+            continue
+        entrypoint = e.get("entrypoint", "")
+        if entrypoint.startswith("test-"):
+            static_cases.append((entrypoint[len("test-"):], entrypoint, list(e.get("requires", []))))
+    static_cases.sort()
+    scope_lines.append("STATIC_CASE_NAMES :=" + " " + " ".join(name for name, _, _ in static_cases))
+    for name, target, requires in static_cases:
+        scope_lines.append(f"STATIC_CASE_TARGET_{name} := {target}")
+        scope_lines.append(f"STATIC_CASE_REQUIRES_{name} := {' '.join(requires)}")
+    _write_if_changed(out_root / "mk" / "generated" / "test-scope.mk", "\n".join(scope_lines) + "\n")
 
     # 5. config/test-ci-schedule.json
     nightly_items: list[dict[str, Any]] = []

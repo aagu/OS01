@@ -1,0 +1,43 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [],
+  "description": "OS01 init and power management commands",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/halt.elf",
+      "mode": "0755",
+      "path": "/bin/halt"
+    },
+    {
+      "from": "artifact/init.elf",
+      "mode": "0755",
+      "path": "/bin/init"
+    },
+    {
+      "from": "artifact/poweroff.elf",
+      "mode": "0755",
+      "path": "/bin/poweroff"
+    },
+    {
+      "from": "artifact/reboot.elf",
+      "mode": "0755",
+      "path": "/bin/reboot"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "init",
+  "protected": true,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "user",
+  "version": "0.1.0"
+}

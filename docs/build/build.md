@@ -27,7 +27,7 @@ make PROFILE=aarch64-clang run-kvm
 make: *** PROFILE='aarch64-clang' lacks capability 'x86-qemu'.  Stop.
 ```
 
-- `disk.img` / `image` 需要 `rootfs`（`x86_64-clang` 和 `aarch64-clang` 均已支持；仅默认 profile 会在仓库根目录写入实体 `disk.img`）。
+- `disk.img` / `image` 需要 `rootfs`（`x86_64-clang` 和 `aarch64-clang` 均已支持；仅默认 profile 且默认镜像集合会在仓库根目录写入实体 `disk.img`）。
 - `kernel` 需要 `kernel`（生成当前 profile 的 `kernel.bin` 或 `kernel.elf`）。
 - `run-kvm` / `run-virtio` / `run-usb` / `debug` / `test-*`（x86 E2E）需要 `x86-qemu`。
 - `run-aarch64-uefi` 需要 `uefi`（`aarch64-clang` 下 `run` 映射到 `run-aarch64-uefi`）。
@@ -201,8 +201,10 @@ make PROFILE=x86_64-clang print-run-paths
 | `build/<profile>/artifacts/kernel.bin` | 内核 |
 | `build/<profile>/artifacts/user/<name>.elf`、`busybox.elf` | 用户程序（variant 时在 `artifacts/user/<variant>/`） |
 | `build/<profile>/artifacts/uefi/BOOTX64.EFI` | EFI 应用 |
-| `build/<profile>/image/disk.img` | 普通磁盘镜像 |
-| `build/<profile>/image/systest/disk.img` 等 | 测试 variant 镜像 |
+| `build/<profile>/image/disk.img` | 默认集合（`base`）普通磁盘镜像 |
+| `build/<profile>/image/sets/<set>/disk.img` | 非默认集合普通磁盘镜像 |
+| `build/<profile>/image/<variant>/disk.img` | 默认集合下的测试 variant 镜像（如 `systest`、`doom-test`） |
+| `build/<profile>/image/sets/<set>/<variant>/disk.img` | 非默认集合下的测试 variant 镜像 |
 | `build/<profile>/sysroot` | 指向当前 generation 的符号链接 |
 | `build/<profile>/sysroot-generations/<id>/` | 不可变 sysroot generation |
 | `build/<profile>/kernel`、`user`、`libc`、`uefi`、`uefi-runtime`、`thirdparty/` | 组件专有中间产物 |
@@ -211,7 +213,32 @@ make PROFILE=x86_64-clang print-run-paths
 | `build/<profile>/host-test` | 宿主测试对象与二进制 |
 | `build/.locks/<profile>/publish` | 发布锁（在 `build/<profile>/` 之外，`clean` 不删除） |
 
-项目根 `kernel.bin` 与 `disk.img` 是默认 profile 产物的**单向兼容副本**（内容保护：内容相同则不覆盖）。
+项目根 `kernel.bin` 与 `disk.img` 是默认 profile、默认镜像集合产物的**单向兼容副本**（内容保护：内容相同则不覆盖）。
+
+### 镜像集合（IMAGE_SET）
+
+自 2026-12-19 起，普通产品镜像按 `config/image-sets/` 中的声明式集合组合，默认集合为 `base`。集合根定义为：
+
+- 默认集合：`build/<profile>/image/`（`IMAGE_SET == IMAGE_SET_DEFAULT`）
+- 非默认集合：`build/<profile>/image/sets/<set>/`（不同集合的镜像、`rootfs.manifest`、`rootfs.next` staging 树和可写测试盘完全隔离）
+
+可用集合：
+
+| 集合 | 根包 | 用途 |
+| --- | --- | --- |
+| `base`（默认） | `base-files`, `init`, `libc`, `busybox`, `ospkg`, `fand` | 最小可启动系统、按需安装；不含 SSH、桌面、SDK、游戏或测试程序 |
+| `compat` | `base` + `dropbear`, `desktop`, `tinycc`, `games`, `apps`, `tests`, `sqlite3`, `dte` | 迁移期完整兼容集合 |
+| `desktop` | `base` + `desktop`（含 `libgui`） | 图形桌面与终端 |
+| `ssh` | `base` + `dropbear` | SSH 维护入口；凭据只在实例盘注入 |
+| `dev` | `base` + `tinycc` | C SDK / 编译器 |
+| `games` | `base` + `games` | 游戏载荷 |
+| `test-gui` / `test-monitor` / `test-driver` / `test-suite` | 对应测试载荷（声明 `allow_test_payload` 或测试根包） | 仅测试场景使用 |
+
+- `IMAGE_SET=<name>` 显式选择集合。未显式设置时，`test-qemu` 套件自动映射：`gfx`/`gui`/`resolution`/`gui-desktop`/`terminal-wm`/`wm` → `test-gui`，`monitor` → `test-monitor`，`driver-model` → `test-driver`，`dynamic-smp-product`（以及 aarch64 `test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=fp|map-shared|dynamic-smp-product`）→ `test-suite`；其余目标使用默认 `base`。显式 `IMAGE_SET` 始终优先于映射。
+- 每个集合选择 `config/inittab.<set>` 作为模板；v2 制镜器只读取其头部注释，实际 `/etc/inittab` 由选中包的 `startup` 声明生成（`base` 在 aarch64 保留 `fand` 板级服务）。
+- 项目根 `disk.img` 仅默认 profile 且默认集合拥有实体兼容副本；显式构建非默认集合时，`disk.img` 是只构建该集合 `disk.img` 的 phony 别名，不会覆盖默认集合并发产物。
+- 清单或包内容变化会使旧 staging 树失效并被拒绝复用；不同集合不共享可写测试盘。
+- 预算门禁：`make PROFILE=x86_64-clang IMAGE_SET=base check-image-budget` 读取 `config/image-budget.json`，检查 `base` 的已用块、已用字节、文件数、inode 与最大事务预留量不超过上限且相对 `compat` 有下降，并确认剩余空间足以完成最大包事务；CI 对 x86_64 与 aarch64 均执行此门禁。
 
 ### 项目结构
 
@@ -380,7 +407,7 @@ make test-monitor-host CASE=file      # 只跑指定子系统的用例
 
 #### QEMU E2E 测试（variant-isolated images）
 
-每个 x86 E2E 目标将其镜像 **variant** 构建到独立目录，并通过 `DISK_IMG` 环境变量对那个精确镜像运行 `qemutests/run_test.py`。Variant 构建**绝不删除或覆盖普通镜像** `build/x86_64-clang/image/disk.img`：variant 构建前后记录普通镜像的 sha256（`image/normal.before` / `image/normal.after`）并比对，因此触碰普通镜像的 variant 构建会大声失败。
+每个 x86 E2E 目标将其镜像 **variant** 构建到独立目录，并通过 `DISK_IMG` 环境变量对那个精确镜像运行 `qemutests/run_test.py`。Variant 构建**绝不删除或覆盖**所属集合的普通镜像（默认集合为 `build/x86_64-clang/image/disk.img`，显式集合为 `build/x86_64-clang/image/sets/<set>/disk.img`）：variant 构建前后记录普通镜像的 sha256（`image/normal.before` / `image/normal.after`）并比对，因此触碰普通镜像的 variant 构建会大声失败。需要桌面、测试或驱动载荷的套件自动选择对应集合（见“镜像集合（IMAGE_SET）”），普通 `phase-0` 等套件使用默认 `base` 集合。
 
 | 目标 | Variant 镜像 | 套件 |
 | --- | --- | --- |
@@ -390,13 +417,13 @@ make test-monitor-host CASE=file      # 只跑指定子系统的用例
 | `make INITTAB_FILE=config/inittab.test test-qemu SUITE=inittab-phase` | `build/<profile>/image/inittab-test/disk.img` | inittab 阶段派发（`INITTAB_FILE=config/inittab.test`） |
 | `make OS01_NETTEST=1 test-qemu SUITE=network` | `build/<profile>/image/nettest/disk.img` | 网络回归（`OS01_NETTEST=1`） |
 | `make ARCH6_FSSTRESS_TEST=1 SMP=4 test-qemu SUITE=arch6-fsstress` | `build/<profile>/image/arch6-fsstress/disk.img` | ARCH-6 四核 FS 并发压测（`ARCH6_FSSTRESS_TEST=1` 且 `SMP=4` 为强制 gate；`QEMU_SMP` 若设置必须同为 4） |
-| `make test-qemu SUITE=gfx` | 普通 `build/<profile>/image/disk.img` | ring-3 gfx / terminal / desktop smoke |
-| `make test-qemu SUITE=resolution` | 普通镜像（每次运行复制为私有副本） | 分辨率切换 surface/session 验收（QMP + `setres`） |
+| `make test-qemu SUITE=gfx` | `build/<profile>/image/sets/test-gui/disk.img`（套件自动映射 `test-gui`） | ring-3 gfx / terminal / desktop smoke |
+| `make test-qemu SUITE=resolution` | `build/<profile>/image/sets/test-gui/disk.img`（每次运行复制为私有副本） | 分辨率切换 surface/session 验收（QMP + `setres`） |
 | `make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution` | `build/<profile>/image/resolution-test/disk.img` | 隔离故障子集（`/dev/fbtest`） |
-| `make test-qemu SUITE=driver-model` | 普通镜像（matrix harness 另建 fault 变体） | 驱动模型矩阵 |
-| `make test-qemu SUITE=monitor` | 普通镜像（`-snapshot` 只读启动，1/2/8 核各自拉 QEMU） | 终端 monitor 1/2/8 核矩阵 + 终端生命周期（q/SIGINT/SIGTERM/`--samples`/EOF）|
+| `make test-qemu SUITE=driver-model` | `build/<profile>/image/sets/test-driver/disk.img`（套件自动映射 `test-driver`；matrix harness 另建 fault 变体） | 驱动模型矩阵 |
+| `make test-qemu SUITE=monitor` | `build/<profile>/image/sets/test-monitor/disk.img`（套件自动映射 `test-monitor`；`-snapshot` 只读启动，1/2/8 核各自拉 QEMU） | 终端 monitor 1/2/8 核矩阵 + 终端生命周期（q/SIGINT/SIGTERM/`--samples`/EOF）|
 | `make test-qemu SUITE=terminal-present` | 隔离变体镜像 `build/<profile>/image/terminal-present/disk.img`（套件自带 `TERM_PRESENT_TEST=1` → `USER_DEBUG=1`，普通镜像串口保持干净） | Task 6 聚焦 QEMU 套件：GFX_PRESENT_RECT 像素正确性（QMP 截图）+ terminal 内 monitor ≥30 s 稳态字节/ns/窗口门控，对照 Task-3 baseline manifest；可通过 `TERMINAL_PRESENT_BASELINE_LOG` 覆盖 baseline 路径（默认 `qemutests/baselines/terminal-present/serial.log`，仓库内持久副本；原始 /tmp 证据已丢失）|
-| `make test-qemu SUITE=gui` | 普通镜像（`-snapshot` 只读启动，1/2 核各自拉 QEMU） | GUI-1 LVGL 平台后端与故障注入验收（SMP 1/2 矩阵；boot、smoke、normal_exit、wait_quit、busy_owner、killed_owner、fatal_owner） |
+| `make test-qemu SUITE=gui` | `build/<profile>/image/sets/test-gui/disk.img`（套件自动映射 `test-gui`；`-snapshot` 只读启动，1/2 核各自拉 QEMU） | GUI-1 LVGL 平台后端与故障注入验收（SMP 1/2 矩阵；boot、smoke、normal_exit、wait_quit、busy_owner、killed_owner、fatal_owner） |
 | `make DOOM_TEST=1 test-qemu SUITE=doom` | 隔离变体镜像 `build/<profile>/image/doom-test/disk.img`（`DOOM_TEST=1`） | Doom SMP=1/2 QEMU 集成套件（真实按键注入、截图、生命周期与状态观测） |
 | `make test-qemu SUITE=intr-x86` | 隔离故障变体镜像 `build/<profile>/image/intr-x86-fault-{bp,nmi,trace-read,trace-bad-fp}/disk.img`（套件自建，普通镜像不受影响） | x86_64 破坏性中断入口与异常回溯验收：内核 `#BP`（`int3`）、QMP `inject-nmi` 真实硬件 NMI、受保护帧读取修复（`trace-read`）与坏 FP 截断 3 帧回溯（`trace-bad-fp`）。每个用例单核启动、各自编译自己的 kernel/image 变体（选择器 `X86_INTR_FAULT_TEST=bp\|nmi\|trace-read\|trace-bad-fp`），判定只看 guest 串口里的完整原始 fatal 诊断（`do_int3(3)` / `do_nmi(2)` / 3 帧回溯与 `End Kernel Stack Backtrace`）+ ≥1 s 观察窗口；`#BP` 的保存 RIP 必须等于从**变体 ELF** 解析出的续执行标签 `x86_intr_fault_bp_resume`（绝不硬编码）。超时/静默/正常完成都不算通过。运行器：`qemutests/x86_intr_fault.py`（归档在 `build/<profile>/logs/tests/intr-x86/`） |
 | `make test-qemu SUITE=boot-lifecycle` | normal 组用普通镜像只读（`-snapshot`），故障组各自隔离 `build/<profile>/image/boot-lifecycle-<case>/disk.img`（套件自建，普通镜像 hash 前后受 cmp 校验） | BOOT-1 CPU 生命周期 8 组矩阵（串行）：normal 1/2/4/8、delay-online 2/4、no-online 2、no-scheduler 2。选择器 `X86_SMP_BOOT_TEST=none\|delay-online\|no-online\|no-scheduler`（经 `KERNEL_EXTRA_CFLAGS` 送达 smp.c 的注入宏；正常构建零注入）。判定只看 guest 串口：`[boot-1] ready/complete`（normal）或唯一 `[boot-1] FATAL cpu=1 stage=<online\|scheduler>`（fatal），≥1 s 观察窗口，runner 自行停止 QEMU，超时/静默/QEMU 自退一律 FAIL。运行器：`qemutests/boot_lifecycle.py`（归档在 `build/<profile>/logs/tests/boot-lifecycle/`）。每 case 90 s 是单次 QEMU 上限，不是矩阵预算 |
@@ -826,6 +853,8 @@ x86_64 的 `make test-static` 和 AArch64 的
 | `QEMU_RNG_ARGS` / `QEMU_COMMON_ARGS` | `mk/components/run.mk` | 共享 RNG、memory、display 和 serial 参数 |
 | `TEST_QEMU_FLAVOR_<suite>` / `TEST_QEMU_IMG_<suite>` | `mk/generated/test-dispatch.mk`（生成物） | `test-qemu` per-SUITE 查找（Make 变量，不是 shell 变量） |
 | `TEST_QEMU_DELEGATED_SUITES` / `TEST_QEMU_SKIP_HASH_SUITES` | `mk/components/test-qemu.mk` | `test-qemu` 子目标委托套件集合与跳过 normal-image sha256 守卫的套件集合 |
+| `IMAGE_SET` / `IMAGE_SET_DEFAULT` / `IMAGE_SET_ROOT` | `mk/project.mk`、`mk/components/image.mk` | 镜像集合选择（默认 `base`）、集合默认值与按集合隔离的镜像根目录；`print-image-set` 可打印解析结果 |
+| `check-image-budget` | `mk/components/image.mk`、`tools/pkg/image_budget.py` | `config/image-budget.json` 的存储/事务预留预算门禁（CI 双架构执行） |
 | `HOST_PASSTHROUGH_TARGETS` | `mk/components/test-host.mk` | 表驱动生成的单一 `hosttests` 转发目标列表 |
 | `X86_CONTRACT_MODES` / `AARCH64_CONTRACT_MODES` | `mk/components/run.mk` | `test-contract` |
 | `_test-contract-prep-x86` / `_test-contract-prep-aarch64` (private) | `mk/components/run.mk` | per-PROFILE pre-build 步骤（拆开使 `+env` 位于 recipe 行位置） |
@@ -841,7 +870,10 @@ x86_64 的 `make test-static` 和 AArch64 的
 make                                # 默认 profile 完整构建
 make kernel.bin                     # 默认 profile 内核
 make lib user                       # 默认 profile 库与用户程序
-make image                          # 当前 profile 磁盘镜像
+make image                          # 当前 profile 默认 base 集合磁盘镜像
+make IMAGE_SET=desktop image        # 非默认集合 → build/<profile>/image/sets/desktop/disk.img
+make PROFILE=x86_64-clang IMAGE_SET=base check-image-budget
+make PROFILE=x86_64-clang print-image-set
 make clean                          # 清理
 
 # 运行与调试
@@ -895,6 +927,7 @@ make PROFILE=aarch64-clang aarch64-uefi-kernel  # aarch64 内核 ELF
 | Flag/变量 | 用途 |
 | --- | --- |
 | `PROFILE=<name>` | 选择 profile（默认 `x86_64-clang`） |
+| `IMAGE_SET=<name>` | 选择镜像集合（默认 `base`；`compat`、`desktop`、`ssh`、`dev`、`games`、`test-*` 等；显式值优先于套件自动映射） |
 | `SUITE=<name>` | `test-qemu` 的 variant（`phase-0`、`systest`、`inittab-phase`、`network`、`gfx`、`resolution`、`driver-model`、`monitor`、`terminal-present`、`gui`、`doom`） |
 | `USB_BOOT_CASE=<name>` | `test-qemu-usb-boot` 的 case（`readonly` / `dual` / `ahci` / `persistence` / `superspeed` / `hub` / `firmware`，默认 `readonly`；`firmware` 是过期的预期失败断言，仅可显式 opt-in） |
 | `MODE=<name>` | `test-aarch64` 的 variant（`smp`、`no-ack`、`gic-spi`、`sync-fault`、`serror`、`exception-trace`、`m3-probe`、`sched`、`sched-ap`、`sched-wake`、`sched-tick`、`m1-*`） |

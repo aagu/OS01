@@ -44,12 +44,16 @@ covered by Craton's license:
 
 | Component | License | Form |
 |---|---|---|
-| busybox 1.36.1 | GPL-2.0-only | submodule (`thirdpart/busybox-1.36.1`) |
-| doomgeneric | GPL-2.0 | submodule (`thirdpart/doomgeneric`) |
+| busybox 1.36.1 | GPL-2.0-only | external package (`config/packages/external.json`, built by `os01-packages`) |
+| doomgeneric | GPL-2.0 | locked build-input package (`config/packages.lock`) |
 | lwIP | BSD-3-Clause | submodule (`thirdpart/lwip`) |
-| mbedtls | Apache-2.0 OR GPL-2.0-or-later | submodule (`thirdpart/mbedtls`) |
+| mbedtls | Apache-2.0 OR GPL-2.0-or-later | locked build-input package (`config/packages.lock`) |
 | posix-uefi | MIT | submodule (`thirdpart/posix-uefi`) |
 | musl algorithms (floatscan/strtod) | MIT | pinned archive (`thirdpart/musl-libc-algorithms/`, manifest records provenance + SHA256) |
+
+sqlite3, dte, dropbear, zstd, lz4 and tinycc are likewise external packages
+pinned by `config/packages.lock` and built from the separate
+`os01-packages` recipe repository.
 
 Note on distribution: `disk.img` ships BusyBox/doomgeneric binaries next to the
 Craton kernel — they are separate programs (mere aggregation), each remaining

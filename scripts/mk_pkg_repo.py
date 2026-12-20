@@ -5,11 +5,20 @@ import argparse
 import gzip
 import hashlib
 import io
+import json
+import os
 import shutil
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.pkg import native, v2  # noqa: E402
+from tools.pkg.v2 import FormatError, MissingOutputError  # noqa: E402
 
 
 COMPRESSION_EXT = {
@@ -221,6 +230,273 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str,
     print(f"[mk_pkg_repo] wrote {len(records)} {compression} package(s) to {index_path}")
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_lock_metadata(path: Path | None, profile: str) -> dict:
+    if path is None:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise MissingOutputError(f"cannot read lock {path}: {exc}") from exc
+    if not isinstance(data, dict) or data.get("format") != 2:
+        raise MissingOutputError(f"unsupported lock format in {path}")
+    targets = data.get("targets")
+    if not isinstance(targets, dict) or profile not in targets:
+        raise MissingOutputError(f"lock {path} has no target {profile!r}")
+    return targets[profile]
+
+
+def _external_package(
+    name: str,
+    desc: dict,
+    *,
+    target: dict[str, str],
+    build_dir: Path,
+    compression: str,
+    compressor: Path | None,
+    lock_meta: dict,
+) -> tuple[bytes, dict]:
+    entry = desc["entry"]
+    pkg_name = desc["package"]
+    version = entry.get("version")
+    revision = entry.get("revision")
+    locked = (lock_meta.get("packages") or {}).get(pkg_name)
+    if locked is not None:
+        if version is None:
+            version = locked.get("version")
+        if revision is None:
+            revision = locked.get("revision")
+        if version != locked.get("version") or revision != locked.get("revision"):
+            raise MissingOutputError(
+                f"external package {name!r} identity {version} rev {revision} "
+                f"does not match lock {locked.get('version')} rev {locked.get('revision')}"
+            )
+    if not isinstance(version, str) or not version:
+        raise MissingOutputError(
+            f"external package {name!r} has no version (declare it in external.json or lock)"
+        )
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision <= 0:
+        raise MissingOutputError(
+            f"external package {name!r} has invalid revision {revision!r}"
+        )
+    stage_name = entry.get("stage", entry.get("output", name))
+    if locked is not None:
+        if locked.get("publish", True) is False:
+            raise MissingOutputError(
+                f"external package {name!r} maps to non-publishable locked package {pkg_name!r}"
+            )
+        locked_outputs = locked.get("outputs") or {}
+        output_meta = locked_outputs.get(str(stage_name))
+        if output_meta is None:
+            raise MissingOutputError(
+                f"external package {name!r} stage {stage_name!r} is not a locked output of {pkg_name!r}"
+            )
+        domain = output_meta.get("domain", "target")
+        if domain != "target":
+            raise MissingOutputError(
+                f"external package {name!r} selected non-target output {pkg_name}:{stage_name} (domain {domain!r})"
+            )
+    stage_root = build_dir / "pkg" / "packages" / pkg_name / str(stage_name)
+    if not stage_root.is_dir():
+        raise MissingOutputError(
+            f"external package {name!r} declared output stage is missing: {stage_root}"
+        )
+    files: list[dict] = []
+    for path in sorted(stage_root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(stage_root).as_posix()
+        dest = "/" + rel
+        mode = path.stat().st_mode & 0o7777
+        files.append({"path": dest, "data": path.read_bytes(), "mode": mode})
+    if not files:
+        raise MissingOutputError(
+            f"external package {name!r} declared output stage is empty: {stage_root}"
+        )
+    pkg = {
+        "name": name,
+        "version": version,
+        "revision": revision,
+        "domain": entry.get("domain", "runtime"),
+        "arch": target["arch"],
+        "platform": "any",
+        "abi": target["abi"],
+        "type": entry.get("type", "user"),
+        "reboot_required": bool(entry.get("reboot_required", False)),
+        "deps": list(entry.get("depends", [])),
+        "conflicts": list(entry.get("conflicts", [])),
+        "description": entry.get("description", f"{name} (external recipe output)"),
+        "license": entry.get("license"),
+        "protected": bool(entry.get("protected", False)),
+        "test_only": bool(entry.get("test_only", False)),
+        "license_files": list(entry.get("license_files", [])),
+        "config_files": list(entry.get("config_files", [])),
+        "instance_dirs": list(entry.get("instance_dirs", [])),
+        "services": list(entry.get("services", [])),
+        "startup": list(entry.get("startup", [])),
+        "applets": list(entry.get("applets", [])),
+    }
+    links = list(entry.get("links", []))
+    return v2.build_package_archive(
+        pkg, files, links, compression=compression, compressor=compressor,
+        build_dir=build_dir,
+    )
+
+
+def _native_package(
+    name: str,
+    recipe: dict,
+    *,
+    target: dict[str, str],
+    ctx: dict[str, Path],
+    compression: str,
+    compressor: Path | None,
+    build_dir: Path,
+    lock_meta: dict,
+) -> tuple[bytes, dict]:
+    locked = (lock_meta.get("packages") or {}).get(name)
+    if locked is not None:
+        if recipe["version"] != locked.get("version") or recipe["revision"] != locked.get("revision"):
+            raise MissingOutputError(
+                f"native package {name!r} identity {recipe['version']} rev {recipe['revision']} "
+                f"does not match lock {locked.get('version')} rev {locked.get('revision')}"
+            )
+    files: list[dict] = []
+    for spec in native.recipe_files_for_arch(recipe, target["arch"]):
+        token = spec["from"]
+        try:
+            src = native.resolve_source_token(token, ctx)
+        except native.NativeError as exc:
+            raise MissingOutputError(f"package {name!r} ({token}): {exc}") from exc
+        if not src.is_file():
+            raise MissingOutputError(
+                f"package {name!r} declared output {token!r} is missing: {src}"
+            )
+        files.append({
+            "path": spec["path"],
+            "data": src.read_bytes(),
+            "mode": spec["mode"],
+        })
+    if not files:
+        raise MissingOutputError(
+            f"package {name!r} has no files for architecture {target['arch']}"
+        )
+    links = [
+        {"path": spec["path"], "target": spec["target"]}
+        for spec in native.recipe_links_for_arch(recipe, target["arch"])
+    ]
+    pkg = native.recipe_pkginfo(recipe, target["arch"], target["abi"], target["platform"])
+    return v2.build_package_archive(
+        pkg, files, links, compression=compression, compressor=compressor,
+        build_dir=build_dir,
+    )
+
+
+def build_repo_v2(args: argparse.Namespace) -> int:
+    if not args.profile or not args.abi or not args.image_set:
+        raise MissingOutputError(
+            "format 2 requires --profile, --abi and --set selection inputs"
+        )
+    build_dir = Path(args.build_dir)
+    artifact_dir = Path(args.artifact_dir) if args.artifact_dir else build_dir / "artifacts" / "user"
+    sysroot = Path(args.sysroot) if args.sysroot else build_dir / "sysroot"
+    source_root = Path(args.source_root) if args.source_root else ROOT
+    recipes_dir = Path(args.recipes_dir) if args.recipes_dir else ROOT / "config" / "packages"
+    external_path = (
+        Path(args.external_config)
+        if args.external_config
+        else ROOT / "config" / "packages" / "external.json"
+    )
+    set_dir = Path(args.set_dir) if args.set_dir else ROOT / "config" / "image-sets"
+    target = {
+        "profile": args.profile,
+        "arch": args.arch,
+        "platform": args.platform,
+        "abi": args.abi,
+    }
+    lock_meta = _load_lock_metadata(Path(args.lock) if args.lock else None, args.profile)
+    snapshot = args.snapshot or lock_meta.get("snapshot") or "local-v2"
+    channel = args.channel or lock_meta.get("channel") or "local"
+    if not str(snapshot).startswith("local-"):
+        raise MissingOutputError(
+            f"local v2 snapshot must start with 'local-' (got {snapshot!r})"
+        )
+    if channel != "local":
+        raise MissingOutputError("local v2 repository only supports channel=local")
+
+    recipes = native.load_native_recipes(recipes_dir)
+    external = native.load_external_config(external_path)
+    roots = native.load_set_roots(args.image_set, set_dir)
+    available = native.available_packages(recipes, external, args.arch)
+    selected = native.select_closure(roots, available)
+    ctx = {
+        "artifact_dir": artifact_dir,
+        "sysroot": sysroot,
+        "source_root": source_root,
+        "build_dir": build_dir,
+    }
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.parent / (out.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
+    obj_dir = tmp / "objects" / "sha256"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    records: list[dict] = []
+    try:
+        for name in selected:
+            desc = available[name]
+            if desc["kind"] == "native":
+                archive, record = _native_package(
+                    name, desc["recipe"], target=target, ctx=ctx,
+                    compression=args.compression,
+                    compressor=args.compressor, build_dir=build_dir,
+                    lock_meta=lock_meta,
+                )
+            else:
+                archive, record = _external_package(
+                    name, desc, target=target, build_dir=build_dir,
+                    compression=args.compression,
+                    compressor=args.compressor, lock_meta=lock_meta,
+                )
+            (obj_dir / record["sha256"]).write_bytes(archive)
+            records.append(record)
+        meta = {
+            "format": "2",
+            "snapshot": str(snapshot),
+            "channel": channel,
+            "target": args.profile,
+            "arch": args.arch,
+            "platform": args.platform,
+            "abi": args.abi,
+        }
+        index_bytes = v2.write_index_v2(records, meta)
+        (tmp / "INDEX.v2").write_bytes(index_bytes)
+        v2.write_release(tmp, index_bytes=index_bytes, meta=meta)
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    if out.exists():
+        if out.is_dir():
+            shutil.rmtree(out)
+        else:
+            out.unlink()
+    os.replace(tmp, out)
+    print(
+        f"[mk_pkg_repo] wrote {len(records)} v2 package(s) for set {args.image_set} "
+        f"to {out / 'INDEX.v2'}"
+    )
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build ospkg static HTTP repository")
     ap.add_argument("--build-dir", required=True, type=Path)
@@ -231,7 +507,27 @@ def main() -> int:
     ap.add_argument("--compressor", default=None, type=Path,
                     help="Path to host ospkg-compress binary")
     ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--format", type=int, default=1, choices=[1, 2])
+    ap.add_argument("--profile", default=None)
+    ap.add_argument("--abi", default=None)
+    ap.add_argument("--artifact-dir", type=Path, default=None)
+    ap.add_argument("--sysroot", type=Path, default=None)
+    ap.add_argument("--source-root", type=Path, default=None)
+    ap.add_argument("--recipes-dir", type=Path, default=None)
+    ap.add_argument("--external-config", type=Path, default=None)
+    ap.add_argument("--set-dir", type=Path, default=None)
+    ap.add_argument("--set", dest="image_set", default=None)
+    ap.add_argument("--lock", type=Path, default=None)
+    ap.add_argument("--snapshot", default=None)
+    ap.add_argument("--channel", default=None)
     args = ap.parse_args()
+
+    if args.format == 2:
+        try:
+            return build_repo_v2(args)
+        except (MissingOutputError, native.NativeError, FormatError, OSError, ValueError) as exc:
+            print(f"[mk_pkg_repo] ERROR: {exc}", file=sys.stderr)
+            return 1
 
     build_repo(
         args.build_dir, args.arch, args.platform, args.version, args.output,

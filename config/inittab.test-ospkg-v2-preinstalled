@@ -1,0 +1,7 @@
+# OS01 /etc/inittab
+# Format: id:action:process
+# Actions: sysinit, wait, once, respawn, askfirst
+
+# ospkg v2 preinstalled E2E image (sentinel sysinit + busybox ash tty).
+ospkg-v2-sentinel:sysinit:/bin/busybox sh /usr/share/ospkg-v2/sentinel.sh
+tty1:respawn:/bin/busybox ash

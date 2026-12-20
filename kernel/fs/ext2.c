@@ -1746,10 +1746,11 @@ static __attribute__((noinline)) int ext2_vfs_truncate(struct vfs_node *node, ui
 }
 
 // ── VFS create (regular file) ──────────────────────────
-static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_node *dir, const char *name)
+static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_node *dir, const char *name, uint32_t mode)
 {
     if (!dir || !dir->mount || !name || (dir->node_flags & VFS_NODE_ORPHANED)) return NULL;
     ext2_fs_t *fs = (ext2_fs_t *)dir->mount->fs_data;
+    uint32_t create_mode = EXT2_S_IFREG | (mode & 07777u);
 
     // Pre-allocate vfs_node_t and name outside fs->lock
     vfs_node_t *node = calloc(1, sizeof(vfs_node_t));
@@ -1778,7 +1779,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_nod
         return NULL;  // already exists
     }
 
-    uint32_t new_ino = alloc_inode(fs, EXT2_S_IFREG | 0644);
+    uint32_t new_ino = alloc_inode(fs, create_mode);
     if (new_ino == 0) {
         ext2_unlock(fs);
         kfree(node->name);
@@ -1800,7 +1801,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_nod
     node->i_ops = dir->i_ops;
     node->f_ops = dir->f_ops;
     node->ino = new_ino;
-    node->mode = EXT2_S_IFREG | 0644;
+    node->mode = create_mode;
     node->nlink = 1;
     node->parent = vfs_node_get(dir);
     node->fs_data = (void *)(uintptr_t)new_ino;

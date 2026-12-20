@@ -1,6 +1,6 @@
 # ── Sysroot generation publisher — the single writer ─────────────
 # (spec: mk/components/sysroot.mk). Consumes the component staging trees
-# (kernel-headers, libc, mbedtls, compat-libs) and assembles an immutable
+# (kernel-headers, libc, external library stages, compat-libs) and assembles an immutable
 # generation under $(SYSROOT_GENERATIONS_DIR)/<id>, then atomically re-points
 # the $(SYSROOT) symlink at it. NO other module writes into a generation or
 # the sysroot: component installs only ever write $(STAGING_DIR)/<component>.
@@ -12,6 +12,13 @@ ifeq ($(filter userland,$(PROFILE_CAPABILITIES)),userland)
 
 STAMPS_DIR   := $(BUILD_DIR)/stamps
 RECEIPTS_DIR := $(BUILD_DIR)/receipts
+
+# Minimal target SDK inputs: only the target headers and libc runtime.  The
+# pkg-sdk entry point in packages.mk consumes these stamps without building or
+# publishing the full sysroot.
+SDK_INSTALL_STAMPS := $(STAMPS_DIR)/kernel-headers-install.stamp $(STAMPS_DIR)/libc-install.stamp
+.PHONY: sysroot-sdk-stamps
+sysroot-sdk-stamps: $(SDK_INSTALL_STAMPS)
 
 # Stage set + libc arch.  Profiles may trim the stage list (the aarch64
 # sysroot stages only kernel-headers/libc/compat-libs — no libgfx/libgui/
@@ -113,11 +120,11 @@ $(STAMPS_DIR)/libgfx-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
 	$(call staging_stamp_tail,libgfx,libgfx,install,)
 
 # ── libwm staging (GUI-5b) ───────────────────────────────────────
-$(STAMPS_DIR)/libwm-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+$(STAMPS_DIR)/libwm-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR)/lz4-install.stamp FORCE
 	@mkdir -p $(dir $@) $(RECEIPTS_DIR)
 	@in_key=$$( { \
 	  find $(OS01_ROOT)/libwm -type f -exec sha256sum {} + 2>/dev/null | sort; \
-	  sha256sum $(OS01_ROOT)/thirdpart/lz4/lib/lz4.c 2>/dev/null; \
+	  if [ -f "$(STAGING_DIR)/lz4/usr/include/lz4/lz4.c" ]; then sha256sum "$(STAGING_DIR)/lz4/usr/include/lz4/lz4.c"; fi; \
 	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
 	  printf 'toolchain: %s\n' "$$($(CLANG) --version 2>/dev/null | head -1)"; \
 	  printf 'launcher: %s\n' "$(COMPILER_LAUNCHER)"; \
@@ -142,312 +149,74 @@ $(STAMPS_DIR)/gui-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
 	} | sha256sum | cut -d' ' -f1 ); \
 	$(call staging_stamp_tail,gui,libgui,install,)
 
-# ── mbedTLS adapter (R7, Task B1) ──────────────────────────────────
-# No shared /tmp, no writes into the submodule, no final-sysroot writes.
-# The FORCE-checked recipe computes the input digest (the mbedtls sources, the
-# config overlay, staging libc headers, compiler identity and flags), and
-# only re-copies / re-compiles when it differs from the receipt beside the stamp.
-# The private copy lives in $(BUILD_DIR)/thirdparty/mbedtls, objects only in
-# $(BUILD_DIR)/thirdparty/mbedtls-build, and the result stages into
-# staging/mbedtls/ with a manifest and receipt.
-include $(OS01_ROOT)/config/mbedtls-sources.mk
-
-MBEDTLS_PRIVATE   := $(BUILD_DIR)/thirdparty/mbedtls
-MBEDTLS_BUILD_DIR := $(BUILD_DIR)/thirdparty/mbedtls-build
-MBEDTLS_STAGING   := $(STAGING_DIR)/mbedtls
-MBEDTLS_CC_FLAGS  := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
-                     -g -ffreestanding -fno-stack-protector \
-                     $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone) \
-                     -I$(MBEDTLS_PRIVATE)/include -I$(MBEDTLS_PRIVATE)/library \
-                     -DMBEDTLS_USER_CONFIG_FILE='<mbedtls/os01_mbedtls_config.h>'
-
-# Ordered AFTER the libc staging stamp: the mbedTLS compile consumes the libc
-# headers (--sysroot=$(STAGING_DIR)/libc), so under -j the libc include tree
-# must be complete before any mbedTLS file compiles.
-$(STAMPS_DIR)/mbedtls-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+# ── mbedTLS / zstd / lz4 adapters: locked external target outputs ──
+# Target libraries and headers are imported from the materialized external
+# package stages.  Host outputs are never used here: the lock records the
+# target/host domain and P rejects swapped outputs.
+define import_locked_stage
 	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
-	@digest=$$( { cd $(OS01_ROOT) && \
-	  for s in $(MBEDTLS_SOURCES); do \
-	    sha256sum "thirdpart/mbedtls/library/$$s"; \
-	  done; \
-	  sha256sum config/mbedtls_config.h; \
-	  if [ -f libc/network/entropy.c ]; then sha256sum libc/network/entropy.c; fi; \
-	  if [ -d $(STAGING_DIR)/libc/usr/include ]; then \
-	    find $(STAGING_DIR)/libc/usr/include -type f -exec sha256sum {} + 2>/dev/null | sort; \
-	  fi; \
-	  printf 'compiler: %s\n' "$(TARGET_CC)"; \
-	  printf 'toolchain: %s\n' "$$($(TARGET_CC) --version 2>/dev/null | head -1)"; \
-	  printf 'flags: %s\n' "$(MBEDTLS_CC_FLAGS)"; \
-	  printf 'ar: %s\n' "$$($(LLVM_AR) --version 2>/dev/null | head -1)"; \
-	} | sha256sum | cut -d' ' -f1 ); \
-	old=""; \
-	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
-	if [ "$$digest" != "$$old" ] || [ ! -d "$(MBEDTLS_STAGING)" ]; then \
-	  echo "  [mbedtls] input changed, rebuilding staging"; \
-	  printf '%s\n' "$$digest" > "$(RECEIPTS_DIR)/mbedtls.input.digest"; \
-	  rm -rf $(MBEDTLS_PRIVATE) $(MBEDTLS_BUILD_DIR) $(MBEDTLS_STAGING).tmp; \
-	  mkdir -p $(MBEDTLS_PRIVATE) $(MBEDTLS_BUILD_DIR) $(MBEDTLS_STAGING).tmp/usr/lib $(MBEDTLS_STAGING).tmp/usr/include; \
-	  cp -a $(OS01_ROOT)/thirdpart/mbedtls/. $(MBEDTLS_PRIVATE)/; \
-	  [ -d "$(MBEDTLS_PRIVATE)/library" ] || { echo "ERROR: private mbedtls copy incomplete"; exit 1; }; \
-	  mkdir -p $(MBEDTLS_PRIVATE)/include/mbedtls; \
-	  cp $(OS01_ROOT)/config/mbedtls_config.h $(MBEDTLS_PRIVATE)/include/mbedtls/os01_mbedtls_config.h; \
-	  set -e; \
-	  mbedtls_jobs=$$(nproc 2>/dev/null || echo 1); \
-	  pids=""; \
-	  running=0; \
-	  for src_file in $(MBEDTLS_SOURCES); do \
-	    src="$(MBEDTLS_PRIVATE)/library/$$src_file"; \
-	    name=$$(basename "$$src_file" .c); \
-	    $(TARGET_CC) $(MBEDTLS_CC_FLAGS) -c "$$src" -o "$(MBEDTLS_BUILD_DIR)/$$name.o" & \
-	    pids="$$pids $$!"; \
-	    running=$$((running + 1)); \
-	    if [ "$$running" -ge "$$mbedtls_jobs" ]; then \
-	      for pid in $$pids; do \
-	        if ! wait "$$pid"; then \
-	          echo "  [mbedtls] ERROR: compilation failed" >&2; \
-	          rm -rf $(MBEDTLS_STAGING).tmp; \
-	          exit 1; \
-	        fi; \
-	      done; \
-	      pids=""; \
-	      running=0; \
-	    fi; \
-	  done; \
-	  for pid in $$pids; do \
-	    if ! wait "$$pid"; then \
-	      echo "  [mbedtls] ERROR: compilation failed" >&2; \
-	      rm -rf $(MBEDTLS_STAGING).tmp; \
-	      exit 1; \
-	    fi; \
-	  done; \
-	  if [ -f $(OS01_ROOT)/libc/network/entropy.c ]; then \
-	    if ! $(TARGET_CC) $(MBEDTLS_CC_FLAGS) -c $(OS01_ROOT)/libc/network/entropy.c \
-	        -o $(MBEDTLS_BUILD_DIR)/os01_entropy.o; then \
-	      echo "  [mbedtls] ERROR: failed to compile entropy.c" >&2; \
-	      rm -rf $(MBEDTLS_STAGING).tmp; \
-	      exit 1; \
-	    fi; \
-	  fi; \
-	  $(LLVM_AR) rcs $(MBEDTLS_STAGING).tmp/usr/lib/libmbedtls.a $(MBEDTLS_BUILD_DIR)/*.o; \
-	  cp -R --preserve=timestamps $(MBEDTLS_PRIVATE)/include/mbedtls $(MBEDTLS_STAGING).tmp/usr/include/; \
-	  find $(MBEDTLS_STAGING).tmp -type f ! -name manifest | sed 's|^$(MBEDTLS_STAGING).tmp/||' | sort > $(MBEDTLS_STAGING).tmp/manifest; \
-	  rm -rf $(MBEDTLS_STAGING); \
-	  mv $(MBEDTLS_STAGING).tmp $(MBEDTLS_STAGING); \
+	@src="$(PKG_PKG_ROOT)/$(1)/$(2)/usr"; \
+	test -d "$$src" || { echo "ERROR: missing materialized $(1):$(2) at $$src" >&2; exit 1; }; \
+	test -f "$$src/lib/$(3)" || { echo "ERROR: missing materialized target library $(1):$(2)/usr/lib/$(3)" >&2; exit 1; }; \
+	digest=$$( find "$$src" -type f -exec sha256sum {} + | sort | sha256sum | cut -d' ' -f1 ); \
+	old=""; if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
+	if [ "$$digest" != "$$old" ] || [ ! -d "$(STAGING_DIR)/$(1)" ]; then \
+	  echo "  [$(1)] importing external $(2) into staging"; \
+	  rm -rf "$(STAGING_DIR)/$(1)".tmp; mkdir -p "$(STAGING_DIR)/$(1)".tmp; \
+	  cp -R "$$src" "$(STAGING_DIR)/$(1)".tmp/; \
+	  find "$(STAGING_DIR)/$(1)".tmp -type f ! -name manifest | sed 's|^$(STAGING_DIR)/$(1).tmp/||' | sort > "$(STAGING_DIR)/$(1)".tmp/manifest; \
+	  rm -rf "$(STAGING_DIR)/$(1)"; \
+	  mv "$(STAGING_DIR)/$(1)".tmp "$(STAGING_DIR)/$(1)"; \
 	  printf '%s\n' "$$digest" > "$@.receipt"; \
 	  touch "$@"; \
 	else \
-	  echo "  [mbedtls] input unchanged"; \
+	  echo "  [$(1)] external $(2) staging unchanged"; \
 	fi
+endef
+
+$(STAMPS_DIR)/mbedtls-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/mbedtls.stamp FORCE
+	$(call import_locked_stage,mbedtls,mbedtls-dev,libmbedtls.a)
+
+$(STAMPS_DIR)/zstd-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/zstd.stamp FORCE
+	$(call import_locked_stage,zstd,zstd-dev,libzstd.a)
+
+$(STAMPS_DIR)/lz4-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/lz4.stamp FORCE
+	$(call import_locked_stage,lz4,lz4-dev,liblz4.a)
 
 
-# ── zstd adapter (v1.5.7) ─────────────────────────────────────────
-# Static libzstd.a staged into $(STAGING_DIR)/zstd with content-gated input
-# digest. Compiled freestanding with -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0
-# for both x86_64 and aarch64.
-include $(OS01_ROOT)/config/zstd-sources.mk
+# ── sqlite3 adapter (v3.55.0): locked external package ─────────
+# Imports sqlite3-dev from the lock-selected external package
+# (tools/pkg/materialize.py). Only the external lock source is accepted.
+ifeq ($(PKG_SQLITE3_SOURCE),external)
+else
+$(error sqlite3 source must be external from $(PKG_LOCK) target $(PKG_LOCK_TARGET) (got '$(PKG_SQLITE3_SOURCE)'))
+endif
 
-ZSTD_SRC_DIR   := $(OS01_ROOT)/thirdpart/zstd/lib
-ZSTD_BUILD_DIR := $(BUILD_DIR)/thirdparty/zstd-build
-ZSTD_STAGING   := $(STAGING_DIR)/zstd
-ZSTD_ALL_SRCS  := $(ZSTD_COMMON_SOURCES) $(ZSTD_COMPRESS_SOURCES) $(ZSTD_DECOMPRESS_SOURCES)
-ZSTD_CC_FLAGS  := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
-                  -std=gnu11 -O2 -w -ffreestanding -fno-stack-protector \
-                  -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0 \
-                  $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone) \
-                  -I$(ZSTD_SRC_DIR) -I$(ZSTD_SRC_DIR)/common
-
-$(STAMPS_DIR)/zstd-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+SQLITE3_STAGING := $(STAGING_DIR)/sqlite3
+$(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/sqlite3.stamp FORCE
 	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
-	@digest=$$( { cd $(OS01_ROOT) && \
-	  for s in $(ZSTD_ALL_SRCS); do \
-	    sha256sum "thirdpart/zstd/lib/$$s"; \
-	  done; \
-	  for h in $(ZSTD_PUBLIC_HEADERS); do \
-	    sha256sum "thirdpart/zstd/lib/$$h"; \
-	  done; \
-	  sha256sum config/zstd-sources.mk; \
-	  if [ -d $(STAGING_DIR)/libc/usr/include ]; then \
-	    find $(STAGING_DIR)/libc/usr/include -type f -exec sha256sum {} + 2>/dev/null | sort; \
-	  fi; \
-	  printf 'compiler: %s\n' "$(TARGET_CC)"; \
-	  printf 'toolchain: %s\n' "$$($(TARGET_CC) --version 2>/dev/null | head -1)"; \
-	  printf 'flags: %s\n' "$(ZSTD_CC_FLAGS)"; \
-	  printf 'ar: %s\n' "$$($(LLVM_AR) --version 2>/dev/null | head -1)"; \
-	} | sha256sum | cut -d' ' -f1 ); \
-	old=""; \
-	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
-	if [ "$$digest" != "$$old" ] || [ ! -d "$(ZSTD_STAGING)" ]; then \
-	  echo "  [zstd] input changed, rebuilding staging"; \
-	  printf '%s\n' "$$digest" > "$(RECEIPTS_DIR)/zstd.input.digest"; \
-	  rm -rf $(ZSTD_BUILD_DIR) $(ZSTD_STAGING).tmp; \
-	  mkdir -p $(ZSTD_BUILD_DIR) $(ZSTD_STAGING).tmp/usr/lib $(ZSTD_STAGING).tmp/usr/include; \
-	  set -e; \
-	  jobs=$$(nproc 2>/dev/null || echo 1); \
-	  pids=""; \
-	  running=0; \
-	  for src_file in $(ZSTD_ALL_SRCS); do \
-	    src="$(ZSTD_SRC_DIR)/$$src_file"; \
-	    obj_name=$$(printf '%s' "$$src_file" | tr '/' '_'); \
-	    obj="$(ZSTD_BUILD_DIR)/$${obj_name%.c}.o"; \
-	    $(TARGET_CC) $(ZSTD_CC_FLAGS) -c "$$src" -o "$$obj" & \
-	    pids="$$pids $$!"; \
-	    running=$$((running + 1)); \
-	    if [ "$$running" -ge "$$jobs" ]; then \
-	      for pid in $$pids; do \
-	        if ! wait "$$pid"; then \
-	          echo "  [zstd] ERROR: compilation failed" >&2; \
-	          rm -rf $(ZSTD_STAGING).tmp; \
-	          exit 1; \
-	        fi; \
-	      done; \
-	      pids=""; \
-	      running=0; \
-	    fi; \
-	  done; \
-	  for pid in $$pids; do \
-	    if ! wait "$$pid"; then \
-	      echo "  [zstd] ERROR: compilation failed" >&2; \
-	      rm -rf $(ZSTD_STAGING).tmp; \
-	      exit 1; \
-	    fi; \
-	  done; \
-	  $(LLVM_AR) rcs $(ZSTD_STAGING).tmp/usr/lib/libzstd.a $(ZSTD_BUILD_DIR)/*.o; \
-	  for h in $(ZSTD_PUBLIC_HEADERS); do \
-	    cp --preserve=timestamps "$(ZSTD_SRC_DIR)/$$h" "$(ZSTD_STAGING).tmp/usr/include/$$h"; \
-	  done; \
-	  find $(ZSTD_STAGING).tmp -type f ! -name manifest | sed 's|^$(ZSTD_STAGING).tmp/||' | sort > $(ZSTD_STAGING).tmp/manifest; \
-	  rm -rf $(ZSTD_STAGING); \
-	  mv $(ZSTD_STAGING).tmp $(ZSTD_STAGING); \
-	  printf '%s\n' "$$digest" > "$@.receipt"; \
-	  touch "$@"; \
-	else \
-	  echo "  [zstd] input unchanged"; \
-	fi
-
-# ── lz4 adapter (v1.10.0) ─────────────────────────────────────────
-# Static liblz4.a staged into $(STAGING_DIR)/lz4. Compiled with
-# -DXXH_NAMESPACE=LZ4_ so xxHash symbols never collide with libzstd.a.
-include $(OS01_ROOT)/config/lz4-sources.mk
-
-LZ4_SRC_DIR   := $(OS01_ROOT)/thirdpart/lz4/lib
-LZ4_BUILD_DIR := $(BUILD_DIR)/thirdparty/lz4-build
-LZ4_STAGING   := $(STAGING_DIR)/lz4
-LZ4_CC_FLAGS  := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
-                 -std=gnu11 -O2 -w -ffreestanding -fno-stack-protector \
-                 -DXXH_NAMESPACE=LZ4_ \
-                 $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone) \
-                 -I$(LZ4_SRC_DIR)
-
-$(STAMPS_DIR)/lz4-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
-	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
-	@digest=$$( { cd $(OS01_ROOT) && \
-	  for s in $(LZ4_SOURCES); do \
-	    sha256sum "thirdpart/lz4/lib/$$s"; \
-	  done; \
-	  for h in $(LZ4_PUBLIC_HEADERS); do \
-	    sha256sum "thirdpart/lz4/lib/$$h"; \
-	  done; \
-	  sha256sum config/lz4-sources.mk; \
-	  if [ -d $(STAGING_DIR)/libc/usr/include ]; then \
-	    find $(STAGING_DIR)/libc/usr/include -type f -exec sha256sum {} + 2>/dev/null | sort; \
-	  fi; \
-	  printf 'compiler: %s\n' "$(TARGET_CC)"; \
-	  printf 'toolchain: %s\n' "$$($(TARGET_CC) --version 2>/dev/null | head -1)"; \
-	  printf 'flags: %s\n' "$(LZ4_CC_FLAGS)"; \
-	  printf 'ar: %s\n' "$$($(LLVM_AR) --version 2>/dev/null | head -1)"; \
-	} | sha256sum | cut -d' ' -f1 ); \
-	old=""; \
-	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
-	if [ "$$digest" != "$$old" ] || [ ! -d "$(LZ4_STAGING)" ]; then \
-	  echo "  [lz4] input changed, rebuilding staging"; \
-	  printf '%s\n' "$$digest" > "$(RECEIPTS_DIR)/lz4.input.digest"; \
-	  rm -rf $(LZ4_BUILD_DIR) $(LZ4_STAGING).tmp; \
-	  mkdir -p $(LZ4_BUILD_DIR) $(LZ4_STAGING).tmp/usr/lib $(LZ4_STAGING).tmp/usr/include; \
-	  set -e; \
-	  for src_file in $(LZ4_SOURCES); do \
-	    src="$(LZ4_SRC_DIR)/$$src_file"; \
-	    name=$$(basename "$$src_file" .c); \
-	    if ! $(TARGET_CC) $(LZ4_CC_FLAGS) -c "$$src" -o "$(LZ4_BUILD_DIR)/$$name.o"; then \
-	      echo "  [lz4] ERROR: compilation failed" >&2; \
-	      rm -rf $(LZ4_STAGING).tmp; \
-	      exit 1; \
-	    fi; \
-	  done; \
-	  $(LLVM_AR) rcs $(LZ4_STAGING).tmp/usr/lib/liblz4.a $(LZ4_BUILD_DIR)/*.o; \
-	  for h in $(LZ4_PUBLIC_HEADERS); do \
-	    cp --preserve=timestamps "$(LZ4_SRC_DIR)/$$h" "$(LZ4_STAGING).tmp/usr/include/$$h"; \
-	  done; \
-	  find $(LZ4_STAGING).tmp -type f ! -name manifest | sed 's|^$(LZ4_STAGING).tmp/||' | sort > $(LZ4_STAGING).tmp/manifest; \
-	  rm -rf $(LZ4_STAGING); \
-	  mv $(LZ4_STAGING).tmp $(LZ4_STAGING); \
-	  printf '%s\n' "$$digest" > "$@.receipt"; \
-	  touch "$@"; \
-	else \
-	  echo "  [lz4] input unchanged"; \
-	fi
-
-
-# ── sqlite3 adapter (v3.55.0) ─────────────────────────────────────
-# Static libsqlite3.a + public headers (sqlite3.h, sqlite3ext.h) staged into
-# $(STAGING_DIR)/sqlite3 with content-gated input digest. Upstream amalgamation
-# is fetched and SHA-256-verified on demand by scripts/fetch_sqlite3.py.
--include $(OS01_ROOT)/thirdpart/sqlite3.manifest
-include $(OS01_ROOT)/config/sqlite3/sqlite3-flags.mk
-
-SQLITE3_SRC_DIR   := $(OS01_ROOT)/$(SQLITE3_SOURCE)
-SQLITE3_BUILD_DIR := $(BUILD_DIR)/thirdparty/sqlite3-build
-SQLITE3_STAGING   := $(STAGING_DIR)/sqlite3
-# Shared fetch stamp (rule in sqlite3.mk): the sysroot stage and the CLI
-# build both need the amalgamation present before make resolves sources.
-SQLITE3_FETCH_STAMP ?= $(STAMPS_DIR)/sqlite3-fetch.stamp
-SQLITE3_LIB_CFLAGS := --sysroot=$(STAGING_DIR)/libc -isystem $(STAGING_DIR)/libc/usr/include \
-                      -std=gnu11 -O2 -w -ffreestanding -fno-builtin -fno-stack-protector \
-                      -fno-asynchronous-unwind-tables -fno-unwind-tables \
-                      -ffunction-sections -fdata-sections \
-                      $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone) \
-                      $(SQLITE3_FEATURE_DEFS) \
-                      -I$(SQLITE3_SRC_DIR)
-
-$(STAMPS_DIR)/sqlite3-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(SQLITE3_FETCH_STAMP) FORCE
-	@mkdir -p $(STAMPS_DIR) $(RECEIPTS_DIR)
-	@digest=$$( { cd $(OS01_ROOT) && \
-	  sha256sum "$(SQLITE3_SOURCE)/sqlite3.c"; \
-	  for h in $(SQLITE3_PUBLIC_HEADERS); do \
-	    sha256sum "$(SQLITE3_SOURCE)/$$h"; \
-	  done; \
-	  sha256sum thirdpart/sqlite3.manifest config/sqlite3/sqlite3-flags.mk; \
-	  if [ -d $(STAGING_DIR)/libc/usr/include ]; then \
-	    find $(STAGING_DIR)/libc/usr/include -type f -exec sha256sum {} + 2>/dev/null | sort; \
-	  fi; \
-	  printf 'compiler: %s\n' "$(TARGET_CC)"; \
-	  printf 'toolchain: %s\n' "$$($(TARGET_CC) --version 2>/dev/null | head -1)"; \
-	  printf 'flags: %s\n' "$(SQLITE3_LIB_CFLAGS)"; \
-	  printf 'ar: %s\n' "$$($(LLVM_AR) --version 2>/dev/null | head -1)"; \
-	} | sha256sum | cut -d' ' -f1 ); \
+	@src="$(PKG_PKG_ROOT)/sqlite3/sqlite3-dev"; \
+	digest=$$( { sha256sum "$$src/usr/lib/libsqlite3.a" "$$src/usr/include/sqlite3.h" "$$src/usr/include/sqlite3ext.h"; } | sha256sum | cut -d' ' -f1 ); \
 	old=""; \
 	if [ -f "$@.receipt" ]; then old=$$(cat "$@.receipt"); fi; \
 	if [ "$$digest" != "$$old" ] || [ ! -d "$(SQLITE3_STAGING)" ]; then \
-	  echo "  [sqlite3] input changed, rebuilding libsqlite3.a staging"; \
-	  printf '%s\n' "$$digest" > "$(RECEIPTS_DIR)/sqlite3.input.digest"; \
-	  rm -rf $(SQLITE3_BUILD_DIR) $(SQLITE3_STAGING).tmp; \
-	  mkdir -p $(SQLITE3_BUILD_DIR) $(SQLITE3_STAGING).tmp/usr/lib $(SQLITE3_STAGING).tmp/usr/include; \
+	  echo "  [sqlite3] importing external sqlite3-dev into staging"; \
+	  rm -rf "$(SQLITE3_STAGING)".tmp; \
+	  mkdir -p "$(SQLITE3_STAGING)".tmp/usr/lib "$(SQLITE3_STAGING)".tmp/usr/include; \
 	  set -e; \
-	  if ! $(TARGET_CC) $(SQLITE3_LIB_CFLAGS) -c "$(SQLITE3_SRC_DIR)/sqlite3.c" -o "$(SQLITE3_BUILD_DIR)/sqlite3.o"; then \
-	    echo "  [sqlite3] ERROR: compilation failed" >&2; \
-	    rm -rf $(SQLITE3_STAGING).tmp; \
-	    exit 1; \
-	  fi; \
-	  $(LLVM_AR) rcs $(SQLITE3_STAGING).tmp/usr/lib/libsqlite3.a $(SQLITE3_BUILD_DIR)/sqlite3.o; \
-	  for h in $(SQLITE3_PUBLIC_HEADERS); do \
-	    cp --preserve=timestamps "$(SQLITE3_SRC_DIR)/$$h" "$(SQLITE3_STAGING).tmp/usr/include/$$h"; \
+	  for f in "$$src/usr/lib/libsqlite3.a" "$$src/usr/include/sqlite3.h" "$$src/usr/include/sqlite3ext.h"; do \
+	    test -f "$$f" || { echo "ERROR: missing materialized sqlite3-dev file $$f" >&2; exit 1; }; \
 	  done; \
-	  find $(SQLITE3_STAGING).tmp -type f ! -name manifest | sed 's|^$(SQLITE3_STAGING).tmp/||' | sort > $(SQLITE3_STAGING).tmp/manifest; \
-	  rm -rf $(SQLITE3_STAGING); \
-	  mv $(SQLITE3_STAGING).tmp $(SQLITE3_STAGING); \
+	  cp -p "$$src/usr/lib/libsqlite3.a" "$(SQLITE3_STAGING)".tmp/usr/lib/libsqlite3.a; \
+	  cp -p "$$src/usr/include/sqlite3.h" "$(SQLITE3_STAGING)".tmp/usr/include/sqlite3.h; \
+	  cp -p "$$src/usr/include/sqlite3ext.h" "$(SQLITE3_STAGING)".tmp/usr/include/sqlite3ext.h; \
+	  find "$(SQLITE3_STAGING)".tmp -type f ! -name manifest | sed 's|^$(SQLITE3_STAGING).tmp/||' | sort > "$(SQLITE3_STAGING)".tmp/manifest; \
+	  rm -rf "$(SQLITE3_STAGING)"; \
+	  mv "$(SQLITE3_STAGING)".tmp "$(SQLITE3_STAGING)"; \
 	  printf '%s\n' "$$digest" > "$@.receipt"; \
 	  touch "$@"; \
 	else \
-	  echo "  [sqlite3] input unchanged"; \
+	  echo "  [sqlite3] external sqlite3-dev staging unchanged"; \
 	fi
 
 # ── compat-libs staging (R8) ─────────────────────────────────────

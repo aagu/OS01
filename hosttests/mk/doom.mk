@@ -15,31 +15,34 @@
 # `make test-doom-host DOOM_CASE=build|config|all`.
 
 DOOM_HOST_DIR := $(TEST_BLD)/doom
-# The private patched copy lives under the USER build directory -- the very
-# same directory user/doom/engine.mk writes into.
-DOOM_PRIVATE_DIR := $(USER_BUILD_DIR)/doom-upstream
+# The patched engine sources, headers and archives come from the materialized
+# external doomgeneric package stage.  The legacy private copy under
+# $(USER_BUILD_DIR)/doom-upstream is gone.
+DOOM_PKG_STAGE := $(HOST_PKG_ROOT)/doomgeneric/doomgeneric-dev
+DOOM_PRIVATE_DIR := $(DOOM_PKG_STAGE)/usr/src
 DOOM_ENGINE_SRC := $(DOOM_PRIVATE_DIR)/doomgeneric
-# The shipped production objects (target build), used by the symbol-table
-# assertions.
-DOOM_PROD_OBJ_DIR := $(USER_BUILD_DIR)/obj/doom-engine/obj
+DOOM_PROD_ARCHIVE := $(DOOM_PKG_STAGE)/usr/lib/libdoom-engine.a
+# The shipped production object used by the symbol-table assertion (extracted
+# from the package archive, not compiled by the host test).
+DOOM_PROD_OBJ_DIR := $(DOOM_HOST_DIR)/prod-obj
+DOOM_PROD_OBJ := $(DOOM_PROD_OBJ_DIR)/i_system.o
 
-# The private copy only exists after the user build prepared it.  The
-# fixture builds it on demand through the same user sub-make the root
-# uses, so the host test never depends on a stale or hand-made tree.
+# The external package is materialized on demand through the root build's
+# lock-driven stamp rule (hosttests/mk/pkg-stages.mk).
 .PHONY: doom-engine-private
-doom-engine-private:
-	@$(MAKE) --no-print-directory -C $(TESTS_DIR)/user \
-	    OS01_PROFILE_FILE="$(OS01_PROFILE_FILE)" PROFILE="$(PROFILE)" \
-	    SYSROOT_DIR="$(SYSROOT)" doom-engine-archive
+doom-engine-private: $(HOST_PKG_STAMP_DIR)/doomgeneric.stamp
+	@test -f "$(DOOM_ENGINE_SRC)/m_config.c" || { \
+	    echo "ERROR: materialized doomgeneric sources missing $(DOOM_ENGINE_SRC)/m_config.c"; \
+	    exit 1; }
+	@test -f "$(DOOM_ENGINE_SRC)/i_system.c" || { \
+	    echo "ERROR: materialized doomgeneric sources missing $(DOOM_ENGINE_SRC)/i_system.c"; \
+	    exit 1; }
+	@test -f "$(DOOM_PROD_ARCHIVE)" || { \
+	    echo "ERROR: materialized doomgeneric archive missing $(DOOM_PROD_ARCHIVE)"; \
+	    exit 1; }
 
 $(DOOM_HOST_DIR)/.private.stamp: doom-engine-private
 	@mkdir -p $(dir $@)
-	@test -f "$(DOOM_ENGINE_SRC)/m_config.c" || { \
-	    echo "ERROR: the private doomgeneric copy is missing $(DOOM_ENGINE_SRC)"; \
-	    exit 1; }
-	@test -f "$(DOOM_ENGINE_SRC)/i_system.c" || { \
-	    echo "ERROR: the private doomgeneric copy is missing $(DOOM_ENGINE_SRC)/i_system.c"; \
-	    exit 1; }
 	@touch $@
 
 # The private sources are materialized by doom-engine-private above.
@@ -58,10 +61,15 @@ DOOM_ENGINE_UNITS := \
 
 $(DOOM_ENGINE_UNITS): doom-engine-private
 	@test -f $@ || { \
-	    echo "ERROR: the private doomgeneric copy is missing $@"; \
+	    echo "ERROR: the materialized doomgeneric copy is missing $@"; \
 	    exit 1; }
 
 .SECONDARY: $(DOOM_ENGINE_UNITS)
+
+$(DOOM_PROD_OBJ): $(HOST_PKG_STAMP_DIR)/doomgeneric.stamp
+	@mkdir -p $(DOOM_PROD_OBJ_DIR)
+	@cd $(DOOM_PROD_OBJ_DIR) && $(LLVM_AR) x "$(DOOM_PROD_ARCHIVE)" i_system.o
+	@test -f $@ || { echo "ERROR: failed to extract production doom i_system.o from $(DOOM_PROD_ARCHIVE)"; exit 1; }
 
 # The engine sources are compiled for the HOST with the same feature
 # state as the shipped archive (no ORIGCODE, no sound, 320x200) so the
@@ -93,9 +101,10 @@ $(TEST_BLD)/test_doom_engine_exit.o: $(TEST_CASES)/test_doom_engine_exit.c \
 	    -c $< -o $@
 
 $(TEST_BLD)/test_doom_engine_exit.elf: $(TEST_BLD)/test_doom_engine_exit.o \
-		$(DOOM_HOST_DIR)/i_system.o
+		$(DOOM_HOST_DIR)/i_system.o | $(DOOM_PROD_OBJ)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) -Wl,--wrap=exit -o $@ $^
+	$(HOST_CC) -Wl,--wrap=exit -o $@ \
+	    $(TEST_BLD)/test_doom_engine_exit.o $(DOOM_HOST_DIR)/i_system.o
 
 .PHONY: test-doom-engine-exit
 test-doom-engine-exit: $(TEST_BLD)/test_doom_engine_exit.elf

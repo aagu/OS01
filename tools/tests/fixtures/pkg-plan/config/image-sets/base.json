@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "goal": "image",
+  "name": "base",
+  "roots": [
+    "busybox",
+    "sqlite3",
+    "dte"
+  ]
+}

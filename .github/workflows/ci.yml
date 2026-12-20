@@ -115,6 +115,11 @@ jobs:
       - name: CI toolchain pin check
         run: make check-ci-toolchain
 
+      - name: Image set contract tests
+        # Validates IMAGE_SET closures, optional-payload boundaries, path
+        # isolation, stale-staging refusal and the budget checker.
+        run: python3 tools/tests/test_pkg_image.py
+
       - name: Framework regression (no QEMU)
         # test_gui_runner takes ~292s of the default 300s per-module
         # budget on a good runner; give the QEMU-booting fixtures real
@@ -201,6 +206,24 @@ jobs:
             build/x86_64-clang/image/disk.img.manifest.json
           if-no-files-found: error
           retention-days: 7
+
+      - name: Build explicit image sets
+        # Every named set (base/compat/desktop/ssh/dev/games/test-*) is
+        # built explicitly so each set's set-scoped image and writable
+        # test disk are exercised in CI.
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-x86
+        run: |
+          for set in base compat desktop ssh dev games test-suite test-gui test-monitor test-driver; do
+            make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-x86 PROFILE=x86_64-clang IMAGE_SET="$set" image
+          done
+
+      - name: Image storage budget gate (base)
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-x86
+        run: make PROFILE=x86_64-clang IMAGE_SET=base check-image-budget
 
       - name: Host unit tests
         # Same launcher/ccache keys as the disk.img build above so the
@@ -349,6 +372,21 @@ jobs:
           LD="ld.lld -m aarch64elf"
           AR=llvm-ar
           PROFILE=aarch64-clang test-contract
+
+      - name: Build explicit image sets
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-aarch64
+        run: |
+          for set in base compat desktop ssh dev games test-suite test-gui test-monitor test-driver; do
+            make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-aarch64 CC="clang -target aarch64-none-elf" LD="ld.lld -m aarch64elf" AR=llvm-ar PROFILE=aarch64-clang IMAGE_SET="$set" image
+          done
+
+      - name: Image storage budget gate (base)
+        env:
+          COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /tmp/ccache-aarch64
+        run: make PROFILE=aarch64-clang IMAGE_SET=base check-image-budget
 
       - name: AArch64 SMP smoke (includes 2 CPUs)
         run: make PROFILE=aarch64-clang test-aarch64 MODE=smp

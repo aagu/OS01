@@ -1,0 +1,94 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [
+    "libc",
+    "libgui"
+  ],
+  "description": "OS01 user utilities and network probes",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/date.elf",
+      "mode": "0755",
+      "path": "/bin/date"
+    },
+    {
+      "from": "artifact/hello.elf",
+      "mode": "0755",
+      "path": "/bin/hello"
+    },
+    {
+      "from": "artifact/ipaddr.elf",
+      "mode": "0755",
+      "path": "/bin/ipaddr"
+    },
+    {
+      "from": "artifact/lsblk.elf",
+      "mode": "0755",
+      "path": "/bin/lsblk"
+    },
+    {
+      "from": "artifact/lspci.elf",
+      "mode": "0755",
+      "path": "/bin/lspci"
+    },
+    {
+      "from": "artifact/lsusb.elf",
+      "mode": "0755",
+      "path": "/bin/lsusb"
+    },
+    {
+      "from": "artifact/monitor.elf",
+      "mode": "0755",
+      "path": "/bin/monitor"
+    },
+    {
+      "from": "artifact/mousetest.elf",
+      "mode": "0755",
+      "path": "/bin/mousetest"
+    },
+    {
+      "arches": [
+        "x86_64"
+      ],
+      "from": "artifact/netmodeltest.elf",
+      "mode": "0755",
+      "path": "/bin/netmodeltest"
+    },
+    {
+      "from": "artifact/nettest.elf",
+      "mode": "0755",
+      "path": "/bin/nettest"
+    },
+    {
+      "from": "artifact/socktest.elf",
+      "mode": "0755",
+      "path": "/bin/socktest"
+    },
+    {
+      "from": "artifact/spin.elf",
+      "mode": "0755",
+      "path": "/bin/spin"
+    },
+    {
+      "from": "artifact/udptest.elf",
+      "mode": "0755",
+      "path": "/bin/udptest"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "apps",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "user",
+  "version": "0.1.0"
+}

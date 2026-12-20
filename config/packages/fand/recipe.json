@@ -1,0 +1,37 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [],
+  "description": "Dragon Q8B thermal fan control daemon",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "artifact/fand.elf",
+      "mode": "0755",
+      "path": "/bin/fand"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "OS01",
+  "license_files": [],
+  "links": [],
+  "name": "fand",
+  "protected": true,
+  "revision": 1,
+  "services": [],
+  "startup": [
+    {
+      "action": "once",
+      "arches": [
+        "aarch64"
+      ],
+      "command": "/bin/fand",
+      "id": "fand"
+    }
+  ],
+  "test_only": false,
+  "type": "user",
+  "version": "0.1.0"
+}
