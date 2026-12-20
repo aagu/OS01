@@ -274,8 +274,9 @@ jobs:
               if candidate.get("recipe_digest") != manifest_entry.get("recipe_digest"):
                   raise SystemExit(f"external package {name}: candidate recipe_digest does not match manifest")
               csdk = candidate.get("sdk") or {}
+              if csdk.get("profile") != profile:
+                  raise SystemExit(f"external package {name}: candidate SDK profile does not match {profile}")
               for ck, lk in (
-                  ("profile", "profile"),
                   ("target", "target"),
                   ("abi", "abi"),
                   ("archive_sha256", "sdk_sha256"),
