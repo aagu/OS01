@@ -8959,21 +8959,6 @@
       "requires": []
     },
     {
-      "id": "test_monitor_pmm",
-      "layer": "host",
-      "subsystem": "monitor",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "monitor-pmm",
-      "framework": "none",
-      "source": "hosttests/cases/test_monitor_pmm.c",
-      "subject": "monitor-pmm",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_monitor_runner",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -9447,7 +9432,9 @@
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
+      "scenarios": [
+        "monitor.monitor.pmm"
+      ],
       "link": "pmm-reservation-suite",
       "subcases": [
         "test_reserve_sparse_zones",
@@ -9469,7 +9456,13 @@
         "test_alloc_flips_ram_relative_bit",
         "test_alloc_two_pages_sets_two_bits",
         "test_free_clears_ram_relative_bit",
-        "test_alloc_after_free_reuses_page"
+        "test_alloc_after_free_reuses_page",
+        "three_pages_one_in_use_snapshot",
+        "page_alloc_free_keeps_identity",
+        "pool_4k_alloc_free_does_not_lower_U",
+        "zero_backend_reports_zero_stats",
+        "multi_zone_sums_all_zones",
+        "snapshot_sums_all_zones_inside_allocator_lock"
       ],
       "source": "hosttests/cases/test_pmm_reservation_suite.c",
       "subject": "pmm-reservation-suite",

@@ -274,10 +274,10 @@ PMM_RESERVATION_TEST_CFLAGS := $(HOST_CFLAGS) $(PMM_SHADOW_INC) $(KERNEL_INC) \
 
 # Aggregated PMM RAM-relative index & page table reservation suite
 LINK_CFLAGS_pmm-reservation-suite = $(PMM_RESERVATION_TEST_CFLAGS)
+LINK_LDFLAGS_pmm-reservation-suite = -Wl,--wrap=pmm_arch_boot_reservations
 LINK_GROUP_pmm-reservation-suite := \
 		$(TEST_BLD)/pmm_production.o \
 		$(TEST_BLD)/pmm_reserve_production.o \
-		$(TEST_BLD)/pmm_arch_normalize_stub.o \
 		$(TEST_BLD)/pmm_arch_zone_stub.o \
 		$(TEST_BLD)/pmm_boot_production.o
 

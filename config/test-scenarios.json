@@ -2303,7 +2303,7 @@
       "owner": "host",
       "component": "monitor",
       "behavior": "monitor",
-      "trigger": "host runner invokes test_monitor_pmm.elf",
+      "trigger": "host runner invokes test_pmm_reservation_suite.elf",
       "assertions": [
         "test_monitor_pmm passes all internal assertions"
       ],
@@ -2312,9 +2312,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_monitor_pmm.c",
-        "selector": "test_monitor_pmm",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_pmm_reservation_suite.c",
+        "selector": "test_pmm_reservation_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "three_pages_one_in_use_snapshot"
       },
       "supporting": [],
       "overlap_decision": {

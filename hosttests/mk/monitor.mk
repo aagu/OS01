@@ -65,13 +65,8 @@ test-monitor-accounting: $(TEST_BLD)/test_accounting_suite.elf
 
 # The monitor fixture defines its own normalize + boot reservations
 # (mm-architecture-boundaries Task 4): it links ONLY the zone stub.
-# test_monitor_pmm — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_monitor-pmm = $(HOST_CFLAGS) $(KERNEL_INC) -I$(TEST_INC)
-LINK_GROUP_monitor-pmm = $(TEST_BLD)/pmm_production.o $(TEST_BLD)/pmm_arch_zone_stub.o $(TEST_BLD)/pmm_boot_production.o
-
-
 .PHONY: test-monitor-pmm
-test-monitor-pmm: $(TEST_BLD)/test_monitor_pmm.elf
+test-monitor-pmm: $(TEST_BLD)/test_pmm_reservation_suite.elf
 	$<
 
 # Monitor plan Task 4: task identity + procfs snapshot producers.
