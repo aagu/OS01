@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""End-to-end QEMU runner for OS01 PCI MSI / MSI-X (xHCI) verification."""
+"""End-to-end QEMU runner for OS01 PCI MSI / MSI-X (xHCI) verification.
+
+Boots the PCI MSI selftest image via ``MachineSession`` (with ``pvpanic`` and
+``@OS01EV v=2`` testchan verification) on x86_64 or aarch64 (GICv2m / GICv3 ITS).
+"""
 
 from __future__ import annotations
 
@@ -7,20 +11,19 @@ import argparse
 import sys
 import tempfile
 from pathlib import Path
+from typing import Callable
 
 _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from qemutests.harness.process import ProcessSession  # noqa: E402
-from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
-from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 
 REQUIRED_MARKERS = (
-    "[PCI-MSI-TEST] START",
-    "[PCI-MSI-TEST] xhci cap",
-    "[PCI-MSI-TEST] vec ",
-    "[PCI-MSI-TEST] xhci irq=",
+    "[PCI-MSI-TEST] probing xHCI ",
+    "[PCI-MSI-TEST] MSIX_DELIVERY PASS",
+    "[PCI-MSI-TEST] MSIX_MASK PASS",
+    "[PCI-MSI-TEST] MSI_DELIVERY PASS",
     "[PCI-MSI-TEST] ALL PASS",
 )
 
@@ -35,40 +38,29 @@ FATAL_MARKERS = (
 )
 
 
-def build_qemu_cmd(args: argparse.Namespace, *, testchan_log: str | None = None,
-                   pvpanic: bool = False) -> list[str]:
-    extra = ["-device", "nec-usb-xhci,id=xhci,msi=on,msix=on", "-no-reboot", "-no-shutdown"]
-    if args.arch == "x86_64":
-        return build_qemu_x86(
-            qemu=args.qemu,
-            firmware=args.firmware,
-            image=args.image,
-            smp=args.smp,
-            memory=args.memory,
-            serial="stdio",
-            testchan_log=testchan_log,
-            pvpanic=pvpanic,
-            extra=extra,
-        )
-    if args.arch == "aarch64":
-        cmd = build_qemu_aarch64(
-            qemu=args.qemu,
-            firmware=args.firmware,
-            image=args.image,
-            cpus=args.smp,
-            dtb=None,
-            memory=args.memory,
-            testchan_log=testchan_log,
-            pvpanic=pvpanic,
-            extra=extra,
-        )
-        # Override default gic-version=2 when caller requests GICv3.
-        for i, tok in enumerate(cmd):
-            if tok == "virt,gic-version=2,acpi=off":
-                cmd[i] = f"virt,gic-version={args.gic_version},acpi=off"
-                break
-        return cmd
-    raise ValueError(f"unsupported arch: {args.arch}")
+def build_profile(args: argparse.Namespace) -> MachineProfile:
+    if args.arch not in ("x86_64", "aarch64"):
+        raise ValueError(f"unsupported arch: {args.arch}")
+    return MachineProfile(
+        arch=args.arch,
+        firmware=args.firmware,
+        image=args.image,
+        cpus=args.smp,
+        memory=args.memory,
+        snapshot=True,
+        pvpanic=True,
+        gic_version=getattr(args, "gic_version", 2),
+        qemu_bin=args.qemu,
+        extra_qemu_args=[
+            "-device", "nec-usb-xhci,id=xhci,msi=on,msix=on",
+            "-no-reboot",
+            "-no-shutdown",
+        ],
+    )
+
+
+def build_qemu_cmd(args: argparse.Namespace, *, run_dir: Path | None = None) -> list[str]:
+    return MachineSession(build_profile(args), run_dir=run_dir).build_command()
 
 
 def check_transcript(text: str, *, arch: str = "", gic_version: int = 2) -> list[str]:
@@ -91,21 +83,50 @@ def check_transcript(text: str, *, arch: str = "", gic_version: int = 2) -> list
     return errors
 
 
-def run_qemu(cmd: list[str], timeout_s: float) -> tuple[str, bool]:
+def _done_predicate(text: str) -> bool:
+    if "[PCI-MSI-TEST] ALL PASS" in text:
+        return True
+    if "[PCI-MSI-TEST] FAIL" in text and "\n" in text[text.find("[PCI-MSI-TEST] FAIL"):]:
+        return True
+    return False
+
+
+def run_qemu(
+    args: argparse.Namespace,
+    *,
+    run_dir: Path | None = None,
+    session_factory: Callable | None = None,
+) -> tuple[str, bool, list[str]]:
+    factory = session_factory or MachineSession
+    profile = build_profile(args)
+    if run_dir is not None:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        return _run_in_dir(profile, args, run_dir, factory)
     with tempfile.TemporaryDirectory(prefix="os01-pci-msi-") as tmp:
-        sess = ProcessSession(cmd, Path(tmp), timeout_s)
-        try:
-            sess.start()
-            sess.wait_for(
-                lambda text: (
-                    "[PCI-MSI-TEST] ALL PASS" in text
-                    or ("[PCI-MSI-TEST] FAIL" in text and "\n" in text[text.find("[PCI-MSI-TEST] FAIL"):])
-                )
-            )
-            return sess.text, sess.timed_out
-        finally:
-            sess.stop()
-            sess.close()
+        return _run_in_dir(profile, args, Path(tmp), factory)
+
+
+def _run_in_dir(
+    profile: MachineProfile,
+    args: argparse.Namespace,
+    run_dir: Path,
+    factory: Callable,
+) -> tuple[str, bool, list[str]]:
+    sess = factory(profile, run_dir=run_dir)
+    v2_errors: list[str] = []
+    try:
+        sess.start()
+        transcript, timed_out = sess.wait_serial(_done_predicate, timeout=float(args.timeout))
+        v2_res = sess.finish_testchan()
+        for perr in v2_res.errors:
+            v2_errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+        if v2_res.failure_class:
+            v2_errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
+        if timed_out or v2_errors or check_transcript(transcript, arch=args.arch, gic_version=args.gic_version):
+            sess.capture_failure("pci_msi_e2e_failure")
+        return transcript, timed_out, v2_errors
+    finally:
+        sess.stop()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -126,14 +147,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {label} not found: {path}", file=sys.stderr)
             return 2
 
-    testchan_log = (Path(args.log_dir) / f"pci-msi-{args.arch}.testchan.log") if args.log_dir else None
-    cmd = build_qemu_cmd(
-        args,
-        testchan_log=(str(testchan_log) if testchan_log else None),
-        pvpanic=True,
-    )
+    run_dir = (Path(args.log_dir) / f"pci-msi-{args.arch}-run") if args.log_dir else None
     print(f"[pci-msi-e2e] arch={args.arch} smp={args.smp} timeout={args.timeout}s")
-    transcript, timed_out = run_qemu(cmd, args.timeout)
+    transcript, timed_out, v2_errors = run_qemu(args, run_dir=run_dir)
 
     if args.log_dir:
         log_dir = Path(args.log_dir)
@@ -143,12 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     errors = check_transcript(transcript, arch=args.arch, gic_version=args.gic_version)
-    if testchan_log is not None and testchan_log.exists():
-        v2_res = TestChanReader(testchan_log).finish()
-        for perr in v2_res.errors:
-            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
-        if v2_res.failure_class:
-            errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
+    errors.extend(v2_errors)
     if timed_out and not errors:
         errors.append(f"timed out after {args.timeout}s")
 
