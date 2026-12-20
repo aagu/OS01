@@ -382,6 +382,12 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
 
+      - name: Ensure zstd CLI is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            apt-get update -qq && apt-get install -y --no-install-recommends zstd
+          fi
+
       - name: Validate GCP Workload Identity variables
         env:
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -558,6 +564,12 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
+      - name: Ensure zstd CLI is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            apt-get update -qq && apt-get install -y --no-install-recommends zstd
+          fi
+
       - name: Download published testing store
         uses: actions/download-artifact@v4
         with:
@@ -630,6 +642,12 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git submodule foreach --recursive --quiet 'git config --global --add safe.directory "$sm_path"'
+
+      - name: Ensure zstd CLI is available
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            apt-get update -qq && apt-get install -y --no-install-recommends zstd
+          fi
 
       - name: Validate GCP Workload Identity variables
         env:
