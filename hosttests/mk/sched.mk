@@ -836,19 +836,11 @@ $(TEST_BLD)/boot3_subsys_production.o: $(TESTS_DIR)/kernel/subsys/subsys.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/boot3_test_subsys.o: $(TEST_CASES)/test_boot_failure_subsys.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
+LINK_CFLAGS_boot-subsys-contract-suite = $(BOOT3_HOST_CFLAGS)
+LINK_GROUP_boot-subsys-contract-suite = $(TEST_BLD)/boot3_subsys_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
 
-$(TEST_BLD)/test_boot_failure_subsys.elf: \
-		$(TEST_BLD)/boot3_test_subsys.o \
-		$(TEST_BLD)/boot3_subsys_production.o \
-		$(TEST_BLD)/cpumask_production.o \
-		$(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_boot_failure_subsys
-test_boot_failure_subsys: $(TEST_BLD)/test_boot_failure_subsys.elf
+.PHONY: test_boot_subsys_contract_suite test_boot_failure_subsys test_boot_contract_subsys test_boot_contract_cpu_prepare
+test_boot_subsys_contract_suite test_boot_failure_subsys test_boot_contract_subsys test_boot_contract_cpu_prepare: $(TEST_BLD)/test_boot_subsys_contract_suite.elf
 	$<
 
 $(TEST_BLD)/boot3_log_failure_production.o: $(TESTS_DIR)/kernel/core/boot_failure.c
@@ -1101,36 +1093,6 @@ test_boot_task_init: $(TEST_BLD)/test_boot_task_init.elf
 
 
 BOOT4_HOST_CFLAGS := -I$(TEST_MOCK)/boot_failure -I$(TEST_MOCK)/include $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
-
-$(TEST_BLD)/boot4_test_subsys.o: $(TEST_CASES)/test_boot_contract_subsys.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT4_HOST_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_boot_contract_subsys.elf: \
-		$(TEST_BLD)/boot4_test_subsys.o \
-		$(TEST_BLD)/boot3_subsys_production.o \
-		$(TEST_BLD)/cpumask_production.o \
-		$(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_boot_contract_subsys
-test_boot_contract_subsys: $(TEST_BLD)/test_boot_contract_subsys.elf
-	$<
-
-$(TEST_BLD)/boot4_test_cpu_prepare.o: $(TEST_CASES)/test_boot_contract_cpu_prepare.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(BOOT4_HOST_CFLAGS) -c $< -o $@
-
-$(TEST_BLD)/test_boot_contract_cpu_prepare.elf: \
-		$(TEST_BLD)/boot4_test_cpu_prepare.o \
-		$(TEST_BLD)/boot3_subsys_production.o \
-		$(TEST_BLD)/cpumask_production.o \
-		$(TEST_BLD)/cpumask_alloc_stub.o
-	$(HOST_CC) -o $@ $^
-
-.PHONY: test_boot_contract_cpu_prepare
-test_boot_contract_cpu_prepare: $(TEST_BLD)/test_boot_contract_cpu_prepare.elf
-	$<
 
 $(TEST_BLD)/boot4_test_softirq.o: $(TEST_CASES)/test_boot_contract_softirq.c
 	@mkdir -p $(TEST_BLD)

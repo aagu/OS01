@@ -5754,7 +5754,7 @@
       "owner": "host",
       "component": "boot",
       "behavior": "boot-failure-policy",
-      "trigger": "host runner invokes test_boot_failure_subsys.elf",
+      "trigger": "host runner invokes test_boot_subsys_contract_suite.elf",
       "assertions": [
         "runner exits 0 with archived metadata"
       ],
@@ -5763,8 +5763,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_boot_failure_subsys.c",
-        "selector": "test_boot_failure_subsys",
+        "source": "hosttests/cases/test_boot_subsys_contract_suite.c",
+        "selector": "test_boot_subsys_contract_suite",
         "evidence": "RUNNER_EXIT_0_AND_ARCHIVED_METADATA"
       },
       "supporting": [],
@@ -5922,7 +5922,7 @@
       "owner": "host",
       "component": "boot",
       "behavior": "boot-stage-contracts",
-      "trigger": "host runner invokes test_boot_contract_subsys.elf",
+      "trigger": "host runner invokes test_boot_subsys_contract_suite.elf",
       "assertions": [
         "runner exits 0 with archived metadata"
       ],
@@ -5931,8 +5931,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_boot_contract_subsys.c",
-        "selector": "test_boot_contract_subsys",
+        "source": "hosttests/cases/test_boot_subsys_contract_suite.c",
+        "selector": "test_boot_subsys_contract_suite",
         "evidence": "RUNNER_EXIT_0_AND_ARCHIVED_METADATA"
       },
       "supporting": [],
@@ -5946,7 +5946,7 @@
       "owner": "host",
       "component": "boot",
       "behavior": "boot-stage-contracts",
-      "trigger": "host runner invokes test_boot_contract_cpu_prepare.elf",
+      "trigger": "host runner invokes test_boot_subsys_contract_suite.elf",
       "assertions": [
         "runner exits 0 with archived metadata"
       ],
@@ -5955,8 +5955,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_boot_contract_cpu_prepare.c",
-        "selector": "test_boot_contract_cpu_prepare",
+        "source": "hosttests/cases/test_boot_subsys_contract_suite.c",
+        "selector": "test_boot_subsys_contract_suite",
         "evidence": "RUNNER_EXIT_0_AND_ARCHIVED_METADATA"
       },
       "supporting": [],

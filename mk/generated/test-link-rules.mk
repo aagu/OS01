@@ -258,6 +258,12 @@ $(TEST_BLD)/test_boot_services_vfs.o: $(TEST_CASES)/test_boot_services_vfs.c
 $(TEST_BLD)/test_boot_services_vfs.elf: $(TEST_BLD)/test_boot_services_vfs.o $(LINK_GROUP_boot-services-vfs)
 	$(HOST_CC) $(LINK_LDFLAGS_boot-services-vfs) -o $@ $^
 
+$(TEST_BLD)/test_boot_subsys_contract_suite.o: $(TEST_CASES)/test_boot_subsys_contract_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-subsys-contract-suite)),$(LINK_CFLAGS_boot-subsys-contract-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_boot_subsys_contract_suite.elf: $(TEST_BLD)/test_boot_subsys_contract_suite.o $(LINK_GROUP_boot-subsys-contract-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_boot-subsys-contract-suite) -o $@ $^
+
 $(TEST_BLD)/test_boot_uefi_aarch64_suite.o: $(TEST_CASES)/test_boot_uefi_aarch64_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-uefi-boot-memory)),$(LINK_CFLAGS_aarch64-uefi-boot-memory),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
