@@ -6979,18 +6979,35 @@
       "requires": []
     },
     {
-      "id": "test_ext2_bcache_chain",
+      "id": "test_ext2_bcache_suite",
       "layer": "host",
       "subsystem": "fs",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "fs.ext2.bcache_chain"
+        "fs.ext2.bcache_chain",
+        "fs.ext2.crash_consistency"
       ],
-      "link": "ext2-bcache",
-      "source": "hosttests/cases/test_ext2_bcache_chain.c",
-      "subject": "ext2-bcache",
+      "link": "ext2-crash",
+      "subcases": [
+        "test_ext2_bcache_write_sync_remount_past_direct",
+        "test_ext2_bcache_read_io_error_injection_and_recovery",
+        "test_checker_clean_1g_and_2g_baseline",
+        "test_checker_detects_all_tier1_and_tier2_corruptions",
+        "test_crash_create_and_unlink",
+        "test_crash_mkdir_and_rmdir",
+        "test_crash_symlink_fast_and_long",
+        "test_crash_write_past_direct_and_truncate",
+        "test_crash_rename_new_and_overwrite_file",
+        "test_crash_rename_dir_and_overwrite_empty_dir",
+        "test_crash_dirent_growth_and_cross_sector_split",
+        "test_crash_multigroup_batch_free_and_dirs",
+        "test_crash_mixed_workload_and_remount",
+        "test_crash_live_eio_preserves_dirty_and_recovers"
+      ],
+      "source": "hosttests/cases/test_ext2_bcache_suite.c",
+      "subject": "ext2-crash",
       "scope": "core",
       "requires": []
     },
@@ -7005,22 +7022,6 @@
       "link": "fs-prod",
       "source": "hosttests/cases/test_ext2_bmap.c",
       "subject": "fs-prod",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_ext2_crash_consistency",
-      "layer": "host",
-      "subsystem": "fs",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "fs.ext2.crash_consistency"
-      ],
-      "link": "ext2-crash",
-      "source": "hosttests/cases/test_ext2_crash_consistency.c",
-      "subject": "ext2-crash",
       "scope": "core",
       "requires": []
     },

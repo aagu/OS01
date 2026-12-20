@@ -1255,8 +1255,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_ext2_bcache_chain.c",
-        "selector": "test_ext2_bcache_chain",
+        "source": "hosttests/cases/test_ext2_bcache_suite.c",
+        "selector": "test_ext2_bcache_suite",
         "evidence": "host fixture reports all registered cases passing"
       },
       "supporting": [],
@@ -1283,8 +1283,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_ext2_crash_consistency.c",
-        "selector": "test_ext2_crash_consistency",
+        "source": "hosttests/cases/test_ext2_bcache_suite.c",
+        "selector": "test_ext2_bcache_suite",
         "evidence": "host fixture reports all registered cases passing"
       },
       "supporting": [],

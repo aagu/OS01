@@ -1,22 +1,14 @@
 /* @os01-test
- * id: test_ext2_crash_consistency
+ * id: test_ext2_bcache_suite
  * layer: host
  * subsystem: fs
  * timing: strict
  * tier: pr
  * link: ext2-crash
- * scenarios: [fs.ext2.crash_consistency]
+ * scenarios: [fs.ext2.bcache_chain, fs.ext2.crash_consistency]
  */
-/*
- * test_ext2_crash_consistency.c — VER-2 ext2/bcache crash-consistency suite.
- *
- * Phase 1: Checker negative self-tests (7 Tier-1 + 2 Tier-2 corruptions) and
- * clean 1-group / 2-group baseline verification.
- * Phase 3: Exhaustive M1/M2/M3 crash-cut verification across all ext2
- * metadata mutation paths, cross-512B-sector dirent splits and overwrites,
- * multi-group deferred free batches, production VFS remount-and-walk, and
- * live -EIO fault injection + recovery.
- */
+/* Aggregated ext2 + bcache + crash-consistency host suite
+ * (consolidates test_ext2_bcache_chain and test_ext2_crash_consistency). */
 
 #include "test_framework.h"
 
@@ -33,6 +25,7 @@
 #include <fs/ext2.h>
 #include <fs/vfs.h>
 
+#include "vfs_ram_disk.h"
 #include "crash_disk.h"
 #include "ext2_fsck_checker.h"
 
@@ -52,6 +45,172 @@ int devfs_register_fs(void) { return 0; }
 int fat_register_fs(void) { return 0; }
 int tmpfs_register_fs(void) { return 0; }
 int procfs_register_fs(void) { return 0; }
+
+/* ==== Section 1: test_ext2_bcache_chain.c ==== */
+
+/* ── Fault-injectable wrapper around vfs_ram_disk.h ────────────── */
+
+static uint64_t s_inject_read_lba = UINT64_MAX;
+static int      s_injected_hits   = 0;
+
+static int chain_disk_read(block_device_t *dev, uint64_t lba, uint32_t count, void *buf)
+{
+    if (s_inject_read_lba != UINT64_MAX &&
+        s_inject_read_lba >= lba &&
+        s_inject_read_lba < lba + count) {
+        s_injected_hits++;
+        return -EIO;
+    }
+    return ram_disk_read(dev, lba, count, buf);
+}
+
+static int chain_disk_write(block_device_t *dev, uint64_t lba, uint32_t count, const void *buf)
+{
+    return ram_disk_write(dev, lba, count, buf);
+}
+
+static const struct block_device_ops s_chain_disk_ops = {
+    .read  = chain_disk_read,
+    .write = chain_disk_write,
+};
+
+static block_device_t *s_chain_dev = NULL;
+
+static void reset_chain_stack(bool reformat)
+{
+    s_inject_read_lba = UINT64_MAX;
+    s_injected_hits = 0;
+
+    if (reformat)
+        format_mock_ext2_disk();
+
+    bcache_reset_for_test();
+    block_device_reset_for_test();
+    vfs_init();
+
+    struct block_device_desc desc = {
+        .name         = "ram0",
+        .sector_count = RAM_DISK_SECTOR_COUNT,
+        .sector_size  = RAM_DISK_SECTOR_SIZE,
+        .ops          = &s_chain_disk_ops,
+        .kind         = BLOCK_DISK,
+    };
+
+    s_chain_dev = NULL;
+    assert_eq(0, block_device_register(&desc, &s_chain_dev));
+    assert_true(s_chain_dev != NULL);
+    assert_eq(0, vfs_mount_fs("ext2", "/", s_chain_dev, NULL));
+}
+
+/* 14 * 4096 = 57344 bytes: crosses the 12-block (49152 B) direct limit
+ * into single-indirect blocks, while fitting in the 55 free blocks of
+ * format_mock_ext2_disk(). */
+#define TEST_FILE_SIZE (14u * 4096u)
+
+static void chain_fill_pattern(uint8_t *buf, size_t len)
+{
+    for (size_t i = 0; i < len; i++)
+        buf[i] = (uint8_t)((i * 37u + (i >> 8)) & 0xFFu);
+}
+
+static void test_ext2_bcache_write_sync_remount_past_direct(void)
+{
+    uint8_t *expected = (uint8_t *)malloc(TEST_FILE_SIZE);
+    uint8_t *actual   = (uint8_t *)malloc(TEST_FILE_SIZE);
+    assert_true(expected != NULL && actual != NULL);
+    chain_fill_pattern(expected, TEST_FILE_SIZE);
+
+    reset_chain_stack(true);
+
+    vfs_node_t *node = NULL;
+    assert_eq(0, vfs_create_file("/chain.bin", "/", &node));
+    assert_true(node != NULL);
+
+    /* Write in 3 KiB chunks to exercise partial-block and cross-boundary writes. */
+    uint64_t off = 0;
+    while (off < TEST_FILE_SIZE) {
+        uint64_t chunk = TEST_FILE_SIZE - off;
+        if (chunk > 3072) chunk = 3072;
+        int wr = vfs_write(node, off, chunk, expected + off);
+        assert_eq((int)chunk, wr);
+        off += chunk;
+    }
+    vfs_node_put(node);
+
+    /* Flush dirty bcache buffers to s_ram_disk, then tear down VFS + bcache. */
+    assert_eq(0, block_device_flush(s_chain_dev));
+
+    /* Remount with a completely fresh bcache and VFS dcache. */
+    reset_chain_stack(false);
+
+    vfs_node_t *reopened = vfs_lookup("/chain.bin");
+    assert_true(reopened != NULL);
+    assert_eq(TEST_FILE_SIZE, reopened->size);
+
+    memset(actual, 0, TEST_FILE_SIZE);
+    int rd = vfs_read(reopened, 0, TEST_FILE_SIZE, actual);
+    assert_eq((int)TEST_FILE_SIZE, rd);
+    assert_eq(0, memcmp(expected, actual, TEST_FILE_SIZE));
+
+    vfs_node_put(reopened);
+    free(expected);
+    free(actual);
+}
+
+static void test_ext2_bcache_read_io_error_injection_and_recovery(void)
+{
+    uint8_t *expected = (uint8_t *)malloc(TEST_FILE_SIZE);
+    uint8_t *actual   = (uint8_t *)malloc(TEST_FILE_SIZE);
+    assert_true(expected != NULL && actual != NULL);
+    chain_fill_pattern(expected, TEST_FILE_SIZE);
+
+    reset_chain_stack(true);
+
+    vfs_node_t *node = NULL;
+    assert_eq(0, vfs_create_file("/err.bin", "/", &node));
+    assert_eq((int)TEST_FILE_SIZE, vfs_write(node, 0, TEST_FILE_SIZE, expected));
+    uint32_t ino = (uint32_t)node->ino;
+    vfs_node_put(node);
+
+    assert_eq(0, block_device_flush(s_chain_dev));
+
+    /* Locate the file's first data block from the on-disk inode table
+     * (block 4, 128-byte inodes) so we inject on a known data block LBA. */
+    const ext2_inode_t *disk_ino =
+        (const ext2_inode_t *)(s_ram_disk + 4 * 4096 + (ino - 1u) * 128u);
+    uint32_t target_blk = disk_ino->i_block[0];
+    assert_true(target_blk >= 9 && target_blk < 64);
+
+    /* Remount with a fresh cache so reading /err.bin must hit the disk. */
+    reset_chain_stack(false);
+
+    vfs_node_t *reopened = vfs_lookup("/err.bin");
+    assert_true(reopened != NULL);
+
+    /* Inject an I/O error on the first sector of the file's first data block. */
+    s_inject_read_lba = (uint64_t)target_blk * 8u;
+    uint8_t page[4096];
+    int rc = vfs_read(reopened, 0, sizeof(page), page);
+    assert_true(rc < 0);
+    assert_true(s_injected_hits >= 1);
+    vfs_node_put(reopened);
+
+    /* Clear injection, remount with fresh cache, and verify clean readback. */
+    reset_chain_stack(false);
+
+    reopened = vfs_lookup("/err.bin");
+    assert_true(reopened != NULL);
+    memset(actual, 0, TEST_FILE_SIZE);
+    assert_eq((int)TEST_FILE_SIZE, vfs_read(reopened, 0, TEST_FILE_SIZE, actual));
+    assert_eq(0, memcmp(expected, actual, TEST_FILE_SIZE));
+
+    vfs_node_put(reopened);
+    free(expected);
+    free(actual);
+}
+
+
+/* ==== Section 2: test_ext2_crash_consistency.c ==== */
 
 /* ── Helpers ───────────────────────────────────────────────────── */
 
@@ -937,23 +1096,20 @@ static void test_crash_live_eio_preserves_dirty_and_recovers(void)
     crash_disk_destroy(&cd);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_checker_clean_1g_and_2g_baseline),
-    TEST_ENTRY(test_checker_detects_all_tier1_and_tier2_corruptions),
-    TEST_ENTRY(test_crash_create_and_unlink),
-    TEST_ENTRY(test_crash_mkdir_and_rmdir),
-    TEST_ENTRY(test_crash_symlink_fast_and_long),
-    TEST_ENTRY(test_crash_write_past_direct_and_truncate),
-    TEST_ENTRY(test_crash_rename_new_and_overwrite_file),
-    TEST_ENTRY(test_crash_rename_dir_and_overwrite_empty_dir),
-    TEST_ENTRY(test_crash_dirent_growth_and_cross_sector_split),
-    TEST_ENTRY(test_crash_multigroup_batch_free_and_dirs),
-    TEST_ENTRY(test_crash_mixed_workload_and_remount),
-    TEST_ENTRY(test_crash_live_eio_preserves_dirty_and_recovers),
-TEST_LIST_END
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_write_sync_remount_past_direct, NULL, test_ext2_bcache_write_sync_remount_past_direct, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_read_io_error_injection_and_recovery, NULL, test_ext2_bcache_read_io_error_injection_and_recovery, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_checker_clean_1g_and_2g_baseline, NULL, test_checker_clean_1g_and_2g_baseline, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_checker_detects_all_tier1_and_tier2_corruptions, NULL, test_checker_detects_all_tier1_and_tier2_corruptions, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_create_and_unlink, NULL, test_crash_create_and_unlink, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_mkdir_and_rmdir, NULL, test_crash_mkdir_and_rmdir, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_symlink_fast_and_long, NULL, test_crash_symlink_fast_and_long, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_write_past_direct_and_truncate, NULL, test_crash_write_past_direct_and_truncate, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_rename_new_and_overwrite_file, NULL, test_crash_rename_new_and_overwrite_file, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_rename_dir_and_overwrite_empty_dir, NULL, test_crash_rename_dir_and_overwrite_empty_dir, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_dirent_growth_and_cross_sector_split, NULL, test_crash_dirent_growth_and_cross_sector_split, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_multigroup_batch_free_and_dirs, NULL, test_crash_multigroup_batch_free_and_dirs, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_mixed_workload_and_remount, NULL, test_crash_mixed_workload_and_remount, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_crash_live_eio_preserves_dirty_and_recovers, NULL, test_crash_live_eio_preserves_dirty_and_recovers, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
