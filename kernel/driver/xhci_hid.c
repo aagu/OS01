@@ -177,9 +177,17 @@ static bool xhci_hid_root_port_ok(const struct xhci_controller *ctrl, uint8_t ro
         return false;
     uint32_t portsc = xhci_read32(ctrl->op_regs + 0x400 +
                                   (uint32_t)(root_port - 1U) * 0x10U);
-    return (portsc & XHCI_PORTSC_CCS) != 0 &&
-           (portsc & XHCI_PORTSC_PED) != 0 &&
-           (portsc & XHCI_PORTSC_CSC) == 0;
+    bool ok = (portsc & XHCI_PORTSC_CCS) != 0 &&
+              (portsc & XHCI_PORTSC_PED) != 0 &&
+              (portsc & XHCI_PORTSC_CSC) == 0;
+    if (!ok) {
+        log_warn("[xhci-hid] root=%u portsc=0x%08x ccs=%u ped=%u csc=%u\n",
+                 (unsigned)root_port, (unsigned)portsc,
+                 (portsc & XHCI_PORTSC_CCS) ? 1U : 0U,
+                 (portsc & XHCI_PORTSC_PED) ? 1U : 0U,
+                 (portsc & XHCI_PORTSC_CSC) ? 1U : 0U);
+    }
+    return ok;
 }
 
 static bool xhci_hid_slot_usable(const struct xhci_controller *ctrl, uint8_t slot_id)
@@ -538,6 +546,9 @@ void xhci_hid_service_once(uint64_t now_ns)
             int rc = xhci_intr_in_take_locked(ctrl, dev->slot_id, dev->dci,
                                               s_scratch_buf, sizeof(s_scratch_buf), &res);
             if (rc < 0) {
+                log_warn("[xhci-hid] slot=%u iface=%u dci=%u kind=%s take failed rc=%d\n",
+                         (unsigned)dev->slot_id, (unsigned)dev->iface, (unsigned)dev->dci,
+                         dev->kind == XHCI_HID_KEYBOARD ? "kbd" : "mouse", rc);
                 xhci_hid_retire_dev_locked(dev, "hid-take-error", pending_rel, &pending_rel_cnt);
                 continue;
             }
@@ -546,6 +557,11 @@ void xhci_hid_service_once(uint64_t now_ns)
 
             bool ok_cc = (res.cc == XHCI_COMP_SUCCESS || res.cc == XHCI_COMP_SHORT_TX);
             if (!ok_cc || res.bad_length) {
+                log_warn("[xhci-hid] slot=%u iface=%u dci=%u kind=%s xfer error cc=%u actual=%u bad_len=%u\n",
+                         (unsigned)dev->slot_id, (unsigned)dev->iface, (unsigned)dev->dci,
+                         dev->kind == XHCI_HID_KEYBOARD ? "kbd" : "mouse",
+                         (unsigned)res.cc, (unsigned)res.actual,
+                         res.bad_length ? 1U : 0U);
                 xhci_hid_retire_dev_locked(dev, "hid-xfer-error", pending_rel, &pending_rel_cnt);
                 continue;
             }
@@ -581,6 +597,9 @@ void xhci_hid_service_once(uint64_t now_ns)
                 continue;
             int s_rc = xhci_intr_in_submit_locked(ctrl, dev->slot_id, dev->dci);
             if (s_rc != 0 && s_rc != -EBUSY) {
+                log_warn("[xhci-hid] slot=%u iface=%u dci=%u kind=%s submit failed rc=%d\n",
+                         (unsigned)dev->slot_id, (unsigned)dev->iface, (unsigned)dev->dci,
+                         dev->kind == XHCI_HID_KEYBOARD ? "kbd" : "mouse", s_rc);
                 xhci_hid_retire_dev_locked(dev, "hid-submit-error", pending_rel, &pending_rel_cnt);
             }
         }
@@ -606,11 +625,20 @@ void xhci_hid_service_once(uint64_t now_ns)
                 }
             } else if (dev->kind == XHCI_HID_MOUSE) {
                 mouse_event_t ev;
-                if (usb_hid_mouse_decode(s_pending_rep[i].data,
-                                         s_pending_rep[i].len,
-                                         dev->mps, &ev) == 0) {
+                int dec_rc = usb_hid_mouse_decode(s_pending_rep[i].data,
+                                                  s_pending_rep[i].len,
+                                                  dev->mps, &ev);
+                if (dec_rc == 0) {
                     dev->last_mouse_buttons = ev.buttons;
                     input_route_mouse_usb_event(&ev);
+                } else {
+                    static unsigned s_mouse_dec_warn;
+                    if (s_mouse_dec_warn < 8U) {
+                        s_mouse_dec_warn++;
+                        log_warn("[xhci-hid] mouse decode failed rc=%d len=%u mps=%u\n",
+                                 dec_rc, (unsigned)s_pending_rep[i].len,
+                                 (unsigned)dev->mps);
+                    }
                 }
             }
         }
@@ -676,6 +704,9 @@ static int xhci_hid_prepare_one(struct xhci_controller *ctrl, struct xhci_slot *
     uint64_t deadline = arch_clocksource_read_ns() + XHCI_HID_SET_PROTOCOL_DEADLINE_NS;
     int rc = xhci_control_no_data_until(ctrl, slot->slot_id, &setup, deadline);
     if (rc != 0) {
+        log_warn("[xhci-hid] slot=%u iface=%u dci=%u SET_PROTOCOL(boot) failed rc=%d poisoned=%u\n",
+                 (unsigned)slot->slot_id, (unsigned)cand->iface, (unsigned)cand->dci,
+                 rc, (slot->loc.tt_hub_slot == 0) ? 1U : 0U);
         if (slot->loc.tt_hub_slot == 0) {
             bool io_locked = false;
             if (ctrl->io_lock_init && xhci_hid_can_lock()) {
@@ -690,7 +721,13 @@ static int xhci_hid_prepare_one(struct xhci_controller *ctrl, struct xhci_slot *
         return rc;
     }
 
-    return xhci_intr_in_prepare_locked(ctrl, slot->slot_id, cand->dci);
+    int prep_rc = xhci_intr_in_prepare_locked(ctrl, slot->slot_id, cand->dci);
+    if (prep_rc != 0) {
+        log_warn("[xhci-hid] slot=%u iface=%u dci=%u intr_in prepare failed rc=%d\n",
+                 (unsigned)slot->slot_id, (unsigned)cand->iface, (unsigned)cand->dci,
+                 prep_rc);
+    }
+    return prep_rc;
 }
 
 static int xhci_hid_usb_probe(struct usb_interface_device *udev,
@@ -811,8 +848,13 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
             continue;
         if (!slot->hid_candidates[k].valid)
             continue;
-        if (!xhci_hid_ring_valid(slot, slot->hid_candidates[k].dci, XHCI_HID_REPORT_BUF_CAP))
+        if (!xhci_hid_ring_valid(slot, slot->hid_candidates[k].dci, XHCI_HID_REPORT_BUF_CAP)) {
+            log_warn("[xhci-hid] slot=%u iface=%u dci=%u kind=%s invalid ring, skipping slot\n",
+                     (unsigned)slot->slot_id, (unsigned)slot->hid_candidates[k].iface,
+                     (unsigned)slot->hid_candidates[k].dci,
+                     k == XHCI_HID_KEYBOARD ? "kbd" : "mouse");
             return -EINVAL; /* Mismatched ring: fail-closed for this slot */
+        }
         kinds[ncand] = (enum xhci_hid_kind)k;
         cands[ncand] = &slot->hid_candidates[k];
         ncand++;
@@ -911,6 +953,12 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
         enum xhci_hid_kind k = kinds[i];
         int bind_rc = bus_bind_device(&s_usb_ifaces[k].dev);
         if (bind_rc != 0 || !s_usb_ctxs[k].prepared) {
+            log_warn("[xhci-hid] bind failed slot=%u iface=%u dci=%u kind=%s bind_rc=%d probe_rc=%d prepared=%u; rolling back group\n",
+                     (unsigned)slot->slot_id, (unsigned)cands[i]->iface,
+                     (unsigned)cands[i]->dci,
+                     k == XHCI_HID_KEYBOARD ? "kbd" : "mouse",
+                     bind_rc, s_usb_ctxs[k].probe_rc,
+                     s_usb_ctxs[k].prepared ? 1U : 0U);
             goto fail_rollback;
         }
     }
