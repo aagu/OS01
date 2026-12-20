@@ -10868,6 +10868,31 @@
       ]
     },
     {
+      "id": "test_user_memory_helpers_suite",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.user_stack.writer",
+        "memory.user_resident.ownership"
+      ],
+      "link": "user-memory-helpers-suite",
+      "subcases": [
+        "test_stack_writer_discontiguous_pages",
+        "test_stack_writer_bounds_and_lookup_failure",
+        "test_release_by_owner",
+        "test_invalid_snapshot_does_not_release",
+        "test_keep_last_cow_reference",
+        "test_rss_classification"
+      ],
+      "source": "hosttests/cases/test_user_memory_helpers_suite.c",
+      "subject": "user-memory-helpers-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_user_protected_ranges",
       "layer": "host",
       "subsystem": "memory",
@@ -10879,38 +10904,6 @@
       "link": "user-protected-ranges",
       "source": "hosttests/cases/test_user_protected_ranges.c",
       "subject": "user-protected-ranges",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_user_resident",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "memory.user_resident.ownership"
-      ],
-      "link": "user-resident",
-      "source": "hosttests/cases/test_user_resident.c",
-      "subject": "user-resident",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_user_stack_writer",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "memory.user_stack.writer"
-      ],
-      "link": "user-stack-writer",
-      "source": "hosttests/cases/test_user_stack_writer.c",
-      "subject": "user-stack-writer",
       "scope": "core",
       "requires": []
     },

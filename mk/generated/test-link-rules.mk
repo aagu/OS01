@@ -1080,23 +1080,17 @@ $(TEST_BLD)/test_user_log.o: $(TEST_CASES)/test_user_log.c
 $(TEST_BLD)/test_user_log.elf: $(TEST_BLD)/test_user_log.o $(LINK_GROUP_user-log)
 	$(HOST_CC) $(LINK_LDFLAGS_user-log) -o $@ $^
 
+$(TEST_BLD)/test_user_memory_helpers_suite.o: $(TEST_CASES)/test_user_memory_helpers_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-memory-helpers-suite)),$(LINK_CFLAGS_user-memory-helpers-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_user_memory_helpers_suite.elf: $(TEST_BLD)/test_user_memory_helpers_suite.o $(LINK_GROUP_user-memory-helpers-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_user-memory-helpers-suite) -o $@ $^
+
 $(TEST_BLD)/test_user_protected_ranges.o: $(TEST_CASES)/test_user_protected_ranges.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-protected-ranges)),$(LINK_CFLAGS_user-protected-ranges),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_user_protected_ranges.elf: $(TEST_BLD)/test_user_protected_ranges.o $(LINK_GROUP_user-protected-ranges) $(MOCK_PROFILE_mm-pranges)
 	$(HOST_CC) $(LINK_LDFLAGS_user-protected-ranges) -o $@ $^
-
-$(TEST_BLD)/test_user_resident.o: $(TEST_CASES)/test_user_resident.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-resident)),$(LINK_CFLAGS_user-resident),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_user_resident.elf: $(TEST_BLD)/test_user_resident.o $(LINK_GROUP_user-resident)
-	$(HOST_CC) $(LINK_LDFLAGS_user-resident) -o $@ $^
-
-$(TEST_BLD)/test_user_stack_writer.o: $(TEST_CASES)/test_user_stack_writer.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-stack-writer)),$(LINK_CFLAGS_user-stack-writer),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_user_stack_writer.elf: $(TEST_BLD)/test_user_stack_writer.o $(LINK_GROUP_user-stack-writer)
-	$(HOST_CC) $(LINK_LDFLAGS_user-stack-writer) -o $@ $^
 
 $(TEST_BLD)/test_user_vm.o: $(TEST_CASES)/test_user_vm.c
 	@mkdir -p $(TEST_BLD)

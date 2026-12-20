@@ -949,8 +949,6 @@ $(TEST_BLD)/user_resident_production.o: $(TESTS_DIR)/kernel/memory/user_resident
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
 
-LINK_CFLAGS_user-resident = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
-LINK_GROUP_user-resident := $(TEST_BLD)/user_resident_production.o
 
 # ── Shared backing installation & cross-mm invalidation (User VM 1 Task 5) ──
 X86_BACKING_RES_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
@@ -1057,8 +1055,9 @@ $(TEST_BLD)/user_stack_production.o: $(TESTS_DIR)/kernel/memory/user_stack.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(USER_STACK_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_user-stack-writer = $(USER_STACK_HOST_CFLAGS)
-LINK_GROUP_user-stack-writer := $(TEST_BLD)/user_stack_production.o
+# Aggregated user-memory helpers suite (@os01-test link: user-memory-helpers-suite)
+LINK_CFLAGS_user-memory-helpers-suite = $(USER_STACK_HOST_CFLAGS)
+LINK_GROUP_user-memory-helpers-suite := $(TEST_BLD)/user_stack_production.o $(TEST_BLD)/user_resident_production.o
 
 # ── x86 user stack installer / writer (User VM 3 Task 2) ─────────
 # Real mapper (vmm.c) + real VMA list + real installer/writer + the
