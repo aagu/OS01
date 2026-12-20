@@ -187,7 +187,7 @@ class DebtProbeMakeIntegrationTests(unittest.TestCase):
             "PROFILE": "aarch64-clang",
             "KERNEL_SELFTEST": "1",
             "OS01_SYSTEST": "1",
-            "INITTAB_FILE": "config/inittab.pixel",
+            "INITTAB_FILE": "config/inittab.dummy-override",
         }
         clean_x86 = run_make_probe(
             ROOT,
