@@ -6731,7 +6731,7 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_libc_stream_state.c",
+        "source": "hosttests/cases/test_libc_stream_suite.c",
         "selector": "test_libc_stream_state",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },

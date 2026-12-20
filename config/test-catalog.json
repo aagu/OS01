@@ -8793,20 +8793,6 @@
       "requires": []
     },
     {
-      "id": "test_libc_stream_state",
-      "layer": "host",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "libc-stream-state",
-      "source": "hosttests/cases/test_libc_stream_state.c",
-      "subject": "libc-stream-state",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_libc_stream_suite",
       "layer": "host",
       "subsystem": "libc",
@@ -8849,7 +8835,21 @@
         "test_ftello_is_logical_after_ungetc",
         "test_rewind_clears_error",
         "test_freopen_append_and_stdin_reopen",
-        "test_freopen_failures"
+        "test_freopen_failures",
+        "test_eof_is_sticky_on_a_registered_stream",
+        "test_eof_is_sticky_on_the_standard_input",
+        "test_read_error_is_not_eof_on_a_registered_stream",
+        "test_read_error_is_not_eof_on_the_standard_input",
+        "test_ungetc_holds_exactly_one_byte",
+        "test_ungetc_on_the_standard_input",
+        "test_clearerr_clears_both_indicators",
+        "test_clearerr_on_the_standard_input",
+        "test_standard_streams_have_their_own_capabilities",
+        "test_invalid_and_closed_handles_are_rejected",
+        "test_write_failure_sets_the_error_indicator",
+        "test_registry_cap_and_slot_reuse",
+        "test_formatted_output_goes_through_the_stream_state",
+        "test_stream_state_destructive_checks"
       ],
       "source": "hosttests/cases/test_libc_stream_suite.c",
       "subject": "libc-stream-suite",

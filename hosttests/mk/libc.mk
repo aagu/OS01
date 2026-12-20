@@ -349,17 +349,8 @@ $(TEST_BLD)/libc_stream_runtime.o: $(TEST_MOCK)/libc_stream_runtime.c \
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_MOCK) -I$(TEST_INC) -c $< -o $@
 
 
-# test_libc_stream_state — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_libc-stream-state = $(HOST_CFLAGS)  $(LIBC_INC) -I$(TEST_MOCK)
-LINK_GROUP_libc-stream-state = $(OS01_LIBC_STREAM_OBJS) $(TEST_BLD)/libc_stream_runtime.o
-
-
 .PHONY: test-libc-stream-state
-test-libc-stream-state: $(TEST_BLD)/test_libc_stream_state.elf
-	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
-	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
-	    --timeout $(HOST_TEST_TIMEOUT) \
-	    $<
+test-libc-stream-state: test-libc-stream-suite
 
 # ── libc completion: io group (T7) ───────────────────────────────
 # Stream modes + reliable item IO + the fcntl wrapper.  The

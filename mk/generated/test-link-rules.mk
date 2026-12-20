@@ -756,12 +756,6 @@ $(TEST_BLD)/test_libc_stdio_suite.o: $(TEST_CASES)/test_libc_stdio_suite.c
 $(TEST_BLD)/test_libc_stdio_suite.elf: $(TEST_BLD)/test_libc_stdio_suite.o $(LINK_GROUP_libc-stdio-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_libc-stdio-suite) -o $@ $^
 
-$(TEST_BLD)/test_libc_stream_state.o: $(TEST_CASES)/test_libc_stream_state.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-stream-state)),$(LINK_CFLAGS_libc-stream-state),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_libc_stream_state.elf: $(TEST_BLD)/test_libc_stream_state.o $(LINK_GROUP_libc-stream-state)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-stream-state) -o $@ $^
-
 $(TEST_BLD)/test_libc_stream_suite.o: $(TEST_CASES)/test_libc_stream_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-stream-suite)),$(LINK_CFLAGS_libc-stream-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
