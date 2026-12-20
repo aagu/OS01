@@ -224,7 +224,23 @@
   - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
   - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**251/251 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
 
-### 4.12 遗留风险
+### 4.12 续会话第九批（AArch64-PT / Boot-Subsys-Contract / xHCI / VirtIO-PCI-Net / Kqueue-Poll / AArch64-MMIO-Map / Itimer-Dispatch 7 簇聚合 + Monitor 干净构建修复）
+
+- **7 组 `HOST_CASE` 聚合套件落地（16 → 7 源文件，净减 9 个 host 二进制与测试源文件，全部通过 100% 静态断言核对 + `--shuffle=42/7/1337`）**：
+  1. `3d1531d` **`test_aarch64_pt_suite`**（2 → 1，42 cases，399/399 static asserts，1500/1500 runtime asserts）：将 `test_aarch64_pt_split` 并入既有 `test_aarch64_pt_suite`（链接 `vmm_gate_production.o`/`vmm_gate_test_stubs.o`/`cpumask_production.o`，为 split 用例分配独立单调 PA 池 `0x80000..0xC0000` 避免与 1–3 节冲突）。
+  2. `3b211e6` **`test_boot_subsys_contract_suite`**（3 → 1，34 cases，272/272 static asserts，369/369 runtime asserts）：合并 `test_boot_failure_subsys`、`test_boot_contract_subsys`、`test_boot_contract_cpu_prepare`（`framework: none`，统一 `LINK_CFLAGS_boot-subsys-contract-suite`/`LINK_GROUP_boot-subsys-contract-suite`，同步更新 `mk/components/test-host.mk`）。
+  3. `849e23a` **`test_xhci_suite`**（2 → 1，56 cases，669/669 static asserts，1940/1940 runtime asserts）：将 `test_xhci_phase3` 并入既有 `test_xhci_suite`（追加 `xhci_msc_production.o`，`mock_xhci_write32` 按 `s_in_phase3_mode` 分发，`setup_phase3_case()` 重置 `s_mock_clock_ns`/`s_mock_clock_step_ns` 修复乱序超时）。
+  4. `baf3e81` **`test_virtio_pci_net_suite`**（2 → 1，22 cases，269/269 static asserts，349/349 runtime asserts）：合并 `test_virtio_net_instances`、`test_virtio_pci_net`（`s_modern_pci_mode` 分发 `arch_pci_backend`/`alloc_4k_page`/`free_4k_page`，同步更新 `hosttests/mk/net.mk`）。
+  5. `aac02eb` **`test_kqueue_poll_suite`**（2 → 1，16 cases，122/122 static asserts，376/376 runtime asserts）：合并 `test_kqueue`、`test_poll_signal_classification`（`g_poll_sig_mode` 参数化 `schedule()`，移除 `hosttests/mk/fs.mk` 废弃 `LINK_*_poll`）。
+  6. `c384641` **`test_aarch64_mmio_map_suite`**（2 → 1，21 fork 隔离用例，262/262 去重后静态断言，63/63 父进程聚合断言）：合并 `test_aarch64_pcie_ecam`、`test_aarch64_virtio_mmio_map`（共用 `aarch64_pt`/`vmm_gate`/`cpumask` 链接组，`vmmio_setup_fixture` 置 `s_mock_qemu_virt = true`）。
+  7. `9ca95a8` **`test_itimer_dispatch_suite`**（3 → 1，3 cases，72 static asserts，134/134 runtime asserts）：合并 `test_itimer_dispatch`、`test_itimer_dispatch_a64`、`test_itimer_dispatch_frozen`（以 `-D` 前缀 `a64p_*`/`a64f_*` 共存三套 `kernel/syscall/dispatch.c` 变体，并将 frozen 手动检查升级为 `assert_*`）。
+- **干净构建回归修复（`d683f6e`）**：全量干净重建 `test-host` 暴露第七批 `ca10909` 在 `hosttests/mk/monitor.mk` 中将 `MONITOR_COLLECT_CFLAGS` 与 `MONITOR_MAIN_CFLAGS` 的 `-Dread=mon_test_read` / `-Dread=mon_main_read` 对调的问题（增量构建时因旧 `.o` 未重编被掩盖）；已对调修复并复验 `test_monitor_user_suite` 55/55 用例、2693/2693 断言及 `--shuffle=42/7/1337` 全绿。
+- **指标与回归验证**：
+  - `config/test-catalog.json` 总条目 `684 → 675`（零漂移）；`host` 目录条目 `253 → 244`；`hosttests/cases/test_*.c` `249 → 240`；`run_hosttests` 运行二进制数 `251 → 242`（累计较基线 294 净减 **52** 个）；`hosttests/mk/*.mk` `9,083 → 8,985` 行（-98 行，首次跌破 9,000 行）。
+  - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
+  - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**242/242 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
+
+### 4.13 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。

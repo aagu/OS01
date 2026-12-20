@@ -1,8 +1,8 @@
 # TEST-2 测试套件合并：交接文档（Handoff）
 
-- **日期**：2026-12-19（第六版，接手 + 六轮续做后更新）
+- **日期**：2026-12-19（第七版，接手 + 七轮续做后更新）
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（在 `72498ba` 基础上新增 **9** 个聚合提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 25 个代码/构建提交）
+- **分支**：`feat/test-2-consolidation`（在第八批 `40998ed` 基础上新增 **7** 个聚合提交 + **1** 个 monitor 干净构建修复提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 33 个代码/构建提交）
 - **Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 - **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（§4 含逐批台账，为最新事实来源）
 - **状态**：**目标未全部达成，不得标记 GOAL_COMPLETE。**
@@ -15,10 +15,10 @@
 | 退役编译期故障宏（Denylist） | 0 | **37**（+`ARCH6_FSSTRESS_TEST`；扫描范围扩至 `config/*.mk`） | 全部单故障宏清零 | 基本达成（余 2 个显式例外，见 §3.1） |
 | `console-scrape-legacy` 豁免 | 3 | **0** | 0 | 已达成（但见 §3.2 的 v2 会话栈审计） |
 | `config/test-bridge.json` | 226 条 | 已删除 | 删除 | 已达成 |
-| `config/test-catalog.json` 总条目 | 824 | **684** | — | — |
-| `host` 目录条目 | 374 | **253**（265 → 253，本批新增 9 簇 21→9 源文件） | 80–120 个二进制 | 未达成（持续聚合中） |
-| `TEST_BINS`（默认构建） | 301 | **251**（249 `TEST_BINS` + 2 `--exit-status`，全量 `test-host` 251/251 PASS） | — | — |
-| `hosttests/mk/*.mk` 行数 | 11,650 | **9,083**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
+| `config/test-catalog.json` 总条目 | 824 | **675** | — | — |
+| `host` 目录条目 | 374 | **244**（253 → 244，本批新增 7 簇 16→7 源文件） | 80–120 个二进制 | 未达成（持续聚合中） |
+| `TEST_BINS`（默认构建） | 301 | **242**（240 `TEST_BINS` + 2 `--exit-status`，全量 `test-host` 242/242 PASS） | — | — |
+| `hosttests/mk/*.mk` 行数 | 11,650 | **8,985**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
 | 场景数 / `distinct_risk` 缺失 | 515 / >0 | **495 / 0** | 缺失 0 | 已达成 |
 | 生产内核 `ktest_fault_active` 活跃调用点 | — | **0 / 0** | 0 / 0 | 已达成 |
 
@@ -71,6 +71,16 @@
 - **`af9fb29`**：聚合簇 26——`test_page_table_a64_suite`（2→1，3 cases，21/21 static asserts，`--shuffle=42/7/1337` PASS）。
 - **`835657a`**：聚合簇 27——`test_page_table_contract_suite`（2→1，16 cases，72/72 static asserts，`--shuffle=42/7/1337` PASS）。
 - **`e5064f9`**：聚合簇 28——`test_procfs_suite`（2→1，19 cases，284/284 static asserts，`thermal.c` 新增 `OS01_HOST_TEST` 专用 `thermal_test_reset()`，`--shuffle=42/7/1337` PASS）。全量 `test-host` **251/251 PASS**。
+
+### 续做批次（第九批，基于 `40998ed`）
+- **`3d1531d`**：聚合簇 29——`test_aarch64_pt_suite`（2→1，42 cases，399/399 static asserts，1500/1500 runtime asserts，`--shuffle=42/7/1337` PASS）。
+- **`3b211e6`**：聚合簇 30——`test_boot_subsys_contract_suite`（3→1，34 cases，272/272 static asserts，369/369 runtime asserts，`--shuffle=42/7/1337` PASS）。
+- **`849e23a`**：聚合簇 31——`test_xhci_suite`（2→1，56 cases，669/669 static asserts，1940/1940 runtime asserts，`--shuffle=42/7/1337` PASS）。
+- **`baf3e81`**：聚合簇 32——`test_virtio_pci_net_suite`（2→1，22 cases，269/269 static asserts，349/349 runtime asserts，`--shuffle=42/7/1337` PASS）。
+- **`aac02eb`**：聚合簇 33——`test_kqueue_poll_suite`（2→1，16 cases，122/122 static asserts，376/376 runtime asserts，`--shuffle=42/7/1337` PASS）。
+- **`c384641`**：聚合簇 34——`test_aarch64_mmio_map_suite`（2→1，21 fork 隔离用例，262/262 去重后静态断言，`--shuffle=42/7/1337` PASS）。
+- **`9ca95a8`**：聚合簇 35——`test_itimer_dispatch_suite`（3→1，3 cases，72 static asserts，134/134 runtime asserts，`--shuffle=42/7/1337` PASS）。
+- **`d683f6e`**：修复 `hosttests/mk/monitor.mk` 中 `MONITOR_COLLECT_CFLAGS` 与 `MONITOR_MAIN_CFLAGS` 对调的 `-Dread` 宏（干净重建 `test-host` 检出）；全量 `test-host` **242/242 PASS**（exit 0）。
 
 ## 3. 未实施完毕的内容
 
