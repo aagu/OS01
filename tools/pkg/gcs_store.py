@@ -22,6 +22,7 @@ google-github-actions/auth via Workload Identity Federation).
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -31,6 +32,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -239,12 +241,29 @@ class GcsClient:
     def upload_create_only(self, name: str, data: bytes) -> dict[str, Any] | None:
         return self._upload(name, data, "0")
 
+    def set_cache_control(self, name: str, cache_control: str) -> None:
+        payload = json.dumps({"cacheControl": cache_control}).encode("utf-8")
+        status, _headers, body = _http_request(
+            "PATCH",
+            self.target.metadata_url(name),
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {self._require_token()}",
+                "Content-Type": "application/json",
+            },
+        )
+        if status not in (200, 201):
+            preview = body[:200].decode("utf-8", errors="replace")
+            raise GcsStoreError(f"metadata PATCH {name}: HTTP {status}: {preview!r}")
+
     def upload_replace(self, name: str, data: bytes, generation: str) -> dict[str, Any]:
         doc = self._upload(name, data, str(generation))
         if doc is None:
             raise GcsPreconditionError(
                 f"precondition failed updating {name} (expected generation {generation})"
             )
+        if name.startswith("channels/"):
+            self.set_cache_control(name, "no-cache, max-age=0")
         return doc
 
 
@@ -308,7 +327,9 @@ def _hydrate_public_snapshot(
     dest_store: Path,
     snapshot: str,
     trust_keys: list[dict[str, str]],
-) -> None:
+    *,
+    include_objects: bool = True,
+) -> dict[str, Any]:
     release_name = f"snapshots/{snapshot}/release.json"
     sig_name = f"snapshots/{snapshot}/release.sig"
     release_bytes = client.public_get(release_name)
@@ -328,9 +349,11 @@ def _hydrate_public_snapshot(
         )
     _write_local(dest_store / release_name, release_bytes)
     _write_local(dest_store / sig_name, sig_bytes)
-    fetched_objects: set[str] = set()
-    fetched_identities: set[str] = set()
-    for _profile, entry in sorted(doc["targets"].items()):
+
+    pending_objects: dict[str, str] = {}
+    pending_identities: dict[str, Path] = {}
+    packages_by_target: dict[str, list[str]] = {}
+    for profile, entry in sorted(doc["targets"].items()):
         index_name = f"snapshots/{snapshot}/{entry['index']}"
         index_bytes = client.public_get(index_name)
         assert index_bytes is not None
@@ -341,23 +364,49 @@ def _hydrate_public_snapshot(
             _meta, records = v2.parse_index_v2(index_bytes)
         except v2.V2Error as exc:
             raise GcsStoreError(f"{index_name}: invalid INDEX.v2: {exc}") from exc
+        packages_by_target[profile] = sorted(rec["name"] for rec in records)
+        if not include_objects:
+            continue
         for rec in records:
             digest = rec["sha256"]
             object_name = f"objects/sha256/{digest}"
-            if digest not in fetched_objects:
-                data = client.public_get(object_name)
-                assert data is not None
-                if _sha256_bytes(data) != digest:
-                    raise GcsStoreError(f"{object_name}: object digest mismatch")
-                _write_local(dest_store / object_name, data)
-                fetched_objects.add(digest)
+            local_obj = dest_store / object_name
+            if digest not in pending_objects:
+                if local_obj.is_file() and _sha256_bytes(local_obj.read_bytes()) == digest:
+                    pass
+                else:
+                    pending_objects[digest] = object_name
             identity_path = release.identity_record_path(dest_store, rec)
             identity_name = identity_path.relative_to(dest_store).as_posix()
-            if identity_name not in fetched_identities:
-                data = client.public_get(identity_name)
-                assert data is not None
-                _write_local(identity_path, data)
-                fetched_identities.add(identity_name)
+            if identity_name not in pending_identities and not identity_path.is_file():
+                pending_identities[identity_name] = identity_path
+
+    def _fetch_object(item: tuple[str, str]) -> None:
+        digest, object_name = item
+        data = client.public_get(object_name)
+        assert data is not None
+        if _sha256_bytes(data) != digest:
+            raise GcsStoreError(f"{object_name}: object digest mismatch")
+        _write_local(dest_store / object_name, data)
+
+    def _fetch_identity(item: tuple[str, Path]) -> None:
+        identity_name, identity_path = item
+        data = client.public_get(identity_name)
+        assert data is not None
+        _write_local(identity_path, data)
+
+    if pending_objects or pending_identities:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            obj_futs = [pool.submit(_fetch_object, item) for item in sorted(pending_objects.items())]
+            id_futs = [pool.submit(_fetch_identity, item) for item in sorted(pending_identities.items())]
+            for fut in obj_futs + id_futs:
+                fut.result()
+
+    return {
+        "snapshot": doc["snapshot"],
+        "release_sha256": _sha256_bytes(release_bytes),
+        "packages_by_target": packages_by_target,
+    }
 
 
 def fetch_channels(
@@ -378,6 +427,7 @@ def fetch_channels(
     client = GcsClient(target)
     lock_targets = _lock_targets(Path(lock_path))
     result: dict[str, Any] = {"base_url": target.base_url, "channels": {}}
+    hydrated_snapshots: set[str] = set()
     for channel in channels:
         if channel not in signing.CHANNELS:
             raise GcsStoreError(f"invalid channel {channel!r}")
@@ -401,7 +451,9 @@ def fetch_channels(
             )
             payload = parsed["payload"]
             snapshot = payload["snapshot"]
-            _hydrate_public_snapshot(client, store_path, snapshot, trust_keys)
+            if snapshot not in hydrated_snapshots:
+                _hydrate_public_snapshot(client, store_path, snapshot, trust_keys)
+                hydrated_snapshots.add(snapshot)
             release._atomic_write(local_path, data)
             channel_result[profile] = {
                 "sequence": payload["sequence"],
@@ -543,6 +595,15 @@ def push(
         if uploaded is not None:
             summary["objects_uploaded"] += 1
             continue
+        _gen, meta = client.get_generation(name)
+        local_md5 = base64.b64encode(hashlib.md5(data).digest()).decode("ascii")
+        if (
+            isinstance(meta, dict)
+            and meta.get("md5Hash") == local_md5
+            and str(meta.get("size", "")) == str(len(data))
+        ):
+            summary["objects_existing"] += 1
+            continue
         remote = client.api_download(name)
         if remote is None:
             raise GcsStoreError(f"{name}: create precondition failed but object is absent")
@@ -659,6 +720,7 @@ def verify_public(
     expect_snapshot: str | None = None,
     expect_sequence: int | None = None,
     expect_release_sha256: str | None = None,
+    pointer_only: bool = False,
 ) -> dict[str, Any]:
     if channel not in signing.CHANNELS:
         raise GcsStoreError(f"invalid channel {channel!r}")
@@ -701,7 +763,25 @@ def verify_public(
     with tempfile.TemporaryDirectory(prefix="ospkg-gcs-verify-") as tmp:
         store_path = Path(tmp)
         _write_local(store_path / rel, data)
-        _hydrate_public_snapshot(client, store_path, snapshot, trust_keys)
+        hydrated = _hydrate_public_snapshot(
+            client,
+            store_path,
+            snapshot,
+            trust_keys,
+            include_objects=not pointer_only,
+        )
+        if pointer_only:
+            if hydrated["release_sha256"] != payload["release_sha256"]:
+                raise GcsStoreError(
+                    f"pointer release_sha256 {payload['release_sha256']} "
+                    f"!= release.json {hydrated['release_sha256']}"
+                )
+            return {
+                "snapshot": hydrated["snapshot"],
+                "release_sha256": hydrated["release_sha256"],
+                "current": payload,
+                "packages": hydrated["packages_by_target"].get(target_profile, []),
+            }
         try:
             info = release.verify_channel(
                 store_path, target_profile, channel, trust_keys, policy
@@ -762,6 +842,7 @@ def _cmd_verify_public(args: argparse.Namespace) -> dict[str, Any]:
         expect_snapshot=args.expect_snapshot,
         expect_sequence=args.expect_sequence,
         expect_release_sha256=args.expect_release_sha256,
+        pointer_only=args.pointer_only,
     )
 
 
@@ -805,6 +886,11 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument("--expect-snapshot", default=None)
     p_verify.add_argument("--expect-sequence", type=int, default=None)
     p_verify.add_argument("--expect-release-sha256", default=None)
+    p_verify.add_argument(
+        "--pointer-only",
+        action="store_true",
+        help="verify signed channel pointer, release.json/sig and INDEX.v2 without downloading objects",
+    )
     add_url_options(p_verify)
 
     args = parser.parse_args(argv)

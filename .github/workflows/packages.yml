@@ -363,8 +363,6 @@ jobs:
     needs: [build-targets]
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/aagu/os01-ci:latest
     environment: package-release
     permissions:
       contents: read
@@ -385,7 +383,11 @@ jobs:
       - name: Ensure zstd CLI is available
         run: |
           if ! command -v zstd >/dev/null 2>&1; then
-            apt-get update -qq && apt-get install -y --no-install-recommends zstd
+            if [ "$(id -u)" -eq 0 ]; then
+              apt-get update -qq && apt-get install -y --no-install-recommends zstd
+            else
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends zstd
+            fi
           fi
 
       - name: Validate GCP Workload Identity variables
@@ -567,7 +569,11 @@ jobs:
       - name: Ensure zstd CLI is available
         run: |
           if ! command -v zstd >/dev/null 2>&1; then
-            apt-get update -qq && apt-get install -y --no-install-recommends zstd
+            if [ "$(id -u)" -eq 0 ]; then
+              apt-get update -qq && apt-get install -y --no-install-recommends zstd
+            else
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends zstd
+            fi
           fi
 
       - name: Download published testing store
@@ -585,6 +591,7 @@ jobs:
             --trust config/ospkg/trust.json \
             --target "$PROFILE" \
             --channel testing \
+            --pointer-only \
             --expect-snapshot "$EXPECTED_SNAPSHOT" \
             --expect-sequence "$EXPECTED_SEQUENCE" \
             > "build/verify-acceptance-$PROFILE.json"
@@ -657,8 +664,6 @@ jobs:
     needs: [acceptance]
     if: github.event_name == 'workflow_dispatch' && inputs.promote_stable
     runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/aagu/os01-ci:latest
     environment: package-release-stable
     permissions:
       contents: read
@@ -679,7 +684,11 @@ jobs:
       - name: Ensure zstd CLI is available
         run: |
           if ! command -v zstd >/dev/null 2>&1; then
-            apt-get update -qq && apt-get install -y --no-install-recommends zstd
+            if [ "$(id -u)" -eq 0 ]; then
+              apt-get update -qq && apt-get install -y --no-install-recommends zstd
+            else
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends zstd
+            fi
           fi
 
       - name: Validate GCP Workload Identity variables
@@ -738,7 +747,6 @@ jobs:
             --lock config/packages.lock \
             --policy config/ospkg/release-policy.json \
             --trust config/ospkg/trust.json \
-            --channel testing \
             --channel stable
           for profile in x86_64-clang aarch64-clang; do
             python3 tools/pkg/release.py verify \

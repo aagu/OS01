@@ -121,6 +121,34 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send(404, b"not found", "text/plain")
 
+    def do_PATCH(self) -> None:  # noqa: N802
+        state = self.state
+        auth = self.headers.get("Authorization")
+        state.requests.append(("PATCH", self.path, auth))
+        parsed = urllib.parse.urlsplit(self.path)
+        bucket_prefix = f"/storage/v1/b/{state.bucket}/o/"
+        if not parsed.path.startswith(bucket_prefix):
+            self._send(404, b'{"error":"not found"}')
+            return
+        name = urllib.parse.unquote(parsed.path[len(bucket_prefix):])
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length) if length else b"{}"
+        meta = json.loads(body.decode("utf-8"))
+        with state.lock:
+            entry = state.objects.get(name)
+            if entry is None:
+                self._send(404, b'{"error":"not found"}')
+                return
+            if "cacheControl" in meta:
+                entry["cacheControl"] = meta["cacheControl"]
+            doc = {
+                "name": name,
+                "generation": entry["generation"],
+                "size": str(len(entry["data"])),
+                "cacheControl": entry.get("cacheControl"),
+            }
+        self._send(200, json.dumps(doc).encode("utf-8"))
+
     def do_POST(self) -> None:  # noqa: N802
         state = self.state
         auth = self.headers.get("Authorization")
