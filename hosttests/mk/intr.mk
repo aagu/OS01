@@ -36,9 +36,6 @@ $(TEST_BLD)/x86_intr_decode_production.o: \
 	$(HOST_CC) $(X86_DECODE_HOST_CFLAGS) -c $< -o $@
 
 
-# test_intr_decode_x86 — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_intr-decode-x86 = $(X86_DECODE_HOST_CFLAGS)
-LINK_GROUP_intr-decode-x86 = $(TEST_BLD)/x86_intr_decode_production.o
 
 
 $(TEST_BLD)/aarch64_intr_decode_production.o: \
@@ -557,14 +554,13 @@ $(TEST_BLD)/irq-chain/runtime.o: $(TEST_MOCK)/intr_irq/runtime.c
 	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
 
-# test_intr_irq_x86 — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_intr-irq-x86 = $(IRQ_CHAIN_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
-LINK_GROUP_intr-irq-x86 = $(IRQ_CHAIN_OBJS) $(TEST_BLD)/x86_intr_backend_production.o $(TEST_BLD)/x86_intr_decode_production.o $(TEST_BLD)/intr_dispatch_production.o
-LINK_LDFLAGS_intr-irq-x86 = -Wl,--gc-sections
-
+# test_intr_x86_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-x86-suite = $(IRQ_CHAIN_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
+LINK_GROUP_intr-x86-suite = $(IRQ_CHAIN_OBJS) $(TEST_BLD)/x86_intr_backend_production.o $(TEST_BLD)/x86_intr_decode_production.o $(TEST_BLD)/intr_dispatch_production.o
+LINK_LDFLAGS_intr-x86-suite = -Wl,--gc-sections
 
 .PHONY: test-intr-irq-x86
-test-intr-irq-x86: $(TEST_BLD)/test_intr_irq_x86.elf
+test-intr-irq-x86: $(TEST_BLD)/test_intr_x86_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) $<

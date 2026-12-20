@@ -546,29 +546,23 @@ $(TEST_BLD)/test_intr_decode_aarch64.o: $(TEST_CASES)/test_intr_decode_aarch64.c
 $(TEST_BLD)/test_intr_decode_aarch64.elf: $(TEST_BLD)/test_intr_decode_aarch64.o $(LINK_GROUP_intr-decode-aarch64)
 	$(HOST_CC) $(LINK_LDFLAGS_intr-decode-aarch64) -o $@ $^
 
-$(TEST_BLD)/test_intr_decode_x86.o: $(TEST_CASES)/test_intr_decode_x86.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-decode-x86)),$(LINK_CFLAGS_intr-decode-x86),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_intr_decode_x86.elf: $(TEST_BLD)/test_intr_decode_x86.o $(LINK_GROUP_intr-decode-x86)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-decode-x86) -o $@ $^
-
 $(TEST_BLD)/test_intr_dispatch.o: $(TEST_CASES)/test_intr_dispatch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-dispatch)),$(LINK_CFLAGS_intr-dispatch),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_intr_dispatch.elf: $(TEST_BLD)/test_intr_dispatch.o $(LINK_GROUP_intr-dispatch)
 	$(HOST_CC) $(LINK_LDFLAGS_intr-dispatch) -o $@ $^
 
-$(TEST_BLD)/test_intr_irq_x86.o: $(TEST_CASES)/test_intr_irq_x86.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-irq-x86)),$(LINK_CFLAGS_intr-irq-x86),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_intr_irq_x86.elf: $(TEST_BLD)/test_intr_irq_x86.o $(LINK_GROUP_intr-irq-x86)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-irq-x86) -o $@ $^
-
 $(TEST_BLD)/test_intr_standalone_suite.o: $(TEST_CASES)/test_intr_standalone_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-standalone-suite)),$(LINK_CFLAGS_intr-standalone-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_intr_standalone_suite.elf: $(TEST_BLD)/test_intr_standalone_suite.o $(LINK_GROUP_intr-standalone-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_intr-standalone-suite) -o $@ $^
+
+$(TEST_BLD)/test_intr_x86_suite.o: $(TEST_CASES)/test_intr_x86_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-x86-suite)),$(LINK_CFLAGS_intr-x86-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_intr_x86_suite.elf: $(TEST_BLD)/test_intr_x86_suite.o $(LINK_GROUP_intr-x86-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_intr-x86-suite) -o $@ $^
 
 $(TEST_BLD)/test_irq_capacity.o: $(TEST_CASES)/test_irq_capacity.c
 	@mkdir -p $(TEST_BLD)

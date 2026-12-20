@@ -8193,21 +8193,6 @@
       "requires": []
     },
     {
-      "id": "test_intr_decode_x86",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "intr-decode-x86",
-      "framework": "none",
-      "source": "hosttests/cases/test_intr_decode_x86.c",
-      "subject": "intr-decode-x86",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_intr_dispatch",
       "layer": "host",
       "subsystem": "intr",
@@ -8233,21 +8218,6 @@
       "source": "qemutests/test_intr_dispatch_audit.py",
       "subject": "qemutests/test_intr_dispatch_audit.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_intr_irq_x86",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "intr-irq-x86",
-      "framework": "none",
-      "source": "hosttests/cases/test_intr_irq_x86.c",
-      "subject": "intr-irq-x86",
-      "scope": "core",
       "requires": []
     },
     {
@@ -8284,6 +8254,34 @@
       ],
       "source": "hosttests/cases/test_intr_standalone_suite.c",
       "subject": "intr-standalone-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_intr_x86_suite",
+      "layer": "host",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "intr.intr.irq_x86",
+        "intr.intr.decode_x86"
+      ],
+      "link": "intr-x86-suite",
+      "framework": "none",
+      "subcases": [
+        "all_28_irq_vectors_both_origins",
+        "device_controller_ack_ownership",
+        "local_handler_eoi_ownership",
+        "backend_revalidates_every_field_and_vector",
+        "adapter_wrong_family_and_null_rejected",
+        "neutral_lookup_keeps_bounds_and_registration_semantics",
+        "x86_vectors_and_cpl",
+        "x86_pf_access_and_zero"
+      ],
+      "source": "hosttests/cases/test_intr_x86_suite.c",
+      "subject": "intr-x86-suite",
       "scope": "core",
       "requires": []
     },

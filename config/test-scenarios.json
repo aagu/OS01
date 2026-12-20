@@ -1882,7 +1882,7 @@
       "owner": "host",
       "component": "intr",
       "behavior": "intr",
-      "trigger": "host runner invokes test_intr_decode_x86.elf",
+      "trigger": "host runner invokes test_intr_x86_suite.elf",
       "assertions": [
         "test_intr_decode_x86 passes all internal assertions"
       ],
@@ -1891,9 +1891,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_intr_decode_x86.c",
-        "selector": "test_intr_decode_x86",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_intr_x86_suite.c",
+        "selector": "test_intr_x86_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "x86_vectors_and_cpl"
       },
       "supporting": [],
       "overlap_decision": {
@@ -1930,7 +1931,7 @@
       "owner": "host",
       "component": "intr",
       "behavior": "intr",
-      "trigger": "host runner invokes test_intr_irq_x86.elf",
+      "trigger": "host runner invokes test_intr_x86_suite.elf",
       "assertions": [
         "test_intr_irq_x86 passes all internal assertions"
       ],
@@ -1939,9 +1940,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_intr_irq_x86.c",
-        "selector": "test_intr_irq_x86",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_intr_x86_suite.c",
+        "selector": "test_intr_x86_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "all_28_irq_vectors_both_origins"
       },
       "supporting": [],
       "overlap_decision": {
