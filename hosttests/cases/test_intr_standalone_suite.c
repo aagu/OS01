@@ -492,4 +492,72 @@ HOST_CASE(HOSTTEST_SUITE_ID, softirq_test_softirq_rearm_inside_action_preserved,
 HOST_CASE(HOSTTEST_SUITE_ID, softirq_test_softirq_coalesces_before_claim, NULL, test_softirq_coalesces_before_claim, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, softirq_test_softirq_shared_bit_cleared_on_claim_and_after_action, NULL, test_softirq_shared_bit_cleared_on_claim_and_after_action, NULL);
 
+
+/* ==== Folded from test_aarch64_sync_fault.c ==== */
+#include <arch/aarch64/sync_fault.h>
+
+/* Helpers to construct a synthetic ESR with a given EC and FnV bit. */
+static inline uint64_t mk_esr(unsigned ec, bool fnv)
+{
+    return ((uint64_t)ec << 26) | (fnv ? (1UL << 10) : 0);
+}
+
+static void suite_instruction_aborts_clear(void)
+{
+    TEST_SUITE("instruction aborts (FnV clear) → FAR valid");
+    assert_true(aarch64_sync_far_valid(mk_esr(0x20, false)));
+    assert_true(aarch64_sync_far_valid(mk_esr(0x21, false)));
+}
+
+static void suite_pc_alignment(void)
+{
+    TEST_SUITE("PC alignment (0x22) ignores bit 10");
+    assert_true(aarch64_sync_far_valid(mk_esr(0x22, false)));
+    /* PC alignment has no FnV bit; bit 10 must NOT suppress FAR validity. */
+    assert_true(aarch64_sync_far_valid(mk_esr(0x22, true)));
+}
+
+static void suite_data_aborts_clear(void)
+{
+    TEST_SUITE("data aborts (FnV clear) → FAR valid");
+    assert_true(aarch64_sync_far_valid(mk_esr(0x24, false)));
+    assert_true(aarch64_sync_far_valid(mk_esr(0x25, false)));
+}
+
+static void suite_watchpoints_clear(void)
+{
+    TEST_SUITE("watchpoints (FnV clear) → FAR valid");
+    assert_true(aarch64_sync_far_valid(mk_esr(0x34, false)));
+    assert_true(aarch64_sync_far_valid(mk_esr(0x35, false)));
+}
+
+static void suite_fnv_set(void)
+{
+    TEST_SUITE("FnV (bit 10) set → FAR invalid for aborts/watchpoints");
+    assert_false(aarch64_sync_far_valid(mk_esr(0x20, true)));
+    assert_false(aarch64_sync_far_valid(mk_esr(0x21, true)));
+    assert_false(aarch64_sync_far_valid(mk_esr(0x24, true)));
+    assert_false(aarch64_sync_far_valid(mk_esr(0x25, true)));
+    assert_false(aarch64_sync_far_valid(mk_esr(0x34, true)));
+    assert_false(aarch64_sync_far_valid(mk_esr(0x35, true)));
+}
+
+static void suite_unrelated_ec(void)
+{
+    TEST_SUITE("unrelated ECs → FAR not valid");
+    assert_false(aarch64_sync_far_valid(mk_esr(0x3c, false)));  /* BRK */
+    assert_false(aarch64_sync_far_valid(mk_esr(0x3c, true)));
+    assert_false(aarch64_sync_far_valid(mk_esr(0x11, false)));  /* SVC */
+    assert_false(aarch64_sync_far_valid(mk_esr(0x00, false)));  /* unknown */
+    assert_false(aarch64_sync_far_valid(mk_esr(0x07, false)));  /* FP/SIMD */
+}
+
+
+HOST_CASE(HOSTTEST_SUITE_ID, sync_fault_suite_instruction_aborts_clear, NULL, suite_instruction_aborts_clear, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, sync_fault_suite_pc_alignment, NULL, suite_pc_alignment, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, sync_fault_suite_data_aborts_clear, NULL, suite_data_aborts_clear, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, sync_fault_suite_watchpoints_clear, NULL, suite_watchpoints_clear, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, sync_fault_suite_fnv_set, NULL, suite_fnv_set, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, sync_fault_suite_unrelated_ec, NULL, suite_unrelated_ec, NULL);
+
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

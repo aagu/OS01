@@ -313,7 +313,7 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_sync_fault.c",
+        "source": "hosttests/cases/test_intr_standalone_suite.c",
         "selector": "test_aarch64_sync_fault",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },

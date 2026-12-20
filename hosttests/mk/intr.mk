@@ -15,8 +15,6 @@
 
 # aarch64 EL1h sync diagnostic helper (Task 1)
 
-# test_aarch64_sync_fault — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_aarch64-sync-fault = $(HOST_CFLAGS)  $(KERNEL_INC)
 
 
 # Normalized event decoders
