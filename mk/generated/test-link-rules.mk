@@ -480,12 +480,6 @@ $(TEST_BLD)/test_gfx_libgfx_suite.o: $(TEST_CASES)/test_gfx_libgfx_suite.c
 $(TEST_BLD)/test_gfx_libgfx_suite.elf: $(TEST_BLD)/test_gfx_libgfx_suite.o $(LINK_GROUP_gfx-libgfx-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_gfx-libgfx-suite) -o $@ $^
 
-$(TEST_BLD)/test_gic_driver.o: $(TEST_CASES)/test_gic_driver.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gic-driver)),$(LINK_CFLAGS_gic-driver),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_gic_driver.elf: $(TEST_BLD)/test_gic_driver.o $(LINK_GROUP_gic-driver)
-	$(HOST_CC) $(LINK_LDFLAGS_gic-driver) -o $@ $^
-
 $(TEST_BLD)/test_gicv3_suite.o: $(TEST_CASES)/test_gicv3_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gicv3-suite)),$(LINK_CFLAGS_gicv3-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

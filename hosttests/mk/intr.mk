@@ -149,13 +149,8 @@ $(TEST_BLD)/cpumask_alloc_stub.o: $(TEST_MOCK)/cpumask_alloc_stub.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
 
-# test_gic_driver — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_gic-driver = $(GIC_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_gic-driver = $(TEST_BLD)/gic_driver_mmio_trace.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
-
-
 .PHONY: test_gic_driver
-test_gic_driver: $(TEST_BLD)/test_gic_driver.elf
+test_gic_driver: $(TEST_BLD)/test_aarch64_ipi_suite.elf
 	$<
 
 # Aggregated aarch64 GICv3 suite (core + ITS + MPIDR/IPI groups,
@@ -421,7 +416,7 @@ $(TEST_BLD)/aarch64_ipi_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/ipi.
 # Aggregated AArch64 IPI broadcast & GIC target probe suite (13 cases)
 LINK_CFLAGS_aarch64-ipi-suite = $(AARCH64_IPI_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(FRAMEWORK_INC) -idirafter $(TESTS_DIR)/libc/include
 LINK_GROUP_aarch64-ipi-suite := \
-		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/resched_gic_driver_production.o \
+		$(TEST_BLD)/aarch64_ipi_production.o $(TEST_BLD)/gic_driver_mmio_trace.o \
 		$(TEST_BLD)/cpumask_production.o $(TEST_BLD)/cpumask_alloc_stub.o
 
 .PHONY: test_aarch64_ipi_broadcast test_aarch64_gic_target_probe
@@ -585,12 +580,6 @@ test-lapic-nmi: $(TEST_BLD)/test_lapic_nmi.elf
 
 
 
-$(TEST_BLD)/resched_gic_driver_production.o: $(TESTS_DIR)/kernel/arch/aarch64/intr/gic_driver.c \
-        $(TESTS_DIR)/kernel/include/arch/aarch64/gic.h \
-        $(TESTS_DIR)/kernel/include/arch/regs.h \
-        $(TESTS_DIR)/kernel/include/arch/x86_64/regs.h
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(GIC_HOST_CFLAGS) -DOS01_HOST_GIC_MMIO_TRACE=1 -c $< -o $@
 
 .PHONY: test-aarch64-resched-sgi
 test-aarch64-resched-sgi: $(TEST_BLD)/test_aarch64_ipi_suite.elf

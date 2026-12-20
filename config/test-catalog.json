@@ -4922,7 +4922,8 @@
       "isolation": "none",
       "scenarios": [
         "sched.p2.aarch64_resched_sgi",
-        "intr.gic.probe"
+        "intr.gic.probe",
+        "intr.gic.driver"
       ],
       "link": "aarch64-ipi-suite",
       "subcases": [
@@ -4946,7 +4947,18 @@
         "resched_ppi_eoi_once",
         "resched_ppi_spurious_not_eoied",
         "gic_probe_send_sgi_self_sgi2_encoding",
-        "gic_probe_irq_probe_asm_produces_target"
+        "gic_probe_irq_probe_asm_produces_target",
+        "gic_driver_prepare_targets",
+        "gic_driver_init",
+        "gic_driver_classify",
+        "gic_driver_enable",
+        "gic_driver_registry",
+        "gic_driver_ack_eoi",
+        "gic_driver_dispatch",
+        "gic_driver_sgi",
+        "gic_driver_cpu_iface",
+        "gic_driver_security_views_and_pmr",
+        "gic_driver_boundaries_and_special_intids"
       ],
       "source": "hosttests/cases/test_aarch64_ipi_suite.c",
       "subject": "aarch64-ipi-suite",
@@ -7600,20 +7612,6 @@
       "source": "qemutests/test_gfx_runner.py",
       "subject": "qemutests/test_gfx_runner.py",
       "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_gic_driver",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "gic-driver",
-      "source": "hosttests/cases/test_gic_driver.c",
-      "subject": "gic-driver",
-      "scope": "core",
       "requires": []
     },
     {
