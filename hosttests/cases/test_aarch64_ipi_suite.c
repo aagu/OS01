@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: aarch64-ipi-suite
- * scenarios: []
+ * scenarios: [sched.p2.aarch64_resched_sgi]
  */
 /* Aggregated AArch64 IPI broadcast & GIC target probe host suite (13 cases). */
 #include <test_framework.h>
@@ -481,5 +481,150 @@ HOST_CASE(aarch64_ipi_suite, empty_mask, NULL, fn_empty_mask, NULL);
 HOST_CASE(aarch64_ipi_suite, resched_vector, NULL, fn_resched_vector, NULL);
 HOST_CASE(aarch64_ipi_suite, mm_quiesce_vector, NULL, fn_mm_quiesce_vector, NULL);
 HOST_CASE(aarch64_ipi_suite, unsupported_vector, NULL, fn_unsupported_vector, NULL);
+
+
+/* =========================================================================
+ * Folded from test_aarch64_resched_sgi.c: P2 resched SGI4 & CNTP PPI EOI
+ * ========================================================================= */
+#define M_GICC_IAR  0x00C
+#define M_GICC_EOIR 0x010
+#define M_CNTP_PPI  30u
+
+static unsigned resch_eoi_write_count;
+static uint32_t resch_eoi_write_values[8];
+void gic_host_mmio_write(volatile uint32_t *address, uint32_t value)
+{
+    *address = value;
+    if (address == &gicc_mock[M_GICC_EOIR / 4]) {
+        if (resch_eoi_write_count < 8) {
+            resch_eoi_write_values[resch_eoi_write_count] = value;
+        }
+        resch_eoi_write_count++;
+    }
+}
+
+static uint64_t resch_mock_need_slot;
+uint64_t *aarch64_resched_need_slot(void) { return &resch_mock_need_slot; }
+
+static int resch_mock_schedule_calls;
+void schedule(void) { resch_mock_schedule_calls++; }
+
+static int resch_mock_lock_calls;
+void mock_record_lock_op(void *l, int is_lock) { (void)l; (void)is_lock; resch_mock_lock_calls++; }
+
+static int resch_tlb_handler_calls;
+static void resch_tlb_spy(uint32_t intid, uint64_t param, struct pt_regs *regs)
+{ (void)intid; (void)param; (void)regs; resch_tlb_handler_calls++; }
+
+static int resch_ppi_handler_calls;
+static void resch_ppi_spy(uint32_t intid, uint64_t param, struct pt_regs *regs)
+{ (void)intid; (void)param; (void)regs; resch_ppi_handler_calls++; }
+
+static uint32_t resch_rd(const uint32_t *m, uint32_t off) { return m[off / 4]; }
+
+static void resch_mock_reset(void)
+{
+    mock_cpu_count = 4;
+    for (unsigned i = 0; i < 0x400; ++i) gicd_mock[i] = 0;
+    for (unsigned i = 0; i < 0x20; ++i) gicc_mock[i] = 0;
+    gicd_mock[0x004 / 4] = 0x1f;
+    gicd_mock[0x008 / 4] = 0x0200143b;
+    assert_eq(0, gic_dev_init(&dev, gicd_mock, gicc_mock));
+    gic_unregister_handler(3);
+    gic_unregister_handler(4);
+    gic_unregister_handler(M_CNTP_PPI);
+    assert_eq(0, gic_register_handler(3, resch_tlb_spy, 0, "tlb-spy"));
+    resch_eoi_write_count = 0;
+    resch_mock_need_slot = 0;
+    resch_mock_schedule_calls = 0;
+    resch_mock_lock_calls = 0;
+    resch_tlb_handler_calls = 0;
+    resch_ppi_handler_calls = 0;
+}
+
+static void suite_raw_iar_eoi(void)
+{
+    resch_mock_reset();
+    assert_eq(0, gic_register_handler(4, aarch64_resched_sgi_handler, 0, "resched"));
+    gicc_mock[M_GICC_IAR / 4] = (1u << 10) | 4u;
+    struct pt_regs *regs = NULL;
+    gic_dev_dispatch(&dev, regs);
+    assert_eq((uint32_t)((1u << 10) | 4u), resch_rd(gicc_mock, M_GICC_EOIR));
+    assert_eq(1, resch_eoi_write_count);
+    assert_eq((1u << 10) | 4u, resch_eoi_write_values[0]);
+    assert_eq(1, (int)resch_mock_need_slot);
+    assert_eq(0, resch_mock_schedule_calls);
+    assert_eq(0, resch_mock_lock_calls);
+}
+
+static void suite_tlb_not_regressed(void)
+{
+    resch_mock_reset();
+    gicc_mock[M_GICC_IAR / 4] = (2u << 10) | 3u;
+    gic_dev_dispatch(&dev, NULL);
+    assert_eq(1, resch_eoi_write_count);
+    assert_eq((2u << 10) | 3u, resch_eoi_write_values[0]);
+    assert_eq(1, resch_tlb_handler_calls);
+    assert_eq((uint32_t)((2u << 10) | 3u), resch_rd(gicc_mock, M_GICC_EOIR));
+    assert_eq(0, (int)resch_mock_need_slot);
+}
+
+static void suite_duplicate_sgi_merges(void)
+{
+    resch_mock_reset();
+    assert_eq(0, gic_register_handler(4, aarch64_resched_sgi_handler, 0, "resched"));
+    gicc_mock[M_GICC_IAR / 4] = 4u;
+    gic_dev_dispatch(&dev, NULL);
+    uint32_t eoi_after_first = resch_rd(gicc_mock, M_GICC_EOIR);
+    gicc_mock[M_GICC_IAR / 4] = 4u;
+    gic_dev_dispatch(&dev, NULL);
+    assert_eq(1, (int)resch_mock_need_slot);
+    assert_eq(0, resch_mock_schedule_calls);
+    assert_eq(2, resch_eoi_write_count);
+    assert_eq(4, resch_eoi_write_values[0]);
+    assert_eq(4, resch_eoi_write_values[1]);
+    (void)eoi_after_first;
+}
+
+static void suite_spurious_no_eoi(void)
+{
+    resch_mock_reset();
+    gicc_mock[M_GICC_IAR / 4] = 0x3ffu;
+    gic_dev_dispatch(&dev, NULL);
+    assert_eq(0, resch_eoi_write_count);
+    assert_eq((uint32_t)0, resch_rd(gicc_mock, M_GICC_EOIR));
+}
+
+static void suite_ppi_eoi_once(void)
+{
+    resch_mock_reset();
+    assert_eq(0, gic_register_handler(M_CNTP_PPI, resch_ppi_spy, 0, "cntp-ppi"));
+    gicc_mock[M_GICC_IAR / 4] = (2u << 10) | M_CNTP_PPI;
+    gic_dev_dispatch(&dev, NULL);
+    assert_eq(1, resch_eoi_write_count);
+    assert_eq((2u << 10) | M_CNTP_PPI, resch_eoi_write_values[0]);
+    assert_eq((uint32_t)((2u << 10) | M_CNTP_PPI), resch_rd(gicc_mock, M_GICC_EOIR));
+    assert_eq(1, resch_ppi_handler_calls);
+    assert_eq(0, (int)resch_mock_need_slot);
+    assert_eq(0, resch_mock_schedule_calls);
+}
+
+static void suite_ppi_spurious_not_eoied(void)
+{
+    resch_mock_reset();
+    assert_eq(0, gic_register_handler(M_CNTP_PPI, resch_ppi_spy, 0, "cntp-ppi"));
+    gicc_mock[M_GICC_IAR / 4] = 0x3ffu;
+    gic_dev_dispatch(&dev, NULL);
+    assert_eq(0, resch_eoi_write_count);
+    assert_eq(0, resch_ppi_handler_calls);
+    assert_eq((uint32_t)0, resch_rd(gicc_mock, M_GICC_EOIR));
+}
+
+HOST_CASE(aarch64_ipi_suite, resched_raw_iar_eoi, NULL, suite_raw_iar_eoi, NULL);
+HOST_CASE(aarch64_ipi_suite, resched_tlb_not_regressed, NULL, suite_tlb_not_regressed, NULL);
+HOST_CASE(aarch64_ipi_suite, resched_duplicate_sgi_merges, NULL, suite_duplicate_sgi_merges, NULL);
+HOST_CASE(aarch64_ipi_suite, resched_spurious_no_eoi, NULL, suite_spurious_no_eoi, NULL);
+HOST_CASE(aarch64_ipi_suite, resched_ppi_eoi_once, NULL, suite_ppi_eoi_once, NULL);
+HOST_CASE(aarch64_ipi_suite, resched_ppi_spurious_not_eoied, NULL, suite_ppi_spurious_not_eoied, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

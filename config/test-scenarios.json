@@ -4867,7 +4867,7 @@
       "owner": "host",
       "component": "sched",
       "behavior": "SGI4 transport",
-      "trigger": "Host runner invokes test_aarch64_resched_sgi.elf",
+      "trigger": "Host runner invokes test_aarch64_ipi_suite.elf",
       "assertions": [
         "Reschedule maps to SGI4 while TLB remains SGI3",
         "Raw IAR is written exactly once to EOI",
@@ -4878,9 +4878,10 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_aarch64_resched_sgi.c",
-        "selector": "test_aarch64_resched_sgi",
-        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+        "source": "hosttests/cases/test_aarch64_ipi_suite.c",
+        "selector": "test_aarch64_ipi_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+        "subcase": "resched_raw_iar_eoi"
       },
       "supporting": [],
       "overlap_decision": {

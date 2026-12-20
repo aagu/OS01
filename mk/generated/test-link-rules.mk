@@ -72,12 +72,6 @@ $(TEST_BLD)/test_aarch64_pt_suite.o: $(TEST_CASES)/test_aarch64_pt_suite.c
 $(TEST_BLD)/test_aarch64_pt_suite.elf: $(TEST_BLD)/test_aarch64_pt_suite.o $(LINK_GROUP_aarch64-pt-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-pt-suite) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_resched_sgi.o: $(TEST_CASES)/test_aarch64_resched_sgi.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-resched-sgi)),$(LINK_CFLAGS_aarch64-resched-sgi),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_resched_sgi.elf: $(TEST_BLD)/test_aarch64_resched_sgi.o $(LINK_GROUP_aarch64-resched-sgi)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-resched-sgi) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_rp1_console.o: $(TEST_CASES)/test_aarch64_rp1_console.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-console)),$(LINK_CFLAGS_rp1-console),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

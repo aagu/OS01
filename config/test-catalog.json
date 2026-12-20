@@ -4920,7 +4920,9 @@
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
+      "scenarios": [
+        "sched.p2.aarch64_resched_sgi"
+      ],
       "link": "aarch64-ipi-suite",
       "subcases": [
         "single_core_razwi",
@@ -4935,7 +4937,13 @@
         "empty_mask",
         "resched_vector",
         "mm_quiesce_vector",
-        "unsupported_vector"
+        "unsupported_vector",
+        "resched_raw_iar_eoi",
+        "resched_tlb_not_regressed",
+        "resched_duplicate_sgi_merges",
+        "resched_spurious_no_eoi",
+        "resched_ppi_eoi_once",
+        "resched_ppi_spurious_not_eoied"
       ],
       "source": "hosttests/cases/test_aarch64_ipi_suite.c",
       "subject": "aarch64-ipi-suite",
@@ -5100,20 +5108,6 @@
       ],
       "source": "hosttests/cases/test_aarch64_pt_suite.c",
       "subject": "aarch64-pt-suite",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_resched_sgi",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "aarch64-resched-sgi",
-      "source": "hosttests/cases/test_aarch64_resched_sgi.c",
-      "subject": "aarch64-resched-sgi",
       "scope": "core",
       "requires": []
     },
