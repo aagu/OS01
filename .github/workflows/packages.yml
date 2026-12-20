@@ -601,6 +601,39 @@ jobs:
           EXPECTED_SNAPSHOT: ${{ inputs.snapshot }}
           EXPECTED_SEQUENCE: ${{ inputs.testing_sequence }}
 
+      - name: Resolve lock target metadata
+        id: meta
+        env:
+          PACKAGES_RUN_ID_X86_64: ${{ inputs.packages_run_id_x86_64 }}
+          PACKAGES_RUN_ID_AARCH64: ${{ inputs.packages_run_id_aarch64 }}
+          PACKAGES_ARTIFACT_SHA256_X86_64: ${{ inputs.packages_artifact_sha256_x86_64 }}
+          PACKAGES_ARTIFACT_SHA256_AARCH64: ${{ inputs.packages_artifact_sha256_aarch64 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          profile = os.environ["PROFILE"]
+          lock = json.loads(open("config/packages.lock", encoding="utf-8").read())
+          entry = lock["targets"][profile]
+          if profile == "x86_64-clang":
+              run_id = os.environ["PACKAGES_RUN_ID_X86_64"]
+              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_X86_64"] or entry["sdk_sha256"]
+          else:
+              run_id = os.environ["PACKAGES_RUN_ID_AARCH64"]
+              art_sha = os.environ["PACKAGES_ARTIFACT_SHA256_AARCH64"] or entry["sdk_sha256"]
+          print(f"packages_run_id={run_id}")
+          print(f"artifact_sha256={art_sha}")
+          PY
+
+      - name: Download candidate package trees from aagu/os01-packages
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate-packages-${{ matrix.profile }}-${{ steps.meta.outputs.artifact_sha256 }}
+          run-id: ${{ steps.meta.outputs.packages_run_id }}
+          repository: aagu/os01-packages
+          github-token: ${{ secrets.PACKAGES_ARTIFACT_TOKEN }}
+          path: build/${{ matrix.profile }}/p-candidates
+
       - name: Build target image
         run: make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET=base image
 
