@@ -3788,8 +3788,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_cpumask.c",
-        "selector": "test_cpumask",
+        "source": "hosttests/cases/test_cpumask_suite.c",
+        "selector": "test_cpumask_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -3812,8 +3812,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_sched_cpumask.c",
-        "selector": "test_sched_cpumask",
+        "source": "hosttests/cases/test_cpumask_suite.c",
+        "selector": "test_cpumask_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

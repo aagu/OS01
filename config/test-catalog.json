@@ -6400,18 +6400,33 @@
       "requires": []
     },
     {
-      "id": "test_cpumask",
+      "id": "test_cpumask_suite",
       "layer": "host",
       "subsystem": "sched",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "sched.cpumask.basic"
+        "sched.cpumask.basic",
+        "sched.cpumask.task"
       ],
-      "link": "cpumask",
-      "source": "hosttests/cases/test_cpumask.c",
-      "subject": "cpumask",
+      "link": "sched-cpumask",
+      "subcases": [
+        "set_all_and_tail_masking",
+        "set_clear_copy_equal_zero",
+        "iteration_first_next_for_each",
+        "boundary_and_oom",
+        "mock_set_num_cpus_rejects_above_capacity",
+        "alloc_n_capacity_contract",
+        "task_struct_size_and_bsp_early_mask",
+        "alloc_oom_rollback_and_reap_free",
+        "pick_cpu_64",
+        "notify_remote_cpu_64",
+        "pick_cpu_128",
+        "smp_boot_status_has_cpumask_online_mask"
+      ],
+      "source": "hosttests/cases/test_cpumask_suite.c",
+      "subject": "sched-cpumask",
       "scope": "core",
       "requires": []
     },
@@ -9897,22 +9912,6 @@
       "link": "sched-aarch64-migration",
       "source": "hosttests/cases/test_sched_aarch64_migration.c",
       "subject": "sched-aarch64-migration",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_sched_cpumask",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "sched.cpumask.task"
-      ],
-      "link": "sched-cpumask",
-      "source": "hosttests/cases/test_sched_cpumask.c",
-      "subject": "sched-cpumask",
       "scope": "core",
       "requires": []
     },

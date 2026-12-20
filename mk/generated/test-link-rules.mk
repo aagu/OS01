@@ -282,11 +282,11 @@ $(TEST_BLD)/test_cpu_time_suite.o: $(TEST_CASES)/test_cpu_time_suite.c
 $(TEST_BLD)/test_cpu_time_suite.elf: $(TEST_BLD)/test_cpu_time_suite.o $(LINK_GROUP_cpu-time-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_cpu-time-suite) -o $@ $^
 
-$(TEST_BLD)/test_cpumask.o: $(TEST_CASES)/test_cpumask.c
+$(TEST_BLD)/test_cpumask_suite.o: $(TEST_CASES)/test_cpumask_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpumask)),$(LINK_CFLAGS_cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_cpumask.elf: $(TEST_BLD)/test_cpumask.o $(LINK_GROUP_cpumask)
-	$(HOST_CC) $(LINK_LDFLAGS_cpumask) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-cpumask)),$(LINK_CFLAGS_sched-cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_cpumask_suite.elf: $(TEST_BLD)/test_cpumask_suite.o $(LINK_GROUP_sched-cpumask)
+	$(HOST_CC) $(LINK_LDFLAGS_sched-cpumask) -o $@ $^
 
 $(TEST_BLD)/test_desktop_suite.o: $(TEST_CASES)/test_desktop_suite.c
 	@mkdir -p $(TEST_BLD)
@@ -839,12 +839,6 @@ $(TEST_BLD)/test_sched_aarch64_migration.o: $(TEST_CASES)/test_sched_aarch64_mig
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-aarch64-migration)),$(LINK_CFLAGS_sched-aarch64-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_sched_aarch64_migration.elf: $(TEST_BLD)/test_sched_aarch64_migration.o $(LINK_GROUP_sched-aarch64-migration)
 	$(HOST_CC) $(LINK_LDFLAGS_sched-aarch64-migration) -o $@ $^
-
-$(TEST_BLD)/test_sched_cpumask.o: $(TEST_CASES)/test_sched_cpumask.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-cpumask)),$(LINK_CFLAGS_sched-cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_sched_cpumask.elf: $(TEST_BLD)/test_sched_cpumask.o $(LINK_GROUP_sched-cpumask)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-cpumask) -o $@ $^
 
 $(TEST_BLD)/test_sched_exec.o: $(TEST_CASES)/test_sched_exec.c
 	@mkdir -p $(TEST_BLD)

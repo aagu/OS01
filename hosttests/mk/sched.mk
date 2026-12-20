@@ -1313,8 +1313,6 @@ $(TEST_BLD)/cpumask_production.o: $(TESTS_DIR)/kernel/lib/cpumask.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(CPUMASK_HOST_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_cpumask = $(CPUMASK_HOST_CFLAGS)
-LINK_GROUP_cpumask := $(TEST_BLD)/cpumask_production.o
 
 # ── Dynamic sched/SMP cpumask tests (remove-nr-cpus Task 2) ─────
 SCHED_CPUMASK_CFLAGS := $(SWITCH_TAIL_PROD_CFLAGS) -DTEST_NO_PICKER_STUB
