@@ -5,13 +5,14 @@
  * timing: strict
  * tier: nightly
  * link: aarch64-pt-suite
- * scenarios: []
+ * scenarios: [memory.aarch64.pt_split]
  */
 /*
  * Aggregated aarch64 page-table suite combining:
  *   - test_aarch64_pt_software_bits (13 cases)
  *   - test_aarch64_pt_locks (5 cases)
  *   - test_aarch64_pt_2m_block (16 cases)
+ *   - test_aarch64_pt_split (8 cases)
  */
 #define HOSTTEST_SUITE_ID aarch64_pt_suite
 #include "test_framework.h"
@@ -30,6 +31,7 @@
 #include <arch/spinlock.h>
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/vmm_backend.h>
+#include <arch/aarch64/vmm_gate.h>
 
 #ifndef OS01_KERNEL_SRC
 #error "Define OS01_KERNEL_SRC to the kernel source root (-DOS01_KERNEL_SRC=...)"
@@ -46,6 +48,16 @@ static int      g_alloc_total;
 static int      g_free_calls;
 static int      g_win_ready;
 
+#define SPLIT_MOCK_PA_BASE   0x80000ULL
+#define SPLIT_MOCK_POOL_SIZE 64
+static uint64_t g_split_pool_pa[SPLIT_MOCK_POOL_SIZE];
+static uint64_t g_split_next_alloc_idx;
+static uint64_t g_split_alloc_count;
+static int      g_split_alloc_fails_after_n = -1;
+static int      g_use_split_pool;
+
+extern int aarch64_pt_init_locks(void);
+
 static void ensure_kernel_window(void)
 {
     if (g_win_ready) return;
@@ -56,6 +68,7 @@ static void ensure_kernel_window(void)
                       -1, 0);
     if (base == MAP_FAILED) abort();
     memset(base, 0, 0x200000ULL);
+    (void)aarch64_pt_init_locks();
     g_win_ready = 1;
 }
 
@@ -64,6 +77,7 @@ static void reset_branch_counters(void);
 static void mock_pool_reset(void)
 {
     ensure_kernel_window();
+    g_use_split_pool = 0;
     g_next_alloc_idx = 0;
     g_alloc_fail_after = INT_MAX;
     g_alloc_total = 0;
@@ -72,12 +86,39 @@ static void mock_pool_reset(void)
     for (int i = 0; i < MOCK_POOL_SIZE; i++) g_pool_pa[i] = 0;
 }
 
+static void split_mock_pool_reset(void)
+{
+    ensure_kernel_window();
+    g_use_split_pool = 1;
+    g_split_alloc_count = 0;
+    g_free_calls = 0;
+    g_split_alloc_fails_after_n = -1;
+    for (int i = 0; i < SPLIT_MOCK_POOL_SIZE; i++) g_split_pool_pa[i] = 0;
+}
+
 uint64_t aarch64_read_ttbr1(void) { return 0; }
-void vmm_gate_check(void) { (void)0; }
-bool aarch64_pt_root_is_published(const uint64_t *root) { (void)root; return false; }
+
+static int g_violations;
+void vmm_gate_violation(const char *reason)
+{
+    (void)reason;
+    g_violations++;
+    for (;;) ;
+}
 
 uint64_t alloc_4k_page(void)
 {
+    if (g_use_split_pool) {
+        if (g_split_alloc_fails_after_n >= 0 &&
+            g_split_alloc_count >= (uint64_t)g_split_alloc_fails_after_n)
+            return 0;
+        if (g_split_next_alloc_idx >= SPLIT_MOCK_POOL_SIZE) return 0;
+        uint64_t pa = SPLIT_MOCK_PA_BASE + (uint64_t)g_split_next_alloc_idx * MOCK_PA_STRIDE;
+        g_split_pool_pa[g_split_next_alloc_idx] = pa;
+        g_split_next_alloc_idx++;
+        g_split_alloc_count++;
+        return pa;
+    }
     if (g_alloc_total >= g_alloc_fail_after) {
         g_alloc_total++;
         return 0;
@@ -1674,6 +1715,430 @@ static void test_read_l2_desc_missing_intermediate_returns_enoent(void)
 }
 
 
+
+/* ══ Section 4: split_block_2m protocol contract (from test_aarch64_pt_split) ══ */
+#define SPLIT_TEST_VA_BASE 0xffff800000200000ULL
+#define TEST_DESC_UXN      UINT64_C(0x40000000000000)
+#define TEST_LEAF_PA_MASK  UINT64_C(0xffffffffff000)
+#define TEST_LEAF_OA_MASK  UINT64_C(0xffffffffff000)
+
+static uint64_t *split_fresh_root_va(uint64_t *out_pa)
+{
+    uint64_t pa = alloc_4k_page();
+    if (pa == 0) return NULL;
+    uint64_t *va = (uint64_t *)(uintptr_t)(pa + ARCH_PAGE_OFFSET);
+    memset(va, 0, MOCK_PA_STRIDE);
+    if (out_pa) *out_pa = pa;
+    return va;
+}
+
+/* ── Case 1: unpublished root — map_2m + split, verify 512 leaves ──── */
+
+/* Read every PTE at pmd[l2] (now a table desc) and verify each leaf
+ * matches the expected `inherit(block_desc)` form.  Used by Case 1's
+ * happy-path verification. */
+static void assert_split_inherits_block_attrs(uint64_t *pmd_l2_va,
+                                              uint64_t l2_idx,
+                                              uint64_t block_pa_field,
+                                              uint64_t block_attrs_sw)
+{
+    uint64_t table_desc = pmd_l2_va[l2_idx];
+    assert_true((table_desc & TEST_DESC_VALID) != 0);
+    assert_true((table_desc & TEST_DESC_TABLE) != 0);
+
+    uint64_t l3_pa = table_desc & TEST_LEAF_OA_MASK;
+    uint64_t *l3 = (uint64_t *)(uintptr_t)(l3_pa + ARCH_PAGE_OFFSET);
+
+    /* The expected leaf base = block's attrs/SW + bit1=1 (leaf type).
+     * Reusing the same transform the production split does:
+     *   leaf_base = (block_desc | TABLE) & ~LEAF_PA_MASK
+     * plus per-leaf PA = (block_pa_field + i*4K) & LEAF_PA_MASK. */
+    uint64_t expected_base = (block_attrs_sw | TEST_DESC_TABLE) &
+                             ~TEST_LEAF_PA_MASK;
+
+    for (uint32_t i = 0; i < 512; i++) {
+        uint64_t expected_pa = (block_pa_field + i * PAGE_4K_SIZE) &
+                               TEST_LEAF_PA_MASK;
+        uint64_t expected = expected_base | expected_pa;
+        assert_eq(expected, l3[i]);
+    }
+}
+
+static void test_split_unpublished_root_inherits_attrs(void)
+{
+    TEST_SUITE("unpublished root: split fills 512 leaves = inherit(block)");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va   = SPLIT_TEST_VA_BASE;
+    uint64_t pa   = 0x400000ULL;            /* 2 MiB aligned, 4 MiB */
+    uint32_t perm = AARCH64_PT_KERNEL_RW;
+
+    /* Map a 2 MiB block first. */
+    int rc = aarch64_pt_map_2m_block(root, va, pa, perm);
+    assert_eq(0, rc);
+
+    /* Sanity: block descriptor is at pmd[l2]. */
+    uint64_t l2_idx = (va >> 21) & 0x1ff;
+    uint64_t l2_desc = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc);
+    assert_eq(0, rc);
+    assert_true((l2_desc & TEST_DESC_VALID) != 0);
+    assert_true((l2_desc & TEST_DESC_TABLE) == 0);   /* block type */
+    assert_eq(pa, l2_desc & TEST_BLOCK_OA_MASK);
+
+    uint64_t block_attrs_sw = l2_desc;                 /* save attrs+SW */
+    uint64_t block_pa_field = pa;                      /* bits [39:21] */
+
+    /* Split. */
+    rc = aarch64_pt_split_block_2m(root, va);
+    if (rc != 0) {
+        /* RED state: the stub currently returns -EPERM.  The
+         * assert_eq below records the failure; the early return
+         * prevents the verification below from dereferencing a
+         * still-block-shaped slot as if it were a table desc. */
+        assert_eq(0, rc);
+        return;
+    }
+
+    /* Walk L0 → L1 → L2 to get pmd[l2] (read_l2_desc still works —
+     * the slot now holds a valid table desc). */
+    uint64_t *pmd = NULL;
+    int wr = AARCH64_PT_OK;
+    int wrc = walk_to_l2(root, va, false, &pmd, &wr);
+    assert_eq(0, wrc);
+    assert_not_null(pmd);
+
+    assert_split_inherits_block_attrs(pmd, l2_idx, block_pa_field,
+                                      block_attrs_sw);
+    assert_eq(0, g_violations);
+
+    /* Confirm one of the new leaves is queryable end-to-end via the
+     * production 4 KiB primitive (regression pin for the leaf OA field). */
+    uint64_t qpa = 0;
+    uint32_t qperm = 0;
+    rc = aarch64_pt_query_4k(root, va, &qpa, &qperm);
+    assert_eq(0, rc);
+    assert_eq(pa, qpa);
+    /* KERNEL_RW with no EXEC → both XN bits set in the leaf. */
+    assert_true((qperm & AARCH64_PT_KERNEL_RW) != 0);
+
+    /* Spot-check a later leaf at the 2 MiB window's midpoint. */
+    uint64_t mid_va = va + 0x100000ULL;
+    rc = aarch64_pt_query_4k(root, mid_va, &qpa, &qperm);
+    assert_eq(0, rc);
+    assert_eq(pa + 0x100000ULL, qpa);
+}
+
+/* Case 1b: USER_RW | EXEC variant — proves exec bit & user AP
+ * propagate, not just KERNEL_RW defaults. */
+static void test_split_user_rw_exec_inherits_attrs(void)
+{
+    TEST_SUITE("split USER_RW|EXEC: AP=USER + PXN set + UXN clear");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va = SPLIT_TEST_VA_BASE + 0x200000ULL;
+    uint64_t pa = 0x600000ULL;
+    uint32_t perm = AARCH64_PT_USER_RW | AARCH64_PT_EXEC;
+
+    int rc = aarch64_pt_map_2m_block(root, va, pa, perm);
+    assert_eq(0, rc);
+
+    uint64_t l2_idx = (va >> 21) & 0x1ff;
+    uint64_t l2_desc = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc);
+    assert_eq(0, rc);
+    assert_true((l2_desc & TEST_DESC_USER) != 0);
+    assert_true((l2_desc & TEST_DESC_PXN) != 0);    /* kernel XN */
+    assert_true((l2_desc & TEST_DESC_UXN) == 0);     /* EL0 may exec */
+
+    uint64_t block_attrs_sw = l2_desc;
+    uint64_t block_pa_field = pa;
+
+    rc = aarch64_pt_split_block_2m(root, va);
+    if (rc != 0) {
+        assert_eq(0, rc);  /* RED record */
+        return;
+    }
+
+    uint64_t *pmd = NULL;
+    int wr = AARCH64_PT_OK;
+    int wrc = walk_to_l2(root, va, false, &pmd, &wr);
+    assert_eq(0, wrc);
+    assert_split_inherits_block_attrs(pmd, l2_idx, block_pa_field,
+                                      block_attrs_sw);
+
+    uint64_t qpa = 0;
+    uint32_t qperm = 0;
+    rc = aarch64_pt_query_4k(root, va, &qpa, &qperm);
+    assert_eq(0, rc);
+    assert_eq(pa, qpa);
+    assert_true((qperm & AARCH64_PT_USER_RW) != 0);
+    assert_true((qperm & AARCH64_PT_EXEC) != 0);
+}
+
+/* ── Case 2: published root → -EPERM ──────────────────────────────── */
+
+static void test_split_published_root_returns_eperm(void)
+{
+    TEST_SUITE("published root: split returns -EPERM, block intact");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va = SPLIT_TEST_VA_BASE + 0x400000ULL;
+    uint64_t pa = 0x800000ULL;
+    int rc = aarch64_pt_map_2m_block(root, va, pa, AARCH64_PT_KERNEL_RW);
+    assert_eq(0, rc);
+
+    /* Snapshot the block descriptor BEFORE we publish — we'll verify
+     * it's byte-identical after the failed split. */
+    uint64_t l2_desc_before = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc_before);
+    assert_eq(0, rc);
+    assert_true((l2_desc_before & TEST_DESC_VALID) != 0);
+    assert_true((l2_desc_before & TEST_DESC_TABLE) == 0);
+
+    /* Publish the test root via the REAL registry (vmm_gate.c).
+     * aarch64_pt_root_is_published dereferences its argument to get
+     * the PA; pass a pointer to root_pa (not to the page itself). */
+    assert_false(aarch64_pt_root_is_published(&root_pa));
+    assert_true(aarch64_pt_root_publish(root_pa));
+    assert_true(aarch64_pt_root_is_published(&root_pa));
+
+    /* Split must reject with -EPERM. */
+    rc = aarch64_pt_split_block_2m(root, va);
+    assert_eq(AARCH64_PT_EPERM, rc);
+
+    /* The block descriptor must be byte-identical to its pre-publish
+     * snapshot — split neither allocated the L3 page nor touched the
+     * slot. */
+    uint64_t l2_desc_after = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc_after);
+    assert_eq(0, rc);
+    assert_eq(l2_desc_before, l2_desc_after);
+    assert_true((l2_desc_after & TEST_DESC_TABLE) == 0);
+
+    /* No alloc happened for the L3 page (the only path that allocates
+     * an L3 page is the success path inside split — which we never
+     * reached because the publish check is the first thing inside
+     * the function after the gate/root_valid). */
+    /* alloc_count after map_2m: 3 (root was alloc 1 by split_fresh_root_va;
+     * map_2m allocates L1 if needed + L2; scratch root starts empty,
+     * so map_2m's first iteration goes through walk_to_l2 with
+     * create=true → at least L1+L2, but L0 was the root itself which
+     * was already allocated by split_fresh_root_va). We don't assert an
+     * exact alloc count — only that split's failure did NOT add to it.
+     * Track it explicitly here. */
+    uint64_t allocs_after_split = g_split_alloc_count;
+
+    /* Re-attempt: still -EPERM. Idempotent rejection — caller can
+     * observe the publish check again. */
+    rc = aarch64_pt_split_block_2m(root, va);
+    assert_eq(AARCH64_PT_EPERM, rc);
+    assert_eq(allocs_after_split, g_split_alloc_count);
+}
+
+/* ── Case 3: alloc-fail injection → -ENOMEM, block intact ─────────── */
+
+static void test_split_alloc_fail_returns_enomem(void)
+{
+    TEST_SUITE("alloc fail injection: split returns -ENOMEM, block intact");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va = SPLIT_TEST_VA_BASE + 0x600000ULL;
+    uint64_t pa = 0xa00000ULL;
+    int rc = aarch64_pt_map_2m_block(root, va, pa, AARCH64_PT_KERNEL_RW);
+    assert_eq(0, rc);
+
+    uint64_t l2_desc_before = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc_before);
+    assert_eq(0, rc);
+
+    /* Fail the NEXT alloc — split allocates an L3 page before taking
+     * any lock, so this single failure must drive the -ENOMEM path. */
+    g_split_alloc_fails_after_n = (int)g_split_alloc_count;
+
+    rc = aarch64_pt_split_block_2m(root, va);
+    assert_eq(AARCH64_PT_ENOMEM, rc);
+
+    /* Block descriptor must be byte-identical — split didn't touch the
+     * slot (the alloc-fail branch returns BEFORE locking and BEFORE
+     * the walk). */
+    uint64_t l2_desc_after = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc_after);
+    assert_eq(0, rc);
+    assert_eq(l2_desc_before, l2_desc_after);
+    assert_true((l2_desc_after & TEST_DESC_TABLE) == 0);
+
+    assert_eq(0, g_violations);
+
+    /* Clear the failure and confirm the retry succeeds — proves the
+     * failure didn't leave the root in a broken state. */
+    g_split_alloc_fails_after_n = -1;
+    rc = aarch64_pt_split_block_2m(root, va);
+    assert_eq(0, rc);
+}
+
+/* ── Case 4: concurrent split (pmd[l2] already TABLE) → -EAGAIN ───── */
+
+static void test_split_concurrent_split_returns_eagain(void)
+{
+    TEST_SUITE("concurrent split: pmd[l2] already TABLE → -EAGAIN");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va = SPLIT_TEST_VA_BASE + 0x800000ULL;
+    uint64_t pa = 0x10000000ULL;
+    int rc = aarch64_pt_map_2m_block(root, va, pa, AARCH64_PT_KERNEL_RW);
+    assert_eq(0, rc);
+
+    /* Simulate a concurrent split caller that has already won the
+     * race by replacing the block descriptor with a valid table
+     * descriptor.  The pre-existing L3 page is just any free 4 KiB
+     * mock pool slot — the contract here is the EAGAIN return, not
+     * the table's leaf contents. */
+    uint64_t l2_idx = (va >> 21) & 0x1ff;
+    uint64_t *pmd = NULL;
+    int wr = AARCH64_PT_OK;
+    int wrc = walk_to_l2(root, va, false, &pmd, &wr);
+    assert_eq(0, wrc);
+
+    uint64_t fake_l3_pa = alloc_4k_page();
+    assert_true(fake_l3_pa != 0);
+    /* Construct a minimal valid table desc (V | TABLE | PA[39:12]). */
+    uint64_t fake_table_desc = TEST_DESC_VALID | TEST_DESC_TABLE |
+                               (fake_l3_pa & TEST_LEAF_PA_MASK);
+    pmd[l2_idx] = fake_table_desc;
+
+    /* Confirm the pre-write state. */
+    uint64_t l2_desc_before = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc_before);
+    assert_eq(0, rc);
+    assert_eq(fake_table_desc, l2_desc_before);
+    assert_true((l2_desc_before & TEST_DESC_TABLE) != 0);
+
+    /* Split must reject with -EAGAIN — caller retries. */
+    rc = aarch64_pt_split_block_2m(root, va);
+    assert_eq(AARCH64_PT_EAGAIN, rc);
+
+    /* The pre-existing table desc must be byte-identical — split
+     * must not allocate a fresh L3 page, must not overwrite the
+     * slot, must not free the foreign L3 page. */
+    uint64_t l2_desc_after = 0;
+    rc = aarch64_pt_read_l2_desc(root, va, &l2_desc_after);
+    assert_eq(0, rc);
+    assert_eq(fake_table_desc, l2_desc_after);
+
+    assert_eq(0, g_violations);
+}
+
+/* ── Case 5: split on an empty slot → -ENOENT ─────────────────────── */
+
+static void test_split_empty_slot_returns_enoent(void)
+{
+    TEST_SUITE("split on empty slot: -ENOENT, L3 page released");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t allocs_before = g_split_alloc_count;
+    /* split_block_2m on an empty slot must:
+     *   - allocate the L3 page (step 1)
+     *   - walk_to_l2(create=true) — may allocate intermediates
+     *   - re-read pmd[l2] == 0 → unlock + free L3 + return -ENOENT
+     *
+     * The intermediates are kept (spec §5.2b item 3 — reusable empty
+     * tables) but the L3 page MUST be released on this failure path.
+     * The stub currently returns -EPERM unconditionally, so this
+     * assertion is RED until Task 21 lands. */
+    int rc = aarch64_pt_split_block_2m(root, SPLIT_TEST_VA_BASE);
+    assert_eq(AARCH64_PT_ENOENT, rc);
+    assert_true(g_split_alloc_count > allocs_before);
+    assert_eq(1, g_free_calls);
+
+    assert_eq(0, g_violations);
+}
+
+/* ── Case 6: input validation ──────────────────────────────────────── */
+
+static void test_split_invalid_inputs_return_einval(void)
+{
+    TEST_SUITE("input validation: null root + unaligned VA");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    int rc = aarch64_pt_split_block_2m(NULL, SPLIT_TEST_VA_BASE);
+    assert_eq(AARCH64_PT_EINVAL, rc);
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    rc = aarch64_pt_split_block_2m(root, SPLIT_TEST_VA_BASE + 0x1000);
+    assert_eq(AARCH64_PT_EINVAL, rc);
+
+    rc = aarch64_pt_split_block_2m(root, SPLIT_TEST_VA_BASE + 0x100000);
+    assert_eq(AARCH64_PT_EINVAL, rc);
+    assert_eq(0, g_violations);
+}
+
+/* ── Case 7: publish check happens BEFORE lock + alloc ─────────────── */
+
+static void test_split_published_root_no_alloc_no_touch(void)
+{
+    TEST_SUITE("published root: split returns -EPERM without allocating L3");
+    split_mock_pool_reset();
+    g_violations = 0;
+
+    uint64_t root_pa;
+    uint64_t *root = split_fresh_root_va(&root_pa);
+    assert_not_null(root);
+
+    uint64_t va = SPLIT_TEST_VA_BASE + 0xa00000ULL;
+    uint64_t pa = 0x11000000ULL;
+    int rc = aarch64_pt_map_2m_block(root, va, pa, AARCH64_PT_KERNEL_RW);
+    assert_eq(0, rc);
+
+    uint64_t allocs_before = g_split_alloc_count;
+    uint64_t frees_before = (uint64_t)g_free_calls;
+
+    assert_true(aarch64_pt_root_publish(root_pa));
+    assert_true(aarch64_pt_root_is_published(&root_pa));
+
+    rc = aarch64_pt_split_block_2m(root, va);
+    assert_eq(AARCH64_PT_EPERM, rc);
+
+    /* No allocation for L3 page, no frees. */
+    assert_eq(allocs_before, g_split_alloc_count);
+    assert_eq(frees_before, (uint64_t)g_free_calls);
+}
+
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_map_protnone_query_returns_e_prot_none_with_pa, ensure_kernel_window, test_map_protnone_query_returns_e_prot_none_with_pa, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_unmap_protnone_returns_pa_does_not_free, ensure_kernel_window, test_unmap_protnone_returns_pa_does_not_free, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_update_to_valid_recovers_query, ensure_kernel_window, test_update_to_valid_recovers_query, NULL);
@@ -1708,5 +2173,14 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_unmap_block_on_empty_slot_returns_enoent, ensu
 HOST_CASE(HOSTTEST_SUITE_ID, test_map_block_reuse_after_unmap, ensure_kernel_window, test_map_block_reuse_after_unmap, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_split_block_2m_on_empty_slot_returns_enoent, ensure_kernel_window, test_split_block_2m_on_empty_slot_returns_enoent, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_read_l2_desc_missing_intermediate_returns_enoent, ensure_kernel_window, test_read_l2_desc_missing_intermediate_returns_enoent, NULL);
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_unpublished_root_inherits_attrs, ensure_kernel_window, test_split_unpublished_root_inherits_attrs, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_user_rw_exec_inherits_attrs, ensure_kernel_window, test_split_user_rw_exec_inherits_attrs, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_published_root_returns_eperm, ensure_kernel_window, test_split_published_root_returns_eperm, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_alloc_fail_returns_enomem, ensure_kernel_window, test_split_alloc_fail_returns_enomem, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_concurrent_split_returns_eagain, ensure_kernel_window, test_split_concurrent_split_returns_eagain, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_empty_slot_returns_enoent, ensure_kernel_window, test_split_empty_slot_returns_enoent, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_invalid_inputs_return_einval, ensure_kernel_window, test_split_invalid_inputs_return_einval, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_split_published_root_no_alloc_no_touch, ensure_kernel_window, test_split_published_root_no_alloc_no_touch, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

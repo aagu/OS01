@@ -66,12 +66,6 @@ $(TEST_BLD)/test_aarch64_pcie_ecam.o: $(TEST_CASES)/test_aarch64_pcie_ecam.c
 $(TEST_BLD)/test_aarch64_pcie_ecam.elf: $(TEST_BLD)/test_aarch64_pcie_ecam.o $(LINK_GROUP_aarch64-pcie-ecam)
 	$(HOST_CC) $(LINK_LDFLAGS_aarch64-pcie-ecam) -o $@ $^
 
-$(TEST_BLD)/test_aarch64_pt_split.o: $(TEST_CASES)/test_aarch64_pt_split.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-pt-split)),$(LINK_CFLAGS_aarch64-pt-split),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_aarch64_pt_split.elf: $(TEST_BLD)/test_aarch64_pt_split.o $(LINK_GROUP_aarch64-pt-split)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-pt-split) -o $@ $^
-
 $(TEST_BLD)/test_aarch64_pt_suite.o: $(TEST_CASES)/test_aarch64_pt_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-pt-suite)),$(LINK_CFLAGS_aarch64-pt-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

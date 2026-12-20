@@ -490,7 +490,7 @@ $(TEST_BLD)/aarch64_pt_production.o: \
 
 # test_aarch64_pt_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_aarch64-pt-suite = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_GROUP_aarch64-pt-suite = $(TEST_BLD)/aarch64_pt_production.o
+LINK_GROUP_aarch64-pt-suite = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
 
 
 .PHONY: test_aarch64_pt_suite
@@ -711,14 +711,6 @@ test_foundational_primitives: $(TEST_BLD)/test_foundational_primitives.elf
 
 # aarch64 pt split
 
-# test_aarch64_pt_split — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_aarch64-pt-split = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_GROUP_aarch64-pt-split = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
-
-
-.PHONY: test-aarch64-pt-split
-test-aarch64-pt-split: $(TEST_BLD)/test_aarch64_pt_split.elf
-	$(TEST_BLD)/test_aarch64_pt_split.elf
 
 # aarch64 virtio-mmio pre-SMP DTB mapping
 $(TEST_BLD)/aarch64_virtio_mmio_production.o: \

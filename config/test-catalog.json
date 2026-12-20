@@ -5018,27 +5018,15 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_pt_split",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "aarch64-pt-split",
-      "source": "hosttests/cases/test_aarch64_pt_split.c",
-      "subject": "aarch64-pt-split",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_aarch64_pt_suite",
       "layer": "host",
       "subsystem": "memory",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
+      "scenarios": [
+        "memory.aarch64.pt_split"
+      ],
       "link": "aarch64-pt-suite",
       "subcases": [
         "test_map_protnone_query_returns_e_prot_none_with_pa",
@@ -5074,7 +5062,15 @@
         "test_unmap_block_on_empty_slot_returns_enoent",
         "test_map_block_reuse_after_unmap",
         "test_split_block_2m_on_empty_slot_returns_enoent",
-        "test_read_l2_desc_missing_intermediate_returns_enoent"
+        "test_read_l2_desc_missing_intermediate_returns_enoent",
+        "test_split_unpublished_root_inherits_attrs",
+        "test_split_user_rw_exec_inherits_attrs",
+        "test_split_published_root_returns_eperm",
+        "test_split_alloc_fail_returns_enomem",
+        "test_split_concurrent_split_returns_eagain",
+        "test_split_empty_slot_returns_enoent",
+        "test_split_invalid_inputs_return_einval",
+        "test_split_published_root_no_alloc_no_touch"
       ],
       "source": "hosttests/cases/test_aarch64_pt_suite.c",
       "subject": "aarch64-pt-suite",
