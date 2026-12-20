@@ -2,7 +2,8 @@
 
 - **日期**：2026-12-20（第十一版，切入 Phase 3 QEMU runner 迁移首批后更新）
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（在第十二批 `74343b6` 基础上新增 **4** 个 Phase 3 代码/单测提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 68 个代码/构建提交）
+- **分支**：`feat/test-2-consolidation`（**2026-12-20 已 rebase 到 `origin/master` `2e8bb75c`**：200 个补丁提交 + 接手修复，再叠加 `9973e230` master 新增测试移植、`42da502d` 暂存评审修复 cherry-pick、`5e908195` 子集选择 rulefile 顺序修复与本文档提交，工作区干净；累计较 `origin/master` 新增 202 个提交）
+- **谱系说明**：§2/§4 台账里部分批次哈希指向作者侧被重写前的历史，在本分支不存在；对应提交以主题为准（`git log --oneline origin/master..HEAD`），inc4 起与本分支内容一致但哈希不同。
 - **Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 - **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（§4 含逐批台账，为最新事实来源）
 - **状态**：**目标未全部达成，不得标记 GOAL_COMPLETE。**

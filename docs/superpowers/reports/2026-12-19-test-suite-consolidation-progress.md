@@ -2,7 +2,8 @@
 
 - **日期**：2026-12-19
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（基线 `master` `97057e38` + 补丁 `36d97ed6`；接手会话新增 `a5918642` / `8ff41f09` / `5737c7aa` 及 link: 元数据化一批提交）
+- **分支**：`feat/test-2-consolidation`（**2026-12-20 已 rebase 到 `origin/master` `2e8bb75c`**，tip 见 handoff 头部；接手会话新增 `a5918642` / `8ff41f09` / `5737c7aa` 及 link: 元数据化一批提交）
+- **谱系说明**：§4 台账里部分批次哈希指向作者侧被重写前的历史，在本分支不存在；对应提交以主题为准，inc4 起与本分支内容一致但哈希不同。
 - **对应 Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 - **接手会话（2026-12-19 下午）**：按 handoff §5 顺序接手，详 addon 见 §4。
 
