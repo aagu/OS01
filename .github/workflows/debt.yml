@@ -1,0 +1,42 @@
+name: debt-report
+
+on:
+  schedule:
+    - cron: '30 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  weekly-debt-report:
+    name: weekly debt report
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Mark workspace as git-safe
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Generate debt report
+        id: report
+        run: make report-debt DEBT_OUTPUT=build/debt
+
+      - name: Append report summary
+        if: always() && hashFiles('build/debt/report.md') != ''
+        run: cat build/debt/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload debt report artifacts
+        if: always() && (hashFiles('build/debt/report.md') != '' || hashFiles('build/debt/report.json') != '')
+        uses: actions/upload-artifact@v4
+        with:
+          name: debt-report-${{ github.sha }}
+          path: |
+            build/debt/report.md
+            build/debt/report.json
+          retention-days: 90
