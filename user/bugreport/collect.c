@@ -228,12 +228,16 @@ static void collect_pid_fds(struct bugreport_manifest *mf, const char *stage_dir
             continue;
         char entry_path[160];
         snprintf(entry_path, sizeof(entry_path), "%s/%s", fd_dir, ent->d_name);
-        int efd = open(entry_path, O_RDONLY);
-        if (efd < 0)
-            continue;
         char target[192];
-        ssize_t n = read(efd, target, sizeof(target) - 1u);
-        close(efd);
+        ssize_t n = readlink(entry_path, target, sizeof(target) - 1u);
+        if (n < 0 && errno == EINVAL) {
+            /* OS01 procfs currently exposes /proc/<pid>/fd/<n> as a VFS_FILE */
+            int efd = open(entry_path, O_RDONLY | O_NONBLOCK);
+            if (efd < 0)
+                continue;
+            n = read(efd, target, sizeof(target) - 1u);
+            close(efd);
+        }
         if (n <= 0)
             continue;
         target[n] = '\0';
