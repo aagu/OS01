@@ -1,8 +1,8 @@
 # TEST-2 测试套件合并：交接文档（Handoff）
 
-- **日期**：2026-12-20（第九版，接手 + 九轮续做后更新）
+- **日期**：2026-12-20（第十版，接手 + 十轮续做后更新）
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（在第十批 `f6f1817` 基础上新增 **11** 个聚合提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 53 个代码/构建提交）
+- **分支**：`feat/test-2-consolidation`（在第十一批 `6e5e103` 基础上新增 **11** 个聚合提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 64 个代码/构建提交）
 - **Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 - **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（§4 含逐批台账，为最新事实来源）
 - **状态**：**目标未全部达成，不得标记 GOAL_COMPLETE。**
@@ -15,10 +15,10 @@
 | 退役编译期故障宏（Denylist） | 0 | **37**（+`ARCH6_FSSTRESS_TEST`；扫描范围扩至 `config/*.mk`） | 全部单故障宏清零 | 基本达成（余 2 个显式例外，见 §3.1） |
 | `console-scrape-legacy` 豁免 | 3 | **0** | 0 | 已达成（但见 §3.2 的 v2 会话栈审计） |
 | `config/test-bridge.json` | 226 条 | 已删除 | 删除 | 已达成 |
-| `config/test-catalog.json` 总条目 | 824 | **653** | — | — |
-| `host` 目录条目 | 374 | **222**（233 → 222，本批新增 11 簇 22→11 源文件） | 80–120 个二进制 | 未达成（持续聚合中） |
-| `TEST_BINS`（默认构建） | 301 | **220**（218 `TEST_BINS` + 2 `--exit-status`，全量 `test-host` 220/220 PASS） | — | — |
-| `hosttests/mk/*.mk` 行数 | 11,650 | **8,888**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
+| `config/test-catalog.json` 总条目 | 824 | **642** | — | — |
+| `host` 目录条目 | 374 | **211**（222 → 211，本批新增 11 簇 22→11 源文件） | 80–120 个二进制 | 未达成（持续聚合中） |
+| `TEST_BINS`（默认构建） | 301 | **209**（207 `TEST_BINS` + 2 `--exit-status`，全量 `test-host` 209/209 PASS） | — | — |
+| `hosttests/mk/*.mk` 行数 | 11,650 | **8,836**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
 | 场景数 / `distinct_risk` 缺失 | 515 / >0 | **495 / 0** | 缺失 0 | 已达成 |
 | 生产内核 `ktest_fault_active` 活跃调用点 | — | **0 / 0** | 0 / 0 | 已达成 |
 
@@ -105,6 +105,19 @@
 - **`5d15244`**：聚合簇 53——`test_user_memory_helpers_suite`（2→1，6 cases，142 static asserts，合并 `user_stack_writer` + `user_resident`，`--shuffle=42/7/1337` PASS）。
 - **`f68c3de`**：聚合簇 54——`test_libc_env_shutdown_suite`（2→1，12 cases，109 static asserts，合并 `libc_environ` + `libc_shutdown`，`sys_reset()` 增加 `errno = 0;`，`--shuffle=42/7/1337` PASS）。
 - **`df3be9f`**：聚合簇 55——`test_fs_memfd_append_suite`（2→1，17 cases，181 static asserts，合入 `test_fat32_atomic_rename`，`--shuffle=42/7/1337` PASS）。全量 `test-host` **220/220 PASS**（exit 0）。
+
+### 续做批次（第十二批，基于 `6e5e103`）
+- **`b1fd6ba`**：聚合簇 56——`test_procfs_suite`（2→1，23 cases，319/319 static asserts，合入 `test_lsblk`，`--shuffle=42/7/1337` PASS）。
+- **`03d6b6c`**：聚合簇 57——`test_sched_wait_futex_suite`（2→1，14 cases，54/54 static asserts，合入 `test_init_backoff`，`--shuffle=42/7/1337` PASS）。
+- **`bbc47ae`**：聚合簇 58——`test_aarch64_ipi_suite`（2→1，19 cases，92/92 static asserts，合入 `test_aarch64_resched_sgi`，`--shuffle=42/7/1337` PASS）。
+- **`c6d9d96`**：聚合簇 59——`test_aarch64_ipi_suite`（2→1，21 cases，96/96 static asserts，合入 `test_gic_probe`，`--shuffle=42/7/1337` PASS）。
+- **`bd880a5`**：聚合簇 60——`test_doom_runtime_suite`（2→1，20 cases，136/136 static asserts，合入 `test_doom_video`，`g_video_mode` 分发，`--shuffle=42/7/1337` PASS）。
+- **`375fbee`**：聚合簇 61——`test_file_lifecycle_suite`（2→1，15 cases，133/133 去重后 static asserts，合并 `gfx_file_lifecycle` + `monitor_file`，`--shuffle=42/7/1337` PASS）。
+- **`8c00514`**：聚合簇 62——`test_intr_x86_suite`（2→1，8 cases，113/113 static asserts，合并 `intr_irq_x86` + `intr_decode_x86`，`framework: none`，`--shuffle=42/7/1337` PASS）。
+- **`a97df82`**：聚合簇 63——`test_intr_aarch64_suite`（2→1，11 cases，163/163 static asserts，合并 `intr_backend_aarch64` + `intr_decode_aarch64`，`framework: none`，`--shuffle=42/7/1337` PASS）。
+- **`fd6555a`**：聚合簇 64——`test_pmm_reservation_suite`（2→1，26 cases，186/186 static asserts，合入 `test_monitor_pmm`，`-Wl,--wrap=pmm_arch_boot_reservations` + `g_mon_pmm_init_mode`，`--shuffle=42/7/1337` PASS）。
+- **`c4287ac`**：聚合簇 65——`test_aarch64_ipi_suite`（2→1，32 cases，238/238 static asserts，合入 `test_gic_driver`，统一 `gic_driver_mmio_trace.o` 并删冗余 `resched_gic_driver_production.o`，`--shuffle=42/7/1337` PASS）。
+- **`b866923`**：聚合簇 66——`test_cpumask_suite`（2→1，12 cases，110/110 static asserts，合并 `cpumask` + `sched_cpumask`，`--shuffle=42/7/1337` PASS）。全量 `test-host` **209/209 PASS**（exit 0）。
 
 ## 3. 未实施完毕的内容
 

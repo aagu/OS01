@@ -276,7 +276,26 @@
   - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
   - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**220/220 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
 
-### 4.15 遗留风险
+### 4.15 续会话第十二批（Procfs / Sched-Wait-Futex / AArch64-IPI×3 / Doom-Runtime / File-Lifecycle / Intr-x86 / Intr-AArch64 / PMM-Reservation / CPUMask 11 簇聚合）
+
+- **11 组 `HOST_CASE` 聚合套件落地（22 → 11 源文件，净减 11 个 host 二进制与测试源文件，全部通过 100% 静态断言核对 + `--shuffle=42/7/1337`）**：
+  1. `b1fd6ba` **`test_procfs_suite`**（2 → 1，23 cases，319/319 static asserts，831/831 runtime asserts）：将 `test_lsblk` 并入既有 `test_procfs_suite`（直接复用 `procfs_fmt_production.o`，移除 `hosttests/mk/monitor.mk` 废弃 `LINK_*_procfs-fmt`）。
+  2. `03d6b6c` **`test_sched_wait_futex_suite`**（2 → 1，14 cases，54/54 static asserts，40/40 runtime asserts）：将 `test_init_backoff` 并入既有 `test_sched_wait_futex_suite`（移除 `hosttests/mk/framework.mk` 废弃 `LINK_GROUP_init-backoff`）。
+  3. `bbc47ae` **`test_aarch64_ipi_suite`**（2 → 1，19 cases，92/92 static asserts，82/82 runtime asserts）：将 `test_aarch64_resched_sgi` 并入既有 `test_aarch64_ipi_suite`（切换链接带 `gic_host_mmio_write` 的 GIC 驱动对象，重定向 `test-aarch64-resched-sgi` 目标）。
+  4. `c6d9d96` **`test_aarch64_ipi_suite`**（2 → 1，21 cases，96/96 static asserts + `irq_probe.c` 源码检查，87/87 runtime asserts）：将 `test_gic_probe` 并入 `test_aarch64_ipi_suite`（重定向 `test_gic_probe` 目标）。
+  5. `bd880a5` **`test_doom_runtime_suite`**（2 → 1，20 cases，136/136 static asserts，152/152 runtime asserts）：将 `test_doom_video` 并入既有 `test_doom_runtime_suite`（在 `__wrap_open`/`__wrap_read`/`__wrap_close`/`gfx_*` 中以 `g_video_mode` 分发，重定向 `test-doom-video`）。
+  6. `375fbee` **`test_file_lifecycle_suite`**（2 → 1，15 cases，133/133 去重后 static asserts，139/139 runtime asserts）：合并 `test_gfx_file_lifecycle`、`test_monitor_file`（在 `display.mk` 统一 `LINK_*_file-lifecycle-suite`，重定向 `monitor.mk` 中 `test-monitor-file`）。
+  7. `8c00514` **`test_intr_x86_suite`**（2 → 1，8 cases，113/113 static asserts，2282/2282 runtime asserts）：合并 `test_intr_irq_x86`、`test_intr_decode_x86`（保留 `framework: none`）。
+  8. `a97df82` **`test_intr_aarch64_suite`**（2 → 1，11 cases，163/163 static asserts，297/297 runtime asserts）：合并 `test_intr_backend_aarch64`、`test_intr_decode_aarch64`（保留 `framework: none`）。
+  9. `fd6555a` **`test_pmm_reservation_suite`**（2 → 1，26 cases，186/186 static asserts，131654/131654 runtime asserts）：将 `test_monitor_pmm` 并入既有 `test_pmm_reservation_suite`（移除 `pmm_arch_normalize_stub.o`，新增 `LINK_LDFLAGS_pmm-reservation-suite = -Wl,--wrap=pmm_arch_boot_reservations` 与 `g_mon_pmm_init_mode` 切换，重定向 `test-monitor-pmm`）。
+  10. `c4287ac` **`test_aarch64_ipi_suite`**（2 → 1，32 cases，238/238 static asserts，291/291 runtime asserts）：将 `test_gic_driver` 并入 `test_aarch64_ipi_suite`（统一 `gic_driver_mmio_trace.o` 并删除冗余 `resched_gic_driver_production.o` 规则；补齐 `gic_drv_suite_registry`/`gic_drv_suite_ack_eoi` 自包含初始化，通过 `--shuffle=42/7/1337`）。
+  11. `b866923` **`test_cpumask_suite`**（2 → 1，12 cases，110/110 static asserts，446/446 runtime asserts）：合并 `test_cpumask`、`test_sched_cpumask`（复用 `switch_complete_test_runtime.h` 与 `LINK_GROUP_sched-cpumask`，移除废弃 `LINK_*_cpumask`）。
+- **指标与回归验证**：
+  - `config/test-catalog.json` 总条目 `653 → 642`（零漂移）；`host` 目录条目 `222 → 211`；`hosttests/cases/test_*.c` `218 → 207`；`run_hosttests` 运行二进制数 `220 → 209`（累计较基线 294 净减 **85** 个）；`hosttests/mk/*.mk` `8,888 → 8,836` 行（-52 行）。
+  - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
+  - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**209/209 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
+
+### 4.16 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
