@@ -57,7 +57,7 @@ $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_
 	@mkdir -p $(dir $(firstword $(USER_ARTIFACTS))) $(USER_BUILD_DIR)
 	@+$(SHELL) -ec '\
 	  if [ -n "$(DRY_RUN)" ]; then \
-	    if [ -f "$(SYSROOT)/usr/lib/libc.a" ]; then \
+	    if [ -f "$(SYSROOT)/usr/lib/libc.a" ] && [ -f "$(USER_RUNTIME_ARCHIVE)" ]; then \
 	      $(call os01_submake_cmd,user,USER_RUNTIME_ARCHIVE="$(USER_RUNTIME_ARCHIVE)" DOOM_PKG_ROOT="$(PKG_PKG_ROOT)/doomgeneric/doomgeneric-dev" DOOM_SOURCE_STAMP="$(PKG_STAMP_DIR)/doomgeneric.stamp" all SYSROOT_GENERATION_DIR="$(SYSROOT)" $(OS01_SUBMAKE_ARGS)); \
 	    else \
 	      echo "  [dry-run] user programs: skipped — bare tree lacks the sysroot a real build would provide"; \

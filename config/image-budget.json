@@ -98,9 +98,9 @@
       "max_used_bytes": 6086656,
       "max_files": 23,
       "max_inodes_used": 158,
-      "max_txn_reserve_bytes": 667232,
+      "max_txn_reserve_bytes": 671744,
       "require_reduction_vs": "compat",
-      "min_free_bytes_for_txn": 667232
+      "min_free_bytes_for_txn": 671744
     }
   }
 }
