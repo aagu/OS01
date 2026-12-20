@@ -11202,23 +11202,6 @@
       "requires": []
     },
     {
-      "id": "test_virtio_net_instances",
-      "layer": "host",
-      "subsystem": "net",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "virtio-net-instances",
-      "framework": "none",
-      "source": "hosttests/cases/test_virtio_net_instances.c",
-      "subject": "virtio-net-instances",
-      "scope": "net",
-      "requires": [
-        "path:thirdpart/lwip"
-      ]
-    },
-    {
       "id": "test_virtio_net_mmio",
       "layer": "host",
       "subsystem": "net",
@@ -11237,18 +11220,44 @@
       ]
     },
     {
-      "id": "test_virtio_pci_net",
+      "id": "test_virtio_pci_net_suite",
       "layer": "host",
       "subsystem": "net",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
+        "net.virtio.net_instances",
         "net.virtio.pci_modern"
       ],
-      "link": "virtio-pci-net",
-      "source": "hosttests/cases/test_virtio_pci_net.c",
-      "subject": "virtio-pci-net",
+      "link": "virtio-pci-net-suite",
+      "framework": "none",
+      "subcases": [
+        "legacy_success_remove_one_of_two",
+        "legacy_two_virtio_instances",
+        "legacy_transport_validation",
+        "legacy_intx_conflict_poll",
+        "legacy_queue_feature_failure",
+        "legacy_reset_unconfirmed_quarantines",
+        "legacy_budget_and_ownership",
+        "legacy_handler_ack_wake_without_ring_consumption",
+        "legacy_pci_depth256_layout",
+        "legacy_pci_unrepresentable_pa_rejected",
+        "legacy_tx_wrap_and_ownership",
+        "legacy_tx_page_capacity_and_short_copy",
+        "legacy_tx_fault_on_unowned_completion",
+        "legacy_rx_wrap_and_pbuf_ownership",
+        "legacy_pci_cleanup_containment",
+        "legacy_pci_stop_context",
+        "legacy_pci_remove_retains_published_ndev",
+        "legacy_pci_ap_stop_context",
+        "legacy_tx_reclaim_on_poll_rx",
+        "modern_cap_parsing_errors",
+        "modern_msix_probe_dma_translation_and_xmit_fail_clean",
+        "modern_irq_fallback_intx_and_poll"
+      ],
+      "source": "hosttests/cases/test_virtio_pci_net_suite.c",
+      "subject": "virtio-pci-net-suite",
       "scope": "net",
       "requires": [
         "path:thirdpart/lwip"

@@ -3987,7 +3987,7 @@
       "owner": "host",
       "component": "net",
       "behavior": "virtio",
-      "trigger": "host runner invokes test_virtio_net_instances.elf",
+      "trigger": "host runner invokes test_virtio_pci_net_suite.elf",
       "assertions": [
         "test_virtio_net_instances passes all internal assertions"
       ],
@@ -3996,8 +3996,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_virtio_net_instances.c",
-        "selector": "test_virtio_net_instances",
+        "source": "hosttests/cases/test_virtio_pci_net_suite.c",
+        "selector": "test_virtio_pci_net_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -11828,7 +11828,7 @@
       "owner": "host",
       "component": "net",
       "behavior": "virtio",
-      "trigger": "host runner invokes test_virtio_pci_net.elf",
+      "trigger": "host runner invokes test_virtio_pci_net_suite.elf",
       "assertions": [
         "Modern VirtIO 1.0+ PCI capability scanning rejects missing caps and cap cycles",
         "virtio-net-pci translates ring and RX/TX buffer addresses via pci_dma_translate and cleans up on DMA map failure",
@@ -11839,8 +11839,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_virtio_pci_net.c",
-        "selector": "test_virtio_pci_net",
+        "source": "hosttests/cases/test_virtio_pci_net_suite.c",
+        "selector": "test_virtio_pci_net_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

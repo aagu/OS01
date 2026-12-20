@@ -1266,23 +1266,17 @@ $(TEST_BLD)/test_virtio_blk_udm.o: $(TEST_CASES)/test_virtio_blk_udm.c
 $(TEST_BLD)/test_virtio_blk_udm.elf: $(TEST_BLD)/test_virtio_blk_udm.o $(LINK_GROUP_virtio-blk-udm)
 	$(HOST_CC) $(LINK_LDFLAGS_virtio-blk-udm) -o $@ $^
 
-$(TEST_BLD)/test_virtio_net_instances.o: $(TEST_CASES)/test_virtio_net_instances.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-net-instances)),$(LINK_CFLAGS_virtio-net-instances),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_virtio_net_instances.elf: $(TEST_BLD)/test_virtio_net_instances.o $(LINK_GROUP_virtio-net-instances)
-	$(HOST_CC) $(LINK_LDFLAGS_virtio-net-instances) -o $@ $^
-
 $(TEST_BLD)/test_virtio_net_mmio.o: $(TEST_CASES)/test_virtio_net_mmio.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-net-mmio)),$(LINK_CFLAGS_virtio-net-mmio),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_virtio_net_mmio.elf: $(TEST_BLD)/test_virtio_net_mmio.o $(LINK_GROUP_virtio-net-mmio)
 	$(HOST_CC) $(LINK_LDFLAGS_virtio-net-mmio) -o $@ $^
 
-$(TEST_BLD)/test_virtio_pci_net.o: $(TEST_CASES)/test_virtio_pci_net.c
+$(TEST_BLD)/test_virtio_pci_net_suite.o: $(TEST_CASES)/test_virtio_pci_net_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-pci-net)),$(LINK_CFLAGS_virtio-pci-net),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_virtio_pci_net.elf: $(TEST_BLD)/test_virtio_pci_net.o $(LINK_GROUP_virtio-pci-net)
-	$(HOST_CC) $(LINK_LDFLAGS_virtio-pci-net) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-pci-net-suite)),$(LINK_CFLAGS_virtio-pci-net-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_virtio_pci_net_suite.elf: $(TEST_BLD)/test_virtio_pci_net_suite.o $(LINK_GROUP_virtio-pci-net-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_virtio-pci-net-suite) -o $@ $^
 
 $(TEST_BLD)/test_vmm_backend_suite.o: $(TEST_CASES)/test_vmm_backend_suite.c
 	@mkdir -p $(TEST_BLD)
