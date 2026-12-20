@@ -174,7 +174,7 @@ test-thermal-fixup test-thermal-affinity test-thermal-decode: $(TEST_BLD)/test_t
 
 # Aggregated procfs snapshot, task identity, thermal & dynamic 65-CPU /proc/stat suite
 LINK_CFLAGS_procfs-suite = $(PROCFS_HOST_CFLAGS)
-LINK_GROUP_procfs-suite = $(TEST_BLD)/procfs_snap_production.o $(TEST_BLD)/procfs_fmt_production.o $(TEST_BLD)/identity_production.o $(TEST_BLD)/thermal_production.o
+LINK_GROUP_procfs-suite = $(TEST_BLD)/procfs_snap_production.o $(TEST_BLD)/procfs_fmt_production.o $(TEST_BLD)/identity_production.o $(TEST_BLD)/thermal_production.o $(TEST_BLD)/klog_ring_production.o
 LINK_LDFLAGS_procfs-suite = -Wl,--gc-sections
 
 .PHONY: test-monitor-procfs

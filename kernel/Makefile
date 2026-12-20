@@ -194,7 +194,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     syscall/sys_misc.c \
     core/stack_chk.c \
     core/printk.c \
-    log/log.c \
+    log/log.c log/klog_ring.c \
     core/panic.c core/boot_contract.c \
     core/boot_failure.c \
     core/trace_symbols.c \

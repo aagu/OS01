@@ -161,7 +161,7 @@ $(TEST_BLD)/printk_capture.o: $(TEST_MOCK)/aarch64_color_printk/printk_capture.c
 
 # test_aarch64_color_printk_abi — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_aarch64-color-printk-abi = $(PRINTK_ABI_HOST_CFLAGS)
-LINK_GROUP_aarch64-color-printk-abi = $(TEST_BLD)/printk_production.o $(TEST_BLD)/printk_capture.o | check-printk-fb-writer-lease-capability
+LINK_GROUP_aarch64-color-printk-abi = $(TEST_BLD)/printk_production.o $(TEST_BLD)/printk_capture.o $(TEST_BLD)/klog_ring_production.o | check-printk-fb-writer-lease-capability
 
 
 .PHONY: test-aarch64-color-printk-abi

@@ -844,7 +844,8 @@ $(TEST_BLD)/boot3_test_log.o: $(TEST_CASES)/test_boot_failure_log.c
 $(TEST_BLD)/test_boot_failure_log.elf: \
 		$(TEST_BLD)/boot3_test_log.o \
 		$(TEST_BLD)/boot3_log_failure_production.o \
-		$(TEST_BLD)/boot3_log_core.o
+		$(TEST_BLD)/boot3_log_core.o \
+		$(TEST_BLD)/klog_ring_production.o
 	$(HOST_CC) -o $@ $^
 
 .PHONY: test_boot_failure_log

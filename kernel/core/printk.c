@@ -34,6 +34,7 @@
 #include <driver/font.h>
 #include <core/bootinfo.h>
 #include <core/printk.h>
+#include <log/klog_ring.h>
 #include <arch/features.h>
 
 /* The boot-log shadow needs the PMM, so it exists only in the x86
@@ -843,6 +844,9 @@ int color_printk(unsigned int FRcolor,unsigned int BKcolor,const char * fmt,...)
 	i = vsprintf(buf_color, fmt, args);
 	va_end(args);
 
+	if (i > 0)
+		klog_ring_append(buf_color, (size_t)i);
+
 	int rc = color_write_fb_locked(FRcolor, BKcolor, buf_color, i);
 	spin_unlock_irqrestore(&Pos.lock, flags);
 
@@ -872,6 +876,9 @@ int serial_printk(const char *fmt, ...)
     va_start(args, fmt);
     i = vsprintf(buf_serial, fmt, args);
     va_end(args);
+
+    if (i > 0)
+        klog_ring_append(buf_serial, (size_t)i);
 
     for (count = 0; count < i; count++) {
         write_serial_unlocked((unsigned char)buf_serial[count]);

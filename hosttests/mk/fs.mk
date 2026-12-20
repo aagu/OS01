@@ -684,3 +684,12 @@ LINK_GROUP_fs-ipc-suite := \
 	$(VFS_APPEND_LINK_STUB_OBJ) \
 	$(TEST_BLD)/sched_resource_production.o \
 	$(TEST_BLD)/fd_install_stubs.o
+
+# Kernel log ring buffer (bugreport Phase 1)
+KLOG_RING_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -D__SPINLOCK_H__ -include $(TEST_MOCK)/test_platform.h $(KERNEL_INC)
+$(TEST_BLD)/klog_ring_production.o: $(TESTS_DIR)/kernel/log/klog_ring.c $(TESTS_DIR)/kernel/include/log/klog_ring.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(KLOG_RING_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_klog-ring = $(KLOG_RING_HOST_CFLAGS)
+LINK_GROUP_klog-ring = $(TEST_BLD)/klog_ring_production.o

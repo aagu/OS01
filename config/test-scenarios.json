@@ -12778,6 +12778,31 @@
         "reason": "Primary host unit test verifying net module device behavior",
         "distinct_risk": "Covers net_device registry and lwIP adapter/RX/TX/DHCP lifecycle in one aggregated host suite."
       }
+    },
+    {
+      "id": "log.klog_ring.host",
+      "owner": "host",
+      "component": "log",
+      "behavior": "klog_ring_host",
+      "trigger": "host runner invokes test_klog_ring.elf",
+      "assertions": [
+        "klog_ring handles empty reads, chunked reads, wrap-around, oversized writes, overrun dropped notice, and open-time EOF"
+      ],
+      "failure_modes": [
+        "ring wrap-around corrupts bytes",
+        "reader overrun fails to report dropped bytes or infinite-loops"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_klog_ring.c",
+        "selector": "test_klog_ring",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying static .bss kernel log ring buffer and O(1) cursor reader semantics"
+      }
     }
   ]
 }

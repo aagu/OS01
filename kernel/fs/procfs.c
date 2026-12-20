@@ -634,12 +634,19 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = 4096;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_MOUNTS, 0);
             return 0;
+        case 10:
+            // /proc/dmesg → kernel log ring buffer
+            strcpy(entry->name, "dmesg");
+            entry->type = VFS_FILE;
+            entry->size = 65536;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_DMESG, 0);
+            return 0;
         default:
             // /proc/<pid> → per-process directories.  The PID scan runs
             // as one traversal under task_list_lock (monitor plan Task 4,
             // spec §5.2) in fs/procfs_snap.c; across calls it stays
-            // dynamic.  User tasks start at index 10.
-            return procfs_readdir_tasks(index, entry, 10);
+            // dynamic.  User tasks start at index 11.
+            return procfs_readdir_tasks(index, entry, 11);
         }
     }
 
@@ -837,6 +844,12 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = 4096;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_MOUNTS, 0);
+            break;
+        }
+        if (strcmp(name, "dmesg") == 0) {
+            child_type = VFS_FILE;
+            child_size = 65536;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_DMESG, 0);
             break;
         }
         uint32_t target_pid = 0;

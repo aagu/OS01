@@ -576,6 +576,12 @@ $(TEST_BLD)/test_kasan_boundaries.o: $(TEST_CASES)/test_kasan_boundaries.c
 $(TEST_BLD)/test_kasan_boundaries.elf: $(TEST_BLD)/test_kasan_boundaries.o $(LINK_GROUP_kasan-boundaries)
 	$(HOST_CC) $(LINK_LDFLAGS_kasan-boundaries) -o $@ $^
 
+$(TEST_BLD)/test_klog_ring.o: $(TEST_CASES)/test_klog_ring.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_klog-ring)),$(LINK_CFLAGS_klog-ring),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_klog_ring.elf: $(TEST_BLD)/test_klog_ring.o $(LINK_GROUP_klog-ring)
+	$(HOST_CC) $(LINK_LDFLAGS_klog-ring) -o $@ $^
+
 $(TEST_BLD)/test_kqueue_poll_suite.o: $(TEST_CASES)/test_kqueue_poll_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kqueue)),$(LINK_CFLAGS_kqueue),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

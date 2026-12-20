@@ -58,6 +58,7 @@ SAN_EARLY_STACK_LIST := \
     core/panic.c \
     core/boot_failure.c \
     log/log.c \
+    log/klog_ring.c \
     driver/logo.c \
     driver/serial_core.c \
     memory/pmm.c \

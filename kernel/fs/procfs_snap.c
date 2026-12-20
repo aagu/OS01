@@ -42,6 +42,7 @@
  */
 
 #include <fs/procfs.h>
+#include <log/klog_ring.h>
 #include <fs/procfs_fmt.h>
 #include <fs/file.h>
 #include <fs/vfs.h>
@@ -470,6 +471,14 @@ int procfs_open_file(struct file *f)
     case PROCFS_TYPE_MOUNTS:
         rc = build_mounts(&s);
         break;
+    case PROCFS_TYPE_DMESG: {
+        struct klog_reader *r = kmalloc(sizeof(*r));
+        if (!r)
+            return -ENOMEM;
+        klog_reader_init(r);
+        f->fs_private = r;
+        return 0;
+    }
     default:
         /* fd entries keep the legacy regenerate-per-read path. */
         return 0;
@@ -486,6 +495,13 @@ int64_t procfs_read_file(struct file *f, uint64_t offset,
 {
     if (!f || !f->node || !buffer)
         return -EINVAL;
+
+    if (PROCFS_TYPE(f->node->fs_data) == PROCFS_TYPE_DMESG) {
+        struct klog_reader *r = (struct klog_reader *)f->fs_private;
+        if (!r)
+            return -EINVAL;
+        return klog_reader_read(r, (char *)buffer, (size_t)size);
+    }
 
     struct procfs_snapshot *s = (struct procfs_snapshot *)f->fs_private;
     if (!s)

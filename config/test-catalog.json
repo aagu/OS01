@@ -8442,6 +8442,23 @@
       "requires": []
     },
     {
+      "id": "test_klog_ring",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "log.klog_ring.host"
+      ],
+      "link": "klog-ring",
+      "framework": "none",
+      "source": "hosttests/cases/test_klog_ring.c",
+      "subject": "klog-ring",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_kqueue_poll_suite",
       "layer": "host",
       "subsystem": "fs",

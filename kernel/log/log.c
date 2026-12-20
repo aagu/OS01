@@ -1,5 +1,6 @@
 #include <stdarg.h>
 #include <log/log.h>
+#include <log/klog_ring.h>
 #include <core/printk.h>
 #include <arch/spinlock.h>
 #include <driver/serial.h>
@@ -83,6 +84,9 @@ void _log_writev(int level, const char *fmt, va_list args)
     if (len < 0) { spin_unlock_irqrestore(&log_lock, flags); return; }
     if (len >= (int)sizeof(log_buf))
         len = (int)sizeof(log_buf) - 1;
+
+    if (len > 0)
+        klog_ring_append(log_buf, (size_t)len);
 
 #if LOG_TARGET_SERIAL
     write_serial_buf(log_buf, len);
