@@ -326,7 +326,8 @@ test-user-canary: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFAC
 	$(call require_capability,x86-qemu)
 	@$(RUN_STATIC_AUDIT) user-canary -- \
 	  env LLVM_NM="$(LLVM_NM)" SYSROOT="$(SYSROOT)" \
-	      USER_ARTIFACT_DIR="$(USER_ARTIFACT_DIR)" ROOTFS_MANIFEST="$(ROOTFS_MANIFEST)" \
+	      USER_ARTIFACT_DIR="$(USER_ARTIFACT_DIR)" \
+	      ROOTFS_MANIFEST="$(if $(wildcard $(BUILD_DIR)/image/sets/compat/rootfs.manifest),$(BUILD_DIR)/image/sets/compat/rootfs.manifest,$(ROOTFS_MANIFEST))" \
 	    bash $(OS01_ROOT)/scripts/user_canary_audit.sh
 
 # This target builds and boots only the selftest-scoped image.  In particular
