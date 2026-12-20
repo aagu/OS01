@@ -264,13 +264,10 @@ $(TEST_BLD)/pmm_boot_production.o: $(TESTS_DIR)/kernel/memory/pmm_boot.c \
 	$(HOST_CC) $(PMM_BOOT_HOST_CFLAGS) -c $< -o $@
 
 
-# test_page_table_layout — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_page-table-layout = $(PMM_BOOT_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_page-table-layout = $(TEST_BLD)/pmm_boot_production.o
 
 
 .PHONY: test-page-table-layout
-test-page-table-layout: $(TEST_BLD)/test_page_table_layout.elf $(TEST_BLD)/test_page_table_runner.elf
+test-page-table-layout: $(TEST_BLD)/test_early_arena_suite.elf $(TEST_BLD)/test_page_table_runner.elf
 	$(TEST_BLD)/test_page_table_layout.elf
 	$(TEST_BLD)/test_page_table_runner.elf
 
@@ -348,13 +345,10 @@ $(TEST_BLD)/runtime_tree_production.o: \
 	$(HOST_CC) $(RUNTIME_TREE_HOST_CFLAGS) -Wframe-larger-than=1024 -Werror=frame-larger-than -c $< -o $@
 
 
-# test_page_table_tree — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_page-table-tree = $(RUNTIME_TREE_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_page-table-tree = $(TEST_BLD)/runtime_tree_production.o $(TEST_BLD)/device_window_production.o
 
 
 .PHONY: test-page-table-tree
-test-page-table-tree: $(TEST_BLD)/test_page_table_tree.elf
+test-page-table-tree: $(TEST_BLD)/test_early_arena_suite.elf
 	$<
 
 # Boot direct map contract (x86)

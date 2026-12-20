@@ -870,23 +870,11 @@ $(TEST_BLD)/test_page_table_install_suite.o: $(TEST_CASES)/test_page_table_insta
 $(TEST_BLD)/test_page_table_install_suite.elf: $(TEST_BLD)/test_page_table_install_suite.o $(LINK_GROUP_page-table-install-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_page-table-install-suite) -o $@ $^
 
-$(TEST_BLD)/test_page_table_layout.o: $(TEST_CASES)/test_page_table_layout.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-layout)),$(LINK_CFLAGS_page-table-layout),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_page_table_layout.elf: $(TEST_BLD)/test_page_table_layout.o $(LINK_GROUP_page-table-layout)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-layout) -o $@ $^
-
 $(TEST_BLD)/test_page_table_runner.o: $(TEST_CASES)/test_page_table_runner.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-runner)),$(LINK_CFLAGS_page-table-runner),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_page_table_runner.elf: $(TEST_BLD)/test_page_table_runner.o $(LINK_GROUP_page-table-runner)
 	$(HOST_CC) $(LINK_LDFLAGS_page-table-runner) -o $@ $^
-
-$(TEST_BLD)/test_page_table_tree.o: $(TEST_CASES)/test_page_table_tree.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-tree)),$(LINK_CFLAGS_page-table-tree),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_page_table_tree.elf: $(TEST_BLD)/test_page_table_tree.o $(LINK_GROUP_page-table-tree)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-tree) -o $@ $^
 
 $(TEST_BLD)/test_pci_backend_irq.o: $(TEST_CASES)/test_pci_backend_irq.c
 	@mkdir -p $(TEST_BLD)
