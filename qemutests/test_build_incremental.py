@@ -910,7 +910,8 @@ class ArchiveMemberContractTests(unittest.TestCase):
                 check=True,
                 capture_output=True,
             )
-            stamp.write_text(stamp.read_text(encoding="utf-8") + f"{stale_obj}\n", encoding="utf-8")
+            with stamp.open("a", encoding="utf-8") as fp:
+                fp.write(f"{stale_obj}\n")
 
         # Invalidate staging input_key caches (simulating a source-list change) so
         # staging invokes each library sub-make, which must detect the objlist stamp
