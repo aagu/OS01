@@ -37,6 +37,11 @@ name: image
 on:
   push:
     branches: [master]
+    paths:
+      - 'ci/**'
+      - '.github/workflows/image.yml'
+      - 'tools/tests/test_doctor.py'
+      - 'tools/tests/verify_published_image.py'
   workflow_dispatch:
 
 permissions:
