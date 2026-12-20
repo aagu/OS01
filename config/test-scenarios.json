@@ -1384,8 +1384,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_foundational_primitives.c",
-        "selector": "test_foundational_primitives",
+        "source": "hosttests/cases/test_vmm_gate_suite.c",
+        "selector": "test_vmm_gate_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -3453,8 +3453,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_smp_starting_gate.c",
-        "selector": "test_smp_starting_gate",
+        "source": "hosttests/cases/test_vmm_gate_suite.c",
+        "selector": "test_vmm_gate_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

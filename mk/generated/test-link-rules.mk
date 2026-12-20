@@ -462,12 +462,6 @@ $(TEST_BLD)/test_fork_user_map.o: $(TEST_CASES)/test_fork_user_map.c
 $(TEST_BLD)/test_fork_user_map.elf: $(TEST_BLD)/test_fork_user_map.o $(LINK_GROUP_fork-user-map)
 	$(HOST_CC) $(LINK_LDFLAGS_fork-user-map) -o $@ $^
 
-$(TEST_BLD)/test_foundational_primitives.o: $(TEST_CASES)/test_foundational_primitives.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_foundational-primitives)),$(LINK_CFLAGS_foundational-primitives),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_foundational_primitives.elf: $(TEST_BLD)/test_foundational_primitives.o $(LINK_GROUP_foundational-primitives)
-	$(HOST_CC) $(LINK_LDFLAGS_foundational-primitives) -o $@ $^
-
 $(TEST_BLD)/test_framework_suite.o: $(TEST_CASES)/test_framework_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_test-framework-suite)),$(LINK_CFLAGS_test-framework-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
@@ -1020,12 +1014,6 @@ $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 $(TEST_BLD)/test_smp_boot_unified.elf: $(TEST_BLD)/test_smp_boot_unified.o $(LINK_GROUP_smp-boot-unified)
 	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-unified) -o $@ $^
 
-$(TEST_BLD)/test_smp_starting_gate.o: $(TEST_CASES)/test_smp_starting_gate.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-starting-gate)),$(LINK_CFLAGS_smp-starting-gate),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_smp_starting_gate.elf: $(TEST_BLD)/test_smp_starting_gate.o $(LINK_GROUP_smp-starting-gate)
-	$(HOST_CC) $(LINK_LDFLAGS_smp-starting-gate) -o $@ $^
-
 $(TEST_BLD)/test_socket_net_readiness.o: $(TEST_CASES)/test_socket_net_readiness.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_socket-net-readiness)),$(LINK_CFLAGS_socket-net-readiness),$(HOST_CFLAGS)) -c $< -o $@
@@ -1205,6 +1193,12 @@ $(TEST_BLD)/test_vmm_gate_migration.o: $(TEST_CASES)/test_vmm_gate_migration.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-gate-migration)),$(LINK_CFLAGS_vmm-gate-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_vmm_gate_migration.elf: $(TEST_BLD)/test_vmm_gate_migration.o $(LINK_GROUP_vmm-gate-migration)
 	$(HOST_CC) $(LINK_LDFLAGS_vmm-gate-migration) -o $@ $^
+
+$(TEST_BLD)/test_vmm_gate_suite.o: $(TEST_CASES)/test_vmm_gate_suite.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-starting-gate)),$(LINK_CFLAGS_smp-starting-gate),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_vmm_gate_suite.elf: $(TEST_BLD)/test_vmm_gate_suite.o $(LINK_GROUP_smp-starting-gate)
+	$(HOST_CC) $(LINK_LDFLAGS_smp-starting-gate) -o $@ $^
 
 $(TEST_BLD)/test_vmm_standalone_suite.o: $(TEST_CASES)/test_vmm_standalone_suite.c
 	@mkdir -p $(TEST_BLD)

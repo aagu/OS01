@@ -685,9 +685,6 @@ $(TEST_BLD)/vmm_gate_production.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/vmm_g
 	$(HOST_CC) $(VMM_GATE_PROD_CFLAGS) -c $< -o $@
 
 
-# test_foundational_primitives — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_foundational-primitives = $(VMM_GATE_HOST_CFLAGS)  $(LIBC_INC)
-LINK_GROUP_foundational-primitives = $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/cpumask_production.o
 
 
 # Also linked into the four arch_vmm_* backend ELFs (aarch64 M4 plan

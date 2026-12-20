@@ -1,5 +1,5 @@
 /* @os01-test
- * id: test_smp_starting_gate
+ * id: test_vmm_gate_suite
  * layer: host
  * subsystem: sched
  * timing: strict
@@ -7,6 +7,8 @@
  * link: smp-starting-gate
  * scenarios: []
  */
+/* Aggregated VMM gate + SMP starting-gate host suite
+ * (consolidates test_foundational_primitives and test_smp_starting_gate). */
 /* hosttests/cases/test_smp_starting_gate.c — M3.5 Task 23.
  *
  * Integration-behavior coverage for the smp_starting / ipi_ready_publish_and_count
@@ -756,20 +758,125 @@ static void case_source_scan_gate_check_first(void)
     assert_eq(0, g_gate_audit_fails);
 }
 
-int main(void)
+
+/* ==== Folded from test_foundational_primitives.c ==== */
+static void suite_root_registry(void)
 {
-    /* Cases 1, 2/3, 4 MUST run first in this exact order:
-     *   - case 1 takes the pre-SMP baseline (smp_starting=0).
-     *   - cases 2/3 latch smp_starting permanently; the order matters
-     *     because the static state in vmm_gate.c is process-global.
-     *   - case 4 is REFERENCED — no runtime assertion here.
-     * Case 5 is a pure source-scan, order-independent. */
+    TEST_SUITE("aarch64_pt_root_publish registry");
+
+    /* 空 root：返回 false，不进注册表 */
+    assert_false(aarch64_pt_root_publish(0));
+    assert_false(aarch64_pt_root_is_published(&(uint64_t){0}));
+
+    /* 首次发布 + 幂等重发布 */
+    assert_true(aarch64_pt_root_publish(0x1000));
+    assert_true(aarch64_pt_root_publish(0x1000));      /* 幂等 */
+    assert_true(aarch64_pt_root_is_published(&(uint64_t){0x1000}));
+    assert_false(aarch64_pt_root_is_published(&(uint64_t){0x2000}));
+
+    /* 灌满注册表（P3 §3.3.2：注册表以 AARCH64_PT_EARLY_ROOTS 静态槽起步，
+     * 0x1000 已占 1 槽；扩容由 aarch64_pt_registry_init 负责，
+     * test_vmm_gate_migration.c 覆盖该路径） */
+    for (unsigned i = 1; i < AARCH64_PT_EARLY_ROOTS; i++) {
+        uint64_t pa = 0x5000 + (uint64_t)i * 0x1000;
+        assert_true(aarch64_pt_root_publish(pa));
+    }
+
+    /* 超限一个不同 root → violation */
+    assert_true(EXPECT_VIOLATION(aarch64_pt_root_publish(0x21000)));
+}
+
+static void suite_ipi_ready(void)
+{
+    TEST_SUITE("ipi_ready_publish_and_count");
+
+    /* BSP(0) 与 AP(1) 用同一函数 */
+    ipi_ready_publish_and_count(0);
+    assert_true(percpu_data[0].ipi_ready == 1);
+    ipi_ready_publish_and_count(1);
+    assert_true(percpu_data[1].ipi_ready == 1);
+
+    /* 重复发布 → violation（单次发布语义） */
+    assert_true(EXPECT_VIOLATION(ipi_ready_publish_and_count(0)));
+    assert_true(percpu_data[0].ipi_ready == 1);
+}
+
+static void suite_smp_starting_and_gate(void)
+{
+    TEST_SUITE("smp_starting_enter + vmm_gate_check");
+
+    /* smp_starting==0：gate 直接放行（pre-SMP 例外） */
+    vmm_gate_check();
+
+    smp_starting_enter();
+    /* 第二次 → violation，状态不回退 */
+    assert_true(EXPECT_VIOLATION(smp_starting_enter()));
+
+    /* smp_starting==1 后：count(2) < cpu_count(8) → violation */
+    assert_true(EXPECT_VIOLATION(vmm_gate_check()));
+
+    /* count(2) == cpu_count(2) → 放行 */
+    mock_cpu_count_val = 2;
+    vmm_gate_check();
+
+    /* count(2) < cpu_count(3) → violation */
+    mock_cpu_count_val = 3;
+    assert_true(EXPECT_VIOLATION(vmm_gate_check()));
+}
+
+
+/* Isolate each stateful vmm_gate sequence in a forked child so process-global
+ * one-way latches (smp_starting, ipi_ready_count, root registry) never leak
+ * across shuffled HOST_CASE orderings. */
+extern int fork(void);
+extern int waitpid(int pid, int *status, int options);
+extern void _exit(int status);
+
+static void run_isolated_vmm_sequence(void (*fn)(void))
+{
+    fflush(NULL);
+    int pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        __test_stats.failed = 0;
+        fn();
+        _exit(__test_stats.failed > 0 ? 1 : 0);
+    }
+    int status = 0;
+    int wp = waitpid(pid, &status, 0);
+    assert_eq(wp, pid);
+    assert_true(((status & 0x7f) == 0));
+    assert_eq(0, ((status >> 8) & 0xff));
+}
+
+static void seq_foundational_primitives(void)
+{
+    mock_cpu_count_val = 8;
+    mock_boot_creation_open = false;
+    suite_root_registry();
+    suite_ipi_ready();
+    suite_smp_starting_and_gate();
+}
+
+static void seq_smp_starting_gate(void)
+{
     case_pre_smp_exception();
     case_post_smp_count_mismatch_then_match();
     case_smp_starting_enter_twice_referenced();
-    case_source_scan_gate_check_first();
-
-    printf("\n%s: %d total, %d passed, %d failed\n", "test_smp_starting_gate",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
 }
+
+static void test_foundational_primitives_isolated(void)
+{
+    run_isolated_vmm_sequence(seq_foundational_primitives);
+}
+
+static void test_smp_starting_gate_isolated(void)
+{
+    run_isolated_vmm_sequence(seq_smp_starting_gate);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_foundational_primitives_isolated, NULL, test_foundational_primitives_isolated, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_smp_starting_gate_isolated, NULL, test_smp_starting_gate_isolated, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, case_source_scan_gate_check_first, NULL, case_source_scan_gate_check_first, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

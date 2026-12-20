@@ -7301,20 +7301,6 @@
       "requires": []
     },
     {
-      "id": "test_foundational_primitives",
-      "layer": "host",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "foundational-primitives",
-      "source": "hosttests/cases/test_foundational_primitives.c",
-      "subject": "foundational-primitives",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_framework_contract",
       "layer": "host",
       "subsystem": "framework",
@@ -10322,20 +10308,6 @@
       "requires": []
     },
     {
-      "id": "test_smp_starting_gate",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "smp-starting-gate",
-      "source": "hosttests/cases/test_smp_starting_gate.c",
-      "subject": "smp-starting-gate",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_socket_net_readiness",
       "layer": "host",
       "subsystem": "net",
@@ -11278,6 +11250,25 @@
       "link": "vmm-gate-migration",
       "source": "hosttests/cases/test_vmm_gate_migration.c",
       "subject": "vmm-gate-migration",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_vmm_gate_suite",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "smp-starting-gate",
+      "subcases": [
+        "test_foundational_primitives_isolated",
+        "test_smp_starting_gate_isolated",
+        "case_source_scan_gate_check_first"
+      ],
+      "source": "hosttests/cases/test_vmm_gate_suite.c",
+      "subject": "smp-starting-gate",
       "scope": "core",
       "requires": []
     },
