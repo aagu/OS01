@@ -1368,12 +1368,6 @@ $(TEST_BLD)/test_xhci_ext_suite.o: $(TEST_CASES)/test_xhci_ext_suite.c
 $(TEST_BLD)/test_xhci_ext_suite.elf: $(TEST_BLD)/test_xhci_ext_suite.o $(LINK_GROUP_xhci-ext-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_xhci-ext-suite) -o $@ $^
 
-$(TEST_BLD)/test_xhci_phase3.o: $(TEST_CASES)/test_xhci_phase3.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-phase3)),$(LINK_CFLAGS_xhci-phase3),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_xhci_phase3.elf: $(TEST_BLD)/test_xhci_phase3.o $(LINK_GROUP_xhci-phase3)
-	$(HOST_CC) $(LINK_LDFLAGS_xhci-phase3) -o $@ $^
-
 $(TEST_BLD)/test_xhci_suite.o: $(TEST_CASES)/test_xhci_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-suite)),$(LINK_CFLAGS_xhci-suite),$(HOST_CFLAGS)) -c $< -o $@

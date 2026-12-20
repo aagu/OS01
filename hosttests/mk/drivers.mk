@@ -334,7 +334,7 @@ $(TEST_BLD)/xhci_hid_desc_production.o: $(TESTS_DIR)/kernel/driver/xhci_hid_desc
 
 # test_xhci_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_xhci-suite = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-suite = $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_xhci-suite = $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_msc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-xhci
@@ -346,13 +346,8 @@ $(TEST_BLD)/xhci_msc_production.o: $(TESTS_DIR)/kernel/driver/xhci_msc.c
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
 
-# test_xhci_phase3 — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_xhci-phase3 = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-phase3 = $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_msc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
-
-
 .PHONY: test-xhci-phase3
-test-xhci-phase3: $(TEST_BLD)/test_xhci_phase3.elf
+test-xhci-phase3: $(TEST_BLD)/test_xhci_suite.elf
 	$<
 
 # Phase 4: USB devfs & lsusb

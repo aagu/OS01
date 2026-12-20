@@ -11600,28 +11600,15 @@
       "requires": []
     },
     {
-      "id": "test_xhci_phase3",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "xhci-phase3",
-      "framework": "none",
-      "source": "hosttests/cases/test_xhci_phase3.c",
-      "subject": "xhci-phase3",
-      "scope": "core",
-      "requires": []
-    },
-    {
       "id": "test_xhci_suite",
       "layer": "host",
       "subsystem": "drivers",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
+      "scenarios": [
+        "drivers.xhci.phase3"
+      ],
       "link": "xhci-suite",
       "framework": "none",
       "subcases": [
@@ -11662,7 +11649,25 @@
         "phase2_test_hub_usb2_controls",
         "phase2_test_hub_usb2_reset_and_isolation",
         "phase2_test_hub_ss_gen1_boundary",
-        "phase2_test_hub_ss_depth_and_reset"
+        "phase2_test_hub_ss_depth_and_reset",
+        "phase3_test_xhci_phase3_structs_and_offsets",
+        "phase3_test_xhci_dynamic_ep_rings_lifecycle_and_oom_rollback",
+        "phase3_test_xhci_parse_config_descriptor_hierarchy",
+        "phase3_test_xhci_parse_corrupt_descriptor_guards",
+        "phase3_test_xhci_get_config_descriptor_two_stage",
+        "phase3_test_xhci_configure_endpoint_input_context",
+        "phase3_test_xhci_set_configuration_2_stage_transfer",
+        "phase3_test_xhci_msc_alt_zero_pair",
+        "phase3_test_xhci_bulk_event_identity",
+        "phase3_test_xhci_bulk_wrap_and_boundary",
+        "phase3_test_xhci_clear_halt_state_drives_command_sequence",
+        "phase3_test_xhci_stop_endpoint_recovery",
+        "phase3_test_xhci_port_protocol_reset",
+        "phase3_test_xhci_split_bulk_cleanup_order",
+        "phase3_test_xhci_split_timeout_terminal",
+        "phase3_test_xhci_msc_skip_unusable_path",
+        "phase3_test_hub_tier_and_rebuild",
+        "phase3_test_hub_ss_context"
       ],
       "source": "hosttests/cases/test_xhci_suite.c",
       "subject": "xhci-suite",
