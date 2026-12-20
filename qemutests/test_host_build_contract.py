@@ -389,8 +389,8 @@ class HostBuildContractTests(unittest.TestCase):
             prereq_lines = [line for line in result.stdout.splitlines()
                             if line.startswith(obj + ":")]
             self.assertTrue(
-                any(".doom-source.stamp" in line for line in prereq_lines),
-                f"{adapter} does not depend on the Doom source stamp:\n"
+                any("doomgeneric.stamp" in line for line in prereq_lines),
+                f"{adapter} does not depend on the Doom package stamp:\n"
                 + "\n".join(prereq_lines))
 
     def test_duplicate_id_rejected(self):

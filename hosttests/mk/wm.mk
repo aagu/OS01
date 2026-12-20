@@ -12,7 +12,7 @@ WM_HOST_OBJS := \
     $(WM_HOST_DIR)/wm_client.o \
     $(WM_HOST_DIR)/wm_surface.o
 
-$(WM_HOST_DIR)/wm_lz4.o: $(TESTS_DIR)/libwm/src/wm_lz4.c $(WM_HOST_LZ4_STAGE)/usr/include/lz4/lz4.c | $(HOST_PKG_STAMP_DIR)/lz4.stamp
+$(WM_HOST_DIR)/wm_lz4.o: $(TESTS_DIR)/libwm/src/wm_lz4.c | $(HOST_PKG_STAMP_DIR)/lz4.stamp
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_HOST_CFLAGS) -fvisibility=hidden -Wno-unused-function -c $< -o $@
 

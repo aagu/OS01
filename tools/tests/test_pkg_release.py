@@ -466,8 +466,15 @@ class ReleaseTests(unittest.TestCase):
         new_repo = self.simple_repo("repo-new", version="1.1.0")
         new_lock = make_lock({"foo": {"version": "1.1.0", "revision": 1}})
         object_dir = self.store / "objects" / "sha256"
-        os.chmod(object_dir, stat.S_IRUSR | stat.S_IXUSR)
-        try:
+        real_mkstemp = tempfile.mkstemp
+
+        def fail_object_mkstemp(*args, **kwargs):
+            target_dir = Path(kwargs.get("dir") or ".")
+            if target_dir == object_dir or object_dir in target_dir.parents:
+                raise OSError("simulated object upload failure")
+            return real_mkstemp(*args, **kwargs)
+
+        with unittest.mock.patch.object(tempfile, "mkstemp", side_effect=fail_object_mkstemp):
             with self.assertRaises((OSError, release.ReleaseError)):
                 self.publish_one(
                     new_repo,
@@ -476,8 +483,6 @@ class ReleaseTests(unittest.TestCase):
                     channel="stable",
                     lock=new_lock,
                 )
-        finally:
-            os.chmod(object_dir, 0o755)
         after = release.verify_channel(
             self.store, target=PROFILE, channel="stable", trust_keys=self.trust_keys, policy=self.policy
         )
@@ -938,8 +943,14 @@ class ReleaseTests(unittest.TestCase):
         new_repo = self.simple_repo("repo-new", version="1.1.0")
         new_lock = make_lock({"foo": {"version": "1.1.0", "revision": 1}})
         snapshots_dir = self.store / "snapshots"
-        os.chmod(snapshots_dir, stat.S_IRUSR | stat.S_IXUSR)
-        try:
+        real_mkdir = Path.mkdir
+
+        def fail_snapshot_mkdir(path_obj: Path, *args, **kwargs):
+            if path_obj == snapshots_dir or snapshots_dir in path_obj.parents:
+                raise OSError("simulated snapshot upload failure")
+            return real_mkdir(path_obj, *args, **kwargs)
+
+        with unittest.mock.patch.object(Path, "mkdir", autospec=True, side_effect=fail_snapshot_mkdir):
             with self.assertRaises((OSError, release.ReleaseError)):
                 self.publish_one(
                     new_repo,
@@ -948,8 +959,6 @@ class ReleaseTests(unittest.TestCase):
                     channel="stable",
                     lock=new_lock,
                 )
-        finally:
-            os.chmod(snapshots_dir, 0o755)
         after = (
             self.store / "channels" / "stable" / ARCH / PLATFORM / ABI / "current"
         ).read_bytes()
