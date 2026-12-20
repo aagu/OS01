@@ -654,23 +654,11 @@ $(TEST_BLD)/test_irq_capacity.o: $(TEST_CASES)/test_irq_capacity.c
 $(TEST_BLD)/test_irq_capacity.elf: $(TEST_BLD)/test_irq_capacity.o $(LINK_GROUP_irq-capacity)
 	$(HOST_CC) $(LINK_LDFLAGS_irq-capacity) -o $@ $^
 
-$(TEST_BLD)/test_itimer_dispatch.o: $(TEST_CASES)/test_itimer_dispatch.c
+$(TEST_BLD)/test_itimer_dispatch_suite.o: $(TEST_CASES)/test_itimer_dispatch_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch)),$(LINK_CFLAGS_itimer-dispatch),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_itimer_dispatch.elf: $(TEST_BLD)/test_itimer_dispatch.o $(LINK_GROUP_itimer-dispatch)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch) -o $@ $^
-
-$(TEST_BLD)/test_itimer_dispatch_a64.o: $(TEST_CASES)/test_itimer_dispatch_a64.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch-a64)),$(LINK_CFLAGS_itimer-dispatch-a64),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_itimer_dispatch_a64.elf: $(TEST_BLD)/test_itimer_dispatch_a64.o $(LINK_GROUP_itimer-dispatch-a64)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-a64) -o $@ $^
-
-$(TEST_BLD)/test_itimer_dispatch_frozen.o: $(TEST_CASES)/test_itimer_dispatch_frozen.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch-frozen)),$(LINK_CFLAGS_itimer-dispatch-frozen),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_itimer_dispatch_frozen.elf: $(TEST_BLD)/test_itimer_dispatch_frozen.o $(LINK_GROUP_itimer-dispatch-frozen)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-frozen) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch-suite)),$(LINK_CFLAGS_itimer-dispatch-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_itimer_dispatch_suite.elf: $(TEST_BLD)/test_itimer_dispatch_suite.o $(LINK_GROUP_itimer-dispatch-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-suite) -o $@ $^
 
 $(TEST_BLD)/test_itimer_suite.o: $(TEST_CASES)/test_itimer_suite.c
 	@mkdir -p $(TEST_BLD)
