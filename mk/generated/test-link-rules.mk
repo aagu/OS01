@@ -528,23 +528,17 @@ $(TEST_BLD)/test_input_route.o: $(TEST_CASES)/test_input_route.c
 $(TEST_BLD)/test_input_route.elf: $(TEST_BLD)/test_input_route.o $(LINK_GROUP_input-route)
 	$(HOST_CC) $(LINK_LDFLAGS_input-route) -o $@ $^
 
-$(TEST_BLD)/test_intr_backend_aarch64.o: $(TEST_CASES)/test_intr_backend_aarch64.c
+$(TEST_BLD)/test_intr_aarch64_suite.o: $(TEST_CASES)/test_intr_aarch64_suite.c
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-backend-aarch64)),$(LINK_CFLAGS_intr-backend-aarch64),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_intr_backend_aarch64.elf: $(TEST_BLD)/test_intr_backend_aarch64.o $(LINK_GROUP_intr-backend-aarch64)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-backend-aarch64) -o $@ $^
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-aarch64-suite)),$(LINK_CFLAGS_intr-aarch64-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_intr_aarch64_suite.elf: $(TEST_BLD)/test_intr_aarch64_suite.o $(LINK_GROUP_intr-aarch64-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_intr-aarch64-suite) -o $@ $^
 
 $(TEST_BLD)/test_intr_backend_x86.o: $(TEST_CASES)/test_intr_backend_x86.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-backend-x86)),$(LINK_CFLAGS_intr-backend-x86),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_intr_backend_x86.elf: $(TEST_BLD)/test_intr_backend_x86.o $(LINK_GROUP_intr-backend-x86)
 	$(HOST_CC) $(LINK_LDFLAGS_intr-backend-x86) -o $@ $^
-
-$(TEST_BLD)/test_intr_decode_aarch64.o: $(TEST_CASES)/test_intr_decode_aarch64.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-decode-aarch64)),$(LINK_CFLAGS_intr-decode-aarch64),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_intr_decode_aarch64.elf: $(TEST_BLD)/test_intr_decode_aarch64.o $(LINK_GROUP_intr-decode-aarch64)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-decode-aarch64) -o $@ $^
 
 $(TEST_BLD)/test_intr_dispatch.o: $(TEST_CASES)/test_intr_dispatch.c
 	@mkdir -p $(TEST_BLD)

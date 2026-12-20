@@ -49,9 +49,6 @@ $(TEST_BLD)/aarch64_intr_decode_production.o: \
 	$(HOST_CC) $(A64_DECODE_HOST_CFLAGS) -c $< -o $@
 
 
-# test_intr_decode_aarch64 — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_intr-decode-aarch64 = $(A64_DECODE_HOST_CFLAGS)
-LINK_GROUP_intr-decode-aarch64 = $(TEST_BLD)/aarch64_intr_decode_production.o
 
 
 # Common stateless dispatcher
@@ -101,9 +98,9 @@ $(TEST_BLD)/intr_dispatch_aarch64_production.o: \
 	$(HOST_CC) $(A64_BACKEND_HOST_CFLAGS) -c $< -o $@
 
 
-# test_intr_backend_aarch64 — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_intr-backend-aarch64 = $(A64_BACKEND_HOST_CFLAGS)
-LINK_GROUP_intr-backend-aarch64 = $(TEST_BLD)/aarch64_intr_backend_production.o $(TEST_BLD)/aarch64_intr_decode_production.o $(TEST_BLD)/intr_dispatch_aarch64_production.o
+# test_intr_aarch64_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_intr-aarch64-suite = $(A64_BACKEND_HOST_CFLAGS)
+LINK_GROUP_intr-aarch64-suite = $(TEST_BLD)/aarch64_intr_backend_production.o $(TEST_BLD)/aarch64_intr_decode_production.o $(TEST_BLD)/intr_dispatch_aarch64_production.o
 
 
 # x86_64 routing backend

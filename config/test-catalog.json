@@ -8148,17 +8148,33 @@
       ]
     },
     {
-      "id": "test_intr_backend_aarch64",
+      "id": "test_intr_aarch64_suite",
       "layer": "host",
       "subsystem": "intr",
       "timing": "strict",
       "tier": "nightly",
       "isolation": "none",
-      "scenarios": [],
-      "link": "intr-backend-aarch64",
+      "scenarios": [
+        "intr.intr.backend_aarch64",
+        "intr.intr.decode_aarch64"
+      ],
+      "link": "intr-aarch64-suite",
       "framework": "none",
-      "source": "hosttests/cases/test_intr_backend_aarch64.c",
-      "subject": "intr-backend-aarch64",
+      "subcases": [
+        "sync_fatal_preserves_raw",
+        "irq_gic_once",
+        "bad_mode_or_payload",
+        "el0_sync_formal_frame",
+        "el0_sync_rejects",
+        "a64_modes_and_classes",
+        "a64_el0_slots",
+        "a64_far_validity",
+        "a64_abort_access",
+        "a64_irq_fields",
+        "a64_uaccess_abort_match"
+      ],
+      "source": "hosttests/cases/test_intr_aarch64_suite.c",
+      "subject": "intr-aarch64-suite",
       "scope": "core",
       "requires": []
     },
@@ -8174,21 +8190,6 @@
       "framework": "none",
       "source": "hosttests/cases/test_intr_backend_x86.c",
       "subject": "intr-backend-x86",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_intr_decode_aarch64",
-      "layer": "host",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [],
-      "link": "intr-decode-aarch64",
-      "framework": "none",
-      "source": "hosttests/cases/test_intr_decode_aarch64.c",
-      "subject": "intr-decode-aarch64",
       "scope": "core",
       "requires": []
     },
