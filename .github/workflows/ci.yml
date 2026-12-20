@@ -109,6 +109,29 @@ jobs:
         # seconds and names the missing entry.
         run: make check-scenarios
 
+      - name: Debt governance unit tests
+        run: python3 -m unittest discover -s tools/tests -p 'test_debt_*.py' -v
+
+      - name: Debt config and retirement gate
+        if: github.event_name == 'pull_request'
+        env:
+          DEBT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$DEBT_BASE" ]; then
+            echo "ERROR: pull_request.base.sha is empty" >&2
+            exit 2
+          fi
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            echo "ERROR: checked out HEAD ($HEAD_SHA) != GITHUB_SHA ($GITHUB_SHA)" >&2
+            exit 2
+          fi
+          if ! git cat-file -e "${DEBT_BASE}^{commit}" 2>/dev/null; then
+            git fetch --depth=1 origin "$DEBT_BASE"
+          fi
+          git rev-parse --verify "${DEBT_BASE}^{commit}" >/dev/null
+          make check-debt DEBT_BASE="$DEBT_BASE"
+
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 

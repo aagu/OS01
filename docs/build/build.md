@@ -1054,3 +1054,10 @@ ELF摘要、revision/dirty、命令、日志与退出状态。WFI计数证明经
 - 启用方式：`make PROFILE=x86_64-clang KERNEL_LOCKDEP=1 kernel`（或 `image`），以及 `make PROFILE=aarch64-clang AARCH64_PLATFORM=qemu-virt KERNEL_LOCKDEP=1 kernel`（或 `image`）。
 - 隔离产物路径：`KERNEL_LOCKDEP=1` 将编译产物输出至 `build/<profile>/kernel/lockdep/kernel.elf` 与 `build/<profile>/image/lockdep/disk.img`，不覆盖默认 `artifacts/kernel.elf`。
 - 非调试零开销：`KERNEL_LOCKDEP=0`（默认）不编译 `kernel/sync/lockdep.c`，所有 `lockdep_*` 与 `CONC_SCHED_POINT()` 宏完全消除，`llvm-nm` 审计无残留符号。
+
+### 过时代码与配置治理
+
+- **PR 门禁入口**：`make check-debt [DEBT_BASE=<ref>]`（不解析产品 Make 配置、不构建产物、不下载依赖）。校验 `config/retirements.json` 与仓库内配置断链（`recipe-source-missing`、`image-root-unknown`）。传 `DEBT_BASE` 时只拦截相对于基点新增的断链。退出状态：`0` 通过、`1` 存在配置断链、`2` 退役记录或输入读取错误。
+- **周报入口**：`make report-debt [DEBT_OUTPUT=build/debt] [DEBT_PREVIOUS=<json>]`，输出 `report.md` 和 `report.json`（每周一 04:30 UTC 由 `.github/workflows/debt.yml` 自动运行并上传 90 天产物）。仅当探针采集错误或主动传入的 `DEBT_PREVIOUS` 无法读取时返回 `2`；到期记录、候选数量和覆盖空白均不改变退出状态。
+- **退役记录**：登记在 `config/retirements.json`（`schema_version: 1`），每条必填 `id`（唯一）、`target`（`{"path":"..."}` 或带 `"member":["k1","k2"]` 的 JSON 成员）、`owner`、`reason`、`review_by`（严格 `YYYY-MM-DD` UTC）、`exit_condition`、`tracking`。
+- **维护节奏**：每周约 30 分钟复审到期项与优先候选，确认退役项通过小型 PR 删除并同步现行文档、目录与退役记录；决定续期时更新 `review_by` 与保留依据；决定长期支持时写入接口文档并移除记录。每月回顾在途、逾期、确认和完成数量、覆盖缺口以及与镜像预算并行的代码净增减。
