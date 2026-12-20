@@ -1,8 +1,8 @@
 # TEST-2 测试套件合并：交接文档（Handoff）
 
-- **日期**：2026-12-19（第七版，接手 + 七轮续做后更新）
+- **日期**：2026-12-20（第八版，接手 + 八轮续做后更新）
 - **Worktree**：`/home/aagu/OS01/.worktrees/test-2-consolidation`
-- **分支**：`feat/test-2-consolidation`（在第八批 `40998ed` 基础上新增 **7** 个聚合提交 + **1** 个 monitor 干净构建修复提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 33 个代码/构建提交）
+- **分支**：`feat/test-2-consolidation`（在第九批 `bac6e8c` 基础上新增 **9** 个聚合提交 + 本次文档提交，工作区干净；累计较 `4a175e0` 新增 42 个代码/构建提交）
 - **Plan**：`docs/superpowers/plans/2026-12-19-test-suite-consolidation-implementation-plan.md`
 - **进度报告**：`docs/superpowers/reports/2026-12-19-test-suite-consolidation-progress.md`（§4 含逐批台账，为最新事实来源）
 - **状态**：**目标未全部达成，不得标记 GOAL_COMPLETE。**
@@ -15,10 +15,10 @@
 | 退役编译期故障宏（Denylist） | 0 | **37**（+`ARCH6_FSSTRESS_TEST`；扫描范围扩至 `config/*.mk`） | 全部单故障宏清零 | 基本达成（余 2 个显式例外，见 §3.1） |
 | `console-scrape-legacy` 豁免 | 3 | **0** | 0 | 已达成（但见 §3.2 的 v2 会话栈审计） |
 | `config/test-bridge.json` | 226 条 | 已删除 | 删除 | 已达成 |
-| `config/test-catalog.json` 总条目 | 824 | **675** | — | — |
-| `host` 目录条目 | 374 | **244**（253 → 244，本批新增 7 簇 16→7 源文件） | 80–120 个二进制 | 未达成（持续聚合中） |
-| `TEST_BINS`（默认构建） | 301 | **242**（240 `TEST_BINS` + 2 `--exit-status`，全量 `test-host` 242/242 PASS） | — | — |
-| `hosttests/mk/*.mk` 行数 | 11,650 | **8,985**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
+| `config/test-catalog.json` 总条目 | 824 | **664** | — | — |
+| `host` 目录条目 | 374 | **233**（244 → 233，本批新增 9 簇 20→9 源文件） | 80–120 个二进制 | 未达成（持续聚合中） |
+| `TEST_BINS`（默认构建） | 301 | **231**（229 `TEST_BINS` + 2 `--exit-status`，全量 `test-host` 231/231 PASS） | — | — |
+| `hosttests/mk/*.mk` 行数 | 11,650 | **8,933**（177 条规则已 `link:` 元数据化） | `< 1,500` | 未达成（与聚合强耦合） |
 | 场景数 / `distinct_risk` 缺失 | 515 / >0 | **495 / 0** | 缺失 0 | 已达成 |
 | 生产内核 `ktest_fault_active` 活跃调用点 | — | **0 / 0** | 0 / 0 | 已达成 |
 
@@ -82,6 +82,17 @@
 - **`9ca95a8`**：聚合簇 35——`test_itimer_dispatch_suite`（3→1，3 cases，72 static asserts，134/134 runtime asserts，`--shuffle=42/7/1337` PASS）。
 - **`d683f6e`**：修复 `hosttests/mk/monitor.mk` 中 `MONITOR_COLLECT_CFLAGS` 与 `MONITOR_MAIN_CFLAGS` 对调的 `-Dread` 宏（干净重建 `test-host` 检出）；全量 `test-host` **242/242 PASS**（exit 0）。
 
+### 续做批次（第十批，基于 `bac6e8c`）
+- **`6da57db`**：聚合簇 36——`test_libc_stdio_suite`（3→1，34 cases，145/145 static asserts，修复 `test_fclose_releases_slot_for_reuse` 乱序下依赖 glibc tcache 的伪断言，`--shuffle=42/7/1337` PASS）。
+- **`9410ff5`**：聚合簇 37——`test_libc_stream_suite`（2→1，48 cases，441 static asserts，`fork()` 隔离破坏性关闭标准流检查并恢复 fd 0，`--shuffle=42/7/1337` PASS）。
+- **`07c1cdd`**：聚合簇 38——`test_fb_state_suite`（2→1，45 cases，541/541 static asserts，合入 `test_fb_uapi`，`--shuffle=42/7/1337` PASS）。
+- **`4f04c1c`**：聚合簇 39——`test_aarch64_pt_suite`（2→1，43 cases，408/408 static asserts，合入 `test_aarch64_user_asid`，`--shuffle=42/7/1337` PASS）。
+- **`54ecc6d`**：聚合簇 40——`test_intr_standalone_suite`（2→1，21 cases，56/56 static asserts，合入 `test_aarch64_sync_fault`，`--shuffle=42/7/1337` PASS）。
+- **`b247da0`**：聚合簇 41——`test_early_arena_suite`（3→1，63 cases，合入 `test_page_table_layout` 与 `test_page_table_tree`，`--shuffle=42/7/1337` PASS）。
+- **`f048840`**：聚合簇 42——`test_blocker_signal_suite`（2→1，26 cases，191/191 static asserts，`-Wl,--wrap=task_wake` 切换模拟/真实唤醒，`--shuffle=42/7/1337` PASS）。
+- **`383f2c0`**：聚合簇 43——`test_ext2_bcache_suite`（2→1，14 cases，249/249 static asserts，合并 `ext2_bcache_chain` 与 `ext2_crash_consistency`，`--shuffle=42/7/1337` PASS）。
+- **`6424d7a`**：聚合簇 44——`test_vmm_gate_suite`（2→1，3 cases，48 static asserts，`fork()` 隔离单向锁存状态机序列，`--shuffle=42/7/1337` PASS）。全量 `test-host` **231/231 PASS**（exit 0）。
+
 ## 3. 未实施完毕的内容
 
 ### 3.1 Phase 2.3：两个显式例外开关（已裁决保留，勿重复尝试退役）
@@ -98,7 +109,7 @@
 ### 3.3 Phase 3 Task 3.3：退役旧 runner 绑定 harness 单测
 - 前提 = §3.2 迁移完成后旧解析函数删除，才删对应绑定单测并把有效参数拼装断言迁入 `test_machine_session.py`。当前 `make test-harness` 仍 90 模块。
 
-### 3.4 Phase 4 Task 4.5：继续聚合（253 → 80–120）+ `.mk` 瘦身（9,083 → `< 1,500`）
+### 3.4 Phase 4 Task 4.5：继续聚合（233 → 80–120）+ `.mk` 瘦身（8,933 → `< 1,500`）
 - **已验证的聚合流水线**（每簇一个子代理，模板提交 `f3c8379b`/`baaf0cc2`/`47f218f4`）：四条筛选（同配置+共享框架+非 exit-status）→ 冲突符号逐个 diff → mode-flag mock 层（`g_*_mode` + setup 重置）→ 强-强冲突用 `-D` 重命名编译生产源 flavor → 场景 `primary.subcase` 重指向 + `distinct_risk` → 五条门禁（regen/check-catalog/check-scenarios/host-case+SHUFFLE/audit-overlap）→ 全量 `test-host`。
 - **候选簇**（同配置空 LINK_GROUP，纯逻辑无生产 mock）：boot 三件套（`test_boot_loader_suite`+`test_boot_uefi_aarch64_suite`+`test_usb_hid_report`，前两个是大套件）、itimer 对（`test_itimer_dispatch`+`test_user_resident`）、`test_itimer_dispatch_a64`+`_frozen`、`test_aarch64_pcie_ecam`+`test_aarch64_virtio_mmio_map`、`test_kqueue`+`test_poll_signal_classification`、`test_tlb_serial_protocol`+`test_vmm_ack_wraparound`（有 LINK_GROUP）。
 - **大簇**：XHCI 邻域已并完；`test_percpu_layout` 型小簇已枯竭。剩余多为 2-3 件套。

@@ -240,7 +240,24 @@
   - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
   - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**242/242 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
 
-### 4.13 遗留风险
+### 4.13 续会话第十批（Libc-Stdio / Libc-Stream / FB-State / AArch64-PT / Intr-Standalone / Early-Arena / Blocker-Signal / Ext2-Bcache / VMM-Gate 9 簇聚合）
+
+- **9 组 `HOST_CASE` 聚合套件落地（20 → 9 源文件，净减 11 个 host 二进制与测试源文件，全部通过 100% 静态断言核对 + `--shuffle=42/7/1337`）**：
+  1. `6da57db` **`test_libc_stdio_suite`**（3 → 1，34 cases，145/145 static asserts）：将 `test_libc_stdio_registry`、`test_libc_fread_fwrite_validate` 并入既有 `test_libc_stdio_suite`（追加 `libc_stdio_extras.o`；乱序 `--shuffle=7` 暴露 `test_fclose_releases_slot_for_reuse` 的 `fp2 == fp1` 断言实为依赖 glibc tcache 填满状态的伪契约，已改为直接验证 `fflush(fp2) == 0` 确认注册表槽位有效复用）。
+  2. `9410ff5` **`test_libc_stream_suite`**（2 → 1，48 cases，441 static asserts，含 4 个子进程状态断言）：将 `test_libc_stream_state` 并入既有 `test_libc_stream_suite`（将永久关闭 `stdin`/`stdout`/`stderr` 的 `run_destructive_checks()` 隔离在 `fork()` 子进程中执行，并在子进程入口若 fd 0 已被前序 `freopen(stdin)` 关闭则重新打开 `/dev/null`，确保任意乱序种子零干扰）。
+  3. `07c1cdd` **`test_fb_state_suite`**（2 → 1，45 cases，541/541 static asserts）：将纯头文件 ABI 布局测试 `test_fb_uapi` 并入既有 `test_fb_state_suite`。
+  4. `4f04c1c` **`test_aarch64_pt_suite`**（2 → 1，43 cases，408/408 static asserts）：将 `test_aarch64_user_asid` 并入既有 `test_aarch64_pt_suite`（追加 `aarch64_user_asid_production.o`）。
+  5. `54ecc6d` **`test_intr_standalone_suite`**（2 → 1，21 cases，56/56 static asserts）：将纯头文件同步异常诊断测试 `test_aarch64_sync_fault` 并入既有 `test_intr_standalone_suite`。
+  6. `b247da0` **`test_early_arena_suite`**（3 → 1，63 cases，246 静态断言零损失）：将 `test_page_table_layout`、`test_page_table_tree` 并入既有 `test_early_arena_suite`（复用既有 `pmm_boot_production.o` 与 `runtime_tree_production.o`，无需新增 `.o`）。
+  7. `f048840` **`test_blocker_signal_suite`**（2 → 1，26 cases，191/191 static asserts）：合并 `test_blocker_remote_wake`、`test_signal_wait_rules`（新增 `-Wl,--wrap=task_wake` 按 `g_swr_mock_wake` 切换模拟计数与真实唤醒）。
+  8. `383f2c0` **`test_ext2_bcache_suite`**（2 → 1，14 cases，249/249 static asserts）：合并 `test_ext2_bcache_chain`、`test_ext2_crash_consistency`（复用完整 `ext2-crash` 生产 VFS+ext2+blockdev+bcache 链接组）。
+  9. `6424d7a` **`test_vmm_gate_suite`**（2 → 1，3 cases，48 static asserts，含 4 个子进程状态断言）：合并 `test_foundational_primitives`、`test_smp_starting_gate`（两组含不可逆 `smp_starting` 单向锁存的状态机序列分别以 `fork()` 子进程隔离，`fflush(NULL)` 避免 OS01 `stdout` 哨兵在宿主 glibc 中解引用）。
+- **指标与回归验证**：
+  - `config/test-catalog.json` 总条目 `675 → 664`（零漂移）；`host` 目录条目 `244 → 233`；`hosttests/cases/test_*.c` `240 → 229`；`run_hosttests` 运行二进制数 `242 → 231`（累计较基线 294 净减 **63** 个）；`hosttests/mk/*.mk` `8,985 → 8,933` 行（-52 行）。
+  - `make check-test-catalog check-scenarios audit-test-overlap`：零漂移，495 场景有效，`distinct_risk` 缺失 0。
+  - 全量 `make -j4 PROFILE=x86_64-clang HOST_TEST_JOBS=4 test-host`：**231/231 二进制全部 PASS（exit 0）**，含全部下游 Python 工具与 runner 单元测试。
+
+### 4.14 遗留风险
 1. 新增的 `framework: none` 字段进了 catalog；`check-test-catalog`/`check-scenarios` 已绿。
 2. 全量 `make test-harness` 已在本会话改动（scan_tests.py + 全部 .mk + 167 个 .c 元数据 + sysroot）之后复跑：**90/90 模块 PASS，683.74s，exit 0**（期间两次中断为本机环境问题——/tmp 打满 ENOSPC 与并行资源竞争，与改动无关；`test_boot_lifecycle` 单模块隔离复跑 60/60 亦绿）。
 3. resolution-fault 套件已实机复验 PASS（exit 0）：sysroot 解耦后的 resolution-test 变体镜像构建 + QEMU 显示路径全部正常（`make FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution`，2026-12-19 续会话）。
