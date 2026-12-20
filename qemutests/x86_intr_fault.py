@@ -64,11 +64,6 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:  # noqa: E402
-    from qemutests.harness.process import ProcessSession
-except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
-
-try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
 except ImportError:  # pragma: no cover
     RunArchive = None  # type: ignore[assignment]
@@ -79,8 +74,7 @@ from qemutests.boot_suite import (  # noqa: E402
     git_revision as _git_revision,
     write_suite_report as _shared_write_suite_report,
 )
-from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
-from qemutests.harness.qemu_cmd import build_qemu_x86  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from qemutests.harness.qmp import QmpClient  # noqa: E402
 
 
@@ -197,6 +191,9 @@ _BP_PROBE_FUNCTIONS = frozenset({
     "bp_probe",
     "bp_probe_middle",
     "bp_probe_inner",
+    # Neighbouring static helper in fault_probe.c; in the unified selftest
+    # link, kallsyms can attribute bp_probe_middle/bp_probe_inner frames to it.
+    "probe_print_variant",
 })
 
 
@@ -408,28 +405,27 @@ def _make_nm_resolver(nm: str):
 # ── QEMU command line ───────────────────────────────────────────
 
 
-def qemu_command(args, qmp_socket: str, *, testchan_log: str | None = None,
-                 pvpanic: bool = False) -> list[str]:
-    """The single-CPU QEMU command line used by both cases.
-
-    ``-snapshot`` keeps the isolated variant image read-only, ``-smp 1``
-    gives the single-CPU boot spec §9.3 asks for, and ``-qmp`` opens the
-    PRIVATE unix socket the NMI case injects through.
-    """
-    return build_qemu_x86(
-        qemu=str(args.qemu),
+def build_profile(args) -> MachineProfile:
+    """Build the single-CPU MachineProfile used by both destructive cases."""
+    return MachineProfile(
+        arch="x86_64",
         firmware=str(args.firmware),
         image=str(args.image),
-        smp=1,
-        serial="stdio",
+        cpus=1,
+        memory="512",
         snapshot=True,
-        testchan_log=testchan_log,
-        pvpanic=pvpanic,
-        extra=[
-            "-qmp", f"unix:{qmp_socket},server,nowait",
-            "-fw_cfg", f"name=opt/os01/test,string=ktest.fault=x86.intr_fault.{args.case}",
-        ],
+        pvpanic=True,
+        fw_cfg_test=f"ktest.fault=x86.intr_fault.{args.case}",
+        kernel_elf=str(args.elf),
+        qemu_bin=str(args.qemu),
     )
+
+
+def qemu_command(args, qmp_socket: str | None = None, *,
+                 run_dir: Path | None = None) -> list[str]:
+    """Return the QEMU argv built by MachineSession for ``args``."""
+    _ = qmp_socket
+    return MachineSession(build_profile(args), run_dir=run_dir).build_command()
 
 
 def file_sha256(path: str) -> str:
@@ -463,7 +459,7 @@ def _write_suite_report(archive, *, argv, profile, session, started_monotonic,
 
 def run_case(args, *, session_factory=None, qmp_factory=None,
              symbol_resolver=None, build_dir=None, profile="default") -> int:
-    """Run one destructive case and judge it.
+    """Run one destructive case via MachineSession and judge it.
 
     Returns 0 (PASS), 1 (FAIL) or 2 (configuration / environment ERROR).
     The archived ``status`` always matches the returned code.
@@ -474,12 +470,7 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
         print(f"[{SUITE}] ERROR: unknown case {case!r}")
         return 2
 
-    is_real_session = (session_factory is None)
-    if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
-        print("[intr-x86] ERROR: ProcessSession is unavailable")
-        return 2
+    factory = session_factory or MachineSession
 
     archive = None
     if build_dir and RunArchive is not None:
@@ -516,20 +507,13 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
                   f"in {args.elf}")
             return 2
 
-    # A private QMP socket.  The AF_UNIX path is length-limited, so the
-    # default lives in a short temporary directory.
-    socket_dir = None
-    qmp_socket = getattr(args, "qmp_socket", None)
-    if not qmp_socket:
-        socket_dir = tempfile.mkdtemp(prefix="os01-qmp-")
-        qmp_socket = str(Path(socket_dir) / "qmp.sock")
-
-    testchan_log = run_dir / "testchan.log"
-    command = qemu_command(
-        args, qmp_socket,
-        testchan_log=(str(testchan_log) if is_real_session else None),
-        pvpanic=is_real_session,
-    )
+    mprofile = build_profile(args)
+    session = None
+    command: list[str] = []
+    errors: list[str] = []
+    v2_errors: list[str] = []
+    spawn_error = None
+    qmp_error = None
     metadata = {
         "case": case,
         "command": command,
@@ -541,79 +525,86 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
         "resume_symbol": RESUME_SYMBOL if case == CASE_BP else None,
         "resume_addr": (f"0x{resume_addr:016x}"
                         if resume_addr is not None else None),
-        "qmp_socket": qmp_socket,
         "observe_seconds": OBSERVE_SECONDS,
     }
-    metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
-
-    session = None
-    errors: list[str] = []
-    spawn_error = None
-    qmp_error = None
     try:
-        session = session_factory(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
-        session.start()
-        deadline = session.deadline
-        # The session's wait_for() consumes EVERYTHING it has received
-        # when its predicate matches, and its predicate only sees the
-        # text AFTER the cursor.  A diagnostic that arrives in the same
-        # read as the armed marker would therefore be swallowed by the
-        # first wait, and a diagnostic split across two reads would be
-        # split by the cursor.  ``seen`` carries the already-consumed
-        # text so every predicate can be evaluated against the WHOLE
-        # stream — the guest serial order, never the host's read
-        # boundaries.
-        seen = ""
+        session = factory(mprofile, run_dir=run_dir)
+        if hasattr(session, "build_command"):
+            command = session.build_command()
+        metadata["command"] = command
+        metadata["qmp_socket"] = str(getattr(session, "qmp_socket", ""))
+        metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
 
-        def matches(matcher):
-            prefix = seen
-            def check(suffix):
-                return matcher.search(prefix + suffix) is not None
-            return check
+        session.start()
+        deadline = started + float(args.timeout)
 
         # 1. The probe must arm before anything else happens.
-        session.wait_for(matches(_ARMED_RE[case]))
-        if session.timed_out:
+        _, timed_out_arm = session.wait_serial(
+            lambda buf: _ARMED_RE[case].search(buf) is not None,
+            timeout=max(0.0, deadline - time.monotonic()),
+        )
+        if timed_out_arm or session.timed_out:
             errors.append("timeout before the probe armed")
         else:
-            seen = session.text
             # 2. The NMI case injects a REAL hardware NMI over QMP once
-            #    the guest has armed.  The QMP response has no defined
-            #    order relative to the serial bytes — the serial stream
-            #    is the only ordering authority.
+            #    the guest has armed.
             if case == CASE_NMI:
-                client = (qmp_factory or QmpClient)(qmp_socket)
-                try:
-                    client.connect(deadline=deadline)
-                    client.execute("inject-nmi", deadline=deadline)
-                except Exception as exc:  # noqa: BLE001
-                    qmp_error = str(exc)
-                finally:
+                if qmp_factory is not None:
+                    client = qmp_factory(str(getattr(session, "qmp_socket", "")))
                     try:
-                        client.close()
-                    except Exception:  # noqa: BLE001
-                        pass
+                        client.connect(deadline=deadline)
+                        client.execute("inject-nmi", deadline=deadline)
+                    except Exception as exc:  # noqa: BLE001
+                        qmp_error = str(exc)
+                    finally:
+                        try:
+                            client.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                else:
+                    qmp_client = getattr(session, "qmp", None)
+                    if qmp_client is None:
+                        qmp_error = "MachineSession QMP client is unavailable"
+                    else:
+                        try:
+                            qmp_client.execute("inject-nmi", deadline=deadline)
+                        except Exception as exc:  # noqa: BLE001
+                            qmp_error = str(exc)
                 if qmp_error is not None:
                     errors.append(f"QMP inject-nmi failed: {qmp_error}")
+
             # 3. The complete fatal diagnostic + backtrace end is the ordering boundary.
             if not errors:
-                session.wait_for(matches(_FATAL_RE[case]))
-                if session.timed_out:
+                _, timed_out_fatal = session.wait_serial(
+                    lambda buf: _FATAL_RE[case].search(buf) is not None,
+                    timeout=max(0.0, deadline - time.monotonic()),
+                )
+                if timed_out_fatal or session.timed_out:
                     errors.append("timeout before the fatal diagnostic")
                 else:
-                    seen = session.text
-                    session.wait_for(matches(_BACKTRACE_END_RE))
-                    if session.timed_out:
+                    _, timed_out_bt = session.wait_serial(
+                        lambda buf: _BACKTRACE_END_RE.search(buf) is not None,
+                        timeout=max(0.0, deadline - time.monotonic()),
+                    )
+                    if timed_out_bt or session.timed_out:
                         errors.append("timeout before the backtrace end marker")
                     elif deadline - time.monotonic() < OBSERVE_SECONDS:
                         errors.append("timeout: insufficient fatal observation budget")
                     else:
-                        session.observe(OBSERVE_SECONDS)
+                        session.observe_serial(OBSERVE_SECONDS)
             # Include QMP, serial waiting and observation; cleanup has its
             # own bounded reap allowance and cannot turn timeout into PASS.
             if time.monotonic() >= deadline:
                 errors.append("overall deadline expired")
+
+        if hasattr(session, "finish_testchan"):
+            v2_res = session.finish_testchan()
+            for perr in v2_res.errors:
+                v2_errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+
+        pre_accepted = fault_evidence(session.text, case=case, resume_addr=resume_addr)
+        if (not pre_accepted or errors or v2_errors or session.timed_out) and hasattr(session, "capture_failure"):
+            session.capture_failure(f"x86_intr_fault_{case}_failure")
     except Exception as exc:  # noqa: BLE001 — launch/OS error is ERROR
         spawn_error = exc
     finally:
@@ -625,12 +616,6 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
                 session.stop()
             except Exception:  # noqa: BLE001
                 pass
-            try:
-                session.close()
-            except Exception:  # noqa: BLE001
-                pass
-        if socket_dir is not None:
-            shutil.rmtree(socket_dir, ignore_errors=True)
 
     text = session.text if session is not None else ""
     timed_out = bool(session is not None and session.timed_out)
@@ -646,10 +631,7 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
         return 2
 
     accepted = fault_evidence(text, case=case, resume_addr=resume_addr)
-    if is_real_session and testchan_log.exists():
-        v2_res = TestChanReader(testchan_log).finish()
-        for perr in v2_res.errors:
-            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+    errors.extend(v2_errors)
     # Weak evidence: the guest never reached the fatal path and the
     # runner had to stop a QEMU that had already exited on its own.
     qemu_self_exited = accepted and not stopped_by_runner and not timed_out
@@ -694,8 +676,8 @@ def run_case(args, *, session_factory=None, qmp_factory=None,
         "returncode": (session.returncode if session is not None else None),
         "evidence_accepted": accepted,
         "qemu_self_exited": qemu_self_exited,
-        "stdout": str(run_dir / "stdout.log"),
-        "stderr": str(run_dir / "stderr.log"),
+        "serial": str(run_dir / "serial.log"),
+        "qemu_log": str(run_dir / "qemu.log"),
     }))
     return 0 if result else 1
 

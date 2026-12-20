@@ -111,33 +111,31 @@ NMI_LOG = (
 
 
 class FakeSession:
-    """``ProcessSession`` stand-in that delivers serial text in chunks.
-
-    Each ``wait_for`` delivers the next staged chunk and evaluates the
-    predicate against ``text[cursor:]`` exactly like the real session,
-    so a diagnostic split across two reads is only accepted once the
-    second half has arrived.
-    """
+    """``MachineSession`` stand-in that delivers serial text in chunks."""
 
     def __init__(self, chunks=(), *, text="", self_exited=False,
-                 returncode=0, start_exc=None, exit_in_window=False):
+                 returncode=0, start_exc=None, exit_in_window=False, qmp=None):
         self._chunks = list(chunks)
         self._text = text
-        self._cursor = 0
         self._returncode = returncode if self_exited else None
         self._rc = returncode
         self._stopped_by_runner = False
         self._timed_out = False
         self._start_exc = start_exc
         self._exit_in_window = exit_in_window
+        self.profile = None
         self.run_dir = None
+        self.qmp_socket = ""
+        self.qmp = qmp
         self.calls = []
         self.argv = []
+
+    def build_command(self):
+        return list(self.argv)
 
     # -- lifecycle ------------------------------------------------
     def start(self):
         self.calls.append("start")
-        self.deadline = xif.time.monotonic() + self.timeout_s
         if self._start_exc is not None:
             raise self._start_exc
 
@@ -147,30 +145,29 @@ class FakeSession:
             return True
         return False
 
-    def wait_for(self, predicate):
-        self.calls.append("wait_for")
+    def wait_serial(self, predicate, *, timeout=60.0, poll=0.05):
+        self.calls.append("wait_serial")
         while True:
-            # The real session drains first and then evaluates the
-            # predicate against text[cursor:]; evaluating before the
-            # delivery is equivalent and lets a predicate that already
-            # matches the accumulated text win without another chunk.
-            if predicate(self._text[self._cursor:]):
-                old = self._cursor
-                self._cursor = len(self._text)
-                return self._text[old:self._cursor]
+            if predicate(self._text):
+                return self._text, False
             if not self._deliver():
                 self._timed_out = True
-                return ""
+                return self._text, True
 
-    def observe(self, seconds):
-        self.calls.append(("observe", seconds))
+    def observe_serial(self, seconds):
+        self.calls.append(("observe_serial", seconds))
         while self._deliver():
             pass
         if self._exit_in_window:
             self._returncode = self._rc
-        old = self._cursor
-        self._cursor = len(self._text)
-        return self._text[old:self._cursor]
+        return self._text
+
+    def finish_testchan(self):
+        from qemutests.harness.proto_v2 import TestChanResult
+        return TestChanResult()
+
+    def capture_failure(self, reason):
+        self.calls.append(("capture_failure", reason))
 
     def stop(self):
         self.calls.append("stop")
@@ -178,9 +175,6 @@ class FakeSession:
             self._stopped_by_runner = True
             self._returncode = self._rc
         return self._returncode
-
-    def close(self):
-        self.calls.append("close")
 
     # -- observable state -----------------------------------------
     @property
@@ -238,10 +232,11 @@ class FakeQmp:
 
 
 def _session_factory(session):
-    def make(**kwargs):
-        session.timeout_s = kwargs["timeout_s"]
-        session.run_dir = kwargs.get("run_dir")
-        session.argv = list(kwargs.get("argv", []))
+    def make(profile, run_dir=None):
+        session.profile = profile
+        session.run_dir = run_dir
+        session.qmp_socket = str((run_dir / "qmp.sock") if run_dir else "qmp.sock")
+        session.argv = [profile.qemu_bin or "qemu", "-fw_cfg", f"name=opt/os01/test,string={profile.fw_cfg_test}"]
         return session
     return make
 
@@ -538,7 +533,7 @@ class ApNmiOrderingTests(unittest.TestCase):
         # base is written through IA32_GS_BASE before the entry call, and
         # the unified arguments are loaded before that call.
         body = world[world.index("<trampoline_long>:"):]
-        gs_msr = body.index("$0xc0000101")
+        gs_msr = body.lower().index("0xc0000101")
         wrmsr = body.index("wrmsr", gs_msr)
         cpu_id = body.index("), %edi", wrmsr)
         entry_call = body.index("callq", cpu_id)
@@ -651,11 +646,11 @@ class LifecycleTests(unittest.TestCase):
     def test_fatal_newline_must_arrive_before_observation(self):
         fatal, bt = BP_LOG.split("\n======================", 1)
         session = FakeSession(chunks=[fatal, "\n======================" + bt])
-        original = session.observe
+        original = session.observe_serial
         def observe(seconds):
             self.assertEqual(session.text, BP_LOG)
             return original(seconds)
-        session.observe = observe
+        session.observe_serial = observe
         self.assertEqual(self._run("bp", session), 0)
 
     def test_qmp_uses_the_same_deadline_for_connect_and_inject(self):
@@ -671,7 +666,7 @@ class LifecycleTests(unittest.TestCase):
         qmp.connect, qmp.execute = connect, execute
         with mock.patch.object(xif.time, "monotonic", side_effect=lambda: clock[0]):
             self.assertEqual(self._run("nmi", session, qmp), 1)
-        self.assertFalse(any(isinstance(call, tuple) and call[0] == "observe"
+        self.assertFalse(any(isinstance(call, tuple) and call[0] == "observe_serial"
                              for call in session.calls))
         self.assertTrue(qmp.closed)
 
@@ -680,17 +675,17 @@ class LifecycleTests(unittest.TestCase):
             with self.subTest(arrival=arrival):
                 clock = [0.0]
                 session = FakeSession(chunks=[BP_LOG])
-                wait = session.wait_for
-                def delayed_wait(predicate):
-                    result = wait(predicate)
+                wait = session.wait_serial
+                def delayed_wait(predicate, *, timeout=60.0, poll=0.05):
+                    result = wait(predicate, timeout=timeout, poll=poll)
                     clock[0] = arrival
                     return result
-                session.wait_for = delayed_wait
-                observe = session.observe
+                session.wait_serial = delayed_wait
+                observe = session.observe_serial
                 def delayed_observe(seconds):
                     clock[0] += seconds + overrun
                     return observe(seconds)
-                session.observe = delayed_observe
+                session.observe_serial = delayed_observe
                 with mock.patch.object(xif.time, "monotonic", side_effect=lambda: clock[0]):
                     self.assertEqual(self._run("bp", session), 1)
 
@@ -716,7 +711,7 @@ class LifecycleTests(unittest.TestCase):
     def test_observation_window_is_at_least_one_second(self):
         session = FakeSession(chunks=[BP_LOG])
         self._run(xif.CASE_BP, session)
-        windows = [c[1] for c in session.calls if isinstance(c, tuple)]
+        windows = [c[1] for c in session.calls if isinstance(c, tuple) and c[0] == "observe_serial"]
         self.assertTrue(windows, "the runner must observe a window")
         self.assertGreaterEqual(windows[-1], 1.0)
 
@@ -754,7 +749,6 @@ class LifecycleTests(unittest.TestCase):
         with mock.patch.object(xif.RunArchive, "write", side_effect=OSError("disk full")):
             self.assertNotEqual(self._run(xif.CASE_BP, session), 0)
         self.assertIn("stop", session.calls)
-        self.assertIn("close", session.calls)
         metadata = next(self.build.glob("logs/tests/intr-x86/*/metadata.json"))
         self.assertEqual(json.loads(metadata.read_text())["result"], "ERROR")
 
@@ -804,27 +798,23 @@ class LifecycleTests(unittest.TestCase):
         session = FakeSession(chunks=[BP_LOG], exit_in_window=True)
         self.assertEqual(self._run(xif.CASE_BP, session), 1)
         self.assertIn("stop", session.calls)
-        self.assertIn("close", session.calls)
 
-    def test_qmp_failure_cleans_private_socket_and_process(self):
+    def test_qmp_failure_stops_session_and_closes_client(self):
         for kind in ("error", "no_response", "connect_error"):
             with self.subTest(kind=kind):
                 args = _args(self.tmp, case=xif.CASE_NMI)
-                args.qmp_socket = None
-                private = self.tmp / kind
-                private.mkdir()
                 qmp = FakeQmp("sock", **{kind: True})
                 session = FakeSession(chunks=[NMI_LOG])
-                with mock.patch.object(xif.tempfile, "mkdtemp", return_value=str(private)):
-                    rc = xif.run_case(args,
-                        session_factory=_session_factory(session),
-                        qmp_factory=_qmp_factory(qmp),
-                        build_dir=str(self.build), profile="test")
+                rc = xif.run_case(
+                    args,
+                    session_factory=_session_factory(session),
+                    qmp_factory=_qmp_factory(qmp),
+                    build_dir=str(self.build),
+                    profile="test",
+                )
                 self.assertEqual(rc, 1)
                 self.assertTrue(qmp.closed)
                 self.assertIn("stop", session.calls)
-                self.assertIn("close", session.calls)
-                self.assertFalse(private.exists())
 
     def test_spawn_error_exits_2(self):
         session = FakeSession(chunks=[BP_LOG],
