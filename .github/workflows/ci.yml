@@ -135,14 +135,6 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
-      - name: Fetch x86_64 candidate package trees from GCS
-        run: |
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile x86_64-clang \
-            --policy config/ospkg/release-policy.json \
-            --out-dir build/x86_64-clang/p-candidates
-
       - name: CI toolchain pin check
         run: make check-ci-toolchain
 
@@ -201,14 +193,6 @@ jobs:
 
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
-
-      - name: Fetch x86_64 candidate package trees from GCS
-        run: |
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile x86_64-clang \
-            --policy config/ospkg/release-policy.json \
-            --out-dir build/x86_64-clang/p-candidates
 
       - name: Cache ccache (x86_64)
         uses: actions/cache@v4
@@ -366,14 +350,6 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
-      - name: Fetch aarch64 candidate package trees from GCS
-        run: |
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile aarch64-clang \
-            --policy config/ospkg/release-policy.json \
-            --out-dir build/aarch64-clang/p-candidates
-
       - name: Cache ccache (aarch64)
         uses: actions/cache@v4
         with:
@@ -490,14 +466,6 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
-      - name: Fetch x86_64 candidate package trees from GCS
-        run: |
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile x86_64-clang \
-            --policy config/ospkg/release-policy.json \
-            --out-dir build/x86_64-clang/p-candidates
-
       - name: Cache ccache (contract)
         uses: actions/cache@v4
         with:
@@ -573,14 +541,6 @@ jobs:
       # Each group restores the shared rolling ccache and saves its own
       # refresh under a group-specific key; log artifacts are unique per
       # group (full-matrix-x86-test-logs-<group>).
-      - name: Fetch x86_64 candidate package trees from GCS
-        run: |
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile x86_64-clang \
-            --policy config/ospkg/release-policy.json \
-            --out-dir build/x86_64-clang/p-candidates
-
       - name: Cache ccache (full-matrix x86)
         uses: actions/cache@v4
         with:
@@ -721,14 +681,6 @@ jobs:
 
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
-
-      - name: Fetch aarch64 candidate package trees from GCS
-        run: |
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile aarch64-clang \
-            --policy config/ospkg/release-policy.json \
-            --out-dir build/aarch64-clang/p-candidates
 
       - name: Cache ccache (full-matrix aarch64)
         uses: actions/cache@v4

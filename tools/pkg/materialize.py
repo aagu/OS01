@@ -26,6 +26,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +52,49 @@ class MaterializeError(RuntimeError):
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _default_remote_store() -> str | None:
+    if os.environ.get("OS01_PKG_NO_REMOTE") == "1":
+        return None
+    env_url = os.environ.get("OS01_PKG_STORE_URL", "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+    policy_path = ROOT / "config" / "ospkg" / "release-policy.json"
+    if policy_path.is_file():
+        try:
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            url = (policy.get("store") or {}).get("url")
+            if isinstance(url, str) and url.strip():
+                return url.strip().rstrip("/")
+        except (OSError, json.JSONDecodeError):
+            pass
+    return None
+
+
+def _fetch_remote_object(store_url: str, digest: str, expected_size: int) -> bytes:
+    url = f"{store_url.rstrip('/')}/pkg-cache/objects/sha256/{digest}"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = resp.read()
+    except urllib.error.HTTPError as exc:
+        raise MaterializeError(
+            f"remote pkg-cache object missing ({url}, HTTP {exc.code}); "
+            "run os01-packages incremental build or pass PACKAGES_DIR=<os01-packages> to build from source"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise MaterializeError(f"remote pkg-cache fetch failed ({url}): {exc}") from exc
+    actual_sha = _sha256_bytes(data)
+    if actual_sha != digest:
+        raise MaterializeError(
+            f"remote pkg-cache digest mismatch for {url}: expected {digest}, got {actual_sha}"
+        )
+    if len(data) != expected_size:
+        raise MaterializeError(
+            f"remote pkg-cache size mismatch for {url}: expected {expected_size}, got {len(data)}"
+        )
+    return data
 
 
 def _canonical(data: Any) -> bytes:
@@ -356,6 +401,30 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
                         "size": len(tar),
                         "origin": "candidate",
                     }
+            elif packages_dir is None and not args.offline and not override_changed:
+                remote_store = getattr(args, "remote_store", None)
+                if remote_store is None:
+                    remote_store = _default_remote_store()
+                if not remote_store:
+                    raise MaterializeError(
+                        f"package {args.package!r} needs a build (missing cached output) and no remote pkg-cache store "
+                        "or PACKAGES_DIR is configured"
+                    )
+                for out_name in outputs:
+                    lock_out = pkg_entry["outputs"][out_name]
+                    out_context = _output_context(target_entry, variant, mode, lock_out)
+                    data = cache.get(lock_out["digest"], out_context)
+                    origin = "cache"
+                    if data is None:
+                        data = _fetch_remote_object(remote_store, lock_out["digest"], lock_out["size"])
+                        cache.put(lock_out["digest"], data, context=out_context)
+                        origin = "remote-cache"
+                    _extract_output_tar(data, temp_stage / out_name)
+                    result_outputs[out_name] = {
+                        "digest": lock_out["digest"],
+                        "size": len(data),
+                        "origin": origin,
+                    }
             else:
                 if packages_dir is None:
                     raise MaterializeError(
@@ -483,6 +552,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--variant", default=None)
     parser.add_argument("--mode", default=None)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--remote-store", default=None)
     args = parser.parse_args(argv)
     try:
         metadata = materialize(args)
