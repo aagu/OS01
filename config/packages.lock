@@ -60,6 +60,24 @@
           "source_digest": "295990b20b5c6eae43a1b565676c5bc40c7463af9ed5d51b37027ce868fce83e",
           "version": "0.1.0"
         },
+        "bugreport": {
+          "outputs": {
+            "bugreport": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "aa6dd94d24e30952c14ae87570eeeb8ccae48a8adbe67888145b5e70906a49ea",
+              "fingerprint": "03b96919e80c15720bbed20990e4e43761e56ef28d4ae1b9df5a31ee2a437566",
+              "runtime_edges": [],
+              "size": 44532
+            }
+          },
+          "recipe_digest": "baade5d5383363f6c44f6d797083c5747f43eebc6c7210a124d69e81a18fc5ca",
+          "recipe_path": "config/packages/bugreport",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "3522ec502d457ab9696d4f307bc52d3861e9d83a4eb7664bcc5cbb20ed61a5b1",
+          "version": "0.1.0"
+        },
         "busybox": {
           "outputs": {
             "busybox": {
@@ -662,6 +680,24 @@
           "revision": 3,
           "source": "native",
           "source_digest": "295990b20b5c6eae43a1b565676c5bc40c7463af9ed5d51b37027ce868fce83e",
+          "version": "0.1.0"
+        },
+        "bugreport": {
+          "outputs": {
+            "bugreport": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "774129bb36ca028628a18a28a78082380e67535785fec2ed2be4f545119c949e",
+              "fingerprint": "bd3446928bb7bdccc225af149d0fdce2aedec5879cd79ba196f0c3c53aa50f01",
+              "runtime_edges": [],
+              "size": 44313
+            }
+          },
+          "recipe_digest": "baade5d5383363f6c44f6d797083c5747f43eebc6c7210a124d69e81a18fc5ca",
+          "recipe_path": "config/packages/bugreport",
+          "revision": 1,
+          "source": "native",
+          "source_digest": "3522ec502d457ab9696d4f307bc52d3861e9d83a4eb7664bcc5cbb20ed61a5b1",
           "version": "0.1.0"
         },
         "busybox": {
