@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile \
             tools/pkg/release.py tools/pkg/signing.py tools/pkg/trust_header.py \
-            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/pkg_cache_gc.py tools/pkg/lock_sync.py tools/pkg/sdk_publish.py tools/pkg/keygen.py \
+            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/pkg_cache_gc.py tools/pkg/lock_sync.py tools/pkg/sdk_publish.py tools/pkg/auto_bump_revision.py tools/pkg/keygen.py \
             scripts/prepare_ospkg_v2_e2e.py qemutests/ospkg_v2_e2e.py
           python3 tools/tests/test_pkg_release.py
           python3 tools/tests/test_pkg_image.py
@@ -88,6 +88,7 @@ jobs:
           python3 tools/tests/test_pkg_candidates_store.py
           python3 tools/tests/test_pkg_materialize_remote.py
           python3 tools/tests/test_pkg_lock_sync_and_gc.py
+          python3 tools/tests/test_pkg_auto_bump_revision.py
           python3 tools/tests/test_pkg_keygen.py
 
   # ── Trusted build: verify SDK/lock and produce both local v2 repos ──
@@ -252,6 +253,18 @@ jobs:
           }
           make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET="$IMAGE_SET" \
             PKG_FORMAT=2 REPO_OUT="build/$PROFILE/release-repo" pkg-repo
+          python3 tools/pkg/auto_bump_revision.py check-and-bump \
+            --repo "build/$PROFILE/release-repo" \
+            --lock config/packages.lock \
+            --profile "$PROFILE" \
+            --policy config/ospkg/release-policy.json \
+            --out "build/$PROFILE/bumped-revisions.json"
+          if python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1]))["bumped"] else 1)' "build/$PROFILE/bumped-revisions.json"; then
+            echo "Rebuilding local v2 snapshot with auto-bumped native revisions..."
+            cat "build/$PROFILE/bumped-revisions.json"
+            make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET="$IMAGE_SET" \
+              PKG_FORMAT=2 REPO_OUT="build/$PROFILE/release-repo" pkg-repo
+          fi
 
       - name: Bundle release inputs
         run: |
@@ -260,6 +273,7 @@ jobs:
           rm -rf "$bundle"
           mkdir -p "$bundle"
           cp -a "build/$PROFILE/release-repo" "$bundle/release-repo"
+          cp "build/$PROFILE/bumped-revisions.json" "$bundle/bumped-revisions.json"
           manifest="$(find "build/$PROFILE/p-candidate-manifest" -type f -name '*.json' -print -quit)"
           test -n "$manifest"
           cp "$manifest" "$bundle/candidate-manifest.json"
@@ -412,9 +426,14 @@ jobs:
           echo "resolved testing publish target: snapshot=$SNAPSHOT sequence=$SEQUENCE"
           echo "snapshot=$SNAPSHOT" >> "$GITHUB_OUTPUT"
           echo "testing_sequence=$SEQUENCE" >> "$GITHUB_OUTPUT"
+          python3 tools/pkg/auto_bump_revision.py apply-lock \
+            --lock config/packages.lock \
+            --bumps build/bundles/x86_64-clang/bumped-revisions.json \
+            --bumps build/bundles/aarch64-clang/bumped-revisions.json \
+            --out build/packages.lock.effective
           python3 tools/pkg/release.py publish \
             --store build/ospkg-store \
-            --lock config/packages.lock \
+            --lock build/packages.lock.effective \
             --policy config/ospkg/release-policy.json \
             --trust config/ospkg/trust.json \
             --key-file "$key" \
