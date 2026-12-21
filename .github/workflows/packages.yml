@@ -119,15 +119,77 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
-      - name: Fetch lock-verified candidate manifest and package trees from GCS
+      - name: Fetch pkg-cache latest pointer and write candidate manifest
         run: |
           set -euo pipefail
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile "$PROFILE" \
-            --policy config/ospkg/release-policy.json \
-            --out-dir "build/$PROFILE/p-candidates" \
-            --manifest-out "build/$PROFILE/p-candidate-manifest/candidate-manifest.json"
+          python3 - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+
+          profile = os.environ["PROFILE"]
+          policy = json.loads(Path("config/ospkg/release-policy.json").read_text(encoding="utf-8"))
+          store_url = policy["store"]["url"].rstrip("/")
+          entry = json.loads(Path("config/packages.lock").read_text(encoding="utf-8"))["targets"][profile]
+
+          latest_url = f"{store_url}/pkg-cache/latest/{profile}.json"
+          with urllib.request.urlopen(latest_url, timeout=60) as resp:
+              latest = json.loads(resp.read().decode("utf-8"))
+
+          if latest.get("format") != 1 or latest.get("profile") != profile:
+              raise SystemExit(f"invalid pkg-cache latest pointer: {latest_url}")
+          for field in ("target", "abi", "platform", "sdk_sha256"):
+              if latest.get(field) != entry.get(field):
+                  raise SystemExit(
+                      f"pkg-cache latest {field} {latest.get(field)!r} does not match lock {entry.get(field)!r}"
+                  )
+
+          latest_pkgs = latest.get("packages") or {}
+          manifest_pkgs = {}
+          for name, locked in sorted(entry["packages"].items()):
+              if locked.get("source") != "external":
+                  continue
+              rec = latest_pkgs.get(name)
+              if not isinstance(rec, dict):
+                  raise SystemExit(f"missing external package {name!r} in {latest_url}")
+              for field in ("version", "revision", "recipe_digest", "source_digest"):
+                  if rec.get(field) != locked.get(field):
+                      raise SystemExit(
+                          f"external package {name}: pkg-cache {field} {rec.get(field)!r} != lock {locked.get(field)!r}"
+                      )
+              rec_outputs = rec.get("outputs") or {}
+              for out_name, out_locked in (locked.get("outputs") or {}).items():
+                  out_rec = rec_outputs.get(out_name)
+                  if not isinstance(out_rec, dict):
+                      raise SystemExit(f"external package {name}: missing output {out_name!r} in {latest_url}")
+                  if out_rec.get("digest") != out_locked.get("digest") or out_rec.get("size") != out_locked.get("size"):
+                      raise SystemExit(
+                          f"external package {name}:{out_name}: pkg-cache digest/size mismatch against lock"
+                      )
+              manifest_pkgs[name] = {
+                  "name": name,
+                  "version": rec["version"],
+                  "revision": rec["revision"],
+                  "recipe_digest": rec["recipe_digest"],
+                  "source_digest": rec["source_digest"],
+                  "license": rec["license"],
+              }
+
+          manifest = {
+              "format": 1,
+              "profile": profile,
+              "target": entry["target"],
+              "arch": entry["arch"],
+              "platform": entry["platform"],
+              "abi": entry["abi"],
+              "sdk_sha256": entry["sdk_sha256"],
+              "recipes_commit": entry["recipes_commit"],
+              "packages": manifest_pkgs,
+          }
+          out = Path("build") / profile / "p-candidate-manifest" / "candidate-manifest.json"
+          out.parent.mkdir(parents=True, exist_ok=True)
+          out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          print(f"wrote candidate manifest from pkg-cache: {out} ({len(manifest_pkgs)} packages)")
+          PY
 
       - name: Export SDK and verify it matches the locked digest
         run: |
@@ -152,102 +214,34 @@ jobs:
           print(f"sdk verified: {profile} sha256={entry['sdk_sha256']}")
           PY
 
-      - name: Merge external candidate trees into O staging roots
+      - name: Materialize external packages from GCS pkg-cache into O staging roots
         run: |
           set -euo pipefail
           test -z "${PACKAGES_DIR:-}" || {
             echo "PACKAGES_DIR local override is forbidden for release builds" >&2
             exit 1
           }
-          python3 - <<'PY'
-          import hashlib, json, os, shutil, sys
+          pkgs="$(python3 - <<'PY'
+          import json, os
           from pathlib import Path
-
           profile = os.environ["PROFILE"]
           entry = json.loads(Path("config/packages.lock").read_text(encoding="utf-8"))["targets"][profile]
-          manifests = sorted((Path("build") / profile / "p-candidate-manifest").rglob("*.json"))
-          if len(manifests) != 1:
-              raise SystemExit(f"expected one candidate manifest, found {manifests}")
-          manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
-          if manifest.get("profile") != profile:
-              raise SystemExit(
-                  f"candidate manifest profile {manifest.get('profile')!r} does not match {profile!r}"
-              )
-          for field in ("target", "arch", "platform", "abi", "sdk_sha256", "recipes_commit"):
-              if manifest.get(field) != entry.get(field):
-                  raise SystemExit(
-                      f"candidate manifest {field} {manifest.get(field)!r} does not match lock {entry.get(field)!r}"
-                  )
-
-          external = json.loads(Path("config/packages/external.json").read_text(encoding="utf-8"))["packages"]
-          candidates = {}
-          for path in sorted((Path("build") / profile / "p-candidates").rglob("candidate.json")):
-              doc = json.loads(path.read_text(encoding="utf-8"))
-              name = doc.get("name")
-              if isinstance(name, str) and name:
-                  candidates[name] = (path.parent, doc)
-
-          staged = []
-          for name, locked in sorted(entry["packages"].items()):
-              if locked.get("source") != "external":
-                  continue
-              # Build-input recipes (mbedtls/zstd/lz4/doomgeneric/...) are
-              # marked publish:false and are not runtime image packages: they
-              # have no external.json metadata and are materialized on demand
-              # from the downloaded candidate trees by
-              # mk/components/packages.mk (--candidate-dir) when the target
-              # sysroot/artifacts need them.
-              if locked.get("publish", True) is False:
-                  continue
-              found = candidates.get(name)
-              if found is None:
-                  raise SystemExit(f"missing candidate package tree for external package {name}")
-              candidate_dir, candidate = found
-              if candidate.get("version") != locked["version"] or candidate.get("revision") != locked["revision"]:
-                  raise SystemExit(f"external package {name}: candidate identity does not match lock")
-              if candidate.get("recipe_commit") != entry["recipes_commit"]:
-                  raise SystemExit(f"external package {name}: candidate recipe_commit does not match lock")
-              manifest_entry = manifest.get("packages", {}).get(name)
-              if not isinstance(manifest_entry, dict):
-                  raise SystemExit(f"external package {name}: missing candidate manifest entry")
-              if candidate.get("recipe_digest") != manifest_entry.get("recipe_digest"):
-                  raise SystemExit(f"external package {name}: candidate recipe_digest does not match manifest")
-              csdk = candidate.get("sdk") or {}
-              if csdk.get("profile") != profile:
-                  raise SystemExit(f"external package {name}: candidate SDK profile does not match {profile}")
-              for ck, lk in (
-                  ("target", "target"),
-                  ("abi", "abi"),
-                  ("archive_sha256", "sdk_sha256"),
-              ):
-                  if csdk.get(ck) != entry[lk]:
-                      raise SystemExit(f"external package {name}: candidate SDK {ck} does not match lock")
-              meta = external.get(name)
-              if not isinstance(meta, dict):
-                  raise SystemExit(f"external package {name}: missing external.json metadata")
-              stage = meta.get("stage", meta.get("output", name))
-              src = candidate_dir / "staging" / stage
-              if not src.is_dir():
-                  raise SystemExit(f"external package {name}: missing staged output {src}")
-              output = candidate.get("outputs", {}).get(stage)
-              if isinstance(output, dict):
-                  for file_entry in output.get("files", []):
-                      staged_path = candidate_dir / "staging" / file_entry["stage"]
-                      if not staged_path.is_file():
-                          raise SystemExit(f"external package {name}: missing staged file {staged_path}")
-                      data = staged_path.read_bytes()
-                      if hashlib.sha256(data).hexdigest() != file_entry["sha256"]:
-                          raise SystemExit(f"external package {name}: staged file digest mismatch: {staged_path}")
-                      if len(data) != file_entry["size"]:
-                          raise SystemExit(f"external package {name}: staged file size mismatch: {staged_path}")
-              dest = Path("build") / profile / "pkg" / "packages" / name / stage
-              if dest.exists():
-                  shutil.rmtree(dest)
-              dest.parent.mkdir(parents=True, exist_ok=True)
-              shutil.copytree(src, dest)
-              staged.append(name)
-          print(f"merged external candidate stages: {', '.join(staged) if staged else '(none)'}")
+          names = [
+              name
+              for name, locked in sorted(entry["packages"].items())
+              if locked.get("source") == "external" and locked.get("publish", True) is not False
+          ]
+          print(" ".join(names))
           PY
+          )"
+          for name in $pkgs; do
+            python3 tools/pkg/materialize.py \
+              --profile "$PROFILE" \
+              --lock config/packages.lock \
+              --package "$name" \
+              --stage-dir "build/$PROFILE/pkg/packages/$name"
+          done
+          echo "materialized external stages: ${pkgs:-(none)}"
 
       - name: Build native package outputs and local v2 snapshot
         run: |
@@ -568,15 +562,6 @@ jobs:
         env:
           EXPECTED_SNAPSHOT: ${{ needs.publish-testing.outputs.snapshot }}
           EXPECTED_SEQUENCE: ${{ needs.publish-testing.outputs.testing_sequence }}
-
-      - name: Fetch lock-verified candidate package trees from GCS
-        run: |
-          set -euo pipefail
-          python3 tools/pkg/candidates_store.py fetch \
-            --lock config/packages.lock \
-            --profile "$PROFILE" \
-            --policy config/ospkg/release-policy.json \
-            --out-dir "build/$PROFILE/p-candidates"
 
       - name: Build target image
         run: make -j"$(nproc)" PROFILE="$PROFILE" IMAGE_SET=base image
