@@ -28,28 +28,16 @@ on:
     branches: [master]
   workflow_dispatch:
     inputs:
-      snapshot:
-        description: 'Official snapshot id (must not start with local)'
-        required: true
-        type: string
-      testing_sequence:
-        description: 'Positive sequence for the testing channel pointer'
-        required: true
-        type: string
-      stable_sequence:
-        description: 'Positive sequence for the stable channel pointer'
-        required: true
-        type: string
-      image_set:
-        description: 'Image set whose package closure is built into each local snapshot'
-        required: true
-        default: compat
-        type: string
       promote_stable:
         description: 'Promote the accepted snapshot to stable after both targets pass'
-        required: true
+        required: false
         default: true
         type: boolean
+      snapshot:
+        description: 'Optional snapshot id (auto-generated as ospkg-YYYYMMDD-<run> when empty)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -116,7 +104,7 @@ jobs:
         profile: [x86_64-clang, aarch64-clang]
     env:
       PROFILE: ${{ matrix.profile }}
-      IMAGE_SET: ${{ inputs.image_set }}
+      IMAGE_SET: compat
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -313,6 +301,9 @@ jobs:
     name: publish signed testing snapshot
     needs: [build-targets]
     if: github.event_name == 'workflow_dispatch'
+    outputs:
+      snapshot: ${{ steps.publish-testing.outputs.snapshot }}
+      testing_sequence: ${{ steps.publish-testing.outputs.testing_sequence }}
     runs-on: ubuntu-24.04
     environment: package-release
     permissions:
@@ -378,11 +369,11 @@ jobs:
           path: build/bundles/aarch64-clang
 
       - name: Publish testing snapshot to GCS
+        id: publish-testing
         env:
           OSPKG_TESTING_KEY: ${{ secrets.OSPKG_TESTING_KEY }}
           GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
-          SNAPSHOT: ${{ inputs.snapshot }}
-          SEQUENCE: ${{ inputs.testing_sequence }}
+          INPUT_SNAPSHOT: ${{ inputs.snapshot }}
         run: |
           set -euo pipefail
           test -z "${PACKAGES_DIR:-}" || {
@@ -397,6 +388,11 @@ jobs:
             echo "GCS_ACCESS_TOKEN is empty (WIF authentication failed)" >&2
             exit 1
           }
+          if [ -n "${INPUT_SNAPSHOT:-}" ]; then
+            SNAPSHOT="$INPUT_SNAPSHOT"
+          else
+            SNAPSHOT="ospkg-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          fi
           key="$RUNNER_TEMP/ospkg-testing-key.json"
           trap 'rm -f "$key"' EXIT
           umask 077
@@ -407,7 +403,21 @@ jobs:
             --lock config/packages.lock \
             --policy config/ospkg/release-policy.json \
             --trust config/ospkg/trust.json \
-            --channel testing
+            --channel testing \
+            > build/fetch-testing-channels.json
+          SEQUENCE="$(python3 -c '
+          import json
+          data = json.load(open("build/fetch-testing-channels.json", encoding="utf-8"))
+          seqs = [
+              v["sequence"]
+              for v in data.get("channels", {}).get("testing", {}).values()
+              if isinstance(v, dict) and isinstance(v.get("sequence"), int)
+          ]
+          print(max(seqs, default=0) + 1)
+          ')"
+          echo "resolved testing publish target: snapshot=$SNAPSHOT sequence=$SEQUENCE"
+          echo "snapshot=$SNAPSHOT" >> "$GITHUB_OUTPUT"
+          echo "testing_sequence=$SEQUENCE" >> "$GITHUB_OUTPUT"
           python3 tools/pkg/release.py publish \
             --store build/ospkg-store \
             --lock config/packages.lock \
@@ -477,7 +487,7 @@ jobs:
       - name: Upload testing store artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ospkg-store-testing-${{ inputs.snapshot }}
+          name: ospkg-store-testing-${{ steps.publish-testing.outputs.snapshot }}
           path: |
             build/ospkg-store
             build/publish-testing-result.json
@@ -530,7 +540,7 @@ jobs:
       - name: Download published testing store
         uses: actions/download-artifact@v4
         with:
-          name: ospkg-store-testing-${{ inputs.snapshot }}
+          name: ospkg-store-testing-${{ needs.publish-testing.outputs.snapshot }}
           path: build
 
       - name: Verify published testing snapshot anonymously on public GCS
@@ -556,8 +566,8 @@ jobs:
           print(f"accepted public testing snapshot {info['snapshot']} for {profile} sha256={info['release_sha256']}")
           PY
         env:
-          EXPECTED_SNAPSHOT: ${{ inputs.snapshot }}
-          EXPECTED_SEQUENCE: ${{ inputs.testing_sequence }}
+          EXPECTED_SNAPSHOT: ${{ needs.publish-testing.outputs.snapshot }}
+          EXPECTED_SEQUENCE: ${{ needs.publish-testing.outputs.testing_sequence }}
 
       - name: Fetch lock-verified candidate package trees from GCS
         run: |
@@ -588,7 +598,7 @@ jobs:
   # ── Independent stable channel signing after both acceptance legs pass ──
   promote-stable:
     name: promote accepted snapshot to stable
-    needs: [acceptance]
+    needs: [publish-testing, acceptance]
     if: github.event_name == 'workflow_dispatch' && inputs.promote_stable
     runs-on: ubuntu-24.04
     environment: package-release-stable
@@ -645,16 +655,15 @@ jobs:
       - name: Download accepted testing store
         uses: actions/download-artifact@v4
         with:
-          name: ospkg-store-testing-${{ inputs.snapshot }}
+          name: ospkg-store-testing-${{ needs.publish-testing.outputs.snapshot }}
           path: build
 
       - name: Promote snapshot to stable and push to GCS
         env:
           OSPKG_STABLE_KEY: ${{ secrets.OSPKG_STABLE_KEY }}
           GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
-          SNAPSHOT: ${{ inputs.snapshot }}
-          TESTING_SEQUENCE: ${{ inputs.testing_sequence }}
-          STABLE_SEQUENCE: ${{ inputs.stable_sequence }}
+          SNAPSHOT: ${{ needs.publish-testing.outputs.snapshot }}
+          TESTING_SEQUENCE: ${{ needs.publish-testing.outputs.testing_sequence }}
         run: |
           set -euo pipefail
           test -z "${PACKAGES_DIR:-}" || {
@@ -674,7 +683,20 @@ jobs:
             --lock config/packages.lock \
             --policy config/ospkg/release-policy.json \
             --trust config/ospkg/trust.json \
-            --channel stable
+            --channel stable \
+            > build/fetch-stable-channels.json
+          STABLE_SEQUENCE="$(python3 -c '
+          import json
+          data = json.load(open("build/fetch-stable-channels.json", encoding="utf-8"))
+          seqs = [
+              v["sequence"]
+              for v in data.get("channels", {}).get("stable", {}).values()
+              if isinstance(v, dict) and isinstance(v.get("sequence"), int)
+          ]
+          print(max(seqs, default=0) + 1)
+          ')"
+          export STABLE_SEQUENCE
+          echo "resolved stable promotion target: snapshot=$SNAPSHOT sequence=$STABLE_SEQUENCE"
           for profile in x86_64-clang aarch64-clang; do
             python3 tools/pkg/release.py verify \
               --store build/ospkg-store \
@@ -768,7 +790,7 @@ jobs:
       - name: Upload released store artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ospkg-store-released-${{ inputs.snapshot }}
+          name: ospkg-store-released-${{ needs.publish-testing.outputs.snapshot }}
           path: |
             build/ospkg-store
             build/promote-stable-result.json
