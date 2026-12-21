@@ -159,13 +159,14 @@ _Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
             spin_unlock_irqrestore(&task_list_lock, tl_flags);
             task_publish_process_exit(self, (uint64_t)code, &reap_head);
         } else {
+            int64_t code = tg->exit_code;
+            spin_unlock_irqrestore(&tg->lock, tgf);
             percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu, __ATOMIC_ACQUIRE)];
             uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);
-            self->exit_code = tg->exit_code;
+            self->exit_code = code;
             __atomic_store_n(&self->on_cpu, 1, __ATOMIC_RELEASE);
             __atomic_store_n(&self->state, TASK_ZOMBIE, __ATOMIC_RELEASE);
             spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
-            spin_unlock_irqrestore(&tg->lock, tgf);
             spin_unlock_irqrestore(&task_list_lock, tl_flags);
         }
     } else {
@@ -176,10 +177,11 @@ _Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
             list_del_init(&self->tg_node);
         uint32_t rem = __atomic_sub_fetch(&tg->live_threads, 1, __ATOMIC_ACQ_REL);
 
-        if (tg->execing && rem == 1 && tg->exec_waiter) {
-            task_wake(tg->exec_waiter);
-        }
+        task_t *exec_waiter = NULL;
+        if (tg->execing && rem == 1 && tg->exec_waiter)
+            exec_waiter = tg->exec_waiter;
 
+        task_t *notify_parent = NULL;
         if (rem == 0 && tg->leader_exited && tg->leader) {
             task_t *leader = tg->leader;
             leader->exit_code = tg->exit_code;
@@ -187,7 +189,7 @@ _Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
             task_t *parent = leader->parent;
             if (sched_task_parent_waitable_locked(leader, parent)) {
                 if (__atomic_load_n(&leader->on_cpu, __ATOMIC_ACQUIRE) == 0)
-                    sched_notify_wait_parent_locked(parent);
+                    notify_parent = parent;
             } else {
                 list_del(&leader->list);
                 if (__atomic_load_n(&leader->on_cpu, __ATOMIC_ACQUIRE) == 0) {
@@ -200,6 +202,13 @@ _Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
             }
         }
 
+        spin_unlock_irqrestore(&tg->lock, tgf);
+
+        if (exec_waiter)
+            task_wake(exec_waiter);
+        if (notify_parent)
+            sched_notify_wait_parent_locked(notify_parent);
+
         percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu, __ATOMIC_ACQUIRE)];
         uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);
         self->exit_code = status;
@@ -211,7 +220,6 @@ _Noreturn void sched_thread_exit(uint64_t status, uint32_t exit_flags)
         __atomic_store_n(&self->state, TASK_ZOMBIE, __ATOMIC_RELEASE);
         spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
 
-        spin_unlock_irqrestore(&tg->lock, tgf);
         spin_unlock_irqrestore(&task_list_lock, tl_flags);
     }
 

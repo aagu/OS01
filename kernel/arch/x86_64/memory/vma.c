@@ -186,6 +186,13 @@ int x86_map_private_demand(mm_t *mm, const vma_t *vma, uint64_t addr,
 
     uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
     spin_lock(&mm->lock);
+    struct user_resident_leaf existing = {0};
+    if (x86_user_resident_query(pgd, va, vma, &existing) == 0 &&
+        existing.state != USER_RESIDENT_ABSENT) {
+        spin_unlock(&mm->lock);
+        user_vm_cancel_page(&cand);
+        return 0;
+    }
     rc = x86_mm_map_4k(mm, pgd, cand.pa, va, flags);
     spin_unlock(&mm->lock);
     if (rc != 0) {
