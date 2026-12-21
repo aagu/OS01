@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for tools/pkg/auto_bump_revision.py."""
+"""Unit tests for O(1) channel INDEX.v2 auto-bump in tools/pkg/auto_bump_revision.py."""
 
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg import auto_bump_revision, plan, release, v2  # noqa: E402
+from tools.pkg import auto_bump_revision, plan, v2  # noqa: E402
 
 
-class _MockIdentityStore:
+class _MockChannelStore:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
+        self.hits: list[str] = []
         store = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -30,6 +31,7 @@ class _MockIdentityStore:
 
             def do_GET(self) -> None:  # noqa: N802
                 rel = urllib.parse.urlparse(self.path).path.lstrip("/")
+                store.hits.append(rel)
                 if rel in store.objects:
                     self.send_response(200)
                     self.end_headers()
@@ -42,13 +44,31 @@ class _MockIdentityStore:
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
-    def __enter__(self) -> _MockIdentityStore:
+    def __enter__(self) -> _MockChannelStore:
         self._thread.start()
         return self
 
     def __exit__(self, *exc: object) -> None:
         self._server.shutdown()
         self._server.server_close()
+
+
+def _pointer(channel: str, snapshot: str) -> bytes:
+    return (
+        "ospkg-current-v2\n"
+        "format=2\n"
+        f"channel={channel}\n"
+        "arch=x86_64\n"
+        "platform=x86_64-uefi\n"
+        "abi=x86_64-sysv\n"
+        "sequence=5\n"
+        f"snapshot={snapshot}\n"
+        f"release_sha256={'a' * 64}\n"
+        "alg=ecdsa-p256-sha256\n"
+        "key_id=test\n"
+        f"r={'b' * 64}\n"
+        f"s={'c' * 64}\n"
+    ).encode("utf-8")
 
 
 class AutoBumpRevisionTests(unittest.TestCase):
@@ -70,66 +90,86 @@ class AutoBumpRevisionTests(unittest.TestCase):
             "manifest_sha256": msha,
         }
 
-    def test_bumps_conflicting_native_and_applies_to_lock(self) -> None:
+    def test_o1_channel_index_bump_and_apply_lock(self) -> None:
         old_sha = "1" * 64
         new_sha = "2" * 64
         msha = "3" * 64
         sdk_sha = "a" * 64
-        rec1 = self._rec("tests", 1, new_sha, msha, 100)
-        rec_old1 = self._rec("tests", 1, old_sha, msha, 90)
-        rec_old2 = self._rec("tests", 2, old_sha, msha, 95)
+        meta = {
+            "format": "2",
+            "snapshot": "local-test",
+            "channel": "local",
+            "target": "x86_64-unknown-none",
+            "arch": "x86_64",
+            "platform": "x86_64-uefi",
+            "abi": "x86_64-sysv",
+        }
+        local_rec = self._rec("tests", 1, new_sha, msha, 100)
+        unchanged_rec = self._rec("fand", 1, old_sha, msha, 50)
+        testing_rec = self._rec("tests", 1, old_sha, msha, 90)
+        stable_rec = self._rec("tests", 2, old_sha, msha, 95)
 
-        with tempfile.TemporaryDirectory() as td, _MockIdentityStore() as srv:
+        with tempfile.TemporaryDirectory() as td, _MockChannelStore() as srv:
             tmp = Path(td)
             repo = tmp / "repo"
             repo.mkdir()
-            (repo / "INDEX.v2").write_bytes(
-                v2.write_index_v2(
-                    [rec1],
-                    {
-                        "format": "2",
-                        "snapshot": "local-test",
-                        "channel": "local",
-                        "target": "x86_64-unknown-none",
-                        "arch": "x86_64",
-                        "platform": "x86_64-uefi",
-                        "abi": "x86_64-sysv",
-                    },
-                )
+            (repo / "INDEX.v2").write_bytes(v2.write_index_v2([local_rec, unchanged_rec], meta))
+
+            # testing has rev 1 (old), stable has rev 2 (old) -> must bump directly to rev 3 in 4 GETs
+            srv.objects["channels/testing/x86_64/x86_64-uefi/x86_64-sysv/current"] = _pointer("testing", "snap-t")
+            srv.objects["snapshots/snap-t/x86_64/x86_64-uefi/x86_64-sysv/INDEX.v2"] = v2.write_index_v2(
+                [testing_rec, unchanged_rec], dict(meta, snapshot="snap-t", channel="testing")
             )
-            # Mark rev 1 and rev 2 as occupied with old content -> should bump to rev 3
-            for r in (rec_old1, rec_old2):
-                rel = release.identity_record_path(Path("."), r).as_posix()
-                srv.objects[rel] = json.dumps(
-                    {"format": 1, "sha256": r["sha256"], "manifest_sha256": msha, "size": r["size"]}
-                ).encode("utf-8")
+            srv.objects["channels/stable/x86_64/x86_64-uefi/x86_64-sysv/current"] = _pointer("stable", "snap-s")
+            srv.objects["snapshots/snap-s/x86_64/x86_64-uefi/x86_64-sysv/INDEX.v2"] = v2.write_index_v2(
+                [stable_rec, unchanged_rec], dict(meta, snapshot="snap-s", channel="stable")
+            )
 
             recipes_dir = tmp / "recipes"
             (recipes_dir / "tests").mkdir(parents=True)
             recipe_path = recipes_dir / "tests" / "recipe.json"
             recipe_path.write_text(json.dumps({"name": "tests", "version": "0.1.0", "revision": 1}), encoding="utf-8")
-
             policy = tmp / "policy.json"
             policy.write_text(json.dumps({"store": {"url": srv.url}}), encoding="utf-8")
 
-            fp = plan.compute_output_fingerprint(
-                {
-                    "package": "tests",
-                    "name": "tests",
+            def make_pkg(name: str, sha: str, size: int) -> dict:
+                fp = plan.compute_output_fingerprint(
+                    {
+                        "package": name,
+                        "name": name,
+                        "version": "0.1.0",
+                        "revision": 1,
+                        "source": "native",
+                        "recipe_digest": "b" * 64,
+                        "source_digest": "c" * 64,
+                        "sdk_sha256": sdk_sha,
+                        "target": "x86_64-unknown-none",
+                        "abi": "x86_64-sysv",
+                        "platform": "x86_64-uefi",
+                        "variant": "normal",
+                        "mode": "release",
+                    },
+                    [],
+                )
+                return {
+                    "source": "native",
                     "version": "0.1.0",
                     "revision": 1,
-                    "source": "native",
+                    "recipe_path": f"config/packages/{name}",
                     "recipe_digest": "b" * 64,
                     "source_digest": "c" * 64,
-                    "sdk_sha256": sdk_sha,
-                    "target": "x86_64-unknown-none",
-                    "abi": "x86_64-sysv",
-                    "platform": "x86_64-uefi",
-                    "variant": "normal",
-                    "mode": "release",
-                },
-                [],
-            )
+                    "outputs": {
+                        name: {
+                            "digest": sha,
+                            "size": size,
+                            "fingerprint": fp,
+                            "build_edges": [],
+                            "build_inputs": [],
+                            "runtime_edges": [],
+                        }
+                    },
+                }
+
             lock_path = tmp / "packages.lock"
             lock_path.write_text(
                 json.dumps(
@@ -148,24 +188,8 @@ class AutoBumpRevisionTests(unittest.TestCase):
                                 "recipes_commit": "1" * 40,
                                 "sdk_sha256": sdk_sha,
                                 "packages": {
-                                    "tests": {
-                                        "source": "native",
-                                        "version": "0.1.0",
-                                        "revision": 1,
-                                        "recipe_path": "config/packages/tests",
-                                        "recipe_digest": "b" * 64,
-                                        "source_digest": "c" * 64,
-                                        "outputs": {
-                                            "tests": {
-                                                "digest": new_sha,
-                                                "size": 100,
-                                                "fingerprint": fp,
-                                                "build_edges": [],
-                                                "build_inputs": [],
-                                                "runtime_edges": [],
-                                            }
-                                        },
-                                    }
+                                    "tests": make_pkg("tests", new_sha, 100),
+                                    "fand": make_pkg("fand", old_sha, 50),
                                 },
                             }
                         },
@@ -184,6 +208,8 @@ class AutoBumpRevisionTests(unittest.TestCase):
                 out_path=bumps_out,
                 base_url=srv.url,
             )
+            # Strictly O(1): 2 GETs per channel (current + INDEX.v2) = 4 total
+            self.assertEqual(len(srv.hits), 4)
             self.assertEqual(res["bumped"], {"tests": {"old_revision": 1, "new_revision": 3}})
             self.assertEqual(json.loads(recipe_path.read_text())["revision"], 3)
 
@@ -196,6 +222,7 @@ class AutoBumpRevisionTests(unittest.TestCase):
             )
             doc = json.loads(eff_lock.read_text())
             self.assertEqual(doc["targets"]["x86_64-clang"]["packages"]["tests"]["revision"], 3)
+            self.assertEqual(doc["targets"]["x86_64-clang"]["packages"]["fand"]["revision"], 1)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Auto-bump native package revisions when built .ospkg content conflicts with GCS.
+"""Auto-bump native package revisions using O(1) channel INDEX.v2 reads.
 
-Keeps OS01's immutable identity contract intact (`(name, version, revision, arch,
-platform, abi)` always maps to one `.ospkg` digest) without requiring manual
-revision edits on every code change.
+Instead of issuing one HTTP request per package identity, reads the current
+`testing` and `stable` channel pointers and their `INDEX.v2` files (at most
+4 GET requests per target regardless of package count).  If a native package
+shares `(name, version)` with a published record whose content changed, its
+revision is bumped to `max(local_rev, remote_revs) + 1` in one shot.
+
+`release.py publish` still enforces the full immutable `identities/` check as
+the final backstop.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg import plan, release, v2  # noqa: E402
+from tools.pkg import plan, signing, v2  # noqa: E402
 
 
 class AutoBumpError(RuntimeError):
@@ -38,26 +43,49 @@ def _resolve_store_url(policy_path: Path, base_url: str | None) -> str:
     return url.strip().rstrip("/")
 
 
-def _fetch_identity(base_url: str, rec: dict[str, Any]) -> dict[str, Any] | None:
-    rel = release.identity_record_path(Path("."), rec).as_posix()
-    url = f"{base_url}/{rel}"
+def _public_get_bytes(url: str) -> bytes | None:
     req = urllib.request.Request(url, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return resp.read()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
         raise AutoBumpError(f"GET {url} failed (HTTP {exc.code})") from exc
-    except (urllib.error.URLError, json.JSONDecodeError) as exc:
+    except urllib.error.URLError as exc:
         raise AutoBumpError(f"GET {url} failed: {exc}") from exc
 
 
-def _identity_matches(existing: dict[str, Any], rec: dict[str, Any]) -> bool:
+def _fetch_channel_records(
+    base_url: str,
+    channel: str,
+    arch: str,
+    platform: str,
+    abi: str,
+) -> dict[str, dict[str, Any]]:
+    """Fetch one channel's INDEX.v2 in 2 GET requests (current + INDEX.v2)."""
+    cur_url = f"{base_url}/channels/{channel}/{arch}/{platform}/{abi}/current"
+    cur_bytes = _public_get_bytes(cur_url)
+    if cur_bytes is None:
+        return {}
+    pointer = signing.parse_channel_current(cur_bytes)
+    payload = pointer.get("payload") or {}
+    snapshot = payload.get("snapshot") if isinstance(payload, dict) else None
+    if not isinstance(snapshot, str) or not snapshot:
+        raise AutoBumpError(f"channel pointer missing snapshot: {cur_url}")
+    idx_url = f"{base_url}/snapshots/{snapshot}/{arch}/{platform}/{abi}/INDEX.v2"
+    idx_bytes = _public_get_bytes(idx_url)
+    if idx_bytes is None:
+        raise AutoBumpError(f"INDEX.v2 missing for {channel} snapshot {snapshot}: {idx_url}")
+    _, records = v2.parse_index_v2(idx_bytes)
+    return {rec["name"]: rec for rec in records}
+
+
+def _content_matches(remote: dict[str, Any], local: dict[str, Any]) -> bool:
     return (
-        existing.get("sha256") == rec.get("sha256")
-        and existing.get("manifest_sha256") == rec.get("manifest_sha256")
-        and existing.get("size") == rec.get("size")
+        remote.get("sha256") == local.get("sha256")
+        and remote.get("manifest_sha256") == local.get("manifest_sha256")
+        and remote.get("size") == local.get("size")
     )
 
 
@@ -70,7 +98,7 @@ def check_and_bump(
     recipes_dir: Path,
     out_path: Path | None = None,
     base_url: str | None = None,
-    max_probe: int = 1000,
+    channels: tuple[str, ...] = ("testing", "stable"),
 ) -> dict[str, Any]:
     index_path = repo_dir / "INDEX.v2"
     if not index_path.is_file():
@@ -83,40 +111,46 @@ def check_and_bump(
     lock_pkgs = target.get("packages") or {}
     store_url = _resolve_store_url(policy_path, base_url)
 
+    # O(1) network calls: at most 2 GETs per channel regardless of package count.
+    remote_by_pkg: dict[str, list[dict[str, Any]]] = {}
+    for ch in channels:
+        ch_recs = _fetch_channel_records(
+            store_url, ch, target["arch"], target["platform"], target["abi"]
+        )
+        for name, rec in ch_recs.items():
+            remote_by_pkg.setdefault(name, []).append(rec)
+
     bumped: dict[str, dict[str, Any]] = {}
     for rec in sorted(records, key=lambda r: r["name"]):
         name = rec["name"]
-        existing = _fetch_identity(store_url, rec)
-        if existing is None or _identity_matches(existing, rec):
+        version = rec["version"]
+        cur_rev = int(rec["revision"])
+        same_ver = [r for r in remote_by_pkg.get(name, []) if r["version"] == version]
+        if not same_ver:
+            continue
+
+        # Only conflict when a published record has the same (name, version, rev)
+        # with different content; if all matching records are identical, keep cur_rev.
+        exact_rev = [r for r in same_ver if int(r["revision"]) == cur_rev]
+        if not exact_rev or all(_content_matches(r, rec) for r in exact_rev):
             continue
 
         locked = lock_pkgs.get(name)
         if locked is not None and locked.get("source") != "native":
             raise AutoBumpError(
-                f"external package {name} {rec['version']} rev {rec['revision']} "
-                "conflicts with published GCS identity; bump revision in os01-packages"
+                f"external package {name} {version} rev {cur_rev} "
+                "conflicts with published channel INDEX.v2; bump revision in os01-packages"
             )
 
         recipe_path = recipes_dir / name / "recipe.json"
         if not recipe_path.is_file():
             raise AutoBumpError(
-                f"native package {name} conflicts with GCS identity but {recipe_path} is missing"
+                f"native package {name} conflicts with published channel INDEX.v2 "
+                f"but {recipe_path} is missing"
             )
 
-        cur_rev = int(rec["revision"])
-        new_rev = cur_rev + 1
-        found = False
-        for _ in range(max_probe):
-            probe = dict(rec, revision=new_rev)
-            if _fetch_identity(store_url, probe) is None:
-                found = True
-                break
-            new_rev += 1
-        if not found:
-            raise AutoBumpError(
-                f"could not find unused revision for {name} {rec['version']} after {max_probe} probes"
-            )
-
+        max_rev = max([cur_rev] + [int(r["revision"]) for r in same_ver])
+        new_rev = max_rev + 1
         recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
         recipe["revision"] = new_rev
         recipe_path.write_text(json.dumps(recipe, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -190,10 +224,10 @@ def apply_bumps_to_lock(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Auto-bump native package revisions on GCS identity conflict")
+    parser = argparse.ArgumentParser(description="Auto-bump native package revisions using channel INDEX.v2")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_chk = sub.add_parser("check-and-bump", help="Check INDEX.v2 against GCS identities and bump conflicting native recipes")
+    p_chk = sub.add_parser("check-and-bump", help="Compare INDEX.v2 against channel pointers and bump conflicting native recipes")
     p_chk.add_argument("--repo", required=True, type=Path)
     p_chk.add_argument("--lock", required=True, type=Path)
     p_chk.add_argument("--profile", required=True)
