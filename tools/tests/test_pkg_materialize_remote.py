@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.pkg import materialize  # noqa: E402
-from tools.pkg.plan import OfflineMissingError, compute_output_fingerprint  # noqa: E402
+from tools.pkg.plan import compute_output_fingerprint  # noqa: E402
 
 
 def _make_ustar(files: dict[str, tuple[bytes, int]]) -> bytes:
