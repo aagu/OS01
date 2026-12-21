@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg.plan import compute_output_fingerprint, validate_lock  # noqa: E402
+from tools.pkg.plan import _build_graph, _fingerprint_graph, validate_lock  # noqa: E402
 
 
 class LockSyncError(RuntimeError):
@@ -105,31 +105,49 @@ def sync_lock(
                     out_entry["digest"] = rec_out["digest"]
                     out_entry["size"] = rec_out["size"]
                     changed = True
-                # Recompute fingerprint to stay consistent with tools/pkg/plan.py
-                node = {
-                    "package": pkg_name,
-                    "name": out_name,
-                    "version": pkg_entry["version"],
-                    "revision": pkg_entry["revision"],
-                    "source": "external",
-                    "recipe_digest": pkg_entry["recipe_digest"],
-                    "source_digest": pkg_entry["source_digest"],
-                    "sdk_sha256": target_entry["sdk_sha256"],
-                    "target": target_entry["target"],
-                    "abi": target_entry["abi"],
-                    "platform": target_entry["platform"],
-                    "variant": target_entry.get("variant", "normal"),
-                    "mode": target_entry.get("mode", "release"),
-                }
-                new_fp = compute_output_fingerprint(node, out_entry.get("build_inputs") or [])
-                if out_entry.get("fingerprint") != new_fp:
-                    out_entry["fingerprint"] = new_fp
-                    changed = True
 
             if changed:
                 target_changes.append(pkg_name)
                 if isinstance(rec.get("recipe_commit"), str) and len(rec["recipe_commit"]) == 40:
                     target_entry["recipes_commit"] = rec["recipe_commit"]
+
+        # Recompute output fingerprints and build_inputs across the target graph
+        # so native deps (e.g. libc-dev) and downstream external packages stay
+        # consistent with plan.py after any sdk_sha256 or package update.
+        graph = _build_graph(target_entry)
+        effective_pkg = {
+            name: (pkg["recipe_digest"], pkg["source_digest"])
+            for name, pkg in pkg_map.items()
+        }
+        current_fp, _ = _fingerprint_graph(
+            graph,
+            effective_pkg,
+            target_entry,
+            target_entry["sdk_sha256"],
+            target_entry.get("variant", "normal"),
+            target_entry.get("mode", "release"),
+        )
+        for pkg_name, pkg_entry in sorted(pkg_map.items()):
+            pkg_fp_changed = False
+            for out_name, out_entry in (pkg_entry.get("outputs") or {}).items():
+                new_fp = current_fp[out_name]
+                if out_entry.get("fingerprint") != new_fp:
+                    out_entry["fingerprint"] = new_fp
+                    pkg_fp_changed = True
+                new_inputs = [
+                    {
+                        "name": edge,
+                        "digest": graph[edge]["digest"],
+                        "fingerprint": current_fp[edge],
+                    }
+                    for edge in out_entry.get("build_edges") or []
+                    if edge in graph
+                ]
+                if out_entry.get("build_inputs") != new_inputs:
+                    out_entry["build_inputs"] = new_inputs
+                    pkg_fp_changed = True
+            if pkg_fp_changed and pkg_name not in target_changes:
+                target_changes.append(pkg_name)
 
         if target_changes:
             changes[profile] = target_changes
