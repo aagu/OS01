@@ -155,13 +155,21 @@ int bugreport_parse_url(const char *url, struct bugreport_url *out)
         size_t plen = strlen(slash);
         while (plen > 1u && slash[plen - 1u] == '/')
             plen--;
+        static const char suffix[] = "/api/v1/reports";
+        size_t slen = sizeof(suffix) - 1u;
         if (plen == 1u && slash[0] == '/') {
-            snprintf(out->path, sizeof(out->path), "/api/v1/reports");
-        } else {
-            if (plen + strlen("/api/v1/reports") >= sizeof(out->path))
+            snprintf(out->path, sizeof(out->path), "%s", suffix);
+        } else if (plen >= slen &&
+                   memcmp(slash + plen - slen, suffix, slen) == 0) {
+            if (plen >= sizeof(out->path))
                 return -EINVAL;
             memcpy(out->path, slash, plen);
-            strcpy(out->path + plen, "/api/v1/reports");
+            out->path[plen] = '\0';
+        } else {
+            if (plen + slen >= sizeof(out->path))
+                return -EINVAL;
+            memcpy(out->path, slash, plen);
+            memcpy(out->path + plen, suffix, slen + 1u);
         }
     } else {
         snprintf(out->path, sizeof(out->path), "/api/v1/reports");

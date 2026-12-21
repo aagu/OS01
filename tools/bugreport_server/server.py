@@ -73,12 +73,18 @@ class BugreportHTTPServer(ThreadingHTTPServer):
         safe_name = sanitize_filename(raw_filename)
         base = f"{ts}_{ip_part}_{safe_name}"
         with self.name_lock:
+            self.out_dir.mkdir(parents=True, exist_ok=True)
             candidate = self.out_dir / base
             idx = 1
-            while candidate.exists():
-                candidate = self.out_dir / f"{ts}_{ip_part}_{idx}_{safe_name}"
-                idx += 1
-            return candidate
+            while True:
+                try:
+                    fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                except FileExistsError:
+                    candidate = self.out_dir / f"{ts}_{ip_part}_{idx}_{safe_name}"
+                    idx += 1
+                    continue
+                os.close(fd)
+                return candidate
 
 
 class BugreportRequestHandler(BaseHTTPRequestHandler):
@@ -99,12 +105,15 @@ class BugreportRequestHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, payload: dict[str, object]) -> None:
         body = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
@@ -176,14 +185,17 @@ class BugreportRequestHandler(BaseHTTPRequestHandler):
             os.replace(part_path, final_path)
         except socket.timeout:
             self._unlink_quietly(part_path)
+            self._unlink_quietly(final_path)
             self._send_json(408, {"ok": False, "error": "upload timeout"})
             return
         except (EOFError, ValueError) as exc:
             self._unlink_quietly(part_path)
+            self._unlink_quietly(final_path)
             self._send_json(400, {"ok": False, "error": str(exc)})
             return
         except OSError as exc:
             self._unlink_quietly(part_path)
+            self._unlink_quietly(final_path)
             self._send_json(500, {"ok": False, "error": f"storage error: {exc}"})
             return
 

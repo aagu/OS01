@@ -86,8 +86,10 @@ int bugreport_http_upload(const struct bugreport_url *url,
         resp_body[0] = '\0';
 
     struct stat st;
-    if (stat(archive_path, &st) != 0 || st.st_size <= 0)
-        return -errno ? -errno : -EINVAL;
+    if (stat(archive_path, &st) != 0)
+        return -errno;
+    if (st.st_size <= 0)
+        return -EINVAL;
     uint64_t file_size = (uint64_t)st.st_size;
 
     struct sockaddr_in addr;

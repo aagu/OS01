@@ -56,6 +56,13 @@ static void test_url_parse(void)
     assert(u.port == 9000);
     assert(strcmp(u.path, "/prefix/api/v1/reports") == 0);
 
+    assert(bugreport_parse_url("http://10.0.2.2:8088/api/v1/reports", &u) == 0);
+    assert(u.port == 8088);
+    assert(strcmp(u.path, "/api/v1/reports") == 0);
+
+    assert(bugreport_parse_url("http://10.0.2.2:8088/api/v1/reports/", &u) == 0);
+    assert(strcmp(u.path, "/api/v1/reports") == 0);
+
     /* Reject non-http, empty host, bad ports */
     assert(bugreport_parse_url("https://10.0.2.2:8088", &u) != 0);
     assert(bugreport_parse_url("http://:8088", &u) != 0);
