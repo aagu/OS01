@@ -92,12 +92,14 @@ jobs:
           set -euo pipefail
           python3 -m py_compile \
             tools/pkg/release.py tools/pkg/signing.py tools/pkg/trust_header.py \
-            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/keygen.py \
+            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/pkg_cache_gc.py tools/pkg/lock_sync.py tools/pkg/sdk_publish.py tools/pkg/keygen.py \
             scripts/prepare_ospkg_v2_e2e.py qemutests/ospkg_v2_e2e.py
           python3 tools/tests/test_pkg_release.py
           python3 tools/tests/test_pkg_image.py
           python3 tools/tests/test_pkg_gcs_store.py
           python3 tools/tests/test_pkg_candidates_store.py
+          python3 tools/tests/test_pkg_materialize_remote.py
+          python3 tools/tests/test_pkg_lock_sync_and_gc.py
           python3 tools/tests/test_pkg_keygen.py
 
   # ── Trusted build: verify SDK/lock and produce both local v2 repos ──

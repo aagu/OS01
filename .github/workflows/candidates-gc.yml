@@ -62,4 +62,5 @@ jobs:
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
           fi
+          python3 tools/pkg/pkg_cache_gc.py "${args[@]}"
           python3 tools/pkg/candidates_store.py gc "${args[@]}"

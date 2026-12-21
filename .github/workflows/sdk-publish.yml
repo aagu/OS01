@@ -1,0 +1,82 @@
+name: sdk-publish
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'libc/**'
+      - 'kernel/include/**'
+      - 'tools/pkg/sdk.py'
+      - 'tools/pkg/sdk_publish.py'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'Profile to publish (all = both x86_64-clang and aarch64-clang)'
+        required: false
+        type: choice
+        options: [all, x86_64-clang, aarch64-clang]
+        default: all
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  resolve-matrix:
+    runs-on: ubuntu-24.04
+    outputs:
+      profiles: ${{ steps.set.outputs.profiles }}
+    steps:
+      - id: set
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ] || [ "$INPUT_PROFILE" = "all" ] || [ -z "$INPUT_PROFILE" ]; then
+            echo 'profiles=["x86_64-clang","aarch64-clang"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "profiles=[\"$INPUT_PROFILE\"]" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish-sdk:
+    name: publish minimal SDK (${{ matrix.profile }})
+    needs: [resolve-matrix]
+    if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != ''
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/aagu/os01-ci:latest
+    environment: package-release
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJson(needs.resolve-matrix.outputs.profiles) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Mark workspace as git-safe
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Verify toolchain
+        uses: ./.github/actions/verify-toolchain
+
+      - name: Build minimal target SDK
+        run: make -j"$(nproc)" PROFILE="${{ matrix.profile }}" pkg-sdk
+
+      - name: Authenticate to Google Cloud (WIF)
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Publish SDK bundle and update latest pointer on GCS
+        env:
+          GCS_ACCESS_TOKEN: ${{ steps.gcp-auth.outputs.access_token }}
+        run: |
+          python3 tools/pkg/sdk_publish.py \
+            --sdk-dir "build/${{ matrix.profile }}/pkg/sdk" \
+            --bucket craton-repo

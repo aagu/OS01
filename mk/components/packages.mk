@@ -120,3 +120,12 @@ $(PKG_STAMP_DIR)/%.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS
 	  $(if $(filter 1,$(OFFLINE)),--offline,)
 	@touch $@
 endif
+
+.PHONY: pkg-lock-sync
+pkg-lock-sync:
+	@python3 "$(OS01_ROOT)/tools/pkg/lock_sync.py" \
+	  --lock "$(PKG_LOCK)" \
+	  --policy "$(OS01_ROOT)/config/ospkg/release-policy.json" \
+	  $(if $(strip $(PKGS)),--packages "$(PKGS)",) \
+	  $(if $(filter 1,$(SYNC_SDK)),--sync-sdk,) \
+	  $(if $(filter 1,$(DRY_RUN)),--dry-run,)

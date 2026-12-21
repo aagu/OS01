@@ -22,7 +22,8 @@ if ! gcloud iam service-accounts describe "$CANDIDATES_SA" --project "$PROJECT_I
     --project "$PROJECT_ID"
 fi
 
-CONDITION="expression=resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/candidates/\"),title=candidates-prefix-only,description=Restrict candidate uploads to gs://${BUCKET}/candidates/"
+CONDITION="expression=resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/pkg-cache/\") || resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/candidates/\"),title=pkg-cache-prefix-only,description=Restrict candidate uploads to gs://${BUCKET}/pkg-cache/ and legacy candidates/"
+LATEST_CONDITION="expression=resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/pkg-cache/latest/\"),title=pkg-cache-latest-only,description=Allow replacing mutable latest pointers under gs://${BUCKET}/pkg-cache/latest/"
 
 # Least privilege: create + read (for 412 idempotency verification) under candidates/ only.
 # Deletion is intentionally excluded and handled exclusively by OS01's lock-aware GC job.
@@ -35,6 +36,11 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
   --member="serviceAccount:${CANDIDATES_SA}" \
   --role=roles/storage.objectViewer \
   --condition="$CONDITION"
+
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
+  --member="serviceAccount:${CANDIDATES_SA}" \
+  --role=roles/storage.objectUser \
+  --condition="$LATEST_CONDITION"
 
 # Expand the shared GitHub OIDC provider condition so:
 #   - aagu/OS01 can authenticate for package-release, package-release-stable, package-candidates-gc
