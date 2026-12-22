@@ -478,8 +478,12 @@ test-aarch64: MODE := $(MODE)
 # prep-sync-fault / _test-aarch64-run-sync-fault pair (Task 3 wires the
 # run target and harness parser; this umbrella already accepts the mode).
 .PHONY: _test-aarch64-prep-core _test-aarch64-run-core
-_test-aarch64-prep-core: _test-aarch64-prep-gic-spi _test-aarch64-prep-sync-fault _test-aarch64-prep-no-ack _test-aarch64-prep-m3-probe _test-aarch64-prep-m1-matrix
-	@true
+_test-aarch64-prep-core:
+	$(MAKE) --no-print-directory _test-aarch64-prep-gic-spi
+	$(MAKE) --no-print-directory _test-aarch64-prep-sync-fault
+	$(MAKE) --no-print-directory _test-aarch64-prep-no-ack
+	$(MAKE) --no-print-directory _test-aarch64-prep-m3-probe
+	$(MAKE) --no-print-directory _test-aarch64-prep-m1-matrix
 _test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _test-aarch64-run-no-ack _test-aarch64-run-m3-probe _test-aarch64-run-m1-matrix
 	@true
 
@@ -491,13 +495,16 @@ _test-aarch64-run-sched-aux:
 	$(MAKE) --no-print-directory _test-aarch64-run-sched-wake
 
 .PHONY: _test-aarch64-prep-sched-strict _test-aarch64-run-sched-strict
-_test-aarch64-prep-sched-strict: _test-aarch64-prep-sched _test-aarch64-prep-sched-aux
-	@true
+_test-aarch64-prep-sched-strict:
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-aux
 _test-aarch64-run-sched-strict: _test-aarch64-run-sched _test-aarch64-run-sched-aux
 	@true
 
 .PHONY: _test-aarch64-prep-sched-tolerant _test-aarch64-run-sched-tolerant
-_test-aarch64-prep-sched-tolerant: _test-aarch64-prep-sched-ap _test-aarch64-prep-sched-tick
+_test-aarch64-prep-sched-tolerant:
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-ap
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-tick
 	@true
 _test-aarch64-run-sched-tolerant:
 	@rc=0; \

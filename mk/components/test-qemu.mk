@@ -344,11 +344,11 @@ TEST_QEMU_SUBSUITES := gfx resolution monitor inittab-phase gui gui-desktop wm t
 TEST_QEMU_FLAVOR_inittab-phase ?= INITTAB_FILE=config/inittab.test
 TEST_QEMU_IMG_inittab-phase ?= $(TEST_INITTAB_IMAGE)
 TEST_QEMU_FLAVOR_gui-desktop ?= OS01_TESTD=1
-TEST_QEMU_IMG_gui-desktop ?= $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_IMG_gui-desktop ?= $(IMAGE_SET_ROOT)/testd/disk.img
 TEST_QEMU_FLAVOR_wm ?= OS01_TESTD=1
-TEST_QEMU_IMG_wm ?= $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_IMG_wm ?= $(IMAGE_SET_ROOT)/testd/disk.img
 TEST_QEMU_FLAVOR_terminal-wm ?= OS01_TESTD=1
-TEST_QEMU_IMG_terminal-wm ?= $(BUILD_DIR)/image/testd/disk.img
+TEST_QEMU_IMG_terminal-wm ?= $(IMAGE_SET_ROOT)/testd/disk.img
 TEST_QEMU_IMG_gfx ?= $(NORMAL_IMAGE)
 TEST_QEMU_IMG_resolution ?= $(DISK_IMG)
 TEST_QEMU_IMG_monitor ?= $(NORMAL_IMAGE)

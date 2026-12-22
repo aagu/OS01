@@ -87,6 +87,10 @@ def _build_for_fault(fault):
         cmd = ["make", "--no-print-directory", f"DRIVER_MODEL_FAULT={fault}", "image"]
     p = subprocess.run(cmd, cwd=WORKTREE_ROOT, env=env,
                        capture_output=True, text=True, timeout=1800)
+    if p.returncode != 0:
+        tail = (p.stderr or p.stdout or "")[-2000:]
+        if tail:
+            print(f"[driver_matrix_run] build failed for {fault}:\n{tail}", file=sys.stderr)
     return p.returncode == 0
 
 

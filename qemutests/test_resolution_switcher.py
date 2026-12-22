@@ -935,7 +935,7 @@ class ResolutionSession:
                  smp: int = DEFAULT_SMP, timeout: int = DEFAULT_TIMEOUT,
                  qemu: str = QEMU, serial_only: bool = False,
                  display_device=None, session_factory=None,
-                 run_archive=None):
+                 run_archive=None, snapshot: bool = False):
         self.firmware = Path(firmware)
         self.image = Path(image)
         self.results_dir = Path(results_dir)
@@ -943,6 +943,7 @@ class ResolutionSession:
         self.timeout = timeout
         self.qemu = qemu
         self.serial_only = serial_only
+        self.snapshot = snapshot
         # Video device argv tokens; defaults to the supported `-vga std` (BGA).
         self.display_device = (list(display_device) if display_device
                                else ["-vga", "std"])
@@ -994,6 +995,7 @@ class ResolutionSession:
             "-serial", "stdio",
             "-display", "none",
             "-no-reboot", "-no-shutdown",
+            *(["-snapshot"] if self.snapshot else []),
             "-qmp", f"unix:{qmp_path},server,nowait",
         ]
         # Construct ProcessSession (argv-only, monotonic deadline,
@@ -1576,8 +1578,9 @@ def _private_copy(source: Path, dest: Path) -> Path:
     return dest
 
 
-def _boot_session(firmware: Path, image: Path, results_dir: Path, log):
-    sess = ResolutionSession(firmware, image, results_dir)
+def _boot_session(firmware: Path, image: Path, results_dir: Path, log,
+                  *, snapshot: bool = False):
+    sess = ResolutionSession(firmware, image, results_dir, snapshot=snapshot)
     try:
         sess.start()
     except QmpError as e:
@@ -1746,7 +1749,8 @@ def _isolation_case(firmware: Path, image: Path, copy800: Path,
     before = _sha256(image)
     modes: dict = {}
     for label, img in (("orig1", image), ("copy800", copy800), ("orig2", image)):
-        sess = _boot_session(firmware, img, results_dir / f"iso-{label}", log)
+        sess = _boot_session(firmware, img, results_dir / f"iso-{label}", log,
+                             snapshot=(img == image))
         if sess is None:
             fail.append(f"iso_{label}_boot_failed")
             continue
