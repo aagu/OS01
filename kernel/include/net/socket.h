@@ -19,6 +19,14 @@ static inline uint16_t os01_htons(uint16_t n) { return __builtin_bswap16(n); }
 #define SOCK_NONBLOCK 0x800
 #define SOCK_CLOEXEC  0x80000
 
+// Socket options (shared with userspace socket ABI).
+#ifndef SOL_SOCKET
+#define SOL_SOCKET   1
+#endif
+#ifndef SO_ERROR
+#define SO_ERROR     4
+#endif
+
 // Socket state constants (shared with poll.c)
 #define SOCK_UNCONNECTED  0
 #define SOCK_CONNECTED    1

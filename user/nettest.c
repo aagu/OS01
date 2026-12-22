@@ -25,6 +25,9 @@
 #define HTTP_PORT 18080
 #define STALLED_HTTP_PORT 18081
 #define HTTPS_PORT 18443
+#define REFUSED_PORT 19999
+#define TIMEOUT_TEST_IP "192.0.2.1"
+#define TIMEOUT_TEST_PORT 81
 
 #define COORD_REQ_TOKEN "OS01-COORD-REQ\n"
 #define COORD_DELAY_TOKEN "OS01-COORD-DELAY\n"
@@ -551,6 +554,140 @@ static int test_wget_stalled(void)
     return ok;
 }
 
+static long elapsed_ms(const struct timeval *start, const struct timeval *end)
+{
+    return (long)(end->tv_sec - start->tv_sec) * 1000L +
+           (long)(end->tv_usec - start->tv_usec) / 1000L;
+}
+
+static int test_tcp_nonblock_so_error(void)
+{
+    /* 1. Success: non-blocking connect to live host TCP echo service */
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    if (fd < 0) return 0;
+
+    struct sockaddr_in peer = {0};
+    peer.sin_family = AF_INET;
+    peer.sin_port = htons(TCP_PORT);
+    if (!inet_aton(HOST_IP, &peer.sin_addr)) {
+        close(fd);
+        return 0;
+    }
+
+    errno = 0;
+    int rc = connect(fd, (struct sockaddr *)&peer, sizeof(peer));
+    if (rc < 0) {
+        if (errno != EINPROGRESS) {
+            printf("[NET TEST] nb_connect ok fail: rc=%d errno=%d\n", rc, errno);
+            close(fd);
+            return 0;
+        }
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+        int pr = poll(&pfd, 1, 3000);
+        if (pr != 1 || !(pfd.revents & POLLOUT) || (pfd.revents & (POLLERR | POLLHUP))) {
+            printf("[NET TEST] nb_connect ok poll: pr=%d revents=0x%x\n", pr, pfd.revents);
+            close(fd);
+            return 0;
+        }
+    }
+    int so_err = -1;
+    socklen_t so_len = sizeof(so_err);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 ||
+        so_len != sizeof(int) || so_err != 0) {
+        printf("[NET TEST] nb_connect ok SO_ERROR: err=%d len=%u errno=%d\n",
+               so_err, so_len, errno);
+        close(fd);
+        return 0;
+    }
+    close(fd);
+
+    /* 2. Refused: non-blocking connect to closed loopback port */
+    fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    if (fd < 0) return 0;
+
+    memset(&peer, 0, sizeof(peer));
+    peer.sin_family = AF_INET;
+    peer.sin_port = htons(REFUSED_PORT);
+    if (!inet_aton("127.0.0.1", &peer.sin_addr)) {
+        close(fd);
+        return 0;
+    }
+
+    errno = 0;
+    rc = connect(fd, (struct sockaddr *)&peer, sizeof(peer));
+    if (rc == 0) {
+        printf("[NET TEST] nb_connect refused unexpectedly connected\n");
+        close(fd);
+        return 0;
+    }
+    if (errno == EINPROGRESS) {
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+        int pr = poll(&pfd, 1, 3000);
+        if (pr != 1 || !(pfd.revents & (POLLERR | POLLHUP))) {
+            printf("[NET TEST] nb_connect refused poll: pr=%d revents=0x%x\n",
+                   pr, pfd.revents);
+            close(fd);
+            return 0;
+        }
+        so_err = -1;
+        so_len = sizeof(so_err);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 ||
+            so_len != sizeof(int) || so_err != ECONNREFUSED) {
+            printf("[NET TEST] nb_connect refused SO_ERROR: err=%d len=%u errno=%d\n",
+                   so_err, so_len, errno);
+            close(fd);
+            return 0;
+        }
+        /* Consume-once check */
+        so_err = -1;
+        so_len = sizeof(so_err);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &so_len) != 0 ||
+            so_err != 0) {
+            printf("[NET TEST] nb_connect refused SO_ERROR clear: err=%d errno=%d\n",
+                   so_err, errno);
+            close(fd);
+            return 0;
+        }
+    } else if (errno != ECONNREFUSED) {
+        printf("[NET TEST] nb_connect refused errno=%d\n", errno);
+        close(fd);
+        return 0;
+    }
+    close(fd);
+
+    /* 3. Timeout: non-blocking connect to RFC 5737 blackhole waits for poll timeout */
+    fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    if (fd < 0) return 0;
+
+    memset(&peer, 0, sizeof(peer));
+    peer.sin_family = AF_INET;
+    peer.sin_port = htons(TIMEOUT_TEST_PORT);
+    if (!inet_aton(TIMEOUT_TEST_IP, &peer.sin_addr)) {
+        close(fd);
+        return 0;
+    }
+
+    struct timeval t0 = {0}, t1 = {0};
+    gettimeofday(&t0, NULL);
+    errno = 0;
+    rc = connect(fd, (struct sockaddr *)&peer, sizeof(peer));
+    if (rc != -1 || errno != EINPROGRESS) {
+        printf("[NET TEST] nb_connect timeout connect: rc=%d errno=%d\n", rc, errno);
+        close(fd);
+        return 0;
+    }
+    struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+    int pr = poll(&pfd, 1, 500);
+    gettimeofday(&t1, NULL);
+    long ms = elapsed_ms(&t0, &t1);
+    close(fd);
+    if (pr != 0 || ms < 350 || ms > 2000) {
+        printf("[NET TEST] nb_connect timeout poll: pr=%d elapsed_ms=%ld\n", pr, ms);
+        return 0;
+    }
+    return 1;
+}
+
 int main(void)
 {
     printf("[NET TEST] starting\n");
@@ -558,6 +695,7 @@ int main(void)
     result("UDP", test_udp());
     result("DNS", test_dns());
     result("TCP", test_tcp());
+    result("tcp_nonblock", test_tcp_nonblock_so_error());
     result("shutdown", test_shutdown());
     result("wget", test_wget());
     result("socket_exit", test_socket_exit());

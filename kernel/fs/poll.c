@@ -337,7 +337,8 @@ uint32_t fd_poll_socket(file_t *f, uint32_t requested, poll_table_t *pt)
         revents |= POLLIN | POLLRDNORM;
     bool socket_want_read = poll_requested_read(requested);
     bool socket_want_write = (requested & (POLLOUT | POLLWRNORM | POLLWRBAND)) != 0;
-    if ((socket_want_read || socket_want_write) && !(revents & requested) &&
+    if ((socket_want_read || socket_want_write) &&
+        !(revents & (requested | POLLERR | POLLHUP)) &&
         pt && !pt->triggered)
         poll_wait(pt, &s->poll_list, &s->lock);
     spin_unlock_irqrestore(&s->lock, flags);

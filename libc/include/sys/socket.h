@@ -43,6 +43,7 @@ extern "C" {
 /* Socket options */
 #define SOL_SOCKET     1
 #define SO_REUSEADDR   2
+#define SO_ERROR       4
 #define SO_BROADCAST   6
 #define SO_KEEPALIVE   9
 #define SO_PEERCRED    17

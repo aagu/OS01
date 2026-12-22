@@ -75,6 +75,9 @@ typedef uint32_t u32_t;
 #ifndef ERR_TIMEOUT
 #define ERR_TIMEOUT -3
 #endif
+#ifndef ERR_WOULDBLOCK
+#define ERR_WOULDBLOCK -10
+#endif
 #ifndef ERR_OS01_INTERRUPTED
 #define ERR_OS01_INTERRUPTED ((err_t)-17)
 #endif
@@ -185,6 +188,7 @@ err_t netconn_sendto(struct netconn *conn, struct netbuf *nb, ip_addr_t *ip, uin
 err_t netconn_shutdown(struct netconn *conn, uint8_t shut_rx, uint8_t shut_tx);
 err_t netconn_getaddr(struct netconn *conn, ip_addr_t *addr, uint16_t *port,
                       int local);
+void  netconn_set_nonblocking(struct netconn *conn, int val);
 
 /* ── Test-only knobs (declared in production headers via OS01_HOST_TEST) ──
  * net_service_force_state_for_test() / net_service_set_default_ipv4_for_test()

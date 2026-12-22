@@ -579,6 +579,59 @@ TEST_FUNC(test_recvfrom_accept_interrupt_mapping)
     assert_eq((int64_t)-ETIMEDOUT, do_accept(fd, NULL, NULL));
 }
 
+void netconn_set_nonblocking(struct netconn *conn, int val)
+{
+    (void)conn;
+    (void)val;
+}
+
+int signal_pending_fatal(void)
+{
+    return 0;
+}
+
+TEST_FUNC(test_so_error_and_nonblock_connect_guards)
+{
+    reset_all();
+    enter_online();
+    int fd = (int)do_socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    assert_true(fd >= 0);
+    socket_t *s = socket_get(fd);
+    assert_true(s != NULL);
+
+    /* Short optlen rejected */
+    int err = 123;
+    uint32_t short_len = 1;
+    assert_eq((int64_t)-EINVAL, do_getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &short_len));
+
+    /* NULL optval/optlen rejected */
+    uint32_t len = sizeof(err);
+    assert_eq((int64_t)-EFAULT, do_getsockopt(fd, SOL_SOCKET, SO_ERROR, NULL, &len));
+    assert_eq((int64_t)-EFAULT, do_getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, NULL));
+
+    /* Unknown option returns -ENOPROTOOPT */
+    assert_eq((int64_t)-ENOPROTOOPT, do_getsockopt(fd, SOL_SOCKET, 9999, &err, &len));
+
+    /* SO_ERROR returns pending error and clears it on read */
+    s->so_error = ECONNREFUSED;
+    len = sizeof(err);
+    assert_eq((int64_t)0, do_getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len));
+    assert_eq(ECONNREFUSED, err);
+    assert_eq((uint32_t)sizeof(int), len);
+
+    err = 999;
+    len = sizeof(err);
+    assert_eq((int64_t)0, do_getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len));
+    assert_eq(0, err);
+
+    /* Repeated connect while CONNECTING -> -EALREADY; while CONNECTED -> -EISCONN */
+    s->state = SOCK_CONNECTING;
+    assert_eq((int64_t)-EALREADY, do_connect(fd, 0x0200020A, 80));
+
+    s->state = SOCK_CONNECTED;
+    assert_eq((int64_t)-EISCONN, do_connect(fd, 0x0200020A, 80));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_socket_off_starting_failed),
     TEST_ENTRY(test_online_allocation_errors),
@@ -587,6 +640,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_bad_fd_before_lwip),
     TEST_ENTRY(test_no_nic_socket_finishes),
     TEST_ENTRY(test_recvfrom_accept_interrupt_mapping),
+    TEST_ENTRY(test_so_error_and_nonblock_connect_guards),
 TEST_LIST_END
 
 int main(void)

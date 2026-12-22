@@ -1074,6 +1074,7 @@ class NetworkSuiteTests(unittest.TestCase):
     CHUNKS_POSITIVE = [
         b"OS01 boot done\n",
         b"[NET TEST] DHCP: PASS\n",
+        b"[NET TEST] tcp_nonblock: PASS\n",
         b"[NET TEST] shutdown: PASS\n",
         b"[NET TEST] sock_eintr: PASS\n",
         b"[NET TEST] accept_ready\n",
@@ -1082,7 +1083,7 @@ class NetworkSuiteTests(unittest.TestCase):
         b"wget: download timed out\n",
         b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 13 passed, 0 failed\n",
     ]
 
     CHUNKS_NEGATIVE = [
@@ -1093,11 +1094,12 @@ class NetworkSuiteTests(unittest.TestCase):
     CHUNKS_OLD_PASS_REPLAY = [
         b"PASS: 2025-08-01 old network run completed\n",
         b"[NET TEST] accept_ready\n",
-        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 13 passed, 0 failed\n",
     ]
 
     CHUNKS_LATE_PANIC = [
         b"[NET TEST] DHCP: PASS\n",
+        b"[NET TEST] tcp_nonblock: PASS\n",
         b"[NET TEST] shutdown: PASS\n",
         b"[NET TEST] sock_eintr: PASS\n",
         b"[NET TEST] accept_ready\n",
@@ -1106,7 +1108,7 @@ class NetworkSuiteTests(unittest.TestCase):
         b"wget: download timed out\n",
         b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 13 passed, 0 failed\n",
         b"Kernel panic: post-net\n",
     ]
 
@@ -1115,6 +1117,7 @@ class NetworkSuiteTests(unittest.TestCase):
     CHUNKS_MISSING_SHUTDOWN = [
         b"OS01 boot done\n",
         b"[NET TEST] DHCP: PASS\n",
+        b"[NET TEST] tcp_nonblock: PASS\n",
         b"[NET TEST] sock_eintr: PASS\n",
         b"[NET TEST] accept_ready\n",
         b"[NET TEST] sock_accept_eintr: PASS\n",
@@ -1122,7 +1125,7 @@ class NetworkSuiteTests(unittest.TestCase):
         b"wget: download timed out\n",
         b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 13 passed, 0 failed\n",
     ]
 
     # A shutdown marker replayed from an older run: it sits BEFORE this
@@ -1131,6 +1134,7 @@ class NetworkSuiteTests(unittest.TestCase):
         b"[NET TEST] shutdown: PASS\n",
         b"OS01 boot done\n",
         b"[NET TEST] DHCP: PASS\n",
+        b"[NET TEST] tcp_nonblock: PASS\n",
         b"[NET TEST] sock_eintr: PASS\n",
         b"[NET TEST] accept_ready\n",
         b"[NET TEST] sock_accept_eintr: PASS\n",
@@ -1138,7 +1142,7 @@ class NetworkSuiteTests(unittest.TestCase):
         b"wget: download timed out\n",
         b"[NET TEST] wget_https: PASS\n",
         b"[NET TEST] wget_stalled: PASS\n",
-        b"[NET TEST] RESULT: 12 passed, 0 failed\n",
+        b"[NET TEST] RESULT: 13 passed, 0 failed\n",
     ]
 
     # The guest reported the shutdown case as failed (the service timed

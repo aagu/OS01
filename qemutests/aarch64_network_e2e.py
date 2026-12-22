@@ -61,6 +61,7 @@ REQUIRED_NETTEST_CASES = (
     "UDP",
     "DNS",
     "TCP",
+    "tcp_nonblock",
     "shutdown",
     "wget",
     "socket_exit",
@@ -248,7 +249,7 @@ def validate_serial(text: str, case_name: str) -> list[str]:
     dhcp_idx = _first(lines, lambda ln: ln.strip() == "[NET TEST] DHCP: PASS")
     result_idx = _first(
         lines,
-        lambda ln: ln.strip() == "[NET TEST] RESULT: 11 passed, 0 failed",
+        lambda ln: ln.strip() == "[NET TEST] RESULT: 12 passed, 0 failed",
     )
     any_result_idx = _first(
         lines,
@@ -257,7 +258,7 @@ def validate_serial(text: str, case_name: str) -> list[str]:
     if dhcp_idx is None:
         errors.append("missing '[NET TEST] DHCP: PASS'")
     if result_idx is None:
-        errors.append("missing '[NET TEST] RESULT: 11 passed, 0 failed'")
+        errors.append("missing '[NET TEST] RESULT: 12 passed, 0 failed'")
 
     end_idx = result_idx if result_idx is not None else any_result_idx
     if dhcp_idx is not None and end_idx is not None:

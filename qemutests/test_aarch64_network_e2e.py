@@ -63,6 +63,7 @@ NETTEST_ALL_PASS = "\n".join([
     "[NET TEST] UDP: PASS",
     "[NET TEST] DNS: PASS",
     "[NET TEST] TCP: PASS",
+    "[NET TEST] tcp_nonblock: PASS",
     "[NET TEST] shutdown: PASS",
     "[NET TEST] wget: PASS",
     "[NET TEST] socket_exit: PASS",
@@ -73,7 +74,7 @@ NETTEST_ALL_PASS = "\n".join([
     "Connecting to 10.0.2.2:18081 (10.0.2.2:18081)",
     "wget: download timed out",
     "[NET TEST] wget_stalled: PASS",
-    "[NET TEST] RESULT: 11 passed, 0 failed",
+    "[NET TEST] RESULT: 12 passed, 0 failed",
     "nettest-exit=0",
     "",
 ])
@@ -138,12 +139,12 @@ class Aarch64NetworkE2ETests(unittest.TestCase):
         text = _up_irq_serial().replace(
             "[NET TEST] DNS: PASS", "[NET TEST] DNS: FAIL"
         ).replace(
-            "[NET TEST] RESULT: 11 passed, 0 failed",
+            "[NET TEST] RESULT: 12 passed, 0 failed",
             "[NET TEST] RESULT: 10 passed, 1 failed",
         ).replace("nettest-exit=0", "nettest-exit=1")
         errors = runner.validate_run(text, "up-irq", GOOD_HOST)
         self.assertTrue(any("DNS: PASS" in e for e in errors))
-        self.assertTrue(any("11 passed, 0 failed" in e for e in errors))
+        self.assertTrue(any("12 passed, 0 failed" in e for e in errors))
         self.assertTrue(any("nettest-exit=1" in e for e in errors))
 
     def test_missing_download_timed_out_fails(self):

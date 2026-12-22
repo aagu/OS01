@@ -586,7 +586,18 @@ AARCH64_USB_BOOT_CASE ?= all
 $(eval $(call _aarch64_case_standalone_test,test-aarch64-usb-boot,qemutests/aarch64_usb_boot.py,AARCH64_USB_BOOT_CASE))
 
 AARCH64_NET_E2E_CASE ?= all
-$(eval $(call _aarch64_case_standalone_test,test-aarch64-network,qemutests/aarch64_network_e2e.py,AARCH64_NET_E2E_CASE))
+.PHONY: test-aarch64-network
+test-aarch64-network:
+	$(call require_aarch64)
+	$(call require_capability,uefi)
+	$(MAKE) --no-print-directory IMAGE_SET=test-driver image
+	python3 qemutests/aarch64_network_e2e.py \
+	  --case "$(AARCH64_NET_E2E_CASE)" \
+	  --timeout 120 \
+	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
+	  --image "$(BUILD_DIR)/image/sets/test-driver/disk.img" \
+	  --qemu "$(AARCH64_QEMU)" \
+	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
 
 .PHONY: test-aarch64-wm test-aarch64-terminal-wm
 test-aarch64-wm:

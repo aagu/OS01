@@ -97,6 +97,7 @@ typedef struct socket {
     int          state;        // UNCONNECTED/CONNECTED/LISTENING/CLOSED
     int          bound;        // 1 if bind() was called
     int          nonblock;     // O_NONBLOCK requested (also mirrored in netconn)
+    int          so_error;     // pending socket error (positive errno, cleared on SO_ERROR)
     volatile int rx_pending;   // data available (netconn callback RCVPLUS)
     spinlock_T   lock;
     list_t       poll_list;    // poll_wait_entry_t chain

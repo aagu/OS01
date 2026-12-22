@@ -1019,6 +1019,7 @@ def test_network(tester):
         # and this run's RESULT summary.
         result_at = output.find("[NET TEST] RESULT:")
         required_markers = (
+            "[NET TEST] tcp_nonblock: PASS",
             "[NET TEST] shutdown: PASS",
             "[NET TEST] sock_eintr: PASS",
             "[NET TEST] sock_accept_eintr: PASS",
@@ -1045,10 +1046,10 @@ def test_network(tester):
         if failed:
             print(f"FAIL: network regression: {passed} passed, {failed} failed")
             return False
-        if passed != 12:
+        if passed != 13:
             print(f"FAIL: network regression: {passed} passed, {failed} failed")
             return False
-        print("PASS: DHCP, UDP, DNS, TCP, shutdown, wget, socket_exit, "
+        print("PASS: DHCP, UDP, DNS, TCP, tcp_nonblock, shutdown, wget, socket_exit, "
               "sock_eintr, sock_accept_eintr, sock_masked, wget_https, "
               "and wget_stalled")
         return True

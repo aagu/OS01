@@ -20,6 +20,39 @@
 #include "lwip/ip_addr.h"   // ip4_addr_set_u32
 #endif
 
+static int lwip_err_to_errno(err_t err, int connecting)
+{
+    if (err == ERR_OK) return 0;
+#ifdef ERR_RST
+    if (err == ERR_RST) return connecting ? ECONNREFUSED : ECONNRESET;
+#endif
+#ifdef ERR_TIMEOUT
+    if (err == ERR_TIMEOUT) return ETIMEDOUT;
+#endif
+#ifdef ERR_ABRT
+    if (err == ERR_ABRT) return connecting ? ECONNABORTED : ECONNRESET;
+#endif
+#ifdef ERR_CLSD
+    if (err == ERR_CLSD) return ECONNRESET;
+#endif
+#ifdef ERR_CONN
+    if (err == ERR_CONN) return ENOTCONN;
+#endif
+#ifdef ERR_RTE
+    if (err == ERR_RTE) return ENETUNREACH;
+#endif
+#ifdef ERR_MEM
+    if (err == ERR_MEM) return ENOMEM;
+#endif
+#ifdef ERR_ALREADY
+    if (err == ERR_ALREADY) return EALREADY;
+#endif
+#ifdef ERR_ISCONN
+    if (err == ERR_ISCONN) return EISCONN;
+#endif
+    return connecting ? ECONNREFUSED : EIO;
+}
+
 // ── netconn event callback ─────────────────────────────────────
 // lwIP invokes this when a netconn event occurs (data arrived,
 // send space freed, error).  We use RCVPLUS to set rx_pending and
@@ -49,18 +82,30 @@ static void socket_netconn_cb(struct netconn *conn, enum netconn_evt evt, u16_t 
 #endif
     socket_t *s = (socket_t *)arg;
 
+    err_t nerr = ERR_OK;
+#ifndef OS01_HOST_TEST
+    if (evt == NETCONN_EVT_ERROR)
+        nerr = netconn_err(conn);
+#endif
+
     uint64_t flags = spin_lock_irqsave(&s->lock);
     if (evt == NETCONN_EVT_RCVPLUS) {
         s->rx_pending++;
     } else if (evt == NETCONN_EVT_RCVMINUS && s->rx_pending > 0) {
         s->rx_pending--;
     } else if (evt == NETCONN_EVT_ERROR) {
-        if (s->state == SOCK_CONNECTING) {
+        int was_connecting = (s->state == SOCK_CONNECTING);
+        int mapped = lwip_err_to_errno(nerr, was_connecting);
+        if (was_connecting) {
+            s->so_error = mapped ? mapped : ECONNREFUSED;
             s->state = SOCK_CLOSED;
         } else {
+            if (mapped != 0)
+                s->so_error = mapped;
             s->rx_pending = 1;
         }
     } else if (evt == NETCONN_EVT_SENDPLUS && s->state == SOCK_CONNECTING) {
+        s->so_error = 0;
         s->state = SOCK_CONNECTED;
     }
 
@@ -99,6 +144,7 @@ socket_t *socket_alloc(int domain, int type, int protocol)
     s->state    = SOCK_UNCONNECTED;
     s->bound    = 0;
     s->nonblock = 0;
+    s->so_error = 0;
     s->rx_pending = 0;
     s->rx_nb = NULL;
     s->rx_off = 0;
@@ -186,14 +232,33 @@ int64_t do_connect(int fd, uint32_t ip, uint16_t port)
 
     ip_addr_t addr;
     ip4_addr_set_u32(&addr, ip);
-    if (s->nonblock) {
-        s->state = SOCK_CONNECTING;
-    }
     if (signal_pending_fatal()) return -EINTR;
+
+    uint64_t flags = spin_lock_irqsave(&s->lock);
+    int prev_state = s->state;
+    if (s->type == SOCK_STREAM) {
+        if (prev_state == SOCK_CONNECTED) {
+            spin_unlock_irqrestore(&s->lock, flags);
+            return -EISCONN;
+        }
+        if (prev_state == SOCK_CONNECTING) {
+            spin_unlock_irqrestore(&s->lock, flags);
+            return -EALREADY;
+        }
+        if (s->nonblock) {
+            s->state = SOCK_CONNECTING;
+            s->so_error = 0;
+        }
+    }
+    spin_unlock_irqrestore(&s->lock, flags);
+
     err_t err = netconn_connect((struct netconn *)s->conn, &addr, port);
     if (signal_pending_fatal()) return -EINTR;
     if (err == ERR_OK) {
+        flags = spin_lock_irqsave(&s->lock);
         s->state = SOCK_CONNECTED;
+        s->so_error = 0;
+        spin_unlock_irqrestore(&s->lock, flags);
         return 0;
     }
 #if defined(OS01_HOST_TEST)
@@ -202,15 +267,21 @@ int64_t do_connect(int fd, uint32_t ip, uint16_t port)
     if (err == ERR_INPROGRESS || err == ERR_WOULDBLOCK) {
 #endif
         if (s->nonblock) {
-            s->state = SOCK_CONNECTING;
+            // Do not overwrite s->state: tcpip_thread may already have
+            // transitioned it to SOCK_CONNECTED or SOCK_CLOSED via callback.
             return -EINPROGRESS;
         }
-        s->state = SOCK_UNCONNECTED;
+        flags = spin_lock_irqsave(&s->lock);
+        if (s->state == SOCK_CONNECTING)
+            s->state = SOCK_UNCONNECTED;
+        spin_unlock_irqrestore(&s->lock, flags);
         return -ECONNREFUSED;
     }
-    s->state = SOCK_UNCONNECTED;
-    if (err == ERR_TIMEOUT) return -ETIMEDOUT;
-    return -ECONNREFUSED;
+    flags = spin_lock_irqsave(&s->lock);
+    if (s->state == SOCK_CONNECTING)
+        s->state = SOCK_UNCONNECTED;
+    spin_unlock_irqrestore(&s->lock, flags);
+    return -lwip_err_to_errno(err, 1);
 }
 
 // ── SYS_sendto — send data (and optionally specify dest) ─────
@@ -437,6 +508,7 @@ int64_t do_accept(int fd, uint32_t *out_ip, uint16_t *out_port)
     new_sock->state    = SOCK_CONNECTED;
     new_sock->bound    = 0;
     new_sock->nonblock = 0;
+    new_sock->so_error = 0;
     new_sock->rx_pending = 0;
     new_sock->rx_nb = NULL;
     new_sock->rx_off = 0;
@@ -562,8 +634,30 @@ int64_t do_getsockopt(int fd, int level, int optname,
 {
     socket_t *s = socket_get(fd);
     if (!s) return -EBADF;
-    (void)level; (void)optname; (void)optval; (void)optlen;
-    return 0;
+    if (!optval || !optlen) return -EFAULT;
+
+    if (level == SOL_SOCKET && optname == SO_ERROR) {
+        if (*optlen < sizeof(int))
+            return -EINVAL;
+        int err = 0;
+        uint64_t flags = spin_lock_irqsave(&s->lock);
+        err = s->so_error;
+        s->so_error = 0;
+        int connecting = (s->state == SOCK_CONNECTING);
+        spin_unlock_irqrestore(&s->lock, flags);
+#ifndef OS01_HOST_TEST
+        if (err == 0 && s->conn) {
+            err = lwip_err_to_errno(netconn_err((struct netconn *)s->conn),
+                                    connecting);
+        }
+#else
+        (void)connecting;
+#endif
+        memcpy(optval, &err, sizeof(err));
+        *optlen = (uint32_t)sizeof(err);
+        return 0;
+    }
+    return -ENOPROTOOPT;
 }
 
 // ── SYS_shutdown — half-close the connection ─────────────────
