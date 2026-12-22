@@ -19,6 +19,7 @@
 | **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 0 | —（`VER-1`–`VER-5`、`DUP-21` 全部闭环） |
 | **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 0 | — |
 | **专题（USB 热插拔）** | [USB 热插拔完整支持](#usb-热插拔完整支持里程碑与任务拆解) | 5 | 里程碑 M1–M5（`USBHP-1`–`USBHP-5`：垂直切片，每里程碑独立方案、改造与验收） |
+| **专题（curl）** | [curl 移植](#curl-移植) | 6 | `CURL-1`–`CURL-6`，双架构 HTTP/HTTPS 客户端 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：聚焦 **主线 A（可验证双架构参考内核）** 与 **主线 B（垂直整合极简图形工作台）** 双轨并进；原有 P1–P5 遗留项按需服务于两条主线，不盲目扩张通用 Linux 兼容清单。
@@ -138,9 +139,24 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 | FIFO 命名管道 | `S_IFIFO` 语义 + mkfifo（当前仅有 pipe 的合成 stat，无 mkfifo） |
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符（控制终端与前台进程组语义已具备，无需重做） |
 | /proc 完善 | **剩余**：`/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime；`cmdline` 完全缺失。**相邻但不属本项**：per-open 的 `/proc/<pid>/maps` 快照、`/proc/platform` 与 `/proc/boot_id`（平台/启动标识而非 per-pid 内容） |
-| HTTPS/TLS | **剩余**：aarch64 网络套件不启用 HTTPS 用例（矩阵维持 11 项）；`libmbedtls.a` 仍未链接，`ospkg` 只复用其 SHA-256（不含握手） |
+| HTTPS/TLS | aarch64 网络套件的 HTTPS 用例仍待接入。curl 的 TLS 后端、证书校验和镜像验收见 [curl 移植](#curl-移植) 的 `CURL-5`、`CURL-6`。 |
 | AF_UNIX/socketpair | **剩余**：抽象地址、数据报（`SOCK_DGRAM`）待后续按需补齐 |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决。**相邻但不覆盖本项**：OS01 原生包管理路线 `ospkg`（static-PIE 客户端）已闭环，但走自有索引与包格式，**不等价于** apk 仓库兼容 |
+
+## curl 移植
+
+首版以 curl 8.24.0 为基线，为 `x86_64-clang` 和 `aarch64-clang` 交付 static PIE `/bin/curl`，支持 IPv4、HTTP/1.1 和默认校验证书的 HTTPS。配方放在 `os01-packages`，主仓负责锁定产物和镜像集成。可配置 DNS、异步 DNS、HTTP/2、HTTP/3、SFTP 和压缩支持留待后续评估。
+
+| 编号 | 任务 | 前置 | 独立验收标准 |
+|------|------|------|--------------|
+| **CURL-1** | 补齐 IPv4 非阻塞 TCP 连接语义，提供 `getsockopt(SOL_SOCKET, SO_ERROR)` | 现有 lwIP socket 和 `poll()` | 双架构 syscall E2E 用独立探针覆盖连接成功、拒绝和等待超时。成功后 `SO_ERROR` 返回 0，拒绝连接返回 `ECONNREFUSED`，等待超时在约定时限内结束。 |
+| **CURL-2** | 验证首版使用的同步 IPv4 解析路径，复用 libc `getaddrinfo()` | 现有 UDP 和 QEMU 网络 | 双架构 QEMU 用受控 DNS 服务验证 IPv4 字面量、域名 A 记录、域名不存在和无应答超时。探针直接调用 libc。 |
+| **CURL-3** | 在 `os01-packages` 新增 curl 配方，用最小 SDK 交叉构建 HTTP/1.1 CLI | 最小 SDK。网络验收依赖 `CURL-1`、`CURL-2` | 双架构产出无 `PT_INTERP` 的 static PIE 候选，QEMU 中 `curl --version` 可运行。通过测试镜像使用候选产物，对本地 HTTP 服务验证 IP 与域名下载、`-L` 重定向、拒绝连接和连接超时。 |
+| **CURL-4** | 给配方构建提供同架构、按摘要锁定的目标依赖，并将依赖摘要纳入缓存键 | 现有 SDK 和包缓存 | 用现有 `mbedtls-dev` 双架构产物验证依赖注入。固定输入可重复命中缓存，更新依赖摘要会重建，缺失或架构不匹配时构建失败。 |
+| **CURL-5** | 补齐 mbedTLS 客户端配置，接入 PSA Crypto、OS01 系统熵源和文件式 PEM CA 加载 | 现有 mbedTLS 配方、`getrandom()` 和 RTC | 双架构最小 TLS 客户端使用目标归档链接，在 QEMU 读取有效实时时钟和测试 CA 文件，对本地 TLS 1.2 服务完成证书及主机名校验。未知 CA 和主机名不匹配时握手失败。 |
+| **CURL-6** | 启用 curl 的 mbedTLS 后端，适配 OS01 单归档链接，锁定产物并将 `/bin/curl` 和默认 CA bundle 纳入镜像 | `CURL-3`、`CURL-4`、`CURL-5` | 双架构从常规镜像运行 `/bin/curl`。`curl --version` 显示 HTTPS 和 mbedTLS，HTTP 回归通过，默认 CA 路径与 `--cacert` 均能加载信任根。受控 HTTPS 用例覆盖可信证书成功以及未知 CA、过期证书、主机名不匹配失败。 |
+
+`CURL-1`、`CURL-2`、`CURL-4`、`CURL-5` 可各自实现和验收。`CURL-3` 可先验证构建产物，待 socket 和 DNS 验收后完成 HTTP 回归。`CURL-6` 在 HTTP、目标依赖和 TLS 三项验收通过后接入镜像。
 
 ## 其他 OS 设计借鉴
 
