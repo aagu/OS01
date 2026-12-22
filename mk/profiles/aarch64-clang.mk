@@ -328,11 +328,11 @@ STAGING_DIR := $(BUILD_DIR)/staging
 
 # Sysroot stage set (2026-11-18 userland capability; libgfx/gui added
 # 2026-11-27): the aarch64 sysroot stages kernel-headers, libc (libc.a +
-# libk.a), libgfx/libgui, mbedTLS/zstd/lz4/sqlite3 external package outputs
+# libk.a), libgfx/libgui, mbedTLS/zstd/lz4/zlib/sqlite3 external package outputs
 # and the compat stubs. SYSROOT_ARCH selects the libc cross-arch for the
 # staging sub-make.
 SYSROOT_ARCH   := aarch64
-SYSROOT_STAGES := kernel-headers libc libgfx libwm gui mbedtls zstd lz4 sqlite3 compat-libs
+SYSROOT_STAGES := kernel-headers libc libgfx libwm gui mbedtls zstd lz4 zlib sqlite3 compat-libs
 
 # ── aarch64 compiler / QEMU settings (retained from the legacy Makefile) ──
 # This profile does NOT include mk/toolchains/clang.mk — that is the x86

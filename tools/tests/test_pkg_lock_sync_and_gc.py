@@ -263,6 +263,119 @@ class Phase2Tests(unittest.TestCase):
             self.assertEqual(updated["targets"]["x86_64-clang"]["packages"]["dte"]["outputs"]["dte"]["digest"], new_dte_digest)
             self.assertEqual(updated["targets"]["x86_64-clang"]["packages"]["zstd"]["outputs"]["zstd"]["digest"], zstd_digest)
 
+    def test_lock_sync_adds_new_external_package_when_requested(self) -> None:
+        sdk_sha = "1" * 64
+        libc_digest = "2" * 64
+        zlib_dev_digest = "5" * 64
+        zlib_host_digest = "6" * 64
+        libc_fp = compute_output_fingerprint(
+            {
+                "package": "libc",
+                "name": "libc-dev",
+                "version": "0.1.0",
+                "revision": 1,
+                "source": "native",
+                "recipe_digest": "a" * 64,
+                "source_digest": "b" * 64,
+                "sdk_sha256": sdk_sha,
+                "target": "x86_64-unknown-none",
+                "abi": "x86_64-sysv",
+                "platform": "x86_64-uefi",
+                "variant": "normal",
+                "mode": "release",
+            },
+            [],
+        )
+        with tempfile.TemporaryDirectory() as td, _MockGCS() as gcs:
+            tmp = Path(td)
+            policy = tmp / "release-policy.json"
+            policy.write_text(json.dumps({"store": {"url": gcs.url}}), encoding="utf-8")
+            lock_path = tmp / "packages.lock"
+            lock_doc = {
+                "format": 2,
+                "targets": {
+                    "x86_64-clang": {
+                        "arch": "x86_64",
+                        "platform": "x86_64-uefi",
+                        "abi": "x86_64-sysv",
+                        "target": "x86_64-unknown-none",
+                        "variant": "normal",
+                        "mode": "release",
+                        "channel": "local",
+                        "snapshot": "local-test",
+                        "recipes_commit": "a" * 40,
+                        "sdk_sha256": sdk_sha,
+                        "packages": {
+                            "libc": {
+                                "source": "native",
+                                "version": "0.1.0",
+                                "revision": 1,
+                                "recipe_path": "packages/libc",
+                                "recipe_digest": "a" * 64,
+                                "source_digest": "b" * 64,
+                                "outputs": {
+                                    "libc-dev": {
+                                        "domain": "target",
+                                        "digest": libc_digest,
+                                        "size": 100,
+                                        "fingerprint": libc_fp,
+                                        "build_edges": [],
+                                        "build_inputs": [],
+                                        "runtime_edges": [],
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+            lock_path.write_text(json.dumps(lock_doc), encoding="utf-8")
+            latest = {
+                "format": 1,
+                "profile": "x86_64-clang",
+                "sdk_sha256": sdk_sha,
+                "packages": {
+                    "zlib": {
+                        "version": "1.4",
+                        "revision": 1,
+                        "recipe_commit": "c" * 40,
+                        "recipe_digest": "d" * 64,
+                        "source_digest": "e" * 64,
+                        "outputs": {
+                            "zlib-dev": {
+                                "domain": "target",
+                                "requires": ["libc-dev"],
+                                "digest": zlib_dev_digest,
+                                "size": 250000,
+                            },
+                            "zlib-host": {
+                                "domain": "host",
+                                "requires": [],
+                                "digest": zlib_host_digest,
+                                "size": 255000,
+                            },
+                        },
+                    }
+                },
+            }
+            gcs.put_obj("pkg-cache/latest/x86_64-clang.json", json.dumps(latest).encode("utf-8"), "2026-12-21T00:00:00Z")
+
+            res = lock_sync.sync_lock(
+                lock_path=lock_path,
+                policy_path=policy,
+                packages=["zlib"],
+                base_url=gcs.url,
+            )
+            self.assertEqual(res["changes"], {"x86_64-clang": ["zlib"]})
+            updated = json.loads(lock_path.read_text(encoding="utf-8"))
+            zlib_pkg = updated["targets"]["x86_64-clang"]["packages"]["zlib"]
+            self.assertEqual(zlib_pkg["source"], "external")
+            self.assertEqual(zlib_pkg["version"], "1.4")
+            self.assertEqual(zlib_pkg["outputs"]["zlib-dev"]["digest"], zlib_dev_digest)
+            self.assertEqual(zlib_pkg["outputs"]["zlib-dev"]["build_edges"], ["libc-dev"])
+            self.assertEqual(zlib_pkg["outputs"]["zlib-dev"]["build_inputs"][0]["name"], "libc-dev")
+            self.assertEqual(zlib_pkg["outputs"]["zlib-host"]["domain"], "host")
+
     def test_pkg_cache_gc_never_retires_referenced_or_unchanged_objects(self) -> None:
         now = dt.datetime(2026, 12, 21, 12, 0, 0, tzinfo=dt.timezone.utc)
         old_ts = (now - dt.timedelta(days=60)).strftime("%Y-%m-%dT%H:%M:%SZ")

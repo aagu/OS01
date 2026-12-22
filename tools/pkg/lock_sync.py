@@ -53,6 +53,7 @@ def sync_lock(
     profiles: list[str] | None = None,
     packages: list[str] | None = None,
     sync_sdk: bool = False,
+    add_missing: bool = False,
     base_url: str | None = None,
     prefix: str = "pkg-cache",
     dry_run: bool = False,
@@ -111,6 +112,51 @@ def sync_lock(
                 if isinstance(rec.get("recipe_commit"), str) and len(rec["recipe_commit"]) == 40:
                     target_entry["recipes_commit"] = rec["recipe_commit"]
 
+        # Bootstrap newly added external packages from latest/<profile>.json when
+        # explicitly requested via --packages or --add-missing.
+        new_candidates = (
+            sorted(selected_pkgs - set(pkg_map.keys()))
+            if selected_pkgs is not None
+            else (sorted(set(latest_pkgs.keys()) - set(pkg_map.keys())) if add_missing else [])
+        )
+        for pkg_name in new_candidates:
+            rec = latest_pkgs.get(pkg_name)
+            if not isinstance(rec, dict):
+                continue
+            rec_outputs = rec.get("outputs")
+            if not isinstance(rec_outputs, dict) or not rec_outputs:
+                continue
+            outputs_map: dict[str, Any] = {}
+            for out_name, rec_out in sorted(rec_outputs.items()):
+                if not isinstance(rec_out, dict):
+                    continue
+                domain = rec_out.get("domain") or ("host" if out_name.endswith("-host") else "target")
+                requires = [r for r in (rec_out.get("requires") or []) if isinstance(r, str)]
+                outputs_map[out_name] = {
+                    "build_edges": requires,
+                    "build_inputs": [],
+                    "digest": rec_out["digest"],
+                    "domain": domain,
+                    "fingerprint": "",
+                    "runtime_edges": [],
+                    "size": rec_out["size"],
+                }
+            if not outputs_map:
+                continue
+            pkg_map[pkg_name] = {
+                "outputs": outputs_map,
+                "publish": False,
+                "recipe_digest": rec["recipe_digest"],
+                "recipe_path": f"packages/{pkg_name}",
+                "revision": rec["revision"],
+                "source": "external",
+                "source_digest": rec["source_digest"],
+                "version": rec["version"],
+            }
+            target_changes.append(pkg_name)
+            if isinstance(rec.get("recipe_commit"), str) and len(rec["recipe_commit"]) == 40:
+                target_entry["recipes_commit"] = rec["recipe_commit"]
+
         # Recompute output fingerprints and build_inputs across the target graph
         # so native deps (e.g. libc-dev) and downstream external packages stay
         # consistent with plan.py after any sdk_sha256 or package update.
@@ -166,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", action="append", default=None, help="Limit sync to profile(s)")
     parser.add_argument("--packages", default="", help="Comma or space separated external packages to sync")
     parser.add_argument("--sync-sdk", action="store_true", help="Also sync target sdk_sha256 from latest pointer")
+    parser.add_argument("--add-missing", action="store_true", help="Also add external packages present in latest pointer but missing from lock")
     parser.add_argument("--base-url", default=None, help="Override GCS store URL (for testing)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
@@ -178,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
             profiles=args.profile,
             packages=pkgs,
             sync_sdk=args.sync_sdk,
+            add_missing=args.add_missing,
             base_url=args.base_url,
             dry_run=args.dry_run,
         )

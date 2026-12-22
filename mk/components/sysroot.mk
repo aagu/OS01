@@ -25,7 +25,7 @@ sysroot-sdk-stamps: $(SDK_INSTALL_STAMPS)
 # mbedTLS yet) and must name the libc cross-arch (libc/Makefile derives
 # HOSTARCH from the ARCH command line).
 SYSROOT_ARCH   ?= x86_64
-SYSROOT_STAGES ?= kernel-headers libc libgfx libwm gui mbedtls zstd lz4 sqlite3 compat-libs
+SYSROOT_STAGES ?= kernel-headers libc libgfx libwm gui mbedtls zstd lz4 zlib sqlite3 compat-libs
 SYSROOT_STAMP_PREREQS := $(foreach s,$(SYSROOT_STAGES),$(STAMPS_DIR)/$(s)-install.stamp)
 
 # ── Content-gated staging stamps (R1) ─────────────────────────────
@@ -148,7 +148,7 @@ $(STAMPS_DIR)/gui-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
 	} | sha256sum | cut -d' ' -f1 ); \
 	$(call staging_stamp_tail,gui,libgui,install,)
 
-# ── mbedTLS / zstd / lz4 adapters: locked external target outputs ──
+# ── mbedTLS / zstd / lz4 / zlib adapters: locked external target outputs ──
 # Target libraries and headers are imported from the materialized external
 # package stages.  Host outputs are never used here: the lock records the
 # target/host domain and P rejects swapped outputs.
@@ -181,6 +181,9 @@ $(STAMPS_DIR)/zstd-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_D
 
 $(STAMPS_DIR)/lz4-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/lz4.stamp FORCE
 	$(call import_locked_stage,lz4,lz4-dev,liblz4.a)
+
+$(STAMPS_DIR)/zlib-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(PKG_STAMP_DIR)/zlib.stamp FORCE
+	$(call import_locked_stage,zlib,zlib-dev,libz.a)
 
 
 # ── sqlite3 adapter (v3.55.0): locked external package ─────────

@@ -16,7 +16,7 @@ SDK_MACHINE = {
     "x86_64-clang": ("x86_64-unknown-none", "x86_64-sysv", "x86_64", "Advanced Micro Devices X86-64"),
     "aarch64-clang": ("aarch64-none-elf", "aarch64-aapcs", "aarch64", "AArch64"),
 }
-FORBIDDEN = ("libgui", "libgfx", "libwm", "sqlite", "mbedtls", "zstd", "lz4", "dropbear", "doom", "tinycc", "busybox")
+FORBIDDEN = ("libgui", "libgfx", "libwm", "sqlite", "mbedtls", "zstd", "lz4", "zlib", "dropbear", "doom", "tinycc", "busybox")
 
 
 def _sha256(path: Path) -> str:
