@@ -83,11 +83,16 @@ def validate_host_selection(root: Path, scope: str | None, binaries: str | None)
                     )
                     continue
                 missing_pkg = False
-                for target_entry in targets.values():
-                    pkg = (target_entry.get("packages") or {}).get(pkg_name)
-                    if not isinstance(pkg, dict) or pkg.get("source") != "external":
+                if lock_doc.get("format") == 3:
+                    pkg = (lock_doc.get("packages") or {}).get(pkg_name)
+                    if not isinstance(pkg, dict) or not isinstance(pkg.get("version"), str):
                         missing_pkg = True
-                        break
+                else:
+                    for target_entry in targets.values():
+                        pkg = (target_entry.get("packages") or {}).get(pkg_name)
+                        if not isinstance(pkg, dict) or pkg.get("source") != "external":
+                            missing_pkg = True
+                            break
                 if missing_pkg or not targets:
                     errors.append(
                         f"selected test '{tid}' (scope={escope}) requires external package '{pkg_name}' "

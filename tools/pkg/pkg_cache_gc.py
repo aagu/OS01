@@ -138,11 +138,36 @@ def gc_pkg_cache(
     cutoff = now_utc - dt.timedelta(days=grace_days)
     clean = prefix.strip("/")
 
-    # 1. Collect all active lock output digests and profiles.
+    # 1. Collect all active lock output digests, by-key refs, and profiles.
     active_digests: set[str] = set()
+    latest_by_keys: set[str] = set()
     profiles: set[str] = set()
     for lp in lock_paths:
         lock = json.loads(lp.read_text(encoding="utf-8"))
+        if lock.get("format") == 3:
+            ext_pkgs = lock.get("packages") or {}
+            for profile in (lock.get("targets") or {}).keys():
+                profiles.add(profile)
+                for pkg_name, spec in ext_pkgs.items():
+                    ver = spec.get("version") if isinstance(spec, dict) else None
+                    if not isinstance(ver, str) or not ver:
+                        continue
+                    ver_doc = _download_json(
+                        api_root=api_root,
+                        bucket=resolved_bucket,
+                        name=f"{clean}/by-version/{profile}/{pkg_name}/{ver}.json",
+                        token=auth_token,
+                    )
+                    if not isinstance(ver_doc, dict):
+                        continue
+                    ik = ver_doc.get("input_key")
+                    if isinstance(ik, str) and ik:
+                        latest_by_keys.add(f"{clean}/by-key/{profile}/{pkg_name}/{ik}.json")
+                    for out_meta in (ver_doc.get("outputs") or {}).values():
+                        d = out_meta.get("digest") if isinstance(out_meta, dict) else None
+                        if isinstance(d, str) and len(d) == 64:
+                            active_digests.add(d)
+            continue
         for profile, target_entry in (lock.get("targets") or {}).items():
             profiles.add(profile)
             for pkg_entry in (target_entry.get("packages") or {}).values():
@@ -154,7 +179,6 @@ def gc_pkg_cache(
                         active_digests.add(d)
 
     # 2. Collect latest pointer input_keys & digests.
-    latest_by_keys: set[str] = set()
     for profile in sorted(profiles):
         latest_doc = _download_json(
             api_root=api_root,

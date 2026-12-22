@@ -120,79 +120,7 @@ jobs:
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
 
-      - name: Fetch pkg-cache latest pointer and write candidate manifest
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, os, urllib.request
-          from pathlib import Path
-
-          profile = os.environ["PROFILE"]
-          policy = json.loads(Path("config/ospkg/release-policy.json").read_text(encoding="utf-8"))
-          store_url = policy["store"]["url"].rstrip("/")
-          entry = json.loads(Path("config/packages.lock").read_text(encoding="utf-8"))["targets"][profile]
-
-          latest_url = f"{store_url}/pkg-cache/latest/{profile}.json"
-          with urllib.request.urlopen(latest_url, timeout=60) as resp:
-              latest = json.loads(resp.read().decode("utf-8"))
-
-          if latest.get("format") != 1 or latest.get("profile") != profile:
-              raise SystemExit(f"invalid pkg-cache latest pointer: {latest_url}")
-          for field in ("target", "abi", "platform", "sdk_sha256"):
-              if latest.get(field) != entry.get(field):
-                  raise SystemExit(
-                      f"pkg-cache latest {field} {latest.get(field)!r} does not match lock {entry.get(field)!r}"
-                  )
-
-          latest_pkgs = latest.get("packages") or {}
-          manifest_pkgs = {}
-          for name, locked in sorted(entry["packages"].items()):
-              if locked.get("source") != "external":
-                  continue
-              rec = latest_pkgs.get(name)
-              if not isinstance(rec, dict):
-                  raise SystemExit(f"missing external package {name!r} in {latest_url}")
-              for field in ("version", "revision", "recipe_digest", "source_digest"):
-                  if rec.get(field) != locked.get(field):
-                      raise SystemExit(
-                          f"external package {name}: pkg-cache {field} {rec.get(field)!r} != lock {locked.get(field)!r}"
-                      )
-              rec_outputs = rec.get("outputs") or {}
-              for out_name, out_locked in (locked.get("outputs") or {}).items():
-                  out_rec = rec_outputs.get(out_name)
-                  if not isinstance(out_rec, dict):
-                      raise SystemExit(f"external package {name}: missing output {out_name!r} in {latest_url}")
-                  if out_rec.get("digest") != out_locked.get("digest") or out_rec.get("size") != out_locked.get("size"):
-                      raise SystemExit(
-                          f"external package {name}:{out_name}: pkg-cache digest/size mismatch against lock"
-                      )
-              manifest_pkgs[name] = {
-                  "name": name,
-                  "version": rec["version"],
-                  "revision": rec["revision"],
-                  "recipe_digest": rec["recipe_digest"],
-                  "source_digest": rec["source_digest"],
-                  "license": rec["license"],
-              }
-
-          manifest = {
-              "format": 1,
-              "profile": profile,
-              "target": entry["target"],
-              "arch": entry["arch"],
-              "platform": entry["platform"],
-              "abi": entry["abi"],
-              "sdk_sha256": entry["sdk_sha256"],
-              "recipes_commit": entry["recipes_commit"],
-              "packages": manifest_pkgs,
-          }
-          out = Path("build") / profile / "p-candidate-manifest" / "candidate-manifest.json"
-          out.parent.mkdir(parents=True, exist_ok=True)
-          out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-          print(f"wrote candidate manifest from pkg-cache: {out} ({len(manifest_pkgs)} packages)")
-          PY
-
-      - name: Export SDK and verify it matches the locked digest
+      - name: Export SDK and verify target/ABI geometry
         run: |
           set -euo pipefail
           make pkg-sdk PROFILE="$PROFILE"
@@ -206,14 +134,24 @@ jobs:
               ("profile", profile),
               ("target", entry["target"]),
               ("abi", entry["abi"]),
-              ("archive_sha256", entry["sdk_sha256"]),
           ):
               if sdk.get(field) != expected:
                   raise SystemExit(
                       f"SDK {field} {sdk.get(field)!r} does not match lock {expected!r}"
                   )
-          print(f"sdk verified: {profile} sha256={entry['sdk_sha256']}")
+          print(f"sdk verified: {profile} sha256={sdk.get('archive_sha256')}")
           PY
+
+      - name: Resolve version-pinned lock via GCS pkg-cache/by-version/
+        run: |
+          set -euo pipefail
+          python3 tools/pkg/version_index.py resolve-release \
+            --lock config/packages.lock \
+            --policy config/ospkg/release-policy.json \
+            --profile "$PROFILE" \
+            --sdk-json "build/$PROFILE/pkg/sdk/sdk.json" \
+            --out-lock "build/$PROFILE/packages.lock.resolved" \
+            --out-manifest "build/$PROFILE/p-candidate-manifest/candidate-manifest.json"
 
       - name: Materialize external packages from GCS pkg-cache into O staging roots
         run: |
@@ -226,12 +164,20 @@ jobs:
           import json, os
           from pathlib import Path
           profile = os.environ["PROFILE"]
-          entry = json.loads(Path("config/packages.lock").read_text(encoding="utf-8"))["targets"][profile]
-          names = [
-              name
-              for name, locked in sorted(entry["packages"].items())
-              if locked.get("source") == "external" and locked.get("publish", True) is not False
-          ]
+          lock = json.loads(Path("config/packages.lock").read_text(encoding="utf-8"))
+          if lock.get("format") == 3:
+              names = [
+                  name
+                  for name, spec in sorted(lock["packages"].items())
+                  if spec.get("publish", True) is not False
+              ]
+          else:
+              entry = lock["targets"][profile]
+              names = [
+                  name
+                  for name, locked in sorted(entry["packages"].items())
+                  if locked.get("source") == "external" and locked.get("publish", True) is not False
+              ]
           print(" ".join(names))
           PY
           )"
@@ -255,7 +201,7 @@ jobs:
             PKG_FORMAT=2 REPO_OUT="build/$PROFILE/release-repo" pkg-repo
           python3 tools/pkg/auto_bump_revision.py check-and-bump \
             --repo "build/$PROFILE/release-repo" \
-            --lock config/packages.lock \
+            --lock "build/$PROFILE/packages.lock.resolved" \
             --profile "$PROFILE" \
             --policy config/ospkg/release-policy.json \
             --out "build/$PROFILE/bumped-revisions.json"
@@ -277,12 +223,12 @@ jobs:
           manifest="$(find "build/$PROFILE/p-candidate-manifest" -type f -name '*.json' -print -quit)"
           test -n "$manifest"
           cp "$manifest" "$bundle/candidate-manifest.json"
+          cp "build/$PROFILE/packages.lock.resolved" "$bundle/packages.lock.resolved"
           cp "build/$PROFILE/pkg/sdk/sdk.json" "$bundle/sdk.json"
-          python3 - "$bundle/sdk.json" > "$bundle/target.json" <<'PY'
+          python3 - "$bundle/packages.lock.resolved" > "$bundle/target.json" <<'PY'
           import json, os, sys
           profile = os.environ["PROFILE"]
-          sdk = json.load(open(sys.argv[1], encoding="utf-8"))
-          lock = json.load(open("config/packages.lock", encoding="utf-8"))["targets"][profile]
+          lock = json.load(open(sys.argv[1], encoding="utf-8"))["targets"][profile]
           print(json.dumps({
               "profile": profile,
               "target": lock["target"],
@@ -426,8 +372,19 @@ jobs:
           echo "resolved testing publish target: snapshot=$SNAPSHOT sequence=$SEQUENCE"
           echo "snapshot=$SNAPSHOT" >> "$GITHUB_OUTPUT"
           echo "testing_sequence=$SEQUENCE" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          merged = {"format": 2, "targets": {}}
+          for prof in ("x86_64-clang", "aarch64-clang"):
+              doc = json.loads(Path(f"build/bundles/{prof}/packages.lock.resolved").read_text(encoding="utf-8"))
+              merged["targets"][prof] = doc["targets"][prof]
+          Path("build/packages.lock.merged").write_text(
+              json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          PY
           python3 tools/pkg/auto_bump_revision.py apply-lock \
-            --lock config/packages.lock \
+            --lock build/packages.lock.merged \
             --bumps build/bundles/x86_64-clang/bumped-revisions.json \
             --bumps build/bundles/aarch64-clang/bumped-revisions.json \
             --out build/packages.lock.effective

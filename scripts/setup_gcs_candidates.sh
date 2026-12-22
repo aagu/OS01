@@ -23,7 +23,7 @@ if ! gcloud iam service-accounts describe "$CANDIDATES_SA" --project "$PROJECT_I
 fi
 
 CONDITION="expression=resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/pkg-cache/\") || resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/candidates/\"),title=pkg-cache-prefix-only,description=Restrict candidate uploads to gs://${BUCKET}/pkg-cache/ and legacy candidates/"
-LATEST_CONDITION="expression=resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/pkg-cache/latest/\"),title=pkg-cache-latest-only,description=Allow replacing mutable latest pointers under gs://${BUCKET}/pkg-cache/latest/"
+LATEST_CONDITION="expression=resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/pkg-cache/latest/\") || resource.name.startsWith(\"projects/_/buckets/${BUCKET}/objects/pkg-cache/by-version/\"),title=pkg-cache-mutable-pointers,description=Allow replacing mutable latest and by-version pointers under gs://${BUCKET}/pkg-cache/"
 
 # Least privilege: create + read (for 412 idempotency verification) under candidates/ only.
 # Deletion is intentionally excluded and handled exclusively by OS01's lock-aware GC job.

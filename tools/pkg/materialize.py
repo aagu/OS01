@@ -40,9 +40,14 @@ from tools.pkg.plan import (  # noqa: E402
     LockError,
     OfflineMissingError,
     PlanError,
+    is_version_lock,
     load_lock,
     package_workspace_state,
     resolve,
+)
+from tools.pkg.version_index import (  # noqa: E402
+    VersionIndexError,
+    resolve_version_record,
 )
 
 
@@ -279,8 +284,292 @@ def _validate_candidate(
     return candidate, tar_bytes
 
 
+def _validate_candidate_v3(
+    candidate_dir: Path,
+    *,
+    package: str,
+    pinned_version: str,
+    declared_outputs: dict[str, Any] | None,
+    target_entry: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, bytes]]:
+    manifest_path = candidate_dir / "candidate.json"
+    if not manifest_path.is_file():
+        raise MaterializeError(f"package builder produced no candidate.json: {manifest_path}")
+    try:
+        candidate = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise MaterializeError(f"cannot read candidate.json: {exc}") from exc
+    if candidate.get("name") != package:
+        raise MaterializeError(f"candidate package mismatch: expected {package}, got {candidate.get('name')!r}")
+    if candidate.get("version") != pinned_version:
+        raise MaterializeError(
+            f"candidate version mismatch for {package}: lock {pinned_version!r} != candidate {candidate.get('version')!r}"
+        )
+    if candidate.get("target") != target_entry["target"] or candidate.get("abi") != target_entry["abi"]:
+        raise MaterializeError(
+            f"candidate target/abi mismatch for {package}: expected {target_entry['target']}/{target_entry['abi']}, "
+            f"got {candidate.get('target')}/{candidate.get('abi')}"
+        )
+    staging_root = candidate_dir / "staging"
+    outputs = candidate.get("outputs")
+    if not isinstance(outputs, dict) or not outputs:
+        raise MaterializeError("candidate missing outputs object")
+    if declared_outputs:
+        locked_names = set(declared_outputs)
+        if set(outputs) != locked_names:
+            raise MaterializeError(
+                f"candidate outputs differ from lock for {package}: lock {sorted(locked_names)}, candidate {sorted(outputs)}"
+            )
+    tar_bytes: dict[str, bytes] = {}
+    for out_name, out_entry in outputs.items():
+        files = out_entry.get("files")
+        if not isinstance(files, list) or not files:
+            raise MaterializeError(f"candidate output {out_name} has no files")
+        tar = _build_output_tar(staging_root, out_name, files)
+        actual_digest = _sha256_bytes(tar)
+        declared_digest = out_entry.get("digest")
+        if actual_digest != declared_digest:
+            raise MaterializeError(
+                f"candidate output digest mismatch for {package}:{out_name}: declared {declared_digest}, "
+                f"computed {actual_digest}"
+            )
+        cand_domain = out_entry.get("domain", "target")
+        if declared_outputs and out_name in declared_outputs:
+            lock_domain = declared_outputs[out_name].get("domain", "target")
+            if cand_domain not in ("target", "host") or cand_domain != lock_domain:
+                raise MaterializeError(
+                    f"output domain mismatch for {package}:{out_name}: lock {lock_domain} != candidate {cand_domain}"
+                )
+        tar_bytes[out_name] = tar
+    return candidate, tar_bytes
+
+
+def _materialize_v3(args: argparse.Namespace, lock: dict[str, Any]) -> dict[str, Any]:
+    profile = args.profile
+    if profile not in lock["targets"]:
+        raise MaterializeError(f"lock has no target {profile!r}")
+    target_entry = lock["targets"][profile]
+    ext_pkgs = lock["packages"]
+    if args.package not in ext_pkgs:
+        raise MaterializeError(f"package {args.package!r} is not in format 3 version lock")
+    pkg_spec = ext_pkgs[args.package]
+    pinned_version = pkg_spec["version"]
+    declared_outputs = pkg_spec.get("outputs")
+    variant = args.variant or target_entry.get("variant", "normal")
+    mode = args.mode or target_entry.get("mode", "release")
+    cache = Cache(args.cache) if args.cache else Cache()
+    packages_dir = Path(args.packages_dir).resolve() if args.packages_dir else None
+
+    stage_dir = Path(args.stage_dir).resolve()
+    stage_dir.parent.mkdir(parents=True, exist_ok=True)
+    temp_stage = Path(tempfile.mkdtemp(prefix=f".{args.package}.stage.", dir=stage_dir.parent))
+    temp_build: Path | None = None
+    try:
+        result_outputs: dict[str, Any] = {}
+        recipe_commit = ""
+        recipe_digest = ""
+        revision = 1
+        override_meta = None
+        pointer_origin: str | None = None
+
+        prebuilt = None
+        cand_root = getattr(args, "candidate_dir", None)
+        if cand_root is not None:
+            cand_root = Path(cand_root).resolve()
+            if (cand_root / "candidate.json").is_file():
+                prebuilt = cand_root
+            elif cand_root.is_dir():
+                for probe in sorted(cand_root.rglob("candidate.json")):
+                    try:
+                        probe_doc = json.loads(probe.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    if isinstance(probe_doc, dict) and probe_doc.get("name") == args.package:
+                        prebuilt = probe.parent
+                        break
+            if prebuilt is None:
+                raise MaterializeError(
+                    f"candidate directory {cand_root} contains no candidate.json for {args.package!r}"
+                )
+
+        if prebuilt is not None:
+            candidate, tar_bytes = _validate_candidate_v3(
+                prebuilt,
+                package=args.package,
+                pinned_version=pinned_version,
+                declared_outputs=declared_outputs,
+                target_entry=target_entry,
+            )
+            recipe_commit = candidate.get("recipe_commit", "")
+            recipe_digest = candidate.get("recipe_digest", "")
+            revision = int(candidate.get("revision", 1))
+            for out_name, tar in sorted(tar_bytes.items()):
+                digest = _sha256_bytes(tar)
+                out_meta = candidate["outputs"][out_name]
+                out_context = _output_context(target_entry, variant, mode, out_meta)
+                cache.put(digest, tar, context=out_context)
+                _extract_output_tar(tar, temp_stage / out_name)
+                result_outputs[out_name] = {
+                    "digest": digest,
+                    "size": len(tar),
+                    "origin": "candidate",
+                }
+        elif packages_dir is not None:
+            if not (packages_dir / "build.py").is_file() or not (packages_dir / "packages" / args.package / "recipe.json").is_file():
+                raise MaterializeError(
+                    f"PACKAGES_DIR {packages_dir} does not contain build.py and packages/{args.package}/recipe.json"
+                )
+            if not args.sdk_json:
+                raise MaterializeError("building an external package requires --sdk-json")
+            sdk_path = Path(args.sdk_json).resolve()
+            if not sdk_path.is_file():
+                raise MaterializeError(f"SDK manifest not found: {sdk_path}; run make pkg-sdk first")
+            try:
+                sdk = json.loads(sdk_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise MaterializeError(f"cannot read SDK manifest: {exc}") from exc
+            if sdk.get("target") != target_entry["target"] or sdk.get("abi") != target_entry["abi"]:
+                raise MaterializeError(
+                    f"SDK target/abi mismatch: lock {target_entry['target']}/{target_entry['abi']}, "
+                    f"SDK {sdk.get('target')}/{sdk.get('abi')}"
+                )
+            temp_build = Path(tempfile.mkdtemp(prefix=f".{args.package}.pbuild.", dir=stage_dir.parent))
+            candidate_dir = temp_build / "candidate"
+            cmd = [
+                sys.executable,
+                str(packages_dir / "build.py"),
+                "--sdk",
+                str(sdk_path),
+                "--package",
+                args.package,
+                "--packages-root",
+                str(packages_dir / "packages"),
+                "--output-dir",
+                str(candidate_dir),
+            ]
+            sources_dir = args.sources_dir or os.environ.get("OS01_PKG_SOURCES")
+            if sources_dir:
+                cmd += ["--sources-dir", str(Path(sources_dir).resolve())]
+            source_dir = args.source_dir or os.environ.get("OS01_PKG_SOURCE_DIR")
+            if source_dir:
+                cmd += ["--source-dir", str(Path(source_dir).resolve())]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+            if proc.returncode != 0:
+                detail = (proc.stdout + "\n" + proc.stderr).strip()
+                raise MaterializeError(f"recipe builder failed for {args.package}:\n{detail}")
+            candidate, tar_bytes = _validate_candidate_v3(
+                candidate_dir,
+                package=args.package,
+                pinned_version=pinned_version,
+                declared_outputs=declared_outputs,
+                target_entry=target_entry,
+            )
+            recipe_commit = candidate.get("recipe_commit", "")
+            recipe_digest = candidate.get("recipe_digest", "")
+            revision = int(candidate.get("revision", 1))
+            state = package_workspace_state(packages_dir)
+            override_meta = {
+                "commit": state.get("commit"),
+                "dirty": state.get("dirty"),
+                "worktree_digest": state.get("worktree_digest"),
+                "recipe_digest": recipe_digest,
+            }
+            for out_name, tar in sorted(tar_bytes.items()):
+                digest = _sha256_bytes(tar)
+                _extract_output_tar(tar, temp_stage / out_name)
+                result_outputs[out_name] = {
+                    "digest": digest,
+                    "size": len(tar),
+                    "origin": "override",
+                }
+        else:
+            remote_store = getattr(args, "remote_store", None)
+            if remote_store is None:
+                remote_store = _default_remote_store()
+            try:
+                rec, pointer_origin = resolve_version_record(
+                    store_url=remote_store,
+                    profile=profile,
+                    package=args.package,
+                    version=pinned_version,
+                    cache_root=cache.root,
+                    target_entry=target_entry,
+                    offline=bool(args.offline),
+                )
+            except VersionIndexError as exc:
+                raise MaterializeError(str(exc)) from exc
+            recipe_commit = rec.get("recipe_commit", "")
+            recipe_digest = rec.get("recipe_digest", "")
+            revision = int(rec.get("revision", 1))
+            rec_outputs = rec["outputs"]
+            out_names = sorted(declared_outputs.keys()) if declared_outputs else sorted(rec_outputs.keys())
+            for out_name in out_names:
+                if out_name not in rec_outputs:
+                    raise MaterializeError(
+                        f"by-version record for {profile}/{args.package}@{pinned_version} missing output {out_name!r}"
+                    )
+                rec_out = rec_outputs[out_name]
+                out_context = _output_context(target_entry, variant, mode, rec_out)
+                digest = rec_out["digest"]
+                expected_size = int(rec_out["size"])
+                data = cache.get(digest, out_context)
+                origin = "cache"
+                if data is None:
+                    if args.offline:
+                        raise MaterializeError(
+                            f"offline mode: cached object {digest} missing for {args.package}:{out_name}"
+                        )
+                    if not remote_store:
+                        raise MaterializeError(
+                            f"package {args.package!r} missing cached object {digest} and no remote store is configured"
+                        )
+                    data = _fetch_remote_object(remote_store, digest, expected_size)
+                    cache.put(digest, data, context=out_context)
+                    origin = "remote-cache"
+                elif len(data) != expected_size:
+                    raise MaterializeError(
+                        f"cache object size mismatch for {args.package}:{out_name}: expected {expected_size}, got {len(data)}"
+                    )
+                _extract_output_tar(data, temp_stage / out_name)
+                result_outputs[out_name] = {
+                    "digest": digest,
+                    "size": len(data),
+                    "origin": origin,
+                }
+
+        metadata = {
+            "format": 1,
+            "package": args.package,
+            "version": pinned_version,
+            "revision": revision,
+            "profile": profile,
+            "target": target_entry["target"],
+            "abi": target_entry["abi"],
+            "outputs": result_outputs,
+            "recipe_commit": recipe_commit,
+            "recipe_digest": recipe_digest,
+            "pointer_origin": pointer_origin,
+            "override": override_meta,
+            "cache": str(cache.root),
+        }
+        (temp_stage / "materialize.json").write_text(
+            json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+        os.replace(temp_stage, stage_dir)
+        return metadata
+    finally:
+        if temp_build is not None:
+            shutil.rmtree(temp_build, ignore_errors=True)
+        if temp_stage.exists():
+            shutil.rmtree(temp_stage, ignore_errors=True)
+
+
 def materialize(args: argparse.Namespace) -> dict[str, Any]:
     lock = load_lock(Path(args.lock))
+    if is_version_lock(lock):
+        return _materialize_v3(args, lock)
     profile = args.profile
     if profile not in lock["targets"]:
         raise MaterializeError(f"lock has no target {profile!r}")

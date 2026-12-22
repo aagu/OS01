@@ -450,11 +450,76 @@ def _validate_target_entry(target_name: str, entry: Any) -> None:
                     validate_digest(inp.get("fingerprint"), f"output {out_name}.build_inputs.fingerprint")
 
 
+def is_version_lock(lock: Any) -> bool:
+    return isinstance(lock, dict) and lock.get("format") == 3
+
+
+def _validate_v3_lock(lock: dict[str, Any]) -> dict[str, Any]:
+    packages = lock.get("packages")
+    if not isinstance(packages, dict) or not packages:
+        raise LockError("format 3 lock must declare a non-empty 'packages' object")
+    seen_outputs: set[str] = set()
+    for pkg_name, pkg in packages.items():
+        if not isinstance(pkg_name, str) or not pkg_name:
+            raise LockError(f"invalid package name {pkg_name!r}")
+        if not isinstance(pkg, dict):
+            raise LockError(f"package {pkg_name} must be an object")
+        ver = pkg.get("version")
+        if not isinstance(ver, str) or not ver.strip() or "/" in ver or ".." in ver:
+            raise LockError(f"package {pkg_name}: version must be a valid non-empty string")
+        if "publish" in pkg and not isinstance(pkg["publish"], bool):
+            raise LockError(f"package {pkg_name}: publish must be a boolean")
+        if "recipe_path" in pkg:
+            _validate_rel_path(pkg["recipe_path"], f"package {pkg_name}.recipe_path")
+        outputs = pkg.get("outputs")
+        if outputs is not None:
+            if not isinstance(outputs, dict) or not outputs:
+                raise LockError(f"package {pkg_name}: outputs must be a non-empty object")
+            for out_name, out in outputs.items():
+                if not isinstance(out_name, str) or not out_name:
+                    raise LockError(f"package {pkg_name}: invalid output name {out_name!r}")
+                if out_name in seen_outputs:
+                    raise LockError(f"duplicate output name {out_name!r}")
+                seen_outputs.add(out_name)
+                if not isinstance(out, dict):
+                    raise LockError(f"package {pkg_name}: output {out_name} must be an object")
+                domain = out.get("domain", "target")
+                if domain not in ("target", "host"):
+                    raise LockError(f"package {pkg_name}: output {out_name} has invalid domain {domain!r}")
+                for edge_key in ("build_edges", "runtime_edges"):
+                    if edge_key in out:
+                        edges = out[edge_key]
+                        if not isinstance(edges, list) or any(not isinstance(e, str) or not e for e in edges):
+                            raise LockError(f"package {pkg_name}: output {out_name} {edge_key} must be a list of names")
+                        if len(set(edges)) != len(edges):
+                            raise LockError(f"package {pkg_name}: output {out_name} {edge_key} has duplicate entries")
+    targets = lock.get("targets")
+    if not isinstance(targets, dict) or not targets:
+        raise LockError("format 3 lock must declare at least one target")
+    for target_name, entry in targets.items():
+        if not isinstance(entry, dict):
+            raise LockError(f"target {target_name} must be an object")
+        channel = entry.get("channel")
+        if channel not in ALLOWED_CHANNELS:
+            raise LockError(f"target {target_name}: channel {channel!r} must be one of {sorted(ALLOWED_CHANNELS)}")
+        for key in ("target", "abi", "platform", "arch"):
+            if not isinstance(entry.get(key), str) or not entry[key].strip():
+                raise LockError(f"target {target_name}: {key} must be a non-empty string")
+        if "variant" in entry and (not isinstance(entry["variant"], str) or not entry["variant"]):
+            raise LockError(f"target {target_name}: variant must be a non-empty string")
+        if "mode" in entry and (not isinstance(entry["mode"], str) or not entry["mode"]):
+            raise LockError(f"target {target_name}: mode must be a non-empty string")
+    return lock
+
+
 def validate_lock(lock: Any) -> dict[str, Any]:
     if not isinstance(lock, dict):
         raise LockError("lock must be a JSON object")
-    if lock.get("format") != 2:
-        raise LockError(f"unsupported lock format {lock.get('format')!r}; expected 2")
+    fmt = lock.get("format")
+    if fmt == 3:
+        return _validate_v3_lock(lock)
+    if fmt != 2:
+        raise LockError(f"unsupported lock format {fmt!r}; expected 2 or 3")
     targets = lock.get("targets")
     if not isinstance(targets, dict) or not targets:
         raise LockError("lock must declare at least one target")
@@ -844,6 +909,9 @@ def resolve(
       variant, mode, sdk_sha256, prepare_prefix, follow_runtime
     """
     validate_lock(lock)
+    if is_version_lock(lock):
+        from tools.pkg.version_index import expand_v3_lock_offline
+        lock = expand_v3_lock_offline(lock)
     if target not in lock["targets"]:
         raise LockError(f"lock has no target {target!r}")
     target_entry = lock["targets"][target]
@@ -1139,6 +1207,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         lock = load_lock(args.lock)
+        if is_version_lock(lock):
+            from tools.pkg.version_index import expand_v3_lock_offline
+            lock = expand_v3_lock_offline(lock)
         if args.profile not in lock["targets"]:
             raise LockError(f"lock {args.lock} has no target {args.profile!r}")
         target_entry = lock["targets"][args.profile]

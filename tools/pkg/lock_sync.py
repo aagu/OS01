@@ -46,6 +46,98 @@ def _fetch_json(url: str) -> dict[str, Any]:
         raise LockSyncError(f"failed to fetch {url}: {exc}") from exc
 
 
+def _sync_lock_v3(
+    *,
+    lock: dict[str, Any],
+    lock_path: Path,
+    policy_path: Path,
+    profiles: list[str] | None,
+    packages: list[str] | None,
+    add_missing: bool,
+    base_url: str | None,
+    prefix: str,
+    dry_run: bool,
+) -> dict[str, Any]:
+    targets = lock.get("targets") or {}
+    selected_profiles = profiles if profiles else sorted(targets.keys())
+    selected_pkgs = set(packages) if packages else None
+    store_url = _resolve_store_url(policy_path, base_url)
+    clean = prefix.strip("/")
+
+    latest_by_profile: dict[str, dict[str, Any]] = {}
+    for profile in selected_profiles:
+        if profile not in targets:
+            raise LockSyncError(f"profile {profile!r} not found in {lock_path}")
+        latest = _fetch_json(f"{store_url}/{clean}/latest/{profile}.json")
+        if latest.get("format") != 1 or latest.get("profile") != profile:
+            raise LockSyncError(f"invalid pkg-cache latest pointer for {profile}")
+        latest_by_profile[profile] = latest.get("packages") or {}
+
+    pkg_map = lock.get("packages") or {}
+    changes: list[str] = []
+
+    def _resolved_version(pkg_name: str) -> tuple[str | None, dict[str, Any] | None]:
+        versions: set[str] = set()
+        sample: dict[str, Any] | None = None
+        for prof, pdict in latest_by_profile.items():
+            rec = pdict.get(pkg_name)
+            if not isinstance(rec, dict) or not isinstance(rec.get("version"), str):
+                return None, None
+            versions.add(rec["version"])
+            if sample is None:
+                sample = rec
+        if len(versions) != 1:
+            raise LockSyncError(
+                f"external package {pkg_name!r} has inconsistent versions across profiles: {sorted(versions)}"
+            )
+        return next(iter(versions)), sample
+
+    for pkg_name, pkg_entry in sorted(pkg_map.items()):
+        if selected_pkgs is not None and pkg_name not in selected_pkgs:
+            continue
+        ver, _ = _resolved_version(pkg_name)
+        if ver is not None and pkg_entry.get("version") != ver:
+            pkg_entry["version"] = ver
+            changes.append(f"{pkg_name} -> {ver}")
+
+    all_latest_names: set[str] = set()
+    for pdict in latest_by_profile.values():
+        all_latest_names.update(pdict.keys())
+    new_candidates = (
+        sorted(selected_pkgs - set(pkg_map.keys()))
+        if selected_pkgs is not None
+        else (sorted(all_latest_names - set(pkg_map.keys())) if add_missing else [])
+    )
+    for pkg_name in new_candidates:
+        ver, sample = _resolved_version(pkg_name)
+        if ver is None or sample is None:
+            continue
+        rec_outputs = sample.get("outputs") or {}
+        outputs_spec: dict[str, Any] = {}
+        for out_name, rec_out in sorted(rec_outputs.items()):
+            if not isinstance(rec_out, dict):
+                continue
+            domain = rec_out.get("domain") or ("host" if out_name.endswith("-host") else "target")
+            requires = [r for r in (rec_out.get("requires") or []) if isinstance(r, str)]
+            outputs_spec[out_name] = {
+                "build_edges": requires,
+                "domain": domain,
+                "runtime_edges": [],
+            }
+        pkg_map[pkg_name] = {
+            "outputs": outputs_spec,
+            "publish": False,
+            "version": ver,
+        }
+        changes.append(f"+{pkg_name}@{ver}")
+
+    validate_lock(lock)
+    if changes and not dry_run:
+        lock_path.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    return {"lock": str(lock_path), "dry_run": dry_run, "changes": changes}
+
+
 def sync_lock(
     *,
     lock_path: Path,
@@ -59,6 +151,18 @@ def sync_lock(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    if lock.get("format") == 3:
+        return _sync_lock_v3(
+            lock=lock,
+            lock_path=lock_path,
+            policy_path=policy_path,
+            profiles=profiles,
+            packages=packages,
+            add_missing=add_missing,
+            base_url=base_url,
+            prefix=prefix,
+            dry_run=dry_run,
+        )
     targets = lock.get("targets") or {}
     selected_profiles = profiles if profiles else sorted(targets.keys())
     selected_pkgs = set(packages) if packages else None
