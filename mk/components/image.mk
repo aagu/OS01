@@ -301,12 +301,20 @@ $(ROOTFS_INPUTS_STAMP): FORCE
 	@printf '%s\n' $(ROOTFS_DIRS) $(ROOTFS_FILES) $(ROOTFS_SYMLINKS) > $@.tmp
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
 
+# testd images (used by wm / terminal-wm E2E, including term_wm_workbench_dte_tcc)
+# take the legacy manifest path because IMAGE_VARIANT=testd disables v2 package
+# composition. Stage the locked external tinycc sysroot (/bin/tcc + headers/libs)
+# directly from its materialized package output for x86_64/aarch64 testd builds.
+TESTD_TINYCC_ACTIVE := $(if $(and $(filter 1,$(OS01_TESTD)),$(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user))),1)
+TESTD_TINYCC_STAGE  := $(PKG_PKG_ROOT)/tinycc/tinycc
+
 ROOTFS_MANIFEST_DEPS := $(ROOTFS_INPUTS_STAMP) $(OS01_ROOT)/config/rootfs.mk $(OS01_ROOT)/config/profile \
 		$(if $(strip $(WM_WALLPAPER_FILE)),$(WM_WALLPAPER_FILE)) \
 		$(USER_ARTIFACTS) $(USER_ASLR_B_EXEC_FIXTURE) $(USER_PTLS_FIXTURES) $(USER_INTERP_FIXTURES) $(USER_INTERP_RUNTIME) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_ARTIFACT_DIR)/dropbear.elf $(USER_ARTIFACT_DIR)/ospkg.elf $(USER_ARTIFACT_DIR)/sqlite3.elf $(USER_ARTIFACT_DIR)/dte.elf $(if $(filter x86_64-unknown-none aarch64-none-elf,$(RUNTIME_TARGET_user)),$(SYSROOT_STAMP)) \
 		$(IMAGE_KERNEL_ARTIFACT) $(INITTAB_FILE) \
 		$(if $(filter 4,$(DOOM_ASSET_COUNT)),$(DOOM_ASSET_STAMP)) \
-		$(if $(filter doom,$(ROOTFS_USER_PROGRAMS)),$(DOOM_NOTICE_STAMP))
+		$(if $(filter doom,$(ROOTFS_USER_PROGRAMS)),$(DOOM_NOTICE_STAMP)) \
+		$(if $(TESTD_TINYCC_ACTIVE),$(PKG_STAMP_DIR)/tinycc.stamp)
 
 $(ROOTFS_MANIFEST): $(ROOTFS_MANIFEST_DEPS)
 	@rm -rf $(ROOTFS_STAGING)
@@ -328,6 +336,22 @@ $(ROOTFS_MANIFEST): $(ROOTFS_MANIFEST_DEPS)
 	  chmod "$$mode" "$(ROOTFS_STAGING)/$$dest"; \
 	  printf 'file\t%s\t%s\t%s\n' "$$dest" "$(ROOTFS_STAGING)/$$dest" "$$mode" >> $@.tmp; \
 	done
+ifeq ($(TESTD_TINYCC_ACTIVE),1)
+	@set -e; tcc_stage="$(TESTD_TINYCC_STAGE)"; \
+	if [ ! -f "$$tcc_stage/bin/tcc" ]; then \
+	  echo "ERROR: missing materialized tinycc binary $$tcc_stage/bin/tcc" >&2; \
+	  exit 1; \
+	fi; \
+	find "$$tcc_stage" -type f | LC_ALL=C sort | while IFS= read -r src; do \
+	  rel="$${src#$$tcc_stage/}"; \
+	  dest="/$$rel"; \
+	  if [ "$$rel" = "bin/tcc" ] || [ -x "$$src" ]; then mode="0755"; else mode="0644"; fi; \
+	  mkdir -p "$(ROOTFS_STAGING)/$$(dirname "$$dest")"; \
+	  cp "$$src" "$(ROOTFS_STAGING)/$$dest"; \
+	  chmod "$$mode" "$(ROOTFS_STAGING)/$$dest"; \
+	  printf 'file\t%s\t%s\t%s\n' "$$dest" "$(ROOTFS_STAGING)/$$dest" "$$mode" >> $@.tmp; \
+	done
+endif
 	@for item in $(ROOTFS_SYMLINKS); do \
 	  dest=$${item%%=*}; \
 	  target=$${item#*=}; \

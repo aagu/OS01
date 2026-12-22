@@ -184,6 +184,71 @@ class UserBuildTest(unittest.TestCase):
         self.assertNotIn('/bin/demo', manifest.read_text())
         self.assertFalse((self.root / 'build/image/rootfs.next/bin/demo').exists())
 
+    def test_testd_rootfs_stages_tinycc_sysroot(self):
+        config = self.root / 'config'
+        config.mkdir()
+        shutil.copy(ROOT / 'config/rootfs.mk', config / 'rootfs.mk')
+        artifacts = self.root / 'artifacts'
+        artifacts.mkdir()
+        for name in (
+            'hello', 'demo', 'busybox', 'dropbear', 'ospkg', 'sqlite3', 'dte',
+            'ldso',
+        ):
+            (artifacts / f'{name}.elf').write_bytes(b'fixture')
+        for so in ('libc.so', 'libm.so', 'libgfx.so', 'libwm.so', 'libgui.so'):
+            (artifacts / so).write_bytes(b'fixture')
+        for name in ('kernel.bin', 'inittab', 'sysroot.stamp'):
+            (self.root / name).write_bytes(b'fixture')
+        (config / 'passwd').write_bytes(b'fixture')
+        (config / 'profile').write_bytes(b'fixture')
+        wallpaper = self.root / 'assets/wallpapers/default.jpg'
+        wallpaper.parent.mkdir(parents=True)
+        wallpaper.write_bytes(b'fixture')
+
+        pkg_root = self.root / 'pkg/packages'
+        tcc_root = pkg_root / 'tinycc/tinycc'
+        (tcc_root / 'bin').mkdir(parents=True)
+        (tcc_root / 'usr/include').mkdir(parents=True)
+        (tcc_root / 'usr/lib/tcc').mkdir(parents=True)
+        (tcc_root / 'bin/tcc').write_bytes(b'tcc-bin')
+        (tcc_root / 'usr/include/stdio.h').write_text('/* stdio */\n')
+        (tcc_root / 'usr/lib/tcc/libtcc1.a').write_bytes(b'archive')
+        stamp_dir = self.root / 'pkg/stamps'
+        stamp_dir.mkdir(parents=True)
+        (stamp_dir / 'tinycc.stamp').write_text('')
+
+        wrapper = self.root / 'root.mk'
+        wrapper.write_text(
+            f'OS01_ROOT := {self.root}\n'
+            f'PROFILE_CAPABILITIES := rootfs\n'
+            f'PROFILE := fixture\n'
+            f'OS01_TESTD := 1\n'
+            f'IMAGE_VARIANT := testd\n'
+            f'RUNTIME_TARGET_user := x86_64-unknown-none\n'
+            f'SYSROOT_STAMP := {self.root}/sysroot.stamp\n'
+            f'PKG_PKG_ROOT := {pkg_root}\n'
+            f'PKG_STAMP_DIR := {stamp_dir}\n'
+            f'BUILD_DIR := {self.root}/build\n'
+            f'USER_ARTIFACT_DIR := {artifacts}\n'
+            f'KERNEL_ARTIFACT := {self.root}/kernel.bin\n'
+            f'INITTAB_FILE := {self.root}/inittab\n'
+            f'include {self.user}/apps.mk\n'
+            f'USER_ARTIFACTS := $(addprefix $(USER_ARTIFACT_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))\n'
+            f'include {ROOT}/mk/components/image.mk\n'
+            f'.PHONY: FORCE\nFORCE:\n'
+        )
+        manifest = self.root / 'build/image/testd/rootfs.manifest'
+        result = subprocess.run(
+            ['make', '-f', str(wrapper), str(manifest)],
+            cwd=self.root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        text_out = manifest.read_text()
+        self.assertIn('file\t/bin/tcc\t', text_out)
+        self.assertIn('\t0755\n', [line[line.rfind('\t'):] + '\n' for line in text_out.splitlines() if '/bin/tcc\t' in line])
+        self.assertIn('file\t/usr/include/stdio.h\t', text_out)
+        self.assertIn('file\t/usr/lib/tcc/libtcc1.a\t', text_out)
+
     def test_duplicate_program_name_is_rejected(self):
         (self.user / 'demo.c').write_text('int main(void) { return 0; }\n')
         result = self.make('all', ok=False)
