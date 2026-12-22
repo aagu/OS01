@@ -245,7 +245,21 @@ def _load_lock_metadata(path: Path | None, profile: str) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise MissingOutputError(f"cannot read lock {path}: {exc}") from exc
-    if not isinstance(data, dict) or data.get("format") != 2:
+    if not isinstance(data, dict):
+        raise MissingOutputError(f"unsupported lock format in {path}")
+    fmt = data.get("format")
+    if fmt == 3:
+        targets = data.get("targets")
+        if not isinstance(targets, dict) or profile not in targets:
+            raise MissingOutputError(f"lock {path} has no target {profile!r}")
+        packages = data.get("packages")
+        if not isinstance(packages, dict):
+            raise MissingOutputError(f"lock {path} missing packages map")
+        meta = dict(targets[profile])
+        meta["format"] = 3
+        meta["packages"] = packages
+        return meta
+    if fmt != 2:
         raise MissingOutputError(f"unsupported lock format in {path}")
     targets = data.get("targets")
     if not isinstance(targets, dict) or profile not in targets:
@@ -268,16 +282,32 @@ def _external_package(
     version = entry.get("version")
     revision = entry.get("revision")
     locked = (lock_meta.get("packages") or {}).get(pkg_name)
+    stage_name = entry.get("stage", entry.get("output", name))
+    stage_root = build_dir / "pkg" / "packages" / pkg_name / str(stage_name)
     if locked is not None:
         if version is None:
             version = locked.get("version")
         if revision is None:
             revision = locked.get("revision")
-        if version != locked.get("version") or revision != locked.get("revision"):
+        if version != locked.get("version") or (
+            "revision" in locked and revision != locked.get("revision")
+        ):
             raise MissingOutputError(
                 f"external package {name!r} identity {version} rev {revision} "
                 f"does not match lock {locked.get('version')} rev {locked.get('revision')}"
             )
+    if revision is None:
+        mat_path = build_dir / "pkg" / "packages" / pkg_name / "materialize.json"
+        if mat_path.is_file():
+            try:
+                mat_doc = json.loads(mat_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                mat_doc = {}
+            mat_rev = mat_doc.get("revision")
+            if isinstance(mat_rev, int) and not isinstance(mat_rev, bool) and mat_rev > 0:
+                revision = mat_rev
+        if revision is None and lock_meta.get("format") == 3:
+            revision = 1
     if not isinstance(version, str) or not version:
         raise MissingOutputError(
             f"external package {name!r} has no version (declare it in external.json or lock)"
@@ -286,7 +316,6 @@ def _external_package(
         raise MissingOutputError(
             f"external package {name!r} has invalid revision {revision!r}"
         )
-    stage_name = entry.get("stage", entry.get("output", name))
     if locked is not None:
         if locked.get("publish", True) is False:
             raise MissingOutputError(
@@ -303,7 +332,6 @@ def _external_package(
             raise MissingOutputError(
                 f"external package {name!r} selected non-target output {pkg_name}:{stage_name} (domain {domain!r})"
             )
-    stage_root = build_dir / "pkg" / "packages" / pkg_name / str(stage_name)
     if not stage_root.is_dir():
         raise MissingOutputError(
             f"external package {name!r} declared output stage is missing: {stage_root}"
