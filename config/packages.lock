@@ -17,17 +17,17 @@
               "build_inputs": [
                 {
                   "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
-                  "fingerprint": "07f758e64771d86d022a4ce93cf1711d3cda157afba034dc8f352513df054e31",
+                  "fingerprint": "dc0293d9cce6193deb70d1a79720642cdceb057470dd4e0b63366fac80fbcf82",
                   "name": "libc"
                 },
                 {
                   "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
-                  "fingerprint": "f07c93916c93edd8d31a15d69614e8c94838dc287528b304975e71d3d37db7c8",
+                  "fingerprint": "46d5f8b877ba695bab85556f3ccbf35ca0eed3f19c063fe22207722c38c95a6d",
                   "name": "libgui"
                 }
               ],
               "digest": "8ff76f52dece7ce91ccb74901c5842e54c73619c0f60cac04554b79eff23d820",
-              "fingerprint": "2a461f516282b6188d9a116960522e6da989be60e9309f4d0272e2d57e63e678",
+              "fingerprint": "da0010061a337175965237b547964f7301ba5e74afd519c4846aa457309adea7",
               "runtime_edges": [
                 "libc",
                 "libgui"
@@ -48,7 +48,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "db12db641ed36b0779d37f64e9a3e014acd8473a4689ce54c456b78c7b594631",
-              "fingerprint": "c0095b9ec73c2d7661b34dab9050aeddcd5229f48ec33b267cda4ff76de670dd",
+              "fingerprint": "6783ff94900f71ebef28ec2a4e87271de14999b2e6f87c197c4d5f0a1caa59d7",
               "runtime_edges": [],
               "size": 867
             }
@@ -66,7 +66,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "aa6dd94d24e30952c14ae87570eeeb8ccae48a8adbe67888145b5e70906a49ea",
-              "fingerprint": "03b96919e80c15720bbed20990e4e43761e56ef28d4ae1b9df5a31ee2a437566",
+              "fingerprint": "0d8e682cba224a3f5da497534c6ad3b626438793e3cbce9cddae0ac3d39e18d1",
               "runtime_edges": [],
               "size": 44532
             }
@@ -87,13 +87,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "3408bc6f5d37bad243776522fb5c1344bfa95d64f217c572e21c1d4ba2a7f1e6",
               "domain": "target",
-              "fingerprint": "d4ba336a9a57d9334ceb7e599037360e73c0303e48e442c612b4c89e373d8d84",
+              "fingerprint": "0f0921bf990aae5b3468a936d70fa1fedd957b0946b4e0769ed9e4182e7ae22d",
               "runtime_edges": [],
               "size": 614400
             }
@@ -116,22 +116,22 @@
               "build_inputs": [
                 {
                   "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
-                  "fingerprint": "f07c93916c93edd8d31a15d69614e8c94838dc287528b304975e71d3d37db7c8",
+                  "fingerprint": "46d5f8b877ba695bab85556f3ccbf35ca0eed3f19c063fe22207722c38c95a6d",
                   "name": "libgui"
                 },
                 {
                   "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
-                  "fingerprint": "07f758e64771d86d022a4ce93cf1711d3cda157afba034dc8f352513df054e31",
+                  "fingerprint": "dc0293d9cce6193deb70d1a79720642cdceb057470dd4e0b63366fac80fbcf82",
                   "name": "libc"
                 },
                 {
                   "digest": "3408bc6f5d37bad243776522fb5c1344bfa95d64f217c572e21c1d4ba2a7f1e6",
-                  "fingerprint": "d4ba336a9a57d9334ceb7e599037360e73c0303e48e442c612b4c89e373d8d84",
+                  "fingerprint": "0f0921bf990aae5b3468a936d70fa1fedd957b0946b4e0769ed9e4182e7ae22d",
                   "name": "busybox"
                 }
               ],
               "digest": "5d1e6dd633f5f58f0eff8ed4643343e91732b028e3032e7d2d60b5ac87ec188c",
-              "fingerprint": "7d56a679bc46664d8f6e0c7c85a90b0cdcedc308337a8806b3a98ef68bc6bfb3",
+              "fingerprint": "ed7081878d3df8f9bd3595be88726a8ccdc03ac2a927f7ecbeda48e99d37a7a5",
               "runtime_edges": [
                 "libgui",
                 "libc",
@@ -156,13 +156,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "f1fdeec8e6415e6138403874c4ea5e2fadb2b381f3efdc433f8c517692866300",
               "domain": "target",
-              "fingerprint": "e3529e388cfb50fd0bbce416d161bf8b8d62825ceee561698d76719cdc86d1c3",
+              "fingerprint": "d2f08b3278a3697a0ca8b21db41a8a98391672c44f47b25f5aabb06e99688274",
               "runtime_edges": [],
               "size": 4208640
             }
@@ -184,13 +184,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "a0b9bc1d3b1c2b023580d8ea11fd8c2c626b861ac0e99382b7ca756ea342ebb6",
               "domain": "target",
-              "fingerprint": "56e99f129297e5dcf667026b5919f4d478f261ba146780c30355544470a9a08b",
+              "fingerprint": "5ed0710d0ae05225be96e2a4f0b2764feb033621e31da2a80b952ee2a3685eaf",
               "runtime_edges": [
                 "busybox"
               ],
@@ -213,13 +213,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "2f4e955cc112053e471bcd0c3d2844f24a65e4d6195a5e2b8a75f6e5c4c9bf83",
               "domain": "target",
-              "fingerprint": "b37fcf79e8d311d0ff635323def076968e854a2f9ddf3a8b90898fadeaada3ad",
+              "fingerprint": "df44236e2df9638500ed81d9ec7df36de0c6eff75afa651e4aa96900253c3042",
               "runtime_edges": [],
               "size": 593920
             }
@@ -237,7 +237,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "860849d1eaaf83af99ae6b210106d44e89c404143ba0687facc31413f387b145",
-              "fingerprint": "cd0a5852d8becebb9cedeca42024240ba2989ffacca85e2a708d3499956d6b8c",
+              "fingerprint": "beb9e757f100793c7933fd6160aca53bef28ce3c89229ad5a5deecf0b165df22",
               "runtime_edges": [],
               "size": 31746
             }
@@ -260,22 +260,22 @@
               "build_inputs": [
                 {
                   "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
-                  "fingerprint": "f07c93916c93edd8d31a15d69614e8c94838dc287528b304975e71d3d37db7c8",
+                  "fingerprint": "46d5f8b877ba695bab85556f3ccbf35ca0eed3f19c063fe22207722c38c95a6d",
                   "name": "libgui"
                 },
                 {
                   "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
-                  "fingerprint": "07f758e64771d86d022a4ce93cf1711d3cda157afba034dc8f352513df054e31",
+                  "fingerprint": "dc0293d9cce6193deb70d1a79720642cdceb057470dd4e0b63366fac80fbcf82",
                   "name": "libc"
                 },
                 {
                   "digest": "f1fdeec8e6415e6138403874c4ea5e2fadb2b381f3efdc433f8c517692866300",
-                  "fingerprint": "e3529e388cfb50fd0bbce416d161bf8b8d62825ceee561698d76719cdc86d1c3",
+                  "fingerprint": "d2f08b3278a3697a0ca8b21db41a8a98391672c44f47b25f5aabb06e99688274",
                   "name": "doomgeneric-dev"
                 }
               ],
               "digest": "adb4b12d2a875221d3b553009161622c95500d171a30114ac5e7b11df78c246f",
-              "fingerprint": "08e1b0fe2ca5299e6d00ca972d55b084071d65cb3df68442c629c3a1e1a2e8bc",
+              "fingerprint": "6d772f3e8b94d7dca3ccc6fb49166058a83758b8be7297519bf0820464d699b6",
               "runtime_edges": [
                 "libgui",
                 "libc"
@@ -296,7 +296,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "be67d471f88106abf5fe4702721bef4c6ca2adbf2e636ac9588789516e339ce6",
-              "fingerprint": "eda735d55892734a66acdddbe9859196e71e934ce4b324da96b4890469538f82",
+              "fingerprint": "0e4c96f65b35775b586415beaf51f5b9359e6ec1e725e377b23bd19b2886748c",
               "runtime_edges": [],
               "size": 32037
             }
@@ -314,7 +314,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
-              "fingerprint": "07f758e64771d86d022a4ce93cf1711d3cda157afba034dc8f352513df054e31",
+              "fingerprint": "dc0293d9cce6193deb70d1a79720642cdceb057470dd4e0b63366fac80fbcf82",
               "runtime_edges": [],
               "size": 86409
             }
@@ -332,7 +332,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-              "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+              "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
               "runtime_edges": [],
               "size": 2252800
             }
@@ -353,12 +353,12 @@
               "build_inputs": [
                 {
                   "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
-                  "fingerprint": "07f758e64771d86d022a4ce93cf1711d3cda157afba034dc8f352513df054e31",
+                  "fingerprint": "dc0293d9cce6193deb70d1a79720642cdceb057470dd4e0b63366fac80fbcf82",
                   "name": "libc"
                 }
               ],
               "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
-              "fingerprint": "f07c93916c93edd8d31a15d69614e8c94838dc287528b304975e71d3d37db7c8",
+              "fingerprint": "46d5f8b877ba695bab85556f3ccbf35ca0eed3f19c063fe22207722c38c95a6d",
               "runtime_edges": [
                 "libc"
               ],
@@ -381,13 +381,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "bc95e8bb45c4f65851e44377e8a969b4f48a3b5da28e28b83e13ed941d8a6eed",
               "domain": "target",
-              "fingerprint": "340cb5684213a8597cc401172d2a3a27de5851ba1eab3f28a109fb54ac7465fd",
+              "fingerprint": "7bfb1ae7f47950fbd1f6df370437dd7458789b1ca492720301503a97c1d47510",
               "runtime_edges": [],
               "size": 389120
             },
@@ -396,7 +396,7 @@
               "build_inputs": [],
               "digest": "90de83abdc54e90fec70b1f749fe688302e86a10978e529bb2118a8b092db797",
               "domain": "host",
-              "fingerprint": "f772f586b0fb81c995456f852c7b37dc54bf277276a6c1a1331c12ebc4b1abb2",
+              "fingerprint": "ff09ce42ff1e5b838872438801592571c118f19e443b20dfe6463155c55e1635",
               "runtime_edges": [],
               "size": 399360
             }
@@ -418,13 +418,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "70d08cea1448b3e3d725cefbbbca2427a06867550dd85613a58be9606e3e2fbd",
               "domain": "target",
-              "fingerprint": "baedcd1790e2e288a2f7eb1aaacfcd0ec6a1806813dfa1a067f07b07f041d36a",
+              "fingerprint": "68834dee4d89576c770a6e6f6f03748ef5c6ee2fecb803eedfc8c30f53ad6adc",
               "runtime_edges": [],
               "size": 3276800
             },
@@ -433,7 +433,7 @@
               "build_inputs": [],
               "digest": "cc645424ddcd8945a5aea453c4db108d85f2969e836cb126ce7f98a10a8ac85a",
               "domain": "host",
-              "fingerprint": "c5074f22b311dca6862fa389fecc7966d9d9b5816d9e9c160cc2a1703a71be6b",
+              "fingerprint": "7cfcacd766bb3c7d64abd9fa63f7fb5395e8300a7a04ae79ba3e05f347f6b328",
               "runtime_edges": [],
               "size": 3287040
             }
@@ -452,7 +452,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "b6bb01aa462b597b7e8d1704eed620cc9f4c0bb024ccf1247ed63a281ca29bde",
-              "fingerprint": "fb9d3c76cec354e3a1c198f5487d59b6507c59040c32938435d3209af1c6d18c",
+              "fingerprint": "810f926917791f6ceb19edecdad849c52ba4b944817d1e73054720fc66af6830",
               "runtime_edges": [],
               "size": 298662
             }
@@ -474,18 +474,18 @@
               "build_inputs": [
                 {
                   "digest": "fbd28a6fe336bd8ff9b2d5bbad61bb71b4bbc0a00f889bc861fff8637ee2b7ff",
-                  "fingerprint": "e2a0e65131673db5ff16aacda546cd549f0f15bb49a44ac40b29796c726a5eaa",
+                  "fingerprint": "ca30693440c55bff48976bf6877e067835e9b2a59dd424e99be89d076ccaefcb",
                   "name": "sqlite3-dev"
                 },
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "f378881536f2e9805b513c54db88e183d33cefe7e20ad3e8309c26ad1ccfdfd5",
               "domain": "target",
-              "fingerprint": "f2400252f7ae4844c2a178062a14d481adaa31aa98b1b459f420e8524ae90394",
+              "fingerprint": "538d5b8d82043e79d96c2da6dcd9b5c618bfb2e21a92913130644d913e2234e3",
               "runtime_edges": [],
               "size": 1761280
             },
@@ -496,13 +496,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "fbd28a6fe336bd8ff9b2d5bbad61bb71b4bbc0a00f889bc861fff8637ee2b7ff",
               "domain": "target",
-              "fingerprint": "e2a0e65131673db5ff16aacda546cd549f0f15bb49a44ac40b29796c726a5eaa",
+              "fingerprint": "ca30693440c55bff48976bf6877e067835e9b2a59dd424e99be89d076ccaefcb",
               "runtime_edges": [],
               "size": 2990080
             }
@@ -524,17 +524,17 @@
               "build_inputs": [
                 {
                   "digest": "ef48bed70b2f1b142904188f6291c5e0dfbdf3dc986861fba8974ff311bdc6d6",
-                  "fingerprint": "07f758e64771d86d022a4ce93cf1711d3cda157afba034dc8f352513df054e31",
+                  "fingerprint": "dc0293d9cce6193deb70d1a79720642cdceb057470dd4e0b63366fac80fbcf82",
                   "name": "libc"
                 },
                 {
                   "digest": "577f59c7ca85aace26a80575cf1d0077bce552e919495ee4244b00b40464edfa",
-                  "fingerprint": "f07c93916c93edd8d31a15d69614e8c94838dc287528b304975e71d3d37db7c8",
+                  "fingerprint": "46d5f8b877ba695bab85556f3ccbf35ca0eed3f19c063fe22207722c38c95a6d",
                   "name": "libgui"
                 }
               ],
               "digest": "41ee0c3f906c2ccfa067e2efe4c793829ab01558908693819f6a6da69e49cbc5",
-              "fingerprint": "5b2f5cf5c6934b6b36af1839f453c12bb27364fb3e67d9fa765a988618383220",
+              "fingerprint": "7148369b1a1403b12c9eab41228d5b7018313bd67d8703d1bb47ea08da7d979d",
               "runtime_edges": [
                 "libc",
                 "libgui"
@@ -558,13 +558,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
-              "digest": "29ff71efb3b4c807a7a1091cdeaeb1169f640a772d0c3481de6629da05ea92f3",
+              "digest": "053b82e94e2e1d0bc04a4933d889f8f6663394458ba52533ef4ed227b098d547",
               "domain": "target",
-              "fingerprint": "77b6f4cdcafc0bbab23c8ebc0807c95fba9855a0e1faa74d7c75cf79695bcc61",
+              "fingerprint": "f0e2c13080a8a52e58a9af6e6e0b2964107e1971d4f262505fc5dc0a4ff2ced0",
               "runtime_edges": [
                 "libc"
               ],
@@ -578,6 +578,43 @@
           "source_digest": "4dbe931c2b2d44ff87fbe5c557c894780eb5724297616e14fb97b74b2845df41",
           "version": "0.9.28"
         },
+        "zlib": {
+          "outputs": {
+            "zlib-dev": {
+              "build_edges": [
+                "libc-dev"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
+                  "name": "libc-dev"
+                }
+              ],
+              "digest": "0835b6a8a02ceead5e10583ae75a3775fdcd319a972507393ab620158958ba89",
+              "domain": "target",
+              "fingerprint": "b28b3152be10dae6ac44931b75e6bc61e2cb90e4314ccdef8546895feb2238ff",
+              "runtime_edges": [],
+              "size": 256000
+            },
+            "zlib-host": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "7ef41d64be6e8eccd0479ed6d244f27f95c0d50472ddc5c6f7376a7aa2998a76",
+              "domain": "host",
+              "fingerprint": "49d5b536c01e6a23be14c437df99d20399e10a11e9d5ac7bb680f41de372b1d9",
+              "runtime_edges": [],
+              "size": 266240
+            }
+          },
+          "publish": false,
+          "recipe_digest": "37a31adc2b422f4367b3527a9d406253a23faded03bb0dae5cf297a295491343",
+          "recipe_path": "packages/zlib",
+          "revision": 1,
+          "source": "external",
+          "source_digest": "fd29770ebaaac50ca1cef403a4ceb52d0de82ff17f211841d6ee1f27fef36e83",
+          "version": "1.4"
+        },
         "zstd": {
           "outputs": {
             "zstd-dev": {
@@ -587,13 +624,13 @@
               "build_inputs": [
                 {
                   "digest": "fa664da550d4792e791443219d6ec9bb62d8ed970a99adaa519fd155721f10fd",
-                  "fingerprint": "7475909bee800130af6223e2c00b1a43396567314ef0e3c9a3cca91042ecf67d",
+                  "fingerprint": "557979f307ac0eb6c9a29bd23ee29e1c1f13cba0322c390b4b87e49969970ced",
                   "name": "libc-dev"
                 }
               ],
               "digest": "aea6ba3198655560a31b78a202f5b245512c0a1e7bb497447d997f86449743ca",
               "domain": "target",
-              "fingerprint": "46b8e6424668590d21984eb2ccab69251179fbfb5145d20f51c592ff57247dc9",
+              "fingerprint": "e60f0049def1c79d1383c1c48ecc99135182464ef7cc5abe893778bfd838a831",
               "runtime_edges": [],
               "size": 716800
             },
@@ -602,7 +639,7 @@
               "build_inputs": [],
               "digest": "70e1b746bb8358c8d2268c1a9fa98699f2bee2ddfe2693ef68ebd97faedb8c59",
               "domain": "host",
-              "fingerprint": "58ee76a671a3592246bbfaf312be3a494654d509c5f854216a8b767c606a2ffa",
+              "fingerprint": "4eb6d32cc8185dbfa3a1f6bbe9012840a11be9e8dab98b7c3907861eab6e80d3",
               "runtime_edges": [],
               "size": 921600
             }
@@ -617,8 +654,8 @@
         }
       },
       "platform": "qemu-virt",
-      "recipes_commit": "e347ffdc4a64ecace8eca2c7f08f3d383bcdf1e5",
-      "sdk_sha256": "1b0116926b586434f38ed671ec64abd3502238f318d35df3d838465ac3813961",
+      "recipes_commit": "b40f4e0cea0a2f6e30366c9e8cb85f0b8742ff81",
+      "sdk_sha256": "da3e9b770232b2135f433df6a25070cada3d840c5b22c41a3d34057294288707",
       "snapshot": "local-v2-2026-12-19",
       "target": "aarch64-none-elf",
       "variant": "normal"
@@ -639,17 +676,17 @@
               "build_inputs": [
                 {
                   "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
-                  "fingerprint": "0b4c02d4c998afad85935ba07e3d4669f2037d4baf15a39ae6814ba2268aa662",
+                  "fingerprint": "35c745b64b5ed482db564e1850f6f15b2c335f9bec1bf480787b3dc384e460f2",
                   "name": "libc"
                 },
                 {
                   "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
-                  "fingerprint": "857002043ebd8d03b70afb8e84f67727e790877e067413a2e8645e85bdca310e",
+                  "fingerprint": "c671e11c2b83e0d4c8a457cf93b593a176433785dc3a741bf804572c18484aae",
                   "name": "libgui"
                 }
               ],
               "digest": "082d362d830a87031c3fc512b7765ddfe5bb7a867ac0415ced28029550f164f2",
-              "fingerprint": "a2f2d4ae107467cb9a1609eddca31ddd6ebcc4f2e0184779da3d9816b2912521",
+              "fingerprint": "0bb7a0a028b32aaf7a2a311224138f844c2b7afd286c5f9bfc7d7a9531230873",
               "runtime_edges": [
                 "libc",
                 "libgui"
@@ -670,7 +707,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "b48aa5322a73daccd3434c21ebb997694548724774643fe14baaa16926f35e01",
-              "fingerprint": "1fd8feba36f71f2cc7e9db12bab7b6f72513a14d980a10c1cf82854f0a493948",
+              "fingerprint": "f3e9722f1123d9f96c87fb7e98c34b837e29b189ac8d2c2d728815f7b04fb18c",
               "runtime_edges": [],
               "size": 867
             }
@@ -688,7 +725,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "774129bb36ca028628a18a28a78082380e67535785fec2ed2be4f545119c949e",
-              "fingerprint": "bd3446928bb7bdccc225af149d0fdce2aedec5879cd79ba196f0c3c53aa50f01",
+              "fingerprint": "93a25e1ff640bb5c51593badb14057a9ad8cf796aff5b542aa9ea40263c1e643",
               "runtime_edges": [],
               "size": 44313
             }
@@ -709,13 +746,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "10b2457ac3ee8c0533a9754fa23a5c1032907832cbef70cd46f2053080f727d7",
               "domain": "target",
-              "fingerprint": "7a63aad9d086888062d49da097a9c399e22d6eb67f42c8a3d38a51f8060d8b17",
+              "fingerprint": "ff779ed31efb5b0debd73cbe19cdbae82256836d20e733512578143f03d0c18a",
               "runtime_edges": [],
               "size": 522240
             }
@@ -738,22 +775,22 @@
               "build_inputs": [
                 {
                   "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
-                  "fingerprint": "857002043ebd8d03b70afb8e84f67727e790877e067413a2e8645e85bdca310e",
+                  "fingerprint": "c671e11c2b83e0d4c8a457cf93b593a176433785dc3a741bf804572c18484aae",
                   "name": "libgui"
                 },
                 {
                   "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
-                  "fingerprint": "0b4c02d4c998afad85935ba07e3d4669f2037d4baf15a39ae6814ba2268aa662",
+                  "fingerprint": "35c745b64b5ed482db564e1850f6f15b2c335f9bec1bf480787b3dc384e460f2",
                   "name": "libc"
                 },
                 {
                   "digest": "10b2457ac3ee8c0533a9754fa23a5c1032907832cbef70cd46f2053080f727d7",
-                  "fingerprint": "7a63aad9d086888062d49da097a9c399e22d6eb67f42c8a3d38a51f8060d8b17",
+                  "fingerprint": "ff779ed31efb5b0debd73cbe19cdbae82256836d20e733512578143f03d0c18a",
                   "name": "busybox"
                 }
               ],
               "digest": "84eb08eadff72bc780e11411f7747dfd04971836aecd7957253f0fd5a797102f",
-              "fingerprint": "6878b9f2d058f6b732f11bbf41294bcb09928a984ca3ef43706894f5bb029776",
+              "fingerprint": "a386a023fa80569212ae37a287a491c1e2fa8b8a13573869532adbcc5f9bb6a9",
               "runtime_edges": [
                 "libgui",
                 "libc",
@@ -778,13 +815,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "f018eca2ab5ca439532ffb40a847753d249f1da48bc796ef183c8bed176e0c3e",
               "domain": "target",
-              "fingerprint": "11c4d0ac0feea652991301497655ed75866a8b23aa9b33b9ce89368c7e7fffae",
+              "fingerprint": "c455bfa517d5b7f4d2bfda494f0eeab1646f169c6566cf9122ad4f7a3368277d",
               "runtime_edges": [],
               "size": 4034560
             }
@@ -806,13 +843,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "5131929017caa2c5ef3b0e1fab2bfe2fef1bfbb2c03ade2959d6e70ed389d3d4",
               "domain": "target",
-              "fingerprint": "f42f5704d3cb3e01c1c555023b9eb513bb42223d4792ae4f43449a594275fd9e",
+              "fingerprint": "60738b7a6b5ab4a4cab6ae6ad1b5045dda1e7648b79fa43a67fcff3b6f08e9b3",
               "runtime_edges": [
                 "busybox"
               ],
@@ -835,13 +872,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "6a3cfd071af6037bd1bbb3e6b24bf15f20a59efbf76032d3b39e45876a332ca9",
               "domain": "target",
-              "fingerprint": "1bec91fd64791e4f5b3c890c942f7a42154fa613a42616fc4badc858494004ac",
+              "fingerprint": "0c628f922b9bcbc5cb259559863796efd5a4c2e3431179726a85ad094c2dcf8f",
               "runtime_edges": [],
               "size": 552960
             }
@@ -859,7 +896,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "87f24793d551616c40a2f11722b2837d9e34d362657c603705f7a3f5cabe32d7",
-              "fingerprint": "fe35da4e4b1c96cd3ca9dfb86c361526b199bfb172e58ed7e70fd1e1f1daa328",
+              "fingerprint": "b627c02fe57ab41b2a12dd0cdbd1c15177f4a69f2adf7aa65e4ee25d65b0db09",
               "runtime_edges": [],
               "size": 31783
             }
@@ -882,22 +919,22 @@
               "build_inputs": [
                 {
                   "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
-                  "fingerprint": "857002043ebd8d03b70afb8e84f67727e790877e067413a2e8645e85bdca310e",
+                  "fingerprint": "c671e11c2b83e0d4c8a457cf93b593a176433785dc3a741bf804572c18484aae",
                   "name": "libgui"
                 },
                 {
                   "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
-                  "fingerprint": "0b4c02d4c998afad85935ba07e3d4669f2037d4baf15a39ae6814ba2268aa662",
+                  "fingerprint": "35c745b64b5ed482db564e1850f6f15b2c335f9bec1bf480787b3dc384e460f2",
                   "name": "libc"
                 },
                 {
                   "digest": "f018eca2ab5ca439532ffb40a847753d249f1da48bc796ef183c8bed176e0c3e",
-                  "fingerprint": "11c4d0ac0feea652991301497655ed75866a8b23aa9b33b9ce89368c7e7fffae",
+                  "fingerprint": "c455bfa517d5b7f4d2bfda494f0eeab1646f169c6566cf9122ad4f7a3368277d",
                   "name": "doomgeneric-dev"
                 }
               ],
               "digest": "a1625948da822c3d62f8dc58f75c8aa97c9a046dbcccd16ba2052797892169d4",
-              "fingerprint": "8209df724fe256b456ad3fb11cc795093f00e83fed610c3460b901b52833357f",
+              "fingerprint": "f19349b3be6163e5851ff951af276c42456360c919e721c7e036e6666de78c84",
               "runtime_edges": [
                 "libgui",
                 "libc"
@@ -918,7 +955,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "5c10b4210534facac607dbcce629a7ca35314db1b9932c9a768084d3667a5e4d",
-              "fingerprint": "d8d651a35fe9303da5608f5b0feb575d0971c21e5df0351b59e5e448d6c41b69",
+              "fingerprint": "17d8fd169ca722c3a67a02381600348a2fa710ffe71038b577f1f48594229428",
               "runtime_edges": [],
               "size": 32056
             }
@@ -936,7 +973,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
-              "fingerprint": "0b4c02d4c998afad85935ba07e3d4669f2037d4baf15a39ae6814ba2268aa662",
+              "fingerprint": "35c745b64b5ed482db564e1850f6f15b2c335f9bec1bf480787b3dc384e460f2",
               "runtime_edges": [],
               "size": 86870
             }
@@ -954,7 +991,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-              "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+              "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
               "runtime_edges": [],
               "size": 2232320
             }
@@ -975,12 +1012,12 @@
               "build_inputs": [
                 {
                   "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
-                  "fingerprint": "0b4c02d4c998afad85935ba07e3d4669f2037d4baf15a39ae6814ba2268aa662",
+                  "fingerprint": "35c745b64b5ed482db564e1850f6f15b2c335f9bec1bf480787b3dc384e460f2",
                   "name": "libc"
                 }
               ],
               "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
-              "fingerprint": "857002043ebd8d03b70afb8e84f67727e790877e067413a2e8645e85bdca310e",
+              "fingerprint": "c671e11c2b83e0d4c8a457cf93b593a176433785dc3a741bf804572c18484aae",
               "runtime_edges": [
                 "libc"
               ],
@@ -1003,13 +1040,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "0d3ec13dc8b09fbfdfe43e384926a0e4133eab460b081851f2a5d5cea0a6486a",
               "domain": "target",
-              "fingerprint": "33426b139ac0fc6e3203a30def5c04c8a0f4f1611b562c5b4fd26e00f688f2af",
+              "fingerprint": "eed6c06e5234259459799578bed3a2480390e2b4f1ea11fd233e8d6005be1dee",
               "runtime_edges": [],
               "size": 419840
             },
@@ -1018,7 +1055,7 @@
               "build_inputs": [],
               "digest": "90de83abdc54e90fec70b1f749fe688302e86a10978e529bb2118a8b092db797",
               "domain": "host",
-              "fingerprint": "cd250aa7c518262bc24534f95de6570b624cf148ae0cedda00298e3968e3c32a",
+              "fingerprint": "bad60ea804a7e704e7b1dfdfbfe7b2cb18c8fb17326e0ed00639433fe641d285",
               "runtime_edges": [],
               "size": 399360
             }
@@ -1040,13 +1077,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "b95c0b541a5dda57d1d21a9e17a670ad01d724b96f35377f5a0b3f90304b2afa",
               "domain": "target",
-              "fingerprint": "67407ae241938d3b039fb06a2c51a714192467f8f585ec57d6a8e5fb9ececaa4",
+              "fingerprint": "646128ac263e9b94dcbdd9ff30bab797b8f746c0b9ab29251d9d5af99f12402b",
               "runtime_edges": [],
               "size": 3266560
             },
@@ -1055,7 +1092,7 @@
               "build_inputs": [],
               "digest": "cc645424ddcd8945a5aea453c4db108d85f2969e836cb126ce7f98a10a8ac85a",
               "domain": "host",
-              "fingerprint": "1601a352d699af04795219a6e96b2278e542b40a7a71121e91cf69a144c12507",
+              "fingerprint": "92c8a2c787e2db32111cd6b1f7c3792b1109e65cf4e77e67da37f4c02d87dfb4",
               "runtime_edges": [],
               "size": 3287040
             }
@@ -1074,7 +1111,7 @@
               "build_edges": [],
               "build_inputs": [],
               "digest": "8e987fe1687c785054b39a01b77198bfb938bdeb464318c3fda2a67aa3da08fa",
-              "fingerprint": "f79b0248bbddf04149d13942f16e14e8e6e1679537cb4aa89b40940ab4f87a28",
+              "fingerprint": "5e984ab52fd8caa52240014cb31f05201e9813a374d1614294fded6a55e84bf3",
               "runtime_edges": [],
               "size": 337391
             }
@@ -1096,18 +1133,18 @@
               "build_inputs": [
                 {
                   "digest": "4ce67855b0bc22540c05716b8cd123b16c76f0077cb0bcbfc720212a0272a7df",
-                  "fingerprint": "bb2868d385e87886e993dcf0bf75f2caa5a16bfcaa215e8106413d9d3a81c7a9",
+                  "fingerprint": "96dda1e0858f352a2f30629a0b5bfe9d1ea541a1be3bc057320e4e3059dcb1a0",
                   "name": "sqlite3-dev"
                 },
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "bf3373541da2a895c1ed45616f54b00ccb7a066a786287a6ddb2c05c3b2c017d",
               "domain": "target",
-              "fingerprint": "3efdf74b8cdf6516d18a84303eee361af9b9dc4892c60c77c1c0e42fd21a5867",
+              "fingerprint": "ac5f142dfe170be0a4c406f3642de423af6f62568abc097741143a61a4825cdc",
               "runtime_edges": [],
               "size": 1781760
             },
@@ -1118,13 +1155,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "4ce67855b0bc22540c05716b8cd123b16c76f0077cb0bcbfc720212a0272a7df",
               "domain": "target",
-              "fingerprint": "bb2868d385e87886e993dcf0bf75f2caa5a16bfcaa215e8106413d9d3a81c7a9",
+              "fingerprint": "96dda1e0858f352a2f30629a0b5bfe9d1ea541a1be3bc057320e4e3059dcb1a0",
               "runtime_edges": [],
               "size": 2969600
             }
@@ -1146,17 +1183,17 @@
               "build_inputs": [
                 {
                   "digest": "8cd8d012fad0b409678455b8e34ea6d89469655165b32268dc0287255c012a48",
-                  "fingerprint": "0b4c02d4c998afad85935ba07e3d4669f2037d4baf15a39ae6814ba2268aa662",
+                  "fingerprint": "35c745b64b5ed482db564e1850f6f15b2c335f9bec1bf480787b3dc384e460f2",
                   "name": "libc"
                 },
                 {
                   "digest": "622ee5133d07b430c2f018ede37efddafd0b1f94ac748668b2d705cef0f5739f",
-                  "fingerprint": "857002043ebd8d03b70afb8e84f67727e790877e067413a2e8645e85bdca310e",
+                  "fingerprint": "c671e11c2b83e0d4c8a457cf93b593a176433785dc3a741bf804572c18484aae",
                   "name": "libgui"
                 }
               ],
               "digest": "12d927b31cba0f0081610ca755fb581f0eec78fb1a58bbf66f38233cda177e4b",
-              "fingerprint": "d05d982edc797b0e63f3ec2ae1a2f155d33b1d1d13efd4008c3a26c817e56656",
+              "fingerprint": "a1c987e1ed51e931e904de1a5d4fdd388e39d11ef52de289ca3103089e030412",
               "runtime_edges": [
                 "libc",
                 "libgui"
@@ -1180,13 +1217,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
-              "digest": "4bb7ffa39ca73c011ee979733ad28ddadf5342190ca09e16f35902b90dc1859c",
+              "digest": "14daf12d30f640a66d7cbf394be9e80f2ec8bd4e932a2f9969590152599ae0f6",
               "domain": "target",
-              "fingerprint": "29417ab2b64eea7dee2a52094ba0e5e54f9291a5d9ce90b921474be0e1e11acc",
+              "fingerprint": "1b53d78cef4c4ada8490d7b1f1a13d3744be194da666f66a41aa7a571d00aec9",
               "runtime_edges": [
                 "libc"
               ],
@@ -1200,6 +1237,43 @@
           "source_digest": "4dbe931c2b2d44ff87fbe5c557c894780eb5724297616e14fb97b74b2845df41",
           "version": "0.9.28"
         },
+        "zlib": {
+          "outputs": {
+            "zlib-dev": {
+              "build_edges": [
+                "libc-dev"
+              ],
+              "build_inputs": [
+                {
+                  "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
+                  "name": "libc-dev"
+                }
+              ],
+              "digest": "02dab5fabd3086b2b949d35ea00485b21375d04bc9c2e5fd6a3b9482a3e7c63f",
+              "domain": "target",
+              "fingerprint": "597188e080c31c088cc9402c5308255931c24eb7f2226a22613850dec7139c3f",
+              "runtime_edges": [],
+              "size": 256000
+            },
+            "zlib-host": {
+              "build_edges": [],
+              "build_inputs": [],
+              "digest": "7ef41d64be6e8eccd0479ed6d244f27f95c0d50472ddc5c6f7376a7aa2998a76",
+              "domain": "host",
+              "fingerprint": "2295813722d54fcd65c3790a91937a32d882084772dd56ea4e6234681f113f08",
+              "runtime_edges": [],
+              "size": 266240
+            }
+          },
+          "publish": false,
+          "recipe_digest": "37a31adc2b422f4367b3527a9d406253a23faded03bb0dae5cf297a295491343",
+          "recipe_path": "packages/zlib",
+          "revision": 1,
+          "source": "external",
+          "source_digest": "fd29770ebaaac50ca1cef403a4ceb52d0de82ff17f211841d6ee1f27fef36e83",
+          "version": "1.4"
+        },
         "zstd": {
           "outputs": {
             "zstd-dev": {
@@ -1209,13 +1283,13 @@
               "build_inputs": [
                 {
                   "digest": "285436ad7a1fe4ca9bc6473e57e58ef61d32a5ce10469f25ffe7b7c603682af5",
-                  "fingerprint": "1bfc7bc8b4c4f8ea82218370848ccc237541fb3f11599b830aa7e2a2509fe9f5",
+                  "fingerprint": "23d9b86fcee44a921c16aff6dff76add5976d68fb1cf86b71332ff66f9e2a0e7",
                   "name": "libc-dev"
                 }
               ],
               "digest": "f2f972f1859d035a09d2f041c6954dfa42d940cb584f1e9650499f530ec88d51",
               "domain": "target",
-              "fingerprint": "0fd3e5faf1c5d667a9c389e37ff0d2f4a116e1c419491032cc42b406aae38c07",
+              "fingerprint": "f06a2bc2941be422a8767f22b05d11cb84185465d16d1b6a149488bd7f3da281",
               "runtime_edges": [],
               "size": 860160
             },
@@ -1224,7 +1298,7 @@
               "build_inputs": [],
               "digest": "70e1b746bb8358c8d2268c1a9fa98699f2bee2ddfe2693ef68ebd97faedb8c59",
               "domain": "host",
-              "fingerprint": "a6958941fadf0ad73feb5db94be5cd168e6b2b1c92b7df830ca4147329453914",
+              "fingerprint": "d040054aa4ae55203db28301d508e2b1856d590822f0bd5a6bf7fcd86d75cd83",
               "runtime_edges": [],
               "size": 921600
             }
@@ -1239,8 +1313,8 @@
         }
       },
       "platform": "x86_64-uefi",
-      "recipes_commit": "e347ffdc4a64ecace8eca2c7f08f3d383bcdf1e5",
-      "sdk_sha256": "ce1e994e80f1ac788fb77102e38f571cebab491a814199688b9ebcf2c0e8a005",
+      "recipes_commit": "b40f4e0cea0a2f6e30366c9e8cb85f0b8742ff81",
+      "sdk_sha256": "70ced0710fb6135230a3b7cf1074022f654e2b61e67171c3a5e647f19aebc62d",
       "snapshot": "local-v2-2026-12-19",
       "target": "x86_64-unknown-none",
       "variant": "normal"
