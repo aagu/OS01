@@ -140,6 +140,18 @@ class TestProtoV2(unittest.TestCase):
             self.assertEqual(len(res.events), 3)
             self.assertTrue(parse_testchan_file(log).ok)
 
+    def test_metric_id_structured_payload(self) -> None:
+        stream = format_v2_frame(
+            0,
+            {"ev": "metric", "id": "wm.loop_wakes", "wakes": 17, "clients": 2, "windows": 1},
+        ) + format_v2_frame(1, {"ev": "end"})
+        res = parse_testchan_bytes(stream)
+        self.assertTrue(res.ok)
+        self.assertEqual(
+            res.metrics.get("wm.loop_wakes"),
+            {"wakes": 17, "clients": 2, "windows": 1},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

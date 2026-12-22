@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from qemutests.harness.disk_inspect import prepare_scratch_image
+from qemutests.harness.disk_inspect import check_ext2_fsck, prepare_scratch_image
 from qemutests.harness.forensics import capture_forensics
 from qemutests.harness.proto_v2 import TestChanReader, TestChanResult
 from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86
@@ -38,6 +38,7 @@ class MachineProfile:
     pci_rng: bool = True
     usb_input: str = "off"
     gic_version: int = 2
+    serial_stdin: bool = False
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -181,7 +182,7 @@ class MachineSession:
             cmd,
             stdout=stdout_target,
             stderr=stderr_target,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE if self.profile.serial_stdin else subprocess.DEVNULL,
         )
         self.qmp = QmpClient(self.qmp_socket)
         try:
@@ -253,6 +254,12 @@ class MachineSession:
             return self.serial_log.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
+
+    def write_serial(self, data: bytes) -> None:
+        if self.proc is None or self.proc.stdin is None:
+            raise RuntimeError("serial stdin is not enabled (set serial_stdin=True)")
+        self.proc.stdin.write(data)
+        self.proc.stdin.flush()
 
     @property
     def text(self) -> str:
@@ -357,13 +364,41 @@ class MachineSession:
             raise TimeoutError(f"testd kill timed out for {step_id!r}")
         return int(ev.get("rc", 0))
 
-    def quit_testd(self, timeout: float = 10.0) -> None:
+    def wait_shutdown(self, timeout: float = 5.0) -> bool:
+        """Wait for QEMU QMP SHUTDOWN event or guest process exit."""
+        deadline = time.monotonic() + float(timeout)
+        while time.monotonic() < deadline:
+            if self.proc is not None and self.proc.poll() is not None:
+                return True
+            if self.qmp is not None:
+                for ev in self.qmp.poll_events(timeout=0.05):
+                    if ev.get("event") == "SHUTDOWN":
+                        return True
+            else:
+                time.sleep(0.05)
+        return self.proc is not None and self.proc.poll() is not None
+
+    def quit_testd(self, timeout: float = 10.0, *, wait_shutdown: bool = True) -> None:
         self.reader.poll()
         start_idx = len(self.reader.result.events)
         self.send_ctl("quit")
         ev = self.wait_for_event("end", timeout=timeout, from_index=start_idx)
         if ev is None:
             raise TimeoutError(f"testd quit timed out waiting for end event ({timeout}s)")
+        if wait_shutdown and self.qmp is not None:
+            self.wait_shutdown(timeout=min(float(timeout), 5.0))
+
+    def check_disk_fsck(self) -> tuple[bool, str]:
+        """Run offline e2fsck -fn on the active disk image (call after stop())."""
+        return check_ext2_fsck(self._active_image)
+
+    def cleanup_scratch(self) -> None:
+        """Remove per-run scratch image copy if one was created in run_dir."""
+        if self._active_image != self.profile.image:
+            try:
+                Path(self._active_image).unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def capture_failure(self, reason: str, panic_event: dict[str, Any] | None = None) -> dict[str, Any]:
         self._forensics_captured = True
@@ -394,6 +429,11 @@ class MachineSession:
             self.qmp.quit()
             self.qmp = None
         if self.proc is not None:
+            if self.proc.stdin is not None:
+                try:
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
             if was_alive:
                 self.stopped_by_runner = True
             if self.proc.poll() is None:

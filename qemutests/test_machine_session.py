@@ -151,5 +151,38 @@ class TestMachineSession(unittest.TestCase):
             self.assertFalse(s2.stopped_by_runner)
             self.assertEqual(s2.returncode, 0)
 
+    def test_write_serial_and_wait_shutdown(self) -> None:
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as td:
+            p = MachineProfile(arch="aarch64", firmware="QEMU_EFI.fd", image="os01-aa.img", serial_stdin=True)
+            s = MachineSession(p, run_dir=td)
+            out_file = Path(td) / "got.bin"
+            s.proc = subprocess.Popen(
+                [sys.executable, "-c", f"import sys; open({str(out_file)!r}, 'wb').write(sys.stdin.buffer.read(4))"],
+                stdin=subprocess.PIPE,
+            )
+            s.write_serial(b"COW!")
+            self.assertTrue(s.wait_shutdown(timeout=3.0))
+            s.stop()
+            self.assertEqual(out_file.read_bytes(), b"COW!")
+
+    def test_check_disk_fsck_delegates_to_active_image(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            p = MachineProfile(arch="x86_64", firmware="OVMF.fd", image="os01.img")
+            s = MachineSession(p, run_dir=td)
+            scratch = Path(td) / "scratch.img"
+            scratch.write_bytes(b"dummy")
+            s._active_image = str(scratch)
+            with mock.patch("qemutests.harness.machine.check_ext2_fsck", return_value=(True, "clean")) as m_fsck:
+                ok, out = s.check_disk_fsck()
+            self.assertTrue(ok)
+            self.assertEqual(out, "clean")
+            m_fsck.assert_called_once_with(str(scratch))
+            s.cleanup_scratch()
+            self.assertFalse(scratch.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

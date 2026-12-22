@@ -220,9 +220,15 @@ class TestChanParser:
             if isinstance(cid, str):
                 self.result.skipped.append(cid)
         elif ev_type == "metric":
-            key = payload.get("k") or payload.get("key") or payload.get("name")
+            key = payload.get("k") or payload.get("key") or payload.get("name") or payload.get("id")
             if isinstance(key, str):
-                self.result.metrics[key] = payload.get("v", payload.get("val"))
+                if "v" in payload or "val" in payload:
+                    self.result.metrics[key] = payload.get("v", payload.get("val"))
+                else:
+                    self.result.metrics[key] = {
+                        k: v for k, v in payload.items()
+                        if k not in ("ev", "type", "k", "key", "name", "id")
+                    }
         elif ev_type == "panic":
             self.result.panic_payload = payload
             self.result.failure_class = "guest_panic"
