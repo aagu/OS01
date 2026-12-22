@@ -28,7 +28,6 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <fcntl.h>
-#include <sys/stat.h>               /* lseek (this libc declares it here) */
 #include <stdlib.h>
 #include <stdio/file.h>
 

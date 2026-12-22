@@ -34,6 +34,9 @@ int64_t read(int fd, void *buf, uint64_t size);
 // Write to fd from buffer.  Returns bytes written, or -1.
 int64_t write(int fd, const void *buf, uint64_t size);
 
+// Reposition read/write file offset.  Returns new offset, or -1.
+int64_t lseek(int fd, int64_t offset, int whence);
+
 // Duplicate a file descriptor (lowest available new fd).
 int dup(int oldfd);
 
