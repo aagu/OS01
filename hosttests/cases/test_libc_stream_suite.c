@@ -40,7 +40,6 @@
 #endif
 
 extern ssize_t pwrite(int fd, const void *buf, size_t count, off_t offset);
-extern off_t lseek(int fd, off_t offset, int whence);
 extern void __os01_stdio_reset_stdin_for_test(void);
 
 extern void *__real_malloc(size_t size);

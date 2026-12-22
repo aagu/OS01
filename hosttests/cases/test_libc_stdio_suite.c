@@ -21,7 +21,6 @@
 #include <fcntl.h>
 #include <errno.h>
 extern ssize_t pwrite(int fd, const void *buf, size_t count, off_t offset);
-extern off_t   lseek(int fd, off_t offset, int whence);
 
 
 extern int vsprintf(char *buf, const char *fmt, va_list args);
