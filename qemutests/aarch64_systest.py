@@ -8,9 +8,7 @@ from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
-import pty
 import re
-import select
 import subprocess
 import sys
 import tempfile
@@ -22,8 +20,11 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 try:
+    from qemutests.harness.machine import MachineProfile, MachineSession
     from qemutests.harness.proto_v2 import TestChanReader
 except ImportError:  # pragma: no cover
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
     TestChanReader = None  # type: ignore[assignment]
 
 try:
@@ -109,7 +110,7 @@ def build_qemu_cmd(
     pvpanic: bool = False,
     qmp_socket: str | None = None,
 ) -> list[str]:
-    if build_qemu_aarch64 is not None and gic_version == 2:
+    if build_qemu_aarch64 is not None:
         return build_qemu_aarch64(
             firmware=firmware,
             image=image,
@@ -122,6 +123,7 @@ def build_qemu_cmd(
             testchan_log=testchan_log,
             pvpanic=pvpanic,
             modern_virtio_mmio=True,
+            gic_version=gic_version,
             extra=["-device", "ramfb"],
         )
     return [
@@ -200,6 +202,8 @@ def parse_systest_output(
 
 
 _LAST_TESTCHAN_BYTES: Optional[bytes] = None
+_LAST_FORENSICS: Optional[dict[str, Any]] = None
+_LAST_PANIC_EVENT: Optional[dict[str, Any]] = None
 
 
 def _execute_qemu_boot(
@@ -212,13 +216,14 @@ def _execute_qemu_boot(
     timeout: int,
     gic_version: int = 2,
 ) -> tuple[str, list[str], Optional[int], bool]:
-    """Run one headless aarch64 QEMU virt boot and return serial text + metadata."""
-    global _LAST_TESTCHAN_BYTES
+    """Run one headless aarch64 QEMU virt boot via MachineSession and return serial text + metadata."""
+    global _LAST_TESTCHAN_BYTES, _LAST_FORENSICS, _LAST_PANIC_EVENT
     _LAST_TESTCHAN_BYTES = None
+    _LAST_FORENSICS = None
+    _LAST_PANIC_EVENT = None
     with tempfile.TemporaryDirectory() as tmp:
         sparse = os.path.join(tmp, "virt.dtb.sparse")
         packed = os.path.join(tmp, "virt.dtb")
-        testchan_log = os.path.join(tmp, "testchan.log")
         subprocess.run(
             [
                 qemu,
@@ -238,67 +243,78 @@ def _execute_qemu_boot(
             stderr=subprocess.DEVNULL,
         )
 
-        cmd = build_qemu_cmd(
-            qemu=qemu,
-            cpus=cpus,
-            memory=memory,
+        profile = MachineProfile(
+            arch="aarch64",
             firmware=firmware,
             image=image,
-            dtb_path=packed,
+            cpus=cpus,
+            memory=memory,
+            snapshot=True,
+            pvpanic=True,
+            modern_virtio_mmio=True,
+            dtb=packed,
+            qemu_bin=qemu,
             gic_version=gic_version,
-            testchan_log=testchan_log,
+            serial_stdin=True,
+            extra_qemu_args=["-device", "ramfb"],
         )
-        master, slave = pty.openpty()
-        proc = subprocess.Popen(
-            cmd,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            close_fds=True,
-        )
-        os.close(slave)
+        session = MachineSession(profile, run_dir=tmp)
+        cmd = session.build_command()
+        session.start()
 
-        buf = b""
         cow_sent = 0
+        completed = False
+        panicked = False
         stopped_by_runner = False
-        reader = TestChanReader(testchan_log) if TestChanReader is not None else None
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            r, _, _ = select.select([master], [], [], 0.2)
-            if master in r:
-                try:
-                    chunk = os.read(master, 4096)
-                except OSError:
-                    break
-                if not chunk:
-                    break
-                buf += chunk
-                while cow_sent < 4 and f"[COW TTY READY {cow_sent}]".encode() in buf:
+        try:
+            while time.monotonic() < deadline:
+                serial_text = session.read_serial()
+                while cow_sent < 4 and f"[COW TTY READY {cow_sent}]" in serial_text:
                     time.sleep(0.05)
-                    os.write(master, b"COW!")
+                    try:
+                        session.write_serial(b"COW!")
+                    except OSError:
+                        break
                     cow_sent += 1
-            if reader is not None:
-                for ev in reader.poll():
+                if session.qmp is not None:
+                    for qev in session.qmp.poll_events():
+                        if qev.get("event") == "GUEST_PANICKED":
+                            _LAST_PANIC_EVENT = qev
+                            _LAST_FORENSICS = session.capture_failure("guest_panicked", panic_event=qev)
+                            panicked = True
+                            stopped_by_runner = True
+                            break
+                    if panicked:
+                        break
+                for ev in session.reader.poll():
                     if is_terminal_event(ev.payload):
+                        completed = True
                         stopped_by_runner = True
                         break
-                if stopped_by_runner:
+                if completed:
                     break
-            if re.search(rb"\[TEST\] END suite=systest [^\r\n]*\r?\n", buf):
-                stopped_by_runner = True
-                break
-            if proc.poll() is not None:
-                break
+                if re.search(r"\[TEST\] END suite=systest [^\r\n]*\r?\n", serial_text):
+                    completed = True
+                    stopped_by_runner = True
+                    break
+                if session.proc is not None and session.proc.poll() is not None:
+                    break
+                time.sleep(0.1)
 
-        if proc.poll() is None:
-            stopped_by_runner = True
-            proc.kill()
-        child_rc = proc.wait()
-        os.close(master)
-        if os.path.exists(testchan_log):
-            _LAST_TESTCHAN_BYTES = Path(testchan_log).read_bytes()
+            if not completed and not panicked:
+                reason = "timeout" if time.monotonic() >= deadline else "premature_exit"
+                _LAST_FORENSICS = session.capture_failure(reason)
+        finally:
+            session.stop()
 
-    return buf.decode("utf-8", errors="replace"), cmd, child_rc, stopped_by_runner
+        final_text = session.read_serial()
+        if session.testchan_log.exists():
+            _LAST_TESTCHAN_BYTES = session.testchan_log.read_bytes()
+        child_rc = session.returncode
+        stopped_by_runner = stopped_by_runner or session.stopped_by_runner
+
+    return final_text, cmd, child_rc, stopped_by_runner
 
 
 def _write_archive(
@@ -325,6 +341,14 @@ def _write_archive(
         stdout_path = archive.run_dir / "stdout.log"
         stderr_path = archive.run_dir / "stderr.log"
         stdout_path.write_text(serial_text, encoding="utf-8", errors="replace")
+        if _LAST_TESTCHAN_BYTES:
+            (archive.run_dir / "testchan.log").write_bytes(_LAST_TESTCHAN_BYTES)
+        if _LAST_FORENSICS is not None:
+            import json as _json
+            (archive.run_dir / "forensics.json").write_text(
+                _json.dumps(_LAST_FORENSICS, indent=2, sort_keys=True),
+                encoding="utf-8",
+            )
         stderr_lines = list(parsed["fail_lines"]) + list(parsed["errors"])
         stderr_path.write_text(
             ("\n".join(stderr_lines) + "\n") if stderr_lines else "",
@@ -406,6 +430,9 @@ def run_once(
         call_kwargs["gic_version"] = gic_version
     text, cmd, child_rc, stopped_by_runner = fn(**call_kwargs)
     parsed = parse_systest_output(text)
+    if runner_fn is None and _LAST_PANIC_EVENT is not None:
+        parsed["errors"].append(f"guest panicked (QMP GUEST_PANICKED): {_LAST_PANIC_EVENT}")
+        parsed["ok"] = False
     if runner_fn is None and _LAST_TESTCHAN_BYTES and TestChanReader is not None:
         from qemutests.harness.proto_v2 import parse_testchan_bytes
         v2_res = parse_testchan_bytes(_LAST_TESTCHAN_BYTES)

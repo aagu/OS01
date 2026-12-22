@@ -376,7 +376,8 @@ class TerminalWmCaseRunner:
                         image=str(self.image),
                         cpus=self.smp,
                         memory="512",
-                        snapshot=True,
+                        snapshot=False,
+                        writable=True,
                         interactive=True,
                         pvpanic=True,
                         modern_virtio_mmio=True,
@@ -391,7 +392,8 @@ class TerminalWmCaseRunner:
                         image=str(self.image),
                         cpus=self.smp,
                         memory="512",
-                        snapshot=True,
+                        snapshot=False,
+                        writable=True,
                         interactive=True,
                         pvpanic=True,
                         qemu_bin=self.qemu_bin,
@@ -939,12 +941,19 @@ class TerminalWmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, "kernel panic detected")
 
             if isinstance(self.session, MachineSession):
-                self.session.quit_testd(timeout=15.0)
-                v2_res = self.session.finish_testchan()
+                session = self.session
+                session.quit_testd(timeout=15.0)
+                v2_res = session.finish_testchan()
                 for perr in v2_res.errors:
                     reasons.append(f"testchan v2 {perr.kind}: {perr.detail}")
                 if v2_res.failure_class:
                     reasons.append(f"testchan v2 failure_class={v2_res.failure_class}")
+                self.close()
+                fsck_ok, fsck_out = session.check_disk_fsck()
+                if not fsck_ok:
+                    reasons.append(f"post-exit e2fsck failed: {fsck_out}")
+                else:
+                    session.cleanup_scratch()
                 if reasons:
                     return False, reasons, outcomes
 

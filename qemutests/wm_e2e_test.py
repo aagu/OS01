@@ -321,7 +321,8 @@ class WmCaseRunner:
                         image=str(self.image),
                         cpus=self.smp,
                         memory="512",
-                        snapshot=True,
+                        snapshot=False,
+                        writable=True,
                         interactive=True,
                         pvpanic=True,
                         modern_virtio_mmio=True,
@@ -336,7 +337,8 @@ class WmCaseRunner:
                         image=str(self.image),
                         cpus=self.smp,
                         memory="512",
-                        snapshot=True,
+                        snapshot=False,
+                        writable=True,
                         interactive=True,
                         pvpanic=True,
                         qemu_bin=self.qemu_bin,
@@ -585,33 +587,70 @@ class WmCaseRunner:
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
 
-            # ── 5b. Event-driven idle zero-spin check (WB-1) ──
+            # ── 5b. Event-driven idle zero-spin check (WB-1 / TEST-1 testchan metric) ──
             case_name = "wm_idle_zero_spin"
             self.log(f"  [wm smp={self.smp}] {case_name}")
-            idle_kv0 = self._read_kv_file(wm_probe, timeout=3.0)
-            if not idle_kv0 or "loop_wakes" not in idle_kv0:
-                return self._fail(reasons, outcomes, case_name, f"missing loop_wakes in wm probe: {idle_kv0}")
-            wakes_before = int(idle_kv0["loop_wakes"])
-            ptr_before_x = int(idle_kv0.get("ptr_x", "0"))
-            time.sleep(0.30)
-            # Trigger a single probe refresh via small pointer nudge
-            self._move_rel(4, 0)
-            idle_kv1 = self._wait_kv(
-                wm_probe,
-                lambda d: int(d.get("ptr_x", "0")) != ptr_before_x,
-                timeout=4.0,
-            )
-            if not idle_kv1 or "loop_wakes" not in idle_kv1:
-                return self._fail(reasons, outcomes, case_name, f"probe did not refresh after idle nudge: {idle_kv1}")
-            wakes_after = int(idle_kv1["loop_wakes"])
-            wake_delta = wakes_after - wakes_before
-            if wake_delta > 3:
-                return self._fail(
-                    reasons,
-                    outcomes,
-                    case_name,
-                    f"idle 300ms wake_delta={wake_delta} > 3 (before={wakes_before}, after={wakes_after})",
+            if isinstance(self.session, MachineSession):
+                # wm_main.c rate-limits wm.loop_wakes metric frames to >= 1000ms.
+                # Establish a fresh baseline metric first, then observe a 1.05s idle window.
+                self.session.reader.poll()
+                idx0 = len(self.session.reader.result.events)
+                time.sleep(1.05)
+                self._move_rel(2, 0)
+                ev0 = self.session.wait_for_event(
+                    "metric",
+                    case_id="wm.loop_wakes",
+                    timeout=4.0,
+                    from_index=idx0,
                 )
+                if ev0 is None or "wakes" not in ev0:
+                    return self._fail(reasons, outcomes, case_name, f"missing baseline wm.loop_wakes metric on testchan: {ev0}")
+                wakes_before = int(ev0["wakes"])
+                idx1 = len(self.session.reader.result.events)
+                time.sleep(1.05)
+                self._move_rel(2, 0)
+                ev1 = self.session.wait_for_event(
+                    "metric",
+                    case_id="wm.loop_wakes",
+                    timeout=4.0,
+                    from_index=idx1,
+                )
+                if ev1 is None or "wakes" not in ev1:
+                    return self._fail(reasons, outcomes, case_name, f"missing post-idle wm.loop_wakes metric on testchan: {ev1}")
+                wakes_after = int(ev1["wakes"])
+                wake_delta = wakes_after - wakes_before
+                if wake_delta > 3:
+                    return self._fail(
+                        reasons,
+                        outcomes,
+                        case_name,
+                        f"idle 1.05s wake_delta={wake_delta} > 3 via testchan (before={wakes_before}, after={wakes_after})",
+                    )
+            else:
+                idle_kv0 = self._read_kv_file(wm_probe, timeout=3.0)
+                if not idle_kv0 or "loop_wakes" not in idle_kv0:
+                    return self._fail(reasons, outcomes, case_name, f"missing loop_wakes in wm probe: {idle_kv0}")
+                wakes_before = int(idle_kv0["loop_wakes"])
+                ptr_before_x = int(idle_kv0.get("ptr_x", "0"))
+                time.sleep(0.30)
+                # Trigger a single probe refresh via small pointer nudge
+                self._move_rel(4, 0)
+                idle_kv1 = self._wait_kv(
+                    wm_probe,
+                    lambda d: int(d.get("ptr_x", "0")) != ptr_before_x,
+                    timeout=4.0,
+                )
+                if not idle_kv1 or "loop_wakes" not in idle_kv1:
+                    return self._fail(reasons, outcomes, case_name, f"probe did not refresh after idle nudge: {idle_kv1}")
+                wakes_after = int(idle_kv1["loop_wakes"])
+                wake_delta = wakes_after - wakes_before
+                if wake_delta > 3:
+                    return self._fail(
+                        reasons,
+                        outcomes,
+                        case_name,
+                        f"idle 300ms wake_delta={wake_delta} > 3 (before={wakes_before}, after={wakes_after})",
+                    )
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
             # ── 6. SIGKILL foreground client -> wm survives & focus falls back ──
@@ -663,12 +702,19 @@ class WmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, "kernel panic detected")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
             if isinstance(self.session, MachineSession):
-                self.session.quit_testd(timeout=15.0)
-                v2_res = self.session.finish_testchan()
+                session = self.session
+                session.quit_testd(timeout=15.0)
+                v2_res = session.finish_testchan()
                 for perr in v2_res.errors:
                     reasons.append(f"testchan v2 {perr.kind}: {perr.detail}")
                 if v2_res.failure_class:
                     reasons.append(f"testchan v2 failure_class={v2_res.failure_class}")
+                self.close()
+                fsck_ok, fsck_out = session.check_disk_fsck()
+                if not fsck_ok:
+                    reasons.append(f"post-exit e2fsck failed: {fsck_out}")
+                else:
+                    session.cleanup_scratch()
                 if reasons:
                     return False, reasons, outcomes
             return True, reasons, outcomes

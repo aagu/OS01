@@ -167,6 +167,88 @@ class AArch64SystestTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(seen_cpus, [1, 2])
 
+    def test_build_qemu_cmd_uses_build_qemu_aarch64_for_gicv3_and_pvpanic(self):
+        cmd = aarch64_systest.build_qemu_cmd(
+            qemu="qemu-system-aarch64",
+            cpus=2,
+            memory=512,
+            firmware="/tmp/fw.fd",
+            image="/tmp/disk.img",
+            dtb_path="/tmp/virt.dtb",
+            gic_version=3,
+            pvpanic=True,
+            qmp_socket="/tmp/qmp.sock",
+            testchan_log="/tmp/tc.log",
+        )
+        self.assertIn("virt,gic-version=3,acpi=off", cmd)
+        self.assertIn("pvpanic-pci", cmd)
+        self.assertIn("-qmp", cmd)
+        self.assertIn("virtio-serial-device", cmd)
+
+    def test_execute_qemu_boot_uses_machine_session_and_handles_panic(self):
+        from unittest import mock
+
+        captured_profiles = []
+
+        class FakeQmp:
+            def poll_events(self):
+                return [{"event": "GUEST_PANICKED", "data": {"action": "pause"}}]
+
+        class FakeReader:
+            def poll(self):
+                return []
+
+        class FakeSession:
+            def __init__(self, profile, run_dir=None):
+                captured_profiles.append(profile)
+                self.qmp = FakeQmp()
+                self.reader = FakeReader()
+                self.proc = None
+                self.returncode = 0
+                self.stopped_by_runner = True
+                self.testchan_log = Path(run_dir) / "testchan.log"
+                self.captured_reason = None
+
+            def build_command(self):
+                return ["qemu-system-aarch64", "-device", "pvpanic-pci"]
+
+            def start(self):
+                pass
+
+            def read_serial(self):
+                return "[COW TTY READY 0]\n"
+
+            def write_serial(self, data):
+                pass
+
+            def capture_failure(self, reason, panic_event=None):
+                self.captured_reason = reason
+                return {"reason": reason, "panic_event": panic_event}
+
+            def stop(self):
+                pass
+
+        with mock.patch.object(aarch64_systest.subprocess, "run"), \
+             mock.patch.object(aarch64_systest, "MachineSession", FakeSession):
+            text, cmd, rc, stopped = aarch64_systest._execute_qemu_boot(
+                qemu="qemu-system-aarch64",
+                cpus=2,
+                memory=512,
+                firmware="/tmp/fw.fd",
+                image="/tmp/disk.img",
+                timeout=10,
+                gic_version=3,
+            )
+        self.assertEqual(len(captured_profiles), 1)
+        prof = captured_profiles[0]
+        self.assertEqual(prof.arch, "aarch64")
+        self.assertTrue(prof.pvpanic)
+        self.assertTrue(prof.serial_stdin)
+        self.assertEqual(prof.gic_version, 3)
+        self.assertTrue(stopped)
+        self.assertIsNotNone(aarch64_systest._LAST_PANIC_EVENT)
+        self.assertEqual(aarch64_systest._LAST_FORENSICS["reason"], "guest_panicked")
+
 
 if __name__ == "__main__":
     unittest.main()
