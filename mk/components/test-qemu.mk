@@ -201,10 +201,16 @@ $(eval $(call boot_matrix_suite,boot-contract,qemutests/boot_contract.py,BOOT_CO
 BOOT_SERVICES_TIMEOUT ?= 120
 $(eval $(call boot_matrix_suite,boot-services,qemutests/boot_services.py,BOOT_SERVICES_TIMEOUT,BOOT_SERVICES_TEST,BOOT_SERVICES_TEST=none KERNEL_SELFTEST=,$(abspath $(BUILD_DIR))/test-results/boot-services,@CASE@-@CPUS@cpu,--build-dir "$(abspath $(BUILD_DIR))" --profile "$(PROFILE)",normal:normal:1+2+4+8 plain:no-net:1+2 variant:overlap:2+4))
 
-# Umbrella target combining the 5 x86_64 boot matrix suites into SUITE=boot-x86
+# Umbrella target combining the 5 x86_64 boot matrix suites into SUITE=boot-x86.
+# Run sequentially: each suite rebuilds and hashes the shared normal disk.img,
+# so sibling prerequisites under -j race on rootfs.next / debugfs.
 .PHONY: test-qemu-boot-x86
-test-qemu-boot-x86: test-qemu-boot-lifecycle test-qemu-boot-irq-time test-qemu-boot-failure test-qemu-boot-contract test-qemu-boot-services
-	@true
+test-qemu-boot-x86:
+	$(MAKE) --no-print-directory test-qemu-boot-lifecycle
+	$(MAKE) --no-print-directory test-qemu-boot-irq-time
+	$(MAKE) --no-print-directory test-qemu-boot-failure
+	$(MAKE) --no-print-directory test-qemu-boot-contract
+	$(MAKE) --no-print-directory test-qemu-boot-services
 
 # ── aarch64 boot-contract (MODE=boot-contract) via the same generator ──
 # The aarch64 boot-contract matrix reuses the x86 boot_matrix_suite
