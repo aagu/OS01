@@ -75,7 +75,10 @@ int ktest_config_is_loaded(void);
 /* KTEST_FAILPOINT(name):
  *   In production builds (!OS01_SELFTEST && !OS01_TEST_FAULT && !OS01_HOST_TEST),
  *   folds to compile-time constant (0) so dead branches are completely eliminated. */
-#if defined(OS01_SELFTEST) || defined(OS01_TEST_FAULT) || defined(OS01_HOST_TEST)
+#if defined(OS01_SELFTEST) || defined(OS01_TEST_FAULT) || defined(OS01_HOST_TEST) || \
+    defined(X86_SMP_BOOT_TEST) || defined(X86_BOOT_IRQ_TIME_TEST) || \
+    defined(BOOT_FAILURE_TEST) || defined(BOOT_CONTRACT_TEST) || \
+    defined(BOOT_SERVICES_TEST)
 #define KTEST_FAILPOINT(name) ktest_fault_active(name)
 #else
 #define KTEST_FAILPOINT(name) (0)

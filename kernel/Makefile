@@ -408,8 +408,9 @@ KERNEL_BOOT2_FIXTURE_C_SOURCES :=
 endif
 
 # ── BOOT-3 failure policy fixture ───────────────────────────
-# Driven at runtime by KTEST_FAILPOINT("boot.failure.*") in selftest builds.
-ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
+# Driven at runtime by KTEST_FAILPOINT("boot.failure.*") in selftest builds
+# or isolated BOOT_FAILURE_TEST variants.
+ifneq ($(filter 1,$(KERNEL_SELFTEST))$(findstring BOOT_FAILURE_TEST=,$(KERNEL_EXTRA_CFLAGS)),)
 KERNEL_BOOT3_FIXTURE_C_SOURCES := selftest/boot_failure_fixture.c
 else
 KERNEL_BOOT3_FIXTURE_C_SOURCES :=
@@ -417,8 +418,9 @@ endif
 KERNEL_BOOT3_FLAGS :=
 
 # ── BOOT-4 stage contract fixture ───────────────────────────
-# Driven at runtime by KTEST_FAILPOINT("boot.contract.*") in selftest builds.
-ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
+# Driven at runtime by KTEST_FAILPOINT("boot.contract.*") in selftest builds
+# or isolated BOOT_CONTRACT_TEST variants.
+ifneq ($(filter 1,$(KERNEL_SELFTEST))$(findstring BOOT_CONTRACT_TEST=,$(KERNEL_EXTRA_CFLAGS)),)
 KERNEL_BOOT4_FIXTURE_C_SOURCES := selftest/boot_contract_fixture.c
 else
 KERNEL_BOOT4_FIXTURE_C_SOURCES :=
@@ -426,8 +428,9 @@ endif
 KERNEL_BOOT4_FLAGS :=
 
 # ── BOOT-5 scheduler and services fixture ───────────────────
-# Driven at runtime by KTEST_FAILPOINT("boot.services.overlap") in selftest builds.
-ifneq ($(filter 1,$(KERNEL_SELFTEST)),)
+# Driven at runtime by KTEST_FAILPOINT("boot.services.overlap") in selftest builds
+# or isolated BOOT_SERVICES_TEST variants.
+ifneq ($(filter 1,$(KERNEL_SELFTEST))$(findstring BOOT_SERVICES_TEST=,$(KERNEL_EXTRA_CFLAGS)),)
 KERNEL_BOOT5_FIXTURE_C_SOURCES := selftest/boot_services_fixture.c
 else
 KERNEL_BOOT5_FIXTURE_C_SOURCES :=
