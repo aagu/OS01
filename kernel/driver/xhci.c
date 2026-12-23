@@ -1814,6 +1814,114 @@ void xhci_free_slot(struct xhci_controller *ctrl, uint8_t slot_id)
     xhci_unlock(ctrl, locked);
 }
 
+bool xhci_slot_is_descendant_of(const struct xhci_controller *ctrl,
+                                uint8_t slot_id, uint8_t ancestor_slot_id)
+{
+    if (!ctrl || slot_id < 1 || slot_id > XHCI_MAX_MANAGED_SLOTS ||
+        ancestor_slot_id < 1 || ancestor_slot_id > XHCI_MAX_MANAGED_SLOTS) {
+        return false;
+    }
+    uint8_t cur = slot_id;
+    for (unsigned hop = 0; hop <= 6U; hop++) {
+        if (cur == ancestor_slot_id)
+            return true;
+        if (cur < 1 || cur > XHCI_MAX_MANAGED_SLOTS)
+            return false;
+        const struct xhci_slot *slot = ctrl->slots[cur];
+        if (!slot || slot->loc.parent_slot == 0)
+            return false;
+        cur = slot->loc.parent_slot;
+    }
+    return false;
+}
+
+uint8_t xhci_find_child_slot_locked(const struct xhci_controller *ctrl,
+                                    uint8_t parent_slot, uint8_t parent_port)
+{
+    if (!ctrl || parent_slot < 1 || parent_slot > XHCI_MAX_MANAGED_SLOTS ||
+        parent_port == 0) {
+        return 0;
+    }
+    for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+        const struct xhci_slot *slot = ctrl->slots[sid];
+        if (!slot) continue;
+        if (slot->loc.parent_slot == parent_slot &&
+            slot->loc.parent_port == parent_port) {
+            return sid;
+        }
+    }
+    return 0;
+}
+
+uint8_t xhci_collect_subtree_slots_locked(const struct xhci_controller *ctrl,
+                                          uint8_t root_slot_id,
+                                          uint8_t *out_slots, uint8_t cap)
+{
+    if (!ctrl || root_slot_id < 1 || root_slot_id > XHCI_MAX_MANAGED_SLOTS ||
+        !ctrl->slots[root_slot_id]) {
+        return 0;
+    }
+    uint8_t count = 0;
+    for (int depth = 5; depth >= 0; depth--) {
+        for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+            const struct xhci_slot *slot = ctrl->slots[sid];
+            if (!slot || (int)slot->loc.depth != depth)
+                continue;
+            if (!xhci_slot_is_descendant_of(ctrl, sid, root_slot_id))
+                continue;
+            if (out_slots && count < cap)
+                out_slots[count] = sid;
+            count++;
+        }
+    }
+    return count;
+}
+
+uint8_t xhci_collect_root_port_slots_locked(const struct xhci_controller *ctrl,
+                                            uint8_t root_port,
+                                            uint8_t *out_slots, uint8_t cap)
+{
+    if (!ctrl || root_port == 0)
+        return 0;
+    uint8_t count = 0;
+    for (int depth = 5; depth >= 0; depth--) {
+        for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+            const struct xhci_slot *slot = ctrl->slots[sid];
+            if (!slot || (int)slot->loc.depth != depth)
+                continue;
+            uint8_t slot_rp = slot->loc.root_port ? slot->loc.root_port : slot->port_num;
+            if (slot_rp != root_port)
+                continue;
+            if (out_slots && count < cap)
+                out_slots[count] = sid;
+            count++;
+        }
+    }
+    return count;
+}
+
+void xhci_reclaim_subtree_locked(struct xhci_controller *ctrl,
+                                 uint8_t root_slot_id,
+                                 uint8_t *out_reclaimed_slots,
+                                 uint8_t *out_count,
+                                 uint8_t cap)
+{
+    if (out_count) *out_count = 0;
+    if (!ctrl || root_slot_id < 1 || root_slot_id > XHCI_MAX_MANAGED_SLOTS)
+        return;
+
+    uint8_t order[XHCI_MAX_MANAGED_SLOTS];
+    uint8_t n = xhci_collect_subtree_slots_locked(ctrl, root_slot_id, order,
+                                                  XHCI_MAX_MANAGED_SLOTS);
+    for (uint8_t i = 0; i < n; i++) {
+        uint8_t sid = order[i];
+        if (out_reclaimed_slots && i < cap)
+            out_reclaimed_slots[i] = sid;
+        xhci_free_slot_locked(ctrl, sid);
+    }
+    if (out_count) *out_count = n;
+}
+
 void xhci_reclaim_root_port_slots_locked(struct xhci_controller *ctrl,
                                           uint8_t root_port,
                                           uint8_t *out_reclaimed_slots,
@@ -1823,24 +1931,16 @@ void xhci_reclaim_root_port_slots_locked(struct xhci_controller *ctrl,
     if (out_count) *out_count = 0;
     if (!ctrl || root_port == 0) return;
 
-    uint8_t count = 0;
-    /* Reclaim deepest descendants first so downstream hub children are
-     * disabled and freed before their parent hub slot. */
-    for (int depth = 5; depth >= 0; depth--) {
-        for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
-            struct xhci_slot *slot = ctrl->slots[sid];
-            if (!slot) continue;
-            uint8_t slot_rp = slot->loc.root_port ? slot->loc.root_port : slot->port_num;
-            if (slot_rp != root_port) continue;
-            if ((int)slot->loc.depth != depth) continue;
-            if (out_reclaimed_slots && count < cap) {
-                out_reclaimed_slots[count] = sid;
-            }
-            count++;
-            xhci_free_slot_locked(ctrl, sid);
-        }
+    uint8_t order[XHCI_MAX_MANAGED_SLOTS];
+    uint8_t n = xhci_collect_root_port_slots_locked(ctrl, root_port, order,
+                                                    XHCI_MAX_MANAGED_SLOTS);
+    for (uint8_t i = 0; i < n; i++) {
+        uint8_t sid = order[i];
+        if (out_reclaimed_slots && i < cap)
+            out_reclaimed_slots[i] = sid;
+        xhci_free_slot_locked(ctrl, sid);
     }
-    if (out_count) *out_count = count;
+    if (out_count) *out_count = n;
 }
 
 int xhci_ep0_ring_enqueue(struct xhci_slot *slot, const struct xhci_trb *trb)

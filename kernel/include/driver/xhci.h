@@ -401,6 +401,7 @@ struct xhci_slot {
     bool hub_ss;
     uint8_t hub_nports;
     uint8_t hub_ttt;
+    uint16_t hub_port_probed_mask;
 
     /* DMA Allocations (each 4KB page) */
     struct xhci_dma_buf input_ctx_dma;
@@ -641,6 +642,21 @@ void xhci_reclaim_root_port_slots_locked(struct xhci_controller *ctrl,
                                           uint8_t *out_reclaimed_slots,
                                           uint8_t *out_count,
                                           uint8_t cap);
+bool xhci_slot_is_descendant_of(const struct xhci_controller *ctrl,
+                                uint8_t slot_id, uint8_t ancestor_slot_id);
+uint8_t xhci_find_child_slot_locked(const struct xhci_controller *ctrl,
+                                    uint8_t parent_slot, uint8_t parent_port);
+uint8_t xhci_collect_subtree_slots_locked(const struct xhci_controller *ctrl,
+                                          uint8_t root_slot_id,
+                                          uint8_t *out_slots, uint8_t cap);
+uint8_t xhci_collect_root_port_slots_locked(const struct xhci_controller *ctrl,
+                                            uint8_t root_port,
+                                            uint8_t *out_slots, uint8_t cap);
+void xhci_reclaim_subtree_locked(struct xhci_controller *ctrl,
+                                 uint8_t root_slot_id,
+                                 uint8_t *out_reclaimed_slots,
+                                 uint8_t *out_count,
+                                 uint8_t cap);
 
 /* Port Status Change (PSC) TRB Port ID extraction (xHCI 6.4.2.3: DW0 bits 31:24) */
 static inline uint8_t xhci_extract_psc_port_id(const struct xhci_trb *evt)

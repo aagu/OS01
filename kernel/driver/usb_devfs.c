@@ -45,7 +45,9 @@ usb_devfs_slot_t *usb_devfs_snapshot_create(uint8_t bus_id, const struct xhci_sl
     snap->refcount = 1;
     snap->bus_id   = bus_id;
     snap->slot_id  = slot->slot_id;
-    snap->port_num = slot->port_num;
+    snap->port_num = slot->loc.root_port ? slot->loc.root_port : slot->port_num;
+    snap->depth    = slot->loc.depth;
+    snap->route    = slot->loc.route;
     snap->speed    = slot->speed;
     snap->desc     = slot->desc;
 
@@ -180,17 +182,46 @@ static const struct devfs_ops s_usb_attr_ops = {
     .release_node = usb_attr_release_node,
 };
 
+int usb_devfs_format_dev_name(uint8_t bus_id, uint8_t root_port,
+                              uint8_t depth, uint32_t route,
+                              char *buf, size_t size)
+{
+    if (!buf || size == 0 || bus_id == 0 || root_port == 0)
+        return -EINVAL;
+    int off = snprintf(buf, size, "%u-%u", (unsigned int)bus_id,
+                       (unsigned int)root_port);
+    if (off < 0 || (size_t)off >= size)
+        return -ENOSPC;
+    uint8_t d = (depth > 5U) ? 5U : depth;
+    for (uint8_t i = 0; i < d; i++) {
+        uint8_t p = (uint8_t)((route >> (i * 4U)) & 0xFU);
+        if (p == 0)
+            break;
+        int n = snprintf(buf + off, size - (size_t)off, ".%u", (unsigned int)p);
+        if (n < 0 || (size_t)(off + n) >= size)
+            return -ENOSPC;
+        off += n;
+    }
+    return off;
+}
+
 int usb_devfs_register_snapshot(usb_devfs_slot_t *snap)
 {
     if (!snap) return -EINVAL;
 
+    char dev_name[USB_DEVFS_ID_MAX];
+    if (usb_devfs_format_dev_name(snap->bus_id, snap->port_num,
+                                  snap->depth, snap->route,
+                                  dev_name, sizeof(dev_name)) < 0) {
+        return -EINVAL;
+    }
+
     int published = 0;
     for (int a = 0; a < USB_ATTR_COUNT; a++) {
         char path[USB_DEVFS_PATH_MAX];
-        snprintf(path, sizeof(path), "%s/%u-%u/%s",
+        snprintf(path, sizeof(path), "%s/%s/%s",
                  USB_DEVFS_NAMESPACE,
-                 (unsigned int)snap->bus_id,
-                 (unsigned int)snap->port_num,
+                 dev_name,
                  s_attr_names[a]);
 
         usb_attr_ctx_t *ctx = (usb_attr_ctx_t *)kmalloc(sizeof(usb_attr_ctx_t));
@@ -228,17 +259,21 @@ int usb_devfs_register_slot(uint8_t bus_id, const struct xhci_slot *slot)
     return published;
 }
 
-int usb_devfs_unregister_slot(uint8_t bus_id, uint8_t port_num)
+int usb_devfs_unregister_location(uint8_t bus_id, uint8_t root_port,
+                                  uint8_t depth, uint32_t route)
 {
-    if (bus_id == 0 || port_num == 0) return -EINVAL;
+    char dev_name[USB_DEVFS_ID_MAX];
+    if (usb_devfs_format_dev_name(bus_id, root_port, depth, route,
+                                  dev_name, sizeof(dev_name)) < 0) {
+        return -EINVAL;
+    }
 
     int removed = 0;
     for (int a = 0; a < USB_ATTR_COUNT; a++) {
         char path[USB_DEVFS_PATH_MAX];
-        snprintf(path, sizeof(path), "%s/%u-%u/%s",
+        snprintf(path, sizeof(path), "%s/%s/%s",
                  USB_DEVFS_NAMESPACE,
-                 (unsigned int)bus_id,
-                 (unsigned int)port_num,
+                 dev_name,
                  s_attr_names[a]);
 
         int rc = devfs_unregister_path(path);
@@ -247,6 +282,11 @@ int usb_devfs_unregister_slot(uint8_t bus_id, uint8_t port_num)
         }
     }
     return removed;
+}
+
+int usb_devfs_unregister_slot(uint8_t bus_id, uint8_t port_num)
+{
+    return usb_devfs_unregister_location(bus_id, port_num, 0, 0);
 }
 
 int usb_devfs_register_all(void)

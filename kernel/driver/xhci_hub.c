@@ -803,6 +803,7 @@ static void xhci_hub_probe_bfs(struct xhci_controller *ctrl,
             for (uint8_t port = 1; port <= hub_info.nports; port++) {
                 if (!(cand_mask & (uint16_t)(1U << port)))
                     continue;
+                hub_slot->hub_port_probed_mask |= (uint16_t)(1U << port);
                 if (ctrl->poisoned || ctrl->default_addr_locked_out)
                     return;
 
@@ -935,4 +936,131 @@ void xhci_hub_probe_tree(struct xhci_controller *ctrl)
     }
 
     xhci_hub_probe_bfs(ctrl, hub_queue, 0, q_tail);
+}
+
+int xhci_hub_poll_port_status(struct xhci_controller *ctrl, uint8_t hub_slot,
+                              uint8_t port, uint16_t *out_status,
+                              uint16_t *out_change, uint64_t deadline_ns)
+{
+    if (!ctrl || hub_slot < 1 || hub_slot > XHCI_MAX_MANAGED_SLOTS ||
+        port < 1 || port > 15 || !out_status || !out_change) {
+        return -EINVAL;
+    }
+    return hub_get_status(ctrl, hub_slot, USB_RT_PORT_IN, port, deadline_ns,
+                          out_status, out_change);
+}
+
+int xhci_hub_clear_port_changes(struct xhci_controller *ctrl, uint8_t hub_slot,
+                                uint8_t port, bool superspeed, uint16_t change,
+                                uint64_t deadline_ns)
+{
+    if (!ctrl || hub_slot < 1 || hub_slot > XHCI_MAX_MANAGED_SLOTS ||
+        port < 1 || port > 15) {
+        return -EINVAL;
+    }
+    static const struct { uint16_t bit; uint16_t feat; bool ss_only; } map[] = {
+        { USB_PORT_STAT_C_CONNECTION,    USB_PORT_FEAT_C_CONNECTION,    false },
+        { USB_PORT_STAT_C_ENABLE,        USB_PORT_FEAT_C_ENABLE,        false },
+        { USB_PORT_STAT_C_SUSPEND,       USB_PORT_FEAT_C_SUSPEND,       false },
+        { USB_PORT_STAT_C_OVERCURRENT,   USB_PORT_FEAT_C_OVERCURRENT,   false },
+        { USB_PORT_STAT_C_RESET,         USB_PORT_FEAT_C_RESET,         false },
+        { USB_PORT_STAT_C_BH_PORT_RESET, USB_PORT_FEAT_C_BH_PORT_RESET, true  },
+    };
+    int last_rc = 0;
+    for (unsigned i = 0; i < (sizeof(map) / sizeof(map[0])); i++) {
+        if (map[i].ss_only && !superspeed)
+            continue;
+        if (change & map[i].bit) {
+            int rc = hub_port_feature(ctrl, hub_slot, USB_REQ_CLEAR_FEATURE,
+                                      map[i].feat, port, deadline_ns);
+            if (rc != 0)
+                last_rc = rc;
+        }
+    }
+    return last_rc;
+}
+
+int xhci_hub_probe_port(struct xhci_controller *ctrl, uint8_t hub_slot_id,
+                        uint8_t port, uint8_t *out_new_slots,
+                        uint8_t *out_count, uint8_t cap)
+{
+    if (out_count) *out_count = 0;
+    if (!ctrl || hub_slot_id < 1 || hub_slot_id > XHCI_MAX_MANAGED_SLOTS ||
+        port < 1 || port > 15) {
+        return -EINVAL;
+    }
+    if (ctrl->poisoned || ctrl->default_addr_locked_out)
+        return -EIO;
+    if (!xhci_slot_transport_usable(ctrl, hub_slot_id))
+        return -ENODEV;
+
+    struct xhci_slot *hub_slot = ctrl->slots[hub_slot_id];
+    if (!hub_slot || !hub_slot->is_hub || hub_slot->loc.depth >= 5 ||
+        port > hub_slot->hub_nports) {
+        return -EINVAL;
+    }
+
+    bool existed[XHCI_MAX_MANAGED_SLOTS + 1];
+    memset(existed, 0, sizeof(existed));
+    for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+        if (ctrl->slots[sid])
+            existed[sid] = true;
+    }
+
+    struct xhci_hub_info hub_info = {
+        .nports = hub_slot->hub_nports,
+        .pwr_good_2ms = 50,
+        .ttt = hub_slot->hub_ttt,
+        .superspeed = hub_slot->hub_ss,
+    };
+
+    hub_slot->hub_port_probed_mask |= (uint16_t)(1U << port);
+
+    uint64_t port_deadline = arch_clocksource_read_ns() + 5000000000ULL;
+    uint8_t child_sc = 0;
+    bool reset_issued = false;
+    int rc = xhci_hub_reset_port(ctrl, hub_slot_id, &hub_info, port,
+                                 port_deadline, &child_sc, &reset_issued);
+    if (rc != 0) {
+        log_warn("[xhci-hub] runtime slot %u port %u: reset failed (rc=%d, issued=%d)\n",
+                 (unsigned)hub_slot_id, (unsigned)port, rc, (int)reset_issued);
+        if (reset_issued) {
+            uint64_t iso_dl = arch_clocksource_read_ns() + 1000000000ULL;
+            if (xhci_hub_isolate_usb2(ctrl, hub_slot_id, port, iso_dl) != 0)
+                ctrl->default_addr_locked_out = true;
+        }
+        return rc;
+    }
+
+    struct xhci_location child_loc;
+    rc = xhci_child_location(ctrl, hub_slot_id, port, child_sc, &child_loc);
+    if (rc != 0) {
+        uint64_t iso_dl = arch_clocksource_read_ns() + 1000000000ULL;
+        if (xhci_hub_isolate_usb2(ctrl, hub_slot_id, port, iso_dl) != 0)
+            ctrl->default_addr_locked_out = true;
+        return rc;
+    }
+
+    uint8_t hub_queue[XHCI_MAX_MANAGED_SLOTS];
+    uint8_t q_tail = 0;
+    port_deadline = arch_clocksource_read_ns() + 5000000000ULL;
+    rc = hub_probe_location(ctrl, &child_loc, port_deadline, &hub_info,
+                            hub_queue, &q_tail);
+    if (rc != 0)
+        return rc;
+
+    if (q_tail > 0)
+        xhci_hub_probe_bfs(ctrl, hub_queue, 0, q_tail);
+
+    uint8_t found = 0;
+    for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+        if (!existed[sid] && ctrl->slots[sid] &&
+            xhci_slot_is_descendant_of(ctrl, sid, hub_slot_id)) {
+            if (out_new_slots && found < cap)
+                out_new_slots[found] = sid;
+            found++;
+        }
+    }
+    if (out_count) *out_count = found;
+    return 0;
 }
