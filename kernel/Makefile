@@ -181,7 +181,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     sched/core.c sched/boot.c sched/boot_stdio.c sched/kthread.c \
     sched/fork.c sched/exec.c sched/exit.c sched/thread.c sched/task_mm.c sched/diag.c \
     sched/wait.c sched/signal.c \
-    sched/identity.c sched/resource.c \
+    sched/identity.c sched/pledge.c sched/resource.c \
     sched/fair.c sched/balance.c \
     sched/accounting.c \
     intr/dispatch.c intr/bad_event.c \
@@ -1037,6 +1037,7 @@ SCHED_COMMON_COMPILE_TUS := \
     sched/fair.c \
     sched/balance.c \
     sched/identity.c \
+    sched/pledge.c \
     sched/task_mm.c \
     sched/diag.c \
     sched/accounting.c \

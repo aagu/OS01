@@ -23,6 +23,7 @@ typedef struct thread_group {
     task_t *exec_waiter;     /* leader sleeping until live_threads == 1 */
     uint64_t dead_utime_ticks; /* accumulated utime from exited worker threads */
     uint64_t dead_stime_ticks; /* accumulated stime from exited worker threads */
+    uint64_t pledge_deny_mask; /* process-wide monotonic syscall deny mask */
 } thread_group_t;
 
 static inline int64_t task_tgid(const task_t *t)

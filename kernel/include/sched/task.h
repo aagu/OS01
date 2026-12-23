@@ -283,6 +283,7 @@ typedef struct task_struct
     list_t tg_node;                  /* node on tg->members */
     int *clear_child_tid;            /* user address zeroed + futex-woken on thread exit */
     uint64_t kq_sig_interest;        /* bit N = task sleeps in kevent() watching signal N */
+    uint64_t pledge_deny_mask;       /* monotonic syscall deny mask (OS01_PLEDGE_*) */
 } task_t;
 
 union task_union

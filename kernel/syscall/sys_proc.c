@@ -1,6 +1,7 @@
 #include <syscall/dispatch.h>
 #include <arch/syscall.h>
 #include <uapi/syscall.h>
+#include <sched/pledge.h>
 #include <sched/task.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
@@ -118,6 +119,14 @@ int64_t sys_proc_dispatch(syscall_ctx_t *ctx)
     case SYS_umask: {
         // umask(mode_t mode) — stub: always return 0
         ret = 0;
+        break;
+    }
+    case SYS_pledge: {
+        if (!current || (current->flags & PF_KTHREAD)) {
+            ret = -EINVAL;
+            break;
+        }
+        ret = task_pledge_narrow(current, ctx->args[0], ctx->args[1]);
         break;
     }
     default:

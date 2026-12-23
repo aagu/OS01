@@ -1,5 +1,6 @@
 #include <sched/thread.h>
 #include <sched/internal.h>
+#include <sched/pledge.h>
 #include <sched/resource.h>
 #include <uapi/thread.h>
 #include <lib/cpumask.h>
@@ -58,7 +59,8 @@ thread_group_t *thread_group_ensure(task_t *leader)
         kfree(tg);
         return existing;
     }
-    leader->tg = tg;
+    tg->pledge_deny_mask = __atomic_load_n(&leader->pledge_deny_mask, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&leader->tg, tg, __ATOMIC_RELEASE);
     leader->tgid = leader->pid;
     list_init(&leader->tg_node);
     list_add_to_before(&tg->members, &leader->tg_node);
@@ -431,6 +433,7 @@ static int sched_thread_task_prepare(task_t *tsk, void *arg)
     thread_group_get(ctx->tg);
     tsk->clear_child_tid = (int *)(uintptr_t)args->clear_child_tid;
     task_nofile_inherit(tsk, parent);
+    task_pledge_inherit(tsk, parent);
 
     rc = arch_thread_prepare_child(tsk, parent, ctx->arch_frame, args);
     if (rc != 0) {

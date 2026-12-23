@@ -1,5 +1,6 @@
 #include <sched/process.h>
 #include <sched/internal.h>
+#include <sched/pledge.h>
 #include <sched/resource.h>
 #include <sched/task.h>
 #include <sched/thread.h>
@@ -31,6 +32,7 @@ static int sched_fork_task_prepare(task_t *tsk, void *arg)
     struct sched_fork_ctx *ctx = pctx->outer;
 
     task_nofile_inherit(tsk, ctx->parent);
+    task_pledge_inherit(tsk, ctx->parent);
 
     int rc = arch_fork_prepare_child(tsk, ctx->parent, ctx->arch_frame,
                                      pctx->arch_child);
