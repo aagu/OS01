@@ -162,7 +162,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 建议优先级 | 新任务与首版范围 | 完成条件 | 设计来源 |
 |---|---|---|---|
-| P1 | **让用户程序主动收紧系统调用权限**。借鉴单向收紧原则，首版允许程序在打开输入后放弃后续路径打开权限；原生和兼容入口共用策略，限制随 fork/exec 继承。 | 两架构 systest 证明：已打开的 FD 仍可读，`open` 和 `openat` 均被拒绝，子进程和替换后的程序维持限制，再次调用也无法恢复权限。兼容入口在支持它的 profile 上覆盖。 | OpenBSD 允许进程逐步放弃一组操作。[pledge(2)](https://man.openbsd.org/pledge.2) |
+| P1（v1 已实现） | **让用户程序主动收紧系统调用权限（`os01_pledge` v1）**。已落地 `SYS_pledge=106` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级 `thread_group_t` 共享与 `fork`/`exec` 继承，以及原生/Linux 兼容入口共用的 `syscall_dispatch()` 策略门禁。 | 8 组宿主测试（含 `test_pledge`）及双架构内核/UEFI/`systest` 构建与 catalog 校验已通过；`user/systest` 已接入双架构 `pledge_path_open` 与 x86_64 `pledge_linux_abi_compat`，待宿主环境完成完整镜像 QEMU E2E 闭环验证。详见 [设计方案](superpowers/specs/2026-12-22-syscall-pledge-design.md)。 | OpenBSD 允许进程逐步放弃一组操作。[pledge(2)](https://man.openbsd.org/pledge.2) |
 
 权限收紧涉及新用户态 ABI，先用一个调用方验证语义，再扩大覆盖范围（事件队列 P5 已随 `WB-1` 闭环）。
 
