@@ -30,6 +30,9 @@ extern void xhci_msc_detach_slot(struct xhci_controller *ctrl,
 #ifndef OS01_HOST_TEST
 #include <arch/clocksource.h>
 #include <sched/task.h>
+#include <sync/wait.h>
+#include <time/timer.h>
+#include <arch/irq.h>
 extern bool vfs_sched_ready(void);
 #else
 int kernel_thread_on_cpu(uint64_t (*fn)(uint64_t), uint64_t arg, unsigned cpu);
@@ -53,6 +56,83 @@ struct xhci_hotplug_devfs_loc {
 
 static bool s_hotplug_worker_started = false;
 static uint64_t s_last_hub_poll_ns = 0;
+static wait_queue_t s_hotplug_wq;
+static bool s_hotplug_wq_init = false;
+static volatile uint32_t s_hotplug_irq_pending = 0;
+static volatile uint32_t s_hotplug_timer_pending = 0;
+static volatile uint64_t s_hotplug_irq_wakes = 0;
+static volatile uint64_t s_hotplug_timer_wakes = 0;
+static volatile uint64_t s_hotplug_irq_events = 0;
+
+static void xhci_hotplug_wq_ensure_init(void)
+{
+    if (s_hotplug_wq_init)
+        return;
+#ifndef OS01_HOST_TEST
+    wait_queue_init(&s_hotplug_wq);
+#endif
+    s_hotplug_wq_init = true;
+}
+
+void xhci_hotplug_notify_irq(struct xhci_controller *ctrl)
+{
+    (void)ctrl;
+    __atomic_fetch_add(&s_hotplug_irq_events, 1ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_hotplug_irq_pending, 1U, __ATOMIC_RELEASE);
+#ifndef OS01_HOST_TEST
+    if (s_hotplug_wq_init)
+        wait_queue_wake_all(&s_hotplug_wq);
+#endif
+}
+
+void xhci_hotplug_stats_get(struct xhci_hotplug_stats *out)
+{
+    if (!out)
+        return;
+    out->irq_wakes   = __atomic_load_n(&s_hotplug_irq_wakes, __ATOMIC_RELAXED);
+    out->timer_wakes = __atomic_load_n(&s_hotplug_timer_wakes, __ATOMIC_RELAXED);
+    out->irq_events  = __atomic_load_n(&s_hotplug_irq_events, __ATOMIC_RELAXED);
+}
+
+uint64_t xhci_hotplug_next_wait_ns(uint64_t now_ns)
+{
+    if (__atomic_load_n(&s_hotplug_irq_pending, __ATOMIC_ACQUIRE) != 0U ||
+        xhci_hid_has_pending_unplug())
+        return 0;
+
+    uint64_t wait_ns = UINT64_MAX;
+    uint8_t nctrl = xhci_controller_count();
+    for (uint8_t i = 0; i < nctrl; i++) {
+        struct xhci_controller *ctrl = xhci_controller_get(i);
+        if (!ctrl || !ctrl->running || ctrl->poisoned)
+            continue;
+
+        if (ctrl->irq_mode == XHCI_IRQ_MODE_POLL || !ctrl->irq_enabled) {
+            if (XHCI_HOTPLUG_WORKER_PERIOD_NS < wait_ns)
+                wait_ns = XHCI_HOTPLUG_WORKER_PERIOD_NS;
+        }
+
+        uint64_t psc_dl = 0;
+        if (xhci_psc_next_deadline_ns(ctrl, now_ns, &psc_dl)) {
+            uint64_t rem = (psc_dl > now_ns) ? (psc_dl - now_ns) : 0;
+            if (rem == 0)
+                return 0;
+            if (rem < wait_ns)
+                wait_ns = rem;
+        }
+
+        if (xhci_ctrl_has_active_hub(ctrl)) {
+            uint64_t next_hub = s_last_hub_poll_ns + XHCI_HOTPLUG_HUB_POLL_NS;
+            uint64_t rem = (s_last_hub_poll_ns == 0 || now_ns >= next_hub)
+                           ? 0 : (next_hub - now_ns);
+            if (rem == 0)
+                return 0;
+            if (rem < wait_ns)
+                wait_ns = rem;
+        }
+    }
+    return wait_ns;
+}
 
 bool xhci_hotplug_worker_started(void)
 {
@@ -450,19 +530,72 @@ static void xhci_hotplug_sleep_ns(uint64_t duration_ns)
     } while (arch_clocksource_read_ns() < target_ns);
     current->wakeup_ns = 0;
 }
+
+static void xhci_hotplug_timer_cb(void *data)
+{
+    (void)data;
+    __atomic_store_n(&s_hotplug_timer_pending, 1U, __ATOMIC_RELEASE);
+    if (s_hotplug_wq_init)
+        wait_queue_wake_all(&s_hotplug_wq);
+}
+
+static void xhci_hotplug_wait_event(uint64_t wait_ns)
+{
+    if (wait_ns == 0) {
+        if (__atomic_exchange_n(&s_hotplug_irq_pending, 0U, __ATOMIC_ACQ_REL) != 0U)
+            __atomic_fetch_add(&s_hotplug_irq_wakes, 1ULL, __ATOMIC_RELAXED);
+        return;
+    }
+
+    if (wait_ns == UINT64_MAX) {
+        /* Pure IRQ-driven idle sleep: zero kernel timers armed. */
+        wait_queue_arm(&s_hotplug_wq);
+        if (__atomic_load_n(&s_hotplug_irq_pending, __ATOMIC_ACQUIRE) == 0U) {
+            schedule();
+            arch_local_irq_enable();
+        }
+        wait_queue_disarm_wq(&s_hotplug_wq);
+        if (__atomic_exchange_n(&s_hotplug_irq_pending, 0U, __ATOMIC_ACQ_REL) != 0U)
+            __atomic_fetch_add(&s_hotplug_irq_wakes, 1ULL, __ATOMIC_RELAXED);
+        return;
+    }
+
+    __atomic_store_n(&s_hotplug_timer_pending, 0U, __ATOMIC_RELEASE);
+    uint64_t ticks = (wait_ns + 9999999ULL) / 10000000ULL;
+    if (ticks == 0)
+        ticks = 1;
+    struct timer *t = create_timer(xhci_hotplug_timer_cb, NULL, ticks);
+    if (t)
+        add_timer(t);
+    wait_queue_arm(&s_hotplug_wq);
+    if (__atomic_load_n(&s_hotplug_irq_pending, __ATOMIC_ACQUIRE) == 0U &&
+        __atomic_load_n(&s_hotplug_timer_pending, __ATOMIC_ACQUIRE) == 0U) {
+        schedule();
+        arch_local_irq_enable();
+    }
+    wait_queue_disarm_wq(&s_hotplug_wq);
+    if (t)
+        destroy_timer(t);
+    if (__atomic_exchange_n(&s_hotplug_irq_pending, 0U, __ATOMIC_ACQ_REL) != 0U)
+        __atomic_fetch_add(&s_hotplug_irq_wakes, 1ULL, __ATOMIC_RELAXED);
+    else if (__atomic_exchange_n(&s_hotplug_timer_pending, 0U, __ATOMIC_ACQ_REL) != 0U)
+        __atomic_fetch_add(&s_hotplug_timer_wakes, 1ULL, __ATOMIC_RELAXED);
+}
 #endif
 
 static uint64_t xhci_hotplug_worker_fn(uint64_t arg)
 {
     (void)arg;
 #ifndef OS01_HOST_TEST
+    xhci_hotplug_wq_ensure_init();
     while (!vfs_sched_ready()) {
         xhci_hotplug_sleep_ns(XHCI_HOTPLUG_WORKER_PERIOD_NS);
     }
     for (;;) {
         uint64_t now_ns = arch_clocksource_read_ns();
         xhci_hotplug_service_once(now_ns);
-        xhci_hotplug_sleep_ns(XHCI_HOTPLUG_WORKER_PERIOD_NS);
+        uint64_t wait_ns = xhci_hotplug_next_wait_ns(arch_clocksource_read_ns());
+        xhci_hotplug_wait_event(wait_ns);
     }
 #endif
     return 0;
@@ -477,6 +610,7 @@ int xhci_hotplug_start_worker(void)
         !xhci_hid_has_pending_unplug())
         return 0;
 
+    xhci_hotplug_wq_ensure_init();
     int pid = kernel_thread_on_cpu(xhci_hotplug_worker_fn, 0, 0);
     if (pid < 0) {
         log_warn("[xhci-hotplug] failed to start BSP worker (rc=%d)\n", pid);
@@ -492,5 +626,11 @@ void xhci_hotplug__test_reset(void)
 {
     s_hotplug_worker_started = false;
     s_last_hub_poll_ns = 0;
+    s_hotplug_wq_init = false;
+    s_hotplug_irq_pending = 0;
+    s_hotplug_timer_pending = 0;
+    s_hotplug_irq_wakes = 0;
+    s_hotplug_timer_wakes = 0;
+    s_hotplug_irq_events = 0;
 }
 #endif

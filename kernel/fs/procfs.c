@@ -1,5 +1,10 @@
 #include <fs/procfs.h>
 #include <device/inspect.h>
+#include <driver/xhci.h>
+extern uint8_t xhci_controller_count(void) __attribute__((weak));
+extern struct xhci_controller *xhci_controller_get(uint8_t index) __attribute__((weak));
+extern const char *xhci_irq_mode_name(enum xhci_irq_mode mode) __attribute__((weak));
+extern void xhci_hotplug_stats_get(struct xhci_hotplug_stats *out) __attribute__((weak));
 #include <fs/vfs.h>
 #include <errno.h>
 #include <core/debug.h>
@@ -425,6 +430,55 @@ static int gen_netstat(char *buf, int bufsz)
 #endif
 }
 
+static int gen_usbstat(char *buf, int bufsz)
+{
+    if (!buf || bufsz <= 0)
+        return 0;
+    struct xhci_hotplug_stats hs = {0};
+    if (xhci_hotplug_stats_get)
+        xhci_hotplug_stats_get(&hs);
+    uint64_t total_fallbacks = 0;
+    uint8_t nctrl = xhci_controller_count ? xhci_controller_count() : 0;
+    for (uint8_t i = 0; i < nctrl; i++) {
+        struct xhci_controller *c = xhci_controller_get ? xhci_controller_get(i) : NULL;
+        if (c)
+            total_fallbacks += c->poll_fallback_count;
+    }
+    int n = snprintf(buf, (size_t)bufsz,
+                     "irq_wakes %lu\n"
+                     "timer_wakes %lu\n"
+                     "irq_events %lu\n"
+                     "poll_fallbacks %lu\n",
+                     (unsigned long)hs.irq_wakes,
+                     (unsigned long)hs.timer_wakes,
+                     (unsigned long)hs.irq_events,
+                     (unsigned long)total_fallbacks);
+    if (n < 0)
+        return 0;
+    if (n >= bufsz)
+        return bufsz - 1;
+    for (uint8_t i = 0; i < nctrl && n < bufsz - 1; i++) {
+        struct xhci_controller *c = xhci_controller_get ? xhci_controller_get(i) : NULL;
+        if (!c)
+            continue;
+        const char *mode = xhci_irq_mode_name ? xhci_irq_mode_name(c->irq_mode) : "poll";
+        uint64_t cnt = __atomic_load_n(&c->irq_count, __ATOMIC_RELAXED);
+        int m = snprintf(buf + n, (size_t)(bufsz - n),
+                         "ctrl xhci%u loc=%s irq_mode=%s irq_count=%lu irq_vector=%u poll_fallbacks=%u\n",
+                         (unsigned)i, xhci_ctrl_loc(c), mode,
+                         (unsigned long)cnt, (unsigned)c->irq_vector,
+                         (unsigned)c->poll_fallback_count);
+        if (m < 0)
+            break;
+        if (m >= bufsz - n) {
+            n = bufsz - 1;
+            break;
+        }
+        n += m;
+    }
+    return n;
+}
+
 static int procfs_read(vfs_node_t *node, uint64_t offset,
                        uint64_t size, void *buffer)
 {
@@ -491,6 +545,9 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
         break;
     case PROCFS_TYPE_NETSTAT:
         len = gen_netstat(local, 4096);
+        break;
+    case PROCFS_TYPE_USBSTAT:
+        len = gen_usbstat(local, 4096);
         break;
     case PROCFS_TYPE_DEVICES:
         len = gen_devices(local, 4096);
@@ -641,12 +698,19 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = 65536;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_DMESG, 0);
             return 0;
+        case 11:
+            // /proc/usbstat → xHCI IRQ/polling attribution counters
+            strcpy(entry->name, "usbstat");
+            entry->type = VFS_FILE;
+            entry->size = 4096;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_USBSTAT, 0);
+            return 0;
         default:
             // /proc/<pid> → per-process directories.  The PID scan runs
             // as one traversal under task_list_lock (monitor plan Task 4,
             // spec §5.2) in fs/procfs_snap.c; across calls it stays
-            // dynamic.  User tasks start at index 11.
-            return procfs_readdir_tasks(index, entry, 11);
+            // dynamic.  User tasks start at index 12.
+            return procfs_readdir_tasks(index, entry, 12);
         }
     }
 
@@ -814,6 +878,12 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = 4096;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_NETSTAT, 0);
+            break;
+        }
+        if (strcmp(name, "usbstat") == 0) {
+            child_type = VFS_FILE;
+            child_size = 4096;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_USBSTAT, 0);
             break;
         }
         if (strcmp(name, "devices") == 0) {
