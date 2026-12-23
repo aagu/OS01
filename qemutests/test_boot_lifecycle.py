@@ -555,16 +555,16 @@ class BuildContractStatic(unittest.TestCase):
         self.assertFalse(any("X86_SMP_BOOT_TEST" in f for f in normal))
 
     def test_image_variant_slug(self) -> None:
-        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，默认构建保持 normal 镜像路径。"""
+        """Isolated BOOT-1 selector keeps the boot-lifecycle-<case> image path."""
         proc = _root_make("X86_SMP_BOOT_TEST=delay-online")
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-        self.assertNotIn("boot-lifecycle-delay-online", proc.stdout)
+        self.assertIn("boot-lifecycle-delay-online", proc.stdout)
 
     def test_x86_profile_kernel_variant_slug(self) -> None:
-        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，不再从旧宏推导变体名。"""
+        """Isolated BOOT-1 selector derives the boot-lifecycle-<case> kernel variant."""
         proc = _root_make("X86_SMP_BOOT_TEST=no-online")
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
-        self.assertNotIn("boot-lifecycle-no-online", proc.stdout)
+        self.assertIn("boot-lifecycle-no-online", proc.stdout)
 
     def test_aarch64_profile_rejects_selector(self) -> None:
         """BOOT-1 编译期选择器已退役为运行时 KTEST_FAILPOINT。"""
@@ -698,9 +698,9 @@ class BuildContractMake(unittest.TestCase):
         self.assertIn("X86_SMP_BOOT_TEST", p.stderr)
 
     def test_variant_combinations_rejected(self) -> None:
-        """BOOT-1 故障点已迁至运行时 KTEST_FAILPOINT，不再需要旧编译期组合互斥。"""
+        """Isolated BOOT-1 variant must not be combined with KERNEL_SELFTEST=1."""
         p = self._make("X86_SMP_BOOT_TEST=delay-online", "KERNEL_SELFTEST=1")
-        self.assertEqual(p.returncode, 0, p.stderr[-500:])
+        self.assertNotEqual(p.returncode, 0)
 
 
 if __name__ == "__main__":
