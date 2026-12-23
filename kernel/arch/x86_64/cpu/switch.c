@@ -199,6 +199,7 @@ void __switch_to(task_t *prev, task_t *next)
 
     percpu_t *cpu = this_cpu();
     cpu->tss->rsp0 = next->thread->rsp0;
+    cpu->syscall_rsp0 = next->thread->rsp0;
 
     set_tss64(cpu->tss_hw,
               cpu->tss->rsp0, cpu->tss->rsp1, cpu->tss->rsp2,

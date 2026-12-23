@@ -1,6 +1,9 @@
 #include <arch/syscall.h>
 #include <arch/x86_64/fpu.h>
 #include <arch/x86_64/hw.h>
+#include <arch/x86_64/msr.h>
+#include <arch/x86_64/regs.h>
+#include <arch/x86_64/trap.h>
 #include <arch/irq.h>
 #include <core/printk.h>
 #include <driver/serial.h>
@@ -169,4 +172,18 @@ int64_t arch_syscall_sigreturn(void *arch_frame)
 
     // Pending signals are delivered by the entry adapter after restoration.
     return 0;
+}
+
+void x86_syscall_init_cpu(void)
+{
+    uint64_t efer = rdmsr(IA32_EFER);
+    wrmsr(IA32_EFER, efer | EFER_SYSCALL_ENABLE);
+
+    /* STAR[47:32] = 0x0008 (SYSCALL: CS=0x08, SS=0x10)
+     * STAR[63:48] = 0x0018 (64-bit SYSRET: SS=0x23 slot 4, CS=0x2B slot 5) */
+    uint64_t star = ((uint64_t)0x0018ULL << 48) | ((uint64_t)X86_KERNEL_CS << 32);
+    wrmsr(IA32_STAR, star);
+    wrmsr(IA32_LSTAR, (uint64_t)(uintptr_t)syscall_entry);
+    wrmsr(IA32_CSTAR, 0ULL);
+    wrmsr(IA32_FMASK, RFLAGS_IF | RFLAGS_TF | RFLAGS_DF | RFLAGS_AC | RFLAGS_NT);
 }

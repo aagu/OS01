@@ -43,6 +43,7 @@
 //   // per-CPU/AP boot
 
 #include <arch/x86_64/boot.h>
+#include <arch/x86_64/trap.h>
 #include <arch/boot.h>
 #include <selftest/boot_contract_fixture.h>
 
@@ -124,6 +125,8 @@ void x86_64_boot_early(const struct boot_context *bootctx)
     // EFER NXE — enable No-eXecute for user-space page tables
     arch_cpu_enable_nx();
     log_info("EFER: NXE enabled\n");
+    x86_syscall_init_cpu();
+    log_info("SYSCALL: LSTAR enabled\n");
 
     // PAT — reprogram PAT1 to Write-Combining before early framebuffer mapping
     x86_pat_init();

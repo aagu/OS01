@@ -293,7 +293,7 @@ GDT_Table:
 	.quad	0x0020980000000000			/*1	KERNEL	Code	64-bit	Segment	08*/
 	.quad	0x0000920000000000			/*2	KERNEL	Data	64-bit	Segment	10*/
 	.quad	0x0000000000000000			/*3	USER	Code	32-bit	Segment 18*/
-	.quad	0x0000000000000000			/*4	USER	Data	32-bit	Segment 20*/
+	.quad	0x0000f20000000000			/*4	USER	Data	64-bit	Segment 20 (SYSRET SS=0x23)*/
 	.quad	0x0020f80000000000			/*5	USER	Code	64-bit	Segment	28*/
 	.quad	0x0000f20000000000			/*6	USER	Data	64-bit	Segment	30*/
 	.quad	0x00cf9a000000ffff			/*7	KERNEL	Code	32-bit	Segment	38*/

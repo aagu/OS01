@@ -675,6 +675,94 @@ void test_sigreturn_saved_frame(void)
                  : "memory", "cc");
     CHECK3(result == -EINVAL, "sigreturn invalid CS", "validation error written to rax");
 }
+
+static int64_t raw_x86_syscall3(int64_t nr, int64_t a1, int64_t a2, int64_t a3)
+{
+    int64_t ret;
+    __asm__ __volatile__(
+        "syscall"
+        : "=a"(ret)
+        : "a"(nr), "D"(a1), "S"(a2), "d"(a3)
+        : "rcx", "r11", "memory"
+    );
+    return ret;
+}
+
+void test_x86_syscall_insn(void)
+{
+    int64_t libc_pid = getpid();
+    int64_t raw_pid = raw_x86_syscall3(SYS_getpid, 0, 0, 0);
+    CHECKF(raw_pid > 0 && raw_pid == libc_pid,
+           "x86_syscall_insn getpid",
+           "pid=%ld", "raw=%ld libc=%ld",
+           (long)raw_pid, (long)libc_pid);
+
+    int fds[2] = {-1, -1};
+    if (pipe(fds) != 0) {
+        FAIL("x86_syscall_insn: pipe failed");
+        return;
+    }
+    const char msg[] = "os01-syscall-insn-ok";
+    int64_t wr = raw_x86_syscall3(SYS_write, fds[1], (int64_t)(uintptr_t)msg,
+                                  (int64_t)(sizeof(msg) - 1));
+    char buf[32];
+    memset(buf, 0, sizeof(buf));
+    ssize_t rd = read(fds[0], buf, sizeof(msg) - 1);
+    close(fds[0]);
+    close(fds[1]);
+    CHECKF(wr == (int64_t)(sizeof(msg) - 1) && rd == (ssize_t)(sizeof(msg) - 1) &&
+               memcmp(buf, msg, sizeof(msg) - 1) == 0,
+           "x86_syscall_insn write+pipe",
+           "wr=%ld rd=%ld", "wr=%ld rd=%ld",
+           (long)wr, (long)rd);
+
+    /* Verify callee-saved registers rbx, rbp, r12-r15 survive SYSCALL/iretq. */
+    uint64_t saved_ok = 0;
+    uint64_t rbx_out = 0, r12_out = 0, r13_out = 0, r14_out = 0, r15_out = 0;
+    uint64_t rbp_before = 0, rbp_after = 0;
+    __asm__ __volatile__(
+        "movq %%rbp, %[rbp_b]\n\t"
+        "pushq %%rbx\n\t"
+        "pushq %%r12\n\t"
+        "pushq %%r13\n\t"
+        "pushq %%r14\n\t"
+        "pushq %%r15\n\t"
+        "movabsq $0x1122334455667788, %%rbx\n\t"
+        "movabsq $0x2233445566778899, %%r12\n\t"
+        "movabsq $0x33445566778899aa, %%r13\n\t"
+        "movabsq $0x445566778899aabb, %%r14\n\t"
+        "movabsq $0x5566778899aabbcc, %%r15\n\t"
+        "movq %[nr], %%rax\n\t"
+        "syscall\n\t"
+        "movq %%rbx, %[o_rbx]\n\t"
+        "movq %%r12, %[o_r12]\n\t"
+        "movq %%r13, %[o_r13]\n\t"
+        "movq %%r14, %[o_r14]\n\t"
+        "movq %%r15, %[o_r15]\n\t"
+        "popq %%r15\n\t"
+        "popq %%r14\n\t"
+        "popq %%r13\n\t"
+        "popq %%r12\n\t"
+        "popq %%rbx\n\t"
+        "movq %%rbp, %[rbp_a]\n\t"
+        : [o_rbx] "=m"(rbx_out),
+          [o_r12] "=m"(r12_out),
+          [o_r13] "=m"(r13_out),
+          [o_r14] "=m"(r14_out),
+          [o_r15] "=m"(r15_out),
+          [rbp_b] "=m"(rbp_before),
+          [rbp_a] "=m"(rbp_after)
+        : [nr] "i"(SYS_getpid)
+        : "rax", "rcx", "r11", "memory"
+    );
+    saved_ok = (rbx_out == 0x1122334455667788ULL &&
+                r12_out == 0x2233445566778899ULL &&
+                r13_out == 0x33445566778899aaULL &&
+                r14_out == 0x445566778899aabbULL &&
+                r15_out == 0x5566778899aabbccULL &&
+                rbp_before == rbp_after);
+    CHECK3(saved_ok, "x86_syscall_insn callee-saved", "rbx/rbp/r12-r15 preserved");
+}
 #endif /* __x86_64__ */
 
 

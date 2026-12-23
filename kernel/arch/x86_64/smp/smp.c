@@ -10,6 +10,7 @@
 #include <sched/resource.h>
 #include <arch/cpu.h>
 #include <arch/x86_64/tss.h>
+#include <arch/x86_64/trap.h>
 #include <arch/irq.h>
 #include <arch/x86_64/gate.h>
 #include <arch/x86_64/msr.h>
@@ -205,11 +206,13 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
      * offset 8 inside the state block), never apst — set_tss64() writes
      * raw TSS offsets from the pointer it is given. */
     x86_ap_tss_install(apst, cpu->idle->thread->rsp0);
+    cpu->syscall_rsp0 = cpu->idle->thread->rsp0;
 
     // Load this AP's Task Register: its own TSS descriptor sits at the
     // fixed index 8 of the AP GDT (same selector 0x40 as the BSP), so
     // every CPU's context switches write only its own ring-0 stack.
     load_TR(X86_AP_TSS_INDEX);
+    x86_syscall_init_cpu();
 
     // NMI ignores IF. Keep LINT inputs masked until the kernel GDT/IDT,
     // selectors and per-CPU TSS/IST are usable (GS was set by trampoline).

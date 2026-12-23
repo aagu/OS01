@@ -40,7 +40,7 @@
  * this fallback mirrors it for include orders that predefine
  * _KERNEL_PERCPU_H. Keep both copies in sync (P3 consolidation: 216). */
 #ifndef PERCPU_DATA_SIZE
-#define PERCPU_DATA_SIZE  216
+#define PERCPU_DATA_SIZE  232
 #endif
 
 /* boot_context field offsets the low boot path reads from the handoff

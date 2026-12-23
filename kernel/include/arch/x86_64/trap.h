@@ -28,8 +28,10 @@ void machine_check();
 void SIMD_exception();
 void virtualization_exception();
 
-// int 0x80 syscall
+// int 0x80 and x86_64 SYSCALL entry
 void system_call();
+void syscall_entry();
+void x86_syscall_init_cpu(void);
 void do_system_call(pt_regs_t *regs, uint64_t error_code);
 
 void sys_vector_install();
