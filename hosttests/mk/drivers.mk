@@ -371,6 +371,21 @@ LINK_GROUP_usb-devfs = $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/lsusb_prod
 test-usb-devfs: $(TEST_BLD)/test_usb_devfs.elf
 	$<
 
+# Phase 5: USB Hotplug Core Engine (USBHP-1 M1)
+$(TEST_BLD)/xhci_hotplug_production.o: $(TESTS_DIR)/kernel/driver/xhci_hotplug.c \
+    $(TESTS_DIR)/kernel/include/driver/xhci_hotplug.h \
+    $(TESTS_DIR)/kernel/include/driver/xhci.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(USB_DEVFS_HOST_CFLAGS) -c $< -o $@
+
+# test_usb_hotplug — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_usb-hotplug = $(USB_DEVFS_HOST_CFLAGS)
+LINK_GROUP_usb-hotplug = $(TEST_BLD)/xhci_hotplug_production.o $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_hid_production.o $(TEST_BLD)/usb_hid_report_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_class_production.o $(TEST_BLD)/device_pm_production.o $(TEST_BLD)/usb_bus_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+
+.PHONY: test-usb-hotplug
+test-usb-hotplug: $(TEST_BLD)/test_usb_hotplug.elf
+	$<
+
 # USB Mass Storage (BOT + SCSI + read-ahead)
 USB_MSC_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
     -include $(TEST_MOCK)/arch9/usb_msc_mutex.h \

@@ -2463,6 +2463,143 @@ static void test_devfs_publisher_validation_dedup_and_error_isolation(void) {
 
 
 
+
+static int s_unreg_release_count = 0;
+static void *s_unreg_last_released = NULL;
+
+static void unreg_test_release_node(void *dev) {
+    s_unreg_release_count++;
+    s_unreg_last_released = dev;
+}
+
+static int unreg_test_read(vfs_node_t *node, uint64_t off, uint64_t size, void *buf) {
+    (void)off;
+    void *priv = devfs_get_private(node);
+    if (!priv)
+        return -ENODEV;
+    if (size < sizeof(uint64_t))
+        return -EINVAL;
+    uint64_t v = (uintptr_t)priv;
+    memcpy(buf, &v, sizeof(v));
+    return (int)sizeof(v);
+}
+
+static int unreg_test_write(vfs_node_t *node, uint64_t off, uint64_t size, void *buf) {
+    (void)node; (void)off; (void)buf;
+    return (int)size;
+}
+
+static int unreg_test_ioctl(vfs_node_t *node, int cmd, void *arg) {
+    (void)node; (void)cmd; (void)arg;
+    return 0;
+}
+
+static const struct devfs_ops s_unreg_ops = {
+    .read = unreg_test_read,
+    .write = unreg_test_write,
+    .ioctl = unreg_test_ioctl,
+    .release_node = unreg_test_release_node,
+};
+
+static int unreg_inflight_read(vfs_node_t *node, uint64_t off, uint64_t size, void *buf) {
+    (void)off;
+    void *priv = devfs_get_private(node);
+    if (!priv)
+        return -ENODEV;
+    /* Unregister this very path while read is in flight. */
+    assert_eq(0, devfs_unregister_path("usb_hp/1-9/inflight"));
+    /* Release callback must NOT have fired yet while our read holds a ref. */
+    assert_eq(0, s_unreg_release_count);
+    if (size >= sizeof(uint64_t)) {
+        uint64_t v = (uintptr_t)priv;
+        memcpy(buf, &v, sizeof(v));
+        return (int)sizeof(v);
+    }
+    return 0;
+}
+
+static const struct devfs_ops s_unreg_inflight_ops = {
+    .read = unreg_inflight_read,
+    .release_node = unreg_test_release_node,
+};
+
+static void test_devfs_unregister_path_and_parent_pruning(void) {
+    vfs_init();
+    devfs_init();
+    s_unreg_release_count = 0;
+    s_unreg_last_released = NULL;
+
+    assert_eq(0, devfs_register_path("usb_hp/1-2/vendor",
+                                     (void *)(uintptr_t)0xAA11, &s_unreg_ops));
+    assert_eq(0, devfs_register_path("usb_hp/1-2/product",
+                                     (void *)(uintptr_t)0xBB22, &s_unreg_ops));
+
+    vfs_node_t *open_vendor = vfs_lookup("/dev/usb_hp/1-2/vendor");
+    assert_not_null(open_vendor);
+    uint64_t val = 0;
+    assert_eq((int)sizeof(val), open_vendor->f_ops->read(open_vendor, 0, sizeof(val), &val));
+    assert_eq(0xAA11, val);
+
+    /* Unregister while handle is still open. */
+    assert_eq(0, devfs_unregister_path("usb_hp/1-2/vendor"));
+    /* Note: devfs_unregister_path removes the tree's reference. Because
+     * devfs_vfs_node doesn't pin a ref on devfs_node_t across open handles
+     * (only during in-flight ops), release_node fires once no in-flight ops remain. */
+    assert_eq(1, s_unreg_release_count);
+    assert_true(s_unreg_last_released == (void *)(uintptr_t)0xAA11);
+    assert_null(vfs_lookup("/dev/usb_hp/1-2/vendor"));
+
+    /* Subsequent ops on the stale handle fail cleanly with -ENODEV. */
+    assert_eq(-ENODEV, open_vendor->f_ops->read(open_vendor, 0, sizeof(val), &val));
+    assert_eq(-ENODEV, open_vendor->f_ops->write(open_vendor, 0, sizeof(val), &val));
+    assert_eq(-ENODEV, devfs_ioctl_node(open_vendor, 0, NULL));
+    assert_null(devfs_get_private(open_vendor));
+    vfs_node_put(open_vendor);
+
+    /* Unregistering the remaining sibling fires release_node and prunes empty parents. */
+    assert_eq(0, devfs_unregister_path("usb_hp/1-2/product"));
+    assert_eq(2, s_unreg_release_count);
+    assert_true(s_unreg_last_released == (void *)(uintptr_t)0xBB22);
+    assert_null(vfs_lookup("/dev/usb_hp/1-2"));
+    assert_null(vfs_lookup("/dev/usb_hp"));
+
+    /* Re-registering the same path after unregister + prune succeeds cleanly. */
+    assert_eq(0, devfs_register_path("usb_hp/1-2/vendor",
+                                     (void *)(uintptr_t)0xCC33, &s_unreg_ops));
+    vfs_node_t *reborn = vfs_lookup("/dev/usb_hp/1-2/vendor");
+    assert_not_null(reborn);
+    val = 0;
+    assert_eq((int)sizeof(val), reborn->f_ops->read(reborn, 0, sizeof(val), &val));
+    assert_eq(0xCC33, val);
+    vfs_node_put(reborn);
+    assert_eq(0, devfs_unregister_path("usb_hp/1-2/vendor"));
+    assert_eq(3, s_unreg_release_count);
+}
+
+static void test_devfs_unregister_during_inflight_read(void) {
+    vfs_init();
+    devfs_init();
+    s_unreg_release_count = 0;
+    s_unreg_last_released = NULL;
+
+    assert_eq(0, devfs_register_path("usb_hp/1-9/inflight",
+                                     (void *)(uintptr_t)0xDD44, &s_unreg_inflight_ops));
+    vfs_node_t *node = vfs_lookup("/dev/usb_hp/1-9/inflight");
+    assert_not_null(node);
+
+    uint64_t val = 0;
+    assert_eq((int)sizeof(val), node->f_ops->read(node, 0, sizeof(val), &val));
+    assert_eq(0xDD44, val);
+    /* release_node must have fired right after the in-flight read dropped its ref. */
+    assert_eq(1, s_unreg_release_count);
+    assert_true(s_unreg_last_released == (void *)(uintptr_t)0xDD44);
+    assert_null(vfs_lookup("/dev/usb_hp/1-9/inflight"));
+
+    /* Subsequent read on the stale handle returns -ENODEV. */
+    assert_eq(-ENODEV, node->f_ops->read(node, 0, sizeof(val), &val));
+    vfs_node_put(node);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, fs_registry_test_fs_register_and_find, reset_suite_hooks, test_fs_register_and_find, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, fs_registry_test_fs_register_invalid_and_duplicate, reset_suite_hooks, test_fs_register_invalid_and_duplicate, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, fs_registry_test_fs_mount_validation_and_rollback, reset_suite_hooks, test_fs_mount_validation_and_rollback, NULL);
@@ -2511,5 +2648,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, devfs_hier_test_devfs_hierarchy_lookup_node_multi_s
 HOST_CASE(HOSTTEST_SUITE_ID, devfs_hier_test_devfs_publisher_deferred_and_idempotent, reset_suite_hooks, test_devfs_publisher_deferred_and_idempotent, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, devfs_hier_test_devfs_publisher_immediate_after_ready, reset_suite_hooks, test_devfs_publisher_immediate_after_ready, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, devfs_hier_test_devfs_publisher_validation_dedup_and_error_isolation, reset_suite_hooks, test_devfs_publisher_validation_dedup_and_error_isolation, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, devfs_hier_test_devfs_unregister_path_and_parent_pruning, reset_suite_hooks, test_devfs_unregister_path_and_parent_pruning, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, devfs_hier_test_devfs_unregister_during_inflight_read, reset_suite_hooks, test_devfs_unregister_during_inflight_read, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
