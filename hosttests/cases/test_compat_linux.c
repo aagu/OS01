@@ -16,6 +16,7 @@
 #include <syscall/resource.h>
 #include <uapi/syscall.h>
 #include <uapi/resource.h>
+#include <uapi/futex.h>
 #include <config/limits.h>
 #include <sched/task.h>
 #include <sched/resource.h>
@@ -26,17 +27,22 @@ static task_t compat_fake_task;
 task_t *host_test_current = &compat_fake_task;
 
 bool syscall_check_user_range(uint64_t addr, uint64_t size, bool writable) {
-    (void)addr; (void)size; (void)writable; return true;
+    (void)size; (void)writable;
+    return addr != 0;
 }
 ssize_t copy_from_user_ft_res(void *dst, const void *src, size_t n,
                               void (*on_fault)(void *), void *arg) {
     (void)on_fault; (void)arg;
-    if (src) memcpy(dst, src, n); return (ssize_t)n;
+    if (!src || !dst) return -EFAULT;
+    memcpy(dst, src, n);
+    return (ssize_t)n;
 }
 ssize_t copy_to_user_ft_res(void *dst, const void *src, size_t n,
                             void (*on_fault)(void *), void *arg) {
     (void)on_fault; (void)arg;
-    if (dst) memcpy(dst, src, n); return (ssize_t)n;
+    if (!dst || !src) return -EFAULT;
+    memcpy(dst, src, n);
+    return (ssize_t)n;
 }
 
 /* Mock families to intercept dispatch calls from production compatibility layer */
@@ -52,7 +58,7 @@ int64_t sys_socket_dispatch(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; ret
 int64_t sys_proc_dispatch(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_resource_dispatch(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 
-/* The four shared native entries (kernel/syscall/sys_native.c) are
+/* The shared native entries (kernel/syscall/sys_native.c) are
  * reached by the 1:1 remapped Linux numbers; they record the same
  * context and report the same mocked result as the family stubs. */
 int64_t sys_native_exit(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
@@ -73,10 +79,25 @@ int64_t sys_native_thread_exit(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; 
 int64_t sys_native_sched_yield(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_tgkill(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 
+struct test_linux_utsname {
+    char sysname[65];
+    char nodename[65];
+    char release[65];
+    char version[65];
+    char machine[65];
+    char domainname[65];
+};
+
+struct test_linux_timespec {
+    int64_t tv_sec;
+    int64_t tv_nsec;
+};
+
 int main(void)
 {
     /* 1. Compile-time & type sanity */
     _Static_assert(sizeof(compat_syscall_nr_t) == 2, "compat_syscall_nr_t must be 2 bytes");
+    _Static_assert(sizeof(struct test_linux_utsname) == 390, "Linux utsname must be 390 bytes");
 
     /* 2. Null context guard */
     if (compat_linux_dispatch(NULL) != -EINVAL) {
@@ -96,15 +117,28 @@ int main(void)
 
     ctx = (syscall_ctx_t){ .nr = 999 };
     if (compat_linux_dispatch(&ctx) != -ENOSYS || compat_linux_has_syscall(ctx.nr)) {
-        printf("FAIL: linux nr 999 must return -ENOSYS\n", ctx.nr);
+        printf("FAIL: linux nr 999 must return -ENOSYS\n");
         return 1;
     }
 
-    // Unmapped entry (e.g. Linux nr 7 = poll)
-    ctx = (syscall_ctx_t){ .nr = 7 };
+    // Unmapped entry (Linux nr 334 = rseq)
+    ctx = (syscall_ctx_t){ .nr = 334 };
     if (compat_linux_dispatch(&ctx) != -ENOSYS || compat_linux_has_syscall(ctx.nr)) {
-        printf("FAIL: unmapped linux nr 7 must return -ENOSYS\n");
+        printf("FAIL: unmapped linux nr 334 must return -ENOSYS\n");
         return 1;
+    }
+
+    // Removed broken mappings must return -ENOSYS (85=creat, 86=link, 162=sync, 164=settimeofday)
+    const uint64_t removed_nrs[] = { 85, 86, 162, 164 };
+    for (unsigned i = 0; i < sizeof(removed_nrs) / sizeof(removed_nrs[0]); i++) {
+        uint64_t bad_nr = removed_nrs[i];
+        ctx = (syscall_ctx_t){ .nr = bad_nr };
+        if (compat_linux_dispatch(&ctx) != -ENOSYS ||
+            compat_linux_has_syscall(bad_nr) ||
+            compat_linux_lookup_nr(bad_nr) != COMPAT_UNMAPPED) {
+            printf("FAIL: removed linux nr %lu must be unmapped and return -ENOSYS\n", bad_nr);
+            return 1;
+        }
     }
 
     // Explicit unsupported sentinel (Linux nr 25 = mremap)
@@ -118,7 +152,7 @@ int main(void)
         return 1;
     }
 
-    /* 4. Validate key iconic Linux x86_64 mappings */
+    /* 4. Validate key iconic Linux x86_64 1:1 mappings */
     struct {
         uint64_t linux_nr;
         compat_syscall_nr_t expected_os_nr;
@@ -130,6 +164,7 @@ int main(void)
         { 4,   SYS_stat },
         { 5,   SYS_fstat },
         { 6,   SYS_lstat },
+        { 7,   SYS_poll },
         { 8,   SYS_lseek },
         { 9,   SYS_mmap },
         { 10,  SYS_mprotect },
@@ -139,6 +174,8 @@ int main(void)
         { 15,  SYS_sigreturn },
         { 16,  SYS_ioctl },
         { 21,  SYS_access },
+        { 23,  SYS_select },
+        { 24,  SYS_sched_yield },
         { 32,  SYS_dup },
         { 33,  SYS_dup2 },
         { 35,  SYS_nanosleep },
@@ -157,32 +194,34 @@ int main(void)
         { 53,  SYS_socketpair },
         { 54,  SYS_setsockopt },
         { 55,  SYS_getsockopt },
-        { 56,  SYS_fork },
         { 57,  SYS_fork },
         { 59,  SYS_exec },
         { 60,  SYS_exit },
         { 62,  SYS_kill },
-        { 63,  SYS_uname },
+        { 72,  SYS_fcntl },
+        { 77,  SYS_ftruncate },
         { 79,  SYS_getcwd },
         { 80,  SYS_chdir },
+        { 82,  SYS_rename },
         { 83,  SYS_mkdir },
         { 84,  SYS_rmdir },
         { 87,  SYS_unlink },
         { 88,  SYS_symlink },
         { 89,  SYS_readlink },
         { 97,  SYS_getrlimit },
+        { 100, SYS_times },
         { 110, SYS_getppid },
+        { 158, SYS_arch_prctl },
         { 160, SYS_setrlimit },
-        { 162, SYS_nanosleep },
-        { 164, SYS_getifaddr },
-        { 201, SYS_times },
+        { 186, SYS_gettid },
+        { 201, SYS_time },
         { 217, SYS_getdents64 },
         { 228, SYS_clock_gettime },
         { 231, SYS_exit },
+        { 234, SYS_tgkill },
         { 262, SYS_fstatat },
         { 318, SYS_getrandom },
         { 319, SYS_memfd_create },
-        { 158, SYS_arch_prctl },  /* arch_prctl */
     };
 
     mock_dispatch_return = 12345;
@@ -213,6 +252,17 @@ int main(void)
         }
     }
 
+    /* Validate COMPAT_ADAPTER lookup sentinels */
+    const uint64_t adapter_nrs[] = { 22, 56, 63, 102, 104, 107, 108, 202, 218 };
+    for (unsigned i = 0; i < sizeof(adapter_nrs) / sizeof(adapter_nrs[0]); i++) {
+        uint64_t a_nr = adapter_nrs[i];
+        if (!compat_linux_has_syscall(a_nr) ||
+            compat_linux_lookup_nr(a_nr) != COMPAT_ADAPTER) {
+            printf("FAIL: adapter linux nr %lu must report COMPAT_ADAPTER and has_syscall=true\n", a_nr);
+            return 1;
+        }
+    }
+
     /* 5. arch_prctl: Linux 158 remaps to native 79 with the option and
      * value untouched. */
     if (!compat_linux_has_syscall(158) ||
@@ -235,7 +285,6 @@ int main(void)
     }
 
     /* 6. Test domain adapter: rt_sigaction (nr 13) */
-    // sigsetsize != 8 must return -EINVAL
     ctx = (syscall_ctx_t){
         .nr = 13,
         .args = { 2, 0x1000, 0x2000, 4 }, // arg[3] = 4 (invalid)
@@ -245,7 +294,6 @@ int main(void)
         return 1;
     }
 
-    // sigsetsize == 8 must succeed and remap to SYS_signal
     ctx = (syscall_ctx_t){
         .nr = 13,
         .args = { 2, 0x1000, 0x2000, 8 }, // arg[3] = 8 (valid)
@@ -256,7 +304,53 @@ int main(void)
         return 1;
     }
 
-    /* 6. Test domain adapter: wait4 (nr 61) */
+    /* 7. Test domain adapter: pipe (nr 22) */
+    ctx = (syscall_ctx_t){
+        .nr = 22,
+        .args = { 0x4000, 0xdeadbeef, 0, 0, 0, 0 },
+    };
+    last_dispatched_ctx = NULL;
+    if (compat_linux_dispatch(&ctx) != 12345 ||
+        last_dispatched_ctx != &ctx ||
+        ctx.nr != SYS_pipe2 ||
+        ctx.args[0] != 0x4000 ||
+        ctx.args[1] != 0) {
+        printf("FAIL: pipe(22) must remap to SYS_pipe2(fds, 0)\n");
+        return 1;
+    }
+
+    /* 8. Test domain adapter: clone (nr 56) */
+    ctx = (syscall_ctx_t){
+        .nr = 56,
+        .args = { 17 /* SIGCHLD */, 0, 0, 0, 0, 0 },
+    };
+    last_dispatched_ctx = NULL;
+    if (compat_linux_dispatch(&ctx) != 12345 ||
+        last_dispatched_ctx != &ctx ||
+        ctx.nr != SYS_fork) {
+        printf("FAIL: clone(SIGCHLD, 0) must remap to SYS_fork\n");
+        return 1;
+    }
+    /* CLONE_VM (0x100) must be rejected with -ENOSYS */
+    ctx = (syscall_ctx_t){
+        .nr = 56,
+        .args = { 0x100 | 17, 0, 0, 0, 0, 0 },
+    };
+    if (compat_linux_dispatch(&ctx) != -ENOSYS) {
+        printf("FAIL: clone with CLONE_VM must return -ENOSYS\n");
+        return 1;
+    }
+    /* Non-zero child_stack must be rejected with -ENOSYS */
+    ctx = (syscall_ctx_t){
+        .nr = 56,
+        .args = { 17, 0x700000, 0, 0, 0, 0 },
+    };
+    if (compat_linux_dispatch(&ctx) != -ENOSYS) {
+        printf("FAIL: clone with non-zero child_stack must return -ENOSYS\n");
+        return 1;
+    }
+
+    /* 9. Test domain adapter: wait4 (nr 61) */
     ctx = (syscall_ctx_t){
         .nr = 61,
         .args = { 100, 0x2000, 1, 0x3000 }, // pid=100, status, WNOHANG, rusage
@@ -267,7 +361,124 @@ int main(void)
         return 1;
     }
 
-    /* 7. Test domain adapter: prlimit64 (nr 302) */
+    /* 10. Test domain adapter: uname (nr 63) */
+    ctx = (syscall_ctx_t){ .nr = 63, .args = { 0 } };
+    if (compat_linux_dispatch(&ctx) != -EFAULT) {
+        printf("FAIL: uname(NULL) must return -EFAULT\n");
+        return 1;
+    }
+    struct test_linux_utsname uts;
+    memset(&uts, 0xAA, sizeof(uts));
+    ctx = (syscall_ctx_t){ .nr = 63, .args = { (uint64_t)(uintptr_t)&uts } };
+    if (compat_linux_dispatch(&ctx) != 0 ||
+        strcmp(uts.sysname, "Linux") != 0 ||
+        strcmp(uts.nodename, "os01") != 0 ||
+        strcmp(uts.release, "5.15.0") != 0 ||
+        strcmp(uts.version, "#1 SMP OS01") != 0 ||
+        strcmp(uts.machine, "x86_64") != 0 ||
+        strcmp(uts.domainname, "(none)") != 0) {
+        printf("FAIL: uname(63) did not populate 390-byte Linux utsname correctly\n");
+        return 1;
+    }
+
+    /* 11. Test domain adapters: getuid/getgid/geteuid/getegid & set_tid_address */
+    const uint64_t id_nrs[] = { 102, 104, 107, 108 };
+    for (unsigned i = 0; i < sizeof(id_nrs) / sizeof(id_nrs[0]); i++) {
+        ctx = (syscall_ctx_t){ .nr = id_nrs[i] };
+        if (compat_linux_dispatch(&ctx) != 0) {
+            printf("FAIL: linux id syscall %lu must return 0\n", id_nrs[i]);
+            return 1;
+        }
+    }
+
+    compat_fake_task.pid = 42;
+    ctx = (syscall_ctx_t){ .nr = 218, .args = { 0x5000 } };
+    if (compat_linux_dispatch(&ctx) != 42) {
+        printf("FAIL: set_tid_address(218) must return current->pid (42)\n");
+        return 1;
+    }
+
+    /* 12. Test domain adapter: futex (nr 202) */
+    /* FUTEX_WAIT_PRIVATE (0x80) with NULL timeout -> FUTEX_WAIT */
+    ctx = (syscall_ctx_t){
+        .nr = 202,
+        .args = { 0x6000, 0x80, 7, 0, 0, 0 },
+    };
+    last_dispatched_ctx = NULL;
+    if (compat_linux_dispatch(&ctx) != 12345 ||
+        last_dispatched_ctx != &ctx ||
+        ctx.nr != SYS_futex ||
+        ctx.args[1] != FUTEX_WAIT ||
+        ctx.args[2] != 7) {
+        printf("FAIL: futex FUTEX_WAIT_PRIVATE(NULL) must remap to FUTEX_WAIT\n");
+        return 1;
+    }
+
+    /* FUTEX_WAIT_PRIVATE with valid timespec -> FUTEX_WAIT_TIMEOUT with ns */
+    struct test_linux_timespec ts = { .tv_sec = 2, .tv_nsec = 500000000LL };
+    ctx = (syscall_ctx_t){
+        .nr = 202,
+        .args = { 0x6000, 0x80, 9, (uint64_t)(uintptr_t)&ts, 0, 0 },
+    };
+    last_dispatched_ctx = NULL;
+    if (compat_linux_dispatch(&ctx) != 12345 ||
+        last_dispatched_ctx != &ctx ||
+        ctx.nr != SYS_futex ||
+        ctx.args[1] != FUTEX_WAIT_TIMEOUT ||
+        ctx.args[3] != 2500000000ULL) {
+        printf("FAIL: futex FUTEX_WAIT_PRIVATE(ts) must remap to FUTEX_WAIT_TIMEOUT\n");
+        return 1;
+    }
+
+    /* Negative tv_sec -> -EINVAL */
+    struct test_linux_timespec bad_ts1 = { .tv_sec = -1, .tv_nsec = 0 };
+    ctx = (syscall_ctx_t){
+        .nr = 202,
+        .args = { 0x6000, 0x80, 0, (uint64_t)(uintptr_t)&bad_ts1, 0, 0 },
+    };
+    if (compat_linux_dispatch(&ctx) != -EINVAL) {
+        printf("FAIL: futex with negative tv_sec must return -EINVAL\n");
+        return 1;
+    }
+
+    /* Negative tv_nsec -> -EINVAL */
+    struct test_linux_timespec bad_ts2 = { .tv_sec = 0, .tv_nsec = -5 };
+    ctx = (syscall_ctx_t){
+        .nr = 202,
+        .args = { 0x6000, 0x80, 0, (uint64_t)(uintptr_t)&bad_ts2, 0, 0 },
+    };
+    if (compat_linux_dispatch(&ctx) != -EINVAL) {
+        printf("FAIL: futex with negative tv_nsec must return -EINVAL\n");
+        return 1;
+    }
+
+    /* FUTEX_WAKE_PRIVATE (0x81) -> FUTEX_WAKE */
+    ctx = (syscall_ctx_t){
+        .nr = 202,
+        .args = { 0x6000, 0x81, 1, 0, 0, 0 },
+    };
+    last_dispatched_ctx = NULL;
+    if (compat_linux_dispatch(&ctx) != 12345 ||
+        last_dispatched_ctx != &ctx ||
+        ctx.nr != SYS_futex ||
+        ctx.args[1] != FUTEX_WAKE) {
+        printf("FAIL: futex FUTEX_WAKE_PRIVATE must remap to FUTEX_WAKE\n");
+        return 1;
+    }
+
+    /* FUTEX_FD (2) and FUTEX_CLOCK_REALTIME (0x100) must return -ENOSYS */
+    ctx = (syscall_ctx_t){ .nr = 202, .args = { 0x6000, 2, 0, 0, 0, 0 } };
+    if (compat_linux_dispatch(&ctx) != -ENOSYS) {
+        printf("FAIL: futex FUTEX_FD (2) must return -ENOSYS\n");
+        return 1;
+    }
+    ctx = (syscall_ctx_t){ .nr = 202, .args = { 0x6000, 0x100, 0, 0, 0, 0 } };
+    if (compat_linux_dispatch(&ctx) != -ENOSYS) {
+        printf("FAIL: futex FUTEX_CLOCK_REALTIME (0x100) must return -ENOSYS\n");
+        return 1;
+    }
+
+    /* 13. Test domain adapter: prlimit64 (nr 302) */
     task_nofile_init(&compat_fake_task);
     compat_fake_task.pid = 42;
     if (!compat_linux_has_syscall(302)) {
@@ -299,7 +510,7 @@ int main(void)
         return 1;
     }
 
-    /* 8. Shared pledge enforcement on Linux compat path */
+    /* 14. Shared pledge enforcement on Linux compat path */
     compat_fake_task.pledge_deny_mask = 0;
     compat_fake_task.tg = NULL;
     if (task_pledge_narrow(&compat_fake_task, OS01_PLEDGE_STDIO, 0) != 0) {
