@@ -70,6 +70,7 @@ int xhci_platform_prepare(volatile uint8_t *mmio, uint64_t phys, uint64_t len,
     memset(ctrl, 0, sizeof(*ctrl));
     mutex_init(&ctrl->io_lock);
     ctrl->io_lock_init = true;
+    xhci_psc_queue_init(ctrl);
     ctrl->mmio_phys = phys;
     ctrl->mmio_len = len;
     ctrl->mmio_virt = mmio;

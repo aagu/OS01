@@ -109,6 +109,97 @@ struct xhci_controller *xhci_controller_get(uint8_t index)
     return s_xhci_controllers[index];
 }
 
+void xhci_psc_queue_init(struct xhci_controller *ctrl)
+{
+    if (!ctrl) return;
+    memset(&ctrl->psc_queue, 0, sizeof(ctrl->psc_queue));
+    spin_init(&ctrl->psc_queue.lock);
+    ctrl->psc_queue.lock_init = true;
+}
+
+static inline void xhci_psc_ensure_lock_init(struct xhci_controller *ctrl)
+{
+    if (!ctrl->psc_queue.lock_init) {
+        spin_init(&ctrl->psc_queue.lock);
+        ctrl->psc_queue.lock_init = true;
+    }
+}
+
+void xhci_psc_enqueue(struct xhci_controller *ctrl, uint8_t port_id, uint64_t now_ns)
+{
+    if (!ctrl || port_id == 0) return;
+    xhci_psc_ensure_lock_init(ctrl);
+
+    uint64_t flags = spin_lock_irqsave(&ctrl->psc_queue.lock);
+    struct xhci_psc_queue *q = &ctrl->psc_queue;
+
+    /* Coalesce repeated PSC events for the same port: refresh debounce timer. */
+    for (uint8_t i = 0; i < q->count; i++) {
+        uint8_t idx = (uint8_t)((q->head + i) % XHCI_PSC_QUEUE_CAP);
+        if (q->items[idx].port_id == port_id) {
+            q->items[idx].timestamp_ns = now_ns;
+            spin_unlock_irqrestore(&q->lock, flags);
+            return;
+        }
+    }
+
+    if (q->count >= XHCI_PSC_QUEUE_CAP) {
+        q->overflow_rescan = true;
+        spin_unlock_irqrestore(&q->lock, flags);
+        return;
+    }
+
+    q->items[q->tail].port_id = port_id;
+    q->items[q->tail].timestamp_ns = now_ns;
+    q->tail = (uint8_t)((q->tail + 1U) % XHCI_PSC_QUEUE_CAP);
+    q->count++;
+    spin_unlock_irqrestore(&q->lock, flags);
+}
+
+bool xhci_psc_dequeue_ready(struct xhci_controller *ctrl, uint64_t now_ns,
+                            uint8_t *out_port_id, bool *out_overflow_rescan)
+{
+    if (out_port_id) *out_port_id = 0;
+    if (out_overflow_rescan) *out_overflow_rescan = false;
+    if (!ctrl) return false;
+    xhci_psc_ensure_lock_init(ctrl);
+
+    uint64_t flags = spin_lock_irqsave(&ctrl->psc_queue.lock);
+    struct xhci_psc_queue *q = &ctrl->psc_queue;
+
+    if (q->overflow_rescan) {
+        q->overflow_rescan = false;
+        q->head = 0;
+        q->tail = 0;
+        q->count = 0;
+        if (out_overflow_rescan) *out_overflow_rescan = true;
+        spin_unlock_irqrestore(&q->lock, flags);
+        return true;
+    }
+
+    for (uint8_t i = 0; i < q->count; i++) {
+        uint8_t idx = (uint8_t)((q->head + i) % XHCI_PSC_QUEUE_CAP);
+        uint64_t ts = q->items[idx].timestamp_ns;
+        if (now_ns >= ts && (now_ns - ts) >= XHCI_PSC_DEBOUNCE_NS) {
+            uint8_t port_id = q->items[idx].port_id;
+            /* Compact ring by shifting [i+1..count-1] left by one slot. */
+            for (uint8_t j = i; (uint8_t)(j + 1U) < q->count; j++) {
+                uint8_t dst = (uint8_t)((q->head + j) % XHCI_PSC_QUEUE_CAP);
+                uint8_t src = (uint8_t)((q->head + j + 1U) % XHCI_PSC_QUEUE_CAP);
+                q->items[dst] = q->items[src];
+            }
+            q->count--;
+            q->tail = (uint8_t)((q->head + q->count) % XHCI_PSC_QUEUE_CAP);
+            if (out_port_id) *out_port_id = port_id;
+            spin_unlock_irqrestore(&q->lock, flags);
+            return true;
+        }
+    }
+
+    spin_unlock_irqrestore(&q->lock, flags);
+    return false;
+}
+
 /* Range validation lives in xhci_dma_addr_ok() (kernel/driver/xhci_dma.c). */
 
 int xhci_parse_capabilities(struct xhci_controller *ctrl)
@@ -692,10 +783,12 @@ static int xhci_poll_event_internal(struct xhci_controller *ctrl, uint32_t targe
             return 0;
         }
         if (evt_type == XHCI_TRB_TYPE_PORT_STATUS_EVT) {
-            /* Intervening asynchronous port event: consumed and acknowledged
-             * above; keep waiting for the target. */
-            log_debug("[xhci] consumed asynchronous Port Status Change Event (port %u)\n",
-                      (unsigned)((evt.control >> 24) & 0xFF));
+            /* Intervening asynchronous port event: enqueue for hotplug worker
+             * and keep waiting for the target event. */
+            uint8_t port_id = xhci_extract_psc_port_id(&evt);
+            log_debug("[xhci] queued asynchronous Port Status Change Event (port %u)\n",
+                      (unsigned)port_id);
+            xhci_psc_enqueue(ctrl, port_id, arch_clocksource_read_ns());
             continue;
         }
         log_warn("[xhci] unexpected event type %u while waiting for type %u\n",
@@ -1665,7 +1758,7 @@ static int xhci_alloc_64k_staging(struct xhci_slot *slot)
                           &slot->bulk_staging_dma);
 }
 
-void xhci_free_slot(struct xhci_controller *ctrl, uint8_t slot_id)
+void xhci_free_slot_locked(struct xhci_controller *ctrl, uint8_t slot_id)
 {
     if (!ctrl || slot_id < 1 || slot_id > XHCI_MAX_MANAGED_SLOTS) return;
 
@@ -1711,6 +1804,43 @@ void xhci_free_slot(struct xhci_controller *ctrl, uint8_t slot_id)
 
     kfree(slot);
     ctrl->slots[slot_id] = NULL;
+}
+
+void xhci_free_slot(struct xhci_controller *ctrl, uint8_t slot_id)
+{
+    if (!ctrl || slot_id < 1 || slot_id > XHCI_MAX_MANAGED_SLOTS) return;
+    bool locked = xhci_lock(ctrl);
+    xhci_free_slot_locked(ctrl, slot_id);
+    xhci_unlock(ctrl, locked);
+}
+
+void xhci_reclaim_root_port_slots_locked(struct xhci_controller *ctrl,
+                                          uint8_t root_port,
+                                          uint8_t *out_reclaimed_slots,
+                                          uint8_t *out_count,
+                                          uint8_t cap)
+{
+    if (out_count) *out_count = 0;
+    if (!ctrl || root_port == 0) return;
+
+    uint8_t count = 0;
+    /* Reclaim deepest descendants first so downstream hub children are
+     * disabled and freed before their parent hub slot. */
+    for (int depth = 5; depth >= 0; depth--) {
+        for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+            struct xhci_slot *slot = ctrl->slots[sid];
+            if (!slot) continue;
+            uint8_t slot_rp = slot->loc.root_port ? slot->loc.root_port : slot->port_num;
+            if (slot_rp != root_port) continue;
+            if ((int)slot->loc.depth != depth) continue;
+            if (out_reclaimed_slots && count < cap) {
+                out_reclaimed_slots[count] = sid;
+            }
+            count++;
+            xhci_free_slot_locked(ctrl, sid);
+        }
+    }
+    if (out_count) *out_count = count;
 }
 
 int xhci_ep0_ring_enqueue(struct xhci_slot *slot, const struct xhci_trb *trb)
@@ -4062,8 +4192,10 @@ unsigned xhci_intr_in_pump_locked(struct xhci_controller *ctrl, unsigned budget)
 
         uint32_t evt_type = (evt.control >> 10) & 0x3F;
         if (evt_type == XHCI_TRB_TYPE_PORT_STATUS_EVT) {
-            log_debug("[xhci] consumed asynchronous Port Status Change Event (port %u)\n",
-                      (unsigned)((evt.control >> 24) & 0xFF));
+            uint8_t port_id = xhci_extract_psc_port_id(&evt);
+            log_debug("[xhci] queued asynchronous Port Status Change Event (port %u)\n",
+                      (unsigned)port_id);
+            xhci_psc_enqueue(ctrl, port_id, arch_clocksource_read_ns());
             continue;
         }
         log_warn("[xhci] worker dropping unexpected event type %u\n", evt_type);

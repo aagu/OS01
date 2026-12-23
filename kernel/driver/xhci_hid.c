@@ -1,5 +1,6 @@
 /* kernel/driver/xhci_hid.c — xHCI Boot HID runtime service */
 #include <driver/xhci_hid.h>
+#include <driver/xhci_hotplug.h>
 #include <driver/xhci.h>
 #include <driver/usb_hid_report.h>
 #include <driver/input_route.h>
@@ -20,12 +21,18 @@
 #include <sched/task.h>
 extern bool vfs_sched_ready(void);
 #else
+#ifndef OS01_HOST_MUTEX_TRYLOCK_INLINE
 __attribute__((weak)) int mutex_trylock(mutex_t *m)
 {
     if (!m || m->owner != 0)
         return 0;
     m->owner = 1;
     return 1;
+}
+#endif
+__attribute__((weak)) bool xhci_hotplug_worker_started(void)
+{
+    return false;
 }
 int kernel_thread_on_cpu(uint64_t (*fn)(uint64_t), uint64_t arg, unsigned cpu);
 #endif
@@ -119,8 +126,8 @@ static inline bool xhci_hid_can_lock(void)
 #ifdef OS01_HOST_TEST
     return s_hid_lock_inited;
 #else
-    return s_hid_lock_inited && s_worker_started && vfs_sched_ready() &&
-           current && current->pid != 0;
+    return s_hid_lock_inited && (s_worker_started || xhci_hotplug_worker_started()) &&
+           vfs_sched_ready() && current && current->pid != 0;
 #endif
 }
 
@@ -684,7 +691,7 @@ void xhci_hid_detach_controller(struct xhci_controller *ctrl)
         mutex_unlock(&ctrl->io_lock);
 
     xhci_hid_emit_pending_releases(pending_rel, pending_rel_cnt);
-    bool sync_drain = !s_worker_started;
+    bool sync_drain = !(s_worker_started || xhci_hotplug_worker_started());
     xhci_hid_service_unlock(svc_locked);
     if (sync_drain) {
         xhci_hid_drain_pending_unplugs();
