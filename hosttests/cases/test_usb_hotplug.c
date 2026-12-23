@@ -431,6 +431,113 @@ static void test_hotplug_worker_starts_without_hid_and_reconciles_detach(void)
     mock_devfs_reset();
 }
 
+/* ── Test 6: Multi-level Hub cascading bottom-up subtree reclaim ── */
+
+static void test_reclaim_multilevel_hub_subtree_bottom_up(void)
+{
+    TEST_CASE("Multi-level Hub subtree reclaim frees deepest leaves before parent Hub without touching siblings");
+
+    struct xhci_controller ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
+    xhci_psc_queue_init(&ctrl);
+
+    /* Root Port 3 -> Hub1 (slot 1, depth 0) -> Hub2 (slot 2, depth 1, port 2) -> Leaf (slot 3, depth 2, port 1)
+     *                                       -> Sibling (slot 4, depth 1, port 3) */
+    struct xhci_slot *hub1 = alloc_fake_slot(1, 3, 0);
+    hub1->is_hub = true;
+    hub1->hub_nports = 4;
+    ctrl.slots[1] = hub1;
+
+    struct xhci_slot *hub2 = alloc_fake_slot(2, 3, 1);
+    hub2->is_hub = true;
+    hub2->hub_nports = 4;
+    hub2->loc.parent_slot = 1;
+    hub2->loc.parent_port = 2;
+    hub2->loc.route = 0x2U;
+    ctrl.slots[2] = hub2;
+
+    struct xhci_slot *leaf = alloc_fake_slot(3, 3, 2);
+    leaf->loc.parent_slot = 2;
+    leaf->loc.parent_port = 1;
+    leaf->loc.route = 0x12U;
+    ctrl.slots[3] = leaf;
+
+    struct xhci_slot *sibling = alloc_fake_slot(4, 3, 1);
+    sibling->loc.parent_slot = 1;
+    sibling->loc.parent_port = 3;
+    sibling->loc.route = 0x3U;
+    ctrl.slots[4] = sibling;
+
+    assert_eq(2, xhci_find_child_slot_locked(&ctrl, 1, 2));
+    assert_eq(4, xhci_find_child_slot_locked(&ctrl, 1, 3));
+    assert_eq(3, xhci_find_child_slot_locked(&ctrl, 2, 1));
+    assert_true(xhci_slot_is_descendant_of(&ctrl, 3, 2));
+    assert_true(xhci_slot_is_descendant_of(&ctrl, 3, 1));
+    assert_false(xhci_slot_is_descendant_of(&ctrl, 4, 2));
+
+    uint8_t reclaimed[XHCI_MAX_MANAGED_SLOTS];
+    uint8_t reclaimed_cnt = 0;
+    xhci_reclaim_subtree_locked(&ctrl, 2, reclaimed, &reclaimed_cnt, XHCI_MAX_MANAGED_SLOTS);
+
+    assert_eq(2, reclaimed_cnt);
+    assert_eq(3, reclaimed[0]); /* depth 2 leaf first */
+    assert_eq(2, reclaimed[1]); /* depth 1 Hub2 second */
+    assert_null(ctrl.slots[3]);
+    assert_null(ctrl.slots[2]);
+    assert_not_null(ctrl.slots[1]); /* Hub1 preserved */
+    assert_not_null(ctrl.slots[4]); /* Sibling on Hub1 port 3 preserved */
+
+    /* Now unplugging Hub1 reclaims Sibling (depth 1) before Hub1 (depth 0). */
+    xhci_reclaim_subtree_locked(&ctrl, 1, reclaimed, &reclaimed_cnt, XHCI_MAX_MANAGED_SLOTS);
+    assert_eq(2, reclaimed_cnt);
+    assert_eq(4, reclaimed[0]);
+    assert_eq(1, reclaimed[1]);
+    assert_null(ctrl.slots[4]);
+    assert_null(ctrl.slots[1]);
+}
+
+/* ── Test 7: usb_devfs multi-level Hub topology paths ───────────── */
+
+static void test_usb_devfs_multilevel_topology_paths(void)
+{
+    TEST_CASE("usb_devfs publishes distinct topology paths (1-3, 1-3.2, 1-3.2.1) without collision");
+
+    mock_devfs_reset();
+
+    struct xhci_slot *hub1 = alloc_fake_slot(1, 3, 0);
+    hub1->desc.idVendor = 0x0409;
+    struct xhci_slot *hub2 = alloc_fake_slot(2, 3, 1);
+    hub2->loc.route = 0x2U;
+    hub2->desc.idVendor = 0x05E3;
+    struct xhci_slot *leaf = alloc_fake_slot(3, 3, 2);
+    leaf->loc.route = 0x12U;
+    leaf->desc.idVendor = 0x0627;
+
+    assert_eq(10, usb_devfs_register_slot(1, hub1));
+    assert_eq(10, usb_devfs_register_slot(1, hub2));
+    assert_eq(10, usb_devfs_register_slot(1, leaf));
+    assert_eq(30, mock_devfs_count_active());
+
+    assert_not_null(mock_devfs_find("usb/1-3/vendor"));
+    assert_not_null(mock_devfs_find("usb/1-3.2/vendor"));
+    assert_not_null(mock_devfs_find("usb/1-3.2.1/vendor"));
+
+    /* Unregister nested subtree leaves Hub1 (1-3) intact. */
+    assert_eq(10, usb_devfs_unregister_location(1, 3, 2, 0x12U));
+    assert_eq(10, usb_devfs_unregister_location(1, 3, 1, 0x2U));
+    assert_null(mock_devfs_find("usb/1-3.2.1/vendor"));
+    assert_null(mock_devfs_find("usb/1-3.2/vendor"));
+    assert_not_null(mock_devfs_find("usb/1-3/vendor"));
+    assert_eq(10, mock_devfs_count_active());
+
+    assert_eq(10, usb_devfs_unregister_slot(1, 3));
+    assert_eq(0, mock_devfs_count_active());
+
+    kfree(hub1);
+    kfree(hub2);
+    kfree(leaf);
+}
+
 int main(void)
 {
     TEST_SUITE("usb_hotplug");
@@ -439,6 +546,8 @@ int main(void)
     test_reclaim_root_port_slots_depth_first();
     test_usb_devfs_snapshot_survives_slot_free();
     test_hotplug_worker_starts_without_hid_and_reconciles_detach();
+    test_reclaim_multilevel_hub_subtree_bottom_up();
+    test_usb_devfs_multilevel_topology_paths();
     TEST_RESULTS();
     return __test_stats.failed > 0 ? 1 : 0;
 }

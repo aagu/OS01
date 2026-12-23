@@ -3740,6 +3740,146 @@ static void test_udm_group_rollback_parent_and_busy_pm(void)
 }
 
 
+static void test_hid_dynamic_reconnect_and_multilevel_hub(void)
+{
+    /* Part A: 3 cycles of direct HID kbd+mouse detach (anti-sticking release) & dynamic rebind */
+    device_core_reset_for_test();
+    device_classes_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, device_classes_init());
+    assert_eq(0, usb_bus_init());
+    hs_reset_test_globals();
+
+    struct hs_mock_hw hw;
+    hs_init_mock_hw(&hw, 0, 0x14, 0);
+    struct device parent_dev;
+    device_init(&parent_dev, "pci:0000:00:14.0", NULL);
+    assert_eq(0, device_register(&parent_dev));
+    hw.ctrl.udm_parent = &parent_dev;
+
+    uint64_t t = 10000000ULL;
+    for (uint32_t cycle = 1; cycle <= 3; cycle++) {
+        uint8_t kbd_sid = (uint8_t)cycle;
+        uint8_t mouse_sid = (uint8_t)(cycle + 3);
+        /* Keep within hw.slots[1..5] by alternating slots 1/2 and 3/4 */
+        kbd_sid = (cycle & 1U) ? 1U : 2U;
+        mouse_sid = (cycle & 1U) ? 3U : 4U;
+
+        struct xhci_slot *sk = hs_setup_mock_slot(&hw, kbd_sid, 1);
+        sk->hid_candidates[XHCI_HID_KEYBOARD] = (struct xhci_hid_candidate){
+            .valid = true, .iface = 0, .dci = 3, .ep_addr = 0x81, .interval = 10, .mps = 8
+        };
+        hs_setup_intr_ep(&hw, kbd_sid, 3, 8);
+
+        struct xhci_slot *sm = hs_setup_mock_slot(&hw, mouse_sid, 2);
+        sm->hid_candidates[XHCI_HID_MOUSE] = (struct xhci_hid_candidate){
+            .valid = true, .iface = 0, .dci = 3, .ep_addr = 0x81, .interval = 10, .mps = 4
+        };
+        hs_setup_intr_ep(&hw, mouse_sid, 3, 4);
+
+        assert_eq(0, xhci_hid_attach_slot(&hw.ctrl, kbd_sid));
+        assert_eq(0, xhci_hid_attach_slot(&hw.ctrl, mouse_sid));
+        assert_true(xhci_hid_keyboard_bound());
+        assert_true(xhci_hid_mouse_bound());
+
+        t += 10000000ULL;
+        xhci_hid_service_once(t);
+
+        /* Press key 'a' (0x04) and mouse left button (0x01) */
+        uint8_t kbd_press[8] = { 0, 0, 0x04, 0, 0, 0, 0, 0 };
+        uint8_t mouse_press[4] = { 0x01, 4, -2, 0 };
+        hs_hw_push_intr_event(&hw, kbd_sid, 3, kbd_press, 8, XHCI_COMP_SUCCESS);
+        hs_hw_push_intr_event(&hw, mouse_sid, 3, mouse_press, 4, XHCI_COMP_SUCCESS);
+        t += 10000000ULL;
+        xhci_hid_service_once(t);
+        assert_eq(2U * cycle - 1U, s_mouse_deliveries);
+
+        /* Detach both slots -> synthetic release emitted & s_kind_bound cleared */
+        xhci_hid_detach_slot(&hw.ctrl, kbd_sid, "test-cycle-detach");
+        xhci_hid_detach_slot(&hw.ctrl, mouse_sid, "test-cycle-detach");
+        assert_eq(cycle, s_kbd_release_deliveries);
+        assert_eq(cycle, s_mouse_release_deliveries);
+        assert_false(xhci_hid_keyboard_bound());
+        assert_false(xhci_hid_mouse_bound());
+    }
+
+    hs_free_mock_hw(&hw);
+    device_unregister(&parent_dev);
+
+    /* Part B: Depth-2 nested Hub (Root -> Hub1 -> Hub2 -> Keyboard) monitor & rebind */
+    device_core_reset_for_test();
+    device_classes_reset_for_test();
+    assert_eq(0, device_core_init());
+    assert_eq(0, device_classes_init());
+    assert_eq(0, usb_bus_init());
+    hs_reset_test_globals();
+
+    hs_init_mock_hw(&hw, 0, 0x14, 0);
+    device_init(&parent_dev, "pci:0000:00:14.0", NULL);
+    assert_eq(0, device_register(&parent_dev));
+    hw.ctrl.udm_parent = &parent_dev;
+
+    struct xhci_slot *hub1 = hs_setup_mock_slot(&hw, 1, 1);
+    hub1->is_hub = true;
+    hub1->hub_nports = 4;
+    hub1->hub_status_dci = 3;
+    hs_setup_intr_ep(&hw, 1, 3, 2);
+
+    struct xhci_slot *hub2 = hs_setup_mock_slot(&hw, 2, 1);
+    hub2->is_hub = true;
+    hub2->hub_nports = 4;
+    hub2->hub_status_dci = 3;
+    hub2->loc.depth = 1;
+    hub2->loc.parent_slot = 1;
+    hub2->loc.parent_port = 2;
+    hub2->loc.route = 0x2U;
+    hs_setup_intr_ep(&hw, 2, 3, 2);
+
+    struct xhci_slot *kbd = hs_setup_mock_slot(&hw, 3, 1);
+    kbd->loc.depth = 2;
+    kbd->loc.parent_slot = 2;
+    kbd->loc.parent_port = 1;
+    kbd->loc.route = 0x12U;
+    kbd->hid_candidates[XHCI_HID_KEYBOARD] = (struct xhci_hid_candidate){
+        .valid = true, .iface = 0, .dci = 3, .ep_addr = 0x81, .interval = 10, .mps = 8
+    };
+    hs_setup_intr_ep(&hw, 3, 3, 8);
+
+    assert_eq(0, xhci_hid_attach_slot(&hw.ctrl, 3));
+    assert_true(xhci_hid_keyboard_bound());
+
+    xhci_hid_service_once(10000000ULL);
+    /* Both ancestor Hub monitors (slot 1 & slot 2) and leaf keyboard (slot 3) armed */
+    assert_eq(1U, s_db_writes[1][3]);
+    assert_eq(1U, s_db_writes[2][3]);
+    assert_eq(1U, s_db_writes[3][3]);
+
+    uint8_t kbd_press[8] = { 0, 0, 0x05, 0, 0, 0, 0, 0 };
+    hs_hw_push_intr_event(&hw, 3, 3, kbd_press, 8, XHCI_COMP_SUCCESS);
+    xhci_hid_service_once(20000000ULL);
+    assert_eq(1U, s_kbd_deliveries);
+
+    /* Hub1 reports port 2 change (Hub2 unplugged) -> depth-2 keyboard retires & releases key */
+    uint8_t hub1_p2_chg[1] = { (uint8_t)(1U << 2) };
+    hs_hw_push_intr_event(&hw, 1, 3, hub1_p2_chg, 1, XHCI_COMP_SHORT_TX);
+    xhci_hid_service_once(30000000ULL);
+    assert_eq(1U, s_kbd_release_deliveries);
+
+    /* Drain pending unplug -> unbound, then rebind at depth 2 succeeds */
+    xhci_hid_detach_slot(&hw.ctrl, 3, "hub1-cascade");
+    assert_false(xhci_hid_keyboard_bound());
+
+    /* Re-attach at depth 2 */
+    hs_setup_intr_ep(&hw, 1, 3, 2);
+    hs_setup_intr_ep(&hw, 2, 3, 2);
+    hs_setup_intr_ep(&hw, 3, 3, 8);
+    assert_eq(0, xhci_hid_attach_slot(&hw.ctrl, 3));
+    assert_true(xhci_hid_keyboard_bound());
+
+    hs_free_mock_hw(&hw);
+    device_unregister(&parent_dev);
+}
+
 /* ══ Section 6: xHCI asynchronous interrupt IN (hosttests/cases/test_xhci_intr_in.c) ══ */
 
 /* ── Test Fixture Helpers ──────────────────────────────────────── */
@@ -4975,6 +5115,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_bind_and_fail_closed, hidsvc_setup, test_bind_
 HOST_CASE(HOSTTEST_SUITE_ID, test_monitor_precedes_payload, hidsvc_setup, test_monitor_precedes_payload, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_transport_loss_and_teardown, hidsvc_setup, test_transport_loss_and_teardown, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_udm_group_rollback_parent_and_busy_pm, hidsvc_setup, test_udm_group_rollback_parent_and_busy_pm, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_hid_dynamic_reconnect_and_multilevel_hub, hidsvc_setup, test_hid_dynamic_reconnect_and_multilevel_hub, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_async_interrupt_interleavings, intrin_setup, test_async_interrupt_interleavings, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_interrupt_ownership, intrin_setup, test_interrupt_ownership, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_dtb_irq_topology_and_edges, topo_setup, test_dtb_irq_topology_and_edges, NULL);
