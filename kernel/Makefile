@@ -401,7 +401,11 @@ endif
 # boot-irq-time fault variants; the normal build never links the
 # fixture (no fixture symbol, no marker string).
 KERNEL_BOOT2_IRQ_TIME_FLAGS :=
+ifneq ($(findstring X86_BOOT_IRQ_TIME_TEST=,$(KERNEL_EXTRA_CFLAGS)),)
+KERNEL_BOOT2_FIXTURE_C_SOURCES := selftest/boot_irq_time_fixture.c
+else
 KERNEL_BOOT2_FIXTURE_C_SOURCES :=
+endif
 
 # ── BOOT-3 failure policy fixture ───────────────────────────
 # Driven at runtime by KTEST_FAILPOINT("boot.failure.*") in selftest builds.

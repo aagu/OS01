@@ -1052,11 +1052,15 @@ def acceptance_evidence(args: argparse.Namespace, text: str, cpus: int) -> bool:
 
 def qemu_command(args: argparse.Namespace, cpus: int, diagnostic_dtb: str | None) -> list[str]:
     gic_version = getattr(args, "gic_version", 2)
+    # Product-image --expect-shell boots init -> /bin/ospkg recover, which
+    # acquires a lock on rootfs; readonly=on breaks the lock write with IOERR.
+    expect_shell = getattr(args, "expect_shell", False)
+    disk_ro = "" if expect_shell else ",readonly=on"
     command = [
         args.qemu, "-M", f"virt,gic-version={gic_version},acpi=off",
         "-cpu", "cortex-a53", "-smp", str(cpus),
         "-m", str(getattr(args, "ram_mib", 512)), "-drive", f"if=pflash,format=raw,file={args.firmware}",
-        "-drive", f"if=none,file={args.image},format=raw,readonly=on,id=disk",
+        "-drive", f"if=none,file={args.image},format=raw{disk_ro},id=disk",
         "-device", "virtio-blk-device,drive=disk",
         # EFI_RNG_PROTOCOL source (edk2 VirtioRngDxe): without it the
         # firmware hands the kernel no boot entropy, the CSPRNG stays
@@ -1066,6 +1070,8 @@ def qemu_command(args: argparse.Namespace, cpus: int, diagnostic_dtb: str | None
         "-serial", "stdio", "-display", "none",
         "-no-reboot", "-no-shutdown",
     ]
+    if expect_shell:
+        command.append("-snapshot")
     if diagnostic_dtb:
         command.extend(["-dtb", diagnostic_dtb])
     fw_cfg_test = getattr(args, "fw_cfg_test", None)
