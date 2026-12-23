@@ -28,11 +28,16 @@
 
 static volatile uint32_t *s_last_write_addr = NULL;
 static uint32_t s_last_write_val = 0;
+static bool s_mock_raw_mmio = false;
 
 void mock_xhci_write32(volatile void *addr, uint32_t val)
 {
     s_last_write_addr = (volatile uint32_t *)addr;
     s_last_write_val = val;
+    if (s_mock_raw_mmio) {
+        *(volatile uint32_t *)addr = val;
+        return;
+    }
     /* Emulate W1C for PORTSC change bits when writing to our fake MMIO buffer */
     uint32_t cur = *(volatile uint32_t *)addr;
     uint32_t w1c = val & XHCI_PORTSC_RW1C_MASK;
@@ -538,6 +543,191 @@ static void test_usb_devfs_multilevel_topology_paths(void)
     kfree(leaf);
 }
 
+
+/* ── Test 8 (USBHP-4): IRQ enable/disable, ISR ack & shared INTx filter ─ */
+
+static void test_xhci_irq_enable_disable_and_isr_ack(void)
+{
+    TEST_CASE("xHCI IRQ enable/disable, ISR W1C ack, and shared INTx filtering");
+
+    xhci_hotplug__test_reset();
+    s_mock_raw_mmio = true;
+
+    static uint8_t fake_op[0x100];
+    static uint8_t fake_rt[0x100];
+    memset(fake_op, 0, sizeof(fake_op));
+    memset(fake_rt, 0, sizeof(fake_rt));
+
+    struct xhci_controller ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.op_regs = fake_op;
+    ctrl.rt_regs = fake_rt;
+    ctrl.running = true;
+    ctrl.irq_mode = XHCI_IRQ_MODE_MSIX;
+    ctrl.irq_vector = 48;
+
+    volatile uint32_t *usbcmd = (volatile uint32_t *)(fake_op + XHCI_OP_USBCMD);
+    volatile uint32_t *usbsts = (volatile uint32_t *)(fake_op + XHCI_OP_USBSTS);
+    volatile uint32_t *iman   = (volatile uint32_t *)(fake_rt + 0x20 + XHCI_INTR_IMAN);
+    volatile uint32_t *imod   = (volatile uint32_t *)(fake_rt + 0x20 + XHCI_INTR_IMOD);
+
+    *usbcmd = XHCI_CMD_RS;
+    assert_eq(0, xhci_irq_enable(&ctrl));
+    assert_true(ctrl.irq_enabled);
+    assert_true((*usbcmd & (XHCI_CMD_RS | XHCI_CMD_INTE)) == (XHCI_CMD_RS | XHCI_CMD_INTE));
+    assert_true((*iman & XHCI_IMAN_IE) != 0);
+    assert_eq(XHCI_IMOD_DEFAULT, *imod);
+
+    /* Fire an MSI-X interrupt with EINT + IMAN.IP set. */
+    *usbsts = XHCI_STS_EINT;
+    *iman   = XHCI_IMAN_IP | XHCI_IMAN_IE;
+    assert_true(xhci_irq_handle(&ctrl));
+    assert_eq(1ULL, ctrl.irq_count);
+    assert_eq(1U, ctrl.irq_pending);
+    assert_true((*iman & XHCI_IMAN_IE) != 0);
+
+    struct xhci_hotplug_stats st = {0};
+    xhci_hotplug_stats_get(&st);
+    assert_eq(1ULL, st.irq_events);
+
+    /* Shared INTx with neither EINT nor IMAN.IP set must be ignored. */
+    ctrl.irq_mode = XHCI_IRQ_MODE_INTX;
+    *usbsts = 0;
+    *iman   = XHCI_IMAN_IE;
+    assert_false(xhci_irq_handle(&ctrl));
+    assert_eq(1ULL, ctrl.irq_count);
+
+    /* Shared INTx with IMAN.IP set must be claimed and acked. */
+    *iman = XHCI_IMAN_IP | XHCI_IMAN_IE;
+    assert_true(xhci_irq_handle(&ctrl));
+    assert_eq(2ULL, ctrl.irq_count);
+
+    /* Disable clears INTE and IE. */
+    xhci_irq_disable(&ctrl);
+    assert_false(ctrl.irq_enabled);
+    assert_eq(0U, *usbcmd & XHCI_CMD_INTE);
+    assert_eq(0U, *iman & XHCI_IMAN_IE);
+    s_mock_raw_mmio = false;
+}
+
+/* ── Test 9 (USBHP-4): Event-driven hotplug wait policy ────────── */
+
+static void test_xhci_hotplug_wait_policy_irq_vs_poll(void)
+{
+    TEST_CASE("Hotplug worker sleeps indefinitely in idle IRQ mode and bounds waits for PSC/Hub/Poll");
+
+    xhci_hotplug__test_reset();
+
+    static uint8_t fake_op[0x100];
+    static uint8_t fake_rt[0x100];
+    memset(fake_op, 0, sizeof(fake_op));
+    memset(fake_rt, 0, sizeof(fake_rt));
+
+    struct xhci_controller ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.op_regs = fake_op;
+    ctrl.rt_regs = fake_rt;
+    ctrl.max_ports = 4;
+    ctrl.running = true;
+    ctrl.irq_mode = XHCI_IRQ_MODE_MSIX;
+    ctrl.irq_enabled = true;
+    mutex_init(&ctrl.io_lock);
+    ctrl.io_lock_init = true;
+    xhci_psc_queue_init(&ctrl);
+    xhci_publish_controller(&ctrl);
+
+    const uint64_t MS = 1000000ULL;
+
+    /* 1. Pure idle IRQ mode: no poll controllers, no PSC, no Hubs -> UINT64_MAX. */
+    assert_eq(UINT64_MAX, xhci_hotplug_next_wait_ns(1000 * MS));
+
+    /* 2. Pending PSC debounce -> bounded by remaining debounce time (<= 100ms). */
+    xhci_psc_enqueue(&ctrl, 1, 1000 * MS);
+    uint64_t w_psc = xhci_hotplug_next_wait_ns(1020 * MS);
+    assert_true(w_psc > 0 && w_psc <= 80 * MS);
+
+    /* Drain PSC once debounce expires. */
+    uint8_t pid = 0;
+    bool ovf = false;
+    assert_true(xhci_psc_dequeue_ready(&ctrl, 1100 * MS, &pid, &ovf));
+    assert_eq(UINT64_MAX, xhci_hotplug_next_wait_ns(1100 * MS));
+
+    /* 3. Active Hub slot -> bounded by Hub poll period (<= 200ms). */
+    struct xhci_slot *hub = alloc_fake_slot(2, 1, 0);
+    hub->active = true;
+    hub->configured = true;
+    hub->is_hub = true;
+    hub->hub_nports = 4;
+    ctrl.slots[2] = hub;
+    uint64_t w_hub = xhci_hotplug_next_wait_ns(1100 * MS);
+    assert_true(w_hub <= 200 * MS);
+    ctrl.slots[2] = NULL;
+    kfree(hub);
+    assert_eq(UINT64_MAX, xhci_hotplug_next_wait_ns(1100 * MS));
+
+    /* 4. Pending IRQ notification -> immediate wakeup (0 ns). */
+    xhci_hotplug_notify_irq(&ctrl);
+    assert_eq(0ULL, xhci_hotplug_next_wait_ns(1100 * MS));
+
+    /* Reset pending flag and verify POLL mode caps wait at 10ms. */
+    xhci_hotplug__test_reset();
+    ctrl.irq_mode = XHCI_IRQ_MODE_POLL;
+    ctrl.irq_enabled = false;
+    assert_eq(10 * MS, xhci_hotplug_next_wait_ns(1100 * MS));
+
+    /* Cleanup */
+    ctrl.running = false;
+    ctrl.halted_confirmed = true;
+    xhci_unpublish_controller(&ctrl);
+}
+
+/* ── Test 10 (USBHP-4): Silent-IRQ automatic fallback to poll ──── */
+
+static void test_xhci_irq_silent_fallback_gate(void)
+{
+    TEST_CASE("Repeated silent IRQ completions automatically demote controller to polling");
+
+    xhci_hotplug__test_reset();
+
+    static uint8_t fake_op[0x100];
+    static uint8_t fake_rt[0x100];
+    memset(fake_op, 0, sizeof(fake_op));
+    memset(fake_rt, 0, sizeof(fake_rt));
+
+    struct xhci_controller ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.op_regs = fake_op;
+    ctrl.rt_regs = fake_rt;
+    ctrl.running = true;
+    s_mock_raw_mmio = true;
+    ctrl.irq_mode = XHCI_IRQ_MODE_MSI;
+    assert_eq(0, xhci_irq_enable(&ctrl));
+    xhci_publish_controller(&ctrl);
+
+    /* First silent event stays in MSI mode. */
+    assert_false(xhci_irq_note_silent_event(&ctrl));
+    assert_eq(XHCI_IRQ_MODE_MSI, ctrl.irq_mode);
+    assert_eq(0U, ctrl.poll_fallback_count);
+
+    /* Second consecutive silent event triggers automatic poll fallback. */
+    assert_true(xhci_irq_note_silent_event(&ctrl));
+    assert_eq(XHCI_IRQ_MODE_POLL, ctrl.irq_mode);
+    assert_false(ctrl.irq_enabled);
+    assert_eq(1U, ctrl.poll_fallback_count);
+
+    /* Hardware INTE and IMAN.IE must be cleared on fallback. */
+    volatile uint32_t *usbcmd = (volatile uint32_t *)(fake_op + XHCI_OP_USBCMD);
+    volatile uint32_t *iman   = (volatile uint32_t *)(fake_rt + 0x20 + XHCI_INTR_IMAN);
+    assert_eq(0U, *usbcmd & XHCI_CMD_INTE);
+    assert_eq(0U, *iman & XHCI_IMAN_IE);
+
+    /* Cleanup */
+    ctrl.running = false;
+    ctrl.halted_confirmed = true;
+    xhci_unpublish_controller(&ctrl);
+    s_mock_raw_mmio = false;
+}
+
 int main(void)
 {
     TEST_SUITE("usb_hotplug");
@@ -548,6 +738,9 @@ int main(void)
     test_hotplug_worker_starts_without_hid_and_reconciles_detach();
     test_reclaim_multilevel_hub_subtree_bottom_up();
     test_usb_devfs_multilevel_topology_paths();
+    test_xhci_irq_enable_disable_and_isr_ack();
+    test_xhci_hotplug_wait_policy_irq_vs_poll();
+    test_xhci_irq_silent_fallback_gate();
     TEST_RESULTS();
     return __test_stats.failed > 0 ? 1 : 0;
 }

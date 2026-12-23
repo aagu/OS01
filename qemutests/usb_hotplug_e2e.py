@@ -219,6 +219,27 @@ def build_qemu_cmd(args: argparse.Namespace, qmp_sock: str) -> list[str]:
     return cmd
 
 
+
+def parse_usbstat(text: str) -> dict:
+    """Parse /proc/usbstat into counters + first controller fields."""
+    res = {"irq_wakes": 0, "timer_wakes": 0, "irq_events": 0, "poll_fallbacks": 0,
+           "irq_mode": "", "irq_count": 0}
+    for line in text.splitlines():
+        line = line.strip()
+        m = re.match(r"^(irq_wakes|timer_wakes|irq_events|poll_fallbacks)\s+(\d+)$", line)
+        if m:
+            res[m.group(1)] = int(m.group(2))
+            continue
+        if line.startswith("ctrl xhci0 "):
+            mm = re.search(r"irq_mode=(\S+)", line)
+            if mm:
+                res["irq_mode"] = mm.group(1)
+            mc = re.search(r"irq_count=(\d+)", line)
+            if mc:
+                res["irq_count"] = int(mc.group(1))
+    return res
+
+
 def run_probe(args: argparse.Namespace) -> int:
     if not os.path.exists(args.image):
         print(f"ERROR: disk image not found: {args.image}", file=sys.stderr)
@@ -242,6 +263,32 @@ def run_probe(args: argparse.Namespace) -> int:
                 return 1
 
             # Phase 1: Repeated direct HID keyboard + mouse attach/detach & rebind
+            # Phase 0 (USBHP-4): Verify xHCI IRQ resource in /proc/devices and idle zero-poll in /proc/usbstat
+            out_devs = shell_cmd(proc, "cat /proc/devices", "USBHP_PROC_DEVS", log_buf)
+            if "xhci" not in out_devs or "res irq" not in out_devs:
+                print(f"ERROR: /proc/devices missing xhci IRQ resource:\n{out_devs}", file=sys.stderr)
+                return 1
+
+            out_stat0 = shell_cmd(proc, "cat /proc/usbstat", "USBHP_STAT_0", log_buf)
+            stat0 = parse_usbstat(out_stat0)
+            if stat0["irq_mode"] not in ("msix", "msi", "intx"):
+                print(f"ERROR: expected xHCI IRQ mode (msix/msi/intx), got:\n{out_stat0}", file=sys.stderr)
+                return 1
+            if stat0["poll_fallbacks"] != 0:
+                print(f"ERROR: unexpected poll_fallbacks != 0 at boot:\n{out_stat0}", file=sys.stderr)
+                return 1
+
+            # Verify idle period produces zero timer_wakes in IRQ mode
+            time.sleep(0.6)
+            out_stat1 = shell_cmd(proc, "cat /proc/usbstat", "USBHP_STAT_1", log_buf)
+            stat1 = parse_usbstat(out_stat1)
+            idle_timer_delta = stat1["timer_wakes"] - stat0["timer_wakes"]
+            if idle_timer_delta != 0:
+                print(f"ERROR: idle timer_wakes delta={idle_timer_delta} (expected 0):\n{out_stat0}\n---\n{out_stat1}",
+                      file=sys.stderr)
+                return 1
+            print(f"[usbhp-e2e:{args.arch}] IRQ mode={stat1['irq_mode']}, idle timer_wakes delta=0 (OK)")
+
             for cycle in range(1, args.cycles + 1):
                 kbd_id = f"hp_kbd_{cycle}"
                 mouse_id = f"hp_mouse_{cycle}"
@@ -349,10 +396,21 @@ def run_probe(args: argparse.Namespace) -> int:
                               file=sys.stderr)
                         return 1
 
+            # Phase 4 (USBHP-4): Verify xHCI IRQ counters advanced across hotplug/MSC cycles with 0 poll fallbacks
+            out_stat_end = shell_cmd(proc, "cat /proc/usbstat", "USBHP_STAT_END", log_buf)
+            stat_end = parse_usbstat(out_stat_end)
+            irq_delta = stat_end["irq_count"] - stat1["irq_count"]
+            wake_delta = stat_end["irq_wakes"] - stat1["irq_wakes"]
+            if irq_delta <= 0 or wake_delta <= 0 or stat_end["poll_fallbacks"] != 0:
+                print(f"ERROR: post-hotplug /proc/usbstat check failed (irq_delta={irq_delta}, wake_delta={wake_delta}):\n{out_stat_end}",
+                      file=sys.stderr)
+                return 1
+            print(f"[usbhp-e2e:{args.arch}] post-hotplug irq_delta={irq_delta}, irq_wakes_delta={wake_delta}, poll_fallbacks=0 (OK)")
+
             qmp.cmd("quit")
             qmp.close()
             proc.wait(timeout=10)
-            print(f"PASS: usb_hotplug_e2e ({args.arch}, {args.cycles} direct HID cycles + Hub cascade + MSC GPT hotplug)")
+            print(f"PASS: usb_hotplug_e2e ({args.arch}, IRQ={stat_end['irq_mode']} irq_delta={irq_delta}, {args.cycles} HID + Hub + MSC)")
             return 0
         finally:
             if proc.poll() is None:

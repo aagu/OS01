@@ -299,6 +299,7 @@ void xhci_irq_fallback_to_poll(struct xhci_controller *ctrl, const char *reason)
     if (!ctrl || ctrl->irq_mode == XHCI_IRQ_MODE_POLL)
         return;
     const char *old_mode = xhci_irq_mode_name(ctrl->irq_mode);
+    (void)old_mode;
     xhci_irq_disable(ctrl);
     ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
     ctrl->poll_fallback_count++;

@@ -56,7 +56,9 @@ struct xhci_hotplug_devfs_loc {
 
 static bool s_hotplug_worker_started = false;
 static uint64_t s_last_hub_poll_ns = 0;
+#ifndef OS01_HOST_TEST
 static wait_queue_t s_hotplug_wq;
+#endif
 static bool s_hotplug_wq_init = false;
 static volatile uint32_t s_hotplug_irq_pending = 0;
 static volatile uint32_t s_hotplug_timer_pending = 0;
