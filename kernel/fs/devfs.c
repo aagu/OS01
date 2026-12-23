@@ -48,6 +48,10 @@ typedef struct devfs_node {
     struct devfs_node      *last_child;
     struct devfs_node      *next_sibling;
     struct devfs_node      *prev_sibling;
+    bool                    removed;               // unlinked via devfs_unregister*()
+    bool                    deferred_release;      // release_node pending active_ops == 0
+    uint32_t                active_ops;            // in-flight operations holding this node
+    struct devfs_node      *retired_next;          // retired list for safe in-flight lookup
 } devfs_node_t;
 
 static spinlock_T devfs_lock = { 1 };
@@ -57,6 +61,7 @@ static devfs_node_t devfs_root = {
     .kind = DEVFS_KIND_DIR,
 };
 static uint64_t next_device_id = 1;
+static devfs_node_t *devfs_retired_head = NULL;
 
 // Find a direct child of `dir` named `name`.  Caller holds devfs_lock.
 static devfs_node_t *devfs_find_child(devfs_node_t *dir, const char *name)
@@ -80,6 +85,35 @@ static void devfs_link_child(devfs_node_t *dir, devfs_node_t *node)
     else
         dir->first_child = node;
     dir->last_child = node;
+}
+
+// Unlink `node` from its parent `dir`.  Caller holds devfs_lock.
+static void devfs_unlink_child(devfs_node_t *dir, devfs_node_t *node)
+{
+    if (!dir || !node) return;
+    if (node->prev_sibling)
+        node->prev_sibling->next_sibling = node->next_sibling;
+    else if (dir->first_child == node)
+        dir->first_child = node->next_sibling;
+
+    if (node->next_sibling)
+        node->next_sibling->prev_sibling = node->prev_sibling;
+    else if (dir->last_child == node)
+        dir->last_child = node->prev_sibling;
+
+    node->parent       = NULL;
+    node->prev_sibling = NULL;
+    node->next_sibling = NULL;
+}
+
+// Does the retired device list contain `needle`?  Caller holds devfs_lock.
+static bool devfs_retired_contains(const devfs_node_t *needle)
+{
+    if (!needle) return false;
+    for (devfs_node_t *cur = devfs_retired_head; cur; cur = cur->retired_next) {
+        if (cur == needle) return true;
+    }
+    return false;
 }
 
 // Does the subtree rooted at `dir` contain `needle`?
@@ -122,7 +156,7 @@ static devfs_node_t *devfs_find_device_by_private(devfs_node_t *dir, void *priv)
     return NULL;
 }
 
-static devfs_node_t *devfs_device_from_node(const vfs_node_t *node)
+static devfs_node_t *devfs_acquire_node(const vfs_node_t *node)
 {
     if (!node) return NULL;
     if (node->type != VFS_CHRDEV && node->type != VFS_BLKDEV)
@@ -135,9 +169,39 @@ static devfs_node_t *devfs_device_from_node(const vfs_node_t *node)
 
     devfs_node_t *candidate = (devfs_node_t *)node->fs_data;
     uint64_t flags = spin_lock_irqsave(&devfs_lock);
-    bool found = devfs_subtree_contains(&devfs_root, candidate);
+    bool found = devfs_subtree_contains(&devfs_root, candidate) && !candidate->removed;
+    if (found)
+        candidate->active_ops++;
     spin_unlock_irqrestore(&devfs_lock, flags);
     return found ? candidate : NULL;
+}
+
+static void devfs_release_node(devfs_node_t *dev)
+{
+    if (!dev) return;
+
+    void (*rel)(void *) = NULL;
+    void *priv = NULL;
+
+    uint64_t flags = spin_lock_irqsave(&devfs_lock);
+    if (dev->active_ops > 0)
+        dev->active_ops--;
+    if (dev->active_ops == 0 && dev->removed && dev->deferred_release) {
+        if (
+#ifndef OS01_HOST_TEST
+            dev->ops && (uint64_t)dev->ops >= ARCH_PAGE_OFFSET &&
+#endif
+            dev->ops) {
+            rel = dev->ops->release_node;
+        }
+        priv = dev->private_data;
+        dev->deferred_release = false;
+        dev->private_data = NULL;
+    }
+    spin_unlock_irqrestore(&devfs_lock, flags);
+
+    if (rel)
+        rel(priv);
 }
 
 // The console TTY — obtained via get_dev_tty() from tty.c.
@@ -293,12 +357,9 @@ static int random_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *
 
 // ── Dispatch read/write via device record stored in node->fs_data ──
 
-static int devfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
+static int devfs_read_acquired(devfs_node_t *dev, vfs_node_t *node,
+                               uint64_t offset, uint64_t size, void *buffer)
 {
-    devfs_node_t *dev = devfs_device_from_node(node);
-    if (!dev)
-        return -1;
-
     // Block device path: sector-level read via block_device_t
     if (dev->kind == DEVFS_KIND_BLK) {
         block_device_t *bdev = (block_device_t *)dev->private_data;
@@ -330,90 +391,113 @@ static int devfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *bu
     return -1;
 }
 
+static int devfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
+{
+    devfs_node_t *dev = devfs_acquire_node(node);
+    if (!dev)
+        return -ENODEV;
+
+    int rc = devfs_read_acquired(dev, node, offset, size, buffer);
+    devfs_release_node(dev);
+    return rc;
+}
+
 // ── devfs_read_file — file-aware read dispatch (VFS bridge) ──
 static int64_t devfs_read_file(file_t *f, uint64_t offset, uint64_t size,
                                 void *buffer)
 {
-    if (!f || !f->node) return -1;
-    devfs_node_t *dev = devfs_device_from_node(f->node);
-    if (!dev) return -1;
+    if (!f || !f->node) return -ENODEV;
+    devfs_node_t *dev = devfs_acquire_node(f->node);
+    if (!dev) return -ENODEV;
 
+    int64_t rc;
     const struct devfs_ops *ops = dev->ops;
     if (ops && ops->read_file)
-        return ops->read_file(f, offset, size, buffer);
+        rc = ops->read_file(f, offset, size, buffer);
+    else
+        rc = devfs_read_acquired(dev, f->node, offset, size, buffer);
 
-    // No file-aware callback: legacy node read.
-    return devfs_read(f->node, offset, size, buffer);
+    devfs_release_node(dev);
+    return rc;
 }
 
 static int devfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 {
-    devfs_node_t *dev = devfs_device_from_node(node);
+    devfs_node_t *dev = devfs_acquire_node(node);
     if (!dev)
-        return -1;
+        return -ENODEV;
 
+    int rc = -1;
     // Block device path: direct write when sector-aligned; edge-only RMW otherwise
     if (dev->kind == DEVFS_KIND_BLK) {
         block_device_t *bdev = (block_device_t *)dev->private_data;
-        if (!bdev || !buffer || size == 0) return 0;
-        uint64_t off_in_sec = offset % 512;
-        uint64_t lba   = offset / 512;
-        uint32_t count = (uint32_t)((off_in_sec + size + 511) / 512);
-        if (count == 0) return 0;
-        if (off_in_sec == 0 && (size % 512) == 0) {
-            int ret = block_device_write(bdev, lba, count, buffer);
-            return (ret == 0) ? (int)size : -1;
+        if (!bdev || !buffer || size == 0) {
+            rc = 0;
+        } else {
+            uint64_t off_in_sec = offset % 512;
+            uint64_t lba   = offset / 512;
+            uint32_t count = (uint32_t)((off_in_sec + size + 511) / 512);
+            if (count == 0) {
+                rc = 0;
+            } else if (off_in_sec == 0 && (size % 512) == 0) {
+                int ret = block_device_write(bdev, lba, count, buffer);
+                rc = (ret == 0) ? (int)size : -1;
+            } else {
+                uint8_t *tmp = kmalloc((size_t)count * 512);
+                if (!tmp) {
+                    rc = -1;
+                } else {
+                    int ret = 0;
+                    if (off_in_sec != 0)
+                        ret = block_device_read(bdev, lba, 1, tmp);
+                    uint64_t end_in_sec = (off_in_sec + size) % 512;
+                    if (ret == 0 && end_in_sec != 0 && (count > 1 || off_in_sec == 0))
+                        ret = block_device_read(bdev, lba + count - 1, 1,
+                                                tmp + (size_t)(count - 1) * 512);
+                    if (ret == 0) {
+                        memcpy(tmp + off_in_sec, buffer, size);
+                        ret = block_device_write(bdev, lba, count, tmp);
+                    }
+                    kfree(tmp);
+                    rc = (ret == 0) ? (int)size : -1;
+                }
+            }
         }
-        uint8_t *tmp = kmalloc((size_t)count * 512);
-        if (!tmp) return -1;
-        int ret = 0;
-        if (off_in_sec != 0)
-            ret = block_device_read(bdev, lba, 1, tmp);
-        uint64_t end_in_sec = (off_in_sec + size) % 512;
-        if (ret == 0 && end_in_sec != 0 && (count > 1 || off_in_sec == 0))
-            ret = block_device_read(bdev, lba + count - 1, 1,
-                                    tmp + (size_t)(count - 1) * 512);
-        if (ret == 0) {
-            memcpy(tmp + off_in_sec, buffer, size);
-            ret = block_device_write(bdev, lba, count, tmp);
-        }
-        kfree(tmp);
-        return (ret == 0) ? (int)size : -1;
-    }
-
-    // Character device path
-    if (
+    } else if (
 #ifndef OS01_HOST_TEST
         dev->ops && (uint64_t)dev->ops >= ARCH_PAGE_OFFSET &&
 #endif
-        dev->ops && dev->ops->write)
-        return dev->ops->write(node, offset, size, buffer);
-    return -1;
+        dev->ops && dev->ops->write) {
+        rc = dev->ops->write(node, offset, size, buffer);
+    }
+
+    devfs_release_node(dev);
+    return rc;
 }
 
 // ── devfs_mmap — dispatch mmap for device-backed mmap ────────
 static int devfs_mmap(vfs_node_t *node, struct vma *vma,
                       vfs_mmap_commit_fn commit, void *ctx)
 {
-    devfs_node_t *dev = devfs_device_from_node(node);
+    devfs_node_t *dev = devfs_acquire_node(node);
     if (!dev)
-        return -EINVAL;
+        return -ENODEV;
+
+    int rc = -ENODEV;
     if (
 #ifndef OS01_HOST_TEST
         dev->ops && (uint64_t)dev->ops >= ARCH_PAGE_OFFSET &&
 #endif
         dev->ops && dev->ops->mmap)
-        return dev->ops->mmap(node, vma, commit, ctx);
-    return -ENODEV;
+        rc = dev->ops->mmap(node, vma, commit, ctx);
+
+    devfs_release_node(dev);
+    return rc;
 }
 
-// ── devfs_poll — dispatch poll for fd_poll(FD_DEV) ─────────
-uint32_t devfs_poll(vfs_node_t *node, uint32_t requested, poll_table_t *pt)
+static uint32_t devfs_poll_acquired(devfs_node_t *dev, uint32_t requested,
+                                    poll_table_t *pt)
 {
-    devfs_node_t *dev = devfs_device_from_node(node);
-    if (!dev)
-        return POLLNVAL;
-
     if (
 #ifndef OS01_HOST_TEST
         dev->ops && (uint64_t)dev->ops >= ARCH_PAGE_OFFSET &&
@@ -425,37 +509,56 @@ uint32_t devfs_poll(vfs_node_t *node, uint32_t requested, poll_table_t *pt)
     return POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM;
 }
 
+// ── devfs_poll — dispatch poll for fd_poll(FD_DEV) ─────────
+uint32_t devfs_poll(vfs_node_t *node, uint32_t requested, poll_table_t *pt)
+{
+    devfs_node_t *dev = devfs_acquire_node(node);
+    if (!dev)
+        return POLLNVAL;
+
+    uint32_t mask = devfs_poll_acquired(dev, requested, pt);
+    devfs_release_node(dev);
+    return mask;
+}
+
 // ── devfs_poll_file — file-aware poll dispatch ─────────────
 uint32_t devfs_poll_file(file_t *f, uint32_t requested, poll_table_t *pt)
 {
     if (!f || !f->node) return POLLNVAL;
     if (f->type != FD_DEV) return POLLNVAL;
 
-    devfs_node_t *dev = devfs_device_from_node(f->node);
+    devfs_node_t *dev = devfs_acquire_node(f->node);
     if (!dev)
         return POLLNVAL;
 
+    uint32_t mask;
     const struct devfs_ops *ops = dev->ops;
     if (ops && ops->poll_file)
-        return ops->poll_file(f, requested, pt);
+        mask = ops->poll_file(f, requested, pt);
+    else
+        mask = devfs_poll_acquired(dev, requested, pt);
 
-    // No file-aware callback: legacy node poll
-    return devfs_poll(f->node, requested, pt);
+    devfs_release_node(dev);
+    return mask;
 }
 
 // ── devfs_ioctl_node — dispatch ioctl to a devfs device ─────
 int devfs_ioctl_node(vfs_node_t *node, int cmd, void *arg)
 {
-    devfs_node_t *dev = devfs_device_from_node(node);
+    devfs_node_t *dev = devfs_acquire_node(node);
     if (!dev)
         return -ENODEV;
+
+    int rc = -ENOTTY;
     if (
 #ifndef OS01_HOST_TEST
         dev->ops && (uint64_t)dev->ops >= ARCH_PAGE_OFFSET &&
 #endif
         dev->ops && dev->ops->ioctl)
-        return dev->ops->ioctl(node, cmd, arg);
-    return -ENOTTY;
+        rc = dev->ops->ioctl(node, cmd, arg);
+
+    devfs_release_node(dev);
+    return rc;
 }
 
 // ── devfs_ioctl_file — file-aware ioctl dispatch ────────────
@@ -464,17 +567,24 @@ int devfs_ioctl_file(file_t *f, int cmd, void *arg)
     if (!f || !f->node) return -ENOTTY;
     if (f->type != FD_DEV) return -ENOTTY;
 
-    devfs_node_t *dev = devfs_device_from_node(f->node);
+    devfs_node_t *dev = devfs_acquire_node(f->node);
     if (!dev)
         return -ENODEV;
 
+    int rc = -ENOTTY;
     const struct devfs_ops *ops = dev->ops;
     if (ops && ops->ioctl_file) {
-        int rc = ops->ioctl_file(f, cmd, arg);
-        if (rc != -ENOTTY) return rc;
+        rc = ops->ioctl_file(f, cmd, arg);
+        if (rc != -ENOTTY) {
+            devfs_release_node(dev);
+            return rc;
+        }
     }
-    if (ops && ops->ioctl) return ops->ioctl(f->node, cmd, arg);
-    return -ENOTTY;
+    if (ops && ops->ioctl)
+        rc = ops->ioctl(f->node, cmd, arg);
+
+    devfs_release_node(dev);
+    return rc;
 }
 
 // ── devfs_release_file — per-file final-close hook ───────────
@@ -483,7 +593,7 @@ void devfs_release_file(file_t *f)
     if (!f || !f->node) return;
     if (f->type != FD_DEV) return;
 
-    devfs_node_t *dev = devfs_device_from_node(f->node);
+    devfs_node_t *dev = devfs_acquire_node(f->node);
     if (!dev)
         return;
 #ifndef OS01_HOST_TEST
@@ -498,6 +608,7 @@ void devfs_release_file(file_t *f)
 #endif
     const struct devfs_ops *ops = dev->ops;
     if (ops && ops->release_file) ops->release_file(f);
+    devfs_release_node(dev);
 }
 
 // ── readdir: enumerate registered devices ───────────────────
@@ -691,7 +802,7 @@ int devfs_open_node(vfs_node_t *node, const char *path, int flags, file_t **out)
     if (!node || (node->type != VFS_CHRDEV && node->type != VFS_BLKDEV))
         return -ENOSYS;
 
-    devfs_node_t *dev = devfs_device_from_node(node);
+    devfs_node_t *dev = devfs_acquire_node(node);
     if (!dev)
         return -ENODEV;
 
@@ -705,14 +816,21 @@ int devfs_open_node(vfs_node_t *node, const char *path, int flags, file_t **out)
             if ((*out)->type == FD_NONE) (*out)->type = FD_DEV;
             if (!(*out)->node) (*out)->node = vfs_node_get(node);
             (*out)->flags = flags;
+            devfs_release_node(dev);
             return 0;
         }
-        if (rc != -ENOSYS) return rc;
+        if (rc != -ENOSYS) {
+            devfs_release_node(dev);
+            return rc;
+        }
     }
 
     // Default: FD_DEV
     *out = file_alloc();
-    if (!*out) return -ENOMEM;
+    if (!*out) {
+        devfs_release_node(dev);
+        return -ENOMEM;
+    }
     (*out)->type = FD_DEV;
     (*out)->node = vfs_node_get(node);
     (*out)->flags = flags;
@@ -728,6 +846,7 @@ int devfs_open_node(vfs_node_t *node, const char *path, int flags, file_t **out)
             }
         }
     }
+    devfs_release_node(dev);
     return 0;
 }
 
@@ -1096,23 +1215,150 @@ int devfs_register_blkdev_path(const char *path, block_device_t *dev)
     return devfs_register_node(path, DEVFS_KIND_BLK, dev, NULL);
 }
 
+// Unregister a device node by relative path, pruning empty parent
+// directories and deferring ops->release_node() until active_ops == 0.
+static int devfs_unregister_node(const char *path)
+{
+    char (*comps)[DEVFS_NAME_MAX] =
+        (char (*)[DEVFS_NAME_MAX])calloc(DEVFS_MAX_DEPTH, DEVFS_NAME_MAX);
+    if (!comps) return -ENOMEM;
+
+    int count = 0;
+    int rc = devfs_split_path(path, comps, &count);
+    if (rc != 0) {
+        kfree(comps);
+        return rc;
+    }
+
+    int result = 0;
+    void (*rel)(void *) = NULL;
+    void *priv = NULL;
+
+    uint64_t flags = spin_lock_irqsave(&devfs_lock);
+    devfs_node_t *cur_dir = &devfs_root;
+    for (int i = 0; i < count - 1; i++) {
+        devfs_node_t *child = devfs_find_child(cur_dir, comps[i]);
+        if (!child) {
+            result = -ENOENT;
+            goto out;
+        }
+        if (child->kind != DEVFS_KIND_DIR) {
+            result = -ENOTDIR;
+            goto out;
+        }
+        cur_dir = child;
+    }
+
+    devfs_node_t *leaf = devfs_find_child(cur_dir, comps[count - 1]);
+    if (!leaf) {
+        result = -ENOENT;
+        goto out;
+    }
+    if (leaf->kind == DEVFS_KIND_DIR) {
+        result = -EISDIR;
+        goto out;
+    }
+
+    devfs_unlink_child(cur_dir, leaf);
+    leaf->removed = true;
+    leaf->retired_next = devfs_retired_head;
+    devfs_retired_head = leaf;
+
+    if (leaf->active_ops == 0) {
+        if (
+#ifndef OS01_HOST_TEST
+            leaf->ops && (uint64_t)leaf->ops >= ARCH_PAGE_OFFSET &&
+#endif
+            leaf->ops) {
+            rel = leaf->ops->release_node;
+        }
+        priv = leaf->private_data;
+        leaf->private_data = NULL;
+        leaf->deferred_release = false;
+    } else {
+        leaf->deferred_release = true;
+    }
+
+    // Prune intermediate directories that became empty (never devfs_root).
+    devfs_node_t *dir = cur_dir;
+    while (dir && dir != &devfs_root && dir->first_child == NULL) {
+        devfs_node_t *parent = dir->parent;
+        if (parent)
+            devfs_unlink_child(parent, dir);
+        dir->removed = true;
+        dir = parent;
+    }
+
+out:
+    spin_unlock_irqrestore(&devfs_lock, flags);
+    kfree(comps);
+
+    if (rel)
+        rel(priv);
+
+    if (result == 0) {
+        debug_fs("devfs: unregistered '%s'\n", path);
+    }
+    return result;
+}
+
+int devfs_unregister(const char *name)
+{
+    return devfs_unregister_node(name);
+}
+
+int devfs_unregister_path(const char *path)
+{
+    return devfs_unregister_node(path);
+}
+
 // ── devfs_get_private — retrieve private_data from a devfs node ──
+// Resolves both active tree nodes and retired nodes that still have
+// in-flight operations (active_ops > 0) so concurrent unregister does
+// not break an already-acquired callback such as usb_attr_read().
 void *devfs_get_private(struct vfs_node *node)
 {
-    devfs_node_t *dev = devfs_device_from_node(node);
-    if (!dev)
+    if (!node) return NULL;
+    if (node->type != VFS_CHRDEV && node->type != VFS_BLKDEV)
         return NULL;
-    return dev->private_data;
+    if (!node->fs_data) return NULL;
+#ifndef OS01_HOST_TEST
+    if ((uint64_t)node->fs_data < ARCH_PAGE_OFFSET)
+        return NULL;
+#endif
+
+    devfs_node_t *candidate = (devfs_node_t *)node->fs_data;
+    void *priv = NULL;
+    uint64_t flags = spin_lock_irqsave(&devfs_lock);
+    if ((devfs_subtree_contains(&devfs_root, candidate) && !candidate->removed) ||
+        (devfs_retired_contains(candidate) && candidate->active_ops > 0)) {
+        priv = candidate->private_data;
+    }
+    spin_unlock_irqrestore(&devfs_lock, flags);
+    return priv;
 }
 
 // ── devfs_get_file_ops — retrieve devfs_ops from an open device file ──
 const struct devfs_ops *devfs_get_file_ops(file_t *f)
 {
     if (!f || !f->node || f->type != FD_DEV) return NULL;
-    devfs_node_t *dev = devfs_device_from_node(f->node);
-    if (!dev)
+    if (f->node->type != VFS_CHRDEV && f->node->type != VFS_BLKDEV)
         return NULL;
-    return dev->ops;
+    if (!f->node->fs_data) return NULL;
+#ifndef OS01_HOST_TEST
+    if ((uint64_t)f->node->fs_data < ARCH_PAGE_OFFSET)
+        return NULL;
+#endif
+
+    devfs_node_t *candidate = (devfs_node_t *)f->node->fs_data;
+    const struct devfs_ops *ops = NULL;
+    uint64_t flags = spin_lock_irqsave(&devfs_lock);
+    if ((devfs_subtree_contains(&devfs_root, candidate) && !candidate->removed) ||
+        (devfs_retired_contains(candidate) && candidate->active_ops > 0)) {
+        ops = candidate->ops;
+    }
+    spin_unlock_irqrestore(&devfs_lock, flags);
+    return ops;
 }
 
 // ── Deferred devfs publisher registry ─────────────────────────

@@ -49,6 +49,9 @@ struct vma;
 //             (ops->poll).  A returned mask of 0 is a legitimate
 //             "not ready" answer and is never upgraded to
 //             always-ready.
+// release_node: per-node teardown hook invoked outside devfs_lock
+//             after devfs_unregister*() removes the node and all
+//             in-flight operations on that node have completed.
 struct devfs_ops {
     int (*open)(const char *name, struct file **out_file);
     int (*read)(struct vfs_node *, uint64_t, uint64_t, void *);
@@ -66,6 +69,8 @@ struct devfs_ops {
                      void *buffer);
     uint32_t (*poll_file)(struct file *, uint32_t requested,
                           struct poll_table *pt);
+    // ── Optional node lifecycle teardown hook (appended last) ──
+    void (*release_node)(void *private_data);
 };
 
 // Register a character device that will appear under /dev/.
@@ -83,6 +88,16 @@ int devfs_register_chrdev(const char *name, void *private_data,
 // source compatibility.
 int devfs_register_path(const char *path, void *private_data,
                          const struct devfs_ops *ops);
+
+// Unregister a previously registered character or block device by
+// relative path ("usb/1-2/vendor").  Unlinks the leaf node from the
+// devfs tree, prunes intermediate directories that become empty
+// (never devfs_root), and invokes ops->release_node(private_data)
+// outside devfs_lock once all in-flight operations complete.
+// Already-open VFS handles return -ENODEV (or POLLNVAL for poll)
+// on subsequent operations.
+int devfs_unregister(const char *name);
+int devfs_unregister_path(const char *path);
 
 // Register a block device that will appear under /dev/.
 // `name` follows the same relative-path rules as devfs_register_chrdev().

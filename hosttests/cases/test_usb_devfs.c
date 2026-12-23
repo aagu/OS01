@@ -144,6 +144,21 @@ int devfs_register_path(const char *path, void *private_data, const struct devfs
     return 0;
 }
 
+int devfs_unregister_path(const char *path)
+{
+    for (int i = 0; i < s_mock_devfs_count; i++) {
+        if (strcmp(s_mock_devfs[i].path, path) == 0) {
+            void *ctx = s_mock_devfs[i].ctx;
+            const struct devfs_ops *ops = s_mock_devfs[i].ops;
+            s_mock_devfs[i] = s_mock_devfs[--s_mock_devfs_count];
+            if (ops && ops->release_node)
+                ops->release_node(ctx);
+            return 0;
+        }
+    }
+    return -ENOENT;
+}
+
 void test_usb_devfs_formatting(void)
 {
     TEST_CASE("Format USB devfs text attributes (10 attributes & 5 speeds)");
@@ -227,8 +242,10 @@ void test_usb_devfs_descriptors_binary_slicing(void)
     slot.raw_descriptors = raw;
     slot.raw_descriptors_len = 52;
 
+    usb_devfs_slot_t *snap = usb_devfs_snapshot_create(1, &slot);
+    assert_true(snap != NULL);
     usb_attr_ctx_t ctx = {
-        .slot = &slot,
+        .slot = snap,
         .bus_id = 1,
         .attr = USB_ATTR_DESCRIPTORS,
     };
@@ -267,6 +284,7 @@ void test_usb_devfs_descriptors_binary_slicing(void)
     /* 6. Invalid input checks */
     assert_eq(usb_attr_read(NULL, 0, 10, out), -EINVAL);
     assert_eq(usb_attr_read(&node, 0, 0, out), 0);
+    usb_devfs_slot_put(snap);
 }
 
 void test_usb_devfs_registration_and_lookup(void)
@@ -320,6 +338,17 @@ void test_usb_devfs_registration_and_lookup(void)
     int re_pub = usb_devfs_register_slot(1, &slot);
     assert_eq(re_pub, 10);
     assert_eq(s_mock_devfs_count, 10); /* No duplicates added */
+
+    /* Test dynamic unregister & re-registration */
+    int removed = usb_devfs_unregister_slot(1, 1);
+    assert_eq(removed, 10);
+    assert_eq(s_mock_devfs_count, 0);
+
+    int rep = usb_devfs_register_slot(1, &slot);
+    assert_eq(rep, 10);
+    assert_eq(s_mock_devfs_count, 10);
+    assert_eq(usb_devfs_unregister_slot(1, 1), 10);
+    assert_eq(s_mock_devfs_count, 0);
 }
 
 /* Prototypes from user/lsusb.c */
