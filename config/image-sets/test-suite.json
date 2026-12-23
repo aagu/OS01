@@ -10,6 +10,7 @@
     "busybox",
     "ospkg",
     "fand",
+    "apps",
     "tests"
   ]
 }
