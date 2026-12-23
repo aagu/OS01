@@ -10844,6 +10844,21 @@
       "requires": []
     },
     {
+      "id": "test_usb_hotplug",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "link": "usb-hotplug",
+      "framework": "none",
+      "source": "hosttests/cases/test_usb_hotplug.c",
+      "subject": "usb-hotplug",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_usb_msc",
       "layer": "host",
       "subsystem": "usb",
@@ -11083,7 +11098,9 @@
         "devfs_hier_test_devfs_hierarchy_lookup_node_multi_segment",
         "devfs_hier_test_devfs_publisher_deferred_and_idempotent",
         "devfs_hier_test_devfs_publisher_immediate_after_ready",
-        "devfs_hier_test_devfs_publisher_validation_dedup_and_error_isolation"
+        "devfs_hier_test_devfs_publisher_validation_dedup_and_error_isolation",
+        "devfs_hier_test_devfs_unregister_path_and_parent_pruning",
+        "devfs_hier_test_devfs_unregister_during_inflight_read"
       ],
       "source": "hosttests/cases/test_vfs_devfs_suite.c",
       "subject": "vfs-devfs-suite",

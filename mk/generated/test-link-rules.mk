@@ -1008,6 +1008,12 @@ $(TEST_BLD)/test_usb_hid_report.o: $(TEST_CASES)/test_usb_hid_report.c
 $(TEST_BLD)/test_usb_hid_report.elf: $(TEST_BLD)/test_usb_hid_report.o $(LINK_GROUP_usb-hid-report)
 	$(HOST_CC) $(LINK_LDFLAGS_usb-hid-report) -o $@ $^
 
+$(TEST_BLD)/test_usb_hotplug.o: $(TEST_CASES)/test_usb_hotplug.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-hotplug)),$(LINK_CFLAGS_usb-hotplug),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_usb_hotplug.elf: $(TEST_BLD)/test_usb_hotplug.o $(LINK_GROUP_usb-hotplug)
+	$(HOST_CC) $(LINK_LDFLAGS_usb-hotplug) -o $@ $^
+
 $(TEST_BLD)/test_usb_msc.o: $(TEST_CASES)/test_usb_msc.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-msc)),$(LINK_CFLAGS_usb-msc),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
