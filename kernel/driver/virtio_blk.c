@@ -39,7 +39,7 @@
 // queue must hold 3x the in-flight chains: 64 descriptors = 21 chains.
 #define VIRTIO_BLK_QUEUE_SIZE    64u
 #define VIRTIO_BLK_SECTOR        512u
-#define VIRTIO_BLK_POLL_LIMIT    20000000u
+#define VIRTIO_BLK_POLL_LIMIT    100000000u
 #define VIRTIO_BLK_MAX_SECTORS   64u
 
 struct virtio_blk_dev {
@@ -125,6 +125,8 @@ static int virtio_blk_transfer(struct virtio_blk_dev *d, uint32_t type,
     uint16_t aidx = avail->idx;
     vring_store16(&avail->ring[aidx % d->ring.size], d0);
     __atomic_store_n(&avail->idx, (uint16_t)(aidx + 1), __ATOMIC_RELEASE);
+    /* Ensure avail->idx is globally visible before the MMIO doorbell write. */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     virtio_mmio_queue_notify(d->mmio, 0);
 
     volatile struct vring_used *used = (volatile void *)d->ring.used;
