@@ -1360,6 +1360,68 @@ TEST_FUNC(usb_msc_publishes_boot_source)
     free(disk);
 }
 
+
+static int s_msc_transport_release_calls = 0;
+static void *s_msc_transport_release_ctx = NULL;
+
+static void fake_msc_transport_release(void *ctx)
+{
+    s_msc_transport_release_calls++;
+    s_msc_transport_release_ctx = ctx;
+}
+
+TEST_FUNC(usb_msc_disconnect_and_rebind)
+{
+    block_device_reset_for_test();
+    s_msc_transport_release_calls = 0;
+    s_msc_transport_release_ctx = NULL;
+
+    uint8_t *disk = calloc(256, 512);
+    assert_not_null(disk);
+    memcpy(disk, "OS01-MSC-HOTPLUG", 16);
+
+    struct scsi_sim sim;
+    memset(&sim, 0, sizeof(sim));
+    sim.disk = disk;
+    sim.last_lba = 255;
+    sim.block_size = 512;
+
+    struct usb_msc_transport t = sim_transport(&sim);
+    t.release = fake_msc_transport_release;
+
+    block_device_t *bdev = NULL;
+    assert_eq(0, usb_msc_probe(&t, 0u, EP_IN, EP_OUT, "usba", &bdev));
+    assert_not_null(bdev);
+    assert_eq(1, block_device_count());
+
+    uint8_t buf[512] = {0};
+    assert_eq(0, block_device_read(bdev, 0, 1, buf));
+    assert_eq(0, memcmp(buf, "OS01-MSC-HOTPLUG", 16));
+
+    /* Disconnect: unregisters bdev, calls transport.release, and fails I/O with -EIO. */
+    usb_msc_disconnect(bdev);
+    assert_eq(0, block_device_count());
+    assert_eq(1, s_msc_transport_release_calls);
+    assert_true(s_msc_transport_release_ctx == &sim);
+    assert_eq(-EIO, block_device_read(bdev, 0, 1, buf));
+    assert_eq(-EIO, block_device_write(bdev, 0, 1, buf));
+    assert_eq(-EIO, block_device_flush(bdev));
+
+    /* Re-probe under the same name "usba" succeeds cleanly. */
+    block_device_t *bdev2 = NULL;
+    assert_eq(0, usb_msc_probe(&t, 0u, EP_IN, EP_OUT, "usba", &bdev2));
+    assert_not_null(bdev2);
+    assert_eq(1, block_device_count());
+    memset(buf, 0, sizeof(buf));
+    assert_eq(0, block_device_read(bdev2, 0, 1, buf));
+    assert_eq(0, memcmp(buf, "OS01-MSC-HOTPLUG", 16));
+
+    usb_msc_disconnect(bdev2);
+    assert_eq(2, s_msc_transport_release_calls);
+    assert_eq(0, block_device_count());
+    free(disk);
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(bot_wire_and_csw),
     TEST_ENTRY(bot_recovery),
@@ -1371,6 +1433,7 @@ TEST_LIST_BEGIN
     TEST_ENTRY(flush_sense_handling),
     TEST_ENTRY(stop_endpoint_recovery),
     TEST_ENTRY(usb_msc_publishes_boot_source),
+    TEST_ENTRY(usb_msc_disconnect_and_rebind),
 TEST_LIST_END
 
 int main(void)

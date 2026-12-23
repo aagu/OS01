@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""USBHP-1/2 QEMU QMP hotplug E2E probe (direct HID rebind + Hub cascade).
+"""USBHP-1/2/3 QEMU QMP hotplug E2E probe (direct HID + Hub cascade + MSC U-disk).
 
 Launches OS01 under QEMU (x86_64 or aarch64) with a `qemu-xhci` controller and
 a QMP Unix socket, waits for the interactive shell prompt over serial, then:
@@ -21,8 +21,10 @@ import os
 import re
 import select
 import socket
+import struct
 import subprocess
 import sys
+import zlib
 import tempfile
 import time
 
@@ -100,6 +102,70 @@ def shell_cmd(proc: subprocess.Popen, cmd: str, marker: str,
     if not read_until(proc.stdout.fileno(), marker.encode(), timeout, log_buf):
         raise TimeoutError(f"Timed out waiting for shell marker {marker}")
     return log_buf.decode("utf-8", errors="replace")
+
+
+
+def create_gpt_msc_image(path: str, payload: bytes = b"OS01-USBHP3-MSC-OK\n",
+                         total_sectors: int = 8192) -> None:
+    """Create a 4 MiB raw disk image with a valid GPT and 1 data partition."""
+    sector_size = 512
+    img = bytearray(total_sectors * sector_size)
+
+    # Protective MBR (LBA 0)
+    mbr = bytearray(sector_size)
+    # Partition 1 entry at offset 446: status=0, CHS start, type=0xEE, CHS end, LBA=1, count
+    struct.pack_into("<BBBBBBBBII", mbr, 446,
+                     0x00, 0x00, 0x02, 0x00, 0xEE, 0xFF, 0xFF, 0xFF,
+                     1, total_sectors - 1)
+    mbr[510] = 0x55
+    mbr[511] = 0xAA
+    img[0:sector_size] = mbr
+
+    # Partition entry array (128 entries * 128 bytes = 16384 bytes = 32 sectors)
+    entries = bytearray(128 * 128)
+    # Basic Data Partition GUID: EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+    type_guid = struct.pack("<IHH8B", 0xEBD0A0A2, 0xB9E5, 0x4433,
+                            0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7)
+    uniq_guid = struct.pack("<IHH8B", 0x11223344, 0x5566, 0x7788,
+                            0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01)
+    first_lba = 2048
+    last_lba = total_sectors - 34
+    name_utf16 = "OS01USB".encode("utf-16le")
+    entries[0:16] = type_guid
+    entries[16:32] = uniq_guid
+    struct.pack_into("<QQQ", entries, 32, first_lba, last_lba, 0)
+    entries[56:56 + len(name_utf16)] = name_utf16
+    entries_crc = zlib.crc32(entries) & 0xFFFFFFFF
+
+    disk_guid = struct.pack("<IHH8B", 0xCAFEBABE, 0x1234, 0x5678,
+                            0x9A, 0xBC, 0xDE, 0xF0, 0x12, 0x34, 0x56, 0x78)
+
+    def make_gpt_header(my_lba: int, alt_lba: int, entry_lba: int) -> bytes:
+        hdr = bytearray(sector_size)
+        struct.pack_into("<8sIIIIQQQQ16sQIII", hdr, 0,
+                         b"EFI PART", 0x00010000, 92, 0, 0,
+                         my_lba, alt_lba, 34, total_sectors - 34,
+                         disk_guid, entry_lba, 128, 128, entries_crc)
+        hdr_crc = zlib.crc32(hdr[:92]) & 0xFFFFFFFF
+        struct.pack_into("<I", hdr, 16, hdr_crc)
+        return bytes(hdr)
+
+    # Primary GPT header (LBA 1) + entries (LBA 2..33)
+    img[sector_size:2 * sector_size] = make_gpt_header(1, total_sectors - 1, 2)
+    img[2 * sector_size:34 * sector_size] = entries
+
+    # Backup entries (LBA total-33..total-2) + header (LBA total-1)
+    img[(total_sectors - 33) * sector_size:(total_sectors - 1) * sector_size] = entries
+    img[(total_sectors - 1) * sector_size:total_sectors * sector_size] = make_gpt_header(
+        total_sectors - 1, 1, total_sectors - 33
+    )
+
+    # Partition 1 payload at LBA 2048
+    p1_off = first_lba * sector_size
+    img[p1_off:p1_off + len(payload)] = payload
+
+    with open(path, "wb") as f:
+        f.write(img)
 
 
 def build_qemu_cmd(args: argparse.Namespace, qmp_sock: str) -> list[str]:
@@ -226,10 +292,67 @@ def run_probe(args: argparse.Namespace) -> int:
                               file=sys.stderr)
                         return 1
 
+
+            # Phase 3: MSC U-disk (`usb-storage` with GPT partition) attach, read, unplug, and re-attach
+            if not args.skip_msc:
+                msc_img = os.path.join(tmpdir, "msc_gpt.img")
+                create_gpt_msc_image(msc_img)
+                for mcycle in range(1, 3):
+                    file_node = f"msc_file_{mcycle}"
+                    raw_node = f"msc_raw_{mcycle}"
+                    msc_id = f"hp_msc_{mcycle}"
+                    print(f"[usbhp-e2e:{args.arch}] msc cycle {mcycle}/2: add {msc_id} (GPT)")
+                    qmp.cmd("blockdev-add", {
+                        "driver": "file",
+                        "node-name": file_node,
+                        "filename": msc_img,
+                    })
+                    qmp.cmd("blockdev-add", {
+                        "driver": "raw",
+                        "node-name": raw_node,
+                        "file": file_node,
+                    })
+                    qmp.cmd("device_add", {
+                        "driver": "usb-storage",
+                        "id": msc_id,
+                        "drive": raw_node,
+                        "bus": "xhci0.0",
+                    })
+                    time.sleep(1.5)
+
+                    out_msc_dev = shell_cmd(proc, "ls /dev", f"USBHP_MSC_DEV_{mcycle}", log_buf)
+                    if not (re.search(r"\busba\b", out_msc_dev) and re.search(r"\busba1\b", out_msc_dev)):
+                        print(f"ERROR: msc cycle {mcycle} expected usba and usba1 in /dev:\n{out_msc_dev}",
+                              file=sys.stderr)
+                        return 1
+
+                    out_msc_read = shell_cmd(proc, "head -n 1 /dev/usba1", f"USBHP_MSC_RD_{mcycle}", log_buf)
+                    if "OS01-USBHP3-MSC-OK" not in out_msc_read:
+                        print(f"ERROR: msc cycle {mcycle} expected GPT partition payload:\n{out_msc_read}",
+                              file=sys.stderr)
+                        return 1
+
+                    print(f"[usbhp-e2e:{args.arch}] msc cycle {mcycle}/2: device_del {msc_id}")
+                    qmp.cmd("device_del", {"id": msc_id})
+                    time.sleep(1.2)
+                    qmp.cmd("blockdev-del", {"node-name": raw_node})
+                    qmp.cmd("blockdev-del", {"node-name": file_node})
+
+                    out_msc_del = shell_cmd(
+                        proc,
+                        "test ! -e /dev/usba && test ! -e /dev/usba1 && echo MSC_GONE_OK",
+                        f"USBHP_MSC_DEL_{mcycle}",
+                        log_buf,
+                    )
+                    if "MSC_GONE_OK" not in out_msc_del:
+                        print(f"ERROR: msc cycle {mcycle} stale /dev/usba or /dev/usba1 remained:\n{out_msc_del}",
+                              file=sys.stderr)
+                        return 1
+
             qmp.cmd("quit")
             qmp.close()
             proc.wait(timeout=10)
-            print(f"PASS: usb_hotplug_e2e ({args.arch}, {args.cycles} direct HID cycles + Hub cascade)")
+            print(f"PASS: usb_hotplug_e2e ({args.arch}, {args.cycles} direct HID cycles + Hub cascade + MSC GPT hotplug)")
             return 0
         finally:
             if proc.poll() is None:
@@ -246,6 +369,7 @@ def main() -> int:
     parser.add_argument("--prompt", default="# ", help="Serial shell prompt substring")
     parser.add_argument("--cycles", type=int, default=2, help="Number of direct HID hotplug cycles")
     parser.add_argument("--skip-hub", action="store_true", help="Skip Hub cascade phase")
+    parser.add_argument("--skip-msc", action="store_true", help="Skip MSC U-disk GPT phase")
     parser.add_argument("--timeout", type=float, default=60.0, help="Boot timeout in seconds")
     return run_probe(parser.parse_args())
 

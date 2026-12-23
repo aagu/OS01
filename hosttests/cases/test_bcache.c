@@ -1182,6 +1182,113 @@ TEST_FUNC(write_sectors_batched)
     bcache_reset_for_test();
 }
 
+
+TEST_FUNC(drop_device_discards_dirty_without_writeback)
+{
+    fake_register();
+    uint8_t buf[BCACHE_SECTOR];
+    memset(buf, 0xD3, sizeof(buf));
+    for (uint64_t lba = 0; lba < 8; lba++)
+        assert_eq(0, bcache_write_sector(s_disk, lba, buf));
+
+    bcache_test_stats_t st;
+    bcache_debug_stats(s_disk, &st);
+    assert_eq(8u, st.entries);
+    assert_eq(8u, st.dirty);
+    assert_eq(0, s_fake.writes);
+
+    /* Runtime unregister drops dirty entries without calling ops->write. */
+    assert_eq(0, block_device_unregister(s_disk));
+    assert_eq(0, s_fake.writes);
+    bcache_debug_stats(s_disk, &st);
+    assert_eq(0u, st.entries);
+    assert_eq(0u, st.dirty);
+
+    /* Subsequent bcache calls on the unplugged device return -EIO. */
+    assert_eq(-EIO, bcache_read_sector(s_disk, 0, buf));
+    assert_eq(-EIO, bcache_write_sector(s_disk, 0, buf));
+    assert_eq(-EIO, bcache_flush_device(s_disk));
+
+    s_disk = NULL;
+    bcache_reset_for_test();
+}
+
+TEST_FUNC(drop_device_deferred_reclaim_when_pinned)
+{
+    fake_register();
+    uint8_t buf[BCACHE_SECTOR];
+    memset(buf, 0xE5, sizeof(buf));
+    assert_eq(0, bcache_write_sector(s_disk, 4, buf));
+    assert_eq(0, bcache_write_sector(s_disk, 5, buf));
+
+    /* Pin LBA 4 to simulate an in-flight consumer during hot-unplug. */
+    assert_eq(0, bcache_debug_pin(s_disk, 4));
+    uint32_t free_before = bcache_debug_free_slots();
+
+    /* Drop device: idle LBA 5 is reclaimed immediately; pinned LBA 4 is
+     * marked BC_DROPPED (dirty cleared) and waits for unpin. */
+    bcache_drop_device(s_disk);
+    assert_eq(0, s_fake.writes);
+    bcache_test_stats_t st;
+    bcache_debug_stats(s_disk, &st);
+    assert_eq(1u, st.entries);
+    assert_eq(1u, st.pinned);
+    assert_eq(0u, st.dirty);
+    assert_eq(free_before + 1u, bcache_debug_free_slots());
+
+    /* Unpinning LBA 4 must reclaim the BC_DROPPED slot cleanly. */
+    bcache_debug_unpin(s_disk, 4);
+    bcache_debug_stats(s_disk, &st);
+    assert_eq(0u, st.entries);
+    assert_eq(0u, st.pinned);
+    assert_eq(free_before + 2u, bcache_debug_free_slots());
+    assert_eq(0, s_fake.writes);
+
+    fake_unregister();
+}
+
+TEST_FUNC(evict_unplugged_dirty_victim_skips_writeback)
+{
+    fake_init(&s_big, s_big_backend, BIG_SECTORS);
+    fake_init(&s_devB, s_small_backend, FAKE_SECTORS);
+    s_write_hook = NULL;
+
+    struct block_device_desc descA = {
+        .name = "bcache_unplug_a", .sector_count = BIG_SECTORS,
+        .sector_size = BCACHE_SECTOR,
+        .ops = &fake_ops, .private_data = &s_big, .parent = NULL,
+        .kind = BLOCK_DISK,
+    };
+    struct block_device_desc descB = {
+        .name = "bcache_unplug_b", .sector_count = FAKE_SECTORS,
+        .sector_size = BCACHE_SECTOR,
+        .ops = &fake_ops, .private_data = &s_devB, .parent = NULL,
+        .kind = BLOCK_DISK,
+    };
+    block_device_t *devA = NULL, *devB = NULL;
+    assert_eq(0, block_device_register(&descA, &devA));
+    assert_eq(0, block_device_register(&descB, &devB));
+
+    /* Fill every bcache slot with dirty sectors belonging to devA. */
+    uint8_t buf[BCACHE_SECTOR];
+    memset(buf, 0xCC, sizeof(buf));
+    for (uint32_t i = 0; i < BCACHE_BUFS; i++)
+        assert_eq(0, bcache_write_sector(devA, i, buf));
+    assert_eq(0u, bcache_debug_free_slots());
+    assert_eq(0, s_big.writes);
+
+    /* Simulate devA marked unplugged before bcache_drop_device finishes:
+     * LRU eviction triggered by devB must discard devA's dirty victim
+     * without invoking devA->ops->write. */
+    __atomic_store_n(&devA->unplugged, 1, __ATOMIC_RELEASE);
+    assert_eq(0, bcache_read_sector(devB, 0, buf));
+    assert_eq(0, s_big.writes);
+
+    assert_eq(0, block_device_unregister_boot(devA));
+    assert_eq(0, block_device_unregister_boot(devB));
+    bcache_reset_for_test();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(init_oom_retry),
     TEST_ENTRY(read_miss_fills),
@@ -1212,6 +1319,9 @@ TEST_LIST_BEGIN
     TEST_ENTRY(flush_coalesces_contiguous_dirty_run),
     TEST_ENTRY(read_coalesces_and_readahead),
     TEST_ENTRY(write_sectors_batched),
+    TEST_ENTRY(drop_device_discards_dirty_without_writeback),
+    TEST_ENTRY(drop_device_deferred_reclaim_when_pinned),
+    TEST_ENTRY(evict_unplugged_dirty_victim_skips_writeback),
 TEST_LIST_END
 
 int main(void)

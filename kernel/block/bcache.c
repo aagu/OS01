@@ -1394,8 +1394,11 @@ void bcache_debug_unpin(struct block_device *dev, uint64_t lba)
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
     bcache_buf_t *b = bcache_hash_lookup(dev, lba);
     int last = 0;
-    if (b && b->refcnt > 0)
+    if (b && b->refcnt > 0) {
         last = (--b->refcnt == 0);
+        if (last)
+            (void)bcache_maybe_reclaim_dropped_locked(b);
+    }
     spin_unlock_irqrestore(&g_bcache_lock, flags);
     if (last)
         wait_queue_wake_all(&g_bcache_wq);

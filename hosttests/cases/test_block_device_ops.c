@@ -670,6 +670,158 @@ TEST_FUNC(test_init_is_idempotent)
     assert_str_eq("init_disk", dev->name);
 }
 
+
+/* ── Test 12: Runtime unregister cascades to partitions and invokes release ─ */
+static int s_disk_release_calls = 0;
+static int s_part_release_calls = 0;
+
+static void fake_disk_release(block_device_t *dev)
+{
+    (void)dev;
+    s_disk_release_calls++;
+}
+
+static void fake_part_release(block_device_t *dev)
+{
+    (void)dev;
+    s_part_release_calls++;
+}
+
+static const struct block_device_ops fake_hotplug_disk_ops = {
+    .read = fake_driver_read,
+    .write = fake_driver_write,
+    .flush = fake_driver_flush,
+    .release = fake_disk_release,
+};
+
+static const struct block_device_ops fake_hotplug_part_ops = {
+    .read = partition_fake_read,
+    .write = partition_fake_write,
+    .flush = partition_fake_flush,
+    .release = fake_part_release,
+};
+
+TEST_FUNC(test_runtime_unregister_cascade_and_release)
+{
+    reset_registry();
+    s_disk_release_calls = 0;
+    s_part_release_calls = 0;
+    fake_read_calls = 0;
+    fake_write_calls = 0;
+
+    struct block_device_desc ddesc = {
+        .name = "usba",
+        .sector_count = 200,
+        .sector_size = 512,
+        .ops = &fake_hotplug_disk_ops,
+        .kind = BLOCK_DISK,
+    };
+    block_device_t *disk = NULL;
+    assert_eq(0, block_device_register(&ddesc, &disk));
+    assert_not_null(disk);
+
+    test_partition_ctx_t pctx1 = { .parent = disk, .offset_lba = 20, .length = 40 };
+    test_partition_ctx_t pctx2 = { .parent = disk, .offset_lba = 80, .length = 40 };
+    struct block_device_desc pdesc1 = {
+        .name = "usba1", .sector_count = 40, .sector_size = 512,
+        .ops = &fake_hotplug_part_ops, .private_data = &pctx1,
+        .parent = disk, .kind = BLOCK_PARTITION,
+    };
+    struct block_device_desc pdesc2 = {
+        .name = "usba2", .sector_count = 40, .sector_size = 512,
+        .ops = &fake_hotplug_part_ops, .private_data = &pctx2,
+        .parent = disk, .kind = BLOCK_PARTITION,
+    };
+    block_device_t *p1 = NULL, *p2 = NULL;
+    assert_eq(0, block_device_register(&pdesc1, &p1));
+    assert_eq(0, block_device_register(&pdesc2, &p2));
+    assert_eq(3, block_device_count());
+
+    uint8_t buf[512] = {0};
+    assert_eq(0, block_device_read(p1, 0, 1, buf));
+    assert_eq(0, block_device_write(p1, 1, 1, buf));
+
+    /* Runtime unregister cascades to children without writeback. */
+    assert_eq(0, block_device_unregister(disk));
+    assert_eq(0, block_device_count());
+    assert_eq(1, disk->unplugged);
+    assert_eq(0, disk->present);
+    assert_eq(1, p1->unplugged);
+    assert_eq(1, p2->unplugged);
+    assert_eq(1, s_disk_release_calls);
+    assert_eq(2, s_part_release_calls);
+    assert_eq(0, fake_write_calls);
+
+    /* Subsequent I/O on unplugged disk or partition returns -EIO. */
+    assert_eq(-EIO, block_device_read(disk, 0, 1, buf));
+    assert_eq(-EIO, block_device_write(disk, 0, 1, buf));
+    assert_eq(-EIO, block_device_flush(disk));
+    assert_eq(-EIO, block_device_read(p1, 0, 1, buf));
+    assert_eq(-EIO, block_device_write(p1, 0, 1, buf));
+
+    /* Double unregister returns -EINVAL and does not double-release. */
+    assert_eq(-EINVAL, block_device_unregister(disk));
+    assert_eq(1, s_disk_release_calls);
+    assert_eq(2, s_part_release_calls);
+
+    /* Name can be re-registered immediately after unplug. */
+    block_device_t *disk2 = NULL;
+    assert_eq(0, block_device_register(&ddesc, &disk2));
+    assert_not_null(disk2);
+    assert_eq(1, block_device_count());
+    assert_eq(0, block_device_read(disk2, 0, 1, buf));
+}
+
+/* ── Test 13: Concurrent unplug during in-flight I/O defers release ─────── */
+static int s_inflight_unplug_rc = -999;
+static int s_inflight_release_seen_during_io = -1;
+static uint32_t s_inflight_active_io_seen = 0;
+
+static int unplug_mid_read(block_device_t *dev, uint64_t lba, uint32_t count, void *buf)
+{
+    (void)lba; (void)count; (void)buf;
+    s_inflight_active_io_seen = dev->active_io;
+    s_inflight_unplug_rc = block_device_unregister(dev);
+    s_inflight_release_seen_during_io = s_disk_release_calls;
+    return -EIO;
+}
+
+static const struct block_device_ops inflight_unplug_ops = {
+    .read = unplug_mid_read,
+    .write = fake_driver_write,
+    .flush = fake_driver_flush,
+    .release = fake_disk_release,
+};
+
+TEST_FUNC(test_runtime_unregister_inflight_io_deferred_release)
+{
+    reset_registry();
+    s_disk_release_calls = 0;
+    s_inflight_unplug_rc = -999;
+    s_inflight_release_seen_during_io = -1;
+    s_inflight_active_io_seen = 0;
+
+    struct block_device_desc desc = {
+        .name = "usbb",
+        .sector_count = 64,
+        .sector_size = 512,
+        .ops = &inflight_unplug_ops,
+        .kind = BLOCK_DISK,
+    };
+    block_device_t *dev = NULL;
+    assert_eq(0, block_device_register(&desc, &dev));
+
+    uint8_t buf[512] = {0};
+    assert_eq(-EIO, block_device_read(dev, 0, 1, buf));
+    assert_eq(0, s_inflight_unplug_rc);
+    assert_true(s_inflight_active_io_seen >= 1u);
+    /* Release MUST have been deferred until active_io drained to 0. */
+    assert_eq(0, s_inflight_release_seen_during_io);
+    assert_eq(1, s_disk_release_calls);
+    assert_eq(0u, dev->active_io);
+    assert_eq(0, block_device_count());
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_complete_registration),
     TEST_ENTRY(test_readonly_and_bounds),
@@ -682,6 +834,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_unregister_non_member),
     TEST_ENTRY(test_boot_unregister_stability),
     TEST_ENTRY(test_init_is_idempotent),
+    TEST_ENTRY(test_runtime_unregister_cascade_and_release),
+    TEST_ENTRY(test_runtime_unregister_inflight_io_deferred_release),
 TEST_LIST_END
 
 int main(void)
