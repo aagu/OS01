@@ -3515,6 +3515,19 @@
       "requires": []
     },
     {
+      "id": "systest.linux_compat_static_elf",
+      "layer": "systest",
+      "subsystem": "systest",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.lseek",
       "layer": "systest",
       "subsystem": "systest",

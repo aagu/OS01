@@ -33,6 +33,7 @@ ROOTFS_INTERP_FILES += /lib/ld.so=$(USER_ARTIFACT_DIR)/ldso.elf:0755 \
 endif
 ifeq ($(filter 1,$(OS01_SYSTEST))$(filter x86_64-unknown-none,$(RUNTIME_TARGET_user)),1x86_64-unknown-none)
 ROOTFS_FILES += /bin/aslr_b_exec=$(USER_ARTIFACT_DIR)/aslr_b_exec.elf:0755 \
+                /bin/linux_smoke.elf=$(USER_ARTIFACT_DIR)/linux_smoke.elf:0755 \
                 /bin/ptls_exec=$(USER_ARTIFACT_DIR)/ptls_exec.elf:0755 \
                 /bin/ptls_pie=$(USER_ARTIFACT_DIR)/ptls_pie.elf:0755 \
                 /bin/ptls_plain=$(USER_ARTIFACT_DIR)/ptls_plain.elf:0755 \

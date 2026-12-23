@@ -763,6 +763,56 @@ void test_x86_syscall_insn(void)
                 rbp_before == rbp_after);
     CHECK3(saved_ok, "x86_syscall_insn callee-saved", "rbx/rbp/r12-r15 preserved");
 }
+
+void test_linux_compat_static_elf(void)
+{
+    int pfd[2];
+    if (pipe(pfd) < 0) {
+        FAIL("linux_compat_static_elf", "pipe failed");
+        return;
+    }
+
+    int64_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        FAIL("linux_compat_static_elf", "fork failed");
+        return;
+    }
+
+    if (pid == 0) {
+        close(pfd[0]);
+        if (dup2(pfd[1], 1) < 0)
+            _exit(125);
+        close(pfd[1]);
+        char *argv[] = { (char *)"/bin/linux_smoke.elf", NULL };
+        execve("/bin/linux_smoke.elf", argv, NULL);
+        _exit(127);
+    }
+
+    close(pfd[1]);
+    char out[256];
+    size_t got = 0;
+    while (got + 1 < sizeof(out)) {
+        ssize_t n = read(pfd[0], out + got, sizeof(out) - 1 - got);
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+    }
+    out[got] = '\0';
+    close(pfd[0]);
+
+    int status = 0;
+    int64_t wpid = waitpid(pid, &status, 0);
+    int exit_ok = (wpid == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECKF(exit_ok, "linux_compat_static_elf exit",
+           "rc=0", "wpid=%ld status=%#x rc=%d",
+           (long)wpid, status, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+
+    const char *expected = "LINUX_SMOKE_WRITE\nLINUX_SMOKE_WRITEV\nLINUX_SMOKE_OK\n";
+    CHECKF(strcmp(out, expected) == 0, "linux_compat_static_elf stdout",
+           "markers matched", "got='%s'", out);
+}
 #endif /* __x86_64__ */
 
 
