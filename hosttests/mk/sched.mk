@@ -58,6 +58,12 @@ test_boot_lifecycle_all: test_boot_lifecycle_construction test_boot_lifecycle_wa
 
 
 # Focused boundary test links the production dispatcher.
+$(TEST_BLD)/sched_pledge_production.o: $(TESTS_DIR)/kernel/sched/pledge.c \
+		$(TESTS_DIR)/kernel/include/sched/pledge.h \
+		$(TESTS_DIR)/kernel/include/uapi/pledge.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
+
 $(TEST_BLD)/syscall_dispatch_production.o: $(TESTS_DIR)/kernel/syscall/dispatch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
@@ -65,7 +71,15 @@ $(TEST_BLD)/syscall_dispatch_production.o: $(TESTS_DIR)/kernel/syscall/dispatch.
 
 # test_syscall_dispatch — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_syscall-dispatch = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
-LINK_GROUP_syscall-dispatch = $(TEST_BLD)/syscall_dispatch_production.o
+LINK_GROUP_syscall-dispatch = $(TEST_BLD)/syscall_dispatch_production.o $(TEST_BLD)/sched_pledge_production.o
+
+# test_pledge — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_pledge = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
+LINK_GROUP_pledge = $(TEST_BLD)/sched_pledge_production.o $(TEST_BLD)/syscall_dispatch_production.o
+
+.PHONY: test-pledge
+test-pledge: $(TEST_BLD)/test_pledge.elf
+	$<
 
 
 .PHONY: test-syscall-dispatch
@@ -98,7 +112,8 @@ $(TEST_BLD)/test_syscall_dispatch_subset.o: $(TEST_CASES)/test_syscall_dispatch.
 
 $(TEST_BLD)/test_syscall_dispatch_subset.elf: \
 		$(TEST_BLD)/test_syscall_dispatch_subset.o \
-		$(TEST_BLD)/syscall_dispatch_a64_subset_production.o
+		$(TEST_BLD)/syscall_dispatch_a64_subset_production.o \
+		$(TEST_BLD)/sched_pledge_production.o
 	$(HOST_CC) -o $@ $^
 
 $(TEST_BLD)/compat_dispatch_production.o: $(TESTS_DIR)/kernel/syscall/compat/dispatch.c
@@ -120,7 +135,7 @@ $(TEST_BLD)/compat_fs_production.o: $(TESTS_DIR)/kernel/syscall/compat/fs.c
 
 # test_compat_linux — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_compat-linux = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
-LINK_GROUP_compat-linux = $(TEST_BLD)/sched_resource_production.o $(TEST_BLD)/syscall_dispatch_production.o $(TEST_BLD)/compat_dispatch_production.o $(TEST_BLD)/compat_table_x86_64_production.o $(TEST_BLD)/compat_proc_production.o $(TEST_BLD)/compat_fs_production.o
+LINK_GROUP_compat-linux = $(TEST_BLD)/sched_resource_production.o $(TEST_BLD)/sched_pledge_production.o $(TEST_BLD)/syscall_dispatch_production.o $(TEST_BLD)/compat_dispatch_production.o $(TEST_BLD)/compat_table_x86_64_production.o $(TEST_BLD)/compat_proc_production.o $(TEST_BLD)/compat_fs_production.o
 
 
 .PHONY: test-compat-linux
@@ -1262,6 +1277,7 @@ $(TEST_BLD)/syscall_dispatch_a64_frozen_production.o: $(TESTS_DIR)/kernel/syscal
 
 LINK_CFLAGS_itimer-dispatch-suite = $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC)
 LINK_GROUP_itimer-dispatch-suite := \
+	$(TEST_BLD)/sched_pledge_production.o \
 	$(TEST_BLD)/syscall_dispatch_production.o \
 	$(TEST_BLD)/syscall_dispatch_a64_prod_production.o \
 	$(TEST_BLD)/syscall_dispatch_a64_frozen_production.o \

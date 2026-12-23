@@ -19,6 +19,8 @@
 #include <config/limits.h>
 #include <sched/task.h>
 #include <sched/resource.h>
+#include <sched/pledge.h>
+#include <uapi/pledge.h>
 
 static task_t compat_fake_task;
 task_t *host_test_current = &compat_fake_task;
@@ -296,6 +298,38 @@ int main(void)
         printf("FAIL: prlimit64 query must succeed with 0\n");
         return 1;
     }
+
+    /* 8. Shared pledge enforcement on Linux compat path */
+    compat_fake_task.pledge_deny_mask = 0;
+    compat_fake_task.tg = NULL;
+    if (task_pledge_narrow(&compat_fake_task, OS01_PLEDGE_STDIO, 0) != 0) {
+        printf("FAIL: task_pledge_narrow(STDIO) failed\n");
+        return 1;
+    }
+    mock_dispatch_return = 77;
+    /* Linux open (nr 2) and openat (nr 257) must be blocked with -EPERM */
+    ctx = (syscall_ctx_t){ .nr = 2, .args = { 0, 0, 0 } };
+    if (compat_linux_dispatch(&ctx) != -EPERM) {
+        printf("FAIL: Linux open (nr 2) must return -EPERM after dropping PATH_OPEN\n");
+        return 1;
+    }
+    ctx = (syscall_ctx_t){ .nr = 257, .args = { (uint64_t)-100, 0, 0, 0 } };
+    if (compat_linux_dispatch(&ctx) != -EPERM) {
+        printf("FAIL: Linux openat (nr 257) must return -EPERM after dropping PATH_OPEN\n");
+        return 1;
+    }
+    /* Linux read (nr 0) and write (nr 1) must still succeed */
+    ctx = (syscall_ctx_t){ .nr = 0, .args = { 3, 0, 16 } };
+    if (compat_linux_dispatch(&ctx) != 77) {
+        printf("FAIL: Linux read (nr 0) must still pass under OS01_PLEDGE_STDIO\n");
+        return 1;
+    }
+    ctx = (syscall_ctx_t){ .nr = 1, .args = { 1, 0, 16 } };
+    if (compat_linux_dispatch(&ctx) != 77) {
+        printf("FAIL: Linux write (nr 1) must still pass under OS01_PLEDGE_STDIO\n");
+        return 1;
+    }
+    compat_fake_task.pledge_deny_mask = 0;
 
     puts("test_compat_linux: PASS");
     return 0;

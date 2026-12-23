@@ -21,6 +21,9 @@
 #ifndef KERNEL_SCHED_RESOURCE_H
 #define KERNEL_SCHED_RESOURCE_H
 #endif
+#ifndef KERNEL_SCHED_PLEDGE_H
+#define KERNEL_SCHED_PLEDGE_H
+#endif
 
 #define PF_PROCESS   (1 << 1)
 #define PF_LINUX_ABI (1 << 3)
@@ -36,6 +39,7 @@ typedef struct task_struct {
     uint64_t flags;
     files_t *files;
     uint64_t nofile_limit;
+    uint64_t pledge_deny_mask;
     struct task_struct *parent;
     int64_t tgid;
     struct thread_group *tg;
@@ -49,6 +53,7 @@ task_t *arch_current_task(void);
 files_t *files_dup(files_t *fs);
 void files_unpin(files_t *fs);
 void task_nofile_inherit(task_t *child, task_t *parent);
+void task_pledge_inherit(task_t *child, const task_t *parent);
 
 int sched_alloc_and_publish_task(unsigned cpu, const cpumask_t *allowed_cpus,
                                   uint64_t flags, const char *name,

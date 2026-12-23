@@ -563,6 +563,11 @@ static const test_case_t tests[] = {
     {"thread_main_exit_group_exit","thread main/group exit",   test_thread_main_exit_group_exit,1, 0},
     {"thread_vm_smp_stress",      "thread vm smp stress",      test_thread_vm_smp_stress,      1, 0},
     {"thread_cross_core_mm_quiesce","thread cross-core mm quiesce",test_thread_cross_core_mm_quiesce,1, 0},
+    // ── Monotonic syscall pledge (v1) ──
+    {"pledge_path_open",          "pledge path open",          test_pledge_path_open,          1, 0},
+#if defined(__x86_64__)
+    {"pledge_linux_abi_compat",   "pledge linux abi compat",   test_pledge_linux_abi_compat,   1, 0},
+#endif
 };
 
 // ── CLI: --list ────────────────────────────────────────────
@@ -601,6 +606,7 @@ int main(int argc, char **argv, char **envp)
     aslr_pie_probe(argc, argv);
     itimer_exec_probe(argc, argv);
     stack_payload_probe(argc, argv, envp);
+    pledge_exec_probe(argc, argv);
     g_argc = argc;
     g_argv = argv;
 

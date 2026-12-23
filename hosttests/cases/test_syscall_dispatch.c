@@ -354,7 +354,7 @@ int main(void)
         !syscall_has_handler(SYS_umask) || !syscall_has_handler(SYS_setpgid) ||
         !syscall_has_handler(SYS_getpgid) || !syscall_has_handler(SYS_setsid) ||
         !syscall_has_handler(SYS_getsid) || !syscall_has_handler(SYS_putchar) ||
-        !syscall_has_handler(SYS_futex)) {
+        !syscall_has_handler(SYS_futex) || !syscall_has_handler(SYS_pledge)) {
         fprintf(stderr, "AArch64 userspace time/proc/resource/futex/putchar group must be served\n");
         return 1;
     }
@@ -432,7 +432,7 @@ int main(void)
         SYS_sendmsg, SYS_recvmsg, SYS_memfd_create, SYS_kqueue, SYS_kevent,
         SYS_exit, SYS_getpid, SYS_exec, SYS_fork, SYS_waitpid, SYS_getppid,
         SYS_umask, SYS_kill, SYS_signal, SYS_sigprocmask, SYS_sigreturn,
-        SYS_setpgid, SYS_getpgid, SYS_setsid, SYS_getsid,
+        SYS_setpgid, SYS_getpgid, SYS_setsid, SYS_getsid, SYS_pledge,
         SYS_arch_prctl,
     };
     for (unsigned i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {

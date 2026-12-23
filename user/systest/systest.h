@@ -28,6 +28,7 @@
 #include <sys/socket.h>
 #include <sys/mman.h>
 #include <sys/ssp.h>
+#include <sys/pledge.h>
 #include <time.h>
 
 typedef void (*test_fn)(void);
@@ -265,5 +266,8 @@ void test_thread_detach_churn(void);
 void test_thread_main_exit_group_exit(void);
 void test_thread_vm_smp_stress(void);
 void test_thread_cross_core_mm_quiesce(void);
+void pledge_exec_probe(int argc, char **argv);
+void test_pledge_path_open(void);
+void test_pledge_linux_abi_compat(void);
 
 #endif /* OS01_USER_SYSTEST_H */

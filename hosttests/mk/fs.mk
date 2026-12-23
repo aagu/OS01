@@ -464,7 +464,7 @@ $(TEST_BLD)/fd_install_stubs.o: $(TEST_MOCK)/fd_install_stubs.c \
 
 # test_nofile_limits — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_nofile-limits = $(FD_INSTALL_HOST_CFLAGS) -D'errno=(*__errno_location())' -include $(TEST_INC)/gfx_client_errno.h
-LINK_GROUP_nofile-limits = $(VFS_APPEND_LINK_STUB_OBJ) $(TEST_BLD)/fd_install_file_production.o $(TEST_BLD)/fd_install_socket_production.o $(TEST_BLD)/fd_install_pty_production.o $(TEST_BLD)/fd_install_wait_production.o $(TEST_BLD)/fd_install_stubs.o $(TEST_BLD)/sched_resource_production.o $(TEST_BLD)/sys_resource_production.o $(TEST_BLD)/libc_resource_production.o $(TEST_BLD)/syscall_dispatch_production.o $(TEST_BLD)/compat_dispatch_production.o $(TEST_BLD)/compat_table_x86_64_production.o $(TEST_BLD)/compat_proc_production.o $(TEST_BLD)/compat_fs_production.o
+LINK_GROUP_nofile-limits = $(VFS_APPEND_LINK_STUB_OBJ) $(TEST_BLD)/fd_install_file_production.o $(TEST_BLD)/fd_install_socket_production.o $(TEST_BLD)/fd_install_pty_production.o $(TEST_BLD)/fd_install_wait_production.o $(TEST_BLD)/fd_install_stubs.o $(TEST_BLD)/sched_resource_production.o $(TEST_BLD)/sys_resource_production.o $(TEST_BLD)/libc_resource_production.o $(TEST_BLD)/sched_pledge_production.o $(TEST_BLD)/syscall_dispatch_production.o $(TEST_BLD)/compat_dispatch_production.o $(TEST_BLD)/compat_table_x86_64_production.o $(TEST_BLD)/compat_proc_production.o $(TEST_BLD)/compat_fs_production.o
 
 
 .PHONY: test-nofile-limits

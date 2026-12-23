@@ -57,6 +57,7 @@ static int g_files_unpin_calls;
 static int g_cpumask_free_calls;
 static int g_sched_publish_calls;
 static int g_nofile_inherit_calls;
+static int g_pledge_inherit_calls;
 
 static uint64_t g_captured_flags;
 static unsigned g_captured_cpu;
@@ -80,6 +81,7 @@ static void reset_env(void)
     g_parent.flags = PF_PROCESS;
     g_parent.files = &g_parent_files;
     g_parent.nofile_limit = 64;
+    g_parent.pledge_deny_mask = (1ULL << 1);
 
     g_parent_files.id = 1;
     g_parent_files.refcount = 1;
@@ -108,6 +110,7 @@ static void reset_env(void)
     g_cpumask_free_calls = 0;
     g_sched_publish_calls = 0;
     g_nofile_inherit_calls = 0;
+    g_pledge_inherit_calls = 0;
 
     g_captured_flags = 0;
     g_captured_cpu = 0;
@@ -157,6 +160,13 @@ void task_nofile_inherit(task_t *child, task_t *parent)
     g_nofile_inherit_calls++;
     if (child && parent)
         child->nofile_limit = parent->nofile_limit;
+}
+
+void task_pledge_inherit(task_t *child, const task_t *parent)
+{
+    g_pledge_inherit_calls++;
+    if (child && parent)
+        child->pledge_deny_mask = parent->pledge_deny_mask;
 }
 
 int arch_fork_validate(task_t *parent, void *arch_frame)

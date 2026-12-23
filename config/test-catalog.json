@@ -3710,6 +3710,32 @@
       "requires": []
     },
     {
+      "id": "systest.pledge_linux_abi_compat",
+      "layer": "systest",
+      "subsystem": "systest",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.pledge_path_open",
+      "layer": "systest",
+      "subsystem": "systest",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.poll",
       "layer": "systest",
       "subsystem": "systest",
@@ -9465,6 +9491,23 @@
       "link": "percpu-dynamic",
       "source": "hosttests/cases/test_percpu_dynamic.c",
       "subject": "percpu-dynamic",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_pledge",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "sched.syscall.pledge"
+      ],
+      "link": "pledge",
+      "framework": "none",
+      "source": "hosttests/cases/test_pledge.c",
+      "subject": "pledge",
       "scope": "core",
       "requires": []
     },

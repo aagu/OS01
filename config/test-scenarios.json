@@ -3555,6 +3555,30 @@
       }
     },
     {
+      "id": "sched.syscall.pledge",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "syscall",
+      "trigger": "host runner invokes test_pledge.elf",
+      "assertions": [
+        "test_pledge passes monotonic narrowing, dispatch gating, fork inheritance, and thread-group sharing assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_pledge"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_pledge.c",
+        "selector": "test_pledge",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying monotonic syscall pledge policy, dispatch gating, fork inheritance, and thread-group sharing"
+      }
+    },
+    {
       "id": "terminal.terminal.core",
       "owner": "host",
       "component": "terminal",

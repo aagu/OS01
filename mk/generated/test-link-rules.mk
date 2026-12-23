@@ -798,6 +798,12 @@ $(TEST_BLD)/test_percpu_dynamic.o: $(TEST_CASES)/test_percpu_dynamic.c
 $(TEST_BLD)/test_percpu_dynamic.elf: $(TEST_BLD)/test_percpu_dynamic.o $(LINK_GROUP_percpu-dynamic)
 	$(HOST_CC) $(LINK_LDFLAGS_percpu-dynamic) -o $@ $^
 
+$(TEST_BLD)/test_pledge.o: $(TEST_CASES)/test_pledge.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pledge)),$(LINK_CFLAGS_pledge),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_pledge.elf: $(TEST_BLD)/test_pledge.o $(LINK_GROUP_pledge)
+	$(HOST_CC) $(LINK_LDFLAGS_pledge) -o $@ $^
+
 $(TEST_BLD)/test_pmm_reservation_suite.o: $(TEST_CASES)/test_pmm_reservation_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pmm-reservation-suite)),$(LINK_CFLAGS_pmm-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

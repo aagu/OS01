@@ -139,6 +139,7 @@ void exec_retire_test_record(task_t *self, int ev, uintptr_t a, uintptr_t b)
 }
 void kpanic(const char *fmt, ...) { (void)fmt; abort(); }
 void task_nofile_inherit(task_t *dst, const task_t *src) { (void)dst; (void)src; }
+void task_pledge_inherit(task_t *dst, const task_t *src) { if (dst && src) dst->pledge_deny_mask = src->pledge_deny_mask; }
 void files_pin(files_t *fs) { (void)fs; }
 void cpumask_free(cpumask_t *m) { (void)m; }
 int arch_thread_pick_cpu(task_t *parent, cpumask_t *allowed_out)

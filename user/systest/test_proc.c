@@ -1956,3 +1956,267 @@ cleanup:
         }
     }
 }
+
+// ── Monotonic syscall pledge (v1) ────────────────────────────────────────
+static const char PLEDGE_TEST_PATH[] = "/tmp/pledge_probe_test.txt";
+static const char PLEDGE_TEST_DATA[] = "pledge-ok";
+
+void pledge_exec_probe(int argc, char **argv)
+{
+    if (argc < 2 || !argv || !argv[0] ||
+        strcmp(argv[0], "pledge-exec-probe") != 0)
+        return;
+
+    int inherited_fd = atoi(argv[1]);
+    if (inherited_fd < 3)
+        _exit(10);
+
+    if (lseek(inherited_fd, 0, SEEK_SET) != 0)
+        _exit(11);
+    char buf[16];
+    memset(buf, 0, sizeof(buf));
+    ssize_t n = read(inherited_fd, buf, sizeof(PLEDGE_TEST_DATA) - 1);
+    if (n != (ssize_t)(sizeof(PLEDGE_TEST_DATA) - 1) ||
+        memcmp(buf, PLEDGE_TEST_DATA, sizeof(PLEDGE_TEST_DATA) - 1) != 0)
+        _exit(12);
+
+    errno = 0;
+    if (open(PLEDGE_TEST_PATH, O_RDONLY) != -1 || errno != EPERM)
+        _exit(13);
+
+    errno = 0;
+    if (openat(AT_FDCWD, PLEDGE_TEST_PATH, O_RDONLY) != -1 || errno != EPERM)
+        _exit(14);
+
+    errno = 0;
+    if (os01_pledge(OS01_PLEDGE_ALL, 0) != -1 || errno != EPERM)
+        _exit(15);
+
+    if (os01_pledge(OS01_PLEDGE_STDIO, 0) != 0)
+        _exit(16);
+
+    close(inherited_fd);
+    _exit(0);
+}
+
+void test_pledge_path_open(void)
+{
+    int prep = open(PLEDGE_TEST_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (prep < 0) {
+        FAIL("pledge_path_open: failed to create fixture file");
+        return;
+    }
+    ssize_t wr = write(prep, PLEDGE_TEST_DATA, sizeof(PLEDGE_TEST_DATA) - 1);
+    close(prep);
+    if (wr != (ssize_t)(sizeof(PLEDGE_TEST_DATA) - 1)) {
+        unlink(PLEDGE_TEST_PATH);
+        FAIL("pledge_path_open: failed to write fixture file");
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        unlink(PLEDGE_TEST_PATH);
+        FAIL("pledge_path_open: fork failed");
+        return;
+    }
+    if (pid == 0) {
+        int fd = open(PLEDGE_TEST_PATH, O_RDONLY);
+        if (fd < 3)
+            _exit(20);
+
+        errno = 0;
+        if (os01_pledge(OS01_PLEDGE_ALL, 1) != -1 || errno != EINVAL)
+            _exit(21);
+
+        errno = 0;
+        if (os01_pledge(1ULL << 63, 0) != -1 || errno != EINVAL)
+            _exit(22);
+
+        if (os01_pledge(OS01_PLEDGE_STDIO, 0) != 0)
+            _exit(23);
+
+        if (os01_pledge(OS01_PLEDGE_STDIO, 0) != 0)
+            _exit(24);
+
+        errno = 0;
+        if (os01_pledge(OS01_PLEDGE_ALL, 0) != -1 || errno != EPERM)
+            _exit(25);
+
+        char buf[16];
+        memset(buf, 0, sizeof(buf));
+        ssize_t n = read(fd, buf, sizeof(PLEDGE_TEST_DATA) - 1);
+        if (n != (ssize_t)(sizeof(PLEDGE_TEST_DATA) - 1) ||
+            memcmp(buf, PLEDGE_TEST_DATA, sizeof(PLEDGE_TEST_DATA) - 1) != 0)
+            _exit(26);
+
+        errno = 0;
+        if (open(PLEDGE_TEST_PATH, O_RDONLY) != -1 || errno != EPERM)
+            _exit(27);
+
+        errno = 0;
+        if (openat(AT_FDCWD, PLEDGE_TEST_PATH, O_RDONLY) != -1 || errno != EPERM)
+            _exit(28);
+
+        /* Verify fork inheritance in grandchild. */
+        pid_t gc = fork();
+        if (gc < 0)
+            _exit(29);
+        if (gc == 0) {
+            errno = 0;
+            if (open(PLEDGE_TEST_PATH, O_RDONLY) != -1 || errno != EPERM)
+                _exit(30);
+            errno = 0;
+            if (os01_pledge(OS01_PLEDGE_ALL, 0) != -1 || errno != EPERM)
+                _exit(31);
+            if (lseek(fd, 0, SEEK_SET) != 0)
+                _exit(32);
+            memset(buf, 0, sizeof(buf));
+            if (read(fd, buf, sizeof(PLEDGE_TEST_DATA) - 1) !=
+                    (ssize_t)(sizeof(PLEDGE_TEST_DATA) - 1) ||
+                memcmp(buf, PLEDGE_TEST_DATA, sizeof(PLEDGE_TEST_DATA) - 1) != 0)
+                _exit(33);
+            _exit(0);
+        }
+        int gc_st = -1;
+        if (waitpid(gc, &gc_st, 0) != gc ||
+            !WIFEXITED(gc_st) || WEXITSTATUS(gc_st) != 0)
+            _exit(34);
+
+        /* Verify exec inheritance via pledge-exec-probe. */
+        char fd_str[16];
+        snprintf(fd_str, sizeof(fd_str), "%d", fd);
+        char *av[3] = { (char *)"pledge-exec-probe", fd_str, NULL };
+        execve("/bin/systest", av, NULL);
+        _exit(127);
+    }
+
+    int st = -1;
+    int64_t w = waitpid(pid, &st, 0);
+    unlink(PLEDGE_TEST_PATH);
+
+    int parent_fd = open("/dev/null", O_RDONLY);
+    int parent_ok = (parent_fd >= 0);
+    if (parent_fd >= 0)
+        close(parent_fd);
+
+    CHECKF(w == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+           "pledge_path_open",
+           "narrow+fork+exec exit=0", "w=%ld st=%#x", (long)w, st);
+    CHECK3(parent_ok, "pledge_path_open parent",
+           "parent remains unrestricted");
+}
+
+#if defined(__x86_64__)
+void test_pledge_linux_abi_compat(void)
+{
+    /* Minimal position-independent Linux x86_64 ELF probe:
+     *   1. Linux SYS_open(2, "/tmp/pledge_linux.txt", 0, 0) -> expect -1 (-EPERM)
+     *   2. Linux SYS_openat(257, -100, "/tmp/pledge_linux.txt", 0, 0) -> expect -1 (-EPERM)
+     *   3. Linux SYS_exit(60, 0) on pass, 1 on open failure, 2 on openat failure. */
+    static const uint8_t linux_pledge_code[] = {
+        0x48, 0xc7, 0xc0, 0x02, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x3d, 0x60, 0x00,
+        0x00, 0x00, 0x48, 0x31, 0xf6, 0x48, 0x31, 0xd2, 0xcd, 0x80, 0x48, 0x83,
+        0xf8, 0xff, 0x75, 0x30, 0x48, 0xc7, 0xc0, 0x01, 0x01, 0x00, 0x00, 0x48,
+        0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff, 0x48, 0x8d, 0x35, 0x3d, 0x00, 0x00,
+        0x00, 0x48, 0x31, 0xd2, 0x4d, 0x31, 0xd2, 0xcd, 0x80, 0x48, 0x83, 0xf8,
+        0xff, 0x75, 0x1e, 0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, 0x48, 0x31,
+        0xff, 0xcd, 0x80, 0xf4, 0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00, 0x48,
+        0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00, 0xcd, 0x80, 0xf4, 0x48, 0xc7, 0xc0,
+        0x3c, 0x00, 0x00, 0x00, 0x48, 0xc7, 0xc7, 0x02, 0x00, 0x00, 0x00, 0xcd,
+        0x80, 0xf4, 0x2f, 0x74, 0x6d, 0x70, 0x2f, 0x70, 0x6c, 0x65, 0x64, 0x67,
+        0x65, 0x5f, 0x6c, 0x69, 0x6e, 0x75, 0x78, 0x2e, 0x74, 0x78, 0x74, 0x00,
+    };
+
+    const char *data_path = "/tmp/pledge_linux.txt";
+    const char *probe_path = "/tmp/linux_pledge_probe.elf";
+
+    int dfd = open(data_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (dfd < 0) {
+        FAIL("pledge_linux_abi_compat: failed to create fixture file");
+        return;
+    }
+    (void)write(dfd, "ok", 2);
+    close(dfd);
+
+    uint8_t elf_img[0x1000 + sizeof(linux_pledge_code)];
+    memset(elf_img, 0, sizeof(elf_img));
+
+    uint8_t *hdr = elf_img;
+    hdr[0] = 0x7f; hdr[1] = 'E'; hdr[2] = 'L'; hdr[3] = 'F';
+    hdr[4] = 2; hdr[5] = 1; hdr[6] = 1;
+    *(uint16_t *)(hdr + 16) = 2;
+    *(uint16_t *)(hdr + 18) = 0x3e;
+    *(uint32_t *)(hdr + 20) = 1;
+    *(uint64_t *)(hdr + 24) = 0x400000;
+    *(uint64_t *)(hdr + 32) = 64;
+    *(uint16_t *)(hdr + 52) = 64;
+    *(uint16_t *)(hdr + 54) = 56;
+    *(uint16_t *)(hdr + 56) = 2;
+
+    uint8_t *ph0 = elf_img + 64;
+    *(uint32_t *)(ph0 + 0)  = 1;
+    *(uint32_t *)(ph0 + 4)  = 5;
+    *(uint64_t *)(ph0 + 8)  = 0x1000;
+    *(uint64_t *)(ph0 + 16) = 0x400000;
+    *(uint64_t *)(ph0 + 24) = 0x400000;
+    *(uint64_t *)(ph0 + 32) = sizeof(linux_pledge_code);
+    *(uint64_t *)(ph0 + 40) = sizeof(linux_pledge_code);
+    *(uint64_t *)(ph0 + 48) = 0x1000;
+
+    uint8_t *ph1 = elf_img + 120;
+    *(uint32_t *)(ph1 + 0)  = 4;
+    *(uint32_t *)(ph1 + 4)  = 4;
+    *(uint64_t *)(ph1 + 8)  = 0x200;
+    *(uint64_t *)(ph1 + 32) = 32;
+    *(uint64_t *)(ph1 + 40) = 32;
+    *(uint64_t *)(ph1 + 48) = 4;
+
+    uint8_t *note = elf_img + 0x200;
+    *(uint32_t *)(note + 0) = 4;
+    *(uint32_t *)(note + 4) = 16;
+    *(uint32_t *)(note + 8) = 1;
+    memcpy(note + 12, "GNU\0", 4);
+    *(uint32_t *)(note + 16) = 0;
+    *(uint32_t *)(note + 20) = 4;
+    *(uint32_t *)(note + 24) = 4;
+    *(uint32_t *)(note + 28) = 0;
+
+    memcpy(elf_img + 0x1000, linux_pledge_code, sizeof(linux_pledge_code));
+
+    int fd = open(probe_path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+    if (fd < 0) {
+        unlink(data_path);
+        FAIL("pledge_linux_abi_compat: failed to create probe ELF");
+        return;
+    }
+    ssize_t written = write(fd, elf_img, sizeof(elf_img));
+    close(fd);
+    if (written != (ssize_t)sizeof(elf_img)) {
+        unlink(probe_path);
+        unlink(data_path);
+        FAIL("pledge_linux_abi_compat: failed to write probe ELF");
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (os01_pledge(OS01_PLEDGE_STDIO, 0) != 0)
+            _exit(126);
+        char *argv[] = { (char *)probe_path, NULL };
+        execve(probe_path, argv, NULL);
+        _exit(127);
+    }
+
+    int st = -1;
+    int64_t waited = waitpid(pid, &st, 0);
+    unlink(probe_path);
+    unlink(data_path);
+
+    int exit_code = (st >= 0 && (st & 0x7f) == 0) ? ((st >> 8) & 0xff) : -1;
+    CHECKF(waited == pid && exit_code == 0,
+           "pledge_linux_abi_compat",
+           "status=%d (exit=%d)", "status=%d (exit=%d)",
+           st, exit_code);
+}
+#endif /* __x86_64__ */

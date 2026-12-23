@@ -57,6 +57,7 @@ REQUIRED_CASES: tuple[str, ...] = (
     "select_basic",
     "select_timeout",
     "select_multifd",
+    "pledge_path_open",
 )
 
 _END_RE = re.compile(
