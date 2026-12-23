@@ -23,49 +23,114 @@ static const char *s_attr_names[USB_ATTR_COUNT] = {
     [USB_ATTR_DESCRIPTORS] = "descriptors",
 };
 
+static const char *usb_speed_to_str(uint8_t speed)
+{
+    switch (speed) {
+    case XHCI_PORT_SPEED_FULL:  return "full";
+    case XHCI_PORT_SPEED_LOW:   return "low";
+    case XHCI_PORT_SPEED_HIGH:  return "high";
+    case XHCI_PORT_SPEED_SUPER: return "super";
+    default:                    return "unknown";
+    }
+}
+
+usb_devfs_slot_t *usb_devfs_snapshot_create(uint8_t bus_id, const struct xhci_slot *slot)
+{
+    if (!slot) return NULL;
+
+    usb_devfs_slot_t *snap = (usb_devfs_slot_t *)kmalloc(sizeof(usb_devfs_slot_t));
+    if (!snap) return NULL;
+    memset(snap, 0, sizeof(*snap));
+
+    snap->refcount = 1;
+    snap->bus_id   = bus_id;
+    snap->slot_id  = slot->slot_id;
+    snap->port_num = slot->port_num;
+    snap->speed    = slot->speed;
+    snap->desc     = slot->desc;
+
+    if (slot->raw_descriptors && slot->raw_descriptors_len > 0) {
+        snap->raw_descriptors = (uint8_t *)kmalloc(slot->raw_descriptors_len);
+        if (!snap->raw_descriptors) {
+            kfree(snap);
+            return NULL;
+        }
+        memcpy(snap->raw_descriptors, slot->raw_descriptors, slot->raw_descriptors_len);
+        snap->raw_descriptors_len = slot->raw_descriptors_len;
+    }
+
+    return snap;
+}
+
+void usb_devfs_slot_get(usb_devfs_slot_t *snap)
+{
+    if (!snap) return;
+    __atomic_add_fetch(&snap->refcount, 1, __ATOMIC_RELAXED);
+}
+
+void usb_devfs_slot_put(usb_devfs_slot_t *snap)
+{
+    if (!snap) return;
+    if (__atomic_sub_fetch(&snap->refcount, 1, __ATOMIC_ACQ_REL) == 0) {
+        if (snap->raw_descriptors) {
+            kfree(snap->raw_descriptors);
+            snap->raw_descriptors = NULL;
+        }
+        kfree(snap);
+    }
+}
+
+int usb_devfs_format_snapshot_attr(const usb_devfs_slot_t *snap,
+                                    usb_attr_id_t attr, char *buf, size_t size)
+{
+    if (!snap || attr >= USB_ATTR_COUNT) return -EINVAL;
+
+    switch (attr) {
+    case USB_ATTR_BUS:
+        return snprintf(buf, size, "%u\n", (unsigned int)snap->bus_id);
+    case USB_ATTR_DEVNUM:
+        return snprintf(buf, size, "%u\n", (unsigned int)snap->slot_id);
+    case USB_ATTR_PORT:
+        return snprintf(buf, size, "%u\n", (unsigned int)snap->port_num);
+    case USB_ATTR_VENDOR:
+        return snprintf(buf, size, "0x%04x\n", (unsigned int)snap->desc.idVendor);
+    case USB_ATTR_PRODUCT:
+        return snprintf(buf, size, "0x%04x\n", (unsigned int)snap->desc.idProduct);
+    case USB_ATTR_CLASS:
+        return snprintf(buf, size, "0x%02x\n", (unsigned int)snap->desc.bDeviceClass);
+    case USB_ATTR_SUBCLASS:
+        return snprintf(buf, size, "0x%02x\n", (unsigned int)snap->desc.bDeviceSubClass);
+    case USB_ATTR_PROTOCOL:
+        return snprintf(buf, size, "0x%02x\n", (unsigned int)snap->desc.bDeviceProtocol);
+    case USB_ATTR_SPEED:
+        return snprintf(buf, size, "%s\n", usb_speed_to_str(snap->speed));
+    case USB_ATTR_DESCRIPTORS:
+        if (!snap->raw_descriptors || snap->raw_descriptors_len == 0) return 0;
+        if (buf && size > 0) {
+            size_t n = (size < snap->raw_descriptors_len) ? size : snap->raw_descriptors_len;
+            memcpy(buf, snap->raw_descriptors, n);
+        }
+        return (int)snap->raw_descriptors_len;
+    default:
+        return -EINVAL;
+    }
+}
+
 int usb_devfs_format_attr(const struct xhci_slot *slot, uint8_t bus_id,
                            usb_attr_id_t attr, char *buf, size_t size)
 {
     if (!slot || attr >= USB_ATTR_COUNT) return -EINVAL;
 
-    switch (attr) {
-    case USB_ATTR_BUS:
-        return snprintf(buf, size, "%u\n", (unsigned int)bus_id);
-    case USB_ATTR_DEVNUM:
-        return snprintf(buf, size, "%u\n", (unsigned int)slot->slot_id);
-    case USB_ATTR_PORT:
-        return snprintf(buf, size, "%u\n", (unsigned int)slot->port_num);
-    case USB_ATTR_VENDOR:
-        return snprintf(buf, size, "0x%04x\n", (unsigned int)slot->desc.idVendor);
-    case USB_ATTR_PRODUCT:
-        return snprintf(buf, size, "0x%04x\n", (unsigned int)slot->desc.idProduct);
-    case USB_ATTR_CLASS:
-        return snprintf(buf, size, "0x%02x\n", (unsigned int)slot->desc.bDeviceClass);
-    case USB_ATTR_SUBCLASS:
-        return snprintf(buf, size, "0x%02x\n", (unsigned int)slot->desc.bDeviceSubClass);
-    case USB_ATTR_PROTOCOL:
-        return snprintf(buf, size, "0x%02x\n", (unsigned int)slot->desc.bDeviceProtocol);
-    case USB_ATTR_SPEED: {
-        const char *s = "unknown";
-        switch (slot->speed) {
-        case XHCI_PORT_SPEED_FULL:  s = "full"; break;
-        case XHCI_PORT_SPEED_LOW:   s = "low"; break;
-        case XHCI_PORT_SPEED_HIGH:  s = "high"; break;
-        case XHCI_PORT_SPEED_SUPER: s = "super"; break;
-        default:                    s = "unknown"; break;
-        }
-        return snprintf(buf, size, "%s\n", s);
-    }
-    case USB_ATTR_DESCRIPTORS:
-        if (!slot->raw_descriptors || slot->raw_descriptors_len == 0) return 0;
-        if (buf && size > 0) {
-            size_t n = (size < slot->raw_descriptors_len) ? size : slot->raw_descriptors_len;
-            memcpy(buf, slot->raw_descriptors, n);
-        }
-        return (int)slot->raw_descriptors_len;
-    default:
-        return -EINVAL;
-    }
+    usb_devfs_slot_t snap;
+    memset(&snap, 0, sizeof(snap));
+    snap.bus_id              = bus_id;
+    snap.slot_id             = slot->slot_id;
+    snap.port_num            = slot->port_num;
+    snap.speed               = slot->speed;
+    snap.desc                = slot->desc;
+    snap.raw_descriptors     = slot->raw_descriptors;
+    snap.raw_descriptors_len = slot->raw_descriptors_len;
+    return usb_devfs_format_snapshot_attr(&snap, attr, buf, size);
 }
 
 int usb_attr_read(struct vfs_node *node, uint64_t offset, uint64_t size, void *buffer)
@@ -74,20 +139,22 @@ int usb_attr_read(struct vfs_node *node, uint64_t offset, uint64_t size, void *b
     if (size == 0) return 0;
 
     usb_attr_ctx_t *ctx = (usb_attr_ctx_t *)devfs_get_private(node);
-    if (!ctx || !ctx->slot) return -EINVAL;
+    if (!ctx || !ctx->slot) return -ENODEV;
+
+    usb_devfs_slot_t *snap = ctx->slot;
 
     if (ctx->attr == USB_ATTR_DESCRIPTORS) {
-        if (!ctx->slot->raw_descriptors || ctx->slot->raw_descriptors_len == 0) return 0;
-        if (offset >= (uint64_t)ctx->slot->raw_descriptors_len) return 0;
+        if (!snap->raw_descriptors || snap->raw_descriptors_len == 0) return 0;
+        if (offset >= (uint64_t)snap->raw_descriptors_len) return 0;
 
-        uint64_t avail = (uint64_t)ctx->slot->raw_descriptors_len - offset;
+        uint64_t avail = (uint64_t)snap->raw_descriptors_len - offset;
         uint64_t n = (size < avail) ? size : avail;
-        memcpy(buffer, ctx->slot->raw_descriptors + offset, n);
+        memcpy(buffer, snap->raw_descriptors + offset, n);
         return (int)n;
     }
 
     char tmp[USB_DEVFS_FMT_MAX];
-    int len = usb_devfs_format_attr(ctx->slot, ctx->bus_id, (usb_attr_id_t)ctx->attr, tmp, sizeof(tmp));
+    int len = usb_devfs_format_snapshot_attr(snap, (usb_attr_id_t)ctx->attr, tmp, sizeof(tmp));
     if (len < 0) return len;
     if (offset >= (uint64_t)len) return 0;
 
@@ -97,50 +164,93 @@ int usb_attr_read(struct vfs_node *node, uint64_t offset, uint64_t size, void *b
     return (int)n;
 }
 
+static void usb_attr_release_node(void *private_data)
+{
+    usb_attr_ctx_t *ctx = (usb_attr_ctx_t *)private_data;
+    if (!ctx) return;
+    if (ctx->slot) {
+        usb_devfs_slot_put(ctx->slot);
+        ctx->slot = NULL;
+    }
+    kfree(ctx);
+}
+
 static const struct devfs_ops s_usb_attr_ops = {
-    .read = usb_attr_read,
+    .read         = usb_attr_read,
+    .release_node = usb_attr_release_node,
 };
 
-int usb_devfs_register_slot(uint8_t bus_id, struct xhci_slot *slot)
+int usb_devfs_register_snapshot(usb_devfs_slot_t *snap)
 {
-    if (!slot) return -EINVAL;
+    if (!snap) return -EINVAL;
 
     int published = 0;
     for (int a = 0; a < USB_ATTR_COUNT; a++) {
         char path[USB_DEVFS_PATH_MAX];
         snprintf(path, sizeof(path), "%s/%u-%u/%s",
                  USB_DEVFS_NAMESPACE,
-                 (unsigned int)bus_id,
-                 (unsigned int)slot->port_num,
+                 (unsigned int)snap->bus_id,
+                 (unsigned int)snap->port_num,
                  s_attr_names[a]);
 
-        usb_attr_ctx_t *ctx = kmalloc(sizeof(usb_attr_ctx_t));
+        usb_attr_ctx_t *ctx = (usb_attr_ctx_t *)kmalloc(sizeof(usb_attr_ctx_t));
         if (!ctx) continue;
-        ctx->slot = slot;
-        ctx->bus_id = bus_id;
-        ctx->attr = (uint8_t)a;
+        usb_devfs_slot_get(snap);
+        ctx->slot   = snap;
+        ctx->bus_id = snap->bus_id;
+        ctx->attr   = (uint8_t)a;
 
         int rc = devfs_register_path(path, ctx, &s_usb_attr_ops);
         if (rc == 0) {
             published++;
         } else if (rc == -EEXIST) {
+            usb_devfs_slot_put(snap);
             kfree(ctx);
             published++;
         } else {
             log_warn("[usb_devfs] failed to register %s: %d\n", path, rc);
+            usb_devfs_slot_put(snap);
             kfree(ctx);
         }
     }
     return published;
 }
 
-static bool s_usb_devfs_registered = false;
-static int s_usb_devfs_published = 0;
+int usb_devfs_register_slot(uint8_t bus_id, const struct xhci_slot *slot)
+{
+    if (!slot) return -EINVAL;
+
+    usb_devfs_slot_t *snap = usb_devfs_snapshot_create(bus_id, slot);
+    if (!snap) return -ENOMEM;
+
+    int published = usb_devfs_register_snapshot(snap);
+    usb_devfs_slot_put(snap);
+    return published;
+}
+
+int usb_devfs_unregister_slot(uint8_t bus_id, uint8_t port_num)
+{
+    if (bus_id == 0 || port_num == 0) return -EINVAL;
+
+    int removed = 0;
+    for (int a = 0; a < USB_ATTR_COUNT; a++) {
+        char path[USB_DEVFS_PATH_MAX];
+        snprintf(path, sizeof(path), "%s/%u-%u/%s",
+                 USB_DEVFS_NAMESPACE,
+                 (unsigned int)bus_id,
+                 (unsigned int)port_num,
+                 s_attr_names[a]);
+
+        int rc = devfs_unregister_path(path);
+        if (rc == 0) {
+            removed++;
+        }
+    }
+    return removed;
+}
 
 int usb_devfs_register_all(void)
 {
-    if (s_usb_devfs_registered) return s_usb_devfs_published;
-
     uint8_t count = xhci_controller_count();
     int registered = 0;
 
@@ -159,8 +269,6 @@ int usb_devfs_register_all(void)
         }
     }
 
-    s_usb_devfs_registered = true;
-    s_usb_devfs_published = registered;
     log_info("[usb_devfs] registered %d USB device(s)\n", registered);
     return registered;
 }
