@@ -36,6 +36,8 @@ typedef struct usb_devfs_slot {
     uint8_t  bus_id;
     uint8_t  slot_id;
     uint8_t  port_num;
+    uint8_t  depth;
+    uint32_t route;
     uint8_t  speed;
     struct usb_device_descriptor desc;
     uint8_t *raw_descriptors;
@@ -60,6 +62,11 @@ int usb_devfs_format_snapshot_attr(const usb_devfs_slot_t *snap,
                                     usb_attr_id_t attr, char *buf, size_t size);
 int usb_devfs_register_snapshot(usb_devfs_slot_t *snap);
 int usb_devfs_register_slot(uint8_t bus_id, const struct xhci_slot *slot);
+int usb_devfs_format_dev_name(uint8_t bus_id, uint8_t root_port,
+                              uint8_t depth, uint32_t route,
+                              char *buf, size_t size);
+int usb_devfs_unregister_location(uint8_t bus_id, uint8_t root_port,
+                                  uint8_t depth, uint32_t route);
 int usb_devfs_unregister_slot(uint8_t bus_id, uint8_t port_num);
 int usb_devfs_register_all(void);
 int usb_attr_read(struct vfs_node *node, uint64_t offset, uint64_t size, void *buffer);

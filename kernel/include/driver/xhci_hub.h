@@ -99,5 +99,14 @@ void xhci_hub_probe_tree(struct xhci_controller *ctrl);
 int xhci_hub_probe_root_port(struct xhci_controller *ctrl, uint8_t root_port,
                              uint8_t *out_new_slots, uint8_t *out_count,
                              uint8_t cap);
+int xhci_hub_poll_port_status(struct xhci_controller *ctrl, uint8_t hub_slot,
+                              uint8_t port, uint16_t *out_status,
+                              uint16_t *out_change, uint64_t deadline_ns);
+int xhci_hub_clear_port_changes(struct xhci_controller *ctrl, uint8_t hub_slot,
+                                uint8_t port, bool superspeed, uint16_t change,
+                                uint64_t deadline_ns);
+int xhci_hub_probe_port(struct xhci_controller *ctrl, uint8_t hub_slot,
+                        uint8_t port, uint8_t *out_new_slots,
+                        uint8_t *out_count, uint8_t cap);
 
 #endif /* _KERNEL_DRIVER_XHCI_HUB_H */
