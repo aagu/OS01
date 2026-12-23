@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""USBHP-1/2/3 QEMU QMP hotplug E2E probe (direct HID + Hub cascade + MSC U-disk).
+"""USBHP-1/2/3/4/5 QEMU QMP hotplug E2E probe (IRQ + HID + Hub + MSC + mount/umount).
 
 Launches OS01 under QEMU (x86_64 or aarch64) with a `qemu-xhci` controller and
 a QMP Unix socket, waits for the interactive shell prompt over serial, then:
@@ -20,6 +20,7 @@ import json
 import os
 import re
 import select
+import shutil
 import socket
 import struct
 import subprocess
@@ -167,6 +168,44 @@ def create_gpt_msc_image(path: str, payload: bytes = b"OS01-USBHP3-MSC-OK\n",
     with open(path, "wb") as f:
         f.write(img)
 
+
+
+def find_mke2fs() -> str:
+    for cand in ("/usr/sbin/mke2fs", "/sbin/mke2fs", shutil.which("mke2fs") or ""):
+        if cand and os.path.exists(cand):
+            return cand
+    raise RuntimeError("mke2fs not found on host (needed for USBHP-5 ext2 mount E2E)")
+
+
+def create_gpt_ext2_image(path: str, total_sectors: int = 16384) -> None:
+    """Create an 8 MiB GPT disk image whose partition 1 is formatted with ext2."""
+    sector_size = 512
+    first_lba = 2048
+    last_lba = total_sectors - 34
+    part_bytes = (last_lba - first_lba + 1) * sector_size
+
+    # Start from a valid GPT skeleton
+    create_gpt_msc_image(path, payload=b"", total_sectors=total_sectors)
+
+    mke2fs_bin = find_mke2fs()
+    part_path = path + ".part"
+    try:
+        with open(part_path, "wb") as pf:
+            pf.truncate(part_bytes)
+        subprocess.run(
+            [mke2fs_bin, "-t", "ext2", "-b", "4096", "-F", "-q", part_path],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        with open(part_path, "rb") as pf:
+            part_data = pf.read()
+        with open(path, "r+b") as df:
+            df.seek(first_lba * sector_size)
+            df.write(part_data)
+    finally:
+        if os.path.exists(part_path):
+            os.unlink(part_path)
 
 def build_qemu_cmd(args: argparse.Namespace, qmp_sock: str) -> list[str]:
     rng_args = [
@@ -396,6 +435,123 @@ def run_probe(args: argparse.Namespace) -> int:
                               file=sys.stderr)
                         return 1
 
+
+            # Phase 5 (USBHP-5): ext2 GPT hotplug -> mount/rw -> persist -> mount -o ro -> surprise unplug -> umount -f -> recovery
+            if not args.skip_msc and not args.skip_mount:
+                ext2_img = os.path.join(tmpdir, "msc_ext2_gpt.img")
+                create_gpt_ext2_image(ext2_img)
+
+                def attach_ext2(tag: str) -> None:
+                    qmp.cmd("blockdev-add", {"driver": "file", "node-name": f"e2f_{tag}", "filename": ext2_img})
+                    qmp.cmd("blockdev-add", {"driver": "raw", "node-name": f"e2r_{tag}", "file": f"e2f_{tag}"})
+                    qmp.cmd("device_add", {"driver": "usb-storage", "id": f"hp_e2_{tag}", "drive": f"e2r_{tag}", "bus": "xhci0.0"})
+                    time.sleep(1.5)
+
+                def detach_ext2(tag: str) -> None:
+                    qmp.cmd("device_del", {"id": f"hp_e2_{tag}"})
+                    time.sleep(1.2)
+                    qmp.cmd("blockdev-del", {"node-name": f"e2r_{tag}"})
+                    qmp.cmd("blockdev-del", {"node-name": f"e2f_{tag}"})
+
+                # 5a: Attach, mount rw, write file, verify /proc/mounts, clean umount & unplug
+                print(f"[usbhp-e2e:{args.arch}] mount phase 5a: attach ext2 GPT, mount rw, write & umount")
+                attach_ext2("1")
+                out_m1 = shell_cmd(
+                    proc,
+                    "mkdir /mnt 2>/dev/null; mkdir /mnt/usb 2>/dev/null; mount -t ext2 /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ MOUNT_OK",
+                    "USBHP_M5_M1",
+                    log_buf,
+                )
+                if "M5_MOUNT_OK" not in out_m1:
+                    print(f"ERROR: phase 5a mount failed:\n{out_m1}", file=sys.stderr)
+                    return 1
+
+                out_pm1 = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM1", log_buf)
+                if not re.search(r"/dev/usba1\s+/mnt/usb\s+ext2\s+rw", out_pm1):
+                    print(f"ERROR: phase 5a /proc/mounts missing rw entry:\n{out_pm1}", file=sys.stderr)
+                    return 1
+
+                out_wr = shell_cmd(
+                    proc,
+                    "printf '%s%s\n' USBHP5- PERSIST-OK > /mnt/usb/hello.txt && cat /mnt/usb/hello.txt",
+                    "USBHP_M5_WR",
+                    log_buf,
+                )
+                if "USBHP5-PERSIST-OK" not in out_wr:
+                    print(f"ERROR: phase 5a write/read failed:\n{out_wr}", file=sys.stderr)
+                    return 1
+
+                out_u1 = shell_cmd(proc, "umount /mnt/usb && printf '%s%s\n' M5_ UMOUNT_OK", "USBHP_M5_U1", log_buf)
+                if "M5_UMOUNT_OK" not in out_u1:
+                    print(f"ERROR: phase 5a clean umount failed:\n{out_u1}", file=sys.stderr)
+                    return 1
+
+                out_pm1_after = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM1A", log_buf)
+                if "/mnt/usb" in out_pm1_after:
+                    print(f"ERROR: phase 5a /mnt/usb still in /proc/mounts after umount:\n{out_pm1_after}", file=sys.stderr)
+                    return 1
+
+                detach_ext2("1")
+
+                # 5b: Re-plug, mount -o ro, verify persisted data + ro enforcement, then SURPRISE UNPLUG while mounted!
+                print(f"[usbhp-e2e:{args.arch}] mount phase 5b: re-plug, mount -o ro, verify persistence, surprise unplug + umount -f")
+                attach_ext2("2")
+                out_m2 = shell_cmd(
+                    proc,
+                    "mount -t ext2 -o ro /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ RO_MOUNT_OK",
+                    "USBHP_M5_M2",
+                    log_buf,
+                )
+                if "M5_RO_MOUNT_OK" not in out_m2:
+                    print(f"ERROR: phase 5b ro mount failed:\n{out_m2}", file=sys.stderr)
+                    return 1
+
+                out_pm2 = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM2", log_buf)
+                if not re.search(r"/dev/usba1\s+/mnt/usb\s+ext2\s+ro", out_pm2):
+                    print(f"ERROR: phase 5b /proc/mounts missing ro entry:\n{out_pm2}", file=sys.stderr)
+                    return 1
+
+                out_pers = shell_cmd(proc, "cat /mnt/usb/hello.txt", "USBHP_M5_PERS", log_buf)
+                if "USBHP5-PERSIST-OK" not in out_pers:
+                    print(f"ERROR: phase 5b persisted file missing/corrupt:\n{out_pers}", file=sys.stderr)
+                    return 1
+
+                out_ro_chk = shell_cmd(
+                    proc,
+                    "(echo nope > /mnt/usb/ro_fail.txt 2>/dev/null && printf '%s%s\n' RO_ UNEXPECTED_OK) || printf '%s%s\n' RO_ REJECT_OK",
+                    "USBHP_M5_ROCHK",
+                    log_buf,
+                )
+                if "RO_REJECT_OK" not in out_ro_chk or "RO_UNEXPECTED_OK" in out_ro_chk:
+                    print(f"ERROR: phase 5b ro mount allowed write:\n{out_ro_chk}", file=sys.stderr)
+                    return 1
+
+                # Surprise unplug while /mnt/usb is still mounted!
+                detach_ext2("2")
+                out_uf = shell_cmd(proc, "umount -f /mnt/usb && printf '%s%s\n' M5_ FORCE_UMOUNT_OK", "USBHP_M5_UF", log_buf)
+                if "M5_FORCE_UMOUNT_OK" not in out_uf:
+                    print(f"ERROR: phase 5b umount -f after surprise unplug failed:\n{out_uf}", file=sys.stderr)
+                    return 1
+
+                out_pm2_after = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM2A", log_buf)
+                if "/mnt/usb" in out_pm2_after:
+                    print(f"ERROR: phase 5b /mnt/usb remained after umount -f:\n{out_pm2_after}", file=sys.stderr)
+                    return 1
+
+                # 5c: Re-plug & recover
+                print(f"[usbhp-e2e:{args.arch}] mount phase 5c: re-plug & re-mount recovery")
+                attach_ext2("3")
+                out_rec = shell_cmd(
+                    proc,
+                    "mount -t ext2 /dev/usba1 /mnt/usb && cat /mnt/usb/hello.txt && umount /mnt/usb && printf '%s%s\n' M5_ RECOVER_OK",
+                    "USBHP_M5_REC",
+                    log_buf,
+                )
+                if "USBHP5-PERSIST-OK" not in out_rec or "M5_RECOVER_OK" not in out_rec:
+                    print(f"ERROR: phase 5c recovery failed:\n{out_rec}", file=sys.stderr)
+                    return 1
+                detach_ext2("3")
+
             # Phase 4 (USBHP-4): Verify xHCI IRQ counters advanced across hotplug/MSC cycles with 0 poll fallbacks
             out_stat_end = shell_cmd(proc, "cat /proc/usbstat", "USBHP_STAT_END", log_buf)
             stat_end = parse_usbstat(out_stat_end)
@@ -410,7 +566,7 @@ def run_probe(args: argparse.Namespace) -> int:
             qmp.cmd("quit")
             qmp.close()
             proc.wait(timeout=10)
-            print(f"PASS: usb_hotplug_e2e ({args.arch}, IRQ={stat_end['irq_mode']} irq_delta={irq_delta}, {args.cycles} HID + Hub + MSC)")
+            print(f"PASS: usb_hotplug_e2e ({args.arch}, IRQ={stat_end['irq_mode']} irq_delta={irq_delta}, {args.cycles} HID + Hub + MSC + ext2 mount/unplug)")
             return 0
         finally:
             if proc.poll() is None:
@@ -428,6 +584,7 @@ def main() -> int:
     parser.add_argument("--cycles", type=int, default=2, help="Number of direct HID hotplug cycles")
     parser.add_argument("--skip-hub", action="store_true", help="Skip Hub cascade phase")
     parser.add_argument("--skip-msc", action="store_true", help="Skip MSC U-disk GPT phase")
+    parser.add_argument("--skip-mount", action="store_true", help="Skip USBHP-5 ext2 mount/umount phase")
     parser.add_argument("--timeout", type=float, default=60.0, help="Boot timeout in seconds")
     return run_probe(parser.parse_args())
 

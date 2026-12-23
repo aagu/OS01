@@ -1068,6 +1068,12 @@ $(TEST_BLD)/test_vfs_devfs_suite.o: $(TEST_CASES)/test_vfs_devfs_suite.c
 $(TEST_BLD)/test_vfs_devfs_suite.elf: $(TEST_BLD)/test_vfs_devfs_suite.o $(LINK_GROUP_vfs-devfs-suite)
 	$(HOST_CC) $(LINK_LDFLAGS_vfs-devfs-suite) -o $@ $^
 
+$(TEST_BLD)/test_vfs_mount.o: $(TEST_CASES)/test_vfs_mount.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vfs-devfs-suite)),$(LINK_CFLAGS_vfs-devfs-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_vfs_mount.elf: $(TEST_BLD)/test_vfs_mount.o $(LINK_GROUP_vfs-devfs-suite)
+	$(HOST_CC) $(LINK_LDFLAGS_vfs-devfs-suite) -o $@ $^
+
 $(TEST_BLD)/test_virtio_blk_udm.o: $(TEST_CASES)/test_virtio_blk_udm.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-blk-udm)),$(LINK_CFLAGS_virtio-blk-udm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

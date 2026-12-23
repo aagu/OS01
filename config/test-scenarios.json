@@ -12876,6 +12876,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying user/bugreport config, URL, JSON escaping, and ustar tar encoder logic"
       }
+    },
+    {
+      "id": "fs.vfs_mount.runtime",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "vfs_mount_umount_runtime",
+      "trigger": "host runner invokes test_vfs_mount.elf",
+      "assertions": [
+        "test_vfs_mount passes clean mount/umount, EBUSY open-node/submount checks, MS_RDONLY enforcement, MNT_FORCE stale-node EIO + deferred teardown, and post-unplug bcache drop"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_vfs_mount"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_vfs_mount.c",
+        "selector": "test_vfs_mount",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying USBHP-5 runtime mount/umount, MS_RDONLY, MNT_FORCE/MNT_DETACH degradation, and surprise-unplug bcache drop",
+        "distinct_risk": "Covers runtime vfs_mount_fs_flags/vfs_umount lifecycle, stale node EIO fast-fail, and post-unplug cache drop without hardware."
+      }
     }
   ]
 }
