@@ -213,7 +213,7 @@ class DualCoreTests(unittest.TestCase):
         """
         cases = [
             ("fail_over_tolerance",
-             {"totals": ["--"] + ["70.0%"] * 5}, "tolerance"),
+             {"totals": ["--"] + ["75.0%"] * 5}, "tolerance"),
             ("fail_too_few_valid_samples",
              {"totals": ["--", "55.0%", "55.0%"]}, "valid sample"),
             ("fail_spin_below_80",
