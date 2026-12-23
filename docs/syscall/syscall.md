@@ -106,6 +106,7 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 97 | `SYS_tgkill` | rdi=tgid, rsi=tid, rdx=sig | Send signal `sig` to thread `tid` within thread group `tgid` (`-ESRCH` if not found or group mismatch) |
 | 98 | `SYS_kqueue` | (none) | Create a BSD `kqueue` event queue descriptor (`O_CLOEXEC`, not inherited across `fork`) |
 | 99 | `SYS_kevent` | rdi=kq, rsi=changelist, rdx=nchanges, r10=eventlist, r8=nevents, r9=timeout | Apply changelist (`EVFILT_{READ,WRITE,SIGNAL,TIMER,USER}`) and/or wait for ready events |
+| 100 | `SYS_pledge` | rdi=allow_mask, rsi=flags | Monotonically narrow allowed syscall categories (`OS01_PLEDGE_STDIO`, `OS01_PLEDGE_PATH_OPEN`, `OS01_PLEDGE_ALL`); shared across threads and inherited across `fork`/`exec` |
 
 ## Definitions
 
