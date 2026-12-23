@@ -522,6 +522,11 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "shm_unlink",
         "memfd_create",
     ],
+    "sys/mount.h": [
+        "mount",
+        "umount",
+        "umount2",
+    ],
     "sys/param.h": [],
     "sys/pledge.h": [
         "os01_pledge",

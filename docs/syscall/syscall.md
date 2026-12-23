@@ -107,6 +107,8 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 98 | `SYS_kqueue` | (none) | Create a BSD `kqueue` event queue descriptor (`O_CLOEXEC`, not inherited across `fork`) |
 | 99 | `SYS_kevent` | rdi=kq, rsi=changelist, rdx=nchanges, r10=eventlist, r8=nevents, r9=timeout | Apply changelist (`EVFILT_{READ,WRITE,SIGNAL,TIMER,USER}`) and/or wait for ready events |
 | 100 | `SYS_pledge` | rdi=allow_mask, rsi=flags | Monotonically narrow allowed syscall categories (`OS01_PLEDGE_STDIO`, `OS01_PLEDGE_PATH_OPEN`, `OS01_PLEDGE_ALL`); shared across threads and inherited across `fork`/`exec` |
+| 101 | `SYS_mount` | rdi=source, rsi=target, rdx=fstype, r10=mountflags, r8=data | Mount a filesystem (`ext2`, `fat32`, `tmpfs`, `procfs`, `devfs`) at `target`; supports `MS_RDONLY` and validates user pointers via uaccess |
+| 102 | `SYS_umount2` | rdi=target, rsi=flags | Unmount a mounted filesystem at `target`; rejects busy mounts with `-EBUSY` unless `MNT_FORCE` (poisons active nodes with `-EIO` and defers teardown) or `MNT_DETACH` is passed |
 
 ## Definitions
 

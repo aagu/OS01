@@ -41,7 +41,7 @@ int64_t sys_native_tgkill(syscall_ctx_t *ctx);
  * are the entries every architecture serves, so the AArch64 port
  * compiles this very table with OS01_SYSCALL_A64_SUBSET=1 and hides
  * every other entry instead of carrying a second, divergent table. */
-static const syscall_entry_t syscall_table[SYS_pledge + 1] = {
+static const syscall_entry_t syscall_table[SYS_umount2 + 1] = {
     [SYS_exit] = { sys_native_exit, "exit" },
     [SYS_getpid] = { sys_native_getpid, "getpid" },
     [SYS_getppid] = { sys_native_getppid, "getppid" },
@@ -149,6 +149,8 @@ static const syscall_entry_t syscall_table[SYS_pledge + 1] = {
     [SYS_memfd_create] = { sys_fs_dispatch, "memfd_create" },
     [SYS_kqueue] = { sys_fs_dispatch, "kqueue" },
     [SYS_kevent] = { sys_fs_dispatch, "kevent" },
+    [SYS_mount] = { sys_fs_dispatch, "mount" },
+    [SYS_umount2] = { sys_fs_dispatch, "umount2" },
 #endif /* !OS01_SYSCALL_A64_SUBSET || OS01_HAS_VFS */
 #ifndef OS01_SYSCALL_A64_SUBSET
     [SYS_msync] = { sys_mm_dispatch, "msync" },

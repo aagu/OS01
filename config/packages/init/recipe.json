@@ -17,6 +17,11 @@
       "path": "/bin/init"
     },
     {
+      "from": "artifact/mount.elf",
+      "mode": "0755",
+      "path": "/bin/mount"
+    },
+    {
       "from": "artifact/poweroff.elf",
       "mode": "0755",
       "path": "/bin/poweroff"
@@ -25,6 +30,11 @@
       "from": "artifact/reboot.elf",
       "mode": "0755",
       "path": "/bin/reboot"
+    },
+    {
+      "from": "artifact/umount.elf",
+      "mode": "0755",
+      "path": "/bin/umount"
     }
   ],
   "format": 1,

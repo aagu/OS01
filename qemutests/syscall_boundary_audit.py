@@ -53,7 +53,7 @@ SHARED_HANDLER_DIR = "kernel/syscall"
 ARCH_HANDLER_DIR = "kernel/arch/x86_64/syscall"
 UAPI_HEADER = "uapi/syscall.h"
 
-EXPECTED_SYSCALLS = 101
+EXPECTED_SYSCALLS = 103
 # SYS_getpeername used to be the one defined-but-unimplemented slot.  The Dropbear
 # SSH server landed a real do_getpeername() behind it, so every slot in the table
 # must now dispatch; the number itself stays pinned so the UAPI cannot drift.

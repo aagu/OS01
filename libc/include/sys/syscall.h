@@ -112,6 +112,8 @@
 #define SYS_kqueue        98   // kqueue()
 #define SYS_kevent        99   // kevent(kq, changelist, nchanges, eventlist, nevents, timeout)
 #define SYS_pledge        100  // os01_pledge(allow_mask, flags)
+#define SYS_mount         101  // mount(source, target, fstype, mountflags, data)
+#define SYS_umount2       102  // umount2(target, flags)
 
 // Compile-time cross-check: libc SYS_* values must mirror kernel/include/uapi/syscall.h.
 // If the kernel side changes these numbers, update this assertion or libc will
@@ -141,6 +143,8 @@ _Static_assert(SYS_tgkill == 97, "SYS_tgkill drift vs kernel/include/uapi/syscal
 _Static_assert(SYS_kqueue == 98, "SYS_kqueue drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_kevent == 99, "SYS_kevent drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_pledge == 100, "SYS_pledge drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_mount == 101, "SYS_mount drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_umount2 == 102, "SYS_umount2 drift vs kernel/include/uapi/syscall.h");
 
 // ── Generic syscall helper ─────────────────────────────────
 // The declarations below are given C language linkage so a C++ consumer

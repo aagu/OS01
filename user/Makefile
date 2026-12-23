@@ -115,9 +115,9 @@ include $(OS01_ROOT)/user/apps.mk
 # artifact: the flavor only changes the link line (2026-11-28; date
 # is the first entry).  Keep init, stack-canary probes, and VM/hardware
 # test probes static.
-USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lsblk lspci lsusb \
+USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lsblk lspci lsusb mount \
                          mousetest netmodeltest nettest poweroff \
-                         reboot sh sigtest smp_stress socktest spin \
+                         reboot sh sigtest smp_stress socktest spin umount \
                          udptest \
                          desktop doom monitor setres terminal tetris wm wm_demo wm_gui_app \
                          fb_pixel_test test_display_owner test_fp test_gfx \

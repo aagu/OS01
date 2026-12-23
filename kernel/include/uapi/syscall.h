@@ -125,6 +125,8 @@
 #define SYS_kqueue        98   // kqueue()
 #define SYS_kevent        99   // kevent(kq, changelist, nchanges, eventlist, nevents, timeout)
 #define SYS_pledge        100  // os01_pledge(allow_mask, flags)
+#define SYS_mount         101  // mount(source, target, fstype, mountflags, data)
+#define SYS_umount2       102  // umount2(target, flags)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

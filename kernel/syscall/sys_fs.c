@@ -1,6 +1,8 @@
 #include <syscall/dispatch.h>
 #include <uapi/syscall.h>
 #include <uapi/uio.h>
+#include <uapi/mount.h>
+#include <block/blockdev.h>
 #include <sched/task.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
@@ -40,6 +42,159 @@ static inline int64_t copy_user_path(char *kbuf, const char *uptr, size_t max)
     if (copy_from_user_ft(kbuf, uptr, (size_t)l + 1) < 0)
         return -EFAULT;
     return l;
+}
+
+
+static void resolve_user_abs_path(const char *path, const char *cwd,
+                                  char *out, size_t outsz)
+{
+    if (!out || outsz == 0)
+        return;
+    if (!path || path[0] == '\0') {
+        out[0] = '\0';
+        return;
+    }
+    if (path[0] == '/') {
+        strncpy(out, path, outsz - 1);
+        out[outsz - 1] = '\0';
+        return;
+    }
+    const char *base = (cwd && cwd[0] == '/') ? cwd : "/";
+    size_t blen = strlen(base);
+    if (blen > 1 && base[blen - 1] == '/')
+        blen--;
+    size_t pos = 0;
+    if (blen == 1 && base[0] == '/') {
+        if (pos + 1 < outsz) out[pos++] = '/';
+    } else {
+        size_t copy_b = blen < outsz - 1 ? blen : outsz - 1;
+        memcpy(out, base, copy_b);
+        pos = copy_b;
+        if (pos + 1 < outsz) out[pos++] = '/';
+    }
+    size_t plen = strlen(path);
+    if (pos < outsz - 1) {
+        size_t copy_p = plen < (outsz - 1 - pos) ? plen : (outsz - 1 - pos);
+        memcpy(out + pos, path, copy_p);
+        pos += copy_p;
+    }
+    out[pos] = '\0';
+}
+
+static bool fstype_is_virtual(const char *fstype)
+{
+    return strcmp(fstype, "tmpfs") == 0 ||
+           strcmp(fstype, "procfs") == 0 ||
+           strcmp(fstype, "devfs") == 0 ||
+           strcmp(fstype, "sysfs") == 0;
+}
+
+static __attribute__((noinline)) int64_t sys_mount(const char *source,
+                                                   const char *target,
+                                                   const char *fstype,
+                                                   unsigned long mountflags,
+                                                   const void *data)
+{
+    if (!target || !fstype)
+        return -EFAULT;
+    if ((mountflags & MS_REMOUNT) != 0)
+        return -ENOSYS;
+    if ((mountflags & ~OS01_MS_SUPPORTED_MASK) != 0)
+        return -EINVAL;
+
+    size_t buf_total = (size_t)VFS_NAME_MAX * 3u + 64u + 256u;
+    char *kmem = kmalloc(buf_total);
+    if (!kmem)
+        return -ENOMEM;
+
+    char *src_copy    = kmem;
+    char *tgt_copy    = kmem + VFS_NAME_MAX;
+    char *abs_tgt     = kmem + VFS_NAME_MAX * 2u;
+    char *fs_copy     = kmem + VFS_NAME_MAX * 3u;
+    char *data_copy   = fs_copy + 64u;
+    src_copy[0] = '\0';
+
+    int64_t ret = 0;
+
+    if (source) {
+        int64_t slen = copy_user_path(src_copy, source, VFS_NAME_MAX);
+        if (slen < 0) { ret = slen; goto out; }
+    }
+
+    int64_t tlen = copy_user_path(tgt_copy, target, VFS_NAME_MAX);
+    if (tlen < 0) { ret = tlen; goto out; }
+    if (tlen == 0) { ret = -EINVAL; goto out; }
+
+    int64_t flen = copy_user_path(fs_copy, fstype, 64u);
+    if (flen < 0) { ret = flen; goto out; }
+    if (flen == 0) { ret = -EINVAL; goto out; }
+
+    if (data) {
+        int64_t dlen = copy_user_path(data_copy, (const char *)data, 256u);
+        if (dlen < 0) { ret = dlen; goto out; }
+    }
+
+    const char *cwd = (current && current->files) ? current->files->cwd : "/";
+    resolve_user_abs_path(tgt_copy, cwd, abs_tgt, VFS_NAME_MAX);
+
+    block_device_t *dev = NULL;
+    if (!fstype_is_virtual(fs_copy)) {
+        if (src_copy[0] == '\0') {
+            ret = -ENODEV;
+            goto out;
+        }
+        const char *dev_name = src_copy;
+        if (strncmp(dev_name, "/dev/", 5) == 0)
+            dev_name += 5;
+        if (dev_name[0] == '\0') {
+            ret = -ENODEV;
+            goto out;
+        }
+        dev = block_device_find_by_name(dev_name);
+        if (!dev) {
+            ret = -ENODEV;
+            goto out;
+        }
+    }
+
+    uint32_t vfs_flags = 0;
+    if (mountflags & MS_RDONLY)
+        vfs_flags |= VFS_MNT_RDONLY;
+
+    ret = vfs_mount_fs_flags(fs_copy, abs_tgt, dev, vfs_flags, data ? data_copy : NULL);
+
+out:
+    kfree(kmem);
+    return ret;
+}
+
+static __attribute__((noinline)) int64_t sys_umount2(const char *target, int flags)
+{
+    if (!target)
+        return -EFAULT;
+    if (((uint32_t)flags & ~OS01_MNT_SUPPORTED_MASK) != 0)
+        return -EINVAL;
+
+    char *kmem = kmalloc((size_t)VFS_NAME_MAX * 2u);
+    if (!kmem)
+        return -ENOMEM;
+
+    char *tgt_copy = kmem;
+    char *abs_tgt  = kmem + VFS_NAME_MAX;
+    int64_t ret = 0;
+
+    int64_t tlen = copy_user_path(tgt_copy, target, VFS_NAME_MAX);
+    if (tlen < 0) { ret = tlen; goto out; }
+    if (tlen == 0) { ret = -EINVAL; goto out; }
+
+    const char *cwd = (current && current->files) ? current->files->cwd : "/";
+    resolve_user_abs_path(tgt_copy, cwd, abs_tgt, VFS_NAME_MAX);
+
+    ret = vfs_umount(abs_tgt, (uint32_t)flags);
+
+out:
+    kfree(kmem);
+    return ret;
 }
 
 // ── SYS_symlink(71): symlink(target, linkpath) ──────────────
@@ -1377,6 +1532,19 @@ case SYS_ioctl: {
                                    (struct kevent *)ctx->args[3],
                                    (int)ctx->args[4],
                                    (const struct timespec *)ctx->args[5]);
+        break;
+    }
+    case SYS_mount: {
+        syscall_result = sys_mount((const char *)ctx->args[0],
+                                   (const char *)ctx->args[1],
+                                   (const char *)ctx->args[2],
+                                   (unsigned long)ctx->args[3],
+                                   (const void *)ctx->args[4]);
+        break;
+    }
+    case SYS_umount2: {
+        syscall_result = sys_umount2((const char *)ctx->args[0],
+                                     (int)ctx->args[1]);
         break;
     }
     default:
