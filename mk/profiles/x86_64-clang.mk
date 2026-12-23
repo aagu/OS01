@@ -37,8 +37,9 @@ $(error AARCH64_USER_RUNTIME_TEST='$(AARCH64_USER_RUNTIME_TEST)' is aarch64-only
 endif
 # X86 intr-x86 fault probes retired — use KTEST_FAILPOINT("x86.intr_fault.*").
 X86_INTR_FAULT_CASE :=
-# BOOT-1 CPU-lifecycle fault matrix retired — uses KTEST_FAILPOINT("boot.lifecycle.*").
-X86_SMP_BOOT_CASE :=
+# BOOT-1 CPU-lifecycle fault matrix: macro-derived case (single
+# -DX86_SMP_BOOT_TEST=<case> token; fault logic uses KTEST_FAILPOINT).
+X86_SMP_BOOT_CASE := $(if $(findstring X86_SMP_BOOT_TEST=delay-online,$(KERNEL_EXTRA_CFLAGS)),delay-online,$(if $(findstring X86_SMP_BOOT_TEST=no-online,$(KERNEL_EXTRA_CFLAGS)),no-online,$(if $(findstring X86_SMP_BOOT_TEST=no-scheduler,$(KERNEL_EXTRA_CFLAGS)),no-scheduler,)))
 # BOOT-2 early-IRQ/time fault matrix: same macro-derived case (the
 # selector contributes a single -DX86_BOOT_IRQ_TIME_TEST=<case> token).
 X86_BOOT_IRQ_TIME_CASE := $(if $(findstring X86_BOOT_IRQ_TIME_TEST=rtc-timeout,$(KERNEL_EXTRA_CFLAGS)),rtc-timeout,$(if $(findstring X86_BOOT_IRQ_TIME_TEST=force-rtc,$(KERNEL_EXTRA_CFLAGS)),force-rtc,$(if $(findstring X86_BOOT_IRQ_TIME_TEST=bsp-lapic-fail,$(KERNEL_EXTRA_CFLAGS)),bsp-lapic-fail,$(if $(findstring X86_BOOT_IRQ_TIME_TEST=unsafe-open,$(KERNEL_EXTRA_CFLAGS)),unsafe-open,))))
