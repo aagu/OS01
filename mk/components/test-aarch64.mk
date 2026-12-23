@@ -491,6 +491,7 @@ _test-aarch64-run-core: _test-aarch64-run-gic-spi _test-aarch64-run-sync-fault _
 _test-aarch64-prep-sched-aux: _test-aarch64-prep-sched-wake
 	@true
 _test-aarch64-run-sched-aux:
+	$(MAKE) --no-print-directory _test-aarch64-prep-sched-ap
 	$(MAKE) --no-print-directory test-aarch64 MODE=sched-ap AP_SCHED_CASE=fatal-owner
 	$(MAKE) --no-print-directory _test-aarch64-run-sched-wake
 

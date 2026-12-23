@@ -40,7 +40,7 @@ extern bool lapic_timer_start(uint32_t freq_hz);
 // Active strictly via runtime KTEST_FAILPOINT("boot.lifecycle.*") in
 // OS01_SELFTEST / OS01_TEST_FAULT builds.  Normal production builds emit
 // zero code and zero marker strings.
-#if defined(OS01_SELFTEST) || defined(OS01_TEST_FAULT)
+#if defined(OS01_SELFTEST) || defined(OS01_TEST_FAULT) || defined(X86_SMP_BOOT_TEST)
 static void boot1_fault_variant_identity(void)
 {
     if (KTEST_FAILPOINT("boot.lifecycle.delay_online")) {
