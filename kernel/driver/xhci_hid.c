@@ -44,6 +44,8 @@ int kernel_thread_on_cpu(uint64_t (*fn)(uint64_t), uint64_t arg, unsigned cpu);
 #define XHCI_HID_REPORT_BUF_CAP           64U
 #define XHCI_HID_MON_BUF_CAP              64U
 #define XHCI_HID_MAX_CONTROLLERS          8U
+#define XHCI_HID_MAX_HUB_DEPTH            5U
+#define XHCI_HID_MAX_HUB_MONITORS         10U
 
 struct xhci_hid_dev {
     bool active;
@@ -63,6 +65,9 @@ struct xhci_hid_dev {
     uint8_t parent_slot;
     uint8_t parent_port;
     uint32_t route;
+    uint8_t chain_len;
+    uint8_t chain_hub_slot[XHCI_HID_MAX_HUB_DEPTH];
+    uint8_t chain_hub_port[XHCI_HID_MAX_HUB_DEPTH];
     usb_hid_keyboard_t kbd_state;
     uint8_t last_mouse_buttons;
     struct usb_interface_device *udev;
@@ -110,7 +115,7 @@ static bool s_hid_lock_inited = false;
 static bool s_worker_started = false;
 static bool s_kind_bound[XHCI_HID_KINDS];
 static struct xhci_hid_dev s_hid_devs[XHCI_HID_KINDS];
-static struct xhci_hid_hub_mon s_hub_monitors[XHCI_HID_KINDS];
+static struct xhci_hid_hub_mon s_hub_monitors[XHCI_HID_MAX_HUB_MONITORS];
 static struct xhci_hid_ctrl_state s_ctrl_states[XHCI_HID_MAX_CONTROLLERS];
 static struct xhci_hid_pending_report s_pending_rep[XHCI_HID_KINDS];
 static struct xhci_hid_unplug_item s_pending_unplug[XHCI_HID_KINDS];
@@ -223,10 +228,28 @@ static bool xhci_hid_ring_valid(const struct xhci_slot *slot, uint8_t dci, uint1
     return true;
 }
 
+static bool xhci_hid_dev_under_hub(const struct xhci_hid_dev *dev,
+                                   const struct xhci_controller *ctrl,
+                                   uint8_t hub_slot, uint8_t *out_port)
+{
+    if (!dev || !dev->active || dev->ctrl != ctrl || dev->chain_len == 0)
+        return false;
+    uint8_t len = (dev->chain_len <= XHCI_HID_MAX_HUB_DEPTH)
+                  ? dev->chain_len : XHCI_HID_MAX_HUB_DEPTH;
+    for (uint8_t lvl = 0; lvl < len; lvl++) {
+        if (dev->chain_hub_slot[lvl] == hub_slot) {
+            if (out_port)
+                *out_port = dev->chain_hub_port[lvl];
+            return true;
+        }
+    }
+    return false;
+}
+
 static struct xhci_hid_hub_mon *xhci_hid_find_monitor(const struct xhci_controller *ctrl,
                                                       uint8_t hub_slot)
 {
-    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+    for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
         if (s_hub_monitors[i].active &&
             s_hub_monitors[i].ctrl == ctrl &&
             s_hub_monitors[i].hub_slot == hub_slot) {
@@ -241,12 +264,8 @@ static bool xhci_hid_monitor_needed(const struct xhci_hid_hub_mon *mon)
     if (!mon || !mon->active)
         return false;
     for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
-        if (s_hid_devs[i].active &&
-            s_hid_devs[i].ctrl == mon->ctrl &&
-            s_hid_devs[i].depth == 1 &&
-            s_hid_devs[i].parent_slot == mon->hub_slot) {
+        if (xhci_hid_dev_under_hub(&s_hid_devs[i], mon->ctrl, mon->hub_slot, NULL))
             return true;
-        }
     }
     return false;
 }
@@ -301,6 +320,8 @@ static void xhci_hid_retire_dev_locked(struct xhci_hid_dev *dev, const char *rea
             .kind = dev->kind,
             .gen = dev->gen,
         };
+    } else if (!dev->udev) {
+        s_kind_bound[dev->kind] = false;
     }
 }
 
@@ -317,10 +338,7 @@ static void xhci_hid_retire_hub_locked(struct xhci_hid_hub_mon *mon, const char 
     mon->active = false;
 
     for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
-        if (s_hid_devs[i].active &&
-            s_hid_devs[i].ctrl == mon->ctrl &&
-            s_hid_devs[i].depth == 1 &&
-            s_hid_devs[i].parent_slot == mon->hub_slot) {
+        if (xhci_hid_dev_under_hub(&s_hid_devs[i], mon->ctrl, mon->hub_slot, NULL)) {
             xhci_hid_retire_dev_locked(&s_hid_devs[i], reason, pending_rel, pending_rel_cnt);
         }
     }
@@ -353,7 +371,7 @@ static void xhci_hid_validate_ctrl_locked(struct xhci_controller *ctrl,
                                           struct xhci_hid_dev **pending_rel,
                                           unsigned *pending_rel_cnt)
 {
-    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+    for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
         struct xhci_hid_hub_mon *mon = &s_hub_monitors[i];
         if (!mon->active || mon->ctrl != ctrl)
             continue;
@@ -376,10 +394,15 @@ static void xhci_hid_validate_ctrl_locked(struct xhci_controller *ctrl,
             xhci_hid_retire_dev_locked(dev, "root-port-disconnect", pending_rel, pending_rel_cnt);
         } else if (!xhci_hid_slot_usable(ctrl, dev->slot_id)) {
             xhci_hid_retire_dev_locked(dev, "slot-transport-loss", pending_rel, pending_rel_cnt);
-        } else if (dev->depth == 1) {
-            struct xhci_hid_hub_mon *mon = xhci_hid_find_monitor(ctrl, dev->parent_slot);
-            if (!mon || !mon->active) {
-                xhci_hid_retire_dev_locked(dev, "hub-monitor-lost", pending_rel, pending_rel_cnt);
+        } else if (dev->chain_len > 0) {
+            uint8_t len = (dev->chain_len <= XHCI_HID_MAX_HUB_DEPTH)
+                          ? dev->chain_len : XHCI_HID_MAX_HUB_DEPTH;
+            for (uint8_t lvl = 0; lvl < len; lvl++) {
+                struct xhci_hid_hub_mon *mon = xhci_hid_find_monitor(ctrl, dev->chain_hub_slot[lvl]);
+                if (!mon || !mon->active) {
+                    xhci_hid_retire_dev_locked(dev, "hub-monitor-lost", pending_rel, pending_rel_cnt);
+                    break;
+                }
             }
         }
     }
@@ -391,7 +414,7 @@ static void xhci_hid_process_monitors_locked(struct xhci_controller *ctrl, uint6
 {
     uint8_t mon_buf[XHCI_HID_MON_BUF_CAP];
 
-    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+    for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
         struct xhci_hid_hub_mon *mon = &s_hub_monitors[i];
         if (!mon->active || mon->ctrl != ctrl)
             continue;
@@ -428,11 +451,9 @@ static void xhci_hid_process_monitors_locked(struct xhci_controller *ctrl, uint6
 
         for (unsigned d = 0; d < XHCI_HID_KINDS; d++) {
             struct xhci_hid_dev *dev = &s_hid_devs[d];
-            if (!dev->active || dev->ctrl != ctrl ||
-                dev->depth != 1 || dev->parent_slot != mon->hub_slot) {
+            uint8_t p = 0;
+            if (!xhci_hid_dev_under_hub(dev, ctrl, mon->hub_slot, &p))
                 continue;
-            }
-            uint8_t p = dev->parent_port;
             uint16_t byte_idx = (uint16_t)(p / 8U);
             uint8_t bit_mask = (uint8_t)(1U << (p % 8U));
             if (byte_idx < res.actual && (mon_buf[byte_idx] & bit_mask)) {
@@ -478,6 +499,9 @@ static void xhci_hid_drain_pending_unplugs(void)
         }
         if (s_hid_devs[batch[i].kind].gen == batch[i].gen) {
             s_hid_devs[batch[i].kind].udev = NULL;
+            if (!s_hid_devs[batch[i].kind].active) {
+                s_kind_bound[batch[i].kind] = false;
+            }
         }
         xhci_hid_service_unlock(svc_locked);
         device_put(batch[i].dev);
@@ -504,10 +528,12 @@ void xhci_hid_service_once(uint64_t now_ns)
         unsigned pending_rep_cnt = 0;
 
         if (!xhci_hid_ctrl_usable(ctrl)) {
-            for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+            for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
                 if (s_hub_monitors[i].active && s_hub_monitors[i].ctrl == ctrl)
                     xhci_hid_retire_hub_locked(&s_hub_monitors[i], "controller-lost",
                                                pending_rel, &pending_rel_cnt);
+            }
+            for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
                 if (s_hid_devs[i].active && s_hid_devs[i].ctrl == ctrl)
                     xhci_hid_retire_dev_locked(&s_hid_devs[i], "controller-lost",
                                                pending_rel, &pending_rel_cnt);
@@ -581,7 +607,7 @@ void xhci_hid_service_once(uint64_t now_ns)
         }
 
         /* 6. Re-arm all required monitors FIRST, then HID TDs */
-        for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+        for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
             struct xhci_hid_hub_mon *mon = &s_hub_monitors[i];
             if (!mon->active || mon->ctrl != ctrl)
                 continue;
@@ -670,11 +696,13 @@ void xhci_hid_detach_controller(struct xhci_controller *ctrl)
         io_locked = true;
     }
 
-    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+    for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
         if (s_hub_monitors[i].active && s_hub_monitors[i].ctrl == ctrl) {
             xhci_hid_retire_hub_locked(&s_hub_monitors[i], "controller-detach",
                                        pending_rel, &pending_rel_cnt);
         }
+    }
+    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
         if (s_hid_devs[i].active && s_hid_devs[i].ctrl == ctrl) {
             xhci_hid_retire_dev_locked(&s_hid_devs[i], "controller-detach",
                                        pending_rel, &pending_rel_cnt);
@@ -728,7 +756,14 @@ static int xhci_hid_prepare_one(struct xhci_controller *ctrl, struct xhci_slot *
         return rc;
     }
 
+    bool io_locked = false;
+    if (ctrl->io_lock_init && xhci_hid_can_lock()) {
+        mutex_lock(&ctrl->io_lock);
+        io_locked = true;
+    }
     int prep_rc = xhci_intr_in_prepare_locked(ctrl, slot->slot_id, cand->dci);
+    if (io_locked)
+        mutex_unlock(&ctrl->io_lock);
     if (prep_rc != 0) {
         log_warn("[xhci-hid] slot=%u iface=%u dci=%u intr_in prepare failed rc=%d\n",
                  (unsigned)slot->slot_id, (unsigned)cand->iface, (unsigned)cand->dci,
@@ -773,7 +808,11 @@ static struct usb_driver s_xhci_hid_usb_driver = {
 };
 
 static void xhci_hid_commit_group(struct xhci_controller *ctrl, struct xhci_slot *slot,
-                                  uint8_t root_port, const enum xhci_hid_kind *kinds,
+                                  uint8_t root_port,
+                                  uint8_t chain_len,
+                                  const uint8_t *chain_hub_slots,
+                                  const uint8_t *chain_hub_ports,
+                                  const enum xhci_hid_kind *kinds,
                                   const struct xhci_hid_candidate *const *cands,
                                   unsigned ncand, bool with_udm)
 {
@@ -781,6 +820,7 @@ static void xhci_hid_commit_group(struct xhci_controller *ctrl, struct xhci_slot
     uint8_t dev = ctrl->pdev ? ctrl->pdev->slot : 0;
     uint8_t fn = ctrl->pdev ? ctrl->pdev->fn : 0;
 
+    bool svc_locked = xhci_hid_service_lock();
     for (unsigned i = 0; i < ncand; i++) {
         enum xhci_hid_kind k = kinds[i];
         struct xhci_hid_dev *hd = &s_hid_devs[k];
@@ -800,6 +840,11 @@ static void xhci_hid_commit_group(struct xhci_controller *ctrl, struct xhci_slot
         hd->parent_slot = slot->loc.parent_slot;
         hd->parent_port = slot->loc.parent_port;
         hd->route = slot->loc.route;
+        hd->chain_len = chain_len;
+        for (uint8_t lvl = 0; lvl < chain_len && lvl < XHCI_HID_MAX_HUB_DEPTH; lvl++) {
+            hd->chain_hub_slot[lvl] = chain_hub_slots[lvl];
+            hd->chain_hub_port[lvl] = chain_hub_ports[lvl];
+        }
         hd->udev = with_udm ? &s_usb_ifaces[k] : NULL;
         hd->gen = ++s_hid_active_gen[k];
         s_kind_bound[k] = true;
@@ -813,6 +858,31 @@ static void xhci_hid_commit_group(struct xhci_controller *ctrl, struct xhci_slot
     }
 
     xhci_hid_register_ctrl_state(ctrl);
+    xhci_hid_service_unlock(svc_locked);
+}
+
+static void xhci_hid_rollback_monitors(struct xhci_controller *ctrl,
+                                       struct xhci_hid_hub_mon **created_mons,
+                                       unsigned created_cnt)
+{
+    if (created_cnt == 0)
+        return;
+    bool svc_locked = xhci_hid_service_lock();
+    bool io_locked = false;
+    if (ctrl->io_lock_init && xhci_hid_can_lock()) {
+        mutex_lock(&ctrl->io_lock);
+        io_locked = true;
+    }
+    for (unsigned m = 0; m < created_cnt; m++) {
+        struct xhci_hid_hub_mon *mon = created_mons[m];
+        if (!mon)
+            continue;
+        xhci_intr_in_retire_locked(ctrl, mon->hub_slot, mon->hub_dci);
+        mon->active = false;
+    }
+    if (io_locked)
+        mutex_unlock(&ctrl->io_lock);
+    xhci_hid_service_unlock(svc_locked);
 }
 
 static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *slot)
@@ -822,26 +892,42 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
     if (slot->msc_iface.active ||
         (slot->iface.active && slot->iface.class_code == 0x08U))
         return -EBUSY;
-    if (slot->loc.depth > 1U)
+    if (slot->loc.depth > XHCI_HID_MAX_HUB_DEPTH)
         return -ENOTSUP;
 
     uint8_t root_port = slot->loc.root_port ? slot->loc.root_port : slot->port_num;
     if (!xhci_hid_root_port_ok(ctrl, root_port))
         return -ENODEV;
 
-    struct xhci_slot *hub = NULL;
-    if (slot->loc.depth == 1U) {
-        uint8_t pslot = slot->loc.parent_slot;
-        if (!xhci_hid_slot_usable(ctrl, pslot))
-            return -ENODEV;
-        hub = ctrl->slots[pslot];
-        if (!hub->is_hub || hub->hub_ss || hub->hub_nports == 0 ||
-            slot->loc.parent_port < 1 || slot->loc.parent_port > hub->hub_nports)
-            return -ENOTSUP;
-        if (!xhci_hid_ring_valid(hub, hub->hub_status_dci, XHCI_HID_MON_BUF_CAP))
-            return -EINVAL;
-        uint16_t min_mon_bytes = (uint16_t)((hub->hub_nports + 1U + 7U) / 8U);
-        if (hub->ep_rings[hub->hub_status_dci]->max_packet_size < min_mon_bytes)
+    /* Validate full ancestor Hub chain (depth 1..5) fail-closed before touching hardware */
+    uint8_t chain_len = 0;
+    uint8_t chain_hub_slots[XHCI_HID_MAX_HUB_DEPTH];
+    uint8_t chain_hub_ports[XHCI_HID_MAX_HUB_DEPTH];
+    struct xhci_slot *chain_hubs[XHCI_HID_MAX_HUB_DEPTH];
+
+    if (slot->loc.depth > 0U) {
+        const struct xhci_slot *cur = slot;
+        for (uint8_t lvl = 0; lvl < slot->loc.depth; lvl++) {
+            uint8_t pslot = cur->loc.parent_slot;
+            uint8_t pport = cur->loc.parent_port;
+            if (!xhci_hid_slot_usable(ctrl, pslot))
+                return -ENODEV;
+            struct xhci_slot *hub = ctrl->slots[pslot];
+            if (!hub->is_hub || hub->hub_nports == 0 ||
+                pport < 1 || pport > hub->hub_nports)
+                return -ENOTSUP;
+            if (!xhci_hid_ring_valid(hub, hub->hub_status_dci, XHCI_HID_MON_BUF_CAP))
+                return -EINVAL;
+            uint16_t min_mon_bytes = (uint16_t)((hub->hub_nports + 1U + 7U) / 8U);
+            if (hub->ep_rings[hub->hub_status_dci]->max_packet_size < min_mon_bytes)
+                return -EINVAL;
+            chain_hub_slots[lvl] = pslot;
+            chain_hub_ports[lvl] = pport;
+            chain_hubs[lvl] = hub;
+            chain_len++;
+            cur = hub;
+        }
+        if (cur->loc.depth != 0U)
             return -EINVAL;
     }
 
@@ -850,12 +936,14 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
     const struct xhci_hid_candidate *cands[XHCI_HID_KINDS];
     unsigned ncand = 0;
 
+    bool svc_locked = xhci_hid_service_lock();
     for (unsigned k = 0; k < XHCI_HID_KINDS; k++) {
         if (s_kind_bound[k])
             continue;
         if (!slot->hid_candidates[k].valid)
             continue;
         if (!xhci_hid_ring_valid(slot, slot->hid_candidates[k].dci, XHCI_HID_REPORT_BUF_CAP)) {
+            xhci_hid_service_unlock(svc_locked);
             log_warn("[xhci-hid] slot=%u iface=%u dci=%u kind=%s invalid ring, skipping slot\n",
                      (unsigned)slot->slot_id, (unsigned)slot->hid_candidates[k].iface,
                      (unsigned)slot->hid_candidates[k].dci,
@@ -866,27 +954,40 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
         cands[ncand] = &slot->hid_candidates[k];
         ncand++;
     }
+    xhci_hid_service_unlock(svc_locked);
 
     if (ncand == 0)
         return 0;
 
-    /* Prepare Hub monitor if needed (reuse existing monitor for same Hub) */
-    struct xhci_hid_hub_mon *mon = NULL;
-    bool mon_created = false;
-    if (slot->loc.depth == 1U) {
-        mon = xhci_hid_find_monitor(ctrl, hub->slot_id);
-        if (!mon) {
-            for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+    /* Prepare Hub monitors along the entire ancestor chain (reusing active ones) */
+    struct xhci_hid_hub_mon *created_mons[XHCI_HID_MAX_HUB_DEPTH];
+    unsigned created_mon_cnt = 0;
+    if (chain_len > 0) {
+        svc_locked = xhci_hid_service_lock();
+        bool io_locked = false;
+        if (ctrl->io_lock_init && xhci_hid_can_lock()) {
+            mutex_lock(&ctrl->io_lock);
+            io_locked = true;
+        }
+        int mon_rc = 0;
+        for (uint8_t lvl = 0; lvl < chain_len; lvl++) {
+            struct xhci_slot *hub = chain_hubs[lvl];
+            struct xhci_hid_hub_mon *mon = xhci_hid_find_monitor(ctrl, hub->slot_id);
+            if (mon)
+                continue;
+            for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
                 if (!s_hub_monitors[i].active) {
                     mon = &s_hub_monitors[i];
                     break;
                 }
             }
-            if (!mon)
-                return -ENOSPC;
-            int rc = xhci_intr_in_prepare_locked(ctrl, hub->slot_id, hub->hub_status_dci);
-            if (rc != 0)
-                return rc;
+            if (!mon) {
+                mon_rc = -ENOSPC;
+                break;
+            }
+            mon_rc = xhci_intr_in_prepare_locked(ctrl, hub->slot_id, hub->hub_status_dci);
+            if (mon_rc != 0)
+                break;
             memset(mon, 0, sizeof(*mon));
             mon->active = true;
             mon->ctrl = ctrl;
@@ -894,8 +995,19 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
             mon->hub_dci = hub->hub_status_dci;
             mon->root_port = root_port;
             mon->nports = hub->hub_nports;
-            mon_created = true;
+            created_mons[created_mon_cnt++] = mon;
         }
+        if (mon_rc != 0) {
+            for (unsigned m = 0; m < created_mon_cnt; m++) {
+                xhci_intr_in_retire_locked(ctrl, created_mons[m]->hub_slot, created_mons[m]->hub_dci);
+                created_mons[m]->active = false;
+            }
+        }
+        if (io_locked)
+            mutex_unlock(&ctrl->io_lock);
+        xhci_hid_service_unlock(svc_locked);
+        if (mon_rc != 0)
+            return mon_rc;
     }
 
     /* Register UDM USB interface objects for all candidates before touching hardware */
@@ -941,17 +1053,23 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
         unsigned prepared = 0;
         for (unsigned i = 0; i < ncand; i++) {
             if (xhci_hid_prepare_one(ctrl, slot, cands[i]) != 0) {
+                bool io_locked = false;
+                if (ctrl->io_lock_init && xhci_hid_can_lock()) {
+                    mutex_lock(&ctrl->io_lock);
+                    io_locked = true;
+                }
                 for (unsigned j = 0; j < prepared; j++)
                     xhci_intr_in_retire_locked(ctrl, slot->slot_id, cands[j]->dci);
-                if (mon_created && mon) {
-                    xhci_intr_in_retire_locked(ctrl, mon->hub_slot, mon->hub_dci);
-                    mon->active = false;
-                }
+                if (io_locked)
+                    mutex_unlock(&ctrl->io_lock);
+                xhci_hid_rollback_monitors(ctrl, created_mons, created_mon_cnt);
                 return -EIO;
             }
             prepared++;
         }
-        xhci_hid_commit_group(ctrl, slot, root_port, kinds, cands, ncand, false);
+        xhci_hid_commit_group(ctrl, slot, root_port, chain_len,
+                              chain_hub_slots, chain_hub_ports,
+                              kinds, cands, ncand, false);
         return 0;
     }
 
@@ -970,22 +1088,104 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
         }
     }
 
-    xhci_hid_commit_group(ctrl, slot, root_port, kinds, cands, ncand, true);
+    xhci_hid_commit_group(ctrl, slot, root_port, chain_len,
+                          chain_hub_slots, chain_hub_ports,
+                          kinds, cands, ncand, true);
     return 0;
 
 fail_rollback:
-    for (unsigned i = 0; i < ncand; i++) {
-        enum xhci_hid_kind k = kinds[i];
-        if (s_usb_ctxs[k].prepared) {
-            xhci_intr_in_retire_locked(ctrl, slot->slot_id, cands[i]->dci);
+    {
+        bool io_locked = false;
+        if (ctrl->io_lock_init && xhci_hid_can_lock()) {
+            mutex_lock(&ctrl->io_lock);
+            io_locked = true;
         }
-        usb_interface_unregister(&s_usb_ifaces[k]);
+        for (unsigned i = 0; i < ncand; i++) {
+            enum xhci_hid_kind k = kinds[i];
+            if (s_usb_ctxs[k].prepared) {
+                xhci_intr_in_retire_locked(ctrl, slot->slot_id, cands[i]->dci);
+            }
+        }
+        if (io_locked)
+            mutex_unlock(&ctrl->io_lock);
     }
-    if (mon_created && mon) {
-        xhci_intr_in_retire_locked(ctrl, mon->hub_slot, mon->hub_dci);
-        mon->active = false;
+    for (unsigned i = 0; i < ncand; i++) {
+        usb_interface_unregister(&s_usb_ifaces[kinds[i]]);
     }
+    xhci_hid_rollback_monitors(ctrl, created_mons, created_mon_cnt);
     return -EIO;
+}
+
+void xhci_hid_detach_slot(struct xhci_controller *ctrl, uint8_t slot_id,
+                          const char *reason)
+{
+    if (!ctrl || slot_id < 1 || slot_id > XHCI_MAX_MANAGED_SLOTS)
+        return;
+
+    struct xhci_hid_dev *pending_rel[XHCI_HID_KINDS];
+    unsigned pending_rel_cnt = 0;
+
+    bool svc_locked = xhci_hid_service_lock();
+    bool io_locked = false;
+    if (ctrl->io_lock_init && xhci_hid_can_lock()) {
+        mutex_lock(&ctrl->io_lock);
+        io_locked = true;
+    }
+
+    for (unsigned i = 0; i < XHCI_HID_MAX_HUB_MONITORS; i++) {
+        if (s_hub_monitors[i].active &&
+            s_hub_monitors[i].ctrl == ctrl &&
+            s_hub_monitors[i].hub_slot == slot_id) {
+            xhci_hid_retire_hub_locked(&s_hub_monitors[i],
+                                       reason ? reason : "slot-detach",
+                                       pending_rel, &pending_rel_cnt);
+        }
+    }
+
+    for (unsigned i = 0; i < XHCI_HID_KINDS; i++) {
+        if (s_hid_devs[i].active &&
+            s_hid_devs[i].ctrl == ctrl &&
+            s_hid_devs[i].slot_id == slot_id) {
+            xhci_hid_retire_dev_locked(&s_hid_devs[i],
+                                       reason ? reason : "slot-detach",
+                                       pending_rel, &pending_rel_cnt);
+        }
+    }
+
+    if (io_locked)
+        mutex_unlock(&ctrl->io_lock);
+    xhci_hid_service_unlock(svc_locked);
+
+    xhci_hid_emit_pending_releases(pending_rel, pending_rel_cnt);
+    xhci_hid_drain_pending_unplugs();
+}
+
+int xhci_hid_attach_slot(struct xhci_controller *ctrl, uint8_t slot_id)
+{
+    if (!ctrl || slot_id < 1 || slot_id > XHCI_MAX_MANAGED_SLOTS)
+        return -EINVAL;
+
+    if (!s_hid_lock_inited) {
+        mutex_init(&s_hid_service_lock);
+        s_hid_lock_inited = true;
+    }
+
+    if (!s_usb_drv_registered) {
+        int drc = usb_register_driver(&s_xhci_hid_usb_driver);
+        if (drc != 0 && drc != -EEXIST)
+            return drc;
+        s_usb_drv_registered = true;
+    }
+
+    /* Ensure any recently retired HID interface has completed UDM hot-unplug
+     * and cleared s_kind_bound[k] before attempting to rebind. */
+    xhci_hid_drain_pending_unplugs();
+
+    struct xhci_slot *slot = ctrl->slots[slot_id];
+    if (!slot)
+        return -ENODEV;
+
+    return xhci_hid_bind_slot(ctrl, slot);
 }
 
 static int xhci_hid_init(void)
