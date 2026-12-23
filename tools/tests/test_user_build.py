@@ -166,9 +166,12 @@ class UserBuildTest(unittest.TestCase):
         wrapper = self.root / 'root.mk'
         wrapper.write_text(f'OS01_ROOT := {self.root}\nPROFILE_CAPABILITIES := rootfs\nPROFILE := fixture\nBUILD_DIR := {self.root}/build\nUSER_ARTIFACT_DIR := {artifacts}\nKERNEL_ARTIFACT := {self.root}/kernel.bin\nINITTAB_FILE := {self.root}/inittab\ninclude {self.user}/apps.mk\nUSER_ARTIFACTS := $(addprefix $(USER_ARTIFACT_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))\ninclude {ROOT}/mk/components/image.mk\n.PHONY: FORCE\nFORCE:\n')
         manifest = self.root / 'build/image/rootfs.manifest'
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k not in ('MAKEFLAGS', 'MFLAGS', 'GNUMAKEFLAGS')}
         def stage():
             result = subprocess.run(['make', '-f', str(wrapper), str(manifest)],
-                                    cwd=self.root, text=True, stdout=subprocess.PIPE,
+                                    cwd=self.root, env=clean_env, text=True,
+                                    stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT)
             self.assertEqual(result.returncode, 0, result.stdout)
         stage()

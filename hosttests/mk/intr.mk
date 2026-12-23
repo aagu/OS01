@@ -695,7 +695,7 @@ $(TEST_BLD)/test_trace_symbols.elf: $(TEST_BLD)/test_trace_symbols.o \
 	$(HOST_CC) -o $@ $(TEST_BLD)/test_trace_symbols.o $(TEST_BLD)/trace_symbols_production.o
 
 # x86_64 unwind #PF fixup production tests (Task 2 & 3)
-X86_UNWIND_HOST_CFLAGS := -g -O0 -Wall -Wextra -Wno-unused-parameter -DOS01_HOST_TEST \
+X86_UNWIND_HOST_CFLAGS := -g -O0 -Wall -Wextra -Wno-unused-parameter -DOS01_HOST_TEST -MMD -MP \
                           -I$(TEST_INC) $(KERNEL_INC) \
                           -idirafter $(TESTS_DIR)/libc/include
 
