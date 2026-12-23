@@ -523,6 +523,9 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "memfd_create",
     ],
     "sys/param.h": [],
+    "sys/pledge.h": [
+        "os01_pledge",
+    ],
     "sys/prctl.h": [
         "prctl",
     ],

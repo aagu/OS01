@@ -124,6 +124,7 @@
 #define SYS_tgkill        97   // tgkill(int tgid, int tid, int sig)
 #define SYS_kqueue        98   // kqueue()
 #define SYS_kevent        99   // kevent(kq, changelist, nchanges, eventlist, nevents, timeout)
+#define SYS_pledge        100  // os01_pledge(allow_mask, flags)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002

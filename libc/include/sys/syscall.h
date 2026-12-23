@@ -111,6 +111,7 @@
 #define SYS_tgkill        97   // tgkill(int tgid, int tid, int sig)
 #define SYS_kqueue        98   // kqueue()
 #define SYS_kevent        99   // kevent(kq, changelist, nchanges, eventlist, nevents, timeout)
+#define SYS_pledge        100  // os01_pledge(allow_mask, flags)
 
 // Compile-time cross-check: libc SYS_* values must mirror kernel/include/uapi/syscall.h.
 // If the kernel side changes these numbers, update this assertion or libc will
@@ -139,6 +140,7 @@ _Static_assert(SYS_sched_yield == 96, "SYS_sched_yield drift vs kernel/include/u
 _Static_assert(SYS_tgkill == 97, "SYS_tgkill drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_kqueue == 98, "SYS_kqueue drift vs kernel/include/uapi/syscall.h");
 _Static_assert(SYS_kevent == 99, "SYS_kevent drift vs kernel/include/uapi/syscall.h");
+_Static_assert(SYS_pledge == 100, "SYS_pledge drift vs kernel/include/uapi/syscall.h");
 
 // ── Generic syscall helper ─────────────────────────────────
 // The declarations below are given C language linkage so a C++ consumer
