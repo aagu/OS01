@@ -199,8 +199,12 @@ static void reseed(void)
              * through ChaCha20 produces a deterministic but already-strong
              * output. This matches AAGU-2's "ChaCha20 over weak input keeps
              * pool secure if initial seed was strong" guarantee. */
-            log_warn("CSPRNG: reseed got NONE; pool stays STRONG-ready "
-                     "(initial seed still secure)\n");
+            static bool warned_reseed_none = false;
+            if (!warned_reseed_none) {
+                warned_reseed_none = true;
+                log_warn("CSPRNG: reseed got NONE; pool stays STRONG-ready "
+                         "(initial seed still secure)\n");
+            }
             pool_bytes_since_reseed = 0;
             return;
         }

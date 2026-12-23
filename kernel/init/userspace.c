@@ -57,7 +57,16 @@ void kernel_start_userspace(void)
     init_mm_setup();
     sched_boot_publish_idle();
 
-    // 3. Stdio setup
+    // 3. Seed init pgrp/session before stdio opens /dev/tty so dev_tty->fg_pgrp
+    //    is initialized to 1 (otherwise Ctrl-C silently drops SIGINT as pg=0).
+    init_task_union.task.pgrp = 1;
+    init_task_union.task.session = 1;
+    if (current) {
+        current->pgrp = 1;
+        current->session = 1;
+    }
+
+    // 4. Stdio setup
     const char *failed_comp = NULL;
     int stdio_rc = sched_boot_prepare_stdio(&init_task_union.task, &failed_comp);
     if (stdio_rc != 0) {
@@ -65,13 +74,11 @@ void kernel_start_userspace(void)
     }
     boot3_test_sentinel("stdio-ready");
 
-    // 4. End VFS bootstrap & emit marker
+    // 5. End VFS bootstrap & emit marker
     vfs_end_bootstrap();
     log_info("[boot-5] vfs-runtime\n");
 
-    // 5. Spawn user task init
-    init_task_union.task.pgrp = 1;
-    init_task_union.task.session = 1;
+    // 6. Spawn user task init
     boot3_test_spawn_enter();
     boot5_test_arm();
     int64_t init_pid = spawn_user_task(boot3_test_init_path(), NULL);
