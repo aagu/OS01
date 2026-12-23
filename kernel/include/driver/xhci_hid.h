@@ -43,6 +43,9 @@ bool xhci_hid_has_bound_devices(void);
 bool xhci_hid_has_pending_unplug(void);
 int arch_usb_hid_start_worker(void);
 void xhci_hid_detach_controller(struct xhci_controller *ctrl);
+void xhci_hid_detach_slot(struct xhci_controller *ctrl, uint8_t slot_id,
+                          const char *reason);
+int xhci_hid_attach_slot(struct xhci_controller *ctrl, uint8_t slot_id);
 void xhci_hid_service_once(uint64_t now_ns);
 
 #endif /* _KERNEL_DRIVER_XHCI_HID_H */
