@@ -725,7 +725,7 @@ def parse_map_shared_evidence(text):
 
 
 def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False,
-                 gic_version=2, *, testchan_log=None, pvpanic=False):
+                 gic_version=2, *, snapshot=False, testchan_log=None, pvpanic=False):
     cmd = build_qemu_aarch64(
         qemu=qemu_bin,
         firmware=firmware,
@@ -733,6 +733,7 @@ def qemu_command(qemu_bin, cpus, image, firmware, dtb, writable=False,
         cpus=cpus,
         dtb=str(dtb),
         memory=MEMORY_MB,
+        snapshot=snapshot,
         testchan_log=testchan_log,
         pvpanic=pvpanic,
     )
@@ -795,6 +796,7 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
     command = qemu_command(
         args.qemu, cpus, args.image, args.firmware, dtb,
         gic_version=getattr(args, "gic_version", 2),
+        snapshot=(args.case == "dynamic-smp-product"),
         testchan_log=str(testchan_log),
         pvpanic=True,
     )
@@ -1100,6 +1102,7 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
     command = qemu_command(
         args.qemu, cpus, args.image, args.firmware, dtb,
         gic_version=getattr(args, "gic_version", 2),
+        snapshot=(args.case == "dynamic-smp-product"),
         testchan_log=str(testchan_log),
         pvpanic=True,
     )

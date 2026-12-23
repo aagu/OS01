@@ -612,9 +612,11 @@ ifneq ($(filter 1,$(OS01_SYSTEST) $(KERNEL_SELFTEST)),)
 $(error ERROR: test-syscall-repeat requires normal init and KERNEL_SELFTEST=0)
 endif
 endif
-test-syscall-repeat: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(NORMAL_IMAGE) $(OVMF_FIRMWARE))
+TEST_SYSTEST_REPEAT_IMAGE := $(IMAGE_SET_ROOT)/test-suite/disk.img
+test-syscall-repeat: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	$(call require_capability,x86-qemu)
-	python3 qemutests/x86_64_systest_repeat.py --disk "$(NORMAL_IMAGE)" \
+	$(MAKE) --no-print-directory IMAGE_SET=test-suite image
+	python3 qemutests/x86_64_systest_repeat.py --disk "$(TEST_SYSTEST_REPEAT_IMAGE)" \
 	  --firmware "$(OVMF_FIRMWARE)" --qemu "$(QEMU_BIN)" --memory "$(MEMORY)" \
 	  --smp "$(SMP)" --timeout 180 \
 	  --build-dir "$(abspath $(BUILD_DIR))" --profile "$(PROFILE)"
