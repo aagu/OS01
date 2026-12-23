@@ -158,6 +158,7 @@ $(RUNTIME_PROBE_ELF): $(RUNTIME_PROBE_OBJ) $(CRT0_OBJ) $(LINKER_SCRIPT) $(USER_L
 -include $(RUNTIME_PROBE_OBJ:.o=.d)
 
 ASLR_B_EXEC_ELF :=
+LINUX_SMOKE_ELF :=
 ifeq ($(OS01_SYSTEST),1)
 ifneq ($(USER_ARCH),aarch64)
 ASLR_B_EXEC_ELF := $(BUILD_DIR)/aslr_b_exec.elf
@@ -168,6 +169,20 @@ $(ASLR_B_EXEC_OBJ): systest/fixtures/aslr_b_exec.S $(USER_COMPILE_KEY)
 $(ASLR_B_EXEC_ELF): $(ASLR_B_EXEC_OBJ) $(OS01_ROOT)/libc/arch/x86_64/user.ld
 	@mkdir -p $(dir $@)
 	$(TARGET_LD) -m elf_x86_64 -static -T $(OS01_ROOT)/libc/arch/x86_64/user.ld -o $@ $<
+	$(OBJ_CPY) --strip-debug $@
+
+LINUX_SMOKE_ELF := $(BUILD_DIR)/linux_smoke.elf
+LINUX_SMOKE_S_OBJ := $(OBJ_DIR)/systest/fixtures/linux_smoke_s.o
+LINUX_SMOKE_C_OBJ := $(OBJ_DIR)/systest/fixtures/linux_smoke_c.o
+$(LINUX_SMOKE_S_OBJ): systest/fixtures/linux_smoke.S $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) --target=x86_64-unknown-none -ffreestanding -fno-pic -fno-pie -c $< -o $@
+$(LINUX_SMOKE_C_OBJ): systest/fixtures/linux_smoke.c $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) --target=x86_64-unknown-none -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone -fno-pic -fno-pie -O2 -Wall -Wextra -c $< -o $@
+$(LINUX_SMOKE_ELF): $(LINUX_SMOKE_S_OBJ) $(LINUX_SMOKE_C_OBJ) systest/fixtures/linux_smoke.ld
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m elf_x86_64 -static -T systest/fixtures/linux_smoke.ld -o $@ $(LINUX_SMOKE_S_OBJ) $(LINUX_SMOKE_C_OBJ)
 	$(OBJ_CPY) --strip-debug $@
 endif
 endif
@@ -521,7 +536,7 @@ $(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3
 endif
 
 .PHONY: all clean
-all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(PTLS_FIXTURES) \
+all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(LINUX_SMOKE_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
      $(T3_FIXTURES) $(T3B_FIXTURES) $(INTERP_RUNTIME_ELF) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
