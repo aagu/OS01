@@ -14,7 +14,13 @@
 #include <driver/xhci.h>
 #include <driver/xhci_hub.h>
 #include <driver/xhci_hid.h>
+#include <driver/xhci_msc.h>
 #include <driver/usb_devfs.h>
+
+extern int xhci_msc_attach_slot(struct xhci_controller *ctrl, uint8_t slot_id,
+                                bool publish_runtime) __attribute__((weak));
+extern void xhci_msc_detach_slot(struct xhci_controller *ctrl,
+                                 uint8_t slot_id) __attribute__((weak));
 #include <errno.h>
 #include <log/log.h>
 #include <stdbool.h>
@@ -131,12 +137,14 @@ static void xhci_hotplug_publish_new_slots(struct xhci_controller *ctrl,
         }
     }
 
-    /* Dynamically bind Boot HID interfaces on newly enumerated slots */
+    /* Dynamically bind Boot HID and Mass Storage interfaces on newly enumerated slots */
     for (uint8_t i = 0; i < new_cnt; i++) {
         uint8_t sid = new_slots[i];
         if (sid < 1 || sid > XHCI_MAX_MANAGED_SLOTS)
             continue;
         (void)xhci_hid_attach_slot(ctrl, sid);
+        if (xhci_msc_attach_slot)
+            (void)xhci_msc_attach_slot(ctrl, sid, true);
     }
 }
 
@@ -161,9 +169,11 @@ static __attribute__((noinline)) uint8_t xhci_hotplug_detach_subtree(struct xhci
     if (victim_cnt == 0)
         return 0;
 
-    /* 1. Detach HID bindings bottom-up (outside ctrl->io_lock to preserve lock DAG). */
+    /* 1. Detach HID and MSC bindings bottom-up (outside ctrl->io_lock to preserve lock DAG). */
     for (uint8_t i = 0; i < victim_cnt; i++) {
         xhci_hid_detach_slot(ctrl, victims[i], reason);
+        if (xhci_msc_detach_slot)
+            xhci_msc_detach_slot(ctrl, victims[i]);
     }
 
     /* 2. Reclaim xHCI slots bottom-up (children disabled/freed before parent Hub). */
@@ -227,6 +237,8 @@ static __attribute__((noinline)) void xhci_hotplug_handle_port(struct xhci_contr
     if (need_reclaim && victim_cnt > 0) {
         for (uint8_t i = 0; i < victim_cnt; i++) {
             xhci_hid_detach_slot(ctrl, victims[i], "root-port-detach");
+            if (xhci_msc_detach_slot)
+                xhci_msc_detach_slot(ctrl, victims[i]);
         }
 
         uint8_t reclaimed[XHCI_MAX_MANAGED_SLOTS];

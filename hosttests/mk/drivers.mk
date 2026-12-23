@@ -547,6 +547,8 @@ $(TEST_BLD)/q8bx_xhci_msc_production.o: $(TESTS_DIR)/kernel/driver/xhci_msc.c
 	  -Dxhci_speed_class=q8bx_xhci_speed_class \
 	  -Dxhci_stop=q8bx_xhci_stop \
 	  -Dxhci_msc_probe_controller=q8bx_xhci_msc_probe_controller \
+	  -Dxhci_msc_attach_slot=q8bx_xhci_msc_attach_slot \
+	  -Dxhci_msc_detach_slot=q8bx_xhci_msc_detach_slot \
 	  -Dxhci_msc__test_register=q8bx_xhci_msc__test_register \
 	  -c $< -o $@
 

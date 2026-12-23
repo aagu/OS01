@@ -39,6 +39,7 @@ struct usb_msc_dev {
     uint32_t cache_count;
     bool cache_valid;
     bool no_sync_cache;  /* SYNCHRONIZE CACHE reported INVALID OPCODE/FIELD */
+    bool detached;       /* set atomically on hot-unplug before unregister */
 };
 
 static uint32_t get_be32(const uint8_t *p)
@@ -266,6 +267,9 @@ static int usb_msc_read(block_device_t *dev, uint64_t lba, uint32_t count, void 
         return -EINVAL;
 
     struct usb_msc_dev *m = dev->private_data;
+    if (__atomic_load_n(&m->detached, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&m->bot.dead, __ATOMIC_ACQUIRE))
+        return -EIO;
     if (lba >= m->sector_count || (uint64_t)count > m->sector_count - lba)
         return -EINVAL;
 
@@ -274,6 +278,11 @@ static int usb_msc_read(block_device_t *dev, uint64_t lba, uint32_t count, void 
         mutex_lock(&m->lock);
 
     int rc = 0;
+    if (__atomic_load_n(&m->detached, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&m->bot.dead, __ATOMIC_ACQUIRE)) {
+        rc = -EIO;
+        goto out;
+    }
     uint8_t *dst = buf;
 
     if (count == 1) {
@@ -330,6 +339,9 @@ static int usb_msc_write(block_device_t *dev, uint64_t lba, uint32_t count, cons
         return -EINVAL;
 
     struct usb_msc_dev *m = dev->private_data;
+    if (__atomic_load_n(&m->detached, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&m->bot.dead, __ATOMIC_ACQUIRE))
+        return -EIO;
     if (lba >= m->sector_count || (uint64_t)count > m->sector_count - lba)
         return -EINVAL;
 
@@ -338,6 +350,11 @@ static int usb_msc_write(block_device_t *dev, uint64_t lba, uint32_t count, cons
         mutex_lock(&m->lock);
 
     int rc = 0;
+    if (__atomic_load_n(&m->detached, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&m->bot.dead, __ATOMIC_ACQUIRE)) {
+        rc = -EIO;
+        goto out;
+    }
     const uint8_t *src = buf;
     uint64_t cur_lba = lba;
     uint32_t rem = count;
@@ -420,11 +437,19 @@ static int usb_msc_flush(block_device_t *dev)
         return -EINVAL;
 
     struct usb_msc_dev *m = dev->private_data;
+    if (__atomic_load_n(&m->detached, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&m->bot.dead, __ATOMIC_ACQUIRE))
+        return -EIO;
     bool locked = vfs_sched_ready();
     if (locked)
         mutex_lock(&m->lock);
 
     int rc = 0;
+    if (__atomic_load_n(&m->detached, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&m->bot.dead, __ATOMIC_ACQUIRE)) {
+        rc = -EIO;
+        goto out;
+    }
     if (m->no_sync_cache)
         goto out;
 
@@ -466,10 +491,24 @@ out:
     return rc;
 }
 
+static void msc_free_dev(struct usb_msc_dev *m);
+
+static void usb_msc_release(block_device_t *dev)
+{
+    if (!dev || !dev->private_data)
+        return;
+    struct usb_msc_dev *m = dev->private_data;
+    dev->private_data = NULL;
+    if (m->bot.transport.release)
+        m->bot.transport.release(m->bot.transport.ctx);
+    msc_free_dev(m);
+}
+
 static const struct block_device_ops usb_msc_ops = {
     .read = usb_msc_read,
     .write = usb_msc_write,
     .flush = usb_msc_flush,
+    .release = usb_msc_release,
 };
 
 static void msc_free_dev(struct usb_msc_dev *m)
@@ -563,4 +602,16 @@ int usb_msc_probe(const struct usb_msc_transport *transport,
     log_info("usb_msc: %s: %lu sectors, 512-byte blocks (%s %s %s)\n",
              name, (unsigned long)m->sector_count, vendor, product, rev);
     return 0;
+}
+
+void usb_msc_disconnect(block_device_t *bdev)
+{
+    if (!bdev)
+        return;
+    struct usb_msc_dev *m = bdev->private_data;
+    if (m) {
+        __atomic_store_n(&m->detached, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&m->bot.dead, true, __ATOMIC_RELEASE);
+    }
+    (void)block_device_unregister(bdev);
 }
