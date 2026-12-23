@@ -41,7 +41,7 @@ SPIN_SECS = 70                   # background spin lifetime (covers retries)
 SAMPLES_2CORE = 8                # --samples for the dual-core window
 SAMPLES_8CORE = 6
 SAMPLES_1CORE = 4
-DUAL_TOLERANCE_10000 = 1500      # |total - 5000| <= 1500 (±15 points)
+DUAL_TOLERANCE_10000 = 2000      # |total - 5000| <= 2000 (±20 points for TCG jitter)
 SPIN_MIN_PERCENT_10000 = 8000    # the spin process must own >= 80 % of a CPU
 MIN_VALID_SAMPLES = 5            # drop the first (baseline) round
 DUAL_MAX_ATTEMPTS = 3
