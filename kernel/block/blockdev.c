@@ -544,6 +544,23 @@ block_device_t *block_device_get(int index)
     return found;
 }
 
+block_device_t *block_device_find_by_name(const char *name)
+{
+    if (!name || name[0] == '\0')
+        return NULL;
+
+    uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+    for (list_t *n = list_next(&g_registry); n && n != &g_registry; n = list_next(n)) {
+        struct block_device_entry *e = container_of(n, struct block_device_entry, node);
+        if (strcmp(e->dev.name, name) == 0 && e->dev.present) {
+            spin_unlock_irqrestore(&g_registry_lock, flags);
+            return &e->dev;
+        }
+    }
+    spin_unlock_irqrestore(&g_registry_lock, flags);
+    return NULL;
+}
+
 int block_device_count(void)
 {
     uint64_t flags = spin_lock_irqsave(&g_registry_lock);

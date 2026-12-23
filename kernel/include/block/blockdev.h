@@ -117,6 +117,9 @@ int block_device_flush(block_device_t *dev);
 // unregister is appended at the end of that order.
 block_device_t *block_device_get(int index);
 
+// Find a currently registered, present block device by name (e.g. "usba1").
+block_device_t *block_device_find_by_name(const char *name);
+
 // Number of currently registered block devices.
 int block_device_count(void);
 

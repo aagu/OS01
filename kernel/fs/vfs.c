@@ -1,4 +1,5 @@
 #include <fs/vfs.h>
+#include <uapi/mount.h>
 #include <arch/mmu.h>            // ARCH_PAGE_OFFSET (kernel VA lower bound)
 #include <fs/devfs.h>
 #include <fs/ext2.h>
@@ -23,6 +24,9 @@
 #ifdef OS01_HOST_TEST
 void vfs_test_on_active_register(vfs_node_t *node) __attribute__((weak));
 #endif
+extern int bcache_flush_device(struct block_device *dev) __attribute__((weak));
+extern void bcache_drop_device(struct block_device *dev) __attribute__((weak));
+extern int block_device_flush(block_device_t *dev) __attribute__((weak));
 
 // ── Global mount list ─────────────────────────────────────
 static vfs_mount_t *mount_list = NULL;
@@ -99,6 +103,34 @@ static inline bool vfs_is_valid_kptr(const void *p)
 #else
     return (uintptr_t)p >= ARCH_PAGE_OFFSET;
 #endif
+}
+
+static inline bool vfs_node_is_stale(const vfs_node_t *node)
+{
+    if (!node) return false;
+    if (node->node_flags & VFS_NODE_STALE)
+        return true;
+    if (node->mount && vfs_is_valid_kptr(node->mount) &&
+        __atomic_load_n(&node->mount->mnt_state, __ATOMIC_ACQUIRE) == VFS_MNT_FORCED)
+        return true;
+    return false;
+}
+
+static inline bool vfs_mount_is_rdonly(const vfs_mount_t *mp)
+{
+    return mp && vfs_is_valid_kptr(mp) && ((mp->mnt_flags & VFS_MNT_RDONLY) != 0U);
+}
+
+static bool vfs_path_is_under(const char *path, const char *mount_path)
+{
+    if (!path || !mount_path || mount_path[0] != '/')
+        return false;
+    size_t mlen = strlen(mount_path);
+    if (mlen == 1 && mount_path[0] == '/')
+        return path[0] == '/';
+    if (strncmp(path, mount_path, mlen) != 0)
+        return false;
+    return path[mlen] == '\0' || path[mlen] == '/';
 }
 
 // ── Helpers ────────────────────────────────────────────────
@@ -621,8 +653,61 @@ int vfs_unregister_filesystem(const char *name)
     return 0;
 }
 
-int vfs_mount_fs(const char *type_name, const char *path,
-                 block_device_t *dev, void *data)
+static void vfs_destroy_mount(vfs_mount_t *mp)
+{
+    if (!mp) return;
+    const vfs_fs_type_t *fs_type = mp->fs_type;
+    if (fs_type && fs_type->unmount) {
+        fs_type->unmount(mp);
+    }
+    if (mp->root) {
+        vfs_node_t *r = mp->root;
+        mp->root = NULL;
+        r->i_ops = NULL;
+        r->f_ops = NULL;
+        r->parent = NULL;
+        r->mount = NULL;
+        r->fs_data = NULL;
+        if (r->name) {
+            kfree(r->name);
+            r->name = NULL;
+        }
+        kfree(r);
+    }
+    if (mp->path) {
+        kfree((void *)mp->path);
+        mp->path = NULL;
+    }
+    if (fs_type) {
+        vfs_drop_fs_type_usage(fs_type);
+    }
+    kfree(mp);
+}
+
+static void vfs_maybe_destroy_detached_mount(vfs_mount_t *mp)
+{
+    if (!mp || !vfs_is_valid_kptr(mp))
+        return;
+    if (__atomic_load_n(&mp->mnt_state, __ATOMIC_ACQUIRE) == VFS_MNT_LIVE)
+        return;
+
+    bool should_destroy = false;
+    spin_lock(&mp->active_lock);
+    if (!mp->destroying &&
+        mp->active_nodes == NULL &&
+        (!mp->root || __atomic_load_n(&mp->root->refcount, __ATOMIC_ACQUIRE) <= 1U)) {
+        mp->destroying = 1U;
+        should_destroy = true;
+    }
+    spin_unlock(&mp->active_lock);
+
+    if (should_destroy) {
+        vfs_destroy_mount(mp);
+    }
+}
+
+int vfs_mount_fs_flags(const char *type_name, const char *path,
+                       block_device_t *dev, uint32_t mnt_flags, void *data)
 {
     if (!type_name || type_name[0] == '\0' || !path || path[0] != '/') {
         return -EINVAL;
@@ -703,7 +788,7 @@ int vfs_mount_fs(const char *type_name, const char *path,
 
     mp->dev = dev;
     mp->fs_type = fs_type;
-    mp->mnt_flags = fs_type->fs_flags;
+    mp->mnt_flags = fs_type->fs_flags | (mnt_flags & VFS_MNT_RDONLY);
     mp->path = path_copy;
     spin_init(&mp->active_lock);
     mp->active_nodes = NULL;
@@ -767,6 +852,167 @@ int vfs_mount_fs(const char *type_name, const char *path,
     vfs_ns_unlock();
 
     debug_vfs("VFS: mounted '%s' (type %s)\n", path, type_name);
+    return 0;
+}
+
+int vfs_mount_fs(const char *type_name, const char *path,
+                 block_device_t *dev, void *data)
+{
+    return vfs_mount_fs_flags(type_name, path, dev, 0U, data);
+}
+
+int vfs_umount(const char *path, int flags)
+{
+    if (!path || path[0] != '/')
+        return -EINVAL;
+    if ((flags & ~OS01_MNT_SUPPORTED_MASK) != 0)
+        return -EINVAL;
+    if (!vfs_initialized)
+        return -EINVAL;
+
+    char *norm_path = kmalloc(VFS_NAME_MAX);
+    if (!norm_path)
+        return -ENOMEM;
+    if (normalize_vfs_path(path, norm_path) < 0) {
+        kfree(norm_path);
+        return -EINVAL;
+    }
+
+    vfs_ns_lock();
+
+    vfs_mount_t *mp = NULL;
+    rwlock_read_lock(&mount_lock);
+    for (vfs_mount_t *cur = mount_list; cur; cur = cur->next) {
+        if (!vfs_is_valid_kptr(cur))
+            break;
+        if (cur->path && strcmp(cur->path, norm_path) == 0) {
+            mp = cur;
+            break;
+        }
+    }
+    rwlock_read_unlock(&mount_lock);
+
+    if (!mp) {
+        vfs_node_t *probe = vfs_lookup(norm_path);
+        vfs_ns_unlock();
+        kfree(norm_path);
+        if (probe) {
+            vfs_node_put(probe);
+            return -EINVAL;
+        }
+        return -ENOENT;
+    }
+
+    if (mp == root_mount) {
+        vfs_ns_unlock();
+        kfree(norm_path);
+        return -EBUSY;
+    }
+
+    /* Refuse if any child mount is still attached under mp. */
+    bool has_submount = false;
+    rwlock_read_lock(&mount_lock);
+    for (vfs_mount_t *cur = mount_list; cur; cur = cur->next) {
+        if (!vfs_is_valid_kptr(cur))
+            break;
+        if (cur != mp && cur->parent_mount == mp) {
+            has_submount = true;
+            break;
+        }
+    }
+    rwlock_read_unlock(&mount_lock);
+    if (has_submount) {
+        vfs_ns_unlock();
+        kfree(norm_path);
+        return -EBUSY;
+    }
+
+    /* Drop pure dcache references before checking active nodes. */
+    dcache_flush_mount(mp);
+
+    bool force = (flags & MNT_FORCE) != 0;
+    bool detach = (flags & MNT_DETACH) != 0;
+
+    if (!force && !detach) {
+        bool busy = false;
+        spin_lock(&mp->active_lock);
+        if (mp->active_nodes != NULL)
+            busy = true;
+        else if (mp->root && __atomic_load_n(&mp->root->refcount, __ATOMIC_ACQUIRE) > 1U)
+            busy = true;
+        spin_unlock(&mp->active_lock);
+
+        if (!busy && vfs_sched_ready() && current && current->files &&
+            vfs_path_is_under(current->files->cwd, mp->path)) {
+            busy = true;
+        }
+
+        if (busy) {
+            vfs_ns_unlock();
+            kfree(norm_path);
+            return -EBUSY;
+        }
+    }
+
+    /* Flush or drop block device cache before tearing down mount. */
+    if (mp->dev) {
+        if (mp->dev->present) {
+            if (bcache_flush_device)
+                (void)bcache_flush_device(mp->dev);
+            if (block_device_flush)
+                (void)block_device_flush(mp->dev);
+        }
+        if (!mp->dev->present || force) {
+            if (bcache_drop_device)
+                bcache_drop_device(mp->dev);
+        }
+    }
+
+    /* Remove mp from mount_list and detach its mountpoint stub/dir. */
+    rwlock_write_lock(&mount_lock);
+    vfs_mount_t **pp = &mount_list;
+    while (*pp) {
+        if (*pp == mp) {
+            *pp = mp->next;
+            mp->next = NULL;
+            if (mount_count > 0)
+                mount_count--;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    rwlock_write_unlock(&mount_lock);
+
+    vfs_unbind_submount_locked(mp);
+
+    /* Mark detached/forced; poison active nodes on MNT_FORCE so any
+     * lingering open file descriptors fail fast with -EIO. */
+    bool destroy_now = false;
+    spin_lock(&mp->active_lock);
+    __atomic_store_n(&mp->mnt_state,
+                     force ? VFS_MNT_FORCED : VFS_MNT_DETACHED,
+                     __ATOMIC_RELEASE);
+    if (force) {
+        for (vfs_node_t *cur = mp->active_nodes; cur; cur = cur->mnt_active_next) {
+            cur->node_flags |= VFS_NODE_STALE;
+        }
+        if (mp->root)
+            mp->root->node_flags |= VFS_NODE_STALE;
+    }
+    if (!mp->destroying &&
+        mp->active_nodes == NULL &&
+        (!mp->root || __atomic_load_n(&mp->root->refcount, __ATOMIC_ACQUIRE) <= 1U)) {
+        mp->destroying = 1U;
+        destroy_now = true;
+    }
+    spin_unlock(&mp->active_lock);
+
+    vfs_ns_unlock();
+    kfree(norm_path);
+
+    if (destroy_now) {
+        vfs_destroy_mount(mp);
+    }
     return 0;
 }
 
@@ -1503,6 +1749,8 @@ int vfs_lookup_at(int dirfd, const char *path, lookup_flags_t flags,
 // ── Read ──────────────────────────────────────────────────
 int vfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 {
+    if (vfs_node_is_stale(node))
+        return -EIO;
     if (!node || !node->f_ops || !vfs_is_valid_kptr(node->f_ops))
         return -1;
     if (!node->f_ops->read || !vfs_is_valid_kptr(node->f_ops->read))
@@ -1513,6 +1761,10 @@ int vfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 // ── Write ─────────────────────────────────────────────────
 int vfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 {
+    if (vfs_node_is_stale(node))
+        return -EIO;
+    if (node && vfs_mount_is_rdonly(node->mount))
+        return -EROFS;
     if (!node || !node->f_ops || !vfs_is_valid_kptr(node->f_ops))
         return -1;
     if (!node->f_ops->write || !vfs_is_valid_kptr(node->f_ops->write))
@@ -1537,6 +1789,8 @@ int vfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 int vfs_append(struct file *f, uint64_t size, const void *buffer)
 {
     if (!f || !f->node || !buffer || size == 0) return -EINVAL;
+    if (vfs_node_is_stale(f->node)) return -EIO;
+    if (vfs_mount_is_rdonly(f->node->mount)) return -EROFS;
     if (!f->node->f_ops || !vfs_is_valid_kptr(f->node->f_ops))
         return -EINVAL;
     if (!f->node->f_ops->append || !vfs_is_valid_kptr(f->node->f_ops->append)) {
@@ -1552,6 +1806,8 @@ int vfs_append(struct file *f, uint64_t size, const void *buffer)
 // ── Read directory ────────────────────────────────────────
 int vfs_readdir(vfs_node_t *dir, uint64_t index, vfs_dirent_t *entry)
 {
+    if (vfs_node_is_stale(dir))
+        return -EIO;
     if (!dir || !dir->f_ops || !vfs_is_valid_kptr(dir->f_ops))
         return -1;
     if (!dir->f_ops->readdir || !vfs_is_valid_kptr(dir->f_ops->readdir))
@@ -1667,7 +1923,9 @@ vfs_node_t *vfs_node_get(vfs_node_t *node)
 void vfs_node_put(vfs_node_t *node)
 {
     if (!node) return;
-    if (__sync_sub_and_fetch(&node->refcount, 1) == 0) {
+    vfs_mount_t *mp = node->mount;
+    uint32_t rem = __sync_sub_and_fetch(&node->refcount, 1);
+    if (rem == 0) {
         if (node->node_flags & VFS_NODE_MOUNT_STUB) {
             vfs_active_node_unregister(node);
         } else if (node->i_ops && vfs_is_valid_kptr(node->i_ops) &&
@@ -1689,6 +1947,9 @@ void vfs_node_put(vfs_node_t *node)
         node->name = NULL;
         free(node);
         vfs_node_put(parent);  // release parent ref after child is gone
+        vfs_maybe_destroy_detached_mount(mp);
+    } else if (rem == 1 && mp && vfs_is_valid_kptr(mp) && node == mp->root) {
+        vfs_maybe_destroy_detached_mount(mp);
     }
 }
 
@@ -1743,6 +2004,7 @@ int vfs_generic_getattr(vfs_node_t *node, struct stat *buf)
 int vfs_stat(vfs_node_t *node, struct stat *buf)
 {
     if (!node || !buf) return -1;
+    if (vfs_node_is_stale(node)) return -EIO;
     if (node->i_ops && vfs_is_valid_kptr(node->i_ops) &&
         node->i_ops->getattr && vfs_is_valid_kptr(node->i_ops->getattr)) {
         return node->i_ops->getattr(node, buf);
@@ -1987,6 +2249,16 @@ int vfs_create_file_mode(const char *path, const char *cwd, uint32_t mode,
         vfs_ns_unlock();
         return -ENOTDIR;
     }
+    if (vfs_node_is_stale(parent)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EIO;
+    }
+    if (vfs_mount_is_rdonly(parent->mount)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EROFS;
+    }
     if (parent->node_flags & VFS_NODE_ORPHANED) {
         vfs_node_put(parent);
         vfs_ns_unlock();
@@ -2044,6 +2316,16 @@ int vfs_symlink(const char *target, const char *linkpath, const char *cwd)
         vfs_ns_unlock();
         return -ENOTDIR;
     }
+    if (vfs_node_is_stale(parent)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EIO;
+    }
+    if (vfs_mount_is_rdonly(parent->mount)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EROFS;
+    }
     if (parent->node_flags & VFS_NODE_ORPHANED) {
         vfs_node_put(parent);
         vfs_ns_unlock();
@@ -2098,6 +2380,16 @@ int vfs_unlink(const char *path, const char *cwd)
     vfs_node_t *parent = vfs_lookup_from(parent_path, cwd);
     if (!parent) { vfs_ns_unlock(); return -ENOENT; }
     if (parent->type != VFS_DIR) { vfs_node_put(parent); vfs_ns_unlock(); return -ENOTDIR; }
+    if (vfs_node_is_stale(parent)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EIO;
+    }
+    if (vfs_mount_is_rdonly(parent->mount)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EROFS;
+    }
     if (parent->node_flags & VFS_NODE_ORPHANED) {
         vfs_node_put(parent);
         vfs_ns_unlock();
@@ -2136,6 +2428,16 @@ int vfs_mkdir(const char *path, const char *cwd)
     vfs_node_t *parent = vfs_lookup_from(parent_path, cwd);
     if (!parent) { vfs_ns_unlock(); return -ENOENT; }
     if (parent->type != VFS_DIR) { vfs_node_put(parent); vfs_ns_unlock(); return -ENOTDIR; }
+    if (vfs_node_is_stale(parent)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EIO;
+    }
+    if (vfs_mount_is_rdonly(parent->mount)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EROFS;
+    }
     if (parent->node_flags & VFS_NODE_ORPHANED) {
         vfs_node_put(parent);
         vfs_ns_unlock();
@@ -2175,6 +2477,16 @@ int vfs_rmdir(const char *path, const char *cwd)
     vfs_node_t *parent = vfs_lookup_from(parent_path, cwd);
     if (!parent) { vfs_ns_unlock(); return -ENOENT; }
     if (parent->type != VFS_DIR) { vfs_node_put(parent); vfs_ns_unlock(); return -ENOTDIR; }
+    if (vfs_node_is_stale(parent)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EIO;
+    }
+    if (vfs_mount_is_rdonly(parent->mount)) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EROFS;
+    }
     if (parent->node_flags & VFS_NODE_ORPHANED) {
         vfs_node_put(parent);
         vfs_ns_unlock();
@@ -2249,6 +2561,19 @@ int vfs_rename(const char *oldpath, const char *newpath, const char *cwd)
 
     kfree(parents);
 
+    if (vfs_node_is_stale(olddir) || vfs_node_is_stale(newdir)) {
+        vfs_node_put(olddir);
+        vfs_node_put(newdir);
+        vfs_ns_unlock();
+        return -EIO;
+    }
+    if (vfs_mount_is_rdonly(olddir->mount) || vfs_mount_is_rdonly(newdir->mount)) {
+        vfs_node_put(olddir);
+        vfs_node_put(newdir);
+        vfs_ns_unlock();
+        return -EROFS;
+    }
+
     if ((olddir->node_flags & VFS_NODE_ORPHANED) ||
         (newdir->node_flags & VFS_NODE_ORPHANED)) {
         vfs_node_put(olddir);
@@ -2302,6 +2627,8 @@ int vfs_truncate(vfs_node_t *node, uint64_t new_size)
 {
     if (!node) return -EINVAL;
     if (node->type != VFS_FILE) return -EISDIR;
+    if (vfs_node_is_stale(node)) return -EIO;
+    if (vfs_mount_is_rdonly(node->mount)) return -EROFS;
     if (!node->i_ops || !vfs_is_valid_kptr(node->i_ops) || !node->i_ops->truncate)
         return -EROFS;
     if (!vfs_is_valid_kptr(node->i_ops->truncate))
@@ -2455,7 +2782,7 @@ int vfs_snapshot_procfs_mounts(struct procfs_mount_entry *out, size_t max_entrie
             strncpy(dst->fstype, mp->fs_type->name, sizeof(dst->fstype) - 1);
         else
             strncpy(dst->fstype, "unknown", sizeof(dst->fstype) - 1);
-        dst->flags = mp->mnt_flags;
+        dst->flags = (mp->mnt_flags & VFS_MNT_RDONLY) ? 1u : 0u;
     }
     rwlock_read_unlock(&mount_lock);
     return (int)count;

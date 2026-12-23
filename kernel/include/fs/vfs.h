@@ -134,6 +134,13 @@ typedef struct vfs_file_ops {
 #define VFS_FS_REQUIRES_DEV      (1u << 0)
 #define VFS_FS_CASE_INSENSITIVE  (1u << 1)
 #define VFS_FS_NO_DCACHE         (1u << 2)
+#define VFS_MNT_RDONLY           (1u << 16)
+
+typedef enum {
+    VFS_MNT_LIVE     = 0,
+    VFS_MNT_DETACHED = 1,
+    VFS_MNT_FORCED   = 2,
+} vfs_mount_state_t;
 
 typedef struct vfs_fs_type {
     const char         *name;
@@ -159,6 +166,8 @@ typedef struct vfs_mount {
     void                      *fs_data;
     spinlock_T                 active_lock;
     struct vfs_node           *active_nodes;
+    uint32_t                   mnt_state;
+    uint32_t                   destroying;
     struct vfs_mount          *next;
 } vfs_mount_t;
 
@@ -231,6 +240,10 @@ int                 vfs_unregister_filesystem(const char *name);
 const vfs_fs_type_t *vfs_find_filesystem(const char *name);
 int                 vfs_mount_fs(const char *type_name, const char *path,
                                  block_device_t *dev, void *data);
+int                 vfs_mount_fs_flags(const char *type_name, const char *path,
+                                       block_device_t *dev, uint32_t mnt_flags,
+                                       void *data);
+int                 vfs_umount(const char *path, int flags);
 
 // Transitional mount helper using i_ops + f_ops
 int vfs_mount(const char *path, block_device_t *dev,
