@@ -48,6 +48,8 @@ typedef struct {
 static inline void mutex_init(mutex_t *m) { if (m) m->owner = 0; }
 static inline void mutex_lock(mutex_t *m) { if (m) m->owner = 1; }
 static inline void mutex_unlock(mutex_t *m) { if (m) m->owner = 0; }
+#define OS01_HOST_MUTEX_TRYLOCK_INLINE 1
+static inline int mutex_trylock(mutex_t *m) { if (!m || m->owner) return 0; m->owner = 1; return 1; }
 #endif
 
 __attribute__((weak)) bool vfs_sched_ready(void) { return false; }

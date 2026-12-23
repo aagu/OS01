@@ -10,6 +10,7 @@
 #include <driver/xhci_dma.h>
 #include <driver/xhci_hid.h>
 #include <sync/mutex.h>
+#include <arch/spinlock.h>
 
 /* Ring and TRB constants */
 #define XHCI_TRB_RING_SIZE          256
@@ -157,6 +158,7 @@
 #define XHCI_OP_CRCR                0x18
 #define XHCI_OP_DCBAAP              0x30
 #define XHCI_OP_CONFIG              0x38
+#define XHCI_OP_PORTSC(port)        (0x400U + ((uint32_t)(port) - 1U) * 0x10U)
 
 /* USBCMD bits */
 #define XHCI_CMD_RS                 (1U << 0)
@@ -472,6 +474,25 @@ struct xhci_boot_route {
     uint8_t depth;
 };
 
+/* Bounded per-controller Port Status Change (PSC) event queue */
+#define XHCI_PSC_QUEUE_CAP      32U
+#define XHCI_PSC_DEBOUNCE_NS    100000000ULL /* 100 ms USB attach/detach debounce */
+
+struct xhci_psc_event {
+    uint8_t port_id;
+    uint64_t timestamp_ns;
+};
+
+struct xhci_psc_queue {
+    spinlock_T lock;
+    bool lock_init;
+    struct xhci_psc_event items[XHCI_PSC_QUEUE_CAP];
+    uint8_t head;
+    uint8_t tail;
+    uint8_t count;
+    bool overflow_rescan;
+};
+
 /* xHCI Controller Instance State */
 struct xhci_controller {
     struct pci_device *pdev;
@@ -526,6 +547,7 @@ struct xhci_controller {
 
     mutex_t io_lock;
     bool io_lock_init;
+    struct xhci_psc_queue psc_queue;
     bool running;
     bool halted_confirmed;
     bool poisoned;
@@ -612,7 +634,24 @@ int xhci_port_reset_force(struct xhci_controller *ctrl, uint32_t port_num, uint8
 int xhci_enable_slot(struct xhci_controller *ctrl, uint8_t port_num, uint8_t speed,
                      uint8_t *out_slot_id);
 int xhci_address_device(struct xhci_controller *ctrl, uint8_t slot_id);
+void xhci_free_slot_locked(struct xhci_controller *ctrl, uint8_t slot_id);
 void xhci_free_slot(struct xhci_controller *ctrl, uint8_t slot_id);
+void xhci_reclaim_root_port_slots_locked(struct xhci_controller *ctrl,
+                                          uint8_t root_port,
+                                          uint8_t *out_reclaimed_slots,
+                                          uint8_t *out_count,
+                                          uint8_t cap);
+
+/* Port Status Change (PSC) TRB Port ID extraction (xHCI 6.4.2.3: DW0 bits 31:24) */
+static inline uint8_t xhci_extract_psc_port_id(const struct xhci_trb *evt)
+{
+    return evt ? (uint8_t)((evt->parameter >> 24) & 0xFFU) : 0U;
+}
+
+void xhci_psc_queue_init(struct xhci_controller *ctrl);
+void xhci_psc_enqueue(struct xhci_controller *ctrl, uint8_t port_id, uint64_t now_ns);
+bool xhci_psc_dequeue_ready(struct xhci_controller *ctrl, uint64_t now_ns,
+                            uint8_t *out_port_id, bool *out_overflow_rescan);
 void xhci_free_endpoint_rings(struct xhci_slot *slot);
 int xhci_ep0_ring_enqueue(struct xhci_slot *slot, const struct xhci_trb *trb);
 int xhci_get_device_descriptor(struct xhci_controller *ctrl, uint8_t slot_id,

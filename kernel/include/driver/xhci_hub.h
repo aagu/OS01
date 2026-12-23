@@ -96,5 +96,8 @@ int xhci_hub_set_depth(struct xhci_controller *ctrl, uint8_t slot,
 int xhci_hub_isolate_usb2(struct xhci_controller *ctrl, uint8_t slot,
                           uint8_t port, uint64_t cleanup_deadline_ns);
 void xhci_hub_probe_tree(struct xhci_controller *ctrl);
+int xhci_hub_probe_root_port(struct xhci_controller *ctrl, uint8_t root_port,
+                             uint8_t *out_new_slots, uint8_t *out_count,
+                             uint8_t cap);
 
 #endif /* _KERNEL_DRIVER_XHCI_HUB_H */

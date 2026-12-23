@@ -75,6 +75,7 @@ int xhci_probe(struct pci_device *pdev, const struct pci_device_id *id)
     memset(ctrl, 0, sizeof(*ctrl));
     mutex_init(&ctrl->io_lock);
     ctrl->io_lock_init = true;
+    xhci_psc_queue_init(ctrl);
     ctrl->pdev = pdev;
     ctrl->mmio_phys = mmio_phys;
     ctrl->mmio_len = mmio_len;

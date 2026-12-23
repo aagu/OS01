@@ -9,7 +9,7 @@
 #include <log/log.h>
 #include <arch/thermal.h>
 
-__attribute__((weak)) int arch_usb_hid_start_worker(void)
+__attribute__((weak)) int xhci_hotplug_start_worker(void)
 {
     return 0;
 }
@@ -28,8 +28,8 @@ void boot_services_start(void)
         log_warn("[sched] thermal worker start returned %d (cached in thermal cache as READ_ERROR/WORKER_START)\n", wrc);
     }
 
-    int hrc = arch_usb_hid_start_worker();
+    int hrc = xhci_hotplug_start_worker();
     if (hrc != 0) {
-        log_warn("[sched] usb-hid worker start returned %d (optional service failed)\n", hrc);
+        log_warn("[sched] usb-hotplug worker start returned %d (optional service failed)\n", hrc);
     }
 }

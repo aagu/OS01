@@ -754,36 +754,10 @@ static int hub_probe_location(struct xhci_controller *ctrl,
     return 0;
 }
 
-void xhci_hub_probe_tree(struct xhci_controller *ctrl)
+static void xhci_hub_probe_bfs(struct xhci_controller *ctrl,
+                               uint8_t *hub_queue, uint8_t q_head,
+                               uint8_t q_tail)
 {
-    if (!ctrl || !ctrl->op_regs) return;
-
-    uint8_t hub_queue[XHCI_MAX_MANAGED_SLOTS];
-    uint8_t q_head = 0, q_tail = 0;
-
-    /* Tier 0: root ports */
-    for (uint32_t p = 1; p <= ctrl->max_ports; p++) {
-        if (ctrl->poisoned || ctrl->default_addr_locked_out)
-            return;
-        uint8_t speed = 0;
-        if (xhci_port_reset(ctrl, p, &speed) != 0)
-            continue;
-        uint8_t speed_cls = xhci_speed_class(ctrl, (uint8_t)p, speed);
-        struct xhci_location loc = {
-            .route = 0,
-            .root_port = (uint8_t)p,
-            .parent_slot = 0,
-            .parent_port = 0,
-            .depth = 0,
-            .speed_id = speed,
-            .speed_class = speed_cls,
-            .tt_hub_slot = 0,
-            .tt_port = 0
-        };
-        uint64_t dev_deadline = arch_clocksource_read_ns() + 5000000000ULL;
-        hub_probe_location(ctrl, &loc, dev_deadline, NULL, hub_queue, &q_tail);
-    }
-
     /* Tiered BFS over downstream hubs */
     while (q_head < q_tail) {
         uint8_t tier_end = q_tail;
@@ -868,4 +842,97 @@ void xhci_hub_probe_tree(struct xhci_controller *ctrl)
             }
         }
     }
+}
+
+int xhci_hub_probe_root_port(struct xhci_controller *ctrl, uint8_t root_port,
+                             uint8_t *out_new_slots, uint8_t *out_count,
+                             uint8_t cap)
+{
+    if (out_count) *out_count = 0;
+    if (!ctrl || !ctrl->op_regs || root_port == 0 || root_port > ctrl->max_ports)
+        return -EINVAL;
+    if (ctrl->poisoned || ctrl->default_addr_locked_out)
+        return -EIO;
+
+    bool existed[XHCI_MAX_MANAGED_SLOTS + 1];
+    memset(existed, 0, sizeof(existed));
+    for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+        if (ctrl->slots[sid])
+            existed[sid] = true;
+    }
+
+    uint8_t speed = 0;
+    int rc = xhci_port_reset(ctrl, root_port, &speed);
+    if (rc != 0)
+        return rc;
+
+    uint8_t hub_queue[XHCI_MAX_MANAGED_SLOTS];
+    uint8_t q_tail = 0;
+    uint8_t speed_cls = xhci_speed_class(ctrl, root_port, speed);
+    struct xhci_location loc = {
+        .route = 0,
+        .root_port = root_port,
+        .parent_slot = 0,
+        .parent_port = 0,
+        .depth = 0,
+        .speed_id = speed,
+        .speed_class = speed_cls,
+        .tt_hub_slot = 0,
+        .tt_port = 0
+    };
+    uint64_t dev_deadline = arch_clocksource_read_ns() + 5000000000ULL;
+    rc = hub_probe_location(ctrl, &loc, dev_deadline, NULL, hub_queue, &q_tail);
+    if (rc != 0)
+        return rc;
+
+    xhci_hub_probe_bfs(ctrl, hub_queue, 0, q_tail);
+
+    uint8_t found = 0;
+    for (uint8_t sid = 1; sid <= XHCI_MAX_MANAGED_SLOTS; sid++) {
+        if (!existed[sid] && ctrl->slots[sid]) {
+            uint8_t rp = ctrl->slots[sid]->loc.root_port ?
+                         ctrl->slots[sid]->loc.root_port :
+                         ctrl->slots[sid]->port_num;
+            if (rp == root_port) {
+                if (out_new_slots && found < cap)
+                    out_new_slots[found] = sid;
+                found++;
+            }
+        }
+    }
+    if (out_count) *out_count = found;
+    return 0;
+}
+
+void xhci_hub_probe_tree(struct xhci_controller *ctrl)
+{
+    if (!ctrl || !ctrl->op_regs) return;
+
+    uint8_t hub_queue[XHCI_MAX_MANAGED_SLOTS];
+    uint8_t q_tail = 0;
+
+    /* Tier 0: root ports */
+    for (uint32_t p = 1; p <= ctrl->max_ports; p++) {
+        if (ctrl->poisoned || ctrl->default_addr_locked_out)
+            return;
+        uint8_t speed = 0;
+        if (xhci_port_reset(ctrl, p, &speed) != 0)
+            continue;
+        uint8_t speed_cls = xhci_speed_class(ctrl, (uint8_t)p, speed);
+        struct xhci_location loc = {
+            .route = 0,
+            .root_port = (uint8_t)p,
+            .parent_slot = 0,
+            .parent_port = 0,
+            .depth = 0,
+            .speed_id = speed,
+            .speed_class = speed_cls,
+            .tt_hub_slot = 0,
+            .tt_port = 0
+        };
+        uint64_t dev_deadline = arch_clocksource_read_ns() + 5000000000ULL;
+        hub_probe_location(ctrl, &loc, dev_deadline, NULL, hub_queue, &q_tail);
+    }
+
+    xhci_hub_probe_bfs(ctrl, hub_queue, 0, q_tail);
 }
