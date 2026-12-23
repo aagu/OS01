@@ -44,6 +44,7 @@ enum bcache_flags {
     BC_DIRTY   = 1u << 1,
     BC_BUSY    = 1u << 2,
     BC_LLINKED = 1u << 3,   // buffer is on the LRU list
+    BC_DROPPED = 1u << 4,   // device dropped while in-flight; reclaim on last release
 };
 
 typedef struct bcache_buf {
@@ -259,6 +260,17 @@ static void bcache_return_slot(bcache_buf_t *b)
     g_free_stack[g_free_top++] = b;
 }
 
+static inline int bcache_maybe_reclaim_dropped_locked(bcache_buf_t *b)
+{
+    if ((b->flags & BC_DROPPED) && b->refcnt == 0 && !(b->flags & BC_BUSY)) {
+        bcache_hash_remove(b);
+        bcache_lru_remove(b);
+        bcache_return_slot(b);
+        return 1;
+    }
+    return 0;
+}
+
 static void bcache_waiter_add(struct block_device *dev)
 {
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
@@ -343,8 +355,12 @@ static bcache_buf_t *bcache_alloc_for_key(struct block_device *dev, uint64_t lba
             continue;
         }
 
-        if (!(victim->flags & BC_DIRTY)) {
-            // Clean victim (or free slot): transform in place.
+        if (!(victim->flags & BC_DIRTY) ||
+            (victim->dev && (victim->dev->unplugged || !victim->dev->present ||
+                             !victim->dev->ops || !victim->dev->ops->write))) {
+            // Clean victim, free slot, or dirty slot belonging to an unplugged
+            // device: discard without writeback and transform in place.
+            victim->flags &= ~BC_DIRTY;
             bcache_publish_on(victim, dev, lba);
             spin_unlock_irqrestore(&g_bcache_lock, flags);
             arch_local_irq_restore(irq);
@@ -413,21 +429,24 @@ static bcache_buf_t *bcache_alloc_for_key(struct block_device *dev, uint64_t lba
                 nb->flags &= ~BC_BUSY;
                 if (ret == 0)
                     nb->flags &= ~BC_DIRTY;
+                (void)bcache_maybe_reclaim_dropped_locked(nb);
             }
         }
         // Re-check the requested key: it may have been published while
         // the write-back ran.  If so, release the victim (DIRTY cleared —
         // the write succeeded) and let the caller hit it.
-        if (ret == 0 && bcache_hash_lookup(dev, lba)) {
+        if ((ret == 0 || (victim->flags & BC_DROPPED)) && bcache_hash_lookup(dev, lba)) {
             victim->flags &= ~(BC_BUSY | BC_DIRTY);
+            (void)bcache_maybe_reclaim_dropped_locked(victim);
             spin_unlock_irqrestore(&g_bcache_lock, flags);
             wait_queue_wake_all(&g_bcache_wq);
             arch_local_irq_restore(irq);
             return NULL;                // key exists: caller retries
         }
         victim->flags &= ~BC_BUSY;
-        if (ret == 0) {
-            // Transform the victim into the requested key.
+        if (ret == 0 || (victim->flags & BC_DROPPED)) {
+            // Transform the victim into the requested key (if dropped, discard old dirty data).
+            victim->flags &= ~(BC_DROPPED | BC_DIRTY);
             bcache_publish_on(victim, dev, lba);
             spin_unlock_irqrestore(&g_bcache_lock, flags);
             wait_queue_wake_all(&g_bcache_wq);
@@ -448,7 +467,9 @@ static bcache_buf_t *bcache_alloc_for_key(struct block_device *dev, uint64_t lba
 static void bcache_fill_success(bcache_buf_t *b)
 {
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
-    b->flags = (b->flags & ~BC_BUSY) | BC_VALID;
+    b->flags &= ~BC_BUSY;
+    if (!(b->flags & BC_DROPPED))
+        b->flags |= BC_VALID;
     spin_unlock_irqrestore(&g_bcache_lock, flags);
     CONC_SCHED_POINT("bcache_busy_post_clear");
     wait_queue_wake_all(&g_bcache_wq);
@@ -482,6 +503,8 @@ static void bcache_pin_copy_out(bcache_buf_t *b, void *out)
 
     flags = spin_lock_irqsave(&g_bcache_lock);
     int last = (--b->refcnt == 0);
+    if (last)
+        (void)bcache_maybe_reclaim_dropped_locked(b);
     spin_unlock_irqrestore(&g_bcache_lock, flags);
     if (last)
         wait_queue_wake_all(&g_bcache_wq);
@@ -492,6 +515,8 @@ static void bcache_unpin(bcache_buf_t *b)
 {
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
     int last = (--b->refcnt == 0);
+    if (last)
+        (void)bcache_maybe_reclaim_dropped_locked(b);
     spin_unlock_irqrestore(&g_bcache_lock, flags);
     if (last)
         wait_queue_wake_all(&g_bcache_wq);
@@ -567,6 +592,8 @@ int bcache_read_sector(struct block_device *dev, uint64_t lba, void *buf)
 {
     if (!g_bcache_ready)
         return -ENOMEM;
+    if (dev && dev->unplugged)
+        return -EIO;
     if (!dev || !dev->present || !buf)
         return -EINVAL;
     if (dev->sector_size != BCACHE_SECTOR)
@@ -600,6 +627,8 @@ int bcache_read_sector(struct block_device *dev, uint64_t lba, void *buf)
 
             flags = spin_lock_irqsave(&g_bcache_lock);
             int last = (--b->refcnt == 0);
+            if (last)
+                (void)bcache_maybe_reclaim_dropped_locked(b);
             spin_unlock_irqrestore(&g_bcache_lock, flags);
             if (last)
                 wait_queue_wake_all(&g_bcache_wq);
@@ -672,6 +701,8 @@ int bcache_read_sectors(struct block_device *dev, uint64_t lba,
 {
     if (!g_bcache_ready)
         return -ENOMEM;
+    if (dev && dev->unplugged)
+        return -EIO;
     if (!dev || !dev->present || (count > 0 && !buf))
         return -EINVAL;
     if (dev->sector_size != BCACHE_SECTOR)
@@ -708,6 +739,8 @@ int bcache_read_sectors(struct block_device *dev, uint64_t lba,
 
             flags = spin_lock_irqsave(&g_bcache_lock);
             int last = (--b->refcnt == 0);
+            if (last)
+                (void)bcache_maybe_reclaim_dropped_locked(b);
             spin_unlock_irqrestore(&g_bcache_lock, flags);
             if (last)
                 wait_queue_wake_all(&g_bcache_wq);
@@ -830,13 +863,19 @@ int bcache_read_sectors(struct block_device *dev, uint64_t lba,
                (size_t)demand_filled * BCACHE_SECTOR);
 
         flags = spin_lock_irqsave(&g_bcache_lock);
-        b0->flags = (b0->flags & ~BC_BUSY) | BC_VALID;
+        b0->flags &= ~BC_BUSY;
+        if (!(b0->flags & BC_DROPPED))
+            b0->flags |= BC_VALID;
         b0->refcnt--;
+        (void)bcache_maybe_reclaim_dropped_locked(b0);
         for (uint32_t k = 1u; k < run_len; k++) {
             bcache_buf_t *nb = bcache_hash_lookup(dev, cur_lba + k);
             if (nb) {
-                nb->flags = (nb->flags & ~BC_BUSY) | BC_VALID;
+                nb->flags &= ~BC_BUSY;
+                if (!(nb->flags & BC_DROPPED))
+                    nb->flags |= BC_VALID;
                 nb->refcnt--;
+                (void)bcache_maybe_reclaim_dropped_locked(nb);
             }
         }
         spin_unlock_irqrestore(&g_bcache_lock, flags);
@@ -933,6 +972,8 @@ int bcache_write_sector(struct block_device *dev, uint64_t lba, const void *buf)
 {
     if (!g_bcache_ready)
         return -ENOMEM;
+    if (dev && dev->unplugged)
+        return -EIO;
     if (!dev || !dev->present || !buf)
         return -EINVAL;
     if (dev->sector_size != BCACHE_SECTOR)
@@ -951,8 +992,10 @@ int bcache_write_sector(struct block_device *dev, uint64_t lba, const void *buf)
             memcpy(b->data, buf, BCACHE_SECTOR);
             spin_unlock_irqrestore(&b->data_lock, dflags);
             flags = spin_lock_irqsave(&g_bcache_lock);
-            b->flags |= BC_VALID | BC_DIRTY;   // bitwise: keep any new BUSY
             b->flags &= ~BC_BUSY;
+            if (!(b->flags & BC_DROPPED))
+                b->flags |= BC_VALID | BC_DIRTY;
+            (void)bcache_maybe_reclaim_dropped_locked(b);
             spin_unlock_irqrestore(&g_bcache_lock, flags);
             wait_queue_wake_all(&g_bcache_wq);
             return 0;
@@ -969,8 +1012,11 @@ int bcache_write_sector(struct block_device *dev, uint64_t lba, const void *buf)
             spin_unlock_irqrestore(&b->data_lock, dflags);
 
             flags = spin_lock_irqsave(&g_bcache_lock);
-            b->flags |= BC_VALID | BC_DIRTY;   // bitwise: keep any new BUSY
+            if (!(b->flags & BC_DROPPED))
+                b->flags |= BC_VALID | BC_DIRTY;   // bitwise: keep any new BUSY
             int last = (--b->refcnt == 0);
+            if (last)
+                (void)bcache_maybe_reclaim_dropped_locked(b);
             spin_unlock_irqrestore(&g_bcache_lock, flags);
             if (last)
                 wait_queue_wake_all(&g_bcache_wq);
@@ -993,7 +1039,9 @@ int bcache_write_sector(struct block_device *dev, uint64_t lba, const void *buf)
         spin_unlock_irqrestore(&b->data_lock, dflags);
 
         flags = spin_lock_irqsave(&g_bcache_lock);
-        b->flags = (b->flags & ~BC_BUSY) | BC_VALID | BC_DIRTY;
+        b->flags &= ~BC_BUSY;
+        if (!(b->flags & BC_DROPPED))
+            b->flags |= BC_VALID | BC_DIRTY;
         spin_unlock_irqrestore(&g_bcache_lock, flags);
         wait_queue_wake_all(&g_bcache_wq);
         bcache_unpin(b);
@@ -1010,6 +1058,8 @@ int bcache_write_sectors(struct block_device *dev, uint64_t lba,
 {
     if (!g_bcache_ready)
         return -ENOMEM;
+    if (dev && dev->unplugged)
+        return -EIO;
     if (!dev || !dev->present)
         return -EINVAL;
     if (dev->sector_size != BCACHE_SECTOR)
@@ -1061,9 +1111,12 @@ int bcache_write_sectors(struct block_device *dev, uint64_t lba,
         int wake_any = 0;
         flags = spin_lock_irqsave(&g_bcache_lock);
         for (uint32_t k = 0; k < nhits; k++) {
-            hits[k]->flags |= BC_VALID | BC_DIRTY;
-            if (--hits[k]->refcnt == 0)
+            if (!(hits[k]->flags & BC_DROPPED))
+                hits[k]->flags |= BC_VALID | BC_DIRTY;
+            if (--hits[k]->refcnt == 0) {
+                (void)bcache_maybe_reclaim_dropped_locked(hits[k]);
                 wake_any = 1;
+            }
         }
         spin_unlock_irqrestore(&g_bcache_lock, flags);
         if (wake_any)
@@ -1080,6 +1133,8 @@ int bcache_flush_device(struct block_device *dev)
 {
     if (!g_bcache_ready)
         return -ENOMEM;
+    if (dev && dev->unplugged)
+        return -EIO;
     if (!dev)
         return -EINVAL;
 
@@ -1200,12 +1255,14 @@ int bcache_flush_device(struct block_device *dev)
         b0->flags &= ~BC_BUSY;
         if (ret == 0)
             b0->flags &= ~BC_DIRTY;     // only success clears DIRTY
+        (void)bcache_maybe_reclaim_dropped_locked(b0);
         for (uint32_t k = 1u; k < run_len; k++) {
             bcache_buf_t *nb = bcache_hash_lookup(dev, lba0 + k);
             if (nb) {
                 nb->flags &= ~BC_BUSY;
                 if (ret == 0)
                     nb->flags &= ~BC_DIRTY;
+                (void)bcache_maybe_reclaim_dropped_locked(nb);
             }
         }
         spin_unlock_irqrestore(&g_bcache_lock, chk);
@@ -1226,22 +1283,33 @@ void bcache_drop_device(struct block_device *dev)
 {
     if (!g_bcache_ready || !dev)
         return;
+    int woke = 0;
     uint64_t flags = spin_lock_irqsave(&g_bcache_lock);
     for (int i = 0; i < BCACHE_BUCKETS; i++) {
         bcache_buf_t **pp = &g_hash[i];
         while (*pp) {
             bcache_buf_t *b = *pp;
             if (b->dev == dev) {
-                *pp = b->hash_next;
-                b->hash_next = NULL;
+                b->flags &= ~(BC_DIRTY | BC_VALID);
                 bcache_lru_remove(b);
-                bcache_return_slot(b);
-                continue;
+                if (b->refcnt == 0 && !(b->flags & BC_BUSY)) {
+                    *pp = b->hash_next;
+                    b->hash_next = NULL;
+                    bcache_return_slot(b);
+                    woke = 1;
+                    continue;
+                }
+                /* In-flight holder (pinned or BUSY): mark BC_DROPPED so the
+                 * last releaser reclaims the slot safely without UAF. */
+                b->flags |= BC_DROPPED;
+                woke = 1;
             }
             pp = &b->hash_next;
         }
     }
     spin_unlock_irqrestore(&g_bcache_lock, flags);
+    if (woke)
+        wait_queue_wake_all(&g_bcache_wq);
 }
 
 // ── Test hooks ────────────────────────────────────────────────────────

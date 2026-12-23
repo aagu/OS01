@@ -60,10 +60,19 @@ static int partition_flush(block_device_t *dev)
     return block_device_flush(ctx->parent);
 }
 
+static void partition_release(block_device_t *dev)
+{
+    if (!dev || !dev->private_data)
+        return;
+    kfree(dev->private_data);
+    dev->private_data = NULL;
+}
+
 static const struct block_device_ops partition_ops = {
-    .read  = partition_read,
-    .write = partition_write,
-    .flush = partition_flush,
+    .read    = partition_read,
+    .write   = partition_write,
+    .flush   = partition_flush,
+    .release = partition_release,
 };
 
 // Create a partition wrapper block device.

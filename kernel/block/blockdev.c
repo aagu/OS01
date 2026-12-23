@@ -28,6 +28,10 @@
 #include <string.h>
 #include <arch/spinlock.h>
 
+/* Optional devfs unregister hook: resolved in full kernel builds, NULL in
+ * standalone block/bcache hosttests that do not link devfs.c. */
+extern int devfs_unregister(const char *name) __attribute__((weak));
+
 // ── Registry ───────────────────────────────────────────────────────
 //
 // Private wrapper: the published object is embedded in it, so one
@@ -246,6 +250,153 @@ int block_device_unregister_boot(block_device_t *dev)
     return 0;
 }
 
+// ── Runtime hot-unplug unregistration (USBHP-3) ───────────────────
+
+struct block_unreg_item {
+    block_device_t *dev;
+    void (*release)(block_device_t *dev);
+    char name[BLOCKDEV_NAME_MAX];
+};
+
+#define BLOCKDEV_UNREG_BATCH 8
+
+static void block_retire_one_locked(struct block_device_entry *entry,
+                                    struct block_unreg_item *out)
+{
+    list_del(&entry->node);
+    list_add_to_before(&g_retired, &entry->node);
+    entry->dev.present = 0;
+    entry->dev.unplugged = 1;
+    entry->dev.last_error = -EIO;
+
+    out->dev = &entry->dev;
+    out->release = NULL;
+    strncpy(out->name, entry->dev.name, sizeof(out->name) - 1);
+    out->name[sizeof(out->name) - 1] = '\0';
+
+    if (entry->dev.active_io == 0 && !entry->dev.released) {
+        entry->dev.released = 1;
+        out->release = entry->dev.ops ? entry->dev.ops->release : NULL;
+        entry->dev.ops = NULL;
+    }
+}
+
+int block_device_unregister(block_device_t *dev)
+{
+    if (!dev)
+        return -EINVAL;
+
+    bool parent_retired = false;
+    struct block_unreg_item parent_item;
+    memset(&parent_item, 0, sizeof(parent_item));
+
+    for (;;) {
+        struct block_unreg_item batch[BLOCKDEV_UNREG_BATCH];
+        int count = 0;
+        bool more_children = false;
+
+        uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+        struct block_device_entry *entry = registry_find(dev);
+        if (!entry) {
+            spin_unlock_irqrestore(&g_registry_lock, flags);
+            return parent_retired ? 0 : -EINVAL;
+        }
+
+        /* Collect and retire partition children first. */
+        list_t *n = list_next(&g_registry);
+        while (n && n != &g_registry) {
+            list_t *next = list_next(n);
+            struct block_device_entry *child = container_of(n, struct block_device_entry, node);
+            if (child->dev.parent == dev) {
+                if (count < BLOCKDEV_UNREG_BATCH) {
+                    block_retire_one_locked(child, &batch[count++]);
+                } else {
+                    more_children = true;
+                    break;
+                }
+            }
+            n = next;
+        }
+
+        if (!more_children) {
+            block_retire_one_locked(entry, &parent_item);
+            parent_retired = true;
+        }
+        spin_unlock_irqrestore(&g_registry_lock, flags);
+
+        /* Outside g_registry_lock: remove child /dev nodes and release drained children. */
+        for (int i = 0; i < count; i++) {
+            if (devfs_unregister && batch[i].name[0])
+                (void)devfs_unregister(batch[i].name);
+            if (batch[i].release)
+                batch[i].release(batch[i].dev);
+        }
+
+        if (parent_retired)
+            break;
+    }
+
+    /* Outside g_registry_lock: remove parent /dev node, drop dirty/cached bcache
+     * entries without writeback, and invoke parent release if active_io == 0. */
+    if (devfs_unregister && parent_item.name[0])
+        (void)devfs_unregister(parent_item.name);
+
+    if (dev->parent == NULL)
+        bcache_drop_device(dev);
+
+    if (parent_item.release)
+        parent_item.release(parent_item.dev);
+
+    debug_block("block: runtime unregistered %s\n", parent_item.name);
+    return 0;
+}
+
+// ── In-flight I/O tracking ────────────────────────────────────────
+
+static int block_io_enter(block_device_t *dev, const struct block_device_ops **out_ops)
+{
+    if (!dev)
+        return -EINVAL;
+
+    uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+    if (dev->unplugged) {
+        spin_unlock_irqrestore(&g_registry_lock, flags);
+        return -EIO;
+    }
+    if (!dev->present) {
+        spin_unlock_irqrestore(&g_registry_lock, flags);
+        return -EINVAL;
+    }
+    const struct block_device_ops *ops = dev->ops;
+    dev->active_io++;
+    spin_unlock_irqrestore(&g_registry_lock, flags);
+
+    *out_ops = ops;
+    return 0;
+}
+
+static void block_io_leave(block_device_t *dev)
+{
+    void (*rel)(block_device_t *) = NULL;
+    bool drop_cache = false;
+
+    uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+    if (dev->active_io > 0)
+        dev->active_io--;
+    if (dev->unplugged && dev->active_io == 0 && !dev->released) {
+        dev->released = 1;
+        rel = dev->ops ? dev->ops->release : NULL;
+        dev->ops = NULL;
+        drop_cache = (dev->parent == NULL);
+    }
+    spin_unlock_irqrestore(&g_registry_lock, flags);
+
+    if (drop_cache)
+        bcache_drop_device(dev);
+    if (rel)
+        rel(dev);
+}
+
 // ── Mark device error ─────────────────────────────────────────────
 void block_device_mark_failed(block_device_t *dev, int error)
 {
@@ -258,44 +409,42 @@ void block_device_mark_failed(block_device_t *dev, int error)
 int block_device_read(block_device_t *dev, uint64_t lba,
                       uint32_t count, void *buffer)
 {
-    if (!dev || !dev->present) {
-        debug_block("block: read on invalid device\n");
-        return -EINVAL;
+    const struct block_device_ops *ops = NULL;
+    int erc = block_io_enter(dev, &ops);
+    if (erc != 0) {
+        debug_block("block: read on invalid/unplugged device (%d)\n", erc);
+        return erc;
     }
 
+    int ret = -EINVAL;
     if (count > 0 && !buffer)
-        return -EINVAL;
-
+        goto out;
     if (lba + count < lba)
-        return -EINVAL;
-
+        goto out;
     if (count == 0) {
-        if (lba <= dev->sector_count)
-            return 0;
-        return -EINVAL;
+        ret = (lba <= dev->sector_count) ? 0 : -EINVAL;
+        goto out;
     }
-
     if (lba + count > dev->sector_count) {
         debug_block("block: read past end of device\n");
-        return -EINVAL;
+        goto out;
     }
-
-    if (!dev->ops || !dev->ops->read)
-        return -EINVAL;
+    if (!ops || !ops->read)
+        goto out;
 
     // ARCH-6: physical disks go through the sector cache; partitions
     // forward through their ops to the parent's wrapper (which caches
     // under the disk key), so physical blocks have exactly one key.
     if (dev->parent == NULL) {
-        int ret = bcache_read_sectors(dev, lba, count, buffer);
-        if (ret != 0)
-            dev->last_error = ret;
-        return ret;
+        ret = bcache_read_sectors(dev, lba, count, buffer);
+    } else {
+        ret = ops->read(dev, lba, count, buffer);
     }
-
-    int ret = dev->ops->read(dev, lba, count, buffer);
     if (ret != 0)
         dev->last_error = ret;
+
+out:
+    block_io_leave(dev);
     return ret;
 }
 
@@ -303,67 +452,73 @@ int block_device_read(block_device_t *dev, uint64_t lba,
 int block_device_write(block_device_t *dev, uint64_t lba,
                        uint32_t count, const void *buffer)
 {
-    if (!dev || !dev->present) {
-        debug_block("block: write on invalid device\n");
-        return -EINVAL;
+    const struct block_device_ops *ops = NULL;
+    int erc = block_io_enter(dev, &ops);
+    if (erc != 0) {
+        debug_block("block: write on invalid/unplugged device (%d)\n", erc);
+        return erc;
     }
 
-    if (!dev->ops || !dev->ops->write)
-        return -EROFS;
-
+    int ret = -EINVAL;
+    if (!ops || !ops->write) {
+        ret = -EROFS;
+        goto out;
+    }
     if (count > 0 && !buffer)
-        return -EINVAL;
-
+        goto out;
     if (lba + count < lba)
-        return -EINVAL;
-
+        goto out;
     if (count == 0) {
-        if (lba <= dev->sector_count)
-            return 0;
-        return -EINVAL;
+        ret = (lba <= dev->sector_count) ? 0 : -EINVAL;
+        goto out;
     }
-
     if (lba + count > dev->sector_count) {
         debug_block("block: write past end of device\n");
-        return -EINVAL;
+        goto out;
     }
 
     // ARCH-6: same physical-disk-only rule as the read path above.
     if (dev->parent == NULL) {
-        int ret = bcache_write_sectors(dev, lba, count, buffer);
-        if (ret != 0)
-            dev->last_error = ret;
-        return ret;
+        ret = bcache_write_sectors(dev, lba, count, buffer);
+    } else {
+        ret = ops->write(dev, lba, count, buffer);
     }
-
-    int ret = dev->ops->write(dev, lba, count, buffer);
     if (ret != 0)
         dev->last_error = ret;
+
+out:
+    block_io_leave(dev);
     return ret;
 }
 
 // ── Flush ─────────────────────────────────────────────────────────
 int block_device_flush(block_device_t *dev)
 {
-    if (!dev || !dev->present)
-        return -EINVAL;
+    const struct block_device_ops *ops = NULL;
+    int erc = block_io_enter(dev, &ops);
+    if (erc != 0)
+        return erc;
 
+    int ret = 0;
     // ARCH-6: software write-back first — the driver flush callback is
     // optional but the dirty data must reach the backend regardless.
     if (dev->parent == NULL) {
         int cret = bcache_flush_device(dev);
         if (cret != 0) {
             dev->last_error = cret;
-            return cret;
+            ret = cret;
+            goto out;
         }
     }
 
-    if (!dev->ops || !dev->ops->flush)
-        return 0;
+    if (ops && ops->flush) {
+        ret = ops->flush(dev);
+        if (ret != 0)
+            dev->last_error = ret;
+    }
 
-    int ret = dev->ops->flush(dev);
-    if (ret != 0)
-        dev->last_error = ret;
+out:
+    block_io_leave(dev);
     return ret;
 }
 

@@ -19,6 +19,7 @@ struct block_device_ops {
     int (*read)(block_device_t *dev, uint64_t lba, uint32_t count, void *buffer);
     int (*write)(block_device_t *dev, uint64_t lba, uint32_t count, const void *buffer);
     int (*flush)(block_device_t *dev);
+    void (*release)(block_device_t *dev);
 };
 
 // ── Device kind ───────────────────────────────────────────
@@ -51,6 +52,9 @@ struct block_device {
     struct block_device *parent;
     int last_error;
     uint32_t boot_source_id;
+    int unplugged;
+    uint32_t active_io;
+    int released;
 };
 
 // ── Block device API ──────────────────────────────────────
@@ -86,6 +90,15 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
 // nothing references it (no mount, no open file, no partition).  It is
 // not a concurrent hot-unplug API.
 int block_device_unregister_boot(block_device_t *dev);
+
+// Runtime hot-unplug unregistration (USBHP-3):
+//   1. Cascades to all registered BLOCK_PARTITION children of dev.
+//   2. Marks children and dev unplugged (new I/O returns -EIO).
+//   3. Removes /dev/<name> nodes outside the registry lock.
+//   4. Drops cached/dirty bcache entries for dev without writeback.
+//   5. Invokes ops->release(d) once active_io drains to 0 (immediately if idle,
+//      or from the last in-flight I/O caller to exit).
+int block_device_unregister(block_device_t *dev);
 
 // Mark a block device as having encountered a driver/hardware error.
 void block_device_mark_failed(block_device_t *dev, int error);

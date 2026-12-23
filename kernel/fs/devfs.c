@@ -379,15 +379,15 @@ static int devfs_read_acquired(devfs_node_t *dev, vfs_node_t *node,
         if (count == 0) return 0;
         if (off_in_sec == 0 && (size % 512) == 0) {
             int ret = block_device_read(bdev, lba, count, buffer);
-            return (ret == 0) ? (int)size : -1;
+            return (ret == 0) ? (int)size : (ret < 0 ? ret : -EIO);
         }
         uint8_t *tmp = kmalloc((size_t)count * 512);
-        if (!tmp) return -1;
+        if (!tmp) return -ENOMEM;
         int ret = block_device_read(bdev, lba, count, tmp);
         if (ret == 0)
             memcpy(buffer, tmp + off_in_sec, size);
         kfree(tmp);
-        return (ret == 0) ? (int)size : -1;
+        return (ret == 0) ? (int)size : (ret < 0 ? ret : -EIO);
     }
 
     // Character device path
@@ -453,11 +453,11 @@ static int devfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *b
                 rc = 0;
             } else if (off_in_sec == 0 && (size % 512) == 0) {
                 int ret = block_device_write(bdev, lba, count, buffer);
-                rc = (ret == 0) ? (int)size : -1;
+                rc = (ret == 0) ? (int)size : (ret < 0 ? ret : -EIO);
             } else {
                 uint8_t *tmp = kmalloc((size_t)count * 512);
                 if (!tmp) {
-                    rc = -1;
+                    rc = -ENOMEM;
                 } else {
                     int ret = 0;
                     if (off_in_sec != 0)
@@ -471,7 +471,7 @@ static int devfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *b
                         ret = block_device_write(bdev, lba, count, tmp);
                     }
                     kfree(tmp);
-                    rc = (ret == 0) ? (int)size : -1;
+                    rc = (ret == 0) ? (int)size : (ret < 0 ? ret : -EIO);
                 }
             }
         }
