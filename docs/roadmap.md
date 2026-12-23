@@ -66,7 +66,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 | **USBHP-2** | M2 HID 键鼠重连与多级 Hub 级联拓扑<br>✅ 已完成（双架构 QMP E2E 验收通过） | P0 | **方案**：多级 Hub 运行期拓扑树增删、级联断开顺序与 HID 重绑定设计。<br>**改造**：① `xhci_hub.c` 支持运行期端口状态监控与 Hub 拔出时子树自底向上递归销毁；② `xhci_hid.c` 接入 `USBHP-1` 事件流，实现 Root Port 与 Hub 下游 HID 键鼠断连退役后的动态重枚举与重绑定（保留拔出补发按键抬起防粘连） | `USBHP-1` | `hosttests` 覆盖多级 Hub 级联拔出顺序、HID 反复重绑定与按键防粘连、`KERNEL_LOCKDEP=1` 全绿；双架构 QEMU QMP 连续多轮拔插直连与 Hub 下游键鼠，恢复输入且无粘连键 |
 | **USBHP-3** | M3 MSC U 盘运行期安全热插拔<br>✅ 已完成（双架构 QMP E2E 验收通过） | P0 | **方案**：块设备运行期注销、孤儿引用计数、在途 I/O 取消与 `bcache` 清理设计。<br>**改造**：① `blockdev.c` 新增运行期 `block_device_unregister()`（级联下线分区子设备、在途读写返回 `-EIO` 不死锁、`bcache_drop_device()` 丢弃脏块防污染）；② `xhci_msc.c` 重构 `s_msc_ctxs[]` 槽位回收与动态 `probe`/`disconnect`，随插拔动态发布/注销 `/dev/sdX` 及分区 | `USBHP-1` | `hosttests` 覆盖插拔与块 I/O 并发竞态、分区级联下线与脏 `bcache` 丢弃、`KERNEL_LOCKDEP=1` 全绿；双架构 QEMU QMP U 盘热插拔 E2E 验证 `/dev/sdX` 动态增删、在途拔盘返回 `-EIO` 不崩溃、重插恢复读写 |
 | **USBHP-4** | M4 xHCI 中断驱动化<br>✅ 已完成（双架构 QMP E2E 验收通过） | P1 | **方案**：双架构 xHCI PCI MSI/MSI-X 与平台 GIC/RP1 中断路由及轮询回退设计。<br>**改造**：① xHCI 接入 MSI/MSI-X（`x86_64`/AArch64 PCIe）与平台中断（RPi5/Q8B），事件环中断直接唤醒热插拔 kthread 与传输完成路径，消除空闲常驻轮询；② 保留中断不可用或异常时的轮询自动回退门禁 | `USBHP-1`（可与 `USBHP-2`/`3` 串行或并行） | `hosttests` 覆盖中断/轮询切换与唤醒防丢事件契约；双架构 QEMU E2E 验证 `/proc/devices` 与中断计数增长、空闲零轮询唤醒，且现有 QMP 热插拔用例在中断模式下全绿 |
-| **USBHP-5** | M5 动态挂载（`mount`/`umount`）与实机回归<br>⏳ 待启动 | P2 | **方案**：`mount`/`umount` 系统调用 ABI、VFS 挂载点繁忙引用检查与拔盘强制卸载降级设计。<br>**改造**：① 补齐 `mount`/`umount` 内核入口、libc 封装与 `audit_libc_api` 登记，支持安全卸载与拔盘后 `umount -f` 清理；② 在 RPi5 与 x86_64（Ryzen 7845HX）开展物理插拔、供电波动与多品牌 U 盘/Hub/键鼠实机回归 | `USBHP-3`、`USBHP-4` | `audit_libc_api` 与 `hosttests` 全绿；双架构 QEMU QMP E2E 验证热插 U 盘 → `mount` → 文件读写 → `umount` → 拔盘及未卸载拔盘降级；双平台实机热插拔日志归档至 `docs/driver/` |
+| **USBHP-5** | M5 动态挂载（`mount`/`umount`）与实机回归<br>✅ 代码与双架构 QMP E2E 已完成（待 RPi5 / Ryzen 7845HX 实机回归归档） | P2 | **方案**：`mount`/`umount` 系统调用 ABI、VFS 挂载点繁忙引用检查与拔盘强制卸载降级设计。<br>**改造**：① 补齐 `mount`/`umount` 内核入口、libc 封装与 `audit_libc_api` 登记，支持安全卸载与拔盘后 `umount -f` 清理；② 在 RPi5 与 x86_64（Ryzen 7845HX）开展物理插拔、供电波动与多品牌 U 盘/Hub/键鼠实机回归 | `USBHP-3`、`USBHP-4` | `audit_libc_api` 与 `hosttests` 全绿；双架构 QEMU QMP E2E 验证热插 U 盘 → `mount` → 文件读写 → `umount` → 拔盘及未卸载拔盘降级；双平台实机热插拔日志归档至 `docs/driver/` |
 
 **推荐推进顺序**：`USBHP-1` → `USBHP-2` → `USBHP-3` → `USBHP-4` → `USBHP-5`。每个里程碑完成后即具备独立可用增量与自动化回归门禁，支持随时在 `master` 上交付与回滚。
 
@@ -119,7 +119,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 | 项 | 剩余范围 | 借鉴 |
 |----|----------|------|
 | 真机启动 (USB) | x86_64 侧仍需制作实机可引导 USB 盘，验证 UEFI + bootloader + xHCI 实机自举路径，并采集控制器 BDF、固件版本、外设 `VID:PID`、协商速度、拓扑与热拔插日志。代码路径与 QEMU 验收已闭环（`SUITE=usb-boot` 6/6 + `SUITE=usb-hid`）；**aarch64 侧已先行闭环**（RPi5 真机 USB 根盘） | Tilck |
-| USB 大容量存储覆盖 | 现仅 **BOT**（协议 0x50）、**512 字节逻辑块**、**32 位 LBA**；**无 UAS**、**无 4Kn**、**无 >2 TiB**、**热插拔重探测与用户态挂载入口**已拆入 [`USBHP-3` / `USBHP-5`](#usb-热插拔完整支持里程碑与任务拆解) 跟踪（`xhci_msc_probe_controller()` 目前仅 init 调用一次，尚无 `mount` syscall） | Linux usb-storage |
+| USB 大容量存储覆盖 | 现仅 **BOT**（协议 0x50）、**512 字节逻辑块**、**32 位 LBA**；**无 UAS**、**无 4Kn**、**无 >2 TiB**、**热插拔重探测与用户态挂载入口**已通过 [`USBHP-3` / `USBHP-5`](#usb-热插拔完整支持里程碑与任务拆解) 闭环（`xhci_msc` 动态插拔 + `SYS_mount`/`SYS_umount2` + `/bin/mount` & `/bin/umount`） | Linux usb-storage |
 | NVMe 驱动 | PCIe NVMe 1.4+ 控制器，Admin/IO 队列对与 Doorbell 机制，替代 AHCI 成为高性能块设备（`kernel/` 下无任何 nvme 代码） | Linux nvme / HelenOS |
 | HPET clocksource | 真实硬件跨平台高精度定时器源（全树无 hpet 实现） | — |
 | ACPI 电源管理（休眠） | **FADT 仅取 offset 64 的 PM1a 块**、**MADT entry 全量解析**，**DSDT/AML 未解析**；**S5 关机已闭环**。**剩余 S3 睡眠/唤醒**（SLP_TYP 选择、进入与唤醒路径、真机验证） | — |
