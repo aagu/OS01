@@ -203,7 +203,7 @@ void arch_task_check_prev(task_t *t)
  * arch_aarch64_entry_prepare + committed switches to the victim) are
  * printed from the rejection path, so a build that printed the marker
  * and then transferred shows switches_to_target != 0 and fails. */
-#if defined(OS01_SELFTEST)
+#if defined(OS01_SELFTEST) && defined(AARCH64_SCHED_FAULT_TEST)
 #define AARCH64_SCHED_FAULT_ACTIVE 1
 static task_t *aarch64_sched_fault_target;
 static unsigned aarch64_sched_fault_target_entries;

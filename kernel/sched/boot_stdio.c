@@ -13,8 +13,10 @@
 #include <sched/resource.h>
 #include <fs/file.h>
 #include <fs/vfs.h>
+#ifndef OS01_HOST_TEST
 #include <fs/devfs.h>
 #include <tty/tty.h>
+#endif
 #include <errno.h>
 #include <selftest/boot_failure_fixture.h>
 
@@ -112,6 +114,7 @@ int sched_boot_prepare_stdio(task_t *idle, const char **failed_component)
 
     boot3_test_stdio_leave();
 
+#ifndef OS01_HOST_TEST
     /* Attach the console TTY and seed fg_pgrp so Ctrl-C (SIGINT) works
      * for inherited stdio descriptors without going through devfs_open(). */
     tty_t *dev_tty = get_dev_tty();
@@ -126,6 +129,7 @@ int sched_boot_prepare_stdio(task_t *idle, const char **failed_component)
             spin_unlock_irqrestore(&dev_tty->fg_pgrp_lock, f);
         }
     }
+#endif
 
     /* Independent lookup reference is released; slots hold their own references */
     vfs_node_put(tty);

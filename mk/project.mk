@@ -116,12 +116,10 @@ $(eval $(call _require_enum_var,X86_INTR_FAULT_TEST,X86_INTR_FAULT_TESTS_VALID))
 X86_INTR_FAULT_CFLAGS :=
 X86_INTR_FAULT_CASE :=
 
-# ── X86_SMP_BOOT_TEST — retired (use KTEST_FAILPOINT("boot.lifecycle.*")) ──
+# ── X86_SMP_BOOT_TEST (isolated boot-lifecycle-<case> variants) ──
 X86_SMP_BOOT_TEST ?=
 X86_SMP_BOOT_TESTS_VALID := none delay-online no-online no-scheduler
-$(eval $(call _require_enum_var,X86_SMP_BOOT_TEST,X86_SMP_BOOT_TESTS_VALID))
-X86_SMP_BOOT_CFLAGS :=
-X86_SMP_BOOT_CASE :=
+$(eval $(call _kv_cflag_variant,X86_SMP_BOOT_TEST,X86_SMP_BOOT_TESTS_VALID,X86_SMP_BOOT_CFLAGS,X86_SMP_BOOT_CASE))
 
 # ── BOOT-2..5 matrix selectors (via KERNEL_EXTRA_CFLAGS) ─────────
 X86_BOOT_IRQ_TIME_TEST ?=
