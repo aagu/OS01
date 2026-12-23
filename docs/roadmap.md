@@ -18,7 +18,7 @@
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **主线 A（方向三）** | [可验证双架构参考内核](#主线-a可验证双架构参考内核方向三) | 0 | —（`VER-1`–`VER-5`、`DUP-21` 全部闭环） |
 | **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 0 | — |
-| **专题（USB 热插拔）** | [USB 热插拔完整支持](#usb-热插拔完整支持里程碑与任务拆解) | 5 | 里程碑 M1–M5（`USBHP-1`–`USBHP-5`：垂直切片，每里程碑独立方案、改造与验收） |
+| **专题（USB 热插拔）** | [USB 热插拔完整支持](#usb-热插拔完整支持里程碑与任务拆解) | 4 | 里程碑 M2–M5 待完成（`USBHP-1` M1 核心引擎与 `/dev/usb` 安全生命周期已实现并过 `hosttests`/`KERNEL_LOCKDEP=1`/四平台内核验证，待本地/CI QMP 实跑闭环） |
 | **专题（curl）** | [curl 移植](#curl-移植) | 6 | `CURL-1`–`CURL-6`，双架构 HTTP/HTTPS 客户端 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
 
@@ -62,7 +62,7 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 | 编号 | 里程碑 / 状态 | 优先级 | 独立方案与改造范围 | 前置 / 关联 | 独立验收标准 |
 |------|--------------|--------|-------------------|------------|--------------|
-| **USBHP-1** | M1 核心引擎与 `/dev/usb` 安全生命周期<br>⏳ 待启动 | P0 | **方案**：控制器级事件队列、跨层锁序与 `devfs` 安全注销设计。<br>**改造**：① 从 `xhci_hid.c` 抽离统一热插拔 kthread（无 HID 时也启动）；② `xhci.c` 消费 `XHCI_TRB_TYPE_PORT_STATUS_EVT` 入有界队列（去抖 + 防丢失）并补齐 Slot/EP 回收复用；③ `devfs.c` 新增 `devfs_unregister()` / `devfs_unregister_path()`（已打开句柄安全返回 `-ENODEV`）；④ `usb_devfs.c` 去除一次性发布与裸 `xhci_slot *`，改为引用计数动态增删 `/dev/usb/...` | UDM-4、`VER-3` `mini-lockdep` | `hosttests` 覆盖 PSC 队列去抖/溢出、Slot 回收与持已打开 `/dev/usb/...` fd 拔出零 UAF；`KERNEL_LOCKDEP=1` 全绿；双架构 QEMU QMP `device_add`/`device_del` 最小闭环验证 `lsusb` 与 `/dev/usb` 动态增删 |
+| **USBHP-1** | M1 核心引擎与 `/dev/usb` 安全生命周期<br>✅ 已实现（待本地/CI QMP 实跑） | P0 | **方案**：控制器级事件队列、跨层锁序与 `devfs` 安全注销设计。<br>**改造**：① 从 `xhci_hid.c` 抽离统一热插拔 kthread（无 HID 时也启动）；② `xhci.c` 消费 `XHCI_TRB_TYPE_PORT_STATUS_EVT` 入有界队列（去抖 + 防丢失）并补齐 Slot/EP 回收复用；③ `devfs.c` 新增 `devfs_unregister()` / `devfs_unregister_path()`（已打开句柄安全返回 `-ENODEV`）；④ `usb_devfs.c` 去除一次性发布与裸 `xhci_slot *`，改为引用计数动态增删 `/dev/usb/...` | UDM-4、`VER-3` `mini-lockdep` | `hosttests` 覆盖 PSC 队列去抖/溢出、Slot 回收与持已打开 `/dev/usb/...` fd 拔出零 UAF；`KERNEL_LOCKDEP=1` 全绿；双架构 QEMU QMP `device_add`/`device_del` 最小闭环验证 `lsusb` 与 `/dev/usb` 动态增删 |
 | **USBHP-2** | M2 HID 键鼠重连与多级 Hub 级联拓扑<br>⏳ 待启动 | P0 | **方案**：多级 Hub 运行期拓扑树增删、级联断开顺序与 HID 重绑定设计。<br>**改造**：① `xhci_hub.c` 支持运行期端口状态监控与 Hub 拔出时子树自底向上递归销毁；② `xhci_hid.c` 接入 `USBHP-1` 事件流，实现 Root Port 与 Hub 下游 HID 键鼠断连退役后的动态重枚举与重绑定（保留拔出补发按键抬起防粘连） | `USBHP-1` | `hosttests` 覆盖多级 Hub 级联拔出顺序、HID 反复重绑定与按键防粘连、`KERNEL_LOCKDEP=1` 全绿；双架构 QEMU QMP 连续多轮拔插直连与 Hub 下游键鼠，恢复输入且无粘连键 |
 | **USBHP-3** | M3 MSC U 盘运行期安全热插拔<br>⏳ 待启动 | P0 | **方案**：块设备运行期注销、孤儿引用计数、在途 I/O 取消与 `bcache` 清理设计。<br>**改造**：① `blockdev.c` 新增运行期 `block_device_unregister()`（级联下线分区子设备、在途读写返回 `-EIO` 不死锁、`bcache_drop_device()` 丢弃脏块防污染）；② `xhci_msc.c` 重构 `s_msc_ctxs[]` 槽位回收与动态 `probe`/`disconnect`，随插拔动态发布/注销 `/dev/sdX` 及分区 | `USBHP-1` | `hosttests` 覆盖插拔与块 I/O 并发竞态、分区级联下线与脏 `bcache` 丢弃、`KERNEL_LOCKDEP=1` 全绿；双架构 QEMU QMP U 盘热插拔 E2E 验证 `/dev/sdX` 动态增删、在途拔盘返回 `-EIO` 不崩溃、重插恢复读写 |
 | **USBHP-4** | M4 xHCI 中断驱动化<br>⏳ 待启动 | P1 | **方案**：双架构 xHCI PCI MSI/MSI-X 与平台 GIC/RP1 中断路由及轮询回退设计。<br>**改造**：① xHCI 接入 MSI/MSI-X（`x86_64`/AArch64 PCIe）与平台中断（RPi5/Q8B），事件环中断直接唤醒热插拔 kthread 与传输完成路径，消除空闲常驻轮询；② 保留中断不可用或异常时的轮询自动回退门禁 | `USBHP-1`（可与 `USBHP-2`/`3` 串行或并行） | `hosttests` 覆盖中断/轮询切换与唤醒防丢事件契约；双架构 QEMU E2E 验证 `/proc/devices` 与中断计数增长、空闲零轮询唤醒，且现有 QMP 热插拔用例在中断模式下全绿 |
