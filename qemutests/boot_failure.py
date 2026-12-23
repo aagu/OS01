@@ -336,6 +336,10 @@ def _elf_identity_ok(case: str, kernel_elf: str | Path) -> tuple[bool, str]:
 
 def qemu_command(args, *, testchan_log: str | None = None,
                  pvpanic: bool = False) -> list[str]:
+    extra = None
+    if args.case != CASE_NORMAL:
+        fp = f"boot.failure.{args.case}"
+        extra = ["-fw_cfg", f"name=opt/os01/test,string=ktest.fault={fp}"]
     return build_qemu_x86(
         qemu=str(args.qemu),
         firmware=str(args.firmware),
@@ -343,6 +347,7 @@ def qemu_command(args, *, testchan_log: str | None = None,
         smp=args.cpus,
         serial="stdio",
         snapshot=(args.case == CASE_NORMAL),
+        extra=extra,
         testchan_log=testchan_log,
         pvpanic=pvpanic,
     )

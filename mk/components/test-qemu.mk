@@ -361,7 +361,8 @@ TEST_QEMU_IMG_monitor ?= $(NORMAL_IMAGE)
 TEST_QEMU_IMG_gui ?= $(NORMAL_IMAGE)
 TEST_QEMU_IMG_usb-boot ?= $(NORMAL_IMAGE)
 TEST_QEMU_IMG_usb-hid ?= $(NORMAL_IMAGE)
-TEST_QEMU_IMG_dynamic-smp ?= $(NORMAL_IMAGE)
+TEST_QEMU_FLAVOR_dynamic-smp ?= KERNEL_SELFTEST=1
+TEST_QEMU_IMG_dynamic-smp ?= $(TEST_SELFTEST_IMAGE)
 TEST_QEMU_IMG_dynamic-smp-product ?= $(NORMAL_IMAGE)
 
 ifeq ($(filter $(SUITE),$(TEST_QEMU_SUITE_IDS) $(TEST_QEMU_SUBSUITES)),)
@@ -573,7 +574,7 @@ test-qemu-usb-x86:
 # Umbrella target combining x86_64 dynamic-smp + dynamic-smp-product
 .PHONY: test-qemu-dynamic-smp-all
 test-qemu-dynamic-smp-all:
-	$(MAKE) --no-print-directory test-qemu SUITE=dynamic-smp QEMU_SMP_MATRIX="$(or $(QEMU_SMP_MATRIX),16 65)"
+	$(MAKE) --no-print-directory test-qemu SUITE=dynamic-smp KERNEL_SELFTEST=1 QEMU_SMP_MATRIX="$(or $(QEMU_SMP_MATRIX),16 65)"
 	$(MAKE) --no-print-directory test-qemu SUITE=dynamic-smp-product QEMU_SMP_MATRIX="$(or $(QEMU_SMP_MATRIX),16 65)"
 
 # Umbrella target combining x86_64 wm + terminal-wm (both OS01_TESTD=1)

@@ -9,7 +9,7 @@
 
 #include <stdbool.h>
 
-#if defined(OS01_SELFTEST)
+#if defined(OS01_SELFTEST) || defined(BOOT_FAILURE_TEST)
 
 /* Early print of variant identity and registration of fixture subsys */
 void boot3_test_early_init(void);

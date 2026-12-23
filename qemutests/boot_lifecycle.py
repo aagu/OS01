@@ -293,7 +293,12 @@ def check_evidence(text: str, case: str, cpus: int) -> tuple[bool, list[str]]:
 def qemu_command(args: argparse.Namespace, *, testchan_log: str | None = None,
                  pvpanic: bool = False) -> list[str]:
     """The QEMU command for one case.  Normal runs the normal image
-    read-only (-snapshot); fault cases run their isolated image."""
+    read-only (-snapshot); fault cases run their isolated image with
+    the matching KTEST_FAILPOINT selector."""
+    extra = None
+    if args.case != CASE_NORMAL:
+        fp = f"boot.lifecycle.{args.case.replace('-', '_')}"
+        extra = ["-fw_cfg", f"name=opt/os01/test,string=ktest.fault={fp}"]
     return build_qemu_x86(
         qemu=str(args.qemu),
         firmware=str(args.firmware),
@@ -301,6 +306,7 @@ def qemu_command(args: argparse.Namespace, *, testchan_log: str | None = None,
         smp=args.cpus,
         serial="stdio",
         snapshot=(args.case == CASE_NORMAL),
+        extra=extra,
         testchan_log=testchan_log,
         pvpanic=pvpanic,
     )
