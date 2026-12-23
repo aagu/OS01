@@ -15,6 +15,8 @@ struct aarch64_rp1_xhci_slot {
     bool valid;
     uint64_t rp1_offset;
     uint64_t size;
+    bool has_irq;
+    uint32_t irq_source;
 };
 
 struct aarch64_rp1_xhci_desc {

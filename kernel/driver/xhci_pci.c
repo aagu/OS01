@@ -5,6 +5,12 @@
 #include <arch/pci.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
+#ifndef OS01_HOST_TEST
+#include <bus/pci/msi.h>
+#include <arch/irq.h>
+#include <device/device.h>
+#include <device/resource.h>
+#endif
 #include <device/device.h>
 #include <errno.h>
 #include <log/log.h>
@@ -32,6 +38,111 @@ static void xhci_pci_disable_bme_confirm(struct pci_device *pdev, uint16_t cmd_n
     xhci_pci_write_cmd16(pdev, (uint16_t)(cmd_no_bme & ~0x0004U));
     (void)pci_config_read32(pdev, 0x04, &rb);
 }
+
+#ifndef OS01_HOST_TEST
+static void xhci_pci_irq_cb(uint32_t irq_id, void *ctx, pt_regs_t *regs)
+{
+    (void)irq_id;
+    (void)regs;
+    struct xhci_controller *ctrl = (struct xhci_controller *)ctx;
+    (void)xhci_irq_handle(ctrl);
+}
+
+static void xhci_pci_setup_irq(struct pci_device *pdev, struct xhci_controller *ctrl)
+{
+    if (!pdev || !ctrl)
+        return;
+
+    /* Tier 1: MSI-X / MSI */
+    int nvec = pci_alloc_irq_vectors(pdev, 1U, 1U,
+                                     PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI);
+    if (nvec >= 1) {
+        ctrl->irq_pci_msi_allocated = true;
+        if (pci_irq_request(pdev, 0U, xhci_pci_irq_cb, ctrl, "xhci") == 0) {
+            ctrl->irq_pci_msi_requested = true;
+            uint32_t arch_irq = 0;
+            (void)pci_irq_vector_info(pdev, 0U, &arch_irq, NULL);
+            bool is_msix = (pdev->msi.mode == PCI_IRQ_MODE_MSIX);
+            ctrl->irq_mode = is_msix ? XHCI_IRQ_MODE_MSIX : XHCI_IRQ_MODE_MSI;
+            ctrl->irq_vector = arch_irq;
+            if (pdev->dev.registered) {
+                struct resource r = {
+                    .type  = RESOURCE_IRQ,
+                    .start = arch_irq,
+                    .end   = arch_irq,
+                    .flags = is_msix ? 0x2U : 0x1U,
+                    .name  = is_msix ? "xhci-msix" : "xhci-msi",
+                };
+                (void)device_add_resource(&pdev->dev, &r);
+            }
+            (void)xhci_irq_enable(ctrl);
+            log_info("[xhci] %s IRQ enabled (%s, vec=%u)\n",
+                     xhci_ctrl_loc(ctrl), xhci_irq_mode_name(ctrl->irq_mode),
+                     ctrl->irq_vector);
+            return;
+        }
+        pci_free_irq_vectors(pdev);
+        ctrl->irq_pci_msi_allocated = false;
+    }
+
+    /* Tier 2: INTx via GSI */
+    uint32_t gsi = 0;
+    if (pci_route_gsi(pdev, &gsi) == 0 &&
+        arch_irq_register_gsi(gsi, xhci_pci_irq_cb, ctrl, "xhci") == 0) {
+        if (pci_set_intx(pdev, true) == 0) {
+            ctrl->irq_pci_intx_registered = true;
+            ctrl->irq_mode = XHCI_IRQ_MODE_INTX;
+            ctrl->irq_vector = gsi;
+            if (pdev->dev.registered) {
+                struct resource r = {
+                    .type  = RESOURCE_IRQ,
+                    .start = gsi,
+                    .end   = gsi,
+                    .flags = 0x0U,
+                    .name  = "xhci-intx",
+                };
+                (void)device_add_resource(&pdev->dev, &r);
+            }
+            (void)xhci_irq_enable(ctrl);
+            log_info("[xhci] %s IRQ enabled (intx, gsi=%u)\n",
+                     xhci_ctrl_loc(ctrl), gsi);
+            return;
+        }
+        (void)arch_irq_unregister_gsi(gsi);
+    }
+
+    /* Tier 3: Poll fallback */
+    ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
+    log_info("[xhci] %s IRQ unavailable; staying in polling mode\n",
+             xhci_ctrl_loc(ctrl));
+}
+
+static void xhci_pci_teardown_irq(struct pci_device *pdev, struct xhci_controller *ctrl)
+{
+    if (!pdev || !ctrl)
+        return;
+    xhci_irq_disable(ctrl);
+    if (ctrl->irq_pci_msi_requested) {
+        (void)pci_irq_free(pdev, 0U);
+        ctrl->irq_pci_msi_requested = false;
+    }
+    if (ctrl->irq_pci_msi_allocated) {
+        pci_free_irq_vectors(pdev);
+        ctrl->irq_pci_msi_allocated = false;
+    }
+    if (ctrl->irq_pci_intx_registered) {
+        (void)pci_set_intx(pdev, false);
+        (void)arch_irq_unregister_gsi(ctrl->irq_vector);
+        ctrl->irq_pci_intx_registered = false;
+    }
+    ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
+}
+#else
+static inline void xhci_pci_setup_irq(struct pci_device *pdev, struct xhci_controller *ctrl)
+{ (void)pdev; (void)ctrl; }
+static inline void xhci_pci_teardown_irq(struct pci_device *pdev, struct xhci_controller *ctrl)
+{ (void)pdev; (void)ctrl; }
+#endif
 
 int xhci_probe(struct pci_device *pdev, const struct pci_device_id *id)
 {
@@ -177,6 +288,7 @@ int xhci_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return DEVICE_UNSAFE;
     }
 
+    xhci_pci_setup_irq(pdev, ctrl);
     return 0;
 }
 
@@ -192,6 +304,7 @@ void xhci_remove(struct pci_device *pdev)
 
     /* Safely stop controller and unregister from global tracking */
     xhci_unpublish_controller(ctrl);
+    xhci_pci_teardown_irq(pdev, ctrl);
 
     /* Tear down any enumerated device slots */
     for (uint8_t s = 1; s <= XHCI_MAX_MANAGED_SLOTS; s++) {
@@ -233,6 +346,7 @@ static void xhci_shutdown(struct pci_device *pdev)
 
     struct xhci_controller *ctrl = (struct xhci_controller *)pdev->driver_data;
     xhci_unpublish_controller(ctrl);
+    xhci_pci_teardown_irq(pdev, ctrl);
 
     uint32_t cmd_sts = 0;
     if (pci_config_read32(pdev, 0x04, &cmd_sts) == 0) {

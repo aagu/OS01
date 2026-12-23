@@ -10,6 +10,7 @@
 #include <driver/xhci_dma.h>
 #include <driver/xhci_hid.h>
 #include <sync/mutex.h>
+#include <sync/wait.h>
 #include <arch/spinlock.h>
 
 /* Ring and TRB constants */
@@ -169,6 +170,7 @@
 /* USBSTS bits */
 #define XHCI_STS_HCH                (1U << 0)
 #define XHCI_STS_HSE                (1U << 2)
+#define XHCI_STS_EINT               (1U << 3)
 #define XHCI_STS_CNR                (1U << 11)
 
 /* Runtime & Interrupter 0 Register Offsets (relative to rt_regs + 0x20) */
@@ -181,6 +183,16 @@
 /* IMAN bits */
 #define XHCI_IMAN_IP                (1U << 0)
 #define XHCI_IMAN_IE                (1U << 1)
+#define XHCI_IMOD_DEFAULT           160U /* ~40 us moderation (250 ns units) */
+#define XHCI_IRQ_SILENT_FALLBACK_THRESHOLD 2U
+
+enum xhci_irq_mode {
+    XHCI_IRQ_MODE_POLL = 0,
+    XHCI_IRQ_MODE_INTX,
+    XHCI_IRQ_MODE_MSI,
+    XHCI_IRQ_MODE_MSIX,
+    XHCI_IRQ_MODE_PLATFORM,
+};
 
 /* 16-byte Generic TRB (Transfer Request Block) */
 struct xhci_trb {
@@ -570,6 +582,20 @@ struct xhci_controller {
     char loc_desc[32];
     struct xhci_boot_route boot_route;
     struct device *udm_parent;
+
+    /* Interrupt-driven operation (USBHP-4) */
+    enum xhci_irq_mode irq_mode;
+    uint32_t irq_vector;
+    bool irq_enabled;
+    bool irq_pci_msi_allocated;
+    bool irq_pci_msi_requested;
+    bool irq_pci_intx_registered;
+    volatile uint64_t irq_count;
+    volatile uint32_t irq_pending;
+    uint32_t irq_silent_misses;
+    uint32_t poll_fallback_count;
+    wait_queue_t event_wq;
+    bool event_wq_init;
 };
 
 static inline const char *xhci_ctrl_loc(const struct xhci_controller *ctrl)
@@ -758,6 +784,25 @@ int xhci_intr_in_take_locked(struct xhci_controller *ctrl, uint8_t slot, uint8_t
                              uint8_t *dst, size_t cap, struct xhci_intr_in_result *out);
 void xhci_intr_in_retire_locked(struct xhci_controller *ctrl, uint8_t slot, uint8_t dci);
 unsigned xhci_intr_in_pump_locked(struct xhci_controller *ctrl, unsigned budget);
+
+/* Interrupt-driven API & hotplug wakeup stats (USBHP-4) */
+const char *xhci_irq_mode_name(enum xhci_irq_mode mode);
+int xhci_irq_enable(struct xhci_controller *ctrl);
+void xhci_irq_disable(struct xhci_controller *ctrl);
+bool xhci_irq_handle(struct xhci_controller *ctrl);
+void xhci_irq_fallback_to_poll(struct xhci_controller *ctrl, const char *reason);
+bool xhci_irq_note_silent_event(struct xhci_controller *ctrl);
+bool xhci_psc_next_deadline_ns(struct xhci_controller *ctrl, uint64_t now_ns,
+                               uint64_t *out_deadline_ns);
+bool xhci_ctrl_has_active_hub(const struct xhci_controller *ctrl);
+void xhci_hotplug_notify_irq(struct xhci_controller *ctrl);
+struct xhci_hotplug_stats {
+    uint64_t irq_wakes;
+    uint64_t timer_wakes;
+    uint64_t irq_events;
+};
+void xhci_hotplug_stats_get(struct xhci_hotplug_stats *out);
+uint64_t xhci_hotplug_next_wait_ns(uint64_t now_ns);
 
 extern const struct pci_driver xhci_pci_driver;
 

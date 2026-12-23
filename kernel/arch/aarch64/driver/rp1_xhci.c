@@ -1,6 +1,10 @@
 /* kernel/arch/aarch64/driver/rp1_xhci.c — WoR RP1 xHCI platform provider */
 #include <arch/aarch64/boot_mmio.h>
 #include <arch/aarch64/rp1_xhci.h>
+#ifndef OS01_HOST_TEST
+#include <arch/aarch64/rp1_irq.h>
+#include <device/resource.h>
+#endif
 #include <arch/mmu.h>
 #include <bus/platform/platform.h>
 #include <device/boot.h>
@@ -30,6 +34,15 @@ static struct rp1_prepared_ctrl s_prepared[AARCH64_RP1_MAX_XHCI];
 static uint32_t s_prepared_count = 0U;
 static struct aarch64_rp1_pcie_resources s_rp1_res;
 static struct xhci_controller *s_rp1_ctrls[AARCH64_RP1_MAX_XHCI];
+#ifndef OS01_HOST_TEST
+static struct rp1_irq *s_rp1_irq_handles[AARCH64_RP1_MAX_XHCI];
+
+static void rp1_xhci_irq_cb(void *arg)
+{
+    struct xhci_controller *ctrl = (struct xhci_controller *)arg;
+    (void)xhci_irq_handle(ctrl);
+}
+#endif
 
 static inline uint32_t rp1_mmio_read32(void *ctx, uint32_t offset)
 {
@@ -154,8 +167,36 @@ static int rp1_xhci_attach_mmio_with_parent(uint32_t index, volatile uint8_t *mm
     if (rc != 0)
         return rc;
 
-    if (index < AARCH64_RP1_MAX_XHCI)
+    if (index < AARCH64_RP1_MAX_XHCI) {
         s_rp1_ctrls[index] = ctrl;
+#ifndef OS01_HOST_TEST
+        const struct aarch64_rp1_xhci_desc *desc = aarch64_rp1_xhci_desc_get();
+        if (desc && desc->valid && index < desc->controller_count &&
+            desc->controllers[index].has_irq) {
+            uint32_t src = desc->controllers[index].irq_source;
+            struct rp1_irq *h = NULL;
+            if (rp1_irq_prepare(src, RP1_IRQ_EDGE_RISING, rp1_xhci_irq_cb, ctrl, &h) == 0 &&
+                rp1_irq_commit(h) == 0) {
+                s_rp1_irq_handles[index] = h;
+                ctrl->irq_mode = XHCI_IRQ_MODE_PLATFORM;
+                ctrl->irq_vector = src;
+                if (udm_parent && udm_parent->registered) {
+                    struct resource r = {
+                        .type  = RESOURCE_IRQ,
+                        .start = src,
+                        .end   = src,
+                        .flags = 0x4U,
+                        .name  = "rp1-xhci-irq",
+                    };
+                    (void)device_add_resource(udm_parent, &r);
+                }
+                (void)xhci_irq_enable(ctrl);
+            } else if (h) {
+                rp1_irq_release(h, true);
+            }
+        }
+#endif
+    }
 
     log_info("[rp1-xhci] %s running @ %lx (slots=%u, ports=%u)\n",
              xhci_ctrl_loc(ctrl), (unsigned long)cpu_pa,
@@ -205,6 +246,12 @@ static void rp1_xhci_platform_shutdown(struct platform_device *pdev)
     struct xhci_controller *ctrl = s_rp1_ctrls[ctx->index];
     if (ctrl) {
         xhci_unpublish_controller(ctrl);
+#ifndef OS01_HOST_TEST
+        if (s_rp1_irq_handles[ctx->index]) {
+            rp1_irq_release(s_rp1_irq_handles[ctx->index], true);
+            s_rp1_irq_handles[ctx->index] = NULL;
+        }
+#endif
         s_rp1_ctrls[ctx->index] = NULL;
     }
 }

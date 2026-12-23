@@ -2,6 +2,11 @@
 #include <driver/xhci.h>
 #include <driver/xhci_hub.h>
 #include <arch/clocksource.h>
+#ifndef OS01_HOST_TEST
+#include <time/timer.h>
+#include <sched/task.h>
+#include <arch/irq.h>
+#endif
 #include <log/log.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
@@ -155,6 +160,220 @@ void xhci_psc_enqueue(struct xhci_controller *ctrl, uint8_t port_id, uint64_t no
     q->count++;
     spin_unlock_irqrestore(&q->lock, flags);
 }
+
+bool xhci_psc_next_deadline_ns(struct xhci_controller *ctrl, uint64_t now_ns,
+                               uint64_t *out_deadline_ns)
+{
+    if (!ctrl || !out_deadline_ns)
+        return false;
+    xhci_psc_ensure_lock_init(ctrl);
+    uint64_t flags = spin_lock_irqsave(&ctrl->psc_queue.lock);
+    struct xhci_psc_queue *q = &ctrl->psc_queue;
+    if (q->overflow_rescan) {
+        spin_unlock_irqrestore(&q->lock, flags);
+        *out_deadline_ns = now_ns;
+        return true;
+    }
+    if (q->count == 0) {
+        spin_unlock_irqrestore(&q->lock, flags);
+        return false;
+    }
+    uint64_t earliest = UINT64_MAX;
+    for (uint8_t i = 0; i < q->count; i++) {
+        uint8_t idx = (uint8_t)((q->head + i) % XHCI_PSC_QUEUE_CAP);
+        uint64_t dl = q->items[idx].timestamp_ns + XHCI_PSC_DEBOUNCE_NS;
+        if (dl < earliest)
+            earliest = dl;
+    }
+    spin_unlock_irqrestore(&q->lock, flags);
+    *out_deadline_ns = earliest;
+    return true;
+}
+
+bool xhci_ctrl_has_active_hub(const struct xhci_controller *ctrl)
+{
+    if (!ctrl || !ctrl->running || ctrl->poisoned)
+        return false;
+    for (uint8_t s = 1; s <= XHCI_MAX_MANAGED_SLOTS; s++) {
+        const struct xhci_slot *slot = ctrl->slots[s];
+        if (slot && slot->active && slot->configured && !slot->disabled &&
+            !slot->poisoned && slot->is_hub && slot->hub_nports > 0)
+            return true;
+    }
+    return false;
+}
+
+__attribute__((weak)) void xhci_hotplug_notify_irq(struct xhci_controller *ctrl)
+{
+    (void)ctrl;
+}
+
+static void xhci_event_wq_ensure_init(struct xhci_controller *ctrl)
+{
+    if (!ctrl || ctrl->event_wq_init)
+        return;
+#ifndef OS01_HOST_TEST
+    wait_queue_init(&ctrl->event_wq);
+#endif
+    ctrl->event_wq_init = true;
+}
+
+const char *xhci_irq_mode_name(enum xhci_irq_mode mode)
+{
+    switch (mode) {
+    case XHCI_IRQ_MODE_MSIX:     return "msix";
+    case XHCI_IRQ_MODE_MSI:      return "msi";
+    case XHCI_IRQ_MODE_INTX:     return "intx";
+    case XHCI_IRQ_MODE_PLATFORM: return "platform";
+    case XHCI_IRQ_MODE_POLL:
+    default:                     return "poll";
+    }
+}
+
+int xhci_irq_enable(struct xhci_controller *ctrl)
+{
+    if (!ctrl || !ctrl->op_regs || !ctrl->rt_regs)
+        return -EINVAL;
+    if (ctrl->irq_mode == XHCI_IRQ_MODE_POLL)
+        return 0;
+    xhci_event_wq_ensure_init(ctrl);
+    volatile uint8_t *ir0 = ctrl->rt_regs + 0x20;
+    /* Clear any stale pending interrupt flags before unmasking. */
+    uint32_t sts = xhci_read32(ctrl->op_regs + XHCI_OP_USBSTS);
+    if (sts & XHCI_STS_EINT)
+        xhci_write32(ctrl->op_regs + XHCI_OP_USBSTS, XHCI_STS_EINT);
+    xhci_write32(ir0 + XHCI_INTR_IMOD, XHCI_IMOD_DEFAULT);
+    xhci_write32(ir0 + XHCI_INTR_IMAN, XHCI_IMAN_IP | XHCI_IMAN_IE);
+    uint32_t cmd = xhci_read32(ctrl->op_regs + XHCI_OP_USBCMD);
+    cmd |= XHCI_CMD_INTE;
+    xhci_write32(ctrl->op_regs + XHCI_OP_USBCMD, cmd);
+    ctrl->irq_enabled = true;
+    ctrl->irq_silent_misses = 0;
+    return 0;
+}
+
+void xhci_irq_disable(struct xhci_controller *ctrl)
+{
+    if (!ctrl)
+        return;
+    ctrl->irq_enabled = false;
+    if (ctrl->op_regs) {
+        uint32_t cmd = xhci_read32(ctrl->op_regs + XHCI_OP_USBCMD);
+        if (cmd & XHCI_CMD_INTE)
+            xhci_write32(ctrl->op_regs + XHCI_OP_USBCMD, cmd & ~XHCI_CMD_INTE);
+    }
+    if (ctrl->rt_regs) {
+        volatile uint8_t *ir0 = ctrl->rt_regs + 0x20;
+        xhci_write32(ir0 + XHCI_INTR_IMAN, XHCI_IMAN_IP);
+    }
+}
+
+bool xhci_irq_handle(struct xhci_controller *ctrl)
+{
+    if (!ctrl || !ctrl->op_regs || !ctrl->rt_regs || ctrl->poisoned)
+        return false;
+    volatile uint8_t *ir0 = ctrl->rt_regs + 0x20;
+    uint32_t sts = xhci_read32(ctrl->op_regs + XHCI_OP_USBSTS);
+    uint32_t iman = xhci_read32(ir0 + XHCI_INTR_IMAN);
+    bool pending = ((sts & XHCI_STS_EINT) != 0U) || ((iman & XHCI_IMAN_IP) != 0U);
+    if (ctrl->irq_mode == XHCI_IRQ_MODE_INTX && !pending)
+        return false;
+    if (sts & XHCI_STS_EINT)
+        xhci_write32(ctrl->op_regs + XHCI_OP_USBSTS, XHCI_STS_EINT);
+    if (ctrl->irq_enabled)
+        xhci_write32(ir0 + XHCI_INTR_IMAN, XHCI_IMAN_IP | XHCI_IMAN_IE);
+    else if (iman & XHCI_IMAN_IP)
+        xhci_write32(ir0 + XHCI_INTR_IMAN, XHCI_IMAN_IP);
+    __atomic_fetch_add(&ctrl->irq_count, 1ULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&ctrl->irq_pending, 1U, __ATOMIC_RELEASE);
+#ifndef OS01_HOST_TEST
+    if (ctrl->event_wq_init)
+        wait_queue_wake_all(&ctrl->event_wq);
+#endif
+    xhci_hotplug_notify_irq(ctrl);
+    return true;
+}
+
+void xhci_irq_fallback_to_poll(struct xhci_controller *ctrl, const char *reason)
+{
+    if (!ctrl || ctrl->irq_mode == XHCI_IRQ_MODE_POLL)
+        return;
+    const char *old_mode = xhci_irq_mode_name(ctrl->irq_mode);
+    xhci_irq_disable(ctrl);
+    ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
+    ctrl->poll_fallback_count++;
+    ctrl->irq_silent_misses = 0;
+    log_warn("[xhci] %s IRQ (%s) demoted to polling (%s, fallbacks=%u)\n",
+             xhci_ctrl_loc(ctrl), old_mode, reason ? reason : "anomaly",
+             ctrl->poll_fallback_count);
+#ifndef OS01_HOST_TEST
+    if (ctrl->event_wq_init)
+        wait_queue_wake_all(&ctrl->event_wq);
+#endif
+    xhci_hotplug_notify_irq(ctrl);
+}
+
+bool xhci_irq_note_silent_event(struct xhci_controller *ctrl)
+{
+    if (!ctrl || ctrl->irq_mode == XHCI_IRQ_MODE_POLL)
+        return false;
+    ctrl->irq_silent_misses++;
+    if (ctrl->irq_silent_misses >= XHCI_IRQ_SILENT_FALLBACK_THRESHOLD) {
+        xhci_irq_fallback_to_poll(ctrl, "silent-irq");
+        return true;
+    }
+    return false;
+}
+
+#ifndef OS01_HOST_TEST
+struct xhci_event_wait_timer {
+    wait_queue_t *wq;
+    volatile uint32_t fired;
+};
+
+static void xhci_event_wait_timer_cb(void *data)
+{
+    struct xhci_event_wait_timer *wt = (struct xhci_event_wait_timer *)data;
+    if (!wt)
+        return;
+    __atomic_store_n(&wt->fired, 1U, __ATOMIC_RELEASE);
+    if (wt->wq)
+        wait_queue_wake_all(wt->wq);
+}
+
+static bool xhci_can_sleep_irq(const struct xhci_controller *ctrl)
+{
+    return ctrl && ctrl->irq_mode != XHCI_IRQ_MODE_POLL && ctrl->irq_enabled &&
+           ctrl->event_wq_init && vfs_sched_ready() && current && current->pid != 0;
+}
+
+/* Sleep up to wait_ms waiting for an xHCI IRQ on ctrl->event_wq.
+ * Returns true if woken by an IRQ, false if woken by safety timer. */
+static bool xhci_wait_irq_window(struct xhci_controller *ctrl, uint64_t wait_ns)
+{
+    if (__atomic_exchange_n(&ctrl->irq_pending, 0U, __ATOMIC_ACQ_REL) != 0U)
+        return true;
+    uint64_t ticks = (wait_ns + 9999999ULL) / 10000000ULL;
+    if (ticks == 0)
+        ticks = 1;
+    if (ticks > 5)
+        ticks = 5; /* cap at 50ms per safety window */
+    struct xhci_event_wait_timer wt = { .wq = &ctrl->event_wq, .fired = 0 };
+    struct timer *t = create_timer(xhci_event_wait_timer_cb, &wt, ticks);
+    if (t)
+        add_timer(t);
+    wait_queue_arm(&ctrl->event_wq);
+    if (__atomic_load_n(&ctrl->irq_pending, __ATOMIC_ACQUIRE) == 0U &&
+        __atomic_load_n(&wt.fired, __ATOMIC_ACQUIRE) == 0U) {
+        schedule();
+        arch_local_irq_enable();
+    }
+    wait_queue_disarm_wq(&ctrl->event_wq);
+    if (t)
+        destroy_timer(t);
+    return __atomic_exchange_n(&ctrl->irq_pending, 0U, __ATOMIC_ACQ_REL) != 0U;
+}
+#endif
 
 bool xhci_psc_dequeue_ready(struct xhci_controller *ctrl, uint64_t now_ns,
                             uint8_t *out_port_id, bool *out_overflow_rescan)
@@ -732,9 +951,32 @@ static int xhci_poll_event_internal(struct xhci_controller *ctrl, uint32_t targe
 
         struct xhci_trb evt;
         if (!xhci_event_pop_locked(ctrl, &evt)) {
-            if (i >= 1000)
-                arch_cpu_pause();
-            continue;
+#ifndef OS01_HOST_TEST
+            if (xhci_can_sleep_irq(ctrl)) {
+                uint64_t now_ns = arch_clocksource_read_ns();
+                uint64_t rem_ns = 50000000ULL;
+                if (deadline_ns != 0) {
+                    if ((int64_t)(now_ns - deadline_ns) >= 0)
+                        break;
+                    uint64_t d = deadline_ns - now_ns;
+                    if (d < rem_ns) rem_ns = d;
+                }
+                bool got_irq = xhci_wait_irq_window(ctrl, rem_ns);
+                if (got_irq) {
+                    ctrl->irq_silent_misses = 0;
+                    continue;
+                }
+                /* Safety timer expired without an IRQ: probe ring for silent completion. */
+                if (!xhci_event_pop_locked(ctrl, &evt))
+                    continue;
+                (void)xhci_irq_note_silent_event(ctrl);
+            } else
+#endif
+            {
+                if (i >= 1000)
+                    arch_cpu_pause();
+                continue;
+            }
         }
 
         if (xhci_intr_in_dispatch_locked(ctrl, &evt))
@@ -3691,6 +3933,7 @@ int xhci_stop(struct xhci_controller *ctrl)
 
     bool halt_ok = false;
     int rc = 0;
+    xhci_irq_disable(ctrl);
     if (ctrl->op_regs) {
         uint32_t cmd = xhci_read32(ctrl->op_regs + XHCI_OP_USBCMD);
         xhci_write32(ctrl->op_regs + XHCI_OP_USBCMD, cmd & ~XHCI_CMD_RS);
@@ -3723,6 +3966,7 @@ int xhci_publish_controller(struct xhci_controller *ctrl)
     if (s_xhci_controller_count >= XHCI_MAX_CONTROLLERS) {
         return -ENOSPC;
     }
+    xhci_event_wq_ensure_init(ctrl);
     s_xhci_controllers[s_xhci_controller_count++] = ctrl;
     return 0;
 }
