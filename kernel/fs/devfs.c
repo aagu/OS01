@@ -156,8 +156,9 @@ static devfs_node_t *devfs_find_device_by_private(devfs_node_t *dir, void *priv)
     return NULL;
 }
 
-static devfs_node_t *devfs_acquire_node(const vfs_node_t *node)
+static devfs_node_t *devfs_acquire_node_ex(const vfs_node_t *node, bool *out_removed)
 {
+    if (out_removed) *out_removed = false;
     if (!node) return NULL;
     if (node->type != VFS_CHRDEV && node->type != VFS_BLKDEV)
         return NULL;
@@ -170,10 +171,18 @@ static devfs_node_t *devfs_acquire_node(const vfs_node_t *node)
     devfs_node_t *candidate = (devfs_node_t *)node->fs_data;
     uint64_t flags = spin_lock_irqsave(&devfs_lock);
     bool found = devfs_subtree_contains(&devfs_root, candidate) && !candidate->removed;
-    if (found)
+    if (found) {
         candidate->active_ops++;
+    } else if (out_removed && devfs_retired_contains(candidate)) {
+        *out_removed = true;
+    }
     spin_unlock_irqrestore(&devfs_lock, flags);
     return found ? candidate : NULL;
+}
+
+static devfs_node_t *devfs_acquire_node(const vfs_node_t *node)
+{
+    return devfs_acquire_node_ex(node, NULL);
 }
 
 static void devfs_release_node(devfs_node_t *dev)
@@ -393,9 +402,10 @@ static int devfs_read_acquired(devfs_node_t *dev, vfs_node_t *node,
 
 static int devfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 {
-    devfs_node_t *dev = devfs_acquire_node(node);
+    bool removed = false;
+    devfs_node_t *dev = devfs_acquire_node_ex(node, &removed);
     if (!dev)
-        return -ENODEV;
+        return removed ? -ENODEV : -1;
 
     int rc = devfs_read_acquired(dev, node, offset, size, buffer);
     devfs_release_node(dev);
@@ -406,9 +416,10 @@ static int devfs_read(vfs_node_t *node, uint64_t offset, uint64_t size, void *bu
 static int64_t devfs_read_file(file_t *f, uint64_t offset, uint64_t size,
                                 void *buffer)
 {
-    if (!f || !f->node) return -ENODEV;
-    devfs_node_t *dev = devfs_acquire_node(f->node);
-    if (!dev) return -ENODEV;
+    if (!f || !f->node) return -1;
+    bool removed = false;
+    devfs_node_t *dev = devfs_acquire_node_ex(f->node, &removed);
+    if (!dev) return removed ? -ENODEV : -1;
 
     int64_t rc;
     const struct devfs_ops *ops = dev->ops;
@@ -423,9 +434,10 @@ static int64_t devfs_read_file(file_t *f, uint64_t offset, uint64_t size,
 
 static int devfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *buffer)
 {
-    devfs_node_t *dev = devfs_acquire_node(node);
+    bool removed = false;
+    devfs_node_t *dev = devfs_acquire_node_ex(node, &removed);
     if (!dev)
-        return -ENODEV;
+        return removed ? -ENODEV : -1;
 
     int rc = -1;
     // Block device path: direct write when sector-aligned; edge-only RMW otherwise
@@ -479,9 +491,10 @@ static int devfs_write(vfs_node_t *node, uint64_t offset, uint64_t size, void *b
 static int devfs_mmap(vfs_node_t *node, struct vma *vma,
                       vfs_mmap_commit_fn commit, void *ctx)
 {
-    devfs_node_t *dev = devfs_acquire_node(node);
+    bool removed = false;
+    devfs_node_t *dev = devfs_acquire_node_ex(node, &removed);
     if (!dev)
-        return -ENODEV;
+        return removed ? -ENODEV : -EINVAL;
 
     int rc = -ENODEV;
     if (
