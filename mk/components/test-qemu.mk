@@ -612,7 +612,7 @@ ifneq ($(filter 1,$(OS01_SYSTEST) $(KERNEL_SELFTEST)),)
 $(error ERROR: test-syscall-repeat requires normal init and KERNEL_SELFTEST=0)
 endif
 endif
-TEST_SYSTEST_REPEAT_IMAGE := $(IMAGE_SET_ROOT)/test-suite/disk.img
+TEST_SYSTEST_REPEAT_IMAGE := $(BUILD_DIR)/image/sets/test-suite/disk.img
 test-syscall-repeat: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
 	$(call require_capability,x86-qemu)
 	$(MAKE) --no-print-directory IMAGE_SET=test-suite image
