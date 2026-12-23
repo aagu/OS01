@@ -11512,6 +11512,7 @@
         "test_monitor_precedes_payload",
         "test_transport_loss_and_teardown",
         "test_udm_group_rollback_parent_and_busy_pm",
+        "test_hid_dynamic_reconnect_and_multilevel_hub",
         "test_async_interrupt_interleavings",
         "test_interrupt_ownership",
         "test_dtb_irq_topology_and_edges",
