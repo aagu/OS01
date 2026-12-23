@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`9e1b0f9`（2026-12-20）　**日期**：2026-12-20
+> **基准**：`f356b9d`（2026-12-24）　**日期**：2026-12-24
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -20,9 +20,9 @@
 | **主线 B（方向四）** | [垂直整合极简图形工作台](#主线-b垂直整合极简图形工作台方向四) | 0 | — |
 | **专题（USB 热插拔）** | [USB 热插拔完整支持](#usb-热插拔完整支持里程碑与任务拆解) | 4 | 里程碑 M2–M5 待完成（`USBHP-1` M1 核心引擎与 `/dev/usb` 安全生命周期已实现并过 `hosttests`/`KERNEL_LOCKDEP=1`/四平台内核验证，待本地/CI QMP 实跑闭环） |
 | **专题（curl）** | [curl 移植](#curl-移植) | 6 | `CURL-1`–`CURL-6`，双架构 HTTP/HTTPS 客户端 |
-| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 1 | 权限收紧（事件队列 P5 已随 `WB-1` 闭环） |
+| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 7 | `os01_pledge` v1 待完整 QEMU 闭环 + 6 项新增架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议与方向 4 UDM `devres`/宿主机驱动沙箱**；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：聚焦 **主线 A（可验证双架构参考内核）** 与 **主线 B（垂直整合极简图形工作台）** 双轨并进；原有 P1–P5 遗留项按需服务于两条主线，不盲目扩张通用 Linux 兼容清单。
+推进顺序：在主线 A（`VER-1`–`VER-5`）与主线 B（`WB-1`–`WB-4`）首轮闭环后，下一阶段重点推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（工作台与窗口协议演进，`OSREF-2`）** 与 **方向 4（UDM `devres` 与宿主机驱动验证，`OSREF-4`）**，其余 4 个方向按需服务双主线与实机迭代；原有 P1–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -160,11 +160,23 @@ OS01 已具备双架构实机运行、SMP 多线程、动态链接、SSH、`ospk
 
 ## 其他 OS 设计借鉴
 
-| 建议优先级 | 新任务与首版范围 | 完成条件 | 设计来源 |
-|---|---|---|---|
-| P1（v1 已实现） | **让用户程序主动收紧系统调用权限（`os01_pledge` v1）**。已落地 `SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级 `thread_group_t` 共享与 `fork`/`exec` 继承，以及原生/Linux 兼容入口共用的 `syscall_dispatch()` 策略门禁。 | 8 组宿主测试（含 `test_pledge`）及双架构内核/UEFI/`systest` 构建与 catalog 校验已通过；`user/systest` 已接入双架构 `pledge_path_open` 与 x86_64 `pledge_linux_abi_compat`，待宿主环境完成完整镜像 QEMU E2E 闭环验证。详见 [设计方案](superpowers/specs/2026-12-22-syscall-pledge-design.md)。 | OpenBSD 允许进程逐步放弃一组操作。[pledge(2)](https://man.openbsd.org/pledge.2) |
+围绕 OS01「可验证双架构参考内核 + 垂直整合极简图形工作台」的双主线定位，筛选出 6 项**实现体量可控、正交性强、非重型 Linux 兼容负担**的外部 OS 设计纳入后续路线图。**执行原则**：每项均按垂直切片独立完成「设计方案（Spec/Plan）→ 核心实现 → 自动化验收（`hosttests` / `KERNEL_LOCKDEP=1` / 双架构 QEMU E2E）」闭环后再合入 `master`。
 
-权限收紧涉及新用户态 ABI，先用一个调用方验证语义，再扩大覆盖范围（事件队列 P5 已随 `WB-1` 闭环）。
+**下一阶段重点**：优先推进 **方向 2（`OSREF-2`：工作台与窗口协议演进）** 与 **方向 4（`OSREF-4`：UDM `devres` 与宿主机驱动验证）**；其余 4 个方向（`OSREF-1` / `OSREF-3` / `OSREF-5` / `OSREF-6`）作为后续排期按需承接。
+
+| 编号 | 建议优先级 | 方向与首版垂直切片范围 | 独立验收标准 | 设计来源 |
+|------|-----------|----------------------|--------------|----------|
+| **OSREF-0** | P1（v1 已实现） | **让用户程序主动收紧系统调用权限（`os01_pledge` v1）**。已落地 `SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级 `thread_group_t` 共享与 `fork`/`exec` 继承，以及原生/Linux 兼容入口共用的 `syscall_dispatch()` 策略门禁。 | 8 组宿主测试（含 `test_pledge`）及双架构内核/UEFI/`systest` 构建与 catalog 校验已通过；`user/systest` 已接入双架构 `pledge_path_open` 与 x86_64 `pledge_linux_abi_compat`，待宿主环境完成完整镜像 QEMU E2E 闭环验证。详见 [设计方案](superpowers/specs/2026-12-22-syscall-pledge-design.md)。 | OpenBSD [pledge(2)](https://man.openbsd.org/pledge.2) |
+| **OSREF-2** | **P1（下一阶段重点 · 方向 2）** | **窗口系统与工作台协议演进（`wm_proto` 轻量 IDL + `layer-shell` 分层 + 虚拟控制接口）**。① 引入极简声明式 `.ipc` IDL 脚本自动生成 `wm_proto` 编解码与边界校验，统一本地 `AF_UNIX` 与远程 TCP 通道；② 在 `wm_proto` 中新增 `layer`（`BACKGROUND`/`NORMAL`/`TOP`/`OVERLAY`）与 `exclusive_zone` 属性，将内置壁纸 `wm_wallpaper` 拆为独立客户端并支持状态栏/弹窗；③ 暴露工作台虚拟控制节点（如 `/proc/wm/` 或 `/dev/clipboard`），支持从 `ash`/`dte` 直接脚本化控制缩放与剪贴板。 | 轻量 IDL 生成产物纳入构建与一致性检查；`hosttests` 覆盖协议越界/畸形包与分层布局裁剪；双架构 QEMU WM E2E 验证独立壁纸客户端、焦点层叠、远程 `wm-viewer` 兼容及 shell 控制节点读写全绿。 | Wayland `wlr-layer-shell` · Plan 9 `rio` (`/dev/wsys`) · SerenityOS `LibIPC` |
+| **OSREF-4** | **P1（下一阶段重点 · 方向 4）** | **UDM 设备托管资源（`devres`）与宿主机驱动沙箱**。① 在 UDM `struct device` 上落地极简 LIFO 托管资源链表（`devm_kmalloc`、`devm_request_irq`、`devm_add_action`），驱动 `probe` 失败回滚与运行时热拔出自动逆序释放，首批迁移串口与 `xhci` 路径；② 抽象 UDM Mock PCI/IRQ/DMA 宿主机后端，将核心驱动与热插拔路径纳入 `hosttests`（配合 ASan/UBSan 与 `KERNEL_LOCKDEP=1`）实现毫秒级无 QEMU 并发与插拔回归。 | `hosttests` 覆盖 `devm_*` 逆序释放、部分失败自动回滚与热拔出零泄漏/零 UAF；Mock 总线驱动沙箱在宿主 ASan/UBSan 与 `KERNEL_LOCKDEP=1` 下全绿；双架构 QEMU 现有串口与 USB 热插拔 E2E 零回归。 | Linux `devres` (`devm_*`) · NetBSD Rump Kernel |
+| **OSREF-1** | P2（方向 1） | **目录级路径沙箱（`unveil`）与可选能力模式（Capsicum）**。在 `os01_pledge` v1 基础上新增进程级定长路径白名单前缀表（`r/w/x/c` 掩码），在 VFS `namei` 解析入口强制校验并支持单调锁死；评估基于目录 fd 的相对 `openat` 防 `..` 逃逸模式，首批接入 `dropbear`/`ospkg`/`wm` 缩窄权限边界。 | `hosttests` 与双架构 `systest` 覆盖白名单收紧、符号链接/`..` 逃逸拦截、子进程继承与越权 `-EACCES`/`-ENOENT` 行为；接入首个守护进程并过双架构 QEMU E2E。 | OpenBSD [unveil(2)](https://man.openbsd.org/unveil.2) · FreeBSD Capsicum |
+| **OSREF-3** | P2（方向 3） | **面向物理介质与热拔插的 `ext2` 崩溃一致性深化**。在已闭环的 `VER-2`（`crash_disk` + `ext2_write_barrier`）之上，扩展可编程写乱序（reordering）与未卸载热拔盘组合断电注入，并按需补齐极简元数据写序加固（类 Soft Updates 依赖序或轻量独立 redo-log 环），进一步降低物理机直接断电与热拔 U 盘的元数据损坏风险。 | 扩展 `test_ext2_crash_consistency` 覆盖写乱序 + 热拔组合断电切片并通过 `ext2_fsck_checker` 与离线 `e2fsck -fn` 零错误；双架构 QEMU `USBHP-5` 意外拔盘重挂回归全绿。 | CrashMonkey / Alice / FSCQ · BSD Soft Updates |
+| **OSREF-5** | P2（方向 5） | **零锁 Per-CPU 二进制事件追踪与显式内核契约**。① 新增 Per-CPU 固定大小无锁二进制事件环（`timestamp`/`cpu`/`event_id`/`arg0`/`arg1`），在调度切换、IRQ、IPI TLB shootdown、`futex` 与 WM 帧提交处埋点，经 `/proc/trace` 导出为 Chrome Trace JSON 以直接拖入 Perfetto UI 分析；② 配合 `KERNEL_LOCKDEP=1` 补齐 `preempt_count`/`irq_depth` 与 `ASSERT_CAN_SLEEP()` 显式运行时契约。 | `hosttests` 覆盖环形覆盖、多核并发写入与导出格式校验；中断/关抢占上下文误睡眠触发 `ASSERT_CAN_SLEEP()` 负向用例通过；双架构 QEMU 实采 `/proc/trace` 可被脚本无损转换为 Perfetto JSON。 | Linux `ftrace` ring buffer · `might_sleep()` · seL4 显式契约 |
+| **OSREF-6** | P2（方向 6） | **UEFI A/B 双槽原子更新与启动失败自动回滚**。在 `boot/uefi` 与 ESP 分区引入轻量 `bootstate`（`active_slot`/`pending_slot`/`boot_tries`），`ospkg` 更新内核或系统基础包时写入非活动槽位并置尝试计数；用户态 `init` 启动至健康点后写入 `boot_ok` 提交，若早期崩溃则下次上电自动回滚旧槽位，提升 RPi5 与 x86_64 实机迭代效率。 | `hosttests` 覆盖状态机切换、尝试计数耗尽回滚与坏配置容错；双架构 QEMU 模拟坏内核槽位自动回滚到可用槽位 E2E 通过，并在物理机验证远程更新与回滚闭环。 | Android A/B Boot Slots · OSTree |
+
+**推进与范围约束**：
+- **优先级节奏**：下一阶段先并行或交替推进 `OSREF-4`（先落 `devres` 核心再接 Mock 驱动沙箱）与 `OSREF-2`（先落 `.ipc` 轻量 IDL 与 `layer-shell` 拆分，再暴露虚拟控制接口）；随后结合实机调优需求推进 `OSREF-6` / `OSREF-5`，以及安全/存储深化项 `OSREF-1` / `OSREF-3`。
+- **明确不引入项**：不照搬 Linux 重型设备/控制面抽象（完整 `kobject/sysfs`、`cgroups`/`namespaces`、`io_uring`）、不盲目扩张完整 POSIX/glibc/Wayland 兼容层、不做将 `bcache`/`ext2`/TCP 全部拆至用户态的极端微内核重构。
 
 ---
 
