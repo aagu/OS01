@@ -43,8 +43,8 @@ typedef struct percpu {
      * the production struct now; the shadow keeps it addressable. */
     uint32_t slab_lock_depth;
     /* rest of the struct irrelevant to slab.c — pad to the production
-     * PERCPU_DATA_SIZE (216 after the P3 consolidation). */
-    char _pad[216 - 8 - 8 - 4 - 4 - 4 - 4 - 4];
+     * PERCPU_DATA_SIZE (232 after x86_64 SYSCALL per-CPU stack slots). */
+    char _pad[232 - 8 - 8 - 4 - 4 - 4 - 4 - 4];
 } percpu_t;
 
 /* Storage definition (not just `extern`): the host shadow header is

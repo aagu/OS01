@@ -532,6 +532,7 @@ static const test_case_t tests[] = {
 #if defined(__x86_64__)
     // ── PT_TLS: raw arch_prctl + FS base lifecycle ──
     {"arch_prctl_fs",             "arch_prctl FS base",        test_arch_prctl_fs,             1, 0},
+    {"x86_syscall_insn",          "x86_64 SYSCALL insn",       test_x86_syscall_insn,          1, 0},
 #ifdef OS01_SYSTEST
     {"aslr_pie",                  "aslr static pie",           test_aslr_pie,                  1, 0},
     {"pt_tls_exec",               "PT_TLS load/spawn/exec",    test_pt_tls_exec,               1, 0},

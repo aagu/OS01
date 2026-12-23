@@ -23,6 +23,7 @@
 #include <arch/x86_64/gate.h>
 #include <arch/x86_64/task_arch.h>
 #include <arch/x86_64/tss.h>
+#include <percpu/percpu.h>
 #include <arch/mmu.h>
 #include <memory/slab.h>
 #include <errno.h>
@@ -99,6 +100,7 @@ void x86_task_init_platform(void)
               init_tss.ist7);
 
     init_tss.rsp0 = init_thread.rsp0;
+    this_cpu()->syscall_rsp0 = init_thread.rsp0;
 }
 
 void arch_task_prepare_user_entry(task_t *task, struct pt_regs *frame)

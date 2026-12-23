@@ -4750,6 +4750,19 @@
       "requires": []
     },
     {
+      "id": "systest.x86_syscall_insn",
+      "layer": "systest",
+      "subsystem": "systest",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "user/systest/systest.c",
+      "subject": "user/systest/systest.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "terminal-present",
       "layer": "qemu_e2e",
       "subsystem": "general",

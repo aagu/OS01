@@ -20,7 +20,9 @@
  * the remove-nr-cpus P2 dynamic-table migration; the early slot it
  * starts at is percpu.c's static bsp_boot_percpu).
  */
-#define PERCPU_DATA_SIZE  216
+#define PERCPU_DATA_SIZE  232
+#define PERCPU_SYSCALL_RSP0_OFFSET     208
+#define PERCPU_SYSCALL_USER_RSP_OFFSET 216
 /* Assembly GS-relative logical CPU index; checked against the C layout. */
 #define PERCPU_CPU_ID_OFFSET 16
 
@@ -103,6 +105,8 @@ typedef struct percpu {
     uint64_t user_live_root_pa;    // aarch64 user_task：live root PA
     uint32_t user_live_asid;       // aarch64 user_task：live ASID
     uint32_t user_live_root_is_user; // aarch64 user_task：live root 是否用户根
+    uint64_t syscall_rsp0;           // x86_64 SYSCALL: ring-0 stack top (mirrors tss->rsp0)
+    uint64_t syscall_user_rsp;       // x86_64 SYSCALL: scratch user RSP while IF=0
     // ── M3 shootdown foundations（Task 7）──
     // 这两个字段是结构体尾部：percpu_init() 的 memset 刻意不覆盖它们
     // （ipi_ready 的单次发布语义 — caller 经
@@ -114,6 +118,10 @@ typedef struct percpu {
 
 _Static_assert(offsetof(percpu_t, cpu_id) == PERCPU_CPU_ID_OFFSET,
                "assembly CPU ID offset must match percpu_t");
+_Static_assert(offsetof(percpu_t, syscall_rsp0) == PERCPU_SYSCALL_RSP0_OFFSET,
+               "assembly syscall_rsp0 offset must match percpu_t");
+_Static_assert(offsetof(percpu_t, syscall_user_rsp) == PERCPU_SYSCALL_USER_RSP_OFFSET,
+               "assembly syscall_user_rsp offset must match percpu_t");
 
 /* Pin the M3 tail fields: percpu.c's memset wipes only
  * sizeof(percpu_t) - 8 bytes, so these must be the last 8 bytes. */

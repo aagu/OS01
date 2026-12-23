@@ -82,6 +82,7 @@ void test_41_exec_via_symlink(void);
 void test_42_getdents_dt_lnk(void);
 void test_access(void);
 void test_arch_prctl_fs(void);
+void test_x86_syscall_insn(void);
 void test_pt_tls_exec(void);
 void test_exec_interp(void);
 void test_exec_dyn_link(void);

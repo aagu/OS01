@@ -1,4 +1,5 @@
 #include <arch/x86_64/linkage.h>
+#include <arch/x86_64/regs.h>
 #include <arch/context.h>
 #include <percpu/percpu.h>
 
@@ -328,6 +329,52 @@ ENTRY(system_call)
 	leaq	do_system_call(%rip),	%rax
 	xchgq	%rax,	(%rsp)
 	jmp	error_code
+
+// x86_64 SYSCALL instruction entry (IA32_LSTAR)
+// CPU enters with IF=0, DF=0 (via IA32_FMASK), RCX=user RIP, R11=user RFLAGS.
+ENTRY(syscall_entry)
+	movq	%rsp,	%gs:PERCPU_SYSCALL_USER_RSP_OFFSET
+	movq	%gs:PERCPU_SYSCALL_RSP0_OFFSET,	%rsp
+
+	// Build standard 192-byte pt_regs_t frame (OLDSS 0xb8 -> R15 0x00)
+	pushq	$X86_USER_DS
+	pushq	%gs:PERCPU_SYSCALL_USER_RSP_OFFSET
+	pushq	%r11
+	pushq	$X86_USER_CS
+	pushq	%rcx
+	pushq	$0
+	pushq	%rax
+	leaq	do_system_call(%rip),	%rax
+	xchgq	%rax,	(%rsp)
+
+	pushq	%rax
+	movq	$X86_USER_DS,	%rax
+	pushq	%rax
+	pushq	%rax
+	pushq	%rbp
+	pushq	%rdi
+	pushq	%rsi
+	pushq	%rdx
+	pushq	%rcx
+	pushq	%rbx
+	pushq	%r8
+	pushq	%r9
+	pushq	%r10
+	pushq	%r11
+	pushq	%r12
+	pushq	%r13
+	pushq	%r14
+	pushq	%r15
+
+	movq	$X86_KERNEL_DS,	%rax
+	movq	%rax,	%ds
+	movq	%rax,	%es
+
+	sti
+	movq	%rsp,	%rdi
+	xorl	%esi,	%esi
+	callq	do_system_call
+	jmp	ret_from_intr
 
 // Resume path for the idle task when switched back to.
 // The first switch_to inside task_init() saved RSP after
