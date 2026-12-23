@@ -209,6 +209,10 @@ static int spawn(const char *command, const char *tty __attribute__((unused)))
             printf("init: empty command\n");
             exit(1);
         }
+        /* Restore default SIGINT/SIGHUP before exec: BusyBox ash treats an
+         * inherited SIG_IGN on SIGINT as permanent (S_HARD_IGN), breaking ^C. */
+        signal(SIGINT, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
         int64_t ret = exec(argv[0], (char *const *)argv, NULL);
 
         // exec() should not return — if it does, print error and exit
@@ -634,6 +638,8 @@ static void run_maintenance_shell(void)
                 "TERM=linux",
                 NULL
             };
+            signal(SIGINT, SIG_DFL);
+            signal(SIGHUP, SIG_DFL);
             execve("/bin/busybox", argv, envp);
             printf("init: maintenance shell exec failed (errno=%d)\n", errno);
             _exit(127);
