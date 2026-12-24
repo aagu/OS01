@@ -37,6 +37,39 @@ def _remove_path(path: Path) -> None:
         shutil.rmtree(path)
 
 
+def _expand_version_lock(args: argparse.Namespace, lock: dict) -> dict:
+    """Expand a format-3 version lock into a concrete format-2 lock.
+
+    The signed-source flow needs per-target ``packages`` entries with concrete
+    digests and revisions.  A format-3 lock pins packages by version only, so
+    resolve it against the GCS by-version records (same source the build flow's
+    materialize step uses).  Format-2 locks pass through unchanged.
+    """
+    if lock.get("format") != 3:
+        return lock
+    if str(args.os01_root) not in sys.path:
+        sys.path.insert(0, str(args.os01_root))
+    from tools.pkg import version_index  # noqa: E402
+    from tools.pkg.cache import Cache  # noqa: E402
+
+    policy = json.loads(
+        (Path(args.os01_root) / "config" / "ospkg" / "release-policy.json").read_text(encoding="utf-8")
+    )
+    store_url = (policy.get("store") or {}).get("url")
+    if not isinstance(store_url, str) or not store_url.strip():
+        raise RuntimeError("release-policy.json store.url missing; cannot expand format-3 lock")
+    try:
+        resolved, _ = version_index.resolve_v3_lock_to_v2(
+            lock,
+            store_url=store_url.strip(),
+            cache_root=Cache().root,
+            profiles=[args.profile],
+        )
+    except version_index.VersionIndexError as exc:
+        raise RuntimeError(f"cannot expand format-3 lock via by-version records: {exc}") from exc
+    return resolved
+
+
 def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--os01-root", required=True, type=Path)
@@ -339,6 +372,7 @@ def _setup_signed_source(args: argparse.Namespace, out: Path) -> dict:
     from tools.pkg import native, release, signing, v2  # noqa: E402
 
     lock = json.loads(args.lock.read_text(encoding="utf-8"))
+    lock = _expand_version_lock(args, lock)
     targets = lock.get("targets")
     if not isinstance(targets, dict) or args.profile not in targets:
         raise RuntimeError(f"lock {args.lock} has no target {args.profile!r}")
