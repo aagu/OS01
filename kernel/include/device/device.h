@@ -74,6 +74,7 @@ struct device {
     spinlock_T devres_lock;
     bool devres_lock_init;
     struct devres_node *devres_head;
+    struct devres_node *devres_quarantined_head;
 };
 
 struct device_driver {

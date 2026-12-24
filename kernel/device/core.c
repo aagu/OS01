@@ -206,8 +206,8 @@ void device_quarantine(struct device *dev, void *retained_owner)
         return;
     }
     uint64_t flags = spin_lock_irqsave(&s_registry_lock);
-    dev->quarantined = true;
     dev->retained_owner = retained_owner;
+    __atomic_store_n(&dev->quarantined, true, __ATOMIC_RELEASE);
     spin_unlock_irqrestore(&s_registry_lock, flags);
 }
 
@@ -227,6 +227,7 @@ void device_init(struct device *dev, const char *name, struct device *parent)
     spin_init(&dev->devres_lock);
     dev->devres_lock_init = true;
     dev->devres_head = NULL;
+    dev->devres_quarantined_head = NULL;
     dev->id = device_alloc_id();
     copy_dev_name(dev->name, name);
     dev->parent = parent;
@@ -263,7 +264,7 @@ void device_put(struct device *dev)
             dev->devres_lock_init = false;
         }
 #endif
-        if (!dev->quarantined && dev->release) {
+        if (!__atomic_load_n(&dev->quarantined, __ATOMIC_ACQUIRE) && dev->release) {
             dev->release(dev);
         }
     }
