@@ -6576,6 +6576,23 @@
       "requires": []
     },
     {
+      "id": "test_devres",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.udm.devres"
+      ],
+      "link": "devres-lockdep",
+      "framework": "none",
+      "source": "hosttests/cases/test_devres.c",
+      "subject": "devres-lockdep",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_disk_inspect",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -10728,6 +10745,23 @@
       ],
       "source": "hosttests/cases/test_trace_symbols.c",
       "subject": "hosttests/cases/test_trace_symbols.c",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_udm_driver_sandbox",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.udm.driver_sandbox"
+      ],
+      "link": "udm-driver-sandbox",
+      "framework": "none",
+      "source": "hosttests/cases/test_udm_driver_sandbox.c",
+      "subject": "udm-driver-sandbox",
       "scope": "core",
       "requires": []
     },

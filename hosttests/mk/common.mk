@@ -28,6 +28,11 @@ HOST_CFLAGS := -g -O0 -Wall -Wextra -Wno-unused-parameter \
                -Wno-non-literal-null-conversion -Wno-incompatible-library-redeclaration \
                -DOS01_HOST_TEST \
                -MMD -MP
+HOST_LDFLAGS ?=
+ifeq ($(HOST_SANITIZE),1)
+HOST_CFLAGS  += -fsanitize=address,undefined -fno-omit-frame-pointer
+HOST_LDFLAGS += -fsanitize=address,undefined
+endif
 
 POLL_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
     -Wno-unused-function -D__SPINLOCK_H__ -DOS01_HOST_TEST \

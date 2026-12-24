@@ -903,7 +903,7 @@ def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
             deps.append(f"$(LINK_GROUP_{link})")
         if mock:
             deps.append(f"$(MOCK_PROFILE_{mock})")
-        ldflags = f"$(LINK_LDFLAGS_{link}) " if link else ""
+        ldflags = f"$(HOST_LDFLAGS) $(LINK_LDFLAGS_{link}) " if link else "$(HOST_LDFLAGS) "
         lr_lines.append(f"$(TEST_BLD)/{tid}.elf: {' '.join(deps)}")
         lr_lines.append(f"\t$(HOST_CC) {ldflags}-o $@ $^")
     _write_if_changed(out_root / "mk" / "generated" / "test-link-rules.mk", "\n".join(lr_lines) + "\n")
