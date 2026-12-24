@@ -8,6 +8,7 @@
 #include <net/net.h>
 #include <log/log.h>
 #include <arch/thermal.h>
+#include <acpi/acpi_core.h>
 
 __attribute__((weak)) int xhci_hotplug_start_worker(void)
 {
@@ -31,5 +32,10 @@ void boot_services_start(void)
     int hrc = xhci_hotplug_start_worker();
     if (hrc != 0) {
         log_warn("[sched] usb-hotplug worker start returned %d (optional service failed)\n", hrc);
+    }
+
+    int arc = acpi_aml_start_async();
+    if (arc != 0) {
+        log_warn("[sched] acpi_aml_start_async returned %d (optional service failed)\n", arc);
     }
 }

@@ -8,6 +8,7 @@
 #include <core/printk.h>
 #include <driver/serial.h>
 #include <arch/x86_64/apic.h>
+#include <acpi/acpi_core.h>
 #include <memory/slab.h>
 #include <sched/task.h>
 #include <arch/x86_64/user_layout.h>
@@ -57,17 +58,23 @@ int64_t arch_syscall_reboot(int cmd)
              cmd, (int)current->pid);
 
     // ── ACPI power-off ─────────────────────────────────
-    if (cmd == RB_POWER_OFF && apic_info.pm1a_port) {
-        // SLP_EN (bit 13) toggles sleep.  SLP_TYPa=0 for
-        // S5 on QEMU q35 (the \_S5 object reports {0, 0}).
-        log_info("ACPI: powering off via PM1a=%#x\n",
-                 (unsigned)apic_info.pm1a_port);
-        outw(apic_info.pm1a_port, 0x2000);
-        // Block — platform powers off asynchronously.
-        while (1) __asm__ __volatile__("hlt");
+    if (cmd == RB_POWER_OFF) {
+        if (acpi_power_off() == 0) {
+            while (1) __asm__ __volatile__("hlt");
+        }
+        if (apic_info.pm1a_port) {
+            // Legacy fallback: SLP_EN (bit 13) with SLP_TYPa=0 (QEMU q35).
+            log_info("ACPI: powering off via PM1a=%#x\n",
+                     (unsigned)apic_info.pm1a_port);
+            outw(apic_info.pm1a_port, 0x2000);
+            while (1) __asm__ __volatile__("hlt");
+        }
     }
 
     // ── ACPI reboot / halt fallback ────────────────────
+    if (acpi_power_reboot() == 0) {
+        while (1) __asm__ __volatile__("hlt");
+    }
     // Keyboard controller pulse-reset ($0xFE → port $0x64)
     while ((inb(0x64) & 0x02) != 0) { /* wait */ }
     outb(0xFE, 0x64);
