@@ -659,12 +659,16 @@ jobs:
           retention-days: 30
 
   full-matrix-aarch64:
-    name: full matrix aarch64
+    name: full matrix aarch64 (${{ matrix.group }})
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.segments == 'all' || inputs.segments == 'aarch64'))
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
-    timeout-minutes: 240
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [core, systest, gui]
     env:
       COMPILER_LAUNCHER: ccache
       CCACHE_DIR: /tmp/ccache-full-matrix
@@ -686,11 +690,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /tmp/ccache-full-matrix
-          key: ${{ runner.os }}-ccache-full-matrix-aarch64-${{ github.run_id }}
+          key: ${{ runner.os }}-ccache-full-matrix-aarch64-${{ matrix.group }}-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-ccache-full-matrix-aarch64-
 
       - name: AArch64 fault / SMP MODEs
+        if: matrix.group == 'core'
         run: |
           # ccache environment (COMPILER_LAUNCHER/CCACHE_DIR) is job-wide
           # so every step shares one compiler identity / staging key.
@@ -702,6 +707,7 @@ jobs:
           done
 
       - name: AArch64 AP cooperative scheduler P1 + per-CPU tick accounting
+        if: matrix.group == 'core'
         run: |
           (
             if ! make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=sched-tolerant; then
@@ -715,31 +721,37 @@ jobs:
           ) || true
 
       - name: AArch64 boot stage contracts
+        if: matrix.group == 'core'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=boot-contract
 
       - name: AArch64 USB HID E2E
+        if: matrix.group == 'systest'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64-usb-hid
 
       - name: AArch64 systest E2E (1, 2, and 4 CPUs)
+        if: matrix.group == 'systest'
         # Same whole-suite budget as the PR job (see there): the 4-CPU
         # leg costs the same per case, so the ceiling has to cover the
         # whole suite on a loaded runner too.
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=systest QEMU_SMP_MATRIX="1 2 4" SYSTEST_TIMEOUT=300
 
       - name: AArch64 GICv3 dynamic SMP product E2E (16 and 65 CPUs)
+        if: matrix.group == 'systest'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=dynamic-smp-product AARCH64_GIC_VERSION=3 AARCH64_SMP_MATRIX="16 65"
 
       - name: AArch64 terminal-wm E2E
+        if: matrix.group == 'gui'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64-terminal-wm
 
       - name: AArch64 wm E2E
+        if: matrix.group == 'gui'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64-wm
 
       - name: Upload aarch64 run logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: full-matrix-aarch64-test-logs
+          name: full-matrix-aarch64-test-logs-${{ matrix.group }}
           path: |
             build/aarch64-clang/logs/tests/**
             build/aarch64-clang/test-results/**
@@ -759,7 +771,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: flake-ledger-aarch64
+          name: flake-ledger-aarch64-${{ matrix.group }}
           path: build/flake-ledger/**
           if-no-files-found: ignore
           retention-days: 30
