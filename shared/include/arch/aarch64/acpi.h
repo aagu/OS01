@@ -71,6 +71,12 @@ struct aarch64_acpi_info {
     struct aarch64_acpi_its_desc its[AARCH64_ACPI_MAX_ITS];
     uint32_t  iort_map_count;
     struct aarch64_acpi_iort_map iort_maps[AARCH64_ACPI_MAX_IORT_MAPS];
+    /* Populated by UEFI acpi_early.c handoff planner/packer (AML-3). */
+    bool      psci_use_hvc;
+    bool      hw_reduced_acpi;
+    bool      aml_packed;
+    bool      tables_truncated;
+    uint32_t  packed_table_count;
 };
 
 /* Returns 0 on success (RSDP+XSDT valid and any present MADT valid), -1 on

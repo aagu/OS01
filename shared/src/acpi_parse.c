@@ -415,6 +415,11 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
         } else if (!seen_iort && acpi_sig_eq(t, "IORT") && tl >= 48u) {
             parse_iort(t, tl, out);
             seen_iort = true;
+        } else if (acpi_sig_eq(t, "FACP") && tl >= 131u &&
+                   acpi_checksum_ok(t, tl)) {
+            /* ACPI 6.5 FADT ARM_BOOT_ARCH (offset 129, 2 bytes):
+             * bit 1 = PSCI_USE_HVC. */
+            out->psci_use_hvc = (acpi_rd16(t + 129u) & 0x0002u) != 0u;
         }
     }
 
