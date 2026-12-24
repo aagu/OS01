@@ -10749,6 +10749,22 @@
       "requires": []
     },
     {
+      "id": "test_uacpi_barebones",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "acpi.uacpi.barebones"
+      ],
+      "link": "uacpi-barebones",
+      "source": "hosttests/cases/test_uacpi_barebones.c",
+      "subject": "uacpi-barebones",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_udm_driver_sandbox",
       "layer": "host",
       "subsystem": "drivers",
