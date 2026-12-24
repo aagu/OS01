@@ -447,7 +447,19 @@ class WmCaseRunner:
             # ── 3. Pointer click lower window -> Z-order raise & focus switch ──
             case_name = "wm_zorder_raise_and_focus"
             self.log(f"  [wm smp={self.smp}] {case_name}")
+            wm_kv = self._read_kv_file(wm_probe, timeout=3.0) or wm_kv
             wins = self._get_wm_windows(wm_kv)
+
+            def _point_is_exposed(win_list: List[Dict[str, Any]], idx: int, px: int, py: int) -> bool:
+                target = win_list[idx]
+                upper = win_list[idx + 1 :]
+                if not _rect_contains(target, px, py):
+                    return False
+                if (target["fx"] + target["fw"] - 25 <= px < target["fx"] + target["fw"] - 5
+                        and target["fy"] + 3 <= py < target["fy"] + 21):
+                    return False
+                return not any(_rect_contains(u, px, py) for u in upper)
+
             # 找到下层 DemoA（若已在顶层则点击 win_0 触发切换后再点回 DemoA）
             demo_idx = next((i for i, w in enumerate(wins) if w.get("title") == "DemoA"), 0)
             if demo_idx == len(wins) - 1 and len(wins) >= 2:
@@ -461,8 +473,32 @@ class WmCaseRunner:
                 wins = self._get_wm_windows(wm_kv)
                 demo_idx = next((i for i, w in enumerate(wins) if w.get("title") == "DemoA"), 0)
 
-            demo_id = wins[demo_idx]["id"]
             tx, ty = _find_exposed_point(wins, demo_idx)
+            # If the top window (e.g. OS01 Window) completely covers DemoA,
+            # drag the top window's titlebar rightwards to uncover DemoA first.
+            if not _point_is_exposed(wins, demo_idx, tx, ty) and len(wins) >= 2:
+                top_w = wins[-1]
+                drag_x = top_w["fx"] + top_w["fw"] // 2
+                drag_y = top_w["fy"] + 10
+                self._move_pointer_to(wm_probe, drag_x, drag_y)
+                self.qmp.input_events([qmp_btn_event(True, "left")])
+                time.sleep(0.08)
+                self._move_rel(340, 0)
+                time.sleep(0.08)
+                self.qmp.input_events([qmp_btn_event(False, "left")])
+                wm_kv = self._wait_kv(
+                    wm_probe,
+                    lambda d: any(
+                        w["id"] == top_w["id"] and w["fx"] > top_w["fx"] + 100
+                        for w in self._get_wm_windows(d)
+                    ),
+                    timeout=5.0,
+                ) or wm_kv
+                wins = self._get_wm_windows(wm_kv)
+                demo_idx = next((i for i, w in enumerate(wins) if w.get("title") == "DemoA"), 0)
+                tx, ty = _find_exposed_point(wins, demo_idx)
+
+            demo_id = wins[demo_idx]["id"]
             self._move_pointer_to(wm_probe, tx, ty)
             self.qmp.input_events([qmp_btn_event(True, "left")])
             time.sleep(0.08)
