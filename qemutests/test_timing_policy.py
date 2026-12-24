@@ -180,7 +180,7 @@ class TimingPolicyTests(unittest.TestCase):
     def test_repo_tolerant_allowlist_and_catalog_json_output(self) -> None:
         schedule = json.loads((ROOT / "config" / "test-ci-schedule.json").read_text(encoding="utf-8"))
         by_suite = {item["suite"]: item["timing"] for item in schedule["nightly"]}
-        expected_tolerant = {"terminal-present", "gui-all", "aarch64-sched-tolerant"}
+        expected_tolerant = {"terminal-present", "gui", "gui-desktop", "aarch64-sched-tolerant"}
         actual_tolerant = {sid for sid, t in by_suite.items() if t == "tolerant"}
         self.assertEqual(actual_tolerant, expected_tolerant)
         self.assertEqual(by_suite["systest"], "strict")
