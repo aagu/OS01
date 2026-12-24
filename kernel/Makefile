@@ -279,6 +279,11 @@ NEUTRAL_KERNEL_C_SOURCES += bus/pci/msi_selftest.c
 CFLAGS += -DOS01_PCI_MSI_SELFTEST=1
 endif
 
+OS01_HAS_AML ?= 1
+ifneq ($(OS01_HAS_AML),0)
+NEUTRAL_KERNEL_C_SOURCES += acpi/acpi_iova.c acpi/uacpi_osal.c arch/$(ARCH)/acpi/acpi_arch.c
+endif
+
 KERNEL_C_SOURCES := $(NEUTRAL_KERNEL_C_SOURCES)
 
 ifeq ($(ARCH),aarch64)
@@ -684,6 +689,10 @@ LWIP_OBJECTS  := $(patsubst $(LWIP_SRC_DIR)/%.c,$(BUILD_DIR)/lwip/%.o,$(LWIP_SOU
 ifneq ($(ARCH_ENABLE_LWIP),0)
 KERNEL_OBJECTS += $(LWIP_OBJECTS)
 endif
+
+# ── uACPI 7.0.0 AML / ACPI table subsystem (AML-1) ───────────
+OS01_ROOT ?= $(abspath $(dir $(LOCAL_MAKEFILE))/..)
+include $(OS01_ROOT)/mk/components/uacpi.mk
 
 # ── stdint.h injection (see net/arch/cc.h) ─────────────────
 # Clang's freestanding builtin <stdint.h> typedefs uint64_t =

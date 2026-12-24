@@ -1,0 +1,7 @@
+# thirdpart/uacpi.manifest
+# uACPI input manifest (spec: docs/superpowers/specs/2026-12-24-uacpi-aml-integration-design.md).
+# Make-parseable record of where the uACPI submodule lives and which exact
+# revision the kernel build expects. The build checks HEAD == UACPI_REVISION
+# and verifies the submodule worktree is pristine.
+UACPI_SOURCE   := thirdpart/uacpi
+UACPI_REVISION := f685f42d5ca6619514b99dac85e9b21cae868d09
