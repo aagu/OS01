@@ -179,6 +179,10 @@ $(TEST_BLD)/device_core_production.o: $(TESTS_DIR)/kernel/device/core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/device_devres_production.o: $(TESTS_DIR)/kernel/device/devres.c $(TESTS_DIR)/kernel/include/device/devres.h $(TESTS_DIR)/kernel/include/device/device.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/pci_core_production.o: $(TESTS_DIR)/kernel/bus/pci/core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
@@ -214,7 +218,7 @@ $(TEST_BLD)/virtio_bus_production.o: $(TESTS_DIR)/kernel/bus/virtio/core.c
 
 # test_pci_driver_model — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_pci-driver-model = $(PCI_HOST_CFLAGS)
-LINK_GROUP_pci-driver-model = $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_pci-driver-model = $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-pci
@@ -224,7 +228,7 @@ test-pci: $(TEST_BLD)/test_pci_driver_model.elf
 # AArch64 Phase-1: 4 KiB ECAM config space, BAR & ranges translation
 LINK_CFLAGS_pci-extended-config = $(PCI_HOST_CFLAGS)
 LINK_GROUP_pci-extended-config := \
-    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o \
     $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
     $(TEST_BLD)/pci_bar_production.o \
@@ -259,7 +263,7 @@ $(TEST_BLD)/irq_production.o: $(TESTS_DIR)/kernel/intr/irq.c
 
 # test_pci_backend_irq — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_pci-backend-irq = $(BACKEND_HOST_CFLAGS)
-LINK_GROUP_pci-backend-irq = $(TEST_BLD)/x86_pci_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/irq_production.o $(LIBC_OBJS)
+LINK_GROUP_pci-backend-irq = $(TEST_BLD)/x86_pci_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/irq_production.o $(LIBC_OBJS)
 LINK_LDFLAGS_pci-backend-irq = -lpthread
 
 
@@ -282,7 +286,7 @@ $(TEST_BLD)/ahci_production.o: $(TESTS_DIR)/kernel/driver/ahci.c
 
 # test_ahci_lifecycle — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_ahci-lifecycle = $(AHCI_HOST_CFLAGS)
-LINK_GROUP_ahci-lifecycle = $(TEST_BLD)/ahci_production.o $(TEST_BLD)/ahci_lifecycle_production.o $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/bcache_production.o $(TEST_BLD)/bcache_wait.o $(TEST_BLD)/arch6_bcache_runtime.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_ahci-lifecycle = $(TEST_BLD)/ahci_production.o $(TEST_BLD)/ahci_lifecycle_production.o $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/bcache_production.o $(TEST_BLD)/bcache_wait.o $(TEST_BLD)/arch6_bcache_runtime.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-ahci
@@ -304,7 +308,7 @@ $(TEST_BLD)/fs_boot_production.o: $(TESTS_DIR)/kernel/fs/boot.c
 
 # test_device_boot — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_device-boot = $(BOOT_HOST_CFLAGS)
-LINK_GROUP_device-boot = $(TEST_BLD)/device_boot_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/fs_boot_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/bcache_production.o $(TEST_BLD)/bcache_wait.o $(TEST_BLD)/arch6_bcache_runtime.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_device-boot = $(TEST_BLD)/device_boot_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/fs_boot_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/bcache_production.o $(TEST_BLD)/bcache_wait.o $(TEST_BLD)/arch6_bcache_runtime.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-device-boot
@@ -334,7 +338,7 @@ $(TEST_BLD)/xhci_hid_desc_production.o: $(TESTS_DIR)/kernel/driver/xhci_hid_desc
 
 # test_xhci_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_xhci-suite = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-suite = $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_msc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_xhci-suite = $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_msc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-xhci
@@ -364,7 +368,7 @@ $(TEST_BLD)/lsusb_production.o: $(TESTS_DIR)/user/lsusb.c
 
 # test_usb_devfs — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_usb-devfs = $(USB_DEVFS_HOST_CFLAGS)
-LINK_GROUP_usb-devfs = $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/lsusb_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_usb-devfs = $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/lsusb_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-usb-devfs
@@ -380,7 +384,7 @@ $(TEST_BLD)/xhci_hotplug_production.o: $(TESTS_DIR)/kernel/driver/xhci_hotplug.c
 
 # test_usb_hotplug — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_usb-hotplug = $(USB_DEVFS_HOST_CFLAGS)
-LINK_GROUP_usb-hotplug = $(TEST_BLD)/xhci_hotplug_production.o $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_hid_production.o $(TEST_BLD)/usb_hid_report_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_class_production.o $(TEST_BLD)/device_pm_production.o $(TEST_BLD)/usb_bus_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_usb-hotplug = $(TEST_BLD)/xhci_hotplug_production.o $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_hid_production.o $(TEST_BLD)/usb_hid_report_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/device_class_production.o $(TEST_BLD)/device_pm_production.o $(TEST_BLD)/usb_bus_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 .PHONY: test-usb-hotplug
 test-usb-hotplug: $(TEST_BLD)/test_usb_hotplug.elf
@@ -574,7 +578,7 @@ LINK_GROUP_xhci-ext-suite := \
     $(TEST_BLD)/rp1_pcie_hw_production.o \
     $(TEST_BLD)/q8b_platform_res_production.o \
     $(TEST_BLD)/q8b_xhci_resources_production.o \
-    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o \
     $(TEST_BLD)/device_class_production.o \
     $(TEST_BLD)/device_pm_production.o \
     $(TEST_BLD)/usb_bus_production.o \
@@ -822,7 +826,7 @@ $(TEST_BLD)/device_pm_production.o: $(TESTS_DIR)/kernel/device/pm.c
 # Aggregated UDM suite (@os01-test link: udm-suite)
 LINK_CFLAGS_udm-suite = $(BOOT_HOST_CFLAGS)
 LINK_GROUP_udm-suite := \
-    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o \
     $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/platform_bus_production.o \
     $(TEST_BLD)/usb_bus_production.o \
@@ -854,7 +858,7 @@ $(TEST_BLD)/virtio_blk_production.o: $(TESTS_DIR)/kernel/driver/virtio_blk.c
 LINK_CFLAGS_virtio-blk-udm = $(BOOT_HOST_CFLAGS) -D__KERNEL_ARCH_CPU_H__ -D_ARCH_MMU_H -DARCH_PAGE_OFFSET=0UL
 LINK_LDFLAGS_virtio-blk-udm = -Wl,--wrap=virtio_mmio_read_status
 LINK_GROUP_virtio-blk-udm := \
-    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o \
     $(TEST_BLD)/device_class_production.o \
     $(TEST_BLD)/virtio_bus_production.o \
     $(TEST_BLD)/virtio_mmio_production.o \
@@ -879,7 +883,7 @@ $(TEST_BLD)/rp1_eth_production.o: $(TESTS_DIR)/kernel/arch/aarch64/driver/rp1_et
 LINK_CFLAGS_rp1-eth = $(RP1_ETH_HOST_CFLAGS)
 LINK_GROUP_rp1-eth := \
     $(TEST_BLD)/rp1_eth_production.o \
-    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o \
     $(TEST_BLD)/platform_bus_production.o \
     $(LIBC_OBJS)
 
@@ -949,7 +953,7 @@ LINK_GROUP_sdhci-suite := \
     $(TEST_BLD)/bcache_production.o \
     $(TEST_BLD)/bcache_wait.o \
     $(TEST_BLD)/arch6_bcache_runtime.o \
-    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o \
     $(TEST_BLD)/platform_bus_production.o \
     $(LIBC_OBJS)
 
@@ -1028,7 +1032,7 @@ LINK_GROUP_serial-suite := \
     $(TEST_BLD)/serial_udm_ns16550_production.o \
     $(TEST_BLD)/serial_udm_pl011_production.o \
     $(TEST_BLD)/serial_udm_geni_production.o \
-    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o \
     $(TEST_BLD)/device_class_production.o \
     $(TEST_BLD)/device_inspect_production.o \
     $(TEST_BLD)/device_pm_production.o \
