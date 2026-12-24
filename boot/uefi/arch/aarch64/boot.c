@@ -1128,8 +1128,9 @@ static void q8b_collect_pci_allowlist(struct boot_context *ctx)
     }
 }
 
-static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
-                                         const struct uefi_boot_devpath_view *devpath)
+static efi_status_t fill_aarch64_acpi(struct boot_context *ctx,
+                                      const struct uefi_boot_devpath_view *devpath,
+                                      bool is_q8b)
 {
     void *rsdp = find_config_table(&acpi_20_table_guid);
     efi_physical_address_t acpi_phys = 0;
@@ -1274,14 +1275,19 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
     ctx->flags |= BOOT_CONTEXT_HAS_EARLY_MMIO |
                   BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
 
-    uefi_puts("UEFI-Q8B: ACPI packed gicd=");
+    uefi_puts(is_q8b ? "UEFI-Q8B: ACPI packed gicd=" : "UEFI-A64: ACPI packed gicd=");
     uefi_put_hex64(acpi.gicd_base);
     uefi_puts(" gicr=");
     uefi_put_hex64(acpi.gicr_base);
     uefi_puts(" uart=");
     uefi_put_hex64(acpi.spcr_base);
-    uefi_puts("\r\n");
+    uefi_puts(acpi.aml_packed ? " aml=1\r\n" : " aml=0\r\n");
+    if (acpi.tables_truncated)
+        uefi_puts("UEFI-A64: warn: ACPI tables truncated at 32\r\n");
+    if (!acpi.aml_packed)
+        uefi_puts("UEFI-A64: warn: FADT missing HW_REDUCED_ACPI or DSDT; AML disabled\r\n");
 
+    if (is_q8b) {
     /* Q8B SDHCI (TF card) qualification: independent of USB, driven purely
      * by the UEFI-selected boot device path. */
     {
@@ -1347,6 +1353,7 @@ static efi_status_t fill_dragon_q8b_acpi(struct boot_context *ctx,
     }
 
     q8b_collect_pci_allowlist(ctx);
+    }
 
     return capture_entropy(ctx);
 }
@@ -1489,13 +1496,21 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
     EFI_STATUS status;
 
     if (config && config->platform == UEFI_BOOT_PLATFORM_DRAGON_Q8B) {
-        status = fill_dragon_q8b_acpi(ctx, devpath);
+        status = fill_aarch64_acpi(ctx, devpath, true);
         if (!EFI_ERROR(status))
             capture_boot_time(ctx);
         return status;
     }
 
     status = load_and_copy_fdt(config, &fdt_phys, &fdt_pages, &fdt_size);
+    if (status == EFI_NOT_FOUND &&
+        (!config || config->platform != UEFI_BOOT_PLATFORM_RPI5) &&
+        find_config_table(&acpi_20_table_guid) != NULL) {
+        status = fill_aarch64_acpi(ctx, devpath, false);
+        if (!EFI_ERROR(status))
+            capture_boot_time(ctx);
+        return status;
+    }
     if (EFI_ERROR(status))
         return status;
 
