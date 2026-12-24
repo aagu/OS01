@@ -281,7 +281,7 @@ endif
 
 OS01_HAS_AML ?= 1
 ifneq ($(OS01_HAS_AML),0)
-NEUTRAL_KERNEL_C_SOURCES += acpi/acpi_iova.c acpi/acpi_wq.c acpi/uacpi_osal.c acpi/acpi_core.c acpi/acpi_prt.c acpi/acpi_power.c arch/$(ARCH)/acpi/acpi_arch.c
+NEUTRAL_KERNEL_C_SOURCES += acpi/acpi_iova.c acpi/acpi_wq.c acpi/uacpi_osal.c acpi/acpi_core.c acpi/acpi_prt.c acpi/acpi_crs.c acpi/acpi_power.c arch/$(ARCH)/acpi/acpi_arch.c
 endif
 
 KERNEL_C_SOURCES := $(NEUTRAL_KERNEL_C_SOURCES)

@@ -68,12 +68,28 @@ int acpi_aml_init_full(void)
         return rc;
     }
 
-    uacpi_status st = uacpi_initialize(0);
+#ifdef UACPI_REDUCED_HARDWARE
+    uacpi_u64 init_flags = UACPI_FLAG_NO_OSI;
+#else
+    uacpi_u64 init_flags = 0;
+#endif
+
+    uacpi_status st = uacpi_initialize(init_flags);
     if (uacpi_unlikely_error(st)) {
         log_warn("acpi: uacpi_initialize failed: %s; degrading to static ACPI\n",
                  uacpi_status_to_string(st));
         return -EIO;
     }
+
+#ifdef UACPI_REDUCED_HARDWARE
+    uacpi_bool is_reduced = UACPI_FALSE;
+    st = uacpi_is_platform_reduced_hardware(&is_reduced);
+    if (uacpi_unlikely_error(st) || !is_reduced) {
+        log_warn("acpi: firmware does not advertise HW_REDUCED_ACPI (%s); degrading to static ACPI\n",
+                 uacpi_status_to_string(st));
+        return -ENOTSUP;
+    }
+#endif
 
     st = uacpi_namespace_load();
     if (uacpi_unlikely_error(st)) {
@@ -89,17 +105,25 @@ int acpi_aml_init_full(void)
         return -EIO;
     }
 
+#ifndef UACPI_REDUCED_HARDWARE
     st = uacpi_set_interrupt_model(UACPI_INTERRUPT_MODEL_IOAPIC);
     if (uacpi_unlikely_error(st)) {
         log_warn("acpi: uacpi_set_interrupt_model(IOAPIC) returned: %s\n",
                  uacpi_status_to_string(st));
     }
+#endif
 
     __atomic_store_n(&s_acpi_aml_ready, true, __ATOMIC_RELEASE);
+#ifdef UACPI_REDUCED_HARDWARE
+    log_info("acpi: uACPI HW_REDUCED_ACPI namespace initialized (v%u.%u.%u)\n",
+             UACPI_MAJOR, UACPI_MINOR, UACPI_PATCH);
+#else
     log_info("acpi: uACPI namespace initialized (v%u.%u.%u)\n",
              UACPI_MAJOR, UACPI_MINOR, UACPI_PATCH);
+#endif
 
     acpi_aml_probe_prt_summary();
+    (void)acpi_crs_probe_summary();
     return 0;
 }
 

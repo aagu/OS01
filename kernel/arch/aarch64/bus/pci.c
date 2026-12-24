@@ -1,5 +1,6 @@
 /* kernel/arch/aarch64/bus/pci.c — AArch64 PCIe ECAM MMIO pre-mapping & PCI backend */
 #include <arch/pci.h>
+#include <acpi/acpi_core.h>
 #include <bus/pci/pci.h>
 #include <arch/aarch64/pcie.h>
 #include <arch/aarch64/rp1_pcie.h>
@@ -281,10 +282,6 @@ static int aarch64_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
     if (!r) {
         return -ENODEV;
     }
-    if (!r->has_int_map || r->int_map_count == 0U) {
-        return -ENOTSUP;
-    }
-
     enum pci_error_scope scope = PCI_ERROR_FUNCTION;
     uint32_t reg = 0U;
     int rc = aarch64_pci_read32(pdev->domain, pdev->bus, pdev->slot, pdev->fn,
@@ -310,6 +307,10 @@ static int aarch64_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
             return -EINVAL;
         }
         cur = cur->parent_bridge;
+    }
+
+    if (!r->has_int_map || r->int_map_count == 0U) {
+        return acpi_prt_route_gsi(pdev->domain, cur->bus, cur->slot, pin, out);
     }
 
     uint32_t phys_hi = ((uint32_t)cur->bus << 16)
