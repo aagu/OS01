@@ -1,6 +1,7 @@
 /* UEFI-only DTB handoff wrapper. Pure parsing lives in dtb_parse.c. */
 #include <arch/aarch64/acpi.h>
 #include <arch/aarch64/dtb.h>
+#include <acpi/acpi_core.h>
 #include <arch/aarch64/pcie.h>
 #include <arch/pci.h>
 #include <arch/aarch64/boot_ext.h>
@@ -287,6 +288,9 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     for (uint32_t i = 0; i < sizeof(*acpi); ++i)
         ((uint8_t *)acpi)[i] = 0;
 
+#if defined(OS01_HAS_AML) && (OS01_HAS_AML != 0) && !defined(OS01_HOST_TEST)
+    aarch64_acpi_set_rsdp(handoff->firmware.acpi_rsdp);
+#endif
     /* First (count-only) pass: no MPIDR table yet. */
     if (aarch64_acpi_parse(handoff->firmware.acpi_rsdp,
                            dtb_acpi_max_phys(), acpi, NULL, 0u) != 0)

@@ -1157,3 +1157,23 @@ LINK_GROUP_udm-driver-sandbox := \
     $(TEST_BLD)/udm_ld_xhci_pci.o \
     $(TEST_BLD)/udm_ld_xhci_hub.o \
     $(TEST_BLD)/udm_ld_xhci_hid_desc.o
+
+
+# ── uACPI 7.0.0 Barebones + ACPI IOVA host test (AML-1) ──────
+UACPI_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -DUACPI_OVERRIDE_CONFIG -DUACPI_BAREBONES_MODE \
+	-Wno-unused-parameter -I$(TESTS_DIR)/thirdpart/uacpi/include \
+	-I$(TESTS_DIR)/config/uacpi $(KERNEL_INC)
+
+UACPI_BAREBONES_SRCS := tables.c uacpi.c utilities.c stdlib.c types.c
+UACPI_BAREBONES_OBJS := $(patsubst %.c,$(TEST_BLD)/uacpi_bb_%.o,$(UACPI_BAREBONES_SRCS))
+
+$(TEST_BLD)/uacpi_bb_%.o: $(TESTS_DIR)/thirdpart/uacpi/source/%.c $(TESTS_DIR)/config/uacpi/uacpi_config.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UACPI_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/uacpi_bb_iova.o: $(TESTS_DIR)/kernel/acpi/acpi_iova.c $(TESTS_DIR)/kernel/include/acpi/acpi_iova.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UACPI_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_uacpi-barebones = $(UACPI_HOST_CFLAGS)
+LINK_GROUP_uacpi-barebones := $(UACPI_BAREBONES_OBJS) $(TEST_BLD)/uacpi_bb_iova.o

@@ -984,6 +984,12 @@ $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpuma
 $(TEST_BLD)/test_tlb_shootdown_cpumask.elf: $(TEST_BLD)/test_tlb_shootdown_cpumask.o $(LINK_GROUP_tlb-shootdown-cpumask)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_tlb-shootdown-cpumask) -o $@ $^
 
+$(TEST_BLD)/test_uacpi_barebones.o: $(TEST_CASES)/test_uacpi_barebones.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_uacpi-barebones)),$(LINK_CFLAGS_uacpi-barebones),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_uacpi_barebones.elf: $(TEST_BLD)/test_uacpi_barebones.o $(LINK_GROUP_uacpi-barebones)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_uacpi-barebones) -o $@ $^
+
 $(TEST_BLD)/test_udm_driver_sandbox.o: $(TEST_CASES)/test_udm_driver_sandbox.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-driver-sandbox)),$(LINK_CFLAGS_udm-driver-sandbox),$(HOST_CFLAGS)) -c $< -o $@
