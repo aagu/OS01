@@ -7,12 +7,25 @@
 #include <uacpi/tables.h>
 #include <uacpi/uacpi.h>
 
+#ifndef UACPI_BAREBONES_MODE
+#include <acpi/acpi_wq.h>
+#include <arch/irq.h>
+#include <arch/spinlock.h>
+#include <bus/pci/pci_cfg_rw.h>
+#include <memory/slab.h>
+#include <sched/task.h>
+#include <string.h>
+#include <sync/semaphore.h>
+#include <time/clocksource.h>
+#include <time/delay.h>
+#include <time/sleep.h>
+#endif
+
 /*
- * OS01 uACPI 7.0.0 OSL (AML-1 barebones layer).
+ * OS01 uACPI 7.0.0 OSL.
  *
- * Only the 4 barebones callbacks (get_rsdp, map, unmap, log) are compiled when
- * UACPI_BAREBONES_MODE is defined. The remaining 39 callbacks live inside the
- * #ifndef UACPI_BAREBONES_MODE guard and are populated in AML-2 / AML-3.
+ * The 4 barebones callbacks (get_rsdp, map, unmap, log) are always compiled.
+ * The remaining 39 callbacks live inside #ifndef UACPI_BAREBONES_MODE.
  */
 
 static uint8_t s_uacpi_early_buf[4096];
@@ -93,5 +106,477 @@ bool acpi_aml_early_available(void)
 }
 
 #ifndef UACPI_BAREBONES_MODE
-/* Full 39 OSL callbacks (semaphore, acpi_wq, PCI, I/O, IRQ) arrive in AML-2. */
+
+/* ── Heap allocation ───────────────────────────────────────── */
+
+void *uacpi_kernel_alloc(uacpi_size size)
+{
+    if (size == 0)
+        size = 1;
+    return kmalloc((size_t)size);
+}
+
+void *uacpi_kernel_alloc_zeroed(uacpi_size size)
+{
+    if (size == 0)
+        size = 1;
+    void *ptr = kmalloc((size_t)size);
+    if (ptr)
+        memset(ptr, 0, (size_t)size);
+    return ptr;
+}
+
+void uacpi_kernel_free(void *mem)
+{
+    if (!mem)
+        return;
+    kfree(mem);
+}
+
+/* ── PCI configuration space ───────────────────────────────── */
+
+typedef struct osal_pci_dev {
+    uint16_t segment;
+    uint8_t  bus;
+    uint8_t  device;
+    uint8_t  function;
+} osal_pci_dev_t;
+
+static uacpi_status errno_to_uacpi(int rc)
+{
+    if (rc == 0)
+        return UACPI_STATUS_OK;
+    if (rc == -ENOTSUP)
+        return UACPI_STATUS_UNIMPLEMENTED;
+    if (rc == -ENODEV || rc == -ENOENT)
+        return UACPI_STATUS_NOT_FOUND;
+    if (rc == -EINVAL)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    if (rc == -ENOMEM)
+        return UACPI_STATUS_OUT_OF_MEMORY;
+    if (rc == -ETIMEDOUT)
+        return UACPI_STATUS_TIMEOUT;
+    return UACPI_STATUS_INTERNAL_ERROR;
+}
+
+uacpi_status uacpi_kernel_pci_device_open(uacpi_pci_address address,
+                                          uacpi_handle *out_handle)
+{
+    if (!out_handle)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    uint16_t vendor_id = 0xFFFFU;
+    int rc = pci_raw_cfg_read16(address.segment, address.bus,
+                                address.device, address.function,
+                                0x00U, &vendor_id);
+    if (rc != 0)
+        return errno_to_uacpi(rc);
+    if (vendor_id == 0xFFFFU)
+        return UACPI_STATUS_NOT_FOUND;
+
+    osal_pci_dev_t *dev =
+        (osal_pci_dev_t *)kmalloc(sizeof(osal_pci_dev_t));
+    if (!dev)
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    dev->segment = address.segment;
+    dev->bus = address.bus;
+    dev->device = address.device;
+    dev->function = address.function;
+    *out_handle = (uacpi_handle)dev;
+    return UACPI_STATUS_OK;
+}
+
+void uacpi_kernel_pci_device_close(uacpi_handle handle)
+{
+    if (!handle)
+        return;
+    kfree(handle);
+}
+
+uacpi_status uacpi_kernel_pci_read8(uacpi_handle device, uacpi_size offset,
+                                    uacpi_u8 *value)
+{
+    if (!device || !value || offset > 0xFFFFU)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    osal_pci_dev_t *d = (osal_pci_dev_t *)device;
+    return errno_to_uacpi(pci_raw_cfg_read8(d->segment, d->bus, d->device,
+                                            d->function, (uint16_t)offset,
+                                            value));
+}
+
+uacpi_status uacpi_kernel_pci_read16(uacpi_handle device, uacpi_size offset,
+                                     uacpi_u16 *value)
+{
+    if (!device || !value || offset > 0xFFFFU)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    osal_pci_dev_t *d = (osal_pci_dev_t *)device;
+    return errno_to_uacpi(pci_raw_cfg_read16(d->segment, d->bus, d->device,
+                                             d->function, (uint16_t)offset,
+                                             value));
+}
+
+uacpi_status uacpi_kernel_pci_read32(uacpi_handle device, uacpi_size offset,
+                                     uacpi_u32 *value)
+{
+    if (!device || !value || offset > 0xFFFFU)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    osal_pci_dev_t *d = (osal_pci_dev_t *)device;
+    return errno_to_uacpi(pci_raw_cfg_read32(d->segment, d->bus, d->device,
+                                             d->function, (uint16_t)offset,
+                                             value));
+}
+
+uacpi_status uacpi_kernel_pci_write8(uacpi_handle device, uacpi_size offset,
+                                     uacpi_u8 value)
+{
+    if (!device || offset > 0xFFFFU)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    osal_pci_dev_t *d = (osal_pci_dev_t *)device;
+    return errno_to_uacpi(pci_raw_cfg_write8(d->segment, d->bus, d->device,
+                                             d->function, (uint16_t)offset,
+                                             value));
+}
+
+uacpi_status uacpi_kernel_pci_write16(uacpi_handle device, uacpi_size offset,
+                                      uacpi_u16 value)
+{
+    if (!device || offset > 0xFFFFU)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    osal_pci_dev_t *d = (osal_pci_dev_t *)device;
+    return errno_to_uacpi(pci_raw_cfg_write16(d->segment, d->bus, d->device,
+                                              d->function, (uint16_t)offset,
+                                              value));
+}
+
+uacpi_status uacpi_kernel_pci_write32(uacpi_handle device, uacpi_size offset,
+                                      uacpi_u32 value)
+{
+    if (!device || offset > 0xFFFFU)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    osal_pci_dev_t *d = (osal_pci_dev_t *)device;
+    return errno_to_uacpi(pci_raw_cfg_write32(d->segment, d->bus, d->device,
+                                              d->function, (uint16_t)offset,
+                                              value));
+}
+
+/* ── SystemIO port space ───────────────────────────────────── */
+
+typedef struct osal_io_region {
+    uint64_t base;
+    size_t   len;
+} osal_io_region_t;
+
+static bool osal_io_resolve_port(uacpi_handle handle, uacpi_size offset,
+                                 size_t width, uint16_t *out_port)
+{
+    if (!handle || !out_port)
+        return false;
+    osal_io_region_t *reg = (osal_io_region_t *)handle;
+    if (offset > reg->len || width > reg->len - offset)
+        return false;
+    uint64_t port = reg->base + (uint64_t)offset;
+    if (port > 0xFFFFULL || port + width > 0x10000ULL)
+        return false;
+    *out_port = (uint16_t)port;
+    return true;
+}
+
+uacpi_status uacpi_kernel_io_map(uacpi_io_addr base, uacpi_size len,
+                                 uacpi_handle *out_handle)
+{
+    if (!out_handle || len == 0)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    if (base > 0xFFFFULL || len > 0x10000ULL || base + len > 0x10000ULL)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    osal_io_region_t *reg =
+        (osal_io_region_t *)kmalloc(sizeof(osal_io_region_t));
+    if (!reg)
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    reg->base = (uint64_t)base;
+    reg->len = (size_t)len;
+    *out_handle = (uacpi_handle)reg;
+    return UACPI_STATUS_OK;
+}
+
+void uacpi_kernel_io_unmap(uacpi_handle handle)
+{
+    if (!handle)
+        return;
+    kfree(handle);
+}
+
+uacpi_status uacpi_kernel_io_read8(uacpi_handle handle, uacpi_size offset,
+                                   uacpi_u8 *out_value)
+{
+    uint16_t port = 0;
+    if (!out_value || !osal_io_resolve_port(handle, offset, 1, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(arch_acpi_io_read8(port, out_value));
+}
+
+uacpi_status uacpi_kernel_io_read16(uacpi_handle handle, uacpi_size offset,
+                                    uacpi_u16 *out_value)
+{
+    uint16_t port = 0;
+    if (!out_value || !osal_io_resolve_port(handle, offset, 2, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(arch_acpi_io_read16(port, out_value));
+}
+
+uacpi_status uacpi_kernel_io_read32(uacpi_handle handle, uacpi_size offset,
+                                    uacpi_u32 *out_value)
+{
+    uint16_t port = 0;
+    if (!out_value || !osal_io_resolve_port(handle, offset, 4, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(arch_acpi_io_read32(port, out_value));
+}
+
+uacpi_status uacpi_kernel_io_write8(uacpi_handle handle, uacpi_size offset,
+                                    uacpi_u8 in_value)
+{
+    uint16_t port = 0;
+    if (!osal_io_resolve_port(handle, offset, 1, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(arch_acpi_io_write8(port, in_value));
+}
+
+uacpi_status uacpi_kernel_io_write16(uacpi_handle handle, uacpi_size offset,
+                                     uacpi_u16 in_value)
+{
+    uint16_t port = 0;
+    if (!osal_io_resolve_port(handle, offset, 2, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(arch_acpi_io_write16(port, in_value));
+}
+
+uacpi_status uacpi_kernel_io_write32(uacpi_handle handle, uacpi_size offset,
+                                     uacpi_u32 in_value)
+{
+    uint16_t port = 0;
+    if (!osal_io_resolve_port(handle, offset, 4, &port))
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    return errno_to_uacpi(arch_acpi_io_write32(port, in_value));
+}
+
+/* ── Time & delays ─────────────────────────────────────────── */
+
+uacpi_u64 uacpi_kernel_get_nanoseconds_since_boot(void)
+{
+    return (uacpi_u64)clocksource_read_ns();
+}
+
+void uacpi_kernel_stall(uacpi_u8 usec)
+{
+    if (usec > 0)
+        udelay((uint32_t)usec);
+}
+
+void uacpi_kernel_sleep(uacpi_u64 msec)
+{
+    ksleep_ms((uint64_t)msec);
+}
+
+/* ── Counting semaphore ────────────────────────────────────── */
+
+uacpi_handle uacpi_kernel_create_semaphore(uacpi_u32 initial_units)
+{
+    ksem_t *sem = (ksem_t *)kmalloc(sizeof(ksem_t));
+    if (!sem)
+        return UACPI_NULL;
+    ksem_init(sem, (uint64_t)initial_units);
+    return (uacpi_handle)sem;
+}
+
+void uacpi_kernel_free_semaphore(uacpi_handle handle)
+{
+    if (!handle)
+        return;
+    kfree(handle);
+}
+
+uacpi_status uacpi_kernel_wait_for_semaphore(uacpi_handle handle,
+                                             uacpi_u16 timeout)
+{
+    if (!handle)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+    int rc = ksem_down_timeout((ksem_t *)handle, (uint16_t)timeout);
+    return errno_to_uacpi(rc);
+}
+
+void uacpi_kernel_signal_semaphore(uacpi_handle handle)
+{
+    if (!handle)
+        return;
+    ksem_up((ksem_t *)handle);
+}
+
+/* ── Thread ID, spinlocks, and local interrupt masking ─────── */
+
+uacpi_thread_id uacpi_kernel_get_thread_id(void)
+{
+    return (uacpi_thread_id)(uintptr_t)current;
+}
+
+uacpi_interrupt_state uacpi_kernel_disable_interrupts(void)
+{
+    return (uacpi_interrupt_state)arch_local_irq_save();
+}
+
+void uacpi_kernel_restore_interrupts(uacpi_interrupt_state state)
+{
+    arch_local_irq_restore((arch_irq_state_t)state);
+}
+
+uacpi_handle uacpi_kernel_create_spinlock(void)
+{
+    spinlock_T *lock = (spinlock_T *)kmalloc(sizeof(spinlock_T));
+    if (!lock)
+        return UACPI_NULL;
+    spin_init(lock);
+    return (uacpi_handle)lock;
+}
+
+void uacpi_kernel_free_spinlock(uacpi_handle handle)
+{
+    if (!handle)
+        return;
+    kfree(handle);
+}
+
+uacpi_cpu_flags uacpi_kernel_lock_spinlock(uacpi_handle handle)
+{
+    return (uacpi_cpu_flags)spin_lock_irqsave((spinlock_T *)handle);
+}
+
+void uacpi_kernel_unlock_spinlock(uacpi_handle handle, uacpi_cpu_flags flags)
+{
+    spin_unlock_irqrestore((spinlock_T *)handle, (uint64_t)flags);
+}
+
+/* ── Interrupt handlers (with irq_inflight drain wrapper) ──── */
+
+typedef struct osal_irq_slot {
+    uint32_t                gsi;
+    uacpi_interrupt_handler handler;
+    uacpi_handle            ctx;
+    bool                    active;
+} osal_irq_slot_t;
+
+static void osal_irq_trampoline(void *arg)
+{
+    osal_irq_slot_t *slot = (osal_irq_slot_t *)arg;
+    if (!slot)
+        return;
+
+    acpi_wq_irq_enter();
+    uacpi_interrupt_handler fn =
+        __atomic_load_n(&slot->handler, __ATOMIC_ACQUIRE);
+    uacpi_handle ctx = __atomic_load_n(&slot->ctx, __ATOMIC_ACQUIRE);
+    if (fn)
+        (void)fn(ctx);
+    acpi_wq_irq_exit();
+}
+
+uacpi_status uacpi_kernel_install_interrupt_handler(
+    uacpi_u32 irq, uacpi_interrupt_handler handler, uacpi_handle ctx,
+    uacpi_handle *out_irq_handle)
+{
+    if (!handler || !out_irq_handle)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    osal_irq_slot_t *slot =
+        (osal_irq_slot_t *)kmalloc(sizeof(osal_irq_slot_t));
+    if (!slot)
+        return UACPI_STATUS_OUT_OF_MEMORY;
+
+    slot->gsi = (uint32_t)irq;
+    slot->handler = handler;
+    slot->ctx = ctx;
+    slot->active = true;
+
+    int rc = arch_acpi_irq_install((uint32_t)irq, osal_irq_trampoline, slot);
+    if (rc != 0) {
+        kfree(slot);
+        return (rc == -EBUSY) ? UACPI_STATUS_ALREADY_EXISTS
+                              : errno_to_uacpi(rc);
+    }
+
+    *out_irq_handle = (uacpi_handle)slot;
+    return UACPI_STATUS_OK;
+}
+
+uacpi_status uacpi_kernel_uninstall_interrupt_handler(
+    uacpi_interrupt_handler handler, uacpi_handle irq_handle)
+{
+    if (!irq_handle)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    osal_irq_slot_t *slot = (osal_irq_slot_t *)irq_handle;
+    if (handler && slot->handler != handler)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    int rc = arch_acpi_irq_uninstall(slot->gsi);
+    __atomic_store_n(&slot->handler, NULL, __ATOMIC_RELEASE);
+    slot->active = false;
+    (void)acpi_wq_wait_for_completion();
+    kfree(slot);
+    return errno_to_uacpi(rc);
+}
+
+/* ── Deferred work queue ───────────────────────────────────── */
+
+uacpi_handle uacpi_kernel_create_work_item(void)
+{
+    return (uacpi_handle)acpi_wq_create_item();
+}
+
+void uacpi_kernel_free_work_item(uacpi_handle work_item)
+{
+    acpi_wq_free_item((acpi_work_item_t *)work_item);
+}
+
+void uacpi_kernel_schedule_work(uacpi_work_type type, uacpi_handle work_item,
+                                uacpi_work_handler handler, uacpi_handle ctx)
+{
+    acpi_wq_channel_t ch =
+        (type == UACPI_WORK_GPE_EXECUTION) ? ACPI_WQ_GPE : ACPI_WQ_NOTIFY;
+    acpi_wq_schedule(ch, (acpi_work_item_t *)work_item,
+                     (acpi_work_fn_t)handler, (void *)ctx);
+}
+
+uacpi_status uacpi_kernel_wait_for_work_completion(void)
+{
+    return errno_to_uacpi(acpi_wq_wait_for_completion());
+}
+
+/* ── Firmware requests ─────────────────────────────────────── */
+
+uacpi_status uacpi_kernel_handle_firmware_request(uacpi_firmware_request *req)
+{
+    if (!req)
+        return UACPI_STATUS_INVALID_ARGUMENT;
+
+    switch (req->type) {
+    case UACPI_FIRMWARE_REQUEST_TYPE_BREAKPOINT:
+        log_warn("uacpi: firmware Breakpoint request (ctx=%p)\n",
+                 req->breakpoint.ctx);
+        break;
+    case UACPI_FIRMWARE_REQUEST_TYPE_FATAL:
+        log_err("uacpi: firmware Fatal request (type=%u code=%#x arg=%#llx)\n",
+                (unsigned)req->fatal.type, (unsigned)req->fatal.code,
+                (unsigned long long)req->fatal.arg);
+        break;
+    default:
+        log_warn("uacpi: unknown firmware request type=%u\n",
+                 (unsigned)req->type);
+        break;
+    }
+
+    return UACPI_STATUS_OK;
+}
+
 #endif /* !UACPI_BAREBONES_MODE */

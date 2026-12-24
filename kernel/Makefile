@@ -171,7 +171,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     percpu/percpu.c \
     lib/cpumask.c \
     time/clocksource.c time/delay.c time/tick.c time/timer.c \
-    time/itimer.c time/timekeeping.c \
+    time/itimer.c time/timekeeping.c time/sleep.c \
     driver/serial_core.c \
     driver/uart_ns16550.c \
     driver/uart_pl011.c \
@@ -186,7 +186,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     sched/accounting.c \
     intr/dispatch.c intr/bad_event.c \
     sync/futex.c sync/wait.c sync/mutex.c sync/rwlock.c \
-    sync/completion.c sync/seqlock.c \
+    sync/completion.c sync/seqlock.c sync/semaphore.c \
     syscall/dispatch.c syscall/sys_native.c \
     syscall/sys_mm.c syscall/sys_fs.c syscall/sys_time.c \
     syscall/sys_socket.c \
@@ -253,7 +253,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     block/blockdev.c block/bcache.c \
     device/core.c device/devres.c device/boot.c device/class.c device/inspect.c device/pm.c \
     bus/pci/core.c bus/pci/bar.c bus/pci/match.c \
-    bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c bus/pci/msi.c \
+    bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c bus/pci/msi.c bus/pci/pci_cfg_rw.c \
     bus/platform/core.c bus/usb/core.c bus/virtio/core.c bus/virtio/virtio_pci.c \
     selftest/selftest.c selftest/result.c selftest/ktest_runner.c \
     selftest/test_slab_selftest.c selftest/test_arch_atomic_u64.c \
@@ -281,7 +281,7 @@ endif
 
 OS01_HAS_AML ?= 1
 ifneq ($(OS01_HAS_AML),0)
-NEUTRAL_KERNEL_C_SOURCES += acpi/acpi_iova.c acpi/uacpi_osal.c arch/$(ARCH)/acpi/acpi_arch.c
+NEUTRAL_KERNEL_C_SOURCES += acpi/acpi_iova.c acpi/acpi_wq.c acpi/uacpi_osal.c acpi/acpi_core.c acpi/acpi_prt.c acpi/acpi_power.c arch/$(ARCH)/acpi/acpi_arch.c
 endif
 
 KERNEL_C_SOURCES := $(NEUTRAL_KERNEL_C_SOURCES)

@@ -13,12 +13,25 @@
  * from thirdpart/uacpi.
  */
 
+typedef void (*arch_acpi_irq_trampoline_t)(void *slot);
+
 /* Arch-specific OSL hooks implemented in kernel/arch/<arch>/acpi/acpi_arch.c. */
 uint64_t arch_acpi_get_rsdp(void);
 void    *arch_acpi_map(uint64_t phys_addr, size_t len);
 void     arch_acpi_unmap(void *virt_addr, size_t len);
 
-void     aarch64_acpi_set_rsdp(uint64_t rsdp_phys);
+int arch_acpi_io_read8(uint16_t port, uint8_t *out);
+int arch_acpi_io_read16(uint16_t port, uint16_t *out);
+int arch_acpi_io_read32(uint16_t port, uint32_t *out);
+int arch_acpi_io_write8(uint16_t port, uint8_t value);
+int arch_acpi_io_write16(uint16_t port, uint16_t value);
+int arch_acpi_io_write32(uint16_t port, uint32_t value);
+
+int arch_acpi_irq_install(uint32_t gsi, arch_acpi_irq_trampoline_t trampoline,
+                          void *slot);
+int arch_acpi_irq_uninstall(uint32_t gsi);
+
+void aarch64_acpi_set_rsdp(uint64_t rsdp_phys);
 
 #if defined(OS01_HAS_AML) && (OS01_HAS_AML != 0)
 
@@ -29,10 +42,51 @@ void     aarch64_acpi_set_rsdp(uint64_t rsdp_phys);
 int  acpi_aml_init_early(void);
 bool acpi_aml_early_available(void);
 
+/*
+ * Stage 1-2: initialize full uACPI 7.0.0 subsystem, load and initialize AML
+ * namespace, and set interrupt model. Must run in a schedulable kernel thread
+ * after slab, clocksource, and scheduler are active.
+ */
+int  acpi_aml_init_full(void);
+int  acpi_aml_start_async(void);
+bool acpi_aml_available(void);
+
+/*
+ * Resolve a PCI device's INTx GSI via ACPI _PRT (supports both direct GSI and
+ * PCI Link Device _CRS). `pin` is 1..4 (INTA..INTD).
+ * Returns 0 on hit, negative errno on miss/unavailable.
+ */
+int acpi_prt_route_gsi(uint16_t domain, uint8_t bus, uint8_t slot,
+                       uint8_t pin, uint32_t *out_gsi);
+
+/*
+ * Power management via uACPI (_S5 sleep state / FADT reset register).
+ * On success these do not return; negative errno means caller should fall back.
+ */
+int acpi_power_off(void);
+int acpi_power_reboot(void);
+
 #else /* !OS01_HAS_AML */
 
 static inline int  acpi_aml_init_early(void)      { return -95; /* -ENOTSUP */ }
 static inline bool acpi_aml_early_available(void) { return false; }
+static inline int  acpi_aml_init_full(void)       { return -95; /* -ENOTSUP */ }
+static inline int  acpi_aml_start_async(void)     { return 0; }
+static inline bool acpi_aml_available(void)       { return false; }
+
+static inline int acpi_prt_route_gsi(uint16_t domain, uint8_t bus, uint8_t slot,
+                                     uint8_t pin, uint32_t *out_gsi)
+{
+    (void)domain;
+    (void)bus;
+    (void)slot;
+    (void)pin;
+    (void)out_gsi;
+    return -95; /* -ENOTSUP */
+}
+
+static inline int acpi_power_off(void)    { return -95; /* -ENOTSUP */ }
+static inline int acpi_power_reboot(void) { return -95; /* -ENOTSUP */ }
 
 #endif /* OS01_HAS_AML */
 
