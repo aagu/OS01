@@ -53,7 +53,8 @@ SUITE_MAY_BE_EMPTY_FIELDS = frozenset({"prepare_target", "run_target"})
 VALID_KINDS = frozenset({"suite"})
 TOLERANT_ALLOWLIST = frozenset({
     "terminal-present",
-    "gui-all",
+    "gui",
+    "gui-desktop",
     "sched-ap",
     "aarch64-sched-tolerant",
 })
