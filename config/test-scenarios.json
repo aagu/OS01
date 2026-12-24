@@ -12982,6 +12982,78 @@
         "reason": "Primary host unit test verifying AML-1 uACPI 7.0.0 UACPI_BAREBONES_MODE table access and static-metadata ACPI IOVA allocator",
         "distinct_risk": "Covers uACPI 7.0.0 early table parsing, checksum handling, and HHDM-isolated VA window math without hardware."
       }
+    },
+    {
+      "id": "acpi.uacpi.osal_sync",
+      "owner": "host",
+      "component": "acpi",
+      "behavior": "uacpi_osal_sync",
+      "trigger": "host runner invokes test_uacpi_osal_sync.elf",
+      "assertions": [
+        "test_uacpi_osal_sync verifies production ksem_t 64-bit counting, saturation, timed wait, acpi_wq pre-allocated item reuse/free, 2-phase irq_inflight drain, and zero mini-lockdep violations"
+      ],
+      "failure_modes": [
+        "lost wakeup, deadlock, lockdep violation, or premature drain in ksem_t or acpi_wq"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_uacpi_osal_sync.c",
+        "selector": "test_uacpi_osal_sync",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host deterministic concurrency and lockdep test for AML-2 ksem_t and acpi_wq"
+      }
+    },
+    {
+      "id": "acpi.uacpi.aml_eval",
+      "owner": "host",
+      "component": "acpi",
+      "behavior": "uacpi_aml_eval",
+      "trigger": "host runner invokes test_uacpi_aml_eval.elf",
+      "assertions": [
+        "test_uacpi_aml_eval verifies full-mode uACPI 7.0.0 namespace load/init, _S5 package evaluation, acpi_prt_route_gsi direct GSI and Link Device _CRS routing, and PCI 8/16/32-bit RMW bounds"
+      ],
+      "failure_modes": [
+        "AML evaluation failure, _PRT routing mismatch, or PCI RMW bounds regression"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_uacpi_aml_eval.c",
+        "selector": "test_uacpi_aml_eval",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host full-mode uACPI AML interpreter, _PRT router, and PCI RMW verification"
+      }
+    },
+    {
+      "id": "acpi.x86_64.e2e",
+      "owner": "qemu_e2e",
+      "component": "acpi",
+      "behavior": "x86_64_q35_aml",
+      "trigger": "qemutests/x86_64_acpi_e2e.py boots x86_64 UEFI disk image on QEMU q35 SMP=2",
+      "assertions": [
+        "x86_64_acpi_e2e verifies full uACPI 7.0.0 namespace init, _PRT summary logging, zero lockdep/panic diagnostics, and clean _S5 poweroff"
+      ],
+      "failure_modes": [
+        "uACPI namespace init failure, kernel panic, lockdep violation, or _S5 poweroff hang on q35"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/x86_64_acpi_e2e.py",
+        "selector": "x86_64-acpi-e2e",
+        "evidence": "PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU x86_64 q35 SMP=2 end-to-end verification for AML-2 uACPI full mode"
+      }
     }
   ]
 }
