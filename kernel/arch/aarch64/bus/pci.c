@@ -282,6 +282,9 @@ static int aarch64_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
     if (!r) {
         return -ENODEV;
     }
+    if ((!r->has_int_map || r->int_map_count == 0U) && !acpi_aml_available()) {
+        return -ENOTSUP;
+    }
     enum pci_error_scope scope = PCI_ERROR_FUNCTION;
     uint32_t reg = 0U;
     int rc = aarch64_pci_read32(pdev->domain, pdev->bus, pdev->slot, pdev->fn,
