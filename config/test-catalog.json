@@ -11640,6 +11640,7 @@
       "link": "xhci-ext-suite",
       "subcases": [
         "test_dtb_parse_valid_and_disabled",
+        "test_dtb_parse_xhci_irq_supply",
         "test_dtb_parse_rejects_bad_pci_cell_dup_and_wrong_rc",
         "test_rp1_pcie_resources_wor_decode_and_exclusions",
         "test_rp1_pcie_resources_link_down_and_selector_restore_on_fail",
