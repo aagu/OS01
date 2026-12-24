@@ -22,13 +22,12 @@
 #include <string.h>
 
 /* ── Minimal allocator, panic & net_device_init stubs ───────────────── */
-void *kmalloc(unsigned long size, unsigned long gfp_flags)
+void *kmalloc(size_t size)
 {
-    (void)gfp_flags;
     return calloc(1, size ? size : 1);
 }
 
-unsigned long kfree(void *ptr)
+size_t kfree(void *ptr)
 {
     free(ptr);
     return 0;

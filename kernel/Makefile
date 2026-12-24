@@ -251,7 +251,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     fs/gpt.c fs/poll.c fs/select.c fs/kqueue.c fs/unix_socket.c \
     tty/tty.c tty/canon.c tty/console.c tty/boot.c tty/pty.c \
     block/blockdev.c block/bcache.c \
-    device/core.c device/boot.c device/class.c device/inspect.c device/pm.c \
+    device/core.c device/devres.c device/boot.c device/class.c device/inspect.c device/pm.c \
     bus/pci/core.c bus/pci/bar.c bus/pci/match.c \
     bus/pci/platform.c bus/pci/pci_devfs.c bus/pci/bus.c bus/pci/msi.c \
     bus/platform/core.c bus/usb/core.c bus/virtio/core.c bus/virtio/virtio_pci.c \

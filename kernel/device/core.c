@@ -11,6 +11,7 @@
  * registry mutations and traversals with a dedicated spinlock.
  */
 #include <device/device.h>
+#include <device/devres.h>
 #include <device/pm.h>
 #include <device/class.h>
 #include <arch/spinlock.h>
@@ -223,6 +224,9 @@ void device_init(struct device *dev, const char *name, struct device *parent)
         return;
     }
     memset(dev, 0, sizeof(*dev));
+    spin_init(&dev->devres_lock);
+    dev->devres_lock_init = true;
+    dev->devres_head = NULL;
     dev->id = device_alloc_id();
     copy_dev_name(dev->name, name);
     dev->parent = parent;
@@ -253,6 +257,12 @@ void device_put(struct device *dev)
     }
     uint32_t prev = __atomic_fetch_sub(&dev->refcount, 1u, __ATOMIC_ACQ_REL);
     if (prev == 1u) {
+#ifdef CONFIG_KERNEL_LOCKDEP
+        if (dev->devres_lock_init) {
+            lockdep_destroy_lock(&dev->devres_lock);
+            dev->devres_lock_init = false;
+        }
+#endif
         if (!dev->quarantined && dev->release) {
             dev->release(dev);
         }
@@ -392,6 +402,8 @@ void device_unregister(struct device *dev)
     if (cls && cls->dev_remove) {
         cls->dev_remove(dev);
     }
+
+    devres_release_all(dev);
 
     if (parent) {
         device_put(parent);
@@ -738,6 +750,7 @@ int device_bind_driver(struct device *dev, const struct device_driver *drv)
         return 0;
     }
 
+    devres_release_all(dev);
     dev->driver = NULL;
     dev->state = (rc == -ENODEV) ? DEV_UNBOUND : DEV_FAILED;
     dev->last_error = rc;
@@ -763,6 +776,7 @@ void device_unbind_driver(struct device *dev)
         dev->state = DEV_UNBOUND;
     }
     spin_unlock_irqrestore(&s_registry_lock, flags);
+    devres_release_all(dev);
 }
 
 int bus_bind_device(struct device *dev)
@@ -827,6 +841,10 @@ int bus_bind_device(struct device *dev)
         rc = bus->probe(dev, matched_drv);
     } else if (matched_drv->probe) {
         rc = matched_drv->probe(dev);
+    }
+
+    if (rc != 0) {
+        devres_release_all(dev);
     }
 
     flags = spin_lock_irqsave(&s_registry_lock);

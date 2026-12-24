@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <device/resource.h>
+#include <arch/spinlock.h>
 
 #define DEVICE_UNSAFE        1
 #define DEVICE_MAX_RESOURCES 8
@@ -17,6 +18,7 @@
 struct bus_type;
 struct device_driver;
 struct device_class;
+struct devres_node;
 
 enum device_state {
     DEV_DISCOVERED = 0,
@@ -67,6 +69,11 @@ struct device {
     enum device_power_state pm_state;
     int pm_last_error;
     uint64_t reg_seq;
+
+    /* OSREF-4: managed device resources (LIFO) */
+    spinlock_T devres_lock;
+    bool devres_lock_init;
+    struct devres_node *devres_head;
 };
 
 struct device_driver {

@@ -32,7 +32,7 @@ $(TEST_BLD)/net_lwip_production.o: $(TESTS_DIR)/kernel/net/lwip.c
 # test_net_lwip_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_net-lwip-suite = $(NET_HOST_CFLAGS)
 LINK_LDFLAGS_net-lwip-suite = -Wl,--wrap=get_random_bytes
-LINK_GROUP_net-lwip-suite = $(TEST_BLD)/lwip_rand_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/net_lwip_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_net-lwip-suite = $(TEST_BLD)/lwip_rand_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/net_lwip_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-lwip
@@ -86,7 +86,7 @@ $(TEST_BLD)/e1000_production.o: $(TESTS_DIR)/kernel/driver/e1000.c
 
 # test_e1000_instances — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_e1000-instances = $(E1000_HOST_CFLAGS)
-LINK_GROUP_e1000-instances = $(TEST_BLD)/e1000_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(TEST_BLD)/irq_route_production.o $(LIBC_OBJS)
+LINK_GROUP_e1000-instances = $(TEST_BLD)/e1000_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(TEST_BLD)/irq_route_production.o $(LIBC_OBJS)
 LINK_LDFLAGS_e1000-instances = -Wl,--gc-sections
 
 
@@ -118,7 +118,7 @@ $(TEST_BLD)/virtio_net_core_production.o: $(TESTS_DIR)/kernel/driver/virtio_net_
 
 # test_virtio_pci_net_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_virtio-pci-net-suite = $(VIRTIO_HOST_CFLAGS)
-LINK_GROUP_virtio-pci-net-suite = $(TEST_BLD)/virtio_production.o $(TEST_BLD)/virtio_pci_production.o $(TEST_BLD)/virtio_net_pci_production.o $(TEST_BLD)/virtio_net_core_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(LIBC_OBJS)
+LINK_GROUP_virtio-pci-net-suite = $(TEST_BLD)/virtio_production.o $(TEST_BLD)/virtio_pci_production.o $(TEST_BLD)/virtio_net_pci_production.o $(TEST_BLD)/virtio_net_core_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(LIBC_OBJS)
 
 .PHONY: test-virtio
 test-virtio: $(TEST_BLD)/test_virtio_pci_net_suite.elf
