@@ -1,7 +1,9 @@
 #include <driver/ahci.h>
 #include <driver/ahci_lifecycle.h>
 #include <bus/pci/pci.h>
+#include <bus/pci/devres.h>
 #include <bus/pci/driver.h>
+#include <device/devres.h>
 #include <block/blockdev.h>
 #include <device/test_fault.h>
 #include <core/debug.h>
@@ -575,9 +577,10 @@ int ahci_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return -ENOTSUP;
     }
 
-    struct ahci_controller *ctrl = kmalloc(sizeof(struct ahci_controller));
+    struct ahci_controller *ctrl =
+        (struct ahci_controller *)devm_kzalloc(&pdev->dev, sizeof(struct ahci_controller));
     if (!ctrl) return -ENOMEM;
-    memset(ctrl, 0, sizeof(*ctrl));
+    (void)devm_quarantine_retain_ptr(&pdev->dev, ctrl);
 
     ctrl->pdev = pdev;
     pdev->driver_data = ctrl;
@@ -592,7 +595,6 @@ int ahci_probe(struct pci_device *pdev, const struct pci_device_id *id)
     int ret = pci_set_bus_master(pdev, true);
     if (ret != 0) {
         pdev->driver_data = NULL;
-        kfree(ctrl);
         return ret;
     }
 
@@ -600,17 +602,15 @@ int ahci_probe(struct pci_device *pdev, const struct pci_device_id *id)
     if (ret != 0) {
         pci_set_bus_master(pdev, false);
         pdev->driver_data = NULL;
-        kfree(ctrl);
         return ret;
     }
 
     void *hba_virt = NULL;
-    ret = pci_iomap_range(pdev, 5, 0, sizeof(HBA_MEM), &hba_virt);
+    ret = devm_pci_iomap_range(pdev, 5, 0, sizeof(HBA_MEM), &hba_virt);
     if (ret != 0 || !hba_virt) {
         pci_set_decode(pdev, false, false);
         pci_set_bus_master(pdev, false);
         pdev->driver_data = NULL;
-        kfree(ctrl);
         return (ret != 0) ? ret : -EIO;
     }
 
@@ -712,10 +712,9 @@ void ahci_remove(struct pci_device *pdev)
     // 4. Disable bus mastering
     pci_set_bus_master(pdev, false);
 
-    // 5. Private free
+    // 5. Private free is handled by devres_release_all() (retaining ctrl on quarantine)
     if (!pdev->dev.quarantined) {
         pdev->driver_data = NULL;
-        kfree(ctrl);
     }
 }
 

@@ -8,6 +8,7 @@
 
 #ifndef OS01_HOST_TEST
 #include <bus/pci/pci.h>
+#include <bus/pci/devres.h>
 #include <bus/pci/driver.h>
 #include <core/debug.h>
 #include <errno.h>
@@ -68,7 +69,7 @@ static int pvpanic_pci_probe(struct pci_device *pdev, const struct pci_device_id
     uint64_t mmio_phys = 0;
     void *mmio_virt = NULL;
     uint64_t mmio_len = 0;
-    int rc = pci_map_bar_mmio(pdev, 0, 1ULL, &mmio_phys, &mmio_virt, &mmio_len);
+    int rc = devm_pci_map_bar_mmio(pdev, 0, 1ULL, &mmio_phys, &mmio_virt, &mmio_len);
     if (rc != 0 || !mmio_virt) {
         log_warn("[pvpanic] BAR0 MMIO map failed (%d), staying inactive\n", rc);
         return rc != 0 ? rc : -EIO;

@@ -290,7 +290,7 @@ $(TEST_BLD)/ahci_production.o: $(TESTS_DIR)/kernel/driver/ahci.c
 
 # test_ahci_lifecycle — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_ahci-lifecycle = $(AHCI_HOST_CFLAGS)
-LINK_GROUP_ahci-lifecycle = $(TEST_BLD)/ahci_production.o $(TEST_BLD)/ahci_lifecycle_production.o $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/bcache_production.o $(TEST_BLD)/bcache_wait.o $(TEST_BLD)/arch6_bcache_runtime.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_ahci-lifecycle = $(TEST_BLD)/ahci_production.o $(TEST_BLD)/ahci_lifecycle_production.o $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/bcache_production.o $(TEST_BLD)/bcache_wait.o $(TEST_BLD)/arch6_bcache_runtime.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-ahci

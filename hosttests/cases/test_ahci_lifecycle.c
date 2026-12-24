@@ -11,6 +11,7 @@
 /* hosttests/cases/test_ahci_lifecycle.c — ARCH-9 AHCI lifecycle & timeout tests */
 #include "test_framework.h"
 #include <device/device.h>
+#include <device/devres.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
 #include <block/blockdev.h>
@@ -260,6 +261,10 @@ static void setup_fixture(struct fake_ahci_fixture *fix, uint8_t bus, uint8_t sl
 
 static void teardown_fixture(struct fake_ahci_fixture *fix)
 {
+    devres_release_all(&fix->pdev.dev);
+    if (fix->pdev.dev.quarantined) {
+        devres_reclaim_quarantined_for_test(&fix->pdev.dev);
+    }
     if (fix->hba_mem) {
         free(fix->hba_mem);
         fix->hba_mem = NULL;
@@ -610,7 +615,11 @@ static void test_quarantine_on_stop_failure(void)
     assert_true(fix.pdev.driver_data != NULL);
     assert_eq(fix.pdev.dev.retained_owner, (void *)port);
 
-    free(ctrl);
+    /* devres_release_all() must retain ctrl on quarantine while releasing non-retained nodes */
+    devres_release_all(&fix.pdev.dev);
+    assert_eq(0U, devres_count(&fix.pdev.dev));
+    assert_eq(1U, devres_quarantined_count(&fix.pdev.dev));
+
     teardown_fixture(&fix);
 }
 
