@@ -118,7 +118,7 @@ $(TEST_BLD)/virtio_net_core_production.o: $(TESTS_DIR)/kernel/driver/virtio_net_
 
 # test_virtio_pci_net_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_virtio-pci-net-suite = $(VIRTIO_HOST_CFLAGS)
-LINK_GROUP_virtio-pci-net-suite = $(TEST_BLD)/virtio_production.o $(TEST_BLD)/virtio_pci_production.o $(TEST_BLD)/virtio_net_pci_production.o $(TEST_BLD)/virtio_net_core_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(LIBC_OBJS)
+LINK_GROUP_virtio-pci-net-suite = $(TEST_BLD)/virtio_production.o $(TEST_BLD)/virtio_pci_production.o $(TEST_BLD)/virtio_net_pci_production.o $(TEST_BLD)/virtio_net_core_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_devres_irq_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(LIBC_OBJS)
 
 .PHONY: test-virtio
 test-virtio: $(TEST_BLD)/test_virtio_pci_net_suite.elf

@@ -5,6 +5,7 @@
  * virtio_net_core protocol engine, PCI DMA translation (pci_dma_translate),
  * and three-tier IRQ selection (MSI-X -> INTx via arch_irq_register_gsi -> Poll).
  */
+#include <bus/pci/devres.h>
 #include <bus/pci/driver.h>
 #include <bus/pci/msi.h>
 #include <bus/pci/pci.h>
@@ -12,6 +13,7 @@
 #include <driver/virtio_net_core.h>
 #include <arch/irq.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <log/log.h>
 #include <memory/memory.h>
 #include <memory/pmm.h>
@@ -51,10 +53,7 @@ struct virtio_net_pci_instance {
     struct virtio_net_pci_queue queues[VIRTIO_NET_PCI_NUM_QUEUES];
     uint64_t features;
     enum nic_irq_mode irq_mode;
-    uint32_t intx_gsi;
-    bool msix_allocated;
-    bool msix_requested;
-    bool intx_registered;
+    void *irq_handle;
 };
 
 static uint16_t vnp_clamp_qsize(uint16_t max_q)
@@ -226,20 +225,11 @@ static bool vnp_get_link(void *ctx)
 
 static void vnp_release_irqs(struct virtio_net_pci_instance *inst)
 {
-    if (!inst || !inst->pdev) {
+    if (!inst || !inst->pdev || !inst->irq_handle) {
         return;
     }
-    if (inst->msix_allocated) {
-        pci_free_irq_vectors(inst->pdev);
-        inst->msix_allocated = false;
-        inst->msix_requested = false;
-    }
-    if (inst->intx_registered) {
-        (void)pci_set_intx(inst->pdev, false);
-        (void)arch_irq_unregister_gsi(inst->intx_gsi);
-        inst->intx_registered = false;
-        inst->intx_gsi = 0U;
-    }
+    devm_pci_free_irq(inst->pdev, inst->irq_handle);
+    inst->irq_handle = NULL;
 }
 
 static int vnp_quiesce(void *ctx)
@@ -291,35 +281,31 @@ static const struct virtio_net_profile s_vnp_profile = {
 
 static void vnp_setup_irqs(struct virtio_net_pci_instance *inst)
 {
+    struct devm_pci_irq_info irq_info;
+
     /* Tier 1: MSI-X */
-    int nvec = pci_alloc_irq_vectors(inst->pdev, 1U, 1U, PCI_IRQ_FLAG_MSIX);
-    if (nvec >= 1) {
-        inst->msix_allocated = true;
-        if (pci_irq_request(inst->pdev, 0U, vnp_irq_handler, inst, "virtio-net-pci") == 0 &&
-            virtio_pci_modern_set_config_msix(&inst->vp, VIRTIO_MSI_NO_VECTOR) == 0) {
-            inst->msix_requested = true;
+    if (devm_pci_request_irq(inst->pdev, PCI_IRQ_FLAG_MSIX,
+                             vnp_irq_handler, inst, "virtio-net-pci",
+                             &irq_info) == 0) {
+        if (virtio_pci_modern_set_config_msix(&inst->vp, VIRTIO_MSI_NO_VECTOR) == 0) {
+            inst->irq_handle = irq_info.handle;
             inst->irq_mode = NIC_MSIX;
             return;
         }
-        pci_free_irq_vectors(inst->pdev);
-        inst->msix_allocated = false;
-        inst->msix_requested = false;
+        devm_pci_free_irq(inst->pdev, irq_info.handle);
     }
 
-    /* Tier 2: INTx via arch_irq_register_gsi */
-    uint32_t gsi = 0U;
-    if (pci_route_gsi(inst->pdev, &gsi) == 0 &&
-        arch_irq_register_gsi(gsi, vnp_irq_handler, inst, "virtio-net-pci") == 0) {
-        if (pci_set_intx(inst->pdev, true) == 0) {
-            inst->intx_gsi = gsi;
-            inst->intx_registered = true;
-            inst->irq_mode = NIC_INTX;
-            return;
-        }
-        (void)arch_irq_unregister_gsi(gsi);
+    /* Tier 2: INTx via GSI */
+    if (devm_pci_request_irq(inst->pdev, PCI_IRQ_FLAG_INTX,
+                             vnp_irq_handler, inst, "virtio-net-pci",
+                             &irq_info) == 0) {
+        inst->irq_handle = irq_info.handle;
+        inst->irq_mode = NIC_INTX;
+        return;
     }
 
     /* Tier 3: Poll fallback */
+    inst->irq_handle = NULL;
     inst->irq_mode = NIC_POLL;
     log_info("virtio-net-pci: %04x:%02x:%02x.%u falling back to polling mode\n",
              (unsigned int)inst->pdev->domain, (unsigned int)inst->pdev->bus,
@@ -333,11 +319,12 @@ static int virtio_net_pci_probe(struct pci_device *pdev, const struct pci_device
         return -EINVAL;
     }
 
-    struct virtio_net_pci_instance *inst = kmalloc(sizeof(*inst));
+    struct virtio_net_pci_instance *inst =
+        (struct virtio_net_pci_instance *)devm_kzalloc(&pdev->dev, sizeof(*inst));
     if (!inst) {
         return -ENOMEM;
     }
-    memset(inst, 0, sizeof(*inst));
+    (void)devm_quarantine_retain_ptr(&pdev->dev, inst);
     inst->pdev = pdev;
     inst->irq_mode = NIC_POLL;
 
@@ -346,7 +333,6 @@ static int virtio_net_pci_probe(struct pci_device *pdev, const struct pci_device
         log_warn("virtio-net-pci: %04x:%02x:%02x.%u modern_init failed rc=%d\n",
                  (unsigned int)pdev->domain, (unsigned int)pdev->bus,
                  (unsigned int)pdev->slot, (unsigned int)pdev->fn, rc);
-        kfree(inst);
         return rc;
     }
 
@@ -363,7 +349,6 @@ static int virtio_net_pci_probe(struct pci_device *pdev, const struct pci_device
                  (unsigned int)pdev->domain, (unsigned int)pdev->bus,
                  (unsigned int)pdev->slot, (unsigned int)pdev->fn, rc);
         virtio_pci_modern_set_status(&inst->vp, VIRTIO_PCI_STATUS_FAILED);
-        kfree(inst);
         return rc;
     }
     inst->features = want;
@@ -424,7 +409,6 @@ fail_stop:
     }
     (void)virtio_net_core_release_ndev_boot(&inst->core);
     virtio_pci_modern_set_status(&inst->vp, VIRTIO_PCI_STATUS_FAILED);
-    kfree(inst);
     return rc;
 }
 
@@ -444,7 +428,6 @@ static void virtio_net_pci_teardown(struct pci_device *pdev)
     }
     (void)virtio_net_core_release_ndev_boot(&inst->core);
     pdev->driver_data = NULL;
-    kfree(inst);
 }
 
 static const struct pci_device_id virtio_net_pci_ids[] = {

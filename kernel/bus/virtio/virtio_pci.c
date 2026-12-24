@@ -1,6 +1,7 @@
 /* Architecture-neutral Modern VirtIO 1.0+ PCI transport (VirtIO 1.2 §4.1.4). */
 #include <bus/virtio/virtio_pci.h>
 #include <bus/pci/pci.h>
+#include <bus/pci/devres.h>
 #include <arch/barrier.h>
 #include <errno.h>
 #include <string.h>
@@ -57,7 +58,7 @@ static int vp_map_cap_region(struct pci_device *pdev,
         return -EINVAL;
     }
     void *va = NULL;
-    int rc = pci_iomap_range(pdev, reg->bar, reg->offset, reg->length, &va);
+    int rc = devm_pci_iomap_range(pdev, reg->bar, reg->offset, reg->length, &va);
     if (rc != 0 || !va) {
         return (rc != 0) ? rc : -EIO;
     }

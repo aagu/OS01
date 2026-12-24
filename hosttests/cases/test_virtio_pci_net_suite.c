@@ -23,6 +23,7 @@
  */
 #include "test_framework.h"
 #include <device/device.h>
+#include <device/devres.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/driver.h>
 #include <net/device.h>
@@ -2008,6 +2009,7 @@ TEST_FUNC(test_cap_parsing_errors)
     setup_mock_virtio_device();
     s_cfg[0x40U / 4U] = (1U << 24) | (16U << 16) | (0x40U << 8) | 0x09U;
     assert_eq(-ELOOP, virtio_pci_modern_init(&vp, pdev));
+    devres_release_all(&pdev->dev);
 }
 
 TEST_FUNC(test_msix_probe_dma_translation_and_xmit_fail_clean)
@@ -2053,6 +2055,8 @@ TEST_FUNC(test_msix_probe_dma_translation_and_xmit_fail_clean)
     pbuf_free(p);
 
     drv->remove(pdev);
+    devres_release_all(&pdev->dev);
+    assert_eq(0U, devres_count(&pdev->dev));
     assert_null(pdev->driver_data);
     assert_null(s_msix_handler);
 }
@@ -2078,6 +2082,8 @@ TEST_FUNC(test_irq_fallback_intx_and_poll)
     assert_eq(1ULL, ndev->ops->get_irq_count(ndev));
 
     drv->remove(pdev);
+    devres_release_all(&pdev->dev);
+    assert_eq(0U, devres_count(&pdev->dev));
     assert_eq(1U, s_gsi_unreg_calls);
 
     /* Tier 3: both MSI-X and INTx unsupported -> Poll */
@@ -2092,6 +2098,8 @@ TEST_FUNC(test_irq_fallback_intx_and_poll)
     struct virtio_net_core *core = (struct virtio_net_core *)ndev->priv;
     assert_true((core->rx.avail->flags & VRING_AVAIL_F_NO_INTERRUPT) != 0U);
     drv->shutdown(pdev);
+    devres_release_all(&pdev->dev);
+    assert_eq(0U, devres_count(&pdev->dev));
     assert_null(pdev->driver_data);
 }
 
