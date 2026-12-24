@@ -90,6 +90,80 @@ class AutoBumpRevisionTests(unittest.TestCase):
             "manifest_sha256": msha,
         }
 
+    def _run_bump_case(self, local_rev: int, remote_rev: int) -> tuple[dict, dict]:
+        old_sha = "1" * 64
+        new_sha = "2" * 64
+        msha = "3" * 64
+        meta = {
+            "format": "2",
+            "snapshot": "local-test",
+            "channel": "local",
+            "target": "x86_64-unknown-none",
+            "arch": "x86_64",
+            "platform": "x86_64-uefi",
+            "abi": "x86_64-sysv",
+        }
+        local_rec = self._rec("tests", local_rev, new_sha, msha, 100)
+        remote_rec = self._rec("tests", remote_rev, old_sha, msha, 90)
+        with tempfile.TemporaryDirectory() as td, _MockChannelStore() as srv:
+            tmp = Path(td)
+            repo = tmp / "repo"
+            repo.mkdir()
+            (repo / "INDEX.v2").write_bytes(v2.write_index_v2([local_rec], meta))
+            srv.objects["channels/testing/x86_64/x86_64-uefi/x86_64-sysv/current"] = _pointer("testing", "snap-t")
+            srv.objects["snapshots/snap-t/x86_64/x86_64-uefi/x86_64-sysv/INDEX.v2"] = v2.write_index_v2(
+                [remote_rec], dict(meta, snapshot="snap-t", channel="testing")
+            )
+            srv.objects["channels/stable/x86_64/x86_64-uefi/x86_64-sysv/current"] = _pointer("stable", "snap-s")
+            srv.objects["snapshots/snap-s/x86_64/x86_64-uefi/x86_64-sysv/INDEX.v2"] = v2.write_index_v2(
+                [remote_rec], dict(meta, snapshot="snap-s", channel="stable")
+            )
+            recipes_dir = tmp / "recipes"
+            (recipes_dir / "tests").mkdir(parents=True)
+            recipe_path = recipes_dir / "tests" / "recipe.json"
+            recipe_path.write_text(
+                json.dumps({"name": "tests", "version": "0.1.0", "revision": local_rev}), encoding="utf-8"
+            )
+            policy = tmp / "policy.json"
+            policy.write_text(json.dumps({"store": {"url": srv.url}}), encoding="utf-8")
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(
+                json.dumps(
+                    {
+                        "format": 2,
+                        "targets": {
+                            "x86_64-clang": {
+                                "arch": "x86_64",
+                                "platform": "x86_64-uefi",
+                                "abi": "x86_64-sysv",
+                                "packages": {"tests": {"source": "native", "revision": local_rev}},
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res = auto_bump_revision.check_and_bump(
+                repo_dir=repo,
+                lock_path=lock_path,
+                profile="x86_64-clang",
+                policy_path=policy,
+                recipes_dir=recipes_dir,
+                base_url=srv.url,
+            )
+            recipe_after = json.loads(recipe_path.read_text(encoding="utf-8"))
+            return res, recipe_after
+
+    def test_stale_local_revision_bumps_past_published_revision(self) -> None:
+        res, recipe = self._run_bump_case(local_rev=1, remote_rev=3)
+        self.assertEqual(res["bumped"], {"tests": {"old_revision": 1, "new_revision": 4}})
+        self.assertEqual(recipe["revision"], 4)
+
+    def test_manual_revision_ahead_of_published_is_preserved(self) -> None:
+        res, recipe = self._run_bump_case(local_rev=5, remote_rev=3)
+        self.assertEqual(res["bumped"], {})
+        self.assertEqual(recipe["revision"], 5)
+
     def test_o1_channel_index_bump_and_apply_lock(self) -> None:
         old_sha = "1" * 64
         new_sha = "2" * 64

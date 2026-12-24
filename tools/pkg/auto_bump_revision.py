@@ -129,10 +129,19 @@ def check_and_bump(
         if not same_ver:
             continue
 
-        # Only conflict when a published record has the same (name, version, rev)
-        # with different content; if all matching records are identical, keep cur_rev.
-        exact_rev = [r for r in same_ver if int(r["revision"]) == cur_rev]
-        if not exact_rev or all(_content_matches(r, rec) for r in exact_rev):
+        max_remote_rev = max(int(r["revision"]) for r in same_ver)
+        if cur_rev < max_remote_rev:
+            # Local recipes reset to their committed revision while published
+            # channels advance via auto-bump.  A stale local revision would
+            # resurrect an older immutable identity binding, so bump past the
+            # highest published revision even when that exact rev is retired.
+            conflict = True
+        else:
+            # Same or newer revision: only conflict when a published record at
+            # the exact revision has different content.
+            exact_rev = [r for r in same_ver if int(r["revision"]) == cur_rev]
+            conflict = bool(exact_rev) and not all(_content_matches(r, rec) for r in exact_rev)
+        if not conflict:
             continue
 
         locked = lock_pkgs.get(name)
@@ -149,7 +158,7 @@ def check_and_bump(
                 f"but {recipe_path} is missing"
             )
 
-        max_rev = max([cur_rev] + [int(r["revision"]) for r in same_ver])
+        max_rev = max(cur_rev, max_remote_rev)
         new_rev = max_rev + 1
         recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
         recipe["revision"] = new_rev
