@@ -119,9 +119,7 @@ void x86_handle_device_irq(pt_regs_t *regs, uint64_t hwirq)
         }
         return;
     }
-    if (irq->handler != NULL) {
-        irq->handler(hwirq, irq->parameter, regs);
-    }
+    irq_desc_dispatch(irq, hwirq, regs);
     if (irq->controller != NULL) {
         irq->controller->ack(hwirq);
     } else if (ioapic_available()) {
