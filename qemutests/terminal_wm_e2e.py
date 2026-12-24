@@ -660,36 +660,44 @@ class TerminalWmCaseRunner:
             time.sleep(0.08)
             self.qmp.input_events([qmp_btn_event(False, "left")])
 
-            ta_kv = self._wait_kv(
-                "/tmp/term_a.state",
-                lambda d: int(d.get("resize_count", "0")) >= 1
-                and int(d.get("width", "0")) > orig_w
-                and int(d.get("height", "0")) > orig_h,
-                timeout=10.0,
-            )
+            deadline = time.monotonic() + 10.0
+            ta_kv = None
+            winch_kv = None
+            new_w = new_h = new_rows = new_cols = 0
+            while time.monotonic() < deadline:
+                ta_cand = self._read_kv_file("/tmp/term_a.state", timeout=2.0)
+                winch_cand = self._read_kv_file("/tmp/winch.txt", timeout=2.0)
+                if ta_cand:
+                    ta_kv = ta_cand
+                if winch_cand:
+                    winch_kv = winch_cand
+                if (
+                    ta_kv
+                    and winch_kv
+                    and int(ta_kv.get("resize_count", "0")) >= 1
+                    and int(ta_kv.get("width", "0")) > orig_w
+                    and int(ta_kv.get("height", "0")) > orig_h
+                    and int(winch_kv.get("sigwinch_count", "0")) >= 1
+                    and int(winch_kv.get("ws_row", "0")) == int(ta_kv.get("rows", "0"))
+                    and int(winch_kv.get("ws_col", "0")) == int(ta_kv.get("cols", "0"))
+                    and int(winch_kv.get("ws_xpixel", "0")) == int(ta_kv.get("width", "0"))
+                    and int(winch_kv.get("ws_ypixel", "0")) == int(ta_kv.get("height", "0"))
+                ):
+                    new_w = int(ta_kv["width"])
+                    new_h = int(ta_kv["height"])
+                    new_rows = int(ta_kv["rows"])
+                    new_cols = int(ta_kv["cols"])
+                    break
+                time.sleep(0.15)
+
             if not ta_kv or int(ta_kv.get("resize_count", "0")) < 1:
                 return self._fail(reasons, outcomes, case_name, f"TermA did not record resize: {ta_kv}")
 
-            new_w = int(ta_kv["width"])
-            new_h = int(ta_kv["height"])
-            new_rows = int(ta_kv["rows"])
-            new_cols = int(ta_kv["cols"])
-
-            winch_kv = self._wait_kv(
-                "/tmp/winch.txt",
-                lambda d: int(d.get("sigwinch_count", "0")) >= 1
-                and int(d.get("ws_row", "0")) == new_rows
-                and int(d.get("ws_col", "0")) == new_cols,
-                timeout=10.0,
-            )
-            if (
-                not winch_kv
-                or int(winch_kv.get("sigwinch_count", "0")) < 1
-                or int(winch_kv.get("ws_row", "0")) != new_rows
-                or int(winch_kv.get("ws_col", "0")) != new_cols
-                or int(winch_kv.get("ws_xpixel", "0")) != new_w
-                or int(winch_kv.get("ws_ypixel", "0")) != new_h
-            ):
+            if new_w <= orig_w or new_h <= orig_h:
+                new_w = int(ta_kv.get("width", "0"))
+                new_h = int(ta_kv.get("height", "0"))
+                new_rows = int(ta_kv.get("rows", "0"))
+                new_cols = int(ta_kv.get("cols", "0"))
                 return self._fail(
                     reasons,
                     outcomes,
