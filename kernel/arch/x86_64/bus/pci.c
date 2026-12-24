@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <arch/x86_64/vmm.h>
+#include <acpi/acpi_core.h>
 
 #ifndef OS01_HOST_TEST
 #include <arch/x86_64/port_io.h>
@@ -104,6 +105,14 @@ static int x86_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
     if (int_pin == 0) {
         *out = int_line;
         return 0;
+    }
+
+    if (acpi_aml_available()) {
+        uint32_t prt_gsi = 0;
+        if (acpi_prt_route_gsi(pdev->domain, pdev->bus, pdev->slot, int_pin, &prt_gsi) == 0) {
+            *out = prt_gsi;
+            return 0;
+        }
     }
 
     /* Q35/ICH9 routing: PIRQ[A-D] -> GSI[16-19], PIRQ = (slot + pin - 1) & 3 */
