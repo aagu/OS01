@@ -724,9 +724,7 @@ void x86_handle_device_irq(pt_regs_t *regs, uint64_t hwirq)
     if (gsi == UINT32_MAX) return;
     irq_desc_t *irq = irq_desc_for_gsi(gsi);
     if (!irq) return;
-    if (irq->handler != NULL) {
-        irq->handler(hwirq, irq->parameter, regs);
-    }
+    irq_desc_dispatch(irq, hwirq, regs);
     if (irq->controller != NULL && irq->controller->ack != NULL) {
         irq->controller->ack(hwirq);
     } else {
@@ -980,6 +978,194 @@ TEST_FUNC(x86_msi_domain_and_eoi_contract)
     dom->free_vectors(&pdev, &single, 1);
 }
 
+
+static int s_shared_a_calls = 0;
+static int s_shared_b_calls = 0;
+static int s_shared_c_calls = 0;
+static uint64_t s_shared_a_param = 0;
+static uint64_t s_shared_b_param = 0;
+static uint64_t s_shared_c_param = 0;
+static int s_shared_order_idx = 0;
+static int s_shared_order[8];
+
+static void shared_handler_a(uint64_t nr, uint64_t param, pt_regs_t *regs)
+{
+    (void)nr;
+    (void)regs;
+    s_shared_a_calls++;
+    s_shared_a_param = param;
+    if (s_shared_order_idx < 8)
+        s_shared_order[s_shared_order_idx++] = 1;
+}
+
+static void shared_handler_b(uint64_t nr, uint64_t param, pt_regs_t *regs)
+{
+    (void)nr;
+    (void)regs;
+    s_shared_b_calls++;
+    s_shared_b_param = param;
+    if (s_shared_order_idx < 8)
+        s_shared_order[s_shared_order_idx++] = 2;
+}
+
+static void shared_handler_c(uint64_t nr, uint64_t param, pt_regs_t *regs)
+{
+    (void)nr;
+    (void)regs;
+    s_shared_c_calls++;
+    s_shared_c_param = param;
+    if (s_shared_order_idx < 8)
+        s_shared_order[s_shared_order_idx++] = 3;
+}
+
+/* 14. MAX_GSI=64 capacity and high-GSI registration */
+TEST_FUNC(max_gsi_64_capacity_and_high_gsi_registration)
+{
+    reset_test_state();
+    assert_eq(64, MAX_GSI);
+    assert_eq(64, NR_IQRS);
+
+    struct irq_gsi_range ranges[1] = { { .base = 0, .count = MAX_GSI } };
+    assert_eq(0, irq_registry_init_ranges(ranges, 1));
+    assert_eq(0, x86_irq_routes_init(ranges, 1));
+
+    irq_action_t *h63 = NULL;
+    assert_eq(1, register_irq_action(63, NULL, shared_handler_a, 0x6300,
+                                     IRQF_TRIGGER_LEVEL | IRQF_SHARED,
+                                     "gsi63-dev", &h63));
+    assert_not_null(h63);
+    irq_desc_t *desc63 = irq_desc_for_gsi(63);
+    assert_not_null(desc63);
+    assert_true(desc63->handler == shared_handler_a);
+
+    uint64_t vec63 = arch_irq_gsi_to_vector(63);
+    assert_true(vec63 >= 0x42 && vec63 <= 0x7f);
+
+    s_shared_a_calls = 0;
+    s_shared_a_param = 0;
+    pt_regs_t regs;
+    memset(&regs, 0, sizeof(regs));
+    x86_handle_device_irq(&regs, vec63);
+    assert_eq(1, s_shared_a_calls);
+    assert_eq(0x6300ULL, s_shared_a_param);
+
+    assert_eq(0, unregister_irq_action(63, h63));
+    assert_true(desc63->handler == NULL);
+    assert_true(desc63->actions == NULL);
+}
+
+/* 15. IRQF_SHARED multi-handler dispatch and exact handle removal */
+TEST_FUNC(shared_irq_chain_dispatch_and_exact_unregister)
+{
+    reset_test_state();
+
+    struct irq_gsi_range ranges[1] = { { .base = 0, .count = MAX_GSI } };
+    assert_eq(0, irq_registry_init_ranges(ranges, 1));
+    assert_eq(0, x86_irq_routes_init(ranges, 1));
+
+    irq_action_t *hA = NULL, *hB = NULL, *hC = NULL, *hBad = NULL;
+    g_ctrl_install_calls = 0;
+    g_ctrl_enable_calls = 0;
+    g_ctrl_disable_calls = 0;
+    g_ctrl_uninstall_calls = 0;
+
+    /* Install first shared handler on GSI 9 (SCI) */
+    assert_eq(1, register_irq_action(9, NULL, shared_handler_a, 0xAAA1,
+                                     IRQF_SHARED | IRQF_TRIGGER_LEVEL,
+                                     "acpi_sci", &hA));
+    assert_not_null(hA);
+    assert_eq(1, g_ctrl_install_calls);
+    assert_eq(1, g_ctrl_enable_calls);
+
+    /* Non-shared registration on occupied shared line must fail */
+    assert_eq(0, register_irq_action(9, NULL, shared_handler_b, 0xBBB2,
+                                     IRQF_TRIGGER_LEVEL, "nonshared", &hBad));
+    assert_true(hBad == NULL);
+
+    /* Mismatched trigger mode (edge on level line) must fail */
+    assert_eq(0, register_irq_action(9, NULL, shared_handler_b, 0xBBB2,
+                                     IRQF_SHARED | IRQF_TRIGGER_EDGE,
+                                     "edge_bad", &hBad));
+    assert_true(hBad == NULL);
+
+    /* Install 2nd and 3rd shared handlers; controller install/enable stays at 1 */
+    assert_eq(1, register_irq_action(9, NULL, shared_handler_b, 0xBBB2,
+                                     IRQF_SHARED | IRQF_TRIGGER_LEVEL,
+                                     "pci_int_b", &hB));
+    assert_eq(1, register_irq_action(9, NULL, shared_handler_c, 0xCCC3,
+                                     IRQF_SHARED | IRQF_TRIGGER_LEVEL,
+                                     "pci_int_c", &hC));
+    assert_not_null(hB);
+    assert_not_null(hC);
+    assert_eq(1, g_ctrl_install_calls);
+    assert_eq(1, g_ctrl_enable_calls);
+
+    /* Dispatch GSI 9 -> all three handlers fire in registration order */
+    s_shared_a_calls = s_shared_b_calls = s_shared_c_calls = 0;
+    s_shared_a_param = s_shared_b_param = s_shared_c_param = 0;
+    s_shared_order_idx = 0;
+    memset(s_shared_order, 0, sizeof(s_shared_order));
+
+    pt_regs_t regs;
+    memset(&regs, 0, sizeof(regs));
+    uint64_t vec9 = arch_irq_gsi_to_vector(9);
+    x86_handle_device_irq(&regs, vec9);
+
+    assert_eq(1, s_shared_a_calls);
+    assert_eq(1, s_shared_b_calls);
+    assert_eq(1, s_shared_c_calls);
+    assert_eq(0xAAA1ULL, s_shared_a_param);
+    assert_eq(0xBBB2ULL, s_shared_b_param);
+    assert_eq(0xCCC3ULL, s_shared_c_param);
+    assert_eq(3, s_shared_order_idx);
+    assert_eq(1, s_shared_order[0]);
+    assert_eq(2, s_shared_order[1]);
+    assert_eq(3, s_shared_order[2]);
+
+    /* Remove head (hA): controller stays enabled, B and C continue firing */
+    assert_eq(0, unregister_irq_action(9, hA));
+    assert_eq(-ENOENT, unregister_irq_action(9, hA));
+    assert_eq(0, g_ctrl_disable_calls);
+    assert_eq(0, g_ctrl_uninstall_calls);
+
+    irq_desc_t *desc9 = irq_desc_for_gsi(9);
+    assert_not_null(desc9);
+    assert_true(desc9->handler == shared_handler_b);
+
+    s_shared_a_calls = s_shared_b_calls = s_shared_c_calls = 0;
+    x86_handle_device_irq(&regs, vec9);
+    assert_eq(0, s_shared_a_calls);
+    assert_eq(1, s_shared_b_calls);
+    assert_eq(1, s_shared_c_calls);
+
+    /* Remove tail (hC): controller still enabled, B continues firing */
+    assert_eq(0, unregister_irq_action(9, hC));
+    assert_eq(0, g_ctrl_disable_calls);
+    assert_eq(0, g_ctrl_uninstall_calls);
+
+    s_shared_b_calls = s_shared_c_calls = 0;
+    x86_handle_device_irq(&regs, vec9);
+    assert_eq(1, s_shared_b_calls);
+    assert_eq(0, s_shared_c_calls);
+
+    /* Remove last handler (hB): controller now disabled and uninstalled */
+    assert_eq(0, unregister_irq_action(9, hB));
+    assert_eq(1, g_ctrl_disable_calls);
+    assert_eq(1, g_ctrl_uninstall_calls);
+    assert_true(desc9->handler == NULL);
+    assert_true(desc9->actions == NULL);
+    assert_true(desc9->controller == NULL);
+
+    /* Non-shared line refuses shared attachment */
+    assert_eq(1, register_irq(10, NULL, shared_handler_a, 0x1010,
+                              IRQF_TRIGGER_LEVEL, "exclusive_dev"));
+    assert_eq(0, register_irq_action(10, NULL, shared_handler_b, 0x2020,
+                                     IRQF_SHARED | IRQF_TRIGGER_LEVEL,
+                                     "shared_try", &hBad));
+    assert_true(hBad == NULL);
+    assert_eq(1, unregister_irq(10));
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(sparse_ranges_are_bounded),
     TEST_ENTRY(range_validation_rejections),
@@ -994,6 +1180,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(message_and_gsi16_are_independent),
     TEST_ENTRY(message_slot_late_delivery),
     TEST_ENTRY(x86_msi_domain_and_eoi_contract),
+    TEST_ENTRY(max_gsi_64_capacity_and_high_gsi_registration),
+    TEST_ENTRY(shared_irq_chain_dispatch_and_exact_unregister),
 TEST_LIST_END
 
 int main(void)
