@@ -86,7 +86,7 @@ $(TEST_BLD)/e1000_production.o: $(TESTS_DIR)/kernel/driver/e1000.c
 
 # test_e1000_instances — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_e1000-instances = $(E1000_HOST_CFLAGS)
-LINK_GROUP_e1000-instances = $(TEST_BLD)/e1000_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(TEST_BLD)/irq_route_production.o $(LIBC_OBJS)
+LINK_GROUP_e1000-instances = $(TEST_BLD)/e1000_production.o $(TEST_BLD)/net_device_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_devres_irq_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(TEST_BLD)/pci_msi_production.o $(TEST_BLD)/irq_production.o $(TEST_BLD)/irq_route_production.o $(LIBC_OBJS)
 LINK_LDFLAGS_e1000-instances = -Wl,--gc-sections
 
 

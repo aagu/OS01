@@ -191,6 +191,10 @@ $(TEST_BLD)/pci_devres_production.o: $(TESTS_DIR)/kernel/bus/pci/devres.c $(TEST
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/pci_devres_irq_production.o: $(TESTS_DIR)/kernel/bus/pci/devres.c $(TESTS_DIR)/kernel/include/bus/pci/devres.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PCI_HOST_CFLAGS) -DOS01_UDM_SANDBOX_IRQ=1 -c $< -o $@
+
 $(TEST_BLD)/pci_bar_production.o: $(TESTS_DIR)/kernel/bus/pci/bar.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@

@@ -16,6 +16,7 @@
 #include <bus/pci/driver.h>
 #include <net/device.h>
 #include <driver/e1000.h>
+#include <device/devres.h>
 #include <intr/interrupt.h>
 #include <arch/pci_msi.h>
 #include <arch/pci.h>
@@ -493,6 +494,10 @@ static void setup_fixture(struct fake_e1000_fixture *fix, uint8_t slot)
 
 static void teardown_fixture(struct fake_e1000_fixture *fix)
 {
+    devres_release_all(&fix->pdev.dev);
+    if (fix->pdev.dev.quarantined) {
+        devres_reclaim_quarantined_for_test(&fix->pdev.dev);
+    }
     if (fix->mmio_space) {
         free(fix->mmio_space);
         fix->mmio_space = NULL;

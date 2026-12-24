@@ -2,7 +2,9 @@
 #include <driver/e1000.h>
 #include <bus/pci/pci.h>
 #include <bus/pci/msi.h>
+#include <bus/pci/devres.h>
 #include <bus/pci/driver.h>
+#include <device/devres.h>
 #include <net/device.h>
 #include <device/test_fault.h>
 #include <ipc/mbox.h>
@@ -405,20 +407,21 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
 
     uint64_t mmio_phys = 0;
     void *mmio_virt = NULL;
-    rc = pci_map_bar_mmio(pdev, 0U, 0x20000ULL, &mmio_phys, &mmio_virt, NULL);
+    rc = devm_pci_map_bar_mmio(pdev, 0U, 0x20000ULL, &mmio_phys, &mmio_virt, NULL);
     if (rc != 0 || !mmio_virt) {
         pci_set_decode(pdev, false, false);
         pci_set_bus_master(pdev, false);
         return (rc != 0) ? rc : -ENODEV;
     }
 
-    struct e1000_instance *inst = kmalloc(sizeof(struct e1000_instance));
+    struct e1000_instance *inst =
+        (struct e1000_instance *)devm_kzalloc(&pdev->dev, sizeof(struct e1000_instance));
     if (!inst) {
         pci_set_decode(pdev, false, false);
         pci_set_bus_master(pdev, false);
         return -ENOMEM;
     }
-    memset(inst, 0, sizeof(*inst));
+    (void)devm_quarantine_retain_ptr(&pdev->dev, inst);
 
     inst->pdev = pdev;
     inst->mmio_phys = mmio_phys;
@@ -429,29 +432,26 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
         e1000_free_dma(inst);
         pci_set_decode(pdev, false, false);
         pci_set_bus_master(pdev, false);
-        kfree(inst);
         return rc;
     }
 
     pdev->driver_data = inst;
 
     // Interrupt mode selection:
-    // 1. Try cross-arch MSI-X / MSI via pci_alloc_irq_vectors + pci_irq_request
-    int nvec = pci_alloc_irq_vectors(pdev, 1U, 1U, PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI);
-    if (nvec > 0) {
-        if (pci_irq_request(pdev, 0U, e1000_msi_handler, inst, "e1000") == 0) {
-            inst->irq_mode = NIC_MSIX;
-            inst->gsi = 0;
-            inst->msix_owned = true;
-            inst->irq_owned = false;
-            arch9_fault_record_card_msix();
-        } else {
-            pci_free_irq_vectors(pdev);
-            pci_set_intx(pdev, true);
-        }
+    // 1. Try cross-arch MSI-X / MSI via devm_pci_request_irq
+    struct devm_pci_irq_info irq_info;
+    if (devm_pci_request_irq(pdev, PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI,
+                             e1000_msi_handler, inst, "e1000", &irq_info) == 0) {
+        inst->irq_mode = NIC_MSIX;
+        inst->gsi = 0;
+        inst->msix_owned = true;
+        inst->irq_owned = false;
+        inst->irq_handle = irq_info.handle;
+        arch9_fault_record_card_msix();
     }
 
-    // 2. If MSI-X not owned, try INTx
+    // 2. If MSI-X/MSI not owned, try INTx via devm_request_irq
+    //    (preserves ARCH-9 irq-conflict GSI redirection verbatim)
     if (!inst->msix_owned) {
         uint32_t intx_gsi = 0;
         if (pci_route_gsi(pdev, &intx_gsi) == 0) {
@@ -469,8 +469,8 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
                 log_info("e1000: irq-conflict fault: redirecting INTX GSI %u to first-card slot %u\n",
                           intx_gsi, gsi_to_register);
             }
-            if (arch_irq_register_gsi(gsi_to_register, e1000_msi_handler,
-                                      inst, "e1000") == 0) {
+            if (devm_request_irq(&pdev->dev, gsi_to_register, e1000_msi_handler,
+                                 inst, "e1000") == 0) {
                 (void)pci_set_intx(pdev, true);
                 inst->irq_mode = NIC_INTX;
                 inst->gsi = gsi_to_register;
@@ -505,12 +505,12 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
     }
 
     // Register net_device
-    struct net_device *ndev = kmalloc(sizeof(struct net_device));
+    struct net_device *ndev =
+        (struct net_device *)devm_kzalloc(&pdev->dev, sizeof(struct net_device));
     if (!ndev) {
         rc = -ENOMEM;
         goto err_unwind_irq;
     }
-    memset(ndev, 0, sizeof(*ndev));
     snprintf(ndev->name, sizeof(ndev->name), "eth%u", net_device_count());
     memcpy(ndev->mac, inst->mac, 6);
     ndev->mtu = 1500;
@@ -551,7 +551,7 @@ int e1000_probe(struct pci_device *pdev, const struct pci_device_id *id)
 
     rc = net_device_register(ndev);
     if (rc != 0) {
-        kfree(ndev);
+        devm_kfree(&pdev->dev, ndev);
         goto err_unwind_irq;
     }
 
@@ -575,18 +575,18 @@ err_unwind_irq:
     e1000_write(inst, E1000_REG_TCTL, 0);
     pci_interrupts_disable(pdev);
     if (inst->msix_owned) {
-        pci_free_irq_vectors(pdev);
+        devm_pci_free_irq(pdev, inst->irq_handle);
+        inst->irq_handle = NULL;
         inst->msix_owned = false;
     }
     if (inst->irq_owned) {
-        (void)arch_irq_unregister_gsi(inst->gsi);
+        devm_free_irq(&pdev->dev, inst->gsi, inst);
         inst->irq_owned = false;
     }
     pci_set_bus_master(pdev, false);
     pci_set_decode(pdev, false, false);
     e1000_free_dma(inst);
     pdev->driver_data = NULL;
-    kfree(inst);
     return rc;
 }
 
@@ -604,20 +604,21 @@ void e1000_remove(struct pci_device *pdev)
     e1000_write(inst, E1000_REG_TCTL, 0);
     pci_interrupts_disable(pdev);
 
-    // 2. Revoke own IRQ
+    // 2. Revoke own IRQ before unregistering ndev / freeing DMA
     if (inst->msix_owned) {
-        pci_free_irq_vectors(pdev);
+        devm_pci_free_irq(pdev, inst->irq_handle);
+        inst->irq_handle = NULL;
         inst->msix_owned = false;
     }
     if (inst->irq_owned) {
-        (void)arch_irq_unregister_gsi(inst->gsi);
+        devm_free_irq(&pdev->dev, inst->gsi, inst);
         inst->irq_owned = false;
     }
 
     // 3. Revoke unconsumed ndev
     if (inst->ndev) {
         net_device_unregister_boot(inst->ndev);
-        kfree(inst->ndev);
+        devm_kfree(&pdev->dev, inst->ndev);
         inst->ndev = NULL;
     }
 
@@ -627,10 +628,10 @@ void e1000_remove(struct pci_device *pdev)
     // 5. Free DMA buffers and descriptor rings
     e1000_free_dma(inst);
 
-    // 6. Free private instance if not quarantined
+    // 6. Private instance release is handled by devres_release_all()
+    //    (retaining inst on quarantine)
     if (!pdev->dev.quarantined) {
         pdev->driver_data = NULL;
-        kfree(inst);
     }
 }
 
