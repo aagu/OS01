@@ -76,7 +76,7 @@ static int mock_cfg_write32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_t 
 static const struct pci_backend s_mock_pci_backend = {
     .read32 = mock_cfg_read32,
     .write32 = mock_cfg_write32,
-    .max_config_offset = 256U,
+    .max_config_offset = 252U,
 };
 
 const struct pci_backend *arch_pci_backend(void)
