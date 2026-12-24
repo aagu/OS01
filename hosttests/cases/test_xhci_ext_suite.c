@@ -1548,7 +1548,19 @@ int aarch64_boot_mmio_map(const struct aarch64_boot_mmio_ctx *ctx,
 int rp1_xhci_attach_mmio(uint32_t index, volatile uint8_t *mmio,
                          uint64_t cpu_pa, uint64_t span);
 
+static void build_valid_rpi5_dtb_ex(struct fdt_buf *f, bool include_disabled, bool bad_pci_cell, bool dup_range, bool wrong_rc,
+                                    uint32_t intr_variant);
+
 static void build_valid_rpi5_dtb(struct fdt_buf *f, bool include_disabled, bool bad_pci_cell, bool dup_range, bool wrong_rc)
+{
+    build_valid_rpi5_dtb_ex(f, include_disabled, bad_pci_cell, dup_range, wrong_rc, 0U);
+}
+
+/* intr_variant: 0 = no interrupts; 1 = valid <src 1> wired to RP1 phandle;
+ * 2 = flags 4 (level-high, rejected); 3 = GIC-style 3-cell (rejected);
+ * 4 = interrupt-parent points outside RP1 (rejected). */
+static void build_valid_rpi5_dtb_ex(struct fdt_buf *f, bool include_disabled, bool bad_pci_cell, bool dup_range, bool wrong_rc,
+                                    uint32_t intr_variant)
 {
     fdt_init(f);
     fdt_begin(f, "");
@@ -1572,6 +1584,10 @@ static void build_valid_rpi5_dtb(struct fdt_buf *f, bool include_disabled, bool 
     fdt_prop_u32s(f, "reg", rc_reg, 3U);
 
     fdt_begin(f, "rp1@0,0");
+    if (intr_variant != 0U)
+        fdt_prop_u32(f, "phandle", 0x1234U);
+    if (intr_variant == 6U)
+        fdt_prop_u32(f, "interrupt-parent", 0x1234U);
     fdt_prop_u32(f, "#address-cells", 2U);
     fdt_prop_u32(f, "#size-cells", 2U);
     /* child: (0x00, 0x00000000) <- parent PCI: (0x02000000, 0x1f, 0x00000000), size (0x0, 0x00400000) */
@@ -1588,6 +1604,22 @@ static void build_valid_rpi5_dtb(struct fdt_buf *f, bool include_disabled, bool 
     fdt_prop(f, "dr_mode", "host", 5U);
     const uint32_t u0_reg[] = { 0x00U, 0x00200000U, 0x00U, 0x00100000U };
     fdt_prop_u32s(f, "reg", u0_reg, 4U);
+    if (intr_variant != 0U) {
+        /* variant 6 inherits interrupt-parent from the rp1 node */
+        if (intr_variant != 6U)
+            fdt_prop_u32(f, "interrupt-parent",
+                         (intr_variant == 4U) ? 0x9999U : 0x1234U);
+        if (intr_variant == 3U) {
+            const uint32_t gic3[] = { 0x00U, 31U, 1U };
+            fdt_prop_u32s(f, "interrupts", gic3, 3U);
+        } else if (intr_variant == 5U) {
+            const uint32_t oob[] = { 99U, 1U };
+            fdt_prop_u32s(f, "interrupts", oob, 2U);
+        } else {
+            const uint32_t u0_irq[] = { 31U, (intr_variant == 2U) ? 4U : 1U };
+            fdt_prop_u32s(f, "interrupts", u0_irq, 2U);
+        }
+    }
     fdt_end(f);
 
     fdt_begin(f, "usb@300000");
@@ -1596,6 +1628,12 @@ static void build_valid_rpi5_dtb(struct fdt_buf *f, bool include_disabled, bool 
     fdt_prop(f, "dr_mode", "host", 5U);
     const uint32_t u1_reg[] = { 0x00U, dup_range ? 0x00200000U : 0x00300000U, 0x00U, 0x00100000U };
     fdt_prop_u32s(f, "reg", u1_reg, 4U);
+    if (intr_variant != 0U && intr_variant != 3U) {
+        fdt_prop_u32(f, "interrupt-parent",
+                     (intr_variant == 4U) ? 0x9999U : 0x1234U);
+        const uint32_t u1_irq[] = { 36U, (intr_variant == 2U) ? 4U : 1U };
+        fdt_prop_u32s(f, "interrupts", u1_irq, 2U);
+    }
     fdt_end(f);
 
     if (include_disabled) {
@@ -1718,6 +1756,61 @@ static void test_dtb_parse_valid_and_disabled(void)
     assert_eq(0x100000ULL, desc.controllers[0].size);
     assert_eq(0x300000ULL, desc.controllers[1].rp1_offset);
     assert_eq(0x100000ULL, desc.controllers[1].size);
+    /* no interrupts property anywhere: supply stays false (poll fallback) */
+    assert_false(desc.controllers[0].has_irq);
+    assert_false(desc.controllers[1].has_irq);
+}
+
+static void test_dtb_parse_xhci_irq_supply(void)
+{
+    struct fdt_buf f;
+    struct aarch64_rp1_xhci_desc desc;
+
+    /* variant 1: valid 2-cell <src 1> with interrupt-parent == RP1 */
+    build_valid_rpi5_dtb_ex(&f, false, false, false, false, 1U);
+    assert_eq(0, aarch64_dtb_parse_rp1_xhci(f.blob, f.blob_len, &desc));
+    assert_true(desc.valid);
+    assert_eq(2U, desc.controller_count);
+    assert_true(desc.controllers[0].has_irq);
+    assert_eq(31U, desc.controllers[0].irq_source);
+    assert_true(desc.controllers[1].has_irq);
+    assert_eq(36U, desc.controllers[1].irq_source);
+
+    /* variant 2: flags 4 (level-high) rejected, parse still succeeds */
+    build_valid_rpi5_dtb_ex(&f, false, false, false, false, 2U);
+    assert_eq(0, aarch64_dtb_parse_rp1_xhci(f.blob, f.blob_len, &desc));
+    assert_true(desc.valid);
+    assert_false(desc.controllers[0].has_irq);
+    assert_false(desc.controllers[1].has_irq);
+
+    /* variant 3: GIC-style 3-cell specifier rejected */
+    build_valid_rpi5_dtb_ex(&f, false, false, false, false, 3U);
+    assert_eq(0, aarch64_dtb_parse_rp1_xhci(f.blob, f.blob_len, &desc));
+    assert_true(desc.valid);
+    assert_false(desc.controllers[0].has_irq);
+
+    /* variant 4: interrupt-parent outside RP1 rejected */
+    build_valid_rpi5_dtb_ex(&f, false, false, false, false, 4U);
+    assert_eq(0, aarch64_dtb_parse_rp1_xhci(f.blob, f.blob_len, &desc));
+    assert_true(desc.valid);
+    assert_false(desc.controllers[0].has_irq);
+    assert_false(desc.controllers[1].has_irq);
+
+    /* variant 5: src beyond the RP1 IRQ domain (>= AARCH64_RP1_NUM_IRQS) */
+    build_valid_rpi5_dtb_ex(&f, false, false, false, false, 5U);
+    assert_eq(0, aarch64_dtb_parse_rp1_xhci(f.blob, f.blob_len, &desc));
+    assert_true(desc.valid);
+    assert_false(desc.controllers[0].has_irq);
+
+    /* variant 6: interrupt-parent declared on the rp1 node, inherited by
+     * the DWC3 children per the devicetree spec */
+    build_valid_rpi5_dtb_ex(&f, false, false, false, false, 6U);
+    assert_eq(0, aarch64_dtb_parse_rp1_xhci(f.blob, f.blob_len, &desc));
+    assert_true(desc.valid);
+    assert_true(desc.controllers[0].has_irq);
+    assert_eq(31U, desc.controllers[0].irq_source);
+    assert_true(desc.controllers[1].has_irq);
+    assert_eq(36U, desc.controllers[1].irq_source);
 }
 
 static void test_dtb_parse_rejects_bad_pci_cell_dup_and_wrong_rc(void)
@@ -5089,6 +5182,7 @@ static void intrin_setup(void)
  *   topo     = test_aarch64_rp1_topology */
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_dtb_parse_valid_and_disabled, rp1x_setup, test_dtb_parse_valid_and_disabled, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_dtb_parse_xhci_irq_supply, rp1x_setup, test_dtb_parse_xhci_irq_supply, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_dtb_parse_rejects_bad_pci_cell_dup_and_wrong_rc, rp1x_setup, test_dtb_parse_rejects_bad_pci_cell_dup_and_wrong_rc, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_rp1_pcie_resources_wor_decode_and_exclusions, rp1x_setup, test_rp1_pcie_resources_wor_decode_and_exclusions, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_rp1_pcie_resources_link_down_and_selector_restore_on_fail, rp1x_setup, test_rp1_pcie_resources_link_down_and_selector_restore_on_fail, NULL);

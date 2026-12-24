@@ -20,6 +20,8 @@ struct fdt_frame {
     uint64_t bus_cpu_base;
     uint32_t reg_off;
     uint32_t reg_len;
+    uint32_t phandle;
+    uint32_t eff_intr_parent;
     uint8_t addr_cells;
     uint8_t size_cells;
     uint8_t is_bcm_pcie : 1;
@@ -106,8 +108,11 @@ int aarch64_dtb_parse_rp1_xhci(const void *blob, uint32_t size,
     uint64_t rc_reg_base = 0ULL, rc_reg_size = 0ULL;
     uint64_t rp1_child_base = 0ULL;
     bool has_rp1_child_base = false;
-    struct aarch64_rp1_xhci_slot slots[AARCH64_RP1_MAX_XHCI];
-    memset(slots, 0, sizeof(slots));
+    /* interrupts property of the current DWC3 leaf node only — kept as
+     * scalars out of fdt_frame so the walker stays under the 512-byte
+     * stack-frame limit at MAX_DEPTH=8 */
+    uint32_t cur_intr_off = 0U, cur_intr_len = 0U;
+    bool cur_has_intr = false;
     uint32_t slot_count = 0U;
 
     uint32_t pos = off_struct;
@@ -134,8 +139,16 @@ int aarch64_dtb_parse_rp1_xhci(const void *blob, uint32_t size,
             memset(&stack[depth], 0, sizeof(stack[depth]));
             stack[depth].addr_cells = 2U;
             stack[depth].size_cells = 1U;
-            if (depth > 0 && (name[0] == 'r' && name[1] == 'p' && name[2] == '1'))
-                stack[depth].is_rp1 = stack[depth - 1].is_bcm_pcie;
+            cur_intr_off = 0U;
+            cur_intr_len = 0U;
+            cur_has_intr = false;
+            if (depth > 0) {
+                /* interrupt-parent declared on an ancestor (rp1) is
+                 * inherited by children per the devicetree spec */
+                stack[depth].eff_intr_parent = stack[depth - 1].eff_intr_parent;
+                if (name[0] == 'r' && name[1] == 'p' && name[2] == '1')
+                    stack[depth].is_rp1 = stack[depth - 1].is_bcm_pcie;
+            }
             continue;
         }
         if (tok == FDT_END_NODE) {
@@ -190,8 +203,8 @@ int aarch64_dtb_parse_rp1_xhci(const void *blob, uint32_t size,
                     }
                     uint64_t off = base - rp1_child_base;
                     for (uint32_t i = 0U; i < slot_count; i++) {
-                        uint64_t a0 = slots[i].rp1_offset;
-                        uint64_t a1 = a0 + slots[i].size;
+                        uint64_t a0 = out->controllers[i].rp1_offset;
+                        uint64_t a1 = a0 + out->controllers[i].size;
                         uint64_t b0 = off;
                         uint64_t b1 = b0 + rsz;
                         if (a0 < b1 && b0 < a1)
@@ -199,11 +212,30 @@ int aarch64_dtb_parse_rp1_xhci(const void *blob, uint32_t size,
                     }
                     if (slot_count >= AARCH64_RP1_MAX_XHCI)
                         goto invalid;
-                    slots[slot_count++] = (struct aarch64_rp1_xhci_slot){
-                        .valid = true,
-                        .rp1_offset = off,
-                        .size = rsz,
-                    };
+                    memset(&out->controllers[slot_count], 0,
+                           sizeof(out->controllers[slot_count]));
+                    out->controllers[slot_count].valid = true;
+                    out->controllers[slot_count].rp1_offset = off;
+                    out->controllers[slot_count].size = rsz;
+                    /* RP1 xHCI interrupts: 2-cell <src flags> with
+                     * interrupt-parent == the RP1 node, flags==1
+                     * (IRQ_TYPE_EDGE_RISING — upstream rp1.dtsi wires
+                     * usb@200000/300000 as edge-rising, unlike rp1-eth's
+                     * level-high 4), src within the RP1 IRQ domain.  The
+                     * 2-cell length filter also rejects GIC-style 3-cell
+                     * specifiers.  Missing/mismatched IRQ keeps
+                     * has_irq=false (poll fallback). */
+                    if (cur_has_intr && cur_intr_len == 8U &&
+                        stack[depth - 1].phandle != 0U &&
+                        cur->eff_intr_parent == stack[depth - 1].phandle) {
+                        uint32_t src = aarch64_fdt_be32(b + cur_intr_off);
+                        uint32_t flg = aarch64_fdt_be32(b + cur_intr_off + 4U);
+                        if (flg == 1U && src < AARCH64_RP1_NUM_IRQS) {
+                            out->controllers[slot_count].has_irq = true;
+                            out->controllers[slot_count].irq_source = src;
+                        }
+                    }
+                    slot_count++;
                 }
             }
             depth--;
@@ -243,6 +275,15 @@ int aarch64_dtb_parse_rp1_xhci(const void *blob, uint32_t size,
                 cur->has_reg = true;
                 cur->reg_off = (uint32_t)(pval - b);
                 cur->reg_len = plen;
+            } else if (rp1_str_eq(pname, "interrupts")) {
+                cur_has_intr = true;
+                cur_intr_off = (uint32_t)(pval - b);
+                cur_intr_len = plen;
+            } else if (rp1_str_eq(pname, "interrupt-parent") && plen == 4U) {
+                cur->eff_intr_parent = aarch64_fdt_be32(pval);
+            } else if ((rp1_str_eq(pname, "phandle") || rp1_str_eq(pname, "linux,phandle")) &&
+                       plen == 4U) {
+                cur->phandle = aarch64_fdt_be32(pval);
             } else if (rp1_str_eq(pname, "ranges")) {
                 cur->has_ranges = true;
                 if (cur->is_rp1 && depth > 0) {
@@ -288,8 +329,6 @@ int aarch64_dtb_parse_rp1_xhci(const void *blob, uint32_t size,
     out->rc_reg_size = rc_reg_size;
     out->rp1_child_base = rp1_child_base;
     out->controller_count = slot_count;
-    for (uint32_t i = 0U; i < slot_count; i++)
-        out->controllers[i] = slots[i];
     return 0;
 
 invalid:

@@ -175,25 +175,53 @@ static int rp1_xhci_attach_mmio_with_parent(uint32_t index, volatile uint8_t *mm
             desc->controllers[index].has_irq) {
             uint32_t src = desc->controllers[index].irq_source;
             struct rp1_irq *h = NULL;
-            if (rp1_irq_prepare(src, RP1_IRQ_EDGE_RISING, rp1_xhci_irq_cb, ctrl, &h) == 0 &&
-                rp1_irq_commit(h) == 0) {
+            int prc = rp1_irq_prepare(src, RP1_IRQ_EDGE_RISING, rp1_xhci_irq_cb, ctrl, &h);
+            int crc = 0;
+            if (prc == 0)
+                crc = rp1_irq_commit(h);
+            if (prc == 0 && crc == 0) {
+                /* xhci_irq_enable() is mode-gated: it silently no-ops while
+                 * irq_mode is still POLL, so claim PLATFORM before enabling
+                 * and roll back on failure (rp1_xhci_irq_cb only forwards
+                 * to xhci_irq_handle, which does not depend on irq_mode). */
                 s_rp1_irq_handles[index] = h;
                 ctrl->irq_mode = XHCI_IRQ_MODE_PLATFORM;
                 ctrl->irq_vector = src;
-                if (udm_parent && udm_parent->registered) {
-                    struct resource r = {
-                        .type  = RESOURCE_IRQ,
-                        .start = src,
-                        .end   = src,
-                        .flags = 0x4U,
-                        .name  = "rp1-xhci-irq",
-                    };
-                    (void)device_add_resource(udm_parent, &r);
+                if (xhci_irq_enable(ctrl) != 0) {
+                    log_warn("[rp1-xhci] %s irq enable failed, falling back to poll\n",
+                             xhci_ctrl_loc(ctrl));
+                    rp1_irq_release(h, true);
+                    s_rp1_irq_handles[index] = NULL;
+                    ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
+                    ctrl->irq_vector = 0U;
+                } else {
+                    log_info("[rp1-xhci] %s platform irq wired (src=%u)\n",
+                             xhci_ctrl_loc(ctrl), src);
+                    if (udm_parent && udm_parent->registered) {
+                        struct resource r = {
+                            .type  = RESOURCE_IRQ,
+                            .start = src,
+                            .end   = src,
+                            /* flags bit0 = edge-triggered (RP1_IRQ_EDGE_RISING) */
+                            .flags = 0x1U,
+                            .name  = "rp1-xhci-irq",
+                        };
+                        (void)device_add_resource(udm_parent, &r);
+                    }
                 }
-                (void)xhci_irq_enable(ctrl);
-            } else if (h) {
-                rp1_irq_release(h, true);
+            } else {
+                log_warn("[rp1-xhci] %s rp1_irq failed: prepare rc=%d commit rc=%d (src=%u)\n",
+                         xhci_ctrl_loc(ctrl), prc, crc, src);
+                if (h)
+                    rp1_irq_release(h, true);
             }
+        } else {
+            log_warn("[rp1-xhci] %s no DTB irq: desc=%p valid=%u count=%u has_irq=%u\n",
+                     xhci_ctrl_loc(ctrl), (const void *)desc,
+                     desc ? (unsigned)desc->valid : 0U,
+                     desc ? desc->controller_count : 0U,
+                     (desc && index < desc->controller_count)
+                         ? (unsigned)desc->controllers[index].has_irq : 0U);
         }
 #endif
     }
