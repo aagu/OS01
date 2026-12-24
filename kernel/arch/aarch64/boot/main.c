@@ -6,6 +6,7 @@
 #include <arch/boot_memory.h>
 #include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/boot_layout.h>
+#include <arch/aarch64/boot_mmio.h>
 #include <arch/virtio_mmio.h>          // arch_virtio_mmio_map_early (pre-SMP MMIO window)
 #include <arch/aarch64/virtio_mmio.h>  // aarch64_virtio_mmio_prepare
 #include <arch/aarch64/pcie.h>         // aarch64_pcie_prepare
@@ -718,9 +719,39 @@ const struct boot_context *arch_boot_context_virt(const struct boot_context *boo
     return aarch64_hi_bootctx(bootctx);
 }
 
+static struct aarch64_boot_mmio_ctx s_runtime_mmio_ctx;
+static bool s_runtime_mmio_ready;
+
+int arch_mmio_map(uint64_t phys, uint64_t length, void **out_virt)
+{
+    if (!out_virt) {
+        return -EINVAL;
+    }
+    *out_virt = NULL;
+    if (length == 0ULL || phys > UINT64_MAX - length) {
+        return -EINVAL;
+    }
+    if (!s_runtime_mmio_ready) {
+        return -ENODEV;
+    }
+    int rc = aarch64_boot_mmio_map(&s_runtime_mmio_ctx, phys, length);
+    if (rc != 0) {
+        return rc;
+    }
+    *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + phys);
+    return 0;
+}
+
+void arch_mmio_unmap(void *virt, uint64_t length)
+{
+    (void)virt;
+    (void)length;
+}
+
 void arch_boot_controllers(const struct boot_context *bootctx)
 {
     bootctx = aarch64_hi_bootctx(bootctx);
+    s_runtime_mmio_ready = (aarch64_boot_mmio_ctx_init(bootctx, &s_runtime_mmio_ctx) == 0);
     dtb_init(bootctx);
     pl011_init();
     {

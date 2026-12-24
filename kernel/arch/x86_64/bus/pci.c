@@ -176,3 +176,14 @@ const struct pci_backend *arch_pci_backend(void)
 {
     return &s_x86_pci_backend;
 }
+
+int arch_mmio_map(uint64_t phys, uint64_t length, void **out_virt)
+{
+    return x86_pci_map_mmio(0U, phys, length, out_virt);
+}
+
+void arch_mmio_unmap(void *virt, uint64_t length)
+{
+    (void)virt;
+    (void)length;
+}
