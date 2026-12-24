@@ -590,6 +590,7 @@ struct xhci_controller {
     bool irq_pci_msi_allocated;
     bool irq_pci_msi_requested;
     bool irq_pci_intx_registered;
+    void *irq_devres_handle;
     volatile uint64_t irq_count;
     volatile uint32_t irq_pending;
     uint32_t irq_silent_misses;

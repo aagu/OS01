@@ -187,6 +187,10 @@ $(TEST_BLD)/pci_core_production.o: $(TESTS_DIR)/kernel/bus/pci/core.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/pci_devres_production.o: $(TESTS_DIR)/kernel/bus/pci/devres.c $(TESTS_DIR)/kernel/include/bus/pci/devres.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/pci_bar_production.o: $(TESTS_DIR)/kernel/bus/pci/bar.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(PCI_HOST_CFLAGS) -c $< -o $@
@@ -338,7 +342,7 @@ $(TEST_BLD)/xhci_hid_desc_production.o: $(TESTS_DIR)/kernel/driver/xhci_hid_desc
 
 # test_xhci_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_xhci-suite = $(XHCI_HOST_CFLAGS)
-LINK_GROUP_xhci-suite = $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_msc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_xhci-suite = $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_msc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_devres_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-xhci
@@ -368,7 +372,7 @@ $(TEST_BLD)/lsusb_production.o: $(TESTS_DIR)/user/lsusb.c
 
 # test_usb_devfs — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_usb-devfs = $(USB_DEVFS_HOST_CFLAGS)
-LINK_GROUP_usb-devfs = $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/lsusb_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_usb-devfs = $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/lsusb_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_devres_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 
 .PHONY: test-usb-devfs
@@ -384,7 +388,7 @@ $(TEST_BLD)/xhci_hotplug_production.o: $(TESTS_DIR)/kernel/driver/xhci_hotplug.c
 
 # test_usb_hotplug — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_usb-hotplug = $(USB_DEVFS_HOST_CFLAGS)
-LINK_GROUP_usb-hotplug = $(TEST_BLD)/xhci_hotplug_production.o $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_hid_production.o $(TEST_BLD)/usb_hid_report_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/device_class_production.o $(TEST_BLD)/device_pm_production.o $(TEST_BLD)/usb_bus_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
+LINK_GROUP_usb-hotplug = $(TEST_BLD)/xhci_hotplug_production.o $(TEST_BLD)/usb_devfs_production.o $(TEST_BLD)/xhci_production.o $(TEST_BLD)/xhci_dma_production.o $(TEST_BLD)/xhci_pci_production.o $(TEST_BLD)/xhci_hub_production.o $(TEST_BLD)/xhci_hid_desc_production.o $(TEST_BLD)/xhci_hid_production.o $(TEST_BLD)/usb_hid_report_production.o $(TEST_BLD)/device_core_production.o $(TEST_BLD)/device_devres_production.o $(TEST_BLD)/device_class_production.o $(TEST_BLD)/device_pm_production.o $(TEST_BLD)/usb_bus_production.o $(TEST_BLD)/pci_bus_production.o $(TEST_BLD)/pci_core_production.o $(TEST_BLD)/pci_devres_production.o $(TEST_BLD)/pci_bar_production.o $(TEST_BLD)/pci_match_production.o $(TEST_BLD)/pci_platform_production.o $(LIBC_OBJS)
 
 .PHONY: test-usb-hotplug
 test-usb-hotplug: $(TEST_BLD)/test_usb_hotplug.elf
@@ -587,6 +591,7 @@ LINK_GROUP_xhci-ext-suite := \
     $(TEST_BLD)/cpumask_production.o \
     $(TEST_BLD)/pci_bus_production.o \
     $(TEST_BLD)/pci_core_production.o \
+	$(TEST_BLD)/pci_devres_production.o \
     $(TEST_BLD)/pci_bar_production.o \
     $(TEST_BLD)/pci_match_production.o \
     $(TEST_BLD)/pci_platform_production.o \
@@ -1084,6 +1089,10 @@ $(TEST_BLD)/udm_ld_pci_core.o: $(TESTS_DIR)/kernel/bus/pci/core.c $(TEST_MOCK)/u
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/udm_ld_pci_devres.o: $(TESTS_DIR)/kernel/bus/pci/devres.c $(TESTS_DIR)/kernel/include/bus/pci/devres.h $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/udm_ld_pci_bar.o: $(TESTS_DIR)/kernel/bus/pci/bar.c $(TEST_MOCK)/udm_sandbox_runtime.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
@@ -1146,6 +1155,7 @@ LINK_GROUP_udm-driver-sandbox := \
     $(TEST_BLD)/udm_ld_device_pm.o \
     $(TEST_BLD)/udm_ld_pci_bus.o \
     $(TEST_BLD)/udm_ld_pci_core.o \
+	$(TEST_BLD)/udm_ld_pci_devres.o \
     $(TEST_BLD)/udm_ld_pci_bar.o \
     $(TEST_BLD)/udm_ld_pci_match.o \
     $(TEST_BLD)/udm_ld_pci_platform.o \

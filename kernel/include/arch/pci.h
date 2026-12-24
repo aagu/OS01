@@ -50,6 +50,9 @@ struct pci_backend {
                          uint64_t *out_dma_addr);
     int (*translate_dma_to_cpu)(uint16_t domain, uint64_t dma_addr, uint64_t size,
                                 uint64_t *out_cpu_phys);
+
+    /* Phase-3 extension: optional MMIO unmap hook (NULL = direct-mapped no-op) */
+    void (*unmap_mmio)(uint16_t domain, void *virt, uint64_t length);
 };
 
 const struct pci_backend *arch_pci_backend(void);
