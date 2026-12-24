@@ -24,6 +24,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* ── Minimal allocator stubs for devres ─────────────────────────────── */
+void *kmalloc(size_t size)
+{
+    return calloc(1, size ? size : 1);
+}
+
+size_t kfree(void *ptr)
+{
+    free(ptr);
+    return 0;
+}
+
 /* ── Mock MMIO slots & hardware state ─────────────────────────────── */
 struct mock_mmio_slot {
     uint32_t regs[0x200 / 4u];

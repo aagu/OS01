@@ -21,6 +21,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* ── Minimal allocator stubs for devres ────────────────────────────────── */
+void *kmalloc(size_t size)
+{
+    return calloc(1, size ? size : 1);
+}
+
+size_t kfree(void *ptr)
+{
+    free(ptr);
+    return 0;
+}
+
 /* ── Required symbols for net_runtime.h ────────────────────────────────── */
 unsigned fake_poll_budget = 0;
 int fake_tcpip_init_calls = 0;
