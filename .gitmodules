@@ -6,3 +6,7 @@
 	path = thirdpart/lwip
 	url = https://github.com/lwip-tcpip/lwip.git
 	shallow = true
+[submodule "thirdpart/uacpi"]
+	path = thirdpart/uacpi
+	url = https://github.com/uACPI/uACPI.git
+	shallow = true
