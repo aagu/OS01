@@ -76,6 +76,7 @@ jobs:
   # qemutests/test_ci_schedule_check.py, which statically checks this file.
   harness:
     name: framework regression
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -159,6 +160,7 @@ jobs:
   # 8 CPUs on every PR.
   x86-checks:
     name: x86_64 checks
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -308,6 +310,7 @@ jobs:
   # RAM-exhaustion matrix lives in the scheduled full-matrix job.
   aarch64-checks:
     name: aarch64 checks
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
@@ -441,6 +444,7 @@ jobs:
   # which already builds the image they inspect.
   contract:
     name: build contract
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/aagu/os01-ci:latest
