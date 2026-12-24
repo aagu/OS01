@@ -184,6 +184,8 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str,
         ("dropbear", "dropbear.elf", "-", "Dropbear SSH server"),
         ("monitor", "monitor.elf", "-", "OS01 system resource monitor"),
         ("lsblk", "lsblk.elf", "libc", "List block devices"),
+        ("mount", "mount.elf", "libc", "Mount a filesystem (SYS_mount)"),
+        ("umount", "umount.elf", "libc", "Unmount a filesystem (SYS_umount2)"),
         ("fand", "fand.elf", "libc", "Dragon Q8B thermal fan control daemon"),
     ]
     for pkg_name, elf_name, deps, desc in user_candidates:
