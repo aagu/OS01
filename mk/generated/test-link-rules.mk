@@ -4,1174 +4,1186 @@ $(TEST_BLD)/test_aarch64_aslr.o: $(TEST_CASES)/test_aarch64_aslr.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-aslr)),$(LINK_CFLAGS_aarch64-aslr),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_aslr.elf: $(TEST_BLD)/test_aarch64_aslr.o $(LINK_GROUP_aarch64-aslr)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-aslr) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-aslr) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_backend_4k.o: $(TEST_CASES)/test_aarch64_backend_4k.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-backend-4k)),$(LINK_CFLAGS_aarch64-backend-4k),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_backend_4k.elf: $(TEST_BLD)/test_aarch64_backend_4k.o $(LINK_GROUP_aarch64-backend-4k)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-backend-4k) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-backend-4k) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_backing_invalidation.o: $(TEST_CASES)/test_aarch64_backing_invalidation.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-backing-invalidation)),$(LINK_CFLAGS_aarch64-backing-invalidation),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_backing_invalidation.elf: $(TEST_BLD)/test_aarch64_backing_invalidation.o $(LINK_GROUP_aarch64-backing-invalidation)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-backing-invalidation) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-backing-invalidation) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_boot_layout.o: $(TEST_CASES)/test_aarch64_boot_layout.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-boot-layout)),$(LINK_CFLAGS_aarch64-boot-layout),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_boot_layout.elf: $(TEST_BLD)/test_aarch64_boot_layout.o $(LINK_GROUP_aarch64-boot-layout)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-boot-layout) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-boot-layout) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_color_printk_abi.o: $(TEST_CASES)/test_aarch64_color_printk_abi.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-color-printk-abi)),$(LINK_CFLAGS_aarch64-color-printk-abi),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_aarch64_color_printk_abi.elf: $(TEST_BLD)/test_aarch64_color_printk_abi.o $(LINK_GROUP_aarch64-color-printk-abi)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-color-printk-abi) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-color-printk-abi) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_dtb_pcie.o: $(TEST_CASES)/test_aarch64_dtb_pcie.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-dtb-pcie)),$(LINK_CFLAGS_aarch64-dtb-pcie),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_dtb_pcie.elf: $(TEST_BLD)/test_aarch64_dtb_pcie.o $(LINK_GROUP_aarch64-dtb-pcie)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-dtb-pcie) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-dtb-pcie) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_geni_console.o: $(TEST_CASES)/test_aarch64_geni_console.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_geni-console)),$(LINK_CFLAGS_geni-console),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_geni_console.elf: $(TEST_BLD)/test_aarch64_geni_console.o $(LINK_GROUP_geni-console)
-	$(HOST_CC) $(LINK_LDFLAGS_geni-console) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_geni-console) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_idle_wakeup.o: $(TEST_CASES)/test_aarch64_idle_wakeup.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-idle-wakeup)),$(LINK_CFLAGS_aarch64-idle-wakeup),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_idle_wakeup.elf: $(TEST_BLD)/test_aarch64_idle_wakeup.o $(LINK_GROUP_aarch64-idle-wakeup)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-idle-wakeup) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-idle-wakeup) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_ipi_suite.o: $(TEST_CASES)/test_aarch64_ipi_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-ipi-suite)),$(LINK_CFLAGS_aarch64-ipi-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_ipi_suite.elf: $(TEST_BLD)/test_aarch64_ipi_suite.o $(LINK_GROUP_aarch64-ipi-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-ipi-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-ipi-suite) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_mm_quiesce.o: $(TEST_CASES)/test_aarch64_mm_quiesce.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-mm-quiesce)),$(LINK_CFLAGS_aarch64-mm-quiesce),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_mm_quiesce.elf: $(TEST_BLD)/test_aarch64_mm_quiesce.o $(LINK_GROUP_aarch64-mm-quiesce)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-mm-quiesce) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-mm-quiesce) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_mmio_map_suite.o: $(TEST_CASES)/test_aarch64_mmio_map_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-mmio-map-suite)),$(LINK_CFLAGS_aarch64-mmio-map-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_mmio_map_suite.elf: $(TEST_BLD)/test_aarch64_mmio_map_suite.o $(LINK_GROUP_aarch64-mmio-map-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-mmio-map-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-mmio-map-suite) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_pt_suite.o: $(TEST_CASES)/test_aarch64_pt_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-pt-suite)),$(LINK_CFLAGS_aarch64-pt-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_pt_suite.elf: $(TEST_BLD)/test_aarch64_pt_suite.o $(LINK_GROUP_aarch64-pt-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-pt-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-pt-suite) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_rp1_console.o: $(TEST_CASES)/test_aarch64_rp1_console.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-console)),$(LINK_CFLAGS_rp1-console),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_rp1_console.elf: $(TEST_BLD)/test_aarch64_rp1_console.o $(LINK_GROUP_rp1-console)
-	$(HOST_CC) $(LINK_LDFLAGS_rp1-console) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_rp1-console) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_rp1_eth.o: $(TEST_CASES)/test_aarch64_rp1_eth.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-eth)),$(LINK_CFLAGS_rp1-eth),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_rp1_eth.elf: $(TEST_BLD)/test_aarch64_rp1_eth.o $(LINK_GROUP_rp1-eth)
-	$(HOST_CC) $(LINK_LDFLAGS_rp1-eth) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_rp1-eth) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_sched_observer.o: $(TEST_CASES)/test_aarch64_sched_observer.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-sched-observer)),$(LINK_CFLAGS_aarch64-sched-observer),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_sched_observer.elf: $(TEST_BLD)/test_aarch64_sched_observer.o $(LINK_GROUP_aarch64-sched-observer)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-sched-observer) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-sched-observer) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_sched_tick.o: $(TEST_CASES)/test_aarch64_sched_tick.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-sched-tick)),$(LINK_CFLAGS_aarch64-sched-tick),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_aarch64_sched_tick.elf: $(TEST_BLD)/test_aarch64_sched_tick.o $(LINK_GROUP_aarch64-sched-tick)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-sched-tick) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-sched-tick) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_signal_delivery.o: $(TEST_CASES)/test_aarch64_signal_delivery.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-signal-delivery)),$(LINK_CFLAGS_aarch64-signal-delivery),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_aarch64_signal_delivery.elf: $(TEST_BLD)/test_aarch64_signal_delivery.o $(LINK_GROUP_aarch64-signal-delivery)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-signal-delivery) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-signal-delivery) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_thermal_suite.o: $(TEST_CASES)/test_aarch64_thermal_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-thermal-suite)),$(LINK_CFLAGS_aarch64-thermal-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_thermal_suite.elf: $(TEST_BLD)/test_aarch64_thermal_suite.o $(LINK_GROUP_aarch64-thermal-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-thermal-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-thermal-suite) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_topology_parse.o: $(TEST_CASES)/test_aarch64_topology_parse.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-topology-parse)),$(LINK_CFLAGS_aarch64-topology-parse),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_topology_parse.elf: $(TEST_BLD)/test_aarch64_topology_parse.o $(LINK_GROUP_aarch64-topology-parse)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-topology-parse) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-topology-parse) -o $@ $^
 
 $(TEST_BLD)/test_aarch64_uefi_rp1_pci.o: $(TEST_CASES)/test_aarch64_uefi_rp1_pci.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-uefi-pci)),$(LINK_CFLAGS_rp1-uefi-pci),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_aarch64_uefi_rp1_pci.elf: $(TEST_BLD)/test_aarch64_uefi_rp1_pci.o $(LINK_GROUP_rp1-uefi-pci)
-	$(HOST_CC) $(LINK_LDFLAGS_rp1-uefi-pci) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_rp1-uefi-pci) -o $@ $^
 
 $(TEST_BLD)/test_accounting_suite.o: $(TEST_CASES)/test_accounting_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_accounting-suite)),$(LINK_CFLAGS_accounting-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_accounting_suite.elf: $(TEST_BLD)/test_accounting_suite.o $(LINK_GROUP_accounting-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_accounting-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_accounting-suite) -o $@ $^
 
 $(TEST_BLD)/test_ahci_lifecycle.o: $(TEST_CASES)/test_ahci_lifecycle.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ahci-lifecycle)),$(LINK_CFLAGS_ahci-lifecycle),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_ahci_lifecycle.elf: $(TEST_BLD)/test_ahci_lifecycle.o $(LINK_GROUP_ahci-lifecycle)
-	$(HOST_CC) $(LINK_LDFLAGS_ahci-lifecycle) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ahci-lifecycle) -o $@ $^
 
 $(TEST_BLD)/test_ap_work_protocol.o: $(TEST_CASES)/test_ap_work_protocol.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ap-work-protocol)),$(LINK_CFLAGS_ap-work-protocol),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_ap_work_protocol.elf: $(TEST_BLD)/test_ap_work_protocol.o $(LINK_GROUP_ap-work-protocol)
-	$(HOST_CC) $(LINK_LDFLAGS_ap-work-protocol) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ap-work-protocol) -o $@ $^
 
 $(TEST_BLD)/test_arch_fork_validate.o: $(TEST_CASES)/test_arch_fork_validate.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_arch-fork-validate)),$(LINK_CFLAGS_arch-fork-validate),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_arch_fork_validate.elf: $(TEST_BLD)/test_arch_fork_validate.o $(LINK_GROUP_arch-fork-validate)
-	$(HOST_CC) $(LINK_LDFLAGS_arch-fork-validate) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_arch-fork-validate) -o $@ $^
 
 $(TEST_BLD)/test_arch_signal_delivery.o: $(TEST_CASES)/test_arch_signal_delivery.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_arch-signal-delivery)),$(LINK_CFLAGS_arch-signal-delivery),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_arch_signal_delivery.elf: $(TEST_BLD)/test_arch_signal_delivery.o $(LINK_GROUP_arch-signal-delivery)
-	$(HOST_CC) $(LINK_LDFLAGS_arch-signal-delivery) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_arch-signal-delivery) -o $@ $^
 
 $(TEST_BLD)/test_arena_suite.o: $(TEST_CASES)/test_arena_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_arena-suite)),$(LINK_CFLAGS_arena-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_arena_suite.elf: $(TEST_BLD)/test_arena_suite.o $(LINK_GROUP_arena-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_arena-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_arena-suite) -o $@ $^
 
 $(TEST_BLD)/test_bcache.o: $(TEST_CASES)/test_bcache.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bcache)),$(LINK_CFLAGS_bcache),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_bcache.elf: $(TEST_BLD)/test_bcache.o $(LINK_GROUP_bcache)
-	$(HOST_CC) $(LINK_LDFLAGS_bcache) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_bcache) -o $@ $^
 
 $(TEST_BLD)/test_bga_non_x86.o: $(TEST_CASES)/test_bga_non_x86.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bga-non-x86)),$(LINK_CFLAGS_bga-non-x86),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_bga_non_x86.elf: $(TEST_BLD)/test_bga_non_x86.o $(LINK_GROUP_bga-non-x86)
-	$(HOST_CC) $(LINK_LDFLAGS_bga-non-x86) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_bga-non-x86) -o $@ $^
 
 $(TEST_BLD)/test_block_device_ops.o: $(TEST_CASES)/test_block_device_ops.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_block-device-ops)),$(LINK_CFLAGS_block-device-ops),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_block_device_ops.elf: $(TEST_BLD)/test_block_device_ops.o $(LINK_GROUP_block-device-ops)
-	$(HOST_CC) $(LINK_LDFLAGS_block-device-ops) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_block-device-ops) -o $@ $^
 
 $(TEST_BLD)/test_blocker_signal_suite.o: $(TEST_CASES)/test_blocker_signal_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_blocker-signal-suite)),$(LINK_CFLAGS_blocker-signal-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_blocker_signal_suite.elf: $(TEST_BLD)/test_blocker_signal_suite.o $(LINK_GROUP_blocker-signal-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_blocker-signal-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_blocker-signal-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_abi_suite.o: $(TEST_CASES)/test_boot_abi_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-abi-suite)),$(LINK_CFLAGS_boot-abi-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_abi_suite.elf: $(TEST_BLD)/test_boot_abi_suite.o $(LINK_GROUP_boot-abi-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-abi-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-abi-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_failure_terminal.o: $(TEST_CASES)/test_boot_failure_terminal.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-failure-terminal)),$(LINK_CFLAGS_boot-failure-terminal),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_boot_failure_terminal.elf: $(TEST_BLD)/test_boot_failure_terminal.o $(LINK_GROUP_boot-failure-terminal)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-failure-terminal) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-failure-terminal) -o $@ $^
 
 $(TEST_BLD)/test_boot_irq_rtc_suite.o: $(TEST_CASES)/test_boot_irq_rtc_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-irq-rtc-suite)),$(LINK_CFLAGS_boot-irq-rtc-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_boot_irq_rtc_suite.elf: $(TEST_BLD)/test_boot_irq_rtc_suite.o $(LINK_GROUP_boot-irq-rtc-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-irq-rtc-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-irq-rtc-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_irq_suite.o: $(TEST_CASES)/test_boot_irq_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-irq-suite)),$(LINK_CFLAGS_boot-irq-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_irq_suite.elf: $(TEST_BLD)/test_boot_irq_suite.o $(LINK_GROUP_boot-irq-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-irq-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-irq-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_loader_suite.o: $(TEST_CASES)/test_boot_loader_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-loader-suite)),$(LINK_CFLAGS_boot-loader-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_loader_suite.elf: $(TEST_BLD)/test_boot_loader_suite.o $(LINK_GROUP_boot-loader-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-loader-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-loader-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_services_spawn.o: $(TEST_CASES)/test_boot_services_spawn.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-spawn)),$(LINK_CFLAGS_boot-services-spawn),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_boot_services_spawn.elf: $(TEST_BLD)/test_boot_services_spawn.o $(LINK_GROUP_boot-services-spawn)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-services-spawn) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-services-spawn) -o $@ $^
 
 $(TEST_BLD)/test_boot_services_suite.o: $(TEST_CASES)/test_boot_services_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-suite)),$(LINK_CFLAGS_boot-services-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_boot_services_suite.elf: $(TEST_BLD)/test_boot_services_suite.o $(LINK_GROUP_boot-services-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-services-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-services-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_services_vfs.o: $(TEST_CASES)/test_boot_services_vfs.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-services-vfs)),$(LINK_CFLAGS_boot-services-vfs),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_services_vfs.elf: $(TEST_BLD)/test_boot_services_vfs.o $(LINK_GROUP_boot-services-vfs)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-services-vfs) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-services-vfs) -o $@ $^
 
 $(TEST_BLD)/test_boot_subsys_contract_suite.o: $(TEST_CASES)/test_boot_subsys_contract_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_boot-subsys-contract-suite)),$(LINK_CFLAGS_boot-subsys-contract-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_boot_subsys_contract_suite.elf: $(TEST_BLD)/test_boot_subsys_contract_suite.o $(LINK_GROUP_boot-subsys-contract-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_boot-subsys-contract-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-subsys-contract-suite) -o $@ $^
 
 $(TEST_BLD)/test_boot_uefi_aarch64_suite.o: $(TEST_CASES)/test_boot_uefi_aarch64_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-uefi-boot-memory)),$(LINK_CFLAGS_aarch64-uefi-boot-memory),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_boot_uefi_aarch64_suite.elf: $(TEST_BLD)/test_boot_uefi_aarch64_suite.o $(LINK_GROUP_aarch64-uefi-boot-memory)
-	$(HOST_CC) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
 
 $(TEST_BLD)/test_bootinfo_abi.o: $(TEST_CASES)/test_bootinfo_abi.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bootinfo-abi)),$(LINK_CFLAGS_bootinfo-abi),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_bootinfo_abi.elf: $(TEST_BLD)/test_bootinfo_abi.o $(LINK_GROUP_bootinfo-abi)
-	$(HOST_CC) $(LINK_LDFLAGS_bootinfo-abi) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_bootinfo-abi) -o $@ $^
 
 $(TEST_BLD)/test_brk_suite.o: $(TEST_CASES)/test_brk_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_brk-suite)),$(LINK_CFLAGS_brk-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_brk_suite.elf: $(TEST_BLD)/test_brk_suite.o $(LINK_GROUP_brk-suite) $(MOCK_PROFILE_mm-brk)
-	$(HOST_CC) $(LINK_LDFLAGS_brk-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_brk-suite) -o $@ $^
 
 $(TEST_BLD)/test_bugreport_logic.o: $(TEST_CASES)/test_bugreport_logic.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bugreport-logic)),$(LINK_CFLAGS_bugreport-logic),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_bugreport_logic.elf: $(TEST_BLD)/test_bugreport_logic.o $(LINK_GROUP_bugreport-logic)
-	$(HOST_CC) $(LINK_LDFLAGS_bugreport-logic) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_bugreport-logic) -o $@ $^
 
 $(TEST_BLD)/test_clocksource.o: $(TEST_CASES)/test_clocksource.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_clocksource)),$(LINK_CFLAGS_clocksource),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_clocksource.elf: $(TEST_BLD)/test_clocksource.o $(LINK_GROUP_clocksource)
-	$(HOST_CC) $(LINK_LDFLAGS_clocksource) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_clocksource) -o $@ $^
 
 $(TEST_BLD)/test_compat_linux.o: $(TEST_CASES)/test_compat_linux.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_compat-linux)),$(LINK_CFLAGS_compat-linux),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_compat_linux.elf: $(TEST_BLD)/test_compat_linux.o $(LINK_GROUP_compat-linux)
-	$(HOST_CC) $(LINK_LDFLAGS_compat-linux) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_compat-linux) -o $@ $^
 
 $(TEST_BLD)/test_conc_suite.o: $(TEST_CASES)/test_conc_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_conc-suite)),$(LINK_CFLAGS_conc-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_conc_suite.elf: $(TEST_BLD)/test_conc_suite.o $(LINK_GROUP_conc-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_conc-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_conc-suite) -o $@ $^
 
 $(TEST_BLD)/test_conc_unix_socket.o: $(TEST_CASES)/test_conc_unix_socket.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_conc-unix-socket)),$(LINK_CFLAGS_conc-unix-socket),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_conc_unix_socket.elf: $(TEST_BLD)/test_conc_unix_socket.o $(LINK_GROUP_conc-unix-socket)
-	$(HOST_CC) $(LINK_LDFLAGS_conc-unix-socket) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_conc-unix-socket) -o $@ $^
 
 $(TEST_BLD)/test_cpu_time_suite.o: $(TEST_CASES)/test_cpu_time_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_cpu-time-suite)),$(LINK_CFLAGS_cpu-time-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_cpu_time_suite.elf: $(TEST_BLD)/test_cpu_time_suite.o $(LINK_GROUP_cpu-time-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_cpu-time-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_cpu-time-suite) -o $@ $^
 
 $(TEST_BLD)/test_cpumask_suite.o: $(TEST_CASES)/test_cpumask_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-cpumask)),$(LINK_CFLAGS_sched-cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_cpumask_suite.elf: $(TEST_BLD)/test_cpumask_suite.o $(LINK_GROUP_sched-cpumask)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-cpumask) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-cpumask) -o $@ $^
 
 $(TEST_BLD)/test_desktop_suite.o: $(TEST_CASES)/test_desktop_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_desktop-suite)),$(LINK_CFLAGS_desktop-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_desktop_suite.elf: $(TEST_BLD)/test_desktop_suite.o $(LINK_GROUP_desktop-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_desktop-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_desktop-suite) -o $@ $^
 
 $(TEST_BLD)/test_device_boot.o: $(TEST_CASES)/test_device_boot.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_device-boot)),$(LINK_CFLAGS_device-boot),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_device_boot.elf: $(TEST_BLD)/test_device_boot.o $(LINK_GROUP_device-boot)
-	$(HOST_CC) $(LINK_LDFLAGS_device-boot) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_device-boot) -o $@ $^
+
+$(TEST_BLD)/test_devres.o: $(TEST_CASES)/test_devres.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_devres-lockdep)),$(LINK_CFLAGS_devres-lockdep),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_devres.elf: $(TEST_BLD)/test_devres.o $(LINK_GROUP_devres-lockdep)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_devres-lockdep) -o $@ $^
 
 $(TEST_BLD)/test_doom_config.o: $(TEST_CASES)/test_doom_config.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-config)),$(LINK_CFLAGS_doom-config),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_doom_config.elf: $(TEST_BLD)/test_doom_config.o $(LINK_GROUP_doom-config)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-config) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_doom-config) -o $@ $^
 
 $(TEST_BLD)/test_doom_engine_exit.o: $(TEST_CASES)/test_doom_engine_exit.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-engine-exit)),$(LINK_CFLAGS_doom-engine-exit),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_doom_engine_exit.elf: $(TEST_BLD)/test_doom_engine_exit.o $(LINK_GROUP_doom-engine-exit)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-engine-exit) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_doom-engine-exit) -o $@ $^
 
 $(TEST_BLD)/test_doom_input_suite.o: $(TEST_CASES)/test_doom_input_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-input-suite)),$(LINK_CFLAGS_doom-input-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_doom_input_suite.elf: $(TEST_BLD)/test_doom_input_suite.o $(LINK_GROUP_doom-input-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-input-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_doom-input-suite) -o $@ $^
 
 $(TEST_BLD)/test_doom_runtime_suite.o: $(TEST_CASES)/test_doom_runtime_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-runtime-suite)),$(LINK_CFLAGS_doom-runtime-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_doom_runtime_suite.elf: $(TEST_BLD)/test_doom_runtime_suite.o $(LINK_GROUP_doom-runtime-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_doom-runtime-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_doom-runtime-suite) -o $@ $^
 
 $(TEST_BLD)/test_double_state_publish.o: $(TEST_CASES)/test_double_state_publish.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_double-state-publish)),$(LINK_CFLAGS_double-state-publish),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_double_state_publish.elf: $(TEST_BLD)/test_double_state_publish.o $(LINK_GROUP_double-state-publish)
-	$(HOST_CC) $(LINK_LDFLAGS_double-state-publish) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_double-state-publish) -o $@ $^
 
 $(TEST_BLD)/test_e1000_instances.o: $(TEST_CASES)/test_e1000_instances.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_e1000-instances)),$(LINK_CFLAGS_e1000-instances),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_e1000_instances.elf: $(TEST_BLD)/test_e1000_instances.o $(LINK_GROUP_e1000-instances)
-	$(HOST_CC) $(LINK_LDFLAGS_e1000-instances) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_e1000-instances) -o $@ $^
 
 $(TEST_BLD)/test_early_arena_suite.o: $(TEST_CASES)/test_early_arena_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_early-arena-suite)),$(LINK_CFLAGS_early-arena-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_early_arena_suite.elf: $(TEST_BLD)/test_early_arena_suite.o $(LINK_GROUP_early-arena-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_early-arena-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_early-arena-suite) -o $@ $^
 
 $(TEST_BLD)/test_elf_layout.o: $(TEST_CASES)/test_elf_layout.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_elf-layout)),$(LINK_CFLAGS_elf-layout),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_elf_layout.elf: $(TEST_BLD)/test_elf_layout.o $(LINK_GROUP_elf-layout)
-	$(HOST_CC) $(LINK_LDFLAGS_elf-layout) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_elf-layout) -o $@ $^
 
 $(TEST_BLD)/test_elf_load_4k.o: $(TEST_CASES)/test_elf_load_4k.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_elf-load-4k)),$(LINK_CFLAGS_elf-load-4k),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_elf_load_4k.elf: $(TEST_BLD)/test_elf_load_4k.o $(LINK_GROUP_elf-load-4k)
-	$(HOST_CC) $(LINK_LDFLAGS_elf-load-4k) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_elf-load-4k) -o $@ $^
 
 $(TEST_BLD)/test_exception_trace.o: $(TEST_CASES)/test_exception_trace.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_exception-trace)),$(LINK_CFLAGS_exception-trace),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_exception_trace.elf: $(TEST_BLD)/test_exception_trace.o $(LINK_GROUP_exception-trace)
-	$(HOST_CC) $(LINK_LDFLAGS_exception-trace) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_exception-trace) -o $@ $^
 
 $(TEST_BLD)/test_ext2_bcache_suite.o: $(TEST_CASES)/test_ext2_bcache_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ext2-crash)),$(LINK_CFLAGS_ext2-crash),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_ext2_bcache_suite.elf: $(TEST_BLD)/test_ext2_bcache_suite.o $(LINK_GROUP_ext2-crash)
-	$(HOST_CC) $(LINK_LDFLAGS_ext2-crash) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ext2-crash) -o $@ $^
 
 $(TEST_BLD)/test_ext2_bmap.o: $(TEST_CASES)/test_ext2_bmap.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-prod)),$(LINK_CFLAGS_fs-prod),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_ext2_bmap.elf: $(TEST_BLD)/test_ext2_bmap.o $(LINK_GROUP_fs-prod)
-	$(HOST_CC) $(LINK_LDFLAGS_fs-prod) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fs-prod) -o $@ $^
 
 $(TEST_BLD)/test_fan_suite.o: $(TEST_CASES)/test_fan_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fan-suite)),$(LINK_CFLAGS_fan-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fan_suite.elf: $(TEST_BLD)/test_fan_suite.o $(LINK_GROUP_fan-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_fan-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fan-suite) -o $@ $^
 
 $(TEST_BLD)/test_fb_mtrr.o: $(TEST_CASES)/test_fb_mtrr.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-mtrr)),$(LINK_CFLAGS_fb-mtrr),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fb_mtrr.elf: $(TEST_BLD)/test_fb_mtrr.o $(LINK_GROUP_fb-mtrr)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-mtrr) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fb-mtrr) -o $@ $^
 
 $(TEST_BLD)/test_fb_resolution_hooks.o: $(TEST_CASES)/test_fb_resolution_hooks.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-resolution-hooks)),$(LINK_CFLAGS_fb-resolution-hooks),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fb_resolution_hooks.elf: $(TEST_BLD)/test_fb_resolution_hooks.o $(LINK_GROUP_fb-resolution-hooks)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-resolution-hooks) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fb-resolution-hooks) -o $@ $^
 
 $(TEST_BLD)/test_fb_resolution_ioctl.o: $(TEST_CASES)/test_fb_resolution_ioctl.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-resolution-ioctl)),$(LINK_CFLAGS_fb-resolution-ioctl),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fb_resolution_ioctl.elf: $(TEST_BLD)/test_fb_resolution_ioctl.o $(LINK_GROUP_fb-resolution-ioctl)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-resolution-ioctl) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fb-resolution-ioctl) -o $@ $^
 
 $(TEST_BLD)/test_fb_state_suite.o: $(TEST_CASES)/test_fb_state_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-state-suite)),$(LINK_CFLAGS_fb-state-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fb_state_suite.elf: $(TEST_BLD)/test_fb_state_suite.o $(LINK_GROUP_fb-state-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-state-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fb-state-suite) -o $@ $^
 
 $(TEST_BLD)/test_fb_write_no_lease.o: $(TEST_CASES)/test_fb_write_no_lease.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-write-no-lease)),$(LINK_CFLAGS_fb-write-no-lease),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fb_write_no_lease.elf: $(TEST_BLD)/test_fb_write_no_lease.o $(LINK_GROUP_fb-write-no-lease)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-write-no-lease) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fb-write-no-lease) -o $@ $^
 
 $(TEST_BLD)/test_fb_writers.o: $(TEST_CASES)/test_fb_writers.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fb-writers)),$(LINK_CFLAGS_fb-writers),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fb_writers.elf: $(TEST_BLD)/test_fb_writers.o $(LINK_GROUP_fb-writers)
-	$(HOST_CC) $(LINK_LDFLAGS_fb-writers) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fb-writers) -o $@ $^
 
 $(TEST_BLD)/test_file_lifecycle_suite.o: $(TEST_CASES)/test_file_lifecycle_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_file-lifecycle-suite)),$(LINK_CFLAGS_file-lifecycle-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_file_lifecycle_suite.elf: $(TEST_BLD)/test_file_lifecycle_suite.o $(LINK_GROUP_file-lifecycle-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_file-lifecycle-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_file-lifecycle-suite) -o $@ $^
 
 $(TEST_BLD)/test_fixture_v2.o: $(TEST_CASES)/test_fixture_v2.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DTEST_ISOLATION_FORK=1 $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fixture_v2.elf: $(TEST_BLD)/test_fixture_v2.o
-	$(HOST_CC) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^
 
 $(TEST_BLD)/test_fork_user_map.o: $(TEST_CASES)/test_fork_user_map.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fork-user-map)),$(LINK_CFLAGS_fork-user-map),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fork_user_map.elf: $(TEST_BLD)/test_fork_user_map.o $(LINK_GROUP_fork-user-map)
-	$(HOST_CC) $(LINK_LDFLAGS_fork-user-map) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fork-user-map) -o $@ $^
 
 $(TEST_BLD)/test_framework_suite.o: $(TEST_CASES)/test_framework_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_test-framework-suite)),$(LINK_CFLAGS_test-framework-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_framework_suite.elf: $(TEST_BLD)/test_framework_suite.o $(LINK_GROUP_test-framework-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_test-framework-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_test-framework-suite) -o $@ $^
 
 $(TEST_BLD)/test_fs_basic_suite.o: $(TEST_CASES)/test_fs_basic_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-basic-suite)),$(LINK_CFLAGS_fs-basic-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fs_basic_suite.elf: $(TEST_BLD)/test_fs_basic_suite.o $(LINK_GROUP_fs-basic-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_fs-basic-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fs-basic-suite) -o $@ $^
 
 $(TEST_BLD)/test_fs_ipc_suite.o: $(TEST_CASES)/test_fs_ipc_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-ipc-suite)),$(LINK_CFLAGS_fs-ipc-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fs_ipc_suite.elf: $(TEST_BLD)/test_fs_ipc_suite.o $(LINK_GROUP_fs-ipc-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_fs-ipc-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fs-ipc-suite) -o $@ $^
 
 $(TEST_BLD)/test_fs_memfd_append_suite.o: $(TEST_CASES)/test_fs_memfd_append_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_fs-memfd-append-suite)),$(LINK_CFLAGS_fs-memfd-append-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_fs_memfd_append_suite.elf: $(TEST_BLD)/test_fs_memfd_append_suite.o $(LINK_GROUP_fs-memfd-append-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_fs-memfd-append-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_fs-memfd-append-suite) -o $@ $^
 
 $(TEST_BLD)/test_gfx_device.o: $(TEST_CASES)/test_gfx_device.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-device)),$(LINK_CFLAGS_gfx-device),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_gfx_device.elf: $(TEST_BLD)/test_gfx_device.o $(LINK_GROUP_gfx-device)
-	$(HOST_CC) $(LINK_LDFLAGS_gfx-device) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gfx-device) -o $@ $^
 
 $(TEST_BLD)/test_gfx_fault_bridge.o: $(TEST_CASES)/test_gfx_fault_bridge.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-fault-bridge)),$(LINK_CFLAGS_gfx-fault-bridge),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_gfx_fault_bridge.elf: $(TEST_BLD)/test_gfx_fault_bridge.o $(LINK_GROUP_gfx-fault-bridge)
-	$(HOST_CC) $(LINK_LDFLAGS_gfx-fault-bridge) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gfx-fault-bridge) -o $@ $^
 
 $(TEST_BLD)/test_gfx_input.o: $(TEST_CASES)/test_gfx_input.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-input)),$(LINK_CFLAGS_gfx-input),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_gfx_input.elf: $(TEST_BLD)/test_gfx_input.o $(LINK_GROUP_gfx-input)
-	$(HOST_CC) $(LINK_LDFLAGS_gfx-input) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gfx-input) -o $@ $^
 
 $(TEST_BLD)/test_gfx_libgfx_suite.o: $(TEST_CASES)/test_gfx_libgfx_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-libgfx-suite)),$(LINK_CFLAGS_gfx-libgfx-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_gfx_libgfx_suite.elf: $(TEST_BLD)/test_gfx_libgfx_suite.o $(LINK_GROUP_gfx-libgfx-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_gfx-libgfx-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gfx-libgfx-suite) -o $@ $^
 
 $(TEST_BLD)/test_gicv3_suite.o: $(TEST_CASES)/test_gicv3_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gicv3-suite)),$(LINK_CFLAGS_gicv3-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_gicv3_suite.elf: $(TEST_BLD)/test_gicv3_suite.o $(LINK_GROUP_gicv3-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_gicv3-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gicv3-suite) -o $@ $^
 
 $(TEST_BLD)/test_gpt_bootdev.o: $(TEST_CASES)/test_gpt_bootdev.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gpt-bootdev)),$(LINK_CFLAGS_gpt-bootdev),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_gpt_bootdev.elf: $(TEST_BLD)/test_gpt_bootdev.o $(LINK_GROUP_gpt-bootdev)
-	$(HOST_CC) $(LINK_LDFLAGS_gpt-bootdev) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gpt-bootdev) -o $@ $^
 
 $(TEST_BLD)/test_gui_input_suite.o: $(TEST_CASES)/test_gui_input_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-input-suite)),$(LINK_CFLAGS_gui-input-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_gui_input_suite.elf: $(TEST_BLD)/test_gui_input_suite.o $(LINK_GROUP_gui-input-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_gui-input-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gui-input-suite) -o $@ $^
 
 $(TEST_BLD)/test_gui_integration_suite.o: $(TEST_CASES)/test_gui_integration_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-integration-suite)),$(LINK_CFLAGS_gui-integration-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_gui_integration_suite.elf: $(TEST_BLD)/test_gui_integration_suite.o $(LINK_GROUP_gui-integration-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_gui-integration-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gui-integration-suite) -o $@ $^
 
 $(TEST_BLD)/test_i8042_demux.o: $(TEST_CASES)/test_i8042_demux.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_i8042-demux)),$(LINK_CFLAGS_i8042-demux),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_i8042_demux.elf: $(TEST_BLD)/test_i8042_demux.o $(LINK_GROUP_i8042-demux)
-	$(HOST_CC) $(LINK_LDFLAGS_i8042-demux) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_i8042-demux) -o $@ $^
 
 $(TEST_BLD)/test_input_ps2_frame.o: $(TEST_CASES)/test_input_ps2_frame.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_input-ps2-frame)),$(LINK_CFLAGS_input-ps2-frame),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_input_ps2_frame.elf: $(TEST_BLD)/test_input_ps2_frame.o $(LINK_GROUP_input-ps2-frame)
-	$(HOST_CC) $(LINK_LDFLAGS_input-ps2-frame) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_input-ps2-frame) -o $@ $^
 
 $(TEST_BLD)/test_input_route.o: $(TEST_CASES)/test_input_route.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_input-route)),$(LINK_CFLAGS_input-route),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_input_route.elf: $(TEST_BLD)/test_input_route.o $(LINK_GROUP_input-route)
-	$(HOST_CC) $(LINK_LDFLAGS_input-route) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_input-route) -o $@ $^
 
 $(TEST_BLD)/test_intr_aarch64_suite.o: $(TEST_CASES)/test_intr_aarch64_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-aarch64-suite)),$(LINK_CFLAGS_intr-aarch64-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_intr_aarch64_suite.elf: $(TEST_BLD)/test_intr_aarch64_suite.o $(LINK_GROUP_intr-aarch64-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-aarch64-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_intr-aarch64-suite) -o $@ $^
 
 $(TEST_BLD)/test_intr_backend_x86.o: $(TEST_CASES)/test_intr_backend_x86.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-backend-x86)),$(LINK_CFLAGS_intr-backend-x86),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_intr_backend_x86.elf: $(TEST_BLD)/test_intr_backend_x86.o $(LINK_GROUP_intr-backend-x86)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-backend-x86) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_intr-backend-x86) -o $@ $^
 
 $(TEST_BLD)/test_intr_dispatch.o: $(TEST_CASES)/test_intr_dispatch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-dispatch)),$(LINK_CFLAGS_intr-dispatch),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_intr_dispatch.elf: $(TEST_BLD)/test_intr_dispatch.o $(LINK_GROUP_intr-dispatch)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-dispatch) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_intr-dispatch) -o $@ $^
 
 $(TEST_BLD)/test_intr_standalone_suite.o: $(TEST_CASES)/test_intr_standalone_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-standalone-suite)),$(LINK_CFLAGS_intr-standalone-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_intr_standalone_suite.elf: $(TEST_BLD)/test_intr_standalone_suite.o $(LINK_GROUP_intr-standalone-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-standalone-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_intr-standalone-suite) -o $@ $^
 
 $(TEST_BLD)/test_intr_x86_suite.o: $(TEST_CASES)/test_intr_x86_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_intr-x86-suite)),$(LINK_CFLAGS_intr-x86-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_intr_x86_suite.elf: $(TEST_BLD)/test_intr_x86_suite.o $(LINK_GROUP_intr-x86-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_intr-x86-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_intr-x86-suite) -o $@ $^
 
 $(TEST_BLD)/test_irq_capacity.o: $(TEST_CASES)/test_irq_capacity.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_irq-capacity)),$(LINK_CFLAGS_irq-capacity),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_irq_capacity.elf: $(TEST_BLD)/test_irq_capacity.o $(LINK_GROUP_irq-capacity)
-	$(HOST_CC) $(LINK_LDFLAGS_irq-capacity) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_irq-capacity) -o $@ $^
 
 $(TEST_BLD)/test_itimer_dispatch_suite.o: $(TEST_CASES)/test_itimer_dispatch_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-dispatch-suite)),$(LINK_CFLAGS_itimer-dispatch-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_itimer_dispatch_suite.elf: $(TEST_BLD)/test_itimer_dispatch_suite.o $(LINK_GROUP_itimer-dispatch-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-dispatch-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_itimer-dispatch-suite) -o $@ $^
 
 $(TEST_BLD)/test_itimer_suite.o: $(TEST_CASES)/test_itimer_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_itimer-suite)),$(LINK_CFLAGS_itimer-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_itimer_suite.elf: $(TEST_BLD)/test_itimer_suite.o $(LINK_GROUP_itimer-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_itimer-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_itimer-suite) -o $@ $^
 
 $(TEST_BLD)/test_kasan_boundaries.o: $(TEST_CASES)/test_kasan_boundaries.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kasan-boundaries)),$(LINK_CFLAGS_kasan-boundaries),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_kasan_boundaries.elf: $(TEST_BLD)/test_kasan_boundaries.o $(LINK_GROUP_kasan-boundaries)
-	$(HOST_CC) $(LINK_LDFLAGS_kasan-boundaries) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_kasan-boundaries) -o $@ $^
 
 $(TEST_BLD)/test_klog_ring.o: $(TEST_CASES)/test_klog_ring.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_klog-ring)),$(LINK_CFLAGS_klog-ring),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_klog_ring.elf: $(TEST_BLD)/test_klog_ring.o $(LINK_GROUP_klog-ring)
-	$(HOST_CC) $(LINK_LDFLAGS_klog-ring) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_klog-ring) -o $@ $^
 
 $(TEST_BLD)/test_kqueue_poll_suite.o: $(TEST_CASES)/test_kqueue_poll_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kqueue)),$(LINK_CFLAGS_kqueue),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_kqueue_poll_suite.elf: $(TEST_BLD)/test_kqueue_poll_suite.o $(LINK_GROUP_kqueue)
-	$(HOST_CC) $(LINK_LDFLAGS_kqueue) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_kqueue) -o $@ $^
 
 $(TEST_BLD)/test_kthread_ctor.o: $(TEST_CASES)/test_kthread_ctor.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kthread-ctor)),$(LINK_CFLAGS_kthread-ctor),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_kthread_ctor.elf: $(TEST_BLD)/test_kthread_ctor.o $(LINK_GROUP_kthread-ctor)
-	$(HOST_CC) $(LINK_LDFLAGS_kthread-ctor) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_kthread-ctor) -o $@ $^
 
 $(TEST_BLD)/test_lapic_nmi.o: $(TEST_CASES)/test_lapic_nmi.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_lapic-nmi)),$(LINK_CFLAGS_lapic-nmi),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_lapic_nmi.elf: $(TEST_BLD)/test_lapic_nmi.o $(LINK_GROUP_lapic-nmi)
-	$(HOST_CC) $(LINK_LDFLAGS_lapic-nmi) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_lapic-nmi) -o $@ $^
 
 $(TEST_BLD)/test_ldso_units.o: $(TEST_CASES)/test_ldso_units.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ldso-units)),$(LINK_CFLAGS_ldso-units),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_ldso_units.elf: $(TEST_BLD)/test_ldso_units.o $(LINK_GROUP_ldso-units)
-	$(HOST_CC) $(LINK_LDFLAGS_ldso-units) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ldso-units) -o $@ $^
 
 $(TEST_BLD)/test_libc_alloc.o: $(TEST_CASES)/test_libc_alloc.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-alloc)),$(LINK_CFLAGS_libc-alloc),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_alloc.elf: $(TEST_BLD)/test_libc_alloc.o $(LINK_GROUP_libc-alloc)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-alloc) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-alloc) -o $@ $^
 
 $(TEST_BLD)/test_libc_api.o: $(TEST_CASES)/test_libc_api.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-api)),$(LINK_CFLAGS_libc-api),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_api.elf: $(TEST_BLD)/test_libc_api.o $(LINK_GROUP_libc-api)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-api) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-api) -o $@ $^
 
 $(TEST_BLD)/test_libc_core_suite.o: $(TEST_CASES)/test_libc_core_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-core-suite)),$(LINK_CFLAGS_libc-core-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_core_suite.elf: $(TEST_BLD)/test_libc_core_suite.o $(LINK_GROUP_libc-core-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-core-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-core-suite) -o $@ $^
 
 $(TEST_BLD)/test_libc_dir.o: $(TEST_CASES)/test_libc_dir.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-dir)),$(LINK_CFLAGS_libc-dir),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_libc_dir.elf: $(TEST_BLD)/test_libc_dir.o $(LINK_GROUP_libc-dir)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-dir) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-dir) -o $@ $^
 
 $(TEST_BLD)/test_libc_env_shutdown_suite.o: $(TEST_CASES)/test_libc_env_shutdown_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-env-shutdown-suite)),$(LINK_CFLAGS_libc-env-shutdown-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_env_shutdown_suite.elf: $(TEST_BLD)/test_libc_env_shutdown_suite.o $(LINK_GROUP_libc-env-shutdown-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-env-shutdown-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-env-shutdown-suite) -o $@ $^
 
 $(TEST_BLD)/test_libc_math.o: $(TEST_CASES)/test_libc_math.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-math)),$(LINK_CFLAGS_libc-math),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_math.elf: $(TEST_BLD)/test_libc_math.o $(LINK_GROUP_libc-math)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-math) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-math) -o $@ $^
 
 $(TEST_BLD)/test_libc_parse_suite.o: $(TEST_CASES)/test_libc_parse_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-parse-suite)),$(LINK_CFLAGS_libc-parse-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_libc_parse_suite.elf: $(TEST_BLD)/test_libc_parse_suite.o $(LINK_GROUP_libc-parse-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-parse-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-parse-suite) -o $@ $^
 
 $(TEST_BLD)/test_libc_path.o: $(TEST_CASES)/test_libc_path.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-path)),$(LINK_CFLAGS_libc-path),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_libc_path.elf: $(TEST_BLD)/test_libc_path.o $(LINK_GROUP_libc-path)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-path) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-path) -o $@ $^
 
 $(TEST_BLD)/test_libc_stdio_suite.o: $(TEST_CASES)/test_libc_stdio_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-stdio-suite)),$(LINK_CFLAGS_libc-stdio-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_stdio_suite.elf: $(TEST_BLD)/test_libc_stdio_suite.o $(LINK_GROUP_libc-stdio-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-stdio-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-stdio-suite) -o $@ $^
 
 $(TEST_BLD)/test_libc_stream_suite.o: $(TEST_CASES)/test_libc_stream_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-stream-suite)),$(LINK_CFLAGS_libc-stream-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_libc_stream_suite.elf: $(TEST_BLD)/test_libc_stream_suite.o $(LINK_GROUP_libc-stream-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-stream-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-stream-suite) -o $@ $^
 
 $(TEST_BLD)/test_libc_time.o: $(TEST_CASES)/test_libc_time.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-time)),$(LINK_CFLAGS_libc-time),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_libc_time.elf: $(TEST_BLD)/test_libc_time.o $(LINK_GROUP_libc-time)
-	$(HOST_CC) $(LINK_LDFLAGS_libc-time) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-time) -o $@ $^
 
 $(TEST_BLD)/test_lockdep.o: $(TEST_CASES)/test_lockdep.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_lockdep)),$(LINK_CFLAGS_lockdep),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_lockdep.elf: $(TEST_BLD)/test_lockdep.o $(LINK_GROUP_lockdep)
-	$(HOST_CC) $(LINK_LDFLAGS_lockdep) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_lockdep) -o $@ $^
 
 $(TEST_BLD)/test_mbox_interruptible.o: $(TEST_CASES)/test_mbox_interruptible.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mbox-interruptible)),$(LINK_CFLAGS_mbox-interruptible),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_mbox_interruptible.elf: $(TEST_BLD)/test_mbox_interruptible.o $(LINK_GROUP_mbox-interruptible)
-	$(HOST_CC) $(LINK_LDFLAGS_mbox-interruptible) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_mbox-interruptible) -o $@ $^
 
 $(TEST_BLD)/test_mm_header_suite.o: $(TEST_CASES)/test_mm_header_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mm-header-suite)),$(LINK_CFLAGS_mm-header-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_mm_header_suite.elf: $(TEST_BLD)/test_mm_header_suite.o $(LINK_GROUP_mm-header-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_mm-header-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_mm-header-suite) -o $@ $^
 
 $(TEST_BLD)/test_monitor_user_suite.o: $(TEST_CASES)/test_monitor_user_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_monitor-user-suite)),$(LINK_CFLAGS_monitor-user-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_monitor_user_suite.elf: $(TEST_BLD)/test_monitor_user_suite.o $(LINK_GROUP_monitor-user-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_monitor-user-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_monitor-user-suite) -o $@ $^
 
 $(TEST_BLD)/test_mouse_init.o: $(TEST_CASES)/test_mouse_init.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mouse-init)),$(LINK_CFLAGS_mouse-init),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_mouse_init.elf: $(TEST_BLD)/test_mouse_init.o $(LINK_GROUP_mouse-init)
-	$(HOST_CC) $(LINK_LDFLAGS_mouse-init) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_mouse-init) -o $@ $^
 
 $(TEST_BLD)/test_mouse_proto.o: $(TEST_CASES)/test_mouse_proto.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_mouse-proto)),$(LINK_CFLAGS_mouse-proto),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_mouse_proto.elf: $(TEST_BLD)/test_mouse_proto.o $(LINK_GROUP_mouse-proto)
-	$(HOST_CC) $(LINK_LDFLAGS_mouse-proto) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_mouse-proto) -o $@ $^
 
 $(TEST_BLD)/test_net_eth_suite.o: $(TEST_CASES)/test_net_eth_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_net-eth-suite)),$(LINK_CFLAGS_net-eth-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_net_eth_suite.elf: $(TEST_BLD)/test_net_eth_suite.o $(LINK_GROUP_net-eth-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_net-eth-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_net-eth-suite) -o $@ $^
 
 $(TEST_BLD)/test_net_lwip_suite.o: $(TEST_CASES)/test_net_lwip_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_net-lwip-suite)),$(LINK_CFLAGS_net-lwip-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_net_lwip_suite.elf: $(TEST_BLD)/test_net_lwip_suite.o $(LINK_GROUP_net-lwip-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_net-lwip-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_net-lwip-suite) -o $@ $^
 
 $(TEST_BLD)/test_netmodeltest_probe.o: $(TEST_CASES)/test_netmodeltest_probe.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_netmodeltest-probe)),$(LINK_CFLAGS_netmodeltest-probe),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_netmodeltest_probe.elf: $(TEST_BLD)/test_netmodeltest_probe.o $(LINK_GROUP_netmodeltest-probe)
-	$(HOST_CC) $(LINK_LDFLAGS_netmodeltest-probe) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_netmodeltest-probe) -o $@ $^
 
 $(TEST_BLD)/test_nofile_limits.o: $(TEST_CASES)/test_nofile_limits.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_nofile-limits)),$(LINK_CFLAGS_nofile-limits),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_nofile_limits.elf: $(TEST_BLD)/test_nofile_limits.o $(LINK_GROUP_nofile-limits)
-	$(HOST_CC) $(LINK_LDFLAGS_nofile-limits) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_nofile-limits) -o $@ $^
 
 $(TEST_BLD)/test_ospkg_suite.o: $(TEST_CASES)/test_ospkg_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ospkg)),$(LINK_CFLAGS_ospkg),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_ospkg_suite.elf: $(TEST_BLD)/test_ospkg_suite.o $(LINK_GROUP_ospkg)
-	$(HOST_CC) $(LINK_LDFLAGS_ospkg) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ospkg) -o $@ $^
 
 $(TEST_BLD)/test_page_table_a64_suite.o: $(TEST_CASES)/test_page_table_a64_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-a64-suite)),$(LINK_CFLAGS_page-table-a64-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_page_table_a64_suite.elf: $(TEST_BLD)/test_page_table_a64_suite.o $(LINK_GROUP_page-table-a64-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-a64-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_page-table-a64-suite) -o $@ $^
 
 $(TEST_BLD)/test_page_table_contract_suite.o: $(TEST_CASES)/test_page_table_contract_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-contract-suite)),$(LINK_CFLAGS_page-table-contract-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_page_table_contract_suite.elf: $(TEST_BLD)/test_page_table_contract_suite.o $(LINK_GROUP_page-table-contract-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-contract-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_page-table-contract-suite) -o $@ $^
 
 $(TEST_BLD)/test_page_table_install_suite.o: $(TEST_CASES)/test_page_table_install_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-install-suite)),$(LINK_CFLAGS_page-table-install-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_page_table_install_suite.elf: $(TEST_BLD)/test_page_table_install_suite.o $(LINK_GROUP_page-table-install-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-install-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_page-table-install-suite) -o $@ $^
 
 $(TEST_BLD)/test_page_table_runner.o: $(TEST_CASES)/test_page_table_runner.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-runner)),$(LINK_CFLAGS_page-table-runner),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_page_table_runner.elf: $(TEST_BLD)/test_page_table_runner.o $(LINK_GROUP_page-table-runner)
-	$(HOST_CC) $(LINK_LDFLAGS_page-table-runner) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_page-table-runner) -o $@ $^
 
 $(TEST_BLD)/test_pci_backend_irq.o: $(TEST_CASES)/test_pci_backend_irq.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pci-backend-irq)),$(LINK_CFLAGS_pci-backend-irq),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_pci_backend_irq.elf: $(TEST_BLD)/test_pci_backend_irq.o $(LINK_GROUP_pci-backend-irq)
-	$(HOST_CC) $(LINK_LDFLAGS_pci-backend-irq) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pci-backend-irq) -o $@ $^
 
 $(TEST_BLD)/test_pci_devfs.o: $(TEST_CASES)/test_pci_devfs.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pci-devfs)),$(LINK_CFLAGS_pci-devfs),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_pci_devfs.elf: $(TEST_BLD)/test_pci_devfs.o $(LINK_GROUP_pci-devfs)
-	$(HOST_CC) $(LINK_LDFLAGS_pci-devfs) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pci-devfs) -o $@ $^
 
 $(TEST_BLD)/test_pci_driver_model.o: $(TEST_CASES)/test_pci_driver_model.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pci-driver-model)),$(LINK_CFLAGS_pci-driver-model),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_pci_driver_model.elf: $(TEST_BLD)/test_pci_driver_model.o $(LINK_GROUP_pci-driver-model)
-	$(HOST_CC) $(LINK_LDFLAGS_pci-driver-model) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pci-driver-model) -o $@ $^
 
 $(TEST_BLD)/test_pci_extended_config_suite.o: $(TEST_CASES)/test_pci_extended_config_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pci-extended-config)),$(LINK_CFLAGS_pci-extended-config),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_pci_extended_config_suite.elf: $(TEST_BLD)/test_pci_extended_config_suite.o $(LINK_GROUP_pci-extended-config)
-	$(HOST_CC) $(LINK_LDFLAGS_pci-extended-config) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pci-extended-config) -o $@ $^
 
 $(TEST_BLD)/test_percpu_dynamic.o: $(TEST_CASES)/test_percpu_dynamic.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_percpu-dynamic)),$(LINK_CFLAGS_percpu-dynamic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_percpu_dynamic.elf: $(TEST_BLD)/test_percpu_dynamic.o $(LINK_GROUP_percpu-dynamic)
-	$(HOST_CC) $(LINK_LDFLAGS_percpu-dynamic) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_percpu-dynamic) -o $@ $^
 
 $(TEST_BLD)/test_pledge.o: $(TEST_CASES)/test_pledge.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pledge)),$(LINK_CFLAGS_pledge),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_pledge.elf: $(TEST_BLD)/test_pledge.o $(LINK_GROUP_pledge)
-	$(HOST_CC) $(LINK_LDFLAGS_pledge) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pledge) -o $@ $^
 
 $(TEST_BLD)/test_pmm_reservation_suite.o: $(TEST_CASES)/test_pmm_reservation_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pmm-reservation-suite)),$(LINK_CFLAGS_pmm-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_pmm_reservation_suite.elf: $(TEST_BLD)/test_pmm_reservation_suite.o $(LINK_GROUP_pmm-reservation-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_pmm-reservation-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pmm-reservation-suite) -o $@ $^
 
 $(TEST_BLD)/test_pmm_slab_lock_suite.o: $(TEST_CASES)/test_pmm_slab_lock_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pmm-slab-lock-suite)),$(LINK_CFLAGS_pmm-slab-lock-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_pmm_slab_lock_suite.elf: $(TEST_BLD)/test_pmm_slab_lock_suite.o $(LINK_GROUP_pmm-slab-lock-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_pmm-slab-lock-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pmm-slab-lock-suite) -o $@ $^
 
 $(TEST_BLD)/test_poll_suite.o: $(TEST_CASES)/test_poll_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll-suite)),$(LINK_CFLAGS_poll-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_poll_suite.elf: $(TEST_BLD)/test_poll_suite.o $(LINK_GROUP_poll-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_poll-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_poll-suite) -o $@ $^
 
 $(TEST_BLD)/test_process_image_lifecycle.o: $(TEST_CASES)/test_process_image_lifecycle.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_process-image-lifecycle)),$(LINK_CFLAGS_process-image-lifecycle),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_process_image_lifecycle.elf: $(TEST_BLD)/test_process_image_lifecycle.o $(LINK_GROUP_process-image-lifecycle)
-	$(HOST_CC) $(LINK_LDFLAGS_process-image-lifecycle) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_process-image-lifecycle) -o $@ $^
 
 $(TEST_BLD)/test_procfs_suite.o: $(TEST_CASES)/test_procfs_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_procfs-suite)),$(LINK_CFLAGS_procfs-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_procfs_suite.elf: $(TEST_BLD)/test_procfs_suite.o $(LINK_GROUP_procfs-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_procfs-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_procfs-suite) -o $@ $^
 
 $(TEST_BLD)/test_pty_winsize.o: $(TEST_CASES)/test_pty_winsize.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pty-winsize)),$(LINK_CFLAGS_pty-winsize),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_pty_winsize.elf: $(TEST_BLD)/test_pty_winsize.o $(LINK_GROUP_pty-winsize)
-	$(HOST_CC) $(LINK_LDFLAGS_pty-winsize) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pty-winsize) -o $@ $^
 
 $(TEST_BLD)/test_q8b_xhci_resources.o: $(TEST_CASES)/test_q8b_xhci_resources.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_q8b-xhci-resources)),$(LINK_CFLAGS_q8b-xhci-resources),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_q8b_xhci_resources.elf: $(TEST_BLD)/test_q8b_xhci_resources.o $(LINK_GROUP_q8b-xhci-resources)
-	$(HOST_CC) $(LINK_LDFLAGS_q8b-xhci-resources) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_q8b-xhci-resources) -o $@ $^
 
 $(TEST_BLD)/test_rp1_mip_suite.o: $(TEST_CASES)/test_rp1_mip_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rp1-mip-suite)),$(LINK_CFLAGS_rp1-mip-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_rp1_mip_suite.elf: $(TEST_BLD)/test_rp1_mip_suite.o $(LINK_GROUP_rp1-mip-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_rp1-mip-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_rp1-mip-suite) -o $@ $^
 
 $(TEST_BLD)/test_sched_aarch64_migration.o: $(TEST_CASES)/test_sched_aarch64_migration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-aarch64-migration)),$(LINK_CFLAGS_sched-aarch64-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_sched_aarch64_migration.elf: $(TEST_BLD)/test_sched_aarch64_migration.o $(LINK_GROUP_sched-aarch64-migration)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-aarch64-migration) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-aarch64-migration) -o $@ $^
 
 $(TEST_BLD)/test_sched_exec.o: $(TEST_CASES)/test_sched_exec.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-exec)),$(LINK_CFLAGS_sched-exec),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_sched_exec.elf: $(TEST_BLD)/test_sched_exec.o $(LINK_GROUP_sched-exec)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-exec) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-exec) -o $@ $^
 
 $(TEST_BLD)/test_sched_fork.o: $(TEST_CASES)/test_sched_fork.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-fork)),$(LINK_CFLAGS_sched-fork),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_sched_fork.elf: $(TEST_BLD)/test_sched_fork.o $(LINK_GROUP_sched-fork)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-fork) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-fork) -o $@ $^
 
 $(TEST_BLD)/test_sched_notify_suite.o: $(TEST_CASES)/test_sched_notify_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-notify-suite)),$(LINK_CFLAGS_sched-notify-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_sched_notify_suite.elf: $(TEST_BLD)/test_sched_notify_suite.o $(LINK_GROUP_sched-notify-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_sched-notify-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-notify-suite) -o $@ $^
 
 $(TEST_BLD)/test_sched_wait_futex_suite.o: $(TEST_CASES)/test_sched_wait_futex_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_standalone)),$(LINK_CFLAGS_standalone),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_sched_wait_futex_suite.elf: $(TEST_BLD)/test_sched_wait_futex_suite.o $(LINK_GROUP_standalone)
-	$(HOST_CC) $(LINK_LDFLAGS_standalone) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_standalone) -o $@ $^
 
 $(TEST_BLD)/test_sdhci_suite.o: $(TEST_CASES)/test_sdhci_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sdhci-suite)),$(LINK_CFLAGS_sdhci-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_sdhci_suite.elf: $(TEST_BLD)/test_sdhci_suite.o $(LINK_GROUP_sdhci-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_sdhci-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sdhci-suite) -o $@ $^
 
 $(TEST_BLD)/test_serial_suite.o: $(TEST_CASES)/test_serial_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_serial-suite)),$(LINK_CFLAGS_serial-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_serial_suite.elf: $(TEST_BLD)/test_serial_suite.o $(LINK_GROUP_serial-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_serial-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_serial-suite) -o $@ $^
 
 $(TEST_BLD)/test_setres.o: $(TEST_CASES)/test_setres.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_setres)),$(LINK_CFLAGS_setres),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_setres.elf: $(TEST_BLD)/test_setres.o $(LINK_GROUP_setres)
-	$(HOST_CC) $(LINK_LDFLAGS_setres) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_setres) -o $@ $^
 
 $(TEST_BLD)/test_slab_reservation_suite.o: $(TEST_CASES)/test_slab_reservation_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_slab-reservation-suite)),$(LINK_CFLAGS_slab-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_slab_reservation_suite.elf: $(TEST_BLD)/test_slab_reservation_suite.o $(LINK_GROUP_slab-reservation-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_slab-reservation-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_slab-reservation-suite) -o $@ $^
 
 $(TEST_BLD)/test_smp_boot_sync_suite.o: $(TEST_CASES)/test_smp_boot_sync_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-sync-suite)),$(LINK_CFLAGS_smp-boot-sync-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_smp_boot_sync_suite.elf: $(TEST_BLD)/test_smp_boot_sync_suite.o $(LINK_GROUP_smp-boot-sync-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-sync-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_smp-boot-sync-suite) -o $@ $^
 
 $(TEST_BLD)/test_smp_boot_unified.o: $(TEST_CASES)/test_smp_boot_unified.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-boot-unified)),$(LINK_CFLAGS_smp-boot-unified),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_smp_boot_unified.elf: $(TEST_BLD)/test_smp_boot_unified.o $(LINK_GROUP_smp-boot-unified)
-	$(HOST_CC) $(LINK_LDFLAGS_smp-boot-unified) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_smp-boot-unified) -o $@ $^
 
 $(TEST_BLD)/test_socket_net_readiness.o: $(TEST_CASES)/test_socket_net_readiness.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_socket-net-readiness)),$(LINK_CFLAGS_socket-net-readiness),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_socket_net_readiness.elf: $(TEST_BLD)/test_socket_net_readiness.o $(LINK_GROUP_socket-net-readiness)
-	$(HOST_CC) $(LINK_LDFLAGS_socket-net-readiness) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_socket-net-readiness) -o $@ $^
 
 $(TEST_BLD)/test_switch_complete.o: $(TEST_CASES)/test_switch_complete.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_switch-complete)),$(LINK_CFLAGS_switch-complete),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_switch_complete.elf: $(TEST_BLD)/test_switch_complete.o $(LINK_GROUP_switch-complete)
-	$(HOST_CC) $(LINK_LDFLAGS_switch-complete) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_switch-complete) -o $@ $^
 
 $(TEST_BLD)/test_sync_primitives_suite.o: $(TEST_CASES)/test_sync_primitives_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sync-primitives-suite)),$(LINK_CFLAGS_sync-primitives-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_sync_primitives_suite.elf: $(TEST_BLD)/test_sync_primitives_suite.o $(LINK_GROUP_sync-primitives-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_sync-primitives-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sync-primitives-suite) -o $@ $^
 
 $(TEST_BLD)/test_syscall_dispatch.o: $(TEST_CASES)/test_syscall_dispatch.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_syscall-dispatch)),$(LINK_CFLAGS_syscall-dispatch),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_syscall_dispatch.elf: $(TEST_BLD)/test_syscall_dispatch.o $(LINK_GROUP_syscall-dispatch)
-	$(HOST_CC) $(LINK_LDFLAGS_syscall-dispatch) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_syscall-dispatch) -o $@ $^
 
 $(TEST_BLD)/test_terminal_suite.o: $(TEST_CASES)/test_terminal_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-suite)),$(LINK_CFLAGS_terminal-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_terminal_suite.elf: $(TEST_BLD)/test_terminal_suite.o $(LINK_GROUP_terminal-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_terminal-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_terminal-suite) -o $@ $^
 
 $(TEST_BLD)/test_tetris_logic.o: $(TEST_CASES)/test_tetris_logic.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tetris-logic)),$(LINK_CFLAGS_tetris-logic),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_tetris_logic.elf: $(TEST_BLD)/test_tetris_logic.o $(LINK_GROUP_tetris-logic)
-	$(HOST_CC) $(LINK_LDFLAGS_tetris-logic) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_tetris-logic) -o $@ $^
 
 $(TEST_BLD)/test_thermal_suite.o: $(TEST_CASES)/test_thermal_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_thermal-suite)),$(LINK_CFLAGS_thermal-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_thermal_suite.elf: $(TEST_BLD)/test_thermal_suite.o $(LINK_GROUP_thermal-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_thermal-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_thermal-suite) -o $@ $^
 
 $(TEST_BLD)/test_thread_group.o: $(TEST_CASES)/test_thread_group.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_thread-group)),$(LINK_CFLAGS_thread-group),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_thread_group.elf: $(TEST_BLD)/test_thread_group.o $(LINK_GROUP_thread-group)
-	$(HOST_CC) $(LINK_LDFLAGS_thread-group) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_thread-group) -o $@ $^
 
 $(TEST_BLD)/test_tlb_protocol_suite.o: $(TEST_CASES)/test_tlb_protocol_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tlb-protocol-suite)),$(LINK_CFLAGS_tlb-protocol-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_tlb_protocol_suite.elf: $(TEST_BLD)/test_tlb_protocol_suite.o $(LINK_GROUP_tlb-protocol-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_tlb-protocol-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_tlb-protocol-suite) -o $@ $^
 
 $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpumask.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tlb-shootdown-cpumask)),$(LINK_CFLAGS_tlb-shootdown-cpumask),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_tlb_shootdown_cpumask.elf: $(TEST_BLD)/test_tlb_shootdown_cpumask.o $(LINK_GROUP_tlb-shootdown-cpumask)
-	$(HOST_CC) $(LINK_LDFLAGS_tlb-shootdown-cpumask) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_tlb-shootdown-cpumask) -o $@ $^
+
+$(TEST_BLD)/test_udm_driver_sandbox.o: $(TEST_CASES)/test_udm_driver_sandbox.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-driver-sandbox)),$(LINK_CFLAGS_udm-driver-sandbox),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_udm_driver_sandbox.elf: $(TEST_BLD)/test_udm_driver_sandbox.o $(LINK_GROUP_udm-driver-sandbox)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_udm-driver-sandbox) -o $@ $^
 
 $(TEST_BLD)/test_udm_suite.o: $(TEST_CASES)/test_udm_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_udm-suite)),$(LINK_CFLAGS_udm-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_udm_suite.elf: $(TEST_BLD)/test_udm_suite.o $(LINK_GROUP_udm-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_udm-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_udm-suite) -o $@ $^
 
 $(TEST_BLD)/test_unwind_aarch64.o: $(TEST_CASES)/test_unwind_aarch64.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_unwind-aarch64)),$(LINK_CFLAGS_unwind-aarch64),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_unwind_aarch64.elf: $(TEST_BLD)/test_unwind_aarch64.o $(LINK_GROUP_unwind-aarch64)
-	$(HOST_CC) $(LINK_LDFLAGS_unwind-aarch64) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_unwind-aarch64) -o $@ $^
 
 $(TEST_BLD)/test_unwind_x86_suite.o: $(TEST_CASES)/test_unwind_x86_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_unwind-x86-suite)),$(LINK_CFLAGS_unwind-x86-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_unwind_x86_suite.elf: $(TEST_BLD)/test_unwind_x86_suite.o $(LINK_GROUP_unwind-x86-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_unwind-x86-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_unwind-x86-suite) -o $@ $^
 
 $(TEST_BLD)/test_usb_devfs.o: $(TEST_CASES)/test_usb_devfs.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-devfs)),$(LINK_CFLAGS_usb-devfs),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_usb_devfs.elf: $(TEST_BLD)/test_usb_devfs.o $(LINK_GROUP_usb-devfs)
-	$(HOST_CC) $(LINK_LDFLAGS_usb-devfs) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_usb-devfs) -o $@ $^
 
 $(TEST_BLD)/test_usb_hid_report.o: $(TEST_CASES)/test_usb_hid_report.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-hid-report)),$(LINK_CFLAGS_usb-hid-report),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_usb_hid_report.elf: $(TEST_BLD)/test_usb_hid_report.o $(LINK_GROUP_usb-hid-report)
-	$(HOST_CC) $(LINK_LDFLAGS_usb-hid-report) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_usb-hid-report) -o $@ $^
 
 $(TEST_BLD)/test_usb_hotplug.o: $(TEST_CASES)/test_usb_hotplug.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-hotplug)),$(LINK_CFLAGS_usb-hotplug),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_usb_hotplug.elf: $(TEST_BLD)/test_usb_hotplug.o $(LINK_GROUP_usb-hotplug)
-	$(HOST_CC) $(LINK_LDFLAGS_usb-hotplug) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_usb-hotplug) -o $@ $^
 
 $(TEST_BLD)/test_usb_msc.o: $(TEST_CASES)/test_usb_msc.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_usb-msc)),$(LINK_CFLAGS_usb-msc),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_usb_msc.elf: $(TEST_BLD)/test_usb_msc.o $(LINK_GROUP_usb-msc)
-	$(HOST_CC) $(LINK_LDFLAGS_usb-msc) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_usb-msc) -o $@ $^
 
 $(TEST_BLD)/test_user_log.o: $(TEST_CASES)/test_user_log.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-log)),$(LINK_CFLAGS_user-log),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_user_log.elf: $(TEST_BLD)/test_user_log.o $(LINK_GROUP_user-log)
-	$(HOST_CC) $(LINK_LDFLAGS_user-log) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_user-log) -o $@ $^
 
 $(TEST_BLD)/test_user_memory_helpers_suite.o: $(TEST_CASES)/test_user_memory_helpers_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-memory-helpers-suite)),$(LINK_CFLAGS_user-memory-helpers-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_user_memory_helpers_suite.elf: $(TEST_BLD)/test_user_memory_helpers_suite.o $(LINK_GROUP_user-memory-helpers-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_user-memory-helpers-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_user-memory-helpers-suite) -o $@ $^
 
 $(TEST_BLD)/test_user_protected_ranges.o: $(TEST_CASES)/test_user_protected_ranges.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-protected-ranges)),$(LINK_CFLAGS_user-protected-ranges),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_user_protected_ranges.elf: $(TEST_BLD)/test_user_protected_ranges.o $(LINK_GROUP_user-protected-ranges) $(MOCK_PROFILE_mm-pranges)
-	$(HOST_CC) $(LINK_LDFLAGS_user-protected-ranges) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_user-protected-ranges) -o $@ $^
 
 $(TEST_BLD)/test_user_vm.o: $(TEST_CASES)/test_user_vm.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-vm)),$(LINK_CFLAGS_user-vm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_user_vm.elf: $(TEST_BLD)/test_user_vm.o $(LINK_GROUP_user-vm)
-	$(HOST_CC) $(LINK_LDFLAGS_user-vm) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_user-vm) -o $@ $^
 
 $(TEST_BLD)/test_user_vm_stack_suite.o: $(TEST_CASES)/test_user_vm_stack_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-vm-stack-suite)),$(LINK_CFLAGS_user-vm-stack-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_user_vm_stack_suite.elf: $(TEST_BLD)/test_user_vm_stack_suite.o $(LINK_GROUP_user-vm-stack-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_user-vm-stack-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_user-vm-stack-suite) -o $@ $^
 
 $(TEST_BLD)/test_user_write_cow.o: $(TEST_CASES)/test_user_write_cow.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_user-write-cow)),$(LINK_CFLAGS_user-write-cow),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_user_write_cow.elf: $(TEST_BLD)/test_user_write_cow.o $(LINK_GROUP_user-write-cow) $(MOCK_PROFILE_mm-uwrite-cow)
-	$(HOST_CC) $(LINK_LDFLAGS_user-write-cow) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_user-write-cow) -o $@ $^
 
 $(TEST_BLD)/test_vc_mbox_fb.o: $(TEST_CASES)/test_vc_mbox_fb.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vc-mbox-fb)),$(LINK_CFLAGS_vc-mbox-fb),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_vc_mbox_fb.elf: $(TEST_BLD)/test_vc_mbox_fb.o $(LINK_GROUP_vc-mbox-fb)
-	$(HOST_CC) $(LINK_LDFLAGS_vc-mbox-fb) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_vc-mbox-fb) -o $@ $^
 
 $(TEST_BLD)/test_vfs_devfs_suite.o: $(TEST_CASES)/test_vfs_devfs_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vfs-devfs-suite)),$(LINK_CFLAGS_vfs-devfs-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_vfs_devfs_suite.elf: $(TEST_BLD)/test_vfs_devfs_suite.o $(LINK_GROUP_vfs-devfs-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_vfs-devfs-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_vfs-devfs-suite) -o $@ $^
 
 $(TEST_BLD)/test_vfs_mount.o: $(TEST_CASES)/test_vfs_mount.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vfs-devfs-suite)),$(LINK_CFLAGS_vfs-devfs-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_vfs_mount.elf: $(TEST_BLD)/test_vfs_mount.o $(LINK_GROUP_vfs-devfs-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_vfs-devfs-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_vfs-devfs-suite) -o $@ $^
 
 $(TEST_BLD)/test_virtio_blk_udm.o: $(TEST_CASES)/test_virtio_blk_udm.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-blk-udm)),$(LINK_CFLAGS_virtio-blk-udm),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_virtio_blk_udm.elf: $(TEST_BLD)/test_virtio_blk_udm.o $(LINK_GROUP_virtio-blk-udm)
-	$(HOST_CC) $(LINK_LDFLAGS_virtio-blk-udm) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_virtio-blk-udm) -o $@ $^
 
 $(TEST_BLD)/test_virtio_net_mmio.o: $(TEST_CASES)/test_virtio_net_mmio.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-net-mmio)),$(LINK_CFLAGS_virtio-net-mmio),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_virtio_net_mmio.elf: $(TEST_BLD)/test_virtio_net_mmio.o $(LINK_GROUP_virtio-net-mmio)
-	$(HOST_CC) $(LINK_LDFLAGS_virtio-net-mmio) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_virtio-net-mmio) -o $@ $^
 
 $(TEST_BLD)/test_virtio_pci_net_suite.o: $(TEST_CASES)/test_virtio_pci_net_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-pci-net-suite)),$(LINK_CFLAGS_virtio-pci-net-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_virtio_pci_net_suite.elf: $(TEST_BLD)/test_virtio_pci_net_suite.o $(LINK_GROUP_virtio-pci-net-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_virtio-pci-net-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_virtio-pci-net-suite) -o $@ $^
 
 $(TEST_BLD)/test_vmm_backend_suite.o: $(TEST_CASES)/test_vmm_backend_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-backend-suite)),$(LINK_CFLAGS_vmm-backend-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_vmm_backend_suite.elf: $(TEST_BLD)/test_vmm_backend_suite.o $(LINK_GROUP_vmm-backend-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_vmm-backend-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_vmm-backend-suite) -o $@ $^
 
 $(TEST_BLD)/test_vmm_gate_suite.o: $(TEST_CASES)/test_vmm_gate_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_smp-starting-gate)),$(LINK_CFLAGS_smp-starting-gate),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_vmm_gate_suite.elf: $(TEST_BLD)/test_vmm_gate_suite.o $(LINK_GROUP_smp-starting-gate)
-	$(HOST_CC) $(LINK_LDFLAGS_smp-starting-gate) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_smp-starting-gate) -o $@ $^
 
 $(TEST_BLD)/test_vmm_standalone_suite.o: $(TEST_CASES)/test_vmm_standalone_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_vmm-standalone-suite)),$(LINK_CFLAGS_vmm-standalone-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_vmm_standalone_suite.elf: $(TEST_BLD)/test_vmm_standalone_suite.o $(LINK_GROUP_vmm-standalone-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_vmm-standalone-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_vmm-standalone-suite) -o $@ $^
 
 $(TEST_BLD)/test_waitpid.o: $(TEST_CASES)/test_waitpid.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_waitpid)),$(LINK_CFLAGS_waitpid),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_waitpid.elf: $(TEST_BLD)/test_waitpid.o $(LINK_GROUP_waitpid)
-	$(HOST_CC) $(LINK_LDFLAGS_waitpid) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_waitpid) -o $@ $^
 
 $(TEST_BLD)/test_wm_suite.o: $(TEST_CASES)/test_wm_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-suite)),$(LINK_CFLAGS_wm-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_wm_suite.elf: $(TEST_BLD)/test_wm_suite.o $(LINK_GROUP_wm-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_wm-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-suite) -o $@ $^
 
 $(TEST_BLD)/test_x86_ap_gdt_tss.o: $(TEST_CASES)/test_x86_ap_gdt_tss.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-ap-gdt-tss)),$(LINK_CFLAGS_x86-ap-gdt-tss),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_ap_gdt_tss.elf: $(TEST_BLD)/test_x86_ap_gdt_tss.o $(LINK_GROUP_x86-ap-gdt-tss)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-ap-gdt-tss) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_x86-ap-gdt-tss) -o $@ $^
 
 $(TEST_BLD)/test_x86_aslr_exec.o: $(TEST_CASES)/test_x86_aslr_exec.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-aslr-exec)),$(LINK_CFLAGS_x86-aslr-exec),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_x86_aslr_exec.elf: $(TEST_BLD)/test_x86_aslr_exec.o $(LINK_GROUP_x86-aslr-exec)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-aslr-exec) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_x86-aslr-exec) -o $@ $^
 
 $(TEST_BLD)/test_x86_aslr_mmap.o: $(TEST_CASES)/test_x86_aslr_mmap.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-aslr-mmap)),$(LINK_CFLAGS_x86-aslr-mmap),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_aslr_mmap.elf: $(TEST_BLD)/test_x86_aslr_mmap.o $(LINK_GROUP_x86-aslr-mmap)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-aslr-mmap) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_x86-aslr-mmap) -o $@ $^
 
 $(TEST_BLD)/test_x86_backing_residency.o: $(TEST_CASES)/test_x86_backing_residency.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-backing-residency)),$(LINK_CFLAGS_x86-backing-residency),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_backing_residency.elf: $(TEST_BLD)/test_x86_backing_residency.o $(LINK_GROUP_x86-backing-residency)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-backing-residency) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_x86-backing-residency) -o $@ $^
 
 $(TEST_BLD)/test_x86_madt_parse.o: $(TEST_CASES)/test_x86_madt_parse.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-madt-parse)),$(LINK_CFLAGS_x86-madt-parse),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_madt_parse.elf: $(TEST_BLD)/test_x86_madt_parse.o $(LINK_GROUP_x86-madt-parse)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-madt-parse) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_x86-madt-parse) -o $@ $^
 
 $(TEST_BLD)/test_x86_user_stack.o: $(TEST_CASES)/test_x86_user_stack.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-user-stack)),$(LINK_CFLAGS_x86-user-stack),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_user_stack.elf: $(TEST_BLD)/test_x86_user_stack.o $(LINK_GROUP_x86-user-stack)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-user-stack) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_x86-user-stack) -o $@ $^
 
 $(TEST_BLD)/test_x86_vmm_backend.o: $(TEST_CASES)/test_x86_vmm_backend.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-vmm-backend)),$(LINK_CFLAGS_x86-vmm-backend),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_x86_vmm_backend.elf: $(TEST_BLD)/test_x86_vmm_backend.o $(LINK_GROUP_x86-vmm-backend)
-	$(HOST_CC) $(LINK_LDFLAGS_x86-vmm-backend) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_x86-vmm-backend) -o $@ $^
 
 $(TEST_BLD)/test_xhci_ext_suite.o: $(TEST_CASES)/test_xhci_ext_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-ext-suite)),$(LINK_CFLAGS_xhci-ext-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
 $(TEST_BLD)/test_xhci_ext_suite.elf: $(TEST_BLD)/test_xhci_ext_suite.o $(LINK_GROUP_xhci-ext-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_xhci-ext-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_xhci-ext-suite) -o $@ $^
 
 $(TEST_BLD)/test_xhci_suite.o: $(TEST_CASES)/test_xhci_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_xhci-suite)),$(LINK_CFLAGS_xhci-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_xhci_suite.elf: $(TEST_BLD)/test_xhci_suite.o $(LINK_GROUP_xhci-suite)
-	$(HOST_CC) $(LINK_LDFLAGS_xhci-suite) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_xhci-suite) -o $@ $^

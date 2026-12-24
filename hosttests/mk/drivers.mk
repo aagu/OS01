@@ -1045,3 +1045,115 @@ LINK_GROUP_serial-suite := \
     $(LIBC_OBJS) \
     $(TEST_BLD)/mock_kernel.o
 
+
+# ── OSREF-4: UDM devres + Mock PCI/IRQ/DMA Driver Sandbox (real CONFIG_KERNEL_LOCKDEP=1) ──
+UDM_SANDBOX_CFLAGS := $(HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 -DOS01_UDM_SANDBOX_IRQ=1 \
+    -I$(TEST_MOCK) -I$(TEST_INC) $(LIBC_INC) $(KERNEL_INC) \
+    -include $(TEST_MOCK)/udm_sandbox_runtime.h
+
+$(TEST_BLD)/udm_ld_lockdep.o: $(TESTS_DIR)/kernel/sync/lockdep.c \
+        $(TESTS_DIR)/kernel/include/sync/lockdep.h $(TESTS_DIR)/kernel/include/sync/lockdep_spin.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DCONFIG_KERNEL_LOCKDEP=1 $(KERNEL_INC) -I$(TEST_INC) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_sandbox.o: $(TEST_MOCK)/udm_sandbox.c $(TEST_MOCK)/udm_sandbox.h $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_device_core.o: $(TESTS_DIR)/kernel/device/core.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_device_devres.o: $(TESTS_DIR)/kernel/device/devres.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_device_class.o: $(TESTS_DIR)/kernel/device/class.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_device_pm.o: $(TESTS_DIR)/kernel/device/pm.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_pci_bus.o: $(TESTS_DIR)/kernel/bus/pci/bus.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_pci_core.o: $(TESTS_DIR)/kernel/bus/pci/core.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_pci_bar.o: $(TESTS_DIR)/kernel/bus/pci/bar.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_pci_match.o: $(TESTS_DIR)/kernel/bus/pci/match.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_pci_platform.o: $(TESTS_DIR)/kernel/bus/pci/platform.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_platform_bus.o: $(TESTS_DIR)/kernel/bus/platform/core.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_serial_udm.o: $(TESTS_DIR)/kernel/driver/serial_udm.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_serial_core.o: $(TESTS_DIR)/kernel/driver/serial_core.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_xhci.o: $(TESTS_DIR)/kernel/driver/xhci.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_xhci_dma.o: $(TESTS_DIR)/kernel/driver/xhci_dma.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_xhci_pci.o: $(TESTS_DIR)/kernel/driver/xhci_pci.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_xhci_hub.o: $(TESTS_DIR)/kernel/driver/xhci_hub.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/udm_ld_xhci_hid_desc.o: $(TESTS_DIR)/kernel/driver/xhci_hid_desc.c $(TEST_MOCK)/udm_sandbox_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_devres-lockdep = $(UDM_SANDBOX_CFLAGS)
+LINK_GROUP_devres-lockdep := \
+    $(TEST_BLD)/udm_ld_lockdep.o \
+    $(TEST_BLD)/udm_ld_sandbox.o \
+    $(TEST_BLD)/udm_ld_device_core.o \
+    $(TEST_BLD)/udm_ld_device_devres.o \
+    $(TEST_BLD)/udm_ld_device_pm.o
+
+LINK_CFLAGS_udm-driver-sandbox = $(UDM_SANDBOX_CFLAGS)
+LINK_GROUP_udm-driver-sandbox := \
+    $(TEST_BLD)/udm_ld_lockdep.o \
+    $(TEST_BLD)/udm_ld_sandbox.o \
+    $(TEST_BLD)/udm_ld_device_core.o \
+    $(TEST_BLD)/udm_ld_device_devres.o \
+    $(TEST_BLD)/udm_ld_device_class.o \
+    $(TEST_BLD)/udm_ld_device_pm.o \
+    $(TEST_BLD)/udm_ld_pci_bus.o \
+    $(TEST_BLD)/udm_ld_pci_core.o \
+    $(TEST_BLD)/udm_ld_pci_bar.o \
+    $(TEST_BLD)/udm_ld_pci_match.o \
+    $(TEST_BLD)/udm_ld_pci_platform.o \
+    $(TEST_BLD)/udm_ld_platform_bus.o \
+    $(TEST_BLD)/udm_ld_serial_udm.o \
+    $(TEST_BLD)/udm_ld_serial_core.o \
+    $(TEST_BLD)/udm_ld_xhci.o \
+    $(TEST_BLD)/udm_ld_xhci_dma.o \
+    $(TEST_BLD)/udm_ld_xhci_pci.o \
+    $(TEST_BLD)/udm_ld_xhci_hub.o \
+    $(TEST_BLD)/udm_ld_xhci_hid_desc.o

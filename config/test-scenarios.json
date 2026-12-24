@@ -11490,6 +11490,62 @@
       }
     },
     {
+      "id": "drivers.udm.devres",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "device_model",
+      "trigger": "host runner invokes test_devres.elf",
+      "assertions": [
+        "devm_kmalloc/devm_kzalloc/devm_kfree, devm_add_action/devm_add_action_or_reset/devm_remove_action, and devm_request_irq/devm_free_irq unwind in strict LIFO order on probe failure, device_unbind_driver, and device_hot_unplug",
+        "re-entrant release callbacks and subtree hot-unplug execute without deadlock or double-free",
+        "CONFIG_KERNEL_LOCKDEP=1 is genuinely active and records zero violations across devres, registry lock, and synthetic IRQ contexts"
+      ],
+      "failure_modes": [
+        "devres leaks memory or IRQ registrations on probe failure or hot-unplug",
+        "devres_lock nests with s_registry_lock or triggers lockdep violations",
+        "devm_add_action_or_reset fails to invoke cleanup on metadata OOM"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_devres.c",
+        "selector": "test_devres",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering OSREF-4 UDM devres LIFO resource management under real CONFIG_KERNEL_LOCKDEP=1"
+      }
+    },
+    {
+      "id": "drivers.udm.driver_sandbox",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "device_model",
+      "trigger": "host runner invokes test_udm_driver_sandbox.elf",
+      "assertions": [
+        "architecture-neutral UDM Mock PCI/IRQ/DMA sandbox drives synthetic and real production drivers (serial_udm, xhci_pci) through probe, IRQ firing, OOM rollback sweep, and hot-unplug with zero leaks",
+        "xhci_pci DEVICE_UNSAFE quarantine preserves DMA/controller retention when hardware fails to halt",
+        "all sandbox lifecycles pass under real CONFIG_KERNEL_LOCKDEP=1 and HOST_SANITIZE=1 (ASan/UBSan)"
+      ],
+      "failure_modes": [
+        "OOM during multi-resource PCI probe leaks heap, DMA pages, or GSI/MSI handlers",
+        "xhci_pci frees live controller state during DEVICE_UNSAFE quarantine",
+        "driver sandbox triggers ASan/UBSan or lockdep violations"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_udm_driver_sandbox.c",
+        "selector": "test_udm_driver_sandbox",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test covering OSREF-4 UDM Mock PCI/IRQ/DMA driver sandbox with real serial_udm and xhci_pci drivers"
+      }
+    },
+    {
       "id": "monitor.thermal.aarch64_dtb",
       "owner": "host",
       "component": "monitor",

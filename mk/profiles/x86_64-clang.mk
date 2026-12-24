@@ -127,7 +127,7 @@ UEFI_BUILD_DIR := $(BUILD_DIR)/uefi
 UEFI_RUNTIME_DIR := $(BUILD_DIR)/uefi-runtime
 # Host unit tests are an OS01 build: every test object/binary lives under
 # the profile's host-test dir (hosttests/Makefile includes this profile).
-HOST_TEST_BUILD_DIR := $(BUILD_DIR)/host-test
+HOST_TEST_BUILD_DIR := $(BUILD_DIR)/host-test$(if $(filter 1,$(HOST_SANITIZE)),-san)
 
 # Staging roots: component installs write ONLY their private staging tree
 # (INSTALL_ROOT), never the final sysroot. The single writer of the sysroot
