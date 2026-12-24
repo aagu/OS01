@@ -2,7 +2,7 @@
 #include <log/log.h>
 #include <errno.h>
 
-#ifndef UACPI_BAREBONES_MODE
+#if !defined(UACPI_BAREBONES_MODE) && !defined(UACPI_REDUCED_HARDWARE)
 
 #include <uacpi/sleep.h>
 #include <uacpi/status.h>
@@ -39,7 +39,7 @@ int acpi_power_reboot(void)
     return 0;
 }
 
-#else /* UACPI_BAREBONES_MODE */
+#else /* UACPI_BAREBONES_MODE || UACPI_REDUCED_HARDWARE */
 
 int acpi_power_off(void)
 {
@@ -51,4 +51,4 @@ int acpi_power_reboot(void)
     return -ENOTSUP;
 }
 
-#endif /* !UACPI_BAREBONES_MODE */
+#endif /* !UACPI_BAREBONES_MODE && !UACPI_REDUCED_HARDWARE */

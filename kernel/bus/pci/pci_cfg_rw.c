@@ -17,6 +17,12 @@ static int pci_raw_validate(uint16_t segment, uint8_t slot, uint8_t fn,
     if (width == 4U && (offset & 3U) != 0U)
         return -EINVAL;
 
+#ifdef __aarch64__
+    /* AArch64 uses MCFG ECAM (4 KiB config space across any valid segment). */
+    (void)segment;
+    if (offset > (uint16_t)(4096U - width))
+        return -ENOTSUP;
+#else
     /*
      * Legacy CF8/CFC path supports segment 0 and offsets 0..255.
      * Extended config space (offset >= 0x100) or non-zero segments
@@ -24,6 +30,7 @@ static int pci_raw_validate(uint16_t segment, uint8_t slot, uint8_t fn,
      */
     if (segment != 0U || offset > (uint16_t)(256U - width))
         return -ENOTSUP;
+#endif
 
     return 0;
 }

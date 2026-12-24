@@ -15,6 +15,29 @@
 
 typedef void (*arch_acpi_irq_trampoline_t)(void *slot);
 
+#define ACPI_CRS_MAX_IRQS  8U
+#define ACPI_CRS_MAX_MMIOS 8U
+
+struct acpi_crs_irq {
+    uint32_t gsi;
+    uint8_t  trigger_mode; /* 0 = level, 1 = edge */
+    uint8_t  polarity;     /* 0 = active-high, 1 = active-low, 2 = active-both */
+    bool     shareable;
+};
+
+struct acpi_crs_mmio {
+    uint64_t base;
+    uint64_t length;
+    bool     writable;
+};
+
+struct acpi_crs_resources {
+    struct acpi_crs_irq  irqs[ACPI_CRS_MAX_IRQS];
+    uint32_t             irq_count;
+    struct acpi_crs_mmio mmios[ACPI_CRS_MAX_MMIOS];
+    uint32_t             mmio_count;
+};
+
 /* Arch-specific OSL hooks implemented in kernel/arch/<arch>/acpi/acpi_arch.c. */
 uint64_t arch_acpi_get_rsdp(void);
 void    *arch_acpi_map(uint64_t phys_addr, size_t len);
@@ -60,6 +83,13 @@ int acpi_prt_route_gsi(uint16_t domain, uint8_t bus, uint8_t slot,
                        uint8_t pin, uint32_t *out_gsi);
 
 /*
+ * Query ACPI _CRS resources (Extended IRQ / IRQ and MMIO ranges) for the first
+ * device matching _HID or _CID `hid`. Returns 0 on match, negative errno otherwise.
+ */
+int acpi_crs_find_by_hid(const char *hid, struct acpi_crs_resources *out);
+int acpi_crs_probe_summary(void);
+
+/*
  * Power management via uACPI (_S5 sleep state / FADT reset register).
  * On success these do not return; negative errno means caller should fall back.
  */
@@ -84,6 +114,16 @@ static inline int acpi_prt_route_gsi(uint16_t domain, uint8_t bus, uint8_t slot,
     (void)out_gsi;
     return -95; /* -ENOTSUP */
 }
+
+static inline int acpi_crs_find_by_hid(const char *hid,
+                                       struct acpi_crs_resources *out)
+{
+    (void)hid;
+    (void)out;
+    return -95; /* -ENOTSUP */
+}
+
+static inline int acpi_crs_probe_summary(void) { return 0; }
 
 static inline int acpi_power_off(void)    { return -95; /* -ENOTSUP */ }
 static inline int acpi_power_reboot(void) { return -95; /* -ENOTSUP */ }

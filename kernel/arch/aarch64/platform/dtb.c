@@ -311,7 +311,7 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
      * the "fully zeroed before filling" guarantee. */
     for (uint32_t i = 0; i < sizeof(platform); ++i)
         ((volatile uint8_t *)&platform)[i] = 0;
-    platform.topology.conduit = PSCI_CONDUIT_SMC;
+    platform.topology.conduit = acpi->psci_use_hvc ? PSCI_CONDUIT_HVC : PSCI_CONDUIT_SMC;
     platform.topology.psci_compatible = true;
     platform.topology.mpidr = mpidr_buf;
     platform.topology.mpidr_capacity = acpi->cpu_count;
@@ -345,6 +345,27 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     platform.pl011_base = acpi->spcr_base;
     platform.cntp_ppi = (acpi->cntp_ppi >= 16u && acpi->cntp_ppi < 32u)
         ? acpi->cntp_ppi : 30u;
+
+    /* QEMU virt booted with -M virt,acpi=on exposes PL011 @ 0x09000000,
+     * GICD @ 0x08000000, HVC PSCI conduit, and 32 virtio-mmio slots at
+     * 0x0a000000 + i * 0x200 (GIC SPI 48 + i). Populate these descriptors
+     * so early rootfs virtio-blk and PL011 IRQ work before AML _CRS runs. */
+    const bool is_qemu_virt_acpi =
+        (acpi->spcr_iface == AARCH64_ACPI_SPCR_IFACE_PL011 &&
+         acpi->gicd_base == UINT64_C(0x08000000) &&
+         acpi->spcr_base == UINT64_C(0x09000000));
+    if (is_qemu_virt_acpi) {
+        platform.qemu_virt = true;
+        platform.pl011_spi = 33u;
+        platform.virtio_mmio_count = AARCH64_VIRTIO_MMIO_MAX;
+        for (uint32_t i = 0u; i < AARCH64_VIRTIO_MMIO_MAX; ++i) {
+            platform.virtio_mmio[i].base =
+                UINT64_C(0x0a000000) + (uint64_t)i * UINT64_C(0x200);
+            platform.virtio_mmio[i].spi = 48u + i;
+            platform.virtio_mmio[i].trigger = 1u; /* rising-edge */
+            platform.virtio_mmio[i].dma_coherent = true;
+        }
+    }
 
     if (platform.topology.cpu_count == 0 || platform.gicd_base == 0)
         dtb_fatal("ACPI missing CPUs or GICD");
@@ -453,6 +474,27 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
             }
         }
         acpi_populate_pcie_ranges(handoff, ext_base);
+        if (is_qemu_virt_acpi) {
+            for (uint32_t r = 0u; r < out_count; ++r) {
+                struct aarch64_pcie_root_desc *root = &s_pcie_topology.roots[r];
+                if (root->range_count == 0u &&
+                    root->reg_cpu_base == UINT64_C(0x4010000000)) {
+                    root->ranges[0].space = PCI_SPACE_MMIO32;
+                    root->ranges[0].prefetchable = false;
+                    root->ranges[0].mapped = false;
+                    root->ranges[0].pci_base = UINT64_C(0x10000000);
+                    root->ranges[0].cpu_base = UINT64_C(0x10000000);
+                    root->ranges[0].size = UINT64_C(0x2eff0000);
+                    root->ranges[1].space = PCI_SPACE_MMIO64;
+                    root->ranges[1].prefetchable = true;
+                    root->ranges[1].mapped = false;
+                    root->ranges[1].pci_base = UINT64_C(0x8000000000);
+                    root->ranges[1].cpu_base = UINT64_C(0x8000000000);
+                    root->ranges[1].size = UINT64_C(0x8000000000);
+                    root->range_count = 2u;
+                }
+            }
+        }
     }
 
     kfree(acpi);

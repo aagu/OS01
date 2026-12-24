@@ -1,15 +1,15 @@
-# ── uACPI 7.0.0 kernel integration (AML-1) ────────────────────
+# ── uACPI 7.0.0 kernel integration (AML-1/2/3) ──────────────────
 # Included by kernel/Makefile. Pins thirdpart/uacpi via thirdpart/uacpi.manifest
 # and exposes:
 #   OS01_HAS_AML          (default 1; set 0 to strip uACPI and fall back to stubs)
-#   OS01_UACPI_BAREBONES  (per-arch; AML-1 defaults to 1 on both x86_64 and aarch64)
+#   OS01_UACPI_BAREBONES  (default 0 on both x86_64 and aarch64 as of AML-3)
 
 OS01_ROOT ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 include $(OS01_ROOT)/thirdpart/uacpi.manifest
 
 OS01_HAS_AML ?= 1
-# AML-2: full uACPI 7.0.0 on x86_64, barebones on aarch64 until AML-3.
-OS01_UACPI_BAREBONES ?= $(if $(filter aarch64%,$(ARCH)$(TARGET_TRIPLE)),1,0)
+# AML-3: full uACPI 7.0.0 on both x86_64 and aarch64 (with UACPI_REDUCED_HARDWARE on aarch64).
+OS01_UACPI_BAREBONES ?= 0
 
 UACPI_SRC_DIR := $(OS01_ROOT)/$(UACPI_SOURCE)/source
 UACPI_INC_DIR := $(OS01_ROOT)/$(UACPI_SOURCE)/include
@@ -46,6 +46,8 @@ ifneq ($(OS01_HAS_AML),0)
 ALL_CFLAGS += -I$(UACPI_INC_DIR) -I$(UACPI_CFG_DIR) -DUACPI_OVERRIDE_CONFIG
 ifneq ($(OS01_UACPI_BAREBONES),0)
 ALL_CFLAGS += -DUACPI_BAREBONES_MODE
+else ifneq ($(filter aarch64%,$(ARCH)$(TARGET_TRIPLE)),)
+ALL_CFLAGS += -DUACPI_REDUCED_HARDWARE
 endif
 
 KERNEL_OBJECTS += $(UACPI_OBJECTS)
