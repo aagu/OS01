@@ -40,7 +40,10 @@
 #define VIRTIO_BLK_QUEUE_SIZE    64u
 #define VIRTIO_BLK_SECTOR        512u
 #define VIRTIO_BLK_POLL_LIMIT    100000000u
+#define VIRTIO_BLK_TIMEOUT_NS    5000000000ULL
 #define VIRTIO_BLK_MAX_SECTORS   64u
+
+__attribute__((weak)) uint64_t arch_clocksource_read_ns(void) { return 0; }
 
 struct virtio_blk_dev {
     struct virtio_mmio_dev *mmio;    // borrowed from UDM MMIO adapter
@@ -130,10 +133,18 @@ static int virtio_blk_transfer(struct virtio_blk_dev *d, uint32_t type,
     virtio_mmio_queue_notify(d->mmio, 0);
 
     volatile struct vring_used *used = (volatile void *)d->ring.used;
+    uint64_t start_ns = arch_clocksource_read_ns();
     uint32_t spins = 0;
     while (__atomic_load_n(&used->idx, __ATOMIC_ACQUIRE) ==
            (uint16_t)(d->ring.last_used_idx)) {
-        if (++spins > VIRTIO_BLK_POLL_LIMIT) {
+        bool timed_out;
+        if (start_ns != 0) {
+            uint64_t now_ns = arch_clocksource_read_ns();
+            timed_out = (now_ns > start_ns && (now_ns - start_ns) >= VIRTIO_BLK_TIMEOUT_NS);
+        } else {
+            timed_out = (++spins > VIRTIO_BLK_POLL_LIMIT);
+        }
+        if (timed_out) {
             log_err("virtio-blk: TIMEOUT avail.idx=%u used.idx=%u "
                     "last=%u chain=%u data_pa=%lx intstatus=%x\n",
                     (unsigned)avail->idx, (unsigned)used->idx,
