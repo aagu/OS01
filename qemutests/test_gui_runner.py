@@ -1026,7 +1026,7 @@ class FakeProcessSession:
             return
 
         # Direct background command: /bin/test_gui_fault --hold &
-        if "/bin/test_gui_fault --hold" in cmd_str and not re.search(r"printf '__EXIT_", cmd_str):
+        if "/bin/test_gui_fault --hold" in cmd_str and not re.search(r"printf '__EXIT_|echo __EXIT_", cmd_str):
             self._text += f"{cmd_str}\n"
             if not self.hold_fail_acquire:
                 self.active_hold_pid = self.next_pid
@@ -1037,7 +1037,7 @@ class FakeProcessSession:
             return
 
         # Direct kill without exit code
-        if "kill" in cmd_str and not re.search(r"printf '__EXIT_", cmd_str):
+        if "kill" in cmd_str and not re.search(r"printf '__EXIT_|echo __EXIT_", cmd_str):
             m_kill = re.search(r"kill(?: -9)? (\d+)", cmd_str)
             if m_kill:
                 kpid = int(m_kill.group(1))
@@ -1048,7 +1048,7 @@ class FakeProcessSession:
             return
 
         # Direct /bin/test_lvgl --wait
-        if "/bin/test_lvgl --wait" in cmd_str and not re.search(r"printf '__EXIT_", cmd_str):
+        if "/bin/test_lvgl --wait" in cmd_str and not re.search(r"printf '__EXIT_|echo __EXIT_", cmd_str):
             self._text += f"{cmd_str}\n"
             if self.qmp:
                 self.qmp.current_surface = FakeSurface(1024, 768, b"\x18\x18\x25" * (1024 * 768))
@@ -1059,11 +1059,15 @@ class FakeProcessSession:
             return
 
         # 2. General command with exit code:
-        # [<cmd>\n]printf '__EXIT_%s_%d__\n' <nonce> $?
-        m_cmd = re.search(r"^(.*?)(?:\n|^)printf '__EXIT_%s_%d__\\n' (\w+) \$\?", cmd_str, re.DOTALL)
+        # [<cmd>\n]printf '__EXIT_%s_%d__\n' <nonce> $?  OR  <cmd>[; ] echo __EXIT_<nonce>_$?__
+        m_cmd = re.search(
+            r"^(.*?)(?:(?:\n|^)printf '__EXIT_%s_%d__\\n' (\w+) \$\?|(?:;\s*|\s+)echo __EXIT_(\w+)_\$\?__)",
+            cmd_str,
+            re.DOTALL,
+        )
         if m_cmd:
             body = m_cmd.group(1).strip()
-            nonce = m_cmd.group(2)
+            nonce = m_cmd.group(2) or m_cmd.group(3)
             self._text += f"{body}\n"
 
             # Parse command

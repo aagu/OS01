@@ -1734,12 +1734,15 @@ class GuiInputScenarios:
 
         The exit marker is printed by the shell itself, so the status is
         the shell's own answer and not the runner's guess.  The echoed
-        command never matches the marker (it carries the ``%d``), so a
-        command echo can never fake a result.
+        command never matches the marker (it carries ``$?``), so a
+        command echo can never fake a result.  Using a single unquoted
+        line avoids leaving BusyBox ash at a ``>`` continuation prompt
+        if a kernel log line interleaves with the PTY echo.
         """
         timeout = self.timing.shell if timeout <= 0 else timeout
         nonce = f"S{self.smp}_{time.time_ns()}"
-        full = f"{cmd}\nprintf '__EXIT_%s_%d__\\n' {nonce} $?\n".encode()
+        sep = " " if cmd.rstrip().endswith("&") else "; "
+        full = f"{cmd}{sep}echo __EXIT_{nonce}_$?__\n".encode()
         offset = len(self.session.text)
         self.session.send(full)
 

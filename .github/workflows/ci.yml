@@ -517,7 +517,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [gui, term, boot, core]
+        group: [gui, gui-desktop, term, boot, core]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -581,8 +581,24 @@ jobs:
               fi
             fi
           }
-          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui-all ) || true
+          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui ) || true
           make -j"$(nproc)" test-qemu SUITE=wm-all
+
+      - name: x86 guest nightly suites (GUI desktop)
+        if: matrix.group == 'gui-desktop'
+        run: |
+          tolerant_suite() {
+            echo "== tolerant: $* =="
+            if ! "$@"; then
+              echo "::warning::tolerant suite '$*' failed once — retrying (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+              sleep 10
+              if ! "$@"; then
+                echo "::warning::tolerant suite '$*' failed twice — swallowed by tolerant gate (record in flake ledger via make test-flake-report MERGE=<downloaded fragment>)"
+                true
+              fi
+            fi
+          }
+          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui-desktop ) || true
 
       - name: x86 guest nightly suites (terminal/USB)
         if: matrix.group == 'term'
