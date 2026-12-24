@@ -1219,6 +1219,10 @@ $(TEST_BLD)/uacpi_full_prt.o: $(TESTS_DIR)/kernel/acpi/acpi_prt.c $(TESTS_DIR)/k
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UACPI_FULL_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/uacpi_full_crs.o: $(TESTS_DIR)/kernel/acpi/acpi_crs.c $(TESTS_DIR)/kernel/include/acpi/acpi_core.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UACPI_FULL_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/uacpi_full_pci_cfg_rw.o: $(TESTS_DIR)/kernel/bus/pci/pci_cfg_rw.c $(TESTS_DIR)/kernel/include/bus/pci/pci_cfg_rw.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -include $(TEST_MOCK)/test_platform.h \
@@ -1229,4 +1233,25 @@ LINK_GROUP_uacpi-aml-eval := \
 	$(UACPI_FULL_OBJS) \
 	$(TEST_BLD)/uacpi_bb_iova.o \
 	$(TEST_BLD)/uacpi_full_prt.o \
+	$(TEST_BLD)/uacpi_full_crs.o \
 	$(TEST_BLD)/uacpi_full_pci_cfg_rw.o
+
+# ── AArch64 UEFI ACPI handoff packing host test (AML-3) ─────────────────────
+AARCH64_ACPI_HANDOFF_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
+	-DAARCH64_BOOT_BLOCK_BASE=0x40000000 -Wno-unused-function \
+	$(KERNEL_INC) $(LIBC_INC)
+
+$(TEST_BLD)/a64_handoff_acpi_early.o: $(TESTS_DIR)/boot/uefi/arch/aarch64/acpi_early.c \
+		$(TESTS_DIR)/shared/include/arch/aarch64/acpi.h $(TESTS_DIR)/boot/uefi/arch/aarch64/loader.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_ACPI_HANDOFF_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/a64_handoff_acpi_parse.o: $(TESTS_DIR)/shared/src/acpi_parse.c \
+		$(TESTS_DIR)/shared/include/arch/aarch64/acpi.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(AARCH64_ACPI_HANDOFF_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_aarch64-acpi-handoff = $(AARCH64_ACPI_HANDOFF_CFLAGS)
+LINK_GROUP_aarch64-acpi-handoff := \
+	$(TEST_BLD)/a64_handoff_acpi_early.o \
+	$(TEST_BLD)/a64_handoff_acpi_parse.o

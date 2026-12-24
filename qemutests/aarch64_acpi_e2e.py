@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+# @os01-test
+# id: aarch64-acpi-e2e
+# layer: qemu_e2e
+# subsystem: drivers
+# timing: strict
+# tier: nightly
+# scenarios: acpi.aarch64.e2e
+"""End-to-end QEMU aarch64 virt,acpi=on SMP=2 verification for OS01 uACPI 7.0.0 (AML-3).
+
+Boots an OS01 aarch64 UEFI disk image on QEMU ``-M virt,acpi=on,gic-version=3``
+with 2 vCPUs and 64 MiB padded AAVMF/QEMU_EFI.fd, and verifies:
+  1. UEFI ``acpi_early.c`` packs FACP + DSDT + SSDTs (``aml=1``).
+  2. Kernel initializes uACPI 7.0.0 in ``HW_REDUCED_ACPI`` mode without
+     synchronous exceptions, lockdep violations, or kernel panics.
+  3. ACPI ``_PRT`` PCIe routing and ``_CRS`` resource summaries are logged.
+  4. Optional ``--poweroff`` check sends ``poweroff`` over serial once the
+     shell prompt is ready and asserts clean PSCI SYSTEM_OFF VM exit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REQUIRED_MARKERS = (
+    "aml=1",
+    "acpi: uACPI HW_REDUCED_ACPI namespace initialized",
+    "acpi: _PRT summary routed=",
+    "acpi: _CRS summary devices=",
+)
+
+SHELL_READY_MARKERS = (
+    "Enter 'help' for a list of built-in commands.",
+    "\n# ",
+)
+
+FATAL_MARKERS = (
+    "Kernel panic",
+    "PANIC",
+    "LOCKDEP VIOLATION",
+    "Assertion failed",
+    "unhandled exception",
+    "Synchronous Exception",
+    "ESR_EL1=",
+    "acpi: uacpi_initialize failed",
+    "acpi: uacpi_namespace_load failed",
+)
+
+
+def default_firmware_path() -> str:
+    for candidate in (
+        "build/aarch64-clang/firmware/QEMU_EFI.fd",
+        "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd",
+        "/usr/share/AAVMF/AAVMF_CODE.fd",
+    ):
+        if Path(candidate).is_file():
+            return candidate
+    return "build/aarch64-clang/firmware/QEMU_EFI.fd"
+
+
+def ensure_padded_pflash(fw_path: str, tmpdir: str) -> str:
+    p = Path(fw_path)
+    if p.is_file() and p.stat().st_size == 64 * 1024 * 1024:
+        return fw_path
+    padded = Path(tmpdir) / "QEMU_EFI_64m.fd"
+    shutil.copyfile(p, padded)
+    with open(padded, "r+b") as f:
+        f.truncate(64 * 1024 * 1024)
+    return str(padded)
+
+
+def build_qemu_cmd(args: argparse.Namespace, fw_path: str) -> list[str]:
+    return [
+        args.qemu,
+        "-M", f"virt,acpi=on,gic-version={args.gic_version}",
+        "-cpu", "cortex-a53",
+        "-smp", str(args.smp),
+        "-m", str(args.memory),
+        "-nographic",
+        "-serial", "stdio",
+        "-monitor", "none",
+        "-no-reboot",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={fw_path}",
+        "-global", "virtio-mmio.force-legacy=false",
+        "-drive", f"file={args.image},format=raw,if=none,id=hd0,snapshot=on",
+        "-device", "virtio-blk-device,drive=hd0",
+        "-device", "virtio-rng-device",
+    ]
+
+
+def check_transcript(text: str) -> list[str]:
+    norm = text.replace("\r", "")
+    errors: list[str] = []
+    for bad in FATAL_MARKERS:
+        if bad in norm:
+            errors.append(f"fatal marker detected: {bad!r}")
+    for marker in REQUIRED_MARKERS:
+        if marker not in norm:
+            errors.append(f"missing required marker: {marker!r}")
+    return errors
+
+
+def run_e2e(args: argparse.Namespace) -> int:
+    with tempfile.TemporaryDirectory(prefix="os01-a64-acpi-") as tmpdir:
+        fw_path = ensure_padded_pflash(args.firmware, tmpdir)
+        cmd = build_qemu_cmd(args, fw_path)
+        print(f"[aarch64-acpi-e2e] launching: {' '.join(cmd)}")
+
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        os.set_blocking(fd, False)
+
+        buf = bytearray()
+        deadline = time.monotonic() + float(args.timeout)
+        poweroff_sent = False
+        boot_ok = False
+
+        try:
+            while time.monotonic() < deadline:
+                rlist, _, _ = select.select([fd], [], [], 0.25)
+                if rlist:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except BlockingIOError:
+                        chunk = b""
+                    if chunk:
+                        buf.extend(chunk)
+                    elif proc.poll() is not None:
+                        break
+
+                text = buf.decode("utf-8", errors="replace").replace("\r", "")
+                for bad in FATAL_MARKERS:
+                    if bad in text:
+                        print(f"[aarch64-acpi-e2e] FAIL: fatal marker {bad!r}", file=sys.stderr)
+                        break
+                else:
+                    if all(m in text for m in REQUIRED_MARKERS):
+                        boot_ok = True
+                        if not args.poweroff:
+                            break
+                        if not poweroff_sent and any(m in text for m in SHELL_READY_MARKERS):
+                            assert proc.stdin is not None
+                            proc.stdin.write(b"poweroff\n")
+                            proc.stdin.flush()
+                            poweroff_sent = True
+                    if proc.poll() is not None:
+                        break
+                    continue
+                break
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+    text = buf.decode("utf-8", errors="replace")
+    if args.log_file:
+        Path(args.log_file).write_text(text, encoding="utf-8")
+
+    errors = check_transcript(text)
+    if args.poweroff:
+        if not poweroff_sent:
+            errors.append("shell prompt never appeared for poweroff check")
+        elif proc.returncode != 0:
+            errors.append(f"poweroff exited with code {proc.returncode} (expected 0)")
+
+    if errors or not boot_ok:
+        for err in errors:
+            print(f"[aarch64-acpi-e2e] FAIL: {err}", file=sys.stderr)
+        tail = "\n".join(text.replace("\r", "").splitlines()[-40:])
+        print(f"[aarch64-acpi-e2e] serial tail:\n{tail}", file=sys.stderr)
+        return 1
+
+    print("[aarch64-acpi-e2e] PASS: UEFI aml=1, HW_REDUCED_ACPI namespace, _PRT, and _CRS verified")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--qemu", default=shutil.which("qemu-system-aarch64") or "qemu-system-aarch64")
+    ap.add_argument("--firmware", default=default_firmware_path())
+    ap.add_argument("--image", default="build/aarch64-clang/image/disk.img")
+    ap.add_argument("--gic-version", default="3")
+    ap.add_argument("--smp", type=int, default=2)
+    ap.add_argument("--memory", type=int, default=512)
+    ap.add_argument("--timeout", type=int, default=60)
+    ap.add_argument("--poweroff", action="store_true",
+                    help="Also send 'poweroff' at the shell prompt and verify clean VM exit")
+    ap.add_argument("--log-file", default="")
+    args = ap.parse_args()
+
+    if not Path(args.firmware).is_file():
+        print(f"[aarch64-acpi-e2e] FAIL: firmware not found: {args.firmware}", file=sys.stderr)
+        return 2
+    if not Path(args.image).is_file():
+        print(f"[aarch64-acpi-e2e] FAIL: disk image not found: {args.image}", file=sys.stderr)
+        return 2
+
+    return run_e2e(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

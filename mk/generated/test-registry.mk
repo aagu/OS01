@@ -2,6 +2,7 @@
 HOST_TEST_INVENTORY :=
 TEST_BINS :=
 TEST_EXIT_STATUS_BINS :=
+HOST_TEST_INVENTORY += test_aarch64_acpi_handoff:drivers:protocol-or-legacy
 HOST_TEST_INVENTORY += test_aarch64_aslr:memory:protocol-or-legacy
 HOST_TEST_INVENTORY += test_aarch64_backend_4k:memory:protocol-or-legacy
 HOST_TEST_INVENTORY += test_aarch64_backing_invalidation:memory:protocol-or-legacy
@@ -227,6 +228,7 @@ HOST_TEST_INVENTORY += test_x86_user_stack:memory:protocol-or-legacy
 HOST_TEST_INVENTORY += test_x86_vmm_backend:memory:protocol-or-legacy
 HOST_TEST_INVENTORY += test_xhci_ext_suite:drivers:protocol-or-legacy
 HOST_TEST_INVENTORY += test_xhci_suite:drivers:protocol-or-legacy
+TEST_BINS += $(TEST_BLD)/test_aarch64_acpi_handoff.elf
 TEST_BINS += $(TEST_BLD)/test_aarch64_aslr.elf
 TEST_BINS += $(TEST_BLD)/test_aarch64_backend_4k.elf
 TEST_BINS += $(TEST_BLD)/test_aarch64_backing_invalidation.elf

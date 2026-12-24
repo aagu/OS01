@@ -13054,6 +13054,54 @@
         "action": "unique",
         "reason": "Primary QEMU x86_64 q35 SMP=2 end-to-end verification for AML-2 uACPI full mode"
       }
+    },
+    {
+      "id": "acpi.aarch64.handoff",
+      "owner": "host",
+      "component": "acpi",
+      "behavior": "aarch64_uefi_handoff_pack",
+      "trigger": "test_aarch64_acpi_handoff invokes aarch64_acpi_early_pack() and aarch64_acpi_parse() on synthetic RSDP/XSDT/FACP/DSDT/SSDT/PSDT tables",
+      "assertions": [
+        "test_aarch64_acpi_handoff verifies HW_REDUCED_ACPI FACP+DSDT+SSDT/PSDT relocation, X_DSDT/DSDT patching, FIRMWARE_CTRL zeroing, 3-level checksums, short/non-reduced static degradation, and >32 table truncation flag"
+      ],
+      "failure_modes": [
+        "Corrupted ACPI checksums, DSDT misplacement in XSDT, OOB FADT field read, or silent truncation without flag"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_acpi_handoff.c",
+        "selector": "test_aarch64_acpi_handoff",
+        "evidence": "PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host verification for AML-3 AArch64 UEFI ACPI handoff packing"
+      }
+    },
+    {
+      "id": "acpi.aarch64.e2e",
+      "owner": "qemu_e2e",
+      "component": "acpi",
+      "behavior": "aarch64_virt_acpi_aml",
+      "trigger": "qemutests/aarch64_acpi_e2e.py boots aarch64 UEFI disk image on QEMU virt,acpi=on,gic-version=3 SMP=2",
+      "assertions": [
+        "aarch64_acpi_e2e verifies UEFI aml=1 handoff, uACPI 7.0.0 HW_REDUCED_ACPI namespace init, _PRT PCIe routing summary, _CRS resource summary, and zero synchronous exceptions or panics"
+      ],
+      "failure_modes": [
+        "UEFI ACPI handoff failure, AArch64 unaligned Device-memory fault, uACPI HW_REDUCED_ACPI init failure, or _PRT/_CRS evaluation error"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/aarch64_acpi_e2e.py",
+        "selector": "aarch64-acpi-e2e",
+        "evidence": "PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU aarch64 virt,acpi=on SMP=2 end-to-end verification for AML-3"
+      }
     }
   ]
 }
