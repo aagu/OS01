@@ -124,6 +124,9 @@ int acpi_aml_init_full(void)
 
     acpi_aml_probe_prt_summary();
     (void)acpi_crs_probe_summary();
+#ifndef UACPI_REDUCED_HARDWARE
+    (void)acpi_events_init();
+#endif
     return 0;
 }
 

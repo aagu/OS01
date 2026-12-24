@@ -14,6 +14,8 @@
  */
 
 typedef void (*arch_acpi_irq_trampoline_t)(void *slot);
+typedef int (*acpi_ec_init_hook_t)(void);
+typedef bool (*acpi_osi_policy_hook_t)(const char *name, bool default_supported);
 
 #define ACPI_CRS_MAX_IRQS  8U
 #define ACPI_CRS_MAX_MMIOS 8U
@@ -51,8 +53,8 @@ int arch_acpi_io_write16(uint16_t port, uint16_t value);
 int arch_acpi_io_write32(uint16_t port, uint32_t value);
 
 int arch_acpi_irq_install(uint32_t gsi, arch_acpi_irq_trampoline_t trampoline,
-                          void *slot);
-int arch_acpi_irq_uninstall(uint32_t gsi);
+                          void *slot, void **out_handle);
+int arch_acpi_irq_uninstall(uint32_t gsi, void *handle);
 
 void aarch64_acpi_set_rsdp(uint64_t rsdp_phys);
 
@@ -96,6 +98,15 @@ int acpi_crs_probe_summary(void);
 int acpi_power_off(void);
 int acpi_power_reboot(void);
 
+/*
+ * Stage 3 (AML-4): fixed event handlers (power button -> deferred S5 on
+ * ACPI_WQ_NOTIFY), optional EC init hook, _OSI policy hook, and GPE finalization.
+ */
+int      acpi_events_init(void);
+uint64_t acpi_events_power_button_count(void);
+int      acpi_ec_register_hook(acpi_ec_init_hook_t hook);
+int      acpi_osi_set_policy_hook(acpi_osi_policy_hook_t hook);
+
 #else /* !OS01_HAS_AML */
 
 static inline int  acpi_aml_init_early(void)      { return -95; /* -ENOTSUP */ }
@@ -127,6 +138,19 @@ static inline int acpi_crs_probe_summary(void) { return 0; }
 
 static inline int acpi_power_off(void)    { return -95; /* -ENOTSUP */ }
 static inline int acpi_power_reboot(void) { return -95; /* -ENOTSUP */ }
+
+static inline int      acpi_events_init(void)               { return 0; }
+static inline uint64_t acpi_events_power_button_count(void) { return 0; }
+static inline int acpi_ec_register_hook(acpi_ec_init_hook_t hook)
+{
+    (void)hook;
+    return -95; /* -ENOTSUP */
+}
+static inline int acpi_osi_set_policy_hook(acpi_osi_policy_hook_t hook)
+{
+    (void)hook;
+    return -95; /* -ENOTSUP */
+}
 
 #endif /* OS01_HAS_AML */
 

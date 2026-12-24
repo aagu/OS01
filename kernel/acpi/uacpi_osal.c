@@ -463,6 +463,7 @@ typedef struct osal_irq_slot {
     uint32_t                gsi;
     uacpi_interrupt_handler handler;
     uacpi_handle            ctx;
+    void                   *arch_handle;
     bool                    active;
 } osal_irq_slot_t;
 
@@ -496,9 +497,11 @@ uacpi_status uacpi_kernel_install_interrupt_handler(
     slot->gsi = (uint32_t)irq;
     slot->handler = handler;
     slot->ctx = ctx;
+    slot->arch_handle = NULL;
     slot->active = true;
 
-    int rc = arch_acpi_irq_install((uint32_t)irq, osal_irq_trampoline, slot);
+    int rc = arch_acpi_irq_install((uint32_t)irq, osal_irq_trampoline, slot,
+                                   &slot->arch_handle);
     if (rc != 0) {
         kfree(slot);
         return (rc == -EBUSY) ? UACPI_STATUS_ALREADY_EXISTS
@@ -519,7 +522,7 @@ uacpi_status uacpi_kernel_uninstall_interrupt_handler(
     if (handler && slot->handler != handler)
         return UACPI_STATUS_INVALID_ARGUMENT;
 
-    int rc = arch_acpi_irq_uninstall(slot->gsi);
+    int rc = arch_acpi_irq_uninstall(slot->gsi, slot->arch_handle);
     __atomic_store_n(&slot->handler, NULL, __ATOMIC_RELEASE);
     slot->active = false;
     (void)acpi_wq_wait_for_completion();

@@ -180,16 +180,19 @@ int arch_acpi_io_write32(uint16_t port, uint32_t value)
 }
 
 int arch_acpi_irq_install(uint32_t gsi, arch_acpi_irq_trampoline_t trampoline,
-                          void *slot)
+                          void *slot, void **out_handle)
 {
     (void)gsi;
     (void)trampoline;
     (void)slot;
+    if (out_handle)
+        *out_handle = NULL;
     return -ENOTSUP;
 }
 
-int arch_acpi_irq_uninstall(uint32_t gsi)
+int arch_acpi_irq_uninstall(uint32_t gsi, void *handle)
 {
     (void)gsi;
+    (void)handle;
     return -ENOTSUP;
 }
