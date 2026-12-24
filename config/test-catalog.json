@@ -2,6 +2,21 @@
   "schema_version": 2,
   "entries": [
     {
+      "id": "aarch64-acpi-e2e",
+      "layer": "qemu_e2e",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "acpi.aarch64.e2e"
+      ],
+      "source": "qemutests/aarch64_acpi_e2e.py",
+      "subject": "qemutests/aarch64_acpi_e2e.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
       "id": "aarch64-boot-contract",
       "layer": "qemu_e2e",
       "subsystem": "general",
@@ -4801,6 +4816,22 @@
       "source": "qemutests/suites.py",
       "subject": "qemutests/suites.py",
       "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
+      "id": "test_aarch64_acpi_handoff",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "acpi.aarch64.handoff"
+      ],
+      "link": "aarch64-acpi-handoff",
+      "source": "hosttests/cases/test_aarch64_acpi_handoff.c",
+      "subject": "aarch64-acpi-handoff",
+      "scope": "core",
       "requires": []
     },
     {

@@ -200,11 +200,44 @@ static void build_dsdt_aml(aml_buf_t *out)
     aml_put(&pci0, 0x08); aml_put_bytes(&pci0, "_PRT", 4);
     aml_emit_pkg(&pci0, 0x12, false, &prt_pkg);
 
-    /* Scope (\_SB_) { Device(LNKA), Device(PCI0) } */
+    /* 4. Device (DEV0) inside \_SB_ with _HID="LNRO0005", _STA=0x0F,
+     * _CRS = FixedMemory32(0x0a000000, 0x200) + ExtendedInterrupt(GSI 48, edge, active-high) */
+    aml_buf_t dev0 = { .len = 0 };
+    aml_put_bytes(&dev0, "DEV0", 4);
+    /* Name (_HID, "LNRO0005") -> StringPrefix (0x0D) + ASCII + NUL */
+    aml_put(&dev0, 0x08); aml_put_bytes(&dev0, "_HID", 4);
+    aml_put(&dev0, 0x0D); aml_put_bytes(&dev0, "LNRO0005", 9);
+    /* Name (_STA, 0x0F) */
+    aml_put(&dev0, 0x08); aml_put_bytes(&dev0, "_STA", 4);
+    aml_put(&dev0, 0x0A); aml_put(&dev0, 0x0F);
+    /* _CRS buffer:
+     *   0x86, 0x09, 0x00, 0x01 (RW), 0x00,0x00,0x00,0x0a (base), 0x00,0x02,0x00,0x00 (len=0x200) -> 12 bytes
+     *   0x89, 0x06, 0x00, 0x03 (consumer=1, edge=1, active-high=0), 0x01 (count), 0x30,0x00,0x00,0x00 (GSI 48) -> 9 bytes
+     *   0x79, 0x00 (EndTag) -> 2 bytes
+     * Total = 23 bytes */
+    aml_buf_t dev0_crs = { .len = 0 };
+    aml_put(&dev0_crs, 0x0A); aml_put(&dev0_crs, 23);
+    /* FixedMemory32 */
+    aml_put(&dev0_crs, 0x86); aml_put(&dev0_crs, 0x09); aml_put(&dev0_crs, 0x00);
+    aml_put(&dev0_crs, 0x01);
+    aml_put(&dev0_crs, 0x00); aml_put(&dev0_crs, 0x00); aml_put(&dev0_crs, 0x00); aml_put(&dev0_crs, 0x0A);
+    aml_put(&dev0_crs, 0x00); aml_put(&dev0_crs, 0x02); aml_put(&dev0_crs, 0x00); aml_put(&dev0_crs, 0x00);
+    /* ExtendedInterrupt */
+    aml_put(&dev0_crs, 0x89); aml_put(&dev0_crs, 0x06); aml_put(&dev0_crs, 0x00);
+    aml_put(&dev0_crs, 0x03); /* bit0=consumer, bit1=edge-triggered, bit2=active-high(0) */
+    aml_put(&dev0_crs, 0x01); /* 1 IRQ */
+    aml_put(&dev0_crs, 48); aml_put(&dev0_crs, 0x00); aml_put(&dev0_crs, 0x00); aml_put(&dev0_crs, 0x00);
+    /* EndTag */
+    aml_put(&dev0_crs, 0x79); aml_put(&dev0_crs, 0x00);
+    aml_put(&dev0, 0x08); aml_put_bytes(&dev0, "_CRS", 4);
+    aml_emit_pkg(&dev0, 0x11, false, &dev0_crs);
+
+    /* Scope (\_SB_) { Device(LNKA), Device(PCI0), Device(DEV0) } */
     aml_buf_t sb = { .len = 0 };
     aml_put_bytes(&sb, "_SB_", 4);
     aml_emit_pkg(&sb, 0x82, true, &lnka);
     aml_emit_pkg(&sb, 0x82, true, &pci0);
+    aml_emit_pkg(&sb, 0x82, true, &dev0);
     aml_emit_pkg(out, 0x10, false, &sb);
 }
 
@@ -504,6 +537,24 @@ static void test_uacpi_full_aml_s5_and_prt(void)
     assert_eq(acpi_prt_route_gsi(0, 0, 2, 0, &gsi), -EINVAL);
     assert_eq(acpi_prt_route_gsi(0, 0, 2, 5, &gsi), -EINVAL);
 
+    /* Verify generic _CRS parser (Extended IRQ + FixedMemory32) on LNRO0005 */
+    struct acpi_crs_resources crs;
+    memset(&crs, 0, sizeof(crs));
+    assert_eq(acpi_crs_find_by_hid("LNRO0005", &crs), 0);
+    assert_eq(crs.mmio_count, 1U);
+    assert_eq(crs.mmios[0].base, UINT64_C(0x0a000000));
+    assert_eq(crs.mmios[0].length, UINT64_C(0x200));
+    assert_eq(crs.irq_count, 1U);
+    assert_eq(crs.irqs[0].gsi, 48U);
+    assert_eq(crs.irqs[0].trigger_mode, 1U);  /* edge */
+    assert_eq(crs.irqs[0].polarity, 0U); /* active-high */
+
+    /* Missing HID -> -ENOENT */
+    assert_eq(acpi_crs_find_by_hid("NOSUCH01", &crs), -ENOENT);
+
+    /* Probe summary runs without error */
+    acpi_crs_probe_summary();
+
     uacpi_state_reset();
 }
 
@@ -512,6 +563,7 @@ int main(void)
     test_pci_cfg_rmw_bounds_and_width();
     test_uacpi_full_aml_s5_and_prt();
 
-    printf("[PASS] test_uacpi_aml_eval (2/2)\n");
-    return 0;
+    printf("test_uacpi_aml_eval: %d total, %d passed, %d failed\n",
+           __test_stats.total, __test_stats.passed, __test_stats.failed);
+    return __test_stats.failed ? 1 : 0;
 }
