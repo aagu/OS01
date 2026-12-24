@@ -18,9 +18,7 @@ uint64_t arch_acpi_get_rsdp(void);
 void    *arch_acpi_map(uint64_t phys_addr, size_t len);
 void     arch_acpi_unmap(void *virt_addr, size_t len);
 
-#if defined(__aarch64__)
 void     aarch64_acpi_set_rsdp(uint64_t rsdp_phys);
-#endif
 
 #if defined(OS01_HAS_AML) && (OS01_HAS_AML != 0)
 
