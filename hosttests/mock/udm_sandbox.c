@@ -228,6 +228,9 @@ static int64_t  s_active_msi_count = 0;
 static uint64_t s_invalid_irq_unreg_count = 0;
 static uint64_t s_irq_fire_count = 0;
 static uint64_t s_lockdep_violations = 0;
+static int64_t  s_active_mmio_maps = 0;
+static uint64_t s_total_mmio_maps = 0;
+static uint64_t s_total_mmio_unmaps = 0;
 
 static void sandbox_lockdep_cb(const lockdep_violation_t *v)
 {
@@ -377,6 +380,7 @@ static int mock_pci_route_gsi(const struct pci_device *pdev, uint32_t *out_gsi)
     struct udm_sandbox_pci_dev *d = udm_sandbox_pci_find(
         pdev->domain, pdev->bus, pdev->slot, pdev->fn);
     if (!d || d->gsi == 0) return -ENOENT;
+    if (d->fail_intx_route) return -ENODEV;
     *out_gsi = d->gsi;
     return 0;
 }
@@ -390,10 +394,46 @@ static int mock_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t len, v
             cpu_phys >= s_pci_devs[i].bar0_phys &&
             cpu_phys < s_pci_devs[i].bar0_phys + s_pci_devs[i].bar0_size) {
             *out_virt = s_pci_devs[i].bar0_virt + (cpu_phys - s_pci_devs[i].bar0_phys);
+            s_active_mmio_maps++;
+            s_total_mmio_maps++;
             return 0;
         }
     }
     return -ENOENT;
+}
+
+static void mock_pci_unmap_mmio(uint16_t domain, void *virt, uint64_t len)
+{
+    (void)domain;
+    if (!virt || len == 0ULL) return;
+    s_active_mmio_maps--;
+    s_total_mmio_unmaps++;
+}
+
+int arch_mmio_map(uint64_t phys, uint64_t length, void **out_virt)
+{
+    if (!out_virt || length == 0ULL || phys > UINT64_MAX - length) {
+        return -EINVAL;
+    }
+    *out_virt = NULL;
+    void *va = calloc(1, (size_t)length);
+    if (!va) {
+        return -ENOMEM;
+    }
+    s_active_mmio_maps++;
+    s_total_mmio_maps++;
+    *out_virt = va;
+    return 0;
+}
+
+void arch_mmio_unmap(void *virt, uint64_t length)
+{
+    if (!virt || length == 0ULL) {
+        return;
+    }
+    s_active_mmio_maps--;
+    s_total_mmio_unmaps++;
+    free(virt);
 }
 
 static int mock_pci_bus_range(uint16_t domain, uint8_t *start_bus, uint8_t *end_bus)
@@ -420,6 +460,7 @@ static const struct pci_backend s_sandbox_pci_backend = {
     .map_mmio          = mock_pci_map_mmio,
     .bus_range         = mock_pci_bus_range,
     .prepared_bar_size = mock_pci_prepared_bar_size,
+    .unmap_mmio        = mock_pci_unmap_mmio,
 };
 
 const struct pci_backend *arch_pci_backend(void)
@@ -437,15 +478,22 @@ bool arch_pci_device_ready(const struct pci_device *pdev)
 int pci_alloc_irq_vectors(struct pci_device *pdev, uint16_t min_vecs,
                           uint16_t max_vecs, uint32_t flags)
 {
-    (void)flags;
     if (!pdev || min_vecs == 0 || max_vecs == 0) return -EINVAL;
     struct udm_sandbox_pci_dev *d = udm_sandbox_pci_find(
         pdev->domain, pdev->bus, pdev->slot, pdev->fn);
     if (!d || d->fail_msi_alloc) return -ENOSPC;
+    enum pci_irq_mode chosen = PCI_IRQ_MODE_NONE;
+    if ((flags & PCI_IRQ_FLAG_MSIX) != 0U && !d->fail_msix_alloc) {
+        chosen = PCI_IRQ_MODE_MSIX;
+    } else if ((flags & PCI_IRQ_FLAG_MSI) != 0U) {
+        chosen = PCI_IRQ_MODE_MSI;
+    } else {
+        return -ENOSPC;
+    }
     uint32_t n = max_vecs > UDM_SANDBOX_MAX_MSI_VECS ? UDM_SANDBOX_MAX_MSI_VECS : max_vecs;
     d->msi_enabled = true;
     d->msi_vec_count = n;
-    pdev->msi.mode = PCI_IRQ_MODE_MSI;
+    pdev->msi.mode = chosen;
     pdev->msi.nr_vectors = (uint16_t)n;
     return (int)n;
 }
@@ -555,6 +603,9 @@ void udm_sandbox_reset(void)
     s_invalid_irq_unreg_count = 0;
     s_irq_fire_count = 0;
     s_lockdep_violations = 0;
+    s_active_mmio_maps = 0;
+    s_total_mmio_maps = 0;
+    s_total_mmio_unmaps = 0;
     s_next_bar_phys = 0xE0000000ULL;
     s_clock_ns = 1000000ULL;
     s_clock_step_ns = 100000ULL;
@@ -578,4 +629,7 @@ void udm_sandbox_get_stats(struct udm_sandbox_stats *out)
     out->invalid_irq_unreg_count = s_invalid_irq_unreg_count;
     out->irq_fire_count = s_irq_fire_count;
     out->lockdep_violations = s_lockdep_violations;
+    out->active_mmio_maps = s_active_mmio_maps;
+    out->total_mmio_maps = s_total_mmio_maps;
+    out->total_mmio_unmaps = s_total_mmio_unmaps;
 }

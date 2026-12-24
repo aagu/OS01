@@ -27,6 +27,8 @@ struct udm_sandbox_pci_dev {
     bool     msi_enabled;
     bool     intx_enabled;
     bool     fail_msi_alloc;
+    bool     fail_msix_alloc;
+    bool     fail_intx_route;
     uint32_t msi_vec_count;
     arch_gsi_handler_fn msi_handlers[UDM_SANDBOX_MAX_MSI_VECS];
     void               *msi_ctxs[UDM_SANDBOX_MAX_MSI_VECS];
@@ -42,6 +44,9 @@ struct udm_sandbox_stats {
     uint64_t invalid_irq_unreg_count;
     uint64_t irq_fire_count;
     uint64_t lockdep_violations;
+    int64_t  active_mmio_maps;
+    uint64_t total_mmio_maps;
+    uint64_t total_mmio_unmaps;
 };
 
 /* Lifecycle */

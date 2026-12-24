@@ -384,6 +384,171 @@ TEST_FUNC(test_lockdep_active_and_irq_safe)
     assert_sandbox_clean();
 }
 
+
+/* ── Suite 9: DEVICE_UNSAFE quarantine-retain semantics & dynamic LIFO ── */
+
+struct quarantine_test_ctx {
+    struct device *dev;
+    void          *owner;
+    int            normal_ran;
+    int            retained_ran;
+    int            trigger_quarantine;
+};
+
+static void q_action_normal(void *data)
+{
+    struct quarantine_test_ctx *c = (struct quarantine_test_ctx *)data;
+    c->normal_ran++;
+}
+
+static void q_action_retained(void *data)
+{
+    struct quarantine_test_ctx *c = (struct quarantine_test_ctx *)data;
+    c->retained_ran++;
+}
+
+static void q_action_trigger(void *data)
+{
+    struct quarantine_test_ctx *c = (struct quarantine_test_ctx *)data;
+    if (c->trigger_quarantine) {
+        device_quarantine(c->dev, c->owner);
+    }
+}
+
+static void test_devres_quarantine_retain_ptr_and_action(void)
+{
+    /* 9a: Normal path (!quarantined) releases & frees tagged nodes completely */
+    udm_sandbox_reset();
+    struct device dev_ok;
+    device_init(&dev_ok, "q-ok", NULL);
+    assert_eq(0, device_register(&dev_ok));
+
+    void *mem_ok = devm_kzalloc(&dev_ok, 128);
+    assert_true(mem_ok != NULL);
+    assert_eq(0, devm_quarantine_retain_ptr(&dev_ok, mem_ok));
+    assert_eq(-ENOENT, devm_quarantine_retain_ptr(&dev_ok, &dev_ok));
+    assert_eq(-EINVAL, devm_quarantine_retain_ptr(NULL, mem_ok));
+
+    struct quarantine_test_ctx ctx_ok = { .dev = &dev_ok, .owner = mem_ok };
+    assert_eq(0, devm_add_action(&dev_ok, q_action_retained, &ctx_ok));
+    assert_eq(0, devm_quarantine_retain_action(&dev_ok, q_action_retained, &ctx_ok));
+    assert_eq(-ENOENT, devm_quarantine_retain_action(&dev_ok, q_action_normal, &ctx_ok));
+    assert_eq(0, devm_add_action(&dev_ok, q_action_normal, &ctx_ok));
+
+    devres_release_all(&dev_ok);
+    assert_eq(1, ctx_ok.normal_ran);
+    assert_eq(1, ctx_ok.retained_ran);
+    assert_eq(0u, (unsigned)devres_count(&dev_ok));
+    assert_eq(0u, (unsigned)devres_quarantined_count(&dev_ok));
+    device_unregister(&dev_ok);
+    assert_sandbox_clean();
+
+    /* 9b: Dynamic quarantine mid-LIFO + Lockdep-safe post-device_put reclaim */
+    udm_sandbox_reset();
+    struct device dev_q;
+    device_init(&dev_q, "q-unsafe", NULL);
+    assert_eq(0, device_register(&dev_q));
+
+    /* Bottom of stack: tagged ctrl mem + tagged DMA-free action */
+    uint32_t *ctrl_mem = (uint32_t *)devm_kzalloc(&dev_q, sizeof(uint32_t) * 16);
+    assert_true(ctrl_mem != NULL);
+    ctrl_mem[0] = 0xDEADBEEFU;
+    assert_eq(0, devm_quarantine_retain_ptr(&dev_q, ctrl_mem));
+
+    struct quarantine_test_ctx ctx_q = {
+        .dev = &dev_q,
+        .owner = ctrl_mem,
+        .trigger_quarantine = 1,
+    };
+    assert_eq(0, devm_add_action(&dev_q, q_action_retained, &ctx_q));
+    assert_eq(0, devm_quarantine_retain_action(&dev_q, q_action_retained, &ctx_q));
+
+    /* Middle of stack: untagged action that triggers device_quarantine() mid-LIFO */
+    assert_eq(0, devm_add_action(&dev_q, q_action_trigger, &ctx_q));
+
+    /* Top of stack: untagged normal action & IRQ (MUST still release!) */
+    assert_eq(0, devm_request_irq(&dev_q, 24, dummy_gsi_handler, &dev_q, "q-irq"));
+    assert_eq(0, devm_add_action(&dev_q, q_action_normal, &ctx_q));
+
+    /* Unregister triggers devres_release_all() -> device_put() (refcount 1->0,
+     * destroying devres_lock under CONFIG_KERNEL_LOCKDEP=1!) */
+    device_unregister(&dev_q);
+
+    /* Normal action & IRQ released; retained action skipped; ctrl_mem still valid! */
+    assert_eq(1, ctx_q.normal_ran);
+    assert_eq(0, ctx_q.retained_ran);
+    assert_eq(0xDEADBEEFU, ctrl_mem[0]);
+    assert_eq(0u, (unsigned)devres_count(&dev_q));
+    assert_eq(2u, (unsigned)devres_quarantined_count(&dev_q));
+
+    /* Idempotence check: second release_all does not touch quarantined list */
+    devres_release_all(&dev_q);
+    assert_eq(2u, (unsigned)devres_quarantined_count(&dev_q));
+
+    struct udm_sandbox_stats st;
+    udm_sandbox_get_stats(&st);
+    assert_eq(0, (int)st.active_gsi_count);
+    assert_eq(2, (int)st.live_allocs); /* ctrl_mem + retained action node */
+    assert_eq(0, (int)st.lockdep_violations);
+
+    /* Post-device_put Lockdep-safe teardown reclaim for LSan */
+    devres_reclaim_quarantined_for_test(&dev_q);
+    assert_eq(0u, (unsigned)devres_quarantined_count(&dev_q));
+    assert_sandbox_clean();
+}
+
+/* ── Suite 10: Bus-neutral devm_mmio_map / devm_mmio_unmap ────────────── */
+
+static void test_devres_mmio_map_lifo_and_early_unmap(void)
+{
+    udm_sandbox_reset();
+    struct device dev;
+    device_init(&dev, "mmio0", NULL);
+    assert_eq(0, device_register(&dev));
+
+    void *va1 = NULL;
+    void *va2 = NULL;
+
+    /* Invalid arguments */
+    assert_eq(-EINVAL, devm_mmio_map(NULL, 0x10000ULL, 0x1000ULL, &va1));
+    assert_eq(-EINVAL, devm_mmio_map(&dev, 0x10000ULL, 0ULL, &va1));
+    assert_eq(-EINVAL, devm_mmio_map(&dev, 0x10000ULL, 0x1000ULL, NULL));
+    assert_eq(-EINVAL, devm_mmio_map(&dev, UINT64_MAX - 0x10ULL, 0x100ULL, &va1));
+
+    /* Two managed MMIO windows */
+    assert_eq(0, devm_mmio_map(&dev, 0xFE000000ULL, 0x1000ULL, &va1));
+    assert_true(va1 != NULL);
+    ((volatile uint32_t *)va1)[0] = 0x12345678U;
+    assert_eq(0, devm_mmio_map(&dev, 0xFE002000ULL, 0x2000ULL, &va2));
+    assert_true(va2 != NULL);
+
+    struct udm_sandbox_stats st;
+    udm_sandbox_get_stats(&st);
+    assert_eq(2, (int)st.active_mmio_maps);
+    assert_eq(2u, (unsigned)devres_count(&dev));
+
+    /* Early unmap of va1 */
+    devm_mmio_unmap(&dev, va1);
+    udm_sandbox_get_stats(&st);
+    assert_eq(1, (int)st.active_mmio_maps);
+    assert_eq(1u, (unsigned)devres_count(&dev));
+
+    /* OOM injection during devm_mmio_map */
+    void *va_oom = (void *)0x1;
+    udm_sandbox_fail_kmalloc_after(0);
+    assert_eq(-ENOMEM, devm_mmio_map(&dev, 0xFE004000ULL, 0x1000ULL, &va_oom));
+    assert_true(va_oom == NULL);
+    udm_sandbox_clear_kmalloc_fail();
+
+    /* Remaining va2 released automatically on unregister */
+    device_unregister(&dev);
+    udm_sandbox_get_stats(&st);
+    assert_eq(0, (int)st.active_mmio_maps);
+    assert_eq(2, (int)st.total_mmio_maps);
+    assert_eq(2, (int)st.total_mmio_unmaps);
+    assert_sandbox_clean();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_devm_kmalloc_kzalloc_lifo),
     TEST_ENTRY(test_devm_kfree_early_and_invalid),
@@ -393,6 +558,8 @@ TEST_LIST_BEGIN
     TEST_ENTRY(test_reentrant_release_callback),
     TEST_ENTRY(test_hot_unplug_subtree_devres),
     TEST_ENTRY(test_lockdep_active_and_irq_safe),
+    TEST_ENTRY(test_devres_quarantine_retain_ptr_and_action),
+    TEST_ENTRY(test_devres_mmio_map_lifo_and_early_unmap),
 TEST_LIST_END
 
 TEST_MAIN()

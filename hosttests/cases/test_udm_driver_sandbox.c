@@ -16,6 +16,7 @@
 #include <device/class.h>
 #include <device/pm.h>
 #include <bus/pci/pci.h>
+#include <bus/pci/devres.h>
 #include <bus/pci/driver.h>
 #include <bus/platform/platform.h>
 #include <driver/serial.h>
@@ -338,13 +339,15 @@ TEST_FUNC(test_sandbox_xhci_pci_probe_irq_and_hotunplug)
     device_unregister(&pdev_unsafe.dev);
     pci_core_reset_for_test();
     pci_bus_reset_for_test();
+    assert_eq(1u, (unsigned)devres_quarantined_count(&pdev_unsafe.dev));
     struct udm_sandbox_stats st;
     udm_sandbox_get_stats(&st);
-    assert_eq(1, (int)st.live_allocs); /* ctrl retained intentionally! */
+    assert_eq(1, (int)st.live_allocs); /* ctrl retained intentionally via devres! */
     assert_eq(0, (int)st.active_gsi_count);
+    assert_eq(0, (int)st.active_mmio_maps);
     assert_eq(0, (int)st.lockdep_violations);
-    /* Reclaim intentionally quarantined ctrl so LSan stays strict at exit */
-    udm_sandbox_reclaim_retained_for_test();
+    /* Reclaim intentionally quarantined ctrl node so LSan stays strict at exit */
+    devres_reclaim_quarantined_for_test(&pdev_unsafe.dev);
     assert_sandbox_clean();
     udm_sandbox_teardown();
 
@@ -367,11 +370,150 @@ TEST_FUNC(test_sandbox_xhci_pci_probe_irq_and_hotunplug)
     udm_sandbox_teardown();
 }
 
+
+/* ── Suite 5: devm_pci_request_irq tiering & early free ──────────────── */
+
+static int s_pci_irq_hits = 0;
+
+static void sandbox_pci_irq_cb(uint32_t irq_id, void *ctx, pt_regs_t *regs)
+{
+    (void)irq_id;
+    (void)ctx;
+    (void)regs;
+    s_pci_irq_hits++;
+}
+
+static void test_sandbox_devm_pci_irq_tiers(void)
+{
+    /* 5a: MSI-X preferred when available, fired via sandbox, released on unregister */
+    udm_sandbox_reset();
+    s_pci_irq_hits = 0;
+    assert_eq(0, pci_bus_init());
+    struct udm_sandbox_pci_dev *hw = udm_sandbox_pci_add_device(
+        0, 0, 6, 0, 0x1AF4, 0x1041, 0x020000, 25, 0x4000);
+    assert_true(hw != NULL);
+    struct pci_device pdev;
+    setup_mock_pci_dev(&pdev, hw, "pci-msix");
+    assert_eq(0, device_register(&pdev.dev));
+
+    struct devm_pci_irq_info info;
+    assert_eq(0, devm_pci_request_irq(&pdev, 0U, sandbox_pci_irq_cb, &pdev, "msix-dev", &info));
+    assert_eq((int)PCI_IRQ_MODE_MSIX, (int)info.mode);
+    assert_true(info.handle != NULL);
+    assert_eq(0, udm_sandbox_fire_msi(&pdev, 0));
+    assert_eq(1, s_pci_irq_hits);
+
+    /* Early explicit release + idempotent second call */
+    devm_pci_free_irq(&pdev, info.handle);
+    devm_pci_free_irq(&pdev, info.handle);
+    struct udm_sandbox_stats st;
+    udm_sandbox_get_stats(&st);
+    assert_eq(0, (int)st.active_msi_count);
+    assert_eq(0u, (unsigned)devres_count(&pdev.dev));
+
+    /* 5b: MSI-X disabled -> falls back to MSI */
+    hw->fail_msix_alloc = true;
+    assert_eq(0, devm_pci_request_irq(&pdev, 0U, sandbox_pci_irq_cb, &pdev, "msi-dev", &info));
+    assert_eq((int)PCI_IRQ_MODE_MSI, (int)info.mode);
+    assert_eq(0, udm_sandbox_fire_msi(&pdev, 0));
+    assert_eq(2, s_pci_irq_hits);
+    devm_pci_free_irq(&pdev, info.handle);
+
+    /* 5c: MSI+MSI-X disabled -> falls back to INTx GSI */
+    hw->fail_msi_alloc = true;
+    assert_eq(0, devm_pci_request_irq(&pdev, 0U, sandbox_pci_irq_cb, &pdev, "intx-dev", &info));
+    assert_eq((int)PCI_IRQ_MODE_INTX, (int)info.mode);
+    assert_eq(25u, info.irq_id);
+    assert_true(udm_sandbox_gsi_is_registered(25));
+    assert_eq(0, udm_sandbox_fire_gsi(25));
+    assert_eq(3, s_pci_irq_hits);
+
+    /* OOM on devm_add_action_or_reset rolls back cleanly without leak */
+    devm_pci_free_irq(&pdev, info.handle);
+    udm_sandbox_fail_kmalloc_after(1); /* state alloc succeeds, action node OOMs */
+    assert_eq(-ENOMEM, devm_pci_request_irq(&pdev, 0U, sandbox_pci_irq_cb, &pdev, "oom-intx", &info));
+    udm_sandbox_clear_kmalloc_fail();
+    assert_false(udm_sandbox_gsi_is_registered(25));
+
+    /* 5d: All tiers unavailable -> -ENODEV */
+    hw->fail_intx_route = true;
+    assert_eq(-ENODEV, devm_pci_request_irq(&pdev, 0U, sandbox_pci_irq_cb, &pdev, "none-dev", &info));
+    assert_eq((int)PCI_IRQ_MODE_NONE, (int)info.mode);
+    assert_true(info.handle == NULL);
+
+    device_unregister(&pdev.dev);
+    pci_core_reset_for_test();
+    pci_bus_reset_for_test();
+    assert_sandbox_clean();
+    udm_sandbox_teardown();
+}
+
+/* ── Suite 6: devm_pci_map_bar_mmio + devm_pci_request_irq + quarantine ─ */
+
+static void test_sandbox_devm_pci_iomap_and_quarantine(void)
+{
+    udm_sandbox_reset();
+    assert_eq(0, pci_bus_init());
+    struct udm_sandbox_pci_dev *hw = udm_sandbox_pci_add_device(
+        0, 0, 7, 0, 0x1AF4, 0x1042, 0x010601, 26, 0x4000);
+    assert_true(hw != NULL);
+    struct pci_device pdev;
+    setup_mock_pci_dev(&pdev, hw, "pci-q-mmio");
+    assert_eq(0, device_register(&pdev.dev));
+
+    /* Allocate controller ctx tagged for quarantine retention */
+    uint64_t *ctrl = (uint64_t *)devm_kzalloc(&pdev.dev, sizeof(uint64_t) * 8);
+    assert_true(ctrl != NULL);
+    ctrl[0] = 0xCAFEBABE12345678ULL;
+    assert_eq(0, devm_quarantine_retain_ptr(&pdev.dev, ctrl));
+
+    /* Map BAR0 via devm_pci_map_bar_mmio + range via devm_pci_iomap_range */
+    uint64_t phys = 0, len = 0;
+    void *va_bar = NULL;
+    void *va_rng = NULL;
+    assert_eq(0, devm_pci_map_bar_mmio(&pdev, 0, 0x2000ULL, &phys, &va_bar, &len));
+    assert_true(va_bar != NULL);
+    assert_eq(0, devm_pci_iomap_range(&pdev, 0, 0x1000ULL, 0x1000ULL, &va_rng));
+    assert_true(va_rng != NULL);
+
+    /* Acquire PCI IRQ (MSI-X) */
+    struct devm_pci_irq_info info;
+    assert_eq(0, devm_pci_request_irq(&pdev, 0U, sandbox_pci_irq_cb, ctrl, "q-pci", &info));
+    assert_eq((int)PCI_IRQ_MODE_MSIX, (int)info.mode);
+
+    struct udm_sandbox_stats st;
+    udm_sandbox_get_stats(&st);
+    assert_eq(2, (int)st.active_mmio_maps);
+    assert_eq(1, (int)st.active_msi_count);
+
+    /* Simulate DEVICE_UNSAFE quarantine -> release_all releases IRQ & MMIO, retains ctrl */
+    device_quarantine(&pdev.dev, ctrl);
+    device_unregister(&pdev.dev);
+
+    assert_eq(0xCAFEBABE12345678ULL, ctrl[0]);
+    assert_eq(1u, (unsigned)devres_quarantined_count(&pdev.dev));
+    udm_sandbox_get_stats(&st);
+    assert_eq(0, (int)st.active_mmio_maps);
+    assert_eq(0, (int)st.active_msi_count);
+    assert_eq(0, (int)st.active_gsi_count);
+    assert_eq(1, (int)st.live_allocs);
+    assert_eq(0, (int)st.lockdep_violations);
+
+    /* Reclaim quarantined node cleanly for LSan */
+    devres_reclaim_quarantined_for_test(&pdev.dev);
+    pci_core_reset_for_test();
+    pci_bus_reset_for_test();
+    assert_sandbox_clean();
+    udm_sandbox_teardown();
+}
+
 TEST_LIST_BEGIN
     TEST_ENTRY(test_sandbox_pci_driver_full_lifecycle),
     TEST_ENTRY(test_sandbox_pci_probe_oom_sweep),
     TEST_ENTRY(test_sandbox_serial_udm_lifecycle_and_rollback),
     TEST_ENTRY(test_sandbox_xhci_pci_probe_irq_and_hotunplug),
+    TEST_ENTRY(test_sandbox_devm_pci_irq_tiers),
+    TEST_ENTRY(test_sandbox_devm_pci_iomap_and_quarantine),
 TEST_LIST_END
 
 TEST_MAIN()
