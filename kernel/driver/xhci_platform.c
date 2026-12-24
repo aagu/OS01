@@ -8,6 +8,7 @@
  */
 #include <device/boot.h>
 #include <driver/xhci_platform.h>
+#include <device/devres.h>
 #include <errno.h>
 #include <log/log.h>
 #include <memory/slab.h>
@@ -54,6 +55,17 @@ int xhci_dwc3_check_host(volatile uint8_t *base, uint64_t span,
     return -ENODEV;
 }
 
+static void xhci_platform_devres_release_ctrl(void *data)
+{
+    struct xhci_controller *ctrl = (struct xhci_controller *)data;
+    if (!ctrl)
+        return;
+    if (ctrl->dma_retained || !ctrl->halted_confirmed)
+        return;
+    xhci_free_dma(ctrl);
+    kfree(ctrl);
+}
+
 int xhci_platform_prepare(volatile uint8_t *mmio, uint64_t phys, uint64_t len,
                           struct device *parent, const char *loc,
                           struct xhci_controller **out)
@@ -81,6 +93,11 @@ int xhci_platform_prepare(volatile uint8_t *mmio, uint64_t phys, uint64_t len,
     if (rc != 0) {
         kfree(ctrl);
         return rc;
+    }
+    if (parent) {
+        rc = devm_add_action_or_reset(parent, xhci_platform_devres_release_ctrl, ctrl);
+        if (rc != 0)
+            return rc;
     }
     *out = ctrl;
     return 0;
@@ -113,7 +130,8 @@ int xhci_platform_start(struct xhci_controller *ctrl)
          * location must not be read from released memory. */
         xhci_platform_fail_unsafe(ctrl, "firmware controller still running");
         if (ctrl->halted_confirmed) {
-            kfree(ctrl);
+            if (!ctrl->udm_parent)
+                kfree(ctrl);
         } else {
             ctrl->poisoned = true;
             ctrl->dma_retained = true;
@@ -130,14 +148,18 @@ int xhci_platform_start(struct xhci_controller *ctrl)
             xhci_platform_fail_unsafe(ctrl, "controller reset unsafe");
             return DEVICE_UNSAFE;
         }
-        kfree(ctrl);
+        if (!ctrl->udm_parent)
+            kfree(ctrl);
         return rc;
     }
 
     rc = xhci_alloc_dma(ctrl);
     if (rc != 0) {
-        xhci_free_dma(ctrl);
-        kfree(ctrl);
+        ctrl->halted_confirmed = true;
+        if (!ctrl->udm_parent) {
+            xhci_free_dma(ctrl);
+            kfree(ctrl);
+        }
         return rc;
     }
 
@@ -146,8 +168,10 @@ int xhci_platform_start(struct xhci_controller *ctrl)
         /* xhci_program_rings() fails only before its first register write,
          * and reset already succeeded: record the halt and roll back. */
         ctrl->halted_confirmed = true;
-        xhci_free_dma(ctrl);
-        kfree(ctrl);
+        if (!ctrl->udm_parent) {
+            xhci_free_dma(ctrl);
+            kfree(ctrl);
+        }
         return rc;
     }
 
@@ -158,8 +182,10 @@ int xhci_platform_start(struct xhci_controller *ctrl)
             xhci_platform_fail_unsafe(ctrl, "controller start unsafe");
             return DEVICE_UNSAFE;
         }
-        xhci_free_dma(ctrl);
-        kfree(ctrl);
+        if (!ctrl->udm_parent) {
+            xhci_free_dma(ctrl);
+            kfree(ctrl);
+        }
         return rc;
     }
 
@@ -174,8 +200,10 @@ int xhci_platform_start(struct xhci_controller *ctrl)
             xhci_platform_fail_unsafe(ctrl, "unpublished controller stop unsafe");
             return DEVICE_UNSAFE;
         }
-        xhci_free_dma(ctrl);
-        kfree(ctrl);
+        if (!ctrl->udm_parent) {
+            xhci_free_dma(ctrl);
+            kfree(ctrl);
+        }
         return rc;
     }
 

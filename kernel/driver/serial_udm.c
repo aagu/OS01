@@ -4,6 +4,7 @@
 #include <driver/uart_pl011.h>
 #include <driver/uart_geni.h>
 #include <device/class.h>
+#include <device/devres.h>
 #include <device/resource.h>
 #include <fs/devfs.h>
 #include <fs/poll.h>
@@ -91,6 +92,13 @@ static const struct devfs_ops s_serial_udm_devfs_ops = {
 
 /* ── Shared platform_driver probe / remove / shutdown ────────────────── */
 
+static void serial_udm_devres_clear_drvdata(void *data)
+{
+    struct device *dev = (struct device *)data;
+    if (dev)
+        dev->driver_data = NULL;
+}
+
 static int serial_udm_probe_common(struct platform_device *pdev,
                                    const struct uart_ops *expected_ops)
 {
@@ -119,15 +127,18 @@ static int serial_udm_probe_common(struct platform_device *pdev,
         return rc;
 
     pdev->dev.driver_data = sdev->port;
+    rc = devm_add_action_or_reset(&pdev->dev, serial_udm_devres_clear_drvdata,
+                                  &pdev->dev);
+    if (rc != 0)
+        return rc;
     return 0;
 }
 
 static void serial_udm_remove(struct platform_device *pdev)
 {
-    if (!pdev)
-        return;
-    /* Do not tear down the static uart_port so emergency/panic logging remains safe. */
-    pdev->dev.driver_data = NULL;
+    /* Do not tear down the static uart_port so emergency/panic logging remains safe.
+     * pdev->dev.driver_data is cleared automatically by devres_release_all(). */
+    (void)pdev;
 }
 
 static void serial_udm_shutdown(struct platform_device *pdev)

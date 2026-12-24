@@ -123,7 +123,9 @@ static int q8b_xhci_attach_with_parent(const struct q8b_usb_profile *profile,
             validated_win.limit_pa = UINT64_C(0x100000000);
     }
     if (validated_win.min_pa >= validated_win.limit_pa) {
-        kfree(ctrl);
+        ctrl->halted_confirmed = true;
+        if (!ctrl->udm_parent)
+            kfree(ctrl);
         return -EINVAL;
     }
     s_q8b_dma_window = validated_win;
