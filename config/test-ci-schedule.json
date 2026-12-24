@@ -77,7 +77,12 @@
       "timing": "strict"
     },
     {
-      "suite": "gui-all",
+      "suite": "gui",
+      "tier": "nightly",
+      "timing": "tolerant"
+    },
+    {
+      "suite": "gui-desktop",
       "tier": "nightly",
       "timing": "tolerant"
     },
