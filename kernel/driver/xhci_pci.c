@@ -4,12 +4,8 @@
 #include <arch/cpu.h>
 #include <arch/pci.h>
 #include <bus/pci/pci.h>
+#include <bus/pci/devres.h>
 #include <bus/pci/driver.h>
-#if !defined(OS01_HOST_TEST) || defined(OS01_UDM_SANDBOX_IRQ)
-#include <bus/pci/msi.h>
-#include <arch/irq.h>
-#include <device/resource.h>
-#endif
 #include <device/device.h>
 #include <device/devres.h>
 #include <errno.h>
@@ -47,7 +43,6 @@ struct xhci_pci_devres_ctx {
     uint16_t                safe_restore;
     bool                    probe_committed;
     bool                    skip_cmd_restore;
-    bool                    ctrl_quarantined;
 };
 
 static void xhci_pci_devres_restore_cmd(void *data)
@@ -55,7 +50,8 @@ static void xhci_pci_devres_restore_cmd(void *data)
     struct xhci_pci_devres_ctx *dctx = (struct xhci_pci_devres_ctx *)data;
     if (!dctx || !dctx->pdev)
         return;
-    if (dctx->skip_cmd_restore || dctx->ctrl_quarantined)
+    if (dctx->skip_cmd_restore ||
+        __atomic_load_n(&dctx->pdev->dev.quarantined, __ATOMIC_ACQUIRE))
         return;
 
     if (!dctx->probe_committed) {
@@ -68,19 +64,21 @@ static void xhci_pci_devres_restore_cmd(void *data)
     }
 }
 
-static void xhci_pci_devres_release_ctrl(void *data)
+/* Releases DMA rings if hardware halt is confirmed; otherwise triggers
+ * device_quarantine() so the earlier devm_kzalloc(ctrl) node tagged with
+ * devm_quarantine_retain_ptr() is dynamically retained by devres_release_all(). */
+static void xhci_pci_devres_release_dma(void *data)
 {
     struct xhci_pci_devres_ctx *dctx = (struct xhci_pci_devres_ctx *)data;
     if (!dctx || !dctx->ctrl)
         return;
     struct xhci_controller *ctrl = dctx->ctrl;
+    dctx->ctrl = NULL;
     if (ctrl->dma_retained || !ctrl->halted_confirmed) {
-        dctx->ctrl_quarantined = true;
+        device_quarantine(&dctx->pdev->dev, ctrl);
         return;
     }
-    dctx->ctrl = NULL;
     xhci_free_dma(ctrl);
-    kfree(ctrl);
 }
 
 #if !defined(OS01_HOST_TEST) || defined(OS01_UDM_SANDBOX_IRQ)
@@ -92,46 +90,14 @@ static void xhci_pci_irq_cb(uint32_t irq_id, void *ctx, pt_regs_t *regs)
     (void)xhci_irq_handle(ctrl);
 }
 
-struct xhci_pci_irq_devres {
-    struct pci_device      *pdev;
-    struct xhci_controller *ctrl;
-};
-
-static void xhci_pci_devres_free_msi_vecs(void *data)
+static void xhci_pci_devres_disable_hw_irq(void *data)
 {
-    struct xhci_pci_irq_devres *id = (struct xhci_pci_irq_devres *)data;
-    if (!id || !id->pdev || !id->ctrl)
+    struct xhci_controller *ctrl = (struct xhci_controller *)data;
+    if (!ctrl)
         return;
-    if (id->ctrl->irq_pci_msi_allocated) {
-        pci_free_irq_vectors(id->pdev);
-        id->ctrl->irq_pci_msi_allocated = false;
-    }
-    id->ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
-}
-
-static void xhci_pci_devres_free_msi_irq(void *data)
-{
-    struct xhci_pci_irq_devres *id = (struct xhci_pci_irq_devres *)data;
-    if (!id || !id->pdev || !id->ctrl)
-        return;
-    xhci_irq_disable(id->ctrl);
-    if (id->ctrl->irq_pci_msi_requested) {
-        (void)pci_irq_free(id->pdev, 0U);
-        id->ctrl->irq_pci_msi_requested = false;
-    }
-}
-
-static void xhci_pci_devres_disable_intx(void *data)
-{
-    struct xhci_pci_irq_devres *id = (struct xhci_pci_irq_devres *)data;
-    if (!id || !id->pdev || !id->ctrl)
-        return;
-    xhci_irq_disable(id->ctrl);
-    if (id->ctrl->irq_pci_intx_registered) {
-        (void)pci_set_intx(id->pdev, false);
-        id->ctrl->irq_pci_intx_registered = false;
-    }
-    id->ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
+    xhci_irq_disable(ctrl);
+    ctrl->irq_devres_handle = NULL;
+    ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
 }
 
 static void xhci_pci_setup_irq(struct pci_device *pdev, struct xhci_controller *ctrl)
@@ -139,85 +105,40 @@ static void xhci_pci_setup_irq(struct pci_device *pdev, struct xhci_controller *
     if (!pdev || !ctrl)
         return;
 
-    struct xhci_pci_irq_devres *id =
-        (struct xhci_pci_irq_devres *)devm_kzalloc(&pdev->dev, sizeof(*id));
-    if (!id) {
+    struct devm_pci_irq_info info;
+    int rc = devm_pci_request_irq(pdev,
+                                  PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI | PCI_IRQ_FLAG_INTX,
+                                  xhci_pci_irq_cb, ctrl, "xhci", &info);
+    if (rc != 0) {
+        ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
+        log_info("[xhci] %s IRQ unavailable; staying in polling mode\n",
+                 xhci_ctrl_loc(ctrl));
+        return;
+    }
+
+    /* Register hardware IRQ disable AFTER devm_pci_request_irq() succeeds so
+     * LIFO teardown always silences controller interrupts BEFORE freeing ISR. */
+    if (devm_add_action_or_reset(&pdev->dev, xhci_pci_devres_disable_hw_irq, ctrl) != 0) {
+        devm_pci_free_irq(pdev, info.handle);
         ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
         return;
     }
-    id->pdev = pdev;
-    id->ctrl = ctrl;
 
-    /* Tier 1: MSI-X / MSI */
-    int nvec = pci_alloc_irq_vectors(pdev, 1U, 1U,
-                                     PCI_IRQ_FLAG_MSIX | PCI_IRQ_FLAG_MSI);
-    if (nvec >= 1) {
-        ctrl->irq_pci_msi_allocated = true;
-        if (devm_add_action_or_reset(&pdev->dev, xhci_pci_devres_free_msi_vecs, id) == 0 &&
-            pci_irq_request(pdev, 0U, xhci_pci_irq_cb, ctrl, "xhci") == 0) {
-            ctrl->irq_pci_msi_requested = true;
-            if (devm_add_action_or_reset(&pdev->dev, xhci_pci_devres_free_msi_irq, id) == 0) {
-                uint32_t arch_irq = 0;
-                (void)pci_irq_vector_info(pdev, 0U, &arch_irq, NULL);
-                bool is_msix = (pdev->msi.mode == PCI_IRQ_MODE_MSIX);
-                ctrl->irq_mode = is_msix ? XHCI_IRQ_MODE_MSIX : XHCI_IRQ_MODE_MSI;
-                ctrl->irq_vector = arch_irq;
-                if (pdev->dev.registered) {
-                    struct resource r = {
-                        .type  = RESOURCE_IRQ,
-                        .start = arch_irq,
-                        .end   = arch_irq,
-                        .flags = is_msix ? 0x2U : 0x1U,
-                        .name  = is_msix ? "xhci-msix" : "xhci-msi",
-                    };
-                    (void)device_add_resource(&pdev->dev, &r);
-                }
-                (void)xhci_irq_enable(ctrl);
-                log_info("[xhci] %s IRQ enabled (%s, vec=%u)\n",
-                         xhci_ctrl_loc(ctrl), xhci_irq_mode_name(ctrl->irq_mode),
-                         ctrl->irq_vector);
-                return;
-            }
-        }
-        if (ctrl->irq_pci_msi_allocated) {
-            (void)devm_remove_action(&pdev->dev, xhci_pci_devres_free_msi_vecs, id);
-            pci_free_irq_vectors(pdev);
-            ctrl->irq_pci_msi_allocated = false;
-        }
+    ctrl->irq_devres_handle = info.handle;
+    ctrl->irq_vector = info.irq_id;
+    if (info.mode == PCI_IRQ_MODE_MSIX) {
+        ctrl->irq_mode = XHCI_IRQ_MODE_MSIX;
+    } else if (info.mode == PCI_IRQ_MODE_MSI) {
+        ctrl->irq_mode = XHCI_IRQ_MODE_MSI;
+    } else {
+        ctrl->irq_mode = XHCI_IRQ_MODE_INTX;
     }
 
-    /* Tier 2: INTx via GSI (managed by devm_request_irq) */
-    uint32_t gsi = 0;
-    if (pci_route_gsi(pdev, &gsi) == 0 &&
-        devm_request_irq(&pdev->dev, gsi, xhci_pci_irq_cb, ctrl, "xhci") == 0) {
-        if (pci_set_intx(pdev, true) == 0) {
-            ctrl->irq_pci_intx_registered = true;
-            ctrl->irq_mode = XHCI_IRQ_MODE_INTX;
-            ctrl->irq_vector = gsi;
-            if (devm_add_action_or_reset(&pdev->dev, xhci_pci_devres_disable_intx, id) == 0) {
-                if (pdev->dev.registered) {
-                    struct resource r = {
-                        .type  = RESOURCE_IRQ,
-                        .start = gsi,
-                        .end   = gsi,
-                        .flags = 0x0U,
-                        .name  = "xhci-intx",
-                    };
-                    (void)device_add_resource(&pdev->dev, &r);
-                }
-                (void)xhci_irq_enable(ctrl);
-                log_info("[xhci] %s IRQ enabled (intx, gsi=%u)\n",
-                         xhci_ctrl_loc(ctrl), gsi);
-                return;
-            }
-        }
-        devm_free_irq(&pdev->dev, gsi, ctrl);
-    }
-
-    /* Tier 3: Poll fallback */
-    ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
-    log_info("[xhci] %s IRQ unavailable; staying in polling mode\n",
-             xhci_ctrl_loc(ctrl));
+    (void)xhci_irq_enable(ctrl);
+    log_info("[xhci] %s IRQ enabled (%s, %s=%u)\n",
+             xhci_ctrl_loc(ctrl), xhci_irq_mode_name(ctrl->irq_mode),
+             ctrl->irq_mode == XHCI_IRQ_MODE_INTX ? "gsi" : "vec",
+             ctrl->irq_vector);
 }
 
 static void xhci_pci_teardown_irq(struct pci_device *pdev, struct xhci_controller *ctrl)
@@ -225,18 +146,11 @@ static void xhci_pci_teardown_irq(struct pci_device *pdev, struct xhci_controlle
     if (!pdev || !ctrl)
         return;
     xhci_irq_disable(ctrl);
-    if (ctrl->irq_pci_msi_requested) {
-        (void)pci_irq_free(pdev, 0U);
-        ctrl->irq_pci_msi_requested = false;
-    }
-    if (ctrl->irq_pci_msi_allocated) {
-        pci_free_irq_vectors(pdev);
-        ctrl->irq_pci_msi_allocated = false;
-    }
-    if (ctrl->irq_pci_intx_registered) {
-        (void)pci_set_intx(pdev, false);
-        devm_free_irq(&pdev->dev, ctrl->irq_vector, ctrl);
-        ctrl->irq_pci_intx_registered = false;
+    if (ctrl->irq_devres_handle) {
+        void *handle = ctrl->irq_devres_handle;
+        ctrl->irq_devres_handle = NULL;
+        (void)devm_remove_action(&pdev->dev, xhci_pci_devres_disable_hw_irq, ctrl);
+        devm_pci_free_irq(pdev, handle);
     }
     ctrl->irq_mode = XHCI_IRQ_MODE_POLL;
 }
@@ -284,23 +198,26 @@ int xhci_probe(struct pci_device *pdev, const struct pci_device_id *id)
         return rc;
     }
 
-    /* 2. Map BAR0 MMIO window via the arch-neutral PCI helper. */
+    /* 2. Map BAR0 MMIO window via managed PCI devres helper. */
     uint64_t mmio_phys = 0;
     void *mmio_virt = NULL;
     uint64_t mmio_len = 0;
-    rc = pci_map_bar_mmio(pdev, 0, 0x4000ULL, &mmio_phys, &mmio_virt, &mmio_len);
+    rc = devm_pci_map_bar_mmio(pdev, 0, 0x4000ULL, &mmio_phys, &mmio_virt, &mmio_len);
     if (rc != 0 || !mmio_virt) {
         log_err("[xhci] BAR0 MMIO map failed (%d)\n", rc);
         devres_release_all(&pdev->dev);
         return rc != 0 ? rc : -EIO;
     }
 
-    struct xhci_controller *ctrl = (struct xhci_controller *)kmalloc(sizeof(*ctrl));
+    struct xhci_controller *ctrl =
+        (struct xhci_controller *)devm_kzalloc(&pdev->dev, sizeof(*ctrl));
     if (!ctrl) {
         devres_release_all(&pdev->dev);
         return -ENOMEM;
     }
-    memset(ctrl, 0, sizeof(*ctrl));
+    /* Tag ctrl for automatic retention if device_quarantine() fires on DEVICE_UNSAFE. */
+    (void)devm_quarantine_retain_ptr(&pdev->dev, ctrl);
+
     mutex_init(&ctrl->io_lock);
     ctrl->io_lock_init = true;
     xhci_psc_queue_init(ctrl);
@@ -313,7 +230,7 @@ int xhci_probe(struct pci_device *pdev, const struct pci_device_id *id)
              pdev->bus, pdev->slot, pdev->fn);
 
     dctx->ctrl = ctrl;
-    rc = devm_add_action_or_reset(&pdev->dev, xhci_pci_devres_release_ctrl, dctx);
+    rc = devm_add_action_or_reset(&pdev->dev, xhci_pci_devres_release_dma, dctx);
     if (rc != 0) {
         devres_release_all(&pdev->dev);
         return rc;
@@ -442,9 +359,8 @@ void xhci_remove(struct pci_device *pdev)
 
     pdev->driver_data = NULL;
 
-    /* LIFO devres teardown: IRQ (MSI/INTx) -> DMA + ctrl (if halted_confirmed
-     * and !dma_retained) -> PCI command register BME/MEM clear. Idempotent
-     * when device_unbind_driver() calls devres_release_all() immediately after. */
+    /* LIFO devres teardown: hw IRQ disable -> PCI IRQ (MSI/INTx) -> DMA +
+     * quarantine-aware ctrl release -> BAR0 MMIO unmap -> PCI command clear. */
     devres_release_all(&pdev->dev);
 }
 
