@@ -8,9 +8,8 @@ OS01_ROOT ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 include $(OS01_ROOT)/thirdpart/uacpi.manifest
 
 OS01_HAS_AML ?= 1
-# AML-1: barebones table-only mode on both architectures.
-# AML-2 will flip x86_64 to 0 while keeping aarch64 at 1 until AML-3.
-OS01_UACPI_BAREBONES ?= 1
+# AML-2: full uACPI 7.0.0 on x86_64, barebones on aarch64 until AML-3.
+OS01_UACPI_BAREBONES ?= $(if $(filter aarch64%,$(ARCH)$(TARGET_TRIPLE)),1,0)
 
 UACPI_SRC_DIR := $(OS01_ROOT)/$(UACPI_SOURCE)/source
 UACPI_INC_DIR := $(OS01_ROOT)/$(UACPI_SOURCE)/include

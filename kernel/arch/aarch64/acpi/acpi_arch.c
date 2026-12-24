@@ -2,6 +2,7 @@
 #include <acpi/acpi_iova.h>
 #include <arch/aarch64/mmu.h>
 #include <arch/aarch64/vmm_backend.h>
+#include <errno.h>
 
 #include <uacpi/kernel_api.h>
 
@@ -92,4 +93,61 @@ void arch_acpi_unmap(void *virt_addr, size_t len)
     }
 
     (void)acpi_iova_free_pages(va_base, num_pages);
+}
+
+int arch_acpi_io_read8(uint16_t port, uint8_t *out)
+{
+    (void)port;
+    (void)out;
+    return -ENOTSUP;
+}
+
+int arch_acpi_io_read16(uint16_t port, uint16_t *out)
+{
+    (void)port;
+    (void)out;
+    return -ENOTSUP;
+}
+
+int arch_acpi_io_read32(uint16_t port, uint32_t *out)
+{
+    (void)port;
+    (void)out;
+    return -ENOTSUP;
+}
+
+int arch_acpi_io_write8(uint16_t port, uint8_t value)
+{
+    (void)port;
+    (void)value;
+    return -ENOTSUP;
+}
+
+int arch_acpi_io_write16(uint16_t port, uint16_t value)
+{
+    (void)port;
+    (void)value;
+    return -ENOTSUP;
+}
+
+int arch_acpi_io_write32(uint16_t port, uint32_t value)
+{
+    (void)port;
+    (void)value;
+    return -ENOTSUP;
+}
+
+int arch_acpi_irq_install(uint32_t gsi, arch_acpi_irq_trampoline_t trampoline,
+                          void *slot)
+{
+    (void)gsi;
+    (void)trampoline;
+    (void)slot;
+    return -ENOTSUP;
+}
+
+int arch_acpi_irq_uninstall(uint32_t gsi)
+{
+    (void)gsi;
+    return -ENOTSUP;
 }
