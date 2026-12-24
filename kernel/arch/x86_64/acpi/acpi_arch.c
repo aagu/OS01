@@ -222,71 +222,99 @@ int arch_acpi_io_write32(uint16_t port, uint32_t value)
 }
 
 /*
- * Single-owner ACPI IRQ bridge (AML-2). AML-4 upgrades irq_desc_t to
- * IRQF_SHARED action chains and expands MAX_GSI to 64.
+ * Shared ACPI IRQ bridge (AML-4): registers SCI and ACPI GPE block interrupts
+ * with IRQF_SHARED | IRQF_TRIGGER_LEVEL via register_irq_action() and tracks
+ * bindings in static storage so concurrent ISR reads remain memory-safe across
+ * unregister + irq_inflight drain.
  */
+#define X86_ACPI_MAX_IRQ_BINDINGS 16U
+
 typedef struct x86_acpi_irq_binding {
+    uint32_t                   gsi;
     arch_acpi_irq_trampoline_t trampoline;
     void                      *slot;
-    bool                       in_use;
+    irq_action_t              *action;
+    uint8_t                    in_use;
 } x86_acpi_irq_binding_t;
 
-static x86_acpi_irq_binding_t s_x86_acpi_irqs[MAX_GSI];
+static x86_acpi_irq_binding_t s_x86_acpi_irqs[X86_ACPI_MAX_IRQ_BINDINGS];
 
 static void x86_acpi_irq_dispatch(uint64_t nr, uint64_t parameter,
                                   pt_regs_t *regs)
 {
     (void)nr;
     (void)regs;
-    uint32_t gsi = (uint32_t)parameter;
-    if (gsi >= MAX_GSI)
+    x86_acpi_irq_binding_t *binding =
+        (x86_acpi_irq_binding_t *)(uintptr_t)parameter;
+    if (!binding)
         return;
 
     arch_acpi_irq_trampoline_t fn =
-        __atomic_load_n(&s_x86_acpi_irqs[gsi].trampoline, __ATOMIC_ACQUIRE);
-    void *slot = __atomic_load_n(&s_x86_acpi_irqs[gsi].slot, __ATOMIC_ACQUIRE);
+        __atomic_load_n(&binding->trampoline, __ATOMIC_ACQUIRE);
+    void *slot = __atomic_load_n(&binding->slot, __ATOMIC_ACQUIRE);
     if (fn && slot)
         fn(slot);
 }
 
 int arch_acpi_irq_install(uint32_t gsi, arch_acpi_irq_trampoline_t trampoline,
-                          void *slot)
+                          void *slot, void **out_handle)
 {
-    if (gsi >= MAX_GSI || !trampoline || !slot)
+    if (gsi >= MAX_GSI || !trampoline || !slot || !out_handle)
         return -EINVAL;
 
-    irq_desc_t *desc = irq_desc_for_gsi(gsi);
-    if (!desc)
-        return -ENOENT;
-    if (desc->handler != NULL || s_x86_acpi_irqs[gsi].in_use)
-        return -EBUSY;
+    x86_acpi_irq_binding_t *binding = NULL;
+    for (uint32_t i = 0; i < X86_ACPI_MAX_IRQ_BINDINGS; i++) {
+        uint8_t expected = 0u;
+        if (__atomic_compare_exchange_n(&s_x86_acpi_irqs[i].in_use, &expected,
+                                        1u, false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_RELAXED)) {
+            binding = &s_x86_acpi_irqs[i];
+            break;
+        }
+    }
+    if (!binding)
+        return -ENOSPC;
 
-    s_x86_acpi_irqs[gsi].slot = slot;
-    __atomic_store_n(&s_x86_acpi_irqs[gsi].trampoline, trampoline,
-                     __ATOMIC_RELEASE);
-    s_x86_acpi_irqs[gsi].in_use = true;
+    binding->gsi = gsi;
+    binding->action = NULL;
+    __atomic_store_n(&binding->slot, slot, __ATOMIC_RELEASE);
+    __atomic_store_n(&binding->trampoline, trampoline, __ATOMIC_RELEASE);
 
-    int32_t rc = register_irq(gsi, NULL, x86_acpi_irq_dispatch,
-                              (uint64_t)gsi, IRQF_TRIGGER_LEVEL, "acpi_sci");
-    if (rc != 1) {
-        __atomic_store_n(&s_x86_acpi_irqs[gsi].trampoline, NULL,
-                         __ATOMIC_RELEASE);
-        s_x86_acpi_irqs[gsi].slot = NULL;
-        s_x86_acpi_irqs[gsi].in_use = false;
+    irq_action_t *action = NULL;
+    int32_t rc = register_irq_action(
+        gsi, NULL, x86_acpi_irq_dispatch, (uint64_t)(uintptr_t)binding,
+        IRQF_SHARED | IRQF_TRIGGER_LEVEL, "acpi_sci", &action);
+    if (rc != 1 || !action) {
+        __atomic_store_n(&binding->trampoline, NULL, __ATOMIC_RELEASE);
+        __atomic_store_n(&binding->slot, NULL, __ATOMIC_RELEASE);
+        binding->action = NULL;
+        __atomic_store_n(&binding->in_use, 0u, __ATOMIC_RELEASE);
         return (rc < 0) ? (int)rc : -EIO;
     }
 
+    binding->action = action;
+    *out_handle = binding;
     return 0;
 }
 
-int arch_acpi_irq_uninstall(uint32_t gsi)
+int arch_acpi_irq_uninstall(uint32_t gsi, void *handle)
 {
-    if (gsi >= MAX_GSI || !s_x86_acpi_irqs[gsi].in_use)
+    if (gsi >= MAX_GSI || !handle)
+        return -EINVAL;
+
+    x86_acpi_irq_binding_t *binding = (x86_acpi_irq_binding_t *)handle;
+    if (binding < &s_x86_acpi_irqs[0] ||
+        binding >= &s_x86_acpi_irqs[X86_ACPI_MAX_IRQ_BINDINGS])
+        return -EINVAL;
+    if (!__atomic_load_n(&binding->in_use, __ATOMIC_ACQUIRE) ||
+        binding->gsi != gsi)
         return -ENOENT;
 
-    (void)unregister_irq(gsi);
-    __atomic_store_n(&s_x86_acpi_irqs[gsi].trampoline, NULL, __ATOMIC_RELEASE);
-    s_x86_acpi_irqs[gsi].slot = NULL;
-    s_x86_acpi_irqs[gsi].in_use = false;
-    return 0;
+    irq_action_t *action = binding->action;
+    int32_t rc = action ? unregister_irq_action(gsi, action) : -ENOENT;
+    __atomic_store_n(&binding->trampoline, NULL, __ATOMIC_RELEASE);
+    __atomic_store_n(&binding->slot, NULL, __ATOMIC_RELEASE);
+    binding->action = NULL;
+    __atomic_store_n(&binding->in_use, 0u, __ATOMIC_RELEASE);
+    return (rc == 1) ? 0 : ((rc < 0) ? (int)rc : -ENOENT);
 }
