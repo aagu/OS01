@@ -10749,6 +10749,22 @@
       "requires": []
     },
     {
+      "id": "test_uacpi_aml_eval",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "acpi.uacpi.aml_eval"
+      ],
+      "link": "uacpi-aml-eval",
+      "source": "hosttests/cases/test_uacpi_aml_eval.c",
+      "subject": "uacpi-aml-eval",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_uacpi_barebones",
       "layer": "host",
       "subsystem": "drivers",
@@ -10761,6 +10777,23 @@
       "link": "uacpi-barebones",
       "source": "hosttests/cases/test_uacpi_barebones.c",
       "subject": "uacpi-barebones",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_uacpi_osal_sync",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "acpi.uacpi.osal_sync"
+      ],
+      "link": "uacpi-osal-sync",
+      "framework": "none",
+      "source": "hosttests/cases/test_uacpi_osal_sync.c",
+      "subject": "uacpi-osal-sync",
       "scope": "core",
       "requires": []
     },
@@ -11774,6 +11807,21 @@
       "image_var": "$(NORMAL_IMAGE)",
       "source": "qemutests/suites.py",
       "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
+      "id": "x86_64-acpi-e2e",
+      "layer": "qemu_e2e",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "acpi.x86_64.e2e"
+      ],
+      "source": "qemutests/x86_64_acpi_e2e.py",
+      "subject": "qemutests/x86_64_acpi_e2e.py",
       "scope": "qemu_e2e",
       "requires": []
     },

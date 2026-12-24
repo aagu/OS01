@@ -1177,3 +1177,56 @@ $(TEST_BLD)/uacpi_bb_iova.o: $(TESTS_DIR)/kernel/acpi/acpi_iova.c $(TESTS_DIR)/k
 
 LINK_CFLAGS_uacpi-barebones = $(UACPI_HOST_CFLAGS)
 LINK_GROUP_uacpi-barebones := $(UACPI_BAREBONES_OBJS) $(TEST_BLD)/uacpi_bb_iova.o
+
+# ── uACPI 7.0.0 OSL sync & workqueue deterministic concurrency test (AML-2) ──
+UACPI_SYNC_CFLAGS := $(CONC_RUNTIME_CFLAGS) -DOS01_HOST_TEST
+
+$(TEST_BLD)/uacpi_sync_semaphore.o: $(TESTS_DIR)/kernel/sync/semaphore.c \
+		$(TESTS_DIR)/kernel/include/sync/semaphore.h $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UACPI_SYNC_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/uacpi_sync_acpi_wq.o: $(TESTS_DIR)/kernel/acpi/acpi_wq.c \
+		$(TESTS_DIR)/kernel/include/acpi/acpi_wq.h $(TEST_MOCK)/det_conc_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UACPI_SYNC_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_uacpi-osal-sync = $(UACPI_SYNC_CFLAGS)
+LINK_GROUP_uacpi-osal-sync := \
+	$(TEST_BLD)/uacpi_sync_semaphore.o \
+	$(TEST_BLD)/uacpi_sync_acpi_wq.o \
+	$(TEST_BLD)/conc_wait_production.o \
+	$(TEST_BLD)/conc_futex_stubs.o \
+	$(TEST_BLD)/conc_det_sched.o \
+	$(TEST_BLD)/conc_lockdep_core.o
+
+# ── uACPI 7.0.0 Full-Mode AML eval + _PRT + PCI RMW host test (AML-2) ───────
+UACPI_FULL_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -DOS01_HAS_AML=1 -DUACPI_OVERRIDE_CONFIG \
+	-Wno-unused-parameter -I$(TESTS_DIR)/thirdpart/uacpi/include \
+	-I$(TESTS_DIR)/config/uacpi $(KERNEL_INC)
+
+UACPI_FULL_SRCS := \
+	default_handlers.c event.c interpreter.c io.c mutex.c namespace.c \
+	notify.c opcodes.c opregion.c osi.c registers.c resources.c \
+	sleep.c stdlib.c tables.c types.c uacpi.c utilities.c
+UACPI_FULL_OBJS := $(patsubst %.c,$(TEST_BLD)/uacpi_full_%.o,$(UACPI_FULL_SRCS))
+
+$(TEST_BLD)/uacpi_full_%.o: $(TESTS_DIR)/thirdpart/uacpi/source/%.c $(TESTS_DIR)/config/uacpi/uacpi_config.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UACPI_FULL_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/uacpi_full_prt.o: $(TESTS_DIR)/kernel/acpi/acpi_prt.c $(TESTS_DIR)/kernel/include/acpi/acpi_core.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(UACPI_FULL_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/uacpi_full_pci_cfg_rw.o: $(TESTS_DIR)/kernel/bus/pci/pci_cfg_rw.c $(TESTS_DIR)/kernel/include/bus/pci/pci_cfg_rw.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -include $(TEST_MOCK)/test_platform.h \
+		-D__SPINLOCK_H__ -D__KERNEL_ARCH_CPU_H__ -I$(TEST_MOCK) $(KERNEL_INC) -c $< -o $@
+
+LINK_CFLAGS_uacpi-aml-eval = $(UACPI_FULL_HOST_CFLAGS)
+LINK_GROUP_uacpi-aml-eval := \
+	$(UACPI_FULL_OBJS) \
+	$(TEST_BLD)/uacpi_bb_iova.o \
+	$(TEST_BLD)/uacpi_full_prt.o \
+	$(TEST_BLD)/uacpi_full_pci_cfg_rw.o
