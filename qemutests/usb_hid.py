@@ -29,14 +29,12 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-try:
-    from qemutests.harness.process import ProcessSession
-except ImportError:  # pragma: no cover - exercised only on broken installs
-    ProcessSession = None
-
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb
+from qemutests.boot_suite import write_suite_report
+from qemutests.harness.machine import MachineProfile, MachineSession
 from qemutests.harness.qemu_cmd import build_qemu_aarch64, build_qemu_x86
 from qemutests.harness.qmp import QmpClient
+from qemutests.harness.result import RunArchive
 from qemutests import usb_boot as ub
 
 
@@ -574,21 +572,48 @@ def _run_direct_or_hub(
     started = time.monotonic()
     deadline = started + timeout
     qmp = QmpClient(str(qmp_sock), timeout=timeout)
-    qmp.set_transcript(run_dir / "qmp-transcript.jsonl")
     device_del_log: list[dict[str, Any]] = []
     info_usb_text = ""
     errors: list[str] = []
     session = None
 
     try:
-        session = session_factory(
-            argv=argv,
-            run_dir=run_dir,
-            timeout_s=timeout,
-            writable_stdin=True,
-        )
-        session.start()
-        qmp.connect(deadline=deadline)
+        if session_factory is not None:
+            session = session_factory(
+                argv=argv,
+                run_dir=run_dir,
+                timeout_s=timeout,
+                writable_stdin=True,
+            )
+            session.start()
+            qmp.set_transcript(run_dir / "qmp-transcript.jsonl")
+            qmp.connect(deadline=deadline)
+        else:
+            profile = MachineProfile(
+                arch=arch,
+                firmware=str(firmware),
+                image=str(private_disk),
+                cpus=smp,
+                memory=MEMORY_MIB,
+                dtb=str(dtb) if dtb is not None else None,
+                snapshot=False,
+                serial_stdin=True,
+                pvpanic=True,
+            )
+            session = MachineSession(
+                profile,
+                run_dir=run_dir,
+                timeout_s=timeout,
+                argv_override=argv,
+                qmp_timeout=timeout,
+            )
+            session.start()
+            if session.qmp is not None:
+                qmp = session.qmp
+                qmp.set_transcript(run_dir / "qmp-transcript.jsonl")
+            else:
+                qmp.set_transcript(run_dir / "qmp-transcript.jsonl")
+                qmp.connect(deadline=deadline)
         _wait_for_serial(
             session,
             lambda s: _PROMPT_TEXT in s,
@@ -924,7 +949,8 @@ def _run_direct_or_hub(
     except Exception as exc:  # noqa: BLE001
         errors.append(str(exc))
     finally:
-        qmp.close()
+        if qmp is not getattr(session, "qmp", None):
+            qmp.close()
         if session is not None:
             try:
                 session.stop()
@@ -963,6 +989,25 @@ def _run_direct_or_hub(
             "info_usb": info_usb_text,
         },
     )
+    write_suite_report(
+        RunArchive(run_dir=run_dir),
+        suite=f"usb-hid-{case}",
+        argv=argv,
+        profile=arch,
+        session=session,
+        started_monotonic=started,
+        status=verdict,
+        runner_exit_code=0 if not errors else 1,
+        errors=errors,
+        cpu=smp,
+        memory_mib=MEMORY_MIB,
+        firmware=firmware,
+        image=disk,
+        image_sha256_before=source_hash_before,
+        image_sha256_after=source_hash_after,
+        skip_git=True,
+        warn_only=True,
+    )
     print(f"[usb-hid] case={case} smp={smp} result={verdict} errors={len(errors)} log_dir={run_dir}")
     for err in errors:
         print(f"[usb-hid]   - {err}", file=sys.stderr)
@@ -973,11 +1018,7 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
     if args.case not in CASES:
         print(f"[usb-hid] ERROR: unknown case {args.case!r}", file=sys.stderr)
         return 2
-    if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
-        print("[usb-hid] ERROR: ProcessSession unavailable", file=sys.stderr)
-        return 2
+    # session_factory=None uses MachineSession directly in _run_direct_or_hub.
     for label, raw in (("firmware", args.firmware), ("disk", args.disk), ("probe-elf", args.probe_elf)):
         if not raw or not Path(raw).is_file():
             print(f"[usb-hid] ERROR: {label} does not exist: {raw}", file=sys.stderr)

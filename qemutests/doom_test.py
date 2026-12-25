@@ -27,15 +27,10 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-try:
-    from qemutests.harness.process import ProcessSession
-except ImportError:
-    ProcessSession = None  # type: ignore[assignment]
-
-try:
-    from qemutests.gui_test import QmpClient
-except ImportError:
-    QmpClient = None  # type: ignore[assignment]
+from qemutests.boot_suite import write_suite_report
+from qemutests.harness.machine import MachineProfile, MachineSession
+from qemutests.harness.qmp import QmpClient
+from qemutests.harness.result import RunArchive
 
 
 DIAG_RE = re.compile(
@@ -190,8 +185,8 @@ class DoomRunner:
         self.output_dir = Path(output_dir) if output_dir else Path(tempfile.mkdtemp(prefix="os01-doom-"))
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-        self.session_factory = session_factory or ProcessSession
-        self.qmp_factory = qmp_factory or QmpClient
+        self.session_factory = session_factory
+        self.qmp_factory = qmp_factory
 
         self.nonce = uuid.uuid4().hex[:12]
         self.expected_seq = 1
@@ -215,28 +210,65 @@ class DoomRunner:
 
         session = None
         qmp = None
+        argv: List[str] = []
         try:
             argv = build_qemu_argv(str(work_disk), str(self.firmware), str(qmp_sock), smp=self.smp)
-            session = self.session_factory(
-                argv=argv,
-                run_dir=self.output_dir,
-                timeout_s=self.timeout,
-                writable_stdin=True,
-            )
+            if self.session_factory is not None:
+                session = self.session_factory(
+                    argv=argv,
+                    run_dir=self.output_dir,
+                    timeout_s=self.timeout,
+                    writable_stdin=True,
+                )
+            else:
+                profile = MachineProfile(
+                    arch="x86_64",
+                    firmware=str(self.firmware),
+                    image=str(work_disk),
+                    cpus=self.smp,
+                    memory=512,
+                    snapshot=False,
+                    has_display=True,
+                    serial_stdin=True,
+                    extra_qemu_args=["-accel", "tcg"],
+                )
+                session = MachineSession(
+                    profile,
+                    run_dir=self.output_dir,
+                    timeout_s=self.timeout,
+                    argv_override=argv,
+                    qmp_timeout=15.0,
+                )
             session.start()
 
             # Early check if QEMU crashed on spawn or immediate start
             if session.returncode is not None and session.returncode != 0:
                 self.reasons.append(f"QEMU crashed immediately with exit code {session.returncode}")
-                return self._finish_run(session, qmp, start_time)
+                return self._finish_run(session, qmp, start_time, argv=argv)
 
-            if self.qmp_factory:
+            if self.qmp_factory is not None:
                 try:
                     qmp = self.qmp_factory(str(qmp_sock))
                     qmp.connect()
                 except Exception as exc:
                     self.reasons.append(f"QMP connect failed: {exc}")
-                    return self._finish_run(session, qmp, start_time)
+                    return self._finish_run(session, qmp, start_time, argv=argv)
+            elif isinstance(session, MachineSession):
+                qmp = session.qmp
+                if qmp is None:
+                    try:
+                        qmp = QmpClient(str(qmp_sock), timeout=15.0)
+                        qmp.connect()
+                    except Exception as exc:
+                        self.reasons.append(f"QMP connect failed: {exc}")
+                        return self._finish_run(session, qmp, start_time, argv=argv)
+            else:
+                try:
+                    qmp = QmpClient(str(qmp_sock))
+                    qmp.connect()
+                except Exception as exc:
+                    self.reasons.append(f"QMP connect failed: {exc}")
+                    return self._finish_run(session, qmp, start_time, argv=argv)
 
             self._execute_test_sequence(session, qmp)
 
@@ -245,7 +277,7 @@ class DoomRunner:
         finally:
             shutil.rmtree(qmp_sock_dir, ignore_errors=True)
 
-        return self._finish_run(session, qmp, start_time)
+        return self._finish_run(session, qmp, start_time, argv=argv)
 
     def _execute_test_sequence(self, session: Any, qmp: Any) -> None:
         """Drive the interactive boot, handshake, screendump, and scenarios."""
@@ -342,11 +374,18 @@ class DoomRunner:
             self.expected_seq += 1
             self.records.append(rec)
 
-    def _finish_run(self, session: Any, qmp: Any, start_time: float) -> int:
+    def _finish_run(
+        self,
+        session: Any,
+        qmp: Any,
+        start_time: float,
+        *,
+        argv: Optional[List[str]] = None,
+    ) -> int:
         """Clean up QEMU process, finalize artifacts, write summary.json, and return status."""
         duration = time.monotonic() - start_time
 
-        if qmp:
+        if qmp and (not isinstance(session, MachineSession) or qmp is not session.qmp):
             try:
                 qmp.close()
             except Exception:
@@ -386,6 +425,26 @@ class DoomRunner:
 
         summary_path = self.output_dir / "summary.json"
         summary_path.write_text(json.dumps(summary, indent=2))
+
+        write_suite_report(
+            RunArchive(run_dir=self.output_dir),
+            suite="doom",
+            argv=argv or [],
+            profile=os.environ.get("OS01_PROFILE", "default"),
+            session=session,
+            started_monotonic=start_time,
+            status=status,
+            runner_exit_code=0 if status == "PASS" else 1,
+            errors=self.reasons,
+            cpu=self.smp,
+            memory_mib=512,
+            firmware=self.firmware,
+            image=self.image,
+            count_unit="case",
+            outcomes=self.scenarios,
+            skip_git=True,
+            warn_only=True,
+        )
 
         return 0 if status == "PASS" else 1
 

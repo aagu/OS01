@@ -412,9 +412,25 @@ class GuiCaseRunner:
                     argv, self.run_dir, self.timeout, writable_stdin=True
                 )
             else:
-                from qemutests.harness.process import ProcessSession
-                self.session = ProcessSession(
-                    argv=argv, run_dir=self.run_dir, timeout_s=self.timeout, writable_stdin=True
+                from qemutests.harness.machine import MachineProfile, MachineSession
+
+                profile = MachineProfile(
+                    arch="x86_64",
+                    firmware=str(self.firmware),
+                    image=str(self.image),
+                    cpus=self.smp,
+                    memory=512,
+                    snapshot=True,
+                    has_display=True,
+                    serial_stdin=True,
+                    extra_qemu_args=["-accel", "tcg"],
+                )
+                self.session = MachineSession(
+                    profile,
+                    run_dir=self.run_dir,
+                    timeout_s=self.timeout,
+                    argv_override=argv,
+                    qmp_timeout=15.0,
                 )
             self.session.start()
         except Exception as exc:
@@ -422,13 +438,16 @@ class GuiCaseRunner:
             return False, reasons, outcomes
 
         try:
-            # Connect QMP
+            # Connect QMP (reuse MachineSession.qmp on the default path)
             try:
                 if self.qmp_factory:
                     self.qmp = self.qmp_factory(qmp_sock)
+                    self.qmp.connect()
+                elif getattr(self.session, "qmp", None) is not None:
+                    self.qmp = self.session.qmp
                 else:
                     self.qmp = QmpClient(qmp_sock, timeout=15.0)
-                self.qmp.connect()
+                    self.qmp.connect()
             except Exception as exc:
                 reasons.append(f"QMP connect failed: {exc}")
                 return False, reasons, outcomes
@@ -833,10 +852,11 @@ class GuiCaseRunner:
                 self.active_hold_pid = None
 
             if self.qmp is not None:
-                try:
-                    self.qmp.close()
-                except Exception:
-                    pass
+                if self.qmp is not getattr(self.session, "qmp", None):
+                    try:
+                        self.qmp.close()
+                    except Exception:
+                        pass
                 self.qmp = None
 
             if self.session is not None:

@@ -860,7 +860,7 @@ class DriverEarlyFailureTests(unittest.TestCase):
             output = root / "capture"
             with patch.object(tp.subprocess, "check_output",
                               return_value="QEMU test\n"), \
-                 patch("qemutests.harness.process.ProcessSession.start",
+                 patch("qemutests.harness.machine.MachineSession.start",
                        side_effect=OSError("launch denied")), \
                  patch.object(tp.tempfile, "mkdtemp",
                               return_value=str(root / "qmp")):

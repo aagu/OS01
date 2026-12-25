@@ -33,12 +33,10 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-try:
-    from qemutests.harness.process import ProcessSession
-except ImportError:  # pragma: no cover - exercised only on broken installs
-    ProcessSession = None
-
+from qemutests.boot_suite import write_suite_report
+from qemutests.harness.machine import MachineProfile, MachineSession
 from qemutests.harness.qemu_cmd import build_qemu_x86
+from qemutests.harness.result import RunArchive
 
 
 CASE_READONLY = "readonly"
@@ -982,12 +980,29 @@ def _run_session_until(
     stopped_by_runner = False
     spawn_error: Exception | None = None
     try:
-        session = session_factory(
-            argv=argv,
-            run_dir=run_dir,
-            timeout_s=timeout,
-            writable_stdin=True,
-        )
+        if session_factory is not None:
+            session = session_factory(
+                argv=argv,
+                run_dir=run_dir,
+                timeout_s=timeout,
+                writable_stdin=True,
+            )
+        else:
+            profile = MachineProfile(
+                arch="x86_64",
+                firmware="",
+                image="",
+                cpus=1,
+                memory=MEMORY_MIB,
+                snapshot=False,
+                serial_stdin=True,
+            )
+            session = MachineSession(
+                profile,
+                run_dir=run_dir,
+                timeout_s=timeout,
+                argv_override=argv,
+            )
         session.start()
         deadline = session.deadline
         early_returncode: int | None = None
@@ -1214,6 +1229,25 @@ def _run_persistence_case(
         }
     )
     _write_json(run_dir / "metadata.json", metadata)
+    write_suite_report(
+        RunArchive(run_dir=run_dir),
+        suite=f"usb-boot-{CASE_PERSISTENCE}",
+        argv=argv1,
+        profile="x86_64",
+        session=None,
+        started_monotonic=started,
+        status="PASS" if passed else "FAIL",
+        runner_exit_code=0 if passed else 1,
+        errors=errors,
+        cpu=smp,
+        memory_mib=MEMORY_MIB,
+        firmware=firmware,
+        image=disk,
+        firmware_sha256_before=metadata["firmware_sha256"],
+        image_sha256_before=metadata["disk_sha256"],
+        skip_git=True,
+        warn_only=True,
+    )
 
     for error in errors:
         print(f"[usb-boot] FAIL: {error}")
@@ -1254,11 +1288,7 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
             )
             return 2
 
-    if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
-        print("[usb-boot] ERROR: ProcessSession is unavailable", file=sys.stderr)
-        return 2
+    # session_factory=None uses MachineSession directly below.
 
     run_dir = Path(args.log_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1398,12 +1428,29 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
     timed_out = False
     spawn_error: Exception | None = None
     try:
-        session = session_factory(
-            argv=argv,
-            run_dir=run_dir,
-            timeout_s=timeout,
-            writable_stdin=True,
-        )
+        if session_factory is not None:
+            session = session_factory(
+                argv=argv,
+                run_dir=run_dir,
+                timeout_s=timeout,
+                writable_stdin=True,
+            )
+        else:
+            profile = MachineProfile(
+                arch="x86_64",
+                firmware=str(firmware),
+                image=str(boot_disk),
+                cpus=smp,
+                memory=MEMORY_MIB,
+                snapshot=False,
+                serial_stdin=True,
+            )
+            session = MachineSession(
+                profile,
+                run_dir=run_dir,
+                timeout_s=timeout,
+                argv_override=argv,
+            )
         session.start()
         deadline = session.deadline
 
@@ -1512,6 +1559,25 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
         }
     )
     _write_json(run_dir / "metadata.json", metadata)
+    write_suite_report(
+        RunArchive(run_dir=run_dir),
+        suite=f"usb-boot-{case}",
+        argv=argv,
+        profile="x86_64",
+        session=session,
+        started_monotonic=started,
+        status="PASS" if passed else "FAIL",
+        runner_exit_code=0 if passed else 1,
+        errors=errors,
+        cpu=smp,
+        memory_mib=MEMORY_MIB,
+        firmware=firmware,
+        image=disk,
+        firmware_sha256_before=metadata["firmware_sha256"],
+        image_sha256_before=metadata["disk_sha256"],
+        skip_git=True,
+        warn_only=True,
+    )
 
     for error in errors:
         print(f"[usb-boot] FAIL: {error}")

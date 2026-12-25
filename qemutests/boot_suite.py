@@ -146,12 +146,12 @@ def write_suite_report(
             child_exit_code=(
                 child_exit_code
                 if child_exit_code is not None
-                else (session.returncode if session is not None else None)
+                else (getattr(session, "returncode", None) if session is not None else None)
             ),
             stopped_by_runner=(
                 bool(stopped_by_runner)
                 if stopped_by_runner is not None
-                else bool(session is not None and session.stopped_by_runner)
+                else bool(session is not None and getattr(session, "stopped_by_runner", False))
             ),
             status=status,
             count_unit=count_unit,
