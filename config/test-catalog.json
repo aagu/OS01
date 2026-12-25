@@ -6071,7 +6071,8 @@
       "link": "rp1-eth",
       "subcases": [
         "test_non_rpi5_and_prepare_failures",
-        "test_prepare_udm_bind_and_irq_dma_adapters"
+        "test_prepare_udm_bind_and_irq_dma_adapters",
+        "test_rp1_eth_devres_unbind_and_quarantine"
       ],
       "source": "hosttests/cases/test_aarch64_rp1_eth.c",
       "subject": "rp1-eth",
