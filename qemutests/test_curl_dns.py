@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 import struct
 import sys
@@ -1019,6 +1020,495 @@ class EvidenceTests(unittest.TestCase):
         net = self._network_with_queries()
         net.errors.append("invalid DNS query")
         self.assertTrue(validate_network(net, []), "network error")
+
+
+
+# ── Runner tests (Task 4) ───────────────────────────────────────────
+
+
+class _FakeQmp:
+    def __init__(self, events=None):
+        self.events = list(events or [])
+
+    def poll_events(self, timeout=0.0):
+        events = self.events
+        self.events = []
+        return events
+
+    def quit(self):
+        pass
+
+
+class _FakeSession:
+    def __init__(self, profile, run_dir, timeline, cfg):
+        self.profile = profile
+        self.run_dir = Path(run_dir)
+        self.timeline = timeline
+        self.cfg = dict(cfg)
+        self.qmp = self.cfg.get("qmp", _FakeQmp())
+        self.returncode = None
+        self.stopped_by_runner = False
+        self.started = False
+        self.captures = []
+        self.stop_calls = 0
+        self.finish_calls = 0
+        self.result = self.cfg.get("result")
+
+    def start(self):
+        self.timeline.append(("session.start", self.profile.arch))
+        if self.cfg.get("start_error"):
+            raise RuntimeError(self.cfg["start_error"])
+        self.started = True
+        if self.cfg.get("modify_image"):
+            with open(self.cfg["modify_image"], "ab") as fh:
+                fh.write(b"modified-during-start")
+
+    def wait_for_event(self, ev_type, *, timeout=30.0, **kwargs):
+        if self.cfg.get("early_exit"):
+            self.returncode = 1
+            return None
+        if self.cfg.get("no_end"):
+            import time as _time
+
+            _time.sleep(min(max(0.0, timeout), 0.01))
+            return None
+        if self.cfg.get("end_then_exit"):
+            self.returncode = 1
+        return {"ev": "end", "id": "curl-dns", "rc": 0}
+
+    def finish_testchan(self):
+        self.finish_calls += 1
+        self.timeline.append(("session.finish_testchan",))
+        return self.result if self.result is not None else _feed_payloads(_default_payloads())
+
+    def get_step_output(self, step_id):
+        return ""
+
+    def capture_failure(self, reason, panic_event=None):
+        self.captures.append((reason, panic_event))
+        self.timeline.append(("session.capture_failure", reason))
+        (self.run_dir / "forensics.json").write_text(
+            json.dumps({"reason": reason, "panic_event": panic_event}),
+            encoding="utf-8",
+        )
+
+    def stop(self):
+        self.stop_calls += 1
+        self.timeline.append(("session.stop",))
+        if self.started:
+            self.stopped_by_runner = True
+
+
+class _FakeService:
+    def __init__(self, timeline, cfg):
+        from qemutests.curl_dns_service import Network, Query
+
+        self.timeline = timeline
+        self.cfg = dict(cfg)
+        self.network = Network()
+        self.errors = list(self.cfg.get("initial_errors", []))
+        self.start_calls = 0
+        self.close_calls = 0
+        self.port = self.cfg.get("port", 33333)
+        self._populate = self.cfg.get("populate", True)
+        self._queries = (
+            Query("web.os01.test", 0x2001, 40001, "a"),
+            Query("missing.os01.test", 0x2002, 40002, "nxdomain"),
+            Query("silent.os01.test", 0x2003, 40003, "drop"),
+        )
+
+    def _fill_network(self):
+        self.network.acks = 1
+        self.network.queries = list(self._queries)
+
+    def start(self):
+        self.timeline.append(("service.start",))
+        self.start_calls += 1
+        if self.cfg.get("start_error"):
+            raise RuntimeError(self.cfg["start_error"])
+        if self._populate:
+            self._fill_network()
+        return self.port
+
+    def expect_shutdown(self):
+        self.timeline.append(("service.expect_shutdown",))
+
+    def join(self, timeout):
+        self.timeline.append(("service.join",))
+        if self.cfg.get("join_duplicate") and self._populate:
+            from qemutests.curl_dns_service import Query
+
+            self.network.queries.append(Query("web.os01.test", 0x2999, 49999, "a"))
+        if self.cfg.get("join_error"):
+            self.errors.append(self.cfg["join_error"])
+
+    def close(self):
+        self.timeline.append(("service.close",))
+        self.close_calls += 1
+
+
+class RunnerTests(unittest.TestCase):
+    def _setup(self, arch, *, session_cfg=None, service_cfg=None, timeout=1.0,
+               image_bytes=b"source-image"):
+        import tempfile
+        import types
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        build_dir = root / "build"
+        build_dir.mkdir()
+        image = root / "disk.img"
+        image.write_bytes(image_bytes)
+        firmware = root / "firmware.fd"
+        firmware.write_bytes(b"firmware-bytes")
+        timeline: list = []
+        session_cfg = dict(session_cfg or {})
+        session_cfg.setdefault("modify_image", None)
+        if session_cfg.pop("modify_image_flag", None):
+            session_cfg["modify_image"] = str(image)
+        service_cfg = dict(service_cfg or {})
+        sessions: list[_FakeSession] = []
+        services: list[_FakeService] = []
+        profile = "x86_64-clang" if arch == "x86_64" else "aarch64-clang"
+
+        def session_factory(profile_obj, run_dir=None, **kwargs):
+            sess = _FakeSession(profile_obj, run_dir, timeline, session_cfg)
+            sessions.append(sess)
+            return sess
+
+        def service_factory():
+            svc = _FakeService(timeline, service_cfg)
+            services.append(svc)
+            return svc
+
+        args = types.SimpleNamespace(
+            profile=profile,
+            arch=arch,
+            qemu="/usr/bin/qemu-fake",
+            firmware=str(firmware),
+            image=str(image),
+            build_dir=str(build_dir),
+            timeout=timeout,
+            argv=["qemutests/curl_dns_e2e.py", "--profile", profile, "--arch", arch],
+        )
+        return {
+            "args": args,
+            "root": root,
+            "build_dir": build_dir,
+            "image": image,
+            "firmware": firmware,
+            "timeline": timeline,
+            "sessions": sessions,
+            "services": services,
+            "session_factory": session_factory,
+            "service_factory": service_factory,
+        }
+
+    def _run_with_paches(self, env, *, arch):
+        from unittest import mock
+
+        import qemutests.curl_dns_e2e as e2e
+
+        timeline = env["timeline"]
+        dtb_calls = []
+
+        def fake_dtb(qemu, log_dir, cpus, ram_mib=512, gic_version=2, extra_qemu_args=()):
+            timeline.append(("dtb",))
+            dtb_calls.append(
+                {
+                    "qemu": qemu,
+                    "log_dir": log_dir,
+                    "cpus": cpus,
+                    "ram_mib": ram_mib,
+                    "gic_version": gic_version,
+                    "extra_qemu_args": tuple(extra_qemu_args),
+                }
+            )
+            return str(Path(log_dir) / "fake.dtb")
+
+        real_validate = e2e.validate_network
+
+        def recording_validate(net, errors):
+            timeline.append(("validate_network",))
+            return real_validate(net, errors)
+
+        patches = [
+            mock.patch.object(e2e, "validate_network", recording_validate),
+        ]
+        if arch == "aarch64":
+            patches.append(mock.patch.object(e2e, "generate_diagnostic_dtb", fake_dtb))
+        with patches[0]:
+            if len(patches) == 2:
+                with patches[1]:
+                    rc = e2e.run(
+                        env["args"],
+                        session_factory=env["session_factory"],
+                        service_factory=env["service_factory"],
+                    )
+            else:
+                rc = e2e.run(
+                    env["args"],
+                    session_factory=env["session_factory"],
+                    service_factory=env["service_factory"],
+                )
+        env["dtb_calls"] = dtb_calls
+        return rc
+
+    @staticmethod
+    def _archive_dir(env):
+        suites = list((env["build_dir"] / "logs" / "tests").iterdir())
+        assert len(suites) == 1, suites
+        runs = list(suites[0].iterdir())
+        assert len(runs) == 1, runs
+        return runs[0]
+
+    def _read_report(self, env):
+        run_dir = self._archive_dir(env)
+        return run_dir, json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+
+    def test_lifecycle(self):
+        import hashlib
+
+        for arch in ("x86_64", "aarch64"):
+            with self.subTest(arch=arch):
+                env = self._setup(arch)
+                rc = self._run_with_paches(env, arch=arch)
+                self.assertEqual(rc, 0)
+
+                run_dir, report = self._read_report(env)
+                self.assertEqual(report["schema_version"], 2)
+                self.assertEqual(report["proto_version"], 2)
+                self.assertEqual(report["suite"], f"curl-dns-{arch}")
+                self.assertEqual(report["profile"], env["args"].profile)
+                self.assertEqual(report["status"], "PASS")
+                self.assertEqual(report["runner_exit_code"], 0)
+                self.assertEqual(report["outcomes"][0]["errors"], [])
+                self.assertEqual(report["argv"], env["args"].argv)
+                self.assertEqual(report["cpu_count"], 1)
+                self.assertEqual(report["memory_mib"], 512)
+                self.assertTrue(report["stopped_by_runner"])
+                expected_sha = hashlib.sha256(env["image"].read_bytes()).hexdigest()
+                self.assertEqual(report["image_sha256_before"], expected_sha)
+                self.assertEqual(report["image_sha256_after"], expected_sha)
+                self.assertEqual(
+                    report["firmware_path"], str(env["firmware"].resolve())
+                )
+                self.assertEqual(report["image_path"], str(env["image"].resolve()))
+
+                dns = json.loads((run_dir / "dns.json").read_text(encoding="utf-8"))
+                self.assertEqual(dns["acks"], 1)
+                self.assertEqual(
+                    [(q["name"], q["action"]) for q in dns["queries"]],
+                    [
+                        ("web.os01.test", "a"),
+                        ("missing.os01.test", "nxdomain"),
+                        ("silent.os01.test", "drop"),
+                    ],
+                )
+                self.assertEqual(dns["errors"], [])
+
+                self.assertEqual(len(env["sessions"]), 1)
+                self.assertEqual(len(env["services"]), 1)
+                sess = env["sessions"][0]
+                svc = env["services"][0]
+                prof = sess.profile
+                self.assertEqual(prof.arch, arch)
+                self.assertEqual(prof.cpus, 1)
+                self.assertEqual(prof.memory, "512")
+                self.assertFalse(prof.snapshot)
+                self.assertTrue(prof.writable)
+                self.assertTrue(prof.pvpanic)
+                self.assertTrue(prof.no_shutdown)
+                self.assertEqual(
+                    prof.plan_text,
+                    "suite=curl-dns\nstep id=dns timeout=30 req=1 cmd=/bin/test_curl_dns\n",
+                )
+                self.assertEqual(sess.run_dir, run_dir)
+                self.assertEqual(svc.start_calls, 1)
+                self.assertEqual(svc.close_calls, 1)
+
+                if arch == "x86_64":
+                    self.assertEqual(prof.machine, "q35")
+                    self.assertFalse(prof.modern_virtio_mmio)
+                    self.assertIsNone(prof.dtb)
+                    self.assertEqual(
+                        prof.extra_qemu_args,
+                        [
+                            "-device",
+                            "e1000,netdev=net0",
+                            "-netdev",
+                            "socket,id=net0,connect=127.0.0.1:33333",
+                        ],
+                    )
+                    self.assertEqual(prof.firmware, env["args"].firmware)
+                    self.assertEqual(env["dtb_calls"], [])
+                else:
+                    self.assertIsNone(prof.machine)
+                    self.assertTrue(prof.modern_virtio_mmio)
+                    self.assertEqual(prof.gic_version, 2)
+                    self.assertEqual(prof.dtb, str(run_dir / "fake.dtb"))
+                    self.assertNotEqual(prof.firmware, env["args"].firmware)
+                    self.assertTrue(Path(prof.firmware).is_file())
+                    with open(prof.firmware, "rb") as fh:
+                        self.assertEqual(fh.read(len(b"firmware-bytes")), b"firmware-bytes")
+                    self.assertEqual(
+                        prof.extra_qemu_args,
+                        [
+                            "-device",
+                            "virtio-net-device,netdev=net0",
+                            "-netdev",
+                            "socket,id=net0,connect=127.0.0.1:33333",
+                        ],
+                    )
+                    self.assertEqual(len(env["dtb_calls"]), 1)
+                    call = env["dtb_calls"][0]
+                    self.assertEqual(call["qemu"], env["args"].qemu)
+                    self.assertEqual(call["log_dir"], str(run_dir))
+                    self.assertEqual(call["cpus"], 1)
+                    self.assertEqual(call["ram_mib"], 512)
+                    self.assertEqual(call["gic_version"], 2)
+                    self.assertIn("virtio-net-device,netdev=net0", call["extra_qemu_args"])
+                    self.assertIn("user,id=net0,restrict=on", call["extra_qemu_args"])
+
+                names = [entry[0] for entry in env["timeline"]]
+                self.assertEqual(names.count("service.start"), 1)
+                self.assertEqual(env["timeline"].count(("dtb",)), 1 if arch == "aarch64" else 0)
+                if arch == "aarch64":
+                    self.assertLess(
+                        names.index("dtb"), names.index("service.start")
+                    )
+                self.assertLess(names.index("service.start"), names.index("session.start"))
+                self.assertLess(
+                    names.index("service.expect_shutdown"),
+                    names.index("session.stop"),
+                )
+                self.assertLess(names.index("session.stop"), names.index("service.join"))
+                self.assertLess(names.index("service.join"), names.index("service.close"))
+                self.assertLess(names.index("service.close"), names.index("validate_network"))
+
+    def test_lifecycle_join_duplicate_fails(self):
+        env = self._setup("x86_64", service_cfg={"join_duplicate": True})
+        rc = self._run_with_paches(env, arch="x86_64")
+        self.assertNotEqual(rc, 0)
+        _, report = self._read_report(env)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertEqual(report["runner_exit_code"], 1)
+        errors = "\n".join(report["outcomes"][0]["errors"])
+        self.assertIn("DNS queries", errors)
+        self.assertEqual(env["services"][0].close_calls, 1)
+
+    def test_failures(self):
+        cases = [
+            ("start exception", "x86_64", {"session_cfg": {"start_error": "boom"}}, "boom", False),
+            ("early exit", "x86_64", {"session_cfg": {"early_exit": True}}, "exited before end event", True),
+            ("no end timeout", "x86_64", {"session_cfg": {"no_end": True}, "timeout": 0.12}, "timed out waiting", True),
+            (
+                "qmp panic",
+                "aarch64",
+                {"session_cfg": {"qmp": _FakeQmp([{"event": "GUEST_PANICKED", "data": {"x": 1}}])}},
+                "GUEST_PANICKED",
+                True,
+            ),
+            ("qmp unavailable", "x86_64", {"session_cfg": {"qmp": None}}, "QMP unavailable", True),
+            ("service live error", "x86_64", {"service_cfg": {"initial_errors": ["fixture boom"]}}, "fixture boom", True),
+            ("service join error", "x86_64", {"service_cfg": {"join_error": "worker send: broken"}}, "worker send: broken", False),
+            ("service thread timeout", "x86_64", {"service_cfg": {"join_error": "service worker did not exit within 5s"}}, "did not exit", False),
+            ("exit after end", "x86_64", {"session_cfg": {"end_then_exit": True}}, "exited before runner stop", True),
+        ]
+        for name, arch, kwargs, needle, expect_capture in cases:
+            with self.subTest(case=name):
+                env = self._setup(arch, **kwargs)
+                rc = self._run_with_paches(env, arch=arch)
+                self.assertNotEqual(rc, 0)
+                _, report = self._read_report(env)
+                self.assertEqual(report["status"], "FAIL")
+                self.assertEqual(report["runner_exit_code"], 1)
+                errors = "\n".join(report["outcomes"][0]["errors"])
+                self.assertIn(needle, errors)
+                sess = env["sessions"][0] if env["sessions"] else None
+                svc = env["services"][0] if env["services"] else None
+                if sess is not None:
+                    self.assertEqual(sess.stop_calls, 1)
+                if svc is not None:
+                    self.assertEqual(svc.close_calls, 1)
+                if expect_capture:
+                    self.assertIsNotNone(sess)
+                    self.assertTrue(sess.captures, f"{name}: missing forensics capture")
+                    names = [entry[0] for entry in env["timeline"]]
+                    if "session.stop" in names:
+                        self.assertLess(
+                            names.index("session.capture_failure"),
+                            names.index("session.stop"),
+                            f"{name}: forensics captured after stop",
+                        )
+
+    def test_step_failure_with_end(self):
+        from qemutests.harness.proto_v2 import TestChanParser, format_v2_frame
+
+        def build_result(rc):
+            payloads = _default_payloads()
+            for i, payload in enumerate(payloads):
+                if payload["ev"] == "pass":
+                    payloads[i] = {"ev": "fail", "id": "dns", "rc": rc}
+                elif payload["ev"] == "end":
+                    payloads[i] = {"ev": "end", "id": "curl-dns", "rc": 1}
+            parser = TestChanParser()
+            for seq, payload in enumerate(payloads):
+                parser.feed(format_v2_frame(seq, payload))
+            return parser.finish()
+
+        for rc, needle in ((-1, "rc=-1"), (-2, "rc=-2")):
+            with self.subTest(rc=rc):
+                env = self._setup(
+                    "x86_64",
+                    session_cfg={"result": build_result(rc)},
+                )
+                code = self._run_with_paches(env, arch="x86_64")
+                self.assertNotEqual(code, 0)
+                _, report = self._read_report(env)
+                self.assertEqual(report["status"], "FAIL")
+                errors = "\n".join(report["outcomes"][0]["errors"])
+                self.assertIn(needle, errors)
+                sess = env["sessions"][0]
+                self.assertTrue(sess.captures)
+                names = [entry[0] for entry in env["timeline"]]
+                self.assertLess(
+                    names.index("session.capture_failure"),
+                    names.index("session.stop"),
+                )
+
+    def test_source_image_unchanged(self):
+        import hashlib
+
+        env = self._setup("x86_64", session_cfg={"modify_image_flag": True})
+        before = hashlib.sha256(env["image"].read_bytes()).hexdigest()
+        rc = self._run_with_paches(env, arch="x86_64")
+        self.assertNotEqual(rc, 0)
+        _, report = self._read_report(env)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertNotEqual(
+            report["image_sha256_before"], report["image_sha256_after"]
+        )
+        self.assertEqual(report["image_sha256_before"], before)
+        self.assertEqual(
+            report["image_sha256_after"],
+            hashlib.sha256(env["image"].read_bytes()).hexdigest(),
+        )
+        errors = "\n".join(report["outcomes"][0]["errors"])
+        self.assertIn("source image digest changed", errors)
+
+    def test_missing_source_image_fails(self):
+        env = self._setup("x86_64")
+        env["image"].unlink()
+        rc = self._run_with_paches(env, arch="x86_64")
+        self.assertNotEqual(rc, 0)
+        _, report = self._read_report(env)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertIsNone(report["image_sha256_before"])
+        self.assertIsNone(report["image_sha256_after"])
+        errors = "\n".join(report["outcomes"][0]["errors"])
+        self.assertIn("source image", errors)
 
 
 if __name__ == "__main__":
