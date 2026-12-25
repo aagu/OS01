@@ -21,6 +21,62 @@
 #include "wm_scene.h"
 #include "wm_server.h"
 
+#define WM_DEFAULT_WALLPAPER_PATH "/usr/share/wallpapers/default.jpg"
+
+static bool is_valid_wallpaper_mode(const char *mode)
+{
+    if (!mode) {
+        return false;
+    }
+    return strcmp(mode, "cover") == 0 ||
+           strcmp(mode, "contain") == 0 ||
+           strcmp(mode, "stretch") == 0 ||
+           strcmp(mode, "center") == 0;
+}
+
+static pid_t start_wallpaper(const char *socket_path,
+                             const char *path,
+                             const char *mode,
+                             bool explicit_path)
+{
+    if (!socket_path || socket_path[0] == '\0' ||
+        !path || path[0] == '\0' ||
+        !mode || mode[0] == '\0') {
+        return 0;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        if (explicit_path) {
+            fprintf(stderr, "wm: failed to fork wm_wallpaper (errno=%d)\n", errno);
+        }
+        return 0;
+    }
+    if (pid == 0) {
+        sigset_t empty_sigs;
+        sigemptyset(&empty_sigs);
+        sigprocmask(SIG_SETMASK, &empty_sigs, NULL);
+        signal(SIGPIPE, SIG_DFL);
+        for (int fd = 3; fd < 64; ++fd) {
+            close(fd);
+        }
+        if (explicit_path) {
+            execl("/bin/wm_wallpaper", "wm_wallpaper",
+                  "--socket", socket_path,
+                  "--wallpaper", path,
+                  "--wallpaper-mode", mode,
+                  "--explicit", (char *)NULL);
+        } else {
+            execl("/bin/wm_wallpaper", "wm_wallpaper",
+                  "--socket", socket_path,
+                  "--wallpaper", path,
+                  "--wallpaper-mode", mode,
+                  (char *)NULL);
+        }
+        _exit(127);
+    }
+    return pid;
+}
+
 #define WM_TIMER_FRAME  1u
 #define WM_TIMER_PS2    2u
 
@@ -41,8 +97,19 @@ static uint64_t monotonic_ms(void)
     return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
 }
 
+static uint32_t hash_str(uint32_t h, const char *s)
+{
+    if (!s) {
+        return h;
+    }
+    while (*s != '\0') {
+        h = (h ^ (uint8_t)*s++) * 16777619u;
+    }
+    return h;
+}
+
 static void write_probe_state(const char *nonce, const wm_server_t *srv,
-                              const wm_render_state_t *rs,
+                              pid_t wp_pid,
                               uint64_t loop_wakes, bool force)
 {
     if (!nonce || nonce[0] == '\0' || !srv) {
@@ -52,6 +119,22 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     static bool has_written = false;
 
     const wm_scene_t *sc = &srv->scene;
+    int wp_mapped = 0;
+    if (wp_pid > 0) {
+        for (uint32_t i = 0; i < sc->z_count; ++i) {
+            const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
+            if (!w || !w->mapped || !w->passive || w->layer != WM_LAYER_BACKGROUND) {
+                continue;
+            }
+            if (w->client_idx < WM_MAX_CLIENTS &&
+                srv->clients[w->client_idx].in_use &&
+                srv->clients[w->client_idx].peer_pid == (uint32_t)wp_pid) {
+                wp_mapped = 1;
+                break;
+            }
+        }
+    }
+
     uint32_t h = 2166136261u;
     h = (h ^ wm_server_client_count(srv)) * 16777619u;
     h = (h ^ wm_server_mapped_window_count(srv)) * 16777619u;
@@ -60,6 +143,9 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     h = (h ^ sc->keyboard_grab_win) * 16777619u;
     h = (h ^ (uint32_t)sc->ptr_x) * 16777619u;
     h = (h ^ (uint32_t)sc->ptr_y) * 16777619u;
+    h = (h ^ (uint32_t)wp_mapped) * 16777619u;
+    h = (h ^ (uint32_t)wp_pid) * 16777619u;
+    h = (h ^ sc->work_top) * 16777619u;
     h = (h ^ srv->clipboard_gen) * 16777619u;
     h = (h ^ srv->clipboard_len) * 16777619u;
     for (uint32_t i = 0; i < sc->z_count; ++i) {
@@ -67,12 +153,20 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
         if (!w) {
             continue;
         }
+        uint32_t pid = (w->client_idx < WM_MAX_CLIENTS)
+                           ? srv->clients[w->client_idx].peer_pid
+                           : 0u;
         h = (h ^ w->handle) * 16777619u;
         h = (h ^ (uint32_t)w->frame_x) * 16777619u;
         h = (h ^ (uint32_t)w->frame_y) * 16777619u;
         h = (h ^ w->content_w) * 16777619u;
         h = (h ^ w->content_h) * 16777619u;
         h = (h ^ (uint32_t)(w->mapped ? 1u : 0u)) * 16777619u;
+        h = (h ^ w->layer) * 16777619u;
+        h = (h ^ w->exclusive_zone) * 16777619u;
+        h = (h ^ (uint32_t)(w->passive ? 1u : 0u)) * 16777619u;
+        h = (h ^ pid) * 16777619u;
+        h = hash_str(h, w->title);
     }
     if (has_written && !force && h == last_hash) {
         return;
@@ -92,7 +186,8 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     fprintf(fp,
             "ready=1\nscreen_w=%d\nscreen_h=%d\nclients=%u\nwindows=%u\n"
             "focused=%u\npointer_grab=%u\nkeyboard_grab=%u\nptr_x=%d\nptr_y=%d\n"
-            "wallpaper=%d\nloop_wakes=%llu\nclip_gen=%u\nclip_len=%u\n",
+            "wallpaper=%d\nwallpaper_pid=%d\nwork_top=%u\n"
+            "loop_wakes=%llu\nclip_gen=%u\nclip_len=%u\n",
             sc->screen_w, sc->screen_h,
             wm_server_client_count(srv),
             wm_server_mapped_window_count(srv),
@@ -101,22 +196,29 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
             sc->keyboard_grab_win,
             sc->ptr_x,
             sc->ptr_y,
-            (rs && rs->wallpaper.pixels != NULL) ? 1 : 0,
+            wp_mapped,
+            (int)wp_pid,
+            sc->work_top,
             (unsigned long long)loop_wakes,
             srv->clipboard_gen,
             srv->clipboard_len);
+    uint32_t out_idx = 0;
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
-        if (!w) {
+        if (!w || !w->mapped) {
             continue;
         }
+        uint32_t pid = (w->client_idx < WM_MAX_CLIENTS)
+                           ? srv->clients[w->client_idx].peer_pid
+                           : 0u;
         wm_irect_t fr = wm_window_frame_rect(w);
         wm_irect_t cr = wm_window_content_rect(w);
         fprintf(fp,
-                "win_%u=id:%u,mapped:%d,fx:%d,fy:%d,fw:%d,fh:%d,cx:%d,cy:%d,cw:%d,ch:%d,title:%s\n",
-                i, w->handle, w->mapped ? 1 : 0,
+                "win_%u=id:%u,mapped:%d,fx:%d,fy:%d,fw:%d,fh:%d,cx:%d,cy:%d,cw:%d,ch:%d,layer:%u,zone:%u,passive:%d,pid:%u,title:%s\n",
+                out_idx++, w->handle, w->mapped ? 1 : 0,
                 fr.x, fr.y, fr.w, fr.h,
                 cr.x, cr.y, cr.w, cr.h,
+                w->layer, w->exclusive_zone, w->passive ? 1 : 0, pid,
                 w->title[0] ? w->title : "OS01 Window");
     }
     fclose(fp);
@@ -237,9 +339,9 @@ int main(int argc, char **argv)
     const char *probe_nonce = NULL;
     const char *exec_cmd = NULL;
     const char *wallpaper_path = WM_DEFAULT_WALLPAPER_PATH;
+    const char *wallpaper_mode = "cover";
     bool wallpaper_explicit = false;
     bool disable_wallpaper = false;
-    wm_wallpaper_mode_t wallpaper_mode = WM_WALLPAPER_COVER;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
@@ -257,9 +359,10 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--no-wallpaper") == 0) {
             disable_wallpaper = true;
         } else if (strcmp(argv[i], "--wallpaper-mode") == 0 && i + 1 < argc) {
-            if (wm_wallpaper_parse_mode(argv[++i], &wallpaper_mode) != 0) {
+            wallpaper_mode = argv[++i];
+            if (!is_valid_wallpaper_mode(wallpaper_mode)) {
                 fprintf(stderr, "wm: invalid wallpaper mode '%s' (expected cover|contain|stretch|center)\n",
-                        argv[i]);
+                        wallpaper_mode);
                 return 1;
             }
         } else {
@@ -406,15 +509,13 @@ int main(int argc, char **argv)
 
     wm_render_state_t rs;
     wm_render_init(&rs);
-    if (!disable_wallpaper && wallpaper_path && wallpaper_path[0] != '\0') {
-        if (wm_render_load_wallpaper(&rs, wallpaper_path, wallpaper_mode,
-                                     fb.width, fb.height) != 0 &&
-            wallpaper_explicit) {
-            fprintf(stderr, "wm: failed to load wallpaper '%s', falling back to solid background\n",
-                    wallpaper_path);
-        }
-    }
     wm_render_frame(gfx, &srv, &rs);
+
+    pid_t wp_pid = 0;
+    if (!disable_wallpaper && wallpaper_path && wallpaper_path[0] != '\0') {
+        wp_pid = start_wallpaper(sock_path, wallpaper_path, wallpaper_mode,
+                                 wallpaper_explicit);
+    }
 
     if (exec_cmd && exec_cmd[0] != '\0') {
         pid_t pid = fork();
@@ -434,7 +535,7 @@ int main(int argc, char **argv)
     }
 
     uint64_t loop_wakes = 0;
-    write_probe_state(probe_nonce, &srv, &rs, loop_wakes, true);
+    write_probe_state(probe_nonce, &srv, wp_pid, loop_wakes, true);
     int tc_fd = open("/dev/testchan", O_WRONLY | O_CLOEXEC);
     uint64_t last_metric_ms = monotonic_ms();
 
@@ -507,7 +608,19 @@ int main(int argc, char **argv)
                 if (ev->ident == SIGINT || ev->ident == SIGTERM) {
                     stop_requested = true;
                 } else if (ev->ident == SIGCHLD) {
-                    while (waitpid(-1, NULL, WNOHANG) > 0) {
+                    pid_t reaped;
+                    int status = 0;
+                    while ((reaped = waitpid(-1, &status, WNOHANG)) > 0) {
+                        if (wp_pid > 0 && reaped == wp_pid) {
+                            if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+                                fprintf(stderr, "wm: wm_wallpaper[%d] exited with status %d\n",
+                                        (int)reaped, WEXITSTATUS(status));
+                            } else if (WIFSIGNALED(status)) {
+                                fprintf(stderr, "wm: wm_wallpaper[%d] killed by signal %d\n",
+                                        (int)reaped, WTERMSIG(status));
+                            }
+                            wp_pid = 0;
+                        }
                     }
                 }
                 continue;
@@ -580,7 +693,7 @@ int main(int argc, char **argv)
         wm_server_drain_releases(&srv);
         wm_server_flush_all(&srv);
 
-        write_probe_state(probe_nonce, &srv, &rs, loop_wakes, false);
+        write_probe_state(probe_nonce, &srv, wp_pid, loop_wakes, false);
         if (tc_fd >= 0 && now_ms >= last_metric_ms && (now_ms - last_metric_ms) >= 1000ull) {
             char jbuf[192];
             int n = snprintf(jbuf, sizeof(jbuf),
@@ -596,6 +709,17 @@ int main(int argc, char **argv)
         }
     }
 
+    if (wp_pid > 0) {
+        (void)kill(wp_pid, SIGTERM);
+        pid_t wrc;
+        while ((wrc = waitpid(wp_pid, NULL, 0)) < 0 && errno == EINTR) {
+        }
+        if (wrc != wp_pid) {
+            fprintf(stderr, "wm: waitpid(%d) returned %d errno=%d\n",
+                    (int)wp_pid, (int)wrc, errno);
+        }
+        wp_pid = 0;
+    }
     if (tc_fd >= 0) {
         close(tc_fd);
     }

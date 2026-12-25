@@ -36,6 +36,11 @@
       "path": "/bin/wm_gui_app"
     },
     {
+      "from": "artifact/wm_wallpaper.elf",
+      "mode": "0755",
+      "path": "/bin/wm_wallpaper"
+    },
+    {
       "from": "source/assets/wallpapers/default.jpg",
       "mode": "0644",
       "path": "/usr/share/wallpapers/default.jpg"
