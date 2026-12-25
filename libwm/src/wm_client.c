@@ -844,10 +844,11 @@ static int wm_client_handshake(wm_client_t *client) {
     memset(&hello, 0, sizeof(hello));
     if (client->transport == WM_TRANSPORT_TCP) {
         hello.client_version = WM_PROTO_VERSION_V2;
-        hello.capabilities = WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS;
+        hello.capabilities = WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS |
+                             WM_CAP_LZ4_PIXELS | WM_CAP_LAYERS;
     } else {
         hello.client_version = WM_PROTO_VERSION;
-        hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD;
+        hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS;
     }
 
     if (wm_client_send_msg(client, WM_REQ_HELLO, 0u, &hello, sizeof(hello)) < 0) {

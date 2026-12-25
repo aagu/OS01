@@ -619,6 +619,10 @@ static void test_subsuite_b_viewer_core(void)
     memset(&log_a, 0, sizeof(log_a));
     wm_client_t *cli_a = wm_connect(endpoint, &g_cli_cbs, &log_a);
     assert_not_null(cli_a);
+    assert_true(!wm_client_has_capability(cli_a, WM_CAP_LAYERS));
+    errno = 0;
+    assert_true(wm_surface_create_layer(cli_a, 80, 60, 0, WM_LAYER_OVERLAY, 0, "P") == NULL);
+    assert_eq(errno, ENOTSUP);
     assert_true(wm_client_has_capability(cli_a, WM_CAP_INLINE_PIXELS));
     assert_true(wm_client_has_capability(cli_a, WM_CAP_LZ4_PIXELS));
     assert_true(wm_client_has_capability(cli_a, WM_CAP_CLIPBOARD));
@@ -961,8 +965,85 @@ static void test_wm_layer_inline_budget(void)
     wm_srv_stop(&srv);
 }
 
+static void test_wm_layer_client_tcp(void)
+{
+    wm_srv_thread_t srv;
+    assert_eq(0, wm_srv_start_ex(&srv, 4096, 4096));
+    char endpoint[64];
+    snprintf(endpoint, sizeof(endpoint), "tcp://127.0.0.1:%u", (unsigned)srv.server.tcp_listen_port);
+
+    client_ev_log_t log;
+    memset(&log, 0, sizeof(log));
+    wm_client_t *cli = wm_connect(endpoint, &g_cli_cbs, &log);
+    assert_not_null(cli);
+    assert_true(wm_client_has_capability(cli, WM_CAP_LAYERS));
+
+    /* Invalid zone rejected locally with EINVAL */
+    errno = 0;
+    assert_null(wm_surface_create_layer(cli, 4096u, 32u, 0u, WM_LAYER_TOP, 16u, "BadBar"));
+    assert_eq(errno, EINVAL);
+
+    /* 4096x2049 NORMAL double-buffer exceeds 64 MiB TCP budget -> ENOMEM locally */
+    errno = 0;
+    assert_null(wm_surface_create_layer(cli, 4096u, 2049u,
+                                        WM_SURFACE_FLAG_DECORATED, WM_LAYER_NORMAL, 0u, "TooBig"));
+    assert_eq(errno, ENOMEM);
+
+    /* Valid TOP surface creation, roundtrip, double-buffer commit */
+    wm_surface_t *bar = wm_surface_create_layer(cli, 4096u, 64u, 0u, WM_LAYER_TOP, 64u, "Bar");
+    assert_not_null(bar);
+    assert_eq(0, wm_client_roundtrip(cli, 1000));
+    assert_eq(0, log.error_count);
+
+    /* Fixed-size layer resize rejected locally with EINVAL */
+    errno = 0;
+    assert_eq(-1, wm_surface_resize(bar, 4096u, 32u));
+    assert_eq(errno, EINVAL);
+
+    wm_buffer_t buf;
+    assert_eq(0, wm_surface_acquire_buffer(bar, &buf));
+    fill_rect_px(buf.pixels, buf.stride / 4u, 0u, 0u, buf.width, buf.height, 0x00112233u);
+    assert_eq(0, wm_surface_commit(bar, &buf));
+    assert_eq(0, wm_client_roundtrip(cli, 1000));
+
+    pthread_mutex_lock(&srv.mu);
+    assert_eq(64u, srv.server.scene.work_top);
+    wm_window_t *bw = wm_scene_find_by_client_surface(&srv.server.scene, 0u, wm_surface_get_id(bar));
+    assert_not_null(bw);
+    const wm_shm_slot_t *slot = wm_server_get_active_slot(&srv.server, bw->handle);
+    assert_not_null(slot);
+    assert_not_null(slot->addr);
+    assert_eq(0x00112233u, ((const uint32_t *)slot->addr)[0]);
+    pthread_mutex_unlock(&srv.mu);
+
+    /* Second surface (4096x2048 = 32 MiB/slot) fits in theory, but existing Bar uses ~2 MiB
+     * so total exceeds 64 MiB -> server rejects slot 1 with WM_ERR_NO_MEMORY via on_error. */
+    wm_surface_t *big = wm_surface_create_layer(cli, 4096u, 2048u,
+                                                WM_SURFACE_FLAG_DECORATED, WM_LAYER_NORMAL, 0u, "Big");
+    assert_not_null(big);
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+    assert_true(log.error_count >= 1);
+    assert_eq(WM_ERR_NO_MEMORY, log.last_error.code);
+    wm_surface_destroy(big);
+    wm_surface_destroy(bar);
+    assert_eq(0, wm_client_roundtrip(cli, 1000));
+
+    /* After destroying both, creating 4096x2048 succeeds cleanly. */
+    log.error_count = 0;
+    big = wm_surface_create_layer(cli, 4096u, 2048u,
+                                  WM_SURFACE_FLAG_DECORATED, WM_LAYER_NORMAL, 0u, "BigOK");
+    assert_not_null(big);
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+    assert_eq(0, log.error_count);
+    wm_surface_destroy(big);
+
+    wm_disconnect(cli);
+    wm_srv_stop(&srv);
+}
+
 HOST_CASE(wm_tcp, test_subsuite_a_wm_server_tcp, NULL, test_subsuite_a_wm_server_tcp, NULL);
 HOST_CASE(wm_tcp, test_wm_layer_inline_budget, NULL, test_wm_layer_inline_budget, NULL);
+HOST_CASE(wm_tcp, test_wm_layer_client_tcp, NULL, test_wm_layer_client_tcp, NULL);
 HOST_CASE(wm_tcp, test_subsuite_b_viewer_core, NULL, test_subsuite_b_viewer_core, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

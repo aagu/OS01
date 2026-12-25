@@ -13192,6 +13192,7 @@
       "subcases": [
         "test_subsuite_a_wm_server_tcp",
         "test_wm_layer_inline_budget",
+        "test_wm_layer_client_tcp",
         "test_subsuite_b_viewer_core"
       ],
       "source": "hosttests/cases/test_wm_tcp.c",

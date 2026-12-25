@@ -260,13 +260,15 @@ fail:
     }
 }
 
-wm_surface_t *wm_surface_create(wm_client_t *client,
-                                uint32_t width,
-                                uint32_t height,
-                                uint32_t flags,
-                                const char *title) {
+static wm_surface_t *wm_surface_create_common(wm_client_t *client,
+                                              uint32_t width,
+                                              uint32_t height,
+                                              uint32_t flags,
+                                              bool is_layer,
+                                              uint32_t layer,
+                                              uint32_t exclusive_zone,
+                                              const char *title) {
     wm_surface_t *surface;
-    wm_req_create_surface_t req;
     uint32_t id;
 
     if (!client || !client->connected) {
@@ -277,6 +279,39 @@ wm_surface_t *wm_surface_create(wm_client_t *client,
         width > WM_MAX_SURFACE_DIM || height > WM_MAX_SURFACE_DIM) {
         errno = EINVAL;
         return NULL;
+    }
+
+    if (is_layer) {
+        if ((client->screen.capabilities & WM_CAP_LAYERS) == 0u) {
+            errno = ENOTSUP;
+            return NULL;
+        }
+        wm_req_create_layer_surface_t lreq;
+        memset(&lreq, 0, sizeof(lreq));
+        lreq.surface_id = 1u;
+        lreq.width = width;
+        lreq.height = height;
+        lreq.flags = flags;
+        lreq.layer = layer;
+        lreq.exclusive_zone = exclusive_zone;
+        if (title) {
+            strncpy(lreq.title, title, sizeof(lreq.title) - 1u);
+            lreq.title[sizeof(lreq.title) - 1u] = '\0';
+        }
+        if (wm_proto_validate_layer(&lreq,
+                                    client->screen.width,
+                                    client->screen.height) != 0) {
+            errno = EINVAL;
+            return NULL;
+        }
+        if (client->transport == WM_TRANSPORT_TCP) {
+            uint64_t pair_bytes = (uint64_t)width * 4u * (uint64_t)height *
+                                  (uint64_t)WM_BUFFER_SLOTS;
+            if (pair_bytes > (uint64_t)WM_MAX_SHM_BYTES) {
+                errno = ENOMEM;
+                return NULL;
+            }
+        }
     }
 
     surface = (wm_surface_t *)calloc(1, sizeof(*surface));
@@ -296,23 +331,45 @@ wm_surface_t *wm_surface_create(wm_client_t *client,
     surface->height = height;
     surface->flags = flags;
     surface->alive = true;
+    surface->fixed_size = is_layer && (layer != WM_LAYER_NORMAL);
 
     if (wm_client_register_surface(client, surface) < 0) {
         free(surface);
         return NULL;
     }
 
-    memset(&req, 0, sizeof(req));
-    req.surface_id = id;
-    req.width = width;
-    req.height = height;
-    req.flags = flags;
-    if (title) {
-        strncpy(req.title, title, sizeof(req.title) - 1u);
-        req.title[sizeof(req.title) - 1u] = '\0';
+    int send_rc;
+    if (is_layer) {
+        wm_req_create_layer_surface_t req;
+        memset(&req, 0, sizeof(req));
+        req.surface_id = id;
+        req.width = width;
+        req.height = height;
+        req.flags = flags;
+        req.layer = layer;
+        req.exclusive_zone = exclusive_zone;
+        if (title) {
+            strncpy(req.title, title, sizeof(req.title) - 1u);
+            req.title[sizeof(req.title) - 1u] = '\0';
+        }
+        send_rc = wm_client_send_msg(client, WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                     &req, sizeof(req));
+    } else {
+        wm_req_create_surface_t req;
+        memset(&req, 0, sizeof(req));
+        req.surface_id = id;
+        req.width = width;
+        req.height = height;
+        req.flags = flags;
+        if (title) {
+            strncpy(req.title, title, sizeof(req.title) - 1u);
+            req.title[sizeof(req.title) - 1u] = '\0';
+        }
+        send_rc = wm_client_send_msg(client, WM_REQ_CREATE_SURFACE, 0u,
+                                     &req, sizeof(req));
     }
 
-    if (wm_client_send_msg(client, WM_REQ_CREATE_SURFACE, 0u, &req, sizeof(req)) < 0) {
+    if (send_rc < 0) {
         int saved = errno;
         wm_client_unregister_surface(client, surface);
         free(surface);
@@ -322,9 +379,11 @@ wm_surface_t *wm_surface_create(wm_client_t *client,
 
     if (wm_surface_alloc_pair(surface, width, height, surface->slots) < 0) {
         int saved = errno;
-        if (client->connected) {
-            (void)wm_client_send_msg(client, WM_REQ_DESTROY_SURFACE, id, NULL, 0u);
+        if (client->connected &&
+            wm_client_send_msg(client, WM_REQ_DESTROY_SURFACE, id, NULL, 0u) < 0) {
+            wm_client_mark_disconnected(client, errno);
         }
+        wm_surface_unmap_all_slots(surface);
         wm_client_unregister_surface(client, surface);
         free(surface);
         errno = saved;
@@ -332,6 +391,26 @@ wm_surface_t *wm_surface_create(wm_client_t *client,
     }
 
     return surface;
+}
+
+wm_surface_t *wm_surface_create(wm_client_t *client,
+                                uint32_t width,
+                                uint32_t height,
+                                uint32_t flags,
+                                const char *title) {
+    return wm_surface_create_common(client, width, height, flags,
+                                    false, WM_LAYER_NORMAL, 0u, title);
+}
+
+wm_surface_t *wm_surface_create_layer(wm_client_t *client,
+                                      uint32_t width,
+                                      uint32_t height,
+                                      uint32_t flags,
+                                      uint32_t layer,
+                                      uint32_t exclusive_zone,
+                                      const char *title) {
+    return wm_surface_create_common(client, width, height, flags,
+                                    true, layer, exclusive_zone, title);
 }
 
 void wm_surface_destroy(wm_surface_t *surface) {
@@ -395,7 +474,7 @@ int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial) {
 int wm_surface_resize(wm_surface_t *surface, uint32_t width, uint32_t height) {
     wm_shm_slot_t new_slots[WM_BUFFER_SLOTS];
 
-    if (!surface || !surface->alive || !surface->client) {
+    if (!surface || !surface->alive || !surface->client || surface->fixed_size) {
         errno = EINVAL;
         return -1;
     }
