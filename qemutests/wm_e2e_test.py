@@ -17,6 +17,7 @@ import argparse
 import os
 import re
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -331,7 +332,11 @@ class WmCaseRunner:
                         modern_virtio_mmio=True,
                         usb_input="direct",
                         qemu_bin=self.qemu_bin,
-                        extra_qemu_args=["-device", "bochs-display"],
+                        extra_qemu_args=[
+                            "-device", "bochs-display",
+                            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+                            "-device", "virtio-net-device,netdev=net0",
+                        ],
                     )
                 else:
                     profile = MachineProfile(
@@ -345,7 +350,11 @@ class WmCaseRunner:
                         interactive=True,
                         pvpanic=True,
                         qemu_bin=self.qemu_bin,
-                        extra_qemu_args=["-accel", "tcg"],
+                        extra_qemu_args=[
+                            "-accel", "tcg",
+                            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+                            "-device", "e1000,netdev=net0",
+                        ],
                     )
                 self.session = MachineSession(profile, run_dir=self.run_dir)
                 self.session.start()
@@ -380,6 +389,14 @@ class WmCaseRunner:
             terminal_shot = self._screendump("01_terminal", reasons)
             if terminal_shot is None:
                 return self._fail(reasons, outcomes, case_name, "initial screendump failed")
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 0b. Layered surface stacking, work area, focus, and clipping ──
+            case_name = "wm_layer_focus_and_clip"
+            self.log(f"  [wm smp={self.smp}] {case_name}")
+            ok_ly, _, ly_err = self._run_wm_layer_focus_and_clip(reasons)
+            if not ok_ly:
+                return self._fail(reasons, outcomes, case_name, ly_err)
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
             # ── 1. Start /bin/wm & verify bypass denial (EACCES) ──
@@ -748,6 +765,14 @@ class WmCaseRunner:
             if not ok_wp:
                 return self._fail(reasons, outcomes, case_name, wp_err)
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 9. Remote headless wm-viewer over SLIRP TCP v2 ──
+            case_name = "wm_viewer_remote"
+            self.log(f"  [wm smp={self.smp}] {case_name}")
+            ok_vr, _, vr_err = self._run_wm_viewer_remote(reasons)
+            if not ok_vr:
+                return self._fail(reasons, outcomes, case_name, vr_err)
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
             if isinstance(self.session, MachineSession):
                 session = self.session
                 session.quit_testd(timeout=15.0)
@@ -767,6 +792,234 @@ class WmCaseRunner:
             return True, reasons, outcomes
         finally:
             self.close()
+
+    def _run_wm_layer_focus_and_clip(self, reasons: List[str]) -> Tuple[bool, int, str]:
+        nonce = f"ly{uuid.uuid4().hex[:8]}"
+        probe = f"/tmp/wm-probe-{nonce}.state"
+        sock = "/tmp/wm-layer.sock"
+        pidf = "/tmp/wm-layer.pid"
+        ok, rc, _ = self._run_cmd_with_rc(
+            f"rm -f {probe} {sock} {pidf} /tmp/ly_*.state /tmp/ly_*.pid; "
+            f"/bin/wm --socket {sock} --probe {nonce} & printf '%s\\n' \"$!\" > {pidf}",
+            timeout=self.cmd_timeout,
+        )
+        if not ok or rc != 0:
+            return False, 1, "failed to launch wm for layer test"
+
+        try:
+            kv = self._wait_kv(
+                probe,
+                lambda d: d.get("ready") == "1" and d.get("wallpaper") == "1",
+                timeout=STARTUP_TIMEOUT_SECONDS,
+            )
+            if not kv or kv.get("wallpaper") != "1":
+                return False, 1, f"layer wm/wallpaper not ready: {kv}"
+
+            # Launch NORMAL and TOP first and wait for work_top==64 so launch order is deterministic
+            for cmd in (
+                f"/bin/wm_demo --socket {sock} --title LyNorm --color 0x3366CC "
+                f"--width 260 --height 160 --probe /tmp/ly_norm.state & printf '%s\\n' \"$!\" > /tmp/ly_norm.pid",
+                f"/bin/wm_demo --socket {sock} --title LyTop --color 0x22AA44 "
+                f"--layer top --height 64 --exclusive-zone 64 --probe /tmp/ly_top.state & printf '%s\\n' \"$!\" > /tmp/ly_top.pid",
+            ):
+                ok_c, rc_c, _ = self._run_cmd_with_rc(cmd, timeout=self.cmd_timeout)
+                if not ok_c or rc_c != 0:
+                    return False, 1, f"failed to launch layer client: {cmd}"
+
+            kv = self._wait_kv(
+                probe,
+                lambda d: int(d.get("windows", "0")) >= 3 and int(d.get("work_top", "0")) == 64,
+                timeout=STARTUP_TIMEOUT_SECONDS,
+            )
+            if not kv or int(kv.get("work_top", "0")) != 64:
+                return False, 1, f"work_top did not become 64: {kv}"
+
+            # Now launch centered OVERLAY (120x80) so it maps last and deterministically takes focus
+            ok_c, rc_c, _ = self._run_cmd_with_rc(
+                f"/bin/wm_demo --socket {sock} --title LyOv --color 0xDD4433 "
+                f"--layer overlay --width 120 --height 80 --probe /tmp/ly_ov.state & printf '%s\\n' \"$!\" > /tmp/ly_ov.pid",
+                timeout=self.cmd_timeout,
+            )
+            if not ok_c or rc_c != 0:
+                return False, 1, "failed to launch overlay client"
+
+            kv = self._wait_kv(
+                probe,
+                lambda d: int(d.get("windows", "0")) >= 4 and int(d.get("work_top", "0")) == 64,
+                timeout=STARTUP_TIMEOUT_SECONDS,
+            )
+            if not kv or int(kv.get("work_top", "0")) != 64:
+                return False, 1, f"overlay did not map with work_top=64: {kv}"
+
+            all_wins = self._get_wm_windows(kv, include_passive=True)
+            layers = [w.get("layer") for w in all_wins]
+            if layers != [0, 1, 2, 3]:
+                return False, 1, f"expected layers [0, 1, 2, 3], got {layers} ({all_wins})"
+
+            norm_w = next(w for w in all_wins if w.get("title") == "LyNorm")
+            top_w = next(w for w in all_wins if w.get("title") == "LyTop")
+            ov_w = next(w for w in all_wins if w.get("title") == "LyOv")
+            if norm_w["fy"] < 64:
+                return False, 1, f"NORMAL window not pushed below work_top=64: {norm_w}"
+            if int(kv.get("focused", "0")) != ov_w["id"]:
+                return False, 1, f"expected OVERLAY focused ({ov_w['id']}), got {kv.get('focused')}"
+
+            # Click TOP: TOP receives button event, focus stays on OVERLAY
+            top_before = self._read_kv_file("/tmp/ly_top.state", timeout=3.0) or {}
+            prev_btns = int(top_before.get("buttons", "0"))
+            self._move_pointer_to(probe, top_w["cx"] + 40, top_w["cy"] + 20)
+            self.qmp.input_events([qmp_btn_event(True, "left")])
+            time.sleep(0.08)
+            self.qmp.input_events([qmp_btn_event(False, "left")])
+            top_after = self._wait_kv(
+                "/tmp/ly_top.state",
+                lambda d: int(d.get("buttons", "0")) > prev_btns,
+                timeout=5.0,
+            )
+            if not top_after or int(top_after.get("buttons", "0")) <= prev_btns:
+                return False, 1, f"TOP did not receive button event: before={top_before} after={top_after}"
+            kv = self._read_kv_file(probe, timeout=3.0) or kv
+            if int(kv.get("focused", "0")) != ov_w["id"]:
+                return False, 1, f"clicking TOP stole focus from OVERLAY: {kv}"
+
+            # Click NORMAL outside OVERLAY: focus switches to NORMAL, OVERLAY stays on top (layer 3)
+            self._move_pointer_to(probe, norm_w["cx"] + 20, norm_w["cy"] + 20)
+            self.qmp.input_events([qmp_btn_event(True, "left")])
+            time.sleep(0.08)
+            self.qmp.input_events([qmp_btn_event(False, "left")])
+            kv = self._wait_kv(
+                probe,
+                lambda d: int(d.get("focused", "0")) == norm_w["id"],
+                timeout=5.0,
+            )
+            if not kv or int(kv.get("focused", "0")) != norm_w["id"]:
+                return False, 1, f"clicking NORMAL did not switch focus: {kv}"
+            all_wins = self._get_wm_windows(kv, include_passive=True)
+            if [w.get("layer") for w in all_wins] != [0, 1, 2, 3]:
+                return False, 1, f"NORMAL raised past OVERLAY: {all_wins}"
+
+            # Click OVERLAY to refocus, then kill it -> focus falls back to NORMAL
+            self._move_pointer_to(probe, ov_w["cx"] + 20, ov_w["cy"] + 20)
+            self.qmp.input_events([qmp_btn_event(True, "left")])
+            time.sleep(0.08)
+            self.qmp.input_events([qmp_btn_event(False, "left")])
+            kv = self._wait_kv(probe, lambda d: int(d.get("focused", "0")) == ov_w["id"], timeout=5.0)
+            if not kv or int(kv.get("focused", "0")) != ov_w["id"]:
+                return False, 1, f"clicking OVERLAY did not focus it: {kv}"
+
+            self._run_cmd_with_rc("kill $(cat /tmp/ly_ov.pid 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+            kv = self._wait_kv(
+                probe,
+                lambda d: int(d.get("focused", "0")) == norm_w["id"]
+                and int(d.get("windows", "0")) == 3,
+                timeout=6.0,
+            )
+            if not kv or int(kv.get("focused", "0")) != norm_w["id"]:
+                return False, 1, f"focus did not fall back to NORMAL after OVERLAY close: {kv}"
+
+            # Close TOP -> work_top returns to 0
+            self._run_cmd_with_rc("kill $(cat /tmp/ly_top.pid 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+            kv = self._wait_kv(
+                probe,
+                lambda d: int(d.get("work_top", "1")) == 0
+                and int(d.get("windows", "0")) == 2,
+                timeout=6.0,
+            )
+            if not kv or int(kv.get("work_top", "1")) != 0:
+                return False, 1, f"work_top did not reset to 0 after TOP close: {kv}"
+            return True, 0, ""
+        finally:
+            self._run_cmd_with_rc(
+                f"kill $(cat /tmp/ly_ov.pid /tmp/ly_top.pid /tmp/ly_norm.pid {pidf} 2>/dev/null) 2>/dev/null; "
+                f"sleep 1; rm -f {probe} {sock} {pidf} /tmp/ly_*.state /tmp/ly_*.pid",
+                timeout=self.cmd_timeout,
+            )
+
+    def _run_wm_viewer_remote(self, reasons: List[str]) -> Tuple[bool, int, str]:
+        repo_root = Path(__file__).resolve().parent.parent
+        viewer_bin = repo_root / "build" / "tools" / "wm-viewer" / "wm-viewer-headless"
+        if not viewer_bin.is_file():
+            return False, 1, f"wm-viewer-headless not found at {viewer_bin}"
+
+        ppm_dir = self.run_dir / f"viewer_ppm_smp{self.smp}"
+        ppm_dir.mkdir(parents=True, exist_ok=True)
+        for old_ppm in ppm_dir.glob("*.ppm"):
+            old_ppm.unlink(missing_ok=True)
+
+        proc = subprocess.Popen(
+            [str(viewer_bin), "--headless", "--listen", "127.0.0.1:0", "--dump-ppm", str(ppm_dir)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert proc.stdout is not None
+            port = 0
+            line = proc.stdout.readline()
+            m = re.search(r"WM_VIEWER_LISTEN\s+\S+:(\d+)", line)
+            if m:
+                port = int(m.group(1))
+            if port <= 0:
+                return False, 1, f"failed to parse wm-viewer-headless listen port from {line!r}"
+
+            # Wait for DHCP lease in guest
+            dhcp_ok = False
+            deadline = time.monotonic() + 25.0
+            while time.monotonic() < deadline:
+                ok, rc, out = self._run_cmd_with_rc("/bin/ipaddr", timeout=self.cmd_timeout)
+                if ok and rc == 0 and "10.0.2." in out:
+                    dhcp_ok = True
+                    break
+                time.sleep(0.5)
+            if not dhcp_ok:
+                return False, 1, "guest did not acquire SLIRP DHCP address 10.0.2.x"
+
+            ok, rc, _ = self._run_cmd_with_rc(
+                f"rm -f /tmp/viewer_demo.state /tmp/viewer_demo.pid; "
+                f"/bin/wm_demo --viewer-check --socket tcp://10.0.2.2:{port} "
+                f"--width 80 --height 60 --color 0x123456 --probe /tmp/viewer_demo.state "
+                f"& printf '%s\\n' \"$!\" > /tmp/viewer_demo.pid",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return False, 1, f"failed to launch guest wm_demo --viewer-check (ok={ok}, rc={rc})"
+
+            ppm_file: Optional[Path] = None
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                ppms = sorted(ppm_dir.glob("*.ppm"))
+                if ppms:
+                    ppm_file = ppms[0]
+                    break
+                time.sleep(0.15)
+            if ppm_file is None:
+                return False, 1, f"no PPM dumped by wm-viewer-headless in {ppm_dir}"
+
+            surf = parse_ppm(ppm_file.read_bytes())
+            if surf.width != 80 or surf.height != 60:
+                return False, 1, f"unexpected remote PPM size {surf.width}x{surf.height}"
+            if surf.pixel(20, 10) != (0x12, 0x34, 0x56):
+                return False, 1, f"unexpected remote pixel at (20,10): {surf.pixel(20, 10)}"
+
+            vkv = self._wait_kv(
+                "/tmp/viewer_demo.state",
+                lambda d: d.get("ready") == "1" and d.get("viewer_check") == "1",
+                timeout=10.0,
+            )
+            if not vkv or vkv.get("viewer_check") != "1":
+                return False, 1, f"guest viewer_check probe failed: {vkv}"
+            return True, 0, ""
+        finally:
+            self._run_cmd_with_rc(
+                "kill $(cat /tmp/viewer_demo.pid 2>/dev/null) 2>/dev/null; rm -f /tmp/viewer_demo.pid /tmp/viewer_demo.state",
+                timeout=self.cmd_timeout,
+            )
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
 
     def _run_wm_wallpaper_lifecycle(self, reasons: List[str]) -> Tuple[bool, int, str]:
         bg_color = (0x1B, 0x28, 0x38)
@@ -901,9 +1154,10 @@ class WmCaseRunner:
             return False, 1, "stretch PPM wallpaper did not show expected RGB 0x224466"
 
         ok_stop, _, stop_out = self._run_cmd_with_rc(
-            f"kill $(cat {pidf3} 2>/dev/null) 2>/dev/null; sleep 1; "
-            f"if [ -e {sock3} ]; then echo SOCK_EXISTS; else echo SOCK_GONE; fi; "
-            f"if kill -0 {wp_pid3} 2>/dev/null; then echo WP_ALIVE; else echo WP_GONE; fi; "
+            f"W=$(cat {pidf3}); kill $W 2>/dev/null; sleep 2; "
+            f"[ -e {sock3} ] && echo SOCK_EXISTS || echo SOCK_GONE; "
+            f"kill -0 {wp_pid3} 2>/dev/null && echo WP_ALIVE || echo WP_GONE; "
+            f"kill -0 $W 2>/dev/null && echo WM_ALIVE || echo WM_GONE; "
             f"rm -f {probe3} {pidf3} {ppm_path}",
             timeout=self.cmd_timeout,
         )
