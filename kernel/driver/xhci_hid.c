@@ -7,6 +7,7 @@
 #include <bus/usb/usb.h>
 #include <device/class.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <device/pm.h>
 #include <errno.h>
 #include <log/log.h>
@@ -772,6 +773,13 @@ static int xhci_hid_prepare_one(struct xhci_controller *ctrl, struct xhci_slot *
     return prep_rc;
 }
 
+static void xhci_hid_devres_release(void *data)
+{
+    struct usb_interface_device *udev = (struct usb_interface_device *)data;
+    if (udev)
+        udev->dev.driver_data = NULL;
+}
+
 static int xhci_hid_usb_probe(struct usb_interface_device *udev,
                               const struct usb_device_id *id)
 {
@@ -781,15 +789,20 @@ static int xhci_hid_usb_probe(struct usb_interface_device *udev,
     struct xhci_hid_usb_ctx *ctx = (struct xhci_hid_usb_ctx *)udev->dev.driver_data;
     int rc = xhci_hid_prepare_one(ctx->ctrl, ctx->slot, ctx->cand);
     ctx->probe_rc = rc;
-    if (rc == 0)
+    if (rc == 0) {
+        rc = devm_add_action_or_reset(&udev->dev, xhci_hid_devres_release, udev);
+        if (rc != 0) {
+            ctx->probe_rc = rc;
+            return rc;
+        }
         ctx->prepared = true;
+    }
     return rc;
 }
 
 static void xhci_hid_usb_disconnect(struct usb_interface_device *udev)
 {
-    if (udev)
-        udev->dev.driver_data = NULL;
+    xhci_hid_devres_release(udev);
 }
 
 static const struct usb_device_id s_xhci_hid_usb_ids[] = {
