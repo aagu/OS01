@@ -186,6 +186,22 @@ def _normalize_suite_calls(run_lines: list[str]) -> tuple[set[str], dict[str, bo
                 subshell_suites.append("kernel-selftest")
             continue
 
+        # 3c. standalone dual-arch CURL-2 DNS acceptance: test-curl-dns
+        if re.search(r"(?:^|\s)test-curl-dns(?:\s|$)", cmd):
+            m_profile = re.search(r"\bPROFILE=([^\s;]+)", cmd)
+            if m_profile:
+                profile = m_profile.group(1).strip("\"'")
+                sid = {
+                    "x86_64-clang": "curl-dns-x86_64",
+                    "aarch64-clang": "curl-dns-aarch64",
+                }.get(profile)
+                if sid:
+                    suites.add(sid)
+                    tolerated[sid] = tolerated.get(sid, False) or is_tolerated
+                    if subshell_depth > 0:
+                        subshell_suites.append(sid)
+            continue
+
         # 3b. standalone aarch64 GUI targets: test-aarch64-wm / test-aarch64-terminal-wm
         m_a64_gui = re.search(r"\btest-aarch64-(terminal-wm|wm)\b", cmd)
         if m_a64_gui:

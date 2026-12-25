@@ -139,6 +139,54 @@ class CiScheduleCheckTests(unittest.TestCase):
             )
             self.assertEqual(check_ci_schedule.main(tmp_root), 1)
 
+    def test_missing_curl_dns_nightly_target_fails(self):
+        """Both dual-arch test-curl-dns nightly calls must be recognized."""
+        import check_ci_schedule
+
+        calls = (
+            ("x86_64-clang", "curl-dns-x86_64"),
+            ("aarch64-clang", "curl-dns-aarch64"),
+        )
+        ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for profile, suite_id in calls:
+            with self.subTest(removed=profile), tempfile.TemporaryDirectory() as tmp:
+                tmp_root = self._copy_minimal_repo(Path(tmp))
+                ci_path = tmp_root / ".github" / "workflows" / "ci.yml"
+                self.assertIn(f"PROFILE={profile} test-curl-dns", ci_text)
+                filtered = [
+                    line
+                    for line in ci_text.splitlines(keepends=True)
+                    if not (
+                        "test-curl-dns" in line and f"PROFILE={profile}" in line
+                    )
+                ]
+                self.assertNotEqual(filtered, ci_text.splitlines(keepends=True))
+                ci_path.write_text("".join(filtered), encoding="utf-8")
+                errors = check_ci_schedule.check(tmp_root)
+                self.assertTrue(
+                    any(suite_id in error for error in errors),
+                    f"missing {suite_id} not reported: {errors}",
+                )
+
+        for original_profile, other_profile, missing_id in (
+            ("x86_64-clang", "aarch64-clang", "curl-dns-x86_64"),
+            ("aarch64-clang", "x86_64-clang", "curl-dns-aarch64"),
+        ):
+            with self.subTest(swapped=original_profile), tempfile.TemporaryDirectory() as tmp:
+                tmp_root = self._copy_minimal_repo(Path(tmp))
+                ci_path = tmp_root / ".github" / "workflows" / "ci.yml"
+                original = f"PROFILE={original_profile} test-curl-dns"
+                swapped = f"PROFILE={other_profile} test-curl-dns"
+                self.assertIn(original, ci_text)
+                ci_path.write_text(
+                    ci_text.replace(original, swapped, 1), encoding="utf-8"
+                )
+                errors = check_ci_schedule.check(tmp_root)
+                self.assertTrue(
+                    any(missing_id in error for error in errors),
+                    f"swapped profile did not report missing {missing_id}: {errors}",
+                )
+
     def test_missing_aarch64_gui_nightly_target_fails(self):
         """The standalone wm targets must count as nightly suites."""
         import check_ci_schedule

@@ -93,6 +93,7 @@ AArch64 M1：`MODE=m1-matrix` 与 `MODE=m1-ram` 构建 normal/selftest 镜像；
 Resolution Switcher：`make PROFILE=x86_64-clang test-resolution-host [RES_CASE=uapi|state|writers|bga|ioctl|pty|terminal|clients|hooks|all]` 为分辨率切换器宿主聚焦测试分发入口，省略 `RES_CASE` 时默认 `all`（运行所有已注册 case）；未知或未注册 case 报错非零退出。端到端套件为 `make PROFILE=x86_64-clang test-qemu SUITE=resolution`（生产配置：QMP surface + `setres` 会话正常用例，含 800×600 往返、空闲后台切换、白名单外初态查询、三启动镜像隔离校验，以及 `-vga cirrus` 无 BGA 设备用例——SET/枚举返回 ENODEV 而信任的 GOP framebuffer、read/surrender 与串口会话仍存活）；`make PROFILE=x86_64-clang FB_RESOLUTION_TEST=1 test-qemu SUITE=resolution` 使用隔离的 `resolution-test` 镜像运行 `/dev/fbtest` 故障子集（读回失配、排空超时、terminal-ENOMEM、SIGWINCH、raw mmap sticky、回滚失败）。QMP 连接失败或截图失败一律 FAIL，不跳过。结果与截图落在 `build/x86_64-clang/test-results/resolution/`。
 
 Standalone (not bucketed): `test-syscall-repeat` (own harness),
+`test-curl-dns` (dual-arch CURL-2 IPv4 DNS E2E, own harness),
 `test-user-canary` (subset of test-static, distinct prereqs),
 `test-pmm-boot-reservation` (subset of test-host). 详见第 3 章 §3 test bucket model。
 
@@ -434,6 +435,35 @@ make test-monitor-host CASE=file      # 只跑指定子系统的用例
 | `make test-qemu SUITE=usb-hid` | 普通镜像复制到作业私有副本并仅向该副本注入 `usb_hid_probe.elf`（`/bin/usb-hid-probe`），源镜像前后 sha256 不变 | 依次执行 `direct`/`hub` × `SMP=1`/`2` 四组矩阵（`i8042=off`，QMP `input-send-event` 注入、租约与 PTY 隔离、正常 unbind 后 TTY/shell 恢复、共享 Hub 并发与 detach 后 BOT `WRITE(10)`→`SYNCHRONIZE CACHE(10)`、`device_del` 合成释放）；单组可用 `make test-qemu-usb-hid USB_HID_CASE=<direct\|hub> SMP=<1\|2>`。运行器：`qemutests/usb_hid.py` |
 | `make CAPACITY_TEST=1 test-qemu SUITE=arch10-capacity` | `build/<profile>/image/arch10-capacity/disk.img` | 隔离容量验收变体（`CAPACITY_TEST=1`）：12 假块设备 + 40 devfs 节点 + poll32/64 入睡/唤醒 + RLIMIT_NOFILE (64) |
 
+### `test-curl-dns`：CURL-2 双架构同步 IPv4 DNS 验收
+
+```bash
+make PROFILE=x86_64-clang test-curl-dns
+make PROFILE=aarch64-clang test-curl-dns
+```
+
+独立入口先用 `OS01_TESTD=1 IMAGE_SET=base` 构建 testd 镜像
+`build/<profile>/image/testd/disk.img`（含 `/bin/testd` 与 `/bin/test_curl_dns`），
+再用隔离的 `-netdev socket,id=net0,connect=127.0.0.1:<port>` 以太网连接宿主的
+DHCP/ARP/DNS 夹具，在单 CPU、512 MiB 下通过 QEMU socket 帧验证 libc
+`getaddrinfo()` 的同步 IPv4 解析。宿主无特权端口、无宿主 DNS、无外网。
+
+四项验收按序为：
+
+1. `literal`：`192.0.2.10` 直接解析成功，不产生 DNS 查询；
+2. `a`：`web.os01.test` 经一次受控 IN A 查询解析为 `10.0.2.2`；
+3. `missing`：`missing.os01.test` 返回 `EAI_NONAME` 且结果为空（NXDOMAIN）；
+4. `silent`：`silent.os01.test` 无应答，返回 `EAI_AGAIN` 且结果为空，耗时在
+   4500–7000 ms 窗口内。
+
+运行器 `qemutests/curl_dns_e2e.py` 只依据 `@OS01EV v=2` 的 `dns` 步骤、探针五行
+输出与宿主记录判定，串口仅作诊断。每次运行的证据在
+`build/<profile>/logs/tests/curl-dns-<arch>/<run-id>/`：`result.json`（schema v2）、
+`dns.json`（DHCP ACK 数与逐条查询动作）、`testchan.log`、`serial.log`；
+崩溃或超时会在停机前保存 `forensics.json`。该目标拒绝其他 profile 及冲突的
+测试变体；`make test-qemu SUITE=curl-dns-x86_64` / `SUITE=curl-dns-aarch64`
+会提示改用独立入口。对应夜间 suite 为 `curl-dns-x86_64` 与 `curl-dns-aarch64`。
+
 ### `test-qemu-usb-boot`：USB boot 门禁（单组入口）
 
 `make PROFILE=x86_64-clang test-qemu-usb-boot USB_BOOT_CASE=<case>`
@@ -637,6 +667,7 @@ build/<profile>/logs/tests/<suite>/<UTC-time>-<unique-id>/
 | 独立目标 | 不归入 bucket 的原因 |
 | --- | --- |
 | `test-syscall-repeat` | 使用 `x86_64_systest_repeat.py`（与 `run_test.py` 不同）和普通镜像 variant |
+| `test-curl-dns` | 使用 `qemutests/curl_dns_e2e.py` 与独立隔离以太网夹具，双架构 testd 镜像 |
 | `test-user-canary` | `test-static` 的子集但可单独调用；前置条件（`USER_ARTIFACTS`、busybox、rootfs 清单）不同 |
 | `test-pmm-boot-reservation` | `test-host` 的子步骤；可单独调用以便 PMM-only 调试 |
 

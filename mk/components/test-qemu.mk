@@ -365,6 +365,9 @@ TEST_QEMU_FLAVOR_dynamic-smp ?= KERNEL_SELFTEST=1
 TEST_QEMU_IMG_dynamic-smp ?= $(TEST_SELFTEST_IMAGE)
 TEST_QEMU_IMG_dynamic-smp-product ?= $(NORMAL_IMAGE)
 
+ifneq ($(filter $(SUITE),curl-dns-x86_64 curl-dns-aarch64),)
+$(error ERROR: SUITE=$(SUITE) is a standalone suite; run 'make PROFILE=x86_64-clang test-curl-dns' or 'make PROFILE=aarch64-clang test-curl-dns')
+endif
 ifeq ($(filter $(SUITE),$(TEST_QEMU_SUITE_IDS) $(TEST_QEMU_SUBSUITES)),)
 $(error ERROR: SUITE must be one of: $(TEST_QEMU_SUITE_IDS), got '$(SUITE)')
 endif
@@ -650,6 +653,60 @@ endif
 test-syscall:
 	$(call require_capability,x86-qemu)
 	$(MAKE) OS01_SYSTEST=1 test-qemu SUITE=systest
+
+# ── CURL-2 dual-arch synchronous IPv4 DNS acceptance ──────────
+# Standalone entrypoint: builds the testd image and runs the controlled
+# DHCP/DNS fixture over an isolated QEMU socket NIC.  The two suite IDs
+# are dialect entries in the catalog and are rejected by test-qemu SUITE=.
+ifneq ($(filter test-curl-dns,$(MAKECMDGOALS)),)
+ifeq ($(filter $(PROFILE),x86_64-clang aarch64-clang),)
+$(error ERROR: test-curl-dns requires PROFILE=x86_64-clang or aarch64-clang (got '$(PROFILE)'))
+endif
+ifneq ($(filter 1,$(OS01_SYSTEST) $(KERNEL_SELFTEST) $(OS01_USERSPACE_TEST) $(OS01_NETTEST) $(DOOM_TEST) $(CAPACITY_TEST) $(FB_RESOLUTION_TEST) $(ITIMER_ACCEPTANCE) $(AARCH64_NET_BOOT_TEST) $(OS01_PCI_MSI_SELFTEST)),)
+$(error ERROR: test-curl-dns must not be combined with conflicting test variant flags)
+endif
+ifneq ($(filter-out none,$(strip $(BOOT_FAILURE_TEST) $(BOOT_CONTRACT_TEST) $(BOOT_SERVICES_TEST))),)
+$(error ERROR: test-curl-dns must not be combined with boot variant flags)
+endif
+ifneq ($(filter-out none,$(strip $(OS01_QEMU_CASE) $(DRIVER_MODEL_FAULT))),)
+$(error ERROR: test-curl-dns must not be combined with OS01_QEMU_CASE/DRIVER_MODEL_FAULT)
+endif
+ifneq ($(filter-out config/inittab config/inittab.aarch64 config/inittab.testd,$(strip $(INITTAB_FILE))),)
+$(error ERROR: test-curl-dns must not be combined with a conflicting INITTAB_FILE)
+endif
+ifeq ($(PROFILE),aarch64-clang)
+ifneq ($(AARCH64_PLATFORM),qemu-virt)
+$(error ERROR: test-curl-dns requires AARCH64_PLATFORM=qemu-virt (got '$(AARCH64_PLATFORM)'))
+endif
+endif
+endif
+
+ifeq ($(PROFILE),x86_64-clang)
+TEST_CURL_DNS_ARCH := x86_64
+TEST_CURL_DNS_CAPABILITY := x86-qemu
+TEST_CURL_DNS_QEMU := $(QEMU_BIN)
+TEST_CURL_DNS_FIRMWARE := $(OVMF_FIRMWARE)
+TEST_CURL_DNS_FIRMWARE_DEP := $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
+else ifeq ($(PROFILE),aarch64-clang)
+TEST_CURL_DNS_ARCH := aarch64
+TEST_CURL_DNS_CAPABILITY := uefi
+TEST_CURL_DNS_QEMU := $(AARCH64_QEMU)
+TEST_CURL_DNS_FIRMWARE := $(AARCH64_UEFI_FIRMWARE)
+TEST_CURL_DNS_FIRMWARE_DEP := $(if $(filter uefi,$(PROFILE_CAPABILITIES)),$(AARCH64_UEFI_FIRMWARE))
+endif
+
+.PHONY: test-curl-dns
+test-curl-dns: $(TEST_CURL_DNS_FIRMWARE_DEP)
+	$(call require_capability,$(TEST_CURL_DNS_CAPABILITY))
+	$(MAKE) --no-print-directory OS01_TESTD=1 IMAGE_SET=base image
+	python3 qemutests/curl_dns_e2e.py \
+	  --profile "$(PROFILE)" \
+	  --arch "$(TEST_CURL_DNS_ARCH)" \
+	  --qemu "$(TEST_CURL_DNS_QEMU)" \
+	  --firmware "$(TEST_CURL_DNS_FIRMWARE)" \
+	  --image "$(BUILD_DIR)/image/testd/disk.img" \
+	  --build-dir "$(abspath $(BUILD_DIR))" \
+	  --timeout 120
 
 # ── Matrix Parallel Preparation & Isolated Execution (Task C5) ────────
 .PHONY: _test-suite-prepare _test-suite-run

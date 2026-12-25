@@ -444,6 +444,60 @@
       "requires": []
     },
     {
+      "id": "curl-dns-aarch64",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "net.dns.curl_ipv4"
+      ],
+      "kind": "suite",
+      "profile": "aarch64-clang",
+      "entrypoint": "test-curl-dns",
+      "capability": "uefi",
+      "variant": "testd",
+      "cpus": "1",
+      "memory_mib": 512,
+      "timeout_s": 120,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "prepare_target": "-",
+      "run_target": "-",
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
+      "id": "curl-dns-x86_64",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "net.dns.curl_ipv4"
+      ],
+      "kind": "suite",
+      "profile": "x86_64-clang",
+      "entrypoint": "test-curl-dns",
+      "capability": "x86-qemu",
+      "variant": "testd",
+      "cpus": "1",
+      "memory_mib": 512,
+      "timeout_s": 120,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "prepare_target": "-",
+      "run_target": "-",
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
       "id": "doom",
       "layer": "qemu_e2e",
       "subsystem": "general",
@@ -7733,7 +7787,8 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "test_framework.curl_dns.unit"
+        "test_framework.curl_dns.unit",
+        "net.dns.curl_ipv4"
       ],
       "source": "qemutests/test_curl_dns.py",
       "subject": "qemutests/test_curl_dns.py",
