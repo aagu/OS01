@@ -232,11 +232,11 @@ static void *wm_srv_loop(void *arg)
     return NULL;
 }
 
-static int wm_srv_start(wm_srv_thread_t *t)
+static int wm_srv_start_ex(wm_srv_thread_t *t, int32_t screen_w, int32_t screen_h)
 {
     memset(t, 0, sizeof(*t));
     pthread_mutex_init(&t->mu, NULL);
-    wm_server_init(&t->server, 1024, 768);
+    wm_server_init(&t->server, screen_w, screen_h);
     snprintf(t->unix_path, sizeof(t->unix_path), "/tmp/test_wm_tcp_%d.sock", (int)getpid());
     unlink(t->unix_path);
     if (wm_server_listen(&t->server, t->unix_path) != 0) return -1;
@@ -250,6 +250,11 @@ static int wm_srv_start(wm_srv_thread_t *t)
         return -1;
     }
     return 0;
+}
+
+static int wm_srv_start(wm_srv_thread_t *t)
+{
+    return wm_srv_start_ex(t, 1024, 768);
 }
 
 static void wm_srv_stop(wm_srv_thread_t *t)
@@ -786,7 +791,178 @@ static void test_subsuite_b_viewer_core(void)
     pthread_mutex_destroy(&vt.mu);
 }
 
+static int raw_tcp_connect(uint16_t port)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static ssize_t raw_send_all(int fd, const void *buf, size_t n)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t sent = 0;
+    while (sent < n) {
+        ssize_t r = send(fd, p + sent, n - sent, 0);
+        if (r <= 0) return -1;
+        sent += (size_t)r;
+    }
+    return (ssize_t)sent;
+}
+
+static ssize_t raw_recv_frame(int fd, uint8_t *buf, size_t cap,
+                              wm_msg_hdr_t *out_hdr, const uint8_t **out_pay)
+{
+    size_t len = 0;
+    while (len < cap) {
+        size_t consumed = 0;
+        int rc = wm_proto_try_decode_frame_ex(buf, len, WM_V2_MAX_PAYLOAD_BYTES,
+                                              out_hdr, out_pay, &consumed);
+        if (rc == 1) return (ssize_t)consumed;
+        if (rc < 0) return -1;
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        int pr = poll(&pfd, 1, 1000);
+        if (pr <= 0) return -1;
+        ssize_t r = recv(fd, buf + len, cap - len, 0);
+        if (r <= 0) return -1;
+        len += (size_t)r;
+    }
+    return -1;
+}
+
+static void test_wm_layer_inline_budget(void)
+{
+    wm_srv_thread_t srv;
+    assert_eq(0, wm_srv_start_ex(&srv, 4096, 4096));
+    uint16_t port = srv.server.tcp_listen_port;
+
+    int fd1 = raw_tcp_connect(port);
+    int fd2 = raw_tcp_connect(port);
+    assert_true(fd1 >= 0 && fd2 >= 0);
+
+    uint8_t wbuf[256], rbuf[256];
+    size_t wlen = 0;
+    wm_msg_hdr_t rhdr;
+    const uint8_t *rpay = NULL;
+
+    wm_req_hello_t hello = {
+        .client_version = WM_PROTO_VERSION_V2,
+        .capabilities = WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS | WM_CAP_LAYERS,
+    };
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_HELLO, 0u,
+                                       &hello, sizeof(hello), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd2, wbuf, wlen));
+    assert_true(raw_recv_frame(fd1, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    assert_eq(WM_EVT_WELCOME, rhdr.type);
+    wm_evt_welcome_t wel;
+    memcpy(&wel, rpay, sizeof(wel));
+    assert_eq(WM_CAP_LAYERS, wel.capabilities & WM_CAP_LAYERS);
+    assert_true(raw_recv_frame(fd2, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+
+    /* Create a NORMAL surface occupying 16 MiB (4096x1024). */
+    wm_req_create_layer_surface_t norm = {
+        .surface_id = 1u, .width = 4096u, .height = 1024u,
+        .flags = 0u, .layer = WM_LAYER_NORMAL, .exclusive_zone = 0u,
+    };
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                       &norm, sizeof(norm), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+    wm_req_attach_inline_t a16 = {
+        .buffer_id = 0u, .buffer_gen = 1u,
+        .width = 4096u, .height = 1024u, .stride = 4096u * 4u,
+        .format = WM_FORMAT_XRGB8888, .byte_size = 16u * 1024u * 1024u,
+    };
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_ATTACH_INLINE, 1u,
+                                       &a16, sizeof(a16), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+
+    /* Create a positive-zone TOP 4096x2048 (32 MiB/slot). Slot 0 fits (48 MiB total), slot 1 exceeds 64 MiB. */
+    wm_req_create_layer_surface_t top = {
+        .surface_id = 2u, .width = 4096u, .height = 2048u,
+        .flags = 0u, .layer = WM_LAYER_TOP, .exclusive_zone = 2048u,
+    };
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                       &top, sizeof(top), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+    wm_req_attach_inline_t a32 = {
+        .buffer_id = 0u, .buffer_gen = 1u,
+        .width = 4096u, .height = 2048u, .stride = 4096u * 4u,
+        .format = WM_FORMAT_XRGB8888, .byte_size = 32u * 1024u * 1024u,
+    };
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_ATTACH_INLINE, 2u,
+                                       &a32, sizeof(a32), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+    a32.buffer_id = 1u;
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_ATTACH_INLINE, 2u,
+                                       &a32, sizeof(a32), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+
+    assert_true(raw_recv_frame(fd1, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    assert_eq(WM_EVT_ERROR, rhdr.type);
+    wm_evt_error_t err;
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(WM_ERR_NO_MEMORY, err.code);
+    assert_eq(WM_REQ_ATTACH_INLINE, err.req_type);
+
+    pthread_mutex_lock(&srv.mu);
+    assert_eq(0u, srv.server.scene.work_top);
+    uint64_t found_bytes = 0;
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; i++) {
+        if (srv.server.clients[i].in_use && srv.server.clients[i].inline_bytes_total > found_bytes) {
+            found_bytes = srv.server.clients[i].inline_bytes_total;
+        }
+    }
+    assert_eq(48u * 1024u * 1024u, found_bytes);
+    pthread_mutex_unlock(&srv.mu);
+
+    /* While fd1 holds the positive-zone TOP reservation, fd2 is rejected. */
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                       &top, sizeof(top), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd2, wbuf, wlen));
+    assert_true(raw_recv_frame(fd2, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    assert_eq(WM_EVT_ERROR, rhdr.type);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(WM_ERR_INVALID_ARG, err.code);
+
+    /* Destroying fd1's TOP frees the reservation immediately for fd2. */
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_DESTROY_SURFACE, 2u,
+                                       NULL, 0u, &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+    wm_req_ping_t ping = { .serial = 1u };
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_PING, 0u,
+                                       &ping, sizeof(ping), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd1, wbuf, wlen));
+    assert_true(raw_recv_frame(fd1, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    assert_eq(WM_EVT_PONG, rhdr.type);
+
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                       &top, sizeof(top), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd2, wbuf, wlen));
+    assert_eq(0, wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_PING, 0u,
+                                       &ping, sizeof(ping), &wlen));
+    assert_eq((ssize_t)wlen, raw_send_all(fd2, wbuf, wlen));
+    assert_true(raw_recv_frame(fd2, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    assert_eq(WM_EVT_PONG, rhdr.type);
+
+    /* Disconnect fd2 (unmapped reservation) frees it again. */
+    close(fd2);
+    usleep(50000);
+    close(fd1);
+    wm_srv_stop(&srv);
+}
+
 HOST_CASE(wm_tcp, test_subsuite_a_wm_server_tcp, NULL, test_subsuite_a_wm_server_tcp, NULL);
+HOST_CASE(wm_tcp, test_wm_layer_inline_budget, NULL, test_wm_layer_inline_budget, NULL);
 HOST_CASE(wm_tcp, test_subsuite_b_viewer_core, NULL, test_subsuite_b_viewer_core, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

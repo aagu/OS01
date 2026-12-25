@@ -13064,6 +13064,7 @@
         "test_wm_layer_order_and_focus",
         "test_wm_layer_work_area",
         "test_wm_layer_render",
+        "test_wm_layer_server_unix",
         "test_encode_decode_roundtrip_and_splitting",
         "test_malformed_frames",
         "test_v2_framing_and_lz4",
@@ -13100,6 +13101,7 @@
       ],
       "subcases": [
         "test_subsuite_a_wm_server_tcp",
+        "test_wm_layer_inline_budget",
         "test_subsuite_b_viewer_core"
       ],
       "source": "hosttests/cases/test_wm_tcp.c",
