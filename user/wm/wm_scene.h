@@ -23,6 +23,12 @@ extern "C" {
 #define WM_MIN_CONTENT_H      64
 #define WM_TITLE_KEEP_VISIBLE 32
 
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(WM_MIN_WORK_AREA_H ==
+                   (uint32_t)(WM_MIN_CONTENT_H + WM_SSD_TITLE_H + WM_SSD_BORDER),
+               "WM_MIN_WORK_AREA_H matches SSD minimum frame height");
+#endif
+
 #define WM_MOD_LCTRL_BIT      (1u << 2)
 #define WM_MOD_RCTRL_BIT      (1u << 3)
 #define WM_MOD_LALT_BIT       (1u << 4)
@@ -53,6 +59,9 @@ typedef struct wm_window {
     uint32_t        client_idx;
     uint32_t        surface_id;
     uint32_t        flags;
+    uint32_t        layer;
+    uint32_t        exclusive_zone;
+    bool            passive;
     int32_t         frame_x;
     int32_t         frame_y;
     uint32_t        content_w;
@@ -81,6 +90,7 @@ typedef struct wm_scene_ops {
 typedef struct wm_scene {
     int32_t            screen_w;
     int32_t            screen_h;
+    uint32_t           work_top;
     wm_window_t        windows[WM_MAX_WINDOWS];
     wm_win_handle_t    z_order[WM_MAX_WINDOWS];
     uint32_t           z_count;
@@ -124,11 +134,14 @@ wm_irect_t wm_window_content_rect(const wm_window_t *win);
 wm_irect_t wm_window_titlebar_rect(const wm_window_t *win);
 wm_irect_t wm_window_close_btn_rect(const wm_window_t *win);
 wm_irect_t wm_window_resize_grip_rect(const wm_window_t *win);
+wm_irect_t wm_scene_visible_frame(const wm_scene_t *scene, const wm_window_t *win);
 
 wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
                                     uint32_t surface_id, uint32_t width,
                                     uint32_t height, uint32_t flags,
                                     const char *title);
+wm_window_t *wm_scene_create_layer_window(wm_scene_t *scene, uint32_t client_idx,
+                                          const wm_req_create_layer_surface_t *req);
 void wm_scene_destroy_window(wm_scene_t *scene, wm_win_handle_t h);
 
 void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title);
