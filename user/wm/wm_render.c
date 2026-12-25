@@ -167,16 +167,19 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
 
     wm_rect_list_finalize_disjoint(dirty, &dirty_count, GFX_PRESENT_RECTS_MAX);
 
-    /* Collect all mapped window frame rectangles in Z-order */
+    /* Collect all mapped window visible frame rectangles in Z-order */
     wm_irect_t frames[WM_MAX_WINDOWS];
     const wm_window_t *mapped_wins[WM_MAX_WINDOWS];
     size_t mapped_n = 0;
     for (uint32_t zi = 0; zi < scene->z_count; ++zi) {
         const wm_window_t *w = wm_scene_get_window_const(scene, scene->z_order[zi]);
         if (w && w->mapped) {
+            wm_irect_t vf = wm_scene_visible_frame(scene, w);
+            if (!wm_irect_valid(vf)) {
+                continue;
+            }
             mapped_wins[mapped_n] = w;
-            frames[mapped_n] = wm_irect_clamp(wm_window_frame_rect(w),
-                                              scene->screen_w, scene->screen_h);
+            frames[mapped_n] = vf;
             mapped_n++;
         }
     }
@@ -240,7 +243,10 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
         bool is_focused = (scene->focused_win == w->handle);
 
         for (size_t vi = 0; vi < vis_n; ++vi) {
-            wm_irect_t r = vis[vi];
+            wm_irect_t r;
+            if (!wm_irect_intersect(vis[vi], fr, &r)) {
+                continue;
+            }
             gfx_set_clip(gfx, r.x, r.y, (uint32_t)r.w, (uint32_t)r.h);
             draw_window_ssd(gfx, w, is_focused);
 
