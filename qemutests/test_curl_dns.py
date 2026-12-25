@@ -1267,6 +1267,19 @@ class RunnerTests(unittest.TestCase):
         run_dir = self._archive_dir(env)
         return run_dir, json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
 
+    def test_script_entrypoint_help(self):
+        import subprocess
+
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "qemutests" / "curl_dns_e2e.py"), "--help"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--profile", result.stdout)
+
     def test_lifecycle(self):
         import hashlib
 
