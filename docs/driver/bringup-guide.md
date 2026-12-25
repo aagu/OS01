@@ -51,9 +51,9 @@ OS01 的驱动与板级代码遵循四层解耦设计，确保协议逻辑可在
 
 | 维度 | `x86_64`（UEFI + ACPI） | Raspberry Pi 5（BCM2712 + RP1） | Radxa Dragon Q8B（SC8280XP） |
 |------|------------------------|----------------------------------|------------------------------|
-| **固件与设备发现** | ACPI `RSDP` / `MADT` / `FADT`（PM1a S5）/ `MCFG` | DTB（`dtb_parse_rp1.c` / `dtb_parse_pcie.c` / `dtb_parse_thermal.c`）+ `boot_ext` | UEFI + ACPI（`MCFG` → PCIe ECAM、`SPCR`）+ `boot_ext` |
+| **固件与设备发现** | ACPI `RSDP` / `MADT` / `FADT` / `MCFG` + uACPI 7.0.0 AML（`_PRT`/`_CRS`、`_S5`、FADT reset、共享 SCI/电源键） | DTB（`dtb_parse_rp1.c` / `dtb_parse_pcie.c` / `dtb_parse_thermal.c`）+ `boot_ext` | UEFI + ACPI（`MCFG` → PCIe ECAM、`SPCR`；`FACP`/`DSDT`/`SSDT` 经 uACPI `HW_REDUCED_ACPI` + `_PRT`/`_CRS`）+ `boot_ext` |
 | **SMP 启动与限制** | AP trampoline + LAPIC INIT/SIPI | PSCI（强制要求 `enable-method=psci`，无 spin-table） | PSCI（8 核 `requested=8 online=8`，`dynamic_smp_probe` 通过） |
-| **中断控制器与 MSI** | 8259A / LAPIC / IOAPIC（Q35 默认公式或 firmware `int_line`）+ PCI MSI | GICv2 + BCM2712 MIP（`bcm2712_mip_msi.c` 接入 `pci_msi_domain_ops`） | **GICv3**（`intids=992`）；不适用 GICv2 Group 1 交接。当前未接入 GICv3 ITS |
+| **中断控制器与 MSI** | 8259A / LAPIC / IOAPIC（ACPI `_PRT` 路由，回退 Q35 公式或 firmware `int_line`）+ PCI MSI | GICv2 + BCM2712 MIP（`bcm2712_mip_msi.c` 接入 `pci_msi_domain_ops`） | **GICv3**（`intids=992`）；不适用 GICv2 Group 1 交接。当前未接入 GICv3 ITS |
 | **控制台串口** | NS16550A（`PNP0501`，PIO，`uart-ns16550` → `/dev/ttyS0`） | PL011（`ARMH0011`，MMIO，RP1 `source=25 intid=160` → `/dev/ttyAMA0`） | Qualcomm GENI SE（`QCOM0600`，`SPCR=0x13u` → `/dev/ttyMSM0`） |
 | **根盘与存储** | AHCI / VirtIO-BLK / USB MSC (xHCI) | RP1 xHCI（`os01,rp1-xhci`）USB 根盘 | TF 卡：SDHCI-MSM（`0x8804000`，RPMh/SPMI 供电，`ADMA2 64-bit sid=0x4a0`）；U 盘：Q8B xHCI（`os01,q8b-xhci`） |
 | **网络与 DMA** | e1000 / VirtIO-Net（PCI） | RP1 Cadence GEM / MACB（`cadence_gem.c` + `rp1_eth.c`，MSI-X + 8 MiB DMA 验证） | TC956x / QPS615（`dwxgmac.c` + `tc956x_net.c`，BAR0 TAMAP 64 GiB + BAR4 SFR，Poll 模式 + 8 MiB DMA 验证） |

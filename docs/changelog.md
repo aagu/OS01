@@ -1,7 +1,58 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-19）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-25）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-25
+
+- docs(roadmap): **路线图清理——移除已完成项并同步配套文档**：
+  - **移除已完成项**：删除主线 A/B 与 USB 热插拔完整支持章节（`VER-1`–`VER-5`、`WB-1`–`WB-4`、`USBHP-1`–`USBHP-5` 均已闭环）、`OSREF-4` 行与 P4「ACPI `_PIC(1)` 与 DSDT `_PRT`」行；待办总览 P4 6→5、其他 OS 设计借鉴 7→6、移除主线/专题（USB）行；P5 `clone/pthread` 余项移除已闭环的 AArch64 跨核 IPI `mm` quiesce；基准更新至 `d37da7f8`。
+  - **Parked 承接**：新增 USB 热插拔实机回归余项（x86_64 Ryzen 未执行、RPi5 RP1 xHCI `irq_mode=poll` 固件中断残留）与 Ryzen 7845HX ACPI 实机回归待执行两项；闭环索引滚动至 2026-12-23 ~ 2026-12-25，并补入 TEST-3 已闭环条目。
+  - **配套文档同步**：`docs/driver/driver.md` 更新 P4 底账（USB MSC 热插拔/挂载闭环、uACPI AML 状态、新增 UDM `devres` 小节）；`docs/arch.md` 更新 E2E 套件/模式计数与 GICv3 支持状态；`docs/gui/gui.md` 收敛 P3 表并同步 aarch64 GUI E2E 与 RPi5 mailbox 实机取证；`docs/syscall/syscall.md`、`docs/fs/filesystem.md`、`docs/libc/libc.md` 同步挂载入口与跨核 IPI quiesce 闭环；`docs/testing/testing-policy.md` 更新场景计数（581 条 / 670 条目绑定）并补入 TEST-3 §9.3；`docs/README.md`/`docs/driver/bringup-guide.md`/`docs/structure.md` 补齐新文档、uACPI 与 devres 目录说明。
+
+- feat(tests): **`TEST-3` Schema v2 全量迁移闭环（M1–M10）**（`docs/superpowers/plans/2026-12-25-test-schema-v2-full-migration-plan.md`、`docs/testing/testing-policy.md` §9.3）：
+  - **M1**：`qemutests/harness/result.py` 新增 `RUN_REPORT_SCHEMA_VERSION_V2`/`make_run_report_v2()`，`write_suite_report()` 默认输出 `schema_version=2`；14 个已有 `MachineSession` runner 与 3 个公共框架入口统一写入 v2 可观测性字段；新增消费方兼容回归。
+  - **M2**：10 个半迁移 QEMU runner 从 `ProcessSession` 切至 `MachineSession` + `OS01EV v2`（Boot 契约 5 项、`run_test.py`/`systest-repeat`/`driver_matrix_run`/`aarch64_user_runtime`/`aarch64_network_e2e`）。
+  - **M3**：6 个裸 `subprocess` QEMU runner 迁入 `MachineSession`（`x86_64_acpi_e2e.py`、`aarch64_acpi_e2e.py`、`usb_hotplug_e2e.py`、`aarch64_lma_layout.py`、`driver_model_matrix.py`、`fb_pixel_verify.py`），同步更新 `test_fb_pixel_verify_dimensions`。
+  - **M4**：8 个 x86_64/通用未迁移 QEMU runner 迁至 `MachineSession` + `OS01EV v2`（`doom`/`gui`/`monitor`/`terminal-present`/`usb_boot`/`usb_hid`/`ospkg_v2_e2e`/`ospkg_gcs_e2e`）。
+  - **M5**：其余 12 个 AArch64 QEMU runner 迁至 `MachineSession` + `OS01EV v2`（含 `aarch64_scheduler.py`、`aarch64_uefi_smp.py`、`aarch64_gic_spi.py` 等），`test_m5_runners.py` 覆盖。
+  - **M6–M8**：三层用例自注册收口——`user/systest` 188 用例迁至 `.systest_cases` 段（`SYSTEST_CASE`/`SYSTEST_CASE_EX`）；`kernel/selftest` 全部用例迁至 `.ktest_cases` 段（`KTEST_CASE`/`KTEST_CASE_EX`/`KTEST_CASE_NAMED`）；其余 140 个 `hosttests/cases/test_*.c` 迁至 `HOST_CASE(...)` + `HOST_CASE_MAIN(...)`（3 个编译探针除外）。
+  - **M9**：`tools/tests/scan_tests.py` 支持由 `config/test-scenarios.json` 与源码 `@os01-scenario:` 反向派生 `scenarios`，670/670 目录条目全部绑定 581 条场景（0 空 `scenarios`、0 缺失 `distinct_risk`）。
+  - **M10**：`assertion_policy_audit.py` 新增 AST 门禁禁止 `ProcessSession`/裸 `subprocess` 启动 QEMU 与 `schema_version=1` 报告；`scan_tests.py` 强制 `HOST_CASE` 与旧注册路径拒绝校验并同步 AArch64 ktest 清单；后续修复 `d37da7f8`（`aarch64_uefi_smp.py` 非空白 id 匹配）、`f8039422`（`kernel/fs` 去架构 ifdef 与 `link_rules` 夹具 `HOST_CASE`）、`a4201131`（catalog 子用例同步）。
+  - 另：`dfe64d22` 将 `gui-all` 拆分为 `gui` / `gui-desktop` 套件并同步调度/allowlist；`3224a168` 拆分 GUI CI matrix/retries 并加固 `_shell` 标记抗 PTY 交错。
+
+- feat(drivers,udm): **`OSREF-4` Phase 4 闭环——其余平台 / VirtIO / USB UDM 驱动 `devres` 全覆盖**：
+  - `virtio_blk` DMA 与 quarantine 生命周期迁至 UDM `devres`；`xhci_platform`（含 `rp1_xhci`/`q8b_xhci`）采用 `devm_kzalloc`、隔离保留与板级 devres 拆解；`rp1_eth`、`q8b_sdhci`、`q8b_fan`、`xhci_hid` 同步接入 `devm_kzalloc`/`devm_add_action`/`devm_add_action_or_reset`/`devm_quarantine_retain_*`，达成 OS01 UDM 驱动 `devres` 全覆盖。
+  - 验证：13 组宿主机测试（含 `test_virtio_blk_udm`/`test_xhci_ext_suite`/`test_aarch64_rp1_eth`/`test_sdhci_suite`/`test_fan_suite`/`test_usb_hotplug`）与 `HOST_SANITIZE=1`、catalog/scenarios、双架构内核以及 QEMU E2E（`test-qemu-usb-boot`/`test-qemu-usb-hid`/`test-aarch64-usb-hid`/`test-aarch64-pci-msi`）全绿。详见 Phase 4 [设计方案](superpowers/specs/2026-12-25-osref4-platform-nonpci-devres-design.md)/[实施计划](superpowers/plans/2026-12-25-osref4-platform-nonpci-devres-plan.md)。
+
+- test(acpi): **x86_64 QMP 电源键 E2E 与 Ryzen 7845HX 实机回归清单**（`4d2910bb`）：`qemutests/x86_64_acpi_e2e.py` 通过 QMP `system_powerdown` 验证共享 SCI 唤醒、固定电源键事件经 `acpi_wq` 触发 `_S5` 软关机；新增 [`driver/acpi-aml-hw-regression.md`](driver/acpi-aml-hw-regression.md) 物理机验证步骤。
+
+## 2026-12-24
+
+- feat(acpi,arch): **uACPI 7.0.0 AML-1–4 集成闭环**（`docs/superpowers/specs/2026-12-24-uacpi-aml-integration-design.md`、`docs/superpowers/plans/2026-12-24-uacpi-aml-integration-plan.md`）：
+  - **AML-1**：引入 `thirdpart/uacpi` 子模块（锁定 `f685f42` / 7.0.0，`mk/components/uacpi.mk`、`config/uacpi/uacpi_config.h`、`OS01_HAS_AML` 降级开关与 stub），实现 `UACPI_BAREBONES_MODE` 最小 OSL、`kernel/acpi/` 与双架构独立 64 MiB 4K VA 映射窗口（不触碰 HHDM 2 MiB 大页）；新增 `test_uacpi_barebones`。
+  - **AML-2**：补齐通用原语 `ksem_t`（IRQ-safe 无界计数信号量）与 `ksleep_ms`、CPU0 绑定的 `acpi_wq` 延迟工作线程（`irq_inflight` → `work_outstanding` 两阶段排空）、PCI 配置空间 8/16-bit RMW 与完整 43 个 OSL 回调；x86_64 接入命名空间、`_PRT` PCI INTx 路由、`_S5` 关机与 FADT 重启；新增 `test_uacpi_osal_sync`/`test_uacpi_aml_eval` 与 QEMU `q35` E2E。
+  - **AML-3**：AArch64 UEFI `acpi_early.c` 升级为透传 `FACP`/`DSDT`/多张 `SSDT` 并重算三级校验和（全 64 位地址/偏移）；内核启用 `HW_REDUCED_ACPI` 命名空间、`_PRT` PCIe 路由与 `_CRS` Extended IRQ/MMIO 解析（`kernel/acpi/acpi_crs.c`）；新增 `test_aarch64_acpi_handoff` 与 QEMU `virt,acpi=on` E2E。
+  - **AML-4**：x86_64 `MAX_GSI` 24→64，新增 `IRQF_SHARED` 动作链与按句柄卸载；共享 SCI（MADT ISO 极性/触发模式）、固定电源键事件（经 `acpi_wq` 优雅 `_S5`）、`uacpi_finalize_gpe_initialization()` 与 EC OpRegion 扩展点；扩展 `test_irq_capacity`。实机回归清单见 [`driver/acpi-aml-hw-regression.md`](driver/acpi-aml-hw-regression.md)。
+  - 验证：双架构宿主测试、`KERNEL_LOCKDEP=1` 构建、`x86_64` `q35` E2E 与 `aarch64` `virt,acpi=on` E2E 全绿。
+
+- feat(udm,drivers): **`OSREF-4` Phase 1–3 闭环——UDM `devres` 核心、隔离保留语义、PCI 托管接口与首轮迁移**（详见 `docs/superpowers/specs/2026-12-24-osref4-*.md` 与对应 `docs/superpowers/plans/`）：
+  - **v1**：`kernel/device/devres.c` LIFO 托管资源核心（`devm_kmalloc`/`devm_kzalloc`/`devm_kfree`、`devm_add_action`/`devm_add_action_or_reset`、`devm_request_irq`、`devres_release_all`）与 `struct device` 生命周期挂钩，首批迁移 `serial_udm`、`xhci_pci`、`xhci_platform`、`q8b_xhci`；新增 `hosttests/mock/udm_sandbox.{h,c}` 与 `test_devres`/`test_udm_driver_sandbox`。
+  - **Phase 2**：`devm_quarantine_retain_ptr`/`devm_quarantine_retain_action` 在 `DEVICE_UNSAFE` 隔离期间保留资源；`devm_mmio_map`/`devm_mmio_unmap`（双架构 `arch_mmio_map`/`arch_mmio_unmap`）与 PCI 托管接口 `devm_pci_iomap_range`/`devm_pci_map_bar_mmio`/`devm_pci_request_irq`/`devm_pci_free_irq`（MSI-X→MSI→INTx 回退），完成 `xhci_pci` 全托管迁移并扩展沙箱用例。
+  - **Phase 3**：`pvpanic`、`ahci`、`e1000`、`virtio_pci`+`virtio_net_pci` 全部迁移至 UDM/PCI `devres`，保留 `DEVICE_UNSAFE` 隔离、ARCH-9 INTx GSI 重定向与既有拆解顺序；`HOST_SANITIZE=1` 与 `KERNEL_LOCKDEP=1` 验证通过。
+
+- docs(usb): **`USBHP-5` RPi5 实机回归归档**（`dddc5568`、`000e77b6`）：[`driver/usb-hotplug-hw-regression.md`](driver/usb-hotplug-hw-regression.md) §3.1 记录 RPi5 热插拔覆盖（MSC 2 轮 + HID 1 轮）与 `mount`/`umount`/`MS_RDONLY` EROFS 通过；RP1 xHCI 中断模式三层缺陷链前两层已修复，第三层 `rp1_irq_prepare` `-EBUSY`（疑为 EDK2 固件残留）待冷启动区分与接管修复；x86_64 Ryzen 实机待执行（已移入 roadmap Parked）。
+
+## 2026-12-23
+
+- feat(kernel,uapi,libc): **`OSREF-0`：`os01_pledge` v1 实现**（`docs/superpowers/specs/2026-12-22-syscall-pledge-design.md`）：新增 `SYS_pledge=100` ABI 与 `os01_pledge()` libc 封装，支持 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧；进程级 `thread_group_t` 共享、`fork`/`exec` 继承；原生与 Linux 兼容入口共用 `syscall_dispatch()` 策略门禁。8 组宿主测试（含 `test_pledge`）与双架构 `systest`（`pledge_path_open` + x86_64 `pledge_linux_abi_compat`）通过，待完整镜像 QEMU E2E 闭环。
+
+- feat(usb,devfs,block,fs,user): **`USBHP-1`–`USBHP-5` USB 热插拔完整支持闭环**（`docs/superpowers/specs/2026-12-23-usbhp*-*.md`、`docs/superpowers/plans/2026-12-23-usbhp*.md`）：
+  - **USBHP-1**：从 `xhci_hid.c` 抽离统一热插拔 kthread，`xhci.c` 消费 `PORT_STATUS_EVT` 入有界去抖队列并补齐 Slot/EP 回收；`devfs` 新增安全注销路径（已打开句柄返回 `-ENODEV`），`usb_devfs` 改为引用计数动态增删 `/dev/usb/...`；覆盖 `hosttests`/`KERNEL_LOCKDEP=1`/双架构 QMP E2E。
+  - **USBHP-2**：`xhci_hub.c` 运行期端口监控与 Hub 拔出子树自底向上销毁；`xhci_hid.c` 接入事件流实现 Root Port/Hub 下游键鼠重枚举与重绑定（保留拔出补发按键抬起防粘连）。
+  - **USBHP-3**：`blockdev.c` 新增运行期 `block_device_unregister()`（级联下线分区、在途 I/O 返回 `-EIO`、丢弃脏 `bcache`）；`xhci_msc.c` 重构槽位回收与动态 `probe`/`disconnect`，随插拔发布/注销 `/dev/sdX` 及分区。
+  - **USBHP-4**：xHCI 接入 PCI MSI/MSI-X 与平台 GIC/RP1 中断，事件环中断唤醒热插拔 kthread 与传输路径（保留轮询自动回退）；`/proc/usbstat` 暴露 `irq_mode`/`irq_count`/`timer_wakes` 等计数。
+  - **USBHP-5**：落地 `SYS_mount`=101 / `SYS_umount2`=102、libc 封装与 `/bin/mount`/`/bin/umount`（`MS_RDONLY`、`-EBUSY`、`MNT_FORCE`/`MNT_DETACH`、拔盘降级）；VFS 挂载/卸载 hosttests 与双架构 QMP mount/unplug E2E 通过。
 
 ## 2026-12-19
 

@@ -360,8 +360,8 @@ fork 私有页。后续五项（磁盘回写 `msync`/`fsync`/`sync`/拆卸落盘
 
 验收范围是**单核 BSP 自测启动**（`AARCH64_EL0_TEST=1`，`SMP=1`）。未覆盖：VFS `/bin/init`、
 文件映射、`MAP_FIXED`、共享映射、设备映射、SMP 用户调度、IRQ 返回抢占。
-**waitpid / exec / 信号三块已于 2026-11-14 闭环（M4.12 ~ M4.14）**，不再是未覆盖项。
-规划项见 [roadmap.md](../roadmap.md) P2；现状叙述见 [arch.md](../arch.md#aarch64-用户态现状m42026-11-11--2026-11-18-闭环)。
+**waitpid / exec / 信号三块已于 2026-11-14 闭环（M4.12 ~ M4.14）**，不再是未覆盖项；后续跨进程 inode 级 `MAP_SHARED` 也已于 2026-11-22 闭环。
+现状叙述见 [arch.md](../arch.md#aarch64-用户态现状m42026-11-11--2026-11-18-闭环)。
 
 ---
 

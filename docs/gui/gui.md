@@ -271,11 +271,8 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 | 项 | 当前边界 / 后续工作 | 验收依据 |
 |----|---------------------|----------|
-| 帧耗时与呈现能力 | **✅ 已随 `WB-4` 闭环**：新增纯 C11 零浮点统一帧时序子系统 `<gui/gui_timing.h>`（128 采样环形窗口、nearest-rank `p50`/`p95`/`p99`/`min`/`max`/`avg`、分阶段 `layout`/`draw`/`blit`/`present`/`total` 纳秒耗时与 `upload_bytes`/`dirty_rects`、分辨率切换重置与 EAGAIN 退避剔除）；vsync/page flip 仍属内核显示后端后续范围 | `test_gui_timing`（`CASE=timing`）与 `test-gui-host CASE=all` 全绿 |
-| 内存池与资源生命周期 | **✅ 已随 `WB-4` 闭环**：在 `<gui/gui_resource.h>` 新增显式引用计数 `gui_surface_t`（XRGB8888/ARGB8888，16 MiB 预算 `GUI_SURFACE_BUDGET_BYTES`，≤64 KiB 池优先 + mmap 回退，>64 KiB 直走匿名 mmap）与 `gui_layer_t`（每平台最多 32 层 `GUI_LAYER_MAX`，支持 z-order 控件前/后合成、不透明度、可见性与脏矩形失效，平台销毁前自动将池分配 surface 迁移至匿名 `mmap` 防止 UAF） | `test_gui_lifecycle`（`CASE=lifecycle`）覆盖反复创建销毁、16 MiB 预算超限、池耗尽与零 UAF 销毁 |
 | libc / 可选能力 | `lseek` 归位、图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
 | wm-viewer 窗口外观 | 宿主机 SDL2 `wm-viewer` 窗口顶部标题栏为圆角边、底部为直角边，视觉不统一；后续统一窗口装饰圆角/直角策略（或改为客户端自绘窗口装饰） | 人工截图确认窗口四角装饰一致（待实现） |
-| 构建与版本维护 | **✅ 已随 `WB-4` 闭环**：`libc/Makefile`（`libk.a`/`libm.a`）、`libgfx/Makefile`、`libwm/Makefile` 均补齐 `.lib*_objlist.stamp` + `rm -f $@` + 显式对象清单防陈旧成员残留；新增 `scripts/audit_archive_members.py`（`Counter` 多重集精确比对并拒绝非 `.o` 成员）与双架构离线 `test-archive-audit` 目标 | 双架构 `make test-archive-audit` 校验 12 份归档与 `ArchiveMemberContractTests` 全绿 |
 
 #### 帧耗时的现状边界（`WB-4` 已闭环）
 
@@ -297,14 +294,14 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 **仍缺**：
 
-- `gfx` / `gui` / `gui-desktop` E2E 套件仍是 **x86-only**（`mk/generated/test-dispatch.mk:82-84`）——aarch64 无 GUI E2E 证据。
-- 真机显示模式需在 RPi5 实机上取证：**VideoCore 属性 mailbox 路径已落地**（2026-12-10，架构中立 `kernel/driver/vc_mbox_fb.c` + BCM2712 mailbox 传输 + `kernel/arch/aarch64/driver/rpi5_fb.c` 板级附着，见 [`../driver/driver.md`](../driver/driver.md#帧缓冲后端解耦与-rpi5-videocore-mailbox2026-12-10)），内核可自行设置显示模式；但 TF 卡 `config.txt` 仍可能影响固件初始模式与 DTB 侧配置，mailbox 路径尚无实机证据。
+- `gfx` / `gui` / `gui-desktop` E2E 套件仍是 **x86-only**（`mk/generated/test-dispatch.mk`）；aarch64 侧已有 `aarch64-wm` / `aarch64-terminal-wm` QEMU E2E（含双架构 WM/窗口化终端 Stage 7a/7b/7c，见 [`../changelog.md`](../changelog.md#2026-12-19)）。
+- 真机显示模式取证已闭环：**VideoCore 属性 mailbox 路径已落地**（2026-12-10，架构中立 `kernel/driver/vc_mbox_fb.c` + BCM2712 mailbox 传输 + `kernel/arch/aarch64/driver/rpi5_fb.c` 板级附着，见 [`../driver/driver.md`](../driver/driver.md#帧缓冲后端解耦与-rpi5-videocore-mailbox2026-12-10)），RPi5 实机 `setres -l` 已枚举 9 种模式（当前 `1920x1080 bpp=32 stride=7680`，2026-12-13）。
 
 ### 依赖链
 
 ```
-P3 剩余：libc 与可选能力（`lseek` 归位 / 可选图片解码库）与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；帧耗时 / 资源生命周期 / 归档审计已随 WB-4 闭环；
-     aarch64 显示驱动 ✅（2026-11-28），其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
+P3 剩余：libc 与可选能力（`lseek` 归位 / 可选图片解码库）与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；
+     aarch64 显示驱动 ✅（2026-11-28），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
 ```
 
 ---

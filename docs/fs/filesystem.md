@@ -403,7 +403,7 @@ Virtual filesystem for process information, mounted at `/proc`. Content is gener
 | `/proc/<pid>/cmdline` | **完全缺失**——`kernel/fs/` 全目录零命中 | `cmdline` |
 | `/proc/stat` | ✅ 已就绪，自有 key-value 格式（非 Linux 定长列 ABI），`kernel/fs/procfs_fmt.c:114-146` | — |
 | `/proc/platform` / `/proc/boot_id` | ✅ 已就绪（2026-12-10）：`/proc/platform` 取 `arch_platform_name()`（`kernel/fs/procfs.c:617-618`，缺省 `unknown`），`/proc/boot_id` 为启动期生成的单次启动 ID（`kernel/fs/procfs.c:347-372`） | — |
-| 用户态挂载入口 | **无 `mount` syscall**（`SYS_mount` / `sys_mount` 在 `kernel/`、`libc/`、`user/` 零命中）；挂载只由引导期 ESP GUID 选择决定（`kernel/fs/boot.c:141` `mount_disk_by_guid()`，调用点 `:316`） | 用户态挂载与卸载 |
+| 用户态挂载入口 | ✅ 已闭环（USBHP-5，2026-12-23）：`SYS_mount`(101) / `SYS_umount2`(102) 与 libc `/bin/mount`、`/bin/umount`；支持 `MS_RDONLY`、`-EBUSY`、`MNT_FORCE`/`MNT_DETACH` 与拔盘后 `umount -f` 清理 | — |
 
 ---
 

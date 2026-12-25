@@ -36,6 +36,8 @@
 * `subsys/` — 子系统注册框架（subsys.c）
 * `tty/` — 终端/TTY 子系统（tty.c, console.c, canon.c 行规程, pty.c PTY 主/从）
 * `net/` — 网络子系统（net.c, socket.c, sys_arch.c — lwIP 适配）
+* `acpi/` — ACPI/uACPI 核心（acpi_core.c, acpi_prt.c, acpi_crs.c, acpi_power.c, acpi_events.c, acpi_wq.c, acpi_iova.c, uacpi_osal.c）
+* `device/` — UDM 驱动模型核心（core.c, class.c, boot.c, inspect.c, pm.c, devres.c, test_fault.c）
 * `log/`、`random/` — 独立子系统（log.c；random.c CS.PRNG）
 * `percpu/` — 每 CPU 数据结构（percpu.c）
 * `selftest/` — 内核内自测试（KERNEL_SELFTEST=1：selftest.c, test_mutex.c …）
@@ -173,6 +175,7 @@
 * `lwip/`、`mbedtls/` - 内核 TCP/IP 协议栈与加密/摘要库
 * `dropbear/`、`dte/`、`doomgeneric/`、`tinycc/`、`sqlite3/` - SSH 服务、终端文本编辑器、Doom、自举 C 编译器与嵌入式数据库
 * `zstd/`、`lz4/` - `ospkg` 压缩库
+* `uacpi/` - uACPI 7.0.0 AML 解释器（`thirdpart/uacpi.manifest` 锁定 `f685f42`，由 `mk/components/uacpi.mk` 接入）
 
 ### user 目录
 用户空间程序：

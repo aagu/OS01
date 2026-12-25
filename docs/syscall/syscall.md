@@ -337,7 +337,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| **clone / pthread** | **原生 1:1 线程 + `pthread` v1 已闭环（2026-12-16）**：内核提供 `SYS_thread_create`(93) / `SYS_gettid`(94) / `SYS_thread_exit`(95) / `SYS_sched_yield`(96) / `SYS_tgkill`(97) 与 `FUTEX_WAIT_TIMEOUT`，用户态 `libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`mutex`（含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`）/`cond`/`once`/TSD；`kernel/include/uapi/syscall.h` 仍**无 `SYS_clone`**（Linux nr 56 兼容表直接映射到 `SYS_fork`） | Linux 兼容 `SYS_clone`、`pthread_rwlock_*` / `pthread_barrier_*` / `pthread_atfork` / 信号量，以及 AArch64 跨核 IPI `mm` quiesce（替代 v1 同核绑定） |
+| **clone / pthread** | **原生 1:1 线程 + `pthread` v1 已闭环（2026-12-16）**：内核提供 `SYS_thread_create`(93) / `SYS_gettid`(94) / `SYS_thread_exit`(95) / `SYS_sched_yield`(96) / `SYS_tgkill`(97) 与 `FUTEX_WAIT_TIMEOUT`，用户态 `libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`mutex`（含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`）/`cond`/`once`/TSD；`kernel/include/uapi/syscall.h` 仍**无 `SYS_clone`**（Linux nr 56 兼容表直接映射到 `SYS_fork`） | Linux 兼容 `SYS_clone`、`pthread_rwlock_*` / `pthread_barrier_*` / `pthread_atfork` / 信号量 |
 | **FIFO 命名管道** | 仅有 pipe 的**合成 stat** `S_IFIFO`（`kernel/syscall/sys_fs.c:670`，PTY 分支 `:668`）；**无 mkfifo**（`kernel/`、`libc/`、`user/` 零命中） | `S_IFIFO` 真实语义 + `mkfifo` syscall |
 
 ### 文件系统接口缺口
@@ -346,7 +346,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 |----|------------|----------|
 | **`/proc` 完善** | 全局 `/proc/stat` ✅ 已就绪（自有 key-value 格式，非 Linux 定长列 ABI，`kernel/fs/procfs_fmt.c:114-146`）；**`/proc/<pid>/stat` 不存在**（pid 目录 lookup 只解析 `status` / `maps` / `fd`，`kernel/fs/procfs.c:846-859`，`:859` 返回 `-ENOENT`；`PROCFS_TYPE_STAT 9` 是**全局** `/proc/stat`，不是 per-pid）；`status` 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:86-103`，可选 `VmRSS` 见 `:105-106`）；**`cmdline` 完全缺失**（`kernel/fs/` 全目录零命中）。相邻进展：per-open 的 `/proc/<pid>/maps` 快照已就绪（**不属**本项范围） | per-pid `stat`、`status` 的 signal mask 与 `utime`/`stime`、`cmdline` |
 | **`/proc/platform` / `/proc/boot_id`** | ✅ 已就绪（2026-12-10 随 `ospkg` 落地）：`/proc/platform` 返回架构-板卡元组（`kernel/fs/procfs.c:617-618` 的 `arch_platform_name()`，缺省 `unknown`），`/proc/boot_id` 是单次启动唯一标识（`kernel/fs/procfs.c:347-372`，启动期生成、不依赖 RTC / NTP 校时） | —（平台标识，不属 per-pid 内容） |
-| **用户态挂载入口** | **无 `mount` syscall**（`SYS_mount` / `sys_mount` 在 `kernel/`、`libc/`、`user/` 零命中）；挂载只由引导期 ESP GUID 选择决定（`kernel/fs/boot.c:141` `mount_disk_by_guid()`，调用点 `:316`） | 用户态挂载与卸载（与 USB 热插拔重探测、真实 rootfs 选型联动） |
+| **用户态挂载入口** | ✅ 已闭环（USBHP-5）：`SYS_mount`=101 支持 `ext2`/`fat32`/`tmpfs`/`procfs`/`devfs` 与 `MS_RDONLY`，`SYS_umount2`=102 支持 `-EBUSY` 检查、`MNT_FORCE` 与 `MNT_DETACH`；配套 libc 封装与 `/bin/mount`、`/bin/umount` | — |
 
 ### 网络与 TLS 缺口
 

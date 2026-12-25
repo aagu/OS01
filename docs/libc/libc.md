@@ -198,11 +198,11 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 | 10 | **`long double` 是 x87 80 位** | `strtold` 保留 double 之外的位（guest 里 `0.1L != (long double)0.1`）。 |
 | 11 | **整数转换越界答饱和值 + ERANGE** | `strtol`/`strtoll` 等越界时饱和到目标边界并置 `errno = ERANGE`（POSIX 要求）。 |
 | 12 | **`lseek` 声明未归位** | `lseek` 的声明仍在 `libc/include/sys/stat.h:145`，**未归位到 `libc/include/unistd.h`**（该头文件里没有它）；实现 `libc/unistd/lseek.c:13` 本身是对的，只是声明放在了错误的头上。 |
-| 13 | **`pthread` 进阶同步原语未补齐** | `pthread` v1 已在双架构闭环（`libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`exit`/`self`/`equal`、`pthread_attr_*`、`pthread_mutex_*` 含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`、`pthread_cond_*`、`pthread_once` 与 TSD `pthread_key_*`，底层统一复用 `libc/include/pthread/futex_lock.h` 与 `libc_arch/tls.h`）。**剩余缺口**：`pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`、POSIX 信号量（`sem_*`），以及 AArch64 跨核 IPI `mm` quiesce（当前 v1 线程绑核运行）。 |
+| 13 | **`pthread` 进阶同步原语未补齐** | `pthread` v1 已在双架构闭环（`libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`exit`/`self`/`equal`、`pthread_attr_*`、`pthread_mutex_*` 含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`、`pthread_cond_*`、`pthread_once` 与 TSD `pthread_key_*`，底层统一复用 `libc/include/pthread/futex_lock.h` 与 `libc_arch/tls.h`）。**剩余缺口**：`pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`、POSIX 信号量（`sem_*`）。 |
 | 14 | **`fnmatch` 只消费 `FNM_NOESCAPE`** | `fnmatch` 已实现（`*` / `?` / `[]`），但 `libc/string/fnmatch.c:12` 的 `(void)flags;` 注释明说「most flags not supported」，**实际只有 `FNM_NOESCAPE` 被消费**（消费点在 `:55` 的 `*p == '\\' && !(flags & FNM_NOESCAPE)`），其余 flags 全忽略。 |
 
 > 与 syscall 侧的对应缺口（`rt_sigaction`、`clone`/`SYS_clone`、FIFO `mkfifo`、
-> `/proc/<pid>/stat` 与 `cmdline`、用户态 `mount` 入口、AF_UNIX 抽象地址 / `SOCK_DGRAM`）
+> `/proc/<pid>/stat` 与 `cmdline`、AF_UNIX 抽象地址 / `SOCK_DGRAM`）
 > 统一记在 [`../syscall/syscall.md`](../syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)。
 
 ---
