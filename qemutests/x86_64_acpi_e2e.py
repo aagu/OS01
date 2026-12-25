@@ -8,8 +8,8 @@
 # scenarios: acpi.x86_64.e2e
 """End-to-end QEMU x86_64 q35 SMP=2 verification for OS01 uACPI 7.0.0 (AML-2..4).
 
-Boots an OS01 x86_64 UEFI disk image on QEMU ``q35`` with 2 vCPUs and OVMF,
-and verifies:
+Boots an OS01 x86_64 UEFI disk image on QEMU ``q35`` with 2 vCPUs and OVMF
+via ``MachineSession``, and verifies:
   1. Full uACPI 7.0.0 namespace load & initialization completes without lockdep
      or kernel panic diagnostics.
   2. ACPI ``_PRT`` routing summary, shared SCI power button fixed event
@@ -24,16 +24,21 @@ and verifies:
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import select
 import shutil
-import socket
-import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from qemutests.harness.machine import MachineProfile, MachineSession
+from qemutests.boot_suite import write_suite_report
+from qemutests.harness.result import RunArchive
+
+SUITE = "x86_64-acpi-e2e"
 
 REQUIRED_MARKERS = (
     "acpi: uACPI namespace initialized",
@@ -74,69 +79,6 @@ def default_ovmf_path() -> str:
     return "/usr/share/OVMF/OVMF_CODE.fd"
 
 
-def build_qemu_cmd(args: argparse.Namespace, qmp_sock: Path | None = None) -> list[str]:
-    cmd = [
-        args.qemu,
-        "-M", "q35",
-        "-smp", str(args.smp),
-        "-m", str(args.memory),
-        "-display", "none",
-        "-serial", "stdio",
-        "-monitor", "none",
-        "-no-reboot",
-        "-snapshot",
-        "-drive", f"if=pflash,format=raw,readonly=on,file={args.firmware}",
-        "-drive", f"file={args.image},format=raw,if=none,id=disk",
-        "-device", "ahci,id=ahci",
-        "-device", "ide-hd,drive=disk,bus=ahci.0",
-        "-object", "rng-random,filename=/dev/urandom,id=rng0",
-        "-device", "virtio-rng-pci,rng=rng0",
-    ]
-    if qmp_sock is not None:
-        cmd.extend(["-qmp", f"unix:{qmp_sock},server,nowait"])
-    return cmd
-
-
-def _qmp_read_reply(reader) -> dict:
-    """Read QMP JSON lines, skipping asynchronous event notifications."""
-    for _ in range(32):
-        line = reader.readline()
-        if not line:
-            raise RuntimeError("QMP closed before command reply")
-        msg = json.loads(line)
-        if "return" in msg or "error" in msg:
-            return msg
-    raise RuntimeError("QMP did not return a command reply")
-
-
-def send_qmp_system_powerdown(qmp_sock: Path, timeout: float = 5.0) -> None:
-    """Connect to QEMU QMP Unix socket and trigger ACPI power button SCI."""
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(timeout)
-    try:
-        sock.connect(str(qmp_sock))
-        reader = sock.makefile("r", encoding="utf-8", errors="replace")
-
-        # 1. Read QMP greeting banner
-        greeting = reader.readline()
-        if not greeting:
-            raise RuntimeError("QMP closed before greeting")
-
-        # 2. Negotiate capabilities
-        sock.sendall((json.dumps({"execute": "qmp_capabilities"}) + "\n").encode("utf-8"))
-        cap_resp = _qmp_read_reply(reader)
-        if "return" not in cap_resp:
-            raise RuntimeError(f"QMP qmp_capabilities failed: {cap_resp!r}")
-
-        # 3. Inject ACPI power button event
-        sock.sendall((json.dumps({"execute": "system_powerdown"}) + "\n").encode("utf-8"))
-        pd_resp = _qmp_read_reply(reader)
-        if "return" not in pd_resp:
-            raise RuntimeError(f"QMP system_powerdown failed: {pd_resp!r}")
-    finally:
-        sock.close()
-
-
 def check_transcript(text: str, *, test_power_button: bool = False) -> list[str]:
     norm = text.replace("\r", "")
     errors: list[str] = []
@@ -153,101 +95,119 @@ def check_transcript(text: str, *, test_power_button: bool = False) -> list[str]
     return errors
 
 
+def _build_profile(args: argparse.Namespace) -> MachineProfile:
+    return MachineProfile(
+        arch="x86_64",
+        machine="q35",
+        firmware=args.firmware,
+        image=args.image,
+        cpus=args.smp,
+        memory=str(args.memory),
+        snapshot=True,
+        serial_stdin=True,
+        no_shutdown=False,
+        qemu_bin=args.qemu,
+    )
+
+
 def run_e2e(args: argparse.Namespace) -> int:
-    with tempfile.TemporaryDirectory(prefix="os01-acpi-qmp-") as tmpdir:
-        qmp_sock = Path(tmpdir) / "qmp.sock" if args.test_power_button else None
-        cmd = build_qemu_cmd(args, qmp_sock=qmp_sock)
-        print(f"[x86_64-acpi-e2e] launching: {' '.join(cmd)}")
+    build_dir = getattr(args, "build_dir", None) or os.environ.get("OS01_BUILD_DIR")
+    profile_name = getattr(args, "profile", None) or os.environ.get("PROFILE") or "x86_64-clang"
+    archive = RunArchive.create(build_dir, SUITE) if build_dir else None
+    run_dir = archive.run_dir if archive is not None else None
 
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        assert proc.stdout is not None
-        fd = proc.stdout.fileno()
-        os.set_blocking(fd, False)
+    started = time.monotonic()
+    profile = _build_profile(args)
+    session = MachineSession(profile, run_dir=run_dir, timeout_s=float(args.timeout))
+    print(f"[x86_64-acpi-e2e] launching: {' '.join(session.build_command())}")
 
-        buf = bytearray()
+    poweroff_sent = False
+    qmp_powerdown_sent = False
+    qmp_error: str | None = None
+    boot_ok = False
+    rc = 1
+    status = "FAIL"
+    errors: list[str] = []
+
+    try:
+        session.start()
         deadline = time.monotonic() + float(args.timeout)
-        poweroff_sent = False
-        qmp_powerdown_sent = False
-        qmp_error: str | None = None
-        boot_ok = False
-
-        try:
-            while time.monotonic() < deadline:
-                rlist, _, _ = select.select([fd], [], [], 0.25)
-                if rlist:
-                    try:
-                        chunk = os.read(fd, 4096)
-                    except BlockingIOError:
-                        chunk = b""
-                    if chunk:
-                        buf.extend(chunk)
-                        text = buf.decode("utf-8", errors="replace").replace("\r", "")
-                        if all(m in text for m in REQUIRED_MARKERS):
-                            boot_ok = True
-                            if not args.poweroff and not args.test_power_button:
-                                break
-                            shell_ready = any(m in text for m in SHELL_READY_MARKERS)
-                            if args.poweroff and shell_ready and not poweroff_sent and proc.stdin is not None:
-                                try:
-                                    proc.stdin.write(b"poweroff\n")
-                                    proc.stdin.flush()
-                                    poweroff_sent = True
-                                except OSError:
-                                    pass
-                            if args.test_power_button and shell_ready and not qmp_powerdown_sent and qmp_sock is not None:
-                                try:
-                                    send_qmp_system_powerdown(qmp_sock)
-                                    qmp_powerdown_sent = True
-                                except Exception as exc:  # noqa: BLE001
-                                    qmp_error = f"QMP system_powerdown error: {exc}"
-                                    break
-                if proc.poll() is not None:
-                    # Drain any remaining bytes from stdout before exiting loop.
-                    while True:
-                        try:
-                            tail = os.read(fd, 4096)
-                        except BlockingIOError:
-                            break
-                        if not tail:
-                            break
-                        buf.extend(tail)
+        while time.monotonic() < deadline:
+            text = session.text.replace("\r", "")
+            if any(bad in text for bad in FATAL_MARKERS):
+                break
+            if all(m in text for m in REQUIRED_MARKERS):
+                boot_ok = True
+                if not args.poweroff and not args.test_power_button:
                     break
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                shell_ready = any(m in text for m in SHELL_READY_MARKERS)
+                if args.poweroff and shell_ready and not poweroff_sent:
+                    session.send(b"poweroff\n")
+                    poweroff_sent = True
+                if args.test_power_button and shell_ready and not qmp_powerdown_sent:
+                    if session.qmp is None:
+                        qmp_error = "QMP socket not connected for system_powerdown"
+                        break
+                    try:
+                        session.qmp.execute("system_powerdown")
+                        qmp_powerdown_sent = True
+                    except Exception as exc:  # noqa: BLE001
+                        qmp_error = f"QMP system_powerdown error: {exc}"
+                        break
+            if session.proc is not None and session.proc.poll() is not None:
+                session.returncode = session.proc.returncode
+                break
+            time.sleep(0.1)
 
-    transcript = buf.decode("utf-8", errors="replace")
-    if args.log_file:
-        out_path = Path(args.log_file)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(transcript, encoding="utf-8")
+        if (poweroff_sent or qmp_powerdown_sent) and session.returncode is None:
+            rem = max(0.5, deadline - time.monotonic())
+            session.wait_exit(timeout=min(10.0, rem))
 
-    errors = check_transcript(transcript, test_power_button=args.test_power_button)
-    if qmp_error:
-        errors.append(qmp_error)
-    if args.test_power_button and boot_ok and not qmp_powerdown_sent and not qmp_error:
-        errors.append("shell never reached ready prompt to send QMP system_powerdown")
-    if (args.poweroff or args.test_power_button) and boot_ok and proc.returncode != 0:
-        errors.append(f"expected clean _S5 exit code 0, got {proc.returncode}")
+        transcript = session.text
+        if args.log_file:
+            out_path = Path(args.log_file)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(transcript, encoding="utf-8")
 
-    if errors:
-        print("[x86_64-acpi-e2e] FAIL:", file=sys.stderr)
-        for err in errors:
-            print(f"  - {err}", file=sys.stderr)
-        return 1
+        errors = check_transcript(transcript, test_power_button=args.test_power_button)
+        if qmp_error:
+            errors.append(qmp_error)
+        if args.test_power_button and boot_ok and not qmp_powerdown_sent and not qmp_error:
+            errors.append("shell never reached ready prompt to send QMP system_powerdown")
+        if (args.poweroff or args.test_power_button) and boot_ok and session.returncode != 0:
+            errors.append(f"expected clean _S5 exit code 0, got {session.returncode}")
 
-    print("[x86_64-acpi-e2e] PASS")
-    return 0
+        if errors:
+            status = "TIMEOUT" if (not boot_ok and time.monotonic() >= deadline) else "FAIL"
+            rc = 1
+            print("[x86_64-acpi-e2e] FAIL:", file=sys.stderr)
+            for err in errors:
+                print(f"  - {err}", file=sys.stderr)
+        else:
+            status = "PASS"
+            rc = 0
+            print("[x86_64-acpi-e2e] PASS")
+        return rc
+    finally:
+        session.stop()
+        if archive is not None:
+            write_suite_report(
+                archive,
+                suite=SUITE,
+                argv=session.argv or sys.argv,
+                profile=profile_name,
+                session=session,
+                started_monotonic=started,
+                status=status,
+                runner_exit_code=rc,
+                cpu=int(args.smp),
+                memory_mib=int(args.memory),
+                firmware=args.firmware,
+                image=args.image,
+                errors=list(errors),
+                proto_version=2,
+            )
+        session.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -266,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Inject ACPI power button SCI via QMP system_powerdown and verify deferred _S5 exit",
     )
     parser.add_argument("--log-file", default="")
+    parser.add_argument("--build-dir", default=None)
+    parser.add_argument("--profile", default="x86_64-clang")
     args = parser.parse_args(argv)
 
     for label, path in (("firmware", args.firmware), ("image", args.image)):

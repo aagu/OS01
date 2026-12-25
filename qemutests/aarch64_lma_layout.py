@@ -51,6 +51,13 @@ import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from qemutests.boot_suite import write_suite_report
+from qemutests.harness.result import RunArchive
+
+SUITE = "aarch64-lma-layout"
 DEFAULT_BASE = 0x40000000
 ALT_BASE = 0x42000000
 BLOCK_SIZE = 0x1000000
@@ -182,8 +189,15 @@ def main() -> int:
                              "(default: 120)")
     parser.add_argument("--alt-base", default=hex(ALT_BASE),
                         help="relocated boot block base (default: 0x42000000)")
+    parser.add_argument("--build-dir", default=None)
+    parser.add_argument("--profile", default="aarch64-clang")
     args = parser.parse_args()
     alt_base = int(str(args.alt_base), 0)
+
+    build_dir = args.build_dir or os.environ.get("OS01_BUILD_DIR")
+    profile_name = args.profile or os.environ.get("PROFILE") or "aarch64-clang"
+    archive = RunArchive.create(build_dir, SUITE) if build_dir else None
+    started = time.monotonic()
 
     work_dir = Path(tempfile.mkdtemp(prefix="aarch64-lma-"))
     root = work_dir / "build"
@@ -266,6 +280,24 @@ def main() -> int:
         else:
             shutil.copyfile(item, archive_dest / item.name)
     print(f"  [lma-layout] evidence archived: {archive_dest}")
+
+    if archive is not None:
+        write_suite_report(
+            archive,
+            suite=SUITE,
+            argv=sys.argv,
+            profile=profile_name,
+            session=None,
+            started_monotonic=started,
+            status="PASS",
+            runner_exit_code=0,
+            cpu=2,
+            memory_mib=512,
+            firmware=str(firmware),
+            image=str(restored.image),
+            errors=[],
+                proto_version=2,
+        )
 
     if os.environ.get("LMA_KEEP_ROOT"):
         print(f"  [lma-layout] kept private root: {root}")

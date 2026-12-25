@@ -40,6 +40,7 @@ class MachineProfile:
     gic_version: int = 2
     serial_stdin: bool = False
     machine: str | None = None
+    no_shutdown: bool = True
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -112,6 +113,7 @@ class MachineSession:
                 testctl_socket=ctl_sock,
                 pvpanic=self.profile.pvpanic,
                 fw_cfg_test=self.profile.fw_cfg_test,
+                no_shutdown=self.profile.no_shutdown,
                 extra=self.profile.extra_qemu_args,
                 **kw,
             )
@@ -119,6 +121,8 @@ class MachineSession:
             kw = {}
             if self.profile.qemu_bin:
                 kw["qemu"] = self.profile.qemu_bin
+            if self.profile.machine:
+                kw["machine"] = self.profile.machine
             return build_qemu_aarch64(
                 firmware=self.profile.firmware,
                 image=self._active_image,
@@ -136,6 +140,7 @@ class MachineSession:
                 pci_rng=self.profile.pci_rng,
                 usb_input=self.profile.usb_input,
                 gic_version=self.profile.gic_version,
+                no_shutdown=self.profile.no_shutdown,
                 extra=self.profile.extra_qemu_args,
                 **kw,
             )
@@ -484,6 +489,16 @@ class MachineSession:
 
     def finish_testchan(self) -> TestChanResult:
         return self.reader.finish()
+
+    def wait_exit(self, timeout: float = 5.0) -> int | None:
+        """Wait for QEMU to exit on its own (e.g., ACPI _S5 / PSCI poweroff)."""
+        if self.proc is None:
+            return self.returncode
+        try:
+            self.returncode = self.proc.wait(timeout=timeout)
+            return self.returncode
+        except subprocess.TimeoutExpired:
+            return None
 
     def stop(self) -> None:
         was_alive = self.proc is not None and self.proc.poll() is None
