@@ -768,5 +768,258 @@ class ServiceTests(unittest.TestCase):
             client.close()
 
 
+
+# ── Evidence validation tests (Task 3) ──────────────────────────────
+
+VALID_OUTPUT = (
+    "dhcp 10.0.2.20 PASS\n"
+    "literal 0 0 192.0.2.10 80 PASS\n"
+    "a 0 12 10.0.2.2 80 PASS\n"
+    "missing -2 10 - 0 PASS\n"
+    "silent -3 5000 - 0 PASS\n"
+)
+
+
+def _feed_payloads(payloads: list[dict]) -> object:
+    from qemutests.harness.proto_v2 import TestChanParser, format_v2_frame
+
+    parser = TestChanParser()
+    for seq, payload in enumerate(payloads):
+        parser.feed(format_v2_frame(seq, payload))
+    return parser.finish()
+
+
+def _default_payloads(output: str = VALID_OUTPUT, *, chunk_size: int = 40) -> list[dict]:
+    payloads: list[dict] = [
+        {"ev": "start", "id": "curl-dns"},
+        {"ev": "select", "id": "dns", "req": True},
+        {"ev": "begin", "id": "dns"},
+    ]
+    chunks = [output[i : i + chunk_size] for i in range(0, len(output), chunk_size)]
+    if not chunks:
+        chunks = [""]
+    for index, chunk in enumerate(chunks):
+        payloads.append(
+            {
+                "ev": "output",
+                "id": "dns",
+                "stream": "stdout",
+                "chunk": index,
+                "data": chunk,
+            }
+        )
+    payloads.append({"ev": "pass", "id": "dns"})
+    payloads.append({"ev": "end", "id": "curl-dns", "rc": 0})
+    return payloads
+
+
+class EvidenceTests(unittest.TestCase):
+    def _validate_guest(self, payloads, *, raw_override: bytes | None = None):
+        from qemutests.curl_dns_e2e import validate_guest
+
+        if raw_override is not None:
+            from qemutests.harness.proto_v2 import TestChanParser
+
+            parser = TestChanParser()
+            parser.feed(raw_override)
+            result = parser.finish()
+        else:
+            result = _feed_payloads(payloads)
+        return validate_guest(result)
+
+    def test_guest(self):
+        import copy
+
+        self.assertEqual(self._validate_guest(_default_payloads()), [])
+
+        for value in ("4500", "7000"):
+            with self.subTest(silent=value):
+                output = VALID_OUTPUT.replace("silent -3 5000", f"silent -3 {value}")
+                self.assertEqual(
+                    self._validate_guest(_default_payloads(output)), []
+                )
+        for value in ("4499", "7001"):
+            with self.subTest(silent_bad=value):
+                output = VALID_OUTPUT.replace("silent -3 5000", f"silent -3 {value}")
+                self.assertTrue(self._validate_guest(_default_payloads(output)))
+
+        mutated_outputs = {
+            "literal address": VALID_OUTPUT.replace("192.0.2.10", "192.0.2.11"),
+            "a address": VALID_OUTPUT.replace("10.0.2.2", "10.0.2.9"),
+            "port": VALID_OUTPUT.replace("80 PASS", "81 PASS", 1),
+            "literal rc": VALID_OUTPUT.replace("literal 0 0", "literal 1 0"),
+            "a rc": VALID_OUTPUT.replace("a 0 12", "a -2 12"),
+            "missing rc": VALID_OUTPUT.replace("missing -2 10", "missing 0 10"),
+            "silent rc": VALID_OUTPUT.replace("silent -3 5000", "silent -2 5000"),
+            "negative duration": VALID_OUTPUT.replace("a 0 12", "a 0 -1"),
+            "non-int duration": VALID_OUTPUT.replace("a 0 12", "a 0 abc"),
+            "fail status": VALID_OUTPUT.replace("a 0 12 10.0.2.2 80 PASS", "a 0 12 10.0.2.2 80 FAIL"),
+            "delete line": VALID_OUTPUT.replace("a 0 12 10.0.2.2 80 PASS\n", ""),
+            "duplicate line": VALID_OUTPUT.replace(
+                "missing -2 10 - 0 PASS\n",
+                "missing -2 10 - 0 PASS\nmissing -2 10 - 0 PASS\n",
+            ),
+            "swap lines": VALID_OUTPUT.replace(
+                "literal 0 0 192.0.2.10 80 PASS\na 0 12 10.0.2.2 80 PASS",
+                "a 0 12 10.0.2.2 80 PASS\nliteral 0 0 192.0.2.10 80 PASS",
+            ),
+            "wrong dhcp": VALID_OUTPUT.replace("10.0.2.20", "10.0.2.21"),
+            "truncated output": VALID_OUTPUT.splitlines()[0] + "\n",
+        }
+        for label, output in mutated_outputs.items():
+            with self.subTest(label=label):
+                self.assertTrue(self._validate_guest(_default_payloads(output)))
+
+        # Event-stream mutations
+        base = _default_payloads()
+
+        def index_of(payloads, ev):
+            return next(i for i, p in enumerate(payloads) if p["ev"] == ev)
+
+        payloads = copy.deepcopy(base)
+        del payloads[index_of(payloads, "end")]
+        self.assertTrue(self._validate_guest(payloads), "missing end")
+
+        payloads = copy.deepcopy(base)
+        del payloads[index_of(payloads, "select")]
+        self.assertTrue(self._validate_guest(payloads), "missing select")
+
+        payloads = copy.deepcopy(base)
+        del payloads[index_of(payloads, "begin")]
+        self.assertTrue(self._validate_guest(payloads), "missing begin")
+
+        payloads = copy.deepcopy(base)
+        payloads = [p for p in payloads if p["ev"] != "output"]
+        self.assertTrue(self._validate_guest(payloads), "missing output")
+
+        payloads = copy.deepcopy(base)
+        bi = index_of(payloads, "begin")
+        oi = index_of(payloads, "output")
+        payloads[bi], payloads[oi] = payloads[oi], payloads[bi]
+        self.assertTrue(self._validate_guest(payloads), "swap begin/output")
+
+        payloads = copy.deepcopy(base)
+        loop = payloads[:]
+        si = index_of(loop, "select")
+        payloads.insert(si + 1, copy.deepcopy(payloads[si]))
+        self.assertTrue(self._validate_guest(payloads), "duplicate select")
+
+        payloads = copy.deepcopy(base)
+        pi = index_of(payloads, "pass")
+        payloads.insert(pi + 1, copy.deepcopy(payloads[pi]))
+        self.assertTrue(self._validate_guest(payloads), "duplicate pass")
+
+        payloads = copy.deepcopy(base)
+        pi = index_of(payloads, "pass")
+        payloads[pi] = {"ev": "fail", "id": "dns", "rc": 1}
+        self.assertTrue(self._validate_guest(payloads), "fail event")
+
+        payloads = copy.deepcopy(base)
+        pi = index_of(payloads, "pass")
+        payloads.insert(pi, {"ev": "skip", "id": "dns"})
+        self.assertTrue(self._validate_guest(payloads), "skip event")
+
+        payloads = copy.deepcopy(base)
+        payloads[index_of(payloads, "end")]["rc"] = 1
+        self.assertTrue(self._validate_guest(payloads), "nonzero end rc")
+
+        payloads = copy.deepcopy(base)
+        last_output = max(
+            i for i, p in enumerate(payloads) if p["ev"] == "output"
+        )
+        payloads[last_output]["truncated"] = True
+        self.assertTrue(self._validate_guest(payloads), "truncated output event")
+
+        payloads = copy.deepcopy(base)
+        outputs = [i for i, p in enumerate(payloads) if p["ev"] == "output"]
+        payloads[outputs[0]]["data"], payloads[outputs[1]]["data"] = (
+            payloads[outputs[1]]["data"],
+            payloads[outputs[0]]["data"],
+        )
+        self.assertTrue(self._validate_guest(payloads), "reversed output chunks")
+
+        for i in range(len(base)):
+            payloads = copy.deepcopy(base)
+            payloads[i]["id"] = "other"
+            with self.subTest(event_id_index=i):
+                self.assertTrue(self._validate_guest(payloads))
+
+        # Bad CRC frame
+        from qemutests.harness.proto_v2 import format_v2_frame
+
+        raw = b""
+        for seq, payload in enumerate(base):
+            line = format_v2_frame(seq, payload)
+            if seq == 0:
+                prefix, _, rest = line.partition(b" crc=")
+                crc_hex, _, json_part = rest.partition(b" ")
+                bad = b"0000" if crc_hex != b"0000" else b"ffff"
+                line = prefix + b" crc=" + bad + b" " + json_part
+            raw += line
+        self.assertTrue(self._validate_guest(None, raw_override=raw), "bad crc")
+
+    def _network_with_queries(self):
+        from qemutests.curl_dns_service import Network
+
+        net = Network()
+        request_opts = (
+            bytes([53, 1, 3, 50, 4])
+            + socket.inet_aton("10.0.2.20")
+            + bytes([54, 4])
+            + socket.inet_aton("10.0.2.2")
+            + bytes([255])
+        )
+        ack_reply = net.handle(dhcp_request(0x1000, request_opts))
+        self.assertIsNotNone(ack_reply)
+        net.sent()
+        for name, txid, port in (
+            ("web.os01.test", 0x2001, 40001),
+            ("missing.os01.test", 0x2002, 40002),
+            ("silent.os01.test", 0x2003, 40003),
+        ):
+            reply = net.handle(dns_query_frame(name, txid, port))
+            if reply is not None:
+                net.sent()
+        return net
+
+    def test_network(self):
+        from qemutests.curl_dns_e2e import validate_network
+        from qemutests.curl_dns_service import Query
+
+        net = self._network_with_queries()
+        self.assertEqual(validate_network(net, []), [])
+
+        net = self._network_with_queries()
+        net.acks = 0
+        self.assertTrue(validate_network(net, []), "missing ACK")
+
+        net = self._network_with_queries()
+        net.queries[0].action = "nxdomain"
+        self.assertTrue(validate_network(net, []), "changed action")
+
+        net = self._network_with_queries()
+        net.queries.insert(1, Query("extra.os01.test", 1, 9999, "a"))
+        self.assertTrue(validate_network(net, []), "inserted name")
+
+        net = self._network_with_queries()
+        net.queries.pop()
+        self.assertTrue(validate_network(net, []), "missing silent")
+
+        net = self._network_with_queries()
+        net.queries.append(Query("web.os01.test", 1, 9999, "a"))
+        self.assertTrue(validate_network(net, []), "duplicate")
+
+        net = self._network_with_queries()
+        net.queries[0], net.queries[1] = net.queries[1], net.queries[0]
+        self.assertTrue(validate_network(net, []), "out of order")
+
+        net = self._network_with_queries()
+        self.assertTrue(validate_network(net, ["worker send: broken"]), "thread error")
+
+        net = self._network_with_queries()
+        net.errors.append("invalid DNS query")
+        self.assertTrue(validate_network(net, []), "network error")
+
+
 if __name__ == "__main__":
     unittest.main()

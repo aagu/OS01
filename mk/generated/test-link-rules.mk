@@ -300,6 +300,12 @@ $(TEST_BLD)/test_cpumask_suite.o: $(TEST_CASES)/test_cpumask_suite.c
 $(TEST_BLD)/test_cpumask_suite.elf: $(TEST_BLD)/test_cpumask_suite.o $(LINK_GROUP_sched-cpumask)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-cpumask) -o $@ $^
 
+$(TEST_BLD)/test_curl_dns_check.o: $(TEST_CASES)/test_curl_dns_check.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_curl-dns-check)),$(LINK_CFLAGS_curl-dns-check),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_curl_dns_check.elf: $(TEST_BLD)/test_curl_dns_check.o $(LINK_GROUP_curl-dns-check)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_curl-dns-check) -o $@ $^
+
 $(TEST_BLD)/test_desktop_suite.o: $(TEST_CASES)/test_desktop_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_desktop-suite)),$(LINK_CFLAGS_desktop-suite),$(HOST_CFLAGS)) -c $< -o $@
