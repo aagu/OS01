@@ -65,8 +65,10 @@
 
 /* Fixed open-time capacities.  status reserves >= 4096 bytes (brief
  * Step 4); the encoded Name alone can need 63*4+1. */
-#define PROCFS_STATUS_CAP  4096
-#define PROCFS_MAPS_CAP    4096
+#define PROCFS_STATUS_CAP   4096
+#define PROCFS_PID_STAT_CAP 512
+#define PROCFS_CMDLINE_CAP  TASK_CMDLINE_LEN
+#define PROCFS_MAPS_CAP     4096
 #define PROCFS_THERMAL_CAP 512
 #define PROCFS_MEMINFO_CAP 512
 
@@ -86,6 +88,56 @@ static char snap_state_char(int64_t state)
     return '?';
 }
 
+static int copy_task_snap(uint32_t pid, struct procfs_task_snap *ts)
+{
+    memset(ts, 0, sizeof(*ts));
+
+    int found = 0;
+    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+    task_t *t = task_find_by_pid_locked((int)pid);
+    if (t) {
+        ts->pid  = (uint64_t)t->pid;
+        /* parent's PID is read under the same lock that protects the
+         * task lifetime — the pointer itself is NOT retained. */
+        ts->ppid = t->parent ? (uint64_t)t->parent->pid : 0;
+        ts->pgrp = (uint64_t)t->pgrp;
+        ts->sid  = (uint64_t)t->session;
+        ts->state_c = snap_state_char(t->state);
+        ts->last_cpu = __atomic_load_n(&t->cpu, __ATOMIC_RELAXED);
+        ts->priority = (int32_t)t->priority;
+        memcpy(ts->comm, t->comm, sizeof(ts->comm));
+        ts->comm[sizeof(ts->comm) - 1] = '\0';
+        ts->birth_id = t->birth_id;
+        ts->start_ns = t->start_ns;
+        /* runtime is tick-accumulated on any CPU — atomic read (§2.4) */
+        ts->runtime_ticks =
+            __atomic_load_n(&t->runtime_ticks, __ATOMIC_RELAXED);
+        ts->utime_ticks =
+            __atomic_load_n(&t->utime_ticks, __ATOMIC_RELAXED);
+        ts->stime_ticks =
+            __atomic_load_n(&t->stime_ticks, __ATOMIC_RELAXED);
+        ts->sig_pnd = (uint64_t)t->signal;
+        ts->sig_blk = (uint64_t)t->blocked;
+        uint64_t ign = 0, cgt = 0;
+        for (int sig = 1; sig < NSIG; sig++) {
+            uintptr_t h = (uintptr_t)t->sighand[sig].sa_handler;
+            if (h == (uintptr_t)SIG_IGN)
+                ign |= (1ULL << (sig - 1));
+            else if (h != (uintptr_t)SIG_DFL)
+                cgt |= (1ULL << (sig - 1));
+        }
+        ts->sig_ign = ign;
+        ts->sig_cgt = cgt;
+        mm_t *mm = t->mm;
+        ts->has_vm_rss = 1;
+        ts->vm_rss_kb = (mm && mm != &init_mm) ? (mm_rss_bytes(mm) >> 10) : 0;
+        ts->sample_ns = arch_clocksource_read_ns();
+        found = 1;
+    }
+    spin_unlock_irqrestore(&task_list_lock, tl_flags);
+    return found ? 0 : -ENOENT;
+}
+
 // ── /proc/<pid>/status ────────────────────────────────────────────
 static int build_status(uint32_t pid, struct procfs_snapshot **out)
 {
@@ -95,37 +147,10 @@ static int build_status(uint32_t pid, struct procfs_snapshot **out)
         return -ENOMEM;
 
     struct procfs_task_snap ts;
-    memset(&ts, 0, sizeof(ts));
-
-    int found = 0;
-    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
-    task_t *t = task_find_by_pid_locked((int)pid);
-    if (t) {
-        ts.pid  = (uint64_t)t->pid;
-        /* parent's PID is read under the same lock that protects the
-         * task lifetime — the pointer itself is NOT retained. */
-        ts.ppid = t->parent ? (uint64_t)t->parent->pid : 0;
-        ts.state_c = snap_state_char(t->state);
-        ts.last_cpu = __atomic_load_n(&t->cpu, __ATOMIC_RELAXED);
-        ts.priority = (int32_t)t->priority;
-        memcpy(ts.comm, t->comm, sizeof(ts.comm));
-        ts.comm[sizeof(ts.comm) - 1] = '\0';
-        ts.birth_id = t->birth_id;
-        ts.start_ns = t->start_ns;
-        /* runtime is tick-accumulated on any CPU — atomic read (§2.4) */
-        ts.runtime_ticks =
-            __atomic_load_n(&t->runtime_ticks, __ATOMIC_RELAXED);
-        mm_t *mm = t->mm;
-        ts.has_vm_rss = 1;
-        ts.vm_rss_kb = (mm && mm != &init_mm) ? (mm_rss_bytes(mm) >> 10) : 0;
-        ts.sample_ns = arch_clocksource_read_ns();
-        found = 1;
-    }
-    spin_unlock_irqrestore(&task_list_lock, tl_flags);
-
-    if (!found) {
+    int rc = copy_task_snap(pid, &ts);
+    if (rc < 0) {
         kfree(s);
-        return -ENOENT;
+        return rc;
     }
 
     /* Formatting runs OUTSIDE task_list_lock (spec §5.1: no formatting
@@ -136,6 +161,64 @@ static int build_status(uint32_t pid, struct procfs_snapshot **out)
         return n;
     }
     s->len = (size_t)n;
+    *out = s;
+    return 0;
+}
+
+// ── /proc/<pid>/stat ──────────────────────────────────────────────
+static int build_pid_stat(uint32_t pid, struct procfs_snapshot **out)
+{
+    struct procfs_snapshot *s =
+        kmalloc(sizeof(*s) + PROCFS_PID_STAT_CAP);
+    if (!s)
+        return -ENOMEM;
+
+    struct procfs_task_snap ts;
+    int rc = copy_task_snap(pid, &ts);
+    if (rc < 0) {
+        kfree(s);
+        return rc;
+    }
+
+    int n = procfs_fmt_pid_stat(&ts, s->data, PROCFS_PID_STAT_CAP);
+    if (n < 0) {
+        kfree(s);
+        return n;
+    }
+    s->len = (size_t)n;
+    *out = s;
+    return 0;
+}
+
+// ── /proc/<pid>/cmdline ───────────────────────────────────────────
+static int build_cmdline(uint32_t pid, struct procfs_snapshot **out)
+{
+    struct procfs_snapshot *s =
+        kmalloc(sizeof(*s) + PROCFS_CMDLINE_CAP);
+    if (!s)
+        return -ENOMEM;
+
+    int found = 0;
+    size_t len = 0;
+    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+    task_t *t = task_find_by_pid_locked((int)pid);
+    if (t) {
+        uint16_t clen = t->cmdline_len;
+        if (clen > PROCFS_CMDLINE_CAP)
+            clen = PROCFS_CMDLINE_CAP;
+        if (clen > 0) {
+            memcpy(s->data, t->cmdline, clen);
+            len = clen;
+        }
+        found = 1;
+    }
+    spin_unlock_irqrestore(&task_list_lock, tl_flags);
+
+    if (!found) {
+        kfree(s);
+        return -ENOENT;
+    }
+    s->len = len;
     *out = s;
     return 0;
 }
@@ -391,6 +474,12 @@ int procfs_generate_node(uint32_t type, uint32_t pid, char *buf, size_t cap)
     case PROCFS_TYPE_STATUS:
         rc = build_status(pid, &s);
         break;
+    case PROCFS_TYPE_PID_STAT:
+        rc = build_pid_stat(pid, &s);
+        break;
+    case PROCFS_TYPE_CMDLINE:
+        rc = build_cmdline(pid, &s);
+        break;
     case PROCFS_TYPE_STAT:
         rc = build_stat(&s);
         break;
@@ -449,6 +538,12 @@ int procfs_open_file(struct file *f)
     switch (type) {
     case PROCFS_TYPE_STATUS:
         rc = build_status(pid, &s);
+        break;
+    case PROCFS_TYPE_PID_STAT:
+        rc = build_pid_stat(pid, &s);
+        break;
+    case PROCFS_TYPE_CMDLINE:
+        rc = build_cmdline(pid, &s);
         break;
     case PROCFS_TYPE_MAPS:
         rc = build_maps(pid, &s);

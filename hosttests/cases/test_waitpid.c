@@ -207,6 +207,12 @@ static char g_exec_argv[8][64];
 static int g_exec_envc = 0;
 static char g_exec_envp[8][64];
 
+void task_cmdline_apply_exec(task_t *tsk, const char *path,
+                             const char *const *argv)
+{
+    (void)tsk; (void)path; (void)argv;
+}
+
 int64_t sched_exec(void *arch_frame, const char *path,
                    const char *const *argv, const char *const *envp)
 {

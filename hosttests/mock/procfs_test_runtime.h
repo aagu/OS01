@@ -77,6 +77,20 @@ static inline void spin_unlock_irqrestore(spinlock_T *l, uint64_t f)
 #define PF_KTHREAD         (1 << 0)
 
 #define TASK_COMM_LEN 64
+#define TASK_CMDLINE_LEN 256
+#ifndef NSIG
+#define NSIG 32
+#endif
+#ifndef SIG_DFL
+#define SIG_DFL ((void (*)(int))0)
+#endif
+#ifndef SIG_IGN
+#define SIG_IGN ((void (*)(int))1)
+#endif
+
+struct procfs_test_sigaction {
+    void (*sa_handler)(int);
+};
 
 typedef struct mm_struct {
     uint64_t resident_bytes;
@@ -89,6 +103,8 @@ typedef struct task_struct {
     volatile int64_t state;
     uint64_t flags;
     int64_t pid;
+    int64_t pgrp;
+    int64_t session;
     uint32_t cpu;
     int64_t priority;
     struct task_struct *parent;
@@ -96,7 +112,14 @@ typedef struct task_struct {
     uint64_t birth_id;
     uint64_t start_ns;
     uint64_t runtime_ticks;
+    uint64_t utime_ticks;
+    uint64_t stime_ticks;
+    int64_t  signal;
+    int64_t  blocked;
+    struct procfs_test_sigaction sighand[NSIG];
     char comm[TASK_COMM_LEN];
+    char cmdline[TASK_CMDLINE_LEN];
+    uint16_t cmdline_len;
 } task_t;
 
 /* Task-identity surface (kernel/sched/identity.c) — mirrors the decls
@@ -107,6 +130,8 @@ void task_identity_init(task_t *tsk, const char *name);
 void task_comm_set(task_t *tsk, const char *name);
 void task_comm_inherit(task_t *child, const task_t *parent);
 int task_comm_apply_exec(task_t *tsk, const char *path);
+void task_cmdline_apply_exec(task_t *tsk, const char *path,
+                             const char *const *argv);
 
 typedef union {
     task_t task;

@@ -70,6 +70,14 @@ void task_comm_inherit(task_t *child, const task_t *parent)
         return;
     memcpy(child->comm, parent->comm, sizeof(child->comm));
     child->comm[sizeof(child->comm) - 1] = '\0';
+    uint16_t clen = parent->cmdline_len;
+    if (clen > TASK_CMDLINE_LEN)
+        clen = TASK_CMDLINE_LEN;
+    if (clen > 0)
+        memcpy(child->cmdline, parent->cmdline, clen);
+    else
+        child->cmdline[0] = '\0';
+    child->cmdline_len = clen;
 }
 
 /* Pre-publication identity init: birth_id, start_ns, zero runtime, and
@@ -117,4 +125,52 @@ int task_comm_apply_exec(task_t *tsk, const char *path)
     task_comm_set(tsk, local);
     spin_unlock_irqrestore(&task_list_lock, flags);
     return 0;
+}
+
+/* exec commit: serialize kernel-copied argv as NUL-separated bytes into
+ * tsk->cmdline (falling back to path if argv is NULL/empty). */
+void task_cmdline_apply_exec(task_t *tsk, const char *path,
+                             const char *const *argv)
+{
+    if (!tsk)
+        return;
+
+    char local[TASK_CMDLINE_LEN];
+    size_t off = 0;
+
+    if (argv && argv[0]) {
+        for (size_t i = 0; argv[i] && off < TASK_CMDLINE_LEN; i++) {
+            const char *arg = argv[i];
+            size_t len = strlen(arg);
+            if (len > TASK_CMDLINE_LEN - off - 1) {
+                len = TASK_CMDLINE_LEN - off - 1;
+                if (len > 0) {
+                    memcpy(local + off, arg, len);
+                    off += len;
+                }
+                local[off++] = '\0';
+                break;
+            }
+            if (len > 0) {
+                memcpy(local + off, arg, len);
+                off += len;
+            }
+            local[off++] = '\0';
+        }
+    } else if (path && path[0]) {
+        size_t len = strlen(path);
+        if (len >= TASK_CMDLINE_LEN)
+            len = TASK_CMDLINE_LEN - 1;
+        memcpy(local, path, len);
+        local[len] = '\0';
+        off = len + 1;
+    }
+
+    uint64_t flags = spin_lock_irqsave(&task_list_lock);
+    if (off > 0)
+        memcpy(tsk->cmdline, local, off);
+    else
+        tsk->cmdline[0] = '\0';
+    tsk->cmdline_len = (uint16_t)off;
+    spin_unlock_irqrestore(&task_list_lock, flags);
 }

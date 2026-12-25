@@ -470,6 +470,14 @@ static void case_test_status_format(void)
     s.start_ns = 18000000000ULL;
     s.sample_ns = 23500000000ULL;
     s.runtime_ticks = 27;
+    s.utime_ticks = 19;
+    s.stime_ticks = 8;
+    s.sig_pnd = 0x2ULL;
+    s.sig_blk = 0x4000ULL;
+    s.sig_ign = 0x10000ULL;
+    s.sig_cgt = 0x1ULL;
+    s.pgrp = 40;
+    s.sid = 39;
     s.last_cpu = 1;
     s.priority = 5;
     s.state_c = 'R';
@@ -492,14 +500,29 @@ static void case_test_status_format(void)
     assert_true(strstr(buf, "StartNs:\t18000000000\n") != NULL);
     assert_true(strstr(buf, "SampleNs:\t23500000000\n") != NULL);
     assert_true(strstr(buf, "RuntimeTicks:\t27\n") != NULL);
+    assert_true(strstr(buf, "UTimeTicks:\t19\n") != NULL);
+    assert_true(strstr(buf, "STimeTicks:\t8\n") != NULL);
+    assert_true(strstr(buf, "SigPnd:\t0000000000000002\n") != NULL);
+    assert_true(strstr(buf, "SigBlk:\t0000000000004000\n") != NULL);
+    assert_true(strstr(buf, "SigIgn:\t0000000000010000\n") != NULL);
+    assert_true(strstr(buf, "SigCgt:\t0000000000000001\n") != NULL);
 
     /* exactly one line per key: the newline in comm never leaks */
-    assert_eq(count_bytes(buf, (size_t)n, '\n'), 11);
+    assert_eq(count_bytes(buf, (size_t)n, '\n'), 17);
 
     /* overflow → -EOVERFLOW, never silent truncation */
     char tiny[16];
     assert_eq(procfs_fmt_status(&s, tiny, sizeof(tiny)), -EOVERFLOW);
     assert_eq(procfs_fmt_status(NULL, buf, sizeof(buf)), -EINVAL);
+
+    /* /proc/<pid>/stat format */
+    char sbuf[512];
+    int sn = procfs_fmt_pid_stat(&s, sbuf, sizeof(sbuf));
+    assert_true(sn > 0);
+    sbuf[sn] = '\0';
+    assert_true(strstr(sbuf, "42 (mon\\x0aitor) R 3 40 39 0 -1 0 0 0 0 0 19 8 0 0 5 0 1 0 1800 0 0\n") == sbuf);
+    assert_eq(procfs_fmt_pid_stat(&s, tiny, sizeof(tiny)), -EOVERFLOW);
+    assert_eq(procfs_fmt_pid_stat(NULL, sbuf, sizeof(sbuf)), -EINVAL);
 }
 
 /* ── 4. stat format + flexible-tail capacity ─────────────────────────
@@ -1117,7 +1140,7 @@ static void case_test_status_vm_rss_format_and_snapshot(void)
     assert_true(n > 0);
     assert_true(strstr(buf, "Version:\t1\n") != NULL);
     assert_true(strstr(buf, "VmRSS:\t256 kB\n") != NULL);
-    assert_eq(count_bytes(buf, (size_t)n, '\n'), 12);
+    assert_eq(count_bytes(buf, (size_t)n, '\n'), 18);
 
     /* Explicit zero RSS formats as 0 kB (not omitted). */
     s.vm_rss_kb = 0;
