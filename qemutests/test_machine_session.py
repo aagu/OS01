@@ -184,5 +184,22 @@ class TestMachineSession(unittest.TestCase):
             self.assertFalse(scratch.exists())
 
 
+    def test_x86_serial_stdin_uses_stdio_and_machine_override(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            mp = MachineProfile(
+                arch="x86_64",
+                firmware="/tmp/OVMF.fd",
+                image="/tmp/disk.img",
+                cpus=2,
+                serial_stdin=True,
+                machine="pc",
+            )
+            ms = MachineSession(mp, run_dir=Path(td), timeout_s=45.0)
+            cmd = ms.build_command()
+            idx = cmd.index("-serial")
+            self.assertEqual(cmd[idx + 1], "stdio")
+            self.assertIn("pc", cmd)
+            self.assertEqual(ms.timeout_s, 45.0)
+
 if __name__ == "__main__":
     unittest.main()

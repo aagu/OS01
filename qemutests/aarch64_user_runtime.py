@@ -34,9 +34,10 @@ from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.harness.qemu_cmd import build_qemu_aarch64  # noqa: E402
 
 try:  # noqa: E402
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport, parse_v1
@@ -800,8 +801,8 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
         testchan_log=str(testchan_log),
         pvpanic=True,
     )
-    if ProcessSession is None:
-        return False, ["spawn error: ProcessSession is unavailable"], None, False, False, command
+    if MachineSession is None or MachineProfile is None:
+        return False, ["spawn error: MachineSession is unavailable"], None, False, False, command
 
     session = None
     child_exited_before_runner_stop = False
@@ -811,12 +812,25 @@ def _run_product_cpu(args, cpus, archive, run_dir, budget, drain, dtb_factory):
     check_shell_io = ((cpus == 2) or (args.case in ("fp", "itimer"))) \
         and not dynamic_smp
     try:
-        session = ProcessSession(
-            argv=command,
+        mp = MachineProfile(
+            arch="aarch64",
+            firmware=args.firmware,
+            image=args.image,
+            cpus=cpus,
+            memory="512",
+            snapshot=(args.case == "dynamic-smp-product"),
+            pvpanic=True,
+            dtb=dtb,
+            qemu_bin=args.qemu,
+            gic_version=getattr(args, "gic_version", 2),
+            serial_stdin=(check_shell_io or dynamic_smp),
+        )
+        session = MachineSession(
+            mp,
             run_dir=sub_dir,
             timeout_s=budget - drain,
-            writable_stdin=(check_shell_io or dynamic_smp),
         )
+        command = session.build_command()
         session.start()
         session.wait_for(
             lambda text: parse_product_boot_evidence(text, check_shell_io=False)[0]
@@ -945,18 +959,32 @@ def _run_map_shared(args, run_dir, budget, drain, dtb_factory):
     command = qemu_command(args.qemu, 2, str(copy_path), args.firmware,
                            dtb, writable=True,
                            gic_version=getattr(args, "gic_version", 2))
-    if ProcessSession is None:
+    if MachineSession is None or MachineProfile is None:
         shutil.rmtree(copy_dir, ignore_errors=True)
-        return (False, ["spawn error: ProcessSession is unavailable"],
+        return (False, ["spawn error: MachineSession is unavailable"],
                 None, False, False, command, copy_dir)
 
     try:
-        session = ProcessSession(
-            argv=command,
+        mp = MachineProfile(
+            arch="aarch64",
+            firmware=args.firmware,
+            image=str(copy_path),
+            cpus=2,
+            memory="512",
+            snapshot=False,
+            writable=True,
+            pvpanic=True,
+            dtb=dtb,
+            qemu_bin=args.qemu,
+            gic_version=getattr(args, "gic_version", 2),
+            serial_stdin=True,
+        )
+        session = MachineSession(
+            mp,
             run_dir=run_dir,
             timeout_s=budget - drain,
-            writable_stdin=True,
         )
+        command = session.build_command()
         session.start()
         session.wait_for(
             lambda text: parse_product_boot_evidence(
@@ -1120,8 +1148,8 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
     }
     (run_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
-    if ProcessSession is None:
-        errors = ["spawn error: ProcessSession is unavailable"]
+    if MachineSession is None or MachineProfile is None:
+        errors = ["spawn error: MachineSession is unavailable"]
         _write_report(
             archive, argv=command, profile=args.profile, cpu=cpus, variant=variant,
             firmware=args.firmware, image=args.image, started=started,
@@ -1132,9 +1160,22 @@ def run_boot(args, deadline_s=None, dtb_factory=None):
     session = None
     child_exited_before_runner_stop = False
     try:
-        session = ProcessSession(
-            argv=command, run_dir=run_dir, timeout_s=budget - drain
+        mp = MachineProfile(
+            arch="aarch64",
+            firmware=args.firmware,
+            image=args.image,
+            cpus=cpus,
+            memory="512",
+            snapshot=False,
+            pvpanic=True,
+            dtb=dtb,
+            qemu_bin=args.qemu,
+            gic_version=getattr(args, "gic_version", 2),
         )
+        session = MachineSession(
+            mp, run_dir=run_dir, timeout_s=budget - drain
+        )
+        command = session.build_command()
         session.start()
         session.wait_for(
             lambda text: parse_user_runtime_evidence(text, args.case)[0]

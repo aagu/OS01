@@ -39,14 +39,24 @@ class MachineProfile:
     usb_input: str = "off"
     gic_version: int = 2
     serial_stdin: bool = False
+    machine: str | None = None
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
 class MachineSession:
     """Context manager managing QEMU process, testchan log, QMP socket, interactive RPC, and forensics."""
 
-    def __init__(self, profile: MachineProfile, run_dir: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        profile: MachineProfile,
+        run_dir: str | Path | None = None,
+        *,
+        timeout_s: float | None = None,
+    ) -> None:
         self.profile = profile
+        self.timeout_s: float | None = timeout_s
+        self.deadline: float = float("inf")
+        self._serial_cursor: int = 0
         self._owns_dir = run_dir is None
         self.run_dir = Path(run_dir) if run_dir is not None else Path(tempfile.mkdtemp(prefix="os01-ms-"))
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -77,6 +87,7 @@ class MachineSession:
         self.returncode: int | None = None
         self.stopped_by_runner: bool = False
         self.timed_out: bool = False
+        self.argv: list[str] = []
 
     def build_command(self) -> list[str]:
         ctl_sock = str(self.testctl_socket) if self.profile.interactive else None
@@ -86,13 +97,15 @@ class MachineSession:
                 kw["qemu"] = self.profile.qemu_bin
             if self.profile.usb_input != "off":
                 kw["usb_input"] = self.profile.usb_input
+            if self.profile.machine:
+                kw["machine"] = self.profile.machine
             return build_qemu_x86(
                 firmware=self.profile.firmware,
                 image=self._active_image,
                 smp=self.profile.cpus,
                 memory=self.profile.memory,
-                serial="file",
-                serial_path=str(self.serial_log),
+                serial=("stdio" if self.profile.serial_stdin else "file"),
+                serial_path=(None if self.profile.serial_stdin else str(self.serial_log)),
                 snapshot=self._active_snapshot,
                 qmp_socket=str(self.qmp_socket),
                 testchan_log=str(self.testchan_log),
@@ -168,8 +181,9 @@ class MachineSession:
             scratch = prepare_scratch_image(self.profile.image, self.run_dir, plan_text=effective_plan)
             self._active_image = str(scratch)
         cmd = self.build_command()
+        self.argv = list(cmd)
         self._qemu_fp = self.qemu_log.open("wb")
-        if self.profile.arch == "x86_64":
+        if self.profile.arch == "x86_64" and not self.profile.serial_stdin:
             # build_qemu_x86 uses -serial file:<serial_log>; keep Popen stdio separate
             stdout_target = self._qemu_fp
             stderr_target = subprocess.STDOUT
@@ -178,6 +192,12 @@ class MachineSession:
             self._serial_fp = self.serial_log.open("wb")
             stdout_target = self._serial_fp
             stderr_target = self._qemu_fp
+        self._serial_cursor = 0
+        self.deadline = (
+            time.monotonic() + float(self.timeout_s)
+            if self.timeout_s is not None
+            else float("inf")
+        )
         self.proc = subprocess.Popen(
             cmd,
             stdout=stdout_target,
@@ -296,6 +316,56 @@ class MachineSession:
                 break
             time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
         return self.read_serial()
+
+    def send(self, data: bytes) -> None:
+        """Write raw bytes to guest serial stdin (requires serial_stdin=True)."""
+        self.write_serial(data)
+
+    def wait_for(
+        self,
+        predicate,
+        *,
+        timeout: float | None = None,
+        poll_interval: float = 0.05,
+    ) -> str:
+        """Cursor-advancing serial wait compatible with incremental stage predicates."""
+        if timeout is not None:
+            deadline = time.monotonic() + float(timeout)
+        elif self.deadline != float("inf"):
+            deadline = self.deadline
+        else:
+            deadline = time.monotonic() + 30.0
+        start_cursor = self._serial_cursor
+        while True:
+            full = self.read_serial()
+            window = full[start_cursor:]
+            if predicate(window):
+                self._serial_cursor = len(full)
+                return window
+            if self.proc is not None and self.proc.poll() is not None:
+                full = self.read_serial()
+                window = full[start_cursor:]
+                self._serial_cursor = len(full)
+                if not predicate(window):
+                    self.timed_out = True
+                return window
+            if time.monotonic() >= deadline:
+                self.timed_out = True
+                full = self.read_serial()
+                self._serial_cursor = len(full)
+                return full[start_cursor:]
+            time.sleep(poll_interval)
+
+    def observe(self, seconds: float, *, poll_interval: float = 0.05) -> str:
+        """Observe serial output for ``seconds`` and return the newly appended slice."""
+        start_cursor = self._serial_cursor
+        full = self.observe_serial(seconds, poll_interval=poll_interval)
+        self._serial_cursor = len(full)
+        return full[start_cursor:]
+
+    def close(self) -> None:
+        """Alias for stop() to support runner cleanup paths."""
+        self.stop()
 
     def exec_cmd(
         self,

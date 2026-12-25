@@ -70,10 +70,11 @@ from qemutests.boot_suite import (  # noqa: E402
     write_suite_report as _write_suite_report,
 )
 
-try:  # noqa: E402 — path bootstrap must precede this import
-    from qemutests.harness.process import ProcessSession
+try:  # noqa: E402
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.proto_v2 import TestChanReader
@@ -314,8 +315,6 @@ def run_repeat(
     KeyboardInterrupt path (Ctrl-C) returns 130.
     """
     is_real_session = (session_factory is None)
-    if session_factory is None:
-        session_factory = ProcessSession
 
     started_monotonic = time.monotonic()
     archive = None
@@ -336,12 +335,6 @@ def run_repeat(
 
     argv = qemu_argv(qemu, firmware, str(private_disk), smp, memory)
     testchan_log = run_dir / "testchan.log"
-    if is_real_session:
-        argv.extend([
-            "-chardev", f"file,id=os01test,path={testchan_log}",
-            "-device", "isa-debugcon,iobase=0xe9,chardev=os01test",
-            "-device", "pvpanic",
-        ])
 
     session = None
     errors: List[str] = []
@@ -349,10 +342,27 @@ def run_repeat(
     timed_out = False
     early_exit = False
     try:
-        session = session_factory(
-            argv=argv, run_dir=run_dir, timeout_s=float(timeout_s),
-            writable_stdin=True,
-        )
+        if is_real_session:
+            if MachineSession is None or MachineProfile is None:
+                raise RuntimeError("MachineSession is unavailable")
+            mp = MachineProfile(
+                arch="x86_64",
+                firmware=firmware,
+                image=str(private_disk),
+                cpus=smp,
+                memory=memory,
+                snapshot=False,
+                pvpanic=True,
+                qemu_bin=qemu,
+                serial_stdin=True,
+            )
+            session = MachineSession(mp, run_dir=run_dir, timeout_s=float(timeout_s))
+            argv = session.build_command()
+        else:
+            session = session_factory(
+                argv=argv, run_dir=run_dir, timeout_s=float(timeout_s),
+                writable_stdin=True,
+            )
         session.start()
 
         # 1. Wait for the normal ash prompt.

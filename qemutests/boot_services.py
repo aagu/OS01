@@ -29,9 +29,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:
-    ProcessSession = None
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 from qemutests.boot_suite import file_sha256
 from qemutests.harness.qemu_cmd import build_qemu_x86
@@ -289,11 +290,10 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
         print(f"[boot-services] ERROR: invalid cpus {getattr(args, 'cpus', 0)} for case {args.case}")
         return 2
 
-    real_run = session_factory is None
     if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
-        print("[boot-services] ERROR: ProcessSession is unavailable")
+        session_factory = MachineSession
+    if session_factory is None or MachineProfile is None:
+        print("[boot-services] ERROR: MachineSession is unavailable")
         return 2
 
     elf_ok, elf_err = _elf_identity_ok(args.case, args.kernel_elf)
@@ -304,13 +304,39 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
     run_dir = Path(args.log_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = run_dir / "metadata.json"
-    testchan_log = run_dir / "testchan.log"
 
-    command = qemu_command(
-        args,
-        testchan_log=(str(testchan_log) if real_run else None),
-        pvpanic=real_run,
+    extra_qemu_args: list[str] = []
+    fw_cfg_test: str | None = None
+    if args.case == CASE_NO_NET:
+        extra_qemu_args = ["-net", "none"]
+    elif args.case == CASE_NORMAL:
+        extra_qemu_args = [
+            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+            "-device", "e1000,netdev=net0",
+        ]
+    elif args.case == CASE_OVERLAP:
+        extra_qemu_args = [
+            "-netdev", "user,id=net0,dhcpstart=10.0.2.20",
+            "-device", "e1000,netdev=net0",
+        ]
+        fw_cfg_test = "ktest.fault=boot.services.overlap"
+
+    profile = MachineProfile(
+        arch="x86_64",
+        firmware=str(args.firmware),
+        image=str(args.image),
+        cpus=args.cpus,
+        snapshot=(args.case in (CASE_NO_NET, CASE_NORMAL, CASE_OVERLAP)),
+        pvpanic=True,
+        fw_cfg_test=fw_cfg_test,
+        extra_qemu_args=extra_qemu_args,
+        kernel_elf=str(args.kernel_elf),
+        qemu_bin=getattr(args, "qemu", None) or None,
     )
+    started = time.monotonic()
+    deadline = started + float(getattr(args, "timeout", DEFAULT_TIMEOUT))
+    command = qemu_command(args, testchan_log=str(run_dir / "testchan.log"), pvpanic=True)
+
     metadata: dict[str, Any] = {
         "suite": SUITE,
         "case": args.case,
@@ -328,35 +354,43 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
 
     session = None
     errors: list[str] = []
+    v2_errors: list[str] = []
     spawn_error = None
     try:
-        session = session_factory(argv=command, run_dir=run_dir, timeout_s=getattr(args, "timeout", DEFAULT_TIMEOUT))
+        session = session_factory(profile, run_dir=run_dir)
+        if hasattr(session, "build_command"):
+            command = session.build_command()
+            metadata["command"] = command
         session.start()
-        deadline = session.deadline
 
-        def matches_shell(suffix):
-            return _SHELL_RE.search(session.text) is not None
-
-        session.wait_for(matches_shell)
-        if session.timed_out:
+        _, timed_out_wait = session.wait_serial(
+            lambda buf: _SHELL_RE.search(buf) is not None,
+            timeout=max(0.0, deadline - time.monotonic()),
+        )
+        if timed_out_wait:
             errors.append("timeout before reaching shell prompt")
         elif deadline - time.monotonic() < OBSERVE_SECONDS:
             errors.append("timeout: insufficient observation budget")
         else:
-            session.observe(OBSERVE_SECONDS)
+            session.observe_serial(OBSERVE_SECONDS)
 
         if time.monotonic() >= deadline:
             errors.append("overall deadline expired")
+        if hasattr(session, "finish_testchan"):
+            v2_res = session.finish_testchan()
+            for perr in v2_res.errors:
+                v2_errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+            if v2_res.failure_class:
+                v2_errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
+        pre_res = parse_serial(session.text, args.case, args.cpus)
+        if (not pre_res.ok or errors or v2_errors) and hasattr(session, "capture_failure"):
+            session.capture_failure(f"boot_services_{args.case}_failure")
     except Exception as exc:  # noqa: BLE001
         spawn_error = exc
     finally:
         if session is not None:
             try:
                 session.stop()
-            except Exception:
-                pass
-            try:
-                session.wait(timeout_s=5.0)
             except Exception:
                 pass
 
@@ -371,18 +405,12 @@ def run_case(args: argparse.Namespace, *, session_factory=None) -> int:
         parse_res.ok = False
         parse_res.errors.append("runner timed out waiting for completion")
 
-    # QEMU self-exit before runner stop is invalid evidence
     if session is not None and getattr(session, "qemu_self_exited", False):
         parse_res.ok = False
         parse_res.errors.append("qemu process self-exited prematurely")
-    if real_run and testchan_log.exists():
-        v2_res = TestChanReader(testchan_log).finish()
-        for perr in v2_res.errors:
-            parse_res.ok = False
-            parse_res.errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
-        if v2_res.failure_class:
-            parse_res.ok = False
-            parse_res.errors.append(f"testchan v2 failure_class={v2_res.failure_class}")
+    for ve in v2_errors:
+        parse_res.ok = False
+        parse_res.errors.append(ve)
 
     for e in errors:
         if e not in parse_res.errors:

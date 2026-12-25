@@ -483,16 +483,16 @@ class LifecycleTests(RepeatCase):
         self.assertEqual(data["runner_exit_code"], 2)
 
     def test_unavailable_session_exits_2(self):
-        # With no ProcessSession the run cannot launch; it must archive
+        # With no MachineSession the run cannot launch; it must archive
         # status ERROR and exit 2 like any other launch/environment error.
-        saved = repeat.ProcessSession
-        repeat.ProcessSession = None
+        saved = repeat.MachineSession
+        repeat.MachineSession = None
         try:
             rc = repeat.run_repeat(
                 disk=str(self.disk), firmware=str(self.fw),
                 build_dir=str(self.build), profile="test", observe_s=0.0)
         finally:
-            repeat.ProcessSession = saved
+            repeat.MachineSession = saved
         self.assertEqual(rc, 2)
         data = _one_archive(self.build, repeat.SUITE)
         self.assertEqual(data["status"], "ERROR")
@@ -576,11 +576,11 @@ spec = importlib.util.spec_from_file_location(name, target)
 mod = importlib.util.module_from_spec(spec)
 sys.modules[name] = mod
 spec.loader.exec_module(mod)
-import qemutests.harness.process as _p
+import qemutests.harness.machine as _m
 import qemutests.harness.result as _r
-assert _p.ProcessSession is not None, "harness ProcessSession unavailable"
+assert _m.MachineSession is not None, "harness MachineSession unavailable"
 assert _r.RunArchive is not None, "harness RunArchive unavailable"
-assert getattr(mod, "ProcessSession", None) is not None, "module ProcessSession is None"
+assert getattr(mod, "MachineSession", None) is not None, "module MachineSession is None"
 assert getattr(mod, "RunArchive", None) is not None, "module RunArchive is None"
 print("SCRIPT_MODE_OK", os.path.basename(target))
 """

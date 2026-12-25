@@ -40,7 +40,7 @@ from qemutests.aarch64_user_runtime import (  # noqa: E402
     parse_product_boot_evidence,
     qemu_command,
 )
-from qemutests.harness.process import ProcessSession  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from qemutests.harness.proto_v2 import TestChanReader  # noqa: E402
 from qemutests.net_services import NetworkServices  # noqa: E402
 
@@ -366,7 +366,7 @@ def validate_run(
     return errors
 
 
-def _send_paced(session: ProcessSession, payload: bytes) -> None:
+def _send_paced(session: MachineSession, payload: bytes) -> None:
     """Send bytes in <=8-byte chunks to avoid overflowing the 16-byte PL011 FIFO."""
     for offset in range(0, len(payload), PL011_CHUNK_BYTES):
         session.send(payload[offset : offset + PL011_CHUNK_BYTES])
@@ -409,19 +409,21 @@ def run_case(
         dtb = patched_dtb
 
     testchan_log = run_dir / "testchan.log"
-    argv = qemu_command(
-        args.qemu,
-        cpus,
-        str(disk),
-        args.firmware,
-        str(dtb),
+    profile = MachineProfile(
+        arch="aarch64",
+        firmware=args.firmware,
+        image=str(disk),
+        cpus=cpus,
+        memory="512",
+        snapshot=False,
         writable=True,
+        pvpanic=True,
+        dtb=str(dtb),
+        qemu_bin=args.qemu,
         gic_version=2,
-    ) + list(extra) + [
-        "-chardev", f"file,id=os01test,path={testchan_log}",
-        "-device", "virtio-serial-device",
-        "-device", "virtconsole,chardev=os01test",
-    ]
+        serial_stdin=True,
+        extra_qemu_args=list(extra),
+    )
 
     services = NetworkServices()
     accept_conn = None
@@ -438,19 +440,19 @@ def run_case(
         "expected_irq_mode": spec["expected_irq_mode"],
         "stripped_virtio_irqs": stripped_irqs,
         "dtb": str(dtb),
-        "argv": argv,
+        "argv": [],
         "run_dir": str(run_dir),
     }
 
     session = None
     try:
         services.start()
-        session = ProcessSession(
-            argv,
-            run_dir,
-            args.timeout - DRAIN_SECONDS,
-            writable_stdin=True,
+        session = MachineSession(
+            profile,
+            run_dir=run_dir,
+            timeout_s=args.timeout - DRAIN_SECONDS,
         )
+        artifacts["argv"] = session.build_command()
         session.start()
 
         session.wait_for(

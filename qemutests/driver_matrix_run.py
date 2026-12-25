@@ -214,9 +214,6 @@ def _run_case(case, smp, timeout=DEFAULT_TIMEOUT, session_factory=None):
     """
     # Lazy import keeps the matrix harness importable in hosts without
     # the harness submodule installed (e.g., dry-runs).
-    if session_factory is None:
-        from qemutests.harness.process import ProcessSession
-        session_factory = ProcessSession
 
     # RunArchive integration (spec §7.2): construct an archive
     # upfront so the ProcessSession's run_dir lives under the
@@ -246,8 +243,12 @@ def _run_case(case, smp, timeout=DEFAULT_TIMEOUT, session_factory=None):
                 # A QEMU launch failure is an environment ERROR (exit 2),
                 # matching every other runner — not a test FAIL/1.
                 launch_error = bool(ev.get("launch_error"))
+                tc_cand = archive.run_dir / "testchan.log"
+                for_cand = archive.run_dir / "forensics.json"
+                tc_str = str(tc_cand) if tc_cand.is_file() else None
+                for_str = str(for_cand) if for_cand.is_file() else None
                 report = RunReport(
-                    schema_version=1,
+                    schema_version=2,
                     run_id=archive.run_dir.name,
                     git_revision="unknown",
                     git_dirty=False,
@@ -279,6 +280,10 @@ def _run_case(case, smp, timeout=DEFAULT_TIMEOUT, session_factory=None):
                     outcomes=[],
                     stdout_log=str(archive.run_dir / "stdout.log"),
                     stderr_log=str(archive.run_dir / "stderr.log"),
+                    testchan_log=tc_str,
+                    forensics_json=for_str,
+                    failure_class=(None if ok else ("launch_error" if launch_error else "driver_matrix_fail")),
+                    proto_version=(2 if tc_str is not None else None),
                 )
                 archive.write(report)
             except Exception as exc:
@@ -402,12 +407,39 @@ def _run_case_body(case, smp, timeout, session_factory, archive):
 
     try:
         try:
-            process = session_factory(
-                argv=argv,
-                run_dir=process_run_dir,
-                timeout_s=float(timeout),
-                writable_stdin=True,
-            )
+            if session_factory is None:
+                from qemutests.harness.machine import MachineProfile, MachineSession
+                extra = []
+                if c["nic0"]:
+                    extra += _nic_args(c["nic0"])
+                else:
+                    extra += ["-nic", "none"]
+                if c["nic1"]:
+                    extra += _nic_args(c["nic1"])
+                for ed in c.get("extra_device", ()):
+                    extra += ["-device", ed]
+                mp = MachineProfile(
+                    arch="x86_64",
+                    firmware=fw,
+                    image=img,
+                    cpus=smp,
+                    snapshot=True,
+                    pvpanic=True,
+                    fw_cfg_test=(f"ktest.fault={fault}" if fault != "none" else None),
+                    machine=c.get("machine", "q35"),
+                    serial_stdin=True,
+                    extra_qemu_args=extra,
+                )
+                process = MachineSession(mp, run_dir=process_run_dir, timeout_s=float(timeout))
+                argv = process.build_command()
+                base_ev["argv"] = argv
+            else:
+                process = session_factory(
+                    argv=argv,
+                    run_dir=process_run_dir,
+                    timeout_s=float(timeout),
+                    writable_stdin=True,
+                )
             process.start()
         except Exception as e:
             for u in udp_list: u.stop()
