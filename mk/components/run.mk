@@ -44,7 +44,7 @@ QEMU_COMMON_ARGS = -m $(MEMORY) -display $(DISPLAY) -serial stdio
 #   BOOT_METHOD=usb — USB-only (usb-storage on qemu-xhci, no AHCI/IDE/virtio,
 #                     no `-boot order` — it cannot mix with bootindex).
 # DRIFT WARNING: the usb branch + QEMU_RNG_ARGS mirror build_qemu_x86(storage="usb");
-# test_usb_boot_runner.py::MakeTopologyDriftTests compares the tokens —
+# test_usb_and_pci_runners_suite.py::MakeTopologyDriftTests compares the tokens —
 # update both sides together.
 BOOT_METHOD ?= hdd
 ifeq ($(filter $(BOOT_METHOD),hdd usb),)

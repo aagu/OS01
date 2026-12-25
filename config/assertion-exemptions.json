@@ -16,7 +16,7 @@
       "notes": "The ARCH-9 driver model is a set of five forbidden patterns that must not appear in any production module (os01_netif, pci_find_device, block-layer port_num, x86 bus inlines, per-hardware-type dispatch). The boundary is a whole-tree negative constraint, so the static scan stays; the per-driver behaviour is covered by qemutests/driver_model_matrix.py."
     },
     {
-      "path": "qemutests/test_context_facade.py",
+      "path": "qemutests/test_build_contract_suite.py",
       "reason_class": "structural-invariant",
       "policy_ref": "docs/superpowers/plans/2026-11-20-user-context-facade.md",
       "owner": "sched/arch",

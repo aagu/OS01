@@ -306,21 +306,6 @@
       "requires": []
     },
     {
-      "id": "arch-irq-link-contract",
-      "layer": "harness",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_arch_irq_link_contract.py",
-      "subject": "qemutests/test_arch_irq_link_contract.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "arch10-capacity",
       "layer": "qemu_e2e",
       "subsystem": "general",
@@ -2443,7 +2428,7 @@
       "requires": []
     },
     {
-      "id": "qemutests.test_aarch64_el0_selftest",
+      "id": "qemutests.test_aarch64_runtime_runners_suite",
       "layer": "harness",
       "subsystem": "test-framework",
       "timing": "strict",
@@ -2452,13 +2437,13 @@
       "scenarios": [
         "test_framework.aarch64_runners.unit"
       ],
-      "source": "qemutests/test_aarch64_el0_selftest.py",
-      "subject": "qemutests/test_aarch64_el0_selftest.py",
+      "source": "qemutests/test_aarch64_runtime_runners_suite.py",
+      "subject": "qemutests/test_aarch64_runtime_runners_suite.py",
       "scope": "harness",
       "requires": []
     },
     {
-      "id": "qemutests.test_aarch64_sched_tick",
+      "id": "qemutests.test_aarch64_sched_runners_suite",
       "layer": "harness",
       "subsystem": "test-framework",
       "timing": "strict",
@@ -2467,43 +2452,75 @@
       "scenarios": [
         "test_framework.aarch64_runners.unit"
       ],
-      "source": "qemutests/test_aarch64_sched_tick.py",
-      "subject": "qemutests/test_aarch64_sched_tick.py",
+      "source": "qemutests/test_aarch64_sched_runners_suite.py",
+      "subject": "qemutests/test_aarch64_sched_runners_suite.py",
       "scope": "harness",
       "requires": []
     },
     {
-      "id": "qemutests.test_aarch64_serror",
+      "id": "qemutests.test_audit_suite",
       "layer": "harness",
       "subsystem": "test-framework",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "test_framework.aarch64_runners.unit"
+        "test_framework.audit_runners.unit"
       ],
-      "source": "qemutests/test_aarch64_serror.py",
-      "subject": "qemutests/test_aarch64_serror.py",
+      "source": "qemutests/test_audit_suite.py",
+      "subject": "qemutests/test_audit_suite.py",
       "scope": "harness",
       "requires": []
     },
     {
-      "id": "qemutests.test_aarch64_user_runtime",
+      "id": "qemutests.test_boot_runners_suite",
       "layer": "harness",
       "subsystem": "test-framework",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "test_framework.aarch64_runners.unit"
+        "test_framework.boot_runners.unit"
       ],
-      "source": "qemutests/test_aarch64_user_runtime.py",
-      "subject": "qemutests/test_aarch64_user_runtime.py",
+      "source": "qemutests/test_boot_runners_suite.py",
+      "subject": "qemutests/test_boot_runners_suite.py",
       "scope": "harness",
       "requires": []
     },
     {
-      "id": "qemutests.test_os01_test_cli",
+      "id": "qemutests.test_build_contract_suite",
+      "layer": "harness",
+      "subsystem": "intr",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.build_contract.unit"
+      ],
+      "source": "qemutests/test_build_contract_suite.py",
+      "subject": "qemutests/test_build_contract_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_catalog_and_inventory_suite",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "harness.catalog.validation",
+        "harness.inventory.uniqueness",
+        "test_framework.catalog_policy.unit"
+      ],
+      "source": "qemutests/test_catalog_and_inventory_suite.py",
+      "subject": "qemutests/test_catalog_and_inventory_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_ci_and_timing_suite",
       "layer": "harness",
       "subsystem": "test-framework",
       "timing": "strict",
@@ -2512,23 +2529,120 @@
       "scenarios": [
         "test_framework.catalog_policy.unit"
       ],
-      "source": "qemutests/test_os01_test_cli.py",
-      "subject": "qemutests/test_os01_test_cli.py",
+      "source": "qemutests/test_ci_and_timing_suite.py",
+      "subject": "qemutests/test_ci_and_timing_suite.py",
       "scope": "harness",
       "requires": []
     },
     {
-      "id": "qemutests.test_serial_case",
+      "id": "qemutests.test_doom_and_monitor_runners_suite",
       "layer": "harness",
       "subsystem": "test-framework",
       "timing": "strict",
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
+        "test_framework.qemu_runners.unit"
+      ],
+      "source": "qemutests/test_doom_and_monitor_runners_suite.py",
+      "subject": "qemutests/test_doom_and_monitor_runners_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_gui_and_gfx_runners_suite",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.qemu_runners.unit"
+      ],
+      "source": "qemutests/test_gui_and_gfx_runners_suite.py",
+      "subject": "qemutests/test_gui_and_gfx_runners_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_harness_core_suite",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "harness.runner.framework_timeout",
         "test_framework.harness.core"
       ],
-      "source": "qemutests/test_serial_case.py",
-      "subject": "qemutests/test_serial_case.py",
+      "source": "qemutests/test_harness_core_suite.py",
+      "subject": "qemutests/test_harness_core_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_harness_protocol_suite",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.harness.core",
+        "test_framework.proto_v2.framing"
+      ],
+      "source": "qemutests/test_harness_protocol_suite.py",
+      "subject": "qemutests/test_harness_protocol_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_qemu_fault_and_stress_runners_suite",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.qemu_runners.unit"
+      ],
+      "source": "qemutests/test_qemu_fault_and_stress_runners_suite.py",
+      "subject": "qemutests/test_qemu_fault_and_stress_runners_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_qemu_platform_runners_suite",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.qemu_runners.unit"
+      ],
+      "source": "qemutests/test_qemu_platform_runners_suite.py",
+      "subject": "qemutests/test_qemu_platform_runners_suite.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "qemutests.test_usb_and_pci_runners_suite",
+      "layer": "harness",
+      "subsystem": "usb",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "drivers.pci.ecam_virt_lspci",
+        "drivers.pci.no_ecam_graceful_fallback",
+        "drivers.usb.aarch64.boot",
+        "drivers.usb.aarch64.devfs",
+        "test_framework.boot_runners.unit",
+        "test_framework.qemu_runners.unit"
+      ],
+      "source": "qemutests/test_usb_and_pci_runners_suite.py",
+      "subject": "qemutests/test_usb_and_pci_runners_suite.py",
       "scope": "harness",
       "requires": []
     },
@@ -5409,36 +5523,6 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_ap_boot_contract",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.aarch64_runners.unit"
-      ],
-      "source": "qemutests/test_aarch64_ap_boot_contract.py",
-      "subject": "qemutests/test_aarch64_ap_boot_contract.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_ap_scheduler",
-      "layer": "harness",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.aarch64_runners.unit"
-      ],
-      "source": "qemutests/test_aarch64_ap_scheduler.py",
-      "subject": "qemutests/test_aarch64_ap_scheduler.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_aarch64_aslr",
       "layer": "host",
       "subsystem": "memory",
@@ -5790,53 +5874,6 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_network_boot",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.aarch64_runners.unit"
-      ],
-      "source": "qemutests/test_aarch64_network_boot.py",
-      "subject": "qemutests/test_aarch64_network_boot.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_network_e2e",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.aarch64_runners.unit"
-      ],
-      "source": "qemutests/test_aarch64_network_e2e.py",
-      "subject": "qemutests/test_aarch64_network_e2e.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_pcie",
-      "layer": "harness",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.pci.ecam_virt_lspci",
-        "drivers.pci.no_ecam_graceful_fallback",
-        "drivers.usb.aarch64.devfs"
-      ],
-      "source": "qemutests/test_aarch64_pcie.py",
-      "subject": "qemutests/test_aarch64_pcie.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_aarch64_pt_suite",
       "layer": "host",
       "subsystem": "memory",
@@ -6047,21 +6084,6 @@
       "requires": []
     },
     {
-      "id": "test_aarch64_systest",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.aarch64_runners.unit"
-      ],
-      "source": "qemutests/test_aarch64_systest.py",
-      "subject": "qemutests/test_aarch64_systest.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_aarch64_thermal_suite",
       "layer": "host",
       "subsystem": "monitor",
@@ -6140,21 +6162,6 @@
       "source": "hosttests/cases/test_aarch64_uefi_rp1_pci.c",
       "subject": "rp1-uefi-pci",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_aarch64_usb_boot",
-      "layer": "harness",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.usb.aarch64.boot"
-      ],
-      "source": "qemutests/test_aarch64_usb_boot.py",
-      "subject": "qemutests/test_aarch64_usb_boot.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -6248,51 +6255,6 @@
       "source": "hosttests/cases/test_ap_work_protocol.c",
       "subject": "ap-work-protocol",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_arch10_capacity_audit",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_arch10_capacity_audit.py",
-      "subject": "qemutests/test_arch10_capacity_audit.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_arch10_capacity_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_arch10_capacity_runner.py",
-      "subject": "qemutests/test_arch10_capacity_runner.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_arch6_fsstress",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_arch6_fsstress.py",
-      "subject": "qemutests/test_arch6_fsstress.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -6412,36 +6374,6 @@
       "source": "hosttests/cases/test_arena_suite.c",
       "subject": "arena-suite",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_assertion_policy_audit",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_assertion_policy_audit.py",
-      "subject": "qemutests/test_assertion_policy_audit.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_audit_symbol_contract",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_audit_symbol_contract.py",
-      "subject": "qemutests/test_audit_symbol_contract.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -6626,21 +6558,6 @@
       "requires": []
     },
     {
-      "id": "test_boot_contract",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_boot_contract.py",
-      "subject": "qemutests/test_boot_contract.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_boot_contract_checks",
       "layer": "host",
       "subsystem": "sched",
@@ -6699,36 +6616,6 @@
       "source": "hosttests/cases/test_boot_contract_softirq.c",
       "subject": "hosttests/cases/test_boot_contract_softirq.c",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_boot_facade_headers",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_boot_facade_headers.py",
-      "subject": "qemutests/test_boot_facade_headers.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_boot_failure",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_boot_failure.py",
-      "subject": "qemutests/test_boot_failure.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -6869,36 +6756,6 @@
       "requires": []
     },
     {
-      "id": "test_boot_irq_time",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_boot_irq_time.py",
-      "subject": "qemutests/test_boot_irq_time.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_boot_lifecycle",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_boot_lifecycle.py",
-      "subject": "qemutests/test_boot_lifecycle.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_boot_loader_suite",
       "layer": "host",
       "subsystem": "boot",
@@ -6947,21 +6804,6 @@
       "source": "hosttests/cases/test_boot_loader_suite.c",
       "subject": "boot-loader-suite",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_boot_services",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_boot_services.py",
-      "subject": "qemutests/test_boot_services.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -7140,21 +6982,6 @@
       "requires": []
     },
     {
-      "id": "test_boot_suite",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_boot_suite.py",
-      "subject": "qemutests/test_boot_suite.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_boot_task_init",
       "layer": "host",
       "subsystem": "sched",
@@ -7294,21 +7121,6 @@
       "requires": []
     },
     {
-      "id": "test_build_flag_names",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_build_flag_names.py",
-      "subject": "qemutests/test_build_flag_names.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_build_incremental",
       "layer": "contract",
       "subsystem": "build",
@@ -7338,81 +7150,6 @@
       "source": "qemutests/test_catalog.py",
       "subject": "qemutests/test_catalog.py",
       "scope": "contract",
-      "requires": []
-    },
-    {
-      "id": "test_catalog_gen",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_catalog_gen.py",
-      "subject": "qemutests/test_catalog_gen.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_ci_artifact",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_ci_artifact.py",
-      "subject": "qemutests/test_ci_artifact.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_ci_local",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_ci_local.py",
-      "subject": "qemutests/test_ci_local.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_ci_schedule_check",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_ci_schedule_check.py",
-      "subject": "qemutests/test_ci_schedule_check.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_ci_toolchain_check",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_ci_toolchain_check.py",
-      "subject": "qemutests/test_ci_toolchain_check.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -7510,21 +7247,6 @@
       "source": "hosttests/cases/test_conc_unix_socket.c",
       "subject": "conc-unix-socket",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_context_facade",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_context_facade.py",
-      "subject": "qemutests/test_context_facade.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -7737,36 +7459,6 @@
       "requires": []
     },
     {
-      "id": "test_disk_inspect",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_disk_inspect.py",
-      "subject": "qemutests/test_disk_inspect.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_dispatch_generated",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_dispatch_generated.py",
-      "subject": "qemutests/test_dispatch_generated.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_display_owner_e2e",
       "layer": "qemu_e2e",
       "subsystem": "drivers",
@@ -7869,21 +7561,6 @@
       ]
     },
     {
-      "id": "test_doom_engine_notice",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_doom_engine_notice.py",
-      "subject": "qemutests/test_doom_engine_notice.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_doom_input_suite",
       "layer": "host",
       "subsystem": "doom",
@@ -7912,21 +7589,6 @@
         "package:doomgeneric",
         "sysroot"
       ]
-    },
-    {
-      "id": "test_doom_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_doom_runner.py",
-      "subject": "qemutests/test_doom_runner.py",
-      "scope": "harness",
-      "requires": []
     },
     {
       "id": "test_doom_runtime_suite",
@@ -8000,36 +7662,6 @@
       "requires": []
     },
     {
-      "id": "test_driver_model_boundary_audit",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_driver_model_boundary_audit.py",
-      "subject": "qemutests/test_driver_model_boundary_audit.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_driver_model_matrix",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_driver_model_matrix.py",
-      "subject": "qemutests/test_driver_model_matrix.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_dry_run_contract",
       "layer": "contract",
       "subsystem": "build",
@@ -8043,21 +7675,6 @@
       "source": "qemutests/test_dry_run_contract.py",
       "subject": "qemutests/test_dry_run_contract.py",
       "scope": "contract",
-      "requires": []
-    },
-    {
-      "id": "test_dynamic_smp_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_dynamic_smp_runner.py",
-      "subject": "qemutests/test_dynamic_smp_runner.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -8351,21 +7968,6 @@
       "requires": []
     },
     {
-      "id": "test_exception_trace_runner",
-      "layer": "harness",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_exception_trace.py",
-      "subject": "qemutests/test_exception_trace.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_ext2_bcache_suite",
       "layer": "host",
       "subsystem": "fs",
@@ -8486,21 +8088,6 @@
       "requires": [
         "path:libgui"
       ]
-    },
-    {
-      "id": "test_fb_pixel_verify_dimensions",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_fb_pixel_verify_dimensions.py",
-      "subject": "qemutests/test_fb_pixel_verify_dimensions.py",
-      "scope": "harness",
-      "requires": []
     },
     {
       "id": "test_fb_resolution_hooks",
@@ -8749,36 +8336,6 @@
       "requires": []
     },
     {
-      "id": "test_flake_report",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_flake_report.py",
-      "subject": "qemutests/test_flake_report.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_forensics",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_forensics.py",
-      "subject": "qemutests/test_forensics.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_fork_user_map",
       "layer": "host",
       "subsystem": "sched",
@@ -8822,21 +8379,6 @@
       "source": "hosttests/cases/test_framework_contract.c",
       "subject": "hosttests/cases/test_framework_contract.c",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_framework_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "harness.runner.framework_timeout"
-      ],
-      "source": "qemutests/test_framework_runner.py",
-      "subject": "qemutests/test_framework_runner.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -9231,21 +8773,6 @@
       ]
     },
     {
-      "id": "test_gfx_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_gfx_runner.py",
-      "subject": "qemutests/test_gfx_runner.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_gicv3_suite",
       "layer": "host",
       "subsystem": "intr",
@@ -9312,51 +8839,6 @@
       "source": "hosttests/cases/test_gpt_bootdev.c",
       "subject": "gpt-bootdev",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_gui_build_audit",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_gui_build_audit.py",
-      "subject": "qemutests/test_gui_build_audit.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_gui_desktop_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_gui_desktop_runner.py",
-      "subject": "qemutests/test_gui_desktop_runner.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_gui_input_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_gui_input_runner.py",
-      "subject": "qemutests/test_gui_input_runner.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -9721,36 +9203,6 @@
       ]
     },
     {
-      "id": "test_harness_process",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_harness_process.py",
-      "subject": "qemutests/test_harness_process.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_harness_qemu_cmd",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_harness_qemu_cmd.py",
-      "subject": "qemutests/test_harness_qemu_cmd.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_harness_result",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -9762,36 +9214,6 @@
       ],
       "source": "qemutests/test_harness_result.py",
       "subject": "qemutests/test_harness_result.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_harness_static",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_harness_static.py",
-      "subject": "qemutests/test_harness_static.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_host_build_contract",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "harness.inventory.uniqueness"
-      ],
-      "source": "qemutests/test_host_build_contract.py",
-      "subject": "qemutests/test_host_build_contract.py",
       "scope": "harness",
       "requires": []
     },
@@ -10086,21 +9508,6 @@
       "requires": []
     },
     {
-      "id": "test_inventory",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_inventory.py",
-      "subject": "qemutests/test_inventory.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_irq_capacity",
       "layer": "host",
       "subsystem": "intr",
@@ -10186,21 +9593,6 @@
       "source": "hosttests/cases/test_itimer_suite.c",
       "subject": "itimer-suite",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_kallsyms_trace",
-      "layer": "harness",
-      "subsystem": "intr",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_kallsyms_trace.py",
-      "subject": "qemutests/test_kallsyms_trace.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -10851,21 +10243,6 @@
       "requires": []
     },
     {
-      "id": "test_link_rules",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_link_rules.py",
-      "subject": "qemutests/test_link_rules.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_lockdep",
       "layer": "host",
       "subsystem": "sync",
@@ -10896,81 +10273,6 @@
       "requires": []
     },
     {
-      "id": "test_m3_runners",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_m3_runners.py",
-      "subject": "qemutests/test_m3_runners.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_m4_runners",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_m4_runners.py",
-      "subject": "qemutests/test_m4_runners.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_m5_runners",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_m5_runners.py",
-      "subject": "qemutests/test_m5_runners.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_machine_session",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_machine_session.py",
-      "subject": "qemutests/test_machine_session.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_make_qemu_failure",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_make_qemu_failure.py",
-      "subject": "qemutests/test_make_qemu_failure.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_mbox_interruptible",
       "layer": "host",
       "subsystem": "net",
@@ -10994,21 +10296,6 @@
       "requires": [
         "path:thirdpart/lwip"
       ]
-    },
-    {
-      "id": "test_mm_header_boundary",
-      "layer": "harness",
-      "subsystem": "memory",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_mm_header_boundary.py",
-      "subject": "qemutests/test_mm_header_boundary.py",
-      "scope": "harness",
-      "requires": []
     },
     {
       "id": "test_mm_header_suite",
@@ -11039,51 +10326,6 @@
       "source": "hosttests/cases/test_mm_header_suite.c",
       "subject": "mm-header-suite",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_mock_core_dup",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_mock_core_dup.py",
-      "subject": "qemutests/test_mock_core_dup.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_monitor_host_dispatch",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_monitor_host_dispatch.py",
-      "subject": "qemutests/test_monitor_host_dispatch.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_monitor_runner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_monitor_runner.py",
-      "subject": "qemutests/test_monitor_runner.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -11979,21 +11221,6 @@
       "requires": []
     },
     {
-      "id": "test_proto_v2",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.proto_v2.framing"
-      ],
-      "source": "qemutests/test_proto_v2.py",
-      "subject": "qemutests/test_proto_v2.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_pty_winsize",
       "layer": "host",
       "subsystem": "fs",
@@ -12047,21 +11274,6 @@
       "requires": []
     },
     {
-      "id": "test_qemu_isolation",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_qemu_isolation.py",
-      "subject": "qemutests/test_qemu_isolation.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_resolution_switcher",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -12073,21 +11285,6 @@
       ],
       "source": "qemutests/test_resolution_switcher.py",
       "subject": "qemutests/test_resolution_switcher.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_retired_build_flags",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_retired_build_flags.py",
-      "subject": "qemutests/test_retired_build_flags.py",
       "scope": "harness",
       "requires": []
     },
@@ -12124,21 +11321,6 @@
       "requires": []
     },
     {
-      "id": "test_run_hosttests",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_run_hosttests.py",
-      "subject": "qemutests/test_run_hosttests.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_run_test_harness",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -12167,66 +11349,6 @@
       "source": "runtime/selftest/test_udivti3.c",
       "subject": "runtime/selftest/test_udivti3.c",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_scan_tools",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_scan_tools.py",
-      "subject": "qemutests/test_scan_tools.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_scenario_catalog",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "harness.catalog.validation"
-      ],
-      "source": "qemutests/test_scenario_catalog.py",
-      "subject": "qemutests/test_scenario_catalog.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_scenario_owner",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_scenario_owner.py",
-      "subject": "qemutests/test_scenario_owner.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_scenario_pilot",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_scenario_pilot.py",
-      "subject": "qemutests/test_scenario_pilot.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -12608,36 +11730,6 @@
       ]
     },
     {
-      "id": "test_stack_frame_audit",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.audit_runners.unit"
-      ],
-      "source": "qemutests/test_stack_frame_audit.py",
-      "subject": "qemutests/test_stack_frame_audit.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_suite_catalog",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_suite_catalog.py",
-      "subject": "qemutests/test_suite_catalog.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_switch_complete",
       "layer": "host",
       "subsystem": "sched",
@@ -12733,36 +11825,6 @@
       "source": "hosttests/cases/test_syscall_dispatch.c",
       "subject": "hosttests/cases/test_syscall_dispatch.c",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_systest_protocol",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.harness.core"
-      ],
-      "source": "qemutests/test_systest_protocol.py",
-      "subject": "qemutests/test_systest_protocol.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_systest_repeat_harness",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_systest_repeat_harness.py",
-      "subject": "qemutests/test_systest_repeat_harness.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -12895,21 +11957,6 @@
       ]
     },
     {
-      "id": "test_test_doctor",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_test_doctor.py",
-      "subject": "qemutests/test_test_doctor.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_tetris_logic",
       "layer": "host",
       "subsystem": "gui",
@@ -13013,36 +12060,6 @@
       "source": "hosttests/cases/test_thread_group.c",
       "subject": "thread-group",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_timing",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_timing.py",
-      "subject": "qemutests/test_timing.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
-      "id": "test_timing_policy",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.catalog_policy.unit"
-      ],
-      "source": "qemutests/test_timing_policy.py",
-      "subject": "qemutests/test_timing_policy.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -13294,21 +12311,6 @@
       "requires": []
     },
     {
-      "id": "test_usb_boot_runner",
-      "layer": "harness",
-      "subsystem": "usb",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.boot_runners.unit"
-      ],
-      "source": "qemutests/test_usb_boot_runner.py",
-      "subject": "qemutests/test_usb_boot_runner.py",
-      "scope": "harness",
-      "requires": []
-    },
-    {
       "id": "test_usb_devfs",
       "layer": "host",
       "subsystem": "drivers",
@@ -13355,21 +12357,6 @@
       "source": "hosttests/cases/test_usb_hid_report.c",
       "subject": "usb-hid-report",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_usb_hid_runner",
-      "layer": "harness",
-      "subsystem": "usb",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_usb_hid_runner.py",
-      "subject": "qemutests/test_usb_hid_runner.py",
-      "scope": "harness",
       "requires": []
     },
     {
@@ -13753,21 +12740,6 @@
       "requires": [
         "path:libgui"
       ]
-    },
-    {
-      "id": "test_verify_published_image",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.build_contract.unit"
-      ],
-      "source": "qemutests/test_verify_published_image.py",
-      "subject": "qemutests/test_verify_published_image.py",
-      "scope": "harness",
-      "requires": []
     },
     {
       "id": "test_vfs_devfs_suite",
@@ -14253,21 +13225,6 @@
       "source": "hosttests/cases/test_x86_backing_residency.c",
       "subject": "x86-backing-residency",
       "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_x86_intr_fault",
-      "layer": "harness",
-      "subsystem": "test-framework",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "test_framework.qemu_runners.unit"
-      ],
-      "source": "qemutests/test_x86_intr_fault.py",
-      "subject": "qemutests/test_x86_intr_fault.py",
-      "scope": "harness",
       "requires": []
     },
     {
