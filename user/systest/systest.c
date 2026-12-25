@@ -351,238 +351,72 @@ void test_environ_mutation(void)
     }
 }
 
-static const test_case_t tests[] = {
-    {"startup_layout",    "startup layout",    test_startup_layout,          1, 0},
-    {"startup_matrix",    "startup matrix",    test_startup_matrix,          1, 0},
-    {"startup_execvp",    "startup execvp",    test_startup_execvp,          1, 0},
-    {"environ_mutation",  "environ mutation",  test_environ_mutation,        1, 0},
-    {"realpath_vfs",      "realpath vfs",      test_realpath_vfs,            1, 0},
-    {"dir_scan_vfs",      "dir scan vfs",      test_dir_scan_vfs,            1, 0},
-    {"vfs_append",        "vfs atomic append", test_vfs_append,             1, 0},
-    {"55_libc_alloc",     "libc alloc",         test_libc_alloc,             1, 0},
-    {"56_libc_env",       "libc env",           test_libc_env,               1, 0},
-    {"57_libc_stdio",     "libc stdio",         test_libc_stdio,             1, 0},
-    {"58_libc_integer",   "libc integer",       test_libc_integer,           1, 0},
-    {"59_libc_float",     "libc float",         test_libc_float,             1, 0},
-    {"60_libc_scan",      "libc scan",          test_libc_scan,              1, 0},
-    {"61_libc_time",      "libc time",          test_libc_time,              1, 0},
-    {"62_libc_path_exec", "libc path exec",     test_libc_path_exec,         1, 0},
-    {"63_libc_dir",       "libc dir",           test_libc_dir,               1, 0},
-    {"64_libm",           "libm",               test_libm,                   1, 0},
-    {"65_libc_append",    "libc append",        test_libc_append,            1, 0},
-    {"stdio_modes",       "stdio modes",       test_stdio_modes,            1, 0},
-    {"busybox_lines",     "busybox line applets", test_busybox_lines,      1, 0},
-    {"integer_conversions", "integer conversions", test_integer_conversions, 1, 0},
-#if defined(__x86_64__)
-    {"float_precision",   "float precision",   test_float_precision,        1, 0},
-#endif
-    {"time_conversion",   "time conversion",   test_time_conversion,        1, 0},
-    {"signal_handler_sync", "signal handler sync", test_signal_handler_sync, 1, 0},
-    {"poll",              "poll syscall",      test_poll,                    1, 0},
-    {"kqueue",            "kqueue/kevent syscall", test_kqueue_basic,        1, 0},
-    {"putchar",           "putchar syscall",   test_putchar,                 1, 1},
-    {"socket_domain",     "socket domain validation", test_socket_domain,       1, 0},
-    {"unix_socketpair",   "unix stream socketpair", test_unix_socketpair,       1, 0},
-    {"unix_socketpair_errors", "unix socketpair errors", test_unix_socketpair_errors, 1, 0},
-    {"unix_socketpair_shutdown", "unix socketpair shutdown", test_unix_socketpair_shutdown, 1, 0},
-    {"sendto_user_boundaries", "sendto user boundaries", test_sendto_user_boundaries, 0, 0},
-    {"write",             "write syscall",     test_write,                   1, 1},
-    {"brk",               "brk heap",          test_brk,                     1, 0},
-    {"getpid_getppid",    "getpid getppid",    test_getpid_getppid,          1, 1},
-    {"fork_exec_waitpid", "fork exec waitpid", test_fork_exec_waitpid,       1, 0},
-    {"exit_waitpid",      "exit waitpid",      test_exit_waitpid,            1, 0},
-    {"exec_replace",      "exec replace",      test_exec_replace,            1, 0},
-    {"user_vm_mapping_policy", "user vm mapping policy", test_user_vm_mapping_policy, 1, 0},
-    {"proc_status_vmrss",      "procfs status VmRSS accounting", test_proc_status_vmrss, 1, 0},
-    {"user_vm_shared_independent", "user vm shared independent", test_user_vm_shared_independent, 1, 0},
-    {"user_stack_bounds_cow", "user stack bounds cow", test_user_stack_bounds_cow, 1, 0},
-    {"user_stack_exec_payload", "user stack exec payload", test_user_stack_exec_payload, 1, 0},
-#if defined(__x86_64__)
-    {"user_stack_signal_cow", "user stack signal cow", test_user_stack_signal_cow, 1, 0},
-#endif
-    {"exec_hostile_argv", "exec hostile argv", test_exec_hostile_argv,       1, 0},
-    {"exec_hostile_envp", "exec hostile envp", test_exec_hostile_envp,       1, 0},
-    {"hostile",           "hostile syscalls",  test_hostile,                 1, 0},
-    {"devfs_open_inherit", "devfs open inherit", test_devfs_open_inherited_fg_pgrp, 1, 0},
-    {"orphan_reparent",   "orphan reparent",   test_orphan_reparent,         1, 0},
-    {"read",              "read syscall",      test_read,                    1, 1},
-    {"readv_writev",      "readv writev scatter-gather", test_readv_writev,  1, 0},
-    {"openat_dup3_pipe2", "openat dup3 pipe2", test_openat_dup3_pipe2,       1, 0},
-    {"open_close",        "open close",        test_open_close,              1, 1},
-    {"dup_dup2",          "dup dup2",          test_dup_dup2,                1, 0},
-    {"pipe",              "pipe syscall",      test_pipe,                    1, 0},
-    {"sigaction",         "sigaction register", test_signal_register,        1, 0},
-    {"chdir_getcwd",      "chdir getcwd",      test_chdir_getcwd,            1, 0},
-    {"stat_fstat",        "stat fstat",        test_stat_fstat,              1, 0},
-    {"lseek",             "lseek offsets",     test_lseek,                   1, 0},
-    {"fcntl",             "fcntl flags",       test_fcntl,                   1, 0},
-    {"getdents64",        "getdents64 entries", test_getdents64,             1, 0},
-    {"access",            "access checks",     test_access,                  1, 1},
-    {"mkdir_rmdir",       "mkdir rmdir",       test_mkdir_rmdir,             1, 0},
-    {"unlink",            "unlink file",       test_unlink,                  1, 0},
-    {"readlink",          "readlink stub",     test_readlink,                1, 0},
-    {"rename",            "rename file",       test_rename,                  1, 0},
-    {"ftruncate_truncate", "ftruncate truncate", test_truncate,              1, 0},
-    {"gettimeofday",      "gettimeofday clock", test_gettimeofday,           1, 0},
-    {"clock_gettime",     "clock_gettime monotonic", test_clock_gettime,     1, 0},
-    {"nanosleep",         "nanosleep duration", test_nanosleep,              1, 0},
-    {"nanosleep_eintr",   "nanosleep eintr",   test_nanosleep_eintr,         1, 0},
-    {"itimer_one_shot",   "itimer one shot",   test_itimer_one_shot,         1, 0},
-    {"itimer_cancel",     "itimer cancel",     test_itimer_cancel,           1, 0},
-    {"itimer_periodic",   "itimer periodic",   test_itimer_periodic,         1, 0},
-    {"itimer_getitimer",  "itimer getitimer",  test_itimer_getitimer,        1, 0},
-    {"itimer_nanosleep_eintr", "itimer nanosleep eintr", test_itimer_nanosleep_eintr, 1, 0},
-    {"itimer_fork_clear", "itimer fork clear", test_itimer_fork_clear,       1, 0},
-    {"itimer_exec_preserve", "itimer exec preserve", test_itimer_exec_preserve, 1, 0},
-    {"itimer_abi_edges",  "itimer abi edges",  test_itimer_abi_edges,        1, 0},
-    {"itimer_alarm_rounding", "itimer alarm rounding", test_itimer_alarm_rounding, 1, 0},
-    {"itimer_default_terminate", "itimer default terminate", test_itimer_default_terminate, 1, 0},
-    {"itimer_cpu_virt",   "itimer cpu virt",   test_itimer_cpu_virt,         1, 0},
-    {"itimer_cpu_prof",   "itimer cpu prof",   test_itimer_cpu_prof,         1, 0},
-    {"itimer_cpu_sleep_free", "itimer cpu sleep free", test_itimer_cpu_sleep_free, 1, 0},
-    {"chmod_fchmod",      "chmod fchmod",      test_chmod,                   1, 0},
-    {"times",             "times cpu",         test_times,                   1, 0},
-    {"uname",             "uname sysname",     test_uname,                   1, 1},
-    {"umask",             "umask mask",        test_umask,                   1, 0},
-    {"kill_deliver",      "kill deliver",      test_kill_signal_deliver,     1, 0},
-    {"sync",              "sync flush",        test_sync,                    1, 0},
-    {"sigprocmask",       "sigprocmask block", test_sigprocmask,             1, 0},
-    {"fatal_signal_exit", "fatal signal retirement", test_fatal_signal_exit, 1, 0},
-#if defined(__x86_64__)
-    {"sigreturn_saved_frame", "sigreturn saved frame", test_sigreturn_saved_frame, 1, 0},
-#endif
-    {"ext2_write",        "ext2 write",        test_ext2_write,              1, 0},
-    {"boot_fat_mount",    "boot fat mount",    test_boot_fat_mount,          1, 0},
-    {"reboot",            "reboot skip",       test_reboot_skip,             0, 0},
-    {"select_basic",      "select basic",      test_select_basic,            1, 0},
-    {"select_write",      "select write",      test_select_write,            1, 0},
-    {"select_timeout",    "select timeout",    test_select_timeout,          1, 0},
-    {"select_null_timeout", "select null timeout", test_select_null_timeout, 0, 0},
-    {"select_multifd",    "select multifd",    test_select_multifd,          1, 0},
-    {"select_zero_timeout", "select zero timeout", test_select_zero_timeout, 1, 0},
-    {"select_sleep",      "select sleep",      test_select_sleep,            1, 0},
-    {"pselect_sleep",     "pselect sleep",     test_pselect_sleep,           1, 0},
-    {"select_invalid_fd", "select invalid fd", test_select_invalid_fd,       0, 0},
-    {"pselect_null_sigmask", "pselect null sigmask", test_pselect_null_sigmask, 1, 0},
-    {"pselect_bad_ss_len", "pselect bad ss len", test_pselect_bad_ss_len,    1, 0},
-    {"rbtree_insert_order", "rbtree insert order", test_wrap_rbtree_insert_order, 1, 0},
-    {"rbtree_erase_middle", "rbtree erase middle", test_wrap_rbtree_erase_middle, 1, 0},
-    {"rbtree_stress_100", "rbtree stress 100", test_wrap_rbtree_stress_100,  1, 0},
-    {"rbtree_last",       "rbtree last",       test_wrap_rbtree_last,        1, 0},
-    {"rbtree_prev_traversal", "rbtree prev traversal", test_wrap_rbtree_prev_traversal, 1, 0},
-    {"rbtree_prev_null",  "rbtree prev null",  test_wrap_rbtree_prev_null,   1, 0},
-    {"eevdf_fork_child",  "eevdf fork child",  test_wrap_eevdf_fork_child_scheduled, 1, 0},
-    {"proc_maps",         "proc maps",         test_proc_maps,               1, 0},
-    {"proc_fd",           "proc fd",           test_proc_fd,                 1, 0},
-    {"termios",           "termios honesty",   test_termios,                 1, 0},
-    {"tiocspgrp",         "tiocspgrp roundtrip", test_tiocspgrp_roundtrip,   1, 0},
-    {"devfs_open_fg",     "devfs open fg",     test_devfs_open_default_fg_pgrp, 1, 0},
-    {"setpgid_getpgid",   "setpgid getpgid",   test_setpgid_getpgid,         1, 0},
-    {"setsid",            "setsid session",    test_setsid,                  1, 0},
-    {"setpgid_auto_fg",   "setpgid auto fg",   test_setpgid_auto_fg_pgrp,    1, 0},
-    {"signal_pgrp_basic", "signal pgrp basic", test_signal_pgrp_basic,       1, 0},
-    {"kill_pgrp",         "kill pgrp",         test_kill_neg_pid_pgrp,       1, 0},
-    {"getrandom",         "getrandom urandom", test_getrandom,               1, 0},
-    {"libc_printf_getopt", "libc printf getopt", test_libc_printf_getopt,    1, 0},
-    // ── symlink support (T12) ──
-    {"symlink_create_readlink", "symlink create readlink", test_symlink_create_readlink, 1, 0},
-    {"symlink_errors",    "symlink errors",    test_symlink_errors,          1, 0},
-    {"symlink_stat",      "symlink stat",      test_symlink_stat,            1, 0},
-    {"symlink_follow_midpath", "symlink follow midpath", test_symlink_follow_midpath, 1, 0},
-    {"symlink_loop_depth", "symlink loop depth", test_symlink_loop_depth,    1, 0},
-    {"41_exec_via_symlink", "exec via symlink", test_41_exec_via_symlink,    1, 0},
-    {"42_getdents_dt_lnk", "getdents dt lnk",  test_42_getdents_dt_lnk,      1, 0},
-    {"43_ssp_guard_seeded", "ssp guard seeded", test_ssp_guard_seeded,       1, 0},
-    {"44_ssp_guard_distinct_across_exec", "ssp guard distinct across exec", test_ssp_guard_distinct_across_exec, 1, 0},
-    {"45_ssp_trip_sigabrt_exec", "ssp trip sigabrt exec", test_ssp_trip_sigabrt_exec, 1, 0},
-    {"46_ssp_trip_sigabrt_fork", "ssp trip sigabrt fork", test_ssp_trip_sigabrt_fork, 1, 0},
-    {"47_ssp_no_false_trip", "ssp no false trip", test_ssp_no_false_trip,    1, 0},
-    {"48_atexit_lifecycle", "atexit lifecycle", test_atexit_lifecycle,       1, 0},
-    {"49_brk_read_fresh_page", "brk read fresh page", test_brk_read_fresh_page, 1, 0},
-    {"50_protected_ranges", "protected ranges", test_protected_ranges,       1, 0},
-    {"51_fork_brk_isolation", "fork brk isolation", test_fork_brk_isolation, 1, 0},
-    {"52_fork_mmap_cow_isolation", "fork mmap cow isolation", test_fork_mmap_cow_isolation, 1, 0},
-    {"53_cow_kernel_outputs", "cow kernel outputs", test_cow_kernel_outputs, 1, 0},
-#if defined(__x86_64__)
-    {"54_linux_abi_compat", "linux abi compat", test_linux_abi_compat,       1, 0},
-    {"54b_user_fault_divzero", "user fault divzero → SIGFPE",  test_user_fault_divzero,    1, 0},
-    {"54c_user_fault_write_ro", "user fault write ro → SIGSEGV", test_user_fault_write_ro,  1, 0},
-    {"54d_user_fault_ud2",     "user fault ud2 → SIGILL",      test_user_fault_ud2,        1, 0},
-    {"54e_user_fault_gp",      "user fault cli #GP → SIGSEGV", test_user_fault_gp,        1, 0},
-#endif
-    {"mprotect_subrange_cow",  "mprotect subrange cow", test_mprotect_subrange_cow,    1, 0},
-#if defined(__x86_64__)
-    {"mmap_exec_protection",   "mmap execute protection", test_mmap_execute_protection, 1, 0},
-#endif
-    {"fixed_file_replace",     "munmap hole + MAP_FIXED file", test_fixed_file_replace, 1, 0},
-#if defined(__x86_64__)
-    {"mmap_private_file_eof_tail",   "MAP_PRIVATE file EOF tail",  test_mmap_private_file_eof_tail,             1, 0},
-    {"mmap_private_file_write_iso",  "MAP_PRIVATE file write isolation", test_mmap_private_file_write_isolated,  1, 0},
-    {"mmap_private_file_fork_iso",   "MAP_PRIVATE file fork isolation",  test_mmap_private_file_fork_isolation,   1, 0},
-    {"mmap_private_file_rw_upgrade", "MAP_PRIVATE file mprotect R->W",   test_mmap_private_file_mprotect_rw_upgrade, 1, 0},
-    {"mmap_private_file_prot_none",  "MAP_PRIVATE file PROT_NONE", test_mmap_private_file_prot_none_guard,      1, 0},
-#endif
-#if defined(__x86_64__)
-    {"fb_fixed_replace",       "framebuffer MAP_FIXED replace", test_fb_fixed_replace, 1, 0},
-#endif
-    {"aslr_mmap_exec_randomized", "aslr mmap exec randomized", test_aslr_mmap_exec_randomized, 1, 0},
-    {"aslr_mmap_fork_inherit",    "aslr mmap fork inherit",    test_aslr_mmap_fork_inherit,    1, 0},
-    {"aslr_mmap_fixed_and_bounds","aslr mmap fixed and bounds",test_aslr_mmap_fixed_and_bounds,1, 0},
-    {"aslr_stack_randomized",     "aslr stack randomized",     test_aslr_stack_randomized,     1, 0},
-#if defined(__x86_64__)
-    // ── PT_TLS: raw arch_prctl + FS base lifecycle ──
-    {"arch_prctl_fs",             "arch_prctl FS base",        test_arch_prctl_fs,             1, 0},
-    {"x86_syscall_insn",          "x86_64 SYSCALL insn",       test_x86_syscall_insn,          1, 0},
-#ifdef OS01_SYSTEST
-    {"linux_compat_static_elf",   "Linux static ELF smoke",    test_linux_compat_static_elf,   1, 0},
-    {"aslr_pie",                  "aslr static pie",           test_aslr_pie,                  1, 0},
-    {"pt_tls_exec",               "PT_TLS load/spawn/exec",    test_pt_tls_exec,               1, 0},
-    {"exec_dyn_link_gnuabi",      "dyn link Linux-ABI rej",    test_exec_dyn_link_gnuabi,      1, 0},
-#endif
-#endif
-#if defined(__x86_64__) || defined(__aarch64__)
-    {"exec_date_dyn",             "dyn date +FORMAT rc=0",     test_exec_date_dyn,             1, 0},
-#ifdef OS01_SYSTEST
-    // ── PT_INTERP: kernel-loaded interpreter handoff (T1) ──
-    {"exec_interp",               "PT_INTERP exec handoff",    test_exec_interp,               1, 0},
-    // ── T2/T3: dynamic-link chain (ld.so relocations + shared libc + negatives) ──
-    {"exec_dyn_link",             "dyn link chain rc=0",       test_exec_dyn_link,             1, 0},
-    {"exec_dyn_libc",             "dyn libc.so chain rc=0",    test_exec_dyn_libc,             1, 0},
-    {"exec_dyn_hole",             "dyn hole unmapped rc=0",    test_exec_dyn_hole,             1, 0},
-    {"exec_dyn_link_missing",     "dyn link missing lib 95",   test_exec_dyn_link_missing,     1, 0},
-    {"exec_dyn_link_baddyn",      "dyn link bad dyn 98",       test_exec_dyn_link_baddyn,      1, 0},
-#endif
-#endif
-    // ── Single-process multithreading ──
-    {"thread_basic_join",         "thread basic join",         test_thread_basic_join,         1, 0},
-    {"thread_mutex_contention",   "thread mutex contention",   test_thread_mutex_contention,   1, 0},
-    {"thread_futex_same_page",    "thread futex same page",    test_thread_futex_same_page,    1, 0},
-    {"thread_cond_and_timeout",   "thread cond and timeout",   test_thread_cond_and_timeout,   1, 0},
-    {"thread_once_and_tsd",       "thread once and tsd",       test_thread_once_and_tsd,       1, 0},
-    {"thread_errno_isolation",    "thread errno isolation",    test_thread_errno_isolation,    1, 0},
-    {"thread_malloc_stdio_stress","thread malloc stdio stress",test_thread_malloc_stdio_stress,1, 0},
-    {"thread_detach_churn",       "thread detach churn",       test_thread_detach_churn,       1, 0},
-    {"thread_main_exit_group_exit","thread main/group exit",   test_thread_main_exit_group_exit,1, 0},
-    {"thread_vm_smp_stress",      "thread vm smp stress",      test_thread_vm_smp_stress,      1, 0},
-    {"thread_cross_core_mm_quiesce","thread cross-core mm quiesce",test_thread_cross_core_mm_quiesce,1, 0},
-    // ── Monotonic syscall pledge (v1) ──
-    {"pledge_path_open",          "pledge path open",          test_pledge_path_open,          1, 0},
-#if defined(__x86_64__)
-    {"pledge_linux_abi_compat",   "pledge linux abi compat",   test_pledge_linux_abi_compat,   1, 0},
-#endif
-};
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(startup, startup_layout, "startup layout", test_startup_layout, 1, 0);
+SYSTEST_CASE_EX(startup, startup_matrix, "startup matrix", test_startup_matrix, 1, 0);
+SYSTEST_CASE_EX(startup, startup_execvp, "startup execvp", test_startup_execvp, 1, 0);
+SYSTEST_CASE_EX(startup, environ_mutation, "environ mutation", test_environ_mutation, 1, 0);
+
+#define SYSTEST_MAX_CASES 512
+
+static const systest_case_desc_t *tests[SYSTEST_MAX_CASES];
+static int tests_count = -1;
+
+static int systest_case_rank(const systest_case_desc_t *c)
+{
+    if (strcmp(c->id, "startup_layout") == 0) return 0;
+    if (strcmp(c->suite, "startup") == 0 && strcmp(c->id, "environ_mutation") != 0) return 1;
+    if (strcmp(c->id, "environ_mutation") == 0) return 2;
+    return 3;
+}
+
+static int systest_case_cmp(const systest_case_desc_t *a,
+                            const systest_case_desc_t *b)
+{
+    int ra = systest_case_rank(a);
+    int rb = systest_case_rank(b);
+    if (ra != rb) return ra - rb;
+    return strcmp(a->id, b->id);
+}
+
+/* Collect all link-time .systest_cases descriptors into tests[] in a
+ * deterministic order (startup_layout before environ_mutation, then
+ * lexicographical by id) so --list and execution order are identical. */
+static int collect_cases(void)
+{
+    if (tests_count >= 0) return tests_count;
+    int n = 0;
+    for (const systest_case_desc_t *p = __systest_cases_start;
+         p < __systest_cases_end && n < SYSTEST_MAX_CASES;
+         p++) {
+        if (!p->id || !p->fn) continue;
+        tests[n++] = p;
+    }
+    for (int i = 1; i < n; i++) {
+        const systest_case_desc_t *key = tests[i];
+        int j = i - 1;
+        while (j >= 0 && systest_case_cmp(tests[j], key) > 0) {
+            tests[j + 1] = tests[j];
+            j--;
+        }
+        tests[j + 1] = key;
+    }
+    tests_count = n;
+    return n;
+}
 
 // ── CLI: --list ────────────────────────────────────────────
-// Print every table row (id + flags) in table order.  --list is the
-// machine-readable mirror of the execution order: both iterate tests[]
-// by index, so list/execution parity is structural.
+// Print every collected descriptor (id + flags) in canonical order.
+// --list is the machine-readable mirror of the execution order: both
+// iterate tests[] by index, so list/execution parity is structural.
 static int print_case_list(void)
 {
-    int n = (int)(sizeof(tests) / sizeof(tests[0]));
+    int n = collect_cases();
     printf("[SYS TEST] %d case(s)\n", n);
     for (int i = 0; i < n; i++) {
         printf("%s\t%s\trequired=%d quick=%d\n",
-               tests[i].id, tests[i].name, tests[i].required, tests[i].quick);
+               tests[i]->id, tests[i]->name, tests[i]->required, tests[i]->quick);
     }
     return 0;
 }
@@ -631,16 +465,16 @@ int main(int argc, char **argv, char **envp)
     printf("[SYS TEST] OS01 Syscall Test Suite\n");
     printf("[SYS TEST] ----------------------------------------\n");
 
-    int n = (int)(sizeof(tests) / sizeof(tests[0]));
+    int n = collect_cases();
 
     // Build the selection as indices into tests[] (keeps execution and
     // SELECT emission reading from the same table entry).
-    static int sel[sizeof(tests) / sizeof(tests[0])];
+    static int sel[SYSTEST_MAX_CASES];
     int nsel = 0;
     if (want_case != NULL) {
         int found = -1;
         for (int i = 0; i < n; i++) {
-            if (strcmp(tests[i].id, want_case) == 0) { found = i; break; }
+            if (strcmp(tests[i]->id, want_case) == 0) { found = i; break; }
         }
         if (found < 0) {
             // Unknown case: publish no v1 trace, so the host sees a
@@ -652,7 +486,7 @@ int main(int argc, char **argv, char **envp)
         sel[nsel++] = found;
     } else if (want_quick) {
         for (int i = 0; i < n; i++)
-            if (tests[i].quick) sel[nsel++] = i;
+            if (tests[i]->quick) sel[nsel++] = i;
     } else {
         for (int i = 0; i < n; i++) sel[nsel++] = i;
     }
@@ -670,12 +504,12 @@ int main(int argc, char **argv, char **envp)
     printf("[TEST] START v=1 suite=systest expected=%d\n", nsel);
     for (int k = 0; k < nsel; k++) {
         printf("[TEST] SELECT %s required=%d\n",
-               tests[sel[k]].id, tests[sel[k]].required);
+               tests[sel[k]]->id, tests[sel[k]]->required);
     }
 
     int case_passed = 0, case_failed = 0, case_skipped = 0;
     for (int k = 0; k < nsel; k++) {
-        const test_case_t *tc = &tests[sel[k]];
+        const systest_case_desc_t *tc = tests[sel[k]];
         printf("\n--- %s ---\n", tc->name);
         // [TEST] BEGIN marks the case *start*, so it is emitted before
         // the body runs — parse_v1 anchors the terminal to this open

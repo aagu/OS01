@@ -669,3 +669,10 @@ void test_sendto_user_boundaries(void)
 
     close(fd);
 }
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(net, socket_domain, "socket domain validation", test_socket_domain, 1, 0);
+SYSTEST_CASE_EX(net, unix_socketpair, "unix stream socketpair", test_unix_socketpair, 1, 0);
+SYSTEST_CASE_EX(net, unix_socketpair_errors, "unix socketpair errors", test_unix_socketpair_errors, 1, 0);
+SYSTEST_CASE_EX(net, unix_socketpair_shutdown, "unix socketpair shutdown", test_unix_socketpair_shutdown, 1, 0);
+SYSTEST_CASE_EX(net, sendto_user_boundaries, "sendto user boundaries", test_sendto_user_boundaries, 0, 0);

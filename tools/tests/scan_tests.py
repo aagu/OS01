@@ -137,7 +137,7 @@ STATIC_REQUIRES_BY_ENTRYPOINT = {
 _C_BLOCK_RE = re.compile(r"/\*\s*@os01-test\b(.*?)\*/", re.DOTALL)
 _HOST_CASE_RE = re.compile(r"\bHOST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
 _KTEST_CASE_RE = re.compile(r"(?m)^\s*KTEST_CASE(?:_EX)?\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
-_SYSTEST_CASE_RE = re.compile(r"(?m)^\s*SYSTEST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
+_SYSTEST_CASE_RE = re.compile(r"(?m)^\s*SYSTEST_CASE(?:_EX)?\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_.-]+)\s*,")
 _SYSTEST_TABLE_ROW_RE = re.compile(
     r'(?m)^\s*\{\s*"([A-Za-z0-9_.-]+)"\s*,\s*"[^"]*"\s*,\s*[A-Za-z0-9_]+\s*,\s*[01]\s*,\s*[01]\s*\}'
 )
@@ -705,16 +705,20 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                     "scenarios": [],
                 }, rel)
 
-    # 5. SYSTEST_CASE scan in user/systest/test_*.c + tests[] in systest.c
+    # 5. SYSTEST_CASE / SYSTEST_CASE_EX scan in user/systest/*.c (+ legacy tests[] fallback)
     st_root = root_path / "user" / "systest"
     if st_root.is_dir():
-        for path in sorted(st_root.glob("test_*.c")):
+        seen_st: set[str] = set()
+        for path in sorted(st_root.glob("*.c")):
             rel = path.relative_to(root_path).as_posix()
             text = path.read_text(encoding="utf-8", errors="replace")
             for m in _SYSTEST_CASE_RE.finditer(text):
                 suite_id, case_id = m.group(1), m.group(2)
+                if case_id in seen_st:
+                    continue
+                seen_st.add(case_id)
                 _record({
-                    "id": f"systest.{suite_id}.{case_id}",
+                    "id": f"systest.{case_id}",
                     "layer": "systest",
                     "subsystem": suite_id,
                     "timing": "strict",
@@ -726,7 +730,6 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
         if st_main.is_file():
             rel = st_main.relative_to(root_path).as_posix()
             text = st_main.read_text(encoding="utf-8", errors="replace")
-            seen_st: set[str] = set()
             for m in _SYSTEST_TABLE_ROW_RE.finditer(text):
                 cid = m.group(1)
                 if cid in seen_st:

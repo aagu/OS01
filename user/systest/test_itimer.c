@@ -525,3 +525,18 @@ void test_itimer_cpu_sleep_free(void)
     signal(SIGVTALRM, SIG_DFL);
     signal(SIGPROF, SIG_DFL);
 }
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(itimer, itimer_one_shot, "itimer one shot", test_itimer_one_shot, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_cancel, "itimer cancel", test_itimer_cancel, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_periodic, "itimer periodic", test_itimer_periodic, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_getitimer, "itimer getitimer", test_itimer_getitimer, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_nanosleep_eintr, "itimer nanosleep eintr", test_itimer_nanosleep_eintr, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_fork_clear, "itimer fork clear", test_itimer_fork_clear, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_exec_preserve, "itimer exec preserve", test_itimer_exec_preserve, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_abi_edges, "itimer abi edges", test_itimer_abi_edges, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_alarm_rounding, "itimer alarm rounding", test_itimer_alarm_rounding, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_default_terminate, "itimer default terminate", test_itimer_default_terminate, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_cpu_virt, "itimer cpu virt", test_itimer_cpu_virt, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_cpu_prof, "itimer cpu prof", test_itimer_cpu_prof, 1, 0);
+SYSTEST_CASE_EX(itimer, itimer_cpu_sleep_free, "itimer cpu sleep free", test_itimer_cpu_sleep_free, 1, 0);

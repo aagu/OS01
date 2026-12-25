@@ -142,6 +142,10 @@ _TABLE_START_RE = re.compile(
 # { "id", "display name", fn, required, quick },
 _ROW_RE = re.compile(
     r'\{\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*[^,]+,\s*([01])\s*,\s*([01])\s*\}')
+_SYSTEST_CASE_EX_RE = re.compile(
+    r'(?m)^\s*SYSTEST_CASE_EX\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_.-]+)\s*,\s*"([^"]*)"\s*,\s*[^,]+,\s*([01])\s*,\s*([01])\s*\)')
+_SYSTEST_CASE_3_RE = re.compile(
+    r'(?m)^\s*SYSTEST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_.-]+)\s*,\s*[^)]+\)')
 
 
 def _systest_c_path() -> Path:
@@ -152,7 +156,18 @@ def _systest_c_path() -> Path:
 
 
 def _parse_systest_table():
-    """Return a list of (id, name, required, quick) from user/systest.c."""
+    """Return a list of (id, name, required, quick) from user/systest/*.c."""
+    st_dir = ROOT / "user" / "systest"
+    rows = []
+    if st_dir.is_dir():
+        for path in sorted(st_dir.glob("*.c")):
+            text = path.read_text(encoding="utf-8")
+            for m in _SYSTEST_CASE_EX_RE.finditer(text):
+                rows.append((m.group(2), m.group(3), int(m.group(4)), int(m.group(5))))
+            for m in _SYSTEST_CASE_3_RE.finditer(text):
+                rows.append((m.group(2), m.group(2), 1, 0))
+    if rows:
+        return rows
     src = _systest_c_path().read_text(encoding="utf-8")
     start = _TABLE_START_RE.search(src)
     if start is None:
@@ -687,7 +702,7 @@ def _loop_index_order(loop_text: str, n: int):
 
 def _index_expression_ids(body: str, rows, var: str, order):
     """Map ``tests[<expr>].id`` over ``order`` to a list of case IDs."""
-    idx = re.search(r"tests\s*\[\s*([^\]]+?)\s*\]\s*\.\s*id", body)
+    idx = re.search(r"tests\s*\[\s*([^\]]+?)\s*\]\s*(?:\.|->)\s*id", body)
     if idx is None:
         raise AssertionError("no tests[...].id access found in the block")
     expr = idx.group(1).replace(" ", "")
@@ -790,8 +805,9 @@ class SystestQuickFullSelectionTests(unittest.TestCase):
         # The --quick branch must select on tests[i].quick — the same
         # field this module's table parse reads — not a hard-coded list.
         block = _quick_selection_block()
-        self.assertIn(
-            "tests[i].quick", block.replace(" ", ""),
+        compact = block.replace(" ", "")
+        self.assertTrue(
+            "tests[i].quick" in compact or "tests[i]->quick" in compact,
             "--quick must select on the tests[].quick field")
         table_ids = {r[0] for r in self.rows}
         literals = [s for s in re.findall(r'"([^"]*)"', block)

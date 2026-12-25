@@ -64,6 +64,13 @@ SECTIONS
         *(.data .data.*)
     } :data
 
+    .systest_cases : {
+        . = ALIGN(8);
+        PROVIDE(__systest_cases_start = .);
+        KEEP(*(.systest_cases))
+        PROVIDE(__systest_cases_end = .);
+    } :data
+
     .bss : {
         . = ALIGN(16);
         __bss_start = .;

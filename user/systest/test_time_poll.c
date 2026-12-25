@@ -714,3 +714,25 @@ void test_kqueue_basic(void) {
 
     close(kq);
 }
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(time_poll, poll, "poll syscall", test_poll, 1, 0);
+SYSTEST_CASE_EX(time_poll, kqueue, "kqueue/kevent syscall", test_kqueue_basic, 1, 0);
+SYSTEST_CASE_EX(time_poll, gettimeofday, "gettimeofday clock", test_gettimeofday, 1, 0);
+SYSTEST_CASE_EX(time_poll, clock_gettime, "clock_gettime monotonic", test_clock_gettime, 1, 0);
+SYSTEST_CASE_EX(time_poll, nanosleep, "nanosleep duration", test_nanosleep, 1, 0);
+SYSTEST_CASE_EX(time_poll, nanosleep_eintr, "nanosleep eintr", test_nanosleep_eintr, 1, 0);
+SYSTEST_CASE_EX(time_poll, times, "times cpu", test_times, 1, 0);
+SYSTEST_CASE_EX(time_poll, select_basic, "select basic", test_select_basic, 1, 0);
+SYSTEST_CASE_EX(time_poll, select_write, "select write", test_select_write, 1, 0);
+SYSTEST_CASE_EX(time_poll, select_timeout, "select timeout", test_select_timeout, 1, 0);
+SYSTEST_CASE_EX(time_poll, select_null_timeout, "select null timeout", test_select_null_timeout, 0, 0);
+SYSTEST_CASE_EX(time_poll, select_multifd, "select multifd", test_select_multifd, 1, 0);
+SYSTEST_CASE_EX(time_poll, select_zero_timeout, "select zero timeout", test_select_zero_timeout, 1, 0);
+SYSTEST_CASE_EX(time_poll, select_sleep, "select sleep", test_select_sleep, 1, 0);
+SYSTEST_CASE_EX(time_poll, pselect_sleep, "pselect sleep", test_pselect_sleep, 1, 0);
+SYSTEST_CASE_EX(time_poll, select_invalid_fd, "select invalid fd", test_select_invalid_fd, 0, 0);
+SYSTEST_CASE_EX(time_poll, pselect_null_sigmask, "pselect null sigmask", test_pselect_null_sigmask, 1, 0);
+SYSTEST_CASE_EX(time_poll, pselect_bad_ss_len, "pselect bad ss len", test_pselect_bad_ss_len, 1, 0);
+SYSTEST_CASE_EX(time_poll, termios, "termios honesty", test_termios, 1, 0);
+SYSTEST_CASE_EX(time_poll, tiocspgrp, "tiocspgrp roundtrip", test_tiocspgrp_roundtrip, 1, 0);

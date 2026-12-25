@@ -364,3 +364,13 @@ void test_pt_tls_exec(void)
 }
 
 #endif /* __x86_64__ */
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(tls, arch_prctl_fs, "arch_prctl FS base", test_arch_prctl_fs, 1, 0);
+#endif
+#if defined(__x86_64__)
+#ifdef OS01_SYSTEST
+SYSTEST_CASE_EX(tls, pt_tls_exec, "PT_TLS load/spawn/exec", test_pt_tls_exec, 1, 0);
+#endif
+#endif
