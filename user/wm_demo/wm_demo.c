@@ -38,11 +38,14 @@ typedef struct {
     uint32_t key_count;
     uint32_t last_key;
     uint32_t pointer_count;
+    uint32_t buttons_count;
     uint32_t grab_state_count;
     uint32_t grab_mask;
     uint32_t close_count;
     uint32_t cur_w;
     uint32_t cur_h;
+    uint32_t viewer_check_ok;
+    bool error_seen;
 } demo_app_t;
 
 static void write_probe(const demo_app_t *app)
@@ -64,22 +67,26 @@ static void write_probe(const demo_app_t *app)
             "key=%u\n"
             "last_key=%u\n"
             "pointer=%u\n"
+            "buttons=%u\n"
             "grab_state=%u\n"
             "grab_mask=%u\n"
             "close=%u\n"
             "width=%u\n"
-            "height=%u\n",
+            "height=%u\n"
+            "viewer_check=%u\n",
             app->configure_count,
             app->focus_count,
             app->focused,
             app->key_count,
             app->last_key,
             app->pointer_count,
+            app->buttons_count,
             app->grab_state_count,
             app->grab_mask,
             app->close_count,
             app->cur_w,
-            app->cur_h);
+            app->cur_h,
+            app->viewer_check_ok);
     fclose(fp);
     rename(tmp, app->probe_path);
 }
@@ -201,13 +208,29 @@ static void on_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_dat
 static void on_pointer(wm_surface_t *surface, const wm_evt_pointer_t *ev, void *user_data)
 {
     (void)surface;
-    (void)ev;
     demo_app_t *app = (demo_app_t *)user_data;
     if (!app) {
         return;
     }
     app->pointer_count++;
+    if (ev && ev->kind == WM_POINTER_BUTTON) {
+        app->buttons_count++;
+    }
     app->probe_dirty = true;
+}
+
+static void on_error(wm_client_t *client, uint32_t object_id,
+                     const wm_evt_error_t *ev, void *user_data)
+{
+    (void)client;
+    (void)object_id;
+    (void)ev;
+    demo_app_t *app = (demo_app_t *)user_data;
+    if (app) {
+        app->error_seen = true;
+        app->should_quit = true;
+        app->probe_dirty = true;
+    }
 }
 
 static void on_focus(wm_surface_t *surface, const wm_evt_focus_t *ev, void *user_data)
@@ -293,6 +316,10 @@ int main(int argc, char **argv)
     uint32_t width = 280;
     uint32_t height = 180;
     bool grab_on_key = false;
+    bool use_layer = false;
+    uint32_t layer = WM_LAYER_NORMAL;
+    uint32_t exclusive_zone = 0;
+    bool viewer_check = false;
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
@@ -305,6 +332,31 @@ int main(int argc, char **argv)
             width = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
             height = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--layer") == 0 && i + 1 < argc) {
+            const char *lname = argv[++i];
+            if (strcmp(lname, "top") == 0) {
+                use_layer = true;
+                layer = WM_LAYER_TOP;
+            } else if (strcmp(lname, "overlay") == 0) {
+                use_layer = true;
+                layer = WM_LAYER_OVERLAY;
+            } else {
+                fprintf(stderr, "wm_demo: invalid --layer '%s'\n", lname);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--exclusive-zone") == 0 && i + 1 < argc) {
+            const char *zstr = argv[++i];
+            char *endp = NULL;
+            errno = 0;
+            unsigned long zv = strtoul(zstr, &endp, 10);
+            if (errno != 0 || zstr[0] == '\0' || !endp || *endp != '\0' ||
+                zv > UINT32_MAX) {
+                fprintf(stderr, "wm_demo: invalid --exclusive-zone '%s'\n", zstr);
+                return 1;
+            }
+            exclusive_zone = (uint32_t)zv;
+        } else if (strcmp(argv[i], "--viewer-check") == 0) {
+            viewer_check = true;
         } else if (strcmp(argv[i], "--grab-on-key") == 0) {
             grab_on_key = true;
         } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
@@ -343,6 +395,7 @@ int main(int argc, char **argv)
     cbs.on_focus = on_focus;
     cbs.on_grab_state = on_grab_state;
     cbs.on_close = on_close;
+    cbs.on_error = on_error;
     cbs.on_disconnect = on_disconnect;
 
     app.client = wm_connect(sock_path, &cbs, &app);
@@ -351,13 +404,58 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    app.surface = wm_surface_create(app.client, width, height,
-                                    WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
-                                    title);
-    if (!app.surface) {
-        fprintf(stderr, "wm_demo: wm_surface_create failed: %s\n", strerror(errno));
-        wm_disconnect(app.client);
-        return 1;
+    if (viewer_check) {
+        if (wm_client_has_capability(app.client, WM_CAP_LAYERS)) {
+            fprintf(stderr, "wm_demo: viewer unexpectedly advertised WM_CAP_LAYERS\n");
+            wm_disconnect(app.client);
+            return 1;
+        }
+        errno = 0;
+        if (wm_surface_create_layer(app.client, 16u, 16u, 0u,
+                                    WM_LAYER_OVERLAY, 0u, "Check") != NULL ||
+            errno != ENOTSUP) {
+            fprintf(stderr, "wm_demo: expected ENOTSUP from wm_surface_create_layer (errno=%d)\n", errno);
+            wm_disconnect(app.client);
+            return 1;
+        }
+        app.viewer_check_ok = 1u;
+    }
+
+    if (use_layer) {
+        uint32_t lw = width;
+        if (layer == WM_LAYER_TOP) {
+            wm_screen_info_t info;
+            if (wm_client_get_screen_info(app.client, &info) != 0 || info.width == 0u) {
+                fprintf(stderr, "wm_demo: failed to get screen info for TOP layer\n");
+                wm_disconnect(app.client);
+                return 1;
+            }
+            lw = info.width;
+        }
+        app.cur_w = lw;
+        app.cur_h = height;
+        app.surface = wm_surface_create_layer(app.client, lw, height,
+                                              0u, layer, exclusive_zone, title);
+        if (!app.surface) {
+            fprintf(stderr, "wm_demo: wm_surface_create_layer failed: %s\n", strerror(errno));
+            wm_disconnect(app.client);
+            return 1;
+        }
+        if (wm_client_roundtrip(app.client, 5000) != 0 || app.error_seen) {
+            fprintf(stderr, "wm_demo: layer surface creation rejected\n");
+            wm_surface_destroy(app.surface);
+            wm_disconnect(app.client);
+            return 1;
+        }
+    } else {
+        app.surface = wm_surface_create(app.client, width, height,
+                                        WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                        title);
+        if (!app.surface) {
+            fprintf(stderr, "wm_demo: wm_surface_create failed: %s\n", strerror(errno));
+            wm_disconnect(app.client);
+            return 1;
+        }
     }
 
     draw_and_commit(&app);
@@ -397,5 +495,5 @@ int main(int argc, char **argv)
     write_probe(&app);
     wm_surface_destroy(app.surface);
     wm_disconnect(app.client);
-    return 0;
+    return app.error_seen ? 1 : 0;
 }

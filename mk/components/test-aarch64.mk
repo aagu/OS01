@@ -601,15 +601,17 @@ test-aarch64-network:
 	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
 
 .PHONY: test-aarch64-wm test-aarch64-terminal-wm
+AARCH64_WM_TESTD_VARIANT := $(if $(filter 1,$(KERNEL_LOCKDEP)),testd-lockdep,testd)
 test-aarch64-wm:
 	$(call require_aarch64)
 	$(call require_capability,uefi)
+	$(MAKE) --no-print-directory wm-viewer-headless
 	$(MAKE) --no-print-directory OS01_TESTD=1 image
 	python3 qemutests/wm_e2e_test.py \
 	  --arch aarch64 \
 	  --qemu "$(AARCH64_QEMU)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(IMAGE_SET_ROOT)/testd/disk.img" \
+	  --image "$(IMAGE_SET_ROOT)/$(AARCH64_WM_TESTD_VARIANT)/disk.img" \
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --timeout 180
 
@@ -621,7 +623,7 @@ test-aarch64-terminal-wm:
 	  --arch aarch64 \
 	  --qemu "$(AARCH64_QEMU)" \
 	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
-	  --image "$(IMAGE_SET_ROOT)/testd/disk.img" \
+	  --image "$(IMAGE_SET_ROOT)/$(AARCH64_WM_TESTD_VARIANT)/disk.img" \
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --timeout 240
 

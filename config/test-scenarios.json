@@ -12033,7 +12033,7 @@
       "behavior": "wm",
       "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
-        "test_wm_suite passes all internal assertions, including the wm-proto group cases"
+        "test_wm_suite passes all internal assertions, including the wm-proto group cases, layered surface wire ABI/byte encoding, and role/dimension/exclusive_zone validation limits"
       ],
       "failure_modes": [
         "assertion failure or exit-code mismatch in test_wm_suite"
@@ -12057,7 +12057,7 @@
       "behavior": "wm",
       "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
-        "test_wm_suite passes all internal assertions, including the wm-client group cases"
+        "test_wm_suite passes all internal assertions, including the wm-client group cases and opt-in layer creation API"
       ],
       "failure_modes": [
         "assertion failure or exit-code mismatch in test_wm_suite"
@@ -12081,7 +12081,7 @@
       "behavior": "wm",
       "trigger": "host runner invokes test_wm_suite.elf",
       "assertions": [
-        "test_wm_suite passes all internal assertions, including the wm-compositor group cases"
+        "test_wm_suite passes all internal assertions, including the wm-compositor group cases, layer stacking/focus/grab constraints, work-area reservation and interaction cancellation, clipped rendering with source-offset checks, and Unix server layer negotiation/validation"
       ],
       "failure_modes": [
         "assertion failure or exit-code mismatch in test_wm_suite"
@@ -12105,7 +12105,7 @@
       "behavior": "wm",
       "trigger": "host runner invokes test_wm_tcp.elf",
       "assertions": [
-        "test_wm_tcp passes wm_proto v2 TCP capability negotiation, SHM permission rejection, alternating-slot partial damage, LZ4/RAW pixel tiles, resize dual-slot promotion, input/clipboard/2-frame pacing, and disconnect cleanup for both user/wm and tools/wm-viewer"
+        "test_wm_tcp passes wm_proto v2 TCP capability negotiation (including opt-in WM_CAP_LAYERS and viewer ENOTSUP compatibility), SHM permission rejection, alternating-slot partial damage, LZ4/RAW pixel tiles, inline 64 MiB layer budget enforcement, resize dual-slot promotion, input/clipboard/2-frame pacing, and disconnect cleanup for both user/wm and tools/wm-viewer"
       ],
       "failure_modes": [
         "assertion failure or exit-code mismatch in test_wm_tcp"
@@ -12133,7 +12133,10 @@
         "Three concurrent clients (wm_demo, wm_gui_app, desktop --windowed) render overlapping windows",
         "QMP pointer click raises lower window and switches focus; titlebar drag moves and resize grip commits new dimensions",
         "QMP keyboard delivery and wm_demo --grab-on-key grab/release work",
-        "SIGKILL of foreground client is reclaimed atomically with focus fallback and lower-window repaint; graceful wm stop cleans /tmp/wm.sock and returns display lease"
+        "SIGKILL of foreground client is reclaimed atomically with focus fallback and lower-window repaint; graceful wm stop cleans /tmp/wm.sock and returns display lease",
+        "Layered surfaces (passive wallpaper, normal, positive-zone TOP, centered OVERLAY) enforce stacking, work_top reservation, pointer/keyboard focus isolation, and focus fallback on close",
+        "Independent /bin/wm_wallpaper client launches with matching peer_pid, renders default JPEG and stretched PPM, falls back to solid color on SIGKILL, supports --no-wallpaper and bad path, and exits cleanly with wm",
+        "Guest libwm client connects over SLIRP TCP v2 to host headless wm-viewer, verifies ENOTSUP without WM_CAP_LAYERS, and dumps expected 80x60 RGB PPM"
       ],
       "failure_modes": [
         "Bypass denial fails or returns unexpected errno",
