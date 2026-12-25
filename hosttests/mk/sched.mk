@@ -707,7 +707,7 @@ $(TEST_BLD)/aarch64_accounting_production.o: \
 # The real red-black tree: fair.c's enqueue/dequeue helpers reference
 # it.  Compiled against the OS01 libc headers only — this object never
 # includes <stdio.h>.
-$(TEST_BLD)/aarch64_sched_tick_rbtree.o: \
+$(TEST_BLD)/sched_rbtree.o: \
 		$(TESTS_DIR)/libc/rbtree/rbtree.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libc/include -c $< -o $@
@@ -718,7 +718,7 @@ $(TEST_BLD)/aarch64_sched_tick_rbtree.o: \
 
 # test_aarch64_sched_tick — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_aarch64-sched-tick = $(SCHED_TICK_CFLAGS)
-LINK_GROUP_aarch64-sched-tick = $(TEST_BLD)/aarch64_timer_production.o $(TEST_BLD)/aarch64_sched_tick_production.o $(TEST_BLD)/aarch64_fair_production.o $(TEST_BLD)/aarch64_accounting_production.o $(TEST_BLD)/aarch64_sched_tick_rbtree.o $(TEST_BLD)/cpumask_production.o
+LINK_GROUP_aarch64-sched-tick = $(TEST_BLD)/aarch64_timer_production.o $(TEST_BLD)/aarch64_sched_tick_production.o $(TEST_BLD)/aarch64_fair_production.o $(TEST_BLD)/aarch64_accounting_production.o $(TEST_BLD)/sched_rbtree.o $(TEST_BLD)/cpumask_production.o
 LINK_LDFLAGS_aarch64-sched-tick = -Wl,--gc-sections
 
 
@@ -747,10 +747,6 @@ CHARGE_AARCH64_CFLAGS := $(CHARGE_HOST_CFLAGS) -D__aarch64__ \
 CHARGE_X86_CFLAGS := $(CHARGE_HOST_CFLAGS) \
     -DBLOCKER_RUNTIME_REAL_FAIR=1 \
     -include $(TEST_MOCK)/blocker_runtime.h
-
-$(TEST_BLD)/aarch64_charge_rbtree.o: $(TESTS_DIR)/libc/rbtree/rbtree.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libc/include -c $< -o $@
 
 $(TEST_BLD)/aarch64_charge_aarch64_core.o: \
 		$(TESTS_DIR)/kernel/sched/core.c \
@@ -781,7 +777,7 @@ $(TEST_BLD)/test_aarch64_sched_charge_aarch64.elf: \
 		$(TEST_BLD)/aarch64_charge_aarch64_core.o \
 		$(TEST_BLD)/aarch64_charge_aarch64_fair.o \
 		$(TEST_BLD)/aarch64_charge_aarch64_balance.o \
-		$(TEST_BLD)/aarch64_charge_rbtree.o \
+		$(TEST_BLD)/sched_rbtree.o \
 		$(TEST_BLD)/blocker_signal_production.o \
 		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
@@ -815,7 +811,7 @@ $(TEST_BLD)/test_aarch64_sched_charge_x86.elf: \
 		$(TEST_BLD)/aarch64_charge_x86_core.o \
 		$(TEST_BLD)/aarch64_charge_x86_fair.o \
 		$(TEST_BLD)/aarch64_charge_x86_balance.o \
-		$(TEST_BLD)/aarch64_charge_rbtree.o \
+		$(TEST_BLD)/sched_rbtree.o \
 		$(TEST_BLD)/blocker_signal_production.o \
 		$(TEST_BLD)/cpumask_production.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
@@ -1111,7 +1107,7 @@ $(TEST_BLD)/test_boot_contract_softirq.elf: \
 		$(TEST_BLD)/boot4_test_softirq.o \
 		$(TEST_BLD)/boot4_softirq_production.o \
 		$(TEST_BLD)/boot4_timer_production.o \
-		$(TEST_BLD)/boot2-context/runtime.o
+		$(TEST_BLD)/boot2-shared/runtime.o
 	$(HOST_CC) -Wl,--gc-sections -o $@ $^
 
 .PHONY: test_boot_contract_softirq
@@ -1236,16 +1232,12 @@ $(TEST_BLD)/sched_a64_mig_fair.o: $(TESTS_DIR)/kernel/sched/fair.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(SCHED_A64_MIG_PROD_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/sched_a64_mig_rbtree.o: $(TESTS_DIR)/libc/rbtree/rbtree.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libc/include -c $< -o $@
-
 LINK_CFLAGS_sched-aarch64-migration = $(SCHED_A64_MIG_CFLAGS)
 LINK_GROUP_sched-aarch64-migration := \
 	$(TEST_BLD)/sched_a64_mig_core.o \
 	$(TEST_BLD)/sched_a64_mig_balance.o \
 	$(TEST_BLD)/sched_a64_mig_fair.o \
-	$(TEST_BLD)/sched_a64_mig_rbtree.o \
+	$(TEST_BLD)/sched_rbtree.o \
 	$(TEST_BLD)/cpumask_production.o
 
 # ── itimer syscall dispatch & UAPI host suite (Task 1 / Task 5) ──

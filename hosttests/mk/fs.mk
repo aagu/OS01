@@ -605,14 +605,10 @@ $(TEST_BLD)/boot3_tty_boot_production.o: $(TESTS_DIR)/kernel/tty/boot.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(BOOT3_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/boot3_pty_production.o: $(TESTS_DIR)/kernel/tty/pty.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(PTY_HOST_CFLAGS) -c $< -o $@
-
 
 # test_boot_failure_terminal — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_boot-failure-terminal = $(BOOT3_HOST_CFLAGS)
-LINK_GROUP_boot-failure-terminal = $(TEST_BLD)/boot3_tty_boot_production.o $(TEST_BLD)/boot3_pty_production.o
+LINK_GROUP_boot-failure-terminal = $(TEST_BLD)/boot3_tty_boot_production.o $(TEST_BLD)/pty_production.o
 LINK_LDFLAGS_boot-failure-terminal = -Wl,--gc-sections -lpthread
 
 

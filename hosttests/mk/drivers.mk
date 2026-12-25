@@ -96,10 +96,6 @@ $(TEST_BLD)/mouse_init_mouse_production.o: $(TESTS_DIR)/kernel/driver/mouse.c $(
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(KBD_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/mouse_init_route_production.o: $(TESTS_DIR)/kernel/driver/input_route.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(KBD_HOST_CFLAGS) -c $< -o $@
-
 $(TEST_BLD)/mouse_init_ps2_production.o: $(TESTS_DIR)/kernel/driver/input_ps2.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(KBD_HOST_CFLAGS) -c $< -o $@
@@ -107,7 +103,7 @@ $(TEST_BLD)/mouse_init_ps2_production.o: $(TESTS_DIR)/kernel/driver/input_ps2.c
 
 # test_mouse_init — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_mouse-init = $(KBD_HOST_CFLAGS)
-LINK_GROUP_mouse-init = $(TEST_BLD)/ps2_mouse_production.o $(TEST_BLD)/mouse_init_mouse_production.o $(TEST_BLD)/mouse_init_route_production.o $(TEST_BLD)/mouse_init_ps2_production.o
+LINK_GROUP_mouse-init = $(TEST_BLD)/ps2_mouse_production.o $(TEST_BLD)/mouse_init_mouse_production.o $(TEST_BLD)/input_route_kbd_production.o $(TEST_BLD)/mouse_init_ps2_production.o
 
 
 .PHONY: test_mouse_init

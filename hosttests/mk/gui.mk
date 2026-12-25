@@ -145,7 +145,6 @@ GUI_PLATFORM_WRAPS := \
     -Wl,--wrap=gfx_acquire \
     -Wl,--wrap=gfx_present \
     -Wl,--wrap=gfx_present_rects \
-    -Wl,--wrap=gfx_present_rects \
     -Wl,--wrap=gfx_release \
     -Wl,--wrap=gfx_close \
     -Wl,--wrap=gfx_sprite_blit \
@@ -460,23 +459,7 @@ GUI_INPUT_HOST_CFLAGS := $(HOST_CFLAGS) \
     -D'errno=(*__errno_location())' -include $(TEST_INC)/gfx_client_errno.h
 
 # ── GUI-2 input suite (decode + nonce + platform + lvgl) ──────────
-GUI_INPUT_DIR := $(GUI_HOST_DIR)/input
-
-$(GUI_INPUT_DIR)/gui_test_runtime.o: $(TEST_MOCK)/gui_test_runtime.c $(TEST_MOCK)/gui_test_runtime.h $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_INPUT_DIR)/platform.o: $(TESTS_DIR)/libgui/src/platform.c $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_INPUT_DIR)/tick.o: $(TESTS_DIR)/libgui/src/tick.c $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(GUI_INPUT_DIR)/gfx_client_policy.o: $(TESTS_DIR)/user/common/gfx_client_policy.c $(GUI_HOST_UAPI_HEADERS)
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
+# Reuses $(GUI_DETERMINISTIC_DIR)/*.o (identical GUI_HOST_CFLAGS)
 
 GUI_INPUT_WRAPS_COMMON := \
     -Wl,--wrap=clock_gettime \
@@ -501,7 +484,7 @@ GUI_INPUT_WRAPS_COMMON := \
 # test_gui_input_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 $(TEST_BLD)/test_gui_input_suite.o: | $(GUI_HOST_UAPI_HEADERS)
 LINK_CFLAGS_gui-input-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/test_gui_input
-LINK_GROUP_gui-input-suite = $(GUI_INPUT_DIR)/gui_test_runtime.o $(GUI_INPUT_DIR)/platform.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_THEME_OBJS) $(GUI_INPUT_DIR)/tick.o $(GUI_INPUT_DIR)/gfx_client_policy.o $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
+LINK_GROUP_gui-input-suite = $(GUI_DETERMINISTIC_DIR)/gui_test_runtime.o $(GUI_DETERMINISTIC_DIR)/platform.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_THEME_OBJS) $(GUI_DETERMINISTIC_DIR)/tick.o $(GUI_DETERMINISTIC_DIR)/gfx_client_policy.o $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
 LINK_LDFLAGS_gui-input-suite = $(GUI_INPUT_WRAPS_COMMON) -lpthread -lm -lrt
 
 .PHONY: test-gui-input-suite

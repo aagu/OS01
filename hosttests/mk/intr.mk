@@ -486,19 +486,11 @@ BOOT2_RTC_SOURCES := $(BOOT2_CORE_SOURCES) \
     arch/x86_64/platform/boot_irq.c \
     arch/x86_64/intr/apic/lapic_timer.c
 
-$(TEST_BLD)/boot2-context/%.o: $(TESTS_DIR)/kernel/%.c
+$(TEST_BLD)/boot2-shared/%.o: $(TESTS_DIR)/kernel/%.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
-$(TEST_BLD)/boot2-rtc/%.o: $(TESTS_DIR)/kernel/%.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/boot2-context/runtime.o: $(TEST_MOCK)/boot_irq_time/runtime.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/boot2-rtc/runtime.o: $(TEST_MOCK)/boot_irq_time/runtime.c
+$(TEST_BLD)/boot2-shared/runtime.o: $(TEST_MOCK)/boot_irq_time/runtime.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(BOOT2_REG_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
@@ -510,12 +502,12 @@ $(TEST_BLD)/test_boot_irq_context.o: $(TEST_CASES)/test_boot_irq_context.c
 # Aggregated BOOT-2 irq-context & tick-handoff suite (11 cases)
 LINK_CFLAGS_boot-irq-suite = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
 LINK_LDFLAGS_boot-irq-suite = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
-LINK_GROUP_boot-irq-suite := $(addprefix $(TEST_BLD)/boot2-context/,$(BOOT2_CONTEXT_SOURCES:.c=.o)) \
-		$(TEST_BLD)/boot2-context/runtime.o
+LINK_GROUP_boot-irq-suite := $(addprefix $(TEST_BLD)/boot2-shared/,$(BOOT2_CONTEXT_SOURCES:.c=.o)) \
+		$(TEST_BLD)/boot2-shared/runtime.o
 
 # Aggregated BOOT-2 irq-registration + rtc-pie-calibration suite (@os01-test link: boot-irq-rtc-suite)
 LINK_CFLAGS_boot-irq-rtc-suite = $(BOOT2_REG_HOST_CFLAGS) -idirafter $(TESTS_DIR)/libc/include
-LINK_GROUP_boot-irq-rtc-suite = $(addprefix $(TEST_BLD)/boot2-rtc/,$(BOOT2_RTC_SOURCES:.c=.o)) $(TEST_BLD)/boot2-rtc/runtime.o
+LINK_GROUP_boot-irq-rtc-suite = $(addprefix $(TEST_BLD)/boot2-shared/,$(BOOT2_RTC_SOURCES:.c=.o)) $(TEST_BLD)/boot2-shared/runtime.o
 LINK_LDFLAGS_boot-irq-rtc-suite = -Wl,--wrap=arch_irq_select_controller -Wl,--gc-sections
 
 .PHONY: test_boot_irq_time_handoff test_boot_irq_time_context test_boot_irq_time_rtc test_boot_irq_time_registration test_boot_irq_registration
@@ -609,18 +601,10 @@ LINK_GROUP_aarch64-idle-wakeup = $(TEST_BLD)/idle_wakeup_production.o
 test-aarch64-idle-wakeup: $(TEST_BLD)/test_aarch64_idle_wakeup.elf
 	$<
 
-# IRQ capacity and dynamic registry
-$(TEST_BLD)/intr_irq_production.o: $(TESTS_DIR)/kernel/intr/irq.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
-
+# IRQ capacity and dynamic registry (reuses irq-chain/intr/irq.o and irq-chain/arch/x86_64/intr/irq_route.o)
 $(TEST_BLD)/arch_irq_hooks.o: $(TESTS_DIR)/kernel/intr/arch_irq_hooks.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) -MMD -MP -c $< -o $@
-
-$(TEST_BLD)/irq_route_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/irq_route.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(IRQ_CHAIN_HOST_CFLAGS) $(LIBC_INC) -MMD -MP -c $< -o $@
 
 $(TEST_BLD)/x86_msi_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/msi.c
 	@mkdir -p $(dir $@)
@@ -637,7 +621,7 @@ $(TEST_BLD)/lapic_production.o: $(TESTS_DIR)/kernel/arch/x86_64/intr/apic/lapic.
 
 # test_irq_capacity — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_irq-capacity = $(IRQ_CHAIN_HOST_CFLAGS)
-LINK_GROUP_irq-capacity = $(TEST_BLD)/intr_irq_production.o $(TEST_BLD)/arch_irq_hooks.o $(TEST_BLD)/irq_route_production.o $(TEST_BLD)/x86_msi_production.o $(TEST_BLD)/subsys_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/lapic_production.o
+LINK_GROUP_irq-capacity = $(TEST_BLD)/irq-chain/intr/irq.o $(TEST_BLD)/arch_irq_hooks.o $(TEST_BLD)/irq-chain/arch/x86_64/intr/irq_route.o $(TEST_BLD)/x86_msi_production.o $(TEST_BLD)/subsys_production.o $(TEST_BLD)/cpumask_production.o $(TEST_BLD)/lapic_production.o
 LINK_LDFLAGS_irq-capacity = -Wl,--gc-sections
 
 

@@ -2101,14 +2101,14 @@ class HostBuildContractTests(unittest.TestCase):
         self.assertIn("test_user_log.o", result.stdout)
         self.assertIn("test_user_log_off.o", result.stdout)
 
-        # mouse_init_route_production.o vs input_route_production.o
+        # input_route_kbd_production.o vs input_route_production.o
         cmd = ["make", "-n", "-B", "-C", "hosttests",
                "OS01_PROFILE_FILE=" + str(_host_build_contract__ROOT / "mk/profiles/x86_64-clang.mk"),
                "PROFILE=x86_64-clang",
                "test_mouse_init"]
         result = subprocess.run(cmd, cwd=_host_build_contract__ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("mouse_init_route_production.o", result.stdout)
+        self.assertIn("input_route_kbd_production.o", result.stdout)
 
     def test_private_header_change_recompiles_host_object(self):
         """Depfiles track private header changes for host objects."""
