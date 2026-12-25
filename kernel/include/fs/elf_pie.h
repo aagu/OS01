@@ -26,7 +26,7 @@
 
 #define ELF_PIE_MAX_LOADS   32U
 #define ELF_PIE_MAX_RELA    65536U
-#define ELF_PIE_MAX_NEEDED  8U
+#define ELF_PIE_MAX_NEEDED  64U
 #define ELF_PIE_RELA_CHUNK  256U
 
 struct elf_pie_policy {

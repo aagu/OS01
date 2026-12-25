@@ -222,14 +222,15 @@ enum {
     DYN_STRTAB = 1u << 6,  DYN_STRSZ = 1u << 7,   DYN_SYMTAB = 1u << 8,
     DYN_SYMENT = 1u << 9,  DYN_HASH = 1u << 10,   DYN_GNU_HASH = 1u << 11,
     DYN_DEBUG = 1u << 12,  DYN_JMPREL = 1u << 13, DYN_PLTRELSZ = 1u << 14,
-    DYN_PLTGOT = 1u << 15, DYN_PLTREL = 1u << 16,
+    DYN_PLTGOT = 1u << 15, DYN_PLTREL = 1u << 16, DYN_RPATH = 1u << 17,
+    DYN_RUNPATH = 1u << 18,
 };
 
 struct pie_dyn {
     uint32_t seen;
     uint32_t needed;
     uint64_t rela_va, rela_sz, rela_ent, rela_count;
-    uint64_t strtab_va, strsz, symtab_va, syment, hash_va;
+    uint64_t strtab_va, strsz, symtab_va, syment, hash_va, gnu_hash_va;
     uint64_t jmprel_va, pltrelsz, pltgot_va;
 };
 
@@ -261,8 +262,10 @@ static int pie_dyn_tag(struct pie_dyn *d, bool interp_dyn, int64_t tag,
     case DT_STRSZ:     bit = DYN_STRSZ;     slot = &d->strsz;      break;
     case DT_SYMTAB:    bit = DYN_SYMTAB;    slot = &d->symtab_va;  break;
     case DT_SYMENT:    bit = DYN_SYMENT;    slot = &d->syment;     break;
-    case DT_HASH:      bit = DYN_HASH;      slot = &d->hash_va;    break;
-    case DT_GNU_HASH:  bit = DYN_GNU_HASH;                         break;
+    case DT_HASH:      bit = DYN_HASH;      slot = &d->hash_va;     break;
+    case DT_GNU_HASH:  bit = DYN_GNU_HASH;  slot = &d->gnu_hash_va; break;
+    case DT_RPATH:     bit = DYN_RPATH;                             break;
+    case DT_RUNPATH:   bit = DYN_RUNPATH;                           break;
     case DT_DEBUG:
         if (val != 0)
             return -ENOEXEC;
@@ -285,8 +288,8 @@ static int pie_dyn_tag(struct pie_dyn *d, bool interp_dyn, int64_t tag,
     default:
         return -ENOEXEC;
     }
-    if ((bit & (DYN_JMPREL | DYN_PLTRELSZ | DYN_PLTGOT | DYN_PLTREL)) &&
-        !interp_dyn)
+    if ((bit & (DYN_JMPREL | DYN_PLTRELSZ | DYN_PLTGOT | DYN_PLTREL |
+                DYN_RPATH | DYN_RUNPATH)) && !interp_dyn)
         return -ENOEXEC;
     if (d->seen & bit)
         return -ENOEXEC;
@@ -487,34 +490,165 @@ static int pie_check_rela(const struct elf_pie_policy *pol,
 
 /* ── phase 4: SYMTAB/HASH position rule ────────────────────────────── */
 
+static int pie_gnu_hash_in_ro(const elf64_phdr_t *phdrs, uint16_t phnum,
+                              uint64_t gnu_hash_va, elf_pie_read_fn read,
+                              void *ctx, uint64_t *out_nsyms)
+{
+    if (gnu_hash_va == 0 || (gnu_hash_va & 7ULL) != 0)
+        return -ENOEXEC;
+
+    const elf64_phdr_t *cov = NULL;
+    uint64_t hdr_off = 0;
+    uint32_t hdr[4];
+    if (pie_find_load(phdrs, phnum, gnu_hash_va, sizeof(hdr), &cov, &hdr_off) ||
+        (cov->p_flags & PF_W) || read(ctx, hdr_off, hdr, sizeof(hdr)))
+        return -ENOEXEC;
+
+    uint64_t nbuckets = hdr[0];
+    uint64_t symoffset = hdr[1];
+    uint64_t bloom_size = hdr[2];
+    uint32_t bloom_shift = hdr[3];
+    if (nbuckets == 0 || nbuckets > ELF_PIE_MAX_RELA ||
+        symoffset == 0 || symoffset > ELF_PIE_MAX_RELA ||
+        bloom_size == 0 || bloom_size > ELF_PIE_MAX_RELA ||
+        (bloom_size & (bloom_size - 1ULL)) != 0 || bloom_shift >= 64U)
+        return -ENOEXEC;
+
+    uint64_t bloom_bytes = bloom_size * 8ULL;
+    uint64_t buckets_bytes = nbuckets * 4ULL;
+    uint64_t prefix_sz = 16ULL + bloom_bytes + buckets_bytes;
+    uint64_t prefix_end = 0;
+    if (pie_add_ovf(gnu_hash_va, prefix_sz, &prefix_end))
+        return -ENOEXEC;
+
+    uint64_t base_off = 0;
+    if (pie_find_load(phdrs, phnum, gnu_hash_va, prefix_sz, &cov, &base_off) ||
+        (cov->p_flags & PF_W))
+        return -ENOEXEC;
+
+    uint64_t buckets_off = base_off + 16ULL + bloom_bytes;
+    uint64_t max_sym = 0;
+    uint32_t buf[64];
+    for (uint64_t done = 0; done < nbuckets; ) {
+        uint64_t cnt = nbuckets - done;
+        if (cnt > 64ULL)
+            cnt = 64ULL;
+        if (read(ctx, buckets_off + done * 4ULL, buf, cnt * 4ULL))
+            return -ENOEXEC;
+        for (uint64_t i = 0; i < cnt; i++) {
+            uint64_t b = buf[i];
+            if (b == 0)
+                continue;
+            if (b < symoffset || b >= ELF_PIE_MAX_RELA)
+                return -ENOEXEC;
+            if (b > max_sym)
+                max_sym = b;
+        }
+        done += cnt;
+    }
+
+    if (max_sym == 0) {
+        *out_nsyms = symoffset;
+        return 0;
+    }
+
+    uint64_t chain_rel = (max_sym - symoffset) * 4ULL;
+    uint64_t chain_start_sz = 0;
+    if (pie_add_ovf(prefix_sz, chain_rel, &chain_start_sz))
+        return -ENOEXEC;
+
+    uint64_t seg_off_in_load = gnu_hash_va - cov->p_vaddr;
+    if (seg_off_in_load + chain_start_sz >= cov->p_filesz)
+        return -ENOEXEC;
+
+    uint64_t rem_bytes = cov->p_filesz - (seg_off_in_load + chain_start_sz);
+    uint64_t max_walk = rem_bytes / 4ULL;
+    uint64_t cap_walk = ELF_PIE_MAX_RELA - max_sym;
+    if (max_walk > cap_walk)
+        max_walk = cap_walk;
+    if (max_walk == 0)
+        return -ENOEXEC;
+
+    uint64_t chain_off = base_off + chain_start_sz;
+    bool found_end = false;
+    uint64_t walked = 0;
+    while (walked < max_walk && !found_end) {
+        uint64_t cnt = max_walk - walked;
+        if (cnt > 64ULL)
+            cnt = 64ULL;
+        if (read(ctx, chain_off + walked * 4ULL, buf, cnt * 4ULL))
+            return -ENOEXEC;
+        for (uint64_t i = 0; i < cnt; i++) {
+            if (buf[i] & 1U) {
+                walked += i;
+                found_end = true;
+                break;
+            }
+        }
+        if (!found_end)
+            walked += cnt;
+    }
+    if (!found_end)
+        return -ENOEXEC;
+
+    uint64_t gnu_nsyms = max_sym + walked + 1ULL;
+    uint64_t total_sz = prefix_sz + (gnu_nsyms - symoffset) * 4ULL;
+    if (pie_find_load(phdrs, phnum, gnu_hash_va, total_sz, &cov, NULL) ||
+        (cov->p_flags & PF_W))
+        return -ENOEXEC;
+
+    *out_nsyms = gnu_nsyms;
+    return 0;
+}
+
 /* The kernel writes RELATIVE targets before ld.so runs, so the tables
  * ld.so will read must live in readable non-writable PT_LOADs.  The hash
- * extent comes from the SYSV hash header itself. */
+ * extent comes from DT_HASH and/or DT_GNU_HASH. */
 static int pie_tables_in_ro(const elf64_phdr_t *phdrs, uint16_t phnum,
                             const struct pie_dyn *d, elf_pie_read_fn read,
                             void *ctx)
 {
-    if (!(d->seen & DYN_HASH) || !(d->seen & DYN_SYMTAB) ||
-        d->hash_va == 0 || d->symtab_va == 0 || d->syment != 24)
+    if (!(d->seen & DYN_SYMTAB) || d->symtab_va == 0 || d->syment != 24)
+        return -ENOEXEC;
+    if (!(d->seen & (DYN_HASH | DYN_GNU_HASH)))
         return -ENOEXEC;
 
-    uint64_t hash_off = 0;
-    uint32_t hh[4];
-    if (pie_find_load(phdrs, phnum, d->hash_va, sizeof(hh), NULL, &hash_off) ||
-        read(ctx, hash_off, hh, sizeof(hh)))
-        return -ENOEXEC;
-
-    uint64_t nbucket = hh[0], nchain = hh[1];
-    if (nbucket == 0 || nchain == 0 || nbucket > ELF_PIE_MAX_RELA ||
-        nchain > ELF_PIE_MAX_RELA)
-        return -ENOEXEC;
-    uint64_t hash_sz = (2 + nbucket + nchain) * 4;   /* both <= 65536 */
-    uint64_t symtab_sz = nchain * d->syment;
-
+    uint64_t nsyms = 0;
     const elf64_phdr_t *cov = NULL;
-    if (pie_find_load(phdrs, phnum, d->hash_va, hash_sz, &cov, NULL) ||
-        (cov->p_flags & PF_W))
+
+    if (d->seen & DYN_HASH) {
+        if (d->hash_va == 0)
+            return -ENOEXEC;
+        uint64_t hash_off = 0;
+        uint32_t hh[2];
+        if (pie_find_load(phdrs, phnum, d->hash_va, sizeof(hh), NULL,
+                          &hash_off) ||
+            read(ctx, hash_off, hh, sizeof(hh)))
+            return -ENOEXEC;
+
+        uint64_t nbucket = hh[0], nchain = hh[1];
+        if (nbucket == 0 || nchain == 0 || nbucket > ELF_PIE_MAX_RELA ||
+            nchain > ELF_PIE_MAX_RELA)
+            return -ENOEXEC;
+        uint64_t hash_sz = (2ULL + nbucket + nchain) * 4ULL;
+        if (pie_find_load(phdrs, phnum, d->hash_va, hash_sz, &cov, NULL) ||
+            (cov->p_flags & PF_W))
+            return -ENOEXEC;
+        nsyms = nchain;
+    }
+
+    if (d->seen & DYN_GNU_HASH) {
+        uint64_t gnu_nsyms = 0;
+        if (pie_gnu_hash_in_ro(phdrs, phnum, d->gnu_hash_va, read, ctx,
+                               &gnu_nsyms))
+            return -ENOEXEC;
+        if (gnu_nsyms > nsyms)
+            nsyms = gnu_nsyms;
+    }
+
+    if (nsyms == 0)
         return -ENOEXEC;
+    uint64_t symtab_sz = nsyms * d->syment;
     if (pie_find_load(phdrs, phnum, d->symtab_va, symtab_sz, &cov, NULL) ||
         (cov->p_flags & PF_W))
         return -ENOEXEC;

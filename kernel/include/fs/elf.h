@@ -98,11 +98,13 @@ typedef struct {
 #define DT_RELAENT   9
 #define DT_STRSZ     10
 #define DT_SYMENT    11
+#define DT_RPATH     15
 #define DT_REL       17
 #define DT_DEBUG     21
 #define DT_TEXTREL   22
 #define DT_JMPREL    23
 #define DT_PLTREL    20
+#define DT_RUNPATH   29
 #define DT_FLAGS     30
 #define DT_RELR      36
 #define DT_FLAGS_1   0x6ffffffbLL

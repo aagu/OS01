@@ -2992,6 +2992,262 @@ TEST_FUNC(test_tls_missing_source_leaf)
 
 HOST_CASE(elf_load_4k, test_load_single_4k_text, NULL, test_load_single_4k_text, NULL);
 HOST_CASE(elf_load_4k, test_load_across_4k_boundary, NULL, test_load_across_4k_boundary, NULL);
+
+/* ── DYNLINK-M1 kernel elf_pie tests ────────────────────────── */
+
+static size_t build_pie_interp_gnuhash_image(bool with_sysv,
+                                             bool tables_in_ro,
+                                             uint64_t gnu_va_delta,
+                                             uint32_t nbuckets,
+                                             uint32_t symoffset,
+                                             uint32_t bloom_size,
+                                             uint32_t bloom_shift,
+                                             uint32_t bucket0,
+                                             uint32_t chain0)
+{
+    /* Build an interp_dyn image with a custom DT_GNU_HASH at 0x3000 (RO)
+     * or in RW segment, plus SYMTAB (at +0x80) and STRTAB (at +0x200). */
+    dyn_spec_t dyns[12];
+    size_t nd = 0;
+    uint64_t tab_base = tables_in_ro ? 0x3000ULL : 0x1600ULL;
+    uint64_t gnu_va = tab_base + gnu_va_delta;
+    uint64_t sym_va = tab_base + 0x80ULL;
+    uint64_t str_va = tab_base + 0x200ULL;
+
+    dyns[nd++] = (dyn_spec_t){ DT_FLAGS_1, DF_1_PIE };
+    dyns[nd++] = (dyn_spec_t){ DT_NEEDED, 0 };
+    dyns[nd++] = (dyn_spec_t){ DT_GNU_HASH, gnu_va };
+    if (!with_sysv) {
+        dyns[nd++] = (dyn_spec_t){ DT_SYMTAB, sym_va };
+        dyns[nd++] = (dyn_spec_t){ DT_SYMENT, 24 };
+        dyns[nd++] = (dyn_spec_t){ DT_STRTAB, str_va };
+        dyns[nd++] = (dyn_spec_t){ DT_STRSZ, 4 };
+    }
+
+    size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11,
+                                           dyns, nd, NULL, 0,
+                                           NULL, NULL, with_sysv, tables_in_ro);
+    /* Expand RO/RW segment to hold our custom tables at tab_base..+0x280 */
+    elf64_ehdr_t *e = (elf64_ehdr_t *)elf_buf;
+    elf64_phdr_t *ph = (elf64_phdr_t *)(elf_buf + e->e_phoff);
+    if (tables_in_ro) {
+        if (!with_sysv) {
+            /* Add PHDR[4] RO load at 0x3000 */
+            e->e_phnum = 5;
+            /* Shift PT_INTERP payload isn't needed if ph[0] covers it; instead
+             * reuse slot 4 safely by bumping ph[0].p_filesz if needed. */
+            ph[4].p_type = PT_LOAD;
+            ph[4].p_flags = PF_R;
+            ph[4].p_offset = 0x3000;
+            ph[4].p_vaddr = 0x3000;
+            ph[4].p_filesz = 0x300;
+            ph[4].p_memsz = 0x1000;
+            ph[4].p_align = 0x1000;
+            /* Move PT_INTERP string past ph[4] */
+            uint64_t new_interp_off = e->e_phoff + 5 * sizeof(elf64_phdr_t);
+            memcpy(elf_buf + new_interp_off, "/lib/ld.so", 11);
+            ph[3].p_offset = new_interp_off;
+            ph[3].p_vaddr = new_interp_off;
+            ph[0].p_filesz = new_interp_off + 11;
+        } else {
+            /* with_sysv already placed DT_HASH at 0x3000; put DT_GNU_HASH at 0x3100 */
+            gnu_va = 0x3100ULL + gnu_va_delta;
+            elf64_dyn_t *d = (elf64_dyn_t *)(elf_buf + ph[2].p_offset);
+            for (size_t i = 0; i < ph[2].p_filesz / sizeof(elf64_dyn_t); i++) {
+                if (d[i].d_tag == DT_GNU_HASH)
+                    d[i].d_val = gnu_va;
+            }
+            ph[4].p_filesz = 0x300;
+        }
+        if (sz < 0x3300)
+            sz = 0x3300;
+    } else {
+        ph[1].p_filesz = 0x900;
+        if (sz < 0x2000)
+            sz = 0x2000;
+    }
+
+    /* Populate DT_GNU_HASH header + 1 bloom word + 1 bucket + 1 chain */
+    uint32_t *gh = (uint32_t *)(elf_buf + gnu_va);
+    gh[0] = nbuckets;
+    gh[1] = symoffset;
+    gh[2] = bloom_size;
+    gh[3] = bloom_shift;
+    uint64_t b_off = 16ULL + (uint64_t)bloom_size * 8ULL;
+    if (gnu_va + b_off + 8ULL < ELF_MAX_BYTES) {
+        *(uint32_t *)(elf_buf + gnu_va + b_off) = bucket0;
+        *(uint32_t *)(elf_buf + gnu_va + b_off + (uint64_t)nbuckets * 4ULL) = chain0;
+    }
+    return sz;
+}
+
+TEST_FUNC(test_pie_interp_gnu_hash_only_accepted)
+{
+    install_interp_node();
+    size_t sz = build_pie_interp_gnuhash_image(false, true, 0, 1, 1, 1, 5, 1, 0x11);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    stubs_rng_push(true, 0ULL);
+    stubs_rng_push(true, 0xffffULL);
+    x86_elf_image_t img;
+    memset(&img, 0, sizeof(img));
+    assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
+    assert_true(img.has_interp);
+    teardown_fixture();
+}
+
+TEST_FUNC(test_pie_interp_gnu_hash_and_sysv_accepted)
+{
+    install_interp_node();
+    size_t sz = build_pie_interp_gnuhash_image(true, true, 0, 1, 1, 1, 5, 1, 0x11);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    stubs_rng_push(true, 0ULL);
+    stubs_rng_push(true, 0xffffULL);
+    x86_elf_image_t img;
+    memset(&img, 0, sizeof(img));
+    assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
+    assert_true(img.has_interp);
+    teardown_fixture();
+}
+
+TEST_FUNC(test_pie_interp_gnu_hash_malformed_rejected)
+{
+    install_interp_node();
+    x86_elf_image_t img;
+
+    /* 1. symoffset == 0 */
+    size_t sz = build_pie_interp_gnuhash_image(false, true, 0, 1, 0, 1, 5, 0, 1);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* 2. non-8-byte aligned gnu_hash_va */
+    sz = build_pie_interp_gnuhash_image(false, true, 4, 1, 1, 1, 5, 1, 0x11);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* 3. bloom_size not power of 2 */
+    sz = build_pie_interp_gnuhash_image(false, true, 0, 1, 1, 3, 5, 1, 0x11);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* 4. bucket < symoffset */
+    sz = build_pie_interp_gnuhash_image(false, true, 0, 1, 3, 1, 5, 2, 0x11);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* 5. unterminated chain */
+    sz = build_pie_interp_gnuhash_image(false, true, 0, 1, 1, 1, 5, 1, 0x10);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* 6. DT_GNU_HASH in RW segment */
+    sz = build_pie_interp_gnuhash_image(false, false, 0, 1, 1, 1, 5, 1, 0x11);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+}
+
+TEST_FUNC(test_pie_interp_rpath_runpath_policy)
+{
+    install_interp_node();
+    x86_elf_image_t img;
+
+    /* Accepted in interp_dyn */
+    dyn_spec_t dyns_ok[] = {
+        { DT_FLAGS_1, DF_1_PIE },
+        { DT_NEEDED, 0 },
+        { DT_RPATH, 0 },
+        { DT_RUNPATH, 0 },
+    };
+    size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns_ok, 4,
+                                           NULL, 0, NULL, NULL, true, true);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    stubs_rng_push(true, 0ULL);
+    stubs_rng_push(true, 0xffffULL);
+    memset(&img, 0, sizeof(img));
+    assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* Duplicate DT_RUNPATH rejected */
+    dyn_spec_t dyns_dup[] = {
+        { DT_FLAGS_1, DF_1_PIE },
+        { DT_NEEDED, 0 },
+        { DT_RUNPATH, 0 },
+        { DT_RUNPATH, 0 },
+    };
+    sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns_dup, 4,
+                                    NULL, 0, NULL, NULL, true, true);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* Static-PIE (no PT_INTERP) rejects DT_RUNPATH */
+    sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns_ok, 4,
+                                    NULL, 0, NULL, NULL, true, true);
+    elf64_ehdr_t *e = (elf64_ehdr_t *)elf_buf;
+    elf64_phdr_t *ph = (elf64_phdr_t *)(elf_buf + e->e_phoff);
+    ph[3].p_type = PT_NULL; /* drop PT_INTERP */
+    setup_fixture(sz, 0x100000ULL);
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+}
+
+TEST_FUNC(test_pie_interp_needed_64_accepted_65_rejected)
+{
+    install_interp_node();
+    x86_elf_image_t img;
+
+    /* 64 DT_NEEDED entries accepted (proves ELF_PIE_MAX_NEEDED=64 & X86_ELF_PIE_MAX_DYN=256) */
+    dyn_spec_t dyns64[65];
+    dyns64[0] = (dyn_spec_t){ DT_FLAGS_1, DF_1_PIE };
+    for (int i = 0; i < 64; i++)
+        dyns64[1 + i] = (dyn_spec_t){ DT_NEEDED, 0 };
+    size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns64, 65,
+                                           NULL, 0, NULL, NULL, true, true);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    stubs_rng_push(true, 0ULL);
+    stubs_rng_push(true, 0xffffULL);
+    memset(&img, 0, sizeof(img));
+    assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* 65 DT_NEEDED entries rejected */
+    dyn_spec_t dyns65[66];
+    dyns65[0] = (dyn_spec_t){ DT_FLAGS_1, DF_1_PIE };
+    for (int i = 0; i < 65; i++)
+        dyns65[1 + i] = (dyn_spec_t){ DT_NEEDED, 0 };
+    sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns65, 66,
+                                    NULL, 0, NULL, NULL, true, true);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    memset(&img, 0, sizeof(img));
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+}
+
 HOST_CASE(elf_load_4k, test_load_across_2m_boundary, NULL, test_load_across_2m_boundary, NULL);
 HOST_CASE(elf_load_4k, test_load_bss_preserves_zero, NULL, test_load_bss_preserves_zero, NULL);
 HOST_CASE(elf_load_4k, test_load_adjacent_segments_share_page_rw_first, NULL, test_load_adjacent_segments_share_page_rw_first, NULL);
@@ -3051,5 +3307,11 @@ HOST_CASE(elf_load_4k, test_tls_absent_fs_base_zero, NULL, test_tls_absent_fs_ba
 HOST_CASE(elf_load_4k, test_tls_rollback_injections, NULL, test_tls_rollback_injections, NULL);
 HOST_CASE(elf_load_4k, test_tls_target_collisions, NULL, test_tls_target_collisions, NULL);
 HOST_CASE(elf_load_4k, test_tls_missing_source_leaf, NULL, test_tls_missing_source_leaf, NULL);
+
+HOST_CASE(elf_load_4k, test_pie_interp_gnu_hash_only_accepted, NULL, test_pie_interp_gnu_hash_only_accepted, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_gnu_hash_and_sysv_accepted, NULL, test_pie_interp_gnu_hash_and_sysv_accepted, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_gnu_hash_malformed_rejected, NULL, test_pie_interp_gnu_hash_malformed_rejected, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_rpath_runpath_policy, NULL, test_pie_interp_rpath_runpath_policy, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_needed_64_accepted_65_rejected, NULL, test_pie_interp_needed_64_accepted_65_rejected, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

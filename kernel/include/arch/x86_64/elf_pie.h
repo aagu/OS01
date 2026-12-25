@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define X86_ELF_PIE_MAX_PHDRS  128U
-#define X86_ELF_PIE_MAX_DYN    64U
+#define X86_ELF_PIE_MAX_DYN    256U
 #define X86_ELF_PIE_MAX_RELA   65536U
 #define X86_ELF_PIE_RELA_CHUNK 256U
 
