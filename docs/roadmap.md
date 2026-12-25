@@ -17,6 +17,7 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 7 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（curl）** | [curl 移植](#curl-移植) | 5 | `CURL-2`–`CURL-6`（`CURL-1` 已闭环），双架构 HTTP/HTTPS 客户端 |
+| **专题（动态链接）** | [动态链接器演进](#动态链接器演进dynlink-m1--m4) | 4 | `DYNLINK-M1`–`M4`，双架构现代动态链接能力（搜索路径/`DT_GNU_HASH`/构造析构/`dlopen`/共享库 TLS） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 6 | `os01_pledge` v1 待完整 QEMU 闭环 + 5 项新增架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议**；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（工作台与窗口协议演进，`OSREF-2`）**；其余方向按需承接，原有 P2–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
@@ -83,13 +84,32 @@
 
 | 项 | 剩余范围 |
 |----|----------|
-| 动态链接器 | **剩余**：① dlopen/dlsym ② GNU hash（库侧严格拒绝）③ `.so` 内 TLS ④ lazy PLT（当前 eager）⑤ 解释器 ABI 裁决——GNU-note 主镜像 + PT_INTERP 维持 exec 两入口 `-ENOEXEC`，打开前须先裁决「解释器任务级 ABI 分流」 |
+| [动态链接器](#动态链接器演进dynlink-m1--m4) | **4 Milestone 规划已定（`DYNLINK-M1`–`M4`）**：覆盖相对 `DT_NEEDED`/搜索路径/`DT_GNU_HASH`/解除 8 库上限（M1）、重定位扩展/`PT_GNU_RELRO`/`DT_INIT_ARRAY`/`DT_FINI_ARRAY`（M2）、`dlopen`/`dlsym`/`dlclose`（M3）、双架构共享库 TLS 与 `os01_tcb_t` 统一（M4）。另余解释器 ABI 裁决（GNU-note 主镜像 + `PT_INTERP` 维持 `-ENOEXEC`） |
 | rt_sigaction | 现代信号语义（SA_RESTART / si_value / 实时信号）——**载体已有**（`sys_native_signal` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**但三项语义 0/3**：内核仍无原生 `SYS_sigaction`，兼容层只转发到 `SYS_signal`，`SA_RESTART` 全树零消费、无 `si_value`、无实时信号（`NSIG 32`） |
 | FIFO 命名管道 | `S_IFIFO` 语义 + mkfifo（当前仅有 pipe 的合成 stat，无 mkfifo） |
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符（控制终端与前台进程组语义已具备，无需重做） |
 | HTTPS/TLS | aarch64 网络套件的 HTTPS 用例仍待接入。curl 的 TLS 后端、证书校验和镜像验收见 [curl 移植](#curl-移植) 的 `CURL-5`、`CURL-6`。 |
 | AF_UNIX/socketpair | **剩余**：抽象地址、数据报（`SOCK_DGRAM`）待后续按需补齐 |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决。**相邻但不覆盖本项**：OS01 原生包管理路线 `ospkg`（static-PIE 客户端）已闭环，但走自有索引与包格式，**不等价于** apk 仓库兼容 |
+
+## 动态链接器演进（DYNLINK-M1 ~ M4）
+
+在已完成双架构基础动态链接（T1–T4：`PT_INTERP`、`/lib/ld.so`、`/lib/libc.so`、`MAP_PRIVATE` file-backed 装库）之上，按 4 个垂直 Milestone 补齐现代 ELF 动态链接能力。每阶段均独立完成「Spec/Plan 评审 → 双架构实现（`x86_64-clang` + `aarch64-clang`）→ `hosttests` + 双架构 QEMU `systest` 闭环」。
+
+**已拍板的跨阶段架构决策（跨会话保持一致）**：
+- **常驻运行时契约**：`ld.so` 通过内部回调表 `os01_rtld_ops` 在启动期注册给 `libc.so`（静态 PIE 进程下为 `NULL`、零额外开销），同时 `ld.so` 自身作为受保护只读符号源导出 `__tls_get_addr` 等运行期符号；并发保护由 `ld.so` 内轻量原子 + `SYS_futex` 递归锁承担。
+- **兼容性与路径策略**：仓内既有 `/lib/*.so` 的绝对路径 `SONAME` / `DT_NEEDED` 保持兼容不变；相对 `DT_NEEDED` 按 `DT_RPATH`（无 `DT_RUNPATH` 时）→ `LD_LIBRARY_PATH`（`AT_SECURE != 0` 时忽略）→ `DT_RUNPATH` → `/lib:/usr/lib` 搜索，支持 `$ORIGIN` 展开，并通过 `(st_dev, st_ino)` + `DT_SONAME` 双重去重。
+- **哈希与容量**：完整支持 `DT_GNU_HASH`（含 P1 有界校验与禁写区推导）与 SYSV `DT_HASH`；DSO 表改用按页 `mmap` 动态扩容，安全封顶 **256 个 DSO**、单镜像 `DT_NEEDED` 上限 **64**（内核 `ELF_PIE_MAX_NEEDED` 同步调整）。
+- **重定位、RELRO 与析构**：M2 顺手支持 `PT_GNU_RELRO`（解除强制 `-z norelro`）并宽容忽略版本表标签（`DT_VERSYM`/`DT_VERNEED`/`DT_VERNEEDNUM`），同步在 `libc` 补齐 `__cxa_atexit` / `__cxa_finalize` 以衔接 M3 `dlclose`。
+- **`dlopen` 策略**：`RTLD_LAZY` 采纳 **Eager 策略**（接受标志并按 `RTLD_NOW` 立即绑定，同 musl / OpenBSD，免双架构懒绑定 PLT 汇编且兼容 Full RELRO）；`dl*` 符号直接合入 `libc.so`，sysroot 提供空 `libdl.a` 桩兼容 `-ldl`。
+- **TLS 归属与架构 ABI**：带 `PT_INTERP` 的动态程序统一由 `ld.so` 负责全部 `PT_TLS`（含主镜像）并与 `os01_tcb_t` 合并布局（x86_64 Variant II / AArch64 Variant I），内核仅保留无 `PT_INTERP` static-PIE 的静态 TLS 路径；AArch64 一并支持 Clang 默认生成的 `R_AARCH64_TLSDESC`。
+
+| 编号 | 垂直切片范围 | 前置 | 独立验收标准 |
+|------|--------------|------|--------------|
+| **DYNLINK-M1** | 相对 `DT_NEEDED` 搜索路径（`RPATH`/`LD_LIBRARY_PATH`/`RUNPATH`/`/lib:/usr/lib` + `$ORIGIN`）、`(dev, ino)` + `SONAME` 去重、完整 `DT_GNU_HASH`（含 P1 有界校验与内核 `elf_pie.c` 对齐）、按页 `mmap` 动态表解除 8 库上限（封顶 256 DSO / 64 `DT_NEEDED`） | T1–T4 ✅ | `test_ldso_units` 与 `test_elf_load_4k` 覆盖 `DT_GNU_HASH` 正常/畸形边界、搜索优先级、`$ORIGIN`、`AT_SECURE` 与超 8 库容量；双架构 QEMU `systest` 跑通加载 >8 个共享库（含 GNU-hash-only、`both`、相对 `soname`、`RUNPATH`/`LD_LIBRARY_PATH` 与去重）且既有 T1–T3 回归全绿 |
+| **DYNLINK-M2** | 重定位补齐（共享库 `ABS64` 含非零 addend、`COPY`、弱未定义符号、`IRELATIVE`、`PT_GNU_RELRO`）、动态标签白名单扩展（含 `DT_INIT`/`DT_FINI`/`DT_INIT_ARRAY`/`DT_FINI_ARRAY`/`DT_PREINIT_ARRAY` 与版本标签宽容）、`os01_rtld_ops` 常驻契约、`__cxa_atexit`/`__cxa_finalize` 与拓扑序构造/逆序析构 | `DYNLINK-M1` | `hosttests` 与双架构 QEMU `systest` 验证多层依赖库构造/析构严格顺序、弱未定义符号解析为 0、`COPY`/非零 addend `ABS64`/`IRELATIVE`、RELRO 只读保护与 `exit()`/`_exit()` 行为差异全绿 |
+| **DYNLINK-M3** | `<dlfcn.h>`（合入 `libc.so` + 空 `libdl.a` 桩）、`dlopen`/`dlsym`/`dlclose`/`dlerror`、`RTLD_LAZY`（Eager）/`RTLD_NOW`/`RTLD_LOCAL`/`RTLD_GLOBAL`/`RTLD_DEFAULT`/`RTLD_NEXT`、非致命失败回滚、引用计数卸载与 `ld.so` futex 递归锁 | `DYNLINK-M2` | `audit_libc_api`、`hosttests` 与双架构 QEMU `systest` 覆盖插件加载/符号隔离（`LOCAL` vs `GLOBAL`）、`RTLD_NEXT`、缺库/缺符号失败回滚与 `dlerror`、卸载跑析构并支持重加载、多线程并发 `dlopen`/`dlsym` 全绿 |
+| **DYNLINK-M4** | 统一 `os01_tcb_t` 与双架构 TLS ABI（x86_64 Variant II / AArch64 Variant I）、动态程序 `PT_TLS` 交接给 `ld.so`、静态 TLS + surplus 与每线程 DTV、TLS 重定位（`DTPMOD`/`DTPOFF`/`TPOFF` + AArch64 `R_AARCH64_TLSDESC`）、`__tls_get_addr` 与 `pthread_create`/退出回收联调 | `DYNLINK-M3` | `hosttests` 与双架构 QEMU `systest` 验证主程序 + 启动期 `.so` + `dlopen` `.so` 在多线程并发读写 `__thread` 变量（含 `.tdata`/`.tbss` 与对齐要求）及线程退出 DTV 回收全绿 |
 
 ## curl 移植
 
