@@ -16,6 +16,10 @@ import time
 from pathlib import Path
 from typing import Callable
 
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb
 from qemutests.boot_suite import file_sha256, write_suite_report
 from qemutests.curl_dns_service import DnsService, Network
