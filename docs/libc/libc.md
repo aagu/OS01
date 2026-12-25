@@ -197,7 +197,7 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 | 9 | **`scandir()` 的比较器转型** | 把 `int(*)(const struct dirent **, const struct dirent **)` 转型成 `qsort` 要求的 `int(*)(const void *, const void *)` 是 C 的 UB；本平台 ABI 下实测正确（glibc 内部是同一套写法）。 |
 | 10 | **`long double` 是 x87 80 位** | `strtold` 保留 double 之外的位（guest 里 `0.1L != (long double)0.1`）。 |
 | 11 | **整数转换越界答饱和值 + ERANGE** | `strtol`/`strtoll` 等越界时饱和到目标边界并置 `errno = ERANGE`（POSIX 要求）。 |
-| 12 | **`pthread` 进阶同步原语未补齐** | `pthread` v1 已在双架构闭环（`libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`exit`/`self`/`equal`、`pthread_attr_*`、`pthread_mutex_*` 含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`、`pthread_cond_*`、`pthread_once` 与 TSD `pthread_key_*`，底层统一复用 `libc/include/pthread/futex_lock.h` 与 `libc_arch/tls.h`）。**剩余缺口**：`pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`、POSIX 信号量（`sem_*`）。 |
+| 12 | **`pthread` 与信号量覆盖范围** | 双架构已闭环 `pthread_create`/`join`/`detach`/`exit`/`self`/`equal`、`pthread_attr_*`、`pthread_mutex_*`（`NORMAL`/`RECURSIVE`/`ERRORCHECK`）、`pthread_cond_*`、`pthread_once`、TSD `pthread_key_*`、`pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`（经 `libc/unistd/fork.c` 在 `SYS_fork` 前后按 LIFO prepare / FIFO parent & child 执行）以及无名 POSIX 信号量（`<semaphore.h>`：`sem_init`/`destroy`/`wait`/`trywait`/`timedwait`/`post`/`getvalue`）。**未实现**：命名信号量（`sem_open`/`sem_close`/`sem_unlink`）、线程取消（`pthread_cancel`）。 |
 | 13 | **`fnmatch` 只消费 `FNM_NOESCAPE`** | `fnmatch` 已实现（`*` / `?` / `[]`），但 `libc/string/fnmatch.c:12` 的 `(void)flags;` 注释明说「most flags not supported」，**实际只有 `FNM_NOESCAPE` 被消费**（消费点在 `:55` 的 `*p == '\\' && !(flags & FNM_NOESCAPE)`），其余 flags 全忽略。 |
 
 > 与 syscall 侧的对应缺口（`rt_sigaction`、`clone`/`SYS_clone`、FIFO `mkfifo`、

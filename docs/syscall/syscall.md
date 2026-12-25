@@ -337,7 +337,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| **clone / pthread** | **原生 1:1 线程 + `pthread` v1 已闭环（2026-12-16）**：内核提供 `SYS_thread_create`(93) / `SYS_gettid`(94) / `SYS_thread_exit`(95) / `SYS_sched_yield`(96) / `SYS_tgkill`(97) 与 `FUTEX_WAIT_TIMEOUT`，用户态 `libc/include/pthread.h` 提供 `pthread_create`/`join`/`detach`/`mutex`（含 `NORMAL`/`RECURSIVE`/`ERRORCHECK`）/`cond`/`once`/TSD；`kernel/include/uapi/syscall.h` 仍**无 `SYS_clone`**（Linux nr 56 兼容表直接映射到 `SYS_fork`） | Linux 兼容 `SYS_clone`、`pthread_rwlock_*` / `pthread_barrier_*` / `pthread_atfork` / 信号量 |
+| **clone / pthread** | ✅ 已闭环：原生 1:1 线程（`SYS_thread_create`(93) / `SYS_gettid`(94) / `SYS_thread_exit`(95) / `SYS_sched_yield`(96) / `SYS_tgkill`(97) + `FUTEX_WAIT_TIMEOUT`）；Linux 兼容 `SYS_clone`(nr 56) 同时支持 fork 等价模式与线程模式（`CLONE_VM\|CLONE_FILES\|CLONE_SIGHAND\|CLONE_THREAD` 及 `CLONE_FS`/`CLONE_SYSVSEM`/`CLONE_SETTLS`/`CLONE_PARENT_SETTID`/`CLONE_CHILD_SETTID`/`CLONE_CHILD_CLEARTID`/`CLONE_DETACHED`，经 `sched_clone_thread()` 复制父帧并切到 `child_stack`）；用户态补齐 `pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`（经 `libc/unistd/fork.c` 调度）与无名 POSIX 信号量（`<semaphore.h>` / `sem_*`） | —（命名信号量与非线程 `CLONE_*` 组合按需扩展） |
 | **FIFO 命名管道** | 仅有 pipe 的**合成 stat** `S_IFIFO`（`kernel/syscall/sys_fs.c:670`，PTY 分支 `:668`）；**无 mkfifo**（`kernel/`、`libc/`、`user/` 零命中） | `S_IFIFO` 真实语义 + `mkfifo` syscall |
 
 ### 文件系统接口缺口

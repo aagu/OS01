@@ -56,6 +56,38 @@ typedef unsigned int pthread_key_t;
 
 #define PTHREAD_CANCELED ((void *)-1)
 
+#define PTHREAD_PROCESS_PRIVATE 0
+#define PTHREAD_PROCESS_SHARED  1
+
+typedef struct {
+    int lock;
+    int readers;
+    int writer;
+    int wait_writers;
+    int wait_readers;
+    int wake_r;
+    int wake_w;
+} pthread_rwlock_t;
+
+typedef struct {
+    int pshared;
+} pthread_rwlockattr_t;
+
+#define PTHREAD_RWLOCK_INITIALIZER { 0, 0, 0, 0, 0, 0, 0 }
+
+typedef struct {
+    unsigned int count;
+    unsigned int waiting;
+    int          phase;
+    int          lock;
+} pthread_barrier_t;
+
+typedef struct {
+    int pshared;
+} pthread_barrierattr_t;
+
+#define PTHREAD_BARRIER_SERIAL_THREAD (-1)
+
 /* Thread lifecycle */
 int       pthread_create(pthread_t *thread, const pthread_attr_t *attr,
                          void *(*start_routine)(void *), void *arg);
@@ -103,6 +135,33 @@ int   pthread_key_create(pthread_key_t *key, void (*destructor)(void *));
 int   pthread_key_delete(pthread_key_t key);
 void *pthread_getspecific(pthread_key_t key);
 int   pthread_setspecific(pthread_key_t key, const void *value);
+
+/* Read-write locks */
+int pthread_rwlock_init(pthread_rwlock_t *rwlock, const pthread_rwlockattr_t *attr);
+int pthread_rwlock_destroy(pthread_rwlock_t *rwlock);
+int pthread_rwlock_rdlock(pthread_rwlock_t *rwlock);
+int pthread_rwlock_tryrdlock(pthread_rwlock_t *rwlock);
+int pthread_rwlock_wrlock(pthread_rwlock_t *rwlock);
+int pthread_rwlock_trywrlock(pthread_rwlock_t *rwlock);
+int pthread_rwlock_unlock(pthread_rwlock_t *rwlock);
+int pthread_rwlockattr_init(pthread_rwlockattr_t *attr);
+int pthread_rwlockattr_destroy(pthread_rwlockattr_t *attr);
+int pthread_rwlockattr_getpshared(const pthread_rwlockattr_t *attr, int *pshared);
+int pthread_rwlockattr_setpshared(pthread_rwlockattr_t *attr, int pshared);
+
+/* Barriers */
+int pthread_barrier_init(pthread_barrier_t *barrier,
+                         const pthread_barrierattr_t *attr,
+                         unsigned int count);
+int pthread_barrier_destroy(pthread_barrier_t *barrier);
+int pthread_barrier_wait(pthread_barrier_t *barrier);
+int pthread_barrierattr_init(pthread_barrierattr_t *attr);
+int pthread_barrierattr_destroy(pthread_barrierattr_t *attr);
+int pthread_barrierattr_getpshared(const pthread_barrierattr_t *attr, int *pshared);
+int pthread_barrierattr_setpshared(pthread_barrierattr_t *attr, int pshared);
+
+/* Fork handlers */
+int pthread_atfork(void (*prepare)(void), void (*parent)(void), void (*child)(void));
 
 #ifdef __cplusplus
 }

@@ -34,18 +34,28 @@ int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,
 
     pt_regs_t *child_regs =
         (pt_regs_t *)((uint64_t)tsk + STACK_SIZE - sizeof(pt_regs_t));
-    memset(child_regs, 0, sizeof(*child_regs));
-    child_regs->cs     = USER_CS;
-    child_regs->ss     = USER_DS;
-    child_regs->ds     = USER_DS;
-    child_regs->es     = USER_DS;
-    child_regs->rflags = (1ULL << 9); /* IF = 1 */
-    child_regs->rip    = args->entry;
-    child_regs->rsp    = args->stack_top;
-    child_regs->rdi    = args->arg;
+    if (args->entry == 0) {
+        if (!arch_frame)
+            return -EINVAL;
+        memcpy(child_regs, arch_frame, sizeof(*child_regs));
+        child_regs->rsp = args->stack_top;
+        child_regs->rax = 0;
+    } else {
+        memset(child_regs, 0, sizeof(*child_regs));
+        child_regs->cs     = USER_CS;
+        child_regs->ss     = USER_DS;
+        child_regs->ds     = USER_DS;
+        child_regs->es     = USER_DS;
+        child_regs->rflags = (1ULL << 9); /* IF = 1 */
+        child_regs->rip    = args->entry;
+        child_regs->rsp    = args->stack_top;
+        child_regs->rdi    = args->arg;
+    }
 
     tsk->thread->rsp0    = (uint64_t)tsk + STACK_SIZE;
-    tsk->thread->fs_base = args->tls_base;
+    tsk->thread->fs_base = (args->entry == 0 && !(args->flags & 1ULL))
+                         ? parent->thread->fs_base
+                         : args->tls_base;
     tsk->thread->gs      = KERNEL_DS;
     arch_task_prepare_user_entry(tsk, child_regs);
     return 0;

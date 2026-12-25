@@ -18,6 +18,7 @@
 #include <uapi/syscall.h>
 #include <uapi/resource.h>
 #include <uapi/futex.h>
+#include <uapi/thread.h>
 #include <config/limits.h>
 #include <sched/task.h>
 #include <sched/resource.h>
@@ -79,6 +80,28 @@ int64_t sys_native_gettid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; retur
 int64_t sys_native_thread_exit(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_sched_yield(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_tgkill(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+
+static int clone_stub_calls;
+static struct os01_thread_create_args clone_stub_args;
+static int *clone_stub_ptid;
+static int *clone_stub_ctid;
+static bool clone_stub_set_tls;
+static int64_t clone_stub_ret = 999;
+
+int64_t sched_clone_thread(const struct os01_thread_create_args *args,
+                           void *arch_frame,
+                           int *parent_tid_ptr,
+                           int *child_tid_ptr,
+                           bool set_tls)
+{
+    (void)arch_frame;
+    clone_stub_calls++;
+    clone_stub_args = *args;
+    clone_stub_ptid = parent_tid_ptr;
+    clone_stub_ctid = child_tid_ptr;
+    clone_stub_set_tls = set_tls;
+    return clone_stub_ret;
+}
 
 struct test_linux_utsname {
     char sysname[65];
@@ -341,13 +364,66 @@ static int run_compat_linux_dispatch(void)
         printf("FAIL: clone with CLONE_VM must return -ENOSYS\n");
         return 1;
     }
-    /* Non-zero child_stack must be rejected with -ENOSYS */
+    /* Non-zero child_stack without thread flags must be rejected with -ENOSYS */
     ctx = (syscall_ctx_t){
         .nr = 56,
         .args = { 17, 0x700000, 0, 0, 0, 0 },
     };
     if (compat_linux_dispatch(&ctx) != -ENOSYS) {
         printf("FAIL: clone with non-zero child_stack must return -ENOSYS\n");
+        return 1;
+    }
+    /* Full thread-creation clone must invoke sched_clone_thread with args */
+    int fake_ptid = 0, fake_ctid = 0;
+    const uint64_t thread_flags = 0x00000100ULL | /* CLONE_VM */
+                                  0x00000400ULL | /* CLONE_FILES */
+                                  0x00000800ULL | /* CLONE_SIGHAND */
+                                  0x00010000ULL | /* CLONE_THREAD */
+                                  0x00080000ULL | /* CLONE_SETTLS */
+                                  0x00100000ULL | /* CLONE_PARENT_SETTID */
+                                  0x00200000ULL | /* CLONE_CHILD_CLEARTID */
+                                  0x01000000ULL;  /* CLONE_CHILD_SETTID */
+    clone_stub_calls = 0;
+    ctx = (syscall_ctx_t){
+        .nr = 56,
+        .args = {
+            thread_flags,
+            0x700000ULL,
+            (uint64_t)(uintptr_t)&fake_ptid,
+            (uint64_t)(uintptr_t)&fake_ctid,
+            0x800010ULL,
+            0
+        },
+    };
+    if (compat_linux_dispatch(&ctx) != 999 ||
+        clone_stub_calls != 1 ||
+        clone_stub_args.stack_top != 0x700000ULL ||
+        clone_stub_args.tls_base != 0x800010ULL ||
+        clone_stub_args.clear_child_tid != (uint64_t)(uintptr_t)&fake_ctid ||
+        clone_stub_ptid != &fake_ptid ||
+        clone_stub_ctid != &fake_ctid ||
+        !clone_stub_set_tls) {
+        printf("FAIL: thread clone did not forward arguments to sched_clone_thread\n");
+        return 1;
+    }
+    /* Unaligned child_stack must return -EINVAL */
+    ctx.args[1] = 0x700008ULL;
+    if (compat_linux_dispatch(&ctx) != -EINVAL) {
+        printf("FAIL: thread clone with unaligned stack must return -EINVAL\n");
+        return 1;
+    }
+    /* CLONE_PARENT_SETTID with NULL pointer must return -EFAULT */
+    ctx.args[1] = 0x700000ULL;
+    ctx.args[2] = 0;
+    if (compat_linux_dispatch(&ctx) != -EFAULT) {
+        printf("FAIL: thread clone with NULL parent_tid must return -EFAULT\n");
+        return 1;
+    }
+    /* CLONE_VFORK (0x4000) must be rejected with -ENOSYS */
+    ctx.args[0] = thread_flags | 0x4000ULL;
+    ctx.args[2] = (uint64_t)(uintptr_t)&fake_ptid;
+    if (compat_linux_dispatch(&ctx) != -ENOSYS) {
+        printf("FAIL: thread clone with CLONE_VFORK must return -ENOSYS\n");
         return 1;
     }
 

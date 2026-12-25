@@ -204,11 +204,8 @@ static inline int64_t exec(const char *path, char *const argv[], char *const env
     return syscall(SYS_exec, (uint64_t)path, (uint64_t)argv, (uint64_t)envp);
 }
 
-static inline int64_t fork(void)
-{
-    return syscall(SYS_fork, 0, 0, 0);
-}
-
+// NOTE: fork() lives in <unistd.h> (libc/unistd/fork.c) so pthread_atfork()
+// handlers run around SYS_fork.
 // NOTE: exit() lives in <stdlib.h>, not here. <stdlib.h> declares the
 // POSIX exit(3) which routes through atexit handlers before the SYS_exit
 // syscall; a raw syscall-only wrapper in this header would shadow that

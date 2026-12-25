@@ -36,6 +36,8 @@ int arch_thread_prepare_child(task_t *tsk, task_t *parent, void *arch_frame,
     (void)arch_frame;
     if (!tsk || !parent || !args || !aarch64_user_task_is_user(parent))
         return -EINVAL;
+    if (args->entry == 0)
+        return -ENOSYS;
 
     struct aarch64_user_task *parent_owner = parent->thread->user_task;
     if (!parent_owner || !parent_owner->image)

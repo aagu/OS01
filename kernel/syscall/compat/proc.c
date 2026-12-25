@@ -5,6 +5,8 @@
 #include <uapi/futex.h>
 #include <sched/task.h>
 #include <sched/resource.h>
+#include <sched/thread.h>
+#include <uapi/thread.h>
 #include <memory/uaccess.h>
 #include <errno.h>
 #include <string.h>
@@ -36,14 +38,71 @@ int64_t compat_sys_rt_sigaction(syscall_ctx_t *ctx)
     return syscall_dispatch(ctx);
 }
 
+#define LINUX_CLONE_VM              0x00000100ULL
+#define LINUX_CLONE_FS              0x00000200ULL
+#define LINUX_CLONE_FILES           0x00000400ULL
+#define LINUX_CLONE_SIGHAND         0x00000800ULL
+#define LINUX_CLONE_THREAD          0x00010000ULL
+#define LINUX_CLONE_SYSVSEM         0x00040000ULL
+#define LINUX_CLONE_SETTLS          0x00080000ULL
+#define LINUX_CLONE_PARENT_SETTID   0x00100000ULL
+#define LINUX_CLONE_CHILD_CLEARTID  0x00200000ULL
+#define LINUX_CLONE_DETACHED        0x00400000ULL
+#define LINUX_CLONE_CHILD_SETTID    0x01000000ULL
+
+#define LINUX_CLONE_THREAD_REQ (LINUX_CLONE_VM | LINUX_CLONE_FILES | \
+                                LINUX_CLONE_SIGHAND | LINUX_CLONE_THREAD)
+#define LINUX_CLONE_THREAD_OPT (LINUX_CLONE_FS | LINUX_CLONE_SYSVSEM | \
+                                LINUX_CLONE_SETTLS | LINUX_CLONE_PARENT_SETTID | \
+                                LINUX_CLONE_CHILD_CLEARTID | LINUX_CLONE_DETACHED | \
+                                LINUX_CLONE_CHILD_SETTID | 0xFFULL)
+
 int64_t compat_sys_clone(syscall_ctx_t *ctx)
 {
-    /* Only allow fork-equivalent clone(exit_signal, child_stack=0, ...) */
-    if ((ctx->args[0] & ~(uint64_t)0xFF) != 0 || ctx->args[1] != 0)
+    uint64_t flags       = ctx->args[0];
+    uint64_t child_stack = ctx->args[1];
+    uint64_t parent_tid  = ctx->args[2];
+    uint64_t child_tid   = ctx->args[3];
+    uint64_t tls         = ctx->args[4];
+
+    /* Fork-equivalent clone(exit_signal, child_stack=0, ...) */
+    if ((flags & ~(uint64_t)0xFF) == 0 && child_stack == 0) {
+        ctx->nr = SYS_fork;
+        return syscall_dispatch(ctx);
+    }
+
+    /* Thread-creation clone (CLONE_VM|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD) */
+    if ((flags & LINUX_CLONE_THREAD_REQ) != LINUX_CLONE_THREAD_REQ ||
+        (flags & ~(LINUX_CLONE_THREAD_REQ | LINUX_CLONE_THREAD_OPT)) != 0)
         return -ENOSYS;
 
-    ctx->nr = SYS_fork;
-    return syscall_dispatch(ctx);
+    if (child_stack == 0 || (child_stack & 0xFULL) != 0)
+        return -EINVAL;
+
+    int *ptid_ptr = NULL;
+    int *ctid_ptr = NULL;
+    if (flags & LINUX_CLONE_PARENT_SETTID) {
+        if (!syscall_check_user_range(parent_tid, sizeof(int), true))
+            return -EFAULT;
+        ptid_ptr = (int *)(uintptr_t)parent_tid;
+    }
+    if (flags & (LINUX_CLONE_CHILD_SETTID | LINUX_CLONE_CHILD_CLEARTID)) {
+        if (!syscall_check_user_range(child_tid, sizeof(int), true))
+            return -EFAULT;
+        if (flags & LINUX_CLONE_CHILD_SETTID)
+            ctid_ptr = (int *)(uintptr_t)child_tid;
+    }
+
+    struct os01_thread_create_args args = {
+        .entry           = 0,
+        .stack_top       = child_stack,
+        .arg             = 0,
+        .tls_base        = (flags & LINUX_CLONE_SETTLS) ? tls : 0,
+        .clear_child_tid = (flags & LINUX_CLONE_CHILD_CLEARTID) ? child_tid : 0,
+        .flags           = 0,
+    };
+    return sched_clone_thread(&args, ctx->arch_frame, ptid_ptr, ctid_ptr,
+                              (flags & LINUX_CLONE_SETTLS) != 0);
 }
 
 int64_t compat_sys_wait4(syscall_ctx_t *ctx)
