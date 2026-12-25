@@ -89,9 +89,10 @@ class FakeQmp:
         self.content = content
         self.dumps = []
 
-    def execute(self, cmd, **kwargs):
+    def execute(self, cmd, arguments=None, **kwargs):
         if cmd == "screendump":
-            filename = kwargs["filename"]
+            args = arguments if isinstance(arguments, dict) else kwargs
+            filename = args["filename"]
             tag = os.path.basename(filename)
             if "batch" in tag:
                 fn = verify.expected_after_batch
@@ -130,27 +131,52 @@ class FakeQmp:
         pass
 
 
+class FakeSession:
+    """Minimal MachineSession stand-in for fb_pixel_verify.main()."""
+
+    def __init__(self, profile, *, run_dir, timeout_s=120.0, qmp=None):
+        self.profile = profile
+        self.run_dir = pathlib.Path(run_dir)
+        self.timeout_s = timeout_s
+        self.argv = ["qemu-system-x86_64"]
+        self.serial_log = self.run_dir / "serial.log"
+        self.testchan_log = self.run_dir / "testchan.log"
+        self.forensics_json = self.run_dir / "forensics.json"
+        self.text = ""
+        self.qmp = qmp
+        self.proc = FakeProc()
+
+    def build_command(self):
+        return list(self.argv)
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def close(self):
+        pass
+
+
 class DimensionGateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="fb-pixel-dim-")
         self._argv = sys.argv
-        self._popen = verify.subprocess.Popen
-        self._wait_for = verify.wait_for
-        self._qmp = verify.Qmp
-        verify.subprocess.Popen = lambda *a, **kw: FakeProc()
+        self._session = verify.MachineSession
+        self._wait_for_line = verify.wait_for_line
 
     def tearDown(self):
         sys.argv = self._argv
-        verify.subprocess.Popen = self._popen
-        verify.wait_for = self._wait_for
-        verify.Qmp = self._qmp
+        verify.MachineSession = self._session
+        verify.wait_for_line = self._wait_for_line
 
     def _run(self, size, content="correct"):
         """Run the real main() with a fake QMP of the given screenshot size."""
         out = os.path.join(self.tmp, "out-%d-%d-%s" % (size[0], size[1], content))
         os.makedirs(out, exist_ok=True)
 
-        def fake_wait_for(log_path, needle, timeout):
+        def fake_wait_for_line(session, needle, timeout):
             if needle == "FULL_DONE":
                 return ("FULL_DONE frame=2 width=%d height=%d stride=%d "
                         "format=0" % (WIDTH, HEIGHT, STRIDE))
@@ -165,9 +191,11 @@ class DimensionGateTest(unittest.TestCase):
                        verify.BAT_X1, verify.BAT_Y1, verify.BAT_W1, verify.BAT_H1,
                        WIDTH, HEIGHT, STRIDE))
 
-        verify.wait_for = fake_wait_for
-        verify.Qmp = lambda path, *a, **kw: FakeQmp(path, size=size,
-                                                     content=content)
+        qmp = FakeQmp("unused.sock", size=size, content=content)
+        verify.wait_for_line = fake_wait_for_line
+        verify.MachineSession = lambda profile, *, run_dir, timeout_s=120.0: (
+            FakeSession(profile, run_dir=run_dir, timeout_s=timeout_s, qmp=qmp)
+        )
         sys.argv = ["fb_pixel_verify.py", "--disk", "unused", "--ovmf", "unused",
                     "--accel", "kvm", "--out", out]
         rc = verify.main()
