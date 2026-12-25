@@ -177,6 +177,10 @@ $(TEST_BLD)/libc_list.o: $(LIBC_SRC)/list/list.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -fgnu89-inline -c $< -o $@
 
+$(TEST_BLD)/libc_rbtree.o: $(LIBC_SRC)/rbtree/rbtree.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
+
 $(TEST_BLD)/libc_floatconv.o: $(LIBC_SRC)/stdio/floatconv.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@

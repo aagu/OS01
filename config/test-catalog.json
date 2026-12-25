@@ -3044,66 +3044,6 @@
       "requires": []
     },
     {
-      "id": "systest.58_libc_integer",
-      "layer": "systest",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "libc.systest.core"
-      ],
-      "source": "user/systest/test_libc.c",
-      "subject": "user/systest/test_libc.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.59_libc_float",
-      "layer": "systest",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "libc.systest.core"
-      ],
-      "source": "user/systest/test_libc.c",
-      "subject": "user/systest/test_libc.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.60_libc_scan",
-      "layer": "systest",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "libc.systest.core"
-      ],
-      "source": "user/systest/test_libc.c",
-      "subject": "user/systest/test_libc.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.61_libc_time",
-      "layer": "systest",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "libc.systest.core"
-      ],
-      "source": "user/systest/test_libc.c",
-      "subject": "user/systest/test_libc.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
       "id": "systest.62_libc_path_exec",
       "layer": "systest",
       "subsystem": "libc",
@@ -3130,21 +3070,6 @@
       ],
       "source": "user/systest/test_libc.c",
       "subject": "user/systest/test_libc.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.64_libm",
-      "layer": "systest",
-      "subsystem": "libm",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "libm.systest.core"
-      ],
-      "source": "user/systest/test_libm.c",
-      "subject": "user/systest/test_libm.c",
       "scope": "systest",
       "requires": []
     },
@@ -3827,21 +3752,6 @@
       "requires": []
     },
     {
-      "id": "systest.integer_conversions",
-      "layer": "systest",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "libc.systest.core"
-      ],
-      "source": "user/systest/test_libc.c",
-      "subject": "user/systest/test_libc.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
       "id": "systest.itimer_abi_edges",
       "layer": "systest",
       "subsystem": "itimer",
@@ -4078,21 +3988,6 @@
       ],
       "source": "user/systest/test_time_poll.c",
       "subject": "user/systest/test_time_poll.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.libc_printf_getopt",
-      "layer": "systest",
-      "subsystem": "libc",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "libc.systest.core"
-      ],
-      "source": "user/systest/test_libc.c",
-      "subject": "user/systest/test_libc.c",
       "scope": "systest",
       "requires": []
     },
@@ -4498,96 +4393,6 @@
       ],
       "source": "user/systest/test_libc.c",
       "subject": "user/systest/test_libc.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.rbtree_erase_middle",
-      "layer": "systest",
-      "subsystem": "rbtree",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "rbtree.systest.core"
-      ],
-      "source": "user/systest/test_rbtree.c",
-      "subject": "user/systest/test_rbtree.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.rbtree_insert_order",
-      "layer": "systest",
-      "subsystem": "rbtree",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "rbtree.systest.core"
-      ],
-      "source": "user/systest/test_rbtree.c",
-      "subject": "user/systest/test_rbtree.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.rbtree_last",
-      "layer": "systest",
-      "subsystem": "rbtree",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "rbtree.systest.core"
-      ],
-      "source": "user/systest/test_rbtree.c",
-      "subject": "user/systest/test_rbtree.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.rbtree_prev_null",
-      "layer": "systest",
-      "subsystem": "rbtree",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "rbtree.systest.core"
-      ],
-      "source": "user/systest/test_rbtree.c",
-      "subject": "user/systest/test_rbtree.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.rbtree_prev_traversal",
-      "layer": "systest",
-      "subsystem": "rbtree",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "rbtree.systest.core"
-      ],
-      "source": "user/systest/test_rbtree.c",
-      "subject": "user/systest/test_rbtree.c",
-      "scope": "systest",
-      "requires": []
-    },
-    {
-      "id": "systest.rbtree_stress_100",
-      "layer": "systest",
-      "subsystem": "rbtree",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "rbtree.systest.core"
-      ],
-      "source": "user/systest/test_rbtree.c",
-      "subject": "user/systest/test_rbtree.c",
       "scope": "systest",
       "requires": []
     },
@@ -10667,6 +10472,7 @@
       "scenarios": [
         "libc.libc.getopt",
         "libc.libc.list",
+        "libc.libc.rbtree",
         "libc.libc.string"
       ],
       "link": "libc-core-suite",
@@ -10691,7 +10497,13 @@
         "list_add_behind",
         "list_add_before",
         "list_del",
-        "list_next_prev"
+        "list_next_prev",
+        "rbtree_insert_order",
+        "rbtree_erase_middle",
+        "rbtree_stress_100",
+        "rbtree_last",
+        "rbtree_prev_traversal",
+        "rbtree_prev_null"
       ],
       "source": "hosttests/cases/test_libc_core_suite.c",
       "subject": "libc-core-suite",

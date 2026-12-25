@@ -88,7 +88,7 @@ $(TEST_BLD)/test_libc_math.elf: | $(TEST_BLD)/libm_oracle
 
 # Aggregated libc core suite (getopt + string + list, 21 cases); -fcommon for getopt globals
 LINK_CFLAGS_libc-core-suite = -fcommon $(FRAMEWORK_INC) $(LIBC_INC)
-LINK_GROUP_libc-core-suite := $(LIBC_OBJS)
+LINK_GROUP_libc-core-suite := $(LIBC_OBJS) $(TEST_BLD)/libc_rbtree.o
 
 # Aggregated libc stdio suite (vsprintf + fflush + stdio_registry + fread_fwrite_validate)
 LINK_CFLAGS_libc-stdio-suite = $(HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC)

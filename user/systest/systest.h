@@ -23,7 +23,6 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <inttypes.h>
-#include <rbtree.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
