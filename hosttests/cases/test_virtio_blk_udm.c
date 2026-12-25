@@ -9,6 +9,7 @@
  */
 #include "test_framework.h"
 #include <device/device.h>
+#include <device/devres.h>
 #include <device/class.h>
 #include <bus/virtio/virtio.h>
 #include <driver/virtio_blk.h>
@@ -549,10 +550,13 @@ static void test_reset_confirm_fail_quarantines_and_marks_unsafe(void)
     assert_true(d0->quarantined);
     assert_eq(DEV_FAILED, d0->state);
     assert_eq(DEVICE_UNSAFE, d0->last_error);
+    assert_eq((size_t)0, devres_count(d0));
+    assert_eq((size_t)1, devres_quarantined_count(d0));
     /* Next slot was never touched */
     assert_eq(0u, s_slots[1].regs[VMMIO_STATUS / 4u]);
 
     /* Restore transport and clean up */
+    devres_reclaim_quarantined_for_test(d0);
     struct virtio_device *vd0 = to_virtio_device(d0);
     vd0->transport = s_saved_transport;
     d0->quarantined = false;
@@ -572,9 +576,12 @@ static void test_unregister_resets_frees_and_fails_io(void)
     struct device *d0 = device_find_by_name("virtio_blk0");
     assert_true(d0 != NULL);
     struct virtio_device *vd0 = to_virtio_device(d0);
+    assert_eq((size_t)1, devres_count(d0));
     uint32_t frees_before = s_pages_free_count;
 
     virtio_device_unregister(vd0);
+    assert_eq((size_t)0, devres_count(d0));
+    assert_eq((size_t)0, devres_quarantined_count(d0));
     device_put(d0);
 
     assert_eq(0u, s_slots[0].regs[VMMIO_STATUS / 4u]);
@@ -966,7 +973,10 @@ static void test_remove_reset_fail_preserves_dev_failed(void)
     assert_eq(DEVICE_UNSAFE, d0->last_error);
     assert_true(d0->driver == NULL);
     assert_eq(frees_before, s_pages_free_count);
+    assert_eq((size_t)0, devres_count(d0));
+    assert_eq((size_t)1, devres_quarantined_count(d0));
 
+    devres_reclaim_quarantined_for_test(d0);
     vd0->transport = saved_transport;
     d0->quarantined = false;
     device_put(d0);
