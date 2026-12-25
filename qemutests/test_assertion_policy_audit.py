@@ -286,5 +286,104 @@ class AssertionPolicyAuditTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
+    def test_legacy_runner_drift_gate(self) -> None:
+        from qemutests.assertion_policy_audit import find_legacy_runner_hits
+
+        bad_cases = [
+            (
+                "process-session-qemu",
+                "qemutests/bad_qemu_ps.py",
+                (
+                    "from qemutests.harness.process import ProcessSession\n"
+                    "CMD = ['qemu-system-x86_64', '-nographic']\n"
+                ),
+                "ProcessSession",
+            ),
+            (
+                "bare-popen-qemu",
+                "qemutests/bad_qemu_popen.py",
+                (
+                    "import subprocess\n"
+                    "def run():\n"
+                    "    return subprocess.Popen(['qemu-system-aarch64', '-nographic'])\n"
+                ),
+                "subprocess.Popen",
+            ),
+            (
+                "schema-v1-run-report",
+                "qemutests/bad_v1_report.py",
+                (
+                    "from qemutests.harness.result import RunReport\n"
+                    "r = RunReport(suite='demo', status='pass', schema_version=1)\n"
+                ),
+                "schema_version=1",
+            ),
+            (
+                "schema-v1-write-suite-report",
+                "qemutests/bad_v1_write.py",
+                (
+                    "from qemutests.harness.result import write_suite_report\n"
+                    "write_suite_report('out.json', suite='demo', schema_version=1)\n"
+                ),
+                "schema_version=1",
+            ),
+        ]
+        for name, py_rel, py_code, expected in bad_cases:
+            with self.subTest(bad=name):
+                hits = find_legacy_runner_hits(py_code, py_rel)
+                self.assertEqual(len(hits), 1, f"expected 1 hit, got {hits}")
+                self.assertIn(expected, hits[0][1])
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_fake_repo(root, py_rel, py_code, exemptions=[])
+                    proc = _run_audit(root)
+                    self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                    self.assertIn(expected, proc.stderr)
+
+        good_cases = [
+            (
+                "non-qemu-process-session",
+                "qemutests/run_host_helper.py",
+                (
+                    "from qemutests.harness.process import ProcessSession\n"
+                    "CMD = ['make', 'test-host']\n"
+                ),
+            ),
+            (
+                "schema-v2-run-report",
+                "qemutests/good_v2_report.py",
+                (
+                    "from qemutests.harness.result import RunReport\n"
+                    "r = RunReport(suite='demo', status='pass', schema_version=2)\n"
+                ),
+            ),
+            (
+                "unit-test-file-excluded",
+                "qemutests/test_dummy_qemu.py",
+                (
+                    "import subprocess\n"
+                    "from qemutests.harness.process import ProcessSession\n"
+                    "subprocess.Popen(['qemu-system-x86_64'])\n"
+                    "RunReport(suite='x', schema_version=1)\n"
+                ),
+            ),
+            (
+                "harness-subdir-excluded",
+                "qemutests/harness/machine_stub.py",
+                (
+                    "import subprocess\n"
+                    "subprocess.Popen(['qemu-system-x86_64'])\n"
+                ),
+            ),
+        ]
+        for name, py_rel, py_code in good_cases:
+            with self.subTest(good=name):
+                self.assertEqual(find_legacy_runner_hits(py_code, py_rel), [])
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_fake_repo(root, py_rel, py_code, exemptions=[])
+                    proc = _run_audit(root)
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
 if __name__ == "__main__":
     unittest.main()

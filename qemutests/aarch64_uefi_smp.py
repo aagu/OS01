@@ -338,15 +338,17 @@ def self_test() -> None:
     assert passed(current_log_for_2_cpus, cpus=2), \
         "expect_m3mc_selftest default-off preserves legacy behavior"
 
-    early_ids = ["slab_alloc_free", "slab_many_sizes", "slab_16_caches",
-                 "aarch64_pt_vmm", "spinlock_basic"]
+    early_ids = ["aarch64_pt_vmm", "section_smoke", "slab_16_caches",
+                 "slab_alloc_free", "slab_many_sizes", "spinlock_basic"]
     vfs_case = "aarch64_vfs"
-    all_cases = early_ids + list(SCHEDULER_LATE_IDS) + [vfs_case]
-    protocol_lines = ["[TEST] START v=1 suite=kernel-selftest expected=15"]
-    protocol_lines += [f"[TEST] SELECT {case} required=1" for case in all_cases]
+    late_cases = list(SCHEDULER_LATE_IDS) + [vfs_case]
+    select_cases = early_ids + sorted(late_cases)
+    all_cases = early_ids + late_cases
+    protocol_lines = ["[TEST] START v=1 suite=kernel-selftest expected=16"]
+    protocol_lines += [f"[TEST] SELECT {case} required=1" for case in select_cases]
     protocol_lines += [f"[TEST] BEGIN {case}" for case in all_cases]
     protocol_lines += [f"[TEST] PASS {case}" for case in all_cases]
-    protocol_lines += ["[TEST] END suite=kernel-selftest total=15 passed=15 "
+    protocol_lines += ["[TEST] END suite=kernel-selftest total=16 passed=16 "
                        "failed=0 skipped=0"]
     scheduler_protocol = "\n".join(protocol_lines) + "\n"
     assert scheduler_selftest_evidence_ok(scheduler_protocol)
@@ -355,8 +357,8 @@ def self_test() -> None:
     assert not scheduler_selftest_evidence_ok(
         scheduler_protocol.replace("[TEST] PASS aarch64_sched_ap\n", ""))
     assert not scheduler_selftest_evidence_ok(
-        scheduler_protocol + "[TEST] END suite=kernel-selftest total=15 "
-        "passed=14 failed=0 skipped=0\n")
+        scheduler_protocol + "[TEST] END suite=kernel-selftest total=16 "
+        "passed=15 failed=0 skipped=0\n")
 
     # --expect-gic 断言（Task 2.1 + 3.1）：只用合成 log 测 gic_evidence_ok 解析
     # 行为。不再组合 GIC+IPI marker 调 passed(), 因为 kernel 现状不发 IPI marker
@@ -604,31 +606,34 @@ SELFTEST_VFS_LATE_IDS = ("aarch64_vfs",)
 
 
 def scheduler_selftest_evidence_ok(text: str) -> bool:
-    """Require the full 15-case P4+VFS-gate protocol and unique END."""
+    """Require the full 16-case P4+VFS-gate protocol and unique END."""
     text = text.replace("\r", "")
     starts = re.findall(r"^\[TEST\] START v=1 suite=kernel-selftest expected=(\d+)$",
                         text, re.MULTILINE)
     ends = re.findall(r"^\[TEST\] END suite=kernel-selftest total=(\d+) "
                       r"passed=(\d+) failed=(\d+) skipped=(\d+)$",
                       text, re.MULTILINE)
-    if len(starts) != 1 or starts[0] != "15" or len(ends) != 1:
-        print("FAIL: scheduler selftest requires one START(expected=15) and one END")
+    if len(starts) != 1 or starts[0] != "16" or len(ends) != 1:
+        print("FAIL: scheduler selftest requires one START(expected=16) and one END")
         return False
     selects = re.findall(r"^\[TEST\] SELECT ([^ ]+) required=1$", text,
                          re.MULTILINE)
     expected_late = list(SCHEDULER_LATE_IDS) + list(SELFTEST_VFS_LATE_IDS)
-    if len(selects) != len(expected_late) + 5 or \
-            selects[-len(expected_late):] != expected_late or \
-            len(set(selects)) != len(expected_late) + 5:
+    expected_total = len(expected_late) + 6
+    if len(selects) != expected_total or \
+            selects[-len(expected_late):] != sorted(expected_late) or \
+            len(set(selects)) != expected_total:
         print("FAIL: scheduler selftest SELECT set/order is incomplete or duplicated")
         return False
     begins = re.findall(r"^\[TEST\] BEGIN ([^ ]+)$", text, re.MULTILINE)
     passes = re.findall(r"^\[TEST\] PASS ([^ ]+)$", text, re.MULTILINE)
     failures = re.findall(r"^\[TEST\] FAIL ([^ ]+) reason=", text, re.MULTILINE)
-    if begins != selects or passes != selects or failures:
+    if len(begins) != expected_total or set(begins) != set(selects) or \
+            begins[-len(expected_late):] != expected_late or \
+            passes != begins or failures:
         print("FAIL: scheduler selftest cases did not each BEGIN/PASS exactly once")
         return False
-    if tuple(map(int, ends[0])) != (15, 15, 0, 0):
+    if tuple(map(int, ends[0])) != (16, 16, 0, 0):
         print(f"FAIL: scheduler selftest END totals are invalid: {ends[0]}")
         return False
     end_at = re.search(r"^\[TEST\] END suite=kernel-selftest", text, re.MULTILINE)

@@ -127,7 +127,7 @@ class CatalogGenTests(unittest.TestCase):
             bridge_path.write_text(json.dumps(bridge_data), encoding="utf-8")
             (root / "hosttests" / "cases").mkdir(parents=True)
             (root / "hosttests" / "cases" / "test_dup.c").write_text(
-                "/* @os01-test\n * id: test_dup\n * layer: host\n * subsystem: memory\n */\n"
+                "/* @os01-test\n * id: test_dup\n * layer: host\n * subsystem: memory\n */\nHOST_CASE(dup, smoke, NULL, fn, NULL);\n"
             )
             with self.assertRaises(scan_tests.ScanError):
                 scan_tests.emit(str(root), str(bridge_path), str(root / "out"))
