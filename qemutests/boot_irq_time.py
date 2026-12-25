@@ -446,7 +446,7 @@ def run_case(args, *, session_factory=None) -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = run_dir / "metadata.json"
 
-    fw_cfg_test = f"ktest.fault=boot.irq_time.{args.case}" if args.case != CASE_NORMAL else None
+    fw_cfg_test = f"ktest.fault=boot.irq_time.{args.case.replace('-', '_')}" if args.case != CASE_NORMAL else None
     profile = MachineProfile(
         arch="x86_64",
         firmware=str(args.firmware),
