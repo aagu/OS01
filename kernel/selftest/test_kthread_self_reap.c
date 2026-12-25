@@ -133,3 +133,9 @@ int test_kthread_self_reap(void)
 }
 
 #endif // OS01_SELFTEST
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(sched, kthread_self_reap, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_kthread_self_reap);
+#endif

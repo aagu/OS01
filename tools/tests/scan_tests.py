@@ -137,6 +137,9 @@ STATIC_REQUIRES_BY_ENTRYPOINT = {
 _C_BLOCK_RE = re.compile(r"/\*\s*@os01-test\b(.*?)\*/", re.DOTALL)
 _HOST_CASE_RE = re.compile(r"\bHOST_CASE\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
 _KTEST_CASE_RE = re.compile(r"(?m)^\s*KTEST_CASE(?:_EX)?\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_]+)\s*,")
+_KTEST_CASE_NAMED_RE = re.compile(
+    r'(?m)^\s*KTEST_CASE_NAMED\s*\(\s*([A-Za-z0-9_]+)\s*,\s*[A-Za-z0-9_]+\s*,\s*"([A-Za-z0-9_.-]+)"\s*,'
+)
 _SYSTEST_CASE_RE = re.compile(r"(?m)^\s*SYSTEST_CASE(?:_EX)?\s*\(\s*([A-Za-z0-9_]+)\s*,\s*([A-Za-z0-9_.-]+)\s*,")
 _SYSTEST_TABLE_ROW_RE = re.compile(
     r'(?m)^\s*\{\s*"([A-Za-z0-9_.-]+)"\s*,\s*"[^"]*"\s*,\s*[A-Za-z0-9_]+\s*,\s*[01]\s*,\s*[01]\s*\}'
@@ -687,14 +690,26 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                     for manifest in manifests:
                         _record(manifest, rel)
 
-    # 4. Recursive KTEST_CASE / KTEST_CASE_EX scan in kernel/selftest/**/*.c
+    # 4. Recursive KTEST_CASE / KTEST_CASE_EX / KTEST_CASE_NAMED scan in
+    #    kernel/selftest/**/*.c and kernel/fs/*.c
+    seen_ktest: set[tuple[str, str]] = set()
+    ktest_scan_paths: list[Path] = []
     ks_root = root_path / "kernel" / "selftest"
     if ks_root.is_dir():
-        for path in sorted(ks_root.rglob("*.c")):
-            rel = path.relative_to(root_path).as_posix()
-            text = path.read_text(encoding="utf-8", errors="replace")
-            for m in _KTEST_CASE_RE.finditer(text):
+        ktest_scan_paths.extend(sorted(ks_root.rglob("*.c")))
+    kfs_root = root_path / "kernel" / "fs"
+    if kfs_root.is_dir():
+        ktest_scan_paths.extend(sorted(kfs_root.glob("*.c")))
+    for path in ktest_scan_paths:
+        rel = path.relative_to(root_path).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for regex in (_KTEST_CASE_RE, _KTEST_CASE_NAMED_RE):
+            for m in regex.finditer(text):
                 suite_id, case_id = m.group(1), m.group(2)
+                key = (suite_id, case_id)
+                if key in seen_ktest:
+                    continue
+                seen_ktest.add(key)
                 _record({
                     "id": f"ktest.{suite_id}.{case_id}",
                     "layer": "kernel_selftest",

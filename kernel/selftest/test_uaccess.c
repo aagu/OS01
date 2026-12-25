@@ -865,3 +865,9 @@ int selftest_uaccess(void)
     serial_printk("[selftest] uaccess: PASS\n");
     return 0;
 }
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(mm, uaccess, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              selftest_uaccess);
+#endif

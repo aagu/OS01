@@ -1037,3 +1037,12 @@ int test_x86_fork_truncate(void)
 }
 
 #endif /* OS01_SELFTEST && !__aarch64__ */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(proc, x86_fork_rollback, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_x86_fork_rollback);
+KTEST_CASE_EX(proc, x86_fork_truncate, KTEST_PHASE_POST_SMP,
+              KTEST_FLAG_X86_ONLY | KTEST_FLAG_MIN_2CPU,
+              test_x86_fork_truncate);
+#endif

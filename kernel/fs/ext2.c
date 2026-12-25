@@ -3384,3 +3384,21 @@ cleanup:
     return fail ? -1 : 0;
 }
 #endif
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(fs, ext2_magic, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              ext2_selftest_magic);
+KTEST_CASE_EX(fs, ext2_struct_sizes, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              ext2_selftest_struct_sizes);
+KTEST_CASE_EX(fs, ext2_block_alloc, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              ext2_selftest_block_alloc);
+KTEST_CASE_EX(fs, ext2_inode_alloc, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              ext2_selftest_inode_alloc);
+KTEST_CASE_EX(fs, ext2_dirent_roundtrip, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              ext2_selftest_dirent_roundtrip);
+KTEST_CASE_EX(fs, ext2_write_read, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              ext2_selftest_write_read);
+KTEST_CASE_EX(fs, ext2_sparse_read, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              ext2_selftest_sparse_read);
+#endif

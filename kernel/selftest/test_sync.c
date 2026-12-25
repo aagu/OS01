@@ -42,3 +42,11 @@ int test_seqlock_basic(void)
 
     return 0;
 }
+
+#include <selftest/ktest.h>
+#if !defined(__aarch64__)
+KTEST_CASE_EX(sync, rwlock_basic, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_rwlock_basic);
+KTEST_CASE_EX(sync, seqlock_basic, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_seqlock_basic);
+#endif

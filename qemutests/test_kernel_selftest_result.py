@@ -539,6 +539,12 @@ def _read_kernel_source(relpath: str) -> str:
 
 _REGISTER_RE = re.compile(r'selftest_register\(\s*"([^"]+)"')
 _REGISTER_LATE_RE = re.compile(r'selftest_register_late\(\s*"([^"]+)"')
+_KTEST_CASE_ID_RE = re.compile(
+    r'(?m)^\s*KTEST_CASE(?:_EX)?\s*\(\s*[A-Za-z0-9_]+\s*,\s*([A-Za-z0-9_]+)\s*,'
+)
+_KTEST_NAMED_ID_RE = re.compile(
+    r'(?m)^\s*KTEST_CASE_NAMED\s*\(\s*[A-Za-z0-9_]+\s*,\s*[A-Za-z0-9_]+\s*,\s*"([^"]+)"\s*,'
+)
 
 # The late selftest TU. BOOT-5 moved the late-selftest execution
 # and the coordinator's END out of kernel/arch/x86_64/cpu/sched_boot.c
@@ -548,9 +554,17 @@ BOOT_LATE_SELFTEST_SRC = "kernel/selftest/boot_late.c"
 X86_SCHED_BOOT_SRC = BOOT_LATE_SELFTEST_SRC
 
 
+def _ktest_ids_in_text(text: str) -> List[str]:
+    return _KTEST_CASE_ID_RE.findall(text) + _KTEST_NAMED_ID_RE.findall(text)
+
+
 def _registered_case_ids(relpath: str) -> List[str]:
-    """Early case ids declared by ``selftest_register("id", fn)`` in source."""
-    return _REGISTER_RE.findall(_read_kernel_source(relpath))
+    """Case ids declared by KTEST_CASE* macros or legacy selftest_register()."""
+    text = _read_kernel_source(relpath)
+    ids = _ktest_ids_in_text(text)
+    if ids:
+        return ids
+    return _REGISTER_RE.findall(text)
 
 
 class KernelSelftestRunnerGateTests(unittest.TestCase):
@@ -701,9 +715,9 @@ class KernelSelftestAarch64BootOnlyTests(unittest.TestCase):
         self.assertLess(tick.find("test_aarch64_sched_tick_run();"),
                         tick.find("selftest_end_run();"),
                         "the tick evidence batch must precede END")
-        registry = _read_kernel_source("kernel/selftest/selftest.c")
-        ids = re.findall(r'selftest_register_late\("(aarch64_sched_[a-z]+)"\)',
-                         registry)
+        registry = _read_kernel_source("kernel/selftest/test_aarch64_scheduler.c")
+        ids = [i for i in _ktest_ids_in_text(registry)
+               if i.startswith("aarch64_sched_")]
         self.assertEqual(ids, [
             "aarch64_sched_yield", "aarch64_sched_regs", "aarch64_sched_entry",
             "aarch64_sched_irq", "aarch64_sched_blocker", "aarch64_sched_reclaim",
@@ -712,13 +726,8 @@ class KernelSelftestAarch64BootOnlyTests(unittest.TestCase):
 
     def test_aarch64_tick_variant_registers_its_own_seven_late_ids(self) -> None:
         """The tick variant declares EXACTLY its seven frozen case IDs."""
-        registry = _read_kernel_source("kernel/selftest/selftest.c")
-        branch = registry.split("#elif defined(__aarch64__) && "
-                                "defined(AARCH64_SCHED_TICK_TEST)")
-        self.assertEqual(len(branch), 2,
-                         "the registry must own a tick-variant branch")
-        ids = re.findall(r'selftest_register_late\("([a-z0-9-]+)"\)',
-                         branch[1].split("#elif")[0])
+        registry = _read_kernel_source("kernel/selftest/test_aarch64_sched_tick.c")
+        ids = _ktest_ids_in_text(registry)
         self.assertEqual(ids, [
             "tick-ready", "tick-idle", "tick-busy", "tick-yield",
             "tick-deadline", "tick-global", "tick-remote",
@@ -831,10 +840,30 @@ class KernelSelftestCoordinatorContractTests(unittest.TestCase):
         src = _read_kernel_source(X86_SCHED_BOOT_SRC)
         records = [m.start() for m in
                    re.finditer(r"selftest_record_late\(", src)]
+        self.assertGreaterEqual(
+            len(records), 1,
+            f"{X86_SCHED_BOOT_SRC} must record scheduled (late) cases via "
+            "selftest_record_late()")
+        self.assertIn(
+            "ktest_collect_phase(KTEST_PHASE_POST_SMP",
+            src,
+            f"{X86_SCHED_BOOT_SRC} must dispatch late cases from .ktest_cases",
+        )
+        # Verify all 15 x86_64 POST_SMP cases are registered across kernel/selftest/*.c
+        x86_late = []
+        for p in sorted((ROOT / "kernel" / "selftest").glob("*.c")):
+            pt = _read_kernel_source(str(p.relative_to(ROOT)))
+            for m in re.finditer(
+                r"(?m)^\s*KTEST_CASE_EX\s*\(\s*[A-Za-z0-9_]+\s*,\s*([A-Za-z0-9_]+)\s*,\s*"
+                r"KTEST_PHASE_POST_SMP\s*,([^)]+)\)",
+                pt,
+            ):
+                if "KTEST_FLAG_X86_ONLY" in m.group(2):
+                    x86_late.append(m.group(1))
         self.assertEqual(
-            len(records), 15,
-            f"{X86_SCHED_BOOT_SRC} must record all fifteen scheduled (late) "
-            "cases")
+            len(x86_late), 15,
+            f"expected 15 x86_64 KTEST_PHASE_POST_SMP cases, got {len(x86_late)}: {x86_late}",
+        )
         # Scope to the real CALL site: the file also mentions
         # selftest_end_run() in its header comment and in a comment above
         # the call, so match the statement form `selftest_end_run();`.

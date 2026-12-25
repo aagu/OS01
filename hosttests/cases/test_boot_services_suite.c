@@ -23,6 +23,7 @@
 #include <init/userspace.h>
 #include <init/services.h>
 #include <selftest/boot_late.h>
+#include <selftest/ktest.h>
 #include <sched/task.h>
 #include <sched/boot.h>
 #include <memory/memory.h>
@@ -114,6 +115,44 @@ int test_dynamic_smp_last_cpu(void)
 {
     record_late_trace("dynamic_smp_last_cpu");
     return 0;
+}
+
+static const struct ktest_case mock_late_cases[] = {
+    { .suite = "sync",  .id = "kernel_mutex",         .fn = test_kernel_mutex,         .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "sched", .id = "kthread_self_reap",    .fn = test_kthread_self_reap,    .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "sched", .id = "sched_boot_probe",     .fn = test_sched_boot_probe,     .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "proc",  .id = "init_pid",             .fn = test_init_pid,             .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "fs",    .id = "fd_refcount",          .fn = test_fd_refcount,          .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "fs",    .id = "bcache_smp_coherence", .fn = test_bcache_smp_coherence, .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "sched", .id = "sched_accounting",     .fn = test_sched_accounting,     .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "proc",  .id = "pgrp_signal",          .fn = test_pgrp_signal,          .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "tty",   .id = "tty_vintr",            .fn = test_tty_vintr,            .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE },
+    { .suite = "arch",  .id = "x86_intr",             .fn = test_x86_intr,             .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_X86_ONLY },
+    { .suite = "proc",  .id = "x86_fork_rollback",    .fn = test_x86_fork_rollback,    .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_X86_ONLY },
+    { .suite = "proc",  .id = "exec_retire",          .fn = test_exec_retire,          .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_X86_ONLY },
+    { .suite = "proc",  .id = "x86_fork_truncate",    .fn = test_x86_fork_truncate,    .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_X86_ONLY | KTEST_FLAG_MIN_2CPU },
+    { .suite = "sched", .id = "sched_scan_wake",      .fn = test_sched_scan_wake,      .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_X86_ONLY | KTEST_FLAG_MIN_2CPU },
+    { .suite = "sched", .id = "dynamic_smp_last_cpu", .fn = test_dynamic_smp_last_cpu, .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_X86_ONLY | KTEST_FLAG_GT_8CPU },
+    { .suite = "arch",  .id = "late_hook_only",       .fn = NULL,                      .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_LATE_HOOK },
+};
+
+int ktest_collect_phase(enum ktest_phase phase,
+                        const struct ktest_case **out, int max_out)
+{
+    int n = 0;
+    size_t total = sizeof(mock_late_cases) / sizeof(mock_late_cases[0]);
+    for (size_t i = 0; i < total; i++) {
+        const struct ktest_case *tc = &mock_late_cases[i];
+        if (tc->phase != phase)
+            continue;
+        if ((tc->flags & KTEST_FLAG_MIN_2CPU) && num_cpus < 2U)
+            continue;
+        if ((tc->flags & KTEST_FLAG_GT_8CPU) && num_cpus <= 8U)
+            continue;
+        if (n < max_out)
+            out[n++] = tc;
+    }
+    return n;
 }
 
 static int end_run_calls = 0;

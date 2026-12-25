@@ -114,3 +114,9 @@ int entropy_quality_selftest_current_mode(void)
     return 0;
 }
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(security, entropy_quality_selftest_current_mode, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              entropy_quality_selftest_current_mode);
+#endif

@@ -211,3 +211,9 @@ int test_msr_safe(void)
 }
 
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(arch, msr_safe, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_msr_safe);
+#endif

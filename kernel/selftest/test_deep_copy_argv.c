@@ -452,3 +452,11 @@ int deep_copy_argv_selftest_overcap(void)
 }
 
 #endif // OS01_SELFTEST
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(proc, deep_copy_argv_empty, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              deep_copy_argv_selftest_empty);
+KTEST_CASE_EX(proc, deep_copy_argv_overcap, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              deep_copy_argv_selftest_overcap);
+#endif

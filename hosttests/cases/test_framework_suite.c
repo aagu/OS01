@@ -325,6 +325,19 @@ TEST_FUNC(test_ktest_runner_filter)
     assert_eq(0, ktest_config_parse("ktest.case=panic_probe"));
     assert_eq(0, ktest_case_matches(&normal_tc, KTEST_PHASE_POST_DEVICES));
     assert_eq(1, ktest_case_matches(&destructive_tc, KTEST_PHASE_POST_DEVICES));
+
+    /* NULL fn is rejected unless KTEST_FLAG_LATE_HOOK is set */
+    struct ktest_case null_bad = {
+        .id = "bad_null", .suite = "core", .fn = NULL,
+        .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_NONE,
+    };
+    struct ktest_case late_hook = {
+        .id = "aarch64_vfs", .suite = "aarch64", .fn = NULL,
+        .phase = KTEST_PHASE_POST_SMP, .flags = KTEST_FLAG_LATE_HOOK,
+    };
+    ktest_config_reset();
+    assert_eq(0, ktest_case_matches(&null_bad, KTEST_PHASE_POST_SMP));
+    assert_eq(1, ktest_case_matches(&late_hook, KTEST_PHASE_POST_SMP));
 }
 
 /* ── Aggregated from test_mock_core.c ── */

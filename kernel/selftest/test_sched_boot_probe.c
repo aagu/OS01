@@ -83,3 +83,11 @@ int test_init_pid(void)
         return 3;
     return 0;
 }
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(sched, sched_boot_probe, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_sched_boot_probe);
+KTEST_CASE_EX(sched, init_pid, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_init_pid);
+#endif

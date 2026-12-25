@@ -550,3 +550,19 @@ int test_aarch64_el0_task(void)
     return 0;
 }
 #endif
+
+#include <selftest/ktest.h>
+#if defined(__aarch64__) && AARCH64_EL0_TEST
+KTEST_CASE_EX(aarch64, aarch64_el0, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_AARCH64_ONLY,
+              test_aarch64_el0);
+KTEST_CASE_EX(aarch64, aarch64_el0_switch, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_AARCH64_ONLY,
+              test_aarch64_el0_switch);
+#endif
+#if defined(__aarch64__) && defined(OS01_SELFTEST) && !defined(AARCH64_AP_SCHED_WAKE_TEST) && !defined(AARCH64_AP_SCHED_TEST_AP) && !defined(AARCH64_SCHED_TICK_TEST) && !defined(AARCH64_USER_RUNTIME_TEST) && AARCH64_EL0_TEST
+KTEST_CASE_EX(aarch64, aarch64_el0_irq, KTEST_PHASE_POST_SMP,
+              KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_EX(aarch64, aarch64_el0_preempt, KTEST_PHASE_POST_SMP,
+              KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_EX(aarch64, aarch64_el0_task, KTEST_PHASE_POST_SMP,
+              KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+#endif

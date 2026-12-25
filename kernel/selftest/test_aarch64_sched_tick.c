@@ -865,3 +865,14 @@ void test_aarch64_sched_tick_run(void)
 }
 
 #endif /* __aarch64__ && OS01_SELFTEST && AARCH64_SCHED_TICK_TEST */
+
+#include <selftest/ktest.h>
+#if defined(__aarch64__) && defined(OS01_SELFTEST) && defined(AARCH64_SCHED_TICK_TEST) && !defined(AARCH64_AP_SCHED_WAKE_TEST) && !defined(AARCH64_AP_SCHED_TEST_AP)
+KTEST_CASE_NAMED(aarch64_sched, tick_ready, "tick-ready", KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_NAMED(aarch64_sched, tick_idle, "tick-idle", KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_NAMED(aarch64_sched, tick_busy, "tick-busy", KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_NAMED(aarch64_sched, tick_yield, "tick-yield", KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_NAMED(aarch64_sched, tick_deadline, "tick-deadline", KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_NAMED(aarch64_sched, tick_global, "tick-global", KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+KTEST_CASE_NAMED(aarch64_sched, tick_remote, "tick-remote", KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+#endif

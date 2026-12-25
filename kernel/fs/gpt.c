@@ -448,3 +448,9 @@ int gpt_selftest_crc32(void)
     return 0;
 }
 #endif
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(fs, gpt_crc32, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              gpt_selftest_crc32);
+#endif

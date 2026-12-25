@@ -231,3 +231,8 @@ int test_aarch64_vfs(void)
 }
 
 #endif /* __aarch64__ && OS01_HAS_VFS */
+
+#include <selftest/ktest.h>
+#if defined(__aarch64__) && defined(OS01_SELFTEST) && !defined(AARCH64_AP_SCHED_WAKE_TEST) && !defined(AARCH64_AP_SCHED_TEST_AP) && !defined(AARCH64_SCHED_TICK_TEST) && !defined(AARCH64_USER_RUNTIME_TEST)
+KTEST_CASE_EX(aarch64, aarch64_vfs, KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+#endif

@@ -3,8 +3,12 @@
 #include <stddef.h>
 #include <string.h>
 
+_Static_assert(sizeof(struct ktest_case) == 32,
+               "struct ktest_case must stay 32 bytes (8-byte aligned) for .ktest_cases");
+
 #ifndef OS01_HOST_TEST
 #include <driver/testchan.h>
+#include <lib/cpumask.h>
 #include <stdio.h>
 extern const struct ktest_case __ktest_cases_start[];
 extern const struct ktest_case __ktest_cases_end[];
@@ -12,7 +16,9 @@ extern const struct ktest_case __ktest_cases_end[];
 
 int ktest_case_matches(const struct ktest_case *tc, enum ktest_phase phase)
 {
-    if (!tc || !tc->id || !tc->suite || !tc->fn)
+    if (!tc || !tc->id || !tc->suite)
+        return 0;
+    if (!tc->fn && !(tc->flags & KTEST_FLAG_LATE_HOOK))
         return 0;
     if (tc->phase != phase)
         return 0;
@@ -22,6 +28,13 @@ int ktest_case_matches(const struct ktest_case *tc, enum ktest_phase phase)
         return 0;
 #elif defined(__x86_64__) && !defined(OS01_HOST_TEST)
     if (tc->flags & KTEST_FLAG_AARCH64_ONLY)
+        return 0;
+#endif
+
+#ifndef OS01_HOST_TEST
+    if ((tc->flags & KTEST_FLAG_MIN_2CPU) && num_cpus < 2U)
+        return 0;
+    if ((tc->flags & KTEST_FLAG_GT_8CPU) && num_cpus <= 8U)
         return 0;
 #endif
 
@@ -44,13 +57,45 @@ int ktest_case_matches(const struct ktest_case *tc, enum ktest_phase phase)
     return 1;
 }
 
-int ktest_run_phase(enum ktest_phase phase)
+int ktest_collect_phase(enum ktest_phase phase,
+                        const struct ktest_case **out, int max_out)
 {
 #ifndef OS01_HOST_TEST
-    int failures = 0;
+    int n = 0;
     for (const struct ktest_case *tc = __ktest_cases_start;
          tc < __ktest_cases_end; tc++) {
         if (!ktest_case_matches(tc, phase))
+            continue;
+        if (n < max_out)
+            out[n++] = tc;
+    }
+    for (int i = 1; i < n; i++) {
+        const struct ktest_case *key = out[i];
+        int j = i - 1;
+        while (j >= 0 && strcmp(out[j]->id, key->id) > 0) {
+            out[j + 1] = out[j];
+            j--;
+        }
+        out[j + 1] = key;
+    }
+    return n;
+#else
+    (void)phase;
+    (void)out;
+    (void)max_out;
+    return 0;
+#endif
+}
+
+int ktest_run_phase(enum ktest_phase phase)
+{
+#ifndef OS01_HOST_TEST
+    static const struct ktest_case *cases[64];
+    int n = ktest_collect_phase(phase, cases, 64);
+    int failures = 0;
+    for (int i = 0; i < n; i++) {
+        const struct ktest_case *tc = cases[i];
+        if (!tc->fn || (tc->flags & KTEST_FLAG_LATE_HOOK))
             continue;
 
         char kv[192];

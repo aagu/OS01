@@ -80,3 +80,7 @@ int test_slab_16_caches(void)
     return -1;
 }
 
+
+#include <selftest/ktest.h>
+KTEST_CASE_EX(mm, slab_16_caches, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_NONE,
+              test_slab_16_caches);

@@ -1,13 +1,13 @@
 /*
- * kernel/selftest/result.c — protocol-v1 publisher for the in-kernel
- * selftest suite (Task 9).
+ * kernel/selftest/result.c — protocol-v1/v2 publisher for the in-kernel
+ * selftest suite (Task 9 / TEST-3 M7).
  *
  * This file owns the case registry (early + late) and the single
  * START / SELECT / BEGIN / terminal / END publisher described in
- * kernel/include/selftest/result.h.  selftest.c keeps the test bodies
- * and the registration list (selftest_register_builtin_tests); this
- * file keeps the protocol state machine so the two concerns stay
- * separable and the publisher stays free of subsystem dependencies.
+ * kernel/include/selftest/result.h.  selftest.c collects registered
+ * .ktest_cases descriptors via ktest_collect_phase(); this file keeps
+ * the protocol state machine so the two concerns stay separable and
+ * the publisher stays free of subsystem dependencies.
  */
 
 #include <selftest/result.h>
@@ -36,8 +36,8 @@ static void st_v2_id_event(const char *ev, const char *id)
  * available at every point the coordinator runs (AArch64 declares its
  * selection before the slab is fully wired).  A compile-time overflow
  * is surfaced as a protocol failure, never a dropped case. */
-#define SELFTEST_MAX_EARLY 48
-#define SELFTEST_MAX_LATE  24
+#define SELFTEST_MAX_EARLY 64
+#define SELFTEST_MAX_LATE  32
 
 typedef struct {
     const char *id;
@@ -122,7 +122,12 @@ void selftest_begin_run(unsigned int expected_late)
 
     selftest_register_builtin_tests();
 
-    if (late_count != (int)expected_late) {
+    const char *case_filter = ktest_case_filter();
+    const char *suite_filter = ktest_suite_filter();
+    int filtered = (case_filter != 0) ||
+                   (suite_filter != 0 && strcmp(suite_filter, "all") != 0);
+
+    if (!filtered && late_count != (int)expected_late) {
         serial_printk("[selftest] ERROR: expected %u late case(s), "
                       "registered %d\n", expected_late, late_count);
         run_error = 1;
@@ -179,7 +184,6 @@ int selftest_run_all(void)
     /* Legacy diagnostic summary — no longer a success gate. */
     serial_printk("[selftest] %d total: %d passed, %d failed\n",
                   early_count, early_count - failed, failed);
-    failed += ktest_run_phase(KTEST_PHASE_POST_DEVICES);
     return failed;
 }
 

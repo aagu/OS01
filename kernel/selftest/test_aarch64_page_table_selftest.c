@@ -593,3 +593,9 @@ int test_aarch64_page_table_selftest(void)
 }
 
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(__aarch64__)
+KTEST_CASE_EX(aarch64, aarch64_pt_vmm, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_AARCH64_ONLY,
+              test_aarch64_page_table_selftest);
+#endif
