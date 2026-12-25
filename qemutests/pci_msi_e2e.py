@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -140,7 +142,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--memory", type=int, default=512)
     parser.add_argument("--timeout", type=float, default=90.0)
     parser.add_argument("--log-dir", default="")
+    parser.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR", ""))
+    parser.add_argument("--profile", default=os.environ.get("OS01_PROFILE", "default"))
     args = parser.parse_args(argv)
+    started = time.monotonic()
 
     for label, path in (("firmware", args.firmware), ("image", args.image)):
         if not Path(path).is_file():
@@ -162,6 +167,33 @@ def main(argv: list[str] | None = None) -> int:
     errors.extend(v2_errors)
     if timed_out and not errors:
         errors.append(f"timed out after {args.timeout}s")
+
+    if args.build_dir:
+        try:
+            from qemutests.boot_suite import write_suite_report
+            from qemutests.harness.result import RunArchive
+            suite_name = f"pci-msi-e2e-{args.arch}"
+            archive = RunArchive.create(Path(args.build_dir), suite_name)
+            write_suite_report(
+                archive,
+                suite=suite_name,
+                argv=sys.argv,
+                profile=args.profile,
+                session=None,
+                started_monotonic=started,
+                status="PASS" if not errors else "FAIL",
+                runner_exit_code=0 if not errors else 1,
+                errors=list(errors),
+                cpu=args.smp,
+                memory_mib=args.memory,
+                firmware=args.firmware,
+                image=args.image,
+                failure_class=None if not errors else "pci_msi_e2e_fail",
+                proto_version=2,
+                warn_only=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[pci-msi-e2e] warning: failed to write RunReport: {exc}", file=sys.stderr)
 
     if errors:
         print(f"[pci-msi-e2e] FAIL ({args.arch}):", file=sys.stderr)

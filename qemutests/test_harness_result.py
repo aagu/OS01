@@ -1072,6 +1072,55 @@ class RunReportSchemaTests(unittest.TestCase):
                 self.assertIn(required, data)
             self.assertEqual(data["schema_version"], 1)
 
+    def test_report_serializes_to_schema_v2(self) -> None:
+        from qemutests.harness import result as res
+
+        with tempfile.TemporaryDirectory() as td:
+            build_dir = Path(td)
+            arc = res.RunArchive.create(build_dir, suite="systest")
+            report = res.make_run_report_v2(
+                run_id=arc.run_dir.name,
+                git_revision="deadbeef",
+                git_dirty=False,
+                profile="x86_64-clang",
+                suite="systest",
+                request=None,
+                declared_ids={"a"},
+                observed_ids={"a"},
+                argv=["qemu-system-x86_64"],
+                cpu_count=2,
+                memory_mib=512,
+                tool_versions={},
+                firmware_path=None,
+                firmware_sha256_before=None,
+                firmware_sha256_after=None,
+                image_path=None,
+                image_sha256_before=None,
+                image_sha256_after=None,
+                utc_started_at="2026-12-25T00:00:00Z",
+                duration_s=1.25,
+                runner_exit_code=0,
+                child_exit_code=0,
+                stopped_by_runner=False,
+                status="PASS",
+                count_unit="case",
+                outcomes=[],
+                stdout_log=str(arc.run_dir / "stdout.log"),
+                stderr_log=str(arc.run_dir / "stderr.log"),
+                testchan_log=str(arc.run_dir / "testchan.log"),
+                forensics_json=None,
+                failure_class=None,
+            )
+            arc.write(report)
+            data = json.loads((arc.run_dir / "result.json").read_text())
+            for required in self.REQUIRED_FIELDS:
+                self.assertIn(required, data)
+            self.assertEqual(data["schema_version"], res.RUN_REPORT_SCHEMA_VERSION_V2)
+            self.assertEqual(data["testchan_log"], str(arc.run_dir / "testchan.log"))
+            self.assertIsNone(data["forensics_json"])
+            self.assertIsNone(data["failure_class"])
+            self.assertEqual(data["proto_version"], 2)
+
 
 # ────────────────────────────────────────────────────────────────────
 # parse_v1 — half-line / malformed garbage robustness

@@ -81,6 +81,7 @@ def _write_report(
     declared_ids=None,
     observed_ids=None,
     case_outcomes=None,
+    failure_class: Optional[str] = None,
 ) -> None:
     if archive is None or RunReport is None:
         return
@@ -107,6 +108,7 @@ def _write_report(
                    "cases": dict(case_outcomes or {})}],
         stdout_log=str(archive.run_dir / "serial.log"),
         stderr_log=str(archive.run_dir / "qemu.log"),
+        failure_class=failure_class,
         warn_only=True,
     )
 
@@ -237,6 +239,7 @@ def run_kernel_selftest(
         child_exit_code=child_rc, stopped_by_runner=stopped_by_runner,
         declared_ids=declared_ids, observed_ids=observed_ids,
         case_outcomes=case_outcomes,
+        failure_class=(res.failure_class or ("panic" if panicked else ("selftest_fail" if errors else None))),
     )
     if ok:
         print("PASS: kernel selftest completed (MachineSession + @OS01EV v=2)")

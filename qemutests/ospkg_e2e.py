@@ -611,6 +611,8 @@ def main() -> int:
     parser.add_argument("--preinstalled-image", default=None)
     parser.add_argument("--uninstalled-image", default=None)
     parser.add_argument("--work-dir", default=None)
+    parser.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR", ""))
+    parser.add_argument("--profile", default=os.environ.get("OS01_PROFILE", "default"))
     args = parser.parse_args()
     if args.qemu is None:
         args.qemu = ARCH_CONFIG[args.arch]["default_qemu"]
@@ -621,7 +623,41 @@ def main() -> int:
             parser.error("--mode v2 requires --preinstalled-image, --uninstalled-image and --work-dir")
         from qemutests.ospkg_v2_e2e import run_e2e as run_v2_e2e
         return run_v2_e2e(args)
-    return run_e2e(args)
+    started = time.monotonic()
+    rc = 1
+    err_msg: Optional[str] = None
+    try:
+        rc = run_e2e(args)
+    except Exception as exc:  # noqa: BLE001
+        err_msg = str(exc)
+        raise
+    finally:
+        if args.build_dir:
+            try:
+                from qemutests.boot_suite import write_suite_report
+                from qemutests.harness.result import RunArchive
+                suite_name = f"ospkg-e2e-{args.arch}"
+                archive = RunArchive.create(Path(args.build_dir), suite_name)
+                write_suite_report(
+                    archive,
+                    suite=suite_name,
+                    argv=sys.argv,
+                    profile=args.profile,
+                    session=None,
+                    started_monotonic=started,
+                    status="PASS" if rc == 0 else "FAIL",
+                    runner_exit_code=rc,
+                    errors=[err_msg] if err_msg else ([] if rc == 0 else ["ospkg e2e failed"]),
+                    cpu=2,
+                    memory_mib=512,
+                    firmware=args.firmware,
+                    failure_class=None if rc == 0 else "ospkg_e2e_fail",
+                    proto_version=2,
+                    warn_only=True,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"[ospkg-e2e] warning: failed to write RunReport: {exc}", file=sys.stderr)
+    return rc
 
 
 if __name__ == "__main__":

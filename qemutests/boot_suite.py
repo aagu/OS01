@@ -15,8 +15,13 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:
-    from qemutests.harness.result import RunArchive, RunReport
+    from qemutests.harness.result import (
+        RUN_REPORT_SCHEMA_VERSION_V2,
+        RunArchive,
+        RunReport,
+    )
 except ImportError:  # pragma: no cover
+    RUN_REPORT_SCHEMA_VERSION_V2 = 2
     RunArchive = None  # type: ignore[assignment]
     RunReport = None  # type: ignore[assignment]
 
@@ -80,8 +85,13 @@ def write_suite_report(
     stderr_log: str | None = None,
     child_exit_code: int | None = None,
     skip_git: bool = False,
+    schema_version: int = RUN_REPORT_SCHEMA_VERSION_V2,
+    testchan_log: str | None = None,
+    forensics_json: str | None = None,
+    failure_class: str | None = None,
+    proto_version: int | None = None,
 ) -> bool:
-    """Persist a suite-unit RunReport with schema_version=1."""
+    """Persist a suite-unit RunReport (defaults to schema_version=2)."""
     if archive is None or RunReport is None:
         return True
     try:
@@ -93,8 +103,21 @@ def write_suite_report(
                 final_outcomes[0].update(extra)
         fw_path = str(Path(firmware).resolve()) if firmware else None
         img_path = str(Path(image).resolve()) if image else None
+        resolved_testchan = testchan_log
+        if resolved_testchan is None:
+            candidate_tc = archive.run_dir / "testchan.log"
+            if candidate_tc.is_file():
+                resolved_testchan = str(candidate_tc)
+        resolved_forensics = forensics_json
+        if resolved_forensics is None:
+            candidate_for = archive.run_dir / "forensics.json"
+            if candidate_for.is_file():
+                resolved_forensics = str(candidate_for)
+        resolved_proto = proto_version
+        if resolved_proto is None and resolved_testchan is not None:
+            resolved_proto = 2
         report = RunReport(
-            schema_version=1,
+            schema_version=schema_version,
             run_id=archive.run_dir.name,
             git_revision=rev,
             git_dirty=dirty,
@@ -135,6 +158,10 @@ def write_suite_report(
             outcomes=final_outcomes,
             stdout_log=stdout_log or str(archive.run_dir / "stdout.log"),
             stderr_log=stderr_log or str(archive.run_dir / "stderr.log"),
+            testchan_log=resolved_testchan,
+            forensics_json=resolved_forensics,
+            failure_class=failure_class,
+            proto_version=resolved_proto,
         )
         archive.write(report)
         return True

@@ -342,14 +342,20 @@ def _write_archive(
         stdout_path = archive.run_dir / "stdout.log"
         stderr_path = archive.run_dir / "stderr.log"
         stdout_path.write_text(serial_text, encoding="utf-8", errors="replace")
+        testchan_path: Optional[str] = None
         if _LAST_TESTCHAN_BYTES:
-            (archive.run_dir / "testchan.log").write_bytes(_LAST_TESTCHAN_BYTES)
+            tc_file = archive.run_dir / "testchan.log"
+            tc_file.write_bytes(_LAST_TESTCHAN_BYTES)
+            testchan_path = str(tc_file)
+        forensics_path: Optional[str] = None
         if _LAST_FORENSICS is not None:
             import json as _json
-            (archive.run_dir / "forensics.json").write_text(
+            for_file = archive.run_dir / "forensics.json"
+            for_file.write_text(
                 _json.dumps(_LAST_FORENSICS, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
+            forensics_path = str(for_file)
         stderr_lines = list(parsed["fail_lines"]) + list(parsed["errors"])
         stderr_path.write_text(
             ("\n".join(stderr_lines) + "\n") if stderr_lines else "",
@@ -357,7 +363,7 @@ def _write_archive(
         )
         rev, dirty = _git_revision()
         report = RunReport(
-            schema_version=1,
+            schema_version=2,
             run_id=archive.run_dir.name,
             git_revision=rev,
             git_dirty=dirty,
@@ -395,6 +401,10 @@ def _write_archive(
             ],
             stdout_log=str(stdout_path),
             stderr_log=str(stderr_path),
+            testchan_log=testchan_path,
+            forensics_json=forensics_path,
+            failure_class=(None if parsed["ok"] else "systest_fail"),
+            proto_version=(2 if testchan_path is not None else 1),
         )
         archive.write(report)
         return archive.run_dir

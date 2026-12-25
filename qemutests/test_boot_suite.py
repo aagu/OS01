@@ -98,7 +98,7 @@ class BootSuiteTests(unittest.TestCase):
             report_path = report_dir / "result.json"
             self.assertTrue(report_path.is_file())
             data = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertEqual(data["schema_version"], 1)
+            self.assertEqual(data["schema_version"], 2)
             self.assertEqual(data["suite"], "boot-lifecycle")
             self.assertEqual(data["profile"], "x86_64-clang")
             self.assertEqual(data["status"], "PASS")
@@ -123,6 +123,33 @@ class BootSuiteTests(unittest.TestCase):
             self.assertEqual(data["status"], "FAIL")
             self.assertEqual(data["runner_exit_code"], 1)
 
+
+    def test_write_suite_report_auto_detects_v2_observability_fields(self) -> None:
+        from qemutests.harness.result import RunArchive
+        with tempfile.TemporaryDirectory() as td:
+            archive = RunArchive.create(Path(td), "demo-v2")
+            (archive.run_dir / "testchan.log").write_text("@OS01EV v=2\n", encoding="utf-8")
+            (archive.run_dir / "forensics.json").write_text("{}", encoding="utf-8")
+            ok = boot_suite.write_suite_report(
+                archive,
+                suite="demo-v2",
+                argv=["python3", "demo.py"],
+                profile="x86_64-clang",
+                session=None,
+                started_monotonic=0.0,
+                status="FAIL",
+                runner_exit_code=1,
+                errors=["boom"],
+                failure_class="panic",
+                skip_git=True,
+            )
+            self.assertTrue(ok)
+            data = json.loads((archive.run_dir / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["schema_version"], 2)
+            self.assertEqual(data["testchan_log"], str(archive.run_dir / "testchan.log"))
+            self.assertEqual(data["forensics_json"], str(archive.run_dir / "forensics.json"))
+            self.assertEqual(data["failure_class"], "panic")
+            self.assertEqual(data["proto_version"], 2)
 
 if __name__ == "__main__":
     unittest.main()
