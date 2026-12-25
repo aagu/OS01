@@ -146,3 +146,9 @@ int test_aslr_mmap(void)
 }
 
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(security, aslr_mmap, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_aslr_mmap);
+#endif

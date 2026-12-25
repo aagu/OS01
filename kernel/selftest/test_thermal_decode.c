@@ -108,3 +108,9 @@ int test_thermal_decode(void)
 }
 
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(arch, thermal_decode, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_thermal_decode);
+#endif

@@ -465,3 +465,11 @@ int symlink_selftest_resolver(void)      { return 0; }
 int symlink_selftest_ext2_rollback(void) { return 0; }
 
 #endif // OS01_SELFTEST
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(fs, symlink_resolver, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              symlink_selftest_resolver);
+KTEST_CASE_EX(fs, symlink_ext2_rollback, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              symlink_selftest_ext2_rollback);
+#endif

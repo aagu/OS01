@@ -243,3 +243,10 @@ int test_dynamic_smp_last_cpu(void)
 }
 
 #endif /* OS01_SELFTEST && __x86_64__ */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && defined(__x86_64__)
+KTEST_CASE_EX(smp, dynamic_smp_last_cpu, KTEST_PHASE_POST_SMP,
+              KTEST_FLAG_X86_ONLY | KTEST_FLAG_GT_8CPU,
+              test_dynamic_smp_last_cpu);
+#endif

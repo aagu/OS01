@@ -351,3 +351,9 @@ int test_sched_accounting(void)
     return 0;
 }
 #endif /* OS01_SELFTEST && !__aarch64__ */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(sched, sched_accounting, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_sched_accounting);
+#endif

@@ -169,3 +169,9 @@ out:;
 }
 
 #endif // OS01_SELFTEST
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(proc, pgrp_signal, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_pgrp_signal);
+#endif

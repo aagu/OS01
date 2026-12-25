@@ -44,3 +44,11 @@ int test_timer_jiffies_hz(void)
 }
 
 #endif // OS01_SELFTEST
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(time, timer_tsc_freq, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_timer_tsc_freq);
+KTEST_CASE_EX(time, timer_jiffies_hz, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_timer_jiffies_hz);
+#endif

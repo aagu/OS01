@@ -195,3 +195,10 @@ int test_sched_scan_wake(void)
 }
 
 #endif /* OS01_SELFTEST && !__aarch64__ */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(sched, sched_scan_wake, KTEST_PHASE_POST_SMP,
+              KTEST_FLAG_X86_ONLY | KTEST_FLAG_MIN_2CPU,
+              test_sched_scan_wake);
+#endif

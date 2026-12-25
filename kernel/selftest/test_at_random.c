@@ -173,3 +173,13 @@ int at_random_selftest_entropy(void)
     return 0;
 }
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(security, at_random_layout, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              at_random_selftest_layout);
+KTEST_CASE_EX(security, at_random_layout_even, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              at_random_selftest_layout_even);
+KTEST_CASE_EX(security, at_random_entropy, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              at_random_selftest_entropy);
+#endif

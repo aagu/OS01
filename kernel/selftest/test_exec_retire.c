@@ -1834,3 +1834,12 @@ int test_exec_retire(void)
 #endif
 
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(proc, exec_retire, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_exec_retire);
+#elif defined(__aarch64__) && defined(OS01_SELFTEST) && !defined(AARCH64_AP_SCHED_WAKE_TEST) && !defined(AARCH64_AP_SCHED_TEST_AP) && !defined(AARCH64_SCHED_TICK_TEST) && !defined(AARCH64_USER_RUNTIME_TEST) && AARCH64_EL0_TEST
+KTEST_CASE_EX(proc, exec_retire, KTEST_PHASE_POST_SMP,
+              KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+#endif

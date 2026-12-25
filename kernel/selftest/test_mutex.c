@@ -67,3 +67,9 @@ int test_kernel_mutex(void)
                   (unsigned long)(jiffies - start));
     return -1;
 }
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(sync, kernel_mutex, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_kernel_mutex);
+#endif

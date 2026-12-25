@@ -16,6 +16,9 @@ enum ktest_phase {
 #define KTEST_FLAG_DESTRUCTIVE  (1u << 0)
 #define KTEST_FLAG_AARCH64_ONLY (1u << 1)
 #define KTEST_FLAG_X86_ONLY     (1u << 2)
+#define KTEST_FLAG_MIN_2CPU     (1u << 3)
+#define KTEST_FLAG_GT_8CPU      (1u << 4)
+#define KTEST_FLAG_LATE_HOOK    (1u << 5)
 
 struct ktest_case {
     const char *id;
@@ -25,21 +28,29 @@ struct ktest_case {
     uint32_t flags;
 };
 
-#define KTEST_CASE_EX(_suite, _id, _phase, _flags, _fn) \
-    static const struct ktest_case __ktest_case_##_id \
-        __attribute__((used, section(".ktest_cases"))) = { \
-            .id = #_id, \
+#define KTEST_CASE_NAMED(_suite, _sym, _id_str, _phase, _flags, _fn) \
+    static const struct ktest_case __ktest_case_##_sym \
+        __attribute__((used, aligned(8), section(".ktest_cases"))) = { \
+            .id = (_id_str), \
             .suite = #_suite, \
             .fn = (_fn), \
             .phase = (_phase), \
             .flags = (_flags), \
         }
 
+#define KTEST_CASE_EX(_suite, _id, _phase, _flags, _fn) \
+    KTEST_CASE_NAMED(_suite, _id, #_id, _phase, _flags, _fn)
+
 #define KTEST_CASE(_suite, _id, _fn) \
     KTEST_CASE_EX(_suite, _id, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_NONE, _fn)
 
 /* Filter check: returns 1 if tc should execute in the given phase. */
 int ktest_case_matches(const struct ktest_case *tc, enum ktest_phase phase);
+
+/* Collect all matching .ktest_cases entries for the given phase into out[]
+ * in deterministic lexicographical order by id. Returns count collected. */
+int ktest_collect_phase(enum ktest_phase phase,
+                        const struct ktest_case **out, int max_out);
 
 /* Execute all matching .ktest_cases entries for the given phase.
  * Returns number of failed cases (0 on full pass). */

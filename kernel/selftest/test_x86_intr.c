@@ -668,3 +668,9 @@ int test_x86_intr(void)
     return 0;
 }
 #endif
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(arch, x86_intr, KTEST_PHASE_POST_SMP, KTEST_FLAG_X86_ONLY,
+              test_x86_intr);
+#endif

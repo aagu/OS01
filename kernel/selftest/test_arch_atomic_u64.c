@@ -30,3 +30,9 @@ int test_arch_atomic_u64_or_and(void) {
     }
     return 0;
 }
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(arch, arch_atomic_u64_or_and, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_arch_atomic_u64_or_and);
+#endif

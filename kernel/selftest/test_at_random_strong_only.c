@@ -177,3 +177,9 @@ int test_at_random_strong_only(void)
     return 0;
 }
 #endif /* OS01_SELFTEST */
+
+#include <selftest/ktest.h>
+#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+KTEST_CASE_EX(security, at_random_strong_only, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
+              test_at_random_strong_only);
+#endif

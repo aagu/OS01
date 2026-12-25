@@ -961,3 +961,8 @@ int test_aarch64_user_fork_cow(void)
 }
 
 #endif /* AARCH64_EL0_TEST */
+
+#include <selftest/ktest.h>
+#if defined(__aarch64__) && defined(OS01_SELFTEST) && !defined(AARCH64_AP_SCHED_WAKE_TEST) && !defined(AARCH64_AP_SCHED_TEST_AP) && !defined(AARCH64_SCHED_TICK_TEST) && !defined(AARCH64_USER_RUNTIME_TEST) && AARCH64_EL0_TEST
+KTEST_CASE_EX(aarch64_user, aarch64_user_fork_cow, KTEST_PHASE_POST_SMP, KTEST_FLAG_AARCH64_ONLY | KTEST_FLAG_LATE_HOOK, NULL);
+#endif
