@@ -616,7 +616,7 @@ def scheduler_selftest_evidence_ok(text: str) -> bool:
     if len(starts) != 1 or starts[0] != "16" or len(ends) != 1:
         print("FAIL: scheduler selftest requires one START(expected=16) and one END")
         return False
-    selects = re.findall(r"^\[TEST\] SELECT ([^ ]+) required=1$", text,
+    selects = re.findall(r"^\[TEST\] SELECT (\S+) required=1$", text,
                          re.MULTILINE)
     expected_late = list(SCHEDULER_LATE_IDS) + list(SELFTEST_VFS_LATE_IDS)
     expected_total = len(expected_late) + 6
@@ -625,9 +625,9 @@ def scheduler_selftest_evidence_ok(text: str) -> bool:
             len(set(selects)) != expected_total:
         print("FAIL: scheduler selftest SELECT set/order is incomplete or duplicated")
         return False
-    begins = re.findall(r"^\[TEST\] BEGIN ([^ ]+)$", text, re.MULTILINE)
-    passes = re.findall(r"^\[TEST\] PASS ([^ ]+)$", text, re.MULTILINE)
-    failures = re.findall(r"^\[TEST\] FAIL ([^ ]+) reason=", text, re.MULTILINE)
+    begins = re.findall(r"^\[TEST\] BEGIN (\S+)$", text, re.MULTILINE)
+    passes = re.findall(r"^\[TEST\] PASS (\S+)$", text, re.MULTILINE)
+    failures = re.findall(r"^\[TEST\] FAIL (\S+) reason=", text, re.MULTILINE)
     if len(begins) != expected_total or set(begins) != set(selects) or \
             begins[-len(expected_late):] != expected_late or \
             passes != begins or failures:
