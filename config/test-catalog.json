@@ -13151,6 +13151,8 @@
         "test_abi_sizes",
         "test_wm_layer_wire",
         "test_wm_layer_limits",
+        "test_wm_layer_order_and_focus",
+        "test_wm_layer_work_area",
         "test_encode_decode_roundtrip_and_splitting",
         "test_malformed_frames",
         "test_v2_framing_and_lz4",

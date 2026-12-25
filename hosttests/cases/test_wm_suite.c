@@ -2137,9 +2137,205 @@ static void test_wm_layer_limits(void) {
     assert_eq(wm_proto_validate_layer(NULL, 800, 600), -1);
 }
 
+static void test_wm_layer_order_and_focus(void)
+{
+    TEST_SUITE("wm_scene layer stacking, focus, grab, and hover");
+    scene_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_scene_ops_t ops = {
+        .emit_configure = rec_configure,
+        .emit_key = rec_key,
+        .emit_pointer = rec_pointer,
+        .emit_focus = rec_focus,
+        .emit_grab_state = rec_grab,
+        .emit_close = rec_close,
+    };
+    wm_scene_t sc;
+    wm_scene_init(&sc, 800, 600, &ops, &rec);
+
+    /* Create legacy desktop, NORMAL, TOP, OVERLAY, and finally passive wallpaper */
+    wm_window_t *desktop = wm_scene_create_window(&sc, 0, 1, 800, 600,
+                                                  WM_SURFACE_FLAG_BACKGROUND, "Desktop");
+    wm_window_t *normal = wm_scene_create_window(&sc, 1, 1, 300, 200,
+                                                 WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                                 "Normal");
+    wm_req_create_layer_surface_t top_req = {
+        .surface_id = 1, .width = 800, .height = 32, .flags = 0,
+        .layer = WM_LAYER_TOP, .exclusive_zone = 0, .title = "Bar",
+    };
+    wm_req_create_layer_surface_t ov_req = {
+        .surface_id = 1, .width = 120, .height = 80, .flags = 0,
+        .layer = WM_LAYER_OVERLAY, .exclusive_zone = 0, .title = "Popup",
+    };
+    wm_req_create_layer_surface_t wp_req = {
+        .surface_id = 1, .width = 800, .height = 600, .flags = 0,
+        .layer = WM_LAYER_BACKGROUND, .exclusive_zone = 0, .title = "WP",
+    };
+    wm_window_t *bar = wm_scene_create_layer_window(&sc, 2, &top_req);
+    wm_window_t *popup = wm_scene_create_layer_window(&sc, 3, &ov_req);
+    wm_window_t *wallpaper = wm_scene_create_layer_window(&sc, 4, &wp_req);
+    assert_not_null(desktop);
+    assert_not_null(normal);
+    assert_not_null(bar);
+    assert_not_null(popup);
+    assert_not_null(wallpaper);
+
+    /* Overlay is centered with floor division */
+    assert_eq(popup->frame_x, (800 - 120) / 2);
+    assert_eq(popup->frame_y, (600 - 80) / 2);
+
+    /* Unmapped windows do not participate in hit test */
+    wm_win_handle_t hit = 0;
+    assert_eq(wm_scene_hit_test(&sc, 10, 10, &hit), WM_HIT_NONE);
+
+    wm_scene_mark_mapped(&sc, desktop->handle);
+    wm_scene_mark_mapped(&sc, normal->handle);
+    wm_scene_mark_mapped(&sc, bar->handle);
+    wm_scene_mark_mapped(&sc, popup->handle);
+    wm_scene_mark_mapped(&sc, wallpaper->handle);
+
+    assert_eq(sc.z_count, 5u);
+    assert_eq(sc.z_order[0], wallpaper->handle);
+    assert_eq(sc.z_order[1], desktop->handle);
+    assert_eq(sc.z_order[2], normal->handle);
+    assert_eq(sc.z_order[3], bar->handle);
+    assert_eq(sc.z_order[4], popup->handle);
+
+    /* Raising NORMAL cannot cross above TOP or OVERLAY */
+    wm_scene_raise(&sc, normal->handle);
+    assert_eq(sc.z_order[2], normal->handle);
+    assert_eq(sc.z_order[3], bar->handle);
+    assert_eq(sc.z_order[4], popup->handle);
+
+    /* Passive wallpaper and TOP cannot grab */
+    assert_eq(wm_scene_request_grab(&sc, wallpaper->handle, WM_GRAB_POINTER, 0), -1);
+    assert_eq(wm_scene_request_grab(&sc, bar->handle, WM_GRAB_KEYBOARD, 0), -1);
+    assert_eq(wm_scene_request_grab(&sc, bar->handle, WM_GRAB_POINTER, 0), -1);
+
+    /* Clicking TOP sends pointer event but does NOT steal focus from OVERLAY */
+    assert_eq(sc.focused_win, popup->handle);
+    rec.pointer_calls = 0;
+    wm_scene_handle_pointer(&sc, 100, 10, 1u, 1u, 0);
+    assert_eq(sc.focused_win, popup->handle);
+    assert_true(rec.pointer_calls > 0);
+    wm_scene_handle_pointer(&sc, 100, 10, 0u, 1u, 0);
+
+    /* Keyboard goes to OVERLAY; destroying OVERLAY falls back to NORMAL (not TOP) */
+    wm_evt_key_t k = { .physical_key = 0x1E, .codepoint = 'a', .action = WM_KEY_DOWN };
+    rec.key_calls = 0;
+    wm_scene_handle_key(&sc, &k);
+    assert_eq(rec.key_calls, 1);
+
+    wm_scene_destroy_window(&sc, popup->handle);
+    assert_eq(sc.focused_win, normal->handle);
+
+    /* Clicking legacy desktop switches focus to desktop while keeping it below normal */
+    wm_scene_handle_pointer(&sc, 10, 500, 1u, 1u, 0);
+    assert_eq(sc.focused_win, desktop->handle);
+    assert_eq(sc.z_order[0], wallpaper->handle);
+    assert_eq(sc.z_order[1], desktop->handle);
+    assert_eq(sc.z_order[2], normal->handle);
+    wm_scene_handle_pointer(&sc, 10, 500, 0u, 1u, 0);
+
+    /* Passive wallpaper alone: clicking empty space clears focus */
+    wm_scene_destroy_window(&sc, bar->handle);
+    wm_scene_destroy_window(&sc, normal->handle);
+    wm_scene_destroy_window(&sc, desktop->handle);
+    assert_eq(sc.focused_win, 0u);
+    assert_eq(wm_scene_hit_test(&sc, 10, 10, &hit), WM_HIT_NONE);
+}
+
+static void test_wm_layer_work_area(void)
+{
+    TEST_SUITE("wm_scene work area reservation and interaction cancel");
+    scene_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_scene_ops_t ops = {
+        .emit_configure = rec_configure,
+        .emit_close = rec_close,
+    };
+    wm_scene_t sc;
+    wm_scene_init(&sc, 800, 600, &ops, &rec);
+
+    wm_window_t *normal = wm_scene_create_window(&sc, 0, 1, 300, 200,
+                                                 WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                                 "Normal");
+    wm_scene_mark_mapped(&sc, normal->handle);
+    normal->frame_x = 40;
+    normal->frame_y = 20;
+
+    /* Start dragging NORMAL titlebar */
+    wm_scene_handle_pointer(&sc, 60, 30, 1u, 1u, 0);
+    assert_eq(sc.interact_mode, WM_INTERACT_MOVE);
+
+    /* Creating positive-zone TOP does not change work_top until mapped */
+    wm_req_create_layer_surface_t bar_req = {
+        .surface_id = 1, .width = 800, .height = 64, .flags = 0,
+        .layer = WM_LAYER_TOP, .exclusive_zone = 64, .title = "Bar",
+    };
+    wm_window_t *bar = wm_scene_create_layer_window(&sc, 1, &bar_req);
+    assert_not_null(bar);
+    assert_eq(sc.work_top, 0u);
+
+    /* Duplicate positive-zone TOP must fail */
+    wm_req_create_layer_surface_t bar2_req = bar_req;
+    bar2_req.surface_id = 2;
+    assert_null(wm_scene_create_layer_window(&sc, 2, &bar2_req));
+
+    /* Mapping TOP updates work_top, clamps NORMAL, cancels drag, damages full screen */
+    wm_scene_clear_damage(&sc);
+    wm_scene_mark_mapped(&sc, bar->handle);
+    assert_eq(sc.work_top, 64u);
+    assert_eq(normal->frame_y, 64);
+    assert_eq(sc.interact_mode, WM_INTERACT_NONE);
+    assert_eq(wm_scene_visible_frame(&sc, normal).y, 64);
+    assert_true(sc.damage_count > 0u);
+    wm_win_handle_t hit = 0;
+    assert_eq(wm_scene_hit_test(&sc, 50, 63, &hit), WM_HIT_CLIENT);
+    assert_eq(hit, bar->handle);
+
+    /* Zero-zone TOP is allowed alongside positive-zone TOP */
+    wm_req_create_layer_surface_t zbar_req = {
+        .surface_id = 3, .width = 800, .height = 24, .flags = 0,
+        .layer = WM_LAYER_TOP, .exclusive_zone = 0, .title = "ZeroBar",
+    };
+    wm_window_t *zbar = wm_scene_create_layer_window(&sc, 3, &zbar_req);
+    assert_not_null(zbar);
+    wm_scene_mark_mapped(&sc, zbar->handle);
+    wm_scene_destroy_window(&sc, zbar->handle);
+
+    /* Removing positive-zone TOP restores work_top=0 but keeps NORMAL's frame_y */
+    wm_scene_destroy_window(&sc, bar->handle);
+    assert_eq(sc.work_top, 0u);
+    assert_eq(normal->frame_y, 64);
+
+    /* Releasing mouse after cancelled close-press / resize must not trigger old op */
+    wm_irect_t cb = wm_window_close_btn_rect(normal);
+    wm_scene_handle_pointer(&sc, cb.x + 2, cb.y + 2, 1u, 1u, 0);
+    assert_eq(sc.interact_mode, WM_INTERACT_CLOSE_PRESS);
+    wm_window_t *bar_c = wm_scene_create_layer_window(&sc, 1, &bar_req);
+    assert_not_null(bar_c);
+    wm_scene_mark_mapped(&sc, bar_c->handle);
+    assert_eq(sc.interact_mode, WM_INTERACT_NONE);
+    rec.close_calls = 0;
+    wm_scene_handle_pointer(&sc, cb.x + 2, cb.y + 2, 0u, 1u, 0);
+    assert_eq(rec.close_calls, 0);
+    wm_scene_destroy_window(&sc, bar_c->handle);
+
+    /* Reusing a destroyed handle does not inherit role */
+    wm_window_t *fresh = wm_scene_create_window(&sc, 5, 1, 200, 120,
+                                                WM_SURFACE_FLAG_DECORATED, "Fresh");
+    assert_not_null(fresh);
+    assert_eq(fresh->layer, WM_LAYER_NORMAL);
+    assert_eq(fresh->exclusive_zone, 0u);
+    assert_false(fresh->passive);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_wire, NULL, test_wm_layer_wire, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_limits, NULL, test_wm_layer_limits, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_order_and_focus, NULL, test_wm_layer_order_and_focus, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_work_area, NULL, test_wm_layer_work_area, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_malformed_frames, NULL, test_malformed_frames, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_v2_framing_and_lz4, NULL, test_v2_framing_and_lz4, NULL);
