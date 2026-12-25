@@ -13,10 +13,10 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P3** | GUI | 3 | 优化验证 2（libc/可选能力、wm-viewer 窗口装饰圆角/直角不一致）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余 `lseek` 归位/可选解码库与 E2E 套件 aarch64 化） |
+| **P3** | GUI | 3 | 优化验证 2（可选能力、wm-viewer 窗口装饰圆角/直角不一致）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 9 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **专题（curl）** | [curl 移植](#curl-移植) | 6 | `CURL-1`–`CURL-6`，双架构 HTTP/HTTPS 客户端 |
+| **专题（curl）** | [curl 移植](#curl-移植) | 5 | `CURL-2`–`CURL-6`（`CURL-1` 已闭环），双架构 HTTP/HTTPS 客户端 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 6 | `os01_pledge` v1 待完整 QEMU 闭环 + 5 项新增架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议**；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（工作台与窗口协议演进，`OSREF-2`）**；其余方向按需承接，原有 P2–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
@@ -59,7 +59,7 @@
 
 | 项 | 剩余范围 | 依赖 |
 |----|----------|------|
-| libc / 可选能力 | ① `lseek` 归位到 `libc/include/unistd.h`（声明仍在 `libc/include/sys/stat.h`）② 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`pthread` v1 含递归 mutex / cond / TSD 已于单进程多线程专题闭环；帧时序、surface/layer 生命周期与归档审计已随 `WB-4` 闭环） | — |
+| 可选能力（图片解码库） | 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`lseek` 声明归位、`pthread` v1、帧时序、surface/layer 生命周期与归档审计均已闭环） | — |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；`aarch64-wm` / `aarch64-terminal-wm` E2E 已闭环；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
 | wm-viewer 窗口外观 | 宿主机 SDL2 `wm-viewer` 窗口顶部标题栏为圆角边、底部为直角边，视觉不统一；待统一窗口圆角/直角装饰策略（或改为客户端自绘窗口装饰） | — |
 
@@ -99,14 +99,13 @@
 
 | 编号 | 任务 | 前置 | 独立验收标准 |
 |------|------|------|--------------|
-| **CURL-1** | 补齐 IPv4 非阻塞 TCP 连接语义，提供 `getsockopt(SOL_SOCKET, SO_ERROR)` | 现有 lwIP socket 和 `poll()` | 双架构 syscall E2E 用独立探针覆盖连接成功、拒绝和等待超时。成功后 `SO_ERROR` 返回 0，拒绝连接返回 `ECONNREFUSED`，等待超时在约定时限内结束。 |
 | **CURL-2** | 验证首版使用的同步 IPv4 解析路径，复用 libc `getaddrinfo()` | 现有 UDP 和 QEMU 网络 | 双架构 QEMU 用受控 DNS 服务验证 IPv4 字面量、域名 A 记录、域名不存在和无应答超时。探针直接调用 libc。 |
-| **CURL-3** | 在 `os01-packages` 新增 curl 配方，用最小 SDK 交叉构建 HTTP/1.1 CLI | 最小 SDK。网络验收依赖 `CURL-1`、`CURL-2` | 双架构产出无 `PT_INTERP` 的 static PIE 候选，QEMU 中 `curl --version` 可运行。通过测试镜像使用候选产物，对本地 HTTP 服务验证 IP 与域名下载、`-L` 重定向、拒绝连接和连接超时。 |
+| **CURL-3** | 在 `os01-packages` 新增 curl 配方，用最小 SDK 交叉构建 HTTP/1.1 CLI | 最小 SDK。网络验收依赖 `CURL-2`（`CURL-1` 已闭环） | 双架构产出无 `PT_INTERP` 的 static PIE 候选，QEMU 中 `curl --version` 可运行。通过测试镜像使用候选产物，对本地 HTTP 服务验证 IP 与域名下载、`-L` 重定向、拒绝连接和连接超时。 |
 | **CURL-4** | 给配方构建提供同架构、按摘要锁定的目标依赖，并将依赖摘要纳入缓存键 | 现有 SDK 和包缓存 | 用现有 `mbedtls-dev` 双架构产物验证依赖注入。固定输入可重复命中缓存，更新依赖摘要会重建，缺失或架构不匹配时构建失败。 |
 | **CURL-5** | 补齐 mbedTLS 客户端配置，接入 PSA Crypto、OS01 系统熵源和文件式 PEM CA 加载 | 现有 mbedTLS 配方、`getrandom()` 和 RTC | 双架构最小 TLS 客户端使用目标归档链接，在 QEMU 读取有效实时时钟和测试 CA 文件，对本地 TLS 1.2 服务完成证书及主机名校验。未知 CA 和主机名不匹配时握手失败。 |
 | **CURL-6** | 启用 curl 的 mbedTLS 后端，适配 OS01 单归档链接，锁定产物并将 `/bin/curl` 和默认 CA bundle 纳入镜像 | `CURL-3`、`CURL-4`、`CURL-5` | 双架构从常规镜像运行 `/bin/curl`。`curl --version` 显示 HTTPS 和 mbedTLS，HTTP 回归通过，默认 CA 路径与 `--cacert` 均能加载信任根。受控 HTTPS 用例覆盖可信证书成功以及未知 CA、过期证书、主机名不匹配失败。 |
 
-`CURL-1`、`CURL-2`、`CURL-4`、`CURL-5` 可各自实现和验收。`CURL-3` 可先验证构建产物，待 socket 和 DNS 验收后完成 HTTP 回归。`CURL-6` 在 HTTP、目标依赖和 TLS 三项验收通过后接入镜像。
+`CURL-2`、`CURL-4`、`CURL-5` 可各自实现和验收。`CURL-3` 可先验证构建产物，待 DNS 验收后完成 HTTP 回归。`CURL-6` 在 HTTP、目标依赖和 TLS 三项验收通过后接入镜像。`CURL-1`（IPv4 非阻塞 TCP connect + `getsockopt(SOL_SOCKET, SO_ERROR)`）已闭环。
 
 ## 其他 OS 设计借鉴
 
@@ -147,7 +146,7 @@
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
 
-## 近期闭环索引（2026-12-23 ~ 2026-12-25）
+## 近期闭环索引（2026-12-22 ~ 2026-12-25）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
@@ -159,4 +158,6 @@
 | **`OSREF-0`：`os01_pledge` v1 实现**（`SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级共享与 fork/exec 继承、原生与 Linux 兼容入口共用策略门禁；8 组宿主测试与双架构 `systest` 已通过，待完整镜像 QEMU E2E 闭环） | 12-23 | [changelog](changelog.md#2026-12-23) · [pledge spec](superpowers/specs/2026-12-22-syscall-pledge-design.md) |
 | **测试框架 Schema v2 全量迁移与防漂移门禁收口（TEST-3，已闭环）**：完成 M1–M10 全量迁移：全量 QEMU runner 切至 `MachineSession` 与 `RunReport(schema_version=2)`（M1–M5）；`user/systest`（188 用例 `.systest_cases`）、`kernel/selftest`（`.ktest_cases`）与 `hosttests/cases/test_*.c`（222 文件 `HOST_CASE`）三层自注册收口（M6–M8）；`scan_tests.py` 场景反向派生与 670/670 目录条目全量绑定 581 条 schema-v2 场景（0 空 `scenarios`、0 缺失 `distinct_risk`，M9）；`assertion_policy_audit.py` 与 `scan_tests.py` 启用 fail-closed 防漂移门禁并退役旧注册路径（M10） | 12-25 | [testing-policy](testing/testing-policy.md#93-schema-v2-全量迁移与防漂移门禁test-3已闭环) |
 | **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件、`audit-test-overlap`（581 场景 0 缺失 `distinct_risk`）与 670/670 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口（当前 `hosttests/mk` 9,267 行）、终态全量回归 | 12-25 | [testing-policy](testing/testing-policy.md) |
-| **路线图清理**：移除已完成主线 A/B、USB 热插拔、`OSREF-4` 与 ACPI `_PIC(1)`/`_PRT` 条目；同步更新配套底账与实机回归清单索引 | 12-25 | [changelog](changelog.md#2026-12-25) |
+| **`CURL-1`：IPv4 非阻塞 TCP connect 与 `getsockopt(SOL_SOCKET, SO_ERROR)`**（`a719eb35`：`socket_t.so_error` + `NETCONN_EVT_ERROR` 映射 `ECONNREFUSED`、重复 connect 守卫、一次性 `SO_ERROR`；`user/nettest.c` `tcp_nonblock` 探针覆盖成功/拒绝/超时，双架构网络 E2E 门禁） | 12-23 | [changelog](changelog.md#2026-12-23) |
+| **`lseek` 声明归位到 `libc/include/unistd.h`**（`3b599987` 将声明从 `sys/stat.h` 迁出，`b8ca11fd` 清理 hosttest 重复 extern；配套 SDK/包锁同步） | 12-22 | [changelog](changelog.md#2026-12-22) |
+| **路线图清理**：移除已完成主线 A/B、USB 热插拔、`OSREF-4`、ACPI `_PIC(1)`/`_PRT`、`CURL-1` 与 `lseek` 归位条目；同步更新配套底账与实机回归清单索引 | 12-25 | [changelog](changelog.md#2026-12-25) |

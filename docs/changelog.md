@@ -5,6 +5,10 @@
 
 ## 2026-12-25
 
+- docs(roadmap): **路线图二次清理——从旧基线 `9e1b0f9` 回溯重扫，补齐 CURL-1 与 `lseek` 归位遗漏项**：
+  - **遗漏项补删**：移除 curl `CURL-1`（IPv4 非阻塞 TCP connect 与 `SO_ERROR` 已于 2026-12-23 完成）与 P3「`lseek` 归位」（2026-12-22 完成）两项；curl 专题 6→5，P3 `libc / 可选能力` 行收窄为可选图片解码库；同步更新 `CURL-3` 前置（不再依赖 `CURL-1`）、验收说明与 `docs/libc/libc.md` 限制表、`docs/gui/gui.md`、`docs/net/network.md` 依赖链。
+  - **全量复核**：逐项核对 P2–P5、`CURL-2`–`CURL-6`、OSREF-0..6 与 Parked 与当前 `d37da7f8` 代码状态；`CURL-2` 受控 DNS 服务验收、`CURL-3`–`CURL-6`、其余 P5 缺口与 OSREF 项均未完成，维持原条目。
+
 - docs(roadmap): **路线图清理——移除已完成项并同步配套文档**：
   - **移除已完成项**：删除主线 A/B 与 USB 热插拔完整支持章节（`VER-1`–`VER-5`、`WB-1`–`WB-4`、`USBHP-1`–`USBHP-5` 均已闭环）、`OSREF-4` 行与 P4「ACPI `_PIC(1)` 与 DSDT `_PRT`」行；待办总览 P4 6→5、其他 OS 设计借鉴 7→6、移除主线/专题（USB）行；P5 `clone/pthread` 余项移除已闭环的 AArch64 跨核 IPI `mm` quiesce；基准更新至 `d37da7f8`。
   - **Parked 承接**：新增 USB 热插拔实机回归余项（x86_64 Ryzen 未执行、RPi5 RP1 xHCI `irq_mode=poll` 固件中断残留）与 Ryzen 7845HX ACPI 实机回归待执行两项；闭环索引滚动至 2026-12-23 ~ 2026-12-25，并补入 TEST-3 已闭环条目。
@@ -45,6 +49,10 @@
 
 ## 2026-12-23
 
+- feat(net): **`CURL-1` 闭环——IPv4 非阻塞 TCP connect 与 `getsockopt(SOL_SOCKET, SO_ERROR)`**（`a719eb35`）：
+  - `socket_t` 增加 `so_error`，`socket_netconn_cb()` 在 `NETCONN_EVT_ERROR` 捕获 `netconn_err()`（连接中 `ERR_RST` 映射 `ECONNREFUSED`），`do_connect()` 守卫重复调用（`EISCONN`/`EALREADY`）并保留 `-EINPROGRESS` 回调状态；`getsockopt(SOL_SOCKET, SO_ERROR)` 一次性读取并清零。
+  - `fd_poll_socket()` 在 `POLLERR|POLLHUP` 已置位时不再注册多余 poll waiter；`user/nettest.c` 新增 `tcp_nonblock` 探针覆盖连接成功、拒绝与超时，双架构网络 E2E 门禁（x86_64 `run_test.py`、aarch64 `aarch64_network_e2e.py`）通过；`test_socket_net_readiness` 新增宿主用例。
+
 - feat(kernel,uapi,libc): **`OSREF-0`：`os01_pledge` v1 实现**（`docs/superpowers/specs/2026-12-22-syscall-pledge-design.md`）：新增 `SYS_pledge=100` ABI 与 `os01_pledge()` libc 封装，支持 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧；进程级 `thread_group_t` 共享、`fork`/`exec` 继承；原生与 Linux 兼容入口共用 `syscall_dispatch()` 策略门禁。8 组宿主测试（含 `test_pledge`）与双架构 `systest`（`pledge_path_open` + x86_64 `pledge_linux_abi_compat`）通过，待完整镜像 QEMU E2E 闭环。
 
 - feat(usb,devfs,block,fs,user): **`USBHP-1`–`USBHP-5` USB 热插拔完整支持闭环**（`docs/superpowers/specs/2026-12-23-usbhp*-*.md`、`docs/superpowers/plans/2026-12-23-usbhp*.md`）：
@@ -53,6 +61,10 @@
   - **USBHP-3**：`blockdev.c` 新增运行期 `block_device_unregister()`（级联下线分区、在途 I/O 返回 `-EIO`、丢弃脏 `bcache`）；`xhci_msc.c` 重构槽位回收与动态 `probe`/`disconnect`，随插拔发布/注销 `/dev/sdX` 及分区。
   - **USBHP-4**：xHCI 接入 PCI MSI/MSI-X 与平台 GIC/RP1 中断，事件环中断唤醒热插拔 kthread 与传输路径（保留轮询自动回退）；`/proc/usbstat` 暴露 `irq_mode`/`irq_count`/`timer_wakes` 等计数。
   - **USBHP-5**：落地 `SYS_mount`=101 / `SYS_umount2`=102、libc 封装与 `/bin/mount`/`/bin/umount`（`MS_RDONLY`、`-EBUSY`、`MNT_FORCE`/`MNT_DETACH`、拔盘降级）；VFS 挂载/卸载 hosttests 与双架构 QMP mount/unplug E2E 通过。
+
+## 2026-12-22
+
+- fix(libc): **`lseek` 声明归位到 `libc/include/unistd.h`**（`3b599987`）：从 `libc/include/sys/stat.h` 移出 `lseek` 声明并加入 `<unistd.h>`；`b8ca11fd` 清理两个宿主测试中的重复 `extern lseek`；配套 SDK 与 `config/packages.lock` 同步（`5e41329f`、`9aefe503`）。
 
 ## 2026-12-19
 
