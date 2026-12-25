@@ -1122,7 +1122,7 @@ int tmpfs_selftest_mounted(void)
 #endif
 
 #include <selftest/ktest.h>
-#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+#ifdef OS01_SELFTEST
 KTEST_CASE_EX(fs, tmpfs_mounted, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
               tmpfs_selftest_mounted);
 #endif

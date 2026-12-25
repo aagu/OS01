@@ -31,7 +31,10 @@ class LinkRuleGenTest(unittest.TestCase):
     def _write_case(self, root: Path, name: str, header: str) -> None:
         cases = root / "hosttests" / "cases"
         cases.mkdir(parents=True, exist_ok=True)
-        (cases / f"{name}.c").write_text(header + "\nint main(void) { return 0; }\n", encoding="utf-8")
+        (cases / f"{name}.c").write_text(
+            header + f"\nHOST_CASE({name}, basic, NULL, basic, NULL);\nHOST_CASE_MAIN({name})\n",
+            encoding="utf-8",
+        )
 
     def _write_bridge(self, root: Path, entries: list[dict]) -> Path:
         cfg = root / "config"
