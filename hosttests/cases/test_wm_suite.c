@@ -1962,7 +1962,184 @@ static void test_wm_server_clipboard_ipc(void)
     unlink(sock_path);
 }
 
+static void test_wm_layer_wire(void) {
+    TEST_SUITE("wm_proto layer wire contract");
+    assert_eq(WM_CAP_LAYERS, 16u);
+    assert_eq(WM_REQ_CREATE_LAYER_SURFACE, 0x10u);
+    assert_eq(WM_LAYER_BACKGROUND, 0u);
+    assert_eq(WM_LAYER_NORMAL, 1u);
+    assert_eq(WM_LAYER_TOP, 2u);
+    assert_eq(WM_LAYER_OVERLAY, 3u);
+    assert_eq(sizeof(wm_req_create_layer_surface_t), 88u);
+    assert_eq(offsetof(wm_req_create_layer_surface_t, layer), 16u);
+    assert_eq(offsetof(wm_req_create_layer_surface_t, exclusive_zone), 20u);
+    assert_eq(offsetof(wm_req_create_layer_surface_t, title), 24u);
+
+    wm_req_create_layer_surface_t req;
+    memset(&req, 0, sizeof(req));
+    req.surface_id = 7u;
+    req.width = 800u;
+    req.height = 32u;
+    req.flags = 0u;
+    req.layer = WM_LAYER_TOP;
+    req.exclusive_zone = 32u;
+    memcpy(req.title, "Bar", 4u);
+
+    uint8_t wire[128];
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame(wire, sizeof(wire),
+                                    WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                    &req, sizeof(req), &wlen), 0);
+    assert_eq(wlen, 104u);
+
+    /* Header little-endian bytes: magic "01WM", version 1, type 0x0010, len 88, object_id 0 */
+    const uint8_t expect_hdr[16] = {
+        0x30, 0x31, 0x57, 0x4D,
+        0x01, 0x00, 0x10, 0x00,
+        0x58, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    };
+    assert_eq(memcmp(wire, expect_hdr, sizeof(expect_hdr)), 0);
+
+    /* Payload little-endian bytes: id=7, w=800 (0x320), h=32 (0x20), flags=0, layer=2, zone=32, "Bar\0" */
+    const uint8_t expect_fields[28] = {
+        0x07, 0x00, 0x00, 0x00,
+        0x20, 0x03, 0x00, 0x00,
+        0x20, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00,
+        0x20, 0x00, 0x00, 0x00,
+        'B',  'a',  'r',  0x00,
+    };
+    assert_eq(memcmp(wire + 16, expect_fields, sizeof(expect_fields)), 0);
+
+    wm_msg_hdr_t hdr;
+    const uint8_t *payload = NULL;
+    size_t consumed = 0u;
+    for (size_t i = 0; i < wlen; i++) {
+        assert_eq(wm_proto_try_decode_frame(wire, i, &hdr, &payload, &consumed), 0);
+    }
+    assert_eq(wm_proto_try_decode_frame(wire, wlen, &hdr, &payload, &consumed), 1);
+    assert_eq(consumed, 104u);
+    assert_eq(hdr.type, WM_REQ_CREATE_LAYER_SURFACE);
+    assert_eq(hdr.object_id, 0u);
+    assert_eq(hdr.length, 88u);
+}
+
+static void test_wm_layer_limits(void) {
+    TEST_SUITE("wm_proto layer validation limits");
+    wm_req_create_layer_surface_t bar;
+    memset(&bar, 0, sizeof(bar));
+    bar.surface_id = 7u;
+    bar.width = 800u;
+    bar.height = 32u;
+    bar.flags = 0u;
+    bar.layer = WM_LAYER_TOP;
+    bar.exclusive_zone = 32u;
+    memcpy(bar.title, "Bar", 4u);
+
+    assert_eq(wm_proto_validate_layer(&bar, 800, 122), 0);
+    assert_eq(wm_proto_validate_layer(&bar, 800, 121), -1);
+    assert_eq(wm_proto_validate_layer(&bar, 800, 31), -1);
+    bar.exclusive_zone = 0;
+    assert_eq(wm_proto_validate_layer(&bar, 800, 32), 0);
+    assert_eq(wm_proto_validate_layer(&bar, 800, 31), -1);
+    bar.height = bar.exclusive_zone = 1;
+    assert_eq(wm_proto_validate_layer(&bar, 800, 90), -1);
+    assert_eq(wm_proto_validate_layer(&bar, 800, 91), 0);
+
+    /* TOP with non-matching zone / UINT32_MAX / wrong width / flags */
+    bar.height = 32u;
+    bar.exclusive_zone = 16u;
+    assert_eq(wm_proto_validate_layer(&bar, 800, 600), -1);
+    bar.exclusive_zone = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer(&bar, 800, 600), -1);
+    bar.exclusive_zone = 32u;
+    bar.width = 799u;
+    assert_eq(wm_proto_validate_layer(&bar, 800, 600), -1);
+    bar.width = 800u;
+    bar.flags = WM_SURFACE_FLAG_DECORATED;
+    assert_eq(wm_proto_validate_layer(&bar, 800, 600), -1);
+
+    /* 4096x4096 vs 4096x4097 NORMAL */
+    wm_req_create_layer_surface_t norm;
+    memset(&norm, 0, sizeof(norm));
+    norm.surface_id = 1u;
+    norm.width = 4096u;
+    norm.height = 4096u;
+    norm.flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+    norm.layer = WM_LAYER_NORMAL;
+    norm.exclusive_zone = 0u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), 0);
+    norm.height = 4097u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+
+    /* Reject invalid ID, title, dims, flags, layer, zone */
+    norm.height = 100u;
+    norm.surface_id = 0u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.surface_id = 1u;
+    memset(norm.title, 'A', WM_TITLE_MAX);
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    memset(norm.title, 0, WM_TITLE_MAX);
+    norm.width = 0u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.width = 8193u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.width = 100u;
+    norm.height = 0u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.height = 8193u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.height = 100u;
+    norm.flags = 1u << 3;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.flags = WM_SURFACE_FLAG_BACKGROUND;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.flags = 0u;
+    norm.exclusive_zone = 1u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.exclusive_zone = 0u;
+    norm.layer = 4u;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+    norm.layer = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer(&norm, 800, 600), -1);
+
+    /* BACKGROUND and OVERLAY constraints */
+    wm_req_create_layer_surface_t bg;
+    memset(&bg, 0, sizeof(bg));
+    bg.surface_id = 2u;
+    bg.width = 800u;
+    bg.height = 600u;
+    bg.layer = WM_LAYER_BACKGROUND;
+    assert_eq(wm_proto_validate_layer(&bg, 800, 600), 0);
+    bg.width = 799u;
+    assert_eq(wm_proto_validate_layer(&bg, 800, 600), -1);
+    bg.width = 800u;
+    bg.flags = WM_SURFACE_FLAG_BACKGROUND;
+    assert_eq(wm_proto_validate_layer(&bg, 800, 600), -1);
+    bg.flags = 0u;
+    bg.exclusive_zone = 10u;
+    assert_eq(wm_proto_validate_layer(&bg, 800, 600), -1);
+
+    wm_req_create_layer_surface_t ov;
+    memset(&ov, 0, sizeof(ov));
+    ov.surface_id = 3u;
+    ov.width = 120u;
+    ov.height = 80u;
+    ov.layer = WM_LAYER_OVERLAY;
+    assert_eq(wm_proto_validate_layer(&ov, 800, 600), 0);
+    ov.width = 801u;
+    assert_eq(wm_proto_validate_layer(&ov, 800, 600), -1);
+    ov.width = 120u;
+    ov.exclusive_zone = 10u;
+    assert_eq(wm_proto_validate_layer(&ov, 800, 600), -1);
+    assert_eq(wm_proto_validate_layer(NULL, 800, 600), -1);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_wire, NULL, test_wm_layer_wire, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_limits, NULL, test_wm_layer_limits, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_malformed_frames, NULL, test_malformed_frames, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_v2_framing_and_lz4, NULL, test_v2_framing_and_lz4, NULL);
