@@ -6,7 +6,7 @@
  * tier: nightly
  * link: nofile-limits
  * framework: none
- * scenarios: []
+ * scenarios: [fs.resource.nofile_limits]
  */
 /*
  * hosttests/cases/test_nofile_limits.c

@@ -13,7 +13,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["harness.catalog.validation"],
 }
 
 ROOT = Path(__file__).resolve().parents[1]

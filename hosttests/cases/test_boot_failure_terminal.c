@@ -6,7 +6,7 @@
  * tier: nightly
  * link: boot-failure-terminal
  * framework: none
- * scenarios: []
+ * scenarios: [boot.failure.terminal_host]
  */
 /* hosttests/cases/test_boot_failure_terminal.c — BOOT-3 Task 2.
  *

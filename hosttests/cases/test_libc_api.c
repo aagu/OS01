@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: libc-api
- * scenarios: []
+ * scenarios: [libc.api.header_contract]
  */
 /*
  * hosttests/cases/test_libc_api.c — OS01 libc completion, api group (T1).

@@ -6,7 +6,7 @@
  * tier: nightly
  * link: doom-engine-exit
  * framework: none
- * scenarios: []
+ * scenarios: [doom.engine.exit]
  */
 /*
  * D03 T2 -- the Doom engine's exit behaviour on OS01.

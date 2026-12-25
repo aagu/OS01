@@ -6,7 +6,7 @@
  * tier: nightly
  * link: intr-dispatch
  * framework: none
- * scenarios: []
+ * scenarios: [intr.intr.dispatch]
  */
 /* hosttests/cases/test_intr_dispatch.c
  *

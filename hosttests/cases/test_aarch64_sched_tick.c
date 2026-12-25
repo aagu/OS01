@@ -6,7 +6,7 @@
  * tier: nightly
  * link: aarch64-sched-tick
  * framework: none
- * scenarios: []
+ * scenarios: [sched.tick.local_accounting]
  */
 /* test_aarch64_sched_tick.c — aarch64 per-CPU tick accounting:
  * Task 1 (frozen CNTP configuration + local timer start) and Task 2

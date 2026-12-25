@@ -6,7 +6,7 @@
  * tier: nightly
  * link: sync-primitives-suite
  * framework: none
- * scenarios: []
+ * scenarios: [sched.mutex.handshake, sched.sync.primitives]
  */
 /* Aggregated rwlock, seqlock & mutex/waitqueue handshake host suite
  * (consolidates test_sync_primitives and test_mutex_handshake). */

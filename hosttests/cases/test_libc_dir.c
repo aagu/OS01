@@ -6,7 +6,7 @@
  * tier: nightly
  * link: libc-dir
  * framework: none
- * scenarios: []
+ * scenarios: [libc.dir.scan]
  */
 /*
  * test_libc_dir.c — libc-completion Task T15: the directory descriptor

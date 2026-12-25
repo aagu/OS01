@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: libc-alloc
- * scenarios: []
+ * scenarios: [libc.stdlib.alloc_contracts]
  */
 /*
  * hosttests/cases/test_libc_alloc.c — OS01 libc completion, alloc group (T2).

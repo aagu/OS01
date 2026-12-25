@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: libc-stdio-suite
- * scenarios: []
+ * scenarios: [libc.libc.fflush, libc.libc.vsprintf]
  */
 /* Aggregated libc stdio host suite (vsprintf + fflush + stdio_registry + fread_fwrite_validate). */
 #define _GNU_SOURCE

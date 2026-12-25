@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: pmm-slab-lock-suite
- * scenarios: []
+ * scenarios: [memory.pmm.basic, memory.slab.lock_path]
  */
 /* Aggregated PMM basic & slab lock path host suite. */
 #include "test_framework.h"

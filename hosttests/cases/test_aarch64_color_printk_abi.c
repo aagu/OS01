@@ -6,7 +6,7 @@
  * tier: nightly
  * link: aarch64-color-printk-abi
  * framework: none
- * scenarios: []
+ * scenarios: [libc.aarch64.color_printk_abi]
  */
 /*
  * test_aarch64_color_printk_abi.c — color_printk / serial_printk ABI + behaviour.

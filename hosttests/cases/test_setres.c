@@ -6,7 +6,7 @@
  * tier: nightly
  * link: setres
  * framework: none
- * scenarios: []
+ * scenarios: [display.setres.contract]
  */
 /*
  * test_setres.c — setres CLI + long-running gfx client policy

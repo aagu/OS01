@@ -29,7 +29,7 @@ TEST_MANIFEST = {
     "subsystem": "intr",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.build_contract.unit"],
 }
 
 REPO_ROOT = Path(__file__).resolve().parent.parent

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: pr
  * link: blocker-signal-suite
- * scenarios: []
+ * scenarios: [sched.p2.blocker_remote_wake, sched.signal.wait_rules]
  */
 /* Aggregated blocker protocol + signal wait rules host suite
  * (consolidates test_blocker_remote_wake and test_signal_wait_rules). */

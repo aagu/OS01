@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * binaries: []
- * scenarios: []
+ * scenarios: [memory.pmm.boot_reservation]
  */
 /* Exercise real pmm_init + slab_init + alloc/free with a nonzero RAM base.
  * Only the firmware map and direct-map address translation are synthetic.

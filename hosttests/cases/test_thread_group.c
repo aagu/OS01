@@ -7,7 +7,7 @@
  * link: thread-group
  * framework: none
  * isolation: none
- * scenarios: []
+ * scenarios: [sched.thread.group]
  */
 
 #include <stdint.h>

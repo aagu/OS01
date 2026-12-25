@@ -7,7 +7,7 @@
  * link: arch-fork-validate
  * framework: none
  * isolation: none
- * scenarios: []
+ * scenarios: [sched.fork.arch_validate]
  */
 /*
  * test/cases/test_arch_fork_validate.c — the arch fork validation gate.

@@ -6,7 +6,7 @@
  * tier: nightly
  * link: elf-layout
  * framework: none
- * scenarios: []
+ * scenarios: [fs.elf.layout]
  */
 /*
  * test/cases/test_elf_layout.c — ELF64 layout validator unit tests

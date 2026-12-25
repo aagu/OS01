@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * acceptance: expected-failure
- * scenarios: []
+ * scenarios: [framework.framework.contract]
  */
 /* test_framework_contract.c — negative contract binary for the test
  * framework itself (test-framework plan Task 1).

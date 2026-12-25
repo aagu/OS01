@@ -7,7 +7,7 @@
  * link: user-write-cow
  * mock: mm-uwrite-cow
  * isolation: none
- * scenarios: []
+ * scenarios: [memory.user.write_cow]
  */
 /*
  * test/cases/test_user_write_cow.c — Host tests for the kernel-side

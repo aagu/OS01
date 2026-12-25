@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: slab-reservation-suite
- * scenarios: []
+ * scenarios: [memory.slab.basic_x86_count, memory.slab.idempotent_reservation, memory.slab.layout_compute]
  */
 /*
  * hosttests/cases/test_slab_idempotent_reservation.c — slab_init() must

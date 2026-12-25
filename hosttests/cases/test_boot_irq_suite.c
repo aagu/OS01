@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: boot-irq-suite
- * scenarios: []
+ * scenarios: [smp.boot2.context_host, smp.boot2.handoff_host]
  */
 /* Aggregated BOOT-2 irq-context & tick-handoff host suite (11 cases). */
 #include "test_framework.h"

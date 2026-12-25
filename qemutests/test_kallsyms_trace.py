@@ -16,7 +16,7 @@ TEST_MANIFEST = {
     "subsystem": "intr",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.audit_runners.unit"],
 }
 
 ROOT = Path(__file__).resolve().parents[1]

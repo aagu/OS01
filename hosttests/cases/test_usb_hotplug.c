@@ -6,7 +6,7 @@
  * tier: nightly
  * link: usb-hotplug
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.usb.hotplug]
  */
 /* hosttests/cases/test_usb_hotplug.c — USBHP-1 M1 hotplug engine & devfs lifecycle unit tests */
 #include "test_framework.h"

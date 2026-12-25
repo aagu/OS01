@@ -70,7 +70,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.qemu_runners.unit"],
 }
 
 # Repo root for ``import qemutests.terminal_present_test`` once it

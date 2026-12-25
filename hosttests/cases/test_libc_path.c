@@ -6,7 +6,7 @@
  * tier: nightly
  * link: libc-path
  * framework: none
- * scenarios: []
+ * scenarios: [libc.path.realpath_exec]
  */
 /*
  * test_libc_path.c — libc-completion Task T14: realpath and the exec

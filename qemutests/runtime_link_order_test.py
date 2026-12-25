@@ -4,7 +4,7 @@ TEST_MANIFEST = {
     "subsystem": "runtime",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.runtime.link_order"],
     "entrypoint": "test-runtime-link-order",
 }
 

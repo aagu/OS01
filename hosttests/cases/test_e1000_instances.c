@@ -6,7 +6,7 @@
  * tier: nightly
  * link: e1000-instances
  * framework: none
- * scenarios: []
+ * scenarios: [net.e1000.instances]
  */
 /* hosttests/cases/test_e1000_instances.c — ARCH-9 e1000 private instance and IRQ mode tests */
 #include "test_framework.h"

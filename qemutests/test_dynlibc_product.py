@@ -29,7 +29,7 @@ TEST_MANIFEST = {
     "subsystem": "libc",
     "timing": "strict",
     "tier": "nightly",
-    "scenarios": [],
+    "scenarios": ["libc.dynlibc.product_e2e"],
     "entrypoint": "test-dynlibc-product",
     "profile": "x86_64-clang",
 }

@@ -14,7 +14,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.aarch64_runners.unit"],
 }
 
 _ROOT = Path(__file__).resolve().parents[1]

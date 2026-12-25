@@ -6,7 +6,7 @@
  * tier: nightly
  * link: syscall-dispatch
  * framework: none
- * scenarios: []
+ * scenarios: [sched.syscall.a64_subset]
  */
 /* @os01-test
  * id: test_syscall_dispatch_subset

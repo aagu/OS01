@@ -6,7 +6,7 @@
  * tier: nightly
  * link: libc-time
  * framework: none
- * scenarios: []
+ * scenarios: [libc.time.calendar_tz_format]
  */
 /*
  * test_libc_time.c — libc-completion Task T13: the calendar core, the

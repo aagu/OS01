@@ -6,7 +6,7 @@
  * tier: nightly
  * link: pci-backend-irq
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.pci.backend_irq]
  */
 /* hosttests/cases/test_pci_backend_irq.c — ARCH-9 PCI backend, resources & IRQ tests */
 #include "test_framework.h"

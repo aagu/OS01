@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: user-vm
- * scenarios: []
+ * scenarios: [memory.user_vm.host]
  */
 /*
  * hosttests/cases/test_user_vm.c — AArch64 M4 anonymous-VM policy.

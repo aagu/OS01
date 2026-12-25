@@ -8,7 +8,7 @@ TEST_MANIFEST = {
     "subsystem": "gui",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.gui.build"],
     "entrypoint": "test-gui-build-audit",
 }
 

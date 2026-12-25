@@ -6,7 +6,7 @@
  * tier: nightly
  * link: vmm-standalone-suite
  * framework: none
- * scenarios: []
+ * scenarios: [memory.vmm.standalone_suite]
  */
 /*
  * Aggregated standalone VMM/memory suite combining:

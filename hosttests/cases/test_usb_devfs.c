@@ -6,7 +6,7 @@
  * tier: nightly
  * link: usb-devfs
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.usb.devfs]
  */
 /* hosttests/cases/test_usb_devfs.c — USB devfs and lsusb unit tests */
 #include "test_framework.h"

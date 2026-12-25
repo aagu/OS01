@@ -4,7 +4,7 @@
  * subsystem: gui
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [gui.widget.suite]
  */
 /*
  * Aggregated native GUI widget suite combining:

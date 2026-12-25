@@ -6,7 +6,7 @@
  * tier: nightly
  * link: double-state-publish
  * framework: none
- * scenarios: []
+ * scenarios: [sched.double.state_publish]
  */
 /* hosttests/cases/test_double_state_publish.c — M3 Task 11 BSP double-state
  * publish ordering source-scan.

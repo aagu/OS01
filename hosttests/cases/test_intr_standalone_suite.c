@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: intr-standalone-suite
- * scenarios: []
+ * scenarios: [intr.standalone.suite]
  */
 /*
  * Aggregated standalone interrupt suite combining:

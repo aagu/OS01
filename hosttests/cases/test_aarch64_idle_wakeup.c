@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: aarch64-idle-wakeup
- * scenarios: []
+ * scenarios: [sched.p2.aarch64_idle_wakeup]
  */
 /* test_aarch64_idle_wakeup.c — P2 Task 3: the REAL masked-WFI idle
  * step (kernel/arch/aarch64/cpu/idle.c host-compiled via

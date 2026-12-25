@@ -36,7 +36,7 @@ TEST_MANIFEST = {
     "subsystem": "syscall",
     "timing": "strict",
     "tier": "nightly",
-    "scenarios": [],
+    "scenarios": ["qemu.syscall.systest"],
     "entrypoint": "test-syscall-repeat",
     "profile": "x86_64-clang",
 }

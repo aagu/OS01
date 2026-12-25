@@ -6,7 +6,7 @@
  * tier: nightly
  * link: boot-services-spawn
  * framework: none
- * scenarios: []
+ * scenarios: [boot.services.spawn_host]
  */
 /* hosttests/cases/test_boot_services_spawn.c — BOOT-5 Task 2 initial spawn placement & publication.
  *

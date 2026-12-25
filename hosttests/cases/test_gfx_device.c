@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: gfx-device
- * scenarios: []
+ * scenarios: [display.gfx.device]
  */
 /*
  * test_gfx_device.c — bounded /dev/gfx0 framebuffer present device

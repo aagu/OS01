@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: switch-complete
- * scenarios: []
+ * scenarios: [sched.switch.reclaim_ownership]
  */
 /* test_switch_complete.c — common switch tail task_switch_complete()
  * (aarch64 EL1 scheduler plan Phase 1, Task 2).

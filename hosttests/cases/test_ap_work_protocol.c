@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: ap-work-protocol
- * scenarios: []
+ * scenarios: [sched.ap.work_protocol]
  */
 /* hosttests/cases/test_ap_work_protocol.c — ap_work 协议单元测试（M3 Task 10
  * Step 1 RED）。

@@ -26,7 +26,7 @@ TEST_MANIFEST = {
     "subsystem": "memory",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.memory.arch10_capacity"],
     "entrypoint": "test-arch10-capacity-audit",
 }
 

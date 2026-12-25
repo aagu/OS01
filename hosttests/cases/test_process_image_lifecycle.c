@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: process-image-lifecycle
- * scenarios: []
+ * scenarios: [sched.process.image_lifecycle]
  */
 /*
  * test/cases/test_process_image_lifecycle.c — Host tests for the

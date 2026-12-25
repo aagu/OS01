@@ -8,7 +8,7 @@ TEST_MANIFEST = {
     "subsystem": "runtime",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.runtime.kernel_link"],
     "entrypoint": "test-kernel-runtime-link",
 }
 

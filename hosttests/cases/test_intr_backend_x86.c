@@ -6,7 +6,7 @@
  * tier: nightly
  * link: intr-backend-x86
  * framework: none
- * scenarios: []
+ * scenarios: [intr.intr.backend_x86]
  */
 /* hosttests/cases/test_intr_backend_x86.c
  *

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: libc-env-shutdown-suite
- * scenarios: []
+ * scenarios: [libc.stdlib.env_ownership, libc.unistd.shutdown_syscall]
  */
 /* Aggregated OS01 libc environment & shutdown wrapper host suite
  * (consolidates test_libc_environ and test_libc_shutdown). */

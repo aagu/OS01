@@ -7,7 +7,7 @@
  * link: aarch64-signal-delivery
  * framework: none
  * isolation: none
- * scenarios: []
+ * scenarios: [intr.signal.aarch64_delivery]
  */
 /*
  * hosttests/cases/test_aarch64_signal_delivery.c — AArch64 production-TU

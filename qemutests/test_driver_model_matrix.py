@@ -35,7 +35,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.qemu_runners.unit"],
 }
 
 # Test target directory

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * acceptance: exit-status
- * scenarios: []
+ * scenarios: [framework.runtime.udivti3]
  */
 #include "udivti3_vectors.h"
 #include <signal.h>

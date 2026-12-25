@@ -20,7 +20,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.framework.assertion_policy"],
     "entrypoint": "test-assertion-policy",
 }
 

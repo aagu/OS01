@@ -12,7 +12,7 @@ TEST_MANIFEST = {
     "subsystem": "build",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["build.dry_run.contract"],
     "entrypoint": "test-contract",
 }
 

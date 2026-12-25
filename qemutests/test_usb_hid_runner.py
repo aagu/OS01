@@ -24,7 +24,7 @@ TEST_MANIFEST = {
     "subsystem": "usb",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.qemu_runners.unit"],
 }
 
 _ROOT = Path(__file__).resolve().parents[1]

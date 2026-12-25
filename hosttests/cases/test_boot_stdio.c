@@ -4,7 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [boot.failure.stdio_host]
  */
 /* hosttests/cases/test_boot_stdio.c — BOOT-3 Task 3 stdio transaction host test.
  *

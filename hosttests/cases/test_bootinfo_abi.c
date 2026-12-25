@@ -6,7 +6,7 @@
  * tier: nightly
  * link: bootinfo-abi
  * framework: none
- * scenarios: []
+ * scenarios: [framework.bootinfo.abi]
  */
 /*
  * Host unit test for shared/include/core/bootinfo.h frozen v6 ABI.

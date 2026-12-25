@@ -6,7 +6,7 @@
  * tier: nightly
  * link: input-route
  * framework: none
- * scenarios: []
+ * scenarios: [gui.input.route]
  */
 /*
  * test_input_route.c — the exclusive physical-input lease

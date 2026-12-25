@@ -6,7 +6,7 @@ TEST_MANIFEST = {
     "subsystem": "memory",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.memory.pmm_boot_reservation"],
     "entrypoint": "test-pmm-boot-reservation",
 }
 

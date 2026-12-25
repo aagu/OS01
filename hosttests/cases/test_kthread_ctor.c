@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: kthread-ctor
- * scenarios: []
+ * scenarios: [sched.kthread.constructor_rollback]
  */
 /* test_kthread_ctor.c — the arch-neutral kernel-thread constructor
  * kthread_alloc_and_publish() + the boot creation window

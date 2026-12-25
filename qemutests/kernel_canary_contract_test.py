@@ -8,7 +8,7 @@ TEST_MANIFEST = {
     "subsystem": "kernel",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.canary.contract"],
     "entrypoint": "test-kernel-canary-contract",
 }
 

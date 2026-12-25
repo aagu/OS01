@@ -4,7 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [boot.failure.spawn_failure_host]
  */
 /* hosttests/cases/test_boot_spawn_failure.c — BOOT-3 Task 3 spawn failure barrier.
  *

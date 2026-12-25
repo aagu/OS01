@@ -6,7 +6,7 @@
  * tier: nightly
  * link: mouse-proto
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.mouse.proto]
  */
 #include <driver/mouse_proto.h>
 #include "test_framework.h"

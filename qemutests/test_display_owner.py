@@ -15,7 +15,7 @@ TEST_MANIFEST = {
     "subsystem": "drivers",
     "timing": "strict",
     "tier": "nightly",
-    "scenarios": [],
+    "scenarios": ["display.owner.handoff_e2e"],
     "entrypoint": "test-display-owner-e2e",
     "profile": "x86_64-clang",
 }

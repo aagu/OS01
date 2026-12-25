@@ -4,7 +4,7 @@
  * subsystem: fs
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [boot.failure.mounts_host]
  */
 /* hosttests/cases/test_boot_failure_mounts.c — BOOT-3 Task 2.
  *

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fb-resolution-ioctl
- * scenarios: []
+ * scenarios: [display.fb.resolution_ioctl]
  */
 /*
  * hosttests/cases/test_fb_resolution_ioctl.c
