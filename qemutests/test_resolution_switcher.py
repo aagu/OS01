@@ -2133,7 +2133,7 @@ def test_resolution(tester=None) -> bool:
             try:
                 from qemutests.harness.result import RunReport
                 report = RunReport(
-                    schema_version=1,
+                    schema_version=2,
                     run_id=archive.run_dir.name,
                     git_revision="unknown",
                     git_dirty=False,

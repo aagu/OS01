@@ -153,7 +153,7 @@ def _write_report(
         rev, dirty = _git_revision()
         duration_s = max(0.0, time.monotonic() - started_monotonic)
         report = RunReport(
-            schema_version=1,
+            schema_version=2,
             run_id=archive.run_dir.name,
             git_revision=rev,
             git_dirty=dirty,
@@ -187,6 +187,7 @@ def _write_report(
             }],
             stdout_log=str(archive.run_dir / "stdout.log"),
             stderr_log=str(archive.run_dir / "stderr.log"),
+            failure_class=(None if status == "PASS" else "static_audit_fail"),
         )
         archive.write(report)
         try:

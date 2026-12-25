@@ -571,13 +571,17 @@ _REQUIRED.clear()
 
 
 # ────────────────────────────────────────────────────────────────────
-# RunReport — spec §7.2 schema v1
+# RunReport — spec §7.2 schema v1 / v2
 # ────────────────────────────────────────────────────────────────────
+
+RUN_REPORT_SCHEMA_VERSION_V1: int = 1
+RUN_REPORT_SCHEMA_VERSION_V2: int = 2
+RUN_REPORT_SCHEMA_VERSION: int = RUN_REPORT_SCHEMA_VERSION_V2
 
 
 @dataclass
 class RunReport:
-    """Schema v1 evidence record for one harness invocation."""
+    """Schema v1/v2 evidence record for one harness invocation."""
 
     schema_version: int
     run_id: str
@@ -613,6 +617,82 @@ class RunReport:
     forensics_json: Optional[str] = None
     failure_class: Optional[str] = None
     proto_version: Optional[int] = None
+
+
+def make_run_report_v2(
+    *,
+    run_id: str,
+    git_revision: str,
+    git_dirty: bool,
+    profile: str,
+    suite: str,
+    request: Optional[str],
+    declared_ids: Optional[Set[str]],
+    observed_ids: Optional[Set[str]],
+    argv: List[str],
+    cpu_count: int,
+    memory_mib: int,
+    tool_versions: Dict[str, str],
+    firmware_path: Optional[str],
+    firmware_sha256_before: Optional[str],
+    firmware_sha256_after: Optional[str],
+    image_path: Optional[str],
+    image_sha256_before: Optional[str],
+    image_sha256_after: Optional[str],
+    utc_started_at: str,
+    duration_s: float,
+    runner_exit_code: int,
+    child_exit_code: Optional[int],
+    stopped_by_runner: bool,
+    status: str,
+    count_unit: str,
+    outcomes: List[Any],
+    stdout_log: str,
+    stderr_log: str,
+    testchan_log: Optional[str] = None,
+    forensics_json: Optional[str] = None,
+    failure_class: Optional[str] = None,
+    proto_version: Optional[int] = None,
+) -> RunReport:
+    """Construct a schema v2 RunReport with consistent observability defaults."""
+    effective_proto = proto_version
+    if effective_proto is None and testchan_log is not None:
+        effective_proto = 2
+    return RunReport(
+        schema_version=RUN_REPORT_SCHEMA_VERSION_V2,
+        run_id=run_id,
+        git_revision=git_revision,
+        git_dirty=git_dirty,
+        profile=profile,
+        suite=suite,
+        request=request,
+        declared_ids=declared_ids,
+        observed_ids=observed_ids,
+        argv=argv,
+        cpu_count=cpu_count,
+        memory_mib=memory_mib,
+        tool_versions=tool_versions,
+        firmware_path=firmware_path,
+        firmware_sha256_before=firmware_sha256_before,
+        firmware_sha256_after=firmware_sha256_after,
+        image_path=image_path,
+        image_sha256_before=image_sha256_before,
+        image_sha256_after=image_sha256_after,
+        utc_started_at=utc_started_at,
+        duration_s=duration_s,
+        runner_exit_code=runner_exit_code,
+        child_exit_code=child_exit_code,
+        stopped_by_runner=stopped_by_runner,
+        status=status,
+        count_unit=count_unit,
+        outcomes=outcomes,
+        stdout_log=stdout_log,
+        stderr_log=stderr_log,
+        testchan_log=testchan_log,
+        forensics_json=forensics_json,
+        failure_class=failure_class,
+        proto_version=effective_proto,
+    )
 
 
 # ────────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -123,8 +124,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--qemu", default="", help="QEMU binary override")
     parser.add_argument("--cpus", type=int, default=2)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
+    parser.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR", ""))
+    parser.add_argument("--profile", default=os.environ.get("OS01_PROFILE", "default"))
     args = parser.parse_args(argv)
 
+    started = time.monotonic()
     firmware = args.firmware or _default_firmware(args.arch)
     ok, msg = run_e2e(
         arch=args.arch,
@@ -134,6 +138,32 @@ def main(argv: list[str] | None = None) -> int:
         cpus=args.cpus,
         timeout=args.timeout,
     )
+    if args.build_dir:
+        try:
+            from qemutests.boot_suite import write_suite_report
+            from qemutests.harness.result import RunArchive
+            suite_name = f"af-unix-e2e-{args.arch}"
+            archive = RunArchive.create(Path(args.build_dir), suite_name)
+            write_suite_report(
+                archive,
+                suite=suite_name,
+                argv=sys.argv,
+                profile=args.profile,
+                session=None,
+                started_monotonic=started,
+                status="PASS" if ok else "FAIL",
+                runner_exit_code=0 if ok else 1,
+                errors=[] if ok else [msg],
+                cpu=args.cpus,
+                memory_mib=512,
+                firmware=firmware,
+                image=args.image,
+                failure_class=None if ok else "af_unix_e2e_fail",
+                proto_version=2,
+                warn_only=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[af-unix-e2e:{args.arch}] warning: failed to write RunReport: {exc}", file=sys.stderr)
     if ok:
         print(f"[af-unix-e2e:{args.arch}] PASS: {msg}")
         return 0

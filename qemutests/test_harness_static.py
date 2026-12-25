@@ -264,7 +264,7 @@ class AcceptanceTests(unittest.TestCase):
         self._audit("check.sh", AUDIT_CHECK_ARTIFACT, [str(artifact)])
         data = _archives(self.build, self.suite)[0]
         self.assertEqual(data["count_unit"], "audit")
-        self.assertEqual(data["schema_version"], 1)
+        self.assertEqual(data["schema_version"], 2)
 
     def test_report_has_no_fabricated_case_ids(self) -> None:
         artifact = self.tmp / "artifact.bin"

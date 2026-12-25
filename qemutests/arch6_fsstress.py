@@ -181,12 +181,39 @@ def test_arch6_fsstress(tester) -> bool:
         return False
 
     print(f"[arch6-fsstress] Running MachineSession v2 test (SMP={smp}, image={image})...")
+    started = time.monotonic()
     res = run_arch6_fsstress(
         image_path=str(image),
         firmware_path=str(firmware),
         smp=smp,
         timeout=int(getattr(tester, "timeout", 180)),
     )
+    build_dir = getattr(tester, "build_dir", None) or os.environ.get("OS01_BUILD_DIR")
+    if build_dir:
+        try:
+            from qemutests.boot_suite import write_suite_report
+            from qemutests.harness.result import RunArchive
+            archive = RunArchive.create(Path(build_dir), "arch6-fsstress")
+            write_suite_report(
+                archive,
+                suite="arch6-fsstress",
+                argv=sys.argv,
+                profile=os.environ.get("OS01_PROFILE", "x86_64-clang"),
+                session=None,
+                started_monotonic=started,
+                status="PASS" if res.passed else "FAIL",
+                runner_exit_code=0 if res.passed else 1,
+                errors=list(res.errors),
+                cpu=smp,
+                memory_mib=512,
+                firmware=str(firmware),
+                image=str(image),
+                failure_class=None if res.passed else "arch6_fsstress_fail",
+                proto_version=2,
+                warn_only=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[arch6-fsstress] warning: failed to write RunReport: {exc}", file=sys.stderr)
     if res.passed:
         print("[arch6-fsstress] All 12 worker results and final parent PASS verified")
         return True

@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
+import os
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -169,8 +171,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--smp", type=int, default=1, help="SMP core count")
     parser.add_argument("--timeout", type=int, default=120, help="Timeout in seconds")
     parser.add_argument("--normal-image", default=None, help="Path to normal disk.img for isolation check")
+    parser.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR", ""))
+    parser.add_argument("--profile", default=os.environ.get("OS01_PROFILE", "x86_64-clang"))
 
     args = parser.parse_args(argv)
+    started = time.monotonic()
     res = run_arch10_capacity(
         image_path=args.image,
         firmware_path=args.firmware,
@@ -178,6 +183,31 @@ def main(argv: Optional[List[str]] = None) -> int:
         smp=args.smp,
         timeout=args.timeout,
     )
+    if args.build_dir:
+        try:
+            from qemutests.boot_suite import write_suite_report
+            from qemutests.harness.result import RunArchive
+            archive = RunArchive.create(Path(args.build_dir), "arch10-capacity")
+            write_suite_report(
+                archive,
+                suite="arch10-capacity",
+                argv=sys.argv,
+                profile=args.profile,
+                session=None,
+                started_monotonic=started,
+                status="PASS" if res.passed else "FAIL",
+                runner_exit_code=0 if res.passed else 1,
+                errors=list(res.errors),
+                cpu=args.smp,
+                memory_mib=512,
+                firmware=args.firmware,
+                image=args.image,
+                failure_class=None if res.passed else "arch10_capacity_fail",
+                proto_version=2,
+                warn_only=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[arch10-capacity] warning: failed to write RunReport: {exc}", file=sys.stderr)
     if res.passed:
         print("[arch10-capacity] PASS")
         return 0

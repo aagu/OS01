@@ -1096,8 +1096,12 @@ def run_matrix(
         try:
             from qemutests.harness.result import RunReport
 
+            tc_candidate = archive.run_dir / "testchan.log"
+            for_candidate = archive.run_dir / "forensics.json"
+            tc_str = str(tc_candidate) if tc_candidate.is_file() else None
+            for_str = str(for_candidate) if for_candidate.is_file() else None
             report = RunReport(
-                schema_version=1,
+                schema_version=2,
                 run_id=archive.run_dir.name,
                 git_revision="unknown",
                 git_dirty=False,
@@ -1126,6 +1130,10 @@ def run_matrix(
                 outcomes=all_outcomes,
                 stdout_log=str(archive.run_dir / "stdout.log"),
                 stderr_log=str(archive.run_dir / "stderr.log"),
+                testchan_log=tc_str,
+                forensics_json=for_str,
+                failure_class=(None if ok else "e2e_fail"),
+                proto_version=(2 if tc_str is not None else None),
             )
             archive.write(report)
         except Exception as exc:

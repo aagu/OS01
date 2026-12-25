@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -90,16 +92,44 @@ def run_el0_selftest(
             sess.stop()
 
 
-def main() -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Run OS01 aarch64 el0-selftest")
     ap.add_argument("--image", required=True)
     ap.add_argument("--firmware", required=True)
     ap.add_argument("--qemu", default="qemu-system-aarch64")
     ap.add_argument("--timeout", type=float, default=75.0)
-    args = ap.parse_args()
+    ap.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR", ""))
+    ap.add_argument("--profile", default=os.environ.get("OS01_PROFILE", "aarch64-clang"))
+    args = ap.parse_args(argv)
 
+    started = time.monotonic()
     ok, msg = run_el0_selftest(args.image, args.firmware, qemu=args.qemu,
                                timeout=args.timeout)
+    if args.build_dir:
+        try:
+            from qemutests.boot_suite import write_suite_report
+            from qemutests.harness.result import RunArchive
+            archive = RunArchive.create(Path(args.build_dir), "aarch64-el0-selftest")
+            write_suite_report(
+                archive,
+                suite="aarch64-el0-selftest",
+                argv=sys.argv,
+                profile=args.profile,
+                session=None,
+                started_monotonic=started,
+                status="PASS" if ok else "FAIL",
+                runner_exit_code=0 if ok else 1,
+                errors=[] if ok else [msg],
+                cpu=2,
+                memory_mib=512,
+                firmware=args.firmware,
+                image=args.image,
+                failure_class=None if ok else "el0_selftest_fail",
+                proto_version=2,
+                warn_only=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[aarch64-el0-selftest] warning: failed to write RunReport: {exc}", file=sys.stderr)
     print(msg, file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1
 
