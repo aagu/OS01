@@ -37,11 +37,9 @@ from qemutests.harness.disk_inspect import (  # noqa: E402
     find_e2fsprogs_tool,
     splice_ext2_partition,
 )
-from qemutests.harness.process import ProcessSession  # noqa: E402
-from qemutests.harness.qemu_cmd import (  # noqa: E402
-    build_qemu_aarch64,
-    build_qemu_x86,
-)
+from qemutests.boot_suite import write_suite_report  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
+from qemutests.harness.result import RunArchive  # noqa: E402
 from tools.pkg import release as pkg_release  # noqa: E402
 from tools.pkg import signing as pkg_signing  # noqa: E402
 
@@ -243,9 +241,9 @@ def clean_output(text: str) -> str:
 
 
 class Guest:
-    def __init__(self, argv: list[str], run_dir: Path, timeout: float, arch: str) -> None:
+    def __init__(self, profile: MachineProfile, run_dir: Path, timeout: float, arch: str) -> None:
         self.arch = arch
-        self.sess = ProcessSession(argv, run_dir, timeout, writable_stdin=True)
+        self.sess = MachineSession(profile, run_dir=run_dir, timeout_s=timeout)
         self.seq = 0
 
     def __enter__(self) -> "Guest":
@@ -420,29 +418,32 @@ class Ctx:
         timeout = max(self.args.timeout, 240.0) if network else self.args.timeout
         if self.arch == "aarch64":
             assert self.dtb is not None
-            argv = build_qemu_aarch64(
+            profile = MachineProfile(
+                arch="aarch64",
                 firmware=self.args.firmware,
                 image=str(disk),
                 cpus=1,
+                memory=512,
                 dtb=str(self.dtb),
                 snapshot=False,
-                memory=512,
-                qemu=self.args.qemu,
-                extra=AARCH64_EXTRA,
                 writable=True,
+                qemu_bin=self.args.qemu,
+                serial_stdin=True,
+                extra_qemu_args=list(AARCH64_EXTRA),
             )
         else:
-            argv = build_qemu_x86(
+            profile = MachineProfile(
+                arch="x86_64",
                 firmware=self.args.firmware,
                 image=str(disk),
-                smp=1,
-                serial="stdio",
-                snapshot=False,
+                cpus=1,
                 memory=512,
-                qemu=self.args.qemu,
-                extra=X86_NET_EXTRA if network else (),
+                snapshot=False,
+                qemu_bin=self.args.qemu,
+                serial_stdin=True,
+                extra_qemu_args=list(X86_NET_EXTRA if network else ()),
             )
-        return Guest(argv, boot_dir, timeout, self.arch)
+        return Guest(profile, boot_dir, timeout, self.arch)
 
     def new_case(self, name: str, source: Path) -> tuple[Path, Path]:
         case_dir = self.run_dir / name
@@ -1857,8 +1858,10 @@ def run_e2e(args: argparse.Namespace) -> int:
         if isinstance(artifact, dict) and isinstance(artifact.get("signed"), dict):
             ctx.signed = artifact["signed"]
     ctx.baseline = _read_baseline(preinstalled, run_dir)
+    started = time.monotonic()
     selected = set(getattr(args, "case", None) or [])
     failures: list[tuple[str, str]] = []
+    outcomes: list[dict[str, str]] = []
     print(f"[ospkg-v2-e2e] arch={args.arch} run_dir={run_dir}")
 
     changed = False
@@ -1873,9 +1876,11 @@ def run_e2e(args: argparse.Namespace) -> int:
                 tb = traceback.format_exc()
                 (run_dir / f"{name}.failure.txt").write_text(tb, encoding="utf-8")
                 failures.append((name, str(exc)))
+                outcomes.append({"case": name, "status": "FAIL", "reason": str(exc)})
                 print(f"[ospkg-v2-e2e] FAIL {name}: {exc}", flush=True)
                 print(tb, file=sys.stderr, flush=True)
             else:
+                outcomes.append({"case": name, "status": "PASS"})
                 print(f"[ospkg-v2-e2e] PASS {name}", flush=True)
     finally:
         after = {
@@ -1889,6 +1894,30 @@ def run_e2e(args: argparse.Namespace) -> int:
                 f"before={before} after={after}",
                 file=sys.stderr,
             )
+        report_errors = [f"{n}: {e}" for n, e in failures]
+        if changed:
+            report_errors.append("prepared source images changed")
+        ok = not changed and not failures
+        write_suite_report(
+            RunArchive(run_dir=run_dir),
+            suite="ospkg-v2",
+            argv=[],
+            profile=os.environ.get("OS01_PROFILE", args.arch),
+            session=None,
+            started_monotonic=started,
+            status="PASS" if ok else "FAIL",
+            runner_exit_code=0 if ok else 1,
+            errors=report_errors,
+            cpu=1,
+            memory_mib=512,
+            firmware=args.firmware,
+            image=preinstalled,
+            image_sha256_before=before["preinstalled"],
+            image_sha256_after=after["preinstalled"],
+            count_unit="case",
+            outcomes=outcomes,
+            warn_only=True,
+        )
     if changed:
         return 1
 

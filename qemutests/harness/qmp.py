@@ -79,10 +79,18 @@ class QmpClient:
                 file=sys.stderr,
             )
 
-    def connect(self, wait_timeout: float = 5.0, *, deadline: float | None = None) -> None:
+    def connect(
+        self,
+        wait_timeout: float = 5.0,
+        *,
+        deadline: float | None = None,
+        abort_if: Callable[[], bool] | None = None,
+    ) -> None:
         end = (time.monotonic() + wait_timeout) if deadline is None else deadline
         last_err: Exception | None = None
         while time.monotonic() < end:
+            if abort_if is not None and abort_if():
+                break
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             sock.settimeout(self.timeout)
             try:

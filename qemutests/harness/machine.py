@@ -41,6 +41,13 @@ class MachineProfile:
     serial_stdin: bool = False
     machine: str | None = None
     no_shutdown: bool = True
+    storage: str | None = None
+    ahci_image: str | None = None
+    decoy_image: str | None = None
+    usb_speed: str = "2.0"
+    usb_readonly: bool = True
+    usb_hub: bool = False
+    readonly: bool = False
     extra_qemu_args: list[str] = field(default_factory=list)
 
 
@@ -53,9 +60,15 @@ class MachineSession:
         run_dir: str | Path | None = None,
         *,
         timeout_s: float | None = None,
+        argv_override: list[str] | tuple[str, ...] | None = None,
+        qmp_timeout: float = 5.0,
     ) -> None:
         self.profile = profile
         self.timeout_s: float | None = timeout_s
+        self._argv_override: list[str] | None = (
+            list(argv_override) if argv_override is not None else None
+        )
+        self._qmp_timeout: float = float(qmp_timeout)
         self.deadline: float = float("inf")
         self._serial_cursor: int = 0
         self._owns_dir = run_dir is None
@@ -85,12 +98,26 @@ class MachineSession:
         self._active_image: str = profile.image
         self._active_snapshot: bool = profile.snapshot
         self._exec_seq = 0
-        self.returncode: int | None = None
+        self._returncode: int | None = None
         self.stopped_by_runner: bool = False
         self.timed_out: bool = False
         self.argv: list[str] = []
 
+    @property
+    def returncode(self) -> int | None:
+        if self.proc is not None:
+            polled = self.proc.poll()
+            if polled is not None:
+                self._returncode = polled
+        return self._returncode
+
+    @returncode.setter
+    def returncode(self, value: int | None) -> None:
+        self._returncode = value
+
     def build_command(self) -> list[str]:
+        if self._argv_override is not None:
+            return list(self._argv_override)
         ctl_sock = str(self.testctl_socket) if self.profile.interactive else None
         if self.profile.arch == "x86_64":
             kw: dict[str, Any] = {}
@@ -100,6 +127,18 @@ class MachineSession:
                 kw["usb_input"] = self.profile.usb_input
             if self.profile.machine:
                 kw["machine"] = self.profile.machine
+            if self.profile.storage is not None:
+                kw["storage"] = self.profile.storage
+            if self.profile.ahci_image is not None:
+                kw["ahci_image"] = self.profile.ahci_image
+            if self.profile.usb_speed != "2.0":
+                kw["usb_speed"] = self.profile.usb_speed
+            if not self.profile.usb_readonly:
+                kw["usb_readonly"] = self.profile.usb_readonly
+            if self.profile.usb_hub:
+                kw["usb_hub"] = self.profile.usb_hub
+            if self.profile.readonly:
+                kw["readonly"] = self.profile.readonly
             return build_qemu_x86(
                 firmware=self.profile.firmware,
                 image=self._active_image,
@@ -123,6 +162,14 @@ class MachineSession:
                 kw["qemu"] = self.profile.qemu_bin
             if self.profile.machine:
                 kw["machine"] = self.profile.machine
+            if self.profile.storage is not None:
+                kw["storage"] = self.profile.storage
+            if self.profile.decoy_image is not None:
+                kw["decoy_image"] = self.profile.decoy_image
+            if not self.profile.usb_readonly:
+                kw["usb_readonly"] = self.profile.usb_readonly
+            if self.profile.usb_hub:
+                kw["usb_hub"] = self.profile.usb_hub
             return build_qemu_aarch64(
                 firmware=self.profile.firmware,
                 image=self._active_image,
@@ -209,10 +256,23 @@ class MachineSession:
             stderr=stderr_target,
             stdin=subprocess.PIPE if self.profile.serial_stdin else subprocess.DEVNULL,
         )
-        self.qmp = QmpClient(self.qmp_socket)
-        try:
-            self.qmp.connect(wait_timeout=5.0)
-        except QmpError:
+        qmp_sock_path: Path | None = None
+        if "-qmp" in cmd:
+            qmp_idx = cmd.index("-qmp")
+            if qmp_idx + 1 < len(cmd) and cmd[qmp_idx + 1].startswith("unix:"):
+                qmp_sock_path = Path(cmd[qmp_idx + 1][5:].split(",", 1)[0])
+            else:
+                qmp_sock_path = self.qmp_socket
+        if qmp_sock_path is not None:
+            self.qmp = QmpClient(qmp_sock_path, timeout=self._qmp_timeout)
+            try:
+                self.qmp.connect(
+                    wait_timeout=self._qmp_timeout,
+                    abort_if=lambda: self.proc is not None and self.proc.poll() is not None,
+                )
+            except QmpError:
+                self.qmp = None
+        else:
             self.qmp = None
         if self.profile.interactive:
             self._connect_ctl_socket(wait_timeout=5.0)
@@ -280,10 +340,11 @@ class MachineSession:
         except OSError:
             return ""
 
-    def write_serial(self, data: bytes) -> None:
+    def write_serial(self, data: bytes | str) -> None:
         if self.proc is None or self.proc.stdin is None:
             raise RuntimeError("serial stdin is not enabled (set serial_stdin=True)")
-        self.proc.stdin.write(data)
+        payload = data.encode("utf-8") if isinstance(data, str) else data
+        self.proc.stdin.write(payload)
         self.proc.stdin.flush()
 
     @property
@@ -322,8 +383,8 @@ class MachineSession:
             time.sleep(min(poll_interval, max(0.0, deadline - time.monotonic())))
         return self.read_serial()
 
-    def send(self, data: bytes) -> None:
-        """Write raw bytes to guest serial stdin (requires serial_stdin=True)."""
+    def send(self, data: bytes | str) -> None:
+        """Write raw bytes or UTF-8 text to guest serial stdin (requires serial_stdin=True)."""
         self.write_serial(data)
 
     def wait_for(
@@ -361,10 +422,17 @@ class MachineSession:
                 return full[start_cursor:]
             time.sleep(poll_interval)
 
-    def observe(self, seconds: float, *, poll_interval: float = 0.05) -> str:
-        """Observe serial output for ``seconds`` and return the newly appended slice."""
+    def observe(
+        self,
+        seconds: float | None = None,
+        *,
+        timeout_s: float | None = None,
+        poll_interval: float = 0.05,
+    ) -> str:
+        """Observe serial output for ``seconds`` (or ``timeout_s``) and return newly appended text."""
+        duration = seconds if seconds is not None else (timeout_s if timeout_s is not None else 0.0)
         start_cursor = self._serial_cursor
-        full = self.observe_serial(seconds, poll_interval=poll_interval)
+        full = self.observe_serial(duration, poll_interval=poll_interval)
         self._serial_cursor = len(full)
         return full[start_cursor:]
 

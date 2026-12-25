@@ -10,7 +10,7 @@ guest helper ``/bin/test_monitor`` plus the real ``/bin/monitor``.
 Design notes
 ------------
 * The 512-byte PTY pipe means any command whose output we do not drain can
-  block the guest writer — every wait pumps the ProcessSession.
+  block the guest writer — every wait pumps the MachineSession.
 * There is NO ``sched_setaffinity`` syscall in this kernel, so the dual-core
   "one CPU saturated" case only reports a window in which the spin process's
   observed CPU ownership stayed constant.  A migration during the sampling
@@ -322,9 +322,6 @@ class MonitorCaseRunner:
         self.log = log
         self.timeout = timeout
         self.session = None
-        if session_factory is None:
-            from qemutests.harness.process import ProcessSession
-            session_factory = ProcessSession
         self._factory = session_factory
         self._run_dir = run_dir or Path(f"/tmp/os01-monitor-{os.getpid()}")
 
@@ -348,11 +345,28 @@ class MonitorCaseRunner:
 
     # -- collection ---------------------------------------------------
     def collect(self) -> str:
-        self.session = self._factory(
-            argv=_qemu_argv(self.cpus, self.image, self.firmware),
-            run_dir=self._run_dir, timeout_s=self.timeout,
-            writable_stdin=True,
-        )
+        if self._factory is not None:
+            self.session = self._factory(
+                argv=_qemu_argv(self.cpus, self.image, self.firmware),
+                run_dir=self._run_dir, timeout_s=self.timeout,
+                writable_stdin=True,
+            )
+        else:
+            from qemutests.harness.machine import MachineProfile, MachineSession
+
+            profile = MachineProfile(
+                arch="x86_64",
+                firmware=str(self.firmware),
+                image=str(self.image),
+                cpus=self.cpus,
+                memory=512,
+                snapshot=True,
+                serial_stdin=True,
+                extra_qemu_args=["-accel", "tcg"],
+            )
+            self.session = MachineSession(
+                profile, run_dir=self._run_dir, timeout_s=self.timeout,
+            )
         self.session.start()
         try:
             self._run_guest_helpers()

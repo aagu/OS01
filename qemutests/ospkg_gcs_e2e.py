@@ -31,11 +31,9 @@ from qemutests.harness.disk_inspect import (  # noqa: E402
     find_e2fsprogs_tool,
     splice_ext2_partition,
 )
-from qemutests.harness.process import ProcessSession  # noqa: E402
-from qemutests.harness.qemu_cmd import (  # noqa: E402
-    build_qemu_aarch64,
-    build_qemu_x86,
-)
+from qemutests.boot_suite import write_suite_report  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
+from qemutests.harness.result import RunArchive  # noqa: E402
 from qemutests.ospkg_v2_e2e import (  # noqa: E402
     AARCH64_EXTRA,
     FATAL_RE,
@@ -83,30 +81,36 @@ def _write_repo_conf(image: Path, work_dir: Path, url: str, channel: str) -> str
     return orig
 
 
-def _build_qemu_cmd(arch: str, disk: Path, ovmf: Path, work_dir: Path) -> list[str]:
+def _build_profile(arch: str, disk: Path, ovmf: Path, work_dir: Path) -> MachineProfile:
     if arch == "x86_64":
-        return build_qemu_x86(
+        return MachineProfile(
+            arch="x86_64",
             firmware=str(ovmf),
             image=str(disk),
-            smp=2,
+            cpus=2,
             memory=512,
-            extra=X86_NET_EXTRA,
+            snapshot=False,
+            serial_stdin=True,
+            extra_qemu_args=list(X86_NET_EXTRA),
         )
     dtb = work_dir / "virt.dtb"
     generate_diagnostic_dtb(str(dtb), cpus=2)
-    return build_qemu_aarch64(
+    return MachineProfile(
+        arch="aarch64",
         firmware=str(ovmf),
         image=str(disk),
         cpus=2,
-        dtb=str(dtb),
         memory=512,
-        extra=AARCH64_EXTRA,
+        dtb=str(dtb),
+        snapshot=False,
         writable=True,
+        serial_stdin=True,
+        extra_qemu_args=list(AARCH64_EXTRA),
     )
 
 
 def _send_and_expect(
-    session: ProcessSession,
+    session: MachineSession,
     cmd: str,
     marker: str,
     timeout: float,
@@ -126,7 +130,7 @@ def _send_and_expect(
     raise TimeoutError(f"timed out waiting for '{cmd}' (marker {marker})")
 
 
-def _wait_for_shell(session: ProcessSession, timeout: float) -> None:
+def _wait_for_shell(session: MachineSession, timeout: float) -> None:
     deadline = time.monotonic() + timeout
     last_nudge = 0.0
     while time.monotonic() < deadline:
@@ -150,13 +154,15 @@ def run_e2e(args: argparse.Namespace) -> dict[str, Any]:
     disk_copy = run_dir / "disk.img"
     clone_disk(args.disk, disk_copy)
 
+    started = time.monotonic()
     orig_repo_conf = _write_repo_conf(disk_copy, run_dir, args.url, args.channel)
-    qemu_cmd = _build_qemu_cmd(args.arch, disk_copy, args.ovmf, run_dir)
+    profile = _build_profile(args.arch, disk_copy, args.ovmf, run_dir)
     serial_log = run_dir / "serial.log"
     steps: list[dict[str, Any]] = []
+    errors: list[str] = []
 
     total_timeout = args.timeout + 450.0
-    session = ProcessSession(qemu_cmd, run_dir, total_timeout, writable_stdin=True)
+    session = MachineSession(profile, run_dir=run_dir, timeout_s=total_timeout)
     session.start()
     try:
         _wait_for_shell(session, args.timeout)
@@ -178,10 +184,31 @@ def run_e2e(args: argparse.Namespace) -> dict[str, Any]:
             steps.append({"step": label, "cmd": cmd, "rc": rc})
             if rc != 0:
                 raise RuntimeError(f"step '{label}' failed with rc={rc}: {cmd}")
+    except Exception as exc:
+        errors.append(str(exc))
+        raise
     finally:
         serial_log.write_text(session.text, encoding="utf-8", errors="replace")
         session.stop()
-        session.close()
+        report_dir = run_dir / "report"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        write_suite_report(
+            RunArchive(run_dir=report_dir),
+            suite="ospkg-gcs",
+            argv=session.argv,
+            profile=os.environ.get("OS01_PROFILE", args.arch),
+            session=session,
+            started_monotonic=started,
+            status="PASS" if not errors else "FAIL",
+            runner_exit_code=0 if not errors else 1,
+            errors=errors,
+            cpu=2,
+            memory_mib=512,
+            firmware=args.ovmf,
+            image=args.disk,
+            outcomes=steps,
+            warn_only=True,
+        )
 
     result = {
         "ok": True,

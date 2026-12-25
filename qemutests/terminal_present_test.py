@@ -24,7 +24,7 @@ under the profile's terminal-present image variant + firmware, then:
      is reported as "uncomparable" and the run FAILs (no
      speculative fallback resolution).
 
-The driver uses ``ProcessSession`` from ``qemutests.harness.process``
+The driver uses ``MachineSession`` from ``qemutests.harness.machine``
 and the same QMP / parse_ppm / Surface plumbing as
 ``qemutests/test_display_owner.py``.
 
@@ -305,7 +305,7 @@ def run_with_fakes(session, qmp) -> _DriverOutcome:
     The host-only driver self-tests in
     ``qemutests/test_terminal_present_runner.py`` import THIS entry
     point (not ``run_terminal_present``), so they never call
-    subprocess.Popen / ProcessSession.start().
+    subprocess.Popen / MachineSession.start().
 
     Semantics (driven by the fake's run_probe / timeout_on):
       * The fake's initial_text must contain the ``# `` shell
@@ -948,6 +948,7 @@ def _run_terminal_present(ctx: _RunContext) -> bool:
     else:
         manifest = None
 
+    started = time.monotonic()
     run_dir = _ensure_archive_dir(ctx)
     qmp_dir = Path(tempfile.mkdtemp(prefix="os01-tpresent-qmp-"))
     qmp_sock = str(qmp_dir / "qmp.sock")
@@ -961,12 +962,26 @@ def _run_terminal_present(ctx: _RunContext) -> bool:
     except Exception:
         qemu_version = "unknown"
 
-    # Launch QEMU via ProcessSession.
+    # Launch QEMU via MachineSession (preserving manifest-pinned argv).
     try:
-        from qemutests.harness.process import ProcessSession
-        session = ProcessSession(
-            argv=argv, run_dir=run_dir, timeout_s=ctx.timeout,
-            writable_stdin=True,
+        from qemutests.harness.machine import MachineProfile, MachineSession
+
+        profile = MachineProfile(
+            arch="x86_64",
+            firmware=str(ctx.firmware),
+            image=str(ctx.image),
+            cpus=2,
+            memory=512,
+            snapshot=True,
+            has_display=True,
+            serial_stdin=True,
+        )
+        session = MachineSession(
+            profile,
+            run_dir=run_dir,
+            timeout_s=ctx.timeout,
+            argv_override=argv,
+            qmp_timeout=15.0,
         )
         session.start()
     except Exception as exc:
@@ -974,17 +989,21 @@ def _run_terminal_present(ctx: _RunContext) -> bool:
         _write_summary(run_dir, _build_summary(
             run_dir, manifest, argv, qemu_version,
             [], reasons, ctx.capture_baseline, soft_warnings=soft, idle_records=idle_records, idle_wallclock_ns=idle_wallclock_ns))
+        shutil.rmtree(qmp_dir, ignore_errors=True)
         return False
 
     qmp: Optional[QmpClient] = None
+    suite_passed = False
     try:
-        # Connect QMP.
-        try:
-            qmp = QmpClient(qmp_sock, timeout=15.0)
-            qmp.connect()
-        except Exception as exc:
-            reasons.append(f"QMP connect failed: {exc}")
-            return False
+        # Reuse MachineSession's QMP client (or connect explicitly if needed).
+        qmp = session.qmp
+        if qmp is None:
+            try:
+                qmp = QmpClient(qmp_sock, timeout=15.0)
+                qmp.connect()
+            except Exception as exc:
+                reasons.append(f"QMP connect failed: {exc}")
+                return False
 
         # Wait for the shell prompt.
         ready, _ = _wait_shell(session, 60.0)
@@ -1027,6 +1046,7 @@ def _run_terminal_present(ctx: _RunContext) -> bool:
         summary["surface_pixel_failures"] = pixel_failures
         _write_summary(run_dir, summary)
         if ctx.capture_baseline:
+            suite_passed = True
             return True
         if evaluate_present_window is None:
             reasons.append("evaluate_present_window not importable")
@@ -1055,15 +1075,38 @@ def _run_terminal_present(ctx: _RunContext) -> bool:
                 records, reasons, ctx.capture_baseline,
                 soft_warnings=soft, idle_records=idle_records, idle_wallclock_ns=idle_wallclock_ns))
             return False
+        suite_passed = True
         return True
     finally:
         try:
-            if qmp:
+            if qmp and qmp is not session.qmp:
                 qmp.close()
         except Exception:
             pass
         try:
             session.close()
+        except Exception:
+            pass
+        try:
+            from qemutests.boot_suite import write_suite_report
+            from qemutests.harness.result import RunArchive
+
+            write_suite_report(
+                RunArchive(run_dir=run_dir),
+                suite="terminal-present",
+                argv=argv,
+                profile=os.environ.get("OS01_PROFILE", "default"),
+                session=session,
+                started_monotonic=started,
+                status="PASS" if suite_passed else "FAIL",
+                runner_exit_code=0 if suite_passed else 1,
+                errors=reasons,
+                cpu=2,
+                memory_mib=512,
+                firmware=ctx.firmware,
+                image=ctx.image,
+                warn_only=True,
+            )
         except Exception:
             pass
         shutil.rmtree(qmp_dir, ignore_errors=True)
