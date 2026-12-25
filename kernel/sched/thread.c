@@ -364,16 +364,20 @@ struct sched_thread_ctx {
     void *arch_frame;
     const struct os01_thread_create_args *args;
     files_t *shared_files;
+    int *parent_tid_ptr;
+    int *child_tid_ptr;
+    bool is_clone;
 };
 
 static int sched_thread_validate_args(const task_t *parent,
-                                      const struct os01_thread_create_args *args)
+                                      const struct os01_thread_create_args *args,
+                                      bool is_clone)
 {
     if (!parent || !args || !parent->mm || parent->mm == &init_mm)
         return -EINVAL;
 
     uint64_t limit = parent->addr_limit;
-    if (args->entry == 0 || args->entry >= limit)
+    if (!is_clone && (args->entry == 0 || args->entry >= limit))
         return -EINVAL;
     if (args->stack_top == 0 || args->stack_top >= limit ||
         (args->stack_top & 0xfULL) != 0)
@@ -414,7 +418,7 @@ static int sched_thread_task_prepare(task_t *tsk, void *arg)
     if (!tsk)
         return -EINVAL;
 
-    int rc = sched_thread_validate_args(parent, args);
+    int rc = sched_thread_validate_args(parent, args, ctx->is_clone);
     if (rc != 0)
         return rc;
 
@@ -441,6 +445,21 @@ static int sched_thread_task_prepare(task_t *tsk, void *arg)
         return rc;
     }
 
+    if (ctx->child_tid_ptr) {
+        int tid = (int)tsk->pid;
+        if (copy_to_user_ft(ctx->child_tid_ptr, &tid, sizeof(tid)) < 0) {
+            sched_thread_task_discard(tsk, arg);
+            return -EFAULT;
+        }
+    }
+    if (ctx->parent_tid_ptr) {
+        int tid = (int)tsk->pid;
+        if (copy_to_user_ft(ctx->parent_tid_ptr, &tid, sizeof(tid)) < 0) {
+            sched_thread_task_discard(tsk, arg);
+            return -EFAULT;
+        }
+    }
+
     tsk->files = ctx->shared_files;
     return 0;
 }
@@ -455,12 +474,18 @@ static void sched_thread_task_commit(task_t *tsk, void *arg)
     spin_unlock_irqrestore(&tg->lock, tgf);
 }
 
-int64_t sched_thread_create(const struct os01_thread_create_args *args, void *arch_frame)
+static int64_t sched_thread_create_internal(const struct os01_thread_create_args *args,
+                                            void *arch_frame,
+                                            int *parent_tid_ptr,
+                                            int *child_tid_ptr,
+                                            bool is_clone)
 {
     task_t *parent = current;
     if (!parent || !args || !(parent->flags & PF_PROCESS))
         return -EINVAL;
-    if (args->flags != 0 || args->entry == 0 || args->stack_top == 0)
+    if (args->stack_top == 0)
+        return -EINVAL;
+    if (!is_clone && (args->flags != 0 || args->entry == 0))
         return -EINVAL;
 
     task_t *leader = task_group_leader(parent);
@@ -495,6 +520,9 @@ int64_t sched_thread_create(const struct os01_thread_create_args *args, void *ar
         .arch_frame = arch_frame,
         .args = args,
         .shared_files = shared_files,
+        .parent_tid_ptr = parent_tid_ptr,
+        .child_tid_ptr = child_tid_ptr,
+        .is_clone = is_clone,
     };
 
     uint64_t flags = PF_PROCESS | PF_THREAD | (parent->flags & PF_LINUX_ABI);
@@ -511,4 +539,24 @@ int64_t sched_thread_create(const struct os01_thread_create_args *args, void *ar
 
     cpumask_free(&allowed);
     return (rc == 0) ? (int64_t)child_tid : (int64_t)rc;
+}
+
+int64_t sched_thread_create(const struct os01_thread_create_args *args, void *arch_frame)
+{
+    return sched_thread_create_internal(args, arch_frame, NULL, NULL, false);
+}
+
+int64_t sched_clone_thread(const struct os01_thread_create_args *args,
+                           void *arch_frame,
+                           int *parent_tid_ptr,
+                           int *child_tid_ptr,
+                           bool set_tls)
+{
+    if (!args)
+        return -EINVAL;
+    struct os01_thread_create_args kargs = *args;
+    kargs.entry = 0;
+    kargs.flags = set_tls ? 1ULL : 0ULL;
+    return sched_thread_create_internal(&kargs, arch_frame,
+                                        parent_tid_ptr, child_tid_ptr, true);
 }

@@ -62,6 +62,14 @@ struct os01_thread_create_args;
 /* Create a new user thread in the calling process's thread group. */
 int64_t sched_thread_create(const struct os01_thread_create_args *args, void *arch_frame);
 
+/* Create a new user thread via Linux SYS_clone(CLONE_THREAD|...) semantics,
+ * resuming the child from arch_frame on args->stack_top with return value 0. */
+int64_t sched_clone_thread(const struct os01_thread_create_args *args,
+                           void *arch_frame,
+                           int *parent_tid_ptr,
+                           int *child_tid_ptr,
+                           bool set_tls);
+
 /* Ensure leader has an initialized thread_group_t (lazy creation). */
 thread_group_t *thread_group_ensure(task_t *leader);
 

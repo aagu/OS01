@@ -139,3 +139,13 @@ int64_t sys_native_gettid(syscall_ctx_t *ctx) { (void)ctx; return -EBADF; }
 int64_t sys_native_thread_exit(syscall_ctx_t *ctx) { (void)ctx; return -EBADF; }
 int64_t sys_native_sched_yield(syscall_ctx_t *ctx) { (void)ctx; return -EBADF; }
 int64_t sys_native_tgkill(syscall_ctx_t *ctx) { (void)ctx; return -EBADF; }
+struct os01_thread_create_args;
+int64_t sched_clone_thread(const struct os01_thread_create_args *args,
+                           void *arch_frame,
+                           int *parent_tid_ptr,
+                           int *child_tid_ptr,
+                           bool set_tls)
+{
+    (void)args; (void)arch_frame; (void)parent_tid_ptr; (void)child_tid_ptr; (void)set_tls;
+    return -ENOSYS;
+}

@@ -7,6 +7,7 @@
 
 #include "systest.h"
 #include <pthread.h>
+#include <semaphore.h>
 #include <sched.h>
 #include <sys/futex.h>
 #include <sys/thread.h>
@@ -922,6 +923,235 @@ void test_thread_cross_core_mm_quiesce(void)
            "4-thread cross-core mmap/mprotect/munmap + pipe uaccess quiesce stress passed");
 }
 
+/* ── Case 12: thread_rwlock ───────────────────────────────── */
+
+#define RW_READERS 3
+#define RW_ITERS   200
+
+struct rwlock_ctx {
+    pthread_rwlock_t rw;
+    int value;
+    int active_readers;
+    int max_readers;
+    int violation;
+};
+
+static void *rw_reader_worker(void *arg)
+{
+    struct rwlock_ctx *c = (struct rwlock_ctx *)arg;
+    for (int i = 0; i < RW_ITERS; i++) {
+        pthread_rwlock_rdlock(&c->rw);
+        int r = __atomic_add_fetch(&c->active_readers, 1, __ATOMIC_SEQ_CST);
+        int m = __atomic_load_n(&c->max_readers, __ATOMIC_RELAXED);
+        while (r > m && !__atomic_compare_exchange_n(&c->max_readers, &m, r, 0,
+                                                     __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            ;
+        int v1 = __atomic_load_n(&c->value, __ATOMIC_RELAXED);
+        sched_yield();
+        int v2 = __atomic_load_n(&c->value, __ATOMIC_RELAXED);
+        if (v1 != v2)
+            __atomic_store_n(&c->violation, 1, __ATOMIC_RELEASE);
+        __atomic_sub_fetch(&c->active_readers, 1, __ATOMIC_SEQ_CST);
+        pthread_rwlock_unlock(&c->rw);
+    }
+    return NULL;
+}
+
+static void *rw_writer_worker(void *arg)
+{
+    struct rwlock_ctx *c = (struct rwlock_ctx *)arg;
+    for (int i = 0; i < RW_ITERS; i++) {
+        pthread_rwlock_wrlock(&c->rw);
+        if (__atomic_load_n(&c->active_readers, __ATOMIC_SEQ_CST) != 0)
+            __atomic_store_n(&c->violation, 1, __ATOMIC_RELEASE);
+        int v = c->value + 1;
+        sched_yield();
+        c->value = v;
+        pthread_rwlock_unlock(&c->rw);
+    }
+    return NULL;
+}
+
+static void test_thread_rwlock(void)
+{
+    struct rwlock_ctx c;
+    memset(&c, 0, sizeof(c));
+    CHECK3(pthread_rwlock_init(&c.rw, NULL) == 0, "thread_rwlock", "init");
+    CHECK3(pthread_rwlock_unlock(&c.rw) == EPERM, "thread_rwlock", "unlock unlocked -> EPERM");
+
+    CHECK3(pthread_rwlock_trywrlock(&c.rw) == 0, "thread_rwlock", "trywrlock");
+    CHECK3(pthread_rwlock_tryrdlock(&c.rw) == EBUSY, "thread_rwlock", "tryrdlock while wr -> EBUSY");
+    CHECK3(pthread_rwlock_trywrlock(&c.rw) == EBUSY, "thread_rwlock", "trywrlock while wr -> EBUSY");
+    CHECK3(pthread_rwlock_destroy(&c.rw) == EBUSY, "thread_rwlock", "destroy while held -> EBUSY");
+    CHECK3(pthread_rwlock_unlock(&c.rw) == 0, "thread_rwlock", "unlock wr");
+
+    pthread_t rd[RW_READERS], wr;
+    for (int i = 0; i < RW_READERS; i++)
+        pthread_create(&rd[i], NULL, rw_reader_worker, &c);
+    pthread_create(&wr, NULL, rw_writer_worker, &c);
+    for (int i = 0; i < RW_READERS; i++)
+        pthread_join(rd[i], NULL);
+    pthread_join(wr, NULL);
+
+    CHECK3(!c.violation && c.value == RW_ITERS, "thread_rwlock",
+           "concurrent readers and exclusive writer preserved invariants");
+    CHECK3(pthread_rwlock_destroy(&c.rw) == 0, "thread_rwlock", "destroy");
+}
+
+/* ── Case 13: thread_barrier ──────────────────────────────── */
+
+#define BARRIER_THREADS 4
+#define BARRIER_PHASES  3
+
+struct barrier_ctx {
+    pthread_barrier_t bar;
+    int serial_counts[BARRIER_PHASES];
+    int arrivals[BARRIER_PHASES];
+};
+
+static void *barrier_worker(void *arg)
+{
+    struct barrier_ctx *c = (struct barrier_ctx *)arg;
+    for (int p = 0; p < BARRIER_PHASES; p++) {
+        __atomic_add_fetch(&c->arrivals[p], 1, __ATOMIC_SEQ_CST);
+        int rc = pthread_barrier_wait(&c->bar);
+        if (rc == PTHREAD_BARRIER_SERIAL_THREAD)
+            __atomic_add_fetch(&c->serial_counts[p], 1, __ATOMIC_SEQ_CST);
+        else if (rc != 0)
+            return (void *)(intptr_t)-1;
+    }
+    return NULL;
+}
+
+static void test_thread_barrier(void)
+{
+    struct barrier_ctx c;
+    memset(&c, 0, sizeof(c));
+    CHECK3(pthread_barrier_init(&c.bar, NULL, 0) == EINVAL, "thread_barrier", "count 0 -> EINVAL");
+    CHECK3(pthread_barrier_init(&c.bar, NULL, BARRIER_THREADS) == 0, "thread_barrier", "init");
+
+    pthread_t th[BARRIER_THREADS];
+    for (int i = 0; i < BARRIER_THREADS; i++)
+        pthread_create(&th[i], NULL, barrier_worker, &c);
+    int ok = 1;
+    for (int i = 0; i < BARRIER_THREADS; i++) {
+        void *ret = NULL;
+        pthread_join(th[i], &ret);
+        if (ret != NULL)
+            ok = 0;
+    }
+    for (int p = 0; p < BARRIER_PHASES; p++) {
+        if (c.arrivals[p] != BARRIER_THREADS || c.serial_counts[p] != 1)
+            ok = 0;
+    }
+    CHECK3(ok, "thread_barrier", "4 threads x 3 phases with 1 serial thread each");
+    CHECK3(pthread_barrier_destroy(&c.bar) == 0, "thread_barrier", "destroy");
+}
+
+/* ── Case 14: thread_atfork ───────────────────────────────── */
+
+static int g_atfork_log[8];
+static int g_atfork_len;
+static int g_atfork_active;
+
+static void af_record(int v)
+{
+    if (g_atfork_active && g_atfork_len < 8)
+        g_atfork_log[g_atfork_len++] = v;
+}
+
+static void af_prepare1(void) { af_record(1); }
+static void af_parent1(void)  { af_record(10); }
+static void af_child1(void)   { af_record(100); }
+static void af_prepare2(void) { af_record(2); }
+static void af_parent2(void)  { af_record(20); }
+static void af_child2(void)   { af_record(200); }
+
+static void test_thread_atfork(void)
+{
+    static int registered = 0;
+    if (!registered) {
+        int r1 = pthread_atfork(af_prepare1, af_parent1, af_child1);
+        int r2 = pthread_atfork(af_prepare2, af_parent2, af_child2);
+        CHECK3(r1 == 0 && r2 == 0, "thread_atfork", "register handlers");
+        registered = 1;
+    }
+
+    g_atfork_len = 0;
+    memset(g_atfork_log, 0, sizeof(g_atfork_log));
+    g_atfork_active = 1;
+    int64_t pid = fork();
+    CHECK3(pid >= 0, "thread_atfork", "fork succeeds");
+    if (pid == 0) {
+        g_atfork_active = 0;
+        int ok = (g_atfork_len == 4 &&
+                  g_atfork_log[0] == 2 && g_atfork_log[1] == 1 &&
+                  g_atfork_log[2] == 100 && g_atfork_log[3] == 200);
+        _exit(ok ? 0 : 1);
+    } else if (pid > 0) {
+        g_atfork_active = 0;
+        int status = -1;
+        waitpid(pid, &status, 0);
+        int parent_ok = (g_atfork_len == 4 &&
+                         g_atfork_log[0] == 2 && g_atfork_log[1] == 1 &&
+                         g_atfork_log[2] == 10 && g_atfork_log[3] == 20);
+        CHECK3(parent_ok, "thread_atfork", "parent saw LIFO prepare + FIFO parent");
+        CHECK3(status == 0, "thread_atfork", "child saw LIFO prepare + FIFO child");
+    } else {
+        g_atfork_active = 0;
+    }
+}
+
+/* ── Case 15: thread_semaphore ────────────────────────────── */
+
+struct sem_ctx {
+    sem_t sem;
+    int consumed;
+};
+
+static void *sem_consumer(void *arg)
+{
+    struct sem_ctx *c = (struct sem_ctx *)arg;
+    for (int i = 0; i < 5; i++) {
+        if (sem_wait(&c->sem) != 0)
+            return (void *)(intptr_t)-1;
+        __atomic_add_fetch(&c->consumed, 1, __ATOMIC_SEQ_CST);
+    }
+    return NULL;
+}
+
+static void test_thread_semaphore(void)
+{
+    struct sem_ctx c;
+    c.consumed = 0;
+    CHECK3(sem_init(&c.sem, 0, 0) == 0, "thread_semaphore", "sem_init");
+    CHECK3(sem_trywait(&c.sem) == -1 && errno == EAGAIN, "thread_semaphore", "trywait empty -> EAGAIN");
+
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += 50000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec += 1;
+        ts.tv_nsec -= 1000000000L;
+    }
+    CHECK3(sem_timedwait(&c.sem, &ts) == -1 && errno == ETIMEDOUT,
+           "thread_semaphore", "timedwait empty -> ETIMEDOUT");
+
+    pthread_t th;
+    pthread_create(&th, NULL, sem_consumer, &c);
+    for (int i = 0; i < 5; i++) {
+        CHECK3(sem_post(&c.sem) == 0, "thread_semaphore", "sem_post");
+        sleep_ms(10);
+    }
+    void *ret = NULL;
+    pthread_join(th, &ret);
+
+    int val = -1;
+    CHECK3(sem_getvalue(&c.sem, &val) == 0 && val == 0, "thread_semaphore", "sem_getvalue == 0");
+    CHECK3(ret == NULL && c.consumed == 5, "thread_semaphore", "consumer received all 5 posts");
+    CHECK3(sem_destroy(&c.sem) == 0, "thread_semaphore", "sem_destroy");
+}
+
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
 SYSTEST_CASE_EX(thread, thread_basic_join, "thread basic join", test_thread_basic_join, 1, 0);
 SYSTEST_CASE_EX(thread, thread_mutex_contention, "thread mutex contention", test_thread_mutex_contention, 1, 0);
@@ -934,3 +1164,7 @@ SYSTEST_CASE_EX(thread, thread_detach_churn, "thread detach churn", test_thread_
 SYSTEST_CASE_EX(thread, thread_main_exit_group_exit, "thread main/group exit", test_thread_main_exit_group_exit, 1, 0);
 SYSTEST_CASE_EX(thread, thread_vm_smp_stress, "thread vm smp stress", test_thread_vm_smp_stress, 1, 0);
 SYSTEST_CASE_EX(thread, thread_cross_core_mm_quiesce, "thread cross-core mm quiesce", test_thread_cross_core_mm_quiesce, 1, 0);
+SYSTEST_CASE_EX(thread, thread_rwlock, "thread rwlock", test_thread_rwlock, 1, 0);
+SYSTEST_CASE_EX(thread, thread_barrier, "thread barrier", test_thread_barrier, 1, 0);
+SYSTEST_CASE_EX(thread, thread_atfork, "thread atfork", test_thread_atfork, 1, 0);
+SYSTEST_CASE_EX(thread, thread_semaphore, "thread semaphore", test_thread_semaphore, 1, 0);
