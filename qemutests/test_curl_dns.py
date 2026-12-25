@@ -421,5 +421,352 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(self.net.acks, 2)
 
 
+
+
+    def test_dns(self):
+        from qemutests.curl_dns_service import DNS_IP, LEASE_IP, OUR_MAC
+
+        self.assertEqual(self.net.queries, [])
+        self.assertEqual(self.net.errors, [])
+
+        # A record: web.os01.test -> 10.0.2.2
+        payload1, question1 = dns_query_payload("web.os01.test", 0x1234)
+        frame1 = ipv4_udp(LEASE_IP, DNS_IP, 40001, 53, payload1)
+        reply1 = self.net.handle(frame1)
+        self.assertIsNotNone(reply1)
+        parsed1 = parse_reply(reply1)
+        self.assertEqual(parsed1["src_mac"], OUR_MAC)
+        self.assertEqual(parsed1["dst_mac"], CLIENT_MAC)
+        self.assertEqual(parsed1["src_ip"], DNS_IP)
+        self.assertEqual(parsed1["dst_ip"], LEASE_IP)
+        self.assertEqual((parsed1["sport"], parsed1["dport"]), (53, 40001))
+        dns1 = parse_dns_payload(parsed1["payload"])
+        self.assertEqual(dns1["txid"], 0x1234)
+        self.assertTrue(dns1["flags"] & 0x8000)
+        self.assertEqual((dns1["flags"] >> 11) & 0xF, 0)
+        self.assertTrue(dns1["flags"] & 0x0100)  # RD echoed
+        self.assertTrue(dns1["flags"] & 0x0080)  # RA
+        self.assertEqual(dns1["flags"] & 0xF, 0)
+        self.assertEqual((dns1["qd"], dns1["an"]), (1, 1))
+        self.assertEqual(dns1["body"][: len(question1)], question1)
+        answer = dns1["body"][len(question1) :]
+        self.assertEqual(answer[:2], b"\xc0\x0c")
+        self.assertEqual(
+            answer[2:], struct.pack("!HHIH", 1, 1, 60, 4) + b"\x0a\x00\x02\x02"
+        )
+        self.assertEqual(len(self.net.queries), 1)
+        self.net.sent()
+        self.assertEqual(
+            (self.net.queries[0].name, self.net.queries[0].txid, self.net.queries[0].port),
+            ("web.os01.test", 0x1234, 40001),
+        )
+        self.assertEqual(self.net.queries[0].action, "a")
+
+        # NXDOMAIN: missing.os01.test
+        payload2, question2 = dns_query_payload("missing.os01.test", 0x5678)
+        frame2 = ipv4_udp(LEASE_IP, DNS_IP, 40002, 53, payload2)
+        reply2 = self.net.handle(frame2)
+        self.assertIsNotNone(reply2)
+        parsed2 = parse_reply(reply2)
+        self.assertEqual(parsed2["dport"], 40002)
+        dns2 = parse_dns_payload(parsed2["payload"])
+        self.assertEqual(dns2["txid"], 0x5678)
+        self.assertEqual(dns2["flags"] & 0xF, 3)
+        self.assertEqual((dns2["qd"], dns2["an"]), (1, 0))
+        self.assertEqual(dns2["body"], question2)
+        self.net.sent()
+        self.assertEqual(self.net.queries[1].action, "nxdomain")
+        self.assertEqual(
+            (self.net.queries[1].name, self.net.queries[1].txid, self.net.queries[1].port),
+            ("missing.os01.test", 0x5678, 40002),
+        )
+
+        # Silent: silent.os01.test -> no reply, action drop
+        payload3, _question3 = dns_query_payload("silent.os01.test", 0x9abc)
+        frame3 = ipv4_udp(LEASE_IP, DNS_IP, 40003, 53, payload3)
+        self.assertIsNone(self.net.handle(frame3))
+        self.assertEqual(len(self.net.queries), 3)
+        self.assertEqual(self.net.queries[2].action, "drop")
+        self.assertEqual(
+            (self.net.queries[2].name, self.net.queries[2].txid, self.net.queries[2].port),
+            ("silent.os01.test", 0x9abc, 40003),
+        )
+        self.assertEqual(self.net.errors, [])
+        self.assertEqual(self.net.acks, 0)
+
+    def test_bad_question(self):
+        from qemutests.curl_dns_service import Network
+
+        valid_payload, _ = dns_query_payload("web.os01.test", 1)
+
+        def allow_header(payload: bytes, *, flags: int = 0x0100, qd: int = 1) -> bytes:
+            return struct.pack("!HHHHHH", 1, flags, qd, 0, 0, 0) + payload
+
+        cases = {
+            "truncated label": ipv4_udp(
+                socket.inet_aton("10.0.2.20"),
+                socket.inet_aton("10.0.2.3"),
+                40000,
+                53,
+                allow_header(b"\x09web.o\x03", qd=1),
+            ),
+            "out of bounds length": ipv4_udp(
+                socket.inet_aton("10.0.2.20"),
+                socket.inet_aton("10.0.2.3"),
+                40000,
+                53,
+                allow_header(b"\x3fabc\x00\x00\x01\x00\x01"),
+            ),
+            "multiple questions": ipv4_udp(
+                socket.inet_aton("10.0.2.20"),
+                socket.inet_aton("10.0.2.3"),
+                40000,
+                53,
+                allow_header(
+                    encode_name("web.os01.test")
+                    + struct.pack("!HH", 1, 1)
+                    + encode_name("dup.os01.test")
+                    + struct.pack("!HH", 1, 1),
+                    qd=2,
+                ),
+            ),
+            "AAAA": dns_query_frame("web.os01.test", 1, 40000, qtype=28),
+            "wrong class": dns_query_frame("web.os01.test", 1, 40000, qclass=3),
+            "wrong dest port": dns_query_frame("web.os01.test", 1, 40000, dst_port=54),
+            "unknown name": dns_query_frame("unknown.os01.test", 1, 40000),
+        }
+        for label, raw_frame in cases.items():
+            with self.subTest(label=label):
+                net = Network()
+                self.assertIsNone(net.handle(raw_frame))
+                self.assertTrue(net.errors, f"{label}: expected an error record")
+                self.assertEqual(net.queries, [])
+
+        # Duplicate valid query
+        net = Network()
+        first = net.handle(dns_query_frame("web.os01.test", 1, 40000))
+        self.assertIsNotNone(first)
+        net.sent()
+        second = net.handle(dns_query_frame("web.os01.test", 2, 40001))
+        self.assertIsNone(second)
+        self.assertTrue(net.errors)
+        self.assertEqual(len(net.queries), 1)
+        self.assertEqual(net.queries[0].action, "a")
+
+        # Out-of-order query (missing before web)
+        net = Network()
+        self.assertIsNone(net.handle(dns_query_frame("missing.os01.test", 1, 40000)))
+        self.assertTrue(net.errors)
+        self.assertEqual(net.queries, [])
+
+        # Valid payload sanity check
+        net = Network()
+        self.assertIsNotNone(net.handle(dns_query_frame("web.os01.test", 1, 40000)))
+
+
+# ── DNS helpers ──────────────────────────────────────────────────────
+
+
+def encode_name(name: str) -> bytes:
+    out = bytearray()
+    for label in name.split("."):
+        raw = label.encode("ascii")
+        out.append(len(raw))
+        out += raw
+    out.append(0)
+    return bytes(out)
+
+
+def dns_query_payload(
+    name: str,
+    txid: int,
+    *,
+    qtype: int = 1,
+    qclass: int = 1,
+    qdcount: int = 1,
+    rd: bool = True,
+) -> tuple[bytes, bytes]:
+    question = encode_name(name) + struct.pack("!HH", qtype, qclass)
+    header = struct.pack(
+        "!HHHHHH",
+        txid,
+        0x0100 if rd else 0,
+        qdcount,
+        0,
+        0,
+        0,
+    )
+    if qdcount > 1:
+        payload = header + question + encode_name("dup.os01.test") + struct.pack("!HH", 1, 1)
+    else:
+        payload = header + question
+    return payload, question
+
+
+def dns_query_frame(
+    name: str,
+    txid: int,
+    src_port: int,
+    *,
+    src_ip: bytes = socket.inet_aton("10.0.2.20"),
+    dst_ip: bytes = socket.inet_aton("10.0.2.3"),
+    qtype: int = 1,
+    qclass: int = 1,
+    dst_port: int = 53,
+    qdcount: int = 1,
+) -> bytes:
+    payload, _ = dns_query_payload(
+        name, txid, qtype=qtype, qclass=qclass, qdcount=qdcount
+    )
+    return ipv4_udp(src_ip, dst_ip, src_port, dst_port, payload)
+
+
+def parse_dns_payload(payload: bytes) -> dict:
+    assert len(payload) >= 12
+    txid, flags, qd, an, ns, ar = struct.unpack("!HHHHHH", payload[:12])
+    return {
+        "txid": txid,
+        "flags": flags,
+        "qd": qd,
+        "an": an,
+        "ns": ns,
+        "ar": ar,
+        "body": payload[12:],
+    }
+
+
+class ServiceTests(unittest.TestCase):
+    @staticmethod
+    def _connect(port: int) -> socket.socket:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=3.0)
+        return sock
+
+    def test_drain(self):
+        from qemutests.curl_dns_service import DnsService, frame
+
+        svc = DnsService()
+        port = svc.start()
+        try:
+            client = self._connect(port)
+            try:
+                svc.expect_shutdown()
+                client.sendall(
+                    frame(
+                        dns_query_frame(
+                            "web.os01.test", 0x1010, 41000
+                        )
+                    )
+                )
+                client.shutdown(socket.SHUT_WR)
+                reply = client.recv(4096)
+                self.assertTrue(reply)
+            finally:
+                client.close()
+            svc.join(timeout=3.0)
+            self.assertEqual(svc.errors, [])
+            self.assertEqual([q.name for q in svc.network.queries], ["web.os01.test"])
+            self.assertEqual(svc.network.queries[0].action, "a")
+            thread = getattr(svc, "_thread", None)
+            if thread is not None:
+                self.assertFalse(thread.is_alive())
+        finally:
+            svc.close()
+
+    def test_worker_errors(self):
+        import time
+
+        from qemutests.curl_dns_service import DnsService, Network, frame
+
+        # premature EOF without expect_shutdown
+        svc = DnsService()
+        port = svc.start()
+        try:
+            client = self._connect(port)
+            client.close()
+            svc.join(timeout=3.0)
+            self.assertTrue(svc.errors)
+            thread = getattr(svc, "_thread", None)
+            if thread is not None:
+                self.assertFalse(thread.is_alive())
+        finally:
+            svc.close()
+
+        # truncated frame
+        svc = DnsService()
+        port = svc.start()
+        try:
+            client = self._connect(port)
+            client.sendall(b"\x00\x00\x00\x20abc")
+            client.shutdown(socket.SHUT_WR)
+            client.close()
+            svc.join(timeout=3.0)
+            self.assertTrue(svc.errors)
+            thread = getattr(svc, "_thread", None)
+            if thread is not None:
+                self.assertFalse(thread.is_alive())
+        finally:
+            svc.close()
+
+        # send failure: RST before the worker writes its reply
+        import threading
+
+        entered = threading.Event()
+        release = threading.Event()
+
+        class DelayedNetwork(Network):
+            def handle(self, packet):
+                entered.set()
+                assert release.wait(timeout=3.0)
+                return super().handle(packet)
+
+        net = DelayedNetwork()
+        svc = DnsService(network=net)
+        port = svc.start()
+        try:
+            client = self._connect(port)
+            client.sendall(frame(dns_query_frame("web.os01.test", 0x2020, 41001)))
+            self.assertTrue(entered.wait(timeout=3.0))
+            client.setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+            )
+            client.close()
+            time.sleep(0.05)
+            release.set()
+            svc.join(timeout=3.0)
+            self.assertTrue(svc.errors)
+            self.assertEqual(net.queries[0].action, "")
+            thread = getattr(svc, "_thread", None)
+            if thread is not None:
+                self.assertFalse(thread.is_alive())
+        finally:
+            svc.close()
+
+        # close with no connection ever made
+        svc = DnsService()
+        svc.start()
+        svc.close()
+        svc.close()
+        self.assertEqual(svc.errors, [])
+        thread = getattr(svc, "_thread", None)
+        if thread is not None:
+            self.assertFalse(thread.is_alive())
+
+        # close while worker is blocked reading
+        svc = DnsService()
+        port = svc.start()
+        client = self._connect(port)
+        try:
+            started = time.monotonic()
+            svc.close()
+            self.assertLess(time.monotonic() - started, 3.0)
+            svc.close()
+            self.assertEqual(svc.errors, [])
+            thread = getattr(svc, "_thread", None)
+            if thread is not None:
+                self.assertFalse(thread.is_alive())
+        finally:
+            client.close()
+
+
 if __name__ == "__main__":
     unittest.main()
