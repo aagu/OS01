@@ -2359,7 +2359,70 @@ void test_pledge_linux_abi_compat(void)
 }
 #endif /* __x86_64__ */
 
+static void test_proc_pid_files(void)
+{
+    char buf[4096];
+    int fd;
+    ssize_t n;
+
+    /* 1. /proc/self/stat exists and starts with "<pid> (" */
+    fd = open("/proc/self/stat", O_RDONLY);
+    CHECK3(fd >= 0, "proc_pid_files", "open /proc/self/stat");
+    if (fd >= 0) {
+        n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n > 0) buf[n] = '\0';
+        char prefix[32];
+        snprintf(prefix, sizeof(prefix), "%ld (", (long)getpid());
+        CHECK3(n > 0 && strncmp(buf, prefix, strlen(prefix)) == 0 &&
+               buf[n - 1] == '\n',
+               "proc_pid_files", "/proc/self/stat format valid");
+    }
+
+    /* 2. /proc/self/status contains UTimeTicks/STimeTicks and Sig* masks */
+    sigset_t set, old;
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    int sm_rc = sigprocmask(SIG_BLOCK, &set, &old);
+    CHECK3(sm_rc == 0, "proc_pid_files", "block SIGUSR1");
+
+    fd = open("/proc/self/status", O_RDONLY);
+    CHECK3(fd >= 0, "proc_pid_files", "open /proc/self/status");
+    if (fd >= 0) {
+        n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n > 0) buf[n] = '\0';
+        CHECK3(n > 0 &&
+               strstr(buf, "UTimeTicks:\t") != NULL &&
+               strstr(buf, "STimeTicks:\t") != NULL &&
+               strstr(buf, "SigPnd:\t") != NULL &&
+               strstr(buf, "SigBlk:\t") != NULL &&
+               strstr(buf, "SigIgn:\t") != NULL &&
+               strstr(buf, "SigCgt:\t") != NULL,
+               "proc_pid_files", "/proc/self/status has utime/stime and Sig* masks");
+
+        char expected_blk[32];
+        snprintf(expected_blk, sizeof(expected_blk), "SigBlk:\t%016lx\n",
+                 (unsigned long)(1ULL << (SIGUSR1 - 1)));
+        CHECK3(n > 0 && strstr(buf, expected_blk) != NULL,
+               "proc_pid_files", "/proc/self/status SigBlk reflects blocked SIGUSR1");
+    }
+    if (sm_rc == 0)
+        sigprocmask(SIG_SETMASK, &old, NULL);
+
+    /* 3. /proc/self/cmdline is readable and NUL-terminated */
+    fd = open("/proc/self/cmdline", O_RDONLY);
+    CHECK3(fd >= 0, "proc_pid_files", "open /proc/self/cmdline");
+    if (fd >= 0) {
+        n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        CHECK3(n > 0 && buf[n - 1] == '\0',
+               "proc_pid_files", "/proc/self/cmdline non-empty and NUL-terminated");
+    }
+}
+
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(proc, proc_pid_files, "proc pid stat/status/cmdline", test_proc_pid_files, 1, 0);
 SYSTEST_CASE_EX(proc, getpid_getppid, "getpid getppid", test_getpid_getppid, 1, 1);
 SYSTEST_CASE_EX(proc, fork_exec_waitpid, "fork exec waitpid", test_fork_exec_waitpid, 1, 0);
 SYSTEST_CASE_EX(proc, exit_waitpid, "exit waitpid", test_exit_waitpid, 1, 0);

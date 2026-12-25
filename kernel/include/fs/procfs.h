@@ -32,6 +32,8 @@
 #define PROCFS_TYPE_MOUNTS    16  // /proc/mounts   (mounted filesystems)
 #define PROCFS_TYPE_DMESG     17  // /proc/dmesg    (kernel log ring buffer)
 #define PROCFS_TYPE_USBSTAT   18  // /proc/usbstat  (xHCI IRQ/polling stats)
+#define PROCFS_TYPE_PID_STAT  19  // /proc/<pid>/stat
+#define PROCFS_TYPE_CMDLINE   20  // /proc/<pid>/cmdline
 
 #define PROCFS_PID_SELF       0xFFFFFF   // sentinel: resolve to current->pid in read()
 

@@ -15,7 +15,7 @@
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
 | **P3** | GUI | 3 | 优化验证 2（可选能力、wm-viewer 窗口装饰圆角/直角不一致）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
-| **P5** | ABI 扩展 / 兼容性 | 8 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
+| **P5** | ABI 扩展 / 兼容性 | 7 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（curl）** | [curl 移植](#curl-移植) | 5 | `CURL-2`–`CURL-6`（`CURL-1` 已闭环），双架构 HTTP/HTTPS 客户端 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 6 | `os01_pledge` v1 待完整 QEMU 闭环 + 5 项新增架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议**；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
@@ -87,7 +87,6 @@
 | rt_sigaction | 现代信号语义（SA_RESTART / si_value / 实时信号）——**载体已有**（`sys_native_signal` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**但三项语义 0/3**：内核仍无原生 `SYS_sigaction`，兼容层只转发到 `SYS_signal`，`SA_RESTART` 全树零消费、无 `si_value`、无实时信号（`NSIG 32`） |
 | FIFO 命名管道 | `S_IFIFO` 语义 + mkfifo（当前仅有 pipe 的合成 stat，无 mkfifo） |
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符（控制终端与前台进程组语义已具备，无需重做） |
-| /proc 完善 | **剩余**：`/proc/<pid>/stat` 不存在；`status` 仍缺 signal mask 与 utime/stime；`cmdline` 完全缺失。**相邻但不属本项**：per-open 的 `/proc/<pid>/maps` 快照、`/proc/platform` 与 `/proc/boot_id`（平台/启动标识而非 per-pid 内容） |
 | HTTPS/TLS | aarch64 网络套件的 HTTPS 用例仍待接入。curl 的 TLS 后端、证书校验和镜像验收见 [curl 移植](#curl-移植) 的 `CURL-5`、`CURL-6`。 |
 | AF_UNIX/socketpair | **剩余**：抽象地址、数据报（`SOCK_DGRAM`）待后续按需补齐 |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决见「动态链接器」行的解释器 ABI 裁决。**相邻但不覆盖本项**：OS01 原生包管理路线 `ospkg`（static-PIE 客户端）已闭环，但走自有索引与包格式，**不等价于** apk 仓库兼容 |
@@ -151,6 +150,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`/proc` 完善闭环**（新增 `/proc/<pid>/stat` 与 `/proc/<pid>/cmdline`——`exec` 时序列化 `argv`、fork 继承；`/proc/<pid>/status` 补齐 `UTimeTicks`/`STimeTicks` 与 `SigPnd`/`SigBlk`/`SigIgn`/`SigCgt`；`cmdline` 置于 `task_t` 尾部以保持 x86 `#PF` 汇编偏移不变；宿主 `test_procfs_suite` 与双架构 QEMU `systest` 全绿） | 12-25 | [syscall](syscall/syscall.md#文件系统接口缺口) |
 | **`clone/pthread` 剩余项闭环**（Linux 兼容 `SYS_clone` nr 56 支持 `CLONE_VM\|CLONE_FILES\|CLONE_SIGHAND\|CLONE_THREAD` 与 `CLONE_SETTLS`/`CLONE_PARENT_SETTID`/`CLONE_CHILD_SETTID`/`CLONE_CHILD_CLEARTID`，复用 `sched_clone_thread` 路径并保留 fork 等价分支；libc 补齐 `pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`、`libc/unistd/fork.c` 与 `<semaphore.h>` 无名 POSIX 信号量 `sem_*`；`test_compat_linux`、双架构 `audit_libc_api` 与 QEMU `systest` 全绿） | 12-25 | [syscall](syscall/syscall.md#进程与线程模型缺口) · [libc](libc/libc.md#5-已知限制) |
 | **`OSREF-4`：UDM 设备托管资源（`devres`）与宿主机驱动沙箱 Phase 1–4 全量闭环**（`kernel/device/devres.c` LIFO 托管资源核心与 `udm_sandbox` 宿主沙箱；Phase 2 `devm_quarantine_retain_*` 隔离保留、`devm_mmio_map` 与 PCI 托管 IRQ/MMIO 接口；Phase 3 `pvpanic`/`ahci`/`e1000`/`virtio_pci`+`virtio_net_pci` 全量迁移；Phase 4 `virtio_blk`/`xhci_platform`/`rp1_xhci`/`q8b_xhci`/`rp1_eth`/`q8b_sdhci`/`q8b_fan`/`xhci_hid` 迁移，达成 UDM 驱动 `devres` 全覆盖；15 组宿主测试、`HOST_SANITIZE=1` 与双架构 QEMU E2E 全绿） | 12-24 ~ 12-25 | [changelog](changelog.md#2026-12-25) |
 | **ACPI uACPI 7.0.0 AML-1–4 集成闭环**（引入 `thirdpart/uacpi` 子模块；双架构 OSL、`ksem_t`/`ksleep_ms`、CPU0 绑定 `acpi_wq`、独立 VA 映射与 PCI 8/16-bit RMW；AArch64 UEFI 透传 `FACP`/`DSDT`/`SSDT` 并启用 `HW_REDUCED_ACPI`；x86_64 `_PRT` 路由、`_S5` 关机与 FADT 重启、`MAX_GSI=64` + `IRQF_SHARED` 共享 SCI、电源键固定事件与 GPE 终态；宿主/QEMU 双架构 E2E 与 Ryzen 7845HX 实机回归清单落地） | 12-24 ~ 12-25 | [changelog](changelog.md#2026-12-25) · [acpi-aml-hw-regression](driver/acpi-aml-hw-regression.md) |

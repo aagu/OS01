@@ -80,6 +80,7 @@ extern void idle_resume(void);
 
 // task_struct.comm length (monitor spec §5.1): 63 name bytes + NUL.
 #define TASK_COMM_LEN 64
+#define TASK_CMDLINE_LEN 256
 
 // waitpid options
 #define WNOHANG 1
@@ -284,6 +285,8 @@ typedef struct task_struct
     int *clear_child_tid;            /* user address zeroed + futex-woken on thread exit */
     uint64_t kq_sig_interest;        /* bit N = task sleeps in kevent() watching signal N */
     uint64_t pledge_deny_mask;       /* monotonic syscall deny mask (OS01_PLEDGE_*) */
+    char     cmdline[TASK_CMDLINE_LEN];
+    uint16_t cmdline_len;
 } task_t;
 
 union task_union
@@ -479,6 +482,9 @@ bool task_comm_prepare_exec(const char *path, char out[TASK_COMM_LEN]);
 // exec commit: rename to basename(path) under task_list_lock.  Takes
 // the lock itself; returns 0 or -EINVAL (comm untouched on failure).
 int task_comm_apply_exec(task_t *tsk, const char *path);
+// exec commit: store NUL-separated argv (or path fallback) under task_list_lock.
+void task_cmdline_apply_exec(task_t *tsk, const char *path,
+                             const char *const *argv);
 
 #ifdef OS01_SELFTEST
 /* selftest-only auxv probe (spec 2026-09-17 §7 Layer 2).

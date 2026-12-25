@@ -32,9 +32,17 @@
 struct procfs_task_snap {
     uint64_t pid;
     uint64_t ppid;
+    uint64_t pgrp;
+    uint64_t sid;
     uint64_t birth_id;
     uint64_t start_ns;
     uint64_t runtime_ticks;
+    uint64_t utime_ticks;
+    uint64_t stime_ticks;
+    uint64_t sig_pnd;
+    uint64_t sig_blk;
+    uint64_t sig_ign;
+    uint64_t sig_cgt;
     uint64_t sample_ns;
     uint32_t last_cpu;
     int32_t  priority;
@@ -124,6 +132,8 @@ int procfs_encode_name(const char *comm, char *out, size_t outsz);
  * -EOVERFLOW / -EINVAL.  Output is always NUL-terminated on success. */
 int procfs_fmt_status(const struct procfs_task_snap *s,
                       char *buf, size_t bufsz);
+int procfs_fmt_pid_stat(const struct procfs_task_snap *s,
+                        char *buf, size_t bufsz);
 int procfs_fmt_stat(const struct procfs_stat_snap *s,
                     char *buf, size_t bufsz);
 int procfs_fmt_thermal(const struct procfs_thermal_snap *s,

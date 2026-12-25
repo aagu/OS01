@@ -343,11 +343,12 @@ int64_t sys_native_exec(syscall_ctx_t *ctx)
     int64_t rc = sched_exec(ctx->arch_frame, path_copy,
                             (const char *const *)kargv,
                             (const char *const *)kenvp);
+    if (rc == 0) {
+        task_cmdline_apply_exec(current, path_copy, (const char *const *)kargv);
+        ctx->suppress_writeback = true;
+    }
     free_deep_argv(kargv, kenvp);
     kfree(path_copy);
-
-    if (rc == 0)
-        ctx->suppress_writeback = true;
     return rc;
 }
 

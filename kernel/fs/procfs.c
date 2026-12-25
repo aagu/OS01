@@ -738,6 +738,20 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(
                 PROCFS_TYPE_FD_DIR, PROCFS_PID_SELF);
             return 0;
+        case 3:
+            strcpy(entry->name, "stat");
+            entry->type = VFS_FILE;
+            entry->size = 512;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(
+                PROCFS_TYPE_PID_STAT, PROCFS_PID_SELF);
+            return 0;
+        case 4:
+            strcpy(entry->name, "cmdline");
+            entry->type = VFS_FILE;
+            entry->size = 256;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(
+                PROCFS_TYPE_CMDLINE, PROCFS_PID_SELF);
+            return 0;
         default:
             entry->name[0] = '\0';
             return 0;
@@ -767,6 +781,22 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = 0;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(
                 PROCFS_TYPE_FD_DIR, pid);
+            return 0;
+        }
+        if (index == 3) {
+            strcpy(entry->name, "stat");
+            entry->type = VFS_FILE;
+            entry->size = 512;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(
+                PROCFS_TYPE_PID_STAT, pid);
+            return 0;
+        }
+        if (index == 4) {
+            strcpy(entry->name, "cmdline");
+            entry->type = VFS_FILE;
+            entry->size = 256;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(
+                PROCFS_TYPE_CMDLINE, pid);
             return 0;
         }
         entry->name[0] = '\0';
@@ -957,6 +987,14 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_DIR;
             child_size = 0;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_FD_DIR, enc_pid);
+        } else if (strcmp(name, "stat") == 0) {
+            child_type = VFS_FILE;
+            child_size = 512;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_PID_STAT, enc_pid);
+        } else if (strcmp(name, "cmdline") == 0) {
+            child_type = VFS_FILE;
+            child_size = 256;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_CMDLINE, enc_pid);
         } else {
             return -ENOENT;
         }

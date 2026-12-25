@@ -344,7 +344,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
-| **`/proc` 完善** | 全局 `/proc/stat` ✅ 已就绪（自有 key-value 格式，非 Linux 定长列 ABI，`kernel/fs/procfs_fmt.c:114-146`）；**`/proc/<pid>/stat` 不存在**（pid 目录 lookup 只解析 `status` / `maps` / `fd`，`kernel/fs/procfs.c:846-859`，`:859` 返回 `-ENOENT`；`PROCFS_TYPE_STAT 9` 是**全局** `/proc/stat`，不是 per-pid）；`status` 已有 Version/Name/Pid/PPid/State/CPU/Priority/BirthId/StartNs/SampleNs/RuntimeTicks（`kernel/fs/procfs_fmt.c:86-103`，可选 `VmRSS` 见 `:105-106`）；**`cmdline` 完全缺失**（`kernel/fs/` 全目录零命中）。相邻进展：per-open 的 `/proc/<pid>/maps` 快照已就绪（**不属**本项范围） | per-pid `stat`、`status` 的 signal mask 与 `utime`/`stime`、`cmdline` |
+| **`/proc` 完善** | ✅ 已闭环：新增 `/proc/<pid>/stat`（Linux 风格 1..24 字段单行摘要：`pid`/`(comm)`/`state`/`ppid`/`pgrp`/`sid`/`utime`/`stime`/`priority`/`starttime`/`rss`）与 `/proc/<pid>/cmdline`（`exec` 时由 `task_cmdline_apply_exec()` 按 NUL 分隔序列化、`fork` 继承）；`/proc/<pid>/status` 补齐 `UTimeTicks`/`STimeTicks` 与 `SigPnd`/`SigBlk`/`SigIgn`/`SigCgt`（16 位十六进制掩码）；per-open `/proc/<pid>/maps`、全局 `/proc/stat`、`/proc/platform` 与 `/proc/boot_id` 维持现有契约 | — |
 | **`/proc/platform` / `/proc/boot_id`** | ✅ 已就绪（2026-12-10 随 `ospkg` 落地）：`/proc/platform` 返回架构-板卡元组（`kernel/fs/procfs.c:617-618` 的 `arch_platform_name()`，缺省 `unknown`），`/proc/boot_id` 是单次启动唯一标识（`kernel/fs/procfs.c:347-372`，启动期生成、不依赖 RTC / NTP 校时） | —（平台标识，不属 per-pid 内容） |
 | **用户态挂载入口** | ✅ 已闭环（USBHP-5）：`SYS_mount`=101 支持 `ext2`/`fat32`/`tmpfs`/`procfs`/`devfs` 与 `MS_RDONLY`，`SYS_umount2`=102 支持 `-EBUSY` 检查、`MNT_FORCE` 与 `MNT_DETACH`；配套 libc 封装与 `/bin/mount`、`/bin/umount` | — |
 

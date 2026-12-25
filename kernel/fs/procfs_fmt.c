@@ -102,10 +102,57 @@ int procfs_fmt_status(const struct procfs_task_snap *s,
                    (unsigned long)s->sample_ns)) < 0) return rc;
     if ((rc = emit(buf, bufsz, &off, "RuntimeTicks:\t%lu\n",
                    (unsigned long)s->runtime_ticks)) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "UTimeTicks:\t%lu\n",
+                   (unsigned long)s->utime_ticks)) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "STimeTicks:\t%lu\n",
+                   (unsigned long)s->stime_ticks)) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "SigPnd:\t%016lx\n",
+                   (unsigned long)s->sig_pnd)) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "SigBlk:\t%016lx\n",
+                   (unsigned long)s->sig_blk)) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "SigIgn:\t%016lx\n",
+                   (unsigned long)s->sig_ign)) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "SigCgt:\t%016lx\n",
+                   (unsigned long)s->sig_cgt)) < 0) return rc;
     if (s->has_vm_rss) {
         if ((rc = emit(buf, bufsz, &off, "VmRSS:\t%lu kB\n",
                        (unsigned long)s->vm_rss_kb)) < 0) return rc;
     }
+    return (int)off;
+}
+
+/* ── /proc/<pid>/stat ──────────────────────────────────────────────
+ * Linux-style single-line per-process summary (fields 1..24):
+ * pid (comm) state ppid pgrp sid tty_nr tpgid flags minflt cminflt
+ * majflt cmajflt utime stime cutime cstime priority nice num_threads
+ * itrealvalue starttime vsize rss. */
+int procfs_fmt_pid_stat(const struct procfs_task_snap *s,
+                        char *buf, size_t bufsz)
+{
+    if (!s || !buf || bufsz == 0)
+        return -EINVAL;
+
+    char name[PROCFS_NAME_ENC_MAX];
+    int nlen = procfs_encode_name(s->comm, name, sizeof(name));
+    if (nlen < 0)
+        return nlen;
+
+    size_t off = 0;
+    int rc = emit(buf, bufsz, &off,
+                  "%lu (%s) %c %lu %lu %lu 0 -1 0 0 0 0 0 %lu %lu 0 0 %d 0 1 0 %lu 0 %lu\n",
+                  (unsigned long)s->pid,
+                  name,
+                  s->state_c,
+                  (unsigned long)s->ppid,
+                  (unsigned long)s->pgrp,
+                  (unsigned long)s->sid,
+                  (unsigned long)s->utime_ticks,
+                  (unsigned long)s->stime_ticks,
+                  (int)s->priority,
+                  (unsigned long)(s->start_ns / 10000000ULL),
+                  (unsigned long)s->vm_rss_kb);
+    if (rc < 0)
+        return rc;
     return (int)off;
 }
 
