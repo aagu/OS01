@@ -12,7 +12,10 @@ import sys
 import tarfile
 from pathlib import Path
 
-LIBC_ARTIFACTS = ("usr/lib/crt0.o", "usr/lib/libc.a", "usr/lib/libm.a")
+LIBC_ARTIFACTS = (
+    "usr/lib/crt0.o", "usr/lib/libc.a", "usr/lib/libm.a",
+    "usr/lib/libc.so", "usr/lib/libm.so",
+)
 
 
 def _sha256(path: Path) -> str:
@@ -58,6 +61,7 @@ def build_sdk(args: argparse.Namespace) -> dict:
             raise RuntimeError(f"missing libc SDK artifact: {src}")
         members[rel] = src
     members["usr/lib/user-pie.ld"] = link_src
+    members["usr/lib/user-dynamic.mk"] = Path(__file__).with_name("user-dynamic.mk")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     archive_name = "sdk.tar"

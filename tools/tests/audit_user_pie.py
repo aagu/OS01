@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit published userland ELF artifacts for ASLR-B static-PIE (or ET_EXEC) conformance."""
+"""Audit OS01 userland ELF artifacts. Static PIE is the default contract."""
 
 import argparse
 import struct
@@ -29,6 +29,9 @@ PF_W = 2
 PF_R = 4
 
 DT_NULL = 0
+DT_NEEDED = 1
+DT_PLTRELSZ = 2
+DT_PLTGOT = 3
 DT_HASH = 4
 DT_STRTAB = 5
 DT_SYMTAB = 6
@@ -37,11 +40,16 @@ DT_RELASZ = 8
 DT_RELAENT = 9
 DT_STRSZ = 10
 DT_SYMENT = 11
+DT_PLTREL = 20
 DT_DEBUG = 21
+DT_JMPREL = 23
+DT_FLAGS = 30
 DT_FLAGS_1 = 0x6FFFFFFB
 DT_RELACOUNT = 0x6FFFFFF9
 DT_GNU_HASH = 0x6FFFFEF5
 DF_1_PIE = 0x08000000
+DF_1_NOW = 1
+DF_BIND_NOW = 8
 
 R_X86_64_RELATIVE = 8
 R_AARCH64_RELATIVE = 1027
@@ -51,6 +59,12 @@ ALLOWED_DT_TAGS = {
     DT_STRTAB, DT_STRSZ, DT_SYMTAB, DT_SYMENT, DT_HASH, DT_GNU_HASH, DT_DEBUG,
 }
 
+DYNAMIC_TAGS = {DT_NEEDED, DT_PLTRELSZ, DT_PLTGOT, DT_PLTREL, DT_JMPREL}
+SYMBOLIC_TYPES = {
+    EM_X86_64: (1, 6, 7),       # 64, GLOB_DAT, JUMP_SLOT
+    EM_AARCH64: (257, 1025, 1026),  # ABS64, GLOB_DAT, JUMP_SLOT
+}
+
 X86_PIE_LINK_END = 0x02000000
 EHDR_FMT = "<16sHHIQQQIHHHHHH"
 PHDR_FMT = "<IIQQQQQQ"
@@ -58,7 +72,8 @@ DYN_FMT = "<qQ"
 RELA_FMT = "<QQq"
 
 
-def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_64) -> list[str]:
+def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_64,
+                    *, allow_dynamic: bool = False) -> list[str]:
     errs: list[str] = []
     if len(data) < struct.calcsize(EHDR_FMT):
         return ["file shorter than ELF64 ehdr"]
@@ -94,8 +109,11 @@ def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_
         errs.append(f"bad e_phoff={e_phoff:#x}")
 
     loads = []
+    file_loads = []
+    rw_segs = []
     dyn_ph = None
     pt_phdr = None
+    dynamic = False
     has_base0 = False
     entry_ok = False
     max_page_end = 0
@@ -104,7 +122,11 @@ def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_
         p_type, p_flags, p_off, p_va, _pa, p_fsz, p_msz, p_align = struct.unpack_from(
             PHDR_FMT, data, e_phoff + i * 56
         )
-        if p_type in (PT_INTERP, PT_TLS, PT_GNU_RELRO):
+        if p_type == PT_INTERP and allow_dynamic:
+            if dynamic or data[p_off:p_off + p_fsz] != b"/lib/ld.so\0":
+                errs.append("duplicate or invalid PT_INTERP")
+            dynamic = True
+        elif p_type in (PT_INTERP, PT_TLS, PT_GNU_RELRO):
             errs.append(f"forbidden PHDR type {p_type:#x}")
         elif p_type == PT_GNU_STACK and (p_flags & PF_X):
             errs.append("executable PT_GNU_STACK forbidden")
@@ -134,6 +156,9 @@ def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_
                 if plo < hi and lo < phi:
                     errs.append(f"PT_LOAD[{i}] overlaps page range")
             loads.append((plo, phi))
+            file_loads.append((p_va, p_va + p_fsz, p_off))
+            if p_flags & PF_W:
+                rw_segs.append((p_va, p_va + p_msz))
             if phi > max_page_end:
                 max_page_end = phi
             if p_va == 0 and p_off == 0 and (p_flags & PF_R) and not (p_flags & PF_W) and p_fsz >= ph_end:
@@ -173,12 +198,16 @@ def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_
 
     seen_null = False
     tags = {}
+    needed = []
     for off in range(dyn_off, dyn_off + dyn_fsz, 16):
         d_tag, d_val = struct.unpack_from(DYN_FMT, data, off)
         if d_tag == DT_NULL:
             seen_null = True
             break
-        if d_tag not in ALLOWED_DT_TAGS:
+        if dynamic and d_tag == DT_NEEDED:
+            needed.append(d_val)
+            continue
+        if d_tag not in ALLOWED_DT_TAGS and d_tag != DT_FLAGS and not (dynamic and d_tag in DYNAMIC_TAGS):
             errs.append(f"forbidden DT tag {d_tag:#x}")
             continue
         if d_tag in tags:
@@ -187,8 +216,32 @@ def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_
 
     if not seen_null:
         errs.append("PT_DYNAMIC missing DT_NULL")
-    if tags.get(DT_FLAGS_1) != DF_1_PIE:
-        errs.append(f"DT_FLAGS_1 missing or != DF_1_PIE ({tags.get(DT_FLAGS_1)})")
+    if tags.get(DT_FLAGS_1) not in (DF_1_PIE, DF_1_PIE | DF_1_NOW):
+        errs.append(f"invalid DT_FLAGS_1 ({tags.get(DT_FLAGS_1)})")
+    if tags.get(DT_FLAGS, 0) & ~DF_BIND_NOW:
+        errs.append("unsupported DT_FLAGS")
+
+    def file_offset(addr, size):
+        for lo, hi, off in file_loads:
+            if lo <= addr and addr + size <= hi:
+                return off + addr - lo
+        return None
+
+    if dynamic:
+        if DT_HASH not in tags or DT_GNU_HASH in tags or not tags.get(DT_FLAGS_1, 0) & DF_1_NOW:
+            errs.append("dynamic PIE requires SYSV hash and eager binding")
+        if not needed or len(needed) > 8:
+            errs.append("invalid DT_NEEDED count")
+        size = tags.get(DT_STRSZ, 0)
+        start = file_offset(tags.get(DT_STRTAB, -1), size)
+        if start is None:
+            errs.append("missing or unmapped DT_STRTAB")
+        else:
+            strings = data[start:start + size]
+            for off in needed:
+                end = strings.find(b"\0", off)
+                if end < 0 or not strings[off:end].startswith(b"/"):
+                    errs.append("invalid DT_NEEDED path")
     if DT_DEBUG in tags and tags[DT_DEBUG] != 0:
         errs.append("nonzero DT_DEBUG")
 
@@ -199,50 +252,58 @@ def audit_elf_bytes(data: bytes, expect_pie: bool = True, machine: int = EM_X86_
     if not present_rela and DT_RELACOUNT in tags:
         errs.append("DT_RELACOUNT without DT_RELA triplet")
 
+    tables = []
     if present_rela == rela_keys:
-        if tags[DT_RELAENT] != 24 or (tags[DT_RELASZ] % 24) != 0:
-            errs.append("bad DT_RELAENT/DT_RELASZ")
-        n_rela = tags[DT_RELASZ] // 24
-        if n_rela > 65536:
-            errs.append(f"DT_RELASZ exceeds 65536 entries ({n_rela})")
-        if DT_RELACOUNT in tags and tags[DT_RELACOUNT] != n_rela:
+        if tags[DT_RELAENT] != 24:
+            errs.append("bad DT_RELAENT")
+        tables.append(("RELA", tags[DT_RELA], tags[DT_RELASZ]))
+    if dynamic and any(tag in tags for tag in (DT_JMPREL, DT_PLTRELSZ, DT_PLTREL)):
+        if tags.get(DT_PLTREL) != DT_RELA or DT_JMPREL not in tags or DT_PLTRELSZ not in tags:
+            errs.append("incomplete or invalid PLT relocation table")
+        else:
+            tables.append(("JMPREL", tags[DT_JMPREL], tags[DT_PLTRELSZ]))
+
+    expected_rel = R_AARCH64_RELATIVE if machine == EM_AARCH64 else R_X86_64_RELATIVE
+    for name, rela_va, rela_sz in tables:
+        if rela_sz % 24 or rela_sz // 24 > 65536:
+            errs.append(f"invalid {name} size")
+            continue
+        n_rela = rela_sz // 24
+        prefix = tags.get(DT_RELACOUNT, 0) if name == "RELA" else 0
+        if prefix > n_rela or (not dynamic and DT_RELACOUNT in tags and prefix != n_rela):
             errs.append("DT_RELACOUNT mismatch")
-        if n_rela > 0:
-            rela_va = tags[DT_RELA]
-            rela_sz = tags[DT_RELASZ]
-            if (rela_va & 7) != 0:
-                errs.append("DT_RELA unaligned")
-            if rela_va < dyn_va + dyn_fsz and dyn_va < rela_va + rela_sz:
-                errs.append("DT_RELA overlaps PT_DYNAMIC")
-            # Find file offset of rela_va in PHDRs
-            rela_off = None
-            rw_segs = []
-            for i in range(e_phnum):
-                p_type, p_flags, p_off, p_va, _pa, p_fsz, p_msz, _al = struct.unpack_from(
-                    PHDR_FMT, data, e_phoff + i * 56
-                )
-                if p_type != PT_LOAD:
-                    continue
-                if p_va <= rela_va and rela_va + rela_sz <= p_va + p_fsz:
-                    rela_off = p_off + (rela_va - p_va)
-                if (p_flags & PF_W) and not (p_flags & PF_X):
-                    rw_segs.append((p_va, p_va + p_msz))
-            if rela_off is None:
-                errs.append("DT_RELA not covered by file-backed PT_LOAD")
-                return errs
-            expected_rel = R_AARCH64_RELATIVE if machine == EM_AARCH64 else R_X86_64_RELATIVE
-            for r_idx in range(n_rela):
-                r_off, r_info, r_add = struct.unpack_from(RELA_FMT, data, rela_off + r_idx * 24)
-                if (r_info >> 32) != 0 or (r_info & 0xFFFFFFFF) != expected_rel:
-                    errs.append(f"RELA[{r_idx}] not sym0 R_*_RELATIVE ({expected_rel})")
-                if (r_off & 7) != 0:
-                    errs.append(f"RELA[{r_idx}] unaligned r_offset")
-                if r_add < 0 or r_add > max_page_end:
-                    errs.append(f"RELA[{r_idx}] out-of-range addend {r_add}")
-                if (r_off < dyn_va + dyn_fsz and dyn_va < r_off + 8) or (r_off < rela_va + rela_sz and rela_va < r_off + 8):
-                    errs.append(f"RELA[{r_idx}] target {r_off:#x} overlaps PT_DYNAMIC/DT_RELA")
-                if not any(lo <= r_off and r_off + 8 <= hi for lo, hi in rw_segs):
-                    errs.append(f"RELA[{r_idx}] target {r_off:#x} not in RW NX PT_LOAD")
+        if not n_rela:
+            continue
+        if rela_va & 7:
+            errs.append(f"{name} unaligned")
+        if rela_va < dyn_va + dyn_fsz and dyn_va < rela_va + rela_sz:
+            errs.append(f"{name} overlaps PT_DYNAMIC")
+        rela_off = file_offset(rela_va, rela_sz)
+        if rela_off is None:
+            errs.append(f"{name} not covered by file-backed PT_LOAD")
+            continue
+        for r_idx in range(n_rela):
+            r_off, r_info, r_add = struct.unpack_from(RELA_FMT, data, rela_off + r_idx * 24)
+            rtype = r_info & 0xFFFFFFFF
+            sym = r_info >> 32
+            label = f"{name}[{r_idx}]"
+            if name == "JMPREL" and rtype != SYMBOLIC_TYPES[machine][2]:
+                errs.append(f"{label} expected JUMP_SLOT")
+            elif dynamic and r_idx >= prefix and rtype in SYMBOLIC_TYPES[machine]:
+                if not sym or r_add != 0:
+                    errs.append(f"{label} invalid symbolic relocation")
+            elif sym or rtype != expected_rel:
+                errs.append(f"{label} expected sym0 R_*_RELATIVE ({expected_rel})")
+            if r_off & 7:
+                errs.append(f"{label} unaligned r_offset")
+            if r_add < 0 or r_add > max_page_end:
+                errs.append(f"{label} out-of-range addend {r_add}")
+            if (r_off < dyn_va + dyn_fsz and dyn_va < r_off + 8) or any(
+                r_off < va + size and va < r_off + 8 for _, va, size in tables
+            ):
+                errs.append(f"{label} target {r_off:#x} overlaps dynamic metadata")
+            if not any(lo <= r_off and r_off + 8 <= hi for lo, hi in rw_segs):
+                errs.append(f"{label} target {r_off:#x} not in RW NX PT_LOAD")
 
     return errs
 
@@ -298,6 +359,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--expect-exec", action="store_true")
+    ap.add_argument("--allow-dynamic", action="store_true")
     ap.add_argument("--machine", default="x86_64", choices=["x86_64", "aarch64"])
     ap.add_argument("files", nargs="*")
     args = ap.parse_args()
@@ -318,7 +380,8 @@ def main() -> int:
             print(f"FAIL {f}: missing file", file=sys.stderr)
             failed += 1
             continue
-        errs = audit_elf_bytes(p.read_bytes(), expect_pie=expect_pie, machine=mach)
+        errs = audit_elf_bytes(p.read_bytes(), expect_pie=expect_pie, machine=mach,
+                               allow_dynamic=args.allow_dynamic)
         if errs:
             print(f"FAIL {f}: {'; '.join(errs)}", file=sys.stderr)
             failed += 1

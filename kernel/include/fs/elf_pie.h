@@ -39,6 +39,7 @@ struct elf_pie_policy {
     uint64_t link_end;              /* exclusive end of the link window */
     uint64_t max_align;             /* largest accepted p_align */
     uint32_t r_relative;            /* R_*_RELATIVE */
+    uint32_t r_abs64;
     uint32_t r_glob_dat;
     uint32_t r_jump_slot;
     bool     require_base_zero_load;/* a RO PT_LOAD at vaddr 0 covers the phdrs */

@@ -113,7 +113,9 @@
         "zcat"
       ],
       "conflicts": [],
-      "depends": [],
+      "depends": [
+        "libc"
+      ],
       "description": "BusyBox multi-call binary and applet links",
       "domain": "runtime",
       "license": "GPL-2.0-only",
@@ -126,7 +128,7 @@
       ],
       "package": "busybox",
       "protected": true,
-      "revision": 1,
+      "revision": 2,
       "stage": "busybox",
       "type": "user",
       "version": "1.36.1",
@@ -140,7 +142,8 @@
       "applets": [],
       "conflicts": [],
       "depends": [
-        "busybox"
+        "busybox",
+        "libc"
       ],
       "description": "Dropbear SSH server",
       "domain": "runtime",
@@ -154,7 +157,7 @@
       ],
       "package": "dropbear",
       "protected": false,
-      "revision": 1,
+      "revision": 2,
       "stage": "dropbear",
       "type": "user",
       "version": "2026.94.0",
@@ -172,7 +175,9 @@
     },
     "dte": {
       "conflicts": [],
-      "depends": [],
+      "depends": [
+        "libc"
+      ],
       "description": "dte text editor",
       "domain": "runtime",
       "license": "GPL-2.0-or-later",
@@ -182,14 +187,16 @@
       ],
       "package": "dte",
       "protected": false,
-      "revision": 1,
+      "revision": 2,
       "stage": "dte",
       "type": "user",
       "version": "1.11.1"
     },
     "sqlite3": {
       "conflicts": [],
-      "depends": [],
+      "depends": [
+        "libc"
+      ],
       "description": "SQLite command line shell",
       "domain": "runtime",
       "license": "Public-Domain",
@@ -199,7 +206,7 @@
       ],
       "package": "sqlite3",
       "protected": false,
-      "revision": 1,
+      "revision": 2,
       "stage": "sqlite3",
       "type": "user",
       "version": "3.55.0"
@@ -218,7 +225,7 @@
       ],
       "package": "tinycc",
       "protected": false,
-      "revision": 2,
+      "revision": 3,
       "stage": "tinycc",
       "type": "user",
       "version": "0.9.28"

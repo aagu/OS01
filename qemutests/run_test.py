@@ -1122,8 +1122,8 @@ def test_gfx(tester):
         print("FAIL: gfx runner never saw the shell prompt")
         return False
 
-    # ── Step 0: /bin/busybox static PIE applet smoke ─────────
-    # Verify a real BusyBox applet executes under static PIE and emits
+    # ── Step 0: /bin/busybox PIE applet smoke ─────────
+    # Verify a real BusyBox applet executes and emits
     # the assembled marker on its own line (ignoring command echo).
     tester.send_line("/bin/busybox printf '%s%s\\n' OS01-PIE- APPLET-OK")
     pie_re = re.compile(r"(?:^|\n)OS01-PIE-APPLET-OK\r?\n")

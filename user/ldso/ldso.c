@@ -19,7 +19,8 @@
  *   each DT_NEEDED object (open, shape-validate, one anonymous
  *   mmap, read the file in per PT_LOAD, mprotect each segment
  *   window), resolve symbols through the SYSV DT_HASH tables, and
- *   apply GLOB_DAT/JUMP_SLOT relocations (libraries additionally
+ *   apply GLOB_DAT/JUMP_SLOT and main-image zero-addend ABS64
+ *   relocations (libraries additionally
  *   apply their own RELATIVE records; the kernel already applied
  *   the main image's — repeating them is idempotent, so they are
  *   skipped there).  GNU hash is not supported: shared objects are
@@ -115,7 +116,8 @@ static long sysc6(long n, long a, long b, long c, long d, long e, long f)
 
 static void put_line(const char *s, unsigned len)
 {
-    sysc3(SYS_write, 1, (long)s, (long)len);
+    /* Keep both debug markers and load errors out of redirected stdout. */
+    sysc3(SYS_write, 2, (long)s, (long)len);
 }
 
 static void exit_raw(long code)
@@ -889,9 +891,10 @@ static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
                 d->bias + (uint64_t)rel->r_addend;
             continue;
         }
-        if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT)
+        if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT &&
+            !(is_main && rtype == LDSO_R_ABS64))
             return 97;             /* unknown relocation type */
-        /* psABI table 4.2: GLOB_DAT/JUMP_SLOT write S, no addend. */
+        /* Main-image function pointer initializers use ABS64 with A == 0. */
         if (rel->r_addend != 0)
             return 98;
         if (is_main && !g_main_hash_ok) {

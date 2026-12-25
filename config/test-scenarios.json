@@ -9697,10 +9697,10 @@
       "behavior": "aslr",
       "trigger": "make PROFILE=x86_64-clang test-qemu SUITE=gfx",
       "assertions": [
-        "BusyBox static PIE applet executes '/bin/busybox printf' in ash and emits standalone OS01-PIE-APPLET-OK line before GFX/Tetris/Terminal/Desktop smoke checks"
+        "BusyBox dynamic PIE applet executes '/bin/busybox printf' in ash and emits standalone OS01-PIE-APPLET-OK line before GFX/Tetris/Terminal/Desktop smoke checks"
       ],
       "failure_modes": [
-        "BusyBox static PIE crash on startup/relocation or runner accepting command echo instead of standalone output line"
+        "BusyBox dynamic PIE crash on startup/relocation or runner accepting command echo instead of standalone output line"
       ],
       "primary": {
         "layer": "qemu_e2e",
@@ -9719,7 +9719,7 @@
       ],
       "overlap_decision": {
         "action": "retain",
-        "reason": "FakeProcessSession unit tests verify echo-rejection parser logic while QEMU gfx suite exercises real BusyBox static PIE execution"
+        "reason": "FakeProcessSession unit tests verify echo-rejection parser logic while QEMU gfx suite exercises real BusyBox dynamic PIE execution"
       }
     },
     {

@@ -8,7 +8,9 @@
             "libc-dev"
           ],
           "domain": "target",
-          "runtime_edges": []
+          "runtime_edges": [
+            "libc"
+          ]
         }
       },
       "publish": true,
@@ -35,7 +37,8 @@
           ],
           "domain": "target",
           "runtime_edges": [
-            "busybox"
+            "busybox",
+            "libc"
           ]
         }
       },
@@ -49,7 +52,9 @@
             "libc-dev"
           ],
           "domain": "target",
-          "runtime_edges": []
+          "runtime_edges": [
+            "libc"
+          ]
         }
       },
       "publish": true,
@@ -99,7 +104,9 @@
             "libc-dev"
           ],
           "domain": "target",
-          "runtime_edges": []
+          "runtime_edges": [
+            "libc"
+          ]
         },
         "sqlite3-dev": {
           "build_edges": [

@@ -440,6 +440,17 @@ TEST_FUNC(ldso_shn_abs_glob_dat_writes_abs_value)
 
     int rc = apply_image_relocs(&shn_dso, shn_ph, 1, false);
 
+    /* A main executable may initialize a function pointer from a DSO. */
+    rela[1].r_info = ((uint64_t)2 << 32) | LDSO_R_ABS64;
+    assert_eq(97, apply_image_relocs(&shn_dso, shn_ph, 1, false));
+    bool saved_hash = g_main_hash_ok;
+    g_main_hash_ok = true;
+    *(uint64_t *)(shn_buf + 0x608) = 0;
+    assert_eq(0, apply_image_relocs(&shn_dso, shn_ph, 1, true));
+    rela[1].r_addend = 8;
+    assert_eq(98, apply_image_relocs(&shn_dso, shn_ph, 1, true));
+    g_main_hash_ok = saved_hash;
+
     g_dso[1] = saved1;
     g_ndso = saved_n;
 

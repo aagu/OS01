@@ -106,22 +106,26 @@ typedef struct {
 /* ── relocations (x86_64 & aarch64) ─────────────────────────── */
 
 #define R_X86_64_NONE       0U
+#define R_X86_64_64         1U
 #define R_X86_64_GLOB_DAT   6U
 #define R_X86_64_JUMP_SLOT  7U
 #define R_X86_64_RELATIVE   8U
 
 #define R_AARCH64_NONE      0U
+#define R_AARCH64_ABS64     257U
 #define R_AARCH64_GLOB_DAT  1025U
 #define R_AARCH64_JUMP_SLOT 1026U
 #define R_AARCH64_RELATIVE  1027U
 
 #if defined(__aarch64__)
 #define LDSO_R_NONE      R_AARCH64_NONE
+#define LDSO_R_ABS64     R_AARCH64_ABS64
 #define LDSO_R_GLOB_DAT  R_AARCH64_GLOB_DAT
 #define LDSO_R_JUMP_SLOT R_AARCH64_JUMP_SLOT
 #define LDSO_R_RELATIVE  R_AARCH64_RELATIVE
 #else
 #define LDSO_R_NONE      R_X86_64_NONE
+#define LDSO_R_ABS64     R_X86_64_64
 #define LDSO_R_GLOB_DAT  R_X86_64_GLOB_DAT
 #define LDSO_R_JUMP_SLOT R_X86_64_JUMP_SLOT
 #define LDSO_R_RELATIVE  R_X86_64_RELATIVE

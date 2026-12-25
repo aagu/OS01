@@ -1021,8 +1021,18 @@ APP_LDLIBS := -lgfx
 | `APP_EXTRA_OBJS` | 资源生成规则提供的额外对象 |
 
 共享辅助代码放在 `user/common/`；此目录不放 `app.mk`。
-启动对象 `crt0.o` 由 libc 安装进 sysroot，信号返回 trampoline 是 libc.a
-成员；x86_64 默认用户态采用零链接静态 PIE（`-fPIE -mcmodel=small -mno-red-zone`，链接脚本 `libc/arch/x86_64/user-pie.ld`、`-static -pie --no-dynamic-linker -z max-page-size=4096 -z text -z norelro --pack-dyn-relocs=none`，`libk.a` 保留 `-mcmodel=large -fno-pic -fno-pie`），`aarch64` 保持 `libc/arch/aarch64/user.ld`（`ET_EXEC`）；均由公共规则处理。可用 `make PROFILE=<profile> test-user-pie`（`tools/tests/audit_user_pie.py`）校验用户态及 BusyBox 产物契约。
+双架构的用户程序均使用 PIE。`user/Makefile` 的 `USER_DYNAMIC_PROGRAMS` 列出通过 `/lib/ld.so` 加载共享库的程序。静态 PIE 使用 `libc/arch/<arch>/user-pie.ld`。运行 `make PROFILE=<profile> test-user-pie` 可审计用户态及 BusyBox 的 ELF 头、动态表与重定位。
+
+`make PROFILE=<profile> pkg-sdk` 将目标头文件、`crt0.o`、`libc.a`、`libm.a`、`libc.so`、`libm.so` 和链接配置导出到 `build/<profile>/pkg/sdk/`。第三方可执行程序配方可在确定配方目录后引入 `$(SDK_ROOT)/usr/lib/user-dynamic.mk`。编译采用 `$(ARCH_FLAGS)`，最终链接使用以下规则。
+
+```make
+include $(SDK_ROOT)/usr/lib/user-dynamic.mk
+$(OUT_DIR)/app.elf: $(APP_OBJS)
+	$(CC) --target=$(TARGET) -fuse-ld=lld $(OS01_DYNAMIC_LDFLAGS) $^ -lc -o $@
+```
+
+数学函数需要追加 `-lm`。动态 PIE 使用 SYSV hash、立即绑定和绝对路径的 `DT_NEEDED`。BusyBox、Dropbear、dte、SQLite3 和 TinyCC 的运行时依赖均包含 `libc` 包，该包提供解释器及两个共享库。TinyCC 在目标系统内编译程序时使用随包安装的静态归档。
+
 对象与 `.d` 依赖文件保留在 profile/variant 的构建目录内，修改头文件
 或 `app.mk` 会触发相应重建。
 

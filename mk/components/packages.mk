@@ -77,7 +77,7 @@ pkg-explain:
 	  $(if $(strip $(PKG_SDK_SHA256)),--sdk-sha256 "$(PKG_SDK_SHA256)",)
 
 # ── Minimal target SDK (file target; pkg-sdk is the user-facing alias) ───
-$(SDK_JSON): $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SDK_INSTALL_STAMPS) $(SDK_LINKSCRIPT_SRC)) $(OS01_ROOT)/tools/pkg/sdk.py $(OS01_ROOT)/mk/components/packages.mk
+$(SDK_JSON): $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(SDK_INSTALL_STAMPS) $(SDK_LINKSCRIPT_SRC)) $(OS01_ROOT)/tools/pkg/sdk.py $(OS01_ROOT)/tools/pkg/user-dynamic.mk $(OS01_ROOT)/mk/components/packages.mk
 	$(call require_capability,userland)
 	@mkdir -p "$(SDK_OUT_DIR)"
 	@python3 "$(OS01_ROOT)/tools/pkg/sdk.py" \

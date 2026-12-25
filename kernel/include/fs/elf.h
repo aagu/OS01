@@ -114,10 +114,12 @@ typedef struct {
 #define DF_BIND_NOW  0x08U
 
 #define R_X86_64_NONE       0U
+#define R_X86_64_64         1U
 #define R_X86_64_GLOB_DAT   6U
 #define R_X86_64_JUMP_SLOT  7U
 #define R_X86_64_RELATIVE   8U
 #define R_AARCH64_NONE      0U
+#define R_AARCH64_ABS64     257U
 #define R_AARCH64_GLOB_DAT  1025U
 #define R_AARCH64_JUMP_SLOT 1026U
 #define R_AARCH64_RELATIVE  1027U

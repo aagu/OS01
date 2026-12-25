@@ -180,8 +180,8 @@ def build_repo(build_dir: Path, arch: str, platform: str, version: str,
     # 2. Userland ELF binaries
     user_candidates = [
         ("ospkg", "ospkg.elf", "-", "OS01 package manager"),
-        ("busybox", "busybox.elf", "-", "BusyBox multi-call binary"),
-        ("dropbear", "dropbear.elf", "-", "Dropbear SSH server"),
+        ("busybox", "busybox.elf", "libc", "BusyBox multi-call binary"),
+        ("dropbear", "dropbear.elf", "libc", "Dropbear SSH server"),
         ("monitor", "monitor.elf", "-", "OS01 system resource monitor"),
         ("lsblk", "lsblk.elf", "libc", "List block devices"),
         ("mount", "mount.elf", "libc", "Mount a filesystem (SYS_mount)"),

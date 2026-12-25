@@ -43,11 +43,9 @@ test-pmm-boot-reservation:
 .PHONY: test-user-pie
 test-user-pie: $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf
 	python3 tools/tests/audit_user_pie.py --selftest
-ifeq ($(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64-none-elf)
-	python3 tools/tests/audit_user_pie.py --machine aarch64 $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf
-else
-	python3 tools/tests/audit_user_pie.py --machine x86_64 $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf
-endif
+	python3 tools/tests/audit_user_pie.py --allow-dynamic \
+	  --machine $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64,x86_64) \
+	  $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf
 
 .PHONY: print-host-test-inventory check-registry-unique
 print-host-test-inventory:

@@ -343,13 +343,14 @@ static int pie_check_record(struct pie_rela_ctx *rc, const elf64_rela_t *rel,
     uint32_t rsym = ELF64_R_SYM(rel->r_info);
     bool prefix = (rc->dyn->seen & DYN_RELACOUNT) &&
                   idx < rc->dyn->rela_count;
-    bool symbolic = rtype == pol->r_glob_dat || rtype == pol->r_jump_slot;
+    bool symbolic = rtype == pol->r_glob_dat || rtype == pol->r_jump_slot ||
+                    rtype == pol->r_abs64;
 
     if (rtype == 0 && pol->allow_reloc_none)
         return (rsym == 0 && !prefix) ? 0 : -ENOEXEC;
 
     if (rc->interp_dyn && symbolic) {
-        /* Applied by ld.so; psABI: S with no addend. */
+        /* ld.so writes S. Absolute function pointers require a zero addend. */
         if (rsym == 0 || rel->r_addend != 0)
             return -ENOEXEC;
         rc->symbolic = true;

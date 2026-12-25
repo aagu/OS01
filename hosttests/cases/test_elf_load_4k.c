@@ -2041,13 +2041,13 @@ TEST_FUNC(test_pie_interp_accepts_needed_jmprel)
 
 TEST_FUNC(test_pie_interp_relative_applied_symbolic_skipped)
 {
-    /* RELATIVE stays kernel-owned (applied); GLOB_DAT is validated
+    /* RELATIVE stays kernel-owned (applied); the function pointer is validated
      * but left for ld.so — the sentinel slot must survive untouched. */
     install_interp_node();
     dyn_spec_t dyns[] = { { DT_FLAGS_1, DF_1_PIE } };
     elf64_rela_t relas[2] = {
         { 0, R_X86_64_RELATIVE, 0x1234 },
-        { 0, (1ULL << 32) | R_X86_64_GLOB_DAT, 0 },
+        { 0, (1ULL << 32) | R_X86_64_64, 0 },
     };
     uint64_t rela_va = 0, got = 0;
     build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 1, relas, 2,
@@ -2179,6 +2179,15 @@ TEST_FUNC(test_pie_interp_symbolic_addend_rejected)
     g[0].r_offset = got;
     size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 1,
                                            g, 1, NULL, &got, true, true);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    assert_eq(0, elf_load_state.total_rng_calls);
+    teardown_fixture();
+
+    g[0].r_info = (1ULL << 32) | R_X86_64_64;
+    sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 1,
+                                    g, 1, NULL, &got, true, true);
     setup_fixture(sz, 0x100000ULL);
     stubs_lookup_node = &interp_fixture_node;
     assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));

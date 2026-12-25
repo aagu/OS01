@@ -21,6 +21,7 @@ static const struct elf_pie_policy x86_pie_policy = {
     .link_end = X86_USER_PIE_LINK_END,
     .max_align = 0x1000ULL,
     .r_relative = R_X86_64_RELATIVE,
+    .r_abs64 = R_X86_64_64,
     .r_glob_dat = R_X86_64_GLOB_DAT,
     .r_jump_slot = R_X86_64_JUMP_SLOT,
     .require_base_zero_load = true,

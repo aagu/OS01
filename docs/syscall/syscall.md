@@ -310,6 +310,8 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 **已闭环**：T1/T2/T3（2026-11-28，x86_64）与 **T4 aarch64 对齐（2026-12-05）**——aarch64 侧 `kernel/arch/aarch64/fs/user_elf.c:144` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝），`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像、demand-fill 支持 `PROT_READ|PROT_EXEC`；`libc.so` / `ld.so` 随**每个 aarch64 镜像**发布（`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`，此前只对 x86_64 生效）；systest 侧 T1/T2/T3/T3B 动态链接夹具（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）在 aarch64 启用并跑通 QEMU E2E。用户程序侧标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`。
 
+动态主程序的 `RELATIVE` 由内核应用，`GLOB_DAT`、`JUMP_SLOT` 和零加数的绝对地址重定位由 `ld.so` 解析。SQLite3 和 TinyCC 用后者初始化函数指针表，x86_64 使用 `R_X86_64_64`，aarch64 使用 `R_AARCH64_ABS64`。这两种绝对地址记录限于带 `PT_INTERP` 的主程序，要求非零符号索引和可写、不可执行的目标槽。加载器向标准错误输出诊断和调试标记。
+
 **剩余范围**（两架构同缺）：
 
 - **dlopen / dlsym**：未实现。
