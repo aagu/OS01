@@ -393,7 +393,7 @@ LINK_CFLAGS_double-state-publish = $(GIC_MARKER_CFLAGS) $(LIBC_INC)
 
 
 .PHONY: test_double_state_publish
-test_double_state_publish: $(TEST_BLD)/test_double_state_publish.elf
+test_double_state_publish: $(TEST_BLD)/test_sched_wait_futex_suite.elf
 	$<
 
 # Clocksource test
@@ -1561,3 +1561,5 @@ LINK_CFLAGS_conc-unix-socket = $(CONC_UNIX_CFLAGS)
 LINK_GROUP_conc-unix-socket = $(TEST_BLD)/conc_unix_socket_production.o $(TEST_BLD)/conc_unix_poll_production.o $(TEST_BLD)/conc_unix_file_production.o $(TEST_BLD)/conc_unix_wait_production.o $(TEST_BLD)/conc_unix_mutex_production.o $(TEST_BLD)/fd_install_stubs.o $(TEST_BLD)/sched_resource_production.o $(VFS_APPEND_LINK_STUB_OBJ) $(TEST_BLD)/conc_det_sched.o $(TEST_BLD)/conc_lockdep_core.o
 LINK_LDFLAGS_conc-unix-socket = -Wl,--gc-sections -Wl,--wrap=task_wake
 
+
+LINK_CFLAGS_standalone = $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"

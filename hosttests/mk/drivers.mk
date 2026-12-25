@@ -707,6 +707,7 @@ LINK_GROUP_boot-loader-suite := \
     $(TEST_BLD)/aarch64_boot_elf_alt.o \
     $(TEST_BLD)/aarch64_fdt_early_production.o \
     $(TEST_BLD)/uefi_boot_config.o \
+    $(TEST_BLD)/aarch64_uefi_boot_memory.o \
     $(TEST_BLD)/uefi_boot_device.o
 
 # AArch64 UEFI boot memory & DTB window safety checks
@@ -717,9 +718,6 @@ $(TEST_BLD)/aarch64_uefi_boot_memory.o: \
 		$(TESTS_DIR)/shared/include/core/bootinfo.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
-
-LINK_CFLAGS_aarch64-uefi-boot-memory = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC)
-LINK_GROUP_aarch64-uefi-boot-memory := $(TEST_BLD)/aarch64_uefi_boot_memory.o
 
 # AArch64 ASLR (kernel/arch/aarch64/memory/aslr.c)
 $(TEST_BLD)/aarch64_aslr.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/aslr.c \
@@ -1137,13 +1135,6 @@ $(TEST_BLD)/udm_ld_xhci_hid_desc.o: $(TESTS_DIR)/kernel/driver/xhci_hid_desc.c $
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(UDM_SANDBOX_CFLAGS) -c $< -o $@
 
-LINK_CFLAGS_devres-lockdep = $(UDM_SANDBOX_CFLAGS)
-LINK_GROUP_devres-lockdep := \
-    $(TEST_BLD)/udm_ld_lockdep.o \
-    $(TEST_BLD)/udm_ld_sandbox.o \
-    $(TEST_BLD)/udm_ld_device_core.o \
-    $(TEST_BLD)/udm_ld_device_devres.o \
-    $(TEST_BLD)/udm_ld_device_pm.o
 
 LINK_CFLAGS_udm-driver-sandbox = $(UDM_SANDBOX_CFLAGS)
 LINK_GROUP_udm-driver-sandbox := \

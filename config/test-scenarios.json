@@ -849,8 +849,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_double_state_publish.c",
-        "selector": "test_double_state_publish",
+        "source": "hosttests/cases/test_sched_wait_futex_suite.c",
+        "selector": "test_sched_wait_futex_suite",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -9767,8 +9767,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_boot_uefi_aarch64_suite.c",
-        "selector": "test_boot_uefi_aarch64_suite",
+        "source": "hosttests/cases/test_boot_loader_suite.c",
+        "selector": "test_boot_loader_suite",
         "subcase": "test_ctr_dminline_decode",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
@@ -9796,8 +9796,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_boot_uefi_aarch64_suite.c",
-        "selector": "test_boot_uefi_aarch64_suite",
+        "source": "hosttests/cases/test_boot_loader_suite.c",
+        "selector": "test_boot_loader_suite",
         "subcase": "test_fw_dtb_readable_rules",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
@@ -10795,8 +10795,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_curl_dns_check.c",
-        "selector": "test_curl_dns_check",
+        "source": "hosttests/cases/test_netmodeltest_probe.c",
+        "selector": "test_netmodeltest_probe",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -11568,8 +11568,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_devres.c",
-        "selector": "test_devres",
+        "source": "hosttests/cases/test_udm_driver_sandbox.c",
+        "selector": "test_udm_driver_sandbox",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
@@ -12660,8 +12660,8 @@
       ],
       "primary": {
         "layer": "host",
-        "source": "hosttests/cases/test_gui_timing.c",
-        "selector": "test_gui_timing",
+        "source": "hosttests/cases/test_gui_lifecycle.c",
+        "selector": "test_gui_lifecycle",
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],

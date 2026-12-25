@@ -6766,7 +6766,9 @@
         "boot.lma.validate_elf",
         "boot.uefi.fdt_early.default",
         "boot.uefi.config",
-        "boot.uefi.devpath"
+        "boot.uefi.devpath",
+        "boot.uefi.aarch64_handoff_cache",
+        "boot.uefi.aarch64_memory"
       ],
       "link": "boot-loader-suite",
       "subcases": [
@@ -6799,7 +6801,16 @@
         "test_boot_devpath_bare_hd",
         "test_boot_devpath_rejections",
         "test_q8b_devpath_boot_source",
-        "test_q8b_sdhci_devpath_boot_source"
+        "test_q8b_sdhci_devpath_boot_source",
+        "test_ctr_dminline_decode",
+        "test_unaligned_range_rounding",
+        "test_flush_all_handoff_regions_and_barriers",
+        "test_skip_absent_optional_regions",
+        "test_flush_external_ext_pages_and_bounds",
+        "test_flush_exact_kernel_spans_skips_holes",
+        "test_null_kernel_spans_and_zero_trampoline_safe",
+        "test_fw_dtb_readable_rules",
+        "test_early_mmio_map_safe_and_overlap_rules"
       ],
       "source": "hosttests/cases/test_boot_loader_suite.c",
       "subject": "boot-loader-suite",
@@ -6999,34 +7010,6 @@
       ],
       "source": "hosttests/cases/test_boot_task_init.c",
       "subject": "hosttests/cases/test_boot_task_init.c",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_boot_uefi_aarch64_suite",
-      "layer": "host",
-      "subsystem": "boot",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "boot.uefi.aarch64_handoff_cache",
-        "boot.uefi.aarch64_memory"
-      ],
-      "link": "aarch64-uefi-boot-memory",
-      "subcases": [
-        "test_ctr_dminline_decode",
-        "test_unaligned_range_rounding",
-        "test_flush_all_handoff_regions_and_barriers",
-        "test_skip_absent_optional_regions",
-        "test_flush_external_ext_pages_and_bounds",
-        "test_flush_exact_kernel_spans_skips_holes",
-        "test_null_kernel_spans_and_zero_trampoline_safe",
-        "test_fw_dtb_readable_rules",
-        "test_early_mmio_map_safe_and_overlap_rules"
-      ],
-      "source": "hosttests/cases/test_boot_uefi_aarch64_suite.c",
-      "subject": "aarch64-uefi-boot-memory",
       "scope": "core",
       "requires": []
     },
@@ -7323,27 +7306,6 @@
       "requires": []
     },
     {
-      "id": "test_curl_dns_check",
-      "layer": "host",
-      "subsystem": "net",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "net.dns.curl_result_shape"
-      ],
-      "link": "curl-dns-check",
-      "subcases": [
-        "test_result_shape"
-      ],
-      "source": "hosttests/cases/test_curl_dns_check.c",
-      "subject": "curl-dns-check",
-      "scope": "net",
-      "requires": [
-        "path:thirdpart/lwip"
-      ]
-    },
-    {
       "id": "test_desktop_suite",
       "layer": "host",
       "subsystem": "gui",
@@ -7426,35 +7388,6 @@
       ],
       "source": "hosttests/cases/test_device_boot.c",
       "subject": "device-boot",
-      "scope": "core",
-      "requires": []
-    },
-    {
-      "id": "test_devres",
-      "layer": "host",
-      "subsystem": "drivers",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "drivers.udm.devres"
-      ],
-      "link": "devres-lockdep",
-      "framework": "none",
-      "subcases": [
-        "test_devm_kmalloc_kzalloc_lifo",
-        "test_devm_kfree_early_and_invalid",
-        "test_devm_action_lifo_and_remove",
-        "test_devm_action_or_reset_oom",
-        "test_probe_failure_auto_rollback",
-        "test_reentrant_release_callback",
-        "test_hot_unplug_subtree_devres",
-        "test_lockdep_active_and_irq_safe",
-        "test_devres_quarantine_retain_ptr_and_action",
-        "test_devres_mmio_map_lifo_and_early_unmap"
-      ],
-      "source": "hosttests/cases/test_devres.c",
-      "subject": "devres-lockdep",
       "scope": "core",
       "requires": []
     },
@@ -7633,33 +7566,6 @@
         "package:doomgeneric",
         "sysroot"
       ]
-    },
-    {
-      "id": "test_double_state_publish",
-      "layer": "host",
-      "subsystem": "sched",
-      "timing": "strict",
-      "tier": "nightly",
-      "isolation": "none",
-      "scenarios": [
-        "sched.double.state_publish"
-      ],
-      "link": "double-state-publish",
-      "framework": "none",
-      "subcases": [
-        "suite_kernel_main_order",
-        "suite_core_smp_order",
-        "suite_aarch64_boot_order",
-        "suite_ap_tail_order",
-        "suite_sched_consumer_acquire_contract",
-        "suite_x86_boot_order",
-        "suite_x86_smp_order",
-        "suite_negative_scope_checks"
-      ],
-      "source": "hosttests/cases/test_double_state_publish.c",
-      "subject": "double-state-publish",
-      "scope": "core",
-      "requires": []
     },
     {
       "id": "test_dry_run_contract",
@@ -8987,7 +8893,8 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "gui.lifecycle.surface_layer_oom_pool_exhaustion"
+        "gui.lifecycle.surface_layer_oom_pool_exhaustion",
+        "gui.timing.distribution_and_resize"
       ],
       "subcases": [
         "test_lifecycle_platform_churn_50_rounds",
@@ -8996,7 +8903,12 @@
         "test_lifecycle_platform_destroy_before_resources",
         "test_lifecycle_layer_compositing_pixels",
         "test_lifecycle_low_memory_fault_injection",
-        "test_lifecycle_pool_exhaustion_and_coalescing_recovery"
+        "test_lifecycle_pool_exhaustion_and_coalescing_recovery",
+        "test_timing_null_guards",
+        "test_timing_idle_and_eagain_backoff_ignored",
+        "test_timing_stage_breakdown_offscreen_and_onscreen",
+        "test_timing_rolling_window_and_percentiles",
+        "test_timing_resolution_change_resets_window"
       ],
       "source": "hosttests/cases/test_gui_lifecycle.c",
       "subject": "hosttests/cases/test_gui_lifecycle.c",
@@ -9053,30 +8965,6 @@
       "subject": "qemutests/test_gui_runner.py",
       "scope": "harness",
       "requires": []
-    },
-    {
-      "id": "test_gui_timing",
-      "layer": "host",
-      "subsystem": "gui",
-      "timing": "strict",
-      "tier": "pr",
-      "isolation": "none",
-      "scenarios": [
-        "gui.timing.distribution_and_resize"
-      ],
-      "subcases": [
-        "test_timing_null_guards",
-        "test_timing_idle_and_eagain_backoff_ignored",
-        "test_timing_stage_breakdown_offscreen_and_onscreen",
-        "test_timing_rolling_window_and_percentiles",
-        "test_timing_resolution_change_resets_window"
-      ],
-      "source": "hosttests/cases/test_gui_timing.c",
-      "subject": "hosttests/cases/test_gui_timing.c",
-      "scope": "gui",
-      "requires": [
-        "path:libgui"
-      ]
     },
     {
       "id": "test_gui_widget_suite",
@@ -10546,14 +10434,16 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "net.probe.udp_retry"
+        "net.probe.udp_retry",
+        "net.dns.curl_result_shape"
       ],
       "link": "netmodeltest-probe",
       "subcases": [
         "test_lost_datagram_is_retried",
         "test_silent_peer_times_out",
         "test_wrong_nonce_is_not_accepted",
-        "test_dead_socket_is_an_error"
+        "test_dead_socket_is_an_error",
+        "test_result_shape"
       ],
       "source": "hosttests/cases/test_netmodeltest_probe.c",
       "subject": "netmodeltest-probe",
@@ -11484,7 +11374,8 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "sched.init.restart_backoff"
+        "sched.init.restart_backoff",
+        "sched.double.state_publish"
       ],
       "link": "standalone",
       "subcases": [
@@ -11501,7 +11392,15 @@
         "test_distinct_mm_same_va_do_not_cross_wake",
         "test_timeout_vs_wake_mutual_exclusion",
         "test_exponential_backoff_and_cap",
-        "test_stable_run_resets_backoff"
+        "test_stable_run_resets_backoff",
+        "suite_kernel_main_order",
+        "suite_core_smp_order",
+        "suite_aarch64_boot_order",
+        "suite_ap_tail_order",
+        "suite_sched_consumer_acquire_contract",
+        "suite_x86_boot_order",
+        "suite_x86_smp_order",
+        "suite_negative_scope_checks"
       ],
       "source": "hosttests/cases/test_sched_wait_futex_suite.c",
       "subject": "standalone",
@@ -12207,7 +12106,8 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "drivers.udm.driver_sandbox"
+        "drivers.udm.driver_sandbox",
+        "drivers.udm.devres"
       ],
       "link": "udm-driver-sandbox",
       "framework": "none",
@@ -12217,7 +12117,17 @@
         "test_sandbox_serial_udm_lifecycle_and_rollback",
         "test_sandbox_xhci_pci_probe_irq_and_hotunplug",
         "test_sandbox_devm_pci_irq_tiers",
-        "test_sandbox_devm_pci_iomap_and_quarantine"
+        "test_sandbox_devm_pci_iomap_and_quarantine",
+        "test_devm_kmalloc_kzalloc_lifo",
+        "test_devm_kfree_early_and_invalid",
+        "test_devm_action_lifo_and_remove",
+        "test_devm_action_or_reset_oom",
+        "test_probe_failure_auto_rollback",
+        "test_reentrant_release_callback",
+        "test_hot_unplug_subtree_devres",
+        "test_lockdep_active_and_irq_safe",
+        "test_devres_quarantine_retain_ptr_and_action",
+        "test_devres_mmio_map_lifo_and_early_unmap"
       ],
       "source": "hosttests/cases/test_udm_driver_sandbox.c",
       "subject": "udm-driver-sandbox",

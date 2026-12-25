@@ -240,12 +240,6 @@ $(TEST_BLD)/test_boot_subsys_contract_suite.o: $(TEST_CASES)/test_boot_subsys_co
 $(TEST_BLD)/test_boot_subsys_contract_suite.elf: $(TEST_BLD)/test_boot_subsys_contract_suite.o $(LINK_GROUP_boot-subsys-contract-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_boot-subsys-contract-suite) -o $@ $^
 
-$(TEST_BLD)/test_boot_uefi_aarch64_suite.o: $(TEST_CASES)/test_boot_uefi_aarch64_suite.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-uefi-boot-memory)),$(LINK_CFLAGS_aarch64-uefi-boot-memory),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_boot_uefi_aarch64_suite.elf: $(TEST_BLD)/test_boot_uefi_aarch64_suite.o $(LINK_GROUP_aarch64-uefi-boot-memory)
-	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-uefi-boot-memory) -o $@ $^
-
 $(TEST_BLD)/test_bootinfo_abi.o: $(TEST_CASES)/test_bootinfo_abi.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_bootinfo-abi)),$(LINK_CFLAGS_bootinfo-abi),$(HOST_CFLAGS)) -c $< -o $@
@@ -300,12 +294,6 @@ $(TEST_BLD)/test_cpumask_suite.o: $(TEST_CASES)/test_cpumask_suite.c
 $(TEST_BLD)/test_cpumask_suite.elf: $(TEST_BLD)/test_cpumask_suite.o $(LINK_GROUP_sched-cpumask)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-cpumask) -o $@ $^
 
-$(TEST_BLD)/test_curl_dns_check.o: $(TEST_CASES)/test_curl_dns_check.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_curl-dns-check)),$(LINK_CFLAGS_curl-dns-check),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
-$(TEST_BLD)/test_curl_dns_check.elf: $(TEST_BLD)/test_curl_dns_check.o $(LINK_GROUP_curl-dns-check)
-	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_curl-dns-check) -o $@ $^
-
 $(TEST_BLD)/test_desktop_suite.o: $(TEST_CASES)/test_desktop_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_desktop-suite)),$(LINK_CFLAGS_desktop-suite),$(HOST_CFLAGS)) -c $< -o $@
@@ -317,12 +305,6 @@ $(TEST_BLD)/test_device_boot.o: $(TEST_CASES)/test_device_boot.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_device-boot)),$(LINK_CFLAGS_device-boot),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_device_boot.elf: $(TEST_BLD)/test_device_boot.o $(LINK_GROUP_device-boot)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_device-boot) -o $@ $^
-
-$(TEST_BLD)/test_devres.o: $(TEST_CASES)/test_devres.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_devres-lockdep)),$(LINK_CFLAGS_devres-lockdep),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_devres.elf: $(TEST_BLD)/test_devres.o $(LINK_GROUP_devres-lockdep)
-	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_devres-lockdep) -o $@ $^
 
 $(TEST_BLD)/test_doom_config.o: $(TEST_CASES)/test_doom_config.c
 	@mkdir -p $(TEST_BLD)
@@ -347,12 +329,6 @@ $(TEST_BLD)/test_doom_runtime_suite.o: $(TEST_CASES)/test_doom_runtime_suite.c
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-runtime-suite)),$(LINK_CFLAGS_doom-runtime-suite),$(HOST_CFLAGS)) -c $< -o $@
 $(TEST_BLD)/test_doom_runtime_suite.elf: $(TEST_BLD)/test_doom_runtime_suite.o $(LINK_GROUP_doom-runtime-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_doom-runtime-suite) -o $@ $^
-
-$(TEST_BLD)/test_double_state_publish.o: $(TEST_CASES)/test_double_state_publish.c
-	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_double-state-publish)),$(LINK_CFLAGS_double-state-publish),$(HOST_CFLAGS)) -c $< -o $@
-$(TEST_BLD)/test_double_state_publish.elf: $(TEST_BLD)/test_double_state_publish.o $(LINK_GROUP_double-state-publish)
-	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_double-state-publish) -o $@ $^
 
 $(TEST_BLD)/test_e1000_instances.o: $(TEST_CASES)/test_e1000_instances.c
 	@mkdir -p $(TEST_BLD)
