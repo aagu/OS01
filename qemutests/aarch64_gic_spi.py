@@ -33,9 +33,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:  # noqa: E402
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
@@ -216,7 +217,7 @@ def _write_suite_report(archive, *, argv, profile, cpu, memory_mib,
 
 def run_case(args, diagnostic_dtb, *, session_factory=None, build_dir=None,
              profile="default", sock_path=None) -> int:
-    """Drive one PL011 RX -> GIC SPI injection case through ProcessSession.
+    """Drive one PL011 RX -> GIC SPI injection case through MachineSession.
 
     Only the common process/output/archive code is delegated: the verdict
     is still ``spi_verdict`` (suite owned) over the serial socket stream.
@@ -225,8 +226,6 @@ def run_case(args, diagnostic_dtb, *, session_factory=None, build_dir=None,
     TIMEOUT) or 2 (configuration / environment ERROR).  The archived
     ``status`` always matches the returned code.
     """
-    if session_factory is None:
-        session_factory = ProcessSession
     started = time.monotonic()
 
     archive = None
@@ -255,10 +254,22 @@ def run_case(args, diagnostic_dtb, *, session_factory=None, build_dir=None,
     expect_scheduler = bool(getattr(args, "expect_scheduler_selftest", False))
     scheduler_ok = not expect_scheduler
     try:
-        if session_factory is None:
-            raise RuntimeError("ProcessSession is unavailable")
-        session = session_factory(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
+        if session_factory is not None:
+            session = session_factory(argv=command, run_dir=run_dir,
+                                      timeout_s=args.timeout)
+        else:
+            if MachineSession is None or MachineProfile is None:
+                raise RuntimeError("MachineSession is unavailable")
+            prof = MachineProfile(
+                arch="aarch64",
+                firmware=str(args.firmware),
+                image=str(args.image),
+                cpus=1,
+                qemu_bin=getattr(args, "qemu", None),
+            )
+            session = MachineSession(prof, run_dir=run_dir,
+                                     timeout_s=args.timeout,
+                                     argv_override=command)
         session.start()
         deadline = time.monotonic() + args.timeout
         while time.monotonic() < deadline:
@@ -275,7 +286,7 @@ def run_case(args, diagnostic_dtb, *, session_factory=None, build_dir=None,
                     client = None
                     # Liveness gate (base loop: ``proc.poll() is None``).
                     # A zero-ish observation window drains the pipes and
-                    # lets ProcessSession reap a child that has already
+                    # lets MachineSession reap a child that has already
                     # exited: a QEMU that died *before binding the socket*
                     # must be a FAIL, not spun out to the deadline and
                     # misreported as a TIMEOUT.  A live session leaves

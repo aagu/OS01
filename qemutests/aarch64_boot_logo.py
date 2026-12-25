@@ -55,9 +55,10 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 try:
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover — environment ERROR, not a FAIL
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:
     from qemutests.harness.result import RunArchive, RunReport
@@ -835,7 +836,7 @@ def _boot_and_capture(args: argparse.Namespace, *, ramfb: bool,
     """Boot QEMU, wait for every marker in ``wait_markers``, then screendump.
 
     The QMP screendump MUST be taken while QEMU is still alive: the
-    ProcessSession owns the child and ``stop()`` terminates it, so the dump
+    MachineSession owns the child and ``stop()`` terminates it, so the dump
     happens inside the live window, before the cleanup in the ``finally``.
 
     The wait markers are ones the CURRENT kernel already prints, so a
@@ -892,15 +893,25 @@ def _boot_and_capture(args: argparse.Namespace, *, ramfb: bool,
         command = qemu_command(args, cpus, diagnostic_dtb, ramfb, qmp_sock)
         (run_dir / "command.json").write_text(json.dumps(command, indent=2) + "\n")
 
-        session = ProcessSession(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
+        prof = MachineProfile(
+            arch="aarch64",
+            firmware=str(args.firmware),
+            image=str(args.image),
+            cpus=cpus,
+            memory=getattr(args, "ram_mib", 512),
+            has_display=bool(ramfb),
+            qemu_bin=getattr(args, "qemu", None),
+        )
+        session = MachineSession(prof, run_dir=run_dir,
+                                 timeout_s=args.timeout,
+                                 argv_override=command)
         session.start()
         session.wait_for(
             lambda text: all(marker in text for marker in wait_markers))
         result["timed_out"] = bool(session.timed_out)
         result["text"] = session.text
         if result["timed_out"]:
-            # ProcessSession.wait_for() REAPS the child when its deadline
+            # MachineSession.wait_for() REAPS the child when its deadline
             # trips, so there is no live QEMU to screendump.  Connecting QMP
             # here would raise and be classified as an environment error,
             # masking the real problem: the guest never reached the marker.
@@ -939,14 +950,19 @@ def _boot_and_capture(args: argparse.Namespace, *, ramfb: bool,
                         f"the guest exited (rc={session.returncode}) before "
                         "the screendump")
                 else:
-                    qmp = Qmp(qmp_sock)
-                    try:
-                        qmp.connect()
-                        result["shot"] = shot_path
+                    result["shot"] = shot_path
+                    if getattr(session, "qmp", None) is not None:
+                        session.qmp.execute("screendump", {"filename": shot_path})
                         (result["width"], result["height"], result["pixels"]) = parse_ppm(
-                            qmp.screendump(shot_path))
-                    finally:
-                        qmp.close()
+                            Path(shot_path).read_bytes())
+                    else:
+                        qmp = Qmp(qmp_sock)
+                        try:
+                            qmp.connect()
+                            (result["width"], result["height"], result["pixels"]) = parse_ppm(
+                                qmp.screendump(shot_path))
+                        finally:
+                            qmp.close()
             else:
                 # No screendump follows (the no-fb variant): keep the
                 # post-completion observation window so the text-only
@@ -1336,8 +1352,8 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.firmware and args.image):
         parser.error("--firmware and --image are required outside --self-test")
 
-    if ProcessSession is None:
-        print("ERROR: qemutests.harness.process is unavailable", file=sys.stderr)
+    if MachineSession is None or MachineProfile is None:
+        print("ERROR: qemutests.harness.machine is unavailable", file=sys.stderr)
         return 2
 
     checkers = {

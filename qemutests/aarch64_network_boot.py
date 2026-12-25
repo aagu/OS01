@@ -35,7 +35,9 @@ from qemutests.aarch64_user_runtime import (  # noqa: E402
     parse_product_boot_evidence,
     qemu_command,
 )
-from qemutests.harness.process import ProcessSession  # noqa: E402
+from qemutests.boot_suite import write_suite_report  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
+from qemutests.harness.result import RunArchive  # noqa: E402
 
 SUITE = "aarch64-network-boot"
 BOOT_DEADLINE_SECONDS = 120.0
@@ -295,6 +297,7 @@ def run_mode(mode, args, log_root, source_digest):
         writable=True, gic_version=2,
     ) + list(extra)
 
+    started = time.monotonic()
     service = HostService() if mode == "on" else None
     errors: list[str] = []
     artifacts = {"mode": mode, "dtb": str(dtb), "argv": argv, "run_dir": str(run_dir)}
@@ -302,9 +305,21 @@ def run_mode(mode, args, log_root, source_digest):
     try:
         if service is not None:
             service.start()
-        session = ProcessSession(
-            argv, run_dir, BOOT_DEADLINE_SECONDS - DRAIN_SECONDS,
-            writable_stdin=True,
+        prof = MachineProfile(
+            arch="aarch64",
+            firmware=str(args.firmware),
+            image=str(disk),
+            cpus=1,
+            memory=512,
+            writable=True,
+            serial_stdin=True,
+            gic_version=2,
+            qemu_bin=args.qemu,
+        )
+        session = MachineSession(
+            prof, run_dir=run_dir,
+            timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS,
+            argv_override=argv,
         )
         session.start()
         session.wait_for(
@@ -352,6 +367,22 @@ def run_mode(mode, args, log_root, source_digest):
         except FileNotFoundError:
             pass
 
+    write_suite_report(
+        RunArchive(run_dir),
+        suite=f"{SUITE}-{mode}",
+        argv=argv,
+        profile=getattr(args, "profile", "aarch64-clang"),
+        session=session,
+        started_monotonic=started,
+        status="TIMEOUT" if (session is not None and session.timed_out) else ("PASS" if not errors else "FAIL"),
+        runner_exit_code=0 if not errors else 1,
+        errors=errors,
+        cpu=1,
+        memory_mib=512,
+        firmware=args.firmware,
+        image=args.image,
+        extra={"mode": mode, "dtb": str(dtb)},
+    )
     return errors, artifacts
 
 

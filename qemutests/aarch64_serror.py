@@ -25,7 +25,8 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from qemutests.harness.process import ProcessSession  # noqa: E402
+from qemutests.boot_suite import write_suite_report  # noqa: E402
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from qemutests.harness.qmp import QmpClient  # noqa: E402
 from qemutests.harness.result import RunArchive  # noqa: E402
 
@@ -241,6 +242,7 @@ def run_case(
     elf_path = Path(args.elf)
     firmware_path = Path(args.firmware)
 
+    archive = None
     if build_dir:
         archive = RunArchive.create(Path(build_dir), f"{SUITE}-{origin}")
         run_dir = archive.run_dir
@@ -270,10 +272,22 @@ def run_case(
             "-no-reboot", "-no-shutdown",
         ]
 
-        deadline = time.monotonic() + float(args.timeout)
-        session = ProcessSession(argv=command, run_dir=run_dir, timeout_s=args.timeout)
-        qmp = QmpClient(str(qmp_sock), timeout=float(args.timeout))
-        qmp.transcript = run_dir / "qmp.jsonl"
+        started = time.monotonic()
+        deadline = started + float(args.timeout)
+        prof = MachineProfile(
+            arch="aarch64",
+            firmware=str(firmware_path),
+            image=str(image_path),
+            cpus=2,
+            memory=512,
+            gic_version=2,
+            qemu_bin=args.qemu,
+        )
+        session = MachineSession(
+            prof, run_dir=run_dir, timeout_s=args.timeout, argv_override=command
+        )
+        qmp = None
+        owns_qmp = False
 
         park_pc = None
         reg_outputs: list[str] = []
@@ -301,7 +315,17 @@ def run_case(
                 error_msg = f"QEMU exited early (rc={session.returncode})"
             else:
                 fatal_seen = True
-                qmp.connect(deadline=deadline)
+                if getattr(session, "qmp", None) is not None:
+                    qmp = session.qmp
+                    if hasattr(qmp, "set_transcript"):
+                        qmp.set_transcript(run_dir / "qmp.jsonl")
+                    else:
+                        qmp.transcript = run_dir / "qmp.jsonl"
+                else:
+                    qmp = QmpClient(str(qmp_sock), timeout=float(args.timeout))
+                    qmp.transcript = run_dir / "qmp.jsonl"
+                    owns_qmp = True
+                    qmp.connect(deadline=deadline)
                 while time.monotonic() < deadline:
                     if _FORBIDDEN_RE.search(session.text):
                         error_msg = "forbidden marker observed during park sampling"
@@ -329,10 +353,11 @@ def run_case(
         except Exception as exc:  # noqa: BLE001
             error_msg = str(exc)
         finally:
-            try:
-                qmp.close()
-            except Exception:
-                pass
+            if owns_qmp and qmp is not None:
+                try:
+                    qmp.close()
+                except Exception:
+                    pass
             try:
                 session.stop()
                 session.close()
@@ -364,6 +389,23 @@ def run_case(
             "result": "PASS" if accepted else "FAIL",
         }
         (run_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+        report_archive = archive if archive is not None else RunArchive(run_dir)
+        write_suite_report(
+            report_archive,
+            suite=f"{SUITE}-{origin}",
+            argv=command,
+            profile=profile,
+            session=session,
+            started_monotonic=started,
+            status="TIMEOUT" if session.timed_out else ("PASS" if accepted else "FAIL"),
+            runner_exit_code=0 if accepted else 1,
+            errors=[error_msg] if error_msg else ([] if accepted else ["serror evidence check failed"]),
+            cpu=2,
+            memory_mib=512,
+            firmware=firmware_path,
+            image=image_path,
+            extra={"origin": origin, "park_pc": metadata["park_pc"]},
+        )
         print(json.dumps({"event": "serror-case", **metadata}))
         return 0 if accepted else 1
 

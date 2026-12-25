@@ -23,9 +23,10 @@ except ImportError:
     from qemutests.aarch64_m1_evidence import m1_failure_evidence_ok
 
 try:  # noqa: E402
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
@@ -165,8 +166,6 @@ def run_expected_failure(args: argparse.Namespace, *, session_factory=None,
     Returns the plan's direct-runner exit code: 0 (PASS), 1 (FAIL /
     TIMEOUT) or 2 (configuration / environment ERROR).  The archived
     ``status`` always matches the returned code."""
-    if session_factory is None:
-        session_factory = ProcessSession
     started = time.monotonic()
     try:
         from aarch64_uefi_smp import generate_diagnostic_dtb, qemu_command
@@ -209,10 +208,23 @@ def run_expected_failure(args: argparse.Namespace, *, session_factory=None,
     exited_early = False
     spawn_error = None
     try:
-        if session_factory is None:
-            raise RuntimeError("ProcessSession is unavailable")
-        session = session_factory(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
+        if session_factory is not None:
+            session = session_factory(argv=command, run_dir=run_dir,
+                                      timeout_s=args.timeout)
+        else:
+            if MachineSession is None or MachineProfile is None:
+                raise RuntimeError("MachineSession is unavailable")
+            prof = MachineProfile(
+                arch="aarch64",
+                firmware=str(args.firmware),
+                image=str(args.image),
+                cpus=cpus,
+                memory=ram_mib,
+                qemu_bin=getattr(args, "qemu", None),
+            )
+            session = MachineSession(prof, run_dir=run_dir,
+                                     timeout_s=args.timeout,
+                                     argv_override=command)
         session.start()
         session.wait_for(lambda text: m1_failure_evidence_ok(
             text, args.variant, cpus, stayed_alive=True))

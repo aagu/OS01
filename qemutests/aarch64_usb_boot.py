@@ -30,10 +30,13 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from qemutests.boot_suite import write_suite_report  # noqa: E402
+
 try:
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:
     from qemutests.harness.result import RunArchive
@@ -290,7 +293,7 @@ def _run_one_case(
     timeout: float,
     profile: str,
 ) -> int:
-    if ProcessSession is None or RunArchive is None:
+    if MachineSession is None or MachineProfile is None or RunArchive is None:
         print("ERROR: qemutests harness modules unavailable", file=sys.stderr)
         return 2
 
@@ -346,11 +349,22 @@ def _run_one_case(
     started = time.monotonic()
     timed_out = False
     early_exit_code: int | None = None
-    session = ProcessSession(
-        argv=argv,
+    prof = MachineProfile(
+        arch="aarch64",
+        firmware=str(firmware),
+        image=str(usb_img),
+        cpus=1,
+        memory=512,
+        serial_stdin=True,
+        storage=storage,
+        decoy_image=str(decoy_img) if decoy_img else None,
+        qemu_bin=qemu,
+    )
+    session = MachineSession(
+        prof,
         run_dir=case_dir,
         timeout_s=timeout,
-        writable_stdin=True,
+        argv_override=argv,
     )
     try:
         session.start()
@@ -409,7 +423,25 @@ def _run_one_case(
         "duration_s": round(time.monotonic() - started, 3),
     }
     (case_dir / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    status = "PASS" if passed else "FAIL"
+    status = "TIMEOUT" if timed_out else ("PASS" if passed else "FAIL")
+    write_suite_report(
+        archive,
+        suite=f"{SUITE}-{case}",
+        argv=argv,
+        profile=profile,
+        session=session,
+        started_monotonic=started,
+        status=status,
+        runner_exit_code=0 if passed else 1,
+        errors=violations,
+        cpu=1,
+        memory_mib=512,
+        firmware=firmware,
+        image=image,
+        firmware_sha256_before=fw_hash_before,
+        image_sha256_before=img_hash_before,
+        extra={"case": case, "expected_guid": expected_guid},
+    )
     print(f"[{SUITE}] {case}: {status} ({meta['duration_s']}s)")
     if not passed:
         for v in violations:

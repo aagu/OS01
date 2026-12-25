@@ -9055,6 +9055,19 @@
       "requires": []
     },
     {
+      "id": "test_m5_runners",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [],
+      "source": "qemutests/test_m5_runners.py",
+      "subject": "qemutests/test_m5_runners.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
       "id": "test_machine_session",
       "layer": "harness",
       "subsystem": "test-framework",

@@ -32,9 +32,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:  # noqa: E402
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
@@ -379,7 +380,7 @@ def _write_suite_report(archive, *, argv, profile, session, started_monotonic,
 
 def run_case(args: argparse.Namespace, *, session_factory=None, build_dir=None,
              profile="default") -> int:
-    """Run the sync-fault case once through ``ProcessSession`` +
+    """Run the sync-fault case once through ``MachineSession`` +
     ``RunArchive``. The evidence decision is still ``sync_fault_evidence``
     (suite owned); the process boundary and per-run archive are common.
 
@@ -391,8 +392,6 @@ def run_case(args: argparse.Namespace, *, session_factory=None, build_dir=None,
     TIMEOUT) or 2 (configuration / environment ERROR).  The archived
     ``status`` always matches the returned code.
     """
-    if session_factory is None:
-        session_factory = ProcessSession
     started = time.monotonic()
 
     archive = None
@@ -429,10 +428,22 @@ def run_case(args: argparse.Namespace, *, session_factory=None, build_dir=None,
     stopped_by_runner = False
     spawn_error = None
     try:
-        if session_factory is None:
-            raise RuntimeError("ProcessSession is unavailable")
-        session = session_factory(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
+        if session_factory is not None:
+            session = session_factory(argv=command, run_dir=run_dir,
+                                      timeout_s=args.timeout)
+        else:
+            if MachineSession is None or MachineProfile is None:
+                raise RuntimeError("MachineSession is unavailable")
+            prof = MachineProfile(
+                arch="aarch64",
+                firmware=str(args.firmware),
+                image=str(args.image),
+                cpus=1,
+                qemu_bin=getattr(args, "qemu", None),
+            )
+            session = MachineSession(prof, run_dir=run_dir,
+                                     timeout_s=args.timeout,
+                                     argv_override=command)
         session.start()
         # Wait for the suite-owned fatal evidence. If it never arrives the
         # deadline trips (timed_out) and the run is not a success.
@@ -471,7 +482,7 @@ def run_case(args: argparse.Namespace, *, session_factory=None, build_dir=None,
     # on its own) is weak evidence — the diagnostic may have been
     # printed by something other than the kernel under test.
     #
-    # ``stopped_by_runner`` is ProcessSession's record of the runner
+    # ``stopped_by_runner`` is MachineSession's record of the runner
     # issuing terminate/kill: it is True only when QEMU was still alive
     # when the runner stopped it. If it is False, QEMU had already exited
     # and the harness did NOT get to terminate it — fail unless the fatal
