@@ -120,15 +120,9 @@ TEST_FUNC(test_printk_boot_fb_init) {
     assert_str_eq("headless-ok\n", mock_serial_buf());
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_printk_signature_matches_printk_h),
-    TEST_ENTRY(test_serial_printk_formats_varargs_and_returns_length),
-    TEST_ENTRY(test_color_printk_formats_and_ignores_colors),
-    TEST_ENTRY(test_printk_boot_fb_init),
-TEST_LIST_END
+HOST_CASE(aarch64_color_printk_abi, test_printk_signature_matches_printk_h, NULL, test_printk_signature_matches_printk_h, NULL);
+HOST_CASE(aarch64_color_printk_abi, test_serial_printk_formats_varargs_and_returns_length, NULL, test_serial_printk_formats_varargs_and_returns_length, NULL);
+HOST_CASE(aarch64_color_printk_abi, test_color_printk_formats_and_ignores_colors, NULL, test_color_printk_formats_and_ignores_colors, NULL);
+HOST_CASE(aarch64_color_printk_abi, test_printk_boot_fb_init, NULL, test_printk_boot_fb_init, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

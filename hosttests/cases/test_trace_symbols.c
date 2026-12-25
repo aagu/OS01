@@ -78,16 +78,9 @@ TEST_FUNC(test_trace_symbol_empty_fixture)
     assert_eq(UINT64_C(0xdeadbeef), off);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_trace_symbol_empty_fixture),
-TEST_LIST_END
+HOST_CASE(trace_symbols, test_trace_symbol_empty_fixture, NULL, test_trace_symbol_empty_fixture, NULL);
 
-int main(void)
-{
-    TEST_SUITE("trace-symbols-empty");
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
 
 #elif defined(TRACE_SYMBOLS_FIXTURE_MISSING)
 

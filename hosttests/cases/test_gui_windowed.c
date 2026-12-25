@@ -834,10 +834,8 @@ static void windowed_server_disconnect_returns_closed(void) {
     assert_eq(g_gfx_stub_calls, 0);
 }
 
-int main(void) {
-    mode_validation_and_mismatch_rejected();
-    windowed_lifecycle_render_backpressure_resize_input_close();
-    windowed_server_disconnect_returns_closed();
-    TEST_RESULTS();
-    return (__test_stats.failed == 0) ? 0 : 1;
-}
+HOST_CASE(gui_windowed, mode_validation_and_mismatch_rejected, NULL, mode_validation_and_mismatch_rejected, NULL);
+HOST_CASE(gui_windowed, windowed_lifecycle_render_backpressure_resize_input_close, NULL, windowed_lifecycle_render_backpressure_resize_input_close, NULL);
+HOST_CASE(gui_windowed, windowed_server_disconnect_returns_closed, NULL, windowed_server_disconnect_returns_closed, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

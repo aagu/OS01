@@ -316,21 +316,18 @@ static void test_submit_admission(void)
     assert_eq(0, mock_kick_calls);
 }
 
-int main(void)
+__attribute__((constructor))
+static void ap_work_protocol_host_init(void)
 {
-    /* P3: the production slot table is heap-allocated now — size it for
-     * the mock topology before any case runs (one-shot, matching the
-     * boot-time call in arch_boot_percpu). */
-    assert_eq(0, ap_work_init(num_cpus));
-
-    test_read64_roundtrip();
-    test_seq_guard_and_second_submit();
-    test_timeout_fatal();
-    test_seq_first_is_one();
-    test_kick_after_ready();
-    test_submit_admission();
-    printf("\n%s: %d total, %d passed, %d failed\n",
-           "test_ap_work_protocol",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
+    if (ap_work_init(num_cpus) != 0)
+        abort();
 }
+
+HOST_CASE(ap_work_protocol, test_read64_roundtrip, NULL, test_read64_roundtrip, NULL);
+HOST_CASE(ap_work_protocol, test_seq_guard_and_second_submit, NULL, test_seq_guard_and_second_submit, NULL);
+HOST_CASE(ap_work_protocol, test_timeout_fatal, NULL, test_timeout_fatal, NULL);
+HOST_CASE(ap_work_protocol, test_seq_first_is_one, NULL, test_seq_first_is_one, NULL);
+HOST_CASE(ap_work_protocol, test_kick_after_ready, NULL, test_kick_after_ready, NULL);
+HOST_CASE(ap_work_protocol, test_submit_admission, NULL, test_submit_admission, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -274,16 +274,11 @@ static void suite_idle_balance_opportunity(void)
     assert_eq(1, mock_schedule_calls);
 }
 
-int main(void)
-{
-    suite_arrival_before_check();
-    suite_queued_no_sleep();
-    suite_ready_no_sleep();
-    suite_arrival_during_wait();
-    suite_spurious();
-    suite_idle_balance_opportunity();
-    printf("\n%s: %d total, %d passed, %d failed\n",
-           "test_aarch64_idle_wakeup",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(aarch64_idle_wakeup, suite_arrival_before_check, NULL, suite_arrival_before_check, NULL);
+HOST_CASE(aarch64_idle_wakeup, suite_queued_no_sleep, NULL, suite_queued_no_sleep, NULL);
+HOST_CASE(aarch64_idle_wakeup, suite_ready_no_sleep, NULL, suite_ready_no_sleep, NULL);
+HOST_CASE(aarch64_idle_wakeup, suite_arrival_during_wait, NULL, suite_arrival_during_wait, NULL);
+HOST_CASE(aarch64_idle_wakeup, suite_spurious, NULL, suite_spurious, NULL);
+HOST_CASE(aarch64_idle_wakeup, suite_idle_balance_opportunity, NULL, suite_idle_balance_opportunity, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

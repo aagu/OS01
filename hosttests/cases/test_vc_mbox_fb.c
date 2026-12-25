@@ -618,22 +618,21 @@ TEST_FUNC(test_remap_prepare_failure_rolls_back_and_double_failure_fuses)
     CHECK_TRUE(!fb_has_backend());
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_probe_rejects_16bpp_and_never_calls_remap),
-    TEST_ENTRY(test_probe_install_failure_releases_transition_gate),
-    TEST_ENTRY(test_probe_syncs_pitch_and_appends_native_mode),
-    TEST_ENTRY(test_39word_protocol_same_pa_updates_cur_and_non_tight_stride),
-    TEST_ENTRY(test_different_pa_success_and_remap_commit),
-    TEST_ENTRY(test_reject_oversized_and_illegal_pa_triggers_rollback),
-    TEST_ENTRY(test_remap_prepare_failure_rolls_back_and_double_failure_fuses),
-TEST_LIST_END
-
-int main(void)
+static void fold_g_failed_teardown(void)
 {
-    RUN_ALL_TESTS();
     if (g_failed > 0) {
-        printf("test_vc_mbox_fb: %d failures\n", g_failed);
-        return 1;
+        __test_stats.total += g_failed;
+        __test_stats.failed += g_failed;
+        g_failed = 0;
     }
-    return 0;
 }
+
+HOST_CASE(vc_mbox_fb, test_probe_rejects_16bpp_and_never_calls_remap, NULL, test_probe_rejects_16bpp_and_never_calls_remap, fold_g_failed_teardown);
+HOST_CASE(vc_mbox_fb, test_probe_install_failure_releases_transition_gate, NULL, test_probe_install_failure_releases_transition_gate, fold_g_failed_teardown);
+HOST_CASE(vc_mbox_fb, test_probe_syncs_pitch_and_appends_native_mode, NULL, test_probe_syncs_pitch_and_appends_native_mode, fold_g_failed_teardown);
+HOST_CASE(vc_mbox_fb, test_39word_protocol_same_pa_updates_cur_and_non_tight_stride, NULL, test_39word_protocol_same_pa_updates_cur_and_non_tight_stride, fold_g_failed_teardown);
+HOST_CASE(vc_mbox_fb, test_different_pa_success_and_remap_commit, NULL, test_different_pa_success_and_remap_commit, fold_g_failed_teardown);
+HOST_CASE(vc_mbox_fb, test_reject_oversized_and_illegal_pa_triggers_rollback, NULL, test_reject_oversized_and_illegal_pa_triggers_rollback, fold_g_failed_teardown);
+HOST_CASE(vc_mbox_fb, test_remap_prepare_failure_rolls_back_and_double_failure_fuses, NULL, test_remap_prepare_failure_rolls_back_and_double_failure_fuses, fold_g_failed_teardown);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

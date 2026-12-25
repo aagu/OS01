@@ -374,25 +374,19 @@ TEST_FUNC(test_clobbered_accumulator_is_rejected) {
     assert_eq(0, f.frames);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_sequences_frame_completely),
-    TEST_ENTRY(test_e0_prefix_emits_only_after_second_byte),
-    TEST_ENTRY(test_special_sequences_produce_one_special_frame),
-    TEST_ENTRY(test_pause_sequence_is_one_special_frame),
-    TEST_ENTRY(test_epoch_comes_from_first_byte),
-    TEST_ENTRY(test_epoch_survives_every_fragment_boundary),
-    TEST_ENTRY(test_corrupt_special_emits_no_fake_shift),
-    TEST_ENTRY(test_corrupt_pause_emits_no_fake_keys),
-    TEST_ENTRY(test_corrupt_e0_prefix_is_reported),
-    TEST_ENTRY(test_reset_drops_partial_sequence),
-    TEST_ENTRY(test_state_stays_small),
-    TEST_ENTRY(test_lost_accumulator_is_rejected),
-    TEST_ENTRY(test_stale_accumulator_is_rejected),
-    TEST_ENTRY(test_clobbered_accumulator_is_rejected),
-TEST_LIST_END
+HOST_CASE(input_ps2_frame, test_sequences_frame_completely, NULL, test_sequences_frame_completely, NULL);
+HOST_CASE(input_ps2_frame, test_e0_prefix_emits_only_after_second_byte, NULL, test_e0_prefix_emits_only_after_second_byte, NULL);
+HOST_CASE(input_ps2_frame, test_special_sequences_produce_one_special_frame, NULL, test_special_sequences_produce_one_special_frame, NULL);
+HOST_CASE(input_ps2_frame, test_pause_sequence_is_one_special_frame, NULL, test_pause_sequence_is_one_special_frame, NULL);
+HOST_CASE(input_ps2_frame, test_epoch_comes_from_first_byte, NULL, test_epoch_comes_from_first_byte, NULL);
+HOST_CASE(input_ps2_frame, test_epoch_survives_every_fragment_boundary, NULL, test_epoch_survives_every_fragment_boundary, NULL);
+HOST_CASE(input_ps2_frame, test_corrupt_special_emits_no_fake_shift, NULL, test_corrupt_special_emits_no_fake_shift, NULL);
+HOST_CASE(input_ps2_frame, test_corrupt_pause_emits_no_fake_keys, NULL, test_corrupt_pause_emits_no_fake_keys, NULL);
+HOST_CASE(input_ps2_frame, test_corrupt_e0_prefix_is_reported, NULL, test_corrupt_e0_prefix_is_reported, NULL);
+HOST_CASE(input_ps2_frame, test_reset_drops_partial_sequence, NULL, test_reset_drops_partial_sequence, NULL);
+HOST_CASE(input_ps2_frame, test_state_stays_small, NULL, test_state_stays_small, NULL);
+HOST_CASE(input_ps2_frame, test_lost_accumulator_is_rejected, NULL, test_lost_accumulator_is_rejected, NULL);
+HOST_CASE(input_ps2_frame, test_stale_accumulator_is_rejected, NULL, test_stale_accumulator_is_rejected, NULL);
+HOST_CASE(input_ps2_frame, test_clobbered_accumulator_is_rejected, NULL, test_clobbered_accumulator_is_rejected, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -122,19 +122,13 @@ TEST_FUNC(test_log_debug_is_compiled_out) {
 
 #endif /* USER_DEBUG */
 
-TEST_LIST_BEGIN
 #if USER_DEBUG
-    TEST_ENTRY(test_log_debug_routes_to_the_sink),
-    TEST_ENTRY(test_log_debug_propagates_the_sink_failure),
-    TEST_ENTRY(test_log_debug_uses_the_registered_ctx),
-    TEST_ENTRY(test_log_debug_sink_can_be_cleared),
+HOST_CASE(user_log, test_log_debug_routes_to_the_sink, NULL, test_log_debug_routes_to_the_sink, NULL);
+HOST_CASE(user_log, test_log_debug_propagates_the_sink_failure, NULL, test_log_debug_propagates_the_sink_failure, NULL);
+HOST_CASE(user_log, test_log_debug_uses_the_registered_ctx, NULL, test_log_debug_uses_the_registered_ctx, NULL);
+HOST_CASE(user_log, test_log_debug_sink_can_be_cleared, NULL, test_log_debug_sink_can_be_cleared, NULL);
 #else
-    TEST_ENTRY(test_log_debug_is_compiled_out),
+HOST_CASE(user_log, test_log_debug_is_compiled_out, NULL, test_log_debug_is_compiled_out, NULL);
 #endif
-TEST_LIST_END
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

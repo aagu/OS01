@@ -822,24 +822,18 @@ TEST_FUNC(test_runtime_unregister_inflight_io_deferred_release)
     assert_eq(0, block_device_count());
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_complete_registration),
-    TEST_ENTRY(test_readonly_and_bounds),
-    TEST_ENTRY(test_registry_failures),
-    TEST_ENTRY(test_partition_parent_dispatch),
-    TEST_ENTRY(test_dynamic_growth_stability),
-    TEST_ENTRY(test_duplicate_name_rejected),
-    TEST_ENTRY(test_allocation_failure),
-    TEST_ENTRY(test_parent_child_rollback),
-    TEST_ENTRY(test_unregister_non_member),
-    TEST_ENTRY(test_boot_unregister_stability),
-    TEST_ENTRY(test_init_is_idempotent),
-    TEST_ENTRY(test_runtime_unregister_cascade_and_release),
-    TEST_ENTRY(test_runtime_unregister_inflight_io_deferred_release),
-TEST_LIST_END
+HOST_CASE(block_device_ops, test_complete_registration, NULL, test_complete_registration, NULL);
+HOST_CASE(block_device_ops, test_readonly_and_bounds, NULL, test_readonly_and_bounds, NULL);
+HOST_CASE(block_device_ops, test_registry_failures, NULL, test_registry_failures, NULL);
+HOST_CASE(block_device_ops, test_partition_parent_dispatch, NULL, test_partition_parent_dispatch, NULL);
+HOST_CASE(block_device_ops, test_dynamic_growth_stability, NULL, test_dynamic_growth_stability, NULL);
+HOST_CASE(block_device_ops, test_duplicate_name_rejected, NULL, test_duplicate_name_rejected, NULL);
+HOST_CASE(block_device_ops, test_allocation_failure, NULL, test_allocation_failure, NULL);
+HOST_CASE(block_device_ops, test_parent_child_rollback, NULL, test_parent_child_rollback, NULL);
+HOST_CASE(block_device_ops, test_unregister_non_member, NULL, test_unregister_non_member, NULL);
+HOST_CASE(block_device_ops, test_boot_unregister_stability, NULL, test_boot_unregister_stability, NULL);
+HOST_CASE(block_device_ops, test_init_is_idempotent, NULL, test_init_is_idempotent, NULL);
+HOST_CASE(block_device_ops, test_runtime_unregister_cascade_and_release, NULL, test_runtime_unregister_cascade_and_release, NULL);
+HOST_CASE(block_device_ops, test_runtime_unregister_inflight_io_deferred_release, NULL, test_runtime_unregister_inflight_io_deferred_release, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

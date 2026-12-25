@@ -346,14 +346,10 @@ static void test_acpi_wq_two_phase_drain(void)
     assert_eq((int)err, (int)DET_OK);
 }
 
-int main(void)
-{
-    test_ksem_unbounded_and_saturation();
-    test_ksem_conc_producer_consumer();
-    test_ksem_conc_timeout();
-    test_acpi_wq_prealloc_reuse_and_free();
-    test_acpi_wq_two_phase_drain();
+HOST_CASE(uacpi_osal_sync, test_ksem_unbounded_and_saturation, NULL, test_ksem_unbounded_and_saturation, NULL);
+HOST_CASE(uacpi_osal_sync, test_ksem_conc_producer_consumer, NULL, test_ksem_conc_producer_consumer, NULL);
+HOST_CASE(uacpi_osal_sync, test_ksem_conc_timeout, NULL, test_ksem_conc_timeout, NULL);
+HOST_CASE(uacpi_osal_sync, test_acpi_wq_prealloc_reuse_and_free, NULL, test_acpi_wq_prealloc_reuse_and_free, NULL);
+HOST_CASE(uacpi_osal_sync, test_acpi_wq_two_phase_drain, NULL, test_acpi_wq_two_phase_drain, NULL);
 
-    printf("[PASS] test_uacpi_osal_sync (5/5)\n");
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

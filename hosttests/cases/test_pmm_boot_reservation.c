@@ -16,6 +16,7 @@
 #include <memory/pmm.h>
 #include <memory/memory.h>
 #include <memory/slab.h>
+#include "../include/test_framework.h"
 
 uintptr_t test_direct_map_offset;
 static uint64_t ram_base;
@@ -33,12 +34,9 @@ size_t pmm_arch_normalize(const struct boot_context *ctx, struct MEMORY_RANGE *o
 uint64_t pmm_arch_zone_split(void) { return UINT64_MAX; }
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
 
-int main(int argc, char **argv)
+static int run_pmm_boot_case(uint64_t base, uint64_t image_offset, unsigned metadata_frames)
 {
-    CHECK(argc == 4);
-    ram_base = strtoull(argv[1], NULL, 0);
-    uint64_t image_offset = strtoull(argv[2], NULL, 0);
-    unsigned metadata_frames = strtoul(argv[3], NULL, 0);
+    ram_base = base;
     void *ram = aligned_alloc(PAGE_2M_SIZE, RAM_SIZE);
     CHECK(ram != NULL);
     memset(ram, 0, RAM_SIZE);
@@ -108,3 +106,19 @@ int main(int argc, char **argv)
     printf("PMM boot/slab reservation passed, RAM base=%#lx, metadata frames=%u\n", ram_base, metadata_frames);
     return 0;
 }
+
+static void case_base0_frames1(void) { assert_eq(0, run_pmm_boot_case(0UL, 0xcc000UL, 1)); }
+static void case_base0_frames2(void) { assert_eq(0, run_pmm_boot_case(0UL, 0x1fc000UL, 2)); }
+static void case_base2m_frames1(void) { assert_eq(0, run_pmm_boot_case(0x200000UL, 0xcc000UL, 1)); }
+static void case_base2m_frames2(void) { assert_eq(0, run_pmm_boot_case(0x200000UL, 0x1fc000UL, 2)); }
+static void case_base4g_frames1(void) { assert_eq(0, run_pmm_boot_case(0x100000000UL, 0xcc000UL, 1)); }
+static void case_base4g_frames2(void) { assert_eq(0, run_pmm_boot_case(0x100000000UL, 0x1fc000UL, 2)); }
+
+HOST_CASE(pmm_boot_reservation, base0_frames1, NULL, case_base0_frames1, NULL);
+HOST_CASE(pmm_boot_reservation, base0_frames2, NULL, case_base0_frames2, NULL);
+HOST_CASE(pmm_boot_reservation, base2m_frames1, NULL, case_base2m_frames1, NULL);
+HOST_CASE(pmm_boot_reservation, base2m_frames2, NULL, case_base2m_frames2, NULL);
+HOST_CASE(pmm_boot_reservation, base4g_frames1, NULL, case_base4g_frames1, NULL);
+HOST_CASE(pmm_boot_reservation, base4g_frames2, NULL, case_base4g_frames2, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

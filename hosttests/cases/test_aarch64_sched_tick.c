@@ -586,23 +586,17 @@ static void idle_balance_cadence_and_gates(void)
     assert_false(aarch64_sched_tick_take_idle_balance());
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(timer_local_arm),
-    TEST_ENTRY(timer_bad_config),
-    TEST_ENTRY(timer_register_once),
-    TEST_ENTRY(timer_failed_arm_disables),
-    TEST_ENTRY(early_tick_never_reads_current),
-    TEST_ENTRY(start_requires_admission_idle_and_init),
-    TEST_ENTRY(busy7_idle5),
-    TEST_ENTRY(deadline_and_pending),
-    TEST_ENTRY(bsp_idle_requests_scan_ap_idle_does_not),
-    TEST_ENTRY(lifecycle_idempotent),
-    TEST_ENTRY(global_tick_cpu0_only),
-    TEST_ENTRY(idle_balance_cadence_and_gates),
-TEST_LIST_END
+HOST_CASE(aarch64_sched_tick, timer_local_arm, NULL, timer_local_arm, NULL);
+HOST_CASE(aarch64_sched_tick, timer_bad_config, NULL, timer_bad_config, NULL);
+HOST_CASE(aarch64_sched_tick, timer_register_once, NULL, timer_register_once, NULL);
+HOST_CASE(aarch64_sched_tick, timer_failed_arm_disables, NULL, timer_failed_arm_disables, NULL);
+HOST_CASE(aarch64_sched_tick, early_tick_never_reads_current, NULL, early_tick_never_reads_current, NULL);
+HOST_CASE(aarch64_sched_tick, start_requires_admission_idle_and_init, NULL, start_requires_admission_idle_and_init, NULL);
+HOST_CASE(aarch64_sched_tick, busy7_idle5, NULL, busy7_idle5, NULL);
+HOST_CASE(aarch64_sched_tick, deadline_and_pending, NULL, deadline_and_pending, NULL);
+HOST_CASE(aarch64_sched_tick, bsp_idle_requests_scan_ap_idle_does_not, NULL, bsp_idle_requests_scan_ap_idle_does_not, NULL);
+HOST_CASE(aarch64_sched_tick, lifecycle_idempotent, NULL, lifecycle_idempotent, NULL);
+HOST_CASE(aarch64_sched_tick, global_tick_cpu0_only, NULL, global_tick_cpu0_only, NULL);
+HOST_CASE(aarch64_sched_tick, idle_balance_cadence_and_gates, NULL, idle_balance_cadence_and_gates, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed != 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -516,20 +516,13 @@ static void test_handoff_validate_at_pre_mmu_bounds(void)
     assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_bootstrap_table_descriptors),
-    TEST_ENTRY(test_bootstrap_table_device_window_argument),
-    TEST_ENTRY(test_handoff_span_valid_boundaries),
-    TEST_ENTRY(test_ram_normalize_boot_excludes_b),
-    TEST_ENTRY(test_arena_plan_starts_after_b),
-    TEST_ENTRY(test_tree_build_validate_maps_b_exec),
-    TEST_ENTRY(test_r_covering_b_rejected),
-    TEST_ENTRY(test_handoff_validate_at_pre_mmu_bounds),
-TEST_LIST_END
+HOST_CASE(aarch64_boot_layout, test_bootstrap_table_descriptors, NULL, test_bootstrap_table_descriptors, NULL);
+HOST_CASE(aarch64_boot_layout, test_bootstrap_table_device_window_argument, NULL, test_bootstrap_table_device_window_argument, NULL);
+HOST_CASE(aarch64_boot_layout, test_handoff_span_valid_boundaries, NULL, test_handoff_span_valid_boundaries, NULL);
+HOST_CASE(aarch64_boot_layout, test_ram_normalize_boot_excludes_b, NULL, test_ram_normalize_boot_excludes_b, NULL);
+HOST_CASE(aarch64_boot_layout, test_arena_plan_starts_after_b, NULL, test_arena_plan_starts_after_b, NULL);
+HOST_CASE(aarch64_boot_layout, test_tree_build_validate_maps_b_exec, NULL, test_tree_build_validate_maps_b_exec, NULL);
+HOST_CASE(aarch64_boot_layout, test_r_covering_b_rejected, NULL, test_r_covering_b_rejected, NULL);
+HOST_CASE(aarch64_boot_layout, test_handoff_validate_at_pre_mmu_bounds, NULL, test_handoff_validate_at_pre_mmu_bounds, NULL);
 
-int main(void)
-{
-    TEST_SUITE("AArch64 boot block ownership through M1");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

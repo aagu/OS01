@@ -10,6 +10,7 @@
  */
 
 #include <assert.h>
+#include "../include/test_framework.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -110,12 +111,9 @@ static void test_ustar_header(void)
     assert(bugreport_tar_format_header(hdr, longname, 0644u, 0, 0, '0') != 0);
 }
 
-int main(void)
-{
-    test_config_parse();
-    test_url_parse();
-    test_json_escape();
-    test_ustar_header();
-    printf("test_bugreport_logic: all checks passed\n");
-    return 0;
-}
+HOST_CASE(bugreport_logic, test_config_parse, NULL, test_config_parse, NULL);
+HOST_CASE(bugreport_logic, test_url_parse, NULL, test_url_parse, NULL);
+HOST_CASE(bugreport_logic, test_json_escape, NULL, test_json_escape, NULL);
+HOST_CASE(bugreport_logic, test_ustar_header, NULL, test_ustar_header, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -1422,23 +1422,16 @@ TEST_FUNC(usb_msc_disconnect_and_rebind)
     free(disk);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(bot_wire_and_csw),
-    TEST_ENTRY(bot_recovery),
-    TEST_ENTRY(probe_publish_and_geometry),
-    TEST_ENTRY(read_ahead_window),
-    TEST_ENTRY(read_ahead_concurrent),
-    TEST_ENTRY(write10_payload_and_flush),
-    TEST_ENTRY(write_uncertain_invalidates_window),
-    TEST_ENTRY(flush_sense_handling),
-    TEST_ENTRY(stop_endpoint_recovery),
-    TEST_ENTRY(usb_msc_publishes_boot_source),
-    TEST_ENTRY(usb_msc_disconnect_and_rebind),
-TEST_LIST_END
+HOST_CASE(usb_msc, bot_wire_and_csw, NULL, bot_wire_and_csw, NULL);
+HOST_CASE(usb_msc, bot_recovery, NULL, bot_recovery, NULL);
+HOST_CASE(usb_msc, probe_publish_and_geometry, NULL, probe_publish_and_geometry, NULL);
+HOST_CASE(usb_msc, read_ahead_window, NULL, read_ahead_window, NULL);
+HOST_CASE(usb_msc, read_ahead_concurrent, NULL, read_ahead_concurrent, NULL);
+HOST_CASE(usb_msc, write10_payload_and_flush, NULL, write10_payload_and_flush, NULL);
+HOST_CASE(usb_msc, write_uncertain_invalidates_window, NULL, write_uncertain_invalidates_window, NULL);
+HOST_CASE(usb_msc, flush_sense_handling, NULL, flush_sense_handling, NULL);
+HOST_CASE(usb_msc, stop_endpoint_recovery, NULL, stop_endpoint_recovery, NULL);
+HOST_CASE(usb_msc, usb_msc_publishes_boot_source, NULL, usb_msc_publishes_boot_source, NULL);
+HOST_CASE(usb_msc, usb_msc_disconnect_and_rebind, NULL, usb_msc_disconnect_and_rebind, NULL);
 
-int main(void)
-{
-    TEST_SUITE("usb_msc");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

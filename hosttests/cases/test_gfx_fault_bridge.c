@@ -191,14 +191,9 @@ TEST_FUNC(test_bridge_restore_removes_handler) {
     fix_teardown(&f);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_bridge_install_restore_round_trip),
-    TEST_ENTRY(test_bridge_fault_in_protected_region_longjmps),
-    TEST_ENTRY(test_bridge_null_get_jump_aborts),
-    TEST_ENTRY(test_bridge_restore_removes_handler),
-TEST_LIST_END
+HOST_CASE(gfx_fault_bridge, test_bridge_install_restore_round_trip, NULL, test_bridge_install_restore_round_trip, NULL);
+HOST_CASE(gfx_fault_bridge, test_bridge_fault_in_protected_region_longjmps, NULL, test_bridge_fault_in_protected_region_longjmps, NULL);
+HOST_CASE(gfx_fault_bridge, test_bridge_null_get_jump_aborts, NULL, test_bridge_null_get_jump_aborts, NULL);
+HOST_CASE(gfx_fault_bridge, test_bridge_restore_removes_handler, NULL, test_bridge_restore_removes_handler, NULL);
 
-int main(void) {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

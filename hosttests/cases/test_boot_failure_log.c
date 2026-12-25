@@ -227,16 +227,12 @@ static void test_log_hex_and_long_long(void)
         capture_buf);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-3 boot_failure_log");
-    test_stop_int64_min();
-    test_stop_negative_rc();
-    test_stop_with_cpu();
-    test_warn_int64_min_and_negative();
-    test_null_stage_and_component();
-    test_stop_emits_root_diag();
-    test_log_hex_and_long_long();
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE(boot_failure_log, test_stop_int64_min, NULL, test_stop_int64_min, NULL);
+HOST_CASE(boot_failure_log, test_stop_negative_rc, NULL, test_stop_negative_rc, NULL);
+HOST_CASE(boot_failure_log, test_stop_with_cpu, NULL, test_stop_with_cpu, NULL);
+HOST_CASE(boot_failure_log, test_warn_int64_min_and_negative, NULL, test_warn_int64_min_and_negative, NULL);
+HOST_CASE(boot_failure_log, test_null_stage_and_component, NULL, test_null_stage_and_component, NULL);
+HOST_CASE(boot_failure_log, test_stop_emits_root_diag, NULL, test_stop_emits_root_diag, NULL);
+HOST_CASE(boot_failure_log, test_log_hex_and_long_long, NULL, test_log_hex_and_long_long, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

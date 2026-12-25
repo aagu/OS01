@@ -1616,35 +1616,38 @@ TEST_FUNC(test_sched_process_exit_retirement_order)
 void sched_exec_drain_siblings(task_t *leader) { (void)leader; }
 _Noreturn void sched_group_exit(uint64_t status) { (void)status; for (;;) {} }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_spawn_aslr_strong_success),
-    TEST_ENTRY(test_spawn_aslr_entropy_fail_closed),
-    TEST_ENTRY(test_spawn_at_random_fail_after_aslr),
-    TEST_ENTRY(test_spawn_stack_install_failure_stages),
-    TEST_ENTRY(test_exec_aslr_strong_success),
-    TEST_ENTRY(test_exec_aslr_entropy_fail_preserves_old_mm),
-    TEST_ENTRY(test_exec_at_random_fail_preserves_old_mm),
-    TEST_ENTRY(test_pie_spawn_and_exec_auxv_3rng_success),
-    TEST_ENTRY(test_pie_three_stage_eagain_and_error_propagation),
-    TEST_ENTRY(test_exec_stack_install_and_frame_failure_preserves_state),
-    TEST_ENTRY(test_stack_cross_page_strings_and_interp_auxv),
-    TEST_ENTRY(test_arch_exit_detach_mm_pin_and_finish),
-    TEST_ENTRY(test_sched_process_exit_retirement_order),
-TEST_LIST_END
+HOST_CASE(x86_aslr_exec, test_spawn_aslr_strong_success, NULL, test_spawn_aslr_strong_success, NULL);
+HOST_CASE(x86_aslr_exec, test_spawn_aslr_entropy_fail_closed, NULL, test_spawn_aslr_entropy_fail_closed, NULL);
+HOST_CASE(x86_aslr_exec, test_spawn_at_random_fail_after_aslr, NULL, test_spawn_at_random_fail_after_aslr, NULL);
+HOST_CASE(x86_aslr_exec, test_spawn_stack_install_failure_stages, NULL, test_spawn_stack_install_failure_stages, NULL);
+HOST_CASE(x86_aslr_exec, test_exec_aslr_strong_success, NULL, test_exec_aslr_strong_success, NULL);
+HOST_CASE(x86_aslr_exec, test_exec_aslr_entropy_fail_preserves_old_mm, NULL, test_exec_aslr_entropy_fail_preserves_old_mm, NULL);
+HOST_CASE(x86_aslr_exec, test_exec_at_random_fail_preserves_old_mm, NULL, test_exec_at_random_fail_preserves_old_mm, NULL);
+HOST_CASE(x86_aslr_exec, test_pie_spawn_and_exec_auxv_3rng_success, NULL, test_pie_spawn_and_exec_auxv_3rng_success, NULL);
+HOST_CASE(x86_aslr_exec, test_pie_three_stage_eagain_and_error_propagation, NULL, test_pie_three_stage_eagain_and_error_propagation, NULL);
+HOST_CASE(x86_aslr_exec, test_exec_stack_install_and_frame_failure_preserves_state, NULL, test_exec_stack_install_and_frame_failure_preserves_state, NULL);
+HOST_CASE(x86_aslr_exec, test_stack_cross_page_strings_and_interp_auxv, NULL, test_stack_cross_page_strings_and_interp_auxv, NULL);
+HOST_CASE(x86_aslr_exec, test_arch_exit_detach_mm_pin_and_finish, NULL, test_arch_exit_detach_mm_pin_and_finish, NULL);
+HOST_CASE(x86_aslr_exec, test_sched_process_exit_retirement_order, NULL, test_sched_process_exit_retirement_order, NULL);
 
-int main(void)
+__attribute__((constructor))
+static void x86_aslr_exec_host_init(void)
 {
     for (int i = 0; i < SLOT_CAP; i++) {
         void *p = NULL;
         if (posix_memalign(&p, 4096, 4096) != 0 || !p) {
             printf("  [FAIL] slot allocation %d\n", i);
-            return 1;
+            abort();
         }
         g_slot_mem[i] = (uint8_t *)p;
     }
-    RUN_ALL_TESTS();
-    TEST_RESULTS();
+}
+
+__attribute__((destructor))
+static void x86_aslr_exec_host_fini(void)
+{
     for (int i = 0; i < SLOT_CAP; i++)
         free(g_slot_mem[i]);
-    return 0;
 }
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

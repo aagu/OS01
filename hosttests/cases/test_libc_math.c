@@ -501,18 +501,12 @@ TEST_FUNC(test_oracle_transcript_checks_are_real)
     assert_true(libm_check_transcript(mutated, 0) > 0);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_classification_accepts_integers),
-    TEST_ENTRY(test_classification_values),
-    TEST_ENTRY(test_classification_long_double),
-    TEST_ENTRY(test_classification_evaluates_once),
-    TEST_ENTRY(test_cxx_linkage_probe),
-    TEST_ENTRY(test_numeric_matches_glibc_oracle),
-    TEST_ENTRY(test_oracle_transcript_checks_are_real),
-TEST_LIST_END
+HOST_CASE(libc_math, test_classification_accepts_integers, NULL, test_classification_accepts_integers, NULL);
+HOST_CASE(libc_math, test_classification_values, NULL, test_classification_values, NULL);
+HOST_CASE(libc_math, test_classification_long_double, NULL, test_classification_long_double, NULL);
+HOST_CASE(libc_math, test_classification_evaluates_once, NULL, test_classification_evaluates_once, NULL);
+HOST_CASE(libc_math, test_cxx_linkage_probe, NULL, test_cxx_linkage_probe, NULL);
+HOST_CASE(libc_math, test_numeric_matches_glibc_oracle, NULL, test_numeric_matches_glibc_oracle, NULL);
+HOST_CASE(libc_math, test_oracle_transcript_checks_are_real, NULL, test_oracle_transcript_checks_are_real, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

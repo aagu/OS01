@@ -2635,58 +2635,54 @@ TEST_FUNC(test_compositor_acquire_ex_and_create_view_rejection) {
     file_put(comp);
 }
 
-TEST_LIST_BEGIN    TEST_ENTRY(test_create_view_rejects_zero_size),
-    TEST_ENTRY(test_create_view_rejects_uint32_max_overflow),
-    TEST_ENTRY(test_create_view_rejects_stride_overflow),
-    TEST_ENTRY(test_create_view_exact_fit_right_edge),
-    TEST_ENTRY(test_create_view_exact_fit_bottom_edge),
-    TEST_ENTRY(test_create_view_rejects_reconfigure),
-    TEST_ENTRY(test_get_info_unconfigured_returns_einval),
-    TEST_ENTRY(test_two_independent_views),
-    TEST_ENTRY(test_release_returns_slot),
-    TEST_ENTRY(test_create_view_enforces_16_limit),
-    TEST_ENTRY(test_present_odd_width_happy_path),
-    TEST_ENTRY(test_present_sentinel_outside_view),
-    TEST_ENTRY(test_present_sentinel_in_row_padding),
-    TEST_ENTRY(test_present_overlapping_views_in_present_order),
-    TEST_ENTRY(test_present_invalid_stride),
-    TEST_ENTRY(test_present_invalid_reserved),
-    TEST_ENTRY(test_present_user_pointer_in_kernel_range),
-    TEST_ENTRY(test_present_missing_range_check_fails),
-    TEST_ENTRY(test_present_mid_fault_leaves_partial),
-    TEST_ENTRY(test_present_unconfigured_returns_einval),
-    TEST_ENTRY(test_present_unknown_cmd_returns_enotty),
-    TEST_ENTRY(test_acquire_unconfigured_returns_einval),
-    TEST_ENTRY(test_acquire_stale_mode_returns_estale),
-    TEST_ENTRY(test_register_fallback_unconfigured_returns_einval),
-    TEST_ENTRY(test_register_fallback_not_fullscreen_returns_einval),
-    TEST_ENTRY(test_get_display_state_unconfigured_returns_einval),
-    TEST_ENTRY(test_get_display_state_fault_returns_efault),
-    TEST_ENTRY(test_replace_fallback_reserved_nonzero_returns_einval),
-    TEST_ENTRY(test_replace_fallback_invalid_old_fd_returns_ebadf),
-    TEST_ENTRY(test_replace_fallback_fault_returns_efault),
-    TEST_ENTRY(test_replace_fallback_non_gfx_fd_returns_einval),
-    TEST_ENTRY(test_replace_fallback_null_node_returns_einval),
-    TEST_ENTRY(test_present_not_owner_returns_eacces_and_no_writes),
-    TEST_ENTRY(test_acquire_and_present_success),
-    TEST_ENTRY(test_present_rect_offsets_and_sentinel),
-    TEST_ENTRY(test_present_rect_one_pixel_bottom_right_corner),
-    TEST_ENTRY(test_present_rect_full_view_dimensions),
-    TEST_ENTRY(test_present_rect_invalid_geometry),
-    TEST_ENTRY(test_present_rect_errors_and_cleanup),
-    TEST_ENTRY(test_present_rect_mid_fault_with_bridge),
-    TEST_ENTRY(test_rects_happy_two_rects_exact_writes),
-    TEST_ENTRY(test_rects_max_count_boundary),
-    TEST_ENTRY(test_rects_reject_zero_writes),
-    TEST_ENTRY(test_rects_mid_fault_sim_partial_prefix),
-    TEST_ENTRY(test_rects_mid_fault_bridge_prefix),
-    TEST_ENTRY(test_rects_eacces_zero_writes),
-    TEST_ENTRY(test_rects_enomem_cleanup),
-    TEST_ENTRY(test_rects_overlap_in_order),
-    TEST_ENTRY(test_compositor_acquire_ex_and_create_view_rejection),
-TEST_LIST_END
+HOST_CASE(gfx_device, test_create_view_rejects_zero_size, NULL, test_create_view_rejects_zero_size, NULL);
+HOST_CASE(gfx_device, test_create_view_rejects_uint32_max_overflow, NULL, test_create_view_rejects_uint32_max_overflow, NULL);
+HOST_CASE(gfx_device, test_create_view_rejects_stride_overflow, NULL, test_create_view_rejects_stride_overflow, NULL);
+HOST_CASE(gfx_device, test_create_view_exact_fit_right_edge, NULL, test_create_view_exact_fit_right_edge, NULL);
+HOST_CASE(gfx_device, test_create_view_exact_fit_bottom_edge, NULL, test_create_view_exact_fit_bottom_edge, NULL);
+HOST_CASE(gfx_device, test_create_view_rejects_reconfigure, NULL, test_create_view_rejects_reconfigure, NULL);
+HOST_CASE(gfx_device, test_get_info_unconfigured_returns_einval, NULL, test_get_info_unconfigured_returns_einval, NULL);
+HOST_CASE(gfx_device, test_two_independent_views, NULL, test_two_independent_views, NULL);
+HOST_CASE(gfx_device, test_release_returns_slot, NULL, test_release_returns_slot, NULL);
+HOST_CASE(gfx_device, test_create_view_enforces_16_limit, NULL, test_create_view_enforces_16_limit, NULL);
+HOST_CASE(gfx_device, test_present_odd_width_happy_path, NULL, test_present_odd_width_happy_path, NULL);
+HOST_CASE(gfx_device, test_present_sentinel_outside_view, NULL, test_present_sentinel_outside_view, NULL);
+HOST_CASE(gfx_device, test_present_sentinel_in_row_padding, NULL, test_present_sentinel_in_row_padding, NULL);
+HOST_CASE(gfx_device, test_present_overlapping_views_in_present_order, NULL, test_present_overlapping_views_in_present_order, NULL);
+HOST_CASE(gfx_device, test_present_invalid_stride, NULL, test_present_invalid_stride, NULL);
+HOST_CASE(gfx_device, test_present_invalid_reserved, NULL, test_present_invalid_reserved, NULL);
+HOST_CASE(gfx_device, test_present_user_pointer_in_kernel_range, NULL, test_present_user_pointer_in_kernel_range, NULL);
+HOST_CASE(gfx_device, test_present_missing_range_check_fails, NULL, test_present_missing_range_check_fails, NULL);
+HOST_CASE(gfx_device, test_present_mid_fault_leaves_partial, NULL, test_present_mid_fault_leaves_partial, NULL);
+HOST_CASE(gfx_device, test_present_unconfigured_returns_einval, NULL, test_present_unconfigured_returns_einval, NULL);
+HOST_CASE(gfx_device, test_present_unknown_cmd_returns_enotty, NULL, test_present_unknown_cmd_returns_enotty, NULL);
+HOST_CASE(gfx_device, test_acquire_unconfigured_returns_einval, NULL, test_acquire_unconfigured_returns_einval, NULL);
+HOST_CASE(gfx_device, test_acquire_stale_mode_returns_estale, NULL, test_acquire_stale_mode_returns_estale, NULL);
+HOST_CASE(gfx_device, test_register_fallback_unconfigured_returns_einval, NULL, test_register_fallback_unconfigured_returns_einval, NULL);
+HOST_CASE(gfx_device, test_register_fallback_not_fullscreen_returns_einval, NULL, test_register_fallback_not_fullscreen_returns_einval, NULL);
+HOST_CASE(gfx_device, test_get_display_state_unconfigured_returns_einval, NULL, test_get_display_state_unconfigured_returns_einval, NULL);
+HOST_CASE(gfx_device, test_get_display_state_fault_returns_efault, NULL, test_get_display_state_fault_returns_efault, NULL);
+HOST_CASE(gfx_device, test_replace_fallback_reserved_nonzero_returns_einval, NULL, test_replace_fallback_reserved_nonzero_returns_einval, NULL);
+HOST_CASE(gfx_device, test_replace_fallback_invalid_old_fd_returns_ebadf, NULL, test_replace_fallback_invalid_old_fd_returns_ebadf, NULL);
+HOST_CASE(gfx_device, test_replace_fallback_fault_returns_efault, NULL, test_replace_fallback_fault_returns_efault, NULL);
+HOST_CASE(gfx_device, test_replace_fallback_non_gfx_fd_returns_einval, NULL, test_replace_fallback_non_gfx_fd_returns_einval, NULL);
+HOST_CASE(gfx_device, test_replace_fallback_null_node_returns_einval, NULL, test_replace_fallback_null_node_returns_einval, NULL);
+HOST_CASE(gfx_device, test_present_not_owner_returns_eacces_and_no_writes, NULL, test_present_not_owner_returns_eacces_and_no_writes, NULL);
+HOST_CASE(gfx_device, test_acquire_and_present_success, NULL, test_acquire_and_present_success, NULL);
+HOST_CASE(gfx_device, test_present_rect_offsets_and_sentinel, NULL, test_present_rect_offsets_and_sentinel, NULL);
+HOST_CASE(gfx_device, test_present_rect_one_pixel_bottom_right_corner, NULL, test_present_rect_one_pixel_bottom_right_corner, NULL);
+HOST_CASE(gfx_device, test_present_rect_full_view_dimensions, NULL, test_present_rect_full_view_dimensions, NULL);
+HOST_CASE(gfx_device, test_present_rect_invalid_geometry, NULL, test_present_rect_invalid_geometry, NULL);
+HOST_CASE(gfx_device, test_present_rect_errors_and_cleanup, NULL, test_present_rect_errors_and_cleanup, NULL);
+HOST_CASE(gfx_device, test_present_rect_mid_fault_with_bridge, NULL, test_present_rect_mid_fault_with_bridge, NULL);
+HOST_CASE(gfx_device, test_rects_happy_two_rects_exact_writes, NULL, test_rects_happy_two_rects_exact_writes, NULL);
+HOST_CASE(gfx_device, test_rects_max_count_boundary, NULL, test_rects_max_count_boundary, NULL);
+HOST_CASE(gfx_device, test_rects_reject_zero_writes, NULL, test_rects_reject_zero_writes, NULL);
+HOST_CASE(gfx_device, test_rects_mid_fault_sim_partial_prefix, NULL, test_rects_mid_fault_sim_partial_prefix, NULL);
+HOST_CASE(gfx_device, test_rects_mid_fault_bridge_prefix, NULL, test_rects_mid_fault_bridge_prefix, NULL);
+HOST_CASE(gfx_device, test_rects_eacces_zero_writes, NULL, test_rects_eacces_zero_writes, NULL);
+HOST_CASE(gfx_device, test_rects_enomem_cleanup, NULL, test_rects_enomem_cleanup, NULL);
+HOST_CASE(gfx_device, test_rects_overlap_in_order, NULL, test_rects_overlap_in_order, NULL);
+HOST_CASE(gfx_device, test_compositor_acquire_ex_and_create_view_rejection, NULL, test_compositor_acquire_ex_and_create_view_rejection, NULL);
 
-int main(void) {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

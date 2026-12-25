@@ -10,6 +10,7 @@
  */
 
 #include <assert.h>
+#include "../include/test_framework.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -163,13 +164,10 @@ static void test_open_snapshot_eof_and_overrun(void)
     assert(klog_reader_read(&r, buf, sizeof(buf)) == 0);
 }
 
-int main(void)
-{
-    test_empty_ring();
-    test_basic_and_chunked_read();
-    test_wraparound();
-    test_oversized_single_write();
-    test_open_snapshot_eof_and_overrun();
-    printf("test_klog_ring: all checks passed\n");
-    return 0;
-}
+HOST_CASE(klog_ring, test_empty_ring, NULL, test_empty_ring, NULL);
+HOST_CASE(klog_ring, test_basic_and_chunked_read, NULL, test_basic_and_chunked_read, NULL);
+HOST_CASE(klog_ring, test_wraparound, NULL, test_wraparound, NULL);
+HOST_CASE(klog_ring, test_oversized_single_write, NULL, test_oversized_single_write, NULL);
+HOST_CASE(klog_ring, test_open_snapshot_eof_and_overrun, NULL, test_open_snapshot_eof_and_overrun, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

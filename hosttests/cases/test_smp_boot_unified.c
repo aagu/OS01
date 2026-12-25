@@ -682,23 +682,17 @@ static void test_popcount64_counts_set_bits(void)
     assert_eq(64, (int)arch_smp_popcount64(~0ULL));
 }
 
-int main(void)
-{
-    TEST_SUITE("unified-smp-boot test_smp_boot_unified");
+HOST_CASE(smp_boot_unified, test_precondition_rejects_invalid_num_cpus, NULL, test_precondition_rejects_invalid_num_cpus, NULL);
+HOST_CASE(smp_boot_unified, test_precondition_rejects_bsp_offline, NULL, test_precondition_rejects_bsp_offline, NULL);
+HOST_CASE(smp_boot_unified, test_precondition_rejects_dirty_ap, NULL, test_precondition_rejects_dirty_ap, NULL);
+HOST_CASE(smp_boot_unified, test_single_cpu_boot_succeeds, NULL, test_single_cpu_boot_succeeds, NULL);
+HOST_CASE(smp_boot_unified, test_multicore_boot_order_and_args, NULL, test_multicore_boot_order_and_args, NULL);
+HOST_CASE(smp_boot_unified, test_postcondition_rejects_null_status_or_mask_mismatch, NULL, test_postcondition_rejects_null_status_or_mask_mismatch, NULL);
+HOST_CASE(smp_boot_unified, test_fail_closed_propagates_all_stages, NULL, test_fail_closed_propagates_all_stages, NULL);
+HOST_CASE(smp_boot_unified, test_ap_common_entry_strict_order, NULL, test_ap_common_entry_strict_order, NULL);
+HOST_CASE(smp_boot_unified, test_failure_snapshot_records_progress, NULL, test_failure_snapshot_records_progress, NULL);
+HOST_CASE(smp_boot_unified, test_status_fail_preserves_progress_fields, NULL, test_status_fail_preserves_progress_fields, NULL);
+HOST_CASE(smp_boot_unified, test_failure_snapshot_consistency, NULL, test_failure_snapshot_consistency, NULL);
+HOST_CASE(smp_boot_unified, test_popcount64_counts_set_bits, NULL, test_popcount64_counts_set_bits, NULL);
 
-    test_precondition_rejects_invalid_num_cpus();
-    test_precondition_rejects_bsp_offline();
-    test_precondition_rejects_dirty_ap();
-    test_single_cpu_boot_succeeds();
-    test_multicore_boot_order_and_args();
-    test_postcondition_rejects_null_status_or_mask_mismatch();
-    test_fail_closed_propagates_all_stages();
-    test_ap_common_entry_strict_order();
-    test_failure_snapshot_records_progress();
-    test_status_fail_preserves_progress_fields();
-    test_failure_snapshot_consistency();
-    test_popcount64_counts_set_bits();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

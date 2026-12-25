@@ -481,17 +481,11 @@ static void test_failure_at_runtime_checkpoint(void)
     assert_true(trace_find("kernel_start_userspace") < 0);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-4 test_boot_contract_sequence");
+HOST_CASE(boot_contract_sequence, test_normal_sequence_order, NULL, test_normal_sequence_order, NULL);
+HOST_CASE(boot_contract_sequence, test_failure_at_devices_checkpoint, NULL, test_failure_at_devices_checkpoint, NULL);
+HOST_CASE(boot_contract_sequence, test_failure_at_fs_prep, NULL, test_failure_at_fs_prep, NULL);
+HOST_CASE(boot_contract_sequence, test_failure_at_pty_init, NULL, test_failure_at_pty_init, NULL);
+HOST_CASE(boot_contract_sequence, test_failure_at_pre_smp_checkpoint, NULL, test_failure_at_pre_smp_checkpoint, NULL);
+HOST_CASE(boot_contract_sequence, test_failure_at_runtime_checkpoint, NULL, test_failure_at_runtime_checkpoint, NULL);
 
-    test_normal_sequence_order();
-    test_failure_at_devices_checkpoint();
-    test_failure_at_fs_prep();
-    test_failure_at_pty_init();
-    test_failure_at_pre_smp_checkpoint();
-    test_failure_at_runtime_checkpoint();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

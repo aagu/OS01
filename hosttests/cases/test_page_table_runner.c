@@ -13,15 +13,19 @@
 #include <sys/wait.h>
 #include <unistd.h>
 static void intentional_failure(void) { assert_true(0); }
-int main(void)
+static void case_intentional_failure_exits_nonzero(void)
 {
     pid_t child = fork();
-    if (child < 0) return 2;
-    if (!child) {
-        test_entry_t tests[] = {{"intentional failure", intentional_failure}};
+    assert_true(child >= 0);
+    if (child == 0) {
+        test_entry_t tests[] = {{"intentional failure", intentional_failure, NULL, NULL}};
         _exit(page_table_run_tests(tests, 1));
     }
-    int status;
-    if (waitpid(child, &status, 0) != child) return 2;
-    return !WIFEXITED(status) || WEXITSTATUS(status) != 1;
+    int status = 0;
+    assert_eq(child, waitpid(child, &status, 0));
+    assert_true(WIFEXITED(status) && WEXITSTATUS(status) == 1);
 }
+
+HOST_CASE(page_table_runner, intentional_failure_exits_nonzero, NULL, case_intentional_failure_exits_nonzero, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -466,20 +466,13 @@ static void test_pl011_type_avoids_geni_mmio(void)
     assert_eq(0U, g_s_cmd0_writes);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_geni_uart_type_selection),
-    TEST_ENTRY(test_geni_rx_word_drain),
-    TEST_ENTRY(test_geni_rx_partial_last_word),
-    TEST_ENTRY(test_geni_rx_last_zero_valid_means_full_word),
-    TEST_ENTRY(test_geni_rx_rearm),
-    TEST_ENTRY(test_geni_rx_arm_probe),
-    TEST_ENTRY(test_geni_console_attach_and_poll),
-    TEST_ENTRY(test_pl011_type_avoids_geni_mmio),
-TEST_LIST_END
+HOST_CASE(aarch64_geni_console, test_geni_uart_type_selection, NULL, test_geni_uart_type_selection, NULL);
+HOST_CASE(aarch64_geni_console, test_geni_rx_word_drain, NULL, test_geni_rx_word_drain, NULL);
+HOST_CASE(aarch64_geni_console, test_geni_rx_partial_last_word, NULL, test_geni_rx_partial_last_word, NULL);
+HOST_CASE(aarch64_geni_console, test_geni_rx_last_zero_valid_means_full_word, NULL, test_geni_rx_last_zero_valid_means_full_word, NULL);
+HOST_CASE(aarch64_geni_console, test_geni_rx_rearm, NULL, test_geni_rx_rearm, NULL);
+HOST_CASE(aarch64_geni_console, test_geni_rx_arm_probe, NULL, test_geni_rx_arm_probe, NULL);
+HOST_CASE(aarch64_geni_console, test_geni_console_attach_and_poll, NULL, test_geni_console_attach_and_poll, NULL);
+HOST_CASE(aarch64_geni_console, test_pl011_type_avoids_geni_mmio, NULL, test_pl011_type_avoids_geni_mmio, NULL);
 
-int main(void)
-{
-    TEST_SUITE("AArch64 GENI console polled RX");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

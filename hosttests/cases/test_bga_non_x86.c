@@ -151,16 +151,15 @@ TEST_FUNC(test_non_x86_stub_behavior)
     CHECK_EQ(0, s_pci_access_calls);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_non_x86_stub_behavior),
-TEST_LIST_END
-
-int main(void)
+static void fold_g_failed_teardown(void)
 {
-    RUN_ALL_TESTS();
     if (g_failed > 0) {
-        printf("test_bga_non_x86: %d failures\n", g_failed);
-        return 1;
+        __test_stats.total += g_failed;
+        __test_stats.failed += g_failed;
+        g_failed = 0;
     }
-    return 0;
 }
+
+HOST_CASE(bga_non_x86, test_non_x86_stub_behavior, NULL, test_non_x86_stub_behavior, fold_g_failed_teardown);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -363,17 +363,10 @@ TEST_FUNC(test_trace_first_read_fail_prints_frame0_and_tail)
     assert_true(strstr(g_uart_buf, "====================== End Kernel Stack Backtrace ======================\n") != NULL);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_trace_four_frames_and_end_marker),
-    TEST_ENTRY(test_trace_pc_only_and_user_origin_zero_reads),
-    TEST_ENTRY(test_trace_next_fp_zero_still_prints_return_frame),
-    TEST_ENTRY(test_trace_rejects_bad_fp_and_out_of_text_return_pc),
-    TEST_ENTRY(test_trace_first_read_fail_prints_frame0_and_tail),
-TEST_LIST_END
+HOST_CASE(exception_trace, test_trace_four_frames_and_end_marker, NULL, test_trace_four_frames_and_end_marker, NULL);
+HOST_CASE(exception_trace, test_trace_pc_only_and_user_origin_zero_reads, NULL, test_trace_pc_only_and_user_origin_zero_reads, NULL);
+HOST_CASE(exception_trace, test_trace_next_fp_zero_still_prints_return_frame, NULL, test_trace_next_fp_zero_still_prints_return_frame, NULL);
+HOST_CASE(exception_trace, test_trace_rejects_bad_fp_and_out_of_text_return_pc, NULL, test_trace_rejects_bad_fp_and_out_of_text_return_pc, NULL);
+HOST_CASE(exception_trace, test_trace_first_read_fail_prints_frame0_and_tail, NULL, test_trace_first_read_fail_prints_frame0_and_tail, NULL);
 
-int main(void)
-{
-    TEST_SUITE("exception-trace");
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

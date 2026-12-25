@@ -400,17 +400,10 @@ static void suite_timeout_path(void)
     aarch64_mm_quiesce_test_reset();
 }
 
-int main(void)
-{
-    TEST_SUITE("aarch64_mm_quiesce: refcounted registry");
-    suite_refcounted_registry();
-    TEST_SUITE("aarch64_mm_quiesce: fast path");
-    suite_fast_path();
-    TEST_SUITE("aarch64_mm_quiesce: cross-core IPI & wrap-around");
-    suite_cross_core_ipi_and_wraparound();
-    TEST_SUITE("aarch64_mm_quiesce: fail-closed paths");
-    suite_fail_closed_paths();
-    TEST_SUITE("aarch64_mm_quiesce: timeout path");
-    suite_timeout_path();
-    TEST_RESULTS(); return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(aarch64_mm_quiesce, suite_refcounted_registry, NULL, suite_refcounted_registry, NULL);
+HOST_CASE(aarch64_mm_quiesce, suite_fast_path, NULL, suite_fast_path, NULL);
+HOST_CASE(aarch64_mm_quiesce, suite_cross_core_ipi_and_wraparound, NULL, suite_cross_core_ipi_and_wraparound, NULL);
+HOST_CASE(aarch64_mm_quiesce, suite_fail_closed_paths, NULL, suite_fail_closed_paths, NULL);
+HOST_CASE(aarch64_mm_quiesce, suite_timeout_path, NULL, suite_timeout_path, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

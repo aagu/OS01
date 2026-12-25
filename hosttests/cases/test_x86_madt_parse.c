@@ -417,13 +417,9 @@ static void test_x2apic_msr_rejected_before_mmio(void)
     assert_eq(0, lapic_validate_xapic_mode(DEFAULT_LAPIC_BASE | APIC_BASE_ENABLE));
 }
 
-int main(void)
-{
-    TEST_SUITE("x86 MADT two-pass parse and BSP=CPU0");
-    test_bootable_predicate_and_bsp_pinning();
-    test_duplicate_and_unaddressable_apic_ids();
-    test_nine_cpus_and_independent_nmi_capacity();
-    test_x2apic_msr_rejected_before_mmio();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE(x86_madt_parse, test_bootable_predicate_and_bsp_pinning, NULL, test_bootable_predicate_and_bsp_pinning, NULL);
+HOST_CASE(x86_madt_parse, test_duplicate_and_unaddressable_apic_ids, NULL, test_duplicate_and_unaddressable_apic_ids, NULL);
+HOST_CASE(x86_madt_parse, test_nine_cpus_and_independent_nmi_capacity, NULL, test_nine_cpus_and_independent_nmi_capacity, NULL);
+HOST_CASE(x86_madt_parse, test_x2apic_msr_rejected_before_mmio, NULL, test_x2apic_msr_rejected_before_mmio, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

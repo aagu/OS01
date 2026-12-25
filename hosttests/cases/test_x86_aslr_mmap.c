@@ -414,23 +414,16 @@ TEST_FUNC(test_device_mmap_high_base_and_exhaustion_refcount)
     teardown_mm_fixture();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_derive_boundaries_and_mask),
-    TEST_ENTRY(test_init_null_mm_rejected),
-    TEST_ENTRY(test_init_strong_success_little_endian),
-    TEST_ENTRY(test_init_fail_closed_preserves_base),
-    TEST_ENTRY(test_mmap_high_randomized_base_sequential),
-    TEST_ENTRY(test_mmap_gap_conflicts_and_insufficient_front_gap),
-    TEST_ENTRY(test_mmap_fixed_zero_and_canonical_ceiling),
-    TEST_ENTRY(test_mmap_exhaustion_no_wrap_and_overflows),
-    TEST_ENTRY(test_mmap_bad_low_base_clamps_without_overlap),
-    TEST_ENTRY(test_mmap_advisory_hint_does_not_bypass_aslr),
-    TEST_ENTRY(test_device_mmap_high_base_and_exhaustion_refcount),
-TEST_LIST_END
+HOST_CASE(x86_aslr_mmap, test_derive_boundaries_and_mask, NULL, test_derive_boundaries_and_mask, NULL);
+HOST_CASE(x86_aslr_mmap, test_init_null_mm_rejected, NULL, test_init_null_mm_rejected, NULL);
+HOST_CASE(x86_aslr_mmap, test_init_strong_success_little_endian, NULL, test_init_strong_success_little_endian, NULL);
+HOST_CASE(x86_aslr_mmap, test_init_fail_closed_preserves_base, NULL, test_init_fail_closed_preserves_base, NULL);
+HOST_CASE(x86_aslr_mmap, test_mmap_high_randomized_base_sequential, NULL, test_mmap_high_randomized_base_sequential, NULL);
+HOST_CASE(x86_aslr_mmap, test_mmap_gap_conflicts_and_insufficient_front_gap, NULL, test_mmap_gap_conflicts_and_insufficient_front_gap, NULL);
+HOST_CASE(x86_aslr_mmap, test_mmap_fixed_zero_and_canonical_ceiling, NULL, test_mmap_fixed_zero_and_canonical_ceiling, NULL);
+HOST_CASE(x86_aslr_mmap, test_mmap_exhaustion_no_wrap_and_overflows, NULL, test_mmap_exhaustion_no_wrap_and_overflows, NULL);
+HOST_CASE(x86_aslr_mmap, test_mmap_bad_low_base_clamps_without_overlap, NULL, test_mmap_bad_low_base_clamps_without_overlap, NULL);
+HOST_CASE(x86_aslr_mmap, test_mmap_advisory_hint_does_not_bypass_aslr, NULL, test_mmap_advisory_hint_does_not_bypass_aslr, NULL);
+HOST_CASE(x86_aslr_mmap, test_device_mmap_high_base_and_exhaustion_refcount, NULL, test_device_mmap_high_base_and_exhaustion_refcount, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

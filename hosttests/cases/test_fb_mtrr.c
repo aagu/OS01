@@ -518,28 +518,27 @@ static void test_raw_readout_records_failures(void)
     CHECK_EQ(40, raw.max_phys_addr_bits);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_case_disabled_variable_range_is_ignored),
-    TEST_ENTRY(test_case_mtrrs_disabled_means_uc),
-    TEST_ENTRY(test_case_variable_range_overrides_default),
-    TEST_ENTRY(test_case_default_wb_without_variables),
-    TEST_ENTRY(test_case_default_wc_without_variables),
-    TEST_ENTRY(test_type_encoding_table),
-    TEST_ENTRY(test_high_address_bits_are_not_truncated),
-    TEST_ENTRY(test_failed_reads_are_unknown),
-    TEST_ENTRY(test_range_must_be_uniform),
-    TEST_ENTRY(test_three_overlapping_ranges_are_decoded),
-    TEST_ENTRY(test_more_than_three_overlapping_ranges_is_unknown),
-    TEST_ENTRY(test_real_machine_state),
-    TEST_ENTRY(test_raw_readout_records_failures),
-TEST_LIST_END
-
-int main(void)
+static void fold_g_failed_teardown(void)
 {
-    RUN_ALL_TESTS();
     if (g_failed > 0) {
-        printf("test_fb_mtrr: %d failures\n", g_failed);
-        return 1;
+        __test_stats.total += g_failed;
+        __test_stats.failed += g_failed;
+        g_failed = 0;
     }
-    return 0;
 }
+
+HOST_CASE(fb_mtrr, test_case_disabled_variable_range_is_ignored, NULL, test_case_disabled_variable_range_is_ignored, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_case_mtrrs_disabled_means_uc, NULL, test_case_mtrrs_disabled_means_uc, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_case_variable_range_overrides_default, NULL, test_case_variable_range_overrides_default, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_case_default_wb_without_variables, NULL, test_case_default_wb_without_variables, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_case_default_wc_without_variables, NULL, test_case_default_wc_without_variables, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_type_encoding_table, NULL, test_type_encoding_table, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_high_address_bits_are_not_truncated, NULL, test_high_address_bits_are_not_truncated, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_failed_reads_are_unknown, NULL, test_failed_reads_are_unknown, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_range_must_be_uniform, NULL, test_range_must_be_uniform, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_three_overlapping_ranges_are_decoded, NULL, test_three_overlapping_ranges_are_decoded, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_more_than_three_overlapping_ranges_is_unknown, NULL, test_more_than_three_overlapping_ranges_is_unknown, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_real_machine_state, NULL, test_real_machine_state, fold_g_failed_teardown);
+HOST_CASE(fb_mtrr, test_raw_readout_records_failures, NULL, test_raw_readout_records_failures, fold_g_failed_teardown);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

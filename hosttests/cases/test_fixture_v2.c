@@ -136,25 +136,26 @@ TEST_FUNC(test_percent_safe_assertion_output)
     assert_not_null(strstr(out, "assert_eq(100 % 7=2, 3=3)"));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY_EX(test_setup_teardown_runs_body, fixture_setup, fixture_teardown),
-    TEST_ENTRY_EX(test_setup_teardown_order_verified, NULL, NULL),
-    TEST_ENTRY(test_fork_segfault_isolation),
-    TEST_ENTRY(test_percent_safe_assertion_output),
-TEST_LIST_END
+HOST_CASE(fixture_v2, test_setup_teardown_runs_body, fixture_setup, test_setup_teardown_runs_body, fixture_teardown);
+HOST_CASE(fixture_v2, test_setup_teardown_order_verified, NULL, test_setup_teardown_order_verified, NULL);
+HOST_CASE(fixture_v2, test_fork_segfault_isolation, NULL, test_fork_segfault_isolation, NULL);
+HOST_CASE(fixture_v2, test_percent_safe_assertion_output, NULL, test_percent_safe_assertion_output, NULL);
 
-int main(void)
+__attribute__((constructor))
+static void fixture_v2_host_init(void)
 {
     g_shared_order = mmap(NULL, 256, PROT_READ | PROT_WRITE,
                           MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if (g_shared_order == MAP_FAILED) {
-        return 2;
-    }
+    if (g_shared_order == MAP_FAILED)
+        abort();
     g_shared_order[0] = '\0';
-
-    TEST_SUITE("fixture-v2");
-    RUN_ALL_TESTS();
-    int rc = __test_stats.failed > 0 ? 1 : 0;
-    munmap(g_shared_order, 256);
-    return rc;
 }
+
+__attribute__((destructor))
+static void fixture_v2_host_fini(void)
+{
+    if (g_shared_order && g_shared_order != MAP_FAILED)
+        munmap(g_shared_order, 256);
+}
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

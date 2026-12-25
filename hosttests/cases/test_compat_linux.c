@@ -9,6 +9,7 @@
  * scenarios: []
  */
 #include <errno.h>
+#include "../include/test_framework.h"
 #include <stdio.h>
 #include <string.h>
 #include <syscall/compat.h>
@@ -93,7 +94,7 @@ struct test_linux_timespec {
     int64_t tv_nsec;
 };
 
-int main(void)
+static int run_compat_linux_dispatch(void)
 {
     /* 1. Compile-time & type sanity */
     _Static_assert(sizeof(compat_syscall_nr_t) == 2, "compat_syscall_nr_t must be 2 bytes");
@@ -545,3 +546,12 @@ int main(void)
     puts("test_compat_linux: PASS");
     return 0;
 }
+
+static void case_compat_linux_dispatch(void)
+{
+    assert_eq(0, run_compat_linux_dispatch());
+}
+
+HOST_CASE(compat_linux, compat_linux_dispatch, NULL, case_compat_linux_dispatch, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

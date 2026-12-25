@@ -786,10 +786,7 @@ static void test_subsuite_b_viewer_core(void)
     pthread_mutex_destroy(&vt.mu);
 }
 
-int main(void)
-{
-    test_subsuite_a_wm_server_tcp();
-    test_subsuite_b_viewer_core();
-    TEST_RESULTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(wm_tcp, test_subsuite_a_wm_server_tcp, NULL, test_subsuite_a_wm_server_tcp, NULL);
+HOST_CASE(wm_tcp, test_subsuite_b_viewer_core, NULL, test_subsuite_b_viewer_core, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

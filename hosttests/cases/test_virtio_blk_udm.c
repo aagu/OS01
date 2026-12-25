@@ -1002,23 +1002,20 @@ static void test_disk_name_skips_existing_hda(void)
     assert_eq(0, strcmp(s_blkdevs[1].name, "hdb"));
 }
 
-int main(void)
-{
-    TEST_SUITE("VirtIO MMIO Block UDM Binding");
-    test_empty_and_legacy_modern_probe();
-    test_feature_refusal_and_fatal_stop();
-    test_devfs_publish_failure_keeps_bound_device();
-    test_v2_features_ok_refusal();
-    test_register_fail_resets_before_free_and_reclaims();
-    test_reset_confirm_fail_quarantines_and_marks_unsafe();
-    test_unregister_resets_frees_and_fails_io();
-    test_non_mmio_blk_device_rejected();
-    test_subsys_dependency();
-    test_mmio_scan_mixed_slots_and_zero_irq();
-    test_mmio_scan_errors_and_refcount();
-    test_mmio_scan_quarantine_and_unsafe();
-    test_mmio_transport_ops_and_config_bounds();
-    test_remove_reset_fail_preserves_dev_failed();
-    test_disk_name_skips_existing_hda();
-    TEST_RESULTS();
-}
+HOST_CASE(virtio_blk_udm, test_empty_and_legacy_modern_probe, NULL, test_empty_and_legacy_modern_probe, NULL);
+HOST_CASE(virtio_blk_udm, test_feature_refusal_and_fatal_stop, NULL, test_feature_refusal_and_fatal_stop, NULL);
+HOST_CASE(virtio_blk_udm, test_devfs_publish_failure_keeps_bound_device, NULL, test_devfs_publish_failure_keeps_bound_device, NULL);
+HOST_CASE(virtio_blk_udm, test_v2_features_ok_refusal, NULL, test_v2_features_ok_refusal, NULL);
+HOST_CASE(virtio_blk_udm, test_register_fail_resets_before_free_and_reclaims, NULL, test_register_fail_resets_before_free_and_reclaims, NULL);
+HOST_CASE(virtio_blk_udm, test_reset_confirm_fail_quarantines_and_marks_unsafe, NULL, test_reset_confirm_fail_quarantines_and_marks_unsafe, NULL);
+HOST_CASE(virtio_blk_udm, test_unregister_resets_frees_and_fails_io, NULL, test_unregister_resets_frees_and_fails_io, NULL);
+HOST_CASE(virtio_blk_udm, test_non_mmio_blk_device_rejected, NULL, test_non_mmio_blk_device_rejected, NULL);
+HOST_CASE(virtio_blk_udm, test_subsys_dependency, NULL, test_subsys_dependency, NULL);
+HOST_CASE(virtio_blk_udm, test_mmio_scan_mixed_slots_and_zero_irq, NULL, test_mmio_scan_mixed_slots_and_zero_irq, NULL);
+HOST_CASE(virtio_blk_udm, test_mmio_scan_errors_and_refcount, NULL, test_mmio_scan_errors_and_refcount, NULL);
+HOST_CASE(virtio_blk_udm, test_mmio_scan_quarantine_and_unsafe, NULL, test_mmio_scan_quarantine_and_unsafe, NULL);
+HOST_CASE(virtio_blk_udm, test_mmio_transport_ops_and_config_bounds, NULL, test_mmio_transport_ops_and_config_bounds, NULL);
+HOST_CASE(virtio_blk_udm, test_remove_reset_fail_preserves_dev_failed, NULL, test_remove_reset_fail_preserves_dev_failed, NULL);
+HOST_CASE(virtio_blk_udm, test_disk_name_skips_existing_hda, NULL, test_disk_name_skips_existing_hda, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

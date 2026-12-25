@@ -943,17 +943,10 @@ static void boot_guid_q8b_failures(void)
     free(img2);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(gpt_metadata_has_no_side_effects),
-    TEST_ENTRY(gpt_bounds),
-    TEST_ENTRY(guid_mount_selection),
-    TEST_ENTRY(boot_guid_filters_wrong_source_before_io),
-    TEST_ENTRY(boot_guid_q8b_failures),
-TEST_LIST_END
+HOST_CASE(gpt_bootdev, gpt_metadata_has_no_side_effects, NULL, gpt_metadata_has_no_side_effects, NULL);
+HOST_CASE(gpt_bootdev, gpt_bounds, NULL, gpt_bounds, NULL);
+HOST_CASE(gpt_bootdev, guid_mount_selection, NULL, guid_mount_selection, NULL);
+HOST_CASE(gpt_bootdev, boot_guid_filters_wrong_source_before_io, NULL, boot_guid_filters_wrong_source_before_io, NULL);
+HOST_CASE(gpt_bootdev, boot_guid_q8b_failures, NULL, boot_guid_q8b_failures, NULL);
 
-int main(void)
-{
-    TEST_SUITE("GPT Boot Device Metadata");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

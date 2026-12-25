@@ -1287,22 +1287,16 @@ static void test_acpi_madt_its_and_iort_pack_and_overflow(void)
     free(fx);
 }
 
-int main(void)
-{
-    TEST_SUITE("aarch64 DTB two-pass & UEFI multi-page ACPI");
-    test_acpi_65_cpus_multipage_and_dup_reject();
-    test_acpi_parse_ignores_garbage_caller_state();
-    test_acpi_platform_entry_and_gate();
-    test_dtb_65_cpus_and_dup_reject();
-    test_acpi_parse_mcfg_basic_and_bus_start_nonzero();
-    test_acpi_parse_mcfg_validation_and_limits();
-    test_acpi_handoff_pack_mcfg_roundtrip();
-    test_acpi_platform_pcie_topology_handoff();
-    test_dtb_bcm2835_mbox_parse();
-    test_acpi_madt_0x0b_0x0e_priority_and_merge();
-    test_acpi_madt_its_and_iort_pack_and_overflow();
-    printf("\n%s: %d total, %d passed, %d failed\n",
-           "test_aarch64_topology_parse",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(aarch64_topology_parse, test_acpi_65_cpus_multipage_and_dup_reject, NULL, test_acpi_65_cpus_multipage_and_dup_reject, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_parse_ignores_garbage_caller_state, NULL, test_acpi_parse_ignores_garbage_caller_state, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_platform_entry_and_gate, NULL, test_acpi_platform_entry_and_gate, NULL);
+HOST_CASE(aarch64_topology_parse, test_dtb_65_cpus_and_dup_reject, NULL, test_dtb_65_cpus_and_dup_reject, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_parse_mcfg_basic_and_bus_start_nonzero, NULL, test_acpi_parse_mcfg_basic_and_bus_start_nonzero, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_parse_mcfg_validation_and_limits, NULL, test_acpi_parse_mcfg_validation_and_limits, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_handoff_pack_mcfg_roundtrip, NULL, test_acpi_handoff_pack_mcfg_roundtrip, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_platform_pcie_topology_handoff, NULL, test_acpi_platform_pcie_topology_handoff, NULL);
+HOST_CASE(aarch64_topology_parse, test_dtb_bcm2835_mbox_parse, NULL, test_dtb_bcm2835_mbox_parse, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_madt_0x0b_0x0e_priority_and_merge, NULL, test_acpi_madt_0x0b_0x0e_priority_and_merge, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_madt_its_and_iort_pack_and_overflow, NULL, test_acpi_madt_its_and_iort_pack_and_overflow, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

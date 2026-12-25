@@ -392,14 +392,7 @@ static void q8b_smmu_explicit_bypass_only(void)
     assert_true(q8b_xhci_validate_dma(&prof, &io, &win) != 0);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(q8b_resources_map_limits),
-    TEST_ENTRY(q8b_smmu_explicit_bypass_only),
-TEST_LIST_END
+HOST_CASE(q8b_xhci_resources, q8b_resources_map_limits, NULL, q8b_resources_map_limits, NULL);
+HOST_CASE(q8b_xhci_resources, q8b_smmu_explicit_bypass_only, NULL, q8b_smmu_explicit_bypass_only, NULL);
 
-int main(void)
-{
-    TEST_SUITE("Q8B xHCI Resources & SMMU");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

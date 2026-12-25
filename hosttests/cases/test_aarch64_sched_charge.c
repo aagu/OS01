@@ -120,15 +120,9 @@ static void aarch64_balance_vetoes_pf_process(void)
 }
 #endif
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(schedule_charge_regression),
+HOST_CASE(aarch64_sched_charge, schedule_charge_regression, NULL, schedule_charge_regression, NULL);
 #if !EXPECT_SCHED_CHARGE
-    TEST_ENTRY(aarch64_balance_vetoes_pf_process),
+HOST_CASE(aarch64_sched_charge, aarch64_balance_vetoes_pf_process, NULL, aarch64_balance_vetoes_pf_process, NULL);
 #endif
-TEST_LIST_END
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed != 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

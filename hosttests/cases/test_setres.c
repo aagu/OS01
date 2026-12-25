@@ -498,26 +498,20 @@ TEST_FUNC(test_loop_eio_exits_preserving_errno)
     assert_eq(EIO, err);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_parse_wxh_and_two_args),
-    TEST_ENTRY(test_parse_help_and_list),
-    TEST_ENTRY(test_parse_rejects_malformed),
-    TEST_ENTRY(test_parse_uint32_boundary),
-    TEST_ENTRY(test_help_opens_no_device),
-    TEST_ENTRY(test_list_capacity_and_current),
-    TEST_ENTRY(test_set_supported_mode),
-    TEST_ENTRY(test_set_unsupported_mode_rejected),
-    TEST_ENTRY(test_set_ebusy_mentions_restart),
-    TEST_ENTRY(test_no_device_reports_error),
-    TEST_ENTRY(test_policy_classification),
-    TEST_ENTRY(test_policy_verdicts),
-    TEST_ENTRY(test_loop_eagain_retries_and_succeeds),
-    TEST_ENTRY(test_loop_estale_exits_preserving_errno),
-    TEST_ENTRY(test_loop_eio_exits_preserving_errno),
-TEST_LIST_END
+HOST_CASE(setres, test_parse_wxh_and_two_args, NULL, test_parse_wxh_and_two_args, NULL);
+HOST_CASE(setres, test_parse_help_and_list, NULL, test_parse_help_and_list, NULL);
+HOST_CASE(setres, test_parse_rejects_malformed, NULL, test_parse_rejects_malformed, NULL);
+HOST_CASE(setres, test_parse_uint32_boundary, NULL, test_parse_uint32_boundary, NULL);
+HOST_CASE(setres, test_help_opens_no_device, NULL, test_help_opens_no_device, NULL);
+HOST_CASE(setres, test_list_capacity_and_current, NULL, test_list_capacity_and_current, NULL);
+HOST_CASE(setres, test_set_supported_mode, NULL, test_set_supported_mode, NULL);
+HOST_CASE(setres, test_set_unsupported_mode_rejected, NULL, test_set_unsupported_mode_rejected, NULL);
+HOST_CASE(setres, test_set_ebusy_mentions_restart, NULL, test_set_ebusy_mentions_restart, NULL);
+HOST_CASE(setres, test_no_device_reports_error, NULL, test_no_device_reports_error, NULL);
+HOST_CASE(setres, test_policy_classification, NULL, test_policy_classification, NULL);
+HOST_CASE(setres, test_policy_verdicts, NULL, test_policy_verdicts, NULL);
+HOST_CASE(setres, test_loop_eagain_retries_and_succeeds, NULL, test_loop_eagain_retries_and_succeeds, NULL);
+HOST_CASE(setres, test_loop_estale_exits_preserving_errno, NULL, test_loop_estale_exits_preserving_errno, NULL);
+HOST_CASE(setres, test_loop_eio_exits_preserving_errno, NULL, test_loop_eio_exits_preserving_errno, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

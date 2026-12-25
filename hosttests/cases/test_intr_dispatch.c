@@ -392,15 +392,9 @@ TEST_FUNC(nonlocal_escape_skips_tail)
     assert_true(g_sync_regs  == &regs);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(sync_routes_once),
-    TEST_ENTRY(irq_routes_once),
-    TEST_ENTRY(null_and_invalid_kind_die),
-    TEST_ENTRY(nonlocal_escape_skips_tail),
-TEST_LIST_END
+HOST_CASE(intr_dispatch, sync_routes_once, NULL, sync_routes_once, NULL);
+HOST_CASE(intr_dispatch, irq_routes_once, NULL, irq_routes_once, NULL);
+HOST_CASE(intr_dispatch, null_and_invalid_kind_die, NULL, null_and_invalid_kind_die, NULL);
+HOST_CASE(intr_dispatch, nonlocal_escape_skips_tail, NULL, nonlocal_escape_skips_tail, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

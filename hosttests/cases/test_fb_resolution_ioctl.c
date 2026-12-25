@@ -745,27 +745,22 @@ static void test_compositor_blocks_surrender_and_set_mode(void)
 }
 
 /* ── Main Test Runner ── */
-int main(void)
+static void fold_g_failed_teardown(void)
 {
-    printf("=== Test Runner: Safe Framebuffer Ioctl & SET Coordination ===\n");
-
-    test_query_pointer_directions();
-    test_ioctl_fault_cleanup();
-    test_set_noop();
-    test_set_rollback();
-    test_set_failed_backend();
-    test_raw_sticky_behavior();
-    test_unprobed_bga();
-    test_compositor_blocks_surrender_and_set_mode();
-
-    printf("\n  ---\n  Total: %u | Passed: %u | Failed: %u\n",
-           __test_stats.total, __test_stats.passed, g_failed);
-
     if (g_failed > 0) {
-        printf("  >>> SOME TESTS FAILED <<<\n");
-        return 1;
+        __test_stats.total += g_failed;
+        __test_stats.failed += g_failed;
+        g_failed = 0;
     }
-
-    printf("  >>> ALL TESTS PASSED <<<\n");
-    return 0;
 }
+
+HOST_CASE(fb_resolution_ioctl, test_query_pointer_directions, NULL, test_query_pointer_directions, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_ioctl_fault_cleanup, NULL, test_ioctl_fault_cleanup, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_set_noop, NULL, test_set_noop, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_set_rollback, NULL, test_set_rollback, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_set_failed_backend, NULL, test_set_failed_backend, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_raw_sticky_behavior, NULL, test_raw_sticky_behavior, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_unprobed_bga, NULL, test_unprobed_bga, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_compositor_blocks_surrender_and_set_mode, NULL, test_compositor_blocks_surrender_and_set_mode, fold_g_failed_teardown);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

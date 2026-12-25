@@ -371,13 +371,6 @@ static void test_rp1_console_irq_and_fallbacks(void)
     assert_eq('D', g_tty_buf[0]);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_rp1_console_irq_and_fallbacks),
-TEST_LIST_END
+HOST_CASE(aarch64_rp1_console, test_rp1_console_irq_and_fallbacks, NULL, test_rp1_console_irq_and_fallbacks, NULL);
 
-int main(void)
-{
-    TEST_SUITE("AArch64 RP1 console IRQ attach");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

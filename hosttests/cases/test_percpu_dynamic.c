@@ -97,10 +97,6 @@ static void test_early_bsp_slot_and_migration(void)
     assert_false(x86_unwind_resolve_stack((uintptr_t)&percpu_data[4], sp0, &low, &high));
 }
 
-int main(void)
-{
-    TEST_SUITE("dynamic percpu_data and early BSP slot");
-    test_early_bsp_slot_and_migration();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE(percpu_dynamic, test_early_bsp_slot_and_migration, NULL, test_early_bsp_slot_and_migration, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

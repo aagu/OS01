@@ -20,7 +20,7 @@ static void packet(mouse_proto_state_t *s, mouse_event_t *e,
     if (wheel) assert_eq(1, mouse_proto_feed(s, w, e));
 }
 
-int main(void)
+static void case_mouse_packet_parser(void)
 {
     mouse_proto_state_t s;
     mouse_event_t e;
@@ -60,7 +60,8 @@ int main(void)
     packet(&s, &e, 0x08, 0x00, 0x00, 0x08, 1);
     assert_eq(-8, e.wheel);
     assert_eq(0, e.reserved);
-    int failed = __test_stats.failed;
-    TEST_RESULTS();
-    return failed ? 1 : 0;
 }
+
+HOST_CASE(mouse_proto, mouse_packet_parser, NULL, case_mouse_packet_parser, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

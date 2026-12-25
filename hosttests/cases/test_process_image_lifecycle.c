@@ -1786,44 +1786,35 @@ static void test_device_map_auto_select_conflict(void)
 
 /* ── Test list ─────────────────────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_heap_vma_zero_length),
-    TEST_ENTRY(test_heap_vma_vm_flags),
-    TEST_ENTRY(test_heap_vma_leaf_conversion),
-    TEST_ENTRY(test_mm_init_user_heap_sets_breaks),
-    TEST_ENTRY(test_mm_init_user_heap_already_aligned),
-    TEST_ENTRY(test_vm_area_lookup_does_not_match_zero_heap),
-    TEST_ENTRY(test_vm_area_find_heap_skips_same_start_normal_node),
-    TEST_ENTRY(test_vm_area_lookup_matches_other_vma_with_other_vm),
-    TEST_ENTRY(test_exactly_one_heap_vma_in_list),
-    TEST_ENTRY(test_mm_init_user_heap_alloc_fail_returns_enomem),
-    TEST_ENTRY(test_mm_init_user_heap_alloc_fail_leaves_mm_unchanged),
-    TEST_ENTRY(test_destroy_unpublished_user_mm_releases_vmas),
-    TEST_ENTRY(test_destroy_unpublished_user_mm_handles_empty_list),
-    TEST_ENTRY(test_stack_page_failure_exactly_one_free),
-    TEST_ENTRY(test_vma_free_all_vmio_2m_borrowed_pmd_revoked),
-    TEST_ENTRY(test_do_mprotect_vma_io_rejected),
-    TEST_ENTRY(test_mprotect_split_range),
-    TEST_ENTRY(test_mprotect_split_oom),
-    TEST_ENTRY(test_mprotect_cow_stash_restore),
-    TEST_ENTRY(test_munmap_preserves_file_offsets),
-    TEST_ENTRY(test_munmap_invalid_file_window),
-    TEST_ENTRY(test_munmap_borrowed_and_stashed_leaves),
-    TEST_ENTRY(test_munmap_fixed_failure_preserves_state),
-    TEST_ENTRY(test_device_map_fixed_commit),
-    TEST_ENTRY(test_device_map_fixed_borrowed_leaf),
-    TEST_ENTRY(test_device_map_fixed_cache_contract),
-    TEST_ENTRY(test_device_map_fixed_prepare_failure),
-    TEST_ENTRY(test_device_map_auto_select),
-    TEST_ENTRY(test_munmap_huge_block_split_rejected),
-    TEST_ENTRY(test_device_map_auto_select_conflict),
-TEST_LIST_END
+HOST_CASE(process_image_lifecycle, test_heap_vma_zero_length, NULL, test_heap_vma_zero_length, NULL);
+HOST_CASE(process_image_lifecycle, test_heap_vma_vm_flags, NULL, test_heap_vma_vm_flags, NULL);
+HOST_CASE(process_image_lifecycle, test_heap_vma_leaf_conversion, NULL, test_heap_vma_leaf_conversion, NULL);
+HOST_CASE(process_image_lifecycle, test_mm_init_user_heap_sets_breaks, NULL, test_mm_init_user_heap_sets_breaks, NULL);
+HOST_CASE(process_image_lifecycle, test_mm_init_user_heap_already_aligned, NULL, test_mm_init_user_heap_already_aligned, NULL);
+HOST_CASE(process_image_lifecycle, test_vm_area_lookup_does_not_match_zero_heap, NULL, test_vm_area_lookup_does_not_match_zero_heap, NULL);
+HOST_CASE(process_image_lifecycle, test_vm_area_find_heap_skips_same_start_normal_node, NULL, test_vm_area_find_heap_skips_same_start_normal_node, NULL);
+HOST_CASE(process_image_lifecycle, test_vm_area_lookup_matches_other_vma_with_other_vm, NULL, test_vm_area_lookup_matches_other_vma_with_other_vm, NULL);
+HOST_CASE(process_image_lifecycle, test_exactly_one_heap_vma_in_list, NULL, test_exactly_one_heap_vma_in_list, NULL);
+HOST_CASE(process_image_lifecycle, test_mm_init_user_heap_alloc_fail_returns_enomem, NULL, test_mm_init_user_heap_alloc_fail_returns_enomem, NULL);
+HOST_CASE(process_image_lifecycle, test_mm_init_user_heap_alloc_fail_leaves_mm_unchanged, NULL, test_mm_init_user_heap_alloc_fail_leaves_mm_unchanged, NULL);
+HOST_CASE(process_image_lifecycle, test_destroy_unpublished_user_mm_releases_vmas, NULL, test_destroy_unpublished_user_mm_releases_vmas, NULL);
+HOST_CASE(process_image_lifecycle, test_destroy_unpublished_user_mm_handles_empty_list, NULL, test_destroy_unpublished_user_mm_handles_empty_list, NULL);
+HOST_CASE(process_image_lifecycle, test_stack_page_failure_exactly_one_free, NULL, test_stack_page_failure_exactly_one_free, NULL);
+HOST_CASE(process_image_lifecycle, test_vma_free_all_vmio_2m_borrowed_pmd_revoked, NULL, test_vma_free_all_vmio_2m_borrowed_pmd_revoked, NULL);
+HOST_CASE(process_image_lifecycle, test_do_mprotect_vma_io_rejected, NULL, test_do_mprotect_vma_io_rejected, NULL);
+HOST_CASE(process_image_lifecycle, test_mprotect_split_range, NULL, test_mprotect_split_range, NULL);
+HOST_CASE(process_image_lifecycle, test_mprotect_split_oom, NULL, test_mprotect_split_oom, NULL);
+HOST_CASE(process_image_lifecycle, test_mprotect_cow_stash_restore, NULL, test_mprotect_cow_stash_restore, NULL);
+HOST_CASE(process_image_lifecycle, test_munmap_preserves_file_offsets, NULL, test_munmap_preserves_file_offsets, NULL);
+HOST_CASE(process_image_lifecycle, test_munmap_invalid_file_window, NULL, test_munmap_invalid_file_window, NULL);
+HOST_CASE(process_image_lifecycle, test_munmap_borrowed_and_stashed_leaves, NULL, test_munmap_borrowed_and_stashed_leaves, NULL);
+HOST_CASE(process_image_lifecycle, test_munmap_fixed_failure_preserves_state, NULL, test_munmap_fixed_failure_preserves_state, NULL);
+HOST_CASE(process_image_lifecycle, test_device_map_fixed_commit, NULL, test_device_map_fixed_commit, NULL);
+HOST_CASE(process_image_lifecycle, test_device_map_fixed_borrowed_leaf, NULL, test_device_map_fixed_borrowed_leaf, NULL);
+HOST_CASE(process_image_lifecycle, test_device_map_fixed_cache_contract, NULL, test_device_map_fixed_cache_contract, NULL);
+HOST_CASE(process_image_lifecycle, test_device_map_fixed_prepare_failure, NULL, test_device_map_fixed_prepare_failure, NULL);
+HOST_CASE(process_image_lifecycle, test_device_map_auto_select, NULL, test_device_map_auto_select, NULL);
+HOST_CASE(process_image_lifecycle, test_munmap_huge_block_split_rejected, NULL, test_munmap_huge_block_split_rejected, NULL);
+HOST_CASE(process_image_lifecycle, test_device_map_auto_select_conflict, NULL, test_device_map_auto_select_conflict, NULL);
 
-int main(void)
-{
-    for (int i = 0; i < __test_table_size; ++i)
-        __test_table[i].fn();
-    int failed = __test_stats.failed;
-    TEST_RESULTS();
-    return failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -1524,35 +1524,30 @@ static void test_write_row_page_and_copy(void)
     CHECK_EQ(-EINVAL, fb_copy_page_leased(&lease, 0, 8));
 }
 
-int main(void)
+static void fold_g_failed_teardown(void)
 {
-    printf("=== Test Runner: Framebuffer Writers Admission ===\n");
-
-    test_present_fault_releases_lease();
-    test_view_aba_stale();
-    test_console_transition_serial_only();
-    test_mmap_partial_failure();
-    test_fb_fixed_failure_keeps_old_mapping();
-    test_write_row_leased_and_resize();
-    test_kpanic_trylock_no_deadlock();
-    test_raw_mmap_ownership_boundaries();
-    test_raw_mmap_cache_policy();
-    test_fb_mmap_prot_rejection();
-    test_write_row_leased_pitched();
-    test_write_row_leased_rejects();
-    test_fb_scroll_geometry();
-    test_console_scroll_coalescing();
-    test_fb_mmap_compositor_rejection();
-    test_write_row_page_and_copy();
-
-    printf("\n  ---\n  Total: %u | Passed: %u | Failed: %d\n",
-           __test_stats.total, __test_stats.passed, g_failed);
-
-    if (g_failed != 0) {
-        printf("  >>> TESTS FAILED <<<\n");
-        return 1;
+    if (g_failed > 0) {
+        __test_stats.total += g_failed;
+        __test_stats.failed += g_failed;
+        g_failed = 0;
     }
-
-    printf("  >>> ALL TESTS PASSED <<<\n");
-    return 0;
 }
+
+HOST_CASE(fb_writers, test_present_fault_releases_lease, NULL, test_present_fault_releases_lease, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_view_aba_stale, NULL, test_view_aba_stale, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_console_transition_serial_only, NULL, test_console_transition_serial_only, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_mmap_partial_failure, NULL, test_mmap_partial_failure, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_fb_fixed_failure_keeps_old_mapping, NULL, test_fb_fixed_failure_keeps_old_mapping, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_write_row_leased_and_resize, NULL, test_write_row_leased_and_resize, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_kpanic_trylock_no_deadlock, NULL, test_kpanic_trylock_no_deadlock, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_raw_mmap_ownership_boundaries, NULL, test_raw_mmap_ownership_boundaries, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_raw_mmap_cache_policy, NULL, test_raw_mmap_cache_policy, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_fb_mmap_prot_rejection, NULL, test_fb_mmap_prot_rejection, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_write_row_leased_pitched, NULL, test_write_row_leased_pitched, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_write_row_leased_rejects, NULL, test_write_row_leased_rejects, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_fb_scroll_geometry, NULL, test_fb_scroll_geometry, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_console_scroll_coalescing, NULL, test_console_scroll_coalescing, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_fb_mmap_compositor_rejection, NULL, test_fb_mmap_compositor_rejection, fold_g_failed_teardown);
+HOST_CASE(fb_writers, test_write_row_page_and_copy, NULL, test_write_row_page_and_copy, fold_g_failed_teardown);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

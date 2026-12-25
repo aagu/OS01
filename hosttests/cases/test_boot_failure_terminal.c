@@ -229,16 +229,12 @@ static void test_pty_init_success(void)
     assert_eq(PTY_MAX, registered_pts_calls);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-3 boot_failure_terminal");
-    test_tty_alloc_null();
-    test_tty_register_tty_eexist();
-    test_tty_register_tty0_eexist();
-    test_tty_success();
-    test_pty_init_eexist();
-    test_pty_init_enomem();
-    test_pty_init_success();
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE(boot_failure_terminal, test_tty_alloc_null, NULL, test_tty_alloc_null, NULL);
+HOST_CASE(boot_failure_terminal, test_tty_register_tty_eexist, NULL, test_tty_register_tty_eexist, NULL);
+HOST_CASE(boot_failure_terminal, test_tty_register_tty0_eexist, NULL, test_tty_register_tty0_eexist, NULL);
+HOST_CASE(boot_failure_terminal, test_tty_success, NULL, test_tty_success, NULL);
+HOST_CASE(boot_failure_terminal, test_pty_init_eexist, NULL, test_pty_init_eexist, NULL);
+HOST_CASE(boot_failure_terminal, test_pty_init_enomem, NULL, test_pty_init_enomem, NULL);
+HOST_CASE(boot_failure_terminal, test_pty_init_success, NULL, test_pty_init_success, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

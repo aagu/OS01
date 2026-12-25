@@ -429,18 +429,12 @@ static void test_no_panics_seen(void)
     assert(g_panic_calls == 0);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_invalid_ranges),
-    TEST_ENTRY(test_mapping_lifetime_4k),
-    TEST_ENTRY(test_mapping_lifetime_2m),
-    TEST_ENTRY(test_aliases_independent),
-    TEST_ENTRY(test_alloca_poison_and_unpoison),
-    TEST_ENTRY(test_globals_registration),
-    TEST_ENTRY(test_no_panics_seen),
-TEST_LIST_END
+HOST_CASE(kasan_boundaries, test_invalid_ranges, NULL, test_invalid_ranges, NULL);
+HOST_CASE(kasan_boundaries, test_mapping_lifetime_4k, NULL, test_mapping_lifetime_4k, NULL);
+HOST_CASE(kasan_boundaries, test_mapping_lifetime_2m, NULL, test_mapping_lifetime_2m, NULL);
+HOST_CASE(kasan_boundaries, test_aliases_independent, NULL, test_aliases_independent, NULL);
+HOST_CASE(kasan_boundaries, test_alloca_poison_and_unpoison, NULL, test_alloca_poison_and_unpoison, NULL);
+HOST_CASE(kasan_boundaries, test_globals_registration, NULL, test_globals_registration, NULL);
+HOST_CASE(kasan_boundaries, test_no_panics_seen, NULL, test_no_panics_seen, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

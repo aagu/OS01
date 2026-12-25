@@ -219,17 +219,12 @@ static void suite_untracked(void)
     free(p);
 }
 
-int main(void)
-{
-    suite_concurrent_alloc_free();
-    suite_duplicate_complete();
-    suite_address_reuse();
-    suite_capacity_overflow();
-    suite_end_gates();
-    suite_legacy_false_alloc();
-    suite_untracked();
-    printf("\n%s: %d total, %d passed, %d failed\n",
-           "test_aarch64_sched_observer",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(aarch64_sched_observer, suite_concurrent_alloc_free, NULL, suite_concurrent_alloc_free, NULL);
+HOST_CASE(aarch64_sched_observer, suite_duplicate_complete, NULL, suite_duplicate_complete, NULL);
+HOST_CASE(aarch64_sched_observer, suite_address_reuse, NULL, suite_address_reuse, NULL);
+HOST_CASE(aarch64_sched_observer, suite_capacity_overflow, NULL, suite_capacity_overflow, NULL);
+HOST_CASE(aarch64_sched_observer, suite_end_gates, NULL, suite_end_gates, NULL);
+HOST_CASE(aarch64_sched_observer, suite_legacy_false_alloc, NULL, suite_legacy_false_alloc, NULL);
+HOST_CASE(aarch64_sched_observer, suite_untracked, NULL, suite_untracked, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

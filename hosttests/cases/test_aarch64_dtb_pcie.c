@@ -859,20 +859,14 @@ TEST_FUNC(test_dma_ranges_malformed_fail_closed)
     assert_eq(0x40000000ULL, topo.roots[0].reg_cpu_base);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_qemu_virt_ecam_dtb),
-    TEST_ENTRY(test_interrupt_map_parent_zero_ac_and_bad_phandle),
-    TEST_ENTRY(test_rpi5_and_disabled_ecam_skipped),
-    TEST_ENTRY(test_simple_bus_ancestor_translation),
-    TEST_ENTRY(test_bad_node_isolation_and_fdt_errors),
-    TEST_ENTRY(test_gicv3_its_and_msi_map_dtb),
-    TEST_ENTRY(test_dma_ranges_identity_and_rpi5_multi_window),
-    TEST_ENTRY(test_dma_ranges_ancestor_translation_isolated_from_ranges),
-    TEST_ENTRY(test_dma_ranges_malformed_fail_closed),
-TEST_LIST_END
+HOST_CASE(aarch64_dtb_pcie, test_qemu_virt_ecam_dtb, NULL, test_qemu_virt_ecam_dtb, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_interrupt_map_parent_zero_ac_and_bad_phandle, NULL, test_interrupt_map_parent_zero_ac_and_bad_phandle, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_rpi5_and_disabled_ecam_skipped, NULL, test_rpi5_and_disabled_ecam_skipped, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_simple_bus_ancestor_translation, NULL, test_simple_bus_ancestor_translation, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_bad_node_isolation_and_fdt_errors, NULL, test_bad_node_isolation_and_fdt_errors, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_gicv3_its_and_msi_map_dtb, NULL, test_gicv3_its_and_msi_map_dtb, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_dma_ranges_identity_and_rpi5_multi_window, NULL, test_dma_ranges_identity_and_rpi5_multi_window, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_dma_ranges_ancestor_translation_isolated_from_ranges, NULL, test_dma_ranges_ancestor_translation_isolated_from_ranges, NULL);
+HOST_CASE(aarch64_dtb_pcie, test_dma_ranges_malformed_fail_closed, NULL, test_dma_ranges_malformed_fail_closed, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

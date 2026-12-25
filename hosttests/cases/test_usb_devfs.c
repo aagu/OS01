@@ -414,15 +414,11 @@ void test_lsusb_filter_and_unpack_logic(void)
     assert_eq(rc, -1); /* Truncated Device Descriptor */
 }
 
-int main(void)
-{
-    TEST_SUITE("usb_devfs");
-    test_xhci_raw_descriptors_caching_and_teardown();
-    test_xhci_controller_registry();
-    test_usb_devfs_formatting();
-    test_usb_devfs_descriptors_binary_slicing();
-    test_usb_devfs_registration_and_lookup();
-    test_lsusb_filter_and_unpack_logic();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE(usb_devfs, test_xhci_raw_descriptors_caching_and_teardown, NULL, test_xhci_raw_descriptors_caching_and_teardown, NULL);
+HOST_CASE(usb_devfs, test_xhci_controller_registry, NULL, test_xhci_controller_registry, NULL);
+HOST_CASE(usb_devfs, test_usb_devfs_formatting, NULL, test_usb_devfs_formatting, NULL);
+HOST_CASE(usb_devfs, test_usb_devfs_descriptors_binary_slicing, NULL, test_usb_devfs_descriptors_binary_slicing, NULL);
+HOST_CASE(usb_devfs, test_usb_devfs_registration_and_lookup, NULL, test_usb_devfs_registration_and_lookup, NULL);
+HOST_CASE(usb_devfs, test_lsusb_filter_and_unpack_logic, NULL, test_lsusb_filter_and_unpack_logic, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

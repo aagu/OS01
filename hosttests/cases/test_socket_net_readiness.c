@@ -632,20 +632,13 @@ TEST_FUNC(test_so_error_and_nonblock_connect_guards)
     assert_eq((int64_t)-EISCONN, do_connect(fd, 0x0200020A, 80));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_socket_off_starting_failed),
-    TEST_ENTRY(test_online_allocation_errors),
-    TEST_ENTRY(test_getifaddr_before_online),
-    TEST_ENTRY(test_getsockname_prefers_bound_address),
-    TEST_ENTRY(test_bad_fd_before_lwip),
-    TEST_ENTRY(test_no_nic_socket_finishes),
-    TEST_ENTRY(test_recvfrom_accept_interrupt_mapping),
-    TEST_ENTRY(test_so_error_and_nonblock_connect_guards),
-TEST_LIST_END
+HOST_CASE(socket_net_readiness, test_socket_off_starting_failed, NULL, test_socket_off_starting_failed, NULL);
+HOST_CASE(socket_net_readiness, test_online_allocation_errors, NULL, test_online_allocation_errors, NULL);
+HOST_CASE(socket_net_readiness, test_getifaddr_before_online, NULL, test_getifaddr_before_online, NULL);
+HOST_CASE(socket_net_readiness, test_getsockname_prefers_bound_address, NULL, test_getsockname_prefers_bound_address, NULL);
+HOST_CASE(socket_net_readiness, test_bad_fd_before_lwip, NULL, test_bad_fd_before_lwip, NULL);
+HOST_CASE(socket_net_readiness, test_no_nic_socket_finishes, NULL, test_no_nic_socket_finishes, NULL);
+HOST_CASE(socket_net_readiness, test_recvfrom_accept_interrupt_mapping, NULL, test_recvfrom_accept_interrupt_mapping, NULL);
+HOST_CASE(socket_net_readiness, test_so_error_and_nonblock_connect_guards, NULL, test_so_error_and_nonblock_connect_guards, NULL);
 
-int main(void)
-{
-    printf("=== ARCH-9 Task 10 socket readiness tests ===\n");
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

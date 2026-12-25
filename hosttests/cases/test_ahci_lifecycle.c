@@ -735,25 +735,17 @@ static void test_probe_bar5_validation_and_iomap_failure(void)
 }
 
 /* ── Test Runner ─────────────────────────────────────────────────── */
-int main(void)
-{
-    printf("========================================\n");
-    printf("  OS01 AHCI Lifecycle & Timeout Tests  \n");
-    printf("========================================\n");
+HOST_CASE(ahci_lifecycle, test_transfer_capacity_read_write, NULL, test_transfer_capacity_read_write, NULL);
+HOST_CASE(ahci_lifecycle, test_two_controller_remove, NULL, test_two_controller_remove, NULL);
+HOST_CASE(ahci_lifecycle, test_controller_failure_after_port_publish, NULL, test_controller_failure_after_port_publish, NULL);
+HOST_CASE(ahci_lifecycle, test_runtime_clock_failure, NULL, test_runtime_clock_failure, NULL);
+HOST_CASE(ahci_lifecycle, test_no_clock_no_hardware_side_effect, NULL, test_no_clock_no_hardware_side_effect, NULL);
+HOST_CASE(ahci_lifecycle, test_deadline_with_stopped_jiffies, NULL, test_deadline_with_stopped_jiffies, NULL);
+HOST_CASE(ahci_lifecycle, test_compensated_runtime_deadline, NULL, test_compensated_runtime_deadline, NULL);
+HOST_CASE(ahci_lifecycle, test_gate_and_timeout_no_reuse, NULL, test_gate_and_timeout_no_reuse, NULL);
+HOST_CASE(ahci_lifecycle, test_quarantine_on_stop_failure, NULL, test_quarantine_on_stop_failure, NULL);
+HOST_CASE(ahci_lifecycle, test_unsafe_failure_escalates, NULL, test_unsafe_failure_escalates, NULL);
+HOST_CASE(ahci_lifecycle, test_port_fault_isolation, NULL, test_port_fault_isolation, NULL);
+HOST_CASE(ahci_lifecycle, test_probe_bar5_validation_and_iomap_failure, NULL, test_probe_bar5_validation_and_iomap_failure, NULL);
 
-    test_transfer_capacity_read_write();
-    test_two_controller_remove();
-    test_controller_failure_after_port_publish();
-    test_runtime_clock_failure();
-    test_no_clock_no_hardware_side_effect();
-    test_deadline_with_stopped_jiffies();
-    test_compensated_runtime_deadline();
-    test_gate_and_timeout_no_reuse();
-    test_quarantine_on_stop_failure();
-    test_unsafe_failure_escalates();
-    test_port_fault_isolation();
-    test_probe_bar5_validation_and_iomap_failure();
-
-    printf("\nAll 12 AHCI lifecycle tests passed successfully!\n");
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

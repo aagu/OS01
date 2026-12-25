@@ -443,17 +443,9 @@ static void test_sched_fork_locked_reject_calls_discard_and_unpins_once(void)
 #endif
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_sched_fork_success_native_and_linux_abi),
-    TEST_ENTRY(test_sched_fork_validate_and_pre_publish_clone_fail),
-    TEST_ENTRY(test_sched_fork_pick_cpu_files_dup_and_prepare_failures),
-    TEST_ENTRY(test_sched_fork_locked_reject_calls_discard_and_unpins_once),
-TEST_LIST_END
+HOST_CASE(sched_fork, test_sched_fork_success_native_and_linux_abi, NULL, test_sched_fork_success_native_and_linux_abi, NULL);
+HOST_CASE(sched_fork, test_sched_fork_validate_and_pre_publish_clone_fail, NULL, test_sched_fork_validate_and_pre_publish_clone_fail, NULL);
+HOST_CASE(sched_fork, test_sched_fork_pick_cpu_files_dup_and_prepare_failures, NULL, test_sched_fork_pick_cpu_files_dup_and_prepare_failures, NULL);
+HOST_CASE(sched_fork, test_sched_fork_locked_reject_calls_discard_and_unpins_once, NULL, test_sched_fork_locked_reject_calls_discard_and_unpins_once, NULL);
 
-int main(void)
-{
-    TEST_SUITE("sched_fork");
-    RUN_ALL_TESTS();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

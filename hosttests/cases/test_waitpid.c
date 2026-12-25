@@ -939,25 +939,20 @@ void sched_yield_current(void) {}
 int sched_tgkill(int tgid, int tid, int sig)
 { (void)tgid; (void)tid; (void)sig; return -ENOSYS; }
 
-int main(void)
-{
-    test_waitpid_reap_specific_and_any();
-    test_waitpid_null_status();
-    test_waitpid_wnohang_and_on_cpu_guard();
-    test_waitpid_blocking_wakeup_and_eintr_retry();
-    test_waitpid_echild_cases();
-    test_waitpid_bad_status_preserves_zombie_and_rejects_without_children();
-    test_waitpid_late_copy_fault_still_frees_once();
-    test_waitpid_any_child_skips_on_cpu_zombie_for_ready_sibling();
-    test_waitpid_eintr_rescan_reaps_newly_ready_child();
-    test_waitpid_idle_filtering_and_blocking_einval();
-    test_wait4_fills_rusage_from_child_ticks();
-    test_wait4_null_rusage_skips_copy();
-    test_wait4_bad_rusage_pointer_preserves_zombie();
-    test_sys_native_exec();
-    test_sys_native_signal_syscalls();
-    printf("\n%s: %d total, %d passed, %d failed\n",
-           "test_waitpid",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(waitpid, test_waitpid_reap_specific_and_any, NULL, test_waitpid_reap_specific_and_any, NULL);
+HOST_CASE(waitpid, test_waitpid_null_status, NULL, test_waitpid_null_status, NULL);
+HOST_CASE(waitpid, test_waitpid_wnohang_and_on_cpu_guard, NULL, test_waitpid_wnohang_and_on_cpu_guard, NULL);
+HOST_CASE(waitpid, test_waitpid_blocking_wakeup_and_eintr_retry, NULL, test_waitpid_blocking_wakeup_and_eintr_retry, NULL);
+HOST_CASE(waitpid, test_waitpid_echild_cases, NULL, test_waitpid_echild_cases, NULL);
+HOST_CASE(waitpid, test_waitpid_bad_status_preserves_zombie_and_rejects_without_children, NULL, test_waitpid_bad_status_preserves_zombie_and_rejects_without_children, NULL);
+HOST_CASE(waitpid, test_waitpid_late_copy_fault_still_frees_once, NULL, test_waitpid_late_copy_fault_still_frees_once, NULL);
+HOST_CASE(waitpid, test_waitpid_any_child_skips_on_cpu_zombie_for_ready_sibling, NULL, test_waitpid_any_child_skips_on_cpu_zombie_for_ready_sibling, NULL);
+HOST_CASE(waitpid, test_waitpid_eintr_rescan_reaps_newly_ready_child, NULL, test_waitpid_eintr_rescan_reaps_newly_ready_child, NULL);
+HOST_CASE(waitpid, test_waitpid_idle_filtering_and_blocking_einval, NULL, test_waitpid_idle_filtering_and_blocking_einval, NULL);
+HOST_CASE(waitpid, test_wait4_fills_rusage_from_child_ticks, NULL, test_wait4_fills_rusage_from_child_ticks, NULL);
+HOST_CASE(waitpid, test_wait4_null_rusage_skips_copy, NULL, test_wait4_null_rusage_skips_copy, NULL);
+HOST_CASE(waitpid, test_wait4_bad_rusage_pointer_preserves_zombie, NULL, test_wait4_bad_rusage_pointer_preserves_zombie, NULL);
+HOST_CASE(waitpid, test_sys_native_exec, NULL, test_sys_native_exec, NULL);
+HOST_CASE(waitpid, test_sys_native_signal_syscalls, NULL, test_sys_native_signal_syscalls, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

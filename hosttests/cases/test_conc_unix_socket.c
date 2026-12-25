@@ -286,9 +286,7 @@ static void test_unix_named_bind_connect_accept_random(void)
     assert_eq(det_sched_last_runs(), 40);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_unix_socketpair_send_recv_close_dfs),
-    TEST_ENTRY(test_unix_named_bind_connect_accept_random),
-TEST_LIST_END
+HOST_CASE(conc_unix_socket, test_unix_socketpair_send_recv_close_dfs, NULL, test_unix_socketpair_send_recv_close_dfs, NULL);
+HOST_CASE(conc_unix_socket, test_unix_named_bind_connect_accept_random, NULL, test_unix_named_bind_connect_accept_random, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

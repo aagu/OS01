@@ -185,15 +185,9 @@ static void test_aarch64_aslr_strong_randomizes_both(void)
     assert_true(unique_interp >= 7);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_aarch64_aslr_derive_bounds),
-    TEST_ENTRY(test_aarch64_aslr_null_rejected),
-    TEST_ENTRY(test_aarch64_aslr_fail_closed_without_strong),
-    TEST_ENTRY(test_aarch64_aslr_strong_randomizes_both),
-TEST_LIST_END
+HOST_CASE(aarch64_aslr, test_aarch64_aslr_derive_bounds, NULL, test_aarch64_aslr_derive_bounds, NULL);
+HOST_CASE(aarch64_aslr, test_aarch64_aslr_null_rejected, NULL, test_aarch64_aslr_null_rejected, NULL);
+HOST_CASE(aarch64_aslr, test_aarch64_aslr_fail_closed_without_strong, NULL, test_aarch64_aslr_fail_closed_without_strong, NULL);
+HOST_CASE(aarch64_aslr, test_aarch64_aslr_strong_randomizes_both, NULL, test_aarch64_aslr_strong_randomizes_both, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return (__test_stats.failed == 0) ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

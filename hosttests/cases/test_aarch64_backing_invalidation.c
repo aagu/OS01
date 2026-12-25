@@ -179,15 +179,14 @@ TEST_FUNC(test_remote_maps_edit_active_retains_retired_page)
     assert_true(user_vm_test_free_count() > frees_before);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_remote_task_mm_without_auth_retains_retired_page),
-    TEST_ENTRY(test_remote_maps_edit_active_retains_retired_page),
-TEST_LIST_END
+HOST_CASE(aarch64_backing_invalidation, test_remote_task_mm_without_auth_retains_retired_page, NULL, test_remote_task_mm_without_auth_retains_retired_page, NULL);
+HOST_CASE(aarch64_backing_invalidation, test_remote_maps_edit_active_retains_retired_page, NULL, test_remote_maps_edit_active_retains_retired_page, NULL);
 
-int main(void)
+__attribute__((constructor))
+static void aarch64_backing_invalidation_host_init(void)
 {
     if (aarch64_user_vm_percpu_init(TEST_MAX_CPUS) != 0)
-        return 2;
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+        abort();
 }
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

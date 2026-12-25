@@ -706,26 +706,30 @@ TEST_FUNC(test_writer_writes_scattered_pages_and_validates_leaves)
     assert_eq(0, pool_used_count());
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_install_commits_full_resident_stack),
-    TEST_ENTRY(test_install_rejects_conflicts_untouched),
-    TEST_ENTRY(test_slot_walker_rejects_broken_ancestors),
-    TEST_ENTRY(test_install_failure_returns_each_page_once),
-    TEST_ENTRY(test_writer_writes_scattered_pages_and_validates_leaves),
-TEST_LIST_END
+HOST_CASE(x86_user_stack, test_install_commits_full_resident_stack, NULL, test_install_commits_full_resident_stack, NULL);
+HOST_CASE(x86_user_stack, test_install_rejects_conflicts_untouched, NULL, test_install_rejects_conflicts_untouched, NULL);
+HOST_CASE(x86_user_stack, test_slot_walker_rejects_broken_ancestors, NULL, test_slot_walker_rejects_broken_ancestors, NULL);
+HOST_CASE(x86_user_stack, test_install_failure_returns_each_page_once, NULL, test_install_failure_returns_each_page_once, NULL);
+HOST_CASE(x86_user_stack, test_writer_writes_scattered_pages_and_validates_leaves, NULL, test_writer_writes_scattered_pages_and_validates_leaves, NULL);
 
-int main(void)
+__attribute__((constructor))
+static void x86_user_stack_host_init(void)
 {
     for (int i = 0; i < POOL_PAGES; i++) {
         void *p = NULL;
         if (posix_memalign(&p, PAGE_BYTES, PAGE_BYTES) != 0 || !p) {
             printf("  [FAIL] pool allocation %d\n", i);
-            return 1;
+            abort();
         }
         g_pool[i] = (uint8_t *)p;
     }
-    RUN_ALL_TESTS();
+}
+
+__attribute__((destructor))
+static void x86_user_stack_host_fini(void)
+{
     for (int i = 0; i < POOL_PAGES; i++)
         free(g_pool[i]);
-    return (__test_stats.failed == 0) ? 0 : 1;
 }
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

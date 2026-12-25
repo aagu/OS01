@@ -299,12 +299,10 @@ TEST_FUNC(test_timing_resolution_change_resets_window)
     gui_platform_destroy(p);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_timing_null_guards),
-    TEST_ENTRY(test_timing_idle_and_eagain_backoff_ignored),
-    TEST_ENTRY(test_timing_stage_breakdown_offscreen_and_onscreen),
-    TEST_ENTRY(test_timing_rolling_window_and_percentiles),
-    TEST_ENTRY(test_timing_resolution_change_resets_window),
-TEST_LIST_END
+HOST_CASE(gui_timing, test_timing_null_guards, NULL, test_timing_null_guards, NULL);
+HOST_CASE(gui_timing, test_timing_idle_and_eagain_backoff_ignored, NULL, test_timing_idle_and_eagain_backoff_ignored, NULL);
+HOST_CASE(gui_timing, test_timing_stage_breakdown_offscreen_and_onscreen, NULL, test_timing_stage_breakdown_offscreen_and_onscreen, NULL);
+HOST_CASE(gui_timing, test_timing_rolling_window_and_percentiles, NULL, test_timing_rolling_window_and_percentiles, NULL);
+HOST_CASE(gui_timing, test_timing_resolution_change_resets_window, NULL, test_timing_resolution_change_resets_window, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

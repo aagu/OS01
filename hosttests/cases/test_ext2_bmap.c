@@ -447,17 +447,11 @@ TEST_FUNC(test_ext2_write_builds_double_indirect_chain) {
     s_node.fs_data = (void *)(uintptr_t)FILE_INO;
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_ext2_direct_block_mapping),
-    TEST_ENTRY(test_ext2_single_indirect_block_mapping),
-    TEST_ENTRY(test_ext2_double_indirect_block_mapping),
-    TEST_ENTRY(test_ext2_indirect_boundary_read),
-    TEST_ENTRY(test_ext2_tail_of_double_indirect_file),
-    TEST_ENTRY(test_ext2_write_builds_double_indirect_chain),
-TEST_LIST_END
+HOST_CASE(ext2_bmap, test_ext2_direct_block_mapping, NULL, test_ext2_direct_block_mapping, NULL);
+HOST_CASE(ext2_bmap, test_ext2_single_indirect_block_mapping, NULL, test_ext2_single_indirect_block_mapping, NULL);
+HOST_CASE(ext2_bmap, test_ext2_double_indirect_block_mapping, NULL, test_ext2_double_indirect_block_mapping, NULL);
+HOST_CASE(ext2_bmap, test_ext2_indirect_boundary_read, NULL, test_ext2_indirect_boundary_read, NULL);
+HOST_CASE(ext2_bmap, test_ext2_tail_of_double_indirect_file, NULL, test_ext2_tail_of_double_indirect_file, NULL);
+HOST_CASE(ext2_bmap, test_ext2_write_builds_double_indirect_chain, NULL, test_ext2_write_builds_double_indirect_chain, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

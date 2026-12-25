@@ -549,17 +549,15 @@ static void test_devres_mmio_map_lifo_and_early_unmap(void)
     assert_sandbox_clean();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_devm_kmalloc_kzalloc_lifo),
-    TEST_ENTRY(test_devm_kfree_early_and_invalid),
-    TEST_ENTRY(test_devm_action_lifo_and_remove),
-    TEST_ENTRY(test_devm_action_or_reset_oom),
-    TEST_ENTRY(test_probe_failure_auto_rollback),
-    TEST_ENTRY(test_reentrant_release_callback),
-    TEST_ENTRY(test_hot_unplug_subtree_devres),
-    TEST_ENTRY(test_lockdep_active_and_irq_safe),
-    TEST_ENTRY(test_devres_quarantine_retain_ptr_and_action),
-    TEST_ENTRY(test_devres_mmio_map_lifo_and_early_unmap),
-TEST_LIST_END
+HOST_CASE(devres, test_devm_kmalloc_kzalloc_lifo, NULL, test_devm_kmalloc_kzalloc_lifo, NULL);
+HOST_CASE(devres, test_devm_kfree_early_and_invalid, NULL, test_devm_kfree_early_and_invalid, NULL);
+HOST_CASE(devres, test_devm_action_lifo_and_remove, NULL, test_devm_action_lifo_and_remove, NULL);
+HOST_CASE(devres, test_devm_action_or_reset_oom, NULL, test_devm_action_or_reset_oom, NULL);
+HOST_CASE(devres, test_probe_failure_auto_rollback, NULL, test_probe_failure_auto_rollback, NULL);
+HOST_CASE(devres, test_reentrant_release_callback, NULL, test_reentrant_release_callback, NULL);
+HOST_CASE(devres, test_hot_unplug_subtree_devres, NULL, test_hot_unplug_subtree_devres, NULL);
+HOST_CASE(devres, test_lockdep_active_and_irq_safe, NULL, test_lockdep_active_and_irq_safe, NULL);
+HOST_CASE(devres, test_devres_quarantine_retain_ptr_and_action, NULL, test_devres_quarantine_retain_ptr_and_action, NULL);
+HOST_CASE(devres, test_devres_mmio_map_lifo_and_early_unmap, NULL, test_devres_mmio_map_lifo_and_early_unmap, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

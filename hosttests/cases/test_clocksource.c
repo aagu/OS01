@@ -291,16 +291,11 @@ static void suite_aarch64_integration(void)
 }
 
 /* ────────────────────────────────────────────────────────────── */
-int main(void)
-{
-    suite_compute_mult_shift();
-    suite_clocksource_init();
-    suite_clocksource_read_ns();
-    suite_clocksource_read_ns_inactive();
-    suite_freq_zero_fallback();
-    suite_aarch64_integration();
+HOST_CASE(clocksource, suite_compute_mult_shift, NULL, suite_compute_mult_shift, NULL);
+HOST_CASE(clocksource, suite_clocksource_init, NULL, suite_clocksource_init, NULL);
+HOST_CASE(clocksource, suite_clocksource_read_ns, NULL, suite_clocksource_read_ns, NULL);
+HOST_CASE(clocksource, suite_clocksource_read_ns_inactive, NULL, suite_clocksource_read_ns_inactive, NULL);
+HOST_CASE(clocksource, suite_freq_zero_fallback, NULL, suite_freq_zero_fallback, NULL);
+HOST_CASE(clocksource, suite_aarch64_integration, NULL, suite_aarch64_integration, NULL);
 
-    printf("\n%s: %d total, %d passed, %d failed\n", "test_clocksource",
-             __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

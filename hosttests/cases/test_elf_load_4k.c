@@ -2981,71 +2981,66 @@ TEST_FUNC(test_tls_missing_source_leaf)
     teardown_fixture();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_load_single_4k_text),
-    TEST_ENTRY(test_load_across_4k_boundary),
-    TEST_ENTRY(test_load_across_2m_boundary),
-    TEST_ENTRY(test_load_bss_preserves_zero),
-    TEST_ENTRY(test_load_adjacent_segments_share_page_rw_first),
-    TEST_ENTRY(test_load_sparse_hole_no_pte),
-    TEST_ENTRY(test_load_no_page_huge_leaf),
-    TEST_ENTRY(test_load_rollback_on_alloc_failure),
-    TEST_ENTRY(test_load_rollback_on_read_failure),
-    TEST_ENTRY(test_load_rollback_on_map_failure),
-    TEST_ENTRY(test_elf_overcap_releases_every_leaf_once),
-    TEST_ENTRY(test_load_shared_page_no_double_alloc),
-    TEST_ENTRY(test_load_incompatible_shared_rejected),
-    TEST_ENTRY(test_load_rejects_zero_pt_loads),
-    TEST_ENTRY(test_load_mm_code_bounds_from_layout),
-    TEST_ENTRY(test_load_multi_page_with_bss),
-    TEST_ENTRY(test_load_shared_page_exec_after_rw_rejected),
-    TEST_ENTRY(test_load_writable_leaf_is_nx),
-    TEST_ENTRY(test_load_rodata_leaf_ro_nx),
-    TEST_ENTRY(test_load_rwx_segment_stays_executable),
-    TEST_ENTRY(test_detect_abi_native),
-    TEST_ENTRY(test_detect_abi_linux_note),
-    TEST_ENTRY(test_detect_abi_other_note),
-    TEST_ENTRY(test_detect_abi_interp_ignored),
-    TEST_ENTRY(test_pie_load_bias_and_permissions),
-    TEST_ENTRY(test_pie_rela_and_bss),
-    TEST_ENTRY(test_pie_reject_before_mapping),
-    TEST_ENTRY(test_pie_failure_unwinds),
-    TEST_ENTRY(test_pie_phdr_snapshot),
-    TEST_ENTRY(test_pie_interp_accepted_and_published),
-    TEST_ENTRY(test_pie_interp_collision_resamples),
-    TEST_ENTRY(test_pie_interp_collision_exhausted),
-    TEST_ENTRY(test_pie_interp_missing_file_enoent),
-    TEST_ENTRY(test_pie_interp_bad_path_rejected),
-    TEST_ENTRY(test_etexec_interp_rejected),
-    TEST_ENTRY(test_pie_interp_rejects_etexec_interpreter),
-    TEST_ENTRY(test_pie_interp_rejects_nested_interp),
-    TEST_ENTRY(test_pie_interp_rejects_tls_interpreter),
-    TEST_ENTRY(test_pie_interp_accepts_needed_jmprel),
-    TEST_ENTRY(test_pie_interp_relative_applied_symbolic_skipped),
-    TEST_ENTRY(test_pie_interp_relacount_prefix_ok),
-    TEST_ENTRY(test_pie_interp_relacount_prefix_broken),
-    TEST_ENTRY(test_pie_interp_symbolic_addend_rejected),
-    TEST_ENTRY(test_pie_interp_relative_forbidden_target),
-    TEST_ENTRY(test_pie_interp_dyn_tables_in_rw_rejected),
-    TEST_ENTRY(test_pie_interp_jmprel_triggers_position_rule),
-    TEST_ENTRY(test_pie_interp_needed_rejected_without_interp),
-    TEST_ENTRY(test_exec_interp_abi_gate_truth_table),
-    TEST_ENTRY(test_tls_etexec_variant_ii),
-    TEST_ENTRY(test_tls_align_zero_and_one),
-    TEST_ENTRY(test_tls_pure_tbss_tinygo_shape),
-    TEST_ENTRY(test_tls_template_cross_page),
-    TEST_ENTRY(test_tls_64k_span_boundary),
-    TEST_ENTRY(test_tls_rejects_malformed),
-    TEST_ENTRY(test_tls_rejects_file_template),
-    TEST_ENTRY(test_tls_rejects_etexec_interp_dynamic),
-    TEST_ENTRY(test_tls_pie_relative_template),
-    TEST_ENTRY(test_tls_absent_fs_base_zero),
-    TEST_ENTRY(test_tls_rollback_injections),
-    TEST_ENTRY(test_tls_target_collisions),
-    TEST_ENTRY(test_tls_missing_source_leaf),
-TEST_LIST_END
+HOST_CASE(elf_load_4k, test_load_single_4k_text, NULL, test_load_single_4k_text, NULL);
+HOST_CASE(elf_load_4k, test_load_across_4k_boundary, NULL, test_load_across_4k_boundary, NULL);
+HOST_CASE(elf_load_4k, test_load_across_2m_boundary, NULL, test_load_across_2m_boundary, NULL);
+HOST_CASE(elf_load_4k, test_load_bss_preserves_zero, NULL, test_load_bss_preserves_zero, NULL);
+HOST_CASE(elf_load_4k, test_load_adjacent_segments_share_page_rw_first, NULL, test_load_adjacent_segments_share_page_rw_first, NULL);
+HOST_CASE(elf_load_4k, test_load_sparse_hole_no_pte, NULL, test_load_sparse_hole_no_pte, NULL);
+HOST_CASE(elf_load_4k, test_load_no_page_huge_leaf, NULL, test_load_no_page_huge_leaf, NULL);
+HOST_CASE(elf_load_4k, test_load_rollback_on_alloc_failure, NULL, test_load_rollback_on_alloc_failure, NULL);
+HOST_CASE(elf_load_4k, test_load_rollback_on_read_failure, NULL, test_load_rollback_on_read_failure, NULL);
+HOST_CASE(elf_load_4k, test_load_rollback_on_map_failure, NULL, test_load_rollback_on_map_failure, NULL);
+HOST_CASE(elf_load_4k, test_elf_overcap_releases_every_leaf_once, NULL, test_elf_overcap_releases_every_leaf_once, NULL);
+HOST_CASE(elf_load_4k, test_load_shared_page_no_double_alloc, NULL, test_load_shared_page_no_double_alloc, NULL);
+HOST_CASE(elf_load_4k, test_load_incompatible_shared_rejected, NULL, test_load_incompatible_shared_rejected, NULL);
+HOST_CASE(elf_load_4k, test_load_rejects_zero_pt_loads, NULL, test_load_rejects_zero_pt_loads, NULL);
+HOST_CASE(elf_load_4k, test_load_mm_code_bounds_from_layout, NULL, test_load_mm_code_bounds_from_layout, NULL);
+HOST_CASE(elf_load_4k, test_load_multi_page_with_bss, NULL, test_load_multi_page_with_bss, NULL);
+HOST_CASE(elf_load_4k, test_load_shared_page_exec_after_rw_rejected, NULL, test_load_shared_page_exec_after_rw_rejected, NULL);
+HOST_CASE(elf_load_4k, test_load_writable_leaf_is_nx, NULL, test_load_writable_leaf_is_nx, NULL);
+HOST_CASE(elf_load_4k, test_load_rodata_leaf_ro_nx, NULL, test_load_rodata_leaf_ro_nx, NULL);
+HOST_CASE(elf_load_4k, test_load_rwx_segment_stays_executable, NULL, test_load_rwx_segment_stays_executable, NULL);
+HOST_CASE(elf_load_4k, test_detect_abi_native, NULL, test_detect_abi_native, NULL);
+HOST_CASE(elf_load_4k, test_detect_abi_linux_note, NULL, test_detect_abi_linux_note, NULL);
+HOST_CASE(elf_load_4k, test_detect_abi_other_note, NULL, test_detect_abi_other_note, NULL);
+HOST_CASE(elf_load_4k, test_detect_abi_interp_ignored, NULL, test_detect_abi_interp_ignored, NULL);
+HOST_CASE(elf_load_4k, test_pie_load_bias_and_permissions, NULL, test_pie_load_bias_and_permissions, NULL);
+HOST_CASE(elf_load_4k, test_pie_rela_and_bss, NULL, test_pie_rela_and_bss, NULL);
+HOST_CASE(elf_load_4k, test_pie_reject_before_mapping, NULL, test_pie_reject_before_mapping, NULL);
+HOST_CASE(elf_load_4k, test_pie_failure_unwinds, NULL, test_pie_failure_unwinds, NULL);
+HOST_CASE(elf_load_4k, test_pie_phdr_snapshot, NULL, test_pie_phdr_snapshot, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_accepted_and_published, NULL, test_pie_interp_accepted_and_published, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_collision_resamples, NULL, test_pie_interp_collision_resamples, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_collision_exhausted, NULL, test_pie_interp_collision_exhausted, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_missing_file_enoent, NULL, test_pie_interp_missing_file_enoent, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_bad_path_rejected, NULL, test_pie_interp_bad_path_rejected, NULL);
+HOST_CASE(elf_load_4k, test_etexec_interp_rejected, NULL, test_etexec_interp_rejected, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_rejects_etexec_interpreter, NULL, test_pie_interp_rejects_etexec_interpreter, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_rejects_nested_interp, NULL, test_pie_interp_rejects_nested_interp, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_rejects_tls_interpreter, NULL, test_pie_interp_rejects_tls_interpreter, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_accepts_needed_jmprel, NULL, test_pie_interp_accepts_needed_jmprel, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_relative_applied_symbolic_skipped, NULL, test_pie_interp_relative_applied_symbolic_skipped, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_relacount_prefix_ok, NULL, test_pie_interp_relacount_prefix_ok, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_relacount_prefix_broken, NULL, test_pie_interp_relacount_prefix_broken, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_symbolic_addend_rejected, NULL, test_pie_interp_symbolic_addend_rejected, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_relative_forbidden_target, NULL, test_pie_interp_relative_forbidden_target, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_dyn_tables_in_rw_rejected, NULL, test_pie_interp_dyn_tables_in_rw_rejected, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_jmprel_triggers_position_rule, NULL, test_pie_interp_jmprel_triggers_position_rule, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_needed_rejected_without_interp, NULL, test_pie_interp_needed_rejected_without_interp, NULL);
+HOST_CASE(elf_load_4k, test_exec_interp_abi_gate_truth_table, NULL, test_exec_interp_abi_gate_truth_table, NULL);
+HOST_CASE(elf_load_4k, test_tls_etexec_variant_ii, NULL, test_tls_etexec_variant_ii, NULL);
+HOST_CASE(elf_load_4k, test_tls_align_zero_and_one, NULL, test_tls_align_zero_and_one, NULL);
+HOST_CASE(elf_load_4k, test_tls_pure_tbss_tinygo_shape, NULL, test_tls_pure_tbss_tinygo_shape, NULL);
+HOST_CASE(elf_load_4k, test_tls_template_cross_page, NULL, test_tls_template_cross_page, NULL);
+HOST_CASE(elf_load_4k, test_tls_64k_span_boundary, NULL, test_tls_64k_span_boundary, NULL);
+HOST_CASE(elf_load_4k, test_tls_rejects_malformed, NULL, test_tls_rejects_malformed, NULL);
+HOST_CASE(elf_load_4k, test_tls_rejects_file_template, NULL, test_tls_rejects_file_template, NULL);
+HOST_CASE(elf_load_4k, test_tls_rejects_etexec_interp_dynamic, NULL, test_tls_rejects_etexec_interp_dynamic, NULL);
+HOST_CASE(elf_load_4k, test_tls_pie_relative_template, NULL, test_tls_pie_relative_template, NULL);
+HOST_CASE(elf_load_4k, test_tls_absent_fs_base_zero, NULL, test_tls_absent_fs_base_zero, NULL);
+HOST_CASE(elf_load_4k, test_tls_rollback_injections, NULL, test_tls_rollback_injections, NULL);
+HOST_CASE(elf_load_4k, test_tls_target_collisions, NULL, test_tls_target_collisions, NULL);
+HOST_CASE(elf_load_4k, test_tls_missing_source_leaf, NULL, test_tls_missing_source_leaf, NULL);
 
-int main(void) {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

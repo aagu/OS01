@@ -83,12 +83,6 @@ static char *slurp_file(const char *relpath)
     return buf;
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-4 test_boot_contract_softirq");
+HOST_CASE(boot_contract_softirq, test_softirq_wipe_reproduction, NULL, test_softirq_wipe_reproduction, NULL);
 
-    test_softirq_wipe_reproduction();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

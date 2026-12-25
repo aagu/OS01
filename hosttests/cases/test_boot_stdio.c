@@ -230,17 +230,11 @@ static void test_success_path(void)
     assert_eq(0, mock_tty_node_refs);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-3 test_boot_stdio");
+HOST_CASE(boot_stdio, test_preconditions, NULL, test_preconditions, NULL);
+HOST_CASE(boot_stdio, test_files_alloc_fail, NULL, test_files_alloc_fail, NULL);
+HOST_CASE(boot_stdio, test_vfs_lookup_fail, NULL, test_vfs_lookup_fail, NULL);
+HOST_CASE(boot_stdio, test_file_alloc_failures, NULL, test_file_alloc_failures, NULL);
+HOST_CASE(boot_stdio, test_fd_limit_failures, NULL, test_fd_limit_failures, NULL);
+HOST_CASE(boot_stdio, test_success_path, NULL, test_success_path, NULL);
 
-    test_preconditions();
-    test_files_alloc_fail();
-    test_vfs_lookup_fail();
-    test_file_alloc_failures();
-    test_fd_limit_failures();
-    test_success_path();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

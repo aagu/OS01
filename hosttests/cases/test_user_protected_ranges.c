@@ -980,30 +980,24 @@ static void test_device_fixed_table_oom_preserves_owner(void)
 
 /* ── Test list ──────────────────────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY_EX(test_predicate_elf_envelope, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_predicate_heap_reserve, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_predicate_guard_page, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_predicate_user_stack, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_active_leaf_release_order, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_borrowed_leaf_never_released, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_predicate_degenerate_inputs, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_mmap_fixed_rejects_protected_ranges, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_mmap_fixed_partial_overlap_preserves_mapping, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_mmap_fixed_partial_overlap_managed_stack_top, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_mmap_fixed_partial_overlap_managed_guard_straddle, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_mmap_auto_and_hint_avoid_reserve, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_mmap_overflow_and_above_limit_no_mutation, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_munmap_rejects_protected_ranges, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_mprotect_rejects_protected_ranges, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_device_mmap_rejects_protected_ranges_before_callback, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_borrowed_only_batch_syncs_and_late_puts, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_partial_2m_rejected_and_stash_lifecycle, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_device_fixed_table_oom_preserves_owner, mock_reset_all, NULL),
-TEST_LIST_END
+HOST_CASE(user_protected_ranges, test_predicate_elf_envelope, mock_reset_all, test_predicate_elf_envelope, NULL);
+HOST_CASE(user_protected_ranges, test_predicate_heap_reserve, mock_reset_all, test_predicate_heap_reserve, NULL);
+HOST_CASE(user_protected_ranges, test_predicate_guard_page, mock_reset_all, test_predicate_guard_page, NULL);
+HOST_CASE(user_protected_ranges, test_predicate_user_stack, mock_reset_all, test_predicate_user_stack, NULL);
+HOST_CASE(user_protected_ranges, test_active_leaf_release_order, mock_reset_all, test_active_leaf_release_order, NULL);
+HOST_CASE(user_protected_ranges, test_borrowed_leaf_never_released, mock_reset_all, test_borrowed_leaf_never_released, NULL);
+HOST_CASE(user_protected_ranges, test_predicate_degenerate_inputs, mock_reset_all, test_predicate_degenerate_inputs, NULL);
+HOST_CASE(user_protected_ranges, test_mmap_fixed_rejects_protected_ranges, mock_reset_all, test_mmap_fixed_rejects_protected_ranges, NULL);
+HOST_CASE(user_protected_ranges, test_mmap_fixed_partial_overlap_preserves_mapping, mock_reset_all, test_mmap_fixed_partial_overlap_preserves_mapping, NULL);
+HOST_CASE(user_protected_ranges, test_mmap_fixed_partial_overlap_managed_stack_top, mock_reset_all, test_mmap_fixed_partial_overlap_managed_stack_top, NULL);
+HOST_CASE(user_protected_ranges, test_mmap_fixed_partial_overlap_managed_guard_straddle, mock_reset_all, test_mmap_fixed_partial_overlap_managed_guard_straddle, NULL);
+HOST_CASE(user_protected_ranges, test_mmap_auto_and_hint_avoid_reserve, mock_reset_all, test_mmap_auto_and_hint_avoid_reserve, NULL);
+HOST_CASE(user_protected_ranges, test_mmap_overflow_and_above_limit_no_mutation, mock_reset_all, test_mmap_overflow_and_above_limit_no_mutation, NULL);
+HOST_CASE(user_protected_ranges, test_munmap_rejects_protected_ranges, mock_reset_all, test_munmap_rejects_protected_ranges, NULL);
+HOST_CASE(user_protected_ranges, test_mprotect_rejects_protected_ranges, mock_reset_all, test_mprotect_rejects_protected_ranges, NULL);
+HOST_CASE(user_protected_ranges, test_device_mmap_rejects_protected_ranges_before_callback, mock_reset_all, test_device_mmap_rejects_protected_ranges_before_callback, NULL);
+HOST_CASE(user_protected_ranges, test_borrowed_only_batch_syncs_and_late_puts, mock_reset_all, test_borrowed_only_batch_syncs_and_late_puts, NULL);
+HOST_CASE(user_protected_ranges, test_partial_2m_rejected_and_stash_lifecycle, mock_reset_all, test_partial_2m_rejected_and_stash_lifecycle, NULL);
+HOST_CASE(user_protected_ranges, test_device_fixed_table_oom_preserves_owner, mock_reset_all, test_device_fixed_table_oom_preserves_owner, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -1166,26 +1166,20 @@ TEST_FUNC(shared_irq_chain_dispatch_and_exact_unregister)
     assert_eq(1, unregister_irq(10));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(sparse_ranges_are_bounded),
-    TEST_ENTRY(range_validation_rejections),
-    TEST_ENTRY(kmalloc_failure_preserves_old_registry),
-    TEST_ENTRY(pic_static_early_storage),
-    TEST_ENTRY(active_handler_refuses_reset),
-    TEST_ENTRY(registration_validation_and_lifecycle),
-    TEST_ENTRY(controller_install_failure_rolls_back),
-    TEST_ENTRY(x86_irq_routes_allocation_and_vector_bounds),
-    TEST_ENTRY(iso_single_conversion_and_pin_tracking),
-    TEST_ENTRY(apic_failure_stops_dependent_phases),
-    TEST_ENTRY(message_and_gsi16_are_independent),
-    TEST_ENTRY(message_slot_late_delivery),
-    TEST_ENTRY(x86_msi_domain_and_eoi_contract),
-    TEST_ENTRY(max_gsi_64_capacity_and_high_gsi_registration),
-    TEST_ENTRY(shared_irq_chain_dispatch_and_exact_unregister),
-TEST_LIST_END
+HOST_CASE(irq_capacity, sparse_ranges_are_bounded, NULL, sparse_ranges_are_bounded, NULL);
+HOST_CASE(irq_capacity, range_validation_rejections, NULL, range_validation_rejections, NULL);
+HOST_CASE(irq_capacity, kmalloc_failure_preserves_old_registry, NULL, kmalloc_failure_preserves_old_registry, NULL);
+HOST_CASE(irq_capacity, pic_static_early_storage, NULL, pic_static_early_storage, NULL);
+HOST_CASE(irq_capacity, active_handler_refuses_reset, NULL, active_handler_refuses_reset, NULL);
+HOST_CASE(irq_capacity, registration_validation_and_lifecycle, NULL, registration_validation_and_lifecycle, NULL);
+HOST_CASE(irq_capacity, controller_install_failure_rolls_back, NULL, controller_install_failure_rolls_back, NULL);
+HOST_CASE(irq_capacity, x86_irq_routes_allocation_and_vector_bounds, NULL, x86_irq_routes_allocation_and_vector_bounds, NULL);
+HOST_CASE(irq_capacity, iso_single_conversion_and_pin_tracking, NULL, iso_single_conversion_and_pin_tracking, NULL);
+HOST_CASE(irq_capacity, apic_failure_stops_dependent_phases, NULL, apic_failure_stops_dependent_phases, NULL);
+HOST_CASE(irq_capacity, message_and_gsi16_are_independent, NULL, message_and_gsi16_are_independent, NULL);
+HOST_CASE(irq_capacity, message_slot_late_delivery, NULL, message_slot_late_delivery, NULL);
+HOST_CASE(irq_capacity, x86_msi_domain_and_eoi_contract, NULL, x86_msi_domain_and_eoi_contract, NULL);
+HOST_CASE(irq_capacity, max_gsi_64_capacity_and_high_gsi_registration, NULL, max_gsi_64_capacity_and_high_gsi_registration, NULL);
+HOST_CASE(irq_capacity, shared_irq_chain_dispatch_and_exact_unregister, NULL, shared_irq_chain_dispatch_and_exact_unregister, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

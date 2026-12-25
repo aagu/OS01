@@ -546,17 +546,11 @@ static void io_error_terminates(void)
     leave_work_dir();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(fire_use_roundtrip),
-    TEST_ENTRY(letter_rebind_roundtrip),
-    TEST_ENTRY(config_numeric_string_roundtrip),
-    TEST_ENTRY(bad_line_keeps_default),
-    TEST_ENTRY(overlong_line_progress),
-    TEST_ENTRY(io_error_terminates),
-TEST_LIST_END
+HOST_CASE(doom_config, fire_use_roundtrip, NULL, fire_use_roundtrip, NULL);
+HOST_CASE(doom_config, letter_rebind_roundtrip, NULL, letter_rebind_roundtrip, NULL);
+HOST_CASE(doom_config, config_numeric_string_roundtrip, NULL, config_numeric_string_roundtrip, NULL);
+HOST_CASE(doom_config, bad_line_keeps_default, NULL, bad_line_keeps_default, NULL);
+HOST_CASE(doom_config, overlong_line_progress, NULL, overlong_line_progress, NULL);
+HOST_CASE(doom_config, io_error_terminates, NULL, io_error_terminates, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

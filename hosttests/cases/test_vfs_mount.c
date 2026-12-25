@@ -261,13 +261,10 @@ static void test_umount_post_unplug_drops_bcache(void)
     assert_eq(1, s_bcache_drop_calls);
 }
 
-int main(void)
-{
-    test_mount_umount_clean();
-    test_umount_ebusy_open_node_and_submount();
-    test_mount_rdonly_enforced();
-    test_umount_force_stale_eio_and_deferred_destroy();
-    test_umount_post_unplug_drops_bcache();
-    TEST_RESULTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(vfs_mount, test_mount_umount_clean, NULL, test_mount_umount_clean, NULL);
+HOST_CASE(vfs_mount, test_umount_ebusy_open_node_and_submount, NULL, test_umount_ebusy_open_node_and_submount, NULL);
+HOST_CASE(vfs_mount, test_mount_rdonly_enforced, NULL, test_mount_rdonly_enforced, NULL);
+HOST_CASE(vfs_mount, test_umount_force_stale_eio_and_deferred_destroy, NULL, test_umount_force_stale_eio_and_deferred_destroy, NULL);
+HOST_CASE(vfs_mount, test_umount_post_unplug_drops_bcache, NULL, test_umount_post_unplug_drops_bcache, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

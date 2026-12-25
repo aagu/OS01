@@ -1482,62 +1482,53 @@ TEST_FUNC(test_backend_walk_4k_gates_and_4bit_protnone_roundtrip)
     vmm_test_pmm_reset();
 }
 
-TEST_LIST_BEGIN    TEST_ENTRY(test_backend_4k_kernel_rw_normal),
-    TEST_ENTRY(test_backend_4k_kernel_ro_normal),
-    TEST_ENTRY(test_backend_4k_user_rw_normal),
-    TEST_ENTRY(test_backend_4k_user_ro_normal),
-    TEST_ENTRY(test_backend_4k_kernel_device),
-    TEST_ENTRY(test_backend_4k_user_device),
-    TEST_ENTRY(test_backend_2m_kernel_rw_normal),
-    TEST_ENTRY(test_backend_2m_kernel_ro_normal),
-    TEST_ENTRY(test_backend_2m_user_rw_normal),
-    TEST_ENTRY(test_backend_2m_user_ro_normal),
-    TEST_ENTRY(test_backend_2m_kernel_device),
-    TEST_ENTRY(test_backend_2m_user_device),
-    TEST_ENTRY(test_backend_rejects_nocache_without_noexec_leaf),
-    TEST_ENTRY(test_backend_rejects_nocache_without_noexec_block),
-    TEST_ENTRY(test_backend_rejects_all_four_reject_combos),
-    TEST_ENTRY(test_backend_software_bit_roundtrip),
-    TEST_ENTRY(test_backend_4k_api_rejects_huge_flag),
-    TEST_ENTRY(test_backend_2m_api_rejects_missing_huge_flag),
-    TEST_ENTRY(test_backend_split_noncanonical_va_linux_einval),
-    TEST_ENTRY(test_backend_split_published_root_linux_eperm),
-    TEST_ENTRY(test_backend_split_alloc_fail_linux_enomem),
-    TEST_ENTRY(test_backend_unmap_2m_empty_slot_linux_enoent),
-    TEST_ENTRY(test_backend_user_root_update_and_query_contract),
-    TEST_ENTRY(test_backend_user_root_rejects_kernel_va_and_bare_rw),
-    TEST_ENTRY(test_backend_user_root_rw_to_none_to_rw),
-    TEST_ENTRY(test_backend_user_root_none_unmap_returns_pa),
-    TEST_ENTRY(test_backend_detached_root_invalid_va_and_absent),
-    TEST_ENTRY(test_backend_user_root_map_new_rejects_none),
-    TEST_ENTRY(test_backend_user_root_busy_rejects_writes),
-    TEST_ENTRY(test_user_vm_leaf_adapter_states),
-    TEST_ENTRY(test_user_vm_replace_cow_contract),
-    TEST_ENTRY(test_backend_walk_4k_gates_and_4bit_protnone_roundtrip),
-    TEST_ENTRY(test_cow_replace_prewrite_failure),
-    TEST_ENTRY(test_cow_replace_postwrite_mismatch),
-    TEST_ENTRY(test_user_stack_writer_across_l2_boundary),
-TEST_LIST_END
+HOST_CASE(aarch64_backend_4k, test_backend_4k_kernel_rw_normal, NULL, test_backend_4k_kernel_rw_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_4k_kernel_ro_normal, NULL, test_backend_4k_kernel_ro_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_4k_user_rw_normal, NULL, test_backend_4k_user_rw_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_4k_user_ro_normal, NULL, test_backend_4k_user_ro_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_4k_kernel_device, NULL, test_backend_4k_kernel_device, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_4k_user_device, NULL, test_backend_4k_user_device, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_2m_kernel_rw_normal, NULL, test_backend_2m_kernel_rw_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_2m_kernel_ro_normal, NULL, test_backend_2m_kernel_ro_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_2m_user_rw_normal, NULL, test_backend_2m_user_rw_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_2m_user_ro_normal, NULL, test_backend_2m_user_ro_normal, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_2m_kernel_device, NULL, test_backend_2m_kernel_device, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_2m_user_device, NULL, test_backend_2m_user_device, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_rejects_nocache_without_noexec_leaf, NULL, test_backend_rejects_nocache_without_noexec_leaf, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_rejects_nocache_without_noexec_block, NULL, test_backend_rejects_nocache_without_noexec_block, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_rejects_all_four_reject_combos, NULL, test_backend_rejects_all_four_reject_combos, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_software_bit_roundtrip, NULL, test_backend_software_bit_roundtrip, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_4k_api_rejects_huge_flag, NULL, test_backend_4k_api_rejects_huge_flag, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_2m_api_rejects_missing_huge_flag, NULL, test_backend_2m_api_rejects_missing_huge_flag, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_split_noncanonical_va_linux_einval, NULL, test_backend_split_noncanonical_va_linux_einval, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_split_published_root_linux_eperm, NULL, test_backend_split_published_root_linux_eperm, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_split_alloc_fail_linux_enomem, NULL, test_backend_split_alloc_fail_linux_enomem, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_unmap_2m_empty_slot_linux_enoent, NULL, test_backend_unmap_2m_empty_slot_linux_enoent, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_user_root_update_and_query_contract, NULL, test_backend_user_root_update_and_query_contract, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_user_root_rejects_kernel_va_and_bare_rw, NULL, test_backend_user_root_rejects_kernel_va_and_bare_rw, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_user_root_rw_to_none_to_rw, NULL, test_backend_user_root_rw_to_none_to_rw, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_user_root_none_unmap_returns_pa, NULL, test_backend_user_root_none_unmap_returns_pa, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_detached_root_invalid_va_and_absent, NULL, test_backend_detached_root_invalid_va_and_absent, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_user_root_map_new_rejects_none, NULL, test_backend_user_root_map_new_rejects_none, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_user_root_busy_rejects_writes, NULL, test_backend_user_root_busy_rejects_writes, NULL);
+HOST_CASE(aarch64_backend_4k, test_user_vm_leaf_adapter_states, NULL, test_user_vm_leaf_adapter_states, NULL);
+HOST_CASE(aarch64_backend_4k, test_user_vm_replace_cow_contract, NULL, test_user_vm_replace_cow_contract, NULL);
+HOST_CASE(aarch64_backend_4k, test_backend_walk_4k_gates_and_4bit_protnone_roundtrip, NULL, test_backend_walk_4k_gates_and_4bit_protnone_roundtrip, NULL);
+HOST_CASE(aarch64_backend_4k, test_cow_replace_prewrite_failure, NULL, test_cow_replace_prewrite_failure, NULL);
+HOST_CASE(aarch64_backend_4k, test_cow_replace_postwrite_mismatch, NULL, test_cow_replace_postwrite_mismatch, NULL);
+HOST_CASE(aarch64_backend_4k, test_user_stack_writer_across_l2_boundary, NULL, test_user_stack_writer_across_l2_boundary, NULL);
 
-int main(void)
+__attribute__((constructor))
+static void aarch64_backend_4k_host_init(void)
 {
-    /* mmap the kernel half window so PA + ARCH_PAGE_OFFSET resolves. */
     void *base = mmap((void *)(uintptr_t)ARCH_PAGE_OFFSET,
-                      0x200000ULL,                          /* 2 MiB window */
+                      0x200000ULL,
                       PROT_READ | PROT_WRITE,
                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
                       -1, 0);
-    if (base == MAP_FAILED) return 2;
+    if (base == MAP_FAILED) abort();
     memset(base, 0, 0x200000ULL);
-
-    /* Reset kernel_map so check_kernel_map fails for any stray call
-     * before fresh_root_and_set_kernel_map runs. */
     kernel_map = NULL;
-
-    RUN_ALL_TESTS();
-
-    /* Reset kernel_map so a re-run of the test starts clean. */
-    kernel_map = NULL;
-
-    return __test_stats.failed > 0 ? 1 : 0;
 }
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
