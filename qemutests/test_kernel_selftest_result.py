@@ -52,7 +52,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.audit_runners.unit"],
 }
 
 # Repo root so ``import qemutests.*`` works both as a script and via -m.

@@ -14,7 +14,7 @@ TEST_MANIFEST = {
     "subsystem": "build",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.build.stack_frame"],
     "entrypoint": "test-stack-frame-audit",
 }
 

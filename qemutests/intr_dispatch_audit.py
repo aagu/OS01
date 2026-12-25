@@ -68,7 +68,7 @@ TEST_MANIFEST = {
     "subsystem": "intr",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.intr.dispatch"],
     "entrypoint": "test-intr-dispatch-audit",
 }
 

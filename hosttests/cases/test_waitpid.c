@@ -6,7 +6,7 @@
  * tier: nightly
  * link: waitpid
  * framework: none
- * scenarios: []
+ * scenarios: [sched.wait.waitpid]
  */
 #include "test_framework.h"
 

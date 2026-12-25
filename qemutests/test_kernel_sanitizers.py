@@ -35,7 +35,7 @@ TEST_MANIFEST = {
     "subsystem": "kernel",
     "timing": "strict",
     "tier": "nightly",
-    "scenarios": [],
+    "scenarios": ["sanitizers.build.contract"],
     "entrypoint": "test-kernel-sanitizers-contract",
 }
 

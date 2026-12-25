@@ -7,7 +7,7 @@
  * link: arch-signal-delivery
  * framework: none
  * isolation: none
- * scenarios: []
+ * scenarios: [intr.signal.delivery_cpl]
  */
 /*
  * test/cases/test_arch_signal_delivery.c — x86_64 signal delivery CPL gate,

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fb-mtrr
- * scenarios: []
+ * scenarios: [display.fb.mtrr]
  */
 /*
  * hosttests/cases/test_fb_mtrr.c

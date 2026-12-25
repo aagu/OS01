@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fs-prod
- * scenarios: []
+ * scenarios: [fs.ext2.block_mapping]
  */
 /*
  * test_ext2_bmap.c — ext2 logical→physical block mapping (host test).

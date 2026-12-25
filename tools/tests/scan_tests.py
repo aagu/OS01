@@ -148,6 +148,7 @@ _SELFTEST_REG_RE = re.compile(
     r'(?m)^\s*selftest_register(?:_late)?\s*\(\s*"([A-Za-z0-9_.-]+)"'
 )
 _PY_HEADER_RE = re.compile(r"^\s*#\s*@os01-test\s*$")
+_OS01_SCENARIO_RE = re.compile(r"@os01-scenario\s*:\s*([^\n*]+)")
 
 
 def scan_host_subcases(text: str) -> list[str]:
@@ -618,10 +619,147 @@ def _load_bridge(root_path: Path, bridge_path: str | None) -> tuple[set[str], se
     return bridge_sources, ignored_sources
 
 
+
+def _extract_inline_scenarios(text: str, macro_start: int) -> list[str]:
+    """Extract @os01-scenario: id1, id2 comments immediately preceding a macro."""
+    prefix = text[:macro_start]
+    lines = prefix.splitlines()
+    comment_lines: list[str] = []
+    for line in reversed(lines):
+        s = line.strip()
+        if not s:
+            if comment_lines:
+                break
+            continue
+        if s.startswith("//") or s.startswith("/*") or s.startswith("*") or s.endswith("*/"):
+            comment_lines.append(s)
+        else:
+            break
+    found: list[str] = []
+    for line in reversed(comment_lines):
+        m = _OS01_SCENARIO_RE.search(line)
+        if not m:
+            continue
+        raw = m.group(1).strip()
+        if raw.endswith("*/"):
+            raw = raw[:-2].strip()
+        for part in _normalize_scenarios(raw):
+            if part not in found:
+                found.append(part)
+    return found
+
+
+def _load_scenario_index(
+    root_path: Path,
+) -> tuple[dict[tuple[str, str], list[str]], dict[tuple[str, str], list[str]]]:
+    """Load config/test-scenarios.json (if present) into (layer, selector) and (layer, source) indexes."""
+    sc_path = root_path / "config" / "test-scenarios.json"
+    if not sc_path.is_file():
+        return {}, {}
+    try:
+        data = json.loads(sc_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ScanError(f"failed to load scenarios {sc_path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("scenarios"), list):
+        return {}, {}
+
+    by_layer_selector: dict[tuple[str, str], list[str]] = {}
+    by_layer_source: dict[tuple[str, str], list[str]] = {}
+
+    def _add(mapping: dict[tuple[str, str], list[str]], key: tuple[str, str], sc_id: str) -> None:
+        lst = mapping.setdefault(key, [])
+        if sc_id not in lst:
+            lst.append(sc_id)
+
+    for sc in data["scenarios"]:
+        if not isinstance(sc, dict):
+            continue
+        sc_id = sc.get("id")
+        if not isinstance(sc_id, str) or not sc_id.strip():
+            continue
+        dec = sc.get("overlap_decision")
+        if isinstance(dec, dict) and dec.get("action") in ("remove", "merge"):
+            continue
+        primary = sc.get("primary")
+        if not isinstance(primary, dict):
+            continue
+        owner = sc.get("owner") or primary.get("layer")
+        p_layer = primary.get("layer")
+        p_src = primary.get("source")
+        p_sel = primary.get("selector")
+        if isinstance(p_layer, str) and p_layer:
+            if isinstance(p_sel, str) and p_sel:
+                _add(by_layer_selector, (p_layer, p_sel), sc_id)
+            if isinstance(p_src, str) and p_src:
+                _add(by_layer_source, (p_layer, p_src), sc_id)
+
+        for supp in sc.get("supporting") or []:
+            if not isinstance(supp, dict):
+                continue
+            s_layer = supp.get("layer")
+            s_src = supp.get("source")
+            s_sel = supp.get("selector")
+            if not isinstance(s_layer, str) or not s_layer:
+                continue
+            if s_layer != owner:
+                risk = supp.get("distinct_risk")
+                if not isinstance(risk, str) or not risk.strip():
+                    continue
+            if isinstance(s_sel, str) and s_sel:
+                _add(by_layer_selector, (s_layer, s_sel), sc_id)
+            if isinstance(s_src, str) and s_src:
+                _add(by_layer_source, (s_layer, s_src), sc_id)
+
+    return by_layer_selector, by_layer_source
+
+
+def _derive_scenarios(
+    entry: dict[str, Any],
+    by_layer_selector: dict[tuple[str, str], list[str]],
+    by_layer_source: dict[tuple[str, str], list[str]],
+) -> list[str]:
+    """Derive scenario IDs for an entry with empty scenarios from test-scenarios.json."""
+    layer = entry.get("layer")
+    tid = entry.get("id")
+    source = entry.get("source")
+    subsystem = entry.get("subsystem")
+    if not isinstance(layer, str) or not isinstance(tid, str):
+        return []
+
+    hits = by_layer_selector.get((layer, tid))
+    if hits:
+        return sorted(hits)
+
+    if layer == "kernel_selftest" and tid.startswith("ktest."):
+        parts = tid.split(".", 2)
+        if len(parts) == 3:
+            hits = by_layer_selector.get((layer, parts[2]))
+            if hits:
+                return sorted(hits)
+    elif layer == "systest" and tid.startswith("systest."):
+        short_id = tid[len("systest."):]
+        hits = by_layer_selector.get((layer, short_id))
+        if hits:
+            return sorted(hits)
+
+    if isinstance(subsystem, str) and subsystem:
+        hits = by_layer_selector.get((layer, f"subsystem:{subsystem}"))
+        if hits:
+            return sorted(hits)
+
+    if isinstance(source, str) and source:
+        hits = by_layer_source.get((layer, source))
+        if hits and len(hits) == 1:
+            return sorted(hits)
+
+    return []
+
+
 def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]:
     """Scan conventional test locations under root and return validated metadata entries."""
     root_path = Path(root).resolve()
     bridge_sources, ignored_sources = _load_bridge(root_path, bridge_path)
+    by_layer_selector, by_layer_source = _load_scenario_index(root_path)
 
     entries: list[dict[str, Any]] = []
     seen_ids: dict[str, str] = {}
@@ -633,6 +771,10 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
         _validate_entry_timing(manifest, root_path)
         seen_ids[tid] = rel_path
         manifest["source"] = rel_path
+        if not manifest.get("scenarios"):
+            derived = _derive_scenarios(manifest, by_layer_selector, by_layer_source)
+            if derived:
+                manifest["scenarios"] = derived
         entries.append(manifest)
 
     # 1. hosttests/cases/test_*.c (fail-closed unless covered by bridge)
@@ -717,7 +859,7 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                     "timing": "strict",
                     "tier": "nightly",
                     "isolation": "none",
-                    "scenarios": [],
+                    "scenarios": _extract_inline_scenarios(text, m.start()),
                 }, rel)
 
     # 5. SYSTEST_CASE / SYSTEST_CASE_EX scan in user/systest/*.c (+ legacy tests[] fallback)
@@ -739,7 +881,7 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                     "timing": "strict",
                     "tier": "nightly",
                     "isolation": "none",
-                    "scenarios": [],
+                    "scenarios": _extract_inline_scenarios(text, m.start()),
                 }, rel)
         st_main = st_root / "systest.c"
         if st_main.is_file():

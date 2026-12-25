@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: input-ps2-frame
- * scenarios: []
+ * scenarios: [gui.input.ps2_frame]
  */
 /*
  * test_input_ps2_frame.c — pure PS/2 Set 1 scan-sequence framer

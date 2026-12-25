@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: aarch64-sched-observer
- * scenarios: []
+ * scenarios: [sched.observer.concurrent]
  */
 /* test_aarch64_sched_observer.c — P1 Task 2: the REAL
  * kernel/selftest/aarch64_sched_observer.c under genuine host

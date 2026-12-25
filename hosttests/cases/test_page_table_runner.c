@@ -6,7 +6,7 @@
  * tier: nightly
  * link: page-table-runner
  * acceptance: exit-status
- * scenarios: []
+ * scenarios: [framework.page.table_runner]
  */
 /* A failed assertion must survive TEST_RESULTS and fail the process. */
 #include "page_table_test_runner.h"

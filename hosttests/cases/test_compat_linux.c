@@ -6,7 +6,7 @@
  * tier: nightly
  * link: compat-linux
  * framework: none
- * scenarios: []
+ * scenarios: [sched.compat.linux]
  */
 #include <errno.h>
 #include "../include/test_framework.h"

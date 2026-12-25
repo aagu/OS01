@@ -7,7 +7,7 @@
  * link: socket-net-readiness
  * framework: none
  * binaries: []
- * scenarios: []
+ * scenarios: [net.socket.readiness]
  */
 /* hosttests/cases/test_socket_net_readiness.c — ARCH-9 Task 10 socket readiness tests
  *

@@ -23,7 +23,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.catalog_policy.unit"],
 }
 
 
@@ -239,6 +239,103 @@ class CatalogGenTests(unittest.TestCase):
             drifted = scan_tests.check_drift(str(ROOT), None, str(out))
             self.assertIn("config/test-catalog.json", drifted)
 
+
+    def test_ktest_and_systest_derive_scenarios_from_catalog_and_inline_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config").mkdir(parents=True)
+            (root / "kernel" / "selftest").mkdir(parents=True)
+            (root / "user" / "systest").mkdir(parents=True)
+            (root / "kernel" / "selftest" / "test_demo.c").write_text(
+                "/* @os01-scenario: mm.custom.inline */\n"
+                "KTEST_CASE(mm, inline_case, fn_a, 0);\n"
+                "KTEST_CASE(mm, exact_case, fn_b, 0);\n"
+                "KTEST_CASE(mm, umbrella_case, fn_c, 0);\n",
+                encoding="utf-8",
+            )
+            (root / "user" / "systest" / "test_demo.c").write_text(
+                "SYSTEST_CASE(fs, exact_st, st_a);\n"
+                "SYSTEST_CASE(fs, other_st, st_b);\n",
+                encoding="utf-8",
+            )
+            scenarios = {
+                "schema_version": 2,
+                "scenarios": [
+                    {
+                        "id": "mm.exact.selftest",
+                        "owner": "kernel_selftest",
+                        "primary": {
+                            "layer": "kernel_selftest",
+                            "source": "kernel/selftest/test_demo.c",
+                            "selector": "exact_case",
+                            "evidence": "PASS",
+                        },
+                        "supporting": [],
+                        "overlap_decision": {"action": "unique", "reason": "exact"},
+                    },
+                    {
+                        "id": "mm.ktest.umbrella",
+                        "owner": "kernel_selftest",
+                        "primary": {
+                            "layer": "kernel_selftest",
+                            "source": "kernel/selftest/test_demo.c",
+                            "selector": "subsystem:mm",
+                            "evidence": "PASS",
+                        },
+                        "supporting": [],
+                        "overlap_decision": {"action": "unique", "reason": "umbrella"},
+                    },
+                    {
+                        "id": "mm.retired.removed",
+                        "owner": "kernel_selftest",
+                        "primary": {
+                            "layer": "kernel_selftest",
+                            "source": "kernel/selftest/test_demo.c",
+                            "selector": "exact_case",
+                            "evidence": "PASS",
+                        },
+                        "supporting": [],
+                        "overlap_decision": {"action": "remove", "reason": "retired", "replacement": "mm.exact.selftest"},
+                    },
+                    {
+                        "id": "fs.exact.systest",
+                        "owner": "systest",
+                        "primary": {
+                            "layer": "systest",
+                            "source": "user/systest/test_demo.c",
+                            "selector": "exact_st",
+                            "evidence": "PASS",
+                        },
+                        "supporting": [],
+                        "overlap_decision": {"action": "unique", "reason": "exact"},
+                    },
+                    {
+                        "id": "fs.systest.umbrella",
+                        "owner": "systest",
+                        "primary": {
+                            "layer": "systest",
+                            "source": "user/systest/test_demo.c",
+                            "selector": "subsystem:fs",
+                            "evidence": "PASS",
+                        },
+                        "supporting": [],
+                        "overlap_decision": {"action": "unique", "reason": "umbrella"},
+                    },
+                ],
+            }
+            (root / "config" / "test-scenarios.json").write_text(json.dumps(scenarios), encoding="utf-8")
+
+            entries = {e["id"]: e for e in scan_tests.scan_tree(str(root))}
+            self.assertEqual(entries["ktest.mm.inline_case"]["scenarios"], ["mm.custom.inline"])
+            self.assertEqual(entries["ktest.mm.exact_case"]["scenarios"], ["mm.exact.selftest"])
+            self.assertEqual(entries["ktest.mm.umbrella_case"]["scenarios"], ["mm.ktest.umbrella"])
+            self.assertEqual(entries["systest.exact_st"]["scenarios"], ["fs.exact.systest"])
+            self.assertEqual(entries["systest.other_st"]["scenarios"], ["fs.systest.umbrella"])
+
+    def test_real_repo_zero_empty_scenarios(self) -> None:
+        catalog = json.loads((ROOT / "config" / "test-catalog.json").read_text(encoding="utf-8"))
+        empty = [e["id"] for e in catalog["entries"] if not e.get("scenarios")]
+        self.assertEqual(empty, [], f"Catalog entries still missing scenarios: {empty[:10]}")
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fb-writers
- * scenarios: []
+ * scenarios: [display.fb.writers]
  */
 /*
  * hosttests/cases/test_fb_writers.c

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: user-log
- * scenarios: []
+ * scenarios: [terminal.user.log_off]
  */
 /* @os01-test
  * id: test_user_log_off

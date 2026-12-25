@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fork-user-map
- * scenarios: []
+ * scenarios: [sched.fork.user_map]
  */
 /*
  * hosttests/cases/test_fork_user_map.c — Host tests for the fork /

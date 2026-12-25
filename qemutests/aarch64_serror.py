@@ -5,7 +5,7 @@
 # subsystem: intr
 # timing: strict
 # tier: nightly
-# scenarios: []
+# scenarios: [intr.aarch64.serror_e2e]
 """Acceptance harness for aarch64 synthetic SError vector entry & park (Task 4)."""
 
 from __future__ import annotations

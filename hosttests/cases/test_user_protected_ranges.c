@@ -7,7 +7,7 @@
  * link: user-protected-ranges
  * mock: mm-pranges
  * isolation: none
- * scenarios: []
+ * scenarios: [memory.user.protected_ranges]
  */
 /*
  * test/cases/test_user_protected_ranges.c — Host tests for the

@@ -6,7 +6,7 @@
  * tier: nightly
  * link: poll-suite
  * framework: none
- * scenarios: []
+ * scenarios: [fs.devfs.input_dispatch, fs.poll.capacity, fs.poll.requested, fs.poll.waitqueue_handshake]
  */
 /* @os01-test
  * id: test_poll_nofile64

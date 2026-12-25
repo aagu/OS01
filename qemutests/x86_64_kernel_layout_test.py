@@ -10,7 +10,7 @@ TEST_MANIFEST = {
     "subsystem": "memory",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.kernel.layout"],
     "entrypoint": "test-kernel-layout",
 }
 

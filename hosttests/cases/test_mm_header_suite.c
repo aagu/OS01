@@ -6,7 +6,7 @@
  * tier: nightly
  * link: mm-header-suite
  * framework: none
- * scenarios: []
+ * scenarios: [memory.vmm.semantic_header, sched.percpu.layout]
  */
 /*
  * Aggregated header-contract suite combining:

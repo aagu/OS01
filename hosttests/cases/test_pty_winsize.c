@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: pty-winsize
- * scenarios: []
+ * scenarios: [fs.pty.winsize]
  */
 /*
  * test_pty_winsize.c — PTY master window resize notifications and SIGWINCH

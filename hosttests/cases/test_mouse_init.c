@@ -6,7 +6,7 @@
  * tier: nightly
  * link: mouse-init
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.mouse.init]
  */
 #include <stdint.h>
 #include <stdio.h>

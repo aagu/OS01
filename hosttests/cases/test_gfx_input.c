@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: gfx-input
- * scenarios: []
+ * scenarios: [gui.gfx.input]
  */
 /*
  * test_gfx_input.c — the gfx input-lease UAPI (GUI-2 plan Task 4)

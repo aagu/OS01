@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: tetris-logic
- * scenarios: []
+ * scenarios: [gui.tetris.logic]
  */
 /*
  * test/cases/test_tetris_logic.c — tetris game logic unit tests.

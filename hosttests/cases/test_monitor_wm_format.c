@@ -4,6 +4,7 @@
  * subsystem: monitor
  * timing: strict
  * tier: pr
+ * scenarios: [monitor.monitor.wm_format]
  */
 #include "test_framework.h"
 #include <monitor/monitor_wm_fmt.h>

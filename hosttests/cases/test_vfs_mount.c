@@ -5,7 +5,7 @@
  * timing: strict
  * tier: pr
  * link: vfs-devfs-suite
- * scenarios: []
+ * scenarios: [fs.vfs_mount.runtime]
  */
 #define HOSTTEST_SUITE_ID vfs_mount
 

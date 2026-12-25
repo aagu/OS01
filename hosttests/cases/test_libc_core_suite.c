@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: libc-core-suite
- * scenarios: []
+ * scenarios: [libc.libc.getopt, libc.libc.list, libc.libc.string]
  */
 /* Aggregated libc core host suite (21 cases: getopt + string + list). */
 #include "test_framework.h"

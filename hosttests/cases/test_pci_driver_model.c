@@ -6,7 +6,7 @@
  * tier: nightly
  * link: pci-driver-model
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.pci.driver_model]
  */
 /* hosttests/cases/test_pci_driver_model.c — ARCH-9 PCI driver model and enumeration tests */
 #include "test_framework.h"

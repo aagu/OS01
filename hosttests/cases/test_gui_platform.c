@@ -4,7 +4,7 @@
  * subsystem: gui
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [gui.gui.platform]
  */
 #include "test_framework.h"
 #include <gui/gui_platform.h>

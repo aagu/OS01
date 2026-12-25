@@ -10,6 +10,7 @@ TEST_MANIFEST = {
     "id": "qemutests.test_os01_test_cli",
     "layer": "harness",
     "subsystem": "test-framework",
+    "scenarios": ["test_framework.catalog_policy.unit"],
     "tier": "pr",
 }
 

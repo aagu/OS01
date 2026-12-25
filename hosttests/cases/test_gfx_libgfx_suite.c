@@ -6,7 +6,7 @@
  * tier: nightly
  * link: gfx-libgfx-suite
  * framework: none
- * scenarios: []
+ * scenarios: [display.libgfx.suite]
  */
 /*
  * Aggregated libgfx suite combining:

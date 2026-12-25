@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fs-basic-suite
- * scenarios: []
+ * scenarios: [fs.canon.contract, fs.elf.validate, fs.fat32.basic, fs.vfs.basic]
  */
 /* Aggregated VFS basic, FAT32 basic, and ELF validate host suite. */
 #include "test_framework.h"

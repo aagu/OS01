@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: irq-capacity
- * scenarios: []
+ * scenarios: [intr.intr.irq_capacity]
  */
 #include <test_framework.h>
 #include <stdint.h>

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: boot-services-vfs
- * scenarios: []
+ * scenarios: [boot.services.vfs_host]
  */
 /* hosttests/cases/test_boot_services_vfs.c — BOOT-5 Task 1 VFS bootstrap contract.
  *

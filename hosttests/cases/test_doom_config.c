@@ -6,7 +6,7 @@
  * tier: nightly
  * link: doom-config
  * framework: none
- * scenarios: []
+ * scenarios: [doom.engine.config]
  */
 /*
  * D03 T3 -- the Doom engine's configuration round-trip on OS01.

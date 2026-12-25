@@ -31,7 +31,7 @@ TEST_MANIFEST = {
     "subsystem": "monitor",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["monitor.runtime.contract"],
     "entrypoint": "test-monitor-runtime",
 }
 

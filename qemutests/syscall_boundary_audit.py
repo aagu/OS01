@@ -30,7 +30,7 @@ TEST_MANIFEST = {
     "subsystem": "syscall",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.syscall.boundary"],
     "entrypoint": "test-syscall-boundary",
 }
 

@@ -140,7 +140,7 @@ TEST_MANIFEST = {
     "subsystem": "memory",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.build_contract.unit"],
 }
 
 if __name__ == "__main__":

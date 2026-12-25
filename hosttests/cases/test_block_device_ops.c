@@ -6,7 +6,7 @@
  * tier: nightly
  * link: block-device-ops
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.block.device_ops]
  */
 /* hosttests/cases/test_block_device_ops.c — ARCH-9 block ops & partition tests
  *

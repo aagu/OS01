@@ -4,7 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [boot.failure.log_host]
  */
 /* hosttests/cases/test_boot_failure_log.c — BOOT-3 Task 1.
  *

@@ -27,7 +27,7 @@ TEST_MANIFEST = {
     "subsystem": "build",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["build.arch9.contract"],
     "entrypoint": "test-contract",
 }
 

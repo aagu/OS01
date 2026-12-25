@@ -6,7 +6,7 @@
  * tier: nightly
  * link: elf-load-4k
  * framework: none
- * scenarios: []
+ * scenarios: [fs.elf.load_4k, memory.aslr.pie_loader_host]
  */
 #include <arch/x86_64/vmm.h>
 /*

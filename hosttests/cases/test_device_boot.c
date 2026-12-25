@@ -6,7 +6,7 @@
  * tier: nightly
  * link: device-boot
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.device.boot]
  */
 /* hosttests/cases/test_device_boot.c — ARCH-9 Phase 6 device coordinator & root filesystem tests */
 #include "test_framework.h"

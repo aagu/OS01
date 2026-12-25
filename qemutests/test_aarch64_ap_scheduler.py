@@ -8,7 +8,7 @@ TEST_MANIFEST = {
     "subsystem": "sched",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.aarch64_runners.unit"],
 }
 
 from pathlib import Path

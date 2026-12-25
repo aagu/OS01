@@ -27,7 +27,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.catalog_policy.unit"],
 }
 
 SHARED_ACTION = ".github/actions/verify-toolchain/action.yml"

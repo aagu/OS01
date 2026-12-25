@@ -6,6 +6,7 @@
  * tier: pr
  * link: mbox-interruptible
  * framework: none
+ * scenarios: [net.mbox.interruptible]
  */
 #include "test_framework.h"
 #include "../mock/mbox_interruptible_runtime.h"

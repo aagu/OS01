@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: pci-devfs
- * scenarios: []
+ * scenarios: [fs.pci.devfs]
  */
 /*
  * test_pci_devfs.c — ARCH-12: the PCI device namespace in devfs

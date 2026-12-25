@@ -6,7 +6,7 @@
  * tier: nightly
  * link: smp-boot-sync-suite
  * framework: none
- * scenarios: []
+ * scenarios: [smp.boot1.construction_host, smp.boot1.wait_helper_host]
  */
 /* Aggregated BOOT-1 CPU lifecycle construction & x86 SMP bounded-wait host suite
  * (consolidates test_boot_cpu_lifecycle and test_x86_smp_boot_sync). */

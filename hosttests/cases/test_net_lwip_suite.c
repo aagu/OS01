@@ -6,7 +6,7 @@
  * tier: nightly
  * link: net-lwip-suite
  * framework: none
- * scenarios: []
+ * scenarios: [net.lwip.rand, net.lwip.suite]
  */
 /*
  * Aggregated net_device + lwIP adapter suite combining:

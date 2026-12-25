@@ -6,7 +6,7 @@
  * tier: nightly
  * link: bcache
  * framework: none
- * scenarios: []
+ * scenarios: [drivers.block.bcache]
  */
 // hosttests/cases/test_bcache.c — ARCH-6 block cache unit tests.
 //

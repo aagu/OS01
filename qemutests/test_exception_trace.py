@@ -16,7 +16,7 @@ TEST_MANIFEST = {
     "subsystem": "intr",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["test_framework.qemu_runners.unit"],
 }
 
 

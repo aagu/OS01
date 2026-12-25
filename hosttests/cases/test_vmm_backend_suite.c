@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: vmm-backend-suite
- * scenarios: []
+ * scenarios: [memory.aarch64.arch_vmm_init, memory.vmm.prot_none, memory.vmm.replace_protocol]
  */
 #include <arch/aarch64/vmm_backend.h>
 /*

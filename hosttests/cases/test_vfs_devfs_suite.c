@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: vfs-devfs-suite
- * scenarios: []
+ * scenarios: [fs.vfs_devfs.suite]
  */
 /*
  * Aggregated VFS & devfs suite combining:

@@ -13102,6 +13102,1662 @@
         "action": "unique",
         "reason": "Primary QEMU aarch64 virt,acpi=on SMP=2 end-to-end verification for AML-3"
       }
+    },
+    {
+      "id": "qemu.aarch64.core",
+      "owner": "qemu_e2e",
+      "component": "aarch64",
+      "behavior": "core_suite",
+      "trigger": "make PROFILE=aarch64-clang test-aarch64 MODE=core",
+      "assertions": [
+        "AArch64 core boot and runtime checks pass under QEMU"
+      ],
+      "failure_modes": [
+        "AArch64 core boot hang or assertion failure"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "aarch64-core",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying AArch64 core boot path"
+      }
+    },
+    {
+      "id": "sched.aarch64.strict_suite",
+      "owner": "qemu_e2e",
+      "component": "sched",
+      "behavior": "aarch64_strict",
+      "trigger": "make PROFILE=aarch64-clang test-aarch64 MODE=sched-strict",
+      "assertions": [
+        "AArch64 strict-timing scheduler suite passes under QEMU"
+      ],
+      "failure_modes": [
+        "AArch64 scheduler strict assertion or deadline failure"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "aarch64-sched-strict",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying AArch64 strict scheduler invariants"
+      }
+    },
+    {
+      "id": "sched.aarch64.tolerant_suite",
+      "owner": "qemu_e2e",
+      "component": "sched",
+      "behavior": "aarch64_tolerant",
+      "trigger": "make PROFILE=aarch64-clang test-aarch64 MODE=sched-tolerant",
+      "assertions": [
+        "AArch64 tolerant-timing scheduler suite passes under QEMU"
+      ],
+      "failure_modes": [
+        "AArch64 scheduler tick or SMP wake failure"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "aarch64-sched-tolerant",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying AArch64 timing-tolerant scheduler checks"
+      }
+    },
+    {
+      "id": "intr.aarch64.serror_e2e",
+      "owner": "qemu_e2e",
+      "component": "intr",
+      "behavior": "aarch64_serror",
+      "trigger": "python3 qemutests/aarch64_serror.py",
+      "assertions": [
+        "AArch64 SError exception handling and reporting pass under QEMU"
+      ],
+      "failure_modes": [
+        "Unhandled SError or missing exception trace"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/aarch64_serror.py",
+        "selector": "aarch64-serror",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E test verifying AArch64 SError handling"
+      }
+    },
+    {
+      "id": "smp.aarch64.uefi_suite",
+      "owner": "qemu_e2e",
+      "component": "smp",
+      "behavior": "aarch64_uefi",
+      "trigger": "make PROFILE=aarch64-clang test-aarch64 MODE=uefi-smp",
+      "assertions": [
+        "AArch64 UEFI SMP secondary bringup passes under QEMU"
+      ],
+      "failure_modes": [
+        "Secondary CPU fails to come online under UEFI"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "aarch64-smp",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying AArch64 UEFI SMP bringup"
+      }
+    },
+    {
+      "id": "memory.arch10.capacity_e2e",
+      "owner": "qemu_e2e",
+      "component": "memory",
+      "behavior": "arch10_capacity",
+      "trigger": "make test-qemu SUITE=arch10-capacity",
+      "assertions": [
+        "ARCH-10 memory capacity fixture passes under QEMU"
+      ],
+      "failure_modes": [
+        "Memory capacity scaling panic or OOM failure"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "arch10-capacity",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying ARCH-10 capacity scaling"
+      }
+    },
+    {
+      "id": "fs.arch6.fsstress_e2e",
+      "owner": "qemu_e2e",
+      "component": "fs",
+      "behavior": "arch6_fsstress",
+      "trigger": "make test-qemu SUITE=arch6-fsstress",
+      "assertions": [
+        "ARCH-6 filesystem stress workload completes without corruption"
+      ],
+      "failure_modes": [
+        "Filesystem panic, deadlock, or data corruption under stress"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "arch6-fsstress",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying ext2/VFS stress stability"
+      }
+    },
+    {
+      "id": "games.doom.qemu_e2e",
+      "owner": "qemu_e2e",
+      "component": "games",
+      "behavior": "doom_e2e",
+      "trigger": "make test-qemu SUITE=doom",
+      "assertions": [
+        "DOOM renders frames and accepts input under QEMU"
+      ],
+      "failure_modes": [
+        "DOOM crash, black framebuffer, or input hang"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "doom",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying DOOM end-to-end execution"
+      }
+    },
+    {
+      "id": "drivers.model.matrix_e2e",
+      "owner": "qemu_e2e",
+      "component": "drivers",
+      "behavior": "model_matrix",
+      "trigger": "make test-qemu SUITE=driver-model",
+      "assertions": [
+        "Driver model probe/bind/unbind matrix passes under QEMU"
+      ],
+      "failure_modes": [
+        "Driver probe failure or resource leak in live QEMU"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "driver-model",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying UDM driver model matrix"
+      }
+    },
+    {
+      "id": "smp.dynamic.hotplug_e2e",
+      "owner": "qemu_e2e",
+      "component": "smp",
+      "behavior": "dynamic_hotplug",
+      "trigger": "make test-qemu SUITE=dynamic-smp-all",
+      "assertions": [
+        "Dynamic SMP CPU topology and scaling matrix passes under QEMU"
+      ],
+      "failure_modes": [
+        "SMP boot or CPU scaling failure across core counts"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "dynamic-smp-all",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying dynamic SMP topologies"
+      }
+    },
+    {
+      "id": "sched.init.backoff_e2e",
+      "owner": "qemu_e2e",
+      "component": "sched",
+      "behavior": "init_backoff",
+      "trigger": "python3 qemutests/test_init_backoff.py",
+      "assertions": [
+        "Init respawn backoff behavior passes under QEMU"
+      ],
+      "failure_modes": [
+        "Init respawn storm or missing backoff delay"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/test_init_backoff.py",
+        "selector": "init-backoff",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E test verifying PID 1 respawn backoff"
+      }
+    },
+    {
+      "id": "intr.x86_64.fault_suite",
+      "owner": "qemu_e2e",
+      "component": "intr",
+      "behavior": "x86_64_fault",
+      "trigger": "make test-qemu SUITE=intr-x86",
+      "assertions": [
+        "x86_64 interrupt and fault handling suite passes under QEMU"
+      ],
+      "failure_modes": [
+        "Triple fault, missing trace, or wrong fault disposition"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "intr-x86",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying x86_64 interrupt and fault handling"
+      }
+    },
+    {
+      "id": "display.resolution.fault_e2e",
+      "owner": "qemu_e2e",
+      "component": "display",
+      "behavior": "resolution_fault",
+      "trigger": "make test-qemu SUITE=resolution-fault",
+      "assertions": [
+        "Framebuffer resolution switch and fault recovery pass under QEMU"
+      ],
+      "failure_modes": [
+        "Display mode switch panic or corrupted framebuffer"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "resolution-fault",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying framebuffer resolution switching"
+      }
+    },
+    {
+      "id": "gui.terminal.present_e2e",
+      "owner": "qemu_e2e",
+      "component": "gui",
+      "behavior": "terminal_present",
+      "trigger": "make test-qemu SUITE=terminal-present",
+      "assertions": [
+        "Graphical terminal presents rendered glyphs under QEMU"
+      ],
+      "failure_modes": [
+        "Terminal fails to render or stalls on present"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "terminal-present",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying graphical terminal presentation"
+      }
+    },
+    {
+      "id": "display.owner.handoff_e2e",
+      "owner": "qemu_e2e",
+      "component": "display",
+      "behavior": "owner_handoff",
+      "trigger": "python3 qemutests/test_display_owner.py",
+      "assertions": [
+        "Display ownership handoff between console and GUI passes"
+      ],
+      "failure_modes": [
+        "Display ownership conflict or stuck framebuffer lock"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/test_display_owner.py",
+        "selector": "test_display_owner_e2e",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E test verifying display ownership handoff"
+      }
+    },
+    {
+      "id": "libc.dynlibc.product_e2e",
+      "owner": "qemu_e2e",
+      "component": "libc",
+      "behavior": "dynlibc_product",
+      "trigger": "python3 qemutests/test_dynlibc_product.py",
+      "assertions": [
+        "Dynamic libc and ld.so product binaries execute cleanly under QEMU"
+      ],
+      "failure_modes": [
+        "Dynamic loader relocation error or runtime crash"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/test_dynlibc_product.py",
+        "selector": "test_dynlibc_product",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E test verifying dynamic libc product binaries"
+      }
+    },
+    {
+      "id": "qemu.x86_64.runtime_smoke",
+      "owner": "qemu_e2e",
+      "component": "qemu",
+      "behavior": "x86_runtime_smoke",
+      "trigger": "make test-qemu SUITE=x86-runtime-smoke",
+      "assertions": [
+        "x86_64 runtime smoke suite boots and passes core userland checks"
+      ],
+      "failure_modes": [
+        "x86_64 runtime smoke boot or userland failure"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/suites.py",
+        "selector": "x86-runtime-smoke",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying x86_64 runtime smoke path"
+      }
+    },
+    {
+      "id": "audit.memory.arch10_capacity",
+      "owner": "static",
+      "component": "memory",
+      "behavior": "arch10_capacity_audit",
+      "trigger": "python3 qemutests/arch10_capacity_audit.py",
+      "assertions": [
+        "ARCH-10 static capacity bounds and constants pass audit"
+      ],
+      "failure_modes": [
+        "Capacity constant drift or static invariant violation"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/arch10_capacity_audit.py",
+        "selector": "arch10_capacity_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit verifying ARCH-10 memory capacity invariants"
+      }
+    },
+    {
+      "id": "audit.framework.assertion_policy",
+      "owner": "static",
+      "component": "test_framework",
+      "behavior": "assertion_policy",
+      "trigger": "python3 qemutests/assertion_policy_audit.py",
+      "assertions": [
+        "All test scripts satisfy assertion and runner policy rules"
+      ],
+      "failure_modes": [
+        "Forbidden assertion pattern or unmigrated runner detected"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/assertion_policy_audit.py",
+        "selector": "assertion_policy_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static AST audit enforcing test assertion and harness policies"
+      }
+    },
+    {
+      "id": "audit.drivers.model_boundary",
+      "owner": "static",
+      "component": "drivers",
+      "behavior": "model_boundary",
+      "trigger": "python3 qemutests/driver_model_boundary_audit.py",
+      "assertions": [
+        "Driver modules respect UDM boundary and include rules"
+      ],
+      "failure_modes": [
+        "Unauthorized direct kernel/driver boundary crossing"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/driver_model_boundary_audit.py",
+        "selector": "driver_model_boundary_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit enforcing UDM driver model boundaries"
+      }
+    },
+    {
+      "id": "audit.gui.build",
+      "owner": "static",
+      "component": "gui",
+      "behavior": "build_audit",
+      "trigger": "python3 qemutests/gui_build_audit.py",
+      "assertions": [
+        "GUI library build artifacts and symbol exports pass audit"
+      ],
+      "failure_modes": [
+        "Unexpected GUI symbol export or linkage violation"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/gui_build_audit.py",
+        "selector": "gui_build_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit verifying GUI build and symbol hygiene"
+      }
+    },
+    {
+      "id": "audit.intr.dispatch",
+      "owner": "static",
+      "component": "intr",
+      "behavior": "dispatch_audit",
+      "trigger": "python3 qemutests/intr_dispatch_audit.py",
+      "assertions": [
+        "Interrupt dispatch tables and handlers satisfy static invariants"
+      ],
+      "failure_modes": [
+        "Unsafe or unregistered interrupt dispatch entry"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/intr_dispatch_audit.py",
+        "selector": "intr_dispatch_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit verifying interrupt dispatch contracts"
+      }
+    },
+    {
+      "id": "audit.runtime.kernel_link",
+      "owner": "static",
+      "component": "runtime",
+      "behavior": "kernel_link",
+      "trigger": "python3 qemutests/kernel_runtime_link_test.py",
+      "assertions": [
+        "Kernel links only approved runtime helper symbols"
+      ],
+      "failure_modes": [
+        "Forbidden compiler-rt/libgcc symbol linked into kernel"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/kernel_runtime_link_test.py",
+        "selector": "kernel_runtime_link_test",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static link audit verifying kernel runtime symbol boundaries"
+      }
+    },
+    {
+      "id": "audit.memory.pmm_boot_reservation",
+      "owner": "static",
+      "component": "memory",
+      "behavior": "pmm_boot_reservation",
+      "trigger": "python3 qemutests/pmm_boot_reservation_test.py",
+      "assertions": [
+        "PMM boot reservation host cases pass in fork-isolated execution"
+      ],
+      "failure_modes": [
+        "PMM boot reservation overlap or corruption"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/pmm_boot_reservation_test.py",
+        "selector": "pmm_boot_reservation_test",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static/standalone verification of PMM boot reservation invariants"
+      }
+    },
+    {
+      "id": "audit.runtime.policy",
+      "owner": "static",
+      "component": "runtime",
+      "behavior": "runtime_audit",
+      "trigger": "python3 qemutests/runtime_audit.py",
+      "assertions": [
+        "Runtime library implementation satisfies freestanding policy"
+      ],
+      "failure_modes": [
+        "Prohibited host dependency or runtime symbol violation"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/runtime_audit.py",
+        "selector": "runtime_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit enforcing freestanding runtime policy"
+      }
+    },
+    {
+      "id": "audit.runtime.link_order",
+      "owner": "static",
+      "component": "runtime",
+      "behavior": "link_order",
+      "trigger": "python3 qemutests/runtime_link_order_test.py",
+      "assertions": [
+        "Runtime archive link ordering satisfies linker resolution contract"
+      ],
+      "failure_modes": [
+        "Link-order symbol resolution failure"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/runtime_link_order_test.py",
+        "selector": "runtime_link_order_test",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit verifying runtime library link order"
+      }
+    },
+    {
+      "id": "audit.runtime.provider",
+      "owner": "static",
+      "component": "runtime",
+      "behavior": "provider_audit",
+      "trigger": "python3 qemutests/runtime_provider_test.py",
+      "assertions": [
+        "Single authoritative provider exists for each runtime builtin"
+      ],
+      "failure_modes": [
+        "Duplicate or missing runtime builtin provider"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/runtime_provider_test.py",
+        "selector": "runtime_provider_test",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit verifying runtime builtin symbol ownership"
+      }
+    },
+    {
+      "id": "audit.canary.stack_test",
+      "owner": "static",
+      "component": "kernel",
+      "behavior": "stack_canary_audit_test",
+      "trigger": "python3 qemutests/stack_canary_audit_test.py",
+      "assertions": [
+        "Stack canary audit self-tests pass against fixture binaries"
+      ],
+      "failure_modes": [
+        "Stack canary audit false positive or false negative"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/stack_canary_audit_test.py",
+        "selector": "stack_canary_audit_test",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Self-test verifying stack canary audit detector"
+      }
+    },
+    {
+      "id": "audit.build.stack_frame",
+      "owner": "static",
+      "component": "build",
+      "behavior": "stack_frame_audit",
+      "trigger": "python3 qemutests/stack_frame_audit.py",
+      "assertions": [
+        "Kernel function stack frames stay within configured byte limits"
+      ],
+      "failure_modes": [
+        "Kernel function exceeds maximum allowed stack frame size"
+      ],
+      "primary": {
+        "layer": "static",
+        "source": "qemutests/stack_frame_audit.py",
+        "selector": "stack_frame_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Static audit enforcing kernel stack frame size ceilings"
+      }
+    },
+    {
+      "id": "monitor.runtime.contract",
+      "owner": "contract",
+      "component": "monitor",
+      "behavior": "runtime_contract",
+      "trigger": "python3 qemutests/monitor_runtime_test.py",
+      "assertions": [
+        "Monitor runtime CLI and protocol contract passes"
+      ],
+      "failure_modes": [
+        "Monitor runtime contract regression"
+      ],
+      "primary": {
+        "layer": "contract",
+        "source": "qemutests/monitor_runtime_test.py",
+        "selector": "monitor_runtime_test",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Contract test verifying system monitor runtime interface"
+      }
+    },
+    {
+      "id": "build.arch9.contract",
+      "owner": "contract",
+      "component": "build",
+      "behavior": "arch9_contract",
+      "trigger": "python3 qemutests/test_arch9_build_contract.py",
+      "assertions": [
+        "ARCH-9 build profile and target contract passes"
+      ],
+      "failure_modes": [
+        "ARCH-9 build contract regression"
+      ],
+      "primary": {
+        "layer": "contract",
+        "source": "qemutests/test_arch9_build_contract.py",
+        "selector": "test_arch9_build_contract",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Contract test verifying ARCH-9 build rules"
+      }
+    },
+    {
+      "id": "build.incremental.contract",
+      "owner": "contract",
+      "component": "build",
+      "behavior": "incremental_contract",
+      "trigger": "python3 qemutests/test_build_incremental.py",
+      "assertions": [
+        "Incremental rebuilds remain no-ops when inputs are unchanged"
+      ],
+      "failure_modes": [
+        "Spurious rebuild or missing dependency in Make graph"
+      ],
+      "primary": {
+        "layer": "contract",
+        "source": "qemutests/test_build_incremental.py",
+        "selector": "test_build_incremental",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Contract test verifying incremental build stability"
+      }
+    },
+    {
+      "id": "test_framework.catalog.contract",
+      "owner": "contract",
+      "component": "test_framework",
+      "behavior": "catalog_contract",
+      "trigger": "python3 qemutests/test_catalog.py",
+      "assertions": [
+        "Generated test catalog conforms to schema and dispatch invariants"
+      ],
+      "failure_modes": [
+        "Catalog schema violation or missing required fields"
+      ],
+      "primary": {
+        "layer": "contract",
+        "source": "qemutests/test_catalog.py",
+        "selector": "test_catalog",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Contract test verifying generated test catalog integrity"
+      }
+    },
+    {
+      "id": "games.doom.assets_contract",
+      "owner": "contract",
+      "component": "games",
+      "behavior": "doom_assets",
+      "trigger": "python3 qemutests/test_doom_assets.py",
+      "assertions": [
+        "DOOM WAD and asset packaging contract passes"
+      ],
+      "failure_modes": [
+        "Missing or malformed DOOM runtime assets"
+      ],
+      "primary": {
+        "layer": "contract",
+        "source": "qemutests/test_doom_assets.py",
+        "selector": "test_doom_assets",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Contract test verifying DOOM asset staging"
+      }
+    },
+    {
+      "id": "games.doom.build_contract",
+      "owner": "contract",
+      "component": "games",
+      "behavior": "doom_build",
+      "trigger": "python3 qemutests/test_doom_build_contract.py",
+      "assertions": [
+        "DOOM build targets and sysroot integration contract pass"
+      ],
+      "failure_modes": [
+        "DOOM build wiring regression"
+      ],
+      "primary": {
+        "layer": "contract",
+        "source": "qemutests/test_doom_build_contract.py",
+        "selector": "test_doom_build_contract",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Contract test verifying DOOM build system wiring"
+      }
+    },
+    {
+      "id": "build.dry_run.contract",
+      "owner": "contract",
+      "component": "build",
+      "behavior": "dry_run",
+      "trigger": "python3 qemutests/test_dry_run_contract.py",
+      "assertions": [
+        "Make dry-run targets resolve without syntax or missing rule errors"
+      ],
+      "failure_modes": [
+        "Broken Make target or dry-run evaluation error"
+      ],
+      "primary": {
+        "layer": "contract",
+        "source": "qemutests/test_dry_run_contract.py",
+        "selector": "test_dry_run_contract",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Contract test verifying Make dry-run graph integrity"
+      }
+    },
+    {
+      "id": "aarch64.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "aarch64",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 aarch64 kernel boot",
+      "assertions": [
+        "AArch64 kernel selftest cases pass in live kernel"
+      ],
+      "failure_modes": [
+        "AArch64 kernel selftest assertion failure or panic"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_aarch64_vfs.c",
+        "selector": "subsystem:aarch64",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for AArch64 kernel selftests without individual entries"
+      }
+    },
+    {
+      "id": "aarch64.ktest.user_runtime",
+      "owner": "kernel_selftest",
+      "component": "aarch64_user",
+      "behavior": "ktest_user_runtime",
+      "trigger": "KERNEL_SELFTEST=1 aarch64 user runtime selftest",
+      "assertions": [
+        "AArch64 user-mode runtime/ASID/IRQ/migration selftests pass"
+      ],
+      "failure_modes": [
+        "AArch64 EL0 runtime or migration failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_aarch64_user_runtime.c",
+        "selector": "subsystem:aarch64_user",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for AArch64 user runtime kernel selftests"
+      }
+    },
+    {
+      "id": "arch.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "arch",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (arch suite)",
+      "assertions": [
+        "Architecture CPU feature, atomic, MSR, thermal, and x86 intr selftests pass"
+      ],
+      "failure_modes": [
+        "Architecture primitive or interrupt selftest failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_arch_atomic_u64.c",
+        "selector": "subsystem:arch",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for arch kernel selftests"
+      }
+    },
+    {
+      "id": "fs.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "fs",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (fs suite)",
+      "assertions": [
+        "Kernel ext2, GPT, tmpfs, procfs, VFS, symlink, bcache, and fd selftests pass"
+      ],
+      "failure_modes": [
+        "Filesystem or VFS kernel selftest failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/fs/ext2.c",
+        "selector": "subsystem:fs",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for filesystem kernel selftests"
+      }
+    },
+    {
+      "id": "ktest.framework.smoke",
+      "owner": "kernel_selftest",
+      "component": "ktest",
+      "behavior": "section_smoke",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (ktest suite)",
+      "assertions": [
+        ".ktest_cases linker section self-registration smoke test passes"
+      ],
+      "failure_modes": [
+        ".ktest_cases linker section empty or corrupted"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/selftest.c",
+        "selector": "subsystem:ktest",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Kernel selftest verifying .ktest_cases section registration"
+      }
+    },
+    {
+      "id": "mm.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "mm",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (mm suite)",
+      "assertions": [
+        "Kernel memory management selftests pass"
+      ],
+      "failure_modes": [
+        "Kernel memory allocator or uaccess failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_slab_selftest.c",
+        "selector": "subsystem:mm",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for mm kernel selftests"
+      }
+    },
+    {
+      "id": "proc.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "proc",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (proc suite)",
+      "assertions": [
+        "Kernel process lifecycle, argv copy, exec retire, and fork selftests pass"
+      ],
+      "failure_modes": [
+        "Process lifecycle or fork rollback selftest failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_exec_retire.c",
+        "selector": "subsystem:proc",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for process kernel selftests"
+      }
+    },
+    {
+      "id": "sched.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "sched",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (sched suite)",
+      "assertions": [
+        "Kernel scheduler accounting and scan-wake selftests pass"
+      ],
+      "failure_modes": [
+        "Scheduler accounting or wakeup selftest failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_sched_accounting.c",
+        "selector": "subsystem:sched",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for scheduler kernel selftests"
+      }
+    },
+    {
+      "id": "security.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "security",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (security suite)",
+      "assertions": [
+        "Kernel ASLR, AT_RANDOM, stack canary, and entropy selftests pass"
+      ],
+      "failure_modes": [
+        "Kernel security hardening or entropy selftest failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_aslr_mmap.c",
+        "selector": "subsystem:security",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for security kernel selftests"
+      }
+    },
+    {
+      "id": "smp.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "smp",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (smp suite)",
+      "assertions": [
+        "Kernel dynamic SMP selftests pass"
+      ],
+      "failure_modes": [
+        "Dynamic SMP CPU enumeration or last-CPU check failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_dynamic_smp.c",
+        "selector": "subsystem:smp",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for SMP kernel selftests"
+      }
+    },
+    {
+      "id": "sync.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "sync",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (sync suite)",
+      "assertions": [
+        "Kernel spinlock, mutex, rwlock, and seqlock selftests pass"
+      ],
+      "failure_modes": [
+        "Synchronization primitive deadlock or correctness failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_sync.c",
+        "selector": "subsystem:sync",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for sync kernel selftests"
+      }
+    },
+    {
+      "id": "time.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "time",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (time suite)",
+      "assertions": [
+        "Kernel timer jiffies/HZ and TSC frequency selftests pass"
+      ],
+      "failure_modes": [
+        "Timer calibration or tick progression failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_timer.c",
+        "selector": "subsystem:time",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for time kernel selftests"
+      }
+    },
+    {
+      "id": "tty.ktest.core",
+      "owner": "kernel_selftest",
+      "component": "tty",
+      "behavior": "ktest_core",
+      "trigger": "KERNEL_SELFTEST=1 kernel boot (tty suite)",
+      "assertions": [
+        "Kernel TTY VINTR signal delivery selftest passes"
+      ],
+      "failure_modes": [
+        "TTY control character or signal delivery failure"
+      ],
+      "primary": {
+        "layer": "kernel_selftest",
+        "source": "kernel/selftest/test_tty_vintr.c",
+        "selector": "subsystem:tty",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for TTY kernel selftests"
+      }
+    },
+    {
+      "id": "fs.systest.core",
+      "owner": "systest",
+      "component": "fs",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (fs suite)",
+      "assertions": [
+        "Userland filesystem, symlink, stat, and directory syscall tests pass"
+      ],
+      "failure_modes": [
+        "Filesystem syscall semantics or errno regression"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_fs.c",
+        "selector": "subsystem:fs",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for fs systest cases"
+      }
+    },
+    {
+      "id": "interp.systest.core",
+      "owner": "systest",
+      "component": "interp",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (interp suite)",
+      "assertions": [
+        "Dynamic ELF interpreter (PT_INTERP/ld.so) systest cases pass"
+      ],
+      "failure_modes": [
+        "Dynamic binary loading or relocation failure"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_interp.c",
+        "selector": "subsystem:interp",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for dynamic interpreter systest cases"
+      }
+    },
+    {
+      "id": "itimer.systest.core",
+      "owner": "systest",
+      "component": "itimer",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (itimer suite)",
+      "assertions": [
+        "Interval timer and alarm syscall tests pass"
+      ],
+      "failure_modes": [
+        "itimer delivery, rounding, or cancellation failure"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_itimer.c",
+        "selector": "subsystem:itimer",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for itimer systest cases"
+      }
+    },
+    {
+      "id": "libc.systest.core",
+      "owner": "systest",
+      "component": "libc",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (libc suite)",
+      "assertions": [
+        "Userland libc runtime, stdio, malloc, env, and ABI compat tests pass"
+      ],
+      "failure_modes": [
+        "libc runtime regression or ABI mismatch"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_libc.c",
+        "selector": "subsystem:libc",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for libc systest cases"
+      }
+    },
+    {
+      "id": "libm.systest.core",
+      "owner": "systest",
+      "component": "libm",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (libm suite)",
+      "assertions": [
+        "Userland libm math library systest passes"
+      ],
+      "failure_modes": [
+        "libm numerical accuracy or linkage failure"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_libm.c",
+        "selector": "subsystem:libm",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for libm systest cases"
+      }
+    },
+    {
+      "id": "memory.systest.core",
+      "owner": "systest",
+      "component": "memory",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (mem suite)",
+      "assertions": [
+        "Userland mmap, mprotect, brk, COW, and stack-protector systest cases pass"
+      ],
+      "failure_modes": [
+        "Userland memory protection or SSP failure"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_mem.c",
+        "selector": "subsystem:mem",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for mem systest cases"
+      }
+    },
+    {
+      "id": "net.systest.core",
+      "owner": "systest",
+      "component": "net",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (net suite)",
+      "assertions": [
+        "Userland socket and boundary syscall tests pass"
+      ],
+      "failure_modes": [
+        "Network syscall boundary or socket failure"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_net.c",
+        "selector": "subsystem:net",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for net systest cases"
+      }
+    },
+    {
+      "id": "proc.systest.core",
+      "owner": "systest",
+      "component": "proc",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (proc suite)",
+      "assertions": [
+        "Userland process, fork, exec, signal, and atexit systest cases pass"
+      ],
+      "failure_modes": [
+        "Process syscall or signal delivery regression"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_proc.c",
+        "selector": "subsystem:proc",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for proc systest cases"
+      }
+    },
+    {
+      "id": "rbtree.systest.core",
+      "owner": "systest",
+      "component": "rbtree",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (rbtree suite)",
+      "assertions": [
+        "Red-black tree userland invariant systest cases pass"
+      ],
+      "failure_modes": [
+        "RB-tree ordering or rebalance invariant violation"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_rbtree.c",
+        "selector": "subsystem:rbtree",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for rbtree systest cases"
+      }
+    },
+    {
+      "id": "startup.systest.core",
+      "owner": "systest",
+      "component": "startup",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (startup suite)",
+      "assertions": [
+        "Userland crt0 startup layout, argv/envp, and execvp tests pass"
+      ],
+      "failure_modes": [
+        "Process startup ABI or environ corruption"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/systest.c",
+        "selector": "subsystem:startup",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for startup systest cases"
+      }
+    },
+    {
+      "id": "thread.systest.core",
+      "owner": "systest",
+      "component": "thread",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (thread suite)",
+      "assertions": [
+        "Userland pthread/thread join, mutex, condvar, and MM quiesce tests pass"
+      ],
+      "failure_modes": [
+        "Multithreading synchronization or TLB quiesce failure"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_thread.c",
+        "selector": "subsystem:thread",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for thread systest cases"
+      }
+    },
+    {
+      "id": "time_poll.systest.core",
+      "owner": "systest",
+      "component": "time_poll",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (time_poll suite)",
+      "assertions": [
+        "Userland clock, sleep, poll, select, and kqueue systest cases pass"
+      ],
+      "failure_modes": [
+        "Clock or I/O multiplexing syscall failure"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_time_poll.c",
+        "selector": "subsystem:time_poll",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for time_poll systest cases"
+      }
+    },
+    {
+      "id": "tls.systest.core",
+      "owner": "systest",
+      "component": "tls",
+      "behavior": "systest_core",
+      "trigger": "OS01_SYSTEST=1 systest (tls suite)",
+      "assertions": [
+        "Userland PT_TLS and arch_prctl FS/TLS systest cases pass"
+      ],
+      "failure_modes": [
+        "Thread-local storage initialization or pointer corruption"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_tls.c",
+        "selector": "subsystem:tls",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Subsystem umbrella scenario for TLS systest cases"
+      }
+    },
+    {
+      "id": "test_framework.harness.core",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "harness_core",
+      "trigger": "python3 -m unittest (harness core modules)",
+      "assertions": [
+        "MachineSession, ProcessSession, RunReport v2, forensics, and CLI harness unit tests pass"
+      ],
+      "failure_modes": [
+        "Test harness core session, archive, or protocol regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_machine_session.py",
+        "selector": "test_machine_session",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Core test_framework scenario covering harness infrastructure unit tests"
+      }
+    },
+    {
+      "id": "test_framework.qemu_runners.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "qemu_runners",
+      "trigger": "python3 -m unittest (x86_64/common QEMU runner unit tests)",
+      "assertions": [
+        "QEMU runner unit tests validate command lines, parsing, and RunReport v2 output"
+      ],
+      "failure_modes": [
+        "QEMU runner CLI, QMP, or event parsing regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_run_test_harness.py",
+        "selector": "test_run_test_harness",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering x86_64 and generic QEMU runner unit tests"
+      }
+    },
+    {
+      "id": "test_framework.aarch64_runners.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "aarch64_runners",
+      "trigger": "python3 -m unittest (AArch64 QEMU runner unit tests)",
+      "assertions": [
+        "AArch64 runner unit tests validate MachineProfile, virtio-console, and RunReport v2"
+      ],
+      "failure_modes": [
+        "AArch64 QEMU runner regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_aarch64_harness.py",
+        "selector": "test_aarch64_harness",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering AArch64 QEMU runner unit tests"
+      }
+    },
+    {
+      "id": "test_framework.boot_runners.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "boot_runners",
+      "trigger": "python3 -m unittest (boot runner unit tests)",
+      "assertions": [
+        "Boot contract, lifecycle, failure, irq_time, and services runner unit tests pass"
+      ],
+      "failure_modes": [
+        "Boot test runner harness regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_boot_suite.py",
+        "selector": "test_boot_suite",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering boot suite runner unit tests"
+      }
+    },
+    {
+      "id": "test_framework.catalog_policy.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "catalog_policy",
+      "trigger": "python3 -m unittest (catalog, scanner, CI schedule, and timing policy unit tests)",
+      "assertions": [
+        "Scanner, catalog generator, scenario owner/pilot, and CI schedule unit tests pass"
+      ],
+      "failure_modes": [
+        "Test metadata scanner or policy gate regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_catalog_gen.py",
+        "selector": "test_catalog_gen",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering catalog, scanner, and CI policy unit tests"
+      }
+    },
+    {
+      "id": "test_framework.audit_runners.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "audit_runners",
+      "trigger": "python3 -m unittest (static audit and kernel selftest parser unit tests)",
+      "assertions": [
+        "Audit tool and parser unit tests pass against synthetic fixtures"
+      ],
+      "failure_modes": [
+        "Audit tool detector or parser regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_assertion_policy_audit.py",
+        "selector": "test_assertion_policy_audit",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering static audit and parser unit tests"
+      }
+    },
+    {
+      "id": "test_framework.build_contract.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "build_contract",
+      "trigger": "python3 -m unittest (build, link-rule, header-boundary, and image unit tests)",
+      "assertions": [
+        "Build flag, link rule, header boundary, and published image unit tests pass"
+      ],
+      "failure_modes": [
+        "Build/link contract unit test regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_link_rules.py",
+        "selector": "test_link_rules",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering build, link-rule, and packaging harness tests"
+      }
     }
   ]
 }

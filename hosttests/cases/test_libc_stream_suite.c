@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: libc-stream-suite
- * scenarios: []
+ * scenarios: [libc.stdio.dynamic_lines, libc.stdio.format_and_seek, libc.stdio.stream_io]
  */
 /*
  * test_libc_stream_suite.c — Aggregated libc stdio stream suite

@@ -5,7 +5,7 @@
 # subsystem: sched
 # timing: strict
 # tier: nightly
-# scenarios: []
+# scenarios: [sched.init.backoff_e2e]
 """QEMU E2E test for PID 1 service restart throttling & backoff reset."""
 
 import os

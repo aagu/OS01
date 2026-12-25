@@ -4,7 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [boot.contract.sequence_host]
  */
 /* hosttests/cases/test_boot_contract_sequence.c — BOOT-4 Task 3.
  *

@@ -6,7 +6,7 @@
  * tier: nightly
  * link: gfx-fault-bridge
  * framework: none
- * scenarios: []
+ * scenarios: [display.gfx.fault_bridge]
  */
 /* hosttests/cases/test_gfx_fault_bridge.c — host SIGSEGV bridge self-test.
  *

@@ -4,7 +4,7 @@
  * subsystem: sched
  * timing: strict
  * tier: nightly
- * scenarios: []
+ * scenarios: [sched.context.x86_layout]
  */
 /* test_sched_layout_offsets.c — scheduler layout drift audit
  * (aarch64 EL1 scheduler plan, Phase 5 Task 4 / spec §10.1 items 1-2).

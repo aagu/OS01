@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: fb-resolution-hooks
- * scenarios: []
+ * scenarios: [display.fb.resolution_hooks]
  */
 /*
  * hosttests/cases/test_fb_resolution_hooks.c

@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: aarch64-backend-4k
- * scenarios: []
+ * scenarios: [memory.aarch64.backend_4k]
  */
 /*
  * hosttests/cases/test_aarch64_backend_4k.c — aarch64 M3.3 Task 18

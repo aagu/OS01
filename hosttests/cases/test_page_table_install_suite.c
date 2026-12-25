@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: page-table-install-suite
- * scenarios: []
+ * scenarios: [memory.aarch64.pt_root_publish, memory.page.table_install]
  */
 /* Aggregated AArch64 page table install & root publish host suite (7 cases). */
 #include "page_table_test_runner.h"

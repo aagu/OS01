@@ -14,7 +14,7 @@ TEST_MANIFEST = {
     "subsystem": "games",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["games.doom.assets_contract"],
     "entrypoint": "test-doom-assets",
 }
 

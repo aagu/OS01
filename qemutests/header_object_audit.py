@@ -8,7 +8,7 @@ TEST_MANIFEST = {
     "subsystem": "build",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.header.objects"],
     "entrypoint": "test-header-object-audit",
 }
 

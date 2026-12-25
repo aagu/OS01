@@ -9,6 +9,7 @@ TEST_MANIFEST = {
     "id": "qemutests.test_serial_case",
     "layer": "harness",
     "subsystem": "test-framework",
+    "scenarios": ["test_framework.harness.core"],
     "tier": "pr",
 }
 

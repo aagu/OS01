@@ -5,7 +5,7 @@
  * timing: strict
  * tier: nightly
  * link: bga-non-x86
- * scenarios: []
+ * scenarios: [display.bga.non_x86]
  */
 /*
  * hosttests/cases/test_bga_non_x86.c

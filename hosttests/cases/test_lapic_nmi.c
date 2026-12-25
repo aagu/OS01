@@ -6,7 +6,7 @@
  * tier: nightly
  * link: lapic-nmi
  * framework: none
- * scenarios: []
+ * scenarios: [intr.lapic.nmi]
  */
 /* Exercise the production MADT parser and routing; substitute MMIO only. */
 #include <assert.h>

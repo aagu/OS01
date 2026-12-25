@@ -57,7 +57,7 @@ TEST_MANIFEST = {
     "subsystem": "drivers",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": [],
+    "scenarios": ["audit.drivers.model_boundary"],
     "entrypoint": "test-driver-model-boundary",
 }
 
