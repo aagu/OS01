@@ -102,6 +102,11 @@ LINK_CFLAGS_netmodeltest-probe = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/common
 LINK_LDFLAGS_netmodeltest-probe = -lpthread
 LINK_GROUP_netmodeltest-probe :=
 
+# CURL-2 shared getaddrinfo result assertion helper (guest + host)
+LINK_CFLAGS_curl-dns-check = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/common
+LINK_LDFLAGS_curl-dns-check =
+LINK_GROUP_curl-dns-check :=
+
 # ARCH-9 Phase C: virtio-net private instance and polling mode
 VIRTIO_HOST_CFLAGS := $(HOST_CFLAGS) -D_GNU_SOURCE -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC) $(KERNEL_INC) \
     -I$(TESTS_DIR)/thirdpart/lwip/src/include -I$(TESTS_DIR)/kernel/include/net \

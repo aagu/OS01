@@ -7741,6 +7741,27 @@
       "requires": []
     },
     {
+      "id": "test_curl_dns_check",
+      "layer": "host",
+      "subsystem": "net",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "net.dns.curl_result_shape"
+      ],
+      "link": "curl-dns-check",
+      "subcases": [
+        "test_result_shape"
+      ],
+      "source": "hosttests/cases/test_curl_dns_check.c",
+      "subject": "curl-dns-check",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
+    },
+    {
       "id": "test_desktop_suite",
       "layer": "host",
       "subsystem": "gui",

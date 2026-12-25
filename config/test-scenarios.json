@@ -10745,6 +10745,30 @@
       }
     },
     {
+      "id": "net.dns.curl_result_shape",
+      "owner": "host",
+      "component": "net",
+      "behavior": "dns",
+      "trigger": "host runner invokes test_curl_dns_check.elf",
+      "assertions": [
+        "Shared curl_dns_check rejects malformed addrinfo layouts and non-NULL error results"
+      ],
+      "failure_modes": [
+        "Guest getaddrinfo result accepted despite wrong layout, address, port, or error path"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_curl_dns_check.c",
+        "selector": "test_curl_dns_check",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test pinning CURL-2 shared getaddrinfo result assertion helper"
+      }
+    },
+    {
       "id": "sched.itimer.aarch64_product",
       "owner": "qemu_e2e",
       "component": "sched",
