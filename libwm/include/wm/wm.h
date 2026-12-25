@@ -85,6 +85,23 @@ wm_surface_t *wm_surface_create(wm_client_t *client,
                                 uint32_t height,
                                 uint32_t flags,
                                 const char *title);
+/*
+ * Create a layered surface (requires negotiated WM_CAP_LAYERS).
+ * Returns NULL with errno=ENOTSUP if the server did not negotiate WM_CAP_LAYERS,
+ * EINVAL for invalid static constraints, or ENOMEM if TCP double-buffer bytes
+ * exceed the 64 MiB per-connection inline limit.
+ * Creation and initial buffer attachment are asynchronous: callers that need
+ * confirmation before submitting frames should call wm_client_roundtrip() and
+ * inspect on_error. Non-NORMAL roles are fixed-size (wm_surface_resize returns
+ * EINVAL).
+ */
+wm_surface_t *wm_surface_create_layer(wm_client_t *client,
+                                      uint32_t width,
+                                      uint32_t height,
+                                      uint32_t flags,
+                                      uint32_t layer,
+                                      uint32_t exclusive_zone,
+                                      const char *title);
 void wm_surface_destroy(wm_surface_t *surface);
 
 uint32_t wm_surface_get_id(const wm_surface_t *surface);
