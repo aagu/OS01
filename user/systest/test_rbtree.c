@@ -166,3 +166,10 @@ void test_wrap_rbtree_prev_traversal(void)
 void test_wrap_rbtree_prev_null(void)
 { CHECK3(test_rbtree_prev_null() == 0, "rbtree_prev_null", "prev of first is NULL, last of empty is NULL"); }
 
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(rbtree, rbtree_insert_order, "rbtree insert order", test_wrap_rbtree_insert_order, 1, 0);
+SYSTEST_CASE_EX(rbtree, rbtree_erase_middle, "rbtree erase middle", test_wrap_rbtree_erase_middle, 1, 0);
+SYSTEST_CASE_EX(rbtree, rbtree_stress_100, "rbtree stress 100", test_wrap_rbtree_stress_100, 1, 0);
+SYSTEST_CASE_EX(rbtree, rbtree_last, "rbtree last", test_wrap_rbtree_last, 1, 0);
+SYSTEST_CASE_EX(rbtree, rbtree_prev_traversal, "rbtree prev traversal", test_wrap_rbtree_prev_traversal, 1, 0);
+SYSTEST_CASE_EX(rbtree, rbtree_prev_null, "rbtree prev null", test_wrap_rbtree_prev_null, 1, 0);

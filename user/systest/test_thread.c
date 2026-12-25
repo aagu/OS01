@@ -921,3 +921,16 @@ void test_thread_cross_core_mm_quiesce(void)
     CHECK3(all_ok, "thread_cross_core_mm_quiesce",
            "4-thread cross-core mmap/mprotect/munmap + pipe uaccess quiesce stress passed");
 }
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(thread, thread_basic_join, "thread basic join", test_thread_basic_join, 1, 0);
+SYSTEST_CASE_EX(thread, thread_mutex_contention, "thread mutex contention", test_thread_mutex_contention, 1, 0);
+SYSTEST_CASE_EX(thread, thread_futex_same_page, "thread futex same page", test_thread_futex_same_page, 1, 0);
+SYSTEST_CASE_EX(thread, thread_cond_and_timeout, "thread cond and timeout", test_thread_cond_and_timeout, 1, 0);
+SYSTEST_CASE_EX(thread, thread_once_and_tsd, "thread once and tsd", test_thread_once_and_tsd, 1, 0);
+SYSTEST_CASE_EX(thread, thread_errno_isolation, "thread errno isolation", test_thread_errno_isolation, 1, 0);
+SYSTEST_CASE_EX(thread, thread_malloc_stdio_stress, "thread malloc stdio stress", test_thread_malloc_stdio_stress, 1, 0);
+SYSTEST_CASE_EX(thread, thread_detach_churn, "thread detach churn", test_thread_detach_churn, 1, 0);
+SYSTEST_CASE_EX(thread, thread_main_exit_group_exit, "thread main/group exit", test_thread_main_exit_group_exit, 1, 0);
+SYSTEST_CASE_EX(thread, thread_vm_smp_stress, "thread vm smp stress", test_thread_vm_smp_stress, 1, 0);
+SYSTEST_CASE_EX(thread, thread_cross_core_mm_quiesce, "thread cross-core mm quiesce", test_thread_cross_core_mm_quiesce, 1, 0);

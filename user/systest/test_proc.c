@@ -2358,3 +2358,41 @@ void test_pledge_linux_abi_compat(void)
            st, exit_code);
 }
 #endif /* __x86_64__ */
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(proc, getpid_getppid, "getpid getppid", test_getpid_getppid, 1, 1);
+SYSTEST_CASE_EX(proc, fork_exec_waitpid, "fork exec waitpid", test_fork_exec_waitpid, 1, 0);
+SYSTEST_CASE_EX(proc, exit_waitpid, "exit waitpid", test_exit_waitpid, 1, 0);
+SYSTEST_CASE_EX(proc, exec_replace, "exec replace", test_exec_replace, 1, 0);
+SYSTEST_CASE_EX(proc, exec_hostile_argv, "exec hostile argv", test_exec_hostile_argv, 1, 0);
+SYSTEST_CASE_EX(proc, exec_hostile_envp, "exec hostile envp", test_exec_hostile_envp, 1, 0);
+SYSTEST_CASE_EX(proc, hostile, "hostile syscalls", test_hostile, 1, 0);
+SYSTEST_CASE_EX(proc, devfs_open_inherit, "devfs open inherit", test_devfs_open_inherited_fg_pgrp, 1, 0);
+SYSTEST_CASE_EX(proc, orphan_reparent, "orphan reparent", test_orphan_reparent, 1, 0);
+SYSTEST_CASE_EX(proc, sigaction, "sigaction register", test_signal_register, 1, 0);
+SYSTEST_CASE_EX(proc, kill_deliver, "kill deliver", test_kill_signal_deliver, 1, 0);
+SYSTEST_CASE_EX(proc, sigprocmask, "sigprocmask block", test_sigprocmask, 1, 0);
+SYSTEST_CASE_EX(proc, fatal_signal_exit, "fatal signal retirement", test_fatal_signal_exit, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(proc, sigreturn_saved_frame, "sigreturn saved frame", test_sigreturn_saved_frame, 1, 0);
+#endif
+SYSTEST_CASE_EX(proc, reboot, "reboot skip", test_reboot_skip, 0, 0);
+SYSTEST_CASE_EX(proc, eevdf_fork_child, "eevdf fork child", test_wrap_eevdf_fork_child_scheduled, 1, 0);
+SYSTEST_CASE_EX(proc, setpgid_getpgid, "setpgid getpgid", test_setpgid_getpgid, 1, 0);
+SYSTEST_CASE_EX(proc, setsid, "setsid session", test_setsid, 1, 0);
+SYSTEST_CASE_EX(proc, setpgid_auto_fg, "setpgid auto fg", test_setpgid_auto_fg_pgrp, 1, 0);
+SYSTEST_CASE_EX(proc, signal_pgrp_basic, "signal pgrp basic", test_signal_pgrp_basic, 1, 0);
+SYSTEST_CASE_EX(proc, kill_pgrp, "kill pgrp", test_kill_neg_pid_pgrp, 1, 0);
+SYSTEST_CASE_EX(proc, 48_atexit_lifecycle, "atexit lifecycle", test_atexit_lifecycle, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(proc, x86_syscall_insn, "x86_64 SYSCALL insn", test_x86_syscall_insn, 1, 0);
+#endif
+#if defined(__x86_64__)
+#ifdef OS01_SYSTEST
+SYSTEST_CASE_EX(proc, linux_compat_static_elf, "Linux static ELF smoke", test_linux_compat_static_elf, 1, 0);
+#endif
+#endif
+SYSTEST_CASE_EX(proc, pledge_path_open, "pledge path open", test_pledge_path_open, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(proc, pledge_linux_abi_compat, "pledge linux abi compat", test_pledge_linux_abi_compat, 1, 0);
+#endif

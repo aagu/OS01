@@ -1697,3 +1697,39 @@ void test_openat_dup3_pipe2(void)
     rmdir("/tmp/oat");
 }
 
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(fs, realpath_vfs, "realpath vfs", test_realpath_vfs, 1, 0);
+SYSTEST_CASE_EX(fs, dir_scan_vfs, "dir scan vfs", test_dir_scan_vfs, 1, 0);
+SYSTEST_CASE_EX(fs, vfs_append, "vfs atomic append", test_vfs_append, 1, 0);
+SYSTEST_CASE_EX(fs, read, "read syscall", test_read, 1, 1);
+SYSTEST_CASE_EX(fs, readv_writev, "readv writev scatter-gather", test_readv_writev, 1, 0);
+SYSTEST_CASE_EX(fs, openat_dup3_pipe2, "openat dup3 pipe2", test_openat_dup3_pipe2, 1, 0);
+SYSTEST_CASE_EX(fs, open_close, "open close", test_open_close, 1, 1);
+SYSTEST_CASE_EX(fs, dup_dup2, "dup dup2", test_dup_dup2, 1, 0);
+SYSTEST_CASE_EX(fs, pipe, "pipe syscall", test_pipe, 1, 0);
+SYSTEST_CASE_EX(fs, chdir_getcwd, "chdir getcwd", test_chdir_getcwd, 1, 0);
+SYSTEST_CASE_EX(fs, stat_fstat, "stat fstat", test_stat_fstat, 1, 0);
+SYSTEST_CASE_EX(fs, lseek, "lseek offsets", test_lseek, 1, 0);
+SYSTEST_CASE_EX(fs, fcntl, "fcntl flags", test_fcntl, 1, 0);
+SYSTEST_CASE_EX(fs, getdents64, "getdents64 entries", test_getdents64, 1, 0);
+SYSTEST_CASE_EX(fs, access, "access checks", test_access, 1, 1);
+SYSTEST_CASE_EX(fs, mkdir_rmdir, "mkdir rmdir", test_mkdir_rmdir, 1, 0);
+SYSTEST_CASE_EX(fs, unlink, "unlink file", test_unlink, 1, 0);
+SYSTEST_CASE_EX(fs, readlink, "readlink stub", test_readlink, 1, 0);
+SYSTEST_CASE_EX(fs, rename, "rename file", test_rename, 1, 0);
+SYSTEST_CASE_EX(fs, ftruncate_truncate, "ftruncate truncate", test_truncate, 1, 0);
+SYSTEST_CASE_EX(fs, chmod_fchmod, "chmod fchmod", test_chmod, 1, 0);
+SYSTEST_CASE_EX(fs, umask, "umask mask", test_umask, 1, 0);
+SYSTEST_CASE_EX(fs, sync, "sync flush", test_sync, 1, 0);
+SYSTEST_CASE_EX(fs, ext2_write, "ext2 write", test_ext2_write, 1, 0);
+SYSTEST_CASE_EX(fs, boot_fat_mount, "boot fat mount", test_boot_fat_mount, 1, 0);
+SYSTEST_CASE_EX(fs, proc_maps, "proc maps", test_proc_maps, 1, 0);
+SYSTEST_CASE_EX(fs, proc_fd, "proc fd", test_proc_fd, 1, 0);
+SYSTEST_CASE_EX(fs, devfs_open_fg, "devfs open fg", test_devfs_open_default_fg_pgrp, 1, 0);
+SYSTEST_CASE_EX(fs, symlink_create_readlink, "symlink create readlink", test_symlink_create_readlink, 1, 0);
+SYSTEST_CASE_EX(fs, symlink_errors, "symlink errors", test_symlink_errors, 1, 0);
+SYSTEST_CASE_EX(fs, symlink_stat, "symlink stat", test_symlink_stat, 1, 0);
+SYSTEST_CASE_EX(fs, symlink_follow_midpath, "symlink follow midpath", test_symlink_follow_midpath, 1, 0);
+SYSTEST_CASE_EX(fs, symlink_loop_depth, "symlink loop depth", test_symlink_loop_depth, 1, 0);
+SYSTEST_CASE_EX(fs, 41_exec_via_symlink, "exec via symlink", test_41_exec_via_symlink, 1, 0);
+SYSTEST_CASE_EX(fs, 42_getdents_dt_lnk, "getdents dt lnk", test_42_getdents_dt_lnk, 1, 0);

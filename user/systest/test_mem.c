@@ -3105,3 +3105,52 @@ void test_proc_status_vmrss(void)
            "urc=%d rc=%d want=%lu got=%lu",
            urc, rc, (unsigned long)base_kb, (unsigned long)after_unmap);
 }
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(mem, brk, "brk heap", test_brk, 1, 0);
+SYSTEST_CASE_EX(mem, user_vm_mapping_policy, "user vm mapping policy", test_user_vm_mapping_policy, 1, 0);
+SYSTEST_CASE_EX(mem, proc_status_vmrss, "procfs status VmRSS accounting", test_proc_status_vmrss, 1, 0);
+SYSTEST_CASE_EX(mem, user_vm_shared_independent, "user vm shared independent", test_user_vm_shared_independent, 1, 0);
+SYSTEST_CASE_EX(mem, user_stack_bounds_cow, "user stack bounds cow", test_user_stack_bounds_cow, 1, 0);
+SYSTEST_CASE_EX(mem, user_stack_exec_payload, "user stack exec payload", test_user_stack_exec_payload, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(mem, user_stack_signal_cow, "user stack signal cow", test_user_stack_signal_cow, 1, 0);
+#endif
+SYSTEST_CASE_EX(mem, 43_ssp_guard_seeded, "ssp guard seeded", test_ssp_guard_seeded, 1, 0);
+SYSTEST_CASE_EX(mem, 44_ssp_guard_distinct_across_exec, "ssp guard distinct across exec", test_ssp_guard_distinct_across_exec, 1, 0);
+SYSTEST_CASE_EX(mem, 45_ssp_trip_sigabrt_exec, "ssp trip sigabrt exec", test_ssp_trip_sigabrt_exec, 1, 0);
+SYSTEST_CASE_EX(mem, 46_ssp_trip_sigabrt_fork, "ssp trip sigabrt fork", test_ssp_trip_sigabrt_fork, 1, 0);
+SYSTEST_CASE_EX(mem, 47_ssp_no_false_trip, "ssp no false trip", test_ssp_no_false_trip, 1, 0);
+SYSTEST_CASE_EX(mem, 49_brk_read_fresh_page, "brk read fresh page", test_brk_read_fresh_page, 1, 0);
+SYSTEST_CASE_EX(mem, 50_protected_ranges, "protected ranges", test_protected_ranges, 1, 0);
+SYSTEST_CASE_EX(mem, 51_fork_brk_isolation, "fork brk isolation", test_fork_brk_isolation, 1, 0);
+SYSTEST_CASE_EX(mem, 52_fork_mmap_cow_isolation, "fork mmap cow isolation", test_fork_mmap_cow_isolation, 1, 0);
+SYSTEST_CASE_EX(mem, 53_cow_kernel_outputs, "cow kernel outputs", test_cow_kernel_outputs, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(mem, 54b_user_fault_divzero, "user fault divzero → SIGFPE", test_user_fault_divzero, 1, 0);
+SYSTEST_CASE_EX(mem, 54c_user_fault_write_ro, "user fault write ro → SIGSEGV", test_user_fault_write_ro, 1, 0);
+SYSTEST_CASE_EX(mem, 54d_user_fault_ud2, "user fault ud2 → SIGILL", test_user_fault_ud2, 1, 0);
+SYSTEST_CASE_EX(mem, 54e_user_fault_gp, "user fault cli #GP → SIGSEGV", test_user_fault_gp, 1, 0);
+#endif
+SYSTEST_CASE_EX(mem, mprotect_subrange_cow, "mprotect subrange cow", test_mprotect_subrange_cow, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(mem, mmap_exec_protection, "mmap execute protection", test_mmap_execute_protection, 1, 0);
+#endif
+SYSTEST_CASE_EX(mem, fixed_file_replace, "munmap hole + MAP_FIXED file", test_fixed_file_replace, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(mem, mmap_private_file_eof_tail, "MAP_PRIVATE file EOF tail", test_mmap_private_file_eof_tail, 1, 0);
+SYSTEST_CASE_EX(mem, mmap_private_file_write_iso, "MAP_PRIVATE file write isolation", test_mmap_private_file_write_isolated, 1, 0);
+SYSTEST_CASE_EX(mem, mmap_private_file_fork_iso, "MAP_PRIVATE file fork isolation", test_mmap_private_file_fork_isolation, 1, 0);
+SYSTEST_CASE_EX(mem, mmap_private_file_rw_upgrade, "MAP_PRIVATE file mprotect R->W", test_mmap_private_file_mprotect_rw_upgrade, 1, 0);
+SYSTEST_CASE_EX(mem, mmap_private_file_prot_none, "MAP_PRIVATE file PROT_NONE", test_mmap_private_file_prot_none_guard, 1, 0);
+SYSTEST_CASE_EX(mem, fb_fixed_replace, "framebuffer MAP_FIXED replace", test_fb_fixed_replace, 1, 0);
+#endif
+SYSTEST_CASE_EX(mem, aslr_mmap_exec_randomized, "aslr mmap exec randomized", test_aslr_mmap_exec_randomized, 1, 0);
+SYSTEST_CASE_EX(mem, aslr_mmap_fork_inherit, "aslr mmap fork inherit", test_aslr_mmap_fork_inherit, 1, 0);
+SYSTEST_CASE_EX(mem, aslr_mmap_fixed_and_bounds, "aslr mmap fixed and bounds", test_aslr_mmap_fixed_and_bounds, 1, 0);
+SYSTEST_CASE_EX(mem, aslr_stack_randomized, "aslr stack randomized", test_aslr_stack_randomized, 1, 0);
+#if defined(__x86_64__)
+#ifdef OS01_SYSTEST
+SYSTEST_CASE_EX(mem, aslr_pie, "aslr static pie", test_aslr_pie, 1, 0);
+#endif
+#endif

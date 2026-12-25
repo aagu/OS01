@@ -1440,3 +1440,30 @@ void test_libc_append(void)
     unlink(path);
 }
 
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(libc, 55_libc_alloc, "libc alloc", test_libc_alloc, 1, 0);
+SYSTEST_CASE_EX(libc, 56_libc_env, "libc env", test_libc_env, 1, 0);
+SYSTEST_CASE_EX(libc, 57_libc_stdio, "libc stdio", test_libc_stdio, 1, 0);
+SYSTEST_CASE_EX(libc, 58_libc_integer, "libc integer", test_libc_integer, 1, 0);
+SYSTEST_CASE_EX(libc, 59_libc_float, "libc float", test_libc_float, 1, 0);
+SYSTEST_CASE_EX(libc, 60_libc_scan, "libc scan", test_libc_scan, 1, 0);
+SYSTEST_CASE_EX(libc, 61_libc_time, "libc time", test_libc_time, 1, 0);
+SYSTEST_CASE_EX(libc, 62_libc_path_exec, "libc path exec", test_libc_path_exec, 1, 0);
+SYSTEST_CASE_EX(libc, 63_libc_dir, "libc dir", test_libc_dir, 1, 0);
+SYSTEST_CASE_EX(libc, 65_libc_append, "libc append", test_libc_append, 1, 0);
+SYSTEST_CASE_EX(libc, stdio_modes, "stdio modes", test_stdio_modes, 1, 0);
+SYSTEST_CASE_EX(libc, busybox_lines, "busybox line applets", test_busybox_lines, 1, 0);
+SYSTEST_CASE_EX(libc, integer_conversions, "integer conversions", test_integer_conversions, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(libc, float_precision, "float precision", test_float_precision, 1, 0);
+#endif
+SYSTEST_CASE_EX(libc, time_conversion, "time conversion", test_time_conversion, 1, 0);
+SYSTEST_CASE_EX(libc, signal_handler_sync, "signal handler sync", test_signal_handler_sync, 1, 0);
+SYSTEST_CASE_EX(libc, putchar, "putchar syscall", test_putchar, 1, 1);
+SYSTEST_CASE_EX(libc, write, "write syscall", test_write, 1, 1);
+SYSTEST_CASE_EX(libc, uname, "uname sysname", test_uname, 1, 1);
+SYSTEST_CASE_EX(libc, getrandom, "getrandom urandom", test_getrandom, 1, 0);
+SYSTEST_CASE_EX(libc, libc_printf_getopt, "libc printf getopt", test_libc_printf_getopt, 1, 0);
+#if defined(__x86_64__)
+SYSTEST_CASE_EX(libc, 54_linux_abi_compat, "linux abi compat", test_linux_abi_compat, 1, 0);
+#endif

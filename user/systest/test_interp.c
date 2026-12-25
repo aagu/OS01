@@ -213,3 +213,23 @@ void test_exec_dyn_link_baddyn(void)
 }
 
 #endif /* __x86_64__ || __aarch64__ */
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+#if defined(__x86_64__)
+#ifdef OS01_SYSTEST
+SYSTEST_CASE_EX(interp, exec_dyn_link_gnuabi, "dyn link Linux-ABI rej", test_exec_dyn_link_gnuabi, 1, 0);
+#endif
+#endif
+#if defined(__x86_64__) || defined(__aarch64__)
+SYSTEST_CASE_EX(interp, exec_date_dyn, "dyn date +FORMAT rc=0", test_exec_date_dyn, 1, 0);
+#endif
+#if defined(__x86_64__) || defined(__aarch64__)
+#ifdef OS01_SYSTEST
+SYSTEST_CASE_EX(interp, exec_interp, "PT_INTERP exec handoff", test_exec_interp, 1, 0);
+SYSTEST_CASE_EX(interp, exec_dyn_link, "dyn link chain rc=0", test_exec_dyn_link, 1, 0);
+SYSTEST_CASE_EX(interp, exec_dyn_libc, "dyn libc.so chain rc=0", test_exec_dyn_libc, 1, 0);
+SYSTEST_CASE_EX(interp, exec_dyn_hole, "dyn hole unmapped rc=0", test_exec_dyn_hole, 1, 0);
+SYSTEST_CASE_EX(interp, exec_dyn_link_missing, "dyn link missing lib 95", test_exec_dyn_link_missing, 1, 0);
+SYSTEST_CASE_EX(interp, exec_dyn_link_baddyn, "dyn link bad dyn 98", test_exec_dyn_link_baddyn, 1, 0);
+#endif
+#endif

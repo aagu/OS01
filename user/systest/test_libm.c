@@ -295,3 +295,6 @@ void test_libm(void)
     LIBM_CHECK_F(v_sqrtf(f_from_bits(0x7f800001U)),
                  LIBM_QNAN_F, LIBM_ERRNO_SENTINEL, "libm sqrtf sNaN keeps the sentinel");
 }
+
+/* Declarative .systest_cases registrations (auto-discovered at link time). */
+SYSTEST_CASE_EX(libm, 64_libm, "libm", test_libm, 1, 0);
