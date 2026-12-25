@@ -3386,7 +3386,7 @@ cleanup:
 #endif
 
 #include <selftest/ktest.h>
-#if defined(OS01_SELFTEST) && !defined(__aarch64__)
+#ifdef OS01_SELFTEST
 KTEST_CASE_EX(fs, ext2_magic, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
               ext2_selftest_magic);
 KTEST_CASE_EX(fs, ext2_struct_sizes, KTEST_PHASE_POST_DEVICES, KTEST_FLAG_X86_ONLY,
