@@ -14437,30 +14437,6 @@
       }
     },
     {
-      "id": "libm.systest.core",
-      "owner": "systest",
-      "component": "libm",
-      "behavior": "systest_core",
-      "trigger": "OS01_SYSTEST=1 systest (libm suite)",
-      "assertions": [
-        "Userland libm math library systest passes"
-      ],
-      "failure_modes": [
-        "libm numerical accuracy or linkage failure"
-      ],
-      "primary": {
-        "layer": "systest",
-        "source": "user/systest/test_libm.c",
-        "selector": "subsystem:libm",
-        "evidence": "OS01EV_V2_PASS"
-      },
-      "supporting": [],
-      "overlap_decision": {
-        "action": "unique",
-        "reason": "Subsystem umbrella scenario for libm systest cases"
-      }
-    },
-    {
       "id": "memory.systest.core",
       "owner": "systest",
       "component": "memory",
@@ -14533,27 +14509,27 @@
       }
     },
     {
-      "id": "rbtree.systest.core",
-      "owner": "systest",
-      "component": "rbtree",
-      "behavior": "systest_core",
-      "trigger": "OS01_SYSTEST=1 systest (rbtree suite)",
+      "id": "libc.libc.rbtree",
+      "owner": "host",
+      "component": "libc",
+      "behavior": "rbtree",
+      "trigger": "host runner invokes test_libc_core_suite.elf",
       "assertions": [
-        "Red-black tree userland invariant systest cases pass"
+        "Red-black tree insert ordering, middle erase, 100-node stress, last, prev traversal, and empty/first boundary invariants hold"
       ],
       "failure_modes": [
-        "RB-tree ordering or rebalance invariant violation"
+        "RB-tree ordering or rebalance invariant violation in test_libc_core_suite"
       ],
       "primary": {
-        "layer": "systest",
-        "source": "user/systest/test_rbtree.c",
-        "selector": "subsystem:rbtree",
-        "evidence": "OS01EV_V2_PASS"
+        "layer": "host",
+        "source": "hosttests/cases/test_libc_core_suite.c",
+        "selector": "test_libc_core_suite",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
       "overlap_decision": {
         "action": "unique",
-        "reason": "Subsystem umbrella scenario for rbtree systest cases"
+        "reason": "Migrated from user/systest/test_rbtree.c to hosttests/cases/test_libc_core_suite.c (pure data-structure logic with no kernel dependency)"
       }
     },
     {

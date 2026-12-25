@@ -5,12 +5,13 @@
  * timing: strict
  * tier: nightly
  * link: libc-core-suite
- * scenarios: [libc.libc.getopt, libc.libc.list, libc.libc.string]
+ * scenarios: [libc.libc.getopt, libc.libc.list, libc.libc.rbtree, libc.libc.string]
  */
 /* Aggregated libc core host suite (21 cases: getopt + string + list). */
 #include "test_framework.h"
 #include <getopt.h>
 #include <list.h>
+#include <rbtree.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -326,5 +327,130 @@ HOST_CASE(libc_core_suite, list_add_behind, NULL, test_list_add_behind, NULL);
 HOST_CASE(libc_core_suite, list_add_before, NULL, test_list_add_before, NULL);
 HOST_CASE(libc_core_suite, list_del, NULL, test_list_del, NULL);
 HOST_CASE(libc_core_suite, list_next_prev, NULL, test_list_next_prev, NULL);
+
+
+/* ── rbtree cases (migrated from user/systest/test_rbtree.c) ── */
+
+typedef struct test_rb_node {
+    rbtree_node_t node;
+    int key;
+} test_rb_node_t;
+
+static int test_rb_cmp(rbtree_node_t *a, rbtree_node_t *b) {
+    test_rb_node_t *ta = (test_rb_node_t *)a;
+    test_rb_node_t *tb = (test_rb_node_t *)b;
+    if (ta->key < tb->key) return -1;
+    if (ta->key > tb->key) return 1;
+    return 0;
+}
+
+static void test_rbtree_insert_order(void) {
+    rbtree_root_t root;
+    rbtree_init(&root);
+    test_rb_node_t n[5];
+    int keys[] = {30, 10, 50, 20, 40};
+    for (int i = 0; i < 5; i++) {
+        n[i].key = keys[i];
+        rbtree_insert(&root, &n[i].node, test_rb_cmp);
+    }
+    int prev = -1;
+    for (rbtree_node_t *cur = rbtree_first(&root); cur; cur = rbtree_next(cur)) {
+        test_rb_node_t *tn = (test_rb_node_t *)cur;
+        assert_true(tn->key > prev);
+        prev = tn->key;
+    }
+}
+
+static void test_rbtree_erase_middle(void) {
+    rbtree_root_t root;
+    rbtree_init(&root);
+    test_rb_node_t n[3];
+    n[0].key = 10; n[1].key = 20; n[2].key = 30;
+    for (int i = 0; i < 3; i++)
+        rbtree_insert(&root, &n[i].node, test_rb_cmp);
+    rbtree_erase(&root, &n[1].node);
+    rbtree_node_t *first = rbtree_first(&root);
+    assert_eq(((test_rb_node_t *)first)->key, 10);
+    rbtree_node_t *second = rbtree_next(first);
+    assert_true(second != NULL);
+    assert_eq(((test_rb_node_t *)second)->key, 30);
+    assert_true(rbtree_next(second) == NULL);
+}
+
+static void test_rbtree_stress_100(void) {
+    rbtree_root_t root;
+    rbtree_init(&root);
+    test_rb_node_t nodes[100];
+    for (int i = 0; i < 100; i++) {
+        nodes[i].key = (i * 73 + 17) % 1000;
+        rbtree_insert(&root, &nodes[i].node, test_rb_cmp);
+    }
+    int prev = -1, count = 0;
+    for (rbtree_node_t *cur = rbtree_first(&root); cur; cur = rbtree_next(cur)) {
+        test_rb_node_t *tn = (test_rb_node_t *)cur;
+        assert_true(tn->key >= prev);
+        prev = tn->key;
+        count++;
+    }
+    assert_eq(count, 100);
+    for (int i = 0; i < 100; i++) {
+        int idx = (i * 47 + 23) % 100;
+        rbtree_erase(&root, &nodes[idx].node);
+    }
+    assert_true(rbtree_empty(&root));
+}
+
+static void test_rbtree_last(void) {
+    rbtree_root_t root;
+    rbtree_init(&root);
+    test_rb_node_t n[3];
+    n[0].key = 10; n[1].key = 20; n[2].key = 30;
+    for (int i = 0; i < 3; i++)
+        rbtree_insert(&root, &n[i].node, test_rb_cmp);
+    rbtree_node_t *last = rbtree_last(&root);
+    assert_true(last != NULL);
+    assert_eq(((test_rb_node_t *)last)->key, 30);
+}
+
+static void test_rbtree_prev_traversal(void) {
+    rbtree_root_t root;
+    rbtree_init(&root);
+    test_rb_node_t n[5];
+    int keys[] = {30, 10, 50, 20, 40};
+    for (int i = 0; i < 5; i++) {
+        n[i].key = keys[i];
+        rbtree_insert(&root, &n[i].node, test_rb_cmp);
+    }
+    int expected[] = {50, 40, 30, 20, 10};
+    int idx = 0;
+    for (rbtree_node_t *cur = rbtree_last(&root); cur; cur = rbtree_prev(cur)) {
+        test_rb_node_t *tn = (test_rb_node_t *)cur;
+        assert_true(idx < 5);
+        assert_eq(tn->key, expected[idx]);
+        idx++;
+    }
+    assert_eq(idx, 5);
+}
+
+static void test_rbtree_prev_null(void) {
+    rbtree_root_t root;
+    rbtree_init(&root);
+    test_rb_node_t n[2];
+    n[0].key = 10; n[1].key = 20;
+    rbtree_insert(&root, &n[0].node, test_rb_cmp);
+    rbtree_insert(&root, &n[1].node, test_rb_cmp);
+    rbtree_node_t *first = rbtree_first(&root);
+    assert_true(rbtree_prev(first) == NULL);
+    rbtree_root_t empty;
+    rbtree_init(&empty);
+    assert_true(rbtree_last(&empty) == NULL);
+}
+
+HOST_CASE(libc_core_suite, rbtree_insert_order, NULL, test_rbtree_insert_order, NULL);
+HOST_CASE(libc_core_suite, rbtree_erase_middle, NULL, test_rbtree_erase_middle, NULL);
+HOST_CASE(libc_core_suite, rbtree_stress_100, NULL, test_rbtree_stress_100, NULL);
+HOST_CASE(libc_core_suite, rbtree_last, NULL, test_rbtree_last, NULL);
+HOST_CASE(libc_core_suite, rbtree_prev_traversal, NULL, test_rbtree_prev_traversal, NULL);
+HOST_CASE(libc_core_suite, rbtree_prev_null, NULL, test_rbtree_prev_null, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
