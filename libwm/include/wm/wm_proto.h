@@ -23,6 +23,9 @@ extern "C" {
 #define WM_SHM_NAME_MAX         64u
 #define WM_MAX_SURFACE_DIM      8192u
 #define WM_MAX_SHM_BYTES        (64u * 1024u * 1024u)
+/* Minimum remaining screen height when a TOP surface reserves an exclusive zone
+ * (matches WM_MIN_CONTENT_H + WM_SSD_TITLE_H + WM_SSD_BORDER in wm_scene.h). */
+#define WM_MIN_WORK_AREA_H      90u
 
 /* Pixel formats */
 #define WM_FORMAT_XRGB8888   0u
@@ -42,6 +45,15 @@ extern "C" {
 #define WM_CAP_CLIPBOARD     (1u << 1)
 #define WM_CAP_INLINE_PIXELS (1u << 2)
 #define WM_CAP_LZ4_PIXELS    (1u << 3)
+#define WM_CAP_LAYERS        (1u << 4)
+
+/* Surface layers (WM_REQ_CREATE_LAYER_SURFACE) */
+typedef enum wm_layer {
+    WM_LAYER_BACKGROUND = 0u,
+    WM_LAYER_NORMAL     = 1u,
+    WM_LAYER_TOP        = 2u,
+    WM_LAYER_OVERLAY    = 3u
+} wm_layer_t;
 
 /* Clipboard limits and MIME types */
 #define WM_CLIPBOARD_MAX_BYTES 3840u
@@ -69,6 +81,7 @@ typedef enum wm_msg_type {
     WM_REQ_CLIPBOARD_GET   = 0x000Du,
     WM_REQ_ATTACH_INLINE   = 0x000Eu,
     WM_REQ_PUT_PIXELS      = 0x000Fu,
+    WM_REQ_CREATE_LAYER_SURFACE = 0x0010u,
 
     /* Server -> Client events (0x0100..0x01FF) */
     WM_EVT_WELCOME         = 0x0100u,
@@ -161,6 +174,16 @@ typedef struct wm_req_create_surface {
     uint32_t reserved1;
     char title[WM_TITLE_MAX];
 } wm_req_create_surface_t;
+
+typedef struct wm_req_create_layer_surface {
+    uint32_t surface_id;
+    uint32_t width;
+    uint32_t height;
+    uint32_t flags;
+    uint32_t layer;
+    uint32_t exclusive_zone;
+    char title[WM_TITLE_MAX];
+} wm_req_create_layer_surface_t;
 
 typedef struct wm_req_set_title {
     char title[WM_TITLE_MAX];
@@ -312,6 +335,10 @@ _Static_assert(sizeof(wm_req_hello_t) == 16, "wm_req_hello_t ABI");
 _Static_assert(sizeof(wm_evt_welcome_t) == 24, "wm_evt_welcome_t ABI");
 _Static_assert(sizeof(wm_evt_error_t) == 16, "wm_evt_error_t ABI");
 _Static_assert(sizeof(wm_req_create_surface_t) == 88, "wm_req_create_surface_t ABI");
+_Static_assert(sizeof(wm_req_create_layer_surface_t) == 88, "wm_req_create_layer_surface_t ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_t, layer) == 16, "wm_req_create_layer_surface_t.layer ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_t, exclusive_zone) == 20, "wm_req_create_layer_surface_t.exclusive_zone ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_t, title) == 24, "wm_req_create_layer_surface_t.title ABI");
 _Static_assert(sizeof(wm_req_set_title_t) == 64, "wm_req_set_title_t ABI");
 _Static_assert(sizeof(wm_req_attach_shm_t) == 96, "wm_req_attach_shm_t ABI");
 _Static_assert(sizeof(wm_req_attach_inline_t) == 28, "wm_req_attach_inline_t ABI");
@@ -402,6 +429,13 @@ int wm_proto_validate_shm_name(const char *name, uint32_t peer_pid);
 int wm_proto_validate_surface_dims(uint32_t width, uint32_t height,
                                    uint32_t stride, uint32_t format,
                                    uint32_t byte_size);
+
+/*
+ * Validate static constraints of a WM_REQ_CREATE_LAYER_SURFACE request against
+ * screen dimensions. Returns 0 on success, -1 otherwise.
+ */
+int wm_proto_validate_layer(const wm_req_create_layer_surface_t *req,
+                            uint32_t screen_w, uint32_t screen_h);
 
 #ifdef __cplusplus
 }

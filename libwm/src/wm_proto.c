@@ -245,3 +245,84 @@ int wm_proto_validate_surface_dims(uint32_t width, uint32_t height,
 
     return 0;
 }
+
+int wm_proto_validate_layer(const wm_req_create_layer_surface_t *req,
+                            uint32_t screen_w, uint32_t screen_h) {
+    uint64_t stride;
+    uint64_t byte_size;
+
+    if (!req || screen_w == 0u || screen_h == 0u) {
+        return -1;
+    }
+    if (req->surface_id == 0u) {
+        return -1;
+    }
+    if (memchr(req->title, '\0', WM_TITLE_MAX) == NULL) {
+        return -1;
+    }
+    if (req->width == 0u || req->height == 0u ||
+        req->width > WM_MAX_SURFACE_DIM || req->height > WM_MAX_SURFACE_DIM) {
+        return -1;
+    }
+
+    stride = (uint64_t)req->width * 4u;
+    byte_size = stride * (uint64_t)req->height;
+    if (byte_size > (uint64_t)WM_MAX_SHM_BYTES) {
+        return -1;
+    }
+    if (wm_proto_validate_surface_dims(req->width, req->height,
+                                       (uint32_t)stride, WM_FORMAT_XRGB8888,
+                                       (uint32_t)byte_size) != 0) {
+        return -1;
+    }
+
+    switch (req->layer) {
+    case WM_LAYER_BACKGROUND:
+        if (req->flags != 0u || req->exclusive_zone != 0u) {
+            return -1;
+        }
+        if (req->width != screen_w || req->height != screen_h) {
+            return -1;
+        }
+        return 0;
+
+    case WM_LAYER_NORMAL:
+        if ((req->flags & ~(WM_SURFACE_FLAG_RESIZABLE | WM_SURFACE_FLAG_DECORATED)) != 0u) {
+            return -1;
+        }
+        if (req->exclusive_zone != 0u) {
+            return -1;
+        }
+        return 0;
+
+    case WM_LAYER_TOP:
+        if (req->flags != 0u) {
+            return -1;
+        }
+        if (req->width != screen_w || req->height > screen_h) {
+            return -1;
+        }
+        if (req->exclusive_zone != 0u) {
+            if (req->exclusive_zone != req->height) {
+                return -1;
+            }
+            if (screen_h < WM_MIN_WORK_AREA_H ||
+                req->exclusive_zone > screen_h - WM_MIN_WORK_AREA_H) {
+                return -1;
+            }
+        }
+        return 0;
+
+    case WM_LAYER_OVERLAY:
+        if (req->flags != 0u || req->exclusive_zone != 0u) {
+            return -1;
+        }
+        if (req->width > screen_w || req->height > screen_h) {
+            return -1;
+        }
+        return 0;
+
+    default:
+        return -1;
+    }
+}

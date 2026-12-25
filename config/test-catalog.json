@@ -4421,6 +4421,21 @@
       "requires": []
     },
     {
+      "id": "systest.proc_pid_files",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "proc.systest.core"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.proc_status_vmrss",
       "layer": "systest",
       "subsystem": "mem",
@@ -5051,6 +5066,36 @@
       "requires": []
     },
     {
+      "id": "systest.thread_atfork",
+      "layer": "systest",
+      "subsystem": "thread",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "thread.systest.core"
+      ],
+      "source": "user/systest/test_thread.c",
+      "subject": "user/systest/test_thread.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.thread_barrier",
+      "layer": "systest",
+      "subsystem": "thread",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "thread.systest.core"
+      ],
+      "source": "user/systest/test_thread.c",
+      "subject": "user/systest/test_thread.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.thread_basic_join",
       "layer": "systest",
       "subsystem": "thread",
@@ -5187,6 +5232,36 @@
     },
     {
       "id": "systest.thread_once_and_tsd",
+      "layer": "systest",
+      "subsystem": "thread",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "thread.systest.core"
+      ],
+      "source": "user/systest/test_thread.c",
+      "subject": "user/systest/test_thread.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.thread_rwlock",
+      "layer": "systest",
+      "subsystem": "thread",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "thread.systest.core"
+      ],
+      "source": "user/systest/test_thread.c",
+      "subject": "user/systest/test_thread.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.thread_semaphore",
       "layer": "systest",
       "subsystem": "thread",
       "timing": "strict",
@@ -12984,6 +13059,8 @@
       "framework": "none",
       "subcases": [
         "test_abi_sizes",
+        "test_wm_layer_wire",
+        "test_wm_layer_limits",
         "test_encode_decode_roundtrip_and_splitting",
         "test_malformed_frames",
         "test_v2_framing_and_lz4",
