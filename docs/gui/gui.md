@@ -665,3 +665,51 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   ./build/tools/wm-viewer/wm-viewer-headless --listen 127.0.0.1:7100 --headless --dump-ppm /tmp/frames --max-frames 1
   ```
 - **端到端宿主机集成测试**：`hosttests/cases/test_wm_tcp.c`（`gui.wm.tcp_transport`）同时覆盖 `libwm <-> user/wm`（Sub-suite A）与 `libwm <-> wm_viewer_core`（Sub-suite B）。
+
+---
+
+## 分层表面、工作区与独立壁纸（OSREF-2 ②）
+
+### 1. 协议与能力协商
+
+- **`WM_CAP_LAYERS = 1u << 4`**：`libwm` 在 `AF_UNIX` v1 与 TCP v2 `HELLO` 中请求该能力位，`user/wm` 仅在客户端请求时回送。原生 `tools/wm-viewer` 不宣告该能力位，客户端对其调用 `wm_surface_create_layer()` 在本地直接返回 `NULL` / `errno = ENOTSUP`，不发帧、不分配对象，可回退到旧 `wm_surface_create()`。
+- **`WM_REQ_CREATE_LAYER_SURFACE = 0x0010`**：沿用 88 字节定长小端布局（`surface_id`, `width`, `height`, `flags`, `layer`, `exclusive_zone`, `title[64]`），头部 `object_id` 必须为 0。旧 `WM_REQ_CREATE_SURFACE` 的 88 字节布局与零保留字段保持不变。
+- **角色与静态约束**（`wm_proto_validate_layer()`）：
+
+| `layer` | 允许 `flags` | 尺寸与位置 | `exclusive_zone` | 输入资格 |
+| --- | --- | --- | --- | --- |
+| `WM_LAYER_BACKGROUND` (0) | `0` | 屏幕尺寸，原点 | `0` | 仅绘制（被动） |
+| `WM_LAYER_NORMAL` (1) | `DECORATED` / `RESIZABLE` 任意组合 | 级联与 SSD 规则 | `0` | 指针 + 键盘 + grab |
+| `WM_LAYER_TOP` (2) | `0` | 全屏宽，高 `1..H`，顶边 | `0` 或等于高度（且 `H >= 90`、`zone <= H - 90`） | 仅指针（不抢焦点、不可 grab） |
+| `WM_LAYER_OVERLAY` (3) | `0` | 宽高 ≤ 屏幕，居中向下取整 | `0` | 指针 + 键盘 + grab |
+
+- 全场景同时最多允许一个正 `exclusive_zone` 对象；创建时占用名额，首次成功 `COMMIT` 时更新 `work_top`，销毁或断连释放名额。
+- 维数上限 8192，单槽及 TCP 每连接 inline 上限 64 MiB；非 `NORMAL` 角色创建后尺寸固定，本地 `wm_surface_resize()` 返回 `EINVAL`，服务端在所有 `ATTACH` 路径拒绝尺寸不符的缓冲并关闭随帧收到的 `fd`。
+- 完整帧错误沿用 `WM_EVT_ERROR`：长度错误、非零头 `object_id`、重复 `surface_id` 返回 `PROTOCOL`；未协商能力返回 `PERMISSION`；字段或名额冲突返回 `INVALID_ARG`；场景容量或 TCP 预算不足返回 `NO_MEMORY`。
+
+### 2. 场景层叠、工作区与裁剪
+
+- 单一 `z_order` 数组从底到顶依次为：被动 `BACKGROUND`、旧 `WM_SURFACE_FLAG_BACKGROUND` 桌面、`NORMAL`、`TOP`、`OVERLAY`。`wm_scene_raise()` 仅允许 `NORMAL` 与 `OVERLAY` 在本组内提升。
+- `work_top` 变化时夹取所有 `NORMAL` 窗口的 `frame_y` 到 `[work_top, max(work_top, H - 24)]`，取消进行中的 SSD 交互并标记全屏损伤。
+- 渲染、遮挡裁剪、命中与内容损伤统一经 `wm_scene_visible_frame()` 与工作区相交，源像素偏移仍相对未裁剪内容原点计算。
+
+### 3. 独立壁纸客户端（`/bin/wm_wallpaper`）
+
+- 图像解码与缩放（JPEG / BMP / PPM，`cover` / `contain` / `stretch` / `center`）位于 `user/wm_wallpaper/`，不再链接进 `user/wm`。
+- 命令接口：`/bin/wm_wallpaper --socket PATH --wallpaper PATH --wallpaper-mode MODE [--explicit]`（默认 `/tmp/wm.sock`、`/usr/share/wallpapers/default.jpg`、`cover`）。禁止 TCP 端点。
+- `user/wm` 在监听、kqueue 注册与首帧纯色底（`0x001B2838`）绘制后非阻塞启动 `/bin/wm_wallpaper`，保留 `--wallpaper` / `--wallpaper-mode` / `--no-wallpaper` 参数语义；`SIGCHLD` 回收时清空匹配 PID，退出时终止并等待仍存活的壁纸子进程。
+- 壁纸异常退出经正常断连清理露出纯色底 `0x001B2838`，不自动重启。
+
+### 4. 探针与回归入口
+
+- `user/wm --probe` 输出 `wallpaper_pid`、`work_top`，并在紧凑编号的 `win_N` 中包含 `layer`、`zone`、`passive`、`pid`。
+- `user/wm_demo` 新增 `--layer top|overlay`、`--exclusive-zone N`、`--viewer-check`，探针输出 `buttons` 与 `viewer_check`。
+- 验证命令：
+  ```bash
+  make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_wm_suite test_wm_tcp"
+  make PROFILE=x86_64-clang test-qemu SUITE=wm PACKAGES_DIR=<os01-packages>
+  make PROFILE=x86_64-clang test-qemu SUITE=terminal-wm PACKAGES_DIR=<os01-packages>
+  make PROFILE=aarch64-clang test-aarch64-wm PACKAGES_DIR=<os01-packages>
+  make PROFILE=aarch64-clang test-aarch64-terminal-wm PACKAGES_DIR=<os01-packages>
+  ```
+  追加 `KERNEL_LOCKDEP=1 IMAGE_SUBDIR=testd-lockdep` 可运行对应 lockdep 变体。
