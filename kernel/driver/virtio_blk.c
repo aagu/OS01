@@ -19,6 +19,7 @@
 #include <bus/virtio/virtio.h>
 #include <device/class.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <memory/pmm.h>
 #include <memory/memory.h>     // Phy_To_Virt, Virt_To_Phy, PAGE_*
 #include <subsys/subsys.h>
@@ -386,6 +387,19 @@ static void free_blk_dma_pages(struct virtio_blk_dev *d)
     virtio_mmio_ring_free(&d->ring);
 }
 
+static void virtio_blk_devres_release_dma(void *data)
+{
+    struct virtio_device *vdev = (struct virtio_device *)data;
+    if (!vdev)
+        return;
+    struct virtio_blk_dev *d = (struct virtio_blk_dev *)vdev->dev.driver_data;
+    if (!d)
+        return;
+    free_blk_dma_pages(d);
+    d->mmio = NULL;
+    vdev->dev.driver_data = NULL;
+}
+
 static int virtio_blk_udm_probe(struct virtio_device *vdev)
 {
     if (!vdev) return -EINVAL;
@@ -419,6 +433,20 @@ static int virtio_blk_udm_probe(struct virtio_device *vdev)
         vdev->dev.driver_data = NULL;
         return rc;
     }
+
+    rc = devm_add_action(&vdev->dev, virtio_blk_devres_release_dma, vdev);
+    if (rc != 0) {
+        if (bounded_transport_reset(vdev) != 0) {
+            device_quarantine(&vdev->dev, d);
+            vdev->dev.state = DEV_FAILED;
+            vdev->dev.last_error = DEVICE_UNSAFE;
+            return DEVICE_UNSAFE;
+        }
+        /* DMA pages and driver_data are released by UDM devres_release_all(). */
+        return rc;
+    }
+    (void)devm_quarantine_retain_action(&vdev->dev,
+                                        virtio_blk_devres_release_dma, vdev);
 
     virtio_mmio_set_driver_ok(mmio);
     d->ready = true;
@@ -485,15 +513,13 @@ static void virtio_blk_udm_remove(struct virtio_device *vdev)
     d->ready = false;
     spin_unlock_irqrestore(&d->lock, flags);
 
-    if (bounded_transport_reset(vdev) == 0) {
-        free_blk_dma_pages(d);
-        d->mmio = NULL;
-        vdev->dev.driver_data = NULL;
-    } else {
+    if (bounded_transport_reset(vdev) != 0) {
         device_quarantine(&vdev->dev, d);
         vdev->dev.state = DEV_FAILED;
         vdev->dev.last_error = DEVICE_UNSAFE;
     }
+    /* When reset succeeded, devres_release_all() frees DMA pages & driver_data;
+     * when quarantined, the tagged devres node is retained without freeing DMA. */
 }
 
 static const uint32_t s_virtio_blk_ids[] = { VIRTIO_DEV_BLK };
