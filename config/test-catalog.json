@@ -7726,6 +7726,21 @@
       "requires": []
     },
     {
+      "id": "test_curl_dns",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.curl_dns.unit"
+      ],
+      "source": "qemutests/test_curl_dns.py",
+      "subject": "qemutests/test_curl_dns.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
       "id": "test_desktop_suite",
       "layer": "host",
       "subsystem": "gui",
