@@ -98,7 +98,7 @@ test-e1000: $(TEST_BLD)/test_e1000_instances.elf
 # (user/common/netmodeltest_probe.h) is a header-only production source, so
 # the test compiles the SAME code the guest program runs.  The peer runs on
 # real loopback UDP sockets in a thread — no syscall is stubbed.
-LINK_CFLAGS_netmodeltest-probe = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/common -I$(TESTS_DIR)/user/common
+LINK_CFLAGS_netmodeltest-probe = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/common
 LINK_LDFLAGS_netmodeltest-probe = -lpthread
 LINK_GROUP_netmodeltest-probe :=
 

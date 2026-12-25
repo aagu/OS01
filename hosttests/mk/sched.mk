@@ -383,15 +383,6 @@ LINK_CFLAGS_fork-user-map = $(FORK_USER_MAP_HOST_CFLAGS)  $(LIBC_INC)
 LINK_GROUP_fork-user-map = $(TEST_BLD)/brk_fork_user_map_production.o $(TEST_BLD)/vma_fork_user_map_production.o $(TEST_BLD)/vm_area_fork_user_map_production.o $(TEST_BLD)/user_vm_fault_fork_user_map_production.o $(TEST_BLD)/user_vm_cow_fork_user_map_production.o $(TEST_BLD)/user_vm_heap_fork_user_map_production.o $(TEST_BLD)/mm_fork_user_map_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/fork_user_map_stubs.o
 
 
-# M3 Task 11: BSP double-state publish ordering
-GIC_MARKER_CFLAGS ?= $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" \
-                     -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h
-
-
-# test_double_state_publish — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_double-state-publish = $(GIC_MARKER_CFLAGS) $(LIBC_INC)
-
-
 .PHONY: test_double_state_publish
 test_double_state_publish: $(TEST_BLD)/test_sched_wait_futex_suite.elf
 	$<
