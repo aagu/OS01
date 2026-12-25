@@ -18,6 +18,7 @@ int aarch64_rp1_eth_prepare(const struct boot_context *ctx)
 #include <arch/mmu.h>
 #include <bus/platform/platform.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <driver/cadence_gem.h>
 #include <net/device.h>
 #include <errno.h>
@@ -439,6 +440,25 @@ static void rp1_eth_deassert_phy_reset(void)
     rp1_eth_udelay(NULL, 20000U);
 }
 
+static void rp1_eth_devres_release(void *data)
+{
+    struct platform_device *pdev = (struct platform_device *)data;
+    if (!pdev)
+        return;
+    struct cadence_gem_dev *gdev = s_gem_dev;
+    if (!gdev)
+        return;
+
+    int rc = cadence_gem_remove(gdev);
+    if (rc == 0) {
+        s_gem_dev = NULL;
+        pdev->dev.driver_data = NULL;
+    } else {
+        log_warn("[rp1-eth] cadence_gem_remove failed rc=%d; quarantining device\n", rc);
+        device_quarantine(&pdev->dev, gdev);
+    }
+}
+
 static int rp1_eth_platform_probe(struct platform_device *pdev)
 {
     if (!pdev || !s_prepared || !s_mmio_va)
@@ -469,6 +489,11 @@ static int rp1_eth_platform_probe(struct platform_device *pdev)
 
     s_gem_dev = gdev;
     pdev->dev.driver_data = gdev;
+    rc = devm_add_action_or_reset(&pdev->dev, rp1_eth_devres_release, pdev);
+    if (rc != 0)
+        return rc;
+    (void)devm_quarantine_retain_action(&pdev->dev, rp1_eth_devres_release, pdev);
+
     log_info("[rp1-eth] eth0 ready @ 0x%lx (dma=[0x%lx,0x%lx), irq=%s)\n",
              (unsigned long)s_mmio_pa,
              (unsigned long)s_dma_min_pa,
@@ -479,19 +504,7 @@ static int rp1_eth_platform_probe(struct platform_device *pdev)
 
 static void rp1_eth_platform_remove(struct platform_device *pdev)
 {
-    if (!pdev)
-        return;
-    struct cadence_gem_dev *gdev = s_gem_dev;
-    if (!gdev)
-        return;
-
-    int rc = cadence_gem_remove(gdev);
-    if (rc == 0) {
-        s_gem_dev = NULL;
-        pdev->dev.driver_data = NULL;
-    } else {
-        log_warn("[rp1-eth] cadence_gem_remove failed rc=%d\n", rc);
-    }
+    rp1_eth_devres_release(pdev);
 }
 
 static const char *const s_rp1_eth_compat[] = {

@@ -14,6 +14,7 @@
 #include <arch/aarch64/rp1_xhci.h>
 #include <bus/platform/platform.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <driver/cadence_gem.h>
 #include <errno.h>
 #include <stdbool.h>
@@ -89,6 +90,7 @@ struct rp1_eth_mock_state {
     /* cadence_gem_probe / remove interception */
     int gem_probe_calls;
     int gem_remove_calls;
+    int gem_remove_rc;
     int gem_probe_rc;
     struct cadence_gem_config captured_cfg;
     bool exercise_ops_in_probe;
@@ -318,7 +320,7 @@ int cadence_gem_remove(struct cadence_gem_dev *dev)
 {
     (void)dev;
     g_m.gem_remove_calls++;
-    return 0;
+    return g_m.gem_remove_rc;
 }
 
 struct net_device *cadence_gem_net_device(struct cadence_gem_dev *dev)
@@ -412,9 +414,17 @@ TEST_FUNC(test_prepare_udm_bind_and_irq_dma_adapters)
     assert_eq(1, g_m.rp1_irq_release_calls);
     assert_true(g_m.last_irq_mask_verified);
 
-    /* Verify platform_driver remove forwards to cadence_gem_remove */
+    /* Verify platform_driver remove forwards to cadence_gem_remove and
+     * subsequent UDM device_unbind is idempotent and drains devres. */
+    struct device *d = device_find_by_name("rp1-eth-0");
+    assert_true(d != NULL);
+    assert_eq(1U, devres_count(d));
     assert_eq(0, rp1_eth__test_remove());
     assert_eq(1, g_m.gem_remove_calls);
+    device_unbind_driver(d);
+    assert_eq(1, g_m.gem_remove_calls);
+    assert_eq(0U, devres_count(d));
+    device_put(d);
 
     /* Verify poll-only fallback when DTB irq_valid == false */
     mock_reset();
@@ -424,11 +434,53 @@ TEST_FUNC(test_prepare_udm_bind_and_irq_dma_adapters)
     assert_eq(1, g_m.gem_probe_calls);
     assert_true(g_m.captured_cfg.ops != NULL);
     assert_true(g_m.captured_cfg.ops->irq_prepare == NULL);
+    d = device_find_by_name("rp1-eth-0");
+    assert_true(d != NULL);
+    device_unbind_driver(d);
+    assert_eq(0U, devres_count(d));
+    device_put(d);
+}
+
+TEST_FUNC(test_rp1_eth_devres_unbind_and_quarantine)
+{
+    struct boot_context bctx;
+    memset(&bctx, 0, sizeof(bctx));
+
+    /* 1. Normal UDM unbind invokes cadence_gem_remove once and clears devres */
+    mock_reset();
+    assert_eq(0, aarch64_rp1_eth_prepare(&bctx));
+    assert_eq(0, rp1_eth__test_init());
+    struct device *d = device_find_by_name("rp1-eth-0");
+    assert_true(d != NULL);
+    assert_eq(1U, devres_count(d));
+    device_unbind_driver(d);
+    assert_eq(1, g_m.gem_remove_calls);
+    assert_false(d->quarantined);
+    assert_eq(0U, devres_count(d));
+    assert_eq(0U, devres_quarantined_count(d));
+    device_put(d);
+
+    /* 2. Failed cadence_gem_remove quarantines device and retains devres action */
+    mock_reset();
+    assert_eq(0, aarch64_rp1_eth_prepare(&bctx));
+    assert_eq(0, rp1_eth__test_init());
+    d = device_find_by_name("rp1-eth-0");
+    assert_true(d != NULL);
+    assert_eq(1U, devres_count(d));
+    g_m.gem_remove_rc = -EIO;
+    device_unbind_driver(d);
+    assert_eq(1, g_m.gem_remove_calls);
+    assert_true(d->quarantined);
+    assert_eq(0U, devres_count(d));
+    assert_eq(1U, devres_quarantined_count(d));
+    devres_reclaim_quarantined_for_test(d);
+    device_put(d);
 }
 
 TEST_LIST_BEGIN
     TEST_ENTRY(test_non_rpi5_and_prepare_failures),
     TEST_ENTRY(test_prepare_udm_bind_and_irq_dma_adapters),
+    TEST_ENTRY(test_rp1_eth_devres_unbind_and_quarantine),
 TEST_LIST_END
 
 int main(void)

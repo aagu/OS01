@@ -26,6 +26,7 @@
 #endif
 
 typedef uint64_t arch_irq_state_t;
+typedef void (*arch_gsi_handler_fn)(uint32_t gsi, void *ctx);
 
 extern arch_irq_state_t fake_arch_local_irq_save(void);
 extern void fake_arch_local_irq_restore(arch_irq_state_t state);

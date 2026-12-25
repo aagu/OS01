@@ -29,6 +29,7 @@
 #include <bus/platform/platform.h>
 #include <device/boot.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <subsys/subsys.h>
 #endif
 
@@ -255,10 +256,24 @@ static const struct fan_ops s_q8b_fan_ops = {
     .get_raw = q8b_fan_op_get_raw,
 };
 
+static void q8b_fan_teardown(struct platform_device *pdev)
+{
+    if (s_q8b_fan_dev) {
+        fan_shutdown(s_q8b_fan_dev);
+        s_q8b_fan_dev = NULL;
+    }
+    if (pdev)
+        pdev->dev.driver_data = NULL;
+}
+
+static void q8b_fan_devres_release(void *data)
+{
+    q8b_fan_teardown((struct platform_device *)data);
+}
+
 static int q8b_fan_platform_probe(struct platform_device *pdev)
 {
-    (void)pdev;
-    if (!s_q8b_fan_prepared)
+    if (!pdev || !s_q8b_fan_prepared)
         return -ENODEV;
 
     int rc = q8b_fan_hw_verify(&s_q8b_fan_hw);
@@ -282,6 +297,11 @@ static int q8b_fan_platform_probe(struct platform_device *pdev)
         return rc;
     }
 
+    pdev->dev.driver_data = s_q8b_fan_dev;
+    rc = devm_add_action_or_reset(&pdev->dev, q8b_fan_devres_release, pdev);
+    if (rc != 0)
+        return rc;
+
     log_info("[q8b-fan] bound /dev/fan0 via SPMI v5 LPG ch3 (apid=%u, 25kHz, 6-bit, inverted=1)\n",
              (unsigned)s_q8b_fan_hw.lpg_apid);
     return 0;
@@ -289,9 +309,7 @@ static int q8b_fan_platform_probe(struct platform_device *pdev)
 
 static void q8b_fan_platform_shutdown(struct platform_device *pdev)
 {
-    (void)pdev;
-    if (s_q8b_fan_dev)
-        fan_shutdown(s_q8b_fan_dev);
+    q8b_fan_teardown(pdev);
 }
 
 static const char *const s_q8b_fan_compat[] = {

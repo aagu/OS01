@@ -7,6 +7,7 @@
 #include <bus/platform/platform.h>
 #include <device/boot.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <driver/sd_card.h>
 #include <driver/sdhci.h>
 #include <errno.h>
@@ -854,23 +855,38 @@ int q8b_sdhci__test_attach_full(const struct q8b_sdhci_profile *profile,
 }
 #endif
 
+static void q8b_sdhci_teardown(struct platform_device *pdev)
+{
+    if (s_q8b_sd_dev) {
+        sd_card_shutdown(s_q8b_sd_dev);
+        s_q8b_sd_dev = NULL;
+    }
+    sdhci_adma2_fini(&s_q8b_sdhci_host);
+    if (pdev)
+        pdev->dev.driver_data = NULL;
+}
+
+static void q8b_sdhci_devres_release(void *data)
+{
+    q8b_sdhci_teardown((struct platform_device *)data);
+}
+
 static int q8b_sdhci_platform_probe(struct platform_device *pdev)
 {
     if (!pdev || !pdev->dev.driver_data)
         return -EINVAL;
     const struct q8b_sdhci_profile *profile =
         (const struct q8b_sdhci_profile *)pdev->dev.driver_data;
-    return q8b_sdhci_attach(profile);
+    int rc = q8b_sdhci_attach(profile);
+    if (rc != 0)
+        return rc;
+    pdev->dev.driver_data = s_q8b_sd_dev;
+    return devm_add_action_or_reset(&pdev->dev, q8b_sdhci_devres_release, pdev);
 }
 
 static void q8b_sdhci_platform_shutdown(struct platform_device *pdev)
 {
-    (void)pdev;
-    if (s_q8b_sd_dev) {
-        sd_card_shutdown(s_q8b_sd_dev);
-        s_q8b_sd_dev = NULL;
-    }
-    sdhci_adma2_fini(&s_q8b_sdhci_host);
+    q8b_sdhci_teardown(pdev);
 }
 
 static const char *const s_q8b_sdhci_compat[] = {
