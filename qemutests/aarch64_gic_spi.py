@@ -148,18 +148,18 @@ def self_test() -> None:
     # accept the full 14-case trace (mirrors the SMP runner fixtures).
     assert scheduler_selftest_evidence_ok is not None, \
         "scheduler_selftest_evidence_ok import must not be silent"
-    early_ids = ["slab_alloc_free", "slab_many_sizes", "slab_16_caches",
-                 "aarch64_pt_vmm", "spinlock_basic"]
+    early_ids = ["aarch64_pt_vmm", "section_smoke", "slab_16_caches",
+                 "slab_alloc_free", "slab_many_sizes", "spinlock_basic"]
     late_ids = ["aarch64_sched_yield", "aarch64_sched_regs",
                 "aarch64_sched_entry", "aarch64_sched_irq",
                 "aarch64_sched_blocker", "aarch64_sched_reclaim",
                 "aarch64_sched_idle", "aarch64_sched_timer",
                 "aarch64_sched_ap", "aarch64_vfs"]
-    lines = ["[TEST] START v=1 suite=kernel-selftest expected=15"]
-    lines += [f"[TEST] SELECT {c} required=1" for c in early_ids + late_ids]
+    lines = ["[TEST] START v=1 suite=kernel-selftest expected=16"]
+    lines += [f"[TEST] SELECT {c} required=1" for c in early_ids + sorted(late_ids)]
     lines += [f"[TEST] BEGIN {c}" for c in early_ids + late_ids]
     lines += [f"[TEST] PASS {c}" for c in early_ids + late_ids]
-    lines += ["[TEST] END suite=kernel-selftest total=15 passed=15 "
+    lines += ["[TEST] END suite=kernel-selftest total=16 passed=16 "
               "failed=0 skipped=0"]
     protocol = "\n".join(lines) + "\n"
     assert scheduler_selftest_evidence_ok(protocol)
@@ -168,7 +168,7 @@ def self_test() -> None:
     assert not scheduler_selftest_evidence_ok(
         protocol.replace("[TEST] PASS aarch64_sched_ap\n", ""))
     assert not scheduler_selftest_evidence_ok(
-        protocol + "[TEST] END suite=kernel-selftest total=15 passed=15 "
+        protocol + "[TEST] END suite=kernel-selftest total=16 passed=16 "
         "failed=0 skipped=0\n")
 
 

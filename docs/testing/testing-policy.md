@@ -137,7 +137,7 @@ OS01 实行多层防护策略，每一层有明确的证明目标与局限性，
   - `policy_ref`：当 `reason_class == "structural-invariant"` 时**必须提供且非空**；缺失或为空时审计必须退出 `1`（fail-closed）。
   - `"pending"` 仅用于存量历史条目的过渡登记，需配合 `docs/testing/audit-dispositions.md` 逐步完成替换、豁免裁决或降级清理。
 - **当前状态**：清单共 4 条 `structural-invariant` 豁免（逐项依据见 [`audit-dispositions.md`](audit-dispositions.md)）；`no-freeform-console-scrape` 门禁已接入主流程并达到 **0 条 `console-scrape-legacy` 豁免**。
-- **元数据与重叠治理（TEST-2）**：`config/test-bridge.json` 已全部迁移至 `@os01-test` 并彻底退役；`make regen-test-catalog` / `make check-test-catalog` 直接由 `tools/tests/scan_tests.py` 扫描源码生成；`make audit-test-overlap` 校验所有跨层 `supporting[]` 条目的 `distinct_risk` 完整性（当前 515 条场景，缺失数 `0`）。
+- **元数据与重叠治理（TEST-2）**：`config/test-bridge.json` 已全部迁移至 `@os01-test` 并彻底退役；`make regen-test-catalog` / `make check-test-catalog` 直接由 `tools/tests/scan_tests.py` 扫描源码生成；`make audit-test-overlap` 校验所有跨层 `supporting[]` 条目的 `distinct_risk` 完整性（当前 581 条场景，缺失数 `0`，670/670 目录条目已绑定场景）。
 - **门禁判定的两处补强（2026-12-03）**：
   - **中转读的识别**：`_collect_read_helpers()` 原先只认「读的目标**就是**参数」的 helper（`def _read(rel): return Path(rel).read_text()`），不认「读的目标**由参数除法拼成**」的 helper（`def _read(rel): return (ROOT / rel).read_text()`）——后者的具体路径只在**调用点**才知道，helper 层认不出就等于整条调用点永远不被判定。现已补齐这类 helper 的识别（路径仍在调用点裁决，不在 helper 层猜）。
   - **构建接线不算生产源码**：`kernel/Makefile` 与 `*.mk` 描述的是**构建规则**，按 §7.1 的 allowed 列表（「`Makefile` 构建规则」）可以钉，故不再计入生产源码路径。
@@ -401,6 +401,20 @@ CI 整轮耗时有待改动后的远端运行验证。
 4. **生产构建零污染**：所有测试代理（`OS01_TESTD=0`）、故障钩子（`DRIVER_MODEL_FAULT=none`、`KERNEL_SELFTEST=0`）与观测通道在生产构建中必须无行为侵入或编译期折叠。
 5. **崩溃即取证**：预期外 `GUEST_PANICKED` 或超时必须落盘 `forensics.json` 与原始 `serial.log` / `testchan.log`，不得静默吞掉异常。
 6. **场景目录同步登记**：任何新增测试模块或套件必须同步更新 `config/test-catalog.json` 与 `config/test-scenarios.json`，并通过 `make regen-test-catalog` 与 `make check-scenarios`。
+
+### 9.3 Schema v2 全量迁移与防漂移门禁（TEST-3，已闭环）
+
+依据 [`docs/superpowers/plans/2026-12-25-test-schema-v2-full-migration-plan.md`](../superpowers/plans/2026-12-25-test-schema-v2-full-migration-plan.md)，TEST-3 已完成 M1–M10 全量收口：
+
+- **统一会话与报告 schema v2（M1–M5）**：全部 QEMU runner（含 `run_test.py`、AArch64/SMP/USB/GUI/网络/调度等独立脚本及 `aarch64_scheduler.py`）均已迁移至 `MachineProfile` + `MachineSession`，报告落盘统一输出 `RunReport(schema_version=2)`。
+- **三层自注册框架收口（M6–M8）**：
+  - `user/systest` 188 个用例全部迁入 `.systest_cases` 链接段（`SYSTEST_CASE` / `SYSTEST_CASE_EX`），兼容双架构 static-PIE 只读代码段不变式；
+  - `kernel/selftest` 全部用例迁入 `.ktest_cases` 链接段（`KTEST_CASE` / `KTEST_CASE_EX` / `KTEST_CASE_NAMED`），`selftest.c` 手工注册路径退役；
+  - `hosttests/cases/test_*.c` 222 个文件全部统一为 `HOST_CASE(...)` + `HOST_CASE_MAIN(...)` 入口。
+- **全量场景绑定（M9）**：`tools/tests/scan_tests.py` 支持由 `config/test-scenarios.json` 与源码 `@os01-scenario:` 注释反向派生 `scenarios`，`config/test-catalog.json` 全部 **670 / 670** 条目均已绑定经校验的场景（`config/test-scenarios.json` 共 **581** 条场景，0 条空 `scenarios`，0 条缺失 `distinct_risk`）。
+- **fail-closed 防漂移门禁（M10）**：
+  - `qemutests/assertion_policy_audit.py` 新增 `find_legacy_runner_hits()` AST 门禁，禁止顶层 `qemutests/*.py`（排除 `harness/` 与 `test_*.py`）引入 `ProcessSession` 启动 QEMU、裸 `subprocess.Popen` 启动 `qemu-system-*` 或写出 `schema_version=1` 的 `RunReport` / `write_suite_report`。
+  - `tools/tests/scan_tests.py` 启用 fail-closed 强校验：要求 `hosttests/cases/test_*.c` 至少注册一个 `HOST_CASE(...)`；遇 `user/systest/systest.c` 旧 `tests[]` 行或 `kernel/selftest/selftest.c` 旧 `selftest_register()` 调用立即报错；存在 `config/test-scenarios.json` 时拒绝任何 `scenarios` 为空的目录条目（零豁免白名单）。
 
 ### 并发确定性与锁序回归套件（VER-3）
 

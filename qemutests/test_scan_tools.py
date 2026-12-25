@@ -141,11 +141,11 @@ class ScanTreeTests(unittest.TestCase):
             root = Path(tmp)
             _write(
                 root / "hosttests/cases/test_a.c",
-                "/* @os01-test\n * id: dup_id\n * layer: host\n * subsystem: mm\n */\n",
+                "/* @os01-test\n * id: dup_id\n * layer: host\n * subsystem: mm\n */\nHOST_CASE(dup, smoke, NULL, fn, NULL);\n",
             )
             _write(
                 root / "hosttests/cases/test_b.c",
-                "/* @os01-test\n * id: dup_id\n * layer: host\n * subsystem: mm\n */\n",
+                "/* @os01-test\n * id: dup_id\n * layer: host\n * subsystem: mm\n */\nHOST_CASE(dup, smoke, NULL, fn, NULL);\n",
             )
             with self.assertRaises(scan_tests.ScanError):
                 scan_tests.scan_tree(str(root))
@@ -226,7 +226,7 @@ class ScanTreeTests(unittest.TestCase):
             root = Path(tmp)
             _write(
                 root / "hosttests/cases/test_ok.c",
-                "/* @os01-test\n * id: test_ok\n * layer: host\n * subsystem: mm\n */\n",
+                "/* @os01-test\n * id: test_ok\n * layer: host\n * subsystem: mm\n */\nHOST_CASE(ok, smoke, NULL, fn, NULL);\n",
             )
             ok = subprocess.run(
                 [sys.executable, str(TOOLS_TESTS / "scan_tests.py"), "--root", str(root), "--check"],
@@ -243,6 +243,55 @@ class ScanTreeTests(unittest.TestCase):
             )
             self.assertEqual(bad.returncode, 1)
 
+
+    def test_host_file_missing_host_case_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "hosttests/cases/test_legacy_main.c",
+                "/* @os01-test\n * id: test_legacy_main\n * layer: host\n * subsystem: mm\n */\nint main(void) { return 0; }\n",
+            )
+            with self.assertRaises(scan_tests.ScanError) as ctx:
+                scan_tests.scan_tree(str(root))
+            self.assertIn("HOST_CASE", str(ctx.exception))
+
+    def test_legacy_systest_table_row_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "user/systest/systest.c",
+                'static const struct row tests[] = {\n  { "legacy_case", "desc", fn, 1, 1 },\n};\n',
+            )
+            with self.assertRaises(scan_tests.ScanError) as ctx:
+                scan_tests.scan_tree(str(root))
+            self.assertIn("SYSTEST_CASE", str(ctx.exception))
+
+    def test_legacy_selftest_register_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "kernel/selftest/selftest.c",
+                'void init(void) {\n  selftest_register("legacy_ktest", fn);\n}\n',
+            )
+            with self.assertRaises(scan_tests.ScanError) as ctx:
+                scan_tests.scan_tree(str(root))
+            self.assertIn("KTEST_CASE", str(ctx.exception))
+
+    def test_empty_scenarios_fails_closed_when_scenario_catalog_present(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "config/test-scenarios.json",
+                json.dumps({"schema_version": 2, "scenarios": []}),
+            )
+            _write(
+                root / "hosttests/cases/test_unmapped.c",
+                "/* @os01-test\n * id: test_unmapped\n * layer: host\n * subsystem: memory\n */\n"
+                "HOST_CASE(unmapped, smoke, NULL, fn, NULL);\n",
+            )
+            with self.assertRaises(scan_tests.ScanError) as ctx:
+                scan_tests.scan_tree(str(root))
+            self.assertIn("empty scenarios", str(ctx.exception))
 
 if __name__ == "__main__":
     unittest.main()

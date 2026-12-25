@@ -759,6 +759,7 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
     """Scan conventional test locations under root and return validated metadata entries."""
     root_path = Path(root).resolve()
     bridge_sources, ignored_sources = _load_bridge(root_path, bridge_path)
+    has_scenario_catalog = (root_path / "config" / "test-scenarios.json").is_file()
     by_layer_selector, by_layer_source = _load_scenario_index(root_path)
 
     entries: list[dict[str, Any]] = []
@@ -775,6 +776,11 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
             derived = _derive_scenarios(manifest, by_layer_selector, by_layer_source)
             if derived:
                 manifest["scenarios"] = derived
+        if has_scenario_catalog and not manifest.get("scenarios"):
+            raise ScanError(
+                f"{rel_path}: entry {tid!r} has empty scenarios "
+                "(all entries must bind to config/test-scenarios.json)"
+            )
         entries.append(manifest)
 
     # 1. hosttests/cases/test_*.c (fail-closed unless covered by bridge)
@@ -789,8 +795,13 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
                 raise ScanError(f"{rel}: {exc}") from exc
             if manifests:
                 subcases = scan_host_subcases(text)
+                if not subcases:
+                    raise ScanError(
+                        f"{rel}: host test must register at least one HOST_CASE(...) "
+                        "(legacy main() retired in M10)"
+                    )
                 for manifest in manifests:
-                    if subcases and "subcases" not in manifest:
+                    if "subcases" not in manifest:
                         manifest["subcases"] = subcases
                     _record(manifest, rel)
             elif rel not in bridge_sources:
@@ -807,10 +818,7 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
             except ManifestError as exc:
                 raise ScanError(f"{rel}: {exc}") from exc
             if manifests:
-                subcases = scan_host_subcases(text)
                 for manifest in manifests:
-                    if subcases and "subcases" not in manifest:
-                        manifest["subcases"] = subcases
                     _record(manifest, rel)
             elif path.name.startswith("test_"):
                 if rel not in bridge_sources and rel not in ignored_sources:
@@ -887,41 +895,24 @@ def scan_tree(root: str, bridge_path: str | None = None) -> list[dict[str, Any]]
         if st_main.is_file():
             rel = st_main.relative_to(root_path).as_posix()
             text = st_main.read_text(encoding="utf-8", errors="replace")
-            for m in _SYSTEST_TABLE_ROW_RE.finditer(text):
-                cid = m.group(1)
-                if cid in seen_st:
-                    continue
-                seen_st.add(cid)
-                _record({
-                    "id": f"systest.{cid}",
-                    "layer": "systest",
-                    "subsystem": "systest",
-                    "timing": "strict",
-                    "tier": "nightly",
-                    "isolation": "none",
-                    "scenarios": [],
-                }, rel)
+            legacy_st = _SYSTEST_TABLE_ROW_RE.search(text)
+            if legacy_st:
+                raise ScanError(
+                    f"{rel}: legacy static tests[] row {legacy_st.group(1)!r} is retired; "
+                    "register via SYSTEST_CASE / SYSTEST_CASE_EX"
+                )
 
-    # 6. selftest_register / selftest_register_late scan in kernel/selftest/selftest.c
+    # 6. Fail-closed guard against retired selftest_register() calls in kernel/selftest/selftest.c
     ks_main = root_path / "kernel" / "selftest" / "selftest.c"
     if ks_main.is_file():
         rel = ks_main.relative_to(root_path).as_posix()
         text = ks_main.read_text(encoding="utf-8", errors="replace")
-        seen_ks: set[str] = set()
-        for m in _SELFTEST_REG_RE.finditer(text):
-            cid = m.group(1)
-            if cid in seen_ks:
-                continue
-            seen_ks.add(cid)
-            _record({
-                "id": f"ktest.selftest.{cid}",
-                "layer": "kernel_selftest",
-                "subsystem": "selftest",
-                "timing": "strict",
-                "tier": "nightly",
-                "isolation": "none",
-                "scenarios": [],
-            }, rel)
+        legacy_ks = _SELFTEST_REG_RE.search(text)
+        if legacy_ks:
+            raise ScanError(
+                f"{rel}: legacy selftest_register({legacy_ks.group(1)!r}) is retired; "
+                "register via KTEST_CASE / KTEST_CASE_EX / KTEST_CASE_NAMED"
+            )
 
     return entries
 
@@ -990,10 +981,16 @@ def emit(root: str, bridge_path: str | None, outdir: str) -> dict[str, Any]:
     # A suite parent may live in the legacy bridge OR in a scanned
     # manifest — the phase-0 serial cases point at the scanned suite
     # table, so the id set must span the merged catalog.
+    has_scenario_catalog = (root_path / "config" / "test-scenarios.json").is_file()
     suite_ids = {entry["id"] for entry in merged_entries if entry.get("kind") == "suite"}
     for item in merged_entries:
         _validate_entry_timing(item, root_path)
         _classify_entry(item)
+        if has_scenario_catalog and not item.get("scenarios"):
+            raise ScanError(
+                f"{item.get('source', '<catalog>')}: entry {item['id']!r} has empty scenarios "
+                "(all entries must bind to config/test-scenarios.json)"
+            )
         if "suite" in item and item["suite"] not in suite_ids:
             raise ScanError(f"{item['source']}: unknown parent suite {item['suite']!r}")
         if "suite" in item and not re.fullmatch(

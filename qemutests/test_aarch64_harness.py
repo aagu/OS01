@@ -1189,8 +1189,8 @@ def _sched_wire_log(cpus: int = 1) -> str:
             "tick_delta=4 irq_frame_ok=1 nested_schedule=0 irq_switches=0",
     }
     lines = ["[smp] topology source=uefi-dtb cpus=%d" % cpus]
-    lines.append("[TEST] START v=1 suite=kernel-selftest expected=15")
-    lines += [f"[TEST] SELECT {cid} required=1" for cid in ids]
+    lines.append("[TEST] START v=1 suite=kernel-selftest expected=16")
+    lines += [f"[TEST] SELECT {cid} required=1" for cid in asched.EXPECTED_SELECT_IDS]
     for cid in ids:
         lines.append("[selftest] %s... " % cid)
         if cid.startswith("aarch64_sched_"):
@@ -1207,7 +1207,7 @@ def _sched_wire_log(cpus: int = 1) -> str:
                              % (cid, evidence[cid]))
         lines.append(f"[TEST] BEGIN {cid}")
         lines.append(f"[TEST] PASS {cid}")
-    lines.append("[TEST] END suite=kernel-selftest total=15 passed=15 "
+    lines.append("[TEST] END suite=kernel-selftest total=16 passed=16 "
                  "failed=0 skipped=0")
     return "\n".join(lines) + "\n"
 
@@ -1235,8 +1235,8 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
             "stack_fail=0 sp_fail=0\n[TEST] BEGIN aarch64_sched_regs\n"
             "[TEST] PASS aarch64_sched_regs\n", "")
         text = text.replace("[TEST] SELECT aarch64_sched_regs required=1\n",
-                            "").replace("expected=15", "expected=14")
-        text = text.replace("total=15 passed=15", "total=14 passed=14")
+                            "").replace("expected=16", "expected=15")
+        text = text.replace("total=16 passed=16", "total=15 passed=15")
         ok, errors = self._ok(text)
         self.assertFalse(ok, "a missing case must fail")
 
@@ -1310,7 +1310,7 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
 
     def test_swapped_complete_case_blocks_rejected(self):
         ids = list(asched.EXPECTED_IDS)
-        a, b = ids[5 + 1], ids[5 + 2]   # regs <-> entry (late cases)
+        a, b = asched.LATE_IDS[1], asched.LATE_IDS[2]   # regs <-> entry (late cases)
         block_a = ("[sched-evidence] id=%s %s\n[TEST] BEGIN %s\n"
                    "[TEST] PASS %s\n")
         ev = {a: "reg_fail=0 stack_fail=0 sp_fail=0",
@@ -1337,8 +1337,8 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
             "").replace(
             "[sched-evidence] id=aarch64_sched_ap cpu=1 scheduler_ok=1 "
             "nr_running=0 work_ok=1\n", "")
-        text = text.replace("expected=15", "expected=14")
-        text = text.replace("total=15 passed=15", "total=14 passed=14")
+        text = text.replace("expected=16", "expected=15")
+        text = text.replace("total=16 passed=16", "total=15 passed=15")
         ok, errors = self._ok(text)
         self.assertFalse(ok, errors or "a reduced manifest must fail")
 
@@ -1354,17 +1354,17 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
         failed = self.log.replace(
             "[TEST] PASS aarch64_sched_blocker\n",
             "[TEST] FAIL aarch64_sched_blocker reason=rc_-1\n")
-        failed = failed.replace("total=15 passed=15", "total=15 passed=14")
+        failed = failed.replace("total=16 passed=16", "total=16 passed=15")
         failed = failed.replace("failed=0 skipped=0", "failed=1 skipped=0")
         early = self.log.replace(
             "[TEST] PASS slab_alloc_free\n",
             "[TEST] FAIL slab_alloc_free reason=rc_-1\n")
-        early = early.replace("total=15 passed=15", "total=15 passed=14")
+        early = early.replace("total=16 passed=16", "total=16 passed=15")
         early = early.replace("failed=0 skipped=0", "failed=1 skipped=0")
         skipped = self.log.replace(
             "[TEST] PASS aarch64_sched_timer\n",
             "[TEST] SKIP aarch64_sched_timer reason=1-cpu-shootdown\n")
-        skipped = skipped.replace("total=15 passed=15", "total=15 passed=14")
+        skipped = skipped.replace("total=16 passed=16", "total=16 passed=15")
         skipped = skipped.replace("failed=0 skipped=0", "failed=0 skipped=1")
         dup = ("[sched-evidence] id=aarch64_sched_ap cpu=1 scheduler_ok=1 "
                "nr_running=0 work_ok=1\n")
@@ -1395,11 +1395,11 @@ class SchedulerEvidenceParserTests(unittest.TestCase):
         cases = [
             ("trace-without-end",
              self.log.replace(
-                 "[TEST] END suite=kernel-selftest total=15 passed=15 "
+                 "[TEST] END suite=kernel-selftest total=16 passed=16 "
                  "failed=0 skipped=0\n", ""),
              "a crashed/truncated trace must fail"),
             ("partial-pass-totals",
-             self.log.replace("total=15 passed=15", "total=15 passed=14"),
+             self.log.replace("total=16 passed=16", "total=16 passed=15"),
              "END totals fewer than expected must fail"),
             ("missing-evidence-field",
              self.log.replace(
@@ -1650,7 +1650,7 @@ class SchedulerFaultEvidenceTests(unittest.TestCase):
             ("continuation-after-fatal",
              self._fault_log("pc-data",
                              extra_after="[TEST] END suite=kernel-selftest "
-                                         "total=14 passed=14 failed=0 "
+                                         "total=15 passed=15 failed=0 "
                                          "skipped=0\n"),
              "pc-data",
              "records after the expected fatal must fail"),

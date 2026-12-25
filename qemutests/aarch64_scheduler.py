@@ -78,46 +78,53 @@ def run_one(args, cpus, log_dir):
     log_path = case_dir / "serial.log"
     dtb = generate_diagnostic_dtb(args.qemu, str(case_dir), cpus)
     command = qemu_command(args.qemu, cpus, args.image, args.firmware, dtb)
-    started = time.monotonic()
-    with log_path.open("wb") as stream:
-        proc = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT)
-        try:
-            while time.monotonic() - started < args.timeout:
-                if proc.poll() is not None:
-                    break
-                stream.flush()
-                text = log_path.read_text(errors="replace")
-                if FATAL.search(text):
-                    raise RuntimeError(f"fatal/crash marker in {log_path}")
-                marker_pos = text.find(READY)
-                if marker_pos >= 0:
-                    after = text[marker_pos + len(READY):]
-                    ticks = [int(v) for v in TICK.findall(after)]
-                    if len(ticks) >= 3 and all(a < b for a, b in zip(ticks, ticks[1:])):
-                        return 0, log_path, command
-                time.sleep(0.2)
-            else:
-                raise TimeoutError(f"idle-ready + 3 increasing ticks not seen in {args.timeout}s")
-            stream.flush()
-            text = log_path.read_text(errors="replace")
-            if FATAL.search(text):
-                raise RuntimeError(f"fatal/crash marker in {log_path}")
-            raise RuntimeError(f"QEMU exited before scheduler smoke completed (rc={proc.returncode})")
-        finally:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+    if MachineSession is None or MachineProfile is None:
+        raise RuntimeError("MachineSession is unavailable")
+
+    def _smoke_ready(text):
+        if FATAL.search(text):
+            return True
+        marker_pos = text.find(READY)
+        if marker_pos < 0:
+            return False
+        after = text[marker_pos + len(READY):]
+        ticks = [int(v) for v in TICK.findall(after)]
+        return len(ticks) >= 3 and all(a < b for a, b in zip(ticks, ticks[1:]))
+
+    prof = MachineProfile(
+        arch="aarch64",
+        firmware=str(args.firmware),
+        image=str(args.image),
+        cpus=cpus,
+        qemu_bin=getattr(args, "qemu", None),
+    )
+    session = MachineSession(
+        prof,
+        run_dir=case_dir,
+        timeout_s=args.timeout,
+        argv_override=command,
+    )
+    session.start()
+    try:
+        matched = session.wait_for(_smoke_ready)
+        text = session.serial_text()
+        log_path.write_text(text, encoding="utf-8")
+        if FATAL.search(text):
+            raise RuntimeError(f"fatal/crash marker in {log_path}")
+        if matched:
+            return 0, log_path, command
+        if session.timed_out:
+            raise TimeoutError(f"idle-ready + 3 increasing ticks not seen in {args.timeout}s")
+        raise RuntimeError(f"QEMU exited before scheduler smoke completed (rc={session.returncode})")
+    finally:
+        session.stop()
 
 
 # ── Phase 5: the frozen strict manifest ────────────────────────────
 
-# Early IDs in registration order (kernel/selftest/selftest.c, aarch64).
-EARLY_IDS = ("slab_alloc_free", "slab_many_sizes", "slab_16_caches",
-             "aarch64_pt_vmm", "spinlock_basic")
+# Early IDs in link-section sorted order (kernel/selftest/selftest.c, aarch64).
+EARLY_IDS = ("aarch64_pt_vmm", "section_smoke", "slab_16_caches",
+             "slab_alloc_free", "slab_many_sizes", "spinlock_basic")
 # The nine late IDs come from the shared frozen tuple in the P4 gate
 # module — one source of truth for the series.
 LATE_IDS = tuple(SCHEDULER_LATE_IDS)
@@ -125,7 +132,8 @@ LATE_IDS = tuple(SCHEDULER_LATE_IDS)
 # late driver, after the nine frozen scheduler cases.
 VFS_LATE_IDS = ("aarch64_vfs",)
 EXPECTED_IDS = tuple(EARLY_IDS) + LATE_IDS + VFS_LATE_IDS
-EXPECTED_TOTAL = len(EXPECTED_IDS)          # 15
+EXPECTED_SELECT_IDS = tuple(EARLY_IDS) + tuple(sorted(LATE_IDS + VFS_LATE_IDS))
+EXPECTED_TOTAL = len(EXPECTED_IDS)          # 16
 
 SCHED_FAULT_CASES = ("sp-top", "sp-low", "pc-low", "pc-data")
 SCHED_CASES = SCHED_FAULT_CASES + ("positive", "all")
@@ -283,7 +291,7 @@ def parse_sched_evidence(text, cpus):
     bare = [kw for kw, tokens in events if not tokens]
     if bare:
         errors.append(f"truncated [TEST] record(s) without arguments: {bare}")
-    if selects != list(EXPECTED_IDS):
+    if selects != list(EXPECTED_SELECT_IDS):
         errors.append("SELECT order/set does not match the frozen manifest "
                       f"exactly: {selects}")
 
@@ -816,8 +824,8 @@ def _selftest_fixture(cpus=2):
         "aarch64_sched_timer":
             "tick_delta=3 irq_frame_ok=1 nested_schedule=0 irq_switches=0",
     }
-    lines = ["[TEST] START v=1 suite=kernel-selftest expected=15"]
-    lines += [f"[TEST] SELECT {cid} required=1" for cid in EXPECTED_IDS]
+    lines = ["[TEST] START v=1 suite=kernel-selftest expected=16"]
+    lines += [f"[TEST] SELECT {cid} required=1" for cid in EXPECTED_SELECT_IDS]
     for cid in EXPECTED_IDS:
         if cid.startswith("aarch64_sched_"):
             if cid == "aarch64_sched_ap":
@@ -832,7 +840,7 @@ def _selftest_fixture(cpus=2):
                 lines.append(f"[sched-evidence] id={cid} {evidence[cid]}")
         lines.append(f"[TEST] BEGIN {cid}")
         lines.append(f"[TEST] PASS {cid}")
-    lines.append("[TEST] END suite=kernel-selftest total=15 passed=15 "
+    lines.append("[TEST] END suite=kernel-selftest total=16 passed=16 "
                  "failed=0 skipped=0")
     return "\n".join(lines) + "\n"
 
@@ -857,23 +865,23 @@ def self_test():
                  "stack_fail=0 sp_fail=0\n", "") \
         .replace("[TEST] BEGIN aarch64_sched_regs\n", "") \
         .replace("[TEST] PASS aarch64_sched_regs\n", "") \
-        .replace("expected=15", "expected=14") \
-        .replace("total=15 passed=15", "total=14 passed=14")
+        .replace("expected=16", "expected=15") \
+        .replace("total=16 passed=16", "total=15 passed=15")
     bad(pruned)
     # duplicate terminal
     bad(base + "[TEST] PASS aarch64_sched_yield\n")
     # FAIL and SKIP records
     bad(base.replace("[TEST] PASS aarch64_sched_irq\n",
                      "[TEST] FAIL aarch64_sched_irq reason=rc_-1\n")
-        .replace("total=15 passed=15", "total=15 passed=14")
+        .replace("total=16 passed=16", "total=16 passed=15")
         .replace("failed=0 skipped=0", "failed=1 skipped=0"))
     bad(base.replace("[TEST] PASS aarch64_sched_timer\n",
                      "[TEST] SKIP aarch64_sched_timer reason=x\n")
-        .replace("total=15 passed=15", "total=15 passed=14")
+        .replace("total=16 passed=16", "total=16 passed=15")
         .replace("failed=0 skipped=0", "failed=0 skipped=1"))
     # crash: no END
-    bad(base.replace("[TEST] END suite=kernel-selftest total=15 "
-                     "passed=15 failed=0 skipped=0\n", ""))
+    bad(base.replace("[TEST] END suite=kernel-selftest total=16 "
+                     "passed=16 failed=0 skipped=0\n", ""))
     # timeout: nothing at all
     bad("")
     # swapped case blocks (regs <-> entry)
@@ -918,7 +926,7 @@ def self_test():
     # Fault evidence.
     def fault_log(case, switches="0", tail=""):
         reason = FAULT_REASONS[case]
-        text = (f"[TEST] START v=1 suite=kernel-selftest expected=15\n"
+        text = (f"[TEST] START v=1 suite=kernel-selftest expected=16\n"
                 "[sched] idle-ready cpu=0 scheduler_ok=1 irq=on\n"
                 f"[sched-fault] case={case} phase=pre-switch target=3 "
                 f"switches_to_target={switches}\n"
@@ -942,7 +950,7 @@ def self_test():
     assert not ok
     ok, errors = parse_sched_fault(
         fault_log("pc-data", tail="[TEST] END suite=kernel-selftest "
-                    "total=15 passed=15 failed=0 skipped=0\n"),
+                    "total=16 passed=16 failed=0 skipped=0\n"),
         "pc-data", 2)
     assert not ok
     ok, errors = parse_sched_fault(

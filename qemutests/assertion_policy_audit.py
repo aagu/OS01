@@ -448,6 +448,57 @@ def find_console_scrape_hits(source_text: str, rel_path: str = "<string>") -> li
     return hits
 
 
+
+def find_legacy_runner_hits(source_text: str, rel_path: str = "<string>") -> list[tuple[int, str]]:
+    """Fail-closed AST drift gate (TEST-3 M10) for top-level qemutests/*.py runners.
+
+    Excludes qemutests/harness/* and qemutests/test_*.py unit tests.
+    Rejects:
+    - ProcessSession imported/used in a QEMU runner (references qemu-system-*)
+    - bare subprocess.Popen launching QEMU (references qemu-system-*)
+    - RunReport / write_suite_report emitting schema_version=1
+    """
+    norm = rel_path.replace("\\", "/")
+    parts = norm.split("/")
+    if len(parts) != 2 or parts[0] != "qemutests" or parts[1].startswith("test_"):
+        return []
+
+    try:
+        tree = ast.parse(source_text, filename=rel_path)
+    except SyntaxError:
+        return []
+
+    has_qemu_bin = "qemu-system-" in source_text
+    hits: list[tuple[int, str]] = []
+
+    for node in ast.walk(tree):
+        if has_qemu_bin and isinstance(node, ast.ImportFrom):
+            if any(alias.name == "ProcessSession" for alias in node.names):
+                hits.append((
+                    node.lineno,
+                    "legacy ProcessSession imported in QEMU runner (migrate to MachineSession)",
+                ))
+        elif isinstance(node, ast.Call):
+            fn = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
+            )
+            if has_qemu_bin and fn == "Popen":
+                hits.append((
+                    node.lineno,
+                    "bare subprocess.Popen launching QEMU (migrate to MachineSession)",
+                ))
+            elif fn in ("RunReport", "write_suite_report"):
+                for kw in node.keywords:
+                    if kw.arg == "schema_version" and isinstance(kw.value, ast.Constant) and kw.value.value == 1:
+                        hits.append((
+                            node.lineno,
+                            "legacy schema_version=1 RunReport write (emit schema_version=2)",
+                        ))
+    return hits
+
+
 def run_audit(
     repo_root: Path,
     exemptions_path: Path,
@@ -465,6 +516,7 @@ def run_audit(
                     "(not exempted in config/assertion-exemptions.json)"
                 )
 
+        src = ""
         try:
             src = path.read_text(encoding="utf-8")
             scrape_hits = find_console_scrape_hits(src, rel)
@@ -478,6 +530,10 @@ def run_audit(
                         f"{rel}:{lineno}: {detail} "
                         "(no-freeform-console-scrape; migrate to MachineSession/OS01EV v2)"
                     )
+
+        if src:
+            for lineno, detail in find_legacy_runner_hits(src, rel):
+                violations.append(f"{rel}:{lineno}: {detail}")
 
     return (1 if violations else 0), violations
 
