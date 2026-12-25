@@ -212,6 +212,36 @@ void test_exec_dyn_link_baddyn(void)
            "dynamic range without DT_NULL exits 98");
 }
 
+static char dyn_m1_envbuf[] = "LD_LIBRARY_PATH=/opt/test/m1env";
+static char *dyn_m1_env[] = { dyn_m1_envbuf, NULL };
+
+static int run_dyn_m1(void)
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *argv[] = { (char *)"/bin/dyn_m1", NULL };
+        exec("/bin/dyn_m1", argv, dyn_m1_env);
+        _exit(127);
+    }
+    if (pid < 0)
+        return -1;
+    int st = -1;
+    if (waitpid(pid, &st, 0) != pid)
+        return -1;
+    printf("[interp-diag] /bin/dyn_m1 pid=%d raw st=0x%x\n", (int)pid, st);
+    if ((st & 0x7f) != 0)
+        return -2;
+    return (st >> 8) & 0xff;
+}
+
+void test_exec_dyn_m1(void)
+{
+    int rc = run_dyn_m1();
+    CHECKF(rc == 0, "exec_dyn_m1 search/gnuhash/10-libs",
+           "M1 relative DT_NEEDED + GNU_HASH + $ORIGIN + LD_LIBRARY_PATH + dedup (rc=%d)",
+           "M1 relative DT_NEEDED + GNU_HASH + $ORIGIN + LD_LIBRARY_PATH + dedup (rc=%d)", rc);
+}
+
 #endif /* __x86_64__ || __aarch64__ */
 
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
@@ -231,5 +261,6 @@ SYSTEST_CASE_EX(interp, exec_dyn_libc, "dyn libc.so chain rc=0", test_exec_dyn_l
 SYSTEST_CASE_EX(interp, exec_dyn_hole, "dyn hole unmapped rc=0", test_exec_dyn_hole, 1, 0);
 SYSTEST_CASE_EX(interp, exec_dyn_link_missing, "dyn link missing lib 95", test_exec_dyn_link_missing, 1, 0);
 SYSTEST_CASE_EX(interp, exec_dyn_link_baddyn, "dyn link bad dyn 98", test_exec_dyn_link_baddyn, 1, 0);
+SYSTEST_CASE_EX(interp, exec_dyn_m1, "dyn M1 search/gnuhash/10-libs rc=0", test_exec_dyn_m1, 1, 0);
 #endif
 #endif

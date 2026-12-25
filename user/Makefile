@@ -519,9 +519,89 @@ $(T3B_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(T3B_MAIN_OBJ) $(T3B_LIBSO) $(USER_LINK_KE
 
 T3B_FIXTURES := $(T3B_LIBSO) $(T3B_MAIN_ELF)
 
+# ── DYNLINK-M1 fixtures: 10 shared libs + relative DT_NEEDED + DT_GNU_HASH + $ORIGIN ──
+M1_LIB_SRC      := systest/fixtures/m1_lib_gen.c
+M1_MAIN_SRC     := systest/fixtures/dyn_m1.c
+M1_MAIN_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m1.o
+M1_MAIN_ELF     := $(BUILD_DIR)/dyn_m1.elf
+M1_LIB_IDS      := 0 1 2 3 4 5 6 7 8 9
+M1_LIB_SOS      := $(foreach id,$(M1_LIB_IDS),$(BUILD_DIR)/libm1_$(id).so)
+M1_LIB9_ABS_SO  := $(BUILD_DIR)/libm1_9_abs.so
+
+define M1_LIB_OBJ_RULE
+$(OBJ_DIR)/systest/fixtures/m1_lib_$(1).o: $(M1_LIB_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $$(dir $$@)
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fno-builtin -fPIC -DM1_LIB_ID=$(1) -c $$< -o $$@
+endef
+$(foreach id,$(M1_LIB_IDS),$(eval $(call M1_LIB_OBJ_RULE,$(id))))
+
+# Link-time-only stub for libm1_9 with absolute SONAME /lib/libm1_9.so
+# (never staged into rootfs); libm1_0 links against it while dyn_m1 links
+# against bare-SONAME libm1_9.so so runtime exercises cross-path (dev,ino) dedup.
+$(M1_LIB9_ABS_SO): $(OBJ_DIR)/systest/fixtures/m1_lib_9.o $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname /lib/libm1_9.so \
+		-o $@ $<
+
+$(BUILD_DIR)/libm1_0.so: $(OBJ_DIR)/systest/fixtures/m1_lib_0.o $(M1_LIB9_ABS_SO) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm1_0.so \
+		-o $@ $< $(M1_LIB9_ABS_SO)
+	$(OBJ_CPY) --strip-debug $@
+
+define M1_LIB_GNU_RULE
+$(BUILD_DIR)/libm1_$(1).so: $(OBJ_DIR)/systest/fixtures/m1_lib_$(1).o $(USER_LINK_KEY)
+	@mkdir -p $$(dir $$@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm1_$(1).so \
+		-o $$@ $$<
+	$(OBJ_CPY) --strip-debug $$@
+endef
+$(foreach id,1 2 3 4 5 9,$(eval $(call M1_LIB_GNU_RULE,$(id))))
+
+define M1_LIB_BOTH_RULE
+$(BUILD_DIR)/libm1_$(1).so: $(OBJ_DIR)/systest/fixtures/m1_lib_$(1).o $(USER_LINK_KEY)
+	@mkdir -p $$(dir $$@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=both \
+		-z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm1_$(1).so \
+		-o $$@ $$<
+	$(OBJ_CPY) --strip-debug $$@
+endef
+$(foreach id,6 7,$(eval $(call M1_LIB_BOTH_RULE,$(id))))
+
+$(BUILD_DIR)/libm1_8.so: $(OBJ_DIR)/systest/fixtures/m1_lib_8.o $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=sysv \
+		-z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm1_8.so \
+		-o $@ $<
+	$(OBJ_CPY) --strip-debug $@
+
+$(M1_MAIN_OBJ): $(M1_MAIN_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -fno-builtin -fPIE -c $< -o $@
+
+$(M1_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(M1_MAIN_OBJ) $(M1_LIB_SOS) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie -nostdlib -e _start \
+		--dynamic-linker=/lib/ld.so --hash-style=gnu \
+		--enable-new-dtags -rpath '$$ORIGIN/../opt/test/m1lib' \
+		-z now -z norelro -z max-page-size=4096 \
+		--pack-dyn-relocs=none \
+		-o $@ $(INTERP_ENTRY_OBJ) $(M1_MAIN_OBJ) $(M1_LIB_SOS)
+	$(OBJ_CPY) --strip-debug $@
+
+M1_FIXTURES := $(M1_LIB_SOS) $(M1_MAIN_ELF)
+
 # Structural gate: the ELF shapes the interpreter contract relies on.
 INTERP_CHECK_STAMP := $(BUILD_DIR)/.interp-fixtures.checked
-$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
+$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
 	python3 $(OS01_ROOT)/tools/tests/check_interp_fixture.py \
 		--readelf "$(LLVM_READELF)" \
 		--ldso $(INTERP_LDSO_ELF) --dyn $(INTERP_MAIN_ELF) \
@@ -531,14 +611,17 @@ $(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3
 		$(if $(T2_GNUABI_FIXTURE),--dngnuabi $(T2_GNUABI_FIXTURE)) --libbad $(T2_BAD_SO) \
 		--dynbaddyn $(T2_BADDYN_ELF) \
 		--dynlibc $(T3_MAIN_ELF) --libc $(T3_LIBC_LOCAL) \
-		--dynhole $(T3B_MAIN_ELF) --libholes $(T3B_LIBSO)
+		--dynhole $(T3B_MAIN_ELF) --libholes $(T3B_LIBSO) \
+		--dynm1 $(M1_MAIN_ELF) --libm1-0 $(BUILD_DIR)/libm1_0.so \
+		--libm1-6 $(BUILD_DIR)/libm1_6.so --libm1-8 $(BUILD_DIR)/libm1_8.so \
+		--libm1-9 $(BUILD_DIR)/libm1_9.so
 	@touch $@
 endif
 
 .PHONY: all clean
 all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(LINUX_SMOKE_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
-     $(T3_FIXTURES) $(T3B_FIXTURES) $(INTERP_RUNTIME_ELF) \
+     $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(INTERP_RUNTIME_ELF) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
 
 $(OBJ_DIR)/%.o: %.c $(USER_COMPILE_KEY)

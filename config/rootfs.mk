@@ -4,7 +4,7 @@
 # Explicit empty/layout directories for the legacy manifest path.  The
 # compositor derives its own directory set from the selected packages; legacy
 # manifests emit these rows so mkdisk no longer hardcodes them.
-ROOTFS_DIRS := /bin /home /etc /etc/dropbear /opt /opt/test
+ROOTFS_DIRS := /bin /home /etc /etc/dropbear /opt /opt/test /opt/test/m1lib /opt/test/m1env
 # Flavor-aware program filter: the userspace-test image carries the ARCH-6
 # fsstress program (its suite boots this image and injects a test.plan step);
 # the capacity fixture keeps its own CAPACITY_TEST variant (compile-time
@@ -49,7 +49,18 @@ ROOTFS_INTERP_FILES += /bin/dyn_exec=$(USER_ARTIFACT_DIR)/dyn_exec.elf:0755 \
                        /lib/libbad_dyn.so=$(USER_ARTIFACT_DIR)/libbad_dyn.so:0755 \
                        /bin/dyn_libc=$(USER_ARTIFACT_DIR)/dyn_libc.elf:0755 \
                        /bin/dyn_hole=$(USER_ARTIFACT_DIR)/dyn_hole.elf:0755 \
-                       /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755
+                       /lib/libholes.so=$(USER_ARTIFACT_DIR)/libholes.so:0755 \
+                       /bin/dyn_m1=$(USER_ARTIFACT_DIR)/dyn_m1.elf:0755 \
+                       /lib/libm1_0.so=$(USER_ARTIFACT_DIR)/libm1_0.so:0755 \
+                       /lib/libm1_1.so=$(USER_ARTIFACT_DIR)/libm1_1.so:0755 \
+                       /lib/libm1_2.so=$(USER_ARTIFACT_DIR)/libm1_2.so:0755 \
+                       /lib/libm1_3.so=$(USER_ARTIFACT_DIR)/libm1_3.so:0755 \
+                       /lib/libm1_4.so=$(USER_ARTIFACT_DIR)/libm1_4.so:0755 \
+                       /lib/libm1_5.so=$(USER_ARTIFACT_DIR)/libm1_5.so:0755 \
+                       /opt/test/m1lib/libm1_6.so=$(USER_ARTIFACT_DIR)/libm1_6.so:0755 \
+                       /opt/test/m1lib/libm1_7.so=$(USER_ARTIFACT_DIR)/libm1_7.so:0755 \
+                       /opt/test/m1env/libm1_8.so=$(USER_ARTIFACT_DIR)/libm1_8.so:0755 \
+                       /lib/libm1_9.so=$(USER_ARTIFACT_DIR)/libm1_9.so:0755
 endif
 ROOTFS_FILES += $(ROOTFS_INTERP_FILES)
 ROOTFS_SYMLINKS := $(foreach a,[ [[ ash base32 base64 basename bc bunzip2 bzcat bzip2 cal cat chmod cksum clear cmp comm cp crc32 cut dc dd diff dirname dos2unix du echo env expand false find fold ftpget ftpput gunzip gzip hd head hexdump httpd kill killall less ln ls lzcat lzma md5sum mkdir more mv nc netcat nl nohup od paste patch printenv printf pwd readlink realpath reset rev rm rmdir seq setsid sh sha1sum sha256sum sha3sum sha512sum sleep sort strings sum sync tac tail test time timeout tr true truncate tsort tty ttysize uname unexpand uniq unix2dos unlink unlzma unxz uudecode uuencode wc wget which xargs xxd xz xzcat yes zcat,/bin/$(a)=busybox)

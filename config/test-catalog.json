@@ -3596,6 +3596,21 @@
       "requires": []
     },
     {
+      "id": "systest.exec_dyn_m1",
+      "layer": "systest",
+      "subsystem": "interp",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "interp.systest.core"
+      ],
+      "source": "user/systest/test_interp.c",
+      "subject": "user/systest/test_interp.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.exec_hostile_argv",
       "layer": "systest",
       "subsystem": "proc",
@@ -7917,7 +7932,12 @@
         "test_tls_absent_fs_base_zero",
         "test_tls_rollback_injections",
         "test_tls_target_collisions",
-        "test_tls_missing_source_leaf"
+        "test_tls_missing_source_leaf",
+        "test_pie_interp_gnu_hash_only_accepted",
+        "test_pie_interp_gnu_hash_and_sysv_accepted",
+        "test_pie_interp_gnu_hash_malformed_rejected",
+        "test_pie_interp_rpath_runpath_policy",
+        "test_pie_interp_needed_64_accepted_65_rejected"
       ],
       "source": "hosttests/cases/test_elf_load_4k.c",
       "subject": "elf-load-4k",
@@ -9753,7 +9773,14 @@
         "ldso_shn_abs_lookup_no_bias",
         "ldso_global_lookup_uses_definer_bias",
         "ldso_shn_abs_glob_dat_writes_abs_value",
-        "ldso_reloc_target_outside_writable_rejected"
+        "ldso_reloc_target_outside_writable_rejected",
+        "ldso_gnu_hash_lookup_bloom_collision_and_empty",
+        "ldso_gnu_hash_rejects_malformed",
+        "ldso_sym_name_long_zero_copy",
+        "ldso_search_order_rpath_runpath_env_secure",
+        "ldso_origin_expansion_and_argc_zero",
+        "ldso_dedup_dev_ino_soname_and_pending_cap",
+        "ldso_dynamic_table_growth_past_8_and_cap"
       ],
       "source": "hosttests/cases/test_ldso_units.c",
       "subject": "ldso-units",

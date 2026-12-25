@@ -45,6 +45,7 @@ DT_WHITELIST = {
     "FLAGS", "FLAGS_1",
     # T2 (interp-bearing mains only): NEEDED + the PLT/GOT family.
     "NEEDED", "JMPREL", "PLTRELSZ", "PLTGOT", "PLTREL",
+    "RPATH", "RUNPATH",
 }
 
 
@@ -449,6 +450,46 @@ def check_libbad_dyn(path: str) -> None:
             f"required tags must survive the patch")
 
 
+
+def check_dyn_m1(readelf_bin: str, dynm1_path: str, lib0_path: str | None,
+                 lib6_path: str | None, lib8_path: str | None,
+                 lib9_path: str | None) -> None:
+    dyn_text = readelf(readelf_bin, dynm1_path, "-d")
+    tags = set(parse_dynamic_tags(dyn_text, dynm1_path))
+    require("GNU_HASH" in tags, f"{dynm1_path}: expected DT_GNU_HASH")
+    require("RUNPATH" in tags, f"{dynm1_path}: expected DT_RUNPATH")
+    require("$ORIGIN/../opt/test/m1lib" in dyn_text,
+            f"{dynm1_path}: DT_RUNPATH missing $ORIGIN/../opt/test/m1lib")
+    for idx in range(10):
+        require(f"[libm1_{idx}.so]" in dyn_text,
+                f"{dynm1_path}: missing relative DT_NEEDED libm1_{idx}.so")
+    for t in tags:
+        require(t in DT_WHITELIST, f"{dynm1_path}: tag {t} outside DT_WHITELIST")
+    if lib0_path:
+        d0 = readelf(readelf_bin, lib0_path, "-d")
+        t0 = set(parse_dynamic_tags(d0, lib0_path))
+        require("GNU_HASH" in t0 and "HASH" not in t0,
+                f"{lib0_path}: expected GNU-hash-only")
+        require("[/lib/libm1_9.so]" in d0,
+                f"{lib0_path}: expected absolute DT_NEEDED /lib/libm1_9.so")
+    if lib6_path:
+        d6 = readelf(readelf_bin, lib6_path, "-d")
+        t6 = set(parse_dynamic_tags(d6, lib6_path))
+        require("GNU_HASH" in t6 and "HASH" in t6,
+                f"{lib6_path}: expected --hash-style=both")
+    if lib8_path:
+        d8 = readelf(readelf_bin, lib8_path, "-d")
+        t8 = set(parse_dynamic_tags(d8, lib8_path))
+        require("HASH" in t8 and "GNU_HASH" not in t8,
+                f"{lib8_path}: expected SYSV-hash-only")
+    if lib9_path:
+        d9 = readelf(readelf_bin, lib9_path, "-d")
+        t9 = set(parse_dynamic_tags(d9, lib9_path))
+        require("GNU_HASH" in t9 and "HASH" not in t9,
+                f"{lib9_path}: expected GNU-hash-only")
+        require("[libm1_9.so]" in d9,
+                f"{lib9_path}: expected bare SONAME libm1_9.so")
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--readelf", default="llvm-readelf")
@@ -471,6 +512,11 @@ def main() -> int:
     ap.add_argument("--prog-dyn")
     ap.add_argument("--dynhole")
     ap.add_argument("--libholes")
+    ap.add_argument("--dynm1")
+    ap.add_argument("--libm1-0")
+    ap.add_argument("--libm1-6")
+    ap.add_argument("--libm1-8")
+    ap.add_argument("--libm1-9")
     args = ap.parse_args()
 
     if args.runtime_only:
@@ -566,6 +612,9 @@ def main() -> int:
             check_t2_dynamic_main(args.readelf, args.dynhole,
                                   "/lib/libholes.so",
                                   require_glob_dat=False)
+        if args.dynm1:
+            check_dyn_m1(args.readelf, args.dynm1, args.libm1_0,
+                         args.libm1_6, args.libm1_8, args.libm1_9)
     except Fail as e:
         print(f"check_interp_fixture: FAIL: {e}", file=sys.stderr)
         return 1
