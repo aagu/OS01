@@ -726,6 +726,28 @@ static bool pending_ensure(uint32_t need)
     return true;
 }
 
+static void ldso_tables_release(void)
+{
+    if (g_pending && g_pending_cap > 0) {
+        ldso_munmap(g_pending, (uint64_t)g_pending_cap * sizeof(pending_item_t));
+        g_pending = NULL;
+        g_pending_cap = 0;
+        g_npending = 0;
+    }
+    if (g_phdr_pool && g_phdr_cap > 0) {
+        ldso_munmap(g_phdr_pool, (uint64_t)g_phdr_cap * sizeof(elf64_phdr_t));
+        g_phdr_pool = NULL;
+        g_phdr_cap = 0;
+        g_phdr_len = 0;
+    }
+    if (g_dso && g_dso_cap > 0) {
+        ldso_munmap(g_dso, (uint64_t)g_dso_cap * sizeof(dso_img_t));
+        g_dso = NULL;
+        g_dso_cap = 0;
+        g_ndso = 0;
+    }
+}
+
 static const elf64_phdr_t *find_phdr(const elf64_phdr_t *ph, unsigned phnum,
                                      uint32_t type)
 {
@@ -1991,6 +2013,10 @@ static void t2_run(const uint64_t *sp)
         else if (rc != 0)
             LDSO_FAIL(rc, "ELF");
     }
+
+    /* Release loader-private startup tables so no anonymous scratch pages
+     * linger in /proc/self/maps (or occupy unmapped inter-segment holes). */
+    ldso_tables_release();
 }
 
 /* ── C entry (T1 skeleton symbol; interp_entry.S calls it) ──── */
