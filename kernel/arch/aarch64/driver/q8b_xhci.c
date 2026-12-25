@@ -6,6 +6,7 @@
 #include <bus/platform/platform.h>
 #include <device/boot.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <driver/xhci.h>
 #include <driver/xhci_platform.h>
 #include <errno.h>
@@ -61,6 +62,15 @@ static int q8b_smmu_mmio_read32(void *ctx, uint32_t offset, uint32_t *out)
 }
 
 static struct xhci_controller *s_q8b_ctrl;
+
+static void q8b_xhci_devres_cleanup(void *data)
+{
+    struct xhci_controller *ctrl = (struct xhci_controller *)data;
+    if (!ctrl || s_q8b_ctrl != ctrl)
+        return;
+    xhci_unpublish_controller(ctrl);
+    s_q8b_ctrl = NULL;
+}
 static int q8b_xhci_attach_with_parent(const struct q8b_usb_profile *profile,
                                        struct device *udm_parent)
 {
@@ -141,6 +151,11 @@ static int q8b_xhci_attach_with_parent(const struct q8b_usb_profile *profile,
         return rc;
 
     s_q8b_ctrl = ctrl;
+    if (udm_parent) {
+        rc = devm_add_action_or_reset(udm_parent, q8b_xhci_devres_cleanup, ctrl);
+        if (rc != 0)
+            return rc;
+    }
 
     log_info("[q8b-xhci] %s running @ %lx dma=[%lx,%lx) (slots=%u, ports=%u)\n",
              xhci_ctrl_loc(ctrl), (unsigned long)profile->xhci_mmio_base,

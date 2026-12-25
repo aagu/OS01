@@ -9,6 +9,7 @@
 #include <bus/platform/platform.h>
 #include <device/boot.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <driver/xhci.h>
 #include <driver/xhci_platform.h>
 #include <errno.h>
@@ -139,6 +140,29 @@ int aarch64_rp1_xhci_prepare(const struct boot_context *ctx)
     return 0;
 }
 
+static void rp1_xhci_teardown_slot(uint32_t index)
+{
+    if (index >= AARCH64_RP1_MAX_XHCI)
+        return;
+    struct xhci_controller *ctrl = s_rp1_ctrls[index];
+    if (ctrl) {
+        xhci_unpublish_controller(ctrl);
+#ifndef OS01_HOST_TEST
+        if (s_rp1_irq_handles[index]) {
+            rp1_irq_release(s_rp1_irq_handles[index], true);
+            s_rp1_irq_handles[index] = NULL;
+        }
+#endif
+        s_rp1_ctrls[index] = NULL;
+    }
+}
+
+static void rp1_xhci_devres_cleanup(void *data)
+{
+    uint32_t index = (uint32_t)(uintptr_t)data;
+    rp1_xhci_teardown_slot(index);
+}
+
 static int rp1_xhci_attach_mmio_with_parent(uint32_t index, volatile uint8_t *mmio,
                                             uint64_t cpu_pa, uint64_t span,
                                             struct device *udm_parent)
@@ -226,6 +250,13 @@ static int rp1_xhci_attach_mmio_with_parent(uint32_t index, volatile uint8_t *mm
 #endif
     }
 
+    if (udm_parent && index < AARCH64_RP1_MAX_XHCI) {
+        rc = devm_add_action_or_reset(udm_parent, rp1_xhci_devres_cleanup,
+                                      (void *)(uintptr_t)index);
+        if (rc != 0)
+            return rc;
+    }
+
     log_info("[rp1-xhci] %s running @ %lx (slots=%u, ports=%u)\n",
              xhci_ctrl_loc(ctrl), (unsigned long)cpu_pa,
              ctrl->max_slots, ctrl->max_ports);
@@ -269,19 +300,7 @@ static void rp1_xhci_platform_shutdown(struct platform_device *pdev)
         return;
     const struct rp1_xhci_plat_ctx *ctx =
         (const struct rp1_xhci_plat_ctx *)pdev->dev.driver_data;
-    if (ctx->index >= AARCH64_RP1_MAX_XHCI)
-        return;
-    struct xhci_controller *ctrl = s_rp1_ctrls[ctx->index];
-    if (ctrl) {
-        xhci_unpublish_controller(ctrl);
-#ifndef OS01_HOST_TEST
-        if (s_rp1_irq_handles[ctx->index]) {
-            rp1_irq_release(s_rp1_irq_handles[ctx->index], true);
-            s_rp1_irq_handles[ctx->index] = NULL;
-        }
-#endif
-        s_rp1_ctrls[ctx->index] = NULL;
-    }
+    rp1_xhci_teardown_slot(ctx->index);
 }
 
 static struct platform_driver s_rp1_xhci_pdrv = {

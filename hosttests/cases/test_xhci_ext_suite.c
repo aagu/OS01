@@ -96,6 +96,7 @@
 #include <core/bootinfo.h>
 #include <device/boot.h>
 #include <device/device.h>
+#include <device/devres.h>
 #include <device/class.h>
 #include <device/pm.h>
 #include <bus/platform/platform.h>
@@ -2034,7 +2035,12 @@ static void test_rp1_publish_failure_rollback(void)
     assert_true(s_rp1_last_ctrl != NULL);
     assert_true(s_rp1_last_ctrl->poisoned);
     assert_true(s_rp1_last_ctrl->dma_retained);
-    kfree(s_rp1_last_ctrl);
+    struct device *d0q = device_find_by_name("rp1-xhci-0");
+    assert_true(d0q != NULL);
+    assert_true(d0q->quarantined);
+    assert_eq(2U, devres_quarantined_count(d0q));
+    devres_reclaim_quarantined_for_test(d0q);
+    device_put(d0q);
     s_rp1_last_ctrl = NULL;
     s_rp1_publish_enospc = false;
     s_rp1_stop_timeout = false;
