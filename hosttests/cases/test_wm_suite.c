@@ -2331,6 +2331,277 @@ static void test_wm_layer_work_area(void)
     assert_false(fresh->passive);
 }
 
+static int connect_raw_unix(const char *path)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static void test_wm_layer_server_unix(void)
+{
+    TEST_SUITE("wm_server unix layer negotiation, validation, attach, and cleanup");
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/os01_wm_layer_%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 800, 600);
+    assert_eq(wm_server_listen(srv, sock_path), 0);
+
+    int fd_a = connect_raw_unix(sock_path);
+    int fd_b = connect_raw_unix(sock_path);
+    int fd_no_cap = connect_raw_unix(sock_path);
+    assert_true(fd_a >= 0 && fd_b >= 0 && fd_no_cap >= 0);
+    wm_server_accept_pending(srv);
+
+    uint8_t wbuf[256], rbuf[256];
+    size_t wlen = 0, rcons = 0;
+    wm_msg_hdr_t rhdr;
+    const uint8_t *rpay = NULL;
+    wm_evt_welcome_t wel;
+    wm_evt_error_t err;
+
+    /* 1. Client without WM_CAP_LAYERS does not receive it and gets PERMISSION */
+    wm_req_hello_t h_nocap = { .client_version = WM_PROTO_VERSION, .capabilities = WM_CAP_SHM_FD };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_HELLO, 0u,
+                                    &h_nocap, sizeof(h_nocap), &wlen), 0);
+    assert_eq(send(fd_no_cap, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 3);
+    ssize_t rn = recv(fd_no_cap, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_WELCOME);
+    memcpy(&wel, rpay, sizeof(wel));
+    assert_eq((wel.capabilities & WM_CAP_LAYERS), 0u);
+
+    wm_req_create_layer_surface_t req;
+    memset(&req, 0, sizeof(req));
+    req.surface_id = 1u;
+    req.width = 800u;
+    req.height = 32u;
+    req.layer = WM_LAYER_TOP;
+    req.exclusive_zone = 32u;
+    memcpy(req.title, "Bar", 4u);
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                    &req, sizeof(req), &wlen), 0);
+    assert_eq(send(fd_no_cap, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 3);
+    rn = recv(fd_no_cap, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_ERROR);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_PERMISSION);
+    assert_eq(err.req_type, WM_REQ_CREATE_LAYER_SURFACE);
+
+    /* 2. Negotiate WM_CAP_LAYERS for fd_a and fd_b */
+    wm_req_hello_t h_cap = {
+        .client_version = WM_PROTO_VERSION,
+        .capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS,
+    };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_HELLO, 0u,
+                                    &h_cap, sizeof(h_cap), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    assert_eq(send(fd_b, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&wel, rpay, sizeof(wel));
+    assert_eq((wel.capabilities & WM_CAP_LAYERS), WM_CAP_LAYERS);
+    assert_true((wel.capabilities & WM_CAP_SHM_FD) != 0u);
+    assert_true((wel.capabilities & WM_CAP_CLIPBOARD) != 0u);
+    rn = recv(fd_b, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+
+    /* 3. Bad lengths (87/89), non-zero header object_id, invalid field, legacy reserved!=0 */
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                    &req, 87u, &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_PROTOCOL);
+
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                    &req, 89u, &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_PROTOCOL);
+
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 99u,
+                                    &req, sizeof(req), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_PROTOCOL);
+
+    wm_req_create_surface_t legacy_bad;
+    memset(&legacy_bad, 0, sizeof(legacy_bad));
+    legacy_bad.surface_id = 50u;
+    legacy_bad.width = 100u;
+    legacy_bad.height = 100u;
+    legacy_bad.reserved0 = 1u;
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_SURFACE, 0u,
+                                    &legacy_bad, sizeof(legacy_bad), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
+
+    /* 4. Segmented write of valid TOP creates window only when complete, unmapped */
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                    &req, sizeof(req), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, 20u, 0), 20);
+    pump_server_clients(srv, 2);
+    assert_eq(srv->scene.z_count, 0u);
+    assert_eq(send(fd_a, wbuf + 20u, wlen - 20u, 0), (ssize_t)(wlen - 20u));
+    pump_server_clients(srv, 2);
+    assert_eq(srv->scene.z_count, 1u);
+    assert_eq(srv->scene.work_top, 0u);
+    wm_window_t *bar = wm_scene_find_by_client_surface(&srv->scene, 0u, 1u);
+    assert_not_null(bar);
+    assert_false(bar->mapped);
+    wm_win_handle_t bar_h = bar->handle;
+
+    /* Duplicate surface_id on same client -> PROTOCOL */
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_PROTOCOL);
+
+    /* Same surface_id=1 on fd_b works independently; cross-client destroy fails */
+    wm_req_create_layer_surface_t b_norm = {
+        .surface_id = 1u, .width = 100u, .height = 100u,
+        .flags = WM_SURFACE_FLAG_DECORATED, .layer = WM_LAYER_NORMAL, .exclusive_zone = 0u,
+    };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                                    &b_norm, sizeof(b_norm), &wlen), 0);
+    assert_eq(send(fd_b, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    assert_eq(srv->scene.z_count, 2u);
+
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_DESTROY_SURFACE, 99u,
+                                    NULL, 0u, &wlen), 0);
+    assert_eq(send(fd_b, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    rn = recv(fd_b, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_INVALID_OBJECT);
+
+    /* 5. Wrong-size ATTACH_SHM_FD (800x31 on 800x32 TOP) rejected, fd closed */
+    uint32_t bad_bytes = 800u * 31u * 4u;
+    int mfd_bad = memfd_create("bad_bar", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert_true(mfd_bad >= 0);
+    assert_eq(ftruncate(mfd_bad, bad_bytes), 0);
+    assert_eq(fcntl(mfd_bad, F_ADD_SEALS, F_SEAL_SHRINK), 0);
+
+    wm_req_attach_shm_t att_bad;
+    memset(&att_bad, 0, sizeof(att_bad));
+    att_bad.buffer_id = 0u;
+    att_bad.buffer_gen = 1u;
+    att_bad.width = 800u;
+    att_bad.height = 31u;
+    att_bad.stride = 800u * 4u;
+    att_bad.format = WM_FORMAT_XRGB8888;
+    att_bad.byte_size = bad_bytes;
+    assert_eq(send_raw_frame_opt_fd(fd_a, WM_REQ_ATTACH_SHM_FD, 1u,
+                                    &att_bad, sizeof(att_bad), mfd_bad), 0);
+    close(mfd_bad);
+    pump_server_clients(srv, 3);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_ERROR);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
+    assert_eq(err.req_type, WM_REQ_ATTACH_SHM_FD);
+    assert_eq(srv->clients[0].rx_fd_count, 0u);
+    assert_null(wm_server_get_active_slot(srv, bar_h));
+
+    /* Valid 800x32 attach + commit maps TOP and sets work_top=32 */
+    uint32_t good_bytes = 800u * 32u * 4u;
+    int mfd_ok = memfd_create("ok_bar", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert_true(mfd_ok >= 0);
+    assert_eq(ftruncate(mfd_ok, good_bytes), 0);
+    assert_eq(fcntl(mfd_ok, F_ADD_SEALS, F_SEAL_SHRINK), 0);
+    wm_req_attach_shm_t att_ok = att_bad;
+    att_ok.height = 32u;
+    att_ok.byte_size = good_bytes;
+    assert_eq(send_raw_frame_opt_fd(fd_a, WM_REQ_ATTACH_SHM_FD, 1u,
+                                    &att_ok, sizeof(att_ok), mfd_ok), 0);
+    close(mfd_ok);
+    wm_req_commit_t cmt = { .buffer_id = 0u, .buffer_gen = 1u, .flags = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_COMMIT, 1u,
+                                    &cmt, sizeof(cmt), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 4);
+    assert_eq(srv->scene.work_top, 32u);
+    assert_not_null(wm_server_get_active_slot(srv, bar_h));
+    uint32_t original_gen = wm_server_get_active_slot(srv, bar_h)->buffer_gen;
+
+    /* Subsequent wrong-size ATTACH_SHM_FD leaves active slot and work_top intact */
+    int mfd_bad2 = memfd_create("bad_bar2", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert_true(mfd_bad2 >= 0);
+    assert_eq(ftruncate(mfd_bad2, bad_bytes), 0);
+    assert_eq(fcntl(mfd_bad2, F_ADD_SEALS, F_SEAL_SHRINK), 0);
+    att_bad.buffer_gen = 2u;
+    assert_eq(send_raw_frame_opt_fd(fd_a, WM_REQ_ATTACH_SHM_FD, 1u,
+                                    &att_bad, sizeof(att_bad), mfd_bad2), 0);
+    close(mfd_bad2);
+    pump_server_clients(srv, 3);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
+    assert_eq(err.req_type, WM_REQ_ATTACH_SHM_FD);
+    assert_eq(srv->scene.work_top, 32u);
+    assert_eq(wm_server_get_active_slot(srv, bar_h)->buffer_gen, original_gen);
+
+    /* Connection remains usable (PING/PONG) after error */
+    wm_req_ping_t ping = { .serial = 77u, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_PING, 0u,
+                                    &ping, sizeof(ping), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 2);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_PONG);
+
+    /* Disconnect fd_a clears work_top */
+    close(fd_a);
+    pump_server_clients(srv, 3);
+    assert_eq(srv->scene.work_top, 0u);
+
+    close(fd_b);
+    close(fd_no_cap);
+    wm_server_shutdown(srv);
+    free(srv);
+    unlink(sock_path);
+}
+
 extern void test_wm_layer_render(void);
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
@@ -2339,6 +2610,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_limits, NULL, test_wm_layer_limits, N
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_order_and_focus, NULL, test_wm_layer_order_and_focus, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_work_area, NULL, test_wm_layer_work_area, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_render, NULL, test_wm_layer_render, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_server_unix, NULL, test_wm_layer_server_unix, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_malformed_frames, NULL, test_malformed_frames, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_v2_framing_and_lz4, NULL, test_v2_framing_and_lz4, NULL);

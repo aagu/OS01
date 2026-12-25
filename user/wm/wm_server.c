@@ -551,6 +551,21 @@ static bool has_nul_terminated(const char *s, size_t max_len)
     return false;
 }
 
+static bool layer_size_matches(const wm_window_t *win,
+                               uint32_t width, uint32_t height)
+{
+    if (!win) {
+        return false;
+    }
+    if (win->layer == WM_LAYER_NORMAL) {
+        return true;
+    }
+    if (win->layer == WM_LAYER_BACKGROUND && !win->passive) {
+        return true;
+    }
+    return win->content_w == width && win->content_h == height;
+}
+
 static void handle_attach_shm(wm_server_t *srv, uint32_t client_idx,
                               wm_window_t *win, const uint8_t *payload,
                               uint32_t length)
@@ -578,7 +593,8 @@ static void handle_attach_shm(wm_server_t *srv, uint32_t client_idx,
 
     if (wm_proto_validate_shm_name(req.shm_name, c->peer_pid) != 0 ||
         wm_proto_validate_surface_dims(req.width, req.height, req.stride,
-                                       req.format, req.byte_size) != 0) {
+                                       req.format, req.byte_size) != 0 ||
+        !layer_size_matches(win, req.width, req.height)) {
         send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
                    WM_REQ_ATTACH_SHM, req.buffer_id);
         return;
@@ -679,7 +695,8 @@ static void handle_attach_shm_fd(wm_server_t *srv, uint32_t client_idx,
     if (req.buffer_id >= 2u || req.buffer_gen == 0u || req.reserved != 0u ||
         req.shm_name[0] != '\0' ||
         wm_proto_validate_surface_dims(req.width, req.height, req.stride,
-                                       req.format, req.byte_size) != 0) {
+                                       req.format, req.byte_size) != 0 ||
+        !layer_size_matches(win, req.width, req.height)) {
         close(shm_fd);
         send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
                    WM_REQ_ATTACH_SHM_FD, req.buffer_id);
@@ -755,7 +772,8 @@ static void handle_attach_inline(wm_server_t *srv, uint32_t client_idx,
     memcpy(&req, payload, sizeof(req));
     if (req.buffer_id >= 2u || req.buffer_gen == 0u ||
         wm_proto_validate_surface_dims(req.width, req.height, req.stride,
-                                       req.format, req.byte_size) != 0) {
+                                       req.format, req.byte_size) != 0 ||
+        !layer_size_matches(win, req.width, req.height)) {
         send_error(srv, client_idx, win->surface_id, WM_ERR_INVALID_ARG,
                    WM_REQ_ATTACH_INLINE, req.buffer_id);
         return;
@@ -1053,12 +1071,16 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
         }
         c->greeted = true;
         c->capabilities = hello.capabilities;
+        uint32_t welcome_caps = c->is_tcp
+                                    ? (hello.capabilities &
+                                       (WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS))
+                                    : (WM_CAP_SHM_FD | WM_CAP_CLIPBOARD);
+        if ((hello.capabilities & WM_CAP_LAYERS) != 0u) {
+            welcome_caps |= WM_CAP_LAYERS;
+        }
         wm_evt_welcome_t welcome = {
             .server_version = c->is_tcp ? WM_PROTO_VERSION_V2 : WM_PROTO_VERSION,
-            .capabilities = c->is_tcp
-                                ? (hello.capabilities &
-                                   (WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS))
-                                : (WM_CAP_SHM_FD | WM_CAP_CLIPBOARD),
+            .capabilities = welcome_caps,
             .screen_width = (uint32_t)srv->scene.screen_w,
             .screen_height = (uint32_t)srv->scene.screen_h,
             .format = WM_FORMAT_XRGB8888,
@@ -1217,6 +1239,55 @@ static void dispatch_frame(wm_server_t *srv, uint32_t client_idx,
         if (!w) {
             send_error(srv, client_idx, req.surface_id, WM_ERR_NO_MEMORY,
                        WM_REQ_CREATE_SURFACE, req.surface_id);
+            return;
+        }
+        return;
+    }
+
+    case WM_REQ_CREATE_LAYER_SURFACE: {
+        if (hdr->length != sizeof(wm_req_create_layer_surface_t)) {
+            send_error(srv, client_idx, hdr->object_id, WM_ERR_PROTOCOL,
+                       WM_REQ_CREATE_LAYER_SURFACE, hdr->length);
+            return;
+        }
+        wm_req_create_layer_surface_t req;
+        memcpy(&req, payload, sizeof(req));
+        if ((c->capabilities & WM_CAP_LAYERS) == 0u) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_PERMISSION,
+                       WM_REQ_CREATE_LAYER_SURFACE, 0u);
+            return;
+        }
+        if (hdr->object_id != 0u) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_PROTOCOL,
+                       WM_REQ_CREATE_LAYER_SURFACE, hdr->object_id);
+            return;
+        }
+        if (wm_proto_validate_layer(&req,
+                                    (uint32_t)srv->scene.screen_w,
+                                    (uint32_t)srv->scene.screen_h) != 0) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_INVALID_ARG,
+                       WM_REQ_CREATE_LAYER_SURFACE, req.surface_id);
+            return;
+        }
+        if (wm_scene_find_by_client_surface(&srv->scene, client_idx, req.surface_id)) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_PROTOCOL,
+                       WM_REQ_CREATE_LAYER_SURFACE, req.surface_id);
+            return;
+        }
+        if (req.exclusive_zone > 0u) {
+            for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
+                if (srv->scene.windows[i].in_use &&
+                    srv->scene.windows[i].exclusive_zone > 0u) {
+                    send_error(srv, client_idx, req.surface_id, WM_ERR_INVALID_ARG,
+                               WM_REQ_CREATE_LAYER_SURFACE, req.exclusive_zone);
+                    return;
+                }
+            }
+        }
+        wm_window_t *w = wm_scene_create_layer_window(&srv->scene, client_idx, &req);
+        if (!w) {
+            send_error(srv, client_idx, req.surface_id, WM_ERR_NO_MEMORY,
+                       WM_REQ_CREATE_LAYER_SURFACE, req.surface_id);
             return;
         }
         return;
