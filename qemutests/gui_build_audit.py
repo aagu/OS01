@@ -1632,22 +1632,25 @@ def audit_host_fixture_contract(
             "host fixture contract: hosttests/mk/gui.mk still references LVGL archive or sources"
         )
 
-    # (b) the input fixtures keep an isolated object directory.  Since the
-    #     HOST_CASE aggregation the mock fixture and the native integration
-    #     fixture are one suite (test_gui_input_suite) built in GUI_INPUT_DIR;
-    #     the pre-aggregation GUI_INPUT_LVGL_DIR is optional, but must never
-    #     collapse into GUI_INPUT_DIR while it is declared.
-    mock_dir = re.search(r"^\s*GUI_INPUT_DIR\s*:?=\s*(\S+)", text, re.M)
-    real_dir = re.search(r"^\s*GUI_INPUT_LVGL_DIR\s*:?=\s*(\S+)", text, re.M)
-    if not mock_dir:
+    # (b) the input suite must only link plain-flag fixture objects.  Since
+    #     test-consolidation phase 2 the input suite (test_gui_input_suite)
+    #     reuses GUI_DETERMINISTIC_DIR objects (both compile with plain
+    #     GUI_HOST_CFLAGS), so a dedicated GUI_INPUT_DIR is no longer
+    #     declared.  The guards that still matter: the suite must never link
+    #     GUI_INTEGRATION_DIR objects (those rules add -DGUI_INTEGRATION_TEST),
+    #     and the pre-aggregation GUI_INPUT_LVGL_DIR must stay retired.
+    group = re.search(r"^LINK_GROUP_gui-input-suite\s*:?=(.*)$", text, re.M)
+    if group and "GUI_INTEGRATION_DIR" in group.group(1):
         errors.append(
-            "host fixture contract: GUI_INPUT_DIR is not declared"
+            "host fixture contract: test_gui_input_suite links "
+            "GUI_INTEGRATION_DIR objects, which are built with "
+            "-DGUI_INTEGRATION_TEST (input fixture must stay plain-flag)"
         )
-    elif real_dir and mock_dir.group(1) == real_dir.group(1):
+    lvgl_dir = re.search(r"^\s*GUI_INPUT_LVGL_DIR\s*:?=\s*(\S+)", text, re.M)
+    if lvgl_dir:
         errors.append(
-            "host fixture contract: the input-platform mock fixture and the "
-            "native integration fixture share the object directory "
-            f"{mock_dir.group(1)}"
+            "host fixture contract: pre-aggregation GUI_INPUT_LVGL_DIR must "
+            "stay retired; it must not come back as the input object directory"
         )
 
     # (c) at runtime there must be ZERO host LVGL archives on disk
