@@ -2,7 +2,7 @@
 """Acceptance harness for the AArch64 UEFI PSCI SMP bring-up.
 
 Task 10 of the lightweight test-framework plan moves the common
-process/output/archive code onto ``ProcessSession`` (Task 3) and
+process/output/archive code onto ``MachineSession`` and
 ``RunArchive``/``RunReport`` (Task 4).  The suite-owned acceptance rules
 (``passed`` / ``no_ack_fail_closed_passed`` / ``acceptance_evidence`` / the
 diagnostic-DTB mechanism) are unchanged — only the process boundary and
@@ -33,9 +33,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:  # noqa: E402 — path bootstrap must precede this import
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
@@ -1152,7 +1153,7 @@ def generate_diagnostic_dtb(qemu: str, log_dir: str, cpus: int, ram_mib: int = 5
 
 def run_case(args: argparse.Namespace, cpus: int, iteration: int, *,
              session_factory=None, build_dir=None, profile="default") -> int:
-    """Run one QEMU case through ``ProcessSession`` + ``RunArchive``.
+    """Run one QEMU case through ``MachineSession`` + ``RunArchive``.
 
     Only the common process/output/archive code is delegated: the
     acceptance decision still comes from ``acceptance_evidence`` (suite
@@ -1163,8 +1164,6 @@ def run_case(args: argparse.Namespace, cpus: int, iteration: int, *,
     TIMEOUT) or 2 (configuration / environment ERROR).  The archived
     ``status`` is always the same classification as the returned code.
     """
-    if session_factory is None:
-        session_factory = ProcessSession
     started = time.monotonic()
 
     diagnostic_dtb = None
@@ -1197,26 +1196,40 @@ def run_case(args: argparse.Namespace, cpus: int, iteration: int, *,
         metadata["diagnostic_dtb_sha256"] = file_sha256(diagnostic_dtb)
     metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
 
-    if session_factory is None:
-        # Environment ERROR: ``ProcessSession`` could not be imported.  The
+    if session_factory is None and (MachineSession is None or MachineProfile is None):
+        # Environment ERROR: ``MachineSession`` could not be imported.  The
         # archive directory was already created above, so write the ERROR
         # report here too — otherwise it is left orphaned without a
         # ``result.json``.
         print(json.dumps({"event": "spawn-error", "cpus": cpus,
                           "run": iteration,
-                          "error": "ProcessSession is unavailable"}))
+                          "error": "MachineSession is unavailable"}))
         _write_suite_report(
             archive, argv=command, profile=profile, cpu=cpus,
             memory_mib=getattr(args, "ram_mib", 512), firmware=args.firmware,
             image=args.image, started_monotonic=started, status="ERROR",
             runner_exit_code=2, session=None,
-            errors=["spawn error: ProcessSession is unavailable"])
+            errors=["spawn error: MachineSession is unavailable"])
         return 2
 
     session = None
     try:
-        session = session_factory(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
+        if session_factory is not None:
+            session = session_factory(argv=command, run_dir=run_dir,
+                                      timeout_s=args.timeout)
+        else:
+            prof = MachineProfile(
+                arch="aarch64",
+                firmware=str(args.firmware),
+                image=str(args.image),
+                cpus=cpus,
+                memory=getattr(args, "ram_mib", 512),
+                gic_version=getattr(args, "gic_version", 2),
+                qemu_bin=getattr(args, "qemu", None),
+            )
+            session = MachineSession(prof, run_dir=run_dir,
+                                     timeout_s=args.timeout,
+                                     argv_override=command)
         session.start()
         # Wait for the suite-owned acceptance evidence, then observe a
         # short window for a late kernel failure before stopping QEMU

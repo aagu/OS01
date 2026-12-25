@@ -42,9 +42,10 @@ from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.aarch64_uefi_smp import SCHEDULER_LATE_IDS  # noqa: E402
 
 try:  # noqa: E402 — path bootstrap must precede this import
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport, parse_v1
@@ -613,17 +614,15 @@ def run_sched_boot(args, variant, cpus, repetition, paths, session_factory=None)
     }
     (run_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
-    if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
+    if session_factory is None and (MachineSession is None or MachineProfile is None):
         print(json.dumps({"event": "spawn-error", "variant": variant,
                           "cpus": cpus, "run": repetition,
-                          "error": "ProcessSession is unavailable"}))
+                          "error": "MachineSession is unavailable"}))
         _write_report(archive, argv=command, profile=args.profile, cpu=cpus,
                       variant=variant, firmware=paths["firmware"],
                       image=paths["image"], started=started, status="ERROR",
                       runner_exit_code=2, session=None,
-                      errors=["spawn error: ProcessSession is unavailable"])
+                      errors=["spawn error: MachineSession is unavailable"])
         return 2
 
     session = None
@@ -632,9 +631,22 @@ def run_sched_boot(args, variant, cpus, repetition, paths, session_factory=None)
         # Absolute deadline: the evidence window ends 1 s before the boot
         # budget so the drain stays inside BOOT_DEADLINE_SECONDS; ticks
         # arriving after evidence never extend anything.
-        session = session_factory(
-            argv=command, run_dir=run_dir,
-            timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS)
+        if session_factory is not None:
+            session = session_factory(
+                argv=command, run_dir=run_dir,
+                timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS)
+        else:
+            prof = MachineProfile(
+                arch="aarch64",
+                firmware=str(paths["firmware"]),
+                image=str(paths["image"]),
+                cpus=cpus,
+                qemu_bin=getattr(args, "qemu", None),
+            )
+            session = MachineSession(
+                prof, run_dir=run_dir,
+                timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS,
+                argv_override=command)
         session.start()
         if is_fault:
             predicate = lambda text: parse_sched_fault(text, variant, cpus)[0]

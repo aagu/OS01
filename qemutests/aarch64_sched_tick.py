@@ -64,9 +64,10 @@ from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.boot_suite import write_suite_report as _write_suite_report  # noqa: E402
 
 try:  # noqa: E402 — path bootstrap must precede this import
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport, parse_v1
@@ -680,8 +681,8 @@ def run_boot(args, cpus, repetition, deadline_s=None, dtb_factory=None):
     }
     (run_dir / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
 
-    if ProcessSession is None:
-        errors = ["spawn error: ProcessSession is unavailable"]
+    if MachineSession is None or MachineProfile is None:
+        errors = ["spawn error: MachineSession is unavailable"]
         print(json.dumps({"event": "spawn-error", "cpus": cpus,
                           "run": repetition, "error": errors[0]}))
         _write_report(archive, argv=command, profile=args.profile, cpu=cpus,
@@ -696,8 +697,16 @@ def run_boot(args, cpus, repetition, deadline_s=None, dtb_factory=None):
         # ABSOLUTE deadline: the evidence window ends before the budget
         # so the drain stays inside it.  A child that keeps printing
         # ticks can never extend the budget.
-        session = ProcessSession(argv=command, run_dir=run_dir,
-                                 timeout_s=budget - drain)
+        prof = MachineProfile(
+            arch="aarch64",
+            firmware=str(args.firmware),
+            image=str(args.image),
+            cpus=cpus,
+            qemu_bin=getattr(args, "qemu", None),
+        )
+        session = MachineSession(prof, run_dir=run_dir,
+                                 timeout_s=budget - drain,
+                                 argv_override=command)
         session.start()
         session.wait_for(lambda text: parse_sched_tick_evidence(text, cpus)[0])
         session.observe(drain)

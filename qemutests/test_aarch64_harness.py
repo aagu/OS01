@@ -521,16 +521,16 @@ class UefiSmpLifecycleTests(SuiteUnitAdapterTests):
         self.assert_exit_code_matches_status(data, 2)
 
     def test_unavailable_session_exits_2_and_archives_error(self):
-        # With ``ProcessSession`` unavailable the run must still exit 2 with
+        # With ``MachineSession`` unavailable the run must still exit 2 with
         # status ERROR, and the archive directory it created must not be
         # left orphaned without a result.json.
-        saved = smp.ProcessSession
-        smp.ProcessSession = None
+        saved = smp.MachineSession
+        smp.MachineSession = None
         try:
             rc = smp.run_case(self._args(), 2, 1, build_dir=str(self.build),
                               profile="test")
         finally:
-            smp.ProcessSession = saved
+            smp.MachineSession = saved
         self.assertEqual(rc, 2)
         data = _one_archive(self.build, smp.SUITE)
         self.assertEqual(data["status"], "ERROR")
@@ -1122,11 +1122,11 @@ spec = importlib.util.spec_from_file_location(name, target)
 mod = importlib.util.module_from_spec(spec)
 sys.modules[name] = mod
 spec.loader.exec_module(mod)
-import qemutests.harness.process as _p
+import qemutests.harness.machine as _m
 import qemutests.harness.result as _r
-assert _p.ProcessSession is not None, "harness ProcessSession unavailable"
+assert _m.MachineSession is not None, "harness MachineSession unavailable"
 assert _r.RunArchive is not None, "harness RunArchive unavailable"
-assert getattr(mod, "ProcessSession", None) is not None, "module ProcessSession is None"
+assert getattr(mod, "MachineSession", None) is not None, "module MachineSession is None"
 assert getattr(mod, "RunArchive", None) is not None, "module RunArchive is None"
 print("SCRIPT_MODE_OK", os.path.basename(target))
 """

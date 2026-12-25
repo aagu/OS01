@@ -36,10 +36,13 @@ if str(_ROOT) not in sys.path:
 from qemutests.aarch64_uefi_smp import generate_diagnostic_dtb  # noqa: E402
 from qemutests.aarch64_scheduler import _sched_qemu_command  # noqa: E402
 
+from qemutests.boot_suite import write_suite_report as _write_suite_report  # noqa: E402
+
 try:  # noqa: E402 — path bootstrap must precede this import
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
@@ -534,18 +537,29 @@ def run_fatal_boot(args, paths, session_factory=None, archive_factory=None):
     (run_dir / "metadata.json").write_text(
         json.dumps(metadata, indent=2) + "\n")
 
-    if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
+    if session_factory is None and (MachineSession is None or MachineProfile is None):
         print(json.dumps({"event": "spawn-error", "case": "fatal-owner",
-                          "error": "ProcessSession is unavailable"}))
+                          "error": "MachineSession is unavailable"}))
         return 2
 
     session = None
     try:
-        session = session_factory(
-            argv=command, run_dir=run_dir,
-            timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS)
+        if session_factory is not None:
+            session = session_factory(
+                argv=command, run_dir=run_dir,
+                timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS)
+        else:
+            prof = MachineProfile(
+                arch="aarch64",
+                firmware=str(paths["firmware"]),
+                image=str(paths["image"]),
+                cpus=2,
+                qemu_bin=getattr(args, "qemu", None),
+            )
+            session = MachineSession(
+                prof, run_dir=run_dir,
+                timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS,
+                argv_override=command)
         session.start()
         session.wait_for(
             lambda text: check_fatal_evidence(text.splitlines())[0] == 0)
@@ -581,21 +595,31 @@ def run_fatal_boot(args, paths, session_factory=None, archive_factory=None):
     })
     (run_dir / "metadata.json").write_text(
         json.dumps(metadata, indent=2) + "\n")
-    if archive is not None and RunReport is not None:
-        try:
-            archive.write(RunReport(
-                argv=command, profile=args.profile, cpu=2,
-                firmware=paths["firmware"], image=paths["image"],
-                started=started, status="PASS" if result else "FAIL",
-                runner_exit_code=0 if result else 1, session=session,
-                count_unit="case", outcomes=[{
-                    "case": "fatal-owner", "cpus": 2,
-                    "status": "PASS" if result else "FAIL"}],
-                stdout_log=str(archive.run_dir / "stdout.log"),
-                stderr_log=str(archive.run_dir / "stderr.log")))
-        except Exception as exc:
-            print(f"[{SUITE}] warning: RunReport failed: {exc}",
-                  file=sys.stderr)
+    report_archive = archive if archive is not None else (
+        RunArchive(run_dir) if RunArchive is not None else None
+    )
+    if report_archive is not None:
+        _write_suite_report(
+            report_archive,
+            suite=SUITE,
+            argv=command,
+            profile=args.profile,
+            session=session,
+            started_monotonic=started,
+            status="TIMEOUT" if timed_out else ("PASS" if result else "FAIL"),
+            runner_exit_code=0 if result else 1,
+            errors=errors,
+            cpu=2,
+            firmware=paths["firmware"],
+            image=paths["image"],
+            count_unit="case",
+            outcomes=[{
+                "case": "fatal-owner",
+                "cpus": 2,
+                "status": "PASS" if result else "FAIL",
+                "errors": errors,
+            }],
+        )
     print(json.dumps({
         "event": "ap-sched-case", "case": "fatal-owner", "cpus": 2,
         "result": "PASS" if result else "FAIL", "timeout": timed_out,
@@ -644,19 +668,30 @@ def run_positive_boot(args, paths, cpus, repetition, session_factory=None,
     (run_dir / "metadata.json").write_text(
         json.dumps(metadata, indent=2) + "\n")
 
-    if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
+    if session_factory is None and (MachineSession is None or MachineProfile is None):
         print(json.dumps({"event": "spawn-error", "case": "positive",
-                          "error": "ProcessSession is unavailable"}))
+                          "error": "MachineSession is unavailable"}))
         return 2, ["spawn error"]
 
     phase = getattr(args, "phase", "ap")
     session = None
     try:
-        session = session_factory(
-            argv=command, run_dir=run_dir,
-            timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS)
+        if session_factory is not None:
+            session = session_factory(
+                argv=command, run_dir=run_dir,
+                timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS)
+        else:
+            prof = MachineProfile(
+                arch="aarch64",
+                firmware=str(paths["firmware"]),
+                image=str(paths["image"]),
+                cpus=cpus,
+                qemu_bin=getattr(args, "qemu", None),
+            )
+            session = MachineSession(
+                prof, run_dir=run_dir,
+                timeout_s=BOOT_DEADLINE_SECONDS - DRAIN_SECONDS,
+                argv_override=command)
         session.start()
         session.wait_for(
             lambda text: any(END_LINE.search(line.strip()) for line in text.replace("\r", "").splitlines()))
@@ -689,6 +724,32 @@ def run_positive_boot(args, paths, cpus, repetition, session_factory=None,
     })
     (run_dir / "metadata.json").write_text(
         json.dumps(metadata, indent=2) + "\n")
+    report_archive = archive if archive is not None else (
+        RunArchive(run_dir) if RunArchive is not None else None
+    )
+    if report_archive is not None:
+        _write_suite_report(
+            report_archive,
+            suite=SUITE,
+            argv=command,
+            profile=args.profile,
+            session=session,
+            started_monotonic=started,
+            status="TIMEOUT" if timed_out else ("PASS" if result else "FAIL"),
+            runner_exit_code=0 if result else 1,
+            errors=errors,
+            cpu=cpus,
+            firmware=paths["firmware"],
+            image=paths["image"],
+            count_unit="case",
+            outcomes=[{
+                "case": f"positive-{getattr(args, 'phase', 'ap')}",
+                "cpus": cpus,
+                "run": repetition,
+                "status": "PASS" if result else "FAIL",
+                "errors": errors,
+            }],
+        )
     print(json.dumps({
         "event": "ap-sched-case", "case": f"positive-{getattr(args, 'phase', 'ap')}",
         "cpus": cpus,

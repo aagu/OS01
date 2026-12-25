@@ -192,6 +192,7 @@ class TestSerrorRunnerFailures(unittest.TestCase):
             fake_session.timed_out = timed_out
             fake_session.stopped_by_runner = stopped_by_runner
             fake_session.returncode = returncode
+            fake_session.qmp = None
 
             fake_qmp = mock.MagicMock()
             fake_qmp.execute.return_value = hmp_out
@@ -211,7 +212,7 @@ class TestSerrorRunnerFailures(unittest.TestCase):
                  mock.patch.object(runner, "read_serror_elf_symbols",
                                    return_value=(0xFFFF000040081234, 0xFFFF000040082000, 0x10)), \
                  mock.patch.object(runner, "QmpClient", return_value=fake_qmp), \
-                 mock.patch.object(runner, "ProcessSession", return_value=fake_session):
+                 mock.patch.object(runner, "MachineSession", return_value=fake_session):
                 return runner.run_case(args, build_dir=None, profile="aarch64-clang")
 
     def test_qemu_self_exited_fails(self):
