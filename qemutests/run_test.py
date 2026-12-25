@@ -437,7 +437,8 @@ class TestRunner:
                     if m:
                         return m
 
-            if self.process._proc and self.process._proc.poll() is not None:
+            proc = getattr(self.process, "proc", None) or getattr(self.process, "_proc", None)
+            if proc is not None and proc.poll() is not None:
                 # QEMU exited — read any remaining output
                 data = self._read_available()
                 if len(data) > last_size:

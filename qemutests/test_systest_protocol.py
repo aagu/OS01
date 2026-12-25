@@ -579,10 +579,11 @@ class SystestUnknownCaseArchiveTests(unittest.TestCase):
                 returncode=0,
             )
 
-        saved_proc = self.rt.ProcessSession
+        saved_runner = self.rt.TestRunner
         saved_argv = sys.argv
         saved_build = os.environ.get("OS01_BUILD_DIR")
-        self.rt.ProcessSession = factory
+        self.rt.TestRunner = lambda *a, **kw: saved_runner(
+            *a, session_factory=factory, **kw)
         os.environ["SYSTEST_CASE"] = "not_a_case"
         os.environ["OS01_BUILD_DIR"] = str(self.build_dir)
         sys.argv = ["run_test.py", "--disk", "/tmp/fake-disk.img", "systest"]
@@ -591,7 +592,7 @@ class SystestUnknownCaseArchiveTests(unittest.TestCase):
                 self.rt.main()
             self.assertEqual(cm.exception.code, 1)
         finally:
-            self.rt.ProcessSession = saved_proc
+            self.rt.TestRunner = saved_runner
             sys.argv = saved_argv
             if saved_build is None:
                 os.environ.pop("OS01_BUILD_DIR", None)
