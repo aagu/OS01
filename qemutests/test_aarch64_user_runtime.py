@@ -603,13 +603,18 @@ class UserRuntimeEvidenceTests(unittest.TestCase):
         recorded = []
 
         class _FakeSession:
-            def __init__(self, argv, run_dir, timeout_s, *, writable_stdin=False):
-                recorded.append((argv, writable_stdin))
+            def __init__(self, profile, run_dir=None, *, timeout_s=None):
+                recorded.append((profile, profile.serial_stdin))
+                self.profile = profile
+                self.argv = ["qemu-system-aarch64"]
                 self.text = ""
                 self.timed_out = False
                 self.returncode = None
                 self.stopped_by_runner = True
                 self.sent = []
+
+            def build_command(self):
+                return list(self.argv)
 
             def start(self):
                 self.text = (
@@ -651,17 +656,17 @@ class UserRuntimeEvidenceTests(unittest.TestCase):
             "case": "itimer", "qemu": "qemu-system-aarch64",
             "image": "disk.img", "firmware": "QEMU_EFI.fd", "itimer_trace": False,
         })()
-        orig = runner.ProcessSession
-        runner.ProcessSession = _FakeSession
+        orig = runner.MachineSession
+        runner.MachineSession = _FakeSession
         try:
             with tempfile.TemporaryDirectory() as td:
                 ok, errs, _, _, _, _ = runner._run_product_cpu(
                     args, 1, None, Path(td), 60.0, 1.0, lambda q, d, c: Path(d) / "dtb"
                 )
         finally:
-            runner.ProcessSession = orig
+            runner.MachineSession = orig
         self.assertTrue(ok, errs)
-        self.assertTrue(recorded[0][1], "1-CPU itimer must enable writable_stdin")
+        self.assertTrue(recorded[0][1], "1-CPU itimer must enable serial_stdin")
 
 
 class DynamicSmpProductMatrixContractTests(unittest.TestCase):

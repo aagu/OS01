@@ -91,9 +91,10 @@ if not QEMU_SMP.isdigit() or int(QEMU_SMP) < 1:
 # can monkey-patch ``run_test.subprocess.Popen`` without needing the
 # harness module available.
 try:
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 # RunArchive + RunReport (spec §7.2).  The harness owns the evidence
 # directory under ``build/<profile>/logs/tests/<suite>/<UTC>-<uuid>/``
@@ -169,8 +170,8 @@ class TestRunner:
         # Session factory: tests install a stand-in (see FakeProcessSession
         # in qemutests/test_run_test_harness.py).  Default: the real
         # ProcessSession.
-        if session_factory is None and ProcessSession is not None:
-            self._session_factory = ProcessSession
+        if session_factory is None and MachineSession is not None:
+            self._session_factory = MachineSession
         else:
             self._session_factory = session_factory
         # State.
@@ -292,34 +293,54 @@ class TestRunner:
             net_extra = ["-netdev", netdev_arg,
                          "-device", nic_dev]
         is_real_session = (
-            ProcessSession is not None and self._session_factory is ProcessSession
+            MachineSession is not None and self._session_factory is MachineSession
         )
         self.testchan_log = str(Path(run_dir) / "testchan.log") if is_real_session else None
-        args = build_qemu_x86(
-            qemu=QEMU,
-            firmware=OVMF_FIRMWARE,
-            image=self.disk_img,
-            smp=self._effective_smp,
-            serial="stdio" if serial_stdio else "file",
-            serial_path=None if serial_stdio else self.serial_path,
-            snapshot=use_snapshot,
-            machine=machine,
-            testchan_log=self.testchan_log,
-            pvpanic=is_real_session,
-            extra=net_extra + all_extra,
-        )
-
-        # Construct ProcessSession via the injected factory (or directly).
         if self._session_factory is None:
             raise RuntimeError(
-                "ProcessSession is unavailable; cannot launch QEMU"
+                "MachineSession is unavailable; cannot launch QEMU"
             )
-        self.process = self._session_factory(
-            argv=args,
-            run_dir=run_dir,
-            timeout_s=self.timeout,
-            writable_stdin=bool(serial_stdio),
-        )
+        if is_real_session and MachineProfile is not None:
+            mp = MachineProfile(
+                arch="x86_64",
+                firmware=OVMF_FIRMWARE,
+                image=self.disk_img,
+                cpus=int(self._effective_smp),
+                memory="512",
+                snapshot=use_snapshot,
+                pvpanic=True,
+                machine=machine,
+                qemu_bin=QEMU,
+                serial_stdin=bool(serial_stdio),
+                extra_qemu_args=net_extra + all_extra,
+            )
+            self.process = MachineSession(
+                mp,
+                run_dir=run_dir,
+                timeout_s=self.timeout,
+            )
+            self.serial_path = str(self.process.serial_log)
+            self.testchan_log = str(self.process.testchan_log)
+        else:
+            args = build_qemu_x86(
+                qemu=QEMU,
+                firmware=OVMF_FIRMWARE,
+                image=self.disk_img,
+                smp=self._effective_smp,
+                serial="stdio" if serial_stdio else "file",
+                serial_path=None if serial_stdio else self.serial_path,
+                snapshot=use_snapshot,
+                machine=machine,
+                testchan_log=self.testchan_log,
+                pvpanic=False,
+                extra=net_extra + all_extra,
+            )
+            self.process = self._session_factory(
+                argv=args,
+                run_dir=run_dir,
+                timeout_s=self.timeout,
+                writable_stdin=bool(serial_stdio),
+            )
         self.process.start()
         # Legacy alias: tests that imported `_FakePopen.last_instance`
         # can read ``tester.proc.args`` against the session's argv.
@@ -1381,8 +1402,12 @@ def _write_run_report(tester, args, result, error=None, session=None,
             max(0.0, time.monotonic() - started) if started else 0.0
         )
         # Compose the report.
+        tc_cand = archive.run_dir / "testchan.log"
+        for_cand = archive.run_dir / "forensics.json"
+        tc_str = str(tc_cand) if tc_cand.is_file() else None
+        for_str = str(for_cand) if for_cand.is_file() else None
         report = RunReport(
-            schema_version=1,
+            schema_version=2,
             run_id=archive.run_dir.name,
             git_revision=git_rev,
             git_dirty=git_dirty,
@@ -1424,6 +1449,13 @@ def _write_run_report(tester, args, result, error=None, session=None,
                       if hasattr(args, "serial_errors") else []),
             stdout_log=str(archive.run_dir / "stdout.log"),
             stderr_log=str(archive.run_dir / "stderr.log"),
+            testchan_log=tc_str,
+            forensics_json=for_str,
+            failure_class=(
+                None if (result and error is None and not interrupted)
+                else ("interrupted" if interrupted else ("runner_error" if error is not None else "suite_fail"))
+            ),
+            proto_version=(2 if tc_str is not None else None),
         )
         archive.write(report)
         try:

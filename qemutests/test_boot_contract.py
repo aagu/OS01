@@ -312,10 +312,10 @@ class TestBootContractRunner(unittest.TestCase):
         args = self._args(arch, case, cpus, stream, self_exit=self_exit)
         session = FakeSession(stream, self_exit=self_exit)
 
-        def factory(*, argv, run_dir, timeout_s):
-            session.argv = argv
+        def factory(profile, *, run_dir=None, **kw):
+            session.profile = profile
             session.run_dir = run_dir
-            session.timeout_s = timeout_s
+            session.argv = session.build_command()
             return session
 
         rc = bc.run_case(args, session_factory=factory)
@@ -372,14 +372,14 @@ class TestBootContractRunner(unittest.TestCase):
         args = self._args(bc.ARCH_X86_64, bc.CASE_NORMAL, 1, make_x86_normal_stream(1))
         # Point to a variant ELF
         args.kernel_elf = write_variant_elf(self.tmp, bc.CASE_REVERSE, _ELF_MARKERS)
-        rc = bc.run_case(args, session_factory=lambda **kw: FakeSession(""))
+        rc = bc.run_case(args, session_factory=lambda *a, **kw: FakeSession(""))
         self.assertEqual(rc, 2)
 
     def test_elf_identity_audit_variant_missing(self) -> None:
         args = self._args(bc.ARCH_X86_64, bc.CASE_REVERSE, 1, make_reverse_stream(bc.ARCH_X86_64, 1))
         # Point to a normal ELF
         args.kernel_elf = write_variant_elf(self.tmp, bc.CASE_NORMAL, _ELF_MARKERS)
-        rc = bc.run_case(args, session_factory=lambda **kw: FakeSession(""))
+        rc = bc.run_case(args, session_factory=lambda *a, **kw: FakeSession(""))
         self.assertEqual(rc, 2)
 
 

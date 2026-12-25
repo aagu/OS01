@@ -35,9 +35,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:
-    ProcessSession = None
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:
     from qemutests.harness.result import RunArchive, RunReport
@@ -387,11 +388,10 @@ def run_case(args, *, session_factory=None) -> int:
         print(f"[{SUITE}] ERROR: invalid cpus {args.cpus}")
         return 2
 
-    is_real_session = (session_factory is None)
     if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
-        print(f"[{SUITE}] ERROR: ProcessSession is unavailable")
+        session_factory = MachineSession
+    if session_factory is None or MachineProfile is None:
+        print(f"[{SUITE}] ERROR: MachineSession is unavailable")
         return 2
 
     elf_ok, elf_err = _elf_identity_ok(args.case, args.kernel_elf)
@@ -407,13 +407,21 @@ def run_case(args, *, session_factory=None) -> int:
         run_dir = Path(args.log_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = run_dir / "metadata.json"
-    testchan_log = run_dir / "testchan.log"
 
-    command = qemu_command(
-        args,
-        testchan_log=(str(testchan_log) if is_real_session else None),
-        pvpanic=is_real_session,
+    fw_cfg_test = f"ktest.fault=boot.failure.{args.case}" if args.case != CASE_NORMAL else None
+    profile = MachineProfile(
+        arch="x86_64",
+        firmware=str(args.firmware),
+        image=str(args.image),
+        cpus=args.cpus,
+        snapshot=(args.case == CASE_NORMAL),
+        pvpanic=True,
+        fw_cfg_test=fw_cfg_test,
+        kernel_elf=str(args.kernel_elf),
+        qemu_bin=str(args.qemu),
     )
+    deadline = started + float(args.timeout)
+    command = qemu_command(args, testchan_log=str(run_dir / "testchan.log"), pvpanic=True)
     metadata = {
         "case": args.case,
         "cpus": args.cpus,
@@ -430,49 +438,53 @@ def run_case(args, *, session_factory=None) -> int:
 
     session = None
     errors: list[str] = []
+    v2_errors: list[str] = []
     spawn_error = None
     try:
-        session = session_factory(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
+        session = session_factory(profile, run_dir=run_dir)
+        if hasattr(session, "build_command"):
+            command = session.build_command()
+            metadata["command"] = command
         session.start()
-        deadline = session.deadline
-        seen = ""
-
-        def matches(matcher):
-            prefix = seen
-            def check(suffix):
-                return matcher.search(prefix + suffix) is not None
-            return check
 
         if args.case in FATAL_CASES:
-            session.wait_for(matches(_FATAL_RE))
-            if session.timed_out:
+            _, timed_out_wait = session.wait_serial(
+                lambda buf: _FATAL_RE.search(buf) is not None,
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+            if timed_out_wait:
                 errors.append("timeout before the FATAL marker")
             elif deadline - time.monotonic() < OBSERVE_SECONDS:
                 errors.append("timeout: insufficient fatal observation budget")
             else:
-                session.observe(OBSERVE_SECONDS)
+                session.observe_serial(OBSERVE_SECONDS)
         else:
-            session.wait_for(matches(_SHELL_RE))
-            if session.timed_out:
+            _, timed_out_wait = session.wait_serial(
+                lambda buf: _SHELL_RE.search(buf) is not None,
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+            if timed_out_wait:
                 errors.append("timeout before the shell prompt")
             elif deadline - time.monotonic() < OBSERVE_SECONDS:
                 errors.append("timeout: insufficient observation budget")
             else:
-                session.observe(OBSERVE_SECONDS)
+                session.observe_serial(OBSERVE_SECONDS)
 
         if time.monotonic() >= deadline:
             errors.append("overall deadline expired")
+        if hasattr(session, "finish_testchan"):
+            v2_res = session.finish_testchan()
+            for perr in v2_res.errors:
+                v2_errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+        pre_ok, _ = check_evidence(session.text, args.case, args.cpus)
+        if (not pre_ok or errors or v2_errors) and hasattr(session, "capture_failure"):
+            session.capture_failure(f"boot_failure_{args.case}_failure")
     except Exception as exc:  # noqa: BLE001
         spawn_error = exc
     finally:
         if session is not None:
             try:
                 session.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                session.close()
             except Exception:  # noqa: BLE001
                 pass
 
@@ -488,13 +500,10 @@ def run_case(args, *, session_factory=None) -> int:
 
     accepted, parser_errors = check_evidence(text, args.case, args.cpus)
     errors.extend(parser_errors)
+    errors.extend(v2_errors)
     qemu_self_exited = (accepted and session is not None
                         and not stopped_by_runner and not timed_out
                         and session.returncode is not None)
-    if is_real_session and testchan_log.exists():
-        v2_res = TestChanReader(testchan_log).finish()
-        for perr in v2_res.errors:
-            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
     result = accepted and not errors and not timed_out and not qemu_self_exited
 
     metadata.update({

@@ -41,13 +41,14 @@ from pathlib import Path
 
 
 class FakeSession:
-    """Minimal ProcessSession stand-in driven by a canned stream."""
+    """Minimal MachineSession stand-in driven by a canned serial stream."""
 
     def __init__(self, stream: str, *, wait_matches: int = 1,
                  observe_seconds: float | None = None,
                  self_exit: bool = False):
         self._stream = stream
         self._wait_matches = wait_matches
+        self.profile = None
         self.argv: list[str] = []
         self.run_dir: Path | None = None
         self.timeout_s = 0.0
@@ -58,15 +59,25 @@ class FakeSession:
         self.deadline = float("inf")
         self.observe_log: list[float] = []
         self.stopped = False
+        self.captured_reasons: list[str] = []
         self._self_exit = self_exit
         self._observe_seconds_spy = observe_seconds
+
+    def build_command(self) -> list[str]:
+        if self.argv:
+            return list(self.argv)
+        if self.profile is not None:
+            return [getattr(self.profile, "qemu_bin", None) or "qemu-system-x86_64"]
+        return ["qemu-system-x86_64"]
 
     def start(self) -> None:
         self.text = ""
         if self.run_dir is not None:
-            # Mirror ProcessSession's incremental stdout/stderr logs.
-            (Path(self.run_dir) / "stdout.log").write_text(self._stream)
-            (Path(self.run_dir) / "stderr.log").write_text("")
+            rd = Path(self.run_dir)
+            rd.mkdir(parents=True, exist_ok=True)
+            (rd / "serial.log").write_text(self._stream)
+            (rd / "stdout.log").write_text(self._stream)
+            (rd / "stderr.log").write_text("")
         if self._self_exit:
             # QEMU exited on its own before producing anything more.
             self.returncode = 0
@@ -76,6 +87,25 @@ class FakeSession:
 
     def _drain_all(self) -> None:
         self.text = self._stream
+
+    def wait_serial(self, predicate, *, timeout: float = 30.0, poll_interval: float = 0.05) -> tuple[str, bool]:
+        self._drain_all()
+        if not predicate(self.text):
+            self.timed_out = True
+            return self.text, True
+        return self.text, False
+
+    def observe_serial(self, seconds: float, *, poll_interval: float = 0.05) -> str:
+        self.observe_log.append(seconds)
+        return self.text
+
+    def finish_testchan(self):
+        from qemutests.harness.proto_v2 import TestChanResult
+        return TestChanResult()
+
+    def capture_failure(self, reason: str, panic_event=None):
+        self.captured_reasons.append(reason)
+        return {}
 
     def wait_for(self, predicate) -> str:
         self._drain_all()
@@ -183,10 +213,10 @@ class RunCaseProcessBoundaryMixin:
         args = self.make_args(case, cpus, stream, self_exit=self_exit)
         session = FakeSession(stream, self_exit=self_exit)
 
-        def factory(*, argv, run_dir, timeout_s):
-            session.argv = argv
+        def factory(profile, *, run_dir=None, **kw):
+            session.profile = profile
             session.run_dir = run_dir
-            session.timeout_s = timeout_s
+            session.argv = session.build_command()
             return session
 
         rc = self.RUNNER.run_case(args, session_factory=factory)
@@ -235,5 +265,5 @@ class RunCaseProcessBoundaryMixin:
         args.kernel_elf = write_variant_elf(self.tmp, self.FATAL_CASE,
                                              self.ELF_MARKERS)
         rc = self.RUNNER.run_case(
-            args, session_factory=lambda **kw: FakeSession(stream))
+            args, session_factory=lambda *a, **kw: FakeSession(stream))
         self.assertEqual(rc, 2)

@@ -2295,14 +2295,19 @@ class MainErrorExitCodeTests(unittest.TestCase):
         self.build_dir = Path(self._tmp.name)
 
     def test_main_suite_exception_exits_2_and_writes_report(self) -> None:
-        def raising_session_factory(argv, run_dir, timeout_s, *,
-                                    writable_stdin=False):
+        saved_proc = self.rt.MachineSession
+
+        def raising_session_factory(profile, run_dir=None, *, timeout_s=None):
             # Real QEMU launch failure: start() raises OSError.
-            return FakeProcessSession(
-                argv=argv, run_dir=run_dir, timeout_s=timeout_s,
-                writable_stdin=writable_stdin, chunks=[],
+            argv = saved_proc(profile, run_dir=run_dir).build_command()
+            sess = FakeProcessSession(
+                argv=argv, run_dir=run_dir, timeout_s=timeout_s or 10.0,
+                writable_stdin=profile.serial_stdin, chunks=[],
                 start_exc=OSError("simulated QEMU launch failure"),
             )
+            sess.serial_log = Path(run_dir) / "serial.log"
+            sess.testchan_log = Path(run_dir) / "testchan.log"
+            return sess
 
         def boom(tester):
             # Reach start_qemu (which builds the RunArchive) and then
@@ -2310,11 +2315,10 @@ class MainErrorExitCodeTests(unittest.TestCase):
             tester.start_qemu()
             raise AssertionError("unreachable: start_qemu should raise")
 
-        saved_proc = self.rt.ProcessSession
         saved_boot = self.rt.test_boot
         saved_argv = sys.argv
         saved_build = os.environ.get("OS01_BUILD_DIR")
-        self.rt.ProcessSession = raising_session_factory
+        self.rt.MachineSession = raising_session_factory
         self.rt.test_boot = boom
         os.environ["OS01_BUILD_DIR"] = str(self.build_dir)
         sys.argv = ["run_test.py", "--disk", "/tmp/fake-disk.img", "boot"]
@@ -2323,7 +2327,7 @@ class MainErrorExitCodeTests(unittest.TestCase):
                 self.rt.main()
             self.assertEqual(cm.exception.code, 2)
         finally:
-            self.rt.ProcessSession = saved_proc
+            self.rt.MachineSession = saved_proc
             self.rt.test_boot = saved_boot
             sys.argv = saved_argv
             if saved_build is None:
@@ -2368,15 +2372,20 @@ class MainInterruptTests(unittest.TestCase):
         self.build_dir = Path(self._tmp.name)
 
     def test_main_ctrl_c_exits_130_and_archives_error(self) -> None:
-        def factory(argv, run_dir, timeout_s, *, writable_stdin=False):
-            return _InterruptingFake(
-                argv=argv, run_dir=run_dir, timeout_s=timeout_s,
-                writable_stdin=writable_stdin, chunks=[])
+        saved_proc = self.rt.MachineSession
 
-        saved_proc = self.rt.ProcessSession
+        def factory(profile, run_dir=None, *, timeout_s=None):
+            argv = saved_proc(profile, run_dir=run_dir).build_command()
+            sess = _InterruptingFake(
+                argv=argv, run_dir=run_dir, timeout_s=timeout_s or 10.0,
+                writable_stdin=profile.serial_stdin, chunks=[])
+            sess.serial_log = Path(run_dir) / "serial.log"
+            sess.testchan_log = Path(run_dir) / "testchan.log"
+            return sess
+
         saved_argv = sys.argv
         saved_build = os.environ.get("OS01_BUILD_DIR")
-        self.rt.ProcessSession = factory
+        self.rt.MachineSession = factory
         os.environ["OS01_BUILD_DIR"] = str(self.build_dir)
         sys.argv = ["run_test.py", "--disk", "/tmp/fake-disk.img", "systest"]
         try:
@@ -2384,7 +2393,7 @@ class MainInterruptTests(unittest.TestCase):
                 self.rt.main()
             self.assertEqual(cm.exception.code, 130)
         finally:
-            self.rt.ProcessSession = saved_proc
+            self.rt.MachineSession = saved_proc
             sys.argv = saved_argv
             if saved_build is None:
                 os.environ.pop("OS01_BUILD_DIR", None)
@@ -2432,29 +2441,33 @@ class RunTestReportEvidenceTests(unittest.TestCase):
         """
         captured = {}
 
-        def factory(argv, run_dir, timeout_s, *, writable_stdin=False):
+        saved_proc = self.rt.MachineSession
+
+        def factory(profile, run_dir=None, *, timeout_s=None):
+            argv = saved_proc(profile, run_dir=run_dir).build_command()
             session = FakeProcessSession(
-                argv=argv, run_dir=run_dir, timeout_s=timeout_s,
-                writable_stdin=writable_stdin, chunks=chunks,
+                argv=argv, run_dir=run_dir, timeout_s=timeout_s or 10.0,
+                writable_stdin=profile.serial_stdin, chunks=chunks,
                 returncode=returncode, start_exc=start_exc,
             )
+            session.serial_log = Path(run_dir) / "serial.log"
+            session.testchan_log = Path(run_dir) / "testchan.log"
             captured["argv"] = list(argv)
             captured["session"] = session
             if child_exited:
                 session.mark_exited()
             return session
 
-        saved_proc = self.rt.ProcessSession
         saved_argv = sys.argv
         saved_build = os.environ.get("OS01_BUILD_DIR")
-        self.rt.ProcessSession = factory
+        self.rt.MachineSession = factory
         os.environ["OS01_BUILD_DIR"] = str(self.build_dir)
         sys.argv = ["run_test.py", "--disk", "/tmp/fake-disk.img", suite]
         try:
             with self.assertRaises(SystemExit):
                 self.rt.main()
         finally:
-            self.rt.ProcessSession = saved_proc
+            self.rt.MachineSession = saved_proc
             sys.argv = saved_argv
             if saved_build is None:
                 os.environ.pop("OS01_BUILD_DIR", None)

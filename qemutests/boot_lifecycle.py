@@ -48,9 +48,10 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 try:  # noqa: E402
-    from qemutests.harness.process import ProcessSession
+    from qemutests.harness.machine import MachineProfile, MachineSession
 except ImportError:  # pragma: no cover
-    ProcessSession = None  # type: ignore[assignment]
+    MachineProfile = None  # type: ignore[assignment]
+    MachineSession = None  # type: ignore[assignment]
 
 try:  # noqa: E402
     from qemutests.harness.result import RunArchive, RunReport
@@ -379,11 +380,10 @@ def run_case(args, *, session_factory=None) -> int:
         print(f"[{SUITE}] ERROR: invalid cpus {args.cpus}")
         return 2
 
-    is_real_session = (session_factory is None)
     if session_factory is None:
-        session_factory = ProcessSession
-    if session_factory is None:
-        print(f"[{SUITE}] ERROR: ProcessSession is unavailable")
+        session_factory = MachineSession
+    if session_factory is None or MachineProfile is None:
+        print(f"[{SUITE}] ERROR: MachineSession is unavailable")
         return 2
 
     # ELF identity audit: the variant ELF must prove the build isolation
@@ -401,13 +401,21 @@ def run_case(args, *, session_factory=None) -> int:
         run_dir = Path(args.log_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     metadata_path = run_dir / "metadata.json"
-    testchan_log = run_dir / "testchan.log"
 
-    command = qemu_command(
-        args,
-        testchan_log=(str(testchan_log) if is_real_session else None),
-        pvpanic=is_real_session,
+    fw_cfg_test = f"ktest.fault=boot.lifecycle.{args.case}" if args.case != CASE_NORMAL else None
+    profile = MachineProfile(
+        arch="x86_64",
+        firmware=str(args.firmware),
+        image=str(args.image),
+        cpus=args.cpus,
+        snapshot=(args.case == CASE_NORMAL),
+        pvpanic=True,
+        fw_cfg_test=fw_cfg_test,
+        kernel_elf=str(args.kernel_elf),
+        qemu_bin=str(args.qemu),
     )
+    deadline = started + float(args.timeout)
+    command = qemu_command(args, testchan_log=str(run_dir / "testchan.log"), pvpanic=True)
     metadata = {
         "case": args.case,
         "cpus": args.cpus,
@@ -424,62 +432,59 @@ def run_case(args, *, session_factory=None) -> int:
 
     session = None
     errors: list[str] = []
+    v2_errors: list[str] = []
     spawn_error = None
     try:
-        session = session_factory(argv=command, run_dir=run_dir,
-                                  timeout_s=args.timeout)
+        session = session_factory(profile, run_dir=run_dir)
+        if hasattr(session, "build_command"):
+            command = session.build_command()
+            metadata["command"] = command
         session.start()
-        deadline = session.deadline
-        # wait_for consumes everything when its predicate matches and
-        # only sees text after the cursor; predicates evaluate against
-        # the WHOLE serial stream via `seen`, never the host's read
-        # boundaries.
-        seen = ""
-
-        def matches(matcher):
-            prefix = seen
-            def check(suffix):
-                return matcher.search(prefix + suffix) is not None
-            return check
 
         if args.case in FATAL_CASES:
-            # The FATAL line is the ordering boundary.
-            session.wait_for(matches(_FATAL_RE))
-            if session.timed_out:
+            _, timed_out_wait = session.wait_serial(
+                lambda buf: _FATAL_RE.search(buf) is not None,
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+            if timed_out_wait:
                 errors.append("timeout before the FATAL marker")
             elif deadline - time.monotonic() < OBSERVE_SECONDS:
                 errors.append("timeout: insufficient fatal observation budget")
             else:
-                session.observe(OBSERVE_SECONDS)
+                session.observe_serial(OBSERVE_SECONDS)
         else:
-            # normal / delay-online: the complete marker, then PID 1 and
-            # the shell prompt prove userspace continued.
-            session.wait_for(matches(_COMPLETE_RE))
-            if session.timed_out:
+            _, timed_out_wait = session.wait_serial(
+                lambda buf: _COMPLETE_RE.search(buf) is not None,
+                timeout=max(0.0, deadline - time.monotonic()),
+            )
+            if timed_out_wait:
                 errors.append("timeout before [boot-1] complete")
             else:
-                seen = session.text
-                session.wait_for(matches(_SHELL_RE))
-                if session.timed_out:
+                _, timed_out_wait = session.wait_serial(
+                    lambda buf: _SHELL_RE.search(buf) is not None,
+                    timeout=max(0.0, deadline - time.monotonic()),
+                )
+                if timed_out_wait:
                     errors.append("timeout before the shell prompt")
                 elif deadline - time.monotonic() < OBSERVE_SECONDS:
                     errors.append("timeout: insufficient observation budget")
                 else:
-                    session.observe(OBSERVE_SECONDS)
+                    session.observe_serial(OBSERVE_SECONDS)
         if time.monotonic() >= deadline:
             errors.append("overall deadline expired")
+        if hasattr(session, "finish_testchan"):
+            v2_res = session.finish_testchan()
+            for perr in v2_res.errors:
+                v2_errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+        pre_ok, _ = check_evidence(session.text, args.case, args.cpus)
+        if (not pre_ok or errors or v2_errors) and hasattr(session, "capture_failure"):
+            session.capture_failure(f"boot_lifecycle_{args.case}_failure")
     except Exception as exc:  # noqa: BLE001 — launch/OS error is ERROR
         spawn_error = exc
     finally:
-        # The runner owns the stop: a QEMU that exited on its own is
-        # weak evidence.
         if session is not None:
             try:
                 session.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                session.close()
             except Exception:  # noqa: BLE001
                 pass
 
@@ -495,10 +500,7 @@ def run_case(args, *, session_factory=None) -> int:
 
     accepted, parser_errors = check_evidence(text, args.case, args.cpus)
     errors.extend(parser_errors)
-    if is_real_session and testchan_log.exists():
-        v2_res = TestChanReader(testchan_log).finish()
-        for perr in v2_res.errors:
-            errors.append(f"testchan v2 {perr.kind}: {perr.detail}")
+    errors.extend(v2_errors)
     # Weak evidence: the guest stopped producing output and QEMU exited
     # on its own — the runner did not observe the quiet window it owns.
     qemu_self_exited = (accepted and session is not None
@@ -576,7 +578,7 @@ def main() -> int:
         parser.error("--timeout must be greater than zero")
     if args.cpus <= 0:
         parser.error("--cpus must be positive")
-    return run_case(args, session_factory=ProcessSession)
+    return run_case(args)
 
 
 if __name__ == "__main__":
