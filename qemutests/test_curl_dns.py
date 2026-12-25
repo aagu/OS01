@@ -21,7 +21,7 @@ TEST_MANIFEST = {
     "subsystem": "test-framework",
     "timing": "strict",
     "tier": "pr",
-    "scenarios": ["test_framework.curl_dns.unit"],
+    "scenarios": ["test_framework.curl_dns.unit", "net.dns.curl_ipv4"],
 }
 
 OUR_MAC = bytes.fromhex("020000000002")

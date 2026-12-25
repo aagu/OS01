@@ -62,6 +62,16 @@
       "timing": "strict"
     },
     {
+      "suite": "curl-dns-aarch64",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
+      "suite": "curl-dns-x86_64",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
       "suite": "doom",
       "tier": "nightly",
       "timing": "strict"

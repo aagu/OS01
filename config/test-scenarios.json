@@ -10721,6 +10721,43 @@
       }
     },
     {
+      "id": "net.dns.curl_ipv4",
+      "owner": "qemu_e2e",
+      "component": "net",
+      "behavior": "dns",
+      "trigger": "make PROFILE=x86_64-clang test-curl-dns or make PROFILE=aarch64-clang test-curl-dns",
+      "assertions": [
+        "DHCP lease 10.0.2.20 is observed and the literal 192.0.2.10 resolves without a DNS query",
+        "web.os01.test resolves to 10.0.2.2 through one controlled IN A reply",
+        "missing.os01.test returns EAI_NONAME with an empty result",
+        "silent.os01.test returns EAI_AGAIN with an empty result in the 4500-7000 ms window"
+      ],
+      "failure_modes": [
+        "Probe exits non-zero, times out, or omits/duplicates/reorders any of the four result lines",
+        "v2 dns step is missing, truncated, or host dns.json evidence disagrees with the expected ACK/query sequence",
+        "Controlled Ethernet fixture accepts corrupted frames or late/duplicate queries and misjudges evidence"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "user/test_curl_dns.c",
+        "selector": "test_curl_dns",
+        "evidence": "v2 dns step PASS plus host dns.json ACK and ordered query evidence"
+      },
+      "supporting": [
+        {
+          "layer": "harness",
+          "source": "qemutests/test_curl_dns.py",
+          "selector": "test_curl_dns",
+          "evidence": "EXIT_0",
+          "distinct_risk": "Corrupted frames, truncated testchan events, and late or duplicate packets can misjudge guest or network evidence"
+        }
+      ],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary dual-architecture QEMU E2E acceptance for synchronous IPv4 DNS resolution via libc getaddrinfo"
+      }
+    },
+    {
       "id": "net.probe.udp_retry",
       "owner": "host",
       "component": "net",

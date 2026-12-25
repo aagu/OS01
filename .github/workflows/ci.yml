@@ -643,6 +643,7 @@ jobs:
           # P4 Task 12 / 12b: dynamic-SMP high-core acceptance + product last-CPU user task.
           make -j"$(nproc)" test-qemu SUITE=dynamic-smp-all QEMU_SMP_MATRIX="16 65"
           make test-syscall-repeat
+          make -j"$(nproc)" PROFILE=x86_64-clang test-curl-dns
 
       - name: Full incremental build contract (incl. BusyBox A->B->A)
         if: matrix.group == 'core'
@@ -743,6 +744,10 @@ jobs:
       - name: AArch64 boot stage contracts
         if: matrix.group == 'core'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=boot-contract
+
+      - name: AArch64 CURL-2 IPv4 DNS E2E
+        if: matrix.group == 'core'
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-curl-dns
 
       - name: AArch64 USB HID E2E
         if: matrix.group == 'systest'
