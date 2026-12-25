@@ -1456,6 +1456,26 @@ class RunnerTests(unittest.TestCase):
                             f"{name}: forensics captured after stop",
                         )
 
+    def test_start_failure_closes_service_without_join_timeout(self):
+        import time
+        from unittest import mock
+
+        import qemutests.curl_dns_e2e as e2e
+        from qemutests.curl_dns_service import DnsService
+
+        env = self._setup("x86_64", session_cfg={"start_error": "boom"})
+        env["service_factory"] = DnsService
+        started = time.monotonic()
+        with mock.patch.object(e2e, "SERVICE_JOIN_TIMEOUT", 0.2):
+            rc = self._run_with_paches(env, arch="x86_64")
+        elapsed = time.monotonic() - started
+        self.assertNotEqual(rc, 0)
+        _, report = self._read_report(env)
+        errors = "\n".join(report["outcomes"][0]["errors"])
+        self.assertIn("boom", errors)
+        self.assertNotIn("did not exit within", errors)
+        self.assertLess(elapsed, 1.0)
+
     def test_step_failure_with_end(self):
         from qemutests.harness.proto_v2 import TestChanParser, format_v2_frame
 

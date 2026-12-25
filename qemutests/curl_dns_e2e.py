@@ -496,10 +496,11 @@ def run(
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"session stop failed: {exc!r}")
         if service is not None:
-            try:
-                service.join(SERVICE_JOIN_TIMEOUT)
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"service join failed: {exc!r}")
+            if session_started:
+                try:
+                    service.join(SERVICE_JOIN_TIMEOUT)
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"service join failed: {exc!r}")
             try:
                 service.close()
             except Exception as exc:  # noqa: BLE001
