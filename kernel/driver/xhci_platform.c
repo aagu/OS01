@@ -55,7 +55,7 @@ int xhci_dwc3_check_host(volatile uint8_t *base, uint64_t span,
     return -ENODEV;
 }
 
-static void xhci_platform_devres_release_ctrl(void *data)
+static void xhci_platform_devres_release_dma(void *data)
 {
     struct xhci_controller *ctrl = (struct xhci_controller *)data;
     if (!ctrl)
@@ -63,7 +63,6 @@ static void xhci_platform_devres_release_ctrl(void *data)
     if (ctrl->dma_retained || !ctrl->halted_confirmed)
         return;
     xhci_free_dma(ctrl);
-    kfree(ctrl);
 }
 
 int xhci_platform_prepare(volatile uint8_t *mmio, uint64_t phys, uint64_t len,
@@ -75,11 +74,13 @@ int xhci_platform_prepare(volatile uint8_t *mmio, uint64_t phys, uint64_t len,
     if (!mmio || !out || !loc || len == 0U)
         return -EINVAL;
 
-    struct xhci_controller *ctrl =
-        (struct xhci_controller *)kmalloc(sizeof(*ctrl));
+    struct xhci_controller *ctrl = parent
+        ? (struct xhci_controller *)devm_kzalloc(parent, sizeof(*ctrl))
+        : (struct xhci_controller *)kmalloc(sizeof(*ctrl));
     if (!ctrl)
         return -ENOMEM;
-    memset(ctrl, 0, sizeof(*ctrl));
+    if (!parent)
+        memset(ctrl, 0, sizeof(*ctrl));
     mutex_init(&ctrl->io_lock);
     ctrl->io_lock_init = true;
     xhci_psc_queue_init(ctrl);
@@ -91,13 +92,20 @@ int xhci_platform_prepare(volatile uint8_t *mmio, uint64_t phys, uint64_t len,
 
     int rc = xhci_parse_capabilities(ctrl);
     if (rc != 0) {
-        kfree(ctrl);
+        if (parent)
+            devm_kfree(parent, ctrl);
+        else
+            kfree(ctrl);
         return rc;
     }
     if (parent) {
-        rc = devm_add_action_or_reset(parent, xhci_platform_devres_release_ctrl, ctrl);
-        if (rc != 0)
+        (void)devm_quarantine_retain_ptr(parent, ctrl);
+        rc = devm_add_action_or_reset(parent, xhci_platform_devres_release_dma, ctrl);
+        if (rc != 0) {
+            devm_kfree(parent, ctrl);
             return rc;
+        }
+        (void)devm_quarantine_retain_action(parent, xhci_platform_devres_release_dma, ctrl);
     }
     *out = ctrl;
     return 0;
@@ -135,6 +143,8 @@ int xhci_platform_start(struct xhci_controller *ctrl)
         } else {
             ctrl->poisoned = true;
             ctrl->dma_retained = true;
+            if (ctrl->udm_parent)
+                device_quarantine(ctrl->udm_parent, ctrl);
         }
         return DEVICE_UNSAFE;
     }
@@ -145,6 +155,8 @@ int xhci_platform_start(struct xhci_controller *ctrl)
         if (!ctrl->halted_confirmed) {
             ctrl->poisoned = true;
             ctrl->dma_retained = true;
+            if (ctrl->udm_parent)
+                device_quarantine(ctrl->udm_parent, ctrl);
             xhci_platform_fail_unsafe(ctrl, "controller reset unsafe");
             return DEVICE_UNSAFE;
         }
@@ -179,6 +191,8 @@ int xhci_platform_start(struct xhci_controller *ctrl)
     if (rc != 0) {
         /* Cleanup follows the halt evidence left by xhci_run() itself. */
         if (!ctrl->halted_confirmed || ctrl->dma_retained) {
+            if (ctrl->udm_parent)
+                device_quarantine(ctrl->udm_parent, ctrl);
             xhci_platform_fail_unsafe(ctrl, "controller start unsafe");
             return DEVICE_UNSAFE;
         }
@@ -197,6 +211,8 @@ int xhci_platform_start(struct xhci_controller *ctrl)
         if (!ctrl->halted_confirmed) {
             ctrl->poisoned = true;
             ctrl->dma_retained = true;
+            if (ctrl->udm_parent)
+                device_quarantine(ctrl->udm_parent, ctrl);
             xhci_platform_fail_unsafe(ctrl, "unpublished controller stop unsafe");
             return DEVICE_UNSAFE;
         }
@@ -209,6 +225,8 @@ int xhci_platform_start(struct xhci_controller *ctrl)
 
     xhci_probe_ports(ctrl);
     if (ctrl->poisoned) {
+        if (ctrl->udm_parent)
+            device_quarantine(ctrl->udm_parent, ctrl);
         xhci_platform_fail_unsafe(ctrl, "controller poisoned during port probe");
         return DEVICE_UNSAFE;
     }
