@@ -349,7 +349,7 @@ static void test_mouse_init_fails_still_allows_usb_input(void)
   assert_eq(1, out.buttons);
 }
 
-int main(void)
+static void case_mouse_init_all(void)
 { TEST_SUITE("mouse initialization"); test_event_io_and_poll(); test_success(0x41); test_success(0x63);
   test_knock_sequence_is_the_intellimouse_wheel_knock();
   test_mouse_init_fails_still_allows_usb_input();
@@ -369,4 +369,8 @@ int main(void)
   }
   reset_case(0x41); pump_step = 50000;
   assert_true(mouse_init() != 0); check_rollback();
-  test_failures(0x41); test_failures(0x63); TEST_RESULTS(); }
+  test_failures(0x41); test_failures(0x63); }
+
+HOST_CASE(mouse_init, mouse_init_all, NULL, case_mouse_init_all, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

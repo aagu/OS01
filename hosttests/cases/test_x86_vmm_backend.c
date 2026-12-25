@@ -718,27 +718,21 @@ TEST_FUNC(test_query_rejects_malformed_nonvalid_pmd)
                                                NULL, &leaf));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_x86_vmm_backend_api_exists),
-    TEST_ENTRY(test_cow_shared_page_does_not_free),
-    TEST_ENTRY(test_cow_last_ref_frees_phys),
-    TEST_ENTRY(test_plain_page_frees_phys),
-    TEST_ENTRY(test_query_returns_pte_state),
-    TEST_ENTRY(test_prepare_4k_range_reuses_existing_tables),
-    TEST_ENTRY(test_prepare_4k_range_allocates_missing_tables),
-    TEST_ENTRY(test_prepare_4k_range_rolls_back_every_site),
-    TEST_ENTRY(test_prepare_4k_range_preserves_existing_leaf),
-    TEST_ENTRY(test_prepare_4k_range_rejects_huge_and_kernel_half),
-    TEST_ENTRY(test_x86_nx_cow_stash_roundtrip),
-    TEST_ENTRY(test_x86_walker_leaf_pa_per_granularity),
-    TEST_ENTRY(test_x86_large_leaf_pa),
-    TEST_ENTRY(test_user_resident_2m_span),
-    TEST_ENTRY(test_retired_root_clears_before_release),
-    TEST_ENTRY(test_query_rejects_malformed_nonvalid_pmd),
-TEST_LIST_END
+HOST_CASE(x86_vmm_backend, test_x86_vmm_backend_api_exists, NULL, test_x86_vmm_backend_api_exists, NULL);
+HOST_CASE(x86_vmm_backend, test_cow_shared_page_does_not_free, NULL, test_cow_shared_page_does_not_free, NULL);
+HOST_CASE(x86_vmm_backend, test_cow_last_ref_frees_phys, NULL, test_cow_last_ref_frees_phys, NULL);
+HOST_CASE(x86_vmm_backend, test_plain_page_frees_phys, NULL, test_plain_page_frees_phys, NULL);
+HOST_CASE(x86_vmm_backend, test_query_returns_pte_state, NULL, test_query_returns_pte_state, NULL);
+HOST_CASE(x86_vmm_backend, test_prepare_4k_range_reuses_existing_tables, NULL, test_prepare_4k_range_reuses_existing_tables, NULL);
+HOST_CASE(x86_vmm_backend, test_prepare_4k_range_allocates_missing_tables, NULL, test_prepare_4k_range_allocates_missing_tables, NULL);
+HOST_CASE(x86_vmm_backend, test_prepare_4k_range_rolls_back_every_site, NULL, test_prepare_4k_range_rolls_back_every_site, NULL);
+HOST_CASE(x86_vmm_backend, test_prepare_4k_range_preserves_existing_leaf, NULL, test_prepare_4k_range_preserves_existing_leaf, NULL);
+HOST_CASE(x86_vmm_backend, test_prepare_4k_range_rejects_huge_and_kernel_half, NULL, test_prepare_4k_range_rejects_huge_and_kernel_half, NULL);
+HOST_CASE(x86_vmm_backend, test_x86_nx_cow_stash_roundtrip, NULL, test_x86_nx_cow_stash_roundtrip, NULL);
+HOST_CASE(x86_vmm_backend, test_x86_walker_leaf_pa_per_granularity, NULL, test_x86_walker_leaf_pa_per_granularity, NULL);
+HOST_CASE(x86_vmm_backend, test_x86_large_leaf_pa, NULL, test_x86_large_leaf_pa, NULL);
+HOST_CASE(x86_vmm_backend, test_user_resident_2m_span, NULL, test_user_resident_2m_span, NULL);
+HOST_CASE(x86_vmm_backend, test_retired_root_clears_before_release, NULL, test_retired_root_clears_before_release, NULL);
+HOST_CASE(x86_vmm_backend, test_query_rejects_malformed_nonvalid_pmd, NULL, test_query_rejects_malformed_nonvalid_pmd, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

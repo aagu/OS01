@@ -757,26 +757,20 @@ TEST_FUNC(test_platform_batch_empty_pending_present_full)
     gui_platform_destroy(p);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_platform_batch_retry_keeps_dirty),
-    TEST_ENTRY(test_platform_batch_overflow_falls_back_full),
-    TEST_ENTRY(test_platform_offscreen_no_dirty),
-    TEST_ENTRY(test_platform_terminal_state_resets_dirty),
-    TEST_ENTRY(test_platform_batch_empty_pending_present_full),
-    TEST_ENTRY(test_config_validation),
-    TEST_ENTRY(test_capacity_and_header),
-    TEST_ENTRY(test_rollback_each_stage),
-    TEST_ENTRY(test_singleton_and_queries),
-    TEST_ENTRY(test_terminal_policy),
-    TEST_ENTRY(test_retry_end_time),
-    TEST_ENTRY(test_frame_submission),
-    TEST_ENTRY(test_wait_and_null_out),
-    TEST_ENTRY(test_clock_failures),
-    TEST_ENTRY(test_status_reason),
-TEST_LIST_END
+HOST_CASE(gui_platform, test_platform_batch_retry_keeps_dirty, NULL, test_platform_batch_retry_keeps_dirty, NULL);
+HOST_CASE(gui_platform, test_platform_batch_overflow_falls_back_full, NULL, test_platform_batch_overflow_falls_back_full, NULL);
+HOST_CASE(gui_platform, test_platform_offscreen_no_dirty, NULL, test_platform_offscreen_no_dirty, NULL);
+HOST_CASE(gui_platform, test_platform_terminal_state_resets_dirty, NULL, test_platform_terminal_state_resets_dirty, NULL);
+HOST_CASE(gui_platform, test_platform_batch_empty_pending_present_full, NULL, test_platform_batch_empty_pending_present_full, NULL);
+HOST_CASE(gui_platform, test_config_validation, NULL, test_config_validation, NULL);
+HOST_CASE(gui_platform, test_capacity_and_header, NULL, test_capacity_and_header, NULL);
+HOST_CASE(gui_platform, test_rollback_each_stage, NULL, test_rollback_each_stage, NULL);
+HOST_CASE(gui_platform, test_singleton_and_queries, NULL, test_singleton_and_queries, NULL);
+HOST_CASE(gui_platform, test_terminal_policy, NULL, test_terminal_policy, NULL);
+HOST_CASE(gui_platform, test_retry_end_time, NULL, test_retry_end_time, NULL);
+HOST_CASE(gui_platform, test_frame_submission, NULL, test_frame_submission, NULL);
+HOST_CASE(gui_platform, test_wait_and_null_out, NULL, test_wait_and_null_out, NULL);
+HOST_CASE(gui_platform, test_clock_failures, NULL, test_clock_failures, NULL);
+HOST_CASE(gui_platform, test_status_reason, NULL, test_status_reason, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

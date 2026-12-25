@@ -445,16 +445,12 @@ static void test_root_diag_branches(void)
     assert_eq(0, s_diag_err);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-3 boot_failure_mounts");
-    test_root_missing_disk();
-    test_root_gpt_insufficient_partitions();
-    test_root_ext2_mount_fails();
-    test_boot_mount_fails_root_continues();
-    test_tmpfs_fails_procfs_still_runs();
-    test_procfs_fails_warns();
-    test_root_diag_branches();
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE(boot_failure_mounts, test_root_missing_disk, NULL, test_root_missing_disk, NULL);
+HOST_CASE(boot_failure_mounts, test_root_gpt_insufficient_partitions, NULL, test_root_gpt_insufficient_partitions, NULL);
+HOST_CASE(boot_failure_mounts, test_root_ext2_mount_fails, NULL, test_root_ext2_mount_fails, NULL);
+HOST_CASE(boot_failure_mounts, test_boot_mount_fails_root_continues, NULL, test_boot_mount_fails_root_continues, NULL);
+HOST_CASE(boot_failure_mounts, test_tmpfs_fails_procfs_still_runs, NULL, test_tmpfs_fails_procfs_still_runs, NULL);
+HOST_CASE(boot_failure_mounts, test_procfs_fails_warns, NULL, test_procfs_fails_warns, NULL);
+HOST_CASE(boot_failure_mounts, test_root_diag_branches, NULL, test_root_diag_branches, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -4140,99 +4140,95 @@ TEST_FUNC(test_shared_backing_write_refs_and_memfd_seals)
     g_memfd_seal_bits = 0;
 }
 
-TEST_LIST_BEGIN    TEST_ENTRY(test_mmap_and_brk_growth_allocate_no_pages),
-    TEST_ENTRY(test_mprotect_split_node_failure_changes_nothing),
-    TEST_ENTRY(test_munmap_across_holes_and_fragments),
-    TEST_ENTRY(test_demand_fault_allocates_zero_page_and_oom),
-    TEST_ENTRY(test_demand_fault_permission),
-    TEST_ENTRY(test_copy_across_hole_creates_nothing),
-    TEST_ENTRY(test_copy_second_leaf_failure_rolls_back_first),
-    TEST_ENTRY(test_copy_existing_leaf_permissions),
-    TEST_ENTRY(test_prot_none_stash_roundtrip_and_free_once),
-    TEST_ENTRY(test_destroy_frees_stashed_leaf),
-    TEST_ENTRY(test_brk_shrink_zeroes_tail_and_releases_pages),
-    TEST_ENTRY(test_mprotect_updates_resident_and_untouched_pages),
-    TEST_ENTRY(test_mmap_argument_contract),
-    TEST_ENTRY(test_fault_classification_pure),
-    TEST_ENTRY(test_transaction_native_success_restores_state),
-    TEST_ENTRY(test_transaction_refuses_unverified_contexts),
-    TEST_ENTRY(test_transaction_irq_depth_and_nesting_refused),
-    TEST_ENTRY(test_transaction_policy_error_still_restores),
-    TEST_ENTRY(edit_quiesce_error_restores_context),
-    TEST_ENTRY(edit_quiesce_busy_fails_stopped),
-    TEST_ENTRY(test_transaction_serial_interleaving_per_task),
-    TEST_ENTRY(test_fault_entry_fills_and_refuses),
-    TEST_ENTRY(test_map_image_page_records_source_and_ownership),
-    TEST_ENTRY(test_map_image_page_failure_keeps_pa_with_caller),
-    TEST_ENTRY(test_replace_cow_forwarding_parent_child_roots),
-    TEST_ENTRY(test_clone_fork_shares_and_downgrades),
-    TEST_ENTRY(test_clone_fork_first_leaf_failure_leaves_parent),
-    TEST_ENTRY(test_clone_fork_second_leaf_failure_removes_first),
-    TEST_ENTRY(test_clone_fork_publish_failure_mixed_refs),
-    TEST_ENTRY(test_clone_fork_overflow_fails_preflight),
-    TEST_ENTRY(test_clone_fork_twice_2_3_2),
-    TEST_ENTRY(test_clone_fork_stash_mixed_success_and_second_fork),
-    TEST_ENTRY(test_clone_fork_stash_rollback_unmaps_stashed_child),
-    TEST_ENTRY(test_cow_write_fault_copies_multi_ref_page),
-    TEST_ENTRY(test_cow_write_fault_concurrent_last_ref_frees_old_page),
-    TEST_ENTRY(test_prepare_copy_concurrent_last_ref_frees_old_page),
-    TEST_ENTRY(test_cow_write_fault_upgrades_unique_ref),
-    TEST_ENTRY(test_cow_write_fault_rejections),
-    TEST_ENTRY(test_mprotect_shared_keeps_hardware_readonly),
-    TEST_ENTRY(test_brk_shrink_privatizes_shared_tail),
-    TEST_ENTRY(test_brk_shrink_shared_tail_oom_preserves_state),
-    TEST_ENTRY(test_brk_demand_oom_after_publish),
-    TEST_ENTRY(test_brk_grow_rejects_foreign_leaf),
-    TEST_ENTRY(test_brk_grow_rejects_foreign_stash),
-    TEST_ENTRY(test_brk_absent_tail_shrink_no_alloc),
-    TEST_ENTRY(test_prepare_copy_rejects_hole_without_allocating),
-    TEST_ENTRY(test_prepare_copy_map_failure_preserves_three_sources),
-    TEST_ENTRY(test_prepare_copy_second_cow_alloc_failure),
-    TEST_ENTRY(test_prepare_copy_success_commits_cow_and_absent),
-    TEST_ENTRY(test_fault_entry_cow_write),
-    TEST_ENTRY(test_mmap_fixed_replaces_overlap_and_keeps_neighbors),
-    TEST_ENTRY(test_mmap_fixed_no_hint_is_einval),
-    TEST_ENTRY(test_mmap_fixed_rejects_non_mmap_overlap),
-    TEST_ENTRY(test_mmap_fixed_split_node_failure_changes_nothing),
-    TEST_ENTRY(test_mmap_file_backed_demand_fill),
-    TEST_ENTRY(test_mmap_shared_anon_fork_write_through),
-    TEST_ENTRY(test_mmap_device_map_and_teardown_never_frees),
-    TEST_ENTRY(test_mmap_device_rejects_out_of_window_and_rolls_back),
-    TEST_ENTRY(test_mmap_device_occupied_range_rejected),
-    TEST_ENTRY(test_mmap_fixed_guard_across_hole_rejects_device_overlap),
-    TEST_ENTRY(test_mmap_device_read_only_leaf_is_ro),
-    TEST_ENTRY(test_shared_backing_identity),
-    TEST_ENTRY(test_shared_backing_fill_race),
-    TEST_ENTRY(test_shared_backing_fill_retry),
-    TEST_ENTRY(test_inode_shared_fault_and_uaccess),
-    TEST_ENTRY(test_shared_anon_fork_backing),
-    TEST_ENTRY(test_shared_anon_fork_backing_publish_fail),
-    TEST_ENTRY(test_shared_vma_retire),
-    TEST_ENTRY(test_shared_file_protect_ceiling),
-    TEST_ENTRY(test_range_accessible_cow_and_absent),
-    TEST_ENTRY(test_shared_backing_writeback_and_overlays),
-    TEST_ENTRY(test_staged_copy_second_map_failure),
-    TEST_ENTRY(test_resident_chain_links_after_failed_clone),
-    TEST_ENTRY(test_shared_munmap_downgraded_fragment_writeback),
-    TEST_ENTRY(test_sparse_munmap_and_mprotect_across_large_hole),
-    TEST_ENTRY(test_private_fault_offset_alignment_and_overflow),
-    TEST_ENTRY(test_readonly_backing_write_fault_refused),
-    TEST_ENTRY(test_prepare_copy_unique_first_last_oom_no_side_effects),
-    TEST_ENTRY(test_prot_none_cow_backing_sw_roundtrip),
-    TEST_ENTRY(test_prot_none_to_rx_roundtrip),
-    TEST_ENTRY(test_invalidate_backing_boundaries),
-    TEST_ENTRY(test_dirty_child_root_rejected),
-    TEST_ENTRY(test_shared_backing_write_refs_and_memfd_seals),
-TEST_LIST_END
+HOST_CASE(user_vm, test_mmap_and_brk_growth_allocate_no_pages, NULL, test_mmap_and_brk_growth_allocate_no_pages, NULL);
+HOST_CASE(user_vm, test_mprotect_split_node_failure_changes_nothing, NULL, test_mprotect_split_node_failure_changes_nothing, NULL);
+HOST_CASE(user_vm, test_munmap_across_holes_and_fragments, NULL, test_munmap_across_holes_and_fragments, NULL);
+HOST_CASE(user_vm, test_demand_fault_allocates_zero_page_and_oom, NULL, test_demand_fault_allocates_zero_page_and_oom, NULL);
+HOST_CASE(user_vm, test_demand_fault_permission, NULL, test_demand_fault_permission, NULL);
+HOST_CASE(user_vm, test_copy_across_hole_creates_nothing, NULL, test_copy_across_hole_creates_nothing, NULL);
+HOST_CASE(user_vm, test_copy_second_leaf_failure_rolls_back_first, NULL, test_copy_second_leaf_failure_rolls_back_first, NULL);
+HOST_CASE(user_vm, test_copy_existing_leaf_permissions, NULL, test_copy_existing_leaf_permissions, NULL);
+HOST_CASE(user_vm, test_prot_none_stash_roundtrip_and_free_once, NULL, test_prot_none_stash_roundtrip_and_free_once, NULL);
+HOST_CASE(user_vm, test_destroy_frees_stashed_leaf, NULL, test_destroy_frees_stashed_leaf, NULL);
+HOST_CASE(user_vm, test_brk_shrink_zeroes_tail_and_releases_pages, NULL, test_brk_shrink_zeroes_tail_and_releases_pages, NULL);
+HOST_CASE(user_vm, test_mprotect_updates_resident_and_untouched_pages, NULL, test_mprotect_updates_resident_and_untouched_pages, NULL);
+HOST_CASE(user_vm, test_mmap_argument_contract, NULL, test_mmap_argument_contract, NULL);
+HOST_CASE(user_vm, test_fault_classification_pure, NULL, test_fault_classification_pure, NULL);
+HOST_CASE(user_vm, test_transaction_native_success_restores_state, NULL, test_transaction_native_success_restores_state, NULL);
+HOST_CASE(user_vm, test_transaction_refuses_unverified_contexts, NULL, test_transaction_refuses_unverified_contexts, NULL);
+HOST_CASE(user_vm, test_transaction_irq_depth_and_nesting_refused, NULL, test_transaction_irq_depth_and_nesting_refused, NULL);
+HOST_CASE(user_vm, test_transaction_policy_error_still_restores, NULL, test_transaction_policy_error_still_restores, NULL);
+HOST_CASE(user_vm, edit_quiesce_error_restores_context, NULL, edit_quiesce_error_restores_context, NULL);
+HOST_CASE(user_vm, edit_quiesce_busy_fails_stopped, NULL, edit_quiesce_busy_fails_stopped, NULL);
+HOST_CASE(user_vm, test_transaction_serial_interleaving_per_task, NULL, test_transaction_serial_interleaving_per_task, NULL);
+HOST_CASE(user_vm, test_fault_entry_fills_and_refuses, NULL, test_fault_entry_fills_and_refuses, NULL);
+HOST_CASE(user_vm, test_map_image_page_records_source_and_ownership, NULL, test_map_image_page_records_source_and_ownership, NULL);
+HOST_CASE(user_vm, test_map_image_page_failure_keeps_pa_with_caller, NULL, test_map_image_page_failure_keeps_pa_with_caller, NULL);
+HOST_CASE(user_vm, test_replace_cow_forwarding_parent_child_roots, NULL, test_replace_cow_forwarding_parent_child_roots, NULL);
+HOST_CASE(user_vm, test_clone_fork_shares_and_downgrades, NULL, test_clone_fork_shares_and_downgrades, NULL);
+HOST_CASE(user_vm, test_clone_fork_first_leaf_failure_leaves_parent, NULL, test_clone_fork_first_leaf_failure_leaves_parent, NULL);
+HOST_CASE(user_vm, test_clone_fork_second_leaf_failure_removes_first, NULL, test_clone_fork_second_leaf_failure_removes_first, NULL);
+HOST_CASE(user_vm, test_clone_fork_publish_failure_mixed_refs, NULL, test_clone_fork_publish_failure_mixed_refs, NULL);
+HOST_CASE(user_vm, test_clone_fork_overflow_fails_preflight, NULL, test_clone_fork_overflow_fails_preflight, NULL);
+HOST_CASE(user_vm, test_clone_fork_twice_2_3_2, NULL, test_clone_fork_twice_2_3_2, NULL);
+HOST_CASE(user_vm, test_clone_fork_stash_mixed_success_and_second_fork, NULL, test_clone_fork_stash_mixed_success_and_second_fork, NULL);
+HOST_CASE(user_vm, test_clone_fork_stash_rollback_unmaps_stashed_child, NULL, test_clone_fork_stash_rollback_unmaps_stashed_child, NULL);
+HOST_CASE(user_vm, test_cow_write_fault_copies_multi_ref_page, NULL, test_cow_write_fault_copies_multi_ref_page, NULL);
+HOST_CASE(user_vm, test_cow_write_fault_concurrent_last_ref_frees_old_page, NULL, test_cow_write_fault_concurrent_last_ref_frees_old_page, NULL);
+HOST_CASE(user_vm, test_prepare_copy_concurrent_last_ref_frees_old_page, NULL, test_prepare_copy_concurrent_last_ref_frees_old_page, NULL);
+HOST_CASE(user_vm, test_cow_write_fault_upgrades_unique_ref, NULL, test_cow_write_fault_upgrades_unique_ref, NULL);
+HOST_CASE(user_vm, test_cow_write_fault_rejections, NULL, test_cow_write_fault_rejections, NULL);
+HOST_CASE(user_vm, test_mprotect_shared_keeps_hardware_readonly, NULL, test_mprotect_shared_keeps_hardware_readonly, NULL);
+HOST_CASE(user_vm, test_brk_shrink_privatizes_shared_tail, NULL, test_brk_shrink_privatizes_shared_tail, NULL);
+HOST_CASE(user_vm, test_brk_shrink_shared_tail_oom_preserves_state, NULL, test_brk_shrink_shared_tail_oom_preserves_state, NULL);
+HOST_CASE(user_vm, test_brk_demand_oom_after_publish, NULL, test_brk_demand_oom_after_publish, NULL);
+HOST_CASE(user_vm, test_brk_grow_rejects_foreign_leaf, NULL, test_brk_grow_rejects_foreign_leaf, NULL);
+HOST_CASE(user_vm, test_brk_grow_rejects_foreign_stash, NULL, test_brk_grow_rejects_foreign_stash, NULL);
+HOST_CASE(user_vm, test_brk_absent_tail_shrink_no_alloc, NULL, test_brk_absent_tail_shrink_no_alloc, NULL);
+HOST_CASE(user_vm, test_prepare_copy_rejects_hole_without_allocating, NULL, test_prepare_copy_rejects_hole_without_allocating, NULL);
+HOST_CASE(user_vm, test_prepare_copy_map_failure_preserves_three_sources, NULL, test_prepare_copy_map_failure_preserves_three_sources, NULL);
+HOST_CASE(user_vm, test_prepare_copy_second_cow_alloc_failure, NULL, test_prepare_copy_second_cow_alloc_failure, NULL);
+HOST_CASE(user_vm, test_prepare_copy_success_commits_cow_and_absent, NULL, test_prepare_copy_success_commits_cow_and_absent, NULL);
+HOST_CASE(user_vm, test_fault_entry_cow_write, NULL, test_fault_entry_cow_write, NULL);
+HOST_CASE(user_vm, test_mmap_fixed_replaces_overlap_and_keeps_neighbors, NULL, test_mmap_fixed_replaces_overlap_and_keeps_neighbors, NULL);
+HOST_CASE(user_vm, test_mmap_fixed_no_hint_is_einval, NULL, test_mmap_fixed_no_hint_is_einval, NULL);
+HOST_CASE(user_vm, test_mmap_fixed_rejects_non_mmap_overlap, NULL, test_mmap_fixed_rejects_non_mmap_overlap, NULL);
+HOST_CASE(user_vm, test_mmap_fixed_split_node_failure_changes_nothing, NULL, test_mmap_fixed_split_node_failure_changes_nothing, NULL);
+HOST_CASE(user_vm, test_mmap_file_backed_demand_fill, NULL, test_mmap_file_backed_demand_fill, NULL);
+HOST_CASE(user_vm, test_mmap_shared_anon_fork_write_through, NULL, test_mmap_shared_anon_fork_write_through, NULL);
+HOST_CASE(user_vm, test_mmap_device_map_and_teardown_never_frees, NULL, test_mmap_device_map_and_teardown_never_frees, NULL);
+HOST_CASE(user_vm, test_mmap_device_rejects_out_of_window_and_rolls_back, NULL, test_mmap_device_rejects_out_of_window_and_rolls_back, NULL);
+HOST_CASE(user_vm, test_mmap_device_occupied_range_rejected, NULL, test_mmap_device_occupied_range_rejected, NULL);
+HOST_CASE(user_vm, test_mmap_fixed_guard_across_hole_rejects_device_overlap, NULL, test_mmap_fixed_guard_across_hole_rejects_device_overlap, NULL);
+HOST_CASE(user_vm, test_mmap_device_read_only_leaf_is_ro, NULL, test_mmap_device_read_only_leaf_is_ro, NULL);
+HOST_CASE(user_vm, test_shared_backing_identity, NULL, test_shared_backing_identity, NULL);
+HOST_CASE(user_vm, test_shared_backing_fill_race, NULL, test_shared_backing_fill_race, NULL);
+HOST_CASE(user_vm, test_shared_backing_fill_retry, NULL, test_shared_backing_fill_retry, NULL);
+HOST_CASE(user_vm, test_inode_shared_fault_and_uaccess, NULL, test_inode_shared_fault_and_uaccess, NULL);
+HOST_CASE(user_vm, test_shared_anon_fork_backing, NULL, test_shared_anon_fork_backing, NULL);
+HOST_CASE(user_vm, test_shared_anon_fork_backing_publish_fail, NULL, test_shared_anon_fork_backing_publish_fail, NULL);
+HOST_CASE(user_vm, test_shared_vma_retire, NULL, test_shared_vma_retire, NULL);
+HOST_CASE(user_vm, test_shared_file_protect_ceiling, NULL, test_shared_file_protect_ceiling, NULL);
+HOST_CASE(user_vm, test_range_accessible_cow_and_absent, NULL, test_range_accessible_cow_and_absent, NULL);
+HOST_CASE(user_vm, test_shared_backing_writeback_and_overlays, NULL, test_shared_backing_writeback_and_overlays, NULL);
+HOST_CASE(user_vm, test_staged_copy_second_map_failure, NULL, test_staged_copy_second_map_failure, NULL);
+HOST_CASE(user_vm, test_resident_chain_links_after_failed_clone, NULL, test_resident_chain_links_after_failed_clone, NULL);
+HOST_CASE(user_vm, test_shared_munmap_downgraded_fragment_writeback, NULL, test_shared_munmap_downgraded_fragment_writeback, NULL);
+HOST_CASE(user_vm, test_sparse_munmap_and_mprotect_across_large_hole, NULL, test_sparse_munmap_and_mprotect_across_large_hole, NULL);
+HOST_CASE(user_vm, test_private_fault_offset_alignment_and_overflow, NULL, test_private_fault_offset_alignment_and_overflow, NULL);
+HOST_CASE(user_vm, test_readonly_backing_write_fault_refused, NULL, test_readonly_backing_write_fault_refused, NULL);
+HOST_CASE(user_vm, test_prepare_copy_unique_first_last_oom_no_side_effects, NULL, test_prepare_copy_unique_first_last_oom_no_side_effects, NULL);
+HOST_CASE(user_vm, test_prot_none_cow_backing_sw_roundtrip, NULL, test_prot_none_cow_backing_sw_roundtrip, NULL);
+HOST_CASE(user_vm, test_prot_none_to_rx_roundtrip, NULL, test_prot_none_to_rx_roundtrip, NULL);
+HOST_CASE(user_vm, test_invalidate_backing_boundaries, NULL, test_invalidate_backing_boundaries, NULL);
+HOST_CASE(user_vm, test_dirty_child_root_rejected, NULL, test_dirty_child_root_rejected, NULL);
+HOST_CASE(user_vm, test_shared_backing_write_refs_and_memfd_seals, NULL, test_shared_backing_write_refs_and_memfd_seals, NULL);
 
-int main(void)
+__attribute__((constructor))
+static void user_vm_host_init(void)
 {
-    /* P3 (remove-nr-cpus): the production transaction layer allocates
-     * its per-CPU IRQ-depth table at boot; size it once here so the
-     * irq_enter/leave cases exercise the REAL nesting counter. */
     if (aarch64_user_vm_percpu_init(TEST_MAX_CPUS) != 0)
-        return 2;
-
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
+        abort();
 }
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

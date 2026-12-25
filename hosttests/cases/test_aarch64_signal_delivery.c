@@ -337,21 +337,15 @@ static void test_el0t_copy_to_user_failure_rolls_back_and_frees(void)
     assert_eq(a64_sig_copy_to_user_calls, 1);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_null_current_task_returns_zero),
-    TEST_ENTRY(test_kernel_thread_returns_zero_and_keeps_pending),
-    TEST_ENTRY(test_null_regs_clears_ignored_and_preserves_deliverable),
-    TEST_ENTRY(test_non_el0t_frame_clears_ignored_without_touching_regs),
-    TEST_ENTRY(test_el0t_no_deliverable_signal_returns_zero),
-    TEST_ENTRY(test_el0t_fatal_signal_leaves_vm_before_exit),
-    TEST_ENTRY(test_el0t_missing_restorer_leaves_vm_before_exit),
-    TEST_ENTRY(test_el0t_handler_delivery_builds_sigframe_and_updates_regs),
-    TEST_ENTRY(test_el0t_kmalloc_failure_keeps_pending_and_regs),
-    TEST_ENTRY(test_el0t_copy_to_user_failure_rolls_back_and_frees),
-TEST_LIST_END
+HOST_CASE(aarch64_signal_delivery, test_null_current_task_returns_zero, NULL, test_null_current_task_returns_zero, NULL);
+HOST_CASE(aarch64_signal_delivery, test_kernel_thread_returns_zero_and_keeps_pending, NULL, test_kernel_thread_returns_zero_and_keeps_pending, NULL);
+HOST_CASE(aarch64_signal_delivery, test_null_regs_clears_ignored_and_preserves_deliverable, NULL, test_null_regs_clears_ignored_and_preserves_deliverable, NULL);
+HOST_CASE(aarch64_signal_delivery, test_non_el0t_frame_clears_ignored_without_touching_regs, NULL, test_non_el0t_frame_clears_ignored_without_touching_regs, NULL);
+HOST_CASE(aarch64_signal_delivery, test_el0t_no_deliverable_signal_returns_zero, NULL, test_el0t_no_deliverable_signal_returns_zero, NULL);
+HOST_CASE(aarch64_signal_delivery, test_el0t_fatal_signal_leaves_vm_before_exit, NULL, test_el0t_fatal_signal_leaves_vm_before_exit, NULL);
+HOST_CASE(aarch64_signal_delivery, test_el0t_missing_restorer_leaves_vm_before_exit, NULL, test_el0t_missing_restorer_leaves_vm_before_exit, NULL);
+HOST_CASE(aarch64_signal_delivery, test_el0t_handler_delivery_builds_sigframe_and_updates_regs, NULL, test_el0t_handler_delivery_builds_sigframe_and_updates_regs, NULL);
+HOST_CASE(aarch64_signal_delivery, test_el0t_kmalloc_failure_keeps_pending_and_regs, NULL, test_el0t_kmalloc_failure_keeps_pending_and_regs, NULL);
+HOST_CASE(aarch64_signal_delivery, test_el0t_copy_to_user_failure_rolls_back_and_frees, NULL, test_el0t_copy_to_user_failure_rolls_back_and_frees, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

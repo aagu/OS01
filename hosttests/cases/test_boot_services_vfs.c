@@ -318,14 +318,8 @@ static void test_spawn_rejection_during_bootstrap(void)
     assert_eq(0, wrap_vfs_lookup_calls);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-5 test_boot_services_vfs");
+HOST_CASE(boot_services_vfs, test_vfs_bootstrap_lifecycle, NULL, test_vfs_bootstrap_lifecycle, NULL);
+HOST_CASE(boot_services_vfs, test_vfs_bootstrap_concurrency, NULL, test_vfs_bootstrap_concurrency, NULL);
+HOST_CASE(boot_services_vfs, test_spawn_rejection_during_bootstrap, NULL, test_spawn_rejection_during_bootstrap, NULL);
 
-    test_vfs_bootstrap_lifecycle();
-    test_vfs_bootstrap_concurrency();
-    test_spawn_rejection_during_bootstrap();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

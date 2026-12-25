@@ -69,11 +69,7 @@ static void suite_stack_invariants(void)
     assert_true(sizeof(thread_t) + 256 < STACK_SIZE);
 }
 
-int main(void)
-{
-    suite_x86_thread_offsets();
-    suite_stack_invariants();
-    printf("\n%s: %d total, %d passed, %d failed\n", "test_sched_layout_offsets",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(sched_layout_offsets, suite_x86_thread_offsets, NULL, suite_x86_thread_offsets, NULL);
+HOST_CASE(sched_layout_offsets, suite_stack_invariants, NULL, suite_stack_invariants, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

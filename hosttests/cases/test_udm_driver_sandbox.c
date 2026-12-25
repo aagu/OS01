@@ -507,13 +507,11 @@ static void test_sandbox_devm_pci_iomap_and_quarantine(void)
     udm_sandbox_teardown();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_sandbox_pci_driver_full_lifecycle),
-    TEST_ENTRY(test_sandbox_pci_probe_oom_sweep),
-    TEST_ENTRY(test_sandbox_serial_udm_lifecycle_and_rollback),
-    TEST_ENTRY(test_sandbox_xhci_pci_probe_irq_and_hotunplug),
-    TEST_ENTRY(test_sandbox_devm_pci_irq_tiers),
-    TEST_ENTRY(test_sandbox_devm_pci_iomap_and_quarantine),
-TEST_LIST_END
+HOST_CASE(udm_driver_sandbox, test_sandbox_pci_driver_full_lifecycle, NULL, test_sandbox_pci_driver_full_lifecycle, NULL);
+HOST_CASE(udm_driver_sandbox, test_sandbox_pci_probe_oom_sweep, NULL, test_sandbox_pci_probe_oom_sweep, NULL);
+HOST_CASE(udm_driver_sandbox, test_sandbox_serial_udm_lifecycle_and_rollback, NULL, test_sandbox_serial_udm_lifecycle_and_rollback, NULL);
+HOST_CASE(udm_driver_sandbox, test_sandbox_xhci_pci_probe_irq_and_hotunplug, NULL, test_sandbox_xhci_pci_probe_irq_and_hotunplug, NULL);
+HOST_CASE(udm_driver_sandbox, test_sandbox_devm_pci_irq_tiers, NULL, test_sandbox_devm_pci_irq_tiers, NULL);
+HOST_CASE(udm_driver_sandbox, test_sandbox_devm_pci_iomap_and_quarantine, NULL, test_sandbox_devm_pci_iomap_and_quarantine, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

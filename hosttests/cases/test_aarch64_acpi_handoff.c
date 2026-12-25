@@ -424,14 +424,9 @@ static void test_table_overflow_sets_truncated_flag(void)
     assert_eq(info.packed_table_count, 32u);
 }
 
-int main(void)
-{
-    test_full_hw_reduced_aml_pack();
-    test_non_hw_reduced_degrades_to_static();
-    test_short_facp_bounds_degrades_safely();
-    test_table_overflow_sets_truncated_flag();
+HOST_CASE(aarch64_acpi_handoff, test_full_hw_reduced_aml_pack, NULL, test_full_hw_reduced_aml_pack, NULL);
+HOST_CASE(aarch64_acpi_handoff, test_non_hw_reduced_degrades_to_static, NULL, test_non_hw_reduced_degrades_to_static, NULL);
+HOST_CASE(aarch64_acpi_handoff, test_short_facp_bounds_degrades_safely, NULL, test_short_facp_bounds_degrades_safely, NULL);
+HOST_CASE(aarch64_acpi_handoff, test_table_overflow_sets_truncated_flag, NULL, test_table_overflow_sets_truncated_flag, NULL);
 
-    printf("test_aarch64_acpi_handoff: %d total, %d passed, %d failed\n",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

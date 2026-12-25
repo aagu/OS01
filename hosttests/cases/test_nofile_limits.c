@@ -1149,35 +1149,28 @@ TEST_FUNC(test_install_fd_alloc_limit_range)
 
 /* ── Test Suite Registration ────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_nofile_helpers_init),
-    TEST_ENTRY(test_nofile_helpers_inherit),
-    TEST_ENTRY(test_nofile_helpers_update),
-    TEST_ENTRY(nofile_all_task_constructors),
-    TEST_ENTRY(test_sys_resource_dispatch),
-    TEST_ENTRY(test_compat_resource_dispatch),
-    TEST_ENTRY(test_libc_wrappers),
-    TEST_ENTRY(test_install_fd_alloc_respects_soft_limit),
-    TEST_ENTRY(test_install_fd_alloc_limit_range),
-    TEST_ENTRY(test_install_pipe_needs_two_slots),
-    TEST_ENTRY(test_install_socket_failure_releases_socket),
-    TEST_ENTRY(test_install_socket_rejects_non_ipv4_domain),
-    TEST_ENTRY(test_install_pair_reserves_slots),
-    TEST_ENTRY(test_install_pair_rolls_back_on_failure),
-    TEST_ENTRY(test_install_accept_failure_releases_socket),
-    TEST_ENTRY(test_install_ptmx_failure_releases_pty),
-    TEST_ENTRY(test_install_open_fd_survives_limit_lowering),
-    TEST_ENTRY(test_install_dup2_rejects_target_above_limit),
-    TEST_ENTRY(test_install_dup2_same_fd_installs_nothing),
-    TEST_ENTRY(test_install_dupfd_errno_split),
-    TEST_ENTRY(test_install_dup_errno_order),
-    TEST_ENTRY(test_install_zero_limit_errno_split),
-    TEST_ENTRY(test_install_missing_table_is_emfile),
-TEST_LIST_END
+HOST_CASE(nofile_limits, test_nofile_helpers_init, NULL, test_nofile_helpers_init, NULL);
+HOST_CASE(nofile_limits, test_nofile_helpers_inherit, NULL, test_nofile_helpers_inherit, NULL);
+HOST_CASE(nofile_limits, test_nofile_helpers_update, NULL, test_nofile_helpers_update, NULL);
+HOST_CASE(nofile_limits, nofile_all_task_constructors, NULL, nofile_all_task_constructors, NULL);
+HOST_CASE(nofile_limits, test_sys_resource_dispatch, NULL, test_sys_resource_dispatch, NULL);
+HOST_CASE(nofile_limits, test_compat_resource_dispatch, NULL, test_compat_resource_dispatch, NULL);
+HOST_CASE(nofile_limits, test_libc_wrappers, NULL, test_libc_wrappers, NULL);
+HOST_CASE(nofile_limits, test_install_fd_alloc_respects_soft_limit, NULL, test_install_fd_alloc_respects_soft_limit, NULL);
+HOST_CASE(nofile_limits, test_install_fd_alloc_limit_range, NULL, test_install_fd_alloc_limit_range, NULL);
+HOST_CASE(nofile_limits, test_install_pipe_needs_two_slots, NULL, test_install_pipe_needs_two_slots, NULL);
+HOST_CASE(nofile_limits, test_install_socket_failure_releases_socket, NULL, test_install_socket_failure_releases_socket, NULL);
+HOST_CASE(nofile_limits, test_install_socket_rejects_non_ipv4_domain, NULL, test_install_socket_rejects_non_ipv4_domain, NULL);
+HOST_CASE(nofile_limits, test_install_pair_reserves_slots, NULL, test_install_pair_reserves_slots, NULL);
+HOST_CASE(nofile_limits, test_install_pair_rolls_back_on_failure, NULL, test_install_pair_rolls_back_on_failure, NULL);
+HOST_CASE(nofile_limits, test_install_accept_failure_releases_socket, NULL, test_install_accept_failure_releases_socket, NULL);
+HOST_CASE(nofile_limits, test_install_ptmx_failure_releases_pty, NULL, test_install_ptmx_failure_releases_pty, NULL);
+HOST_CASE(nofile_limits, test_install_open_fd_survives_limit_lowering, NULL, test_install_open_fd_survives_limit_lowering, NULL);
+HOST_CASE(nofile_limits, test_install_dup2_rejects_target_above_limit, NULL, test_install_dup2_rejects_target_above_limit, NULL);
+HOST_CASE(nofile_limits, test_install_dup2_same_fd_installs_nothing, NULL, test_install_dup2_same_fd_installs_nothing, NULL);
+HOST_CASE(nofile_limits, test_install_dupfd_errno_split, NULL, test_install_dupfd_errno_split, NULL);
+HOST_CASE(nofile_limits, test_install_dup_errno_order, NULL, test_install_dup_errno_order, NULL);
+HOST_CASE(nofile_limits, test_install_zero_limit_errno_split, NULL, test_install_zero_limit_errno_split, NULL);
+HOST_CASE(nofile_limits, test_install_missing_table_is_emfile, NULL, test_install_missing_table_is_emfile, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

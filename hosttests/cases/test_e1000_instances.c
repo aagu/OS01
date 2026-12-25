@@ -920,19 +920,13 @@ static void test_probe_order_and_step_faults(void)
 }
 
 /* ── Main Runner ─────────────────────────────────────────────────── */
-int main(void)
-{
-    printf("=== ARCH-9 e1000 Private Instance & IRQ Mode Tests ===\n");
+HOST_CASE(e1000_instances, test_two_e1000_instances, NULL, test_two_e1000_instances, NULL);
+HOST_CASE(e1000_instances, test_success_remove_one_of_two, NULL, test_success_remove_one_of_two, NULL);
+HOST_CASE(e1000_instances, test_poll_mode_does_not_register_irq, NULL, test_poll_mode_does_not_register_irq, NULL);
+HOST_CASE(e1000_instances, test_enable_after_owner_ready, NULL, test_enable_after_owner_ready, NULL);
+HOST_CASE(e1000_instances, test_probe_failure_unwinds, NULL, test_probe_failure_unwinds, NULL);
+HOST_CASE(e1000_instances, test_rx_single_consumer, NULL, test_rx_single_consumer, NULL);
+HOST_CASE(e1000_instances, test_unsupported_id_no_probe, NULL, test_unsupported_id_no_probe, NULL);
+HOST_CASE(e1000_instances, test_probe_order_and_step_faults, NULL, test_probe_order_and_step_faults, NULL);
 
-    test_two_e1000_instances();
-    test_success_remove_one_of_two();
-    test_poll_mode_does_not_register_irq();
-    test_enable_after_owner_ready();
-    test_probe_failure_unwinds();
-    test_rx_single_consumer();
-    test_unsupported_id_no_probe();
-    test_probe_order_and_step_faults();
-
-    printf("\n>>> ALL e1000 TESTS PASSED <<<\n");
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

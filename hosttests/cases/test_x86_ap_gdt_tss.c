@@ -305,18 +305,11 @@ TEST_FUNC(test_identity_lookup_rejects_non_ap_tss)
     free(st);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_ap64_gdt_and_tss_descriptor),
-    TEST_ENTRY(test_ap64_ist_stacks_are_independent),
-    TEST_ENTRY(test_ap64_and_ap63_are_distinct),
-    TEST_ENTRY(test_tss_install_writes_only_the_tss_base),
-    TEST_ENTRY(test_production_ap_init_uses_the_tss_base),
-    TEST_ENTRY(test_identity_lookup_rejects_non_ap_tss),
-TEST_LIST_END
+HOST_CASE(x86_ap_gdt_tss, test_ap64_gdt_and_tss_descriptor, NULL, test_ap64_gdt_and_tss_descriptor, NULL);
+HOST_CASE(x86_ap_gdt_tss, test_ap64_ist_stacks_are_independent, NULL, test_ap64_ist_stacks_are_independent, NULL);
+HOST_CASE(x86_ap_gdt_tss, test_ap64_and_ap63_are_distinct, NULL, test_ap64_and_ap63_are_distinct, NULL);
+HOST_CASE(x86_ap_gdt_tss, test_tss_install_writes_only_the_tss_base, NULL, test_tss_install_writes_only_the_tss_base, NULL);
+HOST_CASE(x86_ap_gdt_tss, test_production_ap_init_uses_the_tss_base, NULL, test_production_ap_init_uses_the_tss_base, NULL);
+HOST_CASE(x86_ap_gdt_tss, test_identity_lookup_rejects_non_ap_tss, NULL, test_identity_lookup_rejects_non_ap_tss, NULL);
 
-int main(void)
-{
-    TEST_SUITE("x86-ap-gdt-tss");
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

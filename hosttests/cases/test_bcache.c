@@ -1289,43 +1289,37 @@ TEST_FUNC(evict_unplugged_dirty_victim_skips_writeback)
     bcache_reset_for_test();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(init_oom_retry),
-    TEST_ENTRY(read_miss_fills),
-    TEST_ENTRY(read_error_retries),
-    TEST_ENTRY(reset_drops_entries),
-    TEST_ENTRY(unregister_drops_entries),
-    TEST_ENTRY(busy_wake_before_arm),
-    TEST_ENTRY(busy_wake_after_arm),
-    TEST_ENTRY(busy_error_complete_then_retry),
-    TEST_ENTRY(complete_rejects_foreign_or_repeat),
-    TEST_ENTRY(sector_size_mismatch_rejected),
-    TEST_ENTRY(read_pin_under_lock_toc_tou),
-    TEST_ENTRY(evict_writeback_irq_enabled),
-    TEST_ENTRY(partition_key_convergence),
-    TEST_ENTRY(write_back_read_your_writes),
-    TEST_ENTRY(flush_persists_to_backend),
-    TEST_ENTRY(flush_waits_for_pin),
-    TEST_ENTRY(flush_failed_write_keeps_dirty),
-    TEST_ENTRY(flush_without_driver_callback),
-    TEST_ENTRY(driver_flush_error_reported),
-    TEST_ENTRY(evict_writes_back),
-    TEST_ENTRY(lru_preserves_hot),
-    TEST_ENTRY(evict_error_preserves_victim),
-    TEST_ENTRY(evict_rechecks_requested_key),
-    TEST_ENTRY(exhaustion_waits_for_unpin),
-    TEST_ENTRY(exhaustion_wake_windows),
-    TEST_ENTRY(evict_coalesces_contiguous_dirty_run),
-    TEST_ENTRY(flush_coalesces_contiguous_dirty_run),
-    TEST_ENTRY(read_coalesces_and_readahead),
-    TEST_ENTRY(write_sectors_batched),
-    TEST_ENTRY(drop_device_discards_dirty_without_writeback),
-    TEST_ENTRY(drop_device_deferred_reclaim_when_pinned),
-    TEST_ENTRY(evict_unplugged_dirty_victim_skips_writeback),
-TEST_LIST_END
+HOST_CASE(bcache, init_oom_retry, NULL, init_oom_retry, NULL);
+HOST_CASE(bcache, read_miss_fills, NULL, read_miss_fills, NULL);
+HOST_CASE(bcache, read_error_retries, NULL, read_error_retries, NULL);
+HOST_CASE(bcache, reset_drops_entries, NULL, reset_drops_entries, NULL);
+HOST_CASE(bcache, unregister_drops_entries, NULL, unregister_drops_entries, NULL);
+HOST_CASE(bcache, busy_wake_before_arm, NULL, busy_wake_before_arm, NULL);
+HOST_CASE(bcache, busy_wake_after_arm, NULL, busy_wake_after_arm, NULL);
+HOST_CASE(bcache, busy_error_complete_then_retry, NULL, busy_error_complete_then_retry, NULL);
+HOST_CASE(bcache, complete_rejects_foreign_or_repeat, NULL, complete_rejects_foreign_or_repeat, NULL);
+HOST_CASE(bcache, sector_size_mismatch_rejected, NULL, sector_size_mismatch_rejected, NULL);
+HOST_CASE(bcache, read_pin_under_lock_toc_tou, NULL, read_pin_under_lock_toc_tou, NULL);
+HOST_CASE(bcache, evict_writeback_irq_enabled, NULL, evict_writeback_irq_enabled, NULL);
+HOST_CASE(bcache, partition_key_convergence, NULL, partition_key_convergence, NULL);
+HOST_CASE(bcache, write_back_read_your_writes, NULL, write_back_read_your_writes, NULL);
+HOST_CASE(bcache, flush_persists_to_backend, NULL, flush_persists_to_backend, NULL);
+HOST_CASE(bcache, flush_waits_for_pin, NULL, flush_waits_for_pin, NULL);
+HOST_CASE(bcache, flush_failed_write_keeps_dirty, NULL, flush_failed_write_keeps_dirty, NULL);
+HOST_CASE(bcache, flush_without_driver_callback, NULL, flush_without_driver_callback, NULL);
+HOST_CASE(bcache, driver_flush_error_reported, NULL, driver_flush_error_reported, NULL);
+HOST_CASE(bcache, evict_writes_back, NULL, evict_writes_back, NULL);
+HOST_CASE(bcache, lru_preserves_hot, NULL, lru_preserves_hot, NULL);
+HOST_CASE(bcache, evict_error_preserves_victim, NULL, evict_error_preserves_victim, NULL);
+HOST_CASE(bcache, evict_rechecks_requested_key, NULL, evict_rechecks_requested_key, NULL);
+HOST_CASE(bcache, exhaustion_waits_for_unpin, NULL, exhaustion_waits_for_unpin, NULL);
+HOST_CASE(bcache, exhaustion_wake_windows, NULL, exhaustion_wake_windows, NULL);
+HOST_CASE(bcache, evict_coalesces_contiguous_dirty_run, NULL, evict_coalesces_contiguous_dirty_run, NULL);
+HOST_CASE(bcache, flush_coalesces_contiguous_dirty_run, NULL, flush_coalesces_contiguous_dirty_run, NULL);
+HOST_CASE(bcache, read_coalesces_and_readahead, NULL, read_coalesces_and_readahead, NULL);
+HOST_CASE(bcache, write_sectors_batched, NULL, write_sectors_batched, NULL);
+HOST_CASE(bcache, drop_device_discards_dirty_without_writeback, NULL, drop_device_discards_dirty_without_writeback, NULL);
+HOST_CASE(bcache, drop_device_deferred_reclaim_when_pinned, NULL, drop_device_deferred_reclaim_when_pinned, NULL);
+HOST_CASE(bcache, evict_unplugged_dirty_victim_skips_writeback, NULL, evict_unplugged_dirty_victim_skips_writeback, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

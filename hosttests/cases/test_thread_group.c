@@ -355,12 +355,10 @@ static void test_leader_exits_before_worker_defers_parent_notify(void)
     thread_group_put(tg);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_group_ensure_and_identity),
-    TEST_ENTRY(test_tgkill_targeting),
-    TEST_ENTRY(test_worker_exit_clears_tid_and_wakes_futex),
-    TEST_ENTRY(test_group_exit_under_execing_does_not_kill_leader),
-    TEST_ENTRY(test_leader_exits_before_worker_defers_parent_notify),
-TEST_LIST_END
+HOST_CASE(thread_group, test_group_ensure_and_identity, NULL, test_group_ensure_and_identity, NULL);
+HOST_CASE(thread_group, test_tgkill_targeting, NULL, test_tgkill_targeting, NULL);
+HOST_CASE(thread_group, test_worker_exit_clears_tid_and_wakes_futex, NULL, test_worker_exit_clears_tid_and_wakes_futex, NULL);
+HOST_CASE(thread_group, test_group_exit_under_execing_does_not_kill_leader, NULL, test_group_exit_under_execing_does_not_kill_leader, NULL);
+HOST_CASE(thread_group, test_leader_exits_before_worker_defers_parent_notify, NULL, test_leader_exits_before_worker_defers_parent_notify, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

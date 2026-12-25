@@ -1032,26 +1032,20 @@ TEST_FUNC(test_pty_tiocsctty_sets_pgrp_and_sigwinch)
     pty->allocated = false;
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_master_slave_winsize),
-    TEST_ENTRY(test_winsize_no_signal_when_unchanged),
-    TEST_ENTRY(test_winsize_signal_on_each_field_change),
-    TEST_ENTRY(test_winsize_pgrp_zero_no_signal),
-    TEST_ENTRY(test_winsize_user_fault),
-    TEST_ENTRY(test_master_pgrp_support),
-    TEST_ENTRY(test_master_tcgets_regression),
-    TEST_ENTRY(test_concurrent_resize_consistency),
-    TEST_ENTRY(test_termios_set_commits_inside_state_lock),
-    TEST_ENTRY(test_termios_get_uses_stable_snapshot),
-    TEST_ENTRY(test_termios_faults_preserve_state),
-    TEST_ENTRY(test_pty_struct_pgrp_field),
-    TEST_ENTRY(test_ptmx_reopen_after_master_release),
-    TEST_ENTRY(test_pty_slave_write_onlcr),
-    TEST_ENTRY(test_pty_tiocsctty_sets_pgrp_and_sigwinch),
-TEST_LIST_END
+HOST_CASE(pty_winsize, test_master_slave_winsize, NULL, test_master_slave_winsize, NULL);
+HOST_CASE(pty_winsize, test_winsize_no_signal_when_unchanged, NULL, test_winsize_no_signal_when_unchanged, NULL);
+HOST_CASE(pty_winsize, test_winsize_signal_on_each_field_change, NULL, test_winsize_signal_on_each_field_change, NULL);
+HOST_CASE(pty_winsize, test_winsize_pgrp_zero_no_signal, NULL, test_winsize_pgrp_zero_no_signal, NULL);
+HOST_CASE(pty_winsize, test_winsize_user_fault, NULL, test_winsize_user_fault, NULL);
+HOST_CASE(pty_winsize, test_master_pgrp_support, NULL, test_master_pgrp_support, NULL);
+HOST_CASE(pty_winsize, test_master_tcgets_regression, NULL, test_master_tcgets_regression, NULL);
+HOST_CASE(pty_winsize, test_concurrent_resize_consistency, NULL, test_concurrent_resize_consistency, NULL);
+HOST_CASE(pty_winsize, test_termios_set_commits_inside_state_lock, NULL, test_termios_set_commits_inside_state_lock, NULL);
+HOST_CASE(pty_winsize, test_termios_get_uses_stable_snapshot, NULL, test_termios_get_uses_stable_snapshot, NULL);
+HOST_CASE(pty_winsize, test_termios_faults_preserve_state, NULL, test_termios_faults_preserve_state, NULL);
+HOST_CASE(pty_winsize, test_pty_struct_pgrp_field, NULL, test_pty_struct_pgrp_field, NULL);
+HOST_CASE(pty_winsize, test_ptmx_reopen_after_master_release, NULL, test_ptmx_reopen_after_master_release, NULL);
+HOST_CASE(pty_winsize, test_pty_slave_write_onlcr, NULL, test_pty_slave_write_onlcr, NULL);
+HOST_CASE(pty_winsize, test_pty_tiocsctty_sets_pgrp_and_sigwinch, NULL, test_pty_tiocsctty_sets_pgrp_and_sigwinch, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -466,23 +466,17 @@ static void test_sigreturn_sanitizes_forged_mxcsr_reserved_bits(void)
 
 /* ── Test list ─────────────────────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY_EX(test_cpl0_frame_keeps_the_signal_pending, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_cpl3_frame_delivers_the_fatal_signal, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_cpl0_frame_with_no_pending_signal_is_a_noop, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_null_frame_keeps_a_fatal_signal_pending, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_null_frame_clears_a_default_ignored_signal, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_null_frame_clears_a_fatal_signal_for_pid1, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_frame_segment_failure_keeps_signal_pending_and_regs_intact, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_delivery_kmalloc_failure_keeps_signal_pending, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_sigframe_fpu_roundtrip, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_sigreturn_forged_cs_returns_einval_before_fp_copy, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_sigreturn_fp_copy_fault_leaves_state_untouched, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_sigreturn_sanitizes_forged_mxcsr_reserved_bits, reset_fixture, NULL),
-TEST_LIST_END
+HOST_CASE(arch_signal_delivery, test_cpl0_frame_keeps_the_signal_pending, reset_fixture, test_cpl0_frame_keeps_the_signal_pending, NULL);
+HOST_CASE(arch_signal_delivery, test_cpl3_frame_delivers_the_fatal_signal, reset_fixture, test_cpl3_frame_delivers_the_fatal_signal, NULL);
+HOST_CASE(arch_signal_delivery, test_cpl0_frame_with_no_pending_signal_is_a_noop, reset_fixture, test_cpl0_frame_with_no_pending_signal_is_a_noop, NULL);
+HOST_CASE(arch_signal_delivery, test_null_frame_keeps_a_fatal_signal_pending, reset_fixture, test_null_frame_keeps_a_fatal_signal_pending, NULL);
+HOST_CASE(arch_signal_delivery, test_null_frame_clears_a_default_ignored_signal, reset_fixture, test_null_frame_clears_a_default_ignored_signal, NULL);
+HOST_CASE(arch_signal_delivery, test_null_frame_clears_a_fatal_signal_for_pid1, reset_fixture, test_null_frame_clears_a_fatal_signal_for_pid1, NULL);
+HOST_CASE(arch_signal_delivery, test_frame_segment_failure_keeps_signal_pending_and_regs_intact, reset_fixture, test_frame_segment_failure_keeps_signal_pending_and_regs_intact, NULL);
+HOST_CASE(arch_signal_delivery, test_delivery_kmalloc_failure_keeps_signal_pending, reset_fixture, test_delivery_kmalloc_failure_keeps_signal_pending, NULL);
+HOST_CASE(arch_signal_delivery, test_sigframe_fpu_roundtrip, reset_fixture, test_sigframe_fpu_roundtrip, NULL);
+HOST_CASE(arch_signal_delivery, test_sigreturn_forged_cs_returns_einval_before_fp_copy, reset_fixture, test_sigreturn_forged_cs_returns_einval_before_fp_copy, NULL);
+HOST_CASE(arch_signal_delivery, test_sigreturn_fp_copy_fault_leaves_state_untouched, reset_fixture, test_sigreturn_fp_copy_fault_leaves_state_untouched, NULL);
+HOST_CASE(arch_signal_delivery, test_sigreturn_sanitizes_forged_mxcsr_reserved_bits, reset_fixture, test_sigreturn_sanitizes_forged_mxcsr_reserved_bits, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

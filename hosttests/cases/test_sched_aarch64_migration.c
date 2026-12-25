@@ -324,17 +324,11 @@ TEST_FUNC(test_high_cpu_pull_to_cpu64)
     assert_true(cpumask_test(64, &t.allowed_cpus));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_positive_pull_user_task),
-    TEST_ENTRY(test_high_cpu_pull_to_cpu64),
-    TEST_ENTRY(test_negative_gates),
-    TEST_ENTRY(test_load_fixtures),
-    TEST_ENTRY(test_interleave_load_drops_before_lock),
-    TEST_ENTRY(test_interleave_wake_retries_after_migration),
-TEST_LIST_END
+HOST_CASE(sched_aarch64_migration, test_positive_pull_user_task, NULL, test_positive_pull_user_task, NULL);
+HOST_CASE(sched_aarch64_migration, test_high_cpu_pull_to_cpu64, NULL, test_high_cpu_pull_to_cpu64, NULL);
+HOST_CASE(sched_aarch64_migration, test_negative_gates, NULL, test_negative_gates, NULL);
+HOST_CASE(sched_aarch64_migration, test_load_fixtures, NULL, test_load_fixtures, NULL);
+HOST_CASE(sched_aarch64_migration, test_interleave_load_drops_before_lock, NULL, test_interleave_load_drops_before_lock, NULL);
+HOST_CASE(sched_aarch64_migration, test_interleave_wake_retries_after_migration, NULL, test_interleave_wake_retries_after_migration, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

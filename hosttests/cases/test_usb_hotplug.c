@@ -728,19 +728,15 @@ static void test_xhci_irq_silent_fallback_gate(void)
     s_mock_raw_mmio = false;
 }
 
-int main(void)
-{
-    TEST_SUITE("usb_hotplug");
-    test_psc_port_id_extraction();
-    test_psc_queue_debounce_coalesce_and_overflow();
-    test_reclaim_root_port_slots_depth_first();
-    test_usb_devfs_snapshot_survives_slot_free();
-    test_hotplug_worker_starts_without_hid_and_reconciles_detach();
-    test_reclaim_multilevel_hub_subtree_bottom_up();
-    test_usb_devfs_multilevel_topology_paths();
-    test_xhci_irq_enable_disable_and_isr_ack();
-    test_xhci_hotplug_wait_policy_irq_vs_poll();
-    test_xhci_irq_silent_fallback_gate();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE(usb_hotplug, test_psc_port_id_extraction, NULL, test_psc_port_id_extraction, NULL);
+HOST_CASE(usb_hotplug, test_psc_queue_debounce_coalesce_and_overflow, NULL, test_psc_queue_debounce_coalesce_and_overflow, NULL);
+HOST_CASE(usb_hotplug, test_reclaim_root_port_slots_depth_first, NULL, test_reclaim_root_port_slots_depth_first, NULL);
+HOST_CASE(usb_hotplug, test_usb_devfs_snapshot_survives_slot_free, NULL, test_usb_devfs_snapshot_survives_slot_free, NULL);
+HOST_CASE(usb_hotplug, test_hotplug_worker_starts_without_hid_and_reconciles_detach, NULL, test_hotplug_worker_starts_without_hid_and_reconciles_detach, NULL);
+HOST_CASE(usb_hotplug, test_reclaim_multilevel_hub_subtree_bottom_up, NULL, test_reclaim_multilevel_hub_subtree_bottom_up, NULL);
+HOST_CASE(usb_hotplug, test_usb_devfs_multilevel_topology_paths, NULL, test_usb_devfs_multilevel_topology_paths, NULL);
+HOST_CASE(usb_hotplug, test_xhci_irq_enable_disable_and_isr_ack, NULL, test_xhci_irq_enable_disable_and_isr_ack, NULL);
+HOST_CASE(usb_hotplug, test_xhci_hotplug_wait_policy_irq_vs_poll, NULL, test_xhci_hotplug_wait_policy_irq_vs_poll, NULL);
+HOST_CASE(usb_hotplug, test_xhci_irq_silent_fallback_gate, NULL, test_xhci_irq_silent_fallback_gate, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

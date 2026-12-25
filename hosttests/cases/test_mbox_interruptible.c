@@ -208,14 +208,9 @@ static void suite_timeout_and_null_msg(void)
     sys_mbox_free(&mb);
 }
 
-int main(void)
-{
-    suite_signal_before_publish();
-    suite_signal_after_publish_before_switch();
-    suite_signal_after_switch_preserves_message();
-    suite_timeout_and_null_msg();
+HOST_CASE(mbox_interruptible, suite_signal_before_publish, NULL, suite_signal_before_publish, NULL);
+HOST_CASE(mbox_interruptible, suite_signal_after_publish_before_switch, NULL, suite_signal_after_publish_before_switch, NULL);
+HOST_CASE(mbox_interruptible, suite_signal_after_switch_preserves_message, NULL, suite_signal_after_switch_preserves_message, NULL);
+HOST_CASE(mbox_interruptible, suite_timeout_and_null_msg, NULL, suite_timeout_and_null_msg, NULL);
 
-    printf("\n%s: %d total, %d passed, %d failed\n", "test_mbox_interruptible",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

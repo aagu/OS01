@@ -1024,23 +1024,17 @@ TEST_FUNC(test_bar_sizing_and_window_bounds)
     s_fake_backend.translate_resource = NULL;
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_class_mask_wildcard_first_entry),
-    TEST_ENTRY(test_enodev_unbound),
-    TEST_ENTRY(test_all_functions_and_bridge_cycle),
-    TEST_ENTRY(test_matching_precedence),
-    TEST_ENTRY(test_absent_driver_probe_zero),
-    TEST_ENTRY(test_fault_isolation),
-    TEST_ENTRY(test_probe_cleanup_contract),
-    TEST_ENTRY(test_registry_oom_and_duplicates),
-    TEST_ENTRY(test_null_backend_and_device_unsafe),
-    TEST_ENTRY(test_bind_guards_and_idempotency),
-    TEST_ENTRY(test_bridge_read_error),
-    TEST_ENTRY(test_bar_sizing_and_window_bounds),
-TEST_LIST_END
+HOST_CASE(pci_driver_model, test_class_mask_wildcard_first_entry, NULL, test_class_mask_wildcard_first_entry, NULL);
+HOST_CASE(pci_driver_model, test_enodev_unbound, NULL, test_enodev_unbound, NULL);
+HOST_CASE(pci_driver_model, test_all_functions_and_bridge_cycle, NULL, test_all_functions_and_bridge_cycle, NULL);
+HOST_CASE(pci_driver_model, test_matching_precedence, NULL, test_matching_precedence, NULL);
+HOST_CASE(pci_driver_model, test_absent_driver_probe_zero, NULL, test_absent_driver_probe_zero, NULL);
+HOST_CASE(pci_driver_model, test_fault_isolation, NULL, test_fault_isolation, NULL);
+HOST_CASE(pci_driver_model, test_probe_cleanup_contract, NULL, test_probe_cleanup_contract, NULL);
+HOST_CASE(pci_driver_model, test_registry_oom_and_duplicates, NULL, test_registry_oom_and_duplicates, NULL);
+HOST_CASE(pci_driver_model, test_null_backend_and_device_unsafe, NULL, test_null_backend_and_device_unsafe, NULL);
+HOST_CASE(pci_driver_model, test_bind_guards_and_idempotency, NULL, test_bind_guards_and_idempotency, NULL);
+HOST_CASE(pci_driver_model, test_bridge_read_error, NULL, test_bridge_read_error, NULL);
+HOST_CASE(pci_driver_model, test_bar_sizing_and_window_bounds, NULL, test_bar_sizing_and_window_bounds, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

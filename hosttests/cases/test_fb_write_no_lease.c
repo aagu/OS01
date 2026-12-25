@@ -239,13 +239,7 @@ TEST_FUNC(test_aarch64_fb_copy_bounds)
     assert_sentinels(dst, 0, sizeof(dst_words));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_fb_write_direct),
-    TEST_ENTRY(test_aarch64_fb_copy_bounds),
-TEST_LIST_END
+HOST_CASE(fb_write_no_lease, test_fb_write_direct, NULL, test_fb_write_direct, NULL);
+HOST_CASE(fb_write_no_lease, test_aarch64_fb_copy_bounds, NULL, test_aarch64_fb_copy_bounds, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

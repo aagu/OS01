@@ -235,13 +235,9 @@ static void test_uacpi_early_tables_bad_checksum_warns_cleanly(void)
     uacpi_state_reset();
 }
 
-int main(void)
-{
-    test_iova_alignment_and_overflow();
-    test_iova_alloc_free_and_isolation();
-    test_uacpi_early_tables_happy_path();
-    test_uacpi_early_tables_bad_checksum_warns_cleanly();
+HOST_CASE(uacpi_barebones, test_iova_alignment_and_overflow, NULL, test_iova_alignment_and_overflow, NULL);
+HOST_CASE(uacpi_barebones, test_iova_alloc_free_and_isolation, NULL, test_iova_alloc_free_and_isolation, NULL);
+HOST_CASE(uacpi_barebones, test_uacpi_early_tables_happy_path, NULL, test_uacpi_early_tables_happy_path, NULL);
+HOST_CASE(uacpi_barebones, test_uacpi_early_tables_bad_checksum_warns_cleanly, NULL, test_uacpi_early_tables_bad_checksum_warns_cleanly, NULL);
 
-    printf("[PASS] test_uacpi_barebones (4/4)\n");
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

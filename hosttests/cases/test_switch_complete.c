@@ -660,19 +660,15 @@ static void suite_register_user_init(void)
     list_init(&init_task_union.task.list);
 }
 
-int main(void)
-{
-    suite_self_reap_capture();
-    suite_non_self_reap();
-    suite_self_switch_noop();
-    suite_self_reap_null_thread();
-    suite_self_reap_stack_counter();
-    suite_kthread_yield_irq_restore();
-    suite_orphan_exit_handoff();
-    suite_orphan_exit_handoff_with_init();
-    suite_idle_kernel_wait_policy();
-    suite_register_user_init();
-    printf("\n%s: %d total, %d passed, %d failed\n", "test_switch_complete",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(switch_complete, suite_self_reap_capture, NULL, suite_self_reap_capture, NULL);
+HOST_CASE(switch_complete, suite_non_self_reap, NULL, suite_non_self_reap, NULL);
+HOST_CASE(switch_complete, suite_self_switch_noop, NULL, suite_self_switch_noop, NULL);
+HOST_CASE(switch_complete, suite_self_reap_null_thread, NULL, suite_self_reap_null_thread, NULL);
+HOST_CASE(switch_complete, suite_self_reap_stack_counter, NULL, suite_self_reap_stack_counter, NULL);
+HOST_CASE(switch_complete, suite_kthread_yield_irq_restore, NULL, suite_kthread_yield_irq_restore, NULL);
+HOST_CASE(switch_complete, suite_orphan_exit_handoff, NULL, suite_orphan_exit_handoff, NULL);
+HOST_CASE(switch_complete, suite_orphan_exit_handoff_with_init, NULL, suite_orphan_exit_handoff_with_init, NULL);
+HOST_CASE(switch_complete, suite_idle_kernel_wait_policy, NULL, suite_idle_kernel_wait_policy, NULL);
+HOST_CASE(switch_complete, suite_register_user_init, NULL, suite_register_user_init, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

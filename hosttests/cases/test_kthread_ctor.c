@@ -739,22 +739,18 @@ static void suite_publish_explicit_mask_and_gates(void)
     assert_eq(1, (int)percpu_data[0].nr_running);
 }
 
-int main(void)
-{
-    suite_window_initially_closed();
-    suite_boot_fallback();
-    suite_rollback();
-    suite_rollback_after_prepare_eligibility_revoked();
-    suite_publication_order();
-    suite_pinned_api();
-    suite_empty_affinity();
-    suite_publish_explicit_mask_and_gates();
-    suite_window_close_permanent();
-    suite_runtime_create();
-    suite_notify_uses_captured_cpu_after_publication();
-    suite_arch_default_mask();
-    suite_picker_qualification_three_states();
-    printf("\n%s: %d total, %d passed, %d failed\n", "test_kthread_ctor",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(kthread_ctor, suite_window_initially_closed, NULL, suite_window_initially_closed, NULL);
+HOST_CASE(kthread_ctor, suite_boot_fallback, NULL, suite_boot_fallback, NULL);
+HOST_CASE(kthread_ctor, suite_rollback, NULL, suite_rollback, NULL);
+HOST_CASE(kthread_ctor, suite_rollback_after_prepare_eligibility_revoked, NULL, suite_rollback_after_prepare_eligibility_revoked, NULL);
+HOST_CASE(kthread_ctor, suite_publication_order, NULL, suite_publication_order, NULL);
+HOST_CASE(kthread_ctor, suite_pinned_api, NULL, suite_pinned_api, NULL);
+HOST_CASE(kthread_ctor, suite_empty_affinity, NULL, suite_empty_affinity, NULL);
+HOST_CASE(kthread_ctor, suite_publish_explicit_mask_and_gates, NULL, suite_publish_explicit_mask_and_gates, NULL);
+HOST_CASE(kthread_ctor, suite_window_close_permanent, NULL, suite_window_close_permanent, NULL);
+HOST_CASE(kthread_ctor, suite_runtime_create, NULL, suite_runtime_create, NULL);
+HOST_CASE(kthread_ctor, suite_notify_uses_captured_cpu_after_publication, NULL, suite_notify_uses_captured_cpu_after_publication, NULL);
+HOST_CASE(kthread_ctor, suite_arch_default_mask, NULL, suite_arch_default_mask, NULL);
+HOST_CASE(kthread_ctor, suite_picker_qualification_three_states, NULL, suite_picker_qualification_three_states, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -575,18 +575,12 @@ static void test_pci_iomap_range_and_x86_2m_blocks(void)
     g_mock_vmm_map_2m = NULL;
 }
 
-int main(void)
-{
-    TEST_SUITE("ARCH-9 PCI Backend, Resource Access & IRQ Ownership");
+HOST_CASE(pci_backend_irq, test_config_pair_atomicity, NULL, test_config_pair_atomicity, NULL);
+HOST_CASE(pci_backend_irq, test_irq_slot_preserved, NULL, test_irq_slot_preserved, NULL);
+HOST_CASE(pci_backend_irq, test_disable_interrupt_sources, NULL, test_disable_interrupt_sources, NULL);
+HOST_CASE(pci_backend_irq, test_capability_cycle, NULL, test_capability_cycle, NULL);
+HOST_CASE(pci_backend_irq, test_bar_space_validation, NULL, test_bar_space_validation, NULL);
+HOST_CASE(pci_backend_irq, test_pci_wrappers, NULL, test_pci_wrappers, NULL);
+HOST_CASE(pci_backend_irq, test_pci_iomap_range_and_x86_2m_blocks, NULL, test_pci_iomap_range_and_x86_2m_blocks, NULL);
 
-    test_config_pair_atomicity();
-    test_irq_slot_preserved();
-    test_disable_interrupt_sources();
-    test_capability_cycle();
-    test_bar_space_validation();
-    test_pci_wrappers();
-    test_pci_iomap_range_and_x86_2m_blocks();
-
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

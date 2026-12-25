@@ -470,18 +470,11 @@ static void test_mouse_boot_prefix(void)
     assert_eq(0, out.reserved);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_keyboard_boot_diff),
-    TEST_ENTRY(test_keyboard_release_and_held_inputs),
-    TEST_ENTRY(test_caps_printscreen_pause),
-    TEST_ENTRY(test_keyboard_mapping_coverage),
-    TEST_ENTRY(test_keyboard_ordering),
-    TEST_ENTRY(test_mouse_boot_prefix),
-TEST_LIST_END
+HOST_CASE(usb_hid_report, test_keyboard_boot_diff, NULL, test_keyboard_boot_diff, NULL);
+HOST_CASE(usb_hid_report, test_keyboard_release_and_held_inputs, NULL, test_keyboard_release_and_held_inputs, NULL);
+HOST_CASE(usb_hid_report, test_caps_printscreen_pause, NULL, test_caps_printscreen_pause, NULL);
+HOST_CASE(usb_hid_report, test_keyboard_mapping_coverage, NULL, test_keyboard_mapping_coverage, NULL);
+HOST_CASE(usb_hid_report, test_keyboard_ordering, NULL, test_keyboard_ordering, NULL);
+HOST_CASE(usb_hid_report, test_mouse_boot_prefix, NULL, test_mouse_boot_prefix, NULL);
 
-int main(void)
-{
-    TEST_SUITE("USB Boot HID Report Decoder");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

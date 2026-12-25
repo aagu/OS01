@@ -10,6 +10,7 @@
  */
 /* Exercise the production MADT parser and routing; substitute MMIO only. */
 #include <assert.h>
+#include "../include/test_framework.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +38,7 @@ static void clear_writes(void)
     memset(writes, 0, sizeof(writes));
 }
 
-int main(void)
+static int run_lapic_nmi_all(void)
 {
     struct {
         struct MADT_HEADER header;
@@ -101,3 +102,12 @@ int main(void)
     puts("LAPIC MADT NMI parser and routing: PASS");
     return 0;
 }
+
+static void case_lapic_nmi_all(void)
+{
+    assert_eq(0, run_lapic_nmi_all());
+}
+
+HOST_CASE(lapic_nmi, lapic_nmi_all, NULL, case_lapic_nmi_all, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

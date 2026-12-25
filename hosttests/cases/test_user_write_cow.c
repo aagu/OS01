@@ -1135,40 +1135,34 @@ static void test_stack_span_oom_on_second_copy_rolls_back(void)
     uw_clear_current();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY_EX(test_staging_oom_and_non_cow_fast_path, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_begin_end_owns_lock, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_writable_elf_without_vma, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_cow_requires_writable_vma, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_invalid_second_page_preserves_first, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_noop_on_writable_leaf, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_cow_refs_one_promotes_inplace, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_cow_refs_many_privatizes, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_cow_nx_survives_inplace_upgrade, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_cow_nx_survives_privatize_copy, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_cow_ref_retained_until_sync, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_span_two_cow_pages, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_oom_on_page_two_rolls_back, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_rejects_vmio, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_rejects_unmapped, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_rejects_below_user_min, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_efault_does_not_invalidate_pte, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_locked_retains_lock_on_success, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_locked_retains_lock_on_failure, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_pure_check_accepts_cow, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_pure_check_rejects_unmapped, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_pure_check_rejects_readonly, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_ft_res_callback_fires_once_on_enomem, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_ft_res_callback_fires_once_on_efault, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_ft_res_no_callback_on_success, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_ft_res_no_callback_with_null_on_fault, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_replace_cow_order, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_prepare_batch_unique_first_last_oom_no_side_effects, mock_reset_all, NULL),
-    TEST_ENTRY_EX(test_stack_span_oom_on_second_copy_rolls_back, mock_reset_all, NULL),
-TEST_LIST_END
+HOST_CASE(user_write_cow, test_staging_oom_and_non_cow_fast_path, mock_reset_all, test_staging_oom_and_non_cow_fast_path, NULL);
+HOST_CASE(user_write_cow, test_begin_end_owns_lock, mock_reset_all, test_begin_end_owns_lock, NULL);
+HOST_CASE(user_write_cow, test_writable_elf_without_vma, mock_reset_all, test_writable_elf_without_vma, NULL);
+HOST_CASE(user_write_cow, test_cow_requires_writable_vma, mock_reset_all, test_cow_requires_writable_vma, NULL);
+HOST_CASE(user_write_cow, test_invalid_second_page_preserves_first, mock_reset_all, test_invalid_second_page_preserves_first, NULL);
+HOST_CASE(user_write_cow, test_prepare_noop_on_writable_leaf, mock_reset_all, test_prepare_noop_on_writable_leaf, NULL);
+HOST_CASE(user_write_cow, test_prepare_cow_refs_one_promotes_inplace, mock_reset_all, test_prepare_cow_refs_one_promotes_inplace, NULL);
+HOST_CASE(user_write_cow, test_prepare_cow_refs_many_privatizes, mock_reset_all, test_prepare_cow_refs_many_privatizes, NULL);
+HOST_CASE(user_write_cow, test_prepare_cow_nx_survives_inplace_upgrade, mock_reset_all, test_prepare_cow_nx_survives_inplace_upgrade, NULL);
+HOST_CASE(user_write_cow, test_prepare_cow_nx_survives_privatize_copy, mock_reset_all, test_prepare_cow_nx_survives_privatize_copy, NULL);
+HOST_CASE(user_write_cow, test_cow_ref_retained_until_sync, mock_reset_all, test_cow_ref_retained_until_sync, NULL);
+HOST_CASE(user_write_cow, test_prepare_span_two_cow_pages, mock_reset_all, test_prepare_span_two_cow_pages, NULL);
+HOST_CASE(user_write_cow, test_prepare_oom_on_page_two_rolls_back, mock_reset_all, test_prepare_oom_on_page_two_rolls_back, NULL);
+HOST_CASE(user_write_cow, test_prepare_rejects_vmio, mock_reset_all, test_prepare_rejects_vmio, NULL);
+HOST_CASE(user_write_cow, test_prepare_rejects_unmapped, mock_reset_all, test_prepare_rejects_unmapped, NULL);
+HOST_CASE(user_write_cow, test_prepare_rejects_below_user_min, mock_reset_all, test_prepare_rejects_below_user_min, NULL);
+HOST_CASE(user_write_cow, test_prepare_efault_does_not_invalidate_pte, mock_reset_all, test_prepare_efault_does_not_invalidate_pte, NULL);
+HOST_CASE(user_write_cow, test_locked_retains_lock_on_success, mock_reset_all, test_locked_retains_lock_on_success, NULL);
+HOST_CASE(user_write_cow, test_locked_retains_lock_on_failure, mock_reset_all, test_locked_retains_lock_on_failure, NULL);
+HOST_CASE(user_write_cow, test_pure_check_accepts_cow, mock_reset_all, test_pure_check_accepts_cow, NULL);
+HOST_CASE(user_write_cow, test_pure_check_rejects_unmapped, mock_reset_all, test_pure_check_rejects_unmapped, NULL);
+HOST_CASE(user_write_cow, test_pure_check_rejects_readonly, mock_reset_all, test_pure_check_rejects_readonly, NULL);
+HOST_CASE(user_write_cow, test_ft_res_callback_fires_once_on_enomem, mock_reset_all, test_ft_res_callback_fires_once_on_enomem, NULL);
+HOST_CASE(user_write_cow, test_ft_res_callback_fires_once_on_efault, mock_reset_all, test_ft_res_callback_fires_once_on_efault, NULL);
+HOST_CASE(user_write_cow, test_ft_res_no_callback_on_success, mock_reset_all, test_ft_res_no_callback_on_success, NULL);
+HOST_CASE(user_write_cow, test_ft_res_no_callback_with_null_on_fault, mock_reset_all, test_ft_res_no_callback_with_null_on_fault, NULL);
+HOST_CASE(user_write_cow, test_replace_cow_order, mock_reset_all, test_replace_cow_order, NULL);
+HOST_CASE(user_write_cow, test_prepare_batch_unique_first_last_oom_no_side_effects, mock_reset_all, test_prepare_batch_unique_first_last_oom_no_side_effects, NULL);
+HOST_CASE(user_write_cow, test_stack_span_oom_on_second_copy_rolls_back, mock_reset_all, test_stack_span_oom_on_second_copy_rolls_back, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed != 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -906,29 +906,23 @@ TEST_FUNC(test_libgfx_bind_input_errno_passthrough)
     gfx_close(h);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_gfx_input_uapi_layout),
-    TEST_ENTRY(test_bind_input_einval_on_reserved_fields),
-    TEST_ENTRY(test_bind_input_efault_on_bad_user_address),
-    TEST_ENTRY(test_bind_input_ebadf_on_a_bad_fd),
-    TEST_ENTRY(test_bind_input_einval_on_a_bad_device),
-    TEST_ENTRY(test_bind_input_eacces_when_not_the_owner),
-    TEST_ENTRY(test_bind_input_estale_on_an_old_view),
-    TEST_ENTRY(test_bind_input_ebusy_on_a_duplicate_bind),
-    TEST_ENTRY(test_bind_input_grants_an_exclusive_lease),
-    TEST_ENTRY(test_bind_input_after_the_bound_file_is_closed),
-    TEST_ENTRY(test_bind_input_keyboard_only_lease),
-    TEST_ENTRY(test_bind_input_snapshot_carries_caps_only),
-    TEST_ENTRY(test_unbind_input_succeeds_without_a_lease),
-    TEST_ENTRY(test_bind_input_copyout_failure_rolls_the_lease_back),
-    TEST_ENTRY(test_copyout_rollback_does_not_revoke_new_generation),
-    TEST_ENTRY(test_libgfx_bind_input_success),
-    TEST_ENTRY(test_libgfx_bind_input_null_arguments),
-    TEST_ENTRY(test_libgfx_bind_input_errno_passthrough),
-TEST_LIST_END
+HOST_CASE(gfx_input, test_gfx_input_uapi_layout, NULL, test_gfx_input_uapi_layout, NULL);
+HOST_CASE(gfx_input, test_bind_input_einval_on_reserved_fields, NULL, test_bind_input_einval_on_reserved_fields, NULL);
+HOST_CASE(gfx_input, test_bind_input_efault_on_bad_user_address, NULL, test_bind_input_efault_on_bad_user_address, NULL);
+HOST_CASE(gfx_input, test_bind_input_ebadf_on_a_bad_fd, NULL, test_bind_input_ebadf_on_a_bad_fd, NULL);
+HOST_CASE(gfx_input, test_bind_input_einval_on_a_bad_device, NULL, test_bind_input_einval_on_a_bad_device, NULL);
+HOST_CASE(gfx_input, test_bind_input_eacces_when_not_the_owner, NULL, test_bind_input_eacces_when_not_the_owner, NULL);
+HOST_CASE(gfx_input, test_bind_input_estale_on_an_old_view, NULL, test_bind_input_estale_on_an_old_view, NULL);
+HOST_CASE(gfx_input, test_bind_input_ebusy_on_a_duplicate_bind, NULL, test_bind_input_ebusy_on_a_duplicate_bind, NULL);
+HOST_CASE(gfx_input, test_bind_input_grants_an_exclusive_lease, NULL, test_bind_input_grants_an_exclusive_lease, NULL);
+HOST_CASE(gfx_input, test_bind_input_after_the_bound_file_is_closed, NULL, test_bind_input_after_the_bound_file_is_closed, NULL);
+HOST_CASE(gfx_input, test_bind_input_keyboard_only_lease, NULL, test_bind_input_keyboard_only_lease, NULL);
+HOST_CASE(gfx_input, test_bind_input_snapshot_carries_caps_only, NULL, test_bind_input_snapshot_carries_caps_only, NULL);
+HOST_CASE(gfx_input, test_unbind_input_succeeds_without_a_lease, NULL, test_unbind_input_succeeds_without_a_lease, NULL);
+HOST_CASE(gfx_input, test_bind_input_copyout_failure_rolls_the_lease_back, NULL, test_bind_input_copyout_failure_rolls_the_lease_back, NULL);
+HOST_CASE(gfx_input, test_copyout_rollback_does_not_revoke_new_generation, NULL, test_copyout_rollback_does_not_revoke_new_generation, NULL);
+HOST_CASE(gfx_input, test_libgfx_bind_input_success, NULL, test_libgfx_bind_input_success, NULL);
+HOST_CASE(gfx_input, test_libgfx_bind_input_null_arguments, NULL, test_libgfx_bind_input_null_arguments, NULL);
+HOST_CASE(gfx_input, test_libgfx_bind_input_errno_passthrough, NULL, test_libgfx_bind_input_errno_passthrough, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -711,17 +711,13 @@ static void suite_sched_consumer_acquire_contract(void)
     }
 }
 
-int main(void)
-{
-    suite_kernel_main_order();
-    suite_core_smp_order();
-    suite_aarch64_boot_order();
-    suite_ap_tail_order();
-    suite_sched_consumer_acquire_contract();
-    suite_x86_boot_order();
-    suite_x86_smp_order();
-    suite_negative_scope_checks();
-    printf("\ntest_double_state_publish: %d total, %d passed, %d failed\n",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE(double_state_publish, suite_kernel_main_order, NULL, suite_kernel_main_order, NULL);
+HOST_CASE(double_state_publish, suite_core_smp_order, NULL, suite_core_smp_order, NULL);
+HOST_CASE(double_state_publish, suite_aarch64_boot_order, NULL, suite_aarch64_boot_order, NULL);
+HOST_CASE(double_state_publish, suite_ap_tail_order, NULL, suite_ap_tail_order, NULL);
+HOST_CASE(double_state_publish, suite_sched_consumer_acquire_contract, NULL, suite_sched_consumer_acquire_contract, NULL);
+HOST_CASE(double_state_publish, suite_x86_boot_order, NULL, suite_x86_boot_order, NULL);
+HOST_CASE(double_state_publish, suite_x86_smp_order, NULL, suite_x86_smp_order, NULL);
+HOST_CASE(double_state_publish, suite_negative_scope_checks, NULL, suite_negative_scope_checks, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -55,7 +55,7 @@ static size_t counting_size(void)
     return 4;
 }
 
-int main(void)
+static void case_framework_contract(void)
 {
     TEST_SUITE("framework-contract");
 
@@ -70,7 +70,7 @@ int main(void)
         printf("  [CONTRACT] assertion argument evaluated more than once: "
                "eq=%d str_eq=%d mem_eq=%d (all expected 1)\n",
                g_eval_count, g_str_eval_count, g_mem_eval_count);
-        return 2;
+        exit(2);
     }
 
     /* First summary: must print "Failed: 3" and NOT clear the stats. */
@@ -80,7 +80,7 @@ int main(void)
         printf("  [CONTRACT] TEST_RESULTS() reset stats: "
                "total=%d failed=%d (expected total=3 failed=3)\n",
                __test_stats.total, __test_stats.failed);
-        return 3;
+        exit(3);
     }
 
     /* Second summary must report the same totals as the first. */
@@ -92,18 +92,21 @@ int main(void)
         printf("  [CONTRACT] %%-safe assert_eq corrupted stats: "
                "total=%d failed=%d (expected 4/4)\n",
                __test_stats.total, __test_stats.failed);
-        return 4;
+        exit(4);
     }
 
     /* TEST_RESET() explicitly clears stats; re-arm one failure for exit 1. */
     TEST_RESET();
     if (__test_stats.total != 0 || __test_stats.failed != 0) {
-        return 5;
+        exit(5);
     }
     test_entry_t ex_probe = TEST_ENTRY_EX(NULL, NULL, NULL);
     (void)ex_probe;
     assert_true(0);
 
     /* Contract binary is green exactly when the framework is broken. */
-    return __test_stats.failed > 0 ? 1 : 0;
 }
+
+HOST_CASE(framework_contract, exit_code_and_single_eval, NULL, case_framework_contract, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

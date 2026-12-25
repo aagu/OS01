@@ -455,14 +455,12 @@ TEST_FUNC(test_lifecycle_pool_exhaustion_and_coalescing_recovery)
     assert_eq((long)g_gui_test_counts.mmap, (long)g_gui_test_counts.munmap);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_lifecycle_platform_churn_50_rounds),
-    TEST_ENTRY(test_lifecycle_widget_churn_500_rounds),
-    TEST_ENTRY(test_lifecycle_surface_layer_refcount_and_budget),
-    TEST_ENTRY(test_lifecycle_platform_destroy_before_resources),
-    TEST_ENTRY(test_lifecycle_layer_compositing_pixels),
-    TEST_ENTRY(test_lifecycle_low_memory_fault_injection),
-    TEST_ENTRY(test_lifecycle_pool_exhaustion_and_coalescing_recovery),
-TEST_LIST_END
+HOST_CASE(gui_lifecycle, test_lifecycle_platform_churn_50_rounds, NULL, test_lifecycle_platform_churn_50_rounds, NULL);
+HOST_CASE(gui_lifecycle, test_lifecycle_widget_churn_500_rounds, NULL, test_lifecycle_widget_churn_500_rounds, NULL);
+HOST_CASE(gui_lifecycle, test_lifecycle_surface_layer_refcount_and_budget, NULL, test_lifecycle_surface_layer_refcount_and_budget, NULL);
+HOST_CASE(gui_lifecycle, test_lifecycle_platform_destroy_before_resources, NULL, test_lifecycle_platform_destroy_before_resources, NULL);
+HOST_CASE(gui_lifecycle, test_lifecycle_layer_compositing_pixels, NULL, test_lifecycle_layer_compositing_pixels, NULL);
+HOST_CASE(gui_lifecycle, test_lifecycle_low_memory_fault_injection, NULL, test_lifecycle_low_memory_fault_injection, NULL);
+HOST_CASE(gui_lifecycle, test_lifecycle_pool_exhaustion_and_coalescing_recovery, NULL, test_lifecycle_pool_exhaustion_and_coalescing_recovery, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

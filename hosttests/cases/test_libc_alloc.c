@@ -1005,29 +1005,25 @@ static void wraparound_size_aborts(void)
     free(p);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(calloc_product_wrap),
-    TEST_ENTRY(malloc_roundup_wrap),
-    TEST_ENTRY(reallocarray_failure_preserves_bytes),
-    TEST_ENTRY(aligned_block_lifecycle),
-    TEST_ENTRY(posix_memalign_bad_alignment),
-    TEST_ENTRY(aligned_alloc_bad_multiple),
-    TEST_ENTRY(alloc_stress_heap_tiles),
-    TEST_ENTRY(double_free_aborts),
-    TEST_ENTRY(heap_overflow_aborts),
-    TEST_ENTRY(heap_underflow_aborts),
-    TEST_ENTRY(invalid_free_aborts),
-    TEST_ENTRY(corrupt_freelist_aborts),
-    TEST_ENTRY(corrupt_coalesce_aborts),
-    TEST_ENTRY(wraparound_size_aborts),
-TEST_LIST_END
+HOST_CASE(libc_alloc, calloc_product_wrap, NULL, calloc_product_wrap, NULL);
+HOST_CASE(libc_alloc, malloc_roundup_wrap, NULL, malloc_roundup_wrap, NULL);
+HOST_CASE(libc_alloc, reallocarray_failure_preserves_bytes, NULL, reallocarray_failure_preserves_bytes, NULL);
+HOST_CASE(libc_alloc, aligned_block_lifecycle, NULL, aligned_block_lifecycle, NULL);
+HOST_CASE(libc_alloc, posix_memalign_bad_alignment, NULL, posix_memalign_bad_alignment, NULL);
+HOST_CASE(libc_alloc, aligned_alloc_bad_multiple, NULL, aligned_alloc_bad_multiple, NULL);
+HOST_CASE(libc_alloc, alloc_stress_heap_tiles, NULL, alloc_stress_heap_tiles, NULL);
+HOST_CASE(libc_alloc, double_free_aborts, NULL, double_free_aborts, NULL);
+HOST_CASE(libc_alloc, heap_overflow_aborts, NULL, heap_overflow_aborts, NULL);
+HOST_CASE(libc_alloc, heap_underflow_aborts, NULL, heap_underflow_aborts, NULL);
+HOST_CASE(libc_alloc, invalid_free_aborts, NULL, invalid_free_aborts, NULL);
+HOST_CASE(libc_alloc, corrupt_freelist_aborts, NULL, corrupt_freelist_aborts, NULL);
+HOST_CASE(libc_alloc, corrupt_coalesce_aborts, NULL, corrupt_coalesce_aborts, NULL);
+HOST_CASE(libc_alloc, wraparound_size_aborts, NULL, wraparound_size_aborts, NULL);
 
-int main(void)
+__attribute__((constructor))
+static void libc_alloc_host_init(void)
 {
-    /* The mock heap starts at its base; the allocator keeps its own
-     * state in statics, so this is the only place the reset may happen. */
     libc_heap_runtime_reset();
-
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
 }
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

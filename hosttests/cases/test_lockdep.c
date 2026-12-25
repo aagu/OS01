@@ -334,18 +334,16 @@ TEST_FUNC(test_schedule_in_atomic)
     assert_eq(2, g_v_count);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_schedule_in_atomic),
-    TEST_ENTRY(test_abba_two_node),
-    TEST_ENTRY(test_abba_three_node),
-    TEST_ENTRY(test_subclass_cross_class_cycle_not_missed),
-    TEST_ENTRY(test_self_deadlock_and_subclass_rules),
-    TEST_ENTRY(test_sleep_in_atomic),
-    TEST_ENTRY(test_mutex_eintr_no_stack_push),
-    TEST_ENTRY(test_unlock_mismatch_and_non_lifo),
-    TEST_ENTRY(test_irq_safety_inversion),
-    TEST_ENTRY(test_knuth_delete_and_address_reuse),
-    TEST_ENTRY(test_range_fast_path_and_overflow_guard),
-TEST_LIST_END
+HOST_CASE(lockdep, test_schedule_in_atomic, NULL, test_schedule_in_atomic, NULL);
+HOST_CASE(lockdep, test_abba_two_node, NULL, test_abba_two_node, NULL);
+HOST_CASE(lockdep, test_abba_three_node, NULL, test_abba_three_node, NULL);
+HOST_CASE(lockdep, test_subclass_cross_class_cycle_not_missed, NULL, test_subclass_cross_class_cycle_not_missed, NULL);
+HOST_CASE(lockdep, test_self_deadlock_and_subclass_rules, NULL, test_self_deadlock_and_subclass_rules, NULL);
+HOST_CASE(lockdep, test_sleep_in_atomic, NULL, test_sleep_in_atomic, NULL);
+HOST_CASE(lockdep, test_mutex_eintr_no_stack_push, NULL, test_mutex_eintr_no_stack_push, NULL);
+HOST_CASE(lockdep, test_unlock_mismatch_and_non_lifo, NULL, test_unlock_mismatch_and_non_lifo, NULL);
+HOST_CASE(lockdep, test_irq_safety_inversion, NULL, test_irq_safety_inversion, NULL);
+HOST_CASE(lockdep, test_knuth_delete_and_address_reuse, NULL, test_knuth_delete_and_address_reuse, NULL);
+HOST_CASE(lockdep, test_range_fast_path_and_overflow_guard, NULL, test_range_fast_path_and_overflow_guard, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

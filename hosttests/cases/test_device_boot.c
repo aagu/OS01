@@ -806,15 +806,11 @@ int arch_boot_disk_profile_id(const struct boot_context *bootctx,
     return 0;
 }
 
-int main(void)
-{
-    test_optional_absent_continues();
-    test_registration_and_root_failure();
-    test_bad_nic_good_root();
-    test_pre_gs_boot();
-    test_root_requirement();
-    test_single_init();
+HOST_CASE(device_boot, test_optional_absent_continues, NULL, test_optional_absent_continues, NULL);
+HOST_CASE(device_boot, test_registration_and_root_failure, NULL, test_registration_and_root_failure, NULL);
+HOST_CASE(device_boot, test_bad_nic_good_root, NULL, test_bad_nic_good_root, NULL);
+HOST_CASE(device_boot, test_pre_gs_boot, NULL, test_pre_gs_boot, NULL);
+HOST_CASE(device_boot, test_root_requirement, NULL, test_root_requirement, NULL);
+HOST_CASE(device_boot, test_single_init, NULL, test_single_init, NULL);
 
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -1128,47 +1128,35 @@ static void test_probe_backend_install_failure_keeps_policy_and_alias_consistent
     check_alias_cache(VM_DEVICE_CACHE_WB);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_cold_file_callbacks_initialize_lock),
-    TEST_ENTRY(test_hooks_abi),
-    TEST_ENTRY(test_hooks_registration_and_validation),
-    TEST_ENTRY(test_snapshot_regs_and_index_restore),
-    TEST_ENTRY(test_snapshot_user_fault_no_leak),
-    TEST_ENTRY(test_arm_mismatch_consumed_by_set),
-    TEST_ENTRY(test_arm_other_pid_not_consumed),
-    TEST_ENTRY(test_arm_rollback_failure),
-    TEST_ENTRY(test_hold_writer_lease),
-    TEST_ENTRY(test_terminal_enomem_target_pid_once),
-    TEST_ENTRY(test_terminal_arm_rejects_zero_token_without_side_effects),
-    TEST_ENTRY(test_terminal_arm_preserves_pending_and_allows_rearm),
-    TEST_ENTRY(test_fault_clears_pending),
+static void fold_g_failed_teardown(void)
+{
+    if (g_failed > 0) {
+        __test_stats.total += g_failed;
+        __test_stats.failed += g_failed;
+        g_failed = 0;
+    }
+}
+
+HOST_CASE(fb_resolution_hooks, test_cold_file_callbacks_initialize_lock, NULL, test_cold_file_callbacks_initialize_lock, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_hooks_abi, NULL, test_hooks_abi, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_hooks_registration_and_validation, NULL, test_hooks_registration_and_validation, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_snapshot_regs_and_index_restore, NULL, test_snapshot_regs_and_index_restore, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_snapshot_user_fault_no_leak, NULL, test_snapshot_user_fault_no_leak, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_arm_mismatch_consumed_by_set, NULL, test_arm_mismatch_consumed_by_set, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_arm_other_pid_not_consumed, NULL, test_arm_other_pid_not_consumed, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_arm_rollback_failure, NULL, test_arm_rollback_failure, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_hold_writer_lease, NULL, test_hold_writer_lease, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_terminal_enomem_target_pid_once, NULL, test_terminal_enomem_target_pid_once, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_terminal_arm_rejects_zero_token_without_side_effects, NULL, test_terminal_arm_rejects_zero_token_without_side_effects, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_terminal_arm_preserves_pending_and_allows_rearm, NULL, test_terminal_arm_preserves_pending_and_allows_rearm, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_fault_clears_pending, NULL, test_fault_clears_pending, fold_g_failed_teardown);
     /* Roadmap parked "QEMU 分辨率切换器收尾 follow-up" #4: the token is
      * a real discriminator of the consumed fault. */
-    TEST_ENTRY(test_consumed_token_identifies_the_armed_fault),
+HOST_CASE(fb_resolution_hooks, test_consumed_token_identifies_the_armed_fault, NULL, test_consumed_token_identifies_the_armed_fault, fold_g_failed_teardown);
     /* Round-2 BLOCKING 1: a failed probe must not leave the cache
      * policy and the page-table attributes disagreeing. */
-    TEST_ENTRY(test_probe_failure_keeps_policy_and_alias_consistent),
-    TEST_ENTRY(test_probe_allocation_failure_keeps_policy_and_alias_consistent),
-    TEST_ENTRY(test_probe_backend_install_failure_keeps_policy_and_alias_consistent),
-TEST_LIST_END
+HOST_CASE(fb_resolution_hooks, test_probe_failure_keeps_policy_and_alias_consistent, NULL, test_probe_failure_keeps_policy_and_alias_consistent, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_probe_allocation_failure_keeps_policy_and_alias_consistent, NULL, test_probe_allocation_failure_keeps_policy_and_alias_consistent, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_hooks, test_probe_backend_install_failure_keeps_policy_and_alias_consistent, NULL, test_probe_backend_install_failure_keeps_policy_and_alias_consistent, fold_g_failed_teardown);
 
-int main(void)
-{
-    printf("=== Test Runner ===\n");
-    int n = sizeof(__test_table) / sizeof(__test_table[0]);
-    for (int i = 0; i < n; i++) {
-        printf("\n--- %s ---\n", __test_table[i].name);
-        __test_table[i].fn();
-    }
-
-    /* The CHECK_TRUE/CHECK_EQ macros record failures in the bare g_failed
-     * counter (matching sibling hosttests).  Fold those into the framework
-     * counters so TEST_RESULTS() prints the real failure count and the
-     * process exit status reflects a failing assertion — otherwise the
-     * RES_CASE=hooks gate could never fail on an assertion regression. */
-    __test_stats.total += g_failed;
-    __test_stats.failed += g_failed;
-    int failed = __test_stats.failed;
-    TEST_RESULTS();
-    return failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -296,14 +296,8 @@ static void test_validate_runtime(void)
     assert_str_eq("checkpoint", comp);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-4 test_boot_contract_checks");
+HOST_CASE(boot_contract_checks, test_validate_base_and_devices, NULL, test_validate_base_and_devices, NULL);
+HOST_CASE(boot_contract_checks, test_validate_pre_smp, NULL, test_validate_pre_smp, NULL);
+HOST_CASE(boot_contract_checks, test_validate_runtime, NULL, test_validate_runtime, NULL);
 
-    test_validate_base_and_devices();
-    test_validate_pre_smp();
-    test_validate_runtime();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

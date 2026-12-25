@@ -9,6 +9,7 @@
  * scenarios: [sched.syscall.pledge]
  */
 #include <errno.h>
+#include "../include/test_framework.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -231,15 +232,12 @@ static int test_fork_and_thread_group_sharing(void)
     return 0;
 }
 
-int main(void)
-{
-    if (test_validation_and_monotonic() != 0)
-        return 1;
-    if (test_dispatch_gating() != 0)
-        return 1;
-    if (test_fork_and_thread_group_sharing() != 0)
-        return 1;
+static void case_validation_and_monotonic(void) { assert_eq(0, test_validation_and_monotonic()); }
+static void case_dispatch_gating(void) { assert_eq(0, test_dispatch_gating()); }
+static void case_fork_and_thread_group_sharing(void) { assert_eq(0, test_fork_and_thread_group_sharing()); }
 
-    puts("test_pledge: PASS");
-    return 0;
-}
+HOST_CASE(pledge, validation_and_monotonic, NULL, case_validation_and_monotonic, NULL);
+HOST_CASE(pledge, dispatch_gating, NULL, case_dispatch_gating, NULL);
+HOST_CASE(pledge, fork_and_thread_group_sharing, NULL, case_fork_and_thread_group_sharing, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

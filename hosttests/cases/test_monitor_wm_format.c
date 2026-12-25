@@ -92,13 +92,8 @@ TEST_FUNC(test_wm_fmt_proc_row_sanitizes_control_bytes)
     assert_true(strchr(buf, '\n') == NULL);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_wm_fmt_summaries_invalid_and_valid),
-    TEST_ENTRY(test_wm_fmt_cpu_rows_and_overflow),
-    TEST_ENTRY(test_wm_fmt_proc_row_sanitizes_control_bytes),
-TEST_LIST_END
+HOST_CASE(monitor_wm_format, test_wm_fmt_summaries_invalid_and_valid, NULL, test_wm_fmt_summaries_invalid_and_valid, NULL);
+HOST_CASE(monitor_wm_format, test_wm_fmt_cpu_rows_and_overflow, NULL, test_wm_fmt_cpu_rows_and_overflow, NULL);
+HOST_CASE(monitor_wm_format, test_wm_fmt_proc_row_sanitizes_control_bytes, NULL, test_wm_fmt_proc_row_sanitizes_control_bytes, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

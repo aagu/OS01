@@ -1107,21 +1107,15 @@ TEST_FUNC(test_clock_unavailable) {
 
 /* ── the runner ────────────────────────────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_oracle_agreement),
-    TEST_ENTRY(test_calendar_core),
-    TEST_ENTRY(test_mktime_normalization),
-    TEST_ENTRY(test_tz_rules),
-    TEST_ENTRY(test_tz_environment),
-    TEST_ENTRY(test_static_and_reentrant),
-    TEST_ENTRY(test_strftime),
-    TEST_ENTRY(test_asctime_guard),
-    TEST_ENTRY(test_strptime_roundtrip),
-    TEST_ENTRY(test_clock_unavailable),
-TEST_LIST_END
+HOST_CASE(libc_time, test_oracle_agreement, NULL, test_oracle_agreement, NULL);
+HOST_CASE(libc_time, test_calendar_core, NULL, test_calendar_core, NULL);
+HOST_CASE(libc_time, test_mktime_normalization, NULL, test_mktime_normalization, NULL);
+HOST_CASE(libc_time, test_tz_rules, NULL, test_tz_rules, NULL);
+HOST_CASE(libc_time, test_tz_environment, NULL, test_tz_environment, NULL);
+HOST_CASE(libc_time, test_static_and_reentrant, NULL, test_static_and_reentrant, NULL);
+HOST_CASE(libc_time, test_strftime, NULL, test_strftime, NULL);
+HOST_CASE(libc_time, test_asctime_guard, NULL, test_asctime_guard, NULL);
+HOST_CASE(libc_time, test_strptime_roundtrip, NULL, test_strptime_roundtrip, NULL);
+HOST_CASE(libc_time, test_clock_unavailable, NULL, test_clock_unavailable, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

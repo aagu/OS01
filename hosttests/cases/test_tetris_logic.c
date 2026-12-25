@@ -271,32 +271,27 @@ TEST_FUNC(test_input_unknown_csi) {
     assert_eq(sizeof(seq) - 1, (size_t)off);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_spawn_ok),
-    TEST_ENTRY(test_wall_left_blocked),
-    TEST_ENTRY(test_wall_right_blocked),
-    TEST_ENTRY(test_floor_blocked),
-    TEST_ENTRY(test_rotate_t),
-    TEST_ENTRY(test_rotate_blocked_by_floor),
-    TEST_ENTRY(test_lock_and_clear_row),
-    TEST_ENTRY(test_clear_four_rows),
-    TEST_ENTRY(test_occupied_blocked),
-    TEST_ENTRY(test_game_over_on_spawn),
-    TEST_ENTRY(test_rand_deterministic),
-    TEST_ENTRY(test_rand_covers_all_shapes),
-    TEST_ENTRY(test_rand_differs_per_seed),
-    TEST_ENTRY(test_preview_no_full_rows),
-    TEST_ENTRY(test_preview_completed_row),
-    TEST_ENTRY(test_preview_multi_rows),
-    TEST_ENTRY(test_input_arrows),
-    TEST_ENTRY(test_input_wasd),
-    TEST_ENTRY(test_input_space_quit_ctrlc),
-    TEST_ENTRY(test_input_chunked_csi),
-    TEST_ENTRY(test_input_unknown_csi),
-TEST_LIST_END
+HOST_CASE(tetris_logic, test_spawn_ok, NULL, test_spawn_ok, NULL);
+HOST_CASE(tetris_logic, test_wall_left_blocked, NULL, test_wall_left_blocked, NULL);
+HOST_CASE(tetris_logic, test_wall_right_blocked, NULL, test_wall_right_blocked, NULL);
+HOST_CASE(tetris_logic, test_floor_blocked, NULL, test_floor_blocked, NULL);
+HOST_CASE(tetris_logic, test_rotate_t, NULL, test_rotate_t, NULL);
+HOST_CASE(tetris_logic, test_rotate_blocked_by_floor, NULL, test_rotate_blocked_by_floor, NULL);
+HOST_CASE(tetris_logic, test_lock_and_clear_row, NULL, test_lock_and_clear_row, NULL);
+HOST_CASE(tetris_logic, test_clear_four_rows, NULL, test_clear_four_rows, NULL);
+HOST_CASE(tetris_logic, test_occupied_blocked, NULL, test_occupied_blocked, NULL);
+HOST_CASE(tetris_logic, test_game_over_on_spawn, NULL, test_game_over_on_spawn, NULL);
+HOST_CASE(tetris_logic, test_rand_deterministic, NULL, test_rand_deterministic, NULL);
+HOST_CASE(tetris_logic, test_rand_covers_all_shapes, NULL, test_rand_covers_all_shapes, NULL);
+HOST_CASE(tetris_logic, test_rand_differs_per_seed, NULL, test_rand_differs_per_seed, NULL);
+HOST_CASE(tetris_logic, test_preview_no_full_rows, NULL, test_preview_no_full_rows, NULL);
+HOST_CASE(tetris_logic, test_preview_completed_row, NULL, test_preview_completed_row, NULL);
+HOST_CASE(tetris_logic, test_preview_multi_rows, NULL, test_preview_multi_rows, NULL);
+HOST_CASE(tetris_logic, test_input_arrows, NULL, test_input_arrows, NULL);
+HOST_CASE(tetris_logic, test_input_wasd, NULL, test_input_wasd, NULL);
+HOST_CASE(tetris_logic, test_input_space_quit_ctrlc, NULL, test_input_space_quit_ctrlc, NULL);
+HOST_CASE(tetris_logic, test_input_chunked_csi, NULL, test_input_chunked_csi, NULL);
+HOST_CASE(tetris_logic, test_input_unknown_csi, NULL, test_input_unknown_csi, NULL);
 
-int main() {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
 

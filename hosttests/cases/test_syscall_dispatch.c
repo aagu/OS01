@@ -17,6 +17,7 @@
  * scenarios: []
  */
 #include <errno.h>
+#include "../include/test_framework.h"
 #include <stdio.h>
 #include <string.h>
 #include <syscall/dispatch.h>
@@ -290,7 +291,7 @@ static int check_net_rows(void)
     return 0;
 }
 
-int main(void)
+static int run_syscall_dispatch_table(void)
 {
     syscall_ctx_t ctx = { .nr = UINT64_MAX };
 
@@ -453,3 +454,12 @@ int main(void)
     puts("syscall dispatch: PASS");
     return 0;
 }
+
+static void case_syscall_dispatch_table(void)
+{
+    assert_eq(0, run_syscall_dispatch_table());
+}
+
+HOST_CASE(syscall_dispatch, syscall_dispatch_table, NULL, case_syscall_dispatch_table, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

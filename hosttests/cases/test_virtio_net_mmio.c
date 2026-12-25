@@ -1180,16 +1180,8 @@ static void test_mmio_quarantine(void)
     run_isolated(sc_stop_context);
 }
 
-int main(void)
-{
-    printf("\n=== virtio-net MMIO adapter and shared core test suite ===\n");
+HOST_CASE(virtio_net_mmio, test_mmio_qemu_slot_and_irq_paths, NULL, test_mmio_qemu_slot_and_irq_paths, NULL);
+HOST_CASE(virtio_net_mmio, test_mmio_batch_and_header, NULL, test_mmio_batch_and_header, NULL);
+HOST_CASE(virtio_net_mmio, test_mmio_quarantine, NULL, test_mmio_quarantine, NULL);
 
-    test_mmio_qemu_slot_and_irq_paths();
-    test_mmio_batch_and_header();
-    test_mmio_quarantine();
-
-    TEST_RESULTS();
-    if (__test_stats.failed == 0)
-        printf("\nAll virtio-net MMIO tests passed successfully!\n\n");
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

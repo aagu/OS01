@@ -424,19 +424,19 @@ TEST_FUNC(test_pci_devfs_deferred_publisher_integration) {
     }
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_pci_devfs_attr_vendor_device_class),
-    TEST_ENTRY(test_pci_devfs_attr_config_is_256_raw_bytes),
-    TEST_ENTRY(test_pci_devfs_attr_resource_lists_bars),
-    TEST_ENTRY(test_pci_devfs_attr_irq_and_driver),
-    TEST_ENTRY(test_pci_devfs_format_reports_full_length),
-    TEST_ENTRY(test_pci_devfs_register_publishes_paths),
-    TEST_ENTRY(test_pci_devfs_read_slices_by_offset),
-    TEST_ENTRY(test_pci_devfs_deferred_publisher_integration),
-TEST_LIST_END
+HOST_CASE(pci_devfs, test_pci_devfs_attr_vendor_device_class, NULL, test_pci_devfs_attr_vendor_device_class, NULL);
+HOST_CASE(pci_devfs, test_pci_devfs_attr_config_is_256_raw_bytes, NULL, test_pci_devfs_attr_config_is_256_raw_bytes, NULL);
+HOST_CASE(pci_devfs, test_pci_devfs_attr_resource_lists_bars, NULL, test_pci_devfs_attr_resource_lists_bars, NULL);
+HOST_CASE(pci_devfs, test_pci_devfs_attr_irq_and_driver, NULL, test_pci_devfs_attr_irq_and_driver, NULL);
+HOST_CASE(pci_devfs, test_pci_devfs_format_reports_full_length, NULL, test_pci_devfs_format_reports_full_length, NULL);
+HOST_CASE(pci_devfs, test_pci_devfs_register_publishes_paths, NULL, test_pci_devfs_register_publishes_paths, NULL);
+HOST_CASE(pci_devfs, test_pci_devfs_read_slices_by_offset, NULL, test_pci_devfs_read_slices_by_offset, NULL);
+HOST_CASE(pci_devfs, test_pci_devfs_deferred_publisher_integration, NULL, test_pci_devfs_deferred_publisher_integration, NULL);
 
-int main(void) {
+__attribute__((constructor))
+static void pci_devfs_host_init(void)
+{
     mock_device_init();
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
 }
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -12,6 +12,7 @@
  * Host unit test for shared/include/core/bootinfo.h frozen v6 ABI.
  */
 #include <core/bootinfo.h>
+#include "../include/test_framework.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -33,7 +34,7 @@ _Static_assert(sizeof(struct boot_context) == 216u, "sizeof boot_context");
     } \
 } while (0)
 
-int main(void)
+static int run_bootinfo_abi_checks(void)
 {
     struct boot_context ctx;
 
@@ -118,3 +119,12 @@ int main(void)
     printf("PASS: test_bootinfo_abi\n");
     return 0;
 }
+
+static void case_bootinfo_abi_checks(void)
+{
+    assert_eq(0, run_bootinfo_abi_checks());
+}
+
+HOST_CASE(bootinfo_abi, bootinfo_abi_checks, NULL, case_bootinfo_abi_checks, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

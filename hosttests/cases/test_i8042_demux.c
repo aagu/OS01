@@ -818,39 +818,35 @@ static void test_keyboard_init_fails_still_allows_usb_input(void)
 
 /* ═══════════════════════════════════════════════════════════ */
 
-TEST_LIST_BEGIN
-TEST_ENTRY(test_pump_interleaved_kbd_aux),
-TEST_ENTRY(test_pump_obf_empty_no_0x60_read),
-TEST_ENTRY(test_pump_drops_aux_without_consumer),
-TEST_ENTRY(test_pump_stuck_obf_returns),
-TEST_ENTRY(test_read_command_byte_drains_preexisting),
-TEST_ENTRY(test_read_command_byte_response_not_dispatched),
-TEST_ENTRY(test_ibf_timeout_returns_negative),
-TEST_ENTRY(test_obf_timeout_no_command_byte_writeback),
-TEST_ENTRY(test_write_controller_cmd_sequence),
-TEST_ENTRY(test_write_command_byte_sequence),
-TEST_ENTRY(test_write_aux_byte_sequence),
-TEST_ENTRY(test_zero_freq_fails_transactions),
-TEST_ENTRY(test_kbd_aux_interleave_no_tty_pollution),
-TEST_ENTRY(test_keyboard_poll_without_tty_drains_aux),
-TEST_ENTRY(test_normal_ring_drops_a_frame_it_cannot_hold_whole),
-TEST_ENTRY(test_kbd_wake_before_gs_installed),
-TEST_ENTRY(test_keyboard_init_fails_on_controller_timeout),
-TEST_ENTRY(test_keyboard_init_fails_on_register_irq),
-TEST_ENTRY(test_keyboard_init_success),
-TEST_ENTRY(test_keyboard_init_fails_still_allows_usb_input),
-TEST_LIST_END
-
-int main(void)
+static void i8042_demux_ensure_init(void)
 {
+    static int inited = 0;
+    if (inited) return;
+    inited = 1;
     for (int i = 0; i < kbd_initcalls_n; i++)
         kbd_initcalls[i]();
-    printf("=== Test Runner ===\n");
-    for (int i = 0; i < __test_table_size; i++) {
-        printf("\n--- %s ---\n", __test_table[i].name);
-        __test_table[i].fn();
-    }
-    int failed = __test_stats.failed;
-    TEST_RESULTS();
-    return failed ? 1 : 0;
 }
+
+HOST_CASE(i8042_demux, test_pump_interleaved_kbd_aux, i8042_demux_ensure_init, test_pump_interleaved_kbd_aux, NULL);
+HOST_CASE(i8042_demux, test_pump_obf_empty_no_0x60_read, i8042_demux_ensure_init, test_pump_obf_empty_no_0x60_read, NULL);
+HOST_CASE(i8042_demux, test_pump_drops_aux_without_consumer, i8042_demux_ensure_init, test_pump_drops_aux_without_consumer, NULL);
+HOST_CASE(i8042_demux, test_pump_stuck_obf_returns, i8042_demux_ensure_init, test_pump_stuck_obf_returns, NULL);
+HOST_CASE(i8042_demux, test_read_command_byte_drains_preexisting, i8042_demux_ensure_init, test_read_command_byte_drains_preexisting, NULL);
+HOST_CASE(i8042_demux, test_read_command_byte_response_not_dispatched, i8042_demux_ensure_init, test_read_command_byte_response_not_dispatched, NULL);
+HOST_CASE(i8042_demux, test_ibf_timeout_returns_negative, i8042_demux_ensure_init, test_ibf_timeout_returns_negative, NULL);
+HOST_CASE(i8042_demux, test_obf_timeout_no_command_byte_writeback, i8042_demux_ensure_init, test_obf_timeout_no_command_byte_writeback, NULL);
+HOST_CASE(i8042_demux, test_write_controller_cmd_sequence, i8042_demux_ensure_init, test_write_controller_cmd_sequence, NULL);
+HOST_CASE(i8042_demux, test_write_command_byte_sequence, i8042_demux_ensure_init, test_write_command_byte_sequence, NULL);
+HOST_CASE(i8042_demux, test_write_aux_byte_sequence, i8042_demux_ensure_init, test_write_aux_byte_sequence, NULL);
+HOST_CASE(i8042_demux, test_zero_freq_fails_transactions, i8042_demux_ensure_init, test_zero_freq_fails_transactions, NULL);
+HOST_CASE(i8042_demux, test_kbd_aux_interleave_no_tty_pollution, i8042_demux_ensure_init, test_kbd_aux_interleave_no_tty_pollution, NULL);
+HOST_CASE(i8042_demux, test_keyboard_poll_without_tty_drains_aux, i8042_demux_ensure_init, test_keyboard_poll_without_tty_drains_aux, NULL);
+HOST_CASE(i8042_demux, test_normal_ring_drops_a_frame_it_cannot_hold_whole, i8042_demux_ensure_init, test_normal_ring_drops_a_frame_it_cannot_hold_whole, NULL);
+HOST_CASE(i8042_demux, test_kbd_wake_before_gs_installed, i8042_demux_ensure_init, test_kbd_wake_before_gs_installed, NULL);
+HOST_CASE(i8042_demux, test_keyboard_init_fails_on_controller_timeout, i8042_demux_ensure_init, test_keyboard_init_fails_on_controller_timeout, NULL);
+HOST_CASE(i8042_demux, test_keyboard_init_fails_on_register_irq, i8042_demux_ensure_init, test_keyboard_init_fails_on_register_irq, NULL);
+HOST_CASE(i8042_demux, test_keyboard_init_success, i8042_demux_ensure_init, test_keyboard_init_success, NULL);
+HOST_CASE(i8042_demux, test_keyboard_init_fails_still_allows_usb_input, i8042_demux_ensure_init, test_keyboard_init_fails_still_allows_usb_input, NULL);
+
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

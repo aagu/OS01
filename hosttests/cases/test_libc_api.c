@@ -978,18 +978,12 @@ static void api_production_objects(void)
     assert_eq(0, os01_memcmp("ab", "ab", 2));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(api_header_self_contained),
-    TEST_ENTRY(api_two_translation_units),
-    TEST_ENTRY(api_cpp_linkage),
-    TEST_ENTRY(api_regex_stub_baseline),
-    TEST_ENTRY(api_stdio_namespace_clean),
-    TEST_ENTRY(api_standard_header_two_tu),
-    TEST_ENTRY(api_production_objects),
-TEST_LIST_END
+HOST_CASE(libc_api, api_header_self_contained, NULL, api_header_self_contained, NULL);
+HOST_CASE(libc_api, api_two_translation_units, NULL, api_two_translation_units, NULL);
+HOST_CASE(libc_api, api_cpp_linkage, NULL, api_cpp_linkage, NULL);
+HOST_CASE(libc_api, api_regex_stub_baseline, NULL, api_regex_stub_baseline, NULL);
+HOST_CASE(libc_api, api_stdio_namespace_clean, NULL, api_stdio_namespace_clean, NULL);
+HOST_CASE(libc_api, api_standard_header_two_tu, NULL, api_standard_header_two_tu, NULL);
+HOST_CASE(libc_api, api_production_objects, NULL, api_production_objects, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

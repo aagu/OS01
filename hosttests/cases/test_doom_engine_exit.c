@@ -306,14 +306,8 @@ static void patched_i_system_object_has_no_system_dependency(void)
     assert_eq(0, refs);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(quit_calls_handlers_then_exit),
-    TEST_ENTRY(error_without_zenity),
-    TEST_ENTRY(patched_i_system_object_has_no_system_dependency),
-TEST_LIST_END
+HOST_CASE(doom_engine_exit, quit_calls_handlers_then_exit, NULL, quit_calls_handlers_then_exit, NULL);
+HOST_CASE(doom_engine_exit, error_without_zenity, NULL, error_without_zenity, NULL);
+HOST_CASE(doom_engine_exit, patched_i_system_object_has_no_system_dependency, NULL, patched_i_system_object_has_no_system_dependency, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

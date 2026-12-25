@@ -592,34 +592,28 @@ TEST_FUNC(test_scandir_allocation_failure_frees_everything)
 
 #endif /* HAVE_DIR_NEW_API */
 
-TEST_LIST_BEGIN
-TEST_ENTRY(test_opendir_regular_file_is_enotdir),
-TEST_ENTRY(test_opendir_lists_entries),
-TEST_ENTRY(test_readdir_eof_keeps_errno),
-TEST_ENTRY(test_readdir_error_sets_errno),
+HOST_CASE(libc_dir, test_opendir_regular_file_is_enotdir, NULL, test_opendir_regular_file_is_enotdir, NULL);
+HOST_CASE(libc_dir, test_opendir_lists_entries, NULL, test_opendir_lists_entries, NULL);
+HOST_CASE(libc_dir, test_readdir_eof_keeps_errno, NULL, test_readdir_eof_keeps_errno, NULL);
+HOST_CASE(libc_dir, test_readdir_error_sets_errno, NULL, test_readdir_error_sets_errno, NULL);
 #if HAVE_BAD_RECORD_CASES
-TEST_ENTRY(test_readdir_bad_record_length_is_eio),
-TEST_ENTRY(test_readdir_short_record_is_eio),
-TEST_ENTRY(test_readdir_unterminated_name_is_eio),
+HOST_CASE(libc_dir, test_readdir_bad_record_length_is_eio, NULL, test_readdir_bad_record_length_is_eio, NULL);
+HOST_CASE(libc_dir, test_readdir_short_record_is_eio, NULL, test_readdir_short_record_is_eio, NULL);
+HOST_CASE(libc_dir, test_readdir_unterminated_name_is_eio, NULL, test_readdir_unterminated_name_is_eio, NULL);
 #endif
-TEST_ENTRY(test_readdir_copies_kernel_d_off),
+HOST_CASE(libc_dir, test_readdir_copies_kernel_d_off, NULL, test_readdir_copies_kernel_d_off, NULL);
 #if HAVE_DIR_NEW_API
-TEST_ENTRY(test_dirfd_returns_the_descriptor),
-TEST_ENTRY(test_fdopendir_success_closes_the_descriptor),
-TEST_ENTRY(test_fdopendir_failure_keeps_the_descriptor),
-TEST_ENTRY(test_scandir_uses_the_filter),
-TEST_ENTRY(test_scandir_null_comparator_keeps_the_kernel_order),
-TEST_ENTRY(test_scandir_alphasort_orders_by_name),
-TEST_ENTRY(test_scandir_directory_with_only_the_dot_entries),
-TEST_ENTRY(test_scandir_filter_rejecting_everything_is_empty),
-TEST_ENTRY(test_scandir_entries_are_independent_copies),
-TEST_ENTRY(test_scandir_failure_leaves_the_caller_pointer_untouched),
-TEST_ENTRY(test_scandir_allocation_failure_frees_everything),
+HOST_CASE(libc_dir, test_dirfd_returns_the_descriptor, NULL, test_dirfd_returns_the_descriptor, NULL);
+HOST_CASE(libc_dir, test_fdopendir_success_closes_the_descriptor, NULL, test_fdopendir_success_closes_the_descriptor, NULL);
+HOST_CASE(libc_dir, test_fdopendir_failure_keeps_the_descriptor, NULL, test_fdopendir_failure_keeps_the_descriptor, NULL);
+HOST_CASE(libc_dir, test_scandir_uses_the_filter, NULL, test_scandir_uses_the_filter, NULL);
+HOST_CASE(libc_dir, test_scandir_null_comparator_keeps_the_kernel_order, NULL, test_scandir_null_comparator_keeps_the_kernel_order, NULL);
+HOST_CASE(libc_dir, test_scandir_alphasort_orders_by_name, NULL, test_scandir_alphasort_orders_by_name, NULL);
+HOST_CASE(libc_dir, test_scandir_directory_with_only_the_dot_entries, NULL, test_scandir_directory_with_only_the_dot_entries, NULL);
+HOST_CASE(libc_dir, test_scandir_filter_rejecting_everything_is_empty, NULL, test_scandir_filter_rejecting_everything_is_empty, NULL);
+HOST_CASE(libc_dir, test_scandir_entries_are_independent_copies, NULL, test_scandir_entries_are_independent_copies, NULL);
+HOST_CASE(libc_dir, test_scandir_failure_leaves_the_caller_pointer_untouched, NULL, test_scandir_failure_leaves_the_caller_pointer_untouched, NULL);
+HOST_CASE(libc_dir, test_scandir_allocation_failure_frees_everything, NULL, test_scandir_allocation_failure_frees_everything, NULL);
 #endif
-TEST_LIST_END
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

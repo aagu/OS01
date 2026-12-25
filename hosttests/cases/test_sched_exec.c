@@ -468,22 +468,14 @@ static void test_sched_exec_resets_caught_signals_preserves_sig_ign(void)
 
 void sched_exec_drain_siblings(task_t *leader) { (void)leader; }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_mm_refcount_irq_enabled_entry),
-    TEST_ENTRY(test_mm_refcount_irq_disabled_entry),
-    TEST_ENTRY(test_mm_put_null_and_private_default_free),
-    TEST_ENTRY(test_sched_exec_success_and_reader_pin),
-    TEST_ENTRY(test_sched_exec_no_reader_initial_and_exit_coexist),
-    TEST_ENTRY(test_sched_exec_errors_preserve_state),
-    TEST_ENTRY(test_sched_exec_comm_truncation_and_empty_basename),
-    TEST_ENTRY(test_task_mm_get_by_pid_edge_cases),
-    TEST_ENTRY(test_sched_exec_resets_caught_signals_preserves_sig_ign),
-TEST_LIST_END
+HOST_CASE(sched_exec, test_mm_refcount_irq_enabled_entry, NULL, test_mm_refcount_irq_enabled_entry, NULL);
+HOST_CASE(sched_exec, test_mm_refcount_irq_disabled_entry, NULL, test_mm_refcount_irq_disabled_entry, NULL);
+HOST_CASE(sched_exec, test_mm_put_null_and_private_default_free, NULL, test_mm_put_null_and_private_default_free, NULL);
+HOST_CASE(sched_exec, test_sched_exec_success_and_reader_pin, NULL, test_sched_exec_success_and_reader_pin, NULL);
+HOST_CASE(sched_exec, test_sched_exec_no_reader_initial_and_exit_coexist, NULL, test_sched_exec_no_reader_initial_and_exit_coexist, NULL);
+HOST_CASE(sched_exec, test_sched_exec_errors_preserve_state, NULL, test_sched_exec_errors_preserve_state, NULL);
+HOST_CASE(sched_exec, test_sched_exec_comm_truncation_and_empty_basename, NULL, test_sched_exec_comm_truncation_and_empty_basename, NULL);
+HOST_CASE(sched_exec, test_task_mm_get_by_pid_edge_cases, NULL, test_task_mm_get_by_pid_edge_cases, NULL);
+HOST_CASE(sched_exec, test_sched_exec_resets_caught_signals_preserves_sig_ign, NULL, test_sched_exec_resets_caught_signals_preserves_sig_ign, NULL);
 
-int main(void)
-{
-    TEST_SUITE("sched_exec");
-    RUN_ALL_TESTS();
-    TEST_RESULTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -477,15 +477,8 @@ TEST_FUNC(test_rp1_eth_devres_unbind_and_quarantine)
     device_put(d);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_non_rpi5_and_prepare_failures),
-    TEST_ENTRY(test_prepare_udm_bind_and_irq_dma_adapters),
-    TEST_ENTRY(test_rp1_eth_devres_unbind_and_quarantine),
-TEST_LIST_END
+HOST_CASE(aarch64_rp1_eth, test_non_rpi5_and_prepare_failures, NULL, test_non_rpi5_and_prepare_failures, NULL);
+HOST_CASE(aarch64_rp1_eth, test_prepare_udm_bind_and_irq_dma_adapters, NULL, test_prepare_udm_bind_and_irq_dma_adapters, NULL);
+HOST_CASE(aarch64_rp1_eth, test_rp1_eth_devres_unbind_and_quarantine, NULL, test_rp1_eth_devres_unbind_and_quarantine, NULL);
 
-int main(void)
-{
-    TEST_SUITE("AArch64 RP1 Ethernet platform glue");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

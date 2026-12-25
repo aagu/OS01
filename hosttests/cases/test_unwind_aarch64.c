@@ -210,15 +210,8 @@ TEST_FUNC(test_a64_stack_ownership_boot_and_task)
     assert_false(aarch64_unwind_resolve_stack((uintptr_t)&percpu_data[0], expected_low - 8, &low, &high));
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_a64_fixup_accepts_valid_read_aborts),
-    TEST_ENTRY(test_a64_fixup_rejects_invalid_aborts),
-    TEST_ENTRY(test_a64_stack_ownership_boot_and_task),
-TEST_LIST_END
+HOST_CASE(unwind_aarch64, test_a64_fixup_accepts_valid_read_aborts, NULL, test_a64_fixup_accepts_valid_read_aborts, NULL);
+HOST_CASE(unwind_aarch64, test_a64_fixup_rejects_invalid_aborts, NULL, test_a64_fixup_rejects_invalid_aborts, NULL);
+HOST_CASE(unwind_aarch64, test_a64_stack_ownership_boot_and_task, NULL, test_a64_stack_ownership_boot_and_task, NULL);
 
-int main(void)
-{
-    TEST_SUITE("unwind-aarch64");
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

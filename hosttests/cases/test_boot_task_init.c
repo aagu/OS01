@@ -357,15 +357,9 @@ static void test_task_init_success_path(void)
     assert_eq(EV_THERMAL, recorded_events[6]);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-3 test_boot_task_init");
+HOST_CASE(boot_task_init, test_task_init_stdio_failure, NULL, test_task_init_stdio_failure, NULL);
+HOST_CASE(boot_task_init, test_task_init_spawn_negative_failure, NULL, test_task_init_spawn_negative_failure, NULL);
+HOST_CASE(boot_task_init, test_task_init_register_failure, NULL, test_task_init_register_failure, NULL);
+HOST_CASE(boot_task_init, test_task_init_success_path, NULL, test_task_init_success_path, NULL);
 
-    test_task_init_stdio_failure();
-    test_task_init_spawn_negative_failure();
-    test_task_init_register_failure();
-    test_task_init_success_path();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

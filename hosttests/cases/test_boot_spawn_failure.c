@@ -260,13 +260,7 @@ static void test_spawn_files_dup_failure(void)
     assert_eq(1, vfs_node_put_calls);
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-3 test_boot_spawn_failure");
+HOST_CASE(boot_spawn_failure, test_spawn_bootstrap_active_rejection, NULL, test_spawn_bootstrap_active_rejection, NULL);
+HOST_CASE(boot_spawn_failure, test_spawn_files_dup_failure, NULL, test_spawn_files_dup_failure, NULL);
 
-    test_spawn_bootstrap_active_rejection();
-    test_spawn_files_dup_failure();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

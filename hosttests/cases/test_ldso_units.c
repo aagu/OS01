@@ -472,28 +472,23 @@ TEST_FUNC(ldso_reloc_target_outside_writable_rejected)
     assert_eq(98, rc);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(load_page_window_rejects_wrap),
-    TEST_ENTRY(load_page_window_normal_shape),
-    TEST_ENTRY(content_page_window_rejects_wrap),
-    TEST_ENTRY(target_check_accepts_bss_tail),
-    TEST_ENTRY(jmprel_rejects_relative_before_branches),
-    TEST_ENTRY(dyn_file_range_rejects_past_eof),
-    TEST_ENTRY(dyn_file_range_rejects_offset_mismatch),
-    TEST_ENTRY(dyn_file_range_requires_readable_covering_load),
-    TEST_ENTRY(plan_rx_no_memset_no_anon),
-    TEST_ENTRY(plan_bss_same_page_no_anon),
-    TEST_ENTRY(plan_bss_cross_page_anon_tail),
-    TEST_ENTRY(plan_pure_bss_all_anon),
-    TEST_ENTRY(plan_overlap_on_full_memory_windows),
-    TEST_ENTRY(plan_records_holes_between_segments),
-    TEST_ENTRY(ldso_shn_abs_lookup_no_bias),
-    TEST_ENTRY(ldso_global_lookup_uses_definer_bias),
-    TEST_ENTRY(ldso_shn_abs_glob_dat_writes_abs_value),
-    TEST_ENTRY(ldso_reloc_target_outside_writable_rejected),
-TEST_LIST_END
+HOST_CASE(ldso_units, load_page_window_rejects_wrap, NULL, load_page_window_rejects_wrap, NULL);
+HOST_CASE(ldso_units, load_page_window_normal_shape, NULL, load_page_window_normal_shape, NULL);
+HOST_CASE(ldso_units, content_page_window_rejects_wrap, NULL, content_page_window_rejects_wrap, NULL);
+HOST_CASE(ldso_units, target_check_accepts_bss_tail, NULL, target_check_accepts_bss_tail, NULL);
+HOST_CASE(ldso_units, jmprel_rejects_relative_before_branches, NULL, jmprel_rejects_relative_before_branches, NULL);
+HOST_CASE(ldso_units, dyn_file_range_rejects_past_eof, NULL, dyn_file_range_rejects_past_eof, NULL);
+HOST_CASE(ldso_units, dyn_file_range_rejects_offset_mismatch, NULL, dyn_file_range_rejects_offset_mismatch, NULL);
+HOST_CASE(ldso_units, dyn_file_range_requires_readable_covering_load, NULL, dyn_file_range_requires_readable_covering_load, NULL);
+HOST_CASE(ldso_units, plan_rx_no_memset_no_anon, NULL, plan_rx_no_memset_no_anon, NULL);
+HOST_CASE(ldso_units, plan_bss_same_page_no_anon, NULL, plan_bss_same_page_no_anon, NULL);
+HOST_CASE(ldso_units, plan_bss_cross_page_anon_tail, NULL, plan_bss_cross_page_anon_tail, NULL);
+HOST_CASE(ldso_units, plan_pure_bss_all_anon, NULL, plan_pure_bss_all_anon, NULL);
+HOST_CASE(ldso_units, plan_overlap_on_full_memory_windows, NULL, plan_overlap_on_full_memory_windows, NULL);
+HOST_CASE(ldso_units, plan_records_holes_between_segments, NULL, plan_records_holes_between_segments, NULL);
+HOST_CASE(ldso_units, ldso_shn_abs_lookup_no_bias, NULL, ldso_shn_abs_lookup_no_bias, NULL);
+HOST_CASE(ldso_units, ldso_global_lookup_uses_definer_bias, NULL, ldso_global_lookup_uses_definer_bias, NULL);
+HOST_CASE(ldso_units, ldso_shn_abs_glob_dat_writes_abs_value, NULL, ldso_shn_abs_glob_dat_writes_abs_value, NULL);
+HOST_CASE(ldso_units, ldso_reloc_target_outside_writable_rejected, NULL, ldso_reloc_target_outside_writable_rejected, NULL);
 
-int main(void) {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

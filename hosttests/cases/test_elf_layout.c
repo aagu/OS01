@@ -613,45 +613,40 @@ TEST_FUNC(test_invalid_zero_length_only_image) {
 
 /* ── Test registration ───────────────────────────────────── */
 
-TEST_LIST_BEGIN
     /* valid */
-    TEST_ENTRY(test_valid_single_ptload),
-    TEST_ENTRY(test_valid_text_plus_data),
-    TEST_ENTRY(test_valid_bss_only_segment),
-    TEST_ENTRY(test_valid_adjacent_byte_ranges_one_page),
-    TEST_ENTRY(test_valid_heap_base_aligned_when_elf_end_misaligned),
-    TEST_ENTRY(test_valid_pt_null_skipped),
-    TEST_ENTRY(test_valid_elf_end_exactly_heap_limit),
+HOST_CASE(elf_layout, test_valid_single_ptload, NULL, test_valid_single_ptload, NULL);
+HOST_CASE(elf_layout, test_valid_text_plus_data, NULL, test_valid_text_plus_data, NULL);
+HOST_CASE(elf_layout, test_valid_bss_only_segment, NULL, test_valid_bss_only_segment, NULL);
+HOST_CASE(elf_layout, test_valid_adjacent_byte_ranges_one_page, NULL, test_valid_adjacent_byte_ranges_one_page, NULL);
+HOST_CASE(elf_layout, test_valid_heap_base_aligned_when_elf_end_misaligned, NULL, test_valid_heap_base_aligned_when_elf_end_misaligned, NULL);
+HOST_CASE(elf_layout, test_valid_pt_null_skipped, NULL, test_valid_pt_null_skipped, NULL);
+HOST_CASE(elf_layout, test_valid_elf_end_exactly_heap_limit, NULL, test_valid_elf_end_exactly_heap_limit, NULL);
     /* invalid: format/header */
-    TEST_ENTRY(test_invalid_bad_magic),
-    TEST_ENTRY(test_invalid_wrong_class_elf32),
-    TEST_ENTRY(test_invalid_big_endian),
-    TEST_ENTRY(test_invalid_wrong_machine),
-    TEST_ENTRY(test_invalid_not_et_exec),
-    TEST_ENTRY(test_invalid_no_pt_load),
-    TEST_ENTRY(test_invalid_wrong_phentsize),
-    TEST_ENTRY(test_invalid_header_overflow_phoff_past_file),
-    TEST_ENTRY(test_invalid_truncated_phdr_table),
-    TEST_ENTRY(test_invalid_filesz_gt_memsz),
-    TEST_ENTRY(test_invalid_file_range_overflow),
-    TEST_ENTRY(test_invalid_virtual_range_overflow),
-    TEST_ENTRY(test_invalid_align_overflow_heap_base),
+HOST_CASE(elf_layout, test_invalid_bad_magic, NULL, test_invalid_bad_magic, NULL);
+HOST_CASE(elf_layout, test_invalid_wrong_class_elf32, NULL, test_invalid_wrong_class_elf32, NULL);
+HOST_CASE(elf_layout, test_invalid_big_endian, NULL, test_invalid_big_endian, NULL);
+HOST_CASE(elf_layout, test_invalid_wrong_machine, NULL, test_invalid_wrong_machine, NULL);
+HOST_CASE(elf_layout, test_invalid_not_et_exec, NULL, test_invalid_not_et_exec, NULL);
+HOST_CASE(elf_layout, test_invalid_no_pt_load, NULL, test_invalid_no_pt_load, NULL);
+HOST_CASE(elf_layout, test_invalid_wrong_phentsize, NULL, test_invalid_wrong_phentsize, NULL);
+HOST_CASE(elf_layout, test_invalid_header_overflow_phoff_past_file, NULL, test_invalid_header_overflow_phoff_past_file, NULL);
+HOST_CASE(elf_layout, test_invalid_truncated_phdr_table, NULL, test_invalid_truncated_phdr_table, NULL);
+HOST_CASE(elf_layout, test_invalid_filesz_gt_memsz, NULL, test_invalid_filesz_gt_memsz, NULL);
+HOST_CASE(elf_layout, test_invalid_file_range_overflow, NULL, test_invalid_file_range_overflow, NULL);
+HOST_CASE(elf_layout, test_invalid_virtual_range_overflow, NULL, test_invalid_virtual_range_overflow, NULL);
+HOST_CASE(elf_layout, test_invalid_align_overflow_heap_base, NULL, test_invalid_align_overflow_heap_base, NULL);
     /* invalid: address range */
-    TEST_ENTRY(test_invalid_vaddr_below_user_code),
-    TEST_ENTRY(test_invalid_segment_end_above_heap_limit),
-    TEST_ENTRY(test_invalid_heap_base_above_heap_limit),
-    TEST_ENTRY(test_invalid_overlapping_byte_ranges),
-    TEST_ENTRY(test_invalid_overlapping_file_and_bss),
+HOST_CASE(elf_layout, test_invalid_vaddr_below_user_code, NULL, test_invalid_vaddr_below_user_code, NULL);
+HOST_CASE(elf_layout, test_invalid_segment_end_above_heap_limit, NULL, test_invalid_segment_end_above_heap_limit, NULL);
+HOST_CASE(elf_layout, test_invalid_heap_base_above_heap_limit, NULL, test_invalid_heap_base_above_heap_limit, NULL);
+HOST_CASE(elf_layout, test_invalid_overlapping_byte_ranges, NULL, test_invalid_overlapping_byte_ranges, NULL);
+HOST_CASE(elf_layout, test_invalid_overlapping_file_and_bss, NULL, test_invalid_overlapping_file_and_bss, NULL);
     /* invalid: entry point */
-    TEST_ENTRY(test_invalid_entry_outside_executable_ptload),
-    TEST_ENTRY(test_invalid_entry_above_executable_range),
+HOST_CASE(elf_layout, test_invalid_entry_outside_executable_ptload, NULL, test_invalid_entry_outside_executable_ptload, NULL);
+HOST_CASE(elf_layout, test_invalid_entry_above_executable_range, NULL, test_invalid_entry_above_executable_range, NULL);
     /* invalid: zero-length */
-    TEST_ENTRY(test_invalid_too_many_pt_loads),
-    TEST_ENTRY(test_invalid_zero_sized_ptload),
-    TEST_ENTRY(test_invalid_zero_length_only_image),
-TEST_LIST_END
+HOST_CASE(elf_layout, test_invalid_too_many_pt_loads, NULL, test_invalid_too_many_pt_loads, NULL);
+HOST_CASE(elf_layout, test_invalid_zero_sized_ptload, NULL, test_invalid_zero_sized_ptload, NULL);
+HOST_CASE(elf_layout, test_invalid_zero_length_only_image, NULL, test_invalid_zero_length_only_image, NULL);
 
-int main(void) {
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

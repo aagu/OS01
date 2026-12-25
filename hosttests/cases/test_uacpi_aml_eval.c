@@ -558,12 +558,7 @@ static void test_uacpi_full_aml_s5_and_prt(void)
     uacpi_state_reset();
 }
 
-int main(void)
-{
-    test_pci_cfg_rmw_bounds_and_width();
-    test_uacpi_full_aml_s5_and_prt();
+HOST_CASE(uacpi_aml_eval, test_pci_cfg_rmw_bounds_and_width, NULL, test_pci_cfg_rmw_bounds_and_width, NULL);
+HOST_CASE(uacpi_aml_eval, test_uacpi_full_aml_s5_and_prt, NULL, test_uacpi_full_aml_s5_and_prt, NULL);
 
-    printf("test_uacpi_aml_eval: %d total, %d passed, %d failed\n",
-           __test_stats.total, __test_stats.passed, __test_stats.failed);
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

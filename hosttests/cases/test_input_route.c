@@ -1405,52 +1405,39 @@ static void test_dual_owners(void)
     assert_eq(0, mev.wheel);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_usb_batch_ps2_partial),
-    TEST_ENTRY(test_dual_owners),
-    TEST_ENTRY(test_bind_isolates_held_modifiers_until_fresh_press),
-    TEST_ENTRY(test_isolated_modifier_cannot_resurrect_its_other_side),
-    TEST_ENTRY(test_partial_sequence_across_bind_and_revoke_stays_isolated),
-    TEST_ENTRY(test_keyboard_only_replacement_preserves_mouse_quarantine),
-    TEST_ENTRY(test_bind_wakes_normal_pollers),
-    TEST_ENTRY(test_revoke_isolates_held_input),
-    TEST_ENTRY(test_cross_epoch_modifier_never_reaches_normal_snapshot),
-    TEST_ENTRY(test_left_right_modifiers_are_independent),
-    TEST_ENTRY(test_bind_discards_only_leased_normal_backlog),
-    TEST_ENTRY(test_normal_path_before_bind),
-    TEST_ENTRY(test_lease_owner_reads_others_busy),
-    TEST_ENTRY(test_empty_active_queue_is_eagain),
-    TEST_ENTRY(test_dup_revokes_only_on_final_close),
-    TEST_ENTRY(test_close_any_bound_file_revokes_lease),
-    TEST_ENTRY(test_recycled_address_does_not_release_new_lease),
-    TEST_ENTRY(test_keyboard_active_queue_overflow),
-    TEST_ENTRY(test_mouse_active_queue_overflow),
-    TEST_ENTRY(test_active_queue_survives_drain_and_refill),
-    TEST_ENTRY(test_boundary_sequences_never_publish_half),
-    TEST_ENTRY(test_cross_epoch_make_is_isolated_until_break),
-    TEST_ENTRY(test_cross_epoch_make_reports_desync),
-    TEST_ENTRY(test_rebind_restores_keyboard_reads),
-    TEST_ENTRY(test_bind_with_held_key_produces_no_new_down),
-    TEST_ENTRY(test_caps_typematic_does_not_flip),
-    TEST_ENTRY(test_mouse_button_isolation_keeps_movement),
-    TEST_ENTRY(test_revoke_resets_the_transient_modifier_state),
-    TEST_ENTRY(test_release_unlinks_the_file_under_the_route_lock),
-    TEST_ENTRY(test_overflow_warning_is_rate_limited_but_not_silent),
-    TEST_ENTRY(test_lock_order_is_route_then_normal_queue),
-    TEST_ENTRY(test_no_lost_wakeup_at_register_boundary),
-    TEST_ENTRY(test_unbind_generation_rules),
-    TEST_ENTRY(test_revoked_lease_reports_the_reason),
-TEST_LIST_END
+HOST_CASE(input_route, test_usb_batch_ps2_partial, NULL, test_usb_batch_ps2_partial, NULL);
+HOST_CASE(input_route, test_dual_owners, NULL, test_dual_owners, NULL);
+HOST_CASE(input_route, test_bind_isolates_held_modifiers_until_fresh_press, NULL, test_bind_isolates_held_modifiers_until_fresh_press, NULL);
+HOST_CASE(input_route, test_isolated_modifier_cannot_resurrect_its_other_side, NULL, test_isolated_modifier_cannot_resurrect_its_other_side, NULL);
+HOST_CASE(input_route, test_partial_sequence_across_bind_and_revoke_stays_isolated, NULL, test_partial_sequence_across_bind_and_revoke_stays_isolated, NULL);
+HOST_CASE(input_route, test_keyboard_only_replacement_preserves_mouse_quarantine, NULL, test_keyboard_only_replacement_preserves_mouse_quarantine, NULL);
+HOST_CASE(input_route, test_bind_wakes_normal_pollers, NULL, test_bind_wakes_normal_pollers, NULL);
+HOST_CASE(input_route, test_revoke_isolates_held_input, NULL, test_revoke_isolates_held_input, NULL);
+HOST_CASE(input_route, test_cross_epoch_modifier_never_reaches_normal_snapshot, NULL, test_cross_epoch_modifier_never_reaches_normal_snapshot, NULL);
+HOST_CASE(input_route, test_left_right_modifiers_are_independent, NULL, test_left_right_modifiers_are_independent, NULL);
+HOST_CASE(input_route, test_bind_discards_only_leased_normal_backlog, NULL, test_bind_discards_only_leased_normal_backlog, NULL);
+HOST_CASE(input_route, test_normal_path_before_bind, NULL, test_normal_path_before_bind, NULL);
+HOST_CASE(input_route, test_lease_owner_reads_others_busy, NULL, test_lease_owner_reads_others_busy, NULL);
+HOST_CASE(input_route, test_empty_active_queue_is_eagain, NULL, test_empty_active_queue_is_eagain, NULL);
+HOST_CASE(input_route, test_dup_revokes_only_on_final_close, NULL, test_dup_revokes_only_on_final_close, NULL);
+HOST_CASE(input_route, test_close_any_bound_file_revokes_lease, NULL, test_close_any_bound_file_revokes_lease, NULL);
+HOST_CASE(input_route, test_recycled_address_does_not_release_new_lease, NULL, test_recycled_address_does_not_release_new_lease, NULL);
+HOST_CASE(input_route, test_keyboard_active_queue_overflow, NULL, test_keyboard_active_queue_overflow, NULL);
+HOST_CASE(input_route, test_mouse_active_queue_overflow, NULL, test_mouse_active_queue_overflow, NULL);
+HOST_CASE(input_route, test_active_queue_survives_drain_and_refill, NULL, test_active_queue_survives_drain_and_refill, NULL);
+HOST_CASE(input_route, test_boundary_sequences_never_publish_half, NULL, test_boundary_sequences_never_publish_half, NULL);
+HOST_CASE(input_route, test_cross_epoch_make_is_isolated_until_break, NULL, test_cross_epoch_make_is_isolated_until_break, NULL);
+HOST_CASE(input_route, test_cross_epoch_make_reports_desync, NULL, test_cross_epoch_make_reports_desync, NULL);
+HOST_CASE(input_route, test_rebind_restores_keyboard_reads, NULL, test_rebind_restores_keyboard_reads, NULL);
+HOST_CASE(input_route, test_bind_with_held_key_produces_no_new_down, NULL, test_bind_with_held_key_produces_no_new_down, NULL);
+HOST_CASE(input_route, test_caps_typematic_does_not_flip, NULL, test_caps_typematic_does_not_flip, NULL);
+HOST_CASE(input_route, test_mouse_button_isolation_keeps_movement, NULL, test_mouse_button_isolation_keeps_movement, NULL);
+HOST_CASE(input_route, test_revoke_resets_the_transient_modifier_state, NULL, test_revoke_resets_the_transient_modifier_state, NULL);
+HOST_CASE(input_route, test_release_unlinks_the_file_under_the_route_lock, NULL, test_release_unlinks_the_file_under_the_route_lock, NULL);
+HOST_CASE(input_route, test_overflow_warning_is_rate_limited_but_not_silent, NULL, test_overflow_warning_is_rate_limited_but_not_silent, NULL);
+HOST_CASE(input_route, test_lock_order_is_route_then_normal_queue, NULL, test_lock_order_is_route_then_normal_queue, NULL);
+HOST_CASE(input_route, test_no_lost_wakeup_at_register_boundary, NULL, test_no_lost_wakeup_at_register_boundary, NULL);
+HOST_CASE(input_route, test_unbind_generation_rules, NULL, test_unbind_generation_rules, NULL);
+HOST_CASE(input_route, test_revoked_lease_reports_the_reason, NULL, test_revoked_lease_reports_the_reason, NULL);
 
-int main(void)
-{
-    printf("=== Test Runner ===\n");
-    for (int i = 0; i < __test_table_size; i++) {
-        printf("\n--- %s ---\n", __test_table[i].name);
-        __test_table[i].fn();
-    }
-
-    int failed = __test_stats.failed;
-    TEST_RESULTS();
-    return failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

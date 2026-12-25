@@ -513,19 +513,13 @@ TEST_FUNC(test_invalidate_skips_init_mm_and_unlocks_task_list)
     teardown_fixture();
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_fault_stale_candidate_retry),
-    TEST_ENTRY(test_invalidate_waits_for_fault_install_concurrent),
-    TEST_ENTRY(test_empty_scan_still_shoots_down),
-    TEST_ENTRY(test_shared_uaccess_keeps_committed_prefix),
-    TEST_ENTRY(test_invalidate_skips_init_mm_and_unlocks_task_list),
-TEST_LIST_END
+HOST_CASE(x86_backing_residency, test_fault_stale_candidate_retry, NULL, test_fault_stale_candidate_retry, NULL);
+HOST_CASE(x86_backing_residency, test_invalidate_waits_for_fault_install_concurrent, NULL, test_invalidate_waits_for_fault_install_concurrent, NULL);
+HOST_CASE(x86_backing_residency, test_empty_scan_still_shoots_down, NULL, test_empty_scan_still_shoots_down, NULL);
+HOST_CASE(x86_backing_residency, test_shared_uaccess_keeps_committed_prefix, NULL, test_shared_uaccess_keeps_committed_prefix, NULL);
+HOST_CASE(x86_backing_residency, test_invalidate_skips_init_mm_and_unlocks_task_list, NULL, test_invalidate_skips_init_mm_and_unlocks_task_list, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
 
 __attribute__((weak)) int tmpfs_memfd_get_seals(vfs_node_t *node, uint32_t *out_seals)
 {

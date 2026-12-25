@@ -749,44 +749,38 @@ TEST_FUNC(test_remove_rmdir_failure)
     assert_eq(1, path_rt_exists("/cwd/dir"));
 }
 
-TEST_LIST_BEGIN
-TEST_ENTRY(test_realpath_relative_uses_cwd),
-TEST_ENTRY(test_realpath_absolute_and_root),
-TEST_ENTRY(test_realpath_normalizes_slashes_and_dots),
-TEST_ENTRY(test_realpath_dotdot_pops),
-TEST_ENTRY(test_realpath_relative_symlink),
-TEST_ENTRY(test_realpath_absolute_symlink),
-TEST_ENTRY(test_realpath_dangling_symlink),
-TEST_ENTRY(test_realpath_trailing_slash_requires_directory),
-TEST_ENTRY(test_realpath_missing_component),
-TEST_ENTRY(test_realpath_symlink_budget_40_41),
-TEST_ENTRY(test_realpath_path_too_long),
-TEST_ENTRY(test_realpath_resolved_null_is_caller_owned),
-TEST_ENTRY(test_realpath_dotdot_applies_to_the_resolved_path),
-TEST_ENTRY(test_realpath_success_is_not_open_success),
+HOST_CASE(libc_path, test_realpath_relative_uses_cwd, NULL, test_realpath_relative_uses_cwd, NULL);
+HOST_CASE(libc_path, test_realpath_absolute_and_root, NULL, test_realpath_absolute_and_root, NULL);
+HOST_CASE(libc_path, test_realpath_normalizes_slashes_and_dots, NULL, test_realpath_normalizes_slashes_and_dots, NULL);
+HOST_CASE(libc_path, test_realpath_dotdot_pops, NULL, test_realpath_dotdot_pops, NULL);
+HOST_CASE(libc_path, test_realpath_relative_symlink, NULL, test_realpath_relative_symlink, NULL);
+HOST_CASE(libc_path, test_realpath_absolute_symlink, NULL, test_realpath_absolute_symlink, NULL);
+HOST_CASE(libc_path, test_realpath_dangling_symlink, NULL, test_realpath_dangling_symlink, NULL);
+HOST_CASE(libc_path, test_realpath_trailing_slash_requires_directory, NULL, test_realpath_trailing_slash_requires_directory, NULL);
+HOST_CASE(libc_path, test_realpath_missing_component, NULL, test_realpath_missing_component, NULL);
+HOST_CASE(libc_path, test_realpath_symlink_budget_40_41, NULL, test_realpath_symlink_budget_40_41, NULL);
+HOST_CASE(libc_path, test_realpath_path_too_long, NULL, test_realpath_path_too_long, NULL);
+HOST_CASE(libc_path, test_realpath_resolved_null_is_caller_owned, NULL, test_realpath_resolved_null_is_caller_owned, NULL);
+HOST_CASE(libc_path, test_realpath_dotdot_applies_to_the_resolved_path, NULL, test_realpath_dotdot_applies_to_the_resolved_path, NULL);
+HOST_CASE(libc_path, test_realpath_success_is_not_open_success, NULL, test_realpath_success_is_not_open_success, NULL);
 #if HAVE_EXECL
-TEST_ENTRY(test_execl_builds_argv),
-TEST_ENTRY(test_execlp_searches_path),
-TEST_ENTRY(test_execvp_empty_path_segment_is_cwd),
-TEST_ENTRY(test_execvp_eacces_beats_enoent),
-TEST_ENTRY(test_execvp_enoexec_uses_bin_sh),
-TEST_ENTRY(test_execvp_empty_path_searches_the_current_directory),
-TEST_ENTRY(test_execvp_unset_path_uses_the_default_path),
-TEST_ENTRY(test_execvp_enoexec_runs_the_script_the_search_found),
-TEST_ENTRY(test_execle_passes_explicit_envp),
-TEST_ENTRY(test_execvp_name_with_slash_skips_path),
+HOST_CASE(libc_path, test_execl_builds_argv, NULL, test_execl_builds_argv, NULL);
+HOST_CASE(libc_path, test_execlp_searches_path, NULL, test_execlp_searches_path, NULL);
+HOST_CASE(libc_path, test_execvp_empty_path_segment_is_cwd, NULL, test_execvp_empty_path_segment_is_cwd, NULL);
+HOST_CASE(libc_path, test_execvp_eacces_beats_enoent, NULL, test_execvp_eacces_beats_enoent, NULL);
+HOST_CASE(libc_path, test_execvp_enoexec_uses_bin_sh, NULL, test_execvp_enoexec_uses_bin_sh, NULL);
+HOST_CASE(libc_path, test_execvp_empty_path_searches_the_current_directory, NULL, test_execvp_empty_path_searches_the_current_directory, NULL);
+HOST_CASE(libc_path, test_execvp_unset_path_uses_the_default_path, NULL, test_execvp_unset_path_uses_the_default_path, NULL);
+HOST_CASE(libc_path, test_execvp_enoexec_runs_the_script_the_search_found, NULL, test_execvp_enoexec_runs_the_script_the_search_found, NULL);
+HOST_CASE(libc_path, test_execle_passes_explicit_envp, NULL, test_execle_passes_explicit_envp, NULL);
+HOST_CASE(libc_path, test_execvp_name_with_slash_skips_path, NULL, test_execvp_name_with_slash_skips_path, NULL);
 #endif
-TEST_ENTRY(test_remove_regular_file),
-TEST_ENTRY(test_remove_empty_dir),
-TEST_ENTRY(test_remove_directory_symlink),
-TEST_ENTRY(test_remove_nonempty_dir),
-TEST_ENTRY(test_remove_lstat_failure),
-TEST_ENTRY(test_remove_unlink_failure),
-TEST_ENTRY(test_remove_rmdir_failure),
-TEST_LIST_END
+HOST_CASE(libc_path, test_remove_regular_file, NULL, test_remove_regular_file, NULL);
+HOST_CASE(libc_path, test_remove_empty_dir, NULL, test_remove_empty_dir, NULL);
+HOST_CASE(libc_path, test_remove_directory_symlink, NULL, test_remove_directory_symlink, NULL);
+HOST_CASE(libc_path, test_remove_nonempty_dir, NULL, test_remove_nonempty_dir, NULL);
+HOST_CASE(libc_path, test_remove_lstat_failure, NULL, test_remove_lstat_failure, NULL);
+HOST_CASE(libc_path, test_remove_unlink_failure, NULL, test_remove_unlink_failure, NULL);
+HOST_CASE(libc_path, test_remove_rmdir_failure, NULL, test_remove_rmdir_failure, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed > 0 ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

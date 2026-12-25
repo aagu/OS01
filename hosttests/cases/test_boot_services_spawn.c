@@ -590,14 +590,8 @@ static void test_waitable_selftest_spawn_and_cpu_pinning(void)
     }
 }
 
-int main(void)
-{
-    TEST_SUITE("BOOT-5 test_boot_services_spawn");
+HOST_CASE(boot_services_spawn, test_target_eligibility, NULL, test_target_eligibility, NULL);
+HOST_CASE(boot_services_spawn, test_locked_recheck_failure, NULL, test_locked_recheck_failure, NULL);
+HOST_CASE(boot_services_spawn, test_waitable_selftest_spawn_and_cpu_pinning, NULL, test_waitable_selftest_spawn_and_cpu_pinning, NULL);
 
-    test_target_eligibility();
-    test_locked_recheck_failure();
-    test_waitable_selftest_spawn_and_cpu_pinning();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -362,14 +362,7 @@ static void test_capture_failures_zero_out(void)
     assert_true(uefi_rp1_pci_capture(&out) < 0);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_capture_success_non_identity),
-    TEST_ENTRY(test_capture_failures_zero_out),
-TEST_LIST_END
+HOST_CASE(aarch64_uefi_rp1_pci, test_capture_success_non_identity, NULL, test_capture_success_non_identity, NULL);
+HOST_CASE(aarch64_uefi_rp1_pci, test_capture_failures_zero_out, NULL, test_capture_failures_zero_out, NULL);
 
-int main(void)
-{
-    TEST_SUITE("AArch64 UEFI RP1 PCI capture");
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

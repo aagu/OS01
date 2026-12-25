@@ -595,21 +595,15 @@ TEST_FUNC(all_installed_routes)
     }
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(all_installed_routes),
-    TEST_ENTRY(sync_de_routes_once),
-    TEST_ENTRY(sync_ud_routes_once),
-    TEST_ENTRY(sync_gp_routes_once),
-    TEST_ENTRY(sync_pf_routes_once),
-    TEST_ENTRY(irq_unknown_vector_rejected),
-    TEST_ENTRY(bad_origin_or_payload),
-TEST_LIST_END
+HOST_CASE(intr_backend_x86, all_installed_routes, NULL, all_installed_routes, NULL);
+HOST_CASE(intr_backend_x86, sync_de_routes_once, NULL, sync_de_routes_once, NULL);
+HOST_CASE(intr_backend_x86, sync_ud_routes_once, NULL, sync_ud_routes_once, NULL);
+HOST_CASE(intr_backend_x86, sync_gp_routes_once, NULL, sync_gp_routes_once, NULL);
+HOST_CASE(intr_backend_x86, sync_pf_routes_once, NULL, sync_pf_routes_once, NULL);
+HOST_CASE(intr_backend_x86, irq_unknown_vector_rejected, NULL, irq_unknown_vector_rejected, NULL);
+HOST_CASE(intr_backend_x86, bad_origin_or_payload, NULL, bad_origin_or_payload, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed ? 1 : 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
 
 /* IRQ production business is exercised by test_intr_irq_x86; these boundaries
  * must stay unreachable for this suite's malformed vector-zero IRQ event. */

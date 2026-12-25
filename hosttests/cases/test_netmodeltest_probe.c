@@ -277,11 +277,9 @@ static void test_dead_socket_is_an_error(void)
     assert_eq(NETMODELTEST_PROBE_ERROR, r);
 }
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_lost_datagram_is_retried),
-    TEST_ENTRY(test_silent_peer_times_out),
-    TEST_ENTRY(test_wrong_nonce_is_not_accepted),
-    TEST_ENTRY(test_dead_socket_is_an_error),
-TEST_LIST_END
+HOST_CASE(netmodeltest_probe, test_lost_datagram_is_retried, NULL, test_lost_datagram_is_retried, NULL);
+HOST_CASE(netmodeltest_probe, test_silent_peer_times_out, NULL, test_silent_peer_times_out, NULL);
+HOST_CASE(netmodeltest_probe, test_wrong_nonce_is_not_accepted, NULL, test_wrong_nonce_is_not_accepted, NULL);
+HOST_CASE(netmodeltest_probe, test_dead_socket_is_an_error, NULL, test_dead_socket_is_an_error, NULL);
 
-TEST_MAIN()
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -534,20 +534,14 @@ static void test_vma_free_all_then_user_map_no_double_free(void)
  *  Test list
  * ──────────────────────────────────────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY(test_fork_vma_copy_empty_heap_vma_survives),
-    TEST_ENTRY(test_fork_vma_copy_grown_heap_vma_survives),
-    TEST_ENTRY(test_fork_vma_copy_file_backed_vma_refs),
-    TEST_ENTRY(test_vma_free_all_empty_heap_vma_no_pages),
-    TEST_ENTRY(test_vma_free_all_unmaps_vma_owned_pages),
-    TEST_ENTRY(test_vma_free_all_cow_pages_ref),
-    TEST_ENTRY(test_vma_free_all_vmio_skips_unmap),
-    TEST_ENTRY(test_vma_free_all_then_user_map_no_double_free),
-    TEST_ENTRY(test_fork_vma_clone_oom_keeps_parent),
-TEST_LIST_END
+HOST_CASE(fork_user_map, test_fork_vma_copy_empty_heap_vma_survives, NULL, test_fork_vma_copy_empty_heap_vma_survives, NULL);
+HOST_CASE(fork_user_map, test_fork_vma_copy_grown_heap_vma_survives, NULL, test_fork_vma_copy_grown_heap_vma_survives, NULL);
+HOST_CASE(fork_user_map, test_fork_vma_copy_file_backed_vma_refs, NULL, test_fork_vma_copy_file_backed_vma_refs, NULL);
+HOST_CASE(fork_user_map, test_vma_free_all_empty_heap_vma_no_pages, NULL, test_vma_free_all_empty_heap_vma_no_pages, NULL);
+HOST_CASE(fork_user_map, test_vma_free_all_unmaps_vma_owned_pages, NULL, test_vma_free_all_unmaps_vma_owned_pages, NULL);
+HOST_CASE(fork_user_map, test_vma_free_all_cow_pages_ref, NULL, test_vma_free_all_cow_pages_ref, NULL);
+HOST_CASE(fork_user_map, test_vma_free_all_vmio_skips_unmap, NULL, test_vma_free_all_vmio_skips_unmap, NULL);
+HOST_CASE(fork_user_map, test_vma_free_all_then_user_map_no_double_free, NULL, test_vma_free_all_then_user_map_no_double_free, NULL);
+HOST_CASE(fork_user_map, test_fork_vma_clone_oom_keeps_parent, NULL, test_fork_vma_clone_oom_keeps_parent, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -232,14 +232,8 @@ static void test_smp_boot_128_and_tlb_shootdown_cpu127(void)
     cpumask_free(&res.online_mask);
 }
 
-int main(void)
-{
-    TEST_SUITE("tlb shootdown cpumask test_tlb_shootdown_cpumask");
+HOST_CASE(tlb_shootdown_cpumask, test_pre_init_tlb_shootdown_local_only, NULL, test_pre_init_tlb_shootdown_local_only, NULL);
+HOST_CASE(tlb_shootdown_cpumask, test_smp_boot_65_and_tlb_shootdown_cpu64, NULL, test_smp_boot_65_and_tlb_shootdown_cpu64, NULL);
+HOST_CASE(tlb_shootdown_cpumask, test_smp_boot_128_and_tlb_shootdown_cpu127, NULL, test_smp_boot_128_and_tlb_shootdown_cpu127, NULL);
 
-    test_pre_init_tlb_shootdown_local_only();
-    test_smp_boot_65_and_tlb_shootdown_cpu64();
-    test_smp_boot_128_and_tlb_shootdown_cpu127();
-
-    TEST_RESULTS();
-    return 0;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

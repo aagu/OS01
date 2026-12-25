@@ -591,25 +591,19 @@ static void test_stack_page_released_only_on_last_reference(void)
 
 /* ── Test list ─────────────────────────────────────────────── */
 
-TEST_LIST_BEGIN
-    TEST_ENTRY_EX(test_ring3_caller_with_address_space_is_accepted, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_ring0_caller_is_rejected, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_caller_without_address_space_is_rejected, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_caller_without_page_table_is_rejected, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_null_parent_is_rejected, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_null_frame_is_rejected, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_arch_fork_clone_success_leaf_policies, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_arch_fork_clone_vma_oom_before_table_work, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_arch_fork_clone_2m_oom_no_fallback, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_arch_fork_clone_publish_fail_restores_parent_and_cow, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_stack_4k_leaf_shares_then_second_fork_adds_one, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_stack_4k_cow_acquire_failure_restores_parent, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_stack_4k_publish_failure_restores_parent, reset_fixture, NULL),
-    TEST_ENTRY_EX(test_stack_page_released_only_on_last_reference, reset_fixture, NULL),
-TEST_LIST_END
+HOST_CASE(arch_fork_validate, test_ring3_caller_with_address_space_is_accepted, reset_fixture, test_ring3_caller_with_address_space_is_accepted, NULL);
+HOST_CASE(arch_fork_validate, test_ring0_caller_is_rejected, reset_fixture, test_ring0_caller_is_rejected, NULL);
+HOST_CASE(arch_fork_validate, test_caller_without_address_space_is_rejected, reset_fixture, test_caller_without_address_space_is_rejected, NULL);
+HOST_CASE(arch_fork_validate, test_caller_without_page_table_is_rejected, reset_fixture, test_caller_without_page_table_is_rejected, NULL);
+HOST_CASE(arch_fork_validate, test_null_parent_is_rejected, reset_fixture, test_null_parent_is_rejected, NULL);
+HOST_CASE(arch_fork_validate, test_null_frame_is_rejected, reset_fixture, test_null_frame_is_rejected, NULL);
+HOST_CASE(arch_fork_validate, test_arch_fork_clone_success_leaf_policies, reset_fixture, test_arch_fork_clone_success_leaf_policies, NULL);
+HOST_CASE(arch_fork_validate, test_arch_fork_clone_vma_oom_before_table_work, reset_fixture, test_arch_fork_clone_vma_oom_before_table_work, NULL);
+HOST_CASE(arch_fork_validate, test_arch_fork_clone_2m_oom_no_fallback, reset_fixture, test_arch_fork_clone_2m_oom_no_fallback, NULL);
+HOST_CASE(arch_fork_validate, test_arch_fork_clone_publish_fail_restores_parent_and_cow, reset_fixture, test_arch_fork_clone_publish_fail_restores_parent_and_cow, NULL);
+HOST_CASE(arch_fork_validate, test_stack_4k_leaf_shares_then_second_fork_adds_one, reset_fixture, test_stack_4k_leaf_shares_then_second_fork_adds_one, NULL);
+HOST_CASE(arch_fork_validate, test_stack_4k_cow_acquire_failure_restores_parent, reset_fixture, test_stack_4k_cow_acquire_failure_restores_parent, NULL);
+HOST_CASE(arch_fork_validate, test_stack_4k_publish_failure_restores_parent, reset_fixture, test_stack_4k_publish_failure_restores_parent, NULL);
+HOST_CASE(arch_fork_validate, test_stack_page_released_only_on_last_reference, reset_fixture, test_stack_page_released_only_on_last_reference, NULL);
 
-int main(void)
-{
-    RUN_ALL_TESTS();
-    return __test_stats.failed == 0 ? 0 : 1;
-}
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
