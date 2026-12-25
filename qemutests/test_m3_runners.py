@@ -20,6 +20,15 @@ from qemutests.harness.qmp import QmpError
 
 ROOT = Path(__file__).resolve().parents[1]
 
+TEST_MANIFEST = {
+    "id": "test_m3_runners",
+    "layer": "harness",
+    "subsystem": "test-framework",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+}
+
 
 class _FakeQmp:
     def __init__(self, fail_exc: Exception | None = None) -> None:
