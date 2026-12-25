@@ -2555,6 +2555,24 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(res.passed)
         self.assertTrue(any("Image not found" in e for e in res.errors))
 
+    def test_wrapper_uses_env_build_dir_without_name_error(self):
+        tester = SimpleNamespace(
+            disk_img="/nonexistent.img",
+            firmware="/nonexistent.fd",
+            _effective_smp=4,
+            timeout=10,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("OS01_BUILD_DIR")
+            os.environ["OS01_BUILD_DIR"] = tmp
+            try:
+                self.assertFalse(test_arch6_fsstress(tester))
+            finally:
+                if old is None:
+                    os.environ.pop("OS01_BUILD_DIR", None)
+                else:
+                    os.environ["OS01_BUILD_DIR"] = old
+
 
 class NativeWorkerProtocolTests(unittest.TestCase):
     """Run the real user program with native fork/pipes/files in a temp dir.

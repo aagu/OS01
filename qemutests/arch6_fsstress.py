@@ -16,6 +16,7 @@ closed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 import re
 import sys
 import tempfile
