@@ -46,6 +46,7 @@
 #define SYS_read     6L
 #define SYS_open     7L
 #define SYS_close    8L
+#define SYS_fstat    17L
 #define SYS_lseek    18L
 #define SYS_mmap     44L
 #define SYS_mprotect 45L
@@ -146,17 +147,26 @@ static const char ldso_reloc[] = "[LDSO-RELOC]\n";
 
 /* ── per-image view ─────────────────────────────────────────── */
 
-#define LDSO_MAX_LIBS     8U
-#define LDSO_PATH_MAX     160U
+#define LDSO_MAX_LIBS     256U
+#define LDSO_PATH_MAX     256U
 #define LDSO_PHDR_MAX     128U
-#define LDSO_DYN_MAX      128U   /* dynamic entry cap per image */
-#define LDSO_NEEDED_MAX   8U     /* DT_NEEDED entries per image */
+#define LDSO_DYN_MAX      256U   /* dynamic entry cap per image */
+#define LDSO_NEEDED_MAX   64U    /* DT_NEEDED entries per image */
+#define LDSO_PENDING_MAX  2048U  /* pending BFS queue cap (decoupled from MAX_LIBS) */
+#define LDSO_ENVP_MAX     256U   /* bounded envp scan cap */
 #define LDSO_PAGE         4096ULL
 #define LDSO_SEG_MAX      32U    /* PT_LOAD windows per image */
 #define LDSO_SYMENT       24U
-#define LDSO_SCOPE_BOUND  65536U /* hash nbucket/nchain bound */
+#define LDSO_SCOPE_BOUND  65536U /* hash nbucket/nchain/gnu_hash bound */
 #define LDSO_GOT_RESERVED 24ULL  /* GOT[0..2] behind DT_PLTGOT */
-#define LDSO_NAME_MAX     64U    /* symbol name scratch */
+
+typedef struct {
+    uint64_t st_dev;
+    uint64_t st_ino;
+    uint8_t  pad[128];
+} ldso_stat_t;
+
+_Static_assert(sizeof(ldso_stat_t) == 144, "ldso_stat_t must match OS01 struct stat");
 
 
 /* ── tiny string/memory helpers (freestanding) ──────────────── */
@@ -404,20 +414,146 @@ static bool dyn_file_range_ok(const elf64_phdr_t *ph, unsigned phnum,
     return false;
 }
 
-/* ── auxv walk (T1 contract: the pair scan starts at the FIRST
- * auxv pair; starting it at the AT_NULL slot makes the p[0] != 0
- * loop a no-op and every lookup silently falls back) ─────────── */
+/* ── thin OS/host wrappers for dynamic tables & file probes ──── */
 
-static const uint64_t *auxv_null_slot(const uint64_t *sp)
+#ifdef OS01_HOST_TEST
+extern void *calloc(size_t nmemb, size_t size);
+extern void free(void *ptr);
+
+static long (*g_test_open_hook)(const char *path);
+static long (*g_test_fstat_hook)(long fd, ldso_stat_t *st);
+static long (*g_test_close_hook)(long fd);
+
+static void *ldso_mmap_anon(uint64_t bytes)
+{
+    if (bytes == 0)
+        return NULL;
+    return calloc(1, (size_t)bytes);
+}
+
+static void ldso_munmap(void *ptr, uint64_t bytes)
+{
+    (void)bytes;
+    free(ptr);
+}
+
+static long ldso_open_ro(const char *path)
+{
+    if (g_test_open_hook)
+        return g_test_open_hook(path);
+    return -1;
+}
+
+static long ldso_fstat(long fd, ldso_stat_t *st)
+{
+    if (g_test_fstat_hook)
+        return g_test_fstat_hook(fd, st);
+    return -1;
+}
+
+static void ldso_close(long fd)
+{
+    if (g_test_close_hook)
+        g_test_close_hook(fd);
+}
+#else
+static void *ldso_mmap_anon(uint64_t bytes)
+{
+    uint64_t pg_bytes = 0;
+    if (bytes == 0 || align_up4k(bytes, &pg_bytes))
+        return NULL;
+    long r = sysc6(SYS_mmap, 0, (long)pg_bytes,
+                   PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0);
+    if (r < 0)
+        return NULL;
+    return (void *)(uintptr_t)r;
+}
+
+static void ldso_munmap(void *ptr, uint64_t bytes)
+{
+    uint64_t pg_bytes = 0;
+    if (!ptr || bytes == 0 || align_up4k(bytes, &pg_bytes))
+        return;
+    sysc3(SYS_munmap, (long)(uintptr_t)ptr, (long)pg_bytes, 0);
+}
+
+static long ldso_open_ro(const char *path)
+{
+    return sysc3(SYS_open, (long)path, 0 /* O_RDONLY */, 0);
+}
+
+static long ldso_fstat(long fd, ldso_stat_t *st)
+{
+    return sysc3(SYS_fstat, fd, (long)st, 0);
+}
+
+static void ldso_close(long fd)
+{
+    sysc3(SYS_close, fd, 0, 0);
+}
+#endif
+
+static uint64_t lds_strlen(const char *s)
+{
+    uint64_t n = 0;
+    while (s[n] != '\0')
+        n++;
+    return n;
+}
+
+static bool lds_has_slash(const char *s)
+{
+    for (uint64_t i = 0; s[i] != '\0'; i++) {
+        if (s[i] == '/')
+            return true;
+    }
+    return false;
+}
+
+static bool lds_copy_cstr(char *dst, uint64_t cap, const char *src)
+{
+    if (cap == 0 || !src)
+        return false;
+    uint64_t len = lds_strlen(src);
+    if (len >= cap)
+        return false;
+    lds_copy(dst, src, len + 1);
+    return true;
+}
+
+/* ── auxv / envp walk (bounded) ──────────────────────────────── */
+
+static const uint64_t *stack_skip_to_envp(const uint64_t *sp)
 {
     const uint64_t *p = sp;
     uint64_t argc = *p++;
+    if (argc > 4096ULL)
+        return NULL;
     p += argc;                 /* skip argv[] */
-    p += 1;                    /* argv NULL */
-    while (*p != 0)            /* skip envp[] */
-        p++;
-    p += 1;                    /* envp NULL */
-    for (unsigned i = 0; i < 32; i++, p += 2) {
+    if (*p != 0)               /* argv NULL terminator */
+        return NULL;
+    return p + 1;              /* start of envp[] */
+}
+
+static const uint64_t *stack_skip_to_auxv(const uint64_t *sp)
+{
+    const uint64_t *p = stack_skip_to_envp(sp);
+    if (!p)
+        return NULL;
+    for (unsigned i = 0; i <= LDSO_ENVP_MAX; i++, p++) {
+        if (*p == 0)
+            return p + 1;      /* first auxv pair */
+    }
+    return NULL;
+}
+
+static const uint64_t *auxv_null_slot(const uint64_t *sp)
+{
+    const uint64_t *p = stack_skip_to_auxv(sp);
+    if (!p)
+        return NULL;
+    for (unsigned i = 0; i < 64; i++, p += 2) {
         if (p[0] == 0)
             return p;
     }
@@ -426,25 +562,40 @@ static const uint64_t *auxv_null_slot(const uint64_t *sp)
 
 static uint64_t auxv_get(const uint64_t *sp, uint64_t tag, uint64_t fallback)
 {
-    const uint64_t *p = sp;
-    uint64_t argc = *p++;
-    p += argc;                 /* skip argv[] */
-    p += 1;                    /* argv NULL */
-    while (*p != 0)            /* skip envp[] */
-        p++;
-    p += 1;                    /* envp NULL */
-    for (; p[0] != 0; p += 2) {
+    const uint64_t *p = stack_skip_to_auxv(sp);
+    if (!p)
+        return fallback;
+    for (unsigned i = 0; i < 64 && p[0] != 0; i++, p += 2) {
         if (p[0] == tag)
             return p[1];
     }
     return fallback;
 }
 
+static const char *envp_find_ld_library_path(const uint64_t *sp)
+{
+    const uint64_t *p = stack_skip_to_envp(sp);
+    if (!p)
+        return NULL;
+    static const char prefix[] = "LD_LIBRARY_PATH=";
+    const unsigned plen = (unsigned)(sizeof(prefix) - 1);
+    for (unsigned i = 0; i < LDSO_ENVP_MAX && p[i] != 0; i++) {
+        const char *e = (const char *)(uintptr_t)p[i];
+        bool match = true;
+        for (unsigned j = 0; j < plen; j++) {
+            if (e[j] != prefix[j]) {
+                match = false;
+                break;
+            }
+        }
+        if (match)
+            return e + plen;
+    }
+    return NULL;
+}
+
 typedef struct {
     uint64_t bias;             /* map_start - lo (libs); AT_PHDR - PT_PHDR (main) */
-    /* Raw link-time vaddrs.  Every one is bounds-checked against the
-     * image's own PT_LOADs (readable-LOAD coverage) before any
-     * dereference; absolute address = bias + raw. */
     uint64_t dyn_raw, dyn_bytes;
     uint64_t rela_raw, rela_bytes;
     uint64_t jmprel_raw, jmprel_bytes;
@@ -453,23 +604,127 @@ typedef struct {
     uint64_t symtab_raw, syment;
     uint64_t hash_raw;
     uint64_t nbucket, nchain;  /* SYSV hash header (0 = not read yet) */
+    uint64_t gnu_hash_raw, gnu_hash_bytes;
+    uint32_t gnu_nbuckets, gnu_symoffset, gnu_bloom_size, gnu_bloom_shift;
+    uint64_t gnu_nsyms;
+    uint64_t nsyms;            /* unified symtab upper bound: max(nchain, gnu_nsyms) */
+    uint64_t soname_off, rpath_off, runpath_off;
+    bool     has_soname, has_rpath, has_runpath;
+    uint64_t st_dev, st_ino;
+    uint32_t phdr_off, phdr_num;
     uint64_t needed_off[LDSO_NEEDED_MAX];
     unsigned nneeded;
     bool has_pltrel;           /* DT_PLTREL seen; value pinned to DT_RELA */
+    char path[LDSO_PATH_MAX];
+    char soname[LDSO_PATH_MAX];
 } dso_img_t;
 
-/* Loaded images: [0] is the main image, [1..] the libraries in
- * DT_NEEDED discovery order.  Static storage — the linker is
- * freestanding and this slice has no heap contract. */
-static dso_img_t g_dso[1 + LDSO_MAX_LIBS];
-static char g_path[1 + LDSO_MAX_LIBS][LDSO_PATH_MAX];
-static unsigned g_ndso;
-static bool g_main_hash_ok;
-/* Per-library phdr snapshots: load_lib reuses one scratch buffer, and
- * relocation application runs after ALL loads, so each library's
- * program headers are copied out at load time. */
-static elf64_phdr_t g_lib_phdrs[LDSO_MAX_LIBS][LDSO_PHDR_MAX];
-static unsigned g_lib_phnum[LDSO_MAX_LIBS];
+typedef struct {
+    char     name[LDSO_PATH_MAX];
+    uint32_t req_idx;
+} pending_item_t;
+
+/* Dynamically allocated tables (page-wise anonymous mmap on target). */
+static dso_img_t      *g_dso;
+static uint32_t        g_dso_cap;
+static uint32_t        g_ndso;
+static bool            g_main_hash_ok;
+
+static elf64_phdr_t   *g_phdr_pool;
+static uint32_t        g_phdr_cap;
+static uint32_t        g_phdr_len;
+
+static pending_item_t *g_pending;
+static uint32_t        g_pending_cap;
+static uint32_t        g_npending;
+
+static bool            g_secure;
+static const char     *g_ld_library_path;
+
+static bool dso_table_ensure(uint32_t need)
+{
+    if (need > 1U + LDSO_MAX_LIBS)
+        return false;
+    if (need <= g_dso_cap)
+        return true;
+    uint32_t new_cap = g_dso_cap ? g_dso_cap * 2U : 16U;
+    while (new_cap < need)
+        new_cap *= 2U;
+    if (new_cap > 1U + LDSO_MAX_LIBS)
+        new_cap = 1U + LDSO_MAX_LIBS;
+
+    uint64_t new_bytes = (uint64_t)new_cap * sizeof(dso_img_t);
+    dso_img_t *nb = (dso_img_t *)ldso_mmap_anon(new_bytes);
+    if (!nb)
+        return false;
+    if (g_dso && g_dso_cap > 0) {
+        uint64_t old_bytes = (uint64_t)g_dso_cap * sizeof(dso_img_t);
+        lds_copy(nb, g_dso, old_bytes);
+        ldso_munmap(g_dso, old_bytes);
+    }
+    g_dso = nb;
+    g_dso_cap = new_cap;
+    return true;
+}
+
+static bool phdr_pool_append(const elf64_phdr_t *ph, uint32_t phnum,
+                             uint32_t *out_off)
+{
+    if (phnum == 0 || phnum > LDSO_PHDR_MAX)
+        return false;
+    uint32_t max_total = LDSO_MAX_LIBS * LDSO_PHDR_MAX;
+    if (g_phdr_len > max_total - phnum)
+        return false;
+    uint32_t need = g_phdr_len + phnum;
+    if (need > g_phdr_cap) {
+        uint32_t new_cap = g_phdr_cap ? g_phdr_cap * 2U : 64U;
+        while (new_cap < need)
+            new_cap *= 2U;
+        if (new_cap > max_total)
+            new_cap = max_total;
+        uint64_t new_bytes = (uint64_t)new_cap * sizeof(elf64_phdr_t);
+        elf64_phdr_t *nb = (elf64_phdr_t *)ldso_mmap_anon(new_bytes);
+        if (!nb)
+            return false;
+        if (g_phdr_pool && g_phdr_cap > 0) {
+            uint64_t old_bytes = (uint64_t)g_phdr_cap * sizeof(elf64_phdr_t);
+            lds_copy(nb, g_phdr_pool, old_bytes);
+            ldso_munmap(g_phdr_pool, old_bytes);
+        }
+        g_phdr_pool = nb;
+        g_phdr_cap = new_cap;
+    }
+    *out_off = g_phdr_len;
+    lds_copy(&g_phdr_pool[g_phdr_len], ph, (uint64_t)phnum * sizeof(elf64_phdr_t));
+    g_phdr_len += phnum;
+    return true;
+}
+
+static bool pending_ensure(uint32_t need)
+{
+    if (need > LDSO_PENDING_MAX)
+        return false;
+    if (need <= g_pending_cap)
+        return true;
+    uint32_t new_cap = g_pending_cap ? g_pending_cap * 2U : 32U;
+    while (new_cap < need)
+        new_cap *= 2U;
+    if (new_cap > LDSO_PENDING_MAX)
+        new_cap = LDSO_PENDING_MAX;
+
+    uint64_t new_bytes = (uint64_t)new_cap * sizeof(pending_item_t);
+    pending_item_t *nb = (pending_item_t *)ldso_mmap_anon(new_bytes);
+    if (!nb)
+        return false;
+    if (g_pending && g_pending_cap > 0) {
+        uint64_t old_bytes = (uint64_t)g_pending_cap * sizeof(pending_item_t);
+        lds_copy(nb, g_pending, old_bytes);
+        ldso_munmap(g_pending, old_bytes);
+    }
+    g_pending = nb;
+    g_pending_cap = new_cap;
+    return true;
+}
 
 static const elf64_phdr_t *find_phdr(const elf64_phdr_t *ph, unsigned phnum,
                                      uint32_t type)
@@ -481,8 +736,6 @@ static const elf64_phdr_t *find_phdr(const elf64_phdr_t *ph, unsigned phnum,
     return NULL;
 }
 
-/* [vaddr, vaddr+bytes) fully inside one readable PT_LOAD of this
- * image (filesz coverage — the mapping mirrors the file layout). */
 static bool range_in_readable_load(const elf64_phdr_t *ph, unsigned phnum,
                                    uint64_t vaddr, uint64_t bytes)
 {
@@ -503,12 +756,6 @@ static bool range_in_readable_load(const elf64_phdr_t *ph, unsigned phnum,
     return false;
 }
 
-/* The writable non-executable PT_LOAD containing [vaddr, vaddr+8):
- * the only legitimate relocation target region.  Targets are checked
- * against p_MEMSZ — the zero-filled BSS tail is a legitimate target
- * (the kernel's own target rule uses p_memsz and has already applied
- * such RELATIVE records for the main image; file-backed metadata
- * ranges use range_in_readable_load's p_filesz semantics instead). */
 static bool target_in_writable_load(const elf64_phdr_t *ph, unsigned phnum,
                                     uint64_t vaddr)
 {
@@ -530,16 +777,10 @@ static bool target_in_writable_load(const elf64_phdr_t *ph, unsigned phnum,
     return false;
 }
 
-/* ── bounded dynamic-section scan ────────────────────────────────
- * `bytes` must be 16-byte granular; DT_NULL must appear within the
- * declared range.  Values are recorded as RAW link-time vaddrs —
- * bounds checking happens against the image's PT_LOADs afterwards.
- * reject_gnu_hash: shared objects must be --hash-style=sysv; the
- * main image may carry a GNU hash (T1 default-style links) and it
- * is simply ignored. */
+/* ── bounded dynamic-section scan ─────────────────────────────── */
 
 static bool scan_dynamic(const elf64_dyn_t *dyn, uint64_t bytes,
-                         bool reject_gnu_hash, dso_img_t *out)
+                         dso_img_t *out)
 {
     if ((bytes & 15ULL) != 0 || bytes < 16)
         return false;
@@ -575,8 +816,6 @@ static bool scan_dynamic(const elf64_dyn_t *dyn, uint64_t bytes,
                 return false;
             break;
         case DT_RELACOUNT:
-            /* Prefix semantics belong to the kernel's RELATIVE pass;
-             * this linker treats the tag as inert. */
             break;
         case DT_JMPREL:
             if (out->jmprel_raw != 0)
@@ -619,23 +858,36 @@ static bool scan_dynamic(const elf64_dyn_t *dyn, uint64_t bytes,
             out->syment = val;
             break;
         case DT_SONAME:
-            /* Inert for linking; the staged filename is what the
-             * DT_NEEDED strings point at. */
+            if (out->has_soname)
+                return false;
+            out->has_soname = true;
+            out->soname_off = val;
+            break;
+        case DT_RPATH:
+            if (out->has_rpath)
+                return false;
+            out->has_rpath = true;
+            out->rpath_off = val;
+            break;
+        case DT_RUNPATH:
+            if (out->has_runpath)
+                return false;
+            out->has_runpath = true;
+            out->runpath_off = val;
             break;
         case DT_HASH:
             if (out->hash_raw != 0)
                 return false;
             out->hash_raw = val;
             break;
+        case DT_GNU_HASH:
+            if (out->gnu_hash_raw != 0)
+                return false;
+            out->gnu_hash_raw = val;
+            break;
         case DT_DEBUG:
         case DT_FLAGS:
         case DT_FLAGS_1:
-            /* Binding is eager (-z now); the kernel already pinned
-             * these for the main image.  Inert here. */
-            break;
-        case DT_GNU_HASH:
-            if (reject_gnu_hash)
-                return false;
             break;
         default:
             return false;
@@ -644,14 +896,15 @@ static bool scan_dynamic(const elf64_dyn_t *dyn, uint64_t bytes,
     return seen_null;
 }
 
-/* Read + bound one image's SYSV hash header.  The table bytes must
- * be covered by the image's readable LOADs. */
+/* Read + bound one image's SYSV hash header. */
 static bool init_hash_header(dso_img_t *d, const elf64_phdr_t *ph,
                              unsigned phnum)
 {
     if (d->hash_raw == 0 || d->nbucket != 0)
         return d->nbucket != 0;
-    if (!range_in_readable_load(ph, phnum, d->hash_raw, 16))
+    if ((d->hash_raw & 3ULL) != 0)
+        return false;
+    if (!range_in_readable_load(ph, phnum, d->hash_raw, 8))
         return false;
     const uint32_t *hash = (const uint32_t *)(d->bias + d->hash_raw);
     uint64_t nbucket = hash[0];
@@ -679,7 +932,112 @@ static bool init_hash_header(dso_img_t *d, const elf64_phdr_t *ph,
     return true;
 }
 
-/* ── SYSV ELF hash + scope lookup ───────────────────────────── */
+/* Read + bound one image's DT_GNU_HASH header, Bloom filter, buckets,
+ * and chains (P1 bounded validation; 8-byte aligned, symoffset >= 1). */
+static bool init_gnu_hash_header(dso_img_t *d, const elf64_phdr_t *ph,
+                                 unsigned phnum)
+{
+    if (d->gnu_hash_raw == 0 || d->gnu_nbuckets != 0)
+        return d->gnu_nbuckets != 0;
+    if ((d->gnu_hash_raw & 7ULL) != 0)
+        return false;
+    if (!range_in_readable_load(ph, phnum, d->gnu_hash_raw, 16))
+        return false;
+
+    const uint32_t *hdr = (const uint32_t *)(d->bias + d->gnu_hash_raw);
+    uint32_t nbuckets = hdr[0];
+    uint32_t symoffset = hdr[1];
+    uint32_t bloom_size = hdr[2];
+    uint32_t bloom_shift = hdr[3];
+
+    if (nbuckets == 0 || nbuckets > LDSO_SCOPE_BOUND ||
+        symoffset == 0 || symoffset > LDSO_SCOPE_BOUND ||
+        bloom_size == 0 || bloom_size > LDSO_SCOPE_BOUND ||
+        (bloom_size & (bloom_size - 1U)) != 0 || bloom_shift >= 64U)
+        return false;
+
+    uint64_t bloom_bytes = (uint64_t)bloom_size * 8ULL;
+    uint64_t buckets_bytes = (uint64_t)nbuckets * 4ULL;
+    uint64_t prefix_bytes = 0;
+    if (add_ovf(16ULL, bloom_bytes, &prefix_bytes) ||
+        add_ovf(prefix_bytes, buckets_bytes, &prefix_bytes))
+        return false;
+    if (!range_in_readable_load(ph, phnum, d->gnu_hash_raw, prefix_bytes))
+        return false;
+
+    const uint32_t *buckets =
+        (const uint32_t *)(d->bias + d->gnu_hash_raw + 16ULL + bloom_bytes);
+    uint32_t max_sym = 0;
+    for (uint32_t i = 0; i < nbuckets; i++) {
+        uint32_t b = buckets[i];
+        if (b == 0)
+            continue;
+        if (b < symoffset || b >= LDSO_SCOPE_BOUND)
+            return false;
+        if (b > max_sym)
+            max_sym = b;
+    }
+
+    uint64_t gnu_nsyms = 0;
+    uint64_t total_bytes = prefix_bytes;
+    if (max_sym == 0) {
+        gnu_nsyms = symoffset;
+    } else {
+        uint64_t idx = max_sym;
+        bool found_end = false;
+        for (uint64_t step = 0; idx < LDSO_SCOPE_BOUND && step < LDSO_SCOPE_BOUND;
+             step++, idx++) {
+            uint64_t chain_off = prefix_bytes + (idx - symoffset) * 4ULL;
+            uint64_t chain_va = 0;
+            if (add_ovf(d->gnu_hash_raw, chain_off, &chain_va) ||
+                !range_in_readable_load(ph, phnum, chain_va, 4))
+                return false;
+            uint32_t val = *(const uint32_t *)(d->bias + chain_va);
+            if (val & 1U) {
+                gnu_nsyms = idx + 1ULL;
+                total_bytes = chain_off + 4ULL;
+                found_end = true;
+                break;
+            }
+        }
+        if (!found_end)
+            return false;
+    }
+
+    if (!range_in_readable_load(ph, phnum, d->gnu_hash_raw, total_bytes))
+        return false;
+    if (d->syment != LDSO_SYMENT)
+        return false;
+    uint64_t symtab_bytes = 0;
+    if (mul_ovf(gnu_nsyms, LDSO_SYMENT, &symtab_bytes))
+        return false;
+    if (d->symtab_raw == 0 ||
+        !range_in_readable_load(ph, phnum, d->symtab_raw, symtab_bytes))
+        return false;
+
+    d->gnu_nbuckets = nbuckets;
+    d->gnu_symoffset = symoffset;
+    d->gnu_bloom_size = bloom_size;
+    d->gnu_bloom_shift = bloom_shift;
+    d->gnu_nsyms = gnu_nsyms;
+    d->gnu_hash_bytes = total_bytes;
+    return true;
+}
+
+static bool init_hash_tables(dso_img_t *d, const elf64_phdr_t *ph,
+                             unsigned phnum)
+{
+    if (d->hash_raw == 0 && d->gnu_hash_raw == 0)
+        return false;
+    if (d->hash_raw != 0 && !init_hash_header(d, ph, phnum))
+        return false;
+    if (d->gnu_hash_raw != 0 && !init_gnu_hash_header(d, ph, phnum))
+        return false;
+    d->nsyms = (d->gnu_nsyms > d->nchain) ? d->gnu_nsyms : d->nchain;
+    return d->nsyms > 0;
+}
+
+/* ── SYSV & GNU ELF hash + scope lookup ─────────────────────── */
 
 static uint64_t elf_hash(const char *name)
 {
@@ -694,8 +1052,14 @@ static uint64_t elf_hash(const char *name)
     return h;
 }
 
-/* String equality inside a bounded strtab window: the name must be
- * NUL-terminated WITHIN the window (no reads past strsz). */
+static uint32_t gnu_hash_str(const char *name)
+{
+    uint32_t h = 5381U;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++)
+        h = (h << 5) + h + (uint32_t)(*p);
+    return h;
+}
+
 static bool strtab_name_eq(const char *strtab, uint64_t strsz,
                            uint32_t off, const char *name)
 {
@@ -712,12 +1076,58 @@ static bool strtab_name_eq(const char *strtab, uint64_t strsz,
     return false;
 }
 
-/* Search one image's dynsym via its SYSV hash table.  Returns the
- * resolved value S through `out`.  SHN_ABS symbols are absolute —
- * no bias applied (Review Focus 5: untested by the T2 fixtures; the
- * formula follows the gABI). */
+static bool lookup_in_dso_gnu(const dso_img_t *d, const char *name,
+                              uint64_t *out)
+{
+    if (d->gnu_nbuckets == 0 || d->gnu_nsyms == 0 ||
+        d->symtab_raw == 0 || d->strtab_raw == 0 || d->strsz == 0)
+        return false;
+
+    uint32_t h = gnu_hash_str(name);
+    const uint8_t *base = (const uint8_t *)(d->bias + d->gnu_hash_raw);
+    const uint8_t *bloom_bytes_ptr = base + 16ULL;
+    uint32_t word_idx = (h / 64U) & (d->gnu_bloom_size - 1U);
+    uint64_t word = 0;
+    lds_copy(&word, bloom_bytes_ptr + (uint64_t)word_idx * 8ULL, sizeof(word));
+
+    uint64_t mask = (1ULL << (h & 63U)) |
+                    (1ULL << ((h >> d->gnu_bloom_shift) & 63U));
+    if ((word & mask) != mask)
+        return false;
+
+    uint64_t bloom_bytes = (uint64_t)d->gnu_bloom_size * 8ULL;
+    const uint32_t *buckets = (const uint32_t *)(base + 16ULL + bloom_bytes);
+    uint32_t idx = buckets[h % d->gnu_nbuckets];
+    if (idx == 0U || idx < d->gnu_symoffset || (uint64_t)idx >= d->gnu_nsyms)
+        return false;
+
+    const uint32_t *chains = buckets + d->gnu_nbuckets;
+    const elf64_sym_t *symtab = (const elf64_sym_t *)(d->bias + d->symtab_raw);
+    const char *strtab = (const char *)(d->bias + d->strtab_raw);
+
+    for (uint64_t cur = idx; cur < d->gnu_nsyms; cur++) {
+        uint32_t cval = chains[cur - d->gnu_symoffset];
+        if ((cval & ~1U) == (h & ~1U)) {
+            const elf64_sym_t *sym = &symtab[cur];
+            uint32_t bind = ELF64_ST_BIND(sym->st_info);
+            if ((bind == STB_GLOBAL || bind == STB_WEAK) &&
+                sym->st_shndx != SHN_UNDEF &&
+                strtab_name_eq(strtab, d->strsz, sym->st_name, name)) {
+                *out = (sym->st_shndx == SHN_ABS) ? sym->st_value
+                                                  : d->bias + sym->st_value;
+                return true;
+            }
+        }
+        if (cval & 1U)
+            break;
+    }
+    return false;
+}
+
 static bool lookup_in_dso(const dso_img_t *d, const char *name, uint64_t *out)
 {
+    if (d->gnu_nbuckets > 0)
+        return lookup_in_dso_gnu(d, name, out);
     if (d->nbucket == 0 || d->nchain == 0 ||
         d->symtab_raw == 0 || d->strtab_raw == 0 || d->strsz == 0)
         return false;
@@ -744,13 +1154,9 @@ static bool lookup_in_dso(const dso_img_t *d, const char *name, uint64_t *out)
     return false;
 }
 
-/* Scope order: main first, then libraries in discovery order.  The
- * main image's hash header is initialized lazily: a RELATIVE-only
- * main without DT_HASH (legal, kernel position rule does not fire)
- * must never be searched, only skipped. */
 static bool lookup_symbol(const char *name, uint64_t *out)
 {
-    for (unsigned i = 0; i < g_ndso; i++) {
+    for (uint32_t i = 0; i < g_ndso; i++) {
         if (i == 0 && !g_main_hash_ok)
             continue;
         if (lookup_in_dso(&g_dso[i], name, out))
@@ -765,12 +1171,8 @@ typedef struct {
     uint64_t lo, hi;   /* forbidden write windows, image-relative */
 } guard_t;
 
-#define GUARD_MAX 7U
+#define GUARD_MAX 8U
 
-/* Build the forbidden-write interval list for one image: everything
- * the loader still has to read after applying relocations (the
- * dynamic section, the relocation tables, the symbol/string/hash
- * metadata, and the reserved GOT[0..2] slots). */
 static unsigned build_guards(const dso_img_t *d, guard_t *g)
 {
     unsigned n = 0;
@@ -792,9 +1194,10 @@ static unsigned build_guards(const dso_img_t *d, guard_t *g)
         g[n].hi = d->strtab_raw + d->strsz;
         n++;
     }
-    if (d->symtab_raw != 0 && d->syment == LDSO_SYMENT && d->nchain > 0) {
+    uint64_t nsyms = d->nsyms ? d->nsyms : d->nchain;
+    if (d->symtab_raw != 0 && d->syment == LDSO_SYMENT && nsyms > 0) {
         uint64_t bytes;
-        if (!mul_ovf(d->nchain, d->syment, &bytes)) {
+        if (!mul_ovf(nsyms, d->syment, &bytes)) {
             g[n].lo = d->symtab_raw;
             g[n].hi = d->symtab_raw + bytes;
             n++;
@@ -810,6 +1213,11 @@ static unsigned build_guards(const dso_img_t *d, guard_t *g)
             n++;
         }
     }
+    if (d->gnu_hash_raw != 0 && d->gnu_hash_bytes > 0) {
+        g[n].lo = d->gnu_hash_raw;
+        g[n].hi = d->gnu_hash_raw + d->gnu_hash_bytes;
+        n++;
+    }
     if (d->pltgot_raw != 0) {
         g[n].lo = d->pltgot_raw;
         g[n].hi = d->pltgot_raw + LDSO_GOT_RESERVED;
@@ -818,36 +1226,28 @@ static unsigned build_guards(const dso_img_t *d, guard_t *g)
     return n;
 }
 
-/* Symbol name for record index rsym, extracted from the OWNING
- * image's symtab/strtab with every read bounded by strsz. */
-static bool sym_name_of(const dso_img_t *d, uint32_t rsym,
-                        char *out, unsigned outsz)
+/* Zero-copy symbol name lookup inside the owning image's bounded strtab. */
+static const char *sym_name_of(const dso_img_t *d, uint32_t rsym)
 {
+    uint64_t nsyms = d->nsyms ? d->nsyms : d->nchain;
     if (d->symtab_raw == 0 || d->strtab_raw == 0 || d->strsz == 0 ||
-        d->syment != LDSO_SYMENT || d->nchain == 0)
-        return false;
-    if (rsym >= d->nchain)
-        return false;
+        d->syment != LDSO_SYMENT || nsyms == 0)
+        return NULL;
+    if ((uint64_t)rsym >= nsyms)
+        return NULL;
     const elf64_sym_t *sym =
         &((const elf64_sym_t *)(d->bias + d->symtab_raw))[rsym];
     if (sym->st_name >= d->strsz)
-        return false;
+        return NULL;
     const char *s = (const char *)(d->bias + d->strtab_raw) + sym->st_name;
     uint64_t rem = d->strsz - sym->st_name;
-    for (unsigned i = 0; i < outsz; i++) {
-        if ((uint64_t)i >= rem)
-            return false;          /* no NUL inside the window */
-        out[i] = s[i];
+    for (uint64_t i = 0; i < rem; i++) {
         if (s[i] == '\0')
-            return i > 0;          /* nonempty, terminated */
+            return i > 0 ? s : NULL;
     }
-    return false;
+    return NULL;
 }
 
-/* Apply one relocation table.  jmprel_mode pins every record to
- * R_X86_64_JUMP_SLOT (the PLT table's shape).  is_main skips
- * RELATIVE records: the kernel applied them during exec, and
- * applying again would be idempotent — skipping keeps one writer. */
 static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
                             unsigned phnum, bool is_main, bool jmprel_mode,
                             uint64_t table_raw, uint64_t bytes,
@@ -855,7 +1255,7 @@ static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
 {
     if (bytes == 0)
         return 0;
-    if ((bytes % 24) != 0)     /* RELA entries are 24 bytes each */
+    if ((bytes % 24) != 0)
         return 98;
     uint64_t n = bytes / 24;
     if (n > LDSO_SCOPE_BOUND)
@@ -878,10 +1278,6 @@ static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
                 return 98;
         }
 
-        /* DT_JMPREL carries JUMP_SLOT records only — checked before
-         * any type-specific branch, otherwise a RELATIVE record
-         * inside .rela.plt would be silently skipped for the main
-         * image and actually WRITTEN for a library. */
         if (jmprel_mode && rtype != LDSO_R_JUMP_SLOT)
             return 98;
         if (rtype == LDSO_R_RELATIVE) {
@@ -893,24 +1289,20 @@ static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
         }
         if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT &&
             !(is_main && rtype == LDSO_R_ABS64))
-            return 97;             /* unknown relocation type */
-        /* Main-image function pointer initializers use ABS64 with A == 0. */
+            return 97;
         if (rel->r_addend != 0)
             return 98;
         if (is_main && !g_main_hash_ok) {
-            /* The kernel's position rule guarantees DT_HASH exists
-             * whenever a symbolic record does; a miss here means the
-             * two validators disagree. */
-            if (!init_hash_header(d, ph, phnum))
+            if (!init_hash_tables(d, ph, phnum))
                 return 98;
             g_main_hash_ok = true;
         }
         uint32_t rsym = ELF64_R_SYM(rel->r_info);
-        char namebuf[LDSO_NAME_MAX];
-        if (!sym_name_of(d, rsym, namebuf, sizeof(namebuf)))
+        const char *name = sym_name_of(d, rsym);
+        if (!name)
             return 98;
         uint64_t sval;
-        if (!lookup_symbol(namebuf, &sval))
+        if (!lookup_symbol(name, &sval))
             return 96;
         *(uint64_t *)(d->bias + off) = sval;
     }
@@ -928,10 +1320,201 @@ static int apply_image_relocs(dso_img_t *d, const elf64_phdr_t *ph,
     if (rc != 0)
         return rc;
     if (d->jmprel_bytes > 0 && !d->has_pltrel)
-        return 98;                 /* PLTREL must name DT_RELA */
+        return 98;
     return apply_rela_table(d, ph, phnum, is_main, true,
                             d->jmprel_raw, d->jmprel_bytes,
                             guards, nguards);
+}
+
+/* ── search path, $ORIGIN expansion, and deduplication ──────── */
+
+static bool read_strtab_cstr(const dso_img_t *d, uint64_t off,
+                             const char **out_s, uint64_t *out_len)
+{
+    if (d->strsz == 0 || d->strtab_raw == 0 || off >= d->strsz)
+        return false;
+    const char *s = (const char *)(d->bias + d->strtab_raw) + off;
+    uint64_t rem = d->strsz - off;
+    uint64_t len = 0;
+    while (len < rem && s[len] != '\0')
+        len++;
+    if (len >= rem)
+        return false;
+    *out_s = s;
+    if (out_len)
+        *out_len = len;
+    return true;
+}
+
+/* Expand $ORIGIN / ${ORIGIN} inside a single search directory token.
+ * Only expands at token start or immediately after '/'.  Returns false
+ * if expansion overflows out_cap or if $ORIGIN is used without a valid
+ * origin_path containing '/'. */
+static bool expand_search_dir(const char *dir, uint64_t dir_len,
+                              const char *origin_path,
+                              char *out, uint64_t out_cap)
+{
+    if (dir_len == 0 || out_cap == 0)
+        return false;
+
+    const char *origin_dir = NULL;
+    uint64_t origin_dir_len = 0;
+    if (origin_path && origin_path[0] != '\0') {
+        uint64_t last_slash = UINT64_MAX;
+        for (uint64_t i = 0; origin_path[i] != '\0'; i++) {
+            if (origin_path[i] == '/')
+                last_slash = i;
+        }
+        if (last_slash != UINT64_MAX) {
+            origin_dir = origin_path;
+            origin_dir_len = (last_slash == 0) ? 1ULL : last_slash;
+        }
+    }
+
+    uint64_t o = 0;
+    uint64_t i = 0;
+    while (i < dir_len) {
+        bool at_boundary = (i == 0 || dir[i - 1] == '/');
+        if (at_boundary && dir[i] == '$') {
+            uint64_t tok_len = 0;
+            if (i + 7 <= dir_len &&
+                dir[i + 1] == 'O' && dir[i + 2] == 'R' && dir[i + 3] == 'I' &&
+                dir[i + 4] == 'G' && dir[i + 5] == 'I' && dir[i + 6] == 'N' &&
+                (i + 7 == dir_len || dir[i + 7] == '/')) {
+                tok_len = 7;
+            } else if (i + 9 <= dir_len &&
+                       dir[i + 1] == '{' && dir[i + 2] == 'O' &&
+                       dir[i + 3] == 'R' && dir[i + 4] == 'I' &&
+                       dir[i + 5] == 'G' && dir[i + 6] == 'I' &&
+                       dir[i + 7] == 'N' && dir[i + 8] == '}') {
+                tok_len = 9;
+            }
+            if (tok_len > 0) {
+                if (!origin_dir)
+                    return false;
+                if (origin_dir_len >= out_cap - o)
+                    return false;
+                lds_copy(out + o, origin_dir, origin_dir_len);
+                o += origin_dir_len;
+                i += tok_len;
+                continue;
+            }
+        }
+        if (o + 1 >= out_cap)
+            return false;
+        out[o++] = dir[i++];
+    }
+    out[o] = '\0';
+    return o > 0;
+}
+
+static long try_open_in_list(const char *list, const char *name,
+                             const char *origin_path,
+                             char *resolved, uint64_t resolved_cap)
+{
+    if (!list || list[0] == '\0')
+        return -1;
+    uint64_t name_len = lds_strlen(name);
+    const char *p = list;
+    while (*p != '\0') {
+        const char *colon = p;
+        while (*colon != '\0' && *colon != ':')
+            colon++;
+        uint64_t seg_len = (uint64_t)(colon - p);
+        if (seg_len > 0) {
+            char dir_buf[LDSO_PATH_MAX];
+            if (expand_search_dir(p, seg_len, origin_path,
+                                  dir_buf, sizeof(dir_buf))) {
+                uint64_t dlen = lds_strlen(dir_buf);
+                bool need_slash = (dlen > 0 && dir_buf[dlen - 1] != '/');
+                uint64_t total = dlen + (need_slash ? 1ULL : 0ULL) + name_len;
+                if (total < resolved_cap) {
+                    lds_copy(resolved, dir_buf, dlen);
+                    uint64_t pos = dlen;
+                    if (need_slash)
+                        resolved[pos++] = '/';
+                    lds_copy(resolved + pos, name, name_len + 1);
+                    long fd = ldso_open_ro(resolved);
+                    if (fd >= 0)
+                        return fd;
+                }
+            }
+        }
+        if (*colon == '\0')
+            break;
+        p = colon + 1;
+    }
+    return -1;
+}
+
+static long open_needed_lib(const char *name, uint32_t req_idx,
+                            char *resolved, uint64_t resolved_cap)
+{
+    if (lds_has_slash(name)) {
+        if (!lds_copy_cstr(resolved, resolved_cap, name))
+            return -1;
+        return ldso_open_ro(resolved);
+    }
+
+    const dso_img_t *req = &g_dso[req_idx];
+    const char *origin_path = req->path;
+    long fd = -1;
+
+    /* 1. DT_RPATH (only if requester has no DT_RUNPATH). */
+    if (!req->has_runpath && req->has_rpath) {
+        const char *rpath = NULL;
+        if (read_strtab_cstr(req, req->rpath_off, &rpath, NULL)) {
+            fd = try_open_in_list(rpath, name, origin_path,
+                                  resolved, resolved_cap);
+            if (fd >= 0)
+                return fd;
+        }
+    }
+
+    /* 2. LD_LIBRARY_PATH (unless AT_SECURE != 0). */
+    if (!g_secure && g_ld_library_path && g_ld_library_path[0] != '\0') {
+        fd = try_open_in_list(g_ld_library_path, name, origin_path,
+                              resolved, resolved_cap);
+        if (fd >= 0)
+            return fd;
+    }
+
+    /* 3. DT_RUNPATH. */
+    if (req->has_runpath) {
+        const char *runpath = NULL;
+        if (read_strtab_cstr(req, req->runpath_off, &runpath, NULL)) {
+            fd = try_open_in_list(runpath, name, origin_path,
+                                  resolved, resolved_cap);
+            if (fd >= 0)
+                return fd;
+        }
+    }
+
+    /* 4. Default system search directories. */
+    return try_open_in_list("/lib:/usr/lib", name, origin_path,
+                            resolved, resolved_cap);
+}
+
+static bool is_loaded_by_name_or_soname(const char *name)
+{
+    for (uint32_t i = 1; i < g_ndso; i++) {
+        if (lds_streq(g_dso[i].path, name))
+            return true;
+        if (g_dso[i].soname[0] != '\0' && lds_streq(g_dso[i].soname, name))
+            return true;
+    }
+    return false;
+}
+
+static bool is_loaded_by_dev_ino(uint64_t dev, uint64_t ino)
+{
+    if (dev == 0 && ino == 0)
+        return false;
+    for (uint32_t i = 1; i < g_ndso; i++) {
+        if (g_dso[i].st_dev == dev && g_dso[i].st_ino == ino)
+            return true;
+    }
+    return false;
 }
 
 /* ── file reading ───────────────────────────────────────────── */
@@ -955,9 +1538,6 @@ static bool read_full(long fd, void *buf, uint64_t len)
 static uint8_t g_phdr_scratch[LDSO_PHDR_MAX * sizeof(elf64_phdr_t)];
 static uint8_t g_dyn_scratch[LDSO_DYN_MAX * 16];
 
-/* Validate one library's file shape (ehdr already checked).  Fills
- * `d` (raw vaddrs) and returns the per-load geometry via the arrays.
- * Everything here runs on fd-read bytes BEFORE any mapping. */
 static int validate_lib_shape(long fd, uint64_t file_size,
                               const elf64_ehdr_t *eh,
                               elf64_phdr_t *ph,
@@ -1010,7 +1590,7 @@ static int validate_lib_shape(long fd, uint64_t file_size,
             return 98;
         if (!first) {
             if (plo < hi && lo < phi)
-                return 98;         /* page windows overlap */
+                return 98;
         } else {
             lo = plo;
         }
@@ -1023,13 +1603,9 @@ static int validate_lib_shape(long fd, uint64_t file_size,
     if (nloads == 0 || !dynp)
         return 98;
 
-    /* Shape and file-mapping checks come BEFORE the fd reads: a
-     * declared range past EOF or mapped from different file bytes
-     * must fail with 98 here, not with an I/O error further down. */
     if (!dyn_file_range_ok(ph, eh->e_phnum, file_size, dynp))
         return 98;
 
-    /* Read + scan the dynamic section from the file. */
     if (dynp->p_filesz == 0 || (dynp->p_filesz & 15ULL) != 0 ||
         dynp->p_filesz > sizeof(g_dyn_scratch) ||
         dynp->p_filesz != dynp->p_memsz)
@@ -1042,16 +1618,12 @@ static int validate_lib_shape(long fd, uint64_t file_size,
         *errtag = "DYNRD";
         return 99;
     }
-    if (!scan_dynamic((const elf64_dyn_t *)g_dyn_scratch, dynp->p_filesz,
-                      true /* shared objects: no GNU hash */, d)) {
-        *errtag = "DYN";       /* bounded-scan failure (no DT_NULL or
-                                * malformed entries) — attributed */
+    if (!scan_dynamic((const elf64_dyn_t *)g_dyn_scratch, dynp->p_filesz, d)) {
+        *errtag = "DYN";
         return 98;
     }
 
-    /* A loaded object must be hash-lookup ready and every table it
-     * declared must be covered by its own readable LOADs. */
-    if (d->hash_raw == 0)
+    if (d->hash_raw == 0 && d->gnu_hash_raw == 0)
         return 98;
     d->dyn_raw = dynp->p_vaddr;
     d->dyn_bytes = dynp->p_filesz;
@@ -1073,63 +1645,85 @@ static int validate_lib_shape(long fd, uint64_t file_size,
     return 0;
 }
 
-/* Copy a DT_NEEDED string out of the image's strtab (bounded: the
- * NUL must sit inside the window) and register it in the pending
- * queue if not already loaded. */
-static int queue_needed(const dso_img_t *d, unsigned *npending,
-                        char pending[][LDSO_PATH_MAX])
+/* Queue all DT_NEEDED entries of g_dso[req_idx] by index (safe across
+ * g_dso / g_pending reallocations). */
+static int queue_needed(uint32_t req_idx)
 {
-    for (unsigned k = 0; k < d->nneeded; k++) {
-        uint64_t off = d->needed_off[k];
-        if (d->strsz == 0 || d->strtab_raw == 0 || off >= d->strsz)
+    unsigned nneeded = g_dso[req_idx].nneeded;
+    for (unsigned k = 0; k < nneeded; k++) {
+        const dso_img_t *d = &g_dso[req_idx];
+        const char *s = NULL;
+        uint64_t len = 0;
+        if (!read_strtab_cstr(d, d->needed_off[k], &s, &len) ||
+            len == 0 || len >= LDSO_PATH_MAX)
             return 98;
-        const char *s = (const char *)(d->bias + d->strtab_raw) + off;
-        uint64_t rem = d->strsz - off;
-        unsigned len = 0;
-        while (len < rem && s[len] != '\0')
-            len++;
-        if (len >= rem || len == 0 || len >= LDSO_PATH_MAX)
-            return 98;             /* unterminated or empty */
-        if (s[0] != '/')
-            return 98;             /* absolute paths only (PT_INTERP
-                                    * contract, spec §DT_NEEDED) */
-        for (unsigned e = 0; e < g_ndso; e++) {
-            if (lds_streq(g_path[e], s))
-                goto next;         /* already loaded */
+
+        if (is_loaded_by_name_or_soname(s))
+            continue;
+
+        bool has_slash = lds_has_slash(s);
+        bool dup = false;
+        for (uint32_t e = 0; e < g_npending; e++) {
+            if (lds_streq(g_pending[e].name, s)) {
+                if (has_slash || g_pending[e].req_idx == req_idx) {
+                    dup = true;
+                    break;
+                }
+            }
         }
-        for (unsigned e = 0; e < *npending; e++) {
-            if (lds_streq(pending[e], s))
-                goto next;         /* already queued */
-        }
-        if (*npending >= LDSO_MAX_LIBS)
-            return 98;             /* dependency fan-out cap */
-        lds_copy(pending[*npending], s, (uint64_t)len + 1);
-        pending[*npending][len] = '\0';
-        (*npending)++;
-    next:;
+        if (dup)
+            continue;
+
+        if (!pending_ensure(g_npending + 1U))
+            return 98;
+        lds_copy(g_pending[g_npending].name, s, len + 1);
+        g_pending[g_npending].req_idx = req_idx;
+        g_npending++;
     }
     return 0;
 }
 
-/* Load one shared object: validate, map, read, permission, parse. */
-static int load_lib(const char *path, const elf64_phdr_t **out_ph,
-                    unsigned *out_phnum)
+static int load_lib(const char *name, uint32_t req_idx, bool *out_dedup,
+                    const elf64_phdr_t **out_ph, unsigned *out_phnum)
 {
-    long fd = sysc3(SYS_open, (long)path, 0 /* O_RDONLY */, 0);
+    *out_dedup = false;
+    char resolved[LDSO_PATH_MAX];
+    long fd = open_needed_lib(name, req_idx, resolved, sizeof(resolved));
     if (fd < 0) {
         LDSO_ERR("OPEN");
         return 95;
     }
+
+    ldso_stat_t st;
+    lds_zero(&st, sizeof(st));
+    bool have_stat = (ldso_fstat(fd, &st) == 0);
+    if (have_stat && is_loaded_by_dev_ino(st.st_dev, st.st_ino)) {
+        ldso_close(fd);
+        *out_dedup = true;
+        return 0;
+    }
+    if (is_loaded_by_name_or_soname(resolved)) {
+        ldso_close(fd);
+        *out_dedup = true;
+        return 0;
+    }
+
+    if (!dso_table_ensure(g_ndso + 1U)) {
+        ldso_close(fd);
+        LDSO_ERR("ELF");
+        return 98;
+    }
+
     long fsize = sysc3(SYS_lseek, fd, 0, SEEK_END);
     if (fsize <= 0) {
-        sysc3(SYS_close, fd, 0, 0);
+        ldso_close(fd);
         LDSO_ERR("ELF");
         return 98;
     }
     elf64_ehdr_t eh;
     if (sysc3(SYS_lseek, fd, 0, SEEK_SET) < 0 ||
         !read_full(fd, &eh, sizeof(eh))) {
-        sysc3(SYS_close, fd, 0, 0);
+        ldso_close(fd);
         LDSO_ERR("EHDR");
         return 99;
     }
@@ -1137,7 +1731,7 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
         eh.e_ident[2] != 'L' || eh.e_ident[3] != 'F' ||
         eh.e_ident[4] != ELFCLASS64 || eh.e_ident[5] != ELFDATA2LSB ||
         eh.e_machine != LDSO_EM_MACHINE || eh.e_type != ET_DYN) {
-        sysc3(SYS_close, fd, 0, 0);
+        ldso_close(fd);
         LDSO_ERR("ELF");
         return 98;
     }
@@ -1149,26 +1743,22 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
                                 (elf64_phdr_t *)g_phdr_scratch, d,
                                 &errtag);
     if (rc == 95) {
-        sysc3(SYS_close, fd, 0, 0);
+        ldso_close(fd);
         return rc;
     }
     if (rc != 0) {
-        sysc3(SYS_close, fd, 0, 0);
-        if (errtag[0] == 'D')  /* DYN vs ELF: which validator spoke */
+        ldso_close(fd);
+        if (errtag[0] == 'D')
             LDSO_ERR("DYN");
         else
             LDSO_ERR("ELF");
         return rc;
     }
 
-    /* T3 install plan (file-backed, spec §ld.so §1): plan every PT_LOAD
-     * first — overlap on FULL memory windows is rejected up front (exit
-     * 98), so no later MAP_FIXED step can clobber an already-installed
-     * neighbour.  bias = map_start - span_lo keeps the T2 formula. */
     ldso_map_plan_t plan;
     if (!ldso_plan_segments((const elf64_phdr_t *)g_phdr_scratch,
                             eh.e_phnum, &plan)) {
-        sysc3(SYS_close, fd, 0, 0);
+        ldso_close(fd);
         LDSO_ERR("ELF");
         return 98;
     }
@@ -1180,7 +1770,7 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
                         PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS, -1L, 0);
         if (ms < 0) {
-            sysc3(SYS_close, fd, 0, 0);
+            ldso_close(fd);
             LDSO_ERR("MAP");
             return 99;
         }
@@ -1188,11 +1778,6 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
         d->bias = map_start - lo;
     }
 
-    /* Install content while every window is still RW: per segment a
-     * MAP_FIXED file-backed window at align_down(p_offset), an anon
-     * MAP_FIXED tail only when the page edges strictly differ, and the
-     * in-page BSS memset (a mem fault-fill feeds the file-backed page —
-     * no pre-touch; the T2 workaround is gone with the anon+read path). */
     for (unsigned i = 0; i < plan.nseg; i++) {
         const ldso_seg_plan_t *sp = &plan.seg[i];
         uint64_t vbase = map_start + (sp->win_lo - lo);
@@ -1203,7 +1788,7 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
                             MAP_PRIVATE | MAP_FIXED, fd,
                             (long)sp->file_off);
             if (ls < 0) {
-                sysc3(SYS_close, fd, 0, 0);
+                ldso_close(fd);
                 LDSO_ERR("MAP");
                 return 99;
             }
@@ -1216,7 +1801,7 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
                             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
                             -1L, 0);
             if (ls < 0) {
-                sysc3(SYS_close, fd, 0, 0);
+                ldso_close(fd);
                 LDSO_ERR("MAP");
                 return 99;
             }
@@ -1225,11 +1810,8 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
             lds_zero((void *)(d->bias + sp->clr_lo),
                      sp->clr_hi - sp->clr_lo);
     }
-    sysc3(SYS_close, fd, 0, 0);
+    ldso_close(fd);
 
-    /* Segment holes leave the address space entirely (the master
-     * reservation covered them only to keep the span contiguous for
-     * the MAP_FIXED installs). */
     for (unsigned h = 0; h < plan.nhole; h++) {
         uint64_t hbase = map_start + (plan.hole_lo[h] - lo);
         if (sysc3(SYS_munmap, (long)hbase,
@@ -1239,8 +1821,6 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
         }
     }
 
-    /* Permissions tighten LAST: the whole memory window (file part and
-     * anon tail) in one call, per segment. */
     for (unsigned i = 0; i < plan.nseg; i++) {
         const ldso_seg_plan_t *sp = &plan.seg[i];
         uint64_t vbase = map_start + (sp->win_lo - lo);
@@ -1251,18 +1831,32 @@ static int load_lib(const char *path, const elf64_phdr_t **out_ph,
         }
     }
 
-    /* All tables are now in memory: bound the hash header. */
-    if (!init_hash_header(d, (const elf64_phdr_t *)g_phdr_scratch,
+    if (!init_hash_tables(d, (const elf64_phdr_t *)g_phdr_scratch,
                           eh.e_phnum)) {
         LDSO_ERR("ELF");
         return 98;
     }
+
+    if (have_stat) {
+        d->st_dev = st.st_dev;
+        d->st_ino = st.st_ino;
+    }
+    lds_copy_cstr(d->path, sizeof(d->path), resolved);
+    if (d->has_soname) {
+        const char *sn = NULL;
+        uint64_t sn_len = 0;
+        if (read_strtab_cstr(d, d->soname_off, &sn, &sn_len) &&
+            sn_len > 0 && sn_len < sizeof(d->soname)) {
+            lds_copy(d->soname, sn, sn_len + 1);
+        }
+    }
+
     *out_ph = (const elf64_phdr_t *)g_phdr_scratch;
     *out_phnum = eh.e_phnum;
     return 0;
 }
 
-/* ── T2 driver ──────────────────────────────────────────────── */
+/* ── T2 / M1 driver ─────────────────────────────────────────── */
 
 #define LDSO_FAIL(rc, tag) \
     do { \
@@ -1280,18 +1874,35 @@ static void t2_run(const uint64_t *sp)
         LDSO_FAIL(98, "ELF");
     const elf64_phdr_t *mph = (const elf64_phdr_t *)phdr_va;
 
-    /* Bias derivation requires PT_PHDR (compatibility clause, spec
-     * §3: kernel-side PT_PHDR stays optional and AT_PHDR is still
-     * published, but T2 ld.so refuses mains without it — every lld
-     * product in the tree carries one). */
     const elf64_phdr_t *ptp = find_phdr(mph, (unsigned)phnum, PT_PHDR);
     if (!ptp)
         LDSO_FAIL(98, "ELF");
+
+    g_secure = (auxv_get(sp, AT_SECURE, 0) != 0);
+    g_ld_library_path = g_secure ? NULL : envp_find_ld_library_path(sp);
+
+    if (!dso_table_ensure(1))
+        LDSO_FAIL(99, "MAP");
     dso_img_t *m = &g_dso[0];
     lds_zero(m, sizeof(*m));
     m->bias = phdr_va - ptp->p_vaddr;
-    g_path[0][0] = '\0';
     g_ndso = 1;
+    g_npending = 0;
+    g_phdr_len = 0;
+    g_main_hash_ok = false;
+
+    /* Main image origin path: prefer AT_EXECFN, fall back to argv[0]. */
+    uint64_t execfn = auxv_get(sp, AT_EXECFN, 0);
+    if (execfn != 0) {
+        const char *ef = (const char *)(uintptr_t)execfn;
+        if (ef[0] != '\0')
+            lds_copy_cstr(m->path, sizeof(m->path), ef);
+    }
+    if (m->path[0] == '\0' && sp[0] > 0 && sp[1] != 0) {
+        const char *argv0 = (const char *)(uintptr_t)sp[1];
+        if (argv0[0] != '\0')
+            lds_copy_cstr(m->path, sizeof(m->path), argv0);
+    }
 
     const elf64_phdr_t *mdyn = find_phdr(mph, (unsigned)phnum, PT_DYNAMIC);
     if (!mdyn || mdyn->p_filesz == 0 || (mdyn->p_filesz & 15ULL) != 0 ||
@@ -1303,14 +1914,10 @@ static void t2_run(const uint64_t *sp)
     if (!range_in_readable_load(mph, (unsigned)phnum, m->dyn_raw,
                                 m->dyn_bytes))
         LDSO_FAIL(98, "ELF");
-    /* The dynamic region must also be file-backed — an anonymous or
-     * uncovered window would make every table pointer below bogus. */
     if (!scan_dynamic((const elf64_dyn_t *)(m->bias + m->dyn_raw),
-                      m->dyn_bytes, false /* main may carry GNU hash */, m))
+                      m->dyn_bytes, m))
         LDSO_FAIL(98, "DYN");
 
-    /* Main-image table bounds (used for its own relocations and its
-     * NEEDED strings). */
     if (m->strsz > 0 &&
         !range_in_readable_load(mph, (unsigned)phnum, m->strtab_raw,
                                 m->strsz))
@@ -1326,66 +1933,57 @@ static void t2_run(const uint64_t *sp)
          (m->jmprel_bytes % 24) != 0))
         LDSO_FAIL(98, "ELF");
 
-    /* Load the dependency graph breadth-first (acceptance: one
-     * library; the loop is general and dedupes by path). */
-    static char pending[LDSO_MAX_LIBS][LDSO_PATH_MAX];
-    unsigned npending = 0;
-    {
-        dso_img_t tmp = *m;
-        int rc = queue_needed(&tmp, &npending, pending);
-        if (rc != 0)
-            LDSO_FAIL(rc, "ELF");
-    }
-    for (unsigned pi = 0; pi < npending; pi++) {
-        if (g_ndso > LDSO_MAX_LIBS)
-        LDSO_FAIL(98, "ELF");
-        const elf64_phdr_t *lph;
-        unsigned lphnum;
-        int rc = load_lib(pending[pi], &lph, &lphnum);
+    int rc = queue_needed(0);
+    if (rc != 0)
+        LDSO_FAIL(rc, "ELF");
+
+    for (uint32_t pi = 0; pi < g_npending; pi++) {
+        char cur_name[LDSO_PATH_MAX];
+        lds_copy_cstr(cur_name, sizeof(cur_name), g_pending[pi].name);
+        uint32_t cur_req = g_pending[pi].req_idx;
+
+        if (is_loaded_by_name_or_soname(cur_name))
+            continue;
+
+        bool dedup = false;
+        const elf64_phdr_t *lph = NULL;
+        unsigned lphnum = 0;
+        rc = load_lib(cur_name, cur_req, &dedup, &lph, &lphnum);
         if (rc != 0)
             exit_raw((long)rc);
-        lds_copy(g_path[g_ndso], pending[pi],
-                 (uint64_t)sizeof(pending[pi]));
-        /* The scratch phdr buffer is reused by the next load — copy
-         * this library's program headers out for the reloc pass. */
-        lds_copy(g_lib_phdrs[g_ndso - 1], lph,
-                 (uint64_t)lphnum * sizeof(elf64_phdr_t));
-        g_lib_phnum[g_ndso - 1] = lphnum;
-        g_ndso++;
-        dso_img_t tmp = g_dso[g_ndso - 1];
-        rc = queue_needed(&tmp, &npending, pending);
+        if (dedup)
+            continue;
+
+        uint32_t ph_off = 0;
+        if (!phdr_pool_append(lph, (uint32_t)lphnum, &ph_off))
+            LDSO_FAIL(99, "MAP");
+        g_dso[g_ndso].phdr_off = ph_off;
+        g_dso[g_ndso].phdr_num = (uint32_t)lphnum;
+        uint32_t new_idx = g_ndso++;
+
+        rc = queue_needed(new_idx);
         if (rc != 0)
             LDSO_FAIL(rc, "ELF");
     }
 
-    /* Spec §6: the lookup scope is main first, then libraries —
-     * including a main that IMPORTS nothing (a library may consume a
-     * symbol the executable defines; exactly the shape T3's libc.so
-     * hits with executable-exported globals).  Whenever libraries are
-     * loaded, the main must be searchable: the kernel's position rule
-     * already guarantees DT_HASH for any NEEDED-bearing main, so a
-     * header-init failure here means the two validators disagree.  A
-     * library-free main (legal RELATIVE-only T1 shape, no DT_HASH
-     * required) stays unsearchable — nothing would ever be looked up
-     * in it. */
-    if (npending > 0 || g_ndso > 1) {
-        if (!init_hash_header(&g_dso[0], mph, (unsigned)phnum))
-        LDSO_FAIL(98, "ELF");
+    if (g_npending > 0 || g_ndso > 1) {
+        if (!init_hash_tables(&g_dso[0], mph, (unsigned)phnum))
+            LDSO_FAIL(98, "ELF");
         g_main_hash_ok = true;
     }
 
-    /* Apply relocations: main first (kernel did its RELATIVE pass),
-     * then libraries in load order. */
-    int rc = apply_image_relocs(&g_dso[0], mph, (unsigned)phnum, true);
+    rc = apply_image_relocs(&g_dso[0], mph, (unsigned)phnum, true);
     if (rc == 96)
         LDSO_FAIL(rc, "SYM");
     else if (rc == 97)
         LDSO_FAIL(rc, "RELOC");
     else if (rc != 0)
         LDSO_FAIL(rc, "ELF");
-    for (unsigned i = 1; i < g_ndso; i++) {
-        rc = apply_image_relocs(&g_dso[i], g_lib_phdrs[i - 1],
-                                g_lib_phnum[i - 1], false);
+
+    for (uint32_t i = 1; i < g_ndso; i++) {
+        rc = apply_image_relocs(&g_dso[i],
+                                &g_phdr_pool[g_dso[i].phdr_off],
+                                g_dso[i].phdr_num, false);
         if (rc == 96)
             LDSO_FAIL(rc, "SYM");
         else if (rc == 97)
@@ -1406,18 +2004,11 @@ void interp_probe_main(uint64_t orig_rsp)
     uint64_t base  = auxv_get(sp, AT_BASE, 0);
     uint64_t entry = auxv_get(sp, AT_ENTRY, 0);
 
-    /* AT_BASE != 0 only when the kernel built this stack for an
-     * interpreted main image (we are the interpreter).  Execed
-     * directly, AT_BASE is 0 and jumping to AT_ENTRY (our own entry)
-     * would loop forever — report the role and exit. */
     if (base == 0 || entry == 0) {
         LDSO_ERR("ROLE");
         exit_raw(91);
     }
 
-    /* Handshake for the main image: mark the pad after AT_NULL so
-     * the main can prove its control flow really passed through
-     * here.  The pad is at least 16 bytes (builder contract). */
     {
         const uint64_t *at_null = auxv_null_slot(sp);
         if (at_null == NULL) {
@@ -1433,17 +2024,12 @@ void interp_probe_main(uint64_t orig_rsp)
     put_line(ldso_marker, sizeof(ldso_marker) - 1);
 #endif
 
-    /* T2: dependencies, symbols, relocations.  Everything from here
-     * on may exit(95..99); [LDSO-RELOC] is printed only once the
-     * main image's world is complete. */
     t2_run(sp);
 
 #ifdef LDSO_DEBUG
     put_line(ldso_reloc, sizeof(ldso_reloc) - 1);
 #endif
 
-    /* Hand control back to the main image with the original stack.
-     * Nothing may sit above rsp in this frame when we jump. */
 #if defined(__aarch64__)
     __asm__ __volatile__("mov sp, %0\n\t"
                          "br %1"

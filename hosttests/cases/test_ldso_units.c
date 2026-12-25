@@ -433,6 +433,7 @@ TEST_FUNC(ldso_shn_abs_glob_dat_writes_abs_value)
      * Slot 0 is the main image and lookup_symbol skips it unless the
      * lazy main hash was initialized (g_main_hash_ok) - parking there
      * would fail every lookup with the unresolved exit. */
+    assert_true(dso_table_ensure(2));
     dso_img_t saved1 = g_dso[1];
     unsigned saved_n = g_ndso;
     g_dso[1] = shn_dso;
@@ -470,6 +471,7 @@ TEST_FUNC(ldso_reloc_target_outside_writable_rejected)
     shn_dso.rela_raw = 0x200;
     shn_dso.rela_bytes = 24;
 
+    assert_true(dso_table_ensure(2));
     dso_img_t saved1 = g_dso[1];
     unsigned saved_n = g_ndso;
     g_dso[1] = shn_dso;
@@ -481,6 +483,328 @@ TEST_FUNC(ldso_reloc_target_outside_writable_rejected)
     g_ndso = saved_n;
 
     assert_eq(98, rc);
+}
+
+
+/* ── M1 unit tests: DT_GNU_HASH, long sym names, search path, dedup, growth ── */
+
+static uint8_t gnu_buf[0x2000] __attribute__((aligned(16)));
+static elf64_phdr_t gnu_ph[1];
+
+static void setup_gnu_dso_base(dso_img_t *d, uint64_t gnu_va,
+                               uint64_t sym_va, uint64_t str_va,
+                               uint64_t str_sz)
+{
+    memset(gnu_buf, 0, sizeof(gnu_buf));
+    memset(gnu_ph, 0, sizeof(gnu_ph));
+    gnu_ph[0].p_type = PT_LOAD;
+    gnu_ph[0].p_flags = PF_R | PF_W;
+    gnu_ph[0].p_offset = 0;
+    gnu_ph[0].p_vaddr = 0;
+    gnu_ph[0].p_filesz = sizeof(gnu_buf);
+    gnu_ph[0].p_memsz = sizeof(gnu_buf);
+
+    memset(d, 0, sizeof(*d));
+    d->bias = (uint64_t)(uintptr_t)gnu_buf;
+    d->gnu_hash_raw = gnu_va;
+    d->symtab_raw = sym_va;
+    d->syment = LDSO_SYMENT;
+    d->strtab_raw = str_va;
+    d->strsz = str_sz;
+    d->dyn_raw = 0x10;
+    d->dyn_bytes = 32;
+}
+
+TEST_FUNC(ldso_gnu_hash_lookup_bloom_collision_and_empty)
+{
+    /* Build a valid DT_GNU_HASH with 2 symbols in the same bucket (nbuckets=1):
+     * symoffset = 1, bloom_size = 2, bloom_shift = 6.
+     * sym[1] = "alpha_fn" (val 0x100), sym[2] = "beta_fn" (val 0x200). */
+    dso_img_t d;
+    const uint64_t gnu_va = 0x100;
+    const uint64_t sym_va = 0x400;
+    const uint64_t str_va = 0x800;
+    const char str_data[] = "\0alpha_fn\0beta_fn\0";
+    setup_gnu_dso_base(&d, gnu_va, sym_va, str_va, sizeof(str_data));
+    memcpy(gnu_buf + str_va, str_data, sizeof(str_data));
+
+    elf64_sym_t *syms = (elf64_sym_t *)(gnu_buf + sym_va);
+    syms[1].st_name = 1;
+    syms[1].st_info = (STB_GLOBAL << 4);
+    syms[1].st_shndx = 1;
+    syms[1].st_value = 0x100;
+    syms[2].st_name = 10;
+    syms[2].st_info = (STB_WEAK << 4);
+    syms[2].st_shndx = SHN_ABS;
+    syms[2].st_value = 0xCAFE0000ULL;
+
+    uint32_t h1 = gnu_hash_str("alpha_fn");
+    uint32_t h2 = gnu_hash_str("beta_fn");
+    uint32_t *hdr = (uint32_t *)(gnu_buf + gnu_va);
+    hdr[0] = 1; /* nbuckets */
+    hdr[1] = 1; /* symoffset */
+    hdr[2] = 2; /* bloom_size */
+    hdr[3] = 6; /* bloom_shift */
+
+    uint64_t bloom[2] = { 0, 0 };
+    bloom[(h1 / 64U) & 1U] |= (1ULL << (h1 & 63U)) | (1ULL << ((h1 >> 6) & 63U));
+    bloom[(h2 / 64U) & 1U] |= (1ULL << (h2 & 63U)) | (1ULL << ((h2 >> 6) & 63U));
+    memcpy(gnu_buf + gnu_va + 16, bloom, sizeof(bloom));
+
+    uint32_t *buckets = (uint32_t *)(gnu_buf + gnu_va + 16 + 16);
+    buckets[0] = 1; /* chain starts at sym 1 */
+    uint32_t *chains = buckets + 1;
+    chains[0] = (h1 & ~1U);       /* not end */
+    chains[1] = (h2 & ~1U) | 1U;  /* end of chain */
+
+    assert_true(init_hash_tables(&d, gnu_ph, 1));
+    assert_eq(3ULL, d.gnu_nsyms);
+    assert_eq(3ULL, d.nsyms);
+    assert_eq(16ULL + 16ULL + 4ULL + 8ULL, d.gnu_hash_bytes);
+
+    uint64_t val = 0;
+    assert_true(lookup_in_dso(&d, "alpha_fn", &val));
+    assert_eq(d.bias + 0x100ULL, val);
+    assert_true(lookup_in_dso(&d, "beta_fn", &val));
+    assert_eq(0xCAFE0000ULL, val);
+    /* Missing symbol filtered by Bloom or chain */
+    assert_false(lookup_in_dso(&d, "gamma_missing", &val));
+
+    /* Guard list must include DT_GNU_HASH and SYMTAB */
+    guard_t guards[GUARD_MAX];
+    unsigned ng = build_guards(&d, guards);
+    bool has_gnu_guard = false, has_sym_guard = false;
+    for (unsigned i = 0; i < ng; i++) {
+        if (guards[i].lo == gnu_va && guards[i].hi == gnu_va + d.gnu_hash_bytes)
+            has_gnu_guard = true;
+        if (guards[i].lo == sym_va && guards[i].hi == sym_va + 3ULL * LDSO_SYMENT)
+            has_sym_guard = true;
+    }
+    assert_true(has_gnu_guard);
+    assert_true(has_sym_guard);
+
+    /* Empty buckets (max_sym == 0): valid with gnu_nsyms == symoffset */
+    dso_img_t empty_d;
+    setup_gnu_dso_base(&empty_d, gnu_va, sym_va, str_va, sizeof(str_data));
+    uint32_t *ehdr = (uint32_t *)(gnu_buf + gnu_va);
+    ehdr[0] = 2; ehdr[1] = 2; ehdr[2] = 1; ehdr[3] = 5;
+    assert_true(init_hash_tables(&empty_d, gnu_ph, 1));
+    assert_eq(2ULL, empty_d.gnu_nsyms);
+    assert_false(lookup_in_dso(&empty_d, "alpha_fn", &val));
+}
+
+TEST_FUNC(ldso_gnu_hash_rejects_malformed)
+{
+    dso_img_t d;
+    const uint64_t gnu_va = 0x100;
+    const uint64_t sym_va = 0x400;
+    const uint64_t str_va = 0x800;
+
+    /* 1. Non-8-byte aligned gnu_hash_raw */
+    setup_gnu_dso_base(&d, gnu_va + 4, sym_va, str_va, 16);
+    uint32_t *hdr = (uint32_t *)(gnu_buf + gnu_va + 4);
+    hdr[0] = 1; hdr[1] = 1; hdr[2] = 1; hdr[3] = 5;
+    assert_false(init_gnu_hash_header(&d, gnu_ph, 1));
+
+    /* 2. symoffset == 0 */
+    setup_gnu_dso_base(&d, gnu_va, sym_va, str_va, 16);
+    hdr = (uint32_t *)(gnu_buf + gnu_va);
+    hdr[0] = 1; hdr[1] = 0; hdr[2] = 1; hdr[3] = 5;
+    assert_false(init_gnu_hash_header(&d, gnu_ph, 1));
+
+    /* 3. bloom_size not power of 2 */
+    setup_gnu_dso_base(&d, gnu_va, sym_va, str_va, 16);
+    hdr = (uint32_t *)(gnu_buf + gnu_va);
+    hdr[0] = 1; hdr[1] = 1; hdr[2] = 3; hdr[3] = 5;
+    assert_false(init_gnu_hash_header(&d, gnu_ph, 1));
+
+    /* 4. bucket < symoffset (non-zero) */
+    setup_gnu_dso_base(&d, gnu_va, sym_va, str_va, 16);
+    hdr = (uint32_t *)(gnu_buf + gnu_va);
+    hdr[0] = 1; hdr[1] = 3; hdr[2] = 1; hdr[3] = 5;
+    *(uint32_t *)(gnu_buf + gnu_va + 16 + 8) = 2; /* < 3 */
+    assert_false(init_gnu_hash_header(&d, gnu_ph, 1));
+
+    /* 5. Unterminated chain running past PT_LOAD */
+    setup_gnu_dso_base(&d, gnu_va, sym_va, str_va, 16);
+    gnu_ph[0].p_filesz = gnu_va + 16 + 8 + 4 + 8; /* only 2 chain words */
+    hdr = (uint32_t *)(gnu_buf + gnu_va);
+    hdr[0] = 1; hdr[1] = 1; hdr[2] = 1; hdr[3] = 5;
+    *(uint32_t *)(gnu_buf + gnu_va + 16 + 8) = 1;
+    uint32_t *chains = (uint32_t *)(gnu_buf + gnu_va + 16 + 8 + 4);
+    chains[0] = 0x10; /* low bit 0 */
+    chains[1] = 0x20; /* low bit 0, then EOF */
+    assert_false(init_gnu_hash_header(&d, gnu_ph, 1));
+}
+
+TEST_FUNC(ldso_sym_name_long_zero_copy)
+{
+    dso_img_t d;
+    const uint64_t sym_va = 0x400;
+    const uint64_t str_va = 0x800;
+    setup_gnu_dso_base(&d, 0, sym_va, str_va, 256);
+    d.nsyms = 2;
+
+    char long_sym[121];
+    for (int i = 0; i < 120; i++)
+        long_sym[i] = (char)('a' + (i % 26));
+    long_sym[120] = '\0';
+    memcpy(gnu_buf + str_va + 1, long_sym, sizeof(long_sym));
+
+    elf64_sym_t *syms = (elf64_sym_t *)(gnu_buf + sym_va);
+    syms[1].st_name = 1;
+
+    const char *got = sym_name_of(&d, 1);
+    assert_true(got != NULL);
+    assert_true(lds_streq(got, long_sym));
+    assert_true(sym_name_of(&d, 2) == NULL); /* out of bounds */
+}
+
+static const char *g_mock_accept_path;
+static char g_mock_tried_paths[8][LDSO_PATH_MAX];
+static unsigned g_mock_tried_n;
+
+static long mock_open_cb(const char *path)
+{
+    if (g_mock_tried_n < 8)
+        lds_copy_cstr(g_mock_tried_paths[g_mock_tried_n++], LDSO_PATH_MAX, path);
+    if (g_mock_accept_path && lds_streq(path, g_mock_accept_path))
+        return 42;
+    return -1;
+}
+
+TEST_FUNC(ldso_search_order_rpath_runpath_env_secure)
+{
+    assert_true(dso_table_ensure(1));
+    dso_img_t saved0 = g_dso[0];
+    uint32_t saved_ndso = g_ndso;
+    bool saved_sec = g_secure;
+    const char *saved_env = g_ld_library_path;
+
+    static char strbuf[] = "\0/rpath1:/rpath2\0/run1::/run2\0";
+    memset(&g_dso[0], 0, sizeof(g_dso[0]));
+    g_dso[0].bias = (uint64_t)(uintptr_t)strbuf - 0x100ULL;
+    g_dso[0].strtab_raw = 0x100ULL;
+    g_dso[0].strsz = sizeof(strbuf);
+    g_dso[0].has_rpath = true;
+    g_dso[0].rpath_off = 1;
+    g_dso[0].has_runpath = false;
+    lds_copy_cstr(g_dso[0].path, sizeof(g_dso[0].path), "/bin/app");
+    g_ndso = 1;
+
+    g_test_open_hook = mock_open_cb;
+    char resolved[LDSO_PATH_MAX];
+
+    /* Case 1: RPATH (no RUNPATH) takes precedence over LD_LIBRARY_PATH */
+    g_secure = false;
+    g_ld_library_path = "/envdir";
+    g_mock_tried_n = 0;
+    g_mock_accept_path = "/envdir/libfoo.so";
+    assert_eq(42L, open_needed_lib("libfoo.so", 0, resolved, sizeof(resolved)));
+    assert_true(lds_streq(resolved, "/envdir/libfoo.so"));
+    assert_eq(3U, g_mock_tried_n);
+    assert_true(lds_streq(g_mock_tried_paths[0], "/rpath1/libfoo.so"));
+    assert_true(lds_streq(g_mock_tried_paths[1], "/rpath2/libfoo.so"));
+    assert_true(lds_streq(g_mock_tried_paths[2], "/envdir/libfoo.so"));
+
+    /* Case 2: RUNPATH suppresses RPATH; LD_LIBRARY_PATH comes before RUNPATH; empty "::" skipped */
+    g_dso[0].has_runpath = true;
+    g_dso[0].runpath_off = 17; /* "/run1::/run2" */
+    g_mock_tried_n = 0;
+    g_mock_accept_path = "/usr/lib/libfoo.so";
+    assert_eq(42L, open_needed_lib("libfoo.so", 0, resolved, sizeof(resolved)));
+    assert_eq(5U, g_mock_tried_n);
+    assert_true(lds_streq(g_mock_tried_paths[0], "/envdir/libfoo.so"));
+    assert_true(lds_streq(g_mock_tried_paths[1], "/run1/libfoo.so"));
+    assert_true(lds_streq(g_mock_tried_paths[2], "/run2/libfoo.so"));
+    assert_true(lds_streq(g_mock_tried_paths[3], "/lib/libfoo.so"));
+    assert_true(lds_streq(g_mock_tried_paths[4], "/usr/lib/libfoo.so"));
+
+    /* Case 3: AT_SECURE != 0 skips LD_LIBRARY_PATH */
+    g_secure = true;
+    g_mock_tried_n = 0;
+    g_mock_accept_path = "/run1/libfoo.so";
+    assert_eq(42L, open_needed_lib("libfoo.so", 0, resolved, sizeof(resolved)));
+    assert_eq(1U, g_mock_tried_n);
+    assert_true(lds_streq(g_mock_tried_paths[0], "/run1/libfoo.so"));
+
+    g_test_open_hook = NULL;
+    g_dso[0] = saved0;
+    g_ndso = saved_ndso;
+    g_secure = saved_sec;
+    g_ld_library_path = saved_env;
+}
+
+TEST_FUNC(ldso_origin_expansion_and_argc_zero)
+{
+    char out[LDSO_PATH_MAX];
+    /* Standard $ORIGIN and ${ORIGIN} */
+    assert_true(expand_search_dir("$ORIGIN/../lib", 14, "/opt/bin/app", out, sizeof(out)));
+    assert_true(lds_streq(out, "/opt/bin/../lib"));
+    assert_true(expand_search_dir("${ORIGIN}/sub", 13, "/app", out, sizeof(out)));
+    assert_true(lds_streq(out, "//sub"));
+    /* Origin path without slash must reject $ORIGIN */
+    assert_false(expand_search_dir("$ORIGIN/lib", 11, "app", out, sizeof(out)));
+    /* Literal path without $ORIGIN works even with empty origin_path */
+    assert_true(expand_search_dir("/usr/lib", 8, "", out, sizeof(out)));
+    assert_true(lds_streq(out, "/usr/lib"));
+
+    /* Bounded stack walk with argc == 0 and AT_SECURE + LD_LIBRARY_PATH */
+    static const char env_ld[] = "LD_LIBRARY_PATH=/custom";
+    uint64_t fake_stack[] = {
+        0, /* argc == 0 */
+        0, /* argv NULL */
+        (uint64_t)(uintptr_t)env_ld,
+        0, /* envp NULL */
+        AT_SECURE, 0,
+        AT_NULL, 0
+    };
+    const char *found = envp_find_ld_library_path(fake_stack);
+    assert_true(found != NULL && lds_streq(found, "/custom"));
+    assert_eq(0ULL, auxv_get(fake_stack, AT_SECURE, 99));
+}
+
+TEST_FUNC(ldso_dedup_dev_ino_soname_and_pending_cap)
+{
+    assert_true(dso_table_ensure(3));
+    uint32_t saved_ndso = g_ndso;
+    uint32_t saved_npend = g_npending;
+
+    memset(&g_dso[1], 0, sizeof(g_dso[1]));
+    lds_copy_cstr(g_dso[1].path, sizeof(g_dso[1].path), "/lib/libfoo.so.1");
+    lds_copy_cstr(g_dso[1].soname, sizeof(g_dso[1].soname), "libfoo.so.1");
+    g_dso[1].st_dev = 7;
+    g_dso[1].st_ino = 12345;
+    g_ndso = 2;
+
+    assert_true(is_loaded_by_name_or_soname("/lib/libfoo.so.1"));
+    assert_true(is_loaded_by_name_or_soname("libfoo.so.1"));
+    assert_false(is_loaded_by_name_or_soname("libbar.so"));
+    assert_true(is_loaded_by_dev_ino(7, 12345));
+    assert_false(is_loaded_by_dev_ino(0, 0));
+    assert_false(is_loaded_by_dev_ino(7, 99999));
+
+    /* Pending queue must grow cleanly beyond LDSO_MAX_LIBS (256) up to LDSO_PENDING_MAX */
+    g_npending = 0;
+    assert_true(pending_ensure(300));
+    assert_true(g_pending_cap >= 300);
+    assert_false(pending_ensure(LDSO_PENDING_MAX + 1U));
+
+    g_ndso = saved_ndso;
+    g_npending = saved_npend;
+}
+
+TEST_FUNC(ldso_dynamic_table_growth_past_8_and_cap)
+{
+    uint32_t saved_ndso = g_ndso;
+    assert_true(dso_table_ensure(20));
+    assert_true(g_dso_cap >= 20);
+    g_dso[19].bias = 0xABCD0000ULL;
+    assert_true(dso_table_ensure(64));
+    assert_eq(0xABCD0000ULL, g_dso[19].bias);
+    assert_true(dso_table_ensure(1U + LDSO_MAX_LIBS));
+    assert_false(dso_table_ensure(2U + LDSO_MAX_LIBS));
+    g_ndso = saved_ndso;
 }
 
 HOST_CASE(ldso_units, load_page_window_rejects_wrap, NULL, load_page_window_rejects_wrap, NULL);
@@ -501,5 +825,13 @@ HOST_CASE(ldso_units, ldso_shn_abs_lookup_no_bias, NULL, ldso_shn_abs_lookup_no_
 HOST_CASE(ldso_units, ldso_global_lookup_uses_definer_bias, NULL, ldso_global_lookup_uses_definer_bias, NULL);
 HOST_CASE(ldso_units, ldso_shn_abs_glob_dat_writes_abs_value, NULL, ldso_shn_abs_glob_dat_writes_abs_value, NULL);
 HOST_CASE(ldso_units, ldso_reloc_target_outside_writable_rejected, NULL, ldso_reloc_target_outside_writable_rejected, NULL);
+
+HOST_CASE(ldso_units, ldso_gnu_hash_lookup_bloom_collision_and_empty, NULL, ldso_gnu_hash_lookup_bloom_collision_and_empty, NULL);
+HOST_CASE(ldso_units, ldso_gnu_hash_rejects_malformed, NULL, ldso_gnu_hash_rejects_malformed, NULL);
+HOST_CASE(ldso_units, ldso_sym_name_long_zero_copy, NULL, ldso_sym_name_long_zero_copy, NULL);
+HOST_CASE(ldso_units, ldso_search_order_rpath_runpath_env_secure, NULL, ldso_search_order_rpath_runpath_env_secure, NULL);
+HOST_CASE(ldso_units, ldso_origin_expansion_and_argc_zero, NULL, ldso_origin_expansion_and_argc_zero, NULL);
+HOST_CASE(ldso_units, ldso_dedup_dev_ino_soname_and_pending_cap, NULL, ldso_dedup_dev_ino_soname_and_pending_cap, NULL);
+HOST_CASE(ldso_units, ldso_dynamic_table_growth_past_8_and_cap, NULL, ldso_dynamic_table_growth_past_8_and_cap, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
