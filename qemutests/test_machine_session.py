@@ -201,5 +201,27 @@ class TestMachineSession(unittest.TestCase):
             self.assertIn("pc", cmd)
             self.assertEqual(ms.timeout_s, 45.0)
 
+    def test_no_shutdown_false_and_aarch64_machine_override(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ms_x86 = MachineSession(
+                MachineProfile(
+                    arch="x86_64", firmware="/tmp/OVMF.fd", image="/tmp/disk.img",
+                    no_shutdown=False,
+                ),
+                run_dir=td,
+            )
+            self.assertNotIn("-no-shutdown", ms_x86.build_command())
+
+            ms_a64 = MachineSession(
+                MachineProfile(
+                    arch="aarch64", firmware="/tmp/QEMU_EFI.fd", image="/tmp/disk.img",
+                    machine="virt,acpi=on,gic-version=3", no_shutdown=False,
+                ),
+                run_dir=td,
+            )
+            cmd_a64 = ms_a64.build_command()
+            self.assertIn("virt,acpi=on,gic-version=3", cmd_a64)
+            self.assertNotIn("-no-shutdown", cmd_a64)
+
 if __name__ == "__main__":
     unittest.main()

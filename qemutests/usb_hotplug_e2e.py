@@ -16,94 +16,57 @@ Usage:
 """
 
 import argparse
-import json
 import os
 import re
-import select
 import shutil
-import socket
 import struct
 import subprocess
 import sys
-import zlib
 import tempfile
 import time
+import zlib
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from qemutests.harness.machine import MachineProfile, MachineSession
+from qemutests.boot_suite import write_suite_report
+from qemutests.harness.result import RunArchive
+
+SUITE = "usb-hotplug-e2e"
 
 
-class QmpClient:
-    """Minimal synchronous QMP client over a Unix domain socket."""
-
-    def __init__(self, sock_path: str, timeout: float = 15.0):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(timeout)
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                self.sock.connect(sock_path)
-                break
-            except (FileNotFoundError, ConnectionRefusedError):
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"QMP socket not ready: {sock_path}")
-                time.sleep(0.1)
-        self.fp = self.sock.makefile("rwb", buffering=0)
-        greeting = self._read_msg()
-        if "QMP" not in greeting:
-            raise RuntimeError(f"Unexpected QMP greeting: {greeting}")
-        self.cmd("qmp_capabilities")
-
-    def _read_msg(self) -> dict:
-        line = self.fp.readline()
-        if not line:
-            raise EOFError("QMP connection closed")
-        return json.loads(line.decode("utf-8", errors="replace"))
-
-    def cmd(self, execute: str, arguments: dict | None = None) -> dict:
-        req = {"execute": execute}
-        if arguments:
-            req["arguments"] = arguments
-        self.fp.write((json.dumps(req) + "\n").encode("utf-8"))
-        while True:
-            msg = self._read_msg()
-            if "event" in msg:
-                continue
-            if "error" in msg:
-                raise RuntimeError(f"QMP error for {execute}: {msg['error']}")
-            return msg
-
-    def close(self) -> None:
-        try:
-            self.fp.close()
-        finally:
-            self.sock.close()
-
-
-def read_until(fd: int, needle: bytes, timeout: float, log_buf: bytearray) -> bool:
+def _wait_prompt(session: MachineSession, needle: str, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        remaining = max(0.05, deadline - time.monotonic())
-        r, _, _ = select.select([fd], [], [], min(0.25, remaining))
-        if not r:
-            continue
-        chunk = os.read(fd, 4096)
-        if not chunk:
-            break
-        log_buf.extend(chunk)
-        if needle in log_buf:
+        if needle in session.text:
             return True
-    return False
+        if session.proc is not None and session.proc.poll() is not None:
+            return needle in session.text
+        time.sleep(0.05)
+    return needle in session.text
 
 
-def shell_cmd(proc: subprocess.Popen, cmd: str, marker: str,
-              log_buf: bytearray, timeout: float = 15.0) -> str:
-    log_buf.clear()
+def shell_cmd(session: MachineSession, cmd: str, marker: str,
+              timeout: float = 15.0) -> str:
+    start = len(session.text)
     half = len(marker) // 2
     p1, p2 = marker[:half], marker[half:]
-    proc.stdin.write(f"{cmd}; printf '%s%s\\n' '{p1}' '{p2}'\n".encode())
-    proc.stdin.flush()
-    if not read_until(proc.stdout.fileno(), marker.encode(), timeout, log_buf):
-        raise TimeoutError(f"Timed out waiting for shell marker {marker}")
-    return log_buf.decode("utf-8", errors="replace")
-
+    session.send(f"{cmd}; printf '%s%s\n' '{p1}' '{p2}'\n".encode())
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        chunk = session.text[start:]
+        if marker in chunk:
+            return chunk
+        if session.proc is not None and session.proc.poll() is not None:
+            break
+        time.sleep(0.05)
+    chunk = session.text[start:]
+    if marker in chunk:
+        return chunk
+    raise TimeoutError(f"Timed out waiting for shell marker {marker}")
 
 
 def create_gpt_msc_image(path: str, payload: bytes = b"OS01-USBHP3-MSC-OK\n",
@@ -207,56 +170,34 @@ def create_gpt_ext2_image(path: str, total_sectors: int = 16384) -> None:
         if os.path.exists(part_path):
             os.unlink(part_path)
 
-def build_qemu_cmd(args: argparse.Namespace, qmp_sock: str) -> list[str]:
-    rng_args = [
-        "-object", "rng-random,filename=/dev/urandom,id=rng0",
-        "-device", "virtio-rng-pci,rng=rng0",
-    ]
+def _build_profile(args: argparse.Namespace) -> MachineProfile:
+    extra = ["-device", "qemu-xhci,id=xhci0,p2=4,p3=4"]
     if args.arch == "aarch64":
-        qemu_bin = args.qemu or "qemu-system-aarch64"
-        cmd = [
-            qemu_bin,
-            "-M", "virt,gic-version=2,acpi=off",
-            "-cpu", "cortex-a72",
-            "-m", "512M",
-            "-smp", "2",
-            "-display", "none",
-            "-serial", "stdio",
-            "-no-reboot",
-            "-no-shutdown",
-            "-snapshot",
-            "-qmp", f"unix:{qmp_sock},server=on,wait=off",
-            "-device", "qemu-xhci,id=xhci0,p2=4,p3=4",
-            "-drive", f"file={args.image},format=raw,if=none,id=disk0",
-            "-device", "virtio-blk-device,drive=disk0",
-            *rng_args,
-        ]
-        if args.ovmf:
-            cmd.extend(["-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}"])
-        return cmd
-
-    qemu_bin = args.qemu or "qemu-system-x86_64"
-    cmd = [
-        qemu_bin,
-        "-M", "q35",
-        "-m", "512M",
-        "-smp", "2",
-        "-display", "none",
-        "-serial", "stdio",
-        "-no-reboot",
-        "-no-shutdown",
-        "-snapshot",
-        "-qmp", f"unix:{qmp_sock},server=on,wait=off",
-        "-device", "qemu-xhci,id=xhci0,p2=4,p3=4",
-        "-drive", f"file={args.image},format=raw,if=none,id=disk0",
-        "-device", "ahci,id=ahci",
-        "-device", "ide-hd,drive=disk0,bus=ahci.0",
-        *rng_args,
-    ]
-    if args.ovmf:
-        cmd.extend(["-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf}"])
-    return cmd
-
+        return MachineProfile(
+            arch="aarch64",
+            firmware=args.ovmf,
+            image=args.image,
+            cpus=2,
+            memory="512M",
+            snapshot=True,
+            serial_stdin=True,
+            gic_version=2,
+            pci_rng=True,
+            qemu_bin=args.qemu or "qemu-system-aarch64",
+            extra_qemu_args=extra,
+        )
+    return MachineProfile(
+        arch="x86_64",
+        machine="q35",
+        firmware=args.ovmf,
+        image=args.image,
+        cpus=2,
+        memory="512M",
+        snapshot=True,
+        serial_stdin=True,
+        qemu_bin=args.qemu or "qemu-system-x86_64",
+        extra_qemu_args=extra,
+    )
 
 
 def parse_usbstat(text: str) -> dict:
@@ -284,31 +225,38 @@ def run_probe(args: argparse.Namespace) -> int:
         print(f"ERROR: disk image not found: {args.image}", file=sys.stderr)
         return 2
 
-    with tempfile.TemporaryDirectory(prefix="os01-usbhp-qmp-") as tmpdir:
-        qmp_sock = os.path.join(tmpdir, "qmp.sock")
-        qemu_cmd = build_qemu_cmd(args, qmp_sock)
+    build_dir = getattr(args, "build_dir", None) or os.environ.get("OS01_BUILD_DIR")
+    profile_name = getattr(args, "profile", None) or os.environ.get("PROFILE") or f"{args.arch}-clang"
+    archive = RunArchive.create(build_dir, SUITE) if build_dir else None
+    run_dir = archive.run_dir if archive is not None else None
+    started = time.monotonic()
+    rc = 1
+    status = "FAIL"
 
-        proc = subprocess.Popen(
-            qemu_cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        log_buf = bytearray()
+    with tempfile.TemporaryDirectory(prefix="os01-usbhp-qmp-") as tmpdir:
+        session = MachineSession(_build_profile(args), run_dir=run_dir, timeout_s=float(args.timeout))
         try:
-            qmp = QmpClient(qmp_sock, timeout=20.0)
-            if not read_until(proc.stdout.fileno(), args.prompt.encode(), args.timeout, log_buf):
+            session.start()
+            qmp = session.qmp
+            if qmp is None:
+                print("ERROR: QMP socket not connected", file=sys.stderr)
+                status = "ERROR"
+                rc = 2
+                return rc
+            if not _wait_prompt(session, args.prompt, args.timeout):
                 print("ERROR: timed out waiting for shell prompt", file=sys.stderr)
-                return 1
+                status = "TIMEOUT"
+                rc = 1
+                return rc
 
             # Phase 1: Repeated direct HID keyboard + mouse attach/detach & rebind
             # Phase 0 (USBHP-4): Verify xHCI IRQ resource in /proc/devices and idle zero-poll in /proc/usbstat
-            out_devs = shell_cmd(proc, "cat /proc/devices", "USBHP_PROC_DEVS", log_buf)
+            out_devs = shell_cmd(session, "cat /proc/devices", "USBHP_PROC_DEVS")
             if "xhci" not in out_devs or "res irq" not in out_devs:
                 print(f"ERROR: /proc/devices missing xhci IRQ resource:\n{out_devs}", file=sys.stderr)
                 return 1
 
-            out_stat0 = shell_cmd(proc, "cat /proc/usbstat", "USBHP_STAT_0", log_buf)
+            out_stat0 = shell_cmd(session, "cat /proc/usbstat", "USBHP_STAT_0")
             stat0 = parse_usbstat(out_stat0)
             if stat0["irq_mode"] not in ("msix", "msi", "intx"):
                 print(f"ERROR: expected xHCI IRQ mode (msix/msi/intx), got:\n{out_stat0}", file=sys.stderr)
@@ -319,7 +267,7 @@ def run_probe(args: argparse.Namespace) -> int:
 
             # Verify idle period produces zero timer_wakes in IRQ mode
             time.sleep(0.6)
-            out_stat1 = shell_cmd(proc, "cat /proc/usbstat", "USBHP_STAT_1", log_buf)
+            out_stat1 = shell_cmd(session, "cat /proc/usbstat", "USBHP_STAT_1")
             stat1 = parse_usbstat(out_stat1)
             idle_timer_delta = stat1["timer_wakes"] - stat0["timer_wakes"]
             if idle_timer_delta != 0:
@@ -336,7 +284,7 @@ def run_probe(args: argparse.Namespace) -> int:
                 qmp.cmd("device_add", {"driver": "usb-mouse", "id": mouse_id, "bus": "xhci0.0"})
                 time.sleep(0.8)
 
-                out_add = shell_cmd(proc, "ls /dev/usb", f"USBHP_ADD_{cycle}", log_buf)
+                out_add = shell_cmd(session, "ls /dev/usb", f"USBHP_ADD_{cycle}")
                 if "1-" not in out_add:
                     print(f"ERROR: cycle {cycle} expected /dev/usb/1-* after attach:\n{out_add}", file=sys.stderr)
                     return 1
@@ -346,7 +294,7 @@ def run_probe(args: argparse.Namespace) -> int:
                 qmp.cmd("device_del", {"id": mouse_id})
                 time.sleep(0.8)
 
-                out_del = shell_cmd(proc, "ls /dev/usb 2>&1", f"USBHP_DEL_{cycle}", log_buf)
+                out_del = shell_cmd(session, "ls /dev/usb 2>&1", f"USBHP_DEL_{cycle}")
                 if re.search(r"\b1-\d+\b", out_del):
                     print(f"ERROR: cycle {cycle} stale /dev/usb entry remained after detach:\n{out_del}", file=sys.stderr)
                     return 1
@@ -362,7 +310,7 @@ def run_probe(args: argparse.Namespace) -> int:
                     qmp.cmd("device_add", {"driver": "usb-kbd", "id": hkbd_id, "bus": "xhci0.0", "port": "1.2", "usb_version": 1})
                     time.sleep(1.2)
 
-                    out_hub = shell_cmd(proc, "ls /dev/usb", f"USBHP_HUB_ADD_{hcycle}", log_buf)
+                    out_hub = shell_cmd(session, "ls /dev/usb", f"USBHP_HUB_ADD_{hcycle}")
                     if not re.search(r"1-\d+\.\d+", out_hub):
                         print(f"ERROR: hub cycle {hcycle} expected downstream topology 1-N.M:\n{out_hub}",
                               file=sys.stderr)
@@ -372,7 +320,7 @@ def run_probe(args: argparse.Namespace) -> int:
                     qmp.cmd("device_del", {"id": hub_id})
                     time.sleep(1.0)
 
-                    out_hub_del = shell_cmd(proc, "ls /dev/usb 2>&1", f"USBHP_HUB_DEL_{hcycle}", log_buf)
+                    out_hub_del = shell_cmd(session, "ls /dev/usb 2>&1", f"USBHP_HUB_DEL_{hcycle}")
                     if re.search(r"\b1-\d+", out_hub_del):
                         print(f"ERROR: hub cycle {hcycle} stale /dev/usb entry after Hub cascade del:\n{out_hub_del}",
                               file=sys.stderr)
@@ -406,13 +354,13 @@ def run_probe(args: argparse.Namespace) -> int:
                     })
                     time.sleep(1.5)
 
-                    out_msc_dev = shell_cmd(proc, "ls /dev", f"USBHP_MSC_DEV_{mcycle}", log_buf)
+                    out_msc_dev = shell_cmd(session, "ls /dev", f"USBHP_MSC_DEV_{mcycle}")
                     if not (re.search(r"\busba\b", out_msc_dev) and re.search(r"\busba1\b", out_msc_dev)):
                         print(f"ERROR: msc cycle {mcycle} expected usba and usba1 in /dev:\n{out_msc_dev}",
                               file=sys.stderr)
                         return 1
 
-                    out_msc_read = shell_cmd(proc, "head -n 1 /dev/usba1", f"USBHP_MSC_RD_{mcycle}", log_buf)
+                    out_msc_read = shell_cmd(session, "head -n 1 /dev/usba1", f"USBHP_MSC_RD_{mcycle}")
                     if "OS01-USBHP3-MSC-OK" not in out_msc_read:
                         print(f"ERROR: msc cycle {mcycle} expected GPT partition payload:\n{out_msc_read}",
                               file=sys.stderr)
@@ -425,10 +373,9 @@ def run_probe(args: argparse.Namespace) -> int:
                     qmp.cmd("blockdev-del", {"node-name": file_node})
 
                     out_msc_del = shell_cmd(
-                        proc,
+                        session,
                         "test ! -e /dev/usba && test ! -e /dev/usba1 && echo MSC_GONE_OK",
                         f"USBHP_MSC_DEL_{mcycle}",
-                        log_buf,
                     )
                     if "MSC_GONE_OK" not in out_msc_del:
                         print(f"ERROR: msc cycle {mcycle} stale /dev/usba or /dev/usba1 remained:\n{out_msc_del}",
@@ -457,36 +404,34 @@ def run_probe(args: argparse.Namespace) -> int:
                 print(f"[usbhp-e2e:{args.arch}] mount phase 5a: attach ext2 GPT, mount rw, write & umount")
                 attach_ext2("1")
                 out_m1 = shell_cmd(
-                    proc,
+                    session,
                     "mkdir /mnt 2>/dev/null; mkdir /mnt/usb 2>/dev/null; mount -t ext2 /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ MOUNT_OK",
                     "USBHP_M5_M1",
-                    log_buf,
                 )
                 if "M5_MOUNT_OK" not in out_m1:
                     print(f"ERROR: phase 5a mount failed:\n{out_m1}", file=sys.stderr)
                     return 1
 
-                out_pm1 = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM1", log_buf)
+                out_pm1 = shell_cmd(session, "cat /proc/mounts", "USBHP_M5_PM1")
                 if not re.search(r"/dev/usba1\s+/mnt/usb\s+ext2\s+rw", out_pm1):
                     print(f"ERROR: phase 5a /proc/mounts missing rw entry:\n{out_pm1}", file=sys.stderr)
                     return 1
 
                 out_wr = shell_cmd(
-                    proc,
+                    session,
                     "printf '%s%s\n' USBHP5- PERSIST-OK > /mnt/usb/hello.txt && cat /mnt/usb/hello.txt",
                     "USBHP_M5_WR",
-                    log_buf,
                 )
                 if "USBHP5-PERSIST-OK" not in out_wr:
                     print(f"ERROR: phase 5a write/read failed:\n{out_wr}", file=sys.stderr)
                     return 1
 
-                out_u1 = shell_cmd(proc, "umount /mnt/usb && printf '%s%s\n' M5_ UMOUNT_OK", "USBHP_M5_U1", log_buf)
+                out_u1 = shell_cmd(session, "umount /mnt/usb && printf '%s%s\n' M5_ UMOUNT_OK", "USBHP_M5_U1")
                 if "M5_UMOUNT_OK" not in out_u1:
                     print(f"ERROR: phase 5a clean umount failed:\n{out_u1}", file=sys.stderr)
                     return 1
 
-                out_pm1_after = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM1A", log_buf)
+                out_pm1_after = shell_cmd(session, "cat /proc/mounts", "USBHP_M5_PM1A")
                 if "/mnt/usb" in out_pm1_after:
                     print(f"ERROR: phase 5a /mnt/usb still in /proc/mounts after umount:\n{out_pm1_after}", file=sys.stderr)
                     return 1
@@ -497,30 +442,28 @@ def run_probe(args: argparse.Namespace) -> int:
                 print(f"[usbhp-e2e:{args.arch}] mount phase 5b: re-plug, mount -o ro, verify persistence, surprise unplug + umount -f")
                 attach_ext2("2")
                 out_m2 = shell_cmd(
-                    proc,
+                    session,
                     "mount -t ext2 -o ro /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ RO_MOUNT_OK",
                     "USBHP_M5_M2",
-                    log_buf,
                 )
                 if "M5_RO_MOUNT_OK" not in out_m2:
                     print(f"ERROR: phase 5b ro mount failed:\n{out_m2}", file=sys.stderr)
                     return 1
 
-                out_pm2 = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM2", log_buf)
+                out_pm2 = shell_cmd(session, "cat /proc/mounts", "USBHP_M5_PM2")
                 if not re.search(r"/dev/usba1\s+/mnt/usb\s+ext2\s+ro", out_pm2):
                     print(f"ERROR: phase 5b /proc/mounts missing ro entry:\n{out_pm2}", file=sys.stderr)
                     return 1
 
-                out_pers = shell_cmd(proc, "cat /mnt/usb/hello.txt", "USBHP_M5_PERS", log_buf)
+                out_pers = shell_cmd(session, "cat /mnt/usb/hello.txt", "USBHP_M5_PERS")
                 if "USBHP5-PERSIST-OK" not in out_pers:
                     print(f"ERROR: phase 5b persisted file missing/corrupt:\n{out_pers}", file=sys.stderr)
                     return 1
 
                 out_ro_chk = shell_cmd(
-                    proc,
+                    session,
                     "(echo nope > /mnt/usb/ro_fail.txt 2>/dev/null && printf '%s%s\n' RO_ UNEXPECTED_OK) || printf '%s%s\n' RO_ REJECT_OK",
                     "USBHP_M5_ROCHK",
-                    log_buf,
                 )
                 if "RO_REJECT_OK" not in out_ro_chk or "RO_UNEXPECTED_OK" in out_ro_chk:
                     print(f"ERROR: phase 5b ro mount allowed write:\n{out_ro_chk}", file=sys.stderr)
@@ -528,12 +471,12 @@ def run_probe(args: argparse.Namespace) -> int:
 
                 # Surprise unplug while /mnt/usb is still mounted!
                 detach_ext2("2")
-                out_uf = shell_cmd(proc, "umount -f /mnt/usb && printf '%s%s\n' M5_ FORCE_UMOUNT_OK", "USBHP_M5_UF", log_buf)
+                out_uf = shell_cmd(session, "umount -f /mnt/usb && printf '%s%s\n' M5_ FORCE_UMOUNT_OK", "USBHP_M5_UF")
                 if "M5_FORCE_UMOUNT_OK" not in out_uf:
                     print(f"ERROR: phase 5b umount -f after surprise unplug failed:\n{out_uf}", file=sys.stderr)
                     return 1
 
-                out_pm2_after = shell_cmd(proc, "cat /proc/mounts", "USBHP_M5_PM2A", log_buf)
+                out_pm2_after = shell_cmd(session, "cat /proc/mounts", "USBHP_M5_PM2A")
                 if "/mnt/usb" in out_pm2_after:
                     print(f"ERROR: phase 5b /mnt/usb remained after umount -f:\n{out_pm2_after}", file=sys.stderr)
                     return 1
@@ -542,10 +485,9 @@ def run_probe(args: argparse.Namespace) -> int:
                 print(f"[usbhp-e2e:{args.arch}] mount phase 5c: re-plug & re-mount recovery")
                 attach_ext2("3")
                 out_rec = shell_cmd(
-                    proc,
+                    session,
                     "mount -t ext2 /dev/usba1 /mnt/usb && cat /mnt/usb/hello.txt && umount /mnt/usb && printf '%s%s\n' M5_ RECOVER_OK",
                     "USBHP_M5_REC",
-                    log_buf,
                 )
                 if "USBHP5-PERSIST-OK" not in out_rec or "M5_RECOVER_OK" not in out_rec:
                     print(f"ERROR: phase 5c recovery failed:\n{out_rec}", file=sys.stderr)
@@ -553,7 +495,7 @@ def run_probe(args: argparse.Namespace) -> int:
                 detach_ext2("3")
 
             # Phase 4 (USBHP-4): Verify xHCI IRQ counters advanced across hotplug/MSC cycles with 0 poll fallbacks
-            out_stat_end = shell_cmd(proc, "cat /proc/usbstat", "USBHP_STAT_END", log_buf)
+            out_stat_end = shell_cmd(session, "cat /proc/usbstat", "USBHP_STAT_END")
             stat_end = parse_usbstat(out_stat_end)
             irq_delta = stat_end["irq_count"] - stat1["irq_count"]
             wake_delta = stat_end["irq_wakes"] - stat1["irq_wakes"]
@@ -563,15 +505,32 @@ def run_probe(args: argparse.Namespace) -> int:
                 return 1
             print(f"[usbhp-e2e:{args.arch}] post-hotplug irq_delta={irq_delta}, irq_wakes_delta={wake_delta}, poll_fallbacks=0 (OK)")
 
-            qmp.cmd("quit")
-            qmp.close()
-            proc.wait(timeout=10)
+            qmp.quit()
+            session.wait_exit(timeout=10.0)
+            status = "PASS"
+            rc = 0
             print(f"PASS: usb_hotplug_e2e ({args.arch}, IRQ={stat_end['irq_mode']} irq_delta={irq_delta}, {args.cycles} HID + Hub + MSC + ext2 mount/unplug)")
             return 0
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
+            session.stop()
+            if archive is not None:
+                write_suite_report(
+                    archive,
+                    suite=SUITE,
+                    argv=session.argv or sys.argv,
+                    profile=profile_name,
+                    session=session,
+                    started_monotonic=started,
+                    status=status,
+                    runner_exit_code=rc,
+                    cpu=2,
+                    memory_mib=512,
+                    firmware=args.ovmf or None,
+                    image=args.image,
+                    errors=[],
+                proto_version=2,
+                )
+            session.close()
 
 
 def main() -> int:
@@ -586,6 +545,8 @@ def main() -> int:
     parser.add_argument("--skip-msc", action="store_true", help="Skip MSC U-disk GPT phase")
     parser.add_argument("--skip-mount", action="store_true", help="Skip USBHP-5 ext2 mount/umount phase")
     parser.add_argument("--timeout", type=float, default=60.0, help="Boot timeout in seconds")
+    parser.add_argument("--build-dir", default=None)
+    parser.add_argument("--profile", default=None)
     return run_probe(parser.parse_args())
 
 

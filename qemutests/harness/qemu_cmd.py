@@ -45,6 +45,7 @@ def build_qemu_x86(
     usb_hub: bool = False,
     usb_input: str = "off",
     pci_rng: bool = True,
+    no_shutdown: bool = True,
 ) -> list[str]:
     """Build an x86_64 QEMU argv list with the paired virtio-rng device.
 
@@ -142,8 +143,9 @@ def build_qemu_x86(
         "-serial", serial_arg,
         "-display", "none",
         "-no-reboot",
-        "-no-shutdown",
     ]
+    if no_shutdown:
+        cmd.append("-no-shutdown")
     if snapshot:
         cmd.append("-snapshot")
     if qmp_socket:
@@ -188,6 +190,8 @@ def build_qemu_aarch64(
     pci_rng: bool = True,
     writable: bool = False,
     gic_version: int = 2,
+    machine: str | None = None,
+    no_shutdown: bool = True,
 ) -> list[str]:
     """Build an aarch64 QEMU argv list with the paired virtio-rng device."""
     if usb_input not in ("off", "direct", "hub"):
@@ -200,7 +204,7 @@ def build_qemu_aarch64(
     # QEMU >= 8 virt defaults acpi=auto (effectively on) so AAVMF would
     # publish ACPI and withhold the FDT — "missing DTB" before the test
     # starts.  An explicit -dtb keeps the same behaviour it always had.
-    machine = f"virt,gic-version={gic_version},acpi=off"
+    machine = machine or f"virt,gic-version={gic_version},acpi=off"
     usb_drive_spec = f"if=none,file={image},format=raw"
     if usb_readonly:
         usb_drive_spec += ",readonly=on"
@@ -269,8 +273,9 @@ def build_qemu_aarch64(
         "-serial", "stdio",
         "-display", "none",
         "-no-reboot",
-        "-no-shutdown",
     ]
+    if no_shutdown:
+        cmd.append("-no-shutdown")
     if dtb:
         cmd.extend(["-dtb", dtb])
     if snapshot:

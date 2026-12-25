@@ -25,8 +25,6 @@ Usage:
 import argparse
 import json
 import os
-import socket
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -35,7 +33,13 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
 from qemutests.harness.ppm import read_ppm  # noqa: E402
+from qemutests.harness.qmp import QmpError  # noqa: E402
+from qemutests.boot_suite import write_suite_report  # noqa: E402
+from qemutests.harness.result import RunArchive  # noqa: E402
+
+SUITE = "fb-pixel-verify"
 
 # ── The pixel contract (must match user/fb_pixel_test/fb_pixel_test.c) ──
 FRAME_OLD = 1
@@ -94,9 +98,10 @@ def dump_and_compare(qmp, outdir, tag, stamp, expected_fn, tries=12, delay=0.5):
         # attempts would overwrite the first one and "first_ppm" would
         # point at a different picture than the one it was taken from.
         ppm = os.path.join(outdir, "%s-%s-attempt%d.ppm" % (tag, stamp, i))
-        resp = qmp.execute("screendump", filename=ppm, format="ppm")
-        if "error" in resp:
-            return {"error": "screendump failed: %r" % resp, "attempts": attempts}
+        try:
+            qmp.execute("screendump", {"filename": ppm, "format": "ppm"})
+        except QmpError as exc:
+            return {"error": f"screendump failed: {exc}", "attempts": attempts}
         if first_ppm is None:
             first_ppm = ppm
         w, h, body = read_ppm(ppm)
@@ -161,67 +166,16 @@ def compare(w, h, body, expected_fn):
     }
 
 
-class Qmp:
-    def __init__(self, path, timeout=20):
-        deadline = time.time() + timeout
-        self.sock = None
-        while time.time() < deadline:
-            try:
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s.connect(path)
-                self.sock = s
-                break
-            except OSError:
-                time.sleep(0.2)
-        if self.sock is None:
-            raise RuntimeError("cannot connect to QMP socket %s" % path)
-        self.buf = b""
-        self._read_json()          # greeting
-
-    def _read_json(self):
-        while True:
-            nl = self.buf.find(b"\n")
-            if nl >= 0:
-                line = self.buf[:nl]
-                self.buf = self.buf[nl + 1:]
-                if line.strip():
-                    return json.loads(line.decode())
-                continue
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise RuntimeError("QMP closed")
-            self.buf += chunk
-
-    def execute(self, cmd, **args):
-        req = {"execute": cmd}
-        if args:
-            req["arguments"] = args
-        self.sock.sendall((json.dumps(req) + "\n").encode())
-        while True:
-            msg = self._read_json()
-            if "event" in msg:
-                continue          # async event
-            return msg
-
-    def close(self):
-        try:
-            self.sock.close()
-        except OSError:
-            pass
-
-
-def wait_for(log_path, needle, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with open(log_path, "r", errors="replace") as fh:
-                data = fh.read()
-        except OSError:
-            data = ""
+def wait_for_line(session: MachineSession, needle: str, timeout: float):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        data = session.text
         if needle in data:
             for line in data.splitlines():
                 if needle in line:
                     return line
+        if session.proc is not None and session.proc.poll() is not None:
+            break
         time.sleep(0.2)
     return None
 
@@ -244,43 +198,51 @@ def main():
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--smp", default="2")
     ap.add_argument("--mem", default="512M")
+    ap.add_argument("--build-dir", default=None)
+    ap.add_argument("--profile", default="x86_64-clang")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    serial = os.path.join(args.out, "serial-%s.log" % stamp)
-    qmp_sock = os.path.join(args.out, "qmp-%s.sock" % stamp)
     result_path = os.path.join(args.out, "result-%s.json" % stamp)
+    build_dir = args.build_dir or os.environ.get("OS01_BUILD_DIR")
+    profile_name = args.profile or os.environ.get("PROFILE") or "x86_64-clang"
+    archive = RunArchive.create(build_dir, SUITE) if build_dir else None
+    run_dir = archive.run_dir if archive is not None else Path(args.out) / f"run-{stamp}"
 
-    cmd = [
-        "qemu-system-x86_64", "-M", "q35", "-smp", args.smp,
-        "-drive", "if=pflash,format=raw,readonly=on,file=%s" % args.ovmf,
+    extra = [
+        "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
+        "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet,bus=xhci.0",
     ]
     if args.accel == "kvm":
-        cmd += ["-accel", "kvm"]
-    cmd += [
-        "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
-        "-drive", "file=%s,format=raw,if=none,id=disk" % args.disk,
-        "-device", "ahci,id=ahci", "-device", "ide-hd,drive=disk,bus=ahci.0",
-        "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet,bus=xhci.0",
-        "-object", "rng-random,filename=/dev/urandom,id=rng0",
-        "-device", "virtio-rng-pci,rng=rng0",
-        "-m", args.mem, "-display", "none",
-        "-serial", "file:%s" % serial,
-        "-no-reboot",
-        "-qmp", "unix:%s,server=on,wait=off" % qmp_sock,
-    ]
+        extra = ["-accel", "kvm", *extra]
 
-    result = {"command": cmd, "accel": args.accel, "serial_log": serial}
-    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
-    qmp = None
+    mp = MachineProfile(
+        arch="x86_64",
+        machine="q35",
+        firmware=args.ovmf,
+        image=args.disk,
+        cpus=int(args.smp),
+        memory=args.mem,
+        snapshot=False,
+        extra_qemu_args=extra,
+    )
+    session = MachineSession(mp, run_dir=run_dir, timeout_s=float(args.timeout))
+    started = time.monotonic()
+    rc = 1
+    status = "FAIL"
+    result = {"command": session.build_command(), "accel": args.accel,
+              "serial_log": str(session.serial_log)}
     try:
-        line = wait_for(serial, "FULL_DONE", args.timeout)
+        session.start()
+        result["command"] = session.argv
+        line = wait_for_line(session, "FULL_DONE", args.timeout)
         if line is None:
             result["error"] = "no FULL_DONE marker within %ds" % args.timeout
-            with open(serial, errors="replace") as fh:
-                result["serial_tail"] = fh.read()[-4000:]
-            return finish(result, result_path)
+            result["serial_tail"] = session.text[-4000:]
+            status = "TIMEOUT"
+            rc = finish(result, result_path)
+            return rc
 
         kv = parse_kv(line)
         width = int(kv["width"])
@@ -291,10 +253,15 @@ def main():
         if width <= 0 or height <= 0:
             result["error"] = ("guest reported a non-positive display size "
                                "%dx%d" % (width, height))
-            return finish(result, result_path)
+            rc = finish(result, result_path)
+            return rc
 
-        qmp = Qmp(qmp_sock)
-        qmp.execute("qmp_capabilities")
+        qmp = session.qmp
+        if qmp is None:
+            result["error"] = "QMP socket not connected"
+            status = "ERROR"
+            rc = finish(result, result_path)
+            return rc
 
         full = dump_and_compare(qmp, args.out, "full", stamp, expected_full)
         if "error" in full:
@@ -318,7 +285,7 @@ def main():
             result["full_dimensions"]["expected"])
 
         # ── the rect step ──
-        line = wait_for(serial, "RECT_DONE", args.timeout)
+        line = wait_for_line(session, "RECT_DONE", args.timeout)
         if line is None:
             result["error"] = "no RECT_DONE marker within %ds" % args.timeout
             return finish(result, result_path)
@@ -360,7 +327,7 @@ def main():
             result["rect_dimensions"]["expected"])
 
         # ── the batch step (spec 2026-11-19): two rects, one ioctl ──
-        line = wait_for(serial, "BATCH_DONE", args.timeout)
+        line = wait_for_line(session, "BATCH_DONE", args.timeout)
         if line is None:
             result["error"] = "no BATCH_DONE marker within %ds" % args.timeout
             return finish(result, result_path)
@@ -445,20 +412,30 @@ def main():
         result["fail_reasons"] = reasons
 
         result["verdict"] = "PASS" if ok else "FAIL"
-        return finish(result, result_path, ok)
+        status = "PASS" if ok else "FAIL"
+        rc = finish(result, result_path, ok)
+        return rc
     finally:
-        if qmp is not None:
-            try:
-                qmp.execute("quit")
-            except Exception:
-                pass
-            qmp.close()
-        time.sleep(0.5)
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        session.stop()
+        if archive is not None:
+            mem_mib = int(str(args.mem).rstrip("Mm"))
+            write_suite_report(
+                archive,
+                suite=SUITE,
+                argv=session.argv or sys.argv,
+                profile=profile_name,
+                session=session,
+                started_monotonic=started,
+                status=status,
+                runner_exit_code=rc,
+                cpu=int(args.smp),
+                memory_mib=mem_mib,
+                firmware=args.ovmf,
+                image=args.disk,
+                errors=list(result.get('fail_reasons', [])) or ([result['error']] if 'error' in result else []),
+                proto_version=2,
+            )
+        session.close()
 
 
 def finish(result, path, ok=False):
