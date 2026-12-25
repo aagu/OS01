@@ -81,7 +81,8 @@ def _parse_win_entry(val: str) -> Dict[str, Any]:
     for part in val.split(","):
         if ":" in part:
             k, v = part.split(":", 1)
-            if k in ("id", "mapped", "fx", "fy", "fw", "fh", "cx", "cy", "cw", "ch"):
+            if k in ("id", "mapped", "fx", "fy", "fw", "fh", "cx", "cy", "cw", "ch",
+                     "layer", "zone", "passive", "pid"):
                 try:
                     d[k] = int(v)
                 except ValueError:
@@ -184,13 +185,15 @@ class TerminalWmCaseRunner:
             time.sleep(0.12)
         return last
 
-    def _get_wm_windows(self, wm_kv: Dict[str, str]) -> List[Dict[str, Any]]:
+    def _get_wm_windows(self, wm_kv: Dict[str, str], include_passive: bool = False) -> List[Dict[str, Any]]:
         count = int(wm_kv.get("windows", "0"))
         wins: List[Dict[str, Any]] = []
         for i in range(count):
             raw = wm_kv.get(f"win_{i}")
             if raw:
-                wins.append(_parse_win_entry(raw))
+                w = _parse_win_entry(raw)
+                if include_passive or w.get("passive", 0) == 0:
+                    wins.append(w)
         return wins
 
     def _find_window(self, wm_kv: Dict[str, str], title: str) -> Optional[Dict[str, Any]]:
@@ -489,11 +492,11 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) >= 2 and int(d.get("clients", "0")) >= 2,
+                lambda d: int(d.get("windows", "0")) >= 3 and int(d.get("clients", "0")) >= 3,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
-            if not wm_kv or int(wm_kv.get("windows", "0")) < 2:
-                return self._fail(reasons, outcomes, case_name, f"expected 2 mapped terminal windows, got {wm_kv}")
+            if not wm_kv or int(wm_kv.get("windows", "0")) < 3:
+                return self._fail(reasons, outcomes, case_name, f"expected 3 mapped windows (incl wallpaper), got {wm_kv}")
 
             ta_kv = self._wait_kv("/tmp/term_a.state", lambda d: d.get("ready") == "1", timeout=15.0)
             tb_kv = self._wait_kv("/tmp/term_b.state", lambda d: d.get("ready") == "1", timeout=15.0)
@@ -800,10 +803,10 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) == 1 and self._find_window(d, "TermB") is None,
+                lambda d: int(d.get("windows", "0")) == 2 and self._find_window(d, "TermB") is None,
                 timeout=10.0,
             )
-            if not wm_kv or int(wm_kv.get("windows", "0")) != 1:
+            if not wm_kv or int(wm_kv.get("windows", "0")) != 2:
                 return self._fail(reasons, outcomes, case_name, f"TermB window was not closed: {wm_kv}")
 
             # Verify TermB process and its child shell are gone
@@ -895,7 +898,7 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) >= 2 and self._find_window(d, "SysMon") is not None,
+                lambda d: int(d.get("windows", "0")) >= 3 and self._find_window(d, "SysMon") is not None,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
             if not wm_kv or self._find_window(wm_kv, "SysMon") is None:
@@ -926,7 +929,7 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) == 1 and self._find_window(d, "SysMon") is None,
+                lambda d: int(d.get("windows", "0")) == 2 and self._find_window(d, "SysMon") is None,
                 timeout=10.0,
             )
             if not wm_kv or self._find_window(wm_kv, "SysMon") is not None:

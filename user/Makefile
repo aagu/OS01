@@ -119,7 +119,7 @@ USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lsblk lspci lsusb mount \
                          mousetest netmodeltest nettest poweroff \
                          reboot sh sigtest smp_stress socktest spin umount \
                          udptest \
-                         desktop doom monitor setres terminal tetris wm wm_demo wm_gui_app \
+                         desktop doom monitor setres terminal tetris wm wm_demo wm_gui_app wm_wallpaper \
                          fb_pixel_test test_display_owner test_fp test_gfx \
                          test_gui_fault test_gui_input test_lvgl \
                          test_monitor test_terminal_screen tetris_dump

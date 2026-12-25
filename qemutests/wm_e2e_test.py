@@ -75,7 +75,8 @@ def _parse_win_entry(val: str) -> Dict[str, Any]:
     for part in val.split(","):
         if ":" in part:
             k, v = part.split(":", 1)
-            if k in ("id", "mapped", "fx", "fy", "fw", "fh", "cx", "cy", "cw", "ch"):
+            if k in ("id", "mapped", "fx", "fy", "fw", "fh", "cx", "cy", "cw", "ch",
+                     "layer", "zone", "passive", "pid"):
                 try:
                     d[k] = int(v)
                 except ValueError:
@@ -187,13 +188,15 @@ class WmCaseRunner:
             time.sleep(0.1)
         return last
 
-    def _get_wm_windows(self, wm_kv: Dict[str, str]) -> List[Dict[str, Any]]:
+    def _get_wm_windows(self, wm_kv: Dict[str, str], include_passive: bool = False) -> List[Dict[str, Any]]:
         count = int(wm_kv.get("windows", "0"))
         wins: List[Dict[str, Any]] = []
         for i in range(count):
             raw = wm_kv.get(f"win_{i}")
             if raw:
-                wins.append(_parse_win_entry(raw))
+                w = _parse_win_entry(raw)
+                if include_passive or w.get("passive", 0) == 0:
+                    wins.append(w)
         return wins
 
     def _screendump(self, label: str, reasons: Optional[List[str]] = None) -> Optional[Surface]:
@@ -421,11 +424,11 @@ class WmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) >= 3 and int(d.get("clients", "0")) >= 3,
+                lambda d: int(d.get("windows", "0")) >= 4 and int(d.get("clients", "0")) >= 4,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
-            if not wm_kv or int(wm_kv.get("windows", "0")) < 3:
-                return self._fail(reasons, outcomes, case_name, f"expected 3 mapped windows, got {wm_kv}")
+            if not wm_kv or int(wm_kv.get("windows", "0")) < 4:
+                return self._fail(reasons, outcomes, case_name, f"expected 4 mapped windows (incl wallpaper), got {wm_kv}")
 
             demo_kv = self._wait_kv("/tmp/demo_a.state", lambda d: d.get("ready") == "1", timeout=10.0)
             gui_kv = self._wait_kv("/tmp/gui_b.state", lambda d: d.get("ready") == "1", timeout=10.0)
@@ -700,12 +703,12 @@ class WmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, "failed to send SIGKILL to DemoA")
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) == 2
-                and int(d.get("clients", "0")) == 2
+                lambda d: int(d.get("windows", "0")) == 3
+                and int(d.get("clients", "0")) == 3
                 and int(d.get("focused", "0")) not in (0, demo_id),
                 timeout=8.0,
             )
-            if not wm_kv or int(wm_kv.get("windows", "0")) != 2:
+            if not wm_kv or int(wm_kv.get("windows", "0")) != 3:
                 return self._fail(reasons, outcomes, case_name, f"wm did not reclaim DemoA after SIGKILL: {wm_kv}")
 
             shot_killed = self._screendump_until_change(
@@ -737,6 +740,14 @@ class WmCaseRunner:
             if not self._observe_check_panic(case_name, reasons):
                 return self._fail(reasons, outcomes, case_name, "kernel panic detected")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 8. Independent wallpaper client lifecycle ──
+            case_name = "wm_wallpaper_lifecycle"
+            self.log(f"  [wm smp={self.smp}] {case_name}")
+            ok_wp, rc_wp, wp_err = self._run_wm_wallpaper_lifecycle(reasons)
+            if not ok_wp:
+                return self._fail(reasons, outcomes, case_name, wp_err)
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
             if isinstance(self.session, MachineSession):
                 session = self.session
                 session.quit_testd(timeout=15.0)
@@ -756,6 +767,149 @@ class WmCaseRunner:
             return True, reasons, outcomes
         finally:
             self.close()
+
+    def _run_wm_wallpaper_lifecycle(self, reasons: List[str]) -> Tuple[bool, int, str]:
+        bg_color = (0x1B, 0x28, 0x38)
+        # 8a. Default wallpaper launches as independent PID matching peer_pid
+        nonce = f"wp{uuid.uuid4().hex[:8]}"
+        probe = f"/tmp/wm-probe-{nonce}.state"
+        sock = "/tmp/wm-wp.sock"
+        pidf = "/tmp/wm-wp.pid"
+        ok, rc, _ = self._run_cmd_with_rc(
+            f"rm -f {probe} {sock} {pidf}; "
+            f"/bin/wm --socket {sock} --probe {nonce} --exec 'sleep 20' "
+            f"& printf '%s\\n' \"$!\" > {pidf}",
+            timeout=self.cmd_timeout,
+        )
+        if not ok or rc != 0:
+            return False, 1, "failed to start wm for wallpaper lifecycle"
+        kv = self._wait_kv(
+            probe,
+            lambda d: d.get("ready") == "1"
+            and d.get("wallpaper") == "1"
+            and int(d.get("wallpaper_pid", "0")) > 0,
+            timeout=STARTUP_TIMEOUT_SECONDS,
+        )
+        if not kv or kv.get("wallpaper") != "1":
+            return False, 1, f"default wallpaper did not map: {kv}"
+        wp_pid = int(kv.get("wallpaper_pid", "0"))
+        all_wins = self._get_wm_windows(kv, include_passive=True)
+        wp_wins = [w for w in all_wins if w.get("passive") == 1 and w.get("layer") == 0]
+        if not wp_wins or wp_wins[0].get("pid") != wp_pid:
+            return False, 1, f"wallpaper peer_pid mismatch: wp_pid={wp_pid} wins={all_wins}"
+
+        # Poll screenshot at an unobstructed corner away from cursor until non-bg color appears
+        def _has_non_bg(s: Surface) -> bool:
+            px, py = 20, 20
+            if int(kv.get("ptr_x", "0")) < 60 and int(kv.get("ptr_y", "0")) < 60:
+                px, py = max(0, s.width - 20), max(0, s.height - 20)
+            return s.pixel(px, py) != bg_color
+
+        wp_shot = None
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            s = self._screendump("wp_default", reasons)
+            if s is not None and _has_non_bg(s):
+                wp_shot = s
+                break
+            time.sleep(0.15)
+        if wp_shot is None:
+            return False, 1, "default wallpaper did not render non-background pixels"
+
+        # 8b. kill -9 wallpaper client -> fallback to solid background color, PID cleared
+        self._run_cmd_with_rc(f"kill -9 {wp_pid} 2>/dev/null; true", timeout=self.cmd_timeout)
+        kv = self._wait_kv(
+            probe,
+            lambda d: d.get("wallpaper") == "0"
+            and int(d.get("wallpaper_pid", "0")) == 0
+            and int(d.get("windows", "0")) == 0
+            and int(d.get("clients", "0")) == 0,
+            timeout=8.0,
+        )
+        if not kv or int(kv.get("windows", "1")) != 0:
+            return False, 1, f"wm did not reclaim killed wallpaper: {kv}"
+        fb_shot = self._screendump("wp_fallback", reasons)
+        if fb_shot is None or fb_shot.pixel(20, 20) != bg_color:
+            px_val = repr(fb_shot.pixel(20, 20)) if fb_shot else "None"
+            return False, 1, f"expected solid fallback {bg_color} after kill, got {px_val}"
+        self._run_cmd_with_rc(
+            f"kill $(cat {pidf} 2>/dev/null) 2>/dev/null; sleep 1; rm -f {probe} {sock} {pidf}",
+            timeout=self.cmd_timeout,
+        )
+
+        # 8c. Disabled (--no-wallpaper) and bad explicit path
+        for label, extra in (
+            ("disabled", "--no-wallpaper"),
+            ("badpath", "--wallpaper /nonexistent/bad.jpg"),
+        ):
+            nonce2 = f"wp{label}{uuid.uuid4().hex[:4]}"
+            probe2 = f"/tmp/wm-probe-{nonce2}.state"
+            sock2 = f"/tmp/wm-{label}.sock"
+            pidf2 = f"/tmp/wm-{label}.pid"
+            self._run_cmd_with_rc(
+                f"rm -f {probe2} {sock2} {pidf2}; "
+                f"/bin/wm --socket {sock2} --probe {nonce2} {extra} "
+                f"& printf '%s\\n' \"$!\" > {pidf2}",
+                timeout=self.cmd_timeout,
+            )
+            kv2 = self._wait_kv(probe2, lambda d: d.get("ready") == "1", timeout=STARTUP_TIMEOUT_SECONDS)
+            time.sleep(0.6)
+            kv2 = self._read_kv_file(probe2, timeout=3.0) or kv2
+            if not kv2 or kv2.get("wallpaper") != "0":
+                self._run_cmd_with_rc(f"kill $(cat {pidf2} 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+                return False, 1, f"expected wallpaper=0 for {label}, got {kv2}"
+            self._run_cmd_with_rc(
+                f"kill $(cat {pidf2} 2>/dev/null) 2>/dev/null; sleep 1; rm -f {probe2} {sock2} {pidf2}",
+                timeout=self.cmd_timeout,
+            )
+
+        # 8d. Custom socket + 2x2 solid PPM stretch verifies exact RGB and clean shutdown
+        ppm_path = "/tmp/wp_solid.ppm"
+        self._run_cmd_with_rc(
+            f"printf 'P6\\n2 2\\n255\\n"
+            f"\\x22\\x44\\x66\\x22\\x44\\x66\\x22\\x44\\x66\\x22\\x44\\x66' > {ppm_path}",
+            timeout=self.cmd_timeout,
+        )
+        nonce3 = f"wpppm{uuid.uuid4().hex[:6]}"
+        probe3 = f"/tmp/wm-probe-{nonce3}.state"
+        sock3 = "/tmp/wm-custom-wp.sock"
+        pidf3 = "/tmp/wm-custom-wp.pid"
+        self._run_cmd_with_rc(
+            f"rm -f {probe3} {sock3} {pidf3}; "
+            f"/bin/wm --socket {sock3} --probe {nonce3} "
+            f"--wallpaper {ppm_path} --wallpaper-mode stretch "
+            f"& printf '%s\\n' \"$!\" > {pidf3}",
+            timeout=self.cmd_timeout,
+        )
+        kv3 = self._wait_kv(
+            probe3,
+            lambda d: d.get("ready") == "1" and d.get("wallpaper") == "1",
+            timeout=STARTUP_TIMEOUT_SECONDS,
+        )
+        if not kv3 or kv3.get("wallpaper") != "1":
+            return False, 1, f"custom PPM wallpaper did not map: {kv3}"
+        wp_pid3 = int(kv3.get("wallpaper_pid", "0"))
+        ppm_shot = None
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            s = self._screendump("wp_ppm_stretch", reasons)
+            if s is not None and s.pixel(max(0, s.width - 20), max(0, s.height - 20)) == (0x22, 0x44, 0x66):
+                ppm_shot = s
+                break
+            time.sleep(0.15)
+        if ppm_shot is None:
+            return False, 1, "stretch PPM wallpaper did not show expected RGB 0x224466"
+
+        ok_stop, _, stop_out = self._run_cmd_with_rc(
+            f"kill $(cat {pidf3} 2>/dev/null) 2>/dev/null; sleep 1; "
+            f"if [ -e {sock3} ]; then echo SOCK_EXISTS; else echo SOCK_GONE; fi; "
+            f"if kill -0 {wp_pid3} 2>/dev/null; then echo WP_ALIVE; else echo WP_GONE; fi; "
+            f"rm -f {probe3} {pidf3} {ppm_path}",
+            timeout=self.cmd_timeout,
+        )
+        if not ok_stop or "SOCK_GONE" not in stop_out or "WP_GONE" not in stop_out:
+            return False, 1, f"custom wallpaper wm shutdown leak: {stop_out!r}"
+        return True, 0, ""
 
     def close(self) -> None:
         if isinstance(self.session, MachineSession):

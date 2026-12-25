@@ -20,7 +20,7 @@ $(WM_HOST_DIR)/%.o: $(TESTS_DIR)/libwm/src/%.c
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_HOST_CFLAGS) -c $< -o $@
 
-WM_COMP_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm
+WM_COMP_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm -I$(TESTS_DIR)/user/wm_wallpaper
 
 $(WM_HOST_DIR)/wm_rect.o: $(TESTS_DIR)/user/wm/wm_rect.c
 	@mkdir -p $(WM_HOST_DIR)
@@ -34,7 +34,7 @@ $(WM_HOST_DIR)/wm_server.o: $(TESTS_DIR)/user/wm/wm_server.c
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_COMP_CFLAGS) -c $< -o $@
 
-$(WM_HOST_DIR)/wm_wallpaper.o: $(TESTS_DIR)/user/wm/wm_wallpaper.c $(TESTS_DIR)/user/wm/wm_wallpaper.h
+$(WM_HOST_DIR)/wm_wallpaper.o: $(TESTS_DIR)/user/wm_wallpaper/wm_wallpaper.c $(TESTS_DIR)/user/wm_wallpaper/wm_wallpaper.h
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_COMP_CFLAGS) -c $< -o $@
 
