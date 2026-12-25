@@ -11,6 +11,15 @@ from unittest import mock
 
 from qemutests.harness.machine import MachineProfile, MachineSession
 
+TEST_MANIFEST = {
+    "id": "test_m4_runners",
+    "layer": "harness",
+    "subsystem": "test-framework",
+    "timing": "strict",
+    "tier": "pr",
+    "scenarios": [],
+}
+
 
 class TestM4MachineSessionExtensions(unittest.TestCase):
     def test_profile_forwards_usb_and_storage_fields(self) -> None:
