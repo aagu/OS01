@@ -125,9 +125,66 @@ def dump_and_compare(qmp, outdir, tag, stamp, expected_fn, tries=12, delay=0.5):
     return res
 
 
+_FRAME_CACHE: dict[tuple[int, int, object], bytes] = {}
+
+
+def _expected_bytes(w: int, h: int, expected_fn) -> bytes:
+    key = (w, h, expected_fn)
+    buf = _FRAME_CACHE.get(key)
+    if buf is None:
+        buf = bytes(c for y in range(h) for x in range(w) for c in expected_fn(x, y))
+        _FRAME_CACHE[key] = buf
+    return buf
+
+
+def _old_frame_bytes(w: int, h: int) -> bytes:
+    return _expected_bytes(w, h, _expected_old)
+
+
+def _expected_old(x: int, y: int):
+    return pattern_pixel(FRAME_OLD, x, y)
+
+
 def compare(w, h, body, expected_fn):
     """Compare every pixel; return a classification of the mismatch."""
     total = w * h
+    expected_body = _expected_bytes(w, h, expected_fn)
+    if body == expected_body:
+        return {
+            "width": w,
+            "height": h,
+            "pixels": total,
+            "mismatches": 0,
+            "old_frame_pixels": 0,
+            "kind": "match",
+            "first_mismatch": None,
+        }
+    old_body = _old_frame_bytes(w, h)
+    if body == old_body:
+        first_bad = None
+        for y in range(h):
+            row = y * w * 3
+            for x in range(w):
+                off = row + x * 3
+                if body[off:off + 3] != expected_body[off:off + 3]:
+                    first_bad = {
+                        "x": x, "y": y,
+                        "got": list(body[off:off + 3]),
+                        "expected": list(expected_body[off:off + 3]),
+                    }
+                    break
+            if first_bad is not None:
+                break
+        if first_bad is not None:
+            return {
+                "width": w,
+                "height": h,
+                "pixels": total,
+                "mismatches": total,
+                "old_frame_pixels": total,
+                "kind": "the whole screen still shows the OLD frame",
+                "first_mismatch": first_bad,
+            }
     mismatches = 0
     old_matches = 0
     first_bad = None
@@ -135,14 +192,14 @@ def compare(w, h, body, expected_fn):
         row = y * w * 3
         for x in range(w):
             off = row + x * 3
-            got = (body[off], body[off + 1], body[off + 2])
-            exp = expected_fn(x, y)
+            got = body[off:off + 3]
+            exp = expected_body[off:off + 3]
             if got == exp:
                 continue
             mismatches += 1
             if first_bad is None:
                 first_bad = {"x": x, "y": y, "got": list(got), "expected": list(exp)}
-            if got == pattern_pixel(FRAME_OLD, x, y):
+            if got == old_body[off:off + 3]:
                 old_matches += 1
     kind = "match"
     # "the whole screen still shows the OLD frame" has to be checked

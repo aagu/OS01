@@ -2927,12 +2927,27 @@ class GuiInputScenarios:
         pb = b.pixels
         if not pa or not pb or len(pa) != len(pb):
             return 1.0
-        step = 3
-        count = len(pa) // step
+        count = len(pa) // 3
         if count == 0:
             return 1.0
-        diff = sum(1 for i in range(0, count * step, step)
-                   if pa[i:i + step] != pb[i:i + step])
+        if pa == pb:
+            return 0.0
+        import operator
+        limit = count * 3
+        step = 3 * 4096
+        diff = 0
+        for off in range(0, limit, step):
+            ca = pa[off:min(off + step, limit)]
+            cb = pb[off:min(off + step, limit)]
+            if ca == cb:
+                continue
+            k = len(ca) // 3
+            if k and ca[:3] != cb[:3] and ca == ca[:3] * k and cb == cb[:3] * k:
+                diff += k
+                continue
+            diff += sum(map(operator.ne,
+                            zip(ca[0::3], ca[1::3], ca[2::3]),
+                            zip(cb[0::3], cb[1::3], cb[2::3])))
         return diff / count
 
     def _require_screen_back_to_terminal(self, gui_shot: Optional[Any],

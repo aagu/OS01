@@ -134,11 +134,26 @@ def surface_diff(s1: Surface, s2: Surface) -> float:
     n = s1.width * s1.height
     if n == 0:
         return 0.0
-    diff = sum(
-        1
-        for i in range(0, min(len(s1.pixels), len(s2.pixels)), 3)
-        if s1.pixels[i : i + 3] != s2.pixels[i : i + 3]
-    )
+    pa = s1.pixels
+    pb = s2.pixels
+    limit = min(len(pa), len(pb))
+    if limit == len(pa) == len(pb) and pa == pb:
+        return 0.0
+    import operator
+    step = 3 * 4096
+    diff = 0
+    for off in range(0, limit, step):
+        ca = pa[off:min(off + step, limit)]
+        cb = pb[off:min(off + step, limit)]
+        if ca == cb:
+            continue
+        k = len(ca) // 3
+        if k and ca[:3] != cb[:3] and ca == ca[:3] * k and cb == cb[:3] * k:
+            diff += k
+            continue
+        diff += sum(map(operator.ne,
+                        zip(ca[0::3], ca[1::3], ca[2::3]),
+                        zip(cb[0::3], cb[1::3], cb[2::3])))
     return diff / n
 
 

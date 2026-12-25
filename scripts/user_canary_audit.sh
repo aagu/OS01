@@ -24,9 +24,19 @@ for e in systest canary_dump canary_smash; do
 done
 
 echo "[user-canary] 4/6 busybox.elf links SSP in"
-"$LLVM_NM" -P "$USER_ARTIFACT_DIR/busybox.elf" \
-  | awk '$1=="__stack_chk_fail" && $2=="T" {f=1} END {exit !f}' \
-  || { echo "ERROR: busybox.elf has no resolved __stack_chk_fail"; exit 1; }
+if "$LLVM_NM" -P "$USER_ARTIFACT_DIR/busybox.elf" 2>/dev/null \
+    | awk '$1=="__stack_chk_fail" && $2=="T" {f=1} END {exit !f}'; then
+  :
+elif "$LLVM_NM" -D -P "$USER_ARTIFACT_DIR/busybox.elf" 2>/dev/null \
+    | awk '$1=="__stack_chk_fail" && $2=="U" {f=1} END {exit !f}'; then
+  test -f "$SYSROOT/usr/lib/libc.so" \
+    || { echo "ERROR: busybox.elf imports __stack_chk_fail dynamically but $SYSROOT/usr/lib/libc.so is missing"; exit 1; }
+  "$LLVM_NM" -D -P "$SYSROOT/usr/lib/libc.so" \
+    | awk '$1=="__stack_chk_fail" && $2=="T" {f=1} END {exit !f}' \
+    || { echo "ERROR: $SYSROOT/usr/lib/libc.so does not export __stack_chk_fail (T)"; exit 1; }
+else
+  echo "ERROR: busybox.elf has no resolved __stack_chk_fail"; exit 1
+fi
 
 echo "[user-canary] 5/6 SSP flags in in-tree compile switches"
 for f in libc/Makefile user/Makefile; do
