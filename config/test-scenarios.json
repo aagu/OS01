@@ -2885,8 +2885,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_aarch64_pcie.py",
-          "selector": "test_aarch64_pcie",
+          "source": "qemutests/test_usb_and_pci_runners_suite.py",
+          "selector": "test_usb_and_pci_runners_suite",
           "evidence": "UNITTEST_PASS",
           "distinct_risk": "Verifies QEMU command assembly and ECAM serial output parser deterministically without booting QEMU"
         }
@@ -2917,8 +2917,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_aarch64_pcie.py",
-          "selector": "test_aarch64_pcie",
+          "source": "qemutests/test_usb_and_pci_runners_suite.py",
+          "selector": "test_usb_and_pci_runners_suite",
           "evidence": "UNITTEST_PASS",
           "distinct_risk": "Verifies DTS ECAM-to-BCM2712 transformation and negative fallback parser deterministically without booting QEMU"
         }
@@ -4408,8 +4408,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_framework_runner.py",
-        "selector": "test_framework_runner",
+        "source": "qemutests/test_harness_core_suite.py",
+        "selector": "test_harness_core_suite",
         "evidence": "UNITTEST_OK"
       },
       "supporting": [],
@@ -4432,8 +4432,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_host_build_contract.py",
-        "selector": "test_host_build_contract",
+        "source": "qemutests/test_catalog_and_inventory_suite.py",
+        "selector": "test_catalog_and_inventory_suite",
         "evidence": "UNITTEST_OK"
       },
       "supporting": [],
@@ -4456,8 +4456,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_scenario_catalog.py",
-        "selector": "test_scenario_catalog",
+        "source": "qemutests/test_catalog_and_inventory_suite.py",
+        "selector": "test_catalog_and_inventory_suite",
         "evidence": "UNITTEST_OK"
       },
       "supporting": [],
@@ -4699,8 +4699,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_aarch64_sched_tick.py",
-          "selector": "test_aarch64_sched_tick",
+          "source": "qemutests/test_aarch64_sched_runners_suite.py",
+          "selector": "test_aarch64_sched_runners_suite",
           "evidence": "UNITTEST_OK",
           "distinct_risk": "The parser gate rejects a MALFORMED evidence batch (missing/duplicate/unknown case rows, a wrong accepted_mask, an AP global tick, a busy/runtime mismatch, a missing END); the host test counts the very same counters but cannot see the shipped protocol at all."
         },
@@ -4746,8 +4746,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_aarch64_sched_tick.py",
-          "selector": "test_aarch64_sched_tick",
+          "source": "qemutests/test_aarch64_sched_runners_suite.py",
+          "selector": "test_aarch64_sched_runners_suite",
           "evidence": "UNITTEST_OK",
           "distinct_risk": "The strict parser is the only gate that rejects a structurally wrong evidence batch (a missing CPU row, a duplicated case, an AP global tick, a missing or duplicated END) which the product image itself cannot detect."
         },
@@ -5144,8 +5144,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_aarch64_usb_boot.py",
-          "selector": "test_aarch64_usb_boot",
+          "source": "qemutests/test_usb_and_pci_runners_suite.py",
+          "selector": "test_usb_and_pci_runners_suite",
           "evidence": "unittest exit 0",
           "distinct_risk": "Verifies QEMU argv topology, strict ESP GUID token parser, and negative-case rejection logic against synthetic transcripts"
         }
@@ -5176,8 +5176,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_aarch64_pcie.py",
-          "selector": "test_aarch64_pcie",
+          "source": "qemutests/test_usb_and_pci_runners_suite.py",
+          "selector": "test_usb_and_pci_runners_suite",
           "evidence": "unittest exit 0",
           "distinct_risk": "Verifies the qemu-xhci argv topology and the lsusb serial-output parser against synthetic transcripts without booting QEMU"
         }
@@ -9711,8 +9711,8 @@
       "supporting": [
         {
           "layer": "host",
-          "source": "qemutests/test_gfx_runner.py",
-          "selector": "test_gfx_runner",
+          "source": "qemutests/test_gui_and_gfx_runners_suite.py",
+          "selector": "test_gui_and_gfx_runners_suite",
           "evidence": "HOSTTEST_PASS",
           "distinct_risk": "Verifies runner echo-rejection and LF/CRLF line parsing deterministically without QEMU boot"
         }
@@ -10826,8 +10826,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_aarch64_user_runtime.py",
-          "selector": "test_aarch64_user_runtime",
+          "source": "qemutests/test_aarch64_runtime_runners_suite.py",
+          "selector": "test_aarch64_runtime_runners_suite",
           "evidence": "UNITTEST_OK",
           "distinct_risk": "Verifies itimer product runner argument assembly and serial/trace evidence parser deterministically without booting QEMU"
         }
@@ -12379,8 +12379,8 @@
       "supporting": [
         {
           "layer": "harness",
-          "source": "qemutests/test_proto_v2.py",
-          "selector": "test_proto_v2",
+          "source": "qemutests/test_harness_protocol_suite.py",
+          "selector": "test_harness_protocol_suite",
           "evidence": "UNITTEST_OK",
           "distinct_risk": "Verifies Python incremental parser, CRC-16 parity, seq_gap detection, and file tailing against C wire format"
         }
@@ -14642,8 +14642,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_machine_session.py",
-        "selector": "test_machine_session",
+        "source": "qemutests/test_harness_core_suite.py",
+        "selector": "test_harness_core_suite",
         "evidence": "EXIT_0"
       },
       "supporting": [],
@@ -14740,8 +14740,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_boot_suite.py",
-        "selector": "test_boot_suite",
+        "source": "qemutests/test_boot_runners_suite.py",
+        "selector": "test_boot_runners_suite",
         "evidence": "EXIT_0"
       },
       "supporting": [],
@@ -14764,8 +14764,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_catalog_gen.py",
-        "selector": "test_catalog_gen",
+        "source": "qemutests/test_catalog_and_inventory_suite.py",
+        "selector": "test_catalog_and_inventory_suite",
         "evidence": "EXIT_0"
       },
       "supporting": [],
@@ -14788,8 +14788,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_assertion_policy_audit.py",
-        "selector": "test_assertion_policy_audit",
+        "source": "qemutests/test_audit_suite.py",
+        "selector": "test_audit_suite",
         "evidence": "EXIT_0"
       },
       "supporting": [],
@@ -14812,8 +14812,8 @@
       ],
       "primary": {
         "layer": "harness",
-        "source": "qemutests/test_link_rules.py",
-        "selector": "test_link_rules",
+        "source": "qemutests/test_build_contract_suite.py",
+        "selector": "test_build_contract_suite",
         "evidence": "EXIT_0"
       },
       "supporting": [],

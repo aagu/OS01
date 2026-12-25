@@ -68,7 +68,7 @@ except ImportError:  # pragma: no cover — script-mode fallback
 import qemutests.run_kernel_selftest as rks
 from qemutests.harness.proto_v2 import TestChanReader, format_v2_frame
 from qemutests.harness.result import parse_v1
-from qemutests.test_make_qemu_failure import _extract_recipe, _read_runmk
+from qemutests.test_qemu_fault_and_stress_runners_suite import _extract_recipe, _read_runmk
 
 
 # The suite id the kernel coordinator publishes and the runner parses.

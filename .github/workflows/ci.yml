@@ -73,7 +73,7 @@ jobs:
   # `make test-harness` runs an explicit Python unittest module list
   # (TEST_HARNESS_MODULES in mk/components/run.mk) with no QEMU and no
   # build prerequisites, so it is the cheapest first gate. It also runs
-  # qemutests/test_ci_schedule_check.py, which statically checks this file.
+  # qemutests/test_ci_and_timing_suite.py, which statically checks this file.
   harness:
     name: framework regression
     if: github.event_name == 'pull_request' || github.event_name == 'push'

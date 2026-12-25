@@ -50,7 +50,7 @@ PATH_CONSTRUCTORS = ("Path", "PurePath", "PurePosixPath")
 DEFAULT_SCAN_DIRS = ("qemutests", "tools")
 SELF_FILES = {
     "qemutests/assertion_policy_audit.py",
-    "qemutests/test_assertion_policy_audit.py",
+    "qemutests/test_audit_suite.py",
 }
 VALID_REASON_CLASSES = {"structural-invariant", "pending", "console-legacy", "console-scrape-legacy", "tty-interactive"}
 REGEX_FUNCS = {"search", "match", "findall", "finditer", "fullmatch"}
