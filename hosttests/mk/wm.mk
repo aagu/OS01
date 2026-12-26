@@ -8,6 +8,8 @@ WM_HOST_CFLAGS := -g -O0 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -DOS0
 
 WM_HOST_OBJS := \
     $(WM_HOST_DIR)/wm_proto.o \
+    $(WM_HOST_DIR)/wm_proto_common_gen.o \
+    $(WM_HOST_DIR)/wm_proto_client_gen.o \
     $(WM_HOST_DIR)/wm_lz4.o \
     $(WM_HOST_DIR)/wm_client.o \
     $(WM_HOST_DIR)/wm_surface.o
@@ -17,6 +19,10 @@ $(WM_HOST_DIR)/wm_lz4.o: $(TESTS_DIR)/libwm/src/wm_lz4.c | $(HOST_PKG_STAMP_DIR)
 	$(HOST_CC) $(WM_HOST_CFLAGS) -fvisibility=hidden -Wno-unused-function -c $< -o $@
 
 $(WM_HOST_DIR)/%.o: $(TESTS_DIR)/libwm/src/%.c
+	@mkdir -p $(WM_HOST_DIR)
+	$(HOST_CC) $(WM_HOST_CFLAGS) -c $< -o $@
+
+$(WM_HOST_DIR)/wm_proto_server_gen.o: $(TESTS_DIR)/libwm/server/wm_proto_server_gen.c
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_HOST_CFLAGS) -c $< -o $@
 
@@ -52,7 +58,7 @@ $(WM_HOST_DIR)/wm_render_fixture.o: $(TEST_CASES)/wm_render_fixture.c
 
 # test_wm_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_wm-suite = $(WM_COMP_CFLAGS) -DOS01_SOURCE_ROOT=\"$(TESTS_DIR)\" -idirafter $(TEST_INC)
-LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
 LINK_LDFLAGS_wm-suite = -lrt -lpthread -Wl,--wrap=gfx_sprite_blit
 
 WM_VIEWER_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/tools/wm-viewer
@@ -69,5 +75,5 @@ $(TEST_BLD)/test_wm_tcp.o: $(TEST_CASES)/test_wm_tcp.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(WM_COMP_CFLAGS) -I$(TESTS_DIR)/tools/wm-viewer -idirafter $(TEST_INC) -c $< -o $@
 
-$(TEST_BLD)/test_wm_tcp.elf: $(TEST_BLD)/test_wm_tcp.o $(WM_HOST_DIR)/wm_viewer_core.o $(WM_HOST_DIR)/wm_viewer_chrome.o $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS)
+$(TEST_BLD)/test_wm_tcp.elf: $(TEST_BLD)/test_wm_tcp.o $(WM_HOST_DIR)/wm_viewer_core.o $(WM_HOST_DIR)/wm_viewer_chrome.o $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS)
 	$(HOST_CC) -o $@ $^ -lrt -lpthread
