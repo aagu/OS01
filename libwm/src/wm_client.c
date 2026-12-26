@@ -13,7 +13,79 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
+
+#define WM_NO_DEADLINE INT64_MAX
+
+static int64_t wm_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return -1;
+    }
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+static int64_t wm_deadline_after_ms(int timeout_ms) {
+    int ms = (timeout_ms <= 0) ? WM_HANDSHAKE_TIMEOUT_MS : timeout_ms;
+    int64_t now = wm_now_ms();
+    if (now < 0) {
+        return -1;
+    }
+    return now + (int64_t)ms;
+}
+
+static int wm_deadline_remaining_ms(int64_t deadline) {
+    if (deadline == WM_NO_DEADLINE) {
+        return 0x7FFFFFFF;
+    }
+    int64_t now = wm_now_ms();
+    if (now < 0) {
+        return -1;
+    }
+    int64_t rem = deadline - now;
+    if (rem <= 0) {
+        return 0;
+    }
+    if (rem > 0x7FFFFFFF) {
+        return 0x7FFFFFFF;
+    }
+    return (int)rem;
+}
+
+static int wm_poll_deadline(int fd, short events, int64_t deadline) {
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = events;
+
+    for (;;) {
+        int rem = wm_deadline_remaining_ms(deadline);
+        if (rem < 0) {
+            return -1;
+        }
+        if (rem == 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        pfd.revents = 0;
+        int rc = poll(&pfd, 1, rem);
+        if (rc < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (rc == 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        if (pfd.revents & POLLNVAL) {
+            errno = EBADF;
+            return -1;
+        }
+        return (int)pfd.revents;
+    }
+}
 
 static bool wm_is_wouldblock(int err) {
 #ifdef EWOULDBLOCK
@@ -29,32 +101,6 @@ static uint8_t *wm_client_tx_ptr(wm_client_t *client) {
 
 static size_t wm_client_tx_cap(const wm_client_t *client) {
     return client->tx_dyn_buf ? client->tx_cap : WM_TX_BUF_CAP;
-}
-
-static int wm_poll_once(int fd, short events, int timeout_ms) {
-    struct pollfd pfd;
-    int rc;
-
-    pfd.fd = fd;
-    pfd.events = events;
-    pfd.revents = 0;
-
-    do {
-        rc = poll(&pfd, 1, timeout_ms);
-    } while (rc < 0 && errno == EINTR);
-
-    if (rc < 0) {
-        return -1;
-    }
-    if (rc == 0) {
-        errno = ETIMEDOUT;
-        return -1;
-    }
-    if (pfd.revents & POLLNVAL) {
-        errno = EBADF;
-        return -1;
-    }
-    return (int)pfd.revents;
 }
 
 static int wm_parse_ipv4(const char *str, struct in_addr *out) {
@@ -355,6 +401,10 @@ int wm_client_send_frame_fd(wm_client_t *client,
         errno = EPIPE;
         return -1;
     }
+    int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);
+    if (deadline < 0) {
+        return -1;
+    }
 
     /* Drain any queued plain bytes first so the fd attaches to byte 0 of this frame. */
     while (client->tx_off < client->tx_len) {
@@ -362,7 +412,7 @@ int wm_client_send_frame_fd(wm_client_t *client,
             return -1;
         }
         if (client->tx_off < client->tx_len) {
-            int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+            int rev = wm_poll_deadline(client->fd, POLLOUT, deadline);
             if (rev < 0) {
                 return -1;
             }
@@ -407,7 +457,7 @@ int wm_client_send_frame_fd(wm_client_t *client,
             continue;
         }
         if (n < 0 && wm_is_wouldblock(errno)) {
-            int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+            int rev = wm_poll_deadline(client->fd, POLLOUT, deadline);
             if (rev < 0) {
                 return -1;
             }
@@ -604,7 +654,7 @@ static int wm_client_drain_rx_frames(wm_client_t *client) {
     return client->connected ? 0 : -1;
 }
 
-int wm_client_dispatch(wm_client_t *client) {
+static int wm_client_dispatch_budget(wm_client_t *client, int64_t deadline) {
     if (!client) {
         errno = EINVAL;
         return -1;
@@ -626,6 +676,16 @@ int wm_client_dispatch(wm_client_t *client) {
     }
 
     for (;;) {
+        if (deadline != WM_NO_DEADLINE) {
+            int rem = wm_deadline_remaining_ms(deadline);
+            if (rem < 0) {
+                return -1;
+            }
+            if (rem == 0) {
+                errno = ETIMEDOUT;
+                return -1;
+            }
+        }
         if (!client->connected) {
             errno = EPIPE;
             return -1;
@@ -668,6 +728,10 @@ int wm_client_dispatch(wm_client_t *client) {
     return 0;
 }
 
+int wm_client_dispatch(wm_client_t *client) {
+    return wm_client_dispatch_budget(client, WM_NO_DEADLINE);
+}
+
 int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
     wm_req_ping_t ping;
     uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_ping_t)];
@@ -680,6 +744,11 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
     }
     if (!client->connected || client->fd < 0) {
         errno = EPIPE;
+        return -1;
+    }
+
+    int64_t deadline = wm_deadline_after_ms(timeout_ms);
+    if (deadline < 0) {
         return -1;
     }
 
@@ -699,13 +768,20 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
         return -1;
     }
 
-    int step_timeout = (timeout_ms <= 0) ? WM_HANDSHAKE_TIMEOUT_MS : timeout_ms;
     while (client->connected && client->last_pong_serial != serial) {
+        int rem = wm_deadline_remaining_ms(deadline);
+        if (rem < 0) {
+            return -1;
+        }
+        if (rem == 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
         short events = POLLIN;
         if (wm_client_has_pending_tx(client)) {
             events |= POLLOUT;
         }
-        int rev = wm_poll_once(client->fd, events, step_timeout);
+        int rev = wm_poll_deadline(client->fd, events, deadline);
         if (rev < 0) {
             return -1;
         }
@@ -715,7 +791,7 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
             }
         }
         if (rev & (POLLIN | POLLHUP | POLLERR)) {
-            if (wm_client_dispatch(client) < 0) {
+            if (wm_client_dispatch_budget(client, deadline) < 0) {
                 return -1;
             }
         }
@@ -751,6 +827,10 @@ static int wm_client_handshake(wm_client_t *client) {
         hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS;
     }
 
+    int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);
+    if (deadline < 0) {
+        return -1;
+    }
     if (wm_proto_encode_req_hello(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
                                   &hello, &frame_len) != 0) {
         errno = EINVAL;
@@ -762,7 +842,7 @@ static int wm_client_handshake(wm_client_t *client) {
 
     while (client->connected) {
         if (wm_client_has_pending_tx(client)) {
-            int rev = wm_poll_once(client->fd, POLLOUT | POLLIN, WM_HANDSHAKE_TIMEOUT_MS);
+            int rev = wm_poll_deadline(client->fd, POLLOUT | POLLIN, deadline);
             if (rev < 0) {
                 return -1;
             }
@@ -772,7 +852,7 @@ static int wm_client_handshake(wm_client_t *client) {
                 }
             }
         } else {
-            int rev = wm_poll_once(client->fd, POLLIN, WM_HANDSHAKE_TIMEOUT_MS);
+            int rev = wm_poll_deadline(client->fd, POLLIN, deadline);
             if (rev < 0) {
                 return -1;
             }
@@ -783,7 +863,10 @@ static int wm_client_handshake(wm_client_t *client) {
                          WM_RX_BUF_CAP - client->rx_len,
                          MSG_DONTWAIT);
         if (n < 0) {
-            if (errno == EINTR || wm_is_wouldblock(errno)) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (wm_is_wouldblock(errno)) {
                 continue;
             }
             return -1;
@@ -879,7 +962,11 @@ static int wm_connect_fd_nonblock(int fd, const struct sockaddr *sa, socklen_t s
         if (errno != EINPROGRESS) {
             return -1;
         }
-        int rev = wm_poll_once(fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+        int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);
+        if (deadline < 0) {
+            return -1;
+        }
+        int rev = wm_poll_deadline(fd, POLLOUT, deadline);
         if (rev < 0) {
             return -1;
         }

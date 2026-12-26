@@ -3775,7 +3775,7 @@ static void test_wm_idl_roundtrip_all(void) {
     size_t meta_count = 0;
     const wm_proto_msg_meta_t *tbl = wm_proto_msg_meta_table(&meta_count);
     assert_not_null(tbl);
-    assert_eq(meta_count, 28u);
+    assert_eq(meta_count, 29u);
 
     uint8_t buf[WM_V2_MAX_PAYLOAD_BYTES + 64u];
     size_t out_len = 0, consumed = 0;
@@ -4662,6 +4662,65 @@ static void test_wm_server_stray_fd_and_unified_errors(void)
     unlink(sock_path);
 }
 
+static void test_wm_probe_background_helper(void)
+{
+    TEST_SUITE("wm_server mapped passive background helper");
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 800, 600);
+
+    uint32_t pid = 123u;
+    assert_false(wm_server_mapped_passive_background(srv, &pid));
+    assert_eq(pid, 0u);
+
+    wm_req_create_layer_surface_t wp1 = {
+        .surface_id = 1u, .width = 800u, .height = 600u, .flags = 0u,
+        .layer = WM_LAYER_BACKGROUND, .exclusive_zone = 0u, .title = "WP1",
+    };
+    srv->clients[0].in_use = true;
+    srv->clients[0].peer_pid = 111u;
+    wm_window_t *w1 = wm_scene_create_layer_window(&srv->scene, 0u, &wp1);
+    assert_not_null(w1);
+    assert_false(wm_server_mapped_passive_background(srv, &pid));
+    assert_eq(pid, 0u);
+
+    wm_scene_mark_mapped(&srv->scene, w1->handle);
+    assert_true(wm_server_mapped_passive_background(srv, &pid));
+    assert_eq(pid, 111u);
+
+    /* A legacy active desktop is above it in z-order but is not passive. */
+    wm_window_t *desk = wm_scene_create_window(&srv->scene, 1u, 1u, 800u, 600u,
+                                               WM_SURFACE_FLAG_BACKGROUND, "Desk");
+    assert_not_null(desk);
+    wm_scene_mark_mapped(&srv->scene, desk->handle);
+    assert_true(wm_server_mapped_passive_background(srv, &pid));
+    assert_eq(pid, 111u);
+
+    /* A later passive background client becomes the topmost one. */
+    srv->clients[1].in_use = true;
+    srv->clients[1].peer_pid = 222u;
+    wm_req_create_layer_surface_t wp2 = wp1;
+    wp2.surface_id = 2u;
+    wp2.title[3] = '2';
+    wm_window_t *w2 = wm_scene_create_layer_window(&srv->scene, 1u, &wp2);
+    assert_not_null(w2);
+    wm_scene_mark_mapped(&srv->scene, w2->handle);
+    assert_true(wm_server_mapped_passive_background(srv, &pid));
+    assert_eq(pid, 222u);
+
+    wm_scene_destroy_window(&srv->scene, w2->handle);
+    assert_true(wm_server_mapped_passive_background(srv, &pid));
+    assert_eq(pid, 111u);
+
+    wm_scene_destroy_window(&srv->scene, desk->handle);
+    wm_scene_destroy_window(&srv->scene, w1->handle);
+    assert_false(wm_server_mapped_passive_background(srv, &pid));
+    assert_eq(pid, 0u);
+
+    wm_server_shutdown(srv);
+    free(srv);
+}
+
 extern void test_wm_layer_render(void);
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
@@ -4676,6 +4735,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_work_area, NULL, test_wm_layer_v2_
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_focus_keyboard, NULL, test_wm_layer_v2_focus_keyboard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_render, NULL, test_wm_layer_render, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_server_unix, NULL, test_wm_layer_server_unix, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_probe_background_helper, NULL, test_wm_probe_background_helper, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_malformed_frames, NULL, test_malformed_frames, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_v2_framing_and_lz4, NULL, test_v2_framing_and_lz4, NULL);
