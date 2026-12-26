@@ -77,7 +77,28 @@ def _fetch_channel_records(
     idx_bytes = _public_get_bytes(idx_url)
     if idx_bytes is None:
         raise AutoBumpError(f"INDEX.v2 missing for {channel} snapshot {snapshot}: {idx_url}")
-    _, records = v2.parse_index_v2(idx_bytes)
+    try:
+        _, records = v2.parse_index_v2(idx_bytes)
+    except v2.FormatError:
+        # Transition guard: skip legacy published rows whose version string
+        # predates strict MAJOR.MINOR.PATCH[-rcN] validation (e.g. 2026-12-03).
+        filtered: list[bytes] = []
+        skipped = 0
+        for raw in idx_bytes.splitlines():
+            if not raw or raw.startswith(b"#"):
+                filtered.append(raw)
+                continue
+            cols = raw.decode("utf-8").split("\t")
+            if len(cols) == len(v2.INDEX_COLUMNS):
+                try:
+                    v2.validate_version(cols[1])
+                except v2.FormatError:
+                    skipped += 1
+                    continue
+            filtered.append(raw)
+        if skipped == 0:
+            raise
+        _, records = v2.parse_index_v2(b"\n".join(filtered) + b"\n")
     return {rec["name"]: rec for rec in records}
 
 
