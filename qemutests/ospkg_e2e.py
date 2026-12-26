@@ -23,6 +23,7 @@ from the host, and verifies:
 import argparse
 import hashlib
 import io
+import os
 import re
 import shutil
 import subprocess
