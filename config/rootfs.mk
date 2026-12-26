@@ -107,8 +107,8 @@ endif
 # authorized_keys are injected into a deployed instance, never built into the
 # shared image or auto-discovered from the source tree.
 
-# Default GUI wallpaper for /bin/wm (override with WM_WALLPAPER_FILE=<path>,
-# or pass WM_WALLPAPER_FILE= to omit from rootfs).
+# Default GUI wallpaper for the /bin/desktop shell (override with
+# WM_WALLPAPER_FILE=<path>, or pass WM_WALLPAPER_FILE= to omit from rootfs).
 WM_WALLPAPER_FILE ?= $(OS01_ROOT)/assets/wallpapers/default.jpg
 ifneq ($(strip $(WM_WALLPAPER_FILE)),)
 ROOTFS_FILES += /usr/share/wallpapers/default.jpg=$(WM_WALLPAPER_FILE):0644
