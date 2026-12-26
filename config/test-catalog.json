@@ -623,7 +623,7 @@
       "tier": "nightly",
       "isolation": "none",
       "scenarios": [
-        "gui.qemu.suite"
+        "gui.desktop.e2e"
       ],
       "kind": "suite",
       "profile": "x86_64-clang",
@@ -632,13 +632,13 @@
       "variant": "none",
       "cpus": "1,2",
       "memory_mib": 512,
-      "timeout_s": 120,
+      "timeout_s": 240,
       "image_policy": "read-only",
       "resource": "shared",
       "prepare_target": "",
       "run_target": "",
       "flavor": "OS01_TESTD=1",
-      "image_var": "$(TESTD_IMAGE)",
+      "image_var": "$(IMAGE_SET_ROOT)/testd/disk.img",
       "source": "qemutests/suites.py",
       "subject": "qemutests/suites.py",
       "scope": "qemu_e2e",

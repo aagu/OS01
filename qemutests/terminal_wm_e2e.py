@@ -492,11 +492,11 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) >= 3 and int(d.get("clients", "0")) >= 3,
+                lambda d: int(d.get("windows", "0")) >= 2 and int(d.get("clients", "0")) >= 2,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
-            if not wm_kv or int(wm_kv.get("windows", "0")) < 3:
-                return self._fail(reasons, outcomes, case_name, f"expected 3 mapped windows (incl wallpaper), got {wm_kv}")
+            if not wm_kv or int(wm_kv.get("windows", "0")) < 2:
+                return self._fail(reasons, outcomes, case_name, f"expected 2 mapped windows, got {wm_kv}")
 
             ta_kv = self._wait_kv("/tmp/term_a.state", lambda d: d.get("ready") == "1", timeout=15.0)
             tb_kv = self._wait_kv("/tmp/term_b.state", lambda d: d.get("ready") == "1", timeout=15.0)
@@ -803,10 +803,10 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) == 2 and self._find_window(d, "TermB") is None,
+                lambda d: int(d.get("windows", "0")) == 1 and self._find_window(d, "TermB") is None,
                 timeout=10.0,
             )
-            if not wm_kv or int(wm_kv.get("windows", "0")) != 2:
+            if not wm_kv or int(wm_kv.get("windows", "0")) != 1:
                 return self._fail(reasons, outcomes, case_name, f"TermB window was not closed: {wm_kv}")
 
             # Verify TermB process and its child shell are gone
@@ -898,7 +898,7 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) >= 3 and self._find_window(d, "SysMon") is not None,
+                lambda d: int(d.get("windows", "0")) >= 2 and self._find_window(d, "SysMon") is not None,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
             if not wm_kv or self._find_window(wm_kv, "SysMon") is None:
@@ -929,7 +929,7 @@ class TerminalWmCaseRunner:
 
             wm_kv = self._wait_kv(
                 wm_probe,
-                lambda d: int(d.get("windows", "0")) == 2 and self._find_window(d, "SysMon") is None,
+                lambda d: int(d.get("windows", "0")) == 1 and self._find_window(d, "SysMon") is None,
                 timeout=10.0,
             )
             if not wm_kv or self._find_window(wm_kv, "SysMon") is not None:
