@@ -38,6 +38,10 @@ struct block_device_desc {
     block_device_t *parent;
     enum block_device_kind kind;
     uint32_t boot_source_id;
+    // Non-zero when the backing medium is read-only (e.g. a virtio-blk
+    // device advertising VIRTIO_BLK_F_RO).  Partitions inherit this flag
+    // from their parent disk at registration time.
+    uint8_t read_only;
 };
 
 // ── Block device structure ────────────────────────────────
@@ -55,6 +59,9 @@ struct block_device {
     int unplugged;
     uint32_t active_io;
     int released;
+    // Read-only medium: block_device_write() rejects with -EROFS and VFS
+    // mounts the filesystem with VFS_MNT_RDONLY.
+    uint8_t read_only;
 };
 
 // ── Block device API ──────────────────────────────────────

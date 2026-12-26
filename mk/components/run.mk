@@ -109,6 +109,9 @@ endif
 # command line / environment / override = the user asked for N CPUs.
 run-aarch64-uefi_SMP = $(if $(filter-out file undefined,$(origin SMP)),$(SMP),1)
 
+# The rootfs disk is attached writable with QEMU -snapshot: guest writes
+# (ospkg recover/lock, shell commands) land in a temporary overlay while the
+# built disk.img stays byte-for-byte unchanged.
 .PHONY: run-aarch64-uefi
 AARCH64_QEMU_DISPLAY ?= bochs-display
 
@@ -167,7 +170,7 @@ run-aarch64-uefi: image
 	esac; \
 	$(AARCH64_QEMU) -M virt,gic-version=$(AARCH64_GIC_VERSION)$${extra_dtb:+,acpi=off} -cpu cortex-a53 -smp $(run-aarch64-uefi_SMP) -m $(MEMORY) \
 	  -drive if=pflash,format=raw,readonly=on,file=$(AARCH64_UEFI_FIRMWARE) \
-	  -drive if=none,file=$(DISK_IMG),format=raw,readonly=on,id=disk \
+	  -drive if=none,file=$(DISK_IMG),format=raw,id=disk \
 	  -device virtio-blk-device,drive=disk \
 	  -device virtio-rng-device \
 	  -device $(AARCH64_QEMU_DISPLAY) \
@@ -175,7 +178,7 @@ run-aarch64-uefi: image
 	  -device usb-kbd,bus=xhci.0 \
 	  -device usb-mouse,bus=xhci.0 \
 	  $$extra_dtb \
-	  -serial stdio -display $(DISPLAY) -no-reboot$(AARCH64_NET_ARGS)
+	  -snapshot -serial stdio -display $(DISPLAY) -no-reboot$(AARCH64_NET_ARGS)
 
 # The AArch64 PSCI SMP acceptance suite runs the production firmware/image
 # with multiple vCPU counts; the host-only python parser asserts structured

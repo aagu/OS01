@@ -789,6 +789,8 @@ int vfs_mount_fs_flags(const char *type_name, const char *path,
     mp->dev = dev;
     mp->fs_type = fs_type;
     mp->mnt_flags = fs_type->fs_flags | (mnt_flags & VFS_MNT_RDONLY);
+    if (dev && dev->read_only)
+        mp->mnt_flags |= VFS_MNT_RDONLY;
     mp->path = path_copy;
     spin_init(&mp->active_lock);
     mp->active_nodes = NULL;
@@ -2275,10 +2277,12 @@ int vfs_create_file_mode(const char *path, const char *cwd, uint32_t mode,
         return -1;
     }
 
-    vfs_node_t *node = parent->i_ops->create(parent, name, mode);
+    vfs_node_t *node = NULL;
+    int ret = parent->i_ops->create(parent, name, mode, &node);
     vfs_node_put(parent);
     vfs_ns_unlock();
-    if (!node) return -EEXIST;
+    if (ret != 0) return ret;
+    if (!node) return -EIO;
     *out_node = node;
     return 0;
 }
@@ -2454,8 +2458,18 @@ int vfs_mkdir(const char *path, const char *cwd)
         return -1;
     }
 
-    vfs_node_t *newdir = parent->i_ops->mkdir(parent, name);
-    if (!newdir) { vfs_node_put(parent); vfs_ns_unlock(); return -EEXIST; }
+    vfs_node_t *newdir = NULL;
+    int ret = parent->i_ops->mkdir(parent, name, &newdir);
+    if (ret != 0) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return ret;
+    }
+    if (!newdir) {
+        vfs_node_put(parent);
+        vfs_ns_unlock();
+        return -EIO;
+    }
 
     // The directory was created on disk; we don't need the node ref
     vfs_node_put(newdir);

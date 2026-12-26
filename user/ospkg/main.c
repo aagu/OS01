@@ -670,6 +670,8 @@ int ospkg_main(int argc, char **argv)
         if (prc != OSPKG_OK) {
             if (prc == OSPKG_ERR_LOCK) {
                 fprintf(stderr, "ospkg: another ospkg instance holds the lock\n");
+            } else {
+                fprintf(stderr, "ospkg: failed to probe lock (error %d)\n", prc);
             }
             return prc;
         }
@@ -724,7 +726,11 @@ int ospkg_main(int argc, char **argv)
     ospkg_lock_t lk;
     int lrc = ospkg_lock_acquire(&ctx, &lk);
     if (lrc != OSPKG_OK) {
-        fprintf(stderr, "ospkg: another ospkg instance holds the lock\n");
+        if (lrc == OSPKG_ERR_LOCK) {
+            fprintf(stderr, "ospkg: another ospkg instance holds the lock\n");
+        } else {
+            fprintf(stderr, "ospkg: failed to acquire lock (error %d)\n", lrc);
+        }
         return lrc;
     }
 

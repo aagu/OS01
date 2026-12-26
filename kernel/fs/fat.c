@@ -1017,22 +1017,23 @@ int fat_unlink(vfs_node_t *dir, const char *name)
 // ── Create a new directory ───────────────────────────────────
 // Allocates a cluster, creates "." and ".." entries, and adds
 // a directory entry to the parent.
-// Returns a new vfs_node or NULL on error.
-struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
+// Returns 0 and publishes the new node in *out, or a negative errno.
+int fat_mkdir(vfs_node_t *dir, const char *name, vfs_node_t **out)
 {
-    if (!dir || !dir->mount || !name) return NULL;
+    if (out) *out = NULL;
+    if (!out || !dir || !dir->mount || !name) return -EINVAL;
     fat32_fs_t *fs = (fat32_fs_t *)dir->mount->fs_data;
 
     // Pre-allocate vfs_node_t and name outside lifecycle lock
     vfs_node_t *node = (vfs_node_t *)calloc(1, sizeof(vfs_node_t));
-    if (!node) return NULL;
+    if (!node) return -ENOMEM;
 
     size_t nlen = strlen(name);
     if (nlen >= VFS_NAME_MAX) nlen = VFS_NAME_MAX - 1;
     node->name = strndup(name, nlen);
     if (!node->name) {
         kfree(node);
-        return NULL;
+        return -ENOMEM;
     }
 
     fat_lock(fs);
@@ -1045,7 +1046,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL; // EEXIST
+        return -EEXIST;
     }
 
     // Allocate a new cluster for the directory
@@ -1054,7 +1055,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL; // ENOSPC
+        return -ENOSPC;
     }
 
     // Zero the new cluster
@@ -1063,7 +1064,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     // Build "." entry (points to self)
@@ -1081,7 +1082,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     // Build ".." entry (points to parent)
@@ -1099,7 +1100,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     // Create the directory entry in the parent
@@ -1108,7 +1109,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     // Find the newly created entry to set its first cluster
@@ -1120,7 +1121,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     FAT32_DIRENT ent;
@@ -1129,7 +1130,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     ent.first_cluster_lo = (uint16_t)(new_cl & 0xFFFF);
@@ -1139,7 +1140,7 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
         fat_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     node->type = VFS_DIR;
@@ -1159,7 +1160,8 @@ struct vfs_node *fat_mkdir(vfs_node_t *dir, const char *name)
     fat_unlock(fs);
 
     debug_fs("FAT: mkdir '%s' cl=%u ok\n", name, new_cl);
-    return node;
+    *out = node;
+    return 0;
 }
 
 static bool __attribute__((noinline)) fat32_dir_is_empty(fat32_fs_t *fs, uint32_t dir_cluster)
@@ -1510,28 +1512,30 @@ int fat_truncate(vfs_node_t *node, uint64_t new_size)
 }
 
 // ── Create a new regular file ─────────────────────────────
-// Returns a vfs_node_t* or NULL on error.
-struct vfs_node *fat_create(vfs_node_t *dir, const char *name, uint32_t mode)
+// Returns 0 and publishes the new node in *out, or a negative errno.
+int fat_create(vfs_node_t *dir, const char *name, uint32_t mode,
+               vfs_node_t **out)
 {
-    if (!dir || !dir->mount || !name) return NULL;
+    if (out) *out = NULL;
+    if (!out || !dir || !dir->mount || !name) return -EINVAL;
     fat32_fs_t *fs = (fat32_fs_t *)dir->mount->fs_data;
 
     vfs_node_t *node = (vfs_node_t *)calloc(1, sizeof(vfs_node_t));
-    if (!node) return NULL;
+    if (!node) return -ENOMEM;
 
     size_t nlen = strlen(name);
     if (nlen >= VFS_NAME_MAX) nlen = VFS_NAME_MAX - 1;
     node->name = strndup(name, nlen);
     if (!node->name) {
         kfree(node);
-        return NULL;
+        return -ENOMEM;
     }
 
     fat_file_object_t *obj = (fat_file_object_t *)calloc(1, sizeof(fat_file_object_t));
     if (!obj) {
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -ENOMEM;
     }
 
     fat_lock(fs);
@@ -1543,7 +1547,7 @@ struct vfs_node *fat_create(vfs_node_t *dir, const char *name, uint32_t mode)
         kfree(obj);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EEXIST;
     }
 
     if (fat32_create_entry(fs, dir_cluster, name, FAT_ATTR_ARCHIVE) == 0) {
@@ -1551,7 +1555,7 @@ struct vfs_node *fat_create(vfs_node_t *dir, const char *name, uint32_t mode)
         kfree(obj);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     uint64_t lba = 0;
@@ -1561,7 +1565,7 @@ struct vfs_node *fat_create(vfs_node_t *dir, const char *name, uint32_t mode)
         kfree(obj);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     obj->object_id      = fs->next_object_id++;
@@ -1593,7 +1597,8 @@ struct vfs_node *fat_create(vfs_node_t *dir, const char *name, uint32_t mode)
     vfs_active_node_register(node);
 
     fat_unlock(fs);
-    return node;
+    *out = node;
+    return 0;
 }
 
 extern const vfs_inode_ops_t fat_iops;

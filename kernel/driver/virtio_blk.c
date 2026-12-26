@@ -35,6 +35,8 @@
 #define VIRTIO_BLK_T_IN          0u      // device writes the data buffer
 #define VIRTIO_BLK_T_OUT         1u      // device reads the data buffer
 #define VIRTIO_BLK_S_OK          0u
+#define VIRTIO_BLK_F_RO_BIT      5u      // device feature bit 5: read-only medium
+#define VIRTIO_BLK_F_RO          (1u << VIRTIO_BLK_F_RO_BIT)
 
 // Descriptor chains need 3 descriptors each (hdr|data|status), so the
 // queue must hold 3x the in-flight chains: 64 descriptors = 21 chains.
@@ -54,6 +56,7 @@ struct virtio_blk_dev {
     uint64_t           hdr_pa, status_pa;
     spinlock_T         lock;
     bool               ready;
+    bool               read_only;    // device advertised VIRTIO_BLK_F_RO
 };
 
 #define VIRTIO_BLK_MAX_DEVS 4
@@ -209,6 +212,7 @@ static int virtio_blk_write(block_device_t *dev, uint64_t lba, uint32_t count,
     if (!dev || !dev->private_data) return -ENODEV;
     struct virtio_blk_dev *d = (struct virtio_blk_dev *)dev->private_data;
     if (count == 0 || !buffer) return -EINVAL;
+    if (d->read_only) return -EROFS;
     if (lba + count < lba || lba + count > dev->sector_count) return -EINVAL;
 
     uint64_t flags = spin_lock_irqsave(&d->lock);
@@ -312,10 +316,12 @@ static int virtio_blk_setup_queue_legacy(struct virtio_blk_dev *d)
     return 0;
 }
 
-static int virtio_blk_negotiate(struct virtio_mmio_dev *mmio)
+static int virtio_blk_negotiate(struct virtio_mmio_dev *mmio, bool *read_only)
 {
     if (!mmio)
         return -EINVAL;
+    if (read_only)
+        *read_only = false;
     uint32_t version = mmio->version;
     if (version != 1u && version != 2u)
         return -ENODEV;
@@ -327,9 +333,13 @@ static int virtio_blk_negotiate(struct virtio_mmio_dev *mmio)
 
     if (version == 1u) {
         virtio_mmio_write32(mmio, VMMIO_DEVICE_FEATURES_SEL, 0);
-        (void)virtio_mmio_read32(mmio, VMMIO_DEVICE_FEATURES);
+        uint32_t lo = virtio_mmio_read32(mmio, VMMIO_DEVICE_FEATURES);
+        bool ro = (lo & VIRTIO_BLK_F_RO) != 0;
+        if (read_only)
+            *read_only = ro;
+        virtio_mmio_write32(mmio, VMMIO_DEVICE_FEATURES_SEL, 0);
         virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES_SEL, 0);
-        virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES, 0);
+        virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES, ro ? VIRTIO_BLK_F_RO : 0u);
         return 0;
     }
 
@@ -341,9 +351,12 @@ static int virtio_blk_negotiate(struct virtio_mmio_dev *mmio)
         return -ENODEV;
     }
     virtio_mmio_write32(mmio, VMMIO_DEVICE_FEATURES_SEL, 0);
-    (void)virtio_mmio_read32(mmio, VMMIO_DEVICE_FEATURES);
+    uint32_t lo = virtio_mmio_read32(mmio, VMMIO_DEVICE_FEATURES);
+    bool ro = (lo & VIRTIO_BLK_F_RO) != 0;
+    if (read_only)
+        *read_only = ro;
     virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES_SEL, 0);
-    virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES, 0);
+    virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES, ro ? VIRTIO_BLK_F_RO : 0u);
     virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES_SEL, 1);
     virtio_mmio_write32(mmio, VMMIO_DRIVER_FEATURES, VMMIO_F_VERSION_1_WORD);
     virtio_mmio_write_status(mmio,
@@ -414,7 +427,8 @@ static int virtio_blk_udm_probe(struct virtio_device *vdev)
     if (rc != 0)
         return rc;
 
-    rc = virtio_blk_negotiate(mmio);
+    bool read_only = false;
+    rc = virtio_blk_negotiate(mmio, &read_only);
     if (rc != 0)
         return rc;
 
@@ -422,6 +436,7 @@ static int virtio_blk_udm_probe(struct virtio_device *vdev)
     memset(d, 0, sizeof(*d));
     spin_init(&d->lock);
     d->mmio = mmio;
+    d->read_only = read_only;
     vdev->dev.driver_data = d;
 
     rc = (mmio->version == 1u) ? virtio_blk_setup_queue_legacy(d)
@@ -463,6 +478,7 @@ static int virtio_blk_udm_probe(struct virtio_device *vdev)
         .private_data = d,
         .parent       = NULL,
         .kind         = BLOCK_DISK,
+        .read_only    = d->read_only ? 1u : 0u,
     };
 
     block_device_t *bdev = NULL;

@@ -64,11 +64,14 @@ typedef struct vfs_inode_ops {
     // the vfs_node_t wrapper.
     void             (*evict_node)(struct vfs_node *node);
 
-    // Namespace & metadata mutation hooks
-    struct vfs_node *(*create)(struct vfs_node *dir, const char *name,
-                               uint32_t mode);
+    // Namespace & metadata mutation hooks.  create/mkdir return 0 and
+    // publish a new node in *out on success, or a negative errno on
+    // failure (e.g. -EEXIST, -ENOSPC, -EIO); the caller owns one ref.
+    int              (*create)(struct vfs_node *dir, const char *name,
+                               uint32_t mode, struct vfs_node **out);
     int              (*unlink)(struct vfs_node *dir, const char *name);
-    struct vfs_node *(*mkdir)(struct vfs_node *dir, const char *name);
+    int              (*mkdir)(struct vfs_node *dir, const char *name,
+                              struct vfs_node **out);
     int              (*rmdir)(struct vfs_node *dir, const char *name);
     int              (*rename)(struct vfs_node *olddir, const char *oldname,
                                struct vfs_node *newdir, const char *newname);

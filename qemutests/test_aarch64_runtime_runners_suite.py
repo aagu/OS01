@@ -328,6 +328,19 @@ class MapSharedRuntimeTests(unittest.TestCase):
         pflash_w = [a for a in cmd_w if a.startswith("if=pflash,")]
         self.assertTrue(all("readonly=on" in a for a in pflash_w))
 
+    def test_run_aarch64_uefi_disk_is_writable_ephemeral(self):
+        # `make run` boots full userspace (ospkg recover needs a writable
+        # rootfs).  The disk must not be readonly=on; -snapshot keeps the
+        # built image byte-for-byte unchanged while letting guest writes
+        # land in a temporary overlay.
+        run_mk = (_aarch64_user_runtime___ROOT / "mk" / "components" / "run.mk").read_text(encoding="utf-8")
+        self.assertIn("-drive if=none,file=$(DISK_IMG),format=raw,id=disk", run_mk)
+        self.assertNotIn(
+            "-drive if=none,file=$(DISK_IMG),format=raw,readonly=on,id=disk",
+            run_mk,
+        )
+        self.assertIn("-snapshot -serial stdio -display $(DISPLAY)", run_mk)
+
     def test_other_cases_drive_stays_readonly(self):
         # The product/fp cases keep their readonly single drive: the
         # writable parameter exists only for the map-shared copy.

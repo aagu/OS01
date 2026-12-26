@@ -146,14 +146,15 @@ extern const vfs_inode_ops_t fat_iops;
 extern const vfs_file_ops_t  fat_fops;
 
 // Create a new regular file in a directory
-struct vfs_node *fat_create(struct vfs_node *dir, const char *name,
-                            uint32_t mode);
+int fat_create(struct vfs_node *dir, const char *name, uint32_t mode,
+               struct vfs_node **out);
 
 // Delete a file from a directory (unlink)
 int fat_unlink(struct vfs_node *dir, const char *name);
 
 // Create a new directory
-struct vfs_node *fat_mkdir(struct vfs_node *dir, const char *name);
+int fat_mkdir(struct vfs_node *dir, const char *name,
+              struct vfs_node **out);
 
 // Remove an empty directory
 int fat_rmdir(struct vfs_node *dir, const char *name);

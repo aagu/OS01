@@ -240,6 +240,7 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
     b->ops = desc->ops;
     b->private_data = desc->private_data;
     b->present = 1;
+    b->read_only = desc->read_only;
     if (out)
         *out = b;
     return 0;
@@ -1002,6 +1003,39 @@ static void test_disk_name_skips_existing_hda(void)
     assert_eq(0, strcmp(s_blkdevs[1].name, "hdb"));
 }
 
+static void test_readonly_feature_marks_blockdev_ro(void)
+{
+    reset_env();
+    s_slot_count = 2;
+    /* Slot 0: legacy v1 advertising VIRTIO_BLK_F_RO (bit 5). */
+    setup_slot_v1(0, 1024);
+    s_slots[0].regs[VMMIO_DEVICE_FEATURES / 4u] = (1u << 5);
+    /* Slot 1: modern v2; the mock shares one feature word for sel 0/1,
+     * so keep VERSION_1 (bit 0) alongside VIRTIO_BLK_F_RO. */
+    setup_slot_v2(1, 2048, true);
+    s_slots[1].regs[VMMIO_DEVICE_FEATURES / 4u] = VMMIO_F_VERSION_1_WORD | (1u << 5);
+
+    assert_eq(0, virtio_blk_init());
+    assert_eq(2u, s_blkdev_count);
+    assert_eq(1u, (unsigned)s_blkdevs[0].read_only);
+    assert_eq(1u, (unsigned)s_blkdevs[1].read_only);
+    /* The driver acknowledged the RO feature in the legacy word. */
+    assert_eq((1u << 5), s_slots[0].regs[VMMIO_DRIVER_FEATURES / 4u]);
+
+    /* Driver-level write rejects with -EROFS before touching the queue. */
+    uint8_t sector[512] = {0};
+    assert_eq(-EROFS, s_blkdevs[0].ops->write(&s_blkdevs[0], 0, 1, sector));
+    assert_eq(-EROFS, s_blkdevs[1].ops->write(&s_blkdevs[1], 0, 1, sector));
+
+    /* A device without F_RO stays writable. */
+    reset_env();
+    s_slot_count = 1;
+    setup_slot_v2(0, 1024, true);
+    assert_eq(0, virtio_blk_init());
+    assert_eq(1u, s_blkdev_count);
+    assert_eq(0u, (unsigned)s_blkdevs[0].read_only);
+}
+
 HOST_CASE(virtio_blk_udm, test_empty_and_legacy_modern_probe, NULL, test_empty_and_legacy_modern_probe, NULL);
 HOST_CASE(virtio_blk_udm, test_feature_refusal_and_fatal_stop, NULL, test_feature_refusal_and_fatal_stop, NULL);
 HOST_CASE(virtio_blk_udm, test_devfs_publish_failure_keeps_bound_device, NULL, test_devfs_publish_failure_keeps_bound_device, NULL);
@@ -1017,5 +1051,6 @@ HOST_CASE(virtio_blk_udm, test_mmio_scan_quarantine_and_unsafe, NULL, test_mmio_
 HOST_CASE(virtio_blk_udm, test_mmio_transport_ops_and_config_bounds, NULL, test_mmio_transport_ops_and_config_bounds, NULL);
 HOST_CASE(virtio_blk_udm, test_remove_reset_fail_preserves_dev_failed, NULL, test_remove_reset_fail_preserves_dev_failed, NULL);
 HOST_CASE(virtio_blk_udm, test_disk_name_skips_existing_hda, NULL, test_disk_name_skips_existing_hda, NULL);
+HOST_CASE(virtio_blk_udm, test_readonly_feature_marks_blockdev_ro, NULL, test_readonly_feature_marks_blockdev_ro, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

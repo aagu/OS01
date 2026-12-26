@@ -140,6 +140,8 @@ int block_device_register(const struct block_device_desc *desc, block_device_t *
     entry->dev.parent       = desc->parent;
     entry->dev.last_error   = 0;
     entry->dev.boot_source_id = desc->boot_source_id;
+    entry->dev.read_only    = desc->read_only
+                            || (desc->parent && desc->parent->read_only);
     list_init(&entry->node);
 
     // Publish: re-check the duplicate name against the live registry and
@@ -460,6 +462,10 @@ int block_device_write(block_device_t *dev, uint64_t lba,
     }
 
     int ret = -EINVAL;
+    if (dev->read_only) {
+        ret = -EROFS;
+        goto out;
+    }
     if (!ops || !ops->write) {
         ret = -EROFS;
         goto out;

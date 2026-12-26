@@ -6608,7 +6608,8 @@
         "test_boot_unregister_stability",
         "test_init_is_idempotent",
         "test_runtime_unregister_cascade_and_release",
-        "test_runtime_unregister_inflight_io_deferred_release"
+        "test_runtime_unregister_inflight_io_deferred_release",
+        "test_read_only_medium_rejects_writes"
       ],
       "source": "hosttests/cases/test_block_device_ops.c",
       "subject": "block-device-ops",
@@ -8043,7 +8044,9 @@
         "test_crash_dirent_growth_and_cross_sector_split",
         "test_crash_multigroup_batch_free_and_dirs",
         "test_crash_mixed_workload_and_remount",
-        "test_crash_live_eio_preserves_dirty_and_recovers"
+        "test_crash_live_eio_preserves_dirty_and_recovers",
+        "test_ext2_readonly_medium_mount_and_erofs",
+        "test_ext2_mutation_io_error_propagates"
       ],
       "source": "hosttests/cases/test_ext2_bcache_suite.c",
       "subject": "ext2-crash",
@@ -10679,7 +10682,8 @@
         "test_v2_lifecycle",
         "test_v2_sqlite3_scenarios",
         "test_v2_recovery_boundaries",
-        "test_ospkg_txn"
+        "test_ospkg_txn",
+        "test_lock_error_messages"
       ],
       "source": "hosttests/cases/test_ospkg_suite.c",
       "subject": "ospkg",
@@ -12930,7 +12934,8 @@
         "test_mmio_scan_quarantine_and_unsafe",
         "test_mmio_transport_ops_and_config_bounds",
         "test_remove_reset_fail_preserves_dev_failed",
-        "test_disk_name_skips_existing_hda"
+        "test_disk_name_skips_existing_hda",
+        "test_readonly_feature_marks_blockdev_ro"
       ],
       "source": "hosttests/cases/test_virtio_blk_udm.c",
       "subject": "virtio-blk-udm",

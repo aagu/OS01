@@ -1707,6 +1707,87 @@ static void test_v2_recovery_boundaries(void)
     ospkg_rm_rf(root);
 }
 
+static void test_lock_error_messages(void)
+{
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    char base[] = "/tmp/ospkg_lockmsg_XXXXXX";
+    assert(mkdtemp(base) != NULL);
+    char root[OSPKG_MAX_PATH];
+    snprintf(root, sizeof(root), "%s/root", base);
+
+    char proc_dir[OSPKG_MAX_PATH], p[OSPKG_MAX_PATH];
+    snprintf(proc_dir, sizeof(proc_dir), "%s/proc", root);
+    assert(ospkg_mkdir_p(proc_dir, 0755) == 0);
+    snprintf(p, sizeof(p), "%s/proc/boot_id", root);
+    write_file_str(p, "boot-lock-msg\n");
+
+    /* I/O failure: /var/lib/pkg exists as a regular file so mkdir_p fails. */
+    snprintf(p, sizeof(p), "%s/var/lib", root);
+    assert(ospkg_mkdir_p(p, 0755) == 0);
+    snprintf(p, sizeof(p), "%s/var/lib/pkg", root);
+    write_file_str(p, "not-a-directory");
+
+    char err_path[OSPKG_MAX_PATH];
+    snprintf(err_path, sizeof(err_path), "%s/stderr1", base);
+    int err_fd = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(err_fd >= 0);
+    int saved_err = dup(STDERR_FILENO);
+    assert(saved_err >= 0);
+    assert(dup2(err_fd, STDERR_FILENO) >= 0);
+    close(err_fd);
+
+    const char *recover_args[] = { "recover" };
+    int rc = run_ospkg_args_v2(root, recover_args, 1);
+
+    fflush(stderr);
+    assert(dup2(saved_err, STDERR_FILENO) >= 0);
+    close(saved_err);
+
+    assert(rc == OSPKG_ERR_IO);
+    char *msg = NULL;
+    size_t mlen = 0;
+    assert(ospkg_read_file_all(err_path, 4096, &msg, &mlen) == 0);
+    assert(strstr(msg, "failed to acquire lock") != NULL);
+    assert(strstr(msg, "another ospkg instance") == NULL);
+    free(msg);
+
+    /* Real lock contention still reports the lock-held message. */
+    setenv("OSPKG_TEST_FORCE_LINK_LOCK", "1", 1);
+    assert(unlink(p) == 0);
+    assert(ospkg_mkdir_p(p, 0755) == 0);
+    char lockpath[OSPKG_MAX_PATH], owner[128];
+    snprintf(lockpath, sizeof(lockpath), "%s/lock", p);
+    assert(ospkg_mkdir_p(lockpath, 0755) == 0);
+    snprintf(p, sizeof(p), "%s/owner", lockpath);
+    snprintf(owner, sizeof(owner), "pid=%ld\nboot_id=boot-lock-msg\n",
+             (long)getpid());
+    write_file_str(p, owner);
+
+    snprintf(err_path, sizeof(err_path), "%s/stderr2", base);
+    err_fd = open(err_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(err_fd >= 0);
+    saved_err = dup(STDERR_FILENO);
+    assert(saved_err >= 0);
+    assert(dup2(err_fd, STDERR_FILENO) >= 0);
+    close(err_fd);
+
+    rc = run_ospkg_args_v2(root, recover_args, 1);
+
+    fflush(stderr);
+    assert(dup2(saved_err, STDERR_FILENO) >= 0);
+    close(saved_err);
+
+    assert(rc == OSPKG_ERR_LOCK);
+    msg = NULL;
+    mlen = 0;
+    assert(ospkg_read_file_all(err_path, 4096, &msg, &mlen) == 0);
+    assert(strstr(msg, "another ospkg instance holds the lock") != NULL);
+    free(msg);
+    unsetenv("OSPKG_TEST_FORCE_LINK_LOCK");
+
+    ospkg_rm_rf(base);
+}
+
 static void test_ospkg_txn(void)
 {
     char base[] = "/tmp/ospkg_txn_XXXXXX";
@@ -1911,5 +1992,6 @@ HOST_CASE(ospkg, test_v2_lifecycle, NULL, test_v2_lifecycle, NULL)
 HOST_CASE(ospkg, test_v2_sqlite3_scenarios, NULL, test_v2_sqlite3_scenarios, NULL)
 HOST_CASE(ospkg, test_v2_recovery_boundaries, NULL, test_v2_recovery_boundaries, NULL)
 HOST_CASE(ospkg, test_ospkg_txn, NULL, test_ospkg_txn, NULL)
+HOST_CASE(ospkg, test_lock_error_messages, NULL, test_lock_error_messages, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

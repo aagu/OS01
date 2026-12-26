@@ -64,8 +64,12 @@ static int chain_disk_read(block_device_t *dev, uint64_t lba, uint32_t count, vo
     return ram_disk_read(dev, lba, count, buf);
 }
 
+static bool s_fail_chain_writes = false;
+
 static int chain_disk_write(block_device_t *dev, uint64_t lba, uint32_t count, const void *buf)
 {
+    if (s_fail_chain_writes)
+        return -EIO;
     return ram_disk_write(dev, lba, count, buf);
 }
 
@@ -76,10 +80,11 @@ static const struct block_device_ops s_chain_disk_ops = {
 
 static block_device_t *s_chain_dev = NULL;
 
-static void reset_chain_stack(bool reformat)
+static void reset_chain_stack_ro(bool reformat, uint8_t read_only)
 {
     s_inject_read_lba = UINT64_MAX;
     s_injected_hits = 0;
+    s_fail_chain_writes = false;
 
     if (reformat)
         format_mock_ext2_disk();
@@ -94,12 +99,18 @@ static void reset_chain_stack(bool reformat)
         .sector_size  = RAM_DISK_SECTOR_SIZE,
         .ops          = &s_chain_disk_ops,
         .kind         = BLOCK_DISK,
+        .read_only    = read_only,
     };
 
     s_chain_dev = NULL;
     assert_eq(0, block_device_register(&desc, &s_chain_dev));
     assert_true(s_chain_dev != NULL);
     assert_eq(0, vfs_mount_fs("ext2", "/", s_chain_dev, NULL));
+}
+
+static void reset_chain_stack(bool reformat)
+{
+    reset_chain_stack_ro(reformat, 0);
 }
 
 /* 14 * 4096 = 57344 bytes: crosses the 12-block (49152 B) direct limit
@@ -1097,6 +1108,43 @@ static void test_crash_live_eio_preserves_dirty_and_recovers(void)
 }
 
 
+static void test_ext2_readonly_medium_mount_and_erofs(void)
+{
+    reset_chain_stack_ro(true, 1);
+    assert_true(s_chain_dev->read_only != 0);
+
+    vfs_node_t *node = NULL;
+    assert_eq(-EROFS, vfs_mkdir("/rodir", "/"));
+    assert_eq(-EROFS, vfs_create_file("/rofile", "/", &node));
+    assert_true(node == NULL);
+
+    /* A second mount must see the mount itself flagged read-only. */
+    vfs_mount_snap_t snaps[VFS_MOUNT_SNAP_MAX];
+    int n = vfs_snapshot_mounts(snaps, VFS_MOUNT_SNAP_MAX);
+    assert_true(n >= 1);
+    bool found_root = false;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(snaps[i].path, "/") == 0) {
+            assert_true((snaps[i].mnt_flags & VFS_MNT_RDONLY) != 0);
+            found_root = true;
+        }
+    }
+    assert_true(found_root);
+}
+
+static void test_ext2_mutation_io_error_propagates(void)
+{
+    reset_chain_stack(true);
+    s_fail_chain_writes = true;
+
+    vfs_node_t *node = NULL;
+    assert_eq(-EIO, vfs_mkdir("/faildir", "/"));
+    assert_eq(-EIO, vfs_create_file("/failfile", "/", &node));
+    assert_true(node == NULL);
+
+    s_fail_chain_writes = false;
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_write_sync_remount_past_direct, NULL, test_ext2_bcache_write_sync_remount_past_direct, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_read_io_error_injection_and_recovery, NULL, test_ext2_bcache_read_io_error_injection_and_recovery, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_checker_clean_1g_and_2g_baseline, NULL, test_checker_clean_1g_and_2g_baseline, NULL);
@@ -1111,5 +1159,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_crash_dirent_growth_and_cross_sector_split, NU
 HOST_CASE(HOSTTEST_SUITE_ID, test_crash_multigroup_batch_free_and_dirs, NULL, test_crash_multigroup_batch_free_and_dirs, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_crash_mixed_workload_and_remount, NULL, test_crash_mixed_workload_and_remount, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_crash_live_eio_preserves_dirty_and_recovers, NULL, test_crash_live_eio_preserves_dirty_and_recovers, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_readonly_medium_mount_and_erofs, NULL, test_ext2_readonly_medium_mount_and_erofs, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_mutation_io_error_propagates, NULL, test_ext2_mutation_io_error_propagates, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

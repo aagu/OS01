@@ -395,10 +395,11 @@ static int tmpfs_vfs_readdir(struct vfs_node *node, uint64_t index,
     return 0;
 }
 
-static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
-                                          const char *name, uint32_t mode)
+static int tmpfs_vfs_create(struct vfs_node *dir, const char *name,
+                            uint32_t mode, struct vfs_node **out)
 {
-    if (!dir || !name) return NULL;
+    if (out) *out = NULL;
+    if (!out || !dir || !name) return -EINVAL;
     tmpfs_node_t *new_node = calloc(1, sizeof(tmpfs_node_t));
     struct vfs_node *vn = calloc(1, sizeof(struct vfs_node));
     char *vn_name = strdup(name);
@@ -406,19 +407,20 @@ static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
         if (new_node) kfree(new_node);
         if (vn) free(vn);
         if (vn_name) free(vn_name);
-        return NULL;
+        return -ENOMEM;
     }
 
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
     tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(dir);
+    bool dup = d && tmpfs_find_child(d, name) >= 0;
     if (!d || d->type != VFS_DIR || d->nlink == 0 ||
-        (dir->node_flags & VFS_NODE_ORPHANED) || tmpfs_find_child(d, name) >= 0) {
+        (dir->node_flags & VFS_NODE_ORPHANED) || dup) {
         tmpfs_unlock_ctx(ctx);
         kfree(new_node);
         free(vn);
         free(vn_name);
-        return NULL;
+        return dup ? -EEXIST : -EIO;
     }
 
     strcpy(new_node->name, name);
@@ -437,7 +439,7 @@ static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
             kfree(new_node);
             kfree(vn);
             kfree(vn_name);
-            return NULL;
+            return -ENOMEM;
         }
         if (d->children && d->child_count > 0)
             memcpy(new_arr, d->children, d->child_count * sizeof(tmpfs_node_t *));
@@ -465,13 +467,15 @@ static struct vfs_node *tmpfs_vfs_create(struct vfs_node *dir,
 
     vfs_active_node_register(vn);
     tmpfs_unlock_ctx(ctx);
-    return vn;
+    *out = vn;
+    return 0;
 }
 
-static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
-                                         const char *name)
+static int tmpfs_vfs_mkdir(struct vfs_node *dir, const char *name,
+                           struct vfs_node **out)
 {
-    if (!dir || !name) return NULL;
+    if (out) *out = NULL;
+    if (!out || !dir || !name) return -EINVAL;
     tmpfs_node_t *new_node = calloc(1, sizeof(tmpfs_node_t));
     struct vfs_node *vn = calloc(1, sizeof(struct vfs_node));
     char *vn_name = strdup(name);
@@ -479,7 +483,7 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
         if (new_node) kfree(new_node);
         if (vn) kfree(vn);
         if (vn_name) kfree(vn_name);
-        return NULL;
+        return -ENOMEM;
     }
 
     new_node->children = kmalloc(TMPFS_CHILDREN_INIT_CAP * sizeof(tmpfs_node_t *));
@@ -487,7 +491,7 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
         kfree(new_node);
         kfree(vn);
         kfree(vn_name);
-        return NULL;
+        return -ENOMEM;
     }
     memset(new_node->children, 0, TMPFS_CHILDREN_INIT_CAP * sizeof(tmpfs_node_t *));
     new_node->child_cap = TMPFS_CHILDREN_INIT_CAP;
@@ -495,14 +499,15 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
     tmpfs_mount_ctx_t *ctx = tmpfs_ctx_of(dir);
     tmpfs_lock_ctx(ctx);
     tmpfs_node_t *d = tmpfs_get_node(dir);
+    bool dup = d && tmpfs_find_child(d, name) >= 0;
     if (!d || d->type != VFS_DIR || d->nlink == 0 ||
-        (dir->node_flags & VFS_NODE_ORPHANED) || tmpfs_find_child(d, name) >= 0) {
+        (dir->node_flags & VFS_NODE_ORPHANED) || dup) {
         tmpfs_unlock_ctx(ctx);
         kfree(new_node->children);
         kfree(new_node);
         kfree(vn);
         kfree(vn_name);
-        return NULL;
+        return dup ? -EEXIST : -EIO;
     }
 
     strcpy(new_node->name, name);
@@ -521,7 +526,7 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
             kfree(new_node);
             kfree(vn);
             kfree(vn_name);
-            return NULL;
+            return -ENOMEM;
         }
         if (d->children && d->child_count > 0)
             memcpy(new_arr, d->children, d->child_count * sizeof(tmpfs_node_t *));
@@ -549,7 +554,8 @@ static struct vfs_node *tmpfs_vfs_mkdir(struct vfs_node *dir,
 
     vfs_active_node_register(vn);
     tmpfs_unlock_ctx(ctx);
-    return vn;
+    *out = vn;
+    return 0;
 }
 
 static int tmpfs_vfs_unlink(struct vfs_node *dir, const char *name)

@@ -1746,22 +1746,27 @@ static __attribute__((noinline)) int ext2_vfs_truncate(struct vfs_node *node, ui
 }
 
 // ── VFS create (regular file) ──────────────────────────
-static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_node *dir, const char *name, uint32_t mode)
+static __attribute__((noinline)) int ext2_vfs_create(struct vfs_node *dir,
+                                                     const char *name,
+                                                     uint32_t mode,
+                                                     struct vfs_node **out)
 {
-    if (!dir || !dir->mount || !name || (dir->node_flags & VFS_NODE_ORPHANED)) return NULL;
+    if (out) *out = NULL;
+    if (!out || !dir || !dir->mount || !name) return -EINVAL;
+    if (dir->node_flags & VFS_NODE_ORPHANED) return -ENOENT;
     ext2_fs_t *fs = (ext2_fs_t *)dir->mount->fs_data;
     uint32_t create_mode = EXT2_S_IFREG | (mode & 07777u);
 
     // Pre-allocate vfs_node_t and name outside fs->lock
     vfs_node_t *node = calloc(1, sizeof(vfs_node_t));
-    if (!node) return NULL;
+    if (!node) return -ENOMEM;
 
     size_t nlen = strlen(name);
     if (nlen >= VFS_NAME_MAX) nlen = VFS_NAME_MAX - 1;
     node->name = strndup(name, nlen);
     if (!node->name) {
         kfree(node);
-        return NULL;
+        return -ENOMEM;
     }
 
     ext2_lock(fs);
@@ -1776,7 +1781,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_nod
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;  // already exists
+        return -EEXIST;
     }
 
     uint32_t new_ino = alloc_inode(fs, create_mode);
@@ -1784,7 +1789,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_nod
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -ENOSPC;
     }
 
     if (ext2_write_barrier(fs) != 0 ||
@@ -1793,7 +1798,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_nod
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     node->type = VFS_FILE;
@@ -1811,7 +1816,8 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_create(struct vfs_nod
     vfs_active_node_register(node);
 
     ext2_unlock(fs);
-    return node;
+    *out = node;
+    return 0;
 }
 
 // ── VFS symlink (create) ───────────────────────────────
@@ -2010,21 +2016,25 @@ static __attribute__((noinline)) int ext2_vfs_unlink(struct vfs_node *dir, const
 }
 
 // ── VFS mkdir ──────────────────────────────────────────
-static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node *dir, const char *name)
+static __attribute__((noinline)) int ext2_vfs_mkdir(struct vfs_node *dir,
+                                                    const char *name,
+                                                    struct vfs_node **out)
 {
-    if (!dir || !dir->mount || !name || (dir->node_flags & VFS_NODE_ORPHANED)) return NULL;
+    if (out) *out = NULL;
+    if (!out || !dir || !dir->mount || !name) return -EINVAL;
+    if (dir->node_flags & VFS_NODE_ORPHANED) return -ENOENT;
     ext2_fs_t *fs = (ext2_fs_t *)dir->mount->fs_data;
 
     // Pre-allocate vfs_node_t and name outside fs->lock
     vfs_node_t *node = calloc(1, sizeof(vfs_node_t));
-    if (!node) return NULL;
+    if (!node) return -ENOMEM;
 
     size_t nlen = strlen(name);
     if (nlen >= VFS_NAME_MAX) nlen = VFS_NAME_MAX - 1;
     node->name = strndup(name, nlen);
     if (!node->name) {
         kfree(node);
-        return NULL;
+        return -ENOMEM;
     }
 
     ext2_lock(fs);
@@ -2038,7 +2048,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EEXIST;
     }
 
     uint32_t new_ino = alloc_inode(fs, EXT2_S_IFDIR | 0755);
@@ -2046,7 +2056,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -ENOSPC;
     }
 
     // Allocate data block for "." and ".."
@@ -2056,7 +2066,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -ENOSPC;
     }
 
     // Read inode to update i_block
@@ -2067,7 +2077,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
     // Initialize directory block with "." and ".." before persisting inode
     uint8_t *block_data = kmalloc(4096);
@@ -2077,7 +2087,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -ENOMEM;
     }
     memset(block_data, 0, fs->block_size);
 
@@ -2103,7 +2113,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     new_inode.i_block[0] = dir_blk;
@@ -2116,7 +2126,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     // Update parent link count and new_ino's block group used_dirs_count
@@ -2128,7 +2138,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
     dir_inode.i_links_count++;
     fs->bgdesc_table[new_group].bg_used_dirs_count++;
@@ -2147,7 +2157,7 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
         ext2_unlock(fs);
         kfree(node->name);
         kfree(node);
-        return NULL;
+        return -EIO;
     }
 
     node->type = VFS_DIR;
@@ -2165,7 +2175,8 @@ static __attribute__((noinline)) struct vfs_node *ext2_vfs_mkdir(struct vfs_node
     vfs_active_node_register(node);
 
     ext2_unlock(fs);
-    return node;
+    *out = node;
+    return 0;
 }
 
 // ── VFS rmdir ──────────────────────────────────────────

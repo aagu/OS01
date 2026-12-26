@@ -822,6 +822,46 @@ TEST_FUNC(test_runtime_unregister_inflight_io_deferred_release)
     assert_eq(0, block_device_count());
 }
 
+TEST_FUNC(test_read_only_medium_rejects_writes)
+{
+    reset_registry();
+    fake_write_calls = 0;
+
+    struct block_device_desc ro_desc = {
+        .name = "rod",
+        .sector_count = 64,
+        .sector_size = 512,
+        .ops = &fake_rw_ops,
+        .kind = BLOCK_DISK,
+        .read_only = 1,
+    };
+    block_device_t *ro = NULL;
+    assert_eq(0, block_device_register(&ro_desc, &ro));
+    assert_not_null(ro);
+    assert_true(ro->read_only != 0);
+
+    uint8_t buf[512] = {0};
+    assert_eq(-EROFS, block_device_write(ro, 0, 1, buf));
+    assert_eq(0, fake_write_calls);
+    assert_eq(0, block_device_read(ro, 0, 1, buf));
+
+    /* Partitions inherit the read-only flag from their parent disk. */
+    struct block_device_desc part_desc = {
+        .name = "rod1",
+        .sector_count = 32,
+        .sector_size = 512,
+        .ops = &fake_rw_ops,
+        .parent = ro,
+        .kind = BLOCK_PARTITION,
+    };
+    block_device_t *part = NULL;
+    assert_eq(0, block_device_register(&part_desc, &part));
+    assert_not_null(part);
+    assert_true(part->read_only != 0);
+    assert_eq(-EROFS, block_device_write(part, 0, 1, buf));
+    assert_eq(0, fake_write_calls);
+}
+
 HOST_CASE(block_device_ops, test_complete_registration, NULL, test_complete_registration, NULL);
 HOST_CASE(block_device_ops, test_readonly_and_bounds, NULL, test_readonly_and_bounds, NULL);
 HOST_CASE(block_device_ops, test_registry_failures, NULL, test_registry_failures, NULL);
@@ -835,5 +875,6 @@ HOST_CASE(block_device_ops, test_boot_unregister_stability, NULL, test_boot_unre
 HOST_CASE(block_device_ops, test_init_is_idempotent, NULL, test_init_is_idempotent, NULL);
 HOST_CASE(block_device_ops, test_runtime_unregister_cascade_and_release, NULL, test_runtime_unregister_cascade_and_release, NULL);
 HOST_CASE(block_device_ops, test_runtime_unregister_inflight_io_deferred_release, NULL, test_runtime_unregister_inflight_io_deferred_release, NULL);
+HOST_CASE(block_device_ops, test_read_only_medium_rejects_writes, NULL, test_read_only_medium_rejects_writes, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

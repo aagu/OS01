@@ -27,10 +27,11 @@ typedef struct vfs_inode_ops {
                                struct vfs_node **out);
     int              (*getattr)(struct vfs_node *node, struct stat *buf);
     void             (*evict_node)(struct vfs_node *node);
-    struct vfs_node *(*create)(struct vfs_node *dir, const char *name,
-                               uint32_t mode);
+    int              (*create)(struct vfs_node *dir, const char *name,
+                               uint32_t mode, struct vfs_node **out);
     int              (*unlink)(struct vfs_node *dir, const char *name);
-    struct vfs_node *(*mkdir)(struct vfs_node *dir, const char *name);
+    int              (*mkdir)(struct vfs_node *dir, const char *name,
+                              struct vfs_node **out);
     int              (*rmdir)(struct vfs_node *dir, const char *name);
     int              (*rename)(struct vfs_node *olddir, const char *oldname,
                                struct vfs_node *newdir, const char *newname);
@@ -64,6 +65,7 @@ typedef struct vfs_file_ops {
 #define VFS_FS_REQUIRES_DEV      (1u << 0)
 #define VFS_FS_CASE_INSENSITIVE  (1u << 1)
 #define VFS_FS_NO_DCACHE         (1u << 2)
+#define VFS_MNT_RDONLY           (1u << 16)
 
 typedef struct vfs_fs_type {
     const char         *name;
@@ -151,10 +153,24 @@ int                 vfs_unregister_filesystem(const char *name);
 const vfs_fs_type_t *vfs_find_filesystem(const char *name);
 int                 vfs_mount_fs(const char *type_name, const char *path,
                                  block_device_t *dev, void *data);
+int                 vfs_mount_fs_flags(const char *type_name, const char *path,
+                                       block_device_t *dev, uint32_t mnt_flags,
+                                       void *data);
 
 int vfs_mount(const char *path, block_device_t *dev,
               const vfs_inode_ops_t *i_ops, const vfs_file_ops_t *f_ops,
               void *fs_data);
+
+#define VFS_MOUNT_SNAP_MAX 32
+typedef struct vfs_mount_snap {
+    char     dev_name[BLOCKDEV_NAME_MAX];
+    char     path[VFS_NAME_MAX];
+    char     fs_name[32];
+    uint32_t mnt_flags;
+    uint8_t  has_dev;
+} vfs_mount_snap_t;
+
+int vfs_snapshot_mounts(vfs_mount_snap_t *out, size_t max_entries);
 
 int vfs_generic_getattr(vfs_node_t *node, struct stat *buf);
 int vfs_generic_lookup_by_readdir(vfs_node_t *dir, const char *name,
