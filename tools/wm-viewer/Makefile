@@ -34,8 +34,15 @@ else
     MODE_LIBS  :=
 endif
 
+WM_PROTO_GEN_HDRS := \
+    $(OS01_ROOT)/libwm/include/wm/wm_proto.h \
+    $(OS01_ROOT)/libwm/include/wm/wm_proto_wire_gen.h \
+    $(OS01_ROOT)/libwm/include/wm/wm_proto_server_gen.h
+
 OBJS := \
     $(OBJ_DIR)/wm_proto.o \
+    $(OBJ_DIR)/wm_proto_common_gen.o \
+    $(OBJ_DIR)/wm_proto_server_gen.o \
     $(OBJ_DIR)/wm_lz4.o \
     $(OBJ_DIR)/wm_viewer_core.o \
     $(OBJ_DIR)/wm_viewer_chrome.o \
@@ -52,7 +59,13 @@ headless:
 $(OBJ_DIR):
 	@mkdir -p $(OBJ_DIR)
 
-$(OBJ_DIR)/wm_proto.o: $(OS01_ROOT)/libwm/src/wm_proto.c $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
+$(OBJ_DIR)/wm_proto.o: $(OS01_ROOT)/libwm/src/wm_proto.c $(WM_PROTO_GEN_HDRS) | $(OBJ_DIR)
+	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+$(OBJ_DIR)/wm_proto_common_gen.o: $(OS01_ROOT)/libwm/src/wm_proto_common_gen.c $(WM_PROTO_GEN_HDRS) | $(OBJ_DIR)
+	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+$(OBJ_DIR)/wm_proto_server_gen.o: $(OS01_ROOT)/libwm/server/wm_proto_server_gen.c $(WM_PROTO_GEN_HDRS) | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
 $(OBJ_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(WM_VIEWER_LZ4_STAGE)/usr/include/lz4/lz4.c | $(OBJ_DIR)
@@ -61,10 +74,10 @@ $(OBJ_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(WM_VIEWER_LZ4_STAGE)/usr/
 	  exit 1; }
 	$(CC) $(CFLAGS_BASE) -fvisibility=hidden -Wno-unused-function -c $< -o $@
 
-$(OBJ_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
+$(OBJ_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(WM_PROTO_GEN_HDRS) | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
-$(OBJ_DIR)/wm_viewer_chrome.o: wm_viewer_chrome.c wm_viewer_chrome.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
+$(OBJ_DIR)/wm_viewer_chrome.o: wm_viewer_chrome.c wm_viewer_chrome.h $(WM_PROTO_GEN_HDRS) | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
 $(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_chrome.h wm_viewer_font.h wm_viewer_keymap.h | $(OBJ_DIR)
