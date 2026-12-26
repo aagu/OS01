@@ -600,22 +600,36 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - `work_top` 变化时夹取所有 `NORMAL` 窗口的 `frame_y` 到 `[work_top, max(work_top, H - 24)]`，取消进行中的 SSD 交互并标记全屏损伤。
 - 渲染、遮挡裁剪、命中与内容损伤统一经 `wm_scene_visible_frame()` 与工作区相交，源像素偏移仍相对未裁剪内容原点计算。
 
-### 3. 独立壁纸客户端（`/bin/wm_wallpaper`）
+### 3. 独立壁纸客户端（`/bin/wm_wallpaper`）与 shell 启动
 
-- 图像解码与缩放（JPEG / BMP / PPM，`cover` / `contain` / `stretch` / `center`）位于 `user/wm_wallpaper/`，不再链接进 `user/wm`。
-- 命令接口：`/bin/wm_wallpaper --socket PATH --wallpaper PATH --wallpaper-mode MODE [--explicit]`（默认 `/tmp/wm.sock`、`/usr/share/wallpapers/default.jpg`、`cover`）。禁止 TCP 端点。
-- `user/wm` 在监听、kqueue 注册与首帧纯色底（`0x001B2838`）绘制后非阻塞启动 `/bin/wm_wallpaper`，保留 `--wallpaper` / `--wallpaper-mode` / `--no-wallpaper` 参数语义；`SIGCHLD` 回收时清空匹配 PID，退出时终止并等待仍存活的壁纸子进程。
+- 图像解码与缩放（JPEG / BMP / PPM，`cover` / `contain` / `stretch` / `center`）位于 `user/wm_wallpaper/`，不链接进 `user/wm`。
+- 命令接口：`/bin/wm_wallpaper --socket PATH --wallpaper PATH --wallpaper-mode MODE [--explicit] [--parent-fd N]`（默认 `/tmp/wm.sock`、`/usr/share/wallpapers/default.jpg`、`cover`）。禁止 TCP 端点；`--parent-fd` 读端在父进程退出/管道关闭（EOF/HUP）时触发客户端清理退出。
+- `user/wm` 是纯合成器，不再 fork 任何子进程、不自动启动壁纸，也不再接受 `--wallpaper`/`--wallpaper-mode`/`--no-wallpaper`/`--exec`。
+- `/bin/desktop` 是受信任的单进程 shell（wm 客户端），内部模块化：
+  - 顶栏 `TopBar`：TOP 层，`W×32`，贴顶，`exclusive_zone=32`，`on_demand`；
+  - 底部任务栏 `TaskBar`：TOP 层，`W×96`，贴底，`exclusive_zone=96`，`on_demand`；
+  - 内容窗口 `Drawer` / `App: <Name>`：NORMAL 层无装饰固定窗口，四边锚点，margin 上 32/下 96，占据工作区 `W×(H-128)`；
+  - 所有模块共享同一 shell 进程内的状态/设置/应用状态，每个模块使用独立的 libgui windowed 平台与 wm 连接。
+- `/bin/desktop` CLI 仅接受 `--socket PATH`、`--wallpaper PATH`、`--wallpaper-mode MODE`、`--no-wallpaper`；socket 取非空 `--socket` > 非空 `WM_SOCKET` > `/tmp/wm.sock`（只接受 Unix 路径/`unix://`，拒绝 TCP 与显式空 socket）。两条面板首帧确认后由 shell 拉起 `/bin/wm_wallpaper`，并通过 `--parent-fd` 管道约束壁纸生命周期；退出/断连时关闭写端、`SIGTERM` 限时等待再 `SIGKILL` 回收。
 - 壁纸异常退出经正常断连清理露出纯色底 `0x001B2838`，不自动重启。
 
 ### 4. 探针与回归入口
 
-- `user/wm --probe` 输出 `wallpaper_pid`、`work_top`，并在紧凑编号的 `win_N` 中包含 `layer`、`zone`、`passive`、`pid`。
+- `user/wm --probe` 输出 `wallpaper`（存在已映射被动 BACKGROUND）与 `wallpaper_pid`（其客户端 `peer_pid`）、`work_left/work_top/work_right/work_bottom`，并在紧凑编号的 `win_N` 中包含 `layer`、`zone`、`passive`、`pid`、`title`。
 - `user/wm_demo` 新增 `--layer top|overlay`、`--exclusive-zone N`、`--viewer-check`，探针输出 `buttons` 与 `viewer_check`。
-- 验证命令：
+
+## 分层表面 v2 与 shell 拆分（2026-12-26）
+
+- **能力与请求**：`WM_CAP_LAYER_V2 = 1u << 5`、`WM_REQ_CREATE_LAYER_SURFACE_V2 = 0x0011`，载荷 116 字节 = 旧 88 字节前缀 + `anchor`/`margin_top`/`margin_left`/`margin_bottom`/`margin_right`/`zone_edge`/`keyboard_interactivity`。`libwm` 的 `wm_layer_params_t`/`wm_surface_create_layer_ex()` 走同步确认（CREATE→PING→ATTACH×2→PING），`wm_surface_destroy_confirmed()` 确认销毁。
+- **锚点与工作区**：`anchor` 位 top/left/bottom/right = bit0..3；顶/底/左/右 anchor 决定放在屏幕对应边（双边锚定要求尺寸+margin 等于屏幕尺寸），未锚定轴沿用 TOP 原点/OVERLAY 居中/NORMAL 工作区级联。正 `exclusive_zone` 仅允许 TOP，固定在单个锚定边的 surface 上；不同边可并存（如顶栏 + 底部任务栏），工作区为 `[left, W-right) × [top, H-bottom)`，合并后至少 100×90；`work_left/right/bottom` 由 wm 探针输出。
+- **键盘策略**：`keyboard_interactivity` none=0/on_demand=1/exclusive=2；`on_demand` TOP 仅点击聚焦、不抢 NORMAL 映射焦点；销毁/点击空白回退到可交互 TOP 面板。
+- **libgui 公共扩展**：`gui_window_role_t`（中性 layer/anchor/margin/zone/keyboard）、`gui_window_layer_t`、`gui_window_keyboard_t`、`gui_screen_info_t`、`gui_query_screen()`、`gui_platform_create_windowed()`（含 expected 校验与 `out_remote_uncertain`）、`gui_platform_confirm_first_frame()`、`gui_platform_destroy_confirmed()`；ONSCREEN/OFFSCREEN 仍独占进程，windowed 平台可同进程多实例。
+- **桌面控制器**：状态为 HOME / DRAWER / APP；任务栏/抽屉/应用在任意状态可切换（同一时刻仅一个内容窗口，重复打开当前应用不重建）；Settings 为普通应用；设置项保留时钟格式和密度，删除壁纸配色。
+- **验证命令**：
   ```bash
   make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_wm_suite test_wm_tcp"
-  make PROFILE=x86_64-clang test-qemu SUITE=wm PACKAGES_DIR=<os01-packages>
-  make PROFILE=x86_64-clang test-qemu SUITE=terminal-wm PACKAGES_DIR=<os01-packages>
+  make PROFILE=x86_64-clang test-qemu SUITE=wm-all PACKAGES_DIR=<os01-packages>
+  make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop PACKAGES_DIR=<os01-packages>
   make PROFILE=aarch64-clang test-aarch64-wm PACKAGES_DIR=<os01-packages>
   make PROFILE=aarch64-clang test-aarch64-terminal-wm PACKAGES_DIR=<os01-packages>
   ```
