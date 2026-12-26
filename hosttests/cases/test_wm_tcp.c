@@ -1277,6 +1277,229 @@ static void test_wm_layer_client_tcp(void)
     wm_srv_stop(&srv);
 }
 
+static int tcp_raw_wait_pong(int fd, uint32_t serial,
+                             wm_evt_error_t *out_err, bool *out_seen)
+{
+    if (out_seen) *out_seen = false;
+    uint8_t wbuf[64];
+    size_t wlen = 0;
+    wm_req_ping_t ping = { .serial = serial, .reserved = 0u };
+    if (wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_PING, 0u,
+                              &ping, sizeof(ping), &wlen) != 0) return -1;
+    if (raw_send_all(fd, wbuf, wlen) < 0) return -1;
+    uint8_t rbuf[2048];
+    size_t rx_len = 0;
+    for (int iter = 0; iter < 40; iter++) {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        int pr = poll(&pfd, 1, 10);
+        if (pr > 0) {
+            ssize_t n = recv(fd, rbuf + rx_len, sizeof(rbuf) - rx_len, 0);
+            if (n > 0) rx_len += (size_t)n;
+        }
+        size_t off = 0;
+        while (off < rx_len) {
+            wm_msg_hdr_t h;
+            const uint8_t *p = NULL;
+            size_t consumed = 0;
+            int rc = wm_proto_try_decode_frame_ex(rbuf + off, rx_len - off,
+                                                  WM_V2_MAX_PAYLOAD_BYTES,
+                                                  &h, &p, &consumed);
+            if (rc != 1) break;
+            if (h.type == WM_EVT_ERROR && h.length == sizeof(*out_err)) {
+                if (out_err) memcpy(out_err, p, sizeof(*out_err));
+                if (out_seen) *out_seen = true;
+            } else if (h.type == WM_EVT_PONG && h.length == sizeof(wm_evt_pong_t)) {
+                wm_evt_pong_t pg;
+                memcpy(&pg, p, sizeof(pg));
+                if (pg.serial == serial) return 0;
+            }
+            off += consumed;
+        }
+        if (off > 0) {
+            memmove(rbuf, rbuf + off, rx_len - off);
+            rx_len -= off;
+        }
+    }
+    return -1;
+}
+
+static int tcp_raw_frame(int fd, uint16_t type, uint32_t obj,
+                         const void *payload, uint32_t len)
+{
+    uint8_t buf[256];
+    size_t out = 0;
+    if (wm_proto_encode_frame(buf, sizeof(buf), type, obj, payload, len, &out) != 0)
+        return -1;
+    return raw_send_all(fd, buf, out) < 0 ? -1 : 0;
+}
+
+static void test_wm_layer_v2_inline_budget(void)
+{
+    TEST_SUITE("TCP v2 capability intersection and inline pixel budget");
+    wm_srv_thread_t srv;
+    assert_eq(0, wm_srv_start_ex(&srv, 4096, 4096));
+    uint16_t port = srv.server.tcp_listen_port;
+
+    int fd1 = raw_tcp_connect(port);
+    int fd2 = raw_tcp_connect(port);
+    assert_true(fd1 >= 0 && fd2 >= 0);
+
+    uint8_t rbuf[512];
+    wm_msg_hdr_t rhdr;
+    const uint8_t *rpay = NULL;
+    wm_req_hello_t hello = {
+        .client_version = WM_PROTO_VERSION_V2,
+        .capabilities = WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS |
+                        WM_CAP_LAYERS | WM_CAP_LAYER_V2,
+    };
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_HELLO, 0u, &hello, sizeof(hello)), 0);
+    wm_req_hello_t hello2 = hello;
+    hello2.capabilities &= ~WM_CAP_LAYER_V2;
+    assert_eq(tcp_raw_frame(fd2, WM_REQ_HELLO, 0u, &hello2, sizeof(hello2)), 0);
+    assert_true(raw_recv_frame(fd1, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    assert_eq(rhdr.type, WM_EVT_WELCOME);
+    wm_evt_welcome_t wel;
+    memcpy(&wel, rpay, sizeof(wel));
+    assert_true((wel.capabilities & WM_CAP_LAYER_V2) != 0u);
+    assert_true(raw_recv_frame(fd2, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    memcpy(&wel, rpay, sizeof(wel));
+    assert_true((wel.capabilities & WM_CAP_LAYER_V2) == 0u);
+
+    /* v2 request on fd2 without capability -> PERMISSION. */
+    wm_req_create_layer_surface_v2_t top_req;
+    memset(&top_req, 0, sizeof(top_req));
+    top_req.base.surface_id = 2u;
+    top_req.base.width = 4096u;
+    top_req.base.height = 2048u;
+    top_req.base.layer = WM_LAYER_TOP;
+    top_req.base.exclusive_zone = 2048u;
+    top_req.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
+    top_req.zone_edge = WM_LAYER_ANCHOR_TOP;
+    memcpy(top_req.base.title, "BigV2", 6u);
+    assert_eq(tcp_raw_frame(fd2, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
+                            &top_req, sizeof(top_req)), 0);
+    assert_true(raw_recv_frame(fd2, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    assert_eq(rhdr.type, WM_EVT_ERROR);
+    wm_evt_error_t err;
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_PERMISSION);
+    assert_eq(err.req_type, WM_REQ_CREATE_LAYER_SURFACE_V2);
+
+    /* Occupy 16 MiB with a legacy NORMAL surface. */
+    wm_req_create_layer_surface_t norm;
+    memset(&norm, 0, sizeof(norm));
+    norm.surface_id = 1u;
+    norm.width = 4096u;
+    norm.height = 1024u;
+    norm.layer = WM_LAYER_NORMAL;
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_CREATE_LAYER_SURFACE, 0u,
+                            &norm, sizeof(norm)), 0);
+    wm_req_attach_inline_t a16 = {
+        .buffer_id = 0u, .buffer_gen = 1u,
+        .width = 4096u, .height = 1024u, .stride = 4096u * 4u,
+        .format = WM_FORMAT_XRGB8888, .byte_size = 16u * 1024u * 1024u,
+    };
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_ATTACH_INLINE, 1u, &a16, sizeof(a16)), 0);
+    bool seen = false;
+    assert_eq(tcp_raw_wait_pong(fd1, 10u, &err, &seen), 0);
+    assert_false(seen);
+
+    /* Create v2 TOP surface: fixed 4096x2048, two slots 32 MiB each. */
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
+                            &top_req, sizeof(top_req)), 0);
+    wm_req_attach_inline_t a32 = {
+        .buffer_id = 0u, .buffer_gen = 1u,
+        .width = 4096u, .height = 2048u, .stride = 4096u * 4u,
+        .format = WM_FORMAT_XRGB8888, .byte_size = 32u * 1024u * 1024u,
+    };
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_ATTACH_INLINE, 2u, &a32, sizeof(a32)), 0);
+    assert_eq(tcp_raw_wait_pong(fd1, 11u, &err, &seen), 0);
+    assert_false(seen);
+
+    /* Wrong dimensions on v2 fixed surface -> INVALID_ARG. */
+    wm_req_attach_inline_t a_bad = a32;
+    a_bad.buffer_id = 1u;
+    a_bad.buffer_gen = 2u;
+    a_bad.height = 2047u;
+    a_bad.byte_size = 4096u * 2047u * 4u;
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_ATTACH_INLINE, 2u, &a_bad, sizeof(a_bad)), 0);
+    assert_eq(tcp_raw_wait_pong(fd1, 12u, &err, &seen), 0);
+    assert_true(seen);
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
+    assert_eq(err.req_type, WM_REQ_ATTACH_INLINE);
+
+    /* Second slot pushes 16+32+32=80 MiB > 64 MiB -> NO_MEMORY. */
+    a32.buffer_id = 1u;
+    a32.buffer_gen = 2u;
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_ATTACH_INLINE, 2u, &a32, sizeof(a32)), 0);
+    assert_eq(tcp_raw_wait_pong(fd1, 13u, &err, &seen), 0);
+    assert_true(seen);
+    assert_eq(err.code, WM_ERR_NO_MEMORY);
+    assert_eq(err.req_type, WM_REQ_ATTACH_INLINE);
+    pthread_mutex_lock(&srv.mu);
+    uint64_t bytes = 0;
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        if (srv.server.clients[i].in_use &&
+            srv.server.clients[i].inline_bytes_total > bytes) {
+            bytes = srv.server.clients[i].inline_bytes_total;
+        }
+    }
+    assert_eq(bytes, 48u * 1024u * 1024u);
+    pthread_mutex_unlock(&srv.mu);
+
+    /* Destroy 16 MiB surface, then slot 1 fits at exactly 64 MiB. */
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_DESTROY_SURFACE, 1u, NULL, 0u), 0);
+    assert_eq(tcp_raw_wait_pong(fd1, 14u, &err, &seen), 0);
+    assert_false(seen);
+    assert_eq(tcp_raw_frame(fd1, WM_REQ_ATTACH_INLINE, 2u, &a32, sizeof(a32)), 0);
+    assert_eq(tcp_raw_wait_pong(fd1, 15u, &err, &seen), 0);
+    assert_false(seen);
+    pthread_mutex_lock(&srv.mu);
+    bytes = 0;
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        if (srv.server.clients[i].in_use &&
+            srv.server.clients[i].inline_bytes_total > bytes) {
+            bytes = srv.server.clients[i].inline_bytes_total;
+        }
+    }
+    assert_eq(bytes, 64u * 1024u * 1024u);
+    pthread_mutex_unlock(&srv.mu);
+
+    /* Disconnect releases the v2 TOP reservation. */
+    close(fd1);
+    usleep(50000);
+    int fd3 = raw_tcp_connect(port);
+    assert_true(fd3 >= 0);
+    assert_eq(tcp_raw_frame(fd3, WM_REQ_HELLO, 0u, &hello, sizeof(hello)), 0);
+    assert_true(raw_recv_frame(fd3, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
+    wm_req_create_layer_surface_v2_t small_top = top_req;
+    small_top.base.surface_id = 5u;
+    small_top.base.width = 64u;
+    small_top.base.height = 32u;
+    small_top.base.exclusive_zone = 32u;
+    small_top.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
+    assert_eq(tcp_raw_frame(fd3, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
+                            &small_top, sizeof(small_top)), 0);
+    assert_eq(tcp_raw_wait_pong(fd3, 16u, &err, &seen), 0);
+    assert_false(seen);
+    close(fd3);
+    close(fd2);
+
+    /* libwm TCP v2 local double-buffer budget -> ENOMEM before sending. */
+    char endpoint[64];
+    snprintf(endpoint, sizeof(endpoint), "tcp://127.0.0.1:%u", (unsigned)port);
+    wm_client_t *tcp_cli = wm_connect(endpoint, NULL, NULL);
+    assert_not_null(tcp_cli);
+    wm_layer_params_t lp;
+    memset(&lp, 0, sizeof(lp));
+    lp.layer = WM_LAYER_NORMAL;
+    errno = 0;
+    assert_null(wm_surface_create_layer_ex(tcp_cli, 4096u, 2049u, &lp, "TooBig"));
+    assert_eq(errno, ENOMEM);
+    wm_disconnect(tcp_cli);
+    wm_srv_stop(&srv);
+}
+
 typedef struct flood_srv {
     int listen_fd;
     char path[108];
@@ -1419,6 +1642,7 @@ static void test_wm_roundtrip_deadline(void)
 
 HOST_CASE(wm_tcp, test_subsuite_a_wm_server_tcp, NULL, test_subsuite_a_wm_server_tcp, NULL);
 HOST_CASE(wm_tcp, test_wm_layer_inline_budget, NULL, test_wm_layer_inline_budget, NULL);
+HOST_CASE(wm_tcp, test_wm_layer_v2_inline_budget, NULL, test_wm_layer_v2_inline_budget, NULL);
 HOST_CASE(wm_tcp, test_wm_layer_client_tcp, NULL, test_wm_layer_client_tcp, NULL);
 HOST_CASE(wm_tcp, test_subsuite_b_viewer_core, NULL, test_subsuite_b_viewer_core, NULL);
 HOST_CASE(wm_tcp, test_wm_roundtrip_deadline, NULL, test_wm_roundtrip_deadline, NULL);

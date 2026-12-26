@@ -154,6 +154,8 @@ wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
 wm_window_t *wm_scene_create_layer_window(wm_scene_t *scene, uint32_t client_idx,
                                           const wm_req_create_layer_surface_t *req);
 wm_irect_t wm_scene_work_area(const wm_scene_t *scene);
+int wm_scene_validate_layer_v1(const wm_scene_t *scene,
+                               const wm_req_create_layer_surface_t *req);
 int wm_scene_validate_layer_v2(const wm_scene_t *scene,
                                const wm_req_create_layer_surface_v2_t *req);
 wm_window_t *wm_scene_create_layer_window_v2(wm_scene_t *scene, uint32_t client_idx,

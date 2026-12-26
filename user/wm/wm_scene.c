@@ -625,6 +625,28 @@ wm_window_t *wm_scene_create_layer_window(wm_scene_t *scene, uint32_t client_idx
                              req->title, 0u, 0u, 0u, 0u, 0u, 0u, 0u, false);
 }
 
+int wm_scene_validate_layer_v1(const wm_scene_t *scene,
+                               const wm_req_create_layer_surface_t *req)
+{
+    if (!scene || !req) {
+        return -1;
+    }
+    if (req->exclusive_zone == 0u) {
+        return 0;
+    }
+    if (req->layer != WM_LAYER_TOP) {
+        return -1;
+    }
+    scene_insets_t ins;
+    scene_collect_insets(scene, false, &ins);
+    if (scene_zone_edge_in_use(scene, WM_LAYER_ANCHOR_TOP)) {
+        return -1;
+    }
+    scene_insets_add(&ins, WM_LAYER_ANCHOR_TOP, req->exclusive_zone);
+    return scene_insets_fit(&ins, (uint32_t)scene->screen_w,
+                            (uint32_t)scene->screen_h);
+}
+
 int wm_scene_validate_layer_v2(const wm_scene_t *scene,
                                const wm_req_create_layer_surface_v2_t *req)
 {

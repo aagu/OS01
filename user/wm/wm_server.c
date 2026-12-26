@@ -621,6 +621,9 @@ static bool layer_size_matches(const wm_window_t *win,
     if (!win) {
         return false;
     }
+    if (win->fixed_size) {
+        return win->content_w == width && win->content_h == height;
+    }
     if (win->layer == WM_LAYER_NORMAL) {
         return true;
     }
@@ -667,6 +670,9 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
                                 : (WM_CAP_SHM_FD | WM_CAP_CLIPBOARD);
     if ((req->capabilities & WM_CAP_LAYERS) != 0u) {
         welcome_caps |= WM_CAP_LAYERS;
+        if ((req->capabilities & WM_CAP_LAYER_V2) != 0u) {
+            welcome_caps |= WM_CAP_LAYER_V2;
+        }
     }
 
     wm_evt_welcome_t welcome = {
@@ -824,20 +830,48 @@ static int srv_on_create_layer_surface(void *user_ctx, const wm_msg_hdr_t *hdr,
                    WM_REQ_CREATE_LAYER_SURFACE, req->surface_id);
         return 0;
     }
-    if (req->exclusive_zone > 0u) {
-        for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
-            if (srv->scene.windows[i].in_use &&
-                srv->scene.windows[i].exclusive_zone > 0u) {
-                send_error(srv, client_idx, req->surface_id, WM_ERR_INVALID_ARG,
-                           WM_REQ_CREATE_LAYER_SURFACE, req->exclusive_zone);
-                return 0;
-            }
-        }
+    if (wm_scene_validate_layer_v1(&srv->scene, req) != 0) {
+        send_error(srv, client_idx, req->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_CREATE_LAYER_SURFACE, req->exclusive_zone);
+        return 0;
     }
     wm_window_t *w = wm_scene_create_layer_window(&srv->scene, client_idx, req);
     if (!w) {
         send_error(srv, client_idx, req->surface_id, WM_ERR_NO_MEMORY,
                    WM_REQ_CREATE_LAYER_SURFACE, req->surface_id);
+    }
+    return 0;
+}
+
+static int srv_on_create_layer_surface_v2(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                          const wm_req_create_layer_surface_v2_t *req)
+{
+    wm_srv_dispatch_ctx_t *d = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = d->srv;
+    uint32_t client_idx = d->client_idx;
+    (void)hdr;
+
+    if (wm_proto_validate_layer_v2(req,
+                                   (uint32_t)srv->scene.screen_w,
+                                   (uint32_t)srv->scene.screen_h) != 0) {
+        send_error(srv, client_idx, req->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_CREATE_LAYER_SURFACE_V2, req->surface_id);
+        return 0;
+    }
+    if (wm_scene_find_by_client_surface(&srv->scene, client_idx, req->surface_id)) {
+        send_error(srv, client_idx, req->surface_id, WM_ERR_PROTOCOL,
+                   WM_REQ_CREATE_LAYER_SURFACE_V2, req->surface_id);
+        return 0;
+    }
+    if (wm_scene_validate_layer_v2(&srv->scene, req) != 0) {
+        send_error(srv, client_idx, req->surface_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_CREATE_LAYER_SURFACE_V2, req->surface_id);
+        return 0;
+    }
+    wm_window_t *w = wm_scene_create_layer_window_v2(&srv->scene, client_idx, req);
+    if (!w) {
+        send_error(srv, client_idx, req->surface_id, WM_ERR_NO_MEMORY,
+                   WM_REQ_CREATE_LAYER_SURFACE_V2, req->surface_id);
     }
     return 0;
 }
@@ -1369,6 +1403,7 @@ static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_attach_inline        = srv_on_attach_inline,
     .on_put_pixels           = srv_on_put_pixels,
     .on_create_layer_surface = srv_on_create_layer_surface,
+    .on_create_layer_surface_v2 = srv_on_create_layer_surface_v2,
 };
 
 /* -------------------------------------------------------------------------

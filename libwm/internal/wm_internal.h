@@ -63,6 +63,15 @@ struct wm_client {
     uint32_t last_pong_serial;
     uint32_t next_clipboard_serial;
 
+    /* Synchronous staged-operation error latch (first matching WM_EVT_ERROR). */
+    bool     stage_active;
+    uint32_t stage_object_id;
+    uint16_t stage_req_type;
+    bool     stage_error_seen;
+    uint32_t stage_error_code;
+    uint32_t stage_error_req_type;
+    uint32_t stage_error_object_id;
+
     wm_surface_t *surfaces[WM_MAX_SURFACES];
 
     uint8_t rx_buf[WM_RX_BUF_CAP];
@@ -90,6 +99,11 @@ int wm_client_send_frame_fd(wm_client_t *client,
                             size_t frame_len,
                             int fd);
 void wm_client_mark_disconnected(wm_client_t *client, int err);
+void wm_client_stage_begin(wm_client_t *client, uint32_t object_id, uint16_t req_type);
+void wm_client_stage_end(wm_client_t *client);
+bool wm_client_stage_take_error(wm_client_t *client, uint32_t *out_code,
+                                uint32_t *out_req_type, uint32_t *out_object_id);
+int wm_client_errno_from_wm(uint32_t code);
 int wm_client_register_surface(wm_client_t *client, wm_surface_t *surface);
 void wm_client_unregister_surface(wm_client_t *client, wm_surface_t *surface);
 wm_surface_t *wm_client_find_surface(wm_client_t *client, uint32_t surface_id);
