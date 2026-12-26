@@ -301,7 +301,7 @@ make test-harness
 
 | 目标 | 检查内容 |
 | --- | --- |
-| `test-static` | 19 项静态审计（runtime-audit、stack-canary-audit、stack-canary-audit-cli、validate-kernel、runtime-link-order、kernel-runtime-link、syscall-boundary、kernel-layout、kernel-canary-contract、header-object-audit、stack-frame-audit、driver-model-boundary、gui-build-audit、intr-dispatch-audit、arch10-capacity-audit、assertion-policy、boot-boundary、user-canary、archive-audit） |
+| `test-static` | 20 项静态审计（runtime-audit、stack-canary-audit、stack-canary-audit-cli、validate-kernel、runtime-link-order、kernel-runtime-link、syscall-boundary、kernel-layout、kernel-canary-contract、header-object-audit、stack-frame-audit、driver-model-boundary、gui-build-audit、intr-dispatch-audit、arch10-capacity-audit、assertion-policy、boot-boundary、wm-proto-idl、user-canary、archive-audit） |
 
 ### 测试别名与独立检查
 
