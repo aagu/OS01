@@ -654,15 +654,8 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
     }
 
     c->greeted = true;
-    c->capabilities = req->capabilities;
     c->chan.greeted = 1u;
     c->chan.negotiated_version = c->is_tcp ? WM_PROTO_VERSION_V2 : WM_PROTO_VERSION;
-
-    uint32_t server_caps = c->is_tcp
-                               ? (WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS |
-                                  WM_CAP_LZ4_PIXELS | WM_CAP_LAYERS)
-                               : (WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS);
-    c->chan.negotiated_caps = req->capabilities & server_caps;
 
     uint32_t welcome_caps = c->is_tcp
                                 ? (req->capabilities &
@@ -674,6 +667,8 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
             welcome_caps |= WM_CAP_LAYER_V2;
         }
     }
+    c->chan.negotiated_caps = welcome_caps & req->capabilities;
+    c->capabilities = c->chan.negotiated_caps;
 
     wm_evt_welcome_t welcome = {
         .server_version = c->chan.negotiated_version,

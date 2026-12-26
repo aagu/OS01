@@ -381,18 +381,17 @@ int wm_client_queue_frame(wm_client_t *client,
     }
 
     if (blocking_drain) {
+        int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);
+        if (deadline < 0) {
+            return -1;
+        }
         while (client->tx_len - client->tx_off + frame_len > tx_cap) {
             if (wm_client_flush(client) < 0) {
                 return -1;
             }
             if (client->tx_len - client->tx_off + frame_len > tx_cap) {
-                int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
-                if (rev <= 0) {
-                    if (rev < 0) {
-                        return -1;
-                    }
-                    wm_client_mark_disconnected(client, ETIMEDOUT);
-                    errno = ETIMEDOUT;
+                int rev = wm_poll_deadline(client->fd, POLLOUT, deadline);
+                if (rev < 0) {
                     return -1;
                 }
                 if (rev & (POLLERR | POLLHUP | POLLNVAL)) {

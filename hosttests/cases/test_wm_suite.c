@@ -2201,7 +2201,7 @@ static void test_wm_layer_v2_wire(void) {
 
     assert_eq(sizeof(wm_req_create_layer_surface_v2_t), 116u);
     assert_eq(sizeof(wm_req_create_layer_surface_t), 88u);
-    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, base), 0u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, surface_id), 0u);
     assert_eq(offsetof(wm_req_create_layer_surface_v2_t, anchor), 88u);
     assert_eq(offsetof(wm_req_create_layer_surface_v2_t, margin_top), 92u);
     assert_eq(offsetof(wm_req_create_layer_surface_v2_t, margin_left), 96u);
@@ -2990,12 +2990,12 @@ static wm_req_create_layer_surface_v2_t make_v2_layer_req(uint32_t id, uint32_t 
 {
     wm_req_create_layer_surface_v2_t r;
     memset(&r, 0, sizeof(r));
-    r.base.surface_id = id;
-    r.base.width = w;
-    r.base.height = h;
-    r.base.layer = layer;
+    r.surface_id = id;
+    r.width = w;
+    r.height = h;
+    r.layer = layer;
     if (title) {
-        snprintf(r.base.title, sizeof(r.base.title), "%s", title);
+        snprintf(r.title, sizeof(r.title), "%s", title);
     }
     r.anchor = anchor;
     r.keyboard_interactivity = WM_KEYBOARD_NONE;
@@ -3008,7 +3008,7 @@ static wm_req_create_layer_surface_v2_t make_topbar_v2(uint32_t id)
         id, 800u, 32u, WM_LAYER_TOP,
         WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
         "TopBar");
-    r.base.exclusive_zone = 32u;
+    r.exclusive_zone = 32u;
     r.zone_edge = WM_LAYER_ANCHOR_TOP;
     r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
     return r;
@@ -3020,7 +3020,7 @@ static wm_req_create_layer_surface_v2_t make_taskbar_v2(uint32_t id)
         id, 800u, 96u, WM_LAYER_TOP,
         WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
         "TaskBar");
-    r.base.exclusive_zone = 96u;
+    r.exclusive_zone = 96u;
     r.zone_edge = WM_LAYER_ANCHOR_BOTTOM;
     r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
     return r;
@@ -3129,8 +3129,8 @@ static void test_wm_layer_v2_geometry(void)
     wm_win_handle_t before_focus = sc.focused_win;
     wm_win_handle_t before_hover = sc.hovered_win;
     wm_req_create_layer_surface_v2_t bad = content_req;
-    bad.base.surface_id = 8u;
-    bad.base.width = 801u;
+    bad.surface_id = 8u;
+    bad.width = 801u;
     assert_eq(wm_scene_validate_layer_v2(&sc, &bad), -1);
     assert_null(wm_scene_create_layer_window_v2(&sc, 7u, &bad));
     bad = make_v2_layer_req(9u, 800u, 601u, WM_LAYER_TOP,
@@ -3237,7 +3237,7 @@ static void test_wm_layer_v2_work_area(void)
         make_v2_layer_req(5u, 120u, 600u, WM_LAYER_TOP,
                           WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM,
                           "LeftDock");
-    left_req.base.exclusive_zone = 120u;
+    left_req.exclusive_zone = 120u;
     left_req.zone_edge = WM_LAYER_ANCHOR_LEFT;
     assert_eq(wm_scene_validate_layer_v2(&sc, &left_req), 0);
     wm_window_t *left = wm_scene_create_layer_window_v2(&sc, 5u, &left_req);
@@ -3298,13 +3298,13 @@ static void test_wm_layer_v2_work_area(void)
         make_v2_layer_req(1u, 32u, 600u, WM_LAYER_TOP,
                           WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM,
                           "L");
-    l_req.base.exclusive_zone = 32u;
+    l_req.exclusive_zone = 32u;
     l_req.zone_edge = WM_LAYER_ANCHOR_LEFT;
     wm_req_create_layer_surface_v2_t r_req =
         make_v2_layer_req(2u, 127u, 600u, WM_LAYER_TOP,
                           WM_LAYER_ANCHOR_RIGHT | WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM,
                           "R");
-    r_req.base.exclusive_zone = 127u;
+    r_req.exclusive_zone = 127u;
     r_req.zone_edge = WM_LAYER_ANCHOR_RIGHT;
     assert_not_null(wm_scene_create_layer_window_v2(&sc_w, 0u, &l_req));
     assert_eq(wm_scene_validate_layer_v2(&sc_w, &r_req), -1);
@@ -3407,7 +3407,7 @@ static void test_wm_layer_v2_focus_keyboard(void)
     assert_eq(sc2.focused_win, normal->handle);
 
     wm_req_create_layer_surface_v2_t od2 = make_topbar_v2(2u);
-    od2.base.exclusive_zone = 0u;
+    od2.exclusive_zone = 0u;
     od2.zone_edge = 0u;
     wm_window_t *bar2 = wm_scene_create_layer_window_v2(&sc2, 2u, &od2);
     assert_not_null(bar2);
@@ -4826,14 +4826,14 @@ static void test_wm_layer_v2_server_unix(void)
     wm_req_create_layer_surface_v2_t top_req = make_topbar_v2(1u);
     wm_req_create_layer_surface_v2_t task_req = make_taskbar_v2(2u);
     wm_req_create_layer_surface_v2_t content_req = make_content_v2(3u);
-    content_req.base.height = 90u;
+    content_req.height = 90u;
 
-    /* No v2 capability -> PERMISSION */
+    /* No v2 capability -> PROTOCOL (generated IDL dispatcher cap gate) */
     assert_eq(v2_raw_send(fd_no_v2, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                           &top_req, sizeof(top_req)), 0);
     wm_evt_error_t err;
     assert_eq(v2_raw_recv_error(srv, fd_no_v2, &err), 0);
-    assert_eq(err.code, WM_ERR_PERMISSION);
+    assert_eq(err.code, WM_ERR_PROTOCOL);
     assert_eq(err.req_type, WM_REQ_CREATE_LAYER_SURFACE_V2);
 
     /* Frame length / object-id / field errors and no mutation on rejection. */
@@ -4843,13 +4843,13 @@ static void test_wm_layer_v2_server_unix(void)
     assert_eq(v2_raw_send(fd_a, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                           &top_req, sizeof(top_req) - 1u), 0);
     assert_eq(v2_raw_recv_error(srv, fd_a, &err), 0);
-    assert_eq(err.code, WM_ERR_PROTOCOL);
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
     assert_eq(v2_raw_send(fd_a, WM_REQ_CREATE_LAYER_SURFACE_V2, 5u,
                           &top_req, sizeof(top_req)), 0);
     assert_eq(v2_raw_recv_error(srv, fd_a, &err), 0);
     assert_eq(err.code, WM_ERR_PROTOCOL);
     wm_req_create_layer_surface_v2_t bad = top_req;
-    bad.base.flags = 1u;
+    bad.flags = 1u;
     assert_eq(v2_raw_send(fd_a, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                           &bad, sizeof(bad)), 0);
     assert_eq(v2_raw_recv_error(srv, fd_a, &err), 0);
@@ -4878,7 +4878,7 @@ static void test_wm_layer_v2_server_unix(void)
 
     /* Same top edge conflicts across connections. */
     wm_req_create_layer_surface_v2_t bad_top = top_req;
-    bad_top.base.surface_id = 2u;
+    bad_top.surface_id = 2u;
     assert_eq(v2_raw_send(fd_b, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                           &bad_top, sizeof(bad_top)), 0);
     assert_eq(v2_raw_wait_pong(srv, fd_b, 3u, &err, &got_err), 0);
@@ -4887,9 +4887,9 @@ static void test_wm_layer_v2_server_unix(void)
 
     /* Combined top+bottom under-minimum work area: 218-32-97 = 89 < 90. */
     wm_req_create_layer_surface_v2_t tall_bottom = task_req;
-    tall_bottom.base.surface_id = 2u;
-    tall_bottom.base.height = 97u;
-    tall_bottom.base.exclusive_zone = 97u;
+    tall_bottom.surface_id = 2u;
+    tall_bottom.height = 97u;
+    tall_bottom.exclusive_zone = 97u;
     assert_eq(v2_raw_send(fd_b, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                           &tall_bottom, sizeof(tall_bottom)), 0);
     assert_eq(v2_raw_wait_pong(srv, fd_b, 4u, &err, &got_err), 0);
@@ -4952,7 +4952,7 @@ static void test_wm_layer_v2_server_unix(void)
     assert_eq(v2_raw_wait_pong(srv, fd_b, 11u, &err, &got_err), 0);
     assert_false(got_err);
     wm_req_create_layer_surface_v2_t top2 = top_req;
-    top2.base.surface_id = 5u;
+    top2.surface_id = 5u;
     assert_eq(v2_raw_send(fd_a, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                           &top2, sizeof(top2)), 0);
     assert_eq(v2_raw_wait_pong(srv, fd_a, 12u, &err, &got_err), 0);

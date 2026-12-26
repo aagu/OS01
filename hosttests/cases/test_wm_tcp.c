@@ -1368,21 +1368,21 @@ static void test_wm_layer_v2_inline_budget(void)
     /* v2 request on fd2 without capability -> PERMISSION. */
     wm_req_create_layer_surface_v2_t top_req;
     memset(&top_req, 0, sizeof(top_req));
-    top_req.base.surface_id = 2u;
-    top_req.base.width = 4096u;
-    top_req.base.height = 2048u;
-    top_req.base.layer = WM_LAYER_TOP;
-    top_req.base.exclusive_zone = 2048u;
+    top_req.surface_id = 2u;
+    top_req.width = 4096u;
+    top_req.height = 2048u;
+    top_req.layer = WM_LAYER_TOP;
+    top_req.exclusive_zone = 2048u;
     top_req.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
     top_req.zone_edge = WM_LAYER_ANCHOR_TOP;
-    memcpy(top_req.base.title, "BigV2", 6u);
+    memcpy(top_req.title, "BigV2", 6u);
     assert_eq(tcp_raw_frame(fd2, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                             &top_req, sizeof(top_req)), 0);
     assert_true(raw_recv_frame(fd2, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
     assert_eq(rhdr.type, WM_EVT_ERROR);
     wm_evt_error_t err;
     memcpy(&err, rpay, sizeof(err));
-    assert_eq(err.code, WM_ERR_PERMISSION);
+    assert_eq(err.code, WM_ERR_PROTOCOL);
     assert_eq(err.req_type, WM_REQ_CREATE_LAYER_SURFACE_V2);
 
     /* Occupy 16 MiB with a legacy NORMAL surface. */
@@ -1473,10 +1473,10 @@ static void test_wm_layer_v2_inline_budget(void)
     assert_eq(tcp_raw_frame(fd3, WM_REQ_HELLO, 0u, &hello, sizeof(hello)), 0);
     assert_true(raw_recv_frame(fd3, rbuf, sizeof(rbuf), &rhdr, &rpay) > 0);
     wm_req_create_layer_surface_v2_t small_top = top_req;
-    small_top.base.surface_id = 5u;
-    small_top.base.width = 64u;
-    small_top.base.height = 32u;
-    small_top.base.exclusive_zone = 32u;
+    small_top.surface_id = 5u;
+    small_top.width = 64u;
+    small_top.height = 32u;
+    small_top.exclusive_zone = 32u;
     small_top.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
     assert_eq(tcp_raw_frame(fd3, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
                             &small_top, sizeof(small_top)), 0);
@@ -1551,7 +1551,7 @@ static void *flood_srv_main(void *arg)
             };
             uint8_t buf[64];
             size_t out = 0;
-            if (wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_KEY, 0u,
+            if (wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_KEY, 1u,
                                       &kev, sizeof(kev), &out) == 0) {
                 ssize_t n = send(fd, buf, out, MSG_NOSIGNAL);
                 if (n <= 0) {
