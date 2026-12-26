@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 /* ════════════════════════════════════════════════════════════════
@@ -1276,9 +1277,150 @@ static void test_wm_layer_client_tcp(void)
     wm_srv_stop(&srv);
 }
 
+typedef struct flood_srv {
+    int listen_fd;
+    char path[108];
+    pthread_t tid;
+    atomic_bool stop;
+    bool send_welcome;
+} flood_srv_t;
+
+static void flood_send_frame(int fd, uint16_t type, uint32_t obj,
+                             const void *payload, uint32_t len)
+{
+    uint8_t buf[256];
+    size_t out = 0;
+    if (wm_proto_encode_frame(buf, sizeof(buf), type, obj, payload, len, &out) == 0) {
+        (void)send(fd, buf, out, MSG_NOSIGNAL);
+    }
+}
+
+static void *flood_srv_main(void *arg)
+{
+    flood_srv_t *s = (flood_srv_t *)arg;
+    int fd = -1;
+    while (!atomic_load(&s->stop)) {
+        struct pollfd pfd = { .fd = s->listen_fd, .events = POLLIN };
+        int rc = poll(&pfd, 1, 10);
+        if (rc > 0 && (pfd.revents & POLLIN)) {
+            fd = accept(s->listen_fd, NULL, NULL);
+            break;
+        }
+    }
+    if (fd >= 0 && s->send_welcome) {
+        wm_evt_welcome_t wel = {
+            .server_version = WM_PROTO_VERSION,
+            .capabilities = WM_CAP_SHM_FD | WM_CAP_LAYERS,
+            .screen_width = 800u,
+            .screen_height = 600u,
+            .format = WM_FORMAT_XRGB8888,
+            .reserved = 0u,
+        };
+        flood_send_frame(fd, WM_EVT_WELCOME, 0u, &wel, sizeof(wel));
+    }
+    while (fd >= 0 && !atomic_load(&s->stop)) {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN };
+        (void)poll(&pfd, 1, 10);
+        if (s->send_welcome) {
+            wm_evt_key_t kev = {
+                .physical_key = 0x1Eu, .modifiers = 0u, .codepoint = 'a',
+                .action = WM_KEY_DOWN, .reserved = 0u,
+            };
+            uint8_t buf[64];
+            size_t out = 0;
+            if (wm_proto_encode_frame(buf, sizeof(buf), WM_EVT_KEY, 0u,
+                                      &kev, sizeof(kev), &out) == 0) {
+                ssize_t n = send(fd, buf, out, MSG_NOSIGNAL);
+                if (n <= 0) {
+                    break;
+                }
+            }
+        }
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    return NULL;
+}
+
+static int flood_srv_start(flood_srv_t *s, const char *tag, bool send_welcome)
+{
+    memset(s, 0, sizeof(*s));
+    s->listen_fd = -1;
+    s->send_welcome = send_welcome;
+    atomic_init(&s->stop, false);
+    snprintf(s->path, sizeof(s->path), "/tmp/os01_flood_%d_%s.sock",
+             (int)getpid(), tag);
+    unlink(s->path);
+    int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (lfd < 0) return -1;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", s->path);
+    if (bind(lfd, (const struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(lfd, 2) != 0) {
+        close(lfd);
+        unlink(s->path);
+        return -1;
+    }
+    s->listen_fd = lfd;
+    if (pthread_create(&s->tid, NULL, flood_srv_main, s) != 0) {
+        close(lfd);
+        unlink(s->path);
+        return -1;
+    }
+    return 0;
+}
+
+static void flood_srv_stop(flood_srv_t *s)
+{
+    atomic_store(&s->stop, true);
+    pthread_join(s->tid, NULL);
+    if (s->listen_fd >= 0) {
+        close(s->listen_fd);
+        s->listen_fd = -1;
+    }
+    unlink(s->path);
+}
+
+static void test_wm_roundtrip_deadline(void)
+{
+    TEST_SUITE("libwm bounded roundtrip deadline and handshake timeout");
+
+    flood_srv_t srv;
+    assert_eq(flood_srv_start(&srv, "rt", true), 0);
+    wm_client_t *cli = wm_connect(srv.path, NULL, NULL);
+    assert_not_null(cli);
+
+    struct timespec t0, t1;
+    assert_eq(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
+    errno = 0;
+    assert_eq(wm_client_roundtrip(cli, 80), -1);
+    int saved_errno = errno;
+    assert_eq(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
+    assert_eq(saved_errno, ETIMEDOUT);
+    int64_t elapsed_ms = (int64_t)(t1.tv_sec - t0.tv_sec) * 1000 +
+                         (int64_t)(t1.tv_nsec - t0.tv_nsec) / 1000000;
+    assert_true(elapsed_ms >= 60);
+    assert_true(elapsed_ms <= 500);
+
+    wm_disconnect(cli);
+    flood_srv_stop(&srv);
+
+    /* Server accepts but never sends WELCOME: handshake times out. */
+    assert_eq(flood_srv_start(&srv, "hs", false), 0);
+    errno = 0;
+    wm_client_t *bad = wm_connect(srv.path, NULL, NULL);
+    assert_null(bad);
+    assert_eq(errno, ETIMEDOUT);
+    flood_srv_stop(&srv);
+}
+
 HOST_CASE(wm_tcp, test_subsuite_a_wm_server_tcp, NULL, test_subsuite_a_wm_server_tcp, NULL);
 HOST_CASE(wm_tcp, test_wm_layer_inline_budget, NULL, test_wm_layer_inline_budget, NULL);
 HOST_CASE(wm_tcp, test_wm_layer_client_tcp, NULL, test_wm_layer_client_tcp, NULL);
 HOST_CASE(wm_tcp, test_subsuite_b_viewer_core, NULL, test_subsuite_b_viewer_core, NULL);
+HOST_CASE(wm_tcp, test_wm_roundtrip_deadline, NULL, test_wm_roundtrip_deadline, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

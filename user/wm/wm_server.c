@@ -1674,3 +1674,26 @@ uint32_t wm_server_mapped_window_count(const wm_server_t *srv)
     }
     return count;
 }
+
+bool wm_server_mapped_passive_background(const wm_server_t *srv, uint32_t *out_pid)
+{
+    if (out_pid) {
+        *out_pid = 0u;
+    }
+    if (!srv) {
+        return false;
+    }
+    const wm_scene_t *sc = &srv->scene;
+    for (uint32_t i = sc->z_count; i > 0; --i) {
+        const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i - 1u]);
+        if (!w || !w->mapped || !w->passive || w->layer != WM_LAYER_BACKGROUND) {
+            continue;
+        }
+        if (out_pid && w->client_idx < WM_MAX_CLIENTS &&
+            srv->clients[w->client_idx].in_use) {
+            *out_pid = srv->clients[w->client_idx].peer_pid;
+        }
+        return true;
+    }
+    return false;
+}

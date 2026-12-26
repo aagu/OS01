@@ -125,6 +125,10 @@ const wm_shm_slot_t *wm_server_get_active_slot(const wm_server_t *srv,
 uint32_t wm_server_client_count(const wm_server_t *srv);
 uint32_t wm_server_mapped_window_count(const wm_server_t *srv);
 
+/* Find the topmost mapped passive BACKGROUND window and return its client
+ * peer PID (0 when unknown). Returns false when no such window exists. */
+bool wm_server_mapped_passive_background(const wm_server_t *srv, uint32_t *out_pid);
+
 #ifdef __cplusplus
 }
 #endif
