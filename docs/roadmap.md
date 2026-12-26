@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
 | **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
-| **P3** | GUI | 3 | 优化验证 2（可选能力、wm-viewer 窗口装饰圆角/直角不一致）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
+| **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 7 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（curl）** | [curl 移植](#curl-移植) | 5 | `CURL-2`–`CURL-6`（`CURL-1` 已闭环），双架构 HTTP/HTTPS 客户端 |
@@ -62,7 +62,6 @@
 |----|----------|------|
 | 可选能力（图片解码库） | 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`lseek` 声明归位、`pthread` v1、帧时序、surface/layer 生命周期与归档审计均已闭环） | — |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；`aarch64-wm` / `aarch64-terminal-wm` E2E 已闭环；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
-| wm-viewer 窗口外观 | 宿主机 SDL2 `wm-viewer` 窗口顶部标题栏为圆角边、底部为直角边，视觉不统一；待统一窗口圆角/直角装饰策略（或改为客户端自绘窗口装饰） | — |
 
 ## P4 硬件适配
 
@@ -174,6 +173,7 @@
 | **ACPI uACPI 7.0.0 AML-1–4 集成闭环**（引入 `thirdpart/uacpi` 子模块；双架构 OSL、`ksem_t`/`ksleep_ms`、CPU0 绑定 `acpi_wq`、独立 VA 映射与 PCI 8/16-bit RMW；AArch64 UEFI 透传 `FACP`/`DSDT`/`SSDT` 并启用 `HW_REDUCED_ACPI`；x86_64 `_PRT` 路由、`_S5` 关机与 FADT 重启、`MAX_GSI=64` + `IRQF_SHARED` 共享 SCI、电源键固定事件与 GPE 终态；宿主/QEMU 双架构 E2E 与 Ryzen 7845HX 实机回归清单落地） | 12-24 ~ 12-25 | [changelog](changelog.md#2026-12-25) · [acpi-aml-hw-regression](driver/acpi-aml-hw-regression.md) |
 | **USB 热插拔完整支持（`USBHP-1`–`USBHP-5`）闭环**（控制器级事件队列与 `/dev/usb` 安全生命周期；HID 键鼠重连与多级 Hub 拓扑；MSC U 盘运行期安全热插拔；xHCI 中断驱动化与轮询回退；`SYS_mount`/`SYS_umount2` 动态挂载与 RPi5 实机回归归档） | 12-23 ~ 12-24 | [changelog](changelog.md#2026-12-23) · [usb-hotplug-hw-regression](driver/usb-hotplug-hw-regression.md) |
 | **`OSREF-0`：`os01_pledge` v1 实现**（`SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级共享与 fork/exec 继承、原生与 Linux 兼容入口共用策略门禁；8 组宿主测试、x86_64 `systest` total=184 passed=183 failed=0 skipped=1（含 `pledge_path_open` 与 `pledge_linux_abi_compat`）与 aarch64 `systest` total=162 passed=161 failed=0 skipped=1（含 `pledge_path_open`）的完整镜像 QEMU E2E 全绿） | 12-23 ~ 12-26 | [changelog](changelog.md#2026-12-26) · [pledge spec](superpowers/specs/2026-12-22-syscall-pledge-design.md) |
+| **wm-viewer 窗口外观**（SDL2 前端改为无边框窗口自绘客户端装饰：24px 标题栏 + 2px 边框，四角统一直角，对齐 `user/wm` SSD；标题栏拖动/关闭、右下角缩放握柄与内容坐标换算；headless 像素输出与 `wm_proto`/guest 零改动；宿主 `test_wm_tcp` 覆盖装饰布局与命中测试） | 12-26 | [changelog](changelog.md#2026-12-26) · [gui](gui/gui.md) |
 | **测试框架 Schema v2 全量迁移与防漂移门禁收口（TEST-3，已闭环）**：完成 M1–M10 全量迁移：全量 QEMU runner 切至 `MachineSession` 与 `RunReport(schema_version=2)`（M1–M5）；`user/systest`（188 用例 `.systest_cases`）、`kernel/selftest`（`.ktest_cases`）与 `hosttests/cases/test_*.c`（222 文件 `HOST_CASE`）三层自注册收口（M6–M8）；`scan_tests.py` 场景反向派生与 670/670 目录条目全量绑定 581 条 schema-v2 场景（0 空 `scenarios`、0 缺失 `distinct_risk`，M9）；`assertion_policy_audit.py` 与 `scan_tests.py` 启用 fail-closed 防漂移门禁并退役旧注册路径（M10） | 12-25 | [testing-policy](testing/testing-policy.md#93-schema-v2-全量迁移与防漂移门禁test-3已闭环) |
 | **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件、`audit-test-overlap`（581 场景 0 缺失 `distinct_risk`）与 670/670 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口（当前 `hosttests/mk` 9,267 行）、终态全量回归 | 12-25 | [testing-policy](testing/testing-policy.md) |
 | **`CURL-1`：IPv4 非阻塞 TCP connect 与 `getsockopt(SOL_SOCKET, SO_ERROR)`**（`a719eb35`：`socket_t.so_error` + `NETCONN_EVT_ERROR` 映射 `ECONNREFUSED`、重复 connect 守卫、一次性 `SO_ERROR`；`user/nettest.c` `tcp_nonblock` 探针覆盖成功/拒绝/超时，双架构网络 E2E 门禁） | 12-23 | [changelog](changelog.md#2026-12-23) |

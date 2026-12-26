@@ -5,6 +5,11 @@
 
 ## 2026-12-26
 
+- feat(tools): **`wm-viewer` 窗口外观统一为自绘直角装饰**：
+  - SDL2 前端统一使用 `SDL_WINDOW_BORDERLESS`，新增 `wm_viewer_chrome.{c,h}` 复用 `user/wm` SSD 几何（24px 标题栏、2px 边框、关闭按钮、12px 右下角缩放握柄），对装饰 surface 绘制四角一致的直角边框与标题栏；标题栏文字与关闭按钮使用 FreeType LCD 次像素抗锯齿字形（9×14 RGB 覆盖度，按通道混合到标题栏纹理）；无装饰 surface 保持纯内容窗口。
+  - 标题栏支持拖动移动窗口、关闭按钮复用 `wm_viewer_send_close`、`RESIZABLE` 握柄缩放并换算 content 尺寸后发送 `configure`；鼠标坐标扣除装饰偏移，标题/焦点变化刷新 chrome；headless PPM 导出与 `wm_proto`/guest 不变。Linux 同时存在 `DISPLAY`/`WAYLAND_DISPLAY` 且未显式设置 `SDL_VIDEODRIVER` 时优先 X11/XWayland，以支持无边框窗口拖动。
+  - 验证：`make -C tools/wm-viewer` 与 `wm-viewer-headless` 构建通过；`make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES='test_wm_tcp'` 通过（新增装饰布局/命中/坐标换算断言）；人工验收通过（四角直角一致、标题栏拖动与释放、关闭按钮、右下角缩放握柄、LCD 次像素抗锯齿）。文档同步 `docs/gui/gui.md` 与 `docs/roadmap.md`（P3 未完成项 3→2）。
+
 - test(osref-0): **`OSREF-0` 完整镜像 QEMU E2E 闭环**：
   - x86_64：`make OS01_SYSTEST=1 test-syscall` → `PASS: all 183 syscall tests passed`，`[TEST] END suite=systest total=184 passed=183 failed=0 skipped=1`；`pledge_path_open` 与 `pledge_linux_abi_compat` 均报告 `status=pass`。
   - aarch64：`make PROFILE=aarch64-clang test-aarch64 MODE=systest` → `PASS: aarch64 systest cpus=1 total=162 passed=161 failed=0 skipped=1`；`pledge_path_open` 报告 `status=pass`。
