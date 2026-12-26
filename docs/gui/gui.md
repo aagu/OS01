@@ -180,7 +180,6 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 | 项 | 当前边界 / 后续工作 | 验收依据 |
 |----|---------------------|----------|
 | 可选能力 | 图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`lseek` 声明已归位到 `libc/include/unistd.h`，`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
-| wm-viewer 窗口外观 | 宿主机 SDL2 `wm-viewer` 窗口顶部标题栏为圆角边、底部为直角边，视觉不统一；后续统一窗口装饰圆角/直角策略（或改为客户端自绘窗口装饰） | 人工截图确认窗口四角装饰一致（待实现） |
 
 #### 帧耗时的现状边界（`WB-4` 已闭环）
 
@@ -572,6 +571,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   ./build/tools/wm-viewer/wm-viewer-headless --listen 127.0.0.1:7100 --headless --dump-ppm /tmp/frames --max-frames 1
   ```
 - **端到端宿主机集成测试**：`hosttests/cases/test_wm_tcp.c`（`gui.wm.tcp_transport`）同时覆盖 `libwm <-> user/wm`（Sub-suite A）与 `libwm <-> wm_viewer_core`（Sub-suite B）。
+- **客户端自绘装饰**：SDL2 窗口统一使用无边框窗口，`WM_SURFACE_FLAG_DECORATED` 的 surface 由 `wm_viewer_chrome` 布局并绘制 24px 标题栏 + 2px 边框（四角统一直角，配色对齐 `user/wm` SSD；标题栏文字/关闭按钮使用 FreeType LCD 次像素抗锯齿字形）；支持标题栏拖动、关闭按钮、右下角 `RESIZABLE` 握柄、焦点状态刷新与内容坐标换算。`wm_viewer_core`、`wm_proto` 与 headless PPM 输出不变。Linux 同时存在 `DISPLAY` 与 `WAYLAND_DISPLAY` 且未显式设置 `SDL_VIDEODRIVER` 时优先使用 X11/XWayland（SDL2 Wayland 不允许客户端移动无边框窗口，否则标题栏拖动无效）。
 
 ---
 
