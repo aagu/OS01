@@ -547,6 +547,12 @@ int main(int argc, char **argv)
             break;
         }
 
+        /* Clients may be blocked in a synchronous roundtrip (e.g. the
+         * shell's confirmed surface destroy).  Flush queued replies before
+         * rendering a frame so a full-screen repaint cannot delay PONG past
+         * the client's timeout. */
+        wm_server_flush_all(&srv);
+
         uint64_t now_ms = monotonic_ms();
         gui_ps2_expire(&ps2, now_ms);
         bool cursor_dirty = !rs.has_prev_cursor ||
