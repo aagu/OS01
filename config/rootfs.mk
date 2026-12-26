@@ -64,7 +64,13 @@ ROOTFS_INTERP_FILES += /bin/dyn_exec=$(USER_ARTIFACT_DIR)/dyn_exec.elf:0755 \
                        /bin/dyn_m2=$(USER_ARTIFACT_DIR)/dyn_m2.elf:0755 \
                        /lib/libm2_a.so=$(USER_ARTIFACT_DIR)/libm2_a.so:0755 \
                        /lib/libm2_b.so=$(USER_ARTIFACT_DIR)/libm2_b.so:0755 \
-                       /lib/libm2_c.so=$(USER_ARTIFACT_DIR)/libm2_c.so:0755
+                       /lib/libm2_c.so=$(USER_ARTIFACT_DIR)/libm2_c.so:0755 \
+                       /bin/dyn_m3=$(USER_ARTIFACT_DIR)/dyn_m3.elf:0755 \
+                       /lib/libm3_dep.so=$(USER_ARTIFACT_DIR)/libm3_dep.so:0755 \
+                       /lib/libm3_local.so=$(USER_ARTIFACT_DIR)/libm3_local.so:0755 \
+                       /lib/libm3_global.so=$(USER_ARTIFACT_DIR)/libm3_global.so:0755 \
+                       /lib/libm3_wrap.so=$(USER_ARTIFACT_DIR)/libm3_wrap.so:0755 \
+                       /lib/libm3_bad.so=$(USER_ARTIFACT_DIR)/libm3_bad.so:0755
 endif
 ROOTFS_FILES += $(ROOTFS_INTERP_FILES)
 ROOTFS_SYMLINKS := $(foreach a,[ [[ ash base32 base64 basename bc bunzip2 bzcat bzip2 cal cat chmod cksum clear cmp comm cp crc32 cut dc dd diff dirname dos2unix du echo env expand false find fold ftpget ftpput gunzip gzip hd head hexdump httpd kill killall less ln ls lzcat lzma md5sum mkdir more mv nc netcat nl nohup od paste patch printenv printf pwd readlink realpath reset rev rm rmdir seq setsid sh sha1sum sha256sum sha3sum sha512sum sleep sort strings sum sync tac tail test time timeout tr true truncate tsort tty ttysize uname unexpand uniq unix2dos unlink unlzma unxz uudecode uuencode wc wget which xargs xxd xz xzcat yes zcat,/bin/$(a)=busybox)

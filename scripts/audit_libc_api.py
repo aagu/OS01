@@ -223,6 +223,13 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "scandir",
         "alphasort",
     ],
+    "dlfcn.h": [
+        "dlopen",
+        "dlsym",
+        "dlclose",
+        "dlerror",
+        "dladdr",
+    ],
     "errno.h": [
         "__errno_location",
     ],

@@ -20,6 +20,7 @@ extern "C" {
 #define OS01_TCB_MAGIC                     0x4f53303154434221ULL
 #define OS01_PTHREAD_KEYS_MAX              64
 #define OS01_PTHREAD_DESTRUCTOR_ITERATIONS 4
+#define OS01_DLERROR_BUF_SIZE              128
 
 /* Thread join/detach lifecycle states (atomic int). */
 #define OS01_TCB_STATE_JOINABLE        0
@@ -42,6 +43,8 @@ typedef struct os01_tcb {
     size_t           stack_size;    /* mmap total length including guard page */
     struct os01_tcb *reap_next;     /* deferred-reap list for detached threads */
     void            *tsd[OS01_PTHREAD_KEYS_MAX];
+    int              dlerror_pending;
+    char             dlerror_buf[OS01_DLERROR_BUF_SIZE];
 } os01_tcb_t;
 
 /* Zero while single-threaded; set to 1 before spawning the first worker. */

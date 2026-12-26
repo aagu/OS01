@@ -250,6 +250,14 @@ void test_exec_dyn_m2(void)
            "M2 COPY + IRELATIVE + ABS64 + WEAK/HIDDEN/SYMBOLIC + RELRO + diamond init/fini (rc=%d)", rc);
 }
 
+void test_exec_dyn_m3(void)
+{
+    int rc = run_user_image("/bin/dyn_m3");
+    CHECKF(rc == 0, "exec_dyn_m3 dlopen/dlsym/dlclose/dladdr",
+           "M3 dlopen/dlsym/dlclose/dladdr + LOCAL/GLOBAL/NOLOAD/NEXT/NODELETE + rollback + 4T (rc=%d)",
+           "M3 dlopen/dlsym/dlclose/dladdr + LOCAL/GLOBAL/NOLOAD/NEXT/NODELETE + rollback + 4T (rc=%d)", rc);
+}
+
 #endif /* __x86_64__ || __aarch64__ */
 
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
@@ -271,5 +279,6 @@ SYSTEST_CASE_EX(interp, exec_dyn_link_missing, "dyn link missing lib 95", test_e
 SYSTEST_CASE_EX(interp, exec_dyn_link_baddyn, "dyn link bad dyn 98", test_exec_dyn_link_baddyn, 1, 0);
 SYSTEST_CASE_EX(interp, exec_dyn_m1, "dyn M1 search/gnuhash/10-libs rc=0", test_exec_dyn_m1, 1, 0);
 SYSTEST_CASE_EX(interp, exec_dyn_m2, "dyn M2 reloc/relro/lifecycle rc=0", test_exec_dyn_m2, 1, 0);
+SYSTEST_CASE_EX(interp, exec_dyn_m3, "dyn M3 dlopen/dlsym/dlclose/dladdr rc=0", test_exec_dyn_m3, 1, 0);
 #endif
 #endif

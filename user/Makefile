@@ -230,7 +230,7 @@ $(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
 # would break legal combinations (review round P1 lesson).
 LDSO_DEBUG_DEFINE := $(if $(filter 1,$(OS01_SYSTEST) $(USER_DEBUG)),-DLDSO_DEBUG)
 
-$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(OS01_ROOT)/libc/include/rtld/ops.h $(USER_COMPILE_KEY)
+$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(OS01_ROOT)/libc/include/rtld/ops.h $(OS01_ROOT)/libc/include/dlfcn.h $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -I$(OS01_ROOT)/libc/include $(LDSO_DEBUG_DEFINE) -fno-builtin -fPIE -c $< -o $@
 
@@ -674,10 +674,107 @@ $(M2_MAIN_ELF): $(CRT0_OBJ) $(M2_MAIN_OBJ) $(M2_COPY_OBJ) $(M2_LIBA_SO) $(M2_LIB
 
 M2_FIXTURES := $(M2_LIBB_SO) $(M2_LIBC_SO) $(M2_LIBA_SO) $(M2_MAIN_ELF)
 
+# ── DYNLINK-M3 fixtures: dlopen/dlsym/dlclose/dladdr, LOCAL/GLOBAL/NOLOAD/NEXT/NODELETE, rollback, concurrency ──
+M3_DEP_SRC      := systest/fixtures/dyn_m3_dep.c
+M3_LOCAL_SRC    := systest/fixtures/dyn_m3_local.c
+M3_GLOBAL_SRC   := systest/fixtures/dyn_m3_global.c
+M3_WRAP_SRC     := systest/fixtures/dyn_m3_wrap.c
+M3_BAD_SRC      := systest/fixtures/dyn_m3_bad.c
+M3_MAIN_SRC     := systest/fixtures/dyn_m3.c
+
+M3_DEP_OBJ      := $(OBJ_DIR)/systest/fixtures/dyn_m3_dep.o
+M3_LOCAL_OBJ    := $(OBJ_DIR)/systest/fixtures/dyn_m3_local.o
+M3_GLOBAL_OBJ   := $(OBJ_DIR)/systest/fixtures/dyn_m3_global.o
+M3_WRAP_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m3_wrap.o
+M3_BAD_OBJ      := $(OBJ_DIR)/systest/fixtures/dyn_m3_bad.o
+M3_MAIN_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m3.o
+
+M3_DEP_SO       := $(BUILD_DIR)/libm3_dep.so
+M3_LOCAL_SO     := $(BUILD_DIR)/libm3_local.so
+M3_GLOBAL_SO    := $(BUILD_DIR)/libm3_global.so
+M3_WRAP_SO      := $(BUILD_DIR)/libm3_wrap.so
+M3_BAD_SO       := $(BUILD_DIR)/libm3_bad.so
+M3_MAIN_ELF     := $(BUILD_DIR)/dyn_m3.elf
+
+$(M3_DEP_OBJ): $(M3_DEP_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M3_LOCAL_OBJ): $(M3_LOCAL_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M3_GLOBAL_OBJ): $(M3_GLOBAL_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M3_WRAP_OBJ): $(M3_WRAP_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M3_BAD_OBJ): $(M3_BAD_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M3_MAIN_OBJ): $(M3_MAIN_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIE -c $< -o $@
+
+$(M3_DEP_SO): $(M3_DEP_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm3_dep.so \
+		-o $@ $(M3_DEP_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M3_LOCAL_SO): $(M3_LOCAL_OBJ) $(M3_DEP_SO) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm3_local.so \
+		-o $@ $(M3_LOCAL_OBJ) $(M3_DEP_SO) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M3_GLOBAL_SO): $(M3_GLOBAL_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm3_global.so \
+		-o $@ $(M3_GLOBAL_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M3_WRAP_SO): $(M3_WRAP_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm3_wrap.so \
+		-o $@ $(M3_WRAP_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M3_BAD_SO): $(M3_BAD_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		--allow-shlib-undefined -z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm3_bad.so \
+		-o $@ $(M3_BAD_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M3_MAIN_ELF): $(CRT0_OBJ) $(M3_MAIN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --export-dynamic \
+		--dynamic-linker=/lib/ld.so --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -L$(SYSROOT)/usr/lib \
+		-o $@ $(CRT0_OBJ) $(M3_MAIN_OBJ) $(T3_LIBC_LOCAL) -ldl
+	$(OBJ_CPY) --strip-debug $@
+
+M3_FIXTURES := $(M3_DEP_SO) $(M3_LOCAL_SO) $(M3_GLOBAL_SO) $(M3_WRAP_SO) $(M3_BAD_SO) $(M3_MAIN_ELF)
+
 
 # Structural gate: the ELF shapes the interpreter contract relies on.
 INTERP_CHECK_STAMP := $(BUILD_DIR)/.interp-fixtures.checked
-$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
+$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(M3_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
 	python3 $(OS01_ROOT)/tools/tests/check_interp_fixture.py \
 		--readelf "$(LLVM_READELF)" \
 		--ldso $(INTERP_LDSO_ELF) --dyn $(INTERP_MAIN_ELF) \
@@ -699,7 +796,7 @@ endif
 .PHONY: all clean
 all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(LINUX_SMOKE_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
-     $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(INTERP_RUNTIME_ELF) \
+     $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(M3_FIXTURES) $(INTERP_RUNTIME_ELF) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
 
 $(OBJ_DIR)/%.o: %.c $(USER_COMPILE_KEY)

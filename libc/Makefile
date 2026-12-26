@@ -74,6 +74,7 @@ LIBC_C_SOURCES := \
     $(wildcard pwd/*.c) \
     $(wildcard grp/*.c) \
     $(wildcard csu/*.c) \
+    $(wildcard dlfcn/*.c) \
     $(wildcard signal/*.c) \
     $(wildcard libgen/*.c) \
     $(wildcard pthread/*.c) \
@@ -115,6 +116,7 @@ LIBK_ALL_OBJS := $(LIBK_OBJS) $(LIBK_ARCH_OBJS)
 LIBC_ARCHIVE := $(LIBC_BUILD_DIR)/lib/libc.a
 LIBK_ARCHIVE := $(LIBC_BUILD_DIR)/lib/libk.a
 LIBM_ARCHIVE := $(LIBC_BUILD_DIR)/lib/libm.a
+LIBDL_ARCHIVE := $(LIBC_BUILD_DIR)/lib/libdl.a
 # aarch64 cross-compile (2026-11-18): libc.a is now built alongside libk.a
 # — the userland capability stages both into the aarch64 sysroot.  The
 # historical x86-only blocker (syscall.h inline asm) is resolved at the
@@ -131,7 +133,7 @@ TARGET_AR ?= $(AR)
 # archive (`ar rcs` never removes members).
 .PHONY: LIBC_OBJLIST_FORCE
 
-all: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE)
+all: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(LIBDL_ARCHIVE)
 
 # libc.a object-list stamp (T3, spec 2026-11-28-dyn-libc-x86 §libc.so 构建
 # 2): FORCE-rewritten list of the current objects, compared before being
@@ -175,6 +177,12 @@ $(LIBM_ARCHIVE): $(LIBM_OBJS) $(LIBM_OBJLIST_STAMP)
 	@mkdir -p $(dir $@)
 	@rm -f $@
 	$(TARGET_AR) rcs $@ $(LIBM_OBJS)
+
+# Empty libdl.a stub: dl* symbols live in libc.so / libc.a; -ldl links cleanly.
+$(LIBDL_ARCHIVE):
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	$(TARGET_AR) rcs $@
 
 # ── libc.so (T3 shared libc, x86_64 only) ──────────────────
 # A dedicated -fPIC pass builds the SAME sources as libc.a into PIC
@@ -310,12 +318,13 @@ CRT0_OBJECT := $(BUILD_DIR)/arch/$(HOSTARCH)/crt0.o
 LIBC_SO_PUBLISH = $(if $(filter x86_64 aarch64,$(HOSTARCH)),$(LIBC_SO))
 LIBM_SO_PUBLISH = $(if $(filter x86_64 aarch64,$(HOSTARCH)),$(LIBM_SO))
 
-install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(CRT0_OBJECT) $(LIBC_SO_PUBLISH) $(LIBM_SO_PUBLISH)
+install-libs: $(LIBC_ARCHIVE) $(LIBK_ARCHIVE) $(LIBM_ARCHIVE) $(LIBDL_ARCHIVE) $(CRT0_OBJECT) $(LIBC_SO_PUBLISH) $(LIBM_SO_PUBLISH)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install (profile mode) requires INSTALL_ROOT (staging tree)"; exit 1; }
 	mkdir -p $(INSTALL_ROOT)/usr/lib
 	cp $(LIBC_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libc.a
 	cp $(LIBK_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libk.a
 	cp $(LIBM_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libm.a
+	cp $(LIBDL_ARCHIVE) $(INSTALL_ROOT)/usr/lib/libdl.a
 	cp $(CRT0_OBJECT) $(INSTALL_ROOT)/usr/lib/crt0.o
 ifneq ($(strip $(LIBC_SO_PUBLISH)),)
 	cp $(LIBC_SO) $(INSTALL_ROOT)/usr/lib/libc.so

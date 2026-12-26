@@ -3626,6 +3626,21 @@
       "requires": []
     },
     {
+      "id": "systest.exec_dyn_m3",
+      "layer": "systest",
+      "subsystem": "interp",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "interp.systest.core"
+      ],
+      "source": "user/systest/test_interp.c",
+      "subject": "user/systest/test_interp.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.exec_hostile_argv",
       "layer": "systest",
       "subsystem": "proc",
@@ -9799,7 +9814,13 @@
         "ldso_dedup_dev_ino_soname_and_pending_cap",
         "ldso_dynamic_table_growth_past_8_and_cap",
         "ldso_m2_relro_extract_and_window",
-        "ldso_m2_diamond_dfs_init_order"
+        "ldso_m2_diamond_dfs_init_order",
+        "ldso_m3_handle_generation_and_stale",
+        "ldso_m3_scope_local_global_and_noload_promote",
+        "ldso_m3_dlsym_rtld_next_global_and_local_caller",
+        "ldso_m3_dlclose_reachability_diamond_cycle_nodelete",
+        "ldso_m3_dladdr_nearest_symbol_and_miss",
+        "ldso_m3_dlopen_errors_and_invalid_flags"
       ],
       "source": "hosttests/cases/test_ldso_units.c",
       "subject": "ldso-units",

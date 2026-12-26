@@ -877,6 +877,375 @@ HOST_CASE(ldso_units, dyn_file_range_rejects_past_eof, NULL, dyn_file_range_reje
 HOST_CASE(ldso_units, dyn_file_range_rejects_offset_mismatch, NULL, dyn_file_range_rejects_offset_mismatch, NULL);
 HOST_CASE(ldso_units, dyn_file_range_requires_readable_covering_load, NULL, dyn_file_range_requires_readable_covering_load, NULL);
 HOST_CASE(ldso_units, plan_rx_no_memset_no_anon, NULL, plan_rx_no_memset_no_anon, NULL);
+
+/* ── DYNLINK-M3 runtime unit tests ─────────────────────────────── */
+
+static void m3_reset_runtime(void)
+{
+    ldso_tables_release();
+    g_runtime_active = true;
+    g_global_order_len = 0;
+    g_init_order_len = 0;
+    g_local_scope = NULL;
+    g_local_scope_len = 0;
+    g_cxa_finalize_fn = NULL;
+    g_test_open_hook = NULL;
+    g_test_fstat_hook = NULL;
+    assert_true(dso_table_ensure(16));
+    g_ndso = 1;
+    lds_zero(&g_dso[0], sizeof(g_dso[0]));
+    g_dso[0].active = true;
+    g_dso[0].pinned = true;
+    g_dso[0].global = true;
+    g_dso[0].gen = 1;
+    strncpy(g_dso[0].path, "main", sizeof(g_dso[0].path) - 1);
+    global_order_add(0);
+}
+
+/* Populate a synthetic DSO slot with a 1-symbol or 2-symbol SysV hash table
+ * backed by a caller-supplied 4 KiB buffer (bias = (uint64_t)(uintptr_t)buf). */
+static void m3_setup_sym_dso(uint32_t idx, uint8_t *buf, const char *name,
+                             const char *sym1, uint64_t val1, uint64_t sz1,
+                             const char *sym2, uint64_t val2, uint64_t sz2)
+{
+    memset(buf, 0, 4096);
+    const uint64_t sym_va  = 0x080;
+    const uint64_t str_va  = 0x200;
+    const uint64_t hash_va = 0x300;
+
+    char *str = (char *)(buf + str_va);
+    size_t off1 = 1;
+    size_t l1 = strlen(sym1);
+    memcpy(str + off1, sym1, l1 + 1);
+    size_t off2 = off1 + l1 + 1;
+    size_t nsyms = 2;
+    if (sym2) {
+        size_t l2 = strlen(sym2);
+        memcpy(str + off2, sym2, l2 + 1);
+        nsyms = 3;
+    }
+
+    elf64_sym_t *syms = (elf64_sym_t *)(buf + sym_va);
+    syms[1].st_name  = (uint32_t)off1;
+    syms[1].st_info  = (uint8_t)((STB_GLOBAL << 4) | 2U);
+    syms[1].st_shndx = 1;
+    syms[1].st_value = val1;
+    syms[1].st_size  = sz1;
+    if (sym2) {
+        syms[2].st_name  = (uint32_t)off2;
+        syms[2].st_info  = (uint8_t)((STB_GLOBAL << 4) | 2U);
+        syms[2].st_shndx = 1;
+        syms[2].st_value = val2;
+        syms[2].st_size  = sz2;
+    }
+
+    /* Minimal SysV hash: 1 bucket, chain 0 -> 1 (-> 2) -> 0 */
+    uint32_t *ht = (uint32_t *)(buf + hash_va);
+    ht[0] = 1;
+    ht[1] = (uint32_t)nsyms;
+    ht[2] = 1;           /* bucket[0] = 1 */
+    ht[3 + 0] = 0;       /* chain[0] */
+    ht[3 + 1] = sym2 ? 2U : 0U;
+    if (sym2)
+        ht[3 + 2] = 0;
+
+    dso_img_t *d = &g_dso[idx];
+    d->bias = (uint64_t)(uintptr_t)buf;
+    d->symtab_raw = sym_va;
+    d->strtab_raw = str_va;
+    d->strsz = 0x100;
+    d->hash_raw = hash_va;
+    d->nbucket = 1;
+    d->nchain = (uint32_t)nsyms;
+    d->nsyms = nsyms;
+    d->active = true;
+    d->gen = d->gen ? d->gen : 1U;
+    strncpy(d->path, name, sizeof(d->path) - 1);
+    strncpy(d->soname, name, sizeof(d->soname) - 1);
+    d->nsegs = 1;
+    d->segs[0].vbase = d->bias;
+    d->segs[0].len = 4096;
+    d->segs[0].prot = PROT_READ | PROT_EXEC;
+}
+
+TEST_FUNC(ldso_m3_handle_generation_and_stale)
+{
+    m3_reset_runtime();
+    uint32_t s1 = 0;
+    assert_true(dso_alloc_slot(&s1));
+    assert_eq(1U, s1);
+    g_dso[s1].active = true;
+    uint32_t gen1 = g_dso[s1].gen;
+
+    void *h1 = dso_make_handle(s1);
+    assert_true(h1 != NULL && h1 != LDSO_RTLD_NEXT);
+
+    uint32_t out = 99;
+    assert_true(dso_decode_handle(h1, &out));
+    assert_eq(s1, out);
+
+    /* Reject NULL, RTLD_NEXT, bogus high bits, inactive slot */
+    assert_false(dso_decode_handle(NULL, &out));
+    assert_false(dso_decode_handle(LDSO_RTLD_NEXT, &out));
+    assert_false(dso_decode_handle((void *)0x1234ULL, &out));
+
+    g_dso[s1].active = false;
+    assert_false(dso_decode_handle(h1, &out));
+
+    /* Reallocating the same slot must bump generation and keep h1 stale */
+    uint32_t s2 = 0;
+    assert_true(dso_alloc_slot(&s2));
+    assert_eq(s1, s2);
+    g_dso[s2].active = true;
+    assert_true(g_dso[s2].gen != gen1);
+    assert_false(dso_decode_handle(h1, &out));
+
+    void *h2 = dso_make_handle(s2);
+    assert_true(h2 != h1);
+    assert_true(dso_decode_handle(h2, &out));
+    assert_eq(s2, out);
+
+    ldso_tables_release();
+    g_runtime_active = false;
+}
+
+TEST_FUNC(ldso_m3_scope_local_global_and_noload_promote)
+{
+    m3_reset_runtime();
+    static uint8_t buf_g[4096], buf_l[4096], buf_d[4096];
+
+    uint32_t ig = 0, il = 0, id = 0;
+    assert_true(dso_alloc_slot(&ig));
+    assert_true(dso_alloc_slot(&il));
+    assert_true(dso_alloc_slot(&id));
+
+    m3_setup_sym_dso(ig, buf_g, "libg.so", "sym_g", 0x500, 16, NULL, 0, 0);
+    m3_setup_sym_dso(il, buf_l, "libl.so", "sym_l", 0x600, 16, NULL, 0, 0);
+    m3_setup_sym_dso(id, buf_d, "libd.so", "sym_d", 0x700, 16, NULL, 0, 0);
+
+    global_order_add(ig);
+    g_dso[il].open_count = 1;
+    dso_add_dep(il, id);
+
+    char err[128];
+    /* RTLD_DEFAULT sees libg, NOT local libl or its dep libd */
+    void *p = ldso_dlsym_impl(LDSO_RTLD_DEFAULT, "sym_g", NULL, err, sizeof(err));
+    assert_eq((uintptr_t)(buf_g + 0x500), (uintptr_t)p);
+    assert_true(ldso_dlsym_impl(LDSO_RTLD_DEFAULT, "sym_l", NULL, err, sizeof(err)) == NULL);
+    assert_true(ldso_dlsym_impl(LDSO_RTLD_DEFAULT, "sym_d", NULL, err, sizeof(err)) == NULL);
+
+    /* Explicit handle to libl sees both sym_l and transitive dep sym_d */
+    void *hl = dso_make_handle(il);
+    assert_eq((uintptr_t)(buf_l + 0x600),
+              (uintptr_t)ldso_dlsym_impl(hl, "sym_l", NULL, err, sizeof(err)));
+    assert_eq((uintptr_t)(buf_d + 0x700),
+              (uintptr_t)ldso_dlsym_impl(hl, "sym_d", NULL, err, sizeof(err)));
+
+    /* RTLD_NOLOAD | RTLD_GLOBAL promotes libl AND its dep libd into global scope */
+    void *hp = ldso_dlopen_impl("libl.so", LDSO_RTLD_NOLOAD | LDSO_RTLD_GLOBAL,
+                                NULL, err, sizeof(err));
+    assert_eq((uintptr_t)hl, (uintptr_t)hp);
+    assert_eq(2U, g_dso[il].open_count);
+    assert_eq((uintptr_t)(buf_l + 0x600),
+              (uintptr_t)ldso_dlsym_impl(LDSO_RTLD_DEFAULT, "sym_l", NULL, err, sizeof(err)));
+    assert_eq((uintptr_t)(buf_d + 0x700),
+              (uintptr_t)ldso_dlsym_impl(LDSO_RTLD_DEFAULT, "sym_d", NULL, err, sizeof(err)));
+
+    ldso_tables_release();
+    g_runtime_active = false;
+}
+
+TEST_FUNC(ldso_m3_dlsym_rtld_next_global_and_local_caller)
+{
+    m3_reset_runtime();
+    static uint8_t buf_m[4096], buf_1[4096], buf_2[4096], buf_loc[4096];
+
+    m3_setup_sym_dso(0, buf_m, "main", "target_fn", 0x400, 16, NULL, 0, 0);
+    g_dso[0].pinned = true;
+
+    uint32_t i1 = 0, i2 = 0, iloc = 0;
+    assert_true(dso_alloc_slot(&i1));
+    assert_true(dso_alloc_slot(&i2));
+    assert_true(dso_alloc_slot(&iloc));
+
+    m3_setup_sym_dso(i1, buf_1, "lib1.so", "target_fn", 0x410, 16, NULL, 0, 0);
+    m3_setup_sym_dso(i2, buf_2, "lib2.so", "target_fn", 0x420, 16, NULL, 0, 0);
+    m3_setup_sym_dso(iloc, buf_loc, "libloc.so", "target_fn", 0x430, 16, NULL, 0, 0);
+    global_order_add(i1);
+    global_order_add(i2);
+    /* libloc is RTLD_LOCAL and depends on lib2 */
+    dso_add_dep(iloc, i2);
+
+    char err[128];
+    /* Caller in main -> lib1 */
+    void *p = ldso_dlsym_impl(LDSO_RTLD_NEXT, "target_fn", buf_m + 0x10, err, sizeof(err));
+    assert_eq((uintptr_t)(buf_1 + 0x410), (uintptr_t)p);
+    /* Caller in lib1 -> lib2 */
+    p = ldso_dlsym_impl(LDSO_RTLD_NEXT, "target_fn", buf_1 + 0x10, err, sizeof(err));
+    assert_eq((uintptr_t)(buf_2 + 0x420), (uintptr_t)p);
+    /* Caller in lib2 (last in global order) -> NULL */
+    p = ldso_dlsym_impl(LDSO_RTLD_NEXT, "target_fn", buf_2 + 0x10, err, sizeof(err));
+    assert_true(p == NULL);
+    /* Caller in RTLD_LOCAL libloc -> finds its dep lib2 first */
+    p = ldso_dlsym_impl(LDSO_RTLD_NEXT, "target_fn", buf_loc + 0x10, err, sizeof(err));
+    assert_eq((uintptr_t)(buf_2 + 0x420), (uintptr_t)p);
+
+    ldso_tables_release();
+    g_runtime_active = false;
+}
+
+TEST_FUNC(ldso_m3_dlclose_reachability_diamond_cycle_nodelete)
+{
+    m3_reset_runtime();
+    char err[128];
+
+    /* 1. Diamond: A -> D, B -> D. Allocate heap segments so ASan verifies free. */
+    uint32_t ia = 0, ib = 0, id = 0;
+    assert_true(dso_alloc_slot(&ia));
+    assert_true(dso_alloc_slot(&ib));
+    assert_true(dso_alloc_slot(&id));
+    uint32_t ds[3] = { ia, ib, id };
+    for (int k = 0; k < 3; k++) {
+        uint8_t *seg = (uint8_t *)calloc(1, 4096);
+        assert_true(seg != NULL);
+        g_dso[ds[k]].active = true;
+        g_dso[ds[k]].nsegs = 1;
+        g_dso[ds[k]].segs[0].vbase = (uint64_t)(uintptr_t)seg;
+        g_dso[ds[k]].segs[0].len = 4096;
+        g_dso[ds[k]].segs[0].prot = PROT_READ;
+    }
+    g_dso[ia].open_count = 1;
+    g_dso[ib].open_count = 1;
+    dso_add_dep(ia, id);
+    dso_add_dep(ib, id);
+    g_init_order[g_init_order_len++] = (uint16_t)id;
+    g_init_order[g_init_order_len++] = (uint16_t)ia;
+    g_init_order[g_init_order_len++] = (uint16_t)ib;
+
+    void *ha = dso_make_handle(ia);
+    void *hb = dso_make_handle(ib);
+
+    assert_eq(0, ldso_dlclose_impl(ha, err, sizeof(err)));
+    assert_false(g_dso[ia].active);
+    assert_true(g_dso[ib].active);
+    assert_true(g_dso[id].active); /* still reachable from B */
+
+    /* Closing A again must fail (stale handle) */
+    assert_eq(-1, ldso_dlclose_impl(ha, err, sizeof(err)));
+
+    assert_eq(0, ldso_dlclose_impl(hb, err, sizeof(err)));
+    assert_false(g_dso[ib].active);
+    assert_false(g_dso[id].active); /* now unreachable and unloaded */
+
+    /* 2. Cycle: X <-> Y, only X opened -> closing X unloads both */
+    uint32_t ix = 0, iy = 0;
+    assert_true(dso_alloc_slot(&ix));
+    assert_true(dso_alloc_slot(&iy));
+    g_dso[ix].active = true;
+    g_dso[iy].active = true;
+    g_dso[ix].open_count = 1;
+    dso_add_dep(ix, iy);
+    dso_add_dep(iy, ix);
+    void *hx = dso_make_handle(ix);
+    assert_eq(0, ldso_dlclose_impl(hx, err, sizeof(err)));
+    assert_false(g_dso[ix].active);
+    assert_false(g_dso[iy].active);
+
+    /* 3. RTLD_NODELETE (pinned): open_count drops to 0, stays active */
+    uint32_t ip = 0;
+    assert_true(dso_alloc_slot(&ip));
+    g_dso[ip].active = true;
+    g_dso[ip].pinned = true;
+    g_dso[ip].open_count = 1;
+    void *hp = dso_make_handle(ip);
+    assert_eq(0, ldso_dlclose_impl(hp, err, sizeof(err)));
+    assert_true(g_dso[ip].active);
+    assert_eq(0U, g_dso[ip].open_count);
+    assert_eq(-1, ldso_dlclose_impl(hp, err, sizeof(err)));
+
+    ldso_tables_release();
+    g_runtime_active = false;
+}
+
+TEST_FUNC(ldso_m3_dladdr_nearest_symbol_and_miss)
+{
+    m3_reset_runtime();
+    static uint8_t buf[4096];
+    uint32_t idx = 0;
+    assert_true(dso_alloc_slot(&idx));
+    m3_setup_sym_dso(idx, buf, "/lib/libaddr.so",
+                     "fn_alpha", 0x500, 0x40,
+                     "fn_beta",  0x600, 0x20);
+
+    ldso_dl_info_t info;
+    assert_eq(1, ldso_dladdr_impl(buf + 0x518, &info));
+    assert_true(strcmp(info.dli_fname, "/lib/libaddr.so") == 0);
+    assert_eq((uintptr_t)buf, (uintptr_t)info.dli_fbase);
+    assert_true(info.dli_sname != NULL && strcmp(info.dli_sname, "fn_alpha") == 0);
+    assert_eq((uintptr_t)(buf + 0x500), (uintptr_t)info.dli_saddr);
+
+    assert_eq(1, ldso_dladdr_impl(buf + 0x604, &info));
+    assert_true(info.dli_sname != NULL && strcmp(info.dli_sname, "fn_beta") == 0);
+    assert_eq((uintptr_t)(buf + 0x600), (uintptr_t)info.dli_saddr);
+
+    /* Address inside segment but past fn_alpha's st_size -> dli_sname == NULL */
+    assert_eq(1, ldso_dladdr_impl(buf + 0x580, &info));
+    assert_true(strcmp(info.dli_fname, "/lib/libaddr.so") == 0);
+    assert_true(info.dli_sname == NULL);
+    assert_true(info.dli_saddr == NULL);
+
+    /* Address outside all DSO segments -> returns 0 */
+    assert_eq(0, ldso_dladdr_impl((const void *)0x12345678ULL, &info));
+
+    ldso_tables_release();
+    g_runtime_active = false;
+}
+
+static long m3_always_enoent_open(const char *path)
+{
+    (void)path;
+    return -1;
+}
+
+TEST_FUNC(ldso_m3_dlopen_errors_and_invalid_flags)
+{
+    m3_reset_runtime();
+    g_test_open_hook = m3_always_enoent_open;
+    char err[128];
+
+    /* Unknown flag bits rejected */
+    err[0] = '\0';
+    assert_true(ldso_dlopen_impl("libx.so", 0x8000, NULL, err, sizeof(err)) == NULL);
+    assert_true(err[0] != '\0');
+
+    /* Missing RTLD_LAZY / RTLD_NOW without RTLD_NOLOAD rejected */
+    err[0] = '\0';
+    assert_true(ldso_dlopen_impl("libx.so", LDSO_RTLD_GLOBAL, NULL, err, sizeof(err)) == NULL);
+    assert_true(err[0] != '\0');
+
+    /* RTLD_NOLOAD on unloaded library returns NULL without setting error */
+    err[0] = '\0';
+    assert_true(ldso_dlopen_impl("libnope.so", LDSO_RTLD_NOLOAD, NULL, err, sizeof(err)) == NULL);
+    assert_true(err[0] == '\0');
+
+    /* Missing file returns NULL and leaves no active slot leaked */
+    err[0] = '\0';
+    assert_true(ldso_dlopen_impl("libmissing.so", LDSO_RTLD_NOW, NULL, err, sizeof(err)) == NULL);
+    assert_true(err[0] != '\0');
+    for (uint32_t i = 1; i < g_ndso; i++)
+        assert_false(g_dso[i].active);
+
+    /* dlopen(NULL, RTLD_NOW) returns main handle and increments open_count */
+    void *hm = ldso_dlopen_impl(NULL, LDSO_RTLD_NOW, NULL, err, sizeof(err));
+    assert_true(hm != NULL);
+    assert_eq(1U, g_dso[0].open_count);
+    assert_eq(0, ldso_dlclose_impl(hm, err, sizeof(err)));
+    assert_eq(0U, g_dso[0].open_count);
+
+    ldso_tables_release();
+    g_runtime_active = false;
+}
+
 HOST_CASE(ldso_units, plan_bss_same_page_no_anon, NULL, plan_bss_same_page_no_anon, NULL);
 HOST_CASE(ldso_units, plan_bss_cross_page_anon_tail, NULL, plan_bss_cross_page_anon_tail, NULL);
 HOST_CASE(ldso_units, plan_pure_bss_all_anon, NULL, plan_pure_bss_all_anon, NULL);
@@ -897,5 +1266,12 @@ HOST_CASE(ldso_units, ldso_dynamic_table_growth_past_8_and_cap, NULL, ldso_dynam
 
 HOST_CASE(ldso_units, ldso_m2_relro_extract_and_window, NULL, ldso_m2_relro_extract_and_window, NULL);
 HOST_CASE(ldso_units, ldso_m2_diamond_dfs_init_order, NULL, ldso_m2_diamond_dfs_init_order, NULL);
+
+HOST_CASE(ldso_units, ldso_m3_handle_generation_and_stale, NULL, ldso_m3_handle_generation_and_stale, NULL);
+HOST_CASE(ldso_units, ldso_m3_scope_local_global_and_noload_promote, NULL, ldso_m3_scope_local_global_and_noload_promote, NULL);
+HOST_CASE(ldso_units, ldso_m3_dlsym_rtld_next_global_and_local_caller, NULL, ldso_m3_dlsym_rtld_next_global_and_local_caller, NULL);
+HOST_CASE(ldso_units, ldso_m3_dlclose_reachability_diamond_cycle_nodelete, NULL, ldso_m3_dlclose_reachability_diamond_cycle_nodelete, NULL);
+HOST_CASE(ldso_units, ldso_m3_dladdr_nearest_symbol_and_miss, NULL, ldso_m3_dladdr_nearest_symbol_and_miss, NULL);
+HOST_CASE(ldso_units, ldso_m3_dlopen_errors_and_invalid_flags, NULL, ldso_m3_dlopen_errors_and_invalid_flags, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
