@@ -15,7 +15,8 @@
     "BSD-2-Clause",
     "BSD-3-Clause",
     "MPL-2.0",
-    "curl"
+    "curl",
+    "Zlib"
   ],
   "trust_config": "config/ospkg/trust.json",
   "repository_config": "config/ospkg/repo.conf",
