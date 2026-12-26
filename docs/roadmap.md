@@ -18,7 +18,7 @@
 | **P5** | ABI 扩展 / 兼容性 | 7 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（curl）** | [curl 移植](#curl-移植) | 5 | `CURL-2`–`CURL-6`（`CURL-1` 已闭环），双架构 HTTP/HTTPS 客户端 |
 | **专题（动态链接）** | [动态链接器演进](#动态链接器演进dynlink-m1--m4) | 4 | `DYNLINK-M1`–`M4`，双架构现代动态链接能力（搜索路径/`DT_GNU_HASH`/构造析构/`dlopen`/共享库 TLS） |
-| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 6 | `os01_pledge` v1 待完整 QEMU 闭环 + 5 项新增架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议**；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
+| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 5 | 5 项架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议**；`OSREF-0` 已闭环；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（工作台与窗口协议演进，`OSREF-2`）**；其余方向按需承接，原有 P2–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
 
@@ -127,13 +127,12 @@
 
 ## 其他 OS 设计借鉴
 
-围绕 OS01「可验证双架构参考内核 + 垂直整合极简图形工作台」的双主线定位，筛选出 6 项**实现体量可控、正交性强、非重型 Linux 兼容负担**的外部 OS 设计纳入后续路线图。**执行原则**：每项均按垂直切片独立完成「设计方案（Spec/Plan）→ 核心实现 → 自动化验收（`hosttests` / `KERNEL_LOCKDEP=1` / 双架构 QEMU E2E）」闭环后再合入 `master`。
+围绕 OS01「可验证双架构参考内核 + 垂直整合极简图形工作台」的双主线定位，筛选出 5 项**实现体量可控、正交性强、非重型 Linux 兼容负担**的外部 OS 设计纳入后续路线图。**执行原则**：每项均按垂直切片独立完成「设计方案（Spec/Plan）→ 核心实现 → 自动化验收（`hosttests` / `KERNEL_LOCKDEP=1` / 双架构 QEMU E2E）」闭环后再合入 `master`。
 
-**下一阶段重点**：优先推进 **方向 2（`OSREF-2`：工作台与窗口协议演进）**；其余方向（`OSREF-0` 完整镜像 QEMU 闭环、`OSREF-1` / `OSREF-3` / `OSREF-5` / `OSREF-6`）作为后续排期按需承接。
+**下一阶段重点**：优先推进 **方向 2（`OSREF-2`：工作台与窗口协议演进）**；其余方向（`OSREF-1` / `OSREF-3` / `OSREF-5` / `OSREF-6`）作为后续排期按需承接。
 
 | 编号 | 建议优先级 | 方向与首版垂直切片范围 | 独立验收标准 | 设计来源 |
 |------|-----------|----------------------|--------------|----------|
-| **OSREF-0** | P1（v1 已实现） | **让用户程序主动收紧系统调用权限（`os01_pledge` v1）**。已落地 `SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级 `thread_group_t` 共享与 `fork`/`exec` 继承，以及原生/Linux 兼容入口共用的 `syscall_dispatch()` 策略门禁。 | 8 组宿主测试（含 `test_pledge`）及双架构内核/UEFI/`systest` 构建与 catalog 校验已通过；`user/systest` 已接入双架构 `pledge_path_open` 与 x86_64 `pledge_linux_abi_compat`，待宿主环境完成完整镜像 QEMU E2E 闭环验证。详见 [设计方案](superpowers/specs/2026-12-22-syscall-pledge-design.md)。 | OpenBSD [pledge(2)](https://man.openbsd.org/pledge.2) |
 | **OSREF-2** | **P1（② 已完成；①/③ 待实施）** | **窗口系统与工作台协议演进（`wm_proto` 轻量 IDL + `layer-shell` 分层 + 虚拟控制接口）**。① 引入极简声明式 `.ipc` IDL 脚本自动生成 `wm_proto` 编解码与边界校验，统一本地 `AF_UNIX` 与远程 TCP 通道（待实施）；② 在 `wm_proto` 中新增 `layer`（`BACKGROUND`/`NORMAL`/`TOP`/`OVERLAY`）与 `exclusive_zone` 属性，将内置壁纸 `wm_wallpaper` 拆为独立客户端并支持状态栏/弹窗（**已完成**）；③ 暴露工作台虚拟控制节点（如 `/proc/wm/` 或 `/dev/clipboard`），支持从 `ash`/`dte` 直接脚本化控制缩放与剪贴板（待实施）。 | 轻量 IDL 生成产物纳入构建与一致性检查；`hosttests` 覆盖协议越界/畸形包与分层布局裁剪；双架构 QEMU WM E2E 验证独立壁纸客户端、焦点层叠、远程 `wm-viewer` 兼容及 shell 控制节点读写全绿。 | Wayland `wlr-layer-shell` · Plan 9 `rio` (`/dev/wsys`) · SerenityOS `LibIPC` |
 | **OSREF-1** | P2（方向 1） | **目录级路径沙箱（`unveil`）与可选能力模式（Capsicum）**。在 `os01_pledge` v1 基础上新增进程级定长路径白名单前缀表（`r/w/x/c` 掩码），在 VFS `namei` 解析入口强制校验并支持单调锁死；评估基于目录 fd 的相对 `openat` 防 `..` 逃逸模式，首批接入 `dropbear`/`ospkg`/`wm` 缩窄权限边界。 | `hosttests` 与双架构 `systest` 覆盖白名单收紧、符号链接/`..` 逃逸拦截、子进程继承与越权 `-EACCES`/`-ENOENT` 行为；接入首个守护进程并过双架构 QEMU E2E。 | OpenBSD [unveil(2)](https://man.openbsd.org/unveil.2) · FreeBSD Capsicum |
 | **OSREF-3** | P2（方向 3） | **面向物理介质与热拔插的 `ext2` 崩溃一致性深化**。在已闭环的 `VER-2`（`crash_disk` + `ext2_write_barrier`）之上，扩展可编程写乱序（reordering）与未卸载热拔盘组合断电注入，并按需补齐极简元数据写序加固（类 Soft Updates 依赖序或轻量独立 redo-log 环），进一步降低物理机直接断电与热拔 U 盘的元数据损坏风险。 | 扩展 `test_ext2_crash_consistency` 覆盖写乱序 + 热拔组合断电切片并通过 `ext2_fsck_checker` 与离线 `e2fsck -fn` 零错误；双架构 QEMU `USBHP-5` 意外拔盘重挂回归全绿。 | CrashMonkey / Alice / FSCQ · BSD Soft Updates |
@@ -141,7 +140,7 @@
 | **OSREF-6** | P2（方向 6） | **UEFI A/B 双槽原子更新与启动失败自动回滚**。在 `boot/uefi` 与 ESP 分区引入轻量 `bootstate`（`active_slot`/`pending_slot`/`boot_tries`），`ospkg` 更新内核或系统基础包时写入非活动槽位并置尝试计数；用户态 `init` 启动至健康点后写入 `boot_ok` 提交，若早期崩溃则下次上电自动回滚旧槽位，提升 RPi5 与 x86_64 实机迭代效率。 | `hosttests` 覆盖状态机切换、尝试计数耗尽回滚与坏配置容错；双架构 QEMU 模拟坏内核槽位自动回滚到可用槽位 E2E 通过，并在物理机验证远程更新与回滚闭环。 | Android A/B Boot Slots · OSTree |
 
 **推进与范围约束**：
-- **优先级节奏**：下一阶段重点推进 `OSREF-2`（先落 `.ipc` 轻量 IDL 与 `layer-shell` 拆分，再暴露虚拟控制接口）；随后结合实机调优需求推进 `OSREF-6` / `OSREF-5`，以及安全/存储深化项 `OSREF-1` / `OSREF-3` 与 `OSREF-0` 完整镜像 QEMU 闭环。
+- **优先级节奏**：下一阶段重点推进 `OSREF-2`（先落 `.ipc` 轻量 IDL 与 `layer-shell` 拆分，再暴露虚拟控制接口）；随后结合实机调优需求推进 `OSREF-6` / `OSREF-5`，以及安全/存储深化项 `OSREF-1` / `OSREF-3`。
 - **明确不引入项**：不照搬 Linux 重型设备/控制面抽象（完整 `kobject/sysfs`、`cgroups`/`namespaces`、`io_uring`）、不盲目扩张完整 POSIX/glibc/Wayland 兼容层、不做将 `bcache`/`ext2`/TCP 全部拆至用户态的极端微内核重构。
 
 ---
@@ -163,7 +162,7 @@
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
-## 近期闭环索引（2026-12-22 ~ 2026-12-25）
+## 近期闭环索引（2026-12-22 ~ 2026-12-26）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
@@ -174,7 +173,7 @@
 | **`OSREF-4`：UDM 设备托管资源（`devres`）与宿主机驱动沙箱 Phase 1–4 全量闭环**（`kernel/device/devres.c` LIFO 托管资源核心与 `udm_sandbox` 宿主沙箱；Phase 2 `devm_quarantine_retain_*` 隔离保留、`devm_mmio_map` 与 PCI 托管 IRQ/MMIO 接口；Phase 3 `pvpanic`/`ahci`/`e1000`/`virtio_pci`+`virtio_net_pci` 全量迁移；Phase 4 `virtio_blk`/`xhci_platform`/`rp1_xhci`/`q8b_xhci`/`rp1_eth`/`q8b_sdhci`/`q8b_fan`/`xhci_hid` 迁移，达成 UDM 驱动 `devres` 全覆盖；15 组宿主测试、`HOST_SANITIZE=1` 与双架构 QEMU E2E 全绿） | 12-24 ~ 12-25 | [changelog](changelog.md#2026-12-25) |
 | **ACPI uACPI 7.0.0 AML-1–4 集成闭环**（引入 `thirdpart/uacpi` 子模块；双架构 OSL、`ksem_t`/`ksleep_ms`、CPU0 绑定 `acpi_wq`、独立 VA 映射与 PCI 8/16-bit RMW；AArch64 UEFI 透传 `FACP`/`DSDT`/`SSDT` 并启用 `HW_REDUCED_ACPI`；x86_64 `_PRT` 路由、`_S5` 关机与 FADT 重启、`MAX_GSI=64` + `IRQF_SHARED` 共享 SCI、电源键固定事件与 GPE 终态；宿主/QEMU 双架构 E2E 与 Ryzen 7845HX 实机回归清单落地） | 12-24 ~ 12-25 | [changelog](changelog.md#2026-12-25) · [acpi-aml-hw-regression](driver/acpi-aml-hw-regression.md) |
 | **USB 热插拔完整支持（`USBHP-1`–`USBHP-5`）闭环**（控制器级事件队列与 `/dev/usb` 安全生命周期；HID 键鼠重连与多级 Hub 拓扑；MSC U 盘运行期安全热插拔；xHCI 中断驱动化与轮询回退；`SYS_mount`/`SYS_umount2` 动态挂载与 RPi5 实机回归归档） | 12-23 ~ 12-24 | [changelog](changelog.md#2026-12-23) · [usb-hotplug-hw-regression](driver/usb-hotplug-hw-regression.md) |
-| **`OSREF-0`：`os01_pledge` v1 实现**（`SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级共享与 fork/exec 继承、原生与 Linux 兼容入口共用策略门禁；8 组宿主测试与双架构 `systest` 已通过，待完整镜像 QEMU E2E 闭环） | 12-23 | [changelog](changelog.md#2026-12-23) · [pledge spec](superpowers/specs/2026-12-22-syscall-pledge-design.md) |
+| **`OSREF-0`：`os01_pledge` v1 实现**（`SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级共享与 fork/exec 继承、原生与 Linux 兼容入口共用策略门禁；8 组宿主测试、x86_64 `systest` total=184 passed=183 failed=0 skipped=1（含 `pledge_path_open` 与 `pledge_linux_abi_compat`）与 aarch64 `systest` total=162 passed=161 failed=0 skipped=1（含 `pledge_path_open`）的完整镜像 QEMU E2E 全绿） | 12-23 ~ 12-26 | [changelog](changelog.md#2026-12-26) · [pledge spec](superpowers/specs/2026-12-22-syscall-pledge-design.md) |
 | **测试框架 Schema v2 全量迁移与防漂移门禁收口（TEST-3，已闭环）**：完成 M1–M10 全量迁移：全量 QEMU runner 切至 `MachineSession` 与 `RunReport(schema_version=2)`（M1–M5）；`user/systest`（188 用例 `.systest_cases`）、`kernel/selftest`（`.ktest_cases`）与 `hosttests/cases/test_*.c`（222 文件 `HOST_CASE`）三层自注册收口（M6–M8）；`scan_tests.py` 场景反向派生与 670/670 目录条目全量绑定 581 条 schema-v2 场景（0 空 `scenarios`、0 缺失 `distinct_risk`，M9）；`assertion_policy_audit.py` 与 `scan_tests.py` 启用 fail-closed 防漂移门禁并退役旧注册路径（M10） | 12-25 | [testing-policy](testing/testing-policy.md#93-schema-v2-全量迁移与防漂移门禁test-3已闭环) |
 | **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件、`audit-test-overlap`（581 场景 0 缺失 `distinct_risk`）与 670/670 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口（当前 `hosttests/mk` 9,267 行）、终态全量回归 | 12-25 | [testing-policy](testing/testing-policy.md) |
 | **`CURL-1`：IPv4 非阻塞 TCP connect 与 `getsockopt(SOL_SOCKET, SO_ERROR)`**（`a719eb35`：`socket_t.so_error` + `NETCONN_EVT_ERROR` 映射 `ECONNREFUSED`、重复 connect 守卫、一次性 `SO_ERROR`；`user/nettest.c` `tcp_nonblock` 探针覆盖成功/拒绝/超时，双架构网络 E2E 门禁） | 12-23 | [changelog](changelog.md#2026-12-23) |

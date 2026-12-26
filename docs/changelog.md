@@ -1,7 +1,14 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-25）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-26）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-26
+
+- test(osref-0): **`OSREF-0` 完整镜像 QEMU E2E 闭环**：
+  - x86_64：`make OS01_SYSTEST=1 test-syscall` → `PASS: all 183 syscall tests passed`，`[TEST] END suite=systest total=184 passed=183 failed=0 skipped=1`；`pledge_path_open` 与 `pledge_linux_abi_compat` 均报告 `status=pass`。
+  - aarch64：`make PROFILE=aarch64-clang test-aarch64 MODE=systest` → `PASS: aarch64 systest cpus=1 total=162 passed=161 failed=0 skipped=1`；`pledge_path_open` 报告 `status=pass`。
+  - 文档收口：`docs/roadmap.md` 移除 OSREF-0 未完成项（其他 OS 设计借鉴未完成项 6→5），并更新近期闭环索引。
 
 ## 2026-12-25
 
@@ -53,7 +60,7 @@
   - `socket_t` 增加 `so_error`，`socket_netconn_cb()` 在 `NETCONN_EVT_ERROR` 捕获 `netconn_err()`（连接中 `ERR_RST` 映射 `ECONNREFUSED`），`do_connect()` 守卫重复调用（`EISCONN`/`EALREADY`）并保留 `-EINPROGRESS` 回调状态；`getsockopt(SOL_SOCKET, SO_ERROR)` 一次性读取并清零。
   - `fd_poll_socket()` 在 `POLLERR|POLLHUP` 已置位时不再注册多余 poll waiter；`user/nettest.c` 新增 `tcp_nonblock` 探针覆盖连接成功、拒绝与超时，双架构网络 E2E 门禁（x86_64 `run_test.py`、aarch64 `aarch64_network_e2e.py`）通过；`test_socket_net_readiness` 新增宿主用例。
 
-- feat(kernel,uapi,libc): **`OSREF-0`：`os01_pledge` v1 实现**（`docs/superpowers/specs/2026-12-22-syscall-pledge-design.md`）：新增 `SYS_pledge=100` ABI 与 `os01_pledge()` libc 封装，支持 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧；进程级 `thread_group_t` 共享、`fork`/`exec` 继承；原生与 Linux 兼容入口共用 `syscall_dispatch()` 策略门禁。8 组宿主测试（含 `test_pledge`）与双架构 `systest`（`pledge_path_open` + x86_64 `pledge_linux_abi_compat`）通过，待完整镜像 QEMU E2E 闭环。
+- feat(kernel,uapi,libc): **`OSREF-0`：`os01_pledge` v1 实现**（`docs/superpowers/specs/2026-12-22-syscall-pledge-design.md`）：新增 `SYS_pledge=100` ABI 与 `os01_pledge()` libc 封装，支持 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧；进程级 `thread_group_t` 共享、`fork`/`exec` 继承；原生与 Linux 兼容入口共用 `syscall_dispatch()` 策略门禁。8 组宿主测试（含 `test_pledge`）与双架构 `systest`（`pledge_path_open` + x86_64 `pledge_linux_abi_compat`）通过；完整镜像 QEMU E2E 于 2026-12-26 闭环。
 
 - feat(usb,devfs,block,fs,user): **`USBHP-1`–`USBHP-5` USB 热插拔完整支持闭环**（`docs/superpowers/specs/2026-12-23-usbhp*-*.md`、`docs/superpowers/plans/2026-12-23-usbhp*.md`）：
   - **USBHP-1**：从 `xhci_hid.c` 抽离统一热插拔 kthread，`xhci.c` 消费 `PORT_STATUS_EVT` 入有界去抖队列并补齐 Slot/EP 回收；`devfs` 新增安全注销路径（已打开句柄返回 `-ENODEV`），`usb_devfs` 改为引用计数动态增删 `/dev/usb/...`；覆盖 `hosttests`/`KERNEL_LOCKDEP=1`/双架构 QMP E2E。
