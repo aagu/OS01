@@ -757,6 +757,31 @@ TEST_FUNC(test_platform_batch_empty_pending_present_full)
     gui_platform_destroy(p);
 }
 
+TEST_FUNC(test_onscreen_excludes_windowed_and_offscreen)
+{
+    gui_test_reset();
+    gui_platform_t *p = gui_platform_create(NULL);
+    assert_not_null(p);
+
+    gui_config_t win_cfg = {
+        .mode = GUI_MODE_WINDOWED,
+        .width = 320,
+        .height = 240,
+        .wm_socket_path = "/tmp/should_not_be_touched.sock",
+    };
+    errno = 0;
+    assert_null(gui_platform_create(&win_cfg));
+    assert_eq(EBUSY, errno);
+    assert_eq(0, g_gui_test_counts.close);
+    assert_eq(0, g_gui_test_counts.open);
+
+    gui_config_t off_cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 64, .height = 48 };
+    errno = 0;
+    assert_null(gui_platform_create(&off_cfg));
+    assert_eq(EBUSY, errno);
+    gui_platform_destroy(p);
+}
+
 HOST_CASE(gui_platform, test_platform_batch_retry_keeps_dirty, NULL, test_platform_batch_retry_keeps_dirty, NULL);
 HOST_CASE(gui_platform, test_platform_batch_overflow_falls_back_full, NULL, test_platform_batch_overflow_falls_back_full, NULL);
 HOST_CASE(gui_platform, test_platform_offscreen_no_dirty, NULL, test_platform_offscreen_no_dirty, NULL);
@@ -766,6 +791,7 @@ HOST_CASE(gui_platform, test_config_validation, NULL, test_config_validation, NU
 HOST_CASE(gui_platform, test_capacity_and_header, NULL, test_capacity_and_header, NULL);
 HOST_CASE(gui_platform, test_rollback_each_stage, NULL, test_rollback_each_stage, NULL);
 HOST_CASE(gui_platform, test_singleton_and_queries, NULL, test_singleton_and_queries, NULL);
+HOST_CASE(gui_platform, test_onscreen_excludes_windowed_and_offscreen, NULL, test_onscreen_excludes_windowed_and_offscreen, NULL);
 HOST_CASE(gui_platform, test_terminal_policy, NULL, test_terminal_policy, NULL);
 HOST_CASE(gui_platform, test_retry_end_time, NULL, test_retry_end_time, NULL);
 HOST_CASE(gui_platform, test_frame_submission, NULL, test_frame_submission, NULL);

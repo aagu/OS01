@@ -66,6 +66,11 @@ struct gui_platform {
     uint32_t      wm_pending_cfg_h;
     bool          wm_closed;
     int           wm_disconnect_errno;
+    bool          wm_role_v2;
+    bool          wm_error_seen;
+    uint32_t      wm_error_object_id;
+    uint32_t      wm_error_req_type;
+    uint32_t      wm_error_code;
 
     /* 屏幕模式关联设备 */
     gfx_handle_t *gfx;

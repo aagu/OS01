@@ -238,7 +238,7 @@ $(GUI_DESKTOP_DIR)/%.o: $(TESTS_DIR)/user/desktop/%.c
 # test_desktop_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 $(TEST_BLD)/test_desktop_suite.o: | $(GUI_HOST_UAPI_HEADERS)
 LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/desktop -DGUI_DESKTOP_SRC=\"$(TESTS_DIR)/user/desktop\"
-LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(GUI_INTEGRATION_DIR)/gui_test_runtime.o $(GUI_INTEGRATION_DIR)/platform.o $(GUI_WIDGET_DIR)/gui_native_fixture.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_INTEGRATION_DIR)/tick.o $(GUI_INTEGRATION_DIR)/gfx_client_policy.o $(GUI_THEME_OBJS) $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
+LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(MOCK_WM_MULTI_OBJ) $(GUI_INTEGRATION_DIR)/gui_test_runtime.o $(GUI_INTEGRATION_DIR)/platform.o $(GUI_WIDGET_DIR)/gui_native_fixture.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_INTEGRATION_DIR)/tick.o $(GUI_INTEGRATION_DIR)/gfx_client_policy.o $(GUI_THEME_OBJS) $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
 LINK_LDFLAGS_desktop-suite = $(GUI_INTEGRATION_WRAPS) -lpthread -lm -lrt
 
 .PHONY: test-gui-desktop-suite
@@ -495,12 +495,18 @@ test-gui-input-suite: $(TEST_BLD)/test_gui_input_suite.elf
 	    $<
 
 # GUI-5b: libgui GUI_MODE_WINDOWED + GUI_INPUT_WINDOWED over real libwm + mock WM server.
-$(GUI_HOST_DIR)/test_gui_windowed.o: $(TEST_CASES)/test_gui_windowed.c $(GUI_HOST_UAPI_HEADERS)
+MOCK_WM_MULTI_OBJ := $(GUI_HOST_DIR)/mock/mock_wm_multi.o
+$(MOCK_WM_MULTI_OBJ): $(TEST_MOCK)/mock_wm_multi.c $(TEST_MOCK)/mock_wm_multi.h $(GUI_HOST_UAPI_HEADERS)
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -D_GNU_SOURCE -MMD -MP -c $< -o $@
+
+$(GUI_HOST_DIR)/test_gui_windowed.o: $(TEST_CASES)/test_gui_windowed.c $(TEST_MOCK)/mock_wm_multi.h $(GUI_HOST_UAPI_HEADERS)
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -D_GNU_SOURCE -MMD -MP -c $< -o $@
 
 $(TEST_BLD)/test_gui_windowed.elf: \
 		$(GUI_HOST_DIR)/test_gui_windowed.o \
+		$(MOCK_WM_MULTI_OBJ) \
 		$(GUI_DETERMINISTIC_DIR)/platform.o \
 		$(GUI_WIDGET_UNIT_OBJS) \
 		$(GUI_THEME_OBJS) \
@@ -510,7 +516,7 @@ $(TEST_BLD)/test_gui_windowed.elf: \
 		$(GUI_NATIVE_CORE_OBJS) \
 		$(WM_HOST_OBJS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) -o $@ $^ -lpthread -lm -lrt
+	$(HOST_CC) -Wl,--wrap=clock_gettime -o $@ $^ -lpthread -lm -lrt
 
 .PHONY: test-gui-windowed
 test-gui-windowed: $(TEST_BLD)/test_gui_windowed.elf

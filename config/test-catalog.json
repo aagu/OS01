@@ -9093,6 +9093,7 @@
         "test_capacity_and_header",
         "test_rollback_each_stage",
         "test_singleton_and_queries",
+        "test_onscreen_excludes_windowed_and_offscreen",
         "test_terminal_policy",
         "test_retry_end_time",
         "test_frame_submission",
@@ -9237,7 +9238,9 @@
       "subcases": [
         "mode_validation_and_mismatch_rejected",
         "windowed_lifecycle_render_backpressure_resize_input_close",
-        "windowed_server_disconnect_returns_closed"
+        "windowed_server_disconnect_returns_closed",
+        "windowed_multi_platform_lifecycle",
+        "windowed_create_confirm_and_errors"
       ],
       "source": "hosttests/cases/test_gui_windowed.c",
       "subject": "hosttests/cases/test_gui_windowed.c",

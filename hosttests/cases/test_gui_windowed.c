@@ -30,7 +30,23 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
+
+#include "mock_wm_multi.h"
+
+extern int __real_clock_gettime(clockid_t clk_id, struct timespec *tp);
+static _Thread_local int g_inject_clock_fail_once = 0;
+
+int __wrap_clock_gettime(clockid_t clk_id, struct timespec *tp)
+{
+    if (g_inject_clock_fail_once) {
+        g_inject_clock_fail_once = 0;
+        errno = EIO;
+        return -1;
+    }
+    return __real_clock_gettime(clk_id, tp);
+}
 
 /* ── libgfx Stubs (Must NEVER be called in GUI_MODE_WINDOWED) ────────── */
 
@@ -834,8 +850,387 @@ static void windowed_server_disconnect_returns_closed(void) {
     assert_eq(g_gfx_stub_calls, 0);
 }
 
+static bool mock_wait_active_count(mock_wm_multi_t *mock, int expected, int timeout_ms)
+{
+    int waited = 0;
+    while (waited <= timeout_ms) {
+        if (mock_wm_multi_active_count(mock) == expected) return true;
+        usleep(5000);
+        waited += 5;
+    }
+    return mock_wm_multi_active_count(mock) == expected;
+}
+
+static gui_config_t make_mock_cfg(const mock_wm_multi_t *mock, const char *title,
+                                  uint32_t w, uint32_t h)
+{
+    gui_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mode = GUI_MODE_WINDOWED;
+    cfg.width = w;
+    cfg.height = h;
+    cfg.window_title = title;
+    cfg.wm_socket_path = mock_wm_multi_socket(mock);
+    cfg.window_flags = 0u;
+    return cfg;
+}
+
+static gui_window_role_t make_role(gui_window_layer_t layer, uint32_t anchor,
+                                   uint32_t zone, uint32_t zone_edge,
+                                   uint32_t mt, uint32_t mb, uint32_t ml,
+                                   uint32_t mr, gui_window_keyboard_t kb)
+{
+    gui_window_role_t r;
+    memset(&r, 0, sizeof(r));
+    r.layer = layer;
+    r.anchor = anchor;
+    r.exclusive_zone = zone;
+    r.zone_edge = zone_edge;
+    r.margin_top = mt;
+    r.margin_bottom = mb;
+    r.margin_left = ml;
+    r.margin_right = mr;
+    r.keyboard = kb;
+    return r;
+}
+
+static void attach_windowed_input(gui_platform_t *p, gui_input_t **out,
+                                  test_callbacks_t *cb)
+{
+    gui_input_config_t icfg = { .mode = GUI_INPUT_WINDOWED, .require_mouse = true };
+    gui_input_t *in = gui_input_create(p, &icfg);
+    assert_not_null(in);
+    if (cb) {
+        gui_input_set_pointer_handler(in, on_pointer_event, cb);
+        gui_input_set_key_handler(in, on_key_event, cb);
+    }
+    *out = in;
+}
+
+static void test_windowed_multi_platform_lifecycle(void)
+{
+    g_gfx_stub_calls = 0;
+    mock_wm_multi_t mock;
+    assert_eq(mock_wm_multi_start(&mock, 800u, 600u, "multi"), 0);
+    const char *sock = mock_wm_multi_socket(&mock);
+
+    gui_screen_info_t scr;
+    assert_eq(gui_query_screen(sock, &scr), 0);
+    assert_eq(scr.width, 800u);
+    assert_eq(scr.height, 600u);
+    assert_true(scr.supports_layers);
+    assert_true(scr.supports_layer_v2);
+
+    gui_config_t cfg_top = make_mock_cfg(&mock, "TopBar", 800u, 32u);
+    gui_config_t cfg_task = make_mock_cfg(&mock, "TaskBar", 800u, 96u);
+    gui_config_t cfg_content = make_mock_cfg(&mock, "Content", 800u, 472u);
+    gui_window_role_t top_role = make_role(GUI_WINDOW_LAYER_TOP,
+        GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT | GUI_WINDOW_ANCHOR_RIGHT,
+        32u, GUI_WINDOW_ANCHOR_TOP, 0, 0, 0, 0,
+        GUI_WINDOW_KEYBOARD_ON_DEMAND);
+    gui_window_role_t task_role = make_role(GUI_WINDOW_LAYER_TOP,
+        GUI_WINDOW_ANCHOR_BOTTOM | GUI_WINDOW_ANCHOR_LEFT | GUI_WINDOW_ANCHOR_RIGHT,
+        96u, GUI_WINDOW_ANCHOR_BOTTOM, 0, 0, 0, 0,
+        GUI_WINDOW_KEYBOARD_ON_DEMAND);
+    gui_window_role_t content_role = make_role(GUI_WINDOW_LAYER_NORMAL,
+        GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT |
+        GUI_WINDOW_ANCHOR_BOTTOM | GUI_WINDOW_ANCHOR_RIGHT,
+        0u, 0u, 32u, 96u, 0u, 0u, GUI_WINDOW_KEYBOARD_ON_DEMAND);
+
+    bool uncertain = true;
+    gui_platform_t *p_top = gui_platform_create_windowed(&cfg_top, &top_role, &scr, &uncertain);
+    assert_not_null(p_top);
+    assert_false(uncertain);
+    gui_platform_t *p_task = gui_platform_create_windowed(&cfg_task, &task_role, &scr, &uncertain);
+    assert_not_null(p_task);
+    assert_false(uncertain);
+    gui_platform_t *p_content = gui_platform_create_windowed(&cfg_content, &content_role, &scr, &uncertain);
+    assert_not_null(p_content);
+    assert_false(uncertain);
+
+    assert_eq(gui_platform_get_width(p_top), 800u);
+    assert_eq(gui_platform_get_height(p_top), 32u);
+    assert_eq(gui_platform_get_width(p_task), 800u);
+    assert_eq(gui_platform_get_height(p_task), 96u);
+    assert_eq(gui_platform_get_width(p_content), 800u);
+    assert_eq(gui_platform_get_height(p_content), 472u);
+    assert_eq(gui_platform_get_mode(p_top), GUI_MODE_WINDOWED);
+    assert_eq(gui_platform_get_mode(p_task), GUI_MODE_WINDOWED);
+    assert_eq(gui_platform_get_mode(p_content), GUI_MODE_WINDOWED);
+
+    gui_widget_t root_content = GUI_WIDGET_NONE;
+    assert_eq(gui_widget_create(p_content, GUI_WIDGET_NONE, GUI_WIDGET_CONTAINER, &root_content), 0);
+    gui_platform_stats_t st_top, st_content;
+    assert_eq(gui_platform_get_stats(p_top, &st_top), 0);
+    assert_eq(gui_platform_get_stats(p_content, &st_content), 0);
+    assert_true(strcmp(st_top.renderer_name, "os01-wm") == 0);
+    assert_true(strcmp(st_content.renderer_name, "os01-wm") == 0);
+    assert_true(st_content.widget_count >= 1u);
+    assert_true(st_content.widget_count != st_top.widget_count);
+
+    gui_input_t *in_top = NULL, *in_task = NULL, *in_content = NULL;
+    test_callbacks_t top_cb;
+    memset(&top_cb, 0, sizeof(top_cb));
+    attach_windowed_input(p_top, &in_top, &top_cb);
+    attach_windowed_input(p_task, &in_task, NULL);
+    test_callbacks_t content_cb;
+    memset(&content_cb, 0, sizeof(content_cb));
+    attach_windowed_input(p_content, &in_content, &content_cb);
+
+    assert_eq(gui_platform_confirm_first_frame(p_top, 1000u), 0);
+    assert_eq(gui_platform_confirm_first_frame(p_task, 1000u), 0);
+    assert_eq(gui_platform_confirm_first_frame(p_content, 1000u), 0);
+
+    mock_wm_multi_conn_snapshot_t snaps[MOCK_WM_MAX_CONN];
+    int nsnap = mock_wm_multi_snapshot(&mock, snaps, MOCK_WM_MAX_CONN);
+    assert_eq(nsnap, 3);
+    int top_idx = -1, task_idx = -1, content_idx = -1;
+    for (int i = 0; i < nsnap; i++) {
+        if (strcmp(snaps[i].title, "TopBar") == 0) top_idx = i;
+        if (strcmp(snaps[i].title, "TaskBar") == 0) task_idx = i;
+        if (strcmp(snaps[i].title, "Content") == 0) content_idx = i;
+        assert_true(snaps[i].surface_created);
+        assert_eq(snaps[i].attach_count, 2u);
+        assert_true(snaps[i].commit_count >= 1u);
+        assert_true(snaps[i].ping_count >= 3u);
+    }
+    assert_true(top_idx >= 0 && task_idx >= 0 && content_idx >= 0);
+    assert_eq(snaps[top_idx].layer, WM_LAYER_TOP);
+    assert_eq(snaps[top_idx].exclusive_zone, 32u);
+    assert_eq(snaps[top_idx].zone_edge, WM_LAYER_ANCHOR_TOP);
+    assert_eq(snaps[top_idx].keyboard_interactivity, WM_KEYBOARD_ON_DEMAND);
+    assert_eq(snaps[task_idx].layer, WM_LAYER_TOP);
+    assert_eq(snaps[task_idx].exclusive_zone, 96u);
+    assert_eq(snaps[task_idx].zone_edge, WM_LAYER_ANCHOR_BOTTOM);
+    assert_eq(snaps[content_idx].layer, WM_LAYER_NORMAL);
+    assert_eq(snaps[content_idx].exclusive_zone, 0u);
+    assert_eq(snaps[content_idx].margin_top, 32u);
+    assert_eq(snaps[content_idx].margin_bottom, 96u);
+    assert_eq(snaps[content_idx].anchor,
+              WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT |
+              WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_RIGHT);
+
+    /* Inject keyboard to top panel and pointer to content independently. */
+    assert_eq(mock_wm_multi_send_key(&mock, snaps[top_idx].conn_index, 0x1Eu, 'k'), 0);
+    struct pollfd pfds[2];
+    int np = gui_input_get_pollfds(in_top, pfds);
+    assert_true(np > 0);
+    (void)poll(pfds, (nfds_t)np, 200);
+    (void)gui_input_dispatch(in_top, pfds, (unsigned)np);
+    uint32_t delay = 0;
+    assert_eq(gui_platform_step(p_top, &delay), GUI_STATUS_OK);
+    assert_true(top_cb.key_events >= 1);
+    assert_eq(top_cb.last_key_cp, (uint32_t)'k');
+
+    assert_eq(mock_wm_multi_send_pointer(&mock, snaps[content_idx].conn_index,
+                                        15, 25, 1u, 1u), 0);
+    np = gui_input_get_pollfds(in_content, pfds);
+    assert_true(np > 0);
+    (void)poll(pfds, (nfds_t)np, 200);
+    (void)gui_input_dispatch(in_content, pfds, (unsigned)np);
+    assert_eq(gui_platform_step(p_content, &delay), GUI_STATUS_OK);
+    assert_true(content_cb.pointer_events >= 1);
+    assert_eq(content_cb.last_ptr_x, 15);
+    assert_eq(content_cb.last_ptr_y, 25);
+
+    assert_eq(gui_platform_destroy_confirmed(p_content, 1000u), 0);
+    assert_eq(gui_platform_destroy_confirmed(p_top, 1000u), 0);
+    assert_eq(gui_platform_destroy_confirmed(p_task, 1000u), 0);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* Mode exclusivity: OFFSCREEN exclusive, WINDOWED exclusive via ONSCREEN. */
+    gui_config_t off_cfg = { .mode = GUI_MODE_OFFSCREEN, .width = 64u, .height = 48u };
+    gui_platform_t *off = gui_platform_create(&off_cfg);
+    assert_not_null(off);
+    errno = 0;
+    assert_null(gui_platform_create(&off_cfg));
+    assert_eq(errno, EBUSY);
+    gui_config_t win_cfg = make_mock_cfg(&mock, "W", 160u, 120u);
+    errno = 0;
+    assert_null(gui_platform_create(&win_cfg));
+    assert_eq(errno, EBUSY);
+    errno = 0;
+    assert_null(gui_platform_create(NULL));
+    assert_eq(errno, EBUSY);
+    gui_platform_destroy(off);
+
+    gui_window_role_t legacy_role = make_role(GUI_WINDOW_LAYER_TOP,
+        GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT, 0u, 0u, 0, 0, 0, 0,
+        GUI_WINDOW_KEYBOARD_NONE);
+    gui_platform_t *p_win = gui_platform_create_windowed(&win_cfg, &legacy_role, &scr, &uncertain);
+    assert_not_null(p_win);
+    errno = 0;
+    assert_null(gui_platform_create(&off_cfg));
+    assert_eq(errno, EBUSY);
+    assert_eq(gui_platform_destroy_confirmed(p_win, 1000u), 0);
+    off = gui_platform_create(&off_cfg);
+    assert_not_null(off);
+    gui_platform_destroy(off);
+
+    /* Tick error isolation: destroying one platform must not clear the
+     * latched global clock error for another platform. */
+    gui_config_t cfg_a = make_mock_cfg(&mock, "TickA", 320u, 32u);
+    gui_platform_t *pa = gui_platform_create_windowed(&cfg_a, &legacy_role, &scr, &uncertain);
+    assert_not_null(pa);
+    gui_config_t cfg_b = make_mock_cfg(&mock, "TickB", 320u, 32u);
+    gui_platform_t *pb = gui_platform_create_windowed(&cfg_b, &legacy_role, &scr, &uncertain);
+    assert_not_null(pb);
+    g_inject_clock_fail_once = 1;
+    errno = 0;
+    delay = 0;
+    assert_eq(gui_platform_step(pa, &delay), GUI_STATUS_ERROR);
+    assert_eq(errno, EIO);
+    assert_eq(gui_platform_destroy_confirmed(pb, 1000u), 0);
+    errno = 0;
+    assert_eq(gui_platform_step(pa, &delay), GUI_STATUS_ERROR);
+    assert_eq(errno, EIO);
+    assert_eq(gui_platform_destroy_confirmed(pa, 1000u), 0);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    mock_wm_multi_stop(&mock);
+    assert_eq(g_gfx_stub_calls, 0);
+}
+
+static void test_windowed_create_confirm_and_errors(void)
+{
+    g_gfx_stub_calls = 0;
+    mock_wm_multi_t mock;
+    assert_eq(mock_wm_multi_start(&mock, 800u, 600u, "errs"), 0);
+    const char *sock = mock_wm_multi_socket(&mock);
+    gui_screen_info_t scr;
+    assert_eq(gui_query_screen(sock, &scr), 0);
+
+    gui_config_t cfg = make_mock_cfg(&mock, "Top", 800u, 32u);
+    gui_window_role_t role = make_role(GUI_WINDOW_LAYER_TOP,
+        GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT | GUI_WINDOW_ANCHOR_RIGHT,
+        32u, GUI_WINDOW_ANCHOR_TOP, 0, 0, 0, 0,
+        GUI_WINDOW_KEYBOARD_ON_DEMAND);
+
+    /* CREATE rejected -> NULL/EINVAL, no leaked connection. */
+    mock_wm_multi_set_create_error(&mock, WM_ERR_INVALID_ARG);
+    bool uncertain = true;
+    errno = 0;
+    assert_null(gui_platform_create_windowed(&cfg, &role, &scr, &uncertain));
+    assert_eq(errno, EINVAL);
+    assert_false(uncertain);
+    mock_wm_multi_set_create_error(&mock, 0u);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* ATTACH failure -> confirmed DESTROY, ENOMEM, no uncertain link. */
+    mock_wm_multi_set_attach_error(&mock, 2, WM_ERR_NO_MEMORY);
+    uncertain = true;
+    errno = 0;
+    assert_null(gui_platform_create_windowed(&cfg, &role, &scr, &uncertain));
+    assert_eq(errno, ENOMEM);
+    assert_false(uncertain);
+    mock_wm_multi_set_attach_error(&mock, 0, 0u);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* Screen/capability mismatch is rejected before CREATE. */
+    gui_screen_info_t wrong = scr;
+    wrong.width = 1024u;
+    uncertain = true;
+    errno = 0;
+    assert_null(gui_platform_create_windowed(&cfg, &role, &wrong, &uncertain));
+    assert_eq(errno, EINVAL);
+    assert_false(uncertain);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* Valid create/confirm, then successful confirmed destroy. */
+    gui_platform_t *p = gui_platform_create_windowed(&cfg, &role, &scr, &uncertain);
+    assert_not_null(p);
+    assert_false(uncertain);
+    assert_eq(gui_platform_confirm_first_frame(p, 1000u), 0);
+    assert_eq(gui_platform_destroy_confirmed(p, 1000u), 0);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* DESTROY without PONG -> bounded timeout, connection invalidated. */
+    p = gui_platform_create_windowed(&cfg, &role, &scr, &uncertain);
+    assert_not_null(p);
+    assert_eq(gui_platform_confirm_first_frame(p, 1000u), 0);
+    mock_wm_multi_set_drop_pong(&mock, true);
+    struct timespec t0, t1;
+    assert_eq(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
+    errno = 0;
+    assert_eq(gui_platform_destroy_confirmed(p, 80u), -1);
+    assert_eq(errno, ETIMEDOUT);
+    assert_eq(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
+    int64_t elapsed = (int64_t)(t1.tv_sec - t0.tv_sec) * 1000 +
+                      (int64_t)(t1.tv_nsec - t0.tv_nsec) / 1000000;
+    assert_true(elapsed >= 60);
+    assert_true(elapsed <= 1000);
+    mock_wm_multi_set_drop_pong(&mock, false);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* DESTROY returns an explicit server error -> mapped errno and failure. */
+    p = gui_platform_create_windowed(&cfg, &role, &scr, &uncertain);
+    assert_not_null(p);
+    assert_eq(gui_platform_confirm_first_frame(p, 1000u), 0);
+    mock_wm_multi_set_destroy_error(&mock, WM_ERR_INVALID_OBJECT);
+    errno = 0;
+    assert_eq(gui_platform_destroy_confirmed(p, 1000u), -1);
+    assert_eq(errno, ENOENT);
+    mock_wm_multi_set_destroy_error(&mock, 0u);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* COMMIT rejected -> confirm returns EINVAL, step stays terminal. */
+    p = gui_platform_create_windowed(&cfg, &role, &scr, &uncertain);
+    assert_not_null(p);
+    mock_wm_multi_set_commit_error(&mock, WM_ERR_INVALID_ARG);
+    errno = 0;
+    assert_eq(gui_platform_confirm_first_frame(p, 1000u), -1);
+    assert_eq(errno, EINVAL);
+    uint32_t delay = 0;
+    errno = 0;
+    assert_eq(gui_platform_step(p, &delay), GUI_STATUS_ERROR);
+    assert_eq(errno, EINVAL);
+    mock_wm_multi_set_commit_error(&mock, 0u);
+    assert_eq(gui_platform_destroy_confirmed(p, 1000u), 0);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* Continuous unrelated events without PONG -> confirm deadline timeout. */
+    p = gui_platform_create_windowed(&cfg, &role, &scr, &uncertain);
+    assert_not_null(p);
+    mock_wm_multi_set_drop_pong(&mock, true);
+    mock_wm_multi_set_flood_events(&mock, true);
+    assert_eq(clock_gettime(CLOCK_MONOTONIC, &t0), 0);
+    errno = 0;
+    assert_eq(gui_platform_confirm_first_frame(p, 80u), -1);
+    assert_eq(errno, ETIMEDOUT);
+    assert_eq(clock_gettime(CLOCK_MONOTONIC, &t1), 0);
+    elapsed = (int64_t)(t1.tv_sec - t0.tv_sec) * 1000 +
+              (int64_t)(t1.tv_nsec - t0.tv_nsec) / 1000000;
+    assert_true(elapsed >= 60);
+    assert_true(elapsed <= 1000);
+    mock_wm_multi_set_flood_events(&mock, false);
+    mock_wm_multi_set_drop_pong(&mock, false);
+    assert_eq(gui_platform_destroy_confirmed(p, 1000u), 0);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    /* Enum conversion: GUI_WINDOW_LAYER_BACKGROUND (2) must map to
+     * WM_LAYER_BACKGROUND (0), not a raw cast. */
+    gui_config_t bg_cfg = make_mock_cfg(&mock, "Bg", 800u, 600u);
+    gui_window_role_t bg_role = make_role(GUI_WINDOW_LAYER_BACKGROUND, 0u, 0u, 0u,
+                                          0, 0, 0, 0, GUI_WINDOW_KEYBOARD_NONE);
+    p = gui_platform_create_windowed(&bg_cfg, &bg_role, &scr, &uncertain);
+    assert_not_null(p);
+    assert_eq(gui_platform_confirm_first_frame(p, 1000u), 0);
+    mock_wm_multi_conn_snapshot_t snap;
+    assert_eq(mock_wm_multi_snapshot(&mock, &snap, 1), 1);
+    assert_eq(snap.layer, WM_LAYER_BACKGROUND);
+    assert_eq(snap.width, 800u);
+    assert_eq(snap.height, 600u);
+    assert_eq(gui_platform_destroy_confirmed(p, 1000u), 0);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+
+    mock_wm_multi_stop(&mock);
+    assert_eq(g_gfx_stub_calls, 0);
+}
+
 HOST_CASE(gui_windowed, mode_validation_and_mismatch_rejected, NULL, mode_validation_and_mismatch_rejected, NULL);
 HOST_CASE(gui_windowed, windowed_lifecycle_render_backpressure_resize_input_close, NULL, windowed_lifecycle_render_backpressure_resize_input_close, NULL);
 HOST_CASE(gui_windowed, windowed_server_disconnect_returns_closed, NULL, windowed_server_disconnect_returns_closed, NULL);
+HOST_CASE(gui_windowed, windowed_multi_platform_lifecycle, NULL, test_windowed_multi_platform_lifecycle, NULL);
+HOST_CASE(gui_windowed, windowed_create_confirm_and_errors, NULL, test_windowed_create_confirm_and_errors, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
