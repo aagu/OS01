@@ -71,6 +71,8 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
             }
 
             wm_req_attach_inline_t req;
+            uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_attach_inline_t)];
+            size_t frame_len = 0u;
             memset(&req, 0, sizeof(req));
             req.buffer_id = slot;
             req.buffer_gen = gen;
@@ -80,8 +82,14 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
             req.format = WM_FORMAT_XRGB8888;
             req.byte_size = byte_size;
 
-            if (wm_client_send_msg_v2(surface->client, WM_REQ_ATTACH_INLINE,
-                                      surface->id, &req, (uint32_t)sizeof(req)) < 0) {
+            if (wm_proto_encode_req_attach_inline(frame, sizeof(frame),
+                                                  WM_PROTO_VERSION_V2, surface->id,
+                                                  &req, &frame_len) != 0) {
+                munmap(addr, byte_size);
+                errno = EINVAL;
+                goto fail;
+            }
+            if (wm_client_queue_frame(surface->client, frame, frame_len, true) < 0) {
                 int saved = errno;
                 munmap(addr, byte_size);
                 errno = saved;
@@ -141,6 +149,8 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
                 }
 
                 wm_req_attach_shm_t req;
+                uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_attach_shm_t)];
+                size_t frame_len = 0u;
                 memset(&req, 0, sizeof(req));
                 req.buffer_id = slot;
                 req.buffer_gen = gen;
@@ -152,8 +162,14 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
                 req.reserved = 0u;
                 req.shm_name[0] = '\0';
 
-                int rc = wm_client_send_msg_fd(surface->client, WM_REQ_ATTACH_SHM_FD,
-                                               surface->id, &req, sizeof(req), fd);
+                int rc = -1;
+                if (wm_proto_encode_req_attach_shm_fd(frame, sizeof(frame),
+                                                      WM_PROTO_VERSION, surface->id,
+                                                      &req, &frame_len) == 0) {
+                    rc = wm_client_send_frame_fd(surface->client, frame, frame_len, fd);
+                } else {
+                    errno = EINVAL;
+                }
                 int saved = errno;
                 close(fd);
                 if (rc < 0) {
@@ -214,6 +230,8 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
             }
 
             wm_req_attach_shm_t req;
+            uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_attach_shm_t)];
+            size_t frame_len = 0u;
             memset(&req, 0, sizeof(req));
             req.buffer_id = slot;
             req.buffer_gen = gen;
@@ -226,8 +244,15 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
             strncpy(req.shm_name, wire_name, sizeof(req.shm_name) - 1u);
             req.shm_name[sizeof(req.shm_name) - 1u] = '\0';
 
-            if (wm_client_send_msg(surface->client, WM_REQ_ATTACH_SHM, surface->id,
-                                   &req, sizeof(req)) < 0) {
+            if (wm_proto_encode_req_attach_shm(frame, sizeof(frame),
+                                               WM_PROTO_VERSION, surface->id,
+                                               &req, &frame_len) != 0) {
+                munmap(addr, byte_size);
+                shm_unlink(posix_name);
+                errno = EINVAL;
+                goto fail;
+            }
+            if (wm_client_queue_frame(surface->client, frame, frame_len, false) < 0) {
                 int saved = errno;
                 munmap(addr, byte_size);
                 shm_unlink(posix_name);
@@ -338,9 +363,11 @@ static wm_surface_t *wm_surface_create_common(wm_client_t *client,
         return NULL;
     }
 
-    int send_rc;
+    int send_rc = -1;
     if (is_layer) {
         wm_req_create_layer_surface_t req;
+        uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_create_layer_surface_t)];
+        size_t frame_len = 0u;
         memset(&req, 0, sizeof(req));
         req.surface_id = id;
         req.width = width;
@@ -352,10 +379,17 @@ static wm_surface_t *wm_surface_create_common(wm_client_t *client,
             strncpy(req.title, title, sizeof(req.title) - 1u);
             req.title[sizeof(req.title) - 1u] = '\0';
         }
-        send_rc = wm_client_send_msg(client, WM_REQ_CREATE_LAYER_SURFACE, 0u,
-                                     &req, sizeof(req));
+        if (wm_proto_encode_req_create_layer_surface(frame, sizeof(frame),
+                                                     WM_PROTO_VERSION, 0u,
+                                                     &req, &frame_len) == 0) {
+            send_rc = wm_client_queue_frame(client, frame, frame_len, false);
+        } else {
+            errno = EINVAL;
+        }
     } else {
         wm_req_create_surface_t req;
+        uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_create_surface_t)];
+        size_t frame_len = 0u;
         memset(&req, 0, sizeof(req));
         req.surface_id = id;
         req.width = width;
@@ -365,8 +399,13 @@ static wm_surface_t *wm_surface_create_common(wm_client_t *client,
             strncpy(req.title, title, sizeof(req.title) - 1u);
             req.title[sizeof(req.title) - 1u] = '\0';
         }
-        send_rc = wm_client_send_msg(client, WM_REQ_CREATE_SURFACE, 0u,
-                                     &req, sizeof(req));
+        if (wm_proto_encode_req_create_surface(frame, sizeof(frame),
+                                               WM_PROTO_VERSION, 0u,
+                                               &req, &frame_len) == 0) {
+            send_rc = wm_client_queue_frame(client, frame, frame_len, false);
+        } else {
+            errno = EINVAL;
+        }
     }
 
     if (send_rc < 0) {
@@ -379,9 +418,14 @@ static wm_surface_t *wm_surface_create_common(wm_client_t *client,
 
     if (wm_surface_alloc_pair(surface, width, height, surface->slots) < 0) {
         int saved = errno;
-        if (client->connected &&
-            wm_client_send_msg(client, WM_REQ_DESTROY_SURFACE, id, NULL, 0u) < 0) {
-            wm_client_mark_disconnected(client, errno);
+        if (client->connected) {
+            uint8_t dframe[sizeof(wm_msg_hdr_t)];
+            size_t dlen = 0u;
+            if (wm_proto_encode_req_destroy_surface(dframe, sizeof(dframe),
+                                                    WM_PROTO_VERSION, id, &dlen) != 0 ||
+                wm_client_queue_frame(client, dframe, dlen, false) < 0) {
+                wm_client_mark_disconnected(client, errno);
+            }
         }
         wm_surface_unmap_all_slots(surface);
         wm_client_unregister_surface(client, surface);
@@ -419,8 +463,13 @@ void wm_surface_destroy(wm_surface_t *surface) {
     }
     if (surface->client) {
         if (surface->alive && surface->client->connected) {
-            (void)wm_client_send_msg(surface->client, WM_REQ_DESTROY_SURFACE,
-                                     surface->id, NULL, 0u);
+            uint8_t frame[sizeof(wm_msg_hdr_t)];
+            size_t frame_len = 0u;
+            if (wm_proto_encode_req_destroy_surface(frame, sizeof(frame),
+                                                    WM_PROTO_VERSION, surface->id,
+                                                    &frame_len) == 0) {
+                (void)wm_client_queue_frame(surface->client, frame, frame_len, false);
+            }
         }
         wm_client_unregister_surface(surface->client, surface);
     }
@@ -444,6 +493,8 @@ uint32_t wm_surface_get_height(const wm_surface_t *surface) {
 
 int wm_surface_set_title(wm_surface_t *surface, const char *title) {
     wm_req_set_title_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_set_title_t)];
+    size_t frame_len = 0u;
 
     if (!surface || !surface->alive || !surface->client) {
         errno = EINVAL;
@@ -454,12 +505,18 @@ int wm_surface_set_title(wm_surface_t *surface, const char *title) {
         strncpy(req.title, title, sizeof(req.title) - 1u);
         req.title[sizeof(req.title) - 1u] = '\0';
     }
-    return wm_client_send_msg(surface->client, WM_REQ_SET_TITLE, surface->id,
-                              &req, sizeof(req));
+    if (wm_proto_encode_req_set_title(frame, sizeof(frame), WM_PROTO_VERSION,
+                                      surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(surface->client, frame, frame_len, false);
 }
 
 int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial) {
     wm_req_ack_configure_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_ack_configure_t)];
+    size_t frame_len = 0u;
 
     if (!surface || !surface->alive || !surface->client) {
         errno = EINVAL;
@@ -467,8 +524,12 @@ int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial) {
     }
     req.serial = serial;
     req.reserved = 0u;
-    return wm_client_send_msg(surface->client, WM_REQ_ACK_CONFIGURE, surface->id,
-                              &req, sizeof(req));
+    if (wm_proto_encode_req_ack_configure(frame, sizeof(frame), WM_PROTO_VERSION,
+                                          surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(surface->client, frame, frame_len, false);
 }
 
 int wm_surface_resize(wm_surface_t *surface, uint32_t width, uint32_t height) {
@@ -554,9 +615,10 @@ static void wm_slot_append_damage(wm_shm_slot_t *slot, const wm_rect_t *r) {
 }
 
 int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t count) {
-    uint8_t payload[sizeof(wm_req_damage_t) + WM_MAX_DAMAGE_RECTS * sizeof(wm_rect_t)];
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_damage_t) +
+                  WM_MAX_DAMAGE_RECTS * sizeof(wm_rect_t)];
+    size_t frame_len = 0u;
     wm_req_damage_t hdr;
-    uint32_t payload_len;
 
     if (!surface || !surface->alive || !surface->client) {
         errno = EINVAL;
@@ -582,12 +644,12 @@ int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t co
 
     hdr.count = count;
     hdr.reserved = 0u;
-    memcpy(payload, &hdr, sizeof(hdr));
-    memcpy(payload + sizeof(hdr), rects, count * sizeof(wm_rect_t));
-    payload_len = (uint32_t)(sizeof(hdr) + count * sizeof(wm_rect_t));
-
-    return wm_client_send_msg(surface->client, WM_REQ_DAMAGE, surface->id,
-                              payload, payload_len);
+    if (wm_proto_encode_req_damage(frame, sizeof(frame), WM_PROTO_VERSION,
+                                   surface->id, &hdr, rects, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(surface->client, frame, frame_len, false);
 }
 
 static int wm_surface_send_inline_rect(wm_surface_t *surface,
@@ -603,7 +665,7 @@ static int wm_surface_send_inline_rect(wm_surface_t *surface,
     if (!wm_clip_rect(rect, slot->width, slot->height, &r)) {
         return 0;
     }
-    if (!client->v2_tile_raw || !client->v2_tile_pkt) {
+    if (!client->v2_tile_raw || !client->v2_tile_comp || !client->v2_tile_pkt) {
         errno = ENOMEM;
         return -1;
     }
@@ -632,23 +694,22 @@ static int wm_surface_send_inline_rect(wm_surface_t *surface,
                    src_row, row_bytes);
         }
 
-        uint8_t *pkt_data = client->v2_tile_pkt + sizeof(wm_req_put_pixels_t);
+        const uint8_t *payload_src = client->v2_tile_raw;
         uint32_t encoding = WM_PIXEL_ENC_RAW;
         uint32_t payload_bytes = raw_bytes;
 
         if (use_lz4) {
             int clen = wm_proto_lz4_compress(client->v2_tile_raw, raw_bytes,
-                                             pkt_data, raw_bytes);
+                                             client->v2_tile_comp, raw_bytes);
             if (clen > 0 && (uint32_t)clen < raw_bytes) {
                 encoding = WM_PIXEL_ENC_LZ4;
                 payload_bytes = (uint32_t)clen;
+                payload_src = client->v2_tile_comp;
             }
-        }
-        if (encoding == WM_PIXEL_ENC_RAW) {
-            memcpy(pkt_data, client->v2_tile_raw, raw_bytes);
         }
 
         wm_req_put_pixels_t hdr;
+        size_t frame_len = 0u;
         hdr.buffer_id = buffer_id;
         hdr.buffer_gen = slot->gen;
         hdr.x = r.x;
@@ -658,11 +719,15 @@ static int wm_surface_send_inline_rect(wm_surface_t *surface,
         hdr.encoding = encoding;
         hdr.raw_bytes = raw_bytes;
         hdr.payload_bytes = payload_bytes;
-        memcpy(client->v2_tile_pkt, &hdr, sizeof(hdr));
 
-        if (wm_client_send_msg_v2(client, WM_REQ_PUT_PIXELS, surface->id,
-                                  client->v2_tile_pkt,
-                                  (uint32_t)(sizeof(hdr) + payload_bytes)) < 0) {
+        if (wm_proto_encode_req_put_pixels(client->v2_tile_pkt,
+                                           client->v2_tile_pkt_cap,
+                                           WM_PROTO_VERSION_V2, surface->id,
+                                           &hdr, payload_src, &frame_len) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (wm_client_queue_frame(client, client->v2_tile_pkt, frame_len, true) < 0) {
             return -1;
         }
         dy += cur_h;
@@ -673,6 +738,8 @@ static int wm_surface_send_inline_rect(wm_surface_t *surface,
 
 int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf) {
     wm_req_commit_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_commit_t)];
+    size_t frame_len = 0u;
     wm_shm_slot_t *slot;
 
     if (!surface || !surface->alive || !surface->client || !buf) {
@@ -709,10 +776,14 @@ int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf) {
     req.buffer_id = buf->buffer_id;
     req.buffer_gen = buf->buffer_gen;
     req.flags = 0u;
+    if (wm_proto_encode_req_commit(frame, sizeof(frame), WM_PROTO_VERSION,
+                                   surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
 
     slot->busy = true;
-    if (wm_client_send_msg(surface->client, WM_REQ_COMMIT, surface->id,
-                           &req, sizeof(req)) < 0) {
+    if (wm_client_queue_frame(surface->client, frame, frame_len, false) < 0) {
         slot->busy = false;
         return -1;
     }
@@ -728,6 +799,8 @@ int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf) {
 
 int wm_surface_request_grab(wm_surface_t *surface, uint32_t grab_mask, uint32_t flags) {
     wm_req_grab_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_grab_t)];
+    size_t frame_len = 0u;
 
     if (!surface || !surface->alive || !surface->client) {
         errno = EINVAL;
@@ -740,8 +813,12 @@ int wm_surface_request_grab(wm_surface_t *surface, uint32_t grab_mask, uint32_t 
 
     req.grab_mask = grab_mask;
     req.flags = flags;
-    return wm_client_send_msg(surface->client, WM_REQ_REQUEST_GRAB, surface->id,
-                              &req, sizeof(req));
+    if (wm_proto_encode_req_request_grab(frame, sizeof(frame), WM_PROTO_VERSION,
+                                         surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(surface->client, frame, frame_len, false);
 }
 
 void wm_surface_handle_buffer_release(wm_surface_t *surface,

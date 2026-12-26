@@ -3200,6 +3200,163 @@ static void test_wm_idl_dispatch_gates(void) {
     assert_eq(wm_proto_dispatch_evt(&echan, &e_cd, (const uint8_t *)&ev_cd, &evt_ops, &rec), -1);
 }
 
+
+typedef struct cli_idl_srv_arg {
+    int lfd;
+    int mode; /* 0 = unknown evt + pong, 1 = dup welcome, 2 = bad key enum */
+} cli_idl_srv_arg_t;
+
+static void *cli_idl_mock_srv(void *arg) {
+    cli_idl_srv_arg_t *a = (cli_idl_srv_arg_t *)arg;
+    int cfd = accept(a->lfd, NULL, NULL);
+    if (cfd < 0) return NULL;
+    uint8_t rbuf[512];
+    ssize_t n = recv(cfd, rbuf, sizeof(rbuf), 0);
+    if (n <= 0) { close(cfd); return NULL; }
+
+    /* Send valid WELCOME */
+    wm_evt_welcome_t wel = {
+        .server_version = WM_PROTO_VERSION,
+        .capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS,
+        .screen_width = 800u,
+        .screen_height = 600u,
+        .format = WM_FORMAT_XRGB8888,
+        .reserved = 0u,
+    };
+    uint8_t wbuf[256];
+    size_t wlen = 0u;
+    if (wm_proto_encode_evt_welcome(wbuf, sizeof(wbuf), WM_PROTO_VERSION, 0u, &wel, &wlen) == 0) {
+        (void)send(cfd, wbuf, wlen, 0);
+    }
+
+    if (a->mode == 0) {
+        /* Send unknown event 0x0199 */
+        uint32_t dummy = 0x12345678u;
+        if (wm_proto_encode_frame(wbuf, sizeof(wbuf), 0x0199u, 0u, &dummy, sizeof(dummy), &wlen) == 0) {
+            (void)send(cfd, wbuf, wlen, 0);
+        }
+        /* Wait for PING and reply PONG */
+        n = recv(cfd, rbuf, sizeof(rbuf), 0);
+        if (n > 0) {
+            wm_msg_hdr_t hdr;
+            const uint8_t *pay = NULL;
+            size_t cons = 0u;
+            if (wm_proto_try_decode_frame(rbuf, (size_t)n, &hdr, &pay, &cons) == 1 &&
+                hdr.type == WM_REQ_PING) {
+                wm_req_ping_t ping;
+                if (wm_proto_decode_req_ping(pay, hdr.length, &ping) == 0) {
+                    wm_evt_pong_t pong = { .serial = ping.serial, .reserved = 0u };
+                    if (wm_proto_encode_evt_pong(wbuf, sizeof(wbuf), WM_PROTO_VERSION, 0u, &pong, &wlen) == 0) {
+                        (void)send(cfd, wbuf, wlen, 0);
+                    }
+                }
+            }
+        }
+    } else if (a->mode == 1) {
+        /* Send duplicate WELCOME post-handshake */
+        if (wm_proto_encode_evt_welcome(wbuf, sizeof(wbuf), WM_PROTO_VERSION, 0u, &wel, &wlen) == 0) {
+            (void)send(cfd, wbuf, wlen, 0);
+        }
+    } else if (a->mode == 2) {
+        /* Send WM_EVT_KEY with out-of-range action=9 */
+        wm_evt_key_t bad_key = {
+            .physical_key = 30u, .modifiers = 0u, .codepoint = 'a', .action = 9u, .reserved = 0u
+        };
+        if (wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_EVT_KEY, 1u, &bad_key, sizeof(bad_key), &wlen) == 0) {
+            (void)send(cfd, wbuf, wlen, 0);
+        }
+    }
+    usleep(50000);
+    close(cfd);
+    return NULL;
+}
+
+typedef struct cli_idl_rec {
+    int disconnected;
+    int disconnect_err;
+} cli_idl_rec_t;
+
+static void cli_idl_on_disconnect(wm_client_t *c, int err, void *ud) {
+    (void)c;
+    cli_idl_rec_t *r = (cli_idl_rec_t *)ud;
+    r->disconnected++;
+    r->disconnect_err = err;
+}
+
+static void test_wm_client_idl_dispatch(void) {
+    TEST_SUITE("wm_client IDL event dispatch (unknown ignored, dup welcome & bad enum disconnect)");
+    char sock_path[128];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/test_wm_cli_idl_%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert_true(lfd >= 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, sock_path, sizeof(addr.sun_path) - 1u);
+    assert_eq(bind(lfd, (struct sockaddr *)&addr, sizeof(addr)), 0);
+    assert_eq(listen(lfd, 4), 0);
+
+    /* Mode 0: unknown event ignored, roundtrip succeeds */
+    {
+        cli_idl_srv_arg_t sa = { .lfd = lfd, .mode = 0 };
+        pthread_t th;
+        assert_eq(pthread_create(&th, NULL, cli_idl_mock_srv, &sa), 0);
+        cli_idl_rec_t rec = {0};
+        wm_callbacks_t cbs;
+        memset(&cbs, 0, sizeof(cbs));
+        cbs.on_disconnect = cli_idl_on_disconnect;
+        wm_client_t *c = wm_connect(sock_path, &cbs, &rec);
+        assert_not_null(c);
+        assert_eq(wm_client_roundtrip(c, 500), 0);
+        assert_eq(rec.disconnected, 0);
+        wm_disconnect(c);
+        pthread_join(th, NULL);
+    }
+
+    /* Mode 1: duplicate WELCOME post-handshake disconnects with EPROTO */
+    {
+        cli_idl_srv_arg_t sa = { .lfd = lfd, .mode = 1 };
+        pthread_t th;
+        assert_eq(pthread_create(&th, NULL, cli_idl_mock_srv, &sa), 0);
+        cli_idl_rec_t rec = {0};
+        wm_callbacks_t cbs;
+        memset(&cbs, 0, sizeof(cbs));
+        cbs.on_disconnect = cli_idl_on_disconnect;
+        wm_client_t *c = wm_connect(sock_path, &cbs, &rec);
+        assert_not_null(c);
+        usleep(20000);
+        assert_eq(wm_client_dispatch(c), -1);
+        assert_eq(rec.disconnected, 1);
+        assert_eq(rec.disconnect_err, EPROTO);
+        wm_disconnect(c);
+        pthread_join(th, NULL);
+    }
+
+    /* Mode 2: malformed WM_EVT_KEY disconnects with EPROTO */
+    {
+        cli_idl_srv_arg_t sa = { .lfd = lfd, .mode = 2 };
+        pthread_t th;
+        assert_eq(pthread_create(&th, NULL, cli_idl_mock_srv, &sa), 0);
+        cli_idl_rec_t rec = {0};
+        wm_callbacks_t cbs;
+        memset(&cbs, 0, sizeof(cbs));
+        cbs.on_disconnect = cli_idl_on_disconnect;
+        wm_client_t *c = wm_connect(sock_path, &cbs, &rec);
+        assert_not_null(c);
+        usleep(20000);
+        assert_eq(wm_client_dispatch(c), -1);
+        assert_eq(rec.disconnected, 1);
+        assert_eq(rec.disconnect_err, EPROTO);
+        wm_disconnect(c);
+        pthread_join(th, NULL);
+    }
+
+    close(lfd);
+    unlink(sock_path);
+}
+
 extern void test_wm_layer_render(void);
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
@@ -3228,5 +3385,6 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_clipboard_ipc, NULL, test_wm_server_
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_roundtrip_all, NULL, test_wm_idl_roundtrip_all, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_decode_bounds, NULL, test_wm_idl_decode_bounds, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_dispatch_gates, NULL, test_wm_idl_dispatch_gates, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_client_idl_dispatch, NULL, test_wm_client_idl_dispatch, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
