@@ -17,6 +17,7 @@
  */
 
 #include "desktop_shell.h"
+#include "shell_widget.h"
 
 #include <gui/gui_event.h>
 #include <gui/gui_focus.h>
@@ -118,240 +119,106 @@ struct desktop_shell {
     desktop_nav_t nav;
     uint64_t surface_version;
     bool quit_requested;
-
-    desktop_terminal_launcher_fn terminal_launcher;
-    void *terminal_launcher_userdata;
 };
 
-/* ── 令牌化外观辅助 ───────────────────────────────────────────────── */
+/* ── 令牌化外观与控件构建辅助（委托给 shell_widget） ─────────────── */
 
-static gui_appearance_t make_appearance(gui_variant_t variant,
-                                        gui_color_role_t bg,
-                                        gui_color_role_t text,
-                                        gui_theme_font_t font,
-                                        gui_theme_radius_t radius,
-                                        gui_theme_elevation_t elevation,
-                                        bool filled, bool rounded, bool bordered)
+static inline gui_appearance_t make_appearance(gui_variant_t variant,
+                                               gui_color_role_t bg,
+                                               gui_color_role_t text,
+                                               gui_theme_font_t font,
+                                               gui_theme_radius_t radius,
+                                               gui_theme_elevation_t elevation,
+                                               bool filled, bool rounded, bool bordered)
 {
-    gui_appearance_t ap;
-
-    ap.variant = variant;
-    ap.bg_role = bg;
-    ap.text_role = text;
-    ap.border_role = GUI_COLOR_OUTLINE_VARIANT;
-    ap.font = font;
-    ap.radius = radius;
-    ap.elevation = elevation;
-    ap.filled = filled;
-    ap.rounded = rounded;
-    ap.bordered = bordered;
-    return ap;
+    return shell_widget_make_appearance(variant, bg, text, font, radius,
+                                        elevation, filled, rounded, bordered);
 }
 
-/* elevation 层级 → 表面色角色（M3 的容器表面刻度）。 */
-static gui_color_role_t elevation_role(gui_theme_elevation_t elevation)
+static inline gui_color_role_t elevation_role(gui_theme_elevation_t elevation)
 {
-    switch (elevation) {
-    case GUI_THEME_ELEVATION_0: return GUI_COLOR_SURFACE;
-    case GUI_THEME_ELEVATION_1: return GUI_COLOR_SURFACE_CONTAINER_LOW;
-    case GUI_THEME_ELEVATION_2: return GUI_COLOR_SURFACE_CONTAINER;
-    case GUI_THEME_ELEVATION_3: return GUI_COLOR_SURFACE_CONTAINER_HIGH;
-    case GUI_THEME_ELEVATION_4:
-    case GUI_THEME_ELEVATION_5:
-    default:                    return GUI_COLOR_SURFACE_CONTAINER_HIGHEST;
-    }
+    return shell_widget_elevation_role(elevation);
 }
 
-/* 表面卡片：底色 + 圆角 + 边框 + 阴影（elevation）。 */
-static gui_appearance_t card_appearance(gui_theme_elevation_t elevation,
-                                        gui_color_role_t bg_role)
+static inline gui_appearance_t card_appearance(gui_theme_elevation_t elevation,
+                                               gui_color_role_t bg_role)
 {
-    return make_appearance(GUI_VARIANT_CARD, bg_role, GUI_COLOR_ON_SURFACE,
-                           GUI_THEME_FONT_BODY, GUI_THEME_RADIUS_LG, elevation,
-                           true, true, true);
+    return shell_widget_card_appearance(elevation, bg_role);
 }
 
-/* ── 控件构建辅助 ─────────────────────────────────────────────────── */
-
-static gui_widget_t make_widget(desktop_shell_t *shell, gui_widget_t parent,
-                                gui_widget_kind_t kind)
+static inline gui_widget_t make_widget(desktop_shell_t *shell, gui_widget_t parent,
+                                       gui_widget_kind_t kind)
 {
-    gui_widget_t widget = GUI_WIDGET_NONE;
-
-    if (gui_widget_create(shell->platform, parent, kind, &widget) != 0) {
-        return GUI_WIDGET_NONE;
-    }
-    return widget;
+    return shell_widget_make(shell->platform, parent, kind);
 }
 
-static bool apply_appearance(desktop_shell_t *shell, gui_widget_t widget,
-                             const gui_appearance_t *appearance)
+static inline bool apply_appearance(desktop_shell_t *shell, gui_widget_t widget,
+                                    const gui_appearance_t *appearance)
 {
-    int rc = gui_widget_set_appearance(shell->platform, widget, appearance);
-    return rc == 0;
+    return shell_widget_apply_appearance(shell->platform, widget, appearance);
 }
 
-/* 绝对几何：位置相对父控件的内容区左上角。 */
-static bool set_geometry(desktop_shell_t *shell, gui_widget_t widget,
-                         int32_t x, int32_t y, int32_t width, int32_t height)
+static inline bool set_geometry(desktop_shell_t *shell, gui_widget_t widget,
+                                int32_t x, int32_t y, int32_t width, int32_t height)
 {
-    gui_geometry_t geometry;
-
-    geometry.x = x;
-    geometry.y = y;
-    geometry.width = GUI_SIZE_PX(width);
-    geometry.height = GUI_SIZE_PX(height);
-    int rc = gui_widget_set_geometry(shell->platform, widget, &geometry);
-    return rc == 0;
+    return shell_widget_set_geometry(shell->platform, widget, x, y, width, height);
 }
 
-/* 只定位：尺寸由内容决定（标签的默认行为）。 */
-static bool set_position(desktop_shell_t *shell, gui_widget_t widget,
-                         int32_t x, int32_t y)
+static inline bool set_position(desktop_shell_t *shell, gui_widget_t widget,
+                                int32_t x, int32_t y)
 {
-    gui_geometry_t geometry;
-
-    geometry.x = x;
-    geometry.y = y;
-    geometry.width = GUI_SIZE_CONTENT;
-    geometry.height = GUI_SIZE_CONTENT;
-    int rc = gui_widget_set_geometry(shell->platform, widget, &geometry);
-    return rc == 0;
+    return shell_widget_set_position(shell->platform, widget, x, y);
 }
 
-/* 定位 + 固定宽度：高度由内容决定（折行的标签）。 */
-static bool set_geometry_width(desktop_shell_t *shell, gui_widget_t widget,
-                               int32_t x, int32_t y, int32_t width)
+static inline bool set_geometry_width(desktop_shell_t *shell, gui_widget_t widget,
+                                      int32_t x, int32_t y, int32_t width)
 {
-    gui_geometry_t geometry;
-
-    geometry.x = x;
-    geometry.y = y;
-    geometry.width = GUI_SIZE_PX(width);
-    geometry.height = GUI_SIZE_CONTENT;
-    int rc = gui_widget_set_geometry(shell->platform, widget, &geometry);
-    return rc == 0;
+    return shell_widget_set_geometry_width(shell->platform, widget, x, y, width);
 }
 
-/* 锚点定位：偏移相对锚点计算，尺寸来源不动。 */
-static bool set_alignment(desktop_shell_t *shell, gui_widget_t widget,
-                          gui_align_t anchor, int32_t x_offset, int32_t y_offset)
+static inline bool set_alignment(desktop_shell_t *shell, gui_widget_t widget,
+                                 gui_align_t anchor, int32_t x_offset, int32_t y_offset)
 {
-    gui_alignment_t alignment;
-
-    alignment.anchor = anchor;
-    alignment.x_offset = x_offset;
-    alignment.y_offset = y_offset;
-    int rc = gui_widget_set_alignment(shell->platform, widget, &alignment);
-    return rc == 0;
+    return shell_widget_set_alignment(shell->platform, widget, anchor, x_offset, y_offset);
 }
 
-/*
- * 布局：只有 layout 控制 padding / gap。
- *
- * 控件创建时带的是**默认外观**，而外观不写内边距：主题的卡片样式会给
- * 容器 16px 内边距。桌面的每一处内边距都必须在这里显式给出，否则子项
- * 会贴边，与原桌面的像素取样不符。
- */
-static bool set_layout_none(desktop_shell_t *shell, gui_widget_t widget,
-                            int32_t pad_top, int32_t pad_bottom,
-                            int32_t pad_left, int32_t pad_right)
+static inline bool set_layout_none(desktop_shell_t *shell, gui_widget_t widget,
+                                   int32_t pad_top, int32_t pad_bottom,
+                                   int32_t pad_left, int32_t pad_right)
 {
-    gui_layout_t layout;
-
-    layout.flow = GUI_FLOW_NONE;
-    layout.main_align = GUI_FLOW_ALIGN_START;
-    layout.cross_align = GUI_FLOW_ALIGN_START;
-    layout.grow = 0u;
-    layout.gap = 0;
-    layout.pad_top = pad_top;
-    layout.pad_bottom = pad_bottom;
-    layout.pad_left = pad_left;
-    layout.pad_right = pad_right;
-    int rc = gui_widget_set_layout(shell->platform, widget, &layout);
-    return rc == 0;
+    return shell_widget_set_layout_none(shell->platform, widget,
+                                        pad_top, pad_bottom, pad_left, pad_right);
 }
 
-static bool set_layout_column(desktop_shell_t *shell, gui_widget_t widget,
-                              int32_t gap, int32_t pad_top, int32_t pad_bottom,
-                              int32_t pad_left, int32_t pad_right)
+static inline bool set_layout_column(desktop_shell_t *shell, gui_widget_t widget,
+                                     int32_t gap, int32_t pad_top, int32_t pad_bottom,
+                                     int32_t pad_left, int32_t pad_right)
 {
-    gui_layout_t layout;
-
-    layout.flow = GUI_FLOW_COLUMN;
-    layout.main_align = GUI_FLOW_ALIGN_START;
-    layout.cross_align = GUI_FLOW_ALIGN_START;
-    layout.grow = 0u;
-    layout.gap = gap;
-    layout.pad_top = pad_top;
-    layout.pad_bottom = pad_bottom;
-    layout.pad_left = pad_left;
-    layout.pad_right = pad_right;
-    int rc = gui_widget_set_layout(shell->platform, widget, &layout);
-    return rc == 0;
+    return shell_widget_set_layout_column(shell->platform, widget, gap,
+                                          pad_top, pad_bottom, pad_left, pad_right);
 }
 
-/* 滚动：容器 / 按钮只使用滚动字段，文本字段必须是默认。 */
-static bool set_scroll_both(desktop_shell_t *shell, gui_widget_t widget)
+static inline bool set_scroll_both(desktop_shell_t *shell, gui_widget_t widget)
 {
-    gui_scroll_t scroll;
-
-    scroll.horizontal = true;
-    scroll.vertical = true;
-    scroll.text_mode = GUI_TEXT_MODE_WRAP;
-    scroll.text_align = GUI_TEXT_ALIGN_LEFT;
-    int rc = gui_widget_set_scroll(shell->platform, widget, &scroll);
-    return rc == 0;
+    return shell_widget_set_scroll_both(shell->platform, widget);
 }
 
-static bool set_scroll_none(desktop_shell_t *shell, gui_widget_t widget)
+static inline bool set_scroll_none(desktop_shell_t *shell, gui_widget_t widget)
 {
-    gui_scroll_t scroll;
-
-    scroll.horizontal = false;
-    scroll.vertical = false;
-    scroll.text_mode = GUI_TEXT_MODE_WRAP;
-    scroll.text_align = GUI_TEXT_ALIGN_LEFT;
-    return gui_widget_set_scroll(shell->platform, widget, &scroll) == 0;
+    return shell_widget_set_scroll_none(shell->platform, widget);
 }
 
-/* 标签的换行与对齐。 */
-static bool set_label_scroll(desktop_shell_t *shell, gui_widget_t widget,
-                             gui_text_mode_t mode, gui_text_align_t align)
+static inline bool set_label_scroll(desktop_shell_t *shell, gui_widget_t widget,
+                                    gui_text_mode_t mode, gui_text_align_t align)
 {
-    gui_scroll_t scroll;
-
-    scroll.horizontal = false;
-    scroll.vertical = false;
-    scroll.text_mode = mode;
-    scroll.text_align = align;
-    int rc = gui_widget_set_scroll(shell->platform, widget, &scroll);
-    return rc == 0;
+    return shell_widget_set_label_scroll(shell->platform, widget, mode, align);
 }
 
-static gui_widget_t make_label(desktop_shell_t *shell, gui_widget_t parent,
-                               const char *text, gui_theme_font_t font,
-                               gui_color_role_t color)
+static inline gui_widget_t make_label(desktop_shell_t *shell, gui_widget_t parent,
+                                      const char *text, gui_theme_font_t font,
+                                      gui_color_role_t color)
 {
-    gui_widget_t label = make_widget(shell, parent, GUI_WIDGET_LABEL);
-    gui_appearance_t appearance;
-
-    if (label.id == 0) {
-        return GUI_WIDGET_NONE;
-    }
-    appearance = make_appearance(GUI_VARIANT_PLAIN, GUI_COLOR_SURFACE, color,
-                                 font, GUI_THEME_RADIUS_MD, GUI_THEME_ELEVATION_0,
-                                 false, false, false);
-    if (!apply_appearance(shell, label, &appearance)) {
-        return GUI_WIDGET_NONE;
-    }
-    if (!set_scroll_none(shell, label)) {
-        return GUI_WIDGET_NONE;
-    }
-    if (text != NULL && gui_widget_set_text(shell->platform, label, text) != 0) {
-        return GUI_WIDGET_NONE;
-    }
-    return label;
+    return shell_widget_make_label(shell->platform, parent, text, font, color);
 }
 
 /* ── 焦点 ────────────────────────────────────────────────────────────
@@ -1057,18 +924,6 @@ static bool build_drawer(desktop_shell_t *shell)
 
 /* ── 基本设置 ──────────────────────────────────────────────────────── */
 
-static const char *wallpaper_label(const desktop_shell_t *shell)
-{
-    switch (shell->wallpaper) {
-    case DESKTOP_WALLPAPER_SURFACE:            return "Standard";
-    case DESKTOP_WALLPAPER_CONTAINER_LOW:      return "Light grey";
-    case DESKTOP_WALLPAPER_CONTAINER_HIGH:     return "Grey";
-    case DESKTOP_WALLPAPER_CONTAINER_HIGHEST:  return "Dark grey";
-    case DESKTOP_WALLPAPER_SURFACE_DIM:
-    default:                                   return "Deepest";
-    }
-}
-
 static const char *density_label(const desktop_shell_t *shell)
 {
     return (shell->density == DESKTOP_DENSITY_COMPACT) ? "Compact" : "Comfortable";
@@ -1168,10 +1023,6 @@ static bool build_settings_rows(desktop_shell_t *shell, gui_widget_t list)
     if (!make_setting_row(shell, list, "Clock format",
                            shell->clock_24h ? "24-hour" : "12-hour",
                            DESKTOP_SETTING_CLOCK_FORMAT)) {
-        return false;
-    }
-    if (!make_setting_row(shell, list, "Wallpaper colour", wallpaper_label(shell),
-                           DESKTOP_SETTING_WALLPAPER)) {
         return false;
     }
     if (!make_setting_row(shell, list, "Card density", density_label(shell),
@@ -1502,6 +1353,7 @@ int desktop_shell_apply_pending_windowed(desktop_shell_t *shell,
     if (shell->pending_setting != DESKTOP_SETTING_NONE) {
         desktop_setting_t setting = shell->pending_setting;
         shell->pending_setting = DESKTOP_SETTING_NONE;
+        shell->nav.pending = false;
         if (setting == DESKTOP_SETTING_CLOCK_FORMAT) {
             shell->clock_24h = !shell->clock_24h;
             if (out_clock_changed) *out_clock_changed = true;
@@ -1509,6 +1361,7 @@ int desktop_shell_apply_pending_windowed(desktop_shell_t *shell,
             shell->density = (shell->density == DESKTOP_DENSITY_COMFORTABLE)
                                  ? DESKTOP_DENSITY_COMPACT
                                  : DESKTOP_DENSITY_COMFORTABLE;
+            shell->surface_version++;
             if (out_density_changed) *out_density_changed = true;
         }
         return 0;
@@ -1537,6 +1390,8 @@ int desktop_shell_apply_pending_windowed(desktop_shell_t *shell,
         return 0;
     }
     shell->state = next;
+    shell->nav.pending = false;
+    shell->surface_version++;
     if (next == DESKTOP_STATE_APP) {
         snprintf(shell->current_app, sizeof(shell->current_app), "%s", app_id);
     } else {
@@ -1577,13 +1432,6 @@ int desktop_shell_apply_pending(desktop_shell_t *shell)
 
     shell->pending = DESKTOP_INTENT_NONE;
     shell->pending_app[0] = '\0';
-
-    if (intent == DESKTOP_INTENT_OPEN_APP &&
-        strcmp(app_id, "terminal") == 0 &&
-        shell->terminal_launcher != NULL) {
-        (void)shell->terminal_launcher(shell->terminal_launcher_userdata);
-        return 0;
-    }
 
     desktop_state_t next = desktop_state_next(shell->state, intent, app_id);
     if (next == DESKTOP_STATE_INVALID) {
@@ -2071,17 +1919,6 @@ void desktop_shell_get_settings(const desktop_shell_t *shell,
     if (clock_24h != NULL) {
         *clock_24h = shell->clock_24h;
     }
-}
-
-void desktop_shell_set_terminal_launcher(desktop_shell_t *shell,
-                                         desktop_terminal_launcher_fn fn,
-                                         void *userdata)
-{
-    if (shell == NULL) {
-        return;
-    }
-    shell->terminal_launcher = fn;
-    shell->terminal_launcher_userdata = userdata;
 }
 
 int desktop_shell_probe_get_state(desktop_shell_t *shell, desktop_probe_state_t *out)
