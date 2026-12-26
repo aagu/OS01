@@ -246,8 +246,8 @@ int wm_proto_validate_surface_dims(uint32_t width, uint32_t height,
     return 0;
 }
 
-int wm_proto_validate_layer(const wm_req_create_layer_surface_t *req,
-                            uint32_t screen_w, uint32_t screen_h) {
+static int wm_proto_validate_layer_base(const wm_req_create_layer_surface_t *req,
+                                        uint32_t screen_w, uint32_t screen_h) {
     uint64_t stride;
     uint64_t byte_size;
 
@@ -273,6 +273,14 @@ int wm_proto_validate_layer(const wm_req_create_layer_surface_t *req,
     if (wm_proto_validate_surface_dims(req->width, req->height,
                                        (uint32_t)stride, WM_FORMAT_XRGB8888,
                                        (uint32_t)byte_size) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int wm_proto_validate_layer(const wm_req_create_layer_surface_t *req,
+                            uint32_t screen_w, uint32_t screen_h) {
+    if (wm_proto_validate_layer_base(req, screen_w, screen_h) != 0) {
         return -1;
     }
 
@@ -321,6 +329,181 @@ int wm_proto_validate_layer(const wm_req_create_layer_surface_t *req,
             return -1;
         }
         return 0;
+
+    default:
+        return -1;
+    }
+}
+
+static int wm_proto_axis_fits(int pos_anchored, int neg_anchored,
+                              uint32_t pos_margin, uint32_t neg_margin,
+                              uint32_t size, uint32_t screen) {
+    uint64_t s = (uint64_t)size;
+    uint64_t p = (uint64_t)pos_margin;
+    uint64_t n = (uint64_t)neg_margin;
+    uint64_t span = (uint64_t)screen;
+
+    if (pos_anchored && neg_anchored) {
+        return (s + p + n == span) ? 0 : -1;
+    }
+    if (pos_anchored) {
+        return (p + s <= span) ? 0 : -1;
+    }
+    if (neg_anchored) {
+        return (n + s <= span) ? 0 : -1;
+    }
+    return (s <= span) ? 0 : -1;
+}
+
+static uint32_t wm_proto_opposite_edge(uint32_t edge) {
+    switch (edge) {
+    case WM_LAYER_ANCHOR_TOP:    return WM_LAYER_ANCHOR_BOTTOM;
+    case WM_LAYER_ANCHOR_BOTTOM: return WM_LAYER_ANCHOR_TOP;
+    case WM_LAYER_ANCHOR_LEFT:   return WM_LAYER_ANCHOR_RIGHT;
+    case WM_LAYER_ANCHOR_RIGHT:  return WM_LAYER_ANCHOR_LEFT;
+    default:                     return 0u;
+    }
+}
+
+static uint32_t wm_proto_edge_margin(const wm_req_create_layer_surface_v2_t *req,
+                                     uint32_t edge) {
+    switch (edge) {
+    case WM_LAYER_ANCHOR_TOP:    return req->margin_top;
+    case WM_LAYER_ANCHOR_LEFT:   return req->margin_left;
+    case WM_LAYER_ANCHOR_BOTTOM: return req->margin_bottom;
+    case WM_LAYER_ANCHOR_RIGHT:  return req->margin_right;
+    default:                     return 0u;
+    }
+}
+
+int wm_proto_validate_layer_v2(const wm_req_create_layer_surface_v2_t *req,
+                               uint32_t screen_w, uint32_t screen_h) {
+    wm_req_create_layer_surface_t base_val;
+    const wm_req_create_layer_surface_t *base;
+    uint32_t anchor;
+    uint32_t edge;
+
+    if (!req) {
+        return -1;
+    }
+    base_val.surface_id = req->surface_id;
+    base_val.width = req->width;
+    base_val.height = req->height;
+    base_val.flags = req->flags;
+    base_val.layer = req->layer;
+    base_val.exclusive_zone = req->exclusive_zone;
+    memcpy(base_val.title, req->title, sizeof(base_val.title));
+    if (wm_proto_validate_layer_base(&base_val, screen_w, screen_h) != 0) {
+        return -1;
+    }
+    base = &base_val;
+    if (base->flags != 0u) {
+        return -1;
+    }
+    anchor = req->anchor;
+    if ((anchor & ~WM_LAYER_ANCHOR_MASK) != 0u) {
+        return -1;
+    }
+    if (req->keyboard_interactivity > WM_KEYBOARD_EXCLUSIVE) {
+        return -1;
+    }
+
+    /* Margins are only meaningful on anchored edges. */
+    if (((anchor & WM_LAYER_ANCHOR_TOP) == 0u && req->margin_top != 0u) ||
+        ((anchor & WM_LAYER_ANCHOR_LEFT) == 0u && req->margin_left != 0u) ||
+        ((anchor & WM_LAYER_ANCHOR_BOTTOM) == 0u && req->margin_bottom != 0u) ||
+        ((anchor & WM_LAYER_ANCHOR_RIGHT) == 0u && req->margin_right != 0u)) {
+        return -1;
+    }
+
+    edge = req->zone_edge;
+    if (edge != 0u) {
+        if ((edge & ~WM_LAYER_ANCHOR_MASK) != 0u ||
+            (edge & (edge - 1u)) != 0u) {
+            return -1;
+        }
+    }
+    if (base->exclusive_zone == 0u && edge != 0u) {
+        return -1;
+    }
+
+    if (wm_proto_axis_fits((anchor & WM_LAYER_ANCHOR_LEFT) != 0u,
+                           (anchor & WM_LAYER_ANCHOR_RIGHT) != 0u,
+                           req->margin_left, req->margin_right,
+                           base->width, screen_w) != 0) {
+        return -1;
+    }
+    if (wm_proto_axis_fits((anchor & WM_LAYER_ANCHOR_TOP) != 0u,
+                           (anchor & WM_LAYER_ANCHOR_BOTTOM) != 0u,
+                           req->margin_top, req->margin_bottom,
+                           base->height, screen_h) != 0) {
+        return -1;
+    }
+
+    switch (base->layer) {
+    case WM_LAYER_BACKGROUND:
+        if (base->width != screen_w || base->height != screen_h) {
+            return -1;
+        }
+        if (anchor != 0u) {
+            return -1;
+        }
+        if (req->margin_top != 0u || req->margin_left != 0u ||
+            req->margin_bottom != 0u || req->margin_right != 0u) {
+            return -1;
+        }
+        if (base->exclusive_zone != 0u || edge != 0u) {
+            return -1;
+        }
+        if (req->keyboard_interactivity != WM_KEYBOARD_NONE) {
+            return -1;
+        }
+        return 0;
+
+    case WM_LAYER_NORMAL:
+    case WM_LAYER_OVERLAY:
+        if (base->exclusive_zone != 0u || edge != 0u) {
+            return -1;
+        }
+        return 0;
+
+    case WM_LAYER_TOP: {
+        uint64_t zone = (uint64_t)base->exclusive_zone;
+
+        if (zone == 0u) {
+            return 0;
+        }
+        if (edge == 0u) {
+            return -1;
+        }
+        if ((anchor & edge) == 0u) {
+            return -1;
+        }
+        if ((anchor & wm_proto_opposite_edge(edge)) != 0u) {
+            return -1;
+        }
+        if (wm_proto_edge_margin(req, edge) != 0u) {
+            return -1;
+        }
+        if (edge == WM_LAYER_ANCHOR_TOP || edge == WM_LAYER_ANCHOR_BOTTOM) {
+            if (zone != (uint64_t)base->height) {
+                return -1;
+            }
+            if (screen_h < WM_MIN_WORK_AREA_H ||
+                zone > (uint64_t)screen_h - (uint64_t)WM_MIN_WORK_AREA_H) {
+                return -1;
+            }
+        } else {
+            if (zone != (uint64_t)base->width) {
+                return -1;
+            }
+            if (screen_w < WM_MIN_WORK_AREA_W ||
+                zone > (uint64_t)screen_w - (uint64_t)WM_MIN_WORK_AREA_W) {
+                return -1;
+            }
+        }
+        return 0;
+    }
 
     default:
         return -1;

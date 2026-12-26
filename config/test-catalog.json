@@ -13162,6 +13162,8 @@
         "test_abi_sizes",
         "test_wm_layer_wire",
         "test_wm_layer_limits",
+        "test_wm_layer_v2_wire",
+        "test_wm_layer_v2_validate",
         "test_wm_layer_order_and_focus",
         "test_wm_layer_work_area",
         "test_wm_layer_render",

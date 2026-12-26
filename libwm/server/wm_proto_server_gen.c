@@ -195,6 +195,23 @@ int wm_proto_decode_req_create_layer_surface(const uint8_t *payload, uint32_t pa
     return 0;
 }
 
+int wm_proto_decode_req_create_layer_surface_v2(const uint8_t *payload, uint32_t payload_len, wm_req_create_layer_surface_v2_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len != (uint32_t)sizeof(wm_req_create_layer_surface_v2_t)) { return -1; }
+    memcpy(out, payload, sizeof(wm_req_create_layer_surface_v2_t));
+    if (out->surface_id < 1u) { return -1; }
+    if (out->width < 1u) { return -1; }
+    if (out->width > 8192u) { return -1; }
+    if (out->height < 1u) { return -1; }
+    if (out->height > 8192u) { return -1; }
+    if ((out->flags & ~(((WM_SURFACE_FLAG_RESIZABLE | WM_SURFACE_FLAG_DECORATED) | WM_SURFACE_FLAG_BACKGROUND))) != 0u) { return -1; }
+    if (out->layer != (uint32_t)WM_LAYER_BACKGROUND && out->layer != (uint32_t)WM_LAYER_NORMAL && out->layer != (uint32_t)WM_LAYER_TOP && out->layer != (uint32_t)WM_LAYER_OVERLAY) { return -1; }
+    if (memchr(out->title, '\0', sizeof(out->title)) == NULL) { return -1; }
+    if ((out->anchor & ~((((WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT) | WM_LAYER_ANCHOR_BOTTOM) | WM_LAYER_ANCHOR_RIGHT))) != 0u) { return -1; }
+    if (out->keyboard_interactivity > 2u) { return -1; }
+    return 0;
+}
+
 int wm_proto_encode_evt_welcome(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_evt_welcome_t *msg, size_t *out_len) {
     wm_msg_hdr_t hdr;
     uint32_t max_body;
@@ -821,6 +838,18 @@ int wm_proto_dispatch_req(const wm_proto_channel_ctx_t *chan,
             return -1;
         }
         return ops->on_create_layer_surface(user_ctx, hdr, &req);
+    }
+    case WM_REQ_CREATE_LAYER_SURFACE_V2: {
+        wm_req_create_layer_surface_v2_t req;
+        if (wm_proto_decode_req_create_layer_surface_v2(payload, hdr->length, &req) != 0) {
+            wm_proto_set_err(out_err, WM_ERR_INVALID_ARG, hdr->object_id, hdr->type, hdr->length, 0u);
+            return -1;
+        }
+        if (!ops->on_create_layer_surface_v2) {
+            wm_proto_set_err(out_err, WM_ERR_PROTOCOL, hdr->object_id, hdr->type, 0u, 0u);
+            return -1;
+        }
+        return ops->on_create_layer_surface_v2(user_ctx, hdr, &req);
     }
     default:
         wm_proto_set_err(out_err, WM_ERR_PROTOCOL, hdr->object_id, hdr->type, 0u, 0u);
