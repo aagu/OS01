@@ -233,6 +233,51 @@ void wm_client_mark_disconnected(wm_client_t *client, int err) {
     }
 }
 
+void wm_client_stage_begin(wm_client_t *client, uint32_t object_id, uint16_t req_type) {
+    if (!client) {
+        return;
+    }
+    client->stage_active = true;
+    client->stage_object_id = object_id;
+    client->stage_req_type = req_type;
+    client->stage_error_seen = false;
+    client->stage_error_code = 0u;
+    client->stage_error_req_type = 0u;
+    client->stage_error_object_id = 0u;
+}
+
+void wm_client_stage_end(wm_client_t *client) {
+    if (!client) {
+        return;
+    }
+    client->stage_active = false;
+    client->stage_object_id = 0u;
+    client->stage_req_type = 0u;
+}
+
+bool wm_client_stage_take_error(wm_client_t *client, uint32_t *out_code,
+                                uint32_t *out_req_type, uint32_t *out_object_id) {
+    if (!client || !client->stage_error_seen) {
+        return false;
+    }
+    if (out_code) *out_code = client->stage_error_code;
+    if (out_req_type) *out_req_type = client->stage_error_req_type;
+    if (out_object_id) *out_object_id = client->stage_error_object_id;
+    return true;
+}
+
+int wm_client_errno_from_wm(uint32_t code) {
+    switch (code) {
+    case WM_ERR_PERMISSION:    return EACCES;
+    case WM_ERR_INVALID_ARG:   return EINVAL;
+    case WM_ERR_NO_MEMORY:     return ENOMEM;
+    case WM_ERR_PROTOCOL:      return EPROTO;
+    case WM_ERR_INVALID_OBJECT:return ENOENT;
+    case WM_ERR_SHM_FAILED:    return EIO;
+    default:                   return EIO;
+    }
+}
+
 int wm_client_register_surface(wm_client_t *client, wm_surface_t *surface) {
     if (!client || !surface) {
         errno = EINVAL;
@@ -496,6 +541,16 @@ int wm_client_send_frame_fd(wm_client_t *client,
 
 static int wm_cli_on_error(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_error_t *ev) {
     wm_client_t *client = (wm_client_t *)user_ctx;
+    if (client->stage_active && !client->stage_error_seen &&
+        (client->stage_object_id == 0u ||
+         client->stage_object_id == hdr->object_id) &&
+        (client->stage_req_type == 0u ||
+         client->stage_req_type == ev->req_type)) {
+        client->stage_error_seen = true;
+        client->stage_error_code = ev->code;
+        client->stage_error_req_type = ev->req_type;
+        client->stage_error_object_id = hdr->object_id;
+    }
     if (client->callbacks.on_error) {
         client->callbacks.on_error(client, hdr->object_id, ev, client->user_data);
     }
@@ -821,10 +876,12 @@ static int wm_client_handshake(wm_client_t *client) {
     if (client->transport == WM_TRANSPORT_TCP) {
         hello.client_version = WM_PROTO_VERSION_V2;
         hello.capabilities = WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS |
-                             WM_CAP_LZ4_PIXELS | WM_CAP_LAYERS;
+                             WM_CAP_LZ4_PIXELS | WM_CAP_LAYERS |
+                             WM_CAP_LAYER_V2;
     } else {
         hello.client_version = WM_PROTO_VERSION;
-        hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS;
+        hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS |
+                             WM_CAP_LAYER_V2;
     }
 
     int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);

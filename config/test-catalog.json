@@ -13171,6 +13171,8 @@
         "test_wm_layer_v2_focus_keyboard",
         "test_wm_layer_render",
         "test_wm_layer_server_unix",
+        "test_wm_layer_v2_server_unix",
+        "test_wm_surface_create_layer_ex",
         "test_wm_probe_background_helper",
         "test_encode_decode_roundtrip_and_splitting",
         "test_malformed_frames",
@@ -13214,6 +13216,7 @@
       "subcases": [
         "test_subsuite_a_wm_server_tcp",
         "test_wm_layer_inline_budget",
+        "test_wm_layer_v2_inline_budget",
         "test_wm_layer_client_tcp",
         "test_subsuite_b_viewer_core",
         "test_wm_roundtrip_deadline"

@@ -95,6 +95,19 @@ wm_surface_t *wm_surface_create(wm_client_t *client,
  * inspect on_error. Non-NORMAL roles are fixed-size (wm_surface_resize returns
  * EINVAL).
  */
+typedef struct wm_layer_params {
+    uint32_t layer;
+    uint32_t exclusive_zone;
+    uint32_t flags;
+    uint32_t anchor;
+    uint32_t margin_top;
+    uint32_t margin_left;
+    uint32_t margin_bottom;
+    uint32_t margin_right;
+    uint32_t zone_edge;
+    uint32_t keyboard_interactivity;
+} wm_layer_params_t;
+
 wm_surface_t *wm_surface_create_layer(wm_client_t *client,
                                       uint32_t width,
                                       uint32_t height,
@@ -102,7 +115,19 @@ wm_surface_t *wm_surface_create_layer(wm_client_t *client,
                                       uint32_t layer,
                                       uint32_t exclusive_zone,
                                       const char *title);
+/*
+ * Create a layered v2 surface with synchronous confirmation:
+ * CREATE -> PING/PONG -> two ATTACH slots -> PING/PONG.
+ * Requires WM_CAP_LAYERS and WM_CAP_LAYER_V2. Returns NULL on error with
+ * errno mapped from WM_EVT_ERROR (PERMISSION->EACCES, INVALID_ARG->EINVAL,
+ * NO_MEMORY->ENOMEM, PROTOCOL->EPROTO, timeout->ETIMEDOUT).
+ */
+wm_surface_t *wm_surface_create_layer_ex(wm_client_t *client, uint32_t width, uint32_t height,
+                                         const wm_layer_params_t *params, const char *title);
 void wm_surface_destroy(wm_surface_t *surface);
+/* Send DESTROY, wait for PONG and check for the object's error; always consumes
+ * the local surface. On failure returns -1 and invalidates the connection. */
+int wm_surface_destroy_confirmed(wm_surface_t *surface, int timeout_ms);
 
 uint32_t wm_surface_get_id(const wm_surface_t *surface);
 uint32_t wm_surface_get_width(const wm_surface_t *surface);

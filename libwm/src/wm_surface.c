@@ -479,6 +479,229 @@ void wm_surface_destroy(wm_surface_t *surface) {
     free(surface);
 }
 
+static uint16_t wm_surface_attach_req_type(const wm_client_t *client) {
+    if (client->transport == WM_TRANSPORT_TCP) {
+        return WM_REQ_ATTACH_INLINE;
+    }
+    if ((client->screen.capabilities & WM_CAP_SHM_FD) != 0u) {
+        return WM_REQ_ATTACH_SHM_FD;
+    }
+    return WM_REQ_ATTACH_SHM;
+}
+
+int wm_surface_destroy_confirmed(wm_surface_t *surface, int timeout_ms) {
+    if (!surface) {
+        errno = EINVAL;
+        return -1;
+    }
+    wm_client_t *client = surface->client;
+    if (!client || !surface->alive) {
+        wm_surface_unmap_all_slots(surface);
+        surface->alive = false;
+        surface->client = NULL;
+        free(surface);
+        errno = EINVAL;
+        return -1;
+    }
+
+    int rc = 0;
+    int saved_errno = 0;
+    uint32_t err_code = 0u;
+    if (client->connected) {
+        wm_client_stage_begin(client, surface->id, WM_REQ_DESTROY_SURFACE);
+        if (wm_client_send_msg(client, WM_REQ_DESTROY_SURFACE, surface->id,
+                               NULL, 0u) < 0) {
+            rc = -1;
+            saved_errno = errno ? errno : EIO;
+        } else if (wm_client_roundtrip(client, timeout_ms) < 0) {
+            rc = -1;
+            saved_errno = errno ? errno : ETIMEDOUT;
+        } else if (wm_client_stage_take_error(client, &err_code, NULL, NULL)) {
+            rc = -1;
+            saved_errno = wm_client_errno_from_wm(err_code);
+        }
+        wm_client_stage_end(client);
+    } else {
+        rc = -1;
+        saved_errno = EPIPE;
+    }
+
+    wm_client_unregister_surface(client, surface);
+    wm_surface_unmap_all_slots(surface);
+    surface->alive = false;
+    surface->client = NULL;
+    free(surface);
+
+    if (rc != 0) {
+        if (saved_errno) {
+            if (client->connected) {
+                wm_client_mark_disconnected(client, saved_errno);
+            }
+            errno = saved_errno;
+        }
+        return -1;
+    }
+    return 0;
+}
+
+wm_surface_t *wm_surface_create_layer_ex(wm_client_t *client, uint32_t width, uint32_t height,
+                                         const wm_layer_params_t *params, const char *title) {
+    wm_surface_t *surface;
+    uint32_t id;
+    wm_req_create_layer_surface_v2_t vreq;
+
+    if (!client || !client->connected) {
+        errno = client ? EPIPE : EINVAL;
+        return NULL;
+    }
+    if (!params) {
+        errno = EINVAL;
+        return NULL;
+    }
+    if ((client->screen.capabilities & (WM_CAP_LAYERS | WM_CAP_LAYER_V2)) !=
+        (WM_CAP_LAYERS | WM_CAP_LAYER_V2)) {
+        errno = ENOTSUP;
+        return NULL;
+    }
+    if (width == 0u || height == 0u ||
+        width > WM_MAX_SURFACE_DIM || height > WM_MAX_SURFACE_DIM) {
+        errno = EINVAL;
+        return NULL;
+    }
+
+    memset(&vreq, 0, sizeof(vreq));
+    vreq.base.surface_id = 1u;
+    vreq.base.width = width;
+    vreq.base.height = height;
+    vreq.base.flags = params->flags;
+    vreq.base.layer = params->layer;
+    vreq.base.exclusive_zone = params->exclusive_zone;
+    if (title) {
+        strncpy(vreq.base.title, title, sizeof(vreq.base.title) - 1u);
+        vreq.base.title[sizeof(vreq.base.title) - 1u] = '\0';
+    }
+    vreq.anchor = params->anchor;
+    vreq.margin_top = params->margin_top;
+    vreq.margin_left = params->margin_left;
+    vreq.margin_bottom = params->margin_bottom;
+    vreq.margin_right = params->margin_right;
+    vreq.zone_edge = params->zone_edge;
+    vreq.keyboard_interactivity = params->keyboard_interactivity;
+    if (wm_proto_validate_layer_v2(&vreq, client->screen.width,
+                                   client->screen.height) != 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+    if (client->transport == WM_TRANSPORT_TCP) {
+        uint64_t pair_bytes = (uint64_t)width * 4u * (uint64_t)height *
+                              (uint64_t)WM_BUFFER_SLOTS;
+        if (pair_bytes > (uint64_t)WM_MAX_SHM_BYTES) {
+            errno = ENOMEM;
+            return NULL;
+        }
+    }
+
+    surface = (wm_surface_t *)calloc(1, sizeof(*surface));
+    if (!surface) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    id = ++client->next_surface_id;
+    if (id == 0u) {
+        id = ++client->next_surface_id;
+    }
+    surface->client = client;
+    surface->id = id;
+    surface->width = width;
+    surface->height = height;
+    surface->flags = params->flags;
+    surface->alive = true;
+    surface->fixed_size = true;
+    if (wm_client_register_surface(client, surface) < 0) {
+        int saved = errno;
+        free(surface);
+        errno = saved;
+        return NULL;
+    }
+
+    vreq.base.surface_id = id;
+    wm_client_stage_begin(client, id, WM_REQ_CREATE_LAYER_SURFACE_V2);
+    if (wm_client_send_msg(client, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
+                           &vreq, sizeof(vreq)) < 0) {
+        int saved = errno ? errno : EIO;
+        wm_client_stage_end(client);
+        wm_client_unregister_surface(client, surface);
+        free(surface);
+        errno = saved;
+        return NULL;
+    }
+    if (wm_client_roundtrip(client, WM_HANDSHAKE_TIMEOUT_MS) < 0) {
+        int saved = errno ? errno : ETIMEDOUT;
+        wm_client_stage_end(client);
+        if (client->connected) {
+            wm_client_mark_disconnected(client, saved);
+        }
+        wm_client_unregister_surface(client, surface);
+        free(surface);
+        errno = saved;
+        return NULL;
+    }
+    {
+        uint32_t err_code = 0u;
+        if (wm_client_stage_take_error(client, &err_code, NULL, NULL)) {
+            wm_client_stage_end(client);
+            wm_client_unregister_surface(client, surface);
+            free(surface);
+            errno = wm_client_errno_from_wm(err_code);
+            return NULL;
+        }
+    }
+    wm_client_stage_end(client);
+
+    wm_client_stage_begin(client, id, wm_surface_attach_req_type(client));
+    if (wm_surface_alloc_pair(surface, width, height, surface->slots) < 0) {
+        int saved = errno ? errno : EIO;
+        bool connected = client->connected;
+        wm_client_stage_end(client);
+        if (connected) {
+            (void)wm_surface_destroy_confirmed(surface, WM_HANDSHAKE_TIMEOUT_MS);
+        } else {
+            wm_client_unregister_surface(client, surface);
+            wm_surface_unmap_all_slots(surface);
+            surface->alive = false;
+            surface->client = NULL;
+            free(surface);
+        }
+        errno = saved;
+        return NULL;
+    }
+    if (wm_client_roundtrip(client, WM_HANDSHAKE_TIMEOUT_MS) < 0) {
+        int saved = errno ? errno : ETIMEDOUT;
+        wm_client_stage_end(client);
+        if (client->connected) {
+            wm_client_mark_disconnected(client, saved);
+        }
+        wm_client_unregister_surface(client, surface);
+        wm_surface_unmap_all_slots(surface);
+        surface->alive = false;
+        surface->client = NULL;
+        free(surface);
+        errno = saved;
+        return NULL;
+    }
+    {
+        uint32_t err_code = 0u;
+        if (wm_client_stage_take_error(client, &err_code, NULL, NULL)) {
+            wm_client_stage_end(client);
+            (void)wm_surface_destroy_confirmed(surface, WM_HANDSHAKE_TIMEOUT_MS);
+            errno = wm_client_errno_from_wm(err_code);
+            return NULL;
+        }
+    }
+    wm_client_stage_end(client);
+    return surface;
+}
+
 uint32_t wm_surface_get_id(const wm_surface_t *surface) {
     return surface ? surface->id : 0u;
 }
