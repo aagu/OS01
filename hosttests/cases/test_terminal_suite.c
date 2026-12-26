@@ -4697,6 +4697,92 @@ static void test_core_scrollback_resize_push_pull_and_oom(void)
     term_core_free(&c);
 }
 
+
+static void test_wm_render_scrollback_viewport_and_cursor(void)
+{
+    init_test_font();
+    term_core_t core;
+    memset(&core, 0, sizeof(core));
+    term_core_init(&core, 2, 4);
+    assert_eq(0, term_core_set_scrollback_cap(&core, 8));
+
+    const uint32_t W = 4u * TEST_FONT_W + TERM_WM_SCROLLBAR_W;
+    const uint32_t H = 2u * TEST_FONT_H;
+    assert_eq(4u * TEST_FONT_W, term_wm_render_text_width(W, TEST_FONT_W));
+    assert_eq(TEST_FONT_W, term_wm_render_text_width(TEST_FONT_W, TEST_FONT_W));
+
+    term_wm_render_t r;
+    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H,
+                                    FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+
+    /* Emit 4 lines on 2-row screen: history has "B" (row 0) and " " (row 1), live has " " and "C". */
+    feed_str(&core, "BB\n  \n  \n  ");
+    term_wm_render_flush(&r);
+    assert_eq(2, core.sb_count);
+    /* Live bottom: cursor at (row=1, col=0) -> underline at last pixel row of row 1. */
+    uint32_t cur_x = (uint32_t)core.col * TEST_FONT_W;
+    uint32_t cur_y = 2u * TEST_FONT_H - 1u;
+    assert_eq(r.shadow[cur_y * W + cur_x], FG_COLOR);
+    /* Right scrollbar column should be painted (sb_count == 2 > 0). */
+    uint32_t sb_x = W - 1u;
+    assert_true(r.shadow[0u * W + sb_x] == TERM_WM_SB_TRACK ||
+                r.shadow[0u * W + sb_x] == TERM_WM_SB_THUMB);
+
+    /* Scroll up by 2: viewport row 0 now shows "BBBB" (glyph 'B' row 1 is all FG_COLOR),
+     * and live cursor (vis_row = 1 + 2 = 3 >= 2) is hidden. */
+    assert_true(term_core_scroll_view(&core, 2));
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[1u * W + 0u], FG_COLOR);
+    assert_eq(r.shadow[cur_y * W + cur_x], BG_COLOR);
+
+    /* Active dragging highlights thumb color. */
+    term_wm_render_set_sb_dragging(&r, true);
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[0u * W + sb_x], TERM_WM_SB_THUMB_ACTIVE);
+
+    /* Entering alt screen clears scrollbar column back to BG_COLOR. */
+    feed_str(&core, "\x1b[?1049h");
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[0u * W + sb_x], BG_COLOR);
+
+    term_wm_render_free(&r);
+    term_core_free(&core);
+}
+
+static void test_wm_render_scrollbar_geometry_and_hit_map(void)
+{
+    init_test_font();
+    term_core_t core;
+    memset(&core, 0, sizeof(core));
+    term_core_init(&core, 4, 4);
+    assert_eq(0, term_core_set_scrollback_cap(&core, 20));
+
+    const uint32_t W = 4u * TEST_FONT_W + TERM_WM_SCROLLBAR_W;
+    const uint32_t H = 4u * TEST_FONT_H;
+    term_wm_render_t r;
+    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H,
+                                    FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+
+    /* With 0 history lines, offset_for_y is always 0. */
+    assert_eq(0, term_wm_render_scrollbar_offset_for_y(&r, 0));
+    assert_eq(0, term_wm_render_scrollbar_offset_for_y(&r, (int)H));
+
+    for (int i = 0; i < 14; ++i) {
+        feed_str(&core, "X\n");
+    }
+    assert_true(core.sb_count >= 10);
+    term_wm_render_flush(&r);
+
+    /* Top of track -> max offset (sb_count); bottom of track -> 0; midpoint -> ~sb_count/2. */
+    assert_eq(core.sb_count, term_wm_render_scrollbar_offset_for_y(&r, 0));
+    assert_eq(0, term_wm_render_scrollbar_offset_for_y(&r, (int)H - 1));
+    int mid = term_wm_render_scrollbar_offset_for_y(&r, (int)(H / 2u));
+    assert_true(mid > 0 && mid < core.sb_count);
+
+    term_wm_render_free(&r);
+    term_core_free(&core);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_init_blank, suite_reset_malloc, test_init_blank, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_write_glyph, suite_reset_malloc, test_write_glyph, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_newline_cursor, suite_reset_malloc, test_newline_cursor, suite_reset_malloc);
@@ -4791,5 +4877,8 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_selection_reverse_video, suite_reset
 HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_ring_sticky_and_csi3j, suite_reset_malloc, test_core_scrollback_ring_sticky_and_csi3j, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_selection_and_alt_isolation, suite_reset_malloc, test_core_scrollback_selection_and_alt_isolation, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_resize_push_pull_and_oom, suite_reset_malloc, test_core_scrollback_resize_push_pull_and_oom, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_scrollback_viewport_and_cursor, suite_reset_malloc, test_wm_render_scrollback_viewport_and_cursor, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_scrollbar_geometry_and_hit_map, suite_reset_malloc, test_wm_render_scrollbar_geometry_and_hit_map, suite_reset_malloc);
+
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
