@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -195,6 +196,10 @@ static void wm_on_error(wm_client_t *client, uint32_t object_id,
 {
     gui_platform_t *p = (gui_platform_t *)user_data;
     if (!p || !ev || client != p->wm_client) {
+        return;
+    }
+    if (object_id != 0u &&
+        (!p->wm_surface || object_id != wm_surface_get_id(p->wm_surface))) {
         return;
     }
     if (!p->wm_error_seen) {
@@ -789,10 +794,6 @@ int gui_platform_confirm_first_frame(gui_platform_t *platform, uint32_t timeout_
         return -1;
     }
     int64_t deadline = now + (int64_t)(timeout_ms ? timeout_ms : 5000u);
-    platform->wm_error_seen = false;
-    platform->wm_error_object_id = 0u;
-    platform->wm_error_req_type = 0u;
-    platform->wm_error_code = 0u;
 
     bool committed = (platform->wm_last_committed_slot >= 0 && !platform->pending_present);
     while (!committed) {
@@ -908,7 +909,8 @@ int gui_platform_destroy_confirmed(gui_platform_t *platform, uint32_t timeout_ms
     } else {
         wm_surface_t *surf = platform->wm_surface;
         platform->wm_surface = NULL;
-        if (wm_surface_destroy_confirmed(surf, (int)timeout_ms) != 0) {
+        int clamped_timeout = timeout_ms > (uint32_t)INT_MAX ? INT_MAX : (int)timeout_ms;
+        if (wm_surface_destroy_confirmed(surf, clamped_timeout) != 0) {
             result = -1;
             saved_errno = errno ? errno : EIO;
         }

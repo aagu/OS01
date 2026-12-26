@@ -127,6 +127,11 @@ static int wm_surface_alloc_pair(wm_surface_t *surface,
             int fd = memfd_create("wm-surface", MFD_CLOEXEC | MFD_ALLOW_SEALING);
             if (fd < 0 && errno == ENOSYS) {
                 use_shm_fd = false;
+                if (surface->client->stage_active &&
+                    surface->client->stage_object_id == surface->id &&
+                    surface->client->stage_req_type == WM_REQ_ATTACH_SHM_FD) {
+                    surface->client->stage_req_type = WM_REQ_ATTACH_SHM;
+                }
             } else if (fd < 0) {
                 goto fail;
             } else {

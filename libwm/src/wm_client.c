@@ -847,6 +847,9 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
         }
         if (rev & (POLLIN | POLLHUP | POLLERR)) {
             if (wm_client_dispatch_budget(client, deadline) < 0) {
+                if (errno == ETIMEDOUT && client->last_pong_serial == serial) {
+                    break;
+                }
                 return -1;
             }
         }

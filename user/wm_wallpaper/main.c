@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -73,8 +74,9 @@ int main(int argc, char **argv)
             explicit_path = true;
         } else if (strcmp(argv[i], "--parent-fd") == 0 && i + 1 < argc) {
             char *end = NULL;
+            errno = 0;
             long v = strtol(argv[++i], &end, 10);
-            if (end == argv[i] || *end != '\0' || v < 0) {
+            if (errno == ERANGE || end == argv[i] || *end != '\0' || v < 0 || v > INT_MAX) {
                 fprintf(stderr, "wm_wallpaper: invalid --parent-fd\n");
                 return 1;
             }
@@ -97,6 +99,9 @@ int main(int argc, char **argv)
         struct pollfd pfd = { .fd = parent_fd, .events = POLLIN };
         pfd.revents = 0;
         int pr = poll(&pfd, 1, 0);
+        if (pr < 0 && errno != EINTR) {
+            return 1;
+        }
         if (pr > 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
             return 1;
         }
