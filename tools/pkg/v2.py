@@ -43,8 +43,7 @@ COMPRESSIONS = ("zstd", "lz4", "gzip")
 
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9+._-]{0,63}$")
-VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-rc([0-9]+))?$")
-CALENDAR_VERSION_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$")
+VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc([1-9][0-9]*))?$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_.+:/=-]+$")
 MODE_RE = re.compile(r"^[0-7]{3,4}$")
 DOMAINS = ("runtime", "host", "tool", "sdk")
@@ -228,12 +227,8 @@ def validate_name(value: Any, field: str = "name") -> str:
 
 
 def validate_version(value: Any, field: str = "version") -> str:
-    if isinstance(value, str):
-        if VERSION_RE.fullmatch(value):
-            return value
-        m = CALENDAR_VERSION_RE.fullmatch(value)
-        if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31:
-            return value
+    if isinstance(value, str) and VERSION_RE.fullmatch(value):
+        return value
     raise FormatError(f"{field}: invalid version {value!r}")
 
 
@@ -272,13 +267,6 @@ def format_mode(value: int | str) -> str:
 
 
 def parse_version_tuple(value: str) -> tuple[int, int, int, int, int]:
-    if isinstance(value, str):
-        m = CALENDAR_VERSION_RE.fullmatch(value)
-        if m:
-            year, month, day = (int(m.group(i)) for i in (1, 2, 3))
-            if not (1 <= month <= 12 and 1 <= day <= 31):
-                raise FormatError(f"invalid version {value!r}")
-            return (year, month, day, 1, 0)
     m = VERSION_RE.fullmatch(value) if isinstance(value, str) else None
     if not m:
         raise FormatError(f"invalid version {value!r}")

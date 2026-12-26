@@ -153,7 +153,7 @@
       "revision": 1,
       "stage": "ca-certificates",
       "type": "user",
-      "version": "2026-12-03"
+      "version": "2026.12.3"
     },
     "curl": {
       "conflicts": [],

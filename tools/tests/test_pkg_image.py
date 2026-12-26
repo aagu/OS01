@@ -784,14 +784,14 @@ class ImageBudgetCheckTests(unittest.TestCase):
         self.assertTrue(any("free_bytes" in e for e in errs), errs)
 
 
-class CalendarVersionTests(unittest.TestCase):
-    def test_calendar_version_validation_and_order(self) -> None:
-        self.assertEqual("2026-12-03", v2.validate_version("2026-12-03"))
-        self.assertEqual((2026, 12, 3, 1, 0), v2.parse_version_tuple("2026-12-03"))
-        self.assertGreater(v2.compare_versions("2026-12-03", "2026-12-02"), 0)
-        self.assertLess(v2.compare_versions("2025-12-31", "2026-01-01"), 0)
+class VersionValidationTests(unittest.TestCase):
+    def test_rejects_calendar_versions_and_validates_semver(self) -> None:
+        self.assertEqual("2026.12.3", v2.validate_version("2026.12.3"))
+        self.assertEqual((2026, 12, 3, 1, 0), v2.parse_version_tuple("2026.12.3"))
+        self.assertGreater(v2.compare_versions("2026.12.3", "2026.12.2"), 0)
+        self.assertLess(v2.compare_versions("2025.12.31", "2026.1.1"), 0)
         self.assertGreater(v2.compare_versions("1.0.0", "1.0.0-rc1"), 0)
-        for bad in ("2026-12-3", "2026-13-03", "2026-12-00", "1.2", "", None):
+        for bad in ("2026-12-03", "2026.12.03", "2026-12-3", "1.2", "", None):
             with self.assertRaises(v2.FormatError):
                 v2.validate_version(bad)
 
