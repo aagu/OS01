@@ -2449,9 +2449,7 @@ static void test_desktop_module_builders(void)
     assert_true(tlen > 0);
     assert_true(shell_topbar_refresh(p, top_clock, fixed, false));
     assert_eq(gui_widget_get_text(p, top_clock, tbuf, sizeof(tbuf), &tlen), 0);
-    uint32_t delay = 0;
     assert_eq(gui_native_fixture_step(&(gui_native_fixture_t){ .platform = p, .input = in }, 20), 0);
-    (void)delay;
     uint32_t bg = gui_theme_colors()->surface_container_low & 0xFFFFFFu;
     assert_eq(gui_platform_get_pixel(p, 100, 16) & 0xFFFFFFu, bg);
     gui_widget_destroy(p, top_root);
@@ -2526,7 +2524,7 @@ static void test_desktop_module_builders(void)
         norder = gui_native_fixture_query_focus_order(&tfx, order, 16);
         assert_true(norder >= 1);
         if (strcmp(apps[i], "settings") == 0) {
-            assert_true(norder >= 3);
+            assert_eq(norder, 3);
         }
         gui_widget_destroy(p, content_root);
     }
@@ -2610,7 +2608,8 @@ static void test_windowed_state_table_and_cli(void)
     shell_cli_config_t cfg;
     char *argv_ok[] = { "desktop", "--socket", "unix:///tmp/a.sock",
                         "--wallpaper", "", "--wallpaper-mode", "stretch" };
-    assert_eq(shell_cli_parse(5, argv_ok, &cfg), 0);
+    assert_eq(shell_cli_parse(7, argv_ok, &cfg), 0);
+    assert_true(strcmp(cfg.wallpaper_mode, "stretch") == 0);
     assert_true(cfg.socket_explicit);
     assert_true(cfg.wallpaper_explicit);
     assert_false(shell_cli_wallpaper_enabled(&cfg));

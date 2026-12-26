@@ -64,8 +64,6 @@ MIN_MATERIAL_FRACTION = 0.5
 
 # 默认壁纸底色（令牌表 surface_dim），测试用同色纯色 PPM 铺满以便做像素判据。
 WALLPAPER_RGB = (216, 210, 228)
-CURSOR_BOX_W = 16
-CURSOR_BOX_H = 24
 
 
 def distinct_colors(surface: Surface, step: int = 4) -> int:
@@ -87,24 +85,6 @@ def material_fraction(surface: Surface, step: int = 4) -> float:
             if surface.pixel(x, y) == WALLPAPER_RGB:
                 hit += 1
     return hit / total if total else 0.0
-
-
-def cursor_visible(surface: Surface) -> bool:
-    """屏幕中心窗口里既有比壁纸暗的像素，也有比壁纸亮的像素。"""
-    x0 = surface.width // 2
-    y0 = surface.height // 2
-    darker = False
-    lighter = False
-    for y in range(y0, min(y0 + CURSOR_BOX_H, surface.height)):
-        for x in range(x0, min(x0 + CURSOR_BOX_W, surface.width)):
-            r, _, b = surface.pixel(x, y)
-            if r < WALLPAPER_RGB[0]:
-                darker = True
-            if b > WALLPAPER_RGB[2]:
-                lighter = True
-            if darker and lighter:
-                return True
-    return False
 
 
 def region_diff(

@@ -1235,7 +1235,6 @@ class WmCaseRunner:
         probe3 = f"/tmp/wm-probe-{nonce3}.state"
         sock3 = "/tmp/wm-custom-wp.sock"
         pidf3 = "/tmp/wm-custom-wp.pid"
-        wp_pid3 = 0
         self._run_cmd_with_rc(
             f"rm -f {probe3} {sock3} {pidf3}; "
             f"/bin/wm --socket {sock3} --probe {nonce3} & printf '%s\\n' \"$!\" > {pidf3}; "
