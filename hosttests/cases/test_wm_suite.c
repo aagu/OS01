@@ -15,6 +15,7 @@
 /* ══ Section 1: wm_proto ══ */
 #include <test_framework.h>
 #include <wm/wm_proto.h>
+#include <wm/wm_proto_server_gen.h>
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -2602,6 +2603,603 @@ static void test_wm_layer_server_unix(void)
     unlink(sock_path);
 }
 
+
+static void test_wm_idl_roundtrip_all(void) {
+    TEST_SUITE("wm_proto IDL roundtrip all 28 messages");
+    size_t meta_count = 0;
+    const wm_proto_msg_meta_t *tbl = wm_proto_msg_meta_table(&meta_count);
+    assert_not_null(tbl);
+    assert_eq(meta_count, 28u);
+
+    uint8_t buf[WM_V2_MAX_PAYLOAD_BYTES + 64u];
+    size_t out_len = 0, consumed = 0;
+    wm_msg_hdr_t hdr;
+    const uint8_t *pay = NULL;
+
+    /* 1. REQ_HELLO */
+    {
+        wm_req_hello_t in = { .client_version = 2u, .capabilities = WM_CAP_SHM_FD | WM_CAP_LAYERS, .reserved0 = 0, .reserved1 = 0 };
+        wm_req_hello_t out;
+        assert_eq(wm_proto_encode_req_hello(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(hdr.type, WM_REQ_HELLO);
+        assert_eq(wm_proto_decode_req_hello(pay, hdr.length, &out), 0);
+        assert_eq(out.client_version, 2u);
+        assert_eq(out.capabilities, in.capabilities);
+    }
+    /* 2. REQ_CREATE_SURFACE */
+    {
+        wm_req_create_surface_t in;
+        memset(&in, 0, sizeof(in));
+        in.surface_id = 1u; in.width = 640u; in.height = 480u; in.flags = WM_SURFACE_FLAG_DECORATED;
+        memcpy(in.title, "Win1", 5u);
+        wm_req_create_surface_t out;
+        assert_eq(wm_proto_encode_req_create_surface(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_create_surface(pay, hdr.length, &out), 0);
+        assert_eq(out.surface_id, 1u);
+        assert_eq(strcmp(out.title, "Win1"), 0);
+    }
+    /* 3. REQ_DESTROY_SURFACE (empty body) */
+    {
+        assert_eq(wm_proto_encode_req_destroy_surface(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(hdr.object_id, 7u);
+        assert_eq(hdr.length, 0u);
+        assert_eq(wm_proto_decode_req_destroy_surface(pay, hdr.length), 0);
+    }
+    /* 4. REQ_SET_TITLE */
+    {
+        wm_req_set_title_t in;
+        memset(&in, 0, sizeof(in));
+        memcpy(in.title, "Renamed", 8u);
+        wm_req_set_title_t out;
+        assert_eq(wm_proto_encode_req_set_title(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_set_title(pay, hdr.length, &out), 0);
+        assert_eq(strcmp(out.title, "Renamed"), 0);
+    }
+    /* 5. REQ_ATTACH_SHM */
+    {
+        wm_req_attach_shm_t in;
+        memset(&in, 0, sizeof(in));
+        in.buffer_id = 0u; in.buffer_gen = 3u; in.width = 100u; in.height = 50u;
+        in.stride = 400u; in.format = WM_FORMAT_XRGB8888; in.byte_size = 20000u;
+        memcpy(in.shm_name, "/wm_test_1", 11u);
+        wm_req_attach_shm_t out;
+        assert_eq(wm_proto_encode_req_attach_shm(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_attach_shm(pay, hdr.length, &out), 0);
+        assert_eq(out.buffer_gen, 3u);
+        assert_eq(strcmp(out.shm_name, "/wm_test_1"), 0);
+    }
+    /* 6. REQ_DAMAGE (variable tail) */
+    {
+        wm_req_damage_t in = { .count = 2u, .reserved = 0u };
+        wm_rect_t rects[2] = { { 1, 2, 3, 4 }, { 10, 20, 30, 40 } };
+        wm_req_damage_view_t out;
+        assert_eq(wm_proto_encode_req_damage(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, rects, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_damage(pay, hdr.length, &out), 0);
+        assert_eq(out.hdr.count, 2u);
+        assert_eq(out.rects[1].w, 30u);
+    }
+    /* 7. REQ_COMMIT */
+    {
+        wm_req_commit_t in = { .buffer_id = 1u, .buffer_gen = 5u, .flags = 0u };
+        wm_req_commit_t out;
+        assert_eq(wm_proto_encode_req_commit(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_commit(pay, hdr.length, &out), 0);
+        assert_eq(out.buffer_gen, 5u);
+    }
+    /* 8. REQ_ACK_CONFIGURE */
+    {
+        wm_req_ack_configure_t in = { .serial = 42u, .reserved = 0u };
+        wm_req_ack_configure_t out;
+        assert_eq(wm_proto_encode_req_ack_configure(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_ack_configure(pay, hdr.length, &out), 0);
+        assert_eq(out.serial, 42u);
+    }
+    /* 9. REQ_REQUEST_GRAB */
+    {
+        wm_req_grab_t in = { .grab_mask = WM_GRAB_POINTER, .flags = 0u };
+        wm_req_grab_t out;
+        assert_eq(wm_proto_encode_req_request_grab(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_request_grab(pay, hdr.length, &out), 0);
+        assert_eq(out.grab_mask, WM_GRAB_POINTER);
+    }
+    /* 10. REQ_PING */
+    {
+        wm_req_ping_t in = { .serial = 99u, .reserved = 0u };
+        wm_req_ping_t out;
+        assert_eq(wm_proto_encode_req_ping(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_ping(pay, hdr.length, &out), 0);
+        assert_eq(out.serial, 99u);
+    }
+    /* 11. REQ_ATTACH_SHM_FD (empty shm_name allowed) */
+    {
+        wm_req_attach_shm_t in;
+        memset(&in, 0, sizeof(in));
+        in.buffer_id = 0u; in.buffer_gen = 2u; in.width = 64u; in.height = 64u;
+        in.stride = 256u; in.format = WM_FORMAT_XRGB8888; in.byte_size = 16384u;
+        wm_req_attach_shm_t out;
+        assert_eq(wm_proto_encode_req_attach_shm_fd(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_attach_shm_fd(pay, hdr.length, &out), 0);
+        assert_eq(out.byte_size, 16384u);
+    }
+    /* 12. REQ_CLIPBOARD_SET */
+    {
+        const uint8_t txt[5] = { 'h', 'e', 'l', 'l', 'o' };
+        wm_req_clipboard_set_t in = { .mime_type = WM_CLIP_MIME_TEXT_UTF8, .byte_len = 5u, .serial = 11u, .reserved = 0u };
+        wm_req_clipboard_set_view_t out;
+        assert_eq(wm_proto_encode_req_clipboard_set(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, txt, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_clipboard_set(pay, hdr.length, &out), 0);
+        assert_eq(out.hdr.byte_len, 5u);
+        assert_eq(memcmp(out.data, txt, 5u), 0);
+    }
+    /* 13. REQ_CLIPBOARD_GET */
+    {
+        wm_req_clipboard_get_t in = { .serial = 12u, .reserved = 0u };
+        wm_req_clipboard_get_t out;
+        assert_eq(wm_proto_encode_req_clipboard_get(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_clipboard_get(pay, hdr.length, &out), 0);
+        assert_eq(out.serial, 12u);
+    }
+    /* 14. REQ_ATTACH_INLINE (v2) */
+    {
+        wm_req_attach_inline_t in = { .buffer_id = 0u, .buffer_gen = 1u, .width = 16u, .height = 16u, .stride = 64u, .format = WM_FORMAT_XRGB8888, .byte_size = 1024u };
+        wm_req_attach_inline_t out;
+        assert_eq(wm_proto_encode_req_attach_inline(buf, sizeof(buf), WM_PROTO_VERSION_V2, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame_ex(buf, out_len, WM_V2_MAX_PAYLOAD_BYTES, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_attach_inline(pay, hdr.length, &out), 0);
+        assert_eq(out.byte_size, 1024u);
+    }
+    /* 15. REQ_PUT_PIXELS (v2 variable tail) */
+    {
+        const uint8_t px[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+        wm_req_put_pixels_t in = { .buffer_id = 0u, .buffer_gen = 1u, .x = 0u, .y = 0u, .w = 2u, .h = 2u, .encoding = WM_PIXEL_ENC_RAW, .raw_bytes = 16u, .payload_bytes = 16u };
+        wm_req_put_pixels_view_t out;
+        assert_eq(wm_proto_encode_req_put_pixels(buf, sizeof(buf), WM_PROTO_VERSION_V2, 7u, &in, px, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame_ex(buf, out_len, WM_V2_MAX_PAYLOAD_BYTES, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_put_pixels(pay, hdr.length, &out), 0);
+        assert_eq(out.hdr.payload_bytes, 16u);
+        assert_eq(memcmp(out.data, px, 16u), 0);
+    }
+    /* 16. REQ_CREATE_LAYER_SURFACE */
+    {
+        wm_req_create_layer_surface_t in;
+        memset(&in, 0, sizeof(in));
+        in.surface_id = 9u; in.width = 800u; in.height = 32u; in.layer = WM_LAYER_TOP; in.exclusive_zone = 32u;
+        memcpy(in.title, "TopBar", 7u);
+        wm_req_create_layer_surface_t out;
+        assert_eq(wm_proto_encode_req_create_layer_surface(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_req_create_layer_surface(pay, hdr.length, &out), 0);
+        assert_eq(out.layer, WM_LAYER_TOP);
+        assert_eq(strcmp(out.title, "TopBar"), 0);
+    }
+    /* 17. EVT_WELCOME */
+    {
+        wm_evt_welcome_t in = { .server_version = 2u, .capabilities = WM_CAP_LAYERS, .screen_width = 1024u, .screen_height = 768u, .format = WM_FORMAT_XRGB8888, .reserved = 0u };
+        wm_evt_welcome_t out;
+        assert_eq(wm_proto_encode_evt_welcome(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_welcome(pay, hdr.length, &out), 0);
+        assert_eq(out.screen_width, 1024u);
+    }
+    /* 18. EVT_ERROR */
+    {
+        wm_evt_error_t in = { .code = WM_ERR_PROTOCOL, .req_type = WM_REQ_PING, .detail = 7u, .reserved = 0u };
+        wm_evt_error_t out;
+        assert_eq(wm_proto_encode_evt_error(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_error(pay, hdr.length, &out), 0);
+        assert_eq(out.code, WM_ERR_PROTOCOL);
+    }
+    /* 19. EVT_CONFIGURE */
+    {
+        wm_evt_configure_t in = { .serial = 3u, .width = 500u, .height = 400u, .state_flags = WM_STATE_ACTIVATED, .reserved0 = 0u, .reserved1 = 0u };
+        wm_evt_configure_t out;
+        assert_eq(wm_proto_encode_evt_configure(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_configure(pay, hdr.length, &out), 0);
+        assert_eq(out.width, 500u);
+    }
+    /* 20. EVT_BUFFER_RELEASE */
+    {
+        wm_evt_buffer_release_t in = { .buffer_id = 1u, .buffer_gen = 9u };
+        wm_evt_buffer_release_t out;
+        assert_eq(wm_proto_encode_evt_buffer_release(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_buffer_release(pay, hdr.length, &out), 0);
+        assert_eq(out.buffer_gen, 9u);
+    }
+    /* 21. EVT_KEY */
+    {
+        wm_evt_key_t in = { .physical_key = 30u, .modifiers = 1u, .codepoint = 'a', .action = WM_KEY_DOWN, .reserved = 0u };
+        wm_evt_key_t out;
+        assert_eq(wm_proto_encode_evt_key(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_key(pay, hdr.length, &out), 0);
+        assert_eq(out.codepoint, (uint32_t)'a');
+    }
+    /* 22. EVT_POINTER */
+    {
+        wm_evt_pointer_t in = { .x = -12, .y = 34, .kind = WM_POINTER_WHEEL, .buttons = 1u, .changed_buttons = 0u, .wheel = -1, .reserved0 = 0u, .serial = 5u, .reserved1 = 0u };
+        wm_evt_pointer_t out;
+        assert_eq(wm_proto_encode_evt_pointer(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_pointer(pay, hdr.length, &out), 0);
+        assert_eq(out.x, -12);
+        assert_eq(out.wheel, -1);
+    }
+    /* 23. EVT_FOCUS */
+    {
+        wm_evt_focus_t in = { .focused = 1u, .reserved = 0u };
+        wm_evt_focus_t out;
+        assert_eq(wm_proto_encode_evt_focus(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_focus(pay, hdr.length, &out), 0);
+        assert_eq(out.focused, 1u);
+    }
+    /* 24. EVT_GRAB_STATE */
+    {
+        wm_evt_grab_state_t in = { .grab_mask = WM_GRAB_KEYBOARD, .active = 1u };
+        wm_evt_grab_state_t out;
+        assert_eq(wm_proto_encode_evt_grab_state(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_grab_state(pay, hdr.length, &out), 0);
+        assert_eq(out.active, 1u);
+    }
+    /* 25. EVT_CLOSE (empty body) */
+    {
+        assert_eq(wm_proto_encode_evt_close(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(hdr.length, 0u);
+        assert_eq(wm_proto_decode_evt_close(pay, hdr.length), 0);
+    }
+    /* 26. EVT_PONG */
+    {
+        wm_evt_pong_t in = { .serial = 88u, .reserved = 0u };
+        wm_evt_pong_t out;
+        assert_eq(wm_proto_encode_evt_pong(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_pong(pay, hdr.length, &out), 0);
+        assert_eq(out.serial, 88u);
+    }
+    /* 27. EVT_CLIPBOARD_DATA */
+    {
+        const uint8_t d[3] = { 'a', 'b', 'c' };
+        wm_evt_clipboard_data_t in = { .serial = 2u, .mime_type = WM_CLIP_MIME_TEXT_UTF8, .byte_len = 3u, .generation = 4u };
+        wm_evt_clipboard_data_view_t out;
+        assert_eq(wm_proto_encode_evt_clipboard_data(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, d, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_clipboard_data(pay, hdr.length, &out), 0);
+        assert_eq(out.hdr.generation, 4u);
+        assert_eq(memcmp(out.data, d, 3u), 0);
+    }
+    /* 28. EVT_CLIPBOARD_CHANGED */
+    {
+        wm_evt_clipboard_changed_t in = { .generation = 5u, .mime_type = WM_CLIP_MIME_TEXT_UTF8, .byte_len = 10u, .reserved = 0u };
+        wm_evt_clipboard_changed_t out;
+        assert_eq(wm_proto_encode_evt_clipboard_changed(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &in, &out_len), 0);
+        assert_eq(wm_proto_try_decode_frame(buf, out_len, &hdr, &pay, &consumed), 1);
+        assert_eq(wm_proto_decode_evt_clipboard_changed(pay, hdr.length, &out), 0);
+        assert_eq(out.generation, 5u);
+    }
+}
+
+static void test_wm_idl_decode_bounds(void) {
+    TEST_SUITE("wm_proto IDL decode boundary & constraint validation");
+
+    /* Truncated fixed payload & extra bytes on empty payload */
+    {
+        wm_req_ping_t ping_in = { .serial = 1u, .reserved = 0u };
+        wm_req_ping_t ping_out;
+        assert_eq(wm_proto_decode_req_ping((const uint8_t *)&ping_in, sizeof(ping_in) - 1u, &ping_out), -1);
+        assert_eq(wm_proto_decode_req_destroy_surface((const uint8_t *)&ping_in, 1u), -1);
+        assert_eq(wm_proto_decode_evt_close((const uint8_t *)&ping_in, 1u), -1);
+    }
+
+    /* Non-zero reserved fields rejected */
+    {
+        wm_req_hello_t h = { .client_version = 1u, .capabilities = 0u, .reserved0 = 1u, .reserved1 = 0u };
+        wm_req_hello_t hout;
+        assert_eq(wm_proto_decode_req_hello((const uint8_t *)&h, sizeof(h), &hout), -1);
+
+        wm_req_ping_t p = { .serial = 1u, .reserved = 7u };
+        wm_req_ping_t pout;
+        assert_eq(wm_proto_decode_req_ping((const uint8_t *)&p, sizeof(p), &pout), -1);
+
+        wm_evt_pointer_t ptr;
+        memset(&ptr, 0, sizeof(ptr));
+        ptr.kind = WM_POINTER_MOTION;
+        ptr.reserved0 = 1u;
+        wm_evt_pointer_t ptrout;
+        assert_eq(wm_proto_decode_evt_pointer((const uint8_t *)&ptr, sizeof(ptr), &ptrout), -1);
+    }
+
+    /* Unterminated cstr & nonempty cstr violations */
+    {
+        wm_req_set_title_t t;
+        memset(t.title, 'A', sizeof(t.title));
+        wm_req_set_title_t tout;
+        assert_eq(wm_proto_decode_req_set_title((const uint8_t *)&t, sizeof(t), &tout), -1);
+
+        wm_req_attach_shm_t shm;
+        memset(&shm, 0, sizeof(shm));
+        shm.buffer_id = 0u; shm.buffer_gen = 1u; shm.width = 64u; shm.height = 64u;
+        shm.stride = 256u; shm.format = WM_FORMAT_XRGB8888; shm.byte_size = 16384u;
+        wm_req_attach_shm_t shmout;
+        /* Empty shm_name rejected for ATTACH_SHM, allowed for ATTACH_SHM_FD */
+        assert_eq(wm_proto_decode_req_attach_shm((const uint8_t *)&shm, sizeof(shm), &shmout), -1);
+        assert_eq(wm_proto_decode_req_attach_shm_fd((const uint8_t *)&shm, sizeof(shm), &shmout), 0);
+        /* Unterminated shm_name rejected for both */
+        memset(shm.shm_name, 'X', sizeof(shm.shm_name));
+        assert_eq(wm_proto_decode_req_attach_shm((const uint8_t *)&shm, sizeof(shm), &shmout), -1);
+        assert_eq(wm_proto_decode_req_attach_shm_fd((const uint8_t *)&shm, sizeof(shm), &shmout), -1);
+    }
+
+    /* DAMAGE count=0, count=65, mul overflow, and truncated tail */
+    {
+        uint8_t raw[sizeof(wm_req_damage_t) + sizeof(wm_rect_t)];
+        memset(raw, 0, sizeof(raw));
+        wm_req_damage_t hdr = { .count = 0u, .reserved = 0u };
+        wm_req_damage_view_t out;
+        memcpy(raw, &hdr, sizeof(hdr));
+        assert_eq(wm_proto_decode_req_damage(raw, sizeof(hdr), &out), -1);
+
+        hdr.count = 65u;
+        memcpy(raw, &hdr, sizeof(hdr));
+        assert_eq(wm_proto_decode_req_damage(raw, sizeof(hdr) + 65u * sizeof(wm_rect_t), &out), -1);
+
+        hdr.count = 0x40000001u;
+        memcpy(raw, &hdr, sizeof(hdr));
+        assert_eq(wm_proto_decode_req_damage(raw, sizeof(hdr) + sizeof(wm_rect_t), &out), -1);
+
+        hdr.count = 1u;
+        memcpy(raw, &hdr, sizeof(hdr));
+        assert_eq(wm_proto_decode_req_damage(raw, sizeof(hdr) + sizeof(wm_rect_t) - 1u, &out), -1);
+    }
+
+    /* Empty clipboard (byte_len=0) allowed; oversize (3841) rejected */
+    {
+        wm_req_clipboard_set_t cs = { .mime_type = WM_CLIP_MIME_TEXT_UTF8, .byte_len = 0u, .serial = 1u, .reserved = 0u };
+        wm_req_clipboard_set_view_t cs_out;
+        assert_eq(wm_proto_decode_req_clipboard_set((const uint8_t *)&cs, sizeof(cs), &cs_out), 0);
+        assert_eq(cs_out.hdr.byte_len, 0u);
+
+        cs.byte_len = WM_CLIPBOARD_MAX_BYTES + 1u;
+        assert_eq(wm_proto_decode_req_clipboard_set((const uint8_t *)&cs, sizeof(cs) + cs.byte_len, &cs_out), -1);
+
+        wm_evt_clipboard_data_t cd = { .serial = 1u, .mime_type = WM_CLIP_MIME_TEXT_UTF8, .byte_len = 0u, .generation = 1u };
+        wm_evt_clipboard_data_view_t cd_out;
+        assert_eq(wm_proto_decode_evt_clipboard_data((const uint8_t *)&cd, sizeof(cd), &cd_out), 0);
+        assert_eq(cd_out.hdr.byte_len, 0u);
+    }
+
+    /* Out-of-range enums rejected */
+    {
+        wm_req_create_layer_surface_t ls;
+        memset(&ls, 0, sizeof(ls));
+        ls.layer = 4u;
+        wm_req_create_layer_surface_t ls_out;
+        assert_eq(wm_proto_decode_req_create_layer_surface((const uint8_t *)&ls, sizeof(ls), &ls_out), -1);
+
+        wm_req_put_pixels_t pp;
+        memset(&pp, 0, sizeof(pp));
+        pp.encoding = 2u;
+        wm_req_put_pixels_view_t pp_out;
+        assert_eq(wm_proto_decode_req_put_pixels((const uint8_t *)&pp, sizeof(pp), &pp_out), -1);
+
+        wm_evt_key_t k = { .physical_key = 1u, .modifiers = 0u, .codepoint = 0u, .action = 3u, .reserved = 0u };
+        wm_evt_key_t k_out;
+        assert_eq(wm_proto_decode_evt_key((const uint8_t *)&k, sizeof(k), &k_out), -1);
+
+        wm_evt_pointer_t ptr;
+        memset(&ptr, 0, sizeof(ptr));
+        ptr.kind = 5u;
+        wm_evt_pointer_t ptr_out;
+        assert_eq(wm_proto_decode_evt_pointer((const uint8_t *)&ptr, sizeof(ptr), &ptr_out), -1);
+    }
+}
+
+typedef struct idl_disp_rec {
+    int ping_calls;
+    uint32_t last_ping_serial;
+    int shm_fd_calls;
+    int last_fd;
+    int welcome_calls;
+    int error_calls;
+    int clip_data_calls;
+} idl_disp_rec_t;
+
+static int idl_on_ping(void *ctx, const wm_msg_hdr_t *hdr, const wm_req_ping_t *req) {
+    (void)hdr;
+    idl_disp_rec_t *r = (idl_disp_rec_t *)ctx;
+    r->ping_calls++;
+    r->last_ping_serial = req->serial;
+    return 0;
+}
+
+static int idl_on_attach_shm_fd(void *ctx, const wm_msg_hdr_t *hdr, const wm_req_attach_shm_t *req, int fd) {
+    (void)hdr; (void)req;
+    idl_disp_rec_t *r = (idl_disp_rec_t *)ctx;
+    r->shm_fd_calls++;
+    r->last_fd = fd;
+    return 0;
+}
+
+static int idl_on_welcome(void *ctx, const wm_msg_hdr_t *hdr, const wm_evt_welcome_t *ev) {
+    (void)hdr; (void)ev;
+    ((idl_disp_rec_t *)ctx)->welcome_calls++;
+    return 0;
+}
+
+static int idl_on_error(void *ctx, const wm_msg_hdr_t *hdr, const wm_evt_error_t *ev) {
+    (void)hdr; (void)ev;
+    ((idl_disp_rec_t *)ctx)->error_calls++;
+    return 0;
+}
+
+static int idl_on_clip_data(void *ctx, const wm_msg_hdr_t *hdr, const wm_evt_clipboard_data_view_t *ev) {
+    (void)hdr; (void)ev;
+    ((idl_disp_rec_t *)ctx)->clip_data_calls++;
+    return 0;
+}
+
+static void test_wm_idl_dispatch_gates(void) {
+    TEST_SUITE("wm_proto IDL dispatcher gates (req & evt)");
+    idl_disp_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_proto_req_ops_t req_ops;
+    memset(&req_ops, 0, sizeof(req_ops));
+    req_ops.on_ping = idl_on_ping;
+    req_ops.on_attach_shm_fd = idl_on_attach_shm_fd;
+
+    wm_proto_channel_ctx_t chan = {
+        .transport = WM_PROTO_TRANSPORT_UNIX,
+        .negotiated_version = WM_PROTO_VERSION,
+        .negotiated_caps = 0u,
+        .max_payload = WM_MAX_PAYLOAD_BYTES,
+        .greeted = 0u,
+    };
+    wm_proto_dispatch_err_t derr;
+
+    /* 1. PING before handshake -> WM_ERR_PROTOCOL */
+    wm_req_ping_t ping = { .serial = 7u, .reserved = 0u };
+    wm_msg_hdr_t hdr = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_REQ_PING, .length = sizeof(ping), .object_id = 0u };
+    assert_eq(wm_proto_dispatch_req(&chan, &hdr, (const uint8_t *)&ping, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+    assert_eq(rec.ping_calls, 0);
+
+    /* Now mark greeted */
+    chan.greeted = 1u;
+
+    /* 2. Duplicate HELLO after greeted -> WM_ERR_PROTOCOL */
+    wm_req_hello_t hello = { .client_version = 1u, .capabilities = 0u, .reserved0 = 0u, .reserved1 = 0u };
+    wm_msg_hdr_t h_hello = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_REQ_HELLO, .length = sizeof(hello), .object_id = 0u };
+    assert_eq(wm_proto_dispatch_req(&chan, &h_hello, (const uint8_t *)&hello, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+
+    /* 3. Unknown opcode -> WM_ERR_PROTOCOL */
+    wm_msg_hdr_t h_unk = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = 0x9999u, .length = 0u, .object_id = 0u };
+    assert_eq(wm_proto_dispatch_req(&chan, &h_unk, NULL, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+
+    /* 4. object_id scope gate: PING with object_id != 0 -> WM_ERR_PROTOCOL; COMMIT with object_id == 0 -> WM_ERR_PROTOCOL */
+    hdr.object_id = 5u;
+    assert_eq(wm_proto_dispatch_req(&chan, &hdr, (const uint8_t *)&ping, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+    hdr.object_id = 0u;
+
+    wm_req_commit_t cmt = { .buffer_id = 0u, .buffer_gen = 1u, .flags = 0u };
+    wm_msg_hdr_t h_cmt = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_REQ_COMMIT, .length = sizeof(cmt), .object_id = 0u };
+    assert_eq(wm_proto_dispatch_req(&chan, &h_cmt, (const uint8_t *)&cmt, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+
+    /* 5. Stray FD on PING -> WM_ERR_PROTOCOL, callback not invoked */
+    assert_eq(wm_proto_dispatch_req(&chan, &hdr, (const uint8_t *)&ping, 42, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+    assert_eq(rec.ping_calls, 0);
+
+    /* 6. Non-zero reserved on PING -> WM_ERR_INVALID_ARG */
+    ping.reserved = 1u;
+    assert_eq(wm_proto_dispatch_req(&chan, &hdr, (const uint8_t *)&ping, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_INVALID_ARG);
+    ping.reserved = 0u;
+
+    /* 7. Valid PING dispatches cleanly */
+    assert_eq(wm_proto_dispatch_req(&chan, &hdr, (const uint8_t *)&ping, -1, &req_ops, &rec, &derr), 0);
+    assert_eq(rec.ping_calls, 1);
+    assert_eq(rec.last_ping_serial, 7u);
+
+    /* 8. Capability & FD & Transport gates on ATTACH_SHM_FD */
+    wm_req_attach_shm_t shm;
+    memset(&shm, 0, sizeof(shm));
+    shm.buffer_id = 0u; shm.buffer_gen = 1u; shm.width = 64u; shm.height = 64u;
+    shm.stride = 256u; shm.format = WM_FORMAT_XRGB8888; shm.byte_size = 16384u;
+    wm_msg_hdr_t h_shm_fd = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_REQ_ATTACH_SHM_FD, .length = sizeof(shm), .object_id = 1u };
+    /* Missing WM_CAP_SHM_FD -> WM_ERR_PROTOCOL */
+    assert_eq(wm_proto_dispatch_req(&chan, &h_shm_fd, (const uint8_t *)&shm, 9, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+    /* With cap, missing fd -> WM_ERR_PROTOCOL */
+    chan.negotiated_caps = WM_CAP_SHM_FD;
+    assert_eq(wm_proto_dispatch_req(&chan, &h_shm_fd, (const uint8_t *)&shm, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+    /* On TCP transport -> WM_ERR_PROTOCOL */
+    chan.transport = WM_PROTO_TRANSPORT_TCP;
+    assert_eq(wm_proto_dispatch_req(&chan, &h_shm_fd, (const uint8_t *)&shm, 9, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+    /* On UNIX transport with cap and fd -> dispatches */
+    chan.transport = WM_PROTO_TRANSPORT_UNIX;
+    assert_eq(wm_proto_dispatch_req(&chan, &h_shm_fd, (const uint8_t *)&shm, 9, &req_ops, &rec, &derr), 0);
+    assert_eq(rec.shm_fd_calls, 1);
+    assert_eq(rec.last_fd, 9);
+
+    /* 9. min_ver gate on ATTACH_INLINE (requires v2 + WM_CAP_INLINE_PIXELS) */
+    wm_req_attach_inline_t inl;
+    memset(&inl, 0, sizeof(inl));
+    wm_msg_hdr_t h_inl = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION_V2, .type = WM_REQ_ATTACH_INLINE, .length = sizeof(inl), .object_id = 1u };
+    chan.negotiated_caps = WM_CAP_INLINE_PIXELS;
+    chan.negotiated_version = WM_PROTO_VERSION;
+    assert_eq(wm_proto_dispatch_req(&chan, &h_inl, (const uint8_t *)&inl, -1, &req_ops, &rec, &derr), -1);
+    assert_eq(derr.code, WM_ERR_PROTOCOL);
+
+    /* 10. Event dispatcher gates */
+    wm_proto_evt_ops_t evt_ops;
+    memset(&evt_ops, 0, sizeof(evt_ops));
+    evt_ops.on_welcome = idl_on_welcome;
+    evt_ops.on_error = idl_on_error;
+    evt_ops.on_clipboard_data = idl_on_clip_data;
+
+    wm_proto_channel_ctx_t echan = {
+        .transport = WM_PROTO_TRANSPORT_UNIX,
+        .negotiated_version = WM_PROTO_VERSION,
+        .negotiated_caps = WM_CAP_CLIPBOARD,
+        .max_payload = WM_MAX_PAYLOAD_BYTES,
+        .greeted = 0u,
+    };
+
+    /* Unknown event silently ignored -> returns 0 */
+    wm_msg_hdr_t e_unk = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = 0x0199u, .length = 4u, .object_id = 0u };
+    uint8_t dummy[4] = { 0 };
+    assert_eq(wm_proto_dispatch_evt(&echan, &e_unk, dummy, &evt_ops, &rec), 0);
+
+    /* EVT_ERROR allowed pre-handshake (phase=any) */
+    wm_evt_error_t ev_err = { .code = WM_ERR_PROTOCOL, .req_type = WM_REQ_HELLO, .detail = 0u, .reserved = 0u };
+    wm_msg_hdr_t e_err = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_EVT_ERROR, .length = sizeof(ev_err), .object_id = 0u };
+    assert_eq(wm_proto_dispatch_evt(&echan, &e_err, (const uint8_t *)&ev_err, &evt_ops, &rec), 0);
+    assert_eq(rec.error_calls, 1);
+
+    /* EVT_WELCOME pre-handshake succeeds */
+    wm_evt_welcome_t ev_w = { .server_version = 1u, .capabilities = 0u, .screen_width = 800u, .screen_height = 600u, .format = 0u, .reserved = 0u };
+    wm_msg_hdr_t e_w = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_EVT_WELCOME, .length = sizeof(ev_w), .object_id = 0u };
+    assert_eq(wm_proto_dispatch_evt(&echan, &e_w, (const uint8_t *)&ev_w, &evt_ops, &rec), 0);
+    assert_eq(rec.welcome_calls, 1);
+
+    /* EVT_KEY pre-handshake fails */
+    wm_evt_key_t ev_k = { .physical_key = 1u, .modifiers = 0u, .codepoint = 'x', .action = WM_KEY_DOWN, .reserved = 0u };
+    wm_msg_hdr_t e_k = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_EVT_KEY, .length = sizeof(ev_k), .object_id = 1u };
+    assert_eq(wm_proto_dispatch_evt(&echan, &e_k, (const uint8_t *)&ev_k, &evt_ops, &rec), -1);
+
+    /* EVT_CLIPBOARD_DATA post-handshake with byte_len=0 succeeds; bad object_id fails */
+    echan.greeted = 1u;
+    wm_evt_clipboard_data_t ev_cd = { .serial = 1u, .mime_type = WM_CLIP_MIME_TEXT_UTF8, .byte_len = 0u, .generation = 1u };
+    wm_msg_hdr_t e_cd = { .magic = WM_PROTO_MAGIC, .version = WM_PROTO_VERSION, .type = WM_EVT_CLIPBOARD_DATA, .length = sizeof(ev_cd), .object_id = 0u };
+    assert_eq(wm_proto_dispatch_evt(&echan, &e_cd, (const uint8_t *)&ev_cd, &evt_ops, &rec), 0);
+    assert_eq(rec.clip_data_calls, 1);
+    e_cd.object_id = 3u;
+    assert_eq(wm_proto_dispatch_evt(&echan, &e_cd, (const uint8_t *)&ev_cd, &evt_ops, &rec), -1);
+}
+
 extern void test_wm_layer_render(void);
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
@@ -2627,5 +3225,8 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_shm_fd_security_and_caps, NULL, test
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_scene_background_layer, NULL, test_wm_scene_background_layer, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_wallpaper_decode_scale_and_errors, NULL, test_wm_wallpaper_decode_scale_and_errors, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_clipboard_ipc, NULL, test_wm_server_clipboard_ipc, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_roundtrip_all, NULL, test_wm_idl_roundtrip_all, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_decode_bounds, NULL, test_wm_idl_decode_bounds, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_dispatch_gates, NULL, test_wm_idl_dispatch_gates, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
