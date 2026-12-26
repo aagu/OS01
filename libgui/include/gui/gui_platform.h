@@ -42,8 +42,42 @@ typedef struct {
     uint32_t window_flags;         /* GUI_MODE_WINDOWED 表面创建标志位（WM_SURFACE_FLAG_*） */
 } gui_config_t;
 
-/* 不透明平台上下文句柄 */
+/* Opaque platform context handle. */
 typedef struct gui_platform gui_platform_t;
+
+/* Neutral window role for GUI_MODE_WINDOWED code that needs layered surfaces. */
+typedef enum {
+    GUI_WINDOW_LAYER_NORMAL = 0,
+    GUI_WINDOW_LAYER_TOP = 1,
+    GUI_WINDOW_LAYER_BACKGROUND = 2,
+    GUI_WINDOW_LAYER_OVERLAY = 3
+} gui_window_layer_t;
+#define GUI_WINDOW_ANCHOR_TOP    (1u << 0)
+#define GUI_WINDOW_ANCHOR_LEFT   (1u << 1)
+#define GUI_WINDOW_ANCHOR_BOTTOM (1u << 2)
+#define GUI_WINDOW_ANCHOR_RIGHT  (1u << 3)
+typedef enum {
+    GUI_WINDOW_KEYBOARD_NONE = 0,
+    GUI_WINDOW_KEYBOARD_ON_DEMAND = 1,
+    GUI_WINDOW_KEYBOARD_EXCLUSIVE = 2
+} gui_window_keyboard_t;
+typedef struct {
+    gui_window_layer_t layer;
+    uint32_t anchor;
+    uint32_t exclusive_zone;
+    uint32_t zone_edge;
+    uint32_t margin_top;
+    uint32_t margin_left;
+    uint32_t margin_bottom;
+    uint32_t margin_right;
+    gui_window_keyboard_t keyboard;
+} gui_window_role_t;
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    bool supports_layers;
+    bool supports_layer_v2;
+} gui_screen_info_t;
 
 /**
  * @brief 初始化并创建 GUI 平台后端上下文
@@ -52,6 +86,25 @@ typedef struct gui_platform gui_platform_t;
  * @return 成功返回有效句柄，失败返回 NULL 并设置 errno
  */
 gui_platform_t *gui_platform_create(const gui_config_t *cfg);
+
+/*
+ * Windowed extension entry point:
+ * role==NULL uses the legacy NORMAL path (cfg->window_flags); a non-NULL role
+ * creates a layered v2 surface (cfg->window_flags must be 0). expected, when
+ * non-NULL, must match the connection's screen dimensions and layer caps.
+ * out_remote_uncertain is set true when a request was sent and the remote
+ * state could not be confirmed.
+ */
+gui_platform_t *gui_platform_create_windowed(const gui_config_t *cfg,
+                                             const gui_window_role_t *role,
+                                             const gui_screen_info_t *expected,
+                                             bool *out_remote_uncertain);
+/* Handshake-only screen/capability query; disconnects before returning. */
+int gui_query_screen(const char *wm_socket_path, gui_screen_info_t *out_info);
+/* Drive first valid commit and confirm it processed without error. */
+int gui_platform_confirm_first_frame(gui_platform_t *platform, uint32_t timeout_ms);
+/* Confirm DESTROY on the remote side, then tear down the platform. */
+int gui_platform_destroy_confirmed(gui_platform_t *platform, uint32_t timeout_ms);
 
 /**
  * @brief 销毁平台后端上下文，释放所有绘制缓冲、映射与设备句柄

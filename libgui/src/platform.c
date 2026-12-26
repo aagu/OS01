@@ -14,14 +14,57 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
-static gui_platform_t *g_active_platform = NULL;
+static gui_platform_t *g_exclusive_platform = NULL;
+static uint32_t g_platform_count = 0u;
+
+static int64_t gui_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return -1;
+    }
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+static int gui_remaining_ms(int64_t deadline)
+{
+    int64_t now = gui_now_ms();
+    if (now < 0) {
+        return -1;
+    }
+    int64_t rem = deadline - now;
+    if (rem <= 0) {
+        return 0;
+    }
+    if (rem > 0x7FFFFFFF) {
+        return 0x7FFFFFFF;
+    }
+    return (int)rem;
+}
+
+static int gui_errno_from_wm_code(uint32_t code)
+{
+    switch (code) {
+    case WM_ERR_PERMISSION:     return EACCES;
+    case WM_ERR_INVALID_ARG:    return EINVAL;
+    case WM_ERR_NO_MEMORY:      return ENOMEM;
+    case WM_ERR_PROTOCOL:       return EPROTO;
+    case WM_ERR_INVALID_OBJECT: return ENOENT;
+    default:                    return EIO;
+    }
+}
+
+static gui_status_t enter_terminal_state(gui_platform_t *platform,
+                                         gui_status_t status, int err);
 
 /* ── 平台内部辅助 ─────────────────────────────────────────────────── */
 
@@ -147,6 +190,21 @@ static void wm_on_disconnect(wm_client_t *client, int err, void *user_data)
     }
 }
 
+static void wm_on_error(wm_client_t *client, uint32_t object_id,
+                        const wm_evt_error_t *ev, void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || !ev || client != p->wm_client) {
+        return;
+    }
+    if (!p->wm_error_seen) {
+        p->wm_error_seen = true;
+        p->wm_error_object_id = object_id;
+        p->wm_error_req_type = ev->req_type;
+        p->wm_error_code = ev->code;
+    }
+}
+
 static const wm_callbacks_t g_wm_callbacks = {
     .on_configure  = wm_on_configure,
     .on_key        = wm_on_key,
@@ -154,7 +212,7 @@ static const wm_callbacks_t g_wm_callbacks = {
     .on_focus      = wm_on_focus,
     .on_grab_state = NULL,
     .on_close      = wm_on_close,
-    .on_error      = NULL,
+    .on_error      = wm_on_error,
     .on_disconnect = wm_on_disconnect,
 };
 
@@ -256,14 +314,85 @@ int gui_font_set_fallback(gui_platform_t *platform, gui_theme_font_t role, gui_f
 
 /* ── 平台生命周期 ─────────────────────────────────────────────────── */
 
-gui_platform_t *gui_platform_create(const gui_config_t *cfg)
+static bool gui_role_to_wm_params(const gui_window_role_t *role,
+                                  uint32_t flags,
+                                  wm_layer_params_t *out)
 {
-    /* 1. 单例检查 */
-    if (g_active_platform != NULL) {
-        errno = EBUSY;
-        return NULL;
+    if (!role || !out) {
+        return false;
     }
-    gui_tick_reset();
+    uint32_t layer;
+    switch (role->layer) {
+    case GUI_WINDOW_LAYER_NORMAL:     layer = WM_LAYER_NORMAL; break;
+    case GUI_WINDOW_LAYER_TOP:        layer = WM_LAYER_TOP; break;
+    case GUI_WINDOW_LAYER_BACKGROUND: layer = WM_LAYER_BACKGROUND; break;
+    case GUI_WINDOW_LAYER_OVERLAY:    layer = WM_LAYER_OVERLAY; break;
+    default: return false;
+    }
+    uint32_t anchor = 0u;
+    if ((role->anchor & GUI_WINDOW_ANCHOR_TOP) != 0u) {
+        anchor |= WM_LAYER_ANCHOR_TOP;
+    }
+    if ((role->anchor & GUI_WINDOW_ANCHOR_LEFT) != 0u) {
+        anchor |= WM_LAYER_ANCHOR_LEFT;
+    }
+    if ((role->anchor & GUI_WINDOW_ANCHOR_BOTTOM) != 0u) {
+        anchor |= WM_LAYER_ANCHOR_BOTTOM;
+    }
+    if ((role->anchor & GUI_WINDOW_ANCHOR_RIGHT) != 0u) {
+        anchor |= WM_LAYER_ANCHOR_RIGHT;
+    }
+    if ((role->anchor & ~(GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT |
+                          GUI_WINDOW_ANCHOR_BOTTOM | GUI_WINDOW_ANCHOR_RIGHT)) != 0u) {
+        return false;
+    }
+    uint32_t zone_edge = 0u;
+    if ((role->zone_edge & GUI_WINDOW_ANCHOR_TOP) != 0u) {
+        zone_edge |= WM_LAYER_ANCHOR_TOP;
+    }
+    if ((role->zone_edge & GUI_WINDOW_ANCHOR_LEFT) != 0u) {
+        zone_edge |= WM_LAYER_ANCHOR_LEFT;
+    }
+    if ((role->zone_edge & GUI_WINDOW_ANCHOR_BOTTOM) != 0u) {
+        zone_edge |= WM_LAYER_ANCHOR_BOTTOM;
+    }
+    if ((role->zone_edge & GUI_WINDOW_ANCHOR_RIGHT) != 0u) {
+        zone_edge |= WM_LAYER_ANCHOR_RIGHT;
+    }
+    if ((role->zone_edge & ~(GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT |
+                             GUI_WINDOW_ANCHOR_BOTTOM | GUI_WINDOW_ANCHOR_RIGHT)) != 0u) {
+        return false;
+    }
+    uint32_t keyboard;
+    switch (role->keyboard) {
+    case GUI_WINDOW_KEYBOARD_NONE:      keyboard = WM_KEYBOARD_NONE; break;
+    case GUI_WINDOW_KEYBOARD_ON_DEMAND: keyboard = WM_KEYBOARD_ON_DEMAND; break;
+    case GUI_WINDOW_KEYBOARD_EXCLUSIVE: keyboard = WM_KEYBOARD_EXCLUSIVE; break;
+    default: return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->layer = layer;
+    out->exclusive_zone = role->exclusive_zone;
+    out->flags = flags;
+    out->anchor = anchor;
+    out->margin_top = role->margin_top;
+    out->margin_left = role->margin_left;
+    out->margin_bottom = role->margin_bottom;
+    out->margin_right = role->margin_right;
+    out->zone_edge = zone_edge;
+    out->keyboard_interactivity = keyboard;
+    return true;
+}
+
+static gui_platform_t *platform_create_internal(const gui_config_t *cfg,
+                                                const gui_window_role_t *role,
+                                                const gui_screen_info_t *expected,
+                                                bool *out_remote_uncertain)
+{
+    if (out_remote_uncertain) {
+        *out_remote_uncertain = false;
+    }
+    bool remote_uncertain = false;
 
     gui_mode_t mode = GUI_MODE_ONSCREEN;
     uint32_t req_w = 0;
@@ -276,11 +405,30 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
         req_h = cfg->height;
         req_lines = cfg->buffer_lines;
     }
-
+    if (role != NULL && mode != GUI_MODE_WINDOWED) {
+        errno = EINVAL;
+        return NULL;
+    }
     if (mode != GUI_MODE_ONSCREEN && mode != GUI_MODE_OFFSCREEN &&
         mode != GUI_MODE_WINDOWED) {
         errno = EINVAL;
         return NULL;
+    }
+
+    /* 1. 隔离检查：ONSCREEN/OFFSCREEN 独占进程，windowed 可并存 */
+    if (mode == GUI_MODE_WINDOWED) {
+        if (g_exclusive_platform != NULL) {
+            errno = EBUSY;
+            return NULL;
+        }
+    } else {
+        if (g_platform_count != 0u) {
+            errno = EBUSY;
+            return NULL;
+        }
+    }
+    if (g_platform_count == 0u) {
+        gui_tick_reset();
     }
 
     if (mode == GUI_MODE_ONSCREEN) {
@@ -427,11 +575,46 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
             saved = errno ? errno : EIO;
             goto rollback;
         }
-        platform->wm_surface = wm_surface_create(platform->wm_client, req_w, req_h,
-                                                 win_flags, win_title);
-        if (!platform->wm_surface) {
-            saved = errno ? errno : EIO;
-            goto rollback;
+        if (expected != NULL) {
+            wm_screen_info_t si;
+            memset(&si, 0, sizeof(si));
+            if (wm_client_get_screen_info(platform->wm_client, &si) != 0 ||
+                si.width != expected->width || si.height != expected->height ||
+                (((si.capabilities & WM_CAP_LAYERS) != 0u) != expected->supports_layers) ||
+                (((si.capabilities & WM_CAP_LAYER_V2) != 0u) != expected->supports_layer_v2)) {
+                saved = EINVAL;
+                goto rollback;
+            }
+        }
+        if (role != NULL) {
+            if (win_flags != 0u) {
+                saved = EINVAL;
+                goto rollback;
+            }
+            wm_layer_params_t params;
+            if (!gui_role_to_wm_params(role, win_flags, &params)) {
+                saved = EINVAL;
+                goto rollback;
+            }
+            platform->wm_surface = wm_surface_create_layer_ex(platform->wm_client,
+                                                              req_w, req_h,
+                                                              &params, win_title);
+            if (!platform->wm_surface) {
+                saved = errno ? errno : EIO;
+                if (!wm_client_is_connected(platform->wm_client)) {
+                    remote_uncertain = true;
+                }
+                goto rollback;
+            }
+            platform->wm_role_v2 = true;
+        } else {
+            platform->wm_surface = wm_surface_create(platform->wm_client, req_w, req_h,
+                                                     win_flags, win_title);
+            if (!platform->wm_surface) {
+                saved = errno ? errno : EIO;
+                remote_uncertain = true;
+                goto rollback;
+            }
         }
         platform->wm_slot_full_sync[0] = true;
         platform->wm_slot_full_sync[1] = true;
@@ -477,7 +660,10 @@ gui_platform_t *gui_platform_create(const gui_config_t *cfg)
     platform->render_full_dirty = true;
     platform->needs_layout = true;
 
-    g_active_platform = platform;
+    g_platform_count++;
+    if (mode != GUI_MODE_WINDOWED) {
+        g_exclusive_platform = platform;
+    }
     return platform;
 
 rollback:
@@ -493,8 +679,21 @@ rollback:
         platform->draw_buf = (uint32_t *)MAP_FAILED;
     }
     if (platform->wm_surface) {
-        wm_surface_destroy(platform->wm_surface);
-        platform->wm_surface = NULL;
+        if (platform->wm_role_v2) {
+            int drc = wm_surface_destroy_confirmed(platform->wm_surface, 5000);
+            platform->wm_surface = NULL;
+            if (drc != 0 || platform->wm_client == NULL ||
+                !wm_client_is_connected(platform->wm_client)) {
+                remote_uncertain = true;
+            }
+        } else {
+            if (platform->wm_client != NULL &&
+                wm_client_is_connected(platform->wm_client)) {
+                remote_uncertain = true;
+            }
+            wm_surface_destroy(platform->wm_surface);
+            platform->wm_surface = NULL;
+        }
     }
     if (platform->wm_client) {
         wm_disconnect(platform->wm_client);
@@ -507,9 +706,221 @@ rollback:
         gfx_close(platform->gfx);
         platform->gfx = NULL;
     }
+    if (out_remote_uncertain) {
+        *out_remote_uncertain = remote_uncertain;
+    }
     free(platform);
     errno = saved;
     return NULL;
+}
+
+gui_platform_t *gui_platform_create(const gui_config_t *cfg)
+{
+    return platform_create_internal(cfg, NULL, NULL, NULL);
+}
+
+gui_platform_t *gui_platform_create_windowed(const gui_config_t *cfg,
+                                             const gui_window_role_t *role,
+                                             const gui_screen_info_t *expected,
+                                             bool *out_remote_uncertain)
+{
+    if (out_remote_uncertain) {
+        *out_remote_uncertain = false;
+    }
+    if (!cfg || cfg->mode != GUI_MODE_WINDOWED) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return platform_create_internal(cfg, role, expected, out_remote_uncertain);
+}
+
+int gui_query_screen(const char *wm_socket_path, gui_screen_info_t *out_info)
+{
+    if (!out_info) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(out_info, 0, sizeof(*out_info));
+    wm_client_t *client = wm_connect(wm_socket_path, NULL, NULL);
+    if (!client) {
+        return -1;
+    }
+    wm_screen_info_t si;
+    memset(&si, 0, sizeof(si));
+    if (wm_client_get_screen_info(client, &si) != 0) {
+        int saved = errno ? errno : EIO;
+        wm_disconnect(client);
+        errno = saved;
+        return -1;
+    }
+    out_info->width = si.width;
+    out_info->height = si.height;
+    out_info->supports_layers = (si.capabilities & WM_CAP_LAYERS) != 0u;
+    out_info->supports_layer_v2 = (si.capabilities & WM_CAP_LAYER_V2) != 0u;
+    wm_disconnect(client);
+    return 0;
+}
+
+static int gui_latched_wm_error(gui_platform_t *platform)
+{
+    if (!platform->wm_error_seen) {
+        return 0;
+    }
+    return gui_errno_from_wm_code(platform->wm_error_code);
+}
+
+int gui_platform_confirm_first_frame(gui_platform_t *platform, uint32_t timeout_ms)
+{
+    if (!platform || platform->mode != GUI_MODE_WINDOWED) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (platform->terminal_status != GUI_STATUS_OK) {
+        errno = platform->terminal_errno ? platform->terminal_errno : EIO;
+        return -1;
+    }
+    if (!platform->wm_client || !platform->wm_surface) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    int64_t now = gui_now_ms();
+    if (now < 0) {
+        return -1;
+    }
+    int64_t deadline = now + (int64_t)(timeout_ms ? timeout_ms : 5000u);
+    platform->wm_error_seen = false;
+    platform->wm_error_object_id = 0u;
+    platform->wm_error_req_type = 0u;
+    platform->wm_error_code = 0u;
+
+    bool committed = (platform->wm_last_committed_slot >= 0 && !platform->pending_present);
+    while (!committed) {
+        int err = gui_latched_wm_error(platform);
+        if (err != 0) {
+            enter_terminal_state(platform, GUI_STATUS_ERROR, err);
+            errno = err;
+            return -1;
+        }
+        if (!wm_client_is_connected(platform->wm_client)) {
+            int e = platform->wm_disconnect_errno ? platform->wm_disconnect_errno : EPIPE;
+            enter_terminal_state(platform, GUI_STATUS_CLOSED, e);
+            errno = e;
+            return -1;
+        }
+        int rem = gui_remaining_ms(deadline);
+        if (rem <= 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        uint32_t delay = 0u;
+        gui_status_t st = gui_platform_step(platform, &delay);
+        if (st == GUI_STATUS_EAGAIN) {
+            int wfd = wm_client_get_fd(platform->wm_client);
+            int wait = (delay > 0u && delay < 0xFFFFu) ? (int)delay : 10;
+            if (wait > rem) wait = rem;
+            if (wait < 1) wait = 1;
+            if (wfd >= 0) {
+                int drain = gui_latched_wm_error(platform);
+                if (drain == 0) {
+                    struct pollfd pfd;
+                    pfd.fd = wfd;
+                    pfd.events = POLLIN | (wm_client_has_pending_tx(platform->wm_client) ? POLLOUT : 0);
+                    pfd.revents = 0;
+                    (void)poll(&pfd, 1, wait);
+                }
+            } else {
+                usleep((useconds_t)wait * 1000u);
+            }
+            continue;
+        }
+        if (st != GUI_STATUS_OK) {
+            errno = platform->terminal_errno ? platform->terminal_errno : EIO;
+            return -1;
+        }
+        if (platform->wm_last_committed_slot >= 0 && !platform->pending_present) {
+            committed = true;
+        }
+    }
+
+    int err = gui_latched_wm_error(platform);
+    if (err != 0) {
+        enter_terminal_state(platform, GUI_STATUS_ERROR, err);
+        errno = err;
+        return -1;
+    }
+    int rem = gui_remaining_ms(deadline);
+    if (rem <= 0) {
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    if (wm_client_roundtrip(platform->wm_client, rem) < 0) {
+        int saved = errno ? errno : ETIMEDOUT;
+        if (!wm_client_is_connected(platform->wm_client)) {
+            int e = platform->wm_disconnect_errno ? platform->wm_disconnect_errno : EPIPE;
+            enter_terminal_state(platform, GUI_STATUS_CLOSED, e);
+            errno = e;
+        } else {
+            errno = saved;
+        }
+        return -1;
+    }
+    err = gui_latched_wm_error(platform);
+    if (err != 0) {
+        enter_terminal_state(platform, GUI_STATUS_ERROR, err);
+        errno = err;
+        return -1;
+    }
+    if (!wm_client_is_connected(platform->wm_client)) {
+        int e = platform->wm_disconnect_errno ? platform->wm_disconnect_errno : EPIPE;
+        enter_terminal_state(platform, GUI_STATUS_CLOSED, e);
+        errno = e;
+        return -1;
+    }
+    return 0;
+}
+
+int gui_platform_destroy_confirmed(gui_platform_t *platform, uint32_t timeout_ms)
+{
+    if (!platform) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (platform->mode != GUI_MODE_WINDOWED) {
+        gui_platform_destroy(platform);
+        return 0;
+    }
+
+    int result = 0;
+    int saved_errno = 0;
+    wm_client_t *client = platform->wm_client;
+    if (platform->wm_surface == NULL) {
+        result = -1;
+        saved_errno = EBADF;
+    } else if (client == NULL || !wm_client_is_connected(client)) {
+        int e = platform->wm_disconnect_errno ? platform->wm_disconnect_errno : EPIPE;
+        wm_surface_destroy(platform->wm_surface);
+        platform->wm_surface = NULL;
+        result = -1;
+        saved_errno = e;
+    } else {
+        wm_surface_t *surf = platform->wm_surface;
+        platform->wm_surface = NULL;
+        if (wm_surface_destroy_confirmed(surf, (int)timeout_ms) != 0) {
+            result = -1;
+            saved_errno = errno ? errno : EIO;
+        }
+    }
+
+    if (platform->wm_client != NULL) {
+        wm_disconnect(platform->wm_client);
+        platform->wm_client = NULL;
+    }
+    gui_platform_destroy(platform);
+    if (result != 0) {
+        errno = saved_errno;
+    }
+    return result;
 }
 
 void gui_platform_destroy(gui_platform_t *platform)
@@ -562,10 +973,15 @@ void gui_platform_destroy(gui_platform_t *platform)
         platform->draw_buf = (uint32_t *)MAP_FAILED;
     }
 
-    if (g_active_platform == platform) {
-        g_active_platform = NULL;
+    if (g_exclusive_platform == platform) {
+        g_exclusive_platform = NULL;
     }
-    gui_tick_reset();
+    if (g_platform_count > 0u) {
+        g_platform_count--;
+    }
+    if (g_platform_count == 0u) {
+        gui_tick_reset();
+    }
     free(platform);
 }
 
@@ -663,13 +1079,17 @@ static gui_status_t enter_terminal_state(gui_platform_t *platform, gui_status_t 
     if (platform->input) {
         gui_input_stop(platform->input, saved_errno);
     }
-    if (platform->wm_surface) {
-        wm_surface_destroy(platform->wm_surface);
-        platform->wm_surface = NULL;
-    }
-    if (platform->wm_client) {
-        wm_disconnect(platform->wm_client);
-        platform->wm_client = NULL;
+    /* Windowed platforms preserve the remote surface/client so a subsequent
+     * destroy-confirmed can distinguish confirmed teardown from a dead link. */
+    if (platform->mode != GUI_MODE_WINDOWED) {
+        if (platform->wm_surface) {
+            wm_surface_destroy(platform->wm_surface);
+            platform->wm_surface = NULL;
+        }
+        if (platform->wm_client) {
+            wm_disconnect(platform->wm_client);
+            platform->wm_client = NULL;
+        }
     }
     if (platform->gfx) {
         if (platform->acquired) {
@@ -866,6 +1286,12 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
         if (platform->wm_closed) {
             return enter_terminal_state(platform, GUI_STATUS_CLOSED,
                                         platform->wm_disconnect_errno);
+        }
+        if (platform->wm_error_seen && platform->wm_surface != NULL &&
+            (platform->wm_error_object_id == 0u ||
+             platform->wm_error_object_id == wm_surface_get_id(platform->wm_surface))) {
+            int e = gui_errno_from_wm_code(platform->wm_error_code);
+            return enter_terminal_state(platform, GUI_STATUS_ERROR, e);
         }
         if (wm_apply_pending_configure(platform) != 0) {
             return enter_terminal_state(platform, GUI_STATUS_ERROR,
