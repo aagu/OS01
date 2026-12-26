@@ -136,115 +136,23 @@ roadmap P3「脏矩形与批量提交」交付（spec：`docs/superpowers/specs/
 - **复制评估（只评估不实现）**：present 路径每行两次拷贝（user→bounce memcpy + bounce→fb 宽写）。去掉 bounce、user 直写 fb 被否决：模糊 uaccess/fb 层边界、绕过 `fb_write_row_leased` 目的端校验，而收益上限小（bounce 源为 WB 内存，历史实测 fb 宽写 ≈33 ns/pixel 主导；`GFX_TEST_PRESENT_AB` 的 `copy_ns/fb_ns` 可实测占比）。批量路径已把 bounce 从每矩形一个降为整批一个。进一步降复制的正确方向是 page flip/双缓冲（另列 roadmap）。
 - **验收**：hosttests（kernel 48 例含批中 fault/整批拒绝零写入/`completed_rects` 协议；libgfx 31；terminal 598；gui 15）+ QEMU 像素级（`fb_pixel_test` FRAME_BATCH 两矩形一次 ioctl，`fb_pixel_verify.py` 逐像素比对 1440×900 三步全 0 mismatch）+ `SUITE=gfx`/`terminal-present` 门禁不回归。
 
-### Tetris 迁移要点（plan §6 Task 6）
+### Tetris 绘制流程
 
-1. `user/tetris.c`：用 `libgfx` 替换 `/dev/fb` mmap
+1. [Tetris](../../user/tetris/) 使用 `libgfx` 绘图
 2. `gfx_open(0, 0, fb_info.width, fb_info.height)` 创建全屏视图（`USER_PAGE_SIZE=16 MiB` 后 5.18 MiB 缓冲能放进用户堆）
-3. `gfx_fill_rect` 替代 `draw_cell` / `draw_rect`（局部坐标，从视图 (0,0) 起算）
+3. `gfx_fill_rect` 绘制矩形（局部坐标，从视图 (0,0) 起算）
 4. 保留脏矩形 diff + clear-line flash 行为；present 一次每视觉事件（视觉更新后 / flash 后 / pause 前），不按 cell 多次 present
-5. 每个 exit path 调 `gfx_close`
-6. `FBIOSURRENDER` 仍在 `gfx_open` 之前 issue（保留与迁移前行为一致）
+5. 退出时调用 `gfx_close`
+6. 在 `gfx_open` 前调用 `FBIOSURRENDER`
 
-### 验证（task-6-report.md）
+### 构建与测试
 
-- `make test-host`：35/35 suites PASS
-- `make test-qemu SUITE=phase-0`：PASS
-- `make test-qemu SUITE=gfx`：`[GFX TEST] PASS`
-- `make OS01_SYSTEST=1 test-qemu SUITE=systest`：287/287 PASS
-- 手动 QEMU（`.superpowers/sdd/2026-09-30-2d-graphics-api/manual_tetris_test.py`）：screendump 验证 bg 黑、边框灰、I-piece 青色（`0x00FFFF`）；terminal 退出后 alt-screen 恢复，shell prompt 重新出现
-
-### 构建/测试入口
-
-```bash
-make lib                                    # 仅 libgfx.a
-make user                                  # 链 libgfx 的 user 程序（tetris / test_gfx）
-make PROFILE=x86_64-clang image             # 镜像含 libgfx.a + tetris + test_gfx
-make PROFILE=x86_64-clang test-host        # hosttest（gfx device / client / primitives / lifecycle）
-make PROFILE=x86_64-clang test-qemu SUITE=gfx   # ring-3 QEMU 验证
-make PROFILE=x86_64-clang test-qemu SUITE=systest # syscall suite
+```sh
+make IMAGE_SET=games run
+make IMAGE_SET=desktop run
+make test-qemu SUITE=gfx
+make test-qemu SUITE=gui
 ```
-
----
-
-## Tetris 游戏实施总结（已完成，2026-08-16，Task 6 迁移到 libgfx）
-
-> 状态：**已完成**。原始提交 `79f1179`（framebuffer + alt-screen 协议）、`d8e5c05`（UX：慢速重力 + 种子 RNG + 消行闪烁）、`ae0cc04`（消行白残留修复）。Task 6（2026-09-30）迁移到 libgfx，提交 `feat(gfx): migrate Tetris and document API`，渲染路径改为 `/dev/gfx0` + `libgfx.a`，游戏逻辑（`user/tetris/tetris_logic.c`）零变更。QEMU 手工 `exec /bin/tetris` 可玩，退出终端内容恢复。
-
-### 目标
-
-OS01 上可玩的俄罗斯方块：用户态 `user/tetris.c`，**手工启动**（不进 inittab），libgfx 像素渲染 + `/dev/keyboard` 原始扫描码输入，退出后终端内容自动恢复（Linux alt screen 协议）。
-
-**明确不做**：serial 渲染后端（38400 baud 下增量重绘虽可行，但优先级低，已讨论砍掉，收敛范围）。
-
-### 架构决策（已确认）
-
-| # | 决策 | 选择 | 理由 |
-|---|------|------|------|
-| 31 | tetris 输入 | `/dev/keyboard` 原始扫描码（E0 48/4B/4D/50 方向键） | tty TCSETS 是 no-op，raw 模式改造不值；扫描码自解析 E0 前缀 + release 位 |
-| 32 | tetris 渲染 | libgfx `gfx_open` 全屏视图 + `gfx_fill_rect`（Task 6） | Task 6 之前用 fb mmap（被 libgfx 替代）；FBIOSURRENDER 仍保留 |
-| 33 | 终端恢复协议 | Linux alt screen：`\e[?1049h` / `\e[?1049l` | 标准化（vim/less 可复用）；terminal.elf 零轮询零 waitpid |
-| 34 | terminal.elf 双缓冲 | offscreen 主缓冲 + alt 缓冲 | 退出后内容 100% 一致、恢复零重绘成本 |
-| 35 | 游戏生命周期 | 手工 `exec /bin/tetris` | 不进 inittab |
-| 36 | serial 后端 | ❌ 不并入 | 增量 ANSI 虽可行（38400 baud ≈ 38 帧/s 上限），但串口只读单字节无 poll，投入产出比低 |
-
-### 关键现状事实（已核实）
-
-- `/dev/keyboard` ring 存**含 0xE0 前缀的原始 PS/2 流**（release 位 0x80 也入 ring）；`keyboard_devfs_read` **非阻塞**、`keyboard_ops` **无 .poll** → devfs_poll 无回调时默认 always-ready（poll 空转）
-- `devfs_ops` 含 `.poll` 槽位；poll 基建（poll_table/poll_wait/fd_poll）完备
-- `tty_read` 四阶段阻塞协议（drain → 非空返回 → 挂 read_wait 双检 → schedule）是 keyboard 改造的现成范本
-- tty termios **假**：TCGETS 硬编码谎报 `ICANON|ECHO|ISIG`，TCSETS **no-op**；实际 raw 搬运（行编辑靠用户态 busybox ash FEATURE_EDITING）
-- PTY termios **真存储但语义未实现**（pipe 读路径不看 c_lflag）——本次范围外
-- fb_mmap per-VMA、FBIOSURRENDER 非排他；terminal.elf 无离屏缓冲、VT100 无 `?1049h/l`
-- 方向键扫描码（Set 1 + E0）：UP=E0 48、LEFT=E0 4B、RIGHT=E0 4D、DOWN=E0 50
-- `Makefile` 无头文件依赖 → **改 tty_t 结构体必须 `make clean`**（AGENTS.md）
-- Task 6 之后：tetris 通过 `gfx_open(0,0,w,h)` 拿到 5.18 MiB 像素缓冲；`USER_PAGE_SIZE` 升到 16 MiB；`USER_STACK_BASE = 0x1400000`；`spawn_user_task` / `sys_exec` 显式插入 heap VMA 让 brk 扩展不 SIGSEGV
-
-### 分步实现
-
-| Step | Commit 主题 | 文件 | 内容 | 验证 |
-|------|------------|------|------|------|
-| **1** | `feat(driver): keyboard poll support`（~31 行） | `kernel/driver/keyboard.c` + `kernel/core/main.c` | scancode wait queue（spinlock+list）；`keyboard_handler` push ring 后 wake；`keyboard_poll_dev()`：ring 非空→POLLIN，否则 poll_wait；`keyboard_ops.poll` 挂上（main.c 1 行） | `make clean && make`；QEMU 内测试程序 `poll(/dev/keyboard)` 阻塞等键立即返回 |
-| **2** | `fix(tty): make termios honest`（~60 行） | `kernel/include/tty/tty.h` + `kernel/tty/tty.c` | tty_t 加 `struct termios term`；默认 raw（`c_lflag=0, ICRNL, OPOST\|ONLCR, VMIN=1`）；TCGETS 返回真值 / TCSETS 真存储；tty_read 尊重 ICANON（攒行等 `\n`）+ ECHO 回显。**不做**：ISIG/pgrp（TODO）、OPOST 输出转换（无消费者） | `make clean && make`（结构体变更！）；QEMU 回归 terminal/ash；小程序 TCSETS 切换 raw/canonical 验证行为差异 |
-| **3** | `feat(terminal): alt screen double buffer`（~80 行） | `user/terminal/terminal.c` | offscreen 主缓冲 + alt 缓冲；put_glyph 写当前缓冲；CSI 解析器加 `?1049h`（保存+清屏+切 alt）/ `?1049l`（切回主缓冲全量重绘） | 测试程序发 `\e[?1049h` 画图 → `\e[?1049l`，原终端内容完整恢复 |
-| **4** | `feat(applets): tetris game`（~400 行） | `user/tetris.c`（新）+ `Makefile` | 游戏逻辑（7 Tetromino、4 旋转、碰撞、消行、计分、等级加速）；输入解析（E0 前缀 + release 位 → 归一化 K_LEFT/RIGHT/DOWN/UP/ROTATE/DROP）；渲染 fb 像素块 + **20×10 逻辑屏脏矩形 diff**（防闪烁）；主循环 `poll(/dev/keyboard, 500ms 超时=下落 tick)`；`\e[?1049h` 进入 / `\e[?1049l` 退出 | QEMU 手工 `exec /bin/tetris` 可玩 |
-| **4b** | `feat(gfx): migrate Tetris and document API`（Task 6） | `user/tetris.c` + `user/Makefile` | 用 `gfx_open(0,0,w,h)` 替代 `/dev/fb` mmap；`gfx_fill_rect` 替代直接像素写；每视觉事件一次 `gfx_present`；脏矩形 diff / clear-line flash 行为保留 | `make test-host` / `make test-qemu SUITE={phase-0,gfx,systest}` 全 PASS；QEMU 手工 screendump 验证 bg 黑、边框灰、I-piece 青色 |
-| **5** | 集成验证（无代码） | — | 全量 `make clean && make`；启动 → terminal/ash 正常 → 玩 tetris → 退出终端恢复；systest 回归 | QEMU 实跑 |
-
-### 实施顺序与依赖
-
-```
-Step 1 (keyboard poll) ──┐
-                          ├──→ Step 4 (tetris 游戏，依赖 1 的 poll + 3 的 alt screen)
-Step 2 (tty termios)  ──┤    Step 4 内部：游戏逻辑可先于渲染写（无依赖）
-                          │
-Step 3 (terminal 双缓冲) ─┘
-
-Step 4b (libgfx 迁移)  ──→ Step 1..3 全部完成 + 2D 图形 API 6 个 task 闭环
-Step 5 (集成验证) ──→ 所有 Step 完成后
-```
-
-- Step 1/2/3 **互不依赖**，可并行推进；Step 4 依赖 1+3
-- Step 1+2 为**同一批内核修改**，但**两个独立 commit**（主题不同：driver vs tty）
-- Step 4b 依赖 2D 图形 API 的 6 个 task（UAPI + 设备 + 库 + primitive + QEMU 套件 + Tetris 迁移）
-- 每步独立验证，**通了再报进展**（QEMU 实证，非静态分析）
-
-### 风险 / 注意
-
-| 风险 | 缓解 |
-|------|------|
-| tty_t 结构体变更（sizeof 变化） | Step 2 必须 `make clean && make`，旧 .o 会静默崩 |
-| keyboard ring 满丢键（RING 256，连按风险） | 一般够用；游戏输入事件率低；如丢键再加 ring 大小 |
-| poll 唤醒丢失 | 参照 tty_wake_waiters 双检模式 + `this_cpu()->need_resched=1` |
-| 主循环被信号中断 | poll/nanosleep EINTR 处理（`errno==EINTR → continue`） |
-| 脏矩形 diff 复杂度 | V1 每 tick 全量 diff（20×10 数组比较，~200 次 memcmp，开销可忽略） |
-| 像素缓冲超过用户堆上限 | 历史：Task 6 把 `USER_PAGE_SIZE` 升至 16 MiB；现行：`USER_ENVELOPE_SIZE` 扩至 512 MiB，`libgfx` 像素缓冲已切至匿名 `mmap`，与堆完全隔离 |
-
-### 完成后（可选项，不阻塞）
-
-- tty ISIG/pgrp 真实现（Step 2 留的 TODO）→ 内核层 Ctrl-C 信号
-- serial 后端 `tetris -serial`（增量 ANSI，QEMU -nographic 直玩）
-
----
 
 ## P3 GUI 后续（规划中）
 
@@ -470,7 +378,6 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui
 
 `CASE` 的合法取值：`platform`、`lvgl`、`devfs-input`、`input-frame`、`input-route`、`input-decode`、`input-nonce`、`input-platform`、`input-lvgl`、`theme`、`theme-apply`、`desktop-state`、`desktop-shell`、`desktop-audit`、`widget`、`widget-layout`、`widget-appearance`、`widget-event`、`focus`、`font`、`widgets-ext`、`windowed`（全部从仓库根 make 入口运行，不使用 `make -C hosttests`）。宿主测试聚合为 `HOST_CASE` 套件后，CASE 名保持不变但落到套件：`input-decode` / `input-nonce` / `input-platform` / `input-lvgl` 运行 `test_gui_input_suite`，`lvgl` / `theme` / `theme-apply` / `font` / `widgets-ext` 运行 `test_gui_integration_suite`，`desktop-state` / `desktop-shell` / `desktop-audit` 运行 `test_desktop_suite`，`widget-layout` / `widget-appearance` / `widget-event` / `focus` 运行 `test_gui_widget_suite`。
 
-
 ## GUI-3 Material 风格桌面（2026-10-24 闭环）
 
 ### 1. 范围与边界
@@ -649,7 +556,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 
 ### 2. LZ4 脏矩形增量帧与双缓冲防残影
 
-- `libwm` 内嵌单 TU `libwm/src/wm_lz4.c`（封装 `thirdpart/lz4/lib/lz4.c` 并隐藏全部 `LZ4_*` 符号，仅导出 `wm_proto_lz4_compress` / `wm_proto_lz4_decompress`，`libwm.so` 保持仅依赖 `/lib/libc.so`）。
+- `libwm` 内嵌单 TU `libwm/src/wm_lz4.c`（封装 `$(STAGING_DIR)/lz4/usr/include/lz4/lz4.c` 并隐藏全部 `LZ4_*` 符号，仅导出 `wm_proto_lz4_compress` / `wm_proto_lz4_decompress`，`libwm.so` 保持仅依赖 `/lib/libc.so`）。
 - Inline 模式下 `wm_surface_damage()` 将脏矩形**双槽位同步记录**到 slot 0 与 slot 1，消除双缓冲交替提交时的陈旧像素残影；`wm_surface_commit()` 按最大 60 KiB 水平条带切分，LZ4 压缩严格缩小时发 `WM_PIXEL_ENC_LZ4`，不可压缩噪声自动回退 `WM_PIXEL_ENC_RAW`。
 
 ### 3. 主力机原生 Viewer（`tools/wm-viewer/`）构建与运行

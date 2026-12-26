@@ -54,7 +54,7 @@ if [ "$WITH_GUEST" = 1 ]; then
 fi
 
 # X11 后端：Xwayland 的 X 屏幕尺寸与 GDK 的缩放因子都由它决定，
-# 两后端在逻辑空间上是一致的（见 docs/debug/2026-10-25-qemu-gtk-mouse-pointer.md）。
+# 两后端在逻辑空间上是一致的（见 docs/archive/debugging/2026-10-25-qemu-gtk-mouse-pointer.md）。
 export GDK_BACKEND=x11
 
 QEMU_ARGS=(-M q35 -smp 2 -m 512 -display gtk -serial stdio -no-reboot

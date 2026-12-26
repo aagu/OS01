@@ -1,23 +1,17 @@
-# 架构抽象层（multi-arch）
+# 架构抽象层
 
-OS01 同时支持 **x86_64** 和 **aarch64**（后者仅 UEFI 启动路径）。本系统最重要的统一模式是：
+[架构总览](architecture.md)介绍运行流程，[引导流程](boot/boot.md)说明 UEFI 交接。本文描述 x86_64 和 AArch64 共享的接口与平台实现。
 
-> **weak-default + strong-override**：每个 arch-neutral 头文件位于 `kernel/include/arch/<topic>.h`，作为派发 facade。弱默认实现在 `kernel/<subsys>/arch_*.c`（FATAL-halt / panic-on-call / silent no-op / identity），强覆盖实现在 `kernel/arch/<arch>/<topic>.c`（per-arch 真实现）。链接器按强覆盖优先解析。`SUBSYS_INITCALL()` + `.subsys_init` section 用于 driver 自注册。
+下表中头文件路径相对于 `kernel/include/`，实现路径相对于 `kernel/`。公共接口位于 `kernel/include/arch/`。有弱默认实现的接口由链接器选择架构专用的强定义。启动、CPU 特性等强契约要求每种架构提供实现。纯硬件接口直接放在对应架构的目录中，例如 x86_64 的 `port_io.h`。
 
-**限定（2026-12 起）**：上述「每个 arch-neutral 头文件位于 `kernel/include/arch/<topic>.h`、一律作为派发 facade」不再是普适描述——`kernel/include/arch/io.h` 已拆成纯中立 MMIO 访问器（x86 端口 I/O 移到 `kernel/include/arch/x86_64/port_io.h`），x86 专有硬件概念头（`cpuid.h` / `msr.h` / `gate.h` / `segment.h` / `apic.h` / `pic.h`）已直接下沉到 `kernel/include/arch/x86_64/`，不再经 `arch/<topic>.h` 派发。
-
-下面列出本模式涉及的所有 facade-override 对（截至 v25 arch-cleanup 系列完成，2026-11-07 新增「启动编排 facade」一行）。
-
----
-
-## Facade / override 矩阵
+## 架构接口与实现
 
 | Facade 头（arch-neutral） | 弱默认实现 | x86_64 强覆盖 | aarch64 强覆盖 | 用途 |
 |---|---|---|---|---|
-| `arch/include/regs.h` | — | `arch/x86_64/regs.h` | `arch/aarch64/regs.h` | `pt_regs_t` 跨 arch 定义；`arch_cpu_pause()` 共享 helper（替换 rwlock 本地 `#if` switch） |
-| `arch/include/irq.h` | `intr/arch_irq_hooks.c`（FATAL/identity/no-op） | `arch/x86_64/intr/irq_entry.c`（原生入口适配）+ `irq_hooks.c`（controller / 业务） | — | 中断 controller selection / gsi↔vector / dispatch 三段 hook；do_IRQ 从 `intr/pic/8259A.c` 移出 |
-| `arch/include/subsys.h` | — | `arch/x86_64/linker.ld` 收集 `.subsys_init` | — | 10 driver 自注册（apic/pic/pit/lapic-timer/timer/serial/keyboard/ahci/pci/net）；`arch_register_subsys()` 缩到 7 行 loop |
-| `arch/sched/...` `kernel_thread_entry` | `sched/arch_kernel_thread_entry.c`（panic-on-call） | `arch/x86_64/cpu/thread_entry.S` | — | arch-neutral 调度器线程入口；`task.c` 不再 include per-arch 头 |
+| `arch/regs.h` | — | `arch/x86_64/regs.h` | `arch/aarch64/regs.h` | `pt_regs_t` 跨 arch 定义；`arch_cpu_pause()` 共享 helper |
+| `arch/irq.h` | `intr/arch_irq_hooks.c`（路由、转换和 GSI 注册） | `arch/x86_64/intr/{irq_entry,irq_hooks}.c` | `arch/aarch64/intr/gic.c` | 设备中断注册与分派，见[中断接口](#中断接口) |
+| `arch/subsys.h` | — | `arch/x86_64/linker.ld` | `arch/aarch64/linker.ld` | 收集 `.subsys_init` 段 |
+| `arch/sched.h` | — | `arch/x86_64/cpu/thread_entry.S` | `arch/aarch64/cpu/thread_entry.S` | 内核线程入口分别为 `arch_kernel_thread_entry` 与 `arch_aarch64_kthread_entry` |
 | `memory/pmm.h` `pmm_init(boot_context*)` | —（无弱默认：三项 `pmm_arch_*` 策略 hook 每架构强定义，缺失即链接失败） | `arch/x86_64/memory/{pmm_arch.c,pmm_reserve.c}`（E820 normalize/4 GiB zone split + 遗留前缀 reservation `[0, ceil2M(metadata_end_pa))`） | `arch/aarch64/memory/{pmm_arch.c,early_arena.c}`（读 `aarch64_ram_map_get()`；zone split 显式 `UINT64_MAX`；reservation 返回已发布 arena，未准备报 `-EINVAL`） | 物理内存 arch-neutral 入口；`MEMORY_RANGE[]` 中介；RAM-relative indexing（`pages_struct + ((start - lowest_ram) >> 21)`） |
 | `arch/boot_memory.h` `arch_boot_direct_map_init/ready/ranges` | 无默认实现；每架构提供同名后端 | `arch/x86_64/memory/boot_direct_map.c`，checked `vmm_init()` + zone cutoff | `arch/aarch64/memory/boot_direct_map.c`，arena + strict TTBR1 + AP 验证 | 启动期共同契约；coverage 是映射 RAM，包含已占用页；动态 VMM 不在 M1 范围内 |
 | `log/log.h` `_log_*_impl` 宏 | `log/log.c`（双架构唯一实现：`vsnprintf` 经 `-lk` 提供 + `log_lock`/`serial_lock` 行级互斥；DUP-10 后无 per-arch 覆盖） | — | — | 跨 arch 日志；early console 例外走 `boot_log.h` 的 `kputs` 静态内联 |
@@ -26,86 +20,36 @@ OS01 同时支持 **x86_64** 和 **aarch64**（后者仅 UEFI 启动路径）。
 | `arch/cpu_features.h` `arch_cpu_features()` + `arch_cpu_has_{fpu,virt,cache_coherency}()` | —（无弱默认，每架构强定义） | `arch/x86_64/cpu/features.c`（CPUID leaf 1 EDX.FPU / ECX.VMX + 0x80000001 ECX.SVM + x86 架构缓存一致性；原子缓存） | `arch/aarch64/cpu/features.c`（`ID_AA64PFR0_EL1` FP/EL2 + ARMv8-A 架构缓存一致性；原子缓存） | 统一硬件 CPU 特性位图（`ARCH_CPU_FEAT_FPU` / `VIRT` / `CACHE_COHERENCY`） |
 | `arch/context.h` 用户态首入、返回工作与原生恢复门面（`arch_task_prepare_user_entry` / `context_run_return_work` / `arch_context_run_deferred_work` / `arch_context_reschedule_return` / `arch_context_deliver_return_signals` / 汇编 `ARCH_CONTEXT_RESTORE_FRAME`） | `sched/context_return.c` 提供 `context_run_return_work()` 共享编排（FULL：deferred → reschedule → false 立即返回 / true 交付信号；SIGNAL_ONLY：仅信号）及 `arch_context_run_deferred_work` 已由弱默认改为强链接契约（ABS-D8）；其余钩子无弱默认 | `arch/x86_64/cpu/task_arch.c`（首入准备）；`arch/x86_64/intr/context_return.c`（强 `T` softirq/GS `need_resched`/signal 循环、CPL3 判定与 `arch_context_run_deferred_work`）；`arch/x86_64/intr/entry.S`（`ret_from_intr` 16B 对齐 ABI 适配器 + `arch_context_restore_frame` 同址别名） | `arch/aarch64/cpu/user_task.c`（首入准备 + 强 `T` `arch_context_reschedule_return` 帧/VM/CPU 就绪与二次校验）；`arch/aarch64/intr/trap.c`（强 `T` 信号钩子 + `arch_context_run_deferred_work` + `aarch64_el0_irq` FULL）；`arch/aarch64/intr/entry.S`（`arch_context_restore_frame` 同址别名） | 统一双架构用户态首入、返回阶段顺序与原生恢复入口（2026-11-20 闭环）；`arch_context_run_deferred_work` 的弱默认已去除（ABS-D8，2026-12-13，双架构均强 `T`）；原生特殊栈（x86_64 IST/NMI/spurious/exception restore-only、aarch64 EL1h IRQ/sync 与 legacy probe false）保留原局部路径 |
 
-**帧缓冲写入视图（ABS-D3，2026-12）**：独占 framebuffer 写入视图已不再是架构门面。`struct fb_write_view` 与 `fb_write_begin/end` 声明在 `kernel/include/driver/fb_state.h`，唯一强实现在 `kernel/driver/fb_state.c`：`OS01_HAS_FB_WRITER_LEASE=1`（x86_64 与 aarch64 生产 profile）时走 display coordinator writer lease，`=0` 时退化为直绘 `Pos.FB_addr`（无 snapshot、无 lease）。调用方持 `Pos.lock` 串行化整个 begin→绘制→end 区间，begin/end 自身不取该锁；失败与 end 之后 `snap/addr/xres/yres` 清零且 `lease.held == false`。`kernel/include/arch/fb_write.h`、`kernel/driver/arch_fb_write.c` 与 `kernel/arch/x86_64/platform/fb_write.c` 已删除。
+## 页表层级
 
-**共同模式**：多数 facade 满足「weak default 提供无操作/panic/FATAL/identity 默认行为，strong override 提供真实现，per-arch 通过头文件位于 `kernel/include/arch/<arch>/` 镜像」。链接器强覆盖优先解析同名符号。**没有运行时分派**：编译期决定。**该镜像约定只覆盖仍是架构相关的中立 topic 头**（如 `regs.h` / `atomic_bitops.h`）：x86 专有硬件概念头与 x86 端口 I/O（`port_io.h`）直接归 `kernel/include/arch/x86_64/`，`kernel/include/arch/io.h` 只剩纯中立 MMIO。
-
----
-
-## 页表层级（arch-neutral 命名）
-
-**v25 统一**：x86_64 PML4/PDPT/PDE 三层命名 → Linux/ARM 标准 **PGD/PUD/PMD/PTE** 四层。Bit-constant 同步 rename：
-
-| 旧名（x86_64） | 新名（arch-neutral） |
-|---|---|
-| `mm->pml4` | `mm->pgdir` |
-| `vmm_walk_pml4` 等 | `vmm_pt_walk` |
-| `PAGE_GDT_SHIFT` | `PAGE_PGD_SHIFT` |
-| `PAGE_USER_GDT/Dir/Page` | `PAGE_USER_PGD/PUD/PMD` |
-| `PAGE_KERNEL_GDT/...` | `PAGE_KERNEL_PGD/PUD/PMD` |
-| `PAGE_USER_4K/4K_RO` | `PAGE_USER_PTE/PTE_RO` |
-| `PAGE_KERNEL_4K` | `PAGE_KERNEL_PTE` |
-| `PAGE_KERNEL_MMIO` | `PAGE_KERNEL_PMD_NOCACHE` |
-| `PAGE_Present` | `PAGE_VALID` |
-| `PAGE_U_S` | `PAGE_USER` |
-| `PAGE_R_W` | `PAGE_WRITE` |
-| `PAGE_PS` | `PAGE_HUGE` |
-| `PAGE_XD` | `PAGE_NO_EXEC` |
-| `PAGE_Global` | `PAGE_GLOBAL` |
-| `PAGE_PCD` | `PAGE_CACHE_DISABLE` |
-| `PAGE_PWT` | `PAGE_WRITE_THROUGH` |
-
-~150 站点 rename（vmm.c / sched COW fork / elf loader / vma/uaccess/fb/futex / `test_uaccess.c`）。保留 x86_64 `head.S` 的 `__PML4E`/`__PDPTE` 硬件 label（asm 段不可改）+ `kernel/include/memory/vmm.h` 的 PTE bit-position 常量（标为 x86_64 PTE 格式专属）。
-
-**Bit-position 仍 per-arch**（PGD/PUD/PMD 是层级名，PTE bit 字段 ISA-specific）。aarch64 PTE bit 与 x86_64 不同，由 `kernel/arch/aarch64/memory/page_table.c` 自管。
-
----
+公共代码使用 PGD、PUD、PMD、PTE 四级命名。页表位布局由各架构定义，AArch64 的实现见 `kernel/arch/aarch64/memory/page_table.c`。
 
 ## bootinfo ABI
 
 - `shared/include/core/bootinfo.h` — arch-neutral 部分：`struct boot_context` **v6**（216 字节；magic/version/size/flags + 内存图 + 帧缓冲 + RSDP/FDT 指针 + `boot_entropy[32]` + `boot_device_info` + `BOOT_EARLY_MMIO` + `boot_ext_region`），`boot_context_valid()` 仍接受 v3（200 字节）旧 handoff
 - `shared/include/core/boot_ext.h` — **v6 TLV 扩展流**：`boot_ext_region` / `boot_ext_header`（16 字节：`type = ns<<16 | id`、`size`、`rev`、`flags` bit0 = `BOOT_EXT_FLAG_REQUIRED`、`reserved`），命名空间 `COMMON` / `X86_64` / `AARCH64`，上限 64 条记录 / 64 KiB；`boot_ext_validate_stream()` 为 always-inline，pre-MMU 可用。aarch64 记录见 `shared/include/arch/aarch64/boot_ext.h`（`RP1_PCI` / `Q8B_USB` / `PCI_ALLOWLIST`）
-- `shared/include/arch/x86_64/bootinfo_x86.h` — **v25 拆出**：`struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u`。`pmm.c` 强覆盖已校验 `n==0`，不再有 arch-neutral `entry_size` 分支
+- `shared/include/arch/x86_64/bootinfo_x86.h` — `struct E820_ENTRY` + `BOOT_MEMORY_FORMAT_E820=1u`。`pmm.c` 强覆盖已校验 `n==0`，不再有 arch-neutral `entry_size` 分支
 - `shared/src/acpi_parse.c` + `shared/include/arch/aarch64/acpi.h` — 引导器与内核共用的 aarch64 ACPI 解析（SPCR / MADT / GTDT / 可选 `MCFG`）；`boot/` 不得引用 `kernel/` 头或源（`make test-static` 的 `test-boot-boundary` 门禁）
 - aarch64 编译视图纯净（看不到 E820 符号）
 
----
+## 驱动注册
 
-## 调度器 arch-neutral 入口
+驱动通过 `SUBSYS_INITCALL()` 注册，链接脚本收集 `.subsys_init` 段。初始化次序见[子系统注册](subsys/subsys.md)。
 
-- `arch_kernel_thread_entry` 在 `sched/arch_kernel_thread_entry.c`（弱默认 panic-on-call）
-- x86_64 强覆盖在 `arch/x86_64/cpu/thread_entry.S`
-- `task.c` 不再 include per-arch 头
-- v25 同批把 `kernel/.stage1` + `kernel/.stage2` 加进 `.gitignore`（避免每 make 重生成的中间产物污染 git status）
+## 中断接口
 
----
-
-## Driver 自注册
-
-10 driver 自注册：ahci/keyboard/pci/pit/serial/lapic/lapic_timer/pic/net/clocksource/timer。每 `.c` 加 init wrapper + `SUBSYS_INITCALL()` 行。`arch_register_subsys()` 缩到 7 行 loop。
-
-OS01 libc-free 无 `.init_array` runtime support，故采用 Linux initcall 同款 trick（不用 `__attribute__((constructor))`，否则指针落在没人迭代的 section）。
-
-详见 `docs/subsys/subsys.md`。
-
----
-
-## 中断 hook 三段式
+跨架构驱动通过 [arch/irq.h](../kernel/include/arch/irq.h) 的 `arch_irq_register_gsi()` 和 `arch_irq_unregister_gsi()` 管理设备中断。x86_64 由 `irq_hooks.c` 连接控制器，AArch64 由 `gic.c` 注册 GIC 处理函数。
 
 ```c
-// kernel/include/arch/irq.h
-void arch_irq_select_controller(uint32_t gsi);          // 选 controller
-uint8_t arch_irq_gsi_to_vector(uint32_t gsi);            // gsi → vector
-uint32_t arch_irq_vector_to_gsi(uint8_t vector);         // vector → gsi
-void arch_irq_dispatch(pt_regs_t *regs, uint64_t vector); // x86 原生 vector 入口
+hw_int_controller_t *arch_irq_select_controller(uint32_t gsi);
+uint64_t arch_irq_gsi_to_vector(uint32_t gsi);
+uint32_t arch_irq_vector_to_gsi(uint64_t vector);
+void arch_irq_dispatch(pt_regs_t *regs, uint64_t hwirq);
 ```
 
-强契约与弱默认（ABS-D2）：`arch_irq_select_controller()` 与 `arch_irq_dispatch()` 为强制链接期强契约（无 weak 桩，遗漏后端直接在链接期报错）；`kernel/intr/arch_irq_hooks.c` 仅保留 4 个恒等映射/默认路由弱默认（`arch_irq_gsi_to_vector` / `arch_irq_vector_to_gsi` / `arch_irq_isa_to_gsi` / `arch_irq_route_prepare`）。
-x86_64 原生适配在 `kernel/arch/x86_64/intr/irq_entry.c`，先校验 frame/vector，再经 decoder → `arch_intr_dispatch()` → x86 后端；controller 选择、GSI 翻译与设备 IRQ 业务保留在 `irq_hooks.c`；256 向量注册表与 `x86_handle_registered_irq()` 直接定义于 `kernel/arch/x86_64/intr/vector_dispatch.c`，不再保留中立透传层。
-
-`unregister_irq(uint64_t nr)` → `unregister_irq(uint32_t gsi)`，跟 `register_irq` 对齐（消除 `2026-08-17-timer-clocksource-clockevent.md:20` 文档的 off-by-vector footgun）。
-
----
+- x86_64 的 `arch_irq_select_controller()` 和 `arch_irq_dispatch()` 由架构后端提供，缺少实现会导致链接失败。原生入口经 `arch_intr_dispatch()` 进入向量分派。
+- AArch64 由 `intr/trap.c` 解码事件，通过 `arch_intr_dispatch()` 进入 `intr/dispatch.c`，再调用 `gic_dev_dispatch()`。
+- `kernel/intr/arch_irq_hooks.c` 提供 GSI、向量和 ISA 映射及路由准备的弱默认实现。缺少 GSI 注册后端时，弱默认返回 `-ENOTSUP`。
 
 ## RTC 直连契约
 
@@ -116,80 +60,19 @@ x86_64 原生适配在 `kernel/arch/x86_64/intr/irq_entry.c`，先校验 frame/v
 
 ---
 
-## 距离单一 kernel_main 还差多远（v25 后）
+## AArch64 用户态
 
-> **2026-11-07 更新：Spec C（统一 kernel_main）已闭环**，双架构共用单一 `kernel/core/main.c::kernel_main()` 入口，`aarch64_main` 已删除。剩余差距集中在用户态与抢占语义（M4 用户地址空间、EL0/SVC 异常、IRQ 返回抢占、统一 SMP），粗估仍为 4–8 周（一个人全职）。设计与实施记录见 [spec](superpowers/specs/2026-11-07-unified-kernel-main-design.md) / [plan](superpowers/plans/2026-11-07-unified-kernel-main.md)，闭环摘要见 `docs/changelog.md` 2026-11-07 条目。
->
-> **2026-11-13 更新：M4 用户态五块已闭环**（单核 BSP 上跑通正式 EL0 用户任务，见下文 §aarch64 用户态现状），
-> 剩余差距收窄为**产品接入 + 抢占/多核语义**（产品 `/bin/init` 链路与 VFS 门、waitpid/信号/文件映射、
-> IRQ 返回抢占、统一 SMP 启动与多核上下文切换、ASID），粗估 **3–5 周**（一个人全职）。
->
-> **2026-11-20 更新：中断/异常 dispatch 剩余项、正式 EL0 IRQ 返回抢占、8-bit ASID 与固定单核亲和 SMP 用户调度已闭环**（`OS01_HAS_USERSPACE=1` 与统一 SMP 启动已于 2026-11-19 闭环；详见 `docs/changelog.md` 2026-11-19 / 2026-11-20 条目与下文 §aarch64 用户态现状）。
+生产镜像通过 `/bin/init` 按 `/etc/inittab` 启动服务。EL0 通过 SVC 进入[共享系统调用表](syscall/syscall.md#跨架构共享-syscall-表)，具体表项受编译期能力门控制。
 
-~4–8 周（一个人全职），3 个独立 spec/plan 增量推进：
-
-1. **Spec A — 中断/异常 dispatch 收尾 + 上下文切换 arch 抽象**：`arch_irq_dispatch` 已落地；第一期已在 `kernel/intr/dispatch.c` 落地 arch-neutral 无状态事件分派，aarch64 EL1h sync/IRQ 与 x86 #DE/#UD/#GP/#PF 六条入口已接入（证据见 [验证报告](superpowers/reports/2026-10-24-intr-dispatch-phase1-validation.md)）。第二期已将当前安装的全部 48 条 x86 入口接入：异常 `0..14,16..20` 与 IRQ `0x20..0x37,0x38,0x40,0x41,0xff`；syscall `0x80` 及未安装 ISA 异常不在范围。gate 类型/DPL/IST 与返回语义保留，设备 ACK 和 timer/IPI EOI 仍归原业务，`0xff` 不 EOI 且不执行 `ret_from_intr` 工作。MADT type-4 按 processor UID/LINT/flags 配置 NMI，AP 在 GDT/IDT/TSS/TR 就绪后才启用路由。第二期证据见 [验证报告](superpowers/reports/2026-10-25-intr-dispatch-phase2-x86-validation.md)。**2026-11-20 闭环**：EL0/SVC、uaccess、用户页表/8-bit ASID/COW、正式 EL0 IRQ 返回抢占、固定单核亲和 SMP 用户调度以及 **`arch/context.h` 用户态进入/返回门面**（首入准备 `arch_task_prepare_user_entry`、共享返回编排 `context_run_return_work` 与原生恢复 `arch_context_restore_frame`）均已落地；**2026-11-21 闭环**：运行期跨核任务迁移（多核 `allowed_cpus` 掩码、`pull_aarch64_user_task` 拉取式负载均衡、8-tick 空闲平衡与 `aarch64_vm_edit_begin` 静默校验）已落地；**剩余**：EL0 FP/SIMD。
-2. **Spec B — 统一 SMP 启动 + 定时器 + CPU 特性**：`arch_smp_boot_aps`（2026-11-19）与 `arch_cpu_features()`（2026-11-21）已闭环（见上文 Facade 矩阵与 `docs/changelog.md`）；**剩余**：`clockevent` 双 arch 注册。
-3. **Spec C — 统一 kernel_main（✅ 2026-11-07 闭环）**：在 A、B 之上定义 `arch_early_init`/`arch_late_init`，单 `kernel_main` 按固定 init 顺序调（pmm_init → arch_early_init → scheduler → arch_late_init → ...）。设计 init 顺序契约。**实际落地为 `kernel/include/arch/boot.h` 的 9 个强覆盖启动钩子 + `kernel/include/arch/features.h` 的 `OS01_HAS_VFS` / `OS01_HAS_USERSPACE` 编译期特性门**；x86_64 拆为 `x86_64_boot_early/memory/subsystems/device_nodes/percpu/aps`，aarch64 由原 `aarch64_main()` 改写为同名 facade 实现；入口唯一性由 `test-aarch64-audit` 的 readelf 符号审计门禁强制。
-
-**永远无法统一的（ISA/HW 差异）**：`head.S`/`entry.S` 指令集差异；MMU 页表格式（PTE bit-position）；中断控制器驱动；SoC 外设（UART/timer/GPIO 等）。这些靠 arch 抽象层封装，统一接口、不统一实现。
-
-**v25 已统一**：页表层级名（PGD/PUD/PMD/PTE，bit-position 仍 per-arch）、bootinfo ABI（解析层仍 per-arch，但输出 v2 已 arch-neutral）、intr dispatch hook 化、driver 自注册 initcall、kernel_thread_entry arch-neutral、RTC 拆分（核心 arch-neutral + per-arch CMOS/PIE）。
-
-**2026-11-07 已统一**：启动入口 —— 单一 `kernel/core/main.c::kernel_main()` + `arch/boot.h` 强覆盖启动钩子 + `arch/features.h` 编译期特性门；`aarch64_main` 符号删除，入口唯一性由 readelf 符号审计门禁强制。
-
----
-
-## aarch64 用户态现状（M4，2026-11-11 ~ 2026-11-18 闭环）
-
-M4 把 aarch64 从「只有 EL1 内核」推进到「单核 BSP 上跑得起来的正式 EL0 用户任务」。
-八块按顺序交付，编号口径与 [build.md](build/build.md) 一致：
-
-| 块 | 交付 | 验收用例 |
-|----|------|---------|
-| M4.1~M4.7 | 隔离 EL0 探针：私有 TTBR0、SVC 跨页复制与 `-EFAULT`、静态 ELF 装载、真实 CNTP IRQ 返回 EL0、双上下文协作/中断切换、内核线程代跑 | `aarch64_el0` / `aarch64_el0_irq` / `aarch64_el0_switch` / `aarch64_el0_preempt` / `aarch64_el0_task` |
-| 第 1 块 | 用户页表与 `mm` 生命周期：运行期私有用户根、M3 4 KiB 入口、销毁回收 | `aarch64_user_mm` |
-| 第 2 块 | 正式 EL0 用户任务：`PF_PROCESS`、私有 `mm`、专有内核栈、EL0 帧住在栈顶、调度器装 `TTBR0` | `aarch64_user_task_lifecycle` |
-| 第 3 块 | 正式 SVC 与 uaccess：共享 syscall 表、低 EL 同步事件接入公共分派、用户复制 abort 恢复为 `-EFAULT` | `aarch64_user_svc_uaccess` |
-| 第 4 块 | 匿名 VMA 与按需缺页：`mmap`/`brk`/`mprotect`/`munmap`、stash、逻辑权限与硬件权限分离 | `aarch64_user_vm` |
-| 第 5 块 | 原生 `SYS_fork` 与写时复制：clone 事务、驻留记录所有权、COW 写故障、父子回收 | `aarch64_user_fork_cow` |
-| 第 6 块 | 原生 `SYS_waitpid` 与父子退出 / ZOMBIE 回收：共享 `do_waitpid`、孤儿僵尸无锁回收 | `aarch64_user_waitpid` |
-| 第 7 块 | 原生 `SYS_exec` 与 SysV 用户栈参数传递：argv/envp 拷贝、`-E2BIG` 合并计数上限、AAPCS 帧与寄存器初始化 | `aarch64_user_exec` |
-| 第 8 块 | 原生信号与 `sigreturn`：`kill`/`signal`/`sigprocmask`/`sigreturn`，sigframe 压栈、伪造帧防护 | `aarch64_user_signal` |
-| VFS 门（2026-11-18） | arch-neutral fs 栈接入 aarch64 产品内核：devfs / tmpfs / FAT32 / ext2 + virtio-blk-mmio 块设备 + fs syscall 组；`OS01_HAS_VFS` 翻 1 | `aarch64_vfs`（plain selftest 15/15、m4-1 28/28） |
-
-**跨架构 syscall 表**：AArch64 不维护第二张分派表，而是用 `OS01_SYSCALL_A64_SUBSET=1`
-编译 `kernel/syscall/dispatch.c` 的**同一张** `syscall_table`，只隐藏未编入的表项。
-**2026-11-28 复核**：x86_64 侧表项 **88 项**；`SYS_getpeername` 已随 dropbear SSH 落地实现，**实际可达 88 项**；
-aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` / `getppid` / `clock_gettime`
-+ 4 项 VM `brk` / `mmap` / `mprotect` / `munmap` + 7 项进程/信号 `fork` / `waitpid` /
-`exec` / `kill` / `signal` / `sigprocmask` / `sigreturn`）+ 6 项 misc/msync（`putchar` /
-`getrandom` / `sync` / `reboot` / `uname` / `msync`）+ 7 项 time（`time` / `gettimeofday` /
-`nanosleep` / `times` / `alarm` / `setitimer` / `getitimer`）+ 2 项 rlimit（`getrlimit` / `setrlimit`）+ 5 项 proc（`umask` /
-`setpgid` / `getpgid` / `setsid` / `getsid`）+ `futex` + **38 项 fs 组**
-（`write` / `read` / `open` / `close` / `dup` / `dup2` / `pipe` / `chdir` / `getcwd` /
-`stat` / `fstat` / `lseek` / `fcntl` / `ioctl` / `getdents64` / `access` / `unlink` /
-`mkdir` / `rmdir` / `rename` / `truncate` / `ftruncate` / `chmod` / `fchmod` / `poll` /
-`ppoll` / `select` / `pselect6` / `symlink` / `readlink` / `lstat` / `fstatat` / `fsync` /
-`readv` / `writev` / `openat` / `dup3` / `pipe2`，随 `OS01_HAS_VFS` 一起编入）。
-**缺口 14 项** = 网络 13 项 + `arch_prctl` 1 项；net / resource / time / misc 之外的隐藏表项见
-`kernel/syscall/dispatch.c:36-154`。详见
-[syscall.md](syscall/syscall.md#跨架构共享-syscall-表2026-11-12)。
-
-**当前边界（2026-11-20 更新，如实记录）**：
-
-- **产品用户态已接入（2026-11-19）**：`OS01_HAS_VFS=1`、`OS01_HAS_USERSPACE=1`，aarch64 产品镜像经 boot-5 编排装载 `/bin/init` → `/bin/sh`，支持 `MAP_FIXED`、文件映射、`MAP_SHARED`（2026-11-22 起为跨进程 inode 级共享对象，独立进程经 `(挂载实例, inode)` 会合，见 `kernel/memory/shared_backing.c`）与 `/dev/mem` 设备映射。
-- **正式 EL0 IRQ 返回与抢占（2026-11-20）**：`aarch64_el0_irq()` 计入 per-CPU IRQ 深度，在设备分派与 EOI 后由正式分支调用 `aarch64_user_irq_return()`（检查拥有帧与 `need_resched` 后调 `schedule()`，并在返回 EL0 前投递挂起信号）。VM 授权/edit 状态按任务持有（`aarch64_vm_task_editing()`），copy window 按 CPU 持有，`switch_to()` 原子完成保存 prev TLS → 切换用户根 → 恢复 next TLS。旧 `aarch64_el0_preempt` 探针仍限单核（`kernel/selftest/test_aarch64_el0.c:414-416`）。
-- **8-bit ASID 与失效边界（2026-11-20）**：`user_asid.c` 维护 1..255 非零标签池（0 为退化回退），`TCR_EL1.A1=0, AS=0`，ASID 编码于 `TTBR0[55:48]`（CnP=0），用户叶带 `nG` 位。BSP 与 AP 在接入调度前均安装共享空 TTBR0 根（内核与设备地址走 TTBR1）；活跃低 VA 使用 `tlbi vaae1is`，标签回收先完成 `tlbi aside1is` 再归还池位。
-- **SMP 用户调度与运行期跨核任务迁移（2026-11-20 ~ 2026-11-21）**：PID 1 固定 BSP（boot-5 特例），运行期 VFS spawn/fork 通过 `aarch64_user_pick_cpu(&allowed_cpus)` 设置多核 `allowed_cpus` 掩码并在就绪 CPU 上轮转放核（`sched_alloc_and_publish_task`）。`pull_aarch64_user_task(dst, src)` 仅迁移已从 `arch_context_reschedule_return` 离核（`on_cpu==0 && irq_return_migratable && !aarch64_vm_task_editing(p)`）的 `PF_PROCESS` 任务，配合每核 8-tick 空闲平衡节奏（`aarch64_sched_tick_take_idle_balance()`）与 `aarch64_vm_edit_begin()` 的 `aarch64_user_mm_quiesce(mm)` 校验确保 `TTBR0`/ASID/per-task VM 状态一致。配套完成两阶段孤儿退出交接（`task_finish_switch` / `task_publish_process_exit`）、COW 末引用释放顺序、原子信号 pending、共享 `FD_VFS` `file_t` pos 锁与 `ic ialluis` 跨核同步；已通过 1/2/4/8 核启动、2 核串口交互与双核迁移验收（`MODE=user-runtime USER_RUNTIME_CASE=irq|asid|smp|migration|product`）。
-- **EL0 FP/SIMD 闭环（2026-11-21）**：EL0 浮点指令在 FPEN=0b11 下不陷入（先前「F 位掩码导致陷入」的表述系误记——PSTATE.F 是 FIQ 掩码，FP 访问陷入类为 EC 0x07；EL0 来源的该陷入现以 fatal 停机兜底于 `aarch64_user_task_sync`）；signal 帧 v2（816 B：regs/blocked/reserved/fp[528]@288）在交付时保存存活 FP 状态、sigreturn 两段复制后恢复，FP-using handler 不再毁掉被打断上下文（fixture `aarch64_user_signal` 含 d8/d15/fpsr/fpcr 往返断言）；`USER_RUNTIME_CASE=fp` 在产品镜像 1/2/4/8 核实跑 `/bin/test_fp` 为运行时证据。x86_64 signal 帧亦已补齐 FPU 区（720 B，`fp[512]@208`），双架构 FPU 保存/恢复闭环。
-- **仍保留的边界**：用户态进入/返回已纳入 `arch/context.h` 门面（首入准备、共享返回工作编排与同址 `arch_context_restore_frame`，底层仍保留 x86 `iretq` / aarch64 `eret` 及原生 IST/EL1h 特殊恢复边界）；`arch_cpu_features()` 已于 2026-11-21 落地；`arch_smp_boot_aps()` 已于 2026-11-19 随统一 SMP 启动闭环落地。
-
-**跨进程 inode 级 `MAP_SHARED` 已闭环（2026-11-22）**：架构中立共享对象注册表（`kernel/memory/shared_backing.c`）按 `(挂载实例, inode)` 键会合独立进程的文件共享映射，匿名共享对象由 fork 继承、晚触页会合；VMA 持对象引用并记录 `VMA_SHARED_MAYWRITE` 最大写权限（mprotect 整段原子校验），resident 记录以 `USER_VM_PAGE_BACKING` 借用对象 PA（不经 PMM COW）；CPU 缺页与 uaccess 统一走 `instantiate_absent`。fd I/O 一致性、truncate 撤页、磁盘回写与 x86_64 VM 接入为后续范围。产品验收：`make PROFILE=aarch64-clang test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=map-shared`。
-闭环记录见 `docs/changelog.md` 2026-11-11 ~ 2026-11-21 各条目；COW/VM 细节见
+- **产品用户态**：`OS01_HAS_VFS=1`、`OS01_HAS_USERSPACE=1`，支持 `MAP_FIXED`、文件映射、`MAP_SHARED`（跨进程 inode 级共享对象，独立进程经 `(挂载实例, inode)` 会合，见 `kernel/memory/shared_backing.c`）与 `/dev/mem` 设备映射。
+- **EL0 IRQ 返回与抢占**：`aarch64_el0_irq()` 计入 per-CPU IRQ 深度，在设备分派与 EOI 后由正式分支调用 `aarch64_user_irq_return()`（检查拥有帧与 `need_resched` 后调 `schedule()`，并在返回 EL0 前投递挂起信号）。VM 授权/edit 状态按任务持有（`aarch64_vm_task_editing()`），copy window 按 CPU 持有，`switch_to()` 原子完成保存 prev TLS → 切换用户根 → 恢复 next TLS。旧 `aarch64_el0_preempt` 探针仍限单核（`kernel/selftest/test_aarch64_el0.c:414-416`）。
+- **8-bit ASID 与失效边界**：`user_asid.c` 维护 1..255 非零标签池（0 为退化回退），`TCR_EL1.A1=0, AS=0`，ASID 编码于 `TTBR0[55:48]`（CnP=0），用户叶带 `nG` 位。BSP 与 AP 在接入调度前均安装共享空 TTBR0 根（内核与设备地址走 TTBR1）；活跃低 VA 使用 `tlbi vaae1is`，标签回收先完成 `tlbi aside1is` 再归还池位。
+- **SMP 用户调度与运行期跨核任务迁移**：PID 1 固定 BSP（boot-5 特例），运行期 VFS spawn/fork 通过 `aarch64_user_pick_cpu(&allowed_cpus)` 设置多核 `allowed_cpus` 掩码并在就绪 CPU 上轮转放核（`sched_alloc_and_publish_task`）。`pull_aarch64_user_task(dst, src)` 仅迁移已从 `arch_context_reschedule_return` 离核（`on_cpu==0 && irq_return_migratable && !aarch64_vm_task_editing(p)`）的 `PF_PROCESS` 任务，配合每核 8-tick 空闲平衡节奏（`aarch64_sched_tick_take_idle_balance()`）与 `aarch64_vm_edit_begin()` 的 `aarch64_user_mm_quiesce(mm)` 校验确保 `TTBR0`/ASID/per-task VM 状态一致。配套完成两阶段孤儿退出交接（`task_finish_switch` / `task_publish_process_exit`）、COW 末引用释放顺序、原子信号 pending、共享 `FD_VFS` `file_t` pos 锁与 `ic ialluis` 跨核同步；已通过 1/2/4/8 核启动、2 核串口交互与双核迁移验收（`MODE=user-runtime USER_RUNTIME_CASE=irq|asid|smp|migration|product`）。
+- **EL0 FP/SIMD**：EL0 浮点指令在 FPEN=0b11 下不陷入；signal 帧 v2（816 B：regs/blocked/reserved/fp[528]@288）在交付时保存存活 FP 状态、sigreturn 两段复制后恢复，FP-using handler 不再毁掉被打断上下文（fixture `aarch64_user_signal` 含 d8/d15/fpsr/fpcr 往返断言）；`USER_RUNTIME_CASE=fp` 在产品镜像 1/2/4/8 核实跑 `/bin/test_fp` 为运行时证据。x86_64 signal 帧亦已补齐 FPU 区（720 B，`fp[512]@208`），双架构 FPU 保存/恢复闭环。
+- **架构边界**：用户态进入/返回已纳入 `arch/context.h` 门面（首入准备、共享返回工作编排与同址 `arch_context_restore_frame`，底层仍保留 x86 `iretq` / aarch64 `eret` 及原生 IST/EL1h 特殊恢复边界）；`arch_cpu_features()` 已于 2026-11-21 落地；`arch_smp_boot_aps()` 已于 2026-11-19 随统一 SMP 启动闭环落地。
+**跨进程 inode 级 `MAP_SHARED`**：架构中立共享对象注册表（`kernel/memory/shared_backing.c`）按 `(挂载实例, inode)` 键会合独立进程的文件共享映射，匿名共享对象由 fork 继承、晚触页会合；VMA 持对象引用并记录 `VMA_SHARED_MAYWRITE` 最大写权限（mprotect 整段原子校验），resident 记录以 `USER_VM_PAGE_BACKING` 借用对象 PA（不经 PMM COW）；CPU 缺页与 uaccess 统一走 `instantiate_absent`。fd I/O 一致性、truncate 撤页、磁盘回写与 x86_64 VM 接入为后续范围。产品验收：`make PROFILE=aarch64-clang test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=map-shared`。
+COW/VM 细节见
 [cow-mmap.md](memory/cow-mmap.md#aarch64-cow--匿名-vma2026-11-11--2026-11-13-闭环)。
-
----
 
 ## aarch64 能力齐平：剩余缺口（roadmap P2 的技术底账）
 
@@ -204,11 +87,11 @@ aarch64 产品态服务 **74 项**——15 项共享 native（`exit` / `getpid` 
 
 | 门 | x86_64 | aarch64 | 说明 |
 |----|--------|---------|------|
-| `OS01_HAS_VFS` | 1 | 1 | 2026-11-18 起架构中立 fs 栈接入 aarch64 产品内核 |
-| `OS01_HAS_USERSPACE` | 1 | 1 | 2026-11-19 起 aarch64 产品用户态 |
+| `OS01_HAS_VFS` | 1 | 1 | 两种架构共用 VFS |
+| `OS01_HAS_USERSPACE` | 1 | 1 | 产品内核支持用户态 |
 | `OS01_HAS_PCI` | 1 | 1 | 2026-11-27 PCIe 一期闭环；**2026-11-28 xHCI / Bochs Display 走 PCIe 接入** |
-| `OS01_HAS_NET` | 1 | **1（产品）/ 0（自测）** | 产品内核 `-DOS01_HAS_NET=$(ARCH_ENABLE_LWIP)`（`kernel/arch/aarch64/make.config:52` + `kernel/Makefile` 网络源表），13 项 native socket syscall（52–64）随门开放；精简自测变体仍为 0，52–64 无 handler、真实 SVC 返回 `-ENOSYS`。QEMU `virt` 默认启用 modern virtio-mmio 网卡与 SSH 端口转发（`AARCH64_NET=on`，`hostfwd=tcp:127.0.0.1:2222-:22`，可传 `AARCH64_NET=off` 关闭）；`/proc/netstat` 暴露 IRQ / 轮询唤醒归因。**2026-12-09 新增 RPi 5 板载千兆网卡驱动**（架构中立 `kernel/driver/cadence_gem.c` + aarch64 侧 `kernel/arch/aarch64/driver/rp1_eth.c`）；**2026-12-11 新增 Dragon Q8B PCIe 网卡驱动**（架构中立 XGMAC 核心 `kernel/driver/dwxgmac.c` + `kernel/driver/tc956x_net.c`），见 [`driver/driver.md`](driver/driver.md#rpi5-板载千兆网卡cadence-gem--macb2026-12-09) 与 [`driver/driver.md`](driver/driver.md#dragon-q8b-pcie-网卡tc956x--qps6152026-12-11) |
-| `OS01_HAS_USB` | 1 | 1 | **2026-11-29 翻门**：仅门控 `usb_devfs` 的延迟发布器 initcall（`kernel/driver/usb_devfs.c`，在 `fs_boot_prepare()` 中由 `devfs_publish_deferred()` 自动刷出）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
+| `OS01_HAS_NET` | 1 | 产品 1，精简自测 0 | AArch64 的 `ARCH_ENABLE_LWIP` 控制网络栈。套接字分派依赖用户态能力，AF_UNIX 可独立使用。 |
+| `OS01_HAS_USB` | 1 | 1 | 仅门控 `usb_devfs` 的延迟发布器 initcall（`kernel/driver/usb_devfs.c`，在 `fs_boot_prepare()` 中由 `devfs_publish_deferred()` 自动刷出）；aarch64 起把 `driver/usb_devfs.c` 纳入源表（`kernel/Makefile`），`/dev/usb` 节点面与用户态 `/bin/lsusb` 两架构齐平 |
 | `OS01_HAS_INTR_FAULT_PROBE` | 1 | 0 | 破坏性 x86 中断派发探针（`kernel/arch/x86_64/intr/fault_probe.c`，仅 `KERNEL_SELFTEST=1` 的 x86_64 构建链接）。`kernel/core/main.c` 以此门包裹 `x86.intr_fault.*` failpoint 调用点，不在架构中立代码里直接判断 `__x86_64__`；aarch64 自测变体不编译这些调用点，注入 `x86.intr_fault.*` 在其上无效 |
 
 ### 缺口 1：PCIe 总线二期与设备生态
@@ -245,21 +128,19 @@ fail-closed 门禁——多于一个非 `psci` CPU，或唯一非 `psci` CPU 不
 
 ---
 
-## aarch64 平台值解绑（2026-11-18 ~ 2026-11-19）
+## AArch64 平台布局
 
-真机适配审计把 aarch64 的 QEMU virt 固化分三层。
-**2026-11-18 落地了加载地址层与 DTB 地址层，2026-11-19 落地了早期 MMIO Device 窗口与控制台 handoff 运行时化**。
+AArch64 的启动布局由平台和启动块基址决定。
 
 ### 启动块平台配置化（加载地址层）
 
-原先 `0x40000000` / `0x40080000` 固化在 6 个文件里互为同值耦合。现在收敛为
-**一次构建、一处配置**：
+一次构建只指定一个启动块基址。内核入口由基址加 `0x80000` 得到。
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 唯一可配置输入 | `AARCH64_BOOT_BLOCK_BASE`（`mk/profiles/aarch64-clang.mk:22-28`） | 不设置即 QEMU virt 默认 `0x40000000`；显式置空是错误 |
-| 构建期校验 | `mk/profiles/aarch64-clang.mk:39-42` | 十进制/`0x` 十六进制整数、2 MiB 对齐、M0 范围 `[0,0x80000000)`、与设备窗口 D 不相交、留得下 ≥20 MiB 早期 arena；非法即**构建期报错**，不掩码纠正、不回落默认 |
-| 单一常量源 | `kernel/include/arch/aarch64/boot_layout.h:25-44` | 裸预处理常量（无 C 类型/无 `ULL`），内核 C、预处理汇编、预处理链接脚本三处展开一致；其余区间全部由 BASE 派生 |
+| 唯一可配置输入 | `AARCH64_BOOT_BLOCK_BASE`（`mk/profiles/aarch64-clang.mk:22-28`） | QEMU virt 与 RPi5 默认 `0x40000000`，Dragon Q8B 默认 `0xA0000000`；显式置空是错误 |
+| 构建期校验 | `mk/profiles/aarch64-clang.mk:39-42` | 十进制/`0x` 十六进制整数、2 MiB 对齐、QEMU virt 与 RPi5 的 M0 范围 `[0,0x80000000)`，Dragon Q8B 为 `[0x80000000,0xC0000000)`、与设备窗口 D 不相交、留得下 ≥20 MiB 早期 arena；非法即**构建期报错**，不掩码纠正、不回落默认 |
+| 单一常量源 | `shared/include/arch/aarch64/boot_layout.h` | 裸预处理常量（无 C 类型/无 `ULL`），内核 C、预处理汇编、预处理链接脚本三处展开一致；其余区间全部由 BASE 派生 |
 | 链接脚本 | `kernel/arch/aarch64/linker.ld:27,45,51,157-158` → `linker.generated.ld`（`kernel/Makefile:670-689`） | 带 cfg stamp，避免「默认→改址→默认」增量构建漏重编 |
 | 消费方（四处联动） | UEFI loader `boot/uefi/arch/aarch64/{elf.c,boot.c}`；M0 建表 `kernel/arch/aarch64/boot/early_mmu.c`；M1 建表 `kernel/arch/aarch64/memory/runtime_tree.c:93-96`；RAM 保留 `kernel/arch/aarch64/memory/ram_core.c:442-443` | 同一布局驱动四处 |
 
@@ -268,7 +149,7 @@ AArch64 `head.S` 负责 BSP 从固件交接到 `kernel_main`：建立 EL1、栈�
 早期向量与诊断、高半区到低物理符号的地址桥分别在 `boot/secondary_entry.S`、
 `boot/early_vectors.S` 和 `boot/boot_symbols.S`。
 
-**EL3 分支仅 QEMU 支持（2026-11-20 标注）**：`head.S` 的 EL3→EL1 降级分支（`CurrentEL==3`
+**EL3 分支仅 QEMU 支持**：`head.S` 的 EL3→EL1 降级分支（`CurrentEL==3`
 → 盲写 `SCR_EL3`/`SPSR_EL3`/`ELR_EL3` 后 `eret`）**仅服务 QEMU `-M virt,secure=on` 裸 ELF
 `-kernel` 启动**——该场景复位落入 Secure EL3 且 secure world 无其他使用方，盲写安全。真机
 固件（TF-A / UEFI）从不在 EL3 交接内核（先降到 EL2/EL1 再进入），盲写反而会踩掉 secure
@@ -285,47 +166,17 @@ world 依赖位；真机主路径是紧随其后的 EL2/EL1 降级分支（2a）
 **验收**：`make PROFILE=aarch64-clang test-aarch64 MODE=lma-layout`——默认布局 → 改址布局
 → 再回默认的配对启动，外加「默认 loader 搭替代 ELF」的混搭拒绝。
 
-**已知边界**：**真机启动未验证**（只验证改址构建与 QEMU virt）；handoff 窗口仍是固定 128 KiB 固定址申请
-（`boot.c:246-248,460-461`），真机大 DTB 仍有 `EFI_BUFFER_TOO_SMALL` 风险。
+### 早期 MMIO 与固件交接
 
-### 早期 MMIO Device 窗口与控制台 handoff（2026-11-19）
+AArch64 引导器通过 `alloc_handoff_pages()` 为交接数据申请页面。分配范围在 `AARCH64_BOOT_MAP_END` 以内，避开内核启动块。固件提供的 FDT 按实际大小分配页面并复制。
 
-- **handoff ABI**：`boot_context` 追加 flag 门控 `struct BOOT_EARLY_MMIO`（`console_base`/`device_base`/`device_blocks`，v3 追加不 bump version）。UEFI loader `fdt_early.c` 从固件 FDT 推导 PL011 + GICv2 全部 `reg` 对并转为 2 MiB 块覆盖（上限 1024 块）。
-- **内核侧消费**：`head.S` 停靠 handoff 并 fail-closed（窗口出 `[0, 2 GiB)` 或撞启动块 → `W!`）；`head.S`/`boot_vectors.S` 的早期打印改读停靠槽（`early_mmio.console_base`，flag 缺失回退 `0x09000000`）；`boot/early_mmu.c` 按窗口参数填 Device 块；`device_window.c` 提供运行时窗口供 `early_arena.c` preflight、`runtime_tree.c` 与 PT/M0 selftest 消费（`boot_layout.h` 常量仅作 flag 缺失时的回退）。
-- **已知边界**：早期 identity map `[0, 2 GiB)` 上限不变，窗口/控制台超过 2 GiB 仍需早期映射扩展；单窗口表示不适配远距设备对（loader 不置 flag）。
+`BOOT_CONTEXT_HAS_EARLY_MMIO` 表示 `early_mmio` 有效。引导器提供控制台基址、设备窗口基址和块数。内核早期映射使用这些信息访问设备。QEMU virt 与 RPi5 的早期恒等映射上限为 2 GiB，Dragon Q8B 为 3 GiB。
 
-### DTB 地址层解绑
+### DTB 设备地址
 
-DTB 解析器此前实为「QEMU virt 形状校验器」——解析出的基址先和 QEMU 常量对账、相等才通过。
-现在改成解析出就用：
-
-- **PL011 MMIO 基址（4/4 已清零）**：运行期消费 `dtb_pl011_base()`
-  （`kernel/arch/aarch64/platform/pl011.c:30-36`，DTB 尚不可用时回退
-  `PL011_EARLY_FALLBACK_PA`）；解析器接受任意基址（`dtb_parse.c:144-158`）；
-  **UEFI loader 侧已完全不含 PL011 硬编码**，改优先走 EFI Serial IO Protocol
-  （`boot/uefi/arch/aarch64/boot.c:52-69,93-118`）；`head.S`/`boot_vectors.S`
-  的 MMU 前 fault 打印已于 2026-11-19 改读 `early_mmio.console_base` 停靠槽。
-- **PL011 波特率**：改由 DTB `clock-frequency` / `clocks` 推导
-  （`pl011_calc_divisors()` `pl011.c:63-77`，调用点 `pl011.c:93`，DTB 侧
-  `dtb_parse.c:111-119,159-171`）。**DTB 无时钟时回退 16 MHz**；残留的 IBRD=8/FBRD=44
-  仅作除数越界兜底。
-- **GIC 基址**：不再要求 GICD/GICC 必须等于 0x08000000/0x08010000（只拒 `base==0`），
-  compatible 白名单补 `arm,gic-400`（`dtb_parse.c:133-143`）；运行期 `gic_init` 消费
-  `dtb_gicd_base()` / `dtb_gicc_base()`。
-
-**已知边界**：PL011 interrupts 形状校验仍要求恰 3 cell + LEVEL_HIGH
-（`dtb_parse.c:152-155`）；**GICv3（`arm,gic-v3`）支持已落地**（2026-12-12，由 Q8B 真机 `intids=992` 取证，见 [`driver/bringup-guide.md`](driver/bringup-guide.md)）。
-
-### 顺带更正
-
-2026-11-17 审计稿把「无 RNDR 接线」写进了路线图的平台能力上限段——**该说法是错的**：
-RNDR/RNDRRS 早在 2026-09-25 已接线（`kernel/arch/aarch64/cpu/random.c:30-60,110-122`，
-经 `ID_AA64ISAR0_EL1.RNDR` 探测，输出 STRONG/WEAK/NONE）。路线图已更正；
-`boot/uefi/arch/aarch64/boot.c:467-471` 的同款陈旧注释仍留在代码里。
-
-闭环记录见 `docs/changelog.md` 2026-11-18 各条目；设计依据见
-[spec](superpowers/specs/2026-11-17-aarch64-kernel-lma-design.md) 与
-[plan](superpowers/plans/2026-11-17-aarch64-kernel-lma.md)。
+- PL011 基址来自 `dtb_pl011_base()`，波特率由 DTB 时钟属性推导。缺少时钟信息时使用 16 MHz。
+- GIC 控制器基址由 DTB 解析器提供。GICv2 和 GICv3 的平台配置见[硬件接入指南](driver/bringup-guide.md)。
+- Dragon Q8B 使用 ACPI 表描述平台资源，串口基址来自 SPCR。
 
 ## AArch64 SError 与 GICv2 Phase 2（2026-11-21）
 
@@ -360,12 +211,6 @@ BOOT-4 把「同一启动阶段内的子系统先后顺序」从链接顺序的�
 
 ---
 
-## 设计依据
-
-- 详细 spec：`docs/superpowers/specs/2026-09-09-pmm-arch-neutral-design.md`（13 轮 subagent review 通过）
-- 实施 plan：`docs/superpowers/plans/2026-09-09-pmm-arch-neutral.md`（3 轮 subagent review + 16 task + final fix）
-- v25 arch-cleanup 系列 10 commits `67132e2..3ab4ef1`：roadmap v24 doc；bootinfo(arch) E820 → `bootinfo_x86.h`；arch(neutral) `arch/regs.h` pt_regs_t facade + `rwlock_relax()` 走 `arch_cpu_pause()`；intr(arch) `arch_irq` hooks 拆分；rtc(arch) core + per-arch impl 拆分；mm(arch) PGD/PUD/PMD/PTE 层级统一 + bit-constant rename；arch(subsys) `SUBSYS_INITCALL()` + `.subsys_init` section；arch(sched) `arch_kernel_thread_entry`；build(uefi) digest + staged copy 排除 `*.o/*.a/*.lib`；merge
-- x86_64 启动细节：见 `docs/architecture.md` + `docs/boot/boot.md`
 ## aarch64 AP 协作调度 P2
 
 AP沿用已录用CPU的单向task-stack交接。`arch_sched_notify_remote()`在
@@ -403,7 +248,7 @@ CNTP配置在启动期**冻结**并由BSP一次性发表（`aarch64_timer_publis
 且落在`1..INT32_MAX`，PPI落在16..31，AP频率与BSP不一致必须失败；arm失败后
 清CTL的ENABLE位。
 
-中断路径保持EL1协作式：tick handler与IRQ返回路径都**不得**调用`schedule()`，
+EL1 的 tick handler 只做记账和调度请求。返回 EL0 时由用户态返回路径检查 `need_resched` 并按需调度。EL1 协作式路径中，tick handler
 只发布记账并（仅BSP）置`need_resched`。BSP每个有效tick（含idle tick）
 release-store `need_resched=1`，以便空runqueue也经由普通协作入口走到blocker
 扫描；AP的idle tick不无条件请求调度，只有本核繁忙任务越过deadline时才置位。
@@ -420,7 +265,7 @@ yield/deadline/global窗口在目标核的pinned worker上测量，remote窗口�
 都成为一次真实SGI4的目标。详见
 [验证报告](superpowers/reports/2026-11-06-aarch64-percpu-tick-accounting-validation.md)。
 
-仍为EL1协作式：**没有IRQ返回抢占**，没有迁移，没有EL0或用户MM。
+上述 `sched-tick` 夹具验证 EL1 协作调度。用户态迁移与 IRQ 返回抢占见 [AArch64 用户态](#aarch64-用户态)。
 
 ## 启动失败与诊断日志契约 (BOOT-3)
 
@@ -436,5 +281,3 @@ x86_64 与 aarch64 共用一套无锁致命异常栈回溯与符号解析框架�
 - **受保护帧读取与单段回溯**：`kernel/core/trace.c::trace_exception()` 经 `arch_early_puts()` / `arch_early_putc()` 直接向早期串口输出。`TRACE_FULL` 模式在当前活跃栈边界内最多展开 4 帧（`frame[i] pc=... -> sym+0x...`，最终以 `End Kernel Stack Backtrace` 收尾），每一步均校验栈边界、16 字节对齐及单调递增，并通过 `arch_unwind_read_frame()` 执行两字受保护读取；若读取缺页，页故障入口在读取故障地址后优先调用架构修复例程，安全跳过坏帧并终止回溯。`TRACE_PC_ONLY` 模式仅解析异常 PC 符号并输出结束标记。
 - **架构接入**：x86_64 在 `kernel/arch/x86_64/intr/unwind_read.S` 与 `unwind.c` 中实现修复表与 `IA32_GS_BASE` / `TSS64_Table` / `init_tss` 栈边界解析，接入 `x86_fatal_exception()` 与 `x86_fatal_page_fault()`；aarch64 在 `kernel/arch/aarch64/intr/unwind_read.S` 与 `unwind.c` 中实现修复表与 `aarch64_unwind_publish_task_stack()` 任务栈边界发布，接入 `aarch64_el1_sync_fatal()`（`TRACE_FULL`）与 `aarch64_serror_fatal()`（`TRACE_PC_ONLY`）。
 - **已知限制**：回溯严格限定为**单段**内核栈（不跨 IRQ/IST 栈切换回溯被中断的任务栈，也不展开用户态栈帧）；最多输出 4 帧；内核编译统一启用 `-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer`，但手写汇编或异常破坏 FP 时会在首个坏帧安全截断；AArch64 SError 入口统一使用 `TRACE_PC_ONLY`。
-
-

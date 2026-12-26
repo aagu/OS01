@@ -208,13 +208,13 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 
 ## 6. 消费者
 
-libc 的真实消费者都在本仓库里，且**必须走真实库能力**：
+libc 的主要使用方包括桌面、BusyBox 和内核的 `libk.a`。
 
 - **桌面**（`user/desktop/`）：时钟/日期/Files 视图分别用 `localtime`/`strftime` 与
   `opendir`/`scandir`（Files 打开失败时**保留旧视图**，依赖 `fdopendir` 失败不关 fd 的
   语义）。
-- **BusyBox**（`thirdpart/busybox-1.36.1/`）：子模块**未被改写**；`HAVE_GETLINE` 由 BusyBox
-  自己的配置决定，libc 侧的 `getline` 是真实现（不再需要 fallback）。
+- **BusyBox** 由 [os01-packages](https://github.com/aagu/os01-packages) 提供配方。`HAVE_GETLINE` 由 BusyBox
+  自己的配置决定，libc 侧的 `getline` 是真实现。
 - **内核侧 `libk.a`**：x86_64 与 aarch64 现共用**同一套架构中立的 freestanding 内核子集**
   （`ctype`/`errno`/`list`/`rbtree`/`string`/`malloc`/`calloc`/`reallocarray`/`strtol`/`sprintf`/`vsnprintf`/`vsprintf` 等），
   不包含用户态 syscall 包装与浮点对象，审计脚本使用统一的 `LIBK_SUPPORTED` 基线。

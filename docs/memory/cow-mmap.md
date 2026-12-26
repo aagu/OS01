@@ -50,56 +50,11 @@ Bit 10 is an x86‑64 **ignored bit** (hardware never interprets it).  A COW pag
 has `R/W=0`, `PAGE_COW=1`: writes trap to `#PF`, and the fault handler checks
 `PAGE_COW` to distinguish COW from a plain read‑only fault.
 
-### Fork: `fork_mm_copy()` in `kernel/sched/task.c:1075`
+### x86_64 fork and write faults
 
-Called from `do_fork()`.  Creates child page tables and populates them:
+[The shared fork path](../../kernel/sched/fork.c) calls `arch_fork_clone()`. The [x86_64 backend](../../kernel/arch/x86_64/sched/fork.c) uses `x86_fork_clone_mm()` to prepare the child page tables and copy the VMA list. Writable private pages become read-only COW mappings. The backend tracks reference changes and restores the parent mappings if publication fails.
 
-1. **Copy kernel half:** entries 256–511 of the child PML4 are `memcpy`'d from
-   `init_mm.pml4` (shared kernel mapping).
-2. **Walk user PML4 (entries 0–255):** for each present entry, allocate a child
-   PDPT → for each present PDPT entry, allocate a child PD (page directory).
-3. **For each PD entry (PML2E):**
-
-   | PTE type | Action |
-   |----------|--------|
-   | **2MB huge page** (`PAGE_PS` set) | Eager copy: allocate a fresh 2MB page, `rep movsb` the content.  No COW for huge pages in V1. |
-   | **4KB PTE table** (no `PAGE_PS`) | Allocate a child PTE table, then iterate 512 entries: |
-   | &nbsp;&nbsp; `PAGE_COW` already set | **Fork‑of‑fork:** `page_cow_get`, child PTE = parent PTE. |
-   | &nbsp;&nbsp; Writable (`PAGE_R_W`) | **COW install:** clear `R/W`, set `PAGE_COW` on **parent** PTE; `page_cow_get` ×2 (one for parent, one for child); child PTE = parent PTE. |
-   | &nbsp;&nbsp; Read‑only (no `PAGE_R_W`) | **Share directly:** child PTE = parent PTE, no COW tracking. |
-
-4. **Deep‑copy VMA list** via `fork_vma_copy()` (`arch/x86_64/memory/vma.c`).
-5. **TLB flush** — parent's in‑memory PTEs were modified, a local flush is
-   sufficient since only the current CPU runs the parent.
-
-### COW fault resolution: `do_page_fault()` in `kernel/arch/x86_64/intr/trap.c:400`
-
-When a user‑mode write hits a COW page (`#PF` with error code `0x03` = present +
-write), the handler at `trap.c:449` checks `PAGE_COW`:
-
-```c
-if (pte && (*pte & PAGE_COW)) {
-    uint64_t old_phys = *pte & PAGE_4K_MASK;
-    if (page_cow_refs(old_phys) > 1) {
-        // Multiple sharers: allocate new page, copy content, decrement count
-        uint64_t new_phys = alloc_4k_page();
-        memcpy(Phy_To_Virt(new_phys), Phy_To_Virt(old_phys), PAGE_4K_SIZE);
-        *pte = x86_pte_4k_make(new_phys, x86_vma_pte_flags(vma->vm_flags));
-        page_cow_put(old_phys);
-    } else {
-        // Last sharer: promote in-place
-        page_cow_put(old_phys);
-        *pte = x86_pte_4k_make(old_phys, x86_vma_pte_flags(vma->vm_flags));
-    }
-    flush_tlb();
-}
-```
-
-- **`cow_count > 1`:** allocate a private 4KB page, copy old content, install
-  the new page with full R/W permissions, decrement the old page's refcount.
-- **`cow_count == 1`:** (this task is the sole remaining COW referencer)
-  promote the existing page in‑place — set `R/W`, clear `PAGE_COW`, refcount→0.
-  No allocation or copy needed.
+The x86_64 page fault entry is `do_page_fault()` in [trap.c](../../kernel/arch/x86_64/intr/trap.c). A write fault on a COW mapping can reuse an exclusively owned page or copy a shared page. The [shared COW implementation](../../kernel/memory/user_vm_cow.c) handles the ownership transition. The VMA determines the permissions of the resulting mapping.
 
 ### x86 COW-aware leaf teardown (`kernel/arch/x86_64/memory/vmm.c`)
 
@@ -223,30 +178,13 @@ case SYS_munmap:    regs->rax = do_munmap(addr, length);
 
 ## fork flow
 
-```
-do_fork()
-  ├─ dup_task_struct()       — clone task_t, allocate stack
-  ├─ fork_mm_copy()          — COW page table + VMA copy
-  │   ├─ vmm_alloc_map()     — allocate child PML4
-  │   ├─ walk parent PML4
-  │   │   ├─ 2MB huge page   → eager copy (rep movsb)
-  │   │   └─ 4KB PTE table   → iterate 512 PTEs, COW on writable
-  │   ├─ fork_vma_copy()     — deep‑copy VMA list
-  │   ├─ flush_tlb()         — parent's PTEs modified
-  │   └─ child's cr3_out
-  ├─ copy files / sighand
-  ├─ set child state RUNNING
-  └─ return child pid
+```text
+sys_native_fork → sched_fork → arch_fork_clone
+    → prepare child address space → publish child task
+    → commit on success or roll back on failure
 ```
 
-### TLB flush after fork
-
-`fork_mm_copy` modifies the **parent's** PTEs in‑memory (clears `R/W`, sets
-`PAGE_COW`).  Only the current CPU runs the parent, so a local `flush_tlb()`
-is sufficient.  Without this flush, the parent's TLB still holds stale
-writable entries, which would bypass COW protection.
-
----
+On x86_64, changes to writable parent PTEs require TLB invalidation so that subsequent writes observe COW protection. See the [scheduler](../sched/scheduler.md) for the task publication sequence.
 
 ## User Address Space & Heap Isolation (2026-10-02)
 
@@ -361,7 +299,7 @@ fork 私有页。后续五项（磁盘回写 `msync`/`fsync`/`sync`/拆卸落盘
 验收范围是**单核 BSP 自测启动**（`AARCH64_EL0_TEST=1`，`SMP=1`）。未覆盖：VFS `/bin/init`、
 文件映射、`MAP_FIXED`、共享映射、设备映射、SMP 用户调度、IRQ 返回抢占。
 **waitpid / exec / 信号三块已于 2026-11-14 闭环（M4.12 ~ M4.14）**，不再是未覆盖项；后续跨进程 inode 级 `MAP_SHARED` 也已于 2026-11-22 闭环。
-现状叙述见 [arch.md](../arch.md#aarch64-用户态现状m42026-11-11--2026-11-18-闭环)。
+现状叙述见 [arch.md](../arch.md#aarch64-用户态)。
 
 ---
 
@@ -451,7 +389,7 @@ On x86_64 user address spaces (`spawn_user_task()` and `sys_exec()`), `mm->mmap_
 
 - **Window & entropy width (`kernel/include/arch/x86_64/user_layout.h`)**: 28-bit page-granular window `[X86_USER_MMAP_RND_BASE, X86_USER_MMAP_RND_END)` = `[0x0000400000000000, 0x0000410000000000)` (64 TiB..65 TiB, 1 TiB span, `2^28` 4 KiB slots).
 - **STRONG-only fail-closed**: `x86_aslr_init_mmap_base()` calls `kernel_random_get_strong()` independently of `AT_RANDOM` and wipes the 32-byte stack buffer on both success and failure paths. When STRONG entropy is unavailable, it preserves `mm->mmap_base` and returns `-EAGAIN` (no silent fallback to `0x40000000` or WEAK entropy).
-- **`fork()` inheritance**: `mm_alloc()` keeps the deterministic `0x40000000` default for dual-arch parity; `fork_mm_copy()` inherits `parent_mm->mmap_base` without consuming entropy.
+- **`fork()` inheritance**: `mm_alloc()` keeps the deterministic `0x40000000` default for dual-arch parity; `x86_fork_clone_mm()` inherits `parent_mm->mmap_base` without consuming entropy.
 
 ## x86_64 PIE ASLR (ASLR-B)
 
@@ -487,7 +425,7 @@ On x86_64 user address spaces (`spawn_user_task()` and `sys_exec()`), `mm->mmap_
 | `kernel/arch/x86_64/fs/elf.c` | 4KB per-page ELF image loader (`ET_EXEC` + `ET_DYN` PIE) and `elf_layout_validate` (x86-only) |
 | `kernel/fs/elf_pie.c` | Shared `elf_pie_validate()`: `PT_LOAD` geometry, `PT_DYNAMIC` allowlist, relocation-record and SYMTAB/HASH rules |
 | `kernel/arch/x86_64/fs/elf_pie.c` | `x86_elf_pie_prepare`, `x86_elf_pie_dispose`: x86_64 policy, VFS reader, RELA chunk retention |
-| `kernel/sched/task.c` | `fork_mm_copy` (page table walk + COW install), `do_fork`, staged spawn/exec image lifecycle |
+| `kernel/arch/x86_64/sched/fork.c` | `x86_fork_clone_mm` and `arch_fork_clone` |
 | `kernel/arch/x86_64/intr/trap.c` | `do_page_fault` COW resolution and heap guard, `do_system_call` dispatch for `SYS_mmap/mprotect/munmap/brk` |
 | `kernel/include/arch/x86_64/pte.h` | `PAGE_COW`, `PAGE_PROTNONE`, x86 PTE 描述符位 |
 | `kernel/include/memory/vma.h` | 公共 `vma_t`、`VMA_*` 逻辑标志、`MAP_`/`PROT_*` 常量（无操作声明） |

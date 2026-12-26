@@ -1,0 +1,715 @@
+# GUI 与图形子系统
+
+> 本文档归集图形/终端/游戏相关工作的实施总结与后续计划。
+> 范围：fb 像素渲染、VT100 终端、alt-screen 协议、Tetris 游戏（已完成），P3 GUI「2D 图形 API」闭环（2026-09-30），以及后续路线图。
+> **注意**：GUI-4（2026-12-13）已一次性移除 LVGL 依赖（submodule + `config/lv_conf.h`），`libgui` 改为原生 C11 引擎。下文 GUI-2 / GUI-3 章节保留了当时基于 LVGL 的实现叙述；**现行**实现与缺口见 [P3 GUI 后续](#p3-gui-后续规划中) 与 `libgui/` 源码。
+
+---
+
+## 2D 图形 API（libgfx + /dev/gfx0，2026-09-30 闭环）
+
+> 状态：**已完成**。提交 `f81f092`（per-file ioctl lifecycle）、`fa062aa`（bounded present 设备）、`1d74245`（libgfx 客户端生命周期）、`93a870b`（clipped 2D primitives）、`b555be9`（QEMU ring-3 E2E suite）、`feat(gfx): migrate Tetris and document API`（Task 6，Tetris 迁移 + 文档）。
+
+### 目标
+
+在用户态提供 `libgfx.a` 静态库，封装点 / 线 / 矩形 / 填充矩形 / 位图 blit；内核提供 `/dev/gfx0`，把用户像素缓冲按受控矩形拷贝到帧缓冲——应用不直接 mmap fb（避免暴露同页区外像素），由内核保证每个 handle 只能写到自己的视图矩形。
+
+**Tetris 是首个用户**：从 `/dev/fb` mmap 改为 `gfx_open(0,0,w,h)`，分配私有像素缓冲 + 受限 present。
+
+### 架构决策（已确认）
+
+| # | 决策 | 选择 | 理由 |
+|---|------|------|------|
+| 1 | 公开 ABI 位置 | `kernel/include/uapi/gfx.h` 唯一一份 | libgfx 与 kernel build 同一头；无副本分歧 |
+| 2 | 部署 | x86_64 上的 `libgfx.a` + `/dev/gfx0`；aarch64 暂无 fb 驱动，本阶段不出 | 隔离 aarch64 风险 |
+| 3 | 绘制时机 | 用户私有缓冲绘制；`GFX_PRESENT` 才交给内核 | 页表按 4 KiB 授权，直接 mmap 任意 fb 矩形会暴露同页区外像素 |
+| 4 | 坐标 | 创建视图用全屏坐标 `(x,y,w,h)`；primitive / clip / buffer 索引用视图局部坐标，左上为 `(0,0)` | 与 fb 设备坐标系解耦，窗口语义预留 |
+| 5 | 格式 | 仅现有 32 bpp `GFX_FORMAT_RGB32=0`；行跨度 `w*4` 字节 | host-endian RGB32，与现有 fb 一致 |
+| 6 | 呈现 | 每视图逐行拷贝 `w*h` 像素到 fb 对应矩形；不接受 partial present | QEMU stdvga 同步返回；不实现 vsync / page-flip / 硬件双缓冲 |
+| 7 | 隔离 | 每视图只允许写到内核保存的矩形；本阶段任何进程仍可打开 `/dev/fb` 或创建重叠视图 | 不提供跨进程图形权限隔离（spec §2 明示） |
+| 8 | 视图表 | 16 项全局表（`g_gfx_table`），spinlock 保护分配/释放；`dup`/`fork` 共享 `file_t` 引用计数 | 简单；超出需动态扩表 |
+| 9 | 用户堆上限 | `USER_PAGE_SIZE` 从 2 MiB 升到 16 MiB（注：2026-10-02/04 进一步更名为 `USER_ENVELOPE_SIZE` 并扩至 512 MiB；像素缓冲分配已迁至匿名 mmap） | 1440×900 RGB32 = 5.18 MiB 像素缓冲超过旧上限 |
+| 10 | heap VMA | `spawn_user_task` / `sys_exec` 初始插入 heap VMA（注：2026-10-02 用户堆与 ELF 隔离落地后，改由 `mm_init_user_heap` 插入零长度 `VM_HEAP`，由 `mm_set_brk` 动态管理已提交 4KB 页） | 之前没有 heap VMA，brk 扩展遇到页缺失直接 SIGSEGV |
+| 11 | 用户栈位置 | `USER_STACK_BASE = 0x1400000`（受 `mm_user_range_protected` 保护） | 紧贴 heap 上限之上；stack guard 隐含在 `end_brk ≤ 0x13FF000` 与 stack base 之间 |
+| 12 | Tetris 输入 | `/dev/keyboard` 原始扫描码（沿用） | tty TCSETS 是 no-op，raw 模式改造不值 |
+| 13 | Tetris 渲染 | libgfx 全屏视图 `gfx_open(0,0,w,h)` + `gfx_fill_rect` + 每视觉事件一次 `gfx_present`（不按 cell 多次 present） | 与 spec §6 / plan §6 Task 6 契约一致；闪屏时只 present 一次 |
+| 14 | FBIOSURRENDER 保留 | Tetris 在 `gfx_open` 之前 issue | 与迁移前一致；保持 kernel console 不踩像素 |
+
+### 公有 ABI（`libgfx/gfx.h`）
+
+```c
+/* 视图创建 / 销毁 */
+gfx_handle_t *gfx_open(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+void          gfx_close(gfx_handle_t *h);
+
+/* 信息 / 裁剪（库本地，不走 ioctl） */
+gfx_info_t    gfx_get_info(const gfx_handle_t *h);    /* 快照；不会失败 */
+int           gfx_set_clip(gfx_handle_t *h, int32_t x, int32_t y,
+                            uint32_t w, uint32_t h_);
+
+/* 呈现（每逻辑帧一次 ioctl） */
+int gfx_present(gfx_handle_t *h);                       /* 0 成功；-1 + errno */
+/* 损伤区域批量 present（2026-11-19 spec）：一次 ioctl 提交 ≤64 个
+ * view-local 矩形；completed_out 失败时收内核报告的 k（已完成矩形数，
+ * 写回未落地折算 0），可传 NULL。rects 越界/计数 0 或 >64 →
+ * -1/EINVAL 不发 ioctl；批内任一矩形非法由内核整批拒绝（零 fb 写入）。
+ * 全 view 矩形不路由 gfx_present（与 gfx_present_rect 不同）。 */
+int gfx_present_rects(gfx_handle_t *h, const gfx_rect_t *rects,
+                      uint32_t count, uint32_t *completed_out);
+
+/* primitive（static inline 转发到 libgfx.a 内部函数；不暴露像素指针） */
+void gfx_pixel       (gfx_handle_t *h, int32_t x, int32_t y, uint32_t color);
+void gfx_hline       (gfx_handle_t *h, int32_t x, int32_t y, uint32_t w, uint32_t color);
+void gfx_vline       (gfx_handle_t *h, int32_t x, int32_t y, uint32_t h_, uint32_t color);
+void gfx_rect        (gfx_handle_t *h, int32_t x, int32_t y, uint32_t w, uint32_t h_, uint32_t color);
+void gfx_fill_rect   (gfx_handle_t *h, int32_t x, int32_t y, uint32_t w, uint32_t h_, uint32_t color);
+
+/* Bresenham + sprite blit（库函数，签名见 `libgfx/gfx.h`） */
+void gfx_line            (gfx_handle_t *h, int32_t x0, int32_t y0,
+                         int32_t x1, int32_t y1, uint32_t color);
+void gfx_sprite_blit     (gfx_handle_t *h, int32_t dx, int32_t dy,
+                         const uint32_t *src, uint32_t src_stride,
+                         uint32_t src_w, uint32_t src_h,
+                         bool use_color_key, uint32_t color_key);
+void gfx_sprite_blit_mask(gfx_handle_t *h, int32_t dx, int32_t dy,
+                         const uint32_t *src, uint32_t src_stride,
+                         const uint8_t *mask, uint32_t mask_stride,
+                         uint32_t src_w, uint32_t src_h);
+```
+
+**错误约定**：
+
+| 情况 | 结果 |
+|------|------|
+| `/dev/gfx0` 不存在 | `gfx_open` 返回 NULL，`errno=ENODEV` |
+| 零尺寸 / 越界 / 尺寸溢出 | `gfx_open` 返回 NULL，`errno=EINVAL` |
+| 16 视图已满 | `gfx_open` 返回 NULL，`errno=EMFILE` |
+| `mmap`/heap 失败 | `gfx_open` 返回 NULL，`errno=ENOMEM` |
+| ioctl 失败（如 invalid pointer） | `gfx_present` 返回 -1，`errno=EFAULT` |
+| NULL handle | `gfx_get_info` 返回全零 + `errno=EINVAL`；`gfx_present` / `gfx_set_clip` 返回 -1 + `errno=EINVAL`，不触发 ioctl |
+
+### UAPI（`kernel/include/uapi/gfx.h`，由 sysroot `usr/include/uapi/gfx.h` 发布）
+
+```c
+#define GFX_FORMAT_RGB32 0u
+#define GFX_CREATE_VIEW  0x4701
+#define GFX_GET_INFO     0x4702
+#define GFX_PRESENT      0x4703
+#define GFX_PRESENT_RECT 0x4709   /* 单矩形（terminal partial-present spec） */
+#define GFX_PRESENT_RECTS 0x470D  /* 批量矩形，≤64（2026-11-19 spec §4） */
+
+typedef struct { uint32_t x, y, w, h; } gfx_view_desc_t;     /* 16 B，全字段定宽 */
+typedef struct { uint32_t width, height, stride, format; } gfx_info_t;
+typedef struct { uint64_t pixels; uint32_t stride; uint32_t reserved; } gfx_present_req_t;
+typedef struct { uint32_t x, y, w, h; } gfx_rect_t;          /* 16 B */
+typedef struct {            /* 32 B；completed_rects 入 0 / 出 k */
+    uint64_t pixels; uint32_t stride; uint32_t reserved;
+    uint64_t rects; uint32_t count; uint32_t completed_rects;
+} gfx_present_rects_req_t;
+```
+
+### `/dev/gfx0` 实现（`kernel/driver/gfx.c`）
+
+- `gfx_init()`：`x86_64_boot_device_nodes()` 在 devfs_init 之后注册 `/dev/gfx0`（不早于 devfs）
+- `gfx_ops.open`：分配未配置视图（不占视图表），返回 `file_t` + `dev_private = gfx_view_t`
+- `gfx_ops.ioctl_file` 处理视图与 present 族 ioctl，校验参数后：
+  - `GFX_CREATE_VIEW`：在视图表分配一个槽，写入矩形；减法形式溢出检查 `x <= fb_w && w <= fb_w - x`
+  - `GFX_GET_INFO`：返回视图的 `gfx_info_t`（width/height/stride/format）
+  - `GFX_PRESENT`：快照视图矩形（持锁）→ 释放锁 → 逐行 `syscall_check_user_range` + `copy_from_user_ft` → `fb_write_row`；中途中断返回 `-EFAULT`，前面行可能已更新
+- `gfx_ops.release_file`：从视图表清槽，释放视图结构
+- **无 mmap 回调**：用户像素缓冲始终由用户提供，不通过 mmap
+
+### 限制（spec §2 / §4 明示）
+
+- **没有 owner / 委托 / compositor**：任何进程可打开 `/dev/gfx0`，任何进程可继续打开 `/dev/fb`，视图矩形重叠时由 present 顺序覆盖；不提供跨进程权限隔离
+- **无 vsync / page-flip**：present 同步返回，QEMU stdvga 行为；真实硬件需自实现刷新策略
+- **无 alpha blend**：仅 RGB32 host-endian
+- **无多 fb 格式**：仅 `format=0` (32 bpp)；行跨度固定为 `width*4`
+- **视图表大小固定 16**：超出需动态扩表（本阶段不做）
+
+### 损伤区域与批量 present（2026-11-19 闭环）
+
+roadmap P3「脏矩形与批量提交」交付（spec：`docs/superpowers/specs/2026-11-19-gfx-damage-batch-present-design.md`）：
+
+- **`GFX_PRESENT_RECTS=0x470D`**：一次 ioctl 携带 ≤`GFX_PRESENT_RECTS_MAX`=64 个 view-local 矩形（`gfx_rect_t` 数组用户指针 + `count`），逐矩形减法式校验；任一矩形非法（或 `count==0`/`>MAX`/`reserved!=0`/`completed_rects!=0` 入向非零/rects 数组不可读）→ 整批拒绝、**零 framebuffer 写入**。批内矩形按数组顺序执行、允许重叠（后者覆盖）。单租约、单 setjmp、整批共用一个 `max_w*4` bounce。`completed_rects` IN/OUT：入 0，成功写回 `count`，失败写回失败点前完整写成的矩形数 k（best-effort，写回 fault 不改变返回值）。`gfx_present_stats` 追加 `batch=/batch_avg_ns=` 字段。
+- **一次逻辑刷新最多一次提交**：terminal `display_submit` 列表路径从「每矩形一次 `GFX_PRESENT_RECT`」（≤64 次 ioctl）改为一次批量 ioctl（NULL hook 保留旧逐矩形路径做注入测试兼容）；原生 `libgui` 后端在渲染 flush 点累积本次刷新的 flush area（容量 64，满则 overflow → 整帧回退），present 点一次批量替代原整视图 present（`libgui/src/platform.c:682` 的 `gfx_present_rects()`）。静态界面两侧均为零提交。
+- **复制评估（只评估不实现）**：present 路径每行两次拷贝（user→bounce memcpy + bounce→fb 宽写）。去掉 bounce、user 直写 fb 被否决：模糊 uaccess/fb 层边界、绕过 `fb_write_row_leased` 目的端校验，而收益上限小（bounce 源为 WB 内存，历史实测 fb 宽写 ≈33 ns/pixel 主导；`GFX_TEST_PRESENT_AB` 的 `copy_ns/fb_ns` 可实测占比）。批量路径已把 bounce 从每矩形一个降为整批一个。进一步降复制的正确方向是 page flip/双缓冲（另列 roadmap）。
+- **验收**：hosttests（kernel 48 例含批中 fault/整批拒绝零写入/`completed_rects` 协议；libgfx 31；terminal 598；gui 15）+ QEMU 像素级（`fb_pixel_test` FRAME_BATCH 两矩形一次 ioctl，`fb_pixel_verify.py` 逐像素比对 1440×900 三步全 0 mismatch）+ `SUITE=gfx`/`terminal-present` 门禁不回归。
+
+### Tetris 迁移要点（plan §6 Task 6）
+
+1. `user/tetris.c`：用 `libgfx` 替换 `/dev/fb` mmap
+2. `gfx_open(0, 0, fb_info.width, fb_info.height)` 创建全屏视图（`USER_PAGE_SIZE=16 MiB` 后 5.18 MiB 缓冲能放进用户堆）
+3. `gfx_fill_rect` 替代 `draw_cell` / `draw_rect`（局部坐标，从视图 (0,0) 起算）
+4. 保留脏矩形 diff + clear-line flash 行为；present 一次每视觉事件（视觉更新后 / flash 后 / pause 前），不按 cell 多次 present
+5. 每个 exit path 调 `gfx_close`
+6. `FBIOSURRENDER` 仍在 `gfx_open` 之前 issue（保留与迁移前行为一致）
+
+### 验证（task-6-report.md）
+
+- `make test-host`：35/35 suites PASS
+- `make test-qemu SUITE=phase-0`：PASS
+- `make test-qemu SUITE=gfx`：`[GFX TEST] PASS`
+- `make OS01_SYSTEST=1 test-qemu SUITE=systest`：287/287 PASS
+- 手动 QEMU（`.superpowers/sdd/2026-09-30-2d-graphics-api/manual_tetris_test.py`）：screendump 验证 bg 黑、边框灰、I-piece 青色（`0x00FFFF`）；terminal 退出后 alt-screen 恢复，shell prompt 重新出现
+
+### 构建/测试入口
+
+```bash
+make lib                                    # 仅 libgfx.a
+make user                                  # 链 libgfx 的 user 程序（tetris / test_gfx）
+make PROFILE=x86_64-clang image             # 镜像含 libgfx.a + tetris + test_gfx
+make PROFILE=x86_64-clang test-host        # hosttest（gfx device / client / primitives / lifecycle）
+make PROFILE=x86_64-clang test-qemu SUITE=gfx   # ring-3 QEMU 验证
+make PROFILE=x86_64-clang test-qemu SUITE=systest # syscall suite
+```
+
+---
+
+## Tetris 游戏实施总结（已完成，2026-08-16，Task 6 迁移到 libgfx）
+
+> 状态：**已完成**。原始提交 `79f1179`（framebuffer + alt-screen 协议）、`d8e5c05`（UX：慢速重力 + 种子 RNG + 消行闪烁）、`ae0cc04`（消行白残留修复）。Task 6（2026-09-30）迁移到 libgfx，提交 `feat(gfx): migrate Tetris and document API`，渲染路径改为 `/dev/gfx0` + `libgfx.a`，游戏逻辑（`user/tetris/tetris_logic.c`）零变更。QEMU 手工 `exec /bin/tetris` 可玩，退出终端内容恢复。
+
+### 目标
+
+OS01 上可玩的俄罗斯方块：用户态 `user/tetris.c`，**手工启动**（不进 inittab），libgfx 像素渲染 + `/dev/keyboard` 原始扫描码输入，退出后终端内容自动恢复（Linux alt screen 协议）。
+
+**明确不做**：serial 渲染后端（38400 baud 下增量重绘虽可行，但优先级低，已讨论砍掉，收敛范围）。
+
+### 架构决策（已确认）
+
+| # | 决策 | 选择 | 理由 |
+|---|------|------|------|
+| 31 | tetris 输入 | `/dev/keyboard` 原始扫描码（E0 48/4B/4D/50 方向键） | tty TCSETS 是 no-op，raw 模式改造不值；扫描码自解析 E0 前缀 + release 位 |
+| 32 | tetris 渲染 | libgfx `gfx_open` 全屏视图 + `gfx_fill_rect`（Task 6） | Task 6 之前用 fb mmap（被 libgfx 替代）；FBIOSURRENDER 仍保留 |
+| 33 | 终端恢复协议 | Linux alt screen：`\e[?1049h` / `\e[?1049l` | 标准化（vim/less 可复用）；terminal.elf 零轮询零 waitpid |
+| 34 | terminal.elf 双缓冲 | offscreen 主缓冲 + alt 缓冲 | 退出后内容 100% 一致、恢复零重绘成本 |
+| 35 | 游戏生命周期 | 手工 `exec /bin/tetris` | 不进 inittab |
+| 36 | serial 后端 | ❌ 不并入 | 增量 ANSI 虽可行（38400 baud ≈ 38 帧/s 上限），但串口只读单字节无 poll，投入产出比低 |
+
+### 关键现状事实（已核实）
+
+- `/dev/keyboard` ring 存**含 0xE0 前缀的原始 PS/2 流**（release 位 0x80 也入 ring）；`keyboard_devfs_read` **非阻塞**、`keyboard_ops` **无 .poll** → devfs_poll 无回调时默认 always-ready（poll 空转）
+- `devfs_ops` 含 `.poll` 槽位；poll 基建（poll_table/poll_wait/fd_poll）完备
+- `tty_read` 四阶段阻塞协议（drain → 非空返回 → 挂 read_wait 双检 → schedule）是 keyboard 改造的现成范本
+- tty termios **假**：TCGETS 硬编码谎报 `ICANON|ECHO|ISIG`，TCSETS **no-op**；实际 raw 搬运（行编辑靠用户态 busybox ash FEATURE_EDITING）
+- PTY termios **真存储但语义未实现**（pipe 读路径不看 c_lflag）——本次范围外
+- fb_mmap per-VMA、FBIOSURRENDER 非排他；terminal.elf 无离屏缓冲、VT100 无 `?1049h/l`
+- 方向键扫描码（Set 1 + E0）：UP=E0 48、LEFT=E0 4B、RIGHT=E0 4D、DOWN=E0 50
+- `Makefile` 无头文件依赖 → **改 tty_t 结构体必须 `make clean`**（AGENTS.md）
+- Task 6 之后：tetris 通过 `gfx_open(0,0,w,h)` 拿到 5.18 MiB 像素缓冲；`USER_PAGE_SIZE` 升到 16 MiB；`USER_STACK_BASE = 0x1400000`；`spawn_user_task` / `sys_exec` 显式插入 heap VMA 让 brk 扩展不 SIGSEGV
+
+### 分步实现
+
+| Step | Commit 主题 | 文件 | 内容 | 验证 |
+|------|------------|------|------|------|
+| **1** | `feat(driver): keyboard poll support`（~31 行） | `kernel/driver/keyboard.c` + `kernel/core/main.c` | scancode wait queue（spinlock+list）；`keyboard_handler` push ring 后 wake；`keyboard_poll_dev()`：ring 非空→POLLIN，否则 poll_wait；`keyboard_ops.poll` 挂上（main.c 1 行） | `make clean && make`；QEMU 内测试程序 `poll(/dev/keyboard)` 阻塞等键立即返回 |
+| **2** | `fix(tty): make termios honest`（~60 行） | `kernel/include/tty/tty.h` + `kernel/tty/tty.c` | tty_t 加 `struct termios term`；默认 raw（`c_lflag=0, ICRNL, OPOST\|ONLCR, VMIN=1`）；TCGETS 返回真值 / TCSETS 真存储；tty_read 尊重 ICANON（攒行等 `\n`）+ ECHO 回显。**不做**：ISIG/pgrp（TODO）、OPOST 输出转换（无消费者） | `make clean && make`（结构体变更！）；QEMU 回归 terminal/ash；小程序 TCSETS 切换 raw/canonical 验证行为差异 |
+| **3** | `feat(terminal): alt screen double buffer`（~80 行） | `user/terminal/terminal.c` | offscreen 主缓冲 + alt 缓冲；put_glyph 写当前缓冲；CSI 解析器加 `?1049h`（保存+清屏+切 alt）/ `?1049l`（切回主缓冲全量重绘） | 测试程序发 `\e[?1049h` 画图 → `\e[?1049l`，原终端内容完整恢复 |
+| **4** | `feat(applets): tetris game`（~400 行） | `user/tetris.c`（新）+ `Makefile` | 游戏逻辑（7 Tetromino、4 旋转、碰撞、消行、计分、等级加速）；输入解析（E0 前缀 + release 位 → 归一化 K_LEFT/RIGHT/DOWN/UP/ROTATE/DROP）；渲染 fb 像素块 + **20×10 逻辑屏脏矩形 diff**（防闪烁）；主循环 `poll(/dev/keyboard, 500ms 超时=下落 tick)`；`\e[?1049h` 进入 / `\e[?1049l` 退出 | QEMU 手工 `exec /bin/tetris` 可玩 |
+| **4b** | `feat(gfx): migrate Tetris and document API`（Task 6） | `user/tetris.c` + `user/Makefile` | 用 `gfx_open(0,0,w,h)` 替代 `/dev/fb` mmap；`gfx_fill_rect` 替代直接像素写；每视觉事件一次 `gfx_present`；脏矩形 diff / clear-line flash 行为保留 | `make test-host` / `make test-qemu SUITE={phase-0,gfx,systest}` 全 PASS；QEMU 手工 screendump 验证 bg 黑、边框灰、I-piece 青色 |
+| **5** | 集成验证（无代码） | — | 全量 `make clean && make`；启动 → terminal/ash 正常 → 玩 tetris → 退出终端恢复；systest 回归 | QEMU 实跑 |
+
+### 实施顺序与依赖
+
+```
+Step 1 (keyboard poll) ──┐
+                          ├──→ Step 4 (tetris 游戏，依赖 1 的 poll + 3 的 alt screen)
+Step 2 (tty termios)  ──┤    Step 4 内部：游戏逻辑可先于渲染写（无依赖）
+                          │
+Step 3 (terminal 双缓冲) ─┘
+
+Step 4b (libgfx 迁移)  ──→ Step 1..3 全部完成 + 2D 图形 API 6 个 task 闭环
+Step 5 (集成验证) ──→ 所有 Step 完成后
+```
+
+- Step 1/2/3 **互不依赖**，可并行推进；Step 4 依赖 1+3
+- Step 1+2 为**同一批内核修改**，但**两个独立 commit**（主题不同：driver vs tty）
+- Step 4b 依赖 2D 图形 API 的 6 个 task（UAPI + 设备 + 库 + primitive + QEMU 套件 + Tetris 迁移）
+- 每步独立验证，**通了再报进展**（QEMU 实证，非静态分析）
+
+### 风险 / 注意
+
+| 风险 | 缓解 |
+|------|------|
+| tty_t 结构体变更（sizeof 变化） | Step 2 必须 `make clean && make`，旧 .o 会静默崩 |
+| keyboard ring 满丢键（RING 256，连按风险） | 一般够用；游戏输入事件率低；如丢键再加 ring 大小 |
+| poll 唤醒丢失 | 参照 tty_wake_waiters 双检模式 + `this_cpu()->need_resched=1` |
+| 主循环被信号中断 | poll/nanosleep EINTR 处理（`errno==EINTR → continue`） |
+| 脏矩形 diff 复杂度 | V1 每 tick 全量 diff（20×10 数组比较，~200 次 memcmp，开销可忽略） |
+| 像素缓冲超过用户堆上限 | 历史：Task 6 把 `USER_PAGE_SIZE` 升至 16 MiB；现行：`USER_ENVELOPE_SIZE` 扩至 512 MiB，`libgfx` 像素缓冲已切至匿名 `mmap`，与堆完全隔离 |
+
+### 完成后（可选项，不阻塞）
+
+- tty ISIG/pgrp 真实现（Step 2 留的 TODO）→ 内核层 Ctrl-C 信号
+- serial 后端 `tetris -serial`（增量 ANSI，QEMU -nographic 直玩）
+
+---
+
+## P3 GUI 后续（规划中）
+
+> 本节是 roadmap P3 的**技术底账**——现状、缺口与完成条件。roadmap 只保留状态指针。
+> 基座（已完成）：fb ✅、fb mmap ✅、terminal 双缓冲 + alt-screen ✅、键盘扫描码 ✅、PS/2 鼠标 ✅、**libgfx + /dev/gfx0 ✅**、原生 `libgui`（GUI-4）✅、Window Server（GUI-5a/5b/5c）✅、terminal 窗口化（GUI-6）✅
+
+### 功能任务（按依赖推进）
+
+当前无剩余功能任务（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环，详见 [`changelog.md`](../changelog.md)）。
+
+#### 原生 libgui 的现状边界
+
+- **内嵌字体为 5 档 ASCII A8 位图**：`tools/gen_gfont.py --c-builtin` 生成的 `libgui/src/font_builtin.c` 提供 display / headline / title / body / label 五个主题角色（24 / 20 / 16 / 14 / 12 px），A8 抗锯齿。**无中文字形**——非 ASCII 码点需经 `.gfont` 外部字体接入。
+- **`.gfont` v1 按需加载已落地**：`libgui/include/gui/gui_resource.h` 提供 `gui_font_load_file()`（`lseek` + `read` 读入定容 LRU 字形缓存，默认 128 KiB）、`gui_font_unload()` 与 `gui_font_set_fallback()`；后者按主题角色绑定回退字体，渲染器在目标码点缺失时自动查询。
+- **图标**：内嵌 16×16 A8 图标（`libgui/src/icon_builtin.c`）；另有 16×24 指针图标由 `tools/gen_cursor_icon.py` 从 `libgui/assets/cursor-arrow.png` 离线生成（`libgui/src/cursor_icon.c`）。
+- **资源生命周期**：`.gfont` 字体带引用计数与 LRU 缓存；`WB-4`（2026-12-19）已补齐显式引用计数 `gui_surface_t` / `gui_layer_t`、16 MiB 表面预算（`GUI_SURFACE_BUDGET_BYTES`）、≤64 KiB 池优先 + mmap 回退与平台销毁零 UAF 迁移；**仍无图片解码器**（全树无 PNG / JPEG 路径）。
+- **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关。
+
+#### terminal 窗口化的既有支撑
+
+SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进程组（`kernel/tty/pty.c:149`）；`qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景已验证前台进程收到信号并读到四个 winsize 字段。`user/terminal` 现以登录 shell（`ash -l`）启动并加载 `/etc/profile`，直写与 WM 双渲染器均已支持多参数 CSI/SGR/OSC/UTF-8、SGR 16/256/RGB 真彩、粗体、反显及独立的 alt-screen 光标保存（`5925821`..`ea6f4c2`），可直接流畅运行 `/bin/dte` 等 TUI 编辑器。
+
+### 优化与验证项
+
+| 项 | 当前边界 / 后续工作 | 验收依据 |
+|----|---------------------|----------|
+| 可选能力 | 图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`lseek` 声明已归位到 `libc/include/unistd.h`，`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
+| wm-viewer 窗口外观 | 宿主机 SDL2 `wm-viewer` 窗口顶部标题栏为圆角边、底部为直角边，视觉不统一；后续统一窗口装饰圆角/直角策略（或改为客户端自绘窗口装饰） | 人工截图确认窗口四角装饰一致（待实现） |
+
+#### 帧耗时的现状边界（`WB-4` 已闭环）
+
+已通过 `libgui/include/gui/gui_timing.h` 与 `libgui/src/timing.c` 落地统一帧时序子系统（纯 C11、零浮点、零每帧堆分配）：提供 128 采样环形窗口、`gui_timing_get_summary()`（`min`/`max`/`avg`/`p50`/`p95`/`p99`）、`gui_timing_get_last_frame()`、`gui_timing_reset()` 与 `gui_timing_copy_samples()`，在 `libgui/src/render.c` 与 `platform.c` 记录 `layout_ns`/`draw_ns`/`blit_ns`/`present_ns`/`total_ns`/`upload_bytes`/`dirty_rects`，自动按分辨率切换隔离重置并剔除 `EAGAIN` 退避帧。内核侧 vsync / page flip 仍不在本项范围。
+
+#### 内存池的现状边界（`WB-4` 已闭环）
+
+每平台 1 MiB 匿名 mmap 池（`GUI_NATIVE_POOL_BYTES`）与大缓冲 mmap 保持不变；`WB-4` 在 `<gui/gui_resource.h>` 与 `libgui/src/resource.c` 新增显式引用计数 `gui_surface_t` / `gui_layer_t` 生命周期管理（`GUI_SURFACE_BUDGET_BYTES = 16 MiB` 硬预算、≤64 KiB 池优先 + mmap 回退、`gui_platform_stats` 新增 `surface_count`/`surface_pool_bytes`/`surface_mmap_bytes`/`layer_count`、平台销毁时自动将仍存活的池分配 surface 迁移为匿名 `mmap` 实现零 UAF），并配套 `hosttests/cases/test_gui_lifecycle.c` 覆盖反复创建销毁、低内存/预算拒绝与池耗尽恢复。图片解码器（PNG/JPEG）仍不在本项范围。
+
+#### 构建与版本维护的现状边界
+
+**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（`busybox` / `doomgeneric` / `dropbear` / `dte` / `lz4` / `musl-libc-algorithms` / `posix-uefi` / `sqlite3` / `tinycc` / `zstd`——**mbedtls 与 lwip 无 manifest**，分别走 `config/mbedtls-sources.mk` 与内核网络配置；LVGL 已随 GUI-4 移除）。
+
+**已闭环（`WB-4`）**：`libc/Makefile`（`libk.a`/`libm.a`）、`libgfx/Makefile` 与 `libwm/Makefile` 已全部对齐对象清单 stamp + `rm -f $@` + 显式对象列表（避免 `$^` 混入 `.stamp`）；新增 `scripts/audit_archive_members.py`（严格 `collections.Counter` 多重集相等，兼容 `libc.a` 跨目录同名 `.o` 并拒绝非 `.o` 成员）、双架构离线目标 `make PROFILE=<profile> test-archive-audit`（校验 6 个库构建目录与 staging 目录共 12 份归档）以及 `qemutests/test_build_incremental.py` 中的 `ArchiveMemberContractTests` 回归。
+
+### aarch64 GUI 栈
+
+**显示基础已就绪**（2026-11-28）：`kernel/arch/aarch64/driver/bga.c`（Bochs Display PCIe MMIO，`BAR2 DISPI +0x500`）使 `setres` / `FBIOGET_MODES` / `FBIOSET_MODE` 在 aarch64 生效，`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端；`kernel/arch/aarch64/boot/main.c:951-958` 在 `Pos.FB_addr` 有效时注册 `/dev/fb` 与 `/dev/gfx0` 并 `gfx_init()`。
+
+**仍缺**：
+
+- `gfx` / `gui` / `gui-desktop` E2E 套件仍是 **x86-only**（`mk/generated/test-dispatch.mk`）；aarch64 侧已有 `aarch64-wm` / `aarch64-terminal-wm` QEMU E2E（含双架构 WM/窗口化终端 Stage 7a/7b/7c，见 [`../changelog.md`](../changelog.md#2026-12-19)）。
+- 真机显示模式取证已闭环：**VideoCore 属性 mailbox 路径已落地**（2026-12-10，架构中立 `kernel/driver/vc_mbox_fb.c` + BCM2712 mailbox 传输 + `kernel/arch/aarch64/driver/rpi5_fb.c` 板级附着，见 [`../driver/driver.md`](../driver/driver.md#帧缓冲后端解耦与-rpi5-videocore-mailbox2026-12-10)），RPi5 实机 `setres -l` 已枚举 9 种模式（当前 `1920x1080 bpp=32 stride=7680`，2026-12-13）。
+
+### 依赖链
+
+```
+P3 剩余：可选图片解码库与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；
+     aarch64 显示驱动 ✅（2026-11-28），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
+```
+
+---
+
+## 显示所有权协调协议（Display Ownership Protocol，2026-10-11）
+
+> 状态：**已完成**。提供排他性前台显示控制权协调、崩溃恢复与 libgfx 接口封装。
+
+### 架构与核心概念
+
+1. **排他性前台（Exclusive Foreground Owner）**：
+   - 同一时刻内核只允许一个活跃前台所有者（`g_owner`）。
+   - 只有持有前台所有权的句柄才能通过 `GFX_PRESENT` 向物理帧缓冲提交像素，非所有者 present 立即返回 `-EACCES`。
+   - 所有权在协调器中记录为打开视图的非所有权 cookie（`const void *cookie`，对应 `f->dev_private`，而非裸 PID 或 `file_t *`），支持 `dup`/`fork` 共享引用，并在最终关闭（final close，由 `gfx_release_file` 调用 `fb_owner_detach`）时触发自动清理。
+
+2. **恢复目标（Fallback Owner）**：
+   - 桌面虚拟终端（`terminal.elf`）初始化时注册为系统级 fallback 所有者（`GFX_REGISTER_FALLBACK`）。
+   - 当没有前台 GUI 启动时，fallback 兼任前台所有者。
+   - 当全屏应用（如 `test_lvgl`、`desktop`、`tetris`）通过 `GFX_ACQUIRE` 抢占前台时，fallback 降为后台等待态。
+   - 当全屏应用主动调用 `GFX_RELEASE`、正常关闭或异常退出（SIGKILL/崩溃）由内核执行最终关闭时，前台所有权自动回退到 fallback（若无 fallback 则退回内核 console），触发终端完整重绘。
+
+3. **libgfx 用户态封装（`libgfx/gfx.h`）**：
+   - `int gfx_acquire(gfx_handle_t *h)`：前台抢占（`GFX_ACQUIRE`），成功后可调用 `gfx_present`。
+   - `int gfx_release(gfx_handle_t *h)`：主动归还所有权（`GFX_RELEASE`），前台恢复至 fallback。
+   - `int gfx_register_fallback(gfx_handle_t *h)`：注册为全屏 fallback 恢复目标。
+   - `int gfx_get_display_state(gfx_handle_t *h, gfx_display_state_t *out)`：查询当前所有权代数及前台/fallback 状态标志。
+   - `int gfx_replace_fallback(gfx_handle_t *old_h, gfx_handle_t *new_h)`：在分辨率切换等场景下原子换绑 fallback。
+
+---
+
+## GUI-2 输入与焦点（Input & Focus，2026-10-22 闭环）
+
+> 状态：**已完成**。把 `/dev/keyboard` 扫描码与 `/dev/mouse` 事件接入 LVGL indev，实现光标、修饰键、按下/释放、重复、Tab 导航与控件焦点，并用**独占物理输入租约**保证同一时刻只有一个读取者。
+> 设计见 [spec](../superpowers/specs/2026-10-20-gui-2-input-focus-design.md)，实施见 [plan](../superpowers/plans/2026-10-20-gui-2-input-focus.md)，验证证据见 [验证报告](../superpowers/reports/2026-10-22-gui-2-validation.md)。
+
+### 1. 架构：输入路由与独占租约（the input lease）
+
+`kernel/driver/input_route.c` 是 PS/2 驱动与**所有**输入字节读者之间的唯一通道，位于 `/dev/keyboard`、`/dev/mouse` 的读路径之上。它持有三样东西：
+
+| 职责 | 说明 |
+|------|------|
+| **物理键状态** | 「哪些键真的按住了」的唯一权威；Caps Lock 锁存也只在这里翻转一次，NORMAL 路径的翻译器绝不二次翻转 Caps |
+| **租约（lease）** | 同一时刻至多一个活跃租约，绑定一个 display view；租约存活期间所有其他文件被挡在设备外（读返回 `EBUSY`，`poll` 报 `POLLERR`） |
+| **路由决定** | 一个**完整**的扫描序列（绝不半个）被发布到 NORMAL 路径或租约的 ACTIVE 路径之一 |
+
+**两条路径**：
+
+- **NORMAL 路径**：租约之外的普通读者（控制台 TTY 之前的历史行为），驱动把帧发布到注册的 sink。
+- **ACTIVE 路径**：租约持有者的文件；队列、错误与授权全部由 route 裁决。
+
+**锁序**：`route → NORMAL queue/poll`。route 从不取 i8042 锁、显示状态锁或显示互斥锁；NORMAL 的 read/poll 在 route 自己的临界区里完成授权、出队与 waiter 登记，因此与 publish 的竞态不会丢事件。`input_route_lease_live()` 只取 route 锁，可在显示锁下调用（锁序 `display → route`），所以「有没有租约」的两个答案永远不会分叉。
+
+**租约与显示所有权同生共死**：`GFX_BIND_INPUT` 把调用者的 keyboard/mouse fd 绑定到调用者的 **display view**，租约因此随显示所有权一起获得与释放；绑定文件的最终关闭（final close）在内核内部撤销租约。
+
+### 2. UAPI 布局（`kernel/include/uapi/gfx.h`）
+
+```c
+#define GFX_BIND_INPUT   0x470A   /* INOUT：绑定物理输入租约到调用者的 view */
+#define GFX_UNBIND_INPUT 0x470B   /* 释放调用者自己的租约 */
+
+typedef struct {
+    int32_t  keyboard_fd;       /* +0  必需的 /dev/keyboard fd */
+    int32_t  mouse_fd;          /* +4  /dev/mouse fd；-1 = 只租键盘 */
+    uint32_t flags;             /* +8  v1 必须为 0 */
+    uint32_t reserved;          /* +12 必须为 0 */
+    uint64_t generation;        /* +16 in: 0；out: 租约代数（非零、单调递增） */
+    uint32_t initial_modifiers; /* +24 in: 0；out: bit0 = Caps Lock，其余为 0 */
+    uint32_t reserved2;         /* +28 in: 0；out: 0 */
+} gfx_bind_input_t;              /* sizeof == 32，字段偏移由 _Static_assert 固定 */
+```
+
+- 整个结构体必须**可读且可写**，否则 `EFAULT`；结果字段（`generation` / `initial_modifiers`）进入时必须为 0。
+- `mouse_fd` 只有 `-1` 表示「只租键盘」；其他负值一律 `EBADF`。
+- 保留的 ABI 不动：`mouse_event_t` 仍是 **8 字节**（`kernel/include/uapi/mouse.h` 的 `_Static_assert` 固定），键盘仍是 **Set 1 原始扫描码负载**（E0 前缀键在用户态记为 `0x100 | 扫描码`）。
+- 租约不靠 termios 实现：TTY 的 `ISIG` 保持开启，隔离由内核的路由层完成。
+
+### 3. 原生 API（`libgui/include/gui/gui_input.h`）
+
+公开 sysroot 的 GUI 树仍然**只有** `gui.h`、`gui_input.h`、`gui_platform.h` 三个头，不暴露任何 `lv_*` 类型、私有桥接头或测试注入接口。
+
+```c
+gui_input_t *gui_input_create(gui_platform_t *platform, const gui_input_config_t *cfg);
+void         gui_input_destroy(gui_input_t *input);
+int          gui_input_get_pollfds(gui_input_t *input, struct pollfd out[2]);
+bool         gui_input_has_mouse(const gui_input_t *input);
+int          gui_input_dispatch(gui_input_t *input, const struct pollfd *fds, unsigned count);
+void         gui_input_set_key_handler(gui_input_t *input, gui_key_handler_t handler, void *userdata);
+void         gui_input_set_pointer_handler(gui_input_t *input, gui_pointer_handler_t handler, void *userdata);
+```
+
+- `gui_input_config_t.mode`：`GUI_INPUT_DEVICES`（真实设备，**独占物理输入租约**，读 `/dev/keyboard` 与 `/dev/mouse`）或 `GUI_INPUT_SYNTHETIC`（合成输入，不打开设备、不占租约）。真实设备只允许屏幕平台，合成输入只允许离屏平台。
+- `gui_input_get_pollfds()` 顺序固定为 keyboard、mouse；fd 只可借用，不得 read/close。
+- `gui_input_dispatch()` 只读取与入队，不渲染；应用持有主循环。
+- 所有权：输入对象挂接在平台上，`gui_platform_destroy()` 会自动销毁它；要自己掌控生命周期必须**先**销毁输入再销毁平台。
+- 事件类型：`gui_key_event_t`（`physical_key` / `modifiers` / `codepoint` / `action`）与 `gui_pointer_event_t`（`x` / `y` / `buttons` / `changed_buttons` / `wheel`）。`codepoint` 只可能是 ASCII 字符或 0，绝不会是 LVGL 的按键常量。
+- **回调先于控件路径**：`gui_key_handler_t` 返回 false 的事件才会继续送进 LVGL keypad。因此存在一处应用可见 / 控件可见的分歧——当 LVGL 侧的重新就绪协议尚未完成时，控件路径**不会**收到该键，但回调已经看到了它的 DOWN。需要「键一定到达控件」的应用必须等重新就绪后再让用户重新按下。
+- 焦点组（`gui_input_focus_*`）是 **libgui 私有**的：应用不直接登记可聚焦控件，焦点由 libgui 内部的焦点组维护（容量 64，focus outline 宽 2 像素）。
+
+### 4. errno 表面
+
+**内核绑定（`GFX_BIND_INPUT`）**：
+
+| errno | 含义 |
+|-------|------|
+| `EFAULT` | 结构体不可读且可写 |
+| `EBADF` | 描述符越界、未打开，或 `mouse_fd` 是 -1 以外的负值 |
+| `EINVAL` | 描述符不可读 / 不是输入设备，保留字段或结果字段非 0，或 view 未配置 |
+| `EACCES` | 调用者不是显示所有者 |
+| `ESTALE` | view 已失效（显示已易主） |
+| `EBUSY` | 已经存在一个租约 |
+| `EAGAIN` | 显示尚未初始化 |
+| `EIO` | 显示后端失败 |
+| `ENODEV` | 本内核没有输入路由（无 PS/2 链路） |
+
+**ACTIVE 路径的带外错误**（字节流本身保持原始 Set 1 负载）：
+
+| errno | 语义 | 粘性 |
+|-------|------|------|
+| `EOVERFLOW` | ACTIVE 流不可信：要么一个序列没能装进 ACTIVE 队列（**数据流有丢失**），要么一个序列跨越了 epoch 边界被吞掉（消费者的**键状态**可能已与物理状态分叉） | 整个租约生命周期内粘住：read 与 poll 都持续报告它，直到应用交还租约并重新绑定（新租约从已知一致状态开始） |
+
+**libgui 用户态 API**：
+
+| errno | 出现位置 |
+|-------|----------|
+| `EINVAL` | `gui_input_create()`：平台为空 / 平台已死 / 已挂接输入 / mode 非法 / 模式与平台不匹配；`gui_input_dispatch()`：fd 不属于本对象、`count > 2`、`(fds == NULL && count != 0)`；`gui_input_get_pollfds()`：参数为空；`gui_input_set_*_handler()`：input 为 NULL |
+| `EBUSY` | `gui_input_create()`：该平台已挂接一个输入对象 |
+| `EBADF` | 已停止的输入对象上的 `gui_input_dispatch()` / `gui_input_get_pollfds()` |
+| `EOVERFLOW` | libgui 自己的 512 项 FIFO 满时入队 |
+| `EIO` | 鼠标记录长度不是 `sizeof(mouse_event_t)` 的整数倍；绑定失败且内核未给出 errno 时的兜底 |
+| `ESTALE` | dispatch 时设备出现 `POLLHUP` |
+| `EAGAIN` | 内核返回 `EAGAIN`：本轮读完了，不是错误 |
+
+`gui_input_create()` 失败时会**回滚**已做的步骤（关 fd、摘除显示绑定）并把最初失败的 errno 原样带回。
+
+### 5. 恢复路径
+
+| 事件 | 表现 | 恢复 |
+|------|------|------|
+| 显示所有权丢失（非前台） | `gfx_get_display_state()` 报 `EACCES`，`GUI_STATUS_LOST_OWNERSHIP` | 应用应交还租约并退出输入循环 |
+| 租约被内核撤销（owner 进程死亡 / 文件最终关闭） | 内核在 route 内部撤销租约；租约随显示 view 一起释放 | 键盘立刻回到 NORMAL 路径，控制台 TTY 恢复；下一个客户端可以重新绑定 |
+| 租约被抢占（新 owner 绑定） | 旧 owner 的租约代数不再匹配 | 旧 owner 的后续操作得到 `ESTALE` / `EACCES`，非零退出 |
+| 队列溢出 | `EOVERFLOW` | 数据流已丢失，**不可恢复**；消费者必须重新同步键状态 |
+| 跨 epoch 的序列 | `EOVERFLOW`（与队列溢出同一个 errno） | **不可恢复**：租约必须交还并重新绑定；新租约从已知一致状态开始 |
+| owner 崩溃（SIGKILL / LVGL fatal / Ctrl-Q） | 内核 final-close 回收租约 | 终端与键盘一并回到正常状态（不留幽灵点击） |
+
+### 6. 固定容量与限制（明示边界）
+
+- **FIFO 固定 512 项**；每轮 dispatch 最多读 **256 个键盘字节**、**64 个鼠标事件**；每步最多投递 **256 项**。
+- 软件重复：**首次延迟 400 ms、之后 40 ms**；每步最多产生一个到期重复，无补发风暴。
+- Ctrl/Alt 从无到有会**取消旧活动键**，释放后不恢复。
+- 指针 **1 计数 = 1 像素**；光标是程序绘制的固定 **12×18** 箭头，热点 **(0,0)**，不引入图片 / 字体依赖；**垂直滚轮每刻度 32 px**，到边界时余量传播给父滚动容器，无可用目标则完全不动作。
+- **单活动键（single active key）**：LVGL 控件路径一次只跟踪**一个**活动键。新键的 DOWN 会先取消旧活动键（`gui_input_lvgl_cancel_key()`），此后**迟到的不匹配释放被拒绝**，不会误释放别的键。因此同时按住两个普通键时，只有最后一个能作用于控件；这不是丢事件，而是「一个活动键」语义的直接后果。
+- 每进程单 platform、每 platform 至多一个 input；单 UI 线程，应用持有主循环。
+- 合成输入（`GUI_INPUT_SYNTHETIC`）只用于离屏平台，不接触设备、不占租约。
+
+### 7. 构建/测试入口
+
+```sh
+# 聚焦的宿主 CASE（单一列表 GUI_HOST_REGISTERED_CASES）
+make PROFILE=x86_64-clang test-gui-host CASE=input-decode
+make PROFILE=x86_64-clang test-gui-host CASE=all
+
+# QEMU E2E：12 个场景 × SMP 1/2 = 24 个结果
+make PROFILE=x86_64-clang test-qemu SUITE=gui
+```
+
+`CASE` 的合法取值：`platform`、`lvgl`、`devfs-input`、`input-frame`、`input-route`、`input-decode`、`input-nonce`、`input-platform`、`input-lvgl`、`theme`、`theme-apply`、`desktop-state`、`desktop-shell`、`desktop-audit`、`widget`、`widget-layout`、`widget-appearance`、`widget-event`、`focus`、`font`、`widgets-ext`、`windowed`（全部从仓库根 make 入口运行，不使用 `make -C hosttests`）。宿主测试聚合为 `HOST_CASE` 套件后，CASE 名保持不变但落到套件：`input-decode` / `input-nonce` / `input-platform` / `input-lvgl` 运行 `test_gui_input_suite`，`lvgl` / `theme` / `theme-apply` / `font` / `widgets-ext` 运行 `test_gui_integration_suite`，`desktop-state` / `desktop-shell` / `desktop-audit` 运行 `test_desktop_suite`，`widget-layout` / `widget-appearance` / `widget-event` / `focus` 运行 `test_gui_widget_suite`。
+
+
+## GUI-3 Material 风格桌面（2026-10-24 闭环）
+
+### 1. 范围与边界
+
+用 LVGL 重写 `user/desktop`，把「Material 风格」从**画出来的像素**变成**可核验的设计系统**：
+
+| 做 | 不做 |
+|----|------|
+| 单一令牌表驱动颜色 / 字号 / 间距 / 圆角 / elevation / 六类交互状态 | 深色主题、主题切换（色彩**角色**结构已做对，将来加一套角色表即可） |
+| 状态栏、启动器、应用抽屉、基本设置 | 窗口系统：没有最小化 / 最大化 / 关闭，没有标题栏边框，没有 Z-order |
+| 四个**壳内应用**（文件 / 终端 / 系统 / 设置） | fork/exec 子进程应用、显示所有权与输入租约交接 |
+| 键鼠一律走 GUI-2 的输入通道 | 直接 `open("/dev/keyboard")` / `open("/dev/mouse")` |
+
+**应用语义**（§6 明确写入 spec 并由断言钉住）：
+
+- **启动** = `HOME → APP(id)` 的**整屏替换**：旧表面的控件树销毁，新表面从零构建。
+- **退出** = 销毁应用表面，回到 `HOME`。
+- **全屏切换** = 整屏替换，**不存在窗口化中间态**。
+- 应用状态（终端命令行与历史、文件浏览器当前目录）存在**外壳持有的 C 变量**里，不寄居在会被销毁的控件树中。
+
+### 2. 设计系统与原生控件体系（libgui）
+
+`libgui` 提供了无 LVGL 符号暴露的原生控件系统、布局树、外观样式与统一焦点引擎。所有已发布公共头均位于 `libgui/include/gui/`，内部私有头与实现位于 `libgui/internal/` 和 `libgui/src/`。
+
+| 文件 | 作用 | 对外可见性 |
+|------|------|------------|
+| `libgui/include/gui/gui.h` | 统一聚合头（包含平台、输入、主题、控件、布局、事件、焦点） | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/include/gui/gui_platform.h` | 平台生命周期与主循环（创建/销毁/tick/step/像素读取） | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/include/gui/gui_input.h` | 物理输入与合成事件分发 | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/include/gui/gui_theme.h` | 设计系统令牌表（32 色彩角色、5 级字号、5 档间距/圆角、elevation） | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/include/gui/gui_widget.h` | 原生控件句柄与种类声明（容器、标签、按钮） | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/include/gui/gui_layout.h` | 盒模型与流式布局声明（横向/纵向/无排布，尺寸模式，内边距与间距） | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/include/gui/gui_event.h` | 业务事件回调模型（处理 `GUI_EVENT_ACTIVATE` 按钮激活） | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/include/gui/gui_focus.h` | 统一焦点引擎 API（焦点登记、注销、移动、设置、查询、初始策略） | **公共**（纯 C，无 LVGL 符号） |
+| `libgui/internal/gui_widget_private.h` | 控件树私有结构、LVGL 对接绑定及生命周期管理 | libgui 内部 |
+| `libgui/internal/gui_platform_private.h` | 平台私有状态、显示驱动与定时器链表 | libgui 内部 |
+| `libgui/internal/gui_input_private.h` | 输入设备私有状态与 PS/2 队列 | libgui 内部 |
+| `libgui/src/widget.c` | 原生控件创建、生命周期与父子关系维护 | libgui 内部 |
+| `libgui/src/layout.c` | 流式排布与尺寸对齐算法及计算 | libgui 内部 |
+| `libgui/src/appearance.c` | 主题令牌向原生控件样式的映射与应用 | libgui 内部 |
+| `libgui/src/event.c` | 事件队列与回调分发 | libgui 内部 |
+| `libgui/src/focus.c` | 统一焦点公共接口包装与模式锁定校验 | libgui 内部 |
+| `libgui/src/input_focus.c` | 统一焦点引擎实现（单一登记表、选择提交、双向移动、自动摘除） | libgui 内部 |
+| `libgui/src/platform.c` | 平台初始化/销毁、主题装载与帧呈现 | libgui 内部 |
+| `libgui/src/tick.c` | 高精度时间戳与 tick 推进 | libgui 内部 |
+| `libgui/src/input.c` / `input_*.c` | 输入路由驱动、按键状态与 LVGL 输入桥接 | libgui 内部 |
+| `libgui/src/theme.c` / `theme_apply.c` | 令牌表实现与 LVGL 主题套用 | libgui 内部 |
+| `libgui/src/cursor_icon.c` | 硬件/软件光标像素图标渲染 | libgui 内部 |
+
+**容量与对象所有权约束**：
+- **容量上限**：单一平台实例最大支持 **1024 个活动控件**（`GUI_WIDGET_MAX_COUNT = 1024`）与 **128 个可聚焦项**（`GUI_FOCUS_MAX_ITEMS = 128`）。超出时返回错误并设置 `ENOSPC`，不触发内核 panic 或越界写。
+- **对象所有权**：采用严格树形层级 `Platform -> Root Widget Tree -> Child Widgets`。父控件销毁时自动级联销毁所有子控件。
+- **自动摘除**：控件销毁（`gui_widget_destroy()`）时若已登记焦点，统一焦点引擎会自动将其从焦点登记表中安全摘除并更新活跃焦点，绝不残留野指针。
+
+**公共 API 刻意保持 LVGL 无关**：sysroot 的已发布头有一条硬约束（`qemutests/gui_build_audit.py`）——**任何**已发布头不得出现 LVGL 符号。控件句柄采用**值类型结构体**（`typedef struct { uint64_t id; } gui_widget_t;`，仅封装一个 64 位进程全局单调递增的身份号），非指针，调用方无法伪造或强转底层指针；焦点管理直接针对 `gui_widget_t` 原生控件句柄进行登记（不存在 `gui_focus_target_t` 间接类型）。原生控件仅支持三种基础种类（`GUI_WIDGET_CONTAINER`、`GUI_WIDGET_LABEL`、`GUI_WIDGET_BUTTON`），布局仅支持三种流式排布（`GUI_FLOW_NONE`、`GUI_FLOW_ROW`、`GUI_FLOW_COLUMN`）。
+
+主题必须与平台**同生共死**：`gui_platform_destroy()` 的顺序固定为「先清空控件树与焦点表 → 再删 display → 拆主题 → 最后 `lv_deinit()`」（反序会 use-after-free）。
+
+### 3. 外壳结构
+
+```
+user/desktop/
+  desktop_state.{c,h}    纯 C 状态机（HOME / DRAWER / SETTINGS / APP），与 LVGL 无关
+  desktop_registry.{c,h} 应用注册表（纯 C 数据；accent 用角色，不写死颜色）
+  desktop_shell.{c,h}    外壳：表面、状态栏 / 启动器 / 抽屉 / 设置、焦点模型
+  desktop_apps.{c,h}     四个壳内应用
+  desktop.c              主入口：libgui 平台 + GUI-2 输入 + 主循环
+```
+
+- **迁移只发生在主循环**：UI 回调只**投递意图**（`desktop_shell_request()`），由外壳在主循环里串行执行。LVGL 回调期间销毁控件树是未定义行为，因此设置项变更也走同一条投递通道。
+- **状态机不携带 app id**：四个表面状态是纯函数可穷举的；「哪个应用在跑」由外壳记在 `shell->current_app`。
+- **表面恒为全屏**，应用表面根对象覆盖整个显示区。
+
+### 4. 键盘契约与统一焦点模型（GUI-2b）
+
+| 键 | 行为 |
+|----|------|
+| `Tab` / `Shift+Tab` | 在当前表面的原生焦点项之间循环前进 / 后退（由 `gui_focus_move(input, GUI_FOCUS_FORWARD / BACKWARD)` 统一驱动） |
+| `Enter` | 激活当前焦点项（派发 `GUI_EVENT_ACTIVATE`） |
+| `ESC` | 返回上一级目录（Files 应用）或退出应用返回主屏 |
+| 方向键 / 快捷键 | 交由当前获得焦点的控件或当前应用分发处理 |
+| 可打印字符 | 交给当前应用（终端消费并回显） |
+
+**统一由 libgui 公共焦点引擎承载**：
+在 GUI-2b 之前，桌面外壳曾临时自建过一套第二焦点模型（`desktop_shell_focus_*`）。随着 GUI-2b 原生控件与统一焦点引擎闭环，该重复模型已**彻底删除**：
+1. **单一事实来源**：所有界面焦点（状态栏快捷项、启动器网格按钮、应用抽屉按钮、设置选项、壳内应用操作按钮）均通过 `gui_focus_register(input, widget, policy)` 注册到 `libgui` 的统一焦点引擎中。
+2. **生命周期与防悬挂**：当表面切换或应用退出时，旧表面的控件树整体销毁；`gui_widget_destroy()` 会自动安全地注销其所有子控件的焦点登记，并在当前焦点项被销毁时按后继规则重新建立有效焦点或置空，绝无野指针残留。
+3. **视觉一致性**：获得焦点的原生控件进入 focus 交互状态，由 Material 风格引擎统一绘制 2px primary 轮廓焦点环；失焦恢复默认外观。桌面外壳与应用业务无需手绘焦点环。
+
+### 5. 界面文案用 ASCII（不是中文）
+
+GUI-3 只启用 Montserrat（12/14/16/20/24），**没有汉字字形**——中文文案会整片渲染成方框。spec 已把「中文字体」划归 **GUI-4 字体与资源**，因此 GUI-3 的界面文案一律用 ASCII（`Files` / `Terminal` / `System` / `Settings`）。这是**已知边界**，不是遗漏。
+
+### 6. 验证
+
+| 层次 | 手段 | 覆盖 |
+|------|------|------|
+| 令牌 / 主题 | `hosttests/cases/test_gui_integration_suite.c`（theme / theme-apply 组） | 令牌取值、非法枚举、五类交互状态 |
+| 状态机 | `hosttests/cases/test_desktop_suite.c`（状态机组） | 迁移集合穷举 |
+| 外壳与像素 | `hosttests/cases/test_desktop_suite.c`（外壳与像素组） | 表面像素、四个应用逐一启动 / 全屏 / 退出、终端消费字符、退出后焦点仍可导航 |
+| 光标与壁纸 | `tools/tests/test_cursor_icon.py`、`hosttests/cases/test_desktop_suite.c`、`qemutests/gui_desktop_test.py` | 生成物与生成器一致（`--check`）、五种壁纸映射逐一钉住、QEMU 截图里壁纸是 `#D8D2E4` 且屏幕中心能看到深色箭头光标 |
+| 静态审计 | `hosttests/cases/test_desktop_suite.c`（静态审计组） | 禁颜色字面量、禁裸字号、禁手绘 primitive、禁直开设备、禁私有头、禁窗口装饰标识 |
+| QEMU 端到端 | `qemutests/gui_desktop_test.py`（`SUITE=gui-desktop`） | 冒烟、桌面接管显示、真实 PS/2 按键启动应用并返回、杀掉桌面后 guest 仍存活；SMP 1/2 |
+| 门禁收尾 | `qemutests/test_gui_desktop_runner.py` | 收尾必须真的杀掉 QEMU；信号路径必须杀掉进程组；子进程随父进程而死（PDEATHSIG） |
+
+```sh
+make PROFILE=x86_64-clang test-gui-host CASE=theme
+make PROFILE=x86_64-clang test-gui-host CASE=theme-apply
+make PROFILE=x86_64-clang test-gui-host CASE=desktop-state
+make PROFILE=x86_64-clang test-gui-host CASE=desktop-shell
+make PROFILE=x86_64-clang test-gui-host CASE=desktop-audit
+make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
+```
+
+**门禁收尾有防孤儿契约。** QEMU 持有磁盘镜像的**写锁**（`-snapshot` 模式也一样），一个活着的孤儿 QEMU 会让后续的 `make run` 报 `Failed to get "write" lock / Is another process using the image [...]/disk.img`。因此门禁的三层保障缺一不可：
+
+1. **正常收尾**：`DesktopCaseRunner.close()` 调真实的 `ProcessSession.close()`（不是别的方法名），收尾失败只记录不抛出，但记录必须显眼。
+2. **信号路径**：SIGINT / SIGTERM 触发时**无锁硬杀**在跑的 QEMU 进程组（`SIGKILL` 不可捕获），再退出。
+3. **内核兜底**：`ProcessSession` 的 `preexec_fn` 装上 `PR_SET_PDEATHSIG`，父进程被 SIGKILL 或崩溃时由内核杀掉 QEMU。
+
+对应回归在 `qemutests/test_gui_desktop_runner.py`，其中一条用的假 session **只有 `close()`、故意没有 `cleanup()`**，把当初那个方法名笔误钉死。
+
+### 7. 指针光标与壁纸
+
+- 光标是一张 16×24 的 ARGB8888 **图像资源**（`libgui/src/cursor_icon.c`），
+  由 `tools/gen_cursor_icon.py` 从 `libgui/assets/cursor-arrow.png` 离线
+  生成；运行时用 `lv_draw_image` 1:1 绘制，不引入图片解码器。
+- 光标颜色（填充 `#1A1C1E` + 描边 `#FDFCFF`）**烘焙在像素里**，不在令牌
+  表里：光标是系统级控件，且「深主体 + 浅描边」是它在任意底色上都可见
+  的前提。将来换主题若要改光标颜色，出路是把资源拆成填充 / 描边两张遮罩
+  分别上色。
+- 壁纸由新增的色彩角色 `surface_dim`（`#D8D2E4`）承载；`surface` 的值不变。
+  壁纸设置项的标签按明度排成 `Standard / Light grey / Grey / Dark grey /
+  Deepest`。
+
+---
+
+## 原生开发者工作台闭环（WB-2，2026-12-19）
+
+> 状态：**实现与宿主/双架构 ELF/目录门禁已落地**（双架构 QEMU E2E 待 Clang 16+ + 完整子模块环境补跑闭环）。设计文档见 `docs/superpowers/specs/2026-12-19-wb2-dev-workbench-design.md`。
+
+### 1. 跨窗口文本剪贴板 IPC（`wm_proto` v1 `WM_CAP_CLIPBOARD`）
+
+- 保持 `WM_PROTO_VERSION = 1` 不变，在 `HELLO_ACK.caps` 中通过 `WM_CAP_CLIPBOARD`（`1u << 1`）协商剪贴板能力，未支持客户端静默忽略。
+- 新增 4 条协议消息：`WM_MSG_CLIPBOARD_SET`（C→S）、`WM_MSG_CLIPBOARD_GET`（C→S）、`WM_MSG_CLIPBOARD_DATA`（S→C，含 `generation` 与 UTF-8 文本 payload，上限 `WM_CLIPBOARD_MAX_BYTES = 65536`）、`WM_MSG_CLIPBOARD_CHANGED`（S→C 广播通知）。
+- 剪贴板数据由 `user/wm` 合成器统一持有，源客户端断开连接后内容仍保留；`--probe` 额外导出 `clip_gen` 与 `clip_len`。
+
+### 2. 窗口化终端剪贴板、鼠标拖拽选区与 OSC 52（`user/terminal`）
+
+- **快捷键与选区**：`Ctrl+Shift+C` 复制当前鼠标拖拽选区，`Ctrl+Shift+V` 从合成器剪贴板粘贴至 PTY（`PTY_TX_CAP = 8192`），普通 `Ctrl+C` 保持 SIGINT 语义不变；选区提取自动裁剪行尾空格并按 UTF-8 码点边界安全截断。
+- **OSC 52**：支持 `ESC ] 52 ; c ; <base64> BEL/ST` 写入剪贴板（惰性堆分配 `osc_buf`、严格 RFC 4648 Base64 校验、拒绝 `?` 读查询以防未授权窃取）。
+- **`--probe` 观测**：新增 `clipboard_copies` 与 `clipboard_pastes` 计数。
+
+### 3. 窗口化系统监控面板（`user/monitor --windowed`）
+
+- `/proc/stat` 采集上限扩展为 `MONITOR_MAX_CPU = 64`、`MONITOR_STAT_CAP = 8320`（`uint64_t seen_cpu` + 堆分配缓冲），兼容 `aarch64` / `x86_64` 多核拓扑。
+- `--windowed` 模式基于 `libgui`（`GUI_MODE_WINDOWED` + `GUI_INPUT_WINDOWED`）一次性创建 35 控件固定树，按 `CLOCK_MONOTONIC` 每秒原地刷新总览、Per-CPU 利用率与 Top 进程，严格经由 `libwm` 呈现（零 `/dev/fb`/`/dev/gfx0` 旁路），支持 `q`/`Q`/关闭按钮/`SIGINT`/`SIGTERM` 退出与 `--probe`（`ready` / `rounds` / `ncpu` / `nproc` / `width` / `height`）。
+
+### 4. 双架构 E2E 门禁入口
+
+- `qemutests/wm_e2e_test.py` 与 `qemutests/terminal_wm_e2e.py` 均支持 `--arch {x86_64,aarch64}` 与 `--qemu`（`aarch64` 使用 `bochs-display` + `usb_input="direct"` + `modern_virtio_mmio=True`）。
+- `terminal_wm_e2e.py` 新增 Stage 7a（跨窗口复制/粘贴 + 源客户端断连持久化）、7b（`/bin/dte -V` + OSC 52 粘贴 C 源码并 `/bin/tcc` 编译运行）与 7c（`/bin/monitor --windowed --probe` 实时采样与退出）。
+- Make 入口：`make PROFILE=x86_64-clang test-qemu SUITE=wm`、`make PROFILE=x86_64-clang test-qemu SUITE=terminal-wm`、`make PROFILE=aarch64-clang test-aarch64-wm`、`make PROFILE=aarch64-clang test-aarch64-terminal-wm`。
+
+---
+
+## 网络透明 `wm_proto` v2 与主力机原生 SDL2 Viewer（WB-3，2026-12-19）
+
+> 状态：**实现与宿主双套件集成测试 / 双架构 ELF / 目录门禁已落地**。设计文档见 `docs/superpowers/specs/2026-12-19-wb3-wm-proto-network-transport-design.md`，实施计划见 `docs/superpowers/plans/2026-12-19-wb3-wm-proto-network-transport.md`。
+
+### 1. 传输抽象与无显示器远程工作流
+
+- `libwm` 的 `wm_connect()` 同时支持本地 `AF_UNIX`（`NULL` / `/path` / `unix://...`，沿用 v1 零拷贝 SHM 路径零退化）与 TCP 端点（`tcp://<ipv4|localhost>:<port>`，自动协商 `WM_PROTO_VERSION_V2 = 2` 及 `WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS | WM_CAP_CLIPBOARD`）。
+- 当 RPi 5 等目标板未接显示器（`/dev/fb` 未注册、无需运行板端 `user/wm`）时，主力机只需运行原生 `tools/wm-viewer` 并通过 Dropbear SSH 反向端口转发（`ssh -R 127.0.0.1:7100:127.0.0.1:7100 root@<rpi5>`，已开启 `DROPBEAR_SVR_LOCALTCPFWD=1` / `DROPBEAR_SVR_REMOTETCPFWD=1`），在目标板执行 `WM_SOCKET=tcp://127.0.0.1:7100 /bin/terminal --windowed` 或 `/bin/monitor --windowed` 即可在主力机直接以原生窗口渲染并交互操作。
+- 若目标板同时运行本地 `user/wm`，可通过 `wm --listen-tcp 127.0.0.1:7100` 开启可选 TCP 监听，与本地 `AF_UNIX` 客户端并发共存；TCP 客户端严禁 SHM 挂载（统一返回 `WM_ERR_PERMISSION`）并受每客户端 64 MiB inline 像素预算约束。
+
+### 2. LZ4 脏矩形增量帧与双缓冲防残影
+
+- `libwm` 内嵌单 TU `libwm/src/wm_lz4.c`（封装 `thirdpart/lz4/lib/lz4.c` 并隐藏全部 `LZ4_*` 符号，仅导出 `wm_proto_lz4_compress` / `wm_proto_lz4_decompress`，`libwm.so` 保持仅依赖 `/lib/libc.so`）。
+- Inline 模式下 `wm_surface_damage()` 将脏矩形**双槽位同步记录**到 slot 0 与 slot 1，消除双缓冲交替提交时的陈旧像素残影；`wm_surface_commit()` 按最大 60 KiB 水平条带切分，LZ4 压缩严格缩小时发 `WM_PIXEL_ENC_LZ4`，不可压缩噪声自动回退 `WM_PIXEL_ENC_RAW`。
+
+### 3. 主力机原生 Viewer（`tools/wm-viewer/`）构建与运行
+
+- **完整 SDL2 模式**（主力机安装 `libsdl2-dev` / `sdl2`）：
+  ```bash
+  make wm-viewer
+  ./build/tools/wm-viewer/wm-viewer --listen 127.0.0.1:7100
+  ```
+- **Headless / CI 冒烟模式**（无需 SDL2，支持 `--dump-ppm <dir>` 与 `--max-frames <n>`）：
+  ```bash
+  make wm-viewer-headless
+  ./build/tools/wm-viewer/wm-viewer-headless --listen 127.0.0.1:7100 --headless --dump-ppm /tmp/frames --max-frames 1
+  ```
+- **端到端宿主机集成测试**：`hosttests/cases/test_wm_tcp.c`（`gui.wm.tcp_transport`）同时覆盖 `libwm <-> user/wm`（Sub-suite A）与 `libwm <-> wm_viewer_core`（Sub-suite B）。
+
+---
+
+## 分层表面、工作区与独立壁纸（OSREF-2 ②）
+
+### 1. 协议与能力协商
+
+- **`WM_CAP_LAYERS = 1u << 4`**：`libwm` 在 `AF_UNIX` v1 与 TCP v2 `HELLO` 中请求该能力位，`user/wm` 仅在客户端请求时回送。原生 `tools/wm-viewer` 不宣告该能力位，客户端对其调用 `wm_surface_create_layer()` 在本地直接返回 `NULL` / `errno = ENOTSUP`，不发帧、不分配对象，可回退到旧 `wm_surface_create()`。
+- **`WM_REQ_CREATE_LAYER_SURFACE = 0x0010`**：沿用 88 字节定长小端布局（`surface_id`, `width`, `height`, `flags`, `layer`, `exclusive_zone`, `title[64]`），头部 `object_id` 必须为 0。旧 `WM_REQ_CREATE_SURFACE` 的 88 字节布局与零保留字段保持不变。
+- **角色与静态约束**（`wm_proto_validate_layer()`）：
+
+| `layer` | 允许 `flags` | 尺寸与位置 | `exclusive_zone` | 输入资格 |
+| --- | --- | --- | --- | --- |
+| `WM_LAYER_BACKGROUND` (0) | `0` | 屏幕尺寸，原点 | `0` | 仅绘制（被动） |
+| `WM_LAYER_NORMAL` (1) | `DECORATED` / `RESIZABLE` 任意组合 | 级联与 SSD 规则 | `0` | 指针 + 键盘 + grab |
+| `WM_LAYER_TOP` (2) | `0` | 全屏宽，高 `1..H`，顶边 | `0` 或等于高度（且 `H >= 90`、`zone <= H - 90`） | 仅指针（不抢焦点、不可 grab） |
+| `WM_LAYER_OVERLAY` (3) | `0` | 宽高 ≤ 屏幕，居中向下取整 | `0` | 指针 + 键盘 + grab |
+
+- 全场景同时最多允许一个正 `exclusive_zone` 对象；创建时占用名额，首次成功 `COMMIT` 时更新 `work_top`，销毁或断连释放名额。
+- 维数上限 8192，单槽及 TCP 每连接 inline 上限 64 MiB；非 `NORMAL` 角色创建后尺寸固定，本地 `wm_surface_resize()` 返回 `EINVAL`，服务端在所有 `ATTACH` 路径拒绝尺寸不符的缓冲并关闭随帧收到的 `fd`。
+- 完整帧错误沿用 `WM_EVT_ERROR`：长度错误、非零头 `object_id`、重复 `surface_id` 返回 `PROTOCOL`；未协商能力返回 `PERMISSION`；字段或名额冲突返回 `INVALID_ARG`；场景容量或 TCP 预算不足返回 `NO_MEMORY`。
+
+### 2. 场景层叠、工作区与裁剪
+
+- 单一 `z_order` 数组从底到顶依次为：被动 `BACKGROUND`、旧 `WM_SURFACE_FLAG_BACKGROUND` 桌面、`NORMAL`、`TOP`、`OVERLAY`。`wm_scene_raise()` 仅允许 `NORMAL` 与 `OVERLAY` 在本组内提升。
+- `work_top` 变化时夹取所有 `NORMAL` 窗口的 `frame_y` 到 `[work_top, max(work_top, H - 24)]`，取消进行中的 SSD 交互并标记全屏损伤。
+- 渲染、遮挡裁剪、命中与内容损伤统一经 `wm_scene_visible_frame()` 与工作区相交，源像素偏移仍相对未裁剪内容原点计算。
+
+### 3. 独立壁纸客户端（`/bin/wm_wallpaper`）
+
+- 图像解码与缩放（JPEG / BMP / PPM，`cover` / `contain` / `stretch` / `center`）位于 `user/wm_wallpaper/`，不再链接进 `user/wm`。
+- 命令接口：`/bin/wm_wallpaper --socket PATH --wallpaper PATH --wallpaper-mode MODE [--explicit]`（默认 `/tmp/wm.sock`、`/usr/share/wallpapers/default.jpg`、`cover`）。禁止 TCP 端点。
+- `user/wm` 在监听、kqueue 注册与首帧纯色底（`0x001B2838`）绘制后非阻塞启动 `/bin/wm_wallpaper`，保留 `--wallpaper` / `--wallpaper-mode` / `--no-wallpaper` 参数语义；`SIGCHLD` 回收时清空匹配 PID，退出时终止并等待仍存活的壁纸子进程。
+- 壁纸异常退出经正常断连清理露出纯色底 `0x001B2838`，不自动重启。
+
+### 4. 探针与回归入口
+
+- `user/wm --probe` 输出 `wallpaper_pid`、`work_top`，并在紧凑编号的 `win_N` 中包含 `layer`、`zone`、`passive`、`pid`。
+- `user/wm_demo` 新增 `--layer top|overlay`、`--exclusive-zone N`、`--viewer-check`，探针输出 `buttons` 与 `viewer_check`。
+- 验证命令：
+  ```bash
+  make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_wm_suite test_wm_tcp"
+  make PROFILE=x86_64-clang test-qemu SUITE=wm PACKAGES_DIR=<os01-packages>
+  make PROFILE=x86_64-clang test-qemu SUITE=terminal-wm PACKAGES_DIR=<os01-packages>
+  make PROFILE=aarch64-clang test-aarch64-wm PACKAGES_DIR=<os01-packages>
+  make PROFILE=aarch64-clang test-aarch64-terminal-wm PACKAGES_DIR=<os01-packages>
+  ```
+  追加 `KERNEL_LOCKDEP=1 IMAGE_SUBDIR=testd-lockdep` 可运行对应 lockdep 变体。

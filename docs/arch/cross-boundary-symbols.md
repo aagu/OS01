@@ -83,7 +83,7 @@ OS01 现有 `docs/arch.md` 已经定义了**多 arch 抽象层**的总体模式�
 - 镜像必须有的（kernel freestanding 路径必须用）：禁止在两个目录同时存在
   - **build 步骤 install 模式**：单一来源在 kernel 一侧，通过 build 步骤把头 install 到 libc sysroot；`#include` 一处生效
   - **合并模式**：kernel 直接 include libc 的头（前提：kernel 已声明 freestanding 并由 libc 提供该头）
-- 不允许「include-path 优先级伪造 libc ABI」——这是 aarch64 `-I libc/include` 兼容镜像层留下的隐患（参见 `docs/aarch64-libc-include-policy-closure-2026-09-18.md`）
+- 不允许「include-path 优先级伪造 libc ABI」——这是 aarch64 `-I libc/include` 兼容镜像层留下的隐患（参见 `docs/archive/aarch64/aarch64-libc-include-policy-closure-2026-09-18.md`）
 
 **判定标准**（违反 = 满足任一条）：
 - `kernel/include/compat/<name>.h` 与 `libc/include/<name>.h` 同时存在，且头注释没有「由 build 步骤 install」「自动生成」「指向单一来源」标识
@@ -202,7 +202,7 @@ OS01 现有 `docs/arch.md` 已经定义了**多 arch 抽象层**的总体模式�
 |---|---|
 | `docs/arch.md` | **总论**（facade + override 模式）；本 spec §2.3 引用其模式 |
 | `AGENTS.md` §Directory organization 第 3 条 | 本 spec §2.3 的 AGENTS 入口（已写入，本 PR 同步） |
-| `docs/aarch64-libc-include-policy-closure-2026-09-18.md` | 镜像层的历史背景（commit `23f916d` 的动机） |
+| `docs/archive/aarch64/aarch64-libc-include-policy-closure-2026-09-18.md` | 镜像层的历史背景（commit `23f916d` 的动机） |
 | `docs/superpowers/specs/2026-09-18-libc-include-policy-design.md` | 同上设计稿 |
 | `docs/superpowers/specs/2026-09-11-x86_64-kernel-ssp-design.md` | kernel 端 canary 设计稿（本 spec §3.1 引用） |
 | AAGU-5（entropy quality） | 未来 follow-up，由本 spec §3.3 「arch value」精神扩展 |

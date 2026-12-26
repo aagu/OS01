@@ -196,11 +196,11 @@ Read-write filesystem driver for FAT32 partitions. `fat32_init(dev, &fs)` reads 
 
 ## ext2 (`kernel/fs/ext2.c`, `kernel/include/fs/ext2.h`)
 
-Read-only filesystem driver for ext2. `ext2_init(dev, &fs)` reads the superblock from offset 1024, validates the ext2 magic (`0xEF53`), and builds block group descriptor metadata. Exposes `ext2_vfs_ops`:
+The ext2 driver supports reads and writes. `ext2_init(dev, &fs)` reads the superblock from offset 1024, validates the ext2 magic (`0xEF53`), and builds block group descriptor metadata. Exposes `ext2_vfs_ops`:
 
 - **Inode reading**: Computes block group from inode number, reads the inode table within that group, supports the `i_block[15]` block map (12 direct + single indirect + double/triple indirect, see below).
 - **Directory iteration**: Reads directory entries from inode blocks; each `ext2_dirent_t` is a variable-length record linked by `rec_len`.
-- **Read-only**: No write/create/unlink/rename/truncate operations.
+- **Updates**: Supports write, create, unlink, rename and truncate. A mount with `MS_RDONLY` rejects writes.
 - **Mount point**: Mounted at `/` in the GPT dual-partition layout.
 
 ### ext2 间接块映射
@@ -422,7 +422,7 @@ The dual-partition layout expects partition 0 = FAT32 ESP, partition 1 = ext2 ro
 
 ---
 
-## Init Sequence (`kernel/core/main.c:170-218`)
+## Init Sequence (`kernel/core/main.c`)
 
 1. `vfs_init()` — zero the mount table
 2. `devfs_init()` — mount `/dev`, register built-in char devices (null, zero, random, serial, tty)

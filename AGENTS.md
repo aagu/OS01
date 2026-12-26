@@ -10,6 +10,8 @@ OS01 是面向 x86_64 和 aarch64 的 UEFI hobby OS，两个架构共用 `kernel
 
 ## Development requirements
 
+- 查阅文档时，先从[文档索引](docs/README.md)定位对应主题的现行文档。旧路径失效时，按原文件名或主题在 `docs/archive/` 中查找原文，用于核对历史背景。
+- 核实实现行为和接口时以当前源码为准。核实构建、运行和测试命令时，以顶层 `Makefile` 及其引用的 `mk/` 规则为准。文档与代码不一致时，按当前实现和构建规则执行。
 - `docs/` 下的文档只描述当前生效的内容，不记录历史状态。`docs/archive/`、`docs/superpowers/`、`docs/roadmap.md` 和 `docs/changelog.md` 除外。
 - `docs/superpowers/` 用于归档开发过程文档。新任务的 spec、plan、report 分别写入 `specs/`、`plans/`、`reports/` 子目录，评审期间可直接修订本任务的文档。**仅在文档清理时将该目录视为只读**。
 - `docs/archive/` 始终只读，不新增、不修改。清理文档时，保留两个归档目录的原貌，即使后续重构导致链接或路径失效也不回填。需要更正的事实写进 `docs/` 现行文档或 `docs/changelog.md`。

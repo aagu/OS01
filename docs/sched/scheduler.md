@@ -225,7 +225,8 @@ Tasks register a blocking condition instead of busy-waiting:
 
 | File | Purpose |
 |------|---------|
-| `kernel/sched/core.c` | EEVDF core, task list, zombie publication, blocker framework |
+| `kernel/sched/fair.c` | EEVDF selection and run queue operations |
+| `kernel/sched/core.c` | Scheduling, task wakeup and switch completion |
 | `kernel/sched/fork.c` | `sched_fork()` — unified child-task publication transaction |
 | `kernel/sched/exec.c` | `sched_exec()` — unified address-space replacement (prepare / commit / retire) |
 | `kernel/sched/exit.c` | `sched_process_exit()` — unified exit + orphan adoption |
@@ -246,10 +247,10 @@ Tasks register a blocking condition instead of busy-waiting:
 4. **__switch_to** sets TSS.rsp0 to `next->thread->rsp0`, enabling ring-3 interrupts to land on the correct kernel stack.
 5. **GS must never be reloaded from a selector** — `kernel_thread_func` and `__switch_to` skip GS. Loading a selector clobbers the per-CPU MSR base.
 6. **on_cpu/on_rq access must use atomic ACQUIRE/RELEASE** — non-atomic access causes lost-update races across CPUs. The double-book bug (one task on two CPUs) was a 4-layer fix around this.
-7. **After struct changes**: `make clean` is mandatory (no header dependency tracking in Makefile).
+7. **After layout changes**: run the corresponding layout checks.
 
 ## Related
 
-- [docs/scheduler-complexity.md](scheduler-complexity.md) — 复杂度评估、风险地图、重构触发条件
+- [docs/sched/scheduler-complexity.md](scheduler-complexity.md) — 复杂度评估、风险地图、重构触发条件
 - [docs/smp/smp.md](../smp/smp.md) — SMP bringup, IPI, percpu, load balancing details
 - [docs/signal/signal.md](../signal/signal.md) — 信号投递机制（与调度器在 ret_from_intr 交汇）

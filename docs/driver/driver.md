@@ -490,7 +490,7 @@ rtc_write_datetime(&new_dt);
 ### aarch64 USB / HID / 显示接入（2026-11-28）
 
 > 本节是 roadmap P2「能力齐平」与 P4「硬件适配」的**技术底账**。闭环记录见 `docs/changelog.md` 2026-11-28 条目；
-> 真机取证见 [aarch64-usb-boot-qualification.md](aarch64-usb-boot-qualification.md) 与 [../testing/aarch64-rp1-irq.md](../testing/aarch64-rp1-irq.md)。
+> 真机取证见 [aarch64-usb-boot-qualification.md](aarch64-usb-boot-qualification.md) 与 [../archive/aarch64/aarch64-rp1-irq.md](../archive/aarch64/aarch64-rp1-irq.md)。
 
 **xHCI 控制器核心跨架构共用**：控制器核心、PCI 前端与 DMA 抽象均已上移到架构中立目录——
 `kernel/driver/xhci.c`（核心）、`kernel/driver/xhci_pci.c`（PCI 前端，统一 `xhci_probe()` 派发）、
@@ -774,7 +774,7 @@ QEMU 可通过 `qemutests/run_test.py --disk <诊断镜像的副本> gfx-present
 新增 VT100 CSI 终端模拟器，位于 TTY write 路径和 framebuffer 之间：
 
 * `console_putchar(char c)` — TTY 输出回调，CSI 状态机解析 VT100 序列并渲染字符
-* `console_init()` — 初始化终端光标位置和状态（在 `kernel_main` 末尾调用）
+* `console_init()` — 初始化终端光标位置和状态（在用户态启动准备阶段调用）
 * `console_blink_tick()` — PIT 100Hz 回调驱动光标下划线闪烁（800ms 周期，IRQ 上下文安全）
 
 **支持的 CSI 序列 (v1):**
@@ -869,7 +869,7 @@ uint32_t (*poll_file)(struct file *, uint32_t requested, struct poll_table *pt);
 
 ## 中断控制器
 
-系统使用 `hw_int_controller_t` 结构体表示硬件中断控制器，为驱动程序提供统一的中断控制接口：
+x86_64 的中断控制器由 `hw_int_controller_t` 描述。跨架构驱动的注册入口见[中断接口](../arch.md#中断接口)。
 
 ```c
 typedef struct hw_int_type {
@@ -881,10 +881,7 @@ typedef struct hw_int_type {
 } hw_int_controller_t;
 ```
 
-### 预定义控制器
-
-* `keyboard_controller` - 键盘中断控制器（APIC 可用时使用 IOAPIC）
-* `pit_controller` - PIT 中断控制器（APIC 可用时使用 IOAPIC）
+x86_64 的 `arch_irq_select_controller()` 按 GSI 和平台能力选择 IOAPIC 或 PIC。
 
 ## 硬件访问
 
@@ -897,40 +894,11 @@ typedef struct hw_int_type {
 * `inl` - 从 32 位端口读取数据
 * `outl` - 向 32 位端口写入数据
 
-这些函数定义在 `kernel/arch/x86_64/hw.h` 中。
+这些端口 I/O 函数定义在 [arch/x86_64/port_io.h](../../kernel/include/arch/x86_64/port_io.h) 中。跨架构的 MMIO 访问使用 [arch/io.h](../../kernel/include/arch/io.h)。
 
 ## 驱动程序初始化流程
 
-`kernel_main` 使用子系统框架（subsys）按 Phase 初始化驱动：
-
-### Phase 1-2（硬编码在 kernel_main 中）
-
-1. **串口硬件**：`init_serial()` - 初始化串口线配置（IER=0，无 IRQ）
-2. **物理内存**：`pmm_init()` - 物理内存管理
-3. **虚拟内存**：`vmm_init()` - 虚拟内存管理
-4. **帧缓冲**：`frame_buffer_init()` - 将帧缓冲重映射到虚拟地址空间
-
-### Phase 3-6（subsys_init_all，在 arch_register_subsys 中定义）
-
-| Phase | 组件 | 函数 | 必需 |
-|-------|------|------|------|
-| 3 | APIC | `apic_init()` | 是 |
-| 3 | PIC | `pic_init()` | 可选（无 APIC 时用）|
-| 4 | 定时器 | `timer_init()` | 是 |
-| 4 | PIT | `pit_init()` | 可选 |
-| 4 | LAPIC 定时器 | `lapic_timer_init()` | 可选 |
-| 5 | 串口 IRQ | `init_serial_irq()` | 是 |
-| 6 (`SUBSYS_PHASE_STORAGE`) | 设备/总线 + xHCI | `device_boot_init()` | 是 |
-| 6 (`SUBSYS_PHASE_STORAGE`) | USB HID | `xhci_hid_init()` | 可选（依赖 `device-boot`）|
-| 6 (`SUBSYS_PHASE_STORAGE`) | 键盘裁决 | `x86_keyboard_arbitrate_init()`（USB-HID 优先，按需 `keyboard_init()`）| 可选（依赖 `usb-hid`）|
-| 6 (`SUBSYS_PHASE_STORAGE`) | 鼠标裁决 | `x86_mouse_arbitrate_init()`（USB-HID 优先，按需 `mouse_init()`）| 可选（依赖 `usb-hid`、`keyboard`）|
-
-### Phase 7-9（硬编码在 kernel_main 中）
-
-7. **VFS/DevFS**：`vfs_init()` → `devfs_init()` → 注册设备（keyboard, fb, block）
-8. **TTY**：`tty_alloc()` → 将 serial/keyboard IRQ 连接到 TTY
-9. **Per-CPU + SMP**：`percpu_init()` → `smp_boot_aps()` → 每 CPU LAPIC 定时器启动
-10. **调度器 + 用户空间**：`task_init()` → 加载 /init.elf
+`kernel_main` 通过架构钩子启动控制器和设备。驱动按[子系统依赖](../subsys/subsys.md)注册，设备节点在 devfs 就绪后发布。[启动顺序](../architecture.md#内核启动顺序)列出控制器、设备、文件系统和用户态之间的依赖。
 
 ## 代码结构
 
@@ -995,49 +963,10 @@ typedef struct hw_int_type {
 
 ### 添加新驱动程序的步骤
 
-1. **创建驱动文件**：在 `kernel/driver` 目录下创建新的驱动文件
-2. **实现驱动逻辑**：实现驱动程序的核心逻辑
-3. **创建中断控制器**：如果需要中断，创建中断控制器
-4. **实现中断处理函数**：实现硬件中断处理函数
-5. **创建初始化函数**：实现驱动程序的初始化函数
-6. **注册中断**：在初始化函数中注册中断
-7. **添加头文件**：在 `kernel/include/driver` 目录下创建对应的头文件
-8. **初始化驱动**：在 `kernel_main` 函数中添加驱动初始化调用
-
-### 驱动程序示例
-
-以下是一个简单的驱动程序示例：
-
-```c
-// example_driver.c
-#include <driver/example_driver.h>
-#include <arch/x86_64/pic.h>
-#include <intr/interrupt.h>
-#include <arch/x86_64/hw.h>
-
-hw_int_controller_t example_controller = 
-{
-    .enable = pic_enable,
-    .disable = pic_disable,
-    .install = pic_install,
-    .uninstall = pic_uninstall,
-    .ack = pic_ack,
-};
-
-void example_handler(uint64_t nr, uint64_t parameter, pt_regs_t * regs)
-{
-    // 处理中断
-    // 读取硬件状态
-    // 发送 EOI 信号
-}
-
-void example_init()
-{
-    // 初始化硬件
-    // 注册中断
-    register_irq(IRQ_NUMBER, NULL, &example_handler, 0, &example_controller, "example");
-}
-```
+1. 确认设备所在总线和匹配方式，按[硬件接入指南](bringup-guide.md)选择驱动框架。
+2. 将通用逻辑放在 `kernel/driver/`，公共头放在 `kernel/include/driver/`。平台专用的硬件访问放在架构目录。
+3. 在驱动的探测路径申请资源、注册[中断](../interrupt/interrupt.md)并发布设备。处理探测失败和设备移除时的资源释放。
+4. 通过 `SUBSYS_INITCALL()` 注册初始化入口，声明所需阶段和依赖。按[测试规范](../testing/testing-policy.md)验证驱动和设备生命周期。
 
 ## 注意事项
 
@@ -1054,14 +983,6 @@ void example_init()
 3. **寄存器检查**：检查硬件寄存器状态
 4. **时序分析**：分析硬件操作的时序要求
 5. **模拟器调试**：使用 QEMU 等模拟器进行调试
-
-## 未来计划
-
-1. **扩展驱动程序**：添加更多硬件驱动，如 NVMe、网络等
-2. **驱动程序框架**：完善驱动程序框架，支持热插拔
-3. **设备管理**：实现设备管理系统，统一管理硬件设备
-4. **驱动程序抽象**：提供更高层次的驱动程序抽象，简化驱动开发
-5. **性能优化**：优化驱动程序性能，提高系统响应速度
 
 ## roadmap P4 硬件适配待办（技术底账）
 

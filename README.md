@@ -1,65 +1,83 @@
-# Craton — x86_64 Operating System from Scratch
+# Craton (OS01)
 
-Craton (formerly OS01) is a mature hobby x86_64 operating system built entirely from scratch, running on real hardware and QEMU.
+English · [简体中文](README.zh-CN.md)
 
-## Quick facts
+Craton is a hobby operating system for **x86_64 and AArch64**. It boots through UEFI on QEMU and on hardware such as the Raspberry Pi 5. This repository contains the bootloaders, kernel, C library, dynamic linker, and native user programs.
 
-- **Architecture:** x86_64, UEFI boot, higher-half kernel (`0xffff800000000000`)
-- **SMP:** Symmetric multi-processing (boot-time dynamic CPU count from MADT/DTB; no compile-time cap, default `-smp 2`)
-- **Memory:** 2MB huge pages, PMM+VMM+Slab allocator, COW fork, mmap/mprotect/munmap
-- **Scheduler:** Preemptive round-robin with CPU affinity, global task list
-- **Interrupts:** APIC/IOAPIC/LAPIC timer, IPI (TLB shootdown + resched), 8259A PIC fallback
-- **Filesystems:** FAT32 R/W, ext2 read-only + tmpfs + devfs + procfs, GPT dual partition
-- **Drivers:** PS/2 keyboard, 16550 serial, PIT, AHCI SATA, framebuffer
-- **User-space:** Busybox ash shell + applets, libc (printf/malloc/string/syscall), init
-- **Syscalls:** 48 syscalls (0-47), `int $0x80`, including fork/exec/waitpid, mmap, signal, futex
-- **Build:** Clang/LLVM, ld.lld, no cross-compiler needed, `x86_64-unknown-none` target
-- **Debug:** QEMU + GDB, serial debug output, `DEBUG_CHANNELS` logging framework
-- **Init:** Subsystem registration framework for arch-agnostic initialization
+Both architectures enter the same `kernel_main`. The default image starts a BusyBox ash shell. From there you can inspect the running system through `/proc` and manage packages with `ospkg`.
 
-## Quick start
+## Boot in QEMU
 
-```bash
-make run       # Build + run (-smp 2, gtk display, serial stdio)
-make debug     # Build + QEMU paused, GDB :1234
-make clean     # MANDATORY after struct changes (no header deps!)
+On Debian or Ubuntu, install the build tools and the QEMU emulators for the targets you want to run.
+
+```sh
+sudo apt install build-essential git python3 curl clang llvm lld \
+  dosfstools mtools e2fsprogs device-tree-compiler \
+  qemu-system-x86 qemu-system-arm qemu-system-gui
+git submodule update --init --recommend-shallow --jobs 4
 ```
 
-## Dependencies
+Run these commands from the OS01 checkout. Choose one target.
 
-- clang, llvm, lld, make, dosfstools, mtools, qemu-system-x86_64
-- OVMF.fd (UEFI firmware for QEMU)
-- Submodules: `git submodule update --init --recommend-shallow --jobs 4` (all submodules set `shallow = true` in `.gitmodules` to avoid cloning full upstream history)
+```sh
+make run                         # x86_64, QEMU q35, two CPUs
+make PROFILE=aarch64-clang run   # AArch64, QEMU virt, one CPU
+```
 
-## Documentation
+The build creates `build/<profile>/image/disk.img` and fetches the UEFI firmware on first use. QEMU opens a GTK window and writes serial output to your terminal. At the ash prompt, run `cat /proc/platform` to see which platform booted.
 
-Check `docs/` for detailed documentation on architecture, SMP bring-up, scheduler, syscalls, memory management, interrupts, and more.
+To build third-party packages from source, clone [os01-packages](https://github.com/aagu/os01-packages) alongside OS01 and pass its path to Make.
+
+```sh
+git clone https://github.com/aagu/os01-packages.git ../os01-packages
+make PACKAGES_DIR=../os01-packages run
+```
+
+The build can also use cached packages or prebuilt inputs in `build/<profile>/p-candidates/`. See the [build guide](docs/build/build.md) for firmware overrides, headless runs, and board-specific images.
+
+## Choose an image
+
+The [image sets](config/image-sets/) select the programs and services installed on the disk. For example, `make IMAGE_SET=desktop run` boots into the graphical terminal.
+
+| Image set | What it provides |
+| --- | --- |
+| `base` (default) | BusyBox ash, libc, and the `ospkg` package manager |
+| `desktop` | A graphical terminal and window manager |
+| `dev` | TinyCC for compiling C programs inside Craton |
+| `ssh` | A Dropbear SSH server |
+| `games` | Tetris and Doom. See the [Doom guide](docs/games/doom.md) for game data requirements. |
+
+## Explore the system
+
+- [Boot and architecture](docs/arch.md) — The UEFI loaders pass a shared `boot_context` to the kernel. Architecture-specific hooks handle CPU setup, interrupts, and device discovery.
+- [Scheduling](docs/sched/scheduler.md) — The EEVDF scheduler uses per-CPU run queues and balances work across CPUs.
+- [Virtual memory](docs/memory/cow-mmap.md) — Processes share pages after `fork` until a write triggers a copy. User programs can map memory with `mmap` and change permissions with `mprotect`.
+- [Filesystems](docs/fs/filesystem.md) — The GPT disk has an ext2 root filesystem at `/` and a FAT32 EFI system partition at `/boot`. The VFS also supports tmpfs, devfs, and procfs.
+- [Networking](docs/net/network.md) — The socket interface connects user programs to lwIP and the network drivers.
+- [Graphics](docs/gui/gui.md) — The terminal runs ash on a pseudoterminal. The window manager can display applications locally or stream them to a host viewer.
+
+Start with the [source tree guide](docs/structure.md) or browse the [documentation index](docs/README.md). Most project documentation is in Chinese.
+
+## Test and debug
+
+```sh
+make lib                              # Prepare the sysroot on a fresh checkout
+make test-host                        # Host tests
+make test-static                      # Static checks
+make test-qemu SUITE=phase-0          # x86_64 boot smoke test
+make PROFILE=aarch64-clang test-aarch64 MODE=boot-contract
+make debug                            # Pause x86_64 QEMU for GDB on port 1234
+```
+
+See the [testing policy](docs/testing/testing-policy.md) and [debugging guide](docs/debug/debug.md) for more targets and examples.
 
 ## License
 
-Craton is released under the [MIT license](LICENSE).
+Craton is released under the [MIT license](LICENSE). Third-party components retain their own licenses. The [submodules](.gitmodules) include lwIP, posix-uefi, and uACPI. The [musl algorithms manifest](thirdpart/musl-libc-algorithms.manifest) records the origin of imported libc code.
 
-Third-party components are consumed under their own licenses and are **not**
-covered by Craton's license:
-
-| Component | License | Form |
-|---|---|---|
-| busybox 1.36.1 | GPL-2.0-only | external package (`config/packages/external.json`, built by `os01-packages`) |
-| doomgeneric | GPL-2.0 | locked build-input package (`config/packages.lock`) |
-| lwIP | BSD-3-Clause | submodule (`thirdpart/lwip`) |
-| mbedtls | Apache-2.0 OR GPL-2.0-or-later | locked build-input package (`config/packages.lock`) |
-| posix-uefi | MIT | submodule (`thirdpart/posix-uefi`) |
-| musl algorithms (floatscan/strtod) | MIT | pinned archive (`thirdpart/musl-libc-algorithms/`, manifest records provenance + SHA256) |
-
-sqlite3, dte, dropbear, zstd, lz4 and tinycc are likewise external packages
-pinned by `config/packages.lock` and built from the separate
-`os01-packages` recipe repository.
-
-Note on distribution: `disk.img` ships BusyBox/doomgeneric binaries next to the
-Craton kernel — they are separate programs (mere aggregation), each remaining
-under its own license.
+The [package lock](config/packages.lock) lists external packages. BusyBox and DoomGeneric are separate GPL-licensed programs distributed alongside the kernel in images that include them. See the [package recipes](https://github.com/aagu/os01-packages/tree/main/packages) for individual license terms.
 
 ## References
 
-- 《一个64位操作系统的设计与实现》 (https://www.ituring.com.cn/book/2450)
-- osdev wiki (https://wiki.osdev.org/Main_Page)
+- [《一个64位操作系统的设计与实现》](https://www.ituring.com.cn/book/2450)
+- [OSDev Wiki](https://wiki.osdev.org/Main_Page)

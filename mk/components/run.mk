@@ -249,7 +249,7 @@ print-user-paths:
 # capability badge is evaluated against the active profile's
 # PROFILE_CAPABILITIES, so a user on aarch64-clang sees (uefi) badges
 # on aarch64 targets and "n/a (active profile lacks <cap>)" on x86-only ones
-# instead of a hard error. AGENTS.md Quick start and the docs are the canonical
+# instead of a hard error. AGENTS.md Build and test and the docs are the canonical
 # recipes; this is the discoverability surface for `make` itself.
 .PHONY: help
 # help is table-driven: one HELP_SEC_* variable per section, each entry a
@@ -294,7 +294,7 @@ HELP_SEC_FRAMEWORK := \
 	'test-doctor' '(always)' 'Compare local clang/ld.lld/qemu versions against ci/Dockerfile pins (exits 2 only if a tool cannot execute)' \
 	'ci-local' '(always)' 'Run test suite inside ghcr.io/aagu/os01-ci:latest via docker/podman (SUITE=<name> or MAKE_ARGS=...)'
 HELP_SEC_STANDALONE := \
-	'test-syscall' '(x86-qemu)' 'RETAINED ALIAS — see docs/build/build.md section 4 (AGENTS.md exact-target requirement; use OS01_SYSTEST=1 test-qemu SUITE=systest in new code)' \
+	'test-syscall' '(x86-qemu)' 'RETAINED ALIAS — see docs/build/build.md (测试别名与独立检查) (AGENTS.md exact-target requirement; use OS01_SYSTEST=1 test-qemu SUITE=systest in new code)' \
 	'test-syscall-repeat' '(x86-qemu)' 'QEMU exec/exit stability through normal terminal (x86_64_systest_repeat.py)' \
 	'test-ospkg-v2' '(userland)' 'ospkg v2 dual-arch QEMU recovery/startup E2E (OS01_SYSTEST=1)' \
 	'test-user-canary' '(x86-qemu)' '6-step SSP / user-stack canary audit (spec 2026-09-17)' \
@@ -334,7 +334,7 @@ help:
 	@echo 'Standalone test targets (distinct harness / image variant):'
 	@printf '  %-22s %-13s %s\n' $(HELP_SEC_STANDALONE)
 	@echo ''
-	@echo 'Focused compatibility checks (retained; see docs/build/build.md alias policy):'
+	@echo 'Focused compatibility checks (retained; see docs/build/build.md (测试别名与独立检查)):'
 	@printf '  %-22s %-13s %s\n' $(HELP_SEC_FOCUSED)
 	@echo ''
 	@echo 'Maintenance:'
@@ -343,8 +343,8 @@ help:
 	@echo 'Common flags: PROFILE=<name>, DEBUG_CHANNELS=<a,b>, OS01_SYSTEST=1,'
 	@echo '              OS01_NETTEST=1, INITTAB_FILE=<path>, KERNEL_SELFTEST=1,'
 	@echo '              NDEBUG=1, LOG_TARGET=serial|both.'
-	@echo 'See AGENTS.md Quick start and docs/build/build.md for recipes.'
-	@echo 'See docs/build/build.md alias policy for the retained focused checks (test-runtime, test-kernel-layout, test-kernel-canary-contract, test-user-canary, test-pmm-boot-reservation).'
+	@echo 'See AGENTS.md Build and test and docs/build/build.md for recipes.'
+	@echo 'See docs/build/build.md (测试别名与独立检查) for the retained focused checks (test-runtime, test-kernel-layout, test-kernel-canary-contract, test-user-canary, test-pmm-boot-reservation).'
 # ── Image alias ─────────────────────────────────────────────
 # `make image` builds the current profile's disk image — variant-resolved
 # (OS01_SYSTEST=1 / OS01_NETTEST=1 / INITTAB_FILE=config/inittab.test select

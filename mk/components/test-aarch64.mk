@@ -352,7 +352,7 @@ _test-aarch64-run-exception-trace:
 # runner never rebuilds and never guesses a variant. Every sched boot
 # uses the per-CPU diagnostic DTB (the prebuilt edk2 firmware does not
 # expose FDT through the EFI configuration table on current QEMU; see
-# docs/build/build.md "MODE=sched").
+# docs/testing/suites.md "MODE=sched").
 AARCH64_SCHED_CASES := positive sp-top sp-low pc-low pc-data
 define _aarch64_sched_prep
 .PHONY: _test-aarch64-prep-sched-$(1)

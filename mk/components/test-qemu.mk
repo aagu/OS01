@@ -630,11 +630,11 @@ test-syscall-repeat: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRM
 
 # test-syscall — retained AGENTS.md-required alias exception.
 #
-# AGENTS.md (lines 60, 70) requires the literal invocation
+# AGENTS.md (Build and test) requires the literal invocation
 #   `make OS01_SYSTEST=1 test-syscall`
 # even though the canonical bucket target is `test-qemu SUITE=systest`.
 # All other forwarding aliases were removed in the 2026-09-26 cleanup
-# (see docs/build/build.md §alias policy); this is the single
+# (see docs/build/build.md, 测试别名与独立检查); this is the single
 # permitted exception. The recipe is a one-liner that delegates to
 # the canonical bucket target with the same flag set so the alias
 # never drifts from the underlying harness.

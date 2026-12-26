@@ -5,7 +5,7 @@ GDK/Qt、QEMU ui/gtk.c、QEMU 的 PS/2 打包、guest 的 i8042 驱动四层。
 本目录提供一组**宿主侧**工具，把每一层的中间量都抓出来，使结论可复算。
 
 调查背景与全部实测数据见
-[`docs/debug/2026-10-25-qemu-gtk-mouse-pointer.md`](../../docs/debug/2026-10-25-qemu-gtk-mouse-pointer.md)。
+[`docs/archive/debugging/2026-10-25-qemu-gtk-mouse-pointer.md`](../../docs/archive/debugging/2026-10-25-qemu-gtk-mouse-pointer.md)。
 
 这些工具**不属于 OS01 构建**：不挂进根 Makefile、不进 profile 依赖、
 不产生 guest 侧产物，只在开发机上按需编译。

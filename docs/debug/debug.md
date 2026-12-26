@@ -77,28 +77,15 @@ continue
 
 VS Code 调试的配置可以查看 `.vscode` 文件夹。
 
-### AArch64 phase 1
+### AArch64 串口调试
 
-AArch64 boots only through UEFI (`make run-aarch64-uefi`); the direct
-QEMU `-kernel` boot path has been removed, so the previous
-**Debug AArch64 kernel (QEMU)** launch configuration is no longer
-applicable.  UEFI hand-off and the early phase-1 setup are exercised by
-running `make run-aarch64-uefi` and inspecting the PL011 serial output.
-GDB attach against the UEFI boot path is not wired up.
+运行 `make PROFILE=aarch64-clang run`，在宿主终端查看 UEFI 交接和内核启动日志。需要定位启动阶段时，可用 `make PROFILE=aarch64-clang test-aarch64 MODE=boot-contract` 检查阶段契约。
 
 ## 4. 串口调试
 
 系统使用串口进行调试输出，在运行时可以通过终端查看串口输出。
 
-在代码中，可以使用以下函数输出调试信息：
-
-```c
-// 内核打印函数
-color_printk(RED, BLACK, "Hello, World!\n");
-
-// 串口打印函数
-serial_printk("Debug message: %x\n", value);
-```
+内核运行日志通过 `log_*` 或 `debug_<channel>()` 输出。早期启动和致命路径的例外见[日志规范](../log/log.md)。
 
 ## 5. 日志系统
 
@@ -161,7 +148,7 @@ make kernel.bin LOG_TARGET=both      # 串口 + 帧缓冲
 
 ## 6. 调试技巧
 
-### 5.1 设置断点
+### 6.1 设置断点
 
 在代码中设置断点可以帮助你了解程序的执行流程：
 
@@ -172,7 +159,7 @@ break pmm_init
 break vmm_init
 ```
 
-### 5.2 查看内存
+### 6.2 查看内存
 
 查看内存内容可以帮助你了解数据的存储情况：
 
@@ -184,7 +171,7 @@ x/10x 0x100000
 x/10i $pc
 ```
 
-### 5.3 查看调用栈
+### 6.3 查看调用栈
 
 查看调用栈可以帮助你了解函数的调用关系：
 
@@ -193,7 +180,7 @@ x/10i $pc
 backtrace
 ```
 
-### 5.4 单步执行
+### 6.4 单步执行
 
 单步执行可以帮助你了解程序的详细执行流程：
 

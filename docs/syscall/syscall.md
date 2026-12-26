@@ -1,6 +1,11 @@
 # Syscall interface
 
-System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9`. Up to 6 arguments via the `syscall6()` wrapper. Return value in `rax`. 77 syscalls total (0..76).
+The native ABI defines 103 syscall numbers (0–102). The table below uses x86_64 register names. AArch64 passes the same arguments in order.
+
+| Architecture | Instruction | Number | Arguments | Result |
+| --- | --- | --- | --- | --- |
+| x86_64 | `int $0x80` | `rax` | `rdi, rsi, rdx, r10, r8, r9` | `rax` |
+| AArch64 | `svc #0` | `x8` | `x0–x5` | `x0` |
 
 ## Syscall table
 
@@ -58,7 +63,7 @@ System calls use `int $0x80` with syscall number in `rax` and arguments in `rdi`
 | 49 | `SYS_ppoll` | rdi=fds, rsi=nfds, rdx=tsp, r10=sigmask | Poll with signal mask |
 | 50 | `SYS_select` | rdi=nfds, rsi=readfds, rdx=writefds, r10=exceptfds, r8=timeout | Synchronous I/O multiplexing |
 | 51 | `SYS_pselect6` | rdi=nfds, rsi=readfds, rdx=writefds, r10=exceptfds, r8=tsp, r9=sigmask | Select with signal mask |
-| 52 | `SYS_socket` | rdi=domain, rsi=type, rdx=protocol | Create socket (AF_INET; SOCK_STREAM/SOCK_DGRAM) |
+| 52 | `SYS_socket` | rdi=domain, rsi=type, rdx=protocol | Create an AF_INET stream or datagram socket, or an AF_UNIX stream socket |
 | 53 | `SYS_bind` | rdi=fd, rsi=sockaddr, rdx=addrlen | Bind socket (addrlen ≥ sizeof(sockaddr_in)) |
 | 54 | `SYS_connect` | rdi=fd, rsi=sockaddr, rdx=addrlen | Connect socket (sin_port network byte order → host byte order) |
 | 55 | `SYS_listen` | rdi=fd, rsi=backlog | Listen for connections |
@@ -118,24 +123,7 @@ Syscall numbers are duplicated in two locations — both must stay in sync:
 
 ## User-space invocation
 
-The libc `syscall()` inline function in `<sys/syscall.h>` wraps the `int $0x80` invocation:
-
-```c
-static inline int64_t syscall(uint64_t nr, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
-    int64_t ret;
-    __asm__ __volatile__(
-        "int $0x80"
-        : "=a"(ret)
-        : "a"(nr), "D"(arg1), "S"(arg2), "d"(arg3)
-        : "memory"
-    );
-    return ret;
-}
-```
-
-A `syscall6()` variant passes args 4–6 via `r10`, `r8`, `r9` for syscalls needing more than 3 arguments (e.g. `SYS_mmap`).
-
-Higher-level libc functions (`read()`, `exec()`, etc.) call these wrappers.
+The wrappers in [sys/syscall.h](../../libc/include/sys/syscall.h) use the architecture-specific implementations in [libc_arch](../../libc/include/libc_arch/). Use `syscall6()` for calls such as `mmap` that need six arguments.
 
 ## Kernel-side dispatch
 
@@ -143,82 +131,15 @@ Higher-level libc functions (`read()`, `exec()`, etc.) call these wrappers.
 
 The adapter writes the handler result to `rax` unless `sigreturn` successfully restored a saved frame and set `suppress_writeback`. After the syscall, it delivers pending signals only when the saved frame has user CPL=3. Return goes through `ret_from_exception` → `RESTORE_ALL` → `iretq`.
 
-Out-of-range numbers return `-EINVAL`; every number the UAPI defines now has a handler. The UAPI table covers 0..92; all 93 numbers have handlers. Changing the Linux ABI translation table, its signed 8-bit representation, or unknown-number conventions is deferred to ARCH-2.
+## 跨架构共享 syscall 表
 
-## 跨架构共享 syscall 表（2026-11-12）
+[dispatch.c](../../kernel/syscall/dispatch.c) 维护唯一的 `syscall_table`。两种架构都将寄存器解码为 `syscall_ctx_t`，再由 `syscall_dispatch()` 检查表项和 `pledge` 限制。被限制的调用返回 `-EPERM`。
 
-`kernel/syscall/dispatch.c` 只有**一张** `syscall_table`。AArch64 不维护第二张分派表，
-而是用 `OS01_SYSCALL_A64_SUBSET=1` 编译**同一张表**，只隐藏未编入的表项：
+- x86_64 原生入口使用完整表。无处理函数的编号返回 `-EINVAL`。Linux 兼容进程使用独立的编号转换。
+- AArch64 的 [aarch64_user_syscall](../../kernel/arch/aarch64/intr/syscall.c) 使用 `OS01_SYSCALL_A64_SUBSET` 编译同一张表。没有处理函数的编号返回 `-ENOSYS`。
+- AArch64 精简自测配置保留 15 个基础表项。产品配置按 `OS01_HAS_USERSPACE`、`OS01_HAS_VFS` 和 `OS01_HAS_NET` 启用进程、文件系统和网络调用。套接字组依赖用户态能力，`getifaddr` 依赖网络能力。`arch_prctl` 仅适用于 x86_64。
 
-```c
-static const syscall_entry_t syscall_table[SYS_setrlimit + 1] = {
-    /* 共享区（两个架构都服务） */
-    [SYS_exit]         = { sys_native_exit,         "exit" },
-    [SYS_getpid]       = { sys_native_getpid,       "getpid" },
-    [SYS_getppid]      = { sys_native_getppid,      "getppid" },
-    [SYS_clock_gettime]= { sys_native_clock_gettime,"clock_gettime" },
-    [SYS_brk]          = { sys_mm_dispatch,         "brk" },
-    [SYS_mmap]         = { sys_mm_dispatch,         "mmap" },
-    [SYS_mprotect]     = { sys_mm_dispatch,         "mprotect" },
-    [SYS_munmap]       = { sys_mm_dispatch,         "munmap" },
-    [SYS_fork]         = { sys_native_fork,         "fork" },
-    [SYS_waitpid]      = { sys_native_waitpid,      "waitpid" },
-    [SYS_exec]         = { sys_native_exec,         "exec" },
-    [SYS_kill]         = { sys_native_kill,         "kill" },
-    [SYS_signal]       = { sys_native_signal,       "signal" },
-    [SYS_sigprocmask]  = { sys_native_sigprocmask,  "sigprocmask" },
-    [SYS_sigreturn]    = { sys_native_sigreturn,    "sigreturn" },
-#if !defined(OS01_SYSCALL_A64_SUBSET) || OS01_HAS_VFS
-    /* fs 组（arch-neutral sys_fs.c）：x86 无条件服务，aarch64 随 VFS 门服务 */
-    [SYS_write]        = { sys_fs_dispatch,         "write" },
-    [SYS_read]         = { sys_fs_dispatch,         "read" },
-    [SYS_open]         = { sys_fs_dispatch,         "open" },
-    /* … 共 32 项，见 kernel/syscall/dispatch.c:64-97 */
-#endif
-#ifndef OS01_SYSCALL_A64_SUBSET
-    /* x86_64 独有 */
-    ...
-#endif
-};
-```
-
-- **当前 aarch64 服务 47 项**：
-  - **4 项 native**：`exit` / `getpid` / `getppid` / `clock_gettime`
-  - **4 项 VM**：`brk` / `mmap` / `mprotect` / `munmap`
-  - **7 项进程/信号**：`fork` / `waitpid` / `exec` / `kill` / `signal` / `sigprocmask` / `sigreturn`
-  - **6 项 misc/msync**（`OS01_HAS_USERSPACE` 下编入）：`putchar` / `getrandom` / `sync` / `reboot` / `uname` / `msync`
-  - **4 项 time**：`time` / `gettimeofday` / `nanosleep` / `times`
-  - **2 项 rlimit**：`getrlimit` / `setrlimit`
-  - **5 项 proc**：`umask` / `setpgid` / `getpgid` / `setsid` / `getsid`
-  - **`futex`** 1 项
-  - **38 项 fs 组**（随 `OS01_HAS_VFS` 一起编入，2026-11-18 起）：`write` / `read` /
-    `open` / `close` / `dup` / `dup2` / `pipe` / `chdir` / `getcwd` / `stat` / `fstat` /
-    `lseek` / `fcntl` / `ioctl` / `getdents64` / `access` / `unlink` / `mkdir` / `rmdir` /
-    `rename` / `truncate` / `ftruncate` / `chmod` / `fchmod` / `poll` / `ppoll` /
-    `select` / `pselect6` / `symlink` / `readlink` / `lstat` / `fstatat` / `fsync` /
-    `readv` / `writev` / `openat` / `dup3` / `pipe2`
-  - **合计 71 项**（2026-11-28 复核）。net 组 13 项与 `arch_prctl` 1 项仍隐藏
-    （`kernel/syscall/dispatch.c:132-153`）。
-- **x86_64 全表 93 项**（`kernel/include/uapi/syscall.h` 定义 `SYS_*` 0..92 无空洞），
-  全部表项都有 handler，**实际可达 93 项**；
-  与 aarch64 的缺口恒为 **14 项** = 网络 13 + `arch_prctl` 1。
-- **arch-neutral 的 native handler**：`exit` / `getpid` / `getppid` / `clock_gettime`
-  抽到 `kernel/syscall/sys_native.c`，它们不访问寄存器帧（参数由 `syscall_ctx_t` 携带），
-  因此两个架构可共用。`clock_gettime` 复用既有的 clock-id 检查与 `copy_to_user_ft()` 语义。
-- **`SYS_fork`** 由 `sys_native.c` 提供，COW 写路径与 clone 事务跨架构共享。
-- **退出走架构门面**：`kernel/include/arch/syscall.h` 声明 `arch_syscall_exit(status)`；
-  x86_64 实现写 `current->exit_code` 后调用 `do_exit()`，若 `do_exit()` 意外返回则屏蔽 IRQ
-  并停机，绝不返回用户态。aarch64 的实现随 SVC 接线落地。
-- **VM 四项**：`sys_mm_dispatch` 的 x86 分支保留既有 `do_*` / `mm_set_brk` 路径，
-  aarch64 分支委派给 `arch_syscall_user_vm()`；`SYS_futex` 留在 x86 独有区。
-
-宿主用例 `test_syscall_dispatch` 从**同一份源码**同时证明 x86 全表与 AArch64 子集两种配置。
-闭环记录见 `docs/changelog.md` 2026-11-12 条目；aarch64 用户态整体现状见
-[arch.md](../arch.md#aarch64-用户态现状m42026-11-11--2026-11-18-闭环)。
-
-## Known bug
-
-`SYS_putchar` → `color_printk` shares a static 4KB buffer with `serial_printk`. Repeated spawn of programs using framebuffer I/O (like `/init.elf` with `printf`) can corrupt the buffer during concurrent use, causing crashes on the 3rd–4th spawn. See [[spawn-ud-crash-syscall-prefault]].
+验证分派表可运行宿主用例 `test_syscall_dispatch`。端到端测试分别使用 `make OS01_SYSTEST=1 test-syscall` 和 `make PROFILE=aarch64-clang test-aarch64 MODE=systest`。
 
 ## User-pointer boundary semantics
 
@@ -362,4 +283,3 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 POSIX 正则引擎未实现（`libc/include/regex.h` 为桩头，`regcomp`/`regexec` 全空转）、`glob` 为返回
 `GLOB_NOMATCH` 的桩（`libc/stdlib/glob.c:5-12`）、`fnmatch` 仅消费 `FNM_NOESCAPE`
 （`libc/string/fnmatch.c:12` 的 `(void)flags;`，消费点 `:55`）。详见 [../libc/libc.md](../libc/libc.md)。
-

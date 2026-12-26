@@ -1,21 +1,6 @@
 # OS01 x86_64 Clang/LLVM Toolchain Override Contract
 
-This document is the operator-facing reference for the x86_64 Clang/LLVM build
-contract that Commits A-H of the toolchain refactor (see
-[`docs/superpowers/specs/2026-08-31-toolchain-refactor-design.md`](../superpowers/specs/2026-08-31-toolchain-refactor-design.md))
-established on top of the pre-existing OS01 Makefiles. It documents the
-overrides you can pass on the `make` command line, where each override is
-validated, and which `make` target to run to check the resulting artifacts.
-
-> **2026-09-02 update (GNU Make build refactor):** the toolchain contract
-> moved into the profile system. The single source of truth is now
-> `mk/toolchains/clang.mk`, included by the `x86_64-clang` profile
-> (`mk/profiles/x86_64-clang.mk`); every component receives the tools through
-> the profile (`OS01_PROFILE_FILE`), never through the environment. The
-> validation rules below (Clang-only `CLANG`, `CC=cc` rejection, `LLVM_*`
-> PATH-safety, `UEFI_CLANG`) are unchanged in behavior — see
-> [Profile mode and allowed overrides](#profile-mode-and-allowed-overrides)
-> for the current entry points, and note the **controlled environment** rule.
+This guide covers x86_64 Clang and LLVM overrides. See the [build guide](build.md) for the two profiles and the [build system](harness.md) for target capabilities.
 
 ## Profile mode and allowed overrides
 
@@ -79,18 +64,15 @@ Entry points are capability-aware. Invoking a target the selected profile
 cannot provide fails at parse time, before any compilation:
 
 ```text
-$ make PROFILE=aarch64-clang run
-Makefile:...: *** PROFILE='aarch64-clang' lacks capability 'rootfs'.  Stop.
-
-$ make PROFILE=x86_64-clang aarch64-uefi
-mk/components/run.mk:...: *** PROFILE='x86_64-clang' lacks capability 'uefi'.  Stop.
+$ make PROFILE=aarch64-clang run-kvm
+make: *** PROFILE='aarch64-clang' lacks capability 'x86-qemu'. Stop.
 ```
 
 `make validate` also prints the resolved profile identity:
 
 ```text
 $ make validate-profile
-profile=x86_64-clang triple=x86_64-unknown-none sysroot=/.../build/x86_64-clang/sysroot capabilities=kernel userland rootfs uefi
+profile=x86_64-clang triple=x86_64-unknown-none sysroot=/.../build/x86_64-clang/sysroot capabilities=kernel userland rootfs uefi x86-qemu
 ```
 
 ### Compiler-runtime validation and E2E suites
@@ -113,8 +95,8 @@ Keep the in-kernel and syscall E2E suites separate, since selftests start
 kernel threads that can interfere with the syscall suite:
 
 ```bash
-make clean && make KERNEL_SELFTEST=1 test-kernel-selftest
-make clean && make OS01_SYSTEST=1 test-syscall
+make KERNEL_SELFTEST=1 test-kernel-selftest
+make OS01_SYSTEST=1 test-syscall
 ```
 
 The selftest target builds only `kernel/selftest`, `artifacts/kernel/selftest`
@@ -457,57 +439,7 @@ profile-only UEFI overlay reduction spec under
 
 ## aarch64 out of scope
 
-The aarch64 build deliberately has **no x86 toolchain variables**: the
-`aarch64-clang` profile does not include `mk/toolchains/clang.mk`, so it does
-not see `--target=x86_64-unknown-none`, and no validated x86 tool is exported
-to the inner make. Proof (the aarch64 UEFI dry run contains no x86 triple):
-
-```
-$ make PROFILE=aarch64-clang aarch64-uefi -n > /tmp/aarch64-dryrun.log
-$ grep -c 'x86_64-unknown-none' /tmp/aarch64-dryrun.log
-0
-```
-
-The aarch64 kernel uses its own per-arch make.config
-(`kernel/arch/aarch64/make.config`) which sets `clang -target aarch64-none-elf`
-directly. Because `clang.mk` is never included, neither `CLANG_ID`,
-`EFFECTIVE_CC`, nor any `LLVM_*` variable is ever set in the aarch64 DAG.
-
-## Verification matrix (this host)
-
-Host: homeserver, `clang-22.1.8` (`/usr/bin/clang` = `clang-22.1.8`).
-`clang-18` is **not** installed on this host — see [Manual follow-up](#manual-follow-up-clang-18).
-
-| Step | Check | Result |
-|------|-------|--------|
-| 1 | `make validate` | **7/7 pass**, exit 0 (all labels printed; `Machine: EM_X86_64 (0x3E)`, three `GLOBAL` symbols, BOOTX64.EFI coff-exports OK) |
-| 2 | `make test` | **16/16 suites**, 0 failed (full pass: `Suites: 16 \| Failed: 0`) |
-| 3 | `make kernel.bin` | exit 0; `kernel.bin` = 1,706,256 bytes |
-| 3 | `make user` | exit 0; 19 ELFs in `build/x86_64-clang/user/`, including `busybox.elf` = 192,976 bytes |
-| 4 | `rm -f disk.img && make disk.img` | exit 0; `disk.img` = 202,375,168 bytes (192 MB, GPT dual-partition) |
-| 5 | Headless QEMU boot (`-M q35 -smp 2 -drive if=pflash,format=raw,readonly=on,file=build/x86_64-clang/firmware/OVMF.fd … -serial stdio -no-reboot`) | reached userspace; last lines of the boot log:<br>`+--------------------------------+`<br>`\|  OS01 Init v1.0 (PID 1)        \|`<br>`+--------------------------------+`<br>`init: running as PID 2`<br>`init: phase SYSINIT`<br>`init: phase WAIT`<br>`init: phase ONCE`<br>`init: entering supervision loop`<br>`init: started pid 3: '/bin/terminal' (respawn)`<br>`BusyBox v1.36.1 (2026-09-01 00:14:57 CST) built-in shell (ash)`<br>`#` |
-| 6 | `make PROFILE=aarch64-clang aarch64-uefi -n` then `grep -c x86_64-unknown-none` | **0** (no x86 toolchain triple in the aarch64 dry-run) |
-
-### Manual follow-up: `clang-18`
-
-The plan (S16) calls for a clean-build matrix on both `CLANG=clang-18` and
-`CLANG=clang-22`. This host has only `clang-22.1.8` installed, so the
-`clang-18` leg is recorded here as a **manual follow-up**. To reproduce the
-verification matrix on a host that has both Clang versions:
-
-```
-make PROFILE=x86_64-clang clean && CLANG=clang-18 make PROFILE=x86_64-clang kernel.bin && CLANG=clang-18 make PROFILE=x86_64-clang validate
-CLANG=clang-18 make PROFILE=x86_64-clang test
-make PROFILE=x86_64-clang clean && CLANG=clang-22 make PROFILE=x86_64-clang kernel.bin && CLANG=clang-22 make PROFILE=x86_64-clang validate
-CLANG=clang-22 make PROFILE=x86_64-clang test
-```
-
-The expected outcome, based on the validation contract, is that all seven
-`make validate` checks pass identically under either Clang version, and
-that `make test` reports `Suites: 16 | Failed: 0`. The contract is designed
-to be version-agnostic — `CLANG=clang-N` only requires that `clang-N`'s
-banner contains `clang` and that `clang-N -print-resource-dir` returns a
-non-empty path.
+The AArch64 profile specifies its own compiler, linker and LLVM tools in `mk/profiles/aarch64-clang.mk`. Its target triple is `aarch64-none-elf`.
 
 ## Worked examples
 
@@ -515,7 +447,7 @@ non-empty path.
 
 ```
 make PROFILE=x86_64-clang kernel.bin   # uses clang, target=x86_64-unknown-none
-make PROFILE=x86_64-clang test         # 16 host-test suites
+make PROFILE=x86_64-clang test         # Local checks
 ```
 
 **Pin a specific Clang**:

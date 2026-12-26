@@ -1,30 +1,8 @@
 # Scheduler complexity assessment & extension guide
 
-Status: assessment / decision record — Aug 2026, after commit
-`f58d1a1` ("fix(sched): never schedule one task on two CPUs") and
-`3b28b3d`.  Validated baseline: **36/36 gtk+stdio runs clean**
-(systest 126 passed, 2 CPUs).
+This assessment discusses the trade-offs of EEVDF, load balancing and task reclamation. For current source locations see the [scheduler reading guide](scheduler-reading-guide.md).
 
-> Note: `docs/scheduler.md` still describes the pre-EEVDF round-robin
-> design (global task list + per-CPU affinity).  The code has moved to
-> per-CPU rbtree runqueues with EEVDF (`pick_eevdf`, vruntime/deadline)
-> plus `sched_balance()` work stealing.  This document reflects the
-> current code, not the old doc.
-
-## 1. Current scheduler composition (`kernel/sched/task.c`, 1947 lines)
-
-| Component | ~Lines | Complexity |
-|-----------|--------|------------|
-| EEVDF core (`update_curr` / `cmp_deadline` / `enqueue_task` / `dequeue_task` / `pick_eevdf`) | 61 | vruntime + deadline + rbtree (Linux 6.6-style) |
-| `task_wake` (on_rq/on_cpu re-check, wakeup boost, cpu retry) | 63 | lock ordering + atomic visibility |
-| `sched_balance` (double-lock address-ordered work stealing + timed batch pull) | 99 | dual rq_lock, rbtree_last, vruntime normalization |
-| `schedule()` (in_schedule guard, on_cpu, IRQ save, reaper, balance, pick, switch, resume) | 116 | every stage has a race guard |
-| on_cpu / in_schedule / atomic ACQUIRE-RELEASE synchronization | ~50 | mandatory for preemptive SMP |
-| zombie reaper + `deferred_free` (df-reaper kthread, async queue) | ~80 | async free, double-free guards |
-| do_exit / do_waitpid / do_fork / task_init | 540 | functionality |
-| blocker framework (`blocker_wait` / condition callbacks) | ~100 | blocking semantics |
-
-## 2. Verdict
+## 1. Verdict
 
 The scheduler is **more complex than the workload requires**, but the
 excess is concentrated in three *optional* components, not in
@@ -49,7 +27,7 @@ Mandatory complexity (do NOT remove): per-CPU rq locks, `on_cpu`,
 of choosing tick preemption + SMP.  Removing them means dropping
 preemption or SMP.
 
-## 3. Impact on planned features
+## 2. Impact on planned features
 
 ### 🟢 Unaffected (~70% of the roadmap)
 
@@ -84,7 +62,7 @@ preemption or SMP.
    fix lives entirely around it.  Changing it re-walks every race we
    already fixed.
 
-## 4. Risk map / known minefields
+## 3. Risk map / known minefields
 
 | Area | Risk | Before touching, read |
 |------|------|----------------------|
@@ -93,7 +71,7 @@ preemption or SMP.
 | on_rq/on_cpu | non-atomic access = lost update across CPUs | all accesses must be `__atomic_load_n(ACQUIRE)` / `__atomic_store_n(RELEASE)` |
 | resume path | diagnostics must not use rbp-relative addressing (rbp may be clobbered) | `cr2 == rbp - 0x270` is the tell-tale |
 
-## 5. When a refactor is worth it (triggers)
+## 4. When a refactor is worth it (triggers)
 
 Do **not** refactor now — the current code is validated and stable.
 Refactor only when one of these actually happens:
@@ -107,16 +85,3 @@ Refactor only when one of these actually happens:
 
 Estimated savings if 1+2 are done: task.c ~1947 → ~1500 lines, and
 roughly a third of the race-guard code disappears with the reaper.
-
-## 6. Historical validation log
-
-| Build | Change | Result |
-|-------|--------|--------|
-| v6 | SWITCH-RING diag baseline | crash (RIP=user page) |
-| v7 | + on_cpu=1 at pick, task_wake on_cpu check | crash (stale t->cpu) |
-| v8 | + next->cpu sync at pick | crash (visibility) |
-| v9 | + atomic ACQUIRE/RELEASE on on_rq/on_cpu | 12/12 clean |
-| v10 | same as v9, second run | crash in run 9 (sched_balance hole) |
-| v11 | + sched_balance skips on_cpu | 12/12 clean |
-| v12 | same, second run | 12/12 clean |
-| v13 | diagnostics stripped, fixes kept | 12/12 clean |
