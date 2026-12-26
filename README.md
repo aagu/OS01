@@ -4,7 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Craton is a hobby operating system for **x86_64 and AArch64**. It boots through UEFI on QEMU and on hardware such as the Raspberry Pi 5. This repository contains the bootloaders, kernel, C library, dynamic linker, and native user programs.
 
-Both architectures enter the same `kernel_main`. The default image starts a BusyBox ash shell. From there you can inspect the running system through `/proc` and manage packages with `ospkg`.
+Both architectures enter the same `kernel_main`. The base image starts a BusyBox ash shell. From there you can inspect the running system through `/proc` and manage packages with `ospkg`.
 
 ## Boot in QEMU
 
@@ -24,7 +24,7 @@ make run                         # x86_64, QEMU q35, two CPUs
 make PROFILE=aarch64-clang run   # AArch64, QEMU virt, one CPU
 ```
 
-The build creates `build/<profile>/image/disk.img` and fetches the UEFI firmware on first use. QEMU opens a GTK window and writes serial output to your terminal. At the ash prompt, run `cat /proc/platform` to see which platform booted.
+The `run` targets boot the full `compat` image set, so the build creates `build/<profile>/image/sets/compat/disk.img` and fetches the UEFI firmware on first use. Pass `IMAGE_SET=base` for the minimal set (plain `make image` builds that at `build/<profile>/image/disk.img`). QEMU opens a GTK window and writes serial output to your terminal. At the ash prompt, run `cat /proc/platform` to see which platform booted.
 
 To build third-party packages from source, clone [os01-packages](https://github.com/aagu/os01-packages) alongside OS01 and pass its path to Make.
 
@@ -37,11 +37,12 @@ The build can also use cached packages or prebuilt inputs in `build/<profile>/p-
 
 ## Choose an image
 
-The [image sets](config/image-sets/) select the programs and services installed on the disk. For example, `make IMAGE_SET=desktop run` boots into the graphical terminal.
+The [image sets](config/image-sets/) select the programs and services installed on the disk. The `run` targets default to `compat`; plain `image`/`disk.img` builds and tests default to `base`. For example, `make IMAGE_SET=desktop run` boots into the graphical terminal.
 
 | Image set | What it provides |
 | --- | --- |
-| `base` (default) | BusyBox ash, libc, and the `ospkg` package manager |
+| `base` (image default) | BusyBox ash, libc, and the `ospkg` package manager |
+| `compat` (run default) | Everything: base plus desktop, TinyCC, Dropbear SSH, games, apps, tests, sqlite3, dte, and bugreport |
 | `desktop` | A graphical terminal and window manager |
 | `dev` | TinyCC for compiling C programs inside Craton |
 | `ssh` | A Dropbear SSH server |

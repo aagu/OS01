@@ -560,6 +560,42 @@ class ImageSetContractTests(unittest.TestCase):
                     f"{sorted(closure & self.OPTIONAL_PAYLOADS)}",
                 )
 
+    def test_interactive_run_defaults_to_full_compat_set(self) -> None:
+        """`run` boots the full compat set; plain image goals keep base."""
+        for arch, profile in (("x86_64", "x86_64-clang"), ("aarch64", "aarch64-clang")):
+            with self.subTest(arch=arch):
+                proc = subprocess.run(
+                    ["make", "-n", f"PROFILE={profile}", "run"],
+                    cwd=str(ROOT), text=True, capture_output=True,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                compat_img = (
+                    ROOT / "build" / profile / "image" / "sets" / "compat" / "disk.img"
+                )
+                self.assertIn(str(compat_img), proc.stdout)
+                closure = set(self._closure("compat", arch))
+                self.assertTrue(
+                    {"dropbear", "desktop", "tinycc", "games", "apps", "tests"} <= closure,
+                    sorted(closure),
+                )
+        # Explicit IMAGE_SET always wins over the interactive run default.
+        proc = subprocess.run(
+            ["make", "-n", "PROFILE=x86_64-clang", "IMAGE_SET=base", "run"],
+            cwd=str(ROOT), text=True, capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        base_img = ROOT / "build" / "x86_64-clang" / "image" / "disk.img"
+        self.assertIn(str(base_img), proc.stdout)
+        self.assertNotIn("image/sets/compat/disk.img", proc.stdout)
+        # Plain image/disk goals keep the minimal base default.
+        proc = subprocess.run(
+            ["make", "-n", "PROFILE=x86_64-clang", "image"],
+            cwd=str(ROOT), text=True, capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(str(base_img), proc.stdout)
+        self.assertNotIn("image/sets/compat/disk.img", proc.stdout)
+
     def test_explicit_sets_select_their_payloads(self) -> None:
         expectations = {
             "ssh": ({"dropbear", "fand"}, {"desktop", "tinycc", "games", "tests", "apps"}),

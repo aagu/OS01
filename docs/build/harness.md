@@ -82,7 +82,7 @@ x86_64 的 `make test-static` 和 AArch64 的
 | `QEMU_RNG_ARGS` / `QEMU_COMMON_ARGS` | `mk/components/run.mk` | 共享 RNG、memory、display 和 serial 参数 |
 | `TEST_QEMU_FLAVOR_<suite>` / `TEST_QEMU_IMG_<suite>` | `mk/generated/test-dispatch.mk`（生成物） | `test-qemu` per-SUITE 查找（Make 变量，不是 shell 变量） |
 | `TEST_QEMU_DELEGATED_SUITES` / `TEST_QEMU_SKIP_HASH_SUITES` | `mk/components/test-qemu.mk` | `test-qemu` 子目标委托套件集合与跳过 normal-image sha256 守卫的套件集合 |
-| `IMAGE_SET` / `IMAGE_SET_DEFAULT` / `IMAGE_SET_ROOT` | `mk/project.mk`、`mk/components/image.mk` | 镜像集合选择（默认 `base`）、集合默认值与按集合隔离的镜像根目录；`print-image-set` 可打印解析结果 |
+| `IMAGE_SET` / `IMAGE_SET_DEFAULT` / `IMAGE_SET_RUN_DEFAULT` / `IMAGE_SET_ROOT` | `mk/project.mk`、`mk/components/image.mk` | 镜像集合选择（默认 `base`，交互 `run` 默认 `compat`）、集合默认值与按集合隔离的镜像根目录；`print-image-set` 可打印解析结果 |
 | `check-image-budget` | `mk/components/image.mk`、`tools/pkg/image_budget.py` | `config/image-budget.json` 的存储/事务预留预算门禁（CI 双架构执行） |
 | `HOST_PASSTHROUGH_TARGETS` | `mk/components/test-host.mk` | 表驱动生成的单一 `hosttests` 转发目标列表 |
 | `X86_CONTRACT_MODES` / `AARCH64_CONTRACT_MODES` | `mk/components/run.mk` | `test-contract` |

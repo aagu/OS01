@@ -4,7 +4,7 @@
 
 Craton 是一个面向 **x86_64 和 AArch64** 的个人操作系统项目。它通过 UEFI 启动，可以在 QEMU 和树莓派 5 等硬件上运行。本仓库包含引导器、内核、C 标准库、动态链接器和原生用户程序。
 
-两种架构共用内核入口 `kernel_main`。默认镜像启动后会进入 BusyBox ash 命令行。你可以通过 `/proc` 查看系统运行状态，用 `ospkg` 管理软件包。
+两种架构共用内核入口 `kernel_main`。base 镜像启动后会进入 BusyBox ash 命令行。你可以通过 `/proc` 查看系统运行状态，用 `ospkg` 管理软件包。
 
 ## 在 QEMU 中启动
 
@@ -24,7 +24,7 @@ make run                         # x86_64，QEMU q35，双核
 make PROFILE=aarch64-clang run   # AArch64，QEMU virt，单核
 ```
 
-构建过程会生成磁盘镜像 `build/<profile>/image/disk.img`，首次运行时会获取 UEFI 固件。QEMU 会打开 GTK 窗口，并在当前终端显示串口输出。在 ash 提示符下运行 `cat /proc/platform`，即可查看当前启动的平台。
+`run` 目标默认启动完整集合 `compat`，构建过程会生成磁盘镜像 `build/<profile>/image/sets/compat/disk.img`，并在首次运行时获取 UEFI 固件。需要最小集合可显式传入 `IMAGE_SET=base`（单独执行 `make image` 时会构建到 `build/<profile>/image/disk.img`）。QEMU 会打开 GTK 窗口，并在当前终端显示串口输出。在 ash 提示符下运行 `cat /proc/platform`，即可查看当前启动的平台。
 
 如果要从源码构建第三方软件包，请将 [os01-packages](https://github.com/aagu/os01-packages) 克隆到与 OS01 同级的目录，并通过 `PACKAGES_DIR` 将路径传给 Make。
 
@@ -37,11 +37,12 @@ make PACKAGES_DIR=../os01-packages run
 
 ## 选择镜像
 
-[镜像集合](config/image-sets/)决定磁盘中安装哪些程序和服务。例如，运行 `make IMAGE_SET=desktop run` 会直接进入图形终端。
+[镜像集合](config/image-sets/)决定磁盘中安装哪些程序和服务。`run` 目标默认使用 `compat`，普通 `image`/`disk.img` 构建和测试默认使用 `base`。例如，运行 `make IMAGE_SET=desktop run` 会直接进入图形终端。
 
 | 镜像集合 | 提供的功能 |
 | --- | --- |
-| `base`（默认） | BusyBox ash、libc 和 `ospkg` 包管理器 |
+| `base`（`image` 默认） | BusyBox ash、libc 和 `ospkg` 包管理器 |
+| `compat`（`run` 默认） | 全量包：`base` 加上桌面、TinyCC、Dropbear SSH、游戏、应用、测试程序、sqlite3、dte 和 bugreport |
 | `desktop` | 图形终端和窗口管理器 |
 | `dev` | TinyCC，可在 Craton 中编译 C 程序 |
 | `ssh` | Dropbear SSH 服务器 |

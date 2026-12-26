@@ -22,7 +22,9 @@ IMAGE_SET_DEFAULT ?= base
 # Explicit IMAGE_SET (command line, environment or override) always wins.
 # Test suites that need payloads outside base select their set directory
 # automatically; recursive sub-makes inherit SUITE/MODE through MAKEFLAGS
-# or re-derive the same mapping from the variables below.
+# or re-derive the same mapping from the variables below. Resolution itself
+# happens after IMAGE_VARIANT is computed so interactive run targets can
+# choose the full payload set only for plain product runs.
 _OS01_SUITE_IMAGE_SET :=
 ifneq ($(strip $(SUITE)),)
 ifeq ($(filter $(SUITE),gfx gui resolution gui-desktop terminal-wm wm),$(SUITE))
@@ -42,12 +44,6 @@ ifeq ($(MODE),user-runtime)
 ifneq ($(filter $(USER_RUNTIME_CASE),fp map-shared dynamic-smp-product),)
 _OS01_SUITE_IMAGE_SET := test-suite
 endif
-endif
-ifeq ($(origin IMAGE_SET),undefined)
-IMAGE_SET := $(if $(_OS01_SUITE_IMAGE_SET),$(_OS01_SUITE_IMAGE_SET),$(IMAGE_SET_DEFAULT))
-endif
-ifeq ($(strip $(IMAGE_SET)),)
-$(error IMAGE_SET must not be empty)
 endif
 KERNEL_SELFTEST ?=
 KERNEL_CANARY_SELFTEST ?=
@@ -253,6 +249,28 @@ IMAGE_VARIANT := $(strip \
   $(if $(filter 1,$(KERNEL_KASAN)),san-kasan) \
   $(if $(filter 1,$(KERNEL_LOCKDEP)),lockdep))
 USER_VARIANT  := $(if $(filter 1,$(DOOM_TEST)),doom-diag)$(if $(filter 1,$(CAPACITY_TEST)),arch10-capacity)$(if $(filter 1,$(OS01_SYSTEST)),systest)$(if $(filter 1,$(FB_RESOLUTION_TEST)),resolution-test)$(if $(filter 1,$(USER_DEBUG)),user-debug)$(if $(filter 1,$(OS01_TESTD)),testd)$(if $(filter 1,$(OS01_USERSPACE_TEST)),userspace-test)
+
+# ── Image set resolution ─────────────────────────────────────────
+# Interactive QEMU entry points (`run`, `run-kvm`, `run-virtio`,
+# `run-usb`, `run-aarch64-uefi`, `debug`) boot the full compat payload set
+# by default; plain `image`/`disk.img` and test goals keep the minimal base
+# set. Explicit IMAGE_SET always wins, suite mapping wins next, and an
+# active test/variant build (non-empty IMAGE_VARIANT, e.g. sanitizer runs
+# driving `run` with QEMU_IMAGE) keeps the normal default.
+_RUN_IMAGE_SET_GOALS := run run-kvm run-virtio run-usb run-aarch64-uefi debug
+IMAGE_SET_RUN_DEFAULT ?= compat
+_OS01_RUN_IMAGE_SET :=
+ifneq ($(filter $(_RUN_IMAGE_SET_GOALS),$(MAKECMDGOALS)),)
+ifeq ($(strip $(IMAGE_VARIANT)),)
+_OS01_RUN_IMAGE_SET := $(IMAGE_SET_RUN_DEFAULT)
+endif
+endif
+ifeq ($(origin IMAGE_SET),undefined)
+IMAGE_SET := $(if $(_OS01_SUITE_IMAGE_SET),$(_OS01_SUITE_IMAGE_SET),$(if $(_OS01_RUN_IMAGE_SET),$(_OS01_RUN_IMAGE_SET),$(IMAGE_SET_DEFAULT)))
+endif
+ifeq ($(strip $(IMAGE_SET)),)
+$(error IMAGE_SET must not be empty)
+endif
 
 OS01_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 OS01_PROFILE_FILE := $(OS01_ROOT)/mk/profiles/$(PROFILE).mk

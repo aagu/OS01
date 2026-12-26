@@ -182,7 +182,7 @@ make PROFILE=x86_64-clang print-run-paths
 
 ### 镜像集合（IMAGE_SET）
 
-普通产品镜像按 `config/image-sets/` 中的声明式集合组合，默认集合为 `base`。集合根定义为：
+普通产品镜像按 `config/image-sets/` 中的声明式集合组合，默认集合为 `base`；交互式 `run` 入口（`run`、`run-kvm`、`run-virtio`、`run-usb`、`run-aarch64-uefi`、`debug`）在未显式指定 `IMAGE_SET` 且未启用测试/变体开关时默认使用完整集合 `compat`。集合根定义为：
 
 - 默认集合：`build/<profile>/image/`（`IMAGE_SET == IMAGE_SET_DEFAULT`）
 - 非默认集合：`build/<profile>/image/sets/<set>/`（不同集合的镜像、`rootfs.manifest`、`rootfs.next` staging 树和可写测试盘完全隔离）
@@ -192,7 +192,7 @@ make PROFILE=x86_64-clang print-run-paths
 | 集合 | 根包 | 用途 |
 | --- | --- | --- |
 | `base`（默认） | `base-files`, `init`, `libc`, `busybox`, `ospkg`, `fand` | 最小可启动系统、按需安装；不含 SSH、桌面、SDK、游戏或测试程序 |
-| `compat` | `base` + `dropbear`, `desktop`, `tinycc`, `games`, `apps`, `tests`, `sqlite3`, `dte` | 迁移期完整兼容集合 |
+| `compat`（交互 `run` 默认） | `base` + `dropbear`, `desktop`, `tinycc`, `games`, `apps`, `tests`, `sqlite3`, `dte` | 完整集合；交互 `run` 默认启动它 |
 | `desktop` | `base` + `desktop`（含 `libgui`） | 图形桌面与终端 |
 | `ssh` | `base` + `dropbear` | SSH 维护入口；凭据只在实例盘注入 |
 | `dev` | `base` + `tinycc` | C SDK / 编译器 |
