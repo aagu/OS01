@@ -24,9 +24,14 @@ extern "C" {
 #define WM_MAX_SURFACE_DIM 8192u
 #define WM_MAX_SHM_BYTES ((64u * 1024u) * 1024u)
 #define WM_MIN_WORK_AREA_H 90u
+#define WM_MIN_WORK_AREA_W 100u
 #define WM_FORMAT_XRGB8888 0u
 #define WM_CLIPBOARD_MAX_BYTES 3840u
 #define WM_CLIP_MIME_TEXT_UTF8 0u
+#define WM_LAYER_ANCHOR_MASK 0xFu
+#define WM_KEYBOARD_NONE 0u
+#define WM_KEYBOARD_ON_DEMAND 1u
+#define WM_KEYBOARD_EXCLUSIVE 2u
 
 /* Flags: wm_state_flags */
 #define WM_STATE_ACTIVATED (1u << 0u)
@@ -44,6 +49,13 @@ extern "C" {
 #define WM_CAP_INLINE_PIXELS (1u << 2u)
 #define WM_CAP_LZ4_PIXELS (1u << 3u)
 #define WM_CAP_LAYERS (1u << 4u)
+#define WM_CAP_LAYER_V2 (1u << 5u)
+
+/* Flags: wm_layer_anchor_flags */
+#define WM_LAYER_ANCHOR_TOP (1u << 0u)
+#define WM_LAYER_ANCHOR_LEFT (1u << 1u)
+#define WM_LAYER_ANCHOR_BOTTOM (1u << 2u)
+#define WM_LAYER_ANCHOR_RIGHT (1u << 3u)
 
 /* Flags: wm_grab_flags */
 #define WM_GRAB_POINTER (1u << 0u)
@@ -102,6 +114,7 @@ typedef enum wm_msg_type {
     WM_REQ_ATTACH_INLINE = 0x000Eu,
     WM_REQ_PUT_PIXELS = 0x000Fu,
     WM_REQ_CREATE_LAYER_SURFACE = 0x0010u,
+    WM_REQ_CREATE_LAYER_SURFACE_V2 = 0x0011u,
     WM_EVT_WELCOME = 0x0100u,
     WM_EVT_ERROR = 0x0101u,
     WM_EVT_CONFIGURE = 0x0102u,
@@ -233,6 +246,23 @@ typedef struct wm_req_create_layer_surface {
     uint32_t exclusive_zone;
     char title[WM_TITLE_MAX];
 } wm_req_create_layer_surface_t;
+
+typedef struct wm_req_create_layer_surface_v2 {
+    uint32_t surface_id;
+    uint32_t width;
+    uint32_t height;
+    uint32_t flags;
+    uint32_t layer;
+    uint32_t exclusive_zone;
+    char title[WM_TITLE_MAX];
+    uint32_t anchor;
+    uint32_t margin_top;
+    uint32_t margin_left;
+    uint32_t margin_bottom;
+    uint32_t margin_right;
+    uint32_t zone_edge;
+    uint32_t keyboard_interactivity;
+} wm_req_create_layer_surface_v2_t;
 
 typedef struct wm_evt_welcome {
     uint32_t server_version;
@@ -418,6 +448,21 @@ _Static_assert(offsetof(wm_req_create_layer_surface_t, flags) == 12, "wm_req_cre
 _Static_assert(offsetof(wm_req_create_layer_surface_t, layer) == 16, "wm_req_create_layer_surface_t.layer ABI");
 _Static_assert(offsetof(wm_req_create_layer_surface_t, exclusive_zone) == 20, "wm_req_create_layer_surface_t.exclusive_zone ABI");
 _Static_assert(offsetof(wm_req_create_layer_surface_t, title) == 24, "wm_req_create_layer_surface_t.title ABI");
+_Static_assert(sizeof(wm_req_create_layer_surface_v2_t) == 116, "wm_req_create_layer_surface_v2_t ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, surface_id) == 0, "wm_req_create_layer_surface_v2_t.surface_id ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, width) == 4, "wm_req_create_layer_surface_v2_t.width ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, height) == 8, "wm_req_create_layer_surface_v2_t.height ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, flags) == 12, "wm_req_create_layer_surface_v2_t.flags ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, layer) == 16, "wm_req_create_layer_surface_v2_t.layer ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, exclusive_zone) == 20, "wm_req_create_layer_surface_v2_t.exclusive_zone ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, title) == 24, "wm_req_create_layer_surface_v2_t.title ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, anchor) == 88, "wm_req_create_layer_surface_v2_t.anchor ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, margin_top) == 92, "wm_req_create_layer_surface_v2_t.margin_top ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, margin_left) == 96, "wm_req_create_layer_surface_v2_t.margin_left ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, margin_bottom) == 100, "wm_req_create_layer_surface_v2_t.margin_bottom ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, margin_right) == 104, "wm_req_create_layer_surface_v2_t.margin_right ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, zone_edge) == 108, "wm_req_create_layer_surface_v2_t.zone_edge ABI");
+_Static_assert(offsetof(wm_req_create_layer_surface_v2_t, keyboard_interactivity) == 112, "wm_req_create_layer_surface_v2_t.keyboard_interactivity ABI");
 _Static_assert(sizeof(wm_evt_welcome_t) == 24, "wm_evt_welcome_t ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, server_version) == 0, "wm_evt_welcome_t.server_version ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, capabilities) == 4, "wm_evt_welcome_t.capabilities ABI");

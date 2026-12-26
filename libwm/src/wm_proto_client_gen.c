@@ -558,6 +558,45 @@ int wm_proto_encode_req_create_layer_surface(uint8_t *dst, size_t dst_cap, uint1
     return 0;
 }
 
+int wm_proto_encode_req_create_layer_surface_v2(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_create_layer_surface_v2_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (msg->surface_id < 1u) { return -1; }
+    if (msg->width < 1u) { return -1; }
+    if (msg->width > 8192u) { return -1; }
+    if (msg->height < 1u) { return -1; }
+    if (msg->height > 8192u) { return -1; }
+    if ((msg->flags & ~(((WM_SURFACE_FLAG_RESIZABLE | WM_SURFACE_FLAG_DECORATED) | WM_SURFACE_FLAG_BACKGROUND))) != 0u) { return -1; }
+    if (msg->layer != (uint32_t)WM_LAYER_BACKGROUND && msg->layer != (uint32_t)WM_LAYER_NORMAL && msg->layer != (uint32_t)WM_LAYER_TOP && msg->layer != (uint32_t)WM_LAYER_OVERLAY) { return -1; }
+    if (memchr(msg->title, '\0', sizeof(msg->title)) == NULL) { return -1; }
+    if ((msg->anchor & ~((((WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT) | WM_LAYER_ANCHOR_BOTTOM) | WM_LAYER_ANCHOR_RIGHT))) != 0u) { return -1; }
+    if (msg->keyboard_interactivity > 2u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_create_layer_surface_v2_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_CREATE_LAYER_SURFACE_V2;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_create_layer_surface_v2_t));
+    *out_len = total;
+    return 0;
+}
+
 int wm_proto_decode_evt_welcome(const uint8_t *payload, uint32_t payload_len, wm_evt_welcome_t *out) {
     if (!out || !payload) { return -1; }
     if (payload_len != (uint32_t)sizeof(wm_evt_welcome_t)) { return -1; }

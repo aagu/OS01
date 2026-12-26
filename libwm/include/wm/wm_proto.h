@@ -84,6 +84,13 @@ int wm_proto_validate_surface_dims(uint32_t width, uint32_t height,
 int wm_proto_validate_layer(const wm_req_create_layer_surface_t *req,
                             uint32_t screen_w, uint32_t screen_h);
 
+/*
+ * Validate static constraints of a WM_REQ_CREATE_LAYER_SURFACE_V2 request
+ * against screen dimensions. Returns 0 on success, -1 otherwise.
+ */
+int wm_proto_validate_layer_v2(const wm_req_create_layer_surface_v2_t *req,
+                               uint32_t screen_w, uint32_t screen_h);
+
 #ifdef __cplusplus
 }
 #endif

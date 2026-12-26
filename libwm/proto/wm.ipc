@@ -18,6 +18,7 @@ const WM_SHM_NAME_MAX        = 64;
 const WM_MAX_SURFACE_DIM     = 8192;
 const WM_MAX_SHM_BYTES       = 64 * 1024 * 1024;
 const WM_MIN_WORK_AREA_H     = 90;
+const WM_MIN_WORK_AREA_W     = 100;
 const WM_FORMAT_XRGB8888     = 0;
 const WM_CLIPBOARD_MAX_BYTES = 3840;
 const WM_CLIP_MIME_TEXT_UTF8 = 0;
@@ -40,7 +41,20 @@ flags wm_cap_flags : u32 {
     WM_CAP_INLINE_PIXELS = 1 << 2,
     WM_CAP_LZ4_PIXELS    = 1 << 3,
     WM_CAP_LAYERS        = 1 << 4,
+    WM_CAP_LAYER_V2      = 1 << 5,
 }
+
+flags wm_layer_anchor_flags : u32 {
+    WM_LAYER_ANCHOR_TOP    = 1 << 0,
+    WM_LAYER_ANCHOR_LEFT   = 1 << 1,
+    WM_LAYER_ANCHOR_BOTTOM = 1 << 2,
+    WM_LAYER_ANCHOR_RIGHT  = 1 << 3,
+}
+
+const WM_LAYER_ANCHOR_MASK  = 0xF;
+const WM_KEYBOARD_NONE      = 0;
+const WM_KEYBOARD_ON_DEMAND = 1;
+const WM_KEYBOARD_EXCLUSIVE = 2;
 
 flags wm_grab_flags : u32 {
     WM_GRAB_POINTER  = 1 << 0,
@@ -205,6 +219,23 @@ req 0x0010 create_layer_surface [obj=root, cap=WM_CAP_LAYERS] {
     enum wm_layer layer;
     u32 exclusive_zone;
     cstr[WM_TITLE_MAX] title;
+}
+
+req 0x0011 create_layer_surface_v2 [obj=root, cap=WM_CAP_LAYER_V2] {
+    u32 surface_id [min=1];
+    u32 width      [range=1..WM_MAX_SURFACE_DIM];
+    u32 height     [range=1..WM_MAX_SURFACE_DIM];
+    u32 flags      [mask=WM_SURFACE_FLAG_RESIZABLE | WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_BACKGROUND];
+    enum wm_layer layer;
+    u32 exclusive_zone;
+    cstr[WM_TITLE_MAX] title;
+    u32 anchor     [mask=WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_RIGHT];
+    u32 margin_top;
+    u32 margin_left;
+    u32 margin_bottom;
+    u32 margin_right;
+    u32 zone_edge;
+    u32 keyboard_interactivity [range=0..2];
 }
 
 // ---------------------------------------------------------------------------

@@ -2138,6 +2138,657 @@ static void test_wm_layer_limits(void) {
     assert_eq(wm_proto_validate_layer(NULL, 800, 600), -1);
 }
 
+static void wm_test_v2_req_base(wm_req_create_layer_surface_v2_t *req,
+                                uint32_t layer, uint32_t width, uint32_t height,
+                                const char *title) {
+    memset(req, 0, sizeof(*req));
+    req->surface_id = 7u;
+    req->width = width;
+    req->height = height;
+    req->layer = layer;
+    memcpy(req->title, title, strlen(title) + 1u);
+}
+
+static void wm_test_v2_topbar(wm_req_create_layer_surface_v2_t *req) {
+    wm_test_v2_req_base(req, WM_LAYER_TOP, 800u, 32u, "TopBar");
+    req->exclusive_zone = 32u;
+    req->anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
+    req->zone_edge = WM_LAYER_ANCHOR_TOP;
+    req->keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+}
+
+static void wm_test_v2_bottombar(wm_req_create_layer_surface_v2_t *req) {
+    wm_test_v2_req_base(req, WM_LAYER_TOP, 800u, 96u, "TaskBar");
+    req->exclusive_zone = 96u;
+    req->anchor = WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
+    req->zone_edge = WM_LAYER_ANCHOR_BOTTOM;
+    req->keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+}
+
+static void wm_test_v2_content(wm_req_create_layer_surface_v2_t *req) {
+    wm_test_v2_req_base(req, WM_LAYER_NORMAL, 800u, 472u, "Drawer");
+    req->anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT |
+                  WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_RIGHT;
+    req->margin_top = 32u;
+    req->margin_bottom = 96u;
+    req->keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+}
+
+static void wm_test_v2_overlay(wm_req_create_layer_surface_v2_t *req) {
+    wm_test_v2_req_base(req, WM_LAYER_OVERLAY, 120u, 80u, "Overlay");
+    req->keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+}
+
+static void wm_test_v2_background(wm_req_create_layer_surface_v2_t *req) {
+    wm_test_v2_req_base(req, WM_LAYER_BACKGROUND, 800u, 600u, "Wallpaper");
+    req->keyboard_interactivity = WM_KEYBOARD_NONE;
+}
+
+static void test_wm_layer_v2_wire(void) {
+    TEST_SUITE("wm_proto layer v2 wire contract");
+    assert_eq(WM_CAP_LAYER_V2, 1u << 5);
+    assert_eq(WM_REQ_CREATE_LAYER_SURFACE_V2, 0x0011u);
+    assert_eq(WM_MIN_WORK_AREA_W, 100u);
+    assert_eq(WM_MIN_WORK_AREA_H, 90u);
+    assert_eq(WM_LAYER_ANCHOR_TOP, 1u << 0);
+    assert_eq(WM_LAYER_ANCHOR_LEFT, 1u << 1);
+    assert_eq(WM_LAYER_ANCHOR_BOTTOM, 1u << 2);
+    assert_eq(WM_LAYER_ANCHOR_RIGHT, 1u << 3);
+    assert_eq(WM_LAYER_ANCHOR_MASK, 0xFu);
+    assert_eq(WM_KEYBOARD_NONE, 0u);
+    assert_eq(WM_KEYBOARD_ON_DEMAND, 1u);
+    assert_eq(WM_KEYBOARD_EXCLUSIVE, 2u);
+
+    assert_eq(sizeof(wm_req_create_layer_surface_v2_t), 116u);
+    assert_eq(sizeof(wm_req_create_layer_surface_t), 88u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, base), 0u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, anchor), 88u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, margin_top), 92u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, margin_left), 96u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, margin_bottom), 100u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, margin_right), 104u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, zone_edge), 108u);
+    assert_eq(offsetof(wm_req_create_layer_surface_v2_t, keyboard_interactivity), 112u);
+
+    wm_req_create_layer_surface_v2_t req;
+    memset(&req, 0, sizeof(req));
+    req.surface_id = 7u;
+    req.width = 800u;
+    req.height = 32u;
+    req.flags = 0u;
+    req.layer = WM_LAYER_TOP;
+    req.exclusive_zone = 32u;
+    memcpy(req.title, "TopBar", 7u);
+    req.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
+    req.zone_edge = WM_LAYER_ANCHOR_TOP;
+    req.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+
+    uint8_t wire[160];
+    size_t wlen = 0u;
+    assert_eq(wm_proto_encode_frame(wire, sizeof(wire),
+                                    WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
+                                    &req, sizeof(req), &wlen), 0);
+    assert_eq(wlen, 132u);
+
+    /* Header little-endian bytes: magic "01WM", version 1, type 0x0011, len 116, object_id 0 */
+    const uint8_t expect_hdr[16] = {
+        0x30, 0x31, 0x57, 0x4D,
+        0x01, 0x00, 0x11, 0x00,
+        0x74, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    };
+    assert_eq(memcmp(wire, expect_hdr, sizeof(expect_hdr)), 0);
+
+    /* Old 88-byte prefix little-endian bytes: id=7, w=800, h=32, flags=0, layer=2, zone=32 */
+    const uint8_t expect_fields[24] = {
+        0x07, 0x00, 0x00, 0x00,
+        0x20, 0x03, 0x00, 0x00,
+        0x20, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00,
+        0x20, 0x00, 0x00, 0x00,
+    };
+    assert_eq(memcmp(wire + 16, expect_fields, sizeof(expect_fields)), 0);
+    assert_eq(memcmp(wire + 16 + 24, "TopBar\0", 7u), 0);
+
+    /* Seven appended little-endian uint32 fields at payload offsets 88..115. */
+    const uint8_t expect_tail[28] = {
+        0x0B, 0x00, 0x00, 0x00, /* anchor = TOP|LEFT|RIGHT */
+        0x00, 0x00, 0x00, 0x00, /* margin_top */
+        0x00, 0x00, 0x00, 0x00, /* margin_left */
+        0x00, 0x00, 0x00, 0x00, /* margin_bottom */
+        0x00, 0x00, 0x00, 0x00, /* margin_right */
+        0x01, 0x00, 0x00, 0x00, /* zone_edge = TOP */
+        0x01, 0x00, 0x00, 0x00, /* keyboard_interactivity = ON_DEMAND */
+    };
+    assert_eq(memcmp(wire + 16 + 88, expect_tail, sizeof(expect_tail)), 0);
+
+    wm_msg_hdr_t hdr;
+    const uint8_t *payload = NULL;
+    size_t consumed = 0u;
+    for (size_t i = 0; i < wlen; i++) {
+        assert_eq(wm_proto_try_decode_frame(wire, i, &hdr, &payload, &consumed), 0);
+    }
+    assert_eq(wm_proto_try_decode_frame(wire, wlen, &hdr, &payload, &consumed), 1);
+    assert_eq(consumed, 132u);
+    assert_eq(hdr.type, WM_REQ_CREATE_LAYER_SURFACE_V2);
+    assert_eq(hdr.object_id, 0u);
+    assert_eq(hdr.length, 116u);
+    assert_not_null(payload);
+
+    wm_req_create_layer_surface_v2_t decoded;
+    memcpy(&decoded, payload, sizeof(decoded));
+    assert_eq(decoded.surface_id, 7u);
+    assert_eq(decoded.width, 800u);
+    assert_eq(decoded.height, 32u);
+    assert_eq(decoded.exclusive_zone, 32u);
+    assert_eq(decoded.anchor, req.anchor);
+    assert_eq(decoded.zone_edge, WM_LAYER_ANCHOR_TOP);
+    assert_eq(decoded.keyboard_interactivity, WM_KEYBOARD_ON_DEMAND);
+}
+
+typedef struct wm_test_v2_case {
+    const char *label;
+    uint32_t layer;
+    uint32_t width;
+    uint32_t height;
+    uint32_t exclusive_zone;
+    uint32_t anchor;
+    uint32_t margin_top;
+    uint32_t margin_left;
+    uint32_t margin_bottom;
+    uint32_t margin_right;
+    uint32_t zone_edge;
+    uint32_t keyboard;
+    uint32_t screen_w;
+    uint32_t screen_h;
+} wm_test_v2_case_t;
+
+static void test_wm_layer_v2_validate(void) {
+    TEST_SUITE("wm_proto layer v2 validation");
+    static const wm_test_v2_case_t valid_cases[] = {
+        {
+            "topbar", WM_LAYER_TOP, 800u, 32u, 32u,
+            WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_TOP, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "bottombar", WM_LAYER_TOP, 800u, 96u, 96u,
+            WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_BOTTOM, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "content NORMAL", WM_LAYER_NORMAL, 800u, 472u, 0u,
+            WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT |
+                WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_RIGHT,
+            32u, 0u, 96u, 0u, 0u, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "centered OVERLAY", WM_LAYER_OVERLAY, 120u, 80u, 0u,
+            0u, 0u, 0u, 0u, 0u, 0u, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "exclusive OVERLAY", WM_LAYER_OVERLAY, 120u, 80u, 0u,
+            0u, 0u, 0u, 0u, 0u, 0u, WM_KEYBOARD_EXCLUSIVE, 800u, 600u,
+        },
+        {
+            "BACKGROUND fullscreen", WM_LAYER_BACKGROUND, 800u, 600u, 0u,
+            0u, 0u, 0u, 0u, 0u, 0u, WM_KEYBOARD_NONE, 800u, 600u,
+        },
+        {
+            "left reservation", WM_LAYER_TOP, 64u, 300u, 64u,
+            WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_LEFT, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "right reservation", WM_LAYER_TOP, 48u, 200u, 48u,
+            WM_LAYER_ANCHOR_RIGHT | WM_LAYER_ANCHOR_BOTTOM,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_RIGHT, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "square corner TOP zone", WM_LAYER_TOP, 100u, 100u, 100u,
+            WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_TOP, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "square corner LEFT zone", WM_LAYER_TOP, 100u, 100u, 100u,
+            WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_LEFT, WM_KEYBOARD_ON_DEMAND, 800u, 600u,
+        },
+        {
+            "square corner margins", WM_LAYER_NORMAL, 100u, 100u, 0u,
+            WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT,
+            10u, 20u, 0u, 0u, 0u, WM_KEYBOARD_NONE, 800u, 600u,
+        },
+        {
+            "top zone min work area edge", WM_LAYER_TOP, 800u, 32u, 32u,
+            WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_TOP, WM_KEYBOARD_ON_DEMAND, 800u, 122u,
+        },
+        {
+            "bottom zone min work area edge", WM_LAYER_TOP, 800u, 96u, 96u,
+            WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_BOTTOM, WM_KEYBOARD_ON_DEMAND, 800u, 186u,
+        },
+        {
+            "left zone min work area edge", WM_LAYER_TOP, 64u, 300u, 64u,
+            WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_LEFT, WM_KEYBOARD_ON_DEMAND, 164u, 600u,
+        },
+        {
+            "right zone min work area edge", WM_LAYER_TOP, 48u, 200u, 48u,
+            WM_LAYER_ANCHOR_RIGHT | WM_LAYER_ANCHOR_BOTTOM,
+            0u, 0u, 0u, 0u, WM_LAYER_ANCHOR_RIGHT, WM_KEYBOARD_ON_DEMAND, 148u, 600u,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(valid_cases) / sizeof(valid_cases[0]); i++) {
+        const wm_test_v2_case_t *c = &valid_cases[i];
+        wm_req_create_layer_surface_v2_t req;
+        wm_test_v2_req_base(&req, c->layer, c->width, c->height, "Layer");
+        req.exclusive_zone = c->exclusive_zone;
+        req.anchor = c->anchor;
+        req.margin_top = c->margin_top;
+        req.margin_left = c->margin_left;
+        req.margin_bottom = c->margin_bottom;
+        req.margin_right = c->margin_right;
+        req.zone_edge = c->zone_edge;
+        req.keyboard_interactivity = c->keyboard;
+        assert_eq_lbl(0, wm_proto_validate_layer_v2(&req, c->screen_w, c->screen_h),
+                      c->label);
+    }
+
+    wm_req_create_layer_surface_v2_t r;
+
+    /* v2 flags must be zero for every role (old NORMAL decoration no longer allowed). */
+    wm_test_v2_topbar(&r);
+    r.flags = WM_SURFACE_FLAG_DECORATED;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.flags = WM_SURFACE_FLAG_RESIZABLE;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.flags = WM_SURFACE_FLAG_BACKGROUND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.flags = WM_SURFACE_FLAG_BACKGROUND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Unknown anchor bits. */
+    wm_test_v2_topbar(&r);
+    r.anchor |= 1u << 4;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.anchor |= 1u << 31;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_overlay(&r);
+    r.anchor = 1u << 4;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Margin on an unanchored edge must be zero. */
+    wm_test_v2_topbar(&r);
+    r.margin_bottom = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_bottombar(&r);
+    r.margin_top = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_overlay(&r);
+    r.margin_top = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_overlay(&r);
+    r.margin_left = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.anchor &= ~WM_LAYER_ANCHOR_RIGHT;
+    r.margin_right = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Double-edge anchored: size + both margins must equal the screen span. */
+    wm_test_v2_content(&r);
+    r.margin_top = 31u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.margin_bottom = 97u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.margin_left = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.width = 799u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.width = 801u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Single-edge anchored margins must still keep the surface on screen. */
+    wm_test_v2_content(&r);
+    r.anchor = WM_LAYER_ANCHOR_LEFT;
+    r.margin_top = 0u;
+    r.margin_bottom = 0u;
+    r.margin_left = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.anchor = WM_LAYER_ANCHOR_RIGHT;
+    r.margin_top = 0u;
+    r.margin_bottom = 0u;
+    r.margin_right = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.anchor = WM_LAYER_ANCHOR_TOP;
+    r.margin_left = 0u;
+    r.margin_right = 0u;
+    r.margin_top = 129u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.anchor = WM_LAYER_ANCHOR_BOTTOM;
+    r.margin_left = 0u;
+    r.margin_right = 0u;
+    r.margin_bottom = 129u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    /* Unanchored axis must fit the screen too. */
+    wm_test_v2_content(&r);
+    r.anchor = 0u;
+    r.margin_top = 0u;
+    r.margin_bottom = 0u;
+    r.width = 801u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_overlay(&r);
+    r.width = 801u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_overlay(&r);
+    r.height = 601u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* 64-bit arithmetic: 32-bit sums would wrap to the screen size. */
+    wm_test_v2_content(&r);
+    r.margin_top = 0x80000000u;
+    r.margin_bottom = 0x80000080u; /* 472 + 0x80000000 + 0x80000080 wraps to 600 */
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.margin_left = 0x80000000u;
+    r.margin_right = 0x80000000u; /* 800 + 2^32 wraps to 800 */
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM;
+    r.exclusive_zone = 0u;
+    r.zone_edge = 0u;
+    r.margin_top = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.margin_left = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.anchor = WM_LAYER_ANCHOR_TOP;
+    r.margin_left = 0u;
+    r.margin_right = 0u;
+    r.margin_top = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.exclusive_zone = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Zero zone requires zone_edge=0; positive zone requires a single anchored edge. */
+    wm_test_v2_topbar(&r);
+    r.exclusive_zone = 0u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_bottombar(&r);
+    r.exclusive_zone = 0u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.zone_edge = WM_LAYER_ANCHOR_TOP;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.zone_edge = 0u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.zone_edge = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.zone_edge = WM_LAYER_ANCHOR_MASK;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.zone_edge = 1u << 4;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* zone_edge must be anchored on the zone edge, with the opposite edge unanchored. */
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 100u, 32u, "BadZone");
+    r.exclusive_zone = 32u;
+    r.anchor = WM_LAYER_ANCHOR_LEFT;
+    r.zone_edge = WM_LAYER_ANCHOR_TOP;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 800u, 32u, "OppZone");
+    r.exclusive_zone = 32u;
+    r.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM |
+               WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
+    r.margin_bottom = 568u;
+    r.zone_edge = WM_LAYER_ANCHOR_TOP;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_bottombar(&r);
+    r.anchor |= WM_LAYER_ANCHOR_TOP;
+    r.margin_top = 504u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Zone edge margin must be zero. */
+    wm_test_v2_topbar(&r);
+    r.margin_top = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_bottombar(&r);
+    r.margin_bottom = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 64u, 300u, "LeftZone");
+    r.exclusive_zone = 64u;
+    r.anchor = WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP;
+    r.zone_edge = WM_LAYER_ANCHOR_LEFT;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), 0);
+    r.margin_left = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 48u, 200u, "RightZone");
+    r.exclusive_zone = 48u;
+    r.anchor = WM_LAYER_ANCHOR_RIGHT | WM_LAYER_ANCHOR_BOTTOM;
+    r.zone_edge = WM_LAYER_ANCHOR_RIGHT;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), 0);
+    r.margin_right = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Zone size must equal height for top/bottom edges and width for left/right edges. */
+    wm_test_v2_topbar(&r);
+    r.exclusive_zone = 31u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.exclusive_zone = 33u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_bottombar(&r);
+    r.exclusive_zone = 95u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_bottombar(&r);
+    r.exclusive_zone = 97u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 64u, 300u, "LeftZone");
+    r.exclusive_zone = 63u;
+    r.anchor = WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP;
+    r.zone_edge = WM_LAYER_ANCHOR_LEFT;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    r.exclusive_zone = 65u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 48u, 200u, "RightZone");
+    r.exclusive_zone = 47u;
+    r.anchor = WM_LAYER_ANCHOR_RIGHT | WM_LAYER_ANCHOR_BOTTOM;
+    r.zone_edge = WM_LAYER_ANCHOR_RIGHT;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    r.exclusive_zone = 49u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Work-area minimums: height 90 and width 100. */
+    wm_test_v2_topbar(&r);
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 121), -1);
+    wm_test_v2_topbar(&r);
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 122), 0);
+    wm_test_v2_bottombar(&r);
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 185), -1);
+    wm_test_v2_bottombar(&r);
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 186), 0);
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 64u, 300u, "LeftZone");
+    r.exclusive_zone = 64u;
+    r.anchor = WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP;
+    r.zone_edge = WM_LAYER_ANCHOR_LEFT;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 163, 600), -1);
+    assert_eq(wm_proto_validate_layer_v2(&r, 164, 600), 0);
+    wm_test_v2_req_base(&r, WM_LAYER_TOP, 48u, 200u, "RightZone");
+    r.exclusive_zone = 48u;
+    r.anchor = WM_LAYER_ANCHOR_RIGHT | WM_LAYER_ANCHOR_BOTTOM;
+    r.zone_edge = WM_LAYER_ANCHOR_RIGHT;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 147, 600), -1);
+    assert_eq(wm_proto_validate_layer_v2(&r, 148, 600), 0);
+
+    /* Only TOP may reserve a positive exclusive zone. */
+    wm_test_v2_req_base(&r, WM_LAYER_NORMAL, 100u, 32u, "NormalZone");
+    r.exclusive_zone = 32u;
+    r.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
+    r.zone_edge = WM_LAYER_ANCHOR_TOP;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_req_base(&r, WM_LAYER_OVERLAY, 100u, 32u, "OverlayZone");
+    r.exclusive_zone = 32u;
+    r.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
+    r.zone_edge = WM_LAYER_ANCHOR_TOP;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.exclusive_zone = 32u;
+    r.zone_edge = WM_LAYER_ANCHOR_TOP;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* BACKGROUND must be explicitly fullscreen, unanchored, margin-free, keyboard-none. */
+    wm_test_v2_background(&r);
+    r.width = 799u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.height = 599u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.anchor = WM_LAYER_ANCHOR_TOP;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.anchor = WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.margin_top = 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_background(&r);
+    r.keyboard_interactivity = WM_KEYBOARD_EXCLUSIVE;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Keyboard enum out of range and layer enum out of range. */
+    wm_test_v2_topbar(&r);
+    r.keyboard_interactivity = 3u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.keyboard_interactivity = 3u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_overlay(&r);
+    r.keyboard_interactivity = 3u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.keyboard_interactivity = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_content(&r);
+    r.layer = 4u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.layer = UINT32_MAX;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+
+    /* Common checks reused from v1: null/screen, id, title, dims, buffer budget. */
+    assert_eq(wm_proto_validate_layer_v2(NULL, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    assert_eq(wm_proto_validate_layer_v2(&r, 0, 600), -1);
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 0), -1);
+    r.surface_id = 0u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    memset(r.title, 'A', WM_TITLE_MAX);
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.width = 0u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.width = WM_MAX_SURFACE_DIM + 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.height = 0u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_topbar(&r);
+    r.height = WM_MAX_SURFACE_DIM + 1u;
+    assert_eq(wm_proto_validate_layer_v2(&r, 800, 600), -1);
+    wm_test_v2_req_base(&r, WM_LAYER_NORMAL, 8192u, 8192u, "TooBig");
+    r.keyboard_interactivity = WM_KEYBOARD_NONE;
+    assert_eq(wm_proto_validate_layer_v2(&r, 8192, 8192), -1);
+
+    /* Old wm_proto_validate_layer semantics remain unchanged. */
+    wm_req_create_layer_surface_t old_top;
+    memset(&old_top, 0, sizeof(old_top));
+    old_top.surface_id = 7u;
+    old_top.width = 800u;
+    old_top.height = 32u;
+    old_top.layer = WM_LAYER_TOP;
+    old_top.exclusive_zone = 32u;
+    memcpy(old_top.title, "Bar", 4u);
+    assert_eq(wm_proto_validate_layer(&old_top, 800, 122), 0);
+    assert_eq(wm_proto_validate_layer(&old_top, 800, 121), -1);
+    old_top.width = 799u;
+    assert_eq(wm_proto_validate_layer(&old_top, 800, 600), -1);
+    old_top.width = 800u;
+    old_top.flags = WM_SURFACE_FLAG_DECORATED;
+    assert_eq(wm_proto_validate_layer(&old_top, 800, 600), -1);
+    old_top.flags = 0u;
+
+    wm_req_create_layer_surface_t old_normal;
+    memset(&old_normal, 0, sizeof(old_normal));
+    old_normal.surface_id = 1u;
+    old_normal.width = 100u;
+    old_normal.height = 100u;
+    old_normal.flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+    old_normal.layer = WM_LAYER_NORMAL;
+    memcpy(old_normal.title, "Norm", 5u);
+    assert_eq(wm_proto_validate_layer(&old_normal, 800, 600), 0);
+
+    wm_req_create_layer_surface_t old_bg;
+    memset(&old_bg, 0, sizeof(old_bg));
+    old_bg.surface_id = 2u;
+    old_bg.width = 800u;
+    old_bg.height = 600u;
+    old_bg.layer = WM_LAYER_BACKGROUND;
+    memcpy(old_bg.title, "Bg", 3u);
+    assert_eq(wm_proto_validate_layer(&old_bg, 800, 600), 0);
+    old_bg.width = 799u;
+    assert_eq(wm_proto_validate_layer(&old_bg, 800, 600), -1);
+
+    wm_req_create_layer_surface_t old_ov;
+    memset(&old_ov, 0, sizeof(old_ov));
+    old_ov.surface_id = 3u;
+    old_ov.width = 120u;
+    old_ov.height = 80u;
+    old_ov.layer = WM_LAYER_OVERLAY;
+    memcpy(old_ov.title, "Ov", 3u);
+    assert_eq(wm_proto_validate_layer(&old_ov, 800, 600), 0);
+    old_ov.width = 801u;
+    assert_eq(wm_proto_validate_layer(&old_ov, 800, 600), -1);
+}
+
 static void test_wm_layer_order_and_focus(void)
 {
     TEST_SUITE("wm_scene layer stacking, focus, grab, and hover");
@@ -3501,6 +4152,8 @@ extern void test_wm_layer_render(void);
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_wire, NULL, test_wm_layer_wire, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_limits, NULL, test_wm_layer_limits, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_wire, NULL, test_wm_layer_v2_wire, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_validate, NULL, test_wm_layer_v2_validate, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_order_and_focus, NULL, test_wm_layer_order_and_focus, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_work_area, NULL, test_wm_layer_work_area, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_render, NULL, test_wm_layer_render, NULL);
