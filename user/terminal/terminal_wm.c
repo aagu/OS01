@@ -31,7 +31,10 @@ extern char **environ;
 #define FRAME_INTERVAL_MS  33u
 #define PTY_TX_CAP         8192u
 #define PTY_TX_BURST_MAX   256u
-#define CHILD_FD_SWEEP_MAX 64
+#define CHILD_FD_SWEEP_MAX        64
+#define TERM_WM_SCROLLBACK_LINES  2000
+#define TERM_WM_WHEEL_LINES       3
+#define TERM_WM_ALT_WHEEL_MAX     5
 
 #define TERM_WM_FG               0x00F0F0F0u
 #define TERM_WM_BG               0x00101418u
@@ -196,6 +199,9 @@ typedef struct {
     bool              pending_winsize;
     bool              probe_dirty;
 
+    /* Scrollbar drag state */
+    bool              sb_dragging;
+
     /* Mouse drag selection state */
     bool              sel_dragging;
     bool              sel_active;
@@ -232,6 +238,37 @@ static void clear_selection(term_wm_app_t *app)
         term_wm_render_set_selection(&app->render, false, 0, 0, 0, 0);
         app->dirty_pending = true;
         app->immediate_present = true;
+    }
+}
+
+static void end_scrollbar_drag(term_wm_app_t *app)
+{
+    if (!app || !app->sb_dragging) return;
+    app->sb_dragging = false;
+    term_wm_render_set_sb_dragging(&app->render, false);
+    app->dirty_pending = true;
+    app->immediate_present = true;
+}
+
+static void apply_scroll_delta(term_wm_app_t *app, int delta)
+{
+    if (!app) return;
+    if (term_core_scroll_view(&app->core, delta)) {
+        clear_selection(app);
+        app->dirty_pending = true;
+        app->immediate_present = true;
+        app->probe_dirty = true;
+    }
+}
+
+static void apply_reset_view(term_wm_app_t *app)
+{
+    if (!app) return;
+    if (term_core_reset_view(&app->core)) {
+        clear_selection(app);
+        app->dirty_pending = true;
+        app->immediate_present = true;
+        app->probe_dirty = true;
     }
 }
 
@@ -314,6 +351,8 @@ static void write_app_probe(term_wm_app_t *app)
                      "cols=%d\n"
                      "focused=%d\n"
                      "alt_active=%d\n"
+                     "view_offset=%d\n"
+                     "scrollback_lines=%d\n"
                      "key_events=%llu\n"
                      "resize_count=%llu\n"
                      "frames=%llu\n"
@@ -329,6 +368,8 @@ static void write_app_probe(term_wm_app_t *app)
                      app->core.cols,
                      app->focused ? 1 : 0,
                      app->core.alt_active ? 1 : 0,
+                     app->core.view_offset,
+                     app->core.sb_count,
                      (unsigned long long)app->key_events,
                      (unsigned long long)app->resize_count,
                      (unsigned long long)app->frames,
@@ -370,6 +411,9 @@ static void on_wm_focus(wm_surface_t *surface, const wm_evt_focus_t *ev, void *u
     bool next_focus = (ev->focused != 0u);
     if (next_focus != app->focused) {
         app->focused = next_focus;
+        if (!next_focus) {
+            end_scrollbar_drag(app);
+        }
         term_wm_render_set_focused(&app->render, next_focus);
         if (term_wm_render_cursor_update(&app->render)) {
             app->dirty_pending = true;
@@ -385,36 +429,92 @@ static void on_wm_pointer(wm_surface_t *surface, const wm_evt_pointer_t *ev, voi
     term_wm_app_t *app = (term_wm_app_t *)user_data;
     if (!app || !ev || !app->font || app->core.rows <= 0 || app->core.cols <= 0) return;
 
-    int col = (ev->x > 0) ? (int)((uint32_t)ev->x / app->font->width) : 0;
-    int row = (ev->y > 0) ? (int)((uint32_t)ev->y / app->font->height) : 0;
-    if (col < 0) col = 0;
-    if (col >= app->core.cols) col = app->core.cols - 1;
-    if (row < 0) row = 0;
-    if (row >= app->core.rows) row = app->core.rows - 1;
+    if (ev->kind == WM_POINTER_LEAVE) {
+        end_scrollbar_drag(app);
+        return;
+    }
+
+    if (ev->kind == WM_POINTER_WHEEL) {
+        if (ev->wheel == 0) return;
+        if (!app->core.alt_active) {
+            apply_scroll_delta(app, (int)ev->wheel * TERM_WM_WHEEL_LINES);
+        } else {
+            int steps = (ev->wheel > 0) ? (int)ev->wheel : -(int)ev->wheel;
+            if (steps > TERM_WM_ALT_WHEEL_MAX) steps = TERM_WM_ALT_WHEEL_MAX;
+            const uint8_t *seq = (ev->wheel > 0) ? (const uint8_t *)"\x1b[A" : (const uint8_t *)"\x1b[B";
+            for (int i = 0; i < steps * TERM_WM_WHEEL_LINES; ++i) {
+                pty_tx_enqueue(app, seq, 3u);
+            }
+            pty_tx_drain(app);
+        }
+        return;
+    }
+
+    uint32_t text_w = term_wm_render_text_width(app->width, app->font->width);
+    bool sb_active = (!app->core.alt_active && app->core.sb_count > 0 && text_w < app->width);
 
     if (ev->kind == WM_POINTER_BUTTON && (ev->changed_buttons & 0x01u) != 0u) {
         if ((ev->buttons & 0x01u) != 0u) {
-            /* Left button press: anchor new drag, clear prior highlight. */
+            if (sb_active && ev->x >= (int)text_w) {
+                clear_selection(app);
+                app->sb_dragging = true;
+                term_wm_render_set_sb_dragging(&app->render, true);
+                int target = term_wm_render_scrollbar_offset_for_y(&app->render, ev->y);
+                apply_scroll_delta(app, target - app->core.view_offset);
+                app->dirty_pending = true;
+                app->immediate_present = true;
+                return;
+            }
+            /* Left button press in text area: anchor new drag, clear prior highlight. */
             clear_selection(app);
+            int col = (ev->x > 0) ? (int)((uint32_t)ev->x / app->font->width) : 0;
+            int row = (ev->y > 0) ? (int)((uint32_t)ev->y / app->font->height) : 0;
+            if (col < 0) col = 0;
+            if (col >= app->core.cols) col = app->core.cols - 1;
+            if (row < 0) row = 0;
+            if (row >= app->core.rows) row = app->core.rows - 1;
             app->sel_anchor_row = row;
             app->sel_anchor_col = col;
             app->sel_end_row = row;
             app->sel_end_col = col;
             app->sel_dragging = true;
         } else {
-            /* Left button release: finish drag. Single click without drag leaves no selection. */
+            /* Left button release: finish scrollbar drag or text selection drag. */
+            if (app->sb_dragging) {
+                end_scrollbar_drag(app);
+            }
             app->sel_dragging = false;
         }
-    } else if (ev->kind == WM_POINTER_MOTION && app->sel_dragging) {
-        if (row != app->sel_end_row || col != app->sel_end_col) {
-            app->sel_end_row = row;
-            app->sel_end_col = col;
-            app->sel_active = true;
-            term_wm_render_set_selection(&app->render, true,
-                                         app->sel_anchor_row, app->sel_anchor_col,
-                                         app->sel_end_row, app->sel_end_col);
-            app->dirty_pending = true;
-            app->immediate_present = true;
+        return;
+    }
+
+    if (ev->kind == WM_POINTER_MOTION) {
+        if (app->sb_dragging) {
+            if ((ev->buttons & 0x01u) == 0u || !sb_active) {
+                end_scrollbar_drag(app);
+                return;
+            }
+            int target = term_wm_render_scrollbar_offset_for_y(&app->render, ev->y);
+            apply_scroll_delta(app, target - app->core.view_offset);
+            return;
+        }
+        if (app->sel_dragging) {
+            int col = (ev->x > 0) ? (int)((uint32_t)ev->x / app->font->width) : 0;
+            int row = (ev->y > 0) ? (int)((uint32_t)ev->y / app->font->height) : 0;
+            if (col < 0) col = 0;
+            if (col >= app->core.cols) col = app->core.cols - 1;
+            if (row < 0) row = 0;
+            if (row >= app->core.rows) row = app->core.rows - 1;
+            if (row != app->sel_end_row || col != app->sel_end_col) {
+                app->sel_end_row = row;
+                app->sel_end_col = col;
+                app->sel_active = true;
+                term_wm_render_set_selection(&app->render, true,
+                                             app->sel_anchor_row, app->sel_anchor_col,
+                                             app->sel_end_row, app->sel_end_col);
+                app->dirty_pending = true;
+                app->immediate_present = true;
+            }
         }
     }
 }
@@ -431,10 +531,14 @@ static void do_clipboard_copy(term_wm_app_t *app)
         r1 = app->sel_end_row;
         c1 = app->sel_end_col;
     } else {
-        /* Fallback: copy current cursor row (trimmed). */
-        r0 = app->core.row;
+        /* Fallback: copy current visual cursor row (no-op if cursor is scrolled off-screen). */
+        int vis_row = app->core.alt_active
+            ? app->core.row
+            : (app->core.row + app->core.view_offset);
+        if (vis_row < 0 || vis_row >= app->core.rows) return;
+        r0 = vis_row;
         c0 = 0;
-        r1 = app->core.row;
+        r1 = vis_row;
         c1 = (app->core.cols > 0) ? (app->core.cols - 1) : 0;
     }
 
@@ -523,8 +627,34 @@ static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_
         return;
     }
     if (kr.action == TERM_KEY_ACTION_PASTE) {
+        if (!app->core.alt_active && app->core.view_offset > 0) {
+            apply_reset_view(app);
+        }
         do_clipboard_paste_request(app);
         return;
+    }
+    if (!app->core.alt_active) {
+        int page = (app->core.rows > 1) ? (app->core.rows - 1) : 1;
+        if (kr.action == TERM_KEY_ACTION_SCROLL_PAGE_UP) {
+            apply_scroll_delta(app, page);
+            return;
+        }
+        if (kr.action == TERM_KEY_ACTION_SCROLL_PAGE_DOWN) {
+            apply_scroll_delta(app, -page);
+            return;
+        }
+        if (kr.action == TERM_KEY_ACTION_SCROLL_TOP) {
+            apply_scroll_delta(app, app->core.sb_count);
+            return;
+        }
+        if (kr.action == TERM_KEY_ACTION_SCROLL_BOTTOM) {
+            apply_reset_view(app);
+            return;
+        }
+    }
+
+    if ((kr.len > 0u || kr.send_sigint) && !app->core.alt_active && app->core.view_offset > 0) {
+        apply_reset_view(app);
     }
 
     if (kr.send_sigint && app->pty_fd >= 0) {
@@ -558,13 +688,14 @@ static void on_wm_configure(wm_surface_t *surface, const wm_evt_configure_t *ev,
     if (new_h > WM_MAX_SURFACE_DIM) new_h = WM_MAX_SURFACE_DIM;
     if (new_w == app->width && new_h == app->height) return;
 
-    int new_cols = (int)(new_w / app->font->width);
+    uint32_t text_w = term_wm_render_text_width(new_w, app->font->width);
+    int new_cols = (int)(text_w / app->font->width);
     int new_rows = (int)(new_h / app->font->height);
     if (new_cols < 1) new_cols = 1;
     if (new_rows < 1) new_rows = 1;
 
     /* Two-phase atomic resize: allocate shadow first, resize SHM surface,
-     * resize term_core (checked!), then commit shadow. Roll back on failure. */
+     * resize term_core (only when rows/cols change), then commit shadow. */
     uint32_t *new_shadow = term_wm_render_alloc_shadow(new_w, new_h, TERM_WM_BG);
     if (!new_shadow) return;
 
@@ -573,7 +704,8 @@ static void on_wm_configure(wm_surface_t *surface, const wm_evt_configure_t *ev,
         return;
     }
 
-    if (term_core_resize(&app->core, new_rows, new_cols) != 0) {
+    bool grid_changed = (new_rows != app->core.rows || new_cols != app->core.cols);
+    if (grid_changed && term_core_resize(&app->core, new_rows, new_cols) != 0) {
         free(new_shadow);
         (void)wm_surface_resize(surface, app->width, app->height);
         return;
@@ -581,6 +713,7 @@ static void on_wm_configure(wm_surface_t *surface, const wm_evt_configure_t *ev,
 
     app->sel_dragging = false;
     app->sel_active = false;
+    app->sb_dragging = false;
     term_wm_render_commit_shadow(&app->render, new_shadow, new_w, new_h);
     term_core_mark_all_dirty(&app->core);
     app->width = new_w;
@@ -590,7 +723,9 @@ static void on_wm_configure(wm_surface_t *surface, const wm_evt_configure_t *ev,
     app->immediate_present = true;
     app->probe_dirty = true;
 
-    (void)send_pty_winsize(app);
+    if (grid_changed) {
+        (void)send_pty_winsize(app);
+    }
 }
 
 static void on_wm_close(wm_surface_t *surface, void *user_data)
@@ -797,13 +932,17 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
         goto cleanup;
     }
 
-    int init_cols = (int)(init_w / font->width);
+    uint32_t init_text_w = term_wm_render_text_width(init_w, font->width);
+    int init_cols = (int)(init_text_w / font->width);
     int init_rows = (int)(init_h / font->height);
     if (init_cols < 1) init_cols = 1;
     if (init_rows < 1) init_rows = 1;
 
     term_core_init(&app->core, init_rows, init_cols);
     if (!app->core.main_buf || !app->core.alt_buf || !app->core.dirty) {
+        goto cleanup;
+    }
+    if (term_core_set_scrollback_cap(&app->core, TERM_WM_SCROLLBACK_LINES) != 0) {
         goto cleanup;
     }
     term_core_set_osc52_cb(&app->core, on_term_osc52, app);
@@ -965,6 +1104,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
                         }
                         if (app->core.alt_active != prev_alt) {
                             clear_selection(app);
+                            end_scrollbar_drag(app);
                             app->immediate_present = true;
                             app->probe_dirty = true;
                         }
