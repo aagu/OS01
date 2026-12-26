@@ -431,12 +431,46 @@ void uacpi_kernel_restore_interrupts(uacpi_interrupt_state state)
     arch_local_irq_restore((arch_irq_state_t)state);
 }
 
+#ifdef CONFIG_KERNEL_LOCKDEP
+#define OSAL_SPINLOCK_KEYS 16
+
+static struct {
+    uintptr_t           site;
+    lockdep_class_key_t key;
+} g_osal_spin_keys[OSAL_SPINLOCK_KEYS];
+
+static lockdep_class_key_t *osal_spin_key_for_site(uintptr_t site)
+{
+    static uint32_t s_count = 0;
+    for (uint32_t i = 0; i < s_count; i++) {
+        if (g_osal_spin_keys[i].site == site)
+            return &g_osal_spin_keys[i].key;
+    }
+    if (s_count < OSAL_SPINLOCK_KEYS) {
+        uint32_t idx = s_count++;
+        g_osal_spin_keys[idx].site = site;
+        g_osal_spin_keys[idx].key.name = "uacpi_spinlock";
+        g_osal_spin_keys[idx].key.file = __FILE__;
+        g_osal_spin_keys[idx].key.line = (uint32_t)__LINE__;
+        g_osal_spin_keys[idx].key.class_id = 0;
+        g_osal_spin_keys[idx].key.kind = LOCKDEP_KIND_SPIN;
+        g_osal_spin_keys[idx].key.reserved = 0;
+        return &g_osal_spin_keys[idx].key;
+    }
+    return &g_osal_spin_keys[0].key;
+}
+#endif
+
 uacpi_handle uacpi_kernel_create_spinlock(void)
 {
     spinlock_T *lock = (spinlock_T *)kmalloc(sizeof(spinlock_T));
     if (!lock)
         return UACPI_NULL;
+#ifdef CONFIG_KERNEL_LOCKDEP
+    __lockdep_spin_init(lock, osal_spin_key_for_site((uintptr_t)__builtin_return_address(0)));
+#else
     spin_init(lock);
+#endif
     return (uacpi_handle)lock;
 }
 
