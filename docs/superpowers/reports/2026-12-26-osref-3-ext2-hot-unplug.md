@@ -42,15 +42,10 @@
 ### 3. 双架构 USBHP-5（`KERNEL_LOCKDEP=1 IMAGE_SET=compat`）
 
 - **aarch64 (`qemu-virt`)**: **PASS**（全部 5a–5e 阶段通过，`IRQ=msix irq_delta=1622 irq_wakes_delta=126 poll_fallbacks=0`，`--require-lockdep` 门禁通过，`boot_violations=0` 且无 `[lockdep] VIOLATION`）。
-- **x86_64 (`q35`)**: 全部 5a–5e 阶段与 IRQ 检查均通过（`IRQ=msix irq_delta=1639 irq_wakes_delta=89 poll_fallbacks=0`），`[lockdep] boot_violations=0 classes=64 edges=7 overflow=0x0`；但 `--require-lockdep` 门禁 **FAIL**，命中既有 ACPI 锁检查告警：
-  - `[lockdep] VIOLATION SELF_DEADLOCK at acpi/uacpi_osal.c:452 (held=lock[86] new=lock[86])`
-  - 该问题位于 `acpi/uacpi_osal.c`，与本次 ext2/VFS/bcache/USB 变更无关，按门禁要求如实记录、未跳过。
+- **x86_64 (`q35`)**: **PASS**（全部 5a–5e 阶段与 IRQ 检查均通过，`IRQ=msix irq_delta=1640 irq_wakes_delta=91 poll_fallbacks=0`，`--require-lockdep` 门禁通过，`boot_violations=0` 且无 `[lockdep] VIOLATION`）。
+  - 此前捕获的 `acpi/uacpi_osal.c:452` `SELF_DEADLOCK` 假阳性（所有 uACPI 自旋锁共享 `uacpi_kernel_create_spinlock` 单一调用点的 `lockdep_class_key_t`）已通过按 `__builtin_return_address(0)` 分配独立静态 `lockdep_class_key_t` 修复，保留完整死锁与锁序环检测能力。
 
 ### 4. 其他套件状态（新鲜 worktree 环境限制）
 
 - `make test-host`：在 `test_doom_config.c` 处因 `doomgeneric-dev` 尚未物化（`doomtype.h` 缺失）退出 2；其余已编译宿主测试均通过。
 - `make test-static`：`header-object-audit`、`stack-frame-audit`、`driver-model-boundary` 均 PASS；`gui-build-audit` 在运行 `make image` 之前退出 1。
-
-## 后续建议
-
-- 单独跟踪修复 `acpi/uacpi_osal.c:452` 的 `SELF_DEADLOCK` lockdep 告警后，重跑 x86_64 `usb_hotplug_e2e.py --require-lockdep` 以闭合全门禁。
