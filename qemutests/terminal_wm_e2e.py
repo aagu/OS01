@@ -291,6 +291,16 @@ class TerminalWmCaseRunner:
         self.qmp.input_events([qmp_key_event(False, "ctrl")])
         time.sleep(KEY_PACE_SECONDS)
 
+    def _send_shift_key(self, qcode: str) -> None:
+        self.qmp.input_events([qmp_key_event(True, "shift")])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(True, qcode)])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(False, qcode)])
+        time.sleep(KEY_PACE_SECONDS)
+        self.qmp.input_events([qmp_key_event(False, "shift")])
+        time.sleep(KEY_PACE_SECONDS)
+
     def _drag_select(self, wm_probe_path: str, x0: int, y0: int, x1: int, y1: int) -> None:
         self._move_pointer_to(wm_probe_path, x0, y0)
         self.qmp.input_events([qmp_btn_event(True, "left")])
@@ -450,6 +460,7 @@ class TerminalWmCaseRunner:
                 "echo 'printf \"\\033]52;c;aW50IG1haW4odm9pZCl7cmV0dXJuIDQyO30=\\033\\\\\"; echo DONE > /tmp/osc_done' > /tmp/sosc.sh",
                 "echo 'IFS= read -r line; printf \"%s\\n\" \"$line\" > /tmp/wb2.c' > /tmp/scwrite.sh",
                 "echo '/bin/tcc -o /tmp/wb2_bin /tmp/wb2.c && /tmp/wb2_bin; echo $? > /tmp/wb2_rc' > /tmp/stcc.sh",
+                "echo 'i=1; while [ $i -le 40 ]; do echo SCROLL_LINE_$i; i=$((i+1)); done; echo DONE > /tmp/scroll_done' > /tmp/sscroll.sh",
             ):
                 ok, rc, _ = self._run_cmd_with_rc(scmd, timeout=self.cmd_timeout)
                 if not ok or rc != 0:
@@ -883,6 +894,59 @@ class TerminalWmCaseRunner:
             rc_txt = self._wait_file_contains("/tmp/wb2_rc", "42", timeout=20.0)
             if not rc_txt or rc_txt.strip() != "42":
                 return self._fail(reasons, outcomes, case_name, f"tcc compile/run expected rc=42, got {rc_txt!r}")
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 7b-scroll. Scrollback history + Shift+PageUp/End + input auto-reset ──
+            case_name = "term_wm_scrollback"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            self._type_ascii_line("sh /tmp/sscroll.sh")
+            scroll_done = self._wait_file_contains("/tmp/scroll_done", "DONE", timeout=15.0)
+            if not scroll_done or "DONE" not in scroll_done:
+                return self._fail(reasons, outcomes, case_name, f"sscroll.sh did not finish: {scroll_done!r}")
+
+            ta_kv = self._wait_kv(
+                "/tmp/term_a.state",
+                lambda d: int(d.get("scrollback_lines", "0")) > 0 and int(d.get("view_offset", "-1")) == 0,
+                timeout=8.0,
+            )
+            if not ta_kv or int(ta_kv.get("scrollback_lines", "0")) <= 0 or int(ta_kv.get("view_offset", "-1")) != 0:
+                return self._fail(reasons, outcomes, case_name, f"TermA scrollback_lines not populated: {ta_kv}")
+
+            self._send_shift_key("pgup")
+            ta_kv = self._wait_kv(
+                "/tmp/term_a.state",
+                lambda d: int(d.get("view_offset", "0")) > 0,
+                timeout=6.0,
+            )
+            if not ta_kv or int(ta_kv.get("view_offset", "0")) <= 0:
+                return self._fail(reasons, outcomes, case_name, f"Shift+PageUp did not increase view_offset: {ta_kv}")
+
+            self._send_shift_key("end")
+            ta_kv = self._wait_kv(
+                "/tmp/term_a.state",
+                lambda d: int(d.get("view_offset", "-1")) == 0,
+                timeout=6.0,
+            )
+            if not ta_kv or int(ta_kv.get("view_offset", "-1")) != 0:
+                return self._fail(reasons, outcomes, case_name, f"Shift+End did not reset view_offset: {ta_kv}")
+
+            self._send_shift_key("pgup")
+            ta_kv = self._wait_kv(
+                "/tmp/term_a.state",
+                lambda d: int(d.get("view_offset", "0")) > 0,
+                timeout=6.0,
+            )
+            if not ta_kv or int(ta_kv.get("view_offset", "0")) <= 0:
+                return self._fail(reasons, outcomes, case_name, f"Second Shift+PageUp failed: {ta_kv}")
+
+            self._tap_key("ret")
+            ta_kv = self._wait_kv(
+                "/tmp/term_a.state",
+                lambda d: int(d.get("view_offset", "-1")) == 0,
+                timeout=6.0,
+            )
+            if not ta_kv or int(ta_kv.get("view_offset", "-1")) != 0:
+                return self._fail(reasons, outcomes, case_name, f"PTY input did not auto-reset view_offset: {ta_kv}")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
             # ── 7c. Windowed monitor panel (/bin/monitor --windowed --probe) ──

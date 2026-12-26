@@ -12014,7 +12014,13 @@
         "test_wm_render_two_phase_resize_padding_and_oom",
         "test_wm_render_damage_bridge_merge_terminates",
         "test_key_clipboard_shortcuts_and_ctrl_c_negative",
-        "test_wm_render_selection_reverse_video"
+        "test_wm_render_selection_reverse_video",
+        "test_core_scrollback_ring_sticky_and_csi3j",
+        "test_core_scrollback_selection_and_alt_isolation",
+        "test_core_scrollback_resize_push_pull_and_oom",
+        "test_wm_render_scrollback_viewport_and_cursor",
+        "test_wm_render_scrollbar_geometry_and_hit_map",
+        "test_key_scroll_shortcuts_and_repeat"
       ],
       "source": "hosttests/cases/test_terminal_suite.c",
       "subject": "terminal-suite",

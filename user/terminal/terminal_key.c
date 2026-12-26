@@ -30,6 +30,28 @@ bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t 
     /* 1. Ignore pure modifier keys. */
     if (gui_ps2_is_modifier_key(sc)) return false;
 
+    /* 1b. Scrollback shortcuts: exact Shift (no Ctrl/Alt), repeat allowed.
+     * Fallback VT100 bytes are also populated so alt-screen apps can receive them. */
+    if ((mods & TERM_MOD_SHIFT) != 0u &&
+        (mods & (TERM_MOD_CTRL | TERM_MOD_ALT)) == 0u) {
+        switch (sc) {
+        case 0x149u: /* Shift+Page Up */
+            out->action = TERM_KEY_ACTION_SCROLL_PAGE_UP;
+            return emit_bytes(out, "\x1b[5~", 4u);
+        case 0x151u: /* Shift+Page Down */
+            out->action = TERM_KEY_ACTION_SCROLL_PAGE_DOWN;
+            return emit_bytes(out, "\x1b[6~", 4u);
+        case 0x147u: /* Shift+Home */
+            out->action = TERM_KEY_ACTION_SCROLL_TOP;
+            return emit_bytes(out, "\x1b[H", 3u);
+        case 0x14Fu: /* Shift+End */
+            out->action = TERM_KEY_ACTION_SCROLL_BOTTOM;
+            return emit_bytes(out, "\x1b[F", 3u);
+        default:
+            break;
+        }
+    }
+
     /* 2. Fixed control keys and VT100 navigation keys (independent of Ctrl/Alt). */
     switch (sc) {
     case 0x1Cu:  /* Enter */

@@ -4783,6 +4783,53 @@ static void test_wm_render_scrollbar_geometry_and_hit_map(void)
     term_core_free(&core);
 }
 
+
+static void test_key_scroll_shortcuts_and_repeat(void)
+{
+    term_key_result_t res;
+
+    /* Shift+PageUp -> SCROLL_PAGE_UP + fallback "\x1b[5~", repeat allowed */
+    wm_evt_key_t spu = make_key(0x149u, 0u, TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&spu, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_SCROLL_PAGE_UP);
+    assert_eq(res.len, 4u);
+    assert_eq(0, memcmp(res.bytes, "\x1b[5~", 4u));
+
+    spu.action = WM_KEY_REPEAT;
+    assert_true(term_key_translate(&spu, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_SCROLL_PAGE_UP);
+
+    /* Shift+PageDown -> SCROLL_PAGE_DOWN + fallback "\x1b[6~" */
+    wm_evt_key_t spd = make_key(0x151u, 0u, TERM_MOD_RSHIFT, 1u);
+    assert_true(term_key_translate(&spd, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_SCROLL_PAGE_DOWN);
+    assert_eq(res.len, 4u);
+    assert_eq(0, memcmp(res.bytes, "\x1b[6~", 4u));
+
+    /* Shift+Home -> SCROLL_TOP + fallback "\x1b[H" */
+    wm_evt_key_t sh = make_key(0x147u, 0u, TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&sh, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_SCROLL_TOP);
+    assert_eq(res.len, 3u);
+    assert_eq(0, memcmp(res.bytes, "\x1b[H", 3u));
+
+    /* Shift+End -> SCROLL_BOTTOM + fallback "\x1b[F" */
+    wm_evt_key_t se = make_key(0x14Fu, 0u, TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&se, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_SCROLL_BOTTOM);
+    assert_eq(res.len, 3u);
+    assert_eq(0, memcmp(res.bytes, "\x1b[F", 3u));
+
+    /* Plain PageUp (no Shift) and Ctrl+Shift+PageUp must NOT trigger scroll action */
+    wm_evt_key_t pu = make_key(0x149u, 0u, 0u, 1u);
+    assert_true(term_key_translate(&pu, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+
+    wm_evt_key_t cspu = make_key(0x149u, 0u, TERM_MOD_LCTRL | TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&cspu, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_NONE);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_init_blank, suite_reset_malloc, test_init_blank, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_write_glyph, suite_reset_malloc, test_write_glyph, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_newline_cursor, suite_reset_malloc, test_newline_cursor, suite_reset_malloc);
@@ -4879,6 +4926,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_selection_and_alt_isolation, s
 HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_resize_push_pull_and_oom, suite_reset_malloc, test_core_scrollback_resize_push_pull_and_oom, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_scrollback_viewport_and_cursor, suite_reset_malloc, test_wm_render_scrollback_viewport_and_cursor, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_scrollbar_geometry_and_hit_map, suite_reset_malloc, test_wm_render_scrollbar_geometry_and_hit_map, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_key_scroll_shortcuts_and_repeat, suite_reset_malloc, test_key_scroll_shortcuts_and_repeat, suite_reset_malloc);
 
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
