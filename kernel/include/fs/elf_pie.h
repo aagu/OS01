@@ -44,6 +44,10 @@ struct elf_pie_policy {
     uint32_t r_jump_slot;
     uint32_t r_copy;
     uint32_t r_irelative;
+    uint32_t r_tls_dtpmod64;
+    uint32_t r_tls_dtpoff64;
+    uint32_t r_tls_tpoff64;
+    uint32_t r_tls_desc;
     bool     require_base_zero_load;/* a RO PT_LOAD at vaddr 0 covers the phdrs */
     bool     strict_load_flags;     /* PF_R mandatory, no bits beyond RWX */
     bool     allow_reloc_none;      /* type 0 records are skipped */

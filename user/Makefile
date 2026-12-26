@@ -208,10 +208,14 @@ ifeq ($(USER_ARCH),aarch64)
 INTERP_TARGET_FLAG := --target=aarch64-none-elf
 INTERP_LD_EMUL     := aarch64elf
 INTERP_ENTRY_CFLAGS := $(INTERP_TARGET_FLAG) -ffreestanding -fPIE
+INTERP_LDSO_TLSDESC_OBJ := $(OBJ_DIR)/ldso/tlsdesc_aarch64.o
+INTERP_LDSO_ARCH_CFLAGS := -mgeneral-regs-only
 else
 INTERP_TARGET_FLAG := --target=x86_64-unknown-none
 INTERP_LD_EMUL     := elf_x86_64
 INTERP_ENTRY_CFLAGS := $(INTERP_TARGET_FLAG) -ffreestanding -fno-pic -fno-pie
+INTERP_LDSO_TLSDESC_OBJ :=
+INTERP_LDSO_ARCH_CFLAGS :=
 endif
 
 USER_DYNAMIC_LDFLAGS := -m $(INTERP_LD_EMUL) -pie --dynamic-linker /lib/ld.so \
@@ -230,15 +234,19 @@ $(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
 # would break legal combinations (review round P1 lesson).
 LDSO_DEBUG_DEFINE := $(if $(filter 1,$(OS01_SYSTEST) $(USER_DEBUG)),-DLDSO_DEBUG)
 
-$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(OS01_ROOT)/libc/include/rtld/ops.h $(OS01_ROOT)/libc/include/dlfcn.h $(USER_COMPILE_KEY)
+$(OBJ_DIR)/ldso/tlsdesc_aarch64.o: $(OS01_ROOT)/user/ldso/tlsdesc_aarch64.S $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -I$(OS01_ROOT)/libc/include $(LDSO_DEBUG_DEFINE) -fno-builtin -fPIE -c $< -o $@
+	$(EFFECTIVE_CC) $(INTERP_ENTRY_CFLAGS) -c $< -o $@
 
-$(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(USER_LINK_KEY)
+$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(OS01_ROOT)/libc/include/rtld/ops.h $(OS01_ROOT)/libc/include/pthread/tcb.h $(OS01_ROOT)/libc/include/dlfcn.h $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) $(INTERP_LDSO_ARCH_CFLAGS) -I$(OS01_ROOT)/libc/include $(LDSO_DEBUG_DEFINE) -fno-builtin -fPIE -c $< -o $@
+
+$(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(INTERP_LDSO_TLSDESC_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
 	$(TARGET_LD) -m $(INTERP_LD_EMUL) -static -pie --no-dynamic-linker \
 		-z max-page-size=4096 -z text -z norelro --pack-dyn-relocs=none \
-		-o $@ $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ)
+		-o $@ $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(INTERP_LDSO_TLSDESC_OBJ)
 	$(OBJ_CPY) --strip-debug $@
 
 T3_LIBC_SO     := $(SYSROOT_DIR)/usr/lib/libc.so
@@ -772,9 +780,62 @@ $(M3_MAIN_ELF): $(CRT0_OBJ) $(M3_MAIN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
 M3_FIXTURES := $(M3_DEP_SO) $(M3_LOCAL_SO) $(M3_GLOBAL_SO) $(M3_WRAP_SO) $(M3_BAD_SO) $(M3_MAIN_ELF)
 
 
+
+# ── DYNLINK-M4 fixtures: unified os01_tcb_t, static+dynamic TLS, TLSDESC, DTV, pthread_create/join/detached ──
+M4_STATIC_SRC   := systest/fixtures/dyn_m4_static.c
+M4_DYN_SRC      := systest/fixtures/dyn_m4_dyn.c
+M4_MAIN_SRC     := systest/fixtures/dyn_m4.c
+
+M4_STATIC_OBJ   := $(OBJ_DIR)/systest/fixtures/dyn_m4_static.o
+M4_DYN_OBJ      := $(OBJ_DIR)/systest/fixtures/dyn_m4_dyn.o
+M4_MAIN_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m4.o
+
+M4_STATIC_SO    := $(BUILD_DIR)/libm4_static.so
+M4_DYN_SO       := $(BUILD_DIR)/libm4_dyn.so
+M4_MAIN_ELF     := $(BUILD_DIR)/dyn_m4.elf
+
+$(M4_STATIC_OBJ): $(M4_STATIC_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M4_DYN_OBJ): $(M4_DYN_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M4_MAIN_OBJ): $(M4_MAIN_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIE -c $< -o $@
+
+$(M4_STATIC_SO): $(M4_STATIC_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm4_static.so \
+		-o $@ $(M4_STATIC_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M4_DYN_SO): $(M4_DYN_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm4_dyn.so \
+		-o $@ $(M4_DYN_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M4_MAIN_ELF): $(CRT0_OBJ) $(M4_MAIN_OBJ) $(M4_STATIC_SO) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --export-dynamic \
+		--dynamic-linker=/lib/ld.so --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -L$(SYSROOT)/usr/lib \
+		-o $@ $(CRT0_OBJ) $(M4_MAIN_OBJ) $(M4_STATIC_SO) $(T3_LIBC_LOCAL) -ldl
+	$(OBJ_CPY) --strip-debug $@
+
+M4_FIXTURES := $(M4_STATIC_SO) $(M4_DYN_SO) $(M4_MAIN_ELF)
+
 # Structural gate: the ELF shapes the interpreter contract relies on.
 INTERP_CHECK_STAMP := $(BUILD_DIR)/.interp-fixtures.checked
-$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(M3_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
+$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(M3_FIXTURES) $(M4_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
 	python3 $(OS01_ROOT)/tools/tests/check_interp_fixture.py \
 		--readelf "$(LLVM_READELF)" \
 		--ldso $(INTERP_LDSO_ELF) --dyn $(INTERP_MAIN_ELF) \
@@ -796,7 +857,7 @@ endif
 .PHONY: all clean
 all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(LINUX_SMOKE_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
-     $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(M3_FIXTURES) $(INTERP_RUNTIME_ELF) \
+     $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(M3_FIXTURES) $(M4_FIXTURES) $(INTERP_RUNTIME_ELF) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
 
 $(OBJ_DIR)/%.o: %.c $(USER_COMPILE_KEY)

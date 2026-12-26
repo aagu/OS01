@@ -177,6 +177,7 @@ static int pie_scan_phdrs(const struct elf_pie_policy *pol,
         return -ENOEXEC;
 
     const elf64_phdr_t *pt_phdr = NULL;
+    const elf64_phdr_t *tls_ph = NULL;
     uint32_t loads = 0, page_count = 0;
     bool base_zero = false, entry_ok = false;
 
@@ -201,9 +202,9 @@ static int pie_scan_phdrs(const struct elf_pie_policy *pol,
             lay->relro_ph = ph;
             break;
         case PT_TLS:
-            /* Ports that instantiate TLS validate it themselves. */
-            if (pol->reject_tls)
+            if (tls_ph)
                 return -ENOEXEC;
+            tls_ph = ph;
             break;
         case PT_GNU_STACK:
             if (ph->p_flags & PF_X)
@@ -242,6 +243,20 @@ static int pie_scan_phdrs(const struct elf_pie_policy *pol,
          pt_phdr->p_vaddr != ehdr->e_phoff ||
          pt_phdr->p_filesz != ph_table_sz || pt_phdr->p_memsz != ph_table_sz))
         return -ENOEXEC;
+    if (tls_ph) {
+        /* Static PIEs honor pol->reject_tls; dynamic PIEs (PT_INTERP) hand
+         * PT_TLS off to /lib/ld.so after basic structural validation. */
+        if (!lay->interp_ph) {
+            if (pol->reject_tls)
+                return -ENOEXEC;
+        } else {
+            if (tls_ph->p_filesz > tls_ph->p_memsz)
+                return -ENOEXEC;
+            if (tls_ph->p_align > 1 &&
+                (tls_ph->p_align & (tls_ph->p_align - 1)) != 0)
+                return -ENOEXEC;
+        }
+    }
     if (lay->relro_ph) {
         /* Static-PIE has no ld.so to apply RELRO mprotect; reject. */
         if (!lay->interp_ph)
@@ -321,7 +336,7 @@ static int pie_dyn_tag(struct pie_dyn *d, bool interp_dyn, int64_t tag,
     switch (tag) {
     case DT_FLAGS: {
         uint64_t allow = interp_dyn
-            ? (uint64_t)(DF_BIND_NOW | DF_SYMBOLIC | DF_ORIGIN)
+            ? (uint64_t)(DF_BIND_NOW | DF_SYMBOLIC | DF_ORIGIN | DF_STATIC_TLS)
             : (uint64_t)DF_BIND_NOW;
         if (val & ~allow)
             return -ENOEXEC;
@@ -448,6 +463,10 @@ static int pie_check_record(struct pie_rela_ctx *rc, const elf64_rela_t *rel,
     bool is_abs64 = (rtype == pol->r_abs64);
     bool is_copy = (pol->r_copy != 0 && rtype == pol->r_copy);
     bool is_irelative = (pol->r_irelative != 0 && rtype == pol->r_irelative);
+    bool is_tls_dtpmod = (pol->r_tls_dtpmod64 != 0 && rtype == pol->r_tls_dtpmod64);
+    bool is_tls_dtpoff = (pol->r_tls_dtpoff64 != 0 && rtype == pol->r_tls_dtpoff64);
+    bool is_tls_tpoff  = (pol->r_tls_tpoff64  != 0 && rtype == pol->r_tls_tpoff64);
+    bool is_tls_desc   = (pol->r_tls_desc     != 0 && rtype == pol->r_tls_desc);
 
     if (rtype == 0 && pol->allow_reloc_none)
         return (rsym == 0 && !prefix) ? 0 : -ENOEXEC;
@@ -478,6 +497,18 @@ static int pie_check_record(struct pie_rela_ctx *rc, const elf64_rela_t *rel,
         if (rsym != 0)
             return -ENOEXEC;
         check_addend_range = true;
+    } else if (rc->interp_dyn && is_tls_dtpmod) {
+        if (rel->r_addend != 0)
+            return -ENOEXEC;
+        if (rsym != 0)
+            rc->symbolic = true;
+    } else if (rc->interp_dyn && (is_tls_dtpoff || is_tls_tpoff)) {
+        if (rsym != 0)
+            rc->symbolic = true;
+    } else if (rc->interp_dyn && is_tls_desc) {
+        if (rsym != 0)
+            rc->symbolic = true;
+        target_len = 16ULL;
     } else if (rtype == pol->r_relative && rsym == 0) {
         check_addend_range = true;
     } else {

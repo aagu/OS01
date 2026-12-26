@@ -3,12 +3,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <pthread/tcb.h>
 #include <sys/syscall.h>
 
 #define OS01_ARCH_SET_FS 0x1002ULL
 #define OS01_ARCH_GET_FS 0x1003ULL
 
-/* Fast-path read of the current thread's TCB self-pointer via %fs:0.
+/* Fast-path read of the current thread's TP via %fs:0.
  * Caller must ensure FS base has already been installed (e.g. multithreaded). */
 static inline void *libc_arch_tls_get(void)
 {
@@ -31,6 +32,17 @@ static inline void libc_arch_tls_set(void *tp)
 {
     (void)syscall2(SYS_arch_prctl, OS01_ARCH_SET_FS,
                    (uint64_t)(uintptr_t)tp);
+}
+
+/* x86_64 Variant II: TP == tcb. */
+static inline os01_tcb_t *libc_arch_tp_to_tcb(void *tp)
+{
+    return (os01_tcb_t *)tp;
+}
+
+static inline void *libc_arch_tcb_to_tp(os01_tcb_t *tcb)
+{
+    return (void *)tcb;
 }
 
 #endif /* _LIBC_ARCH_X86_64_TLS_H */

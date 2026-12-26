@@ -55,6 +55,7 @@ REQUIRED_CASES: tuple[str, ...] = (
     "exec_dyn_m1",
     "exec_dyn_m2",
     "exec_dyn_m3",
+    "exec_dyn_m4",
     "poll",
     "kqueue",
     "select_basic",

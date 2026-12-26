@@ -26,6 +26,10 @@ static const struct elf_pie_policy x86_pie_policy = {
     .r_jump_slot = R_X86_64_JUMP_SLOT,
     .r_copy = R_X86_64_COPY,
     .r_irelative = R_X86_64_IRELATIVE,
+    .r_tls_dtpmod64 = R_X86_64_DTPMOD64,
+    .r_tls_dtpoff64 = R_X86_64_DTPOFF64,
+    .r_tls_tpoff64 = R_X86_64_TPOFF64,
+    .r_tls_desc = 0,
     .require_base_zero_load = true,
 };
 

@@ -684,12 +684,15 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
                        ? (mm->start_stack + X86_USER_STACK_SIZE)
                        : X86_USER_STACK_END;
     x86_elf_tls_t tls;
-    ret = x86_elf_tls_describe(&ehdr, phdrs, file_size, stack_end, &tls);
-    if (ret != 0) {
-        if (is_pie)
-            x86_elf_pie_dispose(&pie);
-        kfree(phdrs);
-        return ret;
+    memset(&tls, 0, sizeof(tls));
+    if (!has_interp) {
+        ret = x86_elf_tls_describe(&ehdr, phdrs, file_size, stack_end, &tls);
+        if (ret != 0) {
+            if (is_pie)
+                x86_elf_pie_dispose(&pie);
+            kfree(phdrs);
+            return ret;
+        }
     }
 
     if (is_pie) {

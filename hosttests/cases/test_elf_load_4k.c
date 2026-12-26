@@ -3476,4 +3476,209 @@ HOST_CASE(elf_load_4k, test_pie_interp_needed_64_accepted_65_rejected, NULL, tes
 HOST_CASE(elf_load_4k, test_pie_interp_m2_tags_and_relocs_accepted, NULL, test_pie_interp_m2_tags_and_relocs_accepted, NULL);
 HOST_CASE(elf_load_4k, test_pie_interp_relro_policy, NULL, test_pie_interp_relro_policy, NULL);
 
+
+TEST_FUNC(test_pie_interp_m4_tls_relocs_and_handoff)
+{
+    install_interp_node();
+    dyn_spec_t dyns[] = {
+        { DT_FLAGS, DF_STATIC_TLS },
+        { DT_FLAGS_1, DF_1_PIE },
+    };
+    uint64_t got = 0;
+    elf64_rela_t relas[4] = {
+        { 0, R_X86_64_DTPMOD64, 0 },
+        { 0, (1ULL << 32) | R_X86_64_DTPMOD64, 0 },
+        { 0, (1ULL << 32) | R_X86_64_DTPOFF64, 16 },
+        { 0, (2ULL << 32) | R_X86_64_TPOFF64, -8 },
+    };
+    build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 2, relas, 4,
+                               NULL, &got, true, true);
+    relas[0].r_offset = got;
+    relas[1].r_offset = got + 8;
+    relas[2].r_offset = got + 16;
+    relas[3].r_offset = got + 24;
+    size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 2, relas, 4,
+                                           NULL, &got, true, true);
+
+    /* Add a valid PT_TLS phdr into the image by using elf_pie_validate and also
+     * verify elf_load hands off PT_TLS to ld.so (img.fs_base == 0). */
+    elf64_ehdr_t *eh = (elf64_ehdr_t *)elf_buf;
+    elf64_phdr_t *phs = (elf64_phdr_t *)(elf_buf + eh->e_phoff);
+    assert_true(eh->e_phnum + 1 <= 16);
+    /* Relocate PT_INTERP string to 0x500 inside RX PT_LOAD so appending PT_TLS phdr does not overwrite it. */
+    for (uint16_t i = 0; i < eh->e_phnum; i++) {
+        if (phs[i].p_type == PT_INTERP) {
+            memcpy(elf_buf + 0x500, elf_buf + phs[i].p_offset, phs[i].p_filesz);
+            phs[i].p_offset = 0x500;
+            phs[i].p_vaddr = 0x500;
+            phs[i].p_paddr = 0x500;
+        }
+    }
+    uint64_t new_ph_end = 0x600;
+    phs[eh->e_phnum] = (elf64_phdr_t){
+        .p_type = PT_TLS,
+        .p_flags = PF_R,
+        .p_offset = 0x100,
+        .p_vaddr = 0x100,
+        .p_paddr = 0x100,
+        .p_filesz = 16,
+        .p_memsz = 32,
+        .p_align = 16,
+    };
+    eh->e_phnum++;
+    for (uint16_t i = 0; i < eh->e_phnum; i++) {
+        if (phs[i].p_type == PT_PHDR) {
+            phs[i].p_filesz = (uint64_t)eh->e_phnum * sizeof(elf64_phdr_t);
+            phs[i].p_memsz = phs[i].p_filesz;
+        }
+        if (phs[i].p_type == PT_LOAD && phs[i].p_vaddr == 0 && phs[i].p_filesz < new_ph_end) {
+            phs[i].p_filesz = new_ph_end;
+            if (phs[i].p_memsz < new_ph_end)
+                phs[i].p_memsz = new_ph_end;
+        }
+    }
+
+    x86_elf_image_t img;
+    memset(&img, 0, sizeof(img));
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    stubs_rng_push(true, 0ULL);
+    stubs_rng_push(true, 0xffffULL);
+    assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
+    assert_true(img.has_interp);
+    assert_eq(0ULL, img.fs_base);
+    teardown_fixture();
+
+    /* Malformed PT_TLS: p_filesz > p_memsz rejected */
+    phs[eh->e_phnum - 1].p_filesz = 64;
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* Malformed PT_TLS: non-power-of-two p_align rejected */
+    phs[eh->e_phnum - 1].p_filesz = 16;
+    phs[eh->e_phnum - 1].p_align = 12;
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* Duplicate PT_TLS rejected */
+    phs[eh->e_phnum - 1].p_align = 16;
+    phs[eh->e_phnum] = phs[eh->e_phnum - 1];
+    eh->e_phnum++;
+    new_ph_end = eh->e_phoff + (uint64_t)eh->e_phnum * sizeof(elf64_phdr_t);
+    for (uint16_t i = 0; i < eh->e_phnum; i++) {
+        if (phs[i].p_type == PT_PHDR) {
+            phs[i].p_filesz = (uint64_t)eh->e_phnum * sizeof(elf64_phdr_t);
+            phs[i].p_memsz = phs[i].p_filesz;
+        }
+        if (phs[i].p_type == PT_LOAD && phs[i].p_vaddr == 0 && phs[i].p_filesz < new_ph_end) {
+            phs[i].p_filesz = new_ph_end;
+            if (phs[i].p_memsz < new_ph_end)
+                phs[i].p_memsz = new_ph_end;
+        }
+    }
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+}
+
+TEST_FUNC(test_pie_interp_m4_aarch64_tls_policy)
+{
+    install_interp_node();
+    dyn_spec_t dyns[] = {
+        { DT_FLAGS, DF_STATIC_TLS },
+        { DT_FLAGS_1, DF_1_PIE },
+    };
+    uint64_t got = 0;
+    elf64_rela_t relas[5] = {
+        { 0, R_AARCH64_TLS_DTPMOD64, 0 },
+        { 0, (1ULL << 32) | R_AARCH64_TLS_DTPREL64, 0 },
+        { 0, (1ULL << 32) | R_AARCH64_TLS_TPREL64, 16 },
+        { 0, R_AARCH64_TLSDESC, 32 },
+        { 0, (2ULL << 32) | R_AARCH64_TLSDESC, 0 },
+    };
+    build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 2, relas, 5,
+                               NULL, &got, true, true);
+    relas[0].r_offset = got;
+    relas[1].r_offset = got + 8;
+    relas[2].r_offset = got + 16;
+    relas[3].r_offset = got + 24;
+    relas[4].r_offset = got + 40;
+    size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 2, relas, 5,
+                                           NULL, &got, true, true);
+
+    elf64_ehdr_t *eh = (elf64_ehdr_t *)elf_buf;
+    elf64_phdr_t *phs = (elf64_phdr_t *)(elf_buf + eh->e_phoff);
+    elf64_phdr_t copy_ph[16];
+    assert_true(eh->e_phnum + 1 <= 16);
+    memcpy(copy_ph, phs, eh->e_phnum * sizeof(elf64_phdr_t));
+    copy_ph[eh->e_phnum] = (elf64_phdr_t){
+        .p_type = PT_TLS,
+        .p_flags = PF_R,
+        .p_offset = 0x100,
+        .p_vaddr = 0x100,
+        .p_paddr = 0x100,
+        .p_filesz = 16,
+        .p_memsz = 32,
+        .p_align = 16,
+    };
+    elf64_ehdr_t eh2 = *eh;
+    eh2.e_machine = EM_AARCH64;
+    eh2.e_phnum = (uint16_t)(eh->e_phnum + 1);
+    uint64_t new_ph_end = eh2.e_phoff + (uint64_t)eh2.e_phnum * sizeof(elf64_phdr_t);
+    for (uint16_t i = 0; i < eh2.e_phnum; i++) {
+        if (copy_ph[i].p_type == PT_PHDR) {
+            copy_ph[i].p_filesz = (uint64_t)eh2.e_phnum * sizeof(elf64_phdr_t);
+            copy_ph[i].p_memsz = copy_ph[i].p_filesz;
+        }
+        if (copy_ph[i].p_type == PT_LOAD && copy_ph[i].p_vaddr == 0 &&
+            copy_ph[i].p_filesz < new_ph_end) {
+            copy_ph[i].p_filesz = new_ph_end;
+            if (copy_ph[i].p_memsz < new_ph_end)
+                copy_ph[i].p_memsz = new_ph_end;
+        }
+    }
+
+    struct elf_pie_policy pol = {
+        .machine = EM_AARCH64,
+        .max_phnum = 16,
+        .max_dyn = 256,
+        .max_pages = UINT32_MAX,
+        .entry_bytes = 4,
+        .interp_path_max = 128,
+        .link_end = X86_USER_PIE_LINK_END,
+        .max_align = 0x10000ULL,
+        .r_relative = R_AARCH64_RELATIVE,
+        .r_abs64 = R_AARCH64_ABS64,
+        .r_glob_dat = R_AARCH64_GLOB_DAT,
+        .r_jump_slot = R_AARCH64_JUMP_SLOT,
+        .r_copy = R_AARCH64_COPY,
+        .r_irelative = R_AARCH64_IRELATIVE,
+        .r_tls_dtpmod64 = R_AARCH64_TLS_DTPMOD64,
+        .r_tls_dtpoff64 = R_AARCH64_TLS_DTPREL64,
+        .r_tls_tpoff64 = R_AARCH64_TLS_TPREL64,
+        .r_tls_desc = R_AARCH64_TLSDESC,
+        .reject_tls = true,
+        .require_base_zero_load = true,
+    };
+    struct { const uint8_t *buf; size_t len; } mctx = { elf_buf, sz };
+    struct elf_pie_info info;
+    assert_eq(0, elf_pie_validate(&pol, &eh2, copy_ph, sz, true, m2_buf_read, NULL, &mctx, &info));
+
+    /* Static PIE (no PT_INTERP) with reject_tls=true must still reject PT_TLS. */
+    for (uint16_t i = 0; i < eh2.e_phnum; i++) {
+        if (copy_ph[i].p_type == PT_INTERP)
+            copy_ph[i].p_type = PT_NULL;
+    }
+    assert_eq(-ENOEXEC, elf_pie_validate(&pol, &eh2, copy_ph, sz, true, m2_buf_read, NULL, &mctx, &info));
+    teardown_fixture();
+}
+
+HOST_CASE(elf_load_4k, test_pie_interp_m4_tls_relocs_and_handoff, NULL, test_pie_interp_m4_tls_relocs_and_handoff, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_m4_aarch64_tls_policy, NULL, test_pie_interp_m4_aarch64_tls_policy, NULL);
+
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -3641,6 +3641,21 @@
       "requires": []
     },
     {
+      "id": "systest.exec_dyn_m4",
+      "layer": "systest",
+      "subsystem": "interp",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "interp.systest.core"
+      ],
+      "source": "user/systest/test_interp.c",
+      "subject": "user/systest/test_interp.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.exec_hostile_argv",
       "layer": "systest",
       "subsystem": "proc",
@@ -7969,7 +7984,9 @@
         "test_pie_interp_rpath_runpath_policy",
         "test_pie_interp_needed_64_accepted_65_rejected",
         "test_pie_interp_m2_tags_and_relocs_accepted",
-        "test_pie_interp_relro_policy"
+        "test_pie_interp_relro_policy",
+        "test_pie_interp_m4_tls_relocs_and_handoff",
+        "test_pie_interp_m4_aarch64_tls_policy"
       ],
       "source": "hosttests/cases/test_elf_load_4k.c",
       "subject": "elf-load-4k",
@@ -9820,7 +9837,10 @@
         "ldso_m3_dlsym_rtld_next_global_and_local_caller",
         "ldso_m3_dlclose_reachability_diamond_cycle_nodelete",
         "ldso_m3_dladdr_nearest_symbol_and_miss",
-        "ldso_m3_dlopen_errors_and_invalid_flags"
+        "ldso_m3_dlopen_errors_and_invalid_flags",
+        "ldso_m4_tls_variant_i_and_ii_offsets",
+        "ldso_m4_tls_static_surplus_and_exhaustion",
+        "ldso_m4_tls_dtv_lazy_alloc_gen_invalidation_and_fini"
       ],
       "source": "hosttests/cases/test_ldso_units.c",
       "subject": "ldso-units",

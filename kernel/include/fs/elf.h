@@ -129,6 +129,7 @@ typedef struct {
 #define DF_ORIGIN    0x00000001U
 #define DF_SYMBOLIC  0x00000002U
 #define DF_BIND_NOW  0x00000008U
+#define DF_STATIC_TLS 0x00000010U
 #define DF_1_NOW     0x00000001U
 #define DF_1_ORIGIN  0x00000080U
 #define DF_1_PIE     0x08000000U
@@ -139,6 +140,9 @@ typedef struct {
 #define R_X86_64_GLOB_DAT   6U
 #define R_X86_64_JUMP_SLOT  7U
 #define R_X86_64_RELATIVE   8U
+#define R_X86_64_DTPMOD64   16U
+#define R_X86_64_DTPOFF64   17U
+#define R_X86_64_TPOFF64    18U
 #define R_X86_64_IRELATIVE  37U
 #define R_AARCH64_NONE      0U
 #define R_AARCH64_ABS64     257U
@@ -146,7 +150,11 @@ typedef struct {
 #define R_AARCH64_GLOB_DAT  1025U
 #define R_AARCH64_JUMP_SLOT 1026U
 #define R_AARCH64_RELATIVE  1027U
-#define R_AARCH64_IRELATIVE 1032U
+#define R_AARCH64_TLS_DTPMOD64 1028U
+#define R_AARCH64_TLS_DTPREL64 1029U
+#define R_AARCH64_TLS_TPREL64  1030U
+#define R_AARCH64_TLSDESC      1031U
+#define R_AARCH64_IRELATIVE    1032U
 #define ELF64_R_SYM(info)  ((uint32_t)((info) >> 32))
 #define ELF64_R_TYPE(info) ((uint32_t)((info) & 0xffffffffU))
 

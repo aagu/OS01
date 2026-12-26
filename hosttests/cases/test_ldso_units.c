@@ -1274,4 +1274,222 @@ HOST_CASE(ldso_units, ldso_m3_dlclose_reachability_diamond_cycle_nodelete, NULL,
 HOST_CASE(ldso_units, ldso_m3_dladdr_nearest_symbol_and_miss, NULL, ldso_m3_dladdr_nearest_symbol_and_miss, NULL);
 HOST_CASE(ldso_units, ldso_m3_dlopen_errors_and_invalid_flags, NULL, ldso_m3_dlopen_errors_and_invalid_flags, NULL);
 
+
+/* ── DYNLINK-M4 TLS runtime unit tests ─────────────────────────── */
+
+static void m4_reset_tls(void)
+{
+    memset(g_tls_mods, 0, sizeof(g_tls_mods));
+    g_tls_gen = 0;
+    g_tls_static_used = 0;
+    g_tls_static_limit = 0;
+    g_tls_static_align = 16;
+    g_tls_ready = false;
+    g_host_tp = NULL;
+}
+
+TEST_FUNC(ldso_m4_tls_variant_i_and_ii_offsets)
+{
+    /* Variant II (x86_64): negative offsets below tp. */
+    uint64_t off = 0;
+    int64_t tp_off = 0;
+
+    /* 1. Simple 16B-aligned 24B block, p_vaddr % align == 0 -> -32 */
+    assert_true(tls_calc_variant_ii(&off, 24, 16, 0, &tp_off));
+    assert_eq(-32LL, tp_off);
+    assert_eq(32ULL, off);
+
+    /* 2. 64B-aligned 12B block with non-zero p_vaddr % 64 == 16:
+     * base = 32 + 12 = 44; aligned = align_up(44 + 16, 64) = 64; d = 64 - 16 = 48.
+     * Check: (-48) mod 64 == 16 == p_vaddr % 64, and -48 + 12 = -36 <= -32. */
+    assert_true(tls_calc_variant_ii(&off, 12, 64, 16, &tp_off));
+    assert_eq(-48LL, tp_off);
+    assert_eq(48ULL, off);
+    assert_eq(16ULL, ((uint64_t)tp_off) & 63ULL);
+
+    /* 3. Non-power-of-two align rejected */
+    assert_false(tls_calc_variant_ii(&off, 16, 24, 0, &tp_off));
+
+    /* Variant I (AArch64): positive offsets starting after 16B TCB header. */
+    uint64_t v1_off = 16;
+    int64_t v1_tp = 0;
+    /* align 16, r=0 -> d=16, next=40 */
+    assert_true(tls_calc_variant_i(&v1_off, 24, 16, 0, &v1_tp));
+    assert_eq(16LL, v1_tp);
+    assert_eq(40ULL, v1_off);
+
+    /* align 64, r=16: rem=40, pad=(16-40)&63 = 40 -> d=80 (80%64==16), next=92 */
+    assert_true(tls_calc_variant_i(&v1_off, 12, 64, 16, &v1_tp));
+    assert_eq(80LL, v1_tp);
+    assert_eq(92ULL, v1_off);
+    assert_eq(16ULL, ((uint64_t)v1_tp) & 63ULL);
+
+    /* Non-power-of-two align rejected */
+    assert_false(tls_calc_variant_i(&v1_off, 16, 12, 0, &v1_tp));
+}
+
+TEST_FUNC(ldso_m4_tls_static_surplus_and_exhaustion)
+{
+    m4_reset_tls();
+    static uint8_t tmpl_a[32];
+    static uint8_t tmpl_b[256];
+    static uint8_t tmpl_c[1024];
+    for (size_t i = 0; i < sizeof(tmpl_a); i++) tmpl_a[i] = (uint8_t)(0xA0 + i);
+    for (size_t i = 0; i < sizeof(tmpl_b); i++) tmpl_b[i] = (uint8_t)(0x55);
+
+    dso_img_t main_d;
+    memset(&main_d, 0, sizeof(main_d));
+    main_d.has_tls = true;
+    main_d.bias = (uint64_t)(uintptr_t)tmpl_a;
+    main_d.tls_vaddr = 0;
+    main_d.tls_filesz = sizeof(tmpl_a);
+    main_d.tls_memsz = 48;
+    main_d.tls_align = 64;
+    assert_true(tls_register_dso_mod(&main_d, true));
+    assert_eq(1U, main_d.tls_modid);
+    assert_true(g_tls_mods[1].in_static);
+
+    /* Finalize static limit with LDSO_STATIC_TLS_SURPLUS. */
+    g_tls_static_limit = g_tls_static_used + LDSO_STATIC_TLS_SURPLUS;
+    g_tls_ready = true;
+
+    size_t blk_sz = 0, blk_align = 0;
+    ldso_tls_layout_impl(&blk_sz, &blk_align);
+    assert_eq(64U, blk_align);
+    assert_true(blk_sz >= g_tls_static_limit + sizeof(os01_tcb_t));
+
+    void *blk = calloc(1, blk_sz + blk_align);
+    assert_true(blk != NULL);
+    void *tcb_ptr = NULL, *tp_ptr = NULL;
+    assert_eq(0, ldso_tls_init_thread_impl(blk, blk_sz + blk_align, &tcb_ptr, &tp_ptr));
+    ldso_tp_set(tp_ptr);
+
+    /* dlopen'd DSO with DF_STATIC_TLS fits into surplus and gets pinned. */
+    dso_img_t sur_d;
+    memset(&sur_d, 0, sizeof(sur_d));
+    sur_d.has_tls = true;
+    sur_d.has_static_tls_flag = true;
+    sur_d.bias = (uint64_t)(uintptr_t)tmpl_b;
+    sur_d.tls_vaddr = 0;
+    sur_d.tls_filesz = 64;
+    sur_d.tls_memsz = 256;
+    sur_d.tls_align = 32;
+    assert_true(tls_register_dso_mod(&sur_d, false));
+    assert_true(sur_d.pinned);
+    assert_true(g_tls_mods[sur_d.tls_modid].in_static);
+    /* Verify current thread's static surplus slot was initialized immediately. */
+    uint8_t *slot_b = (uint8_t *)((int64_t)(uintptr_t)tp_ptr +
+                                  g_tls_mods[sur_d.tls_modid].tpoff);
+    assert_eq(0x55, slot_b[0]);
+    assert_eq(0x55, slot_b[63]);
+    assert_eq(0x00, slot_b[64]);
+
+    /* Oversized DF_STATIC_TLS DSO exceeds remaining surplus -> rejected. */
+    dso_img_t big_d;
+    memset(&big_d, 0, sizeof(big_d));
+    big_d.has_tls = true;
+    big_d.has_static_tls_flag = true;
+    big_d.bias = (uint64_t)(uintptr_t)tmpl_c;
+    big_d.tls_vaddr = 0;
+    big_d.tls_filesz = 16;
+    big_d.tls_memsz = 1024;
+    big_d.tls_align = 16;
+    assert_false(tls_register_dso_mod(&big_d, false));
+    assert_eq(0U, big_d.tls_modid);
+
+    /* Clean up thread DTV and block (verified by LSan). */
+    ldso_tls_fini_thread_impl(tcb_ptr);
+    free(blk);
+    m4_reset_tls();
+}
+
+TEST_FUNC(ldso_m4_tls_dtv_lazy_alloc_gen_invalidation_and_fini)
+{
+    m4_reset_tls();
+    static uint8_t tmpl_main[16] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    static uint8_t tmpl_dyn1[16] = { 0x11, 0x22, 0x33, 0x44 };
+    static uint8_t tmpl_dyn2[16] = { 0x77, 0x88, 0x99, 0xAA };
+
+    dso_img_t main_d;
+    memset(&main_d, 0, sizeof(main_d));
+    main_d.has_tls = true;
+    main_d.bias = (uint64_t)(uintptr_t)tmpl_main;
+    main_d.tls_filesz = 8;
+    main_d.tls_memsz = 16;
+    main_d.tls_align = 16;
+    assert_true(tls_register_dso_mod(&main_d, true));
+
+    g_tls_static_limit = g_tls_static_used + LDSO_STATIC_TLS_SURPLUS;
+    g_tls_ready = true;
+
+    size_t blk_sz = 0, blk_align = 0;
+    ldso_tls_layout_impl(&blk_sz, &blk_align);
+    void *blk = calloc(1, blk_sz + blk_align);
+    assert_true(blk != NULL);
+    void *tcb_ptr = NULL, *tp_ptr = NULL;
+    assert_eq(0, ldso_tls_init_thread_impl(blk, blk_sz + blk_align, &tcb_ptr, &tp_ptr));
+    ldso_tp_set(tp_ptr);
+
+    /* Register a dynamic (dlopen) TLS module with 64B alignment and .tbss tail. */
+    dso_img_t dyn_d;
+    memset(&dyn_d, 0, sizeof(dyn_d));
+    dyn_d.has_tls = true;
+    dyn_d.bias = (uint64_t)(uintptr_t)tmpl_dyn1;
+    dyn_d.tls_filesz = 4;
+    dyn_d.tls_memsz = 128;
+    dyn_d.tls_align = 64;
+    assert_true(tls_register_dso_mod(&dyn_d, false));
+    uint32_t m1 = dyn_d.tls_modid;
+    assert_eq(2U, m1);
+    assert_false(g_tls_mods[m1].in_static);
+
+    /* First __tls_get_addr lazily allocates the block, aligns to 64B, copies .tdata, zeros .tbss. */
+    ldso_tls_index_t ti = { .ti_module = m1, .ti_offset = 0 };
+    uint8_t *p1 = (uint8_t *)ldso_tls_get_addr_impl(&ti);
+    assert_true(p1 != NULL);
+    assert_eq(0ULL, ((uintptr_t)p1) & 63ULL);
+    assert_eq(0x11, p1[0]);
+    assert_eq(0x44, p1[3]);
+    assert_eq(0x00, p1[4]);
+    assert_eq(0x00, p1[127]);
+
+    /* Mutate TLS and verify fast-path returns the same address with offset. */
+    p1[8] = 0xFE;
+    ldso_tls_index_t ti_off = { .ti_module = m1, .ti_offset = 8 };
+    uint8_t *p1_off = (uint8_t *)ldso_tls_get_addr_impl(&ti_off);
+    assert_eq((uintptr_t)(p1 + 8), (uintptr_t)p1_off);
+    assert_eq(0xFE, *p1_off);
+
+    /* Unload (dlclose) and reload into the same modid -> generation bumps, old block freed & re-initialized. */
+    tls_release_dso(&dyn_d);
+    assert_false(g_tls_mods[m1].active);
+    assert_true(ldso_tls_get_addr_impl(&ti) == NULL);
+
+    dso_img_t dyn_d2;
+    memset(&dyn_d2, 0, sizeof(dyn_d2));
+    dyn_d2.has_tls = true;
+    dyn_d2.bias = (uint64_t)(uintptr_t)tmpl_dyn2;
+    dyn_d2.tls_filesz = 4;
+    dyn_d2.tls_memsz = 64;
+    dyn_d2.tls_align = 64;
+    assert_true(tls_register_dso_mod(&dyn_d2, false));
+    assert_eq(m1, dyn_d2.tls_modid); /* slot reused */
+
+    uint8_t *p2 = (uint8_t *)ldso_tls_get_addr_impl(&ti);
+    assert_true(p2 != NULL);
+    assert_eq(0x77, p2[0]);
+    assert_eq(0xAA, p2[3]);
+    assert_eq(0x00, p2[8]); /* fresh .tbss, not stale 0xFE */
+
+    /* Finalize thread: frees all dynamic DTV blocks + DTV array (LSan checks 0 leaks). */
+    ldso_tls_fini_thread_impl(tcb_ptr);
+    free(blk);
+    m4_reset_tls();
+}
+
+
+HOST_CASE(ldso_units, ldso_m4_tls_variant_i_and_ii_offsets, NULL, ldso_m4_tls_variant_i_and_ii_offsets, NULL);
+HOST_CASE(ldso_units, ldso_m4_tls_static_surplus_and_exhaustion, NULL, ldso_m4_tls_static_surplus_and_exhaustion, NULL);
+HOST_CASE(ldso_units, ldso_m4_tls_dtv_lazy_alloc_gen_invalidation_and_fini, NULL, ldso_m4_tls_dtv_lazy_alloc_gen_invalidation_and_fini, NULL);
+
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

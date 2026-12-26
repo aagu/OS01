@@ -39,6 +39,7 @@
 
 #include "ldso_elf.h"
 #include <rtld/ops.h>
+#include <pthread/tcb.h>
 #ifndef OS01_HOST_TEST
 #include <dlfcn.h>
 #endif
@@ -88,8 +89,11 @@ _Static_assert(sizeof(ldso_dl_info_t) == sizeof(Dl_info), "Dl_info size mismatch
 #define SYS_mmap     44L
 #define SYS_mprotect 45L
 #define SYS_munmap   46L
-#define SYS_futex    47L
-#define SYS_gettid   94L
+#define SYS_futex      47L
+#define SYS_arch_prctl 79L
+#define SYS_gettid     94L
+#define OS01_ARCH_SET_FS 0x1002ULL
+#define OS01_ARCH_GET_FS 0x1003ULL
 
 #define FUTEX_WAIT   0L
 #define FUTEX_WAKE   1L
@@ -776,6 +780,16 @@ typedef struct {
     bool     global;
     bool     init_called;
     bool     fini_called;
+    bool     has_tls;
+    bool     has_static_tls_flag;
+    uint32_t tls_modid;
+    uint64_t tls_vaddr;
+    uint64_t tls_filesz;
+    uint64_t tls_memsz;
+    uint64_t tls_align;
+    void    *tlsdesc_pool;
+    uint32_t tlsdesc_cap;
+    uint32_t tlsdesc_len;
 } dso_img_t;
 
 static uint16_t    g_init_order[1U + LDSO_MAX_LIBS];
@@ -813,6 +827,98 @@ static uint32_t        g_npending;
 
 static bool            g_secure;
 static const char     *g_ld_library_path;
+
+/* ── M4 ELF TLS & unified TCB state ────────────────────────────── */
+
+#define LDSO_STATIC_TLS_SURPLUS 1024ULL
+#define LDSO_TLS_MAX_ALIGN      LDSO_PAGE
+
+typedef struct {
+    uint64_t ti_module;
+    uint64_t ti_offset;
+} ldso_tls_index_t;
+
+typedef struct {
+    void    *ptr;
+    void    *raw_base;
+    size_t   raw_size;
+    uint64_t gen;
+} ldso_dtv_slot_t;
+
+typedef struct {
+    bool     active;
+    bool     in_static;
+    uint64_t gen;
+    int64_t  tpoff;
+    uint64_t template_addr;
+    uint64_t filesz;
+    uint64_t memsz;
+    uint64_t align;
+    uint64_t vaddr_mod_align;
+} ldso_tls_mod_t;
+
+static ldso_tls_mod_t g_tls_mods[1U + LDSO_MAX_LIBS];
+static uint64_t       g_tls_gen;
+static uint64_t       g_tls_static_used;
+static uint64_t       g_tls_static_limit;
+static uint64_t       g_tls_static_align;
+static bool           g_tls_ready;
+
+#ifdef OS01_HOST_TEST
+static void *g_host_tp;
+static void *ldso_tp_get(void) { return g_host_tp; }
+static void  ldso_tp_set(void *tp) { g_host_tp = tp; }
+#elif defined(__aarch64__)
+static void *ldso_tp_get(void)
+{
+    uint64_t tp = 0;
+    __asm__ __volatile__("mrs %0, tpidr_el0" : "=r"(tp));
+    return (void *)(uintptr_t)tp;
+}
+static void ldso_tp_set(void *tp)
+{
+    __asm__ __volatile__("msr tpidr_el0, %0"
+                         :: "r"((uint64_t)(uintptr_t)tp)
+                         : "memory");
+}
+#else
+static void *ldso_tp_get(void)
+{
+    void *tp = NULL;
+    __asm__ __volatile__("movq %%fs:0, %0" : "=r"(tp));
+    return tp;
+}
+static void ldso_tp_set(void *tp)
+{
+    (void)sysc3(SYS_arch_prctl, (long)OS01_ARCH_SET_FS,
+                (long)(uintptr_t)tp, 0);
+}
+#endif
+
+static os01_tcb_t *ldso_tp_to_tcb(void *tp)
+{
+#if defined(__aarch64__)
+    return tp ? (os01_tcb_t *)((uintptr_t)tp - sizeof(os01_tcb_t)) : NULL;
+#else
+    return (os01_tcb_t *)tp;
+#endif
+}
+
+static __attribute__((unused)) void *ldso_tcb_to_tp(os01_tcb_t *tcb)
+{
+#if defined(__aarch64__)
+    return tcb ? (void *)((uintptr_t)tcb + sizeof(os01_tcb_t)) : NULL;
+#else
+    return (void *)tcb;
+#endif
+}
+
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+extern void __ldso_tlsdesc_static(void);
+extern void __ldso_tlsdesc_dynamic(void);
+#endif
+
+static void *ldso_tls_get_addr_impl(void *arg);
 
 static bool dso_table_ensure(uint32_t need)
 {
@@ -1224,6 +1330,474 @@ static bool extract_relro_phdr(const elf64_phdr_t *ph, unsigned phnum,
     return true;
 }
 
+static bool extract_tls_phdr(const elf64_phdr_t *ph, unsigned phnum,
+                             dso_img_t *d)
+{
+    const elf64_phdr_t *tls = NULL;
+    for (unsigned i = 0; i < phnum; i++) {
+        if (ph[i].p_type != PT_TLS)
+            continue;
+        if (tls != NULL)
+            return false;
+        tls = &ph[i];
+    }
+    if (!tls)
+        return true;
+    if (tls->p_filesz > tls->p_memsz)
+        return false;
+    uint64_t align = tls->p_align ? tls->p_align : 1ULL;
+    if ((align & (align - 1ULL)) != 0 || align > LDSO_TLS_MAX_ALIGN)
+        return false;
+    if (tls->p_filesz > 0 &&
+        !range_in_readable_load(ph, phnum, tls->p_vaddr, tls->p_filesz))
+        return false;
+    d->has_tls = true;
+    d->tls_vaddr = tls->p_vaddr;
+    d->tls_filesz = tls->p_filesz;
+    d->tls_memsz = tls->p_memsz;
+    d->tls_align = align;
+    return true;
+}
+
+static bool tls_align_up_checked(uint64_t v, uint64_t a, uint64_t *out)
+{
+    uint64_t mask = a - 1ULL;
+    if (v > UINT64_MAX - mask)
+        return false;
+    *out = (v + mask) & ~mask;
+    return true;
+}
+
+static __attribute__((unused)) bool tls_calc_variant_ii(uint64_t *cur_off, uint64_t memsz,
+                                uint64_t align, uint64_t vaddr_mod_align,
+                                int64_t *out_tpoff)
+{
+    if (align == 0)
+        align = 1ULL;
+    if ((align & (align - 1ULL)) != 0)
+        return false;
+    uint64_t base = 0;
+    if (add_ovf(*cur_off, memsz, &base))
+        return false;
+    uint64_t r = vaddr_mod_align & (align - 1ULL);
+    uint64_t sum = 0;
+    if (add_ovf(base, r, &sum))
+        return false;
+    uint64_t aligned = 0;
+    if (!tls_align_up_checked(sum, align, &aligned))
+        return false;
+    uint64_t d = aligned - r;
+    if (d > (uint64_t)INT64_MAX)
+        return false;
+    *out_tpoff = -(int64_t)d;
+    *cur_off = d;
+    return true;
+}
+
+static __attribute__((unused)) bool tls_calc_variant_i(uint64_t *cur_off, uint64_t memsz,
+                               uint64_t align, uint64_t vaddr_mod_align,
+                               int64_t *out_tpoff)
+{
+    if (align == 0)
+        align = 1ULL;
+    if ((align & (align - 1ULL)) != 0)
+        return false;
+    uint64_t r = vaddr_mod_align & (align - 1ULL);
+    uint64_t rem = *cur_off & (align - 1ULL);
+    uint64_t pad = (r - rem) & (align - 1ULL);
+    uint64_t d = 0;
+    if (add_ovf(*cur_off, pad, &d))
+        return false;
+    uint64_t next_off = 0;
+    if (add_ovf(d, memsz, &next_off))
+        return false;
+    if (d > (uint64_t)INT64_MAX)
+        return false;
+    *out_tpoff = (int64_t)d;
+    *cur_off = next_off;
+    return true;
+}
+
+static bool tls_calc_arch(uint64_t *cur_off, uint64_t memsz,
+                          uint64_t align, uint64_t vaddr_mod_align,
+                          int64_t *out_tpoff)
+{
+#if defined(__aarch64__)
+    return tls_calc_variant_i(cur_off, memsz, align, vaddr_mod_align, out_tpoff);
+#else
+    return tls_calc_variant_ii(cur_off, memsz, align, vaddr_mod_align, out_tpoff);
+#endif
+}
+
+static uint32_t tls_alloc_modid(void)
+{
+    for (uint32_t m = 1U; m <= LDSO_MAX_LIBS; m++) {
+        if (!g_tls_mods[m].active)
+            return m;
+    }
+    return 0U;
+}
+
+static void tls_copy_module_template(void *dst, const ldso_tls_mod_t *mod)
+{
+    if (mod->filesz > 0)
+        lds_copy(dst, (const void *)(uintptr_t)mod->template_addr, mod->filesz);
+    if (mod->memsz > mod->filesz)
+        lds_zero((uint8_t *)dst + mod->filesz, mod->memsz - mod->filesz);
+}
+
+static bool tls_assign_static_surplus(dso_img_t *d, uint32_t modid)
+{
+    if (modid == 0 || modid > LDSO_MAX_LIBS || !g_tls_mods[modid].active)
+        return false;
+    ldso_tls_mod_t *mod = &g_tls_mods[modid];
+    if (mod->in_static)
+        return true;
+    if (!g_tls_ready || mod->align > g_tls_static_align)
+        return false;
+    uint64_t trial = g_tls_static_used;
+    int64_t tpoff = 0;
+    if (!tls_calc_arch(&trial, mod->memsz, mod->align,
+                       mod->vaddr_mod_align, &tpoff))
+        return false;
+    if (trial > g_tls_static_limit)
+        return false;
+    g_tls_static_used = trial;
+    mod->tpoff = tpoff;
+    mod->in_static = true;
+    if (d)
+        d->pinned = true;
+
+    /* Initialize this static TLS slot on the current thread immediately. */
+    void *cur_tp = ldso_tp_get();
+    if (cur_tp) {
+        void *slot_ptr = (void *)(uintptr_t)((int64_t)(uintptr_t)cur_tp + tpoff);
+        tls_copy_module_template(slot_ptr, mod);
+    }
+    return true;
+}
+
+static bool tls_register_dso_mod(dso_img_t *d, bool is_startup)
+{
+    if (!d->has_tls)
+        return true;
+    uint32_t m = tls_alloc_modid();
+    if (m == 0)
+        return false;
+    uint64_t align = d->tls_align ? d->tls_align : 1ULL;
+    uint64_t r = d->tls_vaddr & (align - 1ULL);
+    ldso_tls_mod_t *mod = &g_tls_mods[m];
+    lds_zero(mod, sizeof(*mod));
+    mod->active = true;
+    mod->template_addr = d->bias + d->tls_vaddr;
+    mod->filesz = d->tls_filesz;
+    mod->memsz = d->tls_memsz;
+    mod->align = align;
+    mod->vaddr_mod_align = r;
+    uint64_t new_gen = ++g_tls_gen;
+    __atomic_store_n(&mod->gen, new_gen, __ATOMIC_RELEASE);
+    d->tls_modid = m;
+
+    if (is_startup) {
+        if (align > g_tls_static_align)
+            g_tls_static_align = align;
+        int64_t tpoff = 0;
+        if (!tls_calc_arch(&g_tls_static_used, mod->memsz, align, r, &tpoff)) {
+            mod->active = false;
+            d->tls_modid = 0;
+            return false;
+        }
+        mod->tpoff = tpoff;
+        mod->in_static = true;
+    } else if (d->has_static_tls_flag) {
+        if (!tls_assign_static_surplus(d, m)) {
+            mod->active = false;
+            d->tls_modid = 0;
+            return false;
+        }
+    }
+    return true;
+}
+
+static void tls_release_dso(dso_img_t *d)
+{
+    if (d->tlsdesc_pool && d->tlsdesc_cap > 0) {
+        uint64_t bytes = ((uint64_t)d->tlsdesc_cap * sizeof(ldso_tls_index_t) +
+                          LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+        ldso_munmap(d->tlsdesc_pool, bytes);
+        d->tlsdesc_pool = NULL;
+        d->tlsdesc_cap = 0;
+        d->tlsdesc_len = 0;
+    }
+    uint32_t m = d->tls_modid;
+    d->tls_modid = 0;
+    if (m > 0 && m <= LDSO_MAX_LIBS && g_tls_mods[m].active &&
+        !g_tls_mods[m].in_static) {
+        uint64_t new_gen = ++g_tls_gen;
+        __atomic_store_n(&g_tls_mods[m].gen, new_gen, __ATOMIC_RELEASE);
+        g_tls_mods[m].active = false;
+    }
+}
+
+static __attribute__((unused)) ldso_tls_index_t *dso_alloc_tlsdesc(dso_img_t *d)
+{
+    if (d->tlsdesc_len >= d->tlsdesc_cap) {
+        uint32_t new_cap = d->tlsdesc_cap ? d->tlsdesc_cap * 2U : 128U;
+        if (new_cap > 8192U)
+            return NULL;
+        uint64_t new_bytes = ((uint64_t)new_cap * sizeof(ldso_tls_index_t) +
+                              LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+        void *mem = ldso_mmap_anon(new_bytes);
+        if (!mem)
+            return NULL;
+        if (d->tlsdesc_pool && d->tlsdesc_len > 0) {
+            lds_copy(mem, d->tlsdesc_pool,
+                     (uint64_t)d->tlsdesc_len * sizeof(ldso_tls_index_t));
+            uint64_t old_bytes = ((uint64_t)d->tlsdesc_cap * sizeof(ldso_tls_index_t) +
+                                  LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+            ldso_munmap(d->tlsdesc_pool, old_bytes);
+        }
+        d->tlsdesc_pool = mem;
+        d->tlsdesc_cap = new_cap;
+    }
+    return &((ldso_tls_index_t *)d->tlsdesc_pool)[d->tlsdesc_len++];
+}
+
+static void ldso_tls_layout_impl(size_t *out_bytes, size_t *out_align)
+{
+    uint64_t align = g_tls_static_align >= 16ULL ? g_tls_static_align : 16ULL;
+    uint64_t limit = g_tls_static_limit;
+    uint64_t total = 0;
+#if defined(__aarch64__)
+    if (limit < 16ULL)
+        limit = 16ULL;
+    total = sizeof(os01_tcb_t) + limit;
+#else
+    uint64_t pre = 0;
+    if (!tls_align_up_checked(limit, align, &pre))
+        pre = limit;
+    total = pre + sizeof(os01_tcb_t);
+#endif
+    if (out_bytes)
+        *out_bytes = (size_t)total;
+    if (out_align)
+        *out_align = (size_t)align;
+}
+
+static int ldso_tls_init_thread_locked(void *block_base, size_t block_size,
+                                       void **out_tcb, void **out_tp)
+{
+    if (!block_base || !out_tcb || !out_tp)
+        return -1;
+    uint64_t align = g_tls_static_align >= 16ULL ? g_tls_static_align : 16ULL;
+    uint64_t limit = g_tls_static_limit;
+    uintptr_t bstart = (uintptr_t)block_base;
+    uintptr_t bend = bstart + block_size;
+    os01_tcb_t *tcb = NULL;
+    void *tp = NULL;
+
+#if defined(__aarch64__)
+    if (limit < 16ULL)
+        limit = 16ULL;
+    uint64_t tp_u = 0;
+    if (!tls_align_up_checked((uint64_t)bstart + sizeof(os01_tcb_t), align, &tp_u))
+        return -1;
+    if (tp_u + limit > (uint64_t)bend)
+        return -1;
+    tp = (void *)(uintptr_t)tp_u;
+    tcb = (os01_tcb_t *)(uintptr_t)(tp_u - sizeof(os01_tcb_t));
+#else
+    uint64_t tp_u = 0;
+    if (!tls_align_up_checked((uint64_t)bstart + limit, align, &tp_u))
+        return -1;
+    if (tp_u + sizeof(os01_tcb_t) > (uint64_t)bend)
+        return -1;
+    tp = (void *)(uintptr_t)tp_u;
+    tcb = (os01_tcb_t *)(uintptr_t)tp_u;
+#endif
+
+    lds_zero(block_base, block_size);
+    tcb->self = tcb;
+    tcb->magic = OS01_TCB_MAGIC;
+
+    /* Copy all active static TLS templates into the new thread's block. */
+    uint32_t max_mod = 0;
+    for (uint32_t m = 1U; m <= LDSO_MAX_LIBS; m++) {
+        if (!g_tls_mods[m].active)
+            continue;
+        if (m > max_mod)
+            max_mod = m;
+        if (g_tls_mods[m].in_static) {
+            void *slot_ptr = (void *)(uintptr_t)((int64_t)(uintptr_t)tp +
+                                                 g_tls_mods[m].tpoff);
+            tls_copy_module_template(slot_ptr, &g_tls_mods[m]);
+        }
+    }
+
+    /* Allocate initial DTV covering all currently active module IDs. */
+    size_t dtv_cap = (size_t)max_mod + 16U;
+    uint64_t dtv_bytes = ((uint64_t)dtv_cap * sizeof(ldso_dtv_slot_t) +
+                          LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+    ldso_dtv_slot_t *dtv = (ldso_dtv_slot_t *)ldso_mmap_anon(dtv_bytes);
+    if (!dtv)
+        return -1;
+    for (uint32_t m = 1U; m <= max_mod; m++) {
+        if (g_tls_mods[m].active && g_tls_mods[m].in_static) {
+            dtv[m].ptr = (void *)(uintptr_t)((int64_t)(uintptr_t)tp +
+                                             g_tls_mods[m].tpoff);
+            dtv[m].raw_base = NULL;
+            dtv[m].raw_size = 0;
+            dtv[m].gen = g_tls_mods[m].gen;
+        }
+    }
+    tcb->dtv = dtv;
+    tcb->dtv_cap = dtv_cap;
+    tcb->dtv_gen = g_tls_gen;
+#if defined(__aarch64__)
+    ((void **)tp)[0] = dtv;
+    ((void **)tp)[1] = NULL;
+#endif
+
+    *out_tcb = tcb;
+    *out_tp = tp;
+    return 0;
+}
+
+static int ldso_tls_init_thread_impl(void *block_base, size_t block_size,
+                                     void **out_tcb, void **out_tp)
+{
+    ldso_lock();
+    int rc = ldso_tls_init_thread_locked(block_base, block_size, out_tcb, out_tp);
+    ldso_unlock();
+    return rc;
+}
+
+static void ldso_tls_fini_thread_impl(void *tcb_arg)
+{
+    os01_tcb_t *tcb = (os01_tcb_t *)tcb_arg;
+    if (!tcb || !tcb->dtv)
+        return;
+    ldso_dtv_slot_t *dtv = (ldso_dtv_slot_t *)tcb->dtv;
+    size_t cap = tcb->dtv_cap;
+    for (size_t i = 1; i < cap; i++) {
+        if (dtv[i].raw_base && dtv[i].raw_size > 0) {
+            ldso_munmap(dtv[i].raw_base, dtv[i].raw_size);
+            dtv[i].raw_base = NULL;
+            dtv[i].raw_size = 0;
+            dtv[i].ptr = NULL;
+        }
+    }
+    uint64_t dtv_bytes = ((uint64_t)cap * sizeof(ldso_dtv_slot_t) +
+                          LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+    ldso_munmap(dtv, dtv_bytes);
+    tcb->dtv = NULL;
+    tcb->dtv_cap = 0;
+}
+
+static void *ldso_tls_get_addr_impl(void *arg)
+{
+    const ldso_tls_index_t *ti = (const ldso_tls_index_t *)arg;
+    if (!ti || ti->ti_module == 0 || ti->ti_module > LDSO_MAX_LIBS)
+        return NULL;
+    uint32_t modid = (uint32_t)ti->ti_module;
+    void *tp = ldso_tp_get();
+    os01_tcb_t *tcb = ldso_tp_to_tcb(tp);
+    if (!tcb || tcb->magic != OS01_TCB_MAGIC)
+        return NULL;
+
+    /* Lock-free fast path. */
+    ldso_dtv_slot_t *dtv = (ldso_dtv_slot_t *)tcb->dtv;
+    if (dtv && modid < tcb->dtv_cap) {
+        uint64_t cur_gen = __atomic_load_n(&g_tls_mods[modid].gen, __ATOMIC_ACQUIRE);
+        if (dtv[modid].ptr != NULL && dtv[modid].gen == cur_gen)
+            return (void *)((uintptr_t)dtv[modid].ptr + ti->ti_offset);
+    }
+
+    /* Slow path: grow DTV / allocate dynamic TLS block under lock. */
+    ldso_lock();
+    ldso_tls_mod_t *mod = &g_tls_mods[modid];
+    if (!mod->active) {
+        ldso_unlock();
+        return NULL;
+    }
+    dtv = (ldso_dtv_slot_t *)tcb->dtv;
+    if (!dtv || modid >= tcb->dtv_cap) {
+        size_t new_cap = (size_t)modid + 16U;
+        if (new_cap < tcb->dtv_cap * 2U)
+            new_cap = tcb->dtv_cap * 2U;
+        uint64_t new_bytes = ((uint64_t)new_cap * sizeof(ldso_dtv_slot_t) +
+                              LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+        ldso_dtv_slot_t *new_dtv = (ldso_dtv_slot_t *)ldso_mmap_anon(new_bytes);
+        if (!new_dtv) {
+            ldso_unlock();
+            return NULL;
+        }
+        if (dtv && tcb->dtv_cap > 0) {
+            lds_copy(new_dtv, dtv,
+                     (uint64_t)tcb->dtv_cap * sizeof(ldso_dtv_slot_t));
+            uint64_t old_bytes = ((uint64_t)tcb->dtv_cap * sizeof(ldso_dtv_slot_t) +
+                                  LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+            ldso_munmap(dtv, old_bytes);
+        }
+        tcb->dtv = new_dtv;
+        tcb->dtv_cap = new_cap;
+        dtv = new_dtv;
+#if defined(__aarch64__)
+        ((void **)tp)[0] = new_dtv;
+#endif
+    }
+
+    if (dtv[modid].ptr != NULL && dtv[modid].gen != mod->gen) {
+        if (dtv[modid].raw_base && dtv[modid].raw_size > 0)
+            ldso_munmap(dtv[modid].raw_base, dtv[modid].raw_size);
+        lds_zero(&dtv[modid], sizeof(dtv[modid]));
+    }
+
+    if (dtv[modid].ptr == NULL) {
+        if (mod->in_static) {
+            dtv[modid].ptr = (void *)(uintptr_t)((int64_t)(uintptr_t)tp +
+                                                 mod->tpoff);
+            dtv[modid].raw_base = NULL;
+            dtv[modid].raw_size = 0;
+            dtv[modid].gen = mod->gen;
+        } else {
+            uint64_t align = mod->align ? mod->align : 1ULL;
+            uint64_t r = mod->vaddr_mod_align & (align - 1ULL);
+            uint64_t need = mod->memsz + align + r;
+            uint64_t raw_size = (need + LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+            if (raw_size == 0)
+                raw_size = LDSO_PAGE;
+            void *raw = ldso_mmap_anon(raw_size);
+            if (!raw) {
+                ldso_unlock();
+                return NULL;
+            }
+            uintptr_t base = (uintptr_t)raw;
+            uint64_t rem = (uint64_t)base & (align - 1ULL);
+            uintptr_t aligned = base + (uintptr_t)((r - rem) & (align - 1ULL));
+            tls_copy_module_template((void *)aligned, mod);
+            dtv[modid].ptr = (void *)aligned;
+            dtv[modid].raw_base = raw;
+            dtv[modid].raw_size = (size_t)raw_size;
+            dtv[modid].gen = mod->gen;
+        }
+    }
+
+    void *res = (void *)((uintptr_t)dtv[modid].ptr + ti->ti_offset);
+    ldso_unlock();
+    return res;
+}
+
+__attribute__((used))
+int64_t ldso_tlsdesc_dynamic_c(const void *got_pair)
+{
+    const uint64_t *got = (const uint64_t *)got_pair;
+    ldso_tls_index_t *ti = (ldso_tls_index_t *)(uintptr_t)got[1];
+    void *addr = ldso_tls_get_addr_impl(ti);
+    uintptr_t tp = (uintptr_t)ldso_tp_get();
+    return (int64_t)((uintptr_t)addr - tp);
+}
+
 static bool relro_protect_window(const dso_img_t *d,
                                  uint64_t *out_start, uint64_t *out_len)
 {
@@ -1441,6 +2015,8 @@ static bool scan_dynamic(const elf64_dyn_t *dyn, uint64_t bytes,
         case DT_FLAGS:
             if (val & DF_SYMBOLIC)
                 out->symbolic = true;
+            if (val & DF_STATIC_TLS)
+                out->has_static_tls_flag = true;
             break;
         case DT_DEBUG:
         case DT_FLAGS_1:
@@ -1846,6 +2422,14 @@ static bool lookup_symbol_ex(const dso_img_t *requester, const char *name,
             *out_dso_idx = weak_idx;
         return true;
     }
+    if (lds_streq(name, "__tls_get_addr")) {
+        *out = (uint64_t)(uintptr_t)&ldso_tls_get_addr_impl;
+        if (out_sym)
+            *out_sym = NULL;
+        if (out_dso_idx)
+            *out_dso_idx = 0;
+        return true;
+    }
     return false;
 }
 
@@ -1989,7 +2573,8 @@ static int apply_rela_table_pass(dso_img_t *d, const elf64_phdr_t *ph,
             continue;
 
         if (jmprel_mode && rtype != LDSO_R_JUMP_SLOT &&
-            rtype != LDSO_R_IRELATIVE)
+            rtype != LDSO_R_IRELATIVE &&
+            (LDSO_R_TLS_DESC == 0U || rtype != LDSO_R_TLS_DESC))
             return 98;
 
         if (pass == LDSO_PASS_BASE) {
@@ -2007,6 +2592,93 @@ static int apply_rela_table_pass(dso_img_t *d, const elf64_phdr_t *ph,
                 *(uint64_t *)(d->bias + off) =
                     d->bias + (uint64_t)rel->r_addend;
                 continue;
+            }
+            if (rtype == LDSO_R_TLS_DTPMOD64 || rtype == LDSO_R_TLS_DTPOFF64 ||
+                rtype == LDSO_R_TLS_TPOFF64 ||
+                (LDSO_R_TLS_DESC != 0U && rtype == LDSO_R_TLS_DESC)) {
+                if (LDSO_R_TLS_DESC != 0U && rtype == LDSO_R_TLS_DESC) {
+                    if (!range_in_writable_load(ph, phnum, off, 16ULL) ||
+                        target_overlaps_guards(off, 16ULL, guards, nguards))
+                        return 98;
+                }
+                dso_img_t *target_dso = d;
+                uint64_t sym_val = 0;
+                if (rsym != 0) {
+                    if (is_main && !g_main_hash_ok) {
+                        if (!init_hash_tables(d, ph, phnum))
+                            return 98;
+                        g_main_hash_ok = true;
+                    }
+                    const elf64_sym_t *req_sym = sym_of(d, rsym);
+                    const char *name = sym_name_of(d, rsym);
+                    if (!req_sym || !name)
+                        return 98;
+                    uint64_t sval = 0;
+                    const elf64_sym_t *def_sym = NULL;
+                    uint32_t def_idx = 0;
+                    if (!lookup_symbol_ex(d, name, false, &sval, &def_sym, &def_idx)) {
+                        if (ELF64_ST_BIND(req_sym->st_info) != STB_WEAK) {
+                            lds_copy_cstr(g_last_missing_sym, sizeof(g_last_missing_sym), name);
+                            return 96;
+                        }
+                        target_dso = NULL;
+                        sym_val = 0;
+                    } else {
+                        if (def_idx >= g_ndso || !def_sym)
+                            return 98;
+                        target_dso = &g_dso[def_idx];
+                        sym_val = def_sym->st_value;
+                    }
+                }
+                if (rtype == LDSO_R_TLS_DTPMOD64) {
+                    *(uint64_t *)(d->bias + off) = target_dso ? (uint64_t)target_dso->tls_modid : 0ULL;
+                    continue;
+                }
+                if (rtype == LDSO_R_TLS_DTPOFF64) {
+                    *(uint64_t *)(d->bias + off) = target_dso ? (uint64_t)((int64_t)sym_val + rel->r_addend) : 0ULL;
+                    continue;
+                }
+                if (rtype == LDSO_R_TLS_TPOFF64) {
+                    if (!target_dso) {
+                        *(uint64_t *)(d->bias + off) = 0ULL;
+                        continue;
+                    }
+                    uint32_t m = target_dso->tls_modid;
+                    if (m == 0 || m > LDSO_MAX_LIBS || !g_tls_mods[m].active)
+                        return 98;
+                    if (!g_tls_mods[m].in_static && !tls_assign_static_surplus(target_dso, m))
+                        return 98;
+                    *(uint64_t *)(d->bias + off) =
+                        (uint64_t)(g_tls_mods[m].tpoff + (int64_t)sym_val + rel->r_addend);
+                    continue;
+                }
+#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
+                if (LDSO_R_TLS_DESC != 0U && rtype == LDSO_R_TLS_DESC) {
+                    uint64_t *got = (uint64_t *)(d->bias + off);
+                    if (!target_dso) {
+                        got[0] = (uint64_t)(uintptr_t)&__ldso_tlsdesc_static;
+                        got[1] = 0ULL;
+                        continue;
+                    }
+                    uint32_t m = target_dso->tls_modid;
+                    if (m == 0 || m > LDSO_MAX_LIBS || !g_tls_mods[m].active)
+                        return 98;
+                    if (g_tls_mods[m].in_static) {
+                        got[0] = (uint64_t)(uintptr_t)&__ldso_tlsdesc_static;
+                        got[1] = (uint64_t)(g_tls_mods[m].tpoff + (int64_t)sym_val + rel->r_addend);
+                    } else {
+                        ldso_tls_index_t *desc = dso_alloc_tlsdesc(d);
+                        if (!desc)
+                            return 99;
+                        desc->ti_module = (uint64_t)m;
+                        desc->ti_offset = (uint64_t)((int64_t)sym_val + rel->r_addend);
+                        got[0] = (uint64_t)(uintptr_t)&__ldso_tlsdesc_dynamic;
+                        got[1] = (uint64_t)(uintptr_t)desc;
+                    }
+                    continue;
+                }
+#endif
+                return 97;
             }
             if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT &&
                 rtype != LDSO_R_ABS64)
@@ -2496,6 +3168,8 @@ static int validate_lib_shape(long fd, uint64_t file_size,
         !range_in_readable_load(ph, eh->e_phnum, d->strtab_raw, d->strsz))
         return 98;
     if (!extract_relro_phdr(ph, eh->e_phnum, d))
+        return 98;
+    if (!extract_tls_phdr(ph, eh->e_phnum, d))
         return 98;
     if (!validate_lifecycle_tables(d, ph, eh->e_phnum, false))
         return 98;
@@ -2989,6 +3663,7 @@ static void rollback_batch(const uint16_t *batch_new, uint32_t nbatch_new)
     for (uint32_t i = 0; i < nbatch_new; i++) {
         uint32_t idx = batch_new[i];
         if (idx < g_ndso) {
+            tls_release_dso(&g_dso[idx]);
             dso_unmap_segments(&g_dso[idx]);
             uint32_t gen = g_dso[idx].gen + 1U;
             if ((gen & 0x7FFFU) == 0)
@@ -3192,6 +3867,16 @@ static void *ldso_dlopen_impl(const char *filename, int flags,
     g_local_scope = local_scope;
     g_local_scope_len = nlocal;
     g_last_missing_sym[0] = '\0';
+
+    for (uint32_t i = 0; i < nbatch_new; i++) {
+        uint32_t idx = batch_new[i];
+        if (g_dso[idx].has_tls && !tls_register_dso_mod(&g_dso[idx], false)) {
+            ldso_set_err(errbuf, errlen, "dlopen: TLS allocation failed", NULL);
+            rollback_batch(batch_new, nbatch_new);
+            ldso_unlock();
+            return NULL;
+        }
+    }
 
     for (int pass = LDSO_PASS_BASE; pass <= LDSO_PASS_IRELATIVE; pass++) {
         for (uint32_t i = 0; i < nbatch_new; i++) {
@@ -3423,6 +4108,7 @@ static int ldso_dlclose_impl(void *handle, char *errbuf, size_t errlen)
         uint32_t idx = unload_list[i];
         global_order_remove(idx);
         init_order_remove(idx);
+        tls_release_dso(&g_dso[idx]);
         dso_unmap_segments(&g_dso[idx]);
         uint32_t gen = g_dso[idx].gen + 1U;
         if ((gen & 0x7FFFU) == 0)
@@ -3593,6 +4279,8 @@ static void t2_run(const uint64_t *sp)
 
     if (!extract_relro_phdr(mph, (unsigned)phnum, m))
         LDSO_FAIL(98, "ELF");
+    if (!extract_tls_phdr(mph, (unsigned)phnum, m))
+        LDSO_FAIL(98, "ELF");
     if (!validate_lifecycle_tables(m, mph, (unsigned)phnum, true))
         LDSO_FAIL(98, "ELF");
 
@@ -3643,6 +4331,53 @@ static void t2_run(const uint64_t *sp)
         g_main_hash_ok = true;
     }
 
+    /* Set up unified main-thread TCB + static TLS + DTV before relocations
+     * whenever libc.so is present or any startup image carries PT_TLS. */
+    uint64_t reg_addr = 0;
+    bool has_libc_rtld = lookup_symbol_ex(NULL, "__os01_rtld_register", true,
+                                          &reg_addr, NULL, NULL) && reg_addr != 0;
+    bool any_startup_tls = false;
+    for (uint32_t i = 0; i < g_ndso; i++) {
+        if (g_dso[i].has_tls) {
+            any_startup_tls = true;
+            break;
+        }
+    }
+    if (has_libc_rtld || any_startup_tls) {
+        lds_zero(g_tls_mods, sizeof(g_tls_mods));
+        g_tls_gen = 0;
+#if defined(__aarch64__)
+        g_tls_static_used = 16ULL;
+#else
+        g_tls_static_used = 0ULL;
+#endif
+        g_tls_static_align = 16ULL;
+        for (uint32_t i = 0; i < g_ndso; i++) {
+            if (g_dso[i].has_tls && !tls_register_dso_mod(&g_dso[i], true))
+                LDSO_FAIL(98, "ELF");
+        }
+        g_tls_static_limit = (g_tls_static_used + LDSO_STATIC_TLS_SURPLUS + 15ULL) & ~15ULL;
+        g_tls_ready = true;
+
+        size_t tls_bytes = 0, tls_align = 16;
+        ldso_tls_layout_impl(&tls_bytes, &tls_align);
+        uint64_t alloc_sz = ((uint64_t)tls_bytes + (uint64_t)tls_align +
+                             LDSO_PAGE - 1ULL) & ~(LDSO_PAGE - 1ULL);
+        void *main_block = ldso_mmap_anon(alloc_sz);
+        if (!main_block)
+            LDSO_FAIL(99, "MAP");
+        void *main_tcb_v = NULL, *main_tp = NULL;
+        if (ldso_tls_init_thread_locked(main_block, (size_t)alloc_sz,
+                                        &main_tcb_v, &main_tp) != 0)
+            LDSO_FAIL(99, "MAP");
+        os01_tcb_t *main_tcb = (os01_tcb_t *)main_tcb_v;
+        main_tcb->is_main = 1;
+        main_tcb->exited_futex = 1;
+        main_tcb->tls_alloc_base = main_block;
+        main_tcb->tls_alloc_size = (size_t)alloc_sz;
+        ldso_tp_set(main_tp);
+    }
+
     for (int pass = LDSO_PASS_BASE; pass <= LDSO_PASS_IRELATIVE; pass++) {
         rc = apply_image_relocs_pass(&g_dso[0], mph, (unsigned)phnum, true, pass);
         if (rc != 0)
@@ -3669,15 +4404,13 @@ static void t2_run(const uint64_t *sp)
     for (uint32_t i = 0; i < g_ndso; i++)
         global_order_add(i);
 
-    uint64_t reg_addr = 0;
-    if (lookup_symbol_ex(NULL, "__os01_rtld_register", true, &reg_addr,
-                         NULL, NULL) && reg_addr != 0) {
+    if (has_libc_rtld) {
         uint64_t cxa_fin = 0;
         if (lookup_symbol_ex(NULL, "__cxa_finalize", true, &cxa_fin,
                              NULL, NULL) && cxa_fin != 0) {
             g_cxa_finalize_fn = (void (*)(void *))(uintptr_t)cxa_fin;
         }
-        g_rtld_ops.abi_version = OS01_RTLD_OPS_ABI_V2;
+        g_rtld_ops.abi_version = OS01_RTLD_OPS_ABI_V3;
         g_rtld_ops.reserved = 0;
         g_rtld_ops.run_init = ldso_run_init;
         g_rtld_ops.run_fini = ldso_run_fini;
@@ -3685,6 +4418,10 @@ static void t2_run(const uint64_t *sp)
         g_rtld_ops.dlsym = ldso_dlsym_impl;
         g_rtld_ops.dlclose = ldso_dlclose_impl;
         g_rtld_ops.dladdr = ldso_dladdr_impl;
+        g_rtld_ops.tls_layout = ldso_tls_layout_impl;
+        g_rtld_ops.tls_init_thread = ldso_tls_init_thread_impl;
+        g_rtld_ops.tls_fini_thread = ldso_tls_fini_thread_impl;
+        g_rtld_ops.tls_get_addr = ldso_tls_get_addr_impl;
         g_runtime_active = true;
         void (*reg_fn)(const struct os01_rtld_ops *) =
             (void (*)(const struct os01_rtld_ops *))(uintptr_t)reg_addr;

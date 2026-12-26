@@ -6,7 +6,7 @@ static int g_rtld_registered;
 
 void __os01_rtld_register(const struct os01_rtld_ops *ops)
 {
-    if (!ops || ops->abi_version != OS01_RTLD_OPS_ABI_V2)
+    if (!ops || ops->abi_version != OS01_RTLD_OPS_ABI_V3)
         return;
     g_rtld_ops = *ops;
     g_rtld_registered = 1;
@@ -57,4 +57,37 @@ int __os01_rtld_dladdr(const void *addr, void *dl_info_out)
     if (g_rtld_registered && g_rtld_ops.dladdr)
         return g_rtld_ops.dladdr(addr, dl_info_out);
     return 0;
+}
+
+void __os01_rtld_tls_layout(size_t *out_bytes, size_t *out_align)
+{
+    if (g_rtld_registered && g_rtld_ops.tls_layout) {
+        g_rtld_ops.tls_layout(out_bytes, out_align);
+        return;
+    }
+    if (out_bytes)
+        *out_bytes = 0;
+    if (out_align)
+        *out_align = 16;
+}
+
+int __os01_rtld_tls_init_thread(void *block_base, size_t block_size,
+                                void **out_tcb, void **out_tp)
+{
+    if (g_rtld_registered && g_rtld_ops.tls_init_thread)
+        return g_rtld_ops.tls_init_thread(block_base, block_size, out_tcb, out_tp);
+    return -1;
+}
+
+void __os01_rtld_tls_fini_thread(void *tcb)
+{
+    if (g_rtld_registered && g_rtld_ops.tls_fini_thread)
+        g_rtld_ops.tls_fini_thread(tcb);
+}
+
+void *__tls_get_addr(void *tls_index)
+{
+    if (g_rtld_registered && g_rtld_ops.tls_get_addr)
+        return g_rtld_ops.tls_get_addr(tls_index);
+    return NULL;
 }

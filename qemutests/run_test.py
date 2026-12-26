@@ -836,6 +836,9 @@ T2_SERIAL_CASES = (
     ("exec_dyn_m3", 1,
      ["[LDSO-RELOC]", "[DYNM3-OK]"],
      None, ("[DYNM3-FAIL",)),
+    ("exec_dyn_m4", 1,
+     ["[LDSO-RELOC]", "[DYNM4-OK]"],
+     None, ("[DYNM4-FAIL",)),
     # The knob payload: date's own stdout line (+%Y) is the output
     # evidence — a four-digit year on one line of the window.
     ("exec_date_dyn", 1,
