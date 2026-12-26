@@ -220,7 +220,36 @@ def parse_usbstat(text: str) -> dict:
     return res
 
 
+def check_rw_recovery(output: str) -> bool:
+    """Accept exactly one standalone M5_RW_OLD_OK or M5_RW_NEW_OK marker line."""
+    hits = []
+    for raw in output.splitlines():
+        line = raw.strip()
+        if line in ("M5_RW_OLD_OK", "M5_RW_NEW_OK"):
+            hits.append(line)
+        elif line == "M5_RW_BAD":
+            return False
+    return len(hits) == 1
+
+
+def check_lockdep(text: str, phases: set[str]) -> bool:
+    """Validate lockdep boot summary, zero violations, and exact 5a-5e phase set."""
+    if phases != set("abcde"):
+        return False
+    if "[lockdep] VIOLATION" in text:
+        return False
+    matches = re.findall(r"\[lockdep\]\s+boot_violations=(\d+)\b", text)
+    if not matches:
+        return False
+    return all(int(m) == 0 for m in matches)
+
+
 def run_probe(args: argparse.Namespace) -> int:
+    if getattr(args, "require_lockdep", False):
+        if args.skip_hub or args.skip_msc or args.skip_mount or args.cycles <= 0:
+            print("ERROR: --require-lockdep forbids --skip-* and requires --cycles > 0", file=sys.stderr)
+            return 2
+
     if not os.path.exists(args.image):
         print(f"ERROR: disk image not found: {args.image}", file=sys.stderr)
         return 2
@@ -232,6 +261,7 @@ def run_probe(args: argparse.Namespace) -> int:
     started = time.monotonic()
     rc = 1
     status = "FAIL"
+    completed_phases: set[str] = set()
 
     with tempfile.TemporaryDirectory(prefix="os01-usbhp-qmp-") as tmpdir:
         session = MachineSession(_build_profile(args), run_dir=run_dir, timeout_s=float(args.timeout))
@@ -388,21 +418,32 @@ def run_probe(args: argparse.Namespace) -> int:
                 ext2_img = os.path.join(tmpdir, "msc_ext2_gpt.img")
                 create_gpt_ext2_image(ext2_img)
 
-                def attach_ext2(tag: str) -> None:
+                def attach_ext2(tag: str) -> bool:
                     qmp.cmd("blockdev-add", {"driver": "file", "node-name": f"e2f_{tag}", "filename": ext2_img})
                     qmp.cmd("blockdev-add", {"driver": "raw", "node-name": f"e2r_{tag}", "file": f"e2f_{tag}"})
                     qmp.cmd("device_add", {"driver": "usb-storage", "id": f"hp_e2_{tag}", "drive": f"e2r_{tag}", "bus": "xhci0.0"})
                     time.sleep(1.5)
+                    out_att = shell_cmd(session, "ls /dev", f"USBHP_M5_ATT_{tag}")
+                    if not (re.search(r"\busba\b", out_att) and re.search(r"\busba1\b", out_att)):
+                        print(f"ERROR: attach_ext2({tag}) expected usba and usba1 in /dev:\n{out_att}", file=sys.stderr)
+                        return False
+                    return True
 
-                def detach_ext2(tag: str) -> None:
+                def detach_ext2(tag: str) -> bool:
                     qmp.cmd("device_del", {"id": f"hp_e2_{tag}"})
                     time.sleep(1.2)
                     qmp.cmd("blockdev-del", {"node-name": f"e2r_{tag}"})
                     qmp.cmd("blockdev-del", {"node-name": f"e2f_{tag}"})
+                    out_det = shell_cmd(session, "ls /dev", f"USBHP_M5_DET_{tag}")
+                    if re.search(r"\busba\b", out_det) or re.search(r"\busba1\b", out_det):
+                        print(f"ERROR: detach_ext2({tag}) stale usba/usba1 in /dev:\n{out_det}", file=sys.stderr)
+                        return False
+                    return True
 
                 # 5a: Attach, mount rw, write file, verify /proc/mounts, clean umount & unplug
                 print(f"[usbhp-e2e:{args.arch}] mount phase 5a: attach ext2 GPT, mount rw, write & umount")
-                attach_ext2("1")
+                if not attach_ext2("1"):
+                    return 1
                 out_m1 = shell_cmd(
                     session,
                     "mkdir /mnt 2>/dev/null; mkdir /mnt/usb 2>/dev/null; mount -t ext2 /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ MOUNT_OK",
@@ -436,11 +477,14 @@ def run_probe(args: argparse.Namespace) -> int:
                     print(f"ERROR: phase 5a /mnt/usb still in /proc/mounts after umount:\n{out_pm1_after}", file=sys.stderr)
                     return 1
 
-                detach_ext2("1")
+                if not detach_ext2("1"):
+                    return 1
+                completed_phases.add("a")
 
                 # 5b: Re-plug, mount -o ro, verify persisted data + ro enforcement, then SURPRISE UNPLUG while mounted!
                 print(f"[usbhp-e2e:{args.arch}] mount phase 5b: re-plug, mount -o ro, verify persistence, surprise unplug + umount -f")
-                attach_ext2("2")
+                if not attach_ext2("2"):
+                    return 1
                 out_m2 = shell_cmd(
                     session,
                     "mount -t ext2 -o ro /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ RO_MOUNT_OK",
@@ -470,7 +514,8 @@ def run_probe(args: argparse.Namespace) -> int:
                     return 1
 
                 # Surprise unplug while /mnt/usb is still mounted!
-                detach_ext2("2")
+                if not detach_ext2("2"):
+                    return 1
                 out_uf = shell_cmd(session, "umount -f /mnt/usb && printf '%s%s\n' M5_ FORCE_UMOUNT_OK", "USBHP_M5_UF")
                 if "M5_FORCE_UMOUNT_OK" not in out_uf:
                     print(f"ERROR: phase 5b umount -f after surprise unplug failed:\n{out_uf}", file=sys.stderr)
@@ -480,10 +525,12 @@ def run_probe(args: argparse.Namespace) -> int:
                 if "/mnt/usb" in out_pm2_after:
                     print(f"ERROR: phase 5b /mnt/usb remained after umount -f:\n{out_pm2_after}", file=sys.stderr)
                     return 1
+                completed_phases.add("b")
 
                 # 5c: Re-plug & recover
                 print(f"[usbhp-e2e:{args.arch}] mount phase 5c: re-plug & re-mount recovery")
-                attach_ext2("3")
+                if not attach_ext2("3"):
+                    return 1
                 out_rec = shell_cmd(
                     session,
                     "mount -t ext2 /dev/usba1 /mnt/usb && cat /mnt/usb/hello.txt && umount /mnt/usb && printf '%s%s\n' M5_ RECOVER_OK",
@@ -492,7 +539,85 @@ def run_probe(args: argparse.Namespace) -> int:
                 if "USBHP5-PERSIST-OK" not in out_rec or "M5_RECOVER_OK" not in out_rec:
                     print(f"ERROR: phase 5c recovery failed:\n{out_rec}", file=sys.stderr)
                     return 1
-                detach_ext2("3")
+                if not detach_ext2("3"):
+                    return 1
+                completed_phases.add("c")
+
+                # 5d: Re-plug RW, rename hello.txt -> world.txt, surprise unplug while mounted, umount -f
+                print(f"[usbhp-e2e:{args.arch}] mount phase 5d: mount rw, rename, surprise unplug + umount -f")
+                if not attach_ext2("4"):
+                    return 1
+                out_m4 = shell_cmd(
+                    session,
+                    "mount -t ext2 /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ RW4_OK",
+                    "USBHP_M5_M4",
+                )
+                if "M5_RW4_OK" not in out_m4:
+                    print(f"ERROR: phase 5d mount rw failed:\n{out_m4}", file=sys.stderr)
+                    return 1
+                out_pm4 = shell_cmd(session, "cat /proc/mounts", "USBHP_M5_PM4")
+                if not re.search(r"/dev/usba1\s+/mnt/usb\s+ext2\s+rw", out_pm4):
+                    print(f"ERROR: phase 5d /proc/mounts missing rw entry:\n{out_pm4}", file=sys.stderr)
+                    return 1
+                out_mv = shell_cmd(
+                    session,
+                    "mv /mnt/usb/hello.txt /mnt/usb/world.txt && test -e /mnt/usb/world.txt && printf '%s%s\n' M5_ MV_OK",
+                    "USBHP_M5_MV",
+                )
+                if "M5_MV_OK" not in out_mv:
+                    print(f"ERROR: phase 5d mv failed:\n{out_mv}", file=sys.stderr)
+                    return 1
+
+                # Surprise unplug while RW mounted!
+                if not detach_ext2("4"):
+                    return 1
+                out_uf4 = shell_cmd(session, "umount -f /mnt/usb && printf '%s%s\n' M5_ FORCE4_OK", "USBHP_M5_UF4")
+                if "M5_FORCE4_OK" not in out_uf4:
+                    print(f"ERROR: phase 5d umount -f failed:\n{out_uf4}", file=sys.stderr)
+                    return 1
+                out_pm4_after = shell_cmd(session, "cat /proc/mounts", "USBHP_M5_PM4A")
+                if "/mnt/usb" in out_pm4_after:
+                    print(f"ERROR: phase 5d /mnt/usb remained after umount -f:\n{out_pm4_after}", file=sys.stderr)
+                    return 1
+                completed_phases.add("d")
+
+                # 5e: Re-plug, mount, verify hello.txt and world.txt mutually exclusive and intact
+                print(f"[usbhp-e2e:{args.arch}] mount phase 5e: re-plug & verify RW rename recovery")
+                if not attach_ext2("5"):
+                    return 1
+                out_m5 = shell_cmd(
+                    session,
+                    "mount -t ext2 /dev/usba1 /mnt/usb && printf '%s%s\n' M5_ MOUNT5_OK",
+                    "USBHP_M5_M5",
+                )
+                if "M5_MOUNT5_OK" not in out_m5:
+                    print(f"ERROR: phase 5e mount failed:\n{out_m5}", file=sys.stderr)
+                    return 1
+                out_rw5_old = shell_cmd(
+                    session,
+                    "test -e /mnt/usb/hello.txt && test ! -e /mnt/usb/world.txt && cat /mnt/usb/hello.txt",
+                    "USBHP_M5_RW5O",
+                )
+                out_rw5_new = shell_cmd(
+                    session,
+                    "test -e /mnt/usb/world.txt && test ! -e /mnt/usb/hello.txt && cat /mnt/usb/world.txt",
+                    "USBHP_M5_RW5N",
+                )
+                out_rw5 = ""
+                if "USBHP5-PERSIST-OK" in out_rw5_old:
+                    out_rw5 += "M5_RW_OLD_OK\n"
+                if "USBHP5-PERSIST-OK" in out_rw5_new:
+                    out_rw5 += "M5_RW_NEW_OK\n"
+                out_u5 = shell_cmd(session, "umount /mnt/usb && printf '%s%s\n' M5_ U5_OK", "USBHP_M5_U5")
+                if "M5_U5_OK" not in out_u5:
+                    print(f"ERROR: phase 5e umount failed:\n{out_u5}", file=sys.stderr)
+                    return 1
+                if not check_rw_recovery(out_rw5):
+                    print(f"ERROR: phase 5e RW recovery check failed:\nold={out_rw5_old}\nnew={out_rw5_new}", file=sys.stderr)
+                    return 1
+                if not detach_ext2("5"):
+                    return 1
+                completed_phases.add("e")
 
             # Phase 4 (USBHP-4): Verify xHCI IRQ counters advanced across hotplug/MSC cycles with 0 poll fallbacks
             out_stat_end = shell_cmd(session, "cat /proc/usbstat", "USBHP_STAT_END")
@@ -507,6 +632,15 @@ def run_probe(args: argparse.Namespace) -> int:
 
             qmp.quit()
             session.wait_exit(timeout=10.0)
+            if getattr(args, "require_lockdep", False):
+                if not check_lockdep(session.text, completed_phases):
+                    print(
+                        f"ERROR: lockdep gate failed (completed_phases={sorted(completed_phases)})",
+                        file=sys.stderr,
+                    )
+                    rc = 1
+                    status = "FAIL"
+                    return 1
             status = "PASS"
             rc = 0
             print(f"PASS: usb_hotplug_e2e ({args.arch}, IRQ={stat_end['irq_mode']} irq_delta={irq_delta}, {args.cycles} HID + Hub + MSC + ext2 mount/unplug)")
@@ -544,6 +678,7 @@ def main() -> int:
     parser.add_argument("--skip-hub", action="store_true", help="Skip Hub cascade phase")
     parser.add_argument("--skip-msc", action="store_true", help="Skip MSC U-disk GPT phase")
     parser.add_argument("--skip-mount", action="store_true", help="Skip USBHP-5 ext2 mount/umount phase")
+    parser.add_argument("--require-lockdep", action="store_true", help="Require clean lockdep report and all 5a-5e phases")
     parser.add_argument("--timeout", type=float, default=60.0, help="Boot timeout in seconds")
     parser.add_argument("--build-dir", default=None)
     parser.add_argument("--profile", default=None)

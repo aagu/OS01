@@ -923,6 +923,35 @@ class M3RunnerMigrationTests(unittest.TestCase):
         out = usb_hotplug_e2e.shell_cmd(fake, "echo hi", "USBHP_TEST_MARK", timeout=2.0)
         self.assertIn("ok-line", out)
 
+    def test_usb_hotplug_rw_recovery(self) -> None:
+        self.assertTrue(usb_hotplug_e2e.check_rw_recovery("M5_RW_OLD_OK\n"))
+        self.assertTrue(usb_hotplug_e2e.check_rw_recovery("M5_RW_NEW_OK\n"))
+        for bad in (
+            "",
+            "echo M5_RW_OLD_OK\n",
+            "M5_RW_OLD_OK\nM5_RW_NEW_OK\n",
+            "M5_RW_BAD\n",
+            "M5_RW_NEW_OK\nM5_RW_NEW_OK\n",
+        ):
+            self.assertFalse(usb_hotplug_e2e.check_rw_recovery(bad))
+
+    def test_usb_hotplug_lockdep_gate(self) -> None:
+        phases = set("abcde")
+        good = "[lockdep] boot_violations=0 classes=1 edges=1 overflow=0x0\n"
+        self.assertTrue(usb_hotplug_e2e.check_lockdep(good, phases))
+        self.assertFalse(usb_hotplug_e2e.check_lockdep("", phases))
+        self.assertFalse(
+            usb_hotplug_e2e.check_lockdep(
+                "[lockdep] boot_violations=1 classes=1 edges=1 overflow=0x0\n", phases
+            )
+        )
+        self.assertFalse(
+            usb_hotplug_e2e.check_lockdep(
+                good + "[lockdep] VIOLATION lock ordering\n", phases
+            )
+        )
+        self.assertFalse(usb_hotplug_e2e.check_lockdep(good, set("abcd")))
+
     def test_fb_pixel_verify_qmp_error_handling(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             qmp = _FakeQmp(fail_exc=QmpError("screendump failed"))
