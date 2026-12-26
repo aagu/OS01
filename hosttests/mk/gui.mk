@@ -229,7 +229,11 @@ GUI_DESKTOP_OBJS := \
     $(GUI_DESKTOP_DIR)/desktop_shell.o \
     $(GUI_DESKTOP_DIR)/desktop_apps.o \
     $(GUI_DESKTOP_DIR)/desktop_registry.o \
-    $(GUI_DESKTOP_DIR)/desktop_state.o
+    $(GUI_DESKTOP_DIR)/desktop_state.o \
+    $(GUI_DESKTOP_DIR)/shell_widget.o \
+    $(GUI_DESKTOP_DIR)/shell_topbar.o \
+    $(GUI_DESKTOP_DIR)/shell_taskbar.o \
+    $(GUI_DESKTOP_DIR)/shell_content.o
 
 $(GUI_DESKTOP_DIR)/%.o: $(TESTS_DIR)/user/desktop/%.c
 	@mkdir -p $(dir $@)
