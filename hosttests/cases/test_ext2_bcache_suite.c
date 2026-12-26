@@ -1305,6 +1305,322 @@ static void test_m4_failed_io(void)
     crash_disk_destroy(&cd);
 }
 
+/* ==== Section 4: OSREF-3 rename sector commit and growth barrier tests ==== */
+
+static void read_disk_inode(block_device_t *dev, uint32_t ino, ext2_inode_t *out)
+{
+    /* 1G test disk: block_size=4096, inode_table=block 4, inode_size=128 */
+    uint32_t idx = ino - 1u;
+    uint32_t byte_off = 4u * 4096u + idx * 128u;
+    uint64_t lba = byte_off / 512u;
+    uint32_t sec_off = byte_off % 512u;
+    uint8_t sec[512];
+    assert_eq(0, block_device_read(dev, lba, 1u, sec));
+    memcpy(out, sec + sec_off, sizeof(*out));
+}
+
+static void read_img_inode(const uint8_t *img, uint32_t ino, ext2_inode_t *out)
+{
+    uint32_t idx = ino - 1u;
+    uint32_t byte_off = 4u * 4096u + idx * 128u;
+    memcpy(out, img + byte_off, sizeof(*out));
+}
+
+static void test_rename_sector_commit(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *held = NULL;
+    assert_eq(0, vfs_create_file("/old", "/", &held));
+    assert_true(held != NULL);
+    uint32_t orig_ino = (uint32_t)held->ino;
+    assert_eq(0, block_device_flush(dev));
+
+    uint8_t dir_before[4096];
+    memcpy(dir_before, cd.live_img + 5u * 4096u, sizeof(dir_before));
+
+    crash_disk_begin_record(&cd);
+    assert_eq(0, vfs_rename("/old", "/new", "/"));
+    assert_eq(0u, crash_disk_flush_count(&cd));
+
+    assert_true(vfs_lookup("/old") == NULL);
+    vfs_node_t *n = vfs_lookup("/new");
+    assert_true(n != NULL);
+    assert_eq(orig_ino, (uint32_t)n->ino);
+    vfs_node_put(n);
+
+    assert_eq(0, block_device_flush(dev));
+    const uint8_t *dir_after = cd.live_img + 5u * 4096u;
+    int diffs = 0;
+    for (size_t i = 0; i < 4096u; i++) {
+        if (dir_before[i] != dir_after[i])
+            diffs++;
+    }
+    /* "old" -> "new": exactly 3 bytes changed inside the directory block */
+    assert_eq(3, diffs);
+
+    /* Same-inode no-op */
+    assert_eq(0, vfs_rename("/new", "/new", "/"));
+
+    /* Target already exists -> general path */
+    vfs_node_t *dst = NULL;
+    assert_eq(0, vfs_create_file("/dst", "/", &dst));
+    vfs_node_put(dst);
+    assert_eq(0, vfs_rename("/new", "/dst", "/"));
+    assert_true(vfs_lookup("/new") == NULL);
+    n = vfs_lookup("/dst");
+    assert_true(n != NULL);
+    assert_eq(orig_ino, (uint32_t)n->ino);
+    vfs_node_put(n);
+
+    /* Cross-directory rename */
+    assert_eq(0, vfs_mkdir("/d", "/"));
+    assert_eq(0, vfs_rename("/dst", "/d/dst", "/"));
+
+    /* Different length rename */
+    assert_eq(0, vfs_rename("/d/dst", "/d/longername", "/"));
+    n = vfs_lookup("/d/longername");
+    assert_true(n != NULL);
+    assert_eq(orig_ino, (uint32_t)n->ino);
+    vfs_node_put(n);
+
+    /* Directory rename */
+    assert_eq(0, vfs_rename("/d", "/e", "/"));
+    n = vfs_lookup("/e/longername");
+    assert_true(n != NULL);
+    assert_eq(orig_ino, (uint32_t)n->ino);
+    vfs_node_put(n);
+
+    /* Cross-512B boundary same-length regular file rename (general path) */
+    vfs_node_t *f0 = NULL, *f1 = NULL, *f2 = NULL;
+    char n0[205], n1[205], n2[205], n2_new[205];
+    char p0[220], p1[220], p2[220], p2_new[220];
+    memset(n0, 'a', 200); n0[0] = '0'; n0[1] = '0'; n0[200] = '\0';
+    memset(n1, 'b', 200); n1[0] = '0'; n1[1] = '1'; n1[200] = '\0';
+    memset(n2, 'c', 200); n2[0] = '0'; n2[1] = '2'; n2[200] = '\0';
+    memset(n2_new, 'x', 200); n2_new[0] = '0'; n2_new[1] = '2'; n2_new[200] = '\0';
+    /* Offset of entry #2 inside /xdir: dot(12)+dotdot(12)+208+208 = 440, name ends at 648 > 512 */
+    assert_true(440u < 512u && 440u + 8u + 200u > 512u);
+    assert_eq(0, vfs_mkdir("/xdir", "/"));
+    snprintf(p0, sizeof(p0), "/xdir/%s", n0);
+    snprintf(p1, sizeof(p1), "/xdir/%s", n1);
+    snprintf(p2, sizeof(p2), "/xdir/%s", n2);
+    snprintf(p2_new, sizeof(p2_new), "/xdir/%s", n2_new);
+    assert_eq(0, vfs_create_file(p0, "/", &f0)); vfs_node_put(f0);
+    assert_eq(0, vfs_create_file(p1, "/", &f1)); vfs_node_put(f1);
+    assert_eq(0, vfs_create_file(p2, "/", &f2));
+    uint32_t cross_ino = (uint32_t)f2->ino;
+    vfs_node_put(f2);
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_begin_record(&cd);
+    assert_eq(0, vfs_rename(p2, p2_new, "/"));
+    /* Must have taken general path (internal flush barriers) */
+    assert_true(crash_disk_flush_count(&cd) > 0u);
+    assert_true(vfs_lookup(p2) == NULL);
+    n = vfs_lookup(p2_new);
+    assert_true(n != NULL);
+    assert_eq(cross_ino, (uint32_t)n->ino);
+    vfs_node_put(n);
+
+    vfs_node_put(held);
+    unmount_crash_disk();
+    crash_disk_destroy(&cd);
+}
+
+static void test_rename_lookup_error(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *src = NULL;
+    assert_eq(0, vfs_create_file("/src", "/", &src));
+    uint32_t src_ino = (uint32_t)src->ino;
+    vfs_node_put(src);
+    assert_eq(0, block_device_flush(dev));
+
+    crash_disk_begin_record(&cd);
+    ext2_test_fail_rename_lookup(true);
+    int rc = vfs_rename("/src", "/dst", "/");
+    ext2_test_fail_rename_lookup(false);
+    assert_eq(-EIO, rc);
+    assert_eq(0u, crash_disk_write_count(&cd));
+
+    vfs_node_t *check = vfs_lookup("/src");
+    assert_true(check != NULL);
+    assert_eq(src_ino, (uint32_t)check->ino);
+    vfs_node_put(check);
+    assert_true(vfs_lookup("/dst") == NULL);
+
+    ext2_inode_t ino;
+    read_disk_inode(dev, src_ino, &ino);
+    assert_eq(1u, ino.i_links_count);
+
+    unmount_crash_disk();
+    crash_disk_destroy(&cd);
+}
+
+static void test_growth_barrier(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *node = NULL;
+    assert_eq(0, vfs_create_file("/grow", "/", &node));
+    uint32_t ino_nr = (uint32_t)node->ino;
+
+    uint8_t d1[512], d2[512], d3[512];
+    memset(d1, 0x33, sizeof(d1));
+    memset(d2, 0x77, sizeof(d2));
+    memset(d3, 0x99, sizeof(d3));
+    assert_eq(512, vfs_write(node, 0, 512, d1));
+    assert_eq(0, block_device_flush(dev));
+
+    /* Failed barrier on in-block growth must return -EIO and keep old size */
+    crash_disk_begin_record(&cd);
+    crash_disk_arm_flush_eio(&cd, true);
+    assert_eq(-EIO, vfs_write(node, 512, 512, d2));
+    crash_disk_arm_flush_eio(&cd, false);
+    assert_eq(512u, (uint32_t)node->size);
+    ext2_inode_t ino;
+    read_disk_inode(dev, ino_nr, &ino);
+    assert_eq(512u, ino.i_size);
+
+    /* Successful growth: data is committed in last flush epoch, inode still pending */
+    assert_eq(0, block_device_flush(dev));
+    crash_disk_begin_record(&cd);
+    assert_eq(512, vfs_write(node, 512, 512, d2));
+    assert_eq(1024u, (uint32_t)node->size);
+    assert_true(crash_disk_flush_count(&cd) >= 1u);
+
+    uint8_t *epoch_img = (uint8_t *)malloc(cd.img_bytes);
+    assert_true(epoch_img != NULL);
+    assert_eq(0, crash_disk_replay(&cd, cd.entry_count, NULL, 0, epoch_img, cd.img_bytes));
+    ext2_inode_t ep_ino;
+    read_img_inode(epoch_img, ino_nr, &ep_ino);
+    assert_eq(512u, ep_ino.i_size);
+    uint32_t data_blk = ep_ino.i_block[0];
+    assert_true(data_blk != 0u);
+    assert_eq(0, memcmp(epoch_img + data_blk * 4096u + 512u, d2, 512u));
+    free(epoch_img);
+
+    /* In-place overwrite must not emit any flush */
+    assert_eq(0, block_device_flush(dev));
+    crash_disk_begin_record(&cd);
+    assert_eq(512, vfs_write(node, 0, 512, d3));
+    assert_eq(0u, crash_disk_flush_count(&cd));
+
+    vfs_node_put(node);
+    unmount_crash_disk();
+    crash_disk_destroy(&cd);
+}
+
+static void run_partial_write_round(uint32_t init_size, uint32_t fail_chunk,
+                                    bool fail_flush, bool fail_inode,
+                                    uint32_t expected_size, bool expect_blk1,
+                                    bool expect_prefix_data)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *node = NULL;
+    assert_eq(0, vfs_create_file("/pw", "/", &node));
+    uint32_t ino_nr = (uint32_t)node->ino;
+    vfs_node_t *held2 = vfs_lookup("/pw");
+    assert_true(held2 != NULL);
+
+    uint8_t *init_buf = (uint8_t *)malloc(init_size);
+    assert_true(init_buf != NULL);
+    memset(init_buf, 0x11, init_size);
+    assert_eq((int)init_size, vfs_write(node, 0, init_size, init_buf));
+    free(init_buf);
+    assert_eq(0, block_device_flush(dev));
+
+    uint8_t write_buf[1024];
+    memset(write_buf, 0xAB, sizeof(write_buf));
+
+    ext2_test_write_fault(fail_chunk, fail_inode);
+    if (fail_flush)
+        crash_disk_arm_flush_eio(&cd, true);
+    int rc = vfs_write(node, 3584u, sizeof(write_buf), write_buf);
+    crash_disk_arm_flush_eio(&cd, false);
+    ext2_test_write_fault(0u, false);
+
+    assert_eq(-EIO, rc);
+    assert_eq(expected_size, (uint32_t)node->size);
+    assert_eq(expected_size, (uint32_t)held2->size);
+
+    ext2_inode_t ino;
+    read_disk_inode(dev, ino_nr, &ino);
+    assert_eq(expected_size, ino.i_size);
+    if (expect_blk1)
+        assert_true(ino.i_block[1] != 0u);
+    else
+        assert_eq(0u, ino.i_block[1]);
+
+    if (expect_prefix_data) {
+        uint8_t sec[512];
+        uint64_t lba = (uint64_t)ino.i_block[0] * 8u + 7u; /* offset 3584..4096 */
+        assert_eq(0, block_device_read(dev, lba, 1u, sec));
+        assert_eq(0, memcmp(sec, write_buf, 512u));
+    }
+
+    vfs_node_put(held2);
+    vfs_node_put(node);
+    unmount_crash_disk();
+    crash_disk_destroy(&cd);
+}
+
+static void test_partial_write_publication(void)
+{
+    /* 4096B file, write 1024B at 3584, chunk 2 fails */
+    run_partial_write_round(4096u, 2u, true,  false, 4096u, false, false);
+    run_partial_write_round(4096u, 2u, false, true,  4096u, false, false);
+
+    /* 3584B file, write 1024B at 3584, chunk 2 fails */
+    run_partial_write_round(3584u, 2u, true,  false, 3584u, false, false);
+    run_partial_write_round(3584u, 2u, false, true,  3584u, false, false);
+    run_partial_write_round(3584u, 2u, false, false, 4096u, true,  true);
+
+    /* 512B file append 512B with normal write inode failure */
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&cd));
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *node = NULL;
+    assert_eq(0, vfs_create_file("/append", "/", &node));
+    vfs_node_t *held2 = vfs_lookup("/append");
+    assert_true(held2 != NULL);
+
+    uint8_t d1[512], d2[512];
+    memset(d1, 0x22, sizeof(d1));
+    memset(d2, 0x44, sizeof(d2));
+    assert_eq(512, vfs_write(node, 0, 512, d1));
+    assert_eq(0, block_device_flush(dev));
+
+    ext2_test_write_fault(0u, true);
+    int rc = vfs_write(node, 512, 512, d2);
+    ext2_test_write_fault(0u, false);
+    assert_eq(-EIO, rc);
+    assert_eq(512u, (uint32_t)node->size);
+    assert_eq(512u, (uint32_t)held2->size);
+
+    vfs_node_put(held2);
+    vfs_node_put(node);
+    unmount_crash_disk();
+    crash_disk_destroy(&cd);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_write_sync_remount_past_direct, NULL, test_ext2_bcache_write_sync_remount_past_direct, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_read_io_error_injection_and_recovery, NULL, test_ext2_bcache_read_io_error_injection_and_recovery, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_checker_clean_1g_and_2g_baseline, NULL, test_checker_clean_1g_and_2g_baseline, NULL);
@@ -1323,5 +1639,9 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_readonly_medium_mount_and_erofs, NULL, te
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_mutation_io_error_propagates, NULL, test_ext2_mutation_io_error_propagates, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_m4_replay, NULL, test_m4_replay, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_m4_failed_io, NULL, test_m4_failed_io, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_rename_sector_commit, NULL, test_rename_sector_commit, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_rename_lookup_error, NULL, test_rename_lookup_error, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_growth_barrier, NULL, test_growth_barrier, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_partial_write_publication, NULL, test_partial_write_publication, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
