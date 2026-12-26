@@ -859,6 +859,171 @@ static void test_subsuite_b_viewer_core(void)
     }
     assert_true(cleaned);
 
+    /* 6. wm-viewer IDL alignment:
+     *    - pre-handshake non-HELLO -> WM_EVT_ERROR with hdr.version == 1 & WM_ERR_PROTOCOL
+     *    - ACK_CONFIGURE & REQUEST_GRAB accepted as explicit no-ops
+     *    - DAMAGE count=0, CREATE_SURFACE non-NUL title, ATTACH_INLINE reserved!=0 -> WM_ERR_INVALID_ARG
+     *    - ATTACH_SHM over TCP -> WM_ERR_PROTOCOL
+     */
+    {
+        uint16_t vport = wm_viewer_core_get_port(vt.core);
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(vport);
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+        uint8_t wbuf[512], rbuf[512];
+        size_t wlen = 0, cons = 0;
+        wm_msg_hdr_t rhdr;
+        const uint8_t *rpay = NULL;
+        wm_evt_error_t err;
+
+        /* (a) Pre-handshake non-HELLO -> WM_EVT_ERROR with hdr.version == 1 */
+        int raw_fd = socket(AF_INET, SOCK_STREAM, 0);
+        assert_true(raw_fd >= 0);
+        assert_eq(0, connect(raw_fd, (struct sockaddr *)&sa, sizeof(sa)));
+        wm_req_ping_t ping = { .serial = 7u };
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_PING, 0u, &ping, sizeof(ping), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        ssize_t rn = -1;
+        for (int i = 0; i < 50; i++) {
+            rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+            if (rn > 0) break;
+            usleep(5000);
+        }
+        assert_true(rn > 0);
+        assert_eq(1, wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &cons));
+        assert_eq(WM_PROTO_VERSION, rhdr.version);
+        assert_eq(WM_EVT_ERROR, rhdr.type);
+        memcpy(&err, rpay, sizeof(err));
+        assert_eq(WM_ERR_PROTOCOL, err.code);
+        close(raw_fd);
+
+        /* (b) Handshake v2 + no-op ACK_CONFIGURE/REQUEST_GRAB + INVALID_ARG/PROTOCOL checks */
+        raw_fd = socket(AF_INET, SOCK_STREAM, 0);
+        assert_true(raw_fd >= 0);
+        assert_eq(0, connect(raw_fd, (struct sockaddr *)&sa, sizeof(sa)));
+        wm_req_hello_t hi = { .client_version = WM_PROTO_VERSION_V2,
+                              .capabilities = WM_CAP_INLINE_PIXELS | WM_CAP_CLIPBOARD };
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_HELLO, 0u, &hi, sizeof(hi), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        rn = -1;
+        for (int i = 0; i < 50; i++) {
+            rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+            if (rn > 0) break;
+            usleep(5000);
+        }
+        assert_true(rn > 0);
+        assert_eq(1, wm_proto_try_decode_frame_ex(rbuf, (size_t)rn, WM_V2_MAX_PAYLOAD_BYTES, &rhdr, &rpay, &cons));
+        assert_eq(WM_EVT_WELCOME, rhdr.type);
+
+        /* No-op ACK_CONFIGURE + REQUEST_GRAB followed by PING -> PONG */
+        wm_req_ack_configure_t ack = { .serial = 1u };
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_ACK_CONFIGURE, 1u, &ack, sizeof(ack), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        wm_req_grab_t grab = { .grab_mask = 1u, .flags = 0u };
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_REQUEST_GRAB, 1u, &grab, sizeof(grab), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_PING, 0u, &ping, sizeof(ping), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        rn = -1;
+        for (int i = 0; i < 50; i++) {
+            rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+            if (rn > 0) break;
+            usleep(5000);
+        }
+        assert_true(rn > 0);
+        assert_eq(1, wm_proto_try_decode_frame_ex(rbuf, (size_t)rn, WM_V2_MAX_PAYLOAD_BYTES, &rhdr, &rpay, &cons));
+        assert_eq(WM_EVT_PONG, rhdr.type);
+
+        /* DAMAGE count=0 -> WM_ERR_INVALID_ARG */
+        wm_req_damage_t dmg0 = { .count = 0u };
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_DAMAGE, 1u, &dmg0, sizeof(dmg0), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        rn = -1;
+        for (int i = 0; i < 50; i++) {
+            rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+            if (rn > 0) break;
+            usleep(5000);
+        }
+        assert_true(rn > 0);
+        assert_eq(1, wm_proto_try_decode_frame_ex(rbuf, (size_t)rn, WM_V2_MAX_PAYLOAD_BYTES, &rhdr, &rpay, &cons));
+        assert_eq(WM_EVT_ERROR, rhdr.type);
+        memcpy(&err, rpay, sizeof(err));
+        assert_eq(WM_ERR_INVALID_ARG, err.code);
+
+        /* CREATE_SURFACE non-NUL title -> WM_ERR_INVALID_ARG */
+        wm_req_create_surface_t bad_cs;
+        memset(&bad_cs, 'A', sizeof(bad_cs));
+        bad_cs.surface_id = 9u;
+        bad_cs.width = 64u;
+        bad_cs.height = 64u;
+        bad_cs.flags = 0u;
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_CREATE_SURFACE, 0u, &bad_cs, sizeof(bad_cs), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        rn = -1;
+        for (int i = 0; i < 50; i++) {
+            rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+            if (rn > 0) break;
+            usleep(5000);
+        }
+        assert_true(rn > 0);
+        assert_eq(1, wm_proto_try_decode_frame_ex(rbuf, (size_t)rn, WM_V2_MAX_PAYLOAD_BYTES, &rhdr, &rpay, &cons));
+        assert_eq(WM_EVT_ERROR, rhdr.type);
+        memcpy(&err, rpay, sizeof(err));
+        assert_eq(WM_ERR_INVALID_ARG, err.code);
+
+        /* CLIPBOARD_SET reserved!=0 -> WM_ERR_INVALID_ARG */
+        wm_req_clipboard_set_t bad_cs_res;
+        memset(&bad_cs_res, 0, sizeof(bad_cs_res));
+        bad_cs_res.mime_type = WM_CLIP_MIME_TEXT_UTF8;
+        bad_cs_res.byte_len = 0u;
+        bad_cs_res.reserved = 1u;
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_CLIPBOARD_SET, 0u, &bad_cs_res, sizeof(bad_cs_res), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        rn = -1;
+        for (int i = 0; i < 50; i++) {
+            rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+            if (rn > 0) break;
+            usleep(5000);
+        }
+        assert_true(rn > 0);
+        assert_eq(1, wm_proto_try_decode_frame_ex(rbuf, (size_t)rn, WM_V2_MAX_PAYLOAD_BYTES, &rhdr, &rpay, &cons));
+        assert_eq(WM_EVT_ERROR, rhdr.type);
+        memcpy(&err, rpay, sizeof(err));
+        assert_eq(WM_ERR_INVALID_ARG, err.code);
+
+        /* ATTACH_SHM over TCP -> WM_ERR_PROTOCOL */
+        wm_req_attach_shm_t shm;
+        memset(&shm, 0, sizeof(shm));
+        shm.format = WM_FORMAT_XRGB8888;
+        assert_eq(0, wm_proto_encode_frame_ex(wbuf, sizeof(wbuf), WM_PROTO_VERSION_V2,
+                                              WM_REQ_ATTACH_SHM, 1u, &shm, sizeof(shm), &wlen));
+        assert_eq((ssize_t)wlen, send(raw_fd, wbuf, wlen, 0));
+        rn = -1;
+        for (int i = 0; i < 50; i++) {
+            rn = recv(raw_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+            if (rn > 0) break;
+            usleep(5000);
+        }
+        assert_true(rn > 0);
+        assert_eq(1, wm_proto_try_decode_frame_ex(rbuf, (size_t)rn, WM_V2_MAX_PAYLOAD_BYTES, &rhdr, &rpay, &cons));
+        assert_eq(WM_EVT_ERROR, rhdr.type);
+        memcpy(&err, rpay, sizeof(err));
+        assert_eq(WM_ERR_PROTOCOL, err.code);
+
+        close(raw_fd);
+    }
+
     atomic_store(&vt.stop, true);
     pthread_join(vt.tid, NULL);
     wm_viewer_core_destroy(vt.core);
