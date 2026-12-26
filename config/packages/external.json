@@ -138,6 +138,46 @@
       "services": [],
       "startup": []
     },
+    "ca-certificates": {
+      "conflicts": [],
+      "depends": [],
+      "description": "Mozilla NSS root CA certificate bundle",
+      "domain": "runtime",
+      "license": "MPL-2.0",
+      "only_arch": [
+        "x86_64",
+        "aarch64"
+      ],
+      "package": "ca-certificates",
+      "protected": false,
+      "revision": 1,
+      "stage": "ca-certificates",
+      "type": "user",
+      "version": "2026-12-03"
+    },
+    "curl": {
+      "conflicts": [],
+      "depends": [
+        "libc",
+        "ca-certificates"
+      ],
+      "description": "curl HTTP/HTTPS command line client (mbedTLS)",
+      "domain": "runtime",
+      "license": "curl",
+      "license_files": [
+        "/usr/share/licenses/curl/COPYING"
+      ],
+      "only_arch": [
+        "x86_64",
+        "aarch64"
+      ],
+      "package": "curl",
+      "protected": false,
+      "revision": 2,
+      "stage": "curl",
+      "type": "user",
+      "version": "8.24.0"
+    },
     "dropbear": {
       "applets": [],
       "conflicts": [],

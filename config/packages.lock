@@ -16,6 +16,34 @@
       "publish": true,
       "version": "1.36.1"
     },
+    "ca-certificates": {
+      "outputs": {
+        "ca-certificates": {
+          "build_edges": [],
+          "domain": "target",
+          "runtime_edges": []
+        }
+      },
+      "publish": true,
+      "version": "2026-12-03"
+    },
+    "curl": {
+      "outputs": {
+        "curl": {
+          "build_edges": [
+            "libc-dev",
+            "mbedtls-dev"
+          ],
+          "domain": "target",
+          "runtime_edges": [
+            "libc",
+            "ca-certificates"
+          ]
+        }
+      },
+      "publish": true,
+      "version": "8.24.0"
+    },
     "doomgeneric": {
       "outputs": {
         "doomgeneric-dev": {

@@ -17,6 +17,8 @@
     "tests",
     "sqlite3",
     "dte",
+    "ca-certificates",
+    "curl",
     "bugreport"
   ]
 }
