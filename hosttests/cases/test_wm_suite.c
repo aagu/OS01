@@ -1886,7 +1886,7 @@ static void test_wm_server_clipboard_ipc(void)
     (void)recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
     (void)recv(fd_b, rbuf, sizeof(rbuf), MSG_DONTWAIT);
 
-    /* Invalid SET: object_id != 0 -> WM_ERR_INVALID_ARG, clipboard stays empty */
+    /* Invalid SET: object_id != 0 -> WM_ERR_PROTOCOL, clipboard stays empty */
     wm_req_clipboard_set_t bad_set = {
         .mime_type = WM_CLIP_MIME_TEXT_UTF8,
         .byte_len = 0u,
@@ -1902,7 +1902,7 @@ static void test_wm_server_clipboard_ipc(void)
     assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
     assert_eq(rhdr.type, WM_EVT_ERROR);
     memcpy(&er, rpay, sizeof(er));
-    assert_eq(er.code, WM_ERR_INVALID_ARG);
+    assert_eq(er.code, WM_ERR_PROTOCOL);
     assert_eq(srv->clipboard_gen, 0u);
 
     /* Valid SET from client A -> client B gets WM_EVT_CLIPBOARD_CHANGED */
@@ -2402,7 +2402,7 @@ static void test_wm_layer_server_unix(void)
     assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
     assert_eq(rhdr.type, WM_EVT_ERROR);
     memcpy(&err, rpay, sizeof(err));
-    assert_eq(err.code, WM_ERR_PERMISSION);
+    assert_eq(err.code, WM_ERR_PROTOCOL);
     assert_eq(err.req_type, WM_REQ_CREATE_LAYER_SURFACE);
 
     /* 2. Negotiate WM_CAP_LAYERS for fd_a and fd_b */
@@ -2425,7 +2425,7 @@ static void test_wm_layer_server_unix(void)
     rn = recv(fd_b, rbuf, sizeof(rbuf), MSG_DONTWAIT);
     assert_true(rn > 0);
 
-    /* 3. Bad lengths (87/89), non-zero header object_id, invalid field, legacy reserved!=0 */
+    /* 3. Bad lengths (87/89 -> INVALID_ARG), non-zero header object_id (PROTOCOL), invalid field, legacy reserved!=0 */
     assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
                                     &req, 87u, &wlen), 0);
     assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
@@ -2433,7 +2433,7 @@ static void test_wm_layer_server_unix(void)
     rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
     assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
     memcpy(&err, rpay, sizeof(err));
-    assert_eq(err.code, WM_ERR_PROTOCOL);
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
 
     assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 0u,
                                     &req, 89u, &wlen), 0);
@@ -2442,7 +2442,7 @@ static void test_wm_layer_server_unix(void)
     rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
     assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
     memcpy(&err, rpay, sizeof(err));
-    assert_eq(err.code, WM_ERR_PROTOCOL);
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
 
     assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_LAYER_SURFACE, 99u,
                                     &req, sizeof(req), &wlen), 0);
@@ -3357,6 +3357,145 @@ static void test_wm_client_idl_dispatch(void) {
     unlink(sock_path);
 }
 
+static void test_wm_server_stray_fd_and_unified_errors(void)
+{
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/test_wm_strayfd_%d.sock", (int)getpid());
+    unlink(sock_path);
+
+    wm_server_t *srv = (wm_server_t *)calloc(1u, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 800, 600);
+    assert_eq(wm_server_listen(srv, sock_path), 0);
+
+    /* 1. Coalesced [PING][ATTACH_SHM_FD + sealed memfd] in a single sendmsg */
+    int fd_a = connect_raw_unix(sock_path);
+    assert_true(fd_a >= 0);
+    wm_server_accept_pending(srv);
+    assert_eq(wm_server_client_count(srv), 1u);
+
+    uint8_t wbuf[512];
+    uint8_t rbuf[512];
+    size_t wlen = 0, wlen2 = 0;
+
+    wm_req_hello_t hello = {
+        .client_version = WM_PROTO_VERSION,
+        .capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD,
+    };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_HELLO, 0u,
+                                    &hello, sizeof(hello), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 3);
+    (void)recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+
+    wm_req_create_surface_t cs;
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 1u;
+    cs.width = 32u;
+    cs.height = 32u;
+    cs.flags = WM_SURFACE_FLAG_DECORATED;
+    memcpy(cs.title, "Coalesce", 9u);
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_CREATE_SURFACE, 0u,
+                                    &cs, sizeof(cs), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 3);
+
+    int mfd = memfd_create("coal_shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert_true(mfd >= 0);
+    assert_eq(ftruncate(mfd, 32 * 32 * 4), 0);
+    assert_eq(fcntl(mfd, F_ADD_SEALS, F_SEAL_SHRINK), 0);
+
+    wm_req_ping_t ping = { .serial = 0x42u, .reserved = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_PING, 0u,
+                                    &ping, sizeof(ping), &wlen), 0);
+    wm_req_attach_shm_t att;
+    memset(&att, 0, sizeof(att));
+    att.buffer_id = 0u;
+    att.buffer_gen = 1u;
+    att.width = 32u;
+    att.height = 32u;
+    att.stride = 32u * 4u;
+    att.format = WM_FORMAT_XRGB8888;
+    att.byte_size = 32u * 32u * 4u;
+    assert_eq(wm_proto_encode_frame(wbuf + wlen, sizeof(wbuf) - wlen,
+                                    WM_REQ_ATTACH_SHM_FD, 1u,
+                                    &att, sizeof(att), &wlen2), 0);
+
+    struct iovec iov = { .iov_base = wbuf, .iov_len = wlen + wlen2 };
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } cbuf;
+    memset(&cbuf, 0, sizeof(cbuf));
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.buf;
+    msg.msg_controllen = sizeof(cbuf.buf);
+    struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+    cm->cmsg_level = SOL_SOCKET;
+    cm->cmsg_type = SCM_RIGHTS;
+    cm->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cm), &mfd, sizeof(int));
+    assert_eq(sendmsg(fd_a, &msg, MSG_NOSIGNAL), (ssize_t)(wlen + wlen2));
+    close(mfd);
+
+    pump_server_clients(srv, 4);
+    assert_eq(wm_server_client_count(srv), 1u);
+    ssize_t rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    wm_msg_hdr_t rhdr;
+    const uint8_t *rpay = NULL;
+    size_t rcons = 0;
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_PONG);
+
+    /* Commit the attached buffer to verify ATTACH_SHM_FD succeeded */
+    wm_req_commit_t cmreq = { .buffer_id = 0u, .buffer_gen = 1u, .flags = 0u };
+    assert_eq(wm_proto_encode_frame(wbuf, sizeof(wbuf), WM_REQ_COMMIT, 1u,
+                                    &cmreq, sizeof(cmreq), &wlen), 0);
+    assert_eq(send(fd_a, wbuf, wlen, 0), (ssize_t)wlen);
+    pump_server_clients(srv, 3);
+    assert_eq(wm_server_mapped_window_count(srv), 1u);
+    /* Drain WM_EVT_FRAME_DONE / WM_EVT_BUFFER_RELEASE from the commit above */
+    while (recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT) > 0) {}
+
+    /* 2. Invalid ATTACH_SHM_FD (non-empty shm_name -> WM_ERR_INVALID_ARG) must close fd */
+    int mfd2 = memfd_create("bad_shm_name", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    assert_true(mfd2 >= 0);
+    assert_eq(ftruncate(mfd2, 32 * 32 * 4), 0);
+    assert_eq(fcntl(mfd2, F_ADD_SEALS, F_SEAL_SHRINK), 0);
+    snprintf(att.shm_name, sizeof(att.shm_name), "forbidden_name");
+    assert_eq(send_raw_frame_opt_fd(fd_a, WM_REQ_ATTACH_SHM_FD, 1u,
+                                    &att, sizeof(att), mfd2), 0);
+    close(mfd2);
+    pump_server_clients(srv, 3);
+    assert_eq(wm_server_client_count(srv), 1u);
+    rn = recv(fd_a, rbuf, sizeof(rbuf), MSG_DONTWAIT);
+    assert_true(rn > 0);
+    assert_eq(wm_proto_try_decode_frame(rbuf, (size_t)rn, &rhdr, &rpay, &rcons), 1);
+    assert_eq(rhdr.type, WM_EVT_ERROR);
+    wm_evt_error_t err;
+    memcpy(&err, rpay, sizeof(err));
+    assert_eq(err.code, WM_ERR_INVALID_ARG);
+    assert_eq(err.req_type, WM_REQ_ATTACH_SHM_FD);
+
+    /* 3. Stray fd on PING -> WM_ERR_PROTOCOL + drop + rx_fd_count == 0 */
+    int stray = memfd_create("stray_close", MFD_CLOEXEC);
+    assert_true(stray >= 0);
+    assert_eq(send_raw_frame_opt_fd(fd_a, WM_REQ_PING, 0u,
+                                    &ping, sizeof(ping), stray), 0);
+    close(stray);
+    pump_server_clients(srv, 3);
+    assert_eq(wm_server_client_count(srv), 0u);
+
+    close(fd_a);
+    wm_server_shutdown(srv);
+    free(srv);
+    unlink(sock_path);
+}
+
 extern void test_wm_layer_render(void);
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_abi_sizes, NULL, test_abi_sizes, NULL);
@@ -3386,5 +3525,6 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_roundtrip_all, NULL, test_wm_idl_roundt
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_decode_bounds, NULL, test_wm_idl_decode_bounds, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_dispatch_gates, NULL, test_wm_idl_dispatch_gates, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_client_idl_dispatch, NULL, test_wm_client_idl_dispatch, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_stray_fd_and_unified_errors, NULL, test_wm_server_stray_fd_and_unified_errors, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -267,7 +267,7 @@ static void wm_srv_stop(wm_srv_thread_t *t)
     pthread_mutex_destroy(&t->mu);
 }
 
-/* Raw TCP helper to verify WM_REQ_ATTACH_SHM gets WM_ERR_PERMISSION on TCP. */
+/* Raw TCP helper to verify WM_REQ_ATTACH_SHM gets WM_ERR_PROTOCOL on TCP. */
 static void test_subsuite_a_shm_permission_rejected(uint16_t port)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -300,7 +300,7 @@ static void test_subsuite_a_shm_permission_rejected(uint16_t port)
     cs.height = 64u;
     cs.flags = WM_SURFACE_FLAG_DECORATED;
     assert_eq(0, wm_proto_encode_frame_ex(tx, sizeof(tx), WM_PROTO_VERSION_V2,
-                                          WM_REQ_CREATE_SURFACE, 1u, &cs, sizeof(cs), &len));
+                                          WM_REQ_CREATE_SURFACE, 0u, &cs, sizeof(cs), &len));
     assert_eq((ssize_t)len, send(fd, tx, len, 0));
 
     /* Illegal WM_REQ_ATTACH_SHM over TCP */
@@ -318,7 +318,7 @@ static void test_subsuite_a_shm_permission_rejected(uint16_t port)
                                           WM_REQ_ATTACH_SHM, 1u, &ashm, sizeof(ashm), &len));
     assert_eq((ssize_t)len, send(fd, tx, len, 0));
 
-    /* Read frames until we see WM_EVT_ERROR with WM_ERR_PERMISSION. */
+    /* Read frames until we see WM_EVT_ERROR with WM_ERR_PROTOCOL. */
     uint8_t rx[1024];
     size_t rx_len = 0;
     bool got_perm_err = false;
@@ -338,7 +338,7 @@ static void test_subsuite_a_shm_permission_rejected(uint16_t port)
             if (hdr.type == WM_EVT_ERROR && hdr.length == sizeof(wm_evt_error_t)) {
                 wm_evt_error_t err;
                 memcpy(&err, pl, sizeof(err));
-                if (err.code == WM_ERR_PERMISSION && err.req_type == WM_REQ_ATTACH_SHM) {
+                if (err.code == WM_ERR_PROTOCOL && err.req_type == WM_REQ_ATTACH_SHM) {
                     got_perm_err = true;
                 }
             }
@@ -359,7 +359,7 @@ static void test_subsuite_a_wm_server_tcp(void)
     uint16_t port = srv.server.tcp_listen_port;
     assert_true(port > 0);
 
-    /* 1. SHM over TCP must return WM_ERR_PERMISSION */
+    /* 1. SHM over TCP must return WM_ERR_PROTOCOL */
     test_subsuite_a_shm_permission_rejected(port);
 
     /* 2. Connect TCP client via libwm */

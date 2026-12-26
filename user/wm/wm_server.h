@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <wm/wm_proto.h>
+#include <wm/wm_proto_server_gen.h>
 #include "wm_scene.h"
 
 #ifdef __cplusplus
@@ -51,24 +52,27 @@ typedef struct wm_rx_fd {
 } wm_rx_fd_t;
 
 typedef struct wm_client_conn {
-    bool       in_use;
-    bool       is_tcp;
-    bool       greeted;
-    bool       drop_requested;
-    bool       kq_registered;
-    bool       kq_write_armed;
-    int        fd;
-    uint32_t   peer_pid;
-    uint32_t   capabilities;
-    uint8_t    rx_buf[WM_CLIENT_RX_CAP];
-    uint8_t   *v2_rx_buf;
-    size_t     v2_rx_cap;
-    size_t     rx_len;
-    uint64_t   inline_bytes_total;
-    wm_rx_fd_t rx_fds[WM_SERVER_MAX_RX_FDS];
-    size_t     rx_fd_count;
-    uint8_t    tx_buf[WM_CLIENT_TX_CAP];
-    size_t     tx_len;
+    bool                   in_use;
+    bool                   is_tcp;
+    bool                   greeted;
+    bool                   drop_requested;
+    bool                   kq_registered;
+    bool                   kq_write_armed;
+    int                    fd;
+    uint32_t               peer_pid;
+    uint32_t               capabilities;
+    wm_proto_channel_ctx_t chan;
+    uint8_t                rx_buf[WM_CLIENT_RX_CAP];
+    uint8_t               *v2_rx_buf;
+    size_t                 v2_rx_cap;
+    uint8_t               *rx_ptr;
+    size_t                 rx_cap;
+    size_t                 rx_len;
+    uint64_t               inline_bytes_total;
+    wm_rx_fd_t             rx_fds[WM_SERVER_MAX_RX_FDS];
+    size_t                 rx_fd_count;
+    uint8_t                tx_buf[WM_CLIENT_TX_CAP];
+    size_t                 tx_len;
 } wm_client_conn_t;
 
 typedef struct wm_server {
