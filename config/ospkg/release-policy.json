@@ -14,7 +14,8 @@
     "LGPL-2.1-or-later",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    "MPL-2.0"
+    "MPL-2.0",
+    "curl"
   ],
   "trust_config": "config/ospkg/trust.json",
   "repository_config": "config/ospkg/repo.conf",
