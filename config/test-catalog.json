@@ -8046,7 +8046,16 @@
         "test_crash_mixed_workload_and_remount",
         "test_crash_live_eio_preserves_dirty_and_recovers",
         "test_ext2_readonly_medium_mount_and_erofs",
-        "test_ext2_mutation_io_error_propagates"
+        "test_ext2_mutation_io_error_propagates",
+        "test_m4_replay",
+        "test_m4_failed_io",
+        "test_rename_sector_commit",
+        "test_rename_lookup_error",
+        "test_growth_barrier",
+        "test_partial_write_publication",
+        "test_strict_ext2_fixture",
+        "test_m4_mounted_unplug",
+        "test_m4_growth_unplug"
       ],
       "source": "hosttests/cases/test_ext2_bcache_suite.c",
       "subject": "ext2-crash",

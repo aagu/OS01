@@ -24,6 +24,7 @@
 #include <block/blockdev.h>
 #include <fs/ext2.h>
 #include <fs/vfs.h>
+#include <uapi/mount.h>
 
 #include "vfs_ram_disk.h"
 #include "crash_disk.h"
@@ -2077,6 +2078,688 @@ static void test_strict_ext2_fixture(void)
     crash_disk_destroy(&cd);
 }
 
+/* ==== Section 5: OSREF-3 mounted surprise removal & raw image verification ==== */
+
+enum unplug_point {
+    UNPLUG_DIRTY,
+    UNPLUG_WRITE_EIO,
+    UNPLUG_FLUSH_EIO,
+    UNPLUG_COMMITTED,
+    UNPLUG_SECOND_DIRTY,
+    UNPLUG_SECOND_FLUSH_EIO,
+    UNPLUG_GROWTH_EIO,
+    UNPLUG_GROWTH_PENDING,
+    UNPLUG_GROWTH_COMMITTED,
+};
+
+static const char *unplug_point_name(enum unplug_point p)
+{
+    switch (p) {
+    case UNPLUG_DIRTY:            return "DIRTY";
+    case UNPLUG_WRITE_EIO:        return "WRITE_EIO";
+    case UNPLUG_FLUSH_EIO:        return "FLUSH_EIO";
+    case UNPLUG_COMMITTED:        return "COMMITTED";
+    case UNPLUG_SECOND_DIRTY:     return "SECOND_DIRTY";
+    case UNPLUG_SECOND_FLUSH_EIO: return "SECOND_FLUSH_EIO";
+    case UNPLUG_GROWTH_EIO:       return "GROWTH_EIO";
+    case UNPLUG_GROWTH_PENDING:   return "GROWTH_PENDING";
+    case UNPLUG_GROWTH_COMMITTED: return "GROWTH_COMMITTED";
+    }
+    return "?";
+}
+
+#define M4_STRICT_BYTES (8u * 1024u * 1024u)
+
+typedef struct {
+    uint8_t  *rename_base;
+    uint8_t  *growth_base;
+    uint32_t  old_ino;
+    uint32_t  one_ino;
+    uint32_t  grow_ino;
+    uint32_t  root_dir_blk;
+    uint32_t  one_data_blk;
+    uint32_t  grow_data_blk;
+    uint32_t  old_name_off;
+    uint32_t  hits[9];
+    uint32_t  slices;
+    uint32_t  dual_checked;
+    uint32_t  remounted;
+    uint32_t  non_prefix;
+    uint32_t  partial_persist;
+    uint64_t *unique_hashes;
+    size_t    unique_count;
+    size_t    unique_cap;
+    crash_disk_t root_cd;
+    block_device_t *root_dev;
+} unplug_matrix_t;
+
+static unplug_matrix_t g_m4;
+
+static uint64_t fnv1a_64(const uint8_t *data, size_t len)
+{
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= data[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static void record_unique_image(unplug_matrix_t *m, const uint8_t *img, size_t bytes)
+{
+    uint64_t h = fnv1a_64(img, bytes);
+    for (size_t i = 0; i < m->unique_count; i++) {
+        if (m->unique_hashes[i] == h)
+            return;
+    }
+    if (m->unique_count == m->unique_cap) {
+        size_t ncap = m->unique_cap ? m->unique_cap * 2u : 64u;
+        uint64_t *nh = (uint64_t *)realloc(m->unique_hashes, ncap * sizeof(uint64_t));
+        assert_true(nh != NULL);
+        m->unique_hashes = nh;
+        m->unique_cap = ncap;
+    }
+    m->unique_hashes[m->unique_count++] = h;
+}
+
+static void read_8m_inode(const uint8_t *img, uint32_t ino, ext2_inode_t *out)
+{
+    const ext2_bgdesc_t *bg = (const ext2_bgdesc_t *)(img + 4096u);
+    uint32_t byte_off = bg->bg_inode_table * 4096u + (ino - 1u) * 128u;
+    memcpy(out, img + byte_off, sizeof(*out));
+}
+
+static void unplug_matrix_init(unplug_matrix_t *m, bool for_growth)
+{
+    memset(m, 0, sizeof(*m));
+    assert_eq(0, crash_disk_init(&m->root_cd, 64u * 8u));
+    assert_eq(0, crash_disk_format_ext2_1g(&m->root_cd));
+
+    bcache_reset_for_test();
+    block_device_reset_for_test();
+    vfs_init();
+
+    assert_eq(0, crash_disk_register(&m->root_cd, "root0", &m->root_dev));
+    assert_true(m->root_dev != NULL);
+    assert_eq(0, vfs_mount_fs("ext2", "/", m->root_dev, NULL));
+    assert_eq(0, vfs_mkdir("/mnt", "/"));
+
+    /* Build clean 8 MiB baseline once, flush, unmount, unregister, dual-check */
+    crash_disk_t base_cd;
+    assert_eq(0, crash_disk_init(&base_cd, M4_STRICT_BYTES / CRASH_DISK_SECTOR_SIZE));
+    assert_eq(0, ext2_offline_format(base_cd.live_img, base_cd.img_bytes));
+    assert_strict_image(base_cd.live_img, base_cd.img_bytes);
+
+    block_device_t *bdev = NULL;
+    assert_eq(0, crash_disk_register(&base_cd, "m4base", &bdev));
+    assert_eq(0, vfs_mount_fs("ext2", "/mnt", bdev, NULL));
+
+    if (!for_growth) {
+        vfs_node_t *old_n = NULL, *one_n = NULL;
+        assert_eq(0, vfs_create_file("/mnt/old", "/", &old_n));
+        m->old_ino = (uint32_t)old_n->ino;
+        uint8_t old_buf[4096];
+        memset(old_buf, 0x55, sizeof(old_buf));
+        assert_eq(4096, vfs_write(old_n, 0, 4096, old_buf));
+        vfs_node_put(old_n);
+
+        assert_eq(0, vfs_create_file("/mnt/one", "/", &one_n));
+        m->one_ino = (uint32_t)one_n->ino;
+        uint8_t one_buf[4096];
+        memset(one_buf, 0x00, sizeof(one_buf));
+        assert_eq(4096, vfs_write(one_n, 0, 4096, one_buf));
+        vfs_node_put(one_n);
+    } else {
+        vfs_node_t *g_n = NULL;
+        assert_eq(0, vfs_create_file("/mnt/grow", "/", &g_n));
+        m->grow_ino = (uint32_t)g_n->ino;
+        uint8_t g_buf[512];
+        memset(g_buf, 0x33, sizeof(g_buf));
+        assert_eq(512, vfs_write(g_n, 0, 512, g_buf));
+        vfs_node_put(g_n);
+    }
+
+    assert_eq(0, block_device_flush(bdev));
+    assert_eq(0, vfs_umount("/mnt", 0));
+    assert_eq(0, block_device_unregister(bdev));
+    assert_strict_image(base_cd.live_img, base_cd.img_bytes);
+
+    ext2_inode_t root_i;
+    read_8m_inode(base_cd.live_img, EXT2_ROOT_INO, &root_i);
+    m->root_dir_blk = root_i.i_block[0];
+
+    if (!for_growth) {
+        ext2_inode_t one_i;
+        read_8m_inode(base_cd.live_img, m->one_ino, &one_i);
+        m->one_data_blk = one_i.i_block[0];
+        m->rename_base = (uint8_t *)malloc(M4_STRICT_BYTES);
+        assert_true(m->rename_base != NULL);
+        memcpy(m->rename_base, base_cd.live_img, M4_STRICT_BYTES);
+
+        /* Locate dirent offset of "old" in root directory block */
+        const uint8_t *rdir = base_cd.live_img + (size_t)m->root_dir_blk * 4096u;
+        uint32_t off = 0;
+        bool found = false;
+        while (off < 4096u) {
+            const ext2_dirent_t *de = (const ext2_dirent_t *)(rdir + off);
+            if (de->rec_len == 0)
+                break;
+            if (de->inode == m->old_ino && de->name_len == 3u &&
+                memcmp(de->name, "old", 3u) == 0) {
+                m->old_name_off = off;
+                found = true;
+                break;
+            }
+            off += de->rec_len;
+        }
+        assert_true(found);
+    } else {
+        ext2_inode_t g_i;
+        read_8m_inode(base_cd.live_img, m->grow_ino, &g_i);
+        m->grow_data_blk = g_i.i_block[0];
+        m->growth_base = (uint8_t *)malloc(M4_STRICT_BYTES);
+        assert_true(m->growth_base != NULL);
+        memcpy(m->growth_base, base_cd.live_img, M4_STRICT_BYTES);
+    }
+
+    crash_disk_destroy(&base_cd);
+}
+
+static void unplug_matrix_destroy(unplug_matrix_t *m)
+{
+    free(m->rename_base);
+    free(m->growth_base);
+    free(m->unique_hashes);
+    unmount_crash_disk();
+    crash_disk_destroy(&m->root_cd);
+}
+
+static bool script_selected_lba(const crash_disk_t *cd, uint32_t cut,
+                                const crash_span_t *spans, size_t n,
+                                uint64_t target_lba, uint8_t *out_sec)
+{
+    bool hit = false;
+    (void)cut;
+    for (size_t i = 0; i < n; i++) {
+        const crash_log_entry_t *e = &cd->entries[spans[i].seq];
+        for (uint32_t s = 0; s < spans[i].count; s++) {
+            uint64_t lba = e->lba + spans[i].first + s;
+            if (lba == target_lba) {
+                size_t src = (size_t)e->data_off +
+                             (size_t)(spans[i].first + s) * CRASH_DISK_SECTOR_SIZE;
+                memcpy(out_sec, cd->data_arena + src, CRASH_DISK_SECTOR_SIZE);
+                hit = true;
+            }
+        }
+    }
+    return hit;
+}
+
+static void count_changed_selected(const crash_disk_t *cd, uint32_t cut,
+                                   const crash_span_t *spans, size_t n,
+                                   const uint8_t *committed,
+                                   bool *any_selected, bool *any_unselected)
+{
+    uint32_t committed_end = 0;
+    for (uint32_t i = 0; i < cut; i++) {
+        if (cd->entries[i].kind == CRASH_OP_FLUSH)
+            committed_end = i + 1u;
+    }
+    *any_selected = false;
+    *any_unselected = false;
+    for (uint32_t i = committed_end; i < cut; i++) {
+        const crash_log_entry_t *e = &cd->entries[i];
+        if (e->kind != CRASH_OP_WRITE)
+            continue;
+        for (uint32_t s = 0; s < e->count; s++) {
+            uint64_t lba = e->lba + s;
+            size_t src = (size_t)e->data_off + (size_t)s * CRASH_DISK_SECTOR_SIZE;
+            if (memcmp(committed + lba * CRASH_DISK_SECTOR_SIZE,
+                       cd->data_arena + src, CRASH_DISK_SECTOR_SIZE) == 0) {
+                continue;
+            }
+            bool sel = false;
+            for (size_t j = 0; j < n; j++) {
+                if (spans[j].seq == i && s >= spans[j].first &&
+                    s < spans[j].first + spans[j].count) {
+                    sel = true;
+                    break;
+                }
+            }
+            if (sel)
+                *any_selected = true;
+            else
+                *any_unselected = true;
+        }
+    }
+}
+
+static void verify_remount_dir_rename(const unplug_matrix_t *m,
+                                      const uint8_t *raw_img,
+                                      uint8_t expect_sec0, uint8_t expect_sec7,
+                                      bool expect_new_name)
+{
+    vfs_node_t *mnt = vfs_lookup("/mnt");
+    assert_true(mnt != NULL);
+
+    int saw_old = 0, saw_new = 0, saw_one = 0, saw_lf = 0, saw_dot = 0, saw_dotdot = 0;
+    int other = 0;
+    for (uint64_t idx = 0; idx < 64u; idx++) {
+        char name_buf[VFS_NAME_MAX];
+        name_buf[0] = '\0';
+        vfs_dirent_t de;
+        memset(&de, 0, sizeof(de));
+        de.name = name_buf;
+        if (vfs_readdir(mnt, idx, &de) != 0 || de.name[0] == '\0')
+            break;
+        if (strcmp(de.name, ".") == 0) saw_dot++;
+        else if (strcmp(de.name, "..") == 0) saw_dotdot++;
+        else if (strcmp(de.name, "lost+found") == 0) saw_lf++;
+        else if (strcmp(de.name, "one") == 0) saw_one++;
+        else if (strcmp(de.name, "old") == 0) saw_old++;
+        else if (strcmp(de.name, "new") == 0) saw_new++;
+        else other++;
+    }
+    vfs_node_put(mnt);
+
+    assert_eq(0, other);
+    assert_eq(1, saw_dot);
+    assert_eq(1, saw_dotdot);
+    assert_eq(1, saw_lf);
+    assert_eq(1, saw_one);
+    assert_eq(1, saw_old + saw_new);
+    if (expect_new_name) {
+        assert_eq(1, saw_new);
+        assert_eq(0, saw_old);
+    } else {
+        assert_eq(1, saw_old);
+        assert_eq(0, saw_new);
+    }
+
+    const char *f_path = expect_new_name ? "/mnt/new" : "/mnt/old";
+    vfs_node_t *fn = vfs_lookup(f_path);
+    assert_true(fn != NULL);
+    assert_eq(m->old_ino, (uint32_t)fn->ino);
+    assert_eq(4096u, (uint32_t)fn->size);
+    uint8_t buf[4096], exp[4096];
+    memset(exp, 0x55, sizeof(exp));
+    assert_eq(4096, vfs_read(fn, 0, 4096, buf));
+    assert_eq(0, memcmp(buf, exp, 4096));
+    vfs_node_put(fn);
+
+    vfs_node_t *on = vfs_lookup("/mnt/one");
+    assert_true(on != NULL);
+    assert_eq(m->one_ino, (uint32_t)on->ino);
+    assert_eq(4096u, (uint32_t)on->size);
+    memset(exp, 0x00, sizeof(exp));
+    memset(exp, expect_sec0, 512u);
+    memset(exp + 7u * 512u, expect_sec7, 512u);
+    assert_eq(4096, vfs_read(on, 0, 4096, buf));
+    assert_eq(0, memcmp(buf, exp, 4096));
+    vfs_node_put(on);
+
+    (void)raw_img;
+}
+
+static void verify_remount_dir_growth(const unplug_matrix_t *m, uint32_t expect_size)
+{
+    vfs_node_t *mnt = vfs_lookup("/mnt");
+    assert_true(mnt != NULL);
+
+    int saw_grow = 0, saw_lf = 0, saw_dot = 0, saw_dotdot = 0, other = 0;
+    for (uint64_t idx = 0; idx < 64u; idx++) {
+        char name_buf[VFS_NAME_MAX];
+        name_buf[0] = '\0';
+        vfs_dirent_t de;
+        memset(&de, 0, sizeof(de));
+        de.name = name_buf;
+        if (vfs_readdir(mnt, idx, &de) != 0 || de.name[0] == '\0')
+            break;
+        if (strcmp(de.name, ".") == 0) saw_dot++;
+        else if (strcmp(de.name, "..") == 0) saw_dotdot++;
+        else if (strcmp(de.name, "lost+found") == 0) saw_lf++;
+        else if (strcmp(de.name, "grow") == 0) saw_grow++;
+        else other++;
+    }
+    vfs_node_put(mnt);
+
+    assert_eq(0, other);
+    assert_eq(1, saw_dot);
+    assert_eq(1, saw_dotdot);
+    assert_eq(1, saw_lf);
+    assert_eq(1, saw_grow);
+
+    vfs_node_t *gn = vfs_lookup("/mnt/grow");
+    assert_true(gn != NULL);
+    assert_eq(m->grow_ino, (uint32_t)gn->ino);
+    assert_eq(expect_size, (uint32_t)gn->size);
+    uint8_t buf[1024], exp[1024];
+    memset(exp, 0x33, 512u);
+    memset(exp + 512u, 0x77, 512u);
+    assert_eq((int)expect_size, vfs_read(gn, 0, expect_size, buf));
+    assert_eq(0, memcmp(buf, exp, expect_size));
+    vfs_node_put(gn);
+}
+
+static void run_unplug_case_impl(unplug_matrix_t *m, enum unplug_point point,
+                                 unsigned script_id, crash_disk_t *ref_log,
+                                 unsigned *out_num_scripts)
+{
+    bool is_growth = (point == UNPLUG_GROWTH_EIO ||
+                      point == UNPLUG_GROWTH_PENDING ||
+                      point == UNPLUG_GROWTH_COMMITTED);
+    const uint8_t *baseline = is_growth ? m->growth_base : m->rename_base;
+
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, M4_STRICT_BYTES / CRASH_DISK_SECTOR_SIZE));
+    memcpy(cd.live_img, baseline, M4_STRICT_BYTES);
+
+    block_device_t *dev = NULL;
+    assert_eq(0, crash_disk_register(&cd, "m4disk", &dev));
+    assert_true(dev != NULL);
+    assert_eq(0, vfs_mount_fs("ext2", "/mnt", dev, NULL));
+
+    vfs_node_t *held = vfs_lookup(is_growth ? "/mnt/grow" : "/mnt/old");
+    assert_true(held != NULL);
+
+    crash_disk_begin_record(&cd);
+
+    if (!is_growth) {
+        vfs_node_t *one = vfs_lookup("/mnt/one");
+        assert_true(one != NULL);
+        uint8_t s11[512], s22[512];
+        memset(s11, 0x11, sizeof(s11));
+        memset(s22, 0x22, sizeof(s22));
+
+        assert_eq(0, vfs_rename("/mnt/old", "/mnt/new", "/"));
+        assert_eq(512, vfs_write(one, 0u, 512u, s11));
+        assert_eq(512, vfs_write(one, 7u * 512u, 512u, s11));
+
+        bcache_test_stats_t st;
+        if (point == UNPLUG_DIRTY) {
+            bcache_debug_stats(dev, &st);
+            assert_true(st.dirty > 0u);
+            assert_eq(0u, cd.write_calls);
+        } else if (point == UNPLUG_WRITE_EIO) {
+            crash_disk_arm_eio(&cd, 1u);
+            assert_eq(-EIO, block_device_flush(dev));
+            assert_true(cd.eio_hits >= 1u);
+            assert_true(cd.write_calls >= 2u);
+            assert_eq(0u, cd.flush_calls);
+            bcache_debug_stats(dev, &st);
+            assert_true(st.dirty > 0u);
+        } else if (point == UNPLUG_FLUSH_EIO) {
+            crash_disk_arm_flush_eio(&cd, true);
+            assert_eq(-EIO, block_device_flush(dev));
+            assert_eq(1u, cd.flush_eio_hits);
+            assert_eq(0u, cd.epoch);
+        } else if (point == UNPLUG_COMMITTED) {
+            assert_eq(0, block_device_flush(dev));
+            assert_eq(1u, cd.epoch);
+        } else if (point == UNPLUG_SECOND_DIRTY || point == UNPLUG_SECOND_FLUSH_EIO) {
+            assert_eq(0, block_device_flush(dev));
+            assert_eq(1u, cd.epoch);
+            assert_eq(0, vfs_rename("/mnt/new", "/mnt/old", "/"));
+            assert_eq(512, vfs_write(one, 0u, 512u, s22));
+            assert_eq(512, vfs_write(one, 7u * 512u, 512u, s22));
+            if (point == UNPLUG_SECOND_DIRTY) {
+                bcache_debug_stats(dev, &st);
+                assert_true(st.dirty > 0u);
+            } else {
+                crash_disk_arm_flush_eio(&cd, true);
+                assert_eq(-EIO, block_device_flush(dev));
+                assert_eq(1u, cd.flush_eio_hits);
+                assert_eq(1u, cd.epoch);
+            }
+        }
+        vfs_node_put(one);
+    } else {
+        uint8_t d77[512];
+        memset(d77, 0x77, sizeof(d77));
+        if (point == UNPLUG_GROWTH_EIO) {
+            crash_disk_arm_flush_eio(&cd, true);
+            assert_eq(-EIO, vfs_write(held, 512u, 512u, d77));
+            assert_eq(512u, (uint32_t)held->size);
+            assert_eq(1u, cd.flush_eio_hits);
+        } else if (point == UNPLUG_GROWTH_PENDING) {
+            assert_eq(512, vfs_write(held, 512u, 512u, d77));
+            assert_eq(1024u, (uint32_t)held->size);
+        } else {
+            assert_eq(512, vfs_write(held, 512u, 512u, d77));
+            assert_eq(1024u, (uint32_t)held->size);
+            assert_eq(0, block_device_flush(dev));
+        }
+    }
+
+    uint32_t cut = cd.entry_count;
+    if (ref_log && script_id == 0u) {
+        assert_eq(0, crash_disk_init(ref_log, M4_STRICT_BYTES / CRASH_DISK_SECTOR_SIZE));
+        memcpy(ref_log->base_img, cd.base_img, cd.img_bytes);
+        if (cd.entry_count > 0) {
+            ref_log->entries = (crash_log_entry_t *)malloc(
+                (size_t)cd.entry_count * sizeof(crash_log_entry_t));
+            assert_true(ref_log->entries != NULL);
+            memcpy(ref_log->entries, cd.entries,
+                   (size_t)cd.entry_count * sizeof(crash_log_entry_t));
+            ref_log->entry_count = cd.entry_count;
+        }
+        if (cd.arena_used > 0) {
+            ref_log->data_arena = (uint8_t *)malloc(cd.arena_used);
+            assert_true(ref_log->data_arena != NULL);
+            memcpy(ref_log->data_arena, cd.data_arena, cd.arena_used);
+            ref_log->arena_used = cd.arena_used;
+        }
+        if (out_num_scripts) {
+            unsigned cnt = 0;
+            for (unsigned id = 0u; ; id++) {
+                m4_script_t tmp;
+                int src = m4_script_at(&cd, cut, id, &tmp);
+                assert_true(src >= 0);
+                if (src == 0)
+                    break;
+                free(tmp.spans);
+                cnt++;
+            }
+            *out_num_scripts = cnt;
+        }
+    } else if (ref_log && script_id > 0u) {
+        assert_eq(0, memcmp(ref_log->base_img, cd.base_img, cd.img_bytes));
+        assert_eq(ref_log->entry_count, cd.entry_count);
+        for (uint32_t ei = 0; ei < cd.entry_count; ei++) {
+            assert_eq(ref_log->entries[ei].seq, cd.entries[ei].seq);
+            assert_eq(ref_log->entries[ei].epoch, cd.entries[ei].epoch);
+            assert_eq(ref_log->entries[ei].kind, cd.entries[ei].kind);
+            assert_eq(ref_log->entries[ei].lba, cd.entries[ei].lba);
+            assert_eq(ref_log->entries[ei].count, cd.entries[ei].count);
+            assert_eq(ref_log->entries[ei].data_off, cd.entries[ei].data_off);
+        }
+        assert_eq(ref_log->arena_used, cd.arena_used);
+        if (cd.arena_used > 0) {
+            assert_eq(0, memcmp(ref_log->data_arena, cd.data_arena, cd.arena_used));
+        }
+    }
+
+    m4_script_t script;
+    assert_eq(1, m4_script_at(&cd, cut, script_id, &script));
+
+    uint8_t *raw_img = (uint8_t *)malloc(cd.img_bytes);
+    uint8_t *committed = (uint8_t *)malloc(cd.img_bytes);
+    uint8_t *prefix_buf = (uint8_t *)malloc(cd.img_bytes);
+    assert_true(raw_img != NULL && committed != NULL && prefix_buf != NULL);
+
+    assert_eq(0, crash_disk_replay(&cd, cut, NULL, 0, committed, cd.img_bytes));
+    assert_eq(0, crash_disk_replay(&cd, cut, script.spans, script.n,
+                                   raw_img, cd.img_bytes));
+
+    uint32_t committed_end = 0;
+    for (uint32_t i = 0; i < cut; i++) {
+        if (cd.entries[i].kind == CRASH_OP_FLUSH)
+            committed_end = i + 1u;
+    }
+
+    bool any_sel = false, any_unsel = false;
+    count_changed_selected(&cd, cut, script.spans, script.n, committed,
+                           &any_sel, &any_unsel);
+    if (any_sel && any_unsel)
+        m->partial_persist++;
+    if (cut > committed_end &&
+        !m4_image_is_prefix(&cd, cut, committed_end, raw_img, prefix_buf)) {
+        m->non_prefix++;
+    }
+
+    /* Independently derive expected state from committed epoch + selected spans */
+    bool expect_new_name = false;
+    uint8_t expect_sec0 = 0x00, expect_sec7 = 0x00;
+    uint32_t expect_grow_size = 512u;
+
+    if (!is_growth) {
+        uint64_t rdir_lba = (uint64_t)m->root_dir_blk * 8u + (m->old_name_off / 512u);
+        uint32_t rdir_in_sec = m->old_name_off % 512u;
+        uint8_t rsec[512];
+        if (!script_selected_lba(&cd, cut, script.spans, script.n, rdir_lba, rsec)) {
+            memcpy(rsec, committed + rdir_lba * 512u, 512u);
+        }
+        const ext2_dirent_t *de = (const ext2_dirent_t *)(rsec + rdir_in_sec);
+        expect_new_name = (memcmp(de->name, "new", 3u) == 0);
+
+        uint64_t s0_lba = (uint64_t)m->one_data_blk * 8u;
+        uint64_t s7_lba = (uint64_t)m->one_data_blk * 8u + 7u;
+        uint8_t secbuf[512];
+        if (!script_selected_lba(&cd, cut, script.spans, script.n, s0_lba, secbuf))
+            memcpy(secbuf, committed + s0_lba * 512u, 512u);
+        expect_sec0 = secbuf[0];
+        if (!script_selected_lba(&cd, cut, script.spans, script.n, s7_lba, secbuf))
+            memcpy(secbuf, committed + s7_lba * 512u, 512u);
+        expect_sec7 = secbuf[0];
+    } else {
+        if (point == UNPLUG_GROWTH_COMMITTED)
+            expect_grow_size = 1024u;
+        else
+            expect_grow_size = 512u;
+    }
+
+    crash_disk_stop_record(&cd);
+    uint32_t writes_before = cd.write_calls;
+    uint32_t flushes_before = cd.flush_calls;
+
+    assert_eq(0, block_device_unregister(dev));
+    assert_eq(-EIO, block_device_flush(dev));
+
+    bcache_test_stats_t after_unreg;
+    bcache_debug_stats(dev, &after_unreg);
+    assert_eq(0u, after_unreg.entries);
+    assert_eq(0u, after_unreg.dirty);
+    assert_eq(0u, after_unreg.busy);
+
+    assert_eq(0, vfs_umount("/mnt", MNT_FORCE));
+    uint8_t byte = 0;
+    assert_eq(-EIO, vfs_read(held, 0, 1, &byte));
+    assert_eq(-EIO, vfs_write(held, 0, 1, &byte));
+    assert_eq(-EIO, vfs_truncate(held, 0));
+    assert_eq(writes_before, cd.write_calls);
+    assert_eq(flushes_before, cd.flush_calls);
+
+    vfs_node_put(held);
+
+    /* Dual-check raw durable image BEFORE remounting */
+    assert_strict_image(raw_img, cd.img_bytes);
+    m->dual_checked++;
+    record_unique_image(m, raw_img, cd.img_bytes);
+
+    /* Remount on a fresh device with the SAME name ("m4disk") */
+    crash_disk_t remount_cd;
+    assert_eq(0, crash_disk_init(&remount_cd, M4_STRICT_BYTES / CRASH_DISK_SECTOR_SIZE));
+    memcpy(remount_cd.live_img, raw_img, cd.img_bytes);
+    block_device_t *new_dev = NULL;
+    assert_eq(0, crash_disk_register(&remount_cd, "m4disk", &new_dev));
+    assert_true(new_dev != NULL && new_dev != dev);
+
+    /* Old device must still refuse I/O without callbacks */
+    assert_eq(-EIO, block_device_flush(dev));
+    assert_eq(writes_before, cd.write_calls);
+    assert_eq(flushes_before, cd.flush_calls);
+
+    assert_eq(0, vfs_mount_fs("ext2", "/mnt", new_dev, NULL));
+    if (!is_growth)
+        verify_remount_dir_rename(m, raw_img, expect_sec0, expect_sec7, expect_new_name);
+    else
+        verify_remount_dir_growth(m, expect_grow_size);
+    m->remounted++;
+
+    assert_eq(0, vfs_umount("/mnt", 0));
+    assert_eq(0, block_device_unregister(new_dev));
+    crash_disk_destroy(&remount_cd);
+
+    free(prefix_buf);
+    free(committed);
+    free(raw_img);
+    free(script.spans);
+    crash_disk_destroy(&cd);
+
+    m->hits[point]++;
+    m->slices++;
+}
+
+static void run_unplug_case(enum unplug_point point, unsigned script_id)
+{
+    run_unplug_case_impl(&g_m4, point, script_id, NULL, NULL);
+}
+
+static void test_m4_mounted_unplug(void)
+{
+    const enum unplug_point pts[] = {
+        UNPLUG_DIRTY, UNPLUG_WRITE_EIO, UNPLUG_FLUSH_EIO,
+        UNPLUG_COMMITTED, UNPLUG_SECOND_DIRTY, UNPLUG_SECOND_FLUSH_EIO,
+    };
+    unplug_matrix_init(&g_m4, false);
+    for (size_t i = 0; i < sizeof(pts) / sizeof(pts[0]); i++) {
+        crash_disk_t ref_log;
+        memset(&ref_log, 0, sizeof(ref_log));
+        unsigned nscripts = 0;
+        run_unplug_case_impl(&g_m4, pts[i], 0u, &ref_log, &nscripts);
+        assert_true(nscripts >= 1u);
+        for (unsigned id = 1u; id < nscripts; id++) {
+            run_unplug_case_impl(&g_m4, pts[i], id, &ref_log, NULL);
+        }
+        crash_disk_destroy(&ref_log);
+        assert_true(g_m4.hits[pts[i]] > 0u);
+    }
+    printf("[m4-strict-rename] slices=%u dual=%u remount=%u unique=%zu non_prefix=%u partial=%u\n",
+           g_m4.slices, g_m4.dual_checked, g_m4.remounted,
+           g_m4.unique_count, g_m4.non_prefix, g_m4.partial_persist);
+    assert_eq(g_m4.slices, g_m4.dual_checked);
+    assert_eq(g_m4.slices, g_m4.remounted);
+    assert_true(g_m4.non_prefix > 0u);
+    assert_true(g_m4.partial_persist > 0u);
+    unplug_matrix_destroy(&g_m4);
+}
+
+static void test_m4_growth_unplug(void)
+{
+    const enum unplug_point pts[] = {
+        UNPLUG_GROWTH_EIO, UNPLUG_GROWTH_PENDING, UNPLUG_GROWTH_COMMITTED,
+    };
+    unplug_matrix_init(&g_m4, true);
+    for (size_t i = 0; i < sizeof(pts) / sizeof(pts[0]); i++) {
+        crash_disk_t ref_log;
+        memset(&ref_log, 0, sizeof(ref_log));
+        unsigned nscripts = 0;
+        run_unplug_case_impl(&g_m4, pts[i], 0u, &ref_log, &nscripts);
+        assert_true(nscripts >= 1u);
+        for (unsigned id = 1u; id < nscripts; id++) {
+            run_unplug_case_impl(&g_m4, pts[i], id, &ref_log, NULL);
+        }
+        crash_disk_destroy(&ref_log);
+        assert_true(g_m4.hits[pts[i]] > 0u);
+    }
+    printf("[m4-strict-growth] slices=%u dual=%u remount=%u unique=%zu non_prefix=%u partial=%u\n",
+           g_m4.slices, g_m4.dual_checked, g_m4.remounted,
+           g_m4.unique_count, g_m4.non_prefix, g_m4.partial_persist);
+    assert_eq(g_m4.slices, g_m4.dual_checked);
+    assert_eq(g_m4.slices, g_m4.remounted);
+    unplug_matrix_destroy(&g_m4);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_write_sync_remount_past_direct, NULL, test_ext2_bcache_write_sync_remount_past_direct, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_read_io_error_injection_and_recovery, NULL, test_ext2_bcache_read_io_error_injection_and_recovery, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_checker_clean_1g_and_2g_baseline, NULL, test_checker_clean_1g_and_2g_baseline, NULL);
@@ -2100,5 +2783,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_rename_lookup_error, NULL, test_rename_lookup_
 HOST_CASE(HOSTTEST_SUITE_ID, test_growth_barrier, NULL, test_growth_barrier, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_partial_write_publication, NULL, test_partial_write_publication, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_strict_ext2_fixture, NULL, test_strict_ext2_fixture, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_m4_mounted_unplug, NULL, test_m4_mounted_unplug, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_m4_growth_unplug, NULL, test_m4_growth_unplug, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

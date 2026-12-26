@@ -1270,11 +1270,11 @@
       "owner": "host",
       "component": "fs",
       "behavior": "ext2",
-      "trigger": "host fixture replays M1 prefix, M2 torn-sector, M3 epoch-reorder, and live -EIO faults across production VFS, ext2, blockdev, and bcache",
+      "trigger": "host fixture replays M1 prefix, M2 torn-sector, M3 epoch-reorder, M4 scripted replay, mounted surprise removal (dirty, write -EIO, flush -EIO, committed, second round, growth barrier), and live -EIO faults across production VFS, ext2, blockdev, and bcache",
       "assertions": [
-        "Tier-1 structural invariants hold across every crash image and VFS remount walk succeeds",
-        "Tier-2 exact bitmap, counter, and link-count accounting holds at clean checkpoints",
-        "Live -EIO write failure preserves bcache dirty state and recovers cleanly after flush"
+        "Tier-1 structural invariants hold across every M1/M2/M3/M4 crash image and VFS remount walk succeeds",
+        "Tier-2 exact bitmap, counter, and link-count accounting holds at clean checkpoints and dual EXT2_CHK_CLEAN + e2fsck -fn checks pass on every strict mounted-unplug raw image",
+        "Single-sector same-dir rename, in-block growth barrier, partial-write size publication, lookup error propagation, and same-name remount isolation hold without stale cache or post-unregister callbacks"
       ],
       "failure_modes": [
         "dangling directory entries or uninitialized blocks after power loss",
