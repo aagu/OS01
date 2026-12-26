@@ -60,6 +60,9 @@ typedef struct shell_app {
     gui_widget_t top_exit;
     gui_widget_t task_root;
     gui_widget_t content_root;
+    time_t last_clock_minute;
+    bool last_clock_24h;
+    bool has_clock_sample;
     shell_key_ctx_t top_key;
     shell_key_ctx_t task_key;
     shell_key_ctx_t content_key;
@@ -146,7 +149,10 @@ static bool content_window_open(shell_app_t *app, const char *title)
     bool built = shell_content_build(app->content.platform, app->content.input,
                                      shell, &root);
     if (!built) {
-        (void)shell_window_close(&app->content, WINDOW_CLOSE_TIMEOUT_MS);
+        int rc = shell_window_close(&app->content, WINDOW_CLOSE_TIMEOUT_MS);
+        if (rc != 0) {
+            app->failed = true;
+        }
         app->content_root = GUI_WIDGET_NONE;
         return false;
     }
@@ -498,8 +504,17 @@ int main(int argc, char **argv)
         }
         bool clock_24h = true;
         desktop_shell_get_settings(app.shell, NULL, NULL, &clock_24h);
-        (void)shell_topbar_refresh(app.topbar.platform, app.top_clock, wall_now(),
-                                   clock_24h);
+        time_t now = wall_now();
+        time_t minute = now / 60;
+        if (!app.has_clock_sample || minute != app.last_clock_minute ||
+            clock_24h != app.last_clock_24h) {
+            if (shell_topbar_refresh(app.topbar.platform, app.top_clock, now,
+                                     clock_24h)) {
+                app.last_clock_minute = minute;
+                app.last_clock_24h = clock_24h;
+                app.has_clock_sample = true;
+            }
+        }
         if (desktop_shell_state(app.shell) == DESKTOP_STATE_APP && app.content.platform) {
             desktop_app_refresh(app.shell);
         }

@@ -323,15 +323,6 @@ typedef struct {
  */
 int desktop_shell_probe_get_state(desktop_shell_t *shell, desktop_probe_state_t *out);
 
-/**
- * @brief 外部窗口化终端启动回调（窗口模式下替代内置命令台）
- */
-typedef bool (*desktop_terminal_launcher_fn)(void *userdata);
-
-void desktop_shell_set_terminal_launcher(desktop_shell_t *shell,
-                                         desktop_terminal_launcher_fn fn,
-                                         void *userdata);
-
 #ifdef __cplusplus
 }
 #endif
