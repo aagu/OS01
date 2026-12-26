@@ -200,7 +200,7 @@ make PROFILE=x86_64-clang print-run-paths
 | `test-gui` / `test-monitor` / `test-driver` / `test-suite` | 对应测试载荷（声明 `allow_test_payload` 或测试根包） | 仅测试场景使用 |
 
 - `IMAGE_SET=<name>` 显式选择集合。未显式设置时，`test-qemu` 套件自动映射：`gfx`/`gui`/`resolution`/`gui-desktop`/`terminal-wm`/`wm` → `test-gui`，`monitor` → `test-monitor`，`driver-model` → `test-driver`，`dynamic-smp-product`（以及 aarch64 `test-aarch64 MODE=user-runtime USER_RUNTIME_CASE=fp|map-shared|dynamic-smp-product`）→ `test-suite`；其余目标使用默认 `base`。显式 `IMAGE_SET` 始终优先于映射。
-- 每个集合选择 `config/inittab.<set>` 作为模板；v2 制镜器只读取其头部注释，实际 `/etc/inittab` 由选中包的 `startup` 声明生成（`base` 在 aarch64 保留 `fand` 板级服务）。
+- 所有集合共用 `INITTAB_FILE`（x86_64 为 `config/inittab`，aarch64 为 `config/inittab.aarch64`）作为模板；v2 制镜器只读取其头部注释，实际 `/etc/inittab` 由选中包的 `startup` 声明生成（`base` 在 aarch64 保留 `fand` 板级服务）。
 - 项目根 `disk.img` 仅默认 profile 且默认集合拥有实体兼容副本；显式构建非默认集合时，`disk.img` 是只构建该集合 `disk.img` 的 phony 别名，不会覆盖默认集合并发产物。
 - 清单或包内容变化会使旧 staging 树失效并被拒绝复用；不同集合不共享可写测试盘。
 - 预算门禁：`make PROFILE=x86_64-clang IMAGE_SET=base check-image-budget` 读取 `config/image-budget.json`，检查 `base` 的已用块、已用字节、文件数、inode 与最大事务预留量不超过上限且相对 `compat` 有下降，并确认剩余空间足以完成最大包事务；CI 对 x86_64 与 aarch64 均执行此门禁。

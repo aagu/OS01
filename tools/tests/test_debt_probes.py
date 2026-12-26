@@ -52,27 +52,26 @@ def _parse_tsv(stdout: str, expected_tag: str) -> list[str]:
 
 class DebtProbeMakeIntegrationTests(unittest.TestCase):
     def test_image_inputs_base_and_selftest_and_fallback(self) -> None:
-        # x86_64 base set uses config/inittab.base
+        # x86_64 base set resolves to config/inittab
         proc = _query_make("print-debt-image-inputs", profile="x86_64-clang", extra_args=["IMAGE_SET=base"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         vals = _parse_tsv(proc.stdout, "inittab")
         self.assertEqual(len(vals), 1)
-        self.assertTrue(vals[0].endswith("config/inittab.base"), vals)
+        self.assertTrue(vals[0].endswith("config/inittab"), vals)
 
-        # aarch64 base set uses config/inittab.base
+        # aarch64 base set resolves to config/inittab.aarch64
         proc = _query_make("print-debt-image-inputs", profile="aarch64-clang", extra_args=["IMAGE_SET=base"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         vals = _parse_tsv(proc.stdout, "inittab")
         self.assertEqual(len(vals), 1)
-        self.assertTrue(vals[0].endswith("config/inittab.base"), vals)
+        self.assertTrue(vals[0].endswith("config/inittab.aarch64"), vals)
 
-        # Fallback when IMAGE_SET has no dedicated config/inittab.<set> template
+        # Unknown IMAGE_SET still resolves INITTAB_FILE when the set prereq succeeds
         proc = _query_make(
             "print-debt-image-inputs",
             profile="x86_64-clang",
             extra_args=["IMAGE_SET=__no_such_set__"],
         )
-        # Either fails cleanly on missing set prereq or falls back to INITTAB_FILE
         if proc.returncode == 0:
             vals = _parse_tsv(proc.stdout, "inittab")
             self.assertEqual(len(vals), 1)

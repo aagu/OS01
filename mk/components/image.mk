@@ -173,16 +173,11 @@ doom-notice: $(DOOM_NOTICE_STAMP)
 PKG_COMPOSE_ACTIVE := $(if $(filter x86_64-clang aarch64-clang,$(PROFILE)),$(if $(strip $(IMAGE_VARIANT)$(USER_VARIANT)),,1))
 
 # The v2 compositor only consumes the leading comment header of the
-# template and generates /etc/inittab from the selected packages' startup
-# declarations, so each set has its own template under config/. Legacy
-# variants keep the existing INITTAB_FILE.
-IMAGE_SET_INITTAB_FILE := $(OS01_ROOT)/config/inittab.$(IMAGE_SET)
-ifeq ($(wildcard $(IMAGE_SET_INITTAB_FILE)),)
-IMAGE_SET_INITTAB_FILE := $(INITTAB_FILE)
-endif
-IMAGE_COMPOSE_INITTAB_FILE := $(if $(PKG_COMPOSE_ACTIVE),$(IMAGE_SET_INITTAB_FILE),$(INITTAB_FILE))
+# INITTAB_FILE template and generates /etc/inittab from the selected
+# packages' startup declarations. Legacy variants also use INITTAB_FILE.
+IMAGE_COMPOSE_INITTAB_FILE := $(INITTAB_FILE)
 AARCH64_SELFTEST_INITTAB := $(OS01_ROOT)/config/inittab
-DEBT_IMAGE_INITTAB_INPUT := $(if $(filter 1,$(PKG_COMPOSE_ACTIVE)),$(IMAGE_COMPOSE_INITTAB_FILE),$(if $(filter selftest,$(if $(AARCH64_PLATFORM),$(IMAGE_VARIANT))),$(AARCH64_SELFTEST_INITTAB),$(INITTAB_FILE)))
+DEBT_IMAGE_INITTAB_INPUT := $(if $(filter selftest,$(if $(AARCH64_PLATFORM),$(IMAGE_VARIANT))),$(AARCH64_SELFTEST_INITTAB),$(INITTAB_FILE))
 
 .PHONY: print-debt-image-inputs
 print-debt-image-inputs:

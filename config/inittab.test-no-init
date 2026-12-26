@@ -1,5 +1,0 @@
-# OS01 /etc/inittab
-# Format: id:action:process
-# Actions: sysinit, wait, once, respawn, askfirst
-
-# No-init test image: no startup entries.

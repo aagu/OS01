@@ -1,7 +1,0 @@
-# OS01 /etc/inittab
-# Format: id:action:process
-# Actions: sysinit, wait, once, respawn, askfirst
-
-# Base image: tty runs busybox ash directly; aarch64 also appends
-# fand:once:/bin/fand from the fand package startup declaration.
-tty1:respawn:/bin/busybox ash

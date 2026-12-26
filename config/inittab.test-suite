@@ -1,6 +1,0 @@
-# OS01 /etc/inittab
-# Format: id:action:process
-# Actions: sysinit, wait, once, respawn, askfirst
-
-# Test-suite image (base + tests); tty runs busybox ash.
-tty1:respawn:/bin/busybox ash
