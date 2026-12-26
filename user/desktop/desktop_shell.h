@@ -195,6 +195,13 @@ void desktop_shell_request_setting(desktop_shell_t *shell, desktop_setting_t set
  */
 int desktop_shell_apply_pending(desktop_shell_t *shell);
 
+/* Windowed shell controller: consume pending intents/settings without building
+ * legacy full-screen surfaces. */
+int desktop_shell_apply_pending_windowed(desktop_shell_t *shell,
+                                         bool *out_state_changed,
+                                         bool *out_clock_changed,
+                                         bool *out_density_changed);
+
 /**
  * @brief 投递一次文件导航意图（只复制意图）
  *

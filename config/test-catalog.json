@@ -7494,7 +7494,8 @@
         "test_nav_long_path_and_open_failure_leave_view",
         "test_nav_build_failure_exits_cleanly",
         "test_status_bar_exit_button_and_ctrl_q",
-        "test_desktop_module_builders"
+        "test_desktop_module_builders",
+        "test_windowed_state_table_and_cli"
       ],
       "source": "hosttests/cases/test_desktop_suite.c",
       "subject": "desktop-suite",
