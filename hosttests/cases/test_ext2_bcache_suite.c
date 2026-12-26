@@ -1145,6 +1145,166 @@ static void test_ext2_mutation_io_error_propagates(void)
     s_fail_chain_writes = false;
 }
 
+/* ==== Section 3: OSREF-3 M4 scripted replay and device fault tests ==== */
+
+static void test_m4_replay(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 8u));
+    block_device_t dev;
+    memset(&dev, 0, sizeof(dev));
+    dev.private_data = &cd;
+    const struct block_device_ops *ops = crash_disk_ops();
+
+    uint8_t s1[512], s23[1024], s4[512];
+    memset(s1, 0, sizeof(s1));
+    memset(s23, 0, sizeof(s23));
+    memset(s4, 0, sizeof(s4));
+    s1[0] = 1;
+    s23[0] = 2;
+    s23[512] = 3;
+    s4[0] = 4;
+
+    crash_disk_begin_record(&cd);
+    assert_eq(0, ops->write(&dev, 0, 1, s1));   /* seq 0: LBA 0 = 1 */
+    assert_eq(0, ops->flush(&dev));             /* seq 1: flush -> epoch 1 */
+    assert_eq(0, ops->write(&dev, 1, 2, s23));  /* seq 2: LBA 1..2 = 2, 3 */
+    assert_eq(0, ops->write(&dev, 1, 1, s4));   /* seq 3: LBA 1 = 4 */
+
+    uint8_t *out = (uint8_t *)malloc(cd.img_bytes);
+    uint8_t *out2 = (uint8_t *)malloc(cd.img_bytes);
+    uint8_t *live_snap = (uint8_t *)malloc(cd.img_bytes);
+    assert_true(out != NULL && out2 != NULL && live_snap != NULL);
+    memcpy(live_snap, cd.live_img, cd.img_bytes);
+
+    const crash_span_t order[] = {{2, 1, 1}, {2, 0, 1}, {3, 0, 1}};
+    assert_eq(0, crash_disk_replay(&cd, 4, order, 3, out, cd.img_bytes));
+    assert_eq(1, out[0]);
+    assert_eq(4, out[512]);
+    assert_eq(3, out[1024]);
+
+    /* Deterministic: replay twice yields byte-identical output; live unchanged */
+    assert_eq(0, crash_disk_replay(&cd, 4, order, 3, out2, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(0, memcmp(live_snap, cd.live_img, cd.img_bytes));
+
+    const crash_span_t stress[] = {{3, 0, 1}, {2, 0, 1}};
+    assert_eq(0, crash_disk_replay(&cd, 4, stress, 2, out, cd.img_bytes));
+    assert_eq(2, out[512]);
+    assert_eq(0, out[1024]);
+
+    /* Valid cuts 0, 2, 3, 4 with empty script */
+    assert_eq(0, crash_disk_replay(&cd, 0, NULL, 0, out, cd.img_bytes));
+    assert_eq(0, out[0]);
+    assert_eq(0, out[512]);
+    assert_eq(0, out[1024]);
+
+    assert_eq(0, crash_disk_replay(&cd, 2, NULL, 0, out, cd.img_bytes));
+    assert_eq(1, out[0]);
+    assert_eq(0, out[512]);
+    assert_eq(0, out[1024]);
+
+    assert_eq(0, crash_disk_replay(&cd, 3, NULL, 0, out, cd.img_bytes));
+    assert_eq(1, out[0]);
+    assert_eq(0, out[512]);
+    assert_eq(0, out[1024]);
+
+    assert_eq(0, crash_disk_replay(&cd, 4, NULL, 0, out, cd.img_bytes));
+    assert_eq(1, out[0]);
+    assert_eq(0, out[512]);
+    assert_eq(0, out[1024]);
+
+    /* Invalid inputs must return -EINVAL and leave sentinel untouched */
+    memset(out, 0xA5, cd.img_bytes);
+    memset(out2, 0xA5, cd.img_bytes);
+
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 5, NULL, 0, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+
+    const crash_span_t bad_seq0[] = {{0, 0, 1}};
+    const crash_span_t bad_seq1[] = {{1, 0, 1}};
+    const crash_span_t bad_seq4[] = {{4, 0, 1}};
+    const crash_span_t bad_future[] = {{3, 0, 1}};
+    const crash_span_t bad_dup[] = {{2, 0, 1}, {2, 0, 1}};
+    const crash_span_t bad_zero[] = {{2, 0, 0}};
+    const crash_span_t bad_first[] = {{2, UINT32_MAX, 1}};
+    const crash_span_t bad_count[] = {{2, 0, UINT32_MAX}};
+
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, bad_seq0, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, bad_seq1, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, bad_seq4, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 3, bad_future, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, bad_dup, 2, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, bad_zero, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, bad_first, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, bad_count, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, NULL, 0, out, cd.img_bytes - 1u));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(NULL, 0, NULL, 0, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 0, NULL, 0, NULL, cd.img_bytes));
+    assert_eq(-EINVAL, crash_disk_replay(&cd, 4, NULL, 1, out, cd.img_bytes));
+    assert_eq(0, memcmp(out, out2, cd.img_bytes));
+
+    /* Append a successful flush: empty script must return committed 1, 4, 3 */
+    assert_eq(0, ops->flush(&dev));
+    assert_eq(0, crash_disk_replay(&cd, 5, NULL, 0, out, cd.img_bytes));
+    assert_eq(1, out[0]);
+    assert_eq(4, out[512]);
+    assert_eq(3, out[1024]);
+
+    free(out);
+    free(out2);
+    free(live_snap);
+    crash_disk_destroy(&cd);
+}
+
+static void test_m4_failed_io(void)
+{
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, 8u));
+    block_device_t dev;
+    memset(&dev, 0, sizeof(dev));
+    dev.private_data = &cd;
+    const struct block_device_ops *ops = crash_disk_ops();
+
+    uint8_t sec[512];
+    memset(sec, 0x42, sizeof(sec));
+
+    crash_disk_begin_record(&cd);
+    crash_disk_arm_eio(&cd, 1u);
+    assert_eq(0, ops->write(&dev, 0, 1, sec));
+    assert_eq(-EIO, ops->write(&dev, 1, 1, sec));
+    assert_eq(-EIO, ops->write(&dev, 2, 1, sec));
+    assert_eq(2u, cd.eio_hits);
+    assert_eq(3u, cd.write_calls);
+    assert_eq(1u, cd.entry_count);
+
+    crash_disk_arm_flush_eio(&cd, true);
+    assert_eq(-EIO, ops->flush(&dev));
+    assert_eq(1u, cd.flush_calls);
+    assert_eq(1u, cd.flush_eio_hits);
+    assert_eq(0u, cd.epoch);
+    assert_eq(1u, cd.entry_count);
+
+    crash_disk_arm_flush_eio(&cd, false);
+    assert_eq(0, ops->flush(&dev));
+    assert_eq(2u, cd.flush_calls);
+    assert_eq(1u, cd.flush_eio_hits);
+    assert_eq(1u, cd.epoch);
+    assert_eq(2u, cd.entry_count);
+
+    crash_disk_destroy(&cd);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_write_sync_remount_past_direct, NULL, test_ext2_bcache_write_sync_remount_past_direct, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_read_io_error_injection_and_recovery, NULL, test_ext2_bcache_read_io_error_injection_and_recovery, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_checker_clean_1g_and_2g_baseline, NULL, test_checker_clean_1g_and_2g_baseline, NULL);
@@ -1161,5 +1321,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_crash_mixed_workload_and_remount, NULL, test_c
 HOST_CASE(HOSTTEST_SUITE_ID, test_crash_live_eio_preserves_dirty_and_recovers, NULL, test_crash_live_eio_preserves_dirty_and_recovers, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_readonly_medium_mount_and_erofs, NULL, test_ext2_readonly_medium_mount_and_erofs, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_mutation_io_error_propagates, NULL, test_ext2_mutation_io_error_propagates, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_m4_replay, NULL, test_m4_replay, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_m4_failed_io, NULL, test_m4_failed_io, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

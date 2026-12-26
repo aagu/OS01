@@ -65,9 +65,21 @@ typedef struct {
     uint32_t           eio_countdown;
     uint32_t           eio_hits;
 
+    /* Live -EIO injection on flush + actual backend callback counters */
+    bool               flush_eio_armed;
+    uint32_t           write_calls;
+    uint32_t           flush_calls;
+    uint32_t           flush_eio_hits;
+
     /* M3 sampling count per epoch (default 16 if 0). */
     uint32_t           m3_samples_per_epoch;
 } crash_disk_t;
+
+typedef struct {
+    uint32_t seq;
+    uint32_t first;
+    uint32_t count;
+} crash_span_t;
 
 typedef struct {
     uint32_t    model;       /* CRASH_MODEL_M1_PREFIX / M2 / M3 */
@@ -91,6 +103,11 @@ void crash_disk_stop_record(crash_disk_t *cd);
 
 void crash_disk_arm_eio(crash_disk_t *cd, uint32_t after_writes);
 void crash_disk_disarm_eio(crash_disk_t *cd);
+void crash_disk_arm_flush_eio(crash_disk_t *cd, bool armed);
+
+int crash_disk_replay(const crash_disk_t *cd, uint32_t cut,
+                      const crash_span_t *spans, size_t n,
+                      uint8_t *out, size_t out_bytes);
 
 const struct block_device_ops *crash_disk_ops(void);
 int crash_disk_register(crash_disk_t *cd, const char *name, block_device_t **out_dev);
