@@ -620,3 +620,16 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make PROFILE=aarch64-clang test-aarch64-terminal-wm PACKAGES_DIR=<os01-packages>
   ```
   追加 `KERNEL_LOCKDEP=1 IMAGE_SUBDIR=testd-lockdep` 可运行对应 lockdep 变体。
+
+### 5. 声明式 `.ipc` IDL（`libwm/proto/wm.ipc`）
+
+- `wm_proto` v1/v2 全部 28 条消息（16 条客户端请求 + 12 条服务端事件）以 `libwm/proto/wm.ipc` 为单一事实源（SSOT），由协议无关编译器 `scripts/gen_ipc.py`（仅依赖 Python 3 标准库）生成并提交入仓：
+  - 头文件拆分：`libwm/include/wm/wm_proto_{wire,client,server}_gen.h`（`wm_proto.h` 保持对外兼容入口）。
+  - 实现与库隔离：`libwm/src/wm_proto_{common,client}_gen.c` 编入 `libwm.a`/`libwm.so`；`libwm/server/wm_proto_server_gen.c` 编入独立静态库 `libwm_server.a`，确保客户端库零服务端分发符号。
+- 三个消费端（`libwm`、`user/wm`、`tools/wm-viewer`）均已迁移至生成的 `wm_proto_dispatch_req()` / `wm_proto_dispatch_evt()` 回调表分发，统一错误码策略（未知 opcode、握手阶段、传输/版本/能力门禁、ancillary fd 违规、`object_id` 作用域错误返回 `WM_ERR_PROTOCOL`；已知消息长度/字段/保留位/NUL 终止/越界返回 `WM_ERR_INVALID_ARG`）。
+- 一致性与符号隔离门禁：
+  ```bash
+  make check-wm-proto
+  make PROFILE=x86_64-clang test-wm-proto-idl
+  make PROFILE=aarch64-clang test-wm-proto-idl
+  ```

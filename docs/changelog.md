@@ -5,6 +5,11 @@
 
 ## 2026-12-26
 
+- feat(wm): **`OSREF-2` ① 声明式 `.ipc` IDL 与 `wm_proto` 三端统一重构**：
+  - 新增协议无关编译器 `scripts/gen_ipc.py`（Python 3 stdlib）与 `libwm/proto/wm.ipc`（28 条 v1/v2 消息 SSOT），物理拆分生成 `wm_proto_{wire,client,server}_gen.h` 与 `wm_proto_{common,client,server}_gen.c`，并引入 `libwm_server.a` 实现客户端/服务端符号隔离。
+  - 将 `libwm`（`wm_client.c`/`wm_surface.c`）、`user/wm`（统一 AF_UNIX/TCP 帧循环与 `wm_proto_dispatch_req` 16 项回调）及 `tools/wm-viewer`（`wm_viewer_core.c`）全部迁移至生成的编解码器与回调表分发器，统一 `WM_ERR_PROTOCOL` / `WM_ERR_INVALID_ARG` 校验口径。
+  - 新增 `test_wm_idl_*` / `test_wm_client_idl_dispatch` / `test_wm_server_stray_fd_and_unified_errors` 与 `wm-viewer` IDL 对齐断言，以及 `check-wm-proto` / `test-wm-proto-idl` 静态门禁；同步更新 `docs/gui/gui.md` 与 `docs/roadmap.md`（OSREF-2 ① 标记完成）。
+
 - feat(tools): **`wm-viewer` 窗口外观统一为自绘直角装饰**：
   - SDL2 前端统一使用 `SDL_WINDOW_BORDERLESS`，新增 `wm_viewer_chrome.{c,h}` 复用 `user/wm` SSD 几何（24px 标题栏、2px 边框、关闭按钮、12px 右下角缩放握柄），对装饰 surface 绘制四角一致的直角边框与标题栏；标题栏文字与关闭按钮使用 FreeType LCD 次像素抗锯齿字形（9×14 RGB 覆盖度，按通道混合到标题栏纹理）；无装饰 surface 保持纯内容窗口。
   - 标题栏支持拖动移动窗口、关闭按钮复用 `wm_viewer_send_close`、`RESIZABLE` 握柄缩放并换算 content 尺寸后发送 `configure`；鼠标坐标扣除装饰偏移，标题/焦点变化刷新 chrome；headless PPM 导出与 `wm_proto`/guest 不变。Linux 同时存在 `DISPLAY`/`WAYLAND_DISPLAY` 且未显式设置 `SDL_VIDEODRIVER` 时优先 X11/XWayland，以支持无边框窗口拖动。
