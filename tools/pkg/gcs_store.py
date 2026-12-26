@@ -366,6 +366,29 @@ def _hydrate_public_snapshot(
         _write_local(dest_store / index_name, index_bytes)
         try:
             _meta, records = v2.parse_index_v2(index_bytes)
+        except v2.FormatError:
+            # Transition guard: skip legacy published rows whose version string
+            # predates strict MAJOR.MINOR.PATCH[-rcN] validation (e.g. 2026-12-03).
+            filtered: list[bytes] = []
+            skipped = 0
+            for raw in index_bytes.splitlines():
+                if not raw or raw.startswith(b"#"):
+                    filtered.append(raw)
+                    continue
+                cols = raw.decode("utf-8").split("\t")
+                if len(cols) == len(v2.INDEX_COLUMNS):
+                    try:
+                        v2.validate_version(cols[1])
+                    except v2.FormatError:
+                        skipped += 1
+                        continue
+                filtered.append(raw)
+            if skipped == 0:
+                raise GcsStoreError(f"{index_name}: invalid INDEX.v2")
+            try:
+                _meta, records = v2.parse_index_v2(b"\n".join(filtered) + b"\n")
+            except v2.V2Error as exc:
+                raise GcsStoreError(f"{index_name}: invalid INDEX.v2: {exc}") from exc
         except v2.V2Error as exc:
             raise GcsStoreError(f"{index_name}: invalid INDEX.v2: {exc}") from exc
         packages_by_target[profile] = sorted(rec["name"] for rec in records)
