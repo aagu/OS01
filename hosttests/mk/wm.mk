@@ -61,9 +61,13 @@ $(WM_HOST_DIR)/wm_viewer_core.o: $(TESTS_DIR)/tools/wm-viewer/wm_viewer_core.c $
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_VIEWER_CFLAGS) -c $< -o $@
 
+$(WM_HOST_DIR)/wm_viewer_chrome.o: $(TESTS_DIR)/tools/wm-viewer/wm_viewer_chrome.c $(TESTS_DIR)/tools/wm-viewer/wm_viewer_chrome.h
+	@mkdir -p $(WM_HOST_DIR)
+	$(HOST_CC) $(WM_VIEWER_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/test_wm_tcp.o: $(TEST_CASES)/test_wm_tcp.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(WM_COMP_CFLAGS) -I$(TESTS_DIR)/tools/wm-viewer -idirafter $(TEST_INC) -c $< -o $@
 
-$(TEST_BLD)/test_wm_tcp.elf: $(TEST_BLD)/test_wm_tcp.o $(WM_HOST_DIR)/wm_viewer_core.o $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS)
+$(TEST_BLD)/test_wm_tcp.elf: $(TEST_BLD)/test_wm_tcp.o $(WM_HOST_DIR)/wm_viewer_core.o $(WM_HOST_DIR)/wm_viewer_chrome.o $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS)
 	$(HOST_CC) -o $@ $^ -lrt -lpthread
