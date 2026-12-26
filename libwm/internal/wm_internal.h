@@ -7,13 +7,13 @@
 
 #include <wm/wm.h>
 
-#define WM_MAX_SURFACES        32u
-#define WM_BUFFER_SLOTS        2u
-#define WM_RX_BUF_CAP          16384u
-#define WM_TX_BUF_CAP          16384u
-#define WM_V2_TX_BUF_CAP       (128u * 1024u)
+#define WM_MAX_SURFACES         32u
+#define WM_BUFFER_SLOTS         2u
+#define WM_RX_BUF_CAP           16384u
+#define WM_TX_BUF_CAP           16384u
+#define WM_V2_TX_BUF_CAP        (128u * 1024u)
 #define WM_HANDSHAKE_TIMEOUT_MS 5000
-#define WM_SHM_CREATE_RETRIES  8u
+#define WM_SHM_CREATE_RETRIES   8u
 
 typedef enum wm_transport_kind {
     WM_TRANSPORT_UNIX = 0u,
@@ -51,6 +51,7 @@ struct wm_surface {
 struct wm_client {
     int fd;
     wm_transport_kind_t transport;
+    wm_proto_channel_ctx_t chan;
     bool connected;
     bool disconnect_notified;
     wm_callbacks_t callbacks;
@@ -74,26 +75,20 @@ struct wm_client {
     size_t tx_len;
 
     uint8_t *v2_tile_raw;
+    uint8_t *v2_tile_comp;
     uint8_t *v2_tile_pkt;
+    size_t v2_tile_pkt_cap;
 };
 
 /* Internal helpers shared between wm_client.c and wm_surface.c */
-int wm_client_send_msg(wm_client_t *client,
-                       uint16_t type,
-                       uint32_t object_id,
-                       const void *payload,
-                       uint32_t payload_len);
-int wm_client_send_msg_v2(wm_client_t *client,
-                          uint16_t type,
-                          uint32_t object_id,
-                          const void *payload,
-                          uint32_t payload_len);
-int wm_client_send_msg_fd(wm_client_t *client,
-                          uint16_t type,
-                          uint32_t object_id,
-                          const void *payload,
-                          uint32_t payload_len,
-                          int fd);
+int wm_client_queue_frame(wm_client_t *client,
+                          const uint8_t *frame,
+                          size_t frame_len,
+                          bool blocking_drain);
+int wm_client_send_frame_fd(wm_client_t *client,
+                            const uint8_t *frame,
+                            size_t frame_len,
+                            int fd);
 void wm_client_mark_disconnected(wm_client_t *client, int err);
 int wm_client_register_surface(wm_client_t *client, wm_surface_t *surface);
 void wm_client_unregister_surface(wm_client_t *client, wm_surface_t *surface);

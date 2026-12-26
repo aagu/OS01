@@ -13184,7 +13184,8 @@
         "test_wm_server_clipboard_ipc",
         "test_wm_idl_roundtrip_all",
         "test_wm_idl_decode_bounds",
-        "test_wm_idl_dispatch_gates"
+        "test_wm_idl_dispatch_gates",
+        "test_wm_client_idl_dispatch"
       ],
       "source": "hosttests/cases/test_wm_suite.c",
       "subject": "wm-suite",

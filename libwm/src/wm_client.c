@@ -266,17 +266,14 @@ int wm_client_flush(wm_client_t *client) {
     return 0;
 }
 
-int wm_client_send_msg(wm_client_t *client,
-                       uint16_t type,
-                       uint32_t object_id,
-                       const void *payload,
-                       uint32_t payload_len) {
+int wm_client_queue_frame(wm_client_t *client,
+                          const uint8_t *frame,
+                          size_t frame_len,
+                          bool blocking_drain) {
     uint8_t *tx_buf;
     size_t tx_cap;
-    size_t need;
-    size_t encoded_len = 0;
 
-    if (!client) {
+    if (!client || !frame || frame_len == 0u) {
         errno = EINVAL;
         return -1;
     }
@@ -284,15 +281,37 @@ int wm_client_send_msg(wm_client_t *client,
         errno = EPIPE;
         return -1;
     }
-    if (payload_len > WM_MAX_PAYLOAD_BYTES) {
+
+    tx_buf = wm_client_tx_ptr(client);
+    tx_cap = wm_client_tx_cap(client);
+    if (frame_len > tx_cap) {
         errno = EMSGSIZE;
         return -1;
     }
 
-    tx_buf = wm_client_tx_ptr(client);
-    tx_cap = wm_client_tx_cap(client);
-    need = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
-    if (client->tx_len - client->tx_off + need > tx_cap) {
+    if (blocking_drain) {
+        while (client->tx_len - client->tx_off + frame_len > tx_cap) {
+            if (wm_client_flush(client) < 0) {
+                return -1;
+            }
+            if (client->tx_len - client->tx_off + frame_len > tx_cap) {
+                int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
+                if (rev <= 0) {
+                    if (rev < 0) {
+                        return -1;
+                    }
+                    wm_client_mark_disconnected(client, ETIMEDOUT);
+                    errno = ETIMEDOUT;
+                    return -1;
+                }
+                if (rev & (POLLERR | POLLHUP | POLLNVAL)) {
+                    wm_client_mark_disconnected(client, EPIPE);
+                    errno = EPIPE;
+                    return -1;
+                }
+            }
+        }
+    } else if (client->tx_len - client->tx_off + frame_len > tx_cap) {
         if (wm_client_flush(client) < 0) {
             return -1;
         }
@@ -307,19 +326,13 @@ int wm_client_send_msg(wm_client_t *client,
         client->tx_len = pending;
     }
 
-    if (tx_cap - client->tx_len < need) {
+    if (tx_cap - client->tx_len < frame_len) {
         errno = EAGAIN;
         return -1;
     }
 
-    if (wm_proto_encode_frame(tx_buf + client->tx_len,
-                              tx_cap - client->tx_len,
-                              type, object_id, payload, payload_len,
-                              &encoded_len) != 0) {
-        errno = EINVAL;
-        return -1;
-    }
-    client->tx_len += encoded_len;
+    memcpy(tx_buf + client->tx_len, frame, frame_len);
+    client->tx_len += frame_len;
 
     if (wm_client_flush(client) < 0) {
         return -1;
@@ -327,105 +340,19 @@ int wm_client_send_msg(wm_client_t *client,
     return 0;
 }
 
-int wm_client_send_msg_v2(wm_client_t *client,
-                          uint16_t type,
-                          uint32_t object_id,
-                          const void *payload,
-                          uint32_t payload_len) {
+int wm_client_send_frame_fd(wm_client_t *client,
+                            const uint8_t *frame,
+                            size_t frame_len,
+                            int fd) {
     uint8_t *tx_buf;
     size_t tx_cap;
-    size_t need;
-    size_t encoded_len = 0;
 
-    if (!client) {
+    if (!client || !frame || frame_len == 0u || fd < 0) {
         errno = EINVAL;
         return -1;
     }
     if (!client->connected || client->fd < 0) {
         errno = EPIPE;
-        return -1;
-    }
-    if (payload_len > WM_V2_MAX_PAYLOAD_BYTES) {
-        errno = EMSGSIZE;
-        return -1;
-    }
-
-    tx_buf = wm_client_tx_ptr(client);
-    tx_cap = wm_client_tx_cap(client);
-    need = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
-    if (need > tx_cap) {
-        errno = EMSGSIZE;
-        return -1;
-    }
-
-    while (client->tx_len - client->tx_off + need > tx_cap) {
-        if (wm_client_flush(client) < 0) {
-            return -1;
-        }
-        if (client->tx_len - client->tx_off + need > tx_cap) {
-            int rev = wm_poll_once(client->fd, POLLOUT, WM_HANDSHAKE_TIMEOUT_MS);
-            if (rev <= 0) {
-                if (rev < 0) {
-                    return -1;
-                }
-                wm_client_mark_disconnected(client, ETIMEDOUT);
-                errno = ETIMEDOUT;
-                return -1;
-            }
-            if (rev & (POLLERR | POLLHUP | POLLNVAL)) {
-                wm_client_mark_disconnected(client, EPIPE);
-                errno = EPIPE;
-                return -1;
-            }
-        }
-    }
-
-    if (client->tx_off > 0u) {
-        size_t pending = client->tx_len - client->tx_off;
-        if (pending > 0u) {
-            memmove(tx_buf, tx_buf + client->tx_off, pending);
-        }
-        client->tx_off = 0;
-        client->tx_len = pending;
-    }
-
-    if (wm_proto_encode_frame_ex(tx_buf + client->tx_len,
-                                 tx_cap - client->tx_len,
-                                 WM_PROTO_VERSION_V2, type, object_id,
-                                 payload, payload_len,
-                                 &encoded_len) != 0) {
-        errno = EINVAL;
-        return -1;
-    }
-    client->tx_len += encoded_len;
-
-    if (wm_client_flush(client) < 0) {
-        return -1;
-    }
-    return 0;
-}
-
-int wm_client_send_msg_fd(wm_client_t *client,
-                          uint16_t type,
-                          uint32_t object_id,
-                          const void *payload,
-                          uint32_t payload_len,
-                          int fd) {
-    uint8_t frame[sizeof(wm_msg_hdr_t) + WM_MAX_PAYLOAD_BYTES];
-    size_t encoded_len = 0;
-    uint8_t *tx_buf;
-    size_t tx_cap;
-
-    if (!client || fd < 0) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (!client->connected || client->fd < 0) {
-        errno = EPIPE;
-        return -1;
-    }
-    if (payload_len > WM_MAX_PAYLOAD_BYTES) {
-        errno = EMSGSIZE;
         return -1;
     }
 
@@ -447,16 +374,9 @@ int wm_client_send_msg_fd(wm_client_t *client,
         }
     }
 
-    if (wm_proto_encode_frame(frame, sizeof(frame),
-                              type, object_id, payload, payload_len,
-                              &encoded_len) != 0) {
-        errno = EINVAL;
-        return -1;
-    }
-
     struct iovec iov;
-    iov.iov_base = frame;
-    iov.iov_len = encoded_len;
+    iov.iov_base = (void *)(uintptr_t)frame;
+    iov.iov_len = frame_len;
 
     union {
         char buf[CMSG_SPACE(sizeof(int))];
@@ -506,8 +426,8 @@ int wm_client_send_msg_fd(wm_client_t *client,
 
     tx_buf = wm_client_tx_ptr(client);
     tx_cap = wm_client_tx_cap(client);
-    if ((size_t)n < encoded_len) {
-        size_t rem = encoded_len - (size_t)n;
+    if ((size_t)n < frame_len) {
+        size_t rem = frame_len - (size_t)n;
         if (rem > tx_cap) {
             wm_client_mark_disconnected(client, EMSGSIZE);
             errno = EMSGSIZE;
@@ -524,161 +444,123 @@ int wm_client_send_msg_fd(wm_client_t *client,
     return 0;
 }
 
+static int wm_cli_on_error(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_error_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (client->callbacks.on_error) {
+        client->callbacks.on_error(client, hdr->object_id, ev, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_configure(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_configure_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf && client->callbacks.on_configure) {
+        client->callbacks.on_configure(surf, ev, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_buffer_release(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_buffer_release_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf) {
+        wm_surface_handle_buffer_release(surf, ev->buffer_id, ev->buffer_gen);
+    }
+    return 0;
+}
+
+static int wm_cli_on_key(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_key_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf && client->callbacks.on_key) {
+        client->callbacks.on_key(surf, ev, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_pointer(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_pointer_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf && client->callbacks.on_pointer) {
+        client->callbacks.on_pointer(surf, ev, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_focus(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_focus_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf && client->callbacks.on_focus) {
+        client->callbacks.on_focus(surf, ev, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_grab_state(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_grab_state_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf && client->callbacks.on_grab_state) {
+        client->callbacks.on_grab_state(surf, ev, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_close(void *user_ctx, const wm_msg_hdr_t *hdr) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf && client->callbacks.on_close) {
+        client->callbacks.on_close(surf, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_pong(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_pong_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    client->last_pong_serial = ev->serial;
+    return 0;
+}
+
+static int wm_cli_on_clipboard_data(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_clipboard_data_view_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (client->callbacks.on_clipboard_data) {
+        const uint8_t *data = (ev->hdr.byte_len > 0u) ? ev->data : NULL;
+        client->callbacks.on_clipboard_data(client, &ev->hdr, data, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_clipboard_changed(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_clipboard_changed_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (client->callbacks.on_clipboard_changed) {
+        client->callbacks.on_clipboard_changed(client, ev, client->user_data);
+    }
+    return 0;
+}
+
+static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
+    .on_welcome = NULL,
+    .on_error = wm_cli_on_error,
+    .on_configure = wm_cli_on_configure,
+    .on_buffer_release = wm_cli_on_buffer_release,
+    .on_key = wm_cli_on_key,
+    .on_pointer = wm_cli_on_pointer,
+    .on_focus = wm_cli_on_focus,
+    .on_grab_state = wm_cli_on_grab_state,
+    .on_close = wm_cli_on_close,
+    .on_pong = wm_cli_on_pong,
+    .on_clipboard_data = wm_cli_on_clipboard_data,
+    .on_clipboard_changed = wm_cli_on_clipboard_changed,
+};
+
 static int wm_client_handle_frame(wm_client_t *client,
                                   const wm_msg_hdr_t *hdr,
                                   const uint8_t *payload) {
-    wm_surface_t *surf = NULL;
-
-    switch (hdr->type) {
-    case WM_EVT_WELCOME:
-        if (hdr->length != sizeof(wm_evt_welcome_t)) {
-            return -1;
-        }
-        return 0;
-
-    case WM_EVT_ERROR: {
-        wm_evt_error_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        if (client->callbacks.on_error) {
-            client->callbacks.on_error(client, hdr->object_id, &ev, client->user_data);
-        }
-        return 0;
-    }
-
-    case WM_EVT_CONFIGURE: {
-        wm_evt_configure_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        surf = wm_client_find_surface(client, hdr->object_id);
-        if (surf && client->callbacks.on_configure) {
-            client->callbacks.on_configure(surf, &ev, client->user_data);
-        }
-        return 0;
-    }
-
-    case WM_EVT_BUFFER_RELEASE: {
-        wm_evt_buffer_release_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        surf = wm_client_find_surface(client, hdr->object_id);
-        if (surf) {
-            wm_surface_handle_buffer_release(surf, ev.buffer_id, ev.buffer_gen);
-        }
-        return 0;
-    }
-
-    case WM_EVT_KEY: {
-        wm_evt_key_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        surf = wm_client_find_surface(client, hdr->object_id);
-        if (surf && client->callbacks.on_key) {
-            client->callbacks.on_key(surf, &ev, client->user_data);
-        }
-        return 0;
-    }
-
-    case WM_EVT_POINTER: {
-        wm_evt_pointer_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        surf = wm_client_find_surface(client, hdr->object_id);
-        if (surf && client->callbacks.on_pointer) {
-            client->callbacks.on_pointer(surf, &ev, client->user_data);
-        }
-        return 0;
-    }
-
-    case WM_EVT_FOCUS: {
-        wm_evt_focus_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        surf = wm_client_find_surface(client, hdr->object_id);
-        if (surf && client->callbacks.on_focus) {
-            client->callbacks.on_focus(surf, &ev, client->user_data);
-        }
-        return 0;
-    }
-
-    case WM_EVT_GRAB_STATE: {
-        wm_evt_grab_state_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        surf = wm_client_find_surface(client, hdr->object_id);
-        if (surf && client->callbacks.on_grab_state) {
-            client->callbacks.on_grab_state(surf, &ev, client->user_data);
-        }
-        return 0;
-    }
-
-    case WM_EVT_CLOSE:
-        if (hdr->length != 0u) {
-            return -1;
-        }
-        surf = wm_client_find_surface(client, hdr->object_id);
-        if (surf && client->callbacks.on_close) {
-            client->callbacks.on_close(surf, client->user_data);
-        }
-        return 0;
-
-    case WM_EVT_PONG: {
-        wm_evt_pong_t ev;
-        if (hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        client->last_pong_serial = ev.serial;
-        return 0;
-    }
-
-    case WM_EVT_CLIPBOARD_DATA: {
-        wm_evt_clipboard_data_t ev;
-        if (hdr->object_id != 0u || hdr->length < sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        if (ev.byte_len > WM_CLIPBOARD_MAX_BYTES ||
-            (hdr->length - (uint32_t)sizeof(ev)) != ev.byte_len) {
-            return -1;
-        }
-        if (client->callbacks.on_clipboard_data) {
-            const uint8_t *data = (ev.byte_len > 0u) ? (payload + sizeof(ev)) : NULL;
-            client->callbacks.on_clipboard_data(client, &ev, data, client->user_data);
-        }
-        return 0;
-    }
-
-    case WM_EVT_CLIPBOARD_CHANGED: {
-        wm_evt_clipboard_changed_t ev;
-        if (hdr->object_id != 0u || hdr->length != sizeof(ev)) {
-            return -1;
-        }
-        memcpy(&ev, payload, sizeof(ev));
-        if (client->callbacks.on_clipboard_changed) {
-            client->callbacks.on_clipboard_changed(client, &ev, client->user_data);
-        }
-        return 0;
-    }
-
-    default:
-        /* Unknown event type: ignore forward-compatible event if framing was valid. */
-        return 0;
-    }
+    return wm_proto_dispatch_evt(&client->chan, hdr, payload,
+                                 &s_wm_client_evt_ops, client);
 }
 
 static int wm_client_drain_rx_frames(wm_client_t *client) {
@@ -788,6 +670,8 @@ int wm_client_dispatch(wm_client_t *client) {
 
 int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
     wm_req_ping_t ping;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_ping_t)];
+    size_t frame_len = 0u;
     uint32_t serial;
 
     if (!client) {
@@ -806,7 +690,12 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
 
     ping.serial = serial;
     ping.reserved = 0u;
-    if (wm_client_send_msg(client, WM_REQ_PING, 0u, &ping, sizeof(ping)) < 0) {
+    if (wm_proto_encode_req_ping(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                 &ping, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (wm_client_queue_frame(client, frame, frame_len, false) < 0) {
         return -1;
     }
 
@@ -841,6 +730,17 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
 
 static int wm_client_handshake(wm_client_t *client) {
     wm_req_hello_t hello;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_hello_t)];
+    size_t frame_len = 0u;
+
+    client->chan.transport = (client->transport == WM_TRANSPORT_TCP)
+                                 ? WM_PROTO_TRANSPORT_TCP
+                                 : WM_PROTO_TRANSPORT_UNIX;
+    client->chan.negotiated_version = WM_PROTO_VERSION;
+    client->chan.negotiated_caps = 0u;
+    client->chan.max_payload = WM_MAX_PAYLOAD_BYTES;
+    client->chan.greeted = 0u;
+
     memset(&hello, 0, sizeof(hello));
     if (client->transport == WM_TRANSPORT_TCP) {
         hello.client_version = WM_PROTO_VERSION_V2;
@@ -851,7 +751,12 @@ static int wm_client_handshake(wm_client_t *client) {
         hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS;
     }
 
-    if (wm_client_send_msg(client, WM_REQ_HELLO, 0u, &hello, sizeof(hello)) < 0) {
+    if (wm_proto_encode_req_hello(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                  &hello, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (wm_client_queue_frame(client, frame, frame_len, false) < 0) {
         return -1;
     }
 
@@ -903,16 +808,13 @@ static int wm_client_handshake(wm_client_t *client) {
             return -1;
         }
 
-        if (hdr.type != WM_EVT_WELCOME || hdr.length != sizeof(wm_evt_welcome_t)) {
+        wm_evt_welcome_t welcome;
+        if (hdr.type != WM_EVT_WELCOME || hdr.object_id != 0u ||
+            wm_proto_decode_evt_welcome(payload, hdr.length, &welcome) != 0) {
             errno = EPROTO;
             return -1;
         }
-
-        wm_evt_welcome_t welcome;
-        memcpy(&welcome, payload, sizeof(welcome));
-        if ((welcome.server_version != WM_PROTO_VERSION &&
-             welcome.server_version != WM_PROTO_VERSION_V2) ||
-            welcome.screen_width == 0u || welcome.screen_height == 0u) {
+        if (welcome.screen_width == 0u || welcome.screen_height == 0u) {
             errno = EPROTO;
             return -1;
         }
@@ -928,22 +830,36 @@ static int wm_client_handshake(wm_client_t *client) {
         client->screen.capabilities = welcome.capabilities;
         client->screen.server_version = welcome.server_version;
 
+        client->chan.negotiated_version = welcome.server_version;
+        client->chan.negotiated_caps = welcome.capabilities;
+        client->chan.max_payload = (welcome.server_version == WM_PROTO_VERSION_V2)
+                                       ? WM_V2_MAX_PAYLOAD_BYTES
+                                       : WM_MAX_PAYLOAD_BYTES;
+        client->chan.greeted = 1u;
+
         if (client->transport == WM_TRANSPORT_TCP) {
+            size_t pkt_cap = sizeof(wm_msg_hdr_t) + sizeof(wm_req_put_pixels_t) +
+                             WM_PIXEL_TILE_MAX_RAW;
             client->tx_dyn_buf = (uint8_t *)malloc(WM_V2_TX_BUF_CAP);
             client->v2_tile_raw = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
-            client->v2_tile_pkt = (uint8_t *)malloc(sizeof(wm_req_put_pixels_t) +
-                                                    WM_PIXEL_TILE_MAX_RAW);
-            if (!client->tx_dyn_buf || !client->v2_tile_raw || !client->v2_tile_pkt) {
+            client->v2_tile_comp = (uint8_t *)malloc(WM_PIXEL_TILE_MAX_RAW);
+            client->v2_tile_pkt = (uint8_t *)malloc(pkt_cap);
+            if (!client->tx_dyn_buf || !client->v2_tile_raw ||
+                !client->v2_tile_comp || !client->v2_tile_pkt) {
                 free(client->tx_dyn_buf);
                 free(client->v2_tile_raw);
+                free(client->v2_tile_comp);
                 free(client->v2_tile_pkt);
                 client->tx_dyn_buf = NULL;
                 client->v2_tile_raw = NULL;
+                client->v2_tile_comp = NULL;
                 client->v2_tile_pkt = NULL;
+                client->v2_tile_pkt_cap = 0u;
                 errno = ENOMEM;
                 return -1;
             }
             client->tx_cap = WM_V2_TX_BUF_CAP;
+            client->v2_tile_pkt_cap = pkt_cap;
         }
 
         size_t rem = client->rx_len - consumed;
@@ -1076,6 +992,7 @@ wm_client_t *wm_connect(const char *socket_path,
         int saved = errno;
         free(client->tx_dyn_buf);
         free(client->v2_tile_raw);
+        free(client->v2_tile_comp);
         free(client->v2_tile_pkt);
         close(client->fd);
         free(client);
@@ -1106,10 +1023,13 @@ void wm_disconnect(wm_client_t *client) {
     }
     free(client->tx_dyn_buf);
     free(client->v2_tile_raw);
+    free(client->v2_tile_comp);
     free(client->v2_tile_pkt);
     client->tx_dyn_buf = NULL;
     client->v2_tile_raw = NULL;
+    client->v2_tile_comp = NULL;
     client->v2_tile_pkt = NULL;
+    client->v2_tile_pkt_cap = 0u;
     client->connected = false;
     free(client);
 }
@@ -1146,7 +1066,8 @@ bool wm_client_has_capability(const wm_client_t *client, uint32_t cap) {
 }
 
 int wm_clipboard_set_text(wm_client_t *client, const char *utf8, size_t len) {
-    uint8_t payload[sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES];
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_clipboard_set_t) + WM_CLIPBOARD_MAX_BYTES];
+    size_t frame_len = 0u;
     wm_req_clipboard_set_t hdr;
     uint32_t serial;
 
@@ -1180,17 +1101,19 @@ int wm_clipboard_set_text(wm_client_t *client, const char *utf8, size_t len) {
     hdr.byte_len = (uint32_t)len;
     hdr.serial = serial;
     hdr.reserved = 0u;
-    memcpy(payload, &hdr, sizeof(hdr));
-    if (len > 0u) {
-        memcpy(payload + sizeof(hdr), utf8, len);
-    }
 
-    return wm_client_send_msg(client, WM_REQ_CLIPBOARD_SET, 0u,
-                              payload, (uint32_t)(sizeof(hdr) + len));
+    if (wm_proto_encode_req_clipboard_set(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                          &hdr, (const uint8_t *)utf8, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(client, frame, frame_len, false);
 }
 
 int wm_clipboard_request(wm_client_t *client, uint32_t *out_serial) {
     wm_req_clipboard_get_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_clipboard_get_t)];
+    size_t frame_len = 0u;
     uint32_t serial;
 
     if (!client) {
@@ -1213,8 +1136,12 @@ int wm_clipboard_request(wm_client_t *client, uint32_t *out_serial) {
 
     req.serial = serial;
     req.reserved = 0u;
-    if (wm_client_send_msg(client, WM_REQ_CLIPBOARD_GET, 0u,
-                           &req, (uint32_t)sizeof(req)) < 0) {
+    if (wm_proto_encode_req_clipboard_get(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                          &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (wm_client_queue_frame(client, frame, frame_len, false) < 0) {
         return -1;
     }
     if (out_serial) {
