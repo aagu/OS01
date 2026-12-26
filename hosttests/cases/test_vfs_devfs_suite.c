@@ -1050,6 +1050,20 @@ static void test_tmpfs_read_truncate_holes(void) {
     assert_eq(0, vfs_read(f, 8193, 4, buf));
     assert_eq(0, vfs_read(f, 16384, 4, buf));
 
+    /* Write into the hole, then overwrite earlier blocks without growing.
+     * Leave the lookup cursor on a block that truncation will free. */
+    char marker = 'X';
+    assert_eq(1, vfs_write(f, 8192, 1, &marker));
+    assert_eq(1, vfs_write(f, 0, 1, &marker));
+    assert_eq(1, vfs_write(f, 4096, 1, &marker));
+    assert_eq(0, vfs_truncate(f, 4096));
+    assert_eq(0, vfs_truncate(f, 8193));
+    assert_eq(1, vfs_write(f, 8192, 1, &marker));
+    assert_eq(8193, vfs_read(f, 0, 8193, buf));
+    assert_eq('X', buf[0]);
+    assert_eq(0, memcmp(buf + 1, zeros, 8191));
+    assert_eq('X', buf[8192]);
+
     free(buf);
     vfs_node_put(f);
 }

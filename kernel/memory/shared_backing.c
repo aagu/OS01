@@ -482,6 +482,29 @@ bool shared_backing_confirm_page(struct shared_backing *backing,
     return ok;
 }
 
+/* Preserve ascending write order without scanning every bucket for each
+ * page in a contiguous dirty run. Sparse ranges still skip holes. */
+static struct shared_page_node *next_dirty_page_locked(
+    struct shared_backing *backing, uint64_t cursor, uint64_t end_index)
+{
+    if (cursor >= end_index)
+        return NULL;
+    struct shared_page_node *page = page_find_locked(backing, cursor);
+    if (page && page->dirty)
+        return page;
+
+    struct shared_page_node *best = NULL;
+    for (uint32_t i = 0; i < SHARED_PAGE_BUCKETS; i++) {
+        for (struct shared_page_node *p = backing->pages[i]; p; p = p->next) {
+            if (!p->dirty || p->index < cursor || p->index >= end_index)
+                continue;
+            if (!best || p->index < best->index)
+                best = p;
+        }
+    }
+    return best;
+}
+
 int shared_backing_writeback_range(struct shared_backing *backing,
                                    uint64_t start_index,
                                    uint64_t end_index)
@@ -499,15 +522,7 @@ int shared_backing_writeback_range(struct shared_backing *backing,
 
     for (;;) {
         uint64_t flags = REGISTRY_LOCK();
-        struct shared_page_node *best = NULL;
-        for (uint32_t i = 0; i < SHARED_PAGE_BUCKETS; i++) {
-            for (struct shared_page_node *p = backing->pages[i]; p; p = p->next) {
-                if (!p->dirty || p->index < cursor || p->index >= end_index)
-                    continue;
-                if (!best || p->index < best->index)
-                    best = p;
-            }
-        }
+        struct shared_page_node *best = next_dirty_page_locked(backing, cursor, end_index);
         if (!best) {
             REGISTRY_UNLOCK(flags);
             break;

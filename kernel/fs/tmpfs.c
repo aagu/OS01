@@ -55,9 +55,10 @@ typedef struct tmpfs_node {
     uint64_t           ctime;
     struct tmpfs_node *parent;
 
-    // File: block chain
+    // File: contiguous block prefix, followed by any truncate-created holes.
     tmpfs_block_ptr_t *first_block;
     tmpfs_block_ptr_t *last_block;
+    tmpfs_block_ptr_t *last_lookup;
 
     // Directory: children array
     struct tmpfs_node **children;
@@ -142,19 +143,27 @@ static inline tmpfs_node_t *tmpfs_get_node(struct vfs_node *node)
 
 static tmpfs_block_ptr_t *tmpfs_find_block(tmpfs_node_t *tn, uint64_t blk_idx)
 {
+    if (!tn->last_block || blk_idx > tn->last_block->blk_idx)
+        return NULL;
+
+    // Sequential page writeback and reads can resume from the previous hit.
     tmpfs_block_ptr_t *bp = tn->first_block;
-    while (bp) {
-        if (bp->blk_idx == blk_idx) return bp;
+    if (blk_idx == tn->last_block->blk_idx)
+        bp = tn->last_block;
+    else if (tn->last_lookup && tn->last_lookup->blk_idx <= blk_idx)
+        bp = tn->last_lookup;
+    while (bp->blk_idx < blk_idx)
         bp = bp->next;
-    }
-    return NULL;
+    tn->last_lookup = bp;
+    return bp;
 }
 
 static int tmpfs_grow_to(tmpfs_node_t *tn, uint64_t last_blk)
 {
-    for (uint64_t i = 0; i <= last_blk; i++) {
-        if (tmpfs_find_block(tn, i)) continue;
-
+    // Growth only appends blocks, and truncation only removes a suffix.
+    // The allocated tail, not file size, determines where growth starts.
+    uint64_t first_new = tn->last_block ? tn->last_block->blk_idx + 1 : 0;
+    for (uint64_t i = first_new; i <= last_blk; i++) {
         tmpfs_block_ptr_t *bp = kmalloc(sizeof(tmpfs_block_ptr_t));
         if (!bp) return -1;
         bp->blk_idx = i;
@@ -186,10 +195,12 @@ static void tmpfs_free_blocks(tmpfs_node_t *tn)
     }
     tn->first_block = NULL;
     tn->last_block  = NULL;
+    tn->last_lookup = NULL;
 }
 
 static void tmpfs_truncate_blocks(tmpfs_node_t *tn, uint64_t new_size)
 {
+    tn->last_lookup = NULL;
     uint64_t last_keep = (new_size > 0) ? ((new_size - 1) / 4096) : 0;
     tmpfs_block_ptr_t *prev = NULL;
     tmpfs_block_ptr_t *bp   = tn->first_block;
