@@ -11,6 +11,8 @@
     "ospkg",
     "fand",
     "apps",
-    "tests"
+    "tests",
+    "ca-certificates",
+    "curl"
   ]
 }

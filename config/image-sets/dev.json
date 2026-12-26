@@ -10,6 +10,8 @@
     "ospkg",
     "fand",
     "tinycc",
-    "bugreport"
+    "bugreport",
+    "ca-certificates",
+    "curl"
   ]
 }

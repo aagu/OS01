@@ -10,12 +10,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static const char *find_wget_bin(void)
+static const char *find_curl_bin(void)
 {
     struct stat st;
-    if (stat("/bin/wget", &st) == 0) return "/bin/wget";
-    if (stat("/usr/bin/wget", &st) == 0) return "/usr/bin/wget";
-    return "/bin/wget";
+    if (stat("/bin/curl", &st) == 0) return "/bin/curl";
+    if (stat("/usr/bin/curl", &st) == 0) return "/usr/bin/curl";
+    return "/bin/curl";
 }
 
 int ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes)
@@ -102,17 +102,19 @@ int ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes)
         dup2(pipefd[1], STDOUT_FILENO);
         close(pipefd[0]);
         close(pipefd[1]);
-        const char *wbin = find_wget_bin();
-        char *const argv_w[] = {
-            (char *)"wget",
-            (char *)"-T", (char *)"30",
-            (char *)"-q",
-            (char *)"-O", (char *)"-",
+        const char *cbin = find_curl_bin();
+        char *const argv_c[] = {
+            (char *)"curl",
+            (char *)"-f",
+            (char *)"-s",
+            (char *)"-L",
+            (char *)"--max-time", (char *)"30",
+            (char *)"-o", (char *)"-",
             (char *)url,
             NULL
         };
-        char *const envp_w[] = { (char *)"PATH=/bin:/usr/bin:/sbin:/usr/sbin", NULL };
-        execve(wbin, argv_w, envp_w);
+        char *const envp_c[] = { (char *)"PATH=/bin:/usr/bin:/sbin:/usr/sbin", NULL };
+        execve(cbin, argv_c, envp_c);
         _exit(127);
     }
 

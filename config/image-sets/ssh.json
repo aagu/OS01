@@ -10,6 +10,8 @@
     "ospkg",
     "dropbear",
     "fand",
-    "bugreport"
+    "bugreport",
+    "ca-certificates",
+    "curl"
   ]
 }

@@ -12,6 +12,8 @@
     "fand",
     "desktop",
     "apps",
-    "tests"
+    "tests",
+    "ca-certificates",
+    "curl"
   ]
 }

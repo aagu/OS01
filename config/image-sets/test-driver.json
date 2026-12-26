@@ -10,6 +10,8 @@
     "busybox",
     "ospkg",
     "fand",
-    "apps"
+    "apps",
+    "ca-certificates",
+    "curl"
   ]
 }

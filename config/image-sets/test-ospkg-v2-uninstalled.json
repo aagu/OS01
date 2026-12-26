@@ -11,6 +11,8 @@
     "busybox",
     "ospkg",
     "fand",
-    "ospkg-v2-sentinel"
+    "ospkg-v2-sentinel",
+    "ca-certificates",
+    "curl"
   ]
 }

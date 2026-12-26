@@ -12,6 +12,8 @@
     "ospkg",
     "fand",
     "ospkg-v2-sentinel",
-    "sqlite3"
+    "sqlite3",
+    "ca-certificates",
+    "curl"
   ]
 }

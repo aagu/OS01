@@ -9,6 +9,8 @@
     "busybox",
     "ospkg",
     "fand",
-    "games"
+    "games",
+    "ca-certificates",
+    "curl"
   ]
 }

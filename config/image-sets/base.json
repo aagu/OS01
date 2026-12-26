@@ -8,6 +8,8 @@
     "libc",
     "busybox",
     "ospkg",
-    "fand"
+    "fand",
+    "ca-certificates",
+    "curl"
   ]
 }
