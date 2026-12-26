@@ -513,9 +513,15 @@ int wm_surface_destroy_confirmed(wm_surface_t *surface, int timeout_ms) {
     int saved_errno = 0;
     uint32_t err_code = 0u;
     if (client->connected) {
+        uint8_t frame[sizeof(wm_msg_hdr_t)];
+        size_t frame_len = 0u;
         wm_client_stage_begin(client, surface->id, WM_REQ_DESTROY_SURFACE);
-        if (wm_client_send_msg(client, WM_REQ_DESTROY_SURFACE, surface->id,
-                               NULL, 0u) < 0) {
+        if (wm_proto_encode_req_destroy_surface(frame, sizeof(frame),
+                                                WM_PROTO_VERSION, surface->id,
+                                                &frame_len) != 0) {
+            rc = -1;
+            saved_errno = EINVAL;
+        } else if (wm_client_queue_frame(client, frame, frame_len, true) < 0) {
             rc = -1;
             saved_errno = errno ? errno : EIO;
         } else if (wm_client_roundtrip(client, timeout_ms) < 0) {
@@ -575,15 +581,15 @@ wm_surface_t *wm_surface_create_layer_ex(wm_client_t *client, uint32_t width, ui
     }
 
     memset(&vreq, 0, sizeof(vreq));
-    vreq.base.surface_id = 1u;
-    vreq.base.width = width;
-    vreq.base.height = height;
-    vreq.base.flags = params->flags;
-    vreq.base.layer = params->layer;
-    vreq.base.exclusive_zone = params->exclusive_zone;
+    vreq.surface_id = 1u;
+    vreq.width = width;
+    vreq.height = height;
+    vreq.flags = params->flags;
+    vreq.layer = params->layer;
+    vreq.exclusive_zone = params->exclusive_zone;
     if (title) {
-        strncpy(vreq.base.title, title, sizeof(vreq.base.title) - 1u);
-        vreq.base.title[sizeof(vreq.base.title) - 1u] = '\0';
+        strncpy(vreq.title, title, sizeof(vreq.title) - 1u);
+        vreq.title[sizeof(vreq.title) - 1u] = '\0';
     }
     vreq.anchor = params->anchor;
     vreq.margin_top = params->margin_top;
@@ -629,16 +635,28 @@ wm_surface_t *wm_surface_create_layer_ex(wm_client_t *client, uint32_t width, ui
         return NULL;
     }
 
-    vreq.base.surface_id = id;
+    vreq.surface_id = id;
     wm_client_stage_begin(client, id, WM_REQ_CREATE_LAYER_SURFACE_V2);
-    if (wm_client_send_msg(client, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
-                           &vreq, sizeof(vreq)) < 0) {
-        int saved = errno ? errno : EIO;
-        wm_client_stage_end(client);
-        wm_client_unregister_surface(client, surface);
-        free(surface);
-        errno = saved;
-        return NULL;
+    {
+        uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_create_layer_surface_v2_t)];
+        size_t frame_len = 0u;
+        if (wm_proto_encode_req_create_layer_surface_v2(frame, sizeof(frame),
+                                                        WM_PROTO_VERSION, 0u,
+                                                        &vreq, &frame_len) != 0) {
+            wm_client_stage_end(client);
+            wm_client_unregister_surface(client, surface);
+            free(surface);
+            errno = EINVAL;
+            return NULL;
+        }
+        if (wm_client_queue_frame(client, frame, frame_len, true) < 0) {
+            int saved = errno ? errno : EIO;
+            wm_client_stage_end(client);
+            wm_client_unregister_surface(client, surface);
+            free(surface);
+            errno = saved;
+            return NULL;
+        }
     }
     if (wm_client_roundtrip(client, WM_HANDSHAKE_TIMEOUT_MS) < 0) {
         int saved = errno ? errno : ETIMEDOUT;

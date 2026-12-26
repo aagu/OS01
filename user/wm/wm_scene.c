@@ -659,12 +659,12 @@ int wm_scene_validate_layer_v2(const wm_scene_t *scene,
     }
     scene_insets_t ins;
     scene_collect_insets(scene, false, &ins);
-    if (req->base.exclusive_zone > 0u) {
+    if (req->exclusive_zone > 0u) {
         uint32_t edge = req->zone_edge;
         if (edge == 0u || scene_zone_edge_in_use(scene, edge)) {
             return -1;
         }
-        scene_insets_add(&ins, edge, req->base.exclusive_zone);
+        scene_insets_add(&ins, edge, req->exclusive_zone);
     }
     if (scene_insets_fit(&ins, (uint32_t)scene->screen_w,
                          (uint32_t)scene->screen_h) != 0) {
@@ -682,12 +682,12 @@ wm_window_t *wm_scene_create_layer_window_v2(wm_scene_t *scene, uint32_t client_
     if (wm_scene_validate_layer_v2(scene, req) != 0) {
         return NULL;
     }
-    bool passive = (req->base.layer == WM_LAYER_BACKGROUND);
-    return alloc_window_slot(scene, client_idx, req->base.surface_id,
-                             req->base.width, req->base.height,
-                             req->base.flags, req->base.layer,
-                             req->base.exclusive_zone, passive,
-                             req->base.title,
+    bool passive = (req->layer == WM_LAYER_BACKGROUND);
+    return alloc_window_slot(scene, client_idx, req->surface_id,
+                             req->width, req->height,
+                             req->flags, req->layer,
+                             req->exclusive_zone, passive,
+                             req->title,
                              req->anchor, req->margin_top, req->margin_left,
                              req->margin_bottom, req->margin_right,
                              req->zone_edge, req->keyboard_interactivity,

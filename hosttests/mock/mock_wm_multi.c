@@ -154,16 +154,16 @@ static void handle_frame(mock_impl_t *m, mock_conn_t *c,
         wm_req_create_layer_surface_v2_t req;
         memcpy(&req, payload, sizeof(req));
         if (m->fail_create_code != 0u) {
-            send_error(c, req.base.surface_id, WM_REQ_CREATE_LAYER_SURFACE_V2,
+            send_error(c, req.surface_id, WM_REQ_CREATE_LAYER_SURFACE_V2,
                        m->fail_create_code);
             break;
         }
-        c->surface_id = req.base.surface_id;
-        c->layer = req.base.layer;
-        c->width = req.base.width;
-        c->height = req.base.height;
+        c->surface_id = req.surface_id;
+        c->layer = req.layer;
+        c->width = req.width;
+        c->height = req.height;
         c->anchor = req.anchor;
-        c->exclusive_zone = req.base.exclusive_zone;
+        c->exclusive_zone = req.exclusive_zone;
         c->zone_edge = req.zone_edge;
         c->keyboard_interactivity = req.keyboard_interactivity;
         c->margin_top = req.margin_top;
@@ -171,7 +171,7 @@ static void handle_frame(mock_impl_t *m, mock_conn_t *c,
         c->margin_bottom = req.margin_bottom;
         c->margin_right = req.margin_right;
         memset(c->title, 0, sizeof(c->title));
-        memcpy(c->title, req.base.title, sizeof(c->title) - 1u);
+        memcpy(c->title, req.title, sizeof(c->title) - 1u);
         c->surface_created = true;
         c->attach_count = 0u;
         c->commit_count = 0u;
