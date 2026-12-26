@@ -27,7 +27,11 @@ static int crash_disk_append_entry(crash_disk_t *cd,
                                    const void *buf)
 {
     if (cd->entry_count == cd->entry_cap) {
+        if (cd->entry_cap > UINT32_MAX / 2u)
+            return -EOVERFLOW;
         uint32_t new_cap = cd->entry_cap ? cd->entry_cap * 2u : 256u;
+        if ((size_t)new_cap > SIZE_MAX / sizeof(crash_log_entry_t))
+            return -ENOMEM;
         crash_log_entry_t *ne = (crash_log_entry_t *)realloc(
             cd->entries, (size_t)new_cap * sizeof(crash_log_entry_t));
         if (!ne)
@@ -38,11 +42,23 @@ static int crash_disk_append_entry(crash_disk_t *cd,
 
     uint32_t data_off = 0;
     if (kind == CRASH_OP_WRITE && count > 0) {
+        if ((size_t)count > SIZE_MAX / CRASH_DISK_SECTOR_SIZE)
+            return -EOVERFLOW;
         size_t bytes = (size_t)count * CRASH_DISK_SECTOR_SIZE;
-        if (cd->arena_used + bytes > cd->arena_cap) {
-            size_t new_cap = cd->arena_cap ? cd->arena_cap * 2u : (256u * 1024u);
-            while (new_cap < cd->arena_used + bytes)
+        if (bytes > SIZE_MAX - cd->arena_used)
+            return -EOVERFLOW;
+        size_t needed = cd->arena_used + bytes;
+        if (needed > UINT32_MAX)
+            return -EOVERFLOW;
+        if (needed > cd->arena_cap) {
+            size_t new_cap = cd->arena_cap ? cd->arena_cap : (256u * 1024u);
+            while (new_cap < needed) {
+                if (new_cap > SIZE_MAX / 2u) {
+                    new_cap = needed;
+                    break;
+                }
                 new_cap *= 2u;
+            }
             uint8_t *na = (uint8_t *)realloc(cd->data_arena, new_cap);
             if (!na)
                 return -ENOMEM;
@@ -51,7 +67,7 @@ static int crash_disk_append_entry(crash_disk_t *cd,
         }
         data_off = (uint32_t)cd->arena_used;
         memcpy(cd->data_arena + cd->arena_used, buf, bytes);
-        cd->arena_used += bytes;
+        cd->arena_used = needed;
     }
 
     crash_log_entry_t *e = &cd->entries[cd->entry_count];
@@ -82,6 +98,7 @@ static int crash_disk_write_op(block_device_t *dev, uint64_t lba, uint32_t count
     crash_disk_t *cd = dev ? (crash_disk_t *)dev->private_data : NULL;
     if (!cd || !buf)
         return -EINVAL;
+    cd->write_calls++;
     if (lba > cd->sector_count || count > cd->sector_count - lba)
         return -EIO;
 
@@ -93,14 +110,14 @@ static int crash_disk_write_op(block_device_t *dev, uint64_t lba, uint32_t count
         cd->eio_countdown--;
     }
 
-    memcpy(cd->live_img + lba * CRASH_DISK_SECTOR_SIZE, buf,
-           (size_t)count * CRASH_DISK_SECTOR_SIZE);
-
     if (cd->recording) {
         int rc = crash_disk_append_entry(cd, CRASH_OP_WRITE, lba, count, buf);
         if (rc != 0)
             return rc;
     }
+
+    memcpy(cd->live_img + lba * CRASH_DISK_SECTOR_SIZE, buf,
+           (size_t)count * CRASH_DISK_SECTOR_SIZE);
     return 0;
 }
 
@@ -109,6 +126,11 @@ static int crash_disk_flush_op(block_device_t *dev)
     crash_disk_t *cd = dev ? (crash_disk_t *)dev->private_data : NULL;
     if (!cd)
         return -EINVAL;
+    cd->flush_calls++;
+    if (cd->flush_eio_armed) {
+        cd->flush_eio_hits++;
+        return -EIO;
+    }
     if (cd->recording) {
         int rc = crash_disk_append_entry(cd, CRASH_OP_FLUSH, 0, 0, NULL);
         if (rc != 0)
@@ -192,6 +214,13 @@ void crash_disk_disarm_eio(crash_disk_t *cd)
     cd->eio_countdown = 0;
 }
 
+void crash_disk_arm_flush_eio(crash_disk_t *cd, bool armed)
+{
+    if (!cd)
+        return;
+    cd->flush_eio_armed = armed;
+}
+
 int crash_disk_register(crash_disk_t *cd, const char *name, block_device_t **out_dev)
 {
     if (!cd || !name || !out_dev)
@@ -239,12 +268,115 @@ static void apply_write_range(uint8_t *img,
 {
     if (sec_count == 0 || sec_start >= e->count)
         return;
-    if (sec_start + sec_count > e->count)
+    if (sec_count > e->count - sec_start)
         sec_count = e->count - sec_start;
     size_t dst_off = (size_t)(e->lba + sec_start) * CRASH_DISK_SECTOR_SIZE;
     size_t src_off = (size_t)e->data_off + (size_t)sec_start * CRASH_DISK_SECTOR_SIZE;
     size_t bytes = (size_t)sec_count * CRASH_DISK_SECTOR_SIZE;
     memcpy(img + dst_off, cd->data_arena + src_off, bytes);
+}
+
+int crash_disk_replay(const crash_disk_t *cd, uint32_t cut,
+                      const crash_span_t *spans, size_t n,
+                      uint8_t *out, size_t out_bytes)
+{
+    if (!cd || !out || !cd->base_img || out_bytes != cd->img_bytes)
+        return -EINVAL;
+    if (cut > cd->entry_count)
+        return -EINVAL;
+    if (n > 0 && !spans)
+        return -EINVAL;
+    if (cut > 0 && !cd->entries)
+        return -EINVAL;
+
+    uint32_t committed_end = 0;
+    for (uint32_t i = 0; i < cut; i++) {
+        const crash_log_entry_t *e = &cd->entries[i];
+        if (e->kind == CRASH_OP_WRITE) {
+            if (e->lba > cd->sector_count || e->count > cd->sector_count - e->lba)
+                return -EINVAL;
+            if (e->count > 0) {
+                if (!cd->data_arena)
+                    return -EINVAL;
+                if ((size_t)e->count > SIZE_MAX / CRASH_DISK_SECTOR_SIZE)
+                    return -EINVAL;
+                size_t bytes = (size_t)e->count * CRASH_DISK_SECTOR_SIZE;
+                if ((size_t)e->data_off > cd->arena_used ||
+                    bytes > cd->arena_used - (size_t)e->data_off)
+                    return -EINVAL;
+            }
+        } else if (e->kind == CRASH_OP_FLUSH) {
+            committed_end = i + 1u;
+        } else {
+            return -EINVAL;
+        }
+    }
+
+    uint32_t tail_count = cut - committed_end;
+    uint8_t **seen = NULL;
+    int rc = 0;
+    if (n > 0) {
+        if (tail_count == 0)
+            return -EINVAL;
+        seen = (uint8_t **)calloc(tail_count, sizeof(uint8_t *));
+        if (!seen)
+            return -ENOMEM;
+
+        for (size_t i = 0; i < n; i++) {
+            const crash_span_t *sp = &spans[i];
+            if (sp->seq < committed_end || sp->seq >= cut) {
+                rc = -EINVAL;
+                goto cleanup;
+            }
+            const crash_log_entry_t *e = &cd->entries[sp->seq];
+            if (e->kind != CRASH_OP_WRITE) {
+                rc = -EINVAL;
+                goto cleanup;
+            }
+            if (sp->count == 0 || sp->first >= e->count ||
+                sp->count > e->count - sp->first) {
+                rc = -EINVAL;
+                goto cleanup;
+            }
+            uint32_t idx = sp->seq - committed_end;
+            if (!seen[idx]) {
+                size_t bbytes = ((size_t)e->count + 7u) / 8u;
+                seen[idx] = (uint8_t *)calloc(1, bbytes);
+                if (!seen[idx]) {
+                    rc = -ENOMEM;
+                    goto cleanup;
+                }
+            }
+            for (uint32_t s = 0; s < sp->count; s++) {
+                uint32_t sec = sp->first + s;
+                uint8_t mask = (uint8_t)(1u << (sec & 7u));
+                if (seen[idx][sec >> 3] & mask) {
+                    rc = -EINVAL;
+                    goto cleanup;
+                }
+                seen[idx][sec >> 3] |= mask;
+            }
+        }
+    }
+
+    memcpy(out, cd->base_img, cd->img_bytes);
+    for (uint32_t i = 0; i < committed_end; i++) {
+        const crash_log_entry_t *e = &cd->entries[i];
+        if (e->kind == CRASH_OP_WRITE)
+            apply_write_range(out, cd, e, 0, e->count);
+    }
+    for (size_t i = 0; i < n; i++) {
+        const crash_span_t *sp = &spans[i];
+        apply_write_range(out, cd, &cd->entries[sp->seq], sp->first, sp->count);
+    }
+
+cleanup:
+    if (seen) {
+        for (uint32_t i = 0; i < tail_count; i++)
+            free(seen[i]);
+        free(seen);
+    }
+    return rc;
 }
 
 typedef struct {
