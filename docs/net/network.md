@@ -6,7 +6,7 @@
 
 ## lwIP 网络栈 + E1000 驱动（已完成，合并于 7416f40）
 
-**状态:** 已合并到主线。具备 lwIP 2.2.1、E1000/virtio-net、DHCP/DNS、TCP/UDP socket、IPv4 非阻塞 TCP connect + `SO_ERROR`、poll/select 网络就绪通知、HTTP wget、匿名与命名 `AF_UNIX` 流式 socket + `SCM_RIGHTS`/`memfd_create`，以及 x86_64 上经 BusyBox 内建 TLS 的 HTTPS wget 端到端验收。
+**状态:** 已合并到主线。具备 lwIP 2.2.1、E1000/virtio-net、DHCP/DNS、TCP/UDP socket、IPv4 非阻塞 TCP connect + `SO_ERROR`、poll/select 网络就绪通知、HTTP wget、匿名与命名 `AF_UNIX` 流式 socket + `SCM_RIGHTS`/`memfd_create`，以及 x86_64 上经 BusyBox 内建 TLS 的 HTTPS wget 端到端验收；os01-packages 的 curl 配方已启用 mbedTLS HTTPS 后端并合入 `ca-certificates`，compat 镜像已纳入 `/bin/curl` 与默认 CA bundle（受控 HTTPS E2E 待补）。
 
 | 任务 | 工作量 | 借鉴 |
 |------|--------|------|
@@ -14,7 +14,7 @@
 | E1000/virtio-net 驱动 | ✅ | PCI、MSI-X、IRQ RX 缓冲 |
 | socket syscall 层 | ✅ | TCP/UDP、DNS、shutdown、非阻塞 connect/`SO_ERROR`、部分读缓存 |
 | poll/select 网络集成 | ✅ | `FD_SOCKET` readiness 回调 |
-| HTTPS/TLS | ✅（x86_64） | BusyBox 内建 TLS；`wget_https` 从 host TLS fixture（TLS 1.2 + AES128-GCM）下载已知 payload |
+| HTTPS/TLS | ✅（x86_64 BusyBox；curl 受控 E2E 待补） | BusyBox 内建 TLS；`wget_https` 从 host TLS fixture（TLS 1.2 + AES128-GCM）下载已知 payload；os01-packages 已启用 curl mbedTLS HTTPS 后端，主仓 compat 镜像含 `/bin/curl` 与默认 CA bundle |
 | `AF_UNIX` 流式 socket | ✅（流式） | 匿名 `socketpair` + 命名 `AF_UNIX` + `SCM_RIGHTS`/`memfd_create`；抽象地址与 `SOCK_DGRAM` 待后续 |
 
 **收益:** 网络栈是从"玩具 OS"到"可用 OS"的最大一步。
@@ -57,6 +57,8 @@
 | DHCP ACD 关闭 | `LWIP_DHCP_DOES_ACD_CHECK=0`，消除 ~10.6s ACD 竞态导致的偶发不绑定 | 08-16 |
 | 网络回归 harness | `make test-network` + `OS01_TCP_ECHO_DELAY_MS` delayed-reply + 20/20 no-delay + 10/10 delay250 cohort | 08-16 |
 | IPv4 非阻塞 TCP connect 与 `SO_ERROR`（CURL-1） | `connect()` 返回 `EINPROGRESS`；`NETCONN_EVT_ERROR` 映射 `ECONNREFUSED`，`getsockopt(SOL_SOCKET, SO_ERROR)` 一次性读取并清零；双架构 `tcp_nonblock` 探针覆盖成功/拒绝/超时 | 12-23 |
+| 双架构同步 IPv4 DNS 验收（CURL-2） | 隔离 QEMU 以太网 DHCP/ARP/DNS 夹具 + `test-curl-dns`；libc `getaddrinfo()` 覆盖 IPv4 字面量、A 记录、NXDOMAIN 与无应答超时（5005 ms）；双架构 `testd` schema-v2 PASS | 12-25 |
+| 双架构 HTTP/1.1 CLI 验收（CURL-3） | os01-packages curl 8.24.0 static PIE HTTP-only 配方；`test-curl-http` 验证 `curl --version`、IP/域名下载、`-L` 重定向、拒绝连接与连接超时；双架构 schema-v2 PASS | 12-25 |
 
 ---
 
@@ -121,6 +123,7 @@ aarch64 自动化 SSH 登录验收；两块真机的网卡驱动与 IRQ / DMA �
 
 ```
 P5: socket ✅ → AF_UNIX 流式 socketpair ✅（2026-12-13）+ 命名 AF_UNIX ✅ + SCM_RIGHTS/memfd_create ✅（余抽象地址、SOCK_DGRAM）
-    CURL-1 ✅ IPv4 非阻塞 TCP connect + SO_ERROR（2026-12-23）→ CURL-2 同步 IPv4 DNS 验收待做
+    CURL-1 ✅ IPv4 非阻塞 TCP connect + SO_ERROR（2026-12-23）→ CURL-2 ✅ 双架构同步 IPv4 DNS 验收（2026-12-25）→ CURL-3 ✅ 配方与双架构 HTTP/1.1 验收（2026-12-25）→ CURL-4 ✅ 目标依赖锁定与缓存键
+    CURL-5 / CURL-6：os01-packages mbedTLS HTTPS 后端 + ca-certificates 与 compat 镜像 `/bin/curl`/CA bundle 已落地；受控 HTTPS/CA E2E 与夜间 suite 接线待做
     BusyBox 内建 TLS ✅ → HTTPS wget E2E ✅（x86_64，2026-12-13；aarch64 HTTPS 用例待接入）
 ```

@@ -5,6 +5,23 @@
 
 ## 2026-12-26
 
+- docs(roadmap): **路线图清理——移除已完成项并同步配套文档**：
+  - **移除已完成项**：删除动态链接器 `DYNLINK-M1`–`M4` 专题章节与 P5 行、`OSREF-3` 行（ext2 写乱序与挂载中拔盘已闭环）、`CURL-2`/`CURL-3`/`CURL-4` 行；`OSREF-2` 收窄为剩余 ③ 虚拟控制接口；待办总览 P5 7→6、curl 5→2、其他 OS 设计借鉴 5→4，移除专题（动态链接）行；基准更新至 `e11a88b6`。
+  - **配套文档同步**：`docs/syscall/syscall.md` 动态链接器底账更新为 T1–T4 与 `DYNLINK-M1`–`M4` 全闭环（余解释器 ABI 裁决）并同步 HTTPS/TLS 现状；`docs/libc/libc.md` 补充 `<dlfcn.h>`/共享库 TLS 覆盖并更新对应缺口清单；`docs/arch.md` 同步 aarch64 `DYNLINK-M1`–`M4` 夹具齐平状态；`docs/net/network.md` 依赖链更新 `CURL-2`/`CURL-3`/`CURL-4`/`CURL-6` 状态；`docs/testing/testing-policy.md` 更新场景/条目计数（584 场景 / 595 条目）；`docs/roadmap.md` 近期闭环索引补入 `OSREF-2` ①②、`DYNLINK-M1`–`M4`、`OSREF-3`、`CURL-2`/`CURL-3`/`CURL-4` 并刷新 `TEST-2` 进度计数。
+
+- feat(ldso,kernel,libc): **`DYNLINK-M1`–`M4` 动态链接器演进全量闭环**（[M1 spec](superpowers/specs/2026-12-25-dynlink-m1-search-gnuhash-capacity-design.md) / [plan](superpowers/plans/2026-12-25-dynlink-m1-search-gnuhash-capacity.md)、[M2](superpowers/specs/2026-12-25-dynlink-m2-reloc-relro-lifecycle-design.md)、[M3](superpowers/specs/2026-12-25-dynlink-m3-dlopen-runtime-design.md)、[M4](superpowers/specs/2026-12-25-dynlink-m4-tls-runtime-design.md)）：
+  - **M1**（`30023043`、`573a8002`、`18611faa`、`857ef8e1`）：内核 ELF 与 `ld.so` 支持 `DT_GNU_HASH` 与 SYSV `DT_HASH`、`DT_RPATH`/`LD_LIBRARY_PATH`/`DT_RUNPATH` + `$ORIGIN` 搜索、`(st_dev, st_ino)` + `DT_SONAME` 去重，DSO 表按页 `mmap` 动态扩容（封顶 256 DSO / 64 `DT_NEEDED`）；`test_ldso_units`/`test_elf_load_4k` 与双架构 `systest` `exec_dyn_m1` 覆盖。
+  - **M2**（`474f5c5e`）：共享库 `ABS64` 非零 addend、`COPY`、弱未定义符号、`IRELATIVE`、`PT_GNU_RELRO`、`DT_INIT`/`DT_FINI`/`DT_INIT_ARRAY`/`DT_FINI_ARRAY`/`DT_PREINIT_ARRAY`、`os01_rtld_ops` 常驻契约与 `__cxa_atexit`/`__cxa_finalize` 拓扑序构造/逆序析构；双架构 `exec_dyn_m2` 覆盖。
+  - **M3**（`86ab55a4`）：`<dlfcn.h>` 与 `dlopen`/`dlsym`/`dlclose`/`dlerror`/`dladdr` 合入 `libc.so`（sysroot 提供空 `libdl.a` 桩），`RTLD_LAZY` 采用 Eager 策略，支持 `RTLD_NOW`/`LOCAL`/`GLOBAL`/`DEFAULT`/`NEXT`/`NOLOAD`/`NODELETE`、非致命失败回滚、引用计数卸载与 `ld.so` futex 递归锁；双架构 `exec_dyn_m3` 覆盖。
+  - **M4**（`e06a24c7`）：统一 `os01_tcb_t` 与双架构 TLS ABI（x86_64 Variant II / AArch64 Variant I）、动态程序 `PT_TLS` 交由 `ld.so`、每线程 DTV、`DTPMOD`/`DTPOFF`/`TPOFF` 与 AArch64 `R_AARCH64_TLSDESC`、`__tls_get_addr` 与 `pthread_create`/退出回收联调；双架构 `exec_dyn_m4` 覆盖。
+
+- feat(ext2,test): **`OSREF-3` ext2 写乱序与挂载中拔盘崩溃一致性深化闭环**（[报告](superpowers/reports/2026-12-26-osref-3-ext2-hot-unplug.md)、[spec](superpowers/specs/2026-12-26-osref-3-ext2-hot-unplug-design.md)、[plan](superpowers/plans/2026-12-26-osref-3-ext2-hot-unplug.md)）：
+  - `crash_disk` 新增 M4 脚本化回放（`crash_span_t`/`crash_disk_replay`）与设备 flush/write `-EIO` 故障注入；新增 `ext2_offline` 封装 `mke2fs`/`e2fsck -fn` 双检（检测 e2fsprogs `-fn` 汇总计数误报）。
+  - `ext2_vfs_rename` 传播目标查找错误并支持同目录同扇区单扇区原位改名；`ext2_write_locked` 对所有增长先 barrier 再写 inode，成功后才发布活动节点大小（部分写保留原错误）。
+  - `test_ext2_bcache_suite` 覆盖 9 类工作负载 M4 写乱序矩阵、挂载中拔盘/增长拔盘矩阵（原始镜像逐片 `ext2_fsck_checker` + `e2fsck -fn` + 生产 VFS 重挂遍历）；`usb_hotplug_e2e.py` 新增 5d/5e RW 改名拔盘恢复与 `--require-lockdep` 门禁，双架构 `KERNEL_LOCKDEP=1` PASS；修复 uACPI 自旋锁按调用点分配 lockdep key 的 `SELF_DEADLOCK` 假阳性（`5c317243`）。
+
+- feat(pkg,image): **curl 配方与 HTTPS 集成（`CURL-3`–`CURL-6`）**：os01-packages PR #3（merge `00a792f`：`1abcee9` curl 8.24.0 HTTP-only 配方、`8b3cf46` 目标依赖摘要锁定与缓存键、`8d2e4be` mbedTLS PSA Crypto/`FS_IO`/OS01 `getrandom` 配置）与 PR #4（merge `7a6fa18`：`cebbd7e` mbedTLS HTTPS 后端 + `ca-certificates` 2026-12-03；`998a782` 锁定 GCS 摘要）已合入；主仓 `2c26c7cf` 将 `/bin/curl` 与默认 CA bundle 接入 compat 镜像。`CURL-3`（配方与双架构 HTTP/1.1 CLI 验收）与 `CURL-4` 闭环；`CURL-5`/`CURL-6` 的受控 HTTPS/CA E2E 与夜间 suite 接线仍待完成。
+
 - feat(wm): **`OSREF-2` ① 声明式 `.ipc` IDL 与 `wm_proto` 三端统一重构**：
   - 新增协议无关编译器 `scripts/gen_ipc.py`（Python 3 stdlib）与 `libwm/proto/wm.ipc`（28 条 v1/v2 消息 SSOT），物理拆分生成 `wm_proto_{wire,client,server}_gen.h` 与 `wm_proto_{common,client,server}_gen.c`，并引入 `libwm_server.a` 实现客户端/服务端符号隔离。
   - 将 `libwm`（`wm_client.c`/`wm_surface.c`）、`user/wm`（统一 AF_UNIX/TCP 帧循环与 `wm_proto_dispatch_req` 16 项回调）及 `tools/wm-viewer`（`wm_viewer_core.c`）全部迁移至生成的编解码器与回调表分发器，统一 `WM_ERR_PROTOCOL` / `WM_ERR_INVALID_ARG` 校验口径。
@@ -21,6 +38,16 @@
   - 文档收口：`docs/roadmap.md` 移除 OSREF-0 未完成项（其他 OS 设计借鉴未完成项 6→5），并更新近期闭环索引。
 
 ## 2026-12-25
+
+- feat(wm,libwm,libgui): **`OSREF-2` ② 分层表面、工作区与独立壁纸客户端闭环**（[spec](superpowers/specs/2026-12-25-osref-2-wm-layers-design.md)、[plan](superpowers/plans/2026-12-25-osref-2-wm-layers.md)）：
+  - `wm_proto` 新增 `WM_CAP_LAYERS` 与 `WM_REQ_CREATE_LAYER_SURFACE`（`BACKGROUND`/`NORMAL`/`TOP`/`OVERLAY` + `exclusive_zone`）；场景层叠、遮挡裁剪、命中与 `work_top` 工作区按角色约束；`libwm` 暴露 `wm_surface_create_layer()`；`wm_wallpaper` 拆为独立 `/bin/wm_wallpaper` 客户端，异常退出露出纯色底不自动重启。
+  - `wm_e2e_test.py`/`terminal_wm_e2e.py` 覆盖双架构独立壁纸、焦点层叠与远程 `wm-viewer` 兼容；同步 `docs/gui/gui.md`。
+
+- feat(net,test): **`CURL-2` 双架构同步 IPv4 DNS 验收闭环**（[报告](superpowers/reports/2026-12-25-curl-2-ipv4-dns.md)、[spec](superpowers/specs/2026-12-25-curl-2-ipv4-dns-design.md)、[plan](superpowers/plans/2026-12-25-curl-2-ipv4-dns.md)）：
+  - 新增隔离 QEMU 以太网 DHCP/ARP/DNS 夹具与 `test-curl-dns` 独立入口；`user/test_curl_dns.c` 探针经 libc `getaddrinfo()` 覆盖 IPv4 字面量、A 记录、NXDOMAIN 与无应答超时，双架构 `testd` schema-v2 验收 PASS（静默超时 5005 ms），登记夜间 suite `curl-dns-x86_64`/`curl-dns-aarch64`。
+
+- feat(pkg,test): **`CURL-3` 双架构 HTTP/1.1 CLI 验收闭环**（os01-packages PR #3 merge `00a792f` / 配方 `1abcee9`；验收报告 `docs/superpowers/reports/2026-12-25-curl-3-http-cli.md`）：
+  - os01-packages 新增 curl 8.24.0 static PIE HTTP-only 配方（最小 SDK 交叉构建，候选无 `PT_INTERP`/`DT_NEEDED` 且构建可复现）；OS01 侧新增隔离 DHCP/DNS/TCP/HTTP 夹具与 `test-curl-http` 入口，双架构 QEMU 验证 `curl --version`、IP/域名下载、`-L` 重定向、拒绝连接与连接超时，schema-v2 PASS。
 
 - docs(roadmap): **路线图二次清理——从旧基线 `9e1b0f9` 回溯重扫，补齐 CURL-1 与 `lseek` 归位遗漏项**：
   - **遗漏项补删**：移除 curl `CURL-1`（IPv4 非阻塞 TCP connect 与 `SO_ERROR` 已于 2026-12-23 完成）与 P3「`lseek` 归位」（2026-12-22 完成）两项；curl 专题 6→5，P3 `libc / 可选能力` 行收窄为可选图片解码库；同步更新 `CURL-3` 前置（不再依赖 `CURL-1`）、验收说明与 `docs/libc/libc.md` 限制表、`docs/gui/gui.md`、`docs/net/network.md` 依赖链。

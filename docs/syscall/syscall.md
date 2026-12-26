@@ -227,24 +227,30 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 
 ### 动态链接器（T1/T2/T3/T4 已闭环，双架构）
 
-依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec `PT_INTERP`）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ T4 ✅（aarch64 对齐，2026-12-05）→ Alpine apk/musl`；旁支：`ospkg ✅（2026-12-10，static-PIE 原生包管理客户端，走自有索引 / 包格式，**不等价于** apk 仓库兼容）`。
+依赖链：`ELF loader ✅ → 动态链接器 T1 ✅（exec PT_INTERP）→ T2 ✅（符号重定位 / DT_NEEDED 装载）→ T3 ✅（共享 libc + MAP_PRIVATE file-backed 装库）→ T4 ✅（aarch64 对齐，2026-12-05）→ DYNLINK-M1–M4 ✅（2026-12-26）→ Alpine apk/musl`；旁支：`ospkg ✅（2026-12-10，static-PIE 原生包管理客户端，走自有索引 / 包格式，**不等价于** apk 仓库兼容）`。
 
-**已闭环**：T1/T2/T3（2026-11-28，x86_64）与 **T4 aarch64 对齐（2026-12-05）**——aarch64 侧 `kernel/arch/aarch64/fs/user_elf.c:144` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝），`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像、demand-fill 支持 `PROT_READ|PROT_EXEC`；`libc.so` / `ld.so` 随**每个 aarch64 镜像**发布（`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`，此前只对 x86_64 生效）；systest 侧 T1/T2/T3/T3B 动态链接夹具（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）在 aarch64 启用并跑通 QEMU E2E。用户程序侧标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`。
+**已闭环（T1–T4）**：T1/T2/T3（2026-11-28，x86_64）与 **T4 aarch64 对齐（2026-12-05）**——aarch64 侧 `kernel/arch/aarch64/fs/user_elf.c:144` 接受 `PT_INTERP` 段并做路径与尺寸校验（此前 aarch64 全静态、遇 `PT_INTERP` 直接拒绝），`kernel/arch/aarch64/memory/user_image.c:350` 的解析入口放行动态映像、demand-fill 支持 `PROT_READ|PROT_EXEC`；`libc.so` / `ld.so` 随**每个 aarch64 镜像**发布（`config/rootfs.mk` 的 `ROOTFS_INTERP_FILES` 与 `mk/components/user.mk` 的 `USER_INTERP_RUNTIME` 同时覆盖 `aarch64-none-elf`，此前只对 x86_64 生效）；systest 侧 T1/T2/T3/T3B 动态链接夹具（`user/systest/fixtures/{interp_probe.c,t2_main.c,dyn_hole.c}` + `interp_entry.S`）在 aarch64 启用并跑通 QEMU E2E。用户程序侧标准 flat 程序与目录程序改链 `libc.so`（`user/Makefile` 的 `USER_DYNAMIC_LDFLAGS`），另新增共享 `libm.so` / `libgfx.so` / `libgui.so`。
 
 动态主程序的 `RELATIVE` 由内核应用，`GLOB_DAT`、`JUMP_SLOT` 和零加数的绝对地址重定位由 `ld.so` 解析。SQLite3 和 TinyCC 用后者初始化函数指针表，x86_64 使用 `R_X86_64_64`，aarch64 使用 `R_AARCH64_ABS64`。这两种绝对地址记录限于带 `PT_INTERP` 的主程序，要求非零符号索引和可写、不可执行的目标槽。加载器向标准错误输出诊断和调试标记。
 
+**已闭环（DYNLINK-M1–M4，2026-12-26）**（spec/plan 见 `docs/superpowers/specs/2026-12-25-dynlink-*` 与 `docs/superpowers/plans/2026-12-25-dynlink-*`）：
+
+- **M1 搜索路径与容量**：内核 ELF 与 `ld.so` 支持 `DT_GNU_HASH` 与 SYSV `DT_HASH`；相对 `DT_NEEDED` 按 `DT_RPATH`（无 `DT_RUNPATH` 时）→ `LD_LIBRARY_PATH`（`AT_SECURE != 0` 时忽略）→ `DT_RUNPATH` → `/lib:/usr/lib` 搜索并展开 `$ORIGIN`，以 `(st_dev, st_ino)` + `DT_SONAME` 去重；DSO 表按页 `mmap` 动态扩容（封顶 256 DSO、单镜像 64 `DT_NEEDED`）。
+- **M2 重定位与生命周期**：共享库 `ABS64` 非零 addend、`COPY`、弱未定义符号、`IRELATIVE`、`PT_GNU_RELRO`；`DT_INIT`/`DT_FINI`/`DT_INIT_ARRAY`/`DT_FINI_ARRAY`/`DT_PREINIT_ARRAY` 与版本表标签宽容；`os01_rtld_ops` 常驻契约配合 `libc` `__cxa_atexit`/`__cxa_finalize` 实现拓扑序构造与逆序析构。
+- **M3 运行时加载**：`<dlfcn.h>` 的 `dlopen`/`dlsym`/`dlclose`/`dlerror`/`dladdr` 合入 `libc.so`（sysroot 提供空 `libdl.a` 桩），`RTLD_LAZY` 按 Eager 策略立即绑定（同 `RTLD_NOW`），支持 `RTLD_LOCAL`/`RTLD_GLOBAL`/`RTLD_DEFAULT`/`RTLD_NEXT`/`RTLD_NOLOAD`/`RTLD_NODELETE`、非致命失败回滚、引用计数卸载与 `ld.so` futex 递归锁。
+- **M4 共享库 TLS**：统一 `os01_tcb_t` 与双架构 TLS ABI（x86_64 Variant II / AArch64 Variant I），带 `PT_INTERP` 的动态程序由 `ld.so` 负责全部 `PT_TLS`、每线程 DTV 与 `DTPMOD`/`DTPOFF`/`TPOFF`/AArch64 `R_AARCH64_TLSDESC` 重定位，`__tls_get_addr` 与 `pthread_create`/退出回收联调。
+
+验收：宿主 `test_ldso_units` / `test_elf_load_4k` 与双架构 QEMU `systest` `exec_dyn_m1`–`exec_dyn_m4` 全绿。
+
 **剩余范围**（两架构同缺）：
 
-- **dlopen / dlsym**：未实现。
-- **GNU hash**：库侧严格拒绝（只支持 SYSV `DT_HASH`），主镜像侧容忍 T1 默认风格产物。
-- **`.so` 内 TLS**：未实现。
-- **lazy PLT**：未做（当前 eager 绑定）。
 - **解释器 ABI 裁决**（T3 落档）：GNU-note 主镜像 + PT_INTERP 维持 exec 两入口 `-ENOEXEC`
-  （`kernel/arch/x86_64/sched/exec.c:548-556` spawn 路径、`:786-790` exec 路径，判定函数
-  `x86_exec_interp_abi_ok()` `kernel/include/arch/x86_64/elf_image.h:51-54`）。打开 GNU-note 动态二进制前
+  （`kernel/arch/x86_64/sched/exec.c` 的 spawn/exec 路径均经 `x86_exec_interp_abi_ok()`
+  `kernel/include/arch/x86_64/elf_image.h` 校验）。打开 GNU-note 动态二进制前
   须先裁决「解释器任务级 ABI 分流」——int80 按任务级 `PF_LINUX_ABI` 分流会把 ld.so 原生 syscall 路由进 compat 表。
+- **lazy PLT**：未做；`RTLD_LAZY` 按已拍板的 Eager 策略立即绑定（属设计取舍而非缺口）。
 
-设计 spec / plan 与完整闭环记录见 `docs/superpowers/specs/2026-11-2{7,8}-*` 与 `docs/changelog.md` 2026-11-27 / 2026-11-28 条目。
+设计 spec / plan 与完整闭环记录见 `docs/superpowers/specs/2026-11-2{7,8}-*`、`docs/superpowers/specs/2026-12-25-dynlink-*` 与 `docs/changelog.md` 2026-11-27 / 2026-11-28 / 2026-12-26 条目。
 
 ### 信号语义缺口
 
@@ -276,7 +282,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
 | **AF_UNIX / socketpair** | **流式 AF_UNIX + `SCM_RIGHTS` + `memfd_create` 已闭环**：匿名首版（`SYS_socketpair = 89`）与 GUI-5a 命名 `AF_UNIX` `SOCK_STREAM`（`kernel/fs/unix_socket.c`）均已落地；`SYS_sendmsg`(90)/`SYS_recvmsg`(91) 支持 `SCM_RIGHTS` 文件描述符传递，`SYS_memfd_create`(92) + 文件封存（`F_SEAL_SHRINK`/`GROW`/`WRITE`/`SEAL`）已落地并接入 `user/wm`/`libwm`。**剩余**：抽象地址、数据报（`SOCK_DGRAM`） | —（流式与 FD 传递已落地） |
-| **HTTPS / TLS** | **首版已闭环（2026-12-13）**：路线裁决冻结为 BusyBox 1.36 内建 TLS（`CONFIG_TLS=y` / `CONFIG_FEATURE_WGET_HTTPS=y`），`libmbedtls.a` 仍只入库不链接（`ospkg` 仅复用其 SHA-256）。x86_64 网络套件新增 `wget_https`：guest 从 `10.0.2.2:18443` 下载 `OS01 HTTPS test\n`，host fixture 记录本轮 TLS 请求，`make test-qemu SUITE=network` 以 `12 passed` 为门禁。**剩余**：aarch64 网络套件维持 11 项、不启用 HTTPS；mbedTLS 接入路线保持冻结 | —（首版已落地） |
+| **HTTPS / TLS** | **首版已闭环（2026-12-13）**：路线裁决冻结为 BusyBox 1.36 内建 TLS（`CONFIG_TLS=y` / `CONFIG_FEATURE_WGET_HTTPS=y`），`libmbedtls.a` 仍只入库不链接（`ospkg` 仅复用其 SHA-256）。x86_64 网络套件新增 `wget_https`：guest 从 `10.0.2.2:18443` 下载 `OS01 HTTPS test\n`，host fixture 记录本轮 TLS 请求，`make test-qemu SUITE=network` 以 `12 passed` 为门禁。os01-packages 已为 curl 启用 mbedTLS 客户端配置（PSA Crypto、`FS_IO`、OS01 `getrandom`）与 HTTPS 后端并合入 `ca-certificates`，compat 镜像已纳入 `/bin/curl` 与默认 CA bundle（CURL-6 集成部分）。**剩余**：aarch64 网络套件维持 11 项、不启用 HTTPS；curl 的受控 HTTPS/CA 校验 E2E（可信证书成功以及未知 CA/过期证书/主机名不匹配失败）与夜间 suite 接线待补（见 roadmap `CURL-5`/`CURL-6`） | —（首版已落地） |
 
 ### libc 侧相关缺口
 
