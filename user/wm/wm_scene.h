@@ -61,7 +61,15 @@ typedef struct wm_window {
     uint32_t        flags;
     uint32_t        layer;
     uint32_t        exclusive_zone;
+    uint32_t        anchor;
+    uint32_t        margin_top;
+    uint32_t        margin_left;
+    uint32_t        margin_bottom;
+    uint32_t        margin_right;
+    uint32_t        zone_edge;
+    uint32_t        keyboard_interactivity;
     bool            passive;
+    bool            fixed_size;
     int32_t         frame_x;
     int32_t         frame_y;
     uint32_t        content_w;
@@ -90,7 +98,10 @@ typedef struct wm_scene_ops {
 typedef struct wm_scene {
     int32_t            screen_w;
     int32_t            screen_h;
+    uint32_t           work_left;
     uint32_t           work_top;
+    uint32_t           work_right;
+    uint32_t           work_bottom;
     wm_window_t        windows[WM_MAX_WINDOWS];
     wm_win_handle_t    z_order[WM_MAX_WINDOWS];
     uint32_t           z_count;
@@ -142,6 +153,11 @@ wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
                                     const char *title);
 wm_window_t *wm_scene_create_layer_window(wm_scene_t *scene, uint32_t client_idx,
                                           const wm_req_create_layer_surface_t *req);
+wm_irect_t wm_scene_work_area(const wm_scene_t *scene);
+int wm_scene_validate_layer_v2(const wm_scene_t *scene,
+                               const wm_req_create_layer_surface_v2_t *req);
+wm_window_t *wm_scene_create_layer_window_v2(wm_scene_t *scene, uint32_t client_idx,
+                                             const wm_req_create_layer_surface_v2_t *req);
 void wm_scene_destroy_window(wm_scene_t *scene, wm_win_handle_t h);
 
 void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title);
