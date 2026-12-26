@@ -503,7 +503,7 @@ int main(int argc, char **argv)
             }
         }
         bool clock_24h = true;
-        desktop_shell_get_settings(app.shell, NULL, NULL, &clock_24h);
+        desktop_shell_get_settings(app.shell, NULL, &clock_24h);
         time_t now = wall_now();
         time_t minute = now / 60;
         if (!app.has_clock_sample || minute != app.last_clock_minute ||

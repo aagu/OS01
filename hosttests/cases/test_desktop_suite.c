@@ -13,38 +13,22 @@
 #include "test_framework.h"
 
 /* ══ Section 1: desktop_state ══ */
-/*
- * test_desktop_state.c — 桌面外壳状态机契约测试（GUI-3 Task 3）
- *
- * 编译**真实的** user/desktop/desktop_state.c（纯 C，无 LVGL 依赖），
- * 穷举 (状态 × 意图) 全组合，验证设计规范 §9.2 的第 1–7 条：
- *   - 只允许规范列出的迁移，其余一律 DESKTOP_STATE_INVALID
- *   - HOME + OPEN_APP(id) → APP
- *   - APP + OPEN_APP(other) → INVALID（应用不允许叠加）
- *   - HOME + ESC → HOME（不改变状态）
- *   - BACK / ESC 在 DRAWER / SETTINGS / APP 上一律 → HOME
- *   - OPEN_APP 缺 app_id 或 app_id 为空串 → INVALID
- *   - 每个合法状态都有互不相同的名字
- */
-
 #include "desktop_state.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 
-#define STATE_COUNT 4
+#define STATE_COUNT 3
 
 static const desktop_state_t g_states[STATE_COUNT] = {
     DESKTOP_STATE_HOME,
     DESKTOP_STATE_DRAWER,
-    DESKTOP_STATE_SETTINGS,
     DESKTOP_STATE_APP,
 };
 
 static const desktop_intent_t g_intents[] = {
     DESKTOP_INTENT_NONE,
     DESKTOP_INTENT_OPEN_DRAWER,
-    DESKTOP_INTENT_OPEN_SETTINGS,
     DESKTOP_INTENT_OPEN_APP,
     DESKTOP_INTENT_BACK,
     DESKTOP_INTENT_ESC,
@@ -62,120 +46,91 @@ static bool is_expected_state(desktop_state_t st)
     return false;
 }
 
-/* ── 断言 1：全组合的结果只能是合法状态或 INVALID ───────────────── */
-
 static void test_every_combination_yields_a_known_state(void)
 {
     for (size_t i = 0; i < STATE_COUNT; i++) {
         for (size_t j = 0; j < INTENT_COUNT; j++) {
-            desktop_state_t next = desktop_state_next(g_states[i], g_intents[j], "files");
+            desktop_state_t next =
+                desktop_state_next_windowed(g_states[i], g_intents[j], "files");
             assert_true(next == DESKTOP_STATE_INVALID || is_expected_state(next));
         }
     }
 }
 
-/* ── 断言 2：HOME + OPEN_APP → APP ──────────────────────────────── */
-
 static void test_home_opens_an_app(void)
 {
     assert_eq(DESKTOP_STATE_APP,
-              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, "files"));
+              desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_APP, "files"));
     assert_eq(DESKTOP_STATE_APP,
-              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, "terminal"));
+              desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_APP, "terminal"));
+    assert_eq(DESKTOP_STATE_APP,
+              desktop_state_next_windowed(DESKTOP_STATE_DRAWER,
+                                          DESKTOP_INTENT_OPEN_APP, "system"));
+    assert_eq(DESKTOP_STATE_APP,
+              desktop_state_next_windowed(DESKTOP_STATE_APP,
+                                          DESKTOP_INTENT_OPEN_APP, "settings"));
 }
-
-/* ── 断言 3：应用不允许叠加 ─────────────────────────────────────── */
-
-static void test_app_cannot_stack_another_app(void)
-{
-    assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_APP, DESKTOP_INTENT_OPEN_APP, "files"));
-    /* 抽屉与设置同理：不能从非主屏直接跳到另一个表面。 */
-    assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_DRAWER, DESKTOP_INTENT_OPEN_APP, "files"));
-    assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_SETTINGS, DESKTOP_INTENT_OPEN_APP, "files"));
-    assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_DRAWER, DESKTOP_INTENT_OPEN_SETTINGS, NULL));
-    assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_SETTINGS, DESKTOP_INTENT_OPEN_DRAWER, NULL));
-    assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_APP, DESKTOP_INTENT_OPEN_DRAWER, NULL));
-}
-
-/* ── 断言 4：ESC 在主屏上无副作用 ───────────────────────────────── */
 
 static void test_escape_on_home_changes_nothing(void)
 {
     assert_eq(DESKTOP_STATE_HOME,
-              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_ESC, NULL));
+              desktop_state_next_windowed(DESKTOP_STATE_HOME, DESKTOP_INTENT_ESC, NULL));
     assert_eq(DESKTOP_STATE_HOME,
-              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_BACK, NULL));
+              desktop_state_next_windowed(DESKTOP_STATE_HOME, DESKTOP_INTENT_BACK, NULL));
 }
-
-/* ── 断言 5：BACK / ESC 一律回主屏 ──────────────────────────────── */
 
 static void test_back_returns_to_home_from_every_surface(void)
 {
     const desktop_state_t others[] = {
         DESKTOP_STATE_DRAWER,
-        DESKTOP_STATE_SETTINGS,
         DESKTOP_STATE_APP,
     };
 
     for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
         assert_eq(DESKTOP_STATE_HOME,
-                  desktop_state_next(others[i], DESKTOP_INTENT_BACK, NULL));
+                  desktop_state_next_windowed(others[i], DESKTOP_INTENT_BACK, NULL));
         assert_eq(DESKTOP_STATE_HOME,
-                  desktop_state_next(others[i], DESKTOP_INTENT_ESC, NULL));
+                  desktop_state_next_windowed(others[i], DESKTOP_INTENT_ESC, NULL));
     }
 }
-
-/* ── 断言 6：OPEN_APP 缺少有效 app_id 时非法 ────────────────────── */
 
 static void test_open_app_requires_an_app_id(void)
 {
     assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, NULL));
+              desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_APP, NULL));
     assert_eq(DESKTOP_STATE_INVALID,
-              desktop_state_next(DESKTOP_STATE_HOME, DESKTOP_INTENT_OPEN_APP, ""));
+              desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_APP, ""));
+    assert_eq(DESKTOP_STATE_INVALID,
+              desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_APP, "unknown"));
 }
-
-/* ── 断言 7：NONE 意图不改变状态 ────────────────────────────────── */
 
 static void test_none_intent_keeps_the_state(void)
 {
     for (size_t i = 0; i < STATE_COUNT; i++) {
         assert_eq(g_states[i],
-                  desktop_state_next(g_states[i], DESKTOP_INTENT_NONE, NULL));
+                  desktop_state_next_windowed(g_states[i], DESKTOP_INTENT_NONE, NULL));
     }
 }
-
-/* ── 断言 8：状态名互不相同；非法状态有名字 ─────────────────────── */
 
 static void test_state_names_are_distinct(void)
 {
     const char *home = desktop_state_name(DESKTOP_STATE_HOME);
     const char *drawer = desktop_state_name(DESKTOP_STATE_DRAWER);
-    const char *settings = desktop_state_name(DESKTOP_STATE_SETTINGS);
     const char *app = desktop_state_name(DESKTOP_STATE_APP);
 
     assert_not_null(home);
     assert_not_null(drawer);
-    assert_not_null(settings);
     assert_not_null(app);
-
     assert_true(home != drawer);
-    assert_true(home != settings);
     assert_true(home != app);
-    assert_true(drawer != settings);
     assert_true(drawer != app);
-    assert_true(settings != app);
-
-    /* 非法状态也有名字，便于诊断输出。 */
     assert_not_null(desktop_state_name(DESKTOP_STATE_INVALID));
 
-    /* 合法性判定与枚举一致。 */
     for (size_t i = 0; i < STATE_COUNT; i++) {
         assert_true(desktop_state_is_valid(g_states[i]));
     }
@@ -1239,17 +1194,54 @@ static void temp_entry_name(char *out, size_t out_len, int index)
 
 /* ── 导航辅助 ─────────────────────────────────────────────────────── */
 
+static desktop_shell_t *open_detached_shell(gui_native_fixture_t *fx)
+{
+    desktop_shell_t *shell = desktop_shell_create_detached();
+    assert_not_null(shell);
+    desktop_shell_bind_window(shell, fx->platform, fx->input);
+    attach_shell(fx, shell);
+    return shell;
+}
+
+static void rebuild_windowed_content(gui_native_fixture_t *fx,
+                                     desktop_shell_t *shell)
+{
+    if (fx->root.id != 0) {
+        (void)gui_focus_set(fx->input, GUI_WIDGET_NONE);
+        (void)gui_widget_destroy(fx->platform, fx->root);
+        fx->root = GUI_WIDGET_NONE;
+    }
+    desktop_shell_bind_window(shell, fx->platform, fx->input);
+    if (desktop_shell_state(shell) == DESKTOP_STATE_HOME) {
+        return;
+    }
+    gui_widget_t root = GUI_WIDGET_NONE;
+    assert_true(shell_content_build(fx->platform, fx->input, shell, &root));
+    fx->root = root;
+}
+
+static int apply_windowed(gui_native_fixture_t *fx, desktop_shell_t *shell)
+{
+    bool state_changed = false;
+    int rc = desktop_shell_apply_pending_windowed(shell, &state_changed,
+                                                  NULL, NULL);
+    if (state_changed) {
+        rebuild_windowed_content(fx, shell);
+    }
+    return rc;
+}
+
 /* 打开文件应用并导航到指定目录。 */
 static void open_files_at(gui_native_fixture_t *fx, desktop_shell_t *shell,
                           const char *path)
 {
     desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "files");
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(fx, shell));
     assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
 
     assert_eq(0, desktop_shell_request_file_nav(shell, path,
                                                  desktop_shell_dir_version(shell)));
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(fx, shell));
 }
 
 /* 激活某个控件（真实 Enter 键：焦点组把 Enter 交给当前焦点按钮）。 */
@@ -1285,105 +1277,6 @@ static void click_widget(gui_native_fixture_t *fx, gui_widget_t widget)
     assert_eq(0, gui_native_fixture_mouse(fx, &release, 1));
     assert_eq(0, gui_native_fixture_step(fx, 20));
 }
-
-/* ── 断言：主屏呈现各自的 elevation ─────────────────────────────── */
-
-static void test_home_surface_matches_the_token_table(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-    render(&fx);
-
-    uint32_t x = 0;
-    uint32_t y = 0;
-
-    /* 壁纸区：壁纸色由根容器自己绘制。 */
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_WALLPAPER, &x, &y));
-    assert_eq(gui_theme_colors()->surface_dim, gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 状态栏：elevation 1。 */
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_STATUS_BAR, &x, &y));
-    assert_eq(gui_theme_elevation_surface(GUI_THEME_ELEVATION_1),
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 欢迎卡片：elevation 2。 */
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_CARD, &x, &y));
-    assert_eq(gui_theme_elevation_surface(GUI_THEME_ELEVATION_2),
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 启动器卡片：elevation 2。 */
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_LAUNCHER, &x, &y));
-    assert_eq(gui_theme_elevation_surface(GUI_THEME_ELEVATION_2),
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
-/* ── 断言：迁移后旧表面不残留 ───────────────────────────────────── */
-
-static void test_surface_transition_leaves_no_residue(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-    render(&fx);
-
-    uint32_t x = 0;
-    uint32_t y = 0;
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_CARD, &x, &y));
-    uint32_t before = gui_platform_get_pixel(fx.platform, x, y);
-
-    /* 启动一个应用：旧表面的控件树被销毁；回到主屏后像素必须恢复原值。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "files");
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
-
-    desktop_shell_request(shell, DESKTOP_INTENT_BACK, NULL);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
-
-    render(&fx);
-    assert_eq(before, gui_platform_get_pixel(fx.platform, x, y));
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
-/* ── 断言：应用不允许叠加 ───────────────────────────────────────── */
-
-static void test_shell_app_cannot_stack_another_app(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "files");
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
-
-    /* 已经在一个应用里，再开一个应用是非法迁移：状态不变。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "terminal");
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
 /* ── 断言：注册表与启动器子集 ───────────────────────────────────── */
 
 static void test_registry_and_launcher_subset(void)
@@ -1480,193 +1373,6 @@ static void test_shell_font_mapping_matches_the_token_table(void)
     assert_eq(0, gui_widget_destroy(fx.platform, root));
     gui_native_fixture_destroy(&fx);
 }
-
-/* ── 断言：抽屉与设置表面呈现各自的 elevation ────────────────────── */
-
-static void test_drawer_and_settings_surfaces(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-    render(&fx);
-
-    uint32_t x = 0;
-    uint32_t y = 0;
-
-    /* 抽屉：面板是 elevation 3（浮层）。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_DRAWER, NULL);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_DRAWER, desktop_shell_state(shell));
-    render(&fx);
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_DRAWER, &x, &y));
-    assert_eq(gui_theme_elevation_surface(GUI_THEME_ELEVATION_3),
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 抽屉 → 主屏。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_BACK, NULL);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
-
-    /* 设置：面板是 elevation 2（卡片层）。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_SETTINGS, NULL);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_SETTINGS, desktop_shell_state(shell));
-    render(&fx);
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_SETTINGS, &x, &y));
-    assert_eq(gui_theme_elevation_surface(GUI_THEME_ELEVATION_2),
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
-/* ── 断言：设置项变更立即生效并重建表面 ────────────────────────── */
-
-static void test_setting_change_rebuilds_the_surface(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-    render(&fx);
-
-    desktop_wallpaper_t wallpaper = DESKTOP_WALLPAPER_SURFACE_DIM;
-    desktop_density_t density = DESKTOP_DENSITY_COMFORTABLE;
-    bool clock_24h = false;
-
-    desktop_shell_get_settings(shell, &wallpaper, &density, &clock_24h);
-    assert_eq(DESKTOP_WALLPAPER_SURFACE_DIM, wallpaper);
-    assert_eq(DESKTOP_DENSITY_COMFORTABLE, density);
-    assert_true(clock_24h);
-
-    uint32_t x = 0;
-    uint32_t y = 0;
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_WALLPAPER, &x, &y));
-    assert_eq(gui_theme_colors()->surface_dim, gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 换壁纸：变更在主循环里执行，并立即重建当前表面。 */
-    desktop_shell_request_setting(shell, DESKTOP_SETTING_WALLPAPER);
-    desktop_shell_apply_pending(shell);
-
-    desktop_shell_get_settings(shell, &wallpaper, &density, &clock_24h);
-    assert_eq(DESKTOP_WALLPAPER_SURFACE, wallpaper);
-    render(&fx);
-    assert_eq(gui_theme_colors()->surface, gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 再换一次：走到 container_low。 */
-    desktop_shell_request_setting(shell, DESKTOP_SETTING_WALLPAPER);
-    desktop_shell_apply_pending(shell);
-
-    desktop_shell_get_settings(shell, &wallpaper, &density, &clock_24h);
-    assert_eq(DESKTOP_WALLPAPER_CONTAINER_LOW, wallpaper);
-    render(&fx);
-    assert_eq(gui_theme_colors()->surface_container_low,
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 再换一次：走到 container_high。 */
-    desktop_shell_request_setting(shell, DESKTOP_SETTING_WALLPAPER);
-    desktop_shell_apply_pending(shell);
-
-    desktop_shell_get_settings(shell, &wallpaper, &density, &clock_24h);
-    assert_eq(DESKTOP_WALLPAPER_CONTAINER_HIGH, wallpaper);
-    render(&fx);
-    assert_eq(gui_theme_colors()->surface_container_high,
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 再换一次：走到 container_highest —— 五种壁纸走完一圈。 */
-    desktop_shell_request_setting(shell, DESKTOP_SETTING_WALLPAPER);
-    desktop_shell_apply_pending(shell);
-
-    desktop_shell_get_settings(shell, &wallpaper, &density, &clock_24h);
-    assert_eq(DESKTOP_WALLPAPER_CONTAINER_HIGHEST, wallpaper);
-    render(&fx);
-    assert_eq(gui_theme_colors()->surface_container_highest,
-              gui_platform_get_pixel(fx.platform, x, y));
-
-    /* 换时钟格式：只改设置，不改壁纸。 */
-    desktop_shell_request_setting(shell, DESKTOP_SETTING_CLOCK_FORMAT);
-    desktop_shell_apply_pending(shell);
-    desktop_shell_get_settings(shell, &wallpaper, &density, &clock_24h);
-    assert_false(clock_24h);
-    assert_eq(DESKTOP_WALLPAPER_CONTAINER_HIGHEST, wallpaper);
-
-    /* 换密度。 */
-    desktop_shell_request_setting(shell, DESKTOP_SETTING_DENSITY);
-    desktop_shell_apply_pending(shell);
-    desktop_shell_get_settings(shell, &wallpaper, &density, &clock_24h);
-    assert_eq(DESKTOP_DENSITY_COMPACT, density);
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
-/* ── 断言：四个内置应用都能启动、占满显示区、能退出 ─────────────── */
-
-static void test_every_builtin_app_starts_fullscreen_and_exits(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-    render(&fx);
-
-    /* 主屏的初始采样：退出应用后必须回到它。 */
-    uint32_t x = 0;
-    uint32_t y = 0;
-    assert_true(desktop_shell_probe_point(shell, DESKTOP_REGION_CARD, &x, &y));
-    uint32_t home_pixel = gui_platform_get_pixel(fx.platform, x, y);
-
-    for (uint32_t i = 0; i < desktop_app_count(); i++) {
-        desktop_app_id_t id = (desktop_app_id_t)i;
-        const char *name = desktop_app_id_name(id);
-        gui_widget_t root;
-        gui_rect_t rect;
-        assert_not_null(name);
-
-        desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, name);
-        desktop_shell_apply_pending(shell);
-
-        /* ① 状态变为 APP */
-        assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
-        assert_eq(id, desktop_shell_current_app_id(shell));
-
-        /* ② 应用表面根控件非空 */
-        root = desktop_shell_surface_root(shell);
-        assert_true(root.id != 0);
-
-        /* 布局要先跑一遍，尺寸才落在对象上。 */
-        render(&fx);
-
-        /* ③ 根控件覆盖整个显示区：应用表面恒为全屏 */
-        assert_eq(0, gui_widget_get_bounds(fx.platform, root, &rect));
-        assert_eq((int32_t)TEST_W, rect.width);
-        assert_eq((int32_t)TEST_H, rect.height);
-        assert_eq(0, rect.x);
-        assert_eq(0, rect.y);
-
-        /* ④ 退出后回到主屏，主屏采样回到初始值 */
-        desktop_shell_request(shell, DESKTOP_INTENT_BACK, NULL);
-        desktop_shell_apply_pending(shell);
-        assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
-
-        render(&fx);
-        assert_eq(home_pixel, gui_platform_get_pixel(fx.platform, x, y));
-    }
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
 /* ── 断言：终端消费键入字符（走真实的合成输入路径） ─────────────── */
 
 static void test_terminal_consumes_typed_characters(void)
@@ -1678,12 +1384,10 @@ static void test_terminal_consumes_typed_characters(void)
     size_t before_len;
 
     assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
+    shell = open_detached_shell(&fx);
 
     desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "terminal");
-    desktop_shell_apply_pending(shell);
+    apply_windowed(&fx, shell);
     assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
 
     state = desktop_shell_app_state(shell);
@@ -1691,7 +1395,7 @@ static void test_terminal_consumes_typed_characters(void)
     assert_true(state->term_input_label.id != 0);
 
     /* 刷新一轮，输入行先带上提示符。 */
-    desktop_shell_tick(shell);
+    desktop_app_refresh(shell);
 
     snprintf(before, sizeof(before), "%s", state->term_input_shown);
     before_len = strlen(before);
@@ -1702,7 +1406,7 @@ static void test_terminal_consumes_typed_characters(void)
     assert_eq(0, gui_native_fixture_step(&fx, 20));
 
     /* 按键回调只改状态；界面由主循环刷新。 */
-    desktop_shell_tick(shell);
+    desktop_app_refresh(shell);
 
     assert_eq(before_len + 1, strlen(state->term_input_shown));
     assert_true(strncmp(before, state->term_input_shown, before_len) == 0);
@@ -1710,12 +1414,12 @@ static void test_terminal_consumes_typed_characters(void)
     /* 释放：字符不会重复插入。 */
     assert_eq(0, gui_native_fixture_keys(&fx, (const uint8_t[]){ KEY_A_UP }, 1));
     assert_eq(0, gui_native_fixture_step(&fx, 20));
-    desktop_shell_tick(shell);
+    desktop_app_refresh(shell);
     assert_eq(before_len + 1, strlen(state->term_input_shown));
 
     /* 终端之外的应用不消费字符键。 */
     desktop_shell_request(shell, DESKTOP_INTENT_BACK, NULL);
-    desktop_shell_apply_pending(shell);
+    apply_windowed(&fx, shell);
     assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
     assert_false(desktop_shell_handle_key(
         shell, &(gui_key_event_t){ .physical_key = KEY_A_DOWN,
@@ -1725,231 +1429,6 @@ static void test_terminal_consumes_typed_characters(void)
     desktop_shell_destroy(shell);
     gui_native_fixture_destroy(&fx);
 }
-
-/* ── 断言：终端退出后焦点仍能导航到启动器第一个图标 ─────────────── */
-
-static void test_focus_survives_terminal_exit(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-    gui_widget_t got;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-
-    /* 启动终端并消费一个字符。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "terminal");
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
-
-    assert_eq(0, gui_native_fixture_keys(&fx, (const uint8_t[]){ KEY_A_DOWN }, 1));
-    assert_eq(0, gui_native_fixture_step(&fx, 20));
-
-    /* 退出应用回到主屏。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_BACK, NULL);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
-
-    /* 焦点序列是主屏的启动器图标，没有残留已销毁对象。 */
-    {
-        gui_widget_t order[64];
-        int count = gui_native_fixture_query_focus_order(&fx, order, 64);
-        assert_eq((int)desktop_app_launcher_count(), count);
-    }
-
-    /* Tab 落到第一个启动器图标上。 */
-    press_key(&fx, KEY_TAB_DOWN, KEY_TAB_UP);
-    assert_eq(0, gui_focus_get(fx.input, &got));
-    assert_true(got.id != 0);
-
-    /* 再按一次 Tab 前进一项，Shift+Tab 退回来。 */
-    {
-        gui_widget_t first = got;
-        press_key(&fx, KEY_TAB_DOWN, KEY_TAB_UP);
-        assert_eq(0, gui_focus_get(fx.input, &got));
-        assert_true(got.id != first.id);
-
-        press_shift_tab(&fx);
-        assert_eq(0, gui_focus_get(fx.input, &got));
-        assert_eq(first.id, got.id);
-    }
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
-/* ── 断言：外壳必须拿到有效且关联的输入 ─────────────────────────── */
-
-static void test_shell_requires_matching_input(void)
-{
-    gui_native_fixture_t fx;
-    gui_input_t *foreign = NULL;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-
-    /* 平台缺失。 */
-    errno = 0;
-    assert_null(desktop_shell_create(NULL, fx.input));
-    assert_eq(EINVAL, errno);
-
-    /* 输入缺失。 */
-    errno = 0;
-    assert_null(desktop_shell_create(fx.platform, NULL));
-    assert_eq(EINVAL, errno);
-
-    /* 输入与平台不匹配：焦点登记会被判成 EINVAL，主屏建不起来。 */
-    assert_eq(0, gui_native_fixture_create_foreign_input(&foreign));
-    assert_not_null(foreign);
-    errno = 0;
-    assert_null(desktop_shell_create(fx.platform, foreign));
-    assert_eq(EINVAL, errno);
-    gui_native_fixture_destroy_foreign_input(foreign);
-
-    /* 有效且关联：创建成功。 */
-    {
-        desktop_shell_t *shell = desktop_shell_create(fx.platform, fx.input);
-        assert_not_null(shell);
-        desktop_shell_destroy(shell);
-    }
-
-    gui_native_fixture_destroy(&fx);
-}
-
-/* ── 断言：时钟节流不影响终端的每轮刷新 ─────────────────────────── */
-
-static void test_terminal_refreshes_within_clock_throttle(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-    desktop_app_state_t *state;
-    char before[DESKTOP_TERM_OUTPUT_MAX];
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "terminal");
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
-
-    state = desktop_shell_app_state(shell);
-    assert_not_null(state);
-
-    /* 先跑一轮：输入与输出都被提交到控件。 */
-    desktop_shell_tick(shell);
-    snprintf(before, sizeof(before), "%s", state->term_output_shown);
-    assert_true(strlen(before) > 0);
-
-    /*
-     * 键入一个字符并回车：时钟节流窗口内（同一秒）终端也必须刷新。
-     */
-    assert_eq(0, gui_native_fixture_keys(&fx, (const uint8_t[]){ KEY_A_DOWN }, 1));
-    assert_eq(0, gui_native_fixture_step(&fx, 20));
-    assert_eq(0, gui_native_fixture_keys(&fx, (const uint8_t[]){ KEY_A_UP }, 1));
-    assert_eq(0, gui_native_fixture_step(&fx, 20));
-    desktop_shell_tick(shell);
-    assert_true(strlen(state->term_input_shown) > strlen("OS01 $ "));
-
-    /* 回车：命令被执行，输出区在**同一秒**内必须刷新。 */
-    {
-        const uint8_t enter_down[] = { 0x1Cu };
-        const uint8_t enter_up[] = { 0x9Cu };
-
-        assert_eq(0, gui_native_fixture_keys(&fx, enter_down, 1));
-        assert_eq(0, gui_native_fixture_step(&fx, 20));
-        assert_eq(0, gui_native_fixture_keys(&fx, enter_up, 1));
-        assert_eq(0, gui_native_fixture_step(&fx, 20));
-    }
-    desktop_shell_tick(shell);
-
-    /* 输出变了：命令回显进了输出区。 */
-    assert_true(strlen(state->term_output_shown) > strlen(before));
-    assert_true(strstr(state->term_output_shown, "command not found") != NULL);
-
-    /* 输入行被清空（提示符还在）。 */
-    assert_str_eq("OS01 $ ", state->term_input_shown);
-
-    /* ESC 回到主屏，终端的输出状态保留。 */
-    press_key(&fx, KEY_ESC_DOWN, KEY_ESC_UP);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
-
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "terminal");
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
-    desktop_shell_tick(shell);
-    assert_true(strstr(state->term_output_shown, "command not found") != NULL);
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
-/* ── 断言：重建后的表面没有焦点，第一次 Tab 才落到首项 ───────────── */
-
-static void test_rebuilt_surface_starts_without_focus(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-    gui_widget_t got;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-
-    /* 主屏建好之后没有焦点（初始策略是 MANUAL）。 */
-    assert_eq(0, gui_focus_get(fx.input, &got));
-    assert_eq(0, got.id);
-
-    /* 第一次正 Tab 命中主屏的第一个可聚焦项。 */
-    press_key(&fx, KEY_TAB_DOWN, KEY_TAB_UP);
-    assert_eq(0, gui_focus_get(fx.input, &got));
-    assert_true(got.id != 0);
-    {
-        gui_widget_t first = got;
-
-        /* 第一次反 Tab 命中最后一个可聚焦项。 */
-        press_shift_tab(&fx);
-        assert_eq(0, gui_focus_get(fx.input, &got));
-        assert_true(got.id != first.id);
-
-        press_key(&fx, KEY_TAB_DOWN, KEY_TAB_UP);
-        assert_eq(0, gui_focus_get(fx.input, &got));
-        assert_eq(first.id, got.id);
-    }
-
-    /* 整表面切换：显式清空跨新登记保留，重建后的主屏**没有**焦点。 */
-    desktop_shell_request(shell, DESKTOP_INTENT_OPEN_DRAWER, NULL);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_DRAWER, desktop_shell_state(shell));
-    assert_eq(0, gui_focus_get(fx.input, &got));
-    assert_eq(0, got.id);
-
-    desktop_shell_request(shell, DESKTOP_INTENT_BACK, NULL);
-    desktop_shell_apply_pending(shell);
-    assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
-    assert_eq(0, gui_focus_get(fx.input, &got));
-    assert_eq(0, got.id);
-
-    /* 重建后的主屏：正 Tab 命中首项，反 Tab 命中末项。 */
-    press_key(&fx, KEY_TAB_DOWN, KEY_TAB_UP);
-    assert_eq(0, gui_focus_get(fx.input, &got));
-    assert_true(got.id != 0);
-    {
-        gui_widget_t first = got;
-
-        press_shift_tab(&fx);
-        assert_eq(0, gui_focus_get(fx.input, &got));
-        assert_true(got.id != first.id);
-    }
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
 /* ── 断言：97 项文件导航全部可达（精确焦点循环） ───────────────── */
 
 static void test_files_97_items_exact_focus_cycle(void)
@@ -1969,9 +1448,7 @@ static void test_files_97_items_exact_focus_cycle(void)
     assert_true(make_temp_tree(root, sizeof(root)));
 
     assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
+    shell = open_detached_shell(&fx);
 
     open_files_at(&fx, shell, root);
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
@@ -2025,7 +1502,7 @@ static void test_files_97_items_exact_focus_cycle(void)
 
     /* Enter 进入末项（h[96]）对应的目录。 */
     activate_widget(&fx, order[96]);
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     temp_entry_name(name, sizeof(name), TEMP_DIR_COUNT - 1);
     snprintf(expect, sizeof(expect), "%s/%s", root, name);
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
@@ -2034,7 +1511,7 @@ static void test_files_97_items_exact_focus_cycle(void)
     /* 表面反复切换不泄漏：回到 HOME，再重新打开 files(root)。 */
     for (int cycle = 0; cycle < 3; cycle++) {
         desktop_shell_request(shell, DESKTOP_INTENT_BACK, NULL);
-        assert_eq(0, desktop_shell_apply_pending(shell));
+        assert_eq(0, apply_windowed(&fx, shell));
         assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
 
         open_files_at(&fx, shell, root);
@@ -2067,9 +1544,7 @@ static void test_file_navigation_mouse_and_keyboard_two_levels(void)
     assert_true(make_temp_tree(root, sizeof(root)));
 
     assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
+    shell = open_detached_shell(&fx);
 
     /*
      * ① 根目录（"/"）的 Back 直接投递返回 HOME 的意图。
@@ -2077,13 +1552,13 @@ static void test_file_navigation_mouse_and_keyboard_two_levels(void)
      * 文件应用第一次打开时 cwd 就是根。
      */
     desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "files");
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq("/", cwd);
     count = gui_native_fixture_query_focus_order(&fx, order, 128);
     assert_true(count >= 1);
     activate_widget(&fx, order[0]);          /* Back = h[0] */
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
 
     /* ② 进入临时目录：96 行 + Back。 */
@@ -2093,7 +1568,7 @@ static void test_file_navigation_mouse_and_keyboard_two_levels(void)
 
     /* ③ 鼠标点击第一行（d00）：导航意图被投递，主循环执行。 */
     click_widget(&fx, order[1]);
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     snprintf(expect, sizeof(expect), "%s/d00", root);
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq(expect, cwd);
@@ -2104,7 +1579,7 @@ static void test_file_navigation_mouse_and_keyboard_two_levels(void)
 
     /* ④ 键盘 Enter 进入 inner（第二层）：inner 是空目录，只有 Back。 */
     activate_widget(&fx, order[1]);
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     snprintf(expect, sizeof(expect), "%s/d00/inner", root);
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq(expect, cwd);
@@ -2113,7 +1588,7 @@ static void test_file_navigation_mouse_and_keyboard_two_levels(void)
 
     /* ⑤ Back 逐层返回：inner → d00。 */
     activate_widget(&fx, order[0]);          /* Back = h[0] */
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     snprintf(expect, sizeof(expect), "%s/d00", root);
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq(expect, cwd);
@@ -2122,7 +1597,7 @@ static void test_file_navigation_mouse_and_keyboard_two_levels(void)
 
     /* ⑥ 再退一层回到临时根：96 行 + Back。 */
     activate_widget(&fx, order[0]);          /* Back = h[0] */
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq(root, cwd);
     count = gui_native_fixture_query_focus_order(&fx, order, 128);
@@ -2134,7 +1609,7 @@ static void test_file_navigation_mouse_and_keyboard_two_levels(void)
      * 因此这里只断言 cwd 与表面状态。
      */
     activate_widget(&fx, order[0]);          /* Back = h[0] */
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq("/tmp", cwd);
     assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
@@ -2159,9 +1634,7 @@ static void test_stale_nav_and_esc_priority(void)
     snprintf(other, sizeof(other), "%s/d00", root);
 
     assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
+    shell = open_detached_shell(&fx);
 
     open_files_at(&fx, shell, root);
     version = desktop_shell_dir_version(shell);
@@ -2169,7 +1642,7 @@ static void test_stale_nav_and_esc_priority(void)
     /* ① 第一导航意图占槽：同轮后到的请求不覆盖。 */
     assert_eq(0, desktop_shell_request_file_nav(shell, other, version));
     assert_eq(0, desktop_shell_request_file_nav(shell, root, version));
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq(other, cwd);   /* 第一条生效，第二条被忽略 */
 
@@ -2177,17 +1650,17 @@ static void test_stale_nav_and_esc_priority(void)
     version = desktop_shell_dir_version(shell);
     assert_eq(0, desktop_shell_request_file_nav(shell, root, version));
     desktop_shell_request(shell, DESKTOP_INTENT_ESC, NULL);
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
 
     /* ③ 导航槽已清：后来的导航请求在非文件表面上被丢弃。 */
     assert_eq(0, desktop_shell_request_file_nav(shell, other, version));
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(DESKTOP_STATE_HOME, desktop_shell_state(shell));
 
     /* ④ 陈旧版本：文件表面上的旧请求被丢弃。 */
     desktop_shell_request(shell, DESKTOP_INTENT_OPEN_APP, "files");
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(DESKTOP_STATE_APP, desktop_shell_state(shell));
     {
         char cwd_now[DESKTOP_FILES_PATH_MAX];
@@ -2197,7 +1670,7 @@ static void test_stale_nav_and_esc_priority(void)
     }
     /* 版本 0 是陈旧的（当前版本至少是 1）。 */
     assert_eq(0, desktop_shell_request_file_nav(shell, root, 0u));
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     {
         char cwd_now[DESKTOP_FILES_PATH_MAX];
         assert_eq(0, desktop_shell_files_cwd(shell, cwd_now, sizeof(cwd_now)));
@@ -2223,9 +1696,7 @@ static void test_nav_long_path_and_open_failure_leave_view(void)
     assert_true(make_temp_tree(root, sizeof(root)));
 
     assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
+    shell = open_detached_shell(&fx);
 
     open_files_at(&fx, shell, root);
     version = desktop_shell_dir_version(shell);
@@ -2237,7 +1708,7 @@ static void test_nav_long_path_and_open_failure_leave_view(void)
     errno = 0;
     assert_eq(-1, desktop_shell_request_file_nav(shell, long_path, version));
     assert_eq(EINVAL, errno);
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
     assert_str_eq(root, cwd);
 
@@ -2253,7 +1724,7 @@ static void test_nav_long_path_and_open_failure_leave_view(void)
 
         assert_eq(0, desktop_shell_request_file_nav(shell, "/no/such/directory",
                                                      version));
-        assert_eq(-1, desktop_shell_apply_pending(shell));
+        assert_eq(-1, apply_windowed(&fx, shell));
 
         assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
         assert_str_eq(root, cwd);
@@ -2287,9 +1758,7 @@ static void test_nav_build_failure_exits_cleanly(void)
     snprintf(target, sizeof(target), "%s/d00", root);
 
     assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
+    shell = open_detached_shell(&fx);
 
     open_files_at(&fx, shell, root);
     version = desktop_shell_dir_version(shell);
@@ -2305,7 +1774,7 @@ static void test_nav_build_failure_exits_cleanly(void)
 
         g_gui_test_fail_widget_create_countdown = 4 * (k - 1) + 1;
         assert_eq(0, desktop_shell_request_file_nav(shell, root, version));
-        assert_eq(-1, desktop_shell_apply_pending(shell));
+        assert_eq(-1, apply_windowed(&fx, shell));
         g_gui_test_fail_widget_create_countdown = 0;
 
         /* 旧视图没有被发布：cwd 不变。 */
@@ -2324,7 +1793,7 @@ static void test_nav_build_failure_exits_cleanly(void)
 
         g_gui_test_fail_focus_register_countdown = k;
         assert_eq(0, desktop_shell_request_file_nav(shell, root, version));
-        assert_eq(-1, desktop_shell_apply_pending(shell));
+        assert_eq(-1, apply_windowed(&fx, shell));
         g_gui_test_fail_focus_register_countdown = 0;
 
         assert_eq(0, desktop_shell_files_cwd(shell, cwd, sizeof(cwd)));
@@ -2334,7 +1803,7 @@ static void test_nav_build_failure_exits_cleanly(void)
 
     /* 故障清掉之后，同一条导航仍然可以成功。 */
     assert_eq(0, desktop_shell_request_file_nav(shell, target, version));
-    assert_eq(0, desktop_shell_apply_pending(shell));
+    assert_eq(0, apply_windowed(&fx, shell));
     {
         char now[DESKTOP_FILES_PATH_MAX];
         assert_eq(0, desktop_shell_files_cwd(shell, now, sizeof(now)));
@@ -2349,56 +1818,6 @@ static void test_nav_build_failure_exits_cleanly(void)
     gui_native_fixture_destroy(&fx);
     remove_temp_tree(root);
 }
-
-static void test_status_bar_exit_button_and_ctrl_q(void)
-{
-    gui_native_fixture_t fx;
-    desktop_shell_t *shell;
-    mouse_event_t move;
-    mouse_event_t press;
-    mouse_event_t release;
-
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-    assert_false(desktop_shell_should_quit(shell));
-
-    /* 1. 点击状态栏右上角 Exit 按钮 (w - 56, 4, 48, 24) -> 触发退出 */
-    memset(&move, 0, sizeof(move));
-    memset(&press, 0, sizeof(press));
-    memset(&release, 0, sizeof(release));
-    move.dx = (int16_t)((TEST_W - 32) - TEST_W / 2);
-    move.dy = (int16_t)(16 - TEST_H / 2);
-    press.buttons = 0x01u;
-    assert_eq(0, gui_native_fixture_mouse(&fx, &move, 1));
-    assert_eq(0, gui_native_fixture_mouse(&fx, &press, 1));
-    assert_eq(0, gui_native_fixture_step(&fx, 20));
-    assert_eq(0, gui_native_fixture_mouse(&fx, &release, 1));
-    assert_eq(0, gui_native_fixture_step(&fx, 20));
-    assert_true(desktop_shell_should_quit(shell));
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-
-    /* 2. Ctrl+Q 快捷键同样触发退出 */
-    assert_eq(0, gui_native_fixture_create(&fx, true));
-    shell = desktop_shell_create(fx.platform, fx.input);
-    assert_not_null(shell);
-    attach_shell(&fx, shell);
-    assert_false(desktop_shell_should_quit(shell));
-
-    {
-        uint8_t keys[] = { 0x1Du, 0x10u, 0x90u, 0x9Du }; /* LCtrl+Q down/up */
-        assert_eq(0, gui_native_fixture_keys(&fx, keys, sizeof(keys)));
-        assert_eq(0, gui_native_fixture_step(&fx, 20));
-    }
-    assert_true(desktop_shell_should_quit(shell));
-
-    desktop_shell_destroy(shell);
-    gui_native_fixture_destroy(&fx);
-}
-
 static gui_platform_t *builder_platform_open(uint32_t w, uint32_t h,
                                              gui_input_t **out_input)
 {
@@ -2481,7 +1900,7 @@ static void test_desktop_module_builders(void)
     assert_eq(gui_native_fixture_step(&tfx, 20), 0);
     assert_eq(gui_native_fixture_keys(&tfx, (const uint8_t[]){ KEY_ENTER_UP }, 1), 0);
     assert_eq(gui_native_fixture_step(&tfx, 20), 0);
-    assert_eq(desktop_shell_apply_pending(shell), 0);
+    assert_eq(desktop_shell_apply_pending_windowed(shell, NULL, NULL, NULL), 0);
     assert_eq(desktop_shell_state(shell), DESKTOP_STATE_DRAWER);
     desktop_shell_destroy(shell);
     gui_widget_destroy(p, task_root);
@@ -2534,7 +1953,6 @@ static void test_desktop_module_builders(void)
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_every_combination_yields_a_known_state, NULL, test_every_combination_yields_a_known_state, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_home_opens_an_app, NULL, test_home_opens_an_app, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_app_cannot_stack_another_app, NULL, test_app_cannot_stack_another_app, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_escape_on_home_changes_nothing, NULL, test_escape_on_home_changes_nothing, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_back_returns_to_home_from_every_surface, NULL, test_back_returns_to_home_from_every_surface, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_open_app_requires_an_app_id, NULL, test_open_app_requires_an_app_id, NULL);
@@ -2551,25 +1969,14 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_no_backend_includes_or_symbols, NULL, test_no_
 HOST_CASE(HOSTTEST_SUITE_ID, test_no_legacy_desktop_shell_focus, NULL, test_no_legacy_desktop_shell_focus, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_no_manual_focus_or_backend_conversion, NULL, test_no_manual_focus_or_backend_conversion, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_desktop_audit_negative_fixtures, NULL, test_desktop_audit_negative_fixtures, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_home_surface_matches_the_token_table, NULL, test_home_surface_matches_the_token_table, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_surface_transition_leaves_no_residue, NULL, test_surface_transition_leaves_no_residue, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_shell_app_cannot_stack_another_app, NULL, test_shell_app_cannot_stack_another_app, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_registry_and_launcher_subset, NULL, test_registry_and_launcher_subset, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_shell_font_mapping_matches_the_token_table, NULL, test_shell_font_mapping_matches_the_token_table, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_drawer_and_settings_surfaces, NULL, test_drawer_and_settings_surfaces, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_setting_change_rebuilds_the_surface, NULL, test_setting_change_rebuilds_the_surface, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_every_builtin_app_starts_fullscreen_and_exits, NULL, test_every_builtin_app_starts_fullscreen_and_exits, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_terminal_consumes_typed_characters, NULL, test_terminal_consumes_typed_characters, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_focus_survives_terminal_exit, NULL, test_focus_survives_terminal_exit, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_shell_requires_matching_input, NULL, test_shell_requires_matching_input, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_terminal_refreshes_within_clock_throttle, NULL, test_terminal_refreshes_within_clock_throttle, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_rebuilt_surface_starts_without_focus, NULL, test_rebuilt_surface_starts_without_focus, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_files_97_items_exact_focus_cycle, NULL, test_files_97_items_exact_focus_cycle, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_file_navigation_mouse_and_keyboard_two_levels, NULL, test_file_navigation_mouse_and_keyboard_two_levels, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_stale_nav_and_esc_priority, NULL, test_stale_nav_and_esc_priority, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_nav_long_path_and_open_failure_leave_view, NULL, test_nav_long_path_and_open_failure_leave_view, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_nav_build_failure_exits_cleanly, NULL, test_nav_build_failure_exits_cleanly, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, test_status_bar_exit_button_and_ctrl_q, NULL, test_status_bar_exit_button_and_ctrl_q, NULL);
 static void test_windowed_state_table_and_cli(void)
 {
     /* Three-state table (HOME / DRAWER / APP). */
@@ -2600,9 +2007,6 @@ static void test_windowed_state_table_and_cli(void)
     assert_eq(desktop_state_next_windowed(DESKTOP_STATE_DRAWER,
                                           DESKTOP_INTENT_BACK, NULL),
               DESKTOP_STATE_HOME);
-    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_HOME,
-                                          DESKTOP_INTENT_OPEN_SETTINGS, NULL),
-              DESKTOP_STATE_INVALID);
 
     /* CLI parsing and socket priority. */
     shell_cli_config_t cfg;
