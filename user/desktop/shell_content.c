@@ -193,11 +193,6 @@ bool shell_content_build(gui_platform_t *platform, gui_input_t *input,
         }
         break;
     }
-    case DESKTOP_STATE_SETTINGS:
-        if (desktop_shell_build_settings_body(shell, root).id == 0) {
-            return false;
-        }
-        break;
     default:
         return false;
     }

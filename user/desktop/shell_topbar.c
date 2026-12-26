@@ -117,7 +117,7 @@ bool shell_topbar_build(gui_platform_t *platform, gui_input_t *input,
         return false;
     }
     bool clock_24h = true;
-    desktop_shell_get_settings(shell, NULL, NULL, &clock_24h);
+    desktop_shell_get_settings(shell, NULL, &clock_24h);
     if (!shell_topbar_refresh(platform, clock, topbar_now(), clock_24h)) {
         return false;
     }
