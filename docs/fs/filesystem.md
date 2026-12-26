@@ -235,7 +235,10 @@ The ext2 driver supports reads and writes. `ext2_init(dev, &fs)` reads the super
   - 目录项新增与目录块增长：新 inode（及目录的 `.`/`..`、长符号链接目标块）→ barrier → 目录项落盘；跨 512B 扇区的目录项拆分/复用先写高扇区再 barrier 后写低扇区；
   - 删除与目录移除：`dirent_del()` → barrier → 递减 `i_links_count` / 回收 inode 与数据块，并按目标 inode 所在块组精确维护 `bg_used_dirs_count`；
   - 原子 `rename`：补齐 POSIX `-EISDIR`/`-ENOTDIR`/`-ENOTEMPTY` 校验；原地覆写目录项落在同一 512B 扇区时单扇区原位更新，跨 512B 扇区且变更 `file_type`（`off % 512 == 508`）时采用 `EXT2_FT_UNKNOWN` 三步安全切换（读取侧按 `i_mode` 回退解析）。
-- **宿主回归门禁**：`hosttests/cases/test_ext2_crash_consistency.c`（场景 `fs.ext2.crash_consistency`）通过 `crash_disk` 模拟 M1（写边界前缀）、M2（写内 512B 扇区撕裂）、M3（epoch 内乱序/子集）断电与实时 `-EIO` 注入，结合 `ext2_fsck_checker` 两级结构校验与生产 VFS 重挂遍历，在 1.3s 内覆盖全部元数据变更路径。
+- **宿主回归门禁**：`hosttests/cases/test_ext2_bcache_suite.c`（场景 `fs.ext2.crash_consistency`，链接组 `ext2-crash`）通过 `crash_disk` 模拟 M1（写边界前缀）、M2（写内 512B 扇区撕裂）、M3（epoch 内乱序/子集）、M4（可编程扇区回放与设备 flush/write `-EIO` 故障）及挂载中拔盘（脏缓存、写回失败、介质 flush 失败、提交后、第二轮更改与增长屏障），结合 `ext2_fsck_checker`、`e2fsck -fn`（`hosttests/mock/ext2_offline.c`）与生产 VFS 重挂遍历覆盖全部元数据变更路径。
+- **单扇区改名与增长发布序（OSREF-3）**：
+  - `ext2_vfs_rename` 传播目标查找非 `-ENOENT` 错误；同目录、普通文件、等长、目标不存在且目录项头与名称位于同一 512B 扇区时，持 `fs->lock` 单扇区原位替换名称，零额外 barrier。
+  - `ext2_write_locked` 对所有文件增长（含已分配块内扩展与部分写前缀）先执行 `ext2_write_barrier()` 再写 inode；仅在 `ext2_write_inode()` 成功后才更新 `node->size` 与活动节点大小，barrier 或 inode 写失败均返回 `-EIO`（部分写保留原错误）并维持旧大小。
 
 ---
 
