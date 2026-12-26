@@ -394,5 +394,125 @@ class VersionLockTests(unittest.TestCase):
             self.assertEqual(manifest["packages"]["zlib"]["version"], "1.4")
 
 
+    def test_v3_materialize_noarch_shares_cache_across_arches_and_variants(self) -> None:
+        ca_tar = _make_tar_bytes([("etc/ssl/certs/ca-certificates.crt", b"-----BEGIN CERTIFICATE-----\n", 0o644)])
+        ca_digest = hashlib.sha256(ca_tar).hexdigest()
+        lock = {
+            "format": 3,
+            "packages": {
+                "ca-certificates": {
+                    "version": "2026.12.3",
+                    "publish": True,
+                    "outputs": {
+                        "ca-certificates": {
+                            "domain": "noarch",
+                            "build_edges": [],
+                            "runtime_edges": [],
+                        }
+                    },
+                }
+            },
+            "targets": {
+                "aarch64-clang": {
+                    "channel": "local",
+                    "target": "aarch64-none-elf",
+                    "abi": "aarch64-aapcs",
+                    "platform": "qemu-virt",
+                    "arch": "aarch64",
+                    "variant": "normal",
+                    "mode": "release",
+                },
+                "x86_64-clang": {
+                    "channel": "local",
+                    "target": "x86_64-unknown-none",
+                    "abi": "x86_64-sysv",
+                    "platform": "x86_64-uefi",
+                    "arch": "x86_64",
+                    "variant": "normal",
+                    "mode": "release",
+                },
+            },
+        }
+        arm_rec = {
+            "format": 1,
+            "package": "ca-certificates",
+            "version": "2026.12.3",
+            "revision": 1,
+            "profile": "aarch64-clang",
+            "target": "aarch64-none-elf",
+            "abi": "aarch64-aapcs",
+            "input_key": "a" * 64,
+            "recipe_digest": "b" * 64,
+            "source_digest": "c" * 64,
+            "outputs": {
+                "ca-certificates": {
+                    "domain": "noarch",
+                    "digest": ca_digest,
+                    "size": len(ca_tar),
+                    "fingerprint": "d" * 64,
+                    "requires": [],
+                }
+            },
+        }
+        x86_rec = {
+            **arm_rec,
+            "profile": "x86_64-clang",
+            "target": "x86_64-unknown-none",
+            "abi": "x86_64-sysv",
+        }
+        with tempfile.TemporaryDirectory() as td, _MockVersionGcsServer() as srv:
+            tmp = Path(td)
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+            cache_root = tmp / "cache"
+            srv.put("pkg-cache/by-version/aarch64-clang/ca-certificates/2026.12.3.json", json.dumps(arm_rec).encode("utf-8"))
+            srv.put("pkg-cache/by-version/x86_64-clang/ca-certificates/2026.12.3.json", json.dumps(x86_rec).encode("utf-8"))
+            srv.put(f"pkg-cache/objects/sha256/{ca_digest}", ca_tar)
+
+            # 1. aarch64-clang fetches from remote cache and stores under noarch context
+            arm_stage = tmp / "stage-arm"
+            rc1 = materialize.main([
+                "--lock", str(lock_path),
+                "--profile", "aarch64-clang",
+                "--package", "ca-certificates",
+                "--cache", str(cache_root),
+                "--stage-dir", str(arm_stage),
+                "--remote-store", srv.url,
+            ])
+            self.assertEqual(rc1, 0)
+            self.assertTrue((arm_stage / "ca-certificates/etc/ssl/certs/ca-certificates.crt").is_file())
+
+            # 2. x86_64-clang hits local cache immediately without context mismatch
+            x86_stage = tmp / "stage-x86"
+            rc2 = materialize.main([
+                "--lock", str(lock_path),
+                "--profile", "x86_64-clang",
+                "--package", "ca-certificates",
+                "--cache", str(cache_root),
+                "--stage-dir", str(x86_stage),
+                "--remote-store", srv.url,
+            ])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(
+                (x86_stage / "ca-certificates/etc/ssl/certs/ca-certificates.crt").read_bytes(),
+                b"-----BEGIN CERTIFICATE-----\n",
+            )
+
+            # 3. x86_64-clang with systest variant also hits local cache cleanly
+            sys_stage = tmp / "stage-x86-systest"
+            rc3 = materialize.main([
+                "--lock", str(lock_path),
+                "--profile", "x86_64-clang",
+                "--package", "ca-certificates",
+                "--variant", "systest",
+                "--mode", "test",
+                "--cache", str(cache_root),
+                "--stage-dir", str(sys_stage),
+                "--remote-store", srv.url,
+            ])
+            self.assertEqual(rc3, 0)
+            self.assertTrue((sys_stage / "ca-certificates/etc/ssl/certs/ca-certificates.crt").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

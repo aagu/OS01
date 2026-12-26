@@ -39,6 +39,7 @@ from tools.pkg.cache import Cache, CacheError, CONTEXT_KEYS  # noqa: E402
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 PATCH_RE = re.compile(r"^(\d+)-")
+OUTPUT_DOMAINS = ("target", "host", "noarch")
 ALLOWED_CHANNELS = ("local", "testing", "stable")
 ALLOWED_SOURCES = ("legacy", "external", "native")
 ALLOWED_ACTIONS = ("hit", "fetch", "build", "missing")
@@ -198,7 +199,7 @@ def _validate_outputs(recipe: dict[str, Any]) -> None:
         if not isinstance(files, list) or not files:
             raise PlanError(f"output {name!r} must declare files")
         domain = out.get("domain", "target")
-        if domain not in ("target", "host"):
+        if domain not in OUTPUT_DOMAINS:
             raise PlanError(f"output {name!r} has invalid domain {domain!r}")
         for spec in files:
             if not isinstance(spec, dict):
@@ -426,7 +427,7 @@ def _validate_target_entry(target_name: str, entry: Any) -> None:
             if not isinstance(out, dict):
                 raise LockError(f"target {target_name}: output {out_name} must be an object")
             domain = out.get("domain", "target")
-            if domain not in ("target", "host"):
+            if domain not in OUTPUT_DOMAINS:
                 raise LockError(f"target {target_name}: output {out_name} has invalid domain {domain!r}")
             validate_digest(out.get("digest"), f"target {target_name}.output {out_name}.digest")
             size = out.get("size")
@@ -484,7 +485,7 @@ def _validate_v3_lock(lock: dict[str, Any]) -> dict[str, Any]:
                 if not isinstance(out, dict):
                     raise LockError(f"package {pkg_name}: output {out_name} must be an object")
                 domain = out.get("domain", "target")
-                if domain not in ("target", "host"):
+                if domain not in OUTPUT_DOMAINS:
                     raise LockError(f"package {pkg_name}: output {out_name} has invalid domain {domain!r}")
                 for edge_key in ("build_edges", "runtime_edges"):
                     if edge_key in out:
@@ -622,8 +623,20 @@ def _build_graph(target_entry: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return graph
 
 
-def _cache_context(node: dict[str, Any], variant: str, mode: str) -> dict[str, str]:
-    if node.get("domain", "target") == "host":
+def output_cache_context(
+    target_entry: dict[str, Any], variant: str, mode: str, domain: str = "target"
+) -> dict[str, str]:
+    if domain == "noarch":
+        # Architecture-independent data outputs (e.g. ca-certificates) produce
+        # identical bytes across profiles, platforms, variants, and modes.
+        return {
+            "target": "noarch",
+            "abi": "noarch",
+            "variant": "noarch",
+            "mode": "noarch",
+            "platform": "noarch",
+        }
+    if domain == "host":
         # Host-domain outputs are native to the build machine and identical
         # across target profiles; keep them in a host-only context so one
         # shared cache can serve every target without cross-target reuse.
@@ -635,12 +648,16 @@ def _cache_context(node: dict[str, Any], variant: str, mode: str) -> dict[str, s
             "platform": "host",
         }
     return {
-        "target": node["target"],
-        "abi": node["abi"],
+        "target": target_entry["target"],
+        "abi": target_entry["abi"],
         "variant": variant,
         "mode": mode,
-        "platform": node["platform"],
+        "platform": target_entry["platform"],
     }
+
+
+def _cache_context(node: dict[str, Any], variant: str, mode: str) -> dict[str, str]:
+    return output_cache_context(node, variant, mode, node.get("domain", "target"))
 
 
 def _prepare_override_packages(

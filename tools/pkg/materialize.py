@@ -37,11 +37,13 @@ if str(ROOT) not in sys.path:
 
 from tools.pkg.cache import Cache, CacheError  # noqa: E402
 from tools.pkg.plan import (  # noqa: E402
+    OUTPUT_DOMAINS,
     LockError,
     OfflineMissingError,
     PlanError,
     is_version_lock,
     load_lock,
+    output_cache_context,
     package_workspace_state,
     resolve,
 )
@@ -119,15 +121,7 @@ def _context(target_entry: dict[str, Any], variant: str, mode: str) -> dict[str,
 def _output_context(
     target_entry: dict[str, Any], variant: str, mode: str, output: dict[str, Any]
 ) -> dict[str, str]:
-    if output.get("domain", "target") == "host":
-        return {
-            "target": "host",
-            "abi": "host",
-            "variant": variant,
-            "mode": mode,
-            "platform": "host",
-        }
-    return _context(target_entry, variant, mode)
+    return output_cache_context(target_entry, variant, mode, output.get("domain", "target"))
 
 
 def _build_output_tar(staging_root: Path, output_name: str, files: list[dict[str, Any]]) -> bytes:
@@ -266,7 +260,7 @@ def _validate_candidate(
         lock_out = pkg_entry["outputs"][out_name]
         cand_domain = out_entry.get("domain", "target")
         lock_domain = lock_out.get("domain", "target")
-        if cand_domain not in ("target", "host") or cand_domain != lock_domain:
+        if cand_domain not in OUTPUT_DOMAINS or cand_domain != lock_domain:
             raise MaterializeError(
                 f"output domain mismatch for {package}:{out_name}: lock {lock_domain} != candidate {cand_domain}"
             )
@@ -336,7 +330,7 @@ def _validate_candidate_v3(
         cand_domain = out_entry.get("domain", "target")
         if declared_outputs and out_name in declared_outputs:
             lock_domain = declared_outputs[out_name].get("domain", "target")
-            if cand_domain not in ("target", "host") or cand_domain != lock_domain:
+            if cand_domain not in OUTPUT_DOMAINS or cand_domain != lock_domain:
                 raise MaterializeError(
                     f"output domain mismatch for {package}:{out_name}: lock {lock_domain} != candidate {cand_domain}"
                 )

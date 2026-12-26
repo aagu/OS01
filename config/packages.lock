@@ -20,7 +20,7 @@
       "outputs": {
         "ca-certificates": {
           "build_edges": [],
-          "domain": "target",
+          "domain": "noarch",
           "runtime_edges": []
         }
       },

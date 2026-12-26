@@ -297,6 +297,79 @@ class PkgPlanTests(unittest.TestCase):
                 {"libc", "busybox", "sqlite3", "dte"},
             )
 
+    def test_noarch_domain_shares_cache_across_profiles_and_variants(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache = Cache(Path(td) / "cache")
+            payload = b"ca-certificates-tar-bytes\n"
+            digest = sha256(payload)
+            lock = copy.deepcopy(self.lock)
+            from tools.pkg.plan import compute_output_fingerprint
+
+            for profile in ("x86_64-clang", "aarch64-clang"):
+                t = lock["targets"][profile]
+                fp = compute_output_fingerprint(
+                    {
+                        "name": "ca-certificates",
+                        "package": "ca-certificates",
+                        "version": "2026.12.3",
+                        "revision": 1,
+                        "source": "external",
+                        "recipe_digest": "1" * 64,
+                        "source_digest": "2" * 64,
+                        "sdk_sha256": t["sdk_sha256"],
+                        "target": t["target"],
+                        "abi": t["abi"],
+                        "platform": t["platform"],
+                        "arch": t["arch"],
+                        "variant": t.get("variant", "normal"),
+                        "mode": t.get("mode", "release"),
+                        "domain": "noarch",
+                    },
+                    [],
+                )
+                t["packages"]["ca-certificates"] = {
+                    "version": "2026.12.3",
+                    "revision": 1,
+                    "source": "external",
+                    "recipe_digest": "1" * 64,
+                    "source_digest": "2" * 64,
+                    "outputs": {
+                        "ca-certificates": {
+                            "domain": "noarch",
+                            "digest": digest,
+                            "size": len(payload),
+                            "fingerprint": fp,
+                            "build_edges": [],
+                            "runtime_edges": [],
+                        }
+                    },
+                }
+            noarch_ctx = {
+                "target": "noarch",
+                "abi": "noarch",
+                "variant": "noarch",
+                "mode": "noarch",
+                "platform": "noarch",
+            }
+            cache.put(digest, payload, context=noarch_ctx)
+            from tools.pkg.plan import output_cache_context
+
+            for profile in ("aarch64-clang", "x86_64-clang"):
+                entries = resolve(
+                    ["ca-certificates"],
+                    profile,
+                    lock,
+                    {"cache": cache.root, "offline": True, "variant": "normal", "mode": "release"},
+                )
+                self.assertEqual(len(entries), 1)
+                self.assertEqual(entries[0]["action"], "hit")
+                self.assertEqual(entries[0]["context"], noarch_ctx)
+                # Variant/mode changes also map to the same neutral context for noarch outputs.
+                self.assertEqual(
+                    output_cache_context(lock["targets"][profile], "systest", "test", "noarch"),
+                    noarch_ctx,
+                )
+
     def test_lock_switch_and_offline_replay(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             cache_root = copy_cache(Path(td))
