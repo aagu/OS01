@@ -28,6 +28,7 @@
 #include "vfs_ram_disk.h"
 #include "crash_disk.h"
 #include "ext2_fsck_checker.h"
+#include "ext2_offline.h"
 
 /* ── Runtime surface required by host-compiled VFS + ext2 ──────── */
 
@@ -260,6 +261,386 @@ static void assert_clean_image(const uint8_t *img, size_t img_bytes)
     assert_eq(0u, rep.tier2_errors);
 }
 
+static void assert_strict_image(const uint8_t *img, size_t bytes)
+{
+    assert_clean_image(img, bytes);
+    int orc = ext2_offline_check(img, bytes);
+    if (orc != 0) {
+        fprintf(stderr, "STRICT e2fsck FAILED: rc=%d bytes=%zu\n", orc, bytes);
+    }
+    assert_eq(0, orc);
+}
+
+#define M4_SHUFFLE_SEED 0x0301ULL
+
+typedef struct {
+    crash_span_t *spans;
+    size_t        n;
+} m4_script_t;
+
+typedef struct {
+    uint64_t lba;
+    uint32_t seq;
+    uint32_t sec;
+    uint32_t order_idx;
+} m4_unit_t;
+
+static int cmp_m4_unit_lba_asc(const void *a, const void *b)
+{
+    const m4_unit_t *ua = (const m4_unit_t *)a;
+    const m4_unit_t *ub = (const m4_unit_t *)b;
+    if (ua->lba != ub->lba)
+        return ua->lba < ub->lba ? -1 : 1;
+    if (ua->seq != ub->seq)
+        return ua->seq < ub->seq ? -1 : 1;
+    if (ua->sec != ub->sec)
+        return ua->sec < ub->sec ? -1 : 1;
+    return 0;
+}
+
+static int cmp_m4_unit_lba_desc(const void *a, const void *b)
+{
+    const m4_unit_t *ua = (const m4_unit_t *)a;
+    const m4_unit_t *ub = (const m4_unit_t *)b;
+    if (ua->lba != ub->lba)
+        return ua->lba > ub->lba ? -1 : 1;
+    if (ua->seq != ub->seq)
+        return ua->seq < ub->seq ? -1 : 1;
+    if (ua->sec != ub->sec)
+        return ua->sec < ub->sec ? -1 : 1;
+    return 0;
+}
+
+static uint64_t m4_rng_next(uint64_t *state)
+{
+    uint64_t z = (*state += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static int m4_script_at(const crash_disk_t *cd, uint32_t cut, unsigned id,
+                        m4_script_t *script)
+{
+    if (!cd || !script || cut > cd->entry_count)
+        return -EINVAL;
+    script->spans = NULL;
+    script->n = 0;
+
+    if (id == 0u)
+        return 1;
+
+    uint32_t committed_end = 0;
+    for (uint32_t i = 0; i < cut; i++) {
+        if (cd->entries[i].kind == CRASH_OP_FLUSH)
+            committed_end = i + 1u;
+    }
+
+    size_t unit_count = 0;
+    uint32_t first_write_seq = UINT32_MAX;
+    uint32_t last_write_seq = 0;
+    for (uint32_t i = committed_end; i < cut; i++) {
+        const crash_log_entry_t *e = &cd->entries[i];
+        if (e->kind == CRASH_OP_WRITE && e->count > 0) {
+            if (first_write_seq == UINT32_MAX)
+                first_write_seq = i;
+            last_write_seq = i;
+            unit_count += e->count;
+        }
+    }
+    if (unit_count == 0)
+        return 0;
+
+    m4_unit_t *units = (m4_unit_t *)malloc(unit_count * sizeof(m4_unit_t));
+    if (!units)
+        return -ENOMEM;
+
+    size_t u = 0;
+    for (uint32_t i = committed_end; i < cut; i++) {
+        const crash_log_entry_t *e = &cd->entries[i];
+        if (e->kind != CRASH_OP_WRITE)
+            continue;
+        for (uint32_t s = 0; s < e->count; s++) {
+            units[u].lba = e->lba + s;
+            units[u].seq = i;
+            units[u].sec = s;
+            units[u].order_idx = (uint32_t)u;
+            u++;
+        }
+    }
+
+    if (id == 1u) {
+        /* All units in commit order */
+        crash_span_t *sp = (crash_span_t *)malloc(unit_count * sizeof(crash_span_t));
+        if (!sp) { free(units); return -ENOMEM; }
+        for (size_t i = 0; i < unit_count; i++) {
+            sp[i].seq = units[i].seq;
+            sp[i].first = units[i].sec;
+            sp[i].count = 1u;
+        }
+        script->spans = sp;
+        script->n = unit_count;
+        free(units);
+        return 1;
+    }
+
+    if (id == 2u) {
+        /* Reverse by LBA, keeping same-LBA seq ascending */
+        qsort(units, unit_count, sizeof(m4_unit_t), cmp_m4_unit_lba_desc);
+        crash_span_t *sp = (crash_span_t *)malloc(unit_count * sizeof(crash_span_t));
+        if (!sp) { free(units); return -ENOMEM; }
+        for (size_t i = 0; i < unit_count; i++) {
+            sp[i].seq = units[i].seq;
+            sp[i].first = units[i].sec;
+            sp[i].count = 1u;
+        }
+        script->spans = sp;
+        script->n = unit_count;
+        free(units);
+        return 1;
+    }
+
+    if (id == 3u || id == 4u) {
+        /* Odd (id==3) or even (id==4) indices in commit order */
+        size_t want_mod = (id == 3u) ? 1u : 0u;
+        size_t cnt = 0;
+        for (size_t i = 0; i < unit_count; i++) {
+            if ((i & 1u) == want_mod)
+                cnt++;
+        }
+        crash_span_t *sp = cnt ? (crash_span_t *)malloc(cnt * sizeof(crash_span_t)) : NULL;
+        if (cnt && !sp) { free(units); return -ENOMEM; }
+        size_t k = 0;
+        for (size_t i = 0; i < unit_count; i++) {
+            if ((i & 1u) == want_mod) {
+                sp[k].seq = units[i].seq;
+                sp[k].first = units[i].sec;
+                sp[k].count = 1u;
+                k++;
+            }
+        }
+        script->spans = sp;
+        script->n = cnt;
+        free(units);
+        return 1;
+    }
+
+    if (id == 5u || id == 6u) {
+        /* First write only (id==5) or last write only (id==6) */
+        uint32_t target_seq = (id == 5u) ? first_write_seq : last_write_seq;
+        size_t cnt = 0;
+        for (size_t i = 0; i < unit_count; i++) {
+            if (units[i].seq == target_seq)
+                cnt++;
+        }
+        crash_span_t *sp = (crash_span_t *)malloc(cnt * sizeof(crash_span_t));
+        if (!sp) { free(units); return -ENOMEM; }
+        size_t k = 0;
+        for (size_t i = 0; i < unit_count; i++) {
+            if (units[i].seq == target_seq) {
+                sp[k].seq = units[i].seq;
+                sp[k].first = units[i].sec;
+                sp[k].count = 1u;
+                k++;
+            }
+        }
+        script->spans = sp;
+        script->n = cnt;
+        free(units);
+        return 1;
+    }
+
+    if (id == 7u) {
+        /* Deterministic Fisher-Yates shuffle by LBA groups with seed 0x0301 */
+        qsort(units, unit_count, sizeof(m4_unit_t), cmp_m4_unit_lba_asc);
+        size_t *grp_start = (size_t *)malloc(unit_count * sizeof(size_t));
+        size_t *grp_len = (size_t *)malloc(unit_count * sizeof(size_t));
+        size_t *perm = (size_t *)malloc(unit_count * sizeof(size_t));
+        crash_span_t *sp = (crash_span_t *)malloc(unit_count * sizeof(crash_span_t));
+        if (!grp_start || !grp_len || !perm || !sp) {
+            free(grp_start); free(grp_len); free(perm); free(sp); free(units);
+            return -ENOMEM;
+        }
+        size_t ng = 0;
+        for (size_t i = 0; i < unit_count; ) {
+            size_t j = i + 1u;
+            while (j < unit_count && units[j].lba == units[i].lba)
+                j++;
+            grp_start[ng] = i;
+            grp_len[ng] = j - i;
+            perm[ng] = ng;
+            ng++;
+            i = j;
+        }
+        uint64_t rng = M4_SHUFFLE_SEED;
+        if (ng > 1u) {
+            for (size_t i = ng - 1u; i > 0u; i--) {
+                size_t j = (size_t)(m4_rng_next(&rng) % (i + 1u));
+                size_t tmp = perm[i];
+                perm[i] = perm[j];
+                perm[j] = tmp;
+            }
+        }
+        size_t k = 0;
+        for (size_t gi = 0; gi < ng; gi++) {
+            size_t g = perm[gi];
+            for (size_t m = 0; m < grp_len[g]; m++) {
+                const m4_unit_t *mu = &units[grp_start[g] + m];
+                sp[k].seq = mu->seq;
+                sp[k].first = mu->sec;
+                sp[k].count = 1u;
+                k++;
+            }
+        }
+        script->spans = sp;
+        script->n = unit_count;
+        free(grp_start); free(grp_len); free(perm); free(units);
+        return 1;
+    }
+
+    /* id >= 8: single changed sector scripts in LBA ascending order */
+    uint8_t *committed = (uint8_t *)malloc(cd->img_bytes);
+    if (!committed) {
+        free(units);
+        return -ENOMEM;
+    }
+    int rrc = crash_disk_replay(cd, cut, NULL, 0, committed, cd->img_bytes);
+    if (rrc != 0) {
+        free(committed);
+        free(units);
+        return rrc;
+    }
+
+    qsort(units, unit_count, sizeof(m4_unit_t), cmp_m4_unit_lba_asc);
+    unsigned want_idx = id - 8u;
+    unsigned found_idx = 0;
+    for (size_t i = 0; i < unit_count; i++) {
+        const crash_log_entry_t *e = &cd->entries[units[i].seq];
+        size_t data_off = (size_t)e->data_off + (size_t)units[i].sec * CRASH_DISK_SECTOR_SIZE;
+        size_t img_off = (size_t)units[i].lba * CRASH_DISK_SECTOR_SIZE;
+        if (memcmp(committed + img_off, cd->data_arena + data_off,
+                   CRASH_DISK_SECTOR_SIZE) == 0) {
+            continue;
+        }
+        if (found_idx == want_idx) {
+            crash_span_t *sp = (crash_span_t *)malloc(sizeof(crash_span_t));
+            free(committed);
+            if (!sp) {
+                free(units);
+                return -ENOMEM;
+            }
+            sp[0].seq = units[i].seq;
+            sp[0].first = units[i].sec;
+            sp[0].count = 1u;
+            script->spans = sp;
+            script->n = 1u;
+            free(units);
+            return 1;
+        }
+        found_idx++;
+    }
+
+    free(committed);
+    free(units);
+    return 0;
+}
+
+static bool m4_image_is_prefix(const crash_disk_t *cd, uint32_t cut,
+                               uint32_t committed_end,
+                               const uint8_t *img, uint8_t *prefix_buf)
+{
+    int rc = crash_disk_replay(cd, cut, NULL, 0, prefix_buf, cd->img_bytes);
+    if (rc != 0)
+        return false;
+    if (memcmp(img, prefix_buf, cd->img_bytes) == 0)
+        return true;
+
+    for (uint32_t i = committed_end; i < cut; i++) {
+        const crash_log_entry_t *e = &cd->entries[i];
+        if (e->kind != CRASH_OP_WRITE)
+            continue;
+        for (uint32_t s = 0; s < e->count; s++) {
+            size_t dst_off = (size_t)(e->lba + s) * CRASH_DISK_SECTOR_SIZE;
+            size_t src_off = (size_t)e->data_off + (size_t)s * CRASH_DISK_SECTOR_SIZE;
+            memcpy(prefix_buf + dst_off, cd->data_arena + src_off, CRASH_DISK_SECTOR_SIZE);
+            if (memcmp(img, prefix_buf, cd->img_bytes) == 0)
+                return true;
+        }
+    }
+    return false;
+}
+
+static void verify_m4_cuts(const crash_disk_t *cd, const char *name,
+                           uint32_t max_inodes, uint32_t max_blocks)
+{
+    uint8_t *img = (uint8_t *)malloc(cd->img_bytes);
+    uint8_t *prefix_buf = (uint8_t *)malloc(cd->img_bytes);
+    assert_true(img != NULL && prefix_buf != NULL);
+
+    uint32_t slices = 0;
+    uint32_t non_prefix = 0;
+    uint32_t tier2_slices = 0;
+    uint32_t max_tier2 = 0;
+    uint32_t committed_end = 0;
+
+    for (uint32_t cut = 1u; cut <= cd->entry_count; cut++) {
+        if (cd->entries[cut - 1u].kind == CRASH_OP_FLUSH)
+            committed_end = cut;
+
+        for (unsigned id = 0u; ; id++) {
+            m4_script_t script;
+            int src = m4_script_at(cd, cut, id, &script);
+            assert_true(src >= 0);
+            if (src == 0)
+                break;
+
+            int rrc = crash_disk_replay(cd, cut, script.spans, script.n,
+                                        img, cd->img_bytes);
+            assert_eq(0, rrc);
+
+            ext2_check_report_t rep;
+            int crc = ext2_check_image(img, cd->img_bytes, EXT2_CHK_CRASH,
+                                       max_inodes, max_blocks, &rep);
+            if (crc != 0 || rep.tier1_errors != 0u) {
+                fprintf(stderr,
+                        "[%s] M4 CUT FAILED: cut=%u epoch=%u id=%u n=%zu seed=0x%llx "
+                        "t1=%u leaked_ino=%u leaked_blk=%u err=%s\n",
+                        name, cut,
+                        cut > 0 ? cd->entries[cut - 1u].epoch : 0u,
+                        id, script.n, (unsigned long long)M4_SHUFFLE_SEED,
+                        rep.tier1_errors, rep.leaked_inodes, rep.leaked_blocks,
+                        rep.first_err);
+            }
+            assert_eq(0, crc);
+            assert_eq(0u, rep.tier1_errors);
+
+            ext2_check_report_t clean_rep;
+            if (ext2_check_image(img, cd->img_bytes, EXT2_CHK_CLEAN,
+                                 0u, 0u, &clean_rep) != 0) {
+                tier2_slices++;
+                if (clean_rep.tier2_errors > max_tier2)
+                    max_tier2 = clean_rep.tier2_errors;
+            }
+
+            if (cut > committed_end &&
+                !m4_image_is_prefix(cd, cut, committed_end, img, prefix_buf)) {
+                non_prefix++;
+            }
+
+            free(script.spans);
+            slices++;
+        }
+    }
+
+    printf("[m4] workload=%s slices=%u non_prefix=%u tier2_slices=%u max_tier2=%u\n",
+           name, slices, non_prefix, tier2_slices, max_tier2);
+    assert_true(slices > 0u);
+    assert_true(non_prefix > 0u);
+
+    free(prefix_buf);
+    free(img);
+}
+
 typedef struct {
     const char *test_name;
     uint32_t    max_leaked_inodes;
@@ -327,6 +708,7 @@ static uint32_t verify_crash_cuts(const crash_disk_t *cd,
     int rc = crash_disk_foreach_crash_image(cd, model_flags, seed, crash_verify_cb, &v);
     assert_true(rc >= 0);
     assert_true(v.checked > 0u);
+    verify_m4_cuts(cd, test_name, max_leaked_inodes, max_leaked_blocks);
     return v.checked;
 }
 
@@ -1621,6 +2003,80 @@ static void test_partial_write_publication(void)
     crash_disk_destroy(&cd);
 }
 
+static void test_strict_ext2_fixture(void)
+{
+    const size_t bytes = 8u * 1024u * 1024u;
+    uint8_t *img = (uint8_t *)calloc(1, bytes);
+    uint8_t *copy = (uint8_t *)malloc(bytes);
+    assert_true(img != NULL && copy != NULL);
+
+    assert_eq(0, ext2_offline_format(img, bytes));
+    memcpy(copy, img, bytes);
+
+    ext2_check_report_t rep;
+    assert_eq(0, ext2_check_image(img, bytes, EXT2_CHK_CLEAN, 0, 0, &rep));
+    assert_eq(1, rep.ok);
+    assert_eq(0u, rep.tier1_errors);
+    assert_eq(0u, rep.tier2_errors);
+    assert_eq(0, ext2_offline_check(img, bytes));
+    assert_eq(0, memcmp(copy, img, bytes));
+
+    /* Negative 1: clear root directory data block bitmap bit */
+    memcpy(copy, img, bytes);
+    const ext2_bgdesc_t *bg = (const ext2_bgdesc_t *)(copy + 4096u);
+    const ext2_inode_t *root = (const ext2_inode_t *)(copy + (size_t)bg->bg_inode_table * 4096u + 128u);
+    uint32_t root_blk = root->i_block[0];
+    assert_true(root_blk != 0u);
+    uint8_t *bb = copy + (size_t)bg->bg_block_bitmap * 4096u;
+    bb[root_blk >> 3] &= (uint8_t)~(1u << (root_blk & 7u));
+    assert_true(ext2_check_image(copy, bytes, EXT2_CHK_CLEAN, 0, 0, &rep) != 0);
+    assert_true(ext2_offline_check(copy, bytes) != 0);
+
+    /* Negative 2: corrupt superblock free block count */
+    memcpy(copy, img, bytes);
+    ext2_superblock_t *sb = (ext2_superblock_t *)(copy + 1024u);
+    sb->s_free_blocks_count += 1u;
+    assert_true(ext2_check_image(copy, bytes, EXT2_CHK_CLEAN, 0, 0, &rep) != 0);
+    assert_true(ext2_offline_check(copy, bytes) != 0);
+
+    free(copy);
+    free(img);
+
+    /* Compatible disk lifecycle checkpoints: create, write, unlink */
+    crash_disk_t cd;
+    assert_eq(0, crash_disk_init(&cd, bytes / CRASH_DISK_SECTOR_SIZE));
+    assert_eq(0, ext2_offline_format(cd.live_img, cd.img_bytes));
+    assert_strict_image(cd.live_img, cd.img_bytes);
+
+    block_device_t *dev = mount_crash_disk(&cd);
+    vfs_node_t *f = NULL;
+    assert_eq(0, vfs_create_file("/life", "/", &f));
+    vfs_node_put(f);
+    assert_eq(0, block_device_flush(dev));
+    assert_strict_image(cd.live_img, cd.img_bytes);
+
+    uint8_t payload[1024];
+    fill_pattern(payload, sizeof(payload), 0x5Au);
+    f = vfs_lookup("/life");
+    assert_true(f != NULL);
+    assert_eq((int)sizeof(payload), vfs_write(f, 0, sizeof(payload), payload));
+    uint8_t readback[1024];
+    memset(readback, 0, sizeof(readback));
+    assert_eq((int)sizeof(readback), vfs_read(f, 0, sizeof(readback), readback));
+    assert_eq(0, memcmp(payload, readback, sizeof(payload)));
+    vfs_node_put(f);
+    assert_eq(0, block_device_flush(dev));
+    assert_strict_image(cd.live_img, cd.img_bytes);
+
+    assert_eq(0, vfs_unlink("/life", "/"));
+    assert_true(vfs_lookup("/life") == NULL);
+    assert_eq(0, block_device_flush(dev));
+    assert_strict_image(cd.live_img, cd.img_bytes);
+
+    unmount_crash_disk();
+    crash_disk_destroy(&cd);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_write_sync_remount_past_direct, NULL, test_ext2_bcache_write_sync_remount_past_direct, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_ext2_bcache_read_io_error_injection_and_recovery, NULL, test_ext2_bcache_read_io_error_injection_and_recovery, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_checker_clean_1g_and_2g_baseline, NULL, test_checker_clean_1g_and_2g_baseline, NULL);
@@ -1643,5 +2099,6 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_rename_sector_commit, NULL, test_rename_sector
 HOST_CASE(HOSTTEST_SUITE_ID, test_rename_lookup_error, NULL, test_rename_lookup_error, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_growth_barrier, NULL, test_growth_barrier, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_partial_write_publication, NULL, test_partial_write_publication, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_strict_ext2_fixture, NULL, test_strict_ext2_fixture, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

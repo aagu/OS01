@@ -570,12 +570,17 @@ $(TEST_BLD)/ext2_fsck_checker.o: $(TEST_MOCK)/ext2_fsck_checker.c $(TEST_MOCK)/e
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(LINK_CFLAGS_ext2-bcache) -c $< -o $@
 
+$(TEST_BLD)/ext2_offline.o: $(TEST_MOCK)/ext2_offline.c $(TEST_MOCK)/ext2_offline.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
+
 LINK_CFLAGS_ext2-crash = $(LINK_CFLAGS_ext2-bcache)
 LINK_LDFLAGS_ext2-crash = $(LINK_LDFLAGS_ext2-bcache)
 LINK_GROUP_ext2-crash := \
 	$(LINK_GROUP_ext2-bcache) \
 	$(TEST_BLD)/crash_disk.o \
-	$(TEST_BLD)/ext2_fsck_checker.o
+	$(TEST_BLD)/ext2_fsck_checker.o \
+	$(TEST_BLD)/ext2_offline.o
 
 .PHONY: test-ext2-bmap
 test-ext2-bmap: $(TEST_BLD)/test_ext2_bmap.elf
