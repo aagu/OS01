@@ -38,6 +38,7 @@ OBJS := \
     $(OBJ_DIR)/wm_proto.o \
     $(OBJ_DIR)/wm_lz4.o \
     $(OBJ_DIR)/wm_viewer_core.o \
+    $(OBJ_DIR)/wm_viewer_chrome.o \
     $(OBJ_DIR)/wm_viewer_sdl.o \
     $(OBJ_DIR)/wm_viewer_main.o
 
@@ -63,7 +64,10 @@ $(OBJ_DIR)/wm_lz4.o: $(OS01_ROOT)/libwm/src/wm_lz4.c $(WM_VIEWER_LZ4_STAGE)/usr/
 $(OBJ_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
-$(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_keymap.h | $(OBJ_DIR)
+$(OBJ_DIR)/wm_viewer_chrome.o: wm_viewer_chrome.c wm_viewer_chrome.h $(OS01_ROOT)/libwm/include/wm/wm_proto.h | $(OBJ_DIR)
+	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+$(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_chrome.h wm_viewer_font.h wm_viewer_keymap.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
 
 $(OBJ_DIR)/wm_viewer_main.o: wm_viewer_main.c wm_viewer_core.h | $(OBJ_DIR)
