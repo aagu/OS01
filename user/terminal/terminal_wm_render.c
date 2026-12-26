@@ -89,6 +89,11 @@ void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
     r->last_cursor_row = -1;
     r->last_cursor_visible = false;
     r->sel_active = false;
+    r->sb_dragging = false;
+    r->last_sb_dragging = false;
+    r->last_sb_visible = false;
+    r->last_view_offset = r->core ? r->core->view_offset : 0;
+    r->last_sb_count = -1;
     mark_both_slots_full(r);
 }
 
@@ -115,6 +120,11 @@ bool term_wm_render_init(term_wm_render_t *r, const psf2_t *font,
     r->last_cursor_row = -1;
     r->last_cursor_visible = false;
     r->last_alt_active = core->alt_active;
+    r->last_view_offset = core->view_offset;
+    r->last_sb_count = -1;
+    r->sb_dragging = false;
+    r->last_sb_dragging = false;
+    r->last_sb_visible = false;
     mark_both_slots_full(r);
     return true;
 }
@@ -137,10 +147,70 @@ bool term_wm_render_resize(term_wm_render_t *r, uint32_t width, uint32_t height)
     return true;
 }
 
+uint32_t term_wm_render_text_width(uint32_t surface_w, uint32_t font_w)
+{
+    if (font_w > 0u && surface_w > font_w + TERM_WM_SCROLLBAR_W) {
+        return surface_w - TERM_WM_SCROLLBAR_W;
+    }
+    return surface_w;
+}
+
 void term_wm_render_set_focused(term_wm_render_t *r, bool focused)
 {
     if (!r) return;
     r->focused = focused;
+}
+
+void term_wm_render_set_sb_dragging(term_wm_render_t *r, bool dragging)
+{
+    if (!r) return;
+    r->sb_dragging = dragging;
+}
+
+static void compute_scrollbar_thumb(const term_wm_render_t *r,
+                                    uint32_t *out_y, uint32_t *out_h)
+{
+    uint32_t h = r->height;
+    const term_core_t *core = r->core;
+    uint64_t total = (uint64_t)(uint32_t)core->rows + (uint64_t)(uint32_t)core->sb_count;
+    uint32_t thumb_h = (total > 0u)
+        ? (uint32_t)(((uint64_t)h * (uint64_t)(uint32_t)core->rows) / total)
+        : h;
+    if (thumb_h < TERM_WM_SCROLLBAR_MIN_THUMB) thumb_h = TERM_WM_SCROLLBAR_MIN_THUMB;
+    if (thumb_h > h) thumb_h = h;
+    uint32_t track_span = h - thumb_h;
+    uint32_t off = (core->view_offset > 0) ? (uint32_t)core->view_offset : 0u;
+    if (off > (uint32_t)core->sb_count) off = (uint32_t)core->sb_count;
+    uint32_t thumb_y = (track_span > 0u && core->sb_count > 0)
+        ? (uint32_t)(((uint64_t)track_span * (uint64_t)((uint32_t)core->sb_count - off)) /
+                     (uint64_t)(uint32_t)core->sb_count)
+        : 0u;
+    *out_y = thumb_y;
+    *out_h = thumb_h;
+}
+
+int term_wm_render_scrollbar_offset_for_y(const term_wm_render_t *r, int y)
+{
+    if (!r || !r->core || r->core->alt_active || r->core->sb_count <= 0 || r->height == 0u) {
+        return 0;
+    }
+    uint32_t thumb_y = 0u, thumb_h = 0u;
+    compute_scrollbar_thumb(r, &thumb_y, &thumb_h);
+    (void)thumb_y;
+    uint32_t track_span = r->height - thumb_h;
+    if (track_span == 0u) return 0;
+
+    int64_t centered = (int64_t)y - (int64_t)(thumb_h / 2u);
+    if (centered <= 0) return r->core->sb_count;
+    if ((uint64_t)centered >= (uint64_t)track_span) return 0;
+
+    uint64_t num = ((uint64_t)track_span - (uint64_t)centered) *
+                   (uint64_t)(uint32_t)r->core->sb_count +
+                   (uint64_t)(track_span / 2u);
+    int off = (int)(num / (uint64_t)track_span);
+    if (off < 0) off = 0;
+    if (off > r->core->sb_count) off = r->core->sb_count;
+    return off;
 }
 
 void term_wm_render_set_selection(term_wm_render_t *r, bool active,
@@ -176,14 +246,42 @@ void term_wm_render_set_selection(term_wm_render_t *r, bool active,
     }
 }
 
+static void visual_cursor_pos(const term_core_t *core, int *out_row, bool *out_vis)
+{
+    int vis_row = core->alt_active ? core->row : (core->row + core->view_offset);
+    bool vis = core->cursor_visible &&
+               vis_row >= 0 && vis_row < core->rows &&
+               core->col >= 0 && core->col < core->cols;
+    *out_row = vis_row;
+    *out_vis = vis;
+}
+
 bool term_wm_render_cursor_update(term_wm_render_t *r)
 {
-    if (!r) return false;
-    return term_damage_mark_cursor_dirty(r->core,
-                                         r->last_cursor_col,
-                                         r->last_cursor_row,
-                                         r->last_cursor_visible,
-                                         r->focused != r->last_focused);
+    if (!r || !r->core || !r->core->main_buf || !r->core->dirty ||
+        r->core->rows <= 0 || r->core->cols <= 0) {
+        return false;
+    }
+    term_core_t *core = r->core;
+    int vis_row = 0;
+    bool vis_visible = false;
+    visual_cursor_pos(core, &vis_row, &vis_visible);
+
+    bool changed = (r->focused != r->last_focused ||
+                    core->col != r->last_cursor_col ||
+                    vis_row != r->last_cursor_row ||
+                    vis_visible != r->last_cursor_visible);
+    if (!changed) return false;
+
+    if (r->last_cursor_visible &&
+        r->last_cursor_row >= 0 && r->last_cursor_row < core->rows &&
+        r->last_cursor_col >= 0 && r->last_cursor_col < core->cols) {
+        core->dirty[r->last_cursor_row * core->cols + r->last_cursor_col] = true;
+    }
+    if (vis_visible) {
+        core->dirty[vis_row * core->cols + core->col] = true;
+    }
+    return true;
 }
 
 static void draw_glyph_shadow(term_wm_render_t *r, uint32_t dst_x, uint32_t dst_y,
@@ -216,52 +314,83 @@ void term_wm_render_flush(term_wm_render_t *r)
 
     (void)term_wm_render_cursor_update(r);
 
+    uint32_t text_w = term_wm_render_text_width(r->width, font->width);
+
     /* Detect alt-screen transition: clear full shadow and repaint all cells. */
     if (core->alt_active != r->last_alt_active) {
         fill_u32(r->shadow, (size_t)r->width * (size_t)r->height, r->bg);
         mark_both_slots_full(r);
         term_core_mark_all_dirty(core);
         r->last_alt_active = core->alt_active;
+        r->last_view_offset = core->view_offset;
         r->sel_active = false;
+        r->sb_dragging = false;
         core->scroll_lines_pending = 0;
         r->last_cursor_row = -1;
         r->last_cursor_visible = false;
     }
 
-    term_cell_t *screen = term_core_screen(core);
-    if (!screen) return;
+    /* Detect scrollback viewport offset change: suppress pixel scroll and repaint full viewport. */
+    if (!core->alt_active && core->view_offset != r->last_view_offset) {
+        core->scroll_lines_pending = 0;
+        term_core_mark_all_dirty(core);
+        mark_both_slots_full(r);
+        r->last_cursor_row = -1;
+        r->last_cursor_visible = false;
+    }
 
-    /* Handle pending pixel scrolling in shadow buffer. */
+    if (!term_core_screen(core)) return;
+
+    /* Handle pending pixel scrolling in shadow buffer (live bottom or alt-screen only). */
     if (core->scroll_lines_pending > 0) {
         int k = core->scroll_lines_pending;
         core->scroll_lines_pending = 0;
-        uint64_t shift_px64 = (uint64_t)(uint32_t)k * (uint64_t)font->height;
-        if (k >= core->rows || shift_px64 >= (uint64_t)r->height) {
-            fill_u32(r->shadow, (size_t)r->width * (size_t)r->height, r->bg);
-            mark_both_slots_full(r);
+        if (!core->alt_active && (core->view_offset != 0 || r->last_view_offset != 0)) {
             term_core_mark_all_dirty(core);
+            mark_both_slots_full(r);
             r->last_cursor_row = -1;
             r->last_cursor_visible = false;
         } else {
-            uint32_t shift_px = (uint32_t)shift_px64;
-            uint32_t keep_rows = r->height - shift_px;
-            memmove(r->shadow,
-                    r->shadow + (size_t)shift_px * (size_t)r->width,
-                    (size_t)keep_rows * (size_t)r->width * sizeof(uint32_t));
-            fill_u32(r->shadow + (size_t)keep_rows * (size_t)r->width,
-                     (size_t)shift_px * (size_t)r->width,
-                     r->bg);
-            mark_both_slots_full(r);
-
-            if (r->last_cursor_visible && r->last_cursor_row >= 0) {
-                int shifted_row = r->last_cursor_row - k;
-                if (shifted_row >= 0 && shifted_row < core->rows &&
-                    r->last_cursor_col >= 0 && r->last_cursor_col < core->cols &&
-                    core->dirty) {
-                    core->dirty[shifted_row * core->cols + r->last_cursor_col] = true;
-                }
+            uint64_t shift_px64 = (uint64_t)(uint32_t)k * (uint64_t)font->height;
+            if (k >= core->rows || shift_px64 >= (uint64_t)r->height) {
+                fill_u32(r->shadow, (size_t)r->width * (size_t)r->height, r->bg);
+                mark_both_slots_full(r);
+                term_core_mark_all_dirty(core);
                 r->last_cursor_row = -1;
                 r->last_cursor_visible = false;
+            } else {
+                uint32_t shift_px = (uint32_t)shift_px64;
+                uint32_t keep_rows = r->height - shift_px;
+                if (text_w < r->width) {
+                    /* Preserve right-hand scrollbar column by shifting only [0, text_w). */
+                    for (uint32_t y = 0u; y < keep_rows; ++y) {
+                        memmove(r->shadow + (size_t)y * (size_t)r->width,
+                                r->shadow + (size_t)(y + shift_px) * (size_t)r->width,
+                                (size_t)text_w * sizeof(uint32_t));
+                    }
+                    for (uint32_t y = keep_rows; y < r->height; ++y) {
+                        fill_u32(r->shadow + (size_t)y * (size_t)r->width, text_w, r->bg);
+                    }
+                } else {
+                    memmove(r->shadow,
+                            r->shadow + (size_t)shift_px * (size_t)r->width,
+                            (size_t)keep_rows * (size_t)r->width * sizeof(uint32_t));
+                    fill_u32(r->shadow + (size_t)keep_rows * (size_t)r->width,
+                             (size_t)shift_px * (size_t)r->width,
+                             r->bg);
+                }
+                mark_both_slots_full(r);
+
+                if (r->last_cursor_visible && r->last_cursor_row >= 0) {
+                    int shifted_row = r->last_cursor_row - k;
+                    if (shifted_row >= 0 && shifted_row < core->rows &&
+                        r->last_cursor_col >= 0 && r->last_cursor_col < core->cols &&
+                        core->dirty) {
+                        core->dirty[shifted_row * core->cols + r->last_cursor_col] = true;
+                    }
+                    r->last_cursor_row = -1;
+                    r->last_cursor_visible = false;
+                }
             }
         }
     }
@@ -269,6 +398,9 @@ void term_wm_render_flush(term_wm_render_t *r)
     uint32_t mask_stride = (font->width + 7u) / 8u;
 
     for (int row = 0; row < core->rows; ++row) {
+        const term_cell_t *vrow = term_core_view_row(core, row);
+        if (!vrow) continue;
+
         uint32_t py = (uint32_t)row * font->height;
         int min_col = -1, max_col = -1;
         for (int col = 0; col < core->cols; ++col) {
@@ -285,7 +417,7 @@ void term_wm_render_flush(term_wm_render_t *r)
 
         for (int col = 0; col < core->cols; ++col) {
             if (term_core_is_dirty(core, row, col)) {
-                const term_cell_t *cell = &screen[row * core->cols + col];
+                const term_cell_t *cell = &vrow[col];
                 uint8_t g = cell->glyph;
                 uint32_t glyph_idx;
                 if (g > 0u && (uint32_t)g < font->numglyph)
@@ -312,12 +444,13 @@ void term_wm_render_flush(term_wm_render_t *r)
         }
     }
 
-    /* Render underline cursor if visible. */
-    if (core->cursor_visible &&
-        core->row >= 0 && core->row < core->rows &&
-        core->col >= 0 && core->col < core->cols) {
+    /* Render underline cursor at visual row if visible within viewport. */
+    int vis_row = 0;
+    bool vis_visible = false;
+    visual_cursor_pos(core, &vis_row, &vis_visible);
+    if (vis_visible) {
         uint32_t cx = (uint32_t)core->col * font->width;
-        uint32_t cy = (uint32_t)(core->row + 1) * font->height - 1u;
+        uint32_t cy = (uint32_t)(vis_row + 1) * font->height - 1u;
         if (cx < r->width && cy < r->height) {
             uint32_t cw = (font->width <= r->width - cx) ? font->width : (r->width - cx);
             uint32_t cur_color = r->focused ? r->fg : r->cursor_unfocused_fg;
@@ -329,13 +462,43 @@ void term_wm_render_flush(term_wm_render_t *r)
         }
     }
 
+    /* Render or clear 6px right-hand scrollbar when reserved strip exists. */
+    bool sb_visible = (!core->alt_active && core->sb_count > 0 && text_w < r->width);
+    bool sb_dirty = (sb_visible != r->last_sb_visible) ||
+                    (sb_visible && (core->view_offset != r->last_view_offset ||
+                                    core->sb_count != r->last_sb_count ||
+                                    r->sb_dragging != r->last_sb_dragging)) ||
+                    (sb_visible && (r->slot_damage[0].full || r->slot_damage[1].full));
+    if (sb_dirty && text_w < r->width) {
+        uint32_t sb_w = r->width - text_w;
+        if (sb_visible) {
+            uint32_t thumb_y = 0u, thumb_h = 0u;
+            compute_scrollbar_thumb(r, &thumb_y, &thumb_h);
+            uint32_t thumb_col = r->sb_dragging ? TERM_WM_SB_THUMB_ACTIVE : TERM_WM_SB_THUMB;
+            for (uint32_t y = 0u; y < r->height; ++y) {
+                uint32_t color = (y >= thumb_y && y < thumb_y + thumb_h)
+                    ? thumb_col : TERM_WM_SB_TRACK;
+                fill_u32(r->shadow + (size_t)y * (size_t)r->width + text_w, sb_w, color);
+            }
+        } else {
+            for (uint32_t y = 0u; y < r->height; ++y) {
+                fill_u32(r->shadow + (size_t)y * (size_t)r->width + text_w, sb_w, r->bg);
+            }
+        }
+        add_damage_both(r, text_w, 0u, sb_w, r->height);
+    }
+
     term_damage_sort(&r->slot_damage[0]);
     term_damage_sort(&r->slot_damage[1]);
 
     r->last_cursor_col = core->col;
-    r->last_cursor_row = core->row;
-    r->last_cursor_visible = core->cursor_visible;
+    r->last_cursor_row = vis_row;
+    r->last_cursor_visible = vis_visible;
     r->last_focused = r->focused;
+    r->last_view_offset = core->view_offset;
+    r->last_sb_count = core->sb_count;
+    r->last_sb_dragging = r->sb_dragging;
+    r->last_sb_visible = sb_visible;
 }
 
 bool term_wm_render_has_damage(const term_wm_render_t *r)

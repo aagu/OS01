@@ -8,6 +8,12 @@
 #include "terminal_core.h"
 #include "terminal_types.h"
 
+#define TERM_WM_SCROLLBAR_W          6u
+#define TERM_WM_SCROLLBAR_MIN_THUMB  16u
+#define TERM_WM_SB_TRACK             0x00181E26u
+#define TERM_WM_SB_THUMB             0x004A5568u
+#define TERM_WM_SB_THUMB_ACTIVE      0x006B7A90u
+
 /* Windowed terminal CPU shadow renderer for libwm double-buffered SHM surfaces.
  * Pure CPU memory operations — zero <gfx.h> or OS syscall dependencies. */
 typedef struct {
@@ -30,6 +36,11 @@ typedef struct {
     int           sel_start_col;
     int           sel_end_row;
     int           sel_end_col;
+    int           last_view_offset;
+    int           last_sb_count;
+    bool          sb_dragging;
+    bool          last_sb_dragging;
+    bool          last_sb_visible;
     term_damage_t slot_damage[2]; /* Independent damage queues per SHM buffer slot */
     uint32_t      slot_gen[2];    /* Last committed buffer_gen per slot */
 } term_wm_render_t;
@@ -48,7 +59,12 @@ void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
 /* Convenience single-step resize (alloc + commit). */
 bool term_wm_render_resize(term_wm_render_t *r, uint32_t width, uint32_t height);
 
+/* Usable text width in pixels after reserving TERM_WM_SCROLLBAR_W when wide enough. */
+uint32_t term_wm_render_text_width(uint32_t surface_w, uint32_t font_w);
+
 void term_wm_render_set_focused(term_wm_render_t *r, bool focused);
+void term_wm_render_set_sb_dragging(term_wm_render_t *r, bool dragging);
+int  term_wm_render_scrollbar_offset_for_y(const term_wm_render_t *r, int y);
 void term_wm_render_set_selection(term_wm_render_t *r, bool active,
                                   int start_row, int start_col,
                                   int end_row, int end_col);
