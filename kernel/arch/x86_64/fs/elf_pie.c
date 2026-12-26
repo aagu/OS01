@@ -24,6 +24,8 @@ static const struct elf_pie_policy x86_pie_policy = {
     .r_abs64 = R_X86_64_64,
     .r_glob_dat = R_X86_64_GLOB_DAT,
     .r_jump_slot = R_X86_64_JUMP_SLOT,
+    .r_copy = R_X86_64_COPY,
+    .r_irelative = R_X86_64_IRELATIVE,
     .require_base_zero_load = true,
 };
 
@@ -101,6 +103,9 @@ int x86_elf_pie_prepare(vfs_node_t *node,
     out_pie->has_interp = info.has_interp;
     out_pie->interp_offset = info.interp_offset;
     out_pie->interp_filesz = info.interp_filesz;
+    out_pie->has_relro = info.has_relro;
+    out_pie->relro_vaddr = info.relro_vaddr;
+    out_pie->relro_memsz = info.relro_memsz;
     out_pie->rela_count = info.rela_count;
     return 0;
 }

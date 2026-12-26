@@ -70,11 +70,38 @@ static bool pie_target_in_rw_nx(const elf64_phdr_t *phdrs, uint16_t phnum,
     return false;
 }
 
+/* True when a PT_GNU_RELRO segment lies within the mapped page extent of one
+ * writable, non-executable PT_LOAD.  LLD pads PT_GNU_RELRO p_memsz up to the
+ * 4 KiB page boundary of its backing RW PT_LOAD so mprotect covers the tail. */
+static bool pie_relro_in_rw_nx(const elf64_phdr_t *phdrs, uint16_t phnum,
+                               uint64_t va, uint64_t filesz, uint64_t memsz)
+{
+    uint64_t file_end = 0, mem_end = 0;
+    if (pie_add_ovf(va, filesz, &file_end) ||
+        pie_add_ovf(va, memsz, &mem_end))
+        return false;
+    for (uint16_t i = 0; i < phnum; i++) {
+        const elf64_phdr_t *ph = &phdrs[i];
+        if (ph->p_type != PT_LOAD)
+            continue;
+        if (!(ph->p_flags & PF_W) || (ph->p_flags & PF_X))
+            continue;
+        uint64_t load_end = ph->p_vaddr + ph->p_memsz;
+        uint64_t page_end = (load_end + 0xFFFULL) & ~0xFFFULL;
+        if (page_end < load_end)
+            continue;
+        if (va >= ph->p_vaddr && file_end <= load_end && mem_end <= page_end)
+            return true;
+    }
+    return false;
+}
+
 /* ── phase 1: PT_LOAD geometry and special headers ─────────────────── */
 
 struct pie_layout {
     const elf64_phdr_t *dyn_ph;
     const elf64_phdr_t *interp_ph;
+    const elf64_phdr_t *relro_ph;
     uint64_t max_page_end;
 };
 
@@ -167,8 +194,12 @@ static int pie_scan_phdrs(const struct elf_pie_policy *pol,
             lay->interp_ph = ph;
             break;
         }
+
         case PT_GNU_RELRO:
-            return -ENOEXEC;
+            if (lay->relro_ph)
+                return -ENOEXEC;
+            lay->relro_ph = ph;
+            break;
         case PT_TLS:
             /* Ports that instantiate TLS validate it themselves. */
             if (pol->reject_tls)
@@ -211,23 +242,68 @@ static int pie_scan_phdrs(const struct elf_pie_policy *pol,
          pt_phdr->p_vaddr != ehdr->e_phoff ||
          pt_phdr->p_filesz != ph_table_sz || pt_phdr->p_memsz != ph_table_sz))
         return -ENOEXEC;
+    if (lay->relro_ph) {
+        /* Static-PIE has no ld.so to apply RELRO mprotect; reject. */
+        if (!lay->interp_ph)
+            return -ENOEXEC;
+        if (lay->relro_ph->p_memsz == 0 ||
+            lay->relro_ph->p_filesz > lay->relro_ph->p_memsz ||
+            !pie_relro_in_rw_nx(phdrs, ehdr->e_phnum,
+                                lay->relro_ph->p_vaddr,
+                                lay->relro_ph->p_filesz,
+                                lay->relro_ph->p_memsz))
+            return -ENOEXEC;
+    }
     return 0;
 }
 
 /* ── phase 2: PT_DYNAMIC tag whitelist ─────────────────────────────── */
 
-enum {
-    DYN_FLAGS = 1u << 0,   DYN_FLAGS_1 = 1u << 1, DYN_RELA = 1u << 2,
-    DYN_RELASZ = 1u << 3,  DYN_RELAENT = 1u << 4, DYN_RELACOUNT = 1u << 5,
-    DYN_STRTAB = 1u << 6,  DYN_STRSZ = 1u << 7,   DYN_SYMTAB = 1u << 8,
-    DYN_SYMENT = 1u << 9,  DYN_HASH = 1u << 10,   DYN_GNU_HASH = 1u << 11,
-    DYN_DEBUG = 1u << 12,  DYN_JMPREL = 1u << 13, DYN_PLTRELSZ = 1u << 14,
-    DYN_PLTGOT = 1u << 15, DYN_PLTREL = 1u << 16, DYN_RPATH = 1u << 17,
-    DYN_RUNPATH = 1u << 18,
-};
+#define DYN_FLAGS          (1ULL << 0)
+#define DYN_FLAGS_1        (1ULL << 1)
+#define DYN_RELA           (1ULL << 2)
+#define DYN_RELASZ         (1ULL << 3)
+#define DYN_RELAENT        (1ULL << 4)
+#define DYN_RELACOUNT      (1ULL << 5)
+#define DYN_STRTAB         (1ULL << 6)
+#define DYN_STRSZ          (1ULL << 7)
+#define DYN_SYMTAB         (1ULL << 8)
+#define DYN_SYMENT         (1ULL << 9)
+#define DYN_HASH           (1ULL << 10)
+#define DYN_GNU_HASH       (1ULL << 11)
+#define DYN_DEBUG          (1ULL << 12)
+#define DYN_JMPREL         (1ULL << 13)
+#define DYN_PLTRELSZ       (1ULL << 14)
+#define DYN_PLTGOT         (1ULL << 15)
+#define DYN_PLTREL         (1ULL << 16)
+#define DYN_RPATH          (1ULL << 17)
+#define DYN_RUNPATH        (1ULL << 18)
+#define DYN_INIT           (1ULL << 19)
+#define DYN_FINI           (1ULL << 20)
+#define DYN_INIT_ARRAY     (1ULL << 21)
+#define DYN_INIT_ARRAYSZ   (1ULL << 22)
+#define DYN_FINI_ARRAY     (1ULL << 23)
+#define DYN_FINI_ARRAYSZ   (1ULL << 24)
+#define DYN_PREINIT_ARRAY  (1ULL << 25)
+#define DYN_PREINIT_ARRAYSZ (1ULL << 26)
+#define DYN_SYMBOLIC       (1ULL << 27)
+#define DYN_VERSYM         (1ULL << 28)
+#define DYN_VERDEF         (1ULL << 29)
+#define DYN_VERDEFNUM      (1ULL << 30)
+#define DYN_VERNEED        (1ULL << 31)
+#define DYN_VERNEEDNUM     (1ULL << 32)
+
+#define DYN_INTERP_ONLY_MASK (DYN_JMPREL | DYN_PLTRELSZ | DYN_PLTGOT |      \
+                              DYN_PLTREL | DYN_RPATH | DYN_RUNPATH |         \
+                              DYN_INIT | DYN_FINI | DYN_INIT_ARRAY |         \
+                              DYN_INIT_ARRAYSZ | DYN_FINI_ARRAY |            \
+                              DYN_FINI_ARRAYSZ | DYN_PREINIT_ARRAY |         \
+                              DYN_PREINIT_ARRAYSZ | DYN_SYMBOLIC |           \
+                              DYN_VERSYM | DYN_VERDEF | DYN_VERDEFNUM |      \
+                              DYN_VERNEED | DYN_VERNEEDNUM)
 
 struct pie_dyn {
-    uint32_t seen;
+    uint64_t seen;
     uint32_t needed;
     uint64_t rela_va, rela_sz, rela_ent, rela_count;
     uint64_t strtab_va, strsz, symtab_va, syment, hash_va, gnu_hash_va;
@@ -239,33 +315,55 @@ struct pie_dyn {
 static int pie_dyn_tag(struct pie_dyn *d, bool interp_dyn, int64_t tag,
                        uint64_t val)
 {
-    uint32_t bit = 0;
+    uint64_t bit = 0;
     uint64_t *slot = NULL;
 
     switch (tag) {
-    case DT_FLAGS:
-        if (val & ~(uint64_t)DF_BIND_NOW)
+    case DT_FLAGS: {
+        uint64_t allow = interp_dyn
+            ? (uint64_t)(DF_BIND_NOW | DF_SYMBOLIC | DF_ORIGIN)
+            : (uint64_t)DF_BIND_NOW;
+        if (val & ~allow)
             return -ENOEXEC;
         bit = DYN_FLAGS;
         break;
-    case DT_FLAGS_1:
-        /* DF_1_PIE is mandatory; DF_1_NOW rides along on -z now links. */
-        if (!(val & DF_1_PIE) || (val & ~(uint64_t)(DF_1_PIE | DF_1_NOW)))
+    }
+    case DT_FLAGS_1: {
+        /* DF_1_PIE is mandatory; DF_1_NOW/DF_1_ORIGIN ride along on dynamic links. */
+        uint64_t allow = interp_dyn
+            ? (uint64_t)(DF_1_PIE | DF_1_NOW | DF_1_ORIGIN)
+            : (uint64_t)(DF_1_PIE | DF_1_NOW);
+        if (!(val & DF_1_PIE) || (val & ~allow))
             return -ENOEXEC;
         bit = DYN_FLAGS_1;
         break;
-    case DT_RELA:      bit = DYN_RELA;      slot = &d->rela_va;    break;
-    case DT_RELASZ:    bit = DYN_RELASZ;    slot = &d->rela_sz;    break;
-    case DT_RELAENT:   bit = DYN_RELAENT;   slot = &d->rela_ent;   break;
-    case DT_RELACOUNT: bit = DYN_RELACOUNT; slot = &d->rela_count; break;
-    case DT_STRTAB:    bit = DYN_STRTAB;    slot = &d->strtab_va;  break;
-    case DT_STRSZ:     bit = DYN_STRSZ;     slot = &d->strsz;      break;
-    case DT_SYMTAB:    bit = DYN_SYMTAB;    slot = &d->symtab_va;  break;
-    case DT_SYMENT:    bit = DYN_SYMENT;    slot = &d->syment;     break;
-    case DT_HASH:      bit = DYN_HASH;      slot = &d->hash_va;     break;
-    case DT_GNU_HASH:  bit = DYN_GNU_HASH;  slot = &d->gnu_hash_va; break;
-    case DT_RPATH:     bit = DYN_RPATH;                             break;
-    case DT_RUNPATH:   bit = DYN_RUNPATH;                           break;
+    }
+    case DT_RELA:            bit = DYN_RELA;            slot = &d->rela_va;    break;
+    case DT_RELASZ:          bit = DYN_RELASZ;          slot = &d->rela_sz;    break;
+    case DT_RELAENT:         bit = DYN_RELAENT;         slot = &d->rela_ent;   break;
+    case DT_RELACOUNT:       bit = DYN_RELACOUNT;       slot = &d->rela_count; break;
+    case DT_STRTAB:          bit = DYN_STRTAB;          slot = &d->strtab_va;  break;
+    case DT_STRSZ:           bit = DYN_STRSZ;           slot = &d->strsz;      break;
+    case DT_SYMTAB:          bit = DYN_SYMTAB;          slot = &d->symtab_va;  break;
+    case DT_SYMENT:          bit = DYN_SYMENT;          slot = &d->syment;     break;
+    case DT_HASH:            bit = DYN_HASH;            slot = &d->hash_va;    break;
+    case DT_GNU_HASH:        bit = DYN_GNU_HASH;        slot = &d->gnu_hash_va; break;
+    case DT_RPATH:           bit = DYN_RPATH;                                  break;
+    case DT_RUNPATH:         bit = DYN_RUNPATH;                                break;
+    case DT_INIT:            bit = DYN_INIT;                                   break;
+    case DT_FINI:            bit = DYN_FINI;                                   break;
+    case DT_INIT_ARRAY:      bit = DYN_INIT_ARRAY;                             break;
+    case DT_INIT_ARRAYSZ:    bit = DYN_INIT_ARRAYSZ;                           break;
+    case DT_FINI_ARRAY:      bit = DYN_FINI_ARRAY;                             break;
+    case DT_FINI_ARRAYSZ:    bit = DYN_FINI_ARRAYSZ;                           break;
+    case DT_PREINIT_ARRAY:   bit = DYN_PREINIT_ARRAY;                          break;
+    case DT_PREINIT_ARRAYSZ: bit = DYN_PREINIT_ARRAYSZ;                        break;
+    case DT_SYMBOLIC:        bit = DYN_SYMBOLIC;                               break;
+    case DT_VERSYM:          bit = DYN_VERSYM;                                 break;
+    case DT_VERDEF:          bit = DYN_VERDEF;                                 break;
+    case DT_VERDEFNUM:       bit = DYN_VERDEFNUM;                              break;
+    case DT_VERNEED:         bit = DYN_VERNEED;                                break;
+    case DT_VERNEEDNUM:      bit = DYN_VERNEEDNUM;                             break;
     case DT_DEBUG:
         if (val != 0)
             return -ENOEXEC;
@@ -277,9 +375,9 @@ static int pie_dyn_tag(struct pie_dyn *d, bool interp_dyn, int64_t tag,
             return -ENOEXEC;
         d->needed++;
         return 0;
-    case DT_JMPREL:    bit = DYN_JMPREL;    slot = &d->jmprel_va;  break;
-    case DT_PLTRELSZ:  bit = DYN_PLTRELSZ;  slot = &d->pltrelsz;   break;
-    case DT_PLTGOT:    bit = DYN_PLTGOT;    slot = &d->pltgot_va;  break;
+    case DT_JMPREL:          bit = DYN_JMPREL;          slot = &d->jmprel_va;  break;
+    case DT_PLTRELSZ:        bit = DYN_PLTRELSZ;        slot = &d->pltrelsz;   break;
+    case DT_PLTGOT:          bit = DYN_PLTGOT;          slot = &d->pltgot_va;  break;
     case DT_PLTREL:
         if (val != DT_RELA)
             return -ENOEXEC;
@@ -288,8 +386,7 @@ static int pie_dyn_tag(struct pie_dyn *d, bool interp_dyn, int64_t tag,
     default:
         return -ENOEXEC;
     }
-    if ((bit & (DYN_JMPREL | DYN_PLTRELSZ | DYN_PLTGOT | DYN_PLTREL |
-                DYN_RPATH | DYN_RUNPATH)) && !interp_dyn)
+    if ((bit & DYN_INTERP_ONLY_MASK) && !interp_dyn)
         return -ENOEXEC;
     if (d->seen & bit)
         return -ENOEXEC;
@@ -346,18 +443,44 @@ static int pie_check_record(struct pie_rela_ctx *rc, const elf64_rela_t *rel,
     uint32_t rsym = ELF64_R_SYM(rel->r_info);
     bool prefix = (rc->dyn->seen & DYN_RELACOUNT) &&
                   idx < rc->dyn->rela_count;
-    bool symbolic = rtype == pol->r_glob_dat || rtype == pol->r_jump_slot ||
-                    rtype == pol->r_abs64;
+    bool is_glob_or_jmp = (rtype == pol->r_glob_dat ||
+                           rtype == pol->r_jump_slot);
+    bool is_abs64 = (rtype == pol->r_abs64);
+    bool is_copy = (pol->r_copy != 0 && rtype == pol->r_copy);
+    bool is_irelative = (pol->r_irelative != 0 && rtype == pol->r_irelative);
 
     if (rtype == 0 && pol->allow_reloc_none)
         return (rsym == 0 && !prefix) ? 0 : -ENOEXEC;
 
-    if (rc->interp_dyn && symbolic) {
-        /* ld.so writes S. Absolute function pointers require a zero addend. */
+    uint64_t target_len = 8ULL;
+    bool need_align8 = true;
+    bool check_addend_range = false;
+
+    if (rc->interp_dyn && is_glob_or_jmp) {
         if (rsym == 0 || rel->r_addend != 0)
             return -ENOEXEC;
         rc->symbolic = true;
-    } else if (rtype != pol->r_relative || rsym != 0) {
+    } else if (rc->interp_dyn && is_abs64) {
+        /* ld.so writes S + A (any signed addend allowed). */
+        if (rsym == 0)
+            return -ENOEXEC;
+        rc->symbolic = true;
+    } else if (rc->interp_dyn && is_copy) {
+        /* ld.so copies st_size bytes into [r_offset, +st_size); globals may be
+         * 1/2/4-byte aligned so do not require 8-byte alignment here. */
+        if (rsym == 0 || rel->r_addend != 0)
+            return -ENOEXEC;
+        rc->symbolic = true;
+        target_len = 1ULL;
+        need_align8 = false;
+    } else if (rc->interp_dyn && is_irelative) {
+        /* Resolver VA is image-relative in r_addend; ld.so verifies PF_X. */
+        if (rsym != 0)
+            return -ENOEXEC;
+        check_addend_range = true;
+    } else if (rtype == pol->r_relative && rsym == 0) {
+        check_addend_range = true;
+    } else {
         return -ENOEXEC;
     }
     /* RELACOUNT prefix (glibc do-rel.h): the first N are RELATIVE. */
@@ -365,9 +488,11 @@ static int pie_check_record(struct pie_rela_ctx *rc, const elf64_rela_t *rel,
         return -ENOEXEC;
 
     uint64_t tend;
-    if ((rel->r_offset & 7ULL) || pie_add_ovf(rel->r_offset, 8ULL, &tend))
+    if ((need_align8 && (rel->r_offset & 7ULL)) ||
+        pie_add_ovf(rel->r_offset, target_len, &tend))
         return -ENOEXEC;
-    if (rel->r_addend < 0 || (uint64_t)rel->r_addend > rc->page_end)
+    if (check_addend_range &&
+        (rel->r_addend < 0 || (uint64_t)rel->r_addend > rc->page_end))
         return -ENOEXEC;
     if (pie_overlap(rel->r_offset, tend, rc->dyn_lo, rc->dyn_hi) ||
         pie_overlap(rel->r_offset, tend, rc->rela_lo, rc->rela_hi))
@@ -443,8 +568,8 @@ static int pie_check_rela(const struct elf_pie_policy *pol,
                           void *ctx, struct elf_pie_info *out,
                           bool *symbolic)
 {
-    const uint32_t all = DYN_RELA | DYN_RELASZ | DYN_RELAENT;
-    uint32_t have = d->seen & all;
+    const uint64_t all = DYN_RELA | DYN_RELASZ | DYN_RELAENT;
+    uint64_t have = d->seen & all;
     if (have != 0 && have != all)
         return -ENOEXEC;
     if (have == 0)
@@ -743,6 +868,11 @@ int elf_pie_validate(const struct elf_pie_policy *pol,
     if (interp_dyn) {
         out->interp_offset = lay.interp_ph->p_offset;
         out->interp_filesz = lay.interp_ph->p_filesz;
+    }
+    if (lay.relro_ph != NULL) {
+        out->has_relro = true;
+        out->relro_vaddr = lay.relro_ph->p_vaddr;
+        out->relro_memsz = lay.relro_ph->p_memsz;
     }
     return 0;
 }

@@ -53,6 +53,7 @@ REQUIRED_CASES: tuple[str, ...] = (
     "exec_dyn_link_missing",
     "exec_dyn_link_baddyn",
     "exec_dyn_m1",
+    "exec_dyn_m2",
     "poll",
     "kqueue",
     "select_basic",

@@ -38,6 +38,9 @@
  */
 
 #include "ldso_elf.h"
+#include <rtld/ops.h>
+
+#define LDSO_INIT_ARRAY_MAX 256U
 
 /* ── raw system calls (OS01 native int $0x80 ABI) ───────────── */
 
@@ -456,6 +459,12 @@ static void ldso_close(long fd)
     if (g_test_close_hook)
         g_test_close_hook(fd);
 }
+
+static long ldso_mprotect(uint64_t addr, uint64_t len, long prot)
+{
+    (void)addr; (void)len; (void)prot;
+    return 0;
+}
 #else
 static void *ldso_mmap_anon(uint64_t bytes)
 {
@@ -491,6 +500,11 @@ static long ldso_fstat(long fd, ldso_stat_t *st)
 static void ldso_close(long fd)
 {
     sysc3(SYS_close, fd, 0, 0);
+}
+
+static long ldso_mprotect(uint64_t addr, uint64_t len, long prot)
+{
+    return sysc3(SYS_mprotect, (long)addr, (long)len, prot);
 }
 #endif
 
@@ -614,10 +628,39 @@ typedef struct {
     uint32_t phdr_off, phdr_num;
     uint64_t needed_off[LDSO_NEEDED_MAX];
     unsigned nneeded;
+    uint16_t dep_idx[LDSO_NEEDED_MAX];
+    uint16_t ndep;
     bool has_pltrel;           /* DT_PLTREL seen; value pinned to DT_RELA */
+    bool symbolic;             /* DT_SYMBOLIC or DT_FLAGS & DF_SYMBOLIC */
+    bool has_relro;
+    uint64_t relro_vaddr, relro_memsz;
+    uint64_t init_raw, fini_raw;
+    uint64_t init_array_raw, init_arraysz;
+    uint64_t fini_array_raw, fini_arraysz;
+    uint64_t preinit_array_raw, preinit_arraysz;
+    bool has_init, has_fini;
+    bool has_init_array, has_init_arraysz;
+    bool has_fini_array, has_fini_arraysz;
+    bool has_preinit_array, has_preinit_arraysz;
     char path[LDSO_PATH_MAX];
     char soname[LDSO_PATH_MAX];
 } dso_img_t;
+
+typedef struct {
+    uint64_t bias;
+    uint64_t init_raw, fini_raw;
+    uint64_t init_array_raw, init_arraysz;
+    uint64_t fini_array_raw, fini_arraysz;
+    uint64_t preinit_array_raw, preinit_arraysz;
+    bool     has_init, has_fini;
+    bool     init_called, fini_called;
+} ldso_life_t;
+
+static ldso_life_t g_life[1U + LDSO_MAX_LIBS];
+static uint32_t    g_life_count;
+static uint16_t    g_init_order[1U + LDSO_MAX_LIBS];
+static uint32_t    g_init_order_len;
+static struct os01_rtld_ops g_rtld_ops;
 
 typedef struct {
     char     name[LDSO_PATH_MAX];
@@ -778,10 +821,29 @@ static bool range_in_readable_load(const elf64_phdr_t *ph, unsigned phnum,
     return false;
 }
 
-static bool target_in_writable_load(const elf64_phdr_t *ph, unsigned phnum,
-                                    uint64_t vaddr)
+static bool range_in_readable_mem(const elf64_phdr_t *ph, unsigned phnum,
+                                  uint64_t vaddr, uint64_t bytes)
 {
-    if (vaddr > UINT64_MAX - 8)
+    if (bytes == 0)
+        return false;
+    for (unsigned i = 0; i < phnum; i++) {
+        const elf64_phdr_t *l = &ph[i];
+        if (l->p_type != PT_LOAD || !(l->p_flags & PF_R) || l->p_memsz == 0)
+            continue;
+        if (vaddr < l->p_vaddr)
+            continue;
+        uint64_t off = vaddr - l->p_vaddr;
+        if (off > l->p_memsz || bytes > l->p_memsz - off)
+            continue;
+        return true;
+    }
+    return false;
+}
+
+static bool range_in_writable_load(const elf64_phdr_t *ph, unsigned phnum,
+                                   uint64_t vaddr, uint64_t bytes)
+{
+    if (bytes == 0)
         return false;
     for (unsigned i = 0; i < phnum; i++) {
         const elf64_phdr_t *l = &ph[i];
@@ -792,11 +854,127 @@ static bool target_in_writable_load(const elf64_phdr_t *ph, unsigned phnum,
         if (vaddr < l->p_vaddr)
             continue;
         uint64_t off = vaddr - l->p_vaddr;
-        if (off > l->p_memsz || 8 > l->p_memsz - off)
+        if (off > l->p_memsz || bytes > l->p_memsz - off)
             continue;
         return true;
     }
     return false;
+}
+
+static bool target_in_writable_load(const elf64_phdr_t *ph, unsigned phnum,
+                                    uint64_t vaddr)
+{
+    return range_in_writable_load(ph, phnum, vaddr, 8ULL);
+}
+
+static bool addr_in_exec_load(const elf64_phdr_t *ph, unsigned phnum,
+                              uint64_t vaddr)
+{
+    for (unsigned i = 0; i < phnum; i++) {
+        const elf64_phdr_t *l = &ph[i];
+        if (l->p_type != PT_LOAD || !(l->p_flags & PF_X) || l->p_filesz == 0)
+            continue;
+        if (vaddr >= l->p_vaddr && (vaddr - l->p_vaddr) < l->p_filesz)
+            return true;
+    }
+    return false;
+}
+
+static bool extract_relro_phdr(const elf64_phdr_t *ph, unsigned phnum,
+                               dso_img_t *d)
+{
+    const elf64_phdr_t *relro = NULL;
+    for (unsigned i = 0; i < phnum; i++) {
+        if (ph[i].p_type != PT_GNU_RELRO)
+            continue;
+        if (relro != NULL)
+            return false;
+        relro = &ph[i];
+    }
+    if (!relro)
+        return true;
+    uint64_t file_end = 0, end = 0;
+    if (relro->p_memsz == 0 || relro->p_filesz > relro->p_memsz ||
+        add_ovf(relro->p_vaddr, relro->p_filesz, &file_end) ||
+        add_ovf(relro->p_vaddr, relro->p_memsz, &end))
+        return false;
+    bool covered = false;
+    for (unsigned i = 0; i < phnum; i++) {
+        const elf64_phdr_t *l = &ph[i];
+        if (l->p_type != PT_LOAD || !(l->p_flags & PF_W) || (l->p_flags & PF_X))
+            continue;
+        uint64_t load_end = 0, page_end = 0;
+        if (add_ovf(l->p_vaddr, l->p_memsz, &load_end))
+            continue;
+        if (align_up4k(load_end, &page_end))
+            continue;
+        if (relro->p_vaddr >= l->p_vaddr && file_end <= load_end &&
+            end <= page_end) {
+            covered = true;
+            break;
+        }
+    }
+    if (!covered)
+        return false;
+    d->has_relro = true;
+    d->relro_vaddr = relro->p_vaddr;
+    d->relro_memsz = relro->p_memsz;
+    return true;
+}
+
+static bool relro_protect_window(const dso_img_t *d,
+                                 uint64_t *out_start, uint64_t *out_len)
+{
+    if (!d->has_relro || d->relro_memsz == 0)
+        return false;
+    uint64_t v_start = 0, v_end = 0;
+    if (add_ovf(d->bias, d->relro_vaddr, &v_start) ||
+        add_ovf(v_start, d->relro_memsz, &v_end))
+        return false;
+    uint64_t start = align_down4k(v_start);
+    uint64_t end = align_down4k(v_end);
+    if (end <= start)
+        return false;
+    *out_start = start;
+    *out_len = end - start;
+    return true;
+}
+
+static bool validate_lifecycle_tables(const dso_img_t *d,
+                                      const elf64_phdr_t *ph, unsigned phnum,
+                                      bool is_main)
+{
+    if (!is_main && (d->preinit_arraysz != 0 || d->preinit_array_raw != 0))
+        return false;
+    if (d->preinit_arraysz > 0) {
+        if ((d->preinit_arraysz & 7ULL) != 0 ||
+            d->preinit_arraysz / 8ULL > LDSO_INIT_ARRAY_MAX ||
+            d->preinit_array_raw == 0 ||
+            !range_in_readable_load(ph, phnum, d->preinit_array_raw,
+                                    d->preinit_arraysz))
+            return false;
+    }
+    if (d->init_arraysz > 0) {
+        if ((d->init_arraysz & 7ULL) != 0 ||
+            d->init_arraysz / 8ULL > LDSO_INIT_ARRAY_MAX ||
+            d->init_array_raw == 0 ||
+            !range_in_readable_load(ph, phnum, d->init_array_raw,
+                                    d->init_arraysz))
+            return false;
+    }
+    if (d->fini_arraysz > 0) {
+        if ((d->fini_arraysz & 7ULL) != 0 ||
+            d->fini_arraysz / 8ULL > LDSO_INIT_ARRAY_MAX ||
+            d->fini_array_raw == 0 ||
+            !range_in_readable_load(ph, phnum, d->fini_array_raw,
+                                    d->fini_arraysz))
+            return false;
+    }
+    if (d->has_init && !addr_in_exec_load(ph, phnum, d->init_raw))
+        return false;
+    if (d->has_fini && !addr_in_exec_load(ph, phnum, d->fini_raw))
+        return false;
+    return true;
 }
 
 /* ── bounded dynamic-section scan ─────────────────────────────── */
@@ -907,9 +1085,68 @@ static bool scan_dynamic(const elf64_dyn_t *dyn, uint64_t bytes,
                 return false;
             out->gnu_hash_raw = val;
             break;
-        case DT_DEBUG:
+        case DT_SYMBOLIC:
+            out->symbolic = true;
+            break;
+        case DT_INIT:
+            if (out->has_init)
+                return false;
+            out->has_init = true;
+            out->init_raw = val;
+            break;
+        case DT_FINI:
+            if (out->has_fini)
+                return false;
+            out->has_fini = true;
+            out->fini_raw = val;
+            break;
+        case DT_INIT_ARRAY:
+            if (out->has_init_array)
+                return false;
+            out->has_init_array = true;
+            out->init_array_raw = val;
+            break;
+        case DT_INIT_ARRAYSZ:
+            if (out->has_init_arraysz)
+                return false;
+            out->has_init_arraysz = true;
+            out->init_arraysz = val;
+            break;
+        case DT_FINI_ARRAY:
+            if (out->has_fini_array)
+                return false;
+            out->has_fini_array = true;
+            out->fini_array_raw = val;
+            break;
+        case DT_FINI_ARRAYSZ:
+            if (out->has_fini_arraysz)
+                return false;
+            out->has_fini_arraysz = true;
+            out->fini_arraysz = val;
+            break;
+        case DT_PREINIT_ARRAY:
+            if (out->has_preinit_array)
+                return false;
+            out->has_preinit_array = true;
+            out->preinit_array_raw = val;
+            break;
+        case DT_PREINIT_ARRAYSZ:
+            if (out->has_preinit_arraysz)
+                return false;
+            out->has_preinit_arraysz = true;
+            out->preinit_arraysz = val;
+            break;
         case DT_FLAGS:
+            if (val & DF_SYMBOLIC)
+                out->symbolic = true;
+            break;
+        case DT_DEBUG:
         case DT_FLAGS_1:
+        case DT_VERSYM:
+        case DT_VERDEF:
+        case DT_VERDEFNUM:
+        case DT_VERNEED:
+        case DT_VERNEEDNUM:
             break;
         default:
             return false;
@@ -1098,8 +1335,19 @@ static bool strtab_name_eq(const char *strtab, uint64_t strsz,
     return false;
 }
 
+static bool sym_is_exported(const elf64_sym_t *sym)
+{
+    uint32_t bind = ELF64_ST_BIND(sym->st_info);
+    uint32_t vis = ELF64_ST_VISIBILITY(sym->st_other);
+    if (bind != STB_GLOBAL && bind != STB_WEAK)
+        return false;
+    if (vis == STV_HIDDEN || vis == STV_INTERNAL)
+        return false;
+    return sym->st_shndx != SHN_UNDEF;
+}
+
 static bool lookup_in_dso_gnu(const dso_img_t *d, const char *name,
-                              uint64_t *out)
+                              uint64_t *out, const elf64_sym_t **out_sym)
 {
     if (d->gnu_nbuckets == 0 || d->gnu_nsyms == 0 ||
         d->symtab_raw == 0 || d->strtab_raw == 0 || d->strsz == 0)
@@ -1131,12 +1379,12 @@ static bool lookup_in_dso_gnu(const dso_img_t *d, const char *name,
         uint32_t cval = chains[cur - d->gnu_symoffset];
         if ((cval & ~1U) == (h & ~1U)) {
             const elf64_sym_t *sym = &symtab[cur];
-            uint32_t bind = ELF64_ST_BIND(sym->st_info);
-            if ((bind == STB_GLOBAL || bind == STB_WEAK) &&
-                sym->st_shndx != SHN_UNDEF &&
+            if (sym_is_exported(sym) &&
                 strtab_name_eq(strtab, d->strsz, sym->st_name, name)) {
                 *out = (sym->st_shndx == SHN_ABS) ? sym->st_value
                                                   : d->bias + sym->st_value;
+                if (out_sym)
+                    *out_sym = sym;
                 return true;
             }
         }
@@ -1146,10 +1394,11 @@ static bool lookup_in_dso_gnu(const dso_img_t *d, const char *name,
     return false;
 }
 
-static bool lookup_in_dso(const dso_img_t *d, const char *name, uint64_t *out)
+static bool lookup_in_dso_sym(const dso_img_t *d, const char *name,
+                              uint64_t *out, const elf64_sym_t **out_sym)
 {
     if (d->gnu_nbuckets > 0)
-        return lookup_in_dso_gnu(d, name, out);
+        return lookup_in_dso_gnu(d, name, out, out_sym);
     if (d->nbucket == 0 || d->nchain == 0 ||
         d->symtab_raw == 0 || d->strtab_raw == 0 || d->strsz == 0)
         return false;
@@ -1163,12 +1412,12 @@ static bool lookup_in_dso(const dso_img_t *d, const char *name, uint64_t *out)
         if (idx >= d->nchain)
             return false;
         const elf64_sym_t *sym = &symtab[idx];
-        uint32_t bind = ELF64_ST_BIND(sym->st_info);
-        if ((bind == STB_GLOBAL || bind == STB_WEAK) &&
-            sym->st_shndx != SHN_UNDEF &&
+        if (sym_is_exported(sym) &&
             strtab_name_eq(strtab, d->strsz, sym->st_name, name)) {
             *out = (sym->st_shndx == SHN_ABS) ? sym->st_value
                                               : d->bias + sym->st_value;
+            if (out_sym)
+                *out_sym = sym;
             return true;
         }
         idx = chains[idx];
@@ -1176,15 +1425,72 @@ static bool lookup_in_dso(const dso_img_t *d, const char *name, uint64_t *out)
     return false;
 }
 
-static bool lookup_symbol(const char *name, uint64_t *out)
+static bool lookup_in_dso(const dso_img_t *d, const char *name, uint64_t *out)
 {
-    for (uint32_t i = 0; i < g_ndso; i++) {
+    return lookup_in_dso_sym(d, name, out, NULL);
+}
+
+static bool lookup_symbol_ex(const dso_img_t *requester, const char *name,
+                             bool skip_main, uint64_t *out,
+                             const elf64_sym_t **out_sym,
+                             uint32_t *out_dso_idx)
+{
+    if (requester && requester->symbolic &&
+        !(skip_main && requester == &g_dso[0])) {
+        uint64_t val = 0;
+        const elf64_sym_t *sym = NULL;
+        if (lookup_in_dso_sym(requester, name, &val, &sym)) {
+            *out = val;
+            if (out_sym)
+                *out_sym = sym;
+            if (out_dso_idx)
+                *out_dso_idx = (uint32_t)(requester - g_dso);
+            return true;
+        }
+    }
+
+    bool have_weak = false;
+    uint64_t weak_val = 0;
+    const elf64_sym_t *weak_sym = NULL;
+    uint32_t weak_idx = 0;
+
+    for (uint32_t i = skip_main ? 1U : 0U; i < g_ndso; i++) {
         if (i == 0 && !g_main_hash_ok)
             continue;
-        if (lookup_in_dso(&g_dso[i], name, out))
+        uint64_t val = 0;
+        const elf64_sym_t *sym = NULL;
+        if (!lookup_in_dso_sym(&g_dso[i], name, &val, &sym))
+            continue;
+        if (ELF64_ST_BIND(sym->st_info) == STB_GLOBAL) {
+            *out = val;
+            if (out_sym)
+                *out_sym = sym;
+            if (out_dso_idx)
+                *out_dso_idx = i;
             return true;
+        }
+        if (!have_weak) {
+            have_weak = true;
+            weak_val = val;
+            weak_sym = sym;
+            weak_idx = i;
+        }
+    }
+
+    if (have_weak) {
+        *out = weak_val;
+        if (out_sym)
+            *out_sym = weak_sym;
+        if (out_dso_idx)
+            *out_dso_idx = weak_idx;
+        return true;
     }
     return false;
+}
+
+static __attribute__((unused)) bool lookup_symbol(const char *name, uint64_t *out)
+{
+    return lookup_symbol_ex(NULL, name, false, out, NULL, NULL);
 }
 
 /* ── relocation application ─────────────────────────────────── */
@@ -1249,16 +1555,22 @@ static unsigned build_guards(const dso_img_t *d, guard_t *g)
 }
 
 /* Zero-copy symbol name lookup inside the owning image's bounded strtab. */
-static const char *sym_name_of(const dso_img_t *d, uint32_t rsym)
+static const elf64_sym_t *sym_of(const dso_img_t *d, uint32_t rsym)
 {
     uint64_t nsyms = d->nsyms ? d->nsyms : d->nchain;
-    if (d->symtab_raw == 0 || d->strtab_raw == 0 || d->strsz == 0 ||
-        d->syment != LDSO_SYMENT || nsyms == 0)
+    if (d->symtab_raw == 0 || d->syment != LDSO_SYMENT || nsyms == 0)
         return NULL;
     if ((uint64_t)rsym >= nsyms)
         return NULL;
-    const elf64_sym_t *sym =
-        &((const elf64_sym_t *)(d->bias + d->symtab_raw))[rsym];
+    return &((const elf64_sym_t *)(d->bias + d->symtab_raw))[rsym];
+}
+
+/* Zero-copy symbol name lookup inside the owning image's bounded strtab. */
+static const char *sym_name_of(const dso_img_t *d, uint32_t rsym)
+{
+    const elf64_sym_t *sym = sym_of(d, rsym);
+    if (!sym || d->strtab_raw == 0 || d->strsz == 0)
+        return NULL;
     if (sym->st_name >= d->strsz)
         return NULL;
     const char *s = (const char *)(d->bias + d->strtab_raw) + sym->st_name;
@@ -1270,10 +1582,30 @@ static const char *sym_name_of(const dso_img_t *d, uint32_t rsym)
     return NULL;
 }
 
-static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
-                            unsigned phnum, bool is_main, bool jmprel_mode,
-                            uint64_t table_raw, uint64_t bytes,
-                            const guard_t *guards, unsigned nguards)
+enum {
+    LDSO_PASS_BASE = 0,
+    LDSO_PASS_COPY = 1,
+    LDSO_PASS_IRELATIVE = 2,
+};
+
+static bool target_overlaps_guards(uint64_t off, uint64_t len,
+                                   const guard_t *guards, unsigned nguards)
+{
+    uint64_t end = 0;
+    if (add_ovf(off, len, &end))
+        return true;
+    for (unsigned g = 0; g < nguards; g++) {
+        if (off < guards[g].hi && guards[g].lo < end)
+            return true;
+    }
+    return false;
+}
+
+static int apply_rela_table_pass(dso_img_t *d, const elf64_phdr_t *ph,
+                                 unsigned phnum, bool is_main,
+                                 bool jmprel_mode, int pass,
+                                 uint64_t table_raw, uint64_t bytes,
+                                 const guard_t *guards, unsigned nguards)
 {
     if (bytes == 0)
         return 0;
@@ -1290,62 +1622,148 @@ static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
         const elf64_rela_t *rel = &rela[i];
         uint64_t off = rel->r_offset;
         uint32_t rtype = ELF64_R_TYPE(rel->r_info);
-
-        if ((off & 7ULL) != 0)
-            return 98;
-        if (!target_in_writable_load(ph, phnum, off))
-            return 98;
-        for (unsigned g = 0; g < nguards; g++) {
-            if (off < guards[g].hi && guards[g].lo < off + 8)
-                return 98;
-        }
-
-        if (jmprel_mode && rtype != LDSO_R_JUMP_SLOT)
-            return 98;
-        if (rtype == LDSO_R_RELATIVE) {
-            if (is_main)
-                continue;
-            *(uint64_t *)(d->bias + off) =
-                d->bias + (uint64_t)rel->r_addend;
-            continue;
-        }
-        if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT &&
-            !(is_main && rtype == LDSO_R_ABS64))
-            return 97;
-        if (rel->r_addend != 0)
-            return 98;
-        if (is_main && !g_main_hash_ok) {
-            if (!init_hash_tables(d, ph, phnum))
-                return 98;
-            g_main_hash_ok = true;
-        }
         uint32_t rsym = ELF64_R_SYM(rel->r_info);
-        const char *name = sym_name_of(d, rsym);
-        if (!name)
+
+        if (rtype == LDSO_R_NONE)
+            continue;
+
+        if (jmprel_mode && rtype != LDSO_R_JUMP_SLOT &&
+            rtype != LDSO_R_IRELATIVE)
             return 98;
-        uint64_t sval;
-        if (!lookup_symbol(name, &sval))
-            return 96;
-        *(uint64_t *)(d->bias + off) = sval;
+
+        if (pass == LDSO_PASS_BASE) {
+            if (rtype == LDSO_R_COPY || rtype == LDSO_R_IRELATIVE)
+                continue;
+            if ((off & 7ULL) != 0)
+                return 98;
+            if (!target_in_writable_load(ph, phnum, off))
+                return 98;
+            if (target_overlaps_guards(off, 8ULL, guards, nguards))
+                return 98;
+            if (rtype == LDSO_R_RELATIVE) {
+                if (is_main)
+                    continue;
+                *(uint64_t *)(d->bias + off) =
+                    d->bias + (uint64_t)rel->r_addend;
+                continue;
+            }
+            if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT &&
+                rtype != LDSO_R_ABS64)
+                return 97;
+            if ((rtype == LDSO_R_GLOB_DAT || rtype == LDSO_R_JUMP_SLOT) &&
+                rel->r_addend != 0)
+                return 98;
+            if (is_main && !g_main_hash_ok) {
+                if (!init_hash_tables(d, ph, phnum))
+                    return 98;
+                g_main_hash_ok = true;
+            }
+            const elf64_sym_t *req_sym = sym_of(d, rsym);
+            const char *name = sym_name_of(d, rsym);
+            if (!req_sym || !name)
+                return 98;
+            uint64_t sval = 0;
+            if (!lookup_symbol_ex(d, name, false, &sval, NULL, NULL)) {
+                if (ELF64_ST_BIND(req_sym->st_info) != STB_WEAK)
+                    return 96;
+                sval = 0;
+            }
+            if (rtype == LDSO_R_ABS64)
+                *(uint64_t *)(d->bias + off) = sval + (uint64_t)rel->r_addend;
+            else
+                *(uint64_t *)(d->bias + off) = sval;
+        } else if (pass == LDSO_PASS_COPY) {
+            if (rtype != LDSO_R_COPY)
+                continue;
+            if (rel->r_addend != 0 || rsym == 0)
+                return 98;
+            if (is_main && !g_main_hash_ok) {
+                if (!init_hash_tables(d, ph, phnum))
+                    return 98;
+                g_main_hash_ok = true;
+            }
+            const elf64_sym_t *dst_sym = sym_of(d, rsym);
+            const char *name = sym_name_of(d, rsym);
+            if (!dst_sym || !name)
+                return 98;
+            uint64_t sval = 0;
+            const elf64_sym_t *src_sym = NULL;
+            uint32_t src_idx = 0;
+            if (!lookup_symbol_ex(d, name, true, &sval, &src_sym, &src_idx)) {
+                if (ELF64_ST_BIND(dst_sym->st_info) != STB_WEAK)
+                    return 96;
+                continue;
+            }
+            uint64_t copy_sz = dst_sym->st_size;
+            if (src_sym->st_size < copy_sz)
+                return 98;
+            if (copy_sz == 0)
+                continue;
+            if (!range_in_writable_load(ph, phnum, off, copy_sz) ||
+                target_overlaps_guards(off, copy_sz, guards, nguards))
+                return 98;
+            if (src_idx >= g_ndso)
+                return 98;
+            const elf64_phdr_t *src_ph = (src_idx == 0)
+                ? ph : &g_phdr_pool[g_dso[src_idx].phdr_off];
+            unsigned src_phnum = (src_idx == 0)
+                ? phnum : g_dso[src_idx].phdr_num;
+            if (src_sym->st_shndx != SHN_ABS &&
+                !range_in_readable_mem(src_ph, src_phnum,
+                                       src_sym->st_value, copy_sz))
+                return 98;
+            lds_copy((void *)(d->bias + off), (const void *)sval, copy_sz);
+        } else if (pass == LDSO_PASS_IRELATIVE) {
+            if (rtype != LDSO_R_IRELATIVE)
+                continue;
+            if (rsym != 0 || (off & 7ULL) != 0 || rel->r_addend < 0)
+                return 98;
+            if (!target_in_writable_load(ph, phnum, off) ||
+                target_overlaps_guards(off, 8ULL, guards, nguards))
+                return 98;
+            if (!addr_in_exec_load(ph, phnum, (uint64_t)rel->r_addend))
+                return 98;
+            uint64_t (*resolver)(void) =
+                (uint64_t (*)(void))(uintptr_t)(d->bias + (uint64_t)rel->r_addend);
+            *(uint64_t *)(d->bias + off) = resolver();
+        }
     }
     return 0;
+}
+
+static int apply_rela_table(dso_img_t *d, const elf64_phdr_t *ph,
+                            unsigned phnum, bool is_main, bool jmprel_mode,
+                            uint64_t table_raw, uint64_t bytes,
+                            const guard_t *guards, unsigned nguards)
+{
+    return apply_rela_table_pass(d, ph, phnum, is_main, jmprel_mode,
+                                 LDSO_PASS_BASE, table_raw, bytes,
+                                 guards, nguards);
+}
+
+static int apply_image_relocs_pass(dso_img_t *d, const elf64_phdr_t *ph,
+                                   unsigned phnum, bool is_main, int pass)
+{
+    guard_t guards[GUARD_MAX];
+    unsigned nguards = build_guards(d, guards);
+    int rc = apply_rela_table_pass(d, ph, phnum, is_main, false, pass,
+                                   d->rela_raw, d->rela_bytes,
+                                   guards, nguards);
+    if (rc != 0)
+        return rc;
+    if (d->jmprel_bytes > 0 && !d->has_pltrel)
+        return 98;
+    if (pass == LDSO_PASS_COPY)
+        return 0;
+    return apply_rela_table_pass(d, ph, phnum, is_main, true, pass,
+                                 d->jmprel_raw, d->jmprel_bytes,
+                                 guards, nguards);
 }
 
 static int apply_image_relocs(dso_img_t *d, const elf64_phdr_t *ph,
                               unsigned phnum, bool is_main)
 {
-    guard_t guards[GUARD_MAX];
-    unsigned nguards = build_guards(d, guards);
-    int rc = apply_rela_table(d, ph, phnum, is_main, false,
-                              d->rela_raw, d->rela_bytes,
-                              guards, nguards);
-    if (rc != 0)
-        return rc;
-    if (d->jmprel_bytes > 0 && !d->has_pltrel)
-        return 98;
-    return apply_rela_table(d, ph, phnum, is_main, true,
-                            d->jmprel_raw, d->jmprel_bytes,
-                            guards, nguards);
+    return apply_image_relocs_pass(d, ph, phnum, is_main, LDSO_PASS_BASE);
 }
 
 /* ── search path, $ORIGIN expansion, and deduplication ──────── */
@@ -1517,26 +1935,58 @@ static long open_needed_lib(const char *name, uint32_t req_idx,
                             resolved, resolved_cap);
 }
 
-static bool is_loaded_by_name_or_soname(const char *name)
+static bool find_loaded_by_name_or_soname(const char *name, uint32_t *out_idx)
 {
     for (uint32_t i = 1; i < g_ndso; i++) {
-        if (lds_streq(g_dso[i].path, name))
+        if (lds_streq(g_dso[i].path, name)) {
+            if (out_idx)
+                *out_idx = i;
             return true;
-        if (g_dso[i].soname[0] != '\0' && lds_streq(g_dso[i].soname, name))
+        }
+        if (g_dso[i].soname[0] != '\0' && lds_streq(g_dso[i].soname, name)) {
+            if (out_idx)
+                *out_idx = i;
             return true;
+        }
+    }
+    return false;
+}
+
+static bool is_loaded_by_name_or_soname(const char *name)
+{
+    return find_loaded_by_name_or_soname(name, NULL);
+}
+
+static bool find_loaded_by_dev_ino(uint64_t dev, uint64_t ino, uint32_t *out_idx)
+{
+    if (dev == 0 && ino == 0)
+        return false;
+    for (uint32_t i = 1; i < g_ndso; i++) {
+        if (g_dso[i].st_dev == dev && g_dso[i].st_ino == ino) {
+            if (out_idx)
+                *out_idx = i;
+            return true;
+        }
     }
     return false;
 }
 
 static bool is_loaded_by_dev_ino(uint64_t dev, uint64_t ino)
 {
-    if (dev == 0 && ino == 0)
-        return false;
-    for (uint32_t i = 1; i < g_ndso; i++) {
-        if (g_dso[i].st_dev == dev && g_dso[i].st_ino == ino)
-            return true;
+    return find_loaded_by_dev_ino(dev, ino, NULL);
+}
+
+static void dso_add_dep(uint32_t req_idx, uint32_t dep_idx)
+{
+    if (req_idx >= g_ndso || dep_idx >= g_ndso || req_idx == dep_idx)
+        return;
+    dso_img_t *req = &g_dso[req_idx];
+    for (uint16_t i = 0; i < req->ndep; i++) {
+        if (req->dep_idx[i] == (uint16_t)dep_idx)
+            return;
     }
-    return false;
+    if (req->ndep < LDSO_NEEDED_MAX)
+        req->dep_idx[req->ndep++] = (uint16_t)dep_idx;
 }
 
 /* ── file reading ───────────────────────────────────────────── */
@@ -1664,6 +2114,10 @@ static int validate_lib_shape(long fd, uint64_t file_size,
     if (d->strsz > 0 &&
         !range_in_readable_load(ph, eh->e_phnum, d->strtab_raw, d->strsz))
         return 98;
+    if (!extract_relro_phdr(ph, eh->e_phnum, d))
+        return 98;
+    if (!validate_lifecycle_tables(d, ph, eh->e_phnum, false))
+        return 98;
     return 0;
 }
 
@@ -1680,17 +2134,18 @@ static int queue_needed(uint32_t req_idx)
             len == 0 || len >= LDSO_PATH_MAX)
             return 98;
 
-        if (is_loaded_by_name_or_soname(s))
+        uint32_t existing = 0;
+        if (find_loaded_by_name_or_soname(s, &existing)) {
+            dso_add_dep(req_idx, existing);
             continue;
+        }
 
-        bool has_slash = lds_has_slash(s);
         bool dup = false;
         for (uint32_t e = 0; e < g_npending; e++) {
-            if (lds_streq(g_pending[e].name, s)) {
-                if (has_slash || g_pending[e].req_idx == req_idx) {
-                    dup = true;
-                    break;
-                }
+            if (g_pending[e].req_idx == req_idx &&
+                lds_streq(g_pending[e].name, s)) {
+                dup = true;
+                break;
             }
         }
         if (dup)
@@ -1706,9 +2161,12 @@ static int queue_needed(uint32_t req_idx)
 }
 
 static int load_lib(const char *name, uint32_t req_idx, bool *out_dedup,
+                    uint32_t *out_existing,
                     const elf64_phdr_t **out_ph, unsigned *out_phnum)
 {
     *out_dedup = false;
+    if (out_existing)
+        *out_existing = 0;
     char resolved[LDSO_PATH_MAX];
     long fd = open_needed_lib(name, req_idx, resolved, sizeof(resolved));
     if (fd < 0) {
@@ -1719,14 +2177,19 @@ static int load_lib(const char *name, uint32_t req_idx, bool *out_dedup,
     ldso_stat_t st;
     lds_zero(&st, sizeof(st));
     bool have_stat = (ldso_fstat(fd, &st) == 0);
-    if (have_stat && is_loaded_by_dev_ino(st.st_dev, st.st_ino)) {
+    uint32_t existing = 0;
+    if (have_stat && find_loaded_by_dev_ino(st.st_dev, st.st_ino, &existing)) {
         ldso_close(fd);
         *out_dedup = true;
+        if (out_existing)
+            *out_existing = existing;
         return 0;
     }
-    if (is_loaded_by_name_or_soname(resolved)) {
+    if (find_loaded_by_name_or_soname(resolved, &existing)) {
         ldso_close(fd);
         *out_dedup = true;
+        if (out_existing)
+            *out_existing = existing;
         return 0;
     }
 
@@ -1886,6 +2349,152 @@ static int load_lib(const char *name, uint32_t req_idx, bool *out_dedup,
         exit_raw(rc); \
     } while (0)
 
+static void dfs_init_visit(uint32_t idx, uint8_t *state)
+{
+    if (idx >= g_ndso || state[idx] != 0)
+        return;
+    state[idx] = 1; /* visiting (breaks cycles deterministically) */
+    for (uint16_t k = 0; k < g_dso[idx].ndep; k++) {
+        uint32_t dep = g_dso[idx].dep_idx[k];
+        if (dep < g_ndso && state[dep] == 0)
+            dfs_init_visit(dep, state);
+    }
+    state[idx] = 2; /* visited */
+    if (g_init_order_len < 1U + LDSO_MAX_LIBS)
+        g_init_order[g_init_order_len++] = (uint16_t)idx;
+}
+
+static void build_init_order(void)
+{
+    uint8_t state[1U + LDSO_MAX_LIBS];
+    lds_zero(state, sizeof(state));
+    g_init_order_len = 0;
+    if (g_ndso == 0)
+        return;
+    dfs_init_visit(0U, state);
+    for (uint32_t i = 1; i < g_ndso; i++) {
+        if (state[i] == 0)
+            dfs_init_visit(i, state);
+    }
+    for (uint32_t i = 0; i + 1 < g_init_order_len; i++) {
+        if (g_init_order[i] == 0U) {
+            for (uint32_t j = i; j + 1 < g_init_order_len; j++)
+                g_init_order[j] = g_init_order[j + 1];
+            g_init_order[g_init_order_len - 1] = 0U;
+            break;
+        }
+    }
+}
+
+static void snapshot_lifecycle(void)
+{
+    g_life_count = (g_ndso <= 1U + LDSO_MAX_LIBS) ? g_ndso : (1U + LDSO_MAX_LIBS);
+    for (uint32_t i = 0; i < g_life_count; i++) {
+        const dso_img_t *d = &g_dso[i];
+        ldso_life_t *l = &g_life[i];
+        lds_zero(l, sizeof(*l));
+        l->bias = d->bias;
+        l->init_raw = d->init_raw;
+        l->fini_raw = d->fini_raw;
+        l->init_array_raw = d->init_array_raw;
+        l->init_arraysz = d->init_arraysz;
+        l->fini_array_raw = d->fini_array_raw;
+        l->fini_arraysz = d->fini_arraysz;
+        l->preinit_array_raw = d->preinit_array_raw;
+        l->preinit_arraysz = d->preinit_arraysz;
+        l->has_init = d->has_init;
+        l->has_fini = d->has_fini;
+    }
+    build_init_order();
+}
+
+static void ldso_run_init(int argc, char **argv, char **envp)
+{
+    if (g_life_count == 0)
+        return;
+    const ldso_life_t *m = &g_life[0];
+    if (m->preinit_arraysz > 0 && m->preinit_array_raw != 0) {
+        uint64_t n = m->preinit_arraysz / 8ULL;
+        const uint64_t *arr =
+            (const uint64_t *)(uintptr_t)(m->bias + m->preinit_array_raw);
+        for (uint64_t i = 0; i < n; i++) {
+            uint64_t addr = arr[i];
+            if (addr != 0 && addr != (uint64_t)-1) {
+                void (*fn)(int, char **, char **) =
+                    (void (*)(int, char **, char **))(uintptr_t)addr;
+                fn(argc, argv, envp);
+            }
+        }
+    }
+    for (uint32_t k = 0; k < g_init_order_len; k++) {
+        uint32_t idx = g_init_order[k];
+        if (idx >= g_life_count)
+            continue;
+        ldso_life_t *l = &g_life[idx];
+        if (l->init_called)
+            continue;
+        l->init_called = true;
+        if (l->has_init && l->init_raw != 0) {
+            void (*init_fn)(void) =
+                (void (*)(void))(uintptr_t)(l->bias + l->init_raw);
+            init_fn();
+        }
+        if (l->init_arraysz > 0 && l->init_array_raw != 0) {
+            uint64_t n = l->init_arraysz / 8ULL;
+            const uint64_t *arr =
+                (const uint64_t *)(uintptr_t)(l->bias + l->init_array_raw);
+            for (uint64_t i = 0; i < n; i++) {
+                uint64_t addr = arr[i];
+                if (addr != 0 && addr != (uint64_t)-1) {
+                    void (*fn)(int, char **, char **) =
+                        (void (*)(int, char **, char **))(uintptr_t)addr;
+                    fn(argc, argv, envp);
+                }
+            }
+        }
+    }
+}
+
+static void ldso_run_fini(void)
+{
+    for (uint32_t k = g_init_order_len; k > 0; k--) {
+        uint32_t idx = g_init_order[k - 1];
+        if (idx >= g_life_count)
+            continue;
+        ldso_life_t *l = &g_life[idx];
+        if (!l->init_called || l->fini_called)
+            continue;
+        l->fini_called = true;
+        if (l->fini_arraysz > 0 && l->fini_array_raw != 0) {
+            uint64_t n = l->fini_arraysz / 8ULL;
+            const uint64_t *arr =
+                (const uint64_t *)(uintptr_t)(l->bias + l->fini_array_raw);
+            for (uint64_t i = n; i > 0; i--) {
+                uint64_t addr = arr[i - 1];
+                if (addr != 0 && addr != (uint64_t)-1) {
+                    void (*fn)(void) = (void (*)(void))(uintptr_t)addr;
+                    fn();
+                }
+            }
+        }
+        if (l->has_fini && l->fini_raw != 0) {
+            void (*fini_fn)(void) =
+                (void (*)(void))(uintptr_t)(l->bias + l->fini_raw);
+            fini_fn();
+        }
+    }
+}
+
+static void fail_reloc_rc(int rc)
+{
+    if (rc == 96)
+        LDSO_FAIL(rc, "SYM");
+    else if (rc == 97)
+        LDSO_FAIL(rc, "RELOC");
+    else
+        LDSO_FAIL(rc, "ELF");
+}
+
 static void t2_run(const uint64_t *sp)
 {
     uint64_t phdr_va = auxv_get(sp, AT_PHDR, 0);
@@ -1955,6 +2564,11 @@ static void t2_run(const uint64_t *sp)
          (m->jmprel_bytes % 24) != 0))
         LDSO_FAIL(98, "ELF");
 
+    if (!extract_relro_phdr(mph, (unsigned)phnum, m))
+        LDSO_FAIL(98, "ELF");
+    if (!validate_lifecycle_tables(m, mph, (unsigned)phnum, true))
+        LDSO_FAIL(98, "ELF");
+
     int rc = queue_needed(0);
     if (rc != 0)
         LDSO_FAIL(rc, "ELF");
@@ -1964,17 +2578,22 @@ static void t2_run(const uint64_t *sp)
         lds_copy_cstr(cur_name, sizeof(cur_name), g_pending[pi].name);
         uint32_t cur_req = g_pending[pi].req_idx;
 
-        if (is_loaded_by_name_or_soname(cur_name))
+        uint32_t existing = 0;
+        if (find_loaded_by_name_or_soname(cur_name, &existing)) {
+            dso_add_dep(cur_req, existing);
             continue;
+        }
 
         bool dedup = false;
         const elf64_phdr_t *lph = NULL;
         unsigned lphnum = 0;
-        rc = load_lib(cur_name, cur_req, &dedup, &lph, &lphnum);
+        rc = load_lib(cur_name, cur_req, &dedup, &existing, &lph, &lphnum);
         if (rc != 0)
             exit_raw((long)rc);
-        if (dedup)
+        if (dedup) {
+            dso_add_dep(cur_req, existing);
             continue;
+        }
 
         uint32_t ph_off = 0;
         if (!phdr_pool_append(lph, (uint32_t)lphnum, &ph_off))
@@ -1982,6 +2601,7 @@ static void t2_run(const uint64_t *sp)
         g_dso[g_ndso].phdr_off = ph_off;
         g_dso[g_ndso].phdr_num = (uint32_t)lphnum;
         uint32_t new_idx = g_ndso++;
+        dso_add_dep(cur_req, new_idx);
 
         rc = queue_needed(new_idx);
         if (rc != 0)
@@ -1994,24 +2614,38 @@ static void t2_run(const uint64_t *sp)
         g_main_hash_ok = true;
     }
 
-    rc = apply_image_relocs(&g_dso[0], mph, (unsigned)phnum, true);
-    if (rc == 96)
-        LDSO_FAIL(rc, "SYM");
-    else if (rc == 97)
-        LDSO_FAIL(rc, "RELOC");
-    else if (rc != 0)
-        LDSO_FAIL(rc, "ELF");
+    for (int pass = LDSO_PASS_BASE; pass <= LDSO_PASS_IRELATIVE; pass++) {
+        rc = apply_image_relocs_pass(&g_dso[0], mph, (unsigned)phnum, true, pass);
+        if (rc != 0)
+            fail_reloc_rc(rc);
+        for (uint32_t i = 1; i < g_ndso; i++) {
+            rc = apply_image_relocs_pass(&g_dso[i],
+                                         &g_phdr_pool[g_dso[i].phdr_off],
+                                         g_dso[i].phdr_num, false, pass);
+            if (rc != 0)
+                fail_reloc_rc(rc);
+        }
+    }
 
-    for (uint32_t i = 1; i < g_ndso; i++) {
-        rc = apply_image_relocs(&g_dso[i],
-                                &g_phdr_pool[g_dso[i].phdr_off],
-                                g_dso[i].phdr_num, false);
-        if (rc == 96)
-            LDSO_FAIL(rc, "SYM");
-        else if (rc == 97)
-            LDSO_FAIL(rc, "RELOC");
-        else if (rc != 0)
-            LDSO_FAIL(rc, "ELF");
+    for (uint32_t i = 0; i < g_ndso; i++) {
+        uint64_t rstart = 0, rlen = 0;
+        if (relro_protect_window(&g_dso[i], &rstart, &rlen)) {
+            if (ldso_mprotect(rstart, rlen, PROT_READ) < 0)
+                LDSO_FAIL(99, "MAP");
+        }
+    }
+
+    snapshot_lifecycle();
+    uint64_t reg_addr = 0;
+    if (lookup_symbol_ex(NULL, "__os01_rtld_register", true, &reg_addr,
+                         NULL, NULL) && reg_addr != 0) {
+        g_rtld_ops.abi_version = OS01_RTLD_OPS_ABI_V1;
+        g_rtld_ops.reserved = 0;
+        g_rtld_ops.run_init = ldso_run_init;
+        g_rtld_ops.run_fini = ldso_run_fini;
+        void (*reg_fn)(const struct os01_rtld_ops *) =
+            (void (*)(const struct os01_rtld_ops *))(uintptr_t)reg_addr;
+        reg_fn(&g_rtld_ops);
     }
 
     /* Release loader-private startup tables so no anonymous scratch pages

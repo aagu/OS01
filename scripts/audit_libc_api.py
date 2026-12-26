@@ -99,6 +99,7 @@ EXCLUDED_HEADERS: dict[str, str] = {
     "stdio/internal.h": "private stdio header (bounded formatter), not a public libc interface",
     "pthread/tcb.h": "private pthread header (per-thread TCB layout), not a public libc interface",
     "pthread/futex_lock.h": "private pthread header (shared 3-state futex lock), not a public libc interface",
+    "rtld/ops.h": "private rtld handoff header (ld.so <-> libc init/fini ops), not a public libc interface",
     # Private arch facade + per-arch override headers (mirroring kernel/include/arch/).
     "libc_arch/div.h": "private arch facade (do_div), not a public libc interface",
     "libc_arch/float_abi.h": "private arch facade (floatscan ABI), not a public libc interface",

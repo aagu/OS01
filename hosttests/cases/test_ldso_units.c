@@ -441,25 +441,34 @@ TEST_FUNC(ldso_shn_abs_glob_dat_writes_abs_value)
 
     int rc = apply_image_relocs(&shn_dso, shn_ph, 1, false);
 
-    /* A main executable may initialize a function pointer from a DSO. */
-    rela[1].r_info = ((uint64_t)2 << 32) | LDSO_R_ABS64;
-    assert_eq(97, apply_image_relocs(&shn_dso, shn_ph, 1, false));
-    bool saved_hash = g_main_hash_ok;
-    g_main_hash_ok = true;
-    *(uint64_t *)(shn_buf + 0x608) = 0;
-    assert_eq(0, apply_image_relocs(&shn_dso, shn_ph, 1, true));
-    rela[1].r_addend = 8;
-    assert_eq(98, apply_image_relocs(&shn_dso, shn_ph, 1, true));
-    g_main_hash_ok = saved_hash;
-
-    g_dso[1] = saved1;
-    g_ndso = saved_n;
-
     assert_eq(0, rc);
     uint64_t *t1 = (uint64_t *)(shn_buf + 0x600);
     uint64_t *t2 = (uint64_t *)(shn_buf + 0x608);
     assert_eq(0x12345678ULL, *t1);          /* SHN_ABS: no bias */
     assert_eq(shn_dso.bias + 0x40ULL, *t2); /* normal: definer bias */
+
+    /* M2: R_*_ABS64 is allowed in both DSOs and main, with signed addend. */
+    rela[1].r_info = ((uint64_t)2 << 32) | LDSO_R_ABS64;
+    rela[1].r_addend = 0;
+    *t2 = 0;
+    assert_eq(0, apply_image_relocs(&shn_dso, shn_ph, 1, false));
+    assert_eq(shn_dso.bias + 0x40ULL, *t2);
+
+    bool saved_hash = g_main_hash_ok;
+    g_main_hash_ok = true;
+    rela[1].r_addend = 8;
+    *t2 = 0;
+    assert_eq(0, apply_image_relocs(&shn_dso, shn_ph, 1, true));
+    assert_eq(shn_dso.bias + 0x40ULL + 8ULL, *t2);
+
+    rela[1].r_addend = -8;
+    *t2 = 0;
+    assert_eq(0, apply_image_relocs(&shn_dso, shn_ph, 1, false));
+    assert_eq(shn_dso.bias + 0x40ULL - 8ULL, *t2);
+    g_main_hash_ok = saved_hash;
+
+    g_dso[1] = saved1;
+    g_ndso = saved_n;
 }
 
 TEST_FUNC(ldso_reloc_target_outside_writable_rejected)
@@ -807,6 +816,58 @@ TEST_FUNC(ldso_dynamic_table_growth_past_8_and_cap)
     g_ndso = saved_ndso;
 }
 
+
+TEST_FUNC(ldso_m2_relro_extract_and_window)
+{
+    dso_img_t d;
+    memset(&d, 0, sizeof(d));
+    d.bias = 0x100000ULL;
+    elf64_phdr_t ph[2] = {
+        { .p_type = PT_LOAD, .p_flags = PF_R | PF_W,
+          .p_offset = 0x2000, .p_vaddr = 0x4000, .p_paddr = 0x4000,
+          .p_filesz = 0x12a8, .p_memsz = 0x12a8, .p_align = 0x1000 },
+        { .p_type = PT_GNU_RELRO, .p_flags = PF_R,
+          .p_offset = 0x2000, .p_vaddr = 0x4000, .p_paddr = 0x4000,
+          .p_filesz = 0x12a8, .p_memsz = 0x2000, .p_align = 1 },
+    };
+    assert_true(extract_relro_phdr(ph, 2, &d));
+    assert_true(d.has_relro);
+    uint64_t rstart = 0, rlen = 0;
+    assert_true(relro_protect_window(&d, &rstart, &rlen));
+    assert_eq(0x104000ULL, rstart);
+    assert_eq(0x2000ULL, rlen);
+
+    /* RELRO extending past the mapped page boundary must be rejected. */
+    memset(&d, 0, sizeof(d));
+    ph[1].p_memsz = 0x2001;
+    assert_false(extract_relro_phdr(ph, 2, &d));
+}
+
+TEST_FUNC(ldso_m2_diamond_dfs_init_order)
+{
+    uint32_t saved_ndso = g_ndso;
+    assert_true(dso_table_ensure(4));
+    for (uint32_t i = 0; i < 4; i++)
+        memset(&g_dso[i], 0, sizeof(dso_img_t));
+    g_ndso = 4;
+    /* Diamond: 0 (main) -> 1 (A), 2 (B); 1 (A) -> 3 (C); 3 (C) -> 2 (B). */
+    dso_add_dep(0, 1);
+    dso_add_dep(0, 2);
+    dso_add_dep(1, 3);
+    dso_add_dep(3, 2);
+    dso_add_dep(3, 2); /* duplicate edge ignored */
+    assert_eq(1, g_dso[3].ndep);
+
+    build_init_order();
+    assert_eq(4U, g_init_order_len);
+    /* Expected post-order: B(2) -> C(3) -> A(1) -> main(0). */
+    assert_eq(2U, g_init_order[0]);
+    assert_eq(3U, g_init_order[1]);
+    assert_eq(1U, g_init_order[2]);
+    assert_eq(0U, g_init_order[3]);
+    g_ndso = saved_ndso;
+}
+
 HOST_CASE(ldso_units, load_page_window_rejects_wrap, NULL, load_page_window_rejects_wrap, NULL);
 HOST_CASE(ldso_units, load_page_window_normal_shape, NULL, load_page_window_normal_shape, NULL);
 HOST_CASE(ldso_units, content_page_window_rejects_wrap, NULL, content_page_window_rejects_wrap, NULL);
@@ -833,5 +894,8 @@ HOST_CASE(ldso_units, ldso_search_order_rpath_runpath_env_secure, NULL, ldso_sea
 HOST_CASE(ldso_units, ldso_origin_expansion_and_argc_zero, NULL, ldso_origin_expansion_and_argc_zero, NULL);
 HOST_CASE(ldso_units, ldso_dedup_dev_ino_soname_and_pending_cap, NULL, ldso_dedup_dev_ino_soname_and_pending_cap, NULL);
 HOST_CASE(ldso_units, ldso_dynamic_table_growth_past_8_and_cap, NULL, ldso_dynamic_table_growth_past_8_and_cap, NULL);
+
+HOST_CASE(ldso_units, ldso_m2_relro_extract_and_window, NULL, ldso_m2_relro_extract_and_window, NULL);
+HOST_CASE(ldso_units, ldso_m2_diamond_dfs_init_order, NULL, ldso_m2_diamond_dfs_init_order, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

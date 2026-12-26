@@ -77,6 +77,7 @@ typedef struct mm_struct {
     uint64_t start_code, end_code;
     uint64_t start_data, end_data;
     uint64_t start_rodata, end_rodata;
+    uint64_t relro_start, relro_end;
     uint64_t start_brk, end_brk;
     uint64_t start_stack;
     list_t   vma_list;

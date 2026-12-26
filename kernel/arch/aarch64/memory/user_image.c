@@ -456,6 +456,16 @@ static int aarch64_user_image_load_common(aarch64_elf_read_fn read_fn,
                                             bias, bias + view->heap_base);
         if (rc)
             goto fail;
+        if (view->has_relro && view->relro_memsz > 0) {
+            uint64_t rs = (bias + view->relro_vaddr) &
+                          ~(uint64_t)(PAGE_4K_SIZE - 1);
+            uint64_t re = (bias + view->relro_vaddr + view->relro_memsz) &
+                          ~(uint64_t)(PAGE_4K_SIZE - 1);
+            if (re > rs) {
+                image->mm->relro_start = rs;
+                image->mm->relro_end   = re;
+            }
+        }
     }
 
     /* `stack_pages` eager private RW/NX leaves growing up from the

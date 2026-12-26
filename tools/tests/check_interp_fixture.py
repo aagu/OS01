@@ -46,6 +46,10 @@ DT_WHITELIST = {
     # T2 (interp-bearing mains only): NEEDED + the PLT/GOT family.
     "NEEDED", "JMPREL", "PLTRELSZ", "PLTGOT", "PLTREL",
     "RPATH", "RUNPATH",
+    # M2: lifecycle & symbolic binding tags.
+    "INIT", "FINI", "INIT_ARRAY", "INIT_ARRAYSZ",
+    "FINI_ARRAY", "FINI_ARRAYSZ", "PREINIT_ARRAY", "PREINIT_ARRAYSZ",
+    "SYMBOLIC", "SONAME",
 }
 
 
@@ -490,6 +494,47 @@ def check_dyn_m1(readelf_bin: str, dynm1_path: str, lib0_path: str | None,
         require("[libm1_9.so]" in d9,
                 f"{lib9_path}: expected bare SONAME libm1_9.so")
 
+
+def check_dyn_m2(readelf_bin: str, dynm2_path: str, liba_path: str | None,
+                 libb_path: str | None, libc_path: str | None) -> None:
+    rows = parse_program_headers(readelf(readelf_bin, dynm2_path, "-l"), dynm2_path)
+    require(any(r["type"] == "GNU_RELRO" for r in rows),
+            f"{dynm2_path}: missing PT_GNU_RELRO")
+    dyn_text = readelf(readelf_bin, dynm2_path, "-d")
+    tags = set(parse_dynamic_tags(dyn_text, dynm2_path))
+    for req_tag in ("PREINIT_ARRAY", "INIT_ARRAY", "FINI_ARRAY"):
+        require(req_tag in tags, f"{dynm2_path}: missing DT_{req_tag}")
+    for t in tags:
+        require(t in DT_WHITELIST, f"{dynm2_path}: tag {t} outside DT_WHITELIST")
+    rel = readelf(readelf_bin, dynm2_path, "-r")
+    types = set(re.findall(r"R_(?:X86_64|AARCH64)_(\w+)", rel))
+    require("COPY" in types, f"{dynm2_path}: missing R_*_COPY relocation (got {sorted(types)})")
+
+    if liba_path:
+        ra = parse_program_headers(readelf(readelf_bin, liba_path, "-l"), liba_path)
+        require(any(r["type"] == "GNU_RELRO" for r in ra),
+                f"{liba_path}: missing PT_GNU_RELRO")
+        da = readelf(readelf_bin, liba_path, "-d")
+        ta = set(parse_dynamic_tags(da, liba_path))
+        require("SYMBOLIC" in ta or "SYMBOLIC" in da,
+                f"{liba_path}: missing DT_SYMBOLIC / DF_SYMBOLIC")
+        rela = readelf(readelf_bin, liba_path, "-r")
+        typesa = set(re.findall(r"R_(?:X86_64|AARCH64)_(\w+)", rela))
+        require("IRELATIVE" in typesa,
+                f"{liba_path}: missing R_*_IRELATIVE relocation (got {sorted(typesa)})")
+
+    if libc_path:
+        relc = readelf(readelf_bin, libc_path, "-r")
+        typesc = set(re.findall(r"R_(?:X86_64|AARCH64)_(\w+)", relc))
+        require(bool(typesc & {"64", "ABS64"}),
+                f"{libc_path}: missing R_*_ABS64/R_X86_64_64 relocation (got {sorted(typesc)})")
+
+    if libb_path:
+        db = readelf(readelf_bin, libb_path, "-d")
+        tb = set(parse_dynamic_tags(db, libb_path))
+        require("INIT_ARRAY" in tb and "FINI_ARRAY" in tb,
+                f"{libb_path}: missing INIT_ARRAY/FINI_ARRAY")
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--readelf", default="llvm-readelf")
@@ -517,6 +562,10 @@ def main() -> int:
     ap.add_argument("--libm1-6")
     ap.add_argument("--libm1-8")
     ap.add_argument("--libm1-9")
+    ap.add_argument("--dynm2")
+    ap.add_argument("--libm2-a")
+    ap.add_argument("--libm2-b")
+    ap.add_argument("--libm2-c")
     args = ap.parse_args()
 
     if args.runtime_only:
@@ -615,6 +664,9 @@ def main() -> int:
         if args.dynm1:
             check_dyn_m1(args.readelf, args.dynm1, args.libm1_0,
                          args.libm1_6, args.libm1_8, args.libm1_9)
+        if args.dynm2:
+            check_dyn_m2(args.readelf, args.dynm2, args.libm2_a,
+                         args.libm2_b, args.libm2_c)
     except Fail as e:
         print(f"check_interp_fixture: FAIL: {e}", file=sys.stderr)
         return 1

@@ -166,6 +166,8 @@ static int aarch64_elf_pie_validate(aarch64_elf_read_fn read_fn, void *read_ctx,
         .r_abs64 = R_AARCH64_ABS64,
         .r_glob_dat = R_AARCH64_GLOB_DAT,
         .r_jump_slot = R_AARCH64_JUMP_SLOT,
+        .r_copy = R_AARCH64_COPY,
+        .r_irelative = R_AARCH64_IRELATIVE,
         .strict_load_flags = true,
         .allow_reloc_none = true,
         .reject_tls = reject_tls,
@@ -201,6 +203,9 @@ static int aarch64_elf_pie_validate(aarch64_elf_read_fn read_fn, void *read_ctx,
     }
     out->is_pie = true;
     out->heap_base = info.image_page_end;
+    out->has_relro = info.has_relro;
+    out->relro_vaddr = info.relro_vaddr;
+    out->relro_memsz = info.relro_memsz;
     return 0;
 }
 

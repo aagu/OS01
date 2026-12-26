@@ -843,6 +843,34 @@ int64_t do_mprotect(uint64_t addr, uint64_t length, uint64_t prot)
     if (end > limit)
         return -EINVAL;
 
+    // Main-ELF PT_GNU_RELRO hardening (DYNLINK-M2): ld.so calls
+    // mprotect([relro_start, relro_end), PROT_READ) after relocating
+    // the main executable. Only downgrade to pure PROT_READ inside the
+    // kernel-validated PT_GNU_RELRO window is permitted; all other
+    // ELF/heap/guard/stack ranges stay rejected below.
+    if (current->mm->relro_end > current->mm->relro_start &&
+        addr >= current->mm->relro_start && end <= current->mm->relro_end) {
+        if (prot != PROT_READ)
+            return -EINVAL;
+        mm_t *rmm = current->mm;
+        spin_lock(&rmm->lock);
+        uint64_t *user_pgd = (uint64_t *)Phy_To_Virt((uint64_t)rmm->pgdir);
+        for (uint64_t va = addr; va < end; va += PAGE_4K_SIZE) {
+            uint64_t *pte = vmm_pt_walk(user_pgd, va, 0, 0);
+            if (!pte || !(*pte & PAGE_VALID) || !(*pte & PAGE_USER)) {
+                spin_unlock(&rmm->lock);
+                return -ENOMEM;
+            }
+        }
+        for (uint64_t va = addr; va < end; va += PAGE_4K_SIZE) {
+            uint64_t *pte = vmm_pt_walk(user_pgd, va, 0, 0);
+            *pte &= ~PAGE_WRITE;
+        }
+        flush_tlb();
+        spin_unlock(&rmm->lock);
+        return 0;
+    }
+
     // Task 5: reject before any VMA flag / prot / PTE change —
     // mprotect must never be able to strip protections from the
     // ELF envelope, heap reserve, guard page or user stack.

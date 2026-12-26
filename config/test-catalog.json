@@ -3611,6 +3611,21 @@
       "requires": []
     },
     {
+      "id": "systest.exec_dyn_m2",
+      "layer": "systest",
+      "subsystem": "interp",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "interp.systest.core"
+      ],
+      "source": "user/systest/test_interp.c",
+      "subject": "user/systest/test_interp.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.exec_hostile_argv",
       "layer": "systest",
       "subsystem": "proc",
@@ -7937,7 +7952,9 @@
         "test_pie_interp_gnu_hash_and_sysv_accepted",
         "test_pie_interp_gnu_hash_malformed_rejected",
         "test_pie_interp_rpath_runpath_policy",
-        "test_pie_interp_needed_64_accepted_65_rejected"
+        "test_pie_interp_needed_64_accepted_65_rejected",
+        "test_pie_interp_m2_tags_and_relocs_accepted",
+        "test_pie_interp_relro_policy"
       ],
       "source": "hosttests/cases/test_elf_load_4k.c",
       "subject": "elf-load-4k",
@@ -9780,7 +9797,9 @@
         "ldso_search_order_rpath_runpath_env_secure",
         "ldso_origin_expansion_and_argc_zero",
         "ldso_dedup_dev_ino_soname_and_pending_cap",
-        "ldso_dynamic_table_growth_past_8_and_cap"
+        "ldso_dynamic_table_growth_past_8_and_cap",
+        "ldso_m2_relro_extract_and_window",
+        "ldso_m2_diamond_dfs_init_order"
       ],
       "source": "hosttests/cases/test_ldso_units.c",
       "subject": "ldso-units",

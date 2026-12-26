@@ -4,6 +4,7 @@
 #include <sys/random.h>
 #if !defined(__is_libk)
 #include <pthread/tcb.h>
+#include <rtld/ops.h>
 #endif
 
 extern char **environ;
@@ -63,6 +64,7 @@ found:
             __stack_chk_fail();
         }
     }
+    __os01_rtld_run_init(argc, argv, environ);
 #endif
     exit(main(argc, argv, environ));
 }

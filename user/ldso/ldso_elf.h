@@ -75,6 +75,7 @@ typedef struct {
 #define PT_DYNAMIC 2U
 #define PT_INTERP 3U
 #define PT_PHDR   6U
+#define PT_GNU_RELRO 0x6474e552U
 
 #define PF_X 1U
 #define PF_W 2U
@@ -93,44 +94,70 @@ typedef struct {
 #define DT_RELASZ    8
 #define DT_RELAENT   9
 #define DT_STRSZ     10
-#define DT_SYMENT    11
-#define DT_SONAME    14
-#define DT_RPATH     15
-#define DT_JMPREL    23
-#define DT_PLTREL    20
-#define DT_RELACOUNT 0x6ffffff9LL
-#define DT_DEBUG     21
-#define DT_RUNPATH   29
-#define DT_FLAGS     30
-#define DT_FLAGS_1   0x6ffffffbLL
-#define DT_GNU_HASH  0x6ffffef5LL
+#define DT_SYMENT          11
+#define DT_INIT            12
+#define DT_FINI            13
+#define DT_SONAME          14
+#define DT_RPATH           15
+#define DT_SYMBOLIC        16
+#define DT_PLTREL          20
+#define DT_DEBUG           21
+#define DT_JMPREL          23
+#define DT_INIT_ARRAY      25
+#define DT_FINI_ARRAY      26
+#define DT_INIT_ARRAYSZ    27
+#define DT_FINI_ARRAYSZ    28
+#define DT_RUNPATH         29
+#define DT_FLAGS           30
+#define DT_PREINIT_ARRAY   32
+#define DT_PREINIT_ARRAYSZ 33
+#define DT_GNU_HASH        0x6ffffef5LL
+#define DT_VERSYM          0x6ffffff0LL
+#define DT_RELACOUNT       0x6ffffff9LL
+#define DT_FLAGS_1         0x6ffffffbLL
+#define DT_VERDEF          0x6ffffffcLL
+#define DT_VERDEFNUM       0x6ffffffdLL
+#define DT_VERNEED         0x6ffffffeLL
+#define DT_VERNEEDNUM      0x6fffffffLL
+
+#define DF_ORIGIN   0x00000001U
+#define DF_SYMBOLIC 0x00000002U
+#define DF_BIND_NOW 0x00000008U
 
 /* ── relocations (x86_64 & aarch64) ─────────────────────────── */
 
 #define R_X86_64_NONE       0U
 #define R_X86_64_64         1U
+#define R_X86_64_COPY       5U
 #define R_X86_64_GLOB_DAT   6U
 #define R_X86_64_JUMP_SLOT  7U
 #define R_X86_64_RELATIVE   8U
+#define R_X86_64_IRELATIVE  37U
 
 #define R_AARCH64_NONE      0U
 #define R_AARCH64_ABS64     257U
+#define R_AARCH64_COPY      1024U
 #define R_AARCH64_GLOB_DAT  1025U
 #define R_AARCH64_JUMP_SLOT 1026U
 #define R_AARCH64_RELATIVE  1027U
+#define R_AARCH64_IRELATIVE 1032U
 
 #if defined(__aarch64__)
 #define LDSO_R_NONE      R_AARCH64_NONE
 #define LDSO_R_ABS64     R_AARCH64_ABS64
+#define LDSO_R_COPY      R_AARCH64_COPY
 #define LDSO_R_GLOB_DAT  R_AARCH64_GLOB_DAT
 #define LDSO_R_JUMP_SLOT R_AARCH64_JUMP_SLOT
 #define LDSO_R_RELATIVE  R_AARCH64_RELATIVE
+#define LDSO_R_IRELATIVE R_AARCH64_IRELATIVE
 #else
 #define LDSO_R_NONE      R_X86_64_NONE
 #define LDSO_R_ABS64     R_X86_64_64
+#define LDSO_R_COPY      R_X86_64_COPY
 #define LDSO_R_GLOB_DAT  R_X86_64_GLOB_DAT
 #define LDSO_R_JUMP_SLOT R_X86_64_JUMP_SLOT
 #define LDSO_R_RELATIVE  R_X86_64_RELATIVE
+#define LDSO_R_IRELATIVE R_X86_64_IRELATIVE
 #endif
 
 #define ELF64_R_SYM(info)  ((uint32_t)((info) >> 32))
@@ -142,6 +169,12 @@ typedef struct {
 #define STB_GLOBAL  1U
 #define STB_WEAK    2U
 #define ELF64_ST_BIND(info) ((uint32_t)((info) >> 4))
+
+#define STV_DEFAULT   0U
+#define STV_INTERNAL  1U
+#define STV_HIDDEN    2U
+#define STV_PROTECTED 3U
+#define ELF64_ST_VISIBILITY(other) ((uint32_t)((other) & 0x3U))
 
 #define SHN_UNDEF 0U
 #define SHN_ABS   0xfff1U

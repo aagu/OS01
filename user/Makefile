@@ -230,9 +230,9 @@ $(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
 # would break legal combinations (review round P1 lesson).
 LDSO_DEBUG_DEFINE := $(if $(filter 1,$(OS01_SYSTEST) $(USER_DEBUG)),-DLDSO_DEBUG)
 
-$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(USER_COMPILE_KEY)
+$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(OS01_ROOT)/libc/include/rtld/ops.h $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
-	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) $(LDSO_DEBUG_DEFINE) -fno-builtin -fPIE -c $< -o $@
+	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) -I$(OS01_ROOT)/libc/include $(LDSO_DEBUG_DEFINE) -fno-builtin -fPIE -c $< -o $@
 
 $(INTERP_LDSO_ELF): $(INTERP_ENTRY_OBJ) $(INTERP_LDSO_OBJ) $(USER_LINK_KEY)
 	@mkdir -p $(dir $@)
@@ -599,9 +599,85 @@ $(M1_MAIN_ELF): $(INTERP_ENTRY_OBJ) $(M1_MAIN_OBJ) $(M1_LIB_SOS) $(USER_LINK_KEY
 
 M1_FIXTURES := $(M1_LIB_SOS) $(M1_MAIN_ELF)
 
+# ── DYNLINK-M2 fixtures: COPY, IRELATIVE, signed ABS64, WEAK/HIDDEN/SYMBOLIC, RELRO, diamond init/fini ──
+M2_LIBB_SRC     := systest/fixtures/dyn_m2_b.c
+M2_LIBC_SRC     := systest/fixtures/dyn_m2_c.c
+M2_LIBA_SRC     := systest/fixtures/dyn_m2_a.c
+M2_COPY_SRC     := systest/fixtures/dyn_m2_copy.c
+M2_MAIN_SRC     := systest/fixtures/dyn_m2.c
+
+M2_LIBB_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m2_b.o
+M2_LIBC_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m2_c.o
+M2_LIBA_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m2_a.o
+M2_COPY_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m2_copy.o
+M2_MAIN_OBJ     := $(OBJ_DIR)/systest/fixtures/dyn_m2.o
+
+M2_LIBB_SO      := $(BUILD_DIR)/libm2_b.so
+M2_LIBC_SO      := $(BUILD_DIR)/libm2_c.so
+M2_LIBA_SO      := $(BUILD_DIR)/libm2_a.so
+M2_MAIN_ELF     := $(BUILD_DIR)/dyn_m2.elf
+
+$(M2_LIBB_OBJ): $(M2_LIBB_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+$(M2_LIBC_OBJ): $(M2_LIBC_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIC -c $< -o $@
+
+M2_IFUNC_TARGET := $(if $(filter aarch64%,$(RUNTIME_TARGET_user)),--target=aarch64-unknown-linux-gnu,--target=x86_64-unknown-linux-gnu)
+
+$(M2_LIBA_OBJ): $(M2_LIBA_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) $(M2_IFUNC_TARGET) -fPIC -fno-stack-protector -c $< -o $@
+
+$(M2_COPY_OBJ): $(M2_COPY_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIE -fdirect-access-external-data -c $< -o $@
+
+$(M2_MAIN_OBJ): $(M2_MAIN_SRC) $(USER_COMPILE_KEY)
+	@mkdir -p $(dir $@)
+	$(EFFECTIVE_CC) $(CFLAGS) -fPIE -c $< -o $@
+
+$(M2_LIBB_SO): $(M2_LIBB_OBJ) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm2_b.so \
+		-o $@ $(M2_LIBB_OBJ) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M2_LIBC_SO): $(M2_LIBC_OBJ) $(M2_LIBB_SO) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm2_c.so \
+		-o $@ $(M2_LIBC_OBJ) $(M2_LIBB_SO) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M2_LIBA_SO): $(M2_LIBA_OBJ) $(M2_LIBC_SO) $(M2_LIBB_SO) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -shared -nostdlib --hash-style=gnu \
+		-Bsymbolic -z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none -soname libm2_a.so \
+		-o $@ $(M2_LIBA_OBJ) $(M2_LIBC_SO) $(M2_LIBB_SO) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+$(M2_MAIN_ELF): $(CRT0_OBJ) $(M2_MAIN_OBJ) $(M2_COPY_OBJ) $(M2_LIBA_SO) $(M2_LIBB_SO) $(M2_LIBC_SO) $(T3_LIBC_LOCAL) $(USER_LINK_KEY)
+	@mkdir -p $(dir $@)
+	$(TARGET_LD) -m $(INTERP_LD_EMUL) -pie --export-dynamic \
+		--dynamic-linker=/lib/ld.so --hash-style=gnu \
+		-z relro -z now -z max-page-size=4096 \
+		--pack-dyn-relocs=none \
+		-o $@ $(CRT0_OBJ) $(M2_MAIN_OBJ) $(M2_COPY_OBJ) $(M2_LIBA_SO) $(M2_LIBB_SO) $(M2_LIBC_SO) $(T3_LIBC_LOCAL)
+	$(OBJ_CPY) --strip-debug $@
+
+M2_FIXTURES := $(M2_LIBB_SO) $(M2_LIBC_SO) $(M2_LIBA_SO) $(M2_MAIN_ELF)
+
+
 # Structural gate: the ELF shapes the interpreter contract relies on.
 INTERP_CHECK_STAMP := $(BUILD_DIR)/.interp-fixtures.checked
-$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
+$(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(OS01_ROOT)/tools/tests/check_interp_fixture.py
 	python3 $(OS01_ROOT)/tools/tests/check_interp_fixture.py \
 		--readelf "$(LLVM_READELF)" \
 		--ldso $(INTERP_LDSO_ELF) --dyn $(INTERP_MAIN_ELF) \
@@ -614,14 +690,16 @@ $(INTERP_CHECK_STAMP): $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) $(T3
 		--dynhole $(T3B_MAIN_ELF) --libholes $(T3B_LIBSO) \
 		--dynm1 $(M1_MAIN_ELF) --libm1-0 $(BUILD_DIR)/libm1_0.so \
 		--libm1-6 $(BUILD_DIR)/libm1_6.so --libm1-8 $(BUILD_DIR)/libm1_8.so \
-		--libm1-9 $(BUILD_DIR)/libm1_9.so
+		--libm1-9 $(BUILD_DIR)/libm1_9.so \
+		--dynm2 $(M2_MAIN_ELF) --libm2-a $(M2_LIBA_SO) \
+		--libm2-b $(M2_LIBB_SO) --libm2-c $(M2_LIBC_SO)
 	@touch $@
 endif
 
 .PHONY: all clean
 all: $(PROGRAMS) $(RUNTIME_PROBE_ELF) $(ASLR_B_EXEC_ELF) $(LINUX_SMOKE_ELF) $(PTLS_FIXTURES) \
      $(PTLS_CHECK_STAMP) $(INTERP_FIXTURES) $(T2_FIXTURES) $(T2_NEG_FIXTURES) \
-     $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(INTERP_RUNTIME_ELF) \
+     $(T3_FIXTURES) $(T3B_FIXTURES) $(M1_FIXTURES) $(M2_FIXTURES) $(INTERP_RUNTIME_ELF) \
      $(INTERP_CHECK_STAMP) $(DOOM_ARCHIVE)
 
 $(OBJ_DIR)/%.o: %.c $(USER_COMPILE_KEY)

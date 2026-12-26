@@ -51,6 +51,9 @@ struct aarch64_elf_view {
     uint64_t heap_base;
     bool is_pie;
     bool has_interp;
+    bool has_relro;
+    uint64_t relro_vaddr;
+    uint64_t relro_memsz;
     struct a64_pie_rela_chunk **rela_chunks;
     uint32_t rela_chunk_count;
     uint32_t rela_count;

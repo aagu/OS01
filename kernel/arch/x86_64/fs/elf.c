@@ -793,6 +793,17 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
     if (publish_mm_bounds) {
         mm->start_code = start_code;
         mm->end_code   = end_code;
+        mm->relro_start = 0;
+        mm->relro_end   = 0;
+        if (is_pie && has_interp && pie.has_relro && pie.relro_memsz > 0) {
+            uint64_t rs = (bias + pie.relro_vaddr) & ~(uint64_t)(PAGE_4K_SIZE - 1);
+            uint64_t re = (bias + pie.relro_vaddr + pie.relro_memsz) &
+                          ~(uint64_t)(PAGE_4K_SIZE - 1);
+            if (re > rs) {
+                mm->relro_start = rs;
+                mm->relro_end   = re;
+            }
+        }
     }
     out_image->entry   = bias + ehdr.e_entry;
     out_image->base    = is_pie ? bias : 0;

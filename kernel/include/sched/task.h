@@ -97,6 +97,7 @@ typedef struct mm_struct
     uint64_t start_rodata, end_rodata; // start and end address of read-only data segment
     uint64_t start_brk, end_brk; // start and end address of break segment, used in dynamic memory allocation
     uint64_t start_stack; // base address pointer of stack segment
+    uint64_t relro_start, relro_end; // page-aligned main-ELF PT_GNU_RELRO window (0 if none)
 
     // ── mmap / VMA support ──────────────────────────────
     list_t   vma_list;    // sorted by vm_start

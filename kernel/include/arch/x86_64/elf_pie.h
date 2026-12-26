@@ -22,6 +22,9 @@ typedef struct {
     bool     has_interp;
     uint64_t interp_offset;   /* file offset of the NUL-terminated path */
     uint64_t interp_filesz;   /* path bytes including the NUL */
+    bool     has_relro;
+    uint64_t relro_vaddr;
+    uint64_t relro_memsz;
     uint32_t rela_count;
     uint32_t chunk_count;
     x86_elf_pie_rela_chunk_t **chunks;

@@ -48,6 +48,7 @@
 #include <stdlib.h>
 
 #include <fs/elf.h>
+#include <fs/elf_pie.h>
 #include <fs/elf_layout.h>
 #include <arch/x86_64/elf_image.h>
 #include <arch/x86_64/aslr.h>
@@ -2185,13 +2186,15 @@ TEST_FUNC(test_pie_interp_symbolic_addend_rejected)
     assert_eq(0, elf_load_state.total_rng_calls);
     teardown_fixture();
 
+    /* M2 allows signed non-zero addends on R_X86_64_64 (S + A). */
     g[0].r_info = (1ULL << 32) | R_X86_64_64;
     sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 1,
                                     g, 1, NULL, &got, true, true);
     setup_fixture(sz, 0x100000ULL);
     stubs_lookup_node = &interp_fixture_node;
-    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
-    assert_eq(0, elf_load_state.total_rng_calls);
+    stubs_rng_push(true, 0ULL);
+    stubs_rng_push(true, 0xffffULL);
+    assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
     teardown_fixture();
 
     elf64_rela_t j[1] = {
@@ -3312,6 +3315,165 @@ HOST_CASE(elf_load_4k, test_pie_interp_gnu_hash_only_accepted, NULL, test_pie_in
 HOST_CASE(elf_load_4k, test_pie_interp_gnu_hash_and_sysv_accepted, NULL, test_pie_interp_gnu_hash_and_sysv_accepted, NULL);
 HOST_CASE(elf_load_4k, test_pie_interp_gnu_hash_malformed_rejected, NULL, test_pie_interp_gnu_hash_malformed_rejected, NULL);
 HOST_CASE(elf_load_4k, test_pie_interp_rpath_runpath_policy, NULL, test_pie_interp_rpath_runpath_policy, NULL);
+
+static int m2_buf_read(void *ctx, uint64_t off, void *dst, uint64_t len)
+{
+    const struct { const uint8_t *buf; size_t len; } *m = ctx;
+    if (off > m->len || len > m->len - off)
+        return -1;
+    memcpy(dst, m->buf + off, (size_t)len);
+    return 0;
+}
+
+TEST_FUNC(test_pie_interp_m2_tags_and_relocs_accepted)
+{
+    install_interp_node();
+    dyn_spec_t dyns[] = {
+        { DT_FLAGS, DF_BIND_NOW | DF_SYMBOLIC | DF_ORIGIN },
+        { DT_FLAGS_1, DF_1_PIE | DF_1_NOW | DF_1_ORIGIN },
+        { DT_INIT, 0x1000 },
+        { DT_FINI, 0x1010 },
+        { DT_INIT_ARRAY, 0x2000 },
+        { DT_INIT_ARRAYSZ, 8 },
+        { DT_FINI_ARRAY, 0x2008 },
+        { DT_FINI_ARRAYSZ, 8 },
+        { DT_PREINIT_ARRAY, 0x2010 },
+        { DT_PREINIT_ARRAYSZ, 8 },
+        { DT_SYMBOLIC, 0 },
+        { DT_VERSYM, 0x200 },
+        { DT_VERNEED, 0x220 },
+        { DT_VERNEEDNUM, 1 },
+    };
+    uint64_t got = 0;
+    elf64_rela_t relas[4] = {
+        { 0, (1ULL << 32) | R_X86_64_64, -16 },
+        { 0, (2ULL << 32) | R_X86_64_64, 32 },
+        { 0, (3ULL << 32) | R_X86_64_COPY, 0 },
+        { 0, R_X86_64_IRELATIVE, 0x1000 },
+    };
+    build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 14, relas, 4,
+                               NULL, &got, true, true);
+    relas[0].r_offset = got;
+    relas[1].r_offset = got + 8;
+    relas[2].r_offset = got + 17; /* unaligned COPY target */
+    relas[3].r_offset = got + 24;
+    size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 14, relas, 4,
+                                           NULL, &got, true, true);
+    x86_elf_image_t img;
+    memset(&img, 0, sizeof(img));
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    stubs_rng_push(true, 0ULL);
+    stubs_rng_push(true, 0xffffULL);
+    assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* COPY with nonzero addend must be rejected. */
+    relas[2].r_addend = 4;
+    sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 14, relas, 4,
+                                    NULL, &got, true, true);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+
+    /* IRELATIVE with nonzero rsym must be rejected. */
+    relas[2].r_addend = 0;
+    relas[3].r_info = (1ULL << 32) | R_X86_64_IRELATIVE;
+    sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 14, relas, 4,
+                                    NULL, &got, true, true);
+    setup_fixture(sz, 0x100000ULL);
+    stubs_lookup_node = &interp_fixture_node;
+    assert_eq(-ENOEXEC, elf_load(&fixture_node, &fixture_mm, &img));
+    teardown_fixture();
+}
+
+TEST_FUNC(test_pie_interp_relro_policy)
+{
+    install_interp_node();
+    dyn_spec_t dyns[] = { { DT_FLAGS_1, DF_1_PIE } };
+    uint64_t got = 0;
+    size_t sz = build_pie_interp_dyn_image("/lib/ld.so", 11, dyns, 1, NULL, 0,
+                                           NULL, &got, true, true);
+    /* Append a valid LLD-style page-rounded PT_GNU_RELRO onto the RW PT_LOAD. */
+    elf64_ehdr_t *eh = (elf64_ehdr_t *)elf_buf;
+    elf64_phdr_t *phs = (elf64_phdr_t *)(elf_buf + eh->e_phoff);
+    const elf64_phdr_t *rw_load = NULL;
+    for (uint16_t i = 0; i < eh->e_phnum; i++) {
+        if (phs[i].p_type == PT_LOAD && (phs[i].p_flags & PF_W)) {
+            rw_load = &phs[i];
+            break;
+        }
+    }
+    assert_true(rw_load != NULL);
+    /* Test via direct elf_pie_validate with an extra PT_GNU_RELRO phdr. */
+    elf64_phdr_t copy_ph[16];
+    assert_true(eh->e_phnum + 1 <= 16);
+    memcpy(copy_ph, phs, eh->e_phnum * sizeof(elf64_phdr_t));
+    uint64_t load_page_end = (rw_load->p_vaddr + rw_load->p_memsz + 0xFFFULL) & ~0xFFFULL;
+    copy_ph[eh->e_phnum] = (elf64_phdr_t){
+        .p_type = PT_GNU_RELRO,
+        .p_flags = PF_R,
+        .p_offset = rw_load->p_offset,
+        .p_vaddr = rw_load->p_vaddr,
+        .p_paddr = rw_load->p_vaddr,
+        .p_filesz = rw_load->p_filesz,
+        .p_memsz = load_page_end - rw_load->p_vaddr,
+        .p_align = 1,
+    };
+    elf64_ehdr_t eh2 = *eh;
+    eh2.e_phnum = (uint16_t)(eh->e_phnum + 1);
+    uint64_t new_ph_end = eh2.e_phoff + (uint64_t)eh2.e_phnum * sizeof(elf64_phdr_t);
+    for (uint16_t i = 0; i < eh2.e_phnum; i++) {
+        if (copy_ph[i].p_type == PT_PHDR) {
+            copy_ph[i].p_filesz = (uint64_t)eh2.e_phnum * sizeof(elf64_phdr_t);
+            copy_ph[i].p_memsz = copy_ph[i].p_filesz;
+        }
+        if (copy_ph[i].p_type == PT_LOAD && copy_ph[i].p_vaddr == 0 &&
+            copy_ph[i].p_filesz < new_ph_end) {
+            copy_ph[i].p_filesz = new_ph_end;
+            if (copy_ph[i].p_memsz < new_ph_end)
+                copy_ph[i].p_memsz = new_ph_end;
+        }
+    }
+    struct elf_pie_policy pol = {
+        .machine = EM_X86_64,
+        .max_phnum = 16,
+        .max_dyn = 256,
+        .max_pages = UINT32_MAX,
+        .entry_bytes = 1,
+        .interp_path_max = 128,
+        .link_end = X86_USER_PIE_LINK_END,
+        .max_align = 0x1000ULL,
+        .r_relative = R_X86_64_RELATIVE,
+        .r_abs64 = R_X86_64_64,
+        .r_glob_dat = R_X86_64_GLOB_DAT,
+        .r_jump_slot = R_X86_64_JUMP_SLOT,
+        .r_copy = R_X86_64_COPY,
+        .r_irelative = R_X86_64_IRELATIVE,
+        .require_base_zero_load = true,
+    };
+    struct { const uint8_t *buf; size_t len; } mctx = { elf_buf, sz };
+    struct elf_pie_info info;
+    assert_eq(0, elf_pie_validate(&pol, &eh2, copy_ph, sz, true, m2_buf_read, NULL, &mctx, &info));
+
+    /* RELRO extending past the mapped page end must be rejected. */
+    copy_ph[eh->e_phnum].p_memsz += 1;
+    assert_eq(-ENOEXEC, elf_pie_validate(&pol, &eh2, copy_ph, sz, true, m2_buf_read, NULL, &mctx, &info));
+    copy_ph[eh->e_phnum].p_memsz -= 1;
+
+    /* Static-PIE (no PT_INTERP) with PT_GNU_RELRO must be rejected. */
+    for (uint16_t i = 0; i < eh2.e_phnum; i++) {
+        if (copy_ph[i].p_type == PT_INTERP)
+            copy_ph[i].p_type = PT_NULL;
+    }
+    assert_eq(-ENOEXEC, elf_pie_validate(&pol, &eh2, copy_ph, sz, true, m2_buf_read, NULL, &mctx, &info));
+    teardown_fixture();
+}
+
 HOST_CASE(elf_load_4k, test_pie_interp_needed_64_accepted_65_rejected, NULL, test_pie_interp_needed_64_accepted_65_rejected, NULL);
+
+HOST_CASE(elf_load_4k, test_pie_interp_m2_tags_and_relocs_accepted, NULL, test_pie_interp_m2_tags_and_relocs_accepted, NULL);
+HOST_CASE(elf_load_4k, test_pie_interp_relro_policy, NULL, test_pie_interp_relro_policy, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

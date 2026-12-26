@@ -42,6 +42,8 @@ struct elf_pie_policy {
     uint32_t r_abs64;
     uint32_t r_glob_dat;
     uint32_t r_jump_slot;
+    uint32_t r_copy;
+    uint32_t r_irelative;
     bool     require_base_zero_load;/* a RO PT_LOAD at vaddr 0 covers the phdrs */
     bool     strict_load_flags;     /* PF_R mandatory, no bits beyond RWX */
     bool     allow_reloc_none;      /* type 0 records are skipped */
@@ -55,6 +57,9 @@ struct elf_pie_info {
     uint64_t interp_filesz;         /* path bytes including the NUL */
     uint64_t rela_file_off;         /* file offset of the RELA table */
     uint32_t rela_count;
+    bool     has_relro;
+    uint64_t relro_vaddr;
+    uint64_t relro_memsz;
 };
 
 /* Copies [off, off + len) of the image into dst; 0 on success. */

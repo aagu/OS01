@@ -1205,10 +1205,43 @@ int64_t user_vm_mprotect(mm_t *mm, uint64_t addr, uint64_t len,
     uint64_t alen = page_align_up(len);
     if (alen < len)
         return -EINVAL;
-    if (addr < USER_VM_MMAP_BASE || addr >= AARCH64_USER_LIMIT ||
-        alen > AARCH64_USER_LIMIT - addr)
+    if (addr >= AARCH64_USER_LIMIT || alen > AARCH64_USER_LIMIT - addr)
         return -EINVAL;
     uint64_t end = addr + alen;
+
+    /* Main-ELF PT_GNU_RELRO hardening (DYNLINK-M2): ld.so calls
+     * mprotect([relro_start, relro_end), PROT_READ) after relocating
+     * the main executable. Only downgrade to pure PROT_READ inside the
+     * kernel-validated PT_GNU_RELRO window is permitted. */
+    if (mm->relro_end > mm->relro_start &&
+        addr >= mm->relro_start && end <= mm->relro_end) {
+        if (prot != PROT_READ)
+            return -EINVAL;
+        uint64_t *root = aarch64_user_vm_root_va(mm);
+        for (uint64_t va = addr; va < end; va += PAGE_4K_SIZE) {
+            uint64_t qpa = 0;
+            uint32_t qvm = 0;
+            if (arch_vmm_query_4k(root, va, &qpa, &qvm) != 0)
+                return -ENOMEM;
+            if ((qvm & (VM_NOCACHE | VM_PROTNONE)) != 0)
+                return -EINVAL;
+        }
+        for (uint64_t va = addr; va < end; va += PAGE_4K_SIZE) {
+            uint64_t qpa = 0;
+            uint32_t qvm = 0;
+            if (arch_vmm_query_4k(root, va, &qpa, &qvm) != 0)
+                arch_user_vm_invariant("relro mprotect query failed");
+            uint32_t hw = VM_USER_RO | VM_NO_EXEC;
+            if (qvm & VM_SHARED_REF)
+                hw |= VM_SHARED_REF;
+            if (arch_vmm_update_4k(root, qpa, va, hw, NULL, NULL) != 0)
+                arch_user_vm_invariant("relro mprotect update failed");
+        }
+        return 0;
+    }
+
+    if (addr < USER_VM_MMAP_BASE)
+        return -EINVAL;
 
     uint64_t new_flags = 0;
     int rc = prot_to_vma_flags(prot, &new_flags);
