@@ -3633,7 +3633,13 @@ TEST_FUNC(test_shared_backing_writeback_and_overlays)
     shared_backing_read_overlay(n, 8, 8, rbuf);
     assert_eq(0xAA, rbuf[2]);
 
-    /* Writeback flushes dirty bytes clamped to node->size. */
+    /* A dirty page exactly at the exclusive end must wait for the next
+     * sync, even when it immediately follows a flushed page. */
+    assert_eq(0, shared_backing_writeback_range(obj, 0, 1));
+    assert_eq(0xAA, disk_buf[10]);
+    assert_eq(0x11, disk_buf[4096 + 10]);
+
+    /* Full sync skips the clean first page and clamps writes to EOF. */
     assert_eq(0, shared_backing_sync_file(n));
     assert_eq(0xAA, disk_buf[10]);
     assert_eq(0xBB, disk_buf[4096 + 10]);
