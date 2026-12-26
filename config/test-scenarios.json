@@ -12130,12 +12130,13 @@
       "trigger": "QEMU E2E runner invokes qemutests.wm_e2e_test on SMP=1 and SMP=2",
       "assertions": [
         "Bypassing /bin/wm via /dev/fb mmap/FBIOSURRENDER/FBIOSET_MODE and /dev/gfx0 GFX_CREATE_VIEW returns EACCES",
-        "Three concurrent clients (wm_demo, wm_gui_app, desktop --windowed) render overlapping windows",
+        "Three concurrent clients (wm_demo DemoA, wm_gui_app, wm_demo DemoB) render overlapping windows",
         "QMP pointer click raises lower window and switches focus; titlebar drag moves and resize grip commits new dimensions",
         "QMP keyboard delivery and wm_demo --grab-on-key grab/release work",
         "SIGKILL of foreground client is reclaimed atomically with focus fallback and lower-window repaint; graceful wm stop cleans /tmp/wm.sock and returns display lease",
         "Layered surfaces (passive wallpaper, normal, positive-zone TOP, centered OVERLAY) enforce stacking, work_top reservation, pointer/keyboard focus isolation, and focus fallback on close",
-        "Independent /bin/wm_wallpaper client launches with matching peer_pid, renders default JPEG and stretched PPM, falls back to solid color on SIGKILL, supports --no-wallpaper and bad path, and exits cleanly with wm",
+        "Shell lifecycle: /bin/desktop maps TopBar(TOP,32,zone32) and TaskBar(TOP,96,zone96), spawns /bin/wm_wallpaper with --parent-fd, falls back to solid background when wallpaper is killed, leaves no panels/wallpaper child after SIGKILL of the shell, and leaves no windows after shell exit",
+        "wm --probe reports layered windows and work area; shell panels (TopBar/TaskBar) and child Wallpaper are created/reclaimed with matching PPid; explicit /bin/wm_wallpaper renders stretched PPM and cleans up on wm shutdown",
         "Guest libwm client connects over SLIRP TCP v2 to host headless wm-viewer, verifies ENOTSUP without WM_CAP_LAYERS, and dumps expected 80x60 RGB PPM"
       ],
       "failure_modes": [
@@ -12167,7 +12168,8 @@
         "QMP Ctrl-C delivers SIGINT to foreground sleep in focused terminal while ash shell survives",
         "Alt-screen (\\e[?1049h / \\e[?1049l) toggles alt_active and visibly updates/restores surface pixels",
         "Window resize drag updates TIOCSWINSZ and delivers SIGWINCH with matching rows, cols, xpixel, and ypixel",
-        "Clicking TermB SSD close button exits TermB and reaps its child shell while TermA survives and executes commands cleanly"
+        "Clicking TermB SSD close button exits TermB and reaps its child shell while TermA survives and executes commands cleanly",
+        "Window counts follow 2 -> 1 -> 2 -> 1 across two terminals, closing one terminal, opening monitor, and closing monitor, with probe titles matching actual windows"
       ],
       "failure_modes": [
         "PTY allocation collision or libwm surface creation/commit failure",
@@ -14823,6 +14825,36 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "test_framework scenario covering build, link-rule, and packaging harness tests"
+      }
+    },
+    {
+      "id": "gui.desktop.e2e",
+      "owner": "qemu_e2e",
+      "component": "gui",
+      "behavior": "desktop",
+      "trigger": "QEMU E2E runner invokes qemutests.gui_desktop_test on SMP=1 and SMP=2",
+      "assertions": [
+        "wm starts clean with pure background and zero clients; shell maps TopBar/TaskBar/wallpaper and work area is 32 top + 96 bottom",
+        "Material shell renders structured pixels distinct from the terminal and QMP screendumps stay free of fault solid colors",
+        "Clicking TaskBar gives it focus; Tab/Shift+Tab visibly move the focus ring; Enter opens Drawer and Esc closes content and returns focus to TaskBar",
+        "Pure keyboard navigation opens Terminal, runs help, escapes to HOME, reopens Terminal, and preserves terminal history output",
+        "Killing the shell reclaims its windows while wm and guest remain alive without kernel panic"
+      ],
+      "failure_modes": [
+        "Shell panels fail to map or work-area probe values are wrong",
+        "Keyboard focus/navigation does not reach the expected window or terminal history is lost",
+        "Shell exit leaks windows, leaves orphan wallpapers, triggers kernel panic, or changes snapshot image hash"
+      ],
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E suite verifying wm-hosted Material shell layout, keyboard navigation, terminal history, and shell teardown"
+      },
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/gui_desktop_test.py",
+        "selector": "gui-desktop",
+        "evidence": "runner exit 0 plus SMP=1/2 screendumps, wm probe states, and serial.log"
       }
     }
   ]

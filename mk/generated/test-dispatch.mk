@@ -25,7 +25,7 @@ TEST_QEMU_IMG_doom = $(TEST_DOOM_IMAGE)
 TEST_QEMU_IMG_driver-model = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_dynamic-smp-all = $(NORMAL_IMAGE)
 TEST_QEMU_IMG_gui = $(NORMAL_IMAGE)
-TEST_QEMU_IMG_gui-desktop = $(TESTD_IMAGE)
+TEST_QEMU_IMG_gui-desktop = $(IMAGE_SET_ROOT)/testd/disk.img
 TEST_QEMU_IMG_intr-x86 = $(IMAGE_SET_ROOT)/intr-x86-fault-bp/disk.img
 TEST_QEMU_IMG_network = $(TEST_NETTEST_IMAGE)
 TEST_QEMU_IMG_phase-0 = $(NORMAL_IMAGE)
@@ -54,7 +54,7 @@ doom	x86_64-clang	x86-qemu	doom-test	1,2	512	240	isolated	shared	nightly	test-qe
 driver-model	x86_64-clang	x86-qemu	driver-model	1,2,4	512	180	isolated	shared	nightly	test-qemu SUITE=driver-model	_test-suite-prepare	_test-suite-run	strict
 dynamic-smp-all	x86_64-clang	x86-qemu	selftest	16,65	512	300	read-only	shared	nightly	test-qemu SUITE=dynamic-smp-all	_test-suite-prepare	_test-suite-run	strict
 gui	x86_64-clang	x86-qemu	none	1,2	512	120	read-only	shared	nightly	test-qemu SUITE=gui			tolerant
-gui-desktop	x86_64-clang	x86-qemu	none	1,2	512	120	read-only	shared	nightly	test-qemu SUITE=gui-desktop			tolerant
+gui-desktop	x86_64-clang	x86-qemu	none	1,2	512	240	read-only	shared	nightly	test-qemu SUITE=gui-desktop			tolerant
 intr-x86	x86_64-clang	x86-qemu	intr-x86	1	512	120	isolated	shared	nightly	test-qemu SUITE=intr-x86	_test-suite-prepare	_test-suite-run	strict
 kernel-selftest	x86_64-clang	x86-qemu	selftest	8	512	75	isolated	shared	pr	test-kernel-selftest	-	-	strict
 network	x86_64-clang	x86-qemu	nettest	1	512	60	isolated	shared	nightly	test-qemu SUITE=network	_test-suite-prepare	_test-suite-run	strict

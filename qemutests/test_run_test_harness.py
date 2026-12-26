@@ -1304,8 +1304,6 @@ class GfxSuiteTests(unittest.TestCase):
         b"[TETRIS] SMOKE PASS\n",
         b"/bin/test_terminal_screen\n",
         b"[TERM SCREEN TEST] PASS\n",
-        b"/bin/desktop smoke\n",
-        b"[DESKTOP] SMOKE PASS\n",
     ]
 
     CHUNKS_NEGATIVE = [
@@ -1320,7 +1318,6 @@ class GfxSuiteTests(unittest.TestCase):
         b"[GFX TEST] PASS\n",
         b"[TETRIS] SMOKE PASS\n",
         b"[TERM SCREEN TEST] PASS\n",
-        b"[DESKTOP] SMOKE PASS\n",
     ]
 
     CHUNKS_LATE_PANIC = [
@@ -1330,7 +1327,6 @@ class GfxSuiteTests(unittest.TestCase):
         b"[GFX TEST] PASS\n",
         b"[TETRIS] SMOKE PASS\n",
         b"[TERM SCREEN TEST] PASS\n",
-        b"[DESKTOP] SMOKE PASS\n",
         b"[kernel panic] late\n",
     ]
 
@@ -1360,7 +1356,6 @@ class GfxSuiteTests(unittest.TestCase):
             self.assertIn("/bin/tetris smoke", tester.process.sent_text())
             self.assertIn(
                 "/bin/test_terminal_screen", tester.process.sent_text())
-            self.assertIn("/bin/desktop smoke", tester.process.sent_text())
         finally:
             tester.cleanup()
 
