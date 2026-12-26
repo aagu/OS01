@@ -1125,7 +1125,10 @@ def _read_guest_file(guest: Guest, path: str) -> str:
     rc, out, _ = guest.run_cmd(f"/bin/cat {path}")
     if rc != 0:
         raise AssertionError(f"guest cat {path} failed rc={rc} out={out!r}")
-    return out
+    lines = out.replace("\r", "").splitlines()
+    while lines and (lines[0].startswith("[LDSO-") or lines[0] == "OS01_LDSO"):
+        lines.pop(0)
+    return "\n".join(lines)
 
 
 def _guest_sha256(guest: Guest, path: str) -> str:
