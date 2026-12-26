@@ -330,7 +330,7 @@ def _external_package(
                 f"external package {name!r} stage {stage_name!r} is not a locked output of {pkg_name!r}"
             )
         domain = output_meta.get("domain", "target")
-        if domain != "target":
+        if domain not in ("target", "noarch"):
             raise MissingOutputError(
                 f"external package {name!r} selected non-target output {pkg_name}:{stage_name} (domain {domain!r})"
             )
