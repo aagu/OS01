@@ -2983,6 +2983,521 @@ static void test_wm_layer_work_area(void)
     assert_false(fresh->passive);
 }
 
+static wm_req_create_layer_surface_v2_t make_v2_layer_req(uint32_t id, uint32_t w,
+                                                          uint32_t h, uint32_t layer,
+                                                          uint32_t anchor,
+                                                          const char *title)
+{
+    wm_req_create_layer_surface_v2_t r;
+    memset(&r, 0, sizeof(r));
+    r.base.surface_id = id;
+    r.base.width = w;
+    r.base.height = h;
+    r.base.layer = layer;
+    if (title) {
+        snprintf(r.base.title, sizeof(r.base.title), "%s", title);
+    }
+    r.anchor = anchor;
+    r.keyboard_interactivity = WM_KEYBOARD_NONE;
+    return r;
+}
+
+static wm_req_create_layer_surface_v2_t make_topbar_v2(uint32_t id)
+{
+    wm_req_create_layer_surface_v2_t r = make_v2_layer_req(
+        id, 800u, 32u, WM_LAYER_TOP,
+        WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+        "TopBar");
+    r.base.exclusive_zone = 32u;
+    r.zone_edge = WM_LAYER_ANCHOR_TOP;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    return r;
+}
+
+static wm_req_create_layer_surface_v2_t make_taskbar_v2(uint32_t id)
+{
+    wm_req_create_layer_surface_v2_t r = make_v2_layer_req(
+        id, 800u, 96u, WM_LAYER_TOP,
+        WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+        "TaskBar");
+    r.base.exclusive_zone = 96u;
+    r.zone_edge = WM_LAYER_ANCHOR_BOTTOM;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    return r;
+}
+
+static wm_req_create_layer_surface_v2_t make_content_v2(uint32_t id)
+{
+    wm_req_create_layer_surface_v2_t r = make_v2_layer_req(
+        id, 800u, 472u, WM_LAYER_NORMAL,
+        WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT |
+            WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_RIGHT,
+        "Content");
+    r.margin_top = 32u;
+    r.margin_bottom = 96u;
+    r.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    return r;
+}
+
+static void test_wm_layer_v2_geometry(void)
+{
+    TEST_SUITE("wm_scene v2 anchor/margin geometry and fixed size");
+    scene_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_scene_ops_t ops = {
+        .emit_configure = rec_configure,
+        .emit_key = rec_key,
+        .emit_pointer = rec_pointer,
+        .emit_focus = rec_focus,
+        .emit_grab_state = rec_grab,
+        .emit_close = rec_close,
+    };
+    wm_scene_t sc;
+    wm_scene_init(&sc, 800, 600, &ops, &rec);
+
+    wm_req_create_layer_surface_v2_t top_req = make_topbar_v2(1u);
+    wm_req_create_layer_surface_v2_t task_req = make_taskbar_v2(2u);
+    wm_req_create_layer_surface_v2_t content_req = make_content_v2(3u);
+    assert_eq(wm_scene_validate_layer_v2(&sc, &top_req), 0);
+    assert_eq(wm_scene_validate_layer_v2(&sc, &task_req), 0);
+    wm_window_t *top = wm_scene_create_layer_window_v2(&sc, 0u, &top_req);
+    wm_window_t *task = wm_scene_create_layer_window_v2(&sc, 1u, &task_req);
+    assert_not_null(top);
+    assert_not_null(task);
+    wm_scene_mark_mapped(&sc, top->handle);
+    wm_scene_mark_mapped(&sc, task->handle);
+
+    wm_window_t *content = wm_scene_create_layer_window_v2(&sc, 2u, &content_req);
+    assert_not_null(content);
+    wm_irect_t fr = wm_window_frame_rect(top);
+    assert_eq(fr.x, 0); assert_eq(fr.y, 0);
+    assert_eq(fr.w, 800); assert_eq(fr.h, 32);
+    fr = wm_window_frame_rect(task);
+    assert_eq(fr.x, 0); assert_eq(fr.y, 504);
+    assert_eq(fr.w, 800); assert_eq(fr.h, 96);
+    fr = wm_window_frame_rect(content);
+    assert_eq(fr.x, 0); assert_eq(fr.y, 32);
+    assert_eq(fr.w, 800); assert_eq(fr.h, 472);
+
+    /* Unanchored OVERLAY is centered with floor division. */
+    wm_req_create_layer_surface_v2_t ov_req =
+        make_v2_layer_req(4u, 121u, 81u, WM_LAYER_OVERLAY, 0u, "Ov");
+    assert_eq(wm_scene_validate_layer_v2(&sc, &ov_req), 0);
+    wm_window_t *ov = wm_scene_create_layer_window_v2(&sc, 3u, &ov_req);
+    assert_not_null(ov);
+    assert_eq(ov->frame_x, (800 - 121) / 2);
+    assert_eq(ov->frame_y, (600 - 81) / 2);
+
+    /* Single-edge anchors offset from their edge by margin. */
+    wm_req_create_layer_surface_v2_t ov2_req =
+        make_v2_layer_req(5u, 100u, 50u, WM_LAYER_OVERLAY,
+                          WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT, "Ov2");
+    ov2_req.margin_top = 10u;
+    ov2_req.margin_left = 20u;
+    assert_eq(wm_scene_validate_layer_v2(&sc, &ov2_req), 0);
+    wm_window_t *ov2 = wm_scene_create_layer_window_v2(&sc, 4u, &ov2_req);
+    assert_not_null(ov2);
+    assert_eq(ov2->frame_x, 20);
+    assert_eq(ov2->frame_y, 10);
+
+    wm_req_create_layer_surface_v2_t ov3_req =
+        make_v2_layer_req(6u, 100u, 50u, WM_LAYER_OVERLAY,
+                          WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_RIGHT, "Ov3");
+    ov3_req.margin_bottom = 7u;
+    ov3_req.margin_right = 9u;
+    assert_eq(wm_scene_validate_layer_v2(&sc, &ov3_req), 0);
+    wm_window_t *ov3 = wm_scene_create_layer_window_v2(&sc, 5u, &ov3_req);
+    assert_not_null(ov3);
+    assert_eq(ov3->frame_x, 800 - 100 - 9);
+    assert_eq(ov3->frame_y, 600 - 50 - 7);
+
+    /* Partially anchored NORMAL: anchored axis stays at the edge, the other
+     * uses work-area cascade and is clamped inside the screen. */
+    wm_req_create_layer_surface_v2_t part_req =
+        make_v2_layer_req(7u, 200u, 100u, WM_LAYER_NORMAL, WM_LAYER_ANCHOR_LEFT, "Part");
+    part_req.margin_left = 15u;
+    assert_eq(wm_scene_validate_layer_v2(&sc, &part_req), 0);
+    wm_window_t *part = wm_scene_create_layer_window_v2(&sc, 6u, &part_req);
+    assert_not_null(part);
+    assert_eq(part->frame_x, 15);
+    assert_true(part->frame_y >= 32 && part->frame_y <= 600 - 96 - WM_SSD_TITLE_H);
+
+    /* Invalid static requests (out of screen / double-anchor mismatch) are
+     * rejected by scene validation without mutating the scene. */
+    uint32_t before_damage = (uint32_t)sc.damage_count;
+    uint32_t before_cascade = sc.cascade_idx;
+    wm_win_handle_t before_focus = sc.focused_win;
+    wm_win_handle_t before_hover = sc.hovered_win;
+    wm_req_create_layer_surface_v2_t bad = content_req;
+    bad.base.surface_id = 8u;
+    bad.base.width = 801u;
+    assert_eq(wm_scene_validate_layer_v2(&sc, &bad), -1);
+    assert_null(wm_scene_create_layer_window_v2(&sc, 7u, &bad));
+    bad = make_v2_layer_req(9u, 800u, 601u, WM_LAYER_TOP,
+                            WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+                            "Bad");
+    assert_eq(wm_scene_validate_layer_v2(&sc, &bad), -1);
+    assert_eq((uint32_t)sc.damage_count, before_damage);
+    assert_eq(sc.cascade_idx, before_cascade);
+    assert_eq(sc.focused_win, before_focus);
+    assert_eq(sc.hovered_win, before_hover);
+
+    /* v2 surfaces are fixed-size: commit size changes are ignored. */
+    wm_scene_apply_commit_size(&sc, content->handle, 900u, 500u);
+    assert_eq(content->content_w, 800u);
+    assert_eq(content->content_h, 472u);
+    wm_scene_apply_commit_size(&sc, top->handle, 100u, 20u);
+    assert_eq(top->content_w, 800u);
+    assert_eq(top->content_h, 32u);
+}
+
+static void test_wm_layer_v2_work_area(void)
+{
+    TEST_SUITE("wm_scene v2 multi-edge work area and reservation precheck");
+    scene_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_scene_ops_t ops = {
+        .emit_configure = rec_configure,
+        .emit_key = rec_key,
+        .emit_pointer = rec_pointer,
+        .emit_focus = rec_focus,
+        .emit_grab_state = rec_grab,
+        .emit_close = rec_close,
+    };
+    wm_scene_t sc;
+    wm_scene_init(&sc, 800, 600, &ops, &rec);
+
+    wm_req_create_layer_surface_v2_t top_req = make_topbar_v2(1u);
+    wm_req_create_layer_surface_v2_t task_req = make_taskbar_v2(2u);
+    wm_window_t *top = wm_scene_create_layer_window_v2(&sc, 0u, &top_req);
+    wm_window_t *task = wm_scene_create_layer_window_v2(&sc, 1u, &task_req);
+    assert_not_null(top);
+    assert_not_null(task);
+    wm_irect_t wa = wm_scene_work_area(&sc);
+    assert_eq(wa.x, 0); assert_eq(wa.y, 0);
+    assert_eq(wa.w, 800); assert_eq(wa.h, 600);
+    assert_eq(sc.work_top, 0u);
+    assert_eq(sc.work_bottom, 0u);
+
+    /* Same-edge conflict is rejected and mutates nothing. */
+    wm_req_create_layer_surface_v2_t dup = make_topbar_v2(3u);
+    uint32_t before_damage = (uint32_t)sc.damage_count;
+    uint32_t before_cascade = sc.cascade_idx;
+    assert_eq(wm_scene_validate_layer_v2(&sc, &dup), -1);
+    assert_null(wm_scene_create_layer_window_v2(&sc, 2u, &dup));
+    assert_eq((uint32_t)sc.damage_count, before_damage);
+    assert_eq(sc.cascade_idx, before_cascade);
+
+    wm_window_t *normal = wm_scene_create_window(&sc, 3u, 1u, 300u, 200u,
+                                                 WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                                 "Normal");
+    assert_not_null(normal);
+    normal->frame_x = 40;
+    normal->frame_y = 10;
+    wm_scene_mark_mapped(&sc, normal->handle);
+    wm_scene_handle_pointer(&sc, 50, 20, 1u, 1u, 0);
+    assert_eq(sc.interact_mode, WM_INTERACT_MOVE);
+
+    wm_scene_clear_damage(&sc);
+    wm_scene_mark_mapped(&sc, top->handle);
+    assert_eq(sc.work_top, 32u);
+    assert_eq(sc.work_bottom, 0u);
+    wa = wm_scene_work_area(&sc);
+    assert_eq(wa.x, 0); assert_eq(wa.y, 32);
+    assert_eq(wa.w, 800); assert_eq(wa.h, 568);
+    assert_eq(normal->frame_y, 32);
+    assert_eq(sc.interact_mode, WM_INTERACT_NONE);
+    assert_true(sc.damage_count > 0u);
+
+    wm_scene_mark_mapped(&sc, task->handle);
+    assert_eq(sc.work_bottom, 96u);
+    wa = wm_scene_work_area(&sc);
+    assert_eq(wa.x, 0); assert_eq(wa.y, 32);
+    assert_eq(wa.w, 800); assert_eq(wa.h, 472);
+
+    /* Visible frame and hit test clip NORMAL to the work area. */
+    wm_req_create_layer_surface_v2_t content_req = make_content_v2(4u);
+    wm_window_t *content = wm_scene_create_layer_window_v2(&sc, 4u, &content_req);
+    assert_not_null(content);
+    wm_scene_mark_mapped(&sc, content->handle);
+    wm_irect_t vf = wm_scene_visible_frame(&sc, content);
+    assert_eq(vf.x, 0); assert_eq(vf.y, 32);
+    assert_eq(vf.w, 800); assert_eq(vf.h, 472);
+    wm_win_handle_t hit = 0;
+    assert_eq(wm_scene_hit_test(&sc, 10, 10, &hit), WM_HIT_CLIENT);
+    assert_eq(hit, top->handle);
+    assert_eq(wm_scene_hit_test(&sc, 10, 550, &hit), WM_HIT_CLIENT);
+    assert_eq(hit, task->handle);
+    assert_eq(wm_scene_hit_test(&sc, 10, 40, &hit), WM_HIT_CLIENT);
+    assert_eq(hit, content->handle);
+
+    /* Extra left/right reservation clips fixed content without moving it;
+     * removing the reservation restores the visible range. */
+    wm_req_create_layer_surface_v2_t left_req =
+        make_v2_layer_req(5u, 120u, 600u, WM_LAYER_TOP,
+                          WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM,
+                          "LeftDock");
+    left_req.base.exclusive_zone = 120u;
+    left_req.zone_edge = WM_LAYER_ANCHOR_LEFT;
+    assert_eq(wm_scene_validate_layer_v2(&sc, &left_req), 0);
+    wm_window_t *left = wm_scene_create_layer_window_v2(&sc, 5u, &left_req);
+    assert_not_null(left);
+    wm_scene_mark_mapped(&sc, left->handle);
+    assert_eq(sc.work_left, 120u);
+    wa = wm_scene_work_area(&sc);
+    assert_eq(wa.x, 120); assert_eq(wa.y, 32);
+    assert_eq(wa.w, 680); assert_eq(wa.h, 472);
+    assert_eq(content->frame_x, 0);
+    vf = wm_scene_visible_frame(&sc, content);
+    assert_eq(vf.x, 120); assert_eq(vf.y, 32);
+    assert_eq(vf.w, 680); assert_eq(vf.h, 472);
+    wm_scene_destroy_window(&sc, left->handle);
+    assert_eq(sc.work_left, 0u);
+    vf = wm_scene_visible_frame(&sc, content);
+    assert_eq(vf.x, 0); assert_eq(vf.w, 800);
+    wm_scene_destroy_window(&sc, content->handle);
+
+    /* Drag/resize use the work-area bounds. */
+    wm_scene_handle_pointer(&sc, normal->frame_x + 10, normal->frame_y + 10, 1u, 1u, 0);
+    assert_eq(sc.interact_mode, WM_INTERACT_MOVE);
+    wm_scene_handle_pointer(&sc, normal->frame_x + 10, 0, 1u, 0, 0);
+    assert_true(normal->frame_y >= 32);
+    wm_scene_handle_pointer(&sc, 0, 0, 0u, 1u, 0);
+    wm_irect_t rgr = wm_window_resize_grip_rect(normal);
+    wm_scene_handle_pointer(&sc, rgr.x + 4, rgr.y + 4, 1u, 1u, 0);
+    wm_scene_handle_pointer(&sc, rgr.x + 2000, rgr.y + 2000, 1u, 0, 0);
+    assert_true(rec.last_cfg.height <= 472u);
+    wm_scene_handle_pointer(&sc, 0, 0, 0u, 1u, 0);
+
+    /* Destroying mapped reservation restores the extended work area. */
+    wm_scene_destroy_window(&sc, top->handle);
+    assert_eq(sc.work_top, 0u);
+    assert_eq(sc.work_bottom, 96u);
+    wm_scene_destroy_window(&sc, task->handle);
+    assert_eq(sc.work_bottom, 0u);
+    wa = wm_scene_work_area(&sc);
+    assert_eq(wa.y, 0); assert_eq(wa.h, 600);
+
+    /* Combined height boundary: 32 + 96 = 128; H=217 -> 89 reject, H=218 -> 90 accept. */
+    wm_scene_t sc_min;
+    wm_scene_init(&sc_min, 800, 217, &ops, &rec);
+    wm_req_create_layer_surface_v2_t min_top = make_topbar_v2(1u);
+    wm_req_create_layer_surface_v2_t min_bot = make_taskbar_v2(2u);
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_min, 0u, &min_top));
+    assert_eq(wm_scene_validate_layer_v2(&sc_min, &min_bot), -1);
+    assert_null(wm_scene_create_layer_window_v2(&sc_min, 1u, &min_bot));
+    wm_scene_init(&sc_min, 800, 218, &ops, &rec);
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_min, 0u, &min_top));
+    assert_eq(wm_scene_validate_layer_v2(&sc_min, &min_bot), 0);
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_min, 1u, &min_bot));
+
+    /* Combined width boundary: left 32 + right 127 = 159; W=258 -> 99 reject, W=259 -> 100 accept. */
+    wm_scene_t sc_w;
+    wm_scene_init(&sc_w, 258, 600, &ops, &rec);
+    wm_req_create_layer_surface_v2_t l_req =
+        make_v2_layer_req(1u, 32u, 600u, WM_LAYER_TOP,
+                          WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM,
+                          "L");
+    l_req.base.exclusive_zone = 32u;
+    l_req.zone_edge = WM_LAYER_ANCHOR_LEFT;
+    wm_req_create_layer_surface_v2_t r_req =
+        make_v2_layer_req(2u, 127u, 600u, WM_LAYER_TOP,
+                          WM_LAYER_ANCHOR_RIGHT | WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM,
+                          "R");
+    r_req.base.exclusive_zone = 127u;
+    r_req.zone_edge = WM_LAYER_ANCHOR_RIGHT;
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_w, 0u, &l_req));
+    assert_eq(wm_scene_validate_layer_v2(&sc_w, &r_req), -1);
+    assert_null(wm_scene_create_layer_window_v2(&sc_w, 1u, &r_req));
+    wm_scene_init(&sc_w, 259, 600, &ops, &rec);
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_w, 0u, &l_req));
+    assert_eq(wm_scene_validate_layer_v2(&sc_w, &r_req), 0);
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_w, 1u, &r_req));
+
+    /* Legacy positive TOP shares the top edge with v2 reservations. */
+    wm_scene_t sc_legacy;
+    wm_scene_init(&sc_legacy, 800, 600, &ops, &rec);
+    wm_req_create_layer_surface_t v1_top = {
+        .surface_id = 1u, .width = 800u, .height = 32u, .flags = 0u,
+        .layer = WM_LAYER_TOP, .exclusive_zone = 32u, .title = "LegacyTop",
+    };
+    wm_window_t *lt = wm_scene_create_layer_window(&sc_legacy, 0u, &v1_top);
+    assert_not_null(lt);
+    assert_eq(wm_scene_validate_layer_v2(&sc_legacy, &task_req), 0);
+    wm_window_t *vb = wm_scene_create_layer_window_v2(&sc_legacy, 1u, &task_req);
+    assert_not_null(vb);
+    assert_eq(wm_scene_validate_layer_v2(&sc_legacy, &top_req), -1);
+    assert_null(wm_scene_create_layer_window_v2(&sc_legacy, 2u, &top_req));
+    wm_scene_mark_mapped(&sc_legacy, lt->handle);
+    wm_scene_mark_mapped(&sc_legacy, vb->handle);
+    assert_eq(sc_legacy.work_top, 32u);
+    assert_eq(sc_legacy.work_bottom, 96u);
+
+    /* Unmapped reservation occupies the edge slot; destroy releases it. */
+    v1_top.surface_id = 3u;
+    wm_scene_t sc_unmapped;
+    wm_scene_init(&sc_unmapped, 800, 600, &ops, &rec);
+    wm_window_t *u1 = wm_scene_create_layer_window_v2(&sc_unmapped, 0u, &top_req);
+    assert_not_null(u1);
+    assert_eq(wm_scene_validate_layer_v2(&sc_unmapped, &dup), -1);
+    assert_eq(sc_unmapped.work_top, 0u);
+    wm_scene_destroy_window(&sc_unmapped, u1->handle);
+    assert_eq(wm_scene_validate_layer_v2(&sc_unmapped, &dup), 0);
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_unmapped, 1u, &dup));
+
+    /* Reverse order: v2 bottom first then legacy top still succeeds. */
+    wm_scene_t sc_rev;
+    wm_scene_init(&sc_rev, 800, 600, &ops, &rec);
+    assert_not_null(wm_scene_create_layer_window_v2(&sc_rev, 0u, &task_req));
+    v1_top.exclusive_zone = 32u;
+    v1_top.height = 32u;
+    assert_not_null(wm_scene_create_layer_window(&sc_rev, 1u, &v1_top));
+    v1_top.surface_id = 4u;
+    assert_null(wm_scene_create_layer_window(&sc_rev, 2u, &v1_top));
+}
+
+static void test_wm_layer_v2_focus_keyboard(void)
+{
+    TEST_SUITE("wm_scene v2 keyboard interactivity and focus fallback");
+    scene_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    wm_scene_ops_t ops = {
+        .emit_configure = rec_configure,
+        .emit_key = rec_key,
+        .emit_pointer = rec_pointer,
+        .emit_focus = rec_focus,
+        .emit_grab_state = rec_grab,
+        .emit_close = rec_close,
+    };
+    wm_scene_t sc;
+    wm_scene_init(&sc, 800, 600, &ops, &rec);
+
+    /* keyboard=none TOP: pointer works, no focus, no grab. */
+    wm_req_create_layer_surface_v2_t none_req =
+        make_v2_layer_req(1u, 800u, 32u, WM_LAYER_TOP,
+                          WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT,
+                          "NoKb");
+    assert_eq(wm_scene_validate_layer_v2(&sc, &none_req), 0);
+    wm_window_t *none_bar = wm_scene_create_layer_window_v2(&sc, 0u, &none_req);
+    assert_not_null(none_bar);
+    wm_scene_mark_mapped(&sc, none_bar->handle);
+    assert_eq(sc.focused_win, 0u);
+    assert_eq(wm_scene_request_grab(&sc, none_bar->handle, WM_GRAB_KEYBOARD, 0), -1);
+    rec.pointer_calls = 0;
+    wm_scene_handle_pointer(&sc, 50, 10, 1u, 1u, 0);
+    assert_true(rec.pointer_calls > 0);
+    assert_eq(sc.focused_win, 0u);
+    wm_scene_handle_pointer(&sc, 50, 10, 0u, 1u, 0);
+    wm_scene_destroy_window(&sc, none_bar->handle);
+
+    /* on_demand TOP: focuses when unfocused, does not steal NORMAL focus,
+     * click focuses and allows grab. */
+    wm_scene_t sc2;
+    wm_scene_init(&sc2, 800, 600, &ops, &rec);
+    wm_req_create_layer_surface_v2_t od1 = make_topbar_v2(1u);
+    wm_window_t *bar1 = wm_scene_create_layer_window_v2(&sc2, 0u, &od1);
+    assert_not_null(bar1);
+    wm_scene_mark_mapped(&sc2, bar1->handle);
+    assert_eq(sc2.focused_win, bar1->handle);
+
+    wm_window_t *normal = wm_scene_create_window(&sc2, 1u, 1u, 200u, 150u,
+                                                 WM_SURFACE_FLAG_DECORATED, "Norm");
+    assert_not_null(normal);
+    wm_scene_mark_mapped(&sc2, normal->handle);
+    assert_eq(sc2.focused_win, normal->handle);
+
+    wm_req_create_layer_surface_v2_t od2 = make_topbar_v2(2u);
+    od2.base.exclusive_zone = 0u;
+    od2.zone_edge = 0u;
+    wm_window_t *bar2 = wm_scene_create_layer_window_v2(&sc2, 2u, &od2);
+    assert_not_null(bar2);
+    wm_scene_mark_mapped(&sc2, bar2->handle);
+    assert_eq(sc2.focused_win, normal->handle);
+
+    rec.pointer_calls = 0;
+    wm_scene_handle_pointer(&sc2, 100, 10, 1u, 1u, 0);
+    assert_eq(sc2.focused_win, bar2->handle);
+    assert_true(rec.pointer_calls > 0);
+    assert_eq(wm_scene_request_grab(&sc2, bar2->handle,
+                                    WM_GRAB_POINTER | WM_GRAB_KEYBOARD, 0), 0);
+    assert_eq(rec.last_grab.active, 1u);
+    assert_eq(wm_scene_request_grab(&sc2, bar2->handle, 0u, 0), 0);
+    wm_scene_handle_pointer(&sc2, 100, 10, 0u, 1u, 0);
+    wm_scene_destroy_window(&sc2, bar1->handle);
+    wm_scene_destroy_window(&sc2, bar2->handle);
+    wm_scene_destroy_window(&sc2, normal->handle);
+
+    /* exclusive TOP takes focus on first map, then can lose focus on click. */
+    wm_scene_t sc3;
+    wm_scene_init(&sc3, 800, 600, &ops, &rec);
+    wm_window_t *norm3 = wm_scene_create_window(&sc3, 0u, 1u, 300u, 200u,
+                                                WM_SURFACE_FLAG_DECORATED, "Norm3");
+    assert_not_null(norm3);
+    wm_scene_mark_mapped(&sc3, norm3->handle);
+    assert_eq(sc3.focused_win, norm3->handle);
+    wm_req_create_layer_surface_v2_t ex = make_topbar_v2(1u);
+    ex.keyboard_interactivity = WM_KEYBOARD_EXCLUSIVE;
+    wm_window_t *ex_bar = wm_scene_create_layer_window_v2(&sc3, 1u, &ex);
+    assert_not_null(ex_bar);
+    wm_scene_mark_mapped(&sc3, ex_bar->handle);
+    assert_eq(sc3.focused_win, ex_bar->handle);
+    wm_scene_handle_pointer(&sc3, 50, 100, 1u, 1u, 0);
+    assert_eq(sc3.focused_win, norm3->handle);
+    wm_scene_handle_pointer(&sc3, 50, 100, 0u, 1u, 0);
+
+    /* Destroy focus fallback order: NORMAL/OVERLAY -> interactive TOP ->
+     * legacy active BACKGROUND -> 0. Passive background is excluded. */
+    wm_scene_t sc4;
+    wm_scene_init(&sc4, 800, 600, &ops, &rec);
+    wm_req_create_layer_surface_t wp_req = {
+        .surface_id = 10u, .width = 800u, .height = 600u, .flags = 0u,
+        .layer = WM_LAYER_BACKGROUND, .exclusive_zone = 0u, .title = "WP",
+    };
+    wm_window_t *wp = wm_scene_create_layer_window(&sc4, 0u, &wp_req);
+    assert_not_null(wp);
+    wm_scene_mark_mapped(&sc4, wp->handle);
+    wm_window_t *desktop = wm_scene_create_window(&sc4, 1u, 1u, 800u, 600u,
+                                                  WM_SURFACE_FLAG_BACKGROUND, "Desk");
+    assert_not_null(desktop);
+    wm_window_t *normal4 = wm_scene_create_window(&sc4, 2u, 1u, 200u, 150u,
+                                                  WM_SURFACE_FLAG_DECORATED, "Norm4");
+    assert_not_null(normal4);
+    wm_req_create_layer_surface_v2_t od4 = make_topbar_v2(4u);
+    wm_window_t *top4 = wm_scene_create_layer_window_v2(&sc4, 3u, &od4);
+    assert_not_null(top4);
+    wm_scene_mark_mapped(&sc4, desktop->handle);
+    assert_eq(sc4.focused_win, desktop->handle);
+    wm_scene_mark_mapped(&sc4, normal4->handle);
+    assert_eq(sc4.focused_win, normal4->handle);
+    wm_scene_mark_mapped(&sc4, top4->handle);
+    assert_eq(sc4.focused_win, normal4->handle);
+
+    wm_scene_destroy_window(&sc4, normal4->handle);
+    assert_eq(sc4.focused_win, top4->handle);
+    wm_scene_destroy_window(&sc4, top4->handle);
+    assert_eq(sc4.focused_win, desktop->handle);
+    wm_scene_destroy_window(&sc4, desktop->handle);
+    assert_eq(sc4.focused_win, 0u);
+
+    /* Clicking empty space selects topmost interactive TOP, else clears. */
+    wm_scene_handle_pointer(&sc4, 400, 300, 1u, 1u, 0);
+    assert_eq(sc4.focused_win, 0u);
+    wm_req_create_layer_surface_v2_t od5 = make_topbar_v2(5u);
+    wm_window_t *top5 = wm_scene_create_layer_window_v2(&sc4, 4u, &od5);
+    assert_not_null(top5);
+    wm_scene_mark_mapped(&sc4, top5->handle);
+    wm_scene_set_focus(&sc4, 0);
+    assert_eq(sc4.focused_win, 0u);
+    wm_scene_handle_pointer(&sc4, 400, 300, 0u, 1u, 0);
+    wm_scene_handle_pointer(&sc4, 400, 300, 1u, 1u, 0);
+    assert_eq(sc4.focused_win, top5->handle);
+    wm_scene_handle_pointer(&sc4, 400, 300, 0u, 1u, 0);
+    wm_scene_destroy_window(&sc4, top5->handle);
+    assert_eq(sc4.focused_win, 0u);
+    wm_scene_handle_pointer(&sc4, 400, 300, 1u, 1u, 0);
+    assert_eq(sc4.focused_win, 0u);
+}
+
 static int connect_raw_unix(const char *path)
 {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -4156,6 +4671,9 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_wire, NULL, test_wm_layer_v2_wire,
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_validate, NULL, test_wm_layer_v2_validate, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_order_and_focus, NULL, test_wm_layer_order_and_focus, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_work_area, NULL, test_wm_layer_work_area, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_geometry, NULL, test_wm_layer_v2_geometry, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_work_area, NULL, test_wm_layer_v2_work_area, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_v2_focus_keyboard, NULL, test_wm_layer_v2_focus_keyboard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_render, NULL, test_wm_layer_render, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_layer_server_unix, NULL, test_wm_layer_server_unix, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_encode_decode_roundtrip_and_splitting, NULL, test_encode_decode_roundtrip_and_splitting, NULL);

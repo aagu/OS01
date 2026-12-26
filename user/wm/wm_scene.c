@@ -53,13 +53,25 @@ static int window_stack_group(const wm_window_t *w)
     return 2;
 }
 
+static bool window_is_interactive_top(const wm_window_t *w)
+{
+    if (!w || !w->in_use || !w->mapped || w->passive) {
+        return false;
+    }
+    return w->layer == WM_LAYER_TOP &&
+           w->keyboard_interactivity != WM_KEYBOARD_NONE;
+}
+
 static bool window_is_focusable(const wm_window_t *w)
 {
     if (!w || !w->in_use || !w->mapped) {
         return false;
     }
-    if (w->passive || w->layer == WM_LAYER_TOP) {
+    if (w->passive) {
         return false;
+    }
+    if (w->layer == WM_LAYER_TOP) {
+        return w->keyboard_interactivity != WM_KEYBOARD_NONE;
     }
     return true;
 }
@@ -69,54 +81,156 @@ static bool window_can_grab(const wm_window_t *w)
     if (!w || !w->in_use) {
         return false;
     }
-    return !w->passive && w->layer != WM_LAYER_TOP;
+    if (w->passive) {
+        return false;
+    }
+    if (w->layer == WM_LAYER_TOP) {
+        return w->keyboard_interactivity != WM_KEYBOARD_NONE;
+    }
+    return true;
 }
 
-static bool scene_has_positive_zone(const wm_scene_t *scene)
+typedef struct scene_insets {
+    uint32_t left;
+    uint32_t top;
+    uint32_t right;
+    uint32_t bottom;
+} scene_insets_t;
+
+static uint32_t window_zone_edge(const wm_window_t *w)
+{
+    if (!w || w->exclusive_zone == 0u) {
+        return 0u;
+    }
+    if (w->zone_edge != 0u) {
+        return w->zone_edge;
+    }
+    if (w->layer == WM_LAYER_TOP) {
+        return WM_LAYER_ANCHOR_TOP;
+    }
+    return 0u;
+}
+
+static void scene_insets_add(scene_insets_t *ins, uint32_t edge, uint32_t zone)
+{
+    switch (edge) {
+    case WM_LAYER_ANCHOR_LEFT:
+        if (zone > ins->left) ins->left = zone;
+        break;
+    case WM_LAYER_ANCHOR_TOP:
+        if (zone > ins->top) ins->top = zone;
+        break;
+    case WM_LAYER_ANCHOR_RIGHT:
+        if (zone > ins->right) ins->right = zone;
+        break;
+    case WM_LAYER_ANCHOR_BOTTOM:
+        if (zone > ins->bottom) ins->bottom = zone;
+        break;
+    default:
+        break;
+    }
+}
+
+static void scene_collect_insets(const wm_scene_t *scene, bool mapped_only,
+                                 scene_insets_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
+        const wm_window_t *w = &scene->windows[i];
+        if (!w->in_use || w->exclusive_zone == 0u) {
+            continue;
+        }
+        if (mapped_only && !w->mapped) {
+            continue;
+        }
+        scene_insets_add(out, window_zone_edge(w), w->exclusive_zone);
+    }
+}
+
+static bool scene_zone_edge_in_use(const wm_scene_t *scene, uint32_t edge)
 {
     for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
-        if (scene->windows[i].in_use && scene->windows[i].exclusive_zone > 0u) {
+        const wm_window_t *w = &scene->windows[i];
+        if (w->in_use && w->exclusive_zone > 0u &&
+            window_zone_edge(w) == edge) {
             return true;
         }
     }
     return false;
 }
 
-static uint32_t scene_compute_work_top(const wm_scene_t *scene)
+static int scene_insets_fit(const scene_insets_t *ins, uint32_t screen_w,
+                            uint32_t screen_h)
 {
-    uint32_t top = 0u;
-    for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
-        const wm_window_t *w = &scene->windows[i];
-        if (w->in_use && w->mapped && w->exclusive_zone > 0u) {
-            top = w->exclusive_zone;
-            break;
-        }
+    uint64_t horiz = (uint64_t)ins->left + (uint64_t)ins->right;
+    uint64_t vert = (uint64_t)ins->top + (uint64_t)ins->bottom;
+    if (horiz > (uint64_t)screen_w || vert > (uint64_t)screen_h) {
+        return -1;
     }
-    return top;
+    if ((uint64_t)screen_w - horiz < (uint64_t)WM_MIN_WORK_AREA_W) {
+        return -1;
+    }
+    if ((uint64_t)screen_h - vert < (uint64_t)WM_MIN_WORK_AREA_H) {
+        return -1;
+    }
+    return 0;
+}
+
+wm_irect_t wm_scene_work_area(const wm_scene_t *scene)
+{
+    if (!scene) {
+        return (wm_irect_t){0, 0, 0, 0};
+    }
+    int64_t w = (int64_t)scene->screen_w - (int64_t)scene->work_left -
+                (int64_t)scene->work_right;
+    int64_t h = (int64_t)scene->screen_h - (int64_t)scene->work_top -
+                (int64_t)scene->work_bottom;
+    if (w < 0) w = 0;
+    if (h < 0) h = 0;
+    return (wm_irect_t){
+        .x = (int32_t)scene->work_left,
+        .y = (int32_t)scene->work_top,
+        .w = (int32_t)w,
+        .h = (int32_t)h,
+    };
+}
+
+static void scene_clamp_normal(wm_scene_t *scene, wm_window_t *w)
+{
+    wm_irect_t wa = wm_scene_work_area(scene);
+    bool x_anchored = (w->anchor & (WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT)) != 0u;
+    bool y_anchored = (w->anchor & (WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM)) != 0u;
+    if (!x_anchored) {
+        int32_t max_x = wa.x + wa.w - WM_TITLE_KEEP_VISIBLE;
+        if (max_x < wa.x) max_x = wa.x;
+        w->frame_x = clamp_i32(w->frame_x, wa.x, max_x);
+    }
+    if (!y_anchored) {
+        int32_t max_y = wa.y + wa.h - WM_SSD_TITLE_H;
+        if (max_y < wa.y) max_y = wa.y;
+        w->frame_y = clamp_i32(w->frame_y, wa.y, max_y);
+    }
 }
 
 static void sync_hover(wm_scene_t *scene, int32_t px, int32_t py, uint8_t buttons);
 
 static void scene_update_work_area(wm_scene_t *scene)
 {
-    uint32_t new_top = scene_compute_work_top(scene);
-    if (new_top == scene->work_top) {
+    scene_insets_t ins;
+    scene_collect_insets(scene, true, &ins);
+    if (ins.left == scene->work_left && ins.top == scene->work_top &&
+        ins.right == scene->work_right && ins.bottom == scene->work_bottom) {
         return;
     }
-    scene->work_top = new_top;
-
-    int32_t work_y = (int32_t)scene->work_top;
-    int32_t max_y = scene->screen_h > WM_SSD_TITLE_H
-                        ? scene->screen_h - WM_SSD_TITLE_H
-                        : work_y;
-    if (max_y < work_y) {
-        max_y = work_y;
-    }
+    scene->work_left = ins.left;
+    scene->work_top = ins.top;
+    scene->work_right = ins.right;
+    scene->work_bottom = ins.bottom;
 
     for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
         wm_window_t *w = &scene->windows[i];
         if (w->in_use && w->layer == WM_LAYER_NORMAL) {
-            w->frame_y = clamp_i32(w->frame_y, work_y, max_y);
+            scene_clamp_normal(scene, w);
         }
     }
 
@@ -329,11 +443,11 @@ wm_irect_t wm_scene_visible_frame(const wm_scene_t *scene, const wm_window_t *wi
     }
     wm_irect_t fr = wm_window_frame_rect(win);
     wm_irect_t bounds = {
-        .x = 0,
-        .y = (win->layer == WM_LAYER_NORMAL) ? (int32_t)scene->work_top : 0,
-        .w = scene->screen_w,
-        .h = scene->screen_h - ((win->layer == WM_LAYER_NORMAL) ? (int32_t)scene->work_top : 0),
+        .x = 0, .y = 0, .w = scene->screen_w, .h = scene->screen_h,
     };
+    if (win->layer == WM_LAYER_NORMAL) {
+        bounds = wm_scene_work_area(scene);
+    }
     wm_irect_t out;
     if (!wm_irect_intersect(fr, bounds, &out)) {
         return (wm_irect_t){0, 0, 0, 0};
@@ -345,7 +459,12 @@ static wm_window_t *alloc_window_slot(wm_scene_t *scene, uint32_t client_idx,
                                       uint32_t surface_id, uint32_t width,
                                       uint32_t height, uint32_t flags,
                                       uint32_t layer, uint32_t exclusive_zone,
-                                      bool passive, const char *title)
+                                      bool passive, const char *title,
+                                      uint32_t anchor, uint32_t margin_top,
+                                      uint32_t margin_left, uint32_t margin_bottom,
+                                      uint32_t margin_right, uint32_t zone_edge,
+                                      uint32_t keyboard_interactivity,
+                                      bool fixed_size)
 {
     uint32_t slot = WM_MAX_WINDOWS;
     for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
@@ -368,32 +487,84 @@ static wm_window_t *alloc_window_slot(wm_scene_t *scene, uint32_t client_idx,
     w->flags = flags;
     w->layer = layer;
     w->exclusive_zone = exclusive_zone;
+    w->anchor = anchor;
+    w->margin_top = margin_top;
+    w->margin_left = margin_left;
+    w->margin_bottom = margin_bottom;
+    w->margin_right = margin_right;
+    w->zone_edge = zone_edge;
+    w->keyboard_interactivity = keyboard_interactivity;
     w->passive = passive;
+    w->fixed_size = fixed_size;
     w->content_w = width;
     w->content_h = height;
 
-    if (layer == WM_LAYER_BACKGROUND || layer == WM_LAYER_TOP) {
+    if (fixed_size) {
+        /* v2 anchored placement uses screen coordinates; unanchored axes
+         * fall back to the layer's classic placement inside the work area. */
+        wm_irect_t wa = wm_scene_work_area(scene);
+        bool ax = (anchor & (WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT)) != 0u;
+        bool ay = (anchor & (WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_BOTTOM)) != 0u;
+        int32_t x = 0;
+        int32_t y = 0;
+        if (layer != WM_LAYER_BACKGROUND) {
+            if (ax) {
+                if ((anchor & WM_LAYER_ANCHOR_LEFT) != 0u) {
+                    x = (int32_t)margin_left;
+                } else {
+                    x = scene->screen_w - (int32_t)width - (int32_t)margin_right;
+                }
+            } else if (layer == WM_LAYER_OVERLAY) {
+                x = (scene->screen_w - (int32_t)width) / 2;
+            } else if (layer == WM_LAYER_NORMAL) {
+                int32_t max_x = wa.x + wa.w - WM_TITLE_KEEP_VISIBLE;
+                if (max_x < wa.x) max_x = wa.x;
+                int32_t raw_x = wa.x + 40 +
+                                (int32_t)((scene->cascade_idx % 8u) * 28u);
+                x = clamp_i32(raw_x, wa.x, max_x);
+            } else {
+                x = 0;
+            }
+            if (ay) {
+                if ((anchor & WM_LAYER_ANCHOR_TOP) != 0u) {
+                    y = (int32_t)margin_top;
+                } else {
+                    y = scene->screen_h - (int32_t)height - (int32_t)margin_bottom;
+                }
+            } else if (layer == WM_LAYER_OVERLAY) {
+                y = (scene->screen_h - (int32_t)height) / 2;
+            } else if (layer == WM_LAYER_NORMAL) {
+                int32_t max_y = wa.y + wa.h - WM_SSD_TITLE_H;
+                if (max_y < wa.y) max_y = wa.y;
+                int32_t raw_y = wa.y + 40 +
+                                (int32_t)((scene->cascade_idx % 8u) * 24u);
+                y = clamp_i32(raw_y, wa.y, max_y);
+            } else {
+                y = 0;
+            }
+            if (layer == WM_LAYER_NORMAL && (!ax || !ay)) {
+                scene->cascade_idx++;
+            }
+        }
+        w->frame_x = x;
+        w->frame_y = y;
+    } else if (layer == WM_LAYER_BACKGROUND || layer == WM_LAYER_TOP) {
         w->frame_x = 0;
         w->frame_y = 0;
     } else if (layer == WM_LAYER_OVERLAY) {
         w->frame_x = (scene->screen_w - (int32_t)width) / 2;
         w->frame_y = (scene->screen_h - (int32_t)height) / 2;
     } else {
-        int32_t work_y = (int32_t)scene->work_top;
-        int32_t max_x = scene->screen_w > WM_TITLE_KEEP_VISIBLE
-                            ? scene->screen_w - WM_TITLE_KEEP_VISIBLE
-                            : 0;
-        int32_t max_y = scene->screen_h > WM_SSD_TITLE_H
-                            ? scene->screen_h - WM_SSD_TITLE_H
-                            : work_y;
-        if (max_y < work_y) {
-            max_y = work_y;
-        }
-        int32_t raw_x = 40 + (int32_t)((scene->cascade_idx % 8u) * 28u);
-        int32_t raw_y = work_y + 40 + (int32_t)((scene->cascade_idx % 8u) * 24u);
+        wm_irect_t wa = wm_scene_work_area(scene);
+        int32_t max_x = wa.x + wa.w - WM_TITLE_KEEP_VISIBLE;
+        if (max_x < wa.x) max_x = wa.x;
+        int32_t max_y = wa.y + wa.h - WM_SSD_TITLE_H;
+        if (max_y < wa.y) max_y = wa.y;
+        int32_t raw_x = wa.x + 40 + (int32_t)((scene->cascade_idx % 8u) * 28u);
+        int32_t raw_y = wa.y + 40 + (int32_t)((scene->cascade_idx % 8u) * 24u);
         scene->cascade_idx++;
-        w->frame_x = clamp_i32(raw_x, 0, max_x);
-        w->frame_y = clamp_i32(raw_y, work_y, max_y);
+        w->frame_x = clamp_i32(raw_x, wa.x, max_x);
+        w->frame_y = clamp_i32(raw_y, wa.y, max_y);
     }
 
     if (title && title[0] != '\0') {
@@ -422,7 +593,8 @@ wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
                          ? WM_LAYER_BACKGROUND
                          : WM_LAYER_NORMAL;
     return alloc_window_slot(scene, client_idx, surface_id, width, height,
-                             flags, layer, 0u, false, title);
+                             flags, layer, 0u, false, title,
+                             0u, 0u, 0u, 0u, 0u, 0u, 0u, false);
 }
 
 wm_window_t *wm_scene_create_layer_window(wm_scene_t *scene, uint32_t client_idx,
@@ -431,22 +603,111 @@ wm_window_t *wm_scene_create_layer_window(wm_scene_t *scene, uint32_t client_idx
     if (!scene || !req || req->surface_id == 0 || req->width == 0 || req->height == 0) {
         return NULL;
     }
-    if (req->exclusive_zone > 0u && scene_has_positive_zone(scene)) {
-        return NULL;
+    if (req->exclusive_zone > 0u) {
+        if (req->layer != WM_LAYER_TOP) {
+            return NULL;
+        }
+        scene_insets_t ins;
+        scene_collect_insets(scene, false, &ins);
+        if (scene_zone_edge_in_use(scene, WM_LAYER_ANCHOR_TOP)) {
+            return NULL;
+        }
+        scene_insets_add(&ins, WM_LAYER_ANCHOR_TOP, req->exclusive_zone);
+        if (scene_insets_fit(&ins, (uint32_t)scene->screen_w,
+                             (uint32_t)scene->screen_h) != 0) {
+            return NULL;
+        }
     }
     bool passive = (req->layer == WM_LAYER_BACKGROUND);
     return alloc_window_slot(scene, client_idx, req->surface_id,
                              req->width, req->height, req->flags,
                              req->layer, req->exclusive_zone, passive,
-                             req->title);
+                             req->title, 0u, 0u, 0u, 0u, 0u, 0u, 0u, false);
+}
+
+int wm_scene_validate_layer_v2(const wm_scene_t *scene,
+                               const wm_req_create_layer_surface_v2_t *req)
+{
+    if (!scene || !req) {
+        return -1;
+    }
+    if (wm_proto_validate_layer_v2(req, (uint32_t)scene->screen_w,
+                                   (uint32_t)scene->screen_h) != 0) {
+        return -1;
+    }
+    scene_insets_t ins;
+    scene_collect_insets(scene, false, &ins);
+    if (req->base.exclusive_zone > 0u) {
+        uint32_t edge = req->zone_edge;
+        if (edge == 0u || scene_zone_edge_in_use(scene, edge)) {
+            return -1;
+        }
+        scene_insets_add(&ins, edge, req->base.exclusive_zone);
+    }
+    if (scene_insets_fit(&ins, (uint32_t)scene->screen_w,
+                         (uint32_t)scene->screen_h) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+wm_window_t *wm_scene_create_layer_window_v2(wm_scene_t *scene, uint32_t client_idx,
+                                             const wm_req_create_layer_surface_v2_t *req)
+{
+    if (!scene || !req) {
+        return NULL;
+    }
+    if (wm_scene_validate_layer_v2(scene, req) != 0) {
+        return NULL;
+    }
+    bool passive = (req->base.layer == WM_LAYER_BACKGROUND);
+    return alloc_window_slot(scene, client_idx, req->base.surface_id,
+                             req->base.width, req->base.height,
+                             req->base.flags, req->base.layer,
+                             req->base.exclusive_zone, passive,
+                             req->base.title,
+                             req->anchor, req->margin_top, req->margin_left,
+                             req->margin_bottom, req->margin_right,
+                             req->zone_edge, req->keyboard_interactivity,
+                             true);
 }
 
 static wm_win_handle_t top_mapped_window(const wm_scene_t *scene)
 {
+    /* Phase 1: NORMAL/OVERLAY from top to bottom. */
     for (uint32_t i = scene->z_count; i > 0; --i) {
         wm_win_handle_t h = scene->z_order[i - 1u];
         const wm_window_t *w = wm_scene_get_window_const(scene, h);
-        if (w && window_is_focusable(w)) {
+        if (w && window_is_focusable(w) &&
+            (w->layer == WM_LAYER_NORMAL || w->layer == WM_LAYER_OVERLAY)) {
+            return h;
+        }
+    }
+    /* Phase 2: interactive TOP. */
+    for (uint32_t i = scene->z_count; i > 0; --i) {
+        wm_win_handle_t h = scene->z_order[i - 1u];
+        const wm_window_t *w = wm_scene_get_window_const(scene, h);
+        if (w && window_is_focusable(w) && w->layer == WM_LAYER_TOP) {
+            return h;
+        }
+    }
+    /* Phase 3: legacy active BACKGROUND. */
+    for (uint32_t i = scene->z_count; i > 0; --i) {
+        wm_win_handle_t h = scene->z_order[i - 1u];
+        const wm_window_t *w = wm_scene_get_window_const(scene, h);
+        if (w && window_is_focusable(w) && w->layer == WM_LAYER_BACKGROUND) {
+            return h;
+        }
+    }
+    return 0;
+}
+
+static wm_win_handle_t top_interactive_top(const wm_scene_t *scene)
+{
+    for (uint32_t i = scene->z_count; i > 0; --i) {
+        wm_win_handle_t h = scene->z_order[i - 1u];
+        const wm_window_t *w = wm_scene_get_window_const(scene, h);
+        if (window_is_interactive_top(w)) {
             return h;
         }
     }
@@ -663,7 +924,26 @@ void wm_scene_mark_mapped(wm_scene_t *scene, wm_win_handle_t h)
     if (scene->interact_mode == WM_INTERACT_NONE && scene->keyboard_grab_win == 0) {
         wm_scene_raise(scene, h);
         if (window_is_focusable(w)) {
-            if (w->layer != WM_LAYER_BACKGROUND || scene->focused_win == 0) {
+            bool take_focus = true;
+            if (w->layer == WM_LAYER_TOP) {
+                if (w->keyboard_interactivity == WM_KEYBOARD_EXCLUSIVE) {
+                    take_focus = true;
+                } else if (w->keyboard_interactivity == WM_KEYBOARD_ON_DEMAND) {
+                    take_focus = (scene->focused_win == 0);
+                    if (!take_focus) {
+                        const wm_window_t *fw =
+                            wm_scene_get_window_const(scene, scene->focused_win);
+                        if (fw && fw->layer == WM_LAYER_TOP) {
+                            take_focus = true;
+                        }
+                    }
+                } else {
+                    take_focus = false;
+                }
+            } else if (w->layer == WM_LAYER_BACKGROUND && !w->passive) {
+                take_focus = (scene->focused_win == 0);
+            }
+            if (take_focus) {
                 wm_scene_set_focus(scene, h);
             }
         }
@@ -677,7 +957,8 @@ void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
                                 uint32_t new_w, uint32_t new_h)
 {
     wm_window_t *w = wm_scene_get_window(scene, h);
-    if (!w || (w->content_w == new_w && w->content_h == new_h)) {
+    if (!w || w->fixed_size ||
+        (w->content_w == new_w && w->content_h == new_h)) {
         return;
     }
     if (w->mapped) {
@@ -875,13 +1156,21 @@ void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
             int32_t ny = scene->orig_frame_y + (py - scene->anchor_ptr_y);
             int32_t min_x = WM_TITLE_KEEP_VISIBLE - old_fr.w;
             int32_t max_x = scene->screen_w - WM_TITLE_KEEP_VISIBLE;
-            int32_t min_y = (w->layer == WM_LAYER_NORMAL) ? (int32_t)scene->work_top : 0;
+            int32_t min_y = 0;
             int32_t max_y = scene->screen_h > WM_SSD_TITLE_H
                                 ? scene->screen_h - WM_SSD_TITLE_H
-                                : min_y;
-            if (max_y < min_y) {
-                max_y = min_y;
+                                : 0;
+            if (w->layer == WM_LAYER_NORMAL) {
+                wm_irect_t wa = wm_scene_work_area(scene);
+                min_x = wa.x + WM_TITLE_KEEP_VISIBLE - old_fr.w;
+                max_x = wa.x + wa.w - WM_TITLE_KEEP_VISIBLE;
+                if (max_x < wa.x) max_x = wa.x;
+                if (min_x > max_x) min_x = max_x;
+                min_y = wa.y;
+                max_y = wa.y + wa.h - WM_SSD_TITLE_H;
             }
+            if (max_x < min_x) max_x = min_x;
+            if (max_y < min_y) max_y = min_y;
             nx = clamp_i32(nx, min_x, max_x);
             ny = clamp_i32(ny, min_y, max_y);
             if (nx != w->frame_x || ny != w->frame_y) {
@@ -917,15 +1206,20 @@ void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
     if (scene->interact_mode == WM_INTERACT_RESIZE) {
         wm_window_t *w = wm_scene_get_window(scene, scene->interact_win);
         if (w) {
-            uint32_t max_w = scene->screen_w < (int32_t)WM_MAX_SURFACE_DIM
-                                 ? (uint32_t)scene->screen_w
-                                 : WM_MAX_SURFACE_DIM;
-            int32_t avail_h = scene->screen_h -
-                              ((w->layer == WM_LAYER_NORMAL) ? (int32_t)scene->work_top : 0);
+            uint32_t avail_w = (uint32_t)scene->screen_w;
+            int32_t avail_h = scene->screen_h;
+            if (w->layer == WM_LAYER_NORMAL) {
+                wm_irect_t wa = wm_scene_work_area(scene);
+                avail_w = (uint32_t)wa.w;
+                avail_h = wa.h;
+            }
             if (avail_h < 0) {
                 avail_h = 0;
             }
-            uint32_t max_h = avail_h < (int32_t)WM_MAX_SURFACE_DIM
+            uint32_t max_w = avail_w < WM_MAX_SURFACE_DIM
+                                 ? avail_w
+                                 : WM_MAX_SURFACE_DIM;
+            uint32_t max_h = (uint32_t)avail_h < WM_MAX_SURFACE_DIM
                                  ? (uint32_t)avail_h
                                  : WM_MAX_SURFACE_DIM;
             if (max_w < (uint32_t)WM_MIN_CONTENT_W) {
@@ -999,7 +1293,7 @@ void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
         wm_win_handle_t hit_win = 0;
         wm_hit_zone_t zone = wm_scene_hit_test(scene, px, py, &hit_win);
         if (zone == WM_HIT_NONE) {
-            wm_scene_set_focus(scene, 0);
+            wm_scene_set_focus(scene, top_interactive_top(scene));
             sync_hover(scene, px, py, buttons);
             return;
         }
