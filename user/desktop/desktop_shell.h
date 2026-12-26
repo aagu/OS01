@@ -120,6 +120,18 @@ typedef enum {
  * @return 外壳；参数无效或不匹配时返回 NULL
  */
 desktop_shell_t *desktop_shell_create(gui_platform_t *platform, gui_input_t *input);
+/* Data-only initialisation (no window, no HOME surface). Used by module tests
+ * and by the controller before binding module windows. */
+desktop_shell_t *desktop_shell_create_detached(void);
+void desktop_shell_bind_window(desktop_shell_t *shell, gui_platform_t *platform,
+                               gui_input_t *input);
+void desktop_shell_set_state_for_build(desktop_shell_t *shell,
+                                       desktop_state_t state, const char *app_id);
+void desktop_shell_request_quit(desktop_shell_t *shell);
+bool desktop_shell_wire_app_button(desktop_shell_t *shell, gui_platform_t *platform,
+                                   gui_widget_t widget, desktop_app_id_t app_id);
+bool desktop_shell_wire_drawer_button(desktop_shell_t *shell, gui_platform_t *platform,
+                                      gui_widget_t widget);
 
 /**
  * @brief 销毁外壳（销毁当前表面）

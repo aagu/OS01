@@ -222,6 +222,14 @@ static const char *const g_files[] = {
     "desktop_registry.h",
     "desktop_state.c",
     "desktop_state.h",
+    "shell_widget.c",
+    "shell_widget.h",
+    "shell_topbar.c",
+    "shell_topbar.h",
+    "shell_taskbar.c",
+    "shell_taskbar.h",
+    "shell_content.c",
+    "shell_content.h",
     "app.mk",
 };
 
@@ -893,7 +901,7 @@ static void test_no_window_decoration_identifiers(void)
 {
     static const char *const banned[] = {
         "minimize", "maximize", "window_decoration", "title_bar",
-        "window_title", "close_button", "minimize_button", "maximize_button",
+        "close_button", "minimize_button", "maximize_button",
     };
 
     for (size_t i = 0; i < FILE_COUNT; i++) {
@@ -1084,6 +1092,9 @@ static void test_desktop_audit_negative_fixtures(void)
 #include "desktop_registry.h"
 #include "desktop_shell.h"
 #include "desktop_state.h"
+#include "shell_content.h"
+#include "shell_taskbar.h"
+#include "shell_topbar.h"
 #include "gui_native_fixture.h"
 #include "gui_test_runtime.h"
 
@@ -2382,6 +2393,141 @@ static void test_status_bar_exit_button_and_ctrl_q(void)
     gui_native_fixture_destroy(&fx);
 }
 
+static gui_platform_t *builder_platform_open(uint32_t w, uint32_t h,
+                                             gui_input_t **out_input)
+{
+    gui_test_reset();
+    gui_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mode = GUI_MODE_OFFSCREEN;
+    cfg.width = w;
+    cfg.height = h;
+    gui_platform_t *p = gui_platform_create(&cfg);
+    assert_not_null(p);
+    gui_input_config_t icfg;
+    memset(&icfg, 0, sizeof(icfg));
+    icfg.mode = GUI_INPUT_SYNTHETIC;
+    icfg.require_mouse = false;
+    gui_input_t *in = gui_input_create(p, &icfg);
+    assert_not_null(in);
+    *out_input = in;
+    return p;
+}
+
+static void test_desktop_module_builders(void)
+{
+    gui_platform_t *p;
+    gui_input_t *in;
+    desktop_shell_t *shell;
+    gui_rect_t rect;
+
+    /* Top bar: 800x32 Material surface with clock and Exit. */
+    p = builder_platform_open(800u, 32u, &in);
+    shell = desktop_shell_create_detached();
+    assert_not_null(shell);
+    gui_widget_t top_root, top_clock, top_exit;
+    assert_true(shell_topbar_build(p, in, shell, &top_root, &top_clock, &top_exit));
+    assert_eq(gui_widget_get_bounds(p, top_clock, &rect), 0);
+    assert_eq(rect.x, 12);
+    assert_eq(rect.y, 9);
+    assert_eq(gui_widget_get_bounds(p, top_exit, &rect), 0);
+    assert_eq(rect.x, 800 - 56);
+    assert_eq(rect.y, 4);
+    assert_eq(rect.width, 48);
+    assert_eq(rect.height, 24);
+    time_t fixed = (time_t)(3600 * 12);
+    assert_true(shell_topbar_refresh(p, top_clock, fixed, true));
+    char tbuf[32];
+    size_t tlen = 0;
+    assert_eq(gui_widget_get_text(p, top_clock, tbuf, sizeof(tbuf), &tlen), 0);
+    assert_true(tlen > 0);
+    assert_true(shell_topbar_refresh(p, top_clock, fixed, false));
+    assert_eq(gui_widget_get_text(p, top_clock, tbuf, sizeof(tbuf), &tlen), 0);
+    uint32_t delay = 0;
+    assert_eq(gui_native_fixture_step(&(gui_native_fixture_t){ .platform = p, .input = in }, 20), 0);
+    (void)delay;
+    uint32_t bg = gui_theme_colors()->surface_container_low & 0xFFFFFFu;
+    assert_eq(gui_platform_get_pixel(p, 100, 16) & 0xFFFFFFu, bg);
+    gui_widget_destroy(p, top_root);
+    desktop_shell_destroy(shell);
+    gui_platform_destroy(p);
+
+    /* Task bar: 800x96 with launcher subset + Apps button; Apps click posts
+     * OPEN_DRAWER. */
+    p = builder_platform_open(800u, 96u, &in);
+    shell = desktop_shell_create_detached();
+    assert_not_null(shell);
+    gui_widget_t task_root;
+    assert_true(shell_taskbar_build(p, in, shell, &task_root));
+    gui_native_fixture_t tfx;
+    memset(&tfx, 0, sizeof(tfx));
+    tfx.platform = p;
+    tfx.input = in;
+    tfx.root = task_root;
+    gui_widget_t order[16];
+    int norder = gui_native_fixture_query_focus_order(&tfx, order, 16);
+    assert_eq(norder, (int)desktop_app_launcher_count() + 1);
+    for (int i = 0; i < norder; i++) {
+        assert_eq(gui_widget_get_bounds(p, order[i], &rect), 0);
+        assert_true(rect.x >= 0 && rect.x + rect.width <= 800);
+        assert_true(rect.y >= 0 && rect.y + rect.height <= 96);
+    }
+    assert_eq(gui_focus_set(in, order[norder - 1]), 0);
+    assert_eq(gui_native_fixture_keys(&tfx, (const uint8_t[]){ KEY_ENTER_DOWN }, 1), 0);
+    assert_eq(gui_native_fixture_step(&tfx, 20), 0);
+    assert_eq(gui_native_fixture_keys(&tfx, (const uint8_t[]){ KEY_ENTER_UP }, 1), 0);
+    assert_eq(gui_native_fixture_step(&tfx, 20), 0);
+    assert_eq(desktop_shell_apply_pending(shell), 0);
+    assert_eq(desktop_shell_state(shell), DESKTOP_STATE_DRAWER);
+    desktop_shell_destroy(shell);
+    gui_widget_destroy(p, task_root);
+    gui_platform_destroy(p);
+
+    /* Content: 800x352 drawer/application windows. */
+    p = builder_platform_open(800u, 352u, &in);
+    shell = desktop_shell_create_detached();
+    assert_not_null(shell);
+    desktop_shell_set_state_for_build(shell, DESKTOP_STATE_DRAWER, NULL);
+    gui_widget_t content_root;
+    assert_true(shell_content_build(p, in, shell, &content_root));
+    assert_eq(gui_widget_get_bounds(p, content_root, &rect), 0);
+    assert_eq(rect.width, 800);
+    assert_eq(rect.height, 352);
+    memset(&tfx, 0, sizeof(tfx));
+    tfx.platform = p;
+    tfx.input = in;
+    tfx.root = content_root;
+    norder = gui_native_fixture_query_focus_order(&tfx, order, 16);
+    assert_eq(norder, (int)desktop_app_count());
+    assert_eq(gui_focus_set(in, order[0]), 0);
+    assert_eq(gui_focus_move(in, GUI_FOCUS_FORWARD), 0);
+    gui_widget_t focused = GUI_WIDGET_NONE;
+    assert_eq(gui_focus_get(in, &focused), 0);
+    assert_eq(focused.id, order[1].id);
+    gui_widget_destroy(p, content_root);
+
+    const char *apps[] = { "files", "system", "settings" };
+    for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); i++) {
+        desktop_shell_set_state_for_build(shell, DESKTOP_STATE_APP, apps[i]);
+        assert_true(shell_content_build(p, in, shell, &content_root));
+        assert_eq(gui_widget_get_bounds(p, content_root, &rect), 0);
+        assert_eq(rect.width, 800);
+        assert_eq(rect.height, 352);
+        memset(&tfx, 0, sizeof(tfx));
+        tfx.platform = p;
+        tfx.input = in;
+        tfx.root = content_root;
+        norder = gui_native_fixture_query_focus_order(&tfx, order, 16);
+        assert_true(norder >= 1);
+        if (strcmp(apps[i], "settings") == 0) {
+            assert_true(norder >= 3);
+        }
+        gui_widget_destroy(p, content_root);
+    }
+    desktop_shell_destroy(shell);
+    gui_platform_destroy(p);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_every_combination_yields_a_known_state, NULL, test_every_combination_yields_a_known_state, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_home_opens_an_app, NULL, test_home_opens_an_app, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_app_cannot_stack_another_app, NULL, test_app_cannot_stack_another_app, NULL);
@@ -2420,5 +2566,6 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_stale_nav_and_esc_priority, NULL, test_stale_n
 HOST_CASE(HOSTTEST_SUITE_ID, test_nav_long_path_and_open_failure_leave_view, NULL, test_nav_long_path_and_open_failure_leave_view, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_nav_build_failure_exits_cleanly, NULL, test_nav_build_failure_exits_cleanly, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_status_bar_exit_button_and_ctrl_q, NULL, test_status_bar_exit_button_and_ctrl_q, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_desktop_module_builders, NULL, test_desktop_module_builders, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -1687,6 +1687,96 @@ void desktop_shell_request_setting(desktop_shell_t *shell, desktop_setting_t set
     shell->pending_setting = setting;
 }
 
+static void on_drawer_button(const gui_event_t *event, void *userdata)
+{
+    (void)event;
+    if (userdata != NULL) {
+        desktop_shell_request((desktop_shell_t *)userdata,
+                              DESKTOP_INTENT_OPEN_DRAWER, NULL);
+    }
+}
+
+desktop_shell_t *desktop_shell_create_detached(void)
+{
+    desktop_shell_t *shell = (desktop_shell_t *)calloc(1, sizeof(*shell));
+    if (shell == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    shell->root = GUI_WIDGET_NONE;
+    shell->clock_label = GUI_WIDGET_NONE;
+    shell->state = DESKTOP_STATE_HOME;
+    shell->pending = DESKTOP_INTENT_NONE;
+    shell->wallpaper = DESKTOP_WALLPAPER_SURFACE_DIM;
+    shell->density = DESKTOP_DENSITY_COMFORTABLE;
+    shell->clock_24h = true;
+    shell->pending_setting = DESKTOP_SETTING_NONE;
+    shell->start_time = desktop_wall_clock();
+    shell->app_state = desktop_app_state_create();
+    if (shell->app_state == NULL) {
+        free(shell);
+        errno = ENOMEM;
+        return NULL;
+    }
+    shell->app_state->back_ctx.shell = shell;
+    return shell;
+}
+
+void desktop_shell_bind_window(desktop_shell_t *shell, gui_platform_t *platform,
+                               gui_input_t *input)
+{
+    if (shell == NULL) {
+        return;
+    }
+    shell->platform = platform;
+    shell->input = input;
+}
+
+void desktop_shell_set_state_for_build(desktop_shell_t *shell,
+                                       desktop_state_t state, const char *app_id)
+{
+    if (shell == NULL) {
+        return;
+    }
+    shell->state = state;
+    if (state == DESKTOP_STATE_APP && app_id != NULL) {
+        snprintf(shell->current_app, sizeof(shell->current_app), "%s", app_id);
+    } else if (state == DESKTOP_STATE_HOME) {
+        shell->current_app[0] = '\0';
+    }
+}
+
+void desktop_shell_request_quit(desktop_shell_t *shell)
+{
+    if (shell != NULL) {
+        shell->quit_requested = true;
+    }
+}
+
+bool desktop_shell_wire_app_button(desktop_shell_t *shell, gui_platform_t *platform,
+                                   gui_widget_t widget, desktop_app_id_t app_id)
+{
+    if (!shell || !platform || widget.id == 0 ||
+        (int)app_id < 0 || app_id >= DESKTOP_APP_COUNT) {
+        return false;
+    }
+    shell->app_ctx[app_id].shell = shell;
+    shell->app_ctx[app_id].app_id = app_id;
+    shell->app_ctx[app_id].widget = widget;
+    return gui_widget_set_event_handler(platform, widget, on_app_activate,
+                                        &shell->app_ctx[app_id]) == 0;
+}
+
+bool desktop_shell_wire_drawer_button(desktop_shell_t *shell, gui_platform_t *platform,
+                                      gui_widget_t widget)
+{
+    if (!shell || !platform || widget.id == 0) {
+        return false;
+    }
+    return gui_widget_set_event_handler(platform, widget, on_drawer_button,
+                                        shell) == 0;
+}
+
 /* ── 生命周期 ──────────────────────────────────────────────────────── */
 
 desktop_shell_t *desktop_shell_create(gui_platform_t *platform, gui_input_t *input)
@@ -1706,31 +1796,11 @@ desktop_shell_t *desktop_shell_create(gui_platform_t *platform, gui_input_t *inp
         return NULL;
     }
 
-    shell = (desktop_shell_t *)calloc(1, sizeof(*shell));
+    shell = desktop_shell_create_detached();
     if (shell == NULL) {
-        errno = ENOMEM;
         return NULL;
     }
-    shell->platform = platform;
-    shell->input = input;
-    shell->root = GUI_WIDGET_NONE;
-    shell->clock_label = GUI_WIDGET_NONE;
-    shell->state = DESKTOP_STATE_HOME;
-    shell->pending = DESKTOP_INTENT_NONE;
-    shell->wallpaper = DESKTOP_WALLPAPER_SURFACE_DIM;
-    shell->density = DESKTOP_DENSITY_COMFORTABLE;
-    shell->clock_24h = true;
-    shell->pending_setting = DESKTOP_SETTING_NONE;
-    shell->start_time = desktop_wall_clock();
-
-    shell->app_state = desktop_app_state_create();
-    if (shell->app_state == NULL) {
-        free(shell);
-        errno = ENOMEM;
-        return NULL;
-    }
-    /* 返回按钮的业务上下文：只借外壳。 */
-    shell->app_state->back_ctx.shell = shell;
+    desktop_shell_bind_window(shell, platform, input);
 
     if (!build_home(shell)) {
         /*
