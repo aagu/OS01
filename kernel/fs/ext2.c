@@ -107,6 +107,23 @@ __attribute__((weak)) int block_device_flush(block_device_t *dev)
 }
 #endif
 
+#ifdef OS01_HOST_TEST
+static uint32_t s_ext2_test_fail_write_chunk = 0;
+static bool     s_ext2_test_fail_write_inode = false;
+static bool     s_ext2_test_fail_rename_lookup = false;
+
+void ext2_test_write_fault(uint32_t fail_chunk, bool fail_inode)
+{
+    s_ext2_test_fail_write_chunk = fail_chunk;
+    s_ext2_test_fail_write_inode = fail_inode;
+}
+
+void ext2_test_fail_rename_lookup(bool enable)
+{
+    s_ext2_test_fail_rename_lookup = enable;
+}
+#endif
+
 // ── Lightweight write-ordering barrier (VER-2) ─────────
 // Must only be called while holding fs->lock and NOT holding
 // mount->active_lock or g_bcache_lock.
@@ -1527,7 +1544,17 @@ static int ext2_write_locked(ext2_fs_t *fs, struct vfs_node *node,
     if (!block_buf) return -ENOMEM;
 
     int write_err = 0;
+    uint32_t chunk_idx = 0;
     while (remaining > 0) {
+        chunk_idx++;
+#ifdef OS01_HOST_TEST
+        if (s_ext2_test_fail_write_chunk != 0 &&
+            chunk_idx == s_ext2_test_fail_write_chunk) {
+            s_ext2_test_fail_write_chunk = 0;
+            write_err = -EIO;
+            break;
+        }
+#endif
         uint32_t logical_block = (uint32_t)(file_off / fs->block_size);
         uint32_t block_off     = (uint32_t)(file_off % fs->block_size);
 
@@ -1557,14 +1584,26 @@ static int ext2_write_locked(ext2_fs_t *fs, struct vfs_node *node,
 
     if (write_err != 0) {
         if (file_off > offset) {
-            if (allocated && ext2_write_barrier(fs) != 0)
+            bool grew = (file_off > inode->i_size);
+            if ((allocated || grew) && ext2_write_barrier(fs) != 0)
                 return write_err;
-            if (file_off > inode->i_size)
+            uint32_t old_size = inode->i_size;
+            if (grew)
                 inode->i_size = (uint32_t)file_off;
+            inode->i_mtime = 0;
+#ifdef OS01_HOST_TEST
+            if (s_ext2_test_fail_write_inode) {
+                s_ext2_test_fail_write_inode = false;
+                inode->i_size = old_size;
+                return write_err;
+            }
+#endif
+            if (ext2_write_inode(fs, ino, inode) != 0) {
+                inode->i_size = old_size;
+                return write_err;
+            }
             if ((uint64_t)inode->i_size > node->size)
                 node->size = inode->i_size;
-            inode->i_mtime = 0;
-            (void)ext2_write_inode(fs, ino, inode);
             if (node->mount) {
                 /* Lock order: the filesystem lock is held, the active
                  * lock is taken inside it. */
@@ -1576,17 +1615,28 @@ static int ext2_write_locked(ext2_fs_t *fs, struct vfs_node *node,
         return write_err;
     }
 
-    if (allocated && ext2_write_barrier(fs) != 0)
+    bool grew = (offset + size > inode->i_size);
+    if ((allocated || grew) && ext2_write_barrier(fs) != 0)
         return -EIO;
 
     // Update i_size if write extended the file
-    if (offset + size > inode->i_size)
+    uint32_t old_size = inode->i_size;
+    if (grew)
         inode->i_size = (uint32_t)(offset + size);
+    inode->i_mtime = 0;
+#ifdef OS01_HOST_TEST
+    if (s_ext2_test_fail_write_inode) {
+        s_ext2_test_fail_write_inode = false;
+        inode->i_size = old_size;
+        return -EIO;
+    }
+#endif
+    if (ext2_write_inode(fs, ino, inode) != 0) {
+        inode->i_size = old_size;
+        return -EIO;
+    }
     if ((uint64_t)inode->i_size > node->size)
         node->size = inode->i_size;
-    inode->i_mtime = 0;
-    if (ext2_write_inode(fs, ino, inode) != 0)
-        return -EIO;
 
     if (node->mount) {
         spin_lock(&node->mount->active_lock);
@@ -2420,11 +2470,76 @@ static __attribute__((noinline)) int ext2_vfs_rename(struct vfs_node *olddir, co
     int exists = ext2_find_dirent(fs, new_ino_dir, newname,
                                   &exist_ino, &exist_type,
                                   &exist_block, &exist_off);
+#ifdef OS01_HOST_TEST
+    if (s_ext2_test_fail_rename_lookup) {
+        s_ext2_test_fail_rename_lookup = false;
+        exists = -EIO;
+    }
+#endif
     if (exists == 0 && exist_ino == target_ino) {
         // Same inode (e.g. oldpath == newpath or a hard-link alias):
         // no-op success before any deletion or orphan write.
         ext2_unlock(fs);
         return 0;
+    }
+    if (exists != 0 && exists != -ENOENT) {
+        ext2_unlock(fs);
+        return exists;
+    }
+
+    file_type = ext2_resolve_file_type(fs, target_ino, file_type);
+
+    /*
+     * Single-sector in-place rename commit: for same-directory, regular-file,
+     * equal-length renames where target does not exist and the dirent header
+     * + name lie wholly within one 512B sector, overwrite only that sector so
+     * every power-loss cut sees strictly oldname or newname pointing to
+     * target_ino without extra metadata flushes.
+     */
+    if (old_ino == new_ino_dir && exists == -ENOENT &&
+        file_type == EXT2_FT_REG_FILE) {
+        size_t old_len = strlen(oldname);
+        size_t new_len = strlen(newname);
+        bool special_name =
+            old_len == 0 || new_len == 0 ||
+            (old_len == 1 && oldname[0] == '.') ||
+            (old_len == 2 && oldname[0] == '.' && oldname[1] == '.') ||
+            (new_len == 1 && newname[0] == '.') ||
+            (new_len == 2 && newname[0] == '.' && newname[1] == '.');
+        if (!special_name && old_len == new_len &&
+            off < fs->block_size &&
+            sizeof(ext2_dirent_t) + old_len <= fs->block_size - off) {
+            uint32_t sec_first = off / 512u;
+            uint32_t sec_last = (off + (uint32_t)(sizeof(ext2_dirent_t) + old_len) - 1u) / 512u;
+            if (sec_first == sec_last) {
+                uint8_t *block_data = kmalloc(4096);
+                if (!block_data) {
+                    ext2_unlock(fs);
+                    return -ENOMEM;
+                }
+                if (ext2_read_block(fs, block, block_data) != 0) {
+                    kfree(block_data);
+                    ext2_unlock(fs);
+                    return -EIO;
+                }
+                ext2_dirent_t *de = (ext2_dirent_t *)(block_data + off);
+                uint32_t min_rec = ALIGN4(sizeof(ext2_dirent_t) + old_len);
+                if (de->inode != target_ino ||
+                    de->name_len != old_len ||
+                    de->rec_len < min_rec ||
+                    de->rec_len > fs->block_size - off ||
+                    memcmp(de->name, oldname, old_len) != 0) {
+                    kfree(block_data);
+                    ext2_unlock(fs);
+                    return -EIO;
+                }
+                memcpy(de->name, newname, new_len);
+                int wrc = ext2_write_block_sectors(fs, block, block_data, sec_first, 1u);
+                kfree(block_data);
+                ext2_unlock(fs);
+                return wrc == 0 ? 0 : -EIO;
+            }
+        }
     }
 
     ext2_inode_t *inobuf = kmalloc(2 * sizeof(ext2_inode_t));
@@ -2432,7 +2547,6 @@ static __attribute__((noinline)) int ext2_vfs_rename(struct vfs_node *olddir, co
     ext2_inode_t *ino_a = &inobuf[0];
     ext2_inode_t *ino_b = &inobuf[1];
 
-    file_type = ext2_resolve_file_type(fs, target_ino, file_type);
     if (exists == 0) {
         exist_type = ext2_resolve_file_type(fs, exist_ino, exist_type);
         // POSIX type compatibility checks

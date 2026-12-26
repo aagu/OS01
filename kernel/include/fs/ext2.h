@@ -2,6 +2,7 @@
 #ifndef _FS_EXT2_H
 #define _FS_EXT2_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <block/blockdev.h>
 #include <fs/vfs.h>
@@ -156,5 +157,10 @@ enum ext2_symlink_test_fault {
 };
 
 void ext2_symlink_test_set_fault(enum ext2_symlink_test_fault fault);
+
+#ifdef OS01_HOST_TEST
+void ext2_test_write_fault(uint32_t fail_chunk, bool fail_inode);
+void ext2_test_fail_rename_lookup(bool enable);
+#endif
 
 #endif
