@@ -393,6 +393,40 @@ int64_t do_recvfrom(int fd, void *buf, uint64_t len, int flags,
     if (!s) return -EBADF;
     (void)flags;
 
+    if (s->type == SOCK_STREAM && s->rx_nb) {
+        struct netbuf *nb = (struct netbuf *)s->rx_nb;
+        void *data;
+        u16_t data_len;
+        netbuf_data(nb, &data, &data_len);
+        u16_t avail = (data_len > (u16_t)s->rx_off)
+                      ? (u16_t)(data_len - s->rx_off) : 0;
+        size_t copy = (avail < len) ? avail : (size_t)len;
+        if (copy > 0) {
+            ssize_t rc = copy_to_user_ft(
+                buf, (uint8_t *)data + s->rx_off, copy);
+            if (rc < 0) {
+                return rc;
+            }
+            s->rx_off += (int)copy;
+            if (s->rx_off >= data_len) {
+                s->rx_off = 0;
+                if (netbuf_next(nb) < 0) {
+                    netbuf_delete(nb);
+                    s->rx_nb = NULL;
+                }
+            }
+        }
+        if (out_ip) {
+            ip_addr_t *addr = netbuf_fromaddr(nb);
+            *out_ip = ip4_addr_get_u32(addr);
+        }
+        if (out_port) {
+            *out_port = netbuf_fromport(nb);
+        }
+        if (copy > 0) return (int64_t)copy;
+        return -EAGAIN;
+    }
+
     struct netbuf *nb;
     err_t err = netconn_recv((struct netconn *)s->conn, &nb);
     if (err != ERR_OK) {
@@ -430,7 +464,19 @@ int64_t do_recvfrom(int fd, void *buf, uint64_t len, int flags,
         *out_port = netbuf_fromport(nb);
     }
 
-    netbuf_delete(nb);
+    if (s->type == SOCK_STREAM) {
+        if (copy < data_len) {
+            s->rx_nb = nb;
+            s->rx_off = (int)copy;
+        } else if (netbuf_next(nb) >= 0) {
+            s->rx_nb = nb;
+            s->rx_off = 0;
+        } else {
+            netbuf_delete(nb);
+        }
+    } else {
+        netbuf_delete(nb);
+    }
 
     return (int64_t)copy;
 }

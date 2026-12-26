@@ -1,4 +1,5 @@
 #include <arpa/inet.h>
+#include <errno.h>
 #include <string.h>
 
 int inet_aton(const char *cp, struct in_addr *inp)
@@ -41,4 +42,47 @@ char *inet_ntoa(struct in_addr in)
     }
     buf[pos] = 0;
     return buf;
+}
+
+int inet_pton(int af, const char *src, void *dst)
+{
+    if (!src || !dst) {
+        return 0;
+    }
+    if (af == AF_INET) {
+        unsigned char out[4];
+        const char *p = src;
+        for (int i = 0; i < 4; i++) {
+            unsigned int val = 0;
+            int digits = 0;
+            if (*p == '0' && p[1] >= '0' && p[1] <= '9') {
+                return 0; /* disallow leading zeros */
+            }
+            while (*p >= '0' && *p <= '9') {
+                val = val * 10u + (unsigned int)(*p++ - '0');
+                digits++;
+                if (val > 255u) {
+                    return 0;
+                }
+            }
+            if (digits == 0) {
+                return 0;
+            }
+            if (i < 3) {
+                if (*p++ != '.') {
+                    return 0;
+                }
+            } else if (*p != '\0') {
+                return 0;
+            }
+            out[i] = (unsigned char)val;
+        }
+        memcpy(dst, out, sizeof(out));
+        return 1;
+    }
+    if (af == AF_INET6) {
+        return 0;
+    }
+    errno = EAFNOSUPPORT;
+    return -1;
 }
