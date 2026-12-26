@@ -830,7 +830,9 @@ int gui_platform_confirm_first_frame(gui_platform_t *platform, uint32_t timeout_
                     (void)poll(&pfd, 1, wait);
                 }
             } else {
-                usleep((useconds_t)wait * 1000u);
+                struct timespec pause = { .tv_sec = 0,
+                                          .tv_nsec = (long)wait * 1000000L };
+                (void)nanosleep(&pause, NULL);
             }
             continue;
         }

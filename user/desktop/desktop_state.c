@@ -8,6 +8,8 @@
 
 #include "desktop_state.h"
 
+#include "desktop_registry.h"
+
 #include <stddef.h>
 
 static bool app_id_is_usable(const char *app_id)
@@ -65,6 +67,38 @@ desktop_state_t desktop_state_next(desktop_state_t cur, desktop_intent_t intent,
         /* 没有意图就是没有迁移：状态保持不变。 */
         return cur;
 
+    default:
+        return DESKTOP_STATE_INVALID;
+    }
+}
+
+desktop_state_t desktop_state_next_windowed(desktop_state_t cur,
+                                            desktop_intent_t intent,
+                                            const char *app_id)
+{
+    if (cur != DESKTOP_STATE_HOME && cur != DESKTOP_STATE_DRAWER &&
+        cur != DESKTOP_STATE_APP) {
+        return DESKTOP_STATE_INVALID;
+    }
+    switch (intent) {
+    case DESKTOP_INTENT_OPEN_APP: {
+        desktop_app_id_t id;
+        if (!desktop_app_id_from_name(app_id, &id)) {
+            return DESKTOP_STATE_INVALID;
+        }
+        return DESKTOP_STATE_APP;
+    }
+    case DESKTOP_INTENT_OPEN_DRAWER:
+        if (cur == DESKTOP_STATE_DRAWER) {
+            return DESKTOP_STATE_HOME;
+        }
+        return DESKTOP_STATE_DRAWER;
+    case DESKTOP_INTENT_BACK:
+    case DESKTOP_INTENT_ESC:
+        return DESKTOP_STATE_HOME;
+    case DESKTOP_INTENT_NONE:
+        return cur;
+    case DESKTOP_INTENT_OPEN_SETTINGS:
     default:
         return DESKTOP_STATE_INVALID;
     }

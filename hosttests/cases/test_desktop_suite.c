@@ -230,6 +230,10 @@ static const char *const g_files[] = {
     "shell_taskbar.h",
     "shell_content.c",
     "shell_content.h",
+    "shell_cli.c",
+    "shell_cli.h",
+    "shell_window.c",
+    "shell_window.h",
     "app.mk",
 };
 
@@ -1092,9 +1096,11 @@ static void test_desktop_audit_negative_fixtures(void)
 #include "desktop_registry.h"
 #include "desktop_shell.h"
 #include "desktop_state.h"
+#include "shell_cli.h"
 #include "shell_content.h"
 #include "shell_taskbar.h"
 #include "shell_topbar.h"
+#include "shell_window.h"
 #include "gui_native_fixture.h"
 #include "gui_test_runtime.h"
 
@@ -2566,6 +2572,79 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_stale_nav_and_esc_priority, NULL, test_stale_n
 HOST_CASE(HOSTTEST_SUITE_ID, test_nav_long_path_and_open_failure_leave_view, NULL, test_nav_long_path_and_open_failure_leave_view, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_nav_build_failure_exits_cleanly, NULL, test_nav_build_failure_exits_cleanly, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_status_bar_exit_button_and_ctrl_q, NULL, test_status_bar_exit_button_and_ctrl_q, NULL);
+static void test_windowed_state_table_and_cli(void)
+{
+    /* Three-state table (HOME / DRAWER / APP). */
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_APP, "files"),
+              DESKTOP_STATE_APP);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_DRAWER,
+                                          DESKTOP_INTENT_OPEN_APP, "terminal"),
+              DESKTOP_STATE_APP);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_APP,
+                                          DESKTOP_INTENT_OPEN_APP, "system"),
+              DESKTOP_STATE_APP);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_APP, "nope"),
+              DESKTOP_STATE_INVALID);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_DRAWER, NULL),
+              DESKTOP_STATE_DRAWER);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_APP,
+                                          DESKTOP_INTENT_OPEN_DRAWER, NULL),
+              DESKTOP_STATE_DRAWER);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_DRAWER,
+                                          DESKTOP_INTENT_OPEN_DRAWER, NULL),
+              DESKTOP_STATE_HOME);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_APP,
+                                          DESKTOP_INTENT_ESC, NULL),
+              DESKTOP_STATE_HOME);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_DRAWER,
+                                          DESKTOP_INTENT_BACK, NULL),
+              DESKTOP_STATE_HOME);
+    assert_eq(desktop_state_next_windowed(DESKTOP_STATE_HOME,
+                                          DESKTOP_INTENT_OPEN_SETTINGS, NULL),
+              DESKTOP_STATE_INVALID);
+
+    /* CLI parsing and socket priority. */
+    shell_cli_config_t cfg;
+    char *argv_ok[] = { "desktop", "--socket", "unix:///tmp/a.sock",
+                        "--wallpaper", "", "--wallpaper-mode", "stretch" };
+    assert_eq(shell_cli_parse(5, argv_ok, &cfg), 0);
+    assert_true(cfg.socket_explicit);
+    assert_true(cfg.wallpaper_explicit);
+    assert_false(shell_cli_wallpaper_enabled(&cfg));
+    char resolved[128];
+    assert_eq(shell_cli_resolve_socket(&cfg, "/tmp/env.sock", resolved,
+                                       sizeof(resolved)), 0);
+    assert_true(strcmp(resolved, "/tmp/a.sock") == 0);
+
+    char *argv_order[] = { "desktop", "--no-wallpaper",
+                           "--wallpaper", "/tmp/x.jpg" };
+    assert_eq(shell_cli_parse(4, argv_order, &cfg), 0);
+    assert_true(shell_cli_wallpaper_enabled(&cfg));
+    assert_true(strcmp(cfg.wallpaper_path, "/tmp/x.jpg") == 0);
+    assert_true(strcmp(cfg.wallpaper_mode, "cover") == 0);
+    assert_eq(shell_cli_resolve_socket(&cfg, "/tmp/env.sock", resolved,
+                                       sizeof(resolved)), 0);
+    assert_true(strcmp(resolved, "/tmp/env.sock") == 0);
+    assert_eq(shell_cli_resolve_socket(&cfg, NULL, resolved, sizeof(resolved)), 0);
+    assert_true(strcmp(resolved, "/tmp/wm.sock") == 0);
+
+    char *argv_bad_sock[] = { "desktop", "--socket", "" };
+    assert_eq(shell_cli_parse(3, argv_bad_sock, &cfg), -1);
+    char *argv_bad_tcp[] = { "desktop", "--socket", "tcp://127.0.0.1:7000" };
+    assert_eq(shell_cli_parse(3, argv_bad_tcp, &cfg), 0);
+    assert_eq(shell_cli_resolve_socket(&cfg, NULL, resolved, sizeof(resolved)), -1);
+    char *argv_bad_mode[] = { "desktop", "--wallpaper-mode", "bad" };
+    assert_eq(shell_cli_parse(3, argv_bad_mode, &cfg), -1);
+    char *argv_missing[] = { "desktop", "--socket" };
+    assert_eq(shell_cli_parse(2, argv_missing, &cfg), -1);
+    char *argv_unknown[] = { "desktop", "--windowed" };
+    assert_eq(shell_cli_parse(2, argv_unknown, &cfg), -1);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_desktop_module_builders, NULL, test_desktop_module_builders, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_windowed_state_table_and_cli, NULL, test_windowed_state_table_and_cli, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

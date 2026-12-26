@@ -1487,6 +1487,65 @@ static int apply_file_nav(desktop_shell_t *shell)
     return 0;
 }
 
+int desktop_shell_apply_pending_windowed(desktop_shell_t *shell,
+                                         bool *out_state_changed,
+                                         bool *out_clock_changed,
+                                         bool *out_density_changed)
+{
+    if (out_state_changed) *out_state_changed = false;
+    if (out_clock_changed) *out_clock_changed = false;
+    if (out_density_changed) *out_density_changed = false;
+    if (shell == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (shell->pending_setting != DESKTOP_SETTING_NONE) {
+        desktop_setting_t setting = shell->pending_setting;
+        shell->pending_setting = DESKTOP_SETTING_NONE;
+        if (setting == DESKTOP_SETTING_CLOCK_FORMAT) {
+            shell->clock_24h = !shell->clock_24h;
+            if (out_clock_changed) *out_clock_changed = true;
+        } else if (setting == DESKTOP_SETTING_DENSITY) {
+            shell->density = (shell->density == DESKTOP_DENSITY_COMFORTABLE)
+                                 ? DESKTOP_DENSITY_COMPACT
+                                 : DESKTOP_DENSITY_COMFORTABLE;
+            if (out_density_changed) *out_density_changed = true;
+        }
+        return 0;
+    }
+    if (shell->pending == DESKTOP_INTENT_NONE) {
+        if (shell->nav.pending) {
+            shell->nav.pending = false;
+            return apply_file_nav(shell);
+        }
+        return 0;
+    }
+    desktop_intent_t intent = shell->pending;
+    char app_id[DESKTOP_APP_ID_MAX];
+    snprintf(app_id, sizeof(app_id), "%s", shell->pending_app);
+    shell->pending = DESKTOP_INTENT_NONE;
+    shell->pending_app[0] = '\0';
+
+    desktop_state_t next = desktop_state_next_windowed(shell->state, intent, app_id);
+    if (next == DESKTOP_STATE_INVALID) {
+        return 0;
+    }
+    bool same = (next == shell->state) &&
+                (next != DESKTOP_STATE_APP ||
+                 strcmp(app_id, shell->current_app) == 0);
+    if (same) {
+        return 0;
+    }
+    shell->state = next;
+    if (next == DESKTOP_STATE_APP) {
+        snprintf(shell->current_app, sizeof(shell->current_app), "%s", app_id);
+    } else {
+        shell->current_app[0] = '\0';
+    }
+    if (out_state_changed) *out_state_changed = true;
+    return 0;
+}
+
 int desktop_shell_apply_pending(desktop_shell_t *shell)
 {
     if (shell == NULL) {

@@ -74,6 +74,12 @@ typedef enum {
 desktop_state_t desktop_state_next(desktop_state_t cur, desktop_intent_t intent,
                                    const char *app_id);
 
+/* Windowed shell transition table (HOME / DRAWER / APP with registry-validated
+ * app ids and cross-state app switching). */
+desktop_state_t desktop_state_next_windowed(desktop_state_t cur,
+                                            desktop_intent_t intent,
+                                            const char *app_id);
+
 /**
  * @brief 判断状态是否合法
  * @param st 状态

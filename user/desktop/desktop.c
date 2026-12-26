@@ -1,394 +1,530 @@
-/*
- * desktop.c — OS01 Material 桌面外壳主入口（GUI-3）
- *
- * 这一版把桌面从「手绘像素 + 自读设备文件」彻底换成
- * **libgui 平台 + libgui 输入 + LVGL 界面**：
- *
- *   - 画面由 LVGL 渲染，样式全部来自 libgui 的 Material 令牌表；
- *   - 键鼠一律走 GUI-2 的输入通道（独占租约 + LVGL indev + 焦点组），
- *     本文件**不再** open("/dev/keyboard") 或 open("/dev/mouse")；
- *   - 界面状态由 user/desktop/desktop_state.c 的状态机驱动，迁移一律是
- *     整屏替换：旧表面的控件树销毁，新表面从零构建。
- *
- * 明确不做：不实现窗口系统，因此**不绘制任何窗口装饰**（无标题栏边框、
- * 无最小化 / 最大化 / 关闭按钮、无 Z-order）。应用表面恒为全屏。
- */
-
-#include <gui/gui_input.h>
-#include <gui/gui_platform.h>
-#include <gui/gui_theme.h>
-#include <wm/wm.h>
-#include <wm/wm_proto.h>
-
-#include "desktop_shell.h"
-#include "desktop_state.h"
-
-#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
-extern char **environ;
+#include <gui/gui_focus.h>
+#include <gui/gui_input.h>
+#include <gui/gui_platform.h>
+#include <wm/wm_proto.h>
 
-#define DESKTOP_CHILD_FD_SWEEP_MAX 64
+#include "desktop_apps.h"
+#include "desktop_registry.h"
+#include "desktop_shell.h"
+#include "desktop_state.h"
+#include "shell_cli.h"
+#include "shell_content.h"
+#include "shell_taskbar.h"
+#include "shell_topbar.h"
+#include "shell_window.h"
 
-static bool launch_windowed_terminal(void *userdata)
+#define TOPBAR_H 32u
+#define TASKBAR_H 96u
+#define WINDOW_CONFIRM_TIMEOUT_MS 2000u
+#define WINDOW_CLOSE_TIMEOUT_MS 1000u
+
+static volatile int g_stop_signal = 0;
+
+static void on_stop_signal(int sig)
 {
-    const char *wm_sock = (const char *)userdata;
+    (void)sig;
+    g_stop_signal = 1;
+}
+
+typedef struct shell_app shell_app_t;
+
+typedef struct shell_key_ctx {
+    shell_app_t *app;
+    bool is_content;
+    gui_input_t *input;
+} shell_key_ctx_t;
+
+typedef struct shell_app {
+    desktop_shell_t *shell;
+    char socket_path[SHELL_SOCKET_MAX];
+    gui_screen_info_t screen;
+    shell_window_t topbar;
+    shell_window_t taskbar;
+    shell_window_t content;
+    gui_widget_t top_root;
+    gui_widget_t top_clock;
+    gui_widget_t top_exit;
+    gui_widget_t task_root;
+    gui_widget_t content_root;
+    shell_key_ctx_t top_key;
+    shell_key_ctx_t task_key;
+    shell_key_ctx_t content_key;
+    pid_t wallpaper_pid;
+    int parent_pipe_write;
+    bool failed;
+} shell_app_t;
+
+static time_t wall_now(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
+        return (time_t)ts.tv_sec;
+    }
+    return time(NULL);
+}
+
+static bool shell_app_key_handler(const gui_key_event_t *ev, void *userdata)
+{
+    shell_key_ctx_t *ctx = (shell_key_ctx_t *)userdata;
+    if (!ctx || !ctx->app || !ctx->app->shell || !ev) {
+        return false;
+    }
+    if (ev->action != GUI_KEY_DOWN) {
+        return false;
+    }
+    desktop_shell_t *shell = ctx->app->shell;
+    bool ctrl = (ev->modifiers & (uint16_t)(GUI_MOD_LCTRL | GUI_MOD_RCTRL)) != 0u;
+    if (ctrl && (ev->physical_key == 0x10u || ev->codepoint == 'q' ||
+                 ev->codepoint == 'Q')) {
+        desktop_shell_request_quit(shell);
+        return true;
+    }
+    if (ev->physical_key == 0x0Fu) { /* Tab */
+        if (ctx->input) {
+            bool forward =
+                (ev->modifiers & (uint16_t)(GUI_MOD_LSHIFT | GUI_MOD_RSHIFT)) == 0u;
+            (void)gui_focus_move(ctx->input,
+                                 forward ? GUI_FOCUS_FORWARD : GUI_FOCUS_BACKWARD);
+            return true;
+        }
+    }
+    bool is_esc = (ev->physical_key == 0x01u || ev->codepoint == 0x1Bu);
+    if (ctx->is_content && desktop_shell_state(shell) == DESKTOP_STATE_APP) {
+        if (desktop_app_handle_key(shell, ev)) {
+            return true;
+        }
+    }
+    if (is_esc) {
+        desktop_shell_request(shell, DESKTOP_INTENT_ESC, NULL);
+        return true;
+    }
+    return false;
+}
+
+static bool content_window_open(shell_app_t *app, const char *title)
+{
+    desktop_shell_t *shell = app->shell;
+    gui_window_role_t role;
+    memset(&role, 0, sizeof(role));
+    role.layer = GUI_WINDOW_LAYER_NORMAL;
+    role.anchor = GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT |
+                  GUI_WINDOW_ANCHOR_BOTTOM | GUI_WINDOW_ANCHOR_RIGHT;
+    role.margin_top = TOPBAR_H;
+    role.margin_bottom = TASKBAR_H;
+    role.keyboard = GUI_WINDOW_KEYBOARD_ON_DEMAND;
+    uint32_t work_h = app->screen.height - TOPBAR_H - TASKBAR_H;
+
+    bool uncertain = false;
+    if (!shell_window_open(&app->content, app->socket_path, title,
+                           app->screen.width, work_h, &role, &app->screen,
+                           &uncertain, shell_app_key_handler, &app->content_key)) {
+        if (uncertain) {
+            app->failed = true;
+        }
+        return false;
+    }
+    app->content_key.app = app;
+    app->content_key.is_content = true;
+    app->content_key.input = app->content.input;
+
+    desktop_shell_bind_window(shell, app->content.platform, app->content.input);
+    gui_widget_t root = GUI_WIDGET_NONE;
+    bool built = shell_content_build(app->content.platform, app->content.input,
+                                     shell, &root);
+    if (!built) {
+        (void)shell_window_close(&app->content, WINDOW_CLOSE_TIMEOUT_MS);
+        app->content_root = GUI_WIDGET_NONE;
+        return false;
+    }
+    app->content.root = root;
+    app->content_root = root;
+    if (!shell_window_confirm(&app->content, WINDOW_CONFIRM_TIMEOUT_MS)) {
+        int rc = shell_window_close(&app->content, WINDOW_CLOSE_TIMEOUT_MS);
+        if (rc != 0) {
+            app->failed = true;
+        }
+        app->content_root = GUI_WIDGET_NONE;
+        return false;
+    }
+    return true;
+}
+
+static void content_window_close(shell_app_t *app)
+{
+    if (!app->content.platform) {
+        return;
+    }
+    int rc = shell_window_close(&app->content, WINDOW_CLOSE_TIMEOUT_MS);
+    if (rc != 0) {
+        app->failed = true;
+    }
+    app->content_root = GUI_WIDGET_NONE;
+}
+
+static const char *content_title_for_state(desktop_shell_t *shell, char *buf, size_t len)
+{
+    if (desktop_shell_state(shell) == DESKTOP_STATE_DRAWER) {
+        return "Drawer";
+    }
+    desktop_app_id_t id = desktop_shell_current_app_id(shell);
+    const desktop_app_info_t *info = desktop_app_info(id);
+    const char *name = info ? info->name : desktop_shell_current_app(shell);
+    snprintf(buf, len, "App: %s", name);
+    return buf;
+}
+
+static pid_t spawn_wallpaper(shell_app_t *app, const shell_cli_config_t *cfg)
+{
+    int pipefd[2];
+    if (pipe(pipefd) != 0) {
+        return 0;
+    }
+    fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
     pid_t pid = fork();
     if (pid < 0) {
-        fprintf(stderr, "desktop: failed to fork terminal (errno=%d)\n", errno);
-        return false;
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return 0;
     }
     if (pid == 0) {
-        for (int fd = 3; fd < DESKTOP_CHILD_FD_SWEEP_MAX; fd++) {
-            close(fd);
-        }
+        sigset_t empty;
+        sigemptyset(&empty);
+        sigprocmask(SIG_SETMASK, &empty, NULL);
+        signal(SIGPIPE, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
-        signal(SIGPIPE, SIG_DFL);
-        if (wm_sock != NULL && wm_sock[0] != '\0') {
-            char *argv[] = {
-                (char *)"/bin/terminal",
-                (char *)"--windowed",
-                (char *)"--socket",
-                (char *)wm_sock,
-                NULL
-            };
-            exec("/bin/terminal", argv, environ);
-        } else {
-            char *argv[] = {
-                (char *)"/bin/terminal",
-                (char *)"--windowed",
-                NULL
-            };
-            exec("/bin/terminal", argv, environ);
+        close(pipefd[1]);
+        int pfd = pipefd[0];
+        if (pfd != 3) {
+            if (dup2(pfd, 3) < 0) _exit(127);
+            close(pfd);
         }
+        for (int fd = 4; fd < 64; fd++) {
+            close(fd);
+        }
+        char fdbuf[16];
+        snprintf(fdbuf, sizeof(fdbuf), "%d", 3);
+        int argc = 0;
+        char *args[16];
+        args[argc++] = (char *)"wm_wallpaper";
+        args[argc++] = (char *)"--socket";
+        args[argc++] = (char *)app->socket_path;
+        if (cfg->wallpaper_explicit) {
+            args[argc++] = (char *)"--wallpaper";
+            args[argc++] = (char *)cfg->wallpaper_path;
+            if (cfg->mode_explicit) {
+                args[argc++] = (char *)"--wallpaper-mode";
+                args[argc++] = (char *)cfg->wallpaper_mode;
+            }
+            args[argc++] = (char *)"--explicit";
+        } else {
+            args[argc++] = (char *)"--wallpaper-mode";
+            args[argc++] = (char *)cfg->wallpaper_mode;
+        }
+        args[argc++] = (char *)"--parent-fd";
+        args[argc++] = fdbuf;
+        args[argc] = NULL;
+        execv("/bin/wm_wallpaper", args);
         _exit(127);
     }
+    close(pipefd[0]);
+    app->parent_pipe_write = pipefd[1];
+    app->wallpaper_pid = pid;
+    return pid;
+}
+
+static void terminate_wallpaper(shell_app_t *app)
+{
+    if (app->parent_pipe_write >= 0) {
+        close(app->parent_pipe_write);
+        app->parent_pipe_write = -1;
+    }
+    if (app->wallpaper_pid <= 0) {
+        return;
+    }
+    pid_t pid = app->wallpaper_pid;
+    (void)kill(pid, SIGTERM);
+    pid_t r = 0;
+    for (int i = 0; i < 50; i++) {
+        r = waitpid(pid, NULL, WNOHANG);
+        if (r == pid || (r < 0 && errno != EINTR)) {
+            break;
+        }
+        struct timespec pause = { .tv_sec = 0, .tv_nsec = 10000000L };
+        (void)nanosleep(&pause, NULL);
+    }
+    if (r != pid) {
+        (void)kill(pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
+        }
+    }
+    app->wallpaper_pid = 0;
+}
+
+static void reap_wallpaper(shell_app_t *app)
+{
+    if (app->wallpaper_pid <= 0) {
+        return;
+    }
+    int status = 0;
+    pid_t r;
+    while ((r = waitpid(app->wallpaper_pid, &status, WNOHANG)) < 0 && errno == EINTR) {
+    }
+    if (r == app->wallpaper_pid) {
+        if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+            fprintf(stderr, "shell: wm_wallpaper exited with status %d\n",
+                    WEXITSTATUS(status));
+        } else if (WIFSIGNALED(status)) {
+            fprintf(stderr, "shell: wm_wallpaper killed by signal %d\n",
+                    WTERMSIG(status));
+        }
+        app->wallpaper_pid = 0;
+    }
+}
+
+static bool role_top(uint32_t anchor, uint32_t zone, uint32_t edge,
+                     gui_window_role_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->layer = GUI_WINDOW_LAYER_TOP;
+    out->anchor = anchor;
+    out->exclusive_zone = zone;
+    out->zone_edge = edge;
+    out->keyboard = GUI_WINDOW_KEYBOARD_ON_DEMAND;
     return true;
-}
-
-/* 离屏冒烟模式的分辨率（仅供自动化测试取像素）。 */
-#define SMOKE_WIDTH  640
-#define SMOKE_HEIGHT 480
-
-static int write_probe_state(const char *nonce, uint64_t seq, desktop_shell_t *shell)
-{
-    desktop_probe_state_t st;
-    if (desktop_shell_probe_get_state(shell, &st) != 0) {
-        return -1;
-    }
-    char tmp_path[128];
-    char target_path[128];
-    char buf[1024];
-    snprintf(tmp_path, sizeof(tmp_path), "/tmp/gui-desktop-%s.state.tmp", nonce);
-    snprintf(target_path, sizeof(target_path), "/tmp/gui-desktop-%s.state", nonce);
-
-    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd < 0) {
-        return -1;
-    }
-    int len = snprintf(buf, sizeof(buf),
-                       "{\n"
-                       "  \"nonce\": \"%s\",\n"
-                       "  \"seq\": %llu,\n"
-                       "  \"surface\": \"%s\",\n"
-                       "  \"app_id\": \"%s\",\n"
-                       "  \"cwd\": \"%s\",\n"
-                       "  \"subtitle\": \"%s\",\n"
-                       "  \"focus_tag\": \"%s\",\n"
-                       "  \"item_count\": %u\n"
-                       "}\n",
-                       nonce,
-                       (unsigned long long)seq,
-                       st.surface,
-                       st.app_id,
-                       st.cwd,
-                       st.subtitle,
-                       st.focus_tag,
-                       st.item_count);
-    if (len > 0) {
-        (void)write(fd, buf, (size_t)len);
-    }
-    close(fd);
-
-    return rename(tmp_path, target_path);
-}
-
-static bool probe_state_equal(const desktop_probe_state_t *a,
-                              const desktop_probe_state_t *b)
-{
-    if (a->item_count != b->item_count) return false;
-    if (strcmp(a->surface, b->surface) != 0) return false;
-    if (strcmp(a->app_id, b->app_id) != 0) return false;
-    if (strcmp(a->cwd, b->cwd) != 0) return false;
-    if (strcmp(a->subtitle, b->subtitle) != 0) return false;
-    if (strcmp(a->focus_tag, b->focus_tag) != 0) return false;
-    return true;
-}
-
-static void report_platform_failure(const char *what, int err)
-{
-    if (err == EBUSY) {
-        fprintf(stderr, "desktop: %s: the display is owned by another GUI\n", what);
-    } else {
-        fprintf(stderr, "desktop: %s: %s (errno=%d)\n", what, strerror(err), err);
-    }
-}
-
-/*
- * 原生按键回调：先于 LVGL 控件路径执行。
- *
- * 返回 true 表示本次按键已被外壳消费，不再进入 LVGL 的 keypad 路径。
- * ESC 交给外壳做「返回上一层」；其余键（Tab / Enter / 方向键）一律
- * 交给 LVGL 的焦点组与控件处理。
- */
-static bool on_native_key(const gui_key_event_t *event, void *userdata)
-{
-    desktop_shell_t *shell = (desktop_shell_t *)userdata;
-    if (shell == NULL || event == NULL) {
-        return false;
-    }
-    return desktop_shell_handle_key(shell, event);
 }
 
 int main(int argc, char **argv)
 {
-    bool smoke = (argc > 1 && argv[1] != NULL && strcmp(argv[1], "smoke") == 0);
-    bool probe = false;
-    bool windowed = false;
-    bool desktop_bg = false;
-    const char *wm_sock = NULL;
-    uint32_t win_w = 520;
-    uint32_t win_h = 360;
-    const char *probe_nonce = NULL;
-    if (argc >= 2 && argv[1] != NULL && strcmp(argv[1], "probe") == 0) {
-        if (argc < 3 || argv[2] == NULL) {
-            fprintf(stderr, "desktop: probe requires a hex nonce argument\n");
-            return 1;
-        }
-        probe_nonce = argv[2];
-        size_t nlen = strlen(probe_nonce);
-        if (nlen == 0 || nlen > 64) {
-            fprintf(stderr, "desktop: invalid probe nonce length\n");
-            return 1;
-        }
-        for (size_t i = 0; i < nlen; i++) {
-            char c = probe_nonce[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
-                fprintf(stderr, "desktop: invalid probe nonce (hex required)\n");
-                return 1;
-            }
-        }
-        probe = true;
+    shell_cli_config_t cfg;
+    if (shell_cli_parse(argc, argv, &cfg) != 0) {
+        fprintf(stderr, "desktop: invalid arguments\n");
+        return 1;
     }
-
-    if (!smoke && !probe) {
-        for (int i = 1; i < argc; i++) {
-            if (argv[i] == NULL) continue;
-            if (strcmp(argv[i], "--windowed") == 0) {
-                windowed = true;
-            } else if (strcmp(argv[i], "--desktop") == 0) {
-                windowed = true;
-                desktop_bg = true;
-                win_w = 0;
-                win_h = 0;
-            } else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
-                wm_sock = argv[++i];
-            } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
-                win_w = (uint32_t)strtoul(argv[++i], NULL, 10);
-            } else if (strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
-                win_h = (uint32_t)strtoul(argv[++i], NULL, 10);
-            }
-        }
-        if (!windowed) {
-            const char *env_sock = getenv("WM_SOCKET");
-            if (env_sock != NULL && env_sock[0] != '\0') {
-                windowed = true;
-                wm_sock = env_sock;
-            }
-        }
-    }
-
-    gui_config_t pcfg = {
-        .mode = GUI_MODE_ONSCREEN,
-        .width = 0,
-        .height = 0,
-        .buffer_lines = 0,
-    };
-    if (smoke) {
-        pcfg.mode = GUI_MODE_OFFSCREEN;
-        pcfg.width = SMOKE_WIDTH;
-        pcfg.height = SMOKE_HEIGHT;
-    } else if (windowed) {
-        if (desktop_bg && (win_w == 0 || win_h == 0)) {
-            wm_client_t *probe_cli = wm_connect(wm_sock, NULL, NULL);
-            if (probe_cli != NULL) {
-                wm_screen_info_t sinfo;
-                if (wm_client_get_screen_info(probe_cli, &sinfo) == 0 &&
-                    sinfo.width > 0 && sinfo.height > 0) {
-                    win_w = sinfo.width;
-                    win_h = sinfo.height;
-                }
-                wm_disconnect(probe_cli);
-            }
-        }
-        pcfg.mode = GUI_MODE_WINDOWED;
-        pcfg.width = win_w > 0 ? win_w : 520;
-        pcfg.height = win_h > 0 ? win_h : 360;
-        pcfg.wm_socket_path = wm_sock;
-        pcfg.window_flags = desktop_bg
-            ? WM_SURFACE_FLAG_BACKGROUND
-            : (WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE);
-    }
-
-    gui_platform_t *platform = gui_platform_create(&pcfg);
-    if (platform == NULL) {
-        report_platform_failure("cannot create the display platform", errno);
+    shell_app_t app;
+    memset(&app, 0, sizeof(app));
+    app.parent_pipe_write = -1;
+    if (shell_cli_resolve_socket(&cfg, getenv("WM_SOCKET"), app.socket_path,
+                                 sizeof(app.socket_path)) != 0) {
+        fprintf(stderr, "desktop: invalid socket\n");
         return 1;
     }
 
-    /*
-     * 输入：允许无鼠标降级（纯键盘也能跑），但设备缺失之外的原因仍然是
-     * 致命错误。
-     *
-     * 输入模式必须与平台模式配对（libgui 的硬约束）：真实设备只允许屏幕
-     * 平台，合成输入只允许离屏平台。冒烟模式跑在离屏平台上，因此用合成
-     * 输入 —— 它不碰 /dev/keyboard，也不占显示租约。
-     */
-    gui_input_config_t icfg = {
-        .mode = smoke ? GUI_INPUT_SYNTHETIC : (windowed ? GUI_INPUT_WINDOWED : GUI_INPUT_DEVICES),
-        .require_mouse = false,
-    };
-    gui_input_t *input = gui_input_create(platform, &icfg);
-    if (input == NULL) {
-        report_platform_failure("cannot create the input", errno);
-        gui_platform_destroy(platform);
+    if (gui_query_screen(app.socket_path, &app.screen) != 0) {
+        fprintf(stderr, "desktop: cannot query wm (errno=%d)\n", errno);
+        return 1;
+    }
+    if (!app.screen.supports_layers || !app.screen.supports_layer_v2) {
+        fprintf(stderr, "desktop: wm lacks layered surface v2 capability\n");
+        return 1;
+    }
+    if (app.screen.width < WM_MIN_WORK_AREA_W ||
+        app.screen.height <= TOPBAR_H + TASKBAR_H ||
+        app.screen.height - TOPBAR_H - TASKBAR_H < WM_MIN_WORK_AREA_H) {
+        fprintf(stderr, "desktop: screen too small for shell layout\n");
         return 1;
     }
 
-    /*
-     * 外壳需要平台与输入**两个**有效且关联的句柄：焦点引擎住在输入对象
-     * 里，外壳登记的每一个可聚焦控件都必须属于同一个平台。
-     */
-    desktop_shell_t *shell = desktop_shell_create(platform, input);
-    if (shell == NULL) {
-        fprintf(stderr, "desktop: cannot create the desktop shell (errno=%d)\n",
-                errno);
-        gui_input_destroy(input);
-        gui_platform_destroy(platform);
+    signal(SIGPIPE, SIG_IGN);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_stop_signal;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
+    app.shell = desktop_shell_create_detached();
+    if (!app.shell) {
+        fprintf(stderr, "desktop: cannot create shell state\n");
         return 1;
     }
 
-    gui_input_set_key_handler(input, on_native_key, shell);
-    if (windowed) {
-        desktop_shell_set_terminal_launcher(shell, launch_windowed_terminal,
-                                            (void *)wm_sock);
+    app.top_key.app = &app;
+    app.task_key.app = &app;
+    app.content_key.app = &app;
+
+    gui_window_role_t top_role;
+    role_top(GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT |
+             GUI_WINDOW_ANCHOR_RIGHT, TOPBAR_H, GUI_WINDOW_ANCHOR_TOP, &top_role);
+    bool uncertain = false;
+    if (!shell_window_open(&app.topbar, app.socket_path, "TopBar",
+                           app.screen.width, TOPBAR_H, &top_role, &app.screen,
+                           &uncertain, shell_app_key_handler, &app.top_key)) {
+        fprintf(stderr, "desktop: cannot create TopBar (errno=%d)\n", errno);
+        desktop_shell_destroy(app.shell);
+        return 1;
+    }
+    app.top_key.is_content = false;
+    app.top_key.input = app.topbar.input;
+    if (!shell_topbar_build(app.topbar.platform, app.topbar.input, app.shell,
+                            &app.top_root, &app.top_clock, &app.top_exit) ||
+        !shell_window_confirm(&app.topbar, WINDOW_CONFIRM_TIMEOUT_MS)) {
+        fprintf(stderr, "desktop: TopBar build/confirm failed (errno=%d)\n", errno);
+        (void)shell_window_close(&app.topbar, WINDOW_CLOSE_TIMEOUT_MS);
+        desktop_shell_destroy(app.shell);
+        return 1;
     }
 
-    uint64_t probe_seq = 1;
-    desktop_probe_state_t last_probe_st;
-    memset(&last_probe_st, 0, sizeof(last_probe_st));
-    if (probe) {
-        desktop_shell_probe_get_state(shell, &last_probe_st);
-        write_probe_state(probe_nonce, probe_seq, shell);
+    gui_window_role_t task_role;
+    role_top(GUI_WINDOW_ANCHOR_BOTTOM | GUI_WINDOW_ANCHOR_LEFT |
+             GUI_WINDOW_ANCHOR_RIGHT, TASKBAR_H, GUI_WINDOW_ANCHOR_BOTTOM, &task_role);
+    if (!shell_window_open(&app.taskbar, app.socket_path, "TaskBar",
+                           app.screen.width, TASKBAR_H, &task_role, &app.screen,
+                           &uncertain, shell_app_key_handler, &app.task_key)) {
+        fprintf(stderr, "desktop: cannot create TaskBar (errno=%d)\n", errno);
+        (void)shell_window_close(&app.topbar, WINDOW_CLOSE_TIMEOUT_MS);
+        desktop_shell_destroy(app.shell);
+        return 1;
+    }
+    app.task_key.is_content = false;
+    app.task_key.input = app.taskbar.input;
+    if (!shell_taskbar_build(app.taskbar.platform, app.taskbar.input, app.shell,
+                             &app.task_root) ||
+        !shell_window_confirm(&app.taskbar, WINDOW_CONFIRM_TIMEOUT_MS)) {
+        fprintf(stderr, "desktop: TaskBar build/confirm failed (errno=%d)\n", errno);
+        (void)shell_window_close(&app.taskbar, WINDOW_CLOSE_TIMEOUT_MS);
+        (void)shell_window_close(&app.topbar, WINDOW_CLOSE_TIMEOUT_MS);
+        desktop_shell_destroy(app.shell);
+        return 1;
     }
 
-    struct pollfd fds[2];
-    unsigned nfds = 0;
-    int rc = 0;
+    desktop_shell_bind_window(app.shell, app.taskbar.platform, app.taskbar.input);
+    if (shell_cli_wallpaper_enabled(&cfg)) {
+        (void)spawn_wallpaper(&app, &cfg);
+    }
 
-    for (;;) {
-        nfds = 0;
-        int want = gui_input_get_pollfds(input, fds);
-        if (want > 0) {
-            nfds = (unsigned)want;
-            int ready = poll(fds, nfds, 50);
-            if (ready > 0) {
-                gui_input_dispatch(input, fds, nfds);
-            } else if (ready < 0 && errno != EINTR) {
-                fprintf(stderr, "desktop: poll failed (errno=%d)\n", errno);
-                rc = 1;
-                break;
-            }
+    int exit_rc = 0;
+    while (!g_stop_signal && !desktop_shell_should_quit(app.shell) && !app.failed) {
+        struct pollfd pfds[3];
+        shell_window_t *mods[3];
+        int nfds = 0;
+        if (app.topbar.platform) {
+            int n = gui_input_get_pollfds(app.topbar.input, &pfds[nfds]);
+            if (n > 0) { mods[nfds] = &app.topbar; nfds++; }
         }
-
-        uint32_t next_delay = 0;
-        gui_status_t status = gui_platform_step(platform, &next_delay);
-        if (status == GUI_STATUS_EAGAIN) {
+        if (app.taskbar.platform) {
+            int n = gui_input_get_pollfds(app.taskbar.input, &pfds[nfds]);
+            if (n > 0) { mods[nfds] = &app.taskbar; nfds++; }
+        }
+        if (app.content.platform) {
+            int n = gui_input_get_pollfds(app.content.input, &pfds[nfds]);
+            if (n > 0) { mods[nfds] = &app.content; nfds++; }
+        }
+        int pr = poll(pfds, (nfds_t)nfds, 50);
+        if (pr < 0 && errno == EINTR) {
             continue;
         }
-        if (windowed && status == GUI_STATUS_CLOSED) {
-            rc = 0;
-            break;
-        }
-        if (status != GUI_STATUS_OK) {
-            fprintf(stderr, "desktop: the display platform reached a terminal state (status=%d, reason=%s, errno=%d)\n",
-                    (int)status, gui_platform_status_reason(status), errno);
-            rc = 1;
-            break;
-        }
-
-        /*
-         * 迁移只在这里发生：LVGL 回调期间不得销毁控件树。
-         *
-         * 导航的提交阶段失败（控件创建或焦点登记失败）时，旧树已经被
-         * 删除，无法回滚：主循环在这里清理并退出，不假装一切正常。
-         */
-        if (desktop_shell_apply_pending(shell) != 0) {
-            fprintf(stderr, "desktop: the desktop shell failed to rebuild (errno=%d)\n",
-                    errno);
-            desktop_shell_destroy(shell);
-            gui_input_destroy(input);
-            gui_platform_destroy(platform);
-            return 1;
-        }
-        desktop_shell_tick(shell);
-        if (windowed) {
-            while (waitpid(-1, NULL, WNOHANG) > 0) {
+        if (pr > 0) {
+            for (int i = 0; i < nfds; i++) {
+                if (pfds[i].revents == 0) continue;
+                struct pollfd one = pfds[i];
+                (void)gui_input_dispatch(mods[i]->input, &one, 1);
             }
         }
-
-        if (desktop_shell_should_quit(shell)) {
-            break;
+        for (int i = 0; i < nfds; i++) {
+            shell_window_t *w = mods[i];
+            uint32_t delay = 0;
+            gui_status_t st = gui_platform_step(w->platform, &delay);
+            if (st == GUI_STATUS_OK || st == GUI_STATUS_EAGAIN) {
+                continue;
+            }
+            if (w == &app.content) {
+                content_window_close(&app);
+                desktop_shell_set_state_for_build(app.shell, DESKTOP_STATE_HOME, NULL);
+                desktop_shell_bind_window(app.shell, app.taskbar.platform,
+                                          app.taskbar.input);
+            } else {
+                app.failed = true;
+                goto loop_done;
+            }
+            (void)st;
+            goto loop_done_step;
         }
-
-        if (probe) {
-            desktop_probe_state_t cur_probe_st;
-            if (desktop_shell_probe_get_state(shell, &cur_probe_st) == 0) {
-                if (!probe_state_equal(&cur_probe_st, &last_probe_st)) {
-                    probe_seq++;
-                    last_probe_st = cur_probe_st;
-                    write_probe_state(probe_nonce, probe_seq, shell);
+    loop_done_step:;
+        bool state_changed = false;
+        bool clock_changed = false;
+        bool density_changed = false;
+        (void)desktop_shell_apply_pending_windowed(app.shell, &state_changed,
+                                                   &clock_changed,
+                                                   &density_changed);
+        if (state_changed) {
+            content_window_close(&app);
+            desktop_state_t state = desktop_shell_state(app.shell);
+            if (state != DESKTOP_STATE_HOME) {
+                char title_buf[64];
+                const char *title = content_title_for_state(app.shell, title_buf,
+                                                            sizeof(title_buf));
+                if (!content_window_open(&app, title)) {
+                    if (app.failed) {
+                        goto loop_done;
+                    }
+                    desktop_shell_set_state_for_build(app.shell, DESKTOP_STATE_HOME, NULL);
+                    desktop_shell_bind_window(app.shell, app.taskbar.platform,
+                                              app.taskbar.input);
+                }
+            } else {
+                desktop_shell_bind_window(app.shell, app.taskbar.platform,
+                                          app.taskbar.input);
+            }
+        }
+        if (density_changed && app.content.platform) {
+            /* Rebuild content window to apply density-dependent metrics. */
+            desktop_state_t state = desktop_shell_state(app.shell);
+            if (state != DESKTOP_STATE_HOME) {
+                content_window_close(&app);
+                char title_buf[64];
+                const char *title = content_title_for_state(app.shell, title_buf,
+                                                            sizeof(title_buf));
+                if (!content_window_open(&app, title)) {
+                    if (app.failed) goto loop_done;
+                    desktop_shell_set_state_for_build(app.shell, DESKTOP_STATE_HOME, NULL);
+                    desktop_shell_bind_window(app.shell, app.taskbar.platform,
+                                              app.taskbar.input);
                 }
             }
         }
-
-        if (smoke) {
-            /* 冒烟模式：渲染一帧后退出，供自动化测试取像素。 */
-            break;
+        bool clock_24h = true;
+        desktop_shell_get_settings(app.shell, NULL, NULL, &clock_24h);
+        (void)shell_topbar_refresh(app.topbar.platform, app.top_clock, wall_now(),
+                                   clock_24h);
+        if (desktop_shell_state(app.shell) == DESKTOP_STATE_APP && app.content.platform) {
+            desktop_app_refresh(app.shell);
+        }
+        reap_wallpaper(&app);
+        (void)clock_changed;
+    }
+loop_done:
+    terminate_wallpaper(&app);
+    if (app.content.platform) {
+        content_window_close(&app);
+    }
+    if (app.taskbar.platform) {
+        if (shell_window_close(&app.taskbar, WINDOW_CLOSE_TIMEOUT_MS) != 0) {
+            app.failed = true;
         }
     }
-
-    desktop_shell_destroy(shell);
-    gui_input_destroy(input);
-    gui_platform_destroy(platform);
-
-    /* Smoke mode reports via the automation marker on stdout (fd 1):
-     * under -serial stdio that is the QEMU serial line the runner
-     * greps for.  Only reached after a full render + clean teardown. */
-    if (smoke && rc == 0) {
-        static const char msg[] = "[DESKTOP] SMOKE PASS\n";
-        if (write(1, msg, sizeof(msg) - 1) != (ssize_t)(sizeof(msg) - 1))
-            return 1;
+    if (app.topbar.platform) {
+        if (shell_window_close(&app.topbar, WINDOW_CLOSE_TIMEOUT_MS) != 0) {
+            app.failed = true;
+        }
     }
-    return rc;
+    if (app.failed) {
+        exit_rc = 1;
+    }
+    desktop_shell_bind_window(app.shell, NULL, NULL);
+    desktop_shell_destroy(app.shell);
+    return exit_rc;
 }
