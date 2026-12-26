@@ -87,6 +87,14 @@ typedef struct {
 
     // Scrolling state
     int  scroll_lines_pending;          // lines scrolled since last render flush
+
+    // Opt-in scrollback ring buffer (sb_cap == 0 disables allocation, preserving TUI footprint)
+    term_cell_t *sb_buf;                // flat [sb_cap * sb_cols], NULL when disabled
+    int          sb_cap;                // max history lines (0 = disabled)
+    int          sb_cols;               // column width of each row in sb_buf
+    int          sb_head;               // next write slot index in [0, sb_cap)
+    int          sb_count;              // valid history lines in [0, sb_cap]
+    int          view_offset;           // lines scrolled up from live bottom in [0, sb_count]
 } term_core_t;
 
 // Initialize the core for a rows × cols screen.  Allocates the internal
@@ -116,6 +124,22 @@ bool term_core_input(term_core_t *t, uint8_t c);
 
 // Pointer to the ACTIVE buffer (main or alt), flat [rows * cols].
 term_cell_t *term_core_screen(term_core_t *t);
+
+// Configure scrollback capacity in lines (0 disables and frees history buffer).
+// Preserves the most recent min(sb_count, cap) lines on resize.
+// Atomic on allocation failure: leaves prior state intact and returns -1.
+int term_core_set_scrollback_cap(term_core_t *t, int cap);
+
+// Pointer to the cells for viewport row vrow (0..rows-1), taking alt_active
+// and view_offset into account. Returns NULL if out of range or uninitialized.
+const term_cell_t *term_core_view_row(const term_core_t *t, int vrow);
+
+// Adjust viewport offset by delta lines (delta > 0 scrolls up into older history,
+// delta < 0 scrolls down toward live output). Returns true if view_offset changed.
+bool term_core_scroll_view(term_core_t *t, int delta);
+
+// Reset view_offset to 0 (live bottom). Returns true if view_offset was non-zero.
+bool term_core_reset_view(term_core_t *t);
 
 // Extract text from the active screen buffer between normalized endpoints
 // (start_row, start_col) .. (end_row, end_col) inclusive. Blank glyphs become

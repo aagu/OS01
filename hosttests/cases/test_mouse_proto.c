@@ -54,11 +54,11 @@ static void case_mouse_packet_parser(void)
     packet(&s, &e, 0x09, 0x08, 0x00, 0x01, 1);
     assert_eq(1, e.buttons);
     assert_eq(8, e.dx); /* data byte bit3 set is not a new header */
-    assert_eq(1, e.wheel);
-    packet(&s, &e, 0x08, 0x00, 0x00, 0x0f, 1);
     assert_eq(-1, e.wheel);
+    packet(&s, &e, 0x08, 0x00, 0x00, 0x0f, 1);
+    assert_eq(1, e.wheel);
     packet(&s, &e, 0x08, 0x00, 0x00, 0x08, 1);
-    assert_eq(-8, e.wheel);
+    assert_eq(8, e.wheel);
     assert_eq(0, e.reserved);
 }
 

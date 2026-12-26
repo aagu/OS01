@@ -4529,6 +4529,174 @@ TEST_FUNC(test_wm_render_selection_reverse_video)
 }
 
 
+
+static void test_core_scrollback_ring_sticky_and_csi3j(void)
+{
+    term_core_t c;
+    memset(&c, 0, sizeof(c));
+    term_core_init(&c, 3, 6);
+    /* Default disabled: TUI zero-allocation footprint */
+    assert_eq(0, c.sb_cap);
+    assert_true(c.sb_buf == NULL);
+    assert_eq(0, c.sb_count);
+    assert_eq(0, c.view_offset);
+
+    assert_eq(0, term_core_set_scrollback_cap(&c, 4));
+    assert_eq(4, c.sb_cap);
+    assert_true(c.sb_buf != NULL);
+
+    /* Emit 6 lines on a 3-row screen: 3 lines scroll into history (L0, L1, L2),
+     * live screen holds L3, L4, L5. */
+    feed_str(&c, "L0\nL1\nL2\nL3\nL4\nL5");
+    assert_eq(3, c.sb_count);
+    assert_eq(0, c.view_offset);
+    assert_eq('L', term_core_view_row(&c, 0)[0].glyph);
+    assert_eq('3', term_core_view_row(&c, 0)[1].glyph);
+    assert_eq('5', term_core_view_row(&c, 2)[1].glyph);
+
+    /* Scroll up by 2: viewport shows L1, L2, L3 */
+    assert_true(term_core_scroll_view(&c, 2));
+    assert_eq(2, c.view_offset);
+    assert_eq('1', term_core_view_row(&c, 0)[1].glyph);
+    assert_eq('2', term_core_view_row(&c, 1)[1].glyph);
+    assert_eq('3', term_core_view_row(&c, 2)[1].glyph);
+
+    /* Clear dirty flags and emit a new line while scrolled back:
+     * sticky scrollback increments view_offset to 3, viewport stays on L1, L2, L3,
+     * and scroll_lines_pending stays 0. */
+    for (int r = 0; r < c.rows; ++r)
+        for (int col = 0; col < c.cols; ++col)
+            term_core_clear_dirty(&c, r, col);
+    c.scroll_lines_pending = 0;
+    feed_str(&c, "\nL6");
+    assert_eq(4, c.sb_count);
+    assert_eq(3, c.view_offset);
+    assert_eq(0, c.scroll_lines_pending);
+    assert_eq('1', term_core_view_row(&c, 0)[1].glyph);
+    assert_eq('2', term_core_view_row(&c, 1)[1].glyph);
+    assert_eq('3', term_core_view_row(&c, 2)[1].glyph);
+
+    /* Scroll to top (view_offset == sb_cap == 4): viewport shows L0, L1, L2 */
+    assert_true(term_core_scroll_view(&c, 100));
+    assert_eq(4, c.view_offset);
+    assert_eq('0', term_core_view_row(&c, 0)[1].glyph);
+
+    /* Overflow ring buffer while pinned at top: L0 evicted, view_offset stays 4,
+     * viewport shifts to L1, L2, L3 and all cells are marked dirty. */
+    for (int r = 0; r < c.rows; ++r)
+        for (int col = 0; col < c.cols; ++col)
+            term_core_clear_dirty(&c, r, col);
+    feed_str(&c, "\nL7");
+    assert_eq(4, c.sb_count);
+    assert_eq(4, c.view_offset);
+    assert_eq('1', term_core_view_row(&c, 0)[1].glyph);
+    assert_true(term_core_is_dirty(&c, 0, 0));
+
+    /* Shrink scrollback cap to 2 keeps newest 2 lines (L3, L4) and clamps view_offset */
+    assert_eq(0, term_core_set_scrollback_cap(&c, 2));
+    assert_eq(2, c.sb_cap);
+    assert_eq(2, c.sb_count);
+    assert_eq(2, c.view_offset);
+    assert_eq('3', term_core_view_row(&c, 0)[1].glyph);
+    assert_eq('4', term_core_view_row(&c, 1)[1].glyph);
+
+    /* CSI 2 J preserves scrollback; CSI 3 J clears scrollback + view_offset */
+    feed_str(&c, "\x1b[2J");
+    assert_eq(2, c.sb_count);
+    feed_str(&c, "\x1b[3J");
+    assert_eq(0, c.sb_count);
+    assert_eq(0, c.view_offset);
+
+    /* OOM on set_scrollback_cap leaves prior cap intact */
+    g_malloc_fail_nth = 1;
+    assert_eq(-1, term_core_set_scrollback_cap(&c, 10));
+    g_malloc_fail_nth = 0;
+    assert_eq(2, c.sb_cap);
+
+    /* Disable scrollback frees buffer */
+    assert_eq(0, term_core_set_scrollback_cap(&c, 0));
+    assert_eq(0, c.sb_cap);
+    assert_true(c.sb_buf == NULL);
+
+    term_core_free(&c);
+}
+
+static void test_core_scrollback_selection_and_alt_isolation(void)
+{
+    term_core_t c;
+    memset(&c, 0, sizeof(c));
+    term_core_init(&c, 3, 8);
+    assert_eq(0, term_core_set_scrollback_cap(&c, 10));
+
+    feed_str(&c, "ALPHA\nBETA\nGAMMA\nDELTA\nEPSILON");
+    /* History: ALPHA, BETA; Live: GAMMA, DELTA, EPSILON */
+    assert_eq(2, c.sb_count);
+    assert_true(term_core_scroll_view(&c, 2));
+
+    char out[64];
+    memset(out, 0, sizeof(out));
+    size_t n = term_core_extract_selection(&c, 0, 0, 1, 7, out, sizeof(out) - 1);
+    out[n] = '\0';
+    assert_eq(0, strcmp(out, "ALPHA\nBETA"));
+
+    /* Enter alt screen: scroll_view returns false, alt scrolling does not pollute sb_buf */
+    feed_str(&c, "\x1b[?1049hALT0\nALT1\nALT2\nALT3");
+    assert_true(c.alt_active);
+    assert_eq(2, c.sb_count);
+    assert_true(!term_core_scroll_view(&c, 1));
+    assert_eq('A', term_core_view_row(&c, 0)[0].glyph);
+    assert_eq('1', term_core_view_row(&c, 0)[3].glyph);
+
+    /* Exit alt screen: restores main screen and resets view_offset to 0 */
+    feed_str(&c, "\x1b[?1049l");
+    assert_true(!c.alt_active);
+    assert_eq(0, c.view_offset);
+    assert_eq(2, c.sb_count);
+    assert_eq('G', term_core_view_row(&c, 0)[0].glyph);
+
+    term_core_free(&c);
+}
+
+static void test_core_scrollback_resize_push_pull_and_oom(void)
+{
+    term_core_t c;
+    memset(&c, 0, sizeof(c));
+    term_core_init(&c, 4, 6);
+    assert_eq(0, term_core_set_scrollback_cap(&c, 8));
+
+    feed_str(&c, "R0\nR1\nR2\nR3");
+    assert_eq(0, c.sb_count);
+    assert_eq(3, c.row);
+
+    /* Shrink height 4 -> 2: R0, R1 pushed to scrollback; live holds R2, R3; cursor at row 1 */
+    assert_eq(0, term_core_resize(&c, 2, 6));
+    assert_eq(2, c.sb_count);
+    assert_eq(1, c.row);
+    assert_eq('2', term_core_view_row(&c, 0)[1].glyph);
+    assert_eq('3', term_core_view_row(&c, 1)[1].glyph);
+    assert_true(term_core_scroll_view(&c, 2));
+    assert_eq('0', term_core_view_row(&c, 0)[1].glyph);
+    assert_eq('1', term_core_view_row(&c, 1)[1].glyph);
+
+    /* Grow height 2 -> 4: R0, R1 pulled back from scrollback; sb_count -> 0; view_offset clamped to 0 */
+    assert_eq(0, term_core_resize(&c, 4, 8));
+    assert_eq(0, c.sb_count);
+    assert_eq(0, c.view_offset);
+    assert_eq(3, c.row);
+    assert_eq('0', term_core_view_row(&c, 0)[1].glyph);
+    assert_eq('3', term_core_view_row(&c, 3)[1].glyph);
+
+    /* OOM on 4th malloc (new_sb) during resize leaves core intact */
+    g_malloc_fail_nth = 4;
+    assert_eq(-1, term_core_resize(&c, 5, 10));
+    g_malloc_fail_nth = 0;
+    assert_eq(4, c.rows);
+    assert_eq(8, c.cols);
+    assert_eq('0', term_core_view_row(&c, 0)[1].glyph);
+
+    term_core_free(&c);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_init_blank, suite_reset_malloc, test_init_blank, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_write_glyph, suite_reset_malloc, test_write_glyph, suite_reset_malloc);
 HOST_CASE(HOSTTEST_SUITE_ID, test_newline_cursor, suite_reset_malloc, test_newline_cursor, suite_reset_malloc);
@@ -4620,4 +4788,8 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_damage_bridge_merge_terminates, suit
 HOST_CASE(HOSTTEST_SUITE_ID, test_key_clipboard_shortcuts_and_ctrl_c_negative, suite_reset_malloc, test_key_clipboard_shortcuts_and_ctrl_c_negative, suite_reset_malloc);
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_selection_reverse_video, suite_reset_malloc, test_wm_render_selection_reverse_video, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_ring_sticky_and_csi3j, suite_reset_malloc, test_core_scrollback_ring_sticky_and_csi3j, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_selection_and_alt_isolation, suite_reset_malloc, test_core_scrollback_selection_and_alt_isolation, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_core_scrollback_resize_push_pull_and_oom, suite_reset_malloc, test_core_scrollback_resize_push_pull_and_oom, suite_reset_malloc);
+
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
