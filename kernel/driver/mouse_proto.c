@@ -28,7 +28,9 @@ int mouse_proto_feed(mouse_proto_state_t *state, uint8_t byte,
     int8_t wheel = 0;
     if (state->wheel_mode) {
         uint8_t nibble = state->bytes[3] & 0x0f;
-        wheel = (int8_t)((nibble & 0x08) ? (int)nibble - 16 : nibble);
+        int raw_wheel = (nibble & 0x08) ? (int)nibble - 16 : (int)nibble;
+        /* Normalize to OS01 convention: positive = scroll up, negative = scroll down. */
+        wheel = (int8_t)(-raw_wheel);
     }
     event->buttons = flags & 0x07;
     event->wheel = wheel;

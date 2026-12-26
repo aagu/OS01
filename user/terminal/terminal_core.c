@@ -277,6 +277,15 @@ static inline bool has_buffers(const term_core_t *t)
     return t->main_buf && t->alt_buf && t->dirty;
 }
 
+static inline void mark_viewport_dirty(term_core_t *t, int row, int col)
+{
+    if (!has_buffers(t)) return;
+    int vrow = (t->alt_active || t->view_offset <= 0) ? row : (row + t->view_offset);
+    if (vrow >= 0 && vrow < t->rows && col >= 0 && col < t->cols) {
+        t->dirty[cell_idx(t, vrow, col)] = true;
+    }
+}
+
 static void blank_cell(term_core_t *t, term_cell_t *buf, int r, int c)
 {
     if (r < 0 || r >= t->rows || c < 0 || c >= t->cols) return;
@@ -288,7 +297,7 @@ static void blank_cell(term_core_t *t, term_cell_t *buf, int r, int c)
         buf[i].attrs = 0;
         buf[i].fg = 0;
         buf[i].bg = t->cur_bg;
-        t->dirty[i] = true;
+        mark_viewport_dirty(t, r, c);
     }
 }
 
@@ -305,7 +314,7 @@ static void set_glyph(term_core_t *t, int col, int row, uint8_t g)
         buf[i].attrs = t->cur_attrs;
         buf[i].fg = t->cur_fg;
         buf[i].bg = t->cur_bg;
-        t->dirty[i] = true;
+        mark_viewport_dirty(t, row, col);
     }
 }
 
@@ -314,6 +323,18 @@ static void scroll_active(term_core_t *t)
     term_cell_t *buf = t->alt_active ? t->alt_buf : t->main_buf;
     if (has_buffers(t)) {
         size_t row_elems = (size_t)t->cols;
+        bool pushed_sb = false;
+        if (!t->alt_active && t->sb_buf && t->sb_cap > 0 && t->sb_cols == t->cols) {
+            memcpy(t->sb_buf + (size_t)t->sb_head * row_elems,
+                   buf,
+                   row_elems * sizeof(term_cell_t));
+            t->sb_head = (t->sb_head + 1) % t->sb_cap;
+            if (t->sb_count < t->sb_cap) {
+                t->sb_count++;
+            }
+            pushed_sb = true;
+        }
+
         // Move rows 1..rows-1 up by one row, then clear the new bottom row.
         memmove(buf, buf + row_elems,
                 (size_t)(t->rows - 1) * row_elems * sizeof(term_cell_t));
@@ -325,14 +346,22 @@ static void scroll_active(term_core_t *t)
             cell->bg = t->cur_bg;
         }
 
-        // Shift dirty flags up by one row as well
-        memmove(t->dirty, t->dirty + row_elems,
-                (size_t)(t->rows - 1) * row_elems * sizeof(bool));
-        // Newly exposed bottom row is blank and must be drawn
-        for (int c = 0; c < t->cols; c++)
-            t->dirty[cell_idx(t, t->rows - 1, c)] = true;
+        if (!t->alt_active && t->view_offset > 0) {
+            if (pushed_sb && t->view_offset < t->sb_count) {
+                t->view_offset++;
+            } else {
+                term_core_mark_all_dirty(t);
+            }
+        } else {
+            // Shift dirty flags up by one row as well
+            memmove(t->dirty, t->dirty + row_elems,
+                    (size_t)(t->rows - 1) * row_elems * sizeof(bool));
+            // Newly exposed bottom row is blank and must be drawn
+            for (int c = 0; c < t->cols; c++)
+                t->dirty[cell_idx(t, t->rows - 1, c)] = true;
 
-        t->scroll_lines_pending++;
+            t->scroll_lines_pending++;
+        }
     }
     t->row = t->rows - 1;
 }
@@ -361,42 +390,134 @@ static int clamp_i(int v, int lo, int hi)
 
 int term_core_resize(term_core_t *t, int rows, int cols)
 {
-    if (rows <= 0 || cols <= 0) return -1;
+    if (!t || rows <= 0 || cols <= 0) return -1;
     if ((size_t)rows > SIZE_MAX / (size_t)cols ||
         (size_t)rows * (size_t)cols > SIZE_MAX / sizeof(term_cell_t)) {
         return -1;
     }
+    size_t sb_elems = 0u;
+    if (t->sb_cap > 0) {
+        if ((size_t)t->sb_cap > SIZE_MAX / (size_t)cols ||
+            (size_t)t->sb_cap * (size_t)cols > SIZE_MAX / sizeof(term_cell_t)) {
+            return -1;
+        }
+        sb_elems = (size_t)t->sb_cap * (size_t)cols;
+    }
+
     size_t n = (size_t)rows * (size_t)cols;
     term_cell_t *nm = malloc(n * sizeof(term_cell_t));
     term_cell_t *na = nm ? malloc(n * sizeof(term_cell_t)) : NULL;
     bool *nd = na ? malloc(n * sizeof(bool)) : NULL;
-    if (!nm || !na || !nd) {
-        free(nm); free(na); free(nd);
+    term_cell_t *nsb = (nd && t->sb_cap > 0) ? malloc(sb_elems * sizeof(term_cell_t)) : NULL;
+    if (!nm || !na || !nd || (t->sb_cap > 0 && !nsb)) {
+        free(nm); free(na); free(nd); free(nsb);
         return -1;
     }
     memset(nm, 0, n * sizeof(term_cell_t));
     memset(na, 0, n * sizeof(term_cell_t));
     memset(nd, 1, n * sizeof(bool));   // every new cell needs a redraw
+    if (nsb) memset(nsb, 0, sb_elems * sizeof(term_cell_t));
+
+    int new_sb_count = 0;
+    int new_sb_head = 0;
+    int new_row = clamp_i(t->row, 0, rows - 1);
+
+    if (nsb && t->sb_buf && t->sb_cap > 0 && t->sb_count > 0) {
+        int sb_cc = t->sb_cols < cols ? t->sb_cols : cols;
+        if (sb_cc > 0) {
+            for (int i = 0; i < t->sb_count; ++i) {
+                int dist = t->sb_count - i;
+                int src_idx = (t->sb_head - dist + t->sb_cap) % t->sb_cap;
+                memcpy(nsb + (size_t)i * (size_t)cols,
+                       t->sb_buf + (size_t)src_idx * (size_t)t->sb_cols,
+                       (size_t)sb_cc * sizeof(term_cell_t));
+            }
+        }
+        new_sb_count = t->sb_count;
+        new_sb_head = new_sb_count % t->sb_cap;
+    }
 
     if (has_buffers(t)) {
         int cr = t->rows < rows ? t->rows : rows;
         int cc = t->cols < cols ? t->cols : cols;
+
+        /* alt_buf always keeps top-left overlapping rectangle, never touches sb_buf. */
         for (int r = 0; r < cr; r++) {
-            memcpy(nm + (size_t)r * cols, t->main_buf + (size_t)r * t->cols,
+            memcpy(na + (size_t)r * (size_t)cols,
+                   t->alt_buf + (size_t)r * (size_t)t->cols,
                    (size_t)cc * sizeof(term_cell_t));
-            memcpy(na + (size_t)r * cols, t->alt_buf + (size_t)r * t->cols,
-                   (size_t)cc * sizeof(term_cell_t));
+        }
+
+        if (!t->alt_active && rows < t->rows && t->row >= rows) {
+            int push = t->row - (rows - 1);
+            if (nsb && t->sb_cap > 0) {
+                for (int i = 0; i < push; ++i) {
+                    term_cell_t *dst = nsb + (size_t)new_sb_head * (size_t)cols;
+                    memset(dst, 0, (size_t)cols * sizeof(term_cell_t));
+                    memcpy(dst,
+                           t->main_buf + (size_t)i * (size_t)t->cols,
+                           (size_t)cc * sizeof(term_cell_t));
+                    new_sb_head = (new_sb_head + 1) % t->sb_cap;
+                    if (new_sb_count < t->sb_cap) {
+                        new_sb_count++;
+                    }
+                }
+            }
+            for (int r = 0; r < rows; ++r) {
+                memcpy(nm + (size_t)r * (size_t)cols,
+                       t->main_buf + (size_t)(push + r) * (size_t)t->cols,
+                       (size_t)cc * sizeof(term_cell_t));
+            }
+            new_row = rows - 1;
+        } else if (!t->alt_active && rows > t->rows && nsb && new_sb_count > 0) {
+            int pull = rows - t->rows;
+            if (pull > new_sb_count) pull = new_sb_count;
+            for (int i = 0; i < pull; ++i) {
+                int dist = pull - i;
+                int src_idx = (new_sb_head - dist + t->sb_cap) % t->sb_cap;
+                memcpy(nm + (size_t)i * (size_t)cols,
+                       nsb + (size_t)src_idx * (size_t)cols,
+                       (size_t)cols * sizeof(term_cell_t));
+            }
+            for (int r = 0; r < t->rows; ++r) {
+                memcpy(nm + (size_t)(pull + r) * (size_t)cols,
+                       t->main_buf + (size_t)r * (size_t)t->cols,
+                       (size_t)cc * sizeof(term_cell_t));
+            }
+            new_sb_count -= pull;
+            new_sb_head = (new_sb_head - pull + t->sb_cap) % t->sb_cap;
+            new_row = clamp_i(t->row + pull, 0, rows - 1);
+        } else {
+            for (int r = 0; r < cr; r++) {
+                memcpy(nm + (size_t)r * (size_t)cols,
+                       t->main_buf + (size_t)r * (size_t)t->cols,
+                       (size_t)cc * sizeof(term_cell_t));
+            }
+            new_row = clamp_i(t->row, 0, rows - 1);
         }
     }
 
     // Commit: nothing below can fail.
-    free(t->main_buf); free(t->alt_buf); free(t->dirty);
+    free(t->main_buf); free(t->alt_buf); free(t->dirty); free(t->sb_buf);
     t->main_buf = nm; t->alt_buf = na; t->dirty = nd;
+    t->sb_buf = nsb;
+    if (t->sb_cap > 0) {
+        t->sb_cols = cols;
+        t->sb_count = new_sb_count;
+        t->sb_head = new_sb_head;
+    } else {
+        t->sb_cols = 0;
+        t->sb_count = 0;
+        t->sb_head = 0;
+    }
     t->rows = rows; t->cols = cols;
-    t->row = clamp_i(t->row, 0, rows - 1);
+    t->row = new_row;
     t->col = clamp_i(t->col, 0, cols - 1);
     t->saved_row = clamp_i(t->saved_row, 0, rows - 1);
     t->saved_col = clamp_i(t->saved_col, 0, cols - 1);
+    t->alt_saved_row = clamp_i(t->alt_saved_row, 0, rows - 1);
+    t->alt_saved_col = clamp_i(t->alt_saved_col, 0, cols - 1);
+    t->view_offset = clamp_i(t->view_offset, 0, t->sb_count);
     t->scroll_lines_pending = 0;
     return 0;
 }
@@ -406,9 +527,127 @@ void term_core_free(term_core_t *t)
     free(t->main_buf); t->main_buf = NULL;
     free(t->alt_buf);  t->alt_buf  = NULL;
     free(t->dirty);    t->dirty    = NULL;
+    free(t->sb_buf);   t->sb_buf   = NULL;
+    t->sb_cap = 0;
+    t->sb_cols = 0;
+    t->sb_head = 0;
+    t->sb_count = 0;
+    t->view_offset = 0;
     free(t->osc_buf);  t->osc_buf  = NULL;
     t->osc_len = 0u;
     t->osc_cap = 0u;
+}
+
+int term_core_set_scrollback_cap(term_core_t *t, int cap)
+{
+    if (!t || cap < 0 || t->cols <= 0) return -1;
+    if (cap == 0) {
+        bool was_scrolled = (t->view_offset > 0);
+        free(t->sb_buf);
+        t->sb_buf = NULL;
+        t->sb_cap = 0;
+        t->sb_cols = 0;
+        t->sb_head = 0;
+        t->sb_count = 0;
+        t->view_offset = 0;
+        if (was_scrolled && !t->alt_active) {
+            term_core_mark_all_dirty(t);
+        }
+        return 0;
+    }
+
+    if ((size_t)cap > SIZE_MAX / (size_t)t->cols ||
+        (size_t)cap * (size_t)t->cols > SIZE_MAX / sizeof(term_cell_t)) {
+        return -1;
+    }
+
+    size_t elems = (size_t)cap * (size_t)t->cols;
+    term_cell_t *nsb = malloc(elems * sizeof(term_cell_t));
+    if (!nsb) return -1;
+    memset(nsb, 0, elems * sizeof(term_cell_t));
+
+    int keep = 0;
+    if (t->sb_buf && t->sb_cap > 0 && t->sb_count > 0) {
+        keep = (t->sb_count < cap) ? t->sb_count : cap;
+        int cc = (t->sb_cols < t->cols) ? t->sb_cols : t->cols;
+        if (cc > 0) {
+            for (int i = 0; i < keep; ++i) {
+                int dist = keep - i;
+                int src_idx = (t->sb_head - dist + t->sb_cap) % t->sb_cap;
+                memcpy(nsb + (size_t)i * (size_t)t->cols,
+                       t->sb_buf + (size_t)src_idx * (size_t)t->sb_cols,
+                       (size_t)cc * sizeof(term_cell_t));
+            }
+        }
+    }
+
+    free(t->sb_buf);
+    t->sb_buf = nsb;
+    t->sb_cap = cap;
+    t->sb_cols = t->cols;
+    t->sb_count = keep;
+    t->sb_head = keep % cap;
+    if (t->view_offset > keep) {
+        t->view_offset = keep;
+        if (!t->alt_active) {
+            term_core_mark_all_dirty(t);
+        }
+    }
+    return 0;
+}
+
+const term_cell_t *term_core_view_row(const term_core_t *t, int vrow)
+{
+    if (!t || vrow < 0 || vrow >= t->rows || t->cols <= 0) return NULL;
+    const term_cell_t *screen = t->alt_active ? t->alt_buf : t->main_buf;
+    if (!screen) return NULL;
+
+    if (t->alt_active || t->view_offset <= 0 || !t->sb_buf ||
+        t->sb_cap <= 0 || t->sb_count <= 0 || t->sb_cols != t->cols) {
+        return screen + (size_t)vrow * (size_t)t->cols;
+    }
+
+    int eff = (t->view_offset <= t->sb_count) ? t->view_offset : t->sb_count;
+    if (vrow < eff) {
+        int dist = eff - vrow;
+        int idx = (t->sb_head - dist + t->sb_cap) % t->sb_cap;
+        return t->sb_buf + (size_t)idx * (size_t)t->sb_cols;
+    }
+    int main_row = vrow - eff;
+    return t->main_buf + (size_t)main_row * (size_t)t->cols;
+}
+
+bool term_core_scroll_view(term_core_t *t, int delta)
+{
+    if (!t || t->alt_active || t->sb_count <= 0 || delta == 0) return false;
+    int next;
+    if (delta > 0) {
+        if (delta >= t->sb_count - t->view_offset) {
+            next = t->sb_count;
+        } else {
+            next = t->view_offset + delta;
+        }
+    } else {
+        if (delta <= -t->view_offset) {
+            next = 0;
+        } else {
+            next = t->view_offset + delta;
+        }
+    }
+    if (next == t->view_offset) return false;
+    t->view_offset = next;
+    term_core_mark_all_dirty(t);
+    return true;
+}
+
+bool term_core_reset_view(term_core_t *t)
+{
+    if (!t || t->view_offset == 0) return false;
+    t->view_offset = 0;
+    if (!t->alt_active) {
+        term_core_mark_all_dirty(t);
+    }
+    return true;
 }
 
 void term_core_set_osc52_cb(term_core_t *t, term_osc52_cb_t cb, void *ctx)
@@ -440,8 +679,7 @@ size_t term_core_extract_selection(const term_core_t *t,
                                    char *out, size_t max_bytes)
 {
     if (!t || !out || max_bytes == 0u || t->rows <= 0 || t->cols <= 0) return 0u;
-    const term_cell_t *buf = t->alt_active ? t->alt_buf : t->main_buf;
-    if (!buf) return 0u;
+    if (!(t->alt_active ? t->alt_buf : t->main_buf)) return 0u;
 
     start_row = clamp_i(start_row, 0, t->rows - 1);
     end_row   = clamp_i(end_row,   0, t->rows - 1);
@@ -455,12 +693,14 @@ size_t term_core_extract_selection(const term_core_t *t,
 
     size_t pos = 0u;
     for (int r = start_row; r <= end_row && pos < max_bytes; ++r) {
+        const term_cell_t *row_cells = term_core_view_row(t, r);
+        if (!row_cells) break;
         int c0 = (r == start_row) ? start_col : 0;
         int c1 = (r == end_row)   ? end_col   : (t->cols - 1);
 
         int last_nonblank = c0 - 1;
         for (int c = c1; c >= c0; --c) {
-            uint8_t g = buf[r * t->cols + c].glyph;
+            uint8_t g = row_cells[c].glyph;
             if (g != 0u && g != (uint8_t)' ') {
                 last_nonblank = c;
                 break;
@@ -468,7 +708,7 @@ size_t term_core_extract_selection(const term_core_t *t,
         }
 
         for (int c = c0; c <= last_nonblank && pos < max_bytes; ++c) {
-            uint8_t g = buf[r * t->cols + c].glyph;
+            uint8_t g = row_cells[c].glyph;
             out[pos++] = (char)(g != 0u ? g : (uint8_t)' ');
         }
 
@@ -721,6 +961,12 @@ bool term_core_input(term_core_t *t, uint8_t c)
                 changed = true;
             } else if (raw0 == 2 || raw0 == 3) {
                 clear_screen(t);
+                if (raw0 == 3 && !t->alt_active) {
+                    t->sb_head = 0;
+                    t->sb_count = 0;
+                    t->view_offset = 0;
+                    term_core_mark_all_dirty(t);
+                }
                 t->row = 0; t->col = 0;
                 changed = true;
             }
@@ -741,6 +987,7 @@ bool term_core_input(term_core_t *t, uint8_t c)
             if (t->csi_qmark && raw0 == 25) t->cursor_visible = false;
             if (t->csi_qmark && raw0 == 1049) {
                 t->alt_active = false;      // back to main buffer
+                t->view_offset = 0;
                 term_core_mark_all_dirty(t); // full redraw of main
                 t->row = t->alt_saved_row;
                 t->col = t->alt_saved_col;

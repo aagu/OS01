@@ -286,7 +286,7 @@ evt 0x0105 pointer [obj=surface] {
     enum wm_pointer_kind kind;
     u8 buttons;
     u8 changed_buttons;
-    i8 wheel;
+    i8 wheel; // positive = scroll up (older history), negative = scroll down
     zero u8 reserved0;
     u32 serial;
     zero u32 reserved1;
