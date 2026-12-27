@@ -54,7 +54,11 @@ PLATFORM_C_SOURCES := $(LIBGUI_DIR)/src/platform.c \
                       $(LIBGUI_DIR)/src/appearance.c \
                       $(LIBGUI_DIR)/src/event.c \
                       $(LIBGUI_DIR)/src/focus.c \
-                      $(LIBGUI_DIR)/src/cursor_icon.c
+                      $(LIBGUI_DIR)/src/cursor_icon.c \
+                      $(LIBGUI_DIR)/src/gui_m3_buttons.c \
+                      $(LIBGUI_DIR)/src/gui_m3_nav.c \
+                      $(LIBGUI_DIR)/src/gui_m3_inputs.c \
+                      $(LIBGUI_DIR)/src/gui_m3_overlays.c
 PLATFORM_OBJS := $(patsubst $(LIBGUI_DIR)/src/%.c,$(BUILD_DIR)/obj/platform/%.o,$(PLATFORM_C_SOURCES))
 
 THEME_C_SOURCES := $(LIBGUI_DIR)/src/theme.c $(LIBGUI_DIR)/src/theme_apply.c
@@ -152,6 +156,7 @@ install: $(ARCHIVE) $(SHARED)
 	   $(LIBGUI_DIR)/include/gui/gui_layout.h $(LIBGUI_DIR)/include/gui/gui_focus.h \
 	   $(LIBGUI_DIR)/include/gui/gui_input_ps2.h $(LIBGUI_DIR)/include/gui/gui_resource.h \
 	   $(LIBGUI_DIR)/include/gui/gui_timing.h \
+	   $(LIBGUI_DIR)/include/gui/gui_m3_widgets.h \
 	   $(INSTALL_ROOT)/usr/include/gui/
 	cp $(OS01_ROOT)/LICENSE $(INSTALL_ROOT)/usr/share/licenses/libgui/LICENSE
 	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | LC_ALL=C sort > $(INSTALL_ROOT)/manifest

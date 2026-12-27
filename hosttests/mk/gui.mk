@@ -622,3 +622,33 @@ $(TEST_BLD)/test_gfx_atlas_and_cjk.elf: $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o
 .PHONY: test-gfx-atlas-and-cjk
 test-gfx-atlas-and-cjk: $(TEST_BLD)/test_gfx_atlas_and_cjk.elf
 	$(TEST_BLD)/test_gfx_atlas_and_cjk.elf
+
+# GUI-6A Phase 4: Material Design 3 13 core widgets & 16 MiB overlay pool
+GUI_M3_WIDGET_OBJS := \
+    $(GUI_HOST_DIR)/gui_m3_buttons.o \
+    $(GUI_HOST_DIR)/gui_m3_nav.o \
+    $(GUI_HOST_DIR)/gui_m3_inputs.o \
+    $(GUI_HOST_DIR)/gui_m3_overlays.o
+
+$(GUI_HOST_DIR)/gui_m3_%.o: $(TESTS_DIR)/libgui/src/gui_m3_%.c $(TESTS_DIR)/libgui/include/gui/gui_m3_widgets.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/test_gui_m3_widgets.o: $(TEST_CASES)/test_gui_m3_widgets.c $(TESTS_DIR)/libgui/include/gui/gui_m3_widgets.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(TEST_BLD)/test_gui_m3_widgets.elf: \
+    $(GUI_HOST_DIR)/test_gui_m3_widgets.o \
+    $(GUI_M3_WIDGET_OBJS) \
+    $(GUI_HOST_DIR)/gfx_icon.o \
+    $(GUI_HOST_DIR)/gfx_cjk_font.o \
+    $(GUI_HOST_DIR)/gfx_m3_primitives.o \
+    $(GUI_HOST_DIR)/gfx_m3_shadow.o \
+    $(GUI_HOST_DIR)/gfx_tokens.o
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^
+
+.PHONY: test-gui-m3-widgets
+test-gui-m3-widgets: $(TEST_BLD)/test_gui_m3_widgets.elf
+	$(TEST_BLD)/test_gui_m3_widgets.elf

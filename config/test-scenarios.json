@@ -15056,6 +15056,30 @@
         "action": "unique",
         "reason": "Primary host unit test verifying GUI-6A 22-icon alpha mask atlas and 500-char CJK UI font subset"
       }
+    },
+    {
+      "id": "gui.m3.widgets",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "m3_widgets_and_overlay_pool",
+      "trigger": "host runner invokes test_gui_m3_widgets.elf",
+      "assertions": [
+        "test_gui_m3_widgets verifies all 13 Material 3 widgets across light/dark and HiDPI scales, high-contrast focus ring, hit-test/keyboard transitions, and 16 MiB overlay pool OOM degradation"
+      ],
+      "failure_modes": [
+        "widget rendering regression, focus ring defect, hit-test/keyboard transition error, or overlay pool OOM crash/leak"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gui_m3_widgets.c",
+        "selector": "test_gui_m3_widgets",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-6A Phase 4 libgui Material 3 13 core widgets and 16 MiB overlay pool"
+      }
     }
   ]
 }
