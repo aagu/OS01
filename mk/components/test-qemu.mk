@@ -757,6 +757,11 @@ else
 TEST_EVENT_TRACE_LOCKDEP := 1
 TEST_EVENT_TRACE_TRACE := 1
 endif
+# These origin checks must stay INSIDE the test-event-trace goal gate:
+# recursive stamp sub-makes see exported OS01_TESTD/KERNEL_* as
+# environment variables, and an ungated guard breaks every other goal's
+# fresh-tree parse (caught by the make -n test-host dry-run contract).
+ifneq ($(filter test-event-trace,$(MAKECMDGOALS)),)
 ifneq ($(filter command line environment,$(origin OS01_TESTD)),)
 ifneq ($(OS01_TESTD),1)
 $(error ERROR: test-event-trace sets OS01_TESTD=1 itself; TRACE_CASE=$(if $(TRACE_CASE),$(TRACE_CASE),full))
@@ -770,6 +775,7 @@ endif
 ifneq ($(filter command line environment,$(origin KERNEL_EVENT_TRACE)),)
 ifneq ($(KERNEL_EVENT_TRACE),$(TEST_EVENT_TRACE_TRACE))
 $(error ERROR: test-event-trace sets KERNEL_EVENT_TRACE=$(TEST_EVENT_TRACE_TRACE) itself; TRACE_CASE=$(if $(TRACE_CASE),$(TRACE_CASE),full))
+endif
 endif
 endif
 TEST_EVENT_TRACE_FLAVOR := OS01_TESTD=1 KERNEL_LOCKDEP=$(TEST_EVENT_TRACE_LOCKDEP) KERNEL_EVENT_TRACE=$(TEST_EVENT_TRACE_TRACE)
