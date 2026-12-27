@@ -5,15 +5,16 @@
 
 #define WNOHANG    1
 #define WUNTRACED  4
+#define WCONTINUED 8
 
-#define WIFEXITED(s)   (((s) & 0xff) == 0)
-#define WEXITSTATUS(s) (((s) >> 8) & 0xff)
-#define WIFSIGNALED(s) (((s) & 0xff) != 0 && ((s) & 0xff) != 0x7f)
+#define WIFEXITED(s)    (((s) & 0x7f) == 0)
+#define WEXITSTATUS(s)  (((s) >> 8) & 0xff)
+#define WIFSIGNALED(s)  (((s) & 0x7f) != 0 && ((s) & 0x7f) != 0x7f)
 #define WTERMSIG(s)     ((s) & 0x7f)
 #define WIFSTOPPED(s)   (((s) & 0xff) == 0x7f)
 #define WSTOPSIG(s)     (((s) >> 8) & 0xff)
-#define WIFCONTINUED(s) (0)
-#define WCOREDUMP(s)   ((s) & 0x80)
+#define WIFCONTINUED(s) ((s) == 0xffff)
+#define WCOREDUMP(s)    ((s) & 0x80)
 
 #ifdef __cplusplus
 extern "C" {

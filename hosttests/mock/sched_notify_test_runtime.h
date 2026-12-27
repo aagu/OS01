@@ -41,6 +41,10 @@
 #include "test_cpu_capacity.h"
 #include <errno.h>
 #include <string.h>
+#include <signal.h>
+#ifndef SA_NOCLDSTOP
+#define SA_NOCLDSTOP 1
+#endif
 
 /* ── Skip the real kernel headers via their include guards ─────── */
 #define KERNEL_TASK_H
@@ -78,6 +82,7 @@
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_UNINTERRUPTIBLE (1 << 2)
 #define TASK_ZOMBIE   (1 << 3)
+#define TASK_STOPPED  (1 << 4)
 #define BLOCKER_NONE      0
 #define BLOCKER_WAITPID   1
 #define BLOCKER_NANOSLEEP 2
@@ -241,12 +246,23 @@ typedef struct task_struct {
     struct thread_group *tg;
     list_t tg_node;
     int *clear_child_tid;
+    struct sigaction sighand[NSIG];
+    int stop_sig;
+    bool wait_stop_pending;
+    bool wait_cont_pending;
+    uint32_t cont_seq;
 } task_t;
 
 #define KERNEL_SCHED_SIGNAL_H
 static inline uint64_t signal_abort_mask(const struct task_struct *owner)
 {
     (void)owner;
+    return 0;
+}
+static inline int sched_signal_post_locked(struct task_struct *t, int sig)
+{
+    (void)t;
+    (void)sig;
     return 0;
 }
 

@@ -36,22 +36,34 @@ int arch_do_signal_delivery(pt_regs_t *regs)
         return 0;
     }
 
-    struct signal_delivery_action act = signal_dequeue_action(cur);
-    if (act.kind == SIGNAL_ACTION_NONE)
-        return 0;
+    struct signal_delivery_action act;
+    for (;;) {
+        act = signal_dequeue_action(cur);
+        if (act.kind == SIGNAL_ACTION_NONE)
+            return 0;
 
-    if (act.kind == SIGNAL_ACTION_TERMINATE) {
-        log_info("signal: task %d killed by signal %d (default)\n",
-                 (int)cur->pid, act.sig);
-        aarch64_vm_native_leave();
-        arch_syscall_exit((uint64_t)act.sig);
-    }
+        if (act.kind == SIGNAL_ACTION_STOP) {
+            /* Runs strictly outside any aarch64_vm_native_enter() window. */
+            sched_do_stop(act.sig, act.cont_seq);
+            /* Re-check pending signals after SIGCONT / SIGKILL wakeup. */
+            continue;
+        }
 
-    if (act.kind == SIGNAL_ACTION_NO_RESTORER) {
-        log_warn("signal: task %d sig %d has no restorer, killing\n",
-                 (int)cur->pid, act.sig);
-        aarch64_vm_native_leave();
-        arch_syscall_exit((uint64_t)act.sig);
+        if (act.kind == SIGNAL_ACTION_TERMINATE) {
+            log_info("signal: task %d killed by signal %d (default)\n",
+                     (int)cur->pid, act.sig);
+            aarch64_vm_native_leave();
+            arch_syscall_exit((uint64_t)act.sig);
+        }
+
+        if (act.kind == SIGNAL_ACTION_NO_RESTORER) {
+            log_warn("signal: task %d sig %d has no restorer, killing\n",
+                     (int)cur->pid, act.sig);
+            aarch64_vm_native_leave();
+            arch_syscall_exit((uint64_t)act.sig);
+        }
+
+        break; /* SIGNAL_ACTION_HANDLE */
     }
 
     /* The staged frame is heap-allocated: 816 bytes would blow the

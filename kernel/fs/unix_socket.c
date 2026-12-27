@@ -602,7 +602,7 @@ int64_t unix_read_flags(file_t *f, void *buf, uint64_t size, int flags)
         spin_unlock_irqrestore(&d->lock, fl);
         CONC_SCHED_POINT("unix_recv_pre_arm");
 
-        if (!signal_pending_fatal()) {
+        if (!signal_wait_should_abort(current)) {
             schedule();
             arch_local_irq_enable();
         }
@@ -613,7 +613,7 @@ int64_t unix_read_flags(file_t *f, void *buf, uint64_t size, int flags)
         spin_unlock_irqrestore(&wq->lock, wf);
         current->state = TASK_RUNNING;
 
-        if (signal_pending_fatal())
+        if (signal_wait_should_abort(current))
             return -EINTR;
     }
 }
@@ -715,7 +715,7 @@ int64_t unix_write_flags(file_t *f, const void *buf, uint64_t size, int flags)
         spin_unlock_irqrestore(&wq->lock, wf);
         spin_unlock_irqrestore(&d->lock, fl);
 
-        if (!signal_pending_fatal()) {
+        if (!signal_wait_should_abort(current)) {
             schedule();
             arch_local_irq_enable();
         }
@@ -726,7 +726,7 @@ int64_t unix_write_flags(file_t *f, const void *buf, uint64_t size, int flags)
         spin_unlock_irqrestore(&wq->lock, wf);
         current->state = TASK_RUNNING;
 
-        if (signal_pending_fatal()) {
+        if (signal_wait_should_abort(current)) {
             ret = committed ? (int64_t)committed : -EINTR;
             break;
         }
@@ -840,7 +840,7 @@ int64_t unix_socket_sendmsg(file_t *f, const uint8_t *kbuf, size_t len,
         spin_unlock_irqrestore(&wq->lock, wf);
         spin_unlock_irqrestore(&d->lock, fl);
 
-        if (!signal_pending_fatal()) {
+        if (!signal_wait_should_abort(current)) {
             schedule();
             arch_local_irq_enable();
         }
@@ -851,7 +851,7 @@ int64_t unix_socket_sendmsg(file_t *f, const uint8_t *kbuf, size_t len,
         spin_unlock_irqrestore(&wq->lock, wf);
         current->state = TASK_RUNNING;
 
-        if (signal_pending_fatal()) {
+        if (signal_wait_should_abort(current)) {
             ret = committed > 0 ? (int64_t)committed : -EINTR;
             break;
         }
@@ -1029,7 +1029,7 @@ int64_t unix_socket_recvmsg(file_t *f, const struct iovec *iov, size_t iovcnt,
         spin_unlock_irqrestore(&wq->lock, wf);
         spin_unlock_irqrestore(&d->lock, fl);
 
-        if (!signal_pending_fatal()) {
+        if (!signal_wait_should_abort(current)) {
             schedule();
             arch_local_irq_enable();
         }
@@ -1040,7 +1040,7 @@ int64_t unix_socket_recvmsg(file_t *f, const struct iovec *iov, size_t iovcnt,
         spin_unlock_irqrestore(&wq->lock, wf);
         current->state = TASK_RUNNING;
 
-        if (signal_pending_fatal())
+        if (signal_wait_should_abort(current))
             return -EINTR;
     }
 }
@@ -1562,7 +1562,7 @@ int64_t unix_socket_accept(file_t *f, struct sockaddr_un *out_addr, uint32_t *ou
         spin_unlock_irqrestore(&wq->lock, wf);
         spin_unlock_irqrestore(&u->state_lock, sfl);
 
-        if (!signal_pending_fatal()) {
+        if (!signal_wait_should_abort(current)) {
             schedule();
             arch_local_irq_enable();
         }
@@ -1573,7 +1573,7 @@ int64_t unix_socket_accept(file_t *f, struct sockaddr_un *out_addr, uint32_t *ou
         spin_unlock_irqrestore(&wq->lock, wf);
         current->state = TASK_RUNNING;
 
-        if (signal_pending_fatal())
+        if (signal_wait_should_abort(current))
             return -EINTR;
     }
 

@@ -805,18 +805,17 @@ static void suite_default_and_explicit_ignore(void)
     assert_true((mask & (1ULL << SIGURG)) == 0);
     assert_true((mask & (1ULL << SIGWINCH)) == 0);
     assert_true((mask & (1ULL << SIGCONT)) == 0);
-    assert_true((mask & (1ULL << SIGTSTP)) == 0);
-    assert_true((mask & (1ULL << SIGTTIN)) == 0);
-    assert_true((mask & (1ULL << SIGTTOU)) == 0);
+    /* Stop signals (SIGTSTP/SIGTTIN/SIGTTOU) DO abort waits under SIG_DFL. */
+    assert_true((mask & (1ULL << SIGTSTP)) != 0);
+    assert_true((mask & (1ULL << SIGTTIN)) != 0);
+    assert_true((mask & (1ULL << SIGTTOU)) != 0);
     assert_true((mask & (1ULL << SIGTERM)) == 0);
     assert_true((mask & (1ULL << SIGALRM)) == 0);
 
     __atomic_store_n(&t.signal,
                      (1ULL << SIGCHLD) | (1ULL << SIGURG) |
                      (1ULL << SIGWINCH) | (1ULL << SIGCONT) |
-                     (1ULL << SIGTSTP) | (1ULL << SIGTTIN) |
-                     (1ULL << SIGTTOU) | (1ULL << SIGTERM) |
-                     (1ULL << SIGALRM),
+                     (1ULL << SIGTERM) | (1ULL << SIGALRM),
                      __ATOMIC_RELAXED);
     assert_false(signal_wait_should_abort(&t));
 }
@@ -950,8 +949,10 @@ static void suite_pending_fatal_rules(void)
     t.blocked = ~0ULL;
     __atomic_store_n(&t.signal, 1ULL << SIGKILL, __ATOMIC_RELAXED);
     assert_true(signal_pending_fatal());
+    /* SIGSTOP is a stop signal (aborts waits, not fatal). */
     __atomic_store_n(&t.signal, 1ULL << SIGSTOP, __ATOMIC_RELAXED);
-    assert_true(signal_pending_fatal());
+    assert_false(signal_pending_fatal());
+    assert_true(signal_wait_should_abort(&t));
 
     /* PID 1 is immune to SIG_DFL fatal signals */
     t.pid = 1;

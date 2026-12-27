@@ -1554,3 +1554,42 @@ LINK_LDFLAGS_conc-unix-socket = -Wl,--gc-sections -Wl,--wrap=task_wake
 
 
 LINK_CFLAGS_standalone = $(HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
+
+# ── POSIX job control (stop/continue, waitpid, compat_sys_wait4, orphan pgrp) ──
+JOB_CONTROL_CFLAGS := $(BLOCKER_CFLAGS) -ffunction-sections -fdata-sections
+JOB_CONTROL_PROD_CFLAGS := $(BLOCKER_PROD_CFLAGS) -ffunction-sections -fdata-sections
+
+$(TEST_BLD)/job_control_core_production.o: $(TESTS_DIR)/kernel/sched/core.c \
+		$(TEST_MOCK)/blocker_runtime.h \
+		$(TESTS_DIR)/kernel/include/sched/internal.h \
+		$(TESTS_DIR)/kernel/include/sched/signal.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(JOB_CONTROL_PROD_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/job_control_signal_production.o: $(TESTS_DIR)/kernel/sched/signal.c \
+		$(TEST_MOCK)/blocker_runtime.h \
+		$(TESTS_DIR)/kernel/include/sched/signal.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(JOB_CONTROL_PROD_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/job_control_wait_production.o: $(TESTS_DIR)/kernel/sched/wait.c \
+		$(TEST_MOCK)/blocker_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(JOB_CONTROL_PROD_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/job_control_compat_proc_production.o: $(TESTS_DIR)/kernel/syscall/compat/proc.c \
+		$(TEST_MOCK)/blocker_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(JOB_CONTROL_PROD_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_job-control = $(JOB_CONTROL_CFLAGS)
+LINK_GROUP_job-control = $(TEST_BLD)/job_control_core_production.o \
+	$(TEST_BLD)/job_control_signal_production.o \
+	$(TEST_BLD)/job_control_wait_production.o \
+	$(TEST_BLD)/job_control_compat_proc_production.o \
+	$(TEST_BLD)/cpumask_production.o
+LINK_LDFLAGS_job-control = -Wl,--wrap=schedule -Wl,--wrap=task_wake -Wl,--gc-sections
+
+.PHONY: test-job-control
+test-job-control: $(TEST_BLD)/test_job_control.elf
+	$<

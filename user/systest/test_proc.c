@@ -1,4 +1,5 @@
 #include "systest.h"
+#include <pthread.h>
 
 static volatile int h11_sig_called;
 static void h11_sig_handler(int sig);
@@ -2421,6 +2422,291 @@ static void test_proc_pid_files(void)
     }
 }
 
+
+/* ── POSIX Job Control (M1) systest cases ─────────────────────── */
+
+static char read_proc_stat_state(int pid)
+{
+    char path[64], buf[256];
+    snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return '?';
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0)
+        return '?';
+    buf[n] = '\0';
+    char *rp = strrchr(buf, ')');
+    if (!rp || rp[1] != ' ' || rp[2] == '\0')
+        return '?';
+    return rp[2];
+}
+
+static void test_job_stop_cont(void)
+{
+    int pfd[2];
+    int ack[2];
+    CHECK3(pipe(pfd) == 0 && pipe(ack) == 0, "job_stop_cont", "pipe creation");
+
+    int pid = fork();
+    CHECK3(pid >= 0, "job_stop_cont", "fork child");
+    if (pid == 0) {
+        close(pfd[1]);
+        close(ack[0]);
+        /* Block in pipe read; SIGSTOP must abort with -EINTR and stop us. */
+        char c = 0;
+        ssize_t r = read(pfd[0], &c, 1);
+        char msg = (r < 0 && errno == EINTR) ? 'I' : 'X';
+        (void)write(ack[1], &msg, 1);
+        /* Wait until parent sends SIGTSTP then SIGCONT */
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 200000000L };
+        nanosleep(&ts, NULL);
+        _exit(0);
+    }
+
+    close(pfd[0]);
+    close(ack[1]);
+
+    struct timespec brief = { .tv_sec = 0, .tv_nsec = 30000000L };
+    nanosleep(&brief, NULL);
+
+    CHECK3(kill(pid, SIGSTOP) == 0, "job_stop_cont", "kill SIGSTOP");
+    int st = 0;
+    int64_t wr = waitpid(pid, &st, WUNTRACED);
+    CHECK3(wr == pid && WIFSTOPPED(st) && WSTOPSIG(st) == SIGSTOP,
+           "job_stop_cont", "waitpid WUNTRACED reports SIGSTOP");
+
+    char pstate = read_proc_stat_state(pid);
+    CHECK3(pstate == 'T', "job_stop_cont", "/proc/<pid>/stat shows T while stopped");
+
+    /* Second WNOHANG should return 0 (one-shot stop report) */
+    CHECK3(waitpid(pid, &st, WNOHANG | WUNTRACED) == 0,
+           "job_stop_cont", "WUNTRACED is one-shot");
+
+    CHECK3(kill(pid, SIGCONT) == 0, "job_stop_cont", "kill SIGCONT");
+    st = 0;
+    wr = waitpid(pid, &st, WCONTINUED);
+    CHECK3(wr == pid && WIFCONTINUED(st) && !WIFSIGNALED(st) && !WIFSTOPPED(st),
+           "job_stop_cont", "waitpid WCONTINUED reports 0xffff");
+
+    char got = 0;
+    ssize_t nr = read(ack[0], &got, 1);
+    CHECK3(nr == 1 && got == 'I', "job_stop_cont", "blocked pipe read aborted with EINTR on SIGSTOP");
+
+    /* Also verify SIGTSTP */
+    CHECK3(kill(pid, SIGTSTP) == 0, "job_stop_cont", "kill SIGTSTP");
+    st = 0;
+    wr = waitpid(pid, &st, WUNTRACED);
+    CHECK3(wr == pid && WIFSTOPPED(st) && WSTOPSIG(st) == SIGTSTP,
+           "job_stop_cont", "waitpid WUNTRACED reports SIGTSTP");
+    CHECK3(kill(pid, SIGCONT) == 0, "job_stop_cont", "SIGCONT after SIGTSTP");
+
+    st = 0;
+    wr = waitpid(pid, &st, 0);
+    CHECK3(wr == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+           "job_stop_cont", "child exits cleanly after resume");
+
+    close(pfd[1]);
+    close(ack[0]);
+}
+
+static void test_job_sigkill_stopped(void)
+{
+    int pid = fork();
+    CHECK3(pid >= 0, "job_sigkill_stopped", "fork child");
+    if (pid == 0) {
+        for (;;) {
+            struct timespec ts = { .tv_sec = 1, .tv_nsec = 0 };
+            nanosleep(&ts, NULL);
+        }
+    }
+
+    CHECK3(kill(pid, SIGSTOP) == 0, "job_sigkill_stopped", "kill SIGSTOP");
+    int st = 0;
+    CHECK3(waitpid(pid, &st, WUNTRACED) == pid && WIFSTOPPED(st),
+           "job_sigkill_stopped", "child stopped");
+
+    CHECK3(kill(pid, SIGKILL) == 0, "job_sigkill_stopped", "kill SIGKILL stopped child");
+    st = 0;
+    int64_t wr = waitpid(pid, &st, 0);
+    CHECK3(wr == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL,
+           "job_sigkill_stopped", "stopped child terminated by SIGKILL");
+}
+
+static volatile int g_jc_sigchld_count = 0;
+static void jc_sigchld_handler(int sig)
+{
+    (void)sig;
+    g_jc_sigchld_count++;
+}
+
+static void test_job_wait_pgrp(void)
+{
+    /* Test waitpid(0, ...) and waitpid(-pgid, ...) plus SA_NOCLDSTOP */
+    struct sigaction sa, oldsa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = jc_sigchld_handler;
+    sa.sa_flags = SA_NOCLDSTOP;
+    g_jc_sigchld_count = 0;
+    int sa_rc = sigaction(SIGCHLD, &sa, &oldsa);
+    CHECK3(sa_rc == 0, "job_wait_pgrp", "install SA_NOCLDSTOP handler");
+
+    int c1 = fork();
+    if (c1 == 0) {
+        /* stays in parent's process group */
+        for (;;) {
+            struct timespec ts = { .tv_sec = 1, .tv_nsec = 0 };
+            nanosleep(&ts, NULL);
+        }
+    }
+    int c2 = fork();
+    if (c2 == 0) {
+        setpgid(0, 0);
+        for (;;) {
+            struct timespec ts = { .tv_sec = 1, .tv_nsec = 0 };
+            nanosleep(&ts, NULL);
+        }
+    }
+    setpgid(c2, c2);
+
+    struct timespec brief = { .tv_sec = 0, .tv_nsec = 30000000L };
+    nanosleep(&brief, NULL);
+
+    CHECK3(kill(c1, SIGSTOP) == 0 && kill(c2, SIGSTOP) == 0,
+           "job_wait_pgrp", "SIGSTOP both children");
+
+    int st = 0;
+    int64_t r1 = waitpid(0, &st, WUNTRACED);
+    CHECK3(r1 == c1 && WIFSTOPPED(st), "job_wait_pgrp", "waitpid(0) matches same-pgrp c1");
+
+    int64_t r2 = waitpid(-c2, &st, WUNTRACED);
+    CHECK3(r2 == c2 && WIFSTOPPED(st), "job_wait_pgrp", "waitpid(-c2) matches pgrp c2");
+
+    CHECK3(g_jc_sigchld_count == 0, "job_wait_pgrp", "SA_NOCLDSTOP suppressed SIGCHLD on stop");
+
+    kill(c1, SIGKILL);
+    kill(c2, SIGKILL);
+    waitpid(c1, &st, 0);
+    waitpid(c2, &st, 0);
+    if (sa_rc == 0)
+        sigaction(SIGCHLD, &oldsa, NULL);
+}
+
+static void *mt_job_worker(void *arg)
+{
+    volatile int *ready = (volatile int *)arg;
+    __atomic_store_n(ready, 1, __ATOMIC_RELEASE);
+    for (;;) {
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
+        nanosleep(&ts, NULL);
+    }
+    return NULL;
+}
+
+static void test_job_mt_stop_cont(void)
+{
+    int pfd[2];
+    CHECK3(pipe(pfd) == 0, "job_mt_stop_cont", "pipe");
+    int pid = fork();
+    CHECK3(pid >= 0, "job_mt_stop_cont", "fork");
+    if (pid == 0) {
+        close(pfd[0]);
+        static volatile int ready = 0;
+        pthread_t th;
+        if (pthread_create(&th, NULL, mt_job_worker, (void *)&ready) != 0)
+            _exit(2);
+        while (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) {
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 5000000L };
+            nanosleep(&ts, NULL);
+        }
+        char ok = 'R';
+        (void)write(pfd[1], &ok, 1);
+        for (;;) {
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
+            nanosleep(&ts, NULL);
+        }
+    }
+
+    close(pfd[1]);
+    char ready_byte = 0;
+    CHECK3(read(pfd[0], &ready_byte, 1) == 1 && ready_byte == 'R',
+           "job_mt_stop_cont", "worker thread ready");
+    close(pfd[0]);
+
+    CHECK3(kill(pid, SIGSTOP) == 0, "job_mt_stop_cont", "SIGSTOP multithreaded child");
+    int st = 0;
+    CHECK3(waitpid(pid, &st, WUNTRACED) == pid && WIFSTOPPED(st) && WSTOPSIG(st) == SIGSTOP,
+           "job_mt_stop_cont", "multithreaded group stopped");
+
+    CHECK3(kill(pid, SIGCONT) == 0, "job_mt_stop_cont", "SIGCONT multithreaded child");
+    st = 0;
+    CHECK3(waitpid(pid, &st, WCONTINUED) == pid && WIFCONTINUED(st),
+           "job_mt_stop_cont", "multithreaded group continued");
+
+    /* Stop again and kill with SIGKILL while stopped */
+    CHECK3(kill(pid, SIGSTOP) == 0, "job_mt_stop_cont", "second SIGSTOP");
+    CHECK3(waitpid(pid, &st, WUNTRACED) == pid && WIFSTOPPED(st),
+           "job_mt_stop_cont", "second stop observed");
+    CHECK3(kill(pid, SIGKILL) == 0, "job_mt_stop_cont", "SIGKILL stopped MT child");
+    st = 0;
+    CHECK3(waitpid(pid, &st, 0) == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL,
+           "job_mt_stop_cont", "stopped MT child reaped after SIGKILL");
+}
+
+static void test_job_orphan_pgrp(void)
+{
+    int pfd[2];
+    CHECK3(pipe(pfd) == 0, "job_orphan_pgrp", "pipe");
+    int mid = fork();
+    CHECK3(mid >= 0, "job_orphan_pgrp", "fork mid-parent");
+    if (mid == 0) {
+        close(pfd[0]);
+        /* Start a new session so mid_parent is session leader, then fork grandchild in new pgrp. */
+        setsid();
+        int gc = fork();
+        if (gc == 0) {
+            setpgid(0, 0);
+            /* Signal mid-parent that we are in our own pgrp, then stop ourselves. */
+            char b = 'G';
+            (void)write(pfd[1], &b, 1);
+            kill(getpid(), SIGSTOP);
+            /* If SIGHUP+SIGCONT wakes us (default SIGHUP terminates), we shouldn't reach here. */
+            _exit(0);
+        }
+        setpgid(gc, gc);
+        int st = 0;
+        waitpid(gc, &st, WUNTRACED);
+        /* Write grandchild pid to test harness then exit -> orphans grandchild's stopped pgrp! */
+        (void)write(pfd[1], &gc, sizeof(gc));
+        close(pfd[1]);
+        _exit(0);
+    }
+
+    close(pfd[1]);
+    char tag = 0;
+    int gc_pid = 0;
+    CHECK3(read(pfd[0], &tag, 1) == 1 && tag == 'G', "job_orphan_pgrp", "grandchild started");
+    CHECK3(read(pfd[0], &gc_pid, sizeof(gc_pid)) == (ssize_t)sizeof(gc_pid) && gc_pid > 0,
+           "job_orphan_pgrp", "received grandchild pid");
+    close(pfd[0]);
+
+    int st = 0;
+    CHECK3(waitpid(mid, &st, 0) == mid && WIFEXITED(st), "job_orphan_pgrp", "mid-parent exited");
+
+    /* Poll up to 500ms for grandchild to be terminated by SIGHUP+SIGCONT and reaped by init */
+    int gone = 0;
+    for (int i = 0; i < 25; i++) {
+        if (kill(gc_pid, 0) < 0 && errno == ESRCH) {
+            gone = 1;
+            break;
+        }
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
+        nanosleep(&ts, NULL);
+    }
+    CHECK3(gone == 1, "job_orphan_pgrp", "orphaned stopped grandchild received SIGHUP+SIGCONT and exited");
+}
+
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
 SYSTEST_CASE_EX(proc, proc_pid_files, "proc pid stat/status/cmdline", test_proc_pid_files, 1, 0);
 SYSTEST_CASE_EX(proc, getpid_getppid, "getpid getppid", test_getpid_getppid, 1, 1);
@@ -2459,3 +2745,8 @@ SYSTEST_CASE_EX(proc, pledge_path_open, "pledge path open", test_pledge_path_ope
 #if defined(__x86_64__)
 SYSTEST_CASE_EX(proc, pledge_linux_abi_compat, "pledge linux abi compat", test_pledge_linux_abi_compat, 1, 0);
 #endif
+SYSTEST_CASE_EX(proc, job_stop_cont, "job control stop/cont", test_job_stop_cont, 1, 0);
+SYSTEST_CASE_EX(proc, job_sigkill_stopped, "job control sigkill stopped", test_job_sigkill_stopped, 1, 0);
+SYSTEST_CASE_EX(proc, job_wait_pgrp, "job control waitpid pgrp", test_job_wait_pgrp, 1, 0);
+SYSTEST_CASE_EX(proc, job_mt_stop_cont, "job control multithread stop/cont", test_job_mt_stop_cont, 1, 0);
+SYSTEST_CASE_EX(proc, job_orphan_pgrp, "job control orphan pgrp SIGHUP+SIGCONT", test_job_orphan_pgrp, 1, 0);

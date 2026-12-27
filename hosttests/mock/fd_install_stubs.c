@@ -100,6 +100,7 @@ int task_send_signal(int pid, int sig)
 
 int  signal_pgrp(pid_t target, int sig) { (void)target; (void)sig; return 0; }
 bool signal_pending_fatal(void) { return false; }
+bool signal_wait_should_abort(const struct task_struct *owner) { (void)owner; return false; }
 
 /* ── VFS / devfs stubs ──────────────────────────────────────── */
 fake_vfs_lookup_fn fake_vfs_lookup_hook = NULL;

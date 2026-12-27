@@ -50,6 +50,15 @@ void task_wake(task_t *t)
         t->state = TASK_RUNNING;
 }
 
+void sched_signal_post_locked(task_t *t, int sig)
+{
+    if (!t || sig <= 0 || sig >= NSIG)
+        return;
+    t->signal |= (1LL << sig);
+    if (t->state == TASK_INTERRUPTIBLE || t->state == TASK_STOPPED)
+        task_wake(t);
+}
+
 static int g_futex_wake_count = 0;
 static int *g_futex_wake_uaddr = NULL;
 int do_futex_wake(int *uaddr, int max_wake)

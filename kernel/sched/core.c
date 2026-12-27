@@ -398,6 +398,197 @@ void sched_notify_wait_parent_locked(task_t *parent)
 #endif
 }
 
+void sched_notify_stop_parent_locked(task_t *parent)
+{
+    task_t *bsp_idle = percpu_data[0].idle;
+    if (!parent || parent == bsp_idle ||
+        !(parent->flags & PF_PROCESS) ||
+        __atomic_load_n(&parent->state, __ATOMIC_ACQUIRE) == TASK_ZOMBIE) {
+        return;
+    }
+    bool post_sigchld = true;
+    if (parent->sighand[SIGCHLD].sa_flags & SA_NOCLDSTOP)
+        post_sigchld = false;
+    if (post_sigchld)
+        __atomic_fetch_or(&parent->signal, (1ULL << SIGCHLD), __ATOMIC_RELEASE);
+    blocker_wake_locked(parent);
+#ifdef SIG_DFL
+    if (post_sigchld &&
+        parent->blocker.type == BLOCKER_NONE &&
+        blocker_state_snapshot(parent) == TASK_INTERRUPTIBLE) {
+        if (__atomic_load_n(&parent->kq_sig_interest, __ATOMIC_ACQUIRE) &
+            (1ULL << SIGCHLD)) {
+            task_wake(parent);
+        } else if (!(parent->blocked & (1ULL << (SIGCHLD - 1)))) {
+            void (*chld_handler)(int) = parent->sighand[SIGCHLD].sa_handler;
+            if (chld_handler != SIG_DFL && chld_handler != SIG_IGN)
+                task_wake(parent);
+        }
+    }
+#endif
+}
+
+void sched_do_stop(int sig, uint32_t expected_cont_seq)
+{
+    task_t *cur = current;
+    if (!cur || cur->pid == 1 || (cur->flags & PF_KTHREAD))
+        return;
+
+    thread_group_t *tg = cur->tg;
+    if (!tg) {
+        uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+        if ((__atomic_load_n(&cur->signal, __ATOMIC_ACQUIRE) & (1ULL << SIGKILL)) != 0 ||
+            __atomic_load_n(&cur->cont_seq, __ATOMIC_ACQUIRE) != expected_cont_seq) {
+            spin_unlock_irqrestore(&task_list_lock, tl_flags);
+            return;
+        }
+        uint32_t c = __atomic_load_n(&cur->cpu, __ATOMIC_ACQUIRE);
+        percpu_t *rq = &percpu_data[c];
+        uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);
+        cur->stop_sig = sig;
+        cur->wait_stop_pending = true;
+        cur->wait_cont_pending = false;
+        __atomic_store_n(&cur->state, TASK_STOPPED, __ATOMIC_RELEASE);
+        spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
+
+        sched_notify_stop_parent_locked(cur->parent);
+        spin_unlock_irqrestore(&task_list_lock, tl_flags);
+
+        while (__atomic_load_n(&cur->state, __ATOMIC_ACQUIRE) == TASK_STOPPED)
+            schedule();
+        return;
+    }
+
+    /* Multi-threaded process group stop (lock order: task_list_lock -> tg->lock -> rq_lock). */
+    uint64_t ipi_mask = 0;
+    uint32_t my_cpu = cpu_id();
+
+    uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+    uint64_t tgf = spin_lock_irqsave(&tg->lock);
+    if (tg->exiting || tg->execing ||
+        (__atomic_load_n(&cur->signal, __ATOMIC_ACQUIRE) & (1ULL << SIGKILL)) != 0 ||
+        __atomic_load_n(&tg->cont_seq, __ATOMIC_ACQUIRE) != expected_cont_seq) {
+        spin_unlock_irqrestore(&tg->lock, tgf);
+        spin_unlock_irqrestore(&task_list_lock, tl_flags);
+        return;
+    }
+
+    if (!tg->group_stop_active) {
+        tg->group_stop_active = true;
+        tg->group_stop_sig = sig;
+        tg->stopped_threads = 0;
+
+        list_t *pos = tg->members.next;
+        while (pos != &tg->members) {
+            task_t *m = container_of(pos, task_t, tg_node);
+            pos = pos->next;
+            if (m == cur || m->state == TASK_ZOMBIE)
+                continue;
+            if (__atomic_load_n(&m->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE) {
+                task_wake(m);
+            } else if (__atomic_load_n(&m->on_cpu, __ATOMIC_ACQUIRE) != 0) {
+                uint32_t mc = __atomic_load_n(&m->cpu, __ATOMIC_ACQUIRE);
+                if (mc != my_cpu && mc < 64)
+                    ipi_mask |= (1ULL << mc);
+            }
+        }
+    }
+
+    uint32_t c = __atomic_load_n(&cur->cpu, __ATOMIC_ACQUIRE);
+    percpu_t *rq = &percpu_data[c];
+    uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);
+    __atomic_store_n(&cur->state, TASK_STOPPED, __ATOMIC_RELEASE);
+    spin_unlock_irqrestore(&rq->rq_lock, rq_flags);
+
+    tg->stopped_threads++;
+    bool notify_parent = false;
+    task_t *leader = tg->leader;
+    task_t *parent = leader ? leader->parent : NULL;
+    if (tg->stopped_threads >= __atomic_load_n(&tg->live_threads, __ATOMIC_ACQUIRE) &&
+        leader && leader->state != TASK_ZOMBIE) {
+        leader->stop_sig = tg->group_stop_sig;
+        leader->wait_stop_pending = true;
+        leader->wait_cont_pending = false;
+        notify_parent = true;
+    }
+    spin_unlock_irqrestore(&tg->lock, tgf);
+
+    if (notify_parent)
+        sched_notify_stop_parent_locked(parent);
+    spin_unlock_irqrestore(&task_list_lock, tl_flags);
+
+    while (ipi_mask) {
+        unsigned target_cpu = (unsigned)__builtin_ctzll(ipi_mask);
+        ipi_mask &= (ipi_mask - 1ULL);
+        sched_notify_remote_cpu(target_cpu);
+    }
+
+    while (__atomic_load_n(&cur->state, __ATOMIC_ACQUIRE) == TASK_STOPPED)
+        schedule();
+}
+
+bool sched_pgrp_is_orphaned_locked(pid_t pgrp, pid_t session)
+{
+    if (pgrp <= 0)
+        return false;
+    list_t *p = init_task_union.task.list.next;
+    while (p != &init_task_union.task.list) {
+        task_t *m = container_of(p, task_t, list);
+        p = task_list_next(p);
+        if ((m->flags & PF_KTHREAD) || m->state == TASK_ZOMBIE)
+            continue;
+        if (m->pgrp != pgrp)
+            continue;
+        task_t *par = m->parent;
+        if (par && !(par->flags & PF_KTHREAD) &&
+            par->state != TASK_ZOMBIE &&
+            par->session == session &&
+            par->pgrp != pgrp) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void sched_orphan_pgrp_cleanup_locked(pid_t pgrp, pid_t session)
+{
+    if (!sched_pgrp_is_orphaned_locked(pgrp, session))
+        return;
+
+    bool has_stopped = false;
+    list_t *p = init_task_union.task.list.next;
+    while (p != &init_task_union.task.list) {
+        task_t *m = container_of(p, task_t, list);
+        p = task_list_next(p);
+        if ((m->flags & PF_KTHREAD) || m->state == TASK_ZOMBIE)
+            continue;
+        if (m->pgrp == pgrp &&
+            __atomic_load_n(&m->state, __ATOMIC_ACQUIRE) == TASK_STOPPED) {
+            has_stopped = true;
+            break;
+        }
+    }
+    if (!has_stopped)
+        return;
+
+    /* POSIX: send SIGHUP followed by SIGCONT to each process in the newly
+     * orphaned process group containing stopped members. */
+    p = init_task_union.task.list.next;
+    while (p != &init_task_union.task.list) {
+        task_t *m = container_of(p, task_t, list);
+        p = task_list_next(p);
+        if ((m->flags & PF_KTHREAD) || m->state == TASK_ZOMBIE)
+            continue;
+        if (m->pgrp != pgrp)
+            continue;
+        if ((m->flags & PF_THREAD) && m->tg && m->tg->leader &&
+            m->tg->leader->state != TASK_ZOMBIE)
+            continue;
+        sched_signal_post_locked(m, SIGHUP);
+        sched_signal_post_locked(m, SIGCONT);
+    }
+}
+
 void sched_reparent_children_locked(task_t *self, list_t *reap_head)
 {
     task_t *bsp_idle = percpu_data[0].idle;
@@ -406,6 +597,9 @@ void sched_reparent_children_locked(task_t *self, list_t *reap_head)
         ? init_task : NULL;
     task_t *reparent_to = init_target ? init_target : bsp_idle;
     bool notify_init_orphan = false;
+    pid_t cand_pgrp[16];
+    pid_t cand_sess[16];
+    int ncand = 0;
 
     if (reparent_to) {
         list_t *p = init_task_union.task.list.next;
@@ -415,6 +609,21 @@ void sched_reparent_children_locked(task_t *self, list_t *reap_head)
             if (child->parent != self)
                 continue;
             child->parent = reparent_to;
+            if (child->state != TASK_ZOMBIE && !(child->flags & PF_KTHREAD) &&
+                child->pgrp > 0 && ncand < 16) {
+                bool dup = false;
+                for (int i = 0; i < ncand; i++) {
+                    if (cand_pgrp[i] == child->pgrp && cand_sess[i] == child->session) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    cand_pgrp[ncand] = child->pgrp;
+                    cand_sess[ncand] = child->session;
+                    ncand++;
+                }
+            }
             if (child->state == TASK_ZOMBIE) {
                 if (init_target) {
                     if (__atomic_load_n(&child->on_cpu, __ATOMIC_ACQUIRE) == 0)
@@ -433,6 +642,9 @@ void sched_reparent_children_locked(task_t *self, list_t *reap_head)
         }
     }
 
+    for (int i = 0; i < ncand; i++)
+        sched_orphan_pgrp_cleanup_locked(cand_pgrp[i], cand_sess[i]);
+
     if (notify_init_orphan)
         sched_notify_wait_parent_locked(init_target);
 }
@@ -448,6 +660,8 @@ void task_publish_process_exit(task_t *self, uint64_t status, list_t *reap_head)
     percpu_t *rq = &percpu_data[__atomic_load_n(&self->cpu, __ATOMIC_ACQUIRE)];
     uint64_t rq_flags = spin_lock_irqsave(&rq->rq_lock);
     self->exit_code = status;
+    self->wait_stop_pending = false;
+    self->wait_cont_pending = false;
     __atomic_store_n(&self->on_cpu, 1, __ATOMIC_RELEASE);
     if (!waitable_parent) {
         list_del(&self->list);

@@ -367,7 +367,7 @@ int flock_fcntl(file_t *f, files_t *owner, pid_t owner_pid,
             break;
         }
 
-        if (signal_pending_fatal()) {
+        if (signal_wait_should_abort(current)) {
             wait_queue_disarm_wq(&g_flock_wq);
             ret = -EINTR;
             break;
@@ -376,7 +376,7 @@ int flock_fcntl(file_t *f, files_t *owner, pid_t owner_pid,
         schedule();
         wait_queue_disarm_wq(&g_flock_wq);
 
-        if (signal_pending_fatal()) {
+        if (signal_wait_should_abort(current)) {
             ret = -EINTR;
             break;
         }

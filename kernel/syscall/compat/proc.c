@@ -107,7 +107,20 @@ int64_t compat_sys_clone(syscall_ctx_t *ctx)
 
 int64_t compat_sys_wait4(syscall_ctx_t *ctx)
 {
-    /* Linux wait4(pid, status, options, rusage) -> SYS_wait4 */
+    /* Linux wait4(pid, status, options, rusage) -> SYS_wait4.
+     * Translate Linux option bits (WNOHANG=1, WUNTRACED=2, WCONTINUED=8)
+     * to OS01 native wait4 bits (WNOHANG=1, WUNTRACED=4, WCONTINUED=8). */
+    uint64_t linux_opts = ctx->args[2];
+    if (linux_opts & ~11ULL)
+        return -EINVAL;
+    uint64_t os01_opts = 0;
+    if (linux_opts & 1ULL)
+        os01_opts |= WNOHANG;
+    if (linux_opts & 2ULL)
+        os01_opts |= WUNTRACED;
+    if (linux_opts & 8ULL)
+        os01_opts |= WCONTINUED;
+    ctx->args[2] = os01_opts;
     ctx->nr = SYS_wait4;
     return syscall_dispatch(ctx);
 }

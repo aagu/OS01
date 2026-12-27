@@ -5,6 +5,7 @@
 #include <uapi/time.h>
 #include <uapi/resource.h>
 #include <sched/task.h>
+#include <sched/signal.h>
 #include <sched/process.h>
 #include <sched/thread.h>
 #include <uapi/thread.h>
@@ -377,11 +378,11 @@ int64_t sys_native_kill(syscall_ctx_t *ctx)
                 continue;
             if (t->pid == 1)
                 continue;
-            if (sig != 0) {
-                __atomic_fetch_or(&t->signal, (1ULL << sig), __ATOMIC_RELEASE);
-                if (t->state == TASK_INTERRUPTIBLE)
-                    task_wake(t);
-            }
+            if ((t->flags & PF_THREAD) && t->tg && t->tg->leader &&
+                t->tg->leader->state != TASK_ZOMBIE)
+                continue;
+            if (sig != 0)
+                sched_signal_post_locked(t, sig);
             matched++;
         }
         spin_unlock_irqrestore(&task_list_lock, f);

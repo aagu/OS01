@@ -1,5 +1,6 @@
 #include <sched/thread.h>
 #include <sched/internal.h>
+#include <sched/signal.h>
 #include <sched/pledge.h>
 #include <sched/resource.h>
 #include <uapi/thread.h>
@@ -263,6 +264,8 @@ _Noreturn void sched_group_exit(uint64_t status)
 
     if (!tg->exiting) {
         tg->exiting = true;
+        tg->group_stop_active = false;
+        tg->stopped_threads = 0;
         tg->exit_code = (int64_t)status;
 
         list_t *pos = tg->members.next;
@@ -272,7 +275,8 @@ _Noreturn void sched_group_exit(uint64_t status)
             if (m == self || m->state == TASK_ZOMBIE)
                 continue;
             __atomic_fetch_or(&m->signal, (1ULL << SIGKILL), __ATOMIC_RELEASE);
-            if (m->state == TASK_INTERRUPTIBLE)
+            int64_t mst = __atomic_load_n(&m->state, __ATOMIC_ACQUIRE);
+            if (mst == TASK_INTERRUPTIBLE || mst == TASK_STOPPED)
                 task_wake(m);
         }
     }
@@ -300,6 +304,8 @@ void sched_exec_drain_siblings(task_t *leader)
     }
 
     tg->execing = true;
+    tg->group_stop_active = false;
+    tg->stopped_threads = 0;
     tg->exec_waiter = leader;
 
     list_t *pos = tg->members.next;
@@ -309,7 +315,8 @@ void sched_exec_drain_siblings(task_t *leader)
         if (m == leader || m->state == TASK_ZOMBIE)
             continue;
         __atomic_fetch_or(&m->signal, (1ULL << SIGKILL), __ATOMIC_RELEASE);
-        if (m->state == TASK_INTERRUPTIBLE)
+        int64_t mst = __atomic_load_n(&m->state, __ATOMIC_ACQUIRE);
+        if (mst == TASK_INTERRUPTIBLE || mst == TASK_STOPPED)
             task_wake(m);
     }
     spin_unlock_irqrestore(&tg->lock, tgf);
@@ -343,9 +350,7 @@ int sched_tgkill(int tgid, int tid, int sig)
     if (!target || (target->flags & PF_KTHREAD) || task_tgid(target) != tgid) {
         ret = -ESRCH;
     } else if (sig != 0) {
-        __atomic_fetch_or(&target->signal, (1ULL << sig), __ATOMIC_RELEASE);
-        if (target->state == TASK_INTERRUPTIBLE)
-            task_wake(target);
+        sched_signal_post_locked(target, sig);
     }
     spin_unlock_irqrestore(&task_list_lock, tl_flags);
     return ret;
