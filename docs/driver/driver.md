@@ -630,6 +630,18 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
   TF 卡 `config.txt`，内核可经 mailbox 自行设置；实机取证已于 2026-12-13 闭环（`setres -l` 枚举 9 种模式，
   当前 `1920x1080 bpp=32 stride=7680`），仍缺 aarch64 侧 GUI E2E 套件。
 
+#### VirtIO-GPU Modern PCI 2D 显示后端（2026-12-27）
+
+* **驱动**：`kernel/driver/virtio_gpu_pci.c` + `kernel/include/driver/virtio_gpu.h` 实现 Modern
+  VirtIO-GPU PCI 2D 显示后端（controlq 命令、DMA 后备缓冲、脏矩形 `flush_rect`、模式切换/回滚与
+  隔离保留），接入 `fb_backend_ops` 与 `fb_state` 协调器；`fb_backend_ops` / `fb_state` 增加
+  `flush_rect` 路径并接入 `gfx` present。
+* **QEMU 默认显示**：`mk/components/run.mk` 在非 headless `DISPLAY` 下为 x86_64 `-M q35` 默认加
+  `-vga virtio`（`virtio-gpu-pci` 同时保留 GOP 模式）；aarch64 默认为 `bochs-display`，`DISPLAY=none`
+  时不挂显示设备。
+* **验证**：宿主单测 `hosttests/cases/test_virtio_gpu_pci.c` 覆盖 controlq、DMA、脏矩形 flush、
+  模式切换/回滚与 quarantine；场景见 `config/test-scenarios.json`。
+
 #### 帧缓冲协调器与显示所有权（Display Ownership Coordinator，2026-10-11）
 
 为解决多客户端（如 terminal 终端模拟器与桌面/GUI 应用）并发写入屏幕造成的撕裂与覆盖，帧缓冲层引入了统一的**显示所有权协调器**（`kernel/driver/fb_state.c`，头文件 `kernel/include/driver/fb_state.h`，ioctl UAPI 定义在 `kernel/include/uapi/gfx.h` 并由 `kernel/driver/gfx.c` 分发）：

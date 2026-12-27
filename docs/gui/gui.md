@@ -163,6 +163,8 @@ make test-qemu SUITE=gui
 
 当前无剩余功能任务（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环，详见 [`changelog.md`](../changelog.md)）。
 
+**Craton Desktop Environment（GUI-6 专题）**按 [`GUI-6_MASTER_DESIGN.md`](../gui6/GUI-6_MASTER_DESIGN.md) 推进：`GUI-6A`–`GUI-6D`（M1–M2，视觉底座 / WM 升级 / Shell 管理协议 / 三形态 `/bin/wm_shell`）已于 2026-12-27 闭环；剩余 `GUI-6E`–`GUI-6H`（M3–M4，Terminal & Monitor 主题化、独立进程 Files/Packages、Settings 与双架构验收）见 roadmap 的 GUI-6 专题。
+
 #### 原生 libgui 的现状边界
 
 - **内嵌字体为 5 档 ASCII A8 位图**：`tools/gen_gfont.py --c-builtin` 生成的 `libgui/src/font_builtin.c` 提供 display / headline / title / body / label 五个主题角色（24 / 20 / 16 / 14 / 12 px），A8 抗锯齿。**无中文字形**——非 ASCII 码点需经 `.gfont` 外部字体接入。
@@ -613,7 +615,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - 图像解码与缩放（JPEG / BMP / PPM，`cover` / `contain` / `stretch` / `center`）位于 `user/wm_wallpaper/`，不链接进 `user/wm`。
 - 命令接口：`/bin/wm_wallpaper --socket PATH --wallpaper PATH --wallpaper-mode MODE [--explicit] [--parent-fd N]`（默认 `/tmp/wm.sock`、`/usr/share/wallpapers/default.jpg`、`cover`）。禁止 TCP 端点；`--parent-fd` 读端在父进程退出/管道关闭（EOF/HUP）时触发客户端清理退出。
 - `user/wm` 是纯合成器，不再 fork 任何子进程、不自动启动壁纸，也不再接受 `--wallpaper`/`--wallpaper-mode`/`--no-wallpaper`/`--exec`。
-- `/bin/desktop` 是受信任的单进程 shell（wm 客户端），内部模块化：
+- `/bin/desktop` 是受信任的单进程 shell（wm 客户端），内部模块化（2026-12-27 起由 `GUI-6D` 的 `/bin/wm_shell` 取代，以下为当版历史记录）：
   - 顶栏 `TopBar`：TOP 层，`W×32`，贴顶，`exclusive_zone=32`，`on_demand`；
   - 底部任务栏 `TaskBar`：TOP 层，`W×96`，贴底，`exclusive_zone=96`，`on_demand`；
   - 内容窗口 `Drawer` / `App: <Name>`：NORMAL 层无装饰固定窗口，四边锚点，margin 上 32/下 96，占据工作区 `W×(H-128)`；
@@ -632,7 +634,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **锚点与工作区**：`anchor` 位 top/left/bottom/right = bit0..3；顶/底/左/右 anchor 决定放在屏幕对应边（双边锚定要求尺寸+margin 等于屏幕尺寸），未锚定轴沿用 TOP 原点/OVERLAY 居中/NORMAL 工作区级联。正 `exclusive_zone` 仅允许 TOP，固定在单个锚定边的 surface 上；不同边可并存（如顶栏 + 底部任务栏），工作区为 `[left, W-right) × [top, H-bottom)`，合并后至少 100×90；`work_left/right/bottom` 由 wm 探针输出。
 - **键盘策略**：`keyboard_interactivity` none=0/on_demand=1/exclusive=2；`on_demand` TOP 仅点击聚焦、不抢 NORMAL 映射焦点；销毁/点击空白回退到可交互 TOP 面板。
 - **libgui 公共扩展**：`gui_window_role_t`（中性 layer/anchor/margin/zone/keyboard）、`gui_window_layer_t`、`gui_window_keyboard_t`、`gui_screen_info_t`、`gui_query_screen()`、`gui_platform_create_windowed()`（含 expected 校验与 `out_remote_uncertain`）、`gui_platform_confirm_first_frame()`、`gui_platform_destroy_confirmed()`；ONSCREEN/OFFSCREEN 仍独占进程，windowed 平台可同进程多实例。
-- **桌面控制器**：状态为 HOME / DRAWER / APP；任务栏/抽屉/应用在任意状态可切换（同一时刻仅一个内容窗口，重复打开当前应用不重建）；Settings 为普通应用；设置项保留时钟格式和密度，删除壁纸配色。
+- **桌面控制器**（历史版 `/bin/desktop`，`GUI-6D` 起由 `/bin/wm_shell` 三形态状态机取代）：状态为 HOME / DRAWER / APP；任务栏/抽屉/应用在任意状态可切换（同一时刻仅一个内容窗口，重复打开当前应用不重建）；Settings 为普通应用；设置项保留时钟格式和密度，删除壁纸配色。
 - **验证命令**：
   ```bash
   make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES="test_wm_suite test_wm_tcp"
@@ -654,6 +656,32 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make check-wm-proto
   make PROFILE=x86_64-clang test-wm-proto-idl
   make PROFILE=aarch64-clang test-wm-proto-idl
+  ```
+
+## GUI-6A：Material 3 视觉底座与 `/bin/gui_gallery`（2026-12-27）
+
+- **设计令牌（`libgfx/gfx_tokens.h/.c`）**：8 套预生成 Material You 色板（`0xFFRRGGBB`）、`gui_dp_to_px` / `gui_hairline_px`、圆角/间距/Chrome 与全整数排版阶梯、State Layer 常量；配套 `test_gui_theme_tokens`。
+- **抗锯齿原语与阴影（`libgfx/gfx_m3.h`）**：`gfx_clip_t` 圆角裁剪（零全窗口 scratch）、圆角/圆/胶囊填充与描边、Level-1/2 九宫格阴影；配套 `test_gfx_m3_primitives`。
+- **图标与 CJK 子集**：22 图标 Alpha Mask（`gfx_icon.c`）与 500 字 CJK UI 子集（`gfx_cjk_font.c`，生成物入库）；配套 `test_gfx_atlas_and_cjk`。
+- **`libgui` Material 3 组件**：`gui_m3_widgets.h` 与 `gui_m3_{buttons,nav,inputs,overlays}.c` 提供 13 个核心组件（IconButton、Button、Chip、SegmentedButton、NavigationRail、NavigationBar、SearchBar、Card、Switch、Slider、ProgressIndicator、Snackbar、Dialog），主题接入 `gfx_tokens.h` / `OS01_SCALE` / State Layer，含按需 16 MiB Overlay 表面池与 OOM 平稳降级；配套 `test_gui_m3_widgets`。
+- **`/bin/gui_gallery` 与黄金回归**：独立 WM 客户端展示 13 组件、22 图标、排版阶梯、8 色板与 100/150/200% 缩放，支持 `/dev/gfx0` 与 `--dump-ppm` 无头模式；`tools/tests/test_gui_gallery_golden.sh` 校验 `tests/golden/gui6a/manifest.sha256`（Sage Light 100%、Sage Dark 150%、Slate Light 200%、Orchid Dark 150% HC 4 场景）。
+- **验证入口**：
+  ```bash
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gui_theme_tokens test_gfx_m3_primitives test_gfx_atlas_and_cjk test_gui_m3_widgets" test-host-case
+  bash tools/tests/test_gui_gallery_golden.sh
+  ```
+
+## GUI-6B：WM 状态机、三形态布局、Material 3 SSD 与全局快捷键（2026-12-27）
+
+- **正交窗口状态机**：`wm_proto` `WM_STATE_*` 扩展 `FULLSCREEN`/`TILED_LEFT`/`TILED_RIGHT`；`user/wm` 支持 `FLOATING / MAXIMIZED / TILED_LEFT / TILED_RIGHT / FULLSCREEN` 与正交 `minimized`，保留 `saved_floating` 与 `pre_fullscreen_mode` 快照，`FULLSCREEN` 位于 `TOP` 之上、`OVERLAY` 之下。
+- **三形态响应式布局**：按逻辑宽度判定 Desktop（`>= 1024 dp`）、Compact 7"（`600–1023 dp`，如 RPi 5 `1280×720 @ 150%`）与 Mobile（`< 600 dp`）；支持 Desktop 边缘贴靠/拖离还原、Compact 单窗铺满与双栏分屏、Mobile 无边框全屏与动态重排。
+- **Material 3 + Fluent 8 dp SSD**：`user/wm/wm_render.c` 移除 `libgui` 字体桩，改为通过 `gfx_handle_draw_m3()` 受控桥接使用 `libgfx` 令牌、圆角裁剪、九宫格阴影、图标与 CJK 字体；标题栏 42 dp、圆角 8 dp、三颗胶囊图标按钮与 Hover/Pressed State Layer、标题栏双击最大化。
+- **全局快捷键引擎**：`libgui` 补齐 `GUI_MOD_LSUPER`/`GUI_MOD_RSUPER`；`user/wm` 实现 `Ctrl+Alt+Esc`、`Alt+Tab`/`Alt+Shift+Tab`、`Alt+F4`、`Super+Up`/`Alt+F10`、`Super+Down`、`Super+Left/Right`、`Super+D`、`Super+F`/`Alt+F11` 与 `Super+Space`/`Super+Tab` Shell 热键钩子，遵守 `WM_GRAB_KEYBOARD` 隔离与 suppressed 键位图。
+- **CLI / 探针 / 视觉回归**：`--scale`、`--form-factor`、`--seed`、`--dark`、`--focus-ring` 与 `--probe` 扩展；`tools/tests/test_wm_m3_golden.sh` 校验 `tests/golden/gui6b/manifest.sha256`（Desktop 100%、Compact 150% 双栏分屏、Mobile 100% 3 场景）。
+- **验证入口**：
+  ```bash
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_wm_state_machine test_wm_form_factor_layout test_wm_m3_ssd_render test_wm_hotkeys" test-host-case
+  bash tools/tests/test_wm_m3_golden.sh
   ```
 
 ## GUI-6C：Shell 管理协议、特权 FD 注入与 Layer V2 交互增强（2026-12-27）
@@ -689,6 +717,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   - **Compact（`600..1023dp`，含 RPi 5 7" `1280×720 @ 150%`）**：`wm_shell.topbar`（`32dp`）+ 左侧 `wm_shell.rail`（`68dp`），浮层安全区严格满足 `left>=76dp, top>=40dp, right>=8dp, bottom>=8dp`。
   - **Mobile（`< 600dp`）**：顶部 `wm_shell.status_bar`（`24dp`）、底部 `wm_shell.nav_bar`（`54dp`）、按需映射的纯 Widget 主屏 `wm_shell.mobile_home`（仅在 `visible_normal_count == 0` 时创建，Home 键仅在 `visible_normal_count > 0` 时发送 `SHOW_DESKTOP`）。
 - **统一浮层与 16 MiB SHM 预算**：单槽位互斥浮层（`wm_shell.launcher` / `wm_shell.overview` / `wm_shell.control`）全部启用 `WM_SURFACE_FLAG_AUTO_DISMISS`；严格受 `SHELL_BUDGET_MAX_BYTES`（16 MiB 双缓冲上限）约束，超限时回滚浮层并弹出 Snackbar 提示而不影响常驻 Chrome；桌面态 6 场景 M3 渲染已锁定黄金 PPM SHA-256 回归（`tests/golden/gui6d/manifest.sha256`）。
+- **Shell 03 视觉对齐与收尾**：Desktop shell / dock 与 Control Center 对齐 Shell 03 原型；状态胶囊与 Control Center 图标吸附原生 16px 图集；圆角壳层改用直通 alpha 合成（同时修正 `OS01` `getsockopt` 回退与 `wm_wallpaper` flags）；默认壁纸替换为 Material You sage 素材。
 - **验证入口**：
   ```bash
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case

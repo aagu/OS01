@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`5a3ee222`（master，2026-12-27）　**日期**：2026-12-27
+> **基准**：`89dbacb2`（master，2026-12-27）　**日期**：2026-12-27
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -15,11 +15,11 @@
 | **P2** | aarch64 适配 | 2 | 能力齐平 2（PCIe 二期 / E2E 套件） |
 | **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6、WB-4 帧时序/surface-layer 生命周期/归档审计与 `libgfx`→`libm` 契约均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
-| **P5** | ABI 扩展 / 兼容性 | 5 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 8 | `GUI-6A`–`GUI-6H`（M1–M4）；GUI-6A Spec/Plan 已批准，5 Phase 待实施；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
+| **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
+| **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 4 | `GUI-6E`–`GUI-6H`（M3–M4）；`GUI-6A`–`GUI-6D`（M1–M2）已闭环；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)（自 `GUI-6A` Material 3 视觉底座起步）；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5` / `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
+推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 剩余 M3/M4（`GUI-6E`/`GUI-6F` → `GUI-6G`/`GUI-6H`）；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -32,7 +32,7 @@
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
 | PCIe 总线二期 | **剩余**：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Q8B 仅 TC956x、RPi5 仅板载 RP1）。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
-| E2E 套件 aarch64 化 | `test-qemu` 的 **19 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>` + `test-aarch64-pcie` + `SUITE=aarch64-*` **9 项**（含 `aarch64-wm`、`aarch64-terminal-wm`、`aarch64-systest`）+ `test-contract`。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
+| E2E 套件 aarch64 化 | `test-qemu` 的 **19 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>` + `test-aarch64-pcie` + `SUITE=aarch64-*` **10 项**（含 `aarch64-wm`、`aarch64-terminal-wm`、`aarch64-systest`、`aarch64-job-control-e2e`）+ `test-contract`。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
 
@@ -49,30 +49,20 @@
 
 ## GUI-6：Craton Desktop Environment
 
-> 总纲：[`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md) · GUI-6A：[`spec`](superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [`plan`](superpowers/plans/2026-12-26-gui-6a-material3.md) · GUI-6C：[`spec`](superpowers/specs/2026-12-27-gui-6c-shell-protocol-design.md) / [`plan`](superpowers/plans/2026-12-27-gui-6c-shell-protocol.md) · GUI-6D：[`spec`](superpowers/specs/2026-12-27-gui-6d-desktop-shell-design.md) / [`plan`](superpowers/plans/2026-12-27-gui-6d-desktop-shell.md) · 原型：[`gui6/craton/index.html`](gui6/craton/index.html)。
-> 目标：以 Shell 03（Material Design 3 + Fluent 8 dp 窗口圆角、零高斯模糊纯色层级、RPi 5 7" `1280×720 @ 150%` 及 Desktop / Compact / Mobile 三形态）为基线，重建 `libgfx` 视觉底座、`libgui` 组件体系、`user/wm` 窗口管理、`user/desktop` 三形态 Shell 与独立进程系统应用。另见 [高保真原型参考](gui6/craton/index.html)。
+> 总纲：[`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md) · GUI-6A：[`spec`](superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [`plan`](superpowers/plans/2026-12-26-gui-6a-material3.md) · GUI-6B：[`spec`](superpowers/specs/2026-12-27-gui-6b-wm-upgrade-design.md) / [`plan`](superpowers/plans/2026-12-27-gui-6b-wm-upgrade.md) · GUI-6C：[`spec`](superpowers/specs/2026-12-27-gui-6c-shell-protocol-design.md) / [`plan`](superpowers/plans/2026-12-27-gui-6c-shell-protocol.md) · GUI-6D：[`spec`](superpowers/specs/2026-12-27-gui-6d-desktop-shell-design.md) / [`plan`](superpowers/plans/2026-12-27-gui-6d-desktop-shell.md) · 原型：[`gui6/craton/index.html`](gui6/craton/index.html)。
+> 目标：以 Shell 03（Material Design 3 + Fluent 8 dp 窗口圆角、零高斯模糊纯色层级、RPi 5 7" `1280×720 @ 150%` 及 Desktop / Compact / Mobile 三形态）为基线，重建 `libgfx` 视觉底座、`libgui` 组件体系、`user/wm` 窗口管理、`user/wm_shell` 三形态 Shell 与独立进程系统应用。另见 [高保真原型参考](gui6/craton/index.html)。
 
 ### 里程碑（M1–M4）
 
 | 里程碑 | 子专题 | 当前状态 / 剩余范围 |
 |--------|--------|---------------------|
-| **M1 视觉底座 + 窗口管理升级** | `GUI-6A` Material 3 视觉基础设施 + `/bin/gui_gallery`；`GUI-6B` WM 状态机、三形态布局、SSD 重构、全局快捷键 | **GUI-6A**：Spec/Plan 已批准，5 Phase 待实施（见下表）；**GUI-6B**：待 Spec/实施 |
-| **M2 协议闭环 + 三形态 Shell** | `GUI-6C` Shell 管理协议与特权 fd 注入 + Layer V2 `input_rect`/Overlay 外部点击 dismiss；`GUI-6D` 三形态 Desktop Shell + 统一 Launcher/Overview/Control Center | **GUI-6C**：Phase 1–5 已实施并通过双架构构建、IDL/PIE/libc 静态门禁与全量 WM/GUI 宿主回归；**GUI-6D**：Phase 1–5 已实施（`/bin/wm_shell` / `wm_shell.elf`，退役旧 `user/desktop/`）并通过三形态布局/状态机/真实 socketpair E2E、6 场景 M3 黄金图与双架构构建门禁 |
+| **M1 视觉底座 + 窗口管理升级** | `GUI-6A` Material 3 视觉基础设施 + `/bin/gui_gallery`；`GUI-6B` WM 状态机、三形态布局、SSD 重构、全局快捷键 | **已闭环**（2026-12-27）：`GUI-6A`（Design Tokens / M3 原语与阴影 / 图标与 CJK 子集 / 13 组件 / `/bin/gui_gallery` 黄金回归）与 `GUI-6B`（正交窗口状态机、三形态布局、M3 SSD、全局快捷键与 3 场景黄金图）；详情见 [`docs/gui/gui.md`](gui/gui.md) 与 [`changelog.md`](changelog.md#2026-12-27) |
+| **M2 协议闭环 + 三形态 Shell** | `GUI-6C` Shell 管理协议与特权 fd 注入 + Layer V2 `input_rect`/Overlay 外部点击 dismiss；`GUI-6D` 三形态 Shell + 统一 Launcher/Overview/Control Center | **已闭环**（2026-12-27）：`GUI-6C`（`WM_CAP_SHELL_MGMT`、特权 FD 注入、Layer V2 交互）与 `GUI-6D`（`/bin/wm_shell`，退役旧 `user/desktop/`，三形态 chrome、统一浮层与 Shell 03 对齐）；详情见 [`docs/gui/gui.md`](gui/gui.md) 与 [`changelog.md`](changelog.md#2026-12-27) |
 | **M3 核心系统应用产品化** | `GUI-6E` Terminal & Monitor 多实例与 M3 主题化；`GUI-6F` 独立进程版 Files 与 Packages | **GUI-6E**：已实施（Terminal/Monitor 接入 M3 四色种子 + Dark/Light 主题、`--seed`/`--dark`/`--light`/`--instance`、`OS01_THEME_SEED`/`OS01_THEME_DARK` 环境变量传递、Monitor 3-Tab 视图切换与热键、`wm_shell` 启动透传），并通过 `audit_libc_api`、`check-test-catalog`、`test_gui6e_terminal_monitor`（ASan+UBSan）、`test_monitor_wm_format` 及双架构 `clang -fsyntax-only`（完整 `test-host` / 双架构链接 / PIE 审计 / QEMU 验收待具备完整包缓存与 Clang 16+ 的宿主环境复跑）；**GUI-6F**：待 Spec/实施 |
 | **M4 系统设置 + 端到端验收** | `GUI-6G` Settings + 系统服务桥接 + `/bin/setscale` 联动；`GUI-6H` 双架构 QEMU + RPi 5 7" 回归与性能验收 | 待 Spec/实施 |
 
-### GUI-6A（Phase 1–5，当前执行项）
-
-| Phase | 范围 | 阶段验收 |
-|-------|------|----------|
-| **1** `libgfx` Design Tokens | `gfx_tokens.h/.c`（8 套 `0xFFRRGGBB` 色板、`gui_dp_to_px`/`gui_hairline_px`、圆角/间距/Chrome/全整数排版、State Layer 常量）+ `test_gui_theme_tokens` | `check-test-catalog test-host`、`audit_libc_api.py --audit`、双架构 `libgfx` 编译 |
-| **2** 抗锯齿原语与阴影 | `gfx_m3.h`、`gfx_clip_t` 圆角裁剪扩展（零全窗口 scratch）、圆角/圆/胶囊填充描边、Level-1/2 九宫格阴影 + `test_gfx_m3_primitives` | `test-host`、双架构 `libgfx` 编译 |
-| **3** 图标与 CJK 子集 | 22 图标 Alpha Mask（`~17.9 KiB`）+ 500 字 CJK UI 子集（`~65.4 KiB < 128 KiB`）、生成物入库、`gfx_icon.c`/`gfx_cjk_font.c` + `test_gfx_atlas_and_cjk` | `test-host`、双架构编译 |
-| **4** `libgui` 主题与组件 | 主题接入 `gfx_tokens.h`/`OS01_SCALE`/State Layer；13 个 Material 3 组件（`gui_m3_{buttons,nav,inputs,overlays}.c`）+ `test_gui_m3_widgets` | `test-host`、`audit_libc_api.py --audit`、双架构 `libgui` 编译 |
-| **5** `/bin/gui_gallery` 与视觉黄金测试 | 独立 WM 客户端展示 13 组件/22 图标/排版阶梯/8 色板/三档缩放；rootfs manifest 同步；`tools/tests/test_gui_gallery_golden.sh` + `tests/golden/gui6a/`（Sage Light 100%、Sage Dark 150%、Slate Light 200%） | 总纲 6 项统一门禁全过（含双架构完整构建、aarch64 `audit_user_pie.py`、QEMU + wm-viewer 无头 PPM 黄金比对） |
-
 **统一工程门禁（每个 GUI-6 专题必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 完整构建；`python3 tools/tests/audit_user_pie.py --machine aarch64`；`config/rootfs.mk` 与 `mk/components/image.mk`（`rootfs.product.manifest`）同步校验；`tools/wm-viewer` 无头 PPM 黄金回归。
-**架构约束**：`user/wm` 是窗口状态单一真源；`user/desktop` 为三形态 Shell；Terminal/Monitor/Files/Packages/Settings 为独立 WM 客户端；`libgfx`/`libgui`/`user/wm` 核心渲染零浮点、4/8 字节自然对齐、无 PIE 非法重定位；`GUI_SURFACE_BUDGET_BYTES = 16 MiB` per-process，Overlay 按需创建/关闭释放，OOM 返回 `NULL` 平稳降级。
+**架构约束**：`user/wm` 是窗口状态单一真源；`user/wm_shell` 为三形态 Shell；Terminal/Monitor/Files/Packages/Settings 为独立 WM 客户端；`libgfx`/`libgui`/`user/wm` 核心渲染零浮点、4/8 字节自然对齐、无 PIE 非法重定位；`GUI_SURFACE_BUDGET_BYTES = 16 MiB` per-process，Overlay 按需创建/关闭释放，OOM 返回 `NULL` 平稳降级。
 **明确推迟至 `GUI-7`**：中文输入法（IME）、屏幕虚拟键盘、图形化代码编辑器（Editor）、运行时动态莫奈取色算法、运行时高斯模糊效果。
 
 ## P4 硬件适配
@@ -111,7 +101,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 | 编号 | 建议优先级 | 方向与首版垂直切片范围 | 独立验收标准 | 设计来源 |
 |------|-----------|----------------------|--------------|----------|
 | **OSREF-1** | P2（方向 1） | **目录级路径沙箱（`unveil`）与可选能力模式（Capsicum）**。在 `os01_pledge` v1 基础上新增进程级定长路径白名单前缀表（`r/w/x/c` 掩码），在 VFS `namei` 解析入口强制校验并支持单调锁死；评估基于目录 fd 的相对 `openat` 防 `..` 逃逸模式，首批接入 `dropbear`/`ospkg`/`wm` 缩窄权限边界。 | `hosttests` 与双架构 `systest` 覆盖白名单收紧、符号链接/`..` 逃逸拦截、子进程继承与越权 `-EACCES`/`-ENOENT` 行为；接入首个守护进程并过双架构 QEMU E2E。 | OpenBSD [unveil(2)](https://man.openbsd.org/unveil.2) · FreeBSD Capsicum |
-| **OSREF-5** | P2（方向 5） | **零锁 Per-CPU 二进制事件追踪与显式内核契约**。① 已闭环（2026-12-27，[报告](superpowers/reports/2026-12-27-osref-5-percpu-events-report.md)）：`KERNEL_EVENT_TRACE=1` 的 Per-CPU 固定大小无锁二进制事件环（`timestamp`/`cpu`/`event_id`/`arg0`/`arg1`），在调度切换、IRQ、IPI TLB shootdown、`futex` 与 WM 帧提交处埋点，经 `/proc/trace` 导出 Chrome Trace JSON；② **待实施**：配合 `KERNEL_LOCKDEP=1` 补齐 `preempt_count`/`irq_depth` 与 `ASSERT_CAN_SLEEP()` 显式运行时契约。 | ① 已通过（`hosttests` 覆盖环形覆盖、多核并发写入与导出格式校验；双架构 QEMU 实采 `/proc/trace` 经 `scripts/trace_to_perfetto.py` 无损转换为 Perfetto JSON）；② 待验收：中断/关抢占上下文误睡眠触发 `ASSERT_CAN_SLEEP()` 负向用例通过。 | Linux `ftrace` ring buffer · `might_sleep()` · seL4 显式契约 |
+| **OSREF-5** | P2（方向 5，① 已闭环） | **显式内核契约**：配合 `KERNEL_LOCKDEP=1` 补齐 `preempt_count`/`irq_depth` 与 `ASSERT_CAN_SLEEP()` 显式运行时契约。① 每核无锁二进制事件追踪、`/proc/trace` 与 Chrome Trace 导出已于 2026-12-27 闭环（[报告](superpowers/reports/2026-12-27-osref-5-percpu-events-report.md)） | ② 待验收：中断/关抢占上下文误睡眠触发 `ASSERT_CAN_SLEEP()` 负向用例通过 | Linux `ftrace` ring buffer · `might_sleep()` · seL4 显式契约 |
 | **OSREF-6** | P2（方向 6） | **UEFI A/B 双槽原子更新与启动失败自动回滚**。在 `boot/uefi` 与 ESP 分区引入轻量 `bootstate`（`active_slot`/`pending_slot`/`boot_tries`），`ospkg` 更新内核或系统基础包时写入非活动槽位并置尝试计数；用户态 `init` 启动至健康点后写入 `boot_ok` 提交，若早期崩溃则下次上电自动回滚旧槽位，提升 RPi5 与 x86_64 实机迭代效率。 | `hosttests` 覆盖状态机切换、尝试计数耗尽回滚与坏配置容错；双架构 QEMU 模拟坏内核槽位自动回滚到可用槽位 E2E 通过，并在物理机验证远程更新与回滚闭环。 | Android A/B Boot Slots · OSTree |
 
 **推进与范围约束**：
@@ -147,6 +137,14 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
 | **`libgfx` 依赖 `libm` 契约闭环与过时零浮点审计清理**（移除 `scripts/audit_libm_asm.py` 与 `test-libm-asm`；`libm` 新增 `cos`/`acos`/`pow` 至 19 符号并补齐 glibc ULP 对拍；`libgfx/gfx_ttf_stb.c` 清除全部手写 `gfx_stb_*` 改用 `<math.h>`；12 个 `user/*/app.mk`、`qemutests/gui_build_audit.py` 与 `hosttests/mk/terminal.mk` 对齐 `-lm`） | 12-27 | [libc](libc/libc.md#4-libm) · [gui](gui/gui.md) |
+| **路线图清理（2026-12-27，GUI-6 M1/M2 闭环）**：移除 `GUI-6A`–`GUI-6D` 已完成任务与 GUI-6A Phase 表，GUI-6 未完成项 8→4（余 `GUI-6E`–`GUI-6H`），P5 计数 5→4；基准更新至 `89dbacb2`；同步 gui/gui6/testing/libc/driver/changelog 文档 | 12-27 | [changelog](changelog.md#2026-12-27) |
+| **GUI-6D：三形态 M3 Shell（`/bin/wm_shell`）与统一 Launcher / Overview / Control Center 闭环**（`user/wm_shell/` 替代并退役 `user/desktop/`；单特权连接 + 非重入意图队列；Desktop/Compact/Mobile 三形态 chrome 与三形态浮层、16 MiB SHM 预算与 OOM 降级；Shell 03 Desktop/Dock/Control Center 对齐；6 场景 M3 黄金 PPM 与双架构构建门禁） | 12-27 | [`docs/gui/gui.md`](gui/gui.md) · [`changelog`](changelog.md#2026-12-27) |
+| **GUI-6C：Shell 管理协议、特权 FD 注入与 Layer V2 交互增强闭环**（`WM_CAP_SHELL_MGMT` + `WM_REQ_SHELL_*`/`WM_EVT_SHELL_*` IDL 消息；`socketpair` 特权 FD 注入与普通/TCP 连接防提权；`WM_REQ_SET_INPUT_RECT` 局部命中与 Overlay `AUTO_DISMISS` 成对吞并按键；`libwm`/`libgui` 客户端接口与宿主回归） | 12-27 | [changelog](changelog.md#2026-12-27) · [spec](superpowers/specs/2026-12-27-gui-6c-shell-protocol-design.md) |
+| **GUI-6B：WM 正交状态机、三形态布局、Material 3 SSD 与全局快捷键闭环**（`WM_STATE_*` 扩展、`FLOATING/MAXIMIZED/TILED_*/FULLSCREEN` + `minimized`；Desktop/Compact/Mobile 响应式布局；M3 + Fluent 8 dp 圆角 SSD 与受控 `libgfx` 桥接；`GUI_MOD_*SUPER` 与全局热键引擎；3 场景无头 M3 黄金 PPM） | 12-27 | [changelog](changelog.md#2026-12-27) · [spec](superpowers/specs/2026-12-27-gui-6b-wm-upgrade-design.md) |
+| **GUI-6A：Material 3 视觉底座与 `/bin/gui_gallery` 闭环**（`gfx_tokens` 8 色板 / 全整数排版；AA 圆角/胶囊/九宫格阴影与圆角裁剪；22 图标 Alpha Mask + 500 字 CJK 子集；`libgui` 13 个 Material 3 组件与 16 MiB Overlay 池；`/bin/gui_gallery` 4 场景黄金回归） | 12-27 | [changelog](changelog.md#2026-12-27) · [spec](superpowers/specs/2026-12-26-gui-6a-material3-design.md) |
+| **POSIX 作业控制闭环（P5）**（`TASK_STOPPED` 进程组停滞/恢复状态机、孤儿进程组 `SIGHUP+SIGCONT`、`waitpid(WUNTRACED\|WCONTINUED)`、TTY/PTY `VSUSP` 与后台 `SIGTTIN`/`SIGTTOU`/`TOSTOP`、`/bin/os01-sh` `&`/`jobs`/`fg`/`bg`；双架构 QEMU + `KERNEL_LOCKDEP=1` PTY E2E 与夜间 CI suite） | 12-27 | [report](superpowers/reports/2026-12-27-job-control-report.md) · [signal](signal/signal.md#信号侧缺口汇总roadmap-p5) |
+| **`OSREF-2` ③：工作台虚拟控制节点闭环（`OSREF-2` 全部闭环）**（`/dev/wm/resize` 与 `/dev/wm/clipboard` 固定宽度事务队列、kqueue I/O 与合成器所有权绑定；`/bin/wmclip` 流式剪贴板工具；双架构 `wm`/`terminal-wm` E2E 与 lockdep 矩阵全绿） | 12-27 | [report](superpowers/reports/2026-12-27-osref-2-wm-control.md) · [changelog](changelog.md#2026-12-27) |
+| **`OSREF-5` ①：零锁 Per-CPU 二进制事件追踪与 `/proc/trace` 双架构实采闭环**（`KERNEL_EVENT_TRACE=1` 每核无锁事件环、调度/IRQ/TLB/futex/WM 埋点、Chrome Trace JSON 导出与 `scripts/trace_to_perfetto.py`；`test-event-trace` 双架构验证） | 12-27 | [report](superpowers/reports/2026-12-27-osref-5-percpu-events-report.md) · [fs](fs/filesystem.md) |
 | **GICv2 Group 0 / NS Group 1 交接取证（RPi5 侧）闭环**（VideoCore + WoR UEFI v0.3 `RPI_EFI.fd`，GICv2 `SecurityExtn=1`、`GICD_TYPER=0xfc69`、`PIDR2=0x2b`；NS 写 `GICC_PMR=0xff` 读回 `0xf0`，每核 target `0x1/0x2/0x4/0x8`、`GICC_CTLR=1`；4 核 CNTP 每核 ~100 Hz、BSP↔AP1..3 双向定向 SGI4 `handler_hits=1` 且完整 `IAR/EOIR` 匹配、PL011 RX 经 MSI-X SPI intid=161 两次 TTY 消费；物理 SError 注入单列 Parked） | 12-27 | [changelog](changelog.md#2026-12-27) · [arch](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · `test-results/rpi5-gicv2/` |
 | **路线图清理（2026-12-27，GICv2 交接取证）**：移除 P2 真机阻断「GICv2 Group 0 / NS Group 1 交接取证」行与子节，P2 未完成项 3→2；物理 SError 注入移入 Parked；同步 arch/changelog 文档 | 12-27 | [changelog](changelog.md#2026-12-27) |
 | **aarch64 SSH 登录验证闭环**（`test-aarch64-ssh`：`IMAGE_SET=ssh` 离线校验含 `/bin/dropbear` 且无内嵌凭据；私有 scratch 仅注入临时 ed25519 `authorized_keys`；QEMU hostfwd `127.0.0.1:2222 -> :22` 下 root 公钥登录成功，远程 shell/`uname -a` aarch64/`/proc/1/status` `Name: init`/`Pid: 1`/运行时 `dropbear_ed25519_host_key` 生成与 Dropbear inittab 启动项全绿；源镜像 SHA-256 前后一致） | 12-27 | [report](superpowers/reports/2026-12-27-aarch64-ssh-login.md) · [net](net/network.md) |
@@ -165,7 +163,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 | **`OSREF-0`：`os01_pledge` v1 实现**（`SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级共享与 fork/exec 继承、原生与 Linux 兼容入口共用策略门禁；8 组宿主测试、x86_64 `systest` total=184 passed=183 failed=0 skipped=1（含 `pledge_path_open` 与 `pledge_linux_abi_compat`）与 aarch64 `systest` total=162 passed=161 failed=0 skipped=1（含 `pledge_path_open`）的完整镜像 QEMU E2E 全绿） | 12-23 ~ 12-26 | [changelog](changelog.md#2026-12-26) · [pledge spec](superpowers/specs/2026-12-22-syscall-pledge-design.md) |
 | **wm-viewer 窗口外观**（SDL2 前端改为无边框窗口自绘客户端装饰：24px 标题栏 + 2px 边框，四角统一直角，对齐 `user/wm` SSD；标题栏拖动/关闭、右下角缩放握柄与内容坐标换算；headless 像素输出与 `wm_proto`/guest 零改动；宿主 `test_wm_tcp` 覆盖装饰布局与命中测试） | 12-26 | [changelog](changelog.md#2026-12-26) · [gui](gui/gui.md) |
 | **测试框架 Schema v2 全量迁移与防漂移门禁收口（TEST-3，已闭环）**：完成 M1–M10 全量迁移：全量 QEMU runner 切至 `MachineSession` 与 `RunReport(schema_version=2)`（M1–M5）；`user/systest`（188 用例 `.systest_cases`）、`kernel/selftest`（`.ktest_cases`）与 `hosttests/cases/test_*.c`（222 文件 `HOST_CASE`）三层自注册收口（M6–M8）；`scan_tests.py` 场景反向派生与 670/670 目录条目全量绑定 581 条 schema-v2 场景（0 空 `scenarios`、0 缺失 `distinct_risk`，M9）；`assertion_policy_audit.py` 与 `scan_tests.py` 启用 fail-closed 防漂移门禁并退役旧注册路径（M10） | 12-25 | [testing-policy](testing/testing-policy.md#93-schema-v2-全量迁移与防漂移门禁test-3已闭环) |
-| **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件，harness 单测 84 模块并入 14 个域套件、5 个兼容宿主测试并入域套件、30 处重复对象编译去重；`audit-test-overlap`（588 场景 0 缺失 `distinct_risk`）与 599/599 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；当前 `hosttests/mk` 9,221 行、`hosttests/cases/test_*.c` 218、host 目录条目 222；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口、终态全量回归 | 12-25 ~ 12-26 | [testing-policy](testing/testing-policy.md) |
+| **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件，harness 单测 84 模块并入 14 个域套件、5 个兼容宿主测试并入域套件、30 处重复对象编译去重；`audit-test-overlap`（617 场景 0 缺失 `distinct_risk`）与 628/628 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；当前 `hosttests/mk` 9,516 行、`hosttests/cases/test_*.c` 236、host 目录条目 240；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口、终态全量回归 | 12-25 ~ 12-26 | [testing-policy](testing/testing-policy.md) |
 | **`CURL-1`：IPv4 非阻塞 TCP connect 与 `getsockopt(SOL_SOCKET, SO_ERROR)`**（`a719eb35`：`socket_t.so_error` + `NETCONN_EVT_ERROR` 映射 `ECONNREFUSED`、重复 connect 守卫、一次性 `SO_ERROR`；`user/nettest.c` `tcp_nonblock` 探针覆盖成功/拒绝/超时，双架构网络 E2E 门禁） | 12-23 | [changelog](changelog.md#2026-12-23) |
 | **`lseek` 声明归位到 `libc/include/unistd.h`**（`3b599987` 将声明从 `sys/stat.h` 迁出，`b8ca11fd` 清理 hosttest 重复 extern；配套 SDK/包锁同步） | 12-22 | [changelog](changelog.md#2026-12-22) |
 | **路线图清理（2026-12-27，aarch64 网络栈）**：移除 aarch64 网络栈后续 / SSH 登录验证条目与章节，P2 能力齐平 3→2、总未完成 4→3；同步 net/testing/changelog 文档 | 12-27 | [changelog](changelog.md#2026-12-27) |

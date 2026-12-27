@@ -13,7 +13,7 @@
 | `test-aarch64` | `MODE=` | `smp`、`no-ack`、`gic-spi`、`sync-fault`、`serror`、`exception-trace`、`m3-probe`、`sched`、`m1-ram`、`m1-sparse`、`m1-arena-exhaust`、`m1-table-exhaust`、`m1-ap-bad-root` | `qemutests/aarch64_*.py` 之一 |
 | `test-contract` | `PROFILE=` | `x86_64-clang`、`aarch64-clang` | `qemutests/build_contract.sh <PROFILE> <mode>` 按 profile mode 列表 |
 | `test-host` | — | — | `os01_submake hosttests` + `pmm_boot_reservation_test.py` |
-| `test-static` | — | — | 19 项静态审计（runtime-audit、stack-canary-audit、stack-canary-audit-cli、validate-kernel、runtime-link-order、kernel-runtime-link、syscall-boundary、kernel-layout、kernel-canary-contract、header-object-audit、stack-frame-audit、driver-model-boundary、gui-build-audit、intr-dispatch-audit、arch10-capacity-audit、assertion-policy、boot-boundary、user-canary、archive-audit） |
+| `test-static` | — | — | 20 项静态审计（runtime-audit、stack-canary-audit、stack-canary-audit-cli、validate-kernel、runtime-link-order、kernel-runtime-link、syscall-boundary、kernel-layout、kernel-canary-contract、header-object-audit、stack-frame-audit、driver-model-boundary、gui-build-audit、intr-dispatch-audit、arch10-capacity-audit、assertion-policy、boot-boundary、wm-proto-idl、user-canary、archive-audit） |
 | `test-kernel-selftest` | — | — | 启动 selftest 镜像 variant（`KERNEL_SELFTEST=1`）并解析 `[selftest]` 标记 |
 | `test-harness` | — | — | Python `unittest` 框架回归（`TEST_HARNESS_MODULES` 列表；不启动 QEMU，含场景与契约校验） |
 
@@ -32,6 +32,7 @@
 | `test-curl-dns` | 使用 `qemutests/curl_dns_e2e.py` 与独立隔离以太网夹具，双架构 testd 镜像 |
 | `test-curl-tls` | 使用 `qemutests/curl_tls_e2e.py` 与宿主 TLS 1.2/HTTP 夹具，双架构常规 base 镜像 |
 | `test-aarch64-ssh` | 使用 `qemutests/aarch64_ssh_e2e.py`、`IMAGE_SET=ssh` 镜像与 QEMU hostfwd `127.0.0.1:2222 -> :22`，需宿主 `ssh`/`ssh-keygen` |
+| `test-job-control-e2e` / `test-aarch64-job-control-e2e` | 使用 `qemutests/job_control_e2e.py` 与 PTY 镜像，双架构独立入口（`test-qemu` 的 `SUITE=` 会拒绝）；可加 `KERNEL_LOCKDEP=1`，已接入夜间 CI |
 | `test-user-canary` | `test-static` 的子集但可单独调用；前置条件（`USER_ARTIFACTS`、busybox、rootfs 清单）不同 |
 | `test-pmm-boot-reservation` | `test-host` 的子步骤；可单独调用以便 PMM-only 调试 |
 | `test-event-trace-export` | 由 `test_event_trace` 宿主用例输出真实 C 快照（`kernel/trace/export.c`），交给 `scripts/trace_to_perfetto.py` 校验并逐字节比对；横跨 C 导出器与 Python 校验器 |
@@ -250,6 +251,24 @@ scratch 盘，仅通过 debugfs 注入一次性的 ed25519 公钥（`/root/.ssh/
 证据在 `build/<profile>/logs/tests/aarch64-ssh/<run-id>/`（`result.json`、`ssh.json`、`serial.log`）。
 该目标需要宿主 `ssh` 与 `ssh-keygen`，不属于当前 CI 镜像的夜间 schedule；验收记录见
 [`../superpowers/reports/2026-12-27-aarch64-ssh-login.md`](../superpowers/reports/2026-12-27-aarch64-ssh-login.md)。
+
+### `test-job-control-e2e` / `test-aarch64-job-control-e2e`：POSIX 作业控制双架构 PTY 验收
+
+```bash
+make PROFILE=x86_64-clang test-job-control-e2e
+make PROFILE=x86_64-clang KERNEL_LOCKDEP=1 test-job-control-e2e
+make PROFILE=aarch64-clang test-aarch64-job-control-e2e
+make PROFILE=aarch64-clang KERNEL_LOCKDEP=1 test-aarch64-job-control-e2e
+```
+
+独立入口（`test-qemu` 的 `SUITE=` 会拒绝这两个套件名）：运行器 `qemutests/job_control_e2e.py`
+驱动物体工具 `/bin/test_job_control_pty` 在真实 PTY 上验证内核 `TASK_STOPPED` 停滞/恢复状态机、
+`waitpid(WUNTRACED|WCONTINUED)`、孤儿进程组 `SIGHUP+SIGCONT`、`VSUSP` 与后台
+`SIGTTIN`/`SIGTTOU`/`TOSTOP` 拦截，以及 `/bin/os01-sh` 的 `&`/`jobs`/`fg`/`bg` 交互；
+两个 suite 登记在 `config/test-ci-schedule.json` 夜间全矩阵中（`x86-job-control-e2e` /
+`aarch64-job-control-e2e`）。验收记录见
+[2026-12-27-job-control-report.md](../superpowers/reports/2026-12-27-job-control-report.md) 与
+[2026-12-27-job-control-review-fix-handoff.md](../superpowers/reports/2026-12-27-job-control-review-fix-handoff.md)。
 
 ### `test-curl-tls`：CURL-5/CURL-6 双架构 TLS/HTTPS 验收
 

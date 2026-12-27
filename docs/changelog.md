@@ -5,6 +5,49 @@
 
 ## 2026-12-27
 
+- docs(roadmap): **路线图清理——移除 `GUI-6A`–`GUI-6D` 已完成任务并同步配套文档**：
+  - 移除 `GUI-6A` Phase 1–5 执行表，`GUI-6` 里程碑 M1/M2 标记已闭环、未完成项 8→4（余 `GUI-6E`–`GUI-6H`）；P5 未完成项计数修正为 4；`OSREF-5` 行收窄为剩余 ②；基准更新至 `89dbacb2`；近期闭环索引补入 GUI-6A–D、`OSREF-2` ③、`OSREF-5` ① 与 POSIX 作业控制。
+  - 配套文档同步：`docs/gui/gui.md` 补 GUI-6A/6B 实施记录与 Shell 03 对齐；`docs/gui6/GUI-6_MASTER_DESIGN.md` 补里程碑状态表并更新 Shell 进程命名；`docs/testing/testing-policy.md` 刷新场景/目录计数（628 条目 / 617 场景）；`docs/testing/suites.md` 补作业控制独立入口并同步 `test-static` 20 项；`docs/libc/libc.md` 清理作业控制缺口并更新消费者；`docs/driver/driver.md` 补 VirtIO-GPU 2D 后端；`docs/README.md` 增补 GUI-6 总纲入口。
+
+- feat(wm_shell): **`GUI-6D` 三形态 M3 Shell（`/bin/wm_shell`）与统一 Launcher / Overview / Control Center 闭环**（[spec](superpowers/specs/2026-12-27-gui-6d-desktop-shell-design.md) / [plan](superpowers/plans/2026-12-27-gui-6d-desktop-shell.md)）：
+  - 新建 `user/wm_shell/` 构建 `/bin/wm_shell`（`wm_shell.elf`），整体退役旧 `user/desktop/`（`desktop.elf`）；打包配方保留 `desktop` 包名并安装 `/bin/wm_shell`。
+  - 单连接 + 单线程 `poll()` 架构：优先消费 `--shell-fd` / `WM_SHELL_FD` 特权 `socketpair` 协商 `WM_CAP_SHELL_MGMT`，回调仅写状态与意图队列、主循环外统一排空；Desktop / Compact 7" / Mobile 三形态 chrome（TopBar/Dock/StatusPill、TopBar+Rail、StatusBar+NavBar+按需 Widget 主屏）与统一 Launcher/Overview/Control Center 互斥浮层，16 MiB SHM 预算与 OOM 回滚降级。
+  - Shell 03 对齐：Desktop shell/dock 与 Control Center 视觉对齐原型，状态胶囊/Control Center 图标吸附原生 16px 图集，圆角壳层直通 alpha 合成，修正 `OS01` `getsockopt` 回退与 `wm_wallpaper` flags，默认壁纸替换为 Material You sage 素材。
+  - 验证：`test_shell_layout_and_apps`/`test_desktop_suite`/`test_desktop_wm_e2e`、`tools/tests/test_shell_m3_golden.sh`（6 场景黄金 PPM）、`qemutests/gui_desktop_test.py` 三形态交互与双架构构建门禁；文档同步 `docs/gui/gui.md`。
+
+- feat(wm_proto,wm,libwm,libgui): **`GUI-6C` Shell 管理协议、特权 FD 注入与 Layer V2 交互增强闭环**（[spec](superpowers/specs/2026-12-27-gui-6c-shell-protocol-design.md) / [plan](superpowers/plans/2026-12-27-gui-6c-shell-protocol.md)）：
+  - `libwm/proto/wm.ipc` 新增 `WM_CAP_SHELL_MGMT`、`WM_SURFACE_FLAG_AUTO_DISMISS`、`WM_REQ_SET_INPUT_RECT`/`WM_REQ_SHELL_LIST_WINDOWS`/`WM_REQ_SHELL_WINDOW_ACTION`/`WM_REQ_SHELL_SET_CONFIG` 与 `WM_EVT_SHELL_WINDOW_LIST`/`WM_EVT_SHELL_HOTKEY`/`WM_EVT_DISMISS`；`scripts/gen_ipc.py` 支持结构体尾载荷逐项字段约束编解码校验。
+  - `user/wm` 新增单槽位特权 Shell FD（`wm_server_attach_privileged_fd()`、`--shell-fd` / `--shell`、`SIGCHLD` 回收），普通 AF_UNIX/TCP 连接剥离管理能力并拒绝 `WM_REQ_SHELL_*`；Layer V2 `input_rect` 局部命中/点击穿透与 Overlay 外部点击 `AUTO_DISMISS`（`suppressed_buttons` 成对吞并按下/释放）。
+  - `libwm`/`libgui` 新增 `wm_connect_fd()`、`wm_surface_set_input_rect()`、Shell 管理客户端 API 与 `role.auto_dismiss` / dismiss 回调整合；验证 `check-wm-proto`、`test_gen_ipc.py` 与 `test_wm_suite`/`test_wm_layer_v2_input`/`test_wm_shell_protocol`/`test_wm_tcp`/`test_wm_hotkeys`/`test_gui_windowed` 宿主回归及双架构构建门禁。
+
+- feat(wm,libwm,libgui): **`GUI-6B` WM 正交状态机、三形态布局、Material 3 SSD 与全局快捷键闭环**（[spec](superpowers/specs/2026-12-27-gui-6b-wm-upgrade-design.md) / [plan](superpowers/plans/2026-12-27-gui-6b-wm-upgrade.md)）：
+  - `wm_proto` `WM_STATE_*` 扩展 `FULLSCREEN`/`TILED_LEFT`/`TILED_RIGHT`；`user/wm` 实现 `FLOATING/MAXIMIZED/TILED_LEFT/TILED_RIGHT/FULLSCREEN` + 正交 `minimized` 状态机、几何/全屏前模式快照与 6 级 Z-order 叠放。
+  - 三形态响应式布局引擎（Desktop/Compact 7"/Mobile，边缘贴靠与拖离还原、Compact 双栏分屏、Mobile 无边框全屏）；`libgfx` 受控 M3 桥接与 `user/wm` Material 3 + Fluent 8 dp SSD（42 dp 标题栏、圆角裁剪、九宫格阴影、图标按钮与 State Layer、Hover/Pressed 局部脏区）。
+  - `libgui` 补齐 `GUI_MOD_LSUPER`/`GUI_MOD_RSUPER`，`user/wm` 实现全局快捷键引擎（`Ctrl+Alt+Esc`、`Alt+Tab`、`Alt+F4`、`Super+Up/Down/Left/Right`、`Super+D`、`Super+F` 与 Shell 热键钩子）；`--scale`/`--form-factor`/`--seed`/`--dark`/`--focus-ring` 与 `--probe` 扩展。
+  - 验证：新增 `test_wm_state_machine`/`test_wm_form_factor_layout`/`test_wm_m3_ssd_render`/`test_wm_hotkeys`，`tools/tests/test_wm_m3_golden.sh` 校验 `tests/golden/gui6b/manifest.sha256`（Desktop / Compact 150% 双栏 / Mobile 3 场景），`wm_e2e_test.py`/`terminal_wm_e2e.py` 坐标同步与双架构构建门禁。
+
+- feat(libgfx,libgui,gui_gallery): **`GUI-6A` Material 3 视觉底座与 `/bin/gui_gallery` 闭环**（[spec](superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [plan](superpowers/plans/2026-12-26-gui-6a-material3.md)）：
+  - `libgfx` 新增 `gfx_tokens.h/.c`（8 套 Material You 色板、`gui_dp_to_px`/`gui_hairline_px`、圆角/间距/Chrome/全整数排版与 State Layer 常量）、`gfx_m3.h` 抗锯齿圆角/圆/胶囊原语与 Level-1/2 九宫格阴影、22 图标 Alpha Mask 图集与 500 字 CJK UI 子集。
+  - `libgui` 新增 `gui_m3_widgets.h` 与 13 个 Material 3 核心组件（`gui_m3_{buttons,nav,inputs,overlays}.c`）及按需 16 MiB Overlay 表面池；新增 `/bin/gui_gallery` 展示页并随 `desktop` 包发布。
+  - 修复 Material 3 review 发现（ASCII/CJK 字形与标点映射、UTF-8 代理/超长序列拒绝、L1/L2 阴影模糊偏移、滑块缩放命中、不确定进度夹取）；验证 `test_gui_theme_tokens`/`test_gfx_m3_primitives`/`test_gfx_atlas_and_cjk`/`test_gui_m3_widgets` 与 `tools/tests/test_gui_gallery_golden.sh`（`tests/golden/gui6a/manifest.sha256` 4 场景）。
+
+- feat(sched,tty,sh,test): **POSIX 作业控制双架构闭环（P5）**（[报告](superpowers/reports/2026-12-27-job-control-report.md) / [复核收敛记录](superpowers/reports/2026-12-27-job-control-review-fix-handoff.md)）：
+  - 内核 `TASK_STOPPED` 进程组停滞/恢复状态机、孤儿进程组 `SIGHUP+SIGCONT`、`waitpid` 原生 `WUNTRACED=4`/`WCONTINUED=8` 与 Linux 兼容层 `compat_sys_wait4` 映射、PTY/TTY `ISIG` `VSUSP` 与后台 `SIGTTIN`/`SIGTTOU`/`TOSTOP` 拦截（含 `tcsetpgrp`/`tcsetattr` 参数设置类调用）。
+  - `/bin/os01-sh` 支持后台 `&`、作业表与 `jobs`/`fg`/`bg`、前台进程组切换与 `SIGCHLD` 非阻塞回收（保留 BusyBox `/bin/sh`）；新增双架构 PTY E2E `test-job-control-e2e` / `test-aarch64-job-control-e2e`（含 `KERNEL_LOCKDEP=1`）并接入夜间 CI；同步 `docs/roadmap.md`、`docs/signal/signal.md`、`docs/syscall/syscall.md` 与 `docs/libc/libc.md`。
+
+- feat(display,libgfx,libgui,libwm,terminal,setscale): **用户态 TUI/GUI HiDPI 缩放（100/125/150/200%）与 `/bin/setscale` 闭环**（分支 `feat/tui-gui-scaling` 合入 `b2f4821e`；[spec](superpowers/specs/2026-12-20-tui-gui-scaling-design.md) / [plan](superpowers/plans/2026-12-20-tui-gui-scaling-plan.md)）：
+  - 纯整数缩放模型 `wm_scale.h` 与 `wm_proto` v2 `WM_CAP_SCALE`（`WM_REQ_SET_SCALE`/`WM_REQ_SET_BUFFER_SCALE`/`WM_EVT_OUTPUT_SCALE`，合并入 IDL 后为 `0x0016`/`0x0017`/`0x010F`）；`libgfx` 新增 `gfx_sprite_blit_scaled()`；`libwm` 暴露 `wm_client_set_scale()`/`wm_surface_set_buffer_scale()`/`wm_surface_create_scaled()`。
+  - `/bin/terminal` 全屏模式内嵌 4 档 PSF2 字体（`8×16`/`10×20`/`12×24`/`16×32`），支持 `OSC 701;scale=...`、`/tmp/terminal-tty1.sock` 控制 socket 与 `TIOCSWINSZ` 原子切换；窗口化模式跟踪 `WM_CAP_SCALE` 与 `Ctrl+Shift+=/-/0` 本地缩放。
+  - `libgui` 15 档内置 A8 字体与 4 档光标位图、逻辑/物理坐标分离与 `WM_EVT_OUTPUT_SCALE` 两阶段重载；`user/wm` 双坐标合成器、物理 SSD/光标渲染与 `Ctrl+Alt+=/-/0` 热键；新增统一 CLI `/bin/setscale`（`--wm`/`--tty`/`--osc`/`--all`）并纳入 `desktop` 包。
+  - 验证：`test_setscale`、`test_gfx_libgfx_suite`、`test_gui_platform`、`test_gui_windowed`、`test_terminal_suite`、`test_wm_suite` 等宿主回归与 `tools/gen_term_fonts.py --check`、`tools/gen_cursor_icon.py --check`、`tools/gen_gfont.py --check`。
+
+- feat(virtio-gpu,run): **Modern VirtIO-GPU PCI 2D 显示后端与 x86_64 QEMU 默认 `virtio-vga`**（`12312122`、`89dbacb2`）：
+  - 新增 `kernel/driver/virtio_gpu_pci.c` 与 `kernel/include/driver/virtio_gpu.h`，接入 `fb_backend_ops`/`fb_state` 并在 `fb_state` 与 `gfx` present 路径增加 `flush_rect`；`mk/components/run.mk` 在非 headless `DISPLAY` 下默认 `-vga virtio`，`virtio-gpu-pci` 保留 GOP 模式。
+  - 验证：新增宿主 `hosttests/cases/test_virtio_gpu_pci.c`（controlq、DMA 后备、脏矩形 flush、模式切换/回滚与 quarantine），同步 `config/test-scenarios.json` 与 `docs/driver/driver.md`。
+
+- feat(usb-hid): **USB HID Report Protocol 鼠标 Report ID 支持（如 `0513:0318`）**（`83344e9b`）：
+  - `kernel/driver/usb_hid_report.c`/`xhci_hid.c` 解析带 Report ID 的鼠标报告描述符并按 ID 前缀剥离；新增宿主 `test_usb_hid_report` 覆盖 Report ID 解析断言。
+
 - verify(aarch64,rpi5): **GICv2 Group 0 / NS Group 1 交接取证与 RPi5 实机 IRQ 覆盖闭环**（串口 `/dev/ttyUSB0` 115200 8N1；证据归档 `test-results/rpi5-gicv2/`）：
   - **环境与镜像**：Raspberry Pi 5 Model B Rev 1.0（`boardrev c04170`，4 GiB，MIDR `0x414fd0b1`）；VideoCore + WoR `RPI_EFI.fd` v0.3（EDK2 UEFI，**不走 TF-A**，SHA-256 `fda5ef5a…afb6419`），DTB `bcm2712-rpi-5-b.dtb`（76038 B，`c5432acc…27e732`）；master `a10e0594` 构建 `make PROFILE=aarch64-clang AARCH64_PLATFORM=rpi5 image`：生产 `kernel.elf` `b8316379…1ec2ecd`、`BOOTAA64.EFI` `7495a72f…fec568`；同源板级诊断镜像（生产源 + `-DAARCH64_GIC_BOARD_DIAG=1`，仅只读寄存器采样/计数/打印）`kernel.elf` `25a81164…a16071`、`BOOTAA64.EFI` `88ea8f96…95bd96`。
   - **GICv2 交接**：`GICD_TYPER=0xfc69`（`SecurityExtn=1`、4 CPU interfaces、320 INTIDs）、`GICD_PIDR2=0x2b`（ArchRev=2，GIC-400）；NS 写 `GICC_PMR=0xff` 每核读回 `0xf0`（低 8 位非零、低 4 位 RAZ/WI）、`GICD_CTLR=0x1`/`GICC_CTLR=0x1`，每核 target `0x1/0x2/0x4/0x8`（`ITARGETSR0` `0x01010101/…/0x08080808`）；NS 视图 `GICD_IGROUPR0/5` 读回 0（RAZ/WI，不作为交接证明）。

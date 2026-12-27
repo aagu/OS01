@@ -21,7 +21,7 @@
 | 中断与进程 | [中断](interrupt/interrupt.md) · [系统调用](syscall/syscall.md) · [信号](signal/signal.md) |
 | 文件与网络 | [文件系统](fs/filesystem.md) · [I/O 多路复用](fs/io-multiplexing.md) · [网络与套接字](net/network.md) |
 | 随机数 | [架构熵源接口](arch/entropy-source-facade.md) · [熵质量与随机池](random/entropy-quality.md) |
-| 用户程序 | [libc](libc/libc.md) · [ospkg 包管理](ospkg/README.md) · [图形、终端与窗口管理](gui/gui.md) · [Doom 移植](games/doom.md) |
+| 用户程序 | [libc](libc/libc.md) · [ospkg 包管理](ospkg/README.md) · [图形、终端与窗口管理](gui/gui.md) · [GUI-6 Craton 设计总纲](gui6/GUI-6_MASTER_DESIGN.md) · [Doom 移植](games/doom.md) |
 
 ### 按调用路径读源码
 

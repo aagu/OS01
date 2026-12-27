@@ -1,7 +1,7 @@
 # GUI-6: Craton Desktop Environment 总体设计方案
 
 ## 1. 背景与目标
-- **代码基线**：Craton OS01 `master @ 5a3ee222`（C11、Clang/lld、`PROFILE=x86_64-clang` 与 `aarch64-clang` 双架构）。
+- **代码基线**：Craton OS01 `master @ 5a3ee222`（设计定稿；当前实现进度见 §4，`GUI-6A`–`GUI-6D` 已闭环）。
 - **交互定稿基准**：Shell 03 高保真原型（Material Design 3 主导 + Fluent Design 2 窗口 `8 dp` 小圆角，零背景模糊纯色层级渲染，面向 RPi 5 7" `1280×720 @ 150%` 逻辑 `853×480 dp` 与桌面/移动端三形态）。
 - **文档职责**：作为跨会话防走偏总纲，锁定 `GUI-6A`–`GUI-6H` 所有细分 Spec 必须遵守的架构边界、视觉与交互契约、内存预算及工程门禁。
 - **高保真原型参考**：[`docs/gui6/craton/index.html`](craton/index.html)（独立 HTML，零外部依赖，Shell 03 交互与视觉基线）。
@@ -10,15 +10,15 @@
 
 1. **窗口状态单一真源（Single Source of Truth）**
    - `user/wm` 唯一持有窗口生命周期、几何、Z-order、焦点、`mode`（`FLOATING / MAXIMIZED / TILED / FULLSCREEN`）与正交标志 `minimized`（最小化后恢复保持原布局模式）。
-   - `user/desktop`（Desktop Shell）只消费 WM 推送的窗口快照并发出管理请求，严禁自行维护第二套窗口列表。
+   - `user/wm_shell`（GUI-6D 起的三形态 Desktop Shell，取代旧 `user/desktop/`）只消费 WM 推送的窗口快照并发出管理请求，严禁自行维护第二套窗口列表。
 
 2. **统一独立进程应用模型**
-   - 废除 `user/desktop/desktop_apps.h` 的壳内应用模式；Terminal、Monitor、Files、Packages、Settings 均作为独立 WM 客户端进程运行（支持多实例）。
+   - 废除旧 `user/desktop/desktop_apps.h` 的壳内应用模式（`GUI-6D` 已整体退役 `user/desktop/`）；Terminal、Monitor、Files、Packages、Settings 均作为独立 WM 客户端进程运行（支持多实例）。
    - `editor` 图标位在 6A 预留，但图形化代码编辑器明确推迟至 `GUI-7`。
 
 3. **共享视觉令牌，禁止反向依赖**
-   - 唯一规范共享令牌头文件为 `libgfx/include/gfx_tokens.h`（色板数据单 TU 定义于 `libgfx/src/gfx_tokens.c`）。
-   - `libgui` 与 `user/wm`（服务端窗口装饰 SSD）共同依赖 `libgfx/include/gfx_tokens.h`，`user/wm` 严禁引入 `libgui` 运行时。
+   - 唯一规范共享令牌头文件为 `libgfx/gfx_tokens.h`（仓库扁平布局；色板数据单 TU 定义于 `libgfx/gfx_tokens.c`，安装至 `$(SYSROOT)/usr/include/`）。
+   - `libgui` 与 `user/wm`（服务端窗口装饰 SSD）共同依赖 `libgfx/gfx_tokens.h`，`user/wm` 严禁引入 `libgui` 运行时。
 
 4. **纯 C11 零浮点与双架构对齐**
    - `libgfx`、`libgui`、`user/wm` 核心渲染与布局路径禁止浮点运算（延续 WB-4 `gui_timing.h` 零浮点原则）。
@@ -37,7 +37,7 @@
    - 统一复用现有 `OS01_SCALE` / `--scale` 与 `/bin/setscale`（`--wm` / `--osc` / `--tty` / `--all`），不另造平行缩放机制。
 
 7. **Shell 权限与 Layer V2 协议安全（为 `GUI-6C` 锁定）**
-   - `wm_proto` Shell 管理特权通道不依赖客户端自报，而由启动链路通过 WM 预打开的特权 fd 注入给受信任的 `user/desktop` 进程。
+   - `wm_proto` Shell 管理特权通道不依赖客户端自报，而由启动链路通过 WM 预打开的特权 fd 注入给受信任的 `user/wm_shell` 进程（`GUI-6D` 起；原设计术语为 `user/desktop`）。
    - Layer V2 补充 `input_rect`（支持局部命中）与 Overlay 外部点击自动 dismiss 语义，避免 Shell 拦截全屏输入。
 
 ## 3. 三形态布局与交互契约（与 Shell 03 严格对齐）
@@ -53,8 +53,17 @@
 
 ## 4. 八大专题与 4 个垂直切片里程碑（M1–M4）
 
-- **M1（视觉底座 + 窗口管理升级）**：`GUI-6A`（Material 3 视觉系统 + `/bin/gui_gallery`）+ `GUI-6B`（WM 状态机、三形态布局、SSD 重构、全局快捷键）。
-- **M2（协议闭环 + 三形态 Shell）**：`GUI-6C`（Shell 管理协议与特权 fd + Layer V2 增强）+ `GUI-6D`（三形态 Desktop Shell + 统一 Launcher/Overview/Control Center）。
+> **实现状态（2026-12-27）**：M1（`GUI-6A` / `GUI-6B`）与 M2（`GUI-6C` / `GUI-6D`）已闭环；实现总结与验证入口见 [`docs/gui/gui.md`](../gui/gui.md)，闭环记录见 [`docs/changelog.md`](../changelog.md#2026-12-27)。M3（`GUI-6E` / `GUI-6F`）与 M4（`GUI-6G` / `GUI-6H`）待 Spec/实施，见 [`docs/roadmap.md`](../roadmap.md#gui-6craton-desktop-environment)。
+
+| 里程碑 | 子专题 | 状态 |
+|---|---|---|
+| **M1（视觉底座 + 窗口管理升级）** | `GUI-6A`（Material 3 视觉系统 + `/bin/gui_gallery`）+ `GUI-6B`（WM 状态机、三形态布局、SSD 重构、全局快捷键） | ✅ 已闭环（2026-12-27） |
+| **M2（协议闭环 + 三形态 Shell）** | `GUI-6C`（Shell 管理协议与特权 fd + Layer V2 增强）+ `GUI-6D`（三形态 `/bin/wm_shell` + 统一 Launcher/Overview/Control Center） | ✅ 已闭环（2026-12-27） |
+| **M3（核心系统应用产品化）** | `GUI-6E`（Terminal & Monitor 多实例与 M3 主题化）+ `GUI-6F`（独立进程版 Files 与 Packages） | 待 Spec/实施 |
+| **M4（系统设置 + 端到端验收）** | `GUI-6G`（Settings + 系统服务桥接 + `/bin/setscale` 联动）+ `GUI-6H`（双架构 QEMU + RPi 5 7" 回归与性能验收） | 待 Spec/实施 |
+
+- **M1（视觉底座 + 窗口管理升级）**：`GUI-6A` Material 3 视觉系统 + `/bin/gui_gallery`（[spec](../superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [plan](../superpowers/plans/2026-12-26-gui-6a-material3.md)）+ `GUI-6B`（[spec](../superpowers/specs/2026-12-27-gui-6b-wm-upgrade-design.md) / [plan](../superpowers/plans/2026-12-27-gui-6b-wm-upgrade.md)）。
+- **M2（协议闭环 + 三形态 Shell）**：`GUI-6C`（[spec](../superpowers/specs/2026-12-27-gui-6c-shell-protocol-design.md) / [plan](../superpowers/plans/2026-12-27-gui-6c-shell-protocol.md)）+ `GUI-6D`（[spec](../superpowers/specs/2026-12-27-gui-6d-desktop-shell-design.md) / [plan](../superpowers/plans/2026-12-27-gui-6d-desktop-shell.md)）。
 - **M3（核心系统应用产品化）**：`GUI-6E`（Terminal & Monitor 多实例与 M3 主题化）+ `GUI-6F`（独立进程版 Files 与 Packages）。
 - **M4（系统设置 + 端到端验收）**：`GUI-6G`（Settings + 系统服务桥接 + `/bin/setscale` 联动）+ `GUI-6H`（双架构 QEMU + RPi 5 7" 回归与性能验收）。
 - **明确推迟至 `GUI-7`**：中文输入法（IME）、屏幕虚拟键盘、图形化代码编辑器（Editor）、运行时动态莫奈取色算法、运行时高斯模糊效果。

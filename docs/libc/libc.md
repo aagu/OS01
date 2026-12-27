@@ -200,7 +200,7 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 | 12 | **`pthread` 与信号量覆盖范围** | 双架构已闭环 `pthread_create`/`join`/`detach`/`exit`/`self`/`equal`、`pthread_attr_*`、`pthread_mutex_*`（`NORMAL`/`RECURSIVE`/`ERRORCHECK`）、`pthread_cond_*`、`pthread_once`、TSD `pthread_key_*`、`pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`（经 `libc/unistd/fork.c` 在 `SYS_fork` 前后按 LIFO prepare / FIFO parent & child 执行）以及无名 POSIX 信号量（`<semaphore.h>`：`sem_init`/`destroy`/`wait`/`trywait`/`timedwait`/`post`/`getvalue`）。**未实现**：命名信号量（`sem_open`/`sem_close`/`sem_unlink`）、线程取消（`pthread_cancel`）。 |
 | 13 | **`fnmatch` 只消费 `FNM_NOESCAPE`** | `fnmatch` 已实现（`*` / `?` / `[]`），但 `libc/string/fnmatch.c:12` 的 `(void)flags;` 注释明说「most flags not supported」，**实际只有 `FNM_NOESCAPE` 被消费**（消费点在 `:55` 的 `*p == '\\' && !(flags & FNM_NOESCAPE)`），其余 flags 全忽略。 |
 
-> 与 syscall 侧的对应缺口（`rt_sigaction`、FIFO `mkfifo`、作业控制、AF_UNIX 抽象地址 /
+> 与 syscall 侧的对应缺口（`rt_sigaction`、FIFO `mkfifo`、AF_UNIX 抽象地址 /
 > `SOCK_DGRAM`、解释器 ABI 裁决）
 > 统一记在 [`../syscall/syscall.md`](../syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账)。
 
@@ -210,9 +210,7 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 
 libc 的主要使用方包括桌面、BusyBox 和内核的 `libk.a`。
 
-- **桌面**（`user/desktop/`）：时钟/日期/Files 视图分别用 `localtime`/`strftime` 与
-  `opendir`/`scandir`（Files 打开失败时**保留旧视图**，依赖 `fdopendir` 失败不关 fd 的
-  语义）。
+- **桌面/Shell 与工具**：`user/wm_shell/`（三形态桌面 Shell）使用 `localtime`/`strftime` 渲染时钟；`user/monitor/`、`user/date`、`user/lsusb`、`user/lspci`、`user/ospkg/`、`user/bugreport/` 等分别使用目录遍历、时间与 I/O 接口；GUI-6D 之前的旧 `user/desktop/` 已退役。
 - **BusyBox** 由 [os01-packages](https://github.com/aagu/os01-packages) 提供配方。`HAVE_GETLINE` 由 BusyBox
   自己的配置决定，libc 侧的 `getline` 是真实现。
 - **内核侧 `libk.a`**：x86_64 与 aarch64 现共用**同一套架构中立的 freestanding 内核子集**
