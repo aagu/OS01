@@ -59,7 +59,33 @@ signal_pending_fatal 死代码、compat __WCLONE 收紧、kill(tid)→ESRCH 标�
 次跑红于 `job_orphan_pgrp` 新子场景：mid2 在 fork 孙进程**之前**关了管道读端 → gc2 read EBADF 自杀 →
 kill ESRCH。fd 顺序修正后单用例通过。
 
-## 待办（下一步）
+## 二轮复核与收敛（2026-12-27 晚，40b10c76）
+
+外部复核确认 e9d7b916 的两处失败均源于测试代码，并指出遗留内核缺陷：停止门放宽后的
+组级孤儿判定漏掉「父进程须异组」条件——会话首领带同组子进程、首领父进程在会话外时，
+该组仍是孤儿组，停止门却放行 SIGTSTP（TTY 路径对同组判孤儿，两判定不一致）。
+且 OS01 的 `setsid()` 同时重设 session 与 pgrp（sys_proc.c SYS_setsid），fork 两者一并继承，
+故会话作用域判定 `sched_pgrp_is_orphaned_locked()` 就是 POSIX 组级判定， bespoke 变体属多余。
+AArch64 STOP 分支的 vm_native 疑点经复核排除：syscall 返回路径先 `aarch64_vm_native_leave()`
+再进交付循环（intr/syscall.c），`sched_do_stop` 内调度合法。
+
+40b10c76 落实：删除组级变体、停止门复用会话作用域判定；宿主新增 `orphan_pgrp_stop_discard`
+（同组父子+会话外祖父：SIGTSTP/SIGTTIN/SIGTTOU 全丢弃、SIGSTOP 照停、移组后 SIGTSTP 可停）；
+systest `job_stop_cont` 子进程先 setpgid 自立组并经管道回报就绪（不再依赖启动环境组关系）；
+aarch64 STOP 分支注释写明授权窗口时序。
+
+### 最终验证台账（40b10c76，全绿）
+
+| 门 | 结果 |
+|---|---|
+| make test-host（242 用例，含 orphan_pgrp_stop_discard） | ✅ rc=0 |
+| make OS01_SYSTEST=1 test-syscall | ✅ 191/191 |
+| x86 test-job-control-e2e | ✅ |
+| aarch64 test-aarch64-job-control-e2e（PROFILE=aarch64-clang） | ✅ |
+| x86 / aarch64 KERNEL_LOCKDEP=1 E2E | ✅ / ✅ |
+| KERNEL_SELFTEST=1 test-kernel-selftest | ✅ |
+
+## 历史待办（首轮 handoff，已收敛）
 
 1. **完整 `make OS01_SYSTEST=1 test-syscall` 重跑**（e9d7b916 后从未全量跑过；单用例已绿）。
 2. **`make PROFILE=aarch64-clang test-aarch64-job-control-e2e` 重跑**（e396ac6c 的 aarch64 门控在孤儿门/pty 循环改动之前；注意必须带 PROFILE，裸跑报
