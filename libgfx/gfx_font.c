@@ -721,15 +721,12 @@ static gfx_font_face_t *resolve_glyph_for_cp(gfx_font_face_t *primary,
                                              uint32_t cp,
                                              gfx_glyph_view_t *out)
 {
-    if (primary && gfx_font_has_codepoint(primary, cp)) {
-        if (gfx_font_get_glyph(primary, px, cp, out)) {
-            return primary;
-        }
+    if (primary && gfx_font_get_glyph(primary, px, cp, out)) {
+        return primary;
     }
-    if (fallback && fallback != primary && gfx_font_has_codepoint(fallback, cp)) {
-        if (gfx_font_get_glyph(fallback, px, cp, out)) {
-            return fallback;
-        }
+    if (fallback && fallback != primary &&
+        gfx_font_get_glyph(fallback, px, cp, out)) {
+        return fallback;
     }
     fill_tofu_view(px, out);
     return NULL;

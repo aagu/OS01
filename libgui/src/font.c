@@ -2,7 +2,7 @@
  * font.c — GUI-4 UTF-8 解码、.gfont 按需加载、LRU 字形缓存与文本排版测量
  *
  * 严格使用 OS01 libc 已导出 POSIX 符号（open / fstat / lseek / read / close /
- * calloc / malloc / free），不依赖 pread，不依赖浮点运算。
+ * calloc / malloc / free），不依赖 pread；矢量字形栅格化委托给 libgfx/gfx_font。
  */
 
 #include <errno.h>
@@ -627,8 +627,7 @@ void gui_font_lookup_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
 
     gfx_font_face_t *sans = gfx_font_default(GFX_FONT_FAMILY_SANS);
     gfx_glyph_view_t gv;
-    if (sans && gfx_font_has_codepoint(sans, codepoint) &&
-        gfx_font_get_glyph(sans, fm.pixel_height, codepoint, &gv) && !gv.is_tofu) {
+    if (sans && gfx_font_get_glyph(sans, fm.pixel_height, codepoint, &gv) && !gv.is_tofu) {
         out->bitmap = gv.bitmap;
         out->width = gv.width;
         out->height = gv.height;
@@ -643,8 +642,7 @@ void gui_font_lookup_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
         return;
 
     gfx_font_face_t *cjk = gfx_font_default(GFX_FONT_FAMILY_CJK);
-    if (cjk && gfx_font_has_codepoint(cjk, codepoint) &&
-        gfx_font_get_glyph(cjk, fm.pixel_height, codepoint, &gv) && !gv.is_tofu) {
+    if (cjk && gfx_font_get_glyph(cjk, fm.pixel_height, codepoint, &gv) && !gv.is_tofu) {
         out->bitmap = gv.bitmap;
         out->width = gv.width;
         out->height = gv.height;
