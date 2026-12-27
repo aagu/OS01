@@ -1116,6 +1116,12 @@ $(TEST_BLD)/test_virtio_blk_udm.o: $(TEST_CASES)/test_virtio_blk_udm.c
 $(TEST_BLD)/test_virtio_blk_udm.elf: $(TEST_BLD)/test_virtio_blk_udm.o $(LINK_GROUP_virtio-blk-udm)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_virtio-blk-udm) -o $@ $^
 
+$(TEST_BLD)/test_virtio_gpu_pci.o: $(TEST_CASES)/test_virtio_gpu_pci.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-gpu-pci)),$(LINK_CFLAGS_virtio-gpu-pci),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_virtio_gpu_pci.elf: $(TEST_BLD)/test_virtio_gpu_pci.o $(LINK_GROUP_virtio-gpu-pci)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_virtio-gpu-pci) -o $@ $^
+
 $(TEST_BLD)/test_virtio_net_mmio.o: $(TEST_CASES)/test_virtio_net_mmio.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_virtio-net-mmio)),$(LINK_CFLAGS_virtio-net-mmio),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

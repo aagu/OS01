@@ -61,6 +61,9 @@ struct fb_backend_ops {
     /* Optional: set the hardware scanout Y offset (in pixels).  Returns 0
      * on success or a negative errno on failure. */
     int (*set_scanout_y_offset)(void *ctx, uint16_t y_off);
+    /* Optional: flush dirty rect [x,y,w,h] to scanout.  Called without
+     * display_state_lock; returns 0 on success or a negative errno. */
+    int (*flush_rect)(void *ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 };
 
 #endif /* _DRIVER_FB_BACKEND_H */

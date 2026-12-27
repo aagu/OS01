@@ -67,6 +67,12 @@ __attribute__((weak)) int fb_backend_set_y_offset(uint16_t y_off)
     (void)y_off;
     return -ENODEV;
 }
+__attribute__((weak)) int fb_backend_flush_rect(uint32_t x, uint32_t y,
+                                                uint32_t w, uint32_t h)
+{
+    (void)x; (void)y; (void)w; (void)h;
+    return 0;
+}
 __attribute__((weak)) int fb_write_row_page_leased(const fb_lease_t *lease,
                                                    uint32_t x, uint32_t y,
                                                    uint32_t y_offset,
@@ -631,6 +637,7 @@ static int gfx_ioctl_present(file_t *f, gfx_present_req_t *ureq,
 
     kfree(row_buf);
     fb_writer_end(&lease);
+    fb_backend_flush_rect(v_x, v_y, v_w, v_h);
 
     /* No explicit store fence here, and none is needed.
      *
@@ -806,6 +813,7 @@ static int gfx_ioctl_present_rect(file_t *f, gfx_present_rect_req_t *ureq)
 
     kfree(row_buf);
     fb_writer_end(&lease);
+    fb_backend_flush_rect(v_x + kreq.x, v_y + kreq.y, kreq.w, kreq.h);
 
     /* No explicit store fence here, and none is needed -- see the
      * comment in gfx_ioctl_present(): fb_writer_end() takes the display
@@ -926,6 +934,7 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
     // (subtraction form), overflow-safe envelope math, user range.
     // ANY failure rejects the whole batch with zero fb writes.
     uint32_t max_w = 0;
+    uint32_t bx = UINT32_MAX, by = UINT32_MAX, bx2 = 0, by2 = 0;
     for (uint32_t i = 0; i < kreq.count; i++) {
         const gfx_rect_t *r = &krects[i];
         if (r->w == 0 || r->h == 0) {
@@ -944,6 +953,10 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
             return -EINVAL;
         }
         if (r->w > max_w) max_w = r->w;
+        if (r->x < bx) bx = r->x;
+        if (r->y < by) by = r->y;
+        if (r->x + r->w > bx2) bx2 = r->x + r->w;
+        if (r->y + r->h > by2) by2 = r->y + r->h;
 
         if (kreq.pixels == 0) {
             kfree(krects);
@@ -1161,6 +1174,8 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
     if (upload_rects_owned) kfree(upload_rects);
     kfree(krects);
     fb_writer_end(&lease);
+    if (bx != UINT32_MAX && by != UINT32_MAX)
+        fb_backend_flush_rect(v_x + bx, v_y + by, bx2 - bx, by2 - by);
 
     /* Best-effort write-back — a fault here does not change rc. */
     kreq.completed_rects = completed;

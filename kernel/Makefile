@@ -219,6 +219,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/fb_state.c \
     driver/vc_mbox_fb.c \
     driver/bga.c \
+    driver/virtio_gpu_pci.c \
     driver/gfx.c \
     driver/wm_control.c \
     driver/input_ps2.c \
