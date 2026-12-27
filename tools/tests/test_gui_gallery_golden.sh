@@ -25,7 +25,7 @@ fi
 HOST_CC="${HOST_CC:-clang}"
 BIN="${TMP_DIR}/gui_gallery_host"
 
-"$HOST_CC" -O2 -Wall -Wextra -Werror -DOS01_HOST_GALLERY \
+"$HOST_CC" -O2 -Wall -Wextra -Werror -DOS01_HOST_GALLERY "-DOS01_HOST_FONT_DIR=\"${ROOT}/assets/fonts\"" \
     -I"${ROOT}/libgui/include" -I"${ROOT}/libgfx" \
     "${ROOT}/user/gui_gallery/main.c" \
     "${ROOT}/libgui/src/gui_m3_buttons.c" \
@@ -36,8 +36,10 @@ BIN="${TMP_DIR}/gui_gallery_host"
     "${ROOT}/libgfx/gfx_m3_primitives.c" \
     "${ROOT}/libgfx/gfx_m3_shadow.c" \
     "${ROOT}/libgfx/gfx_icon.c" \
+    "${ROOT}/libgfx/gfx_font.c" \
+    "${ROOT}/libgfx/gfx_ttf_stb.c" \
     "${ROOT}/libgfx/gfx_cjk_font.c" \
-    -o "$BIN"
+    -lm -o "$BIN"
 
 SCENES=(
     "sage_light_100:--seed sage --light --scale 100"

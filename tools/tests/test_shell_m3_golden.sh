@@ -26,6 +26,7 @@ GFX_FLAGS=(
     -I"${ROOT}/libgfx" -I"${ROOT}/kernel/include" -I"${ROOT}/shared/include"
     "-Derrno=(*__errno_location())"
     -include "${ROOT}/hosttests/include/gfx_client_errno.h"
+    "-DOS01_HOST_FONT_DIR=\"${ROOT}/assets/fonts\""
 )
 
 SHELL_FLAGS=(
@@ -37,7 +38,7 @@ SHELL_FLAGS=(
 )
 
 # 1. Compile libgfx production objects
-for src in gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_cjk_font.c; do
+for src in gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_ttf_stb.c gfx_cjk_font.c; do
     "$HOST_CC" "${GFX_FLAGS[@]}" -c "${ROOT}/libgfx/${src}" -o "${TMP_DIR}/${src%.c}.o"
 done
 
@@ -52,7 +53,7 @@ for src in shell_apps.c shell_layout.c shell_state.c shell_render.c; do
 done
 "$HOST_CC" "${SHELL_FLAGS[@]}" -c "${ROOT}/tools/tests/shell_m3_golden_runner.c" -o "${TMP_DIR}/runner.o"
 
-"$HOST_CC" "${TMP_DIR}"/*.o -o "$BIN"
+"$HOST_CC" "${TMP_DIR}"/*.o -lm -o "$BIN"
 
 SCENES=(
     "desktop_1280x720_sage_light_launcher:desktop_launcher:2764810"

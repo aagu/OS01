@@ -45,10 +45,11 @@ GFX_FLAGS=(
     -I"${ROOT}/libgfx" -I"${ROOT}/kernel/include" -I"${ROOT}/shared/include"
     "-Derrno=(*__errno_location())"
     -include "${ROOT}/hosttests/include/gfx_client_errno.h"
+    "-DOS01_HOST_FONT_DIR=\"${ROOT}/assets/fonts\""
 )
 
 # Compile libgfx production objects (with host errno shim)
-for src in gfx.c line.c sprite.c gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_cjk_font.c; do
+for src in gfx.c line.c sprite.c gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_ttf_stb.c gfx_cjk_font.c; do
     "$HOST_CC" "${GFX_FLAGS[@]}" -c "${ROOT}/libgfx/${src}" -o "${TMP_DIR}/${src%.c}.o"
 done
 
@@ -63,7 +64,7 @@ done
 "$HOST_CC" "${COMMON_FLAGS[@]}" -c "${ROOT}/libwm/server/wm_proto_server_gen.c" -o "${TMP_DIR}/wm_proto_server_gen.o"
 "$HOST_CC" "${COMMON_FLAGS[@]}" -fvisibility=hidden -Wno-unused-function -c "${ROOT}/libwm/src/wm_lz4.c" -o "${TMP_DIR}/wm_lz4.o"
 
-"$HOST_CC" "${TMP_DIR}"/*.o -lrt -lpthread -o "$BIN"
+"$HOST_CC" "${TMP_DIR}"/*.o -lrt -lpthread -lm -o "$BIN"
 
 SCENES=(
     "desktop_1280x720_sage_light_100:desktop:2764810"

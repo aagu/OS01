@@ -15233,6 +15233,30 @@
       }
     },
     {
+      "id": "gui.font.ttf",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "ttf_vector_font_engine",
+      "trigger": "host runner invokes test_gfx_font_ttf.elf",
+      "assertions": [
+        "test_gfx_font_ttf verifies TrueType/OpenType disk loading, refcounting, monotonic metrics, bounded LRU glyph cache eviction, mixed UTF-8 CJK rendering, and corrupt/missing file Tofu fallback"
+      ],
+      "failure_modes": [
+        "TTF load failure, refcount leak, non-monotonic scaling, LRU eviction crash, or corrupt font out-of-bounds read"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gfx_font_ttf.c",
+        "selector": "test_gfx_font_ttf",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying FONT-1 libgfx stb_truetype vector font engine"
+      }
+    },
+    {
       "id": "gui.m3.widgets",
       "owner": "host",
       "component": "gui",
