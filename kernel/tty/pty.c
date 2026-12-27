@@ -11,6 +11,8 @@
 //   ioctl goes through fd_ioctl → pty_slave_ioctl.
 
 #include <tty/pty.h>
+#include <tty/tty.h>
+#include <kernel.h>
 #include <fs/file.h>
 #include <fs/devfs.h>
 #include <log/log.h>
@@ -73,13 +75,19 @@ pty_t *pty_alloc(void)
                 spin_unlock_irqrestore(&pty_lock, fl);
                 return NULL;
             }
-            // Default termios: raw mode
-            pty->term.c_lflag = 0;
+            // Default termios: raw + signal-aware (ISIG with VINTR/VQUIT/VSUSP)
+            pty->term.c_lflag = ISIG;
             pty->term.c_iflag = ICRNL;
             pty->term.c_oflag = OPOST | ONLCR;
             // c_cflag / c_line / c_ispeed / c_ospeed already zero from memset
-            pty->term.c_cc[VMIN] = 1;
-            pty->term.c_cc[VTIME] = 0;
+            pty->term.c_cc[VMIN]   = 1;
+            pty->term.c_cc[VTIME]  = 0;
+            pty->term.c_cc[VINTR]  = 3;    // Ctrl-C (SIGINT)
+            pty->term.c_cc[VQUIT]  = 28;   // Ctrl-\ (SIGQUIT)
+            pty->term.c_cc[VERASE] = 127;  // DEL
+            pty->term.c_cc[VKILL]  = 21;   // Ctrl-U
+            pty->term.c_cc[VEOF]   = 4;    // Ctrl-D
+            pty->term.c_cc[VSUSP]  = 26;   // Ctrl-Z (SIGTSTP)
             pty->ws_row = 25;
             pty->ws_col = 80;
             pty->ws_xpixel = 0;
@@ -170,6 +178,31 @@ int pty_ioctl(pty_t *pty, int cmd, void *arg)
         pid_t new_pg;
         if (copy_from_user_ft(&new_pg, arg, sizeof(new_pg)) < 0)
             return -EFAULT;
+        if (new_pg < 0)
+            return -EINVAL;
+        if (new_pg != 0 && new_pg != current->pgrp) {
+            uint64_t f2 = spin_lock_irqsave(&task_list_lock);
+            bool found = false;
+            list_t *pos3 = init_task_union.task.list.next;
+            while (pos3 && pos3 != &init_task_union.task.list) {
+                task_t *t3 = container_of(pos3, task_t, list);
+                pos3 = task_list_next(pos3);
+                if (t3->pgrp == new_pg && t3->session == current->session) {
+                    found = true;
+                    break;
+                }
+            }
+            spin_unlock_irqrestore(&task_list_lock, f2);
+            if (!found) return -EPERM;
+        }
+        {
+            uint64_t fl = spin_lock_irqsave(&pty->state_lock);
+            pid_t cur_fg = pty->pgrp;
+            spin_unlock_irqrestore(&pty->state_lock, fl);
+            int bgrc = tty_check_bg_access(CTTY_PTY, pty, cur_fg, SIGTTOU);
+            if (bgrc < 0)
+                return bgrc;
+        }
 
         uint64_t fl = spin_lock_irqsave(&pty->state_lock);
         pty->pgrp = new_pg;

@@ -1,4 +1,5 @@
 #include "systest.h"
+#include <sys/ioctl.h>
 #include <pthread.h>
 
 static volatile int h11_sig_called;
@@ -931,28 +932,36 @@ void test_setsid(void) {
 }
 
 
-// ── 71: setpgid auto fg_pgrp update (§3.4) ─────────
+// ── 71: setpgid preserves parent fg_pgrp (POSIX) ────
 void test_setpgid_auto_fg_pgrp(void) {
-    int pfd = open("/dev/tty0", O_RDWR);  // 物理控制台（§3.4 自动更新属物理 TTY）
+    int pfd = open("/dev/tty0", O_RDWR);
     if (pfd < 0) { FAIL("setpgid_auto_fg", "no /dev/tty0"); return; }
-    // 父先设一个非零 fg_pgrp 让 child open 不触发 §4.1.1 兜底
-    setpgid(0, getpid());
-    tcsetpgrp(pfd, getpid());
+    void (*old_ttou)(int) = signal(SIGTTOU, SIG_IGN);
+    pid_t parent_pg = getpid();
+    setpgid(0, parent_pg);
+    tcsetpgrp(pfd, parent_pg);
 
     int64_t pid = fork();
-    if (pid < 0) { FAIL("setpgid_auto_fg", "fork"); return; }
+    if (pid < 0) { signal(SIGTTOU, old_ttou); close(pfd); FAIL("setpgid_auto_fg", "fork"); return; }
     if (pid == 0) {
         int cfd = open("/dev/tty0", O_RDWR);
         if (cfd < 0) { _exit(2); }
-        // v5: dup2 把 tty 放到 fd0，§3.4 才能触发（消除继承依赖）
         if (dup2(cfd, 0) < 0) { _exit(5); }
         if (setpgid(0, 0) != 0) _exit(3);
-        pid_t p = tcgetpgrp(0);
-        _exit(p == getpid() ? 0 : 4);
+        /* POSIX: setpgid must NOT steal parent's foreground pgrp */
+        pid_t p1 = tcgetpgrp(0);
+        if (p1 != parent_pg) _exit(4);
+        /* Explicit tcsetpgrp with SIGTTOU ignored must succeed */
+        signal(SIGTTOU, SIG_IGN);
+        if (tcsetpgrp(0, getpid()) != 0) _exit(6);
+        pid_t p2 = tcgetpgrp(0);
+        _exit(p2 == getpid() ? 0 : 7);
     }
     int status; waitpid(pid, &status, 0);
+    tcsetpgrp(pfd, parent_pg);
+    signal(SIGTTOU, old_ttou);
     CHECK3(WIFEXITED(status) && WEXITSTATUS(status) == 0,
-           "setpgid_auto_fg", "tcgetpgrp after setpgid(0,0)==child.pid");
+           "setpgid_auto_fg", "setpgid preserves parent fg_pgrp; explicit tcsetpgrp switches");
     close(pfd);
 }
 
@@ -2707,6 +2716,213 @@ static void test_job_orphan_pgrp(void)
     CHECK3(gone == 1, "job_orphan_pgrp", "orphaned stopped grandchild received SIGHUP+SIGCONT and exited");
 }
 
+
+static void test_tty_vsusp_sigtstp(void)
+{
+    int fd = open("/dev/tty0", O_RDWR);
+    if (fd < 0) { FAIL("tty_vsusp_sigtstp", "open /dev/tty0"); return; }
+    struct termios tio;
+    memset(&tio, 0, sizeof(tio));
+    int rc = tcgetattr(fd, &tio);
+    close(fd);
+    CHECK3(rc == 0 && (tio.c_lflag & ISIG) != 0 && tio.c_cc[VSUSP] == 26,
+           "tty_vsusp_sigtstp", "/dev/tty0 defaults have ISIG and VSUSP==26 (^Z)");
+}
+
+static void test_pty_isig_vsusp(void)
+{
+    int master = open("/dev/ptmx", O_RDWR);
+    if (master < 0) { FAIL("pty_isig_vsusp", "open /dev/ptmx"); return; }
+    unsigned int ptn = 0;
+    if (ioctl(master, TIOCGPTN, &ptn) != 0) {
+        close(master);
+        FAIL("pty_isig_vsusp", "TIOCGPTN");
+        return;
+    }
+    char spath[32];
+    snprintf(spath, sizeof(spath), "/dev/pts%u", ptn);
+
+    int sync_p[2];
+    if (pipe(sync_p) != 0) { close(master); FAIL("pty_isig_vsusp", "pipe"); return; }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(sync_p[0]); close(sync_p[1]); close(master);
+        FAIL("pty_isig_vsusp", "fork");
+        return;
+    }
+    if (pid == 0) {
+        close(master);
+        close(sync_p[0]);
+        if (setsid() < 0) _exit(10);
+        int slave = open(spath, O_RDWR);
+        if (slave < 0) _exit(11);
+        if (ioctl(slave, TIOCSCTTY, 0) != 0) _exit(12);
+        char ready = 'R';
+        (void)write(sync_p[1], &ready, 1);
+        close(sync_p[1]);
+
+        /* Block reading slave until parent sends ^Z (0x1a) */
+        char ch = 0;
+        ssize_t r = read(slave, &ch, 1);
+        /* After SIGTSTP stop + SIGCONT resume, read returns -1/EINTR or continues */
+        (void)r;
+
+        /* Now disable ISIG and read a raw 0x1a byte */
+        struct termios tio;
+        if (tcgetattr(slave, &tio) != 0) _exit(13);
+        tio.c_lflag &= ~ISIG;
+        if (tcsetattr(slave, TCSANOW, &tio) != 0) _exit(14);
+        /* Notify parent via slave->master that ISIG is off */
+        char tag = 'N';
+        (void)write(slave, &tag, 1);
+        ch = 0;
+        r = read(slave, &ch, 1);
+        close(slave);
+        _exit((r == 1 && (unsigned char)ch == 0x1a) ? 0 : 15);
+    }
+
+    close(sync_p[1]);
+    char ready = 0;
+    (void)read(sync_p[0], &ready, 1);
+    close(sync_p[0]);
+
+    /* Small settle so child enters blocking read */
+    struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
+    nanosleep(&ts, NULL);
+
+    /* Send ^Z (0x1a) to PTY master -> must stop foreground slave child */
+    char cz = 0x1a;
+    (void)write(master, &cz, 1);
+
+    int st = 0;
+    pid_t wr = waitpid(pid, &st, WUNTRACED);
+    CHECK3(wr == pid && WIFSTOPPED(st) && WSTOPSIG(st) == SIGTSTP,
+           "pty_isig_vsusp", "PTY master ^Z stopped foreground child with SIGTSTP");
+
+    /* Resume child and wait for 'N' (ISIG disabled) */
+    kill(pid, SIGCONT);
+    char tag = 0;
+    ssize_t tr = read(master, &tag, 1);
+    CHECK3(tr == 1 && tag == 'N', "pty_isig_vsusp", "child resumed and disabled ISIG");
+
+    /* Write raw 0x1a -> must pass through without stopping */
+    (void)write(master, &cz, 1);
+    st = 0;
+    wr = waitpid(pid, &st, 0);
+    CHECK3(wr == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+           "pty_isig_vsusp", "ISIG=0 passes 0x1a verbatim to slave");
+    close(master);
+}
+
+static void test_tty_bg_sigttin_sigttou(void)
+{
+    int master = open("/dev/ptmx", O_RDWR);
+    if (master < 0) { FAIL("tty_bg_sigttin_sigttou", "open /dev/ptmx"); return; }
+    unsigned int ptn = 0;
+    if (ioctl(master, TIOCGPTN, &ptn) != 0) {
+        close(master);
+        FAIL("tty_bg_sigttin_sigttou", "TIOCGPTN");
+        return;
+    }
+    char spath[32];
+    snprintf(spath, sizeof(spath), "/dev/pts%u", ptn);
+
+    pid_t leader = fork();
+    if (leader < 0) { close(master); FAIL("tty_bg_sigttin_sigttou", "fork leader"); return; }
+    if (leader == 0) {
+        close(master);
+        if (setsid() < 0) _exit(10);
+        int slave = open(spath, O_RDWR);
+        if (slave < 0) _exit(11);
+        if (ioctl(slave, TIOCSCTTY, 0) != 0) _exit(12);
+        /* Foreground is leader's pgrp */
+        pid_t lpg = getpid();
+        if (tcsetpgrp(slave, lpg) != 0) _exit(13);
+
+        /* 1. Background child reading slave -> SIGTTIN stop */
+        pid_t c1 = fork();
+        if (c1 < 0) _exit(14);
+        if (c1 == 0) {
+            if (setpgid(0, 0) != 0) _exit(20);
+            char b = 0;
+            (void)read(slave, &b, 1);
+            _exit(0);
+        }
+        int st = 0;
+        if (waitpid(c1, &st, WUNTRACED) != c1 || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGTTIN) {
+            kill(c1, SIGKILL);
+            waitpid(c1, NULL, 0);
+            _exit(21);
+        }
+        kill(c1, SIGKILL);
+        waitpid(c1, NULL, 0);
+
+        /* 2. Background child with SIGTTIN blocked reading slave -> -1/EIO */
+        pid_t c2 = fork();
+        if (c2 < 0) _exit(22);
+        if (c2 == 0) {
+            if (setpgid(0, 0) != 0) _exit(23);
+            sigset_t set;
+            sigemptyset(&set);
+            sigaddset(&set, SIGTTIN);
+            sigprocmask(SIG_BLOCK, &set, NULL);
+            char b = 0;
+            errno = 0;
+            ssize_t r = read(slave, &b, 1);
+            _exit((r < 0 && errno == EIO) ? 0 : 24);
+        }
+        st = 0;
+        if (waitpid(c2, &st, 0) != c2 || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+            _exit(25);
+
+        /* 3. Enable TOSTOP: background child writing slave -> SIGTTOU stop */
+        struct termios tio;
+        if (tcgetattr(slave, &tio) != 0) _exit(26);
+        tio.c_lflag |= TOSTOP;
+        if (tcsetattr(slave, TCSANOW, &tio) != 0) _exit(27);
+
+        pid_t c3 = fork();
+        if (c3 < 0) _exit(28);
+        if (c3 == 0) {
+            if (setpgid(0, 0) != 0) _exit(29);
+            (void)write(slave, "X", 1);
+            _exit(0);
+        }
+        st = 0;
+        if (waitpid(c3, &st, WUNTRACED) != c3 || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGTTOU) {
+            kill(c3, SIGKILL);
+            waitpid(c3, NULL, 0);
+            _exit(30);
+        }
+        kill(c3, SIGKILL);
+        waitpid(c3, NULL, 0);
+
+        /* 4. Background child ignoring SIGTTOU can call tcsetpgrp successfully */
+        pid_t c4 = fork();
+        if (c4 < 0) _exit(31);
+        if (c4 == 0) {
+            if (setpgid(0, 0) != 0) _exit(32);
+            signal(SIGTTOU, SIG_IGN);
+            if (tcsetpgrp(slave, getpid()) != 0) _exit(33);
+            _exit(tcgetpgrp(slave) == getpid() ? 0 : 34);
+        }
+        st = 0;
+        if (waitpid(c4, &st, 0) != c4 || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+            _exit(35);
+
+        close(slave);
+        _exit(0);
+    }
+
+    int st = 0;
+    pid_t wr = waitpid(leader, &st, 0);
+    close(master);
+    CHECK3(wr == leader && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+           "tty_bg_sigttin_sigttou",
+           "bg read SIGTTIN, blocked SIGTTIN->EIO, TOSTOP write SIGTTOU, ignored SIGTTOU tcsetpgrp");
+}
+
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
 SYSTEST_CASE_EX(proc, proc_pid_files, "proc pid stat/status/cmdline", test_proc_pid_files, 1, 0);
 SYSTEST_CASE_EX(proc, getpid_getppid, "getpid getppid", test_getpid_getppid, 1, 1);
@@ -2750,3 +2966,6 @@ SYSTEST_CASE_EX(proc, job_sigkill_stopped, "job control sigkill stopped", test_j
 SYSTEST_CASE_EX(proc, job_wait_pgrp, "job control waitpid pgrp", test_job_wait_pgrp, 1, 0);
 SYSTEST_CASE_EX(proc, job_mt_stop_cont, "job control multithread stop/cont", test_job_mt_stop_cont, 1, 0);
 SYSTEST_CASE_EX(proc, job_orphan_pgrp, "job control orphan pgrp SIGHUP+SIGCONT", test_job_orphan_pgrp, 1, 0);
+SYSTEST_CASE_EX(proc, tty_vsusp_sigtstp, "tty VSUSP default and ISIG", test_tty_vsusp_sigtstp, 1, 0);
+SYSTEST_CASE_EX(proc, pty_isig_vsusp, "pty ISIG VSUSP SIGTSTP and raw passthrough", test_pty_isig_vsusp, 1, 0);
+SYSTEST_CASE_EX(proc, tty_bg_sigttin_sigttou, "tty background SIGTTIN/SIGTTOU enforcement", test_tty_bg_sigttin_sigttou, 1, 0);

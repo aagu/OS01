@@ -79,7 +79,8 @@ static void tty_wake_waiters(tty_t *tty)
 
     // Notify the scheduler that a task was woken — otherwise the
     // current CPU may sit in hlt (idle) until the next timer tick.
-    __atomic_store_n(&this_cpu()->need_resched, 1, __ATOMIC_RELEASE);
+    if (this_cpu())
+        __atomic_store_n(&this_cpu()->need_resched, 1, __ATOMIC_RELEASE);
 }
 
 // ═══════════════════════════════════════════════════════
@@ -135,7 +136,8 @@ tty_t *tty_alloc(void (*output_char)(char), void (*echo_char)(char))
     tty->term.c_cc[VERASE] = 127;        // DEL
     tty->term.c_cc[VKILL]  = 21;         // Ctrl-U
     tty->term.c_cc[VEOF]   = 4;          // Ctrl-D
-    // VSUSP / VSTART / VSTOP stay 0 = _POSIX_VDISABLE
+    tty->term.c_cc[VSUSP]  = 26;         // Ctrl-Z (SIGTSTP)
+    // VSTART / VSTOP stay 0 = _POSIX_VDISABLE
     // (VSTART/VSTOP flow control is a later tier).
     list_init(&tty->read_wait);
     list_init(&tty->read_poll);
@@ -202,8 +204,10 @@ void tty_push_input(tty_t *tty, char c)
         }
         cc_t vsusp = tty->term.c_cc[VSUSP];
         if (vsusp != 0 && c == vsusp) {
-            // SIGTSTP not implemented: just drop the char.
-            log_debug("tty: VSUSP char dropped (SIGTSTP not implemented)\n");
+            uint64_t f = spin_lock_irqsave(&tty->fg_pgrp_lock);
+            pid_t pg = tty->fg_pgrp;
+            spin_unlock_irqrestore(&tty->fg_pgrp_lock, f);
+            if (pg != 0) signal_pgrp(pg, SIGTSTP);
             return;
         }
     }
@@ -229,12 +233,48 @@ void tty_push_input(tty_t *tty, char c)
 //  bytes under the lock, copy to that kernel buffer, then commit the drain.
 //  Empty reads block on the wait queue and retry after wakeup.
 
+int tty_check_bg_access(int ctty_type, void *ctty_ptr, pid_t fg_pgrp, int sig)
+{
+    if (!current || (current->flags & PF_KTHREAD))
+        return 0;
+    if ((int)current->ctty_type != ctty_type || current->ctty != ctty_ptr)
+        return 0;
+    if (fg_pgrp <= 0 || current->pgrp == fg_pgrp)
+        return 0;
+
+    bool blocked = (current->blocked & (1ULL << (sig - 1))) != 0;
+    bool ignored = (current->sighand[sig].sa_handler == SIG_IGN);
+
+    if (sig == SIGTTOU && (blocked || ignored))
+        return 0;
+    if (sig == SIGTTIN && (blocked || ignored))
+        return -EIO;
+
+    uint64_t tf = spin_lock_irqsave(&task_list_lock);
+    bool orphaned = sched_pgrp_is_orphaned_locked(current->pgrp, current->session);
+    spin_unlock_irqrestore(&task_list_lock, tf);
+
+    if (orphaned)
+        return -EIO;
+
+    signal_pgrp(current->pgrp, sig);
+    return -EINTR;
+}
+
 int tty_read(tty_t *tty, char *buf, int size, bool nonblock)
 {
     if (!tty || !buf || size <= 0)
         return 0;
 
     for (;;) {
+        {
+            uint64_t ff = spin_lock_irqsave(&tty->fg_pgrp_lock);
+            pid_t fg = tty->fg_pgrp;
+            spin_unlock_irqrestore(&tty->fg_pgrp_lock, ff);
+            int bgrc = tty_check_bg_access(CTTY_PHYS, tty, fg, SIGTTIN);
+            if (bgrc < 0)
+                return bgrc;
+        }
         // ── Phase 1: drain ring/canon → kernel bounce (no commit) ─
         // We stage the bytes under ring_lock but do NOT advance
         // tail / canon yet — that happens after the kernel-buffer copy.
@@ -373,6 +413,15 @@ int tty_write(tty_t *tty, const char *buf, int size)
 {
     if (!tty || !buf || size <= 0)
         return 0;
+
+    if (tty->term.c_lflag & TOSTOP) {
+        uint64_t ff = spin_lock_irqsave(&tty->fg_pgrp_lock);
+        pid_t fg = tty->fg_pgrp;
+        spin_unlock_irqrestore(&tty->fg_pgrp_lock, ff);
+        int bgrc = tty_check_bg_access(CTTY_PHYS, tty, fg, SIGTTOU);
+        if (bgrc < 0)
+            return bgrc;
+    }
 
     bool do_onlcr = ((tty->term.c_oflag & (OPOST | ONLCR)) == (OPOST | ONLCR));
     if (!do_onlcr) {
@@ -532,6 +581,14 @@ int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
             }
             spin_unlock_irqrestore(&task_list_lock, f2);
             if (!found) return -EPERM;
+        }
+        {
+            uint64_t ff = spin_lock_irqsave(&tty->fg_pgrp_lock);
+            pid_t cur_fg = tty->fg_pgrp;
+            spin_unlock_irqrestore(&tty->fg_pgrp_lock, ff);
+            int bgrc = tty_check_bg_access(CTTY_PHYS, tty, cur_fg, SIGTTOU);
+            if (bgrc < 0)
+                return bgrc;
         }
         uint64_t f = spin_lock_irqsave(&tty->fg_pgrp_lock);
         tty->fg_pgrp = new_pg;

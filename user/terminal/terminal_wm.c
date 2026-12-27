@@ -816,16 +816,7 @@ static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_
         apply_reset_view(app);
     }
 
-    if (kr.send_sigint && app->pty_fd >= 0) {
-        pid_t fg_pgrp = -1;
-        pid_t self_pgrp = getpgrp();
-        if (ioctl(app->pty_fd, TIOCGPGRP, &fg_pgrp) == 0 &&
-            fg_pgrp > 0 && fg_pgrp != self_pgrp) {
-            (void)killpg(fg_pgrp, SIGINT);
-        } else if (app->ash_pid > 0) {
-            (void)kill(app->ash_pid, SIGINT);
-        }
-    }
+    /* Control characters (^C/^\/^Z) are dispatched by kernel PTY ISIG. */
 
     if (kr.len > 0u) {
         pty_tx_enqueue(app, kr.bytes, kr.len);
@@ -1144,6 +1135,10 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
         }
 
         signal(SIGINT, SIG_DFL);
+        signal(SIGQUIT, SIG_DFL);
+        signal(SIGTSTP, SIG_DFL);
+        signal(SIGTTIN, SIG_DFL);
+        signal(SIGTTOU, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
 

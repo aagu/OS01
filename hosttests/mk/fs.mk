@@ -408,6 +408,26 @@ LINK_LDFLAGS_pty-winsize = -Wl,--gc-sections -lpthread
 test-pty-winsize: $(TEST_BLD)/test_pty_winsize.elf
 	$<
 
+# TTY/PTY job control host unit tests (private objects isolated from pty-winsize)
+$(TEST_BLD)/tty_jobctl_tty_production.o: $(TESTS_DIR)/kernel/tty/tty.c \
+		$(TEST_MOCK)/pty_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PTY_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/tty_jobctl_pty_production.o: $(TESTS_DIR)/kernel/tty/pty.c \
+		$(TEST_MOCK)/pty_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PTY_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/tty_jobctl_file_production.o: $(TESTS_DIR)/kernel/fs/file.c \
+		$(TEST_MOCK)/pty_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(PTY_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_tty-job-control = $(PTY_HOST_CFLAGS)
+LINK_GROUP_tty-job-control = $(TEST_BLD)/tty_jobctl_tty_production.o $(TEST_BLD)/tty_jobctl_pty_production.o $(TEST_BLD)/tty_jobctl_file_production.o $(TEST_BLD)/canon.o $(NOFILE_SOFT_STUB_OBJ) $(VFS_APPEND_LINK_STUB_OBJ)
+LINK_LDFLAGS_tty-job-control = -Wl,--gc-sections
+
 # devfs input dispatch — merged into test_poll_suite (GUI-2 legacy
 # alias kept: CASE=devfs-input now runs the whole poll suite binary).
 .PHONY: test-gui-devfs-input

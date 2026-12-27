@@ -104,6 +104,12 @@ tty_t *get_dev_tty(void);
 // Handles TCGETS/TCSETS/TIOCGWINSZ/TIOCGPGRP/TIOCSPGRP/FIONREAD.
 int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg);
 
+// Check whether a background process is allowed to perform a controlling-terminal
+// operation (SIGTTIN for read, SIGTTOU for TOSTOP write or TIOCSPGRP).
+// Returns 0 if allowed, -EIO if blocked/ignored (SIGTTIN) or orphaned pgrp,
+// or -EINTR after posting sig to current->pgrp.
+int tty_check_bg_access(int ctty_type, void *ctty_ptr, pid_t fg_pgrp, int sig);
+
 // TTY poll — check if input is available.  Returns POLLIN/POLLOUT mask.
 // If not ready, registers a poll_wait_entry on read_poll.
 uint32_t tty_poll(tty_t *tty, uint32_t requested, struct poll_table *pt);

@@ -4715,6 +4715,21 @@
       "requires": []
     },
     {
+      "id": "systest.pty_isig_vsusp",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "fs.pty.isig_vsusp"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.putchar",
       "layer": "systest",
       "subsystem": "libc",
@@ -5536,6 +5551,36 @@
       ],
       "source": "user/systest/test_time_poll.c",
       "subject": "user/systest/test_time_poll.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.tty_bg_sigttin_sigttou",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "fs.tty.bg_sigttin_sigttou"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.tty_vsusp_sigtstp",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "fs.tty.vsusp_sigtstp"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
       "scope": "systest",
       "requires": []
     },
@@ -11637,7 +11682,8 @@
         "test_pty_struct_pgrp_field",
         "test_ptmx_reopen_after_master_release",
         "test_pty_slave_write_onlcr",
-        "test_pty_tiocsctty_sets_pgrp_and_sigwinch"
+        "test_pty_tiocsctty_sets_pgrp_and_sigwinch",
+        "test_pty_alloc_default_isig_and_tiocspgrp_validation"
       ],
       "source": "hosttests/cases/test_pty_winsize.c",
       "subject": "pty-winsize",
@@ -12585,6 +12631,28 @@
       ],
       "source": "hosttests/cases/test_trace_symbols.c",
       "subject": "hosttests/cases/test_trace_symbols.c",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_tty_job_control",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "fs.tty.job_control.host"
+      ],
+      "link": "tty-job-control",
+      "subcases": [
+        "test_phys_tty_vsusp_isig",
+        "test_pty_master_write_isig_and_raw",
+        "test_tty_check_bg_access_sigttin_sigttou",
+        "test_pty_slave_bg_read_write"
+      ],
+      "source": "hosttests/cases/test_tty_job_control.c",
+      "subject": "tty-job-control",
       "scope": "core",
       "requires": []
     },

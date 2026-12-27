@@ -15411,6 +15411,106 @@
         "action": "unique",
         "reason": "Primary host unit test verifying setscale CLI and TTY control socket contract"
       }
+    },
+    {
+      "id": "fs.tty.job_control.host",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "tty_job_control",
+      "trigger": "host runner invokes test_tty_job_control.elf",
+      "assertions": [
+        "tty_push_input dispatches SIGTSTP on VSUSP (0x1a) when ISIG is set and passes through when ISIG is cleared",
+        "pty_master_file_write intercepts VINTR/VQUIT/VSUSP outside pty->state_lock when ISIG is set",
+        "tty_check_bg_access enforces SIGTTIN/SIGTTOU (-EINTR, -EIO for blocked/ignored/orphaned, allow ignored/blocked SIGTTOU)"
+      ],
+      "failure_modes": [
+        "VSUSP dropped or queued when ISIG is set",
+        "signal_pgrp invoked while holding fg_pgrp_lock or pty->state_lock",
+        "background read/write returns wrong errno or fails to allow ignored SIGTTOU"
+      ],
+      "primary": {
+        "source": "hosttests/cases/test_tty_job_control.c",
+        "selector": "test_tty_job_control",
+        "evidence": "hosttests/cases/test_tty_job_control.c",
+        "layer": "host"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying TTY/PTY ISIG/VSUSP line discipline and background SIGTTIN/SIGTTOU enforcement"
+      }
+    },
+    {
+      "id": "fs.tty.vsusp_sigtstp",
+      "owner": "systest",
+      "component": "fs",
+      "behavior": "tty_job_control",
+      "trigger": "systest executes case tty_vsusp_sigtstp",
+      "assertions": [
+        "Verify physical /dev/tty0 defaults enable ISIG and VSUSP=26 (^Z)"
+      ],
+      "failure_modes": [
+        "tty_vsusp_sigtstp assertion failed in systest"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_proc.c",
+        "selector": "tty_vsusp_sigtstp",
+        "evidence": "user/systest/test_proc.c"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Case-level systest scenario for TTY/PTY job control (tty_vsusp_sigtstp)"
+      }
+    },
+    {
+      "id": "fs.pty.isig_vsusp",
+      "owner": "systest",
+      "component": "fs",
+      "behavior": "tty_job_control",
+      "trigger": "systest executes case pty_isig_vsusp",
+      "assertions": [
+        "Verify PTY master ^Z stops foreground slave with SIGTSTP and ISIG=0 passes 0x1a verbatim"
+      ],
+      "failure_modes": [
+        "pty_isig_vsusp assertion failed in systest"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_proc.c",
+        "selector": "pty_isig_vsusp",
+        "evidence": "user/systest/test_proc.c"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Case-level systest scenario for TTY/PTY job control (pty_isig_vsusp)"
+      }
+    },
+    {
+      "id": "fs.tty.bg_sigttin_sigttou",
+      "owner": "systest",
+      "component": "fs",
+      "behavior": "tty_job_control",
+      "trigger": "systest executes case tty_bg_sigttin_sigttou",
+      "assertions": [
+        "Verify background PTY read triggers SIGTTIN (or EIO when blocked), TOSTOP write triggers SIGTTOU, and ignored SIGTTOU permits tcsetpgrp"
+      ],
+      "failure_modes": [
+        "tty_bg_sigttin_sigttou assertion failed in systest"
+      ],
+      "primary": {
+        "layer": "systest",
+        "source": "user/systest/test_proc.c",
+        "selector": "tty_bg_sigttin_sigttou",
+        "evidence": "user/systest/test_proc.c"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Case-level systest scenario for TTY/PTY job control (tty_bg_sigttin_sigttou)"
+      }
     }
   ]
 }

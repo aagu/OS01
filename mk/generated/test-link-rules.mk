@@ -996,6 +996,12 @@ $(TEST_BLD)/test_tlb_shootdown_cpumask.o: $(TEST_CASES)/test_tlb_shootdown_cpuma
 $(TEST_BLD)/test_tlb_shootdown_cpumask.elf: $(TEST_BLD)/test_tlb_shootdown_cpumask.o $(LINK_GROUP_tlb-shootdown-cpumask)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_tlb-shootdown-cpumask) -o $@ $^
 
+$(TEST_BLD)/test_tty_job_control.o: $(TEST_CASES)/test_tty_job_control.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_tty-job-control)),$(LINK_CFLAGS_tty-job-control),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_tty_job_control.elf: $(TEST_BLD)/test_tty_job_control.o $(LINK_GROUP_tty-job-control)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_tty-job-control) -o $@ $^
+
 $(TEST_BLD)/test_uacpi_aml_eval.o: $(TEST_CASES)/test_uacpi_aml_eval.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_uacpi-aml-eval)),$(LINK_CFLAGS_uacpi-aml-eval),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
