@@ -2,8 +2,8 @@
  * libgfx/gfx_m3_shadow.c — Cached Level-1 / Level-2 9-Slice Shadows
  *
  * Pure C11 integer-only implementation:
- *  - Precomputes quadratic-falloff alpha ramps for Level 1 (blur=3, dy=1)
- *    and Level 2 (blur=8, dy=3).
+ *  - Precomputes quadratic-falloff alpha ramps for Level 1 (blur=6px, dy=2px)
+ *    and Level 2 (blur=14px, dy=6px).
  *  - Skips the opaque card/window interior completely (zero interior pixel
  *    writes) so drawing shadow before the card costs only the outer halo.
  *  - Respects gfx_surface_t clip (including rounded clip).
@@ -31,10 +31,10 @@ static uint32_t isqrt_u64(uint64_t n)
 
 /* Precomputed 1D smooth quadratic falloff ramps (0..255) for distance d in
  * [0, spread] in 1/4-pixel fixed-point units. */
-#define SHADOW_L1_SPREAD 4
-#define SHADOW_L2_SPREAD 10
-#define SHADOW_L1_DY     1
-#define SHADOW_L2_DY     3
+#define SHADOW_L1_SPREAD 6
+#define SHADOW_L2_SPREAD 14
+#define SHADOW_L1_DY     2
+#define SHADOW_L2_DY     6
 
 static uint8_t g_ramp_l1[SHADOW_L1_SPREAD * 4 + 1];
 static uint8_t g_ramp_l2[SHADOW_L2_SPREAD * 4 + 1];

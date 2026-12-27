@@ -83,6 +83,22 @@ static void test_cjk_atlas_budget_lookup_and_tofu(void)
     assert_true(gfx_cjk_lookup(0x6587u) >= 0); /* 文 */
     assert_true(gfx_cjk_lookup(0x4EF6u) >= 0); /* 件 */
 
+    /* Characters used by the gallery and widget labels must not render as Tofu. */
+    assert_true(gfx_cjk_lookup(0x9898u) >= 0); /* 题 (主题) */
+    assert_true(gfx_cjk_lookup(0x7A33u) >= 0); /* 稳 (稳定) */
+    assert_true(gfx_cjk_lookup(0x50A8u) >= 0); /* 储 (存储) */
+    assert_true(gfx_cjk_lookup(0x8DB3u) >= 0); /* 足 (充足) */
+    assert_true(gfx_cjk_lookup(0x6B21u) >= 0); /* 次 (次要) */
+    assert_true(gfx_cjk_lookup(0x64CDu) >= 0); /* 操 (操作) */
+    assert_true(gfx_cjk_lookup(0x6216u) >= 0); /* 或 (或设置) */
+    assert_true(gfx_cjk_lookup(0x90E8u) >= 0); /* 部 (全部) */
+
+    /* Malformed UTF-8: surrogate halves must be rejected as U+FFFD. */
+    const char *surrogate = "\xED\xA0\x80";
+    const char *sp = surrogate;
+    assert_eq(0xFFFDu, gfx_cjk_decode_utf8(&sp));
+    assert_true(sp == surrogate + 1);
+
     /* Rare unmapped CJK character must miss lookup and render Tofu box. */
     const uint32_t rare_cp = 0x9F9Fu; /* 龜 */
     assert_eq(-1, gfx_cjk_lookup(rare_cp));
@@ -117,8 +133,32 @@ static void test_cjk_atlas_budget_lookup_and_tofu(void)
     assert_true(ink_tofu > 30);
 
     /* Measurement matches integer scaling. */
-    assert_eq(56, gfx_cjk_measure_text(text, 100u)); /* 16+16+8+8+8 */
-    assert_eq(84, gfx_cjk_measure_text(text, 150u)); /* 24+24+12+12+12 */
+    assert_eq(57, gfx_cjk_measure_text(text, 100u));
+    assert_eq(87, gfx_cjk_measure_text(text, 150u));
+
+    /* ASCII text renders real distinct glyphs (not identical placeholder boxes). */
+    uint32_t buf_a[32 * 32], buf_o[32 * 32], buf_ascii_q[32 * 32], buf_fw_q[32 * 32];
+    for (int i = 0; i < 32 * 32; i++) {
+        buf_a[i] = buf_o[i] = buf_ascii_q[i] = buf_fw_q[i] = 0xFFFFFFFFu;
+    }
+    gfx_surface_t sa, so, sq, sfq;
+    gfx_surface_init(&sa, buf_a, 32, 32, 32);
+    gfx_surface_init(&so, buf_o, 32, 32, 32);
+    gfx_surface_init(&sq, buf_ascii_q, 32, 32, 32);
+    gfx_surface_init(&sfq, buf_fw_q, 32, 32, 32);
+    gfx_cjk_draw_text(&sa, "A", 4, 4, 100u, 0xFF000000u);
+    gfx_cjk_draw_text(&so, "O", 4, 4, 100u, 0xFF000000u);
+    assert_true(memcmp(buf_a, buf_o, sizeof(buf_a)) != 0);
+    int ink_a = 0;
+    for (int i = 0; i < 32 * 32; i++) {
+        if (buf_a[i] != 0xFFFFFFFFu) ink_a++;
+    }
+    assert_true(ink_a > 10);
+
+    /* Fullwidth punctuation maps to its ASCII glyph instead of Tofu. */
+    gfx_cjk_draw_text(&sq, "?", 4, 4, 100u, 0xFF000000u);
+    gfx_cjk_draw_text(&sfq, "\xEF\xBC\x9F", 4, 4, 100u, 0xFF000000u); /* ？ */
+    assert_true(memcmp(buf_ascii_q, buf_fw_q, sizeof(buf_ascii_q)) == 0);
 }
 
 HOST_CASE(gui_m3_atlas, icon_atlas_22_icons_and_tinting, NULL,

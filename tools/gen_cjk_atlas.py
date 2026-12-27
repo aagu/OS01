@@ -24,13 +24,24 @@ OUT_HEADER = os.path.join(REPO_ROOT, "libgfx", "generated", "gfx_cjk_font_data.h
 
 FONT_CANDIDATES = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/adobe-source-han-sans/SourceHanSansCN-Regular.otf",
     "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    "/usr/share/fonts/droid/DroidSansFallbackFull.ttf",
     "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
 ]
 
+# Characters actually used by the gallery, widget labels and tests come first
+# so the 500-glyph budget never drops visible UI text in favour of filler.
+PRIORITY_CORPUS = (
+    "组件终端文监控设置总览软包系统搜索图标或确认保存次要操作轮廓按钮本全部"
+    "应用已启桌面主题概内核稳定充足网络服务正常储备挂载切换调色板撤销恢复默"
+    "将配与缩放取消状态重"
+)
+
 # Curated 500-character OS01 UI Simplified Chinese corpus (system shell, apps,
 # settings, networking, hardware, files, dialogs, dates, units, and gallery).
-RAW_CORPUS = (
+RAW_CORPUS = PRIORITY_CORPUS + (
     "的一是不了人我在有他这为之大来以个中上们到说国和地也子时道出而要于就下得可你年生"
     "自会那后能对着事其里所去行过家十用发天如然作方成者多日都三小军二无同么经法当起"
     "与好看学进种将还分此心前面又定见只主没公从系统设置终端文件管理软件包监视器编辑"
@@ -72,19 +83,19 @@ def build_charset_500():
             chars.append(cp)
             if len(chars) == 500:
                 break
-    # Pad deterministically from common CJK block if raw corpus had < 500 unique
-    cp = 0x4E00
-    while len(chars) < 500:
-        if cp not in seen:
-            seen.add(cp)
-            chars.append(cp)
-        cp += 1
+    # Fail loudly instead of padding with arbitrary low-frequency codepoints.
+    if len(chars) < 500:
+        raise ValueError(f"RAW_CORPUS has only {len(chars)} unique CJK chars, need 500")
     chars.sort()
     assert len(chars) == 500
     return chars
 
 
-def find_font():
+def find_font(explicit=None):
+    if explicit:
+        if not os.path.exists(explicit):
+            raise FileNotFoundError(f"CJK font not found: {explicit}")
+        return explicit
     for path in FONT_CANDIDATES:
         if os.path.exists(path):
             return path
@@ -116,8 +127,8 @@ def rasterize_glyph_16x16_4bit(font, cp):
     return packed
 
 
-def generate_header():
-    font_path = find_font()
+def generate_header(font_path=None):
+    font_path = find_font(font_path)
     # index=2 selects SC (Simplified Chinese) in NotoSansCJK-Regular.ttc if available
     try:
         font = ImageFont.truetype(font_path, 14, index=2)
@@ -181,9 +192,10 @@ def generate_header():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="Check committed header matches generator")
+    ap.add_argument("--font", default=None, help="Explicit CJK font path for reproducible output")
     args = ap.parse_args()
 
-    content = generate_header()
+    content = generate_header(args.font)
     if args.check:
         if not os.path.exists(OUT_HEADER):
             print(f"ERROR: {OUT_HEADER} does not exist", file=sys.stderr)

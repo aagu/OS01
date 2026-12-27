@@ -255,12 +255,37 @@ static void test_widget_hit_tests_and_keyboard_transitions(void)
 
     /* Slider pointer drag & keyboard step clamping */
     gui_m3_slider_t sl = { 100, 10, 200, 32, 0, 100, 50, GUI_M3_STATE_NORMAL };
-    assert_eq(50, gui_m3_slider_set_from_x(&sl, 200));
-    assert_eq(0, gui_m3_slider_set_from_x(&sl, 50));
-    assert_eq(100, gui_m3_slider_set_from_x(&sl, 400));
+    assert_eq(50, gui_m3_slider_set_from_x(&sl, &t, 200));
+    assert_eq(0, gui_m3_slider_set_from_x(&sl, &t, 50));
+    assert_eq(100, gui_m3_slider_set_from_x(&sl, &t, 400));
     assert_eq(100, gui_m3_slider_step(&sl, 10));
     assert_eq(75, gui_m3_slider_step(&sl, -25));
     assert_eq(0, gui_m3_slider_step(&sl, -100));
+
+    /* At 150% the hit mapping must match the drawn thumb inset (15px). */
+    gui_m3_theme_t t150;
+    gui_m3_theme_init(&t150, GFX_SEED_CLAY, 0, 150);
+    gui_m3_slider_t sl150 = { 100, 10, 200, 40, 0, 100, 50, GUI_M3_STATE_NORMAL };
+    int32_t thumb_r = gui_dp_to_px(10, 150);
+    assert_eq(15, thumb_r);
+    assert_eq(0, gui_m3_slider_set_from_x(&sl150, &t150, 100 + thumb_r));
+    assert_eq(100, gui_m3_slider_set_from_x(&sl150, &t150, 300 - thumb_r));
+    assert_eq(25, gui_m3_slider_set_from_x(&sl150, &t150, 100 + thumb_r + 42));
+
+    /* Indeterminate linear progress must not paint outside its own track. */
+    enum { PW = 32, PH = 32 };
+    uint32_t pbuf[PW * PH];
+    for (int i = 0; i < PW * PH; i++) pbuf[i] = 0xFFFFFFFFu;
+    gfx_surface_t ps;
+    gfx_surface_init(&ps, pbuf, PW, PH, PW);
+    gui_m3_progress_t pind = {
+        .x = 8, .y = 8, .w = 5, .h = 8,
+        .style = GUI_M3_PROGRESS_LINEAR,
+        .permille = 0, .indeterminate = 1, .phase_permille = 999,
+    };
+    gui_m3_progress_draw(&ps, &t, &pind);
+    assert_eq(0xFFFFFFFFu, pbuf[12 * PW + 6]);
+    assert_eq(0xFFFFFFFFu, pbuf[12 * PW + 13]);
 }
 
 static void test_overlay_pool_16mib_budget_and_oom_degradation(void)

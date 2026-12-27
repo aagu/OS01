@@ -72,6 +72,12 @@ static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)
     return v;
 }
 
+static int32_t slider_thumb_r(const gui_m3_theme_t *t)
+{
+    int32_t thumb_r = gui_dp_to_px(10, t->scale_pct);
+    return thumb_r < 4 ? 4 : thumb_r;
+}
+
 void gui_m3_slider_draw(gfx_surface_t *s, const gui_m3_theme_t *t,
                         const gui_m3_slider_t *sl)
 {
@@ -81,8 +87,7 @@ void gui_m3_slider_draw(gfx_surface_t *s, const gui_m3_theme_t *t,
     const gfx_color_scheme_t *c = &t->scheme;
     int32_t track_h = gui_dp_to_px(4, t->scale_pct);
     if (track_h < 2) track_h = 2;
-    int32_t thumb_r = gui_dp_to_px(10, t->scale_pct);
-    if (thumb_r < 4) thumb_r = 4;
+    int32_t thumb_r = slider_thumb_r(t);
 
     int32_t cy = sl->y + sl->h / 2;
     int32_t tx0 = sl->x + thumb_r;
@@ -113,9 +118,10 @@ void gui_m3_slider_draw(gfx_surface_t *s, const gui_m3_theme_t *t,
     }
 }
 
-int32_t gui_m3_slider_set_from_x(gui_m3_slider_t *sl, int32_t px)
+int32_t gui_m3_slider_set_from_x(gui_m3_slider_t *sl, const gui_m3_theme_t *t,
+                                 int32_t px)
 {
-    if (!sl || (sl->state & GUI_M3_STATE_DISABLED) || sl->w <= 0) {
+    if (!sl || !t || (sl->state & GUI_M3_STATE_DISABLED) || sl->w <= 0) {
         return sl ? sl->value : 0;
     }
     int32_t span = sl->max_val - sl->min_val;
@@ -123,8 +129,12 @@ int32_t gui_m3_slider_set_from_x(gui_m3_slider_t *sl, int32_t px)
         sl->value = sl->min_val;
         return sl->value;
     }
-    int32_t rel = clamp_i32(px - sl->x, 0, sl->w);
-    sl->value = sl->min_val + (int32_t)(((int64_t)rel * (int64_t)span + sl->w / 2) / (int64_t)sl->w);
+    int32_t thumb_r = slider_thumb_r(t);
+    int32_t tx0 = sl->x + thumb_r;
+    int32_t tw = sl->w - thumb_r * 2;
+    if (tw < 1) tw = 1;
+    int32_t rel = clamp_i32(px - tx0, 0, tw);
+    sl->value = sl->min_val + (int32_t)(((int64_t)rel * (int64_t)span + tw / 2) / (int64_t)tw);
     sl->value = clamp_i32(sl->value, sl->min_val, sl->max_val);
     return sl->value;
 }
@@ -159,7 +169,11 @@ void gui_m3_progress_draw(gfx_surface_t *s, const gui_m3_theme_t *t,
         if (p->indeterminate) {
             int32_t bar_w = p->w / 3;
             if (bar_w < 8) bar_w = 8;
-            int32_t off = (int32_t)(((int64_t)(p->phase_permille % 1000u) * (int64_t)(p->w - bar_w)) / 1000);
+            if (bar_w > p->w) bar_w = p->w;
+            int32_t off = (p->w > bar_w)
+                ? (int32_t)(((int64_t)(p->phase_permille % 1000u) *
+                             (int64_t)(p->w - bar_w)) / 1000)
+                : 0;
             gfx_m3_fill_rrect(s, p->x + off, ty, bar_w, track_h, GFX_RADIUS_PILL, c->primary);
         } else if (permille > 0) {
             int32_t bar_w = (int32_t)(((int64_t)p->w * (int64_t)permille) / 1000);

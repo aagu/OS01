@@ -139,6 +139,18 @@ static void test_shadow_9slice_skips_interior_and_darkens_halo(void)
     uint32_t halo_px = buf[(y + h + 2) * W + (x + w / 2)];
     assert_true((halo_px & 0xFFu) < (bg & 0xFFu));
 
+    /* Level-2 blur=14px must darken pixels 12px outside the straight edge. */
+    uint32_t halo_left_px = buf[(y + h / 2) * W + (x - 12)];
+    assert_true((halo_left_px & 0xFFu) < (bg & 0xFFu));
+
+    /* Level-1 blur=6px must darken pixels 5px outside the straight edge. */
+    uint32_t buf_l1[W * H];
+    for (int i = 0; i < W * H; i++) buf_l1[i] = bg;
+    gfx_surface_t s_l1;
+    gfx_surface_init(&s_l1, buf_l1, W, H, W);
+    gfx_m3_draw_shadow(&s_l1, x, y, w, h, r, GFX_ELEVATION_1, 0);
+    assert_true((buf_l1[(y + h / 2) * W + (x - 5)] & 0xFFu) < (bg & 0xFFu));
+
     /* Far outside spread must remain untouched. */
     assert_eq(bg, buf[0]);
     assert_eq(bg, buf[(H - 1) * W + (W - 1)]);

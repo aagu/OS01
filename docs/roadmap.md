@@ -57,7 +57,7 @@
 
 ## GUI-6：Craton Desktop Environment
 
-> 总纲：[`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md) · GUI-6A：[`spec`](gui6/GUI-6A_MATERIAL3_SPEC.md) / [`plan`](gui6/GUI-6A_MATERIAL3_PLAN.md) · 原型：[`gui6/craton/index.html`](gui6/craton/index.html)。
+> 总纲：[`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md) · GUI-6A：[`spec`](superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [`plan`](superpowers/plans/2026-12-26-gui-6a-material3.md) · 原型：[`gui6/craton/index.html`](gui6/craton/index.html)。
 > 目标：以 Shell 03（Material Design 3 + Fluent 8 dp 窗口圆角、零高斯模糊纯色层级、RPi 5 7" `1280×720 @ 150%` 及 Desktop / Compact / Mobile 三形态）为基线，重建 `libgfx` 视觉底座、`libgui` 组件体系、`user/wm` 窗口管理、`user/desktop` 三形态 Shell 与独立进程系统应用。另见 [高保真原型参考](gui6/craton/index.html)。
 
 ### 里程碑（M1–M4）

@@ -607,7 +607,7 @@ $(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/g
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 
-$(GUI_HOST_DIR)/gfx_cjk_font.o: $(TESTS_DIR)/libgfx/gfx_cjk_font.c $(TESTS_DIR)/libgfx/gfx_cjk_font.h $(TESTS_DIR)/libgfx/generated/gfx_cjk_font_data.h
+$(GUI_HOST_DIR)/gfx_cjk_font.o: $(TESTS_DIR)/libgfx/gfx_cjk_font.c $(TESTS_DIR)/libgfx/gfx_cjk_font.h $(TESTS_DIR)/libgfx/generated/gfx_cjk_font_data.h $(TESTS_DIR)/libgfx/generated/gfx_ascii_font_data.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 

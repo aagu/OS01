@@ -41,9 +41,9 @@ BIN="${TMP_DIR}/gui_gallery_host"
 
 SCENES=(
     "sage_light_100:--seed sage --light --scale 100"
-    "sage_dark_100:--seed sage --dark --scale 100"
-    "sage_light_150:--seed sage --light --scale 150"
-    "orchid_dark_150:--seed orchid --dark --scale 150 --high-contrast"
+    "sage_dark_150:--seed sage --dark --scale 150"
+    "slate_light_200:--seed slate --light --scale 200"
+    "orchid_dark_150_hc:--seed orchid --dark --scale 150 --high-contrast"
 )
 
 GEN_MANIFEST="${TMP_DIR}/manifest.sha256"

@@ -240,7 +240,8 @@ typedef struct gui_m3_slider {
 
 void    gui_m3_slider_draw(gfx_surface_t *s, const gui_m3_theme_t *t,
                            const gui_m3_slider_t *sl);
-int32_t gui_m3_slider_set_from_x(gui_m3_slider_t *sl, int32_t px);
+int32_t gui_m3_slider_set_from_x(gui_m3_slider_t *sl, const gui_m3_theme_t *t,
+                                 int32_t px);
 int32_t gui_m3_slider_step(gui_m3_slider_t *sl, int32_t delta);
 
 /* ── 11. ProgressIndicator ──────────────────────────────────────── */
