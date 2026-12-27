@@ -750,7 +750,12 @@ static const wm_proto_req_ops_t s_viewer_req_ops = {
     .on_request_grab         = viewer_on_request_grab,
     .on_clipboard_set        = viewer_on_clipboard_set,
     .on_clipboard_get        = viewer_on_clipboard_get,
-    .on_create_layer_surface = NULL,
+    .on_create_layer_surface    = NULL,
+    .on_create_layer_surface_v2 = NULL,
+    .on_set_input_rect          = NULL,
+    .on_shell_list_windows      = NULL,
+    .on_shell_window_action     = NULL,
+    .on_shell_set_config        = NULL,
 };
 
 static int handle_frame(wm_viewer_core_t *core,

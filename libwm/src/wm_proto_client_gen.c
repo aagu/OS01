@@ -577,7 +577,7 @@ int wm_proto_encode_req_create_layer_surface_v2(uint8_t *dst, size_t dst_cap, ui
     if (msg->width > 8192u) { return -1; }
     if (msg->height < 1u) { return -1; }
     if (msg->height > 8192u) { return -1; }
-    if ((msg->flags & ~(((WM_SURFACE_FLAG_RESIZABLE | WM_SURFACE_FLAG_DECORATED) | WM_SURFACE_FLAG_BACKGROUND))) != 0u) { return -1; }
+    if ((msg->flags & ~((((WM_SURFACE_FLAG_RESIZABLE | WM_SURFACE_FLAG_DECORATED) | WM_SURFACE_FLAG_BACKGROUND) | WM_SURFACE_FLAG_AUTO_DISMISS))) != 0u) { return -1; }
     if (msg->layer != (uint32_t)WM_LAYER_BACKGROUND && msg->layer != (uint32_t)WM_LAYER_NORMAL && msg->layer != (uint32_t)WM_LAYER_TOP && msg->layer != (uint32_t)WM_LAYER_OVERLAY) { return -1; }
     if (memchr(msg->title, '\0', sizeof(msg->title)) == NULL) { return -1; }
     if ((msg->anchor & ~((((WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT) | WM_LAYER_ANCHOR_BOTTOM) | WM_LAYER_ANCHOR_RIGHT))) != 0u) { return -1; }
@@ -593,6 +593,130 @@ int wm_proto_encode_req_create_layer_surface_v2(uint8_t *dst, size_t dst_cap, ui
     hdr.object_id = object_id;
     memcpy(dst, &hdr, sizeof(hdr));
     memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_create_layer_surface_v2_t));
+    *out_len = total;
+    return 0;
+}
+
+int wm_proto_encode_req_set_input_rect(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_input_rect_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if ((msg->flags & ~(WM_INPUT_RECT_CUSTOM)) != 0u) { return -1; }
+    if (msg->reserved != 0u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_set_input_rect_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_SET_INPUT_RECT;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_set_input_rect_t));
+    *out_len = total;
+    return 0;
+}
+
+int wm_proto_encode_req_shell_list_windows(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_shell_list_windows_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (msg->reserved != 0u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_shell_list_windows_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_SHELL_LIST_WINDOWS;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_shell_list_windows_t));
+    *out_len = total;
+    return 0;
+}
+
+int wm_proto_encode_req_shell_window_action(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_shell_window_action_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (msg->action != (uint32_t)WM_SHELL_ACT_ACTIVATE && msg->action != (uint32_t)WM_SHELL_ACT_MINIMIZE && msg->action != (uint32_t)WM_SHELL_ACT_RESTORE && msg->action != (uint32_t)WM_SHELL_ACT_TOGGLE_MAXIMIZE && msg->action != (uint32_t)WM_SHELL_ACT_TOGGLE_FULLSCREEN && msg->action != (uint32_t)WM_SHELL_ACT_TILE_LEFT && msg->action != (uint32_t)WM_SHELL_ACT_TILE_RIGHT && msg->action != (uint32_t)WM_SHELL_ACT_CLOSE && msg->action != (uint32_t)WM_SHELL_ACT_SHOW_DESKTOP && msg->action != (uint32_t)WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT && msg->action != (uint32_t)WM_SHELL_ACT_CLOSE_ALL) { return -1; }
+    if (msg->reserved0 != 0u) { return -1; }
+    if (msg->reserved1 != 0u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_shell_window_action_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_SHELL_WINDOW_ACTION;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_shell_window_action_t));
+    *out_len = total;
+    return 0;
+}
+
+int wm_proto_encode_req_shell_set_config(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_shell_set_config_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if ((msg->field_mask & ~((((WM_SHELL_CFG_SCALE | WM_SHELL_CFG_THEME_SEED) | WM_SHELL_CFG_DARK_MODE) | WM_SHELL_CFG_FOCUS_RING))) != 0u) { return -1; }
+    if (msg->reserved != 0u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_shell_set_config_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_SHELL_SET_CONFIG;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_shell_set_config_t));
     *out_len = total;
     return 0;
 }
@@ -703,6 +827,46 @@ int wm_proto_decode_evt_clipboard_changed(const uint8_t *payload, uint32_t paylo
     return 0;
 }
 
+int wm_proto_decode_evt_shell_window_list(const uint8_t *payload, uint32_t payload_len, wm_evt_shell_window_list_view_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len < (uint32_t)sizeof(wm_evt_shell_window_list_t)) { return -1; }
+    memcpy(&out->hdr, payload, sizeof(wm_evt_shell_window_list_t));
+    if ((&out->hdr)->form_factor > 2u) { return -1; }
+    if (((&out->hdr)->flags & ~(((WM_SHELL_STATE_COMPACT_SPLIT | WM_SHELL_STATE_DARK_MODE) | WM_SHELL_STATE_SHOW_DESKTOP))) != 0u) { return -1; }
+    if ((&out->hdr)->count > 32u) { return -1; }
+    uint64_t tail_bytes = (uint64_t)out->hdr.count * (uint64_t)sizeof(wm_shell_window_info_t);
+    if ((uint64_t)(payload_len - (uint32_t)sizeof(wm_evt_shell_window_list_t)) != tail_bytes) { return -1; }
+    out->windows = (tail_bytes > 0u) ? (const wm_shell_window_info_t *)(payload + sizeof(wm_evt_shell_window_list_t)) : NULL;
+    for (size_t i = 0; i < (size_t)out->hdr.count; ++i) {
+        wm_shell_window_info_t elem_val;
+        const wm_shell_window_info_t *elem = &elem_val;
+        memcpy(&elem_val, payload + sizeof(wm_evt_shell_window_list_t) + i * sizeof(elem_val), sizeof(elem_val));
+        if (elem->layer != (uint32_t)WM_LAYER_BACKGROUND && elem->layer != (uint32_t)WM_LAYER_NORMAL && elem->layer != (uint32_t)WM_LAYER_TOP && elem->layer != (uint32_t)WM_LAYER_OVERLAY) { return -1; }
+        if (elem->mode != (uint32_t)WM_SHELL_MODE_FLOATING && elem->mode != (uint32_t)WM_SHELL_MODE_MAXIMIZED && elem->mode != (uint32_t)WM_SHELL_MODE_TILED_LEFT && elem->mode != (uint32_t)WM_SHELL_MODE_TILED_RIGHT && elem->mode != (uint32_t)WM_SHELL_MODE_FULLSCREEN) { return -1; }
+        if ((elem->flags & ~(((((WM_SHELL_WIN_FOCUSED | WM_SHELL_WIN_MINIMIZED) | WM_SHELL_WIN_RESIZABLE) | WM_SHELL_WIN_DECORATED) | WM_SHELL_WIN_FIXED_SIZE))) != 0u) { return -1; }
+        if (memchr(elem->title, '\0', sizeof(elem->title)) == NULL) { return -1; }
+    }
+    return 0;
+}
+
+int wm_proto_decode_evt_shell_hotkey(const uint8_t *payload, uint32_t payload_len, wm_evt_shell_hotkey_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len != (uint32_t)sizeof(wm_evt_shell_hotkey_t)) { return -1; }
+    memcpy(out, payload, sizeof(wm_evt_shell_hotkey_t));
+    if (out->hotkey != (uint32_t)WM_SHELL_HK_LAUNCHER && out->hotkey != (uint32_t)WM_SHELL_HK_OVERVIEW) { return -1; }
+    if (out->reserved != 0u) { return -1; }
+    return 0;
+}
+
+int wm_proto_decode_evt_dismiss(const uint8_t *payload, uint32_t payload_len, wm_evt_dismiss_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len != (uint32_t)sizeof(wm_evt_dismiss_t)) { return -1; }
+    memcpy(out, payload, sizeof(wm_evt_dismiss_t));
+    if (out->reason != (uint32_t)WM_DISMISS_OUTSIDE_CLICK) { return -1; }
+    if (out->reserved != 0u) { return -1; }
+    return 0;
+}
+
 int wm_proto_dispatch_evt(const wm_proto_channel_ctx_t *chan,
                            const wm_msg_hdr_t *hdr,
                            const uint8_t *payload,
@@ -776,6 +940,21 @@ int wm_proto_dispatch_evt(const wm_proto_channel_ctx_t *chan,
         wm_evt_clipboard_changed_t ev;
         if (wm_proto_decode_evt_clipboard_changed(payload, hdr->length, &ev) != 0) { return -1; }
         return ops->on_clipboard_changed ? ops->on_clipboard_changed(user_ctx, hdr, &ev) : 0;
+    }
+    case WM_EVT_SHELL_WINDOW_LIST: {
+        wm_evt_shell_window_list_view_t ev;
+        if (wm_proto_decode_evt_shell_window_list(payload, hdr->length, &ev) != 0) { return -1; }
+        return ops->on_shell_window_list ? ops->on_shell_window_list(user_ctx, hdr, &ev) : 0;
+    }
+    case WM_EVT_SHELL_HOTKEY: {
+        wm_evt_shell_hotkey_t ev;
+        if (wm_proto_decode_evt_shell_hotkey(payload, hdr->length, &ev) != 0) { return -1; }
+        return ops->on_shell_hotkey ? ops->on_shell_hotkey(user_ctx, hdr, &ev) : 0;
+    }
+    case WM_EVT_DISMISS: {
+        wm_evt_dismiss_t ev;
+        if (wm_proto_decode_evt_dismiss(payload, hdr->length, &ev) != 0) { return -1; }
+        return ops->on_dismiss ? ops->on_dismiss(user_ctx, hdr, &ev) : 0;
     }
     default:
         return 0;

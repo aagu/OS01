@@ -389,7 +389,14 @@ int wm_proto_validate_layer_v2(const wm_req_create_layer_surface_v2_t *req,
     base_val.surface_id = req->surface_id;
     base_val.width = req->width;
     base_val.height = req->height;
-    base_val.flags = req->flags;
+    if (req->layer == WM_LAYER_OVERLAY) {
+        if ((req->flags & ~WM_SURFACE_FLAG_AUTO_DISMISS) != 0u) {
+            return -1;
+        }
+    } else if (req->flags != 0u) {
+        return -1;
+    }
+    base_val.flags = 0u;
     base_val.layer = req->layer;
     base_val.exclusive_zone = req->exclusive_zone;
     memcpy(base_val.title, req->title, sizeof(base_val.title));
@@ -397,9 +404,7 @@ int wm_proto_validate_layer_v2(const wm_req_create_layer_surface_v2_t *req,
         return -1;
     }
     base = &base_val;
-    if (base->flags != 0u) {
-        return -1;
-    }
+    (void)base;
     anchor = req->anchor;
     if ((anchor & ~WM_LAYER_ANCHOR_MASK) != 0u) {
         return -1;

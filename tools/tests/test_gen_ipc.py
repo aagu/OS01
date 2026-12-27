@@ -194,5 +194,50 @@ req 0x0013 bad_fd [obj=surface, transport=tcp, fd=1] {
             self.assertIn("fd", res.stderr.lower())
 
 
+
+    def test_tail_struct_field_validation(self):
+        ipc_with_constrained_tail = MINIMAL_VALID_IPC + """
+flags demo_item_flags : u32 {
+    DEMO_ITEM_FLAG_A = 1 << 0,
+}
+
+struct demo_checked_item {
+    enum demo_kind kind;
+    u32 flags [mask=DEMO_ITEM_FLAG_A];
+    zero u32 reserved;
+    cstr[DEMO_NAME_MAX] label;
+}
+
+evt 0x0103 checked_list [obj=root] {
+    u32 count [max=4];
+    zero u32 reserved;
+    tail demo_checked_item entries[count];
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            res, _, cli_dir, srv_dir = run_gen(ipc_with_constrained_tail, pathlib.Path(td))
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+            srv_src = (srv_dir / "demo_proto_server_gen.c").read_text(encoding="utf-8")
+            cli_src = (cli_dir / "demo_proto_client_gen.c").read_text(encoding="utf-8")
+
+            # Server encodes checked_list: must loop and validate kind/flags/reserved/label
+            self.assertIn("for (size_t i = 0; i < (size_t)msg->count; ++i)", srv_src)
+            self.assertIn("elem->kind != (uint32_t)DEMO_KIND_A", srv_src)
+            self.assertIn("elem->flags & ~(DEMO_ITEM_FLAG_A)", srv_src)
+            self.assertIn("elem->reserved != 0u", srv_src)
+            self.assertIn("memchr(elem->label, '\\0', sizeof(elem->label))", srv_src)
+
+            # Client decodes checked_list: must memcpy each element and validate all fields
+            self.assertIn("for (size_t i = 0; i < (size_t)out->hdr.count; ++i)", cli_src)
+            self.assertIn("demo_checked_item_t elem_val;", cli_src)
+            self.assertIn("elem->kind != (uint32_t)DEMO_KIND_A", cli_src)
+
+            # Unconstrained tail (batch -> demo_item) must NOT emit a loop
+            batch_fn_start = cli_src.index("demo_proto_encode_req_batch(")
+            batch_fn_end = cli_src.index("\n}", batch_fn_start)
+            self.assertNotIn("for (size_t i = 0;", cli_src[batch_fn_start:batch_fn_end])
+
+
 if __name__ == "__main__":
     unittest.main()

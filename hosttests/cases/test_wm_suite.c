@@ -3777,7 +3777,7 @@ static void test_wm_idl_roundtrip_all(void) {
     size_t meta_count = 0;
     const wm_proto_msg_meta_t *tbl = wm_proto_msg_meta_table(&meta_count);
     assert_not_null(tbl);
-    assert_eq(meta_count, 29u);
+    assert_eq(meta_count, 36u);
 
     uint8_t buf[WM_V2_MAX_PAYLOAD_BYTES + 64u];
     size_t out_len = 0, consumed = 0;
@@ -5379,4 +5379,141 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_control_resize, NULL, test_control_resize, NUL
 HOST_CASE(HOSTTEST_SUITE_ID, test_control_clipboard, NULL, test_control_clipboard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_stray_fd_and_unified_errors, NULL, test_wm_server_stray_fd_and_unified_errors, NULL);
 
+
+static void test_gui6c_proto_wire_roundtrip_and_bounds(void)
+{
+    TEST_SUITE("GUI-6C wire codecs, ABI sizes & tail struct validation");
+    _Static_assert(sizeof(wm_shell_window_info_t) == 100u, "wm_shell_window_info ABI");
+    _Static_assert(sizeof(wm_req_create_layer_surface_v2_t) == 116u, "layer_v2 ABI");
+    _Static_assert(sizeof(wm_req_set_input_rect_t) == 24u, "set_input_rect ABI");
+    _Static_assert(sizeof(wm_req_shell_list_windows_t) == 8u, "shell_list_windows ABI");
+    _Static_assert(sizeof(wm_req_shell_window_action_t) == 16u, "shell_window_action ABI");
+    _Static_assert(sizeof(wm_req_shell_set_config_t) == 24u, "shell_set_config ABI");
+    _Static_assert(sizeof(wm_evt_shell_window_list_t) == 24u, "shell_window_list hdr ABI");
+    _Static_assert(sizeof(wm_evt_shell_hotkey_t) == 8u, "shell_hotkey ABI");
+    _Static_assert(sizeof(wm_evt_dismiss_t) == 8u, "dismiss ABI");
+
+    uint8_t buf[sizeof(wm_msg_hdr_t) + WM_MAX_PAYLOAD_BYTES];
+    size_t written = 0;
+
+    /* 1. set_input_rect round-trip + non-zero reserved + truncated */
+    wm_req_set_input_rect_t ir = {
+        .flags = WM_INPUT_RECT_CUSTOM, .x = 10, .y = 20, .w = 100, .h = 40, .reserved = 0
+    };
+    assert_eq(0, wm_proto_encode_req_set_input_rect(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &ir, &written));
+    assert_eq(sizeof(wm_msg_hdr_t) + 24u, written);
+    wm_req_set_input_rect_t ir_out;
+    assert_eq(0, wm_proto_decode_req_set_input_rect(buf + sizeof(wm_msg_hdr_t), 24u, &ir_out));
+    assert_eq(100u, ir_out.w);
+    assert_eq(-1, wm_proto_decode_req_set_input_rect(buf + sizeof(wm_msg_hdr_t), 20u, &ir_out));
+    ir.reserved = 1u;
+    assert_eq(-1, wm_proto_encode_req_set_input_rect(buf, sizeof(buf), WM_PROTO_VERSION, 7u, &ir, &written));
+
+    /* 2. shell_list_windows / shell_window_action / shell_set_config */
+    wm_req_shell_list_windows_t sl = { .serial = 42u, .reserved = 0u };
+    assert_eq(0, wm_proto_encode_req_shell_list_windows(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &sl, &written));
+    wm_req_shell_list_windows_t sl_out;
+    assert_eq(0, wm_proto_decode_req_shell_list_windows(buf + sizeof(wm_msg_hdr_t), 8u, &sl_out));
+    assert_eq(42u, sl_out.serial);
+
+    wm_req_shell_window_action_t sa = {
+        .target_handle = 3u, .action = WM_SHELL_ACT_CLOSE_ALL, .reserved0 = 0u, .reserved1 = 0u
+    };
+    assert_eq(0, wm_proto_encode_req_shell_window_action(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &sa, &written));
+    wm_req_shell_window_action_t sa_out;
+    assert_eq(0, wm_proto_decode_req_shell_window_action(buf + sizeof(wm_msg_hdr_t), 16u, &sa_out));
+    assert_eq((uint32_t)WM_SHELL_ACT_CLOSE_ALL, sa_out.action);
+    sa.action = 99u;
+    assert_eq(-1, wm_proto_encode_req_shell_window_action(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &sa, &written));
+
+    wm_req_shell_set_config_t sc = {
+        .field_mask = WM_SHELL_CFG_SCALE | WM_SHELL_CFG_DARK_MODE,
+        .scale_pct = 150u, .theme_seed = 0u, .dark_mode = 1u, .focus_ring_dp = 0u, .reserved = 0u
+    };
+    assert_eq(0, wm_proto_encode_req_shell_set_config(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &sc, &written));
+    wm_req_shell_set_config_t sc_out;
+    assert_eq(0, wm_proto_decode_req_shell_set_config(buf + sizeof(wm_msg_hdr_t), 24u, &sc_out));
+    assert_eq(150u, sc_out.scale_pct);
+
+    /* 3. shell_window_list tail struct validation (valid + bad layer/mode/flags/title + count>32) */
+    wm_evt_shell_window_list_t wl = {
+        .generation = 1u, .focused_handle = 5u, .form_factor = 1u,
+        .scale_pct = 150u, .flags = WM_SHELL_STATE_DARK_MODE, .count = 1u
+    };
+    wm_shell_window_info_t info;
+    memset(&info, 0, sizeof(info));
+    info.handle = 5u;
+    info.pid = 123u;
+    info.layer = WM_LAYER_NORMAL;
+    info.mode = WM_SHELL_MODE_MAXIMIZED;
+    info.flags = WM_SHELL_WIN_FOCUSED | WM_SHELL_WIN_DECORATED;
+    info.frame_w = 800u;
+    info.frame_h = 600u;
+    snprintf(info.title, sizeof(info.title), "Terminal");
+    assert_eq(0, wm_proto_encode_evt_shell_window_list(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &wl, &info, &written));
+    assert_eq(sizeof(wm_msg_hdr_t) + 24u + 100u, written);
+    wm_evt_shell_window_list_view_t wl_view;
+    assert_eq(0, wm_proto_decode_evt_shell_window_list(buf + sizeof(wm_msg_hdr_t), 124u, &wl_view));
+    assert_eq(1u, wl_view.hdr.count);
+    assert_eq(5u, wl_view.windows[0].handle);
+
+    /* Bad tail layer */
+    wm_shell_window_info_t bad = info;
+    bad.layer = 99u;
+    assert_eq(-1, wm_proto_encode_evt_shell_window_list(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &wl, &bad, &written));
+    /* Bad tail mode */
+    bad = info; bad.mode = 99u;
+    assert_eq(-1, wm_proto_encode_evt_shell_window_list(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &wl, &bad, &written));
+    /* Bad tail flags */
+    bad = info; bad.flags = 1u << 30;
+    assert_eq(-1, wm_proto_encode_evt_shell_window_list(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &wl, &bad, &written));
+    /* Unterminated tail title */
+    bad = info; memset(bad.title, 'A', sizeof(bad.title));
+    assert_eq(-1, wm_proto_encode_evt_shell_window_list(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &wl, &bad, &written));
+    /* Wire tamper on decode path */
+    uint8_t tampered[sizeof(wm_msg_hdr_t) + WM_MAX_PAYLOAD_BYTES];
+    memcpy(tampered, buf, written);
+    memset(tampered + sizeof(wm_msg_hdr_t) + 24u + offsetof(wm_shell_window_info_t, title), 'X', WM_TITLE_MAX);
+    assert_eq(-1, wm_proto_decode_evt_shell_window_list(tampered + sizeof(wm_msg_hdr_t), 124u, &wl_view));
+    /* Count > 32 */
+    wl.count = WM_SHELL_MAX_WINDOWS + 1u;
+    assert_eq(-1, wm_proto_encode_evt_shell_window_list(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &wl, &info, &written));
+
+    /* 4. shell_hotkey & dismiss */
+    wm_evt_shell_hotkey_t hk = { .hotkey = WM_SHELL_HK_LAUNCHER, .reserved = 0u };
+    assert_eq(0, wm_proto_encode_evt_shell_hotkey(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &hk, &written));
+    wm_evt_shell_hotkey_t hk_out;
+    assert_eq(0, wm_proto_decode_evt_shell_hotkey(buf + sizeof(wm_msg_hdr_t), 8u, &hk_out));
+    assert_eq((uint32_t)WM_SHELL_HK_LAUNCHER, hk_out.hotkey);
+
+    wm_evt_dismiss_t dm = { .reason = WM_DISMISS_OUTSIDE_CLICK, .reserved = 0u };
+    assert_eq(0, wm_proto_encode_evt_dismiss(buf, sizeof(buf), WM_PROTO_VERSION, 9u, &dm, &written));
+    wm_evt_dismiss_t dm_out;
+    assert_eq(0, wm_proto_decode_evt_dismiss(buf + sizeof(wm_msg_hdr_t), 8u, &dm_out));
+    assert_eq((uint32_t)WM_DISMISS_OUTSIDE_CLICK, dm_out.reason);
+
+    /* 5. AUTO_DISMISS allowed only on Layer V2 OVERLAY; rejected on TOP/BACKGROUND & v1 create_surface/create_layer_surface */
+    wm_req_create_layer_surface_v2_t lv2;
+    memset(&lv2, 0, sizeof(lv2));
+    lv2.surface_id = 1u; lv2.width = 200u; lv2.height = 100u;
+    lv2.layer = WM_LAYER_OVERLAY;
+    lv2.flags = WM_SURFACE_FLAG_AUTO_DISMISS;
+    assert_eq(0, wm_proto_validate_layer_v2(&lv2, 1280u, 720u));
+    lv2.layer = WM_LAYER_TOP;
+    assert_eq(-1, wm_proto_validate_layer_v2(&lv2, 1280u, 720u));
+    lv2.layer = WM_LAYER_BACKGROUND;
+    assert_eq(-1, wm_proto_validate_layer_v2(&lv2, 1280u, 720u));
+
+    wm_req_create_surface_t cs;
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 1u; cs.width = 100u; cs.height = 100u; cs.flags = WM_SURFACE_FLAG_AUTO_DISMISS;
+    assert_eq(-1, wm_proto_encode_req_create_surface(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &cs, &written));
+    wm_req_create_layer_surface_t lv1;
+    memset(&lv1, 0, sizeof(lv1));
+    lv1.surface_id = 1u; lv1.width = 100u; lv1.height = 100u; lv1.layer = WM_LAYER_OVERLAY;
+    lv1.flags = WM_SURFACE_FLAG_AUTO_DISMISS;
+    assert_eq(-1, wm_proto_encode_req_create_layer_surface(buf, sizeof(buf), WM_PROTO_VERSION, 0u, &lv1, &written));
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_gui6c_proto_wire_roundtrip_and_bounds, NULL, test_gui6c_proto_wire_roundtrip_and_bounds, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -1067,6 +1067,16 @@ def generate_common_source(ast: IpcAst, input_rel: str, inc_prefix: str) -> str:
     return "\n".join(out)
 
 
+def emit_tail_struct_checks(ast: IpcAst, m: MessageDecl, indent: str) -> List[str]:
+    if m.tail is None or m.tail.elem_type not in ast.struct_map:
+        return []
+    st = ast.struct_map[m.tail.elem_type]
+    checks: List[str] = []
+    for f in st.fields:
+        checks.extend(emit_field_validation("elem", f, ast.enum_map, indent))
+    return checks
+
+
 def emit_encode_fn(ast: IpcAst, m: MessageDecl) -> List[str]:
     p = ast.protocol.prefix
     P = p.upper()
@@ -1096,6 +1106,12 @@ def emit_encode_fn(ast: IpcAst, m: MessageDecl) -> List[str]:
     if m.tail is not None:
         out.append(f"    tail_bytes = (uint64_t)msg->{m.tail.len_field} * (uint64_t)sizeof({m.tail.elem_c_type});")
         out.append(f"    if (tail_bytes > 0u && !{m.tail.name}) {{ return -1; }}")
+        tail_checks = emit_tail_struct_checks(ast, m, "        ")
+        if tail_checks:
+            out.append(f"    for (size_t i = 0; i < (size_t)msg->{m.tail.len_field}; ++i) {{")
+            out.append(f"        const {m.tail.elem_c_type} *elem = &{m.tail.name}[i];")
+            out.extend(tail_checks)
+            out.append("    }")
         out.append("    payload_len += tail_bytes;")
     out.extend([
         "    if (payload_len > (uint64_t)max_body) { return -1; }",
@@ -1155,6 +1171,16 @@ def emit_decode_fn(ast: IpcAst, m: MessageDecl) -> List[str]:
     out.append(
         f"    out->{m.tail.name} = (tail_bytes > 0u) ? (const {m.tail.elem_c_type} *)(payload + sizeof({m.struct_name}_t)) : NULL;"
     )
+    tail_checks = emit_tail_struct_checks(ast, m, "        ")
+    if tail_checks:
+        out.append(f"    for (size_t i = 0; i < (size_t)out->hdr.{m.tail.len_field}; ++i) {{")
+        out.append(f"        {m.tail.elem_c_type} elem_val;")
+        out.append(f"        const {m.tail.elem_c_type} *elem = &elem_val;")
+        out.append(
+            f"        memcpy(&elem_val, payload + sizeof({m.struct_name}_t) + i * sizeof(elem_val), sizeof(elem_val));"
+        )
+        out.extend(tail_checks)
+        out.append("    }")
     out.append("    return 0;")
     out.append("}")
     out.append("")

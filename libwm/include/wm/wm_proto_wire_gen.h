@@ -28,6 +28,7 @@ extern "C" {
 #define WM_FORMAT_XRGB8888 0u
 #define WM_CLIPBOARD_MAX_BYTES 3840u
 #define WM_CLIP_MIME_TEXT_UTF8 0u
+#define WM_SHELL_MAX_WINDOWS 32u
 #define WM_LAYER_ANCHOR_MASK 0xFu
 #define WM_KEYBOARD_NONE 0u
 #define WM_KEYBOARD_ON_DEMAND 1u
@@ -45,6 +46,7 @@ extern "C" {
 #define WM_SURFACE_FLAG_RESIZABLE (1u << 0u)
 #define WM_SURFACE_FLAG_DECORATED (1u << 1u)
 #define WM_SURFACE_FLAG_BACKGROUND (1u << 2u)
+#define WM_SURFACE_FLAG_AUTO_DISMISS (1u << 3u)
 
 /* Flags: wm_cap_flags */
 #define WM_CAP_SHM_FD (1u << 0u)
@@ -53,6 +55,7 @@ extern "C" {
 #define WM_CAP_LZ4_PIXELS (1u << 3u)
 #define WM_CAP_LAYERS (1u << 4u)
 #define WM_CAP_LAYER_V2 (1u << 5u)
+#define WM_CAP_SHELL_MGMT (1u << 6u)
 
 /* Flags: wm_layer_anchor_flags */
 #define WM_LAYER_ANCHOR_TOP (1u << 0u)
@@ -100,6 +103,58 @@ typedef enum wm_err {
     WM_ERR_PERMISSION = 6u
 } wm_err_t;
 
+/* Flags: wm_input_rect_flags */
+#define WM_INPUT_RECT_CUSTOM (1u << 0u)
+
+typedef enum wm_dismiss_reason {
+    WM_DISMISS_OUTSIDE_CLICK = 1u
+} wm_dismiss_reason_t;
+
+/* Flags: wm_shell_win_flags */
+#define WM_SHELL_WIN_FOCUSED (1u << 0u)
+#define WM_SHELL_WIN_MINIMIZED (1u << 1u)
+#define WM_SHELL_WIN_RESIZABLE (1u << 2u)
+#define WM_SHELL_WIN_DECORATED (1u << 3u)
+#define WM_SHELL_WIN_FIXED_SIZE (1u << 4u)
+
+/* Flags: wm_shell_state_flags */
+#define WM_SHELL_STATE_COMPACT_SPLIT (1u << 0u)
+#define WM_SHELL_STATE_DARK_MODE (1u << 1u)
+#define WM_SHELL_STATE_SHOW_DESKTOP (1u << 2u)
+
+typedef enum wm_shell_win_mode {
+    WM_SHELL_MODE_FLOATING = 0u,
+    WM_SHELL_MODE_MAXIMIZED = 1u,
+    WM_SHELL_MODE_TILED_LEFT = 2u,
+    WM_SHELL_MODE_TILED_RIGHT = 3u,
+    WM_SHELL_MODE_FULLSCREEN = 4u
+} wm_shell_win_mode_t;
+
+typedef enum wm_shell_action {
+    WM_SHELL_ACT_ACTIVATE = 0u,
+    WM_SHELL_ACT_MINIMIZE = 1u,
+    WM_SHELL_ACT_RESTORE = 2u,
+    WM_SHELL_ACT_TOGGLE_MAXIMIZE = 3u,
+    WM_SHELL_ACT_TOGGLE_FULLSCREEN = 4u,
+    WM_SHELL_ACT_TILE_LEFT = 5u,
+    WM_SHELL_ACT_TILE_RIGHT = 6u,
+    WM_SHELL_ACT_CLOSE = 7u,
+    WM_SHELL_ACT_SHOW_DESKTOP = 8u,
+    WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT = 9u,
+    WM_SHELL_ACT_CLOSE_ALL = 10u
+} wm_shell_action_t;
+
+typedef enum wm_shell_hotkey_id {
+    WM_SHELL_HK_LAUNCHER = 1u,
+    WM_SHELL_HK_OVERVIEW = 2u
+} wm_shell_hotkey_id_t;
+
+/* Flags: wm_shell_cfg_mask */
+#define WM_SHELL_CFG_SCALE (1u << 0u)
+#define WM_SHELL_CFG_THEME_SEED (1u << 1u)
+#define WM_SHELL_CFG_DARK_MODE (1u << 2u)
+#define WM_SHELL_CFG_FOCUS_RING (1u << 3u)
+
 typedef enum wm_msg_type {
     WM_REQ_HELLO = 0x0001u,
     WM_REQ_CREATE_SURFACE = 0x0002u,
@@ -118,6 +173,10 @@ typedef enum wm_msg_type {
     WM_REQ_PUT_PIXELS = 0x000Fu,
     WM_REQ_CREATE_LAYER_SURFACE = 0x0010u,
     WM_REQ_CREATE_LAYER_SURFACE_V2 = 0x0011u,
+    WM_REQ_SET_INPUT_RECT = 0x0012u,
+    WM_REQ_SHELL_LIST_WINDOWS = 0x0013u,
+    WM_REQ_SHELL_WINDOW_ACTION = 0x0014u,
+    WM_REQ_SHELL_SET_CONFIG = 0x0015u,
     WM_EVT_WELCOME = 0x0100u,
     WM_EVT_ERROR = 0x0101u,
     WM_EVT_CONFIGURE = 0x0102u,
@@ -129,7 +188,10 @@ typedef enum wm_msg_type {
     WM_EVT_CLOSE = 0x0108u,
     WM_EVT_PONG = 0x0109u,
     WM_EVT_CLIPBOARD_DATA = 0x010Au,
-    WM_EVT_CLIPBOARD_CHANGED = 0x010Bu
+    WM_EVT_CLIPBOARD_CHANGED = 0x010Bu,
+    WM_EVT_SHELL_WINDOW_LIST = 0x010Cu,
+    WM_EVT_SHELL_HOTKEY = 0x010Du,
+    WM_EVT_DISMISS = 0x010Eu
 } wm_msg_type_t;
 
 typedef struct wm_msg_hdr {
@@ -146,6 +208,19 @@ typedef struct wm_rect {
     uint32_t w;
     uint32_t h;
 } wm_rect_t;
+
+typedef struct wm_shell_window_info {
+    uint32_t handle;
+    uint32_t pid;
+    uint32_t layer;
+    uint32_t mode;
+    uint32_t flags;
+    int32_t frame_x;
+    int32_t frame_y;
+    uint32_t frame_w;
+    uint32_t frame_h;
+    char title[WM_TITLE_MAX];
+} wm_shell_window_info_t;
 
 typedef struct wm_req_hello {
     uint32_t client_version;
@@ -267,6 +342,36 @@ typedef struct wm_req_create_layer_surface_v2 {
     uint32_t keyboard_interactivity;
 } wm_req_create_layer_surface_v2_t;
 
+typedef struct wm_req_set_input_rect {
+    uint32_t flags;
+    uint32_t x;
+    uint32_t y;
+    uint32_t w;
+    uint32_t h;
+    uint32_t reserved;
+} wm_req_set_input_rect_t;
+
+typedef struct wm_req_shell_list_windows {
+    uint32_t serial;
+    uint32_t reserved;
+} wm_req_shell_list_windows_t;
+
+typedef struct wm_req_shell_window_action {
+    uint32_t target_handle;
+    uint32_t action;
+    uint32_t reserved0;
+    uint32_t reserved1;
+} wm_req_shell_window_action_t;
+
+typedef struct wm_req_shell_set_config {
+    uint32_t field_mask;
+    uint32_t scale_pct;
+    uint32_t theme_seed;
+    uint32_t dark_mode;
+    uint32_t focus_ring_dp;
+    uint32_t reserved;
+} wm_req_shell_set_config_t;
+
 typedef struct wm_evt_welcome {
     uint32_t server_version;
     uint32_t capabilities;
@@ -346,6 +451,25 @@ typedef struct wm_evt_clipboard_changed {
     uint32_t reserved;
 } wm_evt_clipboard_changed_t;
 
+typedef struct wm_evt_shell_window_list {
+    uint32_t generation;
+    uint32_t focused_handle;
+    uint32_t form_factor;
+    uint32_t scale_pct;
+    uint32_t flags;
+    uint32_t count;
+} wm_evt_shell_window_list_t;
+
+typedef struct wm_evt_shell_hotkey {
+    uint32_t hotkey;
+    uint32_t reserved;
+} wm_evt_shell_hotkey_t;
+
+typedef struct wm_evt_dismiss {
+    uint32_t reason;
+    uint32_t reserved;
+} wm_evt_dismiss_t;
+
 typedef struct wm_req_damage_view {
     wm_req_damage_t hdr;
     const wm_rect_t *rects;
@@ -366,6 +490,11 @@ typedef struct wm_evt_clipboard_data_view {
     const uint8_t *data;
 } wm_evt_clipboard_data_view_t;
 
+typedef struct wm_evt_shell_window_list_view {
+    wm_evt_shell_window_list_t hdr;
+    const wm_shell_window_info_t *windows;
+} wm_evt_shell_window_list_view_t;
+
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(wm_msg_hdr_t) == 16, "wm_msg_hdr_t ABI");
 _Static_assert(sizeof(wm_rect_t) == 16, "wm_rect_t ABI");
@@ -373,6 +502,17 @@ _Static_assert(offsetof(wm_rect_t, x) == 0, "wm_rect_t.x ABI");
 _Static_assert(offsetof(wm_rect_t, y) == 4, "wm_rect_t.y ABI");
 _Static_assert(offsetof(wm_rect_t, w) == 8, "wm_rect_t.w ABI");
 _Static_assert(offsetof(wm_rect_t, h) == 12, "wm_rect_t.h ABI");
+_Static_assert(sizeof(wm_shell_window_info_t) == 100, "wm_shell_window_info_t ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, handle) == 0, "wm_shell_window_info_t.handle ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, pid) == 4, "wm_shell_window_info_t.pid ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, layer) == 8, "wm_shell_window_info_t.layer ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, mode) == 12, "wm_shell_window_info_t.mode ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, flags) == 16, "wm_shell_window_info_t.flags ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, frame_x) == 20, "wm_shell_window_info_t.frame_x ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, frame_y) == 24, "wm_shell_window_info_t.frame_y ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, frame_w) == 28, "wm_shell_window_info_t.frame_w ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, frame_h) == 32, "wm_shell_window_info_t.frame_h ABI");
+_Static_assert(offsetof(wm_shell_window_info_t, title) == 36, "wm_shell_window_info_t.title ABI");
 _Static_assert(sizeof(wm_req_hello_t) == 16, "wm_req_hello_t ABI");
 _Static_assert(offsetof(wm_req_hello_t, client_version) == 0, "wm_req_hello_t.client_version ABI");
 _Static_assert(offsetof(wm_req_hello_t, capabilities) == 4, "wm_req_hello_t.capabilities ABI");
@@ -466,6 +606,28 @@ _Static_assert(offsetof(wm_req_create_layer_surface_v2_t, margin_bottom) == 100,
 _Static_assert(offsetof(wm_req_create_layer_surface_v2_t, margin_right) == 104, "wm_req_create_layer_surface_v2_t.margin_right ABI");
 _Static_assert(offsetof(wm_req_create_layer_surface_v2_t, zone_edge) == 108, "wm_req_create_layer_surface_v2_t.zone_edge ABI");
 _Static_assert(offsetof(wm_req_create_layer_surface_v2_t, keyboard_interactivity) == 112, "wm_req_create_layer_surface_v2_t.keyboard_interactivity ABI");
+_Static_assert(sizeof(wm_req_set_input_rect_t) == 24, "wm_req_set_input_rect_t ABI");
+_Static_assert(offsetof(wm_req_set_input_rect_t, flags) == 0, "wm_req_set_input_rect_t.flags ABI");
+_Static_assert(offsetof(wm_req_set_input_rect_t, x) == 4, "wm_req_set_input_rect_t.x ABI");
+_Static_assert(offsetof(wm_req_set_input_rect_t, y) == 8, "wm_req_set_input_rect_t.y ABI");
+_Static_assert(offsetof(wm_req_set_input_rect_t, w) == 12, "wm_req_set_input_rect_t.w ABI");
+_Static_assert(offsetof(wm_req_set_input_rect_t, h) == 16, "wm_req_set_input_rect_t.h ABI");
+_Static_assert(offsetof(wm_req_set_input_rect_t, reserved) == 20, "wm_req_set_input_rect_t.reserved ABI");
+_Static_assert(sizeof(wm_req_shell_list_windows_t) == 8, "wm_req_shell_list_windows_t ABI");
+_Static_assert(offsetof(wm_req_shell_list_windows_t, serial) == 0, "wm_req_shell_list_windows_t.serial ABI");
+_Static_assert(offsetof(wm_req_shell_list_windows_t, reserved) == 4, "wm_req_shell_list_windows_t.reserved ABI");
+_Static_assert(sizeof(wm_req_shell_window_action_t) == 16, "wm_req_shell_window_action_t ABI");
+_Static_assert(offsetof(wm_req_shell_window_action_t, target_handle) == 0, "wm_req_shell_window_action_t.target_handle ABI");
+_Static_assert(offsetof(wm_req_shell_window_action_t, action) == 4, "wm_req_shell_window_action_t.action ABI");
+_Static_assert(offsetof(wm_req_shell_window_action_t, reserved0) == 8, "wm_req_shell_window_action_t.reserved0 ABI");
+_Static_assert(offsetof(wm_req_shell_window_action_t, reserved1) == 12, "wm_req_shell_window_action_t.reserved1 ABI");
+_Static_assert(sizeof(wm_req_shell_set_config_t) == 24, "wm_req_shell_set_config_t ABI");
+_Static_assert(offsetof(wm_req_shell_set_config_t, field_mask) == 0, "wm_req_shell_set_config_t.field_mask ABI");
+_Static_assert(offsetof(wm_req_shell_set_config_t, scale_pct) == 4, "wm_req_shell_set_config_t.scale_pct ABI");
+_Static_assert(offsetof(wm_req_shell_set_config_t, theme_seed) == 8, "wm_req_shell_set_config_t.theme_seed ABI");
+_Static_assert(offsetof(wm_req_shell_set_config_t, dark_mode) == 12, "wm_req_shell_set_config_t.dark_mode ABI");
+_Static_assert(offsetof(wm_req_shell_set_config_t, focus_ring_dp) == 16, "wm_req_shell_set_config_t.focus_ring_dp ABI");
+_Static_assert(offsetof(wm_req_shell_set_config_t, reserved) == 20, "wm_req_shell_set_config_t.reserved ABI");
 _Static_assert(sizeof(wm_evt_welcome_t) == 24, "wm_evt_welcome_t ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, server_version) == 0, "wm_evt_welcome_t.server_version ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, capabilities) == 4, "wm_evt_welcome_t.capabilities ABI");
@@ -524,6 +686,20 @@ _Static_assert(offsetof(wm_evt_clipboard_changed_t, generation) == 0, "wm_evt_cl
 _Static_assert(offsetof(wm_evt_clipboard_changed_t, mime_type) == 4, "wm_evt_clipboard_changed_t.mime_type ABI");
 _Static_assert(offsetof(wm_evt_clipboard_changed_t, byte_len) == 8, "wm_evt_clipboard_changed_t.byte_len ABI");
 _Static_assert(offsetof(wm_evt_clipboard_changed_t, reserved) == 12, "wm_evt_clipboard_changed_t.reserved ABI");
+_Static_assert(sizeof(wm_evt_shell_window_list_t) == 24, "wm_evt_shell_window_list_t ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_t, generation) == 0, "wm_evt_shell_window_list_t.generation ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_t, focused_handle) == 4, "wm_evt_shell_window_list_t.focused_handle ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_t, form_factor) == 8, "wm_evt_shell_window_list_t.form_factor ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_t, scale_pct) == 12, "wm_evt_shell_window_list_t.scale_pct ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_t, flags) == 16, "wm_evt_shell_window_list_t.flags ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_t, count) == 20, "wm_evt_shell_window_list_t.count ABI");
+_Static_assert(sizeof(wm_evt_shell_window_list_t) + (size_t)32u * sizeof(wm_shell_window_info_t) <= WM_MAX_PAYLOAD_BYTES, "shell_window_list max body fits within WM_MAX_PAYLOAD_BYTES");
+_Static_assert(sizeof(wm_evt_shell_hotkey_t) == 8, "wm_evt_shell_hotkey_t ABI");
+_Static_assert(offsetof(wm_evt_shell_hotkey_t, hotkey) == 0, "wm_evt_shell_hotkey_t.hotkey ABI");
+_Static_assert(offsetof(wm_evt_shell_hotkey_t, reserved) == 4, "wm_evt_shell_hotkey_t.reserved ABI");
+_Static_assert(sizeof(wm_evt_dismiss_t) == 8, "wm_evt_dismiss_t ABI");
+_Static_assert(offsetof(wm_evt_dismiss_t, reason) == 0, "wm_evt_dismiss_t.reason ABI");
+_Static_assert(offsetof(wm_evt_dismiss_t, reserved) == 4, "wm_evt_dismiss_t.reserved ABI");
 #endif
 
 typedef enum wm_proto_transport {
