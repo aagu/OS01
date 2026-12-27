@@ -81,6 +81,22 @@ void gfx_m3_draw_shadow(gfx_surface_t *s, int32_t x, int32_t y,
                         int32_t w, int32_t h, int32_t radius_px,
                         gfx_elevation_t level, int dark_mode);
 
+/* ── Controlled Bridge for Opaque gfx_handle_t & Rounded XRGB Blit ── */
+
+struct gfx_handle;
+
+typedef void (*gfx_m3_draw_cb_t)(gfx_surface_t *surface, void *ctx);
+
+/* Borrows the private pixel buffer and clip rect of an opaque gfx_handle_t
+ * on the stack to run an M3 drawing callback without leaking internal pointers. */
+int gfx_handle_draw_m3(struct gfx_handle *h, gfx_m3_draw_cb_t cb, void *ctx);
+
+/* Copies/blends an XRGB8888 source buffer into dst honoring dst->clip
+ * (including anti-aliased rounded-corner clip when dst->clip.radius_px > 0). */
+void gfx_m3_blit_xrgb(gfx_surface_t *dst, int32_t dx, int32_t dy,
+                      const uint32_t *src, uint32_t src_stride_bytes,
+                      uint32_t src_w, uint32_t src_h);
+
 /* ── Introspection / Verification Helpers ───────────────────────── */
 
 /* Pure-integer 4x4 subpixel corner coverage for radius r at corner offset

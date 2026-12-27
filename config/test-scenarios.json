@@ -15152,6 +15152,32 @@
         "action": "unique",
         "reason": "Primary host unit test verifying GUI-6A Phase 4 libgui Material 3 13 core widgets and 16 MiB overlay pool"
       }
+    },
+    {
+      "id": "gui.wm.m3_ssd_render",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "wm",
+      "trigger": "host runner invokes test_wm_m3_ssd_render.elf",
+      "assertions": [
+        "test_wm_m3_ssd_render passes M3 bridge clipping, focused/unfocused colors, rounded corners, optional focus ring, shadow-bounds zero ghosting, 3-button hover/click partial damage, titlebar double-click, and FULLSCREEN layering"
+      ],
+      "failure_modes": [
+        "M3 bridge clipping or pixel transfer mismatch",
+        "rounded corner black artifact or shadow ghosting after window move",
+        "button hit-test, partial damage, double-click, or FULLSCREEN Z-order regression"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_wm_m3_ssd_render.c",
+        "selector": "test_wm_m3_ssd_render",
+        "evidence": "PASS: test_wm_m3_ssd_render"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "GUI-6B Phase 3 Material 3 SSD rendering unit coverage"
+      }
     }
   ]
 }

@@ -11,7 +11,7 @@
 
 #define WMR_W 320u
 #define WMR_H 200u
-#define WMR_BG_COLOR     0x001B2838u
+#define WMR_BG_COLOR     0x00F4F7F2u
 #define WMR_BAR_COLOR    0x0022AA44u
 #define WMR_POPUP_COLOR  0x00DD3355u
 #define WMR_CURSOR_COLOR 0x00FFFFFFu
@@ -23,17 +23,6 @@ static gui_bitmap_argb8888_t g_cursor_icon = {
     .height = 1u,
     .pixels = g_cursor_px,
 };
-
-bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
-                             gui_builtin_ascii_glyph_t *out)
-{
-    (void)role;
-    (void)codepoint;
-    if (out) {
-        memset(out, 0, sizeof(*out));
-    }
-    return false;
-}
 
 const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
 {
@@ -134,6 +123,7 @@ void test_wm_layer_render(void)
     gfx_handle_t gfx;
     init_mem_gfx(&gfx, pixels);
     wm_server_init(srv, (int32_t)WMR_W, (int32_t)WMR_H);
+    wm_scene_set_form_factor_override(&srv->scene, true, WM_FORM_DESKTOP);
     wm_render_state_t rs;
     wm_render_init(&rs);
 

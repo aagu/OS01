@@ -1,4 +1,4 @@
-# libwm & compositor host objects & unit tests (GUI-5b)
+# libwm & compositor host objects & unit tests (GUI-5b / GUI-6B)
 
 WM_HOST_DIR := $(TEST_BLD)/wm
 WM_HOST_LZ4_STAGE := $(HOST_PKG_ROOT)/lz4/lz4-host
@@ -26,7 +26,7 @@ $(WM_HOST_DIR)/wm_proto_server_gen.o: $(TESTS_DIR)/libwm/server/wm_proto_server_
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_HOST_CFLAGS) -c $< -o $@
 
-WM_COMP_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm -I$(TESTS_DIR)/user/wm_wallpaper -I$(TESTS_DIR)/libgfx
+WM_COMP_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm -I$(TESTS_DIR)/user/wm_wallpaper -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include
 
 $(WM_HOST_DIR)/wm_rect.o: $(TESTS_DIR)/user/wm/wm_rect.c
 	@mkdir -p $(WM_HOST_DIR)
@@ -60,9 +60,22 @@ $(WM_HOST_DIR)/wm_render_fixture.o: $(TEST_CASES)/wm_render_fixture.c
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_RENDER_CFLAGS) -idirafter $(TEST_INC) -c $< -o $@
 
+# Self-contained libgfx M3 host objects for WM SSD rendering (keeps wm.mk independent of gui.mk)
+WM_GFX_M3_OBJS := \
+    $(WM_HOST_DIR)/gfx_tokens.o \
+    $(WM_HOST_DIR)/gfx_m3_primitives.o \
+    $(WM_HOST_DIR)/gfx_m3_shadow.o \
+    $(WM_HOST_DIR)/gfx_m3_bridge.o \
+    $(WM_HOST_DIR)/gfx_icon.o \
+    $(WM_HOST_DIR)/gfx_cjk_font.o
+
+$(WM_HOST_DIR)/gfx_%.o: $(TESTS_DIR)/libgfx/gfx_%.c
+	@mkdir -p $(WM_HOST_DIR)
+	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -MMD -MP -c $< -o $@
+
 # test_wm_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_wm-suite = $(WM_COMP_CFLAGS) -DOS01_SOURCE_ROOT=\"$(TESTS_DIR)\" -idirafter $(TEST_INC) -idirafter $(TESTS_DIR)/kernel/include
-LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_control.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_control.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
 LINK_LDFLAGS_wm-suite = -lrt -lpthread -Wl,--wrap=gfx_sprite_blit
 
 WM_VIEWER_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/tools/wm-viewer

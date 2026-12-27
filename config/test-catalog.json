@@ -13370,6 +13370,32 @@
       ]
     },
     {
+      "id": "test_wm_m3_ssd_render",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.m3_ssd_render"
+      ],
+      "link": "wm-suite",
+      "framework": "none",
+      "subcases": [
+        "bridge_and_clipping",
+        "ssd_colors_rounded_corners_and_focus_ring",
+        "shadow_bounds_zero_ghosting",
+        "buttons_hover_partial_damage_and_dblclick",
+        "fullscreen_above_top_under_overlay"
+      ],
+      "source": "hosttests/cases/test_wm_m3_ssd_render.c",
+      "subject": "wm-suite",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_wm_state_machine",
       "layer": "host",
       "subsystem": "gui",

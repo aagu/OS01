@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <gfx_tokens.h>
+#include <gfx_m3.h>
 #include <wm/wm_proto.h>
 #include "wm_rect.h"
 
@@ -69,7 +70,9 @@ typedef enum wm_hit_zone {
     WM_HIT_TITLEBAR  = 2,
     WM_HIT_CLOSE_BTN = 3,
     WM_HIT_RESIZE_BR = 4,
-    WM_HIT_BORDER    = 5
+    WM_HIT_BORDER    = 5,
+    WM_HIT_MIN_BTN   = 6,
+    WM_HIT_MAX_BTN   = 7
 } wm_hit_zone_t;
 
 typedef enum wm_interact_mode {
@@ -77,7 +80,9 @@ typedef enum wm_interact_mode {
     WM_INTERACT_MOVE        = 1,
     WM_INTERACT_CLOSE_PRESS = 2,
     WM_INTERACT_RESIZE      = 3,
-    WM_INTERACT_TEAROFF     = 4
+    WM_INTERACT_TEAROFF     = 4,
+    WM_INTERACT_MIN_PRESS   = 5,
+    WM_INTERACT_MAX_PRESS   = 6
 } wm_interact_mode_t;
 
 typedef struct wm_window {
@@ -138,6 +143,15 @@ typedef struct wm_scene {
     wm_form_factor_t   form_factor_override_val;
     bool               compact_split;
     wm_win_handle_t    compact_slots[2];
+    gfx_seed_t         theme_seed;
+    bool               dark_mode;
+    uint8_t            focus_ring_dp;
+    wm_win_handle_t    btn_hover_win;
+    wm_hit_zone_t      btn_hover_zone;
+    uint64_t           last_title_click_ms;
+    wm_win_handle_t    last_title_click_win;
+    int32_t            last_title_click_x;
+    int32_t            last_title_click_y;
     uint32_t           work_left;
     uint32_t           work_top;
     uint32_t           work_right;
@@ -193,8 +207,13 @@ wm_irect_t wm_window_frame_rect(const wm_window_t *win);
 wm_irect_t wm_window_content_rect(const wm_window_t *win);
 wm_irect_t wm_window_titlebar_rect(const wm_window_t *win);
 wm_irect_t wm_window_close_btn_rect(const wm_window_t *win);
+wm_irect_t wm_window_max_btn_rect(const wm_window_t *win);
+wm_irect_t wm_window_min_btn_rect(const wm_window_t *win);
 wm_irect_t wm_window_resize_grip_rect(const wm_window_t *win);
 wm_irect_t wm_scene_visible_frame(const wm_scene_t *scene, const wm_window_t *win);
+gfx_elevation_t wm_scene_window_elevation(const wm_scene_t *scene, const wm_window_t *win);
+wm_irect_t wm_window_shadow_bounds(const wm_scene_t *scene, const wm_window_t *win);
+wm_irect_t wm_window_opaque_rect(const wm_scene_t *scene, const wm_window_t *win);
 
 wm_window_t *wm_scene_create_window(wm_scene_t *scene, uint32_t client_idx,
                                     uint32_t surface_id, uint32_t width,
@@ -244,6 +263,9 @@ int wm_scene_request_grab(wm_scene_t *scene, wm_win_handle_t h,
                           uint32_t grab_mask, uint32_t flags);
 void wm_scene_release_all_grabs(wm_scene_t *scene);
 
+void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
+                                uint8_t buttons, uint8_t changed_buttons,
+                                int8_t wheel, uint64_t now_ms);
 void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
                              uint8_t buttons, uint8_t changed_buttons,
                              int8_t wheel);
