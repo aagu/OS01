@@ -639,8 +639,11 @@ wm_irect_t wm_window_shadow_bounds(const wm_scene_t *scene, const wm_window_t *w
 
 wm_irect_t wm_window_opaque_rect(const wm_scene_t *scene, const wm_window_t *win)
 {
+    if (!win || win->layer == WM_LAYER_TOP || win->layer == WM_LAYER_OVERLAY) {
+        return (wm_irect_t){0, 0, 0, 0};
+    }
     wm_irect_t vf = wm_scene_visible_frame(scene, win);
-    if (!wm_irect_valid(vf) || !win || win->ssd.radius_px <= 0) {
+    if (!wm_irect_valid(vf) || win->ssd.radius_px <= 0) {
         return vf;
     }
     int32_t r = win->ssd.radius_px;

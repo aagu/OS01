@@ -473,8 +473,19 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
                             uint32_t stride_px = stride / 4u;
                             const uint32_t *sub = pixels +
                                                   (size_t)sy * (size_t)stride_px + sx;
-                            gfx_sprite_blit(gfx, content_vis.x, content_vis.y,
-                                            sub, stride, blit_w, blit_h, false, 0);
+                            uint32_t mid = pixels[(size_t)(bh / 2u) * (size_t)stride_px +
+                                                  (bw / 2u)];
+                            if ((w->layer == WM_LAYER_TOP ||
+                                 w->layer == WM_LAYER_OVERLAY) &&
+                                (mid >> 24) != 0u) {
+                                gfx_sprite_blit_argb(gfx, content_vis.x,
+                                                     content_vis.y, sub, stride,
+                                                     blit_w, blit_h);
+                            } else {
+                                gfx_sprite_blit(gfx, content_vis.x, content_vis.y,
+                                                sub, stride, blit_w, blit_h,
+                                                false, 0);
+                            }
                         }
                     }
                 } else if (!has_ssd) {

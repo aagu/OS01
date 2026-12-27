@@ -12,6 +12,66 @@ static void fill_solid(gfx_surface_t *s, uint32_t argb)
     gfx_m3_fill_rect(s, 0, 0, s->width, s->height, argb);
 }
 
+/* Sets straight-alpha on a rendered rounded surface so exterior corners become
+ * fully transparent (0x00000000) and corner edges anti-alias cleanly over the
+ * wallpaper when composited with gfx_sprite_blit_argb(). */
+static void apply_rounded_alpha_mask(gfx_surface_t *s, int32_t rx, int32_t ry,
+                                     int32_t rw, int32_t rh, int32_t rad)
+{
+    if (!s || !s->pixels || s->width <= 0 || s->height <= 0) {
+        return;
+    }
+    if (rw <= 0 || rh <= 0) {
+        memset(s->pixels, 0, (size_t)s->height * (size_t)s->stride_px * sizeof(uint32_t));
+        return;
+    }
+    int32_t max_r = (rw < rh ? rw : rh) / 2;
+    if (rad < 0) rad = 0;
+    if (rad > max_r) rad = max_r;
+
+    for (int32_t y = 0; y < s->height; y++) {
+        uint32_t *row = s->pixels + (size_t)y * (size_t)s->stride_px;
+        if (y < ry || y >= ry + rh) {
+            memset(row, 0, (size_t)s->width * sizeof(uint32_t));
+            continue;
+        }
+        int32_t ly = y - ry;
+        int32_t dy = -1;
+        if (ly < rad) {
+            dy = ly;
+        } else if (ly >= rh - rad) {
+            dy = rh - 1 - ly;
+        }
+        for (int32_t x = 0; x < s->width; x++) {
+            if (x < rx || x >= rx + rw) {
+                row[x] = 0u;
+                continue;
+            }
+            if (dy < 0) {
+                row[x] = 0xFF000000u | (row[x] & 0x00FFFFFFu);
+                continue;
+            }
+            int32_t lx = x - rx;
+            int32_t dx = -1;
+            if (lx < rad) {
+                dx = lx;
+            } else if (lx >= rw - rad) {
+                dx = rw - 1 - lx;
+            }
+            if (dx < 0) {
+                row[x] = 0xFF000000u | (row[x] & 0x00FFFFFFu);
+                continue;
+            }
+            uint8_t cov = gfx_m3_corner_alpha(rad, dx, dy);
+            if (cov == 0u) {
+                row[x] = 0u;
+            } else {
+                row[x] = ((uint32_t)cov << 24) | (row[x] & 0x00FFFFFFu);
+            }
+        }
+    }
+}
+
 static const char *mode_label(uint32_t mode)
 {
     switch (mode) {
@@ -672,7 +732,11 @@ void shell_render_surface(gfx_surface_t *dst, const shell_state_t *st,
         break;
     case SHELL_SURFACE_PRIMARY_BAR:
         if (st->form_factor == SHELL_FORM_DESKTOP) {
+            int32_t pill_h = gui_dp_to_px(GFX_CHROME_SHELF_H, st->scale_pct);
+            if (pill_h > dst->height) pill_h = dst->height;
             render_desktop_dock(dst, st);
+            apply_rounded_alpha_mask(dst, 0, 0, dst->width, pill_h,
+                                     gui_dp_to_px(GFX_RADIUS_SHEET, st->scale_pct));
         } else if (st->form_factor == SHELL_FORM_COMPACT) {
             render_compact_rail(dst, st);
         } else {
@@ -681,6 +745,8 @@ void shell_render_surface(gfx_surface_t *dst, const shell_state_t *st,
         break;
     case SHELL_SURFACE_STATUS_PILL:
         render_desktop_status_pill(dst, st);
+        apply_rounded_alpha_mask(dst, 0, 0, dst->width, dst->height,
+                                 gui_dp_to_px(22, st->scale_pct));
         break;
     case SHELL_SURFACE_MOBILE_HOME:
         render_mobile_home(dst, st);
@@ -704,6 +770,10 @@ void shell_render_surface(gfx_surface_t *dst, const shell_state_t *st,
                 .visible = 1,
             };
             gui_m3_snackbar_draw(dst, &st->theme, &sn);
+        }
+        if (st->active_overlay != SHELL_OVERLAY_NONE) {
+            apply_rounded_alpha_mask(dst, 0, 0, dst->width, dst->height,
+                                     gui_dp_to_px(GFX_RADIUS_SHEET, st->scale_pct));
         }
         break;
     default:

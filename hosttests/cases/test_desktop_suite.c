@@ -166,7 +166,7 @@ static void test_render_opaque_xrgb_corners_and_non_empty(void)
     shell_state_t st;
     shell_state_init(&st, 1280u, 720u, 100u, GFX_SEED_SAGE, false, false, true);
 
-    /* Verify Desktop dock outer corners are filled with scheme->surface (not 0x000000 black) */
+    /* Verify Desktop dock outer corners are transparent (alpha=0) and interior is opaque */
     const shell_surface_spec_t *dk = &st.chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR];
     uint32_t *buf = (uint32_t *)calloc((size_t)dk->width * (size_t)dk->height, sizeof(uint32_t));
     assert_not_null(buf);
@@ -174,10 +174,10 @@ static void test_render_opaque_xrgb_corners_and_non_empty(void)
     gfx_surface_init(&gs, buf, (int32_t)dk->width, (int32_t)dk->height, (int32_t)dk->width);
     shell_render_surface(&gs, &st, SHELL_SURFACE_PRIMARY_BAR);
 
-    uint32_t expected_bg = st.theme.scheme.surface;
-    assert_eq(expected_bg, buf[0]);
-    assert_eq(expected_bg, buf[dk->width - 1u]);
-    assert_eq(expected_bg, buf[(dk->height - 1u) * dk->width]);
+    assert_eq(0u, buf[0]);
+    assert_eq(0u, buf[dk->width - 1u]);
+    assert_eq(0u, buf[(dk->height - 1u) * dk->width]);
+    assert_eq(0xFFu, buf[(dk->height / 2u) * dk->width + (dk->width / 2u)] >> 24);
     free(buf);
 }
 
