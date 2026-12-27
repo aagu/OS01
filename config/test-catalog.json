@@ -9228,6 +9228,29 @@
       "requires": []
     },
     {
+      "id": "test_gui6e_terminal_monitor",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui6e.terminal_monitor"
+      ],
+      "link": "gui6e-terminal-monitor",
+      "subcases": [
+        "test_terminal_themes_and_titles",
+        "test_terminal_render_dynamic_theme",
+        "test_monitor_themes_tabs_and_meters"
+      ],
+      "source": "hosttests/cases/test_gui6e_terminal_monitor.c",
+      "subject": "gui6e-terminal-monitor",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gui_input_suite",
       "layer": "host",
       "subsystem": "gui",

@@ -341,6 +341,14 @@ $(TEST_BLD)/monitor_wm_fmt_production.o: $(TESTS_DIR)/user/monitor/monitor_wm_fm
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(MONITOR_RENDER_CFLAGS) -c $< -o $@
 
+# GUI-6E: M3 theme mapping production source (consumed by the
+# test-gui6e-terminal-monitor link group in terminal.mk)
+$(TEST_BLD)/monitor_wm_theme.o: $(TESTS_DIR)/user/monitor/monitor_wm_theme.c \
+		$(TESTS_DIR)/user/monitor/monitor_wm_theme.h \
+		$(TESTS_DIR)/libgfx/gfx_tokens.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/monitor -I$(TESTS_DIR)/libgfx -c $< -o $@
+
 $(TEST_BLD)/test_monitor_wm_format.o: $(TEST_CASES)/test_monitor_wm_format.c \
 		$(TESTS_DIR)/user/monitor/monitor_wm_fmt.h \
 		$(TESTS_DIR)/user/monitor/model.h \
