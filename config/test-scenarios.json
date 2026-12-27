@@ -15032,6 +15032,30 @@
         "action": "unique",
         "reason": "Primary host unit test verifying GUI-6A libgfx AA rounded rects, rounded clip, and 9-slice shadows"
       }
+    },
+    {
+      "id": "gui.m3.atlas_and_cjk",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "m3_atlas_and_cjk",
+      "trigger": "host runner invokes test_gfx_atlas_and_cjk.elf",
+      "assertions": [
+        "test_gfx_atlas_and_cjk verifies 22-icon 18,304-byte alpha mask atlas tinting/scaling and 500-glyph 67,000-byte CJK UTF-8 lookup, HiDPI scaling, and Tofu fallback"
+      ],
+      "failure_modes": [
+        "icon atlas size mismatch, empty icon mask, CJK subset exceeds 128 KiB, UTF-8 decode error, or missing Tofu fallback"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gfx_atlas_and_cjk.c",
+        "selector": "test_gfx_atlas_and_cjk",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-6A 22-icon alpha mask atlas and 500-char CJK UI font subset"
+      }
     }
   ]
 }

@@ -602,3 +602,23 @@ $(TEST_BLD)/test_gfx_m3_primitives.elf: $(GUI_HOST_DIR)/test_gfx_m3_primitives.o
 .PHONY: test-gfx-m3-primitives
 test-gfx-m3-primitives: $(TEST_BLD)/test_gfx_m3_primitives.elf
 	$(TEST_BLD)/test_gfx_m3_primitives.elf
+
+$(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/gfx_icon.h $(TESTS_DIR)/libgfx/generated/gfx_icons_data.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/gfx_cjk_font.o: $(TESTS_DIR)/libgfx/gfx_cjk_font.c $(TESTS_DIR)/libgfx/gfx_cjk_font.h $(TESTS_DIR)/libgfx/generated/gfx_cjk_font_data.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o: $(TEST_CASES)/test_gfx_atlas_and_cjk.c $(TESTS_DIR)/libgfx/gfx_icon.h $(TESTS_DIR)/libgfx/gfx_cjk_font.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(TEST_BLD)/test_gfx_atlas_and_cjk.elf: $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o $(GUI_HOST_DIR)/gfx_icon.o $(GUI_HOST_DIR)/gfx_cjk_font.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^
+
+.PHONY: test-gfx-atlas-and-cjk
+test-gfx-atlas-and-cjk: $(TEST_BLD)/test_gfx_atlas_and_cjk.elf
+	$(TEST_BLD)/test_gfx_atlas_and_cjk.elf

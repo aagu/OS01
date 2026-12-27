@@ -8682,6 +8682,27 @@
       "requires": []
     },
     {
+      "id": "test_gfx_atlas_and_cjk",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.m3.atlas_and_cjk"
+      ],
+      "subcases": [
+        "icon_atlas_22_icons_and_tinting",
+        "cjk_atlas_budget_lookup_and_tofu"
+      ],
+      "source": "hosttests/cases/test_gfx_atlas_and_cjk.c",
+      "subject": "hosttests/cases/test_gfx_atlas_and_cjk.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gfx_device",
       "layer": "host",
       "subsystem": "display",
