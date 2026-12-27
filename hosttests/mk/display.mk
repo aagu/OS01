@@ -443,3 +443,7 @@ LINK_LDFLAGS_vc-mbox-fb = -lpthread -Wl,--wrap=fb_install_backend_ops
 
 test-vc-mbox-fb: $(TEST_BLD)/test_vc_mbox_fb.elf
 	$<
+
+# test_wm_control — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_wm-control = $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) -I$(TEST_INC)
+LINK_GROUP_wm-control =

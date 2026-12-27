@@ -12102,6 +12102,30 @@
       }
     },
     {
+      "id": "gui.wm.control",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "wm",
+      "trigger": "host runner invokes test_wm_control.elf",
+      "assertions": [
+        "wm_ctl_msg_t layout and WM control ioctl numbers match UAPI ABI"
+      ],
+      "failure_modes": [
+        "ABI layout or ioctl constant mismatch in test_wm_control"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_wm_control.c",
+        "selector": "test_wm_control",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying WM control UAPI ABI, transactions, poll, and devfs nodes"
+      }
+    },
+    {
       "id": "gui.wm.proto",
       "owner": "host",
       "component": "gui",

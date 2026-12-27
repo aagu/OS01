@@ -1134,6 +1134,12 @@ $(TEST_BLD)/test_waitpid.o: $(TEST_CASES)/test_waitpid.c
 $(TEST_BLD)/test_waitpid.elf: $(TEST_BLD)/test_waitpid.o $(LINK_GROUP_waitpid)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_waitpid) -o $@ $^
 
+$(TEST_BLD)/test_wm_control.o: $(TEST_CASES)/test_wm_control.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-control)),$(LINK_CFLAGS_wm-control),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_wm_control.elf: $(TEST_BLD)/test_wm_control.o $(LINK_GROUP_wm-control)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-control) -o $@ $^
+
 $(TEST_BLD)/test_wm_suite.o: $(TEST_CASES)/test_wm_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-suite)),$(LINK_CFLAGS_wm-suite),$(HOST_CFLAGS)) -c $< -o $@

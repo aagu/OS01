@@ -13319,6 +13319,27 @@
       "requires": []
     },
     {
+      "id": "test_wm_control",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.control"
+      ],
+      "link": "wm-control",
+      "subcases": [
+        "test_control_abi"
+      ],
+      "source": "hosttests/cases/test_wm_control.c",
+      "subject": "wm-control",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_wm_suite",
       "layer": "host",
       "subsystem": "gui",
