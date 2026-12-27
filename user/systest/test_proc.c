@@ -2464,6 +2464,12 @@ static void test_job_stop_cont(void)
     if (pid == 0) {
         close(pfd[1]);
         close(ack[0]);
+        /* Own pgrp first: the SIGTSTP leg below must not depend on
+         * whether the spawn environment's inherited group happens to
+         * be orphaned (orphaned groups discard SIGTSTP). */
+        if (setpgid(0, 0) != 0) _exit(5);
+        char ready = 'R';
+        (void)write(ack[1], &ready, 1);
         /* Block in pipe read; SIGSTOP must abort with -EINTR and stop us. */
         char c = 0;
         ssize_t r = read(pfd[0], &c, 1);
@@ -2478,8 +2484,9 @@ static void test_job_stop_cont(void)
     close(pfd[0]);
     close(ack[1]);
 
-    struct timespec brief = { .tv_sec = 0, .tv_nsec = 30000000L };
-    nanosleep(&brief, NULL);
+    char ready = 0;
+    CHECK3(read(ack[0], &ready, 1) == 1 && ready == 'R',
+           "job_stop_cont", "child in own pgrp and ready");
 
     CHECK3(kill(pid, SIGSTOP) == 0, "job_stop_cont", "kill SIGSTOP");
     int st = 0;

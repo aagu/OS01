@@ -434,9 +434,74 @@ static void test_orphan_pgrp_reparent(void)
     assert_eq(stopped_child.state, TASK_RUNNING);
 }
 
+/* ── 5. Orphan-group stop discard (POSIX 2.4.3) ─────────────── */
+static void test_orphan_pgrp_stop_discard(void)
+{
+    reset_env();
+
+    /* Session 50: leader 100 (pgrp 100) with child 101 in the SAME
+     * pgrp; the leader's parent lives in session 1.  No member of
+     * pgrp 100 has a parent in session 50 outside pgrp 100 — child
+     * 101's in-session parent shares its pgrp — so the group is
+     * orphaned. */
+    task_t outside, leader, child;
+    init_test_task(&outside, 1, 1, 1, NULL);
+    init_test_task(&leader, 100, 100, 50, &outside);
+    init_test_task(&child, 101, 100, 50, &leader);
+    add_task_to_list(&outside);
+    add_task_to_list(&leader);
+    add_task_to_list(&child);
+    user_init_task = &outside;
+
+    {
+        uint64_t f = spin_lock_irqsave(&task_list_lock);
+        assert_true(sched_pgrp_is_orphaned_locked(100, 50));
+        spin_unlock_irqrestore(&task_list_lock, f);
+    }
+
+    /* SIGTSTP on the orphaned member is discarded, not parked */
+    mock_sched_current = &child;
+    sched_do_stop(SIGTSTP, child.cont_seq);
+    assert_eq(mock_switch_calls, 0);
+    assert_eq(child.state, TASK_RUNNING);
+    assert_eq(child.stop_sig, 0);
+    assert_true((leader.signal & (1ULL << SIGCHLD)) == 0);
+
+    /* SIGTTIN / SIGTTOU likewise never stop */
+    sched_do_stop(SIGTTIN, child.cont_seq);
+    assert_eq(child.state, TASK_RUNNING);
+    sched_do_stop(SIGTTOU, child.cont_seq);
+    assert_eq(child.state, TASK_RUNNING);
+
+    /* SIGSTOP is exempt: it still stops (park + parent SIGCHLD) */
+    g_stop_victim = &child;
+    mock_switch_hook = wake_victim_on_schedule;
+    sched_do_stop(SIGSTOP, child.cont_seq);
+    assert_eq(mock_switch_calls, 1);
+    assert_eq(child.stop_sig, SIGSTOP);
+    assert_true((leader.signal & (1ULL << SIGCHLD)) != 0);
+
+    /* Moving the child to its own pgrp clears orphanhood — its parent
+     * is in-session with a different pgrp — so SIGTSTP now stops it.
+     * The switch hook is one-shot (consumed by the stop above), so
+     * rearm it for this park. */
+    child.pgrp = 101;
+    mock_switch_calls = 0;
+    leader.signal = 0;
+    mock_switch_hook = wake_victim_on_schedule;
+    sched_do_stop(SIGTSTP, child.cont_seq);
+    assert_eq(mock_switch_calls, 1);
+    assert_eq(child.stop_sig, SIGTSTP);
+    assert_true((leader.signal & (1ULL << SIGCHLD)) != 0);
+
+    mock_switch_hook = NULL;
+    g_stop_victim = NULL;
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, signal_classification_and_dequeue, NULL, test_signal_classification_and_dequeue, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, stop_cont_and_races, NULL, test_stop_cont_and_races, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, waitpid_and_compat, NULL, test_waitpid_and_compat, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, orphan_pgrp_reparent, NULL, test_orphan_pgrp_reparent, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, orphan_pgrp_stop_discard, NULL, test_orphan_pgrp_stop_discard, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
