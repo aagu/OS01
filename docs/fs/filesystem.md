@@ -392,6 +392,7 @@ Virtual filesystem for process information, mounted at `/proc`. Content is gener
 | `/proc/<pid>/maps` | File | Mapping snapshot captured at open. Open returns `EAGAIN` if the address-space lock is busy or a multi-step VM edit is active. |
 | `/proc/platform` | File | 架构-板卡标识（`x86_64-uefi` / `qemu-virt` / `rpi5` / `dragon-q8b`）。2026-12-10 新增（随 `ospkg` 落地）。 |
 | `/proc/boot_id` | File | 单次启动唯一标识，内核启动时生成，不依赖 RTC / NTP 校时。2026-12-10 新增（随 `ospkg` 落地）。 |
+| `/proc/trace` | File | 每核事件追踪快照（Chrome Trace JSON），仅 `KERNEL_EVENT_TRACE=1` 的内核存在（`PROCFS_TYPE_TRACE`）。每次打开各自取得一份不可变快照：只读打开，写 / 读写或带 `O_TRUNC` 返回 `EACCES`；`lseek` 只接受 `SEEK_SET` / `SEEK_CUR`（越界返回 `EINVAL` 且不动偏移），`SEEK_END` 返回 `EINVAL`；直接读节点返回 `EOPNOTSUPP`；环表初始化失败时打开返回 `ENOMEM`。构建方式见[构建指南](../build/build.md#每核事件追踪调试构建kernel_event_trace1)，校验器为 `scripts/trace_to_perfetto.py`。2026-12-27 新增（OSREF-5 ①）。 |
 
 `fs_data` encodes both type and PID via `PROCFS_ENCODE(type, pid)` macros. The task list is traversed locklessly via `find_task_by_pid()`.
 
