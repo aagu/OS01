@@ -2797,7 +2797,6 @@ static void test_job_orphan_pgrp(void)
     if (mid2 == 0) {
         /* mid2: session leader; reports gc2's pid via the pipe and exits,
          * orphaning gc2 while it is still running. */
-        close(cmd_fd[0]);
         setsid();
         int gc2 = fork();
         if (gc2 == 0) {
@@ -2810,6 +2809,7 @@ static void test_job_orphan_pgrp(void)
             }
             _exit(q == 'Q' ? 0 : 4);
         }
+        close(cmd_fd[0]);
         setpgid(gc2, gc2);
         (void)write(cmd_fd[1], &gc2, sizeof(gc2));
         _exit(0);
@@ -2888,28 +2888,58 @@ static void test_pty_isig_vsusp(void)
         int slave = open(spath, O_RDWR);
         if (slave < 0) _exit(11);
         if (ioctl(slave, TIOCSCTTY, 0) != 0) _exit(12);
-        char ready = 'R';
-        (void)write(sync_p[1], &ready, 1);
+
+        /* Foreground pgrp: a grandchild in its own process group.  A
+         * session leader that keeps its inherited pgrp sits in an
+         * ORPHANED process group (its only member's parent is outside
+         * its session once it setsids), so POSIX 2.4.3 discards
+         * SIGTSTP for it.  The grandchild's parent is us, inside its
+         * session, which makes a stop deliverable. */
+        pid_t gc = fork();
+        if (gc < 0) _exit(13);
+        if (gc == 0) {
+            if (setpgid(0, 0) != 0) _exit(20);
+            char ready = 'R';
+            (void)write(sync_p[1], &ready, 1);
+            close(sync_p[1]);
+
+            /* Block reading slave until ^Z arrives */
+            char ch = 0;
+            ssize_t r = read(slave, &ch, 1);
+            (void)r; /* -1/EINTR after stop+cont, or data */
+
+            /* Now disable ISIG and read a raw 0x1a byte */
+            struct termios tio;
+            if (tcgetattr(slave, &tio) != 0) _exit(21);
+            tio.c_lflag &= ~ISIG;
+            if (tcsetattr(slave, TCSANOW, &tio) != 0) _exit(22);
+            char tag = 'N';
+            (void)write(slave, &tag, 1);
+            ch = 0;
+            r = read(slave, &ch, 1);
+            close(slave);
+            _exit((r == 1 && (unsigned char)ch == 0x1a) ? 0 : 23);
+        }
+        setpgid(gc, gc);
+        /* Foreground is now the grandchild's pgrp; we are background
+         * against the ctty, so ignore SIGTTOU for the tcsetpgrp. */
+        signal(SIGTTOU, SIG_IGN);
+        if (tcsetpgrp(slave, gc) != 0) _exit(24);
+        signal(SIGTTOU, SIG_DFL);
         close(sync_p[1]);
 
-        /* Block reading slave until parent sends ^Z (0x1a) */
-        char ch = 0;
-        ssize_t r = read(slave, &ch, 1);
-        /* After SIGTSTP stop + SIGCONT resume, read returns -1/EINTR or continues */
-        (void)r;
-
-        /* Now disable ISIG and read a raw 0x1a byte */
-        struct termios tio;
-        if (tcgetattr(slave, &tio) != 0) _exit(13);
-        tio.c_lflag &= ~ISIG;
-        if (tcsetattr(slave, TCSANOW, &tio) != 0) _exit(14);
-        /* Notify parent via slave->master that ISIG is off */
-        char tag = 'N';
-        (void)write(slave, &tag, 1);
-        ch = 0;
-        r = read(slave, &ch, 1);
+        int st = 0;
+        pid_t wr = waitpid(gc, &st, WUNTRACED);
+        if (wr != gc || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGTSTP)
+            _exit(30);
+        /* Tell the harness the grandchild is stopped, then resume it. */
+        char smark = 'S';
+        (void)write(slave, &smark, 1);
+        kill(gc, SIGCONT);
+        st = 0;
+        wr = waitpid(gc, &st, 0);
         close(slave);
-        _exit((r == 1 && (unsigned char)ch == 0x1a) ? 0 : 15);
+        _exit((wr == gc && WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : 31);
     }
 
     close(sync_p[1]);
@@ -2917,32 +2947,34 @@ static void test_pty_isig_vsusp(void)
     (void)read(sync_p[0], &ready, 1);
     close(sync_p[0]);
 
-    /* Small settle so child enters blocking read */
+    /* Small settle so grandchild enters blocking read */
     struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
     nanosleep(&ts, NULL);
 
-    /* Send ^Z (0x1a) to PTY master -> must stop foreground slave child */
+    /* Send ^Z (0x1a) to PTY master -> must stop the foreground grandchild */
     char cz = 0x1a;
     (void)write(master, &cz, 1);
 
-    int st = 0;
-    pid_t wr = waitpid(pid, &st, WUNTRACED);
-    CHECK3(wr == pid && WIFSTOPPED(st) && WSTOPSIG(st) == SIGTSTP,
-           "pty_isig_vsusp", "PTY master ^Z stopped foreground child with SIGTSTP");
-
-    /* Resume child and wait for 'N' (ISIG disabled) */
-    kill(pid, SIGCONT);
+    /* Child reports the stop ('S'), then CONTs and relays 'N' (ISIG off) */
     char tag = 0;
     ssize_t tr = read(master, &tag, 1);
-    CHECK3(tr == 1 && tag == 'N', "pty_isig_vsusp", "child resumed and disabled ISIG");
+    CHECK3(tr == 1 && tag == 'S', "pty_isig_vsusp",
+           "PTY master ^Z stopped foreground grandchild with SIGTSTP");
 
-    /* Write raw 0x1a -> must pass through without stopping */
-    (void)write(master, &cz, 1);
-    st = 0;
-    wr = waitpid(pid, &st, 0);
-    CHECK3(wr == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
-           "pty_isig_vsusp", "ISIG=0 passes 0x1a verbatim to slave");
+    tr = read(master, &tag, 1);
+    CHECK3(tr == 1 && tag == 'N', "pty_isig_vsusp",
+           "grandchild resumed and disabled ISIG");
+
+    /* Raw 0x1a now passes through as data */
+    char cz2 = 0x1a;
+    (void)write(master, &cz2, 1);
+
+    int st = 0;
+    pid_t wr = waitpid(pid, &st, 0);
     close(master);
+    CHECK3(wr == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+           "pty_isig_vsusp",
+           "grandchild read raw 0x1a after ISIG off (child rc=0)");
 }
 
 static void test_tty_bg_sigttin_sigttou(void)

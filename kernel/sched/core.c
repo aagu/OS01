@@ -449,6 +449,8 @@ void sched_notify_stop_parent_locked(task_t *parent)
 #endif
 }
 
+static bool sched_pgrp_orphaned_for_stop_locked(pid_t pgrp);
+
 void sched_do_stop(int sig, uint32_t expected_cont_seq)
 {
     task_t *cur = current;
@@ -458,10 +460,14 @@ void sched_do_stop(int sig, uint32_t expected_cont_seq)
     /* POSIX XSH 2.4.3: a member of an orphaned process group must not
      * stop in response to SIGTSTP/SIGTTIN/SIGTTOU — those are discar-
      * ded (the stop signal bit was already consumed at dequeue, so
-     * dropping the stop here is the discard).  SIGSTOP keeps stopping. */
+     * dropping the stop here is the discard).  SIGSTOP keeps stopping.
+     * Orphanhood is a GROUP-wide property (each member evaluated
+     * against its own session): a fork+setsid child sharing its
+     * parent's pgrp across sessions must not inherit the parent's
+     * in-session ancestry as its own clearance. */
     if (sig != SIGSTOP) {
         uint64_t of = spin_lock_irqsave(&task_list_lock);
-        bool orphaned = sched_pgrp_is_orphaned_locked(cur->pgrp, cur->session);
+        bool orphaned = sched_pgrp_orphaned_for_stop_locked(cur->pgrp);
         spin_unlock_irqrestore(&task_list_lock, of);
         if (orphaned)
             return;
@@ -586,6 +592,37 @@ bool sched_pgrp_is_orphaned_locked(pid_t pgrp, pid_t session)
             par->state != TASK_ZOMBIE &&
             par->session == session &&
             par->pgrp != pgrp) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Group-wide orphan test for the stop-discard gate (POSIX 2.4.3): the
+ * process group is orphaned when EVERY live member's parent is outside
+ * that member's session or is a zombie.  Unlike the session-scoped
+ * sched_pgrp_is_orphaned_locked() (TTY path), members are evaluated
+ * against their OWN session, and a parent in the member's session
+ * clears the group even when it shares the member's pgrp — the session
+ * is what matters for job-control notification reachability. */
+static bool sched_pgrp_orphaned_for_stop_locked(pid_t pgrp)
+{
+    if (pgrp <= 0)
+        return false;
+    list_t *p = init_task_union.task.list.next;
+    while (p != &init_task_union.task.list) {
+        task_t *m = container_of(p, task_t, list);
+        p = task_list_next(p);
+        if ((m->flags & PF_KTHREAD) || m->state == TASK_ZOMBIE)
+            continue;
+        if (m->pgrp != pgrp)
+            continue;
+        task_t *par = m->parent;
+        /* POSIX 2.4.3: a parent in the member's own session clears the
+         * group regardless of which pgrp the parent belongs to. */
+        if (par && !(par->flags & PF_KTHREAD) &&
+            par->state != TASK_ZOMBIE &&
+            par->session == m->session) {
             return false;
         }
     }
