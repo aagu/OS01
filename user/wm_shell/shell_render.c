@@ -243,13 +243,15 @@ static void render_desktop_status_pill(gfx_surface_t *dst, const shell_state_t *
                           ? c->primary_container : c->surface_container_high);
     gfx_m3_stroke_rrect(dst, 0, 0, w, h, rad, 1, c->outline_variant);
 
-    int32_t isz = gui_dp_to_px(18, sc);
+    /* Exact 16px matches the native 16x16 alpha-mask atlas (zero bilinear blur);
+     * icons match Shell 03 prototype status pill: Wi-Fi + SSH shield + clock. */
+    int32_t isz = gui_dp_to_px(16, sc);
     int32_t iy = (h - isz) / 2;
     uint32_t fg = (st->active_overlay == SHELL_OVERLAY_CONTROL)
                       ? c->on_primary_container : c->on_surface;
-    gfx_draw_icon(dst, GFX_ICON_WIFI, gui_dp_to_px(14, sc), iy, isz, fg);
-    gfx_draw_icon(dst, GFX_ICON_VOLUME, gui_dp_to_px(40, sc), iy, isz, fg);
-    gfx_cjk_draw_text(dst, st->clock_hhmm, gui_dp_to_px(72, sc),
+    gfx_draw_icon(dst, GFX_ICON_WIFI, gui_dp_to_px(16, sc), iy, isz, fg);
+    gfx_draw_icon(dst, GFX_ICON_SSH, gui_dp_to_px(40, sc), iy, isz, fg);
+    gfx_cjk_draw_text(dst, st->clock_hhmm, gui_dp_to_px(68, sc),
                       (h - gui_dp_to_px(16, sc)) / 2, sc, fg);
 }
 
@@ -656,7 +658,7 @@ static void draw_control_pill_slider(gfx_surface_t *dst,
     if (fill_w > r.w) fill_w = r.w;
     gfx_m3_fill_rrect(dst, r.x, bar_y, fill_w, bar_h, rad, c->primary);
 
-    int32_t isz = gui_dp_to_px(18, sc);
+    int32_t isz = gui_dp_to_px(16, sc);
     int32_t text_y = bar_y + (bar_h - gui_dp_to_px(16, sc)) / 2;
     gfx_draw_icon(dst, icon, r.x + gui_dp_to_px(12, sc),
                   bar_y + (bar_h - isz) / 2, isz, c->on_primary);
@@ -715,9 +717,9 @@ static void render_overlay_control(gfx_surface_t *dst, const shell_state_t *st)
                           t_on[i] ? c->primary_container : c->surface_container);
         uint32_t fg = t_on[i] ? c->on_primary_container : c->on_surface;
         uint32_t sub_fg = t_on[i] ? c->on_primary_container : c->on_surface_variant;
-        gfx_draw_icon(dst, t_icons[i], tx + gui_dp_to_px(12, sc),
-                      ty + (tile_h - gui_dp_to_px(20, sc)) / 2,
-                      gui_dp_to_px(20, sc), fg);
+        gfx_draw_icon(dst, t_icons[i], tx + gui_dp_to_px(14, sc),
+                      ty + (tile_h - gui_dp_to_px(16, sc)) / 2,
+                      gui_dp_to_px(16, sc), fg);
         gfx_cjk_draw_text(dst, t_labels[i], tx + gui_dp_to_px(38, sc),
                           ty + gui_dp_to_px(11, sc), sc, fg);
         gfx_cjk_draw_text(dst, t_subs[i], tx + gui_dp_to_px(38, sc),
