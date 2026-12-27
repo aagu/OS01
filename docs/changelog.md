@@ -5,6 +5,13 @@
 
 ## 2026-12-27
 
+- verify(aarch64,rpi5): **GICv2 Group 0 / NS Group 1 交接取证与 RPi5 实机 IRQ 覆盖闭环**（串口 `/dev/ttyUSB0` 115200 8N1；证据归档 `test-results/rpi5-gicv2/`）：
+  - **环境与镜像**：Raspberry Pi 5 Model B Rev 1.0（`boardrev c04170`，4 GiB，MIDR `0x414fd0b1`）；VideoCore + WoR `RPI_EFI.fd` v0.3（EDK2 UEFI，**不走 TF-A**，SHA-256 `fda5ef5a…afb6419`），DTB `bcm2712-rpi-5-b.dtb`（76038 B，`c5432acc…27e732`）；master `a10e0594` 构建 `make PROFILE=aarch64-clang AARCH64_PLATFORM=rpi5 image`：生产 `kernel.elf` `b8316379…1ec2ecd`、`BOOTAA64.EFI` `7495a72f…fec568`；同源板级诊断镜像（生产源 + `-DAARCH64_GIC_BOARD_DIAG=1`，仅只读寄存器采样/计数/打印）`kernel.elf` `25a81164…a16071`、`BOOTAA64.EFI` `88ea8f96…95bd96`。
+  - **GICv2 交接**：`GICD_TYPER=0xfc69`（`SecurityExtn=1`、4 CPU interfaces、320 INTIDs）、`GICD_PIDR2=0x2b`（ArchRev=2，GIC-400）；NS 写 `GICC_PMR=0xff` 每核读回 `0xf0`（低 8 位非零、低 4 位 RAZ/WI）、`GICD_CTLR=0x1`/`GICC_CTLR=0x1`，每核 target `0x1/0x2/0x4/0x8`（`ITARGETSR0` `0x01010101/…/0x08080808`）；NS 视图 `GICD_IGROUPR0/5` 读回 0（RAZ/WI，不作为交接证明）。
+  - **实机 IRQ 覆盖**：4 核 `requested=4 online=4 status=PASS` + `SHOOTDOWN-PROBE: OK`；每核 CNTP PPI30 在 100 BSP ticks（1 s）窗口增量 `100/103/103/104`；BSP↔AP1/2/3 双向定向 SGI4 每个方向 `handler_hits=1 dispatch=1 eoi_count=1` 且完整 `IAR`/`EOIR` 一致（BSP→AP `0x4`；AP1/2/3→BSP `0x404/0x804/0xc04`，`IAR[12:10]` 源 CPUID 对应 1/2/3）；PL011 RX 经 RP1 MSI-X SPI intid=161 armed，两次独立串口输入（`SPI-RX-COPY-1`/`SPI-RX-COPY-2`）均被 TTY/ash 消费，两次 `/proc/stat` 四核计数前进，`dynamic_smp_probe` `user-task-summary … hits=5 failed=0 result=PASS`。
+  - **未验证项单列**：物理 SError 注入未执行——RPi5 / Q8B 均无可用的文档化 SError 注入通路且现场无调试注入器，保持 QEMU `MODE=serror` 合成入口验收，移入 roadmap Parked。
+  - **文档同步**：`docs/roadmap.md` 移除 P2 真机阻断「GICv2 Group 0 / NS Group 1 交接取证」行与「真机阻断」子节、P2 未完成项 3→2、物理 SError 注入移入 Parked、近期闭环索引补条目；`docs/arch.md` 更新 SError/GICv2 小节为 RPi5 取证闭环与 SError 待验证状态。
+
 - feat(wm,devfs): **`OSREF-2` ③ 工作台虚拟控制节点全量闭环**（[spec](superpowers/specs/2026-12-27-osref-2-wm-control-design.md) / [plan](superpowers/plans/2026-12-27-osref-2-wm-control-plan.md) / [报告](superpowers/reports/2026-12-27-osref-2-wm-control.md)）：
   - 新增 `kernel/include/uapi/wm_control.h`（3872 字节固定宽度 `wm_ctl_msg_t`、`WM_CTL_CLEAR` 与 `GFX_WM_*` ioctl）、`kernel/driver/wm_control.c`（8 槽 FIFO 有界事务队列、5s 超时、取消、TAKE 用户复制竞态保护及 `EDEADLK`），在 `gfx_init()` 发布 `/dev/wm/resize` 与 `/dev/wm/clipboard` 并绑定合成器所有权与 kqueue `poll_file`。
   - 扩展 `devfs` `open_flags`、零长度 I/O 分派及 `sys_fs` 对 `O_CLOEXEC`/多段 `writev`/`lseek`/`F_SETFL` 的边界校验；`user/wm` 实现焦点本机窗口缩放校验与共享剪贴板分派；`libgfx` 新增 `gfx_get_fd()`；新增 `/bin/wmclip` 流式剪贴板工具并随 `desktop` 包发布。

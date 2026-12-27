@@ -12,7 +12,7 @@
 |-------|------|---------|------|
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
-| **P2** | aarch64 适配 | 3 | 能力齐平 2（PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
+| **P2** | aarch64 适配 | 2 | 能力齐平 2（PCIe 二期 / E2E 套件） |
 | **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 6 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -33,14 +33,6 @@
 |------|----------|------|
 | PCIe 总线二期 | **剩余**：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Q8B 仅 TC956x、RPi5 仅板载 RP1）。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
 | E2E 套件 aarch64 化 | `test-qemu` 的 **19 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>` + `test-aarch64-pcie` + `SUITE=aarch64-*` **9 项**（含 `aarch64-wm`、`aarch64-terminal-wm`、`aarch64-systest`）+ `test-contract`。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
-
-### 真机阻断：树莓派 5 & Radxa Dragon Q8B
-
-两块真机的早期内核路径与 USB 根盘启动均已打通（RPi5 与 Dragon Q8B 均已引导至 `init` → BusyBox ash；Q8B 另已通过 ACPI `MCFG` → PCIe ECAM 的 `lspci` 验收）。
-
-| 问题 | 类别 | 状态 / 剩余解法 | 底账 |
-|------|------|-----------------|------|
-| **GICv2 Group 0 / NS Group 1 交接取证** | 条件阻断 | ✅ 软件侧已就绪（PMR 写后读回审计已在代码中）；**仍待** TF-A Group 1 实测 + 实机 IRQ 覆盖（CNTP 每核 / 定向 SGI / **物理 SError 注入**）——**仅余 RPi5 侧**（PL011 RX→TTY 已由 RPi5 取得真机证据，2026-11-28，MSI-X 路径，**不属** TF-A Group 1 交接）；**Q8B 实为 GICv3（`intids=992`）不适用本项**，其 CNTP 每核 / 跨核 shootdown / `dynamic_smp_probe` 已于 2026-12-12 取得真机证据 | [`arch.md`](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · [RP1 IRQ](archive/aarch64/aarch64-rp1-irq.md) |
 
 **平台能力上限（非阻断）**：PA 上限 40-bit / 1 TiB（未实现 `PARange` 动态探测——全树无 `ID_AA64MMFR0` 读取，IPS 为编译期硬编码）；identity map 默认 [0x0, 0x80000000)，启动块 ≥ 0x80000000 时扩到 [0x0, 0xC0000000)。详见 [`arch.md`](arch.md#平台能力上限非阻断选型需知)。
 
@@ -142,6 +134,9 @@
   - x86_64（Ryzen 7845HX）实机回归清单尚未执行；RPi5 实机 `irq_mode=poll`（`rp1_irq_prepare(src=31/36)` 返回 `-EBUSY`，疑为 EDK2 固件残留 RP1 APB/PBA 中断使能）待冷启动区分与接管修复。详见 [`driver/usb-hotplug-hw-regression.md`](driver/usb-hotplug-hw-regression.md)。
 - **ACPI 实机回归（Ryzen 7845HX）待执行**：uACPI 7.0.0 AML 栈已完成宿主与 QEMU 验收；实机回归清单见 [`driver/acpi-aml-hw-regression.md`](driver/acpi-aml-hw-regression.md)。
 
+- **物理 SError 真机递送待验证（2026-12-27）**：
+  - 软件侧 SError 三入口（EL1t/EL1h/EL0t）首错诊断与停驻已由 QEMU `MODE=serror` 合成入口验收；RPi5 使用 VideoCore + WoR UEFI（无 TF-A），其 GICv2 NS Group 1 交接与实机 IRQ 覆盖已于 2026-12-27 取证，但 RPi5 / Dragon Q8B 均无文档化 SError 注入通路（现场亦无调试注入器），物理 SError 递送尚未取得真机证据；待具备文档化注入能力的平台或调试接口。详见 [`arch.md`](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21)。
+
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
@@ -151,6 +146,8 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **GICv2 Group 0 / NS Group 1 交接取证（RPi5 侧）闭环**（VideoCore + WoR UEFI v0.3 `RPI_EFI.fd`，GICv2 `SecurityExtn=1`、`GICD_TYPER=0xfc69`、`PIDR2=0x2b`；NS 写 `GICC_PMR=0xff` 读回 `0xf0`，每核 target `0x1/0x2/0x4/0x8`、`GICC_CTLR=1`；4 核 CNTP 每核 ~100 Hz、BSP↔AP1..3 双向定向 SGI4 `handler_hits=1` 且完整 `IAR/EOIR` 匹配、PL011 RX 经 MSI-X SPI intid=161 两次 TTY 消费；物理 SError 注入单列 Parked） | 12-27 | [changelog](changelog.md#2026-12-27) · [arch](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · `test-results/rpi5-gicv2/` |
+| **路线图清理（2026-12-27，GICv2 交接取证）**：移除 P2 真机阻断「GICv2 Group 0 / NS Group 1 交接取证」行与子节，P2 未完成项 3→2；物理 SError 注入移入 Parked；同步 arch/changelog 文档 | 12-27 | [changelog](changelog.md#2026-12-27) |
 | **aarch64 SSH 登录验证闭环**（`test-aarch64-ssh`：`IMAGE_SET=ssh` 离线校验含 `/bin/dropbear` 且无内嵌凭据；私有 scratch 仅注入临时 ed25519 `authorized_keys`；QEMU hostfwd `127.0.0.1:2222 -> :22` 下 root 公钥登录成功，远程 shell/`uname -a` aarch64/`/proc/1/status` `Name: init`/`Pid: 1`/运行时 `dropbear_ed25519_host_key` 生成与 Dropbear inittab 启动项全绿；源镜像 SHA-256 前后一致） | 12-27 | [report](superpowers/reports/2026-12-27-aarch64-ssh-login.md) · [net](net/network.md) |
 | **`CURL-5`/`CURL-6`：双架构 TLS/HTTPS QEMU 验收闭环**（`test-curl-tls` 独立入口；宿主双 CA 四证书 TLS 1.2 夹具；`/bin/curl` 验证 `--version` mbedTLS/HTTPS、HTTP 回归、默认 CA/`--cacert` 成功及未知 CA/主机名不匹配/过期证书 rc=60 且无请求；`user/test_curl_tls` 最小 mbedTLS 探针经目标 `-lmbedtls` 链接验证 PSA/`getrandom`/PEM CA/RTC 与 verify flags `0x08`/`0x04`；x86_64/aarch64 PASS，登记 `curl-tls-x86_64`/`curl-tls-aarch64` 夜间 suite 与 CI） | 12-27 | [report](superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md) · [net](net/network.md) |
 | **`OSREF-2` ①：声明式 `.ipc` IDL 与 `wm_proto` 三端统一重构**（`scripts/gen_ipc.py` + `libwm/proto/wm.ipc` 28 条消息 SSOT 生成 wire/client/server 编解码与 `libwm_server.a`；`libwm`/`user/wm`/`tools/wm-viewer` 迁移到 `wm_proto_dispatch_req()`/`dispatch_evt()` 回调表；`check-wm-proto` 与双架构 `test-wm-proto-idl` 静态门禁） | 12-26 | [changelog](changelog.md#2026-12-26) · [spec](superpowers/specs/2026-12-26-osref-2-wm-ipc-idl-design.md) |
