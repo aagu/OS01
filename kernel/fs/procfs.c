@@ -28,6 +28,18 @@ extern void xhci_hotplug_stats_get(struct xhci_hotplug_stats *out) __attribute__
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <fcntl.h>
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+#include <trace/export.h>
+#endif
+
+// Root index of the first per-process directory: the fixed entries come
+// first and /proc/trace (tracing builds) sits right after /proc/usbstat.
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+#define PROCFS_ROOT_TASK_INDEX 13
+#else
+#define PROCFS_ROOT_TASK_INDEX 12
+#endif
 
 // ── State char for /proc/<pid>/status ───────────────────────
 // (Moved to fs/procfs_snap.c in monitor plan Task 4 — the statistics
@@ -501,6 +513,13 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
         type == PROCFS_TYPE_SELF_DIR || type == PROCFS_TYPE_FD_DIR)
         return 0;
 
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    // /proc/trace exists only as per-open snapshots; a direct node read
+    // has no snapshot to serve and must not fall into the legacy path.
+    if (type == PROCFS_TYPE_TRACE)
+        return -EOPNOTSUPP;
+#endif
+
     if (type == PROCFS_TYPE_DEVICES) {
         char *devbuf = kmalloc(DEVICE_INSPECT_MAX_TEXT);
         if (!devbuf)
@@ -705,12 +724,21 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->size = 4096;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_USBSTAT, 0);
             return 0;
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+        case PROCFS_ROOT_TASK_INDEX - 1:
+            // /proc/trace → per-CPU event trace, one snapshot per open
+            strcpy(entry->name, "trace");
+            entry->type = VFS_FILE;
+            entry->size = 0;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_TRACE, 0);
+            return 0;
+#endif
         default:
             // /proc/<pid> → per-process directories.  The PID scan runs
             // as one traversal under task_list_lock (monitor plan Task 4,
             // spec §5.2) in fs/procfs_snap.c; across calls it stays
-            // dynamic.  User tasks start at index 12.
-            return procfs_readdir_tasks(index, entry, 12);
+            // dynamic.  User tasks start after the fixed entries.
+            return procfs_readdir_tasks(index, entry, PROCFS_ROOT_TASK_INDEX);
         }
     }
 
@@ -916,6 +944,14 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_USBSTAT, 0);
             break;
         }
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+        if (strcmp(name, "trace") == 0) {
+            child_type = VFS_FILE;
+            child_size = 0;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_TRACE, 0);
+            break;
+        }
+#endif
         if (strcmp(name, "devices") == 0) {
             child_type = VFS_FILE;
             child_size = DEVICE_INSPECT_MAX_TEXT;
@@ -1084,6 +1120,63 @@ static vfs_fs_type_t procfs_fs_type = {
 int procfs_register_fs(void)
 {
     return vfs_register_filesystem(&procfs_fs_type);
+}
+
+// ── /proc/trace access checks ───────────────────────────────────
+// Access mode is the low two bits of the flags: O_RDONLY 0, O_WRONLY 1,
+// O_RDWR 2 (this tree has no O_ACCMODE).
+bool procfs_is_trace_node(const struct vfs_node *node)
+{
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    return node && node->f_ops == &procfs_fops &&
+           PROCFS_TYPE(node->fs_data) == PROCFS_TYPE_TRACE;
+#else
+    (void)node;
+    return false;
+#endif
+}
+
+int procfs_trace_open_check(const struct vfs_node *node, int flags)
+{
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    if (!procfs_is_trace_node(node))
+        return 0;
+    if ((flags & 3) != O_RDONLY || (flags & O_TRUNC))
+        return -EACCES;
+#else
+    (void)node;
+    (void)flags;
+#endif
+    return 0;
+}
+
+int procfs_trace_seek(const struct vfs_node *node, uint64_t old_offset,
+                      int64_t delta, int whence, int64_t *result)
+{
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    if (!procfs_is_trace_node(node) || !result)
+        return 0;
+
+    int64_t base = 0;
+    switch (whence) {
+    case SEEK_SET:
+        break;
+    case SEEK_CUR:
+        if (old_offset > (uint64_t)INT64_MAX)
+            return -EINVAL;
+        base = (int64_t)old_offset;
+        break;
+    default:            // SEEK_END would need the shared node size
+        return -EINVAL;
+    }
+    int64_t target;
+    if (__builtin_add_overflow(base, delta, &target) || target < 0)
+        return -EINVAL; // *result untouched, the caller keeps its offset
+    *result = target;
+#else
+    (void)node; (void)old_offset; (void)delta; (void)whence; (void)result;
+#endif
+    return 0;
 }
 
 // ── Initialise and mount ─────────────────────────────────────

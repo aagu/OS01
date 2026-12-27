@@ -1,6 +1,7 @@
 #ifndef _FS_PROCFS_H
 #define _FS_PROCFS_H
 
+#include <stdbool.h>
 #include <stddef.h>   // size_t (procfs_generate_node)
 #include <stdint.h>
 
@@ -34,6 +35,7 @@
 #define PROCFS_TYPE_USBSTAT   18  // /proc/usbstat  (xHCI IRQ/polling stats)
 #define PROCFS_TYPE_PID_STAT  19  // /proc/<pid>/stat
 #define PROCFS_TYPE_CMDLINE   20  // /proc/<pid>/cmdline
+#define PROCFS_TYPE_TRACE     21  // /proc/trace    (per-CPU event snapshot; KERNEL_EVENT_TRACE=1 builds)
 
 #define PROCFS_PID_SELF       0xFFFFFF   // sentinel: resolve to current->pid in read()
 
@@ -67,6 +69,25 @@ void     procfs_release_file(struct file *f);
 struct vfs_dirent;
 int procfs_readdir_tasks(uint64_t index, struct vfs_dirent *entry,
                          uint64_t base);
+
+// ── /proc/trace access checks (OSREF-5 ①) ─────────────────────────
+// The trace node serves an immutable per-open snapshot through the same
+// open_file/read_file/release_file hooks as the other snapshot nodes.
+// It is identified by BOTH the procfs f_ops identity and its type, so a
+// node of another filesystem that happens to carry the same fs_data
+// value is never mistaken for it.
+struct vfs_node;
+bool procfs_is_trace_node(const struct vfs_node *node);
+// 0 when the open may proceed; -EACCES for a trace node opened for
+// writing or with O_TRUNC.  Called by sys_open_at before any truncation
+// and again by procfs_open_file.  Any other node: 0.
+int  procfs_trace_open_check(const struct vfs_node *node, int flags);
+// Checked seek for a trace node (its node size is 0, so the shared size
+// must never be used): SEEK_SET and SEEK_CUR with an overflow-checked
+// addition; SEEK_END, a base or result outside [0, INT64_MAX] give
+// -EINVAL and leave *result untouched.  0 on success with *result set.
+int  procfs_trace_seek(const struct vfs_node *node, uint64_t old_offset,
+                       int64_t delta, int whence, int64_t *result);
 
 // Legacy no-file_t node read fallback: regenerate CURRENT content for a
 // statistics node through the same snapshot producers procfs_open_file

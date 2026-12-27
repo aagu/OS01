@@ -62,6 +62,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+#include <trace/export.h>
+#endif
 
 /* Fixed open-time capacities.  status reserves >= 4096 bytes (brief
  * Step 4); the encoded Name alone can need 63*4+1. */
@@ -574,6 +577,22 @@ int procfs_open_file(struct file *f)
         f->fs_private = r;
         return 0;
     }
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    case PROCFS_TYPE_TRACE: {
+        /* sys_open_at already vetted the flags; vet them again for
+         * kernel-internal opens.  The snapshot is attached only once it
+         * is complete, so a failed open leaves nothing to release. */
+        int rc = procfs_trace_open_check(f->node, f->flags);
+        if (rc)
+            return rc;
+        struct event_snapshot *snap = NULL;
+        rc = event_snapshot_create(&snap);
+        if (rc)
+            return rc;
+        f->fs_private = snap;
+        return 0;
+    }
+#endif
     default:
         /* fd entries keep the legacy regenerate-per-read path. */
         return 0;
@@ -597,6 +616,14 @@ int64_t procfs_read_file(struct file *f, uint64_t offset,
             return -EINVAL;
         return klog_reader_read(r, (char *)buffer, (size_t)size);
     }
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    if (procfs_is_trace_node(f->node)) {
+        struct event_snapshot *snap = f->fs_private;
+        if (!snap)
+            return -EINVAL;
+        return event_snapshot_read(snap, offset, size, buffer);
+    }
+#endif
 
     struct procfs_snapshot *s = (struct procfs_snapshot *)f->fs_private;
     if (!s)
@@ -617,6 +644,14 @@ void procfs_release_file(struct file *f)
         return;
     /* A failed open left nothing attached: this must be a safe no-op,
      * never a double free. */
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    if (procfs_is_trace_node(f->node)) {
+        struct event_snapshot *snap = f->fs_private;
+        f->fs_private = NULL;
+        event_snapshot_destroy(snap);
+        return;
+    }
+#endif
     if (f->fs_private) {
         kfree(f->fs_private);
         f->fs_private = NULL;

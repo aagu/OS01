@@ -739,7 +739,39 @@ $(TEST_BLD)/event_trace_runtime.o: $(TEST_MOCK)/event_trace/runtime.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(EVENT_TRACE_KERNEL_CFLAGS) -c $< -o $@
 
+# The REAL procfs (directory, file hooks) with tracing enabled, compiled on
+# the full kernel headers; the link keeps only what the cases reach.  The
+# per-process readdir is intercepted through --wrap so the case can read the
+# start index the root readdir hands it.  The pure formatter TU is built
+# here under its own object name on purpose: naming monitor.mk's object
+# would add monitor.mk to the rule-file closure of every fs.mk test.
+EVENT_TRACE_PROCFS_CFLAGS := $(EVENT_TRACE_KERNEL_CFLAGS) -ffunction-sections -fdata-sections \
+    -Wno-unused-function -I$(TEST_MOCK)/include
+
+$(TEST_BLD)/event_trace_procfs.o: $(TESTS_DIR)/kernel/fs/procfs.c \
+		$(TESTS_DIR)/kernel/include/fs/procfs.h $(TESTS_DIR)/kernel/include/trace/export.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(EVENT_TRACE_PROCFS_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/event_trace_procfs_snap.o: $(TESTS_DIR)/kernel/fs/procfs_snap.c \
+		$(TESTS_DIR)/kernel/include/fs/procfs.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(EVENT_TRACE_PROCFS_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/event_trace_procfs_fmt.o: $(TESTS_DIR)/kernel/fs/procfs_fmt.c \
+		$(TESTS_DIR)/kernel/include/fs/procfs_fmt.h $(TESTS_DIR)/kernel/include/arch/thermal.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(EVENT_TRACE_PROCFS_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/event_trace_procfs_runtime.o: $(TEST_MOCK)/event_trace/procfs_runtime.c \
+		$(TEST_MOCK)/event_trace/procfs_runtime.h $(TEST_MOCK)/event_trace/arch/percpu.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(EVENT_TRACE_PROCFS_CFLAGS) -c $< -o $@
+
 # test_event_trace — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_event-trace = $(EVENT_TRACE_HOST_CFLAGS)
-LINK_LDFLAGS_event-trace = -pthread -Wl,--wrap=snprintf
-LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o $(TEST_BLD)/event_trace_export.o $(TEST_BLD)/event_trace_runtime.o
+LINK_LDFLAGS_event-trace = -pthread -Wl,--gc-sections -Wl,--wrap=snprintf -Wl,--wrap=procfs_readdir_tasks
+LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o $(TEST_BLD)/event_trace_export.o \
+    $(TEST_BLD)/event_trace_runtime.o $(TEST_BLD)/event_trace_procfs.o \
+    $(TEST_BLD)/event_trace_procfs_snap.o $(TEST_BLD)/event_trace_procfs_runtime.o \
+    $(TEST_BLD)/event_trace_procfs_fmt.o

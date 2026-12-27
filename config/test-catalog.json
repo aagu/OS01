@@ -8110,7 +8110,10 @@
         "test_snapshot_failures",
         "test_snapshot_race",
         "test_snapshot_max",
-        "test_snapshot_fixture"
+        "test_snapshot_fixture",
+        "test_trace_node",
+        "test_trace_handles",
+        "test_trace_seek"
       ],
       "source": "hosttests/cases/test_event_trace.c",
       "subject": "event-trace",
