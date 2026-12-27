@@ -143,3 +143,10 @@ void netbuf_data(struct netbuf *nb, void **data, u16_t *len)
 int netbuf_next(struct netbuf *nb) { (void)nb; return -1; }
 
 void netbuf_delete(struct netbuf *nb) { (void)nb; }
+
+int signal_pgrp(pid_t target, int sig)
+{
+    (void)target;
+    (void)sig;
+    return 0;
+}

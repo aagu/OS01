@@ -101,7 +101,13 @@ static inline task_t *task_find_by_pid_locked(int pid)
     }
     return NULL;
 }
+#ifndef CTTY_NONE
+#define CTTY_NONE 0
+#define CTTY_PHYS 1
+#define CTTY_PTY  2
+#endif
 int signal_pgrp(pid_t target, int sig);
+
 static inline void arch_local_irq_enable(void) {}
 static inline uint64_t arch_cycle_counter(void) { return 0; }
 static inline int arch_do_signal_delivery(void *regs)

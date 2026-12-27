@@ -151,7 +151,7 @@ class UserBuildTest(unittest.TestCase):
         # outside USER_PROGRAMS (ROOTFS_MANIFEST_DEPS names them explicitly), and
         # config/rootfs.mk ships /etc/passwd from $(OS01_ROOT)/config/passwd — the
         # manifest recipe rejects a missing input, so the fixture mirrors both.
-        for name in ('hello', 'demo', 'busybox', 'dropbear', 'ospkg', 'sqlite3', 'dte'):
+        for name in ('hello', 'demo', 'sh', 'busybox', 'dropbear', 'ospkg', 'sqlite3', 'dte'):
             (artifacts / f'{name}.elf').write_bytes(b'fixture')
         for name in ('kernel.bin', 'inittab'):
             (self.root / name).write_bytes(b'fixture')
@@ -194,7 +194,7 @@ class UserBuildTest(unittest.TestCase):
         artifacts = self.root / 'artifacts'
         artifacts.mkdir()
         for name in (
-            'hello', 'demo', 'busybox', 'dropbear', 'ospkg', 'sqlite3', 'dte',
+            'hello', 'demo', 'sh', 'busybox', 'dropbear', 'ospkg', 'sqlite3', 'dte',
             'ldso',
         ):
             (artifacts / f'{name}.elf').write_bytes(b'fixture')

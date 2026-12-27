@@ -15511,6 +15511,54 @@
         "action": "unique",
         "reason": "Case-level systest scenario for TTY/PTY job control (tty_bg_sigttin_sigttou)"
       }
+    },
+    {
+      "id": "sched.job_control.e2e_x86",
+      "owner": "qemu_e2e",
+      "component": "sched",
+      "behavior": "job_control_pty_e2e_x86_64",
+      "trigger": "make PROFILE=x86_64-clang test-job-control-e2e",
+      "assertions": [
+        "/bin/os01-sh over PTY passes background &, jobs, Ctrl-Z stop (T), bg resume, fg + Ctrl-C isolation, and clean exit on x86_64"
+      ],
+      "failure_modes": [
+        "PTY job control E2E step fails or times out on x86_64"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/job_control_e2e.py",
+        "selector": "x86-job-control-e2e",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E test verifying POSIX job control in /bin/os01-sh over PTY on x86_64"
+      }
+    },
+    {
+      "id": "sched.job_control.e2e_aarch64",
+      "owner": "qemu_e2e",
+      "component": "sched",
+      "behavior": "job_control_pty_e2e_aarch64",
+      "trigger": "make PROFILE=aarch64-clang test-aarch64-job-control-e2e",
+      "assertions": [
+        "/bin/os01-sh over PTY passes background &, jobs, Ctrl-Z stop (T), bg resume, fg + Ctrl-C isolation, and clean exit on aarch64"
+      ],
+      "failure_modes": [
+        "PTY job control E2E step fails or times out on aarch64"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/job_control_e2e.py",
+        "selector": "aarch64-job-control-e2e",
+        "evidence": "OS01EV_V2_PASS"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary QEMU E2E test verifying POSIX job control in /bin/os01-sh over PTY on aarch64"
+      }
     }
   ]
 }

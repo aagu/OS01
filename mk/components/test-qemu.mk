@@ -1033,3 +1033,16 @@ test-ospkg-v2: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(OSPKG_V2_E2E_ST
 	  --qemu "$(OSPKG_V2_QEMU)" \
 	  --firmware "$(UEFI_FIRMWARE)" \
 	  --timeout 180
+
+.PHONY: test-job-control-e2e
+test-job-control-e2e: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
+	$(call require_capability,x86-qemu)
+	$(MAKE) --no-print-directory OS01_TESTD=1 image
+	python3 qemutests/job_control_e2e.py \
+	  --arch x86_64 \
+	  --firmware "$(OVMF_FIRMWARE)" \
+	  --image "$(IMAGE_SET_ROOT)/$(if $(filter 1,$(KERNEL_LOCKDEP)),testd-lockdep,testd)/disk.img" \
+	  --cpus 2 \
+	  --build-dir "$(abspath $(BUILD_DIR))" \
+	  --profile "$(PROFILE)" \
+	  --timeout 120

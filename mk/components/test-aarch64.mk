@@ -746,3 +746,18 @@ test-aarch64-pci-msi: $(if $(filter qemu-virt,$(AARCH64_PLATFORM)),$(AARCH64_UEF
 	  --image "$(TEST_AARCH64_PCI_MSI_IMG)" \
 	  --smp 2 --memory 512 --timeout 90 \
 	  --log-dir "$(BUILD_DIR)/logs/aarch64-pci-msi"
+
+.PHONY: test-aarch64-job-control-e2e
+test-aarch64-job-control-e2e:
+	$(call require_aarch64)
+	$(call require_capability,uefi)
+	$(MAKE) --no-print-directory OS01_TESTD=1 image
+	python3 qemutests/job_control_e2e.py \
+	  --arch aarch64 \
+	  --qemu "$(AARCH64_QEMU)" \
+	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
+	  --image "$(IMAGE_SET_ROOT)/$(if $(filter 1,$(KERNEL_LOCKDEP)),testd-lockdep,testd)/disk.img" \
+	  --cpus 2 \
+	  --build-dir "$(abspath $(BUILD_DIR))" \
+	  --profile "$(PROFILE)" \
+	  --timeout 120

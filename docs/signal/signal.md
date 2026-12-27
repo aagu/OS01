@@ -71,7 +71,8 @@ For each pending signal (iterating 1..NSIG-1):
 
 - **SIG_IGN** — clear the pending bit, do nothing.
 - **SIG_DFL (fatal: SIGKILL, SIGSEGV, SIGTERM, etc.)** — call `do_exit()`, never returns.
-- **SIG_DFL (ignore-by-default: SIGCHLD, SIGURG, SIGWINCH, SIGCONT, SIGTSTP, SIGTTIN, SIGTTOU)** — clear the bit, continue.
+- **SIG_DFL (ignore-by-default: SIGCHLD, SIGURG, SIGWINCH, SIGCONT)** — clear the bit, continue (note: `SIGCONT` also resumes a `TASK_STOPPED` thread group and records a `WCONTINUED` event).
+- **SIG_DFL (stop: SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU)** — transition the thread group to `TASK_STOPPED`, notify the parent with `SIGCHLD`, and record a `WUNTRACED` stop event (`SIGTSTP`/`SIGTTIN`/`SIGTTOU` are ignored if the process group is orphaned).
 - **Registered handler** — build a `struct sigframe` on the user stack, rewrite `pt_regs` so iretq enters the handler with RDI=sig, RSP=signal stack, RIP=handler.
 
 Blocked signals are skipped (unless SIGKILL or SIGSTOP). During handler execution, the delivered signal and `sa_mask` are added to `task_t.blocked`.
@@ -88,7 +89,7 @@ POSIX 间隔定时器（`SYS_alarm`=85、`SYS_setitimer`=86、`SYS_getitimer`=87
 
 ### 可中断等待判定与锁序
 
-- **可中断等待判定**：全树只有**一套**分类——`signal_abort_mask()` / `signal_wait_should_abort()`（`kernel/sched/signal.c`）。一条待决信号**能**打断可中断等待，当且仅当：未被 `sigprocmask` 屏蔽（`SIGKILL` / `SIGSTOP` 例外），且不是 `SIG_IGN`，且不是「默认动作即忽略」的信号（`SIGCHLD` / `SIGCONT` / `SIGURG` / `SIGWINCH` / `SIGTSTP` / `SIGTTIN` / `SIGTTOU`），且不是 PID 1 上的 `SIG_DFL` 信号。使用这套判定的等待点：`blocker_wait()`（`nanosleep`、`waitpid`、TTY、HID 等，`kernel/sched/core.c`）、lwIP 阻塞原语（`sys_arch_mbox_fetch` / `sys_arch_sem_wait`，`kernel/net/sys_arch.c`）、以及 `poll` / `select`（`kernel/fs/poll.c` / `kernel/fs/select.c`）。因此**默认忽略信号与 `SIG_IGN` 信号不会打断等待**，只会让等待继续。
+- **可中断等待判定**：全树只有**一套**分类——`signal_abort_mask()` / `signal_wait_should_abort()`（`kernel/sched/signal.c`）。一条待决信号**能**打断可中断等待，当且仅当：未被 `sigprocmask` 屏蔽（`SIGKILL` / `SIGSTOP` 例外），且不是 `SIG_IGN`，且不是「默认动作即忽略」的信号（`SIGCHLD` / `SIGCONT` / `SIGURG` / `SIGWINCH`；`SIGSTOP` / `SIGTSTP` / `SIGTTIN` / `SIGTTOU` 会触发作业控制停滞，其中后三者在孤儿进程组或显式 `SIG_IGN` 时不打断），且不是 PID 1 上的 `SIG_DFL` 信号。使用这套判定的等待点：`blocker_wait()`（`nanosleep`、`waitpid`、TTY、HID 等，`kernel/sched/core.c`）、lwIP 阻塞原语（`sys_arch_mbox_fetch` / `sys_arch_sem_wait`，`kernel/net/sys_arch.c`）、以及 `poll` / `select`（`kernel/fs/poll.c` / `kernel/fs/select.c`）。因此**默认忽略信号与 `SIG_IGN` 信号不会打断等待**，只会让等待继续。
 - **锁序**：`ITIMER_REAL` 队列操作与 `do_timer` 持 `timer_lock`（`spin_lock_irqsave`）；投递 `SIGALRM` 时在 `timer_lock` 内调用 `task_send_signal()`（持 `task_list_lock` / 目标 `owner_rq->rq_lock`）。严禁在持有 `task_list_lock` 或 `rq_lock` 时反向获取 `timer_lock`。`ITIMER_ACCEPTANCE_TRACE=1` 的诊断观察点先在 `timer_lock` 内取快照——`task_cpu_state_snapshot()` 在目标 `rq_lock` 下带**迁移重检**读出属主 CPU 与 `state`（两者必须来自同一 runqueue）——**释放 `timer_lock` 之后**才打印：`log_info` 会取 `log_lock`，不得嵌套在 `timer_lock` 内。
 
 ### SIGWINCH：显式派发到前台进程组
@@ -104,8 +105,7 @@ POSIX 间隔定时器（`SYS_alarm`=85、`SYS_setitimer`=86、`SYS_getitimer`=87
   `qemutests/test_resolution_switcher.py` 的 `pty-watch` 场景断言前台进程确实收到信号，
   并核对了四个 winsize 字段。
 - 尚未覆盖：控制台 TTY 自身的尺寸变化不派发 SIGWINCH（`kernel/tty/tty.c` 的
-  `TIOCGWINSZ` 只返回固定的 25×80）；SIGTSTP / SIGCONT 的完整作业控制（bg/fg/jobs）
-  仍未实现。规划项见 [roadmap.md](../roadmap.md) P5，底账见
+  `TIOCGWINSZ` 只返回固定的 25×80）。POSIX 作业控制（`SIGSTOP`/`SIGTSTP`/`SIGTTIN`/`SIGTTOU`/`SIGCONT`、`VSUSP`、`WUNTRACED`/`WCONTINUED` 与 `/bin/os01-sh` `jobs`/`fg`/`bg`/`&`）已于 2026-12-27 在双架构闭环，验收见 [2026-12-27-job-control-report.md](../superpowers/reports/2026-12-27-job-control-report.md)。其余信号规划项见 [roadmap.md](../roadmap.md) P5，底账见
   [syscall/syscall.md](../syscall/syscall.md#信号语义缺口)。
 
 ### Signal frame layout on user stack
@@ -129,7 +129,7 @@ The trampoline is `sa_restorer` (set by libc's `sigaction()` to `sigreturn_tramp
 | 项 | 现状 | 剩余范围 |
 |----|------|----------|
 | `rt_sigaction` | 兼容层只做转发（`kernel/syscall/compat/proc.c:11-19` → `SYS_signal`）；内核无原生 `SYS_sigaction`。**载体已有**（`sys_native.c` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**三项语义 0/3** | `SA_RESTART`（内核零消费）、`si_value`（字段不存在）、实时信号（`NSIG 32`，`kernel/include/uapi/time.h:87`） |
-| SIGTSTP / SIGCONT 作业控制 | `TASK_STOPPED` 有定义（`kernel/include/sched/task.h:72`）但**内核无任何置位点**；`kernel/tty/tty.c:167-171` 明确「SIGTSTP not implemented: just drop the char.」。**控制终端与前台进程组语义已具备**（`fg_pgrp` / `tcsetpgrp` / `SYS_setpgid` 自动同步） | 只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs |
+| SIGTSTP / SIGCONT 作业控制 | **已闭环（2026-12-27）**：内核实现 `TASK_STOPPED` 进程组停滞/恢复状态机、孤儿进程组 `SIGHUP+SIGCONT`、`waitpid(WUNTRACED\|WCONTINUED)`、TTY/PTY `VSUSP` 与后台 `SIGTTIN`/`SIGTTOU` 拦截、以及 `/bin/os01-sh` 的 `&`/`jobs`/`fg`/`bg`（双架构 QEMU + `KERNEL_LOCKDEP=1` E2E 通过） | — |
 | SIGWINCH 默认动作 | **已显式派发**到前台进程组（`kernel/tty/pty.c` 的 `TIOCSWINSZ` 分支 → `signal_pgrp`），但**未收到时的默认动作仍是忽略**（`SIG_DFL` ignore，见上文 Signal numbers 表） | — |
 
 ## Signal handler return
