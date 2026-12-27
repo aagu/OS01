@@ -445,5 +445,15 @@ test-vc-mbox-fb: $(TEST_BLD)/test_vc_mbox_fb.elf
 	$<
 
 # test_wm_control — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_wm-control = $(HOST_CFLAGS) -DOS01_HOST_TEST $(KERNEL_INC) -I$(TEST_INC)
-LINK_GROUP_wm-control =
+WM_CTL_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TEST_MOCK) \
+    -include $(TEST_MOCK)/wm_control_runtime.h $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
+
+$(TEST_BLD)/wm_control_production.o: $(TESTS_DIR)/kernel/driver/wm_control.c \
+		$(TESTS_DIR)/kernel/include/driver/wm_control.h \
+		$(TESTS_DIR)/kernel/include/uapi/wm_control.h \
+		$(TEST_MOCK)/wm_control_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(WM_CTL_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_wm-control = $(WM_CTL_HOST_CFLAGS)
+LINK_GROUP_wm-control = $(TEST_BLD)/wm_control_production.o
