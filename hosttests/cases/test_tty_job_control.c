@@ -17,6 +17,7 @@
  */
 
 #include "test_framework.h"
+#include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
@@ -376,9 +377,46 @@ TEST_FUNC(test_pty_slave_bg_read_write)
     assert_eq(SIGTTOU, g_sig_nums[0]);
 }
 
+static void jc_eintr_dummy_handler(int sig) { (void)sig; }
+
+TEST_FUNC(test_tty_read_survivable_signal_eintr)
+{
+    reset_mocks();
+    tty_t *tty = tty_alloc(NULL, NULL);
+    assert_true(tty != NULL);
+    g_active_tty = tty;
+
+    /* Empty tty + pending survivable signal (handled SIGCHLD): a
+     * blocked-capable tty_read must report -EINTR, never 0 — 0 is EOF
+     * and readline-style callers treat it as hangup and exit. */
+    test_task.pid = 20;
+    test_task.pgrp = 20;
+    test_task.session = 10;
+    test_task.ctty_type = CTTY_NONE;
+    test_task.ctty = NULL;
+    test_task.blocked = 0;
+    test_task.sighand[SIGCHLD].sa_handler = jc_eintr_dummy_handler;
+    __atomic_store_n(&test_task.signal, (uint64_t)1 << SIGCHLD,
+                     __ATOMIC_RELAXED);
+
+    char buf[4];
+    int rc1 = tty_read(tty, buf, sizeof(buf), false);
+    assert_eq(-EINTR, rc1);
+
+    /* Nonblocking reads still report emptiness, not signal
+     * interference, when nothing is pending. */
+    __atomic_store_n(&test_task.signal, 0, __ATOMIC_RELAXED);
+    test_task.sighand[SIGCHLD].sa_handler = SIG_DFL;
+    int rc2 = tty_read(tty, buf, sizeof(buf), true);
+    assert_eq(0, rc2);
+
+    free(tty);
+}
+
 HOST_CASE(tty_job_control, test_phys_tty_vsusp_isig, NULL, test_phys_tty_vsusp_isig, NULL);
 HOST_CASE(tty_job_control, test_pty_master_write_isig_and_raw, NULL, test_pty_master_write_isig_and_raw, NULL);
 HOST_CASE(tty_job_control, test_tty_check_bg_access_sigttin_sigttou, NULL, test_tty_check_bg_access_sigttin_sigttou, NULL);
 HOST_CASE(tty_job_control, test_pty_slave_bg_read_write, NULL, test_pty_slave_bg_read_write, NULL);
+HOST_CASE(tty_job_control, test_tty_read_survivable_signal_eintr, NULL, test_tty_read_survivable_signal_eintr, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

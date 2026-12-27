@@ -1081,16 +1081,62 @@ int __attribute__((weak)) tty_check_bg_access(int ctty_type, void *ctty_ptr,
 static int64_t pty_slave_file_read(file_t *f, void *buf, uint64_t size)
 {
     if (!f->pty || !f->pty->master_to_slave) return -1;
-    pid_t fg;
-    {
-        uint64_t fl = spin_lock_irqsave(&f->pty->state_lock);
-        fg = f->pty->pgrp;
-        spin_unlock_irqrestore(&f->pty->state_lock, fl);
+    bool nonblock = (f->flags & O_NONBLOCK) != 0;
+    pipe_t *p = f->pty->master_to_slave;
+
+    /* Loop like tty_read: re-run the background check on every block
+     * boundary, so a reader that was foreground when it blocked but was
+     * moved to the background by tcsetpgrp cannot silently consume
+     * data that arrives afterwards (POSIX SIGTTIN, Linux n_tty_read
+     * re-checks per chunk too). */
+    for (;;) {
+        pid_t fg;
+        {
+            uint64_t fl = spin_lock_irqsave(&f->pty->state_lock);
+            fg = f->pty->pgrp;
+            spin_unlock_irqrestore(&f->pty->state_lock, fl);
+        }
+        int bgrc = tty_check_bg_access(CTTY_PTY, f->pty, fg, SIGTTIN);
+        if (bgrc < 0)
+            return bgrc;
+
+        /* One nonblocking drain attempt; every outcome except
+         * "empty, more coming" is final. */
+        int64_t n = pipe_read_flags(p, buf, size, 1);
+        if (n != -EAGAIN)
+            return n;
+        if (nonblock)
+            return -EAGAIN;
+
+        /* Block on the pipe wait queue (same lock order and wakeup
+         * protocol as pipe_read_flags: p->lock -> wq->lock). */
+        {
+            uint64_t flags = spin_lock_irqsave(&p->lock);
+            if (!pipe_empty(p) || p->writers == 0) {
+                spin_unlock_irqrestore(&p->lock, flags);
+                continue;      /* data or EOF landed: re-drain */
+            }
+            wait_queue_t *wq = &p->read_wait;
+            uint64_t wq_flags = spin_lock_irqsave(&wq->lock);
+            list_add_to_before(&wq->head, &current->io_wait_node);
+            current->state = TASK_INTERRUPTIBLE;
+            spin_unlock_irqrestore(&wq->lock, wq_flags);
+            spin_unlock_irqrestore(&p->lock, flags);
+
+            schedule();
+            arch_local_irq_enable();
+            {
+                uint64_t dq_flags = spin_lock_irqsave(&wq->lock);
+                if (!list_is_empty(&current->io_wait_node))
+                    list_del_init(&current->io_wait_node);
+                spin_unlock_irqrestore(&wq->lock, dq_flags);
+            }
+            current->state = TASK_RUNNING;
+        }
+
+        if (signal_wait_should_abort(current))
+            return -EINTR;
     }
-    int bgrc = tty_check_bg_access(CTTY_PTY, f->pty, fg, SIGTTIN);
-    if (bgrc < 0)
-        return bgrc;
-    return pipe_read_flags(f->pty->master_to_slave, buf, size, (f->flags & O_NONBLOCK) != 0);
 }
 
 #if OS01_HAS_NET

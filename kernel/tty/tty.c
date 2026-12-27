@@ -343,8 +343,10 @@ int tty_read(tty_t *tty, char *buf, int size, bool nonblock)
             return 0;
 
         // ── Signal check before blocking sleep ───────────────
+        // Interrupted read reports -EINTR (never 0: 0 means EOF and
+        // would be mistaken for hangup by readline-style callers).
         if (signal_wait_should_abort(current))
-            return 0;
+            return -EINTR;
 
         // ── Phase 2 (block path): blocking sleep on wait queue ──
         {
@@ -372,7 +374,7 @@ int tty_read(tty_t *tty, char *buf, int size, bool nonblock)
             if (!list_is_empty(&current->io_wait_node))
                 list_del_init(&current->io_wait_node);
             spin_unlock_irqrestore(&tty->read_wait_lock, wq_flags);
-            return 0;
+            return -EINTR;
         }
 
         {
@@ -509,7 +511,8 @@ int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
         return 0;
     }
     case TCSETS:
-    case TCSETSW: {
+    case TCSETSW:
+    case TCSETSF: {
         // Read direction: user termios → kernel termios.
         tty_t *tty = tty_from_node(node);
         if (!tty) return -ENODEV;
@@ -520,6 +523,17 @@ int tty_phys_ioctl(struct vfs_node *node, int cmd, void *arg)
         struct termios kterm;
         if (copy_from_user_ft(&kterm, arg, sizeof(kterm)) < 0)
             return -EFAULT;
+        /* POSIX §11.1.4: tcsetattr is a parameter-setting call — a
+         * background process group member gets SIGTTOU (TOSTOP does
+         * not apply), same as tcsetpgrp. */
+        {
+            uint64_t ff = spin_lock_irqsave(&tty->fg_pgrp_lock);
+            pid_t cur_fg = tty->fg_pgrp;
+            spin_unlock_irqrestore(&tty->fg_pgrp_lock, ff);
+            int bgrc = tty_check_bg_access(CTTY_PHYS, tty, cur_fg, SIGTTOU);
+            if (bgrc < 0)
+                return bgrc;
+        }
         tty->term = kterm;
         if (tty->ops && tty->ops->set_termios)
             (void)tty->ops->set_termios(tty, &tty->term);

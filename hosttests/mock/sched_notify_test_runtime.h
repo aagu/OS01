@@ -379,6 +379,7 @@ static inline void arch_cpu_halt(void)
 /* ── Production interfaces under test ─────────────────────────── */
 void schedule(void);
 int blocker_wait(blocker_check_t check, int type, bool signal_can_wake);
+bool sched_pgrp_is_orphaned_locked(pid_t pgrp, pid_t session);
 void blocker_wake(task_t *task);
 void task_wake(task_t *t);
 bool task_finish_switch(task_t *prev);

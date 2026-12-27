@@ -792,8 +792,12 @@ TEST_FUNC(test_termios_set_commits_inside_state_lock)
         g_observe_termios = false;
         assert_eq(0, rc);
         assert_true(termios_equal(&pty.term, &g_term_after));
-        assert_eq(1, g_state_acquires);
-        assert_eq(1, g_state_releases);
+        /* Two acquisitions: the SIGTTOU background snapshot (released
+         * before any signal may post, matching the TIOCSPGRP shape)
+         * plus the commit itself.  The commit lands in the final
+         * hold, so the last release observes the after-state. */
+        assert_eq(2, g_state_acquires);
+        assert_eq(2, g_state_releases);
         assert_true(g_term_at_acquire_ok);
         assert_true(g_term_at_release_ok);
         assert_eq(0, g_copy_while_locked);

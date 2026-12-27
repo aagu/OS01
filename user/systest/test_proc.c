@@ -1,5 +1,6 @@
 #include "systest.h"
 #include <sys/ioctl.h>
+#include <sys/thread.h>
 #include <pthread.h>
 
 static volatile int h11_sig_called;
@@ -2613,6 +2614,25 @@ static void *mt_job_worker(void *arg)
     return NULL;
 }
 
+/* Blocks on a never-written pipe BEFORE any stop signal exists, so the
+ * only way it can join the later group stop is the group-stop wake
+ * hook (it never carries a pending stop-signal bit). */
+static int g_late_read_fd = -1;
+
+static void *mt_late_blocker_worker(void *arg)
+{
+    volatile int *ready = (volatile int *)arg;
+    __atomic_store_n(ready, 1, __ATOMIC_RELEASE);
+    char b = 0;
+    for (;;) {
+        ssize_t r = read(g_late_read_fd, &b, 1);
+        if (r >= 0) break;          /* unexpected data; bail out */
+        if (errno == EINTR) continue; /* spurious wake: re-block */
+        nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 20000000L }, NULL);
+    }
+    return NULL;
+}
+
 static void test_job_mt_stop_cont(void)
 {
     int pfd[2];
@@ -2661,6 +2681,57 @@ static void test_job_mt_stop_cont(void)
     st = 0;
     CHECK3(waitpid(pid, &st, 0) == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL,
            "job_mt_stop_cont", "stopped MT child reaped after SIGKILL");
+
+    /* Late-blocker phase: one thread parks on a never-written pipe, the
+     * main thread raises SIGSTOP on ITSELF ONLY (tgkill).  The main
+     * thread dequeues the stop and initiates the group stop; the worker
+     * has no pending stop bit, so it can only join through the
+     * group-stop wake hook.  Without that hook, stopped_threads never
+     * reaches live_threads and this WUNTRACED wait hangs forever. */
+    int lfd[2];
+    CHECK3(pipe(lfd) == 0, "job_mt_stop_cont", "pipe late");
+    int pid2 = fork();
+    CHECK3(pid2 >= 0, "job_mt_stop_cont", "fork late child");
+    if (pid2 == 0) {
+        close(lfd[0]);
+        g_late_read_fd = lfd[0];
+        static volatile int late_ready = 0;
+        pthread_t th;
+        if (pthread_create(&th, NULL, mt_late_blocker_worker,
+                           (void *)&late_ready) != 0)
+            _exit(2);
+        while (!__atomic_load_n(&late_ready, __ATOMIC_ACQUIRE)) {
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 5000000L };
+            nanosleep(&ts, NULL);
+        }
+        char ok = 'L';
+        (void)write(lfd[1], &ok, 1);
+        close(lfd[1]);
+        /* Let the worker settle into its blocking read, then stop only
+         * the main thread so the group stop starts with the worker
+         * signal-less and blocked. */
+        nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 200000000L }, NULL);
+        pid_t main_tid = gettid();
+        if (tgkill(getpid(), main_tid, SIGSTOP) != 0) _exit(5);
+        for (;;) {
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
+            nanosleep(&ts, NULL);
+        }
+    }
+    close(lfd[1]);
+    char lb = 0;
+    CHECK3(read(lfd[0], &lb, 1) == 1 && lb == 'L',
+           "job_mt_stop_cont", "late worker ready");
+    close(lfd[0]);
+
+    CHECK3(kill(pid2, SIGSTOP) == 0, "job_mt_stop_cont", "SIGSTOP late child");
+    int st2 = 0;
+    CHECK3(waitpid(pid2, &st2, WUNTRACED) == pid2 && WIFSTOPPED(st2),
+           "job_mt_stop_cont", "late blocker joined group stop (WUNTRACED)");
+    CHECK3(kill(pid2, SIGKILL) == 0, "job_mt_stop_cont", "SIGKILL late child");
+    st2 = 0;
+    CHECK3(waitpid(pid2, &st2, 0) == pid2 && WIFSIGNALED(st2),
+           "job_mt_stop_cont", "late child reaped after SIGKILL");
 }
 
 static void test_job_orphan_pgrp(void)
@@ -2714,6 +2785,65 @@ static void test_job_orphan_pgrp(void)
         nanosleep(&ts, NULL);
     }
     CHECK3(gone == 1, "job_orphan_pgrp", "orphaned stopped grandchild received SIGHUP+SIGCONT and exited");
+
+    /* POSIX 2.4.3: a RUNNING member of an orphaned pgrp must not stop
+     * for SIGTSTP — the signal is discarded.  Orphan a running grandchild
+     * (its pgrp is its own, mid-parent exits), post SIGTSTP, and verify
+     * it stays runnable instead of freezing in T forever. */
+    int cmd_fd[2];
+    CHECK3(pipe(cmd_fd) == 0, "job_orphan_pgrp", "pipe cmd");
+    int mid2 = fork();
+    CHECK3(mid2 >= 0, "job_orphan_pgrp", "fork mid2");
+    if (mid2 == 0) {
+        /* mid2: session leader; reports gc2's pid via the pipe and exits,
+         * orphaning gc2 while it is still running. */
+        close(cmd_fd[0]);
+        setsid();
+        int gc2 = fork();
+        if (gc2 == 0) {
+            /* gc2: own pgrp; waits for the 'Q' command byte. */
+            close(cmd_fd[1]);
+            setpgid(0, 0);
+            char q = 0;
+            while (read(cmd_fd[0], &q, 1) != 1) {
+                if (errno != EINTR) _exit(3);
+            }
+            _exit(q == 'Q' ? 0 : 4);
+        }
+        setpgid(gc2, gc2);
+        (void)write(cmd_fd[1], &gc2, sizeof(gc2));
+        _exit(0);
+    }
+    /* Parent: read pid, keep cmd_fd[1] to command gc2 later. */
+    int gc2_pid = 0;
+    CHECK3(read(cmd_fd[0], &gc2_pid, sizeof(gc2_pid)) == (ssize_t)sizeof(gc2_pid) && gc2_pid > 0,
+           "job_orphan_pgrp", "received gc2 pid");
+    close(cmd_fd[0]);
+
+    st = 0;
+    CHECK3(waitpid(mid2, &st, 0) == mid2 && WIFEXITED(st), "job_orphan_pgrp", "mid2 exited (gc2 now orphan)");
+
+    /* Give the kernel a beat to finish reparent/orphan bookkeeping. */
+    nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 100000000L }, NULL);
+    CHECK3(kill(gc2_pid, SIGTSTP) == 0, "job_orphan_pgrp", "SIGTSTP to orphan");
+
+    int not_stopped = 0;
+    for (int i = 0; i < 25; i++) {
+        char pstate = read_proc_stat_state(gc2_pid);
+        if (pstate != 'T' && pstate != '?') { not_stopped = 1; break; }
+        nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 20000000L }, NULL);
+    }
+    CHECK3(not_stopped == 1, "job_orphan_pgrp", "orphaned running member ignores SIGTSTP (discarded)");
+
+    CHECK3(write(cmd_fd[1], "Q", 1) == 1, "job_orphan_pgrp", "write Q to gc2");
+    close(cmd_fd[1]);
+    gone = 0;
+    for (int i = 0; i < 50; i++) {
+        if (kill(gc2_pid, 0) < 0 && errno == ESRCH) { gone = 1; break; }
+        nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 20000000L }, NULL);
+    }
+    if (!gone) kill(gc2_pid, SIGKILL);
+    CHECK3(gone == 1, "job_orphan_pgrp", "orphaned member exited on command after discard");
 }
 
 
@@ -2911,6 +3041,41 @@ static void test_tty_bg_sigttin_sigttou(void)
         if (waitpid(c4, &st, 0) != c4 || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
             _exit(35);
 
+        /* 5. Background child calling tcsetattr with default SIGTTOU ->
+         *    stopped (parameter-setting call; TOSTOP not required) */
+        pid_t c5 = fork();
+        if (c5 < 0) _exit(36);
+        if (c5 == 0) {
+            if (setpgid(0, 0) != 0) _exit(37);
+            struct termios t2;
+            if (tcgetattr(slave, &t2) != 0) _exit(38);
+            (void)tcsetattr(slave, TCSANOW, &t2);
+            _exit(0);
+        }
+        st = 0;
+        if (waitpid(c5, &st, WUNTRACED) != c5 || !WIFSTOPPED(st) || WSTOPSIG(st) != SIGTTOU) {
+            kill(c5, SIGKILL);
+            waitpid(c5, NULL, 0);
+            _exit(39);
+        }
+        kill(c5, SIGKILL);
+        waitpid(c5, NULL, 0);
+
+        /* 6. Background child with SIGTTOU ignored can tcsetattr */
+        pid_t c6 = fork();
+        if (c6 < 0) _exit(40);
+        if (c6 == 0) {
+            if (setpgid(0, 0) != 0) _exit(41);
+            signal(SIGTTOU, SIG_IGN);
+            struct termios t3;
+            if (tcgetattr(slave, &t3) != 0) _exit(42);
+            if (tcsetattr(slave, TCSANOW, &t3) != 0) _exit(43);
+            _exit(0);
+        }
+        st = 0;
+        if (waitpid(c6, &st, 0) != c6 || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
+            _exit(44);
+
         close(slave);
         _exit(0);
     }
@@ -2920,7 +3085,8 @@ static void test_tty_bg_sigttin_sigttou(void)
     close(master);
     CHECK3(wr == leader && WIFEXITED(st) && WEXITSTATUS(st) == 0,
            "tty_bg_sigttin_sigttou",
-           "bg read SIGTTIN, blocked SIGTTIN->EIO, TOSTOP write SIGTTOU, ignored SIGTTOU tcsetpgrp");
+           "bg read SIGTTIN, blocked SIGTTIN->EIO, TOSTOP write SIGTTOU, "
+           "ignored SIGTTOU tcsetpgrp, bg tcsetattr SIGTTOU, ignored SIGTTOU tcsetattr");
 }
 
 /* Declarative .systest_cases registrations (auto-discovered at link time). */

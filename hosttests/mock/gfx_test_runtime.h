@@ -110,7 +110,42 @@ static inline void arch_local_irq_enable(void) {}
 static inline uint64_t arch_cycle_counter(void) { return 0; }
 #define KERNEL_SCHED_SIGNAL_H
 static inline bool signal_pending_fatal(void) { return false; }
-static inline bool signal_wait_should_abort(const task_t *owner) { (void)owner; return false; }
+/* Faithful mirror of kernel/sched/signal.c signal_wait_should_abort():
+ * a pending signal aborts an interruptible wait iff it is not blocked
+ * (SIGKILL/SIGSTOP excepted), not SIG_IGN, not default-ignored, and
+ * not a SIG_DFL signal on PID 1.  The tty units do not link signal.c,
+ * so the predicate is mirrored here — keep in sync with the kernel. */
+static inline bool signal_wait_should_abort(const task_t *owner)
+{
+    if (!owner)
+        return false;
+    uint64_t pending = (uint64_t)__atomic_load_n(&owner->signal,
+                                                 __ATOMIC_ACQUIRE);
+    if (!pending)
+        return false;
+    for (int sig = 1; sig < 32; sig++) {
+        /* pending uses bit N for signal N (see task.h comment); only
+         * `blocked` is 1-based. */
+        if (!((pending >> sig) & 1))
+            continue;
+        if (sig != SIGKILL && sig != SIGSTOP &&
+            (owner->blocked & (1ULL << (sig - 1))))
+            continue;
+        void (*handler)(int) = owner->sighand[sig].sa_handler;
+        if (handler == SIG_IGN && sig != SIGKILL && sig != SIGSTOP)
+            continue;
+        if (handler == SIG_DFL) {
+            bool default_ignored = (sig == SIGCHLD || sig == SIGURG ||
+                                    sig == SIGWINCH || sig == SIGCONT);
+            if (default_ignored)
+                continue;
+            if (owner->pid == 1)
+                continue;
+        }
+        return true;
+    }
+    return false;
+}
 static inline int arch_do_signal_delivery(void *regs)
 {
     (void)regs;
