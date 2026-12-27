@@ -2818,39 +2818,59 @@ static void test_job_orphan_pgrp(void)
         }
         close(cmd_fd[0]);
         setpgid(gc2, gc2);
-        (void)write(cmd_fd[1], &gc2, sizeof(gc2));
+        ssize_t wr;
+        do {
+            errno = 0;
+            wr = write(cmd_fd[1], &gc2, sizeof(gc2));
+        } while (wr < 0 && errno == EINTR);
         _exit(0);
     }
-    /* Parent: read pid, keep cmd_fd[1] to command gc2 later. */
+    /* Parent: read pid, keep cmd_fd[1] to command gc2 later.  The read
+     * is EINTR-retried (blocking reads may legally be interrupted) and
+     * a failed read must NOT fall through: kill(0, sig) would signal
+     * our whole process group and truncate the suite. */
     int gc2_pid = 0;
-    CHECK3(read(cmd_fd[0], &gc2_pid, sizeof(gc2_pid)) == (ssize_t)sizeof(gc2_pid) && gc2_pid > 0,
-           "job_orphan_pgrp", "received gc2 pid");
+    ssize_t gr;
+    do {
+        errno = 0;
+        gr = read(cmd_fd[0], &gc2_pid, sizeof(gc2_pid));
+    } while (gr < 0 && errno == EINTR);
     close(cmd_fd[0]);
+    CHECK3(gr == (ssize_t)sizeof(gc2_pid) && gc2_pid > 0,
+           "job_orphan_pgrp", "received gc2 pid");
 
     st = 0;
     CHECK3(waitpid(mid2, &st, 0) == mid2 && WIFEXITED(st), "job_orphan_pgrp", "mid2 exited (gc2 now orphan)");
 
-    /* Give the kernel a beat to finish reparent/orphan bookkeeping. */
-    nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 100000000L }, NULL);
-    CHECK3(kill(gc2_pid, SIGTSTP) == 0, "job_orphan_pgrp", "SIGTSTP to orphan");
+    if (gc2_pid > 0) {
+        /* Give the kernel a beat to finish reparent/orphan bookkeeping. */
+        nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 100000000L }, NULL);
+        CHECK3(kill(gc2_pid, SIGTSTP) == 0, "job_orphan_pgrp", "SIGTSTP to orphan");
 
-    int not_stopped = 0;
-    for (int i = 0; i < 25; i++) {
-        char pstate = read_proc_stat_state(gc2_pid);
-        if (pstate != 'T' && pstate != '?') { not_stopped = 1; break; }
-        nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 20000000L }, NULL);
+        int not_stopped = 0;
+        for (int i = 0; i < 25; i++) {
+            char pstate = read_proc_stat_state(gc2_pid);
+            if (pstate != 'T' && pstate != '?') { not_stopped = 1; break; }
+            nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 20000000L }, NULL);
+        }
+        CHECK3(not_stopped == 1, "job_orphan_pgrp", "orphaned running member ignores SIGTSTP (discarded)");
+
+        ssize_t qwr;
+        do {
+            errno = 0;
+            qwr = write(cmd_fd[1], "Q", 1);
+        } while (qwr < 0 && errno == EINTR);
+        CHECK3(qwr == 1, "job_orphan_pgrp", "write Q to gc2");
     }
-    CHECK3(not_stopped == 1, "job_orphan_pgrp", "orphaned running member ignores SIGTSTP (discarded)");
-
-    CHECK3(write(cmd_fd[1], "Q", 1) == 1, "job_orphan_pgrp", "write Q to gc2");
     close(cmd_fd[1]);
     gone = 0;
-    for (int i = 0; i < 50; i++) {
+    for (int i = 0; i < 50 && gc2_pid > 0; i++) {
         if (kill(gc2_pid, 0) < 0 && errno == ESRCH) { gone = 1; break; }
         nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 20000000L }, NULL);
     }
-    if (!gone) kill(gc2_pid, SIGKILL);
-    CHECK3(gone == 1, "job_orphan_pgrp", "orphaned member exited on command after discard");
+    if (gc2_pid > 0 && !gone) kill(gc2_pid, SIGKILL);
+    if (gc2_pid > 0)
+        CHECK3(gone == 1, "job_orphan_pgrp", "orphaned member exited on command after discard");
 }
 
 
@@ -2964,11 +2984,18 @@ static void test_pty_isig_vsusp(void)
 
     /* Child reports the stop ('S'), then CONTs and relays 'N' (ISIG off) */
     char tag = 0;
-    ssize_t tr = read(master, &tag, 1);
+    ssize_t tr;
+    do {
+        errno = 0;
+        tr = read(master, &tag, 1);
+    } while (tr < 0 && errno == EINTR);
     CHECK3(tr == 1 && tag == 'S', "pty_isig_vsusp",
            "PTY master ^Z stopped foreground grandchild with SIGTSTP");
 
-    tr = read(master, &tag, 1);
+    do {
+        errno = 0;
+        tr = read(master, &tag, 1);
+    } while (tr < 0 && errno == EINTR);
     CHECK3(tr == 1 && tag == 'N', "pty_isig_vsusp",
            "grandchild resumed and disabled ISIG");
 
