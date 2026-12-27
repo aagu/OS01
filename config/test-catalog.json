@@ -9407,7 +9407,8 @@
         "windowed_lifecycle_render_backpressure_resize_input_close",
         "windowed_server_disconnect_returns_closed",
         "windowed_multi_platform_lifecycle",
-        "windowed_create_confirm_and_errors"
+        "windowed_create_confirm_and_errors",
+        "windowed_gui6c_auto_dismiss_and_input_rect"
       ],
       "source": "hosttests/cases/test_gui_windowed.c",
       "subject": "hosttests/cases/test_gui_windowed.c",
@@ -13457,7 +13458,8 @@
       "framework": "none",
       "subcases": [
         "test_privileged_fd_injection_and_anti_escalation",
-        "test_shell_actions_config_hotkeys_and_snapshots"
+        "test_shell_actions_config_hotkeys_and_snapshots",
+        "test_libwm_client_e2e_shell_and_input_rect"
       ],
       "source": "hosttests/cases/test_wm_shell_protocol.c",
       "subject": "wm-suite",

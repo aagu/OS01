@@ -49,7 +49,7 @@
 
 ## GUI-6：Craton Desktop Environment
 
-> 总纲：[`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md) · GUI-6A：[`spec`](superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [`plan`](superpowers/plans/2026-12-26-gui-6a-material3.md) · 原型：[`gui6/craton/index.html`](gui6/craton/index.html)。
+> 总纲：[`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md) · GUI-6A：[`spec`](superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [`plan`](superpowers/plans/2026-12-26-gui-6a-material3.md) · GUI-6C：[`spec`](superpowers/specs/2026-12-27-gui-6c-shell-protocol-design.md) / [`plan`](superpowers/plans/2026-12-27-gui-6c-shell-protocol.md) · 原型：[`gui6/craton/index.html`](gui6/craton/index.html)。
 > 目标：以 Shell 03（Material Design 3 + Fluent 8 dp 窗口圆角、零高斯模糊纯色层级、RPi 5 7" `1280×720 @ 150%` 及 Desktop / Compact / Mobile 三形态）为基线，重建 `libgfx` 视觉底座、`libgui` 组件体系、`user/wm` 窗口管理、`user/desktop` 三形态 Shell 与独立进程系统应用。另见 [高保真原型参考](gui6/craton/index.html)。
 
 ### 里程碑（M1–M4）
@@ -57,7 +57,7 @@
 | 里程碑 | 子专题 | 当前状态 / 剩余范围 |
 |--------|--------|---------------------|
 | **M1 视觉底座 + 窗口管理升级** | `GUI-6A` Material 3 视觉基础设施 + `/bin/gui_gallery`；`GUI-6B` WM 状态机、三形态布局、SSD 重构、全局快捷键 | **GUI-6A**：Spec/Plan 已批准，5 Phase 待实施（见下表）；**GUI-6B**：待 Spec/实施 |
-| **M2 协议闭环 + 三形态 Shell** | `GUI-6C` Shell 管理协议与特权 fd 注入 + Layer V2 `input_rect`/Overlay 外部点击 dismiss；`GUI-6D` 三形态 Desktop Shell + 统一 Launcher/Overview/Control Center | 待 Spec/实施（依赖 GUI-6B） |
+| **M2 协议闭环 + 三形态 Shell** | `GUI-6C` Shell 管理协议与特权 fd 注入 + Layer V2 `input_rect`/Overlay 外部点击 dismiss；`GUI-6D` 三形态 Desktop Shell + 统一 Launcher/Overview/Control Center | **GUI-6C**：Phase 1–5 已实施并通过双架构构建、IDL/PIE/libc 静态门禁与全量 WM/GUI 宿主回归；**GUI-6D**：待 Spec/实施 |
 | **M3 核心系统应用产品化** | `GUI-6E` Terminal & Monitor 多实例与 M3 主题化；`GUI-6F` 独立进程版 Files 与 Packages | 待 Spec/实施（依赖 GUI-6C/D） |
 | **M4 系统设置 + 端到端验收** | `GUI-6G` Settings + 系统服务桥接 + `/bin/setscale` 联动；`GUI-6H` 双架构 QEMU + RPi 5 7" 回归与性能验收 | 待 Spec/实施 |
 

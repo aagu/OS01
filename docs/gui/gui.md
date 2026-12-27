@@ -645,7 +645,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 
 ### 5. 声明式 `.ipc` IDL（`libwm/proto/wm.ipc`）
 
-- `wm_proto` v1/v2 全部 28 条消息（16 条客户端请求 + 12 条服务端事件）以 `libwm/proto/wm.ipc` 为单一事实源（SSOT），由协议无关编译器 `scripts/gen_ipc.py`（仅依赖 Python 3 标准库）生成并提交入仓：
+- `wm_proto` v1/v2 全部 35 条消息（20 条客户端请求 + 15 条服务端事件）以 `libwm/proto/wm.ipc` 为单一事实源（SSOT），由协议无关编译器 `scripts/gen_ipc.py`（仅依赖 Python 3 标准库）生成并提交入仓：
   - 头文件拆分：`libwm/include/wm/wm_proto_{wire,client,server}_gen.h`（`wm_proto.h` 保持对外兼容入口）。
   - 实现与库隔离：`libwm/src/wm_proto_{common,client}_gen.c` 编入 `libwm.a`/`libwm.so`；`libwm/server/wm_proto_server_gen.c` 编入独立静态库 `libwm_server.a`，确保客户端库零服务端分发符号。
 - 三个消费端（`libwm`、`user/wm`、`tools/wm-viewer`）均已迁移至生成的 `wm_proto_dispatch_req()` / `wm_proto_dispatch_evt()` 回调表分发，统一错误码策略（未知 opcode、握手阶段、传输/版本/能力门禁、ancillary fd 违规、`object_id` 作用域错误返回 `WM_ERR_PROTOCOL`；已知消息长度/字段/保留位/NUL 终止/越界返回 `WM_ERR_INVALID_ARG`）。
@@ -654,4 +654,28 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make check-wm-proto
   make PROFILE=x86_64-clang test-wm-proto-idl
   make PROFILE=aarch64-clang test-wm-proto-idl
+  ```
+
+## GUI-6C：Shell 管理协议、特权 FD 注入与 Layer V2 交互增强（2026-12-27）
+
+- **能力与协议消息（`libwm/proto/wm.ipc`）**：
+  - 新增能力位 `WM_CAP_SHELL_MGMT = 1u << 6` 与表面标志 `WM_SURFACE_FLAG_AUTO_DISMISS = 1u << 3`（仅限 `WM_LAYER_OVERLAY` 在 `0x0011` 中使用；`0x0010` 保持零标志严格校验）。
+  - 新增 4 条客户端请求：`WM_REQ_SET_INPUT_RECT (0x0012)`、`WM_REQ_SHELL_LIST_WINDOWS (0x0013)`、`WM_REQ_SHELL_WINDOW_ACTION (0x0014)`（11 种单窗与全局动作）、`WM_REQ_SHELL_SET_CONFIG (0x0015)`（原子预校验后应用缩放/主题种子/深色模式/焦点环）。
+  - 新增 3 条服务端事件：`WM_EVT_SHELL_WINDOW_LIST (0x010C)`（头 20B + 至多 `WM_SHELL_MAX_WINDOWS = 32` 条 100B `wm_shell_window_info` 尾载荷，按 MRU Z-order 排序）、`WM_EVT_SHELL_HOTKEY (0x010D)`（转发 `Super+Space` / `Super+Tab`）、`WM_EVT_DISMISS (0x010E)`（`WM_DISMISS_OUTSIDE_CLICK = 1`）。
+  - `scripts/gen_ipc.py` 扩展支持尾载荷结构体数组的受约束字段（`enum`/`cstr`/`mask`/`zero`）逐元素编解码校验。
+- **特权 Shell FD 注入与防提权（`user/wm`）**：
+  - `wm_server_attach_privileged_fd()` 提供单槽位（重复注入返回 `EBUSY`）特权通道；仅该槽位可协商 `WM_CAP_SHELL_MGMT`，普通 `AF_UNIX` `accept()` 与 TCP 连接请求该能力位一律被静默剥离，发送任意 `WM_REQ_SHELL_*` 返回 `WM_ERR_PROTOCOL`。
+  - `user/wm` 新增互斥 CLI 参数 `--shell-fd <N>`（外部注入已连接 `socketpair`）与 `--shell <path>`（WM 内部创建 `socketpair`、以 `WM_SHELL_FD` + `WM_SOCKET` `fork`/`execv` 派生子进程，通过 `EVFILT_SIGNAL` `SIGCHLD` 非阻塞回收，退出时限时 `SIGTERM` 后 `SIGKILL`）。
+  - `user/wm --probe` 向后兼容追加 `shell_connected`、`shell_pid`、`shell_list_gen` 并纳入 FNV-1a 状态哈希。
+- **Layer V2 `input_rect` 与 Overlay 外部点击 `AUTO_DISMISS`**：
+  - `WM_REQ_SET_INPUT_RECT` 支持局部点击命中与 `0×0` 完全点击穿透（`BACKGROUND` 与带 SSD 装饰的 `NORMAL` 窗口拒绝），动态更新时即时同步 `ENTER`/`LEAVE`，窗口缩放自动夹取 `input_rect`。
+  - 带 `WM_SURFACE_FLAG_AUTO_DISMISS` 的 `OVERLAY` 在无 pointer grab 时收到表面外部按键按下，立即向其发送 `WM_EVT_DISMISS(WM_DISMISS_OUTSIDE_CLICK)` 并通过 `suppressed_buttons` 成对吞掉按下与配对释放事件，防止向底层面板泄漏孤儿 release。
+- **`libwm` 与 `libgui` 客户端接口**：
+  - `libwm/include/wm/wm.h` 新增 `wm_connect_fd()`、`wm_surface_set_input_rect()`、`wm_shell_list_windows()`、`wm_shell_window_action()`、`wm_shell_set_config()`，并在 `wm_callbacks_t` 尾部追加 `on_dismiss`、`on_shell_window_list`、`on_shell_hotkey`。
+  - `libgui/include/gui/gui_platform.h` 在 `gui_window_role_t` 尾部追加 `bool auto_dismiss;`（非 Overlay 返回 `EINVAL`），并新增 `gui_platform_set_input_rect()` 与 `gui_platform_set_dismiss_callback()`。
+- **验证入口**：
+  ```bash
+  make check-wm-proto
+  python3 -m unittest discover -s tools/tests -p test_gen_ipc.py
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_wm_suite test_wm_layer_v2_input test_wm_shell_protocol test_wm_tcp test_wm_hotkeys test_gui_windowed" test-host-case
   ```
