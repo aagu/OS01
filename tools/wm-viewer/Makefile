@@ -16,7 +16,8 @@ WM_VIEWER_LZ4_STAGE ?= $(OS01_ROOT)/build/$(PROFILE)/pkg/packages/lz4/lz4-host
 
 CFLAGS_BASE := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE \
                -I$(OS01_ROOT)/libwm/include -I$(OS01_ROOT)/libgfx -I$(CURDIR) \
-               -I$(WM_VIEWER_LZ4_STAGE)/usr/include
+               -I$(WM_VIEWER_LZ4_STAGE)/usr/include \
+               -DOS01_HOST_FONT_DIR=\"$(OS01_ROOT)/assets/fonts\"
 
 ifeq ($(WM_VIEWER_HEADLESS),1)
     HAS_SDL2 := 0
@@ -47,6 +48,8 @@ OBJS := \
     $(OBJ_DIR)/gfx_tokens.o \
     $(OBJ_DIR)/gfx_m3_primitives.o \
     $(OBJ_DIR)/gfx_icon.o \
+    $(OBJ_DIR)/gfx_font.o \
+    $(OBJ_DIR)/gfx_ttf_stb.o \
     $(OBJ_DIR)/gfx_cjk_font.o \
     $(OBJ_DIR)/wm_viewer_core.o \
     $(OBJ_DIR)/wm_viewer_chrome.o \
@@ -94,7 +97,7 @@ $(OBJ_DIR)/wm_viewer_main.o: wm_viewer_main.c wm_viewer_core.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
 
 $(TARGET): $(OBJS)
-	$(CC) -o $@ $^ $(MODE_LIBS)
+	$(CC) -o $@ $^ $(MODE_LIBS) -lm
 
 clean:
 	rm -rf $(BUILD_DIR)

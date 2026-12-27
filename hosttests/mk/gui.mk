@@ -230,6 +230,8 @@ GUI_GFX_M3_OBJS := \
     $(GUI_HOST_DIR)/gfx_m3_primitives.o \
     $(GUI_HOST_DIR)/gfx_m3_shadow.o \
     $(GUI_HOST_DIR)/gfx_icon.o \
+    $(GUI_HOST_DIR)/gfx_font.o \
+    $(GUI_HOST_DIR)/gfx_ttf_stb.o \
     $(GUI_HOST_DIR)/gfx_cjk_font.o
 
 GUI_DESKTOP_OBJS := \
@@ -611,7 +613,15 @@ $(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/g
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 
-$(GUI_HOST_DIR)/gfx_cjk_font.o: $(TESTS_DIR)/libgfx/gfx_cjk_font.c $(TESTS_DIR)/libgfx/gfx_cjk_font.h $(TESTS_DIR)/libgfx/generated/gfx_cjk_font_data.h $(TESTS_DIR)/libgfx/generated/gfx_ascii_font_data.h
+$(GUI_HOST_DIR)/gfx_font.o: $(TESTS_DIR)/libgfx/gfx_font.c $(TESTS_DIR)/libgfx/gfx_font.h $(TESTS_DIR)/libgfx/gfx_ttf_stb.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_FONT_DIR=\"$(TESTS_DIR)/assets/fonts\" -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/gfx_ttf_stb.o: $(TESTS_DIR)/libgfx/gfx_ttf_stb.c $(TESTS_DIR)/libgfx/gfx_ttf_stb.h $(TESTS_DIR)/libgfx/thirdparty/stb_truetype.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/gfx_cjk_font.o: $(TESTS_DIR)/libgfx/gfx_cjk_font.c $(TESTS_DIR)/libgfx/gfx_cjk_font.h $(TESTS_DIR)/libgfx/gfx_font.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 
@@ -619,9 +629,14 @@ $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o: $(TEST_CASES)/test_gfx_atlas_and_cjk.c
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx -c $< -o $@
 
-$(TEST_BLD)/test_gfx_atlas_and_cjk.elf: $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o $(GUI_HOST_DIR)/gfx_icon.o $(GUI_HOST_DIR)/gfx_cjk_font.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o
+$(TEST_BLD)/test_gfx_atlas_and_cjk.elf: $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o $(GUI_HOST_DIR)/gfx_icon.o $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_stb.o $(GUI_HOST_DIR)/gfx_cjk_font.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^ -lm
+
+# test_gfx_font_ttf — generated via link: metadata (FONT-1)
+LINK_CFLAGS_gfx-font-ttf = $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx
+LINK_GROUP_gfx-font-ttf = $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_stb.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_LDFLAGS_gfx-font-ttf = -lm
 
 .PHONY: test-gfx-atlas-and-cjk
 test-gfx-atlas-and-cjk: $(TEST_BLD)/test_gfx_atlas_and_cjk.elf
@@ -646,12 +661,14 @@ $(TEST_BLD)/test_gui_m3_widgets.elf: \
     $(GUI_HOST_DIR)/test_gui_m3_widgets.o \
     $(GUI_M3_WIDGET_OBJS) \
     $(GUI_HOST_DIR)/gfx_icon.o \
+    $(GUI_HOST_DIR)/gfx_font.o \
+    $(GUI_HOST_DIR)/gfx_ttf_stb.o \
     $(GUI_HOST_DIR)/gfx_cjk_font.o \
     $(GUI_HOST_DIR)/gfx_m3_primitives.o \
     $(GUI_HOST_DIR)/gfx_m3_shadow.o \
     $(GUI_HOST_DIR)/gfx_tokens.o
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^
+	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^ -lm
 
 .PHONY: test-gui-m3-widgets
 test-gui-m3-widgets: $(TEST_BLD)/test_gui_m3_widgets.elf

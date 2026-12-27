@@ -67,16 +67,18 @@ WM_GFX_M3_OBJS := \
     $(WM_HOST_DIR)/gfx_m3_shadow.o \
     $(WM_HOST_DIR)/gfx_m3_bridge.o \
     $(WM_HOST_DIR)/gfx_icon.o \
+    $(WM_HOST_DIR)/gfx_font.o \
+    $(WM_HOST_DIR)/gfx_ttf_stb.o \
     $(WM_HOST_DIR)/gfx_cjk_font.o
 
 $(WM_HOST_DIR)/gfx_%.o: $(TESTS_DIR)/libgfx/gfx_%.c
 	@mkdir -p $(WM_HOST_DIR)
-	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -MMD -MP -c $< -o $@
+	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -DOS01_HOST_FONT_DIR=\"$(TESTS_DIR)/assets/fonts\" -MMD -MP -c $< -o $@
 
 # test_wm_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_wm-suite = $(WM_COMP_CFLAGS) -DOS01_SOURCE_ROOT=\"$(TESTS_DIR)\" -idirafter $(TEST_INC) -idirafter $(TESTS_DIR)/kernel/include
 LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_control.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
-LINK_LDFLAGS_wm-suite = -lrt -lpthread -Wl,--wrap=gfx_sprite_blit
+LINK_LDFLAGS_wm-suite = -lrt -lpthread -lm -Wl,--wrap=gfx_sprite_blit
 
 WM_VIEWER_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/tools/wm-viewer
 

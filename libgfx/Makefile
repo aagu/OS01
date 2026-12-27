@@ -46,7 +46,7 @@ LIBGFX_DIR := $(abspath $(dir $(LOCAL_MAKEFILE)))
 # component stamps complete; using it during component install
 # would create a forward dependency that the publish protocol
 # (single-writer sysroot) is designed to forbid.
-LIBGFX_ARCH_CFLAGS := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE $(filter -mgeneral-regs-only,$(RUNTIME_CFLAGS_user)),-fPIE -mcmodel=small -mno-red-zone)
+LIBGFX_ARCH_CFLAGS := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE,-fPIE -mcmodel=small -mno-red-zone)
 CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
           -ffreestanding -fno-builtin -Wall -Wextra -O2 \
           $(LIBGFX_ARCH_CFLAGS) \
@@ -86,10 +86,10 @@ $(ARCHIVE): $(OBJS) $(LIBGFX_OBJLIST_STAMP)
 	@rm -f $@
 	$(TARGET_AR) rcs $@ $(OBJS)
 
-$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so $(LIBGFX_COMPILE_KEY) $(LOCAL_MAKEFILE)
+$(SHARED): $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so $(STAGING_DIR)/libc/usr/lib/libm.so $(LIBGFX_COMPILE_KEY) $(LOCAL_MAKEFILE)
 	@mkdir -p $(dir $@)
 	@rm -f $@
-	$(TARGET_LD) $(LIBGFX_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so
+	$(TARGET_LD) $(LIBGFX_SO_LDFLAGS) -soname $(SONAME) -o $@ $(PIC_OBJS) $(STAGING_DIR)/libc/usr/lib/libc.so $(STAGING_DIR)/libc/usr/lib/libm.so
 
 LIBGFX_COMPILE_KEY := $(BUILD_DIR)/.compile.key
 
@@ -134,7 +134,7 @@ install: $(ARCHIVE) $(SHARED)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install requires INSTALL_ROOT (staging tree)"; exit 1; }
 	rm -rf $(INSTALL_ROOT)
 	mkdir -p $(INSTALL_ROOT)/usr/include $(INSTALL_ROOT)/usr/lib
-	cp $(LIBGFX_DIR)/gfx.h $(LIBGFX_DIR)/gfx_tokens.h $(LIBGFX_DIR)/gfx_m3.h $(LIBGFX_DIR)/gfx_icon.h $(LIBGFX_DIR)/gfx_cjk_font.h $(INSTALL_ROOT)/usr/include/
+	cp $(LIBGFX_DIR)/gfx.h $(LIBGFX_DIR)/gfx_tokens.h $(LIBGFX_DIR)/gfx_m3.h $(LIBGFX_DIR)/gfx_icon.h $(LIBGFX_DIR)/gfx_font.h $(LIBGFX_DIR)/gfx_cjk_font.h $(INSTALL_ROOT)/usr/include/
 	cp $(ARCHIVE) $(INSTALL_ROOT)/usr/lib/libgfx.a
 	cp $(SHARED) $(INSTALL_ROOT)/usr/lib/libgfx.so
 	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | sort > $(INSTALL_ROOT)/manifest

@@ -480,6 +480,12 @@ $(TEST_BLD)/test_gfx_fault_bridge.o: $(TEST_CASES)/test_gfx_fault_bridge.c
 $(TEST_BLD)/test_gfx_fault_bridge.elf: $(TEST_BLD)/test_gfx_fault_bridge.o $(LINK_GROUP_gfx-fault-bridge)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gfx-fault-bridge) -o $@ $^
 
+$(TEST_BLD)/test_gfx_font_ttf.o: $(TEST_CASES)/test_gfx_font_ttf.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-font-ttf)),$(LINK_CFLAGS_gfx-font-ttf),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_gfx_font_ttf.elf: $(TEST_BLD)/test_gfx_font_ttf.o $(LINK_GROUP_gfx-font-ttf)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gfx-font-ttf) -o $@ $^
+
 $(TEST_BLD)/test_gfx_input.o: $(TEST_CASES)/test_gfx_input.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gfx-input)),$(LINK_CFLAGS_gfx-input),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
