@@ -47,6 +47,9 @@ static task_t   test_task;
 task_t *gfx_test_current = &test_task;
 #define current gfx_test_current
 
+gfx_test_task_union_t init_task_union;
+spinlock_T task_list_lock = { .lock = 1L };
+
 uint64_t volatile jiffies;
 
 /* ── Global mock state ── */
@@ -178,7 +181,7 @@ void write_serial(char c) { (void)c; }
 void write_serial_unlocked(unsigned char c) { (void)c; }
 void schedule(void) {}
 void task_wake(task_t *t) { (void)t; }
-list_t *task_list_next(list_t *pos) { (void)pos; return NULL; }
+list_t *task_list_next(list_t *pos) { return pos ? pos->next : NULL; }
 int color_printk(unsigned int f, unsigned int b, const char *fmt, ...) { (void)f; (void)b; (void)fmt; return 0; }
 int serial_printk(const char *fmt, ...) { (void)fmt; return 0; }
 void log_debug(const char *fmt, ...) { (void)fmt; }
@@ -269,6 +272,13 @@ static void reset_test_state(void)
     g_update_during_copy = false;
     g_state_acquires = g_state_releases = g_copy_while_locked = 0;
     g_term_at_acquire_ok = g_term_at_release_ok = false;
+    list_init(&init_task_union.task.list);
+    spin_init(&task_list_lock);
+    test_task.pid = 10;
+    test_task.pgrp = 10;
+    test_task.session = 10;
+    test_task.ctty_type = CTTY_NONE;
+    test_task.ctty = NULL;
 }
 
 static void init_test_files(pty_t *pty, file_t *fm, file_t *fs)
@@ -304,6 +314,7 @@ TEST_FUNC(test_master_slave_winsize)
 
     /* Set foreground process group to 100 via master */
     pid_t pgrp = 100;
+    current->pgrp = pgrp;
     int rc = fd_ioctl(&fm, TIOCSPGRP, &pgrp);
     assert_eq(0, rc);
 
@@ -357,6 +368,7 @@ TEST_FUNC(test_winsize_no_signal_when_unchanged)
     init_test_files(pty, &fm, &fs);
 
     pid_t pgrp = 200;
+    current->pgrp = pgrp;
     assert_eq(0, fd_ioctl(&fm, TIOCSPGRP, &pgrp));
 
     struct winsize ws = { .ws_row = 25, .ws_col = 80, .ws_xpixel = 640, .ws_ypixel = 480 };
@@ -389,6 +401,7 @@ TEST_FUNC(test_winsize_signal_on_each_field_change)
     init_test_files(pty, &fm, &fs);
 
     pid_t pgrp = 300;
+    current->pgrp = pgrp;
     assert_eq(0, fd_ioctl(&fm, TIOCSPGRP, &pgrp));
 
     /* Base dimensions */
@@ -466,6 +479,7 @@ TEST_FUNC(test_winsize_user_fault)
     init_test_files(pty, &fm, &fs);
 
     pid_t pgrp = 400;
+    current->pgrp = pgrp;
     assert_eq(0, fd_ioctl(&fm, TIOCSPGRP, &pgrp));
     g_signal_call_count = 0;
 
@@ -537,6 +551,7 @@ TEST_FUNC(test_master_pgrp_support)
 
     /* Master sets pgrp to 555 */
     pid_t pg_in = 555;
+    current->pgrp = pg_in;
     rc = fd_ioctl(&fm, TIOCSPGRP, &pg_in);
     assert_eq(0, rc);
 
@@ -551,6 +566,7 @@ TEST_FUNC(test_master_pgrp_support)
 
     /* Slave sets pgrp to 777 */
     pg_in = 777;
+    current->pgrp = pg_in;
     rc = fd_ioctl(&fs, TIOCSPGRP, &pg_in);
     assert_eq(0, rc);
 
@@ -1046,6 +1062,57 @@ HOST_CASE(pty_winsize, test_termios_faults_preserve_state, NULL, test_termios_fa
 HOST_CASE(pty_winsize, test_pty_struct_pgrp_field, NULL, test_pty_struct_pgrp_field, NULL);
 HOST_CASE(pty_winsize, test_ptmx_reopen_after_master_release, NULL, test_ptmx_reopen_after_master_release, NULL);
 HOST_CASE(pty_winsize, test_pty_slave_write_onlcr, NULL, test_pty_slave_write_onlcr, NULL);
+TEST_FUNC(test_pty_alloc_default_isig_and_tiocspgrp_validation)
+{
+    reset_test_state();
+    pty_t *pty = pty_alloc();
+    assert_true(pty != NULL);
+
+    /* pty_alloc defaults: ISIG enabled with VINTR=3, VQUIT=28, VSUSP=26 */
+    assert_true((pty->term.c_lflag & ISIG) != 0);
+    assert_eq(0, (int)(pty->term.c_lflag & (ICANON | ECHO)));
+    assert_eq(3, (int)pty->term.c_cc[VINTR]);
+    assert_eq(28, (int)pty->term.c_cc[VQUIT]);
+    assert_eq(26, (int)pty->term.c_cc[VSUSP]);
+
+    file_t fm, fs;
+    init_test_files(pty, &fm, &fs);
+
+    /* Negative pgid rejected with -EINVAL */
+    pid_t neg_pg = -5;
+    assert_eq(-EINVAL, fd_ioctl(&fs, TIOCSPGRP, &neg_pg));
+
+    /* Cross-session pgid rejected with -EPERM */
+    task_t other_sess;
+    memset(&other_sess, 0, sizeof(other_sess));
+    other_sess.pid = 888;
+    other_sess.pgrp = 888;
+    other_sess.session = 999; /* different from current->session (10) */
+    list_add_to_before(&init_task_union.task.list, &other_sess.list);
+
+    pid_t bad_pg = 888;
+    assert_eq(-EPERM, fd_ioctl(&fs, TIOCSPGRP, &bad_pg));
+
+    /* Same-session pgid accepted */
+    task_t same_sess;
+    memset(&same_sess, 0, sizeof(same_sess));
+    same_sess.pid = 777;
+    same_sess.pgrp = 777;
+    same_sess.session = 10;
+    list_add_to_before(&init_task_union.task.list, &same_sess.list);
+
+    pid_t ok_pg = 777;
+    assert_eq(0, fd_ioctl(&fs, TIOCSPGRP, &ok_pg));
+    assert_eq(777, pty->pgrp);
+
+    list_del_init(&other_sess.list);
+    list_del_init(&same_sess.list);
+    pipe_free(pty->master_to_slave);
+    pipe_free(pty->slave_to_master);
+    pty->allocated = false;
+}
+
 HOST_CASE(pty_winsize, test_pty_tiocsctty_sets_pgrp_and_sigwinch, NULL, test_pty_tiocsctty_sets_pgrp_and_sigwinch, NULL);
+HOST_CASE(pty_winsize, test_pty_alloc_default_isig_and_tiocspgrp_validation, NULL, test_pty_alloc_default_isig_and_tiocspgrp_validation, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

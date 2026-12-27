@@ -565,19 +565,19 @@ void test_termios(void)
     int fd = open("/dev/tty0", O_RDONLY);  // 物理控制台（§4.2 默认 ISIG 属物理 TTY）
     if (fd < 0) { FAIL("termios", "open /dev/tty0 failed"); return; }
 
-    struct termios t;
+    struct termios orig, t;
     int ret;
 
     // Test 1: TCGETS default — signal-aware half-raw (spec §4.2 Option 1:
     // c_lflag = ISIG so Ctrl-C → SIGINT to fg_pgrp works out of the box)
-    memset(&t, 0xAA, sizeof(t));
-    ret = ioctl(fd, TCGETS, &t);
+    memset(&orig, 0xAA, sizeof(orig));
+    ret = ioctl(fd, TCGETS, &orig);
     CHECK3(ret == 0, "termios", "TCGETS returns 0");
-    CHECK3((t.c_lflag & (ICANON | ECHO)) == 0 && (t.c_lflag & ISIG) != 0,
+    CHECK3((orig.c_lflag & (ICANON | ECHO)) == 0 && (orig.c_lflag & ISIG) != 0,
            "termios", "default c_lflag is ISIG (raw + signal-aware)");
 
     // Test 2: TCSETS then TCGETS — settings must persist
-    memset(&t, 0, sizeof(t));
+    t = orig;
     t.c_lflag = ICANON | ECHO;
     t.c_iflag = ICRNL;
     t.c_oflag = OPOST | ONLCR;
@@ -591,11 +591,8 @@ void test_termios(void)
     CHECK3(t2.c_lflag == t.c_lflag, "termios", "TCSETS persisted (c_lflag round-trip)");
     CHECK3(t2.c_iflag == t.c_iflag, "termios", "TCSETS persisted (c_iflag round-trip)");
 
-    // Test 3: restore spec default (ISIG raw) — don't pollute later readers
-    // (spec §4.2: default c_lflag = ISIG, not 0)
-    memset(&t, 0, sizeof(t));
-    t.c_lflag = ISIG;
-    ioctl(fd, TCSETS, &t);
+    // Test 3: restore original termios (preserving c_cc defaults like VINTR/VSUSP)
+    ioctl(fd, TCSETS, &orig);
 
     close(fd);
 }

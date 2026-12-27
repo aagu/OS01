@@ -1071,9 +1071,25 @@ static int64_t pty_master_file_read(file_t *f, void *buf, uint64_t size)
     return pipe_read_flags(f->pty->slave_to_master, buf, size, (f->flags & O_NONBLOCK) != 0);
 }
 
+int __attribute__((weak)) tty_check_bg_access(int ctty_type, void *ctty_ptr,
+                                              pid_t fg_pgrp, int sig)
+{
+    (void)ctty_type; (void)ctty_ptr; (void)fg_pgrp; (void)sig;
+    return 0;
+}
+
 static int64_t pty_slave_file_read(file_t *f, void *buf, uint64_t size)
 {
     if (!f->pty || !f->pty->master_to_slave) return -1;
+    pid_t fg;
+    {
+        uint64_t fl = spin_lock_irqsave(&f->pty->state_lock);
+        fg = f->pty->pgrp;
+        spin_unlock_irqrestore(&f->pty->state_lock, fl);
+    }
+    int bgrc = tty_check_bg_access(CTTY_PTY, f->pty, fg, SIGTTIN);
+    if (bgrc < 0)
+        return bgrc;
     return pipe_read_flags(f->pty->master_to_slave, buf, size, (f->flags & O_NONBLOCK) != 0);
 }
 
@@ -1196,8 +1212,8 @@ static ssize_t fd_copy_from_user(void *dst, const void *src, size_t len)
     return rc == 0 ? copy_from_user_ft(dst, src, len) : rc;
 }
 
-static int64_t pipe_write_impl(pipe_t *p, const void *buf, uint64_t size,
-                               bool onlcr)
+static int64_t pipe_write_impl_src(pipe_t *p, const void *buf, uint64_t size,
+                                   bool onlcr, bool from_user)
 {
     if (!p) return -1;
     if (!buf || size == 0) return -1;
@@ -1217,9 +1233,15 @@ static int64_t pipe_write_impl(pipe_t *p, const void *buf, uint64_t size,
         uint64_t remaining = size - total;
         uint64_t want = remaining < PIPE_SIZE ? remaining : PIPE_SIZE;
 
-        ssize_t rc = fd_copy_from_user(bounce,
-                                       (const uint8_t *)buf + total,
-                                       (size_t)want);
+        ssize_t rc;
+        if (from_user) {
+            rc = fd_copy_from_user(bounce,
+                                   (const uint8_t *)buf + total,
+                                   (size_t)want);
+        } else {
+            memcpy(bounce, (const uint8_t *)buf + total, (size_t)want);
+            rc = (ssize_t)want;
+        }
         if (rc < 0) {
             // Fault on the user source.  Whatever we already wrote
             // in earlier iterations stays in the pipe; return the
@@ -1313,7 +1335,7 @@ out:
 
 int64_t pipe_write_internal(pipe_t *p, const void *buf, uint64_t size)
 {
-    return pipe_write_impl(p, buf, size, false);
+    return pipe_write_impl_src(p, buf, size, false, true);
 }
 
 // ── Write through a file descriptor ─────────────────────────
@@ -1437,18 +1459,102 @@ static int64_t pipe_file_write(file_t *f, const void *buf, uint64_t size)
 static int64_t pty_master_file_write(file_t *f, const void *buf, uint64_t size)
 {
     if (!f->pty || !f->pty->master_to_slave) return -1;
-    return pipe_write_internal(f->pty->master_to_slave, buf, size);
+    if (!buf || size == 0) return -1;
+
+    pty_t *pty = f->pty;
+    tcflag_t lflag;
+    cc_t vintr, vquit, vsusp;
+    {
+        uint64_t fl = spin_lock_irqsave(&pty->state_lock);
+        lflag = pty->term.c_lflag;
+        vintr = pty->term.c_cc[VINTR];
+        vquit = pty->term.c_cc[VQUIT];
+        vsusp = pty->term.c_cc[VSUSP];
+        spin_unlock_irqrestore(&pty->state_lock, fl);
+    }
+
+    if (!(lflag & ISIG))
+        return pipe_write_internal(pty->master_to_slave, buf, size);
+
+    uint8_t kbuf[128];
+    uint64_t total_consumed = 0;
+
+    while (total_consumed < size) {
+        uint64_t rem = size - total_consumed;
+        size_t chunk = rem < sizeof(kbuf) ? (size_t)rem : sizeof(kbuf);
+        ssize_t rc = fd_copy_from_user(kbuf,
+                                       (const uint8_t *)buf + total_consumed,
+                                       chunk);
+        if (rc < 0)
+            return (total_consumed == 0) ? -EFAULT : (int64_t)total_consumed;
+
+        size_t seg_start = 0;
+        for (size_t i = 0; i < chunk; i++) {
+            uint8_t c = kbuf[i];
+            int sig = 0;
+            if (vintr != 0 && c == vintr)
+                sig = SIGINT;
+            else if (vquit != 0 && c == vquit)
+                sig = SIGQUIT;
+            else if (vsusp != 0 && c == vsusp)
+                sig = SIGTSTP;
+
+            if (sig != 0) {
+                if (i > seg_start) {
+                    int64_t wr = pipe_write_impl_src(pty->master_to_slave,
+                                                     kbuf + seg_start,
+                                                     i - seg_start,
+                                                     false, false);
+                    if (wr < 0)
+                        return (total_consumed == 0) ? wr : (int64_t)total_consumed;
+                    total_consumed += (uint64_t)wr;
+                    if ((size_t)wr < i - seg_start)
+                        return (int64_t)total_consumed;
+                }
+                uint64_t fl = spin_lock_irqsave(&pty->state_lock);
+                pid_t pgrp = pty->pgrp;
+                spin_unlock_irqrestore(&pty->state_lock, fl);
+                if (pgrp > 0)
+                    signal_pgrp(pgrp, sig);
+                total_consumed++;
+                seg_start = i + 1;
+            }
+        }
+
+        if (seg_start < chunk) {
+            int64_t wr = pipe_write_impl_src(pty->master_to_slave,
+                                             kbuf + seg_start,
+                                             chunk - seg_start,
+                                             false, false);
+            if (wr < 0)
+                return (total_consumed == 0) ? wr : (int64_t)total_consumed;
+            total_consumed += (uint64_t)wr;
+            if ((size_t)wr < chunk - seg_start)
+                return (int64_t)total_consumed;
+        }
+    }
+
+    return (int64_t)total_consumed;
 }
 
 static int64_t pty_slave_file_write(file_t *f, const void *buf, uint64_t size)
 {
     if (!f->pty || !f->pty->slave_to_master) return -1;
-    tcflag_t oflag;
+    tcflag_t oflag, lflag;
+    pid_t fg;
     uint64_t fl = spin_lock_irqsave(&f->pty->state_lock);
     oflag = f->pty->term.c_oflag;
+    lflag = f->pty->term.c_lflag;
+    fg    = f->pty->pgrp;
     spin_unlock_irqrestore(&f->pty->state_lock, fl);
-    return pipe_write_impl(f->pty->slave_to_master, buf, size,
-                           (oflag & (OPOST | ONLCR)) == (OPOST | ONLCR));
+    if (lflag & TOSTOP) {
+        int bgrc = tty_check_bg_access(CTTY_PTY, f->pty, fg, SIGTTOU);
+        if (bgrc < 0)
+            return bgrc;
+    }
+    return pipe_write_impl_src(f->pty->slave_to_master, buf, size,
+                               (oflag & (OPOST | ONLCR)) == (OPOST | ONLCR),
+                               true);
 }
 
 #if OS01_HAS_NET

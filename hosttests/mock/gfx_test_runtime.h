@@ -51,8 +51,10 @@ typedef struct task_struct {
     int64_t pid;
     pid_t pgrp;
     pid_t session;
+    uint64_t flags;
     int64_t signal;
     int64_t blocked;
+    struct sigaction sighand[32];
     struct files_struct *files;
     list_t io_wait_node;
     int ctty_type;
@@ -75,6 +77,10 @@ typedef struct {
 /* ── Sched constants used in file.c / devfs.c ── */
 #define TASK_RUNNING       (1 << 0)
 #define TASK_INTERRUPTIBLE (1 << 1)
+#define PF_KTHREAD         (1UL << 0)
+#define PF_PROCESS         (1UL << 1)
+#define CTTY_NONE          0
+#define CTTY_PHYS          1
 #define CTTY_PTY           2
 
 extern task_t *gfx_test_current;
@@ -99,6 +105,7 @@ extern spinlock_T task_list_lock;
 extern gfx_test_task_union_t init_task_union;
 list_t *task_list_next(list_t *pos);
 int signal_pgrp(pid_t target, int sig);
+bool sched_pgrp_is_orphaned_locked(pid_t pgrp, pid_t session);
 static inline void arch_local_irq_enable(void) {}
 static inline uint64_t arch_cycle_counter(void) { return 0; }
 #define KERNEL_SCHED_SIGNAL_H

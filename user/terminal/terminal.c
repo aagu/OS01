@@ -66,6 +66,7 @@ static uint64_t term_now_ms(void)
 
 static void handle_input(char *buf, int n, int pty_fd, int ash_pid)
 {
+    (void)ash_pid;
     bool raw_cr = false;
     struct termios tio;
     if (tcgetattr(pty_fd, &tio) == 0 && !(tio.c_iflag & ICRNL))
@@ -73,10 +74,6 @@ static void handle_input(char *buf, int n, int pty_fd, int ash_pid)
 
     for (int i = 0; i < n; i++) {
         char c = buf[i];
-        if (c == '\x03') {
-            // ^C → send SIGINT directly (ash handles it even in raw mode)
-            kill(ash_pid, SIGINT);
-        }
         if (c == '\n' && raw_cr)
             c = '\r';
         write(pty_fd, &c, 1);
@@ -98,6 +95,10 @@ static void serial_msg(int serial_fd, const char *msg)
 static int exec_shell(const char *path, char **argv)
 {
     signal(SIGINT, SIG_DFL);
+    signal(SIGQUIT, SIG_DFL);
+    signal(SIGTSTP, SIG_DFL);
+    signal(SIGTTIN, SIG_DFL);
+    signal(SIGTTOU, SIG_DFL);
     return exec(path, argv, environ);
 }
 

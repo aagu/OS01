@@ -1083,9 +1083,12 @@ void test_cow_kernel_outputs(void)
             if (path == 2) {
                 fd = open("/dev/tty0", O_RDONLY);
                 struct termios raw = {0};
-                raw.c_lflag = ISIG;
-                if (fd >= 0 && ioctl(fd, TCSETS, &raw) < 0) {
-                    close(fd); fd = -1;
+                if (fd >= 0) {
+                    (void)ioctl(fd, TCGETS, &raw);
+                    raw.c_lflag = ISIG;
+                    if (ioctl(fd, TCSETS, &raw) < 0) {
+                        close(fd); fd = -1;
+                    }
                 }
             }
             if (path == 4) {
