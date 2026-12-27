@@ -43,7 +43,13 @@ int arch_do_signal_delivery(pt_regs_t *regs)
             return 0;
 
         if (act.kind == SIGNAL_ACTION_STOP) {
-            /* Runs strictly outside any aarch64_vm_native_enter() window. */
+            /* Runs strictly outside any aarch64_vm_native_enter()
+             * window: syscall return paths call
+             * aarch64_vm_native_leave() BEFORE running this delivery
+             * loop (see intr/syscall.c), and sched_do_stop() may
+             * schedule() away, which is only legal with the window
+             * closed.  Keep any new caller of this loop under the
+             * same rule. */
             sched_do_stop(act.sig, act.cont_seq);
             /* Re-check pending signals after SIGCONT / SIGKILL wakeup. */
             continue;
