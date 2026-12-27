@@ -81,7 +81,8 @@ static void test_terminal_themes_and_titles(void)
 static void test_terminal_render_dynamic_theme(void)
 {
     uint8_t *font_mem = make_test_psf2_font(8u, 16u);
-    const psf2_t *font = (const psf2_t *)font_mem;
+    term_font_t font;
+    assert_true(term_font_from_psf2((const psf2_t *)font_mem, &font));
 
     term_core_t core;
     memset(&core, 0, sizeof(core));
@@ -94,7 +95,7 @@ static void test_terminal_render_dynamic_theme(void)
     term_wm_theme_resolve(GFX_SEED_SAGE, 1, &sage_dark);
     term_wm_theme_resolve(GFX_SEED_ORCHID, 0, &orchid_light);
 
-    assert_true(term_wm_render_init(&r, font, &core, 86u, 64u,
+    assert_true(term_wm_render_init(&r, &font, &core, 86u, 64u,
                                     sage_dark.fg, sage_dark.bg,
                                     sage_dark.cursor_unfocused_fg));
     term_wm_render_set_theme(&r, &sage_dark);
