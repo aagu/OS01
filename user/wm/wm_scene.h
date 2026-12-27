@@ -39,6 +39,12 @@ typedef enum wm_win_mode {
     WM_WIN_MODE_FULLSCREEN  = 4,
 } wm_win_mode_t;
 
+typedef enum wm_form_factor {
+    WM_FORM_DESKTOP = 0, /* logical_w >= 1024 dp */
+    WM_FORM_COMPACT = 1, /* 600 <= logical_w < 1024 dp */
+    WM_FORM_MOBILE  = 2, /* logical_w < 600 dp */
+} wm_form_factor_t;
+
 typedef struct wm_saved_geom {
     bool     valid;
     int32_t  frame_x;
@@ -70,7 +76,8 @@ typedef enum wm_interact_mode {
     WM_INTERACT_NONE        = 0,
     WM_INTERACT_MOVE        = 1,
     WM_INTERACT_CLOSE_PRESS = 2,
-    WM_INTERACT_RESIZE      = 3
+    WM_INTERACT_RESIZE      = 3,
+    WM_INTERACT_TEAROFF     = 4
 } wm_interact_mode_t;
 
 typedef struct wm_window {
@@ -126,6 +133,11 @@ typedef struct wm_scene {
     int32_t            screen_w;
     int32_t            screen_h;
     uint32_t           scale_pct;
+    wm_form_factor_t   form_factor;
+    bool               form_factor_override;
+    wm_form_factor_t   form_factor_override_val;
+    bool               compact_split;
+    wm_win_handle_t    compact_slots[2];
     uint32_t           work_left;
     uint32_t           work_top;
     uint32_t           work_right;
@@ -167,6 +179,12 @@ const wm_window_t *wm_scene_get_window_const(const wm_scene_t *scene, wm_win_han
 wm_window_t *wm_scene_find_by_client_surface(wm_scene_t *scene,
                                              uint32_t client_idx,
                                              uint32_t surface_id);
+
+wm_form_factor_t wm_scene_detect_form_factor(int32_t screen_w, uint32_t scale_pct);
+void wm_scene_set_scale(wm_scene_t *scene, uint32_t scale_pct);
+void wm_scene_set_form_factor_override(wm_scene_t *scene, bool enabled, wm_form_factor_t ff);
+void wm_scene_toggle_compact_split(wm_scene_t *scene);
+void wm_scene_relayout(wm_scene_t *scene);
 
 void wm_scene_refresh_window_ssd(const wm_scene_t *scene, wm_window_t *win);
 bool wm_scene_window_is_visible(const wm_scene_t *scene, const wm_window_t *win);

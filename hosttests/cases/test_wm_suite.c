@@ -2908,6 +2908,7 @@ static void test_wm_layer_work_area(void)
     };
     wm_scene_t sc;
     wm_scene_init(&sc, 800, 600, &ops, &rec);
+    wm_scene_set_form_factor_override(&sc, true, WM_FORM_DESKTOP);
 
     wm_window_t *normal = wm_scene_create_window(&sc, 0, 1, 300, 200,
                                                  WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
@@ -3166,6 +3167,7 @@ static void test_wm_layer_v2_work_area(void)
     };
     wm_scene_t sc;
     wm_scene_init(&sc, 800, 600, &ops, &rec);
+    wm_scene_set_form_factor_override(&sc, true, WM_FORM_DESKTOP);
 
     wm_req_create_layer_surface_v2_t top_req = make_topbar_v2(1u);
     wm_req_create_layer_surface_v2_t task_req = make_taskbar_v2(2u);

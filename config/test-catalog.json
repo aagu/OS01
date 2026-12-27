@@ -13345,6 +13345,31 @@
       ]
     },
     {
+      "id": "test_wm_form_factor_layout",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.form_factor"
+      ],
+      "link": "wm-suite",
+      "framework": "none",
+      "subcases": [
+        "form_factor_detection_boundaries",
+        "desktop_edge_snap_and_tearoff",
+        "compact_single_and_split_layout",
+        "mobile_borderless_and_dynamic_override"
+      ],
+      "source": "hosttests/cases/test_wm_form_factor_layout.c",
+      "subject": "wm-suite",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_wm_state_machine",
       "layer": "host",
       "subsystem": "gui",
