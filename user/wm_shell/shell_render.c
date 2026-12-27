@@ -172,21 +172,23 @@ static void render_desktop_dock(gfx_surface_t *dst, const shell_state_t *st)
     gfx_m3_fill_rrect(dst, 0, 0, w, pill_h, rad, c->surface_container_high);
     gfx_m3_stroke_rrect(dst, 0, 0, w, pill_h, rad, 1, c->outline_variant);
 
-    int32_t item_w = gui_dp_to_px(44, sc);
+    int32_t item_w = gui_dp_to_px(40, sc);
     int32_t gap = gui_dp_to_px(6, sc);
     int32_t pad_x = gui_dp_to_px(10, sc);
     int32_t btn_y = (pill_h - item_w) / 2;
+    int32_t btn_r = item_w / 2;
+    int32_t icon_sz = gui_dp_to_px(20, sc);
 
-    /* Launcher primary button */
-    gui_m3_icon_button_t lbtn = {
-        .x = pad_x, .y = btn_y, .w = item_w, .h = item_w,
-        .icon = GFX_ICON_APPS,
-        .variant = GUI_M3_ICON_BTN_FILLED,
-        .state = (st->active_overlay == SHELL_OVERLAY_LAUNCHER) ? GUI_M3_STATE_SELECTED : 0u,
-    };
-    gui_m3_icon_button_draw(dst, t, &lbtn);
+    /* Launcher button (Shell 03: primary_container circle, primary when active) */
+    bool launcher_open = (st->active_overlay == SHELL_OVERLAY_LAUNCHER);
+    uint32_t l_bg = launcher_open ? c->primary : c->primary_container;
+    uint32_t l_fg = launcher_open ? c->on_primary : c->on_primary_container;
+    gfx_m3_fill_rrect(dst, pad_x, btn_y, item_w, item_w, btn_r, l_bg);
+    gfx_draw_icon(dst, GFX_ICON_APPS,
+                  pad_x + (item_w - icon_sz) / 2, btn_y + (item_w - icon_sz) / 2,
+                  icon_sz, l_fg);
 
-    /* Pinned apps */
+    /* 3 pinned apps (Terminal, Monitor, Files) */
     shell_app_id_t pinned[SHELL_APP_COUNT];
     size_t np = shell_app_pinned(SHELL_PIN_DESKTOP, pinned, SHELL_APP_COUNT);
     int32_t base_x = pad_x + item_w + gap;
@@ -194,29 +196,36 @@ static void render_desktop_dock(gfx_surface_t *dst, const shell_state_t *st)
         const shell_app_desc_t *app = shell_app_get(pinned[i]);
         uint32_t running = shell_state_count_app_windows(st, pinned[i]);
         int32_t ix = base_x + (int32_t)i * (item_w + gap);
-        gui_m3_icon_button_t abtn = {
-            .x = ix, .y = btn_y, .w = item_w, .h = item_w,
-            .icon = app->icon,
-            .variant = running > 0u ? GUI_M3_ICON_BTN_TONAL : GUI_M3_ICON_BTN_STANDARD,
-            .state = running > 0u ? GUI_M3_STATE_SELECTED : 0u,
-        };
-        gui_m3_icon_button_draw(dst, t, &abtn);
         if (running > 0u) {
-            gfx_m3_fill_rrect(dst, ix + item_w / 2 - gui_dp_to_px(6, sc),
-                              pill_h - gui_dp_to_px(4, sc),
+            gfx_m3_fill_rrect(dst, ix, btn_y, item_w, item_w, btn_r,
+                              c->secondary_container);
+        }
+        gfx_draw_icon(dst, app->icon,
+                      ix + (item_w - icon_sz) / 2, btn_y + (item_w - icon_sz) / 2,
+                      icon_sz, running > 0u ? c->on_secondary_container : c->on_surface_variant);
+        if (running > 0u) {
+            gfx_m3_fill_rrect(dst, ix + (item_w - gui_dp_to_px(12, sc)) / 2,
+                              pill_h - gui_dp_to_px(6, sc),
                               gui_dp_to_px(12, sc), gui_dp_to_px(3, sc),
                               2, c->primary);
         }
     }
 
-    /* Overview button on right */
-    gui_m3_icon_button_t obtn = {
-        .x = w - pad_x - item_w, .y = btn_y, .w = item_w, .h = item_w,
-        .icon = GFX_ICON_OVERVIEW,
-        .variant = GUI_M3_ICON_BTN_TONAL,
-        .state = (st->active_overlay == SHELL_OVERLAY_OVERVIEW) ? GUI_M3_STATE_SELECTED : 0u,
-    };
-    gui_m3_icon_button_draw(dst, t, &obtn);
+    /* Subtle 1px vertical divider matching Shell 03 .shelf-divider */
+    int32_t div_x = w - pad_x - item_w - gap - 1;
+    int32_t div_h = gui_dp_to_px(24, sc);
+    gfx_m3_fill_rect(dst, div_x, (pill_h - div_h) / 2, 1, div_h, c->outline_variant);
+
+    /* Overview button on right (transparent when idle, secondary_container when active) */
+    bool ov_open = (st->active_overlay == SHELL_OVERLAY_OVERVIEW);
+    int32_t ox = w - pad_x - item_w;
+    if (ov_open) {
+        gfx_m3_fill_rrect(dst, ox, btn_y, item_w, item_w, btn_r,
+                          c->secondary_container);
+    }
+    gfx_draw_icon(dst, GFX_ICON_OVERVIEW,
+                  ox + (item_w - icon_sz) / 2, btn_y + (item_w - icon_sz) / 2,
+                  icon_sz, ov_open ? c->on_secondary_container : c->on_surface_variant);
 }
 
 static void render_desktop_status_pill(gfx_surface_t *dst, const shell_state_t *st)

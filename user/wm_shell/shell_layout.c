@@ -54,12 +54,11 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
     out->form_factor = form_factor;
 
     if (form_factor == SHELL_FORM_DESKTOP) {
-        int32_t top_h = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_TOPBAR_H, s), 16, sh / 3);
         int32_t pill_h = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_SHELF_H, s), 24, sh / 3);
         int32_t cushion_h = gui_dp_to_px(8, s);
         int32_t dock_h = (int32_t)clamp_dim(pill_h + cushion_h, 28, sh / 2);
-        /* Dock slots: Launcher + 5 pinned apps + divider + Overview = ~360dp */
-        int32_t dock_w = (int32_t)clamp_dim(gui_dp_to_px(372, s), 160, sw - gui_dp_to_px(32, s));
+        /* Prototype Shell 03 Dock: Launcher(40) + 3 pinned(40) + divider + Overview(40) */
+        int32_t dock_w = (int32_t)clamp_dim(gui_dp_to_px(258, s), 160, sw - gui_dp_to_px(32, s));
         int32_t dock_left = i32_max(0, (sw - dock_w) / 2);
 
         int32_t sp_w = (int32_t)clamp_dim(gui_dp_to_px(148, s), 80, sw / 3);
@@ -67,17 +66,7 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
         int32_t sp_mr = i32_min(gui_dp_to_px(14, s), i32_max(0, sw - sp_w));
         int32_t sp_mb = i32_min(gui_dp_to_px(12, s), i32_max(0, sh - sp_h));
 
-        /* 1. TopBar */
-        shell_surface_spec_t *tb = &out->chrome[SHELL_SURFACE_TOPBAR];
-        tb->active = true;
-        tb->width = (uint32_t)sw;
-        tb->height = (uint32_t)top_h;
-        tb->params.layer = WM_LAYER_TOP;
-        tb->params.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT | WM_LAYER_ANCHOR_RIGHT;
-        tb->params.zone_edge = WM_LAYER_ANCHOR_TOP;
-        tb->params.exclusive_zone = (uint32_t)top_h;
-        tb->params.keyboard_interactivity = WM_KEYBOARD_NONE;
-        tb->title = "wm_shell.topbar";
+        /* 1. No TopBar on Desktop (aligned with Shell 03 prototype; status + clock live in status_pill) */
 
         /* 2. Floating Dock (margin_bottom=0, height=exclusive_zone=dp(62), input_rect=dp(54)) */
         shell_surface_spec_t *dk = &out->chrome[SHELL_SURFACE_PRIMARY_BAR];
@@ -113,9 +102,9 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
         sp->title = "wm_shell.status_pill";
 
         out->safe_area.x = gui_dp_to_px(16, s);
-        out->safe_area.y = top_h + gui_dp_to_px(8, s);
+        out->safe_area.y = gui_dp_to_px(8, s);
         out->safe_area.w = i32_max(120, sw - gui_dp_to_px(32, s));
-        out->safe_area.h = i32_max(120, sh - top_h - dock_h - gui_dp_to_px(16, s));
+        out->safe_area.h = i32_max(120, sh - dock_h - gui_dp_to_px(16, s));
     } else if (form_factor == SHELL_FORM_COMPACT) {
         int32_t top_h = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_TOPBAR_H, s), 16, sh / 3);
         int32_t rail_w = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_RAIL_W, s), 32, sw / 3);

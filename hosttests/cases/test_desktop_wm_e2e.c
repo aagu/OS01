@@ -125,7 +125,7 @@ static void desktop_privileged_handshake_chrome_and_budget(void)
     pump_bridge(&br, 10);
 
     assert_eq((uint32_t)SHELL_FORM_DESKTOP, (uint32_t)br.state.form_factor);
-    assert_not_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
+    assert_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
     assert_not_null(br.surfaces[SHELL_SURFACE_PRIMARY_BAR]);
     assert_not_null(br.surfaces[SHELL_SURFACE_STATUS_PILL]);
     assert_null(br.surfaces[SHELL_SURFACE_MOBILE_HOME]);
@@ -144,7 +144,7 @@ static void desktop_privileged_handshake_chrome_and_budget(void)
     }
     pthread_mutex_unlock(&sctx.mu);
 
-    assert_eq(3u, top_cnt);
+    assert_eq(2u, top_cnt);
     assert_eq(0u, ov_cnt);
     assert_true(dock_has_input_rect);
 
@@ -447,7 +447,7 @@ static void degraded_non_privileged_client_blocks_shell_mgmt(void)
     pump_bridge(&br, 10);
 
     assert_true(wm_client_is_connected(br.client));
-    assert_not_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
+    assert_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
     assert_not_null(br.surfaces[SHELL_SURFACE_PRIMARY_BAR]);
 
     /* Non-privileged client calling wm_shell_set_config fails locally with ENOTSUP, stays alive. */
@@ -499,7 +499,7 @@ static void tight_budget_oom_rejects_overlay_without_harming_chrome(void)
     assert_eq(0, shell_wm_bridge_init(&br, &cfg, sv[1], NULL, 100u, 700u * 1024u));
     pump_bridge(&br, 10);
 
-    assert_not_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
+    assert_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
     assert_not_null(br.surfaces[SHELL_SURFACE_PRIMARY_BAR]);
     assert_not_null(br.surfaces[SHELL_SURFACE_STATUS_PILL]);
     uint64_t chrome_bytes = br.budget.used_bytes;
@@ -522,7 +522,7 @@ static void tight_budget_oom_rejects_overlay_without_harming_chrome(void)
     assert_null(br.surfaces[SHELL_SURFACE_OVERLAY]);
     assert_eq((int)SHELL_OVERLAY_NONE, (int)br.state.active_overlay);
     assert_eq(chrome_bytes, br.budget.used_bytes);
-    assert_not_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
+    assert_null(br.surfaces[SHELL_SURFACE_TOPBAR]);
     assert_not_null(br.surfaces[SHELL_SURFACE_PRIMARY_BAR]);
     assert_true(wm_client_is_connected(br.client));
 

@@ -44,7 +44,7 @@ const shell_app_desc_t g_shell_apps[SHELL_APP_COUNT] = {
         .alias2 = "ospkg",
         .exec_path = "/bin/packages",
         .icon = GFX_ICON_PACKAGES,
-        .pin_mask = SHELL_PIN_DESKTOP | SHELL_PIN_COMPACT,
+        .pin_mask = SHELL_PIN_COMPACT,
     },
     {
         .id = SHELL_APP_SETTINGS,
@@ -53,7 +53,7 @@ const shell_app_desc_t g_shell_apps[SHELL_APP_COUNT] = {
         .alias2 = "config",
         .exec_path = "/bin/settings",
         .icon = GFX_ICON_SETTINGS,
-        .pin_mask = SHELL_PIN_DESKTOP | SHELL_PIN_COMPACT,
+        .pin_mask = SHELL_PIN_COMPACT,
     },
     {
         .id = SHELL_APP_EDITOR,

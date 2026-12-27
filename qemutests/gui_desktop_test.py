@@ -463,17 +463,13 @@ class DesktopCaseRunner:
                 and int(d.get("work_bottom", "0")) == 62,
                 timeout=TAKEOVER_TIMEOUT_SECONDS,
             )
-            if not kv or kv.get("work_top") != "32" or kv.get("work_bottom") != "62":
+            if not kv or kv.get("work_top") != "0" or kv.get("work_bottom") != "62":
                 return self._fail(reasons, outcomes, "desktop_start",
                                   f"shell panels/wallpaper not mapped: {kv}")
             wins = self._get_windows(kv, include_passive=True)
             by_title = {w.get("title"): w for w in wins}
-            top = by_title.get("wm_shell.topbar")
             dock = by_title.get("wm_shell.dock")
             pill = by_title.get("wm_shell.status_pill")
-            if not top or top.get("layer") != 2 or top.get("zone") != 32:
-                return self._fail(reasons, outcomes, "desktop_start",
-                                  f"bad wm_shell.topbar window: {top} ({wins})")
             if not dock or dock.get("layer") != 2 or dock.get("zone") != 62:
                 return self._fail(reasons, outcomes, "desktop_start",
                                   f"bad wm_shell.dock window: {dock} ({wins})")

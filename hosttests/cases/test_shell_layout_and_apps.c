@@ -86,7 +86,7 @@ static void test_apps_catalog_matching_and_filtering(void)
 
     /* Mobile dock pins exactly 3 apps (Terminal, Monitor, Files) alongside All Apps */
     assert_eq(3u, (uint32_t)shell_app_pinned(SHELL_PIN_MOBILE, ids, SHELL_APP_COUNT));
-    assert_eq(5u, (uint32_t)shell_app_pinned(SHELL_PIN_DESKTOP, ids, SHELL_APP_COUNT));
+    assert_eq(3u, (uint32_t)shell_app_pinned(SHELL_PIN_DESKTOP, ids, SHELL_APP_COUNT));
     assert_eq(5u, (uint32_t)shell_app_pinned(SHELL_PIN_COMPACT, ids, SHELL_APP_COUNT));
 }
 
@@ -103,10 +103,10 @@ static void test_three_form_factors_layer_v2_validation(void)
     shell_chrome_layout_t layout;
     shell_surface_spec_t ov;
 
-    /* 1. Desktop 1280x720 @ 100% */
+    /* 1. Desktop 1280x720 @ 100% (no TopBar, aligned with Shell 03 prototype) */
     assert_eq((int)SHELL_FORM_DESKTOP, (int)shell_layout_derive_form_factor(1280u, 100u));
     shell_layout_compute_chrome(1280u, 720u, 100u, SHELL_FORM_DESKTOP, &layout);
-    assert_spec_valid_wire(&layout.chrome[SHELL_SURFACE_TOPBAR], 1280u, 720u);
+    assert_true(!layout.chrome[SHELL_SURFACE_TOPBAR].active);
     assert_spec_valid_wire(&layout.chrome[SHELL_SURFACE_PRIMARY_BAR], 1280u, 720u);
     assert_spec_valid_wire(&layout.chrome[SHELL_SURFACE_STATUS_PILL], 1280u, 720u);
     assert_true(!layout.chrome[SHELL_SURFACE_MOBILE_HOME].active);

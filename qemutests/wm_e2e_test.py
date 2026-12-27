@@ -1348,18 +1348,15 @@ class WmCaseRunner:
                 and int(d.get("work_bottom", "0")) == 62,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
-            if not kv or kv.get("work_top") != "32" or kv.get("work_bottom") != "62":
+            if not kv or kv.get("work_top") != "0" or kv.get("work_bottom") != "62":
                 return False, 1, f"shell panels/wallpaper not mapped: {kv}"
             if kv.get("work_left") != "0" or kv.get("work_right") != "0":
                 return False, 1, f"unexpected side reservations: {kv}"
             wins = self._get_wm_windows(kv, include_passive=True)
             by_title = {w.get("title"): w for w in wins}
-            top = by_title.get("wm_shell.topbar")
             dock = by_title.get("wm_shell.dock")
             pill = by_title.get("wm_shell.status_pill")
             wall = by_title.get("Wallpaper")
-            if not top or top.get("layer") != 2 or top.get("zone") != 32 or top.get("fh") != 32:
-                return False, 1, f"bad wm_shell.topbar window: {top} ({wins})"
             if not dock or dock.get("layer") != 2 or dock.get("zone") != 62 or dock.get("fh") != 62:
                 return False, 1, f"bad wm_shell.dock window: {dock} ({wins})"
             if not pill or pill.get("layer") != 2 or pill.get("zone") != 0:

@@ -769,13 +769,13 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
 
     if (slot == SHELL_SURFACE_PRIMARY_BAR) {
         if (st->form_factor == SHELL_FORM_DESKTOP) {
-            /* Floating Dock: [Launcher] [5 pinned apps] [Overview] */
+            /* Floating Dock (Shell 03): [Launcher] [3 pinned apps] | [Overview] */
             int32_t dw = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].width;
             int32_t pill_h = gui_dp_to_px(GFX_CHROME_SHELF_H, s);
             if (py >= pill_h) {
                 return;
             }
-            int32_t item_w = gui_dp_to_px(44, s);
+            int32_t item_w = gui_dp_to_px(40, s);
             int32_t gap = gui_dp_to_px(6, s);
             int32_t pad_x = gui_dp_to_px(10, s);
             if (px < pad_x + item_w) {
