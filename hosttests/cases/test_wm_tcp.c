@@ -599,38 +599,44 @@ static void test_viewer_chrome_layout(void)
                                         &layout);
     assert_true(layout.decorated);
     assert_true(layout.resizable);
-    assert_eq(644u, layout.outer_w);
-    assert_eq(426u, layout.outer_h);
+    assert_eq(642u, layout.outer_w);
+    assert_eq(443u, layout.outer_h);
     assert_eq(640u, layout.content_w);
     assert_eq(400u, layout.content_h);
-    assert_eq(2, layout.content.x);
-    assert_eq(24, layout.content.y);
-    assert_eq(619, layout.close_btn.x);
-    assert_eq(3, layout.close_btn.y);
-    assert_eq(20, layout.close_btn.w);
-    assert_eq(18, layout.close_btn.h);
-    assert_eq(632, layout.resize_grip.x);
-    assert_eq(414, layout.resize_grip.y);
+    assert_eq(1, layout.content.x);
+    assert_eq(42, layout.content.y);
+    assert_eq(603, layout.close_btn.x);
+    assert_eq(7, layout.close_btn.y);
+    assert_eq(28, layout.close_btn.w);
+    assert_eq(28, layout.close_btn.h);
+    assert_eq(569, layout.max_btn.x);
+    assert_eq(535, layout.min_btn.x);
+    assert_eq(628, layout.resize_grip.x);
+    assert_eq(429, layout.resize_grip.y);
     assert_eq(WM_VIEWER_CHROME_HIT_TITLEBAR,
               wm_viewer_chrome_hit_test(&layout, 0, 0));
+    assert_eq(WM_VIEWER_CHROME_HIT_MIN,
+              wm_viewer_chrome_hit_test(&layout, 549, 21));
+    assert_eq(WM_VIEWER_CHROME_HIT_MAX,
+              wm_viewer_chrome_hit_test(&layout, 583, 21));
     assert_eq(WM_VIEWER_CHROME_HIT_CLOSE,
-              wm_viewer_chrome_hit_test(&layout, 629, 12));
+              wm_viewer_chrome_hit_test(&layout, 617, 21));
     assert_eq(WM_VIEWER_CHROME_HIT_CLIENT,
               wm_viewer_chrome_hit_test(&layout, 100, 100));
     assert_eq(WM_VIEWER_CHROME_HIT_RESIZE_BR,
-              wm_viewer_chrome_hit_test(&layout, 638, 420));
+              wm_viewer_chrome_hit_test(&layout, 636, 437));
     assert_eq(WM_VIEWER_CHROME_HIT_BORDER,
               wm_viewer_chrome_hit_test(&layout, 0, 300));
     int32_t cx = 0, cy = 0;
-    wm_viewer_chrome_to_content(&layout, 10, 30, &cx, &cy);
-    assert_eq(8, cx);
-    assert_eq(6, cy);
+    wm_viewer_chrome_to_content(&layout, 10, 50, &cx, &cy);
+    assert_eq(9, cx);
+    assert_eq(8, cy);
 
     wm_viewer_chrome_layout_for_content(640u, 400u,
                                         WM_SURFACE_FLAG_DECORATED, &layout);
     assert_eq(0, layout.resize_grip.w);
     assert_eq(WM_VIEWER_CHROME_HIT_CLIENT,
-              wm_viewer_chrome_hit_test(&layout, 640, 420));
+              wm_viewer_chrome_hit_test(&layout, 640, 440));
 
     wm_viewer_chrome_layout_for_content(200u, 100u, 0u, &layout);
     assert_false(layout.decorated);
@@ -646,11 +652,11 @@ static void test_viewer_chrome_layout(void)
 
     uint32_t cw = 0u, ch = 0u;
     assert_true(wm_viewer_chrome_content_from_outer(
-        644u, 426u, WM_SURFACE_FLAG_DECORATED, &cw, &ch));
+        642u, 443u, WM_SURFACE_FLAG_DECORATED, &cw, &ch));
     assert_eq(640u, cw);
     assert_eq(400u, ch);
     assert_false(wm_viewer_chrome_content_from_outer(
-        3u, 10u, WM_SURFACE_FLAG_DECORATED, &cw, &ch));
+        2u, 10u, WM_SURFACE_FLAG_DECORATED, &cw, &ch));
     assert_true(wm_viewer_chrome_content_from_outer(
         200u, 100u, 0u, &cw, &ch));
     assert_eq(200u, cw);

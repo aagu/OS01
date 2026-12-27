@@ -1,7 +1,11 @@
 #include "wm_viewer_core.h"
 #include "wm_viewer_chrome.h"
-#include "wm_viewer_font.h"
 #include "wm_viewer_keymap.h"
+
+#include <gfx_cjk_font.h>
+#include <gfx_icon.h>
+#include <gfx_m3.h>
+#include <gfx_tokens.h>
 
 #include <signal.h>
 #include <stdbool.h>
@@ -18,21 +22,16 @@ typedef struct wm_viewer_run_opts {
     bool        headless;
     const char *dump_ppm_dir;
     uint32_t    max_frames;
+    uint32_t    scale_pct;
+    uint32_t    theme_seed;
+    bool        dark_mode;
+    uint8_t     focus_ring_dp;
 } wm_viewer_run_opts_t;
 
 int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts);
 extern volatile sig_atomic_t g_stop;
 
 #ifndef WM_VIEWER_HEADLESS_ONLY
-
-#define WM_VIEWER_TITLE_ACTIVE   0x002B4C7Eu
-#define WM_VIEWER_TITLE_INACTIVE 0x002D333Bu
-#define WM_VIEWER_BORDER_ACTIVE  0x005294E2u
-#define WM_VIEWER_BORDER_INACTIVE 0x00454D59u
-#define WM_VIEWER_TITLE_TEXT     0x00F4F6F9u
-#define WM_VIEWER_CLOSE_BG       0x00C84B4Bu
-#define WM_VIEWER_CLOSE_FG       0x00FFFFFFu
-#define WM_VIEWER_GRIP_COLOR     0x008A95A5u
 
 typedef struct sdl_win_slot {
     bool          in_use;
@@ -43,6 +42,7 @@ typedef struct sdl_win_slot {
     SDL_Texture  *texture;
     SDL_Texture  *titlebar_tex;
     uint32_t      titlebar_w;
+    uint32_t      titlebar_h;
     uint32_t      tex_w;
     uint32_t      tex_h;
     uint32_t      flags;
@@ -52,6 +52,8 @@ typedef struct sdl_win_slot {
     uint32_t      cfg_h;
     char          title[WM_TITLE_MAX];
     bool          focused;
+    bool          maximized;
+    wm_viewer_chrome_hit_t hover_hit;
     bool          redraw;
     bool          chrome_dirty;
     bool          dragging;
@@ -64,6 +66,10 @@ typedef struct sdl_win_slot {
     int32_t       resize_start_gy;
     uint8_t       buttons;
     uint32_t      pointer_serial;
+    uint32_t      scale_pct;
+    gfx_seed_t    theme_seed;
+    bool          dark_mode;
+    uint8_t       focus_ring_dp;
 } sdl_win_slot_t;
 
 typedef struct sdl_backend {
@@ -74,6 +80,10 @@ typedef struct sdl_backend {
     uint32_t          max_frames;
     bool              quit;
     bool              suppress_clip_echo;
+    uint32_t          scale_pct;
+    gfx_seed_t        theme_seed;
+    bool              dark_mode;
+    uint8_t           focus_ring_dp;
 } sdl_backend_t;
 
 static void set_draw_color(SDL_Renderer *renderer, uint32_t rgb)
@@ -92,63 +102,6 @@ static void fill_rect(SDL_Renderer *renderer, int32_t x, int32_t y,
     set_draw_color(renderer, rgb);
     SDL_Rect r = { x, y, w, h };
     SDL_RenderFillRect(renderer, &r);
-}
-
-static void buffer_fill_rect(uint32_t *dst, uint32_t dst_w, uint32_t dst_h,
-                             int32_t x, int32_t y, int32_t w, int32_t h,
-                             uint32_t rgb)
-{
-    uint32_t argb = 0xFF000000u | (rgb & 0x00FFFFFFu);
-    for (int32_t py = y; py < y + h; ++py) {
-        if (py < 0 || (uint32_t)py >= dst_h) continue;
-        for (int32_t px = x; px < x + w; ++px) {
-            if (px < 0 || (uint32_t)px >= dst_w) continue;
-            dst[(size_t)py * dst_w + (uint32_t)px] = argb;
-        }
-    }
-}
-
-static void buffer_draw_text_lcd(uint32_t *dst, uint32_t dst_w, uint32_t dst_h,
-                                 int32_t x, int32_t y, const char *text,
-                                 int32_t max_right, uint32_t bg_rgb,
-                                 uint32_t fg_rgb)
-{
-    int32_t bg_r = (int32_t)((bg_rgb >> 16) & 0xFFu);
-    int32_t bg_g = (int32_t)((bg_rgb >> 8) & 0xFFu);
-    int32_t bg_b = (int32_t)(bg_rgb & 0xFFu);
-    int32_t fg_r = (int32_t)((fg_rgb >> 16) & 0xFFu);
-    int32_t fg_g = (int32_t)((fg_rgb >> 8) & 0xFFu);
-    int32_t fg_b = (int32_t)(fg_rgb & 0xFFu);
-
-    int32_t cx = x;
-    const unsigned char *p = (const unsigned char *)text;
-    for (; p && *p; ++p) {
-        if (cx + WM_VIEWER_FONT_W > max_right) break;
-        unsigned char ch = (*p >= 32u && *p < 127u) ? *p : (unsigned char)'?';
-        const uint8_t (*glyph)[WM_VIEWER_FONT_W * 3] =
-            k_wm_viewer_font_lcd[ch - 32u];
-        for (int32_t gy = 0; gy < WM_VIEWER_FONT_H; ++gy) {
-            int32_t py = y + gy;
-            if (py < 0 || (uint32_t)py >= dst_h) continue;
-            for (int32_t gx = 0; gx < WM_VIEWER_FONT_W; ++gx) {
-                int32_t px = cx + gx;
-                if (px < 0 || (uint32_t)px >= dst_w) continue;
-                uint8_t cr = glyph[gy][gx * 3 + 0];
-                uint8_t cg = glyph[gy][gx * 3 + 1];
-                uint8_t cb = glyph[gy][gx * 3 + 2];
-                if ((cr | cg | cb) == 0u) continue;
-                int32_t rr = bg_r + ((fg_r - bg_r) * (int32_t)cr) / 255;
-                int32_t gg = bg_g + ((fg_g - bg_g) * (int32_t)cg) / 255;
-                int32_t bb = bg_b + ((fg_b - bg_b) * (int32_t)cb) / 255;
-                dst[(size_t)py * dst_w + (uint32_t)px] =
-                    0xFF000000u |
-                    ((uint32_t)rr << 16) |
-                    ((uint32_t)gg << 8) |
-                    (uint32_t)bb;
-            }
-        }
-        cx += WM_VIEWER_FONT_W;
-    }
 }
 
 static sdl_win_slot_t *find_by_viewer_id(sdl_backend_t *b, uint32_t viewer_win_id)
@@ -201,8 +154,38 @@ static bool ensure_texture(sdl_win_slot_t *slot, uint32_t w, uint32_t h)
 static void slot_layout(const sdl_win_slot_t *slot,
                         wm_viewer_chrome_layout_t *layout)
 {
-    wm_viewer_chrome_layout_for_outer(slot->outer_w, slot->outer_h,
-                                      slot->flags, layout);
+    wm_viewer_chrome_layout_for_outer_scaled(slot->outer_w, slot->outer_h,
+                                             slot->flags, slot->scale_pct,
+                                             layout);
+}
+
+static void draw_m3_title_button(gfx_surface_t *s,
+                                 const gfx_color_scheme_t *sc,
+                                 const wm_viewer_chrome_rect_t *br,
+                                 wm_viewer_chrome_hit_t hit,
+                                 wm_viewer_chrome_hit_t hover_hit,
+                                 gfx_icon_id_t icon_id,
+                                 uint32_t scale_pct)
+{
+    if (!br || br->w <= 0 || br->h <= 0) return;
+    bool hovered = (hover_hit == hit);
+    uint32_t bg = sc->surface_container_highest;
+    uint32_t fg = sc->on_surface_variant;
+    if (hit == WM_VIEWER_CHROME_HIT_CLOSE && hovered) {
+        bg = sc->error;
+        fg = sc->on_error;
+    } else if (hovered) {
+        bg = sc->secondary_container;
+        fg = sc->on_secondary_container;
+    }
+    int32_t rad = br->w / 2;
+    gfx_m3_fill_rrect(s, br->x, br->y, br->w, br->h, rad, bg);
+    int32_t icon_px = gui_dp_to_px(14, scale_pct);
+    if (icon_px > br->w - 4) icon_px = br->w - 4;
+    if (icon_px < 8) icon_px = 8;
+    int32_t ix = br->x + (br->w - icon_px) / 2;
+    int32_t iy = br->y + (br->h - icon_px) / 2;
+    gfx_draw_icon(s, icon_id, ix, iy, icon_px, fg);
 }
 
 static bool ensure_titlebar_texture(sdl_win_slot_t *slot,
@@ -210,9 +193,10 @@ static bool ensure_titlebar_texture(sdl_win_slot_t *slot,
 {
     if (!slot || !slot->renderer || !layout || !layout->decorated) return false;
     uint32_t w = slot->outer_w;
-    uint32_t h = WM_VIEWER_CHROME_TITLE_H;
-    if (w == 0u) return false;
-    if (slot->titlebar_tex && slot->titlebar_w == w && !slot->chrome_dirty) {
+    uint32_t h = layout->title_h;
+    if (w == 0u || h == 0u) return false;
+    if (slot->titlebar_tex && slot->titlebar_w == w && slot->titlebar_h == h &&
+        !slot->chrome_dirty) {
         return true;
     }
 
@@ -220,32 +204,63 @@ static bool ensure_titlebar_texture(sdl_win_slot_t *slot,
     uint32_t *pixels = (uint32_t *)malloc(count * sizeof(uint32_t));
     if (!pixels) return false;
 
-    uint32_t title_col = slot->focused ? WM_VIEWER_TITLE_ACTIVE
-                                       : WM_VIEWER_TITLE_INACTIVE;
-    buffer_fill_rect(pixels, w, h, 0, 0, (int32_t)w, (int32_t)h, title_col);
+    gfx_seed_t seed = slot->theme_seed < GFX_SEED_COUNT ? slot->theme_seed : GFX_SEED_SAGE;
+    const gfx_color_scheme_t *sc = &g_m3_palettes[seed][slot->dark_mode ? 1 : 0];
+    uint32_t scale = gui_clamp_scale_pct(slot->scale_pct);
+    uint32_t border = layout->border;
+    uint32_t tb_col = slot->focused ? sc->surface_container_high
+                                    : sc->surface_container;
 
-    wm_viewer_chrome_rect_t cb = layout->close_btn;
-    buffer_fill_rect(pixels, w, h, cb.x, cb.y, cb.w, cb.h, WM_VIEWER_CLOSE_BG);
-    buffer_draw_text_lcd(pixels, w, h,
-                         cb.x + (cb.w - WM_VIEWER_FONT_W) / 2,
-                         cb.y + (cb.h - WM_VIEWER_FONT_H) / 2,
-                         "X", cb.x + cb.w,
-                         WM_VIEWER_CLOSE_BG, WM_VIEWER_CLOSE_FG);
+    gfx_surface_t s;
+    gfx_surface_init(&s, pixels, (int32_t)w, (int32_t)h, (int32_t)w);
+    gfx_m3_fill_rect(&s, 0, 0, (int32_t)w, (int32_t)h, tb_col);
 
+    /* Subtle top-corner rounding highlight (no transparent black corners in SDL window). */
+    int32_t rad = slot->maximized ? 0 : (int32_t)layout->radius;
+    if (rad > 0) {
+        gfx_m3_fill_rect(&s, 0, 0, (int32_t)w, (int32_t)h, sc->outline_variant);
+        gfx_m3_fill_rrect(&s, 0, 0, (int32_t)w, (int32_t)h + rad, rad, tb_col);
+    }
+
+    /* Bottom divider hairline */
+    if (border > 0u) {
+        gfx_m3_fill_rect(&s, 0, (int32_t)(h - border), (int32_t)w, (int32_t)border,
+                         sc->outline_variant);
+    }
+
+    /* Right-side 3 M3 capsule icon buttons */
+    draw_m3_title_button(&s, sc, &layout->min_btn, WM_VIEWER_CHROME_HIT_MIN,
+                         slot->hover_hit, GFX_ICON_MINIMIZE, scale);
+    draw_m3_title_button(&s, sc, &layout->max_btn, WM_VIEWER_CHROME_HIT_MAX,
+                         slot->hover_hit,
+                         slot->maximized ? GFX_ICON_RESTORE : GFX_ICON_MAXIMIZE,
+                         scale);
+    draw_m3_title_button(&s, sc, &layout->close_btn, WM_VIEWER_CHROME_HIT_CLOSE,
+                         slot->hover_hit, GFX_ICON_CLOSE, scale);
+
+    /* Left-aligned UTF-8 title (CJK + ASCII) clipped before leftmost button */
     const char *title = (slot->title[0] != '\0')
                             ? slot->title : "OS01 Remote Window";
-    buffer_draw_text_lcd(pixels, w, h, 8,
-                         ((int32_t)WM_VIEWER_CHROME_TITLE_H - WM_VIEWER_FONT_H) / 2,
-                         title, cb.x - 6,
-                         title_col, WM_VIEWER_TITLE_TEXT);
+    int32_t pad_l = gui_dp_to_px(14, scale);
+    int32_t pad_r = gui_dp_to_px(8, scale);
+    int32_t text_max_x = layout->min_btn.x - pad_r;
+    if (text_max_x > pad_l) {
+        int32_t glyph_h = gui_dp_to_px(16, scale);
+        int32_t text_y = ((int32_t)h - glyph_h) / 2;
+        if (text_y < 0) text_y = 0;
+        uint32_t fg = slot->focused ? sc->on_surface : sc->on_surface_variant;
+        gfx_set_clip_rect(&s, pad_l, 0, text_max_x - pad_l, (int32_t)h);
+        gfx_cjk_draw_text(&s, title, pad_l, text_y, scale, fg);
+    }
 
-    if (!slot->titlebar_tex || slot->titlebar_w != w) {
+    if (!slot->titlebar_tex || slot->titlebar_w != w || slot->titlebar_h != h) {
         if (slot->titlebar_tex) SDL_DestroyTexture(slot->titlebar_tex);
         slot->titlebar_tex = SDL_CreateTexture(slot->renderer,
                                                SDL_PIXELFORMAT_ARGB8888,
                                                SDL_TEXTUREACCESS_STREAMING,
                                                (int)w, (int)h);
         slot->titlebar_w = w;
+        slot->titlebar_h = h;
         if (!slot->titlebar_tex) {
             free(pixels);
             return false;
@@ -263,8 +278,11 @@ static void render_slot(sdl_win_slot_t *slot)
     wm_viewer_chrome_layout_t layout;
     slot_layout(slot, &layout);
 
+    gfx_seed_t seed = slot->theme_seed < GFX_SEED_COUNT ? slot->theme_seed : GFX_SEED_SAGE;
+    const gfx_color_scheme_t *sc = &g_m3_palettes[seed][slot->dark_mode ? 1 : 0];
+
     SDL_Renderer *ren = slot->renderer;
-    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    set_draw_color(ren, sc->surface_container_low);
     SDL_RenderClear(ren);
 
     if (slot->texture && layout.content.w > 0 && layout.content.h > 0) {
@@ -276,38 +294,39 @@ static void render_slot(sdl_win_slot_t *slot)
     }
 
     if (layout.decorated) {
-        uint32_t border_col = slot->focused ? WM_VIEWER_BORDER_ACTIVE
-                                            : WM_VIEWER_BORDER_INACTIVE;
+        uint32_t border_px = layout.border;
+        uint32_t border_col = sc->outline_variant;
+        if (slot->focused && slot->focus_ring_dp > 0u) {
+            border_col = sc->primary;
+            border_px = (uint32_t)gui_dp_to_px((int32_t)slot->focus_ring_dp,
+                                               slot->scale_pct);
+            if (border_px == 0u) border_px = 1u;
+        }
         if (ensure_titlebar_texture(slot, &layout)) {
-            SDL_Rect dst = { 0, 0, (int)slot->outer_w,
-                             (int)WM_VIEWER_CHROME_TITLE_H };
+            SDL_Rect dst = { 0, 0, (int)slot->outer_w, (int)layout.title_h };
             SDL_RenderCopy(ren, slot->titlebar_tex, NULL, &dst);
         }
 
-        int32_t body_y = (int32_t)WM_VIEWER_CHROME_TITLE_H;
+        int32_t body_y = (int32_t)layout.title_h;
         int32_t body_h = (int32_t)slot->outer_h - body_y;
-        fill_rect(ren, 0, body_y, (int32_t)WM_VIEWER_CHROME_BORDER, body_h,
-                  border_col);
-        fill_rect(ren, (int32_t)slot->outer_w - (int32_t)WM_VIEWER_CHROME_BORDER,
-                  body_y, (int32_t)WM_VIEWER_CHROME_BORDER, body_h, border_col);
-        fill_rect(ren, 0,
-                  (int32_t)slot->outer_h - (int32_t)WM_VIEWER_CHROME_BORDER,
-                  (int32_t)slot->outer_w, (int32_t)WM_VIEWER_CHROME_BORDER,
-                  border_col);
-        /* Outer 1px outline matching wm_render.c gfx_rect(). */
-        fill_rect(ren, 0, 0, (int32_t)slot->outer_w, 1, border_col);
-        fill_rect(ren, 0, (int32_t)slot->outer_h - 1, (int32_t)slot->outer_w, 1,
-                  border_col);
-        fill_rect(ren, 0, 0, 1, (int32_t)slot->outer_h, border_col);
-        fill_rect(ren, (int32_t)slot->outer_w - 1, 0, 1,
-                  (int32_t)slot->outer_h, border_col);
+        fill_rect(ren, 0, body_y, (int32_t)border_px, body_h, border_col);
+        fill_rect(ren, (int32_t)slot->outer_w - (int32_t)border_px,
+                  body_y, (int32_t)border_px, body_h, border_col);
+        fill_rect(ren, 0, (int32_t)slot->outer_h - (int32_t)border_px,
+                  (int32_t)slot->outer_w, (int32_t)border_px, border_col);
+        if (slot->focused && slot->focus_ring_dp > 0u) {
+            fill_rect(ren, 0, 0, (int32_t)slot->outer_w, (int32_t)border_px, border_col);
+            fill_rect(ren, 0, 0, (int32_t)border_px, (int32_t)layout.title_h, border_col);
+            fill_rect(ren, (int32_t)slot->outer_w - (int32_t)border_px, 0,
+                      (int32_t)border_px, (int32_t)layout.title_h, border_col);
+        }
 
         if (layout.resize_grip.w > 0 && layout.resize_grip.h > 0) {
             wm_viewer_chrome_rect_t rg = layout.resize_grip;
             fill_rect(ren, rg.x + 4, rg.y + rg.h - 4, 6, 2,
-                      WM_VIEWER_GRIP_COLOR);
+                      sc->on_surface_variant);
             fill_rect(ren, rg.x + rg.w - 4, rg.y + 4, 2, 6,
-                      WM_VIEWER_GRIP_COLOR);
+                      sc->on_surface_variant);
         }
     }
 
@@ -358,7 +377,8 @@ static void cb_surface_created(wm_viewer_core_t *core,
     if (!slot) return;
 
     wm_viewer_chrome_layout_t layout;
-    wm_viewer_chrome_layout_for_content(width, height, flags, &layout);
+    wm_viewer_chrome_layout_for_content_scaled(width, height, flags,
+                                               b->scale_pct, &layout);
     Uint32 sdl_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_BORDERLESS;
     if (flags & WM_SURFACE_FLAG_RESIZABLE) sdl_flags |= SDL_WINDOW_RESIZABLE;
 
@@ -391,6 +411,10 @@ static void cb_surface_created(wm_viewer_core_t *core,
     slot->outer_h = layout.outer_h;
     slot->cfg_w = width;
     slot->cfg_h = height;
+    slot->scale_pct = b->scale_pct;
+    slot->theme_seed = b->theme_seed;
+    slot->dark_mode = b->dark_mode;
+    slot->focus_ring_dp = b->focus_ring_dp;
     snprintf(slot->title, sizeof(slot->title), "%s", win_title);
     slot->focused = (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
     slot->redraw = true;
@@ -585,9 +609,9 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
             slot_layout(slot, &layout);
             int32_t min_w = 1, min_h = 1;
             if (layout.decorated) {
-                min_w = WM_VIEWER_CHROME_MIN_CONTENT_W + 2 * WM_VIEWER_CHROME_BORDER;
+                min_w = WM_VIEWER_CHROME_MIN_CONTENT_W + 2 * (int32_t)layout.border;
                 min_h = WM_VIEWER_CHROME_MIN_CONTENT_H +
-                        WM_VIEWER_CHROME_TITLE_H + WM_VIEWER_CHROME_BORDER;
+                        (int32_t)layout.title_h + (int32_t)layout.border;
             }
             if (nw < min_w) nw = min_w;
             if (nh < min_h) nh = min_h;
@@ -602,6 +626,15 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
         slot_layout(slot, &layout);
         wm_viewer_chrome_hit_t hit =
             wm_viewer_chrome_hit_test(&layout, ev->motion.x, ev->motion.y);
+        wm_viewer_chrome_hit_t btn_hover =
+            (hit == WM_VIEWER_CHROME_HIT_MIN ||
+             hit == WM_VIEWER_CHROME_HIT_MAX ||
+             hit == WM_VIEWER_CHROME_HIT_CLOSE) ? hit : WM_VIEWER_CHROME_HIT_NONE;
+        if (slot->hover_hit != btn_hover) {
+            slot->hover_hit = btn_hover;
+            slot->chrome_dirty = true;
+            slot->redraw = true;
+        }
         if (hit != WM_VIEWER_CHROME_HIT_CLIENT && slot->buttons == 0u) {
             break;
         }
@@ -633,6 +666,22 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
             slot_layout(slot, &layout);
             wm_viewer_chrome_hit_t hit =
                 wm_viewer_chrome_hit_test(&layout, ev->button.x, ev->button.y);
+            if (bit == (1u << 0) && hit == WM_VIEWER_CHROME_HIT_MIN) {
+                SDL_MinimizeWindow(slot->window);
+                break;
+            }
+            if (bit == (1u << 0) && hit == WM_VIEWER_CHROME_HIT_MAX) {
+                if (slot->maximized) {
+                    SDL_RestoreWindow(slot->window);
+                    slot->maximized = false;
+                } else {
+                    SDL_MaximizeWindow(slot->window);
+                    slot->maximized = true;
+                }
+                slot->chrome_dirty = true;
+                slot->redraw = true;
+                break;
+            }
             if (bit == (1u << 0) && hit == WM_VIEWER_CHROME_HIT_CLOSE) {
                 (void)wm_viewer_send_close(b->core, slot->viewer_win_id);
                 break;
@@ -794,6 +843,11 @@ int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts)
     memset(&backend, 0, sizeof(backend));
     backend.dump_ppm_dir = opts->dump_ppm_dir;
     backend.max_frames = opts->max_frames;
+    backend.scale_pct = opts->scale_pct ? opts->scale_pct : 100u;
+    backend.theme_seed = (opts->theme_seed < GFX_SEED_COUNT)
+                             ? (gfx_seed_t)opts->theme_seed : GFX_SEED_SAGE;
+    backend.dark_mode = opts->dark_mode;
+    backend.focus_ring_dp = opts->focus_ring_dp;
 
     wm_viewer_callbacks_t cbs = {
         .on_surface_created   = cb_surface_created,

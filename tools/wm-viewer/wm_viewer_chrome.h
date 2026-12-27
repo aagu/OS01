@@ -8,12 +8,16 @@
 extern "C" {
 #endif
 
-/* Client-side decoration geometry mirrored from user/wm/wm_scene.c SSD. */
-#define WM_VIEWER_CHROME_TITLE_H       24
-#define WM_VIEWER_CHROME_BORDER        2
-#define WM_VIEWER_CHROME_CLOSE_W       20
-#define WM_VIEWER_CHROME_CLOSE_H       18
-#define WM_VIEWER_CHROME_RESIZE_GRIP   12
+/* Client-side decoration geometry aligned with GUI-6B Material 3 + Fluent 8dp SSD. */
+#define WM_VIEWER_CHROME_TITLE_H       42
+#define WM_VIEWER_CHROME_BORDER        1
+#define WM_VIEWER_CHROME_RADIUS        8
+#define WM_VIEWER_CHROME_BTN_SIZE      28
+#define WM_VIEWER_CHROME_BTN_GAP       6
+#define WM_VIEWER_CHROME_BTN_PAD_R     10
+#define WM_VIEWER_CHROME_CLOSE_W       WM_VIEWER_CHROME_BTN_SIZE
+#define WM_VIEWER_CHROME_CLOSE_H       WM_VIEWER_CHROME_BTN_SIZE
+#define WM_VIEWER_CHROME_RESIZE_GRIP   14
 #define WM_VIEWER_CHROME_MIN_CONTENT_W 96
 #define WM_VIEWER_CHROME_MIN_CONTENT_H 64
 
@@ -27,13 +31,17 @@ typedef struct wm_viewer_chrome_rect {
 typedef struct wm_viewer_chrome_layout {
     bool decorated;
     bool resizable;
+    uint32_t scale_pct;
     uint32_t outer_w;
     uint32_t outer_h;
     uint32_t content_w;
     uint32_t content_h;
     uint32_t title_h;
     uint32_t border;
+    uint32_t radius;
     wm_viewer_chrome_rect_t titlebar;
+    wm_viewer_chrome_rect_t min_btn;
+    wm_viewer_chrome_rect_t max_btn;
     wm_viewer_chrome_rect_t close_btn;
     wm_viewer_chrome_rect_t resize_grip;
     wm_viewer_chrome_rect_t content;
@@ -43,6 +51,8 @@ typedef enum wm_viewer_chrome_hit {
     WM_VIEWER_CHROME_HIT_NONE = 0,
     WM_VIEWER_CHROME_HIT_CLIENT,
     WM_VIEWER_CHROME_HIT_TITLEBAR,
+    WM_VIEWER_CHROME_HIT_MIN,
+    WM_VIEWER_CHROME_HIT_MAX,
     WM_VIEWER_CHROME_HIT_CLOSE,
     WM_VIEWER_CHROME_HIT_RESIZE_BR,
     WM_VIEWER_CHROME_HIT_BORDER
@@ -52,10 +62,20 @@ void wm_viewer_chrome_layout_for_content(uint32_t content_w,
                                          uint32_t content_h,
                                          uint32_t flags,
                                          wm_viewer_chrome_layout_t *out);
+void wm_viewer_chrome_layout_for_content_scaled(uint32_t content_w,
+                                                uint32_t content_h,
+                                                uint32_t flags,
+                                                uint32_t scale_pct,
+                                                wm_viewer_chrome_layout_t *out);
 void wm_viewer_chrome_layout_for_outer(uint32_t outer_w,
                                        uint32_t outer_h,
                                        uint32_t flags,
                                        wm_viewer_chrome_layout_t *out);
+void wm_viewer_chrome_layout_for_outer_scaled(uint32_t outer_w,
+                                              uint32_t outer_h,
+                                              uint32_t flags,
+                                              uint32_t scale_pct,
+                                              wm_viewer_chrome_layout_t *out);
 bool wm_viewer_chrome_content_from_outer(uint32_t outer_w,
                                          uint32_t outer_h,
                                          uint32_t flags,

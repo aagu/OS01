@@ -15,7 +15,7 @@ PROFILE   ?= x86_64-clang
 WM_VIEWER_LZ4_STAGE ?= $(OS01_ROOT)/build/$(PROFILE)/pkg/packages/lz4/lz4-host
 
 CFLAGS_BASE := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE \
-               -I$(OS01_ROOT)/libwm/include -I$(CURDIR) \
+               -I$(OS01_ROOT)/libwm/include -I$(OS01_ROOT)/libgfx -I$(CURDIR) \
                -I$(WM_VIEWER_LZ4_STAGE)/usr/include
 
 ifeq ($(WM_VIEWER_HEADLESS),1)
@@ -44,6 +44,10 @@ OBJS := \
     $(OBJ_DIR)/wm_proto_common_gen.o \
     $(OBJ_DIR)/wm_proto_server_gen.o \
     $(OBJ_DIR)/wm_lz4.o \
+    $(OBJ_DIR)/gfx_tokens.o \
+    $(OBJ_DIR)/gfx_m3_primitives.o \
+    $(OBJ_DIR)/gfx_icon.o \
+    $(OBJ_DIR)/gfx_cjk_font.o \
     $(OBJ_DIR)/wm_viewer_core.o \
     $(OBJ_DIR)/wm_viewer_chrome.o \
     $(OBJ_DIR)/wm_viewer_sdl.o \
@@ -78,6 +82,9 @@ $(OBJ_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(WM_PROTO_GEN_HD
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
 $(OBJ_DIR)/wm_viewer_chrome.o: wm_viewer_chrome.c wm_viewer_chrome.h $(WM_PROTO_GEN_HDRS) | $(OBJ_DIR)
+	$(CC) $(CFLAGS_BASE) -c $< -o $@
+
+$(OBJ_DIR)/gfx_%.o: $(OS01_ROOT)/libgfx/gfx_%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
 $(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_chrome.h wm_viewer_font.h wm_viewer_keymap.h | $(OBJ_DIR)

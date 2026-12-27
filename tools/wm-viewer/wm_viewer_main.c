@@ -16,6 +16,10 @@ typedef struct wm_viewer_run_opts {
     bool        headless;
     const char *dump_ppm_dir;
     uint32_t    max_frames;
+    uint32_t    scale_pct;
+    uint32_t    theme_seed;
+    bool        dark_mode;
+    uint8_t     focus_ring_dp;
 } wm_viewer_run_opts_t;
 
 extern int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts);
@@ -134,6 +138,10 @@ static void print_usage(const char *argv0)
             "Usage: %s [options]\n"
             "  --listen <ip>:<port>   Bind address and port (default: 127.0.0.1:7100)\n"
             "  --screen <W>x<H>       Advertised screen size (default: 1920x1080)\n"
+            "  --scale <100..250>     HiDPI UI scale percent (default: OS01_SCALE or 100)\n"
+            "  --seed sage|slate|orchid|clay  Material 3 seed color (default: sage)\n"
+            "  --dark                 Use Dark Material 3 theme\n"
+            "  --focus-ring <0..2>    High-contrast focus border width in dp (default: 0)\n"
             "  --headless             Run without SDL2 display (protocol + optional PPM dump)\n"
             "  --dump-ppm <dir>       Write each committed frame as PPM into <dir>\n"
             "  --max-frames <n>       Exit cleanly after <n> committed frames\n"
@@ -165,6 +173,14 @@ int main(int argc, char **argv)
     opts.port = 7100u;
     opts.screen_w = 1920u;
     opts.screen_h = 1080u;
+    opts.scale_pct = 100u;
+    const char *env_scale = getenv("OS01_SCALE");
+    if (env_scale && env_scale[0] != '\0') {
+        int s = atoi(env_scale);
+        if (s >= 100 && s <= 250) {
+            opts.scale_pct = (uint32_t)s;
+        }
+    }
 #ifdef WM_VIEWER_HEADLESS_ONLY
     opts.headless = true;
 #endif
@@ -187,6 +203,32 @@ int main(int argc, char **argv)
             }
             opts.screen_w = w;
             opts.screen_h = h;
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            int s = atoi(argv[++i]);
+            if (s < 100 || s > 250) {
+                fprintf(stderr, "wm-viewer: invalid --scale value (expected 100..250)\n");
+                return 2;
+            }
+            opts.scale_pct = (uint32_t)s;
+        } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+            const char *v = argv[++i];
+            if (strcmp(v, "sage") == 0) opts.theme_seed = 0u;
+            else if (strcmp(v, "slate") == 0) opts.theme_seed = 1u;
+            else if (strcmp(v, "orchid") == 0) opts.theme_seed = 2u;
+            else if (strcmp(v, "clay") == 0) opts.theme_seed = 3u;
+            else {
+                fprintf(stderr, "wm-viewer: invalid --seed value '%s'\n", v);
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--dark") == 0) {
+            opts.dark_mode = true;
+        } else if (strcmp(argv[i], "--focus-ring") == 0 && i + 1 < argc) {
+            int fr = atoi(argv[++i]);
+            if (fr < 0 || fr > 2) {
+                fprintf(stderr, "wm-viewer: invalid --focus-ring value (expected 0..2)\n");
+                return 2;
+            }
+            opts.focus_ring_dp = (uint8_t)fr;
         } else if (strcmp(argv[i], "--headless") == 0) {
             opts.headless = true;
         } else if (strcmp(argv[i], "--dump-ppm") == 0 && i + 1 < argc) {
