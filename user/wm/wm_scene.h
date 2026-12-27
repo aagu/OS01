@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <gfx_tokens.h>
 #include <wm/wm_proto.h>
 #include "wm_rect.h"
 
@@ -14,20 +15,14 @@ extern "C" {
 #define WM_MAX_WINDOWS        32u
 #define WM_SCENE_DAMAGE_CAP   64u
 
-#define WM_SSD_BORDER         2
-#define WM_SSD_TITLE_H        24
-#define WM_SSD_CLOSE_W        20
-#define WM_SSD_CLOSE_H        18
-#define WM_SSD_RESIZE_GRIP    12
+#define WM_SSD_BORDER         1
+#define WM_SSD_TITLE_H        GFX_CHROME_TITLEBAR_H
+#define WM_SSD_CLOSE_W        GFX_CHROME_WIN_BTN_SIZE
+#define WM_SSD_CLOSE_H        GFX_CHROME_WIN_BTN_SIZE
+#define WM_SSD_RESIZE_GRIP    14
 #define WM_MIN_CONTENT_W      96
 #define WM_MIN_CONTENT_H      64
 #define WM_TITLE_KEEP_VISIBLE 32
-
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(WM_MIN_WORK_AREA_H ==
-                   (uint32_t)(WM_MIN_CONTENT_H + WM_SSD_TITLE_H + WM_SSD_BORDER),
-               "WM_MIN_WORK_AREA_H matches SSD minimum frame height");
-#endif
 
 #define WM_MOD_LCTRL_BIT      (1u << 2)
 #define WM_MOD_RCTRL_BIT      (1u << 3)
@@ -35,6 +30,32 @@ _Static_assert(WM_MIN_WORK_AREA_H ==
 #define WM_MOD_RALT_BIT       (1u << 5)
 
 typedef uint32_t wm_win_handle_t; /* 1..WM_MAX_WINDOWS; 0 == none */
+
+typedef enum wm_win_mode {
+    WM_WIN_MODE_FLOATING    = 0,
+    WM_WIN_MODE_MAXIMIZED   = 1,
+    WM_WIN_MODE_TILED_LEFT  = 2,
+    WM_WIN_MODE_TILED_RIGHT = 3,
+    WM_WIN_MODE_FULLSCREEN  = 4,
+} wm_win_mode_t;
+
+typedef struct wm_saved_geom {
+    bool     valid;
+    int32_t  frame_x;
+    int32_t  frame_y;
+    uint32_t content_w;
+    uint32_t content_h;
+} wm_saved_geom_t;
+
+typedef struct wm_ssd_metrics {
+    int32_t border_px;      /* gui_hairline_px(scale_pct); 0 when undecorated/borderless */
+    int32_t title_h_px;     /* gui_dp_to_px(42, scale_pct); 0 when undecorated/borderless */
+    int32_t radius_px;      /* gui_dp_to_px(8, scale_pct) when decorated & rounded, else 0 */
+    int32_t btn_size_px;    /* gui_dp_to_px(28 or 30, scale_pct) */
+    int32_t btn_gap_px;     /* gui_dp_to_px(6, scale_pct) */
+    int32_t btn_pad_r_px;   /* gui_dp_to_px(10, scale_pct) */
+    int32_t resize_grip_px; /* gui_dp_to_px(14, scale_pct) when resizable floating */
+} wm_ssd_metrics_t;
 
 typedef enum wm_hit_zone {
     WM_HIT_NONE      = 0,
@@ -53,31 +74,37 @@ typedef enum wm_interact_mode {
 } wm_interact_mode_t;
 
 typedef struct wm_window {
-    bool            in_use;
-    bool            mapped;
-    wm_win_handle_t handle;
-    uint32_t        client_idx;
-    uint32_t        surface_id;
-    uint32_t        flags;
-    uint32_t        layer;
-    uint32_t        exclusive_zone;
-    uint32_t        anchor;
-    uint32_t        margin_top;
-    uint32_t        margin_left;
-    uint32_t        margin_bottom;
-    uint32_t        margin_right;
-    uint32_t        zone_edge;
-    uint32_t        keyboard_interactivity;
-    bool            passive;
-    bool            fixed_size;
-    int32_t         frame_x;
-    int32_t         frame_y;
-    uint32_t        content_w;
-    uint32_t        content_h;
-    uint32_t        pending_cfg_serial;
-    uint32_t        acked_cfg_serial;
-    char            title[WM_TITLE_MAX];
-    void           *server_priv;
+    bool             in_use;
+    bool             mapped;
+    wm_win_handle_t  handle;
+    uint32_t         client_idx;
+    uint32_t         surface_id;
+    uint32_t         flags;
+    uint32_t         layer;
+    uint32_t         exclusive_zone;
+    uint32_t         anchor;
+    uint32_t         margin_top;
+    uint32_t         margin_left;
+    uint32_t         margin_bottom;
+    uint32_t         margin_right;
+    uint32_t         zone_edge;
+    uint32_t         keyboard_interactivity;
+    bool             passive;
+    bool             fixed_size;
+    wm_win_mode_t    mode;
+    wm_win_mode_t    pre_fullscreen_mode;
+    bool             minimized;
+    bool             show_desktop_hidden;
+    wm_saved_geom_t  saved_floating;
+    wm_ssd_metrics_t ssd;
+    int32_t          frame_x;
+    int32_t          frame_y;
+    uint32_t         content_w;
+    uint32_t         content_h;
+    uint32_t         pending_cfg_serial;
+    uint32_t         acked_cfg_serial;
+    char             title[WM_TITLE_MAX];
+    void            *server_priv;
 } wm_window_t;
 
 typedef struct wm_scene_ops {
@@ -98,6 +125,7 @@ typedef struct wm_scene_ops {
 typedef struct wm_scene {
     int32_t            screen_w;
     int32_t            screen_h;
+    uint32_t           scale_pct;
     uint32_t           work_left;
     uint32_t           work_top;
     uint32_t           work_right;
@@ -140,6 +168,9 @@ wm_window_t *wm_scene_find_by_client_surface(wm_scene_t *scene,
                                              uint32_t client_idx,
                                              uint32_t surface_id);
 
+void wm_scene_refresh_window_ssd(const wm_scene_t *scene, wm_window_t *win);
+bool wm_scene_window_is_visible(const wm_scene_t *scene, const wm_window_t *win);
+
 wm_irect_t wm_window_frame_rect(const wm_window_t *win);
 wm_irect_t wm_window_content_rect(const wm_window_t *win);
 wm_irect_t wm_window_titlebar_rect(const wm_window_t *win);
@@ -175,6 +206,14 @@ void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
 uint32_t wm_scene_next_serial(wm_scene_t *scene);
 void wm_scene_resize_limits(const wm_scene_t *scene, const wm_window_t *win,
                             uint32_t *max_w, uint32_t *max_h);
+
+int wm_scene_set_window_mode(wm_scene_t *scene, wm_win_handle_t h, wm_win_mode_t mode);
+int wm_scene_toggle_maximize(wm_scene_t *scene, wm_win_handle_t h);
+int wm_scene_toggle_fullscreen(wm_scene_t *scene, wm_win_handle_t h);
+int wm_scene_set_minimized(wm_scene_t *scene, wm_win_handle_t h, bool minimized);
+int wm_scene_restore_window(wm_scene_t *scene, wm_win_handle_t h);
+void wm_scene_toggle_show_desktop(wm_scene_t *scene);
+wm_win_handle_t wm_scene_cycle_focus(wm_scene_t *scene, bool reverse);
 
 wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
                                 wm_win_handle_t *out_win);

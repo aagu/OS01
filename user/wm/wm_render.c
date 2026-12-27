@@ -157,7 +157,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     size_t mapped_n = 0;
     for (uint32_t zi = 0; zi < scene->z_count; ++zi) {
         const wm_window_t *w = wm_scene_get_window_const(scene, scene->z_order[zi]);
-        if (w && w->mapped) {
+        if (wm_scene_window_is_visible(scene, w)) {
             wm_irect_t vf = wm_scene_visible_frame(scene, w);
             if (!wm_irect_valid(vf)) {
                 continue;

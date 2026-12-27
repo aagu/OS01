@@ -37,6 +37,9 @@ extern "C" {
 #define WM_STATE_ACTIVATED (1u << 0u)
 #define WM_STATE_RESIZING (1u << 1u)
 #define WM_STATE_MAXIMIZED (1u << 2u)
+#define WM_STATE_FULLSCREEN (1u << 3u)
+#define WM_STATE_TILED_LEFT (1u << 4u)
+#define WM_STATE_TILED_RIGHT (1u << 5u)
 
 /* Flags: wm_surface_flags */
 #define WM_SURFACE_FLAG_RESIZABLE (1u << 0u)

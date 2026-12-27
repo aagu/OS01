@@ -13345,6 +13345,31 @@
       ]
     },
     {
+      "id": "test_wm_state_machine",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.state_machine"
+      ],
+      "link": "wm-suite",
+      "framework": "none",
+      "subcases": [
+        "mode_transitions_and_snapshots",
+        "fullscreen_zorder_vs_top_and_overlay",
+        "minimized_orthogonality_and_rejects",
+        "cycle_focus_and_show_desktop_and_narrow_wa"
+      ],
+      "source": "hosttests/cases/test_wm_state_machine.c",
+      "subject": "wm-suite",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_wm_suite",
       "layer": "host",
       "subsystem": "gui",

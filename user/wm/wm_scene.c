@@ -74,15 +74,23 @@ static int window_stack_group(const wm_window_t *w)
         return w->passive ? 0 : 1;
     }
     if (w->layer == WM_LAYER_NORMAL) {
-        return 2;
+        return (w->mode == WM_WIN_MODE_FULLSCREEN && !w->minimized) ? 4 : 2;
     }
     if (w->layer == WM_LAYER_TOP) {
         return 3;
     }
     if (w->layer == WM_LAYER_OVERLAY) {
-        return 4;
+        return 5;
     }
     return 2;
+}
+
+bool wm_scene_window_is_visible(const wm_scene_t *scene, const wm_window_t *win)
+{
+    if (!scene || !win || !win->in_use || !win->mapped || win->minimized) {
+        return false;
+    }
+    return true;
 }
 
 static bool window_is_interactive_top(const wm_window_t *w)
@@ -96,7 +104,7 @@ static bool window_is_interactive_top(const wm_window_t *w)
 
 static bool window_is_focusable(const wm_window_t *w)
 {
-    if (!w || !w->in_use || !w->mapped) {
+    if (!w || !w->in_use || !w->mapped || w->minimized) {
         return false;
     }
     if (w->passive) {
@@ -238,13 +246,15 @@ static void scene_clamp_normal(wm_scene_t *scene, wm_window_t *w)
         w->frame_x = clamp_i32(w->frame_x, wa.x, max_x);
     }
     if (!y_anchored) {
-        int32_t max_y = wa.y + wa.h - WM_SSD_TITLE_H;
+        int32_t title_h = w->ssd.title_h_px > 0 ? w->ssd.title_h_px : WM_SSD_TITLE_H;
+        int32_t max_y = wa.y + wa.h - title_h;
         if (max_y < wa.y) max_y = wa.y;
         w->frame_y = clamp_i32(w->frame_y, wa.y, max_y);
     }
 }
 
 static void sync_hover(wm_scene_t *scene, int32_t px, int32_t py, uint8_t buttons);
+static void apply_window_mode_layout(wm_scene_t *scene, wm_window_t *w, bool force_configure);
 
 static void scene_update_work_area(wm_scene_t *scene)
 {
@@ -262,7 +272,11 @@ static void scene_update_work_area(wm_scene_t *scene)
     for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
         wm_window_t *w = &scene->windows[i];
         if (w->in_use && w->layer == WM_LAYER_NORMAL) {
-            scene_clamp_normal(scene, w);
+            if (w->mode == WM_WIN_MODE_FLOATING) {
+                scene_clamp_normal(scene, w);
+            } else {
+                apply_window_mode_layout(scene, w, false);
+            }
         }
     }
 
@@ -339,6 +353,7 @@ void wm_scene_init(wm_scene_t *scene, int32_t screen_w, int32_t screen_h,
     memset(scene, 0, sizeof(*scene));
     scene->screen_w = screen_w > 0 ? screen_w : 1024;
     scene->screen_h = screen_h > 0 ? screen_h : 768;
+    scene->scale_pct = 100u;
     scene->ptr_x = scene->screen_w / 2;
     scene->ptr_y = scene->screen_h / 2;
     if (ops) {
@@ -382,17 +397,43 @@ wm_window_t *wm_scene_find_by_client_surface(wm_scene_t *scene,
     return NULL;
 }
 
+void wm_scene_refresh_window_ssd(const wm_scene_t *scene, wm_window_t *win)
+{
+    if (!win) {
+        return;
+    }
+    memset(&win->ssd, 0, sizeof(win->ssd));
+    if ((win->flags & WM_SURFACE_FLAG_DECORATED) == 0u ||
+        win->mode == WM_WIN_MODE_FULLSCREEN) {
+        return;
+    }
+    uint32_t scale = gui_clamp_scale_pct(scene ? scene->scale_pct : 100u);
+    win->ssd.border_px = gui_hairline_px(scale);
+    win->ssd.title_h_px = gui_dp_to_px(GFX_CHROME_TITLEBAR_H, scale);
+    win->ssd.radius_px = (win->mode == WM_WIN_MODE_FLOATING)
+                             ? gui_dp_to_px(GFX_RADIUS_WINDOW, scale)
+                             : 0;
+    win->ssd.btn_size_px = gui_dp_to_px(GFX_CHROME_WIN_BTN_SIZE, scale);
+    win->ssd.btn_gap_px = gui_dp_to_px(6, scale);
+    win->ssd.btn_pad_r_px = gui_dp_to_px(10, scale);
+    if ((win->flags & WM_SURFACE_FLAG_RESIZABLE) != 0u &&
+        !win->fixed_size &&
+        win->mode == WM_WIN_MODE_FLOATING) {
+        win->ssd.resize_grip_px = gui_dp_to_px(14, scale);
+    }
+}
+
 wm_irect_t wm_window_frame_rect(const wm_window_t *win)
 {
     if (!win || !win->in_use) {
         return (wm_irect_t){0, 0, 0, 0};
     }
-    if ((win->flags & WM_SURFACE_FLAG_DECORATED) != 0u) {
+    if (win->ssd.title_h_px > 0 || win->ssd.border_px > 0) {
         return (wm_irect_t){
             .x = win->frame_x,
             .y = win->frame_y,
-            .w = (int32_t)win->content_w + 2 * WM_SSD_BORDER,
-            .h = (int32_t)win->content_h + WM_SSD_TITLE_H + WM_SSD_BORDER,
+            .w = (int32_t)win->content_w + 2 * win->ssd.border_px,
+            .h = (int32_t)win->content_h + win->ssd.title_h_px + win->ssd.border_px,
         };
     }
     return (wm_irect_t){
@@ -408,10 +449,10 @@ wm_irect_t wm_window_content_rect(const wm_window_t *win)
     if (!win || !win->in_use) {
         return (wm_irect_t){0, 0, 0, 0};
     }
-    if ((win->flags & WM_SURFACE_FLAG_DECORATED) != 0u) {
+    if (win->ssd.title_h_px > 0 || win->ssd.border_px > 0) {
         return (wm_irect_t){
-            .x = win->frame_x + WM_SSD_BORDER,
-            .y = win->frame_y + WM_SSD_TITLE_H,
+            .x = win->frame_x + win->ssd.border_px,
+            .y = win->frame_y + win->ssd.title_h_px,
             .w = (int32_t)win->content_w,
             .h = (int32_t)win->content_h,
         };
@@ -426,7 +467,7 @@ wm_irect_t wm_window_content_rect(const wm_window_t *win)
 
 wm_irect_t wm_window_titlebar_rect(const wm_window_t *win)
 {
-    if (!win || !win->in_use || (win->flags & WM_SURFACE_FLAG_DECORATED) == 0u) {
+    if (!win || !win->in_use || win->ssd.title_h_px <= 0) {
         return (wm_irect_t){0, 0, 0, 0};
     }
     wm_irect_t fr = wm_window_frame_rect(win);
@@ -434,37 +475,38 @@ wm_irect_t wm_window_titlebar_rect(const wm_window_t *win)
         .x = fr.x,
         .y = fr.y,
         .w = fr.w,
-        .h = WM_SSD_TITLE_H,
+        .h = win->ssd.title_h_px,
     };
 }
 
 wm_irect_t wm_window_close_btn_rect(const wm_window_t *win)
 {
-    if (!win || !win->in_use || (win->flags & WM_SURFACE_FLAG_DECORATED) == 0u) {
+    if (!win || !win->in_use || win->ssd.title_h_px <= 0 || win->ssd.btn_size_px <= 0) {
         return (wm_irect_t){0, 0, 0, 0};
     }
     wm_irect_t fr = wm_window_frame_rect(win);
+    int32_t btn = win->ssd.btn_size_px;
+    int32_t by = fr.y + (win->ssd.title_h_px - btn) / 2;
     return (wm_irect_t){
-        .x = fr.x + fr.w - WM_SSD_BORDER - 3 - WM_SSD_CLOSE_W,
-        .y = fr.y + 3,
-        .w = WM_SSD_CLOSE_W,
-        .h = WM_SSD_CLOSE_H,
+        .x = fr.x + fr.w - win->ssd.border_px - win->ssd.btn_pad_r_px - btn,
+        .y = by,
+        .w = btn,
+        .h = btn,
     };
 }
 
 wm_irect_t wm_window_resize_grip_rect(const wm_window_t *win)
 {
-    if (!win || !win->in_use ||
-        (win->flags & (WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE)) !=
-            (WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE)) {
+    if (!win || !win->in_use || win->ssd.resize_grip_px <= 0) {
         return (wm_irect_t){0, 0, 0, 0};
     }
     wm_irect_t fr = wm_window_frame_rect(win);
+    int32_t grip = win->ssd.resize_grip_px;
     return (wm_irect_t){
-        .x = fr.x + fr.w - WM_SSD_RESIZE_GRIP,
-        .y = fr.y + fr.h - WM_SSD_RESIZE_GRIP,
-        .w = WM_SSD_RESIZE_GRIP,
-        .h = WM_SSD_RESIZE_GRIP,
+        .x = fr.x + fr.w - grip,
+        .y = fr.y + fr.h - grip,
+        .w = grip,
+        .h = grip,
     };
 }
 
@@ -477,7 +519,7 @@ wm_irect_t wm_scene_visible_frame(const wm_scene_t *scene, const wm_window_t *wi
     wm_irect_t bounds = {
         .x = 0, .y = 0, .w = scene->screen_w, .h = scene->screen_h,
     };
-    if (win->layer == WM_LAYER_NORMAL) {
+    if (win->layer == WM_LAYER_NORMAL && win->mode != WM_WIN_MODE_FULLSCREEN) {
         bounds = wm_scene_work_area(scene);
     }
     wm_irect_t out;
@@ -530,6 +572,9 @@ static wm_window_t *alloc_window_slot(wm_scene_t *scene, uint32_t client_idx,
     w->fixed_size = fixed_size;
     w->content_w = width;
     w->content_h = height;
+    w->mode = WM_WIN_MODE_FLOATING;
+    w->pre_fullscreen_mode = WM_WIN_MODE_FLOATING;
+    wm_scene_refresh_window_ssd(scene, w);
 
     if (fixed_size) {
         /* v2 anchored placement uses screen coordinates; unanchored axes
@@ -566,7 +611,8 @@ static wm_window_t *alloc_window_slot(wm_scene_t *scene, uint32_t client_idx,
             } else if (layer == WM_LAYER_OVERLAY) {
                 y = (scene->screen_h - (int32_t)height) / 2;
             } else if (layer == WM_LAYER_NORMAL) {
-                int32_t max_y = wa.y + wa.h - WM_SSD_TITLE_H;
+                int32_t title_h = w->ssd.title_h_px > 0 ? w->ssd.title_h_px : WM_SSD_TITLE_H;
+                int32_t max_y = wa.y + wa.h - title_h;
                 if (max_y < wa.y) max_y = wa.y;
                 int32_t raw_y = wa.y + 40 +
                                 (int32_t)((scene->cascade_idx % 8u) * 24u);
@@ -590,7 +636,8 @@ static wm_window_t *alloc_window_slot(wm_scene_t *scene, uint32_t client_idx,
         wm_irect_t wa = wm_scene_work_area(scene);
         int32_t max_x = wa.x + wa.w - WM_TITLE_KEEP_VISIBLE;
         if (max_x < wa.x) max_x = wa.x;
-        int32_t max_y = wa.y + wa.h - WM_SSD_TITLE_H;
+        int32_t title_h = w->ssd.title_h_px > 0 ? w->ssd.title_h_px : WM_SSD_TITLE_H;
+        int32_t max_y = wa.y + wa.h - title_h;
         if (max_y < wa.y) max_y = wa.y;
         int32_t raw_x = wa.x + 40 + (int32_t)((scene->cascade_idx % 8u) * 28u);
         int32_t raw_y = wa.y + 40 + (int32_t)((scene->cascade_idx % 8u) * 24u);
@@ -1028,6 +1075,401 @@ void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
     }
 }
 
+static uint32_t mode_state_flag(wm_win_mode_t mode)
+{
+    switch (mode) {
+    case WM_WIN_MODE_MAXIMIZED:
+        return WM_STATE_MAXIMIZED;
+    case WM_WIN_MODE_FULLSCREEN:
+        return WM_STATE_FULLSCREEN;
+    case WM_WIN_MODE_TILED_LEFT:
+        return WM_STATE_TILED_LEFT;
+    case WM_WIN_MODE_TILED_RIGHT:
+        return WM_STATE_TILED_RIGHT;
+    default:
+        return 0u;
+    }
+}
+
+static uint32_t safe_content_dim(int32_t avail_px, int32_t chrome_px, uint32_t min_dim)
+{
+    int32_t avail = avail_px - chrome_px;
+    if (avail < 1) {
+        return 1u;
+    }
+    if ((uint32_t)avail > WM_MAX_SURFACE_DIM) {
+        return WM_MAX_SURFACE_DIM;
+    }
+    if ((uint32_t)avail < min_dim) {
+        return (uint32_t)avail;
+    }
+    return (uint32_t)avail;
+}
+
+static void reposition_z_order(wm_scene_t *scene, wm_window_t *w, bool at_group_bottom)
+{
+    if (!scene || !w) {
+        return;
+    }
+    bool found = false;
+    for (uint32_t i = 0; i < scene->z_count; ++i) {
+        if (scene->z_order[i] == w->handle) {
+            for (uint32_t j = i; j + 1u < scene->z_count; ++j) {
+                scene->z_order[j] = scene->z_order[j + 1u];
+            }
+            scene->z_count--;
+            found = true;
+            break;
+        }
+    }
+    if (found) {
+        insert_z_order(scene, w, at_group_bottom);
+    }
+}
+
+static void emit_mode_configure(wm_scene_t *scene, wm_window_t *w,
+                                uint32_t target_w, uint32_t target_h)
+{
+    if (!scene || !w) {
+        return;
+    }
+    w->pending_cfg_serial = next_nonzero_serial(scene);
+    if (!scene->ops.emit_configure) {
+        return;
+    }
+    uint32_t flags = mode_state_flag(w->mode);
+    if (scene->focused_win == w->handle) {
+        flags |= WM_STATE_ACTIVATED;
+    }
+    wm_evt_configure_t cfg = {
+        .serial = w->pending_cfg_serial,
+        .width = target_w,
+        .height = target_h,
+        .state_flags = flags,
+        .reserved0 = 0,
+        .reserved1 = 0,
+    };
+    scene->ops.emit_configure(scene->ops_ctx, w, &cfg);
+}
+
+static void apply_window_mode_layout(wm_scene_t *scene, wm_window_t *w, bool force_configure)
+{
+    if (!scene || !w || !w->in_use || w->layer != WM_LAYER_NORMAL) {
+        return;
+    }
+    wm_scene_refresh_window_ssd(scene, w);
+    wm_irect_t wa = wm_scene_work_area(scene);
+    int32_t border = w->ssd.border_px;
+    int32_t title_h = w->ssd.title_h_px;
+    uint32_t target_w = w->content_w;
+    uint32_t target_h = w->content_h;
+
+    switch (w->mode) {
+    case WM_WIN_MODE_FLOATING:
+        if (w->saved_floating.valid) {
+            w->frame_x = w->saved_floating.frame_x;
+            w->frame_y = w->saved_floating.frame_y;
+            target_w = w->saved_floating.content_w;
+            target_h = w->saved_floating.content_h;
+        } else {
+            int32_t def_w = (wa.w * 7) / 10;
+            int32_t def_h = (wa.h * 7) / 10;
+            target_w = safe_content_dim(def_w, 2 * border, (uint32_t)WM_MIN_CONTENT_W);
+            target_h = safe_content_dim(def_h, title_h + border, (uint32_t)WM_MIN_CONTENT_H);
+            w->frame_x = wa.x + (wa.w - ((int32_t)target_w + 2 * border)) / 2;
+            w->frame_y = wa.y + (wa.h - ((int32_t)target_h + title_h + border)) / 2;
+        }
+        scene_clamp_normal(scene, w);
+        break;
+    case WM_WIN_MODE_MAXIMIZED:
+        w->frame_x = wa.x;
+        w->frame_y = wa.y;
+        target_w = safe_content_dim(wa.w, 2 * border, (uint32_t)WM_MIN_CONTENT_W);
+        target_h = safe_content_dim(wa.h, title_h + border, (uint32_t)WM_MIN_CONTENT_H);
+        break;
+    case WM_WIN_MODE_TILED_LEFT: {
+        int32_t half_w = wa.w / 2;
+        w->frame_x = wa.x;
+        w->frame_y = wa.y;
+        target_w = safe_content_dim(half_w, 2 * border, (uint32_t)WM_MIN_CONTENT_W);
+        target_h = safe_content_dim(wa.h, title_h + border, (uint32_t)WM_MIN_CONTENT_H);
+        break;
+    }
+    case WM_WIN_MODE_TILED_RIGHT: {
+        int32_t half_w = wa.w / 2;
+        int32_t right_w = wa.w - half_w;
+        w->frame_x = wa.x + half_w;
+        w->frame_y = wa.y;
+        target_w = safe_content_dim(right_w, 2 * border, (uint32_t)WM_MIN_CONTENT_W);
+        target_h = safe_content_dim(wa.h, title_h + border, (uint32_t)WM_MIN_CONTENT_H);
+        break;
+    }
+    case WM_WIN_MODE_FULLSCREEN:
+        w->frame_x = 0;
+        w->frame_y = 0;
+        target_w = safe_content_dim(scene->screen_w, 0, 1u);
+        target_h = safe_content_dim(scene->screen_h, 0, 1u);
+        break;
+    default:
+        break;
+    }
+
+    if (force_configure || target_w != w->content_w || target_h != w->content_h) {
+        emit_mode_configure(scene, w, target_w, target_h);
+    }
+}
+
+int wm_scene_set_window_mode(wm_scene_t *scene, wm_win_handle_t h, wm_win_mode_t mode)
+{
+    wm_window_t *w = wm_scene_get_window(scene, h);
+    if (!w || w->layer != WM_LAYER_NORMAL) {
+        return -1;
+    }
+    if ((int)mode < (int)WM_WIN_MODE_FLOATING ||
+        (int)mode > (int)WM_WIN_MODE_FULLSCREEN) {
+        return -1;
+    }
+    if (mode != WM_WIN_MODE_FLOATING &&
+        (w->fixed_size || (w->flags & WM_SURFACE_FLAG_RESIZABLE) == 0u)) {
+        return -1;
+    }
+    if (w->mode == mode) {
+        return 0;
+    }
+
+    if (w->mode == WM_WIN_MODE_FLOATING) {
+        w->saved_floating.valid = true;
+        w->saved_floating.frame_x = w->frame_x;
+        w->saved_floating.frame_y = w->frame_y;
+        w->saved_floating.content_w = w->content_w;
+        w->saved_floating.content_h = w->content_h;
+    }
+    if (mode == WM_WIN_MODE_FULLSCREEN) {
+        w->pre_fullscreen_mode = w->mode;
+    }
+
+    if (scene->interact_win == h) {
+        scene->interact_mode = WM_INTERACT_NONE;
+        scene->interact_win = 0;
+        scene->resize_changed = false;
+    }
+
+    int old_group = window_stack_group(w);
+    if (w->mapped && !w->minimized) {
+        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+    }
+
+    w->mode = mode;
+    apply_window_mode_layout(scene, w, true);
+
+    int new_group = window_stack_group(w);
+    if (old_group != new_group) {
+        reposition_z_order(scene, w, false);
+        wm_scene_damage_screen(scene, (wm_irect_t){0, 0, scene->screen_w, scene->screen_h});
+    } else if (w->mapped && !w->minimized) {
+        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+    }
+
+    if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
+        sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
+    }
+    return 0;
+}
+
+int wm_scene_toggle_maximize(wm_scene_t *scene, wm_win_handle_t h)
+{
+    wm_window_t *w = wm_scene_get_window(scene, h);
+    if (!w || w->layer != WM_LAYER_NORMAL) {
+        return -1;
+    }
+    wm_win_mode_t next = (w->mode == WM_WIN_MODE_MAXIMIZED)
+                             ? WM_WIN_MODE_FLOATING
+                             : WM_WIN_MODE_MAXIMIZED;
+    return wm_scene_set_window_mode(scene, h, next);
+}
+
+int wm_scene_toggle_fullscreen(wm_scene_t *scene, wm_win_handle_t h)
+{
+    wm_window_t *w = wm_scene_get_window(scene, h);
+    if (!w || w->layer != WM_LAYER_NORMAL) {
+        return -1;
+    }
+    if (w->mode == WM_WIN_MODE_FULLSCREEN) {
+        wm_win_mode_t target = w->pre_fullscreen_mode;
+        if ((int)target < (int)WM_WIN_MODE_FLOATING ||
+            target == WM_WIN_MODE_FULLSCREEN) {
+            target = WM_WIN_MODE_FLOATING;
+        }
+        return wm_scene_set_window_mode(scene, h, target);
+    }
+    return wm_scene_set_window_mode(scene, h, WM_WIN_MODE_FULLSCREEN);
+}
+
+int wm_scene_restore_window(wm_scene_t *scene, wm_win_handle_t h)
+{
+    wm_window_t *w = wm_scene_get_window(scene, h);
+    if (!w || w->layer != WM_LAYER_NORMAL) {
+        return -1;
+    }
+    int old_group = window_stack_group(w);
+    w->minimized = false;
+    w->show_desktop_hidden = false;
+    apply_window_mode_layout(scene, w, false);
+
+    int new_group = window_stack_group(w);
+    if (old_group != new_group) {
+        reposition_z_order(scene, w, false);
+        wm_scene_damage_screen(scene, (wm_irect_t){0, 0, scene->screen_w, scene->screen_h});
+    } else if (w->mapped) {
+        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+    }
+
+    wm_scene_raise(scene, h);
+    if (window_is_focusable(w)) {
+        wm_scene_set_focus(scene, h);
+    }
+    if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
+        sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
+    }
+    return 0;
+}
+
+int wm_scene_set_minimized(wm_scene_t *scene, wm_win_handle_t h, bool minimized)
+{
+    wm_window_t *w = wm_scene_get_window(scene, h);
+    if (!w || w->layer != WM_LAYER_NORMAL) {
+        return -1;
+    }
+    if (!minimized) {
+        return wm_scene_restore_window(scene, h);
+    }
+    if (w->minimized) {
+        return 0;
+    }
+
+    int old_group = window_stack_group(w);
+    if (w->mapped) {
+        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+    }
+    if (scene->interact_win == h) {
+        scene->interact_mode = WM_INTERACT_NONE;
+        scene->interact_win = 0;
+        scene->resize_changed = false;
+    }
+    if (scene->hovered_win == h) {
+        scene->hovered_win = 0;
+    }
+    revoke_window_grabs(scene, h, true);
+
+    w->minimized = true;
+    int new_group = window_stack_group(w);
+    if (old_group != new_group) {
+        reposition_z_order(scene, w, false);
+        wm_scene_damage_screen(scene, (wm_irect_t){0, 0, scene->screen_w, scene->screen_h});
+    }
+
+    if (scene->focused_win == h) {
+        wm_scene_set_focus(scene, 0);
+        wm_win_handle_t fallback = top_mapped_window(scene);
+        if (fallback != 0) {
+            wm_scene_set_focus(scene, fallback);
+        }
+    }
+    if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
+        sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
+    }
+    return 0;
+}
+
+void wm_scene_toggle_show_desktop(wm_scene_t *scene)
+{
+    if (!scene) {
+        return;
+    }
+    bool any_visible = false;
+    for (uint32_t i = 0; i < scene->z_count; ++i) {
+        const wm_window_t *w = wm_scene_get_window_const(scene, scene->z_order[i]);
+        if (w && w->mapped && w->layer == WM_LAYER_NORMAL && !w->minimized) {
+            any_visible = true;
+            break;
+        }
+    }
+    if (any_visible) {
+        wm_win_handle_t to_min[WM_MAX_WINDOWS];
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < scene->z_count; ++i) {
+            wm_window_t *w = wm_scene_get_window(scene, scene->z_order[i]);
+            if (w && w->mapped && w->layer == WM_LAYER_NORMAL && !w->minimized) {
+                w->show_desktop_hidden = true;
+                to_min[n++] = w->handle;
+            }
+        }
+        for (uint32_t i = 0; i < n; ++i) {
+            (void)wm_scene_set_minimized(scene, to_min[i], true);
+        }
+        return;
+    }
+
+    wm_win_handle_t to_restore[WM_MAX_WINDOWS];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < scene->z_count; ++i) {
+        const wm_window_t *w = wm_scene_get_window_const(scene, scene->z_order[i]);
+        if (w && w->mapped && w->layer == WM_LAYER_NORMAL &&
+            w->minimized && w->show_desktop_hidden) {
+            to_restore[n++] = w->handle;
+        }
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        (void)wm_scene_restore_window(scene, to_restore[i]);
+    }
+}
+
+wm_win_handle_t wm_scene_cycle_focus(wm_scene_t *scene, bool reverse)
+{
+    if (!scene) {
+        return 0;
+    }
+    wm_win_handle_t candidates[WM_MAX_WINDOWS];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < scene->z_count; ++i) {
+        wm_win_handle_t h = scene->z_order[i];
+        const wm_window_t *w = wm_scene_get_window_const(scene, h);
+        if (w && w->layer == WM_LAYER_NORMAL && window_is_focusable(w)) {
+            candidates[n++] = h;
+        }
+    }
+    if (n == 0u) {
+        return 0;
+    }
+    if (n == 1u) {
+        if (scene->focused_win != candidates[0]) {
+            wm_scene_set_focus(scene, candidates[0]);
+        }
+        return candidates[0];
+    }
+
+    wm_win_handle_t target = 0;
+    if (!reverse) {
+        /* Forward cycle: raise bottom-most NORMAL window to top */
+        target = candidates[0];
+        wm_scene_raise(scene, target);
+        wm_scene_set_focus(scene, target);
+    } else {
+        /* Reverse cycle: demote current top-most NORMAL window to bottom of its group */
+        wm_window_t *top_w = wm_scene_get_window(scene, candidates[n - 1u]);
+        target = candidates[n - 2u];
+        if (top_w) {
+            reposition_z_order(scene, top_w, true);
+            if (top_w->mapped) {
+                wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, top_w));
+            }
+        }
+        wm_scene_raise(scene, target);
+        wm_scene_set_focus(scene, target);
+    }
+    return target;
+}
+
 wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
                                 wm_win_handle_t *out_win)
 {
@@ -1040,7 +1482,7 @@ wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
     for (uint32_t i = scene->z_count; i > 0; --i) {
         wm_win_handle_t h = scene->z_order[i - 1u];
         const wm_window_t *w = wm_scene_get_window_const(scene, h);
-        if (!w || !w->mapped || w->passive) {
+        if (!wm_scene_window_is_visible(scene, w) || w->passive) {
             continue;
         }
         wm_irect_t vf = wm_scene_visible_frame(scene, w);
@@ -1050,7 +1492,7 @@ wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
         if (out_win) {
             *out_win = h;
         }
-        if ((w->flags & WM_SURFACE_FLAG_DECORATED) == 0u) {
+        if (w->ssd.title_h_px <= 0 && w->ssd.border_px <= 0) {
             return WM_HIT_CLIENT;
         }
         if (wm_irect_contains(wm_window_resize_grip_rect(w), px, py)) {
@@ -1211,8 +1653,9 @@ void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
             int32_t min_x = WM_TITLE_KEEP_VISIBLE - old_fr.w;
             int32_t max_x = scene->screen_w - WM_TITLE_KEEP_VISIBLE;
             int32_t min_y = 0;
-            int32_t max_y = scene->screen_h > WM_SSD_TITLE_H
-                                ? scene->screen_h - WM_SSD_TITLE_H
+            int32_t title_h = w->ssd.title_h_px > 0 ? w->ssd.title_h_px : WM_SSD_TITLE_H;
+            int32_t max_y = scene->screen_h > title_h
+                                ? scene->screen_h - title_h
                                 : 0;
             if (w->layer == WM_LAYER_NORMAL) {
                 wm_irect_t wa = wm_scene_work_area(scene);
@@ -1221,7 +1664,7 @@ void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
                 if (max_x < wa.x) max_x = wa.x;
                 if (min_x > max_x) min_x = max_x;
                 min_y = wa.y;
-                max_y = wa.y + wa.h - WM_SSD_TITLE_H;
+                max_y = wa.y + wa.h - title_h;
             }
             if (max_x < min_x) max_x = min_x;
             if (max_y < min_y) max_y = min_y;
