@@ -12,6 +12,7 @@ ROOTFS_DIRS := /bin /home /etc /etc/dropbear /opt /opt/test /opt/test/m1lib /opt
 # program.
 ROOTFS_USER_PROGRAMS := $(if $(filter 1,$(OS01_USERSPACE_TEST)),$(filter-out sh test_arch10_capacity test_curl_tls usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(if $(filter 1,$(CAPACITY_TEST)),$(filter-out sh test_arch6_fsstress test_curl_tls usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS)),$(filter-out sh test_arch10_capacity test_arch6_fsstress test_curl_tls usb_boot_probe usb_hid_probe rp1_irq_probe,$(USER_PROGRAMS))))
 ROOTFS_FILES := $(foreach p,$(ROOTFS_USER_PROGRAMS),/bin/$(p)=$(USER_ARTIFACT_DIR)/$(p).elf:0755) \
+                /bin/os01-sh=$(USER_ARTIFACT_DIR)/sh.elf:0755 \
                 /bin/busybox=$(USER_ARTIFACT_DIR)/busybox.elf:0755 \
                 /bin/dropbear=$(USER_ARTIFACT_DIR)/dropbear.elf:0755 \
                 /bin/ospkg=$(USER_ARTIFACT_DIR)/ospkg.elf:0755 \

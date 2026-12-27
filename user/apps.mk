@@ -22,7 +22,7 @@ ifneq ($(OS01_TESTD),1)
 USER_FLAT_SOURCES := $(filter-out test_curl_dns.c test_event_trace.c test_wm_control.c,$(USER_FLAT_SOURCES))
 endif
 ifneq ($(filter 1,$(OS01_SYSTEST) $(OS01_TESTD) $(OS01_USERSPACE_TEST)),1)
-USER_FLAT_SOURCES := $(filter-out test_af_unix.c,$(USER_FLAT_SOURCES))
+USER_FLAT_SOURCES := $(filter-out test_af_unix.c test_job_control_pty.c,$(USER_FLAT_SOURCES))
 endif
 # aarch64 network boot probe (roadmap P2 task 2): only the dedicated
 # AARCH64_NET_BOOT_TEST=1 aarch64 product image carries it.  The ordinary

@@ -63,6 +63,11 @@
       "path": "/bin/nettest"
     },
     {
+      "from": "artifact/sh.elf",
+      "mode": "0755",
+      "path": "/bin/os01-sh"
+    },
+    {
       "from": "artifact/socktest.elf",
       "mode": "0755",
       "path": "/bin/socktest"
@@ -85,7 +90,7 @@
   "links": [],
   "name": "apps",
   "protected": false,
-  "revision": 1,
+  "revision": 2,
   "services": [],
   "startup": [],
   "test_only": false,
