@@ -1227,10 +1227,136 @@ static void test_windowed_create_confirm_and_errors(void)
     assert_eq(g_gfx_stub_calls, 0);
 }
 
+
+typedef struct gui6c_dismiss_rec {
+    int count;
+    gui_platform_t *last_platform;
+    uint32_t last_reason;
+} gui6c_dismiss_rec_t;
+
+static void gui6c_on_dismiss_cb(gui_platform_t *platform, uint32_t reason, void *userdata)
+{
+    gui6c_dismiss_rec_t *rec = (gui6c_dismiss_rec_t *)userdata;
+    rec->count++;
+    rec->last_platform = platform;
+    rec->last_reason = reason;
+}
+
+static void test_windowed_gui6c_auto_dismiss_and_input_rect(void)
+{
+    g_gfx_stub_calls = 0;
+
+    /* Offscreen platform rejects gui_platform_set_input_rect with ENOTSUP. */
+    gui_config_t off_cfg = {
+        .mode = GUI_MODE_OFFSCREEN,
+        .width = 64u,
+        .height = 64u,
+    };
+    gui_platform_t *off = gui_platform_create(&off_cfg);
+    assert_not_null(off);
+    errno = 0;
+    assert_eq(gui_platform_set_input_rect(off, true, 0u, 0u, 10u, 10u), -1);
+    assert_eq(errno, ENOTSUP);
+    gui_platform_destroy(off);
+
+    mock_wm_multi_t mock;
+    assert_eq(mock_wm_multi_start(&mock, 800u, 600u, "gui6c"), 0);
+    gui_screen_info_t scr;
+    assert_eq(gui_query_screen(mock_wm_multi_socket(&mock), &scr), 0);
+
+    gui_config_t cfg = make_mock_cfg(&mock, "Popup", 240u, 160u);
+    bool uncertain = false;
+
+    /* Non-Overlay roles with auto_dismiss=true must fail locally with EINVAL. */
+    gui_window_role_t bad_top = make_role(GUI_WINDOW_LAYER_TOP, GUI_WINDOW_ANCHOR_TOP,
+                                          32u, GUI_WINDOW_ANCHOR_TOP, 0, 0, 0, 0,
+                                          GUI_WINDOW_KEYBOARD_NONE);
+    bad_top.auto_dismiss = true;
+    errno = 0;
+    assert_null(gui_platform_create_windowed(&cfg, &bad_top, &scr, &uncertain));
+    assert_eq(errno, EINVAL);
+    assert_false(uncertain);
+
+    gui_window_role_t bad_norm = make_role(GUI_WINDOW_LAYER_NORMAL, 0u, 0u, 0u,
+                                           0, 0, 0, 0, GUI_WINDOW_KEYBOARD_ON_DEMAND);
+    bad_norm.auto_dismiss = true;
+    errno = 0;
+    assert_null(gui_platform_create_windowed(&cfg, &bad_norm, &scr, &uncertain));
+    assert_eq(errno, EINVAL);
+
+    /* Overlay with auto_dismiss=true succeeds and carries WM_SURFACE_FLAG_AUTO_DISMISS. */
+    gui_window_role_t ov_role = make_role(GUI_WINDOW_LAYER_OVERLAY,
+                                          GUI_WINDOW_ANCHOR_TOP | GUI_WINDOW_ANCHOR_LEFT,
+                                          0u, 0u, 40, 0, 20, 0,
+                                          GUI_WINDOW_KEYBOARD_ON_DEMAND);
+    ov_role.auto_dismiss = true;
+    gui_platform_t *p = gui_platform_create_windowed(&cfg, &ov_role, &scr, &uncertain);
+    assert_not_null(p);
+    assert_false(uncertain);
+    assert_eq(gui_platform_confirm_first_frame(p, 1000u), 0);
+
+    mock_wm_multi_conn_snapshot_t snap;
+    assert_eq(mock_wm_multi_snapshot(&mock, &snap, 1), 1);
+    assert_eq(snap.layer, WM_LAYER_OVERLAY);
+    assert_true((snap.surface_flags & WM_SURFACE_FLAG_AUTO_DISMISS) != 0u);
+
+    /* Invalid reset with non-zero args rejected locally. */
+    errno = 0;
+    assert_eq(gui_platform_set_input_rect(p, false, 1u, 0u, 0u, 0u), -1);
+    assert_eq(errno, EINVAL);
+
+    /* Valid custom input rect and reset are sent to server. */
+    assert_eq(gui_platform_set_input_rect(p, true, 12u, 24u, 100u, 80u), 0);
+    uint32_t delay = 0;
+    assert_eq(gui_platform_step(p, &delay), GUI_STATUS_OK);
+    for (int i = 0; i < 50; i++) {
+        if (mock_wm_multi_snapshot(&mock, &snap, 1) == 1 && snap.input_rect_count >= 1u) {
+            break;
+        }
+        usleep(5000);
+    }
+    assert_eq(snap.input_rect_count, 1u);
+    assert_eq(snap.last_input_rect_flags, WM_INPUT_RECT_CUSTOM);
+    assert_eq(snap.last_input_rect_x, 12u);
+    assert_eq(snap.last_input_rect_y, 24u);
+    assert_eq(snap.last_input_rect_w, 100u);
+    assert_eq(snap.last_input_rect_h, 80u);
+
+    assert_eq(gui_platform_set_input_rect(p, false, 0u, 0u, 0u, 0u), 0);
+    assert_eq(gui_platform_step(p, &delay), GUI_STATUS_OK);
+    for (int i = 0; i < 50; i++) {
+        if (mock_wm_multi_snapshot(&mock, &snap, 1) == 1 && snap.input_rect_count >= 2u) {
+            break;
+        }
+        usleep(5000);
+    }
+    assert_eq(snap.input_rect_count, 2u);
+    assert_eq(snap.last_input_rect_flags, 0u);
+
+    /* Dismiss callback invoked when WM_EVT_DISMISS arrives. */
+    gui6c_dismiss_rec_t drec;
+    memset(&drec, 0, sizeof(drec));
+    gui_platform_set_dismiss_callback(p, gui6c_on_dismiss_cb, &drec);
+    assert_eq(mock_wm_multi_send_dismiss(&mock, snap.conn_index, WM_DISMISS_OUTSIDE_CLICK), 0);
+    for (int i = 0; i < 50 && drec.count == 0; i++) {
+        assert_eq(gui_platform_step(p, &delay), GUI_STATUS_OK);
+        if (drec.count == 0) usleep(5000);
+    }
+    assert_eq(drec.count, 1);
+    assert_true(drec.last_platform == p);
+    assert_eq(drec.last_reason, (uint32_t)WM_DISMISS_OUTSIDE_CLICK);
+
+    assert_eq(gui_platform_destroy_confirmed(p, 1000u), 0);
+    assert_true(mock_wait_active_count(&mock, 0, 1000));
+    mock_wm_multi_stop(&mock);
+    assert_eq(g_gfx_stub_calls, 0);
+}
+
 HOST_CASE(gui_windowed, mode_validation_and_mismatch_rejected, NULL, mode_validation_and_mismatch_rejected, NULL);
 HOST_CASE(gui_windowed, windowed_lifecycle_render_backpressure_resize_input_close, NULL, windowed_lifecycle_render_backpressure_resize_input_close, NULL);
 HOST_CASE(gui_windowed, windowed_server_disconnect_returns_closed, NULL, windowed_server_disconnect_returns_closed, NULL);
 HOST_CASE(gui_windowed, windowed_multi_platform_lifecycle, NULL, test_windowed_multi_platform_lifecycle, NULL);
 HOST_CASE(gui_windowed, windowed_create_confirm_and_errors, NULL, test_windowed_create_confirm_and_errors, NULL);
+HOST_CASE(gui_windowed, windowed_gui6c_auto_dismiss_and_input_rect, NULL, test_windowed_gui6c_auto_dismiss_and_input_rect, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

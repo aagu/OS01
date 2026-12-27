@@ -27,6 +27,13 @@ typedef struct mock_wm_multi_conn_snapshot {
     uint32_t margin_left;
     uint32_t margin_bottom;
     uint32_t margin_right;
+    uint32_t surface_flags;
+    uint32_t input_rect_count;
+    uint32_t last_input_rect_flags;
+    uint32_t last_input_rect_x;
+    uint32_t last_input_rect_y;
+    uint32_t last_input_rect_w;
+    uint32_t last_input_rect_h;
     char title[MOCK_WM_TITLE_MAX];
     uint32_t attach_count;
     uint32_t commit_count;
@@ -66,5 +73,7 @@ int mock_wm_multi_send_key(mock_wm_multi_t *srv, int conn_idx,
 int mock_wm_multi_send_pointer(mock_wm_multi_t *srv, int conn_idx,
                                int32_t x, int32_t y, uint8_t buttons,
                                uint8_t changed_buttons);
+int mock_wm_multi_send_dismiss(mock_wm_multi_t *srv, int conn_idx,
+                               uint32_t reason);
 
 #endif /* MOCK_WM_MULTI_H */

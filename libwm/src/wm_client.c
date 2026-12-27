@@ -645,6 +645,44 @@ static int wm_cli_on_clipboard_changed(void *user_ctx, const wm_msg_hdr_t *hdr, 
     return 0;
 }
 
+static int wm_cli_on_dismiss(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_dismiss_t *ev) {
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    wm_surface_t *surf = wm_client_find_surface(client, hdr->object_id);
+    if (surf && client->callbacks.on_dismiss) {
+        client->callbacks.on_dismiss(surf, ev->reason, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_shell_window_list(void *user_ctx,
+                                       const wm_msg_hdr_t *hdr,
+                                       const wm_evt_shell_window_list_view_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (client->callbacks.on_shell_window_list) {
+        wm_shell_window_info_t aligned_windows[WM_SHELL_MAX_WINDOWS];
+        const wm_shell_window_info_t *win_ptr = NULL;
+        if (ev->hdr.count > 0u && ev->hdr.count <= WM_SHELL_MAX_WINDOWS && ev->windows) {
+            memcpy(aligned_windows, ev->windows,
+                   (size_t)ev->hdr.count * sizeof(wm_shell_window_info_t));
+            win_ptr = aligned_windows;
+        }
+        client->callbacks.on_shell_window_list(client, &ev->hdr, win_ptr, client->user_data);
+    }
+    return 0;
+}
+
+static int wm_cli_on_shell_hotkey(void *user_ctx,
+                                  const wm_msg_hdr_t *hdr,
+                                  const wm_evt_shell_hotkey_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (client->callbacks.on_shell_hotkey) {
+        client->callbacks.on_shell_hotkey(client, ev, client->user_data);
+    }
+    return 0;
+}
+
 static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
     .on_welcome = NULL,
     .on_error = wm_cli_on_error,
@@ -658,6 +696,9 @@ static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
     .on_pong = wm_cli_on_pong,
     .on_clipboard_data = wm_cli_on_clipboard_data,
     .on_clipboard_changed = wm_cli_on_clipboard_changed,
+    .on_shell_window_list = wm_cli_on_shell_window_list,
+    .on_shell_hotkey = wm_cli_on_shell_hotkey,
+    .on_dismiss = wm_cli_on_dismiss,
 };
 
 static int wm_client_handle_frame(wm_client_t *client,
@@ -861,7 +902,7 @@ int wm_client_roundtrip(wm_client_t *client, int timeout_ms) {
     return 0;
 }
 
-static int wm_client_handshake(wm_client_t *client) {
+static int wm_client_handshake(wm_client_t *client, bool request_shell_mgmt) {
     wm_req_hello_t hello;
     uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_hello_t)];
     size_t frame_len = 0u;
@@ -883,7 +924,8 @@ static int wm_client_handshake(wm_client_t *client) {
     } else {
         hello.client_version = WM_PROTO_VERSION;
         hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS |
-                             WM_CAP_LAYER_V2;
+                             WM_CAP_LAYER_V2 |
+                             (request_shell_mgmt ? WM_CAP_SHELL_MGMT : 0u);
     }
 
     int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);
@@ -1134,13 +1176,61 @@ wm_client_t *wm_connect(const char *socket_path,
     }
     client->user_data = user_data;
 
-    if (wm_client_handshake(client) < 0) {
+    if (wm_client_handshake(client, false) < 0) {
         int saved = errno;
         free(client->tx_dyn_buf);
         free(client->v2_tile_raw);
         free(client->v2_tile_comp);
         free(client->v2_tile_pkt);
         close(client->fd);
+        free(client);
+        errno = saved;
+        return NULL;
+    }
+
+    return client;
+}
+
+wm_client_t *wm_connect_fd(int fd,
+                           const wm_callbacks_t *callbacks,
+                           void *user_data) {
+    if (fd < 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl < 0) {
+        return NULL;
+    }
+    if (fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
+        return NULL;
+    }
+    int fdfl = fcntl(fd, F_GETFD, 0);
+    if (fdfl >= 0) {
+        (void)fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC);
+    }
+
+    wm_client_t *client = (wm_client_t *)calloc(1, sizeof(*client));
+    if (!client) {
+        errno = ENOMEM;
+        return NULL;
+    }
+
+    client->fd = fd;
+    client->transport = WM_TRANSPORT_UNIX;
+    client->connected = true;
+    if (callbacks) {
+        client->callbacks = *callbacks;
+    }
+    client->user_data = user_data;
+
+    if (wm_client_handshake(client, true) < 0) {
+        int saved = errno;
+        free(client->tx_dyn_buf);
+        free(client->v2_tile_raw);
+        free(client->v2_tile_comp);
+        free(client->v2_tile_pkt);
         free(client);
         errno = saved;
         return NULL;
@@ -1294,4 +1384,90 @@ int wm_clipboard_request(wm_client_t *client, uint32_t *out_serial) {
         *out_serial = serial;
     }
     return 0;
+}
+
+int wm_shell_list_windows(wm_client_t *client, uint32_t serial) {
+    wm_req_shell_list_windows_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_shell_list_windows_t)];
+    size_t frame_len = 0u;
+
+    if (!client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((client->screen.capabilities & WM_CAP_SHELL_MGMT) == 0u) {
+        errno = ENOTSUP;
+        return -1;
+    }
+
+    req.serial = serial;
+    req.reserved = 0u;
+    if (wm_proto_encode_req_shell_list_windows(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                               &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(client, frame, frame_len, false);
+}
+
+int wm_shell_window_action(wm_client_t *client,
+                           uint32_t target_handle,
+                           wm_shell_action_t action) {
+    wm_req_shell_window_action_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_shell_window_action_t)];
+    size_t frame_len = 0u;
+
+    if (!client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((client->screen.capabilities & WM_CAP_SHELL_MGMT) == 0u) {
+        errno = ENOTSUP;
+        return -1;
+    }
+
+    req.target_handle = target_handle;
+    req.action = (uint32_t)action;
+    req.reserved0 = 0u;
+    req.reserved1 = 0u;
+    if (wm_proto_encode_req_shell_window_action(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                                &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(client, frame, frame_len, false);
+}
+
+int wm_shell_set_config(wm_client_t *client,
+                        const wm_req_shell_set_config_t *cfg) {
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_shell_set_config_t)];
+    size_t frame_len = 0u;
+
+    if (!client || !cfg) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((client->screen.capabilities & WM_CAP_SHELL_MGMT) == 0u) {
+        errno = ENOTSUP;
+        return -1;
+    }
+
+    if (wm_proto_encode_req_shell_set_config(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                             cfg, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(client, frame, frame_len, false);
 }

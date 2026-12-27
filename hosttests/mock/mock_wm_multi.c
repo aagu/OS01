@@ -29,6 +29,13 @@ typedef struct mock_conn {
     uint32_t margin_left;
     uint32_t margin_bottom;
     uint32_t margin_right;
+    uint32_t surface_flags;
+    uint32_t input_rect_count;
+    uint32_t last_input_rect_flags;
+    uint32_t last_input_rect_x;
+    uint32_t last_input_rect_y;
+    uint32_t last_input_rect_w;
+    uint32_t last_input_rect_h;
     char title[MOCK_WM_TITLE_MAX];
     uint32_t attach_count;
     uint32_t commit_count;
@@ -170,6 +177,7 @@ static void handle_frame(mock_impl_t *m, mock_conn_t *c,
         c->margin_left = req.margin_left;
         c->margin_bottom = req.margin_bottom;
         c->margin_right = req.margin_right;
+        c->surface_flags = req.flags;
         memset(c->title, 0, sizeof(c->title));
         memcpy(c->title, req.title, sizeof(c->title) - 1u);
         c->surface_created = true;
@@ -294,6 +302,21 @@ static void handle_frame(mock_impl_t *m, mock_conn_t *c,
             break;
         }
         c->surface_created = false;
+        break;
+    }
+    case WM_REQ_SET_INPUT_RECT: {
+        if (hdr->length != sizeof(wm_req_set_input_rect_t)) {
+            send_error(c, hdr->object_id, WM_REQ_SET_INPUT_RECT, WM_ERR_PROTOCOL);
+            break;
+        }
+        wm_req_set_input_rect_t req;
+        memcpy(&req, payload, sizeof(req));
+        c->input_rect_count++;
+        c->last_input_rect_flags = req.flags;
+        c->last_input_rect_x = req.x;
+        c->last_input_rect_y = req.y;
+        c->last_input_rect_w = req.w;
+        c->last_input_rect_h = req.h;
         break;
     }
     case WM_REQ_PING: {
@@ -606,6 +629,13 @@ int mock_wm_multi_snapshot(mock_wm_multi_t *srv,
         s->margin_left = c->margin_left;
         s->margin_bottom = c->margin_bottom;
         s->margin_right = c->margin_right;
+        s->surface_flags = c->surface_flags;
+        s->input_rect_count = c->input_rect_count;
+        s->last_input_rect_flags = c->last_input_rect_flags;
+        s->last_input_rect_x = c->last_input_rect_x;
+        s->last_input_rect_y = c->last_input_rect_y;
+        s->last_input_rect_w = c->last_input_rect_w;
+        s->last_input_rect_h = c->last_input_rect_h;
         memcpy(s->title, c->title, sizeof(s->title));
         s->attach_count = c->attach_count;
         s->commit_count = c->commit_count;
@@ -662,6 +692,24 @@ int mock_wm_multi_send_pointer(mock_wm_multi_t *srv, int conn_idx,
             .wheel = 0,
         };
         rc = send_frame(m->conns[conn_idx].fd, WM_EVT_POINTER,
+                        m->conns[conn_idx].surface_id, &ev, sizeof(ev));
+    }
+    pthread_mutex_unlock(&m->mu);
+    return rc;
+}
+
+int mock_wm_multi_send_dismiss(mock_wm_multi_t *srv, int conn_idx,
+                               uint32_t reason)
+{
+    mock_impl_t *m = impl(srv);
+    pthread_mutex_lock(&m->mu);
+    int rc = -1;
+    if (conn_idx >= 0 && conn_idx < m->nconns && m->conns[conn_idx].fd >= 0) {
+        wm_evt_dismiss_t ev = {
+            .reason = reason,
+            .reserved = 0u,
+        };
+        rc = send_frame(m->conns[conn_idx].fd, WM_EVT_DISMISS,
                         m->conns[conn_idx].surface_id, &ev, sizeof(ev));
     }
     pthread_mutex_unlock(&m->mu);

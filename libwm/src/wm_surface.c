@@ -1067,6 +1067,45 @@ int wm_surface_request_grab(wm_surface_t *surface, uint32_t grab_mask, uint32_t 
     return wm_client_queue_frame(surface->client, frame, frame_len, false);
 }
 
+int wm_surface_set_input_rect(wm_surface_t *surface,
+                              bool custom,
+                              uint32_t x, uint32_t y,
+                              uint32_t w, uint32_t h) {
+    wm_req_set_input_rect_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_set_input_rect_t)];
+    size_t frame_len = 0u;
+
+    if (!surface || !surface->alive || !surface->client) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!surface->client->connected || surface->client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((surface->client->screen.capabilities & WM_CAP_LAYER_V2) == 0u) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    if (!custom && (x != 0u || y != 0u || w != 0u || h != 0u)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    req.flags = custom ? WM_INPUT_RECT_CUSTOM : 0u;
+    req.x = x;
+    req.y = y;
+    req.w = w;
+    req.h = h;
+    req.reserved = 0u;
+    if (wm_proto_encode_req_set_input_rect(frame, sizeof(frame), WM_PROTO_VERSION,
+                                           surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(surface->client, frame, frame_len, false);
+}
+
 void wm_surface_handle_buffer_release(wm_surface_t *surface,
                                       uint32_t buffer_id,
                                       uint32_t buffer_gen) {

@@ -71,6 +71,8 @@ struct gui_platform {
     uint32_t      wm_error_object_id;
     uint32_t      wm_error_req_type;
     uint32_t      wm_error_code;
+    gui_dismiss_cb_t dismiss_cb;
+    void            *dismiss_userdata;
 
     /* 屏幕模式关联设备 */
     gfx_handle_t *gfx;

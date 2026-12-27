@@ -71,6 +71,7 @@ typedef struct {
     uint32_t margin_bottom;
     uint32_t margin_right;
     gui_window_keyboard_t keyboard;
+    bool auto_dismiss;
 } gui_window_role_t;
 typedef struct {
     uint32_t width;
@@ -105,6 +106,20 @@ int gui_query_screen(const char *wm_socket_path, gui_screen_info_t *out_info);
 int gui_platform_confirm_first_frame(gui_platform_t *platform, uint32_t timeout_ms);
 /* Confirm DESTROY on the remote side, then tear down the platform. */
 int gui_platform_destroy_confirmed(gui_platform_t *platform, uint32_t timeout_ms);
+
+/* Overlay auto-dismiss callback (fired on WM_EVT_DISMISS). */
+typedef void (*gui_dismiss_cb_t)(gui_platform_t *platform,
+                                 uint32_t reason,
+                                 void *userdata);
+
+/* Update windowed surface local hit-test rect (requires WM_CAP_LAYER_V2). */
+int  gui_platform_set_input_rect(gui_platform_t *platform,
+                                 bool custom,
+                                 uint32_t x, uint32_t y,
+                                 uint32_t w, uint32_t h);
+void gui_platform_set_dismiss_callback(gui_platform_t *platform,
+                                       gui_dismiss_cb_t cb,
+                                       void *userdata);
 
 /**
  * @brief 销毁平台后端上下文，释放所有绘制缓冲、映射与设备句柄

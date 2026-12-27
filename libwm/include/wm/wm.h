@@ -60,12 +60,31 @@ typedef struct wm_callbacks {
     void (*on_clipboard_changed)(wm_client_t *client,
                                  const wm_evt_clipboard_changed_t *ev,
                                  void *user_data);
+    void (*on_dismiss)(wm_surface_t *surface,
+                       uint32_t reason,
+                       void *user_data);
+    void (*on_shell_window_list)(wm_client_t *client,
+                                 const wm_evt_shell_window_list_t *ev,
+                                 const wm_shell_window_info_t *windows,
+                                 void *user_data);
+    void (*on_shell_hotkey)(wm_client_t *client,
+                            const wm_evt_shell_hotkey_t *ev,
+                            void *user_data);
 } wm_callbacks_t;
 
 /* Connection lifecycle and event loop integration */
 wm_client_t *wm_connect(const char *socket_path,
                         const wm_callbacks_t *callbacks,
                         void *user_data);
+/*
+ * Attach to an already-connected AF_UNIX SOCK_STREAM fd (e.g. inherited
+ * WM_SHELL_FD socketpair) and complete WM_REQ_HELLO requesting
+ * WM_CAP_SHELL_MGMT in addition to standard UNIX capabilities.
+ * Takes ownership of fd on success; caller retains fd on failure.
+ */
+wm_client_t *wm_connect_fd(int fd,
+                           const wm_callbacks_t *callbacks,
+                           void *user_data);
 void wm_disconnect(wm_client_t *client);
 
 int wm_client_get_fd(const wm_client_t *client);
@@ -145,10 +164,24 @@ int wm_surface_acquire_buffer(wm_surface_t *surface, wm_buffer_t *out_buf);
 int wm_surface_damage(wm_surface_t *surface, const wm_rect_t *rects, uint32_t count);
 int wm_surface_commit(wm_surface_t *surface, const wm_buffer_t *buf);
 int wm_surface_request_grab(wm_surface_t *surface, uint32_t grab_mask, uint32_t flags);
+/* Update surface local hit-test rect (requires WM_CAP_LAYER_V2).
+ * custom==false resets to full surface (x/y/w/h must be 0). */
+int wm_surface_set_input_rect(wm_surface_t *surface,
+                              bool custom,
+                              uint32_t x, uint32_t y,
+                              uint32_t w, uint32_t h);
 
 /* Cross-window UTF-8 text clipboard IPC (requires WM_CAP_CLIPBOARD) */
 int wm_clipboard_set_text(wm_client_t *client, const char *utf8, size_t len);
 int wm_clipboard_request(wm_client_t *client, uint32_t *out_serial);
+
+/* Privileged shell management APIs (require WM_CAP_SHELL_MGMT; return -1/ENOTSUP otherwise). */
+int wm_shell_list_windows(wm_client_t *client, uint32_t serial);
+int wm_shell_window_action(wm_client_t *client,
+                           uint32_t target_handle,
+                           wm_shell_action_t action);
+int wm_shell_set_config(wm_client_t *client,
+                        const wm_req_shell_set_config_t *cfg);
 
 #ifdef __cplusplus
 }

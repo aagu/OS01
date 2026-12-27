@@ -210,6 +210,19 @@ static void wm_on_error(wm_client_t *client, uint32_t object_id,
     }
 }
 
+static void wm_on_dismiss(wm_surface_t *surface,
+                          uint32_t reason,
+                          void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || surface != p->wm_surface) {
+        return;
+    }
+    if (p->dismiss_cb) {
+        p->dismiss_cb(p, reason, p->dismiss_userdata);
+    }
+}
+
 static const wm_callbacks_t g_wm_callbacks = {
     .on_configure  = wm_on_configure,
     .on_key        = wm_on_key,
@@ -219,6 +232,7 @@ static const wm_callbacks_t g_wm_callbacks = {
     .on_close      = wm_on_close,
     .on_error      = wm_on_error,
     .on_disconnect = wm_on_disconnect,
+    .on_dismiss    = wm_on_dismiss,
 };
 
 int gui_platform_acquire_view(gui_platform_t *platform, bool *acquired_here)
@@ -374,6 +388,12 @@ static bool gui_role_to_wm_params(const gui_window_role_t *role,
     case GUI_WINDOW_KEYBOARD_ON_DEMAND: keyboard = WM_KEYBOARD_ON_DEMAND; break;
     case GUI_WINDOW_KEYBOARD_EXCLUSIVE: keyboard = WM_KEYBOARD_EXCLUSIVE; break;
     default: return false;
+    }
+    if (role->auto_dismiss) {
+        if (layer != WM_LAYER_OVERLAY) {
+            return false;
+        }
+        flags |= WM_SURFACE_FLAG_AUTO_DISMISS;
     }
     memset(out, 0, sizeof(*out));
     out->layer = layer;
@@ -1615,4 +1635,31 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
     }
 
     return compute_wait_and_return(platform, ret_status, input_delay_ms, out_next_delay_ms);
+}
+
+int gui_platform_set_input_rect(gui_platform_t *platform,
+                                bool custom,
+                                uint32_t x, uint32_t y,
+                                uint32_t w, uint32_t h)
+{
+    if (!platform) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (platform->mode != GUI_MODE_WINDOWED || !platform->wm_surface) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    return wm_surface_set_input_rect(platform->wm_surface, custom, x, y, w, h);
+}
+
+void gui_platform_set_dismiss_callback(gui_platform_t *platform,
+                                       gui_dismiss_cb_t cb,
+                                       void *userdata)
+{
+    if (!platform) {
+        return;
+    }
+    platform->dismiss_cb = cb;
+    platform->dismiss_userdata = userdata;
 }

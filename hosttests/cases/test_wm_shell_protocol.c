@@ -13,9 +13,12 @@
 #include "test_framework.h"
 
 #include "wm_server.h"
+#include "wm/wm.h"
 #include "wm/wm_proto_client_gen.h"
 
 #include <errno.h>
+#include <poll.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -412,7 +415,267 @@ static void test_shell_actions_config_hotkeys_and_snapshots(void)
     free(srv);
 }
 
+
+typedef struct e2e_srv_ctx {
+    wm_server_t *srv;
+    pthread_mutex_t mu;
+    bool stop;
+} e2e_srv_ctx_t;
+
+static void *e2e_srv_thread(void *arg)
+{
+    e2e_srv_ctx_t *ctx = (e2e_srv_ctx_t *)arg;
+    for (;;) {
+        pthread_mutex_lock(&ctx->mu);
+        bool stop = ctx->stop;
+        if (!stop) {
+            if (ctx->srv->listen_fd >= 0) {
+                struct pollfd pfd = { .fd = ctx->srv->listen_fd, .events = POLLIN };
+                if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+                    wm_server_accept_pending(ctx->srv);
+                }
+            }
+            for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+                if (ctx->srv->clients[i].in_use && ctx->srv->clients[i].fd >= 0) {
+                    wm_server_handle_client_read(ctx->srv, i);
+                }
+            }
+            wm_server_flush_shell_events(ctx->srv);
+            wm_server_flush_all(ctx->srv);
+        }
+        pthread_mutex_unlock(&ctx->mu);
+        if (stop) {
+            break;
+        }
+        usleep(2000);
+    }
+    return NULL;
+}
+
+typedef struct e2e_shell_cb_state {
+    int list_calls;
+    wm_evt_shell_window_list_t last_list;
+    wm_shell_window_info_t last_wins[WM_SHELL_MAX_WINDOWS];
+    int hotkey_calls;
+    uint32_t last_hotkey;
+    int dismiss_calls;
+    uint32_t last_dismiss_reason;
+    int pointer_calls;
+} e2e_shell_cb_state_t;
+
+static void e2e_on_list(wm_client_t *client,
+                        const wm_evt_shell_window_list_t *ev,
+                        const wm_shell_window_info_t *windows,
+                        void *user_data)
+{
+    (void)client;
+    e2e_shell_cb_state_t *st = (e2e_shell_cb_state_t *)user_data;
+    st->list_calls++;
+    st->last_list = *ev;
+    if (ev->count > 0u && ev->count <= WM_SHELL_MAX_WINDOWS && windows) {
+        memcpy(st->last_wins, windows, (size_t)ev->count * sizeof(wm_shell_window_info_t));
+    }
+}
+
+static void e2e_on_hotkey(wm_client_t *client,
+                          const wm_evt_shell_hotkey_t *ev,
+                          void *user_data)
+{
+    (void)client;
+    e2e_shell_cb_state_t *st = (e2e_shell_cb_state_t *)user_data;
+    st->hotkey_calls++;
+    st->last_hotkey = ev->hotkey;
+}
+
+static void e2e_on_dismiss(wm_surface_t *surface,
+                           uint32_t reason,
+                           void *user_data)
+{
+    (void)surface;
+    e2e_shell_cb_state_t *st = (e2e_shell_cb_state_t *)user_data;
+    st->dismiss_calls++;
+    st->last_dismiss_reason = reason;
+}
+
+static void e2e_on_pointer(wm_surface_t *surface,
+                           const wm_evt_pointer_t *ev,
+                           void *user_data)
+{
+    (void)surface;
+    (void)ev;
+    e2e_shell_cb_state_t *st = (e2e_shell_cb_state_t *)user_data;
+    st->pointer_calls++;
+}
+
+static void test_libwm_client_e2e_shell_and_input_rect(void)
+{
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 1024u, 768u);
+
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/wm_e2e_6c_%d.sock", (int)getpid());
+    assert_eq(0, wm_server_listen(srv, sock_path));
+
+    int sv[2] = {-1, -1};
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
+    assert_eq(0, wm_server_attach_privileged_fd(srv, sv[0]));
+
+    e2e_srv_ctx_t sctx;
+    memset(&sctx, 0, sizeof(sctx));
+    sctx.srv = srv;
+    pthread_mutex_init(&sctx.mu, NULL);
+    pthread_t th;
+    assert_eq(0, pthread_create(&th, NULL, e2e_srv_thread, &sctx));
+
+    /* 1. Privileged shell connects via wm_connect_fd() and negotiates WM_CAP_SHELL_MGMT. */
+    e2e_shell_cb_state_t sh_st;
+    memset(&sh_st, 0, sizeof(sh_st));
+    wm_callbacks_t sh_cb;
+    memset(&sh_cb, 0, sizeof(sh_cb));
+    sh_cb.on_shell_window_list = e2e_on_list;
+    sh_cb.on_shell_hotkey = e2e_on_hotkey;
+    sh_cb.on_dismiss = e2e_on_dismiss;
+    sh_cb.on_pointer = e2e_on_pointer;
+
+    wm_client_t *shell = wm_connect_fd(sv[1], &sh_cb, &sh_st);
+    assert_not_null(shell);
+    assert_true(wm_client_has_capability(shell, WM_CAP_SHELL_MGMT));
+    assert_true(wm_client_has_capability(shell, WM_CAP_LAYER_V2));
+
+    /* Initial window list snapshot arrives on dispatch. */
+    for (int i = 0; i < 50 && sh_st.list_calls == 0; ++i) {
+        assert_eq(0, wm_client_dispatch(shell));
+        if (sh_st.list_calls == 0) usleep(5000);
+    }
+    assert_true(sh_st.list_calls >= 1);
+    assert_eq(0u, sh_st.last_list.count);
+    assert_eq(1u, sh_st.last_list.generation);
+
+    /* 2. Ordinary client via wm_connect() does NOT get WM_CAP_SHELL_MGMT and
+     *    local wm_shell_* calls return -1 with errno=ENOTSUP. */
+    wm_client_t *app = wm_connect(sock_path, NULL, NULL);
+    assert_not_null(app);
+    assert_false(wm_client_has_capability(app, WM_CAP_SHELL_MGMT));
+    errno = 0;
+    assert_eq(-1, wm_shell_list_windows(app, 1u));
+    assert_eq(ENOTSUP, errno);
+    errno = 0;
+    assert_eq(-1, wm_shell_window_action(app, 0u, WM_SHELL_ACT_SHOW_DESKTOP));
+    assert_eq(ENOTSUP, errno);
+    wm_req_shell_set_config_t cfg_tmp;
+    memset(&cfg_tmp, 0, sizeof(cfg_tmp));
+    cfg_tmp.field_mask = WM_SHELL_CFG_DARK_MODE;
+    cfg_tmp.dark_mode = 1u;
+    errno = 0;
+    assert_eq(-1, wm_shell_set_config(app, &cfg_tmp));
+    assert_eq(ENOTSUP, errno);
+
+    /* App creates & commits a NORMAL window -> shell receives updated list. */
+    wm_surface_t *app_surf = wm_surface_create(app, 300u, 200u,
+                                               WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                               "Browser");
+    assert_not_null(app_surf);
+    wm_buffer_t buf;
+    assert_eq(0, wm_surface_acquire_buffer(app_surf, &buf));
+    assert_eq(0, wm_surface_commit(app_surf, &buf));
+    assert_eq(0, wm_client_roundtrip(app, 1000));
+
+    for (int i = 0; i < 50 && sh_st.last_list.count != 1u; ++i) {
+        assert_eq(0, wm_client_dispatch(shell));
+        if (sh_st.last_list.count != 1u) usleep(5000);
+    }
+    assert_eq(1u, sh_st.last_list.count);
+    assert_str_eq("Browser", sh_st.last_wins[0].title);
+    uint32_t win_h = sh_st.last_wins[0].handle;
+
+    /* 3. Shell invokes wm_shell_window_action(MINIMIZE) & wm_shell_set_config(). */
+    int prev_lists = sh_st.list_calls;
+    assert_eq(0, wm_shell_window_action(shell, win_h, WM_SHELL_ACT_MINIMIZE));
+    assert_eq(0, wm_client_roundtrip(shell, 1000));
+    for (int i = 0; i < 50 && sh_st.list_calls == prev_lists; ++i) {
+        assert_eq(0, wm_client_dispatch(shell));
+        if (sh_st.list_calls == prev_lists) usleep(5000);
+    }
+    assert_true((sh_st.last_wins[0].flags & WM_SHELL_WIN_MINIMIZED) != 0u);
+
+    prev_lists = sh_st.list_calls;
+    assert_eq(0, wm_shell_set_config(shell, &cfg_tmp));
+    assert_eq(0, wm_client_roundtrip(shell, 1000));
+    for (int i = 0; i < 50 && sh_st.list_calls == prev_lists; ++i) {
+        assert_eq(0, wm_client_dispatch(shell));
+        if (sh_st.list_calls == prev_lists) usleep(5000);
+    }
+    assert_true((sh_st.last_list.flags & WM_SHELL_STATE_DARK_MODE) != 0u);
+
+    /* Explicit wm_shell_list_windows() forces a fresh snapshot. */
+    prev_lists = sh_st.list_calls;
+    assert_eq(0, wm_shell_list_windows(shell, 99u));
+    assert_eq(0, wm_client_roundtrip(shell, 1000));
+    for (int i = 0; i < 50 && sh_st.list_calls == prev_lists; ++i) {
+        assert_eq(0, wm_client_dispatch(shell));
+        if (sh_st.list_calls == prev_lists) usleep(5000);
+    }
+    assert_true(sh_st.list_calls > prev_lists);
+
+    /* 4. Shell creates AUTO_DISMISS Overlay + sets custom input_rect via libwm. */
+    wm_layer_params_t ov_params;
+    memset(&ov_params, 0, sizeof(ov_params));
+    ov_params.layer = WM_LAYER_OVERLAY;
+    ov_params.flags = WM_SURFACE_FLAG_AUTO_DISMISS;
+    ov_params.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
+    ov_params.margin_top = 50u;
+    ov_params.margin_left = 50u;
+    ov_params.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
+    wm_surface_t *ov = wm_surface_create_layer_ex(shell, 200u, 200u, &ov_params, "Menu");
+    assert_not_null(ov);
+    assert_eq(0, wm_surface_acquire_buffer(ov, &buf));
+    assert_eq(0, wm_surface_commit(ov, &buf));
+    assert_eq(0, wm_surface_set_input_rect(ov, true, 10u, 10u, 80u, 80u));
+    assert_eq(0, wm_client_roundtrip(shell, 1000));
+
+    /* Outside click (at 10,10 screen coords, outside overlay frame 50..250) triggers on_dismiss. */
+    pthread_mutex_lock(&sctx.mu);
+    wm_scene_handle_pointer_at(&srv->scene, 10, 10, 0x01u, 0x01u, 0, 0u);
+    wm_scene_handle_pointer_at(&srv->scene, 10, 10, 0x00u, 0x01u, 0, 0u);
+    wm_evt_key_t hk = {
+        .physical_key = 0x39u,
+        .modifiers = WM_MOD_LSUPER_BIT,
+        .codepoint = ' ',
+        .action = WM_KEY_DOWN,
+        .reserved = 0u,
+    };
+    wm_scene_handle_key(&srv->scene, &hk);
+    wm_server_flush_all(srv);
+    pthread_mutex_unlock(&sctx.mu);
+
+    for (int i = 0; i < 50 && (sh_st.dismiss_calls == 0 || sh_st.hotkey_calls == 0); ++i) {
+        assert_eq(0, wm_client_dispatch(shell));
+        if (sh_st.dismiss_calls == 0 || sh_st.hotkey_calls == 0) usleep(5000);
+    }
+    assert_eq(1, sh_st.dismiss_calls);
+    assert_eq((uint32_t)WM_DISMISS_OUTSIDE_CLICK, sh_st.last_dismiss_reason);
+    assert_eq(1, sh_st.hotkey_calls);
+    assert_eq((uint32_t)WM_SHELL_HK_LAUNCHER, sh_st.last_hotkey);
+
+    wm_surface_destroy(ov);
+    wm_surface_destroy(app_surf);
+    wm_disconnect(app);
+    wm_disconnect(shell);
+
+    pthread_mutex_lock(&sctx.mu);
+    sctx.stop = true;
+    pthread_mutex_unlock(&sctx.mu);
+    pthread_join(th, NULL);
+    pthread_mutex_destroy(&sctx.mu);
+
+    wm_server_shutdown(srv);
+    free(srv);
+    unlink(sock_path);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_privileged_fd_injection_and_anti_escalation, NULL, test_privileged_fd_injection_and_anti_escalation, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_shell_actions_config_hotkeys_and_snapshots, NULL, test_shell_actions_config_hotkeys_and_snapshots, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_libwm_client_e2e_shell_and_input_rect, NULL, test_libwm_client_e2e_shell_and_input_rect, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
