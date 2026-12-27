@@ -9194,6 +9194,29 @@
       ]
     },
     {
+      "id": "test_gui_m3_widgets",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.m3.widgets"
+      ],
+      "subcases": [
+        "theme_context_and_focus_ring",
+        "all_13_widgets_render_light_dark_and_hidpi",
+        "widget_hit_tests_and_keyboard_transitions",
+        "overlay_pool_16mib_budget_and_oom_degradation"
+      ],
+      "source": "hosttests/cases/test_gui_m3_widgets.c",
+      "subject": "hosttests/cases/test_gui_m3_widgets.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gui_platform",
       "layer": "host",
       "subsystem": "gui",

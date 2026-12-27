@@ -16,6 +16,11 @@
       "path": "/bin/desktop"
     },
     {
+      "from": "artifact/gui_gallery.elf",
+      "mode": "0755",
+      "path": "/bin/gui_gallery"
+    },
+    {
       "from": "artifact/terminal.elf",
       "mode": "0755",
       "path": "/bin/terminal"
