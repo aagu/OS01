@@ -289,8 +289,8 @@ static void start_wallpaper(shell_wm_bridge_t *br)
         char *const argv[] = {
             "/bin/wm_wallpaper",
             "--parent-fd", "3",
-            "--image", br->cfg.wallpaper_path,
-            "--mode", br->cfg.wallpaper_mode,
+            "--wallpaper", br->cfg.wallpaper_path,
+            "--wallpaper-mode", br->cfg.wallpaper_mode,
             NULL
         };
         execv("/bin/wm_wallpaper", argv);

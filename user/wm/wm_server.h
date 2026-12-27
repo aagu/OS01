@@ -105,6 +105,7 @@ void wm_server_accept_tcp_pending(wm_server_t *srv);
 
 /* Attach a pre-connected privileged AF_UNIX SOCK_STREAM fd for the trusted Shell.
  * Takes ownership of fd on success; caller retains fd on failure. */
+bool wm_server_fd_is_stream_socket(int fd);
 int wm_server_attach_privileged_fd(wm_server_t *srv, int fd);
 
 /* Flush coalesced WM_EVT_SHELL_WINDOW_LIST snapshot to the privileged Shell. */

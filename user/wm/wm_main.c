@@ -415,24 +415,11 @@ int main(int argc, char **argv)
         return 1;
     }
     if (opt_shell_fd >= 0) {
-#ifdef SO_TYPE
-        int stype = 0;
-        socklen_t slen = sizeof(stype);
-        if (getsockopt(opt_shell_fd, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0 ||
-            stype != SOCK_STREAM) {
+        if (!wm_server_fd_is_stream_socket(opt_shell_fd)) {
             fprintf(stderr, "wm: --shell-fd %d is not a valid SOCK_STREAM socket (errno=%d)\n",
                     opt_shell_fd, errno);
             return 1;
         }
-#else
-        int so_err = 0;
-        socklen_t slen = sizeof(so_err);
-        if (getsockopt(opt_shell_fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0) {
-            fprintf(stderr, "wm: --shell-fd %d is not a valid socket (errno=%d)\n",
-                    opt_shell_fd, errno);
-            return 1;
-        }
-#endif
     }
 
     signal(SIGPIPE, SIG_IGN);

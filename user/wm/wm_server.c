@@ -655,6 +655,44 @@ void wm_server_accept_tcp_pending(wm_server_t *srv)
     }
 }
 
+bool wm_server_fd_is_stream_socket(int fd)
+{
+    if (fd < 0) {
+        return false;
+    }
+#ifdef SO_TYPE
+    int stype = 0;
+    socklen_t slen = sizeof(stype);
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) == 0) {
+        return stype == SOCK_STREAM;
+    }
+    if (errno != ENOPROTOOPT
+#ifdef EOPNOTSUPP
+        && errno != EOPNOTSUPP
+#endif
+    ) {
+        return false;
+    }
+#endif
+#ifdef SO_PEERCRED
+    struct ucred cred;
+    socklen_t clen = sizeof(cred);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0) {
+        return true;
+    }
+    if (errno != ENOPROTOOPT
+#ifdef EOPNOTSUPP
+        && errno != EOPNOTSUPP
+#endif
+    ) {
+        return false;
+    }
+#endif
+    int so_err = 0;
+    socklen_t elen = sizeof(so_err);
+    return getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &elen) == 0;
+}
+
 int wm_server_attach_privileged_fd(wm_server_t *srv, int fd)
 {
     if (!srv || fd < 0) {
@@ -665,22 +703,10 @@ int wm_server_attach_privileged_fd(wm_server_t *srv, int fd)
         errno = EBUSY;
         return -1;
     }
-#ifdef SO_TYPE
-    int stype = 0;
-    socklen_t slen = sizeof(stype);
-    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0 ||
-        stype != SOCK_STREAM) {
+    if (!wm_server_fd_is_stream_socket(fd)) {
         errno = ENOTSOCK;
         return -1;
     }
-#else
-    int so_err = 0;
-    socklen_t slen = sizeof(so_err);
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0) {
-        errno = ENOTSOCK;
-        return -1;
-    }
-#endif
     uint32_t slot = WM_MAX_CLIENTS;
     for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
         if (!srv->clients[i].in_use) {
