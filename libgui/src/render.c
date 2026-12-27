@@ -206,9 +206,10 @@ static void render_label_text(gui_platform_t *platform, const gui_raster_target_
         return;
     }
     uint32_t sc = eff_scale(platform);
-    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(st->font, sc);
-    int32_t line_h = bf ? (int32_t)bf->line_height : sx_dim(16, sc);
-    int32_t ascent = bf ? (int32_t)bf->ascender : sx_dim(12, sc);
+    gui_font_metrics_t fm;
+    gui_font_get_metrics_scaled(st->font, sc, &fm);
+    int32_t line_h = fm.line_height > 0 ? (int32_t)fm.line_height : sx_dim(16, sc);
+    int32_t ascent = fm.ascender > 0 ? (int32_t)fm.ascender : sx_dim(12, sc);
 
     gui_raster_target_t clipped = *s;
     gui_clip_t text_box = { box_x, box_y, box_x + box_w, box_y + box_h };
@@ -325,9 +326,10 @@ static void render_textinput(gui_platform_t *platform, const gui_raster_target_t
         return;
     }
 
-    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(st->font, sc);
-    int32_t line_h = bf ? (int32_t)bf->line_height : sx_dim(16, sc);
-    int32_t ascent = bf ? (int32_t)bf->ascender : sx_dim(12, sc);
+    gui_font_metrics_t fm;
+    gui_font_get_metrics_scaled(st->font, sc, &fm);
+    int32_t line_h = fm.line_height > 0 ? (int32_t)fm.line_height : sx_dim(16, sc);
+    int32_t ascent = fm.ascender > 0 ? (int32_t)fm.ascender : sx_dim(12, sc);
     int32_t text_y = gy + (gh - line_h) / 2;
     int32_t clip_m = sx_dim(2, sc);
 

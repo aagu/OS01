@@ -29,7 +29,10 @@ GUI_NATIVE_CORE_DIR := $(GUI_HOST_DIR)/native_core
 GUI_NATIVE_CORE_OBJS := \
     $(GUI_NATIVE_CORE_DIR)/native_pool.o \
     $(GUI_NATIVE_CORE_DIR)/font.o \
-    $(GUI_NATIVE_CORE_DIR)/font_builtin.o \
+    $(GUI_HOST_DIR)/gfx_font.o \
+    $(GUI_HOST_DIR)/gfx_ttf_stb.o \
+    $(GUI_HOST_DIR)/gfx_m3_primitives.o \
+    $(GUI_HOST_DIR)/gfx_tokens.o \
     $(GUI_NATIVE_CORE_DIR)/icon_builtin.o \
     $(GUI_NATIVE_CORE_DIR)/render_prim.o \
     $(GUI_NATIVE_CORE_DIR)/render.o \

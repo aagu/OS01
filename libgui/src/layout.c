@@ -284,8 +284,9 @@ static void measure_slot(gui_platform_t *platform, int32_t idx, int32_t avail_w,
         cw = 160;
         ch = 24;
     } else if (slot->kind == GUI_WIDGET_TEXTINPUT) {
-        const gui_builtin_font_t *bf = gui_font_get_builtin(slot->appearance.font);
-        int32_t lh = bf ? (int32_t)bf->line_height : 16;
+        gui_font_metrics_t fm;
+        gui_font_get_metrics(slot->appearance.font, &fm);
+        int32_t lh = fm.line_height > 0 ? (int32_t)fm.line_height : 16;
         cw = 200;
         ch = lh + 12;
         if (ch < 32) ch = 32;

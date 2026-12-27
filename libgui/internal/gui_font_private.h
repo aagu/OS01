@@ -85,7 +85,7 @@ static inline uint32_t gui_rd_u32_le(const uint8_t *p)
          | ((uint32_t)p[3] << 24);
 }
 
-/* ── 内嵌 ASCII A8 位图字体 ───────────────────────────────────────── */
+/* ── 主题字号度量（由 libgfx/gfx_font.h 矢量字体驱动） ──────────────── */
 
 #define GUI_BUILTIN_ASCII_FIRST 0x20u
 #define GUI_BUILTIN_ASCII_LAST  0x7Eu
@@ -93,25 +93,11 @@ static inline uint32_t gui_rd_u32_le(const uint8_t *p)
 #define GUI_THEME_FONT_ROLE_COUNT 5u
 
 typedef struct {
-    uint32_t data_offset;
-    uint8_t  width;
-    uint8_t  height;
-    int8_t   bearing_x;
-    int8_t   bearing_y;
-    uint8_t  advance;
-} gui_builtin_glyph_t;
-
-typedef struct {
     uint16_t pixel_height;
     int16_t  ascender;
     int16_t  descender;
     uint16_t line_height;
-    const gui_builtin_glyph_t *glyphs; /* GUI_BUILTIN_ASCII_COUNT 项 */
-    const uint8_t *bitmap_data;
-} gui_builtin_font_t;
-
-extern const gui_builtin_font_t g_gui_builtin_fonts[GUI_THEME_FONT_ROLE_COUNT];
-extern const gui_builtin_font_t g_gui_builtin_fonts_scaled[4][GUI_THEME_FONT_ROLE_COUNT];
+} gui_font_metrics_t;
 
 /* ── 统一字形视图（供光栅化与排版使用） ───────────────────────────── */
 
@@ -127,9 +113,9 @@ typedef struct {
 
 /* ── 内部字体接口（font.c 实现） ─────────────────────────────────── */
 
-const gui_builtin_font_t *gui_font_get_builtin(gui_theme_font_t role);
-const gui_builtin_font_t *gui_font_get_builtin_scaled(gui_theme_font_t role,
-                                                      uint32_t scale_pct);
+void gui_font_get_metrics(gui_theme_font_t role, gui_font_metrics_t *out);
+void gui_font_get_metrics_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                 gui_font_metrics_t *out);
 
 /**
  * @brief 解码 UTF-8 字符串中的下一个码点并推进指针

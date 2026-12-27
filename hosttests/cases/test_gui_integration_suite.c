@@ -399,25 +399,27 @@ static void test_builtin_a8_fonts(void)
     static const uint16_t expected_sizes[GUI_THEME_FONT_ROLE_COUNT] = { 24, 20, 16, 14, 12 };
 
     for (uint32_t role = 0; role < GUI_THEME_FONT_ROLE_COUNT; role++) {
-        const gui_builtin_font_t *bf = &g_gui_builtin_fonts[role];
-        assert_eq(bf->pixel_height, expected_sizes[role]);
-        assert_true(bf->ascender > 0);
-        assert_true(bf->line_height >= bf->pixel_height);
-        assert_true(bf->glyphs);
-        assert_true(bf->bitmap_data);
+        gui_font_metrics_t fm;
+        gui_font_get_metrics((gui_theme_font_t)role, &fm);
+        assert_eq(fm.pixel_height, expected_sizes[role]);
+        assert_true(fm.ascender > 0);
+        assert_true(fm.line_height >= fm.pixel_height);
 
-        /* Verify space and printable ASCII 'A' have sensible metrics */
-        const gui_builtin_glyph_t *sp = &bf->glyphs[0]; /* 0x20 */
-        assert_true(sp->advance > 0);
+        /* Verify space and printable ASCII 'A' have sensible metrics via TTF engine */
+        gui_builtin_ascii_glyph_t sp;
+        assert_true(gui_builtin_ascii_glyph((gui_theme_font_t)role, ' ', &sp));
+        assert_true(sp.advance > 0);
 
-        const gui_builtin_glyph_t *ga = &bf->glyphs['A' - GUI_BUILTIN_ASCII_FIRST];
-        assert_true(ga->width > 0 && ga->height > 0);
-        assert_true(ga->advance > 0);
+        gui_builtin_ascii_glyph_t ga;
+        assert_true(gui_builtin_ascii_glyph((gui_theme_font_t)role, 'A', &ga));
+        assert_true(ga.width > 0 && ga.height > 0);
+        assert_true(ga.advance > 0);
+        assert_true(ga.bitmap != NULL);
 
         bool has_nonzero = false;
-        size_t n = (size_t)ga->width * (size_t)ga->height;
+        size_t n = (size_t)ga.width * (size_t)ga.height;
         for (size_t i = 0; i < n; i++) {
-            if (bf->bitmap_data[ga->data_offset + i] > 0) {
+            if (ga.bitmap[i] > 0) {
                 has_nonzero = true;
                 break;
             }

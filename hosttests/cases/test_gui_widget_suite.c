@@ -2297,13 +2297,31 @@ static void app_capture_region(gui_platform_t *platform, int32_t x, int32_t y, u
 }
 
 /** 区域里有多少个像素正好是某个颜色。 */
-static uint32_t count_color(const uint32_t *region, uint32_t color)
+static uint32_t count_blended_toward(const uint32_t *region, uint32_t bg, uint32_t fg)
 {
+    int32_t br = (int32_t)((bg >> 16) & 0xFFu);
+    int32_t bgc = (int32_t)((bg >> 8) & 0xFFu);
+    int32_t bb = (int32_t)(bg & 0xFFu);
+    int32_t fr = (int32_t)((fg >> 16) & 0xFFu);
+    int32_t fgc = (int32_t)((fg >> 8) & 0xFFu);
+    int32_t fb = (int32_t)(fg & 0xFFu);
     uint32_t n = 0;
     for (uint32_t i = 0; i < REGION_W * REGION_H; i++) {
-        if (region[i] == color) {
+        uint32_t px = region[i];
+        if (px == bg)
+            continue;
+        if (px == fg) {
             n++;
+            continue;
         }
+        int32_t pr = (int32_t)((px >> 16) & 0xFFu);
+        int32_t pg = (int32_t)((px >> 8) & 0xFFu);
+        int32_t pb = (int32_t)(px & 0xFFu);
+        bool r_ok = (br <= fr) ? (pr >= br && pr <= fr) : (pr <= br && pr >= fr);
+        bool g_ok = (bgc <= fgc) ? (pg >= bgc && pg <= fgc) : (pg <= bgc && pg >= fgc);
+        bool b_ok = (bb <= fb) ? (pb >= bb && pb <= fb) : (pb <= bb && pb >= fb);
+        if (r_ok && g_ok && b_ok)
+            n++;
     }
     return n;
 }
@@ -2446,7 +2464,7 @@ static void test_appearance_defaults_per_kind(void)
     gui_rect_t l;
     assert_eq(0, gui_widget_get_bounds(fx.platform, label, &l));
     app_capture_region(fx.platform, l.x, l.y, g_region);
-    assert_true(count_color(g_region, c->on_surface) > 0);
+    assert_true(count_blended_toward(g_region, c->surface, c->on_surface) > 0);
 
     gui_native_fixture_destroy(&fx);
 }
