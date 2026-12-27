@@ -114,3 +114,13 @@ WM_WALLPAPER_FILE ?= $(OS01_ROOT)/assets/wallpapers/default.jpg
 ifneq ($(strip $(WM_WALLPAPER_FILE)),)
 ROOTFS_FILES += /usr/share/wallpapers/default.jpg=$(WM_WALLPAPER_FILE):0644
 endif
+
+# Default system TrueType/OpenType fonts (override with
+# OS01_FONTS_DIR=<dir>, or pass OS01_FONTS_DIR= to omit from legacy rootfs).
+OS01_FONTS_DIR ?= $(OS01_ROOT)/assets/fonts
+ifneq ($(strip $(OS01_FONTS_DIR)),)
+ROOTFS_FILES += /usr/share/fonts/sans.ttf=$(OS01_FONTS_DIR)/sans.ttf:0644 \
+                /usr/share/fonts/mono.ttf=$(OS01_FONTS_DIR)/mono.ttf:0644 \
+                /usr/share/fonts/cjk.ttf=$(OS01_FONTS_DIR)/cjk.ttf:0644 \
+                /usr/share/licenses/fonts/LICENSE=$(OS01_FONTS_DIR)/LICENSE:0644
+endif

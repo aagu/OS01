@@ -25,11 +25,11 @@ else
 	@$(call os01_submake,hosttests,run-selected HOST_TEST_BINARIES="$(HOST_TEST_SELECTED_BINS)" HOST_TEST_JOBS=$(HOST_TEST_JOBS) $(OS01_SUBMAKE_ARGS))
 endif
 
-# Offline font asset regeneration check (requires Pillow + DejaVuSans.ttf; kept
-# out of default test-host so CI containers without PIL/FreeType parity stay green).
-.PHONY: check-gfont
-check-gfont:
-	python3 tools/gen_gfont.py --check
+# Offline disk font asset integrity check (pure stdlib; verifies assets/fonts/*.ttf
+# SFNT magic, size budgets, and SHA-256 manifest without Pillow or fontTools).
+.PHONY: check-fonts
+check-fonts:
+	python3 tools/gen_font_assets.py --check
 
 .PHONY: test-host-case
 TEST_HOST_CASE_PREREQS := $(if $(strip $(HOST_TEST_BINARIES)),$(HOST_TEST_REQUIRED_PREREQS) $(if $(and $(HOST_TEST_NEEDS_SYSROOT),$(filter userland,$(PROFILE_CAPABILITIES))),$(SYSROOT_STAMP)),$(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(SYSROOT_STAMP)))

@@ -87,7 +87,7 @@ $(OBJ_DIR)/wm_viewer_chrome.o: wm_viewer_chrome.c wm_viewer_chrome.h $(WM_PROTO_
 $(OBJ_DIR)/gfx_%.o: $(OS01_ROOT)/libgfx/gfx_%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
-$(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_chrome.h wm_viewer_font.h wm_viewer_keymap.h | $(OBJ_DIR)
+$(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_chrome.h wm_viewer_keymap.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
 
 $(OBJ_DIR)/wm_viewer_main.o: wm_viewer_main.c wm_viewer_core.h | $(OBJ_DIR)

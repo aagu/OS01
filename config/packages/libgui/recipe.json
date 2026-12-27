@@ -3,6 +3,7 @@
   "config_files": [],
   "conflicts": [],
   "depends": [
+    "fonts",
     "libc"
   ],
   "description": "OS01 graphics and windowing runtime libraries",
@@ -31,7 +32,7 @@
   "links": [],
   "name": "libgui",
   "protected": false,
-  "revision": 1,
+  "revision": 2,
   "services": [],
   "startup": [],
   "test_only": false,

@@ -1,0 +1,45 @@
+{
+  "applets": [],
+  "config_files": [],
+  "conflicts": [],
+  "depends": [],
+  "description": "OS01 TrueType/OpenType system fonts (Sans, Mono, CJK)",
+  "domain": "runtime",
+  "files": [
+    {
+      "from": "source/assets/fonts/sans.ttf",
+      "mode": "0644",
+      "path": "/usr/share/fonts/sans.ttf"
+    },
+    {
+      "from": "source/assets/fonts/mono.ttf",
+      "mode": "0644",
+      "path": "/usr/share/fonts/mono.ttf"
+    },
+    {
+      "from": "source/assets/fonts/cjk.ttf",
+      "mode": "0644",
+      "path": "/usr/share/fonts/cjk.ttf"
+    },
+    {
+      "from": "source/assets/fonts/LICENSE",
+      "mode": "0644",
+      "path": "/usr/share/licenses/fonts/LICENSE"
+    }
+  ],
+  "format": 1,
+  "instance_dirs": [],
+  "license": "DejaVu AND OFL-1.1",
+  "license_files": [
+    "/usr/share/licenses/fonts/LICENSE"
+  ],
+  "links": [],
+  "name": "fonts",
+  "protected": false,
+  "revision": 1,
+  "services": [],
+  "startup": [],
+  "test_only": false,
+  "type": "config",
+  "version": "0.1.0"
+}
