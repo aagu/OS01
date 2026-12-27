@@ -8,6 +8,7 @@
 #include "terminal_core.h"
 #include "terminal_types.h"
 #include "terminal_wm_theme.h"
+#include "terminal_fonts.h"
 
 #define TERM_WM_SCROLLBAR_W          6u
 #define TERM_WM_SCROLLBAR_MIN_THUMB  16u
@@ -18,7 +19,7 @@
 /* Windowed terminal CPU shadow renderer for libwm double-buffered SHM surfaces.
  * Pure CPU memory operations — zero <gfx.h> or OS syscall dependencies. */
 typedef struct {
-    const psf2_t *font;
+    const term_font_t *font;
     term_core_t  *core;
     uint32_t     *shadow; /* width * height XRGB8888 canonical pixel buffer */
     uint32_t      width;
@@ -53,7 +54,7 @@ typedef struct {
     uint32_t      slot_gen[2];    /* Last committed buffer_gen per slot */
 } term_wm_render_t;
 
-bool term_wm_render_init(term_wm_render_t *r, const psf2_t *font,
+bool term_wm_render_init(term_wm_render_t *r, const term_font_t *font,
                          term_core_t *core, uint32_t width, uint32_t height,
                          uint32_t fg, uint32_t bg, uint32_t cursor_unfocused_fg);
 void term_wm_render_free(term_wm_render_t *r);
@@ -61,7 +62,7 @@ void term_wm_render_free(term_wm_render_t *r);
 /* Two-phase atomic resize helpers so caller can keep old shadow intact if
  * wm_surface_resize() or term_core_resize() fails. */
 uint32_t *term_wm_render_alloc_shadow(uint32_t width, uint32_t height, uint32_t bg);
-void term_wm_render_set_font(term_wm_render_t *r, const psf2_t *font);
+void term_wm_render_set_font(term_wm_render_t *r, const term_font_t *font);
 void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
                                   uint32_t width, uint32_t height);
 

@@ -45,7 +45,7 @@
 // terminal.c owns: fb_fd (parent lifetime), the PTY, ash, the core storage and
 // the final cleanup.  terminal_display.c only drives the gfx view/renderer.
 static struct fb_state fb_st;
-static const psf2_t *font;
+static const term_font_t *font;
 static uint32_t cur_scale_pct = WM_SCALE_PCT_100;
 static uint32_t fg = 0xFFFFFFFF, bg = 0x00000000;
 static term_core_t core;
@@ -121,7 +121,7 @@ static int apply_fullscreen_scale(uint32_t target_pct, uint64_t now_ms, int pty_
         errno = EINVAL;
         return -1;
     }
-    const psf2_t *nf = term_font_for_scale(target_pct);
+    const term_font_t *nf = term_font_for_scale(target_pct);
     if (!nf) {
         errno = EINVAL;
         return -1;
@@ -303,7 +303,7 @@ int main(int argc, char **argv)
         (force_windowed || (env_wm_sock && env_wm_sock[0] != '\0'));
 
     if (use_windowed) {
-        const psf2_t *wm_font = term_font_for_scale(WM_SCALE_PCT_100);
+        const term_font_t *wm_font = term_font_for_scale(WM_SCALE_PCT_100);
         if (!wm_font) {
             return 1;
         }

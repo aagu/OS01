@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "terminal_types.h"
 #include "terminal_wm_theme.h"
+#include "terminal_fonts.h"
 
 typedef struct {
     const char *socket_path; /* NULL -> WM_SOCKET env or "/tmp/wm.sock" */
@@ -18,7 +19,7 @@ typedef struct {
 } terminal_wm_config_t;
 
 /* Run terminal in windowed libwm mode. Returns process exit code. */
-int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font);
+int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font);
 
 /* Auxiliary SIGWINCH + TIOCGWINSZ probe helper for QEMU E2E (--winch-probe). */
 int terminal_winch_probe_run(const char *out_path, int secs);

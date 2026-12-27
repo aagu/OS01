@@ -170,7 +170,7 @@ static int real_state(int fb_fd, struct fb_state *st)
 }
 
 void terminal_display_init(terminal_display_t *d, gfx_handle_t *gfx,
-                           term_core_t *core, const psf2_t *font,
+                           term_core_t *core, const term_font_t *font,
                            const struct fb_info *info, uint64_t generation,
                            uint32_t fg, uint32_t bg)
 {
@@ -1023,7 +1023,7 @@ bool terminal_display_winsize(const terminal_display_t *d,
     return true;
 }
 
-int terminal_display_set_font(terminal_display_t *d, const psf2_t *new_font,
+int terminal_display_set_font(terminal_display_t *d, const term_font_t *new_font,
                               uint64_t now_ms)
 {
     if (!d || !d->core || !new_font ||

@@ -27,7 +27,59 @@ bool term_font_validate(const void *data, size_t size, const psf2_t **out_font)
     return true;
 }
 
-void term_render_init(term_render_t *r, gfx_handle_t *gfx, const psf2_t *font,
+static uint32_t term_blend_a8_rgb(uint32_t bg, uint32_t fg, uint8_t a)
+{
+    if (a == 0u) return bg;
+    if (a == 255u) return fg;
+    uint32_t inv = 255u - (uint32_t)a;
+    uint32_t r = (((fg >> 16) & 0xFFu) * a + ((bg >> 16) & 0xFFu) * inv + 127u) / 255u;
+    uint32_t g = (((fg >> 8)  & 0xFFu) * a + ((bg >> 8)  & 0xFFu) * inv + 127u) / 255u;
+    uint32_t b = ((fg & 0xFFu)         * a + (bg & 0xFFu)         * inv + 127u) / 255u;
+    return (bg & 0xFF000000u) | (r << 16) | (g << 8) | b;
+}
+
+static void term_render_draw_ttf_cell(gfx_handle_t *gfx, const term_font_t *font,
+                                      int32_t dst_x, int32_t dst_y,
+                                      uint32_t cp, uint32_t fg, uint32_t bg)
+{
+    gfx_fill_rect(gfx, dst_x, dst_y, font->width, font->height, bg);
+    if (cp <= 0x20u)
+        return;
+
+    gfx_font_face_t *face = font->mono;
+    if (font->cjk && (!face || !gfx_font_has_codepoint(face, cp)) &&
+        gfx_font_has_codepoint(font->cjk, cp)) {
+        face = font->cjk;
+    }
+    gfx_glyph_view_t gv;
+    if (!face || !gfx_font_get_glyph(face, font->pixel_height, cp, &gv) ||
+        !gv.bitmap || gv.width == 0u || gv.height == 0u) {
+        return;
+    }
+
+    int32_t gx = dst_x + (int32_t)gv.bearing_x;
+    int32_t gy = dst_y + font->ascender - (int32_t)gv.bearing_y;
+    int32_t cell_x1 = dst_x + (int32_t)font->width;
+    int32_t cell_y1 = dst_y + (int32_t)font->height;
+
+    for (uint32_t row = 0u; row < gv.height; ++row) {
+        int32_t py = gy + (int32_t)row;
+        if (py < dst_y || py >= cell_y1)
+            continue;
+        const uint8_t *arow = gv.bitmap + (size_t)row * (size_t)gv.width;
+        for (uint32_t col = 0u; col < gv.width; ++col) {
+            uint8_t a = arow[col];
+            if (a == 0u)
+                continue;
+            int32_t px = gx + (int32_t)col;
+            if (px < dst_x || px >= cell_x1)
+                continue;
+            gfx_pixel(gfx, px, py, term_blend_a8_rgb(bg, fg, a));
+        }
+    }
+}
+
+void term_render_init(term_render_t *r, gfx_handle_t *gfx, const term_font_t *font,
                       term_core_t *core, uint32_t fg, uint32_t bg)
 {
     if (!r) return;
@@ -60,7 +112,7 @@ void term_render_flush(term_render_t *r)
 {
     if (!r || !r->core || !r->gfx || !r->font) return;
     term_core_t *core = r->core;
-    const psf2_t *font = r->font;
+    const term_font_t *font = r->font;
 
     // Detect alt-screen transition: clear full view to erase old screen pixels.
     if (core->alt_active != r->last_alt_active) {
@@ -124,30 +176,40 @@ void term_render_flush(term_render_t *r)
             term_damage_add(&r->pending_damage, x, y, w, h);
         }
 
-        /* Step 2: actually draw the dirty cells (existing logic). */
+        /* Step 2: actually draw the dirty cells (TTF primary or PSF2 fallback). */
         for (int col = 0; col < core->cols; col++) {
             if (term_core_is_dirty(core, row, col)) {
                 const term_cell_t *cell = &screen[row * core->cols + col];
                 uint8_t g = cell->glyph;
-                uint32_t glyph_idx;
-                if (g > 0 && (uint32_t)g < font->numglyph)
-                    glyph_idx = (uint32_t)g;
-                else if (' ' < font->numglyph)
-                    glyph_idx = (uint32_t)' ';
-                else
-                    glyph_idx = 0;
-
-                const uint8_t *mask = (const uint8_t *)font + font->headersize
-                    + (size_t)glyph_idx * (size_t)font->bytesperglyph;
-
                 uint32_t cell_fg, cell_bg;
                 term_cell_resolve_colors(cell, r->fg, r->bg, &cell_fg, &cell_bg);
-                gfx_draw_glyph(r->gfx,
-                               col * (int32_t)font->width,
-                               row * (int32_t)font->height,
-                               mask, mask_stride,
-                               font->width, font->height,
-                               cell_fg, cell_bg, true);
+
+                if (font->is_ttf) {
+                    term_render_draw_ttf_cell(r->gfx, font,
+                                              col * (int32_t)font->width,
+                                              row * (int32_t)font->height,
+                                              (g > 0u) ? (uint32_t)g : (uint32_t)' ',
+                                              cell_fg, cell_bg);
+                } else if (font->psf2) {
+                    const psf2_t *psf = font->psf2;
+                    uint32_t glyph_idx;
+                    if (g > 0 && (uint32_t)g < psf->numglyph)
+                        glyph_idx = (uint32_t)g;
+                    else if (' ' < psf->numglyph)
+                        glyph_idx = (uint32_t)' ';
+                    else
+                        glyph_idx = 0;
+
+                    const uint8_t *mask = (const uint8_t *)psf + psf->headersize
+                        + (size_t)glyph_idx * (size_t)psf->bytesperglyph;
+
+                    gfx_draw_glyph(r->gfx,
+                                   col * (int32_t)font->width,
+                                   row * (int32_t)font->height,
+                                   mask, mask_stride,
+                                   font->width, font->height,
+                                   cell_fg, cell_bg, true);
+                }
 
                 term_core_clear_dirty(core, row, col);
             }
