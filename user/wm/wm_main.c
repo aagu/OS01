@@ -8,6 +8,8 @@
 #include <string.h>
 #include <sys/event.h>
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -96,8 +98,21 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     h = (h ^ sc->scale_pct) * 16777619u;
     h = (h ^ (uint32_t)sc->form_factor) * 16777619u;
     h = (h ^ (uint32_t)(sc->compact_split ? 1u : 0u)) * 16777619u;
+    int shell_connected = 0;
+    uint32_t shell_pid = 0u;
+    if (srv->shell_client_idx < WM_MAX_CLIENTS) {
+        const wm_client_conn_t *sc_cli = &srv->clients[srv->shell_client_idx];
+        if (sc_cli->in_use && sc_cli->greeted &&
+            (sc_cli->chan.negotiated_caps & WM_CAP_SHELL_MGMT) != 0u) {
+            shell_connected = 1;
+            shell_pid = sc_cli->peer_pid;
+        }
+    }
     h = (h ^ (uint32_t)sc->theme_seed) * 16777619u;
     h = (h ^ (uint32_t)(sc->dark_mode ? 1u : 0u)) * 16777619u;
+    h = (h ^ (uint32_t)shell_connected) * 16777619u;
+    h = (h ^ shell_pid) * 16777619u;
+    h = (h ^ srv->shell_list_gen) * 16777619u;
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
         if (!w) {
@@ -141,7 +156,8 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
             "wallpaper=%d\nwallpaper_pid=%u\nwork_left=%u\nwork_top=%u\n"
             "work_right=%u\nwork_bottom=%u\n"
             "loop_wakes=%llu\nclip_gen=%u\nclip_len=%u\n"
-            "scale_pct=%u\nform_factor=%s\ncompact_split=%d\ntheme_seed=%u\ndark_mode=%d\n",
+            "scale_pct=%u\nform_factor=%s\ncompact_split=%d\ntheme_seed=%u\ndark_mode=%d\n"
+            "shell_connected=%d\nshell_pid=%u\nshell_list_gen=%u\n",
             sc->screen_w, sc->screen_h,
             wm_server_client_count(srv),
             wm_server_mapped_window_count(srv),
@@ -163,7 +179,10 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
             form_factor_name(sc->form_factor),
             sc->compact_split ? 1 : 0,
             (unsigned)sc->theme_seed,
-            sc->dark_mode ? 1 : 0);
+            sc->dark_mode ? 1 : 0,
+            shell_connected,
+            shell_pid,
+            srv->shell_list_gen);
     uint32_t out_idx = 0;
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
@@ -306,6 +325,9 @@ int main(int argc, char **argv)
     gfx_seed_t opt_seed = GFX_SEED_SAGE;
     bool opt_dark = false;
     uint8_t opt_focus_ring = 0u;
+    int opt_shell_fd = -1;
+    const char *opt_shell_path = NULL;
+    pid_t shell_pid = -1;
 
     const char *env_scale = getenv("OS01_SCALE");
     if (env_scale && env_scale[0] != '\0') {
@@ -369,10 +391,48 @@ int main(int argc, char **argv)
                 return 1;
             }
             opt_focus_ring = (uint8_t)fr;
+        } else if (strcmp(argv[i], "--shell-fd") == 0 && i + 1 < argc) {
+            char *end = NULL;
+            long v = strtol(argv[++i], &end, 10);
+            if (!end || *end != '\0' || v < 3 || v > 65535) {
+                fprintf(stderr, "wm: invalid --shell-fd '%s' (must be >= 3)\n", argv[i]);
+                return 1;
+            }
+            opt_shell_fd = (int)v;
+        } else if (strcmp(argv[i], "--shell") == 0 && i + 1 < argc) {
+            opt_shell_path = argv[++i];
+            if (!opt_shell_path || opt_shell_path[0] == '\0') {
+                fprintf(stderr, "wm: empty --shell path\n");
+                return 1;
+            }
         } else {
             fprintf(stderr, "wm: unknown argument '%s'\n", argv[i]);
             return 1;
         }
+    }
+    if (opt_shell_fd >= 0 && opt_shell_path != NULL) {
+        fprintf(stderr, "wm: --shell-fd and --shell are mutually exclusive\n");
+        return 1;
+    }
+    if (opt_shell_fd >= 0) {
+#ifdef SO_TYPE
+        int stype = 0;
+        socklen_t slen = sizeof(stype);
+        if (getsockopt(opt_shell_fd, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0 ||
+            stype != SOCK_STREAM) {
+            fprintf(stderr, "wm: --shell-fd %d is not a valid SOCK_STREAM socket (errno=%d)\n",
+                    opt_shell_fd, errno);
+            return 1;
+        }
+#else
+        int so_err = 0;
+        socklen_t slen = sizeof(so_err);
+        if (getsockopt(opt_shell_fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0) {
+            fprintf(stderr, "wm: --shell-fd %d is not a valid socket (errno=%d)\n",
+                    opt_shell_fd, errno);
+            return 1;
+        }
+#endif
     }
 
     signal(SIGPIPE, SIG_IGN);
@@ -383,6 +443,7 @@ int main(int argc, char **argv)
     sigemptyset(&kq_sigs);
     sigaddset(&kq_sigs, SIGINT);
     sigaddset(&kq_sigs, SIGTERM);
+    sigaddset(&kq_sigs, SIGCHLD);
     sigprocmask(SIG_BLOCK, &kq_sigs, NULL);
 
     int fb_fd = open("/dev/fb", O_RDONLY);
@@ -411,14 +472,14 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    int kbd_fd = open("/dev/keyboard", O_RDONLY | O_NONBLOCK);
+    int kbd_fd = open("/dev/keyboard", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (kbd_fd < 0) {
         fprintf(stderr, "wm: failed to open /dev/keyboard (errno=%d)\n", errno);
         gfx_release(gfx);
         gfx_close(gfx);
         return 1;
     }
-    int mouse_fd = open("/dev/mouse", O_RDONLY | O_NONBLOCK);
+    int mouse_fd = open("/dev/mouse", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 
     gfx_input_state_t ist;
     memset(&ist, 0, sizeof(ist));
@@ -463,6 +524,26 @@ int main(int argc, char **argv)
         if (wm_server_listen_tcp(&srv, listen_tcp) != 0) {
             fprintf(stderr, "wm: listen-tcp on '%s' failed (errno=%d)\n", listen_tcp, errno);
             wm_server_shutdown(&srv);
+    if (shell_pid > 0) {
+        (void)kill(shell_pid, SIGTERM);
+        uint64_t deadline = monotonic_ms() + 500ull;
+        for (;;) {
+            int st = 0;
+            pid_t r = waitpid(shell_pid, &st, WNOHANG);
+            if (r == shell_pid || r < 0) {
+                shell_pid = -1;
+                break;
+            }
+            if (monotonic_ms() >= deadline) {
+                (void)kill(shell_pid, SIGKILL);
+                (void)waitpid(shell_pid, &st, 0);
+                shell_pid = -1;
+                break;
+            }
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000L };
+            nanosleep(&ts, NULL);
+        }
+    }
             gfx_unbind_input(gfx);
             if (mouse_fd >= 0) {
                 close(mouse_fd);
@@ -488,6 +569,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    (void)fcntl(kq, F_SETFD, FD_CLOEXEC);
     int gfx_fd = gfx_get_fd(gfx);
     bool wm_ctl_bound = false;
     if (gfx_fd < 0) {
@@ -519,7 +601,7 @@ int main(int argc, char **argv)
     }
     wm_ctl_bound = true;
 
-    struct kevent init_ev[7];
+    struct kevent init_ev[8];
     int ninit = 0;
     EV_SET(&init_ev[ninit++], (uintptr_t)srv.listen_fd, EVFILT_READ,
            EV_ADD, 0, 0, WM_UDATA_LISTEN);
@@ -537,6 +619,7 @@ int main(int argc, char **argv)
            EV_ADD, 0, 0, WM_UDATA_CONTROL);
     EV_SET(&init_ev[ninit++], SIGINT,  EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
     EV_SET(&init_ev[ninit++], SIGTERM, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+    EV_SET(&init_ev[ninit++], SIGCHLD, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
     if (kevent(kq, init_ev, ninit, NULL, 0, NULL) < 0) {
         fprintf(stderr, "wm: initial kevent registration failed (errno=%d)\n", errno);
         if (wm_ctl_bound) {
@@ -552,6 +635,107 @@ int main(int argc, char **argv)
         gfx_release(gfx);
         gfx_close(gfx);
         return 1;
+    }
+
+    if (opt_shell_fd >= 0) {
+        if (wm_server_attach_privileged_fd(&srv, opt_shell_fd) != 0) {
+            fprintf(stderr, "wm: attach --shell-fd %d failed (errno=%d)\n",
+                    opt_shell_fd, errno);
+            close(opt_shell_fd);
+            if (wm_ctl_bound) {
+                (void)ioctl(gfx_fd, GFX_WM_UNBIND, (uint64_t)0);
+            }
+            close(kq);
+            wm_server_shutdown(&srv);
+            gfx_unbind_input(gfx);
+            if (mouse_fd >= 0) {
+                close(mouse_fd);
+            }
+            close(kbd_fd);
+            gfx_release(gfx);
+            gfx_close(gfx);
+            return 1;
+        }
+        opt_shell_fd = -1;
+    } else if (opt_shell_path != NULL) {
+        int sv[2] = {-1, -1};
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+            fprintf(stderr, "wm: socketpair for --shell failed (errno=%d)\n", errno);
+            if (wm_ctl_bound) {
+                (void)ioctl(gfx_fd, GFX_WM_UNBIND, (uint64_t)0);
+            }
+            close(kq);
+            wm_server_shutdown(&srv);
+            gfx_unbind_input(gfx);
+            if (mouse_fd >= 0) {
+                close(mouse_fd);
+            }
+            close(kbd_fd);
+            gfx_release(gfx);
+            gfx_close(gfx);
+            return 1;
+        }
+        if (wm_server_attach_privileged_fd(&srv, sv[0]) != 0) {
+            fprintf(stderr, "wm: attach privileged shell fd failed (errno=%d)\n", errno);
+            close(sv[0]);
+            close(sv[1]);
+            if (wm_ctl_bound) {
+                (void)ioctl(gfx_fd, GFX_WM_UNBIND, (uint64_t)0);
+            }
+            close(kq);
+            wm_server_shutdown(&srv);
+            gfx_unbind_input(gfx);
+            if (mouse_fd >= 0) {
+                close(mouse_fd);
+            }
+            close(kbd_fd);
+            gfx_release(gfx);
+            gfx_close(gfx);
+            return 1;
+        }
+        pid_t pid = fork();
+        if (pid < 0) {
+            fprintf(stderr, "wm: fork() for --shell failed (errno=%d)\n", errno);
+            close(sv[1]);
+            if (srv.shell_client_idx < WM_MAX_CLIENTS) {
+                wm_server_drop_client(&srv, srv.shell_client_idx);
+            }
+            if (wm_ctl_bound) {
+                (void)ioctl(gfx_fd, GFX_WM_UNBIND, (uint64_t)0);
+            }
+            close(kq);
+            wm_server_shutdown(&srv);
+            gfx_unbind_input(gfx);
+            if (mouse_fd >= 0) {
+                close(mouse_fd);
+            }
+            close(kbd_fd);
+            gfx_release(gfx);
+            gfx_close(gfx);
+            return 1;
+        }
+        if (pid == 0) {
+            /* Child: clear FD_CLOEXEC on sv[1], restore signals, exec shell */
+            (void)fcntl(sv[1], F_SETFD, 0);
+            sigset_t empty_sigs;
+            sigemptyset(&empty_sigs);
+            sigprocmask(SIG_SETMASK, &empty_sigs, NULL);
+            signal(SIGPIPE, SIG_DFL);
+            char fd_str[32];
+            snprintf(fd_str, sizeof(fd_str), "%d", sv[1]);
+            setenv("WM_SHELL_FD", fd_str, 1);
+            setenv("WM_SOCKET", sock_path, 1);
+            char *child_argv[2];
+            child_argv[0] = (char *)opt_shell_path;
+            child_argv[1] = NULL;
+            execv(opt_shell_path, child_argv);
+            _exit(127);
+        }
+        close(sv[1]);
+        shell_pid = pid;
+        if (srv.shell_client_idx < WM_MAX_CLIENTS) {
+            srv.clients[srv.shell_client_idx].peer_pid = (uint32_t)shell_pid;
+        }
     }
 
     wm_render_state_t rs;
@@ -631,6 +815,11 @@ int main(int argc, char **argv)
             if (ev->filter == EVFILT_SIGNAL) {
                 if (ev->ident == SIGINT || ev->ident == SIGTERM) {
                     stop_requested = true;
+                } else if (ev->ident == SIGCHLD && shell_pid > 0) {
+                    int st = 0;
+                    if (waitpid(shell_pid, &st, WNOHANG) == shell_pid) {
+                        shell_pid = -1;
+                    }
                 }
                 continue;
             }
@@ -691,6 +880,7 @@ int main(int argc, char **argv)
          * shell's confirmed surface destroy).  Flush queued replies before
          * rendering a frame so a full-screen repaint cannot delay PONG past
          * the client's timeout. */
+        wm_server_flush_shell_events(&srv);
         wm_server_flush_all(&srv);
 
         uint64_t now_ms = monotonic_ms();

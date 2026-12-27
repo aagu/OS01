@@ -54,6 +54,7 @@ typedef struct wm_rx_fd {
 typedef struct wm_client_conn {
     bool                   in_use;
     bool                   is_tcp;
+    bool                   is_privileged_shell;
     bool                   greeted;
     bool                   drop_requested;
     bool                   kq_registered;
@@ -88,6 +89,9 @@ typedef struct wm_server {
     uint32_t           clipboard_len;
     uint32_t           clipboard_mime;
     uint32_t           clipboard_gen;
+    uint32_t           shell_client_idx;
+    uint32_t           shell_list_gen;
+    bool               shell_list_dirty;
 } wm_server_t;
 
 void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h);
@@ -98,6 +102,13 @@ void wm_server_shutdown(wm_server_t *srv);
 /* Accept all pending connections from listen_fd / tcp_listen_fd (non-blocking). */
 void wm_server_accept_pending(wm_server_t *srv);
 void wm_server_accept_tcp_pending(wm_server_t *srv);
+
+/* Attach a pre-connected privileged AF_UNIX SOCK_STREAM fd for the trusted Shell.
+ * Takes ownership of fd on success; caller retains fd on failure. */
+int wm_server_attach_privileged_fd(wm_server_t *srv, int fd);
+
+/* Flush coalesced WM_EVT_SHELL_WINDOW_LIST snapshot to the privileged Shell. */
+void wm_server_flush_shell_events(wm_server_t *srv);
 
 /* Read and process incoming frames from client[idx]. */
 void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx);

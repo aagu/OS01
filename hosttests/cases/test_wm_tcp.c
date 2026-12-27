@@ -1653,4 +1653,68 @@ HOST_CASE(wm_tcp, test_wm_layer_client_tcp, NULL, test_wm_layer_client_tcp, NULL
 HOST_CASE(wm_tcp, test_subsuite_b_viewer_core, NULL, test_subsuite_b_viewer_core, NULL);
 HOST_CASE(wm_tcp, test_wm_roundtrip_deadline, NULL, test_wm_roundtrip_deadline, NULL);
 
+
+static void test_tcp_shell_mgmt_rejected(void)
+{
+    TEST_SUITE("TCP transport strips WM_CAP_SHELL_MGMT and rejects WM_REQ_SHELL_*");
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 800, 600);
+    assert_eq(0, wm_server_listen_tcp(srv, "127.0.0.1:0"));
+    assert_true(srv->tcp_listen_port > 0u);
+
+    int cfd = socket(AF_INET, SOCK_STREAM, 0);
+    assert_true(cfd >= 0);
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sin.sin_port = htons(srv->tcp_listen_port);
+    assert_eq(0, connect(cfd, (struct sockaddr *)&sin, sizeof(sin)));
+    wm_server_accept_tcp_pending(srv);
+    assert_true(srv->clients[0].in_use && srv->clients[0].is_tcp);
+
+    wm_req_hello_t hreq = {
+        .client_version = WM_PROTO_VERSION_V2,
+        .capabilities = WM_CAP_INLINE_PIXELS | WM_CAP_SHELL_MGMT,
+        .reserved0 = 0u,
+        .reserved1 = 0u,
+    };
+    uint8_t buf[128];
+    size_t len = 0;
+    assert_eq(0, wm_proto_encode_req_hello(buf, sizeof(buf), WM_PROTO_VERSION_V2, 0u, &hreq, &len));
+    assert_eq((ssize_t)len, send(cfd, buf, len, MSG_NOSIGNAL));
+    wm_server_handle_client_read(srv, 0u);
+    wm_server_flush_all(srv);
+    assert_eq(0u, (srv->clients[0].chan.negotiated_caps & WM_CAP_SHELL_MGMT));
+
+    /* Drain WELCOME */
+    wm_msg_hdr_t hdr;
+    assert_eq((ssize_t)sizeof(hdr), recv(cfd, &hdr, sizeof(hdr), MSG_WAITALL));
+    assert_eq((uint16_t)WM_EVT_WELCOME, hdr.type);
+    uint8_t pl[64];
+    assert_eq((ssize_t)hdr.length, recv(cfd, pl, hdr.length, MSG_WAITALL));
+    wm_evt_welcome_t wel;
+    assert_eq(0, wm_proto_decode_evt_welcome(pl, hdr.length, &wel));
+    assert_eq(0u, (wel.capabilities & WM_CAP_SHELL_MGMT));
+
+    /* Attempt WM_REQ_SHELL_LIST_WINDOWS over TCP -> WM_ERR_PROTOCOL */
+    wm_req_shell_list_windows_t lreq = { .serial = 1u, .reserved = 0u };
+    assert_eq(0, wm_proto_encode_req_shell_list_windows(buf, sizeof(buf), WM_PROTO_VERSION_V2, 0u, &lreq, &len));
+    assert_eq((ssize_t)len, send(cfd, buf, len, MSG_NOSIGNAL));
+    wm_server_handle_client_read(srv, 0u);
+    wm_server_flush_all(srv);
+    assert_eq((ssize_t)sizeof(hdr), recv(cfd, &hdr, sizeof(hdr), MSG_WAITALL));
+    assert_eq((uint16_t)WM_EVT_ERROR, hdr.type);
+    assert_eq((ssize_t)hdr.length, recv(cfd, pl, hdr.length, MSG_WAITALL));
+    wm_evt_error_t eev;
+    assert_eq(0, wm_proto_decode_evt_error(pl, hdr.length, &eev));
+    assert_eq((uint32_t)WM_ERR_PROTOCOL, eev.code);
+
+    close(cfd);
+    wm_server_shutdown(srv);
+    free(srv);
+}
+
+HOST_CASE(wm_tcp, test_tcp_shell_mgmt_rejected, NULL, test_tcp_shell_mgmt_rejected, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

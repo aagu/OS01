@@ -320,6 +320,49 @@ static void ops_emit_dismiss(void *ctx, const wm_window_t *win, uint32_t reason)
     }
 }
 
+_Static_assert((uint32_t)WM_SHELL_MODE_FLOATING    == (uint32_t)WM_WIN_MODE_FLOATING,    "mode enum");
+_Static_assert((uint32_t)WM_SHELL_MODE_MAXIMIZED   == (uint32_t)WM_WIN_MODE_MAXIMIZED,   "mode enum");
+_Static_assert((uint32_t)WM_SHELL_MODE_TILED_LEFT  == (uint32_t)WM_WIN_MODE_TILED_LEFT,  "mode enum");
+_Static_assert((uint32_t)WM_SHELL_MODE_TILED_RIGHT == (uint32_t)WM_WIN_MODE_TILED_RIGHT, "mode enum");
+_Static_assert((uint32_t)WM_SHELL_MODE_FULLSCREEN  == (uint32_t)WM_WIN_MODE_FULLSCREEN,  "mode enum");
+_Static_assert((uint32_t)WM_SHELL_HK_LAUNCHER      == (uint32_t)WM_SHELL_HOTKEY_LAUNCHER, "hotkey enum");
+_Static_assert((uint32_t)WM_SHELL_HK_OVERVIEW      == (uint32_t)WM_SHELL_HOTKEY_OVERVIEW, "hotkey enum");
+
+static void ops_on_shell_hotkey(void *ctx, wm_shell_hotkey_t hk)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    if (!srv || srv->shell_client_idx >= WM_MAX_CLIENTS) {
+        return;
+    }
+    wm_client_conn_t *c = &srv->clients[srv->shell_client_idx];
+    if (!c->in_use || !c->greeted || c->drop_requested ||
+        (c->chan.negotiated_caps & WM_CAP_SHELL_MGMT) == 0u) {
+        return;
+    }
+    wm_evt_shell_hotkey_t ev = {
+        .hotkey = (uint32_t)hk,
+        .reserved = 0u,
+    };
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_evt_shell_hotkey_t)];
+    size_t out_len = 0;
+    if (wm_proto_encode_evt_shell_hotkey(frame, sizeof(frame),
+                                         client_tx_version(c), 0u,
+                                         &ev, &out_len) == 0) {
+        queue_raw_frame(srv, srv->shell_client_idx, frame, out_len);
+    }
+}
+
+static void ops_on_shell_windows_changed(void *ctx)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    if (!srv) {
+        return;
+    }
+    if (srv->shell_client_idx < WM_MAX_CLIENTS) {
+        srv->shell_list_dirty = true;
+    }
+}
+
 static void ops_on_window_destroy(void *ctx, wm_window_t *win)
 {
     wm_server_t *srv = (wm_server_t *)ctx;
@@ -336,6 +379,7 @@ void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h)
     memset(srv, 0, sizeof(*srv));
     srv->listen_fd = -1;
     srv->tcp_listen_fd = -1;
+    srv->shell_client_idx = WM_MAX_CLIENTS;
     for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
         srv->clients[i].fd = -1;
     }
@@ -347,7 +391,9 @@ void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h)
         .emit_grab_state = ops_emit_grab_state,
         .emit_close = ops_emit_close,
         .on_window_destroy = ops_on_window_destroy,
+        .on_shell_hotkey = ops_on_shell_hotkey,
         .emit_dismiss = ops_emit_dismiss,
+        .on_shell_windows_changed = ops_on_shell_windows_changed,
     };
     wm_scene_init(&srv->scene, screen_w, screen_h, &ops, srv);
 }
@@ -609,6 +655,178 @@ void wm_server_accept_tcp_pending(wm_server_t *srv)
     }
 }
 
+int wm_server_attach_privileged_fd(wm_server_t *srv, int fd)
+{
+    if (!srv || fd < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (srv->shell_client_idx != WM_MAX_CLIENTS) {
+        errno = EBUSY;
+        return -1;
+    }
+#ifdef SO_TYPE
+    int stype = 0;
+    socklen_t slen = sizeof(stype);
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0 ||
+        stype != SOCK_STREAM) {
+        errno = ENOTSOCK;
+        return -1;
+    }
+#else
+    int so_err = 0;
+    socklen_t slen = sizeof(so_err);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0) {
+        errno = ENOTSOCK;
+        return -1;
+    }
+#endif
+    uint32_t slot = WM_MAX_CLIENTS;
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        if (!srv->clients[i].in_use) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == WM_MAX_CLIENTS) {
+        errno = EMFILE;
+        return -1;
+    }
+
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0) {
+        (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+
+    uint32_t peer_pid = 0u;
+    struct ucred cred;
+    socklen_t clen = sizeof(cred);
+    memset(&cred, 0, sizeof(cred));
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) == 0 && cred.pid > 0) {
+        peer_pid = (uint32_t)cred.pid;
+    }
+
+    wm_client_conn_t *c = &srv->clients[slot];
+    memset(c, 0, sizeof(*c));
+    c->in_use = true;
+    c->is_tcp = false;
+    c->is_privileged_shell = true;
+    c->fd = fd;
+    c->peer_pid = peer_pid;
+    c->rx_ptr = c->rx_buf;
+    c->rx_cap = WM_CLIENT_RX_CAP;
+    c->chan.transport = WM_PROTO_TRANSPORT_UNIX;
+    c->chan.greeted = 0u;
+    c->chan.negotiated_version = WM_PROTO_VERSION;
+    c->chan.negotiated_caps = 0u;
+    srv->shell_client_idx = slot;
+    srv->shell_list_dirty = false;
+    return 0;
+}
+
+void wm_server_flush_shell_events(wm_server_t *srv)
+{
+    if (!srv || !srv->shell_list_dirty || srv->shell_client_idx >= WM_MAX_CLIENTS) {
+        return;
+    }
+    wm_client_conn_t *c = &srv->clients[srv->shell_client_idx];
+    if (!c->in_use || !c->greeted || c->drop_requested ||
+        (c->chan.negotiated_caps & WM_CAP_SHELL_MGMT) == 0u) {
+        return;
+    }
+
+    wm_scene_t *sc = &srv->scene;
+    wm_shell_window_info_t infos[WM_SHELL_MAX_WINDOWS];
+    uint32_t count = 0u;
+    bool any_show_desktop = false;
+
+    for (uint32_t i = sc->z_count; i > 0u && count < WM_SHELL_MAX_WINDOWS; --i) {
+        wm_win_handle_t h = sc->z_order[i - 1u];
+        const wm_window_t *w = wm_scene_get_window_const(sc, h);
+        if (!w || !w->in_use || !w->mapped || w->layer != WM_LAYER_NORMAL) {
+            continue;
+        }
+        if (w->show_desktop_hidden) {
+            any_show_desktop = true;
+        }
+        wm_shell_window_info_t *dst = &infos[count++];
+        memset(dst, 0, sizeof(*dst));
+        dst->handle = w->handle;
+        dst->pid = (w->client_idx < WM_MAX_CLIENTS) ? srv->clients[w->client_idx].peer_pid : 0u;
+        dst->layer = w->layer;
+        dst->mode = (uint32_t)w->mode;
+        uint32_t wf = 0u;
+        if (sc->focused_win == w->handle) {
+            wf |= WM_SHELL_WIN_FOCUSED;
+        }
+        if (w->minimized) {
+            wf |= WM_SHELL_WIN_MINIMIZED;
+        }
+        if ((w->flags & WM_SURFACE_FLAG_RESIZABLE) != 0u) {
+            wf |= WM_SHELL_WIN_RESIZABLE;
+        }
+        if ((w->flags & WM_SURFACE_FLAG_DECORATED) != 0u) {
+            wf |= WM_SHELL_WIN_DECORATED;
+        }
+        if (w->fixed_size) {
+            wf |= WM_SHELL_WIN_FIXED_SIZE;
+        }
+        dst->flags = wf;
+        wm_irect_t fr = wm_window_frame_rect(w);
+        dst->frame_x = fr.x;
+        dst->frame_y = fr.y;
+        dst->frame_w = fr.w > 0 ? (uint32_t)fr.w : 0u;
+        dst->frame_h = fr.h > 0 ? (uint32_t)fr.h : 0u;
+        memcpy(dst->title, w->title, sizeof(dst->title));
+        dst->title[sizeof(dst->title) - 1u] = '\0';
+    }
+
+    uint32_t focused_normal = 0u;
+    if (sc->focused_win != 0u) {
+        const wm_window_t *fw = wm_scene_get_window_const(sc, sc->focused_win);
+        if (fw && fw->in_use && fw->mapped && fw->layer == WM_LAYER_NORMAL) {
+            focused_normal = fw->handle;
+        }
+    }
+
+    srv->shell_list_gen++;
+    if (srv->shell_list_gen == 0u) {
+        srv->shell_list_gen = 1u;
+    }
+
+    uint32_t sflags = 0u;
+    if (sc->compact_split) {
+        sflags |= WM_SHELL_STATE_COMPACT_SPLIT;
+    }
+    if (sc->dark_mode) {
+        sflags |= WM_SHELL_STATE_DARK_MODE;
+    }
+    if (any_show_desktop) {
+        sflags |= WM_SHELL_STATE_SHOW_DESKTOP;
+    }
+
+    wm_evt_shell_window_list_t ev = {
+        .generation = srv->shell_list_gen,
+        .focused_handle = focused_normal,
+        .form_factor = (uint32_t)sc->form_factor,
+        .scale_pct = sc->scale_pct,
+        .flags = sflags,
+        .count = count,
+    };
+
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_evt_shell_window_list_t) +
+                  WM_SHELL_MAX_WINDOWS * sizeof(wm_shell_window_info_t)];
+    size_t out_len = 0;
+    if (wm_proto_encode_evt_shell_window_list(frame, sizeof(frame),
+                                              client_tx_version(c), 0u,
+                                              &ev, count > 0u ? infos : NULL,
+                                              &out_len) == 0) {
+        queue_raw_frame(srv, srv->shell_client_idx, frame, out_len);
+    }
+    srv->shell_list_dirty = false;
+}
+
 void wm_server_drop_client(wm_server_t *srv, uint32_t client_idx)
 {
     if (!srv || client_idx >= WM_MAX_CLIENTS) {
@@ -626,6 +844,10 @@ void wm_server_drop_client(wm_server_t *srv, uint32_t client_idx)
         }
     }
 
+    if (client_idx == srv->shell_client_idx) {
+        srv->shell_client_idx = WM_MAX_CLIENTS;
+        srv->shell_list_dirty = false;
+    }
     close_all_rx_fds(c);
     if (c->fd >= 0) {
         close(c->fd);
@@ -687,6 +909,10 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
             welcome_caps |= WM_CAP_LAYER_V2;
         }
     }
+    if (!c->is_tcp && c->is_privileged_shell &&
+        (req->capabilities & WM_CAP_SHELL_MGMT) != 0u) {
+        welcome_caps |= WM_CAP_SHELL_MGMT;
+    }
     c->chan.negotiated_caps = welcome_caps & req->capabilities;
     c->capabilities = c->chan.negotiated_caps;
 
@@ -703,6 +929,10 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
     if (wm_proto_encode_evt_welcome(frame, sizeof(frame), client_tx_version(c),
                                     0u, &welcome, &out_len) == 0) {
         queue_raw_frame(srv, client_idx, frame, out_len);
+    }
+    if ((c->chan.negotiated_caps & WM_CAP_SHELL_MGMT) != 0u) {
+        srv->shell_list_dirty = true;
+        wm_server_flush_shell_events(srv);
     }
     return 0;
 }
@@ -1510,6 +1740,197 @@ static int srv_on_set_input_rect(void *user_ctx, const wm_msg_hdr_t *hdr,
     return 0;
 }
 
+static int srv_on_shell_list_windows(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                     const wm_req_shell_list_windows_t *req)
+{
+    wm_srv_dispatch_ctx_t *dctx = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = dctx->srv;
+    (void)hdr;
+    (void)req;
+    srv->shell_list_dirty = true;
+    wm_server_flush_shell_events(srv);
+    return 0;
+}
+
+static int srv_on_shell_window_action(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                      const wm_req_shell_window_action_t *req)
+{
+    wm_srv_dispatch_ctx_t *dctx = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = dctx->srv;
+    uint32_t client_idx = dctx->client_idx;
+    (void)hdr;
+
+    switch (req->action) {
+    case WM_SHELL_ACT_SHOW_DESKTOP:
+    case WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT:
+    case WM_SHELL_ACT_CLOSE_ALL:
+        if (req->target_handle != 0u) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                       WM_REQ_SHELL_WINDOW_ACTION, req->target_handle);
+            return 0;
+        }
+        if (req->action == WM_SHELL_ACT_SHOW_DESKTOP) {
+            wm_scene_toggle_show_desktop(&srv->scene);
+        } else if (req->action == WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT) {
+            if (srv->scene.form_factor == WM_FORM_COMPACT) {
+                wm_scene_toggle_compact_split(&srv->scene);
+            }
+        } else {
+            wm_win_handle_t handles[WM_MAX_WINDOWS];
+            uint32_t n = 0u;
+            for (uint32_t i = 0u; i < srv->scene.z_count && n < WM_MAX_WINDOWS; ++i) {
+                wm_win_handle_t h = srv->scene.z_order[i];
+                const wm_window_t *w = wm_scene_get_window_const(&srv->scene, h);
+                if (w && w->in_use && w->mapped && w->layer == WM_LAYER_NORMAL) {
+                    handles[n++] = h;
+                }
+            }
+            for (uint32_t i = 0u; i < n; ++i) {
+                const wm_window_t *w = wm_scene_get_window_const(&srv->scene, handles[i]);
+                if (w && w->in_use && w->mapped) {
+                    ops_emit_close(srv, w);
+                }
+            }
+        }
+        return 0;
+
+    case WM_SHELL_ACT_ACTIVATE:
+    case WM_SHELL_ACT_MINIMIZE:
+    case WM_SHELL_ACT_RESTORE:
+    case WM_SHELL_ACT_TOGGLE_MAXIMIZE:
+    case WM_SHELL_ACT_TOGGLE_FULLSCREEN:
+    case WM_SHELL_ACT_TILE_LEFT:
+    case WM_SHELL_ACT_TILE_RIGHT:
+    case WM_SHELL_ACT_CLOSE: {
+        if (req->target_handle == 0u) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                       WM_REQ_SHELL_WINDOW_ACTION, 0u);
+            return 0;
+        }
+        wm_window_t *w = wm_scene_get_window(&srv->scene, req->target_handle);
+        if (!w || !w->mapped) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_OBJECT,
+                       WM_REQ_SHELL_WINDOW_ACTION, req->target_handle);
+            return 0;
+        }
+        if (w->layer != WM_LAYER_NORMAL) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                       WM_REQ_SHELL_WINDOW_ACTION, req->target_handle);
+            return 0;
+        }
+        int rc = 0;
+        switch (req->action) {
+        case WM_SHELL_ACT_ACTIVATE:
+            if (w->minimized) {
+                rc = wm_scene_restore_window(&srv->scene, w->handle);
+            } else {
+                wm_scene_raise(&srv->scene, w->handle);
+                wm_scene_set_focus(&srv->scene, w->handle);
+            }
+            break;
+        case WM_SHELL_ACT_MINIMIZE:
+            rc = wm_scene_set_minimized(&srv->scene, w->handle, true);
+            break;
+        case WM_SHELL_ACT_RESTORE:
+            if (w->minimized) {
+                rc = wm_scene_restore_window(&srv->scene, w->handle);
+            } else if (w->mode != WM_WIN_MODE_FLOATING) {
+                rc = wm_scene_set_window_mode(&srv->scene, w->handle, WM_WIN_MODE_FLOATING);
+            } else {
+                wm_scene_raise(&srv->scene, w->handle);
+                wm_scene_set_focus(&srv->scene, w->handle);
+            }
+            break;
+        case WM_SHELL_ACT_TOGGLE_MAXIMIZE:
+            rc = wm_scene_toggle_maximize(&srv->scene, w->handle);
+            break;
+        case WM_SHELL_ACT_TOGGLE_FULLSCREEN:
+            rc = wm_scene_toggle_fullscreen(&srv->scene, w->handle);
+            break;
+        case WM_SHELL_ACT_TILE_LEFT:
+            rc = wm_scene_set_window_mode(&srv->scene, w->handle, WM_WIN_MODE_TILED_LEFT);
+            break;
+        case WM_SHELL_ACT_TILE_RIGHT:
+            rc = wm_scene_set_window_mode(&srv->scene, w->handle, WM_WIN_MODE_TILED_RIGHT);
+            break;
+        case WM_SHELL_ACT_CLOSE:
+            ops_emit_close(srv, w);
+            break;
+        default:
+            rc = -1;
+            break;
+        }
+        if (rc != 0) {
+            send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                       WM_REQ_SHELL_WINDOW_ACTION, req->target_handle);
+        }
+        return 0;
+    }
+
+    default:
+        send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                   WM_REQ_SHELL_WINDOW_ACTION, req->action);
+        return 0;
+    }
+}
+
+static int srv_on_shell_set_config(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                   const wm_req_shell_set_config_t *req)
+{
+    wm_srv_dispatch_ctx_t *dctx = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = dctx->srv;
+    uint32_t client_idx = dctx->client_idx;
+    (void)hdr;
+
+    if (req->field_mask == 0u) {
+        send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                   WM_REQ_SHELL_SET_CONFIG, 0u);
+        return 0;
+    }
+    if ((req->field_mask & WM_SHELL_CFG_SCALE) != 0u &&
+        (req->scale_pct < 100u || req->scale_pct > 250u)) {
+        send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                   WM_REQ_SHELL_SET_CONFIG, req->scale_pct);
+        return 0;
+    }
+    if ((req->field_mask & WM_SHELL_CFG_THEME_SEED) != 0u &&
+        req->theme_seed > (uint32_t)GFX_SEED_CLAY) {
+        send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                   WM_REQ_SHELL_SET_CONFIG, req->theme_seed);
+        return 0;
+    }
+    if ((req->field_mask & WM_SHELL_CFG_DARK_MODE) != 0u &&
+        req->dark_mode > 1u) {
+        send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                   WM_REQ_SHELL_SET_CONFIG, req->dark_mode);
+        return 0;
+    }
+    if ((req->field_mask & WM_SHELL_CFG_FOCUS_RING) != 0u &&
+        req->focus_ring_dp > 2u) {
+        send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
+                   WM_REQ_SHELL_SET_CONFIG, req->focus_ring_dp);
+        return 0;
+    }
+
+    if ((req->field_mask & WM_SHELL_CFG_THEME_SEED) != 0u) {
+        srv->scene.theme_seed = (gfx_seed_t)req->theme_seed;
+    }
+    if ((req->field_mask & WM_SHELL_CFG_DARK_MODE) != 0u) {
+        srv->scene.dark_mode = (req->dark_mode != 0u);
+    }
+    if ((req->field_mask & WM_SHELL_CFG_FOCUS_RING) != 0u) {
+        srv->scene.focus_ring_dp = (uint8_t)req->focus_ring_dp;
+    }
+    if ((req->field_mask & WM_SHELL_CFG_SCALE) != 0u) {
+        wm_scene_set_scale(&srv->scene, req->scale_pct);
+    } else {
+        wm_scene_damage_screen(&srv->scene,
+                               (wm_irect_t){0, 0, srv->scene.screen_w, srv->scene.screen_h});
+    }
+    srv->shell_list_dirty = true;
+    return 0;
+}
+
 static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_hello                = srv_on_hello,
     .on_create_surface       = srv_on_create_surface,
@@ -1529,6 +1950,9 @@ static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_create_layer_surface = srv_on_create_layer_surface,
     .on_create_layer_surface_v2 = srv_on_create_layer_surface_v2,
     .on_set_input_rect          = srv_on_set_input_rect,
+    .on_shell_list_windows      = srv_on_shell_list_windows,
+    .on_shell_window_action     = srv_on_shell_window_action,
+    .on_shell_set_config        = srv_on_shell_set_config,
 };
 
 /* -------------------------------------------------------------------------
@@ -1711,9 +2135,11 @@ void wm_server_handle_client_read(wm_server_t *srv, uint32_t client_idx)
             close_all_rx_fds(c);
             wm_server_flush_client(srv, client_idx);
             wm_server_drop_client(srv, client_idx);
+            wm_server_flush_shell_events(srv);
             return;
         }
     }
+    wm_server_flush_shell_events(srv);
 }
 
 void wm_server_flush_client(wm_server_t *srv, uint32_t client_idx)
@@ -1791,6 +2217,7 @@ void wm_server_drain_releases(wm_server_t *srv)
         }
         wst->pending_release_count = 0u;
     }
+    wm_server_flush_shell_events(srv);
 }
 
 const wm_shm_slot_t *wm_server_get_active_slot(const wm_server_t *srv,

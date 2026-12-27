@@ -15228,6 +15228,31 @@
         "action": "unique",
         "reason": "GUI-6C Phase 2 Layer V2 input_rect and Overlay auto-dismiss unit coverage"
       }
+    },
+    {
+      "id": "gui.wm.shell_protocol",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "wm",
+      "trigger": "host runner invokes test_wm_shell_protocol.elf",
+      "assertions": [
+        "test_wm_shell_protocol passes privileged FD injection, anti-escalation, MRU window snapshots, all 11 shell actions, atomic set_config, and Super+Space/Super+Tab shell_hotkey forwarding"
+      ],
+      "failure_modes": [
+        "unprivileged client negotiated WM_CAP_SHELL_MGMT or invoked WM_REQ_SHELL_*",
+        "shell action, config atomicity, or hotkey forwarding violated protocol spec"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_wm_shell_protocol.c",
+        "selector": "test_wm_shell_protocol",
+        "evidence": "PASS: test_wm_shell_protocol"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "GUI-6C Phase 3 privileged Shell FD and management protocol unit coverage"
+      }
     }
   ]
 }

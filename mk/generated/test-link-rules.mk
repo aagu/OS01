@@ -1164,6 +1164,12 @@ $(TEST_BLD)/test_wm_m3_ssd_render.o: $(TEST_CASES)/test_wm_m3_ssd_render.c
 $(TEST_BLD)/test_wm_m3_ssd_render.elf: $(TEST_BLD)/test_wm_m3_ssd_render.o $(LINK_GROUP_wm-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-suite) -o $@ $^
 
+$(TEST_BLD)/test_wm_shell_protocol.o: $(TEST_CASES)/test_wm_shell_protocol.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-suite)),$(LINK_CFLAGS_wm-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_wm_shell_protocol.elf: $(TEST_BLD)/test_wm_shell_protocol.o $(LINK_GROUP_wm-suite)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-suite) -o $@ $^
+
 $(TEST_BLD)/test_wm_state_machine.o: $(TEST_CASES)/test_wm_state_machine.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-suite)),$(LINK_CFLAGS_wm-suite),$(HOST_CFLAGS)) -c $< -o $@

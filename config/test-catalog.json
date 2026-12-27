@@ -13395,6 +13395,29 @@
       ]
     },
     {
+      "id": "test_wm_layer_v2_input",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.layer_v2_input"
+      ],
+      "link": "wm-suite",
+      "framework": "none",
+      "subcases": [
+        "test_input_rect_passthrough_bounds_and_clamp",
+        "test_overlay_auto_dismiss_and_paired_release_suppression"
+      ],
+      "source": "hosttests/cases/test_wm_layer_v2_input.c",
+      "subject": "wm-suite",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_wm_m3_ssd_render",
       "layer": "host",
       "subsystem": "gui",
@@ -13414,6 +13437,29 @@
         "fullscreen_above_top_under_overlay"
       ],
       "source": "hosttests/cases/test_wm_m3_ssd_render.c",
+      "subject": "wm-suite",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
+      "id": "test_wm_shell_protocol",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.shell_protocol"
+      ],
+      "link": "wm-suite",
+      "framework": "none",
+      "subcases": [
+        "test_privileged_fd_injection_and_anti_escalation",
+        "test_shell_actions_config_hotkeys_and_snapshots"
+      ],
+      "source": "hosttests/cases/test_wm_shell_protocol.c",
       "subject": "wm-suite",
       "scope": "gui",
       "requires": [
@@ -13498,7 +13544,8 @@
         "test_control_syntax",
         "test_control_resize",
         "test_control_clipboard",
-        "test_wm_server_stray_fd_and_unified_errors"
+        "test_wm_server_stray_fd_and_unified_errors",
+        "test_gui6c_proto_wire_roundtrip_and_bounds"
       ],
       "source": "hosttests/cases/test_wm_suite.c",
       "subject": "wm-suite",
@@ -13523,7 +13570,8 @@
         "test_wm_layer_v2_inline_budget",
         "test_wm_layer_client_tcp",
         "test_subsuite_b_viewer_core",
-        "test_wm_roundtrip_deadline"
+        "test_wm_roundtrip_deadline",
+        "test_tcp_shell_mgmt_rejected"
       ],
       "source": "hosttests/cases/test_wm_tcp.c",
       "subject": "hosttests/cases/test_wm_tcp.c",
