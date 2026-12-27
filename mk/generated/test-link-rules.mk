@@ -900,6 +900,12 @@ $(TEST_BLD)/test_setres.o: $(TEST_CASES)/test_setres.c
 $(TEST_BLD)/test_setres.elf: $(TEST_BLD)/test_setres.o $(LINK_GROUP_setres)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_setres) -o $@ $^
 
+$(TEST_BLD)/test_shell_layout_and_apps.o: $(TEST_CASES)/test_shell_layout_and_apps.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_shell-core-suite)),$(LINK_CFLAGS_shell-core-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_shell_layout_and_apps.elf: $(TEST_BLD)/test_shell_layout_and_apps.o $(LINK_GROUP_shell-core-suite)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_shell-core-suite) -o $@ $^
+
 $(TEST_BLD)/test_slab_reservation_suite.o: $(TEST_CASES)/test_slab_reservation_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_slab-reservation-suite)),$(LINK_CFLAGS_slab-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
