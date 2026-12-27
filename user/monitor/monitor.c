@@ -30,6 +30,7 @@
 #include "render.h"
 #ifndef MONITOR_HOST_TEST_NO_WM
 #include "monitor_wm.h"
+#include "monitor_wm_theme.h"
 #endif
 
 #define MONITOR_PERIOD_NS 1000000000ULL   /* one sample per second */
@@ -76,6 +77,18 @@ int main(int argc, char **argv)
     const char *wm_probe = NULL;
     int wm_width = 0;
     int wm_height = 0;
+    int wm_dark = 1;
+    int wm_instance = 0;
+    gfx_seed_t wm_seed = GFX_SEED_SAGE;
+    monitor_wm_tab_t wm_tab = MONITOR_WM_TAB_OVERVIEW;
+    const char *env_seed = getenv("OS01_THEME_SEED");
+    if (env_seed && env_seed[0] != '\0') {
+        (void)monitor_wm_theme_parse_seed(env_seed, &wm_seed);
+    }
+    const char *env_dark = getenv("OS01_THEME_DARK");
+    if (env_dark && env_dark[0] != '\0') {
+        wm_dark = (env_dark[0] == '0') ? 0 : 1;
+    }
     int rc = 0;
     int interactive = 0;
 
@@ -125,6 +138,32 @@ int main(int argc, char **argv)
                 return 2;
             }
             i++;
+        } else if (strcmp(argv[i], "--seed") == 0) {
+            if (i + 1 >= argc || !monitor_wm_theme_parse_seed(argv[i + 1], &wm_seed)) {
+                monitor_puts(stdout, "monitor: --seed expects sage|slate|orchid|clay\n");
+                return 2;
+            }
+            i++;
+        } else if (strcmp(argv[i], "--dark") == 0) {
+            if (i + 1 >= argc) {
+                monitor_puts(stdout, "monitor: --dark requires 0 or 1\n");
+                return 2;
+            }
+            wm_dark = (strcmp(argv[++i], "0") == 0) ? 0 : 1;
+        } else if (strcmp(argv[i], "--light") == 0) {
+            wm_dark = 0;
+        } else if (strcmp(argv[i], "--tab") == 0) {
+            if (i + 1 >= argc || !monitor_wm_tab_parse(argv[i + 1], &wm_tab)) {
+                monitor_puts(stdout, "monitor: --tab expects overview|cpu|procs\n");
+                return 2;
+            }
+            i++;
+        } else if (strcmp(argv[i], "--instance") == 0) {
+            if (i + 1 >= argc || parse_count(argv[i + 1], &wm_instance) != 0) {
+                monitor_puts(stdout, "monitor: --instance requires a positive integer\n");
+                return 2;
+            }
+            i++;
         } else {
             monitor_puts(stdout, "monitor: unknown argument\n");
             return 2;
@@ -141,6 +180,10 @@ int main(int argc, char **argv)
         wcfg.width = (uint32_t)(wm_width > 0 ? wm_width : 0);
         wcfg.height = (uint32_t)(wm_height > 0 ? wm_height : 0);
         wcfg.samples = samples;
+        wcfg.seed = wm_seed;
+        wcfg.dark = wm_dark;
+        wcfg.initial_tab = wm_tab;
+        wcfg.instance = (uint32_t)(wm_instance > 0 ? wm_instance : 0);
         return monitor_wm_run(&wcfg);
 #else
         (void)wm_socket;
