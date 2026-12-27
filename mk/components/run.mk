@@ -37,7 +37,7 @@ RUN_QEMU_BASE = $(QEMU_BIN) -M q35 -smp $(SMP) \
 QEMU_IMAGE ?= $(NORMAL_IMAGE)
 QEMU_RNG_ARGS = -object rng-random,filename=/dev/urandom,id=rng0 \
   -device virtio-rng-pci,rng=rng0
-QEMU_COMMON_ARGS = -m $(MEMORY) -display $(DISPLAY) -serial stdio
+QEMU_COMMON_ARGS = -m $(MEMORY) -display $(if $(filter gtk,$(DISPLAY)),gtk$(comma)zoom-to-fit=off,$(DISPLAY)) -serial stdio$(if $(filter none,$(DISPLAY)),, -vga virtio)
 
 # Boot storage selection for `run` / `run-kvm` / `run-virtio`:
 #   BOOT_METHOD=hdd (default) — AHCI ide-hd + tablet on qemu-xhci
@@ -173,12 +173,12 @@ run-aarch64-uefi: image
 	  -drive if=none,file=$(DISK_IMG),format=raw,id=disk \
 	  -device virtio-blk-device,drive=disk \
 	  -device virtio-rng-device \
-	  -device $(AARCH64_QEMU_DISPLAY) \
+	  $(if $(filter none,$(DISPLAY)),,-device $(AARCH64_QEMU_DISPLAY)) \
 	  -device qemu-xhci,id=xhci \
 	  -device usb-kbd,bus=xhci.0 \
 	  -device usb-mouse,bus=xhci.0 \
 	  $$extra_dtb \
-	  -snapshot -serial stdio -display $(DISPLAY) -no-reboot$(AARCH64_NET_ARGS)
+	  -snapshot -serial stdio -display $(if $(filter gtk,$(DISPLAY)),gtk$(comma)zoom-to-fit=off,$(DISPLAY)) -no-reboot$(AARCH64_NET_ARGS)
 
 # The AArch64 PSCI SMP acceptance suite runs the production firmware/image
 # with multiple vCPU counts; the host-only python parser asserts structured

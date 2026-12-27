@@ -830,6 +830,23 @@ static int virtio_gpu_pci_probe(struct pci_device *pdev, const struct pci_device
         goto fail_device;
     }
 
+    /* Preserve the boot GOP resolution when valid so the initial scanout
+     * matches fb_state/Pos geometry instead of shrinking to display_info
+     * (e.g. 640x480 under virtio-vga), which would undersize active backing
+     * RAM relative to fb_state.info and fail fb_write_row bounds checks. */
+    {
+        uint64_t pos_flags = spin_lock_irqsave(&Pos.lock);
+        int32_t gop_w = Pos.XResolution;
+        int32_t gop_h = Pos.YResolution;
+        spin_unlock_irqrestore(&Pos.lock, pos_flags);
+        if (gop_w > 0 && gop_h > 0 &&
+            (uint32_t)gop_w <= VIRTIO_GPU_MAX_WIDTH &&
+            (uint32_t)gop_h <= VIRTIO_GPU_MAX_HEIGHT) {
+            init_w = (uint32_t)gop_w;
+            init_h = (uint32_t)gop_h;
+        }
+    }
+
     inst->max_width  = (init_w > 1920u) ? init_w : 1920u;
     inst->max_height = (init_h > 1080u) ? init_h : 1080u;
 
