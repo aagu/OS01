@@ -504,6 +504,12 @@ $(TEST_BLD)/test_gpt_bootdev.o: $(TEST_CASES)/test_gpt_bootdev.c
 $(TEST_BLD)/test_gpt_bootdev.elf: $(TEST_BLD)/test_gpt_bootdev.o $(LINK_GROUP_gpt-bootdev)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gpt-bootdev) -o $@ $^
 
+$(TEST_BLD)/test_gui6e_terminal_monitor.o: $(TEST_CASES)/test_gui6e_terminal_monitor.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui6e-terminal-monitor)),$(LINK_CFLAGS_gui6e-terminal-monitor),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_gui6e_terminal_monitor.elf: $(TEST_BLD)/test_gui6e_terminal_monitor.o $(LINK_GROUP_gui6e-terminal-monitor)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gui6e-terminal-monitor) -o $@ $^
+
 $(TEST_BLD)/test_gui_input_suite.o: $(TEST_CASES)/test_gui_input_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-input-suite)),$(LINK_CFLAGS_gui-input-suite),$(HOST_CFLAGS)) -c $< -o $@

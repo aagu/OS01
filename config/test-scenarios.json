@@ -2373,6 +2373,30 @@
       }
     },
     {
+      "id": "gui.gui6e.terminal_monitor",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "gui6e",
+      "trigger": "host runner invokes test_gui6e_terminal_monitor.elf",
+      "assertions": [
+        "test_gui6e_terminal_monitor passes all internal assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_gui6e_terminal_monitor"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gui6e_terminal_monitor.c",
+        "selector": "test_gui6e_terminal_monitor",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "GUI-6E M3 theme, multi-instance and dynamic theme unit coverage for terminal and monitor"
+      }
+    },
+    {
       "id": "drivers.mouse.init",
       "owner": "host",
       "component": "drivers",

@@ -52,9 +52,15 @@ $(TEST_BLD)/terminal_key.o: $(TESTS_DIR)/user/terminal/terminal_key.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libgui/include -c $< -o $@
 
-$(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_damage.h $(TESTS_DIR)/user/terminal/terminal_types.h
+$(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_wm_theme.h $(TESTS_DIR)/user/terminal/terminal_damage.h $(TESTS_DIR)/user/terminal/terminal_types.h $(TESTS_DIR)/libgfx/gfx_tokens.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(TEST_BLD)/terminal_wm_theme.o: $(TESTS_DIR)/user/terminal/terminal_wm_theme.c \
+		$(TESTS_DIR)/user/terminal/terminal_wm_theme.h \
+		$(TESTS_DIR)/libgfx/gfx_tokens.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx -c $< -o $@
 
 
 # test_terminal_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
@@ -63,6 +69,16 @@ LINK_GROUP_terminal-suite = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.
 LINK_LDFLAGS_terminal-suite = -Wl,--wrap=malloc
 
 test-terminal-suite: $(TEST_BLD)/test_terminal_suite.elf
+	$<
+
+# GUI-6E: M3 theme + multi-instance unit coverage over the REAL terminal and
+# monitor production sources (@os01-test metadata in test_gui6e_terminal_monitor.c;
+# monitor_wm_theme.o is built in monitor.mk).
+LINK_CFLAGS_gui6e-terminal-monitor = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/user/monitor -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/libwm/include
+LINK_GROUP_gui6e-terminal-monitor = $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/terminal_wm_theme.o $(TEST_BLD)/monitor_wm_theme.o $(GUI_HOST_DIR)/gfx_tokens.o
+
+.PHONY: test-gui6e-terminal-monitor
+test-gui6e-terminal-monitor: $(TEST_BLD)/test_gui6e_terminal_monitor.elf
 	$<
 
 # ── User-space debug log facade (user/common/user_log.c) ────────────
