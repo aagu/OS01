@@ -43,7 +43,6 @@ PLATFORM_C_SOURCES := $(LIBGUI_DIR)/src/platform.c \
                       $(LIBGUI_DIR)/src/render_prim.c \
                       $(LIBGUI_DIR)/src/render.c \
                       $(LIBGUI_DIR)/src/font.c \
-                      $(LIBGUI_DIR)/src/font_builtin.c \
                       $(LIBGUI_DIR)/src/icon_builtin.c \
                       $(LIBGUI_DIR)/src/input_ps2.c \
                       $(LIBGUI_DIR)/src/input.c \

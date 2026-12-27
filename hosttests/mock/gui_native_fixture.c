@@ -570,12 +570,13 @@ int gui_native_fixture_query_font_line_height(gui_native_fixture_t *fx,
         errno = EINVAL;
         return -1;
     }
-    const gui_builtin_font_t *bf = gui_font_get_builtin(slot->appearance.font);
-    if (!bf) {
+    gui_font_metrics_t fm;
+    gui_font_get_metrics(slot->appearance.font, &fm);
+    if (fm.line_height == 0) {
         errno = EINVAL;
         return -1;
     }
-    *out_line_height = (int)bf->line_height;
+    *out_line_height = (int)fm.line_height;
     return 0;
 }
 

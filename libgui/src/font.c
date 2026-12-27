@@ -17,6 +17,7 @@
 #include <gui_font_private.h>
 #include <gui_cursor_icon.h>
 #include <wm/wm_scale.h>
+#include <gfx_font.h>
 
 /* ── LRU 字形缓存节点 ──────────────────────────────────────────────── */
 
@@ -451,22 +452,48 @@ void gui_font_ref_dec(gui_font_t *font)
 
 /* ── 内嵌字体访问、UTF-8 解码与字形回退链 ──────────────────────────── */
 
-const gui_builtin_font_t *gui_font_get_builtin(gui_theme_font_t role)
+static uint16_t gui_font_role_pixel_height(gui_theme_font_t role, uint32_t scale_pct)
 {
+    static const uint16_t k_role_px[GUI_THEME_FONT_ROLE_COUNT] = {
+        24u, 20u, 16u, 14u, 12u
+    };
     unsigned idx = (unsigned)role;
     if (idx >= GUI_THEME_FONT_ROLE_COUNT)
         idx = (unsigned)GUI_THEME_FONT_BODY;
-    return &g_gui_builtin_fonts[idx];
+    uint32_t sc = wm_scale_normalize(scale_pct);
+    uint32_t px = ((uint32_t)k_role_px[idx] * sc + 50u) / 100u;
+    if (px < 1u)
+        px = 1u;
+    if (px > GFX_FONT_MAX_PIXEL_HEIGHT)
+        px = GFX_FONT_MAX_PIXEL_HEIGHT;
+    return (uint16_t)px;
 }
 
-const gui_builtin_font_t *gui_font_get_builtin_scaled(gui_theme_font_t role,
-                                                      uint32_t scale_pct)
+void gui_font_get_metrics_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                 gui_font_metrics_t *out)
 {
-    unsigned idx = (unsigned)role;
-    if (idx >= GUI_THEME_FONT_ROLE_COUNT)
-        idx = (unsigned)GUI_THEME_FONT_BODY;
-    uint32_t sidx = wm_scale_index(scale_pct);
-    return &g_gui_builtin_fonts_scaled[sidx][idx];
+    if (!out)
+        return;
+    uint16_t px = gui_font_role_pixel_height(role, scale_pct);
+    out->pixel_height = px;
+    gfx_font_face_t *sans = gfx_font_default(GFX_FONT_FAMILY_SANS);
+    gfx_font_metrics_t fm;
+    if (sans && gfx_font_get_metrics(sans, px, &fm)) {
+        out->ascender = fm.ascender;
+        out->descender = fm.descender;
+        out->line_height = fm.line_height >= px ? fm.line_height : px;
+        return;
+    }
+    out->ascender = (int16_t)((px * 4u) / 5u);
+    out->descender = (int16_t)(out->ascender - (int16_t)px);
+    out->line_height = (uint16_t)((px * 5u + 3u) / 4u);
+    if (out->line_height < px)
+        out->line_height = px;
+}
+
+void gui_font_get_metrics(gui_theme_font_t role, gui_font_metrics_t *out)
+{
+    gui_font_get_metrics_scaled(role, WM_SCALE_PCT_100, out);
 }
 
 const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
@@ -485,18 +512,35 @@ bool gui_builtin_ascii_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
 {
     if (!out)
         return false;
-    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(role, scale_pct);
+    gui_font_metrics_t fm;
+    gui_font_get_metrics_scaled(role, scale_pct, &fm);
     if (codepoint < GUI_BUILTIN_ASCII_FIRST || codepoint > GUI_BUILTIN_ASCII_LAST)
         codepoint = '?';
-    const gui_builtin_glyph_t *g = &bf->glyphs[codepoint - GUI_BUILTIN_ASCII_FIRST];
-    out->bitmap      = (g->width > 0 && g->height > 0) ? (bf->bitmap_data + g->data_offset) : NULL;
-    out->width       = g->width;
-    out->height      = g->height;
-    out->bearing_x   = g->bearing_x;
-    out->bearing_y   = g->bearing_y;
-    out->advance     = g->advance;
-    out->ascender    = bf->ascender;
-    out->line_height = bf->line_height;
+    gfx_font_face_t *sans = gfx_font_default(GFX_FONT_FAMILY_SANS);
+    gfx_glyph_view_t gv;
+    if (sans && gfx_font_get_glyph(sans, fm.pixel_height, codepoint, &gv) && !gv.is_tofu) {
+        out->bitmap      = gv.bitmap;
+        out->width       = gv.width;
+        out->height      = gv.height;
+        out->bearing_x   = gv.bearing_x;
+        out->bearing_y   = gv.bearing_y;
+        out->advance     = gv.advance;
+        out->ascender    = fm.ascender;
+        out->line_height = fm.line_height;
+        return true;
+    }
+    uint16_t tw = (uint16_t)((fm.pixel_height * 3u) / 5u);
+    if (tw < 6u)
+        tw = 6u;
+    uint16_t th = (uint16_t)(fm.ascender > 4 ? fm.ascender - 2 : fm.pixel_height);
+    out->bitmap      = NULL;
+    out->width       = tw;
+    out->height      = th;
+    out->bearing_x   = 1;
+    out->bearing_y   = (int16_t)th;
+    out->advance     = (uint16_t)(tw + 2u);
+    out->ascender    = fm.ascender;
+    out->line_height = fm.line_height;
     return true;
 }
 
@@ -578,15 +622,19 @@ void gui_font_lookup_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
                                   gui_font_t *fallback, uint32_t codepoint,
                                   gui_glyph_view_t *out)
 {
-    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(role, scale_pct);
-    if (codepoint >= GUI_BUILTIN_ASCII_FIRST && codepoint <= GUI_BUILTIN_ASCII_LAST) {
-        const gui_builtin_glyph_t *g = &bf->glyphs[codepoint - GUI_BUILTIN_ASCII_FIRST];
-        out->bitmap = (g->width > 0 && g->height > 0) ? (bf->bitmap_data + g->data_offset) : NULL;
-        out->width = g->width;
-        out->height = g->height;
-        out->bearing_x = g->bearing_x;
-        out->bearing_y = g->bearing_y;
-        out->advance = g->advance;
+    gui_font_metrics_t fm;
+    gui_font_get_metrics_scaled(role, scale_pct, &fm);
+
+    gfx_font_face_t *sans = gfx_font_default(GFX_FONT_FAMILY_SANS);
+    gfx_glyph_view_t gv;
+    if (sans && gfx_font_has_codepoint(sans, codepoint) &&
+        gfx_font_get_glyph(sans, fm.pixel_height, codepoint, &gv) && !gv.is_tofu) {
+        out->bitmap = gv.bitmap;
+        out->width = gv.width;
+        out->height = gv.height;
+        out->bearing_x = gv.bearing_x;
+        out->bearing_y = gv.bearing_y;
+        out->advance = gv.advance;
         out->is_tofu = false;
         return;
     }
@@ -594,11 +642,24 @@ void gui_font_lookup_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
     if (fallback && gfont_get_glyph(fallback, codepoint, out))
         return;
 
+    gfx_font_face_t *cjk = gfx_font_default(GFX_FONT_FAMILY_CJK);
+    if (cjk && gfx_font_has_codepoint(cjk, codepoint) &&
+        gfx_font_get_glyph(cjk, fm.pixel_height, codepoint, &gv) && !gv.is_tofu) {
+        out->bitmap = gv.bitmap;
+        out->width = gv.width;
+        out->height = gv.height;
+        out->bearing_x = gv.bearing_x;
+        out->bearing_y = gv.bearing_y;
+        out->advance = gv.advance;
+        out->is_tofu = false;
+        return;
+    }
+
     /* Tofu 占位符 */
-    uint16_t tw = (uint16_t)((bf->pixel_height * 3u) / 5u);
+    uint16_t tw = (uint16_t)((fm.pixel_height * 3u) / 5u);
     if (tw < 6u)
         tw = 6u;
-    uint16_t th = (uint16_t)(bf->ascender > 4 ? bf->ascender - 2 : bf->pixel_height);
+    uint16_t th = (uint16_t)(fm.ascender > 4 ? fm.ascender - 2 : fm.pixel_height);
     out->bitmap = NULL;
     out->width = tw;
     out->height = th;
@@ -628,8 +689,9 @@ void gui_font_measure_text_scaled(gui_theme_font_t role, uint32_t scale_pct,
                                   int32_t *out_w, int32_t *out_h)
 {
     uint32_t sc = wm_scale_normalize(scale_pct);
-    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(role, sc);
-    int32_t lh = (int32_t)bf->line_height;
+    gui_font_metrics_t fm;
+    gui_font_get_metrics_scaled(role, sc, &fm);
+    int32_t lh = (int32_t)fm.line_height;
 
     if (!text || text[0] == '\0') {
         if (out_w) *out_w = 0;

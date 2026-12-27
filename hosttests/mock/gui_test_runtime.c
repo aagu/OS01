@@ -276,9 +276,28 @@ void *__wrap_calloc(size_t nmemb, size_t size)
     return __real_calloc(nmemb, size);
 }
 
+static struct {
+    void  *addr;
+    size_t len;
+} g_gui_test_ro_file_mmaps[16];
+
 extern void *__real_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);
 void *__wrap_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 {
+    if (fd >= 0 && prot == PROT_READ && (flags & MAP_PRIVATE) != 0 &&
+        (flags & MAP_ANONYMOUS) == 0) {
+        void *p = __real_mmap(addr, length, prot, flags, fd, offset);
+        if (p != MAP_FAILED) {
+            for (size_t i = 0; i < 16; i++) {
+                if (g_gui_test_ro_file_mmaps[i].addr == NULL) {
+                    g_gui_test_ro_file_mmaps[i].addr = p;
+                    g_gui_test_ro_file_mmaps[i].len = length;
+                    break;
+                }
+            }
+        }
+        return p;
+    }
     if (g_gui_test_intercept_mmap) {
         g_gui_test_counts.mmap++;
         if (g_gui_test_fail_mmap_n > 0) {
@@ -298,6 +317,14 @@ void *__wrap_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t 
 extern int __real_munmap(void *addr, size_t length);
 int __wrap_munmap(void *addr, size_t length)
 {
+    for (size_t i = 0; i < 16; i++) {
+        if (g_gui_test_ro_file_mmaps[i].addr == addr &&
+            g_gui_test_ro_file_mmaps[i].len == length) {
+            g_gui_test_ro_file_mmaps[i].addr = NULL;
+            g_gui_test_ro_file_mmaps[i].len = 0;
+            return __real_munmap(addr, length);
+        }
+    }
     if (g_gui_test_intercept_mmap) {
         g_gui_test_counts.munmap++;
         if (addr == MAP_FAILED) {
