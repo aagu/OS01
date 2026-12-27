@@ -679,3 +679,18 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   python3 -m unittest discover -s tools/tests -p test_gen_ipc.py
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_wm_suite test_wm_layer_v2_input test_wm_shell_protocol test_wm_tcp test_wm_hotkeys test_gui_windowed" test-host-case
   ```
+
+## GUI-6D：三形态 M3 Shell（`/bin/wm_shell`）与统一 Launcher / Overview / Control Center（2026-12-27）
+
+- **进程与二进制更名**：新建 `user/wm_shell/` 构建 `/bin/wm_shell`（`wm_shell.elf`），整体退役旧 `user/desktop/`（`desktop.elf`）。打包配方 `config/packages/desktop/recipe.json` 保留包名 `desktop` 以兼容镜像集配置，产物改为安装 `wm_shell.elf` 到 `/bin/wm_shell`。
+- **单连接 + 单线程 `poll()` 架构**：全进程仅维护单个 `wm_client_t` 连接（优先消费 `--shell-fd` / `WM_SHELL_FD` 特权 `socketpair` 获取 `WM_CAP_SHELL_MGMT`，回退 `--socket` / `WM_SOCKET` / `/tmp/wm.sock` 降级运行），所有回调严格非重入（仅写状态机与意图队列，表面创建/销毁与 WM 请求在主循环外统一排空）。
+- **三形态 Chrome 布局（`shell_layout.c`）**：
+  - **Desktop（逻辑宽 `>= 1024dp`）**：`wm_shell.topbar`（TOP 锚顶，`32dp`）、`wm_shell.dock`（TOP 锚底居中，含 `8dp` 底部缓冲、`exclusive_zone=62dp`、`input_rect=54dp`）、`wm_shell.status_pill`（TOP 右下独立悬浮，`exclusive_zone=0`）。
+  - **Compact（`600..1023dp`，含 RPi 5 7" `1280×720 @ 150%`）**：`wm_shell.topbar`（`32dp`）+ 左侧 `wm_shell.rail`（`68dp`），浮层安全区严格满足 `left>=76dp, top>=40dp, right>=8dp, bottom>=8dp`。
+  - **Mobile（`< 600dp`）**：顶部 `wm_shell.status_bar`（`24dp`）、底部 `wm_shell.nav_bar`（`54dp`）、按需映射的纯 Widget 主屏 `wm_shell.mobile_home`（仅在 `visible_normal_count == 0` 时创建，Home 键仅在 `visible_normal_count > 0` 时发送 `SHOW_DESKTOP`）。
+- **统一浮层与 16 MiB SHM 预算**：单槽位互斥浮层（`wm_shell.launcher` / `wm_shell.overview` / `wm_shell.control`）全部启用 `WM_SURFACE_FLAG_AUTO_DISMISS`；严格受 `SHELL_BUDGET_MAX_BYTES`（16 MiB 双缓冲上限）约束，超限时回滚浮层并弹出 Snackbar 提示而不影响常驻 Chrome；桌面态 6 场景 M3 渲染已锁定黄金 PPM SHA-256 回归（`tests/golden/gui6d/manifest.sha256`）。
+- **验证入口**：
+  ```bash
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case
+  bash tools/tests/test_shell_m3_golden.sh
+  ```

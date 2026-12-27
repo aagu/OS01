@@ -1335,7 +1335,7 @@ class WmCaseRunner:
                 return False, 1, "wm did not draw pure background before shell"
 
             self._run_cmd_with_rc(
-                f"/bin/desktop --socket {sock} & printf '%s\\n' \"$!\" > {shpid}",
+                f"/bin/wm_shell --socket {sock} & printf '%s\\n' \"$!\" > {shpid}",
                 timeout=self.cmd_timeout,
             )
             kv = self._wait_kv(
@@ -1343,24 +1343,27 @@ class WmCaseRunner:
                 lambda d: d.get("ready") == "1"
                 and int(d.get("wallpaper", "0")) == 1
                 and int(d.get("wallpaper_pid", "0")) > 0
-                and int(d.get("windows", "0")) >= 3
+                and int(d.get("windows", "0")) >= 4
                 and int(d.get("work_top", "0")) == 32
-                and int(d.get("work_bottom", "0")) == 96,
+                and int(d.get("work_bottom", "0")) == 62,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
-            if not kv or kv.get("work_top") != "32" or kv.get("work_bottom") != "96":
+            if not kv or kv.get("work_top") != "32" or kv.get("work_bottom") != "62":
                 return False, 1, f"shell panels/wallpaper not mapped: {kv}"
             if kv.get("work_left") != "0" or kv.get("work_right") != "0":
                 return False, 1, f"unexpected side reservations: {kv}"
             wins = self._get_wm_windows(kv, include_passive=True)
             by_title = {w.get("title"): w for w in wins}
-            top = by_title.get("TopBar")
-            task = by_title.get("TaskBar")
+            top = by_title.get("wm_shell.topbar")
+            dock = by_title.get("wm_shell.dock")
+            pill = by_title.get("wm_shell.status_pill")
             wall = by_title.get("Wallpaper")
             if not top or top.get("layer") != 2 or top.get("zone") != 32 or top.get("fh") != 32:
-                return False, 1, f"bad TopBar window: {top} ({wins})"
-            if not task or task.get("layer") != 2 or task.get("zone") != 96 or task.get("fh") != 96:
-                return False, 1, f"bad TaskBar window: {task} ({wins})"
+                return False, 1, f"bad wm_shell.topbar window: {top} ({wins})"
+            if not dock or dock.get("layer") != 2 or dock.get("zone") != 62 or dock.get("fh") != 62:
+                return False, 1, f"bad wm_shell.dock window: {dock} ({wins})"
+            if not pill or pill.get("layer") != 2 or pill.get("zone") != 0:
+                return False, 1, f"bad wm_shell.status_pill window: {pill} ({wins})"
             if not wall or wall.get("layer") != 0 or wall.get("passive") != 1:
                 return False, 1, f"bad Wallpaper window: {wall} ({wins})"
             wp_pid = int(kv.get("wallpaper_pid", "0"))
@@ -1433,7 +1436,7 @@ class WmCaseRunner:
             if not kv:
                 return False, 1, f"kill-scenario wm not ready: {kv}"
             self._run_cmd_with_rc(
-                f"/bin/desktop --socket {sock_k} & "
+                f"/bin/wm_shell --socket {sock_k} & "
                 f"printf '%s\\n' \"$!\" > {shpid_k}",
                 timeout=self.cmd_timeout,
             )
@@ -1441,7 +1444,7 @@ class WmCaseRunner:
                 probe_k,
                 lambda d: int(d.get("wallpaper", "0")) == 1
                 and int(d.get("wallpaper_pid", "0")) > 0
-                and int(d.get("windows", "0")) >= 3,
+                and int(d.get("windows", "0")) >= 4,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
             if not kv or kv.get("wallpaper") != "1":
@@ -1482,15 +1485,15 @@ class WmCaseRunner:
         self._run_cmd_with_rc(
             f"rm -f {probe2} {sock2} {wmpid2} {shpid2}; "
             f"/bin/wm --socket {sock2} --probe {nonce2} & printf '%s\\n' \"$!\" > {wmpid2}; "
-            f"sleep 0.5; /bin/desktop --socket {sock2} --no-wallpaper & printf '%s\\n' \"$!\" > {shpid2}",
+            f"sleep 0.5; /bin/wm_shell --socket {sock2} --no-wallpaper & printf '%s\\n' \"$!\" > {shpid2}",
             timeout=self.cmd_timeout,
         )
         kv2 = self._wait_kv(
             probe2,
-            lambda d: int(d.get("windows", "0")) >= 2 and int(d.get("work_top", "0")) == 32,
+            lambda d: int(d.get("windows", "0")) >= 3 and int(d.get("work_top", "0")) == 32,
             timeout=STARTUP_TIMEOUT_SECONDS,
         )
-        if not kv2 or int(kv2.get("windows", "0")) < 2:
+        if not kv2 or int(kv2.get("windows", "0")) < 3:
             self._run_cmd_with_rc(f"kill $(cat {shpid2} {wmpid2} 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
             return False, 1, f"--no-wallpaper shell panels not mapped: {kv2}"
         time.sleep(0.8)

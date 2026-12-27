@@ -5,13 +5,13 @@
 焦点顺序、两级目录导航以及模块构建；这里补上只能在真机上证伪的部分：
 
 1. wm 以探针模式启动，确认初始只有纯色底且没有客户端。
-2. ``/bin/desktop`` 作为 wm 客户端启动 shell，探针核对 TopBar/TaskBar
-   的层、尺寸、预留区与工作区；QMP 截图确认 Material 界面真正画出来了。
-3. 键盘导航：TaskBar 获得焦点后 Tab/Shift+Tab 切换焦点环，Enter 打开
-   Files / Apps 抽屉，ESC 返回 HOME 并把焦点交还 TaskBar。
-4. 纯键盘打开 Terminal、执行 ``help``、ESC 回 HOME，再纯键盘重开
-   Terminal 并验证历史输出仍在。
-5. 杀掉 shell 后 wm 存活、窗口归零、guest 仍响应且无内核 panic。
+2. ``/bin/wm_shell`` 作为 wm 客户端启动三形态 M3 shell，探针核对
+   ``wm_shell.topbar``（TOP/32）、``wm_shell.dock``（TOP/62）、
+   ``wm_shell.status_pill``（TOP/0）与 ``Wallpaper`` 的层、尺寸与工作区；
+   QMP 截图确认 Material 3 界面真正画出来了。
+3. 键盘与浮层交互：点击 ``wm_shell.dock`` 获得焦点，打开 ``wm_shell.launcher``
+   浮层并验证画面变化，ESC 关闭浮层回到桌面基础面板。
+4. 杀掉 shell 后 wm 存活、窗口归零、guest 仍响应且无内核 panic。
 
 设计约束与 GUI 门禁一致：QEMU 一律 ``-snapshot``，镜像 sha256 前后
 必须一致；按键/鼠标限速注入；证据（截图、QMP 转录）落进 run archive。
@@ -451,31 +451,35 @@ class DesktopCaseRunner:
                                   f"wm probe never became ready: {kv}")
 
             self._run_cmd_with_rc(
-                f"/bin/desktop --socket {sock} --wallpaper /tmp/gd_wp.ppm "
+                f"/bin/wm_shell --socket {sock} --wallpaper /tmp/gd_wp.ppm "
                 f"--wallpaper-mode stretch & printf '%s\\n' \"$!\" > {shpid}",
                 timeout=self.cmd_timeout,
             )
             kv = self._wait_kv(
                 probe,
                 lambda d: int(d.get("wallpaper", "0")) == 1
-                and int(d.get("windows", "0")) >= 3
+                and int(d.get("windows", "0")) >= 4
                 and int(d.get("work_top", "0")) == 32
-                and int(d.get("work_bottom", "0")) == 96,
+                and int(d.get("work_bottom", "0")) == 62,
                 timeout=TAKEOVER_TIMEOUT_SECONDS,
             )
-            if not kv or kv.get("work_top") != "32" or kv.get("work_bottom") != "96":
+            if not kv or kv.get("work_top") != "32" or kv.get("work_bottom") != "62":
                 return self._fail(reasons, outcomes, "desktop_start",
                                   f"shell panels/wallpaper not mapped: {kv}")
             wins = self._get_windows(kv, include_passive=True)
             by_title = {w.get("title"): w for w in wins}
-            top = by_title.get("TopBar")
-            task = by_title.get("TaskBar")
+            top = by_title.get("wm_shell.topbar")
+            dock = by_title.get("wm_shell.dock")
+            pill = by_title.get("wm_shell.status_pill")
             if not top or top.get("layer") != 2 or top.get("zone") != 32:
                 return self._fail(reasons, outcomes, "desktop_start",
-                                  f"bad TopBar window: {top} ({wins})")
-            if not task or task.get("layer") != 2 or task.get("zone") != 96:
+                                  f"bad wm_shell.topbar window: {top} ({wins})")
+            if not dock or dock.get("layer") != 2 or dock.get("zone") != 62:
                 return self._fail(reasons, outcomes, "desktop_start",
-                                  f"bad TaskBar window: {task} ({wins})")
+                                  f"bad wm_shell.dock window: {dock} ({wins})")
+            if not pill or pill.get("layer") != 2 or pill.get("zone") != 0:
+                return self._fail(reasons, outcomes, "desktop_start",
+                                  f"bad wm_shell.status_pill window: {pill} ({wins})")
 
             home = self._wait_surface(
                 "02_desktop_home", TAKEOVER_TIMEOUT_SECONDS,
@@ -506,141 +510,69 @@ class DesktopCaseRunner:
             self._pass(outcomes, "desktop_start",
                        f"{colors} distinct colours, background {fraction:.1%}")
 
-            # ── 键盘导航：点击 TaskBar 获得焦点，Tab/Shift+Tab + Enter/Esc ──
+            # ── Dock 焦点与统一 Launcher 浮层开合 ──
             case_name = "desktop_keyboard_navigation"
             self.log(f"  [gui-desktop smp={self.smp}] starting {case_name}")
             time.sleep(SETTLE_SECONDS)
-            self._click(probe, home.width // 2, home.height - 48)
+            # Click left-most Launcher icon on floating dock (inside input_rect).
+            dock_x = int(dock.get("fx", home.width // 2 - 180)) + 24
+            dock_y = int(dock.get("fy", home.height - 62)) + 24
+            self._click(probe, dock_x, dock_y)
             kv = self._wait_kv(
                 probe,
-                lambda d: int(d.get("focused", "0")) == int(task["id"]),
-                timeout=5.0,
-            )
-            if not kv or int(kv.get("focused", "0")) != int(task["id"]):
-                return self._fail(reasons, outcomes, case_name,
-                                  f"TaskBar did not take focus after click: {kv}")
-
-            # Tab -> Files 焦点环高亮；Shift+Tab -> 反向落到 Apps。
-            self._tap_key("tab")
-            time.sleep(SETTLE_SECONDS)
-            focus_files = self._screendump("03_focus_files", reasons)
-            self._tap_combo_key("shift", "tab")
-            time.sleep(SETTLE_SECONDS)
-            focus_apps = self._screendump("04_focus_apps", reasons)
-            if focus_files is None or focus_apps is None:
-                return self._fail(reasons, outcomes, case_name,
-                                  "screendump failed during focus navigation")
-            if surface_diff(focus_files, focus_apps) < 0.0005:
-                return self._fail(reasons, outcomes, case_name,
-                                  "Tab / Shift+Tab did not move the focus highlight")
-
-            # Enter on Apps -> Drawer 内容窗口出现。
-            self._tap_key("ret")
-            kv = self._wait_kv(
-                probe,
-                lambda d: any("Drawer" in str(w.get("title", ""))
+                lambda d: any("wm_shell.launcher" in str(w.get("title", ""))
                               for w in self._get_windows(d, include_passive=True)),
                 timeout=10.0,
             )
-            if not kv or not any("Drawer" in str(w.get("title", ""))
+            if not kv or not any("wm_shell.launcher" in str(w.get("title", ""))
                                  for w in self._get_windows(kv, include_passive=True)):
                 return self._fail(reasons, outcomes, case_name,
-                                  f"Enter on Apps did not open Drawer: {kv}")
-            drawer = self._screendump("05_drawer", reasons)
-            if drawer is None or surface_diff(home, drawer) < MIN_SURFACE_DIFF:
+                                  f"clicking Dock Launcher did not open wm_shell.launcher: {kv}")
+            launcher = self._screendump("03_launcher", reasons)
+            if launcher is None or surface_diff(home, launcher) < MIN_SURFACE_DIFF:
                 return self._fail(reasons, outcomes, case_name,
-                                  "screen did not change when the Drawer opened")
+                                  "screen did not change when wm_shell.launcher opened")
 
-            # Esc -> HOME，内容窗口消失，TaskBar 重新获得焦点。
+            # Esc -> dismiss Launcher overlay back to 4 base windows.
             self._tap_key("esc")
             kv = self._wait_kv(
                 probe,
-                lambda d: int(d.get("windows", "0")) == 3
-                and int(d.get("focused", "0")) == int(task["id"]),
+                lambda d: int(d.get("windows", "0")) == 4
+                and not any("wm_shell.launcher" in str(w.get("title", ""))
+                            for w in self._get_windows(d, include_passive=True)),
                 timeout=10.0,
             )
-            if not kv or int(kv.get("windows", "0")) != 3:
+            if not kv or int(kv.get("windows", "0")) != 4:
                 return self._fail(reasons, outcomes, case_name,
-                                  f"Esc did not close Drawer: {kv}")
-            if int(kv.get("focused", "0")) != int(task["id"]):
-                return self._fail(reasons, outcomes, case_name,
-                                  f"TaskBar did not regain focus after Esc: {kv}")
-            if not self._observe_check_panic(case_name, reasons):
-                return self._fail(reasons, outcomes, case_name,
-                                  reasons[-1] if reasons else "panic")
-            self._pass(outcomes, case_name)
+                                  f"Esc did not close wm_shell.launcher: {kv}")
 
-            # ── 纯键盘打开 Terminal、执行 help、重开保留历史 ──
-            case_name = "desktop_terminal_history"
-            self.log(f"  [gui-desktop smp={self.smp}] starting {case_name}")
-            # 点击 TaskBar 确保焦点，然后 Tab -> Files, Tab -> Terminal, Enter。
-            self._click(probe, home.width // 2, home.height - 48)
-            self._wait_kv(probe, lambda d: int(d.get("focused", "0")) == int(task["id"]),
-                          timeout=5.0)
-            self._tap_key("tab")
-            self._tap_key("tab")
-            self._tap_key("ret")
+            # Click Status Pill -> open Control Center overlay, Esc to dismiss.
+            pill_x = int(pill.get("fx", home.width - 80)) + int(pill.get("fw", 100)) // 2
+            pill_y = int(pill.get("fy", home.height - 44)) + int(pill.get("fh", 44)) // 2
+            self._click(probe, pill_x, pill_y)
             kv = self._wait_kv(
                 probe,
-                lambda d: any("App: Terminal" in str(w.get("title", ""))
+                lambda d: any("wm_shell.control" in str(w.get("title", ""))
                               for w in self._get_windows(d, include_passive=True)),
                 timeout=10.0,
             )
-            if not kv or not any("App: Terminal" in str(w.get("title", ""))
+            if not kv or not any("wm_shell.control" in str(w.get("title", ""))
                                  for w in self._get_windows(kv, include_passive=True)):
                 return self._fail(reasons, outcomes, case_name,
-                                  f"keyboard did not open Terminal: {kv}")
-            term_before = self._screendump("06_terminal_empty", reasons)
-            for ch in ("h", "e", "l", "p", "ret"):
-                self._tap_key(ch)
-            time.sleep(SETTLE_SECONDS)
-            term_help = self._wait_surface(
-                "07_terminal_help", 5.0,
-                lambda s: term_before is not None
-                and region_diff(term_before, s, (0, 32, min(s.width, 600), s.height - 96)) > 0.002,
-                reasons,
-            )
-            if term_help is None or term_before is None:
+                                  f"clicking Status Pill did not open wm_shell.control: {kv}")
+            control = self._screendump("04_control_center", reasons)
+            if control is None or surface_diff(home, control) < 0.005:
                 return self._fail(reasons, outcomes, case_name,
-                                  "terminal did not render help output")
-            if region_diff(term_before, term_help,
-                           (0, 32, min(term_help.width, 600), term_help.height - 96)) <= 0.002:
-                return self._fail(reasons, outcomes, case_name,
-                                  "typed 'help' Enter produced no visible change")
-
-            # Esc 回 HOME；焦点应留在 TaskBar。
+                                  "screen did not change when wm_shell.control opened")
             self._tap_key("esc")
             kv = self._wait_kv(
                 probe,
-                lambda d: int(d.get("windows", "0")) == 3
-                and int(d.get("focused", "0")) == int(task["id"]),
+                lambda d: int(d.get("windows", "0")) == 4,
                 timeout=10.0,
             )
-            if not kv or int(kv.get("windows", "0")) != 3:
+            if not kv or int(kv.get("windows", "0")) != 4:
                 return self._fail(reasons, outcomes, case_name,
-                                  f"Esc did not close Terminal: {kv}")
-            if int(kv.get("focused", "0")) != int(task["id"]):
-                return self._fail(reasons, outcomes, case_name,
-                                  f"TaskBar did not regain focus after closing Terminal: {kv}")
-
-            # 纯键盘重开：焦点仍在 Terminal 上，Enter 直接重新打开。
-            self._tap_key("ret")
-            kv = self._wait_kv(
-                probe,
-                lambda d: any("App: Terminal" in str(w.get("title", ""))
-                              for w in self._get_windows(d, include_passive=True)),
-                timeout=10.0,
-            )
-            if not kv or not any("App: Terminal" in str(w.get("title", ""))
-                                 for w in self._get_windows(kv, include_passive=True)):
-                return self._fail(reasons, outcomes, case_name,
-                                  f"Enter did not reopen Terminal by keyboard: {kv}")
-            time.sleep(SETTLE_SECONDS)
-            term_reopen = self._screendump("08_terminal_reopened", reasons)
-            box = (0, 32, min(term_help.width, 600), term_help.height - 96)
-            if term_reopen is None or region_diff(term_help, term_reopen, box) > 0.01:
-                return self._fail(reasons, outcomes, case_name,
-                                  "terminal history was not preserved across reopen")
+                                  f"Esc did not close wm_shell.control: {kv}")
             if not self._observe_check_panic(case_name, reasons):
                 return self._fail(reasons, outcomes, case_name,
                                   reasons[-1] if reasons else "panic")

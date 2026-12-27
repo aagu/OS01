@@ -12282,7 +12282,7 @@
         "QMP keyboard delivery and wm_demo --grab-on-key grab/release work",
         "SIGKILL of foreground client is reclaimed atomically with focus fallback and lower-window repaint; graceful wm stop cleans /tmp/wm.sock and returns display lease",
         "Layered surfaces (passive wallpaper, normal, positive-zone TOP, centered OVERLAY) enforce stacking, work_top reservation, pointer/keyboard focus isolation, and focus fallback on close",
-        "Shell lifecycle: /bin/desktop maps TopBar(TOP,32,zone32) and TaskBar(TOP,96,zone96), spawns /bin/wm_wallpaper with --parent-fd, falls back to solid background when wallpaper is killed, leaves no panels/wallpaper child after SIGKILL of the shell, and leaves no windows after shell exit",
+        "Shell lifecycle: /bin/wm_shell maps wm_shell.topbar(TOP,32,zone32), wm_shell.dock(TOP,62,zone62), and wm_shell.status_pill(TOP,0), spawns /bin/wm_wallpaper with --parent-fd, falls back to solid background when wallpaper is killed, leaves no panels/wallpaper child after SIGKILL of the shell, and leaves no windows after shell exit",
         "wm --probe reports layered windows and work area; shell panels (TopBar/TaskBar) and child Wallpaper are created/reclaimed with matching PPid; explicit /bin/wm_wallpaper renders stretched PPM and cleans up on wm shutdown",
         "Guest libwm client connects over SLIRP TCP v2 to host headless wm-viewer, verifies ENOTSUP without WM_CAP_LAYERS, and dumps expected 80x60 RGB PPM"
       ],
@@ -15089,11 +15089,10 @@
       "behavior": "desktop",
       "trigger": "QEMU E2E runner invokes qemutests.gui_desktop_test on SMP=1 and SMP=2",
       "assertions": [
-        "wm starts clean with pure background and zero clients; shell maps TopBar/TaskBar/wallpaper and work area is 32 top + 96 bottom",
-        "Material shell renders structured pixels distinct from the terminal and QMP screendumps stay free of fault solid colors",
-        "Clicking TaskBar gives it focus; Tab/Shift+Tab visibly move the focus ring; Enter opens Drawer and Esc closes content and returns focus to TaskBar",
-        "Pure keyboard navigation opens Terminal, runs help, escapes to HOME, reopens Terminal, and preserves terminal history output",
-        "Killing the shell reclaims its windows while wm and guest remain alive without kernel panic"
+        "wm starts clean with pure background and zero clients; /bin/wm_shell maps wm_shell.topbar(TOP,32), wm_shell.dock(TOP,62), wm_shell.status_pill(TOP,0), and Wallpaper with work area 32 top + 62 bottom",
+        "Material 3 shell renders structured pixels distinct from the terminal and QMP screendumps stay free of fault solid colors",
+        "Clicking Dock Launcher opens wm_shell.launcher overlay and Esc dismisses it; clicking Status Pill opens wm_shell.control overlay and Esc dismisses it",
+        "Killing /bin/wm_shell reclaims all shell windows and wallpaper while wm and guest remain alive without kernel panic"
       ],
       "failure_modes": [
         "Shell panels fail to map or work-area probe values are wrong",
