@@ -52,10 +52,12 @@ void gfx_m3_blit_xrgb(gfx_surface_t *dst, int32_t dx, int32_t dy,
     if (clip_x1 > dst->width) clip_x1 = dst->width;
     if (clip_y1 > dst->height) clip_y1 = dst->height;
 
+    int64_t sx1 = (int64_t)dx + (int64_t)src_w;
+    int64_t sy1 = (int64_t)dy + (int64_t)src_h;
     int32_t x0 = dx > clip_x0 ? dx : clip_x0;
     int32_t y0 = dy > clip_y0 ? dy : clip_y0;
-    int32_t x1 = (dx + (int32_t)src_w) < clip_x1 ? (dx + (int32_t)src_w) : clip_x1;
-    int32_t y1 = (dy + (int32_t)src_h) < clip_y1 ? (dy + (int32_t)src_h) : clip_y1;
+    int32_t x1 = sx1 < (int64_t)clip_x1 ? (int32_t)sx1 : clip_x1;
+    int32_t y1 = sy1 < (int64_t)clip_y1 ? (int32_t)sy1 : clip_y1;
     if (x0 >= x1 || y0 >= y1) {
         return;
     }
