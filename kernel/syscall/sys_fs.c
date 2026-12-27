@@ -12,6 +12,7 @@
 #include <fs/unix_socket.h>
 #include <fs/devfs.h>
 #include <fs/file.h>
+#include <fs/procfs.h>       // procfs_is_trace_node / procfs_trace_* (OSREF-5 ①)
 #include <driver/wm_control.h>
 #include <fs/flock.h>
 #include <fs/poll.h>
@@ -432,6 +433,14 @@ static __attribute__((noinline)) int64_t sys_open_at(int dirfd, const char *path
 
     if (!node) {
         ret = -ENOENT;
+        goto out_open;
+    }
+
+    /* /proc/trace is read-only: refuse a writing or truncating open
+     * before vfs_truncate can touch the node. */
+    int trace_rc = procfs_trace_open_check(node, flags);
+    if (trace_rc < 0) {
+        ret = trace_rc;
         goto out_open;
     }
 
@@ -962,6 +971,25 @@ rwv_done:
         }
 
         int64_t new_offset;
+        if (procfs_is_trace_node(f->node)) {
+            /* /proc/trace: immutable per-open snapshot with a zero node
+             * size — the checked trace seek replaces the shared-size
+             * arithmetic; on failure the old offset stays in place. */
+            int rc = procfs_trace_seek(f->node, f->offset, offset, whence, &new_offset);
+            if (rc < 0) {
+                if (lock_pos)
+                    mutex_unlock(&f->pos_lock);
+                file_put(f);
+                syscall_result = rc;
+                break;
+            }
+            f->offset = (uint64_t)new_offset;
+            if (lock_pos)
+                mutex_unlock(&f->pos_lock);
+            file_put(f);
+            syscall_result = new_offset;
+            break;
+        }
         switch (whence) {
         case SEEK_SET:
             new_offset = offset;

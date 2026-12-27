@@ -12,6 +12,8 @@
 #include <assert.h>
 #include "../include/test_framework.h"
 #include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdarg.h>
@@ -23,7 +25,9 @@
 
 #include <trace/event.h>
 #include <trace/export.h>
+#include <fs/procfs.h>
 #include "../mock/event_trace/runtime.h"
+#include "../mock/event_trace/procfs_runtime.h"
 
 /* The record and slot layout is a protocol: the writer publishes the four
  * slot words one u64 at a time, so the offsets are part of the contract. */
@@ -1080,6 +1084,178 @@ static void test_snapshot_fixture(void)
     printf("event_trace fixture: %s (%llu bytes)\n", path, (unsigned long long)off);
 }
 
+
+/* ── /proc/trace through the real procfs ───────────────────────── */
+#define EVT_VFS_FILE 1
+
+/* Whole text of an open trace file, through the real read_file hook. */
+static char *handle_text(int slot, uint64_t *len_out)
+{
+    uint64_t cap = 8192, len = 0;
+    char *buf = malloc(cap);
+    assert(buf != NULL);
+    for (;;) {
+        if (len + 512 + 1 > cap) {
+            cap *= 2;
+            buf = realloc(buf, cap);
+            assert(buf != NULL);
+        }
+        int64_t n = evt_procfs_read(slot, len, 512, buf + len);
+        assert(n >= 0);
+        if (n == 0)
+            break;
+        len += (uint64_t)n;
+    }
+    buf[len] = '\0';
+    *len_out = len;
+    return buf;
+}
+
+static void test_trace_node(void)
+{
+    static const char *const fixed[] = {
+        "self", "meminfo", "stat", "thermal", "netstat", "devices", "platform",
+        "boot_id", "block", "mounts", "dmesg", "usbstat",
+    };
+    char name[64];
+    int type;
+    uint64_t size;
+
+    evt_procfs_reset();
+    /* The original twelve entries keep their order; /proc/trace is 12. */
+    for (uint64_t i = 0; i < 12; i++) {
+        assert(evt_procfs_readdir(i, name, sizeof(name), &type, &size) == 0);
+        assert(strcmp(name, fixed[i]) == 0);
+    }
+    assert(evt_procfs_readdir(12, name, sizeof(name), &type, &size) == 0);
+    assert(strcmp(name, "trace") == 0 && type == EVT_VFS_FILE && size == 0);
+    /* The per-process directories start at 13, and the scan is told so. */
+    assert(evt_procfs_readdir(13, name, sizeof(name), &type, &size) == 0);
+    assert(strcmp(name, "100") == 0 && type == 2);
+    assert(evt_procfs_task_base() == 13);
+
+    /* Lookup resolves it, and it is recognized by identity + type only. */
+    assert(evt_procfs_lookup("trace") == 0);
+    assert(evt_procfs_is_trace(evt_procfs_node()));
+    evt_procfs_drop();
+    assert(evt_procfs_lookup("dmesg") == 0);
+    assert(!evt_procfs_is_trace(evt_procfs_node()));
+    evt_procfs_drop();
+    assert(evt_procfs_lookup("no-such-node") == -ENOENT);
+
+    /* Another filesystem's node carrying the same fs_data value. */
+    const struct vfs_node *foreign = evt_procfs_foreign_node();
+    assert(!evt_procfs_is_trace(foreign));
+    assert(procfs_trace_open_check(foreign, O_WRONLY) == 0);
+    assert(procfs_trace_open_check(foreign, O_WRONLY | O_TRUNC) == 0);
+    assert(procfs_trace_open_check(NULL, O_WRONLY) == 0);
+}
+
+static void test_trace_handles(void)
+{
+    char buf[128];                 /* holds the 77-byte segmented reads below */
+
+    /* Before the ring table is published the open reports it. */
+    event_trace_reset_for_test();
+    ctx_reset();
+    evt_procfs_reset();
+    assert(evt_procfs_lookup("trace") == 0);
+    assert(evt_procfs_open(0, O_RDONLY) == -EAGAIN && evt_procfs_private(0) == NULL);
+    evt_procfs_release(0);
+    g_fail_alloc = 1;
+    assert(event_trace_init() == -ENOMEM);
+    assert(evt_procfs_open(0, O_RDONLY) == -ENOMEM && evt_procfs_private(0) == NULL);
+    evt_procfs_release(0);
+
+    table_publish(1);
+    evt_procfs_reset();
+    assert(evt_procfs_lookup("trace") == 0);
+    fill(ring_of(0), 1, 10, 0);
+
+    /* Every writing or truncating mode is refused, nothing attached. */
+    const int refused[] = { O_WRONLY, O_RDWR, O_RDONLY | O_TRUNC, O_WRONLY | O_TRUNC,
+                            O_RDWR | O_TRUNC };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        assert(procfs_trace_open_check(evt_procfs_node(), refused[i]) == -EACCES);
+        assert(evt_procfs_open(0, refused[i]) == -EACCES);
+        assert(evt_procfs_private(0) == NULL);
+        evt_procfs_release(0);          /* release after a failed open */
+    }
+    assert(procfs_trace_open_check(evt_procfs_node(), O_RDONLY) == 0);
+
+    /* Two read-only opens: each gets its own snapshot. */
+    assert(evt_procfs_open(0, O_RDONLY) == 0 && evt_procfs_private(0) != NULL);
+    uint64_t len0 = 0, len1 = 0, len2 = 0;
+    char *first = handle_text(0, &len0);
+    assert(count_str(first, "\"ph\":\"i\"") == 10);
+
+    fill(ring_of(0), 11, 300, 0);
+    assert(evt_procfs_open(1, O_RDONLY) == 0 && evt_procfs_private(1) != NULL);
+    char *second = handle_text(1, &len1);
+    assert(count_str(second, "\"ph\":\"i\"") == 256);
+    assert(text_has(second, "\"head\":\"300\",\"overwritten\":\"44\",\"missed\":\"0\""));
+
+    /* The old file reads back exactly as before. */
+    char *again = handle_text(0, &len2);
+    assert(len2 == len0 && memcmp(again, first, (size_t)len0) == 0);
+
+    /* Segmented reads of the old file equal the whole text. */
+    for (uint64_t off = 0; off < len0; off += 77) {
+        int64_t n = evt_procfs_read(0, off, 77, buf);
+        uint64_t want = (len0 - off < 77) ? len0 - off : 77;
+        assert(n >= 0 && (uint64_t)n == want);
+        assert(memcmp(buf, first + off, (size_t)want) == 0);
+    }
+    assert(evt_procfs_read(0, len0, 77, buf) == 0);
+    free(again);
+    free(first);
+    free(second);
+
+    /* The last release frees the snapshot; a repeated one is harmless. */
+    evt_procfs_release(0);
+    assert(evt_procfs_private(0) == NULL);
+    evt_procfs_release(0);
+    evt_procfs_release(1);
+    assert(g_live_allocs == 1);         /* only the ring table remains */
+
+    /* No file, no snapshot: a direct node read of non-zero length. */
+    assert(evt_procfs_node_read(0, 16, buf) == -EOPNOTSUPP);
+    assert(evt_procfs_node_read(0, 0, buf) == 0);
+}
+
+static void test_trace_seek(void)
+{
+    evt_procfs_reset();
+    assert(evt_procfs_lookup("trace") == 0);
+    const struct vfs_node *node = evt_procfs_node();
+
+    int64_t r = 42;
+    assert(procfs_trace_seek(node, 0, 10, SEEK_SET, &r) == 0 && r == 10);
+    assert(procfs_trace_seek(node, 10, 5, SEEK_CUR, &r) == 0 && r == 15);
+    assert(procfs_trace_seek(node, 40, -40, SEEK_CUR, &r) == 0 && r == 0);
+    /* Past the end is a legal position (reads return 0). */
+    assert(procfs_trace_seek(node, 0, 1 << 20, SEEK_SET, &r) == 0 && r == (1 << 20));
+
+    /* Overflow, a base or result outside [0, INT64_MAX], SEEK_END: the
+     * result keeps its value on every failure. */
+    r = 15;
+    assert(procfs_trace_seek(node, 10, 5, SEEK_CUR, &r) == 0 && r == 15);
+    assert(procfs_trace_seek(node, (uint64_t)INT64_MAX, 1, SEEK_CUR, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, (uint64_t)INT64_MAX + 1, 0, SEEK_CUR, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, UINT64_MAX, -1, SEEK_CUR, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, 0, -1, SEEK_CUR, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, 0, INT64_MIN, SEEK_SET, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, 0, 0, SEEK_END, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, 0, -1, SEEK_END, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, 0, 5, 99, &r) == -EINVAL && r == 15);
+    assert(procfs_trace_seek(node, 0, INT64_MAX, SEEK_SET, &r) == 0 && r == INT64_MAX);
+
+    /* Other nodes are not the trace node's business: result untouched. */
+    r = 7;
+    assert(procfs_trace_seek(evt_procfs_foreign_node(), 0, 5, SEEK_END, &r) == 0 && r == 7);
+    assert(procfs_trace_seek(NULL, 0, 5, SEEK_SET, &r) == 0 && r == 7);
+}
+
 HOST_CASE(event_trace, test_layout, NULL, test_layout, NULL);
 HOST_CASE(event_trace, test_empty_and_full, NULL, test_empty_and_full, NULL);
 HOST_CASE(event_trace, test_wrap, NULL, test_wrap, NULL);
@@ -1093,5 +1269,8 @@ HOST_CASE(event_trace, test_snapshot_failures, NULL, test_snapshot_failures, tra
 HOST_CASE(event_trace, test_snapshot_race, NULL, test_snapshot_race, trace_teardown);
 HOST_CASE(event_trace, test_snapshot_max, NULL, test_snapshot_max, trace_teardown);
 HOST_CASE(event_trace, test_snapshot_fixture, NULL, test_snapshot_fixture, trace_teardown);
+HOST_CASE(event_trace, test_trace_node, NULL, test_trace_node, trace_teardown);
+HOST_CASE(event_trace, test_trace_handles, NULL, test_trace_handles, trace_teardown);
+HOST_CASE(event_trace, test_trace_seek, NULL, test_trace_seek, trace_teardown);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
