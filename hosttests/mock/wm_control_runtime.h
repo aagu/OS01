@@ -60,4 +60,31 @@ int prefault_user_write(void *ptr, size_t len);
 
 static inline uint64_t arch_cycle_counter(void) { return 0; }
 
+/* Minimal poll surface for isolated wm_control host test. */
+#ifndef _KERNEL_POLL_H
+#define _KERNEL_POLL_H
+#include <sync/wait.h>
+#define POLLIN      0x0001u
+#define POLLOUT     0x0004u
+#define POLLERR     0x0008u
+#define POLLHUP     0x0010u
+#define POLLRDNORM  0x0040u
+#define POLLWRNORM  0x0100u
+typedef struct poll_wait_entry {
+    list_t        node;
+    wait_queue_t *poll_wq;
+    spinlock_T   *fd_lock;
+    void         *owner;
+} poll_wait_entry_t;
+typedef struct poll_table {
+    wait_queue_t       wq;
+    poll_wait_entry_t *entries;
+    int                max_entries;
+    int                nent;
+    bool               triggered;
+    int                error;
+} poll_table_t;
+void poll_wait(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock);
+#endif
+
 #endif /* OS01_WM_CONTROL_RUNTIME_H */

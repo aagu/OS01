@@ -11,6 +11,7 @@
 #include <driver/fb.h>
 #include <driver/fb_test.h>
 #include <driver/input_route.h>
+#include <driver/wm_control.h>
 #include <core/printk.h>
 #include <tty/console.h>
 #include <sync/mutex.h>
@@ -29,6 +30,9 @@
 #pragma weak input_route_bind
 #pragma weak input_route_unbind
 #pragma weak input_route_lease_live
+#pragma weak wm_ctl_bind
+#pragma weak wm_ctl_revoke
+#pragma weak wm_ctl_unbind
 
 /* ── Display coordinator private state ── */
 /* Statically unlocked so headless boots (where fb_bootstrap_state() never
@@ -537,6 +541,18 @@ void fb_update_console_ownership_locked(void)
     }
 }
 
+static const void *g_wm_ctl_view;
+
+static void fb_wm_revoke_locked(void)
+{
+    if (!g_wm_ctl_view)
+        return;
+    const void *v = g_wm_ctl_view;
+    g_wm_ctl_view = NULL;
+    if (wm_ctl_revoke)
+        wm_ctl_revoke(v);
+}
+
 void fb_mark_failed(void)
 {
     uint64_t pos_flags = spin_lock_irqsave(&Pos.lock);
@@ -547,6 +563,7 @@ void fb_mark_failed(void)
     /* The backend is gone: the display ownership — and with it the
      * input lease — is gone too. */
     fb_input_revoke_locked(EIO);
+    fb_wm_revoke_locked();
     g_owner = NULL;
     g_fallback = NULL;
     g_owner_is_compositor = false;
@@ -639,6 +656,7 @@ static void fb_commit_layout_locked(const struct fb_info *info,
      * can act on it any more. */
     if (info || redraw_invalidated || new_va != NULL || new_phys != 0) {
         fb_input_revoke_locked(ESTALE);
+        fb_wm_revoke_locked();
         g_owner_is_compositor = false;
         g_compositor_mode_seq = 0;
     }
@@ -1490,6 +1508,7 @@ int fb_owner_release(const void *cookie)
     if (g_owner == cookie && g_owner != g_fallback) {
         /* The view gives the display up: its input lease goes with it. */
         fb_input_revoke_locked(EACCES);
+        fb_wm_revoke_locked();
         g_owner = g_fallback;
         g_owner_is_compositor = false;
         g_compositor_mode_seq = 0;
@@ -1635,6 +1654,7 @@ void fb_owner_detach(const void *cookie)
         /* The view goes away: its input lease must die with it, and it
          * must die BEFORE the view memory is freed. */
         fb_input_revoke_locked(EACCES);
+        fb_wm_revoke_locked();
         g_owner_is_compositor = false;
         g_compositor_mode_seq = 0;
         if (g_fallback != NULL) {
@@ -1656,6 +1676,61 @@ void fb_owner_detach(const void *cookie)
     fb_control_unlock();
 }
 
+
+int fb_wm_bind(struct gfx_view *view)
+{
+    if (!view)
+        return -EINVAL;
+    if (!wm_ctl_bind)
+        return -ENODEV;
+
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    if (!g_initialized) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -EAGAIN;
+    }
+    if (g_backend_failed) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -EIO;
+    }
+    if (!g_owner_is_compositor || g_owner != (const void *)view) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -EACCES;
+    }
+    if (g_compositor_mode_seq != g_fb_state.generation) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -ESTALE;
+    }
+    if (g_wm_ctl_view != NULL) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -EBUSY;
+    }
+
+    int rc = wm_ctl_bind((const void *)view);
+    if (rc == 0)
+        g_wm_ctl_view = (const void *)view;
+    spin_unlock_irqrestore(&display_state_lock, flags);
+    return rc;
+}
+
+int fb_wm_unbind(struct gfx_view *view)
+{
+    if (!view)
+        return -EINVAL;
+    if (!wm_ctl_unbind)
+        return 0;
+
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    if (g_wm_ctl_view != (const void *)view) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return 0;
+    }
+    int rc = wm_ctl_unbind((const void *)view);
+    if (rc == 0)
+        g_wm_ctl_view = NULL;
+    spin_unlock_irqrestore(&display_state_lock, flags);
+    return rc;
+}
 
 #ifdef OS01_HOST_TEST
 void fb_state_reset_for_test(void)

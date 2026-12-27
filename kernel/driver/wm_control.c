@@ -8,6 +8,7 @@
 
 #include <driver/wm_control.h>
 #include <errno.h>
+#include <fs/poll.h>
 #include <list.h>
 #include <memory/slab.h>
 #include <memory/uaccess.h>
@@ -23,8 +24,9 @@
 #include <time/clocksource.h>
 #include <time/timer.h>
 
-#define WM_CTL_SLOTS       8u
-#define WM_CTL_TIMEOUT_NS  5000000000ULL /* 5 s */
+#define WM_CTL_SLOTS         8u
+#define WM_CTL_TIMEOUT_NS    5000000000ULL /* 5 s */
+#define WM_CTL_REVOKED_RING  16u
 
 typedef enum {
     WM_CTL_SLOT_FREE = 0,
@@ -57,8 +59,40 @@ static struct {
     uint64_t      inflight_epoch;
     uint64_t      inflight_id;
     list_t        fifo;
+    list_t        poll_list;
     wm_ctl_slot_t slots[WM_CTL_SLOTS];
+    const void   *revoked_views[WM_CTL_REVOKED_RING];
+    uint32_t      revoked_next;
 } g_wm_ctl;
+
+static void wm_ctl_wake_poll_locked(void)
+{
+    list_t *pos = g_wm_ctl.poll_list.next;
+    while (pos != &g_wm_ctl.poll_list) {
+        list_t *next = pos->next;
+        poll_wait_entry_t *e = container_of(pos, poll_wait_entry_t, node);
+        if (e->poll_wq)
+            wait_queue_wake_all(e->poll_wq);
+        pos = next;
+    }
+}
+
+static bool wm_ctl_is_revoked_locked(const void *view)
+{
+    for (uint32_t i = 0; i < WM_CTL_REVOKED_RING; i++) {
+        if (g_wm_ctl.revoked_views[i] == view)
+            return true;
+    }
+    return false;
+}
+
+static void wm_ctl_record_revoked_locked(const void *view)
+{
+    if (!view || wm_ctl_is_revoked_locked(view))
+        return;
+    g_wm_ctl.revoked_views[g_wm_ctl.revoked_next % WM_CTL_REVOKED_RING] = view;
+    g_wm_ctl.revoked_next++;
+}
 
 static bool wm_ctl_is_valid_op(uint32_t op)
 {
@@ -185,6 +219,8 @@ static void wm_ctl_cancel_slot_locked(wm_ctl_slot_t *slot, int err)
             g_wm_ctl.has_inflight = false;
             g_wm_ctl.inflight_epoch = 0;
             g_wm_ctl.inflight_id = 0;
+            if (!list_is_empty(&g_wm_ctl.fifo))
+                wm_ctl_wake_poll_locked();
         }
     } else {
         return;
@@ -214,6 +250,7 @@ void wm_ctl_init(void)
     memset(&g_wm_ctl, 0, sizeof(g_wm_ctl));
     spin_init(&g_wm_ctl.lock);
     list_init(&g_wm_ctl.fifo);
+    list_init(&g_wm_ctl.poll_list);
     g_wm_ctl.next_epoch = 1;
     g_wm_ctl.next_id = 1;
     for (uint32_t i = 0; i < WM_CTL_SLOTS; i++) {
@@ -262,16 +299,10 @@ int wm_ctl_bind(const void *view)
     return 0;
 }
 
-void wm_ctl_revoke(const void *view)
+static void wm_ctl_revoke_locked(const void *view)
 {
-    if (!view || !g_wm_ctl.initialized)
+    if (!g_wm_ctl.bound || g_wm_ctl.view != view)
         return;
-
-    uint64_t flags = spin_lock_irqsave(&g_wm_ctl.lock);
-    if (!g_wm_ctl.bound || g_wm_ctl.view != view) {
-        spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
-        return;
-    }
 
     uint64_t dead_epoch = g_wm_ctl.epoch;
     g_wm_ctl.bound = false;
@@ -282,6 +313,7 @@ void wm_ctl_revoke(const void *view)
     g_wm_ctl.has_inflight = false;
     g_wm_ctl.inflight_epoch = 0;
     g_wm_ctl.inflight_id = 0;
+    wm_ctl_record_revoked_locked(view);
 
     for (uint32_t i = 0; i < WM_CTL_SLOTS; i++) {
         wm_ctl_slot_t *s = &g_wm_ctl.slots[i];
@@ -290,6 +322,36 @@ void wm_ctl_revoke(const void *view)
             wm_ctl_cancel_slot_locked(s, -ENODEV);
         }
     }
+    wm_ctl_wake_poll_locked();
+}
+
+int wm_ctl_unbind(const void *view)
+{
+    if (!view || !current)
+        return -EINVAL;
+    wm_ctl_ensure_init();
+
+    uint64_t flags = spin_lock_irqsave(&g_wm_ctl.lock);
+    if (!g_wm_ctl.bound || g_wm_ctl.view != view) {
+        spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
+        return 0;
+    }
+    if (!wm_ctl_is_owner_locked(view)) {
+        spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
+        return -EACCES;
+    }
+    wm_ctl_revoke_locked(view);
+    spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
+    return 0;
+}
+
+void wm_ctl_revoke(const void *view)
+{
+    if (!view || !g_wm_ctl.initialized)
+        return;
+
+    uint64_t flags = spin_lock_irqsave(&g_wm_ctl.lock);
+    wm_ctl_revoke_locked(view);
     spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
 }
 
@@ -332,6 +394,8 @@ int wm_ctl_submit(wm_ctl_msg_t *msg)
     slot->msg.status = 0;
     slot->msg.reserved = 0;
     list_add_to_before(&g_wm_ctl.fifo, &slot->fifo_node);
+    if (!g_wm_ctl.has_inflight)
+        wm_ctl_wake_poll_locked();
     spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
 
     const uint64_t tick_ns = 1000000000ULL / OS01_TICK_HZ;
@@ -562,8 +626,32 @@ int wm_ctl_reply(const void *view, const void *user)
     target->result = 0;
     target->state = WM_CTL_SLOT_DONE;
     wait_queue_wake_all(&target->wq);
+    if (!list_is_empty(&g_wm_ctl.fifo))
+        wm_ctl_wake_poll_locked();
     spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
 
     kfree(rep);
     return 0;
+}
+
+uint32_t wm_ctl_poll(const void *view, uint32_t requested, struct poll_table *pt)
+{
+    (void)requested;
+    if (!view || !g_wm_ctl.initialized)
+        return 0;
+
+    uint64_t flags = spin_lock_irqsave(&g_wm_ctl.lock);
+    if (g_wm_ctl.bound && g_wm_ctl.view == view) {
+        if (!g_wm_ctl.has_inflight && !list_is_empty(&g_wm_ctl.fifo)) {
+            spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
+            return POLLIN | POLLRDNORM;
+        }
+        if (pt)
+            poll_wait(pt, &g_wm_ctl.poll_list, &g_wm_ctl.lock);
+        spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
+        return 0;
+    }
+    bool revoked = wm_ctl_is_revoked_locked(view);
+    spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
+    return revoked ? POLLHUP : 0;
 }

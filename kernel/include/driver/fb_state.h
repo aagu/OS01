@@ -155,9 +155,14 @@ int  fb_owner_get_state(const void *cookie, gfx_display_state_t *out);
  * the route before it answers, and the two components never disagree
  * about "is there a lease?". */
 struct file;
+struct gfx_view;
 int  fb_input_bind(const void *view, uint64_t expected_mode,
                    struct file *kbd, struct file *mouse,
                    uint64_t *generation, uint32_t *initial_modifiers);
 void fb_input_unbind(const void *view, uint64_t generation, int reason);
+
+/* ── WM control service ownership binding ─────────────────────── */
+int  fb_wm_bind(struct gfx_view *view);
+int  fb_wm_unbind(struct gfx_view *view);
 
 #endif /* _DRIVER_FB_STATE_H */

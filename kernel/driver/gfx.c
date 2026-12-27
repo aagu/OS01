@@ -42,7 +42,18 @@
 
 #include <driver/gfx.h>
 #include <driver/fb.h>
+#include <driver/wm_control.h>
+#include <fs/poll.h>
 #include <errno.h>
+
+#ifdef OS01_HOST_TEST
+#pragma weak wm_ctl_init
+#pragma weak wm_ctl_take
+#pragma weak wm_ctl_reply
+#pragma weak wm_ctl_poll
+#pragma weak fb_wm_bind
+#pragma weak fb_wm_unbind
+#endif
 
 #ifdef OS01_HOST_TEST
 __attribute__((weak)) bool fb_backend_can_pageflip(uint32_t height)
@@ -125,6 +136,8 @@ void gfx_init(void)
     initialized = 1;
     spin_init(&g_gfx_table.lock);
     for (int i = 0; i < GFX_MAX_VIEWS; i++) g_gfx_table.slots[i] = NULL;
+    if (wm_ctl_init)
+        wm_ctl_init();
 }
 
 // ── gfx_open: allocate the per-file view struct ─────────────
@@ -1537,9 +1550,58 @@ static int gfx_ioctl_file(file_t *f, int cmd, void *arg)
         fb_input_unbind(v, 0, 0);
         return 0;
     }
+    case GFX_WM_BIND: {
+        gfx_view_t *v = (gfx_view_t *)f->dev_private;
+        if (!v) return -EINVAL;
+        if (v->wm_ctl_state == GFX_WM_CTL_BOUND) return -EBUSY;
+        if (v->wm_ctl_state == GFX_WM_CTL_REVOKED) return -ESTALE;
+        if (!fb_wm_bind) return -ENODEV;
+        int rc = fb_wm_bind(v);
+        if (rc == 0)
+            v->wm_ctl_state = GFX_WM_CTL_BOUND;
+        return rc;
+    }
+    case GFX_WM_TAKE: {
+        gfx_view_t *v = (gfx_view_t *)f->dev_private;
+        if (!v) return -EINVAL;
+        if (!wm_ctl_take) return -ENODEV;
+        return wm_ctl_take(v, arg);
+    }
+    case GFX_WM_REPLY: {
+        gfx_view_t *v = (gfx_view_t *)f->dev_private;
+        if (!v) return -EINVAL;
+        if (!wm_ctl_reply) return -ENODEV;
+        return wm_ctl_reply(v, arg);
+    }
+    case GFX_WM_UNBIND: {
+        gfx_view_t *v = (gfx_view_t *)f->dev_private;
+        if (!v) return -EINVAL;
+        if (!fb_wm_unbind) return 0;
+        int rc = fb_wm_unbind(v);
+        if (rc == 0 && v->wm_ctl_state == GFX_WM_CTL_BOUND)
+            v->wm_ctl_state = GFX_WM_CTL_REVOKED;
+        return rc;
+    }
     default:
         return -ENOTTY;
     }
+}
+
+static uint32_t gfx_poll_file(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    if (!f || !f->dev_private)
+        return POLLNVAL;
+    gfx_view_t *v = (gfx_view_t *)f->dev_private;
+    if (v->wm_ctl_state == GFX_WM_CTL_NEVER)
+        return POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM;
+    if (v->wm_ctl_state == GFX_WM_CTL_REVOKED)
+        return POLLHUP;
+    if (!wm_ctl_poll)
+        return POLLHUP;
+    uint32_t mask = wm_ctl_poll(v, requested, pt);
+    if (mask & POLLHUP)
+        v->wm_ctl_state = GFX_WM_CTL_REVOKED;
+    return mask;
 }
 
 // ── Public devfs ops table (kernel/include/driver/gfx.h) ────
@@ -1547,5 +1609,6 @@ static int gfx_ioctl_file(file_t *f, int cmd, void *arg)
 const struct devfs_ops gfx_ops = {
     .open         = gfx_open,
     .ioctl_file   = gfx_ioctl_file,
+    .poll_file    = gfx_poll_file,
     .release_file = gfx_release_file,
 };

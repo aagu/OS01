@@ -21,6 +21,7 @@
 #include <sync/wait.h>
 #include <time/timer.h>
 #include <time/clocksource.h>
+#include <fs/poll.h>
 
 /* ---------- Controllable host runtime ---------- */
 
@@ -487,9 +488,49 @@ static void test_control_copy_race(void)
     assert_true(wm_ctl_epoch() > g_epoch1);
 }
 
+static int g_poll_wait_calls = 0;
+void poll_wait(poll_table_t *pt, list_t *poll_list, spinlock_T *fd_lock)
+{
+    (void)pt;
+    (void)poll_list;
+    (void)fd_lock;
+    g_poll_wait_calls++;
+}
+
+static void test_control_poll(void)
+{
+    reset_runtime();
+    wm_ctl_init();
+
+    poll_table_t pt;
+    memset(&pt, 0, sizeof(pt));
+    list_init(&pt.wq.head);
+    spin_init(&pt.wq.lock);
+
+    /* Never-bound view returns 0 (caller keeps default mask). */
+    assert_eq(0, (int)wm_ctl_poll(g_view1, POLLIN | POLLRDNORM, &pt));
+
+    /* Bind and verify empty queue is not readable, and unbind revokes. */
+    g_poll_wait_calls = 0;
+    wm_ctl_test_current = &g_tasks[0];
+    assert_eq(0, wm_ctl_bind(g_view1));
+    assert_eq(0, (int)wm_ctl_poll(g_view1, POLLIN | POLLRDNORM, &pt));
+    assert_eq(1, g_poll_wait_calls);
+
+    /* Non-owner unbind fails with -EACCES. */
+    wm_ctl_test_current = &g_tasks[1];
+    assert_eq(-EACCES, wm_ctl_unbind(g_view1));
+
+    /* Owner unbind succeeds and poll reports POLLHUP. */
+    wm_ctl_test_current = &g_tasks[0];
+    assert_eq(0, wm_ctl_unbind(g_view1));
+    assert_true((wm_ctl_poll(g_view1, POLLIN | POLLRDNORM, &pt) & POLLHUP) != 0);
+}
+
 HOST_CASE(wm_control, test_control_abi, NULL, test_control_abi, NULL);
 HOST_CASE(wm_control, test_control_fifo, NULL, test_control_fifo, NULL);
 HOST_CASE(wm_control, test_control_cancel, NULL, test_control_cancel, NULL);
 HOST_CASE(wm_control, test_control_copy_race, NULL, test_control_copy_race, NULL);
+HOST_CASE(wm_control, test_control_poll, NULL, test_control_poll, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

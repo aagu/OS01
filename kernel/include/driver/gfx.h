@@ -31,6 +31,12 @@
 struct file;
 struct devfs_ops;
 
+typedef enum {
+    GFX_WM_CTL_NEVER   = 0,
+    GFX_WM_CTL_BOUND   = 1,
+    GFX_WM_CTL_REVOKED = 2,
+} gfx_wm_ctl_state_t;
+
 // Per-file view state.  Lives in file->dev_private, allocated on
 // gfx_open and freed on gfx_release_file (Task 1 devfs_release_file
 // dispatch).  `slot` is -1 until GFX_CREATE_VIEW succeeds; thereafter
@@ -44,6 +50,7 @@ typedef struct gfx_view {
     uint32_t   format;
     uint64_t   mode_seq;
     bool       configured;
+    int        wm_ctl_state;   // gfx_wm_ctl_state_t
     /* Hardware double-buffered BGA page-flip state (full-screen compositor). */
     bool       pf_active;
     bool       pf_need_full_sync;
