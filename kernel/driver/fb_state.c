@@ -250,6 +250,28 @@ int fb_backend_set_y_offset(uint16_t y_off)
     return ops->set_scanout_y_offset(ctx, y_off);
 }
 
+/* Flush a dirty rectangle to the backend scanout.  The callback is copied
+ * under display_state_lock and invoked after the lock is released: the
+ * backend may sleep waiting for a device command. */
+int fb_backend_flush_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    int (*flush_fn)(void *, uint32_t, uint32_t, uint32_t, uint32_t) = NULL;
+    void *ctx = NULL;
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+
+    if (g_backend_ready && !g_backend_failed && g_backend_ops &&
+        g_backend_ops->flush_rect) {
+        flush_fn = g_backend_ops->flush_rect;
+        ctx      = g_backend_ctx;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (!flush_fn) {
+        return 0;
+    }
+    return flush_fn(ctx, x, y, w, h);
+}
+
 void fb_sync_initial_stride(uint32_t stride)
 {
     uint64_t flags = spin_lock_irqsave(&display_state_lock);

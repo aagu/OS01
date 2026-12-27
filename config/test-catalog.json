@@ -13208,6 +13208,31 @@
       "requires": []
     },
     {
+      "id": "test_virtio_gpu_pci",
+      "layer": "host",
+      "subsystem": "display",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "display.fb.virtio_gpu_pci"
+      ],
+      "link": "virtio-gpu-pci",
+      "subcases": [
+        "test_protocol_layout_and_clip_math",
+        "test_probe_binds_and_flushes",
+        "test_mode_switch_and_rollback",
+        "test_queue_clamp_and_probe_failures",
+        "test_timeout_quarantine_retains_dma"
+      ],
+      "source": "hosttests/cases/test_virtio_gpu_pci.c",
+      "subject": "virtio-gpu-pci",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_virtio_net_mmio",
       "layer": "host",
       "subsystem": "net",

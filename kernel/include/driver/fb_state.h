@@ -78,6 +78,7 @@ int  fb_install_backend_ops(const struct fb_backend_ops *ops, void *ctx,
 bool fb_has_backend(void);
 bool fb_backend_can_pageflip(uint32_t height);
 int  fb_backend_set_y_offset(uint16_t y_off);
+int  fb_backend_flush_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 void fb_sync_initial_stride(uint32_t stride);
 
 void fb_control_lock(void);

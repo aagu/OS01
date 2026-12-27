@@ -11784,6 +11784,31 @@
       }
     },
     {
+      "id": "display.fb.virtio_gpu_pci",
+      "owner": "host",
+      "component": "display",
+      "behavior": "fb",
+      "trigger": "host runner invokes test_virtio_gpu_pci.elf",
+      "assertions": [
+        "test_virtio_gpu_pci passes all internal assertions",
+        "virtio-gpu-pci controlq, backing DMA, dirty-rect flush, mode switch, quarantine and cleanup contracts hold"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_virtio_gpu_pci"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_virtio_gpu_pci.c",
+        "selector": "test_virtio_gpu_pci",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "only host test covering the Modern VirtIO-GPU PCI 2D display backend and fb_backend flush_rect integration"
+      }
+    },
+    {
       "id": "fs.fat32.atomic_rename",
       "owner": "host",
       "component": "fs",

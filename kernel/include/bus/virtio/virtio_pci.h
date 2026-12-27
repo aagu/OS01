@@ -84,5 +84,8 @@ uint8_t virtio_pci_modern_read_isr(struct virtio_pci_modern *vp);
 uint8_t virtio_pci_modern_config_gen(struct virtio_pci_modern *vp);
 uint8_t virtio_pci_modern_dev_read8(struct virtio_pci_modern *vp, uint32_t offset);
 uint16_t virtio_pci_modern_dev_read16(struct virtio_pci_modern *vp, uint32_t offset);
+uint32_t virtio_pci_modern_dev_read32(struct virtio_pci_modern *vp, uint32_t offset);
+void virtio_pci_modern_dev_write32(struct virtio_pci_modern *vp, uint32_t offset,
+                                   uint32_t val);
 
 #endif /* _BUS_VIRTIO_VIRTIO_PCI_H */

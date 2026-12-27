@@ -444,6 +444,23 @@ LINK_LDFLAGS_vc-mbox-fb = -lpthread -Wl,--wrap=fb_install_backend_ops
 test-vc-mbox-fb: $(TEST_BLD)/test_vc_mbox_fb.elf
 	$<
 
+# Architecture-neutral Modern VirtIO-GPU PCI (2D) backend host test
+$(TEST_BLD)/virtio_gpu_pci_production.o: $(TESTS_DIR)/kernel/driver/virtio_gpu_pci.c \
+		$(TESTS_DIR)/kernel/include/driver/virtio_gpu.h \
+		$(TESTS_DIR)/kernel/include/driver/fb_backend.h \
+		$(TESTS_DIR)/kernel/include/driver/fb_state.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(FB_STATE_HOST_CFLAGS) -c $< -o $@
+
+
+# test_virtio_gpu_pci — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_virtio-gpu-pci = $(FB_STATE_HOST_CFLAGS)
+LINK_GROUP_virtio-gpu-pci = $(TEST_BLD)/virtio_gpu_pci_production.o $(TEST_BLD)/fb_state.o $(TEST_BLD)/fb_resolution_runtime.o
+
+
+test-virtio-gpu-pci: $(TEST_BLD)/test_virtio_gpu_pci.elf
+	$<
+
 # test_wm_control — generated via link: metadata (see mk/generated/test-link-rules.mk)
 WM_CTL_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TEST_MOCK) \
     -include $(TEST_MOCK)/wm_control_runtime.h $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)

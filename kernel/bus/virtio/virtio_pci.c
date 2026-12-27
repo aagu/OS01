@@ -379,3 +379,22 @@ uint16_t virtio_pci_modern_dev_read16(struct virtio_pci_modern *vp, uint32_t off
     }
     return vp_mmio_read16(vp->device.base, offset);
 }
+
+uint32_t virtio_pci_modern_dev_read32(struct virtio_pci_modern *vp, uint32_t offset)
+{
+    if (!vp || !vp->device.base || offset > vp->device.length ||
+        vp->device.length - offset < 4U) {
+        return 0U;
+    }
+    return vp_mmio_read32(vp->device.base, offset);
+}
+
+void virtio_pci_modern_dev_write32(struct virtio_pci_modern *vp, uint32_t offset,
+                                   uint32_t val)
+{
+    if (!vp || !vp->device.base || offset > vp->device.length ||
+        vp->device.length - offset < 4U) {
+        return;
+    }
+    vp_mmio_write32(vp->device.base, offset, val);
+}
