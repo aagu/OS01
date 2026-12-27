@@ -2,13 +2,13 @@
 
 ## 1. 范围与目标
 `GUI-6A` 为 OS01 原生 GUI 栈补齐 Material Design 3 视觉基础设施，覆盖：
-1. `libgfx` 共享 Design Tokens 与 8 套预生成色板（`libgfx/include/gfx_tokens.h`、`libgfx/src/gfx_tokens.c`）。
+1. `libgfx` 共享 Design Tokens 与 8 套预生成色板（`libgfx/gfx_tokens.h`、`libgfx/gfx_tokens.c`）。
 2. `libgfx` 纯整数渲染原语（抗锯齿圆角、圆角边框、胶囊/圆形、无 scratch buffer 圆角裁剪、Alpha Mask 图标着色、缓存式九宫格阴影、分级 CJK UI 字体回退）。
 3. `libgui` 13 个 Material 3 核心组件与 State Layer 交互规范。
 4. 构建期图标/字体转换脚本（生成扁平数组 `.h` 并提交入库，CI 零第三方 Python 图像库依赖）。
 5. 独立验收程序 `user/gui_gallery`（`/bin/gui_gallery`，同步注册到 `config/rootfs.mk` 与 `mk/components/image.mk`）。
 
-## 2. Design Tokens 规范（`libgfx/include/gfx_tokens.h`）
+## 2. Design Tokens 规范（`libgfx/gfx_tokens.h`）
 
 ### 2.1 色彩与像素格式约定
 - **像素格式**：**非预乘（Straight Alpha）`0xAARRGGBB`**，与现有 `gfx_draw_glyph_alpha`、`gfx_sprite_blit_argb` 保持完全一致。
@@ -19,8 +19,8 @@
   ```
   所有帧缓冲写入按 `uint32_t` 4 字节对齐访问。
 - **头文件与 PIE 约束**：
-  - `libgfx/include/gfx_tokens.h` 引入 `<stdint.h>` 与 `<limits.h>`，声明 `extern const gfx_color_scheme_t g_m3_palettes[GFX_SEED_COUNT][2];`。
-  - 唯一定义位于 `libgfx/src/gfx_tokens.c`，严禁在头文件中 `static const` 复制定义。
+  - `libgfx/gfx_tokens.h` 引入 `<stdint.h>` 与 `<limits.h>`，声明 `extern const gfx_color_scheme_t g_m3_palettes[GFX_SEED_COUNT][2];`。
+  - 唯一定义位于 `libgfx/gfx_tokens.c`，严禁在头文件中 `static const` 复制定义。
 
 ### 2.2 完整 8 套预生成色板（`0xFFRRGGBB`，与 Shell 03 逐字节一致）
 `gfx_seed_t`: `GFX_SEED_SAGE = 0`, `GFX_SEED_SLATE = 1`, `GFX_SEED_ORCHID = 2`, `GFX_SEED_CLAY = 3`；`dark ∈ {0, 1}`。
@@ -102,7 +102,7 @@
 - **清单**：`terminal`, `monitor`, `files`, `packages`, `settings`, `apps`, `overview`, `split`, `wifi`, `ssh`, `usb`, `sun`, `moon`, `brightness`, `volume`, `search`, `close`, `minimize`, `maximize`, `restore`, `power`, `editor`（`editor` 预留给 GUI-7）。
 - **资源格式与 PIE 零重定位**：
   - `16×16` 与 `24×24` 两档 8-bit Alpha Mask，共 `22 × (256 + 576) = 18,304 B`（`~17.9 KiB`）。
-  - 生成文件 `libgfx/src/generated/gfx_icons_data.h` **仅包含扁平 `const uint8_t g_gfx_icon_pixels[]` 与 `uint32_t` 偏移表**（零指针数组），且仅在 `libgfx/src/gfx_icon.c` 中 `#include`，避免 `.rodata` 重复与 `aarch64` PIE 重定位。
+  - 生成文件 `libgfx/generated/gfx_icons_data.h` **仅包含扁平 `const uint8_t g_gfx_icon_pixels[]` 与 `uint32_t` 偏移表**（零指针数组），且仅在 `libgfx/gfx_icon.c` 中 `#include`，避免 `.rodata` 重复与 `aarch64` PIE 重定位。
   - 生成产物随仓库提交，日常/CI 构建零外部 Python 图像库依赖；`tools/gen_gui_icons.py` 仅在修改 SVG 源文件时手动执行。
 - **运行时着色**：`gfx_draw_icon(surface, x, y, icon_id, size_px, argb_tint)`。
 
@@ -113,7 +113,7 @@
     - 升序 `uint16_t` 码点表：`500 × 2 B = 1,000 B`（二分查找 `O(log N)`）
     - 度量与索引表：`500 × 4 B = 2,000 B`
     - **总计 `67,000 B`（`~65.4 KiB`）**，远低于 `128 KiB` 上限。
-  - 扁平数组 + 整数偏移（零指针数组，PIE 洁净），`libgfx/src/generated/gfx_cjk_font_data.h` 提交入库且仅在 `libgfx/src/gfx_cjk_font.c` 中 `#include`。
+  - 扁平数组 + 整数偏移（零指针数组，PIE 洁净），`libgfx/generated/gfx_cjk_font_data.h` 提交入库且仅在 `libgfx/gfx_cjk_font.c` 中 `#include`。
 - **HiDPI 与回退策略**：
   - ASCII/数字由拉丁字库覆盖全部 5 档字号；`Display 42sp` 与 `Headline 20sp` 限定 ASCII/数字。
   - CJK 在 `150%` / `200%` 下对 `16×16` 4-bit 基础字形做纯整数缩放（`200%` 整数 2×，`150%` 纯整数 `3:2` 重采样）；未命中码点回退 Tofu（`□`）。
