@@ -562,3 +562,23 @@ test-gui-lifecycle: $(TEST_BLD)/test_gui_lifecycle.elf
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
+
+# GUI-6A Phase 1: Material Design 3 shared design tokens & 8 palettes
+$(GUI_HOST_DIR)/gfx_tokens.o: $(TESTS_DIR)/libgfx/gfx_tokens.c $(TESTS_DIR)/libgfx/gfx_tokens.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -MMD -MP -c $< -o $@
+
+$(GUI_HOST_DIR)/test_gui_theme_tokens.o: $(TEST_CASES)/test_gui_theme_tokens.c $(TESTS_DIR)/libgfx/gfx_tokens.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/libgfx -MMD -MP -c $< -o $@
+
+$(TEST_BLD)/test_gui_theme_tokens.elf: $(GUI_HOST_DIR)/test_gui_theme_tokens.o $(GUI_HOST_DIR)/gfx_tokens.o
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -o $@ $^ -lm
+
+.PHONY: test-gui-theme-tokens
+test-gui-theme-tokens: $(TEST_BLD)/test_gui_theme_tokens.elf
+	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \
+	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
+	    --timeout $(HOST_TEST_TIMEOUT) \
+	    $<

@@ -9200,6 +9200,28 @@
       "requires": []
     },
     {
+      "id": "test_gui_theme_tokens",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.m3.theme_tokens"
+      ],
+      "subcases": [
+        "palettes_complete_and_shell03_exact",
+        "palettes_wcag_contrast_thresholds",
+        "hidpi_integer_math_and_tokens"
+      ],
+      "source": "hosttests/cases/test_gui_theme_tokens.c",
+      "subject": "hosttests/cases/test_gui_theme_tokens.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gui_widget_suite",
       "layer": "host",
       "subsystem": "gui",
