@@ -5,6 +5,12 @@
 
 ## 2026-12-27
 
+- feat(wm,devfs): **`OSREF-2` ③ 工作台虚拟控制节点全量闭环**（[spec](superpowers/specs/2026-12-27-osref-2-wm-control-design.md) / [plan](superpowers/plans/2026-12-27-osref-2-wm-control-plan.md) / [报告](superpowers/reports/2026-12-27-osref-2-wm-control.md)）：
+  - 新增 `kernel/include/uapi/wm_control.h`（3872 字节固定宽度 `wm_ctl_msg_t`、`WM_CTL_CLEAR` 与 `GFX_WM_*` ioctl）、`kernel/driver/wm_control.c`（8 槽 FIFO 有界事务队列、5s 超时、取消、TAKE 用户复制竞态保护及 `EDEADLK`），在 `gfx_init()` 发布 `/dev/wm/resize` 与 `/dev/wm/clipboard` 并绑定合成器所有权与 kqueue `poll_file`。
+  - 扩展 `devfs` `open_flags`、零长度 I/O 分派及 `sys_fs` 对 `O_CLOEXEC`/多段 `writev`/`lseek`/`F_SETFL` 的边界校验；`user/wm` 实现焦点本机窗口缩放校验与共享剪贴板分派；`libgfx` 新增 `gfx_get_fd()`；新增 `/bin/wmclip` 流式剪贴板工具并随 `desktop` 包发布。
+  - 修复 `mk/project.mk` 多词 `IMAGE_VARIANT` 拼接（`testd-lockdep`）及 `mk/targets/aarch64.mk` `IMAGE_SUBDIR` 优先级。
+  - 验收：`x86_64-clang` `test-host` 221/221 PASS；双架构 `KERNEL_LOCKDEP=0/1` × `SMP=1/2` × (`wm`, `terminal-wm`) QEMU E2E 矩阵全部 PASS（含新增 `wm_control_lifecycle`、`/dev/wm/resize`、`term_wm_control_stream` 与 `term_wm_control_editor`）；`OSREF-2` 闭环，从路线图移除。
+
 - test(ssh): **AArch64 SSH 登录 QEMU 验收闭环**（[报告](superpowers/reports/2026-12-27-aarch64-ssh-login.md)）：
   - 新增 `make PROFILE=aarch64-clang test-aarch64-ssh` 独立入口、`qemutests/aarch64_ssh_e2e.py` 与 `qemutests/test_aarch64_ssh.py`（9 项宿主单测）；离线校验 `IMAGE_SET=ssh` 镜像含 `/bin/dropbear` 且无内嵌凭据，私有 scratch 仅注入临时 ed25519 公钥，经 QEMU hostfwd `127.0.0.1:2222 -> :22` 完成 root 公钥登录；验证远程 shell、`uname -a`（aarch64）、`/proc/1/status`（`Name: init`/`Pid: 1`）、运行时 `/etc/dropbear/dropbear_ed25519_host_key` 生成与 `/etc/inittab` Dropbear 启动项；源镜像 SHA-256 前后一致。
   - 场景 `net.ssh.aarch64_login`、`test_framework.aarch64_ssh.unit` 登记并 re-gen catalog（599 条目 / 588 场景）；同步 `docs/roadmap.md`（P2 计数 4→3、移除 aarch64 网络栈后续/SSH 行与章节）、`docs/net/network.md`、`docs/testing/suites.md`、`docs/testing/testing-policy.md`。

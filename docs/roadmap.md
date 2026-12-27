@@ -17,9 +17,9 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 6 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 8 | `GUI-6A`–`GUI-6H`（M1–M4）；GUI-6A Spec/Plan 已批准，5 Phase 待实施；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
-| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 4 | 4 项架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议，剩余 ③ 虚拟控制接口**；`OSREF-0` / `OSREF-3` 已闭环；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
+| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)（自 `GUI-6A` Material 3 视觉底座起步）与 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（`OSREF-2` 剩余 ③ 虚拟控制接口）**；其余方向按需承接，原有 P2–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
+推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)（自 `GUI-6A` Material 3 视觉底座起步）；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5` / `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -112,13 +112,12 @@
 
 ## 其他 OS 设计借鉴
 
-围绕 OS01「可验证双架构参考内核 + 垂直整合极简图形工作台」的双主线定位，筛选出 5 项**实现体量可控、正交性强、非重型 Linux 兼容负担**的外部 OS 设计纳入后续路线图（下表仅列仍待实施的 4 项；`OSREF-0` / `OSREF-3` / `OSREF-4` 等已闭环项见 [`changelog.md`](changelog.md)）。**执行原则**：每项均按垂直切片独立完成「设计方案（Spec/Plan）→ 核心实现 → 自动化验收（`hosttests` / `KERNEL_LOCKDEP=1` / 双架构 QEMU E2E）」闭环后再合入 `master`。
+围绕 OS01「可验证双架构参考内核 + 垂直整合极简图形工作台」的双主线定位，筛选出 5 项**实现体量可控、正交性强、非重型 Linux 兼容负担**的外部 OS 设计纳入后续路线图（下表仅列仍待实施的 3 项；`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 等已闭环项见 [`changelog.md`](changelog.md)）。**执行原则**：每项均按垂直切片独立完成「设计方案（Spec/Plan）→ 核心实现 → 自动化验收（`hosttests` / `KERNEL_LOCKDEP=1` / 双架构 QEMU E2E）」闭环后再合入 `master`。
 
-**下一阶段重点**：优先推进 **方向 2（`OSREF-2`：工作台与窗口协议演进）** 剩余 ③；其余方向（`OSREF-1` / `OSREF-5` / `OSREF-6`）作为后续排期按需承接。
+**下一阶段重点**：`OSREF-2` ①②③ 已全部闭环；其余方向（`OSREF-1` / `OSREF-5` / `OSREF-6`）作为后续排期按需承接。
 
 | 编号 | 建议优先级 | 方向与首版垂直切片范围 | 独立验收标准 | 设计来源 |
 |------|-----------|----------------------|--------------|----------|
-| **OSREF-2** | **P1（①/② 已完成；③ 待实施）** | **窗口系统与工作台协议演进（`wm_proto` 轻量 IDL + `layer-shell` 分层 + 虚拟控制接口）**。**剩余** ③：暴露工作台虚拟控制节点（如 `/proc/wm/` 或 `/dev/clipboard`），支持从 `ash`/`dte` 直接脚本化控制缩放与剪贴板。① 声明式 `.ipc` IDL 自动生成 `wm_proto` 编解码与边界校验并统一本地 `AF_UNIX`/远程 TCP（已完成，[spec](superpowers/specs/2026-12-26-osref-2-wm-ipc-idl-design.md)）；② `layer`（`BACKGROUND`/`NORMAL`/`TOP`/`OVERLAY`）与 `exclusive_zone` 属性及独立 `wm_wallpaper` 客户端（已完成，[spec](superpowers/specs/2026-12-25-osref-2-wm-layers-design.md)）。 | 轻量 IDL 生成产物纳入构建与一致性检查；`hosttests` 覆盖协议越界/畸形包与分层布局裁剪；双架构 QEMU WM E2E 验证独立壁纸客户端、焦点层叠、远程 `wm-viewer` 兼容及 shell 控制节点读写全绿。 | Wayland `wlr-layer-shell` · Plan 9 `rio` (`/dev/wsys`) · SerenityOS `LibIPC` |
 | **OSREF-1** | P2（方向 1） | **目录级路径沙箱（`unveil`）与可选能力模式（Capsicum）**。在 `os01_pledge` v1 基础上新增进程级定长路径白名单前缀表（`r/w/x/c` 掩码），在 VFS `namei` 解析入口强制校验并支持单调锁死；评估基于目录 fd 的相对 `openat` 防 `..` 逃逸模式，首批接入 `dropbear`/`ospkg`/`wm` 缩窄权限边界。 | `hosttests` 与双架构 `systest` 覆盖白名单收紧、符号链接/`..` 逃逸拦截、子进程继承与越权 `-EACCES`/`-ENOENT` 行为；接入首个守护进程并过双架构 QEMU E2E。 | OpenBSD [unveil(2)](https://man.openbsd.org/unveil.2) · FreeBSD Capsicum |
 | **OSREF-5** | P2（方向 5） | **零锁 Per-CPU 二进制事件追踪与显式内核契约**。① 新增 Per-CPU 固定大小无锁二进制事件环（`timestamp`/`cpu`/`event_id`/`arg0`/`arg1`），在调度切换、IRQ、IPI TLB shootdown、`futex` 与 WM 帧提交处埋点，经 `/proc/trace` 导出为 Chrome Trace JSON 以直接拖入 Perfetto UI 分析；② 配合 `KERNEL_LOCKDEP=1` 补齐 `preempt_count`/`irq_depth` 与 `ASSERT_CAN_SLEEP()` 显式运行时契约。 | `hosttests` 覆盖环形覆盖、多核并发写入与导出格式校验；中断/关抢占上下文误睡眠触发 `ASSERT_CAN_SLEEP()` 负向用例通过；双架构 QEMU 实采 `/proc/trace` 可被脚本无损转换为 Perfetto JSON。 | Linux `ftrace` ring buffer · `might_sleep()` · seL4 显式契约 |
 | **OSREF-6** | P2（方向 6） | **UEFI A/B 双槽原子更新与启动失败自动回滚**。在 `boot/uefi` 与 ESP 分区引入轻量 `bootstate`（`active_slot`/`pending_slot`/`boot_tries`），`ospkg` 更新内核或系统基础包时写入非活动槽位并置尝试计数；用户态 `init` 启动至健康点后写入 `boot_ok` 提交，若早期崩溃则下次上电自动回滚旧槽位，提升 RPi5 与 x86_64 实机迭代效率。 | `hosttests` 覆盖状态机切换、尝试计数耗尽回滚与坏配置容错；双架构 QEMU 模拟坏内核槽位自动回滚到可用槽位 E2E 通过，并在物理机验证远程更新与回滚闭环。 | Android A/B Boot Slots · OSTree |
