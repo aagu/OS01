@@ -7,6 +7,7 @@
 #include <wm/wm.h>
 #include "terminal_core.h"
 #include "terminal_types.h"
+#include "terminal_wm_theme.h"
 
 #define TERM_WM_SCROLLBAR_W          6u
 #define TERM_WM_SCROLLBAR_MIN_THUMB  16u
@@ -24,7 +25,14 @@ typedef struct {
     uint32_t      height;
     uint32_t      fg;
     uint32_t      bg;
+    uint32_t      cursor_fg;
     uint32_t      cursor_unfocused_fg;
+    uint32_t      selection_fg;
+    uint32_t      selection_bg;
+    uint32_t      sb_track;
+    uint32_t      sb_thumb;
+    uint32_t      sb_thumb_active;
+    bool          use_explicit_selection;
     bool          focused;
     bool          last_focused;
     int           last_cursor_col;
@@ -63,6 +71,7 @@ bool term_wm_render_resize(term_wm_render_t *r, uint32_t width, uint32_t height)
 /* Usable text width in pixels after reserving TERM_WM_SCROLLBAR_W when wide enough. */
 uint32_t term_wm_render_text_width(uint32_t surface_w, uint32_t font_w);
 
+void term_wm_render_set_theme(term_wm_render_t *r, const term_wm_theme_t *theme);
 void term_wm_render_set_focused(term_wm_render_t *r, bool focused);
 void term_wm_render_set_sb_dragging(term_wm_render_t *r, bool dragging);
 int  term_wm_render_scrollbar_offset_for_y(const term_wm_render_t *r, int y);

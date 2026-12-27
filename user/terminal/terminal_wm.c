@@ -3,6 +3,7 @@
 #include "terminal_fonts.h"
 #include "terminal_key.h"
 #include "terminal_wm_render.h"
+#include "terminal_wm_theme.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -194,6 +195,8 @@ typedef struct {
     uint32_t          phys_w;
     uint32_t          phys_h;
     uint32_t          wm_scale_pct;
+    term_wm_theme_t   theme;
+    uint32_t          instance;
     int32_t           local_zoom_steps;
     bool              focused;
     bool              close_requested;
@@ -363,6 +366,9 @@ static void write_app_probe(term_wm_app_t *app)
                      "alt_active=%d\n"
                      "view_offset=%d\n"
                      "scrollback_lines=%d\n"
+                     "seed=%s\n"
+                     "dark=%d\n"
+                     "instance=%u\n"
                      "key_events=%llu\n"
                      "resize_count=%llu\n"
                      "frames=%llu\n"
@@ -384,6 +390,9 @@ static void write_app_probe(term_wm_app_t *app)
                      app->core.alt_active ? 1 : 0,
                      app->core.view_offset,
                      app->core.sb_count,
+                     term_wm_theme_seed_name(app->theme.seed),
+                     app->theme.dark ? 1 : 0,
+                     (unsigned)app->instance,
                      (unsigned long long)app->key_events,
                      (unsigned long long)app->resize_count,
                      (unsigned long long)app->frames,
@@ -671,7 +680,7 @@ static void reconfigure_window(term_wm_app_t *app,
     if (new_rows < 1) new_rows = 1;
 
     if (dims_changed) {
-        uint32_t *new_shadow = term_wm_render_alloc_shadow(new_phys_w, new_phys_h, TERM_WM_BG);
+        uint32_t *new_shadow = term_wm_render_alloc_shadow(new_phys_w, new_phys_h, app->render.bg);
         if (!new_shadow) return;
 
         if (wm_surface_resize(app->surface, new_phys_w, new_phys_h) != 0) {
@@ -1016,7 +1025,14 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
         ? cfg->socket_path : getenv("WM_SOCKET");
     if (!sock_path || !sock_path[0]) sock_path = DEFAULT_WM_SOCKET;
 
-    const char *title = (cfg && cfg->title && cfg->title[0]) ? cfg->title : "Terminal";
+    char title_buf[96];
+    uint32_t instance = cfg ? cfg->instance : 0u;
+    term_wm_format_title(cfg ? cfg->title : NULL, instance, title_buf, sizeof(title_buf));
+    const char *title = title_buf;
+    app->instance = instance;
+    gfx_seed_t seed = cfg ? cfg->seed : GFX_SEED_SAGE;
+    int dark = (cfg && cfg->dark == 0) ? 0 : 1;
+    term_wm_theme_resolve(seed, dark, &app->theme);
 
     g_wm_stop = 0;
     signal(SIGPIPE, SIG_IGN);
@@ -1080,9 +1096,10 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
     term_core_set_scale_cb(&app->core, on_term_osc_scale, app);
 
     if (!term_wm_render_init(&app->render, app->font, &app->core, app->phys_w, app->phys_h,
-                             TERM_WM_FG, TERM_WM_BG, TERM_WM_CURSOR_UNFOCUSED)) {
+                             app->theme.fg, app->theme.bg, app->theme.cursor_unfocused_fg)) {
         goto cleanup;
     }
+    term_wm_render_set_theme(&app->render, &app->theme);
     app->focused = true;
     term_wm_render_set_focused(&app->render, true);
 
