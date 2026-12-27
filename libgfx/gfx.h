@@ -233,6 +233,10 @@ int gfx_bind_input(gfx_handle_t *h, int keyboard_fd, int mouse_fd,
  * Returns 0 on success, -1 on failure. */
 int gfx_unbind_input(gfx_handle_t *h);
 
+/* Borrow the underlying /dev/gfx0 file descriptor without transferring ownership.
+ * Returns -1 with errno=EINVAL if h is NULL. */
+int gfx_get_fd(const gfx_handle_t *h);
+
 /* ── Archive-function declarations (Task 4) ────────────────────
  *
  * Each primitive routes through one `gfx__*_impl` function in

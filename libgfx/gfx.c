@@ -425,3 +425,12 @@ int gfx_unbind_input(gfx_handle_t *h)
     return ioctl(h->fd, GFX_UNBIND_INPUT, (uint64_t)0);
 }
 
+int gfx_get_fd(const gfx_handle_t *h)
+{
+    if (!h) {
+        errno = EINVAL;
+        return -1;
+    }
+    return h->fd;
+}
+

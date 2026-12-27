@@ -2622,6 +2622,23 @@ HOST_CASE(HOSTTEST_SUITE_ID, prim_test_scroll_null_and_zero_safety, reset_mocks,
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_sprite_argb_alpha_blend, reset_mocks, test_sprite_argb_alpha_blend, NULL);
 
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_sprite_argb_clipped_and_null_safety, reset_mocks, test_sprite_argb_clipped_and_null_safety, NULL);
+static void test_gfx_borrowed_fd(void)
+{
+    TEST_SUITE("libgfx: borrowed fd");
+    errno = 0;
+    assert_eq(-1, gfx_get_fd(NULL));
+    assert_eq(EINVAL, errno);
+
+    gfx_handle_t *h = gfx_open(0, 0, 4, 4);
+    assert_not_null(h);
+    int fd1 = gfx_get_fd(h);
+    int fd2 = gfx_get_fd(h);
+    assert_true(fd1 >= 0);
+    assert_eq(fd1, fd2);
+    gfx_close(h);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_gfx_borrowed_fd, reset_mocks, test_gfx_borrowed_fd, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_glyph_alpha_blend_and_stride, reset_mocks, test_glyph_alpha_blend_and_stride, NULL);
 

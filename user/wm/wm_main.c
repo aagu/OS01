@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -19,6 +20,7 @@
 #include "wm_render.h"
 #include "wm_scene.h"
 #include "wm_server.h"
+#include "wm_control.h"
 
 #define WM_TIMER_FRAME  1u
 #define WM_TIMER_PS2    2u
@@ -27,6 +29,7 @@
 #define WM_UDATA_KBD    ((void *)(uintptr_t)0xFFFF0002u)
 #define WM_UDATA_MOUSE      ((void *)(uintptr_t)0xFFFF0003u)
 #define WM_UDATA_TCP_LISTEN ((void *)(uintptr_t)0xFFFF0004u)
+#define WM_UDATA_CONTROL    ((void *)(uintptr_t)0xFFFF0005u)
 
 #define WM_MAX_CHANGES  (4u + 2u * WM_MAX_CLIENTS)
 #define WM_MAX_EVENTS   (8u + 2u * WM_MAX_CLIENTS)
@@ -391,7 +394,38 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    struct kevent init_ev[6];
+    int gfx_fd = gfx_get_fd(gfx);
+    bool wm_ctl_bound = false;
+    if (gfx_fd < 0) {
+        fprintf(stderr, "wm: gfx_get_fd failed (errno=%d)\n", errno);
+        close(kq);
+        wm_server_shutdown(&srv);
+        gfx_unbind_input(gfx);
+        if (mouse_fd >= 0) {
+            close(mouse_fd);
+        }
+        close(kbd_fd);
+        gfx_release(gfx);
+        gfx_close(gfx);
+        return 1;
+    }
+    (void)fcntl(gfx_fd, F_SETFD, FD_CLOEXEC);
+    if (ioctl(gfx_fd, GFX_WM_BIND, (uint64_t)0) < 0) {
+        fprintf(stderr, "wm: GFX_WM_BIND failed (errno=%d)\n", errno);
+        close(kq);
+        wm_server_shutdown(&srv);
+        gfx_unbind_input(gfx);
+        if (mouse_fd >= 0) {
+            close(mouse_fd);
+        }
+        close(kbd_fd);
+        gfx_release(gfx);
+        gfx_close(gfx);
+        return 1;
+    }
+    wm_ctl_bound = true;
+
+    struct kevent init_ev[7];
     int ninit = 0;
     EV_SET(&init_ev[ninit++], (uintptr_t)srv.listen_fd, EVFILT_READ,
            EV_ADD, 0, 0, WM_UDATA_LISTEN);
@@ -405,10 +439,15 @@ int main(int argc, char **argv)
         EV_SET(&init_ev[ninit++], (uintptr_t)mouse_fd, EVFILT_READ,
                EV_ADD, 0, 0, WM_UDATA_MOUSE);
     }
+    EV_SET(&init_ev[ninit++], (uintptr_t)gfx_fd, EVFILT_READ,
+           EV_ADD, 0, 0, WM_UDATA_CONTROL);
     EV_SET(&init_ev[ninit++], SIGINT,  EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
     EV_SET(&init_ev[ninit++], SIGTERM, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
     if (kevent(kq, init_ev, ninit, NULL, 0, NULL) < 0) {
         fprintf(stderr, "wm: initial kevent registration failed (errno=%d)\n", errno);
+        if (wm_ctl_bound) {
+            (void)ioctl(gfx_fd, GFX_WM_UNBIND, (uint64_t)0);
+        }
         close(kq);
         wm_server_shutdown(&srv);
         gfx_unbind_input(gfx);
@@ -519,6 +558,13 @@ int main(int argc, char **argv)
                 immediate_present = true;
             } else if (ev->udata == WM_UDATA_MOUSE) {
                 drain_mouse(mouse_fd, &srv.scene);
+            } else if (ev->udata == WM_UDATA_CONTROL) {
+                if ((ev->flags & (EV_EOF | EV_ERROR)) != 0u ||
+                    wm_control_drain(&srv, gfx_fd) < 0) {
+                    stop_requested = 1;
+                    break;
+                }
+                immediate_present = true;
             } else {
                 uintptr_t ci_raw = (uintptr_t)ev->udata;
                 if (ci_raw >= WM_MAX_CLIENTS) {
@@ -595,6 +641,9 @@ int main(int argc, char **argv)
         close(tc_fd);
     }
     wm_render_destroy(&rs);
+    if (wm_ctl_bound) {
+        (void)ioctl(gfx_fd, GFX_WM_UNBIND, (uint64_t)0);
+    }
     close(kq);
     wm_server_shutdown(&srv);
     gfx_unbind_input(gfx);
