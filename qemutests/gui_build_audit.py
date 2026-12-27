@@ -244,7 +244,6 @@ GUI_REQUIRED_ARCHIVE_MEMBERS = (
     "gfx_client_policy.o",
     "native_pool.o",
     "font.o",
-    "font_builtin.o",
     "icon_builtin.o",
     "render_prim.o",
     "render.o",

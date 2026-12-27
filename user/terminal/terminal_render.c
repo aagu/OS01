@@ -46,14 +46,12 @@ static void term_render_draw_ttf_cell(gfx_handle_t *gfx, const term_font_t *font
     if (cp <= 0x20u)
         return;
 
-    gfx_font_face_t *face = font->mono;
-    if (font->cjk && (!face || !gfx_font_has_codepoint(face, cp)) &&
-        gfx_font_has_codepoint(font->cjk, cp)) {
-        face = font->cjk;
-    }
     gfx_glyph_view_t gv;
-    if (!face || !gfx_font_get_glyph(face, font->pixel_height, cp, &gv) ||
-        !gv.bitmap || gv.width == 0u || gv.height == 0u) {
+    bool got = font->mono && gfx_font_get_glyph(font->mono, font->pixel_height, cp, &gv);
+    if (!got && font->cjk && font->cjk != font->mono) {
+        got = gfx_font_get_glyph(font->cjk, font->pixel_height, cp, &gv);
+    }
+    if (!got || !gv.bitmap || gv.width == 0u || gv.height == 0u) {
         return;
     }
 
