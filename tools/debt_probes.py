@@ -253,6 +253,16 @@ def _check_image_set_support(
         return "error", msg
 
 
+def _read_manifest_blob(files: list[Path]) -> str:
+    """Read build manifests/catalogs (Makefile, *.mk, *.json) into one search buffer."""
+    chunks: list[str] = []
+    for path in files:
+        if path.name != "Makefile" and path.suffix not in (".mk", ".json"):
+            raise ValueError(f"refusing to scan non-manifest file: {path}")
+        chunks.append(path.read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(chunks)
+
+
 def run_reference_probe(root: Path, spec: dict[str, Any]) -> ProbeResult:
     """Match tracked .c/.S filenames under scope_dir against declared manifests."""
     root = Path(root).resolve()
@@ -287,9 +297,17 @@ def run_reference_probe(root: Path, spec: dict[str, Any]) -> ProbeResult:
             inputs=(),
             detail=f"missing scope directory: {scope_dir}",
         )
-    blob = "\n".join(
-        p.read_text(encoding="utf-8", errors="replace") for p in matched_files
-    )
+    try:
+        blob = _read_manifest_blob(matched_files)
+    except ValueError as exc:
+        return ProbeResult(
+            id=probe_id,
+            kind=kind,
+            args=(),
+            status="error",
+            inputs=(),
+            detail=str(exc),
+        )
     used: list[str] = []
     for src in sorted(scope_path.rglob("*")):
         if not src.is_file() or src.suffix not in (".c", ".S"):
