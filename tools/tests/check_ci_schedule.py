@@ -228,6 +228,24 @@ def _normalize_suite_calls(run_lines: list[str]) -> tuple[set[str], dict[str, bo
                 subshell_suites.append(sid)
             continue
 
+        # 3e. standalone dual-arch job-control E2E: test-job-control-e2e /
+        #     test-aarch64-job-control-e2e (before rule 4, which would
+        #     swallow any test-aarch64 command without a MODE=)
+        m_jc = re.search(r"\btest-(aarch64-)?job-control-e2e\b", cmd)
+        if m_jc:
+            if m_jc.group(1):
+                sid = "aarch64-job-control-e2e"
+            else:
+                m_profile = re.search(r"\bPROFILE=([^\s;]+)", cmd)
+                profile = m_profile.group(1).strip("\"'") if m_profile else "x86_64-clang"
+                sid = ("x86-job-control-e2e" if profile == "x86_64-clang"
+                       else "aarch64-job-control-e2e")
+            suites.add(sid)
+            tolerated[sid] = tolerated.get(sid, False) or is_tolerated
+            if subshell_depth > 0:
+                subshell_suites.append(sid)
+            continue
+
         # 4. test-aarch64 MODE=...
         if "test-aarch64" in cmd:
             m_mode = re.search(r"\bMODE=([^\s;]+)", cmd)

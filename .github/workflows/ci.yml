@@ -645,6 +645,7 @@ jobs:
           make test-syscall-repeat
           make -j"$(nproc)" PROFILE=x86_64-clang test-curl-dns
           make -j"$(nproc)" PROFILE=x86_64-clang test-curl-tls
+          make -j"$(nproc)" test-job-control-e2e
 
       - name: Full incremental build contract (incl. BusyBox A->B->A)
         if: matrix.group == 'core'
@@ -776,6 +777,10 @@ jobs:
       - name: AArch64 wm E2E
         if: matrix.group == 'gui'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64-wm
+
+      - name: AArch64 job control E2E
+        if: matrix.group == 'systest'
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64-job-control-e2e
 
       - name: Upload aarch64 run logs
         if: always()
