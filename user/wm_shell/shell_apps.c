@@ -166,8 +166,19 @@ bool shell_app_exists(shell_app_id_t id)
     return access(a->exec_path, X_OK) == 0;
 }
 
+static const char *seed_to_name(gfx_seed_t seed)
+{
+    switch (seed) {
+    case GFX_SEED_SLATE:  return "slate";
+    case GFX_SEED_ORCHID: return "orchid";
+    case GFX_SEED_CLAY:   return "clay";
+    case GFX_SEED_SAGE:
+    default:              return "sage";
+    }
+}
+
 static int spawn_clean(const char *path, const char *wm_socket, uint32_t scale_pct,
-                       pid_t *out_pid)
+                       bool set_theme, gfx_seed_t seed, int dark, pid_t *out_pid)
 {
     pid_t pid;
     char scale_buf[16];
@@ -207,6 +218,10 @@ static int spawn_clean(const char *path, const char *wm_socket, uint32_t scale_p
         if (scale_pct >= 100u && scale_pct <= 300u) {
             (void)setenv("OS01_SCALE", scale_buf, 1);
         }
+        if (set_theme) {
+            (void)setenv("OS01_THEME_SEED", seed_to_name(seed), 1);
+            (void)setenv("OS01_THEME_DARK", dark ? "1" : "0", 1);
+        }
 
         char *const argv[] = { (char *)path, NULL };
         execv(path, argv);
@@ -227,12 +242,24 @@ int shell_app_launch(shell_app_id_t id, const char *wm_socket, uint32_t scale_pc
         errno = EINVAL;
         return -1;
     }
-    return spawn_clean(a->exec_path, wm_socket, scale_pct, out_pid);
+    return spawn_clean(a->exec_path, wm_socket, scale_pct, false, GFX_SEED_SAGE, 1, out_pid);
+}
+
+int shell_app_launch_themed(shell_app_id_t id, const char *wm_socket,
+                            uint32_t scale_pct, gfx_seed_t seed, int dark,
+                            pid_t *out_pid)
+{
+    const shell_app_desc_t *a = shell_app_get(id);
+    if (!a) {
+        errno = EINVAL;
+        return -1;
+    }
+    return spawn_clean(a->exec_path, wm_socket, scale_pct, true, seed, dark, out_pid);
 }
 
 int shell_app_poweroff(void)
 {
-    return spawn_clean("/bin/poweroff", NULL, 0u, NULL);
+    return spawn_clean("/bin/poweroff", NULL, 0u, false, GFX_SEED_SAGE, 1, NULL);
 }
 
 int shell_apps_reap_children(void)
