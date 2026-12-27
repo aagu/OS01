@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
 | **P2** | aarch64 适配 | 2 | 能力齐平 2（PCIe 二期 / E2E 套件） |
-| **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
+| **P3** | GUI | 3 | 优化验证 2（可选能力、`libgfx` 依赖 `libm` 契约）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库、`libgfx -> libm` 静态链接契约与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 5 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 8 | `GUI-6A`–`GUI-6H`（M1–M4）；GUI-6A Spec/Plan 已批准，5 Phase 待实施；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
@@ -43,6 +43,7 @@
 | 项 | 剩余范围 | 依赖 |
 |----|----------|------|
 | 可选能力（图片解码库） | 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`lseek` 声明归位、`pthread` v1、帧时序、surface/layer 生命周期与归档审计均已闭环） | — |
+| `libgfx` 依赖 `libm` 契约（FONT-1 后续） | 动态库 `libgfx.so` 已声明 `NEEDED: /lib/libm.so`，但 `libgfx.a` 当前通过 `libgfx/gfx_ttf_stb.c` 内的静态数学 helper 保持对 `libm` 零未定义符号；若改为正式依赖 `libm`，需在 `qemutests/gui_build_audit.py` 的 3 处 link probe 及其余 12 个使用 `-lgfx` 但未显式写 `-lm` 的 `user/*/app.mk` 补齐 `-lm`（排在 `-lgfx` 后、`-lc` 前），并按需决定是否向 `libm` 补充 `cos`/`acos`/`pow` 以移除剩余手写 helper | FONT-1 ✅ |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；`aarch64-wm` / `aarch64-terminal-wm` E2E 已闭环；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
 
 > GUI-6（Craton Desktop Environment）专题见 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)。
