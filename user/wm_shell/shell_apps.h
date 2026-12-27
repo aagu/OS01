@@ -2,6 +2,7 @@
 #define OS01_WM_SHELL_APPS_H
 
 #include "gfx_icon.h"
+#include "gfx_tokens.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -57,6 +58,12 @@ bool shell_app_exists(shell_app_id_t id);
  * binary is missing). */
 int shell_app_launch(shell_app_id_t id, const char *wm_socket, uint32_t scale_pct,
                      pid_t *out_pid);
+
+/* Same as shell_app_launch(), additionally propagating M3 theme env vars
+ * (OS01_THEME_SEED / OS01_THEME_DARK) to the child process. */
+int shell_app_launch_themed(shell_app_id_t id, const char *wm_socket,
+                            uint32_t scale_pct, gfx_seed_t seed, int dark,
+                            pid_t *out_pid);
 
 /* Spawns /bin/poweroff cleanly (no privileged fd leakage). */
 int shell_app_poweroff(void);
