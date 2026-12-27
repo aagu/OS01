@@ -34,6 +34,7 @@
 | `test-aarch64-ssh` | 使用 `qemutests/aarch64_ssh_e2e.py`、`IMAGE_SET=ssh` 镜像与 QEMU hostfwd `127.0.0.1:2222 -> :22`，需宿主 `ssh`/`ssh-keygen` |
 | `test-user-canary` | `test-static` 的子集但可单独调用；前置条件（`USER_ARTIFACTS`、busybox、rootfs 清单）不同 |
 | `test-pmm-boot-reservation` | `test-host` 的子步骤；可单独调用以便 PMM-only 调试 |
+| `test-event-trace-export` | 由 `test_event_trace` 宿主用例输出真实 C 快照（`kernel/trace/export.c`），交给 `scripts/trace_to_perfetto.py` 校验并逐字节比对；横跨 C 导出器与 Python 校验器 |
 
 **Focused compatibility checks** 在 alias 窗口期间保留可见于 `make help`，保留其原始的窄行为：
 

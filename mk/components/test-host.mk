@@ -303,7 +303,7 @@ test-runtime-provider:
 # Each target below owns exactly ONE case, so the os01-test catalog can
 # point at a single entry instead of an umbrella bucket.  The umbrella
 # buckets (test-static / test-contract / test-harness) keep their shape.
-.PHONY: test-catalog-check test-doom-build-contract test-display-owner-e2e test-dynlibc-product
+.PHONY: test-catalog-check test-doom-build-contract test-event-trace-export test-display-owner-e2e test-dynlibc-product
 # Validates the generated suite catalog TSV (the table qemutests/suites.py
 # produces) against its own schema and CI tier assignment.
 test-catalog-check:
@@ -312,6 +312,23 @@ test-catalog-check:
 test-doom-build-contract:
 	$(call require_capability,rootfs)
 	@cd $(OS01_ROOT) && PROFILE=$(PROFILE) python3 -m unittest qemutests.test_doom_build_contract -v
+
+# Real C snapshot -> validator.  The event-trace host case dumps one
+# snapshot produced by kernel/trace/export.c (OS01_TRACE_FIXTURE);
+# scripts/trace_to_perfetto.py must accept it and copy it byte for byte,
+# and it has to exercise the maximum values, two CPUs, equal timestamps
+# and a gap (qemutests.test_event_trace --fixture).
+test-event-trace-export:
+	$(call require_capability,x86-qemu)
+	$(MAKE) --no-print-directory test-host-case HOST_TEST_BINARIES=test_event_trace
+	@set -e; \
+	tmp=`mktemp -d`; \
+	trap 'rm -rf "$$tmp"' EXIT INT TERM; \
+	OS01_TRACE_FIXTURE="$$tmp/trace.json" $(HOST_TEST_BUILD_DIR)/test_event_trace.elf --case=test_snapshot_fixture && \
+	python3 scripts/trace_to_perfetto.py "$$tmp/trace.json" "$$tmp/perfetto.json" && \
+	cmp "$$tmp/trace.json" "$$tmp/perfetto.json" && \
+	python3 -m qemutests.test_event_trace --fixture "$$tmp/trace.json" && \
+	echo "  [test-event-trace-export] PASS"
 
 # QEMU display-ownership end-to-end runner (handover, PTY drain and
 # fallback recovery across close / release / fault / SIGKILL).
