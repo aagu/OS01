@@ -709,19 +709,18 @@ static int srv_on_ping(void *user_ctx, const wm_msg_hdr_t *hdr,
     return 0;
 }
 
-static int srv_on_clipboard_set(void *user_ctx, const wm_msg_hdr_t *hdr,
-                                const wm_req_clipboard_set_view_t *req)
+static void srv_replace_clipboard_mime(wm_server_t *srv, const uint8_t *data,
+                                       uint32_t len, uint32_t mime,
+                                       uint32_t source)
 {
-    wm_srv_dispatch_ctx_t *d = (wm_srv_dispatch_ctx_t *)user_ctx;
-    wm_server_t *srv = d->srv;
-    uint32_t client_idx = d->client_idx;
-    (void)hdr;
-
-    if (req->hdr.byte_len > 0u) {
-        memcpy(srv->clipboard_data, req->data, req->hdr.byte_len);
+    if (len > WM_CLIPBOARD_MAX_BYTES) {
+        return;
     }
-    srv->clipboard_len = req->hdr.byte_len;
-    srv->clipboard_mime = req->hdr.mime_type;
+    if (len > 0u && data) {
+        memcpy(srv->clipboard_data, data, len);
+    }
+    srv->clipboard_len = len;
+    srv->clipboard_mime = mime;
     srv->clipboard_gen++;
     if (srv->clipboard_gen == 0u) {
         srv->clipboard_gen = 1u;
@@ -734,7 +733,7 @@ static int srv_on_clipboard_set(void *user_ctx, const wm_msg_hdr_t *hdr,
         .reserved = 0u,
     };
     for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
-        if (i == client_idx) {
+        if (source != UINT32_MAX && i == source) {
             continue;
         }
         wm_client_conn_t *other = &srv->clients[i];
@@ -749,6 +748,94 @@ static int srv_on_clipboard_set(void *user_ctx, const wm_msg_hdr_t *hdr,
             }
         }
     }
+}
+
+void wm_server_replace_clipboard(wm_server_t *srv, const uint8_t *data,
+                                 uint32_t len, uint32_t source)
+{
+    if (!srv) {
+        return;
+    }
+    srv_replace_clipboard_mime(srv, data, len, 0u, source);
+}
+
+int wm_server_control_resize(wm_server_t *srv, uint32_t width, uint32_t height)
+{
+    if (!srv) {
+        return -ENOENT;
+    }
+    wm_window_t *w = wm_scene_get_window(&srv->scene, srv->scene.focused_win);
+    if (!w || !w->in_use || !w->mapped) {
+        return -ENOENT;
+    }
+    if (w->client_idx >= WM_MAX_CLIENTS) {
+        return -EPIPE;
+    }
+    wm_client_conn_t *c = &srv->clients[w->client_idx];
+    if (!c->in_use || c->drop_requested || c->fd < 0) {
+        return -EPIPE;
+    }
+    if (c->is_tcp || w->layer != WM_LAYER_NORMAL ||
+        (w->flags & (WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE)) !=
+            (WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE)) {
+        return -EOPNOTSUPP;
+    }
+    if (srv->scene.interact_mode != WM_INTERACT_NONE ||
+        srv->scene.pointer_grab_win != 0u ||
+        srv->scene.keyboard_grab_win != 0u) {
+        return -EBUSY;
+    }
+
+    uint32_t max_w = 0, max_h = 0;
+    wm_scene_resize_limits(&srv->scene, w, &max_w, &max_h);
+    if (width < (uint32_t)WM_MIN_CONTENT_W || height < (uint32_t)WM_MIN_CONTENT_H ||
+        width > max_w || height > max_h) {
+        return -ERANGE;
+    }
+    uint64_t bytes = (uint64_t)width * (uint64_t)height * 4ULL;
+    if (bytes > (uint64_t)WM_CLIENT_MAX_INLINE_BYTES) {
+        return -ERANGE;
+    }
+
+    uint32_t serial = srv->scene.next_serial + 1u;
+    if (serial == 0u) {
+        serial = 1u;
+    }
+    wm_evt_configure_t cfg = {
+        .serial = serial,
+        .width = width,
+        .height = height,
+        .state_flags = WM_STATE_ACTIVATED,
+        .reserved0 = 0u,
+        .reserved1 = 0u,
+    };
+    uint8_t frame[64];
+    size_t out_len = 0;
+    if (wm_proto_encode_evt_configure(frame, sizeof(frame),
+                                      client_tx_version(c),
+                                      w->surface_id, &cfg, &out_len) != 0) {
+        return -EIO;
+    }
+    if (out_len > WM_CLIENT_TX_CAP || c->tx_len > WM_CLIENT_TX_CAP - out_len) {
+        return -EAGAIN;
+    }
+    memcpy(c->tx_buf + c->tx_len, frame, out_len);
+    c->tx_len += out_len;
+    srv->scene.next_serial = serial;
+    w->pending_cfg_serial = serial;
+    return 0;
+}
+
+static int srv_on_clipboard_set(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                const wm_req_clipboard_set_view_t *req)
+{
+    wm_srv_dispatch_ctx_t *d = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = d->srv;
+    uint32_t client_idx = d->client_idx;
+    (void)hdr;
+
+    srv_replace_clipboard_mime(srv, req->data, req->hdr.byte_len,
+                               req->hdr.mime_type, client_idx);
     return 0;
 }
 

@@ -40,6 +40,10 @@ $(WM_HOST_DIR)/wm_server.o: $(TESTS_DIR)/user/wm/wm_server.c
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_COMP_CFLAGS) -c $< -o $@
 
+$(WM_HOST_DIR)/wm_control.o: $(TESTS_DIR)/user/wm/wm_control.c $(TESTS_DIR)/user/wm/wm_control.h
+	@mkdir -p $(WM_HOST_DIR)
+	$(HOST_CC) $(WM_COMP_CFLAGS) -idirafter $(TESTS_DIR)/kernel/include -c $< -o $@
+
 $(WM_HOST_DIR)/wm_wallpaper.o: $(TESTS_DIR)/user/wm_wallpaper/wm_wallpaper.c $(TESTS_DIR)/user/wm_wallpaper/wm_wallpaper.h
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(WM_COMP_CFLAGS) -c $< -o $@
@@ -57,8 +61,8 @@ $(WM_HOST_DIR)/wm_render_fixture.o: $(TEST_CASES)/wm_render_fixture.c
 	$(HOST_CC) $(WM_RENDER_CFLAGS) -idirafter $(TEST_INC) -c $< -o $@
 
 # test_wm_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
-LINK_CFLAGS_wm-suite = $(WM_COMP_CFLAGS) -DOS01_SOURCE_ROOT=\"$(TESTS_DIR)\" -idirafter $(TEST_INC)
-LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_CFLAGS_wm-suite = $(WM_COMP_CFLAGS) -DOS01_SOURCE_ROOT=\"$(TESTS_DIR)\" -idirafter $(TEST_INC) -idirafter $(TESTS_DIR)/kernel/include
+LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_control.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
 LINK_LDFLAGS_wm-suite = -lrt -lpthread -Wl,--wrap=gfx_sprite_blit
 
 WM_VIEWER_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/tools/wm-viewer

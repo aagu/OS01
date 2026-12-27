@@ -129,6 +129,11 @@ uint32_t wm_server_mapped_window_count(const wm_server_t *srv);
  * peer PID (0 when unknown). Returns false when no such window exists. */
 bool wm_server_mapped_passive_background(const wm_server_t *srv, uint32_t *out_pid);
 
+/* Control-node helpers (OSREF-2 ③). */
+int  wm_server_control_resize(wm_server_t *srv, uint32_t width, uint32_t height);
+void wm_server_replace_clipboard(wm_server_t *srv, const uint8_t *data,
+                                 uint32_t len, uint32_t source);
+
 #ifdef __cplusplus
 }
 #endif

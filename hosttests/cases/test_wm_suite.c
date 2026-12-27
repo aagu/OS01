@@ -5177,6 +5177,204 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_roundtrip_all, NULL, test_wm_idl_roundt
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_decode_bounds, NULL, test_wm_idl_decode_bounds, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_idl_dispatch_gates, NULL, test_wm_idl_dispatch_gates, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_client_idl_dispatch, NULL, test_wm_client_idl_dispatch, NULL);
+#include "wm_control.h"
+
+static void test_control_syntax(void)
+{
+    TEST_SUITE("wm_control resize syntax validation");
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 1024, 768);
+
+    srv->clients[0].in_use = true;
+    srv->clients[0].greeted = true;
+    srv->clients[0].fd = 10;
+    srv->clients[0].chan.negotiated_version = WM_PROTO_VERSION;
+
+    wm_window_t *w = wm_scene_create_window(&srv->scene, 0, 1, 200, 150,
+                                            WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                            "norm");
+    assert_not_null(w);
+    wm_scene_mark_mapped(&srv->scene, w->handle);
+    wm_scene_set_focus(&srv->scene, w->handle);
+
+    const char *good[] = { "96 64", "640 400\n" };
+    for (size_t i = 0; i < 2; i++) {
+        wm_ctl_msg_t m;
+        memset(&m, 0, sizeof(m));
+        m.epoch = 1; m.id = i + 1; m.op = WM_CTL_SET_SIZE;
+        m.len = (uint32_t)strlen(good[i]);
+        memcpy(m.data, good[i], m.len);
+        srv->clients[0].tx_len = 0;
+        wm_control_dispatch(srv, &m);
+        assert_eq(0, m.status);
+        assert_eq(0u, m.len);
+        assert_eq(1u, m.epoch);
+        assert_eq(i + 1, m.id);
+    }
+
+    const char *bad_syntax[] = { "0 1", "+96 64", "096 64", "96  64", "96 64\n\n" };
+    for (size_t i = 0; i < 5; i++) {
+        wm_ctl_msg_t m;
+        memset(&m, 0, sizeof(m));
+        m.epoch = 2; m.id = 10 + i; m.op = WM_CTL_SET_SIZE;
+        m.len = (uint32_t)strlen(bad_syntax[i]);
+        memcpy(m.data, bad_syntax[i], m.len);
+        wm_control_dispatch(srv, &m);
+        assert_eq(-EINVAL, m.status);
+    }
+
+    const char *bad_range[] = { "95 64", "96 63", "4096 4097" };
+    for (size_t i = 0; i < 3; i++) {
+        wm_ctl_msg_t m;
+        memset(&m, 0, sizeof(m));
+        m.epoch = 2; m.id = 20 + i; m.op = WM_CTL_SET_SIZE;
+        m.len = (uint32_t)strlen(bad_range[i]);
+        memcpy(m.data, bad_range[i], m.len);
+        wm_control_dispatch(srv, &m);
+        assert_eq(-ERANGE, m.status);
+    }
+
+    free(srv);
+}
+
+static void test_control_resize(void)
+{
+    TEST_SUITE("wm_control resize dispatch & queue failure");
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 1024, 768);
+
+    /* No focused window -> -ENOENT. */
+    wm_ctl_msg_t m;
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_GET_SIZE;
+    wm_control_dispatch(srv, &m);
+    assert_eq(-ENOENT, m.status);
+
+    srv->clients[0].in_use = true;
+    srv->clients[0].greeted = true;
+    srv->clients[0].fd = 10;
+    srv->clients[0].chan.negotiated_version = WM_PROTO_VERSION;
+    srv->clients[1].in_use = true;
+    srv->clients[1].greeted = true;
+    srv->clients[1].fd = 11;
+    srv->clients[1].chan.negotiated_version = WM_PROTO_VERSION;
+
+    wm_window_t *w0 = wm_scene_create_window(&srv->scene, 0, 1, 200, 150,
+                                             WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                             "w0");
+    wm_window_t *w1 = wm_scene_create_window(&srv->scene, 1, 2, 300, 200,
+                                             WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                             "w1");
+    wm_scene_mark_mapped(&srv->scene, w0->handle);
+    wm_scene_mark_mapped(&srv->scene, w1->handle);
+    wm_scene_set_focus(&srv->scene, w1->handle);
+
+    /* GET_SIZE reads committed content dims. */
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_GET_SIZE;
+    wm_control_dispatch(srv, &m);
+    assert_eq(0, m.status);
+    assert_true(m.len == 8 && memcmp(m.data, "300 200\n", 8) == 0);
+
+    /* SET_SIZE enqueues CONFIGURE only to focused window (client 1). */
+    srv->clients[0].tx_len = 0;
+    srv->clients[1].tx_len = 0;
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_SET_SIZE;
+    memcpy(m.data, "400 250", 7);
+    m.len = 7;
+    wm_control_dispatch(srv, &m);
+    assert_eq(0, m.status);
+    assert_eq(0u, srv->clients[0].tx_len);
+    assert_true(srv->clients[1].tx_len > 0u);
+    uint32_t saved_serial = w1->pending_cfg_serial;
+    assert_true(saved_serial != 0u);
+
+    /* Saturated queue -> -EAGAIN, pending_cfg_serial preserved. */
+    srv->clients[1].tx_len = WM_CLIENT_TX_CAP;
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_SET_SIZE;
+    memcpy(m.data, "410 260", 7);
+    m.len = 7;
+    wm_control_dispatch(srv, &m);
+    assert_eq(-EAGAIN, m.status);
+    assert_eq(saved_serial, w1->pending_cfg_serial);
+
+    /* TCP client -> -EOPNOTSUPP. */
+    srv->clients[1].is_tcp = true;
+    srv->clients[1].tx_len = 0;
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_SET_SIZE;
+    memcpy(m.data, "410 260", 7);
+    m.len = 7;
+    wm_control_dispatch(srv, &m);
+    assert_eq(-EOPNOTSUPP, m.status);
+    srv->clients[1].is_tcp = false;
+
+    /* Grab held -> -EBUSY. */
+    srv->scene.pointer_grab_win = w1->handle;
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_SET_SIZE;
+    memcpy(m.data, "410 260", 7);
+    m.len = 7;
+    wm_control_dispatch(srv, &m);
+    assert_eq(-EBUSY, m.status);
+    srv->scene.pointer_grab_win = 0;
+
+    free(srv);
+}
+
+static void test_control_clipboard(void)
+{
+    TEST_SUITE("wm_control clipboard dispatch & broadcast");
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 800, 600);
+
+    srv->clients[0].in_use = true;
+    srv->clients[0].greeted = true;
+    srv->clients[0].chan.negotiated_version = WM_PROTO_VERSION;
+    srv->clients[0].chan.negotiated_caps = WM_CAP_CLIPBOARD;
+    srv->clients[1].in_use = true;
+    srv->clients[1].greeted = true;
+    srv->clients[1].chan.negotiated_version = WM_PROTO_VERSION;
+    srv->clients[1].chan.negotiated_caps = 0u; /* not negotiated */
+
+    srv->clipboard_gen = UINT32_MAX;
+    wm_ctl_msg_t m;
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_SET_CLIP;
+    memcpy(m.data, "hello", 5);
+    m.len = 5;
+    wm_control_dispatch(srv, &m);
+    assert_eq(0, m.status);
+    assert_eq(1u, srv->clipboard_gen); /* wrapped skipping 0 */
+    assert_eq(5u, srv->clipboard_len);
+    assert_true(srv->clients[0].tx_len > 0u);
+    assert_eq(0u, srv->clients[1].tx_len);
+
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_GET_CLIP;
+    wm_control_dispatch(srv, &m);
+    assert_eq(0, m.status);
+    assert_eq(5u, m.len);
+    assert_true(memcmp(m.data, "hello", 5) == 0);
+
+    memset(&m, 0, sizeof(m));
+    m.op = WM_CTL_CLEAR_CLIP;
+    wm_control_dispatch(srv, &m);
+    assert_eq(0, m.status);
+    assert_eq(0u, srv->clipboard_len);
+    assert_eq(2u, srv->clipboard_gen);
+
+    free(srv);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_control_syntax, NULL, test_control_syntax, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_control_resize, NULL, test_control_resize, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_control_clipboard, NULL, test_control_clipboard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_server_stray_fd_and_unified_errors, NULL, test_wm_server_stray_fd_and_unified_errors, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

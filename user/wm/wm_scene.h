@@ -172,6 +172,9 @@ void wm_scene_set_focus(wm_scene_t *scene, wm_win_handle_t new_win);
 void wm_scene_mark_mapped(wm_scene_t *scene, wm_win_handle_t h);
 void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
                                 uint32_t new_w, uint32_t new_h);
+uint32_t wm_scene_next_serial(wm_scene_t *scene);
+void wm_scene_resize_limits(const wm_scene_t *scene, const wm_window_t *win,
+                            uint32_t *max_w, uint32_t *max_h);
 
 wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
                                 wm_win_handle_t *out_win);

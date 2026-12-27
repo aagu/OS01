@@ -2,13 +2,45 @@
 
 #include <string.h>
 
-static uint32_t next_nonzero_serial(wm_scene_t *scene)
+uint32_t wm_scene_next_serial(wm_scene_t *scene)
 {
     scene->next_serial++;
     if (scene->next_serial == 0u) {
         scene->next_serial = 1u;
     }
     return scene->next_serial;
+}
+
+static uint32_t next_nonzero_serial(wm_scene_t *scene)
+{
+    return wm_scene_next_serial(scene);
+}
+
+void wm_scene_resize_limits(const wm_scene_t *scene, const wm_window_t *win,
+                            uint32_t *max_w, uint32_t *max_h)
+{
+    uint32_t avail_w = (uint32_t)scene->screen_w;
+    int32_t avail_h = scene->screen_h;
+    if (win && win->layer == WM_LAYER_NORMAL) {
+        wm_irect_t wa = wm_scene_work_area(scene);
+        avail_w = (uint32_t)wa.w;
+        avail_h = wa.h;
+    }
+    if (avail_h < 0) {
+        avail_h = 0;
+    }
+    uint32_t mw = avail_w < WM_MAX_SURFACE_DIM ? avail_w : WM_MAX_SURFACE_DIM;
+    uint32_t mh = (uint32_t)avail_h < WM_MAX_SURFACE_DIM
+                      ? (uint32_t)avail_h
+                      : WM_MAX_SURFACE_DIM;
+    if (mw < (uint32_t)WM_MIN_CONTENT_W) {
+        mw = (uint32_t)WM_MIN_CONTENT_W;
+    }
+    if (mh < (uint32_t)WM_MIN_CONTENT_H) {
+        mh = (uint32_t)WM_MIN_CONTENT_H;
+    }
+    if (max_w) *max_w = mw;
+    if (max_h) *max_h = mh;
 }
 
 static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)
@@ -1228,28 +1260,8 @@ void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
     if (scene->interact_mode == WM_INTERACT_RESIZE) {
         wm_window_t *w = wm_scene_get_window(scene, scene->interact_win);
         if (w) {
-            uint32_t avail_w = (uint32_t)scene->screen_w;
-            int32_t avail_h = scene->screen_h;
-            if (w->layer == WM_LAYER_NORMAL) {
-                wm_irect_t wa = wm_scene_work_area(scene);
-                avail_w = (uint32_t)wa.w;
-                avail_h = wa.h;
-            }
-            if (avail_h < 0) {
-                avail_h = 0;
-            }
-            uint32_t max_w = avail_w < WM_MAX_SURFACE_DIM
-                                 ? avail_w
-                                 : WM_MAX_SURFACE_DIM;
-            uint32_t max_h = (uint32_t)avail_h < WM_MAX_SURFACE_DIM
-                                 ? (uint32_t)avail_h
-                                 : WM_MAX_SURFACE_DIM;
-            if (max_w < (uint32_t)WM_MIN_CONTENT_W) {
-                max_w = (uint32_t)WM_MIN_CONTENT_W;
-            }
-            if (max_h < (uint32_t)WM_MIN_CONTENT_H) {
-                max_h = (uint32_t)WM_MIN_CONTENT_H;
-            }
+            uint32_t max_w = 0, max_h = 0;
+            wm_scene_resize_limits(scene, w, &max_w, &max_h);
             int64_t raw_w = (int64_t)scene->orig_content_w + (int64_t)(px - scene->anchor_ptr_x);
             int64_t raw_h = (int64_t)scene->orig_content_h + (int64_t)(py - scene->anchor_ptr_y);
             uint32_t target_w = clamp_u32(raw_w, (uint32_t)WM_MIN_CONTENT_W, max_w);
