@@ -301,6 +301,25 @@ static void ops_emit_close(void *ctx, const wm_window_t *win)
     }
 }
 
+static void ops_emit_dismiss(void *ctx, const wm_window_t *win, uint32_t reason)
+{
+    wm_server_t *srv = (wm_server_t *)ctx;
+    if (!srv || !win || win->client_idx >= WM_MAX_CLIENTS) {
+        return;
+    }
+    wm_evt_dismiss_t ev = {
+        .reason = reason,
+        .reserved = 0u,
+    };
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_evt_dismiss_t)];
+    size_t out_len = 0;
+    if (wm_proto_encode_evt_dismiss(frame, sizeof(frame),
+                                    client_tx_version(&srv->clients[win->client_idx]),
+                                    win->surface_id, &ev, &out_len) == 0) {
+        queue_raw_frame(srv, win->client_idx, frame, out_len);
+    }
+}
+
 static void ops_on_window_destroy(void *ctx, wm_window_t *win)
 {
     wm_server_t *srv = (wm_server_t *)ctx;
@@ -328,6 +347,7 @@ void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h)
         .emit_grab_state = ops_emit_grab_state,
         .emit_close = ops_emit_close,
         .on_window_destroy = ops_on_window_destroy,
+        .emit_dismiss = ops_emit_dismiss,
     };
     wm_scene_init(&srv->scene, screen_w, screen_h, &ops, srv);
 }
@@ -1468,6 +1488,28 @@ static int srv_on_request_grab(void *user_ctx, const wm_msg_hdr_t *hdr,
     return 0;
 }
 
+static int srv_on_set_input_rect(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                 const wm_req_set_input_rect_t *req)
+{
+    wm_srv_dispatch_ctx_t *dctx = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = dctx->srv;
+    uint32_t client_idx = dctx->client_idx;
+
+    wm_window_t *win = wm_scene_find_by_client_surface(&srv->scene, client_idx, hdr->object_id);
+    if (!win) {
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                   WM_REQ_SET_INPUT_RECT, hdr->object_id);
+        return 0;
+    }
+    bool custom = ((req->flags & WM_INPUT_RECT_CUSTOM) != 0u);
+    if (wm_scene_set_input_rect(&srv->scene, win->handle, custom,
+                                req->x, req->y, req->w, req->h) != 0) {
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_SET_INPUT_RECT, req->flags);
+    }
+    return 0;
+}
+
 static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_hello                = srv_on_hello,
     .on_create_surface       = srv_on_create_surface,
@@ -1486,6 +1528,7 @@ static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_put_pixels           = srv_on_put_pixels,
     .on_create_layer_surface = srv_on_create_layer_surface,
     .on_create_layer_surface_v2 = srv_on_create_layer_surface_v2,
+    .on_set_input_rect          = srv_on_set_input_rect,
 };
 
 /* -------------------------------------------------------------------------

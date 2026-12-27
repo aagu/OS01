@@ -112,6 +112,9 @@ typedef struct wm_window {
     uint32_t         keyboard_interactivity;
     bool             passive;
     bool             fixed_size;
+    bool             auto_dismiss;
+    bool             has_input_rect;
+    wm_rect_t        input_rect;
     wm_win_mode_t    mode;
     wm_win_mode_t    pre_fullscreen_mode;
     bool             minimized;
@@ -142,6 +145,8 @@ typedef struct wm_scene_ops {
     void (*emit_close)(void *ctx, const wm_window_t *win);
     void (*on_window_destroy)(void *ctx, wm_window_t *win);
     void (*on_shell_hotkey)(void *ctx, wm_shell_hotkey_t hk);
+    void (*emit_dismiss)(void *ctx, const wm_window_t *win, uint32_t reason);
+    void (*on_shell_windows_changed)(void *ctx);
 } wm_scene_ops_t;
 
 typedef struct wm_scene {
@@ -189,6 +194,7 @@ typedef struct wm_scene {
     int32_t            ptr_x;
     int32_t            ptr_y;
     uint8_t            ptr_buttons;
+    uint8_t            suppressed_buttons;
     uint8_t            suppressed_keys[32]; /* 256-bit bitmap indexed by wm_key_slot */
     wm_irect_t         damage[WM_SCENE_DAMAGE_CAP];
     size_t             damage_count;
@@ -242,6 +248,9 @@ wm_window_t *wm_scene_create_layer_window_v2(wm_scene_t *scene, uint32_t client_
 void wm_scene_destroy_window(wm_scene_t *scene, wm_win_handle_t h);
 
 void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title);
+int wm_scene_set_input_rect(wm_scene_t *scene, wm_win_handle_t h,
+                            bool custom, uint32_t x, uint32_t y,
+                            uint32_t w, uint32_t h_px);
 void wm_scene_damage_screen(wm_scene_t *scene, wm_irect_t rect);
 void wm_scene_damage_content(wm_scene_t *scene, wm_win_handle_t h, wm_irect_t local_rect);
 void wm_scene_clear_damage(wm_scene_t *scene);

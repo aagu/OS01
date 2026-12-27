@@ -309,6 +309,13 @@ static void scene_clamp_normal(wm_scene_t *scene, wm_window_t *w)
 }
 
 static void sync_hover(wm_scene_t *scene, int32_t px, int32_t py, uint8_t buttons);
+
+static void notify_shell_windows_changed(wm_scene_t *scene)
+{
+    if (scene && scene->ops.on_shell_windows_changed) {
+        scene->ops.on_shell_windows_changed(scene->ops_ctx);
+    }
+}
 static void apply_window_mode_layout(wm_scene_t *scene, wm_window_t *w, bool force_configure);
 
 static void scene_update_work_area(wm_scene_t *scene)
@@ -915,15 +922,20 @@ wm_window_t *wm_scene_create_layer_window_v2(wm_scene_t *scene, uint32_t client_
         return NULL;
     }
     bool passive = (req->layer == WM_LAYER_BACKGROUND);
-    return alloc_window_slot(scene, client_idx, req->surface_id,
-                             req->width, req->height,
-                             req->flags, req->layer,
-                             req->exclusive_zone, passive,
-                             req->title,
-                             req->anchor, req->margin_top, req->margin_left,
-                             req->margin_bottom, req->margin_right,
-                             req->zone_edge, req->keyboard_interactivity,
-                             true);
+    wm_window_t *win = alloc_window_slot(scene, client_idx, req->surface_id,
+                                         req->width, req->height,
+                                         req->flags, req->layer,
+                                         req->exclusive_zone, passive,
+                                         req->title,
+                                         req->anchor, req->margin_top, req->margin_left,
+                                         req->margin_bottom, req->margin_right,
+                                         req->zone_edge, req->keyboard_interactivity,
+                                         true);
+    if (win) {
+        win->auto_dismiss = (req->layer == WM_LAYER_OVERLAY) &&
+                            ((req->flags & WM_SURFACE_FLAG_AUTO_DISMISS) != 0u);
+    }
+    return win;
 }
 
 static wm_win_handle_t top_mapped_window(const wm_scene_t *scene)
@@ -1029,6 +1041,7 @@ void wm_scene_destroy_window(wm_scene_t *scene, wm_win_handle_t h)
     } else if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
         sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
     }
+    notify_shell_windows_changed(scene);
 }
 
 void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title)
@@ -1049,6 +1062,47 @@ void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title)
     if (w->mapped && (w->flags & WM_SURFACE_FLAG_DECORATED) != 0u) {
         wm_scene_damage_screen(scene, wm_window_titlebar_rect(w));
     }
+    if (w->mapped && w->layer == WM_LAYER_NORMAL) {
+        notify_shell_windows_changed(scene);
+    }
+}
+
+int wm_scene_set_input_rect(wm_scene_t *scene, wm_win_handle_t h,
+                            bool custom, uint32_t x, uint32_t y,
+                            uint32_t w, uint32_t h_px)
+{
+    wm_window_t *win = wm_scene_get_window(scene, h);
+    if (!win) {
+        return -1;
+    }
+    if (win->layer == WM_LAYER_BACKGROUND) {
+        return -1;
+    }
+    if (win->layer == WM_LAYER_NORMAL && (win->flags & WM_SURFACE_FLAG_DECORATED) != 0u) {
+        return -1;
+    }
+    if (!custom) {
+        if (x != 0u || y != 0u || w != 0u || h_px != 0u) {
+            return -1;
+        }
+        win->has_input_rect = false;
+        memset(&win->input_rect, 0, sizeof(win->input_rect));
+    } else {
+        if ((uint64_t)x + (uint64_t)w > (uint64_t)win->content_w ||
+            (uint64_t)y + (uint64_t)h_px > (uint64_t)win->content_h) {
+            return -1;
+        }
+        win->has_input_rect = true;
+        win->input_rect.x = x;
+        win->input_rect.y = y;
+        win->input_rect.w = w;
+        win->input_rect.h = h_px;
+    }
+    if (win->mapped && scene->pointer_grab_win == 0 &&
+        scene->interact_mode == WM_INTERACT_NONE) {
+        sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
+    }
+    return 0;
 }
 
 void wm_scene_damage_screen(wm_scene_t *scene, wm_irect_t rect)
@@ -1124,6 +1178,9 @@ void wm_scene_raise(wm_scene_t *scene, wm_win_handle_t h)
         if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
             sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
         }
+        if (w->layer == WM_LAYER_NORMAL) {
+            notify_shell_windows_changed(scene);
+        }
     }
 }
 
@@ -1177,6 +1234,7 @@ void wm_scene_set_focus(wm_scene_t *scene, wm_win_handle_t new_win)
             wm_scene_relayout(scene);
         }
     }
+    notify_shell_windows_changed(scene);
 }
 
 void wm_scene_mark_mapped(wm_scene_t *scene, wm_win_handle_t h)
@@ -1223,6 +1281,9 @@ void wm_scene_mark_mapped(wm_scene_t *scene, wm_win_handle_t h)
     } else if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
         sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
     }
+    if (w->layer == WM_LAYER_NORMAL) {
+        notify_shell_windows_changed(scene);
+    }
 }
 
 void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
@@ -1238,10 +1299,30 @@ void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
     }
     w->content_w = new_w;
     w->content_h = new_h;
+    if (w->has_input_rect) {
+        if (w->input_rect.x >= new_w || w->input_rect.y >= new_h) {
+            w->input_rect.x = 0u;
+            w->input_rect.y = 0u;
+            w->input_rect.w = 0u;
+            w->input_rect.h = 0u;
+        } else {
+            uint32_t max_w = new_w - w->input_rect.x;
+            uint32_t max_h = new_h - w->input_rect.y;
+            if (w->input_rect.w > max_w) {
+                w->input_rect.w = max_w;
+            }
+            if (w->input_rect.h > max_h) {
+                w->input_rect.h = max_h;
+            }
+        }
+    }
     if (w->mapped) {
         wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
         if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
             sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
+        }
+        if (w->layer == WM_LAYER_NORMAL) {
+            notify_shell_windows_changed(scene);
         }
     }
 }
@@ -1575,6 +1656,7 @@ void wm_scene_relayout(wm_scene_t *scene)
     if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
         sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
     }
+    notify_shell_windows_changed(scene);
 }
 
 void wm_scene_set_scale(wm_scene_t *scene, uint32_t scale_pct)
@@ -1664,6 +1746,7 @@ int wm_scene_set_window_mode(wm_scene_t *scene, wm_win_handle_t h, wm_win_mode_t
     if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
         sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
     }
+    notify_shell_windows_changed(scene);
     return 0;
 }
 
@@ -1724,6 +1807,7 @@ int wm_scene_restore_window(wm_scene_t *scene, wm_win_handle_t h)
     } else if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
         sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
     }
+    notify_shell_windows_changed(scene);
     return 0;
 }
 
@@ -1773,6 +1857,7 @@ int wm_scene_set_minimized(wm_scene_t *scene, wm_win_handle_t h, bool minimized)
     } else if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
         sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
     }
+    notify_shell_windows_changed(scene);
     return 0;
 }
 
@@ -1865,6 +1950,29 @@ wm_win_handle_t wm_scene_cycle_focus(wm_scene_t *scene, bool reverse)
     return target;
 }
 
+static wm_irect_t wm_scene_window_input_rect(const wm_scene_t *scene, const wm_window_t *w)
+{
+    wm_irect_t vf = wm_scene_visible_frame(scene, w);
+    if (!w || !w->has_input_rect) {
+        return vf;
+    }
+    if (w->input_rect.w == 0u || w->input_rect.h == 0u) {
+        return (wm_irect_t){0, 0, 0, 0};
+    }
+    wm_irect_t cr = wm_window_content_rect(w);
+    wm_irect_t ir = {
+        cr.x + (int32_t)w->input_rect.x,
+        cr.y + (int32_t)w->input_rect.y,
+        (int32_t)w->input_rect.w,
+        (int32_t)w->input_rect.h
+    };
+    wm_irect_t clipped;
+    if (!wm_irect_intersect(vf, ir, &clipped)) {
+        return (wm_irect_t){0, 0, 0, 0};
+    }
+    return clipped;
+}
+
 wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
                                 wm_win_handle_t *out_win)
 {
@@ -1880,8 +1988,8 @@ wm_hit_zone_t wm_scene_hit_test(const wm_scene_t *scene, int32_t px, int32_t py,
         if (!wm_scene_window_is_visible(scene, w) || w->passive) {
             continue;
         }
-        wm_irect_t vf = wm_scene_visible_frame(scene, w);
-        if (!wm_irect_contains(vf, px, py)) {
+        wm_irect_t ir = wm_scene_window_input_rect(scene, w);
+        if (!wm_irect_contains(ir, px, py)) {
             continue;
         }
         if (out_win) {
@@ -2173,6 +2281,9 @@ void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
                 }
             }
             sync_hover(scene, px, py, buttons);
+            if (moved_h != 0) {
+                notify_shell_windows_changed(scene);
+            }
         }
         return;
     }
@@ -2274,6 +2385,42 @@ void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
                             px, py, buttons, 0, wheel);
         }
         return;
+    }
+
+    if (scene->suppressed_buttons != 0u) {
+        uint8_t released = (uint8_t)(changed_buttons & (uint8_t)~buttons);
+        uint8_t swallow_rel = (uint8_t)(released & scene->suppressed_buttons);
+        if (swallow_rel != 0u) {
+            scene->suppressed_buttons &= (uint8_t)~swallow_rel;
+            changed_buttons &= (uint8_t)~swallow_rel;
+            if (changed_buttons == 0u && !moved && wheel == 0) {
+                return;
+            }
+        }
+    }
+
+    uint8_t newly_pressed = (uint8_t)(changed_buttons & buttons);
+    if (newly_pressed != 0u) {
+        wm_win_handle_t dismiss_hit = 0;
+        (void)wm_scene_hit_test(scene, px, py, &dismiss_hit);
+        uint32_t dismissed_count = 0u;
+        for (uint32_t i = scene->z_count; i > 0; --i) {
+            wm_win_handle_t h = scene->z_order[i - 1u];
+            if (h == dismiss_hit) {
+                break;
+            }
+            const wm_window_t *ow = wm_scene_get_window_const(scene, h);
+            if (ow && ow->mapped && ow->layer == WM_LAYER_OVERLAY && ow->auto_dismiss) {
+                if (scene->ops.emit_dismiss) {
+                    scene->ops.emit_dismiss(scene->ops_ctx, ow, WM_DISMISS_OUTSIDE_CLICK);
+                }
+                dismissed_count++;
+            }
+        }
+        if (dismissed_count > 0u) {
+            scene->suppressed_buttons |= newly_pressed;
+            return;
+        }
     }
 
     if (left_pressed) {
