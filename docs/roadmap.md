@@ -58,7 +58,7 @@
 |--------|--------|---------------------|
 | **M1 视觉底座 + 窗口管理升级** | `GUI-6A` Material 3 视觉基础设施 + `/bin/gui_gallery`；`GUI-6B` WM 状态机、三形态布局、SSD 重构、全局快捷键 | **GUI-6A**：Spec/Plan 已批准，5 Phase 待实施（见下表）；**GUI-6B**：待 Spec/实施 |
 | **M2 协议闭环 + 三形态 Shell** | `GUI-6C` Shell 管理协议与特权 fd 注入 + Layer V2 `input_rect`/Overlay 外部点击 dismiss；`GUI-6D` 三形态 Desktop Shell + 统一 Launcher/Overview/Control Center | **GUI-6C**：Phase 1–5 已实施并通过双架构构建、IDL/PIE/libc 静态门禁与全量 WM/GUI 宿主回归；**GUI-6D**：Phase 1–5 已实施（`/bin/wm_shell` / `wm_shell.elf`，退役旧 `user/desktop/`）并通过三形态布局/状态机/真实 socketpair E2E、6 场景 M3 黄金图与双架构构建门禁 |
-| **M3 核心系统应用产品化** | `GUI-6E` Terminal & Monitor 多实例与 M3 主题化；`GUI-6F` 独立进程版 Files 与 Packages | 待 Spec/实施（依赖 GUI-6C/D） |
+| **M3 核心系统应用产品化** | `GUI-6E` Terminal & Monitor 多实例与 M3 主题化；`GUI-6F` 独立进程版 Files 与 Packages | **GUI-6E**：已实施（Terminal/Monitor 接入 M3 四色种子 + Dark/Light 主题、`--seed`/`--dark`/`--light`/`--instance`、`OS01_THEME_SEED`/`OS01_THEME_DARK` 环境变量传递、Monitor 3-Tab 视图切换与热键、`wm_shell` 启动透传），并通过 `audit_libc_api`、`check-test-catalog`、`test_gui6e_terminal_monitor`（ASan+UBSan）、`test_monitor_wm_format` 及双架构 `clang -fsyntax-only`（完整 `test-host` / 双架构链接 / PIE 审计 / QEMU 验收待具备完整包缓存与 Clang 16+ 的宿主环境复跑）；**GUI-6F**：待 Spec/实施 |
 | **M4 系统设置 + 端到端验收** | `GUI-6G` Settings + 系统服务桥接 + `/bin/setscale` 联动；`GUI-6H` 双架构 QEMU + RPi 5 7" 回归与性能验收 | 待 Spec/实施 |
 
 ### GUI-6A（Phase 1–5，当前执行项）
