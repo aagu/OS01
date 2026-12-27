@@ -530,6 +530,14 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **OSC 52**：支持 `ESC ] 52 ; c ; <base64> BEL/ST` 写入剪贴板（惰性堆分配 `osc_buf`、严格 RFC 4648 Base64 校验、拒绝 `?` 读查询以防未授权窃取）。
 - **`--probe` 观测**：新增 `clipboard_copies` 与 `clipboard_pastes` 计数。
 
+### 3. 工作台虚拟控制节点（`/dev/wm/resize`、`/dev/wm/clipboard` 与 `/bin/wmclip`）
+
+- 双架构内核在 `gfx_init()` 中发布 `/dev/wm/resize` 与 `/dev/wm/clipboard`；未绑定合成器服务时打开返回 `ENODEV`，服务换代后旧描述返回 `ENODEV`。
+- `/dev/wm/resize`：读取返回当前焦点本机窗口（`NORMAL`、`DECORATED`、`RESIZABLE`）的已提交内容宽高 `W H\n`；写入最多 32 字节、两个无前导零 ASCII 十进制正整数（单空格分隔，允许末尾一个 LF）。最小 96×64，上限取工作区与 `WM_MAX_SURFACE_DIM` 较小值及单槽 64 MiB。写入成功表示 `WM_EVT_CONFIGURE` 已入队目标连接，实际尺寸由客户端提交缓冲决定。
+- `/dev/wm/clipboard`：单次 `write` 独立原子替换剪贴板（上限 3840 字节，MIME 0，不附加 NUL，超长返回 `E2BIG`）；清空通过写端 `WM_CTL_CLEAR`（`0x5701`）ioctl。
+- `/bin/wmclip`：无参数时从 stdin 聚合至 EOF（上限 3840 字节，超长或读错误时不提交），空输入或 `--clear` 执行清空；随 `desktop` 包发布。
+- 在 `dte` 中通过 ash 文件重定向调用：`exec -s /bin/ash -c '/bin/wmclip < /tmp/notes.txt'`、`exec -s /bin/ash -c 'cat /dev/wm/clipboard > /tmp/from-clip.txt'`、`exec -s /bin/ash -c 'echo 640 400 > /dev/wm/resize'`。
+
 ### 3. 窗口化系统监控面板（`user/monitor --windowed`）
 
 - `/proc/stat` 采集上限扩展为 `MONITOR_MAX_CPU = 64`、`MONITOR_STAT_CAP = 8320`（`uint64_t seen_cpu` + 堆分配缓冲），兼容 `aarch64` / `x86_64` 多核拓扑。
