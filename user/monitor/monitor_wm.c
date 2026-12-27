@@ -1,5 +1,6 @@
 #include "monitor_wm.h"
 #include "monitor_wm_fmt.h"
+#include "monitor_wm_theme.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -45,6 +46,7 @@ static uint64_t mono_now_ns(void)
 typedef struct {
     gui_platform_t *platform;
     gui_widget_t    root;
+    gui_widget_t    lbl_tabs;
     gui_widget_t    lbl_cpu;
     gui_widget_t    lbl_mem;
     gui_widget_t    lbl_therm;
@@ -59,7 +61,11 @@ typedef struct {
     unsigned        rounds;
     uint32_t        ncpu;
     uint32_t        nproc;
-    bool            quit_requested;
+    monitor_wm_theme_t theme;
+    monitor_wm_tab_t   active_tab;
+    uint32_t           instance;
+    bool               tab_dirty;
+    bool               quit_requested;
 } monitor_wm_app_t;
 
 static void write_probe(const monitor_wm_app_t *app)
@@ -76,12 +82,20 @@ static void write_probe(const monitor_wm_app_t *app)
                        "ncpu=%u\n"
                        "nproc=%u\n"
                        "width=%u\n"
-                       "height=%u\n",
+                       "height=%u\n"
+                       "seed=%s\n"
+                       "dark=%d\n"
+                       "tab=%s\n"
+                       "instance=%u\n",
                        app->rounds,
                        (unsigned)app->ncpu,
                        (unsigned)app->nproc,
                        (unsigned)app->width,
-                       (unsigned)app->height);
+                       (unsigned)app->height,
+                       monitor_wm_theme_seed_name(app->theme.seed),
+                       app->theme.dark ? 1 : 0,
+                       monitor_wm_tab_name(app->active_tab),
+                       (unsigned)app->instance);
     if (len <= 0 || (size_t)len >= sizeof(buf)) return;
 
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -107,10 +121,36 @@ static bool on_wm_key(const gui_key_event_t *event, void *userdata)
 {
     monitor_wm_app_t *app = (monitor_wm_app_t *)userdata;
     if (!app || !event) return false;
-    if (event->action == GUI_KEY_DOWN &&
-        (event->codepoint == 'q' || event->codepoint == 'Q')) {
-        app->quit_requested = true;
-        return true;
+    if (event->action == GUI_KEY_DOWN) {
+        if (event->codepoint == 'q' || event->codepoint == 'Q') {
+            app->quit_requested = true;
+            return true;
+        }
+        if (event->codepoint == '1') {
+            app->active_tab = MONITOR_WM_TAB_OVERVIEW;
+            app->tab_dirty = true;
+            return true;
+        }
+        if (event->codepoint == '2') {
+            app->active_tab = MONITOR_WM_TAB_CPU;
+            app->tab_dirty = true;
+            return true;
+        }
+        if (event->codepoint == '3') {
+            app->active_tab = MONITOR_WM_TAB_PROCS;
+            app->tab_dirty = true;
+            return true;
+        }
+        if (event->codepoint == '\t') {
+            app->active_tab = (monitor_wm_tab_t)(((int)app->active_tab + 1) % (int)MONITOR_WM_TAB_COUNT);
+            app->tab_dirty = true;
+            return true;
+        }
+        if (event->codepoint == 't' || event->codepoint == 'T') {
+            monitor_wm_theme_resolve(app->theme.seed, app->theme.dark ? 0 : 1, &app->theme);
+            app->tab_dirty = true;
+            return true;
+        }
     }
     return false;
 }
@@ -127,8 +167,13 @@ static void layout_widgets(monitor_wm_app_t *app, uint32_t w, uint32_t h)
     int32_t row_h = 18;
     int32_t y = pad;
 
-    /* Summary bar: 3 labels */
+    /* M3 Tab bar */
     gui_geometry_t g = { pad, y, GUI_SIZE_PX((uint32_t)inner_w), GUI_SIZE_PX((uint32_t)row_h) };
+    gui_widget_set_geometry(app->platform, app->lbl_tabs, &g);
+    y += row_h + 6;
+
+    /* Summary bar: 3 labels */
+    g.y = y;
     gui_widget_set_geometry(app->platform, app->lbl_cpu, &g);
     y += row_h + 2;
 
@@ -176,10 +221,35 @@ static void layout_widgets(monitor_wm_app_t *app, uint32_t w, uint32_t h)
     gui_widget_set_geometry(app->platform, app->lbl_footer, &g);
 }
 
+static void apply_tab_visibility(monitor_wm_app_t *app)
+{
+    if (!app || !app->platform) return;
+    char tab_line[96];
+    monitor_wm_fmt_tab_bar(app->active_tab, app->theme.dark != 0, tab_line, sizeof(tab_line));
+    gui_widget_set_text(app->platform, app->lbl_tabs, tab_line);
+
+    bool show_summary = (app->active_tab == MONITOR_WM_TAB_OVERVIEW || app->active_tab == MONITOR_WM_TAB_CPU);
+    bool show_cores   = (app->active_tab == MONITOR_WM_TAB_OVERVIEW || app->active_tab == MONITOR_WM_TAB_CPU);
+    bool show_procs   = (app->active_tab == MONITOR_WM_TAB_OVERVIEW || app->active_tab == MONITOR_WM_TAB_PROCS);
+
+    gui_widget_set_visible(app->platform, app->lbl_cpu, show_summary);
+    gui_widget_set_visible(app->platform, app->lbl_mem, show_summary);
+    gui_widget_set_visible(app->platform, app->lbl_therm, show_summary);
+    for (uint32_t i = 0u; i < MONITOR_WM_MAX_CPU_LABELS; ++i) {
+        gui_widget_set_visible(app->platform, app->lbl_cores[i], show_cores);
+    }
+    gui_widget_set_visible(app->platform, app->lbl_more, show_cores);
+    gui_widget_set_visible(app->platform, app->lbl_proc_hdr, show_procs);
+    for (uint32_t i = 0u; i < MONITOR_WM_MAX_PROC_ROWS; ++i) {
+        gui_widget_set_visible(app->platform, app->lbl_procs[i], show_procs);
+    }
+}
+
 static void refresh_widgets(monitor_wm_app_t *app, const struct monitor_model *model)
 {
     if (!app || !app->platform || !model) return;
     char line[96];
+    apply_tab_visibility(app);
 
     monitor_wm_fmt_cpu_summary(model, line, sizeof(line));
     gui_widget_set_text(app->platform, app->lbl_cpu, line);
@@ -228,8 +298,10 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
         ? cfg->socket_path : getenv("WM_SOCKET");
     if (!sock_path || !sock_path[0]) sock_path = WM_DEFAULT_SOCKET_PATH;
 
-    const char *title = (cfg && cfg->title && cfg->title[0])
-        ? cfg->title : "System Monitor";
+    char title_buf[96];
+    uint32_t instance = cfg ? cfg->instance : 0u;
+    monitor_wm_format_title(cfg ? cfg->title : NULL, instance, title_buf, sizeof(title_buf));
+    const char *title = title_buf;
     uint32_t init_w = (cfg && cfg->width >= 240u) ? cfg->width : MONITOR_WM_DEFAULT_W;
     uint32_t init_h = (cfg && cfg->height >= 200u) ? cfg->height : MONITOR_WM_DEFAULT_H;
     int max_samples = cfg ? cfg->samples : -1;
@@ -268,9 +340,16 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
 
     app->platform = platform;
     app->probe_path = cfg ? cfg->probe_path : NULL;
+    app->instance = instance;
+    app->active_tab = (cfg && (uint32_t)cfg->initial_tab < (uint32_t)MONITOR_WM_TAB_COUNT)
+                      ? cfg->initial_tab : MONITOR_WM_TAB_OVERVIEW;
+    monitor_wm_theme_resolve(cfg ? cfg->seed : GFX_SEED_SAGE,
+                             (cfg && cfg->dark == 0) ? 0 : 1,
+                             &app->theme);
 
     /* Create fixed <= 36 widget tree once; never destroy/recreate per frame. */
     if (gui_widget_create(platform, GUI_WIDGET_NONE, GUI_WIDGET_CONTAINER, &app->root) != 0 ||
+        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_tabs) != 0 ||
         gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_cpu) != 0 ||
         gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_mem) != 0 ||
         gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_therm) != 0 ||
@@ -291,7 +370,7 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
     }
 
     gui_widget_set_text(platform, app->lbl_proc_hdr, "  PID  S    CPU%     RSS  NAME");
-    gui_widget_set_text(platform, app->lbl_footer, "[q / Close] Quit | 1s refresh");
+    gui_widget_set_text(platform, app->lbl_footer, "[1/2/3/Tab] View | [t] Theme | [q] Quit");
     layout_widgets(app, gui_platform_get_width(platform), gui_platform_get_height(platform));
     gui_input_set_key_handler(input, on_wm_key, app);
 
@@ -342,6 +421,12 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
         }
 
         if (g_wm_exit || app->quit_requested) break;
+
+        if (app->tab_dirty) {
+            app->tab_dirty = false;
+            apply_tab_visibility(app);
+            write_probe(app);
+        }
 
         now = mono_now_ns();
         if (now >= deadline) {
