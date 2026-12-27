@@ -77,7 +77,10 @@ void kthread_yield(void);
 #define NSIG          32
 #define SIGHUP        1
 #define SIGKILL       9
+#define SIGSTOP       19
 #define SIGCHLD       17
+
+bool sched_pgrp_is_orphaned_locked(int pgrp, int session);
 #define SIGCONT       18
 #define SA_NOCLDSTOP  0x00000001UL
 

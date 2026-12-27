@@ -277,6 +277,17 @@ int pty_slave_ioctl(pty_t *pty, int cmd, void *arg)
         struct termios kterm;
         if (copy_from_user_ft(&kterm, arg, sizeof(kterm)) < 0)
             return -EFAULT;
+        /* POSIX §11.1.4: tcsetattr is a parameter-setting call — a
+         * background process group member gets SIGTTOU (TOSTOP does
+         * not apply), same as tcsetpgrp. */
+        {
+            uint64_t fl = spin_lock_irqsave(&pty->state_lock);
+            pid_t cur_fg = pty->pgrp;
+            spin_unlock_irqrestore(&pty->state_lock, fl);
+            int bgrc = tty_check_bg_access(CTTY_PTY, pty, cur_fg, SIGTTOU);
+            if (bgrc < 0)
+                return bgrc;
+        }
         uint64_t fl = spin_lock_irqsave(&pty->state_lock);
         pty->term = kterm;
         spin_unlock_irqrestore(&pty->state_lock, fl);

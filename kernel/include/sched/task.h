@@ -253,6 +253,11 @@ typedef struct task_struct
     struct sigaction sighand[NSIG]; // registered signal handlers
 
     // ── Controlling terminal ─────────────────────────────
+    // Job-control background enforcement (SIGTTIN/SIGTTOU) is reachable
+    // only through CTTY_PTY today: only the PTY paths (TIOCSCTTY and
+    // ptsN open) ever assign ctty.  CTTY_PHYS is reserved — no kernel
+    // path assigns it yet, so the physical-console check sites in
+    // tty.c are currently pass-through.
     enum ctty_type { CTTY_NONE = 0, CTTY_PHYS, CTTY_PTY } ctty_type;
     void *ctty;  // → tty_t (CTTY_PHYS) or pty_t (CTTY_PTY)
 

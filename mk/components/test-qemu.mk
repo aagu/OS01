@@ -372,6 +372,9 @@ endif
 ifneq ($(filter $(SUITE),curl-tls-x86_64 curl-tls-aarch64),)
 $(error ERROR: SUITE=$(SUITE) is a standalone suite; run 'make PROFILE=x86_64-clang test-curl-tls' or 'make PROFILE=aarch64-clang test-curl-tls')
 endif
+ifneq ($(filter $(SUITE),x86-job-control-e2e aarch64-job-control-e2e),)
+$(error ERROR: SUITE=$(SUITE) is a standalone suite; run 'make test-job-control-e2e' (x86_64) or 'make PROFILE=aarch64-clang test-aarch64-job-control-e2e')
+endif
 ifeq ($(filter $(SUITE),$(TEST_QEMU_SUITE_IDS) $(TEST_QEMU_SUBSUITES)),)
 $(error ERROR: SUITE must be one of: $(TEST_QEMU_SUITE_IDS), got '$(SUITE)')
 endif
@@ -1040,6 +1043,7 @@ test-job-control-e2e: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIR
 	$(MAKE) --no-print-directory OS01_TESTD=1 image
 	python3 qemutests/job_control_e2e.py \
 	  --arch x86_64 \
+	  --qemu "$(QEMU_BIN)" \
 	  --firmware "$(OVMF_FIRMWARE)" \
 	  --image "$(IMAGE_SET_ROOT)/$(if $(filter 1,$(KERNEL_LOCKDEP)),testd-lockdep,testd)/disk.img" \
 	  --cpus 2 \

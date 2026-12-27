@@ -315,6 +315,23 @@ static int64_t blocker_state_snapshot(task_t *task)
     return state;
 }
 
+/* True while this task's thread group has a cooperative group stop in
+ * flight and the task has not yet joined it.  Blocker wake sites treat
+ * this like a pending abort signal: a member that blocks *after* the
+ * stop was initiated carries no stop-signal bit of its own, so without
+ * this hook it would never wake, never join, and the parent's
+ * WUNTRACED report would hang forever.  Waking it yields -EINTR from
+ * blocker_wait, and the signal-delivery path routes the task into the
+ * group stop (signal_dequeue_action priority 2 fires even with no
+ * pending signal).  File-local: group-stop wake logic lives here and
+ * the host-test blocker runtime mirrors the fields it reads. */
+static inline bool sched_group_stop_pending(const task_t *t)
+{
+    return t && t->tg &&
+           !t->tg->exiting && !t->tg->execing &&
+           __atomic_load_n(&t->tg->group_stop_active, __ATOMIC_ACQUIRE);
+}
+
 static void blocker_wake_locked(task_t *task)
 {
     // Only wake blocked tasks whose condition is actually met, or
@@ -334,7 +351,11 @@ static void blocker_wake_locked(task_t *task)
     bool signal_wake = !cond && task->blocker.signal_can_wake && abort_mask &&
                        (__atomic_load_n(&task->signal, __ATOMIC_ACQUIRE) &
                         abort_mask) != 0;
-    if (!cond && !signal_wake)
+    /* A group stop initiated after this task blocked must still reach
+     * it — see sched_group_stop_pending() in sched/internal.h. */
+    bool stop_wake = !cond && task->blocker.signal_can_wake &&
+                     sched_group_stop_pending(task);
+    if (!cond && !signal_wake && !stop_wake)
         return;
 
     // Wake: clear the blocker FIRST (under task_list_lock, which the
@@ -434,6 +455,18 @@ void sched_do_stop(int sig, uint32_t expected_cont_seq)
     if (!cur || cur->pid == 1 || (cur->flags & PF_KTHREAD))
         return;
 
+    /* POSIX XSH 2.4.3: a member of an orphaned process group must not
+     * stop in response to SIGTSTP/SIGTTIN/SIGTTOU — those are discar-
+     * ded (the stop signal bit was already consumed at dequeue, so
+     * dropping the stop here is the discard).  SIGSTOP keeps stopping. */
+    if (sig != SIGSTOP) {
+        uint64_t of = spin_lock_irqsave(&task_list_lock);
+        bool orphaned = sched_pgrp_is_orphaned_locked(cur->pgrp, cur->session);
+        spin_unlock_irqrestore(&task_list_lock, of);
+        if (orphaned)
+            return;
+    }
+
     thread_group_t *tg = cur->tg;
     if (!tg) {
         uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
@@ -484,6 +517,15 @@ void sched_do_stop(int sig, uint32_t expected_cont_seq)
             pos = pos->next;
             if (m == cur || m->state == TASK_ZOMBIE)
                 continue;
+            /* Make sure every member carries the stop signal bit.  A
+             * member that never dequeued it (e.g. targeted via tgkill,
+             * or blocked since before the post) would otherwise sleep
+             * with no pending stop and never join — the initiator's
+             * WUNTRACED report would hang.  Idempotent: members that
+             * already have the bit keep it; SIGCONT clears the whole
+             * stop mask. */
+            __atomic_fetch_or(&m->signal, (uint64_t)1 << sig,
+                              __ATOMIC_ACQ_REL);
             if (__atomic_load_n(&m->state, __ATOMIC_ACQUIRE) == TASK_INTERRUPTIBLE) {
                 task_wake(m);
             } else if (__atomic_load_n(&m->on_cpu, __ATOMIC_ACQUIRE) != 0) {
@@ -715,7 +757,9 @@ void sched_unblock_blocked(void)
         bool signal_wake = t->blocker.signal_can_wake && abort_mask &&
                            (__atomic_load_n(&t->signal, __ATOMIC_ACQUIRE) &
                             abort_mask) != 0;
-        if (was_scan_woken || signal_wake) {
+        bool stop_wake = t->blocker.signal_can_wake &&
+                         sched_group_stop_pending(t);
+        if (was_scan_woken || signal_wake || stop_wake) {
             blocker_wake_locked(t);
             sched_hook_ap_scan_woke(t);
             sched_hook_observe_scan_wake(t);
@@ -794,8 +838,9 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
         spin_unlock_irqrestore(&task_list_lock, entry_flags);
         return 0;
     }
-    if (abort_mask &&
-        (__atomic_load_n(&self->signal, __ATOMIC_ACQUIRE) & abort_mask) != 0) {
+    if ((abort_mask &&
+         (__atomic_load_n(&self->signal, __ATOMIC_ACQUIRE) & abort_mask) != 0) ||
+        sched_group_stop_pending(self)) {
         self->blocker.type = BLOCKER_NONE;
         self->blocker.check = NULL;
         __atomic_store_n(&self->abort_wait_signals, 0, __ATOMIC_RELEASE);
@@ -836,10 +881,12 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
     /* Callback can traverse the task list (waitpid); keep lifetime ownership
      * until the interruption decision is complete, without holding rq_lock.
      * Use our local abort_mask snapshot even if a remote waker cleared
-     * self->abort_wait_signals. */
-    bool interrupted = abort_mask &&
-                       ((__atomic_load_n(&self->signal, __ATOMIC_ACQUIRE) &
-                         abort_mask) != 0) &&
+     * self->abort_wait_signals; the group-stop hook reads live state (it
+     * stays set until we join or SIGCONT lands). */
+    bool interrupted = ((abort_mask &&
+                         ((__atomic_load_n(&self->signal, __ATOMIC_ACQUIRE) &
+                           abort_mask) != 0)) ||
+                        sched_group_stop_pending(self)) &&
                        !check(self);
     spin_unlock_irqrestore(&task_list_lock, resume_flags);
     return interrupted ? -EINTR : 0;
