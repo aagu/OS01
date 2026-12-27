@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Offline A8 anti-aliased bitmap font generator for OS01 libgui (GUI-4).
+"""Offline A8 anti-aliased bitmap font generator for OS01 libgui (GUI-4 + HiDPI).
 
 Modes:
-  --c-builtin   Generate libgui/src/font_builtin.c containing the 5 theme
-                ASCII A8 bitmap fonts (24, 20, 16, 14, 12 px).
+  --c-builtin   Generate libgui/src/font_builtin.c containing the 15 deduplicated
+                ASCII A8 bitmap font sizes covering 5 theme roles across 4 HiDPI
+                scale factors (100%, 125%, 150%, 200%).
   --check       Verify that libgui/src/font_builtin.c matches deterministic
                 regeneration byte-for-byte.
   --gfont       Pack a TTF/OTF font and codepoint range(s) into a .gfont v1
@@ -34,6 +35,14 @@ THEME_SIZES = (
     ("title", 16),
     ("body", 14),
     ("label", 12),
+)
+
+# 4 HiDPI scale factors x 5 theme roles (DISPLAY, HEADLINE, TITLE, BODY, LABEL)
+SCALED_THEME_SIZES = (
+    (100, (24, 20, 16, 14, 12)),
+    (125, (30, 25, 20, 18, 15)),
+    (150, (36, 30, 24, 21, 18)),
+    (200, (48, 40, 32, 28, 24)),
 )
 
 ASCII_FIRST = 0x20
@@ -93,8 +102,11 @@ def rasterize_glyph(font: ImageFont.FreeTypeFont, cp: int, pixel_height: int) ->
 def compute_metrics(font: ImageFont.FreeTypeFont, pixel_height: int) -> tuple[int, int, int]:
     ascent, descent = font.getmetrics()
     raw_lh = ascent + descent
-    # Clamp line_height to [pixel_height, pixel_height + 8] per OS01 desktop_shell contract
-    lh = max(pixel_height, min(pixel_height + 8, raw_lh))
+    # Clamp line_height: [pixel_height, pixel_height + max(8, pixel_height // 3)]
+    # Preserves exact [size, size+8] contract for 100% sizes (<= 24 px) while
+    # allowing proportional headroom for 150%/200% HiDPI sizes (up to 48 px).
+    max_pad = max(8, pixel_height // 3)
+    lh = max(pixel_height, min(pixel_height + max_pad, raw_lh))
     asc = min(lh, max(1, ascent))
     desc = -min(lh, max(0, descent))
     return asc, desc, lh
@@ -107,18 +119,16 @@ def generate_builtin_c(ttf_path: Path) -> str:
     lines.append("#include <gui_font_private.h>")
     lines.append("")
 
-    prev_lh = None
-    font_entries: list[tuple[str, int, int, int, int]] = []
+    unique_sizes = sorted({sz for _scale, sizes in SCALED_THEME_SIZES for sz in sizes})
+    metrics_by_size: dict[int, tuple[int, int, int]] = {}
 
-    for name, size in THEME_SIZES:
+    for size in unique_sizes:
         ft = ImageFont.truetype(str(ttf_path), size=size)
         asc, desc, lh = compute_metrics(ft, size)
-        if not (size <= lh <= size + 8):
-            raise ValueError(f"size={size} line_height={lh} violates [size, size+8]")
-        if prev_lh is not None and lh >= prev_lh:
-            raise ValueError(f"line_height not strictly descending: {lh} >= {prev_lh}")
-        prev_lh = lh
-        font_entries.append((name, size, asc, desc, lh))
+        max_pad = max(8, size // 3)
+        if not (size <= lh <= size + max_pad):
+            raise ValueError(f"size={size} line_height={lh} violates [size, size+{max_pad}]")
+        metrics_by_size[size] = (asc, desc, lh)
 
         glyphs = []
         bitmap = bytearray()
@@ -128,7 +138,7 @@ def generate_builtin_c(ttf_path: Path) -> str:
             bitmap.extend(g["data"])
             glyphs.append((off, g["w"], g["h"], g["bx"], g["by"], g["adv"]))
 
-        lines.append(f"static const uint8_t s_font_{name}_bitmap[{max(1, len(bitmap))}] = {{")
+        lines.append(f"static const uint8_t s_font_px{size}_bitmap[{max(1, len(bitmap))}] = {{")
         if not bitmap:
             lines.append("    0")
         else:
@@ -139,18 +149,42 @@ def generate_builtin_c(ttf_path: Path) -> str:
         lines.append("")
 
         lines.append(
-            f"static const gui_builtin_glyph_t s_font_{name}_glyphs[GUI_BUILTIN_ASCII_COUNT] = {{"
+            f"static const gui_builtin_glyph_t s_font_px{size}_glyphs[GUI_BUILTIN_ASCII_COUNT] = {{"
         )
         for off, w, h, bx, by, adv in glyphs:
             lines.append(f"    {{ {off}u, {w}u, {h}u, {bx}, {by}, {adv}u }},")
         lines.append("};")
         lines.append("")
 
+    # Verify strict descending line_height across roles for every scale
+    for scale_pct, sizes in SCALED_THEME_SIZES:
+        prev_lh = None
+        for size in sizes:
+            _asc, _desc, lh = metrics_by_size[size]
+            if prev_lh is not None and lh >= prev_lh:
+                raise ValueError(
+                    f"scale={scale_pct}% size={size} line_height not strictly descending: {lh} >= {prev_lh}"
+                )
+            prev_lh = lh
+
     lines.append("const gui_builtin_font_t g_gui_builtin_fonts[GUI_THEME_FONT_ROLE_COUNT] = {")
-    for name, size, asc, desc, lh in font_entries:
+    for _name, size in THEME_SIZES:
+        asc, desc, lh = metrics_by_size[size]
         lines.append(
-            f"    {{ {size}u, {asc}, {desc}, {lh}u, s_font_{name}_glyphs, s_font_{name}_bitmap }},"
+            f"    {{ {size}u, {asc}, {desc}, {lh}u, s_font_px{size}_glyphs, s_font_px{size}_bitmap }},"
         )
+    lines.append("};")
+    lines.append("")
+
+    lines.append("const gui_builtin_font_t g_gui_builtin_fonts_scaled[4][GUI_THEME_FONT_ROLE_COUNT] = {")
+    for scale_pct, sizes in SCALED_THEME_SIZES:
+        lines.append(f"    {{ /* {scale_pct}% */")
+        for size in sizes:
+            asc, desc, lh = metrics_by_size[size]
+            lines.append(
+                f"        {{ {size}u, {asc}, {desc}, {lh}u, s_font_px{size}_glyphs, s_font_px{size}_bitmap }},"
+            )
+        lines.append("    },")
     lines.append("};")
     lines.append("")
     return "\n".join(lines)

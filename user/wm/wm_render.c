@@ -249,18 +249,18 @@ after_client_blit:
     }
 }
 
-static wm_irect_t cursor_rect_at(int32_t x, int32_t y)
+static wm_irect_t cursor_rect_at(int32_t x, int32_t y, uint32_t scale_pct)
 {
-    const gui_bitmap_argb8888_t *cur = gui_cursor_icon_get();
+    const gui_bitmap_argb8888_t *cur = gui_cursor_icon_get_scaled(scale_pct);
     if (!cur) {
         return (wm_irect_t){x, y, 16, 16};
     }
     return (wm_irect_t){x, y, (int32_t)cur->width, (int32_t)cur->height};
 }
 
-static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py)
+static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py, uint32_t scale_pct)
 {
-    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get();
+    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get_scaled(scale_pct);
     if (!icon || !icon->pixels || icon->width == 0u || icon->height == 0u ||
         icon->width > 64u || icon->height > 64u) {
         return;
@@ -292,8 +292,9 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     const gfx_color_scheme_t *scheme =
         gfx_palette_get(scene->theme_seed, scene->dark_mode ? 1 : 0);
 
+    uint32_t scale_pct = wm_scale_normalize(scene->scale_pct);
     wm_irect_t screen = {0, 0, scene->screen_w, scene->screen_h};
-    wm_irect_t cur_cursor = cursor_rect_at(scene->ptr_x, scene->ptr_y);
+    wm_irect_t cur_cursor = cursor_rect_at(scene->ptr_x, scene->ptr_y, scale_pct);
     wm_irect_t cur_cursor_clamped = {0, 0, 0, 0};
     (void)wm_irect_intersect(cur_cursor, screen, &cur_cursor_clamped);
 
@@ -503,7 +504,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
             wm_irect_t inter;
             if (wm_irect_intersect(dirty[i], cur_cursor_clamped, &inter)) {
                 gfx_set_clip(gfx, inter.x, inter.y, (uint32_t)inter.w, (uint32_t)inter.h);
-                draw_cursor(gfx, scene->ptr_x, scene->ptr_y);
+                draw_cursor(gfx, scene->ptr_x, scene->ptr_y, scale_pct);
             }
         }
     }

@@ -25,9 +25,13 @@
 #include "terminal_render.h"
 #include <pty.h>
 #include "terminal_display.h"
+#include "terminal_fonts.h"
 #include "terminal_wm.h"
 #include "user_log.h"
 #include <uapi/fb.h>
+#include <wm/wm_scale.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 
 #define BUSYBOX_PATH "/bin/busybox"
@@ -35,18 +39,26 @@
 #define FRAME_INTERVAL_MS 33
 #define MAX_PRESENT_FAILURES 5
 
-// Embedded font data (from objcopy)
-extern char _binary_terminal_font_psf_start[];
-extern char _binary_terminal_font_psf_end[];
+#define DEFAULT_TTY_CTL_SOCKET "/tmp/terminal-tty1.sock"
 
 // ── Terminal state ──────────────────────────────────────────
 // terminal.c owns: fb_fd (parent lifetime), the PTY, ash, the core storage and
 // the final cleanup.  terminal_display.c only drives the gfx view/renderer.
 static struct fb_state fb_st;
 static const psf2_t *font;
+static uint32_t cur_scale_pct = WM_SCALE_PCT_100;
 static uint32_t fg = 0xFFFFFFFF, bg = 0x00000000;
 static term_core_t core;
 static terminal_display_t disp;
+static int g_pty_fd_for_scale = -1;
+static uint64_t g_now_ms_for_scale = 0;
+
+static uint64_t term_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000L);
+}
 
 // ═══════════════════════════════════════════════════════════
 //  Input handler (dual-mode: cooked / raw)
@@ -102,14 +114,139 @@ static int send_winsize(int pty_fd)
     return 0;
 }
 
+static int apply_fullscreen_scale(uint32_t target_pct, uint64_t now_ms, int pty_fd)
+{
+    if (!wm_scale_is_valid(target_pct)) {
+        errno = EINVAL;
+        return -1;
+    }
+    const psf2_t *nf = term_font_for_scale(target_pct);
+    if (!nf) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (terminal_display_set_font(&disp, nf, now_ms) != 0) {
+        return -1;
+    }
+    font = nf;
+    cur_scale_pct = target_pct;
+    if (pty_fd >= 0) {
+        (void)send_winsize(pty_fd);
+    }
+    return 0;
+}
+
+static void on_fullscreen_osc_scale(term_scale_req_kind_t kind, uint32_t pct, void *ctx)
+{
+    (void)ctx;
+    uint32_t target = cur_scale_pct;
+    switch (kind) {
+    case TERM_SCALE_REQ_SET:   target = pct; break;
+    case TERM_SCALE_REQ_UP:    target = wm_scale_step(cur_scale_pct, 1); break;
+    case TERM_SCALE_REQ_DOWN:  target = wm_scale_step(cur_scale_pct, -1); break;
+    case TERM_SCALE_REQ_RESET: target = WM_SCALE_PCT_100; break;
+    }
+    (void)apply_fullscreen_scale(target, g_now_ms_for_scale, g_pty_fd_for_scale);
+}
+
+static int open_ctl_socket(const char *path)
+{
+    if (!path || !path[0]) return -1;
+    struct sockaddr_un addr;
+    size_t plen = strlen(path);
+    if (plen >= sizeof(addr.sun_path)) return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    unlink(path);
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    memcpy(addr.sun_path, path, plen + 1u);
+    if (bind(fd, (const struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(fd, 4) != 0) {
+        close(fd);
+        return -1;
+    }
+    (void)chmod(path, 0600);
+    return fd;
+}
+
+static void handle_ctl_connection(int listen_fd, uint64_t now_ms, int pty_fd)
+{
+    for (;;) {
+        int cfd = accept(listen_fd, NULL, NULL);
+        if (cfd < 0) {
+            break;
+        }
+        /* Bounded non-blocking / short-poll read of one command line. */
+        struct pollfd pfd = { .fd = cfd, .events = POLLIN };
+        char req[64];
+        size_t rlen = 0;
+        while (rlen + 1u < sizeof(req)) {
+            int pr = poll(&pfd, 1, 50);
+            if (pr <= 0 || !(pfd.revents & POLLIN)) break;
+            ssize_t n = read(cfd, req + rlen, sizeof(req) - 1u - rlen);
+            if (n <= 0) break;
+            rlen += (size_t)n;
+            if (memchr(req, '\n', rlen) != NULL) break;
+        }
+        req[rlen] = '\0';
+        while (rlen > 0 && (req[rlen - 1u] == '\n' || req[rlen - 1u] == '\r' || req[rlen - 1u] == ' ')) {
+            req[--rlen] = '\0';
+        }
+
+        char resp[96];
+        int rsz = 0;
+        if (strcmp(req, "get") == 0) {
+            rsz = snprintf(resp, sizeof(resp), "ok %u %dx%d\n",
+                           cur_scale_pct, core.cols, core.rows);
+        } else if (strncmp(req, "scale ", 6u) == 0) {
+            const char *arg = req + 6u;
+            uint32_t target = 0u;
+            bool ok_arg = true;
+            if (strcmp(arg, "up") == 0) {
+                target = wm_scale_step(cur_scale_pct, 1);
+            } else if (strcmp(arg, "down") == 0) {
+                target = wm_scale_step(cur_scale_pct, -1);
+            } else if (strcmp(arg, "reset") == 0) {
+                target = WM_SCALE_PCT_100;
+            } else if (!wm_scale_parse(arg, &target)) {
+                ok_arg = false;
+            }
+            if (!ok_arg) {
+                rsz = snprintf(resp, sizeof(resp), "err invalid_scale\n");
+            } else if (apply_fullscreen_scale(target, now_ms, pty_fd) != 0) {
+                rsz = snprintf(resp, sizeof(resp), "err apply_failed\n");
+            } else {
+                rsz = snprintf(resp, sizeof(resp), "ok %u %dx%d\n",
+                               cur_scale_pct, core.cols, core.rows);
+            }
+        } else {
+            rsz = snprintf(resp, sizeof(resp), "err bad_cmd\n");
+        }
+        if (rsz > 0) {
+            (void)write(cfd, resp, (size_t)rsz);
+        }
+        close(cfd);
+    }
+}
+
 int main(int argc, char **argv)
 {
     /* Parse CLI arguments BEFORE installing signal(SIGINT, SIG_IGN) so
      * --winch-probe and windowed mode own their own signal disposition. */
     bool force_windowed = false;
     bool force_fullscreen = false;
+    const char *ctl_socket_path = DEFAULT_TTY_CTL_SOCKET;
     terminal_wm_config_t wm_cfg;
     memset(&wm_cfg, 0, sizeof(wm_cfg));
+
+    const char *env_scale = getenv("OS01_SCALE");
+    if (env_scale && env_scale[0] != '\0') {
+        uint32_t parsed = 0;
+        if (wm_scale_parse(env_scale, &parsed)) {
+            cur_scale_pct = parsed;
+        }
+    }
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--winch-probe") == 0) {
@@ -132,6 +269,13 @@ int main(int argc, char **argv)
             wm_cfg.exec_cmd = argv[++i];
         } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
             wm_cfg.probe_path = argv[++i];
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            uint32_t parsed = 0;
+            if (wm_scale_parse(argv[++i], &parsed)) {
+                cur_scale_pct = parsed;
+            }
+        } else if (strcmp(argv[i], "--ctl-socket") == 0 && i + 1 < argc) {
+            ctl_socket_path = argv[++i];
         }
     }
 
@@ -140,9 +284,8 @@ int main(int argc, char **argv)
         (force_windowed || (env_wm_sock && env_wm_sock[0] != '\0'));
 
     if (use_windowed) {
-        size_t wm_font_size = (size_t)(_binary_terminal_font_psf_end - _binary_terminal_font_psf_start);
-        const psf2_t *wm_font = NULL;
-        if (!term_font_validate(_binary_terminal_font_psf_start, wm_font_size, &wm_font)) {
+        const psf2_t *wm_font = term_font_for_scale(WM_SCALE_PCT_100);
+        if (!wm_font) {
             return 1;
         }
         return terminal_wm_run(&wm_cfg, wm_font);
@@ -164,9 +307,9 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    // 2. Validate embedded PSF2 font
-    size_t font_size = (size_t)(_binary_terminal_font_psf_end - _binary_terminal_font_psf_start);
-    if (!term_font_validate(_binary_terminal_font_psf_start, font_size, &font)) {
+    // 2. Validate embedded PSF2 font for initial scale
+    font = term_font_for_scale(cur_scale_pct);
+    if (!font) {
         serial_msg(serial_fd, "[terminal] ERROR: invalid embedded PSF2 font\r\n");
         dup2(tty_fd, 0); close(tty_fd);
         exec_shell(shell_path, ash_argv);
@@ -224,6 +367,8 @@ int main(int argc, char **argv)
         exec_shell(shell_path, ash_argv);
         return 1;
     }
+
+    term_core_set_scale_cb(&core, on_fullscreen_osc_scale, NULL);
 
     // From here on the view is owned by `disp` (closed once, via
     // terminal_display_close()).
@@ -330,12 +475,17 @@ int main(int argc, char **argv)
         }
     }
 
+    int ctl_fd = open_ctl_socket(ctl_socket_path);
+    g_pty_fd_for_scale = pty_fd;
+
     // 12. Main event loop: 30 FPS throttle; poll never blocks longer than
     //     250ms so display recovery / winsize retry always make progress.
-    struct pollfd fds[2] = {
+    struct pollfd fds[3] = {
         {.fd = tty_fd, .events = POLLIN},
-        {.fd = pty_fd, .events = POLLIN}
+        {.fd = pty_fd, .events = POLLIN},
+        {.fd = ctl_fd, .events = POLLIN}
     };
+    nfds_t nfds = (ctl_fd >= 0) ? 3u : 2u;
     uint64_t last_present_ms = 0;
     int present_failures = 0;
     bool dirty_pending = false;
@@ -501,7 +651,8 @@ int main(int argc, char **argv)
             if (dt > s_iter_max_ns) s_iter_max_ns = dt;
         }
 #endif
-        int pr = poll(fds, 2, timeout_ms);
+        g_now_ms_for_scale = now_ms;
+        int pr = poll(fds, nfds, timeout_ms);
         if (pr < 0) {
             if (errno == EINTR) continue;
             char perr[96];
@@ -609,6 +760,12 @@ int main(int argc, char **argv)
             if (term_render_cursor_update(&disp.render)) dirty_pending = true;
             if (shell_exited) break;
         }
+
+        // 5. Process runtime scale control socket commands
+        if (ctl_fd >= 0 && (fds[2].revents & POLLIN)) {
+            handle_ctl_connection(ctl_fd, term_now_ms(), pty_fd);
+            dirty_pending = true;
+        }
     }
 
     // 13. Teardown (the view is closed exactly once, via terminal_display_close)
@@ -632,6 +789,12 @@ int main(int argc, char **argv)
             snprintf(wbuf, sizeof wbuf,
                      "[terminal] WARN: ash wait status=%#x\r\n", wst);
         serial_msg(serial_fd, wbuf);
+    }
+    if (ctl_fd >= 0) {
+        close(ctl_fd);
+        if (ctl_socket_path && ctl_socket_path[0]) {
+            unlink(ctl_socket_path);
+        }
     }
     term_core_free(&core);
     terminal_display_close(&disp);

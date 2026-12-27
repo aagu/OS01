@@ -25,6 +25,15 @@
 
 typedef void (*term_osc52_cb_t)(const uint8_t *data, size_t len, void *ctx);
 
+typedef enum {
+    TERM_SCALE_REQ_SET   = 0,
+    TERM_SCALE_REQ_UP    = 1,
+    TERM_SCALE_REQ_DOWN  = 2,
+    TERM_SCALE_REQ_RESET = 3,
+} term_scale_req_kind_t;
+
+typedef void (*term_scale_cb_t)(term_scale_req_kind_t kind, uint32_t scale_pct, void *ctx);
+
 typedef struct {
     uint8_t  glyph;     // 0 = blank
     uint8_t  attrs;     // TERM_ATTR_*
@@ -77,8 +86,12 @@ typedef struct {
     bool            osc_is_dcs;
     uint8_t         osc_hdr[4];
     uint8_t         osc_hdr_len;
+    uint8_t         osc_kind;      // 0=none, 1=OSC 52, 2=OSC 701
+    char            osc701_buf[32];
     term_osc52_cb_t on_osc52;
     void           *osc_ctx;
+    term_scale_cb_t on_scale;
+    void           *scale_ctx;
 
     // Active SGR state
     uint32_t cur_fg;
@@ -117,6 +130,9 @@ void term_core_free(term_core_t *t);
 
 // Register an optional callback invoked on valid OSC 52 clipboard write sequences.
 void term_core_set_osc52_cb(term_core_t *t, term_osc52_cb_t cb, void *ctx);
+
+// Register an optional callback invoked on valid OSC 701 scale requests.
+void term_core_set_scale_cb(term_core_t *t, term_scale_cb_t cb, void *ctx);
 
 // Feed one output byte through the VT100 parser.  Returns true if any
 // cell changed or the cursor moved (caller may want to flush).

@@ -1543,7 +1543,7 @@ static void *flood_srv_main(void *arg)
             .screen_width = 800u,
             .screen_height = 600u,
             .format = WM_FORMAT_XRGB8888,
-            .reserved = 0u,
+            .scale_pct = 0u,
         };
         flood_send_frame(fd, WM_EVT_WELCOME, 0u, &wel, sizeof(wel));
     }

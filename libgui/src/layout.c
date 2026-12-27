@@ -276,7 +276,7 @@ static void measure_slot(gui_platform_t *platform, int32_t idx, int32_t avail_w,
             wrap = false;
         }
         int32_t tw = 0, th = 0;
-        gui_font_measure_text(slot->appearance.font, platform->fallback_fonts[slot->appearance.font], slot->text ? slot->text : "",
+        gui_font_measure_text_scaled(slot->appearance.font, platform->scale_pct, platform->fallback_fonts[slot->appearance.font], slot->text ? slot->text : "",
                               max_w, wrap, &tw, &th);
         cw = tw + slot->pad_left + slot->pad_right;
         ch = th + slot->pad_top + slot->pad_bottom;
@@ -540,7 +540,7 @@ static void arrange_children(gui_platform_t *platform, int32_t parent_idx)
                     } else if (child->kind == GUI_WIDGET_LABEL &&
                                child->text_mode == GUI_TEXT_MODE_WRAP) {
                         int32_t tw = 0, th = 0;
-                        gui_font_measure_text(child->appearance.font, platform->fallback_fonts[child->appearance.font],
+                        gui_font_measure_text_scaled(child->appearance.font, platform->scale_pct, platform->fallback_fonts[child->appearance.font],
                                               child->text ? child->text : "", w, true, &tw, &th);
                         h = th + child->pad_top + child->pad_bottom;
                     } else {
@@ -579,7 +579,7 @@ static void arrange_children(gui_platform_t *platform, int32_t parent_idx)
                     } else if (child->kind == GUI_WIDGET_LABEL &&
                                child->text_mode == GUI_TEXT_MODE_WRAP) {
                         int32_t tw = 0, th = 0;
-                        gui_font_measure_text(child->appearance.font, platform->fallback_fonts[child->appearance.font],
+                        gui_font_measure_text_scaled(child->appearance.font, platform->scale_pct, platform->fallback_fonts[child->appearance.font],
                                               child->text ? child->text : "", w, true, &tw, &th);
                         h = th + child->pad_top + child->pad_bottom;
                     } else {

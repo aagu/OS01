@@ -30,6 +30,12 @@ const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
     return &g_cursor_icon;
 }
 
+const gui_bitmap_argb8888_t *gui_cursor_icon_get_scaled(uint32_t scale_pct)
+{
+    (void)scale_pct;
+    return &g_cursor_icon;
+}
+
 static void init_mem_gfx(gfx_handle_t *gfx, uint32_t *pixels, uint32_t w, uint32_t h)
 {
     memset(gfx, 0, sizeof(*gfx));

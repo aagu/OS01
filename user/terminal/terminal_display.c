@@ -1023,6 +1023,40 @@ bool terminal_display_winsize(const terminal_display_t *d,
     return true;
 }
 
+int terminal_display_set_font(terminal_display_t *d, const psf2_t *new_font,
+                              uint64_t now_ms)
+{
+    if (!d || !d->core || !new_font ||
+        new_font->width == 0u || new_font->height == 0u) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (d->font == new_font) {
+        return 0;
+    }
+    int cols = (int)(d->info.width / new_font->width);
+    int rows = (int)(d->info.height / new_font->height);
+    if (cols <= 0 || rows <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (term_core_resize(d->core, rows, cols) != 0) {
+        errno = ENOMEM;
+        return -1;
+    }
+    d->font = new_font;
+    term_render_init(&d->render, d->gfx, d->font, d->core, d->fg, d->bg);
+    d->pending_winsize = true;
+    d->present_retry_pending = false;
+    d->present_retry_deadline_ms = 0;
+    if (!d->serial_only && d->gfx && !d->view_stale) {
+        (void)redraw(d, now_ms);
+    } else {
+        d->redraw_pending = true;
+    }
+    return 0;
+}
+
 void terminal_display_close(terminal_display_t *d)
 {
     if (d->gfx) {

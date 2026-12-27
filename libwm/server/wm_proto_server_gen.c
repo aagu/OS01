@@ -248,6 +248,22 @@ int wm_proto_decode_req_shell_set_config(const uint8_t *payload, uint32_t payloa
     return 0;
 }
 
+int wm_proto_decode_req_set_scale(const uint8_t *payload, uint32_t payload_len, wm_req_set_scale_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len != (uint32_t)sizeof(wm_req_set_scale_t)) { return -1; }
+    memcpy(out, payload, sizeof(wm_req_set_scale_t));
+    if (out->reserved != 0u) { return -1; }
+    return 0;
+}
+
+int wm_proto_decode_req_set_buffer_scale(const uint8_t *payload, uint32_t payload_len, wm_req_set_buffer_scale_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len != (uint32_t)sizeof(wm_req_set_buffer_scale_t)) { return -1; }
+    memcpy(out, payload, sizeof(wm_req_set_buffer_scale_t));
+    if (out->reserved != 0u) { return -1; }
+    return 0;
+}
+
 int wm_proto_encode_evt_welcome(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_evt_welcome_t *msg, size_t *out_len) {
     wm_msg_hdr_t hdr;
     uint32_t max_body;
@@ -264,7 +280,6 @@ int wm_proto_encode_evt_welcome(uint8_t *dst, size_t dst_cap, uint16_t version, 
     }
     if (msg->server_version < 1u) { return -1; }
     if (msg->server_version > 2u) { return -1; }
-    if (msg->reserved != 0u) { return -1; }
     payload_len = (uint64_t)sizeof(wm_evt_welcome_t);
     if (payload_len > (uint64_t)max_body) { return -1; }
     total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
@@ -729,6 +744,36 @@ int wm_proto_encode_evt_dismiss(uint8_t *dst, size_t dst_cap, uint16_t version, 
     return 0;
 }
 
+int wm_proto_encode_evt_output_scale(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_evt_output_scale_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (msg->reserved != 0u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_evt_output_scale_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_EVT_OUTPUT_SCALE;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_evt_output_scale_t));
+    *out_len = total;
+    return 0;
+}
+
 static void wm_proto_set_err(wm_proto_dispatch_err_t *out_err,
                                wm_err_t code,
                                uint32_t object_id,
@@ -1042,6 +1087,30 @@ int wm_proto_dispatch_req(const wm_proto_channel_ctx_t *chan,
             return -1;
         }
         return ops->on_shell_set_config(user_ctx, hdr, &req);
+    }
+    case WM_REQ_SET_SCALE: {
+        wm_req_set_scale_t req;
+        if (wm_proto_decode_req_set_scale(payload, hdr->length, &req) != 0) {
+            wm_proto_set_err(out_err, WM_ERR_INVALID_ARG, hdr->object_id, hdr->type, hdr->length, 0u);
+            return -1;
+        }
+        if (!ops->on_set_scale) {
+            wm_proto_set_err(out_err, WM_ERR_PROTOCOL, hdr->object_id, hdr->type, 0u, 0u);
+            return -1;
+        }
+        return ops->on_set_scale(user_ctx, hdr, &req);
+    }
+    case WM_REQ_SET_BUFFER_SCALE: {
+        wm_req_set_buffer_scale_t req;
+        if (wm_proto_decode_req_set_buffer_scale(payload, hdr->length, &req) != 0) {
+            wm_proto_set_err(out_err, WM_ERR_INVALID_ARG, hdr->object_id, hdr->type, hdr->length, 0u);
+            return -1;
+        }
+        if (!ops->on_set_buffer_scale) {
+            wm_proto_set_err(out_err, WM_ERR_PROTOCOL, hdr->object_id, hdr->type, 0u, 0u);
+            return -1;
+        }
+        return ops->on_set_buffer_scale(user_ctx, hdr, &req);
     }
     default:
         wm_proto_set_err(out_err, WM_ERR_PROTOCOL, hdr->object_id, hdr->type, 0u, 0u);

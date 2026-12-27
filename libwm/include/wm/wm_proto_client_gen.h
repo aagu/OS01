@@ -31,6 +31,8 @@ int wm_proto_encode_req_set_input_rect(uint8_t *dst, size_t dst_cap, uint16_t ve
 int wm_proto_encode_req_shell_list_windows(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_shell_list_windows_t *msg, size_t *out_len);
 int wm_proto_encode_req_shell_window_action(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_shell_window_action_t *msg, size_t *out_len);
 int wm_proto_encode_req_shell_set_config(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_shell_set_config_t *msg, size_t *out_len);
+int wm_proto_encode_req_set_scale(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_scale_t *msg, size_t *out_len);
+int wm_proto_encode_req_set_buffer_scale(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_buffer_scale_t *msg, size_t *out_len);
 
 /* Server -> Client event decoders */
 int wm_proto_decode_evt_welcome(const uint8_t *payload, uint32_t payload_len, wm_evt_welcome_t *out);
@@ -48,6 +50,7 @@ int wm_proto_decode_evt_clipboard_changed(const uint8_t *payload, uint32_t paylo
 int wm_proto_decode_evt_shell_window_list(const uint8_t *payload, uint32_t payload_len, wm_evt_shell_window_list_view_t *out);
 int wm_proto_decode_evt_shell_hotkey(const uint8_t *payload, uint32_t payload_len, wm_evt_shell_hotkey_t *out);
 int wm_proto_decode_evt_dismiss(const uint8_t *payload, uint32_t payload_len, wm_evt_dismiss_t *out);
+int wm_proto_decode_evt_output_scale(const uint8_t *payload, uint32_t payload_len, wm_evt_output_scale_t *out);
 
 typedef struct wm_proto_evt_ops {
     int (*on_welcome)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_welcome_t *ev);
@@ -65,6 +68,7 @@ typedef struct wm_proto_evt_ops {
     int (*on_shell_window_list)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_shell_window_list_view_t *ev);
     int (*on_shell_hotkey)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_shell_hotkey_t *ev);
     int (*on_dismiss)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_dismiss_t *ev);
+    int (*on_output_scale)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_evt_output_scale_t *ev);
 } wm_proto_evt_ops_t;
 
 int wm_proto_dispatch_evt(const wm_proto_channel_ctx_t *chan,

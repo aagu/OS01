@@ -287,6 +287,16 @@ void gfx_sprite_blit(gfx_handle_t *h, int32_t dx, int32_t dy,
                      uint32_t src_w, uint32_t src_h,
                      bool use_color_key, uint32_t color_key);
 
+/* gfx_sprite_blit_scaled: opaque RGB32 sprite blit scaled via
+ * 64-bit integer nearest-neighbor sampling into destination rect
+ * [dst_x, dst_x + dst_w) x [dst_y, dst_y + dst_h), clipped to
+ * view ∩ library-local clip.  Includes exact 2x fast path. */
+void gfx_sprite_blit_scaled(gfx_handle_t *h,
+                            int32_t dst_x, int32_t dst_y,
+                            uint32_t dst_w, uint32_t dst_h,
+                            const uint32_t *src, uint32_t src_stride,
+                            uint32_t src_w, uint32_t src_h);
+
 /* gfx_sprite_blit_mask: 1-bpp mask sprite blit.  mask_stride is
  * in BYTES (>= ceil(src_w/8)); mask is MSB-first (bit 7 = leftmost
  * src pixel).  A mask bit of 1 means "copy this pixel", 0 means

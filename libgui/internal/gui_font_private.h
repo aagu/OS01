@@ -111,6 +111,7 @@ typedef struct {
 } gui_builtin_font_t;
 
 extern const gui_builtin_font_t g_gui_builtin_fonts[GUI_THEME_FONT_ROLE_COUNT];
+extern const gui_builtin_font_t g_gui_builtin_fonts_scaled[4][GUI_THEME_FONT_ROLE_COUNT];
 
 /* ── 统一字形视图（供光栅化与排版使用） ───────────────────────────── */
 
@@ -127,6 +128,8 @@ typedef struct {
 /* ── 内部字体接口（font.c 实现） ─────────────────────────────────── */
 
 const gui_builtin_font_t *gui_font_get_builtin(gui_theme_font_t role);
+const gui_builtin_font_t *gui_font_get_builtin_scaled(gui_theme_font_t role,
+                                                      uint32_t scale_pct);
 
 /**
  * @brief 解码 UTF-8 字符串中的下一个码点并推进指针
@@ -141,6 +144,9 @@ uint32_t gui_font_utf8_next(const char **cursor);
  */
 void gui_font_lookup_glyph(gui_theme_font_t role, gui_font_t *fallback,
                            uint32_t codepoint, gui_glyph_view_t *out);
+void gui_font_lookup_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                  gui_font_t *fallback, uint32_t codepoint,
+                                  gui_glyph_view_t *out);
 
 /**
  * @brief 测量文本包围盒（像素）
@@ -156,6 +162,10 @@ void gui_font_lookup_glyph(gui_theme_font_t role, gui_font_t *fallback,
 void gui_font_measure_text(gui_theme_font_t role, gui_font_t *fallback,
                            const char *text, int32_t max_width, bool wrap,
                            int32_t *out_w, int32_t *out_h);
+void gui_font_measure_text_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                  gui_font_t *fallback, const char *text,
+                                  int32_t max_width, bool wrap,
+                                  int32_t *out_w, int32_t *out_h);
 
 /**
  * @brief 外部字体引用计数管理（供 platform / widget 绑定与解绑使用）

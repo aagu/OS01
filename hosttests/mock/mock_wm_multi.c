@@ -147,7 +147,7 @@ static void handle_frame(mock_impl_t *m, mock_conn_t *c,
             .screen_width = m->screen_w,
             .screen_height = m->screen_h,
             .format = WM_FORMAT_XRGB8888,
-            .reserved = 0u,
+            .scale_pct = 0u,
         };
         c->greeted = true;
         (void)send_frame(c->fd, WM_EVT_WELCOME, 0u, &w, sizeof(w));

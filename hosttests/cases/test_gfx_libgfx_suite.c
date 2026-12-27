@@ -2545,6 +2545,83 @@ TEST_FUNC(test_glyph_alpha_clipped_and_null_safety)
     free(h);
 }
 
+TEST_FUNC(test_sprite_blit_scaled_modes_and_clip)
+{
+    TEST_SUITE("sprite_blit_scaled: 2x fast path, 1.5x general, and clip invariance");
+    uint32_t src[4] = {
+        0x110000u, 0x220000u,
+        0x001100u, 0x002200u,
+    };
+
+    /* 2x fast path: 2x2 -> 4x4 inside 7x5 view */
+    reset_state();
+    gfx_handle_t *h = open_test_handle();
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x000000u);
+    gfx_sprite_blit_scaled(h, 1, 1, 4u, 4u, src, 8u, 2u, 2u);
+    assert_eq(*view_at(1, 1), 0x110000u);
+    assert_eq(*view_at(1, 2), 0x110000u);
+    assert_eq(*view_at(1, 3), 0x220000u);
+    assert_eq(*view_at(1, 4), 0x220000u);
+    assert_eq(*view_at(3, 1), 0x001100u);
+    assert_eq(*view_at(4, 4), 0x002200u);
+    assert_eq(*view_at(1, 0), 0x000000u);
+    assert_eq(*view_at(1, 5), 0x000000u);
+    assert_true(sentinels_intact());
+    free(h);
+
+    /* 1.5x general nearest-neighbor: 2x2 -> 3x3, plus clip invariance */
+    uint32_t expected[BUF_H][BUF_W];
+    reset_state();
+    h = open_test_handle();
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x000000u);
+    gfx_sprite_blit_scaled(h, 1, 1, 3u, 3u, src, 8u, 2u, 2u);
+    for (uint32_t y = 0u; y < BUF_H; y++) {
+        for (uint32_t x = 0u; x < BUF_W; x++) {
+            expected[y][x] = *view_at(y, x);
+        }
+    }
+    assert_true(sentinels_intact());
+    free(h);
+
+    reset_state();
+    h = open_test_handle();
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x000000u);
+    gfx_set_clip(h, 2, 2, 2u, 2u);
+    gfx_sprite_blit_scaled(h, 1, 1, 3u, 3u, src, 8u, 2u, 2u);
+    for (uint32_t y = 2u; y < 4u; y++) {
+        for (uint32_t x = 2u; x < 4u; x++) {
+            assert_eq(*view_at(y, x), expected[y][x]);
+        }
+    }
+    assert_eq(*view_at(2, 1), 0x000000u);
+    assert_eq(*view_at(2, 4), 0x000000u);
+    assert_true(sentinels_intact());
+    free(h);
+}
+
+TEST_FUNC(test_glyph_mask_stride_2)
+{
+    TEST_SUITE("glyph: 12px wide glyph with mask_stride == 2");
+    /* 12x2 glyph (mask_stride == 2) placed at dx=-6 so bits 6..11 map to x=0..5 */
+    uint8_t mask[4] = {
+        0x02u, 0x10u, /* bit 6 (0x02) -> x=0, bit 11 (byte1 0x10) -> x=5 */
+        0x01u, 0x80u, /* bit 7 (0x01) -> x=1, bit 8  (byte1 0x80) -> x=2 */
+    };
+    reset_state();
+    gfx_handle_t *h = open_test_handle();
+    gfx_fill_rect(h, 0, 0, BUF_W, BUF_H, 0x000000u);
+    gfx_draw_glyph(h, -6, 1, mask, 2u, 12u, 2u, 0xFFFFFFu, 0x102030u, true);
+    assert_eq(*view_at(1, 0), 0xFFFFFFu);
+    assert_eq(*view_at(1, 1), 0x102030u);
+    assert_eq(*view_at(1, 5), 0xFFFFFFu);
+    assert_eq(*view_at(1, 6), 0x000000u);
+    assert_eq(*view_at(2, 1), 0xFFFFFFu);
+    assert_eq(*view_at(2, 2), 0xFFFFFFu);
+    assert_eq(*view_at(2, 3), 0x102030u);
+    assert_true(sentinels_intact());
+    free(h);
+}
+
 
 
 HOST_CASE(HOSTTEST_SUITE_ID, client_test_open_happy_path, reset_mocks, test_open_happy_path, NULL);
@@ -2639,7 +2716,8 @@ static void test_gfx_borrowed_fd(void)
 }
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_gfx_borrowed_fd, reset_mocks, test_gfx_borrowed_fd, NULL);
-HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_glyph_alpha_blend_and_stride, reset_mocks, test_glyph_alpha_blend_and_stride, NULL);
-
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_glyph_alpha_clipped_and_null_safety, reset_mocks, test_glyph_alpha_clipped_and_null_safety, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, prim_test_sprite_blit_scaled_modes_and_clip, reset_mocks, test_sprite_blit_scaled_modes_and_clip, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, prim_test_glyph_mask_stride_2, reset_mocks, test_glyph_mask_stride_2, NULL);
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

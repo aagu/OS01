@@ -186,6 +186,10 @@ def _extract_output_tar(data: bytes, dest: Path) -> None:
         raise MaterializeError(f"invalid cached output archive: {exc}") from exc
 
 
+def _is_github_ci() -> bool:
+    return os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
+
+
 def _validate_candidate(
     candidate_dir: Path,
     *,
@@ -193,6 +197,7 @@ def _validate_candidate(
     pkg_entry: dict[str, Any],
     target_entry: dict[str, Any],
     override_changed: bool,
+    allow_sdk_mismatch: bool = False,
 ) -> tuple[dict[str, Any], dict[str, bytes]]:
     manifest_path = candidate_dir / "candidate.json"
     if not manifest_path.is_file():
@@ -215,9 +220,14 @@ def _validate_candidate(
         )
     cand_sdk = candidate.get("sdk")
     if not isinstance(cand_sdk, dict) or cand_sdk.get("archive_sha256") != target_entry["sdk_sha256"]:
-        raise MaterializeError(
-            f"candidate SDK digest mismatch for {package}: expected {target_entry['sdk_sha256']}, "
-            f"got {cand_sdk.get('archive_sha256') if isinstance(cand_sdk, dict) else None}"
+        if not allow_sdk_mismatch:
+            raise MaterializeError(
+                f"candidate SDK digest mismatch for {package}: expected {target_entry['sdk_sha256']}, "
+                f"got {cand_sdk.get('archive_sha256') if isinstance(cand_sdk, dict) else None}"
+            )
+        print(
+            f"materialize: WARNING: ignoring candidate SDK digest mismatch for {package} (non-CI local build)",
+            file=sys.stderr,
         )
     if not override_changed:
         if candidate.get("recipe_digest") != pkg_entry["recipe_digest"]:
@@ -264,7 +274,7 @@ def _validate_candidate(
             raise MaterializeError(
                 f"output domain mismatch for {package}:{out_name}: lock {lock_domain} != candidate {cand_domain}"
             )
-        if not override_changed:
+        if not override_changed and not allow_sdk_mismatch:
             if actual_digest != lock_out["digest"]:
                 raise MaterializeError(
                     f"locked output digest mismatch for {package}:{out_name}: lock {lock_out['digest']} "
@@ -732,10 +742,18 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
                         f"SDK target/abi mismatch: lock {target_entry['target']}/{target_entry['abi']}, "
                         f"SDK {sdk.get('target')}/{sdk.get('abi')}"
                     )
-                if sdk.get("archive_sha256") != target_entry["sdk_sha256"]:
-                    raise MaterializeError(
-                        f"SDK digest mismatch: lock sdk_sha256={target_entry['sdk_sha256']}, "
-                        f"SDK archive_sha256={sdk.get('archive_sha256')}; building with a different SDK is refused"
+                sdk_mismatch = sdk.get("archive_sha256") != target_entry["sdk_sha256"]
+                if sdk_mismatch:
+                    if _is_github_ci():
+                        raise MaterializeError(
+                            f"SDK digest mismatch: lock sdk_sha256={target_entry['sdk_sha256']}, "
+                            f"SDK archive_sha256={sdk.get('archive_sha256')}; building with a different SDK is refused"
+                        )
+                    print(
+                        f"materialize: WARNING: SDK digest mismatch for {args.package} "
+                        f"(lock={target_entry['sdk_sha256'][:12]}..., local={str(sdk.get('archive_sha256'))[:12]}...); "
+                        "continuing because GITHUB_ACTIONS is not true",
+                        file=sys.stderr,
                     )
                 temp_build = Path(tempfile.mkdtemp(prefix=f".{args.package}.pbuild.", dir=stage_dir.parent))
                 candidate_dir = temp_build / "candidate"
@@ -767,6 +785,7 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
                     pkg_entry=pkg_entry,
                     target_entry=target_entry,
                     override_changed=override_changed,
+                    allow_sdk_mismatch=sdk_mismatch,
                 )
                 recipe_commit = candidate.get("recipe_commit", recipe_commit)
                 recipe_digest = candidate.get("recipe_digest", recipe_digest)

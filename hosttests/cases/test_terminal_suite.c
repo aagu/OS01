@@ -4528,6 +4528,137 @@ TEST_FUNC(test_wm_render_selection_reverse_video)
     term_core_free(&core);
 }
 
+typedef struct {
+    int                    calls;
+    term_scale_req_kind_t  last_kind;
+    uint32_t               last_pct;
+} osc701_capture_t;
+
+static void osc701_capture_cb(term_scale_req_kind_t kind, uint32_t scale_pct, void *ctx)
+{
+    osc701_capture_t *cap = (osc701_capture_t *)ctx;
+    cap->calls++;
+    cap->last_kind = kind;
+    cap->last_pct = scale_pct;
+}
+
+TEST_FUNC(test_osc701_scale_request)
+{
+    reset();
+    osc701_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    term_core_set_scale_cb(&core, osc701_capture_cb, &cap);
+
+    feed_str(&core, "\x1b]701;scale=150\x07");
+    assert_eq(1, cap.calls);
+    assert_eq(TERM_SCALE_REQ_SET, cap.last_kind);
+    assert_eq(150u, cap.last_pct);
+
+    feed_str(&core, "\x1b]701;scale=up\x1b\\");
+    assert_eq(2, cap.calls);
+    assert_eq(TERM_SCALE_REQ_UP, cap.last_kind);
+
+    feed_str(&core, "\x1b]701;scale=down\x07");
+    assert_eq(3, cap.calls);
+    assert_eq(TERM_SCALE_REQ_DOWN, cap.last_kind);
+
+    feed_str(&core, "\x1b]701;scale=reset\x07");
+    assert_eq(4, cap.calls);
+    assert_eq(TERM_SCALE_REQ_RESET, cap.last_kind);
+
+    feed_str(&core, "\x1b]701;scale=175\x07");
+    feed_str(&core, "\x1b]701;foo=150\x07");
+    feed_str(&core, "\x1b]701;scale=\x07");
+    assert_eq(4, cap.calls);
+}
+
+TEST_FUNC(test_terminal_display_set_font_resize_and_rollback)
+{
+    setup(1280, 720, 1);
+    assert_eq(45, core.rows);
+    assert_eq(160, core.cols);
+
+    static uint8_t f12x24_buf[sizeof(psf2_t) + 128 * 48];
+    memset(f12x24_buf, 0, sizeof(f12x24_buf));
+    psf2_t *f24 = (psf2_t *)f12x24_buf;
+    f24->magic = PSF2_MAGIC;
+    f24->headersize = sizeof(psf2_t);
+    f24->numglyph = 128u;
+    f24->bytesperglyph = 48u;
+    f24->width = 12u;
+    f24->height = 24u;
+
+    g_malloc_fail_nth = 1;
+    assert_eq(-1, terminal_display_set_font(&D, f24, 100));
+    g_malloc_fail_nth = 0;
+    assert_eq(45, core.rows);
+    assert_eq(160, core.cols);
+    assert_eq(8u, D.font->width);
+
+    D.pending_winsize = false;
+    assert_eq(0, terminal_display_set_font(&D, f24, 200));
+    assert_eq(30, core.rows);
+    assert_eq(106, core.cols);
+    assert_eq(12u, D.font->width);
+    assert_true(D.pending_winsize);
+
+    terminal_display_close(&D);
+}
+
+TEST_FUNC(test_key_zoom_shortcuts_and_wm_font_switch)
+{
+    term_key_result_t res;
+
+    wm_evt_key_t zin = make_key(0x0Du, 0u, TERM_MOD_LCTRL | TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&zin, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_ZOOM_IN);
+    assert_eq(res.len, 0u);
+
+    wm_evt_key_t zout = make_key(0x0Cu, 0u, TERM_MOD_LCTRL | TERM_MOD_LSHIFT, 1u);
+    assert_true(term_key_translate(&zout, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_ZOOM_OUT);
+    assert_eq(res.len, 0u);
+
+    wm_evt_key_t zrst = make_key(0x0Bu, 0u, TERM_MOD_RCTRL | TERM_MOD_RSHIFT, 1u);
+    assert_true(term_key_translate(&zrst, true, &res));
+    assert_eq(res.action, TERM_KEY_ACTION_ZOOM_RESET);
+    assert_eq(res.len, 0u);
+
+    wm_evt_key_t zin_rep = zin;
+    zin_rep.action = WM_KEY_REPEAT;
+    assert_false(term_key_translate(&zin_rep, true, &res));
+
+    typedef struct {
+        psf2_t  hdr;
+        uint8_t glyphs[128][48];
+    } test_psf2_12x24_t;
+    test_psf2_12x24_t f24;
+    memset(&f24, 0, sizeof(f24));
+    f24.hdr.magic = PSF2_MAGIC;
+    f24.hdr.headersize = sizeof(psf2_t);
+    f24.hdr.numglyph = 128u;
+    f24.hdr.bytesperglyph = 48u;
+    f24.hdr.width = 12u;
+    f24.hdr.height = 24u;
+
+    init_test_font();
+    term_core_t core_w; memset(&core_w, 0, sizeof(core_w));
+    term_core_init(&core_w, 2, 4);
+    const uint32_t W = 48u, H = 48u;
+    term_wm_render_t r;
+    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core_w, W, H,
+                                    FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    term_wm_render_set_font(&r, &f24.hdr);
+    term_core_mark_all_dirty(&core_w);
+    term_wm_render_flush(&r);
+    assert_eq(r.shadow[22u * W + 0u], FG_COLOR);
+    assert_eq(r.shadow[23u * W + 0u], FG_COLOR);
+    assert_eq(r.shadow[21u * W + 0u], BG_COLOR);
+
+    term_wm_render_free(&r);
+    term_core_free(&core_w);
+}
+
 
 
 static void test_core_scrollback_ring_sticky_and_csi3j(void)
@@ -4929,4 +5060,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_wm_render_scrollbar_geometry_and_hit_map, suit
 HOST_CASE(HOSTTEST_SUITE_ID, test_key_scroll_shortcuts_and_repeat, suite_reset_malloc, test_key_scroll_shortcuts_and_repeat, suite_reset_malloc);
 
 
+HOST_CASE(HOSTTEST_SUITE_ID, test_osc701_scale_request, suite_reset_malloc, test_osc701_scale_request, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_terminal_display_set_font_resize_and_rollback, suite_reset_malloc, test_terminal_display_set_font_resize_and_rollback, suite_reset_malloc);
+HOST_CASE(HOSTTEST_SUITE_ID, test_key_zoom_shortcuts_and_wm_font_switch, suite_reset_malloc, test_key_zoom_shortcuts_and_wm_font_switch, suite_reset_malloc);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

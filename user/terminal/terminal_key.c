@@ -87,17 +87,28 @@ bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t 
         break;
     }
 
-    /* 2b. Clipboard shortcuts: exact Ctrl+Shift (no Alt) before plain Ctrl. */
+    /* 2b. Clipboard & zoom shortcuts: exact Ctrl+Shift (no Alt) before plain Ctrl. */
     if ((mods & TERM_MOD_CTRL) != 0u &&
         (mods & TERM_MOD_SHIFT) != 0u &&
         (mods & TERM_MOD_ALT) == 0u) {
         char base = (char)gui_ps2_scancode_to_ascii(sc, 0, 0);
-        if (base == 'c' || base == 'v') {
+        term_key_action_t act = TERM_KEY_ACTION_NONE;
+        if (base == 'c') {
+            act = TERM_KEY_ACTION_COPY;
+        } else if (base == 'v') {
+            act = TERM_KEY_ACTION_PASTE;
+        } else if (base == '=' || sc == 0x4Eu) {
+            act = TERM_KEY_ACTION_ZOOM_IN;
+        } else if (base == '-' || sc == 0x4Au) {
+            act = TERM_KEY_ACTION_ZOOM_OUT;
+        } else if (base == '0') {
+            act = TERM_KEY_ACTION_ZOOM_RESET;
+        }
+        if (act != TERM_KEY_ACTION_NONE) {
             if (ev->action != WM_KEY_DOWN) {
-                /* Swallow WM_KEY_REPEAT without leaking Ctrl+C/V to PTY. */
                 return false;
             }
-            out->action = (base == 'c') ? TERM_KEY_ACTION_COPY : TERM_KEY_ACTION_PASTE;
+            out->action = act;
             out->len = 0u;
             out->send_sigint = false;
             return true;

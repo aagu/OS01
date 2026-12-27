@@ -27,6 +27,9 @@ typedef enum {
     TERM_KEY_ACTION_SCROLL_PAGE_DOWN = 4,
     TERM_KEY_ACTION_SCROLL_TOP       = 5,
     TERM_KEY_ACTION_SCROLL_BOTTOM    = 6,
+    TERM_KEY_ACTION_ZOOM_IN          = 7,
+    TERM_KEY_ACTION_ZOOM_OUT         = 8,
+    TERM_KEY_ACTION_ZOOM_RESET       = 9,
 } term_key_action_t;
 
 typedef struct {

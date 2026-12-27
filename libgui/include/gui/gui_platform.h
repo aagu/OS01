@@ -149,6 +149,22 @@ uint32_t gui_platform_get_height(const gui_platform_t *platform);
 gui_mode_t gui_platform_get_mode(const gui_platform_t *platform);
 
 /**
+ * @brief 查询当前平台缩放因子（100 / 125 / 150 / 200）
+ */
+uint32_t gui_platform_get_scale_pct(const gui_platform_t *platform);
+
+/**
+ * @brief 查询当前平台物理像素宽度/高度
+ */
+uint32_t gui_platform_get_physical_width(const gui_platform_t *platform);
+uint32_t gui_platform_get_physical_height(const gui_platform_t *platform);
+
+/**
+ * @brief 设置平台缩放因子（100 / 125 / 150 / 200）
+ */
+int gui_platform_set_scale_pct(gui_platform_t *platform, uint32_t scale_pct);
+
+/**
  * @brief 单步迭代 GUI 定时器、脏矩形光栅化与受控帧呈现
  *
  * @param platform 平台上下文句柄

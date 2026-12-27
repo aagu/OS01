@@ -48,6 +48,7 @@ flags wm_cap_flags : u32 {
     WM_CAP_LAYERS        = 1 << 4,
     WM_CAP_LAYER_V2      = 1 << 5,
     WM_CAP_SHELL_MGMT    = 1 << 6,
+    WM_CAP_SCALE         = 1 << 7,
 }
 
 flags wm_layer_anchor_flags : u32 {
@@ -344,6 +345,16 @@ req 0x0015 shell_set_config [obj=root, transport=unix, cap=WM_CAP_SHELL_MGMT] {
     zero u32 reserved;
 }
 
+req 0x0016 set_scale [obj=root] {
+    u32 scale_pct;
+    zero u32 reserved;
+}
+
+req 0x0017 set_buffer_scale [obj=surface] {
+    u32 scale_pct;
+    zero u32 reserved;
+}
+
 // ---------------------------------------------------------------------------
 // Server -> Client events (0x0100..0x01FF)
 // ---------------------------------------------------------------------------
@@ -354,7 +365,7 @@ evt 0x0100 welcome [obj=root, phase=handshake] {
     u32 screen_width;
     u32 screen_height;
     u32 format;
-    zero u32 reserved;
+    u32 scale_pct;
 }
 
 evt 0x0101 error [obj=any, phase=any] {
@@ -447,5 +458,14 @@ evt 0x010D shell_hotkey [obj=root, transport=unix, cap=WM_CAP_SHELL_MGMT] {
 
 evt 0x010E dismiss [obj=surface, cap=WM_CAP_LAYER_V2] {
     enum wm_dismiss_reason reason;
+    zero u32 reserved;
+}
+
+evt 0x010F output_scale [obj=root] {
+    u32 scale_pct;
+    u32 logical_width;
+    u32 logical_height;
+    u32 phys_width;
+    u32 phys_height;
     zero u32 reserved;
 }

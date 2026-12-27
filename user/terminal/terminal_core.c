@@ -657,6 +657,43 @@ void term_core_set_osc52_cb(term_core_t *t, term_osc52_cb_t cb, void *ctx)
     t->osc_ctx = ctx;
 }
 
+void term_core_set_scale_cb(term_core_t *t, term_scale_cb_t cb, void *ctx)
+{
+    if (!t) return;
+    t->on_scale = cb;
+    t->scale_ctx = ctx;
+}
+
+static void osc701_dispatch(term_core_t *t)
+{
+    if (!t || t->osc_overflow || !t->on_scale || t->osc_len == 0u) {
+        return;
+    }
+    if (t->osc_len >= sizeof(t->osc701_buf)) {
+        return;
+    }
+    t->osc701_buf[t->osc_len] = '\0';
+    if (strncmp(t->osc701_buf, "scale=", 6u) != 0) {
+        return;
+    }
+    const char *val = t->osc701_buf + 6u;
+    if (strcmp(val, "100") == 0) {
+        t->on_scale(TERM_SCALE_REQ_SET, 100u, t->scale_ctx);
+    } else if (strcmp(val, "125") == 0) {
+        t->on_scale(TERM_SCALE_REQ_SET, 125u, t->scale_ctx);
+    } else if (strcmp(val, "150") == 0) {
+        t->on_scale(TERM_SCALE_REQ_SET, 150u, t->scale_ctx);
+    } else if (strcmp(val, "200") == 0) {
+        t->on_scale(TERM_SCALE_REQ_SET, 200u, t->scale_ctx);
+    } else if (strcmp(val, "up") == 0) {
+        t->on_scale(TERM_SCALE_REQ_UP, 0u, t->scale_ctx);
+    } else if (strcmp(val, "down") == 0) {
+        t->on_scale(TERM_SCALE_REQ_DOWN, 0u, t->scale_ctx);
+    } else if (strcmp(val, "reset") == 0) {
+        t->on_scale(TERM_SCALE_REQ_RESET, 100u, t->scale_ctx);
+    }
+}
+
 term_cell_t *term_core_screen(term_core_t *t)
 {
     return t->alt_active ? t->alt_buf : t->main_buf;
@@ -779,7 +816,11 @@ bool term_core_input(term_core_t *t, uint8_t c)
     }
     if (t->csi_state == CS_OSC) {
         if (c == 0x07) {
-            osc52_dispatch(t);
+            if (t->osc_kind == 1u) {
+                osc52_dispatch(t);
+            } else if (t->osc_kind == 2u) {
+                osc701_dispatch(t);
+            }
             t->csi_state = CS_NORMAL;
             return false;
         }
@@ -795,31 +836,56 @@ bool term_core_input(term_core_t *t, uint8_t c)
             return false;
         }
         if (!t->osc_is_dcs && !t->osc_overflow) {
-            if (t->osc_hdr_len < 3u) {
-                t->osc_hdr[t->osc_hdr_len++] = c;
-                if (t->osc_hdr_len == 3u) {
-                    if (memcmp(t->osc_hdr, "52;", 3u) != 0) {
-                        t->osc_overflow = true;
-                    } else if (!t->osc_buf) {
-                        t->osc_buf = (char *)malloc(TERM_OSC52_BUF_CAP);
-                        if (t->osc_buf) {
-                            t->osc_cap = TERM_OSC52_BUF_CAP;
+            if (t->osc_kind == 0u) {
+                if (t->osc_hdr_len < 4u) {
+                    t->osc_hdr[t->osc_hdr_len++] = c;
+                    if (t->osc_hdr_len == 3u) {
+                        if (memcmp(t->osc_hdr, "52;", 3u) == 0) {
+                            t->osc_kind = 1u;
+                            if (!t->osc_buf) {
+                                t->osc_buf = (char *)malloc(TERM_OSC52_BUF_CAP);
+                                if (t->osc_buf) {
+                                    t->osc_cap = TERM_OSC52_BUF_CAP;
+                                } else {
+                                    t->osc_overflow = true;
+                                }
+                            }
+                        } else if (memcmp(t->osc_hdr, "701", 3u) != 0) {
+                            t->osc_overflow = true;
+                        }
+                    } else if (t->osc_hdr_len == 4u) {
+                        if (memcmp(t->osc_hdr, "701;", 4u) == 0) {
+                            t->osc_kind = 2u;
                         } else {
                             t->osc_overflow = true;
                         }
                     }
+                } else {
+                    t->osc_overflow = true;
                 }
-            } else if (t->osc_buf && t->osc_len < t->osc_cap) {
-                t->osc_buf[t->osc_len++] = (char)c;
-            } else {
-                t->osc_overflow = true;
+            } else if (t->osc_kind == 1u) {
+                if (t->osc_buf && t->osc_len < t->osc_cap) {
+                    t->osc_buf[t->osc_len++] = (char)c;
+                } else {
+                    t->osc_overflow = true;
+                }
+            } else if (t->osc_kind == 2u) {
+                if (t->osc_len + 1u < sizeof(t->osc701_buf)) {
+                    t->osc701_buf[t->osc_len++] = (char)c;
+                } else {
+                    t->osc_overflow = true;
+                }
             }
         }
         return false;
     }
     if (t->csi_state == CS_OSC_ESC) {
         if (c == '\\') {
-            osc52_dispatch(t);
+            if (t->osc_kind == 1u) {
+                osc52_dispatch(t);
+            } else if (t->osc_kind == 2u) {
+                osc701_dispatch(t);
+            }
         }
         t->csi_state = CS_NORMAL;
         return false;
@@ -840,6 +906,7 @@ bool term_core_input(term_core_t *t, uint8_t c)
             t->osc_len = 0u;
             t->osc_overflow = false;
             t->osc_hdr_len = 0u;
+            t->osc_kind = 0u;
             t->osc_is_dcs = (c == 'P');
             return false;
         }

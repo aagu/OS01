@@ -372,3 +372,43 @@ void gui_prim_blit_argb8888(const gui_raster_target_t *s, int32_t x, int32_t y, 
         }
     }
 }
+
+void gui_prim_blit_a8_scaled(const gui_raster_target_t *s, int32_t dst_x, int32_t dst_y,
+                             int32_t dst_w, int32_t dst_h,
+                             const uint8_t *alpha_map, int32_t src_w, int32_t src_h,
+                             int32_t map_stride, uint32_t rgb, uint8_t opa)
+{
+    if (!s || !s->pixels || !alpha_map || dst_w <= 0 || dst_h <= 0 ||
+        src_w <= 0 || src_h <= 0 || opa == 0u) {
+        return;
+    }
+    if (dst_w == src_w && dst_h == src_h) {
+        gui_prim_blit_a8(s, dst_x, dst_y, dst_w, dst_h, alpha_map, map_stride, rgb, opa);
+        return;
+    }
+    gui_clip_t box = { dst_x, dst_y, dst_x + dst_w, dst_y + dst_h };
+    gui_clip_t vis;
+    if (!gui_clip_intersect(box, s->clip, &vis)) {
+        return;
+    }
+    uint32_t color = rgb & 0x00FFFFFFu;
+    for (int32_t py = vis.y1; py < vis.y2; py++) {
+        int32_t sy = (int32_t)(((int64_t)(py - dst_y) * (int64_t)src_h) / (int64_t)dst_h);
+        if (sy >= src_h) sy = src_h - 1;
+        const uint8_t *src_row = alpha_map + (size_t)sy * (size_t)map_stride;
+        uint32_t *dst_row = &s->pixels[(size_t)(py - s->origin_y) * (size_t)s->stride_px
+                                       + (size_t)(vis.x1 - s->origin_x)];
+        int32_t len = vis.x2 - vis.x1;
+        for (int32_t i = 0; i < len; i++) {
+            int32_t sx = (int32_t)(((int64_t)(vis.x1 + i - dst_x) * (int64_t)src_w) / (int64_t)dst_w);
+            if (sx >= src_w) sx = src_w - 1;
+            uint8_t a = src_row[sx];
+            if (a == 0u) continue;
+            if (opa != 255u) {
+                a = (uint8_t)(((uint32_t)a * opa + 127u) / 255u);
+                if (a == 0u) continue;
+            }
+            dst_row[i] = (a == 255u) ? color : gui_color_blend_rgb(dst_row[i], color, a);
+        }
+    }
+}

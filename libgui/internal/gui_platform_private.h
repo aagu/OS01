@@ -39,8 +39,11 @@ extern "C" {
 
 struct gui_platform {
     gui_mode_t mode;
-    uint32_t width;
-    uint32_t height;
+    uint32_t width;        /* 逻辑像素宽度 */
+    uint32_t height;       /* 逻辑像素高度 */
+    uint32_t scale_pct;    /* HiDPI 缩放百分比 (100/125/150/200) */
+    uint32_t phys_w;       /* 物理像素宽度 */
+    uint32_t phys_h;       /* 物理像素高度 */
     uint32_t buffer_lines;
     gui_pixel_format_t pixel_format;
 
@@ -64,6 +67,8 @@ struct gui_platform {
     uint32_t      wm_pending_cfg_serial;
     uint32_t      wm_pending_cfg_w;
     uint32_t      wm_pending_cfg_h;
+    bool          wm_pending_scale;
+    uint32_t      wm_pending_scale_pct;
     bool          wm_closed;
     int           wm_disconnect_errno;
     bool          wm_role_v2;

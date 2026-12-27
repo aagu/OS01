@@ -16,6 +16,7 @@
 
 #include <gui_font_private.h>
 #include <gui_cursor_icon.h>
+#include <wm/wm_scale.h>
 
 /* ── LRU 字形缓存节点 ──────────────────────────────────────────────── */
 
@@ -458,17 +459,33 @@ const gui_builtin_font_t *gui_font_get_builtin(gui_theme_font_t role)
     return &g_gui_builtin_fonts[idx];
 }
 
+const gui_builtin_font_t *gui_font_get_builtin_scaled(gui_theme_font_t role,
+                                                      uint32_t scale_pct)
+{
+    unsigned idx = (unsigned)role;
+    if (idx >= GUI_THEME_FONT_ROLE_COUNT)
+        idx = (unsigned)GUI_THEME_FONT_BODY;
+    uint32_t sidx = wm_scale_index(scale_pct);
+    return &g_gui_builtin_fonts_scaled[sidx][idx];
+}
+
 const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
 {
     return &gui_cursor_icon;
 }
 
-bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
-                             gui_builtin_ascii_glyph_t *out)
+const gui_bitmap_argb8888_t *gui_cursor_icon_get_scaled(uint32_t scale_pct)
+{
+    return &gui_cursor_icons_scaled[wm_scale_index(scale_pct)];
+}
+
+bool gui_builtin_ascii_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                    uint32_t codepoint,
+                                    gui_builtin_ascii_glyph_t *out)
 {
     if (!out)
         return false;
-    const gui_builtin_font_t *bf = gui_font_get_builtin(role);
+    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(role, scale_pct);
     if (codepoint < GUI_BUILTIN_ASCII_FIRST || codepoint > GUI_BUILTIN_ASCII_LAST)
         codepoint = '?';
     const gui_builtin_glyph_t *g = &bf->glyphs[codepoint - GUI_BUILTIN_ASCII_FIRST];
@@ -481,6 +498,12 @@ bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
     out->ascender    = bf->ascender;
     out->line_height = bf->line_height;
     return true;
+}
+
+bool gui_builtin_ascii_glyph(gui_theme_font_t role, uint32_t codepoint,
+                             gui_builtin_ascii_glyph_t *out)
+{
+    return gui_builtin_ascii_glyph_scaled(role, WM_SCALE_PCT_100, codepoint, out);
 }
 
 uint32_t gui_font_utf8_next(const char **cursor)
@@ -551,10 +574,11 @@ uint32_t gui_font_utf8_next(const char **cursor)
     return 0xFFFDu;
 }
 
-void gui_font_lookup_glyph(gui_theme_font_t role, gui_font_t *fallback,
-                           uint32_t codepoint, gui_glyph_view_t *out)
+void gui_font_lookup_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                  gui_font_t *fallback, uint32_t codepoint,
+                                  gui_glyph_view_t *out)
 {
-    const gui_builtin_font_t *bf = gui_font_get_builtin(role);
+    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(role, scale_pct);
     if (codepoint >= GUI_BUILTIN_ASCII_FIRST && codepoint <= GUI_BUILTIN_ASCII_LAST) {
         const gui_builtin_glyph_t *g = &bf->glyphs[codepoint - GUI_BUILTIN_ASCII_FIRST];
         out->bitmap = (g->width > 0 && g->height > 0) ? (bf->bitmap_data + g->data_offset) : NULL;
@@ -584,19 +608,36 @@ void gui_font_lookup_glyph(gui_theme_font_t role, gui_font_t *fallback,
     out->is_tofu = true;
 }
 
-void gui_font_measure_text(gui_theme_font_t role, gui_font_t *fallback,
-                           const char *text, int32_t max_width, bool wrap,
-                           int32_t *out_w, int32_t *out_h)
+void gui_font_lookup_glyph(gui_theme_font_t role, gui_font_t *fallback,
+                           uint32_t codepoint, gui_glyph_view_t *out)
 {
-    const gui_builtin_font_t *bf = gui_font_get_builtin(role);
+    gui_font_lookup_glyph_scaled(role, WM_SCALE_PCT_100, fallback, codepoint, out);
+}
+
+static int32_t phys_to_logical_ceil(int32_t phys, uint32_t scale_pct)
+{
+    uint32_t sc = wm_scale_normalize(scale_pct);
+    if (phys <= 0 || sc == WM_SCALE_PCT_100)
+        return phys;
+    return (int32_t)(((uint64_t)(uint32_t)phys * 100ULL + (uint64_t)sc - 1ULL) / (uint64_t)sc);
+}
+
+void gui_font_measure_text_scaled(gui_theme_font_t role, uint32_t scale_pct,
+                                  gui_font_t *fallback, const char *text,
+                                  int32_t max_width, bool wrap,
+                                  int32_t *out_w, int32_t *out_h)
+{
+    uint32_t sc = wm_scale_normalize(scale_pct);
+    const gui_builtin_font_t *bf = gui_font_get_builtin_scaled(role, sc);
     int32_t lh = (int32_t)bf->line_height;
 
     if (!text || text[0] == '\0') {
         if (out_w) *out_w = 0;
-        if (out_h) *out_h = lh;
+        if (out_h) *out_h = phys_to_logical_ceil(lh, sc);
         return;
     }
 
+    int32_t phys_max_w = (max_width > 0) ? wm_scale_to_phys_i32(max_width, sc) : 0;
     int32_t cur_w = 0;
     int32_t best_w = 0;
     int32_t lines = 1;
@@ -613,9 +654,9 @@ void gui_font_measure_text(gui_theme_font_t role, gui_font_t *fallback,
             continue;
         }
         gui_glyph_view_t g;
-        gui_font_lookup_glyph(role, fallback, cp, &g);
+        gui_font_lookup_glyph_scaled(role, sc, fallback, cp, &g);
         int32_t adv = (int32_t)g.advance;
-        if (wrap && max_width > 0 && cur_w > 0 && cur_w + adv > max_width) {
+        if (wrap && phys_max_w > 0 && cur_w > 0 && cur_w + adv > phys_max_w) {
             if (cur_w > best_w)
                 best_w = cur_w;
             cur_w = adv;
@@ -627,6 +668,14 @@ void gui_font_measure_text(gui_theme_font_t role, gui_font_t *fallback,
     if (cur_w > best_w)
         best_w = cur_w;
 
-    if (out_w) *out_w = best_w;
-    if (out_h) *out_h = lines * lh;
+    if (out_w) *out_w = phys_to_logical_ceil(best_w, sc);
+    if (out_h) *out_h = phys_to_logical_ceil(lines * lh, sc);
+}
+
+void gui_font_measure_text(gui_theme_font_t role, gui_font_t *fallback,
+                           const char *text, int32_t max_width, bool wrap,
+                           int32_t *out_w, int32_t *out_h)
+{
+    gui_font_measure_text_scaled(role, WM_SCALE_PCT_100, fallback, text,
+                                 max_width, wrap, out_w, out_h);
 }

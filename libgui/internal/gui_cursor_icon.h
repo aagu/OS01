@@ -17,6 +17,7 @@ extern "C" {
 #endif
 
 extern const gui_bitmap_argb8888_t gui_cursor_icon;
+extern const gui_bitmap_argb8888_t gui_cursor_icons_scaled[4];
 
 #ifdef __cplusplus
 }

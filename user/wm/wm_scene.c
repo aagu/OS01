@@ -389,24 +389,38 @@ static void revoke_window_grabs(wm_scene_t *scene, wm_win_handle_t h, bool notif
     }
 }
 
-void wm_scene_init(wm_scene_t *scene, int32_t screen_w, int32_t screen_h,
-                   const wm_scene_ops_t *ops, void *ops_ctx)
+void wm_scene_init_scaled(wm_scene_t *scene, int32_t phys_w, int32_t phys_h,
+                          uint32_t scale_pct, const wm_scene_ops_t *ops,
+                          void *ops_ctx)
 {
     memset(scene, 0, sizeof(*scene));
-    scene->screen_w = screen_w > 0 ? screen_w : 1024;
-    scene->screen_h = screen_h > 0 ? screen_h : 768;
-    scene->scale_pct = 100u;
+    if (!wm_scale_is_valid(scale_pct)) {
+        scale_pct = WM_SCALE_PCT_100;
+    }
+    scene->phys_w = phys_w > 0 ? phys_w : 1024;
+    scene->phys_h = phys_h > 0 ? phys_h : 768;
+    scene->screen_w = scene->phys_w;
+    scene->screen_h = scene->phys_h;
+    scene->scale_pct = scale_pct;
     scene->form_factor = wm_scene_detect_form_factor(scene->screen_w, scene->scale_pct);
     scene->theme_seed = GFX_SEED_SAGE;
     scene->dark_mode = false;
     scene->focus_ring_dp = GFX_FOCUS_RING_DP_DEFAULT;
     scene->ptr_x = scene->screen_w / 2;
     scene->ptr_y = scene->screen_h / 2;
+    scene->phys_ptr_x = scene->ptr_x;
+    scene->phys_ptr_y = scene->ptr_y;
     if (ops) {
         scene->ops = *ops;
     }
     scene->ops_ctx = ops_ctx;
     wm_scene_damage_screen(scene, (wm_irect_t){0, 0, scene->screen_w, scene->screen_h});
+}
+
+void wm_scene_init(wm_scene_t *scene, int32_t screen_w, int32_t screen_h,
+                   const wm_scene_ops_t *ops, void *ops_ctx)
+{
+    wm_scene_init_scaled(scene, screen_w, screen_h, WM_SCALE_PCT_100, ops, ops_ctx);
 }
 
 wm_window_t *wm_scene_get_window(wm_scene_t *scene, wm_win_handle_t h)
@@ -1139,6 +1153,39 @@ void wm_scene_damage_content(wm_scene_t *scene, wm_win_handle_t h, wm_irect_t lo
     wm_scene_damage_screen(scene, vis);
 }
 
+void wm_scene_damage_logical(wm_scene_t *scene, wm_irect_t logical_rect)
+{
+    wm_scene_damage_screen(scene, logical_rect);
+}
+
+void wm_scene_damage_buffer(wm_scene_t *scene, wm_win_handle_t h,
+                            wm_irect_t buf_rect, uint32_t buf_w, uint32_t buf_h)
+{
+    const wm_window_t *w = wm_scene_get_window_const(scene, h);
+    if (!w || !w->mapped || buf_rect.w <= 0 || buf_rect.h <= 0) {
+        return;
+    }
+    if (buf_w == 0u || buf_h == 0u) {
+        wm_scene_damage_content(scene, h, (wm_irect_t){0, 0, (int32_t)w->content_w,
+                                                       (int32_t)w->content_h});
+        return;
+    }
+    wm_irect_t local = buf_rect;
+    if ((uint32_t)local.w != w->content_w || (uint32_t)local.h != w->content_h) {
+        int64_t x0 = ((int64_t)local.x * (int64_t)w->content_w) / (int64_t)buf_w;
+        int64_t y0 = ((int64_t)local.y * (int64_t)w->content_h) / (int64_t)buf_h;
+        int64_t x1 = (((int64_t)local.x + local.w) * (int64_t)w->content_w +
+                      (int64_t)buf_w - 1) / (int64_t)buf_w;
+        int64_t y1 = (((int64_t)local.y + local.h) * (int64_t)w->content_h +
+                      (int64_t)buf_h - 1) / (int64_t)buf_h;
+        local.x = (int32_t)x0;
+        local.y = (int32_t)y0;
+        local.w = (int32_t)(x1 - x0);
+        local.h = (int32_t)(y1 - y0);
+    }
+    wm_scene_damage_content(scene, h, local);
+}
+
 void wm_scene_clear_damage(wm_scene_t *scene)
 {
     if (scene) {
@@ -1662,13 +1709,20 @@ void wm_scene_relayout(wm_scene_t *scene)
     notify_shell_windows_changed(scene);
 }
 
-void wm_scene_set_scale(wm_scene_t *scene, uint32_t scale_pct)
+bool wm_scene_set_scale(wm_scene_t *scene, uint32_t scale_pct)
 {
-    if (!scene) {
-        return;
+    if (!scene || !wm_scale_is_valid(scale_pct)) {
+        return false;
     }
-    scene->scale_pct = gui_clamp_scale_pct(scale_pct);
+    if (scene->scale_pct == scale_pct) {
+        return false;
+    }
+    scene->scale_pct = scale_pct;
+    scene->interact_mode = WM_INTERACT_NONE;
+    scene->interact_win = 0;
+    scene->resize_changed = false;
     wm_scene_relayout(scene);
+    return true;
 }
 
 void wm_scene_set_form_factor_override(wm_scene_t *scene, bool enabled, wm_form_factor_t ff)
@@ -2167,6 +2221,13 @@ static void sync_hover(wm_scene_t *scene, int32_t px, int32_t py, uint8_t button
     }
 }
 
+void wm_scene_handle_pointer_phys(wm_scene_t *scene, int32_t phys_x, int32_t phys_y,
+                                  uint8_t buttons, uint8_t changed_buttons,
+                                  int8_t wheel)
+{
+    wm_scene_handle_pointer(scene, phys_x, phys_y, buttons, changed_buttons, wheel);
+}
+
 void wm_scene_handle_pointer(wm_scene_t *scene, int32_t px, int32_t py,
                              uint8_t buttons, uint8_t changed_buttons,
                              int8_t wheel)
@@ -2186,6 +2247,8 @@ void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
     bool moved = (px != scene->ptr_x || py != scene->ptr_y);
     scene->ptr_x = px;
     scene->ptr_y = py;
+    scene->phys_ptr_x = px;
+    scene->phys_ptr_y = py;
     scene->ptr_buttons = buttons;
 
     bool left_pressed = ((changed_buttons & 1u) != 0u) && ((buttons & 1u) != 0u);
@@ -2603,6 +2666,33 @@ void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
     if (key->action == WM_KEY_DOWN && has_ctrl && has_alt && is_esc) {
         if (scene->pointer_grab_win != 0 || scene->keyboard_grab_win != 0) {
             wm_scene_release_all_grabs(scene);
+            wm_key_suppressed_set(scene, slot);
+            return;
+        }
+    }
+
+    /* 2b. Ctrl+Alt+= / - / 0 runtime scale switching (even under grab) */
+    if (key->action == WM_KEY_DOWN && has_ctrl && has_alt &&
+        scene->ops.on_scale_request) {
+        bool is_plus = (key->physical_key == 0x0Du || key->physical_key == 0x4Eu ||
+                        key->codepoint == '=' || key->codepoint == '+');
+        bool is_minus = (key->physical_key == 0x0Cu || key->physical_key == 0x4Au ||
+                         key->codepoint == '-' || key->codepoint == '_');
+        bool is_zero = (key->physical_key == 0x0Bu || key->codepoint == '0');
+        if (is_plus) {
+            scene->ops.on_scale_request(scene->ops_ctx,
+                                        wm_scale_step(scene->scale_pct, 1));
+            wm_key_suppressed_set(scene, slot);
+            return;
+        }
+        if (is_minus) {
+            scene->ops.on_scale_request(scene->ops_ctx,
+                                        wm_scale_step(scene->scale_pct, -1));
+            wm_key_suppressed_set(scene, slot);
+            return;
+        }
+        if (is_zero) {
+            scene->ops.on_scale_request(scene->ops_ctx, WM_SCALE_PCT_100);
             wm_key_suppressed_set(scene, slot);
             return;
         }

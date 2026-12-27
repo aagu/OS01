@@ -683,6 +683,21 @@ static int wm_cli_on_shell_hotkey(void *user_ctx,
     return 0;
 }
 
+static int wm_cli_on_output_scale(void *user_ctx,
+                                  const wm_msg_hdr_t *hdr,
+                                  const wm_evt_output_scale_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (!client || !ev || !wm_scale_is_valid(ev->scale_pct)) {
+        return -1;
+    }
+    client->screen.scale_pct = ev->scale_pct;
+    if (client->callbacks.on_output_scale) {
+        client->callbacks.on_output_scale(client, ev, client->user_data);
+    }
+    return 0;
+}
+
 static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
     .on_welcome = NULL,
     .on_error = wm_cli_on_error,
@@ -699,6 +714,7 @@ static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
     .on_shell_window_list = wm_cli_on_shell_window_list,
     .on_shell_hotkey = wm_cli_on_shell_hotkey,
     .on_dismiss = wm_cli_on_dismiss,
+    .on_output_scale = wm_cli_on_output_scale,
 };
 
 static int wm_client_handle_frame(wm_client_t *client,
@@ -928,6 +944,10 @@ static int wm_client_handshake(wm_client_t *client, bool request_shell_mgmt) {
                              (request_shell_mgmt ? WM_CAP_SHELL_MGMT : 0u);
     }
 
+    if (client->callbacks.on_output_scale != NULL) {
+        hello.capabilities |= WM_CAP_SCALE;
+    }
+
     int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);
     if (deadline < 0) {
         return -1;
@@ -1013,6 +1033,9 @@ static int wm_client_handshake(wm_client_t *client, bool request_shell_mgmt) {
         client->screen.format = welcome.format;
         client->screen.capabilities = welcome.capabilities;
         client->screen.server_version = welcome.server_version;
+        client->screen.scale_pct = wm_scale_is_valid(welcome.scale_pct)
+                                       ? welcome.scale_pct
+                                       : WM_SCALE_PCT_100;
 
         client->chan.negotiated_version = welcome.server_version;
         client->chan.negotiated_caps = welcome.capabilities;
@@ -1299,6 +1322,29 @@ bool wm_client_has_capability(const wm_client_t *client, uint32_t cap) {
         return false;
     }
     return (client->screen.capabilities & cap) == cap;
+}
+
+int wm_client_set_scale(wm_client_t *client, uint32_t scale_pct) {
+    wm_req_set_scale_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_set_scale_t)];
+    size_t frame_len = 0u;
+
+    if (!client || !wm_scale_is_valid(scale_pct)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    req.scale_pct = scale_pct;
+    req.reserved = 0u;
+    if (wm_proto_encode_req_set_scale(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                      &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(client, frame, frame_len, false);
 }
 
 int wm_clipboard_set_text(wm_client_t *client, const char *utf8, size_t len) {

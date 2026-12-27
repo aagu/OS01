@@ -164,6 +164,9 @@ typedef struct mock_wm_server {
     uint32_t last_commit_buf_gen;
     uint32_t last_ack_serial;
     bool hold_release;
+    uint32_t welcome_scale_pct;
+    uint32_t last_buffer_scale;
+    uint32_t last_hello_caps;
     mock_slot_t slots[2];
 } mock_wm_server_t;
 
@@ -201,15 +204,24 @@ static void mock_handle_frame(mock_wm_server_t *srv,
 
     switch (hdr->type) {
     case WM_REQ_HELLO: {
+        wm_req_hello_t hreq;
+        memcpy(&hreq, payload, sizeof(hreq));
+        srv->last_hello_caps = hreq.capabilities;
         wm_evt_welcome_t w = {
             .server_version = WM_PROTO_VERSION,
-            .capabilities = 0u,
+            .capabilities = WM_CAP_SCALE,
             .screen_width = 1024u,
             .screen_height = 768u,
             .format = WM_FORMAT_XRGB8888,
-            .reserved = 0u,
+            .scale_pct = srv->welcome_scale_pct,
         };
         mock_send_frame(cfd, WM_EVT_WELCOME, 0u, &w, sizeof(w));
+        break;
+    }
+    case WM_REQ_SET_BUFFER_SCALE: {
+        wm_req_set_buffer_scale_t req;
+        memcpy(&req, payload, sizeof(req));
+        srv->last_buffer_scale = req.scale_pct;
         break;
     }
     case WM_REQ_CREATE_SURFACE: {
@@ -907,6 +919,76 @@ static void attach_windowed_input(gui_platform_t *p, gui_input_t **out,
     *out = in;
 }
 
+static void windowed_hidpi_welcome_and_runtime_scale_switch(void) {
+    g_gfx_stub_calls = 0;
+    mock_wm_server_t srv;
+    assert_eq(mock_server_start(&srv, "hidpi"), 0);
+    pthread_mutex_lock(&srv.mu);
+    srv.welcome_scale_pct = 150u;
+    pthread_mutex_unlock(&srv.mu);
+
+    gui_config_t cfg = {
+        .mode = GUI_MODE_WINDOWED,
+        .width = 200,
+        .height = 100,
+        .window_title = "HiDPI Window",
+        .wm_socket_path = srv.sock_path,
+    };
+    gui_platform_t *plat = gui_platform_create(&cfg);
+    assert_not_null(plat);
+    assert_eq(gui_platform_get_scale_pct(plat), 150u);
+    assert_eq(gui_platform_get_width(plat), 200u);
+    assert_eq(gui_platform_get_height(plat), 100u);
+    assert_eq(gui_platform_get_physical_width(plat), 300u);
+    assert_eq(gui_platform_get_physical_height(plat), 150u);
+
+    uint32_t delay = 0;
+    assert_eq(gui_platform_step(plat, &delay), GUI_STATUS_OK);
+    assert_true(mock_wait_commits(&srv, 1u));
+
+    pthread_mutex_lock(&srv.mu);
+    assert_true((srv.last_hello_caps & WM_CAP_SCALE) != 0u);
+    assert_eq(srv.last_buffer_scale, 150u);
+    uint32_t slot0 = srv.last_commit_buf_id;
+    assert_eq(srv.slots[slot0].width, 300u);
+    assert_eq(srv.slots[slot0].height, 150u);
+    pthread_mutex_unlock(&srv.mu);
+
+    /* Send runtime WM_EVT_OUTPUT_SCALE -> 200% */
+    wm_evt_output_scale_t sc_evt = {
+        .scale_pct = 200u,
+        .logical_width = 640u,
+        .logical_height = 360u,
+        .phys_width = 1280u,
+        .phys_height = 720u,
+        .reserved = 0u,
+    };
+    pthread_mutex_lock(&srv.mu);
+    mock_send_frame(srv.client_fd, WM_EVT_OUTPUT_SCALE, 0u, &sc_evt, sizeof(sc_evt));
+    pthread_mutex_unlock(&srv.mu);
+    usleep(5000);
+    assert_eq(gui_platform_step(plat, &delay), GUI_STATUS_OK);
+    assert_true(mock_wait_commits(&srv, 2u));
+
+    assert_eq(gui_platform_get_scale_pct(plat), 200u);
+    assert_eq(gui_platform_get_width(plat), 200u);
+    assert_eq(gui_platform_get_height(plat), 100u);
+    assert_eq(gui_platform_get_physical_width(plat), 400u);
+    assert_eq(gui_platform_get_physical_height(plat), 200u);
+
+    pthread_mutex_lock(&srv.mu);
+    assert_eq(srv.last_buffer_scale, 200u);
+    uint32_t slot1 = srv.last_commit_buf_id;
+    assert_eq(srv.slots[slot1].width, 400u);
+    assert_eq(srv.slots[slot1].height, 200u);
+    pthread_mutex_unlock(&srv.mu);
+
+    gui_platform_destroy(plat);
+    mock_server_stop(&srv);
+    assert_eq(g_gfx_stub_calls, 0);
+}
+
+
 static void test_windowed_multi_platform_lifecycle(void)
 {
     g_gfx_stub_calls = 0;
@@ -1358,5 +1440,6 @@ HOST_CASE(gui_windowed, windowed_server_disconnect_returns_closed, NULL, windowe
 HOST_CASE(gui_windowed, windowed_multi_platform_lifecycle, NULL, test_windowed_multi_platform_lifecycle, NULL);
 HOST_CASE(gui_windowed, windowed_create_confirm_and_errors, NULL, test_windowed_create_confirm_and_errors, NULL);
 HOST_CASE(gui_windowed, windowed_gui6c_auto_dismiss_and_input_rect, NULL, test_windowed_gui6c_auto_dismiss_and_input_rect, NULL);
+HOST_CASE(gui_windowed, windowed_hidpi_welcome_and_runtime_scale_switch, NULL, windowed_hidpi_welcome_and_runtime_scale_switch, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

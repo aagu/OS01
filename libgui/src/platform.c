@@ -9,6 +9,7 @@
 #include <gui_tick.h>
 #include <gui_widget_private.h>
 #include <gfx.h>
+#include <wm/wm_scale.h>
 #include "gfx_client_policy.h"
 #include <uapi/fb.h>
 
@@ -155,7 +156,9 @@ static void wm_on_pointer(wm_surface_t *surface,
     if (!p || !ev || surface != p->wm_surface || !p->input) {
         return;
     }
-    gui_input_wm_enqueue_pointer(p->input, ev->x, ev->y, ev->kind,
+    int32_t lx = wm_scale_to_logical_i32(ev->x, p->scale_pct);
+    int32_t ly = wm_scale_to_logical_i32(ev->y, p->scale_pct);
+    gui_input_wm_enqueue_pointer(p->input, lx, ly, ev->kind,
                                  ev->buttons, ev->changed_buttons, ev->wheel);
 }
 
@@ -223,6 +226,18 @@ static void wm_on_dismiss(wm_surface_t *surface,
     }
 }
 
+static void wm_on_output_scale(wm_client_t *client,
+                               const wm_evt_output_scale_t *ev,
+                               void *user_data)
+{
+    gui_platform_t *p = (gui_platform_t *)user_data;
+    if (!p || !ev || client != p->wm_client) {
+        return;
+    }
+    p->wm_pending_scale = true;
+    p->wm_pending_scale_pct = wm_scale_normalize(ev->scale_pct);
+}
+
 static const wm_callbacks_t g_wm_callbacks = {
     .on_configure  = wm_on_configure,
     .on_key        = wm_on_key,
@@ -233,6 +248,7 @@ static const wm_callbacks_t g_wm_callbacks = {
     .on_error      = wm_on_error,
     .on_disconnect = wm_on_disconnect,
     .on_dismiss    = wm_on_dismiss,
+    .on_output_scale = wm_on_output_scale,
 };
 
 int gui_platform_acquire_view(gui_platform_t *platform, bool *acquired_here)
@@ -550,6 +566,9 @@ static gui_platform_t *platform_create_internal(const gui_config_t *cfg,
     platform->mode = mode;
     platform->width = req_w;
     platform->height = req_h;
+    platform->scale_pct = WM_SCALE_PCT_100;
+    platform->phys_w = req_w;
+    platform->phys_h = req_h;
     gui_timing_init(&platform->timing, req_w, req_h);
     platform->buffer_lines = lines;
     platform->pixel_format = GUI_PIXEL_FORMAT_XRGB8888;
@@ -600,11 +619,14 @@ static gui_platform_t *platform_create_internal(const gui_config_t *cfg,
             saved = errno ? errno : EIO;
             goto rollback;
         }
+        wm_screen_info_t si;
+        memset(&si, 0, sizeof(si));
+        if (wm_client_get_screen_info(platform->wm_client, &si) != 0) {
+            saved = errno ? errno : EIO;
+            goto rollback;
+        }
         if (expected != NULL) {
-            wm_screen_info_t si;
-            memset(&si, 0, sizeof(si));
-            if (wm_client_get_screen_info(platform->wm_client, &si) != 0 ||
-                si.width != expected->width || si.height != expected->height ||
+            if (si.width != expected->width || si.height != expected->height ||
                 (((si.capabilities & WM_CAP_LAYERS) != 0u) != expected->supports_layers) ||
                 (((si.capabilities & WM_CAP_LAYER_V2) != 0u) != expected->supports_layer_v2)) {
                 saved = EINVAL;
@@ -633,8 +655,25 @@ static gui_platform_t *platform_create_internal(const gui_config_t *cfg,
             }
             platform->wm_role_v2 = true;
         } else {
-            platform->wm_surface = wm_surface_create(platform->wm_client, req_w, req_h,
-                                                     win_flags, win_title);
+            platform->scale_pct = wm_scale_normalize(si.scale_pct);
+            platform->phys_w = wm_scale_to_phys_u32(req_w, platform->scale_pct);
+            platform->phys_h = wm_scale_to_phys_u32(req_h, platform->scale_pct);
+            if (platform->phys_w == 0u || platform->phys_h == 0u ||
+                platform->phys_w > WM_MAX_SURFACE_DIM || platform->phys_h > WM_MAX_SURFACE_DIM) {
+                saved = EOVERFLOW;
+                goto rollback;
+            }
+            size_t phys_stride = 0;
+            if (!gui_platform_checked_mul_size((size_t)platform->phys_w, sizeof(uint32_t), &phys_stride) ||
+                !gui_platform_checked_mul_size(phys_stride, (size_t)platform->phys_h, &canvas_bytes) ||
+                canvas_bytes == 0 || canvas_bytes > WM_MAX_SHM_BYTES) {
+                saved = EOVERFLOW;
+                goto rollback;
+            }
+            platform->wm_surface = wm_surface_create_scaled(platform->wm_client,
+                                                            req_w, req_h,
+                                                            platform->scale_pct,
+                                                            win_flags, win_title);
             if (!platform->wm_surface) {
                 saved = errno ? errno : EIO;
                 remote_uncertain = true;
@@ -1036,17 +1075,108 @@ gui_mode_t gui_platform_get_mode(const gui_platform_t *platform)
     return platform->mode;
 }
 
+uint32_t gui_platform_get_scale_pct(const gui_platform_t *platform)
+{
+    if (!platform) {
+        errno = EINVAL;
+        return WM_SCALE_PCT_100;
+    }
+    return platform->scale_pct;
+}
+
+uint32_t gui_platform_get_physical_width(const gui_platform_t *platform)
+{
+    if (!platform) {
+        errno = EINVAL;
+        return 0;
+    }
+    return platform->phys_w;
+}
+
+uint32_t gui_platform_get_physical_height(const gui_platform_t *platform)
+{
+    if (!platform) {
+        errno = EINVAL;
+        return 0;
+    }
+    return platform->phys_h;
+}
+
+int gui_platform_set_scale_pct(gui_platform_t *platform, uint32_t scale_pct)
+{
+    if (!platform || !wm_scale_is_valid(scale_pct)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (platform->mode == GUI_MODE_WINDOWED) {
+        if (!platform->wm_client) {
+            errno = ENOTCONN;
+            return -1;
+        }
+        return wm_client_set_scale(platform->wm_client, scale_pct);
+    }
+    if (scale_pct == platform->scale_pct) {
+        return 0;
+    }
+    if (platform->mode == GUI_MODE_OFFSCREEN) {
+        uint32_t new_pw = wm_scale_to_phys_u32(platform->width, scale_pct);
+        uint32_t new_ph = wm_scale_to_phys_u32(platform->height, scale_pct);
+        if (new_pw == 0u || new_ph == 0u || new_pw > 16383u || new_ph > 65535u) {
+            errno = EOVERFLOW;
+            return -1;
+        }
+        size_t stride = 0, new_bytes = 0;
+        if (!gui_platform_checked_mul_size((size_t)new_pw, sizeof(uint32_t), &stride) ||
+            !gui_platform_checked_mul_size(stride, (size_t)new_ph, &new_bytes) ||
+            new_bytes == 0) {
+            errno = EOVERFLOW;
+            return -1;
+        }
+        uint32_t *new_canvas = (uint32_t *)mmap(NULL, new_bytes, PROT_READ | PROT_WRITE,
+                                                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (new_canvas == MAP_FAILED) {
+            return -1;
+        }
+        memset(new_canvas, 0, new_bytes);
+        if (platform->shadow_canvas != MAP_FAILED && platform->shadow_canvas_bytes > 0) {
+            munmap(platform->shadow_canvas, platform->shadow_canvas_bytes);
+        }
+        platform->shadow_canvas = new_canvas;
+        platform->shadow_canvas_bytes = new_bytes;
+        platform->scale_pct = scale_pct;
+        platform->phys_w = new_pw;
+        platform->phys_h = new_ph;
+        gui_platform_mark_layout_dirty(platform);
+        return 0;
+    }
+    /* GUI_MODE_ONSCREEN: physical display stays fixed, logical viewport adjusts */
+    uint32_t new_lw = wm_scale_to_logical_floor_u32(platform->phys_w, scale_pct);
+    uint32_t new_lh = wm_scale_to_logical_floor_u32(platform->phys_h, scale_pct);
+    if (new_lw == 0u || new_lh == 0u) {
+        errno = EINVAL;
+        return -1;
+    }
+    platform->scale_pct = scale_pct;
+    platform->width = new_lw;
+    platform->height = new_lh;
+    if (platform->input) {
+        gui_input_on_resize(platform->input, new_lw, new_lh);
+    }
+    gui_platform_mark_layout_dirty(platform);
+    return 0;
+}
+
 uint32_t gui_platform_get_pixel(const gui_platform_t *platform, uint32_t x, uint32_t y)
 {
     if (!platform || platform->mode != GUI_MODE_OFFSCREEN) {
         errno = EINVAL;
         return 0xFFFFFFFFu;
     }
-    if (x >= platform->width || y >= platform->height) {
+    if (x >= platform->phys_w || y >= platform->phys_h) {
         errno = EINVAL;
         return 0xFFFFFFFFu;
     }
-    size_t offset = (size_t)y * (size_t)platform->width + (size_t)x;
+    size_t offset = (size_t)y * (size_t)platform->phys_w + (size_t)x;
     return platform->shadow_canvas[offset] & 0x00FFFFFFu;
 }
 
@@ -1221,55 +1351,91 @@ static void wm_copy_rect(uint32_t *dst, uint32_t dst_stride_px,
 
 static int wm_apply_pending_configure(gui_platform_t *platform)
 {
-    if (!platform->wm_pending_configure) {
+    bool had_cfg = platform->wm_pending_configure;
+    bool had_scale = platform->wm_pending_scale;
+    if (!had_cfg && !had_scale) {
         return 0;
     }
     platform->wm_pending_configure = false;
+    platform->wm_pending_scale = false;
 
     uint32_t serial = platform->wm_pending_cfg_serial;
-    uint32_t new_w = platform->wm_pending_cfg_w;
-    uint32_t new_h = platform->wm_pending_cfg_h;
+    uint32_t target_scale = had_scale
+                            ? wm_scale_normalize(platform->wm_pending_scale_pct)
+                            : platform->scale_pct;
+    uint32_t target_w = platform->width;
+    uint32_t target_h = platform->height;
+    uint32_t new_phys_w = wm_scale_to_phys_u32(target_w, target_scale);
+    uint32_t new_phys_h = wm_scale_to_phys_u32(target_h, target_scale);
+    if (had_cfg && platform->wm_pending_cfg_w > 0 && platform->wm_pending_cfg_h > 0) {
+        uint32_t cfg_w = platform->wm_pending_cfg_w;
+        uint32_t cfg_h = platform->wm_pending_cfg_h;
+        if (!(had_scale && cfg_w == platform->phys_w && cfg_h == platform->phys_h)) {
+            new_phys_w = cfg_w;
+            new_phys_h = cfg_h;
+            target_w = wm_scale_to_logical_round_u32(cfg_w, target_scale);
+            target_h = wm_scale_to_logical_round_u32(cfg_h, target_scale);
+            if (target_w == 0u) target_w = 1u;
+            if (target_h == 0u) target_h = 1u;
+        }
+    }
 
-    if (new_w > 0 && new_h > 0 &&
-        (new_w != platform->width || new_h != platform->height)) {
-        if (new_w > WM_MAX_SURFACE_DIM || new_h > WM_MAX_SURFACE_DIM) {
+    bool geom_changed = (target_w != platform->width || target_h != platform->height ||
+                         new_phys_w != platform->phys_w || new_phys_h != platform->phys_h);
+    bool scale_changed = (target_scale != platform->scale_pct);
+
+    if (geom_changed || scale_changed) {
+        if (new_phys_w == 0 || new_phys_h == 0 ||
+            new_phys_w > WM_MAX_SURFACE_DIM || new_phys_h > WM_MAX_SURFACE_DIM) {
             errno = EINVAL;
             return -1;
         }
         size_t stride = 0;
         size_t new_bytes = 0;
-        if (!gui_platform_checked_mul_size((size_t)new_w, sizeof(uint32_t), &stride) ||
-            !gui_platform_checked_mul_size(stride, (size_t)new_h, &new_bytes) ||
+        if (!gui_platform_checked_mul_size((size_t)new_phys_w, sizeof(uint32_t), &stride) ||
+            !gui_platform_checked_mul_size(stride, (size_t)new_phys_h, &new_bytes) ||
             new_bytes == 0 || new_bytes > WM_MAX_SHM_BYTES) {
             errno = EOVERFLOW;
             return -1;
         }
 
-        uint32_t *new_canvas = (uint32_t *)mmap(NULL, new_bytes, PROT_READ | PROT_WRITE,
-                                                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (new_canvas == MAP_FAILED) {
-            return -1;
+        if (new_phys_w != platform->phys_w || new_phys_h != platform->phys_h) {
+            uint32_t *new_canvas = (uint32_t *)mmap(NULL, new_bytes, PROT_READ | PROT_WRITE,
+                                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (new_canvas == MAP_FAILED) {
+                return -1;
+            }
+
+            if (wm_surface_resize(platform->wm_surface, new_phys_w, new_phys_h) != 0) {
+                int saved = errno;
+                munmap(new_canvas, new_bytes);
+                errno = saved ? saved : EIO;
+                return -1;
+            }
+
+            memset(new_canvas, 0, new_bytes);
+            if (platform->shadow_canvas != MAP_FAILED && platform->shadow_canvas_bytes > 0) {
+                munmap(platform->shadow_canvas, platform->shadow_canvas_bytes);
+            }
+            platform->shadow_canvas = new_canvas;
+            platform->shadow_canvas_bytes = new_bytes;
         }
 
-        if (wm_surface_resize(platform->wm_surface, new_w, new_h) != 0) {
-            int saved = errno;
-            munmap(new_canvas, new_bytes);
-            errno = saved ? saved : EIO;
-            return -1;
+        if (scale_changed) {
+            if (wm_surface_set_buffer_scale(platform->wm_surface, target_scale) != 0) {
+                return -1;
+            }
         }
 
-        memset(new_canvas, 0, new_bytes);
-        if (platform->shadow_canvas != MAP_FAILED && platform->shadow_canvas_bytes > 0) {
-            munmap(platform->shadow_canvas, platform->shadow_canvas_bytes);
-        }
-        platform->shadow_canvas = new_canvas;
-        platform->shadow_canvas_bytes = new_bytes;
-        platform->width = new_w;
-        platform->height = new_h;
-        gui_timing_on_resize(&platform->timing, new_w, new_h);
+        platform->width = target_w;
+        platform->height = target_h;
+        platform->scale_pct = target_scale;
+        platform->phys_w = new_phys_w;
+        platform->phys_h = new_phys_h;
+        gui_timing_on_resize(&platform->timing, target_w, target_h);
 
         if (platform->input) {
-            gui_input_on_resize(platform->input, new_w, new_h);
+            gui_input_on_resize(platform->input, target_w, target_h);
         }
 
         platform->wm_slot_full_sync[0] = true;
@@ -1282,8 +1448,10 @@ static int wm_apply_pending_configure(gui_platform_t *platform)
         gui_platform_mark_layout_dirty(platform);
     }
 
-    if (wm_surface_ack_configure(platform->wm_surface, serial) != 0) {
-        return -1;
+    if (had_cfg) {
+        if (wm_surface_ack_configure(platform->wm_surface, serial) != 0) {
+            return -1;
+        }
     }
     return 0;
 }
@@ -1424,16 +1592,16 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                 uint64_t t_blit0 = 0, t_blit1 = 0;
                 bool has_blit0 = (gui_tick_now_ns(&t_blit0) == 0);
                 if (full_copy) {
-                    gfx_rect_t full = { 0, 0, platform->width, platform->height };
+                    gfx_rect_t full = { 0, 0, platform->phys_w, platform->phys_h };
                     wm_copy_rect(buf.pixels, dst_stride_px,
                                  platform->shadow_canvas,
-                                 platform->width, platform->height, &full);
-                    copy_bytes = (uint64_t)platform->width * (uint64_t)platform->height * 4ULL;
+                                 platform->phys_w, platform->phys_h, &full);
+                    copy_bytes = (uint64_t)platform->phys_w * (uint64_t)platform->phys_h * 4ULL;
                 } else {
                     for (uint32_t i = 0; i < platform->wm_prev_dirty_count; i++) {
                         wm_copy_rect(buf.pixels, dst_stride_px,
                                      platform->shadow_canvas,
-                                     platform->width, platform->height,
+                                     platform->phys_w, platform->phys_h,
                                      &platform->wm_prev_dirty[i]);
                         copy_bytes = gui_timing_sat_add(copy_bytes,
                             (uint64_t)platform->wm_prev_dirty[i].w *
@@ -1442,7 +1610,7 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                     for (uint32_t i = 0; i < platform->dirty_count; i++) {
                         wm_copy_rect(buf.pixels, dst_stride_px,
                                      platform->shadow_canvas,
-                                     platform->width, platform->height,
+                                     platform->phys_w, platform->phys_h,
                                      &platform->dirty_rects[i]);
                         copy_bytes = gui_timing_sat_add(copy_bytes,
                             (uint64_t)platform->dirty_rects[i].w *
@@ -1459,7 +1627,7 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
                 uint32_t commit_rects = 1u;
                 uint8_t commit_full = 1u;
                 if (platform->dirty_overflow || platform->dirty_count == 0u) {
-                    wm_rect_t full = { 0, 0, platform->width, platform->height };
+                    wm_rect_t full = { 0, 0, platform->phys_w, platform->phys_h };
                     drc = wm_surface_damage(platform->wm_surface, &full, 1u);
                 } else {
                     wm_rect_t wrects[GUI_DIRTY_MAX];
@@ -1547,7 +1715,7 @@ static gui_status_t platform_step_body(gui_platform_t *platform, uint32_t *out_n
             uint64_t retry_bytes = 0;
             if (!platform->step_timing.rendered) {
                 if (full_pres) {
-                    retry_bytes = (uint64_t)platform->width * (uint64_t)platform->height * 4ULL;
+                    retry_bytes = (uint64_t)platform->phys_w * (uint64_t)platform->phys_h * 4ULL;
                 } else {
                     for (uint32_t i = 0; i < platform->dirty_count; i++) {
                         retry_bytes = gui_timing_sat_add(retry_bytes,

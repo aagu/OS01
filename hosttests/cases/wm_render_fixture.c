@@ -29,6 +29,12 @@ const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
     return &g_cursor_icon;
 }
 
+const gui_bitmap_argb8888_t *gui_cursor_icon_get_scaled(uint32_t scale_pct)
+{
+    (void)scale_pct;
+    return &g_cursor_icon;
+}
+
 /* Linker wrap to observe exact destination Y bounds of NORMAL window blits. */
 static const uint32_t *g_watch_src = NULL;
 static size_t g_watch_pixels = 0u;

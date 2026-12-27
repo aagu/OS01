@@ -26,6 +26,11 @@
       "path": "/bin/terminal"
     },
     {
+      "from": "artifact/setscale.elf",
+      "mode": "0755",
+      "path": "/bin/setscale"
+    },
+    {
       "from": "artifact/wm.elf",
       "mode": "0755",
       "path": "/bin/wm"

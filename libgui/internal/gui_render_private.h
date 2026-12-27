@@ -82,6 +82,11 @@ void gui_prim_draw_shadow(const gui_raster_target_t *s, int32_t x, int32_t y, in
 void gui_prim_blit_a8(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                       const uint8_t *alpha_map, int32_t map_stride, uint32_t rgb, uint8_t opa);
 
+void gui_prim_blit_a8_scaled(const gui_raster_target_t *s, int32_t dst_x, int32_t dst_y,
+                             int32_t dst_w, int32_t dst_h,
+                             const uint8_t *alpha_map, int32_t src_w, int32_t src_h,
+                             int32_t map_stride, uint32_t rgb, uint8_t opa);
+
 void gui_prim_blit_argb8888(const gui_raster_target_t *s, int32_t x, int32_t y, int32_t w, int32_t h,
                             const uint32_t *src_argb, int32_t src_stride);
 

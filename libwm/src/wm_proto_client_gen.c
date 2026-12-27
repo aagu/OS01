@@ -721,13 +721,72 @@ int wm_proto_encode_req_shell_set_config(uint8_t *dst, size_t dst_cap, uint16_t 
     return 0;
 }
 
+int wm_proto_encode_req_set_scale(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_scale_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (msg->reserved != 0u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_set_scale_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_SET_SCALE;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_set_scale_t));
+    *out_len = total;
+    return 0;
+}
+
+int wm_proto_encode_req_set_buffer_scale(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_buffer_scale_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (msg->reserved != 0u) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_set_buffer_scale_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_SET_BUFFER_SCALE;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_set_buffer_scale_t));
+    *out_len = total;
+    return 0;
+}
+
 int wm_proto_decode_evt_welcome(const uint8_t *payload, uint32_t payload_len, wm_evt_welcome_t *out) {
     if (!out || !payload) { return -1; }
     if (payload_len != (uint32_t)sizeof(wm_evt_welcome_t)) { return -1; }
     memcpy(out, payload, sizeof(wm_evt_welcome_t));
     if (out->server_version < 1u) { return -1; }
     if (out->server_version > 2u) { return -1; }
-    if (out->reserved != 0u) { return -1; }
     return 0;
 }
 
@@ -867,6 +926,14 @@ int wm_proto_decode_evt_dismiss(const uint8_t *payload, uint32_t payload_len, wm
     return 0;
 }
 
+int wm_proto_decode_evt_output_scale(const uint8_t *payload, uint32_t payload_len, wm_evt_output_scale_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len != (uint32_t)sizeof(wm_evt_output_scale_t)) { return -1; }
+    memcpy(out, payload, sizeof(wm_evt_output_scale_t));
+    if (out->reserved != 0u) { return -1; }
+    return 0;
+}
+
 int wm_proto_dispatch_evt(const wm_proto_channel_ctx_t *chan,
                            const wm_msg_hdr_t *hdr,
                            const uint8_t *payload,
@@ -955,6 +1022,11 @@ int wm_proto_dispatch_evt(const wm_proto_channel_ctx_t *chan,
         wm_evt_dismiss_t ev;
         if (wm_proto_decode_evt_dismiss(payload, hdr->length, &ev) != 0) { return -1; }
         return ops->on_dismiss ? ops->on_dismiss(user_ctx, hdr, &ev) : 0;
+    }
+    case WM_EVT_OUTPUT_SCALE: {
+        wm_evt_output_scale_t ev;
+        if (wm_proto_decode_evt_output_scale(payload, hdr->length, &ev) != 0) { return -1; }
+        return ops->on_output_scale ? ops->on_output_scale(user_ctx, hdr, &ev) : 0;
     }
     default:
         return 0;

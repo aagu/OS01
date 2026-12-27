@@ -462,6 +462,47 @@ wm_surface_t *wm_surface_create_layer(wm_client_t *client,
                                     true, layer, exclusive_zone, title);
 }
 
+wm_surface_t *wm_surface_create_scaled(wm_client_t *client,
+                                       uint32_t logical_width,
+                                       uint32_t logical_height,
+                                       uint32_t scale_pct,
+                                       uint32_t flags,
+                                       const char *title) {
+    if (!client || !client->connected) {
+        errno = client ? EPIPE : EINVAL;
+        return NULL;
+    }
+    if (!wm_scale_is_valid(scale_pct)) {
+        errno = EINVAL;
+        return NULL;
+    }
+    if (logical_width == 0u || logical_height == 0u ||
+        logical_width > WM_MAX_SURFACE_DIM || logical_height > WM_MAX_SURFACE_DIM) {
+        errno = EINVAL;
+        return NULL;
+    }
+    uint32_t buf_w = wm_scale_to_phys_u32(logical_width, scale_pct);
+    uint32_t buf_h = wm_scale_to_phys_u32(logical_height, scale_pct);
+    if (buf_w == 0u || buf_h == 0u ||
+        buf_w > WM_MAX_SURFACE_DIM || buf_h > WM_MAX_SURFACE_DIM) {
+        errno = EINVAL;
+        return NULL;
+    }
+    wm_surface_t *surface = wm_surface_create(client, buf_w, buf_h, flags, title);
+    if (!surface) {
+        return NULL;
+    }
+    if (scale_pct != WM_SCALE_PCT_100) {
+        if (wm_surface_set_buffer_scale(surface, scale_pct) < 0) {
+            int saved = errno;
+            wm_surface_destroy(surface);
+            errno = saved;
+            return NULL;
+        }
+    }
+    return surface;
+}
+
 void wm_surface_destroy(wm_surface_t *surface) {
     if (!surface) {
         return;
@@ -772,6 +813,27 @@ int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial) {
     req.reserved = 0u;
     if (wm_proto_encode_req_ack_configure(frame, sizeof(frame), WM_PROTO_VERSION,
                                           surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(surface->client, frame, frame_len, false);
+}
+
+int wm_surface_set_buffer_scale(wm_surface_t *surface, uint32_t scale_pct) {
+    wm_req_set_buffer_scale_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_set_buffer_scale_t)];
+    size_t frame_len = 0u;
+
+    if (!surface || !surface->alive || !surface->client ||
+        !wm_scale_is_valid(scale_pct)) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(&req, 0, sizeof(req));
+    req.scale_pct = scale_pct;
+    req.reserved = 0u;
+    if (wm_proto_encode_req_set_buffer_scale(frame, sizeof(frame), WM_PROTO_VERSION,
+                                             surface->id, &req, &frame_len) != 0) {
         errno = EINVAL;
         return -1;
     }

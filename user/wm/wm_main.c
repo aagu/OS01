@@ -18,6 +18,7 @@
 #include <uapi/fb.h>
 #include <uapi/mouse.h>
 #include <wm/wm_proto.h>
+#include <wm/wm_scale.h>
 
 #include "wm_render.h"
 #include "wm_scene.h"
@@ -331,9 +332,9 @@ int main(int argc, char **argv)
 
     const char *env_scale = getenv("OS01_SCALE");
     if (env_scale && env_scale[0] != '\0') {
-        int s = atoi(env_scale);
-        if (s >= 100 && s <= 250) {
-            opt_scale_pct = (uint32_t)s;
+        uint32_t parsed = 0u;
+        if (wm_scale_parse(env_scale, &parsed)) {
+            opt_scale_pct = parsed;
         }
     }
 
@@ -345,12 +346,12 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
             probe_nonce = argv[++i];
         } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
-            int s = atoi(argv[++i]);
-            if (s < 100 || s > 250) {
-                fprintf(stderr, "wm: invalid --scale '%d' (expected 100..250)\n", s);
+            uint32_t parsed = 0u;
+            if (!wm_scale_parse(argv[++i], &parsed)) {
+                fprintf(stderr, "wm: invalid --scale '%s' (expected 100|125|150|200)\n", argv[i]);
                 return 1;
             }
-            opt_scale_pct = (uint32_t)s;
+            opt_scale_pct = parsed;
         } else if (strcmp(argv[i], "--form-factor") == 0 && i + 1 < argc) {
             const char *v = argv[++i];
             if (strcmp(v, "auto") == 0) {
@@ -486,13 +487,11 @@ int main(int argc, char **argv)
     gui_ps2_init(&ps2, init_mod);
 
     static wm_server_t srv;
-    wm_server_init(&srv, (int32_t)fb.width, (int32_t)fb.height);
+    wm_server_init_scaled(&srv, (int32_t)fb.width, (int32_t)fb.height,
+                          opt_scale_pct != 0u ? opt_scale_pct : WM_SCALE_PCT_100);
     srv.scene.theme_seed = opt_seed;
     srv.scene.dark_mode = opt_dark;
     srv.scene.focus_ring_dp = opt_focus_ring;
-    if (opt_scale_pct != 0u) {
-        wm_scene_set_scale(&srv.scene, opt_scale_pct);
-    }
     if (opt_ff_override) {
         wm_scene_set_form_factor_override(&srv.scene, true, opt_ff);
     }
