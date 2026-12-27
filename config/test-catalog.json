@@ -12721,7 +12721,8 @@
         "test_caps_printscreen_pause",
         "test_keyboard_mapping_coverage",
         "test_keyboard_ordering",
-        "test_mouse_boot_prefix"
+        "test_mouse_boot_prefix",
+        "test_mouse_report_desc_0513_0318"
       ],
       "source": "hosttests/cases/test_usb_hid_report.c",
       "subject": "usb-hid-report",
