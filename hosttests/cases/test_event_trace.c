@@ -1,0 +1,487 @@
+/* @os01-test
+ * id: test_event_trace
+ * layer: host
+ * subsystem: fs
+ * timing: strict
+ * tier: pr
+ * link: event-trace
+ * framework: none
+ * scenarios: [trace.percpu.host]
+ */
+
+#include <assert.h>
+#include "../include/test_framework.h"
+#include <pthread.h>
+#include <sched.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <trace/event.h>
+
+/* The record and slot layout is a protocol: the writer publishes the four
+ * slot words one u64 at a time, so the offsets are part of the contract. */
+_Static_assert(sizeof(struct event_record) == 32, "event_record must stay 32 bytes");
+_Static_assert(offsetof(struct event_record, timestamp) == 0, "timestamp at 0");
+_Static_assert(offsetof(struct event_record, cpu) == 8, "cpu at 8");
+_Static_assert(offsetof(struct event_record, event_id) == 12, "event_id at 12");
+_Static_assert(offsetof(struct event_record, arg0) == 16, "arg0 at 16");
+_Static_assert(offsetof(struct event_record, arg1) == 24, "arg1 at 24");
+_Static_assert(sizeof(struct event_slot) == 40, "event_slot must stay 40 bytes");
+_Static_assert(__atomic_always_lock_free(8, 0), "u64 atomics must be lock-free");
+_Static_assert(EVENT_RING_SLOTS == 256u, "256 slots per CPU");
+_Static_assert((EVENT_RING_SLOTS & (EVENT_RING_SLOTS - 1u)) == 0, "power-of-two capacity");
+
+/* ── deterministic pause gate ─────────────────────────────────────
+ * Production code calls event_ring_test_pause(point) only in host-test
+ * builds.  A gate armed for that point parks the arriving thread until the
+ * controlling thread releases it; the controller blocks until the arrival.
+ * No sleeps: the interleaving is fixed by the handshake. */
+struct pause_gate {
+    pthread_mutex_t mu;
+    pthread_cond_t arrived;
+    pthread_cond_t released;
+    int has_arrived;
+    int do_release;
+};
+
+static pthread_mutex_t g_arm_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct pause_gate *g_armed_gate;
+static int g_armed_point;
+
+static void gate_init(struct pause_gate *g)
+{
+    pthread_mutex_init(&g->mu, NULL);
+    pthread_cond_init(&g->arrived, NULL);
+    pthread_cond_init(&g->released, NULL);
+    g->has_arrived = 0;
+    g->do_release = 0;
+}
+
+static void gate_destroy(struct pause_gate *g)
+{
+    pthread_mutex_destroy(&g->mu);
+    pthread_cond_destroy(&g->arrived);
+    pthread_cond_destroy(&g->released);
+}
+
+static void gate_arm(struct pause_gate *g, int point)
+{
+    pthread_mutex_lock(&g_arm_mu);
+    g_armed_gate = g;
+    g_armed_point = point;
+    pthread_mutex_unlock(&g_arm_mu);
+}
+
+static void gate_disarm(void)
+{
+    pthread_mutex_lock(&g_arm_mu);
+    g_armed_gate = NULL;
+    pthread_mutex_unlock(&g_arm_mu);
+}
+
+static void gate_wait_arrived(struct pause_gate *g)
+{
+    pthread_mutex_lock(&g->mu);
+    while (!g->has_arrived)
+        pthread_cond_wait(&g->arrived, &g->mu);
+    pthread_mutex_unlock(&g->mu);
+}
+
+static void gate_release(struct pause_gate *g)
+{
+    pthread_mutex_lock(&g->mu);
+    g->do_release = 1;
+    pthread_cond_broadcast(&g->released);
+    pthread_mutex_unlock(&g->mu);
+}
+
+/* One-shot: the first thread to reach the armed point parks here. */
+void event_ring_test_pause(int point)
+{
+    pthread_mutex_lock(&g_arm_mu);
+    struct pause_gate *g = (point == g_armed_point) ? g_armed_gate : NULL;
+    if (g)
+        g_armed_gate = NULL;
+    pthread_mutex_unlock(&g_arm_mu);
+    if (!g)
+        return;
+
+    pthread_mutex_lock(&g->mu);
+    g->has_arrived = 1;
+    pthread_cond_broadcast(&g->arrived);
+    while (!g->do_release)
+        pthread_cond_wait(&g->released, &g->mu);
+    pthread_mutex_unlock(&g->mu);
+}
+
+/* ── helpers ────────────────────────────────────────────────────── */
+static struct event_ring g_ring;
+
+static struct event_record make_record(uint64_t seq, uint32_t cpu)
+{
+    struct event_record rec;
+    rec.timestamp = seq;
+    rec.cpu = cpu;
+    rec.event_id = EVENT_IRQ;
+    rec.arg0 = seq;
+    rec.arg1 = ~seq;
+    return rec;
+}
+
+static struct event_record make_sentinel(void)
+{
+    struct event_record rec;
+    rec.timestamp = 0x5A5A5A5A5A5A5A5AULL;
+    rec.cpu = 0x5A5A5A5AU;
+    rec.event_id = 0xA5A5A5A5U;
+    rec.arg0 = 0xA5A5A5A5A5A5A5A5ULL;
+    rec.arg1 = 0xC3C3C3C3C3C3C3C3ULL;
+    return rec;
+}
+
+static bool record_matches(const struct event_record *rec, uint64_t seq, uint32_t cpu)
+{
+    struct event_record want = make_record(seq, cpu);
+    return rec->timestamp == want.timestamp && rec->cpu == want.cpu &&
+           rec->event_id == want.event_id && rec->arg0 == want.arg0 &&
+           rec->arg1 == want.arg1;
+}
+
+/* Every sequence number in [first, last] must read back intact. */
+static bool range_intact(struct event_ring *ring, uint64_t first, uint64_t last, uint32_t cpu)
+{
+    struct event_record out;
+    for (uint64_t n = first;; n++) {
+        if (!event_ring_read(ring, n, &out) || !record_matches(&out, n, cpu))
+            return false;
+        if (n == last)
+            return true;
+    }
+}
+
+/* No sequence number in [first, last] may read back. */
+static bool range_gone(struct event_ring *ring, uint64_t first, uint64_t last)
+{
+    struct event_record out;
+    for (uint64_t n = first;; n++) {
+        if (event_ring_read(ring, n, &out))
+            return false;
+        if (n == last)
+            return true;
+    }
+}
+
+static void fill(struct event_ring *ring, uint64_t first, uint64_t last, uint32_t cpu)
+{
+    for (uint64_t n = first;; n++) {
+        struct event_record rec = make_record(n, cpu);
+        assert(event_ring_push(ring, &rec));
+        if (n == last)
+            return;
+    }
+}
+
+static void test_layout(void)
+{
+    assert(sizeof(struct event_record) == 32);
+    assert(sizeof(struct event_slot) == 40);
+    /* head lives on its own cache line, past the slot array. */
+    assert(offsetof(struct event_ring, head) >= EVENT_RING_SLOTS * sizeof(struct event_slot));
+    assert(offsetof(struct event_ring, head) % 64 == 0);
+    assert(offsetof(struct event_slot, words) == 8);
+}
+
+static void test_empty_and_full(void)
+{
+    struct event_record out;
+    memset(&g_ring, 0, sizeof(g_ring));
+
+    /* 0 records */
+    assert(event_ring_head(&g_ring) == 0);
+    assert(!event_ring_read(&g_ring, 0, &out));
+    assert(!event_ring_read(&g_ring, 1, &out));
+
+    /* 1 record */
+    fill(&g_ring, 1, 1, 0);
+    assert(event_ring_head(&g_ring) == 1);
+    assert(event_ring_read(&g_ring, 1, &out));
+    assert(record_matches(&out, 1, 0));
+    assert(!event_ring_read(&g_ring, 2, &out));
+    assert(!event_ring_read(&g_ring, 0, &out));
+
+    /* 256 records: exactly full, nothing overwritten */
+    memset(&g_ring, 0, sizeof(g_ring));
+    fill(&g_ring, 1, 256, 0);
+    assert(event_ring_head(&g_ring) == 256);
+    assert(range_intact(&g_ring, 1, 256, 0));
+    assert(!event_ring_read(&g_ring, 257, &out));
+    assert(!event_ring_read(&g_ring, 0, &out));
+
+    /* 257 records: seq 1 is gone, 2..257 intact */
+    fill(&g_ring, 257, 257, 0);
+    assert(event_ring_head(&g_ring) == 257);
+    assert(!event_ring_read(&g_ring, 1, &out));
+    assert(range_intact(&g_ring, 2, 257, 0));
+}
+
+static void test_wrap(void)
+{
+    struct event_record out;
+    memset(&g_ring, 0, sizeof(g_ring));
+    fill(&g_ring, 1, 769, 0);
+
+    assert(event_ring_head(&g_ring) == 769);
+    assert(!event_ring_read(&g_ring, 513, &out));
+    assert(event_ring_read(&g_ring, 514, &out));
+    assert(out.timestamp == 514 && out.arg1 == ~UINT64_C(514));
+    assert(out.cpu == 0 && out.event_id == EVENT_IRQ && out.arg0 == 514);
+    assert(range_gone(&g_ring, 1, 513));
+    assert(range_intact(&g_ring, 514, 769, 0));
+    assert(!event_ring_read(&g_ring, 770, &out));
+}
+
+static void test_saturation(void)
+{
+    struct event_record out;
+    memset(&g_ring, 0, sizeof(g_ring));
+    __atomic_store_n(&g_ring.head, UINT64_MAX - 1, __ATOMIC_SEQ_CST);
+
+    struct event_record rec = make_record(UINT64_MAX, 0);
+    assert(event_ring_push(&g_ring, &rec));
+    assert(!event_ring_push(&g_ring, &rec));
+    assert(event_ring_head(&g_ring) == UINT64_MAX);
+
+    /* The last sequence number is readable; the rest of the window was
+     * never written in this ring. */
+    assert(event_ring_read(&g_ring, UINT64_MAX, &out));
+    assert(out.timestamp == UINT64_MAX && out.arg1 == 0);
+    for (uint64_t k = 1; k < EVENT_RING_SLOTS; k++)
+        assert(!event_ring_read(&g_ring, UINT64_MAX - k, &out));
+}
+
+struct writer_arg {
+    struct event_ring *ring;
+    struct event_record rec;
+    bool ok;
+};
+
+static void *writer_fn(void *p)
+{
+    struct writer_arg *a = p;
+    a->ok = event_ring_push(a->ring, &a->rec);
+    return NULL;
+}
+
+struct reader_arg {
+    struct event_ring *ring;
+    uint64_t seq;
+    struct event_record out;
+    bool ok;
+};
+
+static void *reader_fn(void *p)
+{
+    struct reader_arg *a = p;
+    a->ok = event_ring_read(a->ring, a->seq, &a->out);
+    return NULL;
+}
+
+static void test_overwrite_interleaving(void)
+{
+    struct event_record out;
+    struct pause_gate gate;
+    pthread_t th;
+
+    /* A. The writer has cleared the stamp of seq 1 (slot of the incoming
+     *    seq 257) and is parked before the data words. */
+    memset(&g_ring, 0, sizeof(g_ring));
+    fill(&g_ring, 1, 256, 0);
+    gate_init(&gate);
+    gate_arm(&gate, EVENT_PAUSE_WRITER_STAMP_CLEARED);
+
+    struct writer_arg wa = { .ring = &g_ring, .rec = make_record(257, 0), .ok = false };
+    assert(pthread_create(&th, NULL, writer_fn, &wa) == 0);
+    gate_wait_arrived(&gate);
+
+    assert(!event_ring_read(&g_ring, 1, &out));
+    assert(event_ring_head(&g_ring) == 256);
+    assert(range_intact(&g_ring, 2, 256, 0));
+
+    gate_release(&gate);
+    assert(pthread_join(th, NULL) == 0);
+    assert(wa.ok);
+    assert(event_ring_head(&g_ring) == 257);
+    assert(!event_ring_read(&g_ring, 1, &out));
+    assert(range_intact(&g_ring, 2, 257, 0));
+    gate_destroy(&gate);
+
+    /* B. The reader has copied the first word of seq 1 and is parked.  The
+     *    writer completes the overwrite; the reader must reject it and
+     *    leave *out untouched. */
+    memset(&g_ring, 0, sizeof(g_ring));
+    fill(&g_ring, 1, 256, 0);
+    gate_init(&gate);
+    gate_arm(&gate, EVENT_PAUSE_READER_FIRST_WORD);
+
+    struct reader_arg ra = { .ring = &g_ring, .seq = 1, .out = make_sentinel(), .ok = true };
+    assert(pthread_create(&th, NULL, reader_fn, &ra) == 0);
+    gate_wait_arrived(&gate);
+
+    assert(event_ring_head(&g_ring) == 256);
+    struct event_record rec257 = make_record(257, 0);
+    assert(event_ring_push(&g_ring, &rec257));
+    assert(event_ring_head(&g_ring) == 257);
+
+    gate_release(&gate);
+    assert(pthread_join(th, NULL) == 0);
+    assert(!ra.ok);
+    struct event_record sentinel = make_sentinel();
+    assert(memcmp(&ra.out, &sentinel, sizeof(sentinel)) == 0);
+    gate_destroy(&gate);
+
+    /* Nothing is left armed for the later cases. */
+    gate_disarm();
+}
+
+/* ── four independent rings, concurrent writers and readers ─────── */
+#define PAR_RINGS 4u
+#define PAR_WRITES 10000u
+#define PAR_READERS 2u
+#define PAR_SAMPLES 16u
+#define PAR_MAX_SPINS (1u << 24)
+
+struct par_ctx {
+    struct event_ring rings[PAR_RINGS];
+    pthread_barrier_t start;
+    int done;
+};
+
+static struct par_ctx g_par;
+
+struct par_writer_arg {
+    struct par_ctx *ctx;
+    uint32_t cpu;
+    bool ok;
+};
+
+static void *par_writer_fn(void *p)
+{
+    struct par_writer_arg *a = p;
+    a->ok = true;
+    pthread_barrier_wait(&a->ctx->start);
+    for (uint64_t n = 1; n <= PAR_WRITES; n++) {
+        struct event_record rec = make_record(n, a->cpu);
+        if (!event_ring_push(&a->ctx->rings[a->cpu], &rec)) {
+            a->ok = false;
+            break;
+        }
+        if ((n & 1023u) == 0)
+            sched_yield();
+    }
+    return NULL;
+}
+
+struct par_reader_arg {
+    struct par_ctx *ctx;
+    uint64_t seed;
+    uint64_t accepted;
+    uint64_t rejected;
+    bool bad;
+    bool exhausted;
+};
+
+static void *par_reader_fn(void *p)
+{
+    struct par_reader_arg *a = p;
+    uint64_t seed = a->seed;
+    a->accepted = 0;
+    a->rejected = 0;
+    a->bad = false;
+    a->exhausted = false;
+    pthread_barrier_wait(&a->ctx->start);
+
+    for (uint64_t spins = 0;; spins++) {
+        if (__atomic_load_n(&a->ctx->done, __ATOMIC_ACQUIRE))
+            break;
+        if (spins >= PAR_MAX_SPINS) {
+            a->exhausted = true;
+            break;
+        }
+        for (uint32_t r = 0; r < PAR_RINGS; r++) {
+            uint64_t h = event_ring_head(&a->ctx->rings[r]);
+            if (h == 0)
+                continue;
+            for (uint32_t k = 0; k < PAR_SAMPLES; k++) {
+                seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+                uint64_t n = 1 + (seed >> 33) % h;
+                struct event_record out;
+                if (event_ring_read(&a->ctx->rings[r], n, &out)) {
+                    if (!record_matches(&out, n, r))
+                        a->bad = true;
+                    a->accepted++;
+                } else {
+                    a->rejected++;
+                }
+            }
+        }
+    }
+    a->seed = seed;
+    return NULL;
+}
+
+static void test_parallel(void)
+{
+    memset(&g_par, 0, sizeof(g_par));
+    assert(pthread_barrier_init(&g_par.start, NULL, PAR_RINGS + PAR_READERS) == 0);
+    __atomic_store_n(&g_par.done, 0, __ATOMIC_SEQ_CST);
+
+    struct par_writer_arg wargs[PAR_RINGS];
+    struct par_reader_arg rargs[PAR_READERS];
+    pthread_t writers[PAR_RINGS], readers[PAR_READERS];
+    for (uint32_t r = 0; r < PAR_RINGS; r++) {
+        wargs[r] = (struct par_writer_arg){ .ctx = &g_par, .cpu = r, .ok = false };
+        assert(pthread_create(&writers[r], NULL, par_writer_fn, &wargs[r]) == 0);
+    }
+    for (uint32_t r = 0; r < PAR_READERS; r++) {
+        rargs[r] = (struct par_reader_arg){ .ctx = &g_par, .seed = 0x9E3779B97F4A7C15ULL * (r + 1) };
+        assert(pthread_create(&readers[r], NULL, par_reader_fn, &rargs[r]) == 0);
+    }
+
+    for (uint32_t r = 0; r < PAR_RINGS; r++)
+        assert(pthread_join(writers[r], NULL) == 0);
+    __atomic_store_n(&g_par.done, 1, __ATOMIC_SEQ_CST);
+    for (uint32_t r = 0; r < PAR_READERS; r++)
+        assert(pthread_join(readers[r], NULL) == 0);
+
+    for (uint32_t r = 0; r < PAR_RINGS; r++)
+        assert(wargs[r].ok);
+
+    uint64_t accepted = 0;
+    for (uint32_t r = 0; r < PAR_READERS; r++) {
+        assert(!rargs[r].bad);
+        assert(!rargs[r].exhausted);
+        accepted += rargs[r].accepted;
+    }
+    /* The readers must have actually raced the writers. */
+    assert(accepted > 0);
+
+    /* Each ring holds exactly its last 256 records, intact. */
+    for (uint32_t r = 0; r < PAR_RINGS; r++) {
+        assert(event_ring_head(&g_par.rings[r]) == PAR_WRITES);
+        assert(range_intact(&g_par.rings[r], PAR_WRITES - (EVENT_RING_SLOTS - 1), PAR_WRITES, r));
+        struct event_record out;
+        assert(!event_ring_read(&g_par.rings[r], PAR_WRITES - EVENT_RING_SLOTS, &out));
+    }
+    pthread_barrier_destroy(&g_par.start);
+}
+
+HOST_CASE(event_trace, test_layout, NULL, test_layout, NULL);
+HOST_CASE(event_trace, test_empty_and_full, NULL, test_empty_and_full, NULL);
+HOST_CASE(event_trace, test_wrap, NULL, test_wrap, NULL);
+HOST_CASE(event_trace, test_saturation, NULL, test_saturation, NULL);
+HOST_CASE(event_trace, test_overwrite_interleaving, NULL, test_overwrite_interleaving, NULL);
+HOST_CASE(event_trace, test_parallel, NULL, test_parallel, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
