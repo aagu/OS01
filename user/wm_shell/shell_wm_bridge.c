@@ -1,0 +1,579 @@
+#include "shell_wm_bridge.h"
+
+#include "shell_apps.h"
+#include "shell_render.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SHELL_SURFACE_CONFIRM_TIMEOUT_MS 2000
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0ull;
+    }
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000l);
+}
+
+static int find_surface_slot(const shell_wm_bridge_t *br, const wm_surface_t *s)
+{
+    if (!br || !s) {
+        return -1;
+    }
+    for (int i = 0; i < (int)SHELL_SURFACE_COUNT; i++) {
+        if (br->surfaces[i] == s) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* ── libwm callbacks (strictly non-reentrant: state + intents only) ── */
+
+static void cb_on_pointer(wm_surface_t *surface, const wm_evt_pointer_t *ev, void *ud)
+{
+    shell_wm_bridge_t *br = (shell_wm_bridge_t *)ud;
+    if (!br || !ev) {
+        return;
+    }
+    int slot = find_surface_slot(br, surface);
+    if (slot < 0) {
+        return;
+    }
+    /* Trigger click on left-button press (bit 0 newly pressed) */
+    uint8_t newly_pressed = (uint8_t)(ev->changed_buttons & ev->buttons);
+    if ((newly_pressed & 1u) != 0u) {
+        shell_state_handle_click(&br->state, (shell_surface_slot_t)slot,
+                                 ev->x, ev->y, monotonic_ms());
+    }
+}
+
+static void cb_on_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *ud)
+{
+    shell_wm_bridge_t *br = (shell_wm_bridge_t *)ud;
+    (void)surface;
+    if (!br || !ev) {
+        return;
+    }
+    bool pressed = (ev->action == WM_KEY_DOWN || ev->action == WM_KEY_REPEAT);
+    shell_state_handle_key(&br->state, (uint32_t)ev->physical_key,
+                           ev->codepoint, pressed, monotonic_ms());
+}
+
+static void cb_on_dismiss(wm_surface_t *surface, uint32_t reason, void *ud)
+{
+    shell_wm_bridge_t *br = (shell_wm_bridge_t *)ud;
+    (void)reason;
+    if (!br) {
+        return;
+    }
+    if (surface == br->surfaces[SHELL_SURFACE_OVERLAY]) {
+        shell_state_handle_dismiss(&br->state);
+    }
+}
+
+static void cb_on_shell_window_list(wm_client_t *client,
+                                    const wm_evt_shell_window_list_t *ev,
+                                    const wm_shell_window_info_t *windows,
+                                    void *ud)
+{
+    shell_wm_bridge_t *br = (shell_wm_bridge_t *)ud;
+    (void)client;
+    if (!br || !ev) {
+        return;
+    }
+    shell_state_apply_window_list(&br->state, ev, windows, ev->count);
+}
+
+static void cb_on_shell_hotkey(wm_client_t *client,
+                               const wm_evt_shell_hotkey_t *ev,
+                               void *ud)
+{
+    shell_wm_bridge_t *br = (shell_wm_bridge_t *)ud;
+    (void)client;
+    if (!br || !ev) {
+        return;
+    }
+    shell_state_handle_hotkey(&br->state, ev->hotkey, monotonic_ms());
+}
+
+static void cb_on_disconnect(wm_client_t *client, int err, void *ud)
+{
+    shell_wm_bridge_t *br = (shell_wm_bridge_t *)ud;
+    (void)client;
+    (void)err;
+    if (!br) {
+        return;
+    }
+    br->disconnected = true;
+    br->state.connected = false;
+}
+
+/* ── Surface lifecycle helpers (called ONLY outside libwm callbacks) ── */
+
+static void destroy_slot_confirmed(shell_wm_bridge_t *br, shell_surface_slot_t slot)
+{
+    if (!br || (uint32_t)slot >= (uint32_t)SHELL_SURFACE_COUNT) {
+        return;
+    }
+    wm_surface_t *s = br->surfaces[slot];
+    if (!s) {
+        return;
+    }
+    br->surfaces[slot] = NULL;
+    if (br->client && wm_client_is_connected(br->client)) {
+        (void)wm_surface_destroy_confirmed(s, SHELL_SURFACE_CONFIRM_TIMEOUT_MS);
+    } else {
+        wm_surface_destroy(s);
+    }
+    shell_budget_release(&br->budget, br->surf_w[slot], br->surf_h[slot]);
+    br->surf_w[slot] = 0u;
+    br->surf_h[slot] = 0u;
+}
+
+static int create_slot_surface(shell_wm_bridge_t *br, shell_surface_slot_t slot,
+                               const shell_surface_spec_t *spec)
+{
+    if (!br || !br->client || !spec || !spec->active) {
+        return 0;
+    }
+    if (!shell_budget_try_reserve(&br->budget, spec->width, spec->height)) {
+        errno = ENOMEM;
+        return -1;
+    }
+    wm_surface_t *s = wm_surface_create_layer_ex(br->client, spec->width, spec->height,
+                                                 &spec->params, spec->title);
+    if (!s) {
+        shell_budget_release(&br->budget, spec->width, spec->height);
+        return -1;
+    }
+    if (spec->has_input_rect) {
+        (void)wm_surface_set_input_rect(s, true, spec->input_x, spec->input_y,
+                                        spec->input_w, spec->input_h);
+    }
+    br->surfaces[slot] = s;
+    br->surf_w[slot] = spec->width;
+    br->surf_h[slot] = spec->height;
+    shell_state_mark_dirty(&br->state, slot);
+    return 0;
+}
+
+static void sync_mobile_home(shell_wm_bridge_t *br)
+{
+    bool want_home = (br->state.form_factor == SHELL_FORM_MOBILE) &&
+                     (br->state.visible_normal_count == 0u);
+    if (want_home && !br->surfaces[SHELL_SURFACE_MOBILE_HOME]) {
+        (void)create_slot_surface(br, SHELL_SURFACE_MOBILE_HOME,
+                                  &br->state.chrome_layout.chrome[SHELL_SURFACE_MOBILE_HOME]);
+    } else if (!want_home && br->surfaces[SHELL_SURFACE_MOBILE_HOME]) {
+        destroy_slot_confirmed(br, SHELL_SURFACE_MOBILE_HOME);
+    }
+}
+
+static int rebuild_chrome_surfaces(shell_wm_bridge_t *br)
+{
+    destroy_slot_confirmed(br, SHELL_SURFACE_OVERLAY);
+    for (int i = (int)SHELL_SURFACE_MOBILE_HOME; i >= 0; i--) {
+        destroy_slot_confirmed(br, (shell_surface_slot_t)i);
+    }
+
+    for (int i = 0; i <= (int)SHELL_SURFACE_STATUS_PILL; i++) {
+        const shell_surface_spec_t *sp = &br->state.chrome_layout.chrome[i];
+        if (sp->active) {
+            if (create_slot_surface(br, (shell_surface_slot_t)i, sp) != 0) {
+                return -1;
+            }
+        }
+    }
+    sync_mobile_home(br);
+    return 0;
+}
+
+static void switch_overlay_surface(shell_wm_bridge_t *br, shell_overlay_kind_t kind,
+                                   uint64_t now_ms)
+{
+    destroy_slot_confirmed(br, SHELL_SURFACE_OVERLAY);
+    if (kind == SHELL_OVERLAY_NONE) {
+        return;
+    }
+    shell_layout_compute_overlay(&br->state.chrome_layout, kind, &br->state.overlay_spec);
+    if (create_slot_surface(br, SHELL_SURFACE_OVERLAY, &br->state.overlay_spec) != 0) {
+        shell_state_notify_overlay_oom(&br->state, now_ms);
+    }
+}
+
+static void render_dirty_surfaces(shell_wm_bridge_t *br)
+{
+    if (!br || !br->client || !wm_client_is_connected(br->client)) {
+        return;
+    }
+    for (int i = 0; i < (int)SHELL_SURFACE_COUNT; i++) {
+        uint32_t bit = (1u << (uint32_t)i);
+        if ((br->state.dirty_mask & bit) == 0u) {
+            continue;
+        }
+        wm_surface_t *s = br->surfaces[i];
+        if (!s) {
+            br->state.dirty_mask &= ~bit;
+            continue;
+        }
+        wm_buffer_t buf;
+        if (wm_surface_acquire_buffer(s, &buf) != 0) {
+            /* Both double-buffer slots busy (EAGAIN): keep dirty bit for next poll */
+            continue;
+        }
+        gfx_surface_t gs;
+        gfx_surface_init(&gs, buf.pixels, (int32_t)buf.width, (int32_t)buf.height,
+                         (int32_t)(buf.stride / 4u));
+        shell_render_surface(&gs, &br->state, (shell_surface_slot_t)i);
+
+        wm_rect_t dmg = { 0, 0, buf.width, buf.height };
+        (void)wm_surface_damage(s, &dmg, 1u);
+        (void)wm_surface_commit(s, &buf);
+        br->state.dirty_mask &= ~bit;
+    }
+}
+
+/* ── Wallpaper subprocess lifecycle ── */
+
+static void start_wallpaper(shell_wm_bridge_t *br)
+{
+    int pfd[2];
+    if (!br || !shell_cli_wallpaper_enabled(&br->cfg)) {
+        return;
+    }
+    if (access("/bin/wm_wallpaper", X_OK) != 0) {
+        return;
+    }
+    if (pipe(pfd) != 0) {
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return;
+    }
+    if (pid == 0) {
+        sigset_t empty;
+        sigemptyset(&empty);
+        (void)sigprocmask(SIG_SETMASK, &empty, NULL);
+        (void)signal(SIGINT, SIG_DFL);
+        (void)signal(SIGTERM, SIG_DFL);
+        (void)signal(SIGCHLD, SIG_DFL);
+        (void)signal(SIGPIPE, SIG_DFL);
+
+        close(pfd[1]);
+        if (pfd[0] != 3) {
+            (void)dup2(pfd[0], 3);
+            close(pfd[0]);
+        }
+        for (int fd = 4; fd < 256; fd++) {
+            (void)close(fd);
+        }
+        (void)unsetenv("WM_SHELL_FD");
+        if (br->resolved_socket[0] != '\0') {
+            (void)setenv("WM_SOCKET", br->resolved_socket, 1);
+        }
+        char *const argv[] = {
+            "/bin/wm_wallpaper",
+            "--parent-fd", "3",
+            "--image", br->cfg.wallpaper_path,
+            "--mode", br->cfg.wallpaper_mode,
+            NULL
+        };
+        execv("/bin/wm_wallpaper", argv);
+        _exit(127);
+    }
+    close(pfd[0]);
+    (void)fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    br->wallpaper_pid = pid;
+    br->wallpaper_pipe_w = pfd[1];
+}
+
+static void stop_wallpaper(shell_wm_bridge_t *br)
+{
+    if (!br) {
+        return;
+    }
+    if (br->wallpaper_pipe_w >= 0) {
+        close(br->wallpaper_pipe_w);
+        br->wallpaper_pipe_w = -1;
+    }
+    if (br->wallpaper_pid > 0) {
+        int st = 0;
+        (void)waitpid(br->wallpaper_pid, &st, WNOHANG);
+        br->wallpaper_pid = -1;
+    }
+}
+
+/* ── Public API ── */
+
+int shell_wm_bridge_init(shell_wm_bridge_t *br,
+                         const shell_cli_config_t *cfg,
+                         int privileged_fd,
+                         const char *resolved_socket,
+                         uint32_t initial_scale_pct,
+                         uint64_t budget_max_bytes)
+{
+    wm_callbacks_t cbs;
+    wm_screen_info_t info;
+
+    if (!br || !cfg) {
+        return -1;
+    }
+    memset(br, 0, sizeof(*br));
+    br->cfg = *cfg;
+    br->wallpaper_pid = -1;
+    br->wallpaper_pipe_w = -1;
+    if (resolved_socket) {
+        size_t len = strlen(resolved_socket);
+        if (len >= sizeof(br->resolved_socket)) {
+            len = sizeof(br->resolved_socket) - 1u;
+        }
+        memcpy(br->resolved_socket, resolved_socket, len);
+        br->resolved_socket[len] = '\0';
+    }
+
+    memset(&cbs, 0, sizeof(cbs));
+    cbs.on_pointer = cb_on_pointer;
+    cbs.on_key = cb_on_key;
+    cbs.on_dismiss = cb_on_dismiss;
+    cbs.on_shell_window_list = cb_on_shell_window_list;
+    cbs.on_shell_hotkey = cb_on_shell_hotkey;
+    cbs.on_disconnect = cb_on_disconnect;
+
+    if (privileged_fd >= 3) {
+#ifdef SO_TYPE
+        int stype = 0;
+        socklen_t slen = (socklen_t)sizeof(stype);
+        if (getsockopt(privileged_fd, SOL_SOCKET, SO_TYPE, &stype, &slen) != 0 ||
+            stype != SOCK_STREAM) {
+            errno = EBADF;
+            return -1;
+        }
+#else
+        struct stat st;
+        if (fstat(privileged_fd, &st) != 0 || !S_ISSOCK(st.st_mode)) {
+            errno = EBADF;
+            return -1;
+        }
+#endif
+        br->client = wm_connect_fd(privileged_fd, &cbs, br);
+    } else {
+        const char *sock = (br->resolved_socket[0] != '\0') ? br->resolved_socket : "/tmp/wm.sock";
+        br->client = wm_connect(sock, &cbs, br);
+    }
+    if (!br->client) {
+        return -1;
+    }
+
+    int cfd = wm_client_get_fd(br->client);
+    if (cfd >= 0) {
+        (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
+    }
+
+    memset(&info, 0, sizeof(info));
+    if (wm_client_get_screen_info(br->client, &info) != 0) {
+        wm_disconnect(br->client);
+        br->client = NULL;
+        return -1;
+    }
+
+    bool privileged = wm_client_has_capability(br->client, WM_CAP_SHELL_MGMT);
+    shell_budget_init(&br->budget, budget_max_bytes > 0ull ? budget_max_bytes : SHELL_BUDGET_MAX_BYTES);
+    shell_state_init(&br->state, info.width, info.height, initial_scale_pct,
+                     cfg->seed, cfg->dark_mode, cfg->high_contrast, privileged);
+
+    start_wallpaper(br);
+
+    if (rebuild_chrome_surfaces(br) != 0) {
+        shell_wm_bridge_shutdown(br);
+        return -1;
+    }
+    render_dirty_surfaces(br);
+    (void)wm_client_flush(br->client);
+    shell_wm_bridge_write_probe(br);
+    return 0;
+}
+
+void shell_wm_bridge_shutdown(shell_wm_bridge_t *br)
+{
+    if (!br) {
+        return;
+    }
+    for (int i = (int)SHELL_SURFACE_COUNT - 1; i >= 0; i--) {
+        destroy_slot_confirmed(br, (shell_surface_slot_t)i);
+    }
+    stop_wallpaper(br);
+    if (br->client) {
+        wm_disconnect(br->client);
+        br->client = NULL;
+    }
+    br->state.connected = false;
+}
+
+int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
+{
+    shell_intent_t intents[SHELL_MAX_INTENTS];
+    uint32_t count;
+
+    if (!br || !br->client || br->disconnected || !wm_client_is_connected(br->client)) {
+        return -1;
+    }
+
+    shell_state_tick(&br->state, now_ms);
+
+    count = shell_state_drain_intents(&br->state, intents, SHELL_MAX_INTENTS);
+    for (uint32_t i = 0; i < count; i++) {
+        const shell_intent_t *it = &intents[i];
+        switch (it->kind) {
+        case SHELL_INTENT_REBUILD_CHROME:
+            (void)rebuild_chrome_surfaces(br);
+            break;
+        case SHELL_INTENT_SYNC_MOBILE_HOME:
+            sync_mobile_home(br);
+            break;
+        case SHELL_INTENT_SWITCH_OVERLAY:
+            switch_overlay_surface(br, it->overlay_kind, now_ms);
+            break;
+        case SHELL_INTENT_WM_WINDOW_ACTION:
+            if (br->state.privileged) {
+                (void)wm_shell_window_action(br->client, it->target_handle, it->wm_action);
+            }
+            break;
+        case SHELL_INTENT_WM_SET_CONFIG:
+            if (br->state.privileged) {
+                (void)wm_shell_set_config(br->client, &it->wm_cfg);
+            }
+            break;
+        case SHELL_INTENT_LAUNCH_APP:
+            if (shell_app_launch(it->app_id,
+                                 br->resolved_socket[0] ? br->resolved_socket : "/tmp/wm.sock",
+                                 br->state.scale_pct, NULL) != 0) {
+                const shell_app_desc_t *a = shell_app_get(it->app_id);
+                char msg[SHELL_SNACKBAR_MAX];
+                snprintf(msg, sizeof(msg), "%s暂未安装 (%s)",
+                         a ? a->label : "应用", a ? a->exec_path : "");
+                shell_state_show_snackbar(&br->state, msg, now_ms);
+            }
+            break;
+        case SHELL_INTENT_POWEROFF:
+            if (shell_app_poweroff() != 0) {
+                shell_state_show_snackbar(&br->state, "无法执行关机 (/bin/poweroff)", now_ms);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    render_dirty_surfaces(br);
+    #ifdef EWOULDBLOCK
+    if (wm_client_flush(br->client) != 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+#else
+    if (wm_client_flush(br->client) != 0 && errno != EAGAIN) {
+#endif
+        br->disconnected = true;
+        return -1;
+    }
+    if (count > 0u) {
+        shell_wm_bridge_write_probe(br);
+    }
+    return 0;
+}
+
+void shell_wm_bridge_refresh_system(shell_wm_bridge_t *br, uint64_t now_ms)
+{
+    (void)now_ms;
+    if (!br) {
+        return;
+    }
+    time_t now = time(NULL);
+    struct tm tmv;
+    if (localtime_r(&now, &tmv) != NULL) {
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+        shell_state_set_clock(&br->state, buf);
+    }
+
+    bool ssh_up = (access("/etc/dropbear", F_OK) == 0);
+    bool usb_up = (access("/mnt/usb0", F_OK) == 0);
+    int32_t mem_pm = 0;
+
+    FILE *fp = fopen("/proc/meminfo", "r");
+    if (fp) {
+        unsigned long mem_total = 0, mem_avail = 0;
+        char line[128];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "MemTotal:", 9) == 0) {
+                mem_total = strtoul(line + 9, NULL, 10);
+            } else if (strncmp(line, "MemAvailable:", 13) == 0) {
+                mem_avail = strtoul(line + 13, NULL, 10);
+            }
+        }
+        fclose(fp);
+        if (mem_total > 0ul && mem_avail <= mem_total) {
+            mem_pm = (int32_t)(((uint64_t)(mem_total - mem_avail) * 1000ull) / (uint64_t)mem_total);
+        }
+    }
+    shell_state_set_telemetry(&br->state, br->state.cpu_permille, mem_pm, ssh_up, usb_up);
+}
+
+void shell_wm_bridge_write_probe(shell_wm_bridge_t *br)
+{
+    if (!br || !br->cfg.probe_explicit || br->cfg.probe_path[0] == '\0') {
+        return;
+    }
+    char tmp_path[SHELL_PROBE_PATH_MAX + 16];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", br->cfg.probe_path);
+    FILE *fp = fopen(tmp_path, "wb");
+    if (!fp) {
+        return;
+    }
+    uint32_t chrome_cnt = 0u;
+    for (int i = 0; i <= (int)SHELL_SURFACE_MOBILE_HOME; i++) {
+        if (br->surfaces[i]) chrome_cnt++;
+    }
+    fprintf(fp,
+            "connected=%d\n"
+            "privileged=%d\n"
+            "form_factor=%u\n"
+            "scale_pct=%u\n"
+            "seed=%u\n"
+            "dark_mode=%d\n"
+            "win_count=%u\n"
+            "focused_handle=%u\n"
+            "active_overlay=%u\n"
+            "chrome_surfaces=%u\n"
+            "budget_used_bytes=%llu\n"
+            "budget_max_bytes=%llu\n"
+            "snackbar_text=%s\n",
+            br->state.connected ? 1 : 0,
+            br->state.privileged ? 1 : 0,
+            (unsigned)br->state.form_factor,
+            (unsigned)br->state.scale_pct,
+            (unsigned)br->state.seed,
+            br->state.dark_mode ? 1 : 0,
+            (unsigned)br->state.window_count,
+            (unsigned)br->state.focused_handle,
+            (unsigned)br->state.active_overlay,
+            (unsigned)chrome_cnt,
+            (unsigned long long)br->budget.used_bytes,
+            (unsigned long long)br->budget.max_bytes,
+            br->state.snackbar_visible ? br->state.snackbar_text : "");
+    fclose(fp);
+    (void)rename(tmp_path, br->cfg.probe_path);
+    br->probe_seq++;
+}

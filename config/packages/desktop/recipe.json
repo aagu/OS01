@@ -11,9 +11,9 @@
   "domain": "runtime",
   "files": [
     {
-      "from": "artifact/desktop.elf",
+      "from": "artifact/wm_shell.elf",
       "mode": "0755",
-      "path": "/bin/desktop"
+      "path": "/bin/wm_shell"
     },
     {
       "from": "artifact/gui_gallery.elf",

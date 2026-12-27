@@ -223,29 +223,27 @@ LINK_CFLAGS_gui-integration-suite = $(GUI_HOST_CFLAGS) -DGUI_INTEGRATION_TEST
 LINK_GROUP_gui-integration-suite = $(GUI_INTEGRATION_DIR)/gui_test_runtime.o $(GUI_INTEGRATION_DIR)/platform.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_THEME_OBJS) $(GUI_INTEGRATION_DIR)/tick.o $(GUI_INTEGRATION_DIR)/gfx_client_policy.o $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
 LINK_LDFLAGS_gui-integration-suite = $(GUI_INTEGRATION_WRAPS) -lpthread -lm -lrt
 
-# ── GUI-3 desktop suite (state + audit + shell) ───────────────────
-GUI_DESKTOP_DIR := $(GUI_HOST_DIR)/desktop
-GUI_DESKTOP_OBJS := \
-    $(GUI_DESKTOP_DIR)/desktop_shell.o \
-    $(GUI_DESKTOP_DIR)/desktop_apps.o \
-    $(GUI_DESKTOP_DIR)/desktop_registry.o \
-    $(GUI_DESKTOP_DIR)/desktop_state.o \
-    $(GUI_DESKTOP_DIR)/shell_widget.o \
-    $(GUI_DESKTOP_DIR)/shell_topbar.o \
-    $(GUI_DESKTOP_DIR)/shell_taskbar.o \
-    $(GUI_DESKTOP_DIR)/shell_content.o \
-    $(GUI_DESKTOP_DIR)/shell_cli.o \
-    $(GUI_DESKTOP_DIR)/shell_window.o
+# ── GUI-6D wm_shell desktop suite (state + audit + render) ────────
+GUI_WM_SHELL_DIR := $(GUI_HOST_DIR)/wm_shell
+GUI_GFX_M3_OBJS := \
+    $(GUI_HOST_DIR)/gfx_tokens.o \
+    $(GUI_HOST_DIR)/gfx_m3_primitives.o \
+    $(GUI_HOST_DIR)/gfx_m3_shadow.o \
+    $(GUI_HOST_DIR)/gfx_icon.o \
+    $(GUI_HOST_DIR)/gfx_cjk_font.o
 
-$(GUI_DESKTOP_DIR)/%.o: $(TESTS_DIR)/user/desktop/%.c
-	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -MMD -MP -c $< -o $@
+GUI_DESKTOP_OBJS := \
+    $(GUI_WM_SHELL_DIR)/shell_cli.o \
+    $(GUI_WM_SHELL_DIR)/shell_apps.o \
+    $(GUI_WM_SHELL_DIR)/shell_layout.o \
+    $(GUI_WM_SHELL_DIR)/shell_state.o \
+    $(GUI_WM_SHELL_DIR)/shell_render.o
 
 # test_desktop_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 $(TEST_BLD)/test_desktop_suite.o: | $(GUI_HOST_UAPI_HEADERS)
-LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/desktop -DGUI_DESKTOP_SRC=\"$(TESTS_DIR)/user/desktop\"
-LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(MOCK_WM_MULTI_OBJ) $(GUI_INTEGRATION_DIR)/gui_test_runtime.o $(GUI_INTEGRATION_DIR)/platform.o $(GUI_WIDGET_DIR)/gui_native_fixture.o $(GUI_WIDGET_UNIT_OBJS) $(GUI_INTEGRATION_DIR)/tick.o $(GUI_INTEGRATION_DIR)/gfx_client_policy.o $(GUI_THEME_OBJS) $(GUI_INPUT_UNIT_OBJS) $(GUI_NATIVE_CORE_OBJS) $(WM_HOST_OBJS)
-LINK_LDFLAGS_desktop-suite = $(GUI_INTEGRATION_WRAPS) -lpthread -lm -lrt
+LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -DGUI_WM_SHELL_SRC=\"$(TESTS_DIR)/user/wm_shell\"
+LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(GUI_M3_WIDGET_OBJS) $(GUI_GFX_M3_OBJS)
+LINK_LDFLAGS_desktop-suite = -lpthread -lm -lrt
 
 .PHONY: test-gui-desktop-suite
 test-gui-desktop-suite: $(TEST_BLD)/test_desktop_suite.elf
@@ -654,7 +652,6 @@ test-gui-m3-widgets: $(TEST_BLD)/test_gui_m3_widgets.elf
 	$(TEST_BLD)/test_gui_m3_widgets.elf
 
 # ── GUI-6D wm_shell host objects & suites ─────────────────────────
-GUI_WM_SHELL_DIR := $(GUI_HOST_DIR)/wm_shell
 $(GUI_WM_SHELL_DIR)/%.o: $(TESTS_DIR)/user/wm_shell/%.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
