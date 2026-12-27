@@ -403,7 +403,195 @@ size_t usb_hid_keyboard_release(usb_hid_keyboard_t *state,
     return frame_count;
 }
 
-/* ── Mouse Boot Report Decoder ───────────────────────────────── */
+/* ── Mouse Boot & Report Protocol Decoder ────────────────────── */
+
+static uint32_t hid_read_udata(const uint8_t *p, uint8_t size)
+{
+    uint32_t v = 0;
+    for (uint8_t i = 0; i < size; i++) {
+        v |= (uint32_t)p[i] << (i * 8U);
+    }
+    return v;
+}
+
+int usb_hid_mouse_parse_report_desc(const uint8_t *desc, size_t len,
+                                    usb_hid_mouse_layout_t *out)
+{
+    if (!desc || len == 0 || !out)
+        return -EINVAL;
+
+    memset(out, 0, sizeof(*out));
+    out->wheel_byte = 0xFFU;
+
+    uint32_t usage_page = 0;
+    uint32_t report_id = 0;
+    uint32_t report_size = 0;
+    uint32_t report_count = 0;
+    uint32_t usage_min = 0;
+    uint32_t usage_max = 0;
+    bool has_usage_range = false;
+
+    uint32_t usages[16];
+    uint8_t usage_cnt = 0;
+
+    uint32_t col_depth = 0;
+    uint32_t mouse_app_depth = 0;
+    bool in_mouse_app = false;
+
+    /* Per-report-ID bit offset tracking (small fixed table, zero heap). */
+    struct {
+        uint8_t  id;
+        uint32_t bits;
+    } rid_bits[8];
+    uint8_t rid_cnt = 0;
+
+    bool found_btn = false, found_x = false, found_y = false;
+    uint8_t btn_byte = 0, x_byte = 0, y_byte = 0, wheel_byte = 0xFFU;
+    uint8_t mouse_rid = 0;
+
+    size_t i = 0;
+    while (i < len) {
+        uint8_t prefix = desc[i++];
+        if (prefix == 0xFEU) {
+            /* Long item: bDataSize + bLongItemTag + payload */
+            if (i + 2U > len)
+                return -EINVAL;
+            uint8_t dsize = desc[i];
+            i += 2U + (size_t)dsize;
+            if (i > len)
+                return -EINVAL;
+            continue;
+        }
+
+        uint8_t bsize = prefix & 0x03U;
+        if (bsize == 3U) bsize = 4U;
+        uint8_t btype = (prefix >> 2) & 0x03U;
+        uint8_t btag  = (prefix >> 4) & 0x0FU;
+        if (i + (size_t)bsize > len)
+            return -EINVAL;
+
+        uint32_t val = hid_read_udata(&desc[i], bsize);
+        i += (size_t)bsize;
+
+        if (btype == 1U) { /* Global */
+            switch (btag) {
+            case 0x0U: usage_page = val; break;
+            case 0x7U: report_size = val; break;
+            case 0x8U: report_id = val & 0xFFU; break;
+            case 0x9U: report_count = val; break;
+            default: break;
+            }
+        } else if (btype == 2U) { /* Local */
+            switch (btag) {
+            case 0x0U: /* Usage */
+                if (usage_cnt < 16U)
+                    usages[usage_cnt++] = val;
+                break;
+            case 0x1U: /* Usage Minimum */
+                usage_min = val;
+                has_usage_range = true;
+                break;
+            case 0x2U: /* Usage Maximum */
+                usage_max = val;
+                has_usage_range = true;
+                break;
+            default: break;
+            }
+        } else if (btype == 0U) { /* Main */
+            if (btag == 0xAU) { /* Collection */
+                col_depth++;
+                if (col_depth == 1U && val == 0x01U &&
+                    usage_page == 0x01U && usage_cnt > 0U && usages[0] == 0x02U) {
+                    in_mouse_app = true;
+                    mouse_app_depth = col_depth;
+                }
+            } else if (btag == 0xCU) { /* End Collection */
+                if (in_mouse_app && col_depth == mouse_app_depth)
+                    in_mouse_app = false;
+                if (col_depth > 0U)
+                    col_depth--;
+            } else if (btag == 0x8U) { /* Input */
+                uint8_t slot = 0xFFU;
+                for (uint8_t k = 0; k < rid_cnt; k++) {
+                    if (rid_bits[k].id == (uint8_t)report_id) {
+                        slot = k;
+                        break;
+                    }
+                }
+                if (slot == 0xFFU && rid_cnt < 8U) {
+                    slot = rid_cnt++;
+                    rid_bits[slot].id = (uint8_t)report_id;
+                    /* Reserve 8 bits for the Report ID prefix byte. */
+                    rid_bits[slot].bits = (report_id != 0U) ? 8U : 0U;
+                }
+
+                uint32_t bit_off = (slot != 0xFFU) ? rid_bits[slot].bits : 0U;
+                bool is_const = (val & 0x01U) != 0U;
+                bool is_rel   = (val & 0x04U) != 0U;
+
+                if (in_mouse_app && !is_const && report_id != 0U &&
+                    (mouse_rid == 0U || mouse_rid == (uint8_t)report_id)) {
+                    if (usage_page == 0x09U && !found_btn &&
+                        (bit_off & 7U) == 0U && (bit_off / 8U) < 64U) {
+                        found_btn = true;
+                        btn_byte = (uint8_t)(bit_off / 8U);
+                        mouse_rid = (uint8_t)report_id;
+                    } else if (usage_page == 0x01U && is_rel && report_size == 8U) {
+                        for (uint32_t f = 0; f < report_count; f++) {
+                            uint32_t fbit = bit_off + f * 8U;
+                            if ((fbit & 7U) != 0U || (fbit / 8U) >= 64U)
+                                continue;
+                            uint32_t u = 0;
+                            if (f < usage_cnt) {
+                                u = usages[f];
+                            } else if (has_usage_range && usage_min + f <= usage_max) {
+                                u = usage_min + f;
+                            }
+                            if (u == 0x30U && !found_x) {
+                                found_x = true;
+                                x_byte = (uint8_t)(fbit / 8U);
+                                mouse_rid = (uint8_t)report_id;
+                            } else if (u == 0x31U && !found_y) {
+                                found_y = true;
+                                y_byte = (uint8_t)(fbit / 8U);
+                                mouse_rid = (uint8_t)report_id;
+                            } else if (u == 0x38U && wheel_byte == 0xFFU) {
+                                wheel_byte = (uint8_t)(fbit / 8U);
+                            }
+                        }
+                    }
+                }
+
+                if (slot != 0xFFU) {
+                    uint64_t next = (uint64_t)rid_bits[slot].bits +
+                                    (uint64_t)report_size * (uint64_t)report_count;
+                    rid_bits[slot].bits = (next > 512ULL) ? 512U : (uint32_t)next;
+                }
+            }
+            /* Local items reset after every Main item. */
+            usage_cnt = 0;
+            has_usage_range = false;
+            usage_min = 0;
+            usage_max = 0;
+        }
+    }
+
+    if (!found_btn || !found_x || !found_y || mouse_rid == 0U)
+        return -ENOTSUP;
+
+    uint8_t max_off = btn_byte;
+    if (x_byte > max_off) max_off = x_byte;
+    if (y_byte > max_off) max_off = y_byte;
+
+    out->use_report_protocol = true;
+    out->report_id = mouse_rid;
+    out->btn_byte = btn_byte;
+    out->x_byte = x_byte;
+    out->y_byte = y_byte;
+    out->wheel_byte = wheel_byte;
+    out->min_len = (uint8_t)(max_off + 1U);
+    return 0;
+}
 
 int usb_hid_mouse_decode(const uint8_t *report, size_t len, uint16_t mps,
                          mouse_event_t *out)
@@ -420,5 +608,31 @@ int usb_hid_mouse_decode(const uint8_t *report, size_t len, uint16_t mps,
     out->dy = (int16_t)(int8_t)report[2];
     out->reserved = 0;
 
+    return 0;
+}
+
+int usb_hid_mouse_decode_ex(const usb_hid_mouse_layout_t *layout,
+                            const uint8_t *report, size_t len, uint16_t mps,
+                            mouse_event_t *out)
+{
+    if (!layout || !layout->use_report_protocol)
+        return usb_hid_mouse_decode(report, len, mps, out);
+
+    if (report == NULL || out == NULL || len == 0 || len > mps)
+        return -EINVAL;
+
+    if (report[0] != layout->report_id)
+        return 1; /* Non-mouse report (e.g. Consumer/System Control) — skip cleanly */
+
+    if (len < (size_t)layout->min_len)
+        return -EINVAL;
+
+    out->buttons = report[layout->btn_byte] & 0x07;
+    out->dx = (int16_t)(int8_t)report[layout->x_byte];
+    out->dy = (int16_t)(int8_t)report[layout->y_byte];
+    out->wheel = (layout->wheel_byte != 0xFFU && len > (size_t)layout->wheel_byte)
+                     ? (int8_t)report[layout->wheel_byte]
+                     : 0;
+    out->reserved = 0;
     return 0;
 }

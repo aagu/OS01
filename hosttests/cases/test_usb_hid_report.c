@@ -470,11 +470,67 @@ static void test_mouse_boot_prefix(void)
     assert_eq(0, out.reserved);
 }
 
+static void test_mouse_report_desc_0513_0318(void)
+{
+    /* Exact 119-byte HID Report Descriptor captured from digital-X 0513:0318
+     * Interface 1 (air-mouse + touchpad + media/system keys). */
+    static const uint8_t desc_0513_0318[119] = {
+        0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x01, 0xa1, 0x00, 0x05, 0x09, 0x19, 0x01,
+        0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x03,
+        0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08,
+        0x95, 0x03, 0x81, 0x06, 0x05, 0x0c, 0x0a, 0x38, 0x02, 0x95, 0x01, 0x81, 0x06, 0xc0, 0xc0, 0x05,
+        0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x02, 0x15, 0x00, 0x26, 0x3c, 0x04, 0x19, 0x00, 0x2a, 0x3c,
+        0x04, 0x75, 0x10, 0x95, 0x01, 0x81, 0x00, 0xc0, 0x05, 0x01, 0x09, 0x80, 0xa1, 0x01, 0x85, 0x03,
+        0x05, 0x01, 0x19, 0x81, 0x29, 0x83, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x06,
+        0x95, 0x01, 0x75, 0x05, 0x81, 0x01, 0xc0,
+    };
+
+    usb_hid_mouse_layout_t layout;
+    assert_eq(0, usb_hid_mouse_parse_report_desc(desc_0513_0318, sizeof(desc_0513_0318), &layout));
+    assert_true(layout.use_report_protocol);
+    assert_eq(1u, layout.report_id);
+    assert_eq(1u, layout.btn_byte);
+    assert_eq(2u, layout.x_byte);
+    assert_eq(3u, layout.y_byte);
+    assert_eq(4u, layout.wheel_byte);
+    assert_eq(4u, layout.min_len);
+
+    /* 6-byte mouse report with Report ID 1 */
+    const uint8_t r_mouse[6] = { 0x01, 0x02, 0xFB, 0x07, 0xFF, 0x00 };
+    mouse_event_t out;
+    assert_eq(0, usb_hid_mouse_decode_ex(&layout, r_mouse, sizeof(r_mouse), 8, &out));
+    assert_eq(0x02, out.buttons);
+    assert_eq(-5, out.dx);
+    assert_eq(7, out.dy);
+    assert_eq(-1, out.wheel);
+    assert_eq(0, out.reserved);
+
+    /* 4-byte report without optional wheel byte succeeds with wheel=0 */
+    assert_eq(0, usb_hid_mouse_decode_ex(&layout, r_mouse, 4, 8, &out));
+    assert_eq(0, out.wheel);
+
+    /* Consumer (ID=2) and System (ID=3) reports are skipped cleanly (rc=1) */
+    const uint8_t r_consumer[3] = { 0x02, 0xE9, 0x00 };
+    const uint8_t r_sys[2] = { 0x03, 0x01 };
+    assert_eq(1, usb_hid_mouse_decode_ex(&layout, r_consumer, sizeof(r_consumer), 8, &out));
+    assert_eq(1, usb_hid_mouse_decode_ex(&layout, r_sys, sizeof(r_sys), 8, &out));
+
+    /* Truncated Report ID 1 rejected */
+    assert_eq(-EINVAL, usb_hid_mouse_decode_ex(&layout, r_mouse, 3, 8, &out));
+
+    /* Standard boot mouse descriptor without Report ID returns -ENOTSUP */
+    static const uint8_t desc_boot[12] = {
+        0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00, 0xc0, 0xc0
+    };
+    assert_eq(-ENOTSUP, usb_hid_mouse_parse_report_desc(desc_boot, sizeof(desc_boot), &layout));
+}
+
 HOST_CASE(usb_hid_report, test_keyboard_boot_diff, NULL, test_keyboard_boot_diff, NULL);
 HOST_CASE(usb_hid_report, test_keyboard_release_and_held_inputs, NULL, test_keyboard_release_and_held_inputs, NULL);
 HOST_CASE(usb_hid_report, test_caps_printscreen_pause, NULL, test_caps_printscreen_pause, NULL);
 HOST_CASE(usb_hid_report, test_keyboard_mapping_coverage, NULL, test_keyboard_mapping_coverage, NULL);
 HOST_CASE(usb_hid_report, test_keyboard_ordering, NULL, test_keyboard_ordering, NULL);
 HOST_CASE(usb_hid_report, test_mouse_boot_prefix, NULL, test_mouse_boot_prefix, NULL);
+HOST_CASE(usb_hid_report, test_mouse_report_desc_0513_0318, NULL, test_mouse_report_desc_0513_0318, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -71,6 +71,7 @@ struct xhci_hid_dev {
     uint8_t chain_hub_port[XHCI_HID_MAX_HUB_DEPTH];
     usb_hid_keyboard_t kbd_state;
     uint8_t last_mouse_buttons;
+    usb_hid_mouse_layout_t mouse_layout;
     struct usb_interface_device *udev;
     uint32_t gen;
 };
@@ -119,6 +120,8 @@ static struct xhci_hid_dev s_hid_devs[XHCI_HID_KINDS];
 static struct xhci_hid_hub_mon s_hub_monitors[XHCI_HID_MAX_HUB_MONITORS];
 static struct xhci_hid_ctrl_state s_ctrl_states[XHCI_HID_MAX_CONTROLLERS];
 static struct xhci_hid_pending_report s_pending_rep[XHCI_HID_KINDS];
+static uint8_t s_report_desc_buf[256];
+static usb_hid_mouse_layout_t s_pending_mouse_layout;
 static struct xhci_hid_unplug_item s_pending_unplug[XHCI_HID_KINDS];
 static uint32_t s_hid_active_gen[XHCI_HID_KINDS];
 static struct usb_interface_device s_usb_ifaces[XHCI_HID_KINDS];
@@ -659,13 +662,14 @@ void xhci_hid_service_once(uint64_t now_ns)
                 }
             } else if (dev->kind == XHCI_HID_MOUSE) {
                 mouse_event_t ev;
-                int dec_rc = usb_hid_mouse_decode(s_pending_rep[i].data,
-                                                  s_pending_rep[i].len,
-                                                  dev->mps, &ev);
+                int dec_rc = usb_hid_mouse_decode_ex(&dev->mouse_layout,
+                                                     s_pending_rep[i].data,
+                                                     s_pending_rep[i].len,
+                                                     dev->mps, &ev);
                 if (dec_rc == 0) {
                     dev->last_mouse_buttons = ev.buttons;
                     input_route_mouse_usb_event(&ev);
-                } else {
+                } else if (dec_rc < 0) {
                     static unsigned s_mouse_dec_warn;
                     if (s_mouse_dec_warn < 8U) {
                         s_mouse_dec_warn++;
@@ -728,20 +732,51 @@ void xhci_hid_detach_controller(struct xhci_controller *ctrl)
 }
 
 static int xhci_hid_prepare_one(struct xhci_controller *ctrl, struct xhci_slot *slot,
-                                const struct xhci_hid_candidate *cand)
+                                const struct xhci_hid_candidate *cand,
+                                enum xhci_hid_kind kind)
 {
+    uint16_t proto_val = 0U; /* 0 = Boot Protocol, 1 = Report Protocol */
+    if (kind == XHCI_HID_MOUSE) {
+        memset(&s_pending_mouse_layout, 0, sizeof(s_pending_mouse_layout));
+        struct xhci_setup rd_setup = {
+            .type = 0x81U,     /* IN | Standard | Interface */
+            .request = 0x06U,  /* GET_DESCRIPTOR */
+            .value = 0x2200U,  /* Report Descriptor (0x22), index 0 */
+            .index = cand->iface,
+            .length = (uint16_t)sizeof(s_report_desc_buf),
+        };
+        uint64_t rd_deadline = arch_clocksource_read_ns() + XHCI_HID_SET_PROTOCOL_DEADLINE_NS;
+        int rlen = xhci_control_in(ctrl, slot->slot_id, &rd_setup,
+                                   s_report_desc_buf, sizeof(s_report_desc_buf),
+                                   rd_deadline);
+        if (rlen > 0 &&
+            usb_hid_mouse_parse_report_desc(s_report_desc_buf, (size_t)rlen,
+                                            &s_pending_mouse_layout) == 0 &&
+            s_pending_mouse_layout.use_report_protocol) {
+            proto_val = 1U;
+            log_info("[xhci-hid] slot=%u iface=%u mouse uses report protocol rid=%u btn=%u x=%u y=%u wheel=%u\n",
+                     (unsigned)slot->slot_id, (unsigned)cand->iface,
+                     (unsigned)s_pending_mouse_layout.report_id,
+                     (unsigned)s_pending_mouse_layout.btn_byte,
+                     (unsigned)s_pending_mouse_layout.x_byte,
+                     (unsigned)s_pending_mouse_layout.y_byte,
+                     (unsigned)s_pending_mouse_layout.wheel_byte);
+        }
+    }
+
     struct xhci_setup setup = {
         .type = 0x21U,
         .request = 0x0BU,
-        .value = 0U,
+        .value = proto_val,
         .index = cand->iface,
         .length = 0U,
     };
     uint64_t deadline = arch_clocksource_read_ns() + XHCI_HID_SET_PROTOCOL_DEADLINE_NS;
     int rc = xhci_control_no_data_until(ctrl, slot->slot_id, &setup, deadline);
     if (rc != 0) {
-        log_warn("[xhci-hid] slot=%u iface=%u dci=%u SET_PROTOCOL(boot) failed rc=%d poisoned=%u\n",
+        log_warn("[xhci-hid] slot=%u iface=%u dci=%u SET_PROTOCOL(%s) failed rc=%d poisoned=%u\n",
                  (unsigned)slot->slot_id, (unsigned)cand->iface, (unsigned)cand->dci,
+                 proto_val ? "report" : "boot",
                  rc, (slot->loc.tt_hub_slot == 0) ? 1U : 0U);
         if (slot->loc.tt_hub_slot == 0) {
             bool io_locked = false;
@@ -787,7 +822,7 @@ static int xhci_hid_usb_probe(struct usb_interface_device *udev,
     if (!udev || !udev->dev.driver_data)
         return -EINVAL;
     struct xhci_hid_usb_ctx *ctx = (struct xhci_hid_usb_ctx *)udev->dev.driver_data;
-    int rc = xhci_hid_prepare_one(ctx->ctrl, ctx->slot, ctx->cand);
+    int rc = xhci_hid_prepare_one(ctx->ctrl, ctx->slot, ctx->cand, ctx->kind);
     ctx->probe_rc = rc;
     if (rc == 0) {
         rc = devm_add_action_or_reset(&udev->dev, xhci_hid_devres_release, udev);
@@ -859,6 +894,9 @@ static void xhci_hid_commit_group(struct xhci_controller *ctrl, struct xhci_slot
             hd->chain_hub_port[lvl] = chain_hub_ports[lvl];
         }
         hd->udev = with_udm ? &s_usb_ifaces[k] : NULL;
+        if (k == XHCI_HID_MOUSE) {
+            hd->mouse_layout = s_pending_mouse_layout;
+        }
         hd->gen = ++s_hid_active_gen[k];
         s_kind_bound[k] = true;
 
@@ -1065,7 +1103,7 @@ static int xhci_hid_bind_slot(struct xhci_controller *ctrl, struct xhci_slot *sl
         log_warn("[xhci-hid] UDM group registration failed before probe; falling back to legacy attach\n");
         unsigned prepared = 0;
         for (unsigned i = 0; i < ncand; i++) {
-            if (xhci_hid_prepare_one(ctrl, slot, cands[i]) != 0) {
+            if (xhci_hid_prepare_one(ctrl, slot, cands[i], kinds[i]) != 0) {
                 bool io_locked = false;
                 if (ctrl->io_lock_init && xhci_hid_can_lock()) {
                     mutex_lock(&ctrl->io_lock);
