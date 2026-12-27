@@ -729,6 +729,11 @@ $(TEST_BLD)/event_trace_production.o: $(TESTS_DIR)/kernel/trace/event.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(EVENT_TRACE_KERNEL_CFLAGS) -DOS01_CONC_TEST=1 -c $< -o $@
 
+$(TEST_BLD)/event_trace_export.o: $(TESTS_DIR)/kernel/trace/export.c \
+		$(TESTS_DIR)/kernel/include/trace/export.h $(TESTS_DIR)/kernel/include/trace/event.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(EVENT_TRACE_KERNEL_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/event_trace_runtime.o: $(TEST_MOCK)/event_trace/runtime.c \
 		$(TEST_MOCK)/event_trace/runtime.h $(TEST_MOCK)/event_trace/arch/percpu.h
 	@mkdir -p $(TEST_BLD)
@@ -736,5 +741,5 @@ $(TEST_BLD)/event_trace_runtime.o: $(TEST_MOCK)/event_trace/runtime.c \
 
 # test_event_trace — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_event-trace = $(EVENT_TRACE_HOST_CFLAGS)
-LINK_LDFLAGS_event-trace = -pthread
-LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o $(TEST_BLD)/event_trace_runtime.o
+LINK_LDFLAGS_event-trace = -pthread -Wl,--wrap=snprintf
+LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o $(TEST_BLD)/event_trace_export.o $(TEST_BLD)/event_trace_runtime.o

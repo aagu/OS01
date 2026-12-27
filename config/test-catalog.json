@@ -2604,6 +2604,21 @@
       "requires": []
     },
     {
+      "id": "qemutests.test_event_trace",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "trace.percpu.harness"
+      ],
+      "source": "qemutests/test_event_trace.py",
+      "subject": "qemutests/test_event_trace.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
       "id": "qemutests.test_gui_and_gfx_runners_suite",
       "layer": "harness",
       "subsystem": "test-framework",
@@ -8090,7 +8105,12 @@
         "test_overwrite_interleaving",
         "test_parallel",
         "test_emit_context",
-        "test_init_failure"
+        "test_init_failure",
+        "test_snapshot_boundaries",
+        "test_snapshot_failures",
+        "test_snapshot_race",
+        "test_snapshot_max",
+        "test_snapshot_fixture"
       ],
       "source": "hosttests/cases/test_event_trace.c",
       "subject": "event-trace",

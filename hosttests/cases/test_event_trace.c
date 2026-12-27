@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -21,6 +22,7 @@
 #include <string.h>
 
 #include <trace/event.h>
+#include <trace/export.h>
 #include "../mock/event_trace/runtime.h"
 
 /* The record and slot layout is a protocol: the writer publishes the four
@@ -499,8 +501,10 @@ static uint64_t g_now_ns;
 static int g_clock_calls;
 
 static int g_alloc_calls;
+static int g_free_calls;
 static int g_live_allocs;
 static int g_fail_alloc;
+static int g_kmalloc_fail_at;     /* 1-based call ordinal that fails, 0 = none */
 
 bool det_sched_irqs_disabled(void) { return !g_irq_enabled; }
 void det_sched_irq_enable(void) { g_irq_enabled = 1; }
@@ -535,7 +539,7 @@ uint64_t clocksource_read_ns(void)
 void *kmalloc(size_t size)
 {
     g_alloc_calls++;
-    if (g_fail_alloc)
+    if (g_fail_alloc || g_alloc_calls == g_kmalloc_fail_at)
         return NULL;
     void *p = malloc(size ? size : 1);
     if (p)
@@ -546,11 +550,34 @@ void *kmalloc(size_t size)
 size_t kfree(void *address)
 {
     if (address) {
+        g_free_calls++;
         g_live_allocs--;
         free(address);
     }
     return 0;
 }
+
+/* kernel/trace/export.c formats through snprintf (libc).  The link wraps
+ * it so a case can make the Nth call report "did not fit", standing in
+ * for a record or metadata line that overflows its reserved space. */
+int __real_snprintf(char *buf, size_t size, const char *fmt, ...);
+static int g_snprintf_fail_at = -1;
+static int g_snprintf_calls;
+
+int __wrap_snprintf(char *buf, size_t size, const char *fmt, ...)
+{
+    g_snprintf_calls++;
+    if (g_snprintf_calls == g_snprintf_fail_at) {
+        g_snprintf_fail_at = -1;
+        return (int)size + 7;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, size, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
 static void ctx_reset(void)
 {
     evt_cpu_reset();
@@ -562,8 +589,12 @@ static void ctx_reset(void)
     g_now_ns = 5000;
     g_clock_calls = 0;
     g_alloc_calls = 0;
+    g_free_calls = 0;
     g_live_allocs = 0;
     g_fail_alloc = 0;
+    g_kmalloc_fail_at = 0;
+    g_snprintf_calls = 0;
+    g_snprintf_fail_at = -1;
 }
 
 static uint64_t total_heads(const struct event_ring *rings, uint32_t count)
@@ -730,6 +761,325 @@ static void test_init_failure(void)
     evt_set_num_cpus(TEST_CPUS);
 }
 
+
+/* ── snapshots ─────────────────────────────────────────────────── */
+static const struct event_ring *g_table;
+static uint32_t g_table_count;
+
+/* Publish a fresh table of n CPUs; every ring is zeroed. */
+static void table_publish(uint32_t n)
+{
+    event_trace_reset_for_test();
+    ctx_reset();
+    evt_set_num_cpus(n);
+    assert(event_trace_init() == 0);
+    assert(event_trace_table(&g_table, &g_table_count) == 0);
+    assert(g_table_count == n);
+}
+
+static struct event_ring *ring_of(uint32_t cpu)
+{
+    return (struct event_ring *)&g_table[cpu];
+}
+
+/* Read a whole snapshot into a NUL-terminated heap buffer. */
+static char *snapshot_text(const struct event_snapshot *snap, uint64_t *len_out)
+{
+    uint64_t cap = 8192, len = 0;
+    char *buf = malloc(cap);
+    assert(buf != NULL);
+    for (;;) {
+        if (len + 4096 + 1 > cap) {
+            cap *= 2;
+            buf = realloc(buf, cap);
+            assert(buf != NULL);
+        }
+        int64_t n = event_snapshot_read(snap, len, 4096, buf + len);
+        assert(n >= 0);
+        if (n == 0)
+            break;
+        len += (uint64_t)n;
+    }
+    buf[len] = '\0';
+    *len_out = len;
+    return buf;
+}
+
+static size_t count_str(const char *hay, const char *needle)
+{
+    size_t n = 0;
+    for (const char *p = strstr(hay, needle); p; p = strstr(p + 1, needle))
+        n++;
+    return n;
+}
+
+static bool text_has(const char *hay, const char *needle)
+{
+    return strstr(hay, needle) != NULL;
+}
+
+/* Document shape: one traceEvents array, per-CPU metadata then events. */
+static void check_shape(const char *text, uint64_t len, uint32_t cpus, size_t events)
+{
+    assert(strncmp(text, "{\"traceEvents\":[\n", 17) == 0);
+    assert(len >= 4 && strcmp(text + len - 3, "\n]}") == 0);
+    assert(count_str(text, "\"name\":\"thread_name\"") == cpus);
+    assert(count_str(text, "\"ph\":\"i\"") == events);
+    assert(count_str(text, "\"traceEvents\"") == 1);
+    /* No trailing comma before the array end. */
+    assert(strstr(text, ",\n]}") == NULL);
+    /* Metadata of every CPU precedes the events of that CPU. */
+    const char *pos = text;
+    for (uint32_t cpu = 0; cpu < cpus; cpu++) {
+        char name[32];
+        snprintf(name, sizeof(name), "\"name\":\"CPU %u\"", cpu);
+        const char *meta = strstr(pos, name);
+        assert(meta != NULL);
+        pos = meta;
+    }
+}
+
+static void test_snapshot_boundaries(void)
+{
+    /* CPU 0 empty, CPU 1 full: the document spans two blocks. */
+    table_publish(2);
+    fill(ring_of(1), 1, 256, 1);
+
+    struct event_snapshot *snap = NULL;
+    assert(event_snapshot_create(&snap) == 0 && snap != NULL);
+
+    uint64_t len = 0;
+    char *whole = snapshot_text(snap, &len);
+    check_shape(whole, len, 2, 256);
+    assert(text_has(whole, "\"name\":\"CPU 0\",\"version\":1,\"head\":\"0\",\"overwritten\":\"0\",\"missed\":\"0\",\"saturated\":false"));
+    assert(text_has(whole, "\"name\":\"CPU 1\",\"version\":1,\"head\":\"256\",\"overwritten\":\"0\",\"missed\":\"0\",\"saturated\":false"));
+    assert(text_has(whole, "\"timestamp\":\"256\",\"cpu\":1,\"event_id\":2,\"seq\":\"256\",\"arg0\":\"256\","));
+    assert(text_has(whole, "\"ts\":0.256,"));
+
+    /* The first block ends early (empty CPU): reads from offset 0 cross
+     * into the second block.  Every window equals the same window of the
+     * whole text, one byte and 8192 bytes at a time. */
+    char *win = malloc(8192);
+    assert(win != NULL);
+    const uint64_t offsets[] = { 0, 1, 17, 100, 300, 1023, 4095, 4096, 8191, 8192,
+                                 len / 2, len - 8192, len - 1, len, len + 1, UINT64_MAX };
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+        uint64_t off = offsets[i];
+        uint64_t want = (off >= len) ? 0 : (len - off < 8192 ? len - off : 8192);
+        memset(win, 0xEE, 8192);
+        int64_t n = event_snapshot_read(snap, off, 8192, win);
+        assert(n >= 0 && (uint64_t)n == want);
+        if (want)
+            assert(memcmp(win, whole + off, (size_t)want) == 0);
+        n = event_snapshot_read(snap, off, 1, win);
+        assert(n >= 0 && (uint64_t)n == (want ? 1 : 0));
+        if (want)
+            assert(win[0] == whole[off]);
+        assert(event_snapshot_read(snap, off, 0, win) == 0);
+    }
+    /* Byte-by-byte over the block boundary region and the tail. */
+    for (uint64_t off = 0; off < 600; off++) {
+        int64_t n = event_snapshot_read(snap, off, 1, win);
+        assert(n == 1 && win[0] == whole[off]);
+    }
+    for (uint64_t off = len - 600; off < len; off++) {
+        int64_t n = event_snapshot_read(snap, off, 1, win);
+        assert(n == 1 && win[0] == whole[off]);
+    }
+    assert(event_snapshot_read(snap, 0, 8192, NULL) == 0);
+    free(win);
+    free(whole);
+    event_snapshot_destroy(snap);
+    assert(g_live_allocs == 1);   /* only the ring table remains */
+}
+
+struct create_arg {
+    struct event_snapshot *snap;
+    int rc;
+};
+
+static void *create_fn(void *p)
+{
+    struct create_arg *a = p;
+    a->snap = NULL;
+    a->rc = event_snapshot_create(&a->snap);
+    return NULL;
+}
+
+static void test_snapshot_failures(void)
+{
+    struct event_snapshot *snap = (struct event_snapshot *)0x1;
+
+    /* Nothing published yet. */
+    event_trace_reset_for_test();
+    ctx_reset();
+    assert(event_snapshot_create(&snap) == -EAGAIN && snap == NULL);
+    /* A failed table allocation reads as -ENOMEM, not -EAGAIN. */
+    g_fail_alloc = 1;
+    assert(event_trace_init() == -ENOMEM);
+    assert(event_snapshot_create(&snap) == -ENOMEM && snap == NULL);
+    event_trace_reset_for_test();
+    ctx_reset();
+
+    /* Two CPUs = two block allocations: failing each one in turn must
+     * release every block allocated before it. */
+    table_publish(2);
+    fill(ring_of(0), 1, 3, 0);
+    fill(ring_of(1), 1, 5, 1);
+    for (int fail_at = 1; fail_at <= 2; fail_at++) {
+        snap = (struct event_snapshot *)0x1;
+        g_alloc_calls = g_free_calls = 0;
+        g_kmalloc_fail_at = fail_at;
+        assert(event_snapshot_create(&snap) == -ENOMEM);
+        assert(snap == NULL);
+        g_kmalloc_fail_at = 0;
+        assert(g_alloc_calls == fail_at);
+        assert(g_free_calls == fail_at - 1);
+        assert(g_live_allocs == 1);   /* the ring table only */
+    }
+
+    /* Every formatting step, made to overflow in turn: -EOVERFLOW, no
+     * snapshot, every block released. */
+    g_snprintf_calls = 0;
+    g_snprintf_fail_at = -1;
+    assert(event_snapshot_create(&snap) == 0 && snap != NULL);
+    event_snapshot_destroy(snap);
+    int total = g_snprintf_calls;
+    assert(total >= 10);   /* 2 metadata lines + 8 events at least */
+    for (int fail_at = 1; fail_at <= total; fail_at++) {
+        snap = (struct event_snapshot *)0x1;
+        g_alloc_calls = g_free_calls = 0;
+        g_snprintf_calls = 0;
+        g_snprintf_fail_at = fail_at;
+        assert(event_snapshot_create(&snap) == -EOVERFLOW);
+        assert(snap == NULL);
+        assert(g_snprintf_calls == fail_at);
+        assert(g_free_calls == g_alloc_calls && g_alloc_calls >= 1);
+        assert(g_live_allocs == 1);
+    }
+}
+
+static void test_snapshot_race(void)
+{
+    struct pause_gate gate;
+    pthread_t th;
+
+    /* head is fixed at 300 (overwritten 44); the writer then rewrites the
+     * whole window while the snapshot is copying its first record. */
+    table_publish(1);
+    fill(ring_of(0), 1, 300, 0);
+    gate_init(&gate);
+    gate_arm(&gate, EVENT_PAUSE_READER_FIRST_WORD);
+    struct create_arg ca;
+    assert(pthread_create(&th, NULL, create_fn, &ca) == 0);
+    gate_wait_arrived(&gate);
+    assert(event_ring_head(ring_of(0)) == 300);
+    fill(ring_of(0), 301, 556, 0);
+    gate_release(&gate);
+    assert(pthread_join(th, NULL) == 0);
+    gate_destroy(&gate);
+    assert(ca.rc == 0 && ca.snap != NULL);
+
+    uint64_t len = 0;
+    char *text = snapshot_text(ca.snap, &len);
+    check_shape(text, len, 1, 0);
+    assert(text_has(text, "\"head\":\"300\",\"overwritten\":\"44\",\"missed\":\"256\""));
+    event_snapshot_destroy(ca.snap);
+
+    /* Partial: only the record being copied is rewritten. */
+    memset(ring_of(0), 0, sizeof(*ring_of(0)));
+    fill(ring_of(0), 1, 256, 0);
+    gate_init(&gate);
+    gate_arm(&gate, EVENT_PAUSE_READER_FIRST_WORD);
+    assert(pthread_create(&th, NULL, create_fn, &ca) == 0);
+    gate_wait_arrived(&gate);
+    fill(ring_of(0), 257, 257, 0);
+    gate_release(&gate);
+    assert(pthread_join(th, NULL) == 0);
+    gate_destroy(&gate);
+    assert(ca.rc == 0 && ca.snap != NULL);
+    text = snapshot_text(ca.snap, &len);
+    check_shape(text, len, 1, 255);
+    assert(text_has(text, "\"head\":\"256\",\"overwritten\":\"0\",\"missed\":\"1\""));
+    /* seq 1 is the hole; the rest of the window is intact and ordered. */
+    assert(!text_has(text, "\"seq\":\"1\","));
+    assert(text_has(text, "\"seq\":\"2\",") && text_has(text, "\"seq\":\"256\","));
+    assert(strstr(text, "\"seq\":\"2\",") < strstr(text, "\"seq\":\"256\","));
+    free(text);
+    event_snapshot_destroy(ca.snap);
+    gate_disarm();
+}
+
+static void test_snapshot_max(void)
+{
+    table_publish(1);
+    struct event_ring *ring = ring_of(0);
+    __atomic_store_n(&ring->head, UINT64_MAX - 1, __ATOMIC_SEQ_CST);
+    struct event_record rec = { .timestamp = UINT64_MAX, .cpu = 0,
+                                .event_id = EVENT_WM_FRAME,
+                                .arg0 = UINT64_MAX, .arg1 = UINT64_MAX };
+    assert(event_ring_push(ring, &rec));
+
+    struct event_snapshot *snap = NULL;
+    assert(event_snapshot_create(&snap) == 0 && snap != NULL);
+    uint64_t len = 0;
+    char *text = snapshot_text(snap, &len);
+    check_shape(text, len, 1, 1);
+    assert(text_has(text, "\"head\":\"18446744073709551615\",\"overwritten\":\"18446744073709551359\","
+                          "\"missed\":\"255\",\"saturated\":true"));
+    assert(text_has(text, "\"name\":\"wm_frame\""));
+    assert(text_has(text, "\"ts\":18446744073709551.615,"));
+    assert(text_has(text, "\"timestamp\":\"18446744073709551615\",\"cpu\":0,\"event_id\":6,"
+                          "\"seq\":\"18446744073709551615\",\"arg0\":\"18446744073709551615\","
+                          "\"arg1\":\"18446744073709551615\""));
+    free(text);
+    event_snapshot_destroy(snap);
+}
+
+/* Not a test: with OS01_TRACE_FIXTURE set, write one real snapshot there
+ * for scripts/trace_to_perfetto.py (make test-event-trace-export). */
+static void test_snapshot_fixture(void)
+{
+    const char *path = getenv("OS01_TRACE_FIXTURE");
+    if (!path)
+        return;
+
+    /* CPU 0: saturated ring holding the largest representable record.
+     * CPU 1: 300 records, so 44 are overwritten; several share a
+     * timestamp. */
+    table_publish(2);
+    struct event_ring *r0 = ring_of(0);
+    __atomic_store_n(&r0->head, UINT64_MAX - 1, __ATOMIC_SEQ_CST);
+    struct event_record max = { .timestamp = UINT64_MAX, .cpu = 0,
+                                .event_id = EVENT_TLB_IPI,
+                                .arg0 = UINT32_MAX, .arg1 = 0 };
+    assert(event_ring_push(r0, &max));
+    for (uint64_t n = 1; n <= 300; n++) {
+        struct event_record rec = make_record(n, 1);
+        rec.timestamp = (n % 3 == 0) ? 4000000 : 4000000 + n;
+        rec.event_id = EVENT_SCHED_SWITCH + (uint32_t)(n % 5);
+        assert(event_ring_push(ring_of(1), &rec));
+    }
+
+    struct event_snapshot *snap = NULL;
+    assert(event_snapshot_create(&snap) == 0 && snap != NULL);
+    FILE *fp = fopen(path, "wb");
+    assert(fp != NULL);
+    char buf[512];
+    uint64_t off = 0;
+    for (;;) {
+        int64_t n = event_snapshot_read(snap, off, sizeof(buf), buf);
+        assert(n >= 0);
+        if (n == 0)
+            break;
+        assert(fwrite(buf, 1, (size_t)n, fp) == (size_t)n);
+        off += (uint64_t)n;
+    }
+    assert(fclose(fp) == 0);
+    event_snapshot_destroy(snap);
+    printf("event_trace fixture: %s (%llu bytes)\n", path, (unsigned long long)off);
+}
+
 HOST_CASE(event_trace, test_layout, NULL, test_layout, NULL);
 HOST_CASE(event_trace, test_empty_and_full, NULL, test_empty_and_full, NULL);
 HOST_CASE(event_trace, test_wrap, NULL, test_wrap, NULL);
@@ -738,5 +1088,10 @@ HOST_CASE(event_trace, test_overwrite_interleaving, NULL, test_overwrite_interle
 HOST_CASE(event_trace, test_parallel, NULL, test_parallel, NULL);
 HOST_CASE(event_trace, test_emit_context, NULL, test_emit_context, trace_teardown);
 HOST_CASE(event_trace, test_init_failure, NULL, test_init_failure, trace_teardown);
+HOST_CASE(event_trace, test_snapshot_boundaries, NULL, test_snapshot_boundaries, trace_teardown);
+HOST_CASE(event_trace, test_snapshot_failures, NULL, test_snapshot_failures, trace_teardown);
+HOST_CASE(event_trace, test_snapshot_race, NULL, test_snapshot_race, trace_teardown);
+HOST_CASE(event_trace, test_snapshot_max, NULL, test_snapshot_max, trace_teardown);
+HOST_CASE(event_trace, test_snapshot_fixture, NULL, test_snapshot_fixture, trace_teardown);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

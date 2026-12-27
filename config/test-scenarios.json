@@ -13150,6 +13150,33 @@
       }
     },
     {
+      "id": "trace.percpu.harness",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "trace_to_perfetto",
+      "trigger": "python3 -m unittest qemutests.test_event_trace",
+      "assertions": [
+        "trace_to_perfetto.validate accepts the spec sample, empty and zero-head rings, saturated rings with maximum u64 values, multi-CPU documents with repeated timestamps and gaps, and the CLI copies a validated input byte for byte",
+        "duplicate keys, invalid UTF-8, unknown ids, booleans posing as numbers, missing or wrong loss counts, out-of-window or misordered records, ts disagreeing with the raw nanoseconds and truncated tails raise ValueError, and the CLI leaves no output file"
+      ],
+      "failure_modes": [
+        "validator accepts a tampered or truncated trace and Perfetto imports wrong data",
+        "validator rejects a genuine kernel snapshot or rewrites bytes instead of copying them",
+        "CLI leaves a half-written output behind on an invalid input"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_event_trace.py",
+        "selector": "qemutests.test_event_trace",
+        "evidence": "UNITTEST_OK"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary harness unit test for the /proc/trace Chrome Trace validator and pass-through CLI"
+      }
+    },
+    {
       "id": "userland.bugreport.host",
       "owner": "host",
       "component": "monitor",
