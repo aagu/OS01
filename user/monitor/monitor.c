@@ -28,9 +28,12 @@
 #include <monitor/model.h>
 
 #include "render.h"
+/* monitor_wm_theme.h is dependency-free (gfx_tokens.h data tables only) and
+ * is used by the unconditional --seed/--tab CLI parsing below; only the
+ * WM window surface is excluded from host test builds. */
+#include "monitor_wm_theme.h"
 #ifndef MONITOR_HOST_TEST_NO_WM
 #include "monitor_wm.h"
-#include "monitor_wm_theme.h"
 #endif
 
 #define MONITOR_PERIOD_NS 1000000000ULL   /* one sample per second */

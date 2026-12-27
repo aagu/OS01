@@ -268,7 +268,7 @@ test-monitor-model: $(TEST_BLD)/test_monitor_user_suite.elf
 # sample, and finite plain --samples output with unknown-argument
 # rejection.
 MONITOR_RENDER_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user
-MONITOR_MAIN_CFLAGS := $(MONITOR_RENDER_CFLAGS) \
+MONITOR_MAIN_CFLAGS := $(MONITOR_RENDER_CFLAGS) -I$(TESTS_DIR)/libgfx \
     -Dmain=monitor_main \
     -Disatty=mon_test_isatty \
     -Dtcgetattr=mon_test_tcgetattr \
@@ -300,7 +300,7 @@ $(TEST_BLD)/monitor_main_production.o: $(TESTS_DIR)/user/monitor/monitor.c \
 
 # Aggregated monitor userland suite (@os01-test link: monitor-user-suite)
 LINK_CFLAGS_monitor-user-suite = $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user
-LINK_GROUP_monitor-user-suite = $(TEST_BLD)/monitor_collect_production.o $(TEST_BLD)/monitor_model_production.o $(TEST_BLD)/monitor_render_production.o $(TEST_BLD)/monitor_main_production.o
+LINK_GROUP_monitor-user-suite = $(TEST_BLD)/monitor_collect_production.o $(TEST_BLD)/monitor_model_production.o $(TEST_BLD)/monitor_render_production.o $(TEST_BLD)/monitor_main_production.o $(TEST_BLD)/monitor_wm_theme.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_monitor-user-suite = -Wl,--gc-sections
 
 .PHONY: test-monitor-render
