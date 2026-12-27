@@ -633,6 +633,43 @@ static void render_overlay_overview(gfx_surface_t *dst, const shell_state_t *st)
     }
 }
 
+static void draw_control_pill_slider(gfx_surface_t *dst,
+                                     const gfx_color_scheme_t *c,
+                                     uint32_t sc,
+                                     shell_rect_t r,
+                                     gfx_icon_id_t icon,
+                                     const char *label,
+                                     int32_t min_val,
+                                     int32_t max_val,
+                                     int32_t val)
+{
+    int32_t bar_h = gui_dp_to_px(32, sc);
+    int32_t bar_y = r.y + (r.h - bar_h) / 2;
+    int32_t rad = bar_h / 2;
+
+    gfx_m3_fill_rrect(dst, r.x, bar_y, r.w, bar_h, rad, c->surface_container_highest);
+
+    int32_t span = max_val - min_val;
+    int32_t clamped = val < min_val ? min_val : (val > max_val ? max_val : val);
+    int32_t fill_w = (span > 0) ? (int32_t)(((int64_t)(clamped - min_val) * r.w) / span) : 0;
+    if (fill_w < bar_h) fill_w = bar_h;
+    if (fill_w > r.w) fill_w = r.w;
+    gfx_m3_fill_rrect(dst, r.x, bar_y, fill_w, bar_h, rad, c->primary);
+
+    int32_t isz = gui_dp_to_px(18, sc);
+    int32_t text_y = bar_y + (bar_h - gui_dp_to_px(16, sc)) / 2;
+    gfx_draw_icon(dst, icon, r.x + gui_dp_to_px(12, sc),
+                  bar_y + (bar_h - isz) / 2, isz, c->on_primary);
+    gfx_cjk_draw_text(dst, label, r.x + gui_dp_to_px(34, sc), text_y, sc, c->on_primary);
+
+    char pct_buf[16];
+    snprintf(pct_buf, sizeof(pct_buf), "%d%%", (int)clamped);
+    int32_t pw = gfx_cjk_measure_text(pct_buf, sc);
+    int32_t px = r.x + r.w - gui_dp_to_px(12, sc) - pw;
+    uint32_t pfg = (px >= r.x + fill_w - gui_dp_to_px(4, sc)) ? c->on_surface : c->on_primary;
+    gfx_cjk_draw_text(dst, pct_buf, px, text_y, sc, pfg);
+}
+
 static void render_overlay_control(gfx_surface_t *dst, const shell_state_t *st)
 {
     const gui_m3_theme_t *t = &st->theme;
@@ -648,7 +685,7 @@ static void render_overlay_control(gfx_surface_t *dst, const shell_state_t *st)
     gfx_m3_fill_rrect(dst, 0, 0, w, h, rad, c->surface_container_high);
     gfx_m3_stroke_rrect(dst, 0, 0, w, h, rad, 1, c->outline_variant);
 
-    /* 1. 2x2 Quick tiles */
+    /* 1. 2x2 Quick tiles (Shell 03: 2-line title + subtle status subtitle) */
     int32_t gap = gui_dp_to_px(8, sc);
     int32_t tile_w = (w - 2 * pad - gap) / 2;
     int32_t tile_h = gui_dp_to_px(56, sc);
@@ -657,6 +694,12 @@ static void render_overlay_control(gfx_surface_t *dst, const shell_state_t *st)
 
     const char *t_labels[4] = {
         "Wi-Fi", "SSH", st->dark_mode ? "深色主题" : "浅色主题", "USB MSC"
+    };
+    const char *t_subs[4] = {
+        st->wifi_enabled ? "已连接" : "已断开",
+        st->ssh_enabled ? "端口 :22" : "未启动",
+        "Material You",
+        st->usb_mounted ? "已挂载" : "未挂载",
     };
     gfx_icon_id_t t_icons[4] = {
         GFX_ICON_WIFI, GFX_ICON_SSH, st->dark_mode ? GFX_ICON_MOON : GFX_ICON_SUN, GFX_ICON_USB
@@ -671,11 +714,14 @@ static void render_overlay_control(gfx_surface_t *dst, const shell_state_t *st)
         gfx_m3_fill_rrect(dst, tx, ty, tile_w, tile_h, tile_rad,
                           t_on[i] ? c->primary_container : c->surface_container);
         uint32_t fg = t_on[i] ? c->on_primary_container : c->on_surface;
+        uint32_t sub_fg = t_on[i] ? c->on_primary_container : c->on_surface_variant;
         gfx_draw_icon(dst, t_icons[i], tx + gui_dp_to_px(12, sc),
                       ty + (tile_h - gui_dp_to_px(20, sc)) / 2,
                       gui_dp_to_px(20, sc), fg);
         gfx_cjk_draw_text(dst, t_labels[i], tx + gui_dp_to_px(38, sc),
-                          ty + (tile_h - gui_dp_to_px(16, sc)) / 2, sc, fg);
+                          ty + gui_dp_to_px(11, sc), sc, fg);
+        gfx_cjk_draw_text(dst, t_subs[i], tx + gui_dp_to_px(38, sc),
+                          ty + gui_dp_to_px(29, sc), sc, sub_fg);
     }
 
     /* 2. 4 Seed color dots */
@@ -693,37 +739,55 @@ static void render_overlay_control(gfx_surface_t *dst, const shell_state_t *st)
         }
     }
 
-    /* 3. Brightness & Volume sliders */
+    /* 3. Shell 03 thick pill-bar sliders (Brightness & Volume) */
     shell_rect_t br_r = shell_geom_control_slider_brightness(st);
-    gui_m3_slider_t br_sl = { br_r.x, br_r.y, br_r.w, br_r.h, 20, 100, st->brightness_pct, 0u };
-    gui_m3_slider_draw(dst, t, &br_sl);
+    draw_control_pill_slider(dst, c, sc, br_r, GFX_ICON_BRIGHTNESS, "亮度",
+                             20, 100, st->brightness_pct);
 
     shell_rect_t vol_r = shell_geom_control_slider_volume(st);
-    gui_m3_slider_t vol_sl = { vol_r.x, vol_r.y, vol_r.w, vol_r.h, 0, 100, st->volume_pct, 0u };
-    gui_m3_slider_draw(dst, t, &vol_sl);
+    draw_control_pill_slider(dst, c, sc, vol_r, GFX_ICON_VOLUME, "音量",
+                             0, 100, st->volume_pct);
 
-    /* 4. HiDPI scale segmented button */
+    /* 4. HiDPI scale pills (soft surface_container backdrop, no harsh black border) */
     shell_rect_t seg_r = shell_geom_control_scale_segmented(st);
     int32_t sel_scale = 0;
     if (st->scale_pct >= 188u) sel_scale = 3;
     else if (st->scale_pct >= 138u) sel_scale = 2;
     else if (st->scale_pct >= 112u) sel_scale = 1;
-    gui_m3_segmented_button_t sb = {
-        .x = seg_r.x, .y = seg_r.y, .w = seg_r.w, .h = seg_r.h,
-        .count = 4, .selected_index = sel_scale,
-        .labels = { "100%", "125%", "150%", "200%", NULL },
-        .state = 0u,
-    };
-    gui_m3_segmented_draw(dst, t, &sb);
+    gfx_m3_fill_rrect(dst, seg_r.x, seg_r.y, seg_r.w, seg_r.h, seg_r.h / 2,
+                      c->surface_container);
+    static const char *scale_labels[4] = { "100%", "125%", "150%", "200%" };
+    int32_t seg_w = seg_r.w / 4;
+    for (int i = 0; i < 4; i++) {
+        int32_t sx = seg_r.x + i * seg_w;
+        int32_t sw = (i == 3) ? (seg_r.x + seg_r.w - sx) : seg_w;
+        bool active = (i == sel_scale);
+        if (active) {
+            int32_t inset = gui_dp_to_px(3, sc);
+            gfx_m3_fill_rrect(dst, sx + inset, seg_r.y + inset,
+                              sw - 2 * inset, seg_r.h - 2 * inset,
+                              (seg_r.h - 2 * inset) / 2, c->primary_container);
+        }
+        int32_t lw = gfx_cjk_measure_text(scale_labels[i], sc);
+        gfx_cjk_draw_text(dst, scale_labels[i], sx + (sw - lw) / 2,
+                          seg_r.y + (seg_r.h - gui_dp_to_px(16, sc)) / 2, sc,
+                          active ? c->on_primary_container : c->on_surface_variant);
+    }
 
-    /* 5. Notifications header + ring items */
+    /* 5. Notifications header + rounded card items */
     int32_t ny = gui_dp_to_px(344, sc);
     gfx_cjk_draw_text(dst, "通知", pad, ny, sc, c->on_surface_variant);
     gfx_cjk_draw_text(dst, "全部清除", w - pad - gui_dp_to_px(64, sc), ny, sc, c->primary);
     for (uint32_t i = 0; i < st->notif_count && i < 2u; i++) {
-        int32_t iy = ny + gui_dp_to_px(24, sc) + (int32_t)i * gui_dp_to_px(28, sc);
-        if (iy + gui_dp_to_px(20, sc) > h - pad) break;
-        gfx_cjk_draw_text(dst, st->notifs[i].body, pad, iy, sc, c->on_surface);
+        int32_t card_y = ny + gui_dp_to_px(24, sc) + (int32_t)i * gui_dp_to_px(48, sc);
+        int32_t card_h = gui_dp_to_px(42, sc);
+        if (card_y + card_h > h - gui_dp_to_px(8, sc)) break;
+        gfx_m3_fill_rrect(dst, pad, card_y, w - 2 * pad, card_h,
+                          gui_dp_to_px(14, sc), c->surface_container);
+        gfx_cjk_draw_text(dst, st->notifs[i].body,
+                          pad + gui_dp_to_px(12, sc),
+                          card_y + (card_h - gui_dp_to_px(16, sc)) / 2,
+                          sc, c->on_surface);
     }
 }
 
