@@ -71,10 +71,21 @@ void kthread_yield(void);
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_UNINTERRUPTIBLE (1 << 2)
 #define TASK_ZOMBIE        (1 << 3)
+#define TASK_STOPPED       (1 << 4)
 #define BLOCKER_NONE  0
 #define BLOCKER_WAITPID 1
 #define NSIG          32
+#define SIGHUP        1
+#define SIGKILL       9
 #define SIGCHLD       17
+#define SIGCONT       18
+#define SA_NOCLDSTOP  0x00000001UL
+
+struct mock_sigaction {
+    void (*sa_handler)(int);
+    uint64_t sa_flags;
+    uint64_t sa_mask;
+};
 
 /* Same value as sched/internal.h. */
 #define EEVDF_MIN_SLICE 10
@@ -184,7 +195,7 @@ typedef struct task_struct {
     uint32_t in_schedule;
     uint32_t on_cpu;
 
-    uintptr_t sighand[NSIG];
+    struct mock_sigaction sighand[NSIG];
 
     int ctty_type;
     void *ctty;
@@ -194,6 +205,10 @@ typedef struct task_struct {
     struct thread_group *tg;
     list_t tg_node;
     int *clear_child_tid;
+    int stop_sig;
+    uint8_t wait_stop_pending;
+    uint8_t wait_cont_pending;
+    uint32_t cont_seq;
 } task_t;
 
 #define KERNEL_SCHED_SIGNAL_H
@@ -201,6 +216,12 @@ static inline uint64_t signal_abort_mask(const struct task_struct *owner)
 {
     (void)owner;
     return 0;
+}
+static inline void sched_signal_post_locked(task_t *t, int sig)
+{
+    if (t && sig >= 1 && sig < NSIG) {
+        t->signal |= (1LL << sig);
+    }
 }
 
 union task_union {

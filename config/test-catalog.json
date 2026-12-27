@@ -4190,6 +4190,81 @@
       "requires": []
     },
     {
+      "id": "systest.job_mt_stop_cont",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "sched.job_control.mt_stop_cont"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.job_orphan_pgrp",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "sched.job_control.orphan_pgrp"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.job_sigkill_stopped",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "sched.job_control.sigkill_stopped"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.job_stop_cont",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "sched.job_control.stop_cont"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.job_wait_pgrp",
+      "layer": "systest",
+      "subsystem": "proc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "sched.job_control.wait_pgrp"
+      ],
+      "source": "user/systest/test_proc.c",
+      "subject": "user/systest/test_proc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.kill_deliver",
       "layer": "systest",
       "subsystem": "proc",
@@ -9865,6 +9940,28 @@
       ],
       "source": "hosttests/cases/test_itimer_suite.c",
       "subject": "itimer-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_job_control",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.job_control.host"
+      ],
+      "link": "job-control",
+      "subcases": [
+        "signal_classification_and_dequeue",
+        "stop_cont_and_races",
+        "waitpid_and_compat",
+        "orphan_pgrp_reparent"
+      ],
+      "source": "hosttests/cases/test_job_control.c",
+      "subject": "job-control",
       "scope": "core",
       "requires": []
     },

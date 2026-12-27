@@ -82,8 +82,18 @@ extern void idle_resume(void);
 #define TASK_COMM_LEN 64
 #define TASK_CMDLINE_LEN 256
 
-// waitpid options
-#define WNOHANG 1
+// waitpid options (keep WUNTRACED == 4 to match libc/include/sys/wait.h ABI)
+#ifndef WNOHANG
+#define WNOHANG    1
+#endif
+#ifndef WUNTRACED
+#define WUNTRACED  4
+#endif
+#ifndef WCONTINUED
+#define WCONTINUED 8
+#endif
+#define WAIT_STATUS_STOPPED(sig) ((((sig) & 0xff) << 8) | 0x7f)
+#define WAIT_STATUS_CONTINUED    0xffff
 
 typedef struct mm_struct
 {
@@ -288,6 +298,13 @@ typedef struct task_struct
     uint64_t pledge_deny_mask;       /* monotonic syscall deny mask (OS01_PLEDGE_*) */
     char     cmdline[TASK_CMDLINE_LEN];
     uint16_t cmdline_len;
+
+    /* ── POSIX job control (appended at tail to preserve prefix offsets) ── */
+    int      stop_sig;           /* signal that last stopped this task */
+    uint32_t cont_seq;           /* monotonic SIGCONT epoch (single-thread) */
+    bool     wait_stop_pending;  /* WUNTRACED one-shot pending report */
+    bool     wait_cont_pending;  /* WCONTINUED one-shot pending report */
+    int      waited_options;     /* blocker_wait(BLOCKER_WAITPID) options */
 } task_t;
 
 union task_union

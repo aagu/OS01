@@ -13,6 +13,7 @@ _Noreturn void sched_process_exit(uint64_t status);
 _Noreturn void sched_process_exit_single(uint64_t status);
 bool sched_task_parent_waitable_locked(const task_t *self, const task_t *parent);
 void sched_notify_wait_parent_locked(task_t *parent);
+void sched_notify_stop_parent_locked(task_t *parent);
 void sched_reparent_children_locked(task_t *self, list_t *reap_head);
 
 /* ── EEVDF algorithm constants & interface (fair.c) ── */

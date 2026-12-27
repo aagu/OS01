@@ -103,6 +103,7 @@ static inline void arch_local_irq_enable(void) {}
 static inline uint64_t arch_cycle_counter(void) { return 0; }
 #define KERNEL_SCHED_SIGNAL_H
 static inline bool signal_pending_fatal(void) { return false; }
+static inline bool signal_wait_should_abort(const task_t *owner) { (void)owner; return false; }
 static inline int arch_do_signal_delivery(void *regs)
 {
     (void)regs;

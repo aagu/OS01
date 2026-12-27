@@ -28,13 +28,19 @@ static bool waitpid_matches(task_t *waiter, task_t *child, int64_t pid)
         return false;
     if (child->flags & PF_THREAD)
         return false;
-    if (child->parent != task_group_leader(waiter))
+    task_t *leader = task_group_leader(waiter);
+    if (child->parent != leader)
         return false;
     if (wait_caller_is_idle(waiter) && !(child->flags & PF_KERNEL_WAIT))
         return false;
-    if (pid != -1 && (pid <= 0 || child->pid != pid))
-        return false;
-    return true;
+    if (pid > 0)
+        return child->pid == pid;
+    if (pid == -1)
+        return true;
+    if (pid == 0)
+        return child->pgrp == leader->pgrp;
+    /* pid < -1: match children in process group -pid */
+    return child->pgrp == (pid_t)(-pid);
 }
 
 static bool waitpid_is_ready(task_t *child)
@@ -50,13 +56,13 @@ static bool waitpid_is_ready(task_t *child)
 
 /*
  * Blocker condition callback for do_waitpid.
- * Returns true when a waited-for child has become TASK_ZOMBIE and fully
- * left the CPU (on_cpu == 0), i.e. is immediately reapable.  The caller
- * (do_waitpid) re-scans the task list to actually reap it.
+ * Returns true when a waited-for child has become reapable TASK_ZOMBIE,
+ * or has a pending WUNTRACED/WCONTINUED state change matching options.
  */
 static bool waitpid_should_unblock(task_t *waiter)
 {
     int64_t target_pid = waiter->blocker_data.waited_pid;
+    int options = waiter->waited_options;
     list_t *pos = init_task_union.task.list.next;
 
     while (pos != &init_task_union.task.list) {
@@ -69,11 +75,11 @@ static bool waitpid_should_unblock(task_t *waiter)
 
         if (!waitpid_matches(waiter, t, target_pid))
             continue;
-        // Reapable only once the child fully left the CPU. A ZOMBIE
-        // child still on_cpu==1 is mid-final-schedule — skip it and
-        // keep scanning (do NOT return false: another child may be
-        // ready).
         if (waitpid_is_ready(t))
+            return true;
+        if ((options & WUNTRACED) && t->wait_stop_pending)
+            return true;
+        if ((options & WCONTINUED) && t->wait_cont_pending)
             return true;
     }
     return false;
@@ -87,11 +93,13 @@ static void wait_ticks_to_timeval(uint64_t ticks, struct timeval *tv)
 }
 
 // ── do_waitpid / do_wait4 ─────────────────────────────────
-// Block until a child with <pid> exits, or return immediately
-// if WNOHANG is set and no child is ready.
+// Block until a matching child exits (or stops/continues if WUNTRACED /
+// WCONTINUED is set), or return 0 immediately if WNOHANG is set.
 //
 // pid > 0  → wait for specific child
 // pid == -1 → wait for any child
+// pid == 0  → wait for any child in caller's process group
+// pid < -1  → wait for any child in process group -pid
 // Returns child PID on success, -ECHILD if no such child, -EINTR if interrupted.
 int64_t do_waitpid(int64_t pid, int *user_status, int options)
 {
@@ -101,6 +109,9 @@ int64_t do_waitpid(int64_t pid, int *user_status, int options)
 int64_t do_wait4(int64_t pid, int *user_status, int options,
                  struct rusage *user_rusage)
 {
+    if (options & ~(WNOHANG | WUNTRACED | WCONTINUED))
+        return -EINVAL;
+
     if (wait_caller_is_idle(current) && !(options & WNOHANG))
         return -EINVAL;
 
@@ -116,11 +127,14 @@ int64_t do_wait4(int64_t pid, int *user_status, int options,
         uint64_t  child_utime    = 0;
         uint64_t  child_stime    = 0;
         bool      exists         = false;
+        bool      non_zombie     = false;
 
-        // Single lock-protected scan: determine existence and detach the
-        // first reapable ZOMBIE child (on_cpu == 0).
+        // Single lock-protected scan: prioritize reapable ZOMBIE (on_cpu == 0),
+        // otherwise report pending WUNTRACED stop or WCONTINUED continue.
         {
             uint64_t tl_flags = spin_lock_irqsave(&task_list_lock);
+            task_t *stop_cand = NULL;
+            task_t *cont_cand = NULL;
             list_t *pos = init_task_union.task.list.next;
             while (pos != &init_task_union.task.list) {
                 if ((uintptr_t)pos < 0x1000) {
@@ -133,28 +147,68 @@ int64_t do_wait4(int64_t pid, int *user_status, int options,
                 if (!waitpid_matches(current, t, pid))
                     continue;
                 exists = true;
-                // Gate on on_cpu==0: __switch_to's RELEASE store
-                // guarantees the child's stack/thread/exit_code are no
-                // longer in use. A ZOMBIE child still on_cpu==1 is not
-                // reapable yet — treat it as "exists, keep waiting".
-                if (!waitpid_is_ready(t))
-                    continue;
 
-                // Capture pid/exit_code BEFORE detaching and freeing
-                // (kfree(stack_alloc_base) frees the task_union holding
-                // the task_t, so t->pid is invalid after free below).
-                child          = t;
-                child_pid      = t->pid;
-                child_birth_id = t->birth_id;
-                exit_code      = t->exit_code;
-                child_utime    = t->utime_ticks + (t->tg ? t->tg->dead_utime_ticks : 0);
-                child_stime    = t->stime_ticks + (t->tg ? t->tg->dead_stime_ticks : 0);
-                list_del(&t->list);
-                t->list.next = NULL;
-                t->list.prev = NULL;
-                break;
+                if (waitpid_is_ready(t)) {
+                    child          = t;
+                    child_pid      = t->pid;
+                    child_birth_id = t->birth_id;
+                    exit_code      = t->exit_code;
+                    child_utime    = t->utime_ticks + (t->tg ? t->tg->dead_utime_ticks : 0);
+                    child_stime    = t->stime_ticks + (t->tg ? t->tg->dead_stime_ticks : 0);
+                    list_del(&t->list);
+                    t->list.next = NULL;
+                    t->list.prev = NULL;
+                    break;
+                }
+
+                if (!stop_cand && (options & WUNTRACED) && t->wait_stop_pending)
+                    stop_cand = t;
+                else if (!cont_cand && (options & WCONTINUED) && t->wait_cont_pending)
+                    cont_cand = t;
+            }
+
+            if (!child && stop_cand) {
+                non_zombie = true;
+                child_pid  = stop_cand->pid;
+                exit_code  = WAIT_STATUS_STOPPED(stop_cand->stop_sig);
+                child_utime = stop_cand->utime_ticks +
+                              (stop_cand->tg ? stop_cand->tg->dead_utime_ticks : 0);
+                child_stime = stop_cand->stime_ticks +
+                              (stop_cand->tg ? stop_cand->tg->dead_stime_ticks : 0);
+                stop_cand->wait_stop_pending = false;
+            } else if (!child && cont_cand) {
+                non_zombie = true;
+                child_pid  = cont_cand->pid;
+                exit_code  = WAIT_STATUS_CONTINUED;
+                child_utime = cont_cand->utime_ticks +
+                              (cont_cand->tg ? cont_cand->tg->dead_utime_ticks : 0);
+                child_stime = cont_cand->stime_ticks +
+                              (cont_cand->tg ? cont_cand->tg->dead_stime_ticks : 0);
+                cont_cand->wait_cont_pending = false;
             }
             spin_unlock_irqrestore(&task_list_lock, tl_flags);
+        }
+
+        if (non_zombie) {
+            ssize_t status_rc = 0;
+            if (user_status) {
+                int status = (int)exit_code;
+                status_rc = copy_to_user_ft(user_status, &status, sizeof(status));
+            }
+            ssize_t rusage_rc = 0;
+            if (user_rusage) {
+                struct rusage ru = { 0 };
+                wait_ticks_to_timeval(child_utime, &ru.ru_utime);
+                wait_ticks_to_timeval(child_stime, &ru.ru_stime);
+                rusage_rc = copy_to_user_ft(user_rusage, &ru, sizeof(ru));
+            }
+            sched_hook_note_wait_status((int)pid, (int)child_pid,
+                                        (int)exit_code, (int)status_rc);
+            if (status_rc < 0)
+                return status_rc;
+            if (rusage_rc < 0)
+                return rusage_rc;
+            return child_pid;
         }
 
         if (child) {
@@ -208,6 +262,7 @@ int64_t do_wait4(int64_t pid, int *user_status, int options,
             return 0;
 
         current->blocker_data.waited_pid = pid;
+        current->waited_options = options;
 
         int ret = blocker_wait(waitpid_should_unblock, BLOCKER_WAITPID, true);
         if (ret == -EINTR) {

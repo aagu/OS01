@@ -22,6 +22,9 @@
 #ifndef PF_KTHREAD
 #define PF_KTHREAD (1 << 0)
 #endif
+#ifndef PF_THREAD
+#define PF_THREAD (1 << 5)
+#endif
 
 struct files_struct;
 struct thread_group;
@@ -45,6 +48,11 @@ typedef struct task_struct {
     int ctty_type;
     void *ctty;
     uint64_t kq_sig_interest;
+    struct task_struct *parent;
+    int stop_sig;
+    bool wait_stop_pending;
+    bool wait_cont_pending;
+    uint32_t cont_seq;
 } task_t;
 
 typedef struct {
@@ -56,6 +64,7 @@ typedef struct {
 #define TASK_RUNNING       (1 << 0)
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_ZOMBIE        (1 << 3)
+#define TASK_STOPPED       (1 << 4)
 #define CTTY_PTY           2
 
 extern task_t *poll_test_current;
@@ -75,6 +84,7 @@ extern task_t *poll_test_current;
 uint64_t task_nofile_soft(task_t *t);
 
 void task_wake(task_t *task);
+static inline void sched_notify_stop_parent_locked(task_t *parent) { (void)parent; }
 void schedule(void);
 extern spinlock_T task_list_lock;
 extern poll_test_task_union_t init_task_union;

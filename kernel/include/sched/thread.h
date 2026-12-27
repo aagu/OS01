@@ -24,6 +24,11 @@ typedef struct thread_group {
     uint64_t dead_utime_ticks; /* accumulated utime from exited worker threads */
     uint64_t dead_stime_ticks; /* accumulated stime from exited worker threads */
     uint64_t pledge_deny_mask; /* process-wide monotonic syscall deny mask */
+    /* ── POSIX job control (group stop/continue) ── */
+    bool     group_stop_active; /* thread group stop in progress */
+    int      group_stop_sig;    /* signal that initiated group stop */
+    uint32_t stopped_threads;   /* members currently in TASK_STOPPED */
+    uint32_t cont_seq;          /* monotonic SIGCONT epoch (group) */
 } thread_group_t;
 
 static inline int64_t task_tgid(const task_t *t)

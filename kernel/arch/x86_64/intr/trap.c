@@ -933,28 +933,42 @@ int arch_do_signal_delivery(pt_regs_t *regs)
         return 0;
     }
 
-    struct signal_delivery_action act = signal_dequeue_action(current);
-    if (act.kind == SIGNAL_ACTION_NONE)
-        return 0;
+    struct signal_delivery_action act;
+    for (;;) {
+        act = signal_dequeue_action(current);
+        if (act.kind == SIGNAL_ACTION_NONE)
+            return 0;
 
-    if (act.kind == SIGNAL_ACTION_TERMINATE) {
-        log_err("task %d killed by signal %d (default)\n",
-                (int)current->pid, act.sig);
-        /* do_exit can block; the IRQ-return path may reach here with
-         * interrupts disabled.  Restore the IF flag saved in the user
-         * frame before entering the exit path. */
-        if (regs->rflags & 0x200ULL) {
-            __asm__ __volatile__("sti" ::: "memory");
+        if (act.kind == SIGNAL_ACTION_STOP) {
+            if (regs->rflags & 0x200ULL) {
+                __asm__ __volatile__("sti" ::: "memory");
+            }
+            sched_do_stop(act.sig, act.cont_seq);
+            /* Re-check pending signals after SIGCONT / SIGKILL wakeup. */
+            continue;
         }
-        do_exit((uint64_t)act.sig);
-        return 1;  // unreachable — do_exit switches away
-    }
 
-    if (act.kind == SIGNAL_ACTION_NO_RESTORER) {
-        log_err("task %d: signal %d handler has no restorer, "
-                "killing\n", (int)current->pid, act.sig);
-        do_exit((uint64_t)act.sig);
-        return 1;  // unreachable
+        if (act.kind == SIGNAL_ACTION_TERMINATE) {
+            log_err("task %d killed by signal %d (default)\n",
+                    (int)current->pid, act.sig);
+            /* do_exit can block; the IRQ-return path may reach here with
+             * interrupts disabled.  Restore the IF flag saved in the user
+             * frame before entering the exit path. */
+            if (regs->rflags & 0x200ULL) {
+                __asm__ __volatile__("sti" ::: "memory");
+            }
+            do_exit((uint64_t)act.sig);
+            return 1;  // unreachable — do_exit switches away
+        }
+
+        if (act.kind == SIGNAL_ACTION_NO_RESTORER) {
+            log_err("task %d: signal %d handler has no restorer, "
+                    "killing\n", (int)current->pid, act.sig);
+            do_exit((uint64_t)act.sig);
+            return 1;  // unreachable
+        }
+
+        break; /* SIGNAL_ACTION_HANDLE */
     }
 
     /* ── Registered handler (SIGNAL_ACTION_HANDLE) ──────────

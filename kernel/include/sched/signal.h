@@ -5,13 +5,25 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Signals whose SIG_DFL action does not terminate the process (shared
- * between arch delivery and wait-interruption classification). */
+#ifndef SA_NOCLDSTOP
+#define SA_NOCLDSTOP 1
+#endif
+
+#define SIGNAL_STOP_MASK \
+    ((1ULL << SIGSTOP) | (1ULL << SIGTSTP) | (1ULL << SIGTTIN) | (1ULL << SIGTTOU))
+
+/* Signals whose SIG_DFL action stops the process (POSIX job control). */
+static inline bool signal_is_stop_sig(int sig)
+{
+    return sig == SIGSTOP || sig == SIGTSTP ||
+           sig == SIGTTIN || sig == SIGTTOU;
+}
+
+/* Signals whose SIG_DFL action is silently ignored. */
 static inline bool signal_is_default_ignored(int sig)
 {
-    return sig == SIGCHLD || sig == SIGCONT || sig == SIGURG ||
-           sig == SIGWINCH || sig == SIGTSTP || sig == SIGTTIN ||
-           sig == SIGTTOU;
+    return sig == SIGCHLD || sig == SIGCONT ||
+           sig == SIGURG  || sig == SIGWINCH;
 }
 
 /* Compute the bitmask (indexed by 1ULL << sig) of signals that can
@@ -40,11 +52,13 @@ enum signal_action_kind {
     SIGNAL_ACTION_TERMINATE,        /* SIG_DFL fatal signal (bit cleared) */
     SIGNAL_ACTION_NO_RESTORER,      /* handler lacks sa_restorer (bit cleared) */
     SIGNAL_ACTION_HANDLE,           /* user handler ready (bit kept until commit) */
+    SIGNAL_ACTION_STOP,             /* SIG_DFL stop signal (bit cleared) */
 };
 
 struct signal_delivery_action {
     enum signal_action_kind kind;
     int sig;
+    uint32_t cont_seq;              /* cont_seq sampled when SIGNAL_ACTION_STOP dequeued */
     void (*handler)(int);
     void (*restorer)(void);
     uint64_t sa_mask;
@@ -81,5 +95,16 @@ static inline void signal_reset_exec(struct task_struct *task)
         task->sighand[sig].sa_restorer = NULL;
     }
 }
+
+/* Unified signal posting helper (caller holds task_list_lock). */
+void sched_signal_post_locked(struct task_struct *target, int sig);
+
+/* Transition current task (or thread group) into TASK_STOPPED until
+ * SIGCONT or SIGKILL wakes it.  Aborts immediately if cont_seq advanced
+ * or SIGKILL arrived since signal_dequeue_action(). */
+void sched_do_stop(int sig, uint32_t expected_cont_seq);
+
+/* POSIX.1-2008 §2.2.2 orphaned process group check (caller holds task_list_lock). */
+bool sched_pgrp_is_orphaned_locked(pid_t pgrp, pid_t session);
 
 #endif /* KERNEL_SCHED_SIGNAL_H */

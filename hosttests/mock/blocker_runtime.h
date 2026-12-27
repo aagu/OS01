@@ -84,17 +84,10 @@
 #define NSIG     32
 #endif
 
-#ifndef SIG_DFL
-#define SIG_DFL ((void (*)(int))0)
-#define SIG_IGN ((void (*)(int))1)
+#include <uapi/time.h>
+#ifndef SA_NOCLDSTOP
+#define SA_NOCLDSTOP 1
 #endif
-
-struct sigaction {
-    void     (*sa_handler)(int);
-    uint64_t   sa_flags;
-    void     (*sa_restorer)(void);
-    uint64_t   sa_mask;
-};
 
 /* ── Constants the skipped headers normally provide ───────────── */
 #include <config/limits.h>
@@ -112,6 +105,18 @@ struct sigaction {
 #define TASK_INTERRUPTIBLE (1 << 1)
 #define TASK_UNINTERRUPTIBLE (1 << 2)
 #define TASK_ZOMBIE   (1 << 3)
+#define TASK_STOPPED  (1 << 4)
+#ifndef WNOHANG
+#define WNOHANG    1
+#endif
+#ifndef WUNTRACED
+#define WUNTRACED  4
+#endif
+#ifndef WCONTINUED
+#define WCONTINUED 8
+#endif
+#define WAIT_STATUS_STOPPED(sig) ((((sig) & 0xff) << 8) | 0x7f)
+#define WAIT_STATUS_CONTINUED    0xffff
 #define BLOCKER_NONE      0
 #define BLOCKER_WAITPID   1
 #define BLOCKER_NANOSLEEP 2
@@ -230,6 +235,11 @@ typedef struct {
     bool signal_can_wake;
 } blocker_t;
 
+typedef struct blocker_data {
+    struct task_struct *waited_child;
+    int64_t waited_pid;
+} blocker_data_t;
+
 struct thread_group;
 typedef struct task_struct {
     list_t list;
@@ -261,6 +271,10 @@ typedef struct task_struct {
     cpumask_t allowed_cpus;
 
     blocker_t blocker;
+    blocker_data_t blocker_data;
+    uint64_t birth_id;
+    uint64_t utime_ticks;
+    uint64_t stime_ticks;
 
     struct task_struct *parent;
     int64_t exit_code;
@@ -279,6 +293,11 @@ typedef struct task_struct {
     struct thread_group *tg;
     list_t tg_node;
     int *clear_child_tid;
+    int      stop_sig;
+    uint32_t cont_seq;
+    bool     wait_stop_pending;
+    bool     wait_cont_pending;
+    int      waited_options;
 } task_t;
 
 typedef union task_union {
@@ -363,6 +382,15 @@ static inline task_t *task_find_by_pid_locked(int pid)
 extern mm_t mock_init_mm;
 extern thread_t init_thread;
 extern task_t *user_init_task;
+struct rusage;
+int64_t do_waitpid(int64_t pid, int *user_status, int options);
+int64_t do_wait4(int64_t pid, int *user_status, int options, struct rusage *user_rusage);
+void sched_free_reaped_task(task_t *t);
+void sched_notify_stop_parent_locked(task_t *parent);
+void sched_reparent_children_locked(task_t *self, list_t *reap_head);
+#ifndef debug_task
+#define debug_task(...) ((void)0)
+#endif
 extern int64_t user_init_pid;
 
 /* this_cpu/cpu_id resolve through a repointable fixture pointer.
@@ -522,11 +550,17 @@ void mock_hang_dump_all(void) { }
 /* ── Switch plumbing spies ── */
 int mock_switch_calls;
 task_t *mock_switch_prev, *mock_switch_next;
+void (*mock_switch_hook)(task_t *prev, task_t *next);
 void mock_arch_task_switch(task_t *prev, task_t *next)
 {
     mock_switch_calls++;
     mock_switch_prev = prev;
     mock_switch_next = next;
+    if (mock_switch_hook) {
+        void (*h)(task_t *, task_t *) = mock_switch_hook;
+        mock_switch_hook = NULL;
+        h(prev, next);
+    }
 }
 void arch_task_prepare_first_switch(task_t *t, void (*idle_entry)(void))
 {
@@ -653,6 +687,7 @@ void sched_notify_reset(void)
     mock_log_err_calls = mock_log_warn_calls = mock_log_info_calls = 0;
     mock_switch_calls = 0;
     mock_switch_prev = mock_switch_next = NULL;
+    mock_switch_hook = NULL;
 #ifndef BLOCKER_RUNTIME_REAL_FAIR
     mock_update_curr_calls = 0;
     mock_enqueue_calls = 0;

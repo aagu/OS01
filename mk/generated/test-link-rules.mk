@@ -582,6 +582,12 @@ $(TEST_BLD)/test_itimer_suite.o: $(TEST_CASES)/test_itimer_suite.c
 $(TEST_BLD)/test_itimer_suite.elf: $(TEST_BLD)/test_itimer_suite.o $(LINK_GROUP_itimer-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_itimer-suite) -o $@ $^
 
+$(TEST_BLD)/test_job_control.o: $(TEST_CASES)/test_job_control.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_job-control)),$(LINK_CFLAGS_job-control),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_job_control.elf: $(TEST_BLD)/test_job_control.o $(LINK_GROUP_job-control)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_job-control) -o $@ $^
+
 $(TEST_BLD)/test_kasan_boundaries.o: $(TEST_CASES)/test_kasan_boundaries.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_kasan-boundaries)),$(LINK_CFLAGS_kasan-boundaries),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

@@ -146,6 +146,14 @@ static int g_send_sig_calls = 0;
 static int g_send_sig_last_pid = 0;
 static int g_send_sig_last_sig = 0;
 static int g_send_sig_rc = 0;
+void sched_signal_post_locked(task_t *target, int sig)
+{
+    if (!target || sig <= 0 || sig >= NSIG)
+        return;
+    __atomic_fetch_or(&target->signal, (1ULL << sig), __ATOMIC_RELEASE);
+    if (target->state == TASK_INTERRUPTIBLE)
+        task_wake(target);
+}
 int task_send_signal(int pid, int sig)
 {
     g_send_sig_calls++;

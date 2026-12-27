@@ -155,3 +155,5 @@ ssize_t copy_from_user_ft_res(void *dst, const void *src, size_t n,
     memcpy(dst, src, n);
     return (ssize_t)n;
 }
+
+void sched_do_stop(int sig, uint32_t expected_cont_seq) { (void)sig; (void)expected_cont_seq; }
