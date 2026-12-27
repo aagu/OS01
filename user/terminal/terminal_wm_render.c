@@ -3,17 +3,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool wm_font_header_ok(const psf2_t *font)
+static bool wm_font_header_ok(const term_font_t *font)
 {
-    if (!font) return false;
-    if (font->magic != PSF2_MAGIC) return false;
-    if (font->headersize < sizeof(psf2_t)) return false;
-    if (font->numglyph == 0u || font->bytesperglyph == 0u) return false;
-    if (font->width == 0u || font->height == 0u) return false;
-    uint32_t row_bytes = (font->width + 7u) / 8u;
-    if (font->height > UINT32_MAX / row_bytes) return false;
-    if (font->bytesperglyph < row_bytes * font->height) return false;
-    return true;
+    return term_font_is_valid(font);
+}
+
+static uint32_t wm_blend_a8_rgb(uint32_t bg, uint32_t fg, uint8_t a)
+{
+    if (a == 0u) return bg;
+    if (a == 255u) return fg;
+    uint32_t inv = 255u - (uint32_t)a;
+    uint32_t r = (((fg >> 16) & 0xFFu) * a + ((bg >> 16) & 0xFFu) * inv + 127u) / 255u;
+    uint32_t g = (((fg >> 8)  & 0xFFu) * a + ((bg >> 8)  & 0xFFu) * inv + 127u) / 255u;
+    uint32_t b = ((fg & 0xFFu)         * a + (bg & 0xFFu)         * inv + 127u) / 255u;
+    return (bg & 0xFF000000u) | (r << 16) | (g << 8) | b;
 }
 
 static void fill_u32(uint32_t *dst, size_t count, uint32_t value)
@@ -77,7 +80,7 @@ uint32_t *term_wm_render_alloc_shadow(uint32_t width, uint32_t height, uint32_t 
     return buf;
 }
 
-void term_wm_render_set_font(term_wm_render_t *r, const psf2_t *font)
+void term_wm_render_set_font(term_wm_render_t *r, const term_font_t *font)
 {
     if (!r || !font) return;
     r->font = font;
@@ -110,7 +113,7 @@ void term_wm_render_commit_shadow(term_wm_render_t *r, uint32_t *new_shadow,
     mark_both_slots_full(r);
 }
 
-bool term_wm_render_init(term_wm_render_t *r, const psf2_t *font,
+bool term_wm_render_init(term_wm_render_t *r, const term_font_t *font,
                          term_core_t *core, uint32_t width, uint32_t height,
                          uint32_t fg, uint32_t bg, uint32_t cursor_unfocused_fg)
 {
@@ -351,11 +354,65 @@ static void draw_glyph_shadow(term_wm_render_t *r, uint32_t dst_x, uint32_t dst_
     }
 }
 
+static void draw_ttf_glyph_shadow(term_wm_render_t *r, uint32_t dst_x, uint32_t dst_y,
+                                  uint32_t cp, uint32_t fg, uint32_t bg)
+{
+    const term_font_t *font = r->font;
+    uint32_t fw = font->width;
+    uint32_t fh = font->height;
+    if (dst_x >= r->width || dst_y >= r->height) return;
+
+    uint32_t draw_w = (fw <= r->width - dst_x)  ? fw : (r->width - dst_x);
+    uint32_t draw_h = (fh <= r->height - dst_y) ? fh : (r->height - dst_y);
+
+    for (uint32_t row = 0u; row < draw_h; ++row) {
+        fill_u32(r->shadow + (size_t)(dst_y + row) * (size_t)r->width + dst_x, draw_w, bg);
+    }
+
+    if (cp <= 0x20u)
+        return;
+
+    gfx_font_face_t *face = font->mono;
+    if (font->cjk && (!face || !gfx_font_has_codepoint(face, cp)) &&
+        gfx_font_has_codepoint(font->cjk, cp)) {
+        face = font->cjk;
+    }
+    gfx_glyph_view_t gv;
+    if (!face || !gfx_font_get_glyph(face, font->pixel_height, cp, &gv) ||
+        !gv.bitmap || gv.width == 0u || gv.height == 0u) {
+        return;
+    }
+
+    int32_t gx = (int32_t)dst_x + (int32_t)gv.bearing_x;
+    int32_t gy = (int32_t)dst_y + font->ascender - (int32_t)gv.bearing_y;
+    int32_t clip_x0 = (int32_t)dst_x;
+    int32_t clip_y0 = (int32_t)dst_y;
+    int32_t clip_x1 = (int32_t)(dst_x + draw_w);
+    int32_t clip_y1 = (int32_t)(dst_y + draw_h);
+
+    for (uint32_t row = 0u; row < gv.height; ++row) {
+        int32_t py = gy + (int32_t)row;
+        if (py < clip_y0 || py >= clip_y1)
+            continue;
+        const uint8_t *arow = gv.bitmap + (size_t)row * (size_t)gv.width;
+        uint32_t *drow = r->shadow + (size_t)py * (size_t)r->width;
+        for (uint32_t col = 0u; col < gv.width; ++col) {
+            uint8_t a = arow[col];
+            if (a == 0u)
+                continue;
+            int32_t px = gx + (int32_t)col;
+            if (px < clip_x0 || px >= clip_x1)
+                continue;
+            drow[px] = wm_blend_a8_rgb(bg, fg, a);
+        }
+    }
+}
+
 void term_wm_render_flush(term_wm_render_t *r)
 {
     if (!r || !r->core || !r->shadow || !r->font) return;
     term_core_t *core = r->core;
-    const psf2_t *font = r->font;
+    const term_font_t *font = r->font;
     if (core->rows <= 0 || core->cols <= 0) return;
 
     (void)term_wm_render_cursor_update(r);
@@ -465,17 +522,6 @@ void term_wm_render_flush(term_wm_render_t *r)
             if (term_core_is_dirty(core, row, col)) {
                 const term_cell_t *cell = &vrow[col];
                 uint8_t g = cell->glyph;
-                uint32_t glyph_idx;
-                if (g > 0u && (uint32_t)g < font->numglyph)
-                    glyph_idx = (uint32_t)g;
-                else if (' ' < font->numglyph)
-                    glyph_idx = (uint32_t)' ';
-                else
-                    glyph_idx = 0u;
-
-                const uint8_t *mask = (const uint8_t *)font + font->headersize
-                    + (size_t)glyph_idx * (size_t)font->bytesperglyph;
-
                 uint32_t cell_fg, cell_bg;
                 term_cell_resolve_colors(cell, r->fg, r->bg, &cell_fg, &cell_bg);
                 if (cell_in_selection(r, row, col)) {
@@ -488,8 +534,26 @@ void term_wm_render_flush(term_wm_render_t *r)
                         cell_bg = tmp;
                     }
                 }
-                draw_glyph_shadow(r, (uint32_t)col * font->width, py, mask, mask_stride,
-                                  cell_fg, cell_bg);
+                if (font->is_ttf) {
+                    draw_ttf_glyph_shadow(r, (uint32_t)col * font->width, py,
+                                          (g > 0u) ? (uint32_t)g : (uint32_t)' ',
+                                          cell_fg, cell_bg);
+                } else if (font->psf2) {
+                    const psf2_t *psf = font->psf2;
+                    uint32_t glyph_idx;
+                    if (g > 0u && (uint32_t)g < psf->numglyph)
+                        glyph_idx = (uint32_t)g;
+                    else if (' ' < psf->numglyph)
+                        glyph_idx = (uint32_t)' ';
+                    else
+                        glyph_idx = 0u;
+
+                    const uint8_t *mask = (const uint8_t *)psf + psf->headersize
+                        + (size_t)glyph_idx * (size_t)psf->bytesperglyph;
+
+                    draw_glyph_shadow(r, (uint32_t)col * font->width, py, mask, mask_stride,
+                                      cell_fg, cell_bg);
+                }
                 term_core_clear_dirty(core, row, col);
             }
         }

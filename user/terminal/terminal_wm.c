@@ -181,7 +181,7 @@ int terminal_winch_probe_run(const char *out_path, int secs)
 typedef struct {
     wm_client_t      *client;
     wm_surface_t     *surface;
-    const psf2_t     *font;
+    const term_font_t *font;
     term_core_t       core;
     term_wm_render_t  render;
 
@@ -661,7 +661,7 @@ static void reconfigure_window(term_wm_app_t *app,
     if (new_phys_h > WM_MAX_SURFACE_DIM) new_phys_h = WM_MAX_SURFACE_DIM;
 
     uint32_t font_scale = wm_scale_step_n(new_wm_scale, new_zoom_steps);
-    const psf2_t *new_font = term_font_for_scale(font_scale);
+    const term_font_t *new_font = term_font_for_scale(font_scale);
     if (!new_font) new_font = app->font;
     if (!new_font || new_font->width == 0u || new_font->height == 0u) return;
 
@@ -999,7 +999,7 @@ static void teardown_child_and_pty(term_wm_app_t *app)
 
 /* ── Main windowed runtime entry ──────────────────────────────────── */
 
-int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
+int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
 {
     if (!font || font->width == 0u || font->height == 0u) return 1;
 
@@ -1062,7 +1062,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const psf2_t *font)
     app->wm_scale_pct = wm_scale_is_valid(sinfo.scale_pct) ? sinfo.scale_pct : WM_SCALE_PCT_100;
     app->local_zoom_steps = 0;
 
-    const psf2_t *init_font = term_font_for_scale(app->wm_scale_pct);
+    const term_font_t *init_font = term_font_for_scale(app->wm_scale_pct);
     if (init_font) {
         app->font = init_font;
     }

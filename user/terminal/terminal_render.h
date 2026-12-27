@@ -7,10 +7,11 @@
 #include <gfx.h>
 #include "terminal_core.h"
 #include "terminal_types.h"
+#include "terminal_fonts.h"
 
 typedef struct {
     gfx_handle_t *gfx;
-    const psf2_t *font;
+    const term_font_t *font;
     term_core_t  *core;
     uint32_t     fg;
     uint32_t     bg;
@@ -30,7 +31,7 @@ bool term_font_validate(const void *data, size_t size, const psf2_t **out_font);
 
 /* Initialize render state.  Defaults pending_damage.full = true so a
  * freshly-bound renderer does a full first present. */
-void term_render_init(term_render_t *r, gfx_handle_t *gfx, const psf2_t *font,
+void term_render_init(term_render_t *r, gfx_handle_t *gfx, const term_font_t *font,
                       term_core_t *core, uint32_t fg, uint32_t bg);
 
 /* Check cursor delta and mark dirty cells accordingly */

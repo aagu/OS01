@@ -131,7 +131,7 @@ typedef struct terminal_display {
     gfx_handle_t *gfx;
     term_core_t  *core;
     term_render_t render;
-    const psf2_t *font;
+    const term_font_t *font;
     struct fb_info info;
     uint64_t generation;
     uint64_t owner_generation;   /* display ownership generation from GFX_GET_DISPLAY_STATE */
@@ -183,7 +183,7 @@ typedef struct terminal_display {
 
 /* Bind an already-open view + core.  Does not take ownership of fds. */
 void terminal_display_init(terminal_display_t *d, gfx_handle_t *gfx,
-                           term_core_t *core, const psf2_t *font,
+                           term_core_t *core, const term_font_t *font,
                            const struct fb_info *info, uint64_t generation,
                            uint32_t fg, uint32_t bg);
 
@@ -216,7 +216,7 @@ bool terminal_display_winsize(const terminal_display_t *d,
 /* Switch active PSF2 font at runtime, resizing term_core atomically,
  * marking pending_winsize, and redrawing/presenting the display.
  * Returns 0 on success, -1 on failure (errno=EINVAL/ENOMEM; state unchanged). */
-int terminal_display_set_font(terminal_display_t *d, const psf2_t *new_font,
+int terminal_display_set_font(terminal_display_t *d, const term_font_t *new_font,
                               uint64_t now_ms);
 
 /* Close the current view exactly once (idempotent). */

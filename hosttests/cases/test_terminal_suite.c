@@ -673,7 +673,9 @@ static term_core_t g_core;
 static term_render_t g_render;
 static uint8_t *g_font_data = NULL;
 static size_t g_font_size = 0;
-static const psf2_t *g_font = NULL;
+static const psf2_t *g_font_psf = NULL;
+static term_font_t g_term_font_storage;
+static const term_font_t *g_font = NULL;
 
 /* Load real PSF2 font from repo */
 static void load_font_once(void)
@@ -711,8 +713,10 @@ static void load_font_once(void)
     g_font_data = buf;
     g_font_size = n;
 
-    bool ok = term_font_validate(g_font_data, g_font_size, &g_font);
+    bool ok = term_font_validate(g_font_data, g_font_size, &g_font_psf);
     assert_true(ok);
+    assert_true(term_font_from_psf2(g_font_psf, &g_term_font_storage));
+    g_font = &g_term_font_storage;
     assert_true(g_font != NULL);
 }
 
@@ -1999,6 +2003,7 @@ static int m_consume_enomem(void)
 
 /* tiny in-memory PSF2: 8x16, 256 glyphs */
 static uint8_t g_fontbuf[sizeof(psf2_t) + 256 * 16];
+static term_font_t g_disp_font;
 
 static terminal_display_t D;
 
@@ -2008,6 +2013,7 @@ static void setup(uint32_t w, uint32_t h, uint64_t gen)
     f->magic = PSF2_MAGIC; f->version = 0; f->headersize = sizeof(psf2_t);
     f->flags = 0; f->numglyph = 256; f->bytesperglyph = 16;
     f->height = 16; f->width = 8;
+    assert_true(term_font_from_psf2(f, &g_disp_font));
 
     g_nhandles = g_open_calls = g_close_calls = g_double_close = 0;
     g_present_calls = g_state_calls = 0;
@@ -2040,7 +2046,7 @@ static void setup(uint32_t w, uint32_t h, uint64_t gen)
     struct fb_info info = g_state.info;
     gfx_handle_t *g0 = m_open(0, 0, w, h);
     g_open_calls = 0;
-    terminal_display_init(&D, g0, &core, (const psf2_t *)g_fontbuf, &info,
+    terminal_display_init(&D, g0, &core, &g_disp_font, &info,
                           gen, 0xFFFFFFFFu, 0);
     D.ops.gfx_open = m_open; D.ops.gfx_close = m_close;
     D.ops.gfx_present = m_present; D.ops.get_state = m_state;
@@ -3929,6 +3935,7 @@ typedef struct {
 } test_psf2_t;
 
 static test_psf2_t wm_g_font;
+static term_font_t wm_g_term_font;
 
 static void init_test_font(void)
 {
@@ -3950,6 +3957,7 @@ static void init_test_font(void)
         wm_g_font.glyphs[c][2] = (uint8_t)c;
     }
     /* Space (' ') stays all zeros. */
+    assert_true(term_font_from_psf2(&wm_g_font.hdr, &wm_g_term_font));
 }
 
 
@@ -4136,7 +4144,7 @@ static void test_wm_render_double_buffer_sync_no_stale_slot(void)
     const uint32_t H = 4u * TEST_FONT_H;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     uint32_t *pix0 = (uint32_t *)calloc(W * H, sizeof(uint32_t));
     uint32_t *pix1 = (uint32_t *)calloc(W * H, sizeof(uint32_t));
@@ -4188,7 +4196,7 @@ static void test_wm_render_partial_damage_and_backpressure_retry(void)
     const uint32_t H = 4u * TEST_FONT_H;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     uint32_t *pix0 = (uint32_t *)calloc(W * H, sizeof(uint32_t));
     uint32_t *pix1 = (uint32_t *)calloc(W * H, sizeof(uint32_t));
@@ -4246,7 +4254,7 @@ static void test_wm_render_cursor_move_visibility_and_focus_color(void)
     const uint32_t H = 4u * TEST_FONT_H;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     /* Focused cursor underline at (row=0, col=0) uses FG_COLOR on row 15. */
     term_wm_render_flush(&r);
@@ -4288,7 +4296,7 @@ static void test_wm_render_alt_screen_clear_and_restore(void)
     const uint32_t H = 4u * TEST_FONT_H;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     feed_str(&core, "MAIN");
     term_wm_render_flush(&r);
@@ -4324,7 +4332,7 @@ static void test_wm_render_scroll_and_bounds_clipping(void)
     const uint32_t H = 54u;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     feed_str(&core, "111\n222\n333\n444");
     term_wm_render_flush(&r);
@@ -4358,7 +4366,7 @@ static void test_wm_render_two_phase_resize_padding_and_oom(void)
     const uint32_t W1 = 64u, H1 = 64u;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W1, H1, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W1, H1, FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
     feed_str(&core, "KEEP");
     term_wm_render_flush(&r);
 
@@ -4414,7 +4422,7 @@ static void test_wm_render_damage_bridge_merge_terminates(void)
     const uint32_t H = 4u * TEST_FONT_H;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H,
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H,
                                     FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     /* Acknowledge initial full damage so slot 0 starts with count == 0 and
@@ -4504,7 +4512,7 @@ TEST_FUNC(test_wm_render_selection_reverse_video)
     const uint32_t H = 2u * TEST_FONT_H;
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H,
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H,
                                     FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     feed_str(&core, "ABCD");
@@ -4587,16 +4595,18 @@ TEST_FUNC(test_terminal_display_set_font_resize_and_rollback)
     f24->bytesperglyph = 48u;
     f24->width = 12u;
     f24->height = 24u;
+    term_font_t f24_font;
+    assert_true(term_font_from_psf2(f24, &f24_font));
 
     g_malloc_fail_nth = 1;
-    assert_eq(-1, terminal_display_set_font(&D, f24, 100));
+    assert_eq(-1, terminal_display_set_font(&D, &f24_font, 100));
     g_malloc_fail_nth = 0;
     assert_eq(45, core.rows);
     assert_eq(160, core.cols);
     assert_eq(8u, D.font->width);
 
     D.pending_winsize = false;
-    assert_eq(0, terminal_display_set_font(&D, f24, 200));
+    assert_eq(0, terminal_display_set_font(&D, &f24_font, 200));
     assert_eq(30, core.rows);
     assert_eq(106, core.cols);
     assert_eq(12u, D.font->width);
@@ -4640,15 +4650,17 @@ TEST_FUNC(test_key_zoom_shortcuts_and_wm_font_switch)
     f24.hdr.bytesperglyph = 48u;
     f24.hdr.width = 12u;
     f24.hdr.height = 24u;
+    term_font_t f24_wm_font;
+    assert_true(term_font_from_psf2(&f24.hdr, &f24_wm_font));
 
     init_test_font();
     term_core_t core_w; memset(&core_w, 0, sizeof(core_w));
     term_core_init(&core_w, 2, 4);
     const uint32_t W = 48u, H = 48u;
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core_w, W, H,
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core_w, W, H,
                                     FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
-    term_wm_render_set_font(&r, &f24.hdr);
+    term_wm_render_set_font(&r, &f24_wm_font);
     term_core_mark_all_dirty(&core_w);
     term_wm_render_flush(&r);
     assert_eq(r.shadow[22u * W + 0u], FG_COLOR);
@@ -4657,6 +4669,33 @@ TEST_FUNC(test_key_zoom_shortcuts_and_wm_font_switch)
 
     term_wm_render_free(&r);
     term_core_free(&core_w);
+
+    /* Verify TTF vector font scaling (100% -> 150% -> 200%) and shadow rendering */
+    term_font_reset_cache_for_test();
+    const term_font_t *tf100 = term_font_for_scale(100u);
+    const term_font_t *tf150 = term_font_for_scale(150u);
+    const term_font_t *tf200 = term_font_for_scale(200u);
+    assert_true(tf100 != NULL && tf100->is_ttf);
+    assert_true(tf150 != NULL && tf150->is_ttf);
+    assert_true(tf200 != NULL && tf200->is_ttf);
+    assert_true(tf150->height > tf100->height);
+    assert_true(tf200->height > tf150->height);
+
+    term_core_t core_ttf; memset(&core_ttf, 0, sizeof(core_ttf));
+    term_core_init(&core_ttf, 2, 8);
+    const char *msg = "Hello"; for (size_t i = 0; i < 5; ++i) term_core_input(&core_ttf, (uint8_t)msg[i]);
+    uint32_t tw = tf100->width * 8u, th = tf100->height * 2u;
+    term_wm_render_t rt;
+    assert_true(term_wm_render_init(&rt, tf100, &core_ttf, tw, th,
+                                    FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
+    term_wm_render_flush(&rt);
+    uint32_t non_bg = 0u;
+    for (uint32_t i = 0u; i < tw * th; ++i) {
+        if (rt.shadow[i] != BG_COLOR) non_bg++;
+    }
+    assert_true(non_bg > 20u);
+    term_wm_render_free(&rt);
+    term_core_free(&core_ttf);
 }
 
 
@@ -4843,7 +4882,7 @@ static void test_wm_render_scrollback_viewport_and_cursor(void)
     assert_eq(TEST_FONT_W, term_wm_render_text_width(TEST_FONT_W, TEST_FONT_W));
 
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H,
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H,
                                     FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     /* Emit 4 lines on 2-row screen: history has "B" (row 0) and " " (row 1), live has " " and "C". */
@@ -4891,7 +4930,7 @@ static void test_wm_render_scrollbar_geometry_and_hit_map(void)
     const uint32_t W = 4u * TEST_FONT_W + TERM_WM_SCROLLBAR_W;
     const uint32_t H = 4u * TEST_FONT_H;
     term_wm_render_t r;
-    assert_true(term_wm_render_init(&r, &wm_g_font.hdr, &core, W, H,
+    assert_true(term_wm_render_init(&r, &wm_g_term_font, &core, W, H,
                                     FG_COLOR, BG_COLOR, UNFOCUSED_CURSOR));
 
     /* With 0 history lines, offset_for_y is always 0. */

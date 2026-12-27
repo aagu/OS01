@@ -39,7 +39,7 @@ $(TEST_BLD)/terminal_display.o: $(TESTS_DIR)/user/terminal/terminal_display.c \
 		$(TESTS_DIR)/user/common/user_log.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GFX_CLIENT_HOST_CFLAGS) -DFB_RESOLUTION_TEST -DUSER_DEBUG=1 \
-		-I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/user/common -c $< -o $@
+		-I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/user/common -I$(TESTS_DIR)/libgfx -c $< -o $@
 
 
 
@@ -52,7 +52,11 @@ $(TEST_BLD)/terminal_key.o: $(TESTS_DIR)/user/terminal/terminal_key.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libgui/include -c $< -o $@
 
-$(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_wm_theme.h $(TESTS_DIR)/user/terminal/terminal_damage.h $(TESTS_DIR)/user/terminal/terminal_types.h $(TESTS_DIR)/libgfx/gfx_tokens.h
+$(TEST_BLD)/terminal_fonts.o: $(TESTS_DIR)/user/terminal/terminal_fonts.c $(TESTS_DIR)/user/terminal/terminal_fonts.h $(TESTS_DIR)/user/terminal/terminal_types.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DCONFIG_TERM_EMBED_FALLBACK=0 $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/libwm/include -c $< -o $@
+
+$(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_fonts.h $(TESTS_DIR)/user/terminal/terminal_wm_theme.h $(TESTS_DIR)/user/terminal/terminal_damage.h $(TESTS_DIR)/user/terminal/terminal_types.h $(TESTS_DIR)/libgfx/gfx_tokens.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libgfx -c $< -o $@
 
@@ -65,8 +69,8 @@ $(TEST_BLD)/terminal_wm_theme.o: $(TESTS_DIR)/user/terminal/terminal_wm_theme.c 
 
 # test_terminal_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_terminal-suite = $(GFX_CLIENT_HOST_CFLAGS) -I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libgui/include -DREPO_ROOT=\"$(TESTS_DIR)\"
-LINK_GROUP_terminal-suite = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.o $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_key.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
-LINK_LDFLAGS_terminal-suite = -Wl,--wrap=malloc
+LINK_GROUP_terminal-suite = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.o $(TEST_BLD)/terminal_fonts.o $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_key.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/gui/gfx_font.o $(TEST_BLD)/gui/gfx_ttf_stb.o $(TEST_BLD)/gui/gfx_m3_primitives.o $(TEST_BLD)/gui/gfx_tokens.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_LDFLAGS_terminal-suite = -Wl,--wrap=malloc -lm
 
 test-terminal-suite: $(TEST_BLD)/test_terminal_suite.elf
 	$<
