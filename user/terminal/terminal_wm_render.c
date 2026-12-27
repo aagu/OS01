@@ -126,7 +126,14 @@ bool term_wm_render_init(term_wm_render_t *r, const psf2_t *font,
     r->height = height;
     r->fg = fg;
     r->bg = bg;
+    r->cursor_fg = fg;
     r->cursor_unfocused_fg = cursor_unfocused_fg;
+    r->selection_fg = bg;
+    r->selection_bg = fg;
+    r->sb_track = TERM_WM_SB_TRACK;
+    r->sb_thumb = TERM_WM_SB_THUMB;
+    r->sb_thumb_active = TERM_WM_SB_THUMB_ACTIVE;
+    r->use_explicit_selection = false;
     r->focused = true;
     r->last_focused = true;
     r->last_cursor_col = -1;
@@ -166,6 +173,32 @@ uint32_t term_wm_render_text_width(uint32_t surface_w, uint32_t font_w)
         return surface_w - TERM_WM_SCROLLBAR_W;
     }
     return surface_w;
+}
+
+void term_wm_render_set_theme(term_wm_render_t *r, const term_wm_theme_t *theme)
+{
+    if (!r || !theme) return;
+    r->fg = theme->fg;
+    r->bg = theme->bg;
+    r->cursor_fg = theme->cursor_fg;
+    r->cursor_unfocused_fg = theme->cursor_unfocused_fg;
+    r->selection_fg = theme->selection_fg;
+    r->selection_bg = theme->selection_bg;
+    r->sb_track = theme->sb_track;
+    r->sb_thumb = theme->sb_thumb;
+    r->sb_thumb_active = theme->sb_thumb_active;
+    r->use_explicit_selection = true;
+    r->last_cursor_col = -1;
+    r->last_cursor_row = -1;
+    r->last_cursor_visible = false;
+    r->last_sb_visible = false;
+    if (r->shadow && r->width > 0u && r->height > 0u) {
+        fill_u32(r->shadow, (size_t)r->width * (size_t)r->height, r->bg);
+    }
+    if (r->core) {
+        term_core_mark_all_dirty(r->core);
+    }
+    mark_both_slots_full(r);
 }
 
 void term_wm_render_set_focused(term_wm_render_t *r, bool focused)
@@ -446,9 +479,14 @@ void term_wm_render_flush(term_wm_render_t *r)
                 uint32_t cell_fg, cell_bg;
                 term_cell_resolve_colors(cell, r->fg, r->bg, &cell_fg, &cell_bg);
                 if (cell_in_selection(r, row, col)) {
-                    uint32_t tmp = cell_fg;
-                    cell_fg = cell_bg;
-                    cell_bg = tmp;
+                    if (r->use_explicit_selection) {
+                        cell_fg = r->selection_fg;
+                        cell_bg = r->selection_bg;
+                    } else {
+                        uint32_t tmp = cell_fg;
+                        cell_fg = cell_bg;
+                        cell_bg = tmp;
+                    }
                 }
                 draw_glyph_shadow(r, (uint32_t)col * font->width, py, mask, mask_stride,
                                   cell_fg, cell_bg);
@@ -468,7 +506,7 @@ void term_wm_render_flush(term_wm_render_t *r)
         if (cx < r->width && cy < r->height) {
             uint32_t cw = (font->width <= r->width - cx) ? font->width : (r->width - cx);
             uint32_t ch = (uh <= r->height - cy) ? uh : (r->height - cy);
-            uint32_t cur_color = r->focused ? r->fg : r->cursor_unfocused_fg;
+            uint32_t cur_color = r->focused ? r->cursor_fg : r->cursor_unfocused_fg;
             add_damage_both(r, cx, cy, cw, ch);
             for (uint32_t u = 0u; u < ch; ++u) {
                 uint32_t *drow = r->shadow + (size_t)(cy + u) * (size_t)r->width + cx;
@@ -491,10 +529,10 @@ void term_wm_render_flush(term_wm_render_t *r)
         if (sb_visible) {
             uint32_t thumb_y = 0u, thumb_h = 0u;
             compute_scrollbar_thumb(r, &thumb_y, &thumb_h);
-            uint32_t thumb_col = r->sb_dragging ? TERM_WM_SB_THUMB_ACTIVE : TERM_WM_SB_THUMB;
+            uint32_t thumb_col = r->sb_dragging ? r->sb_thumb_active : r->sb_thumb;
             for (uint32_t y = 0u; y < r->height; ++y) {
                 uint32_t color = (y >= thumb_y && y < thumb_y + thumb_h)
-                    ? thumb_col : TERM_WM_SB_TRACK;
+                    ? thumb_col : r->sb_track;
                 fill_u32(r->shadow + (size_t)y * (size_t)r->width + text_w, sb_w, color);
             }
         } else {
