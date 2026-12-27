@@ -10,6 +10,7 @@
 #include <memory/uaccess.h>   // syscall_check_user_range, uaccess_addr_is_user
 #include <uapi/futex.h>
 #include <list.h>
+#include <trace/event.h>
 #include <errno.h>
 #include <stdbool.h>
 
@@ -120,6 +121,7 @@ static int futex_wait_internal(int *uaddr, int val, uint64_t timeout_ns, bool ha
     // 4. Block: add exact-address waiter, set INTERRUPTIBLE under bucket lock.
     list_add_to_before(&bucket->head, &waiter.node);
     self->state = TASK_INTERRUPTIBLE;
+    event_trace_emit(EVENT_FUTEX_WAIT, (uint64_t)self->pid, has_timeout ? 1u : 0u);
     spin_unlock_irqrestore(&bucket->lock, flags);
 
     struct timer tmr;
@@ -198,6 +200,7 @@ int do_futex_wake(int *uaddr, int val)
         node = next;
     }
 
+    event_trace_emit(EVENT_FUTEX_WAKE, (uint64_t)self->pid, (uint64_t)(uint32_t)woken);
     spin_unlock_irqrestore(&bucket->lock, flags);
     return woken;
 }

@@ -88,6 +88,7 @@ __attribute__((weak)) int fb_copy_page_leased(const fb_lease_t *lease,
 #endif
 #include <driver/fb_state.h>
 #include <uapi/gfx.h>
+#include <trace/event.h>
 #include <fs/file.h>
 #include <fs/devfs.h>
 #include <sched/task.h>
@@ -996,6 +997,9 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
         RECTS_WRITEBACK();
         return lrc;
     }
+    /* Event tracing counts only compositor-lease presents: keep this
+     * lease's flag, the lease itself ends before the success path. */
+    const bool trace_compositor = lease.snapshot.compositor_active;
 
     /* Stage 6.5: Check hardware double-buffered BGA page-flip eligibility
      * for the full-screen compositor. When active, all writes target the
@@ -1178,6 +1182,10 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
         atomic_add_u64(&g_present_stats.batch_count, 1);
     }
     stats_log_maybe(arch_clocksource_read_ns());
+    /* arg1 is the caller's original rect count; page-flip coalescing only
+     * changes the upload set, never kreq.count. */
+    if (trace_compositor)
+        event_trace_emit(EVENT_WM_FRAME, (uint64_t)current->pid, kreq.count);
     return 0;
 #undef RECTS_WRITEBACK
 }

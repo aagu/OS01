@@ -351,7 +351,7 @@ TEST_QEMU_FLAVOR_inittab-phase ?= INITTAB_FILE=config/inittab.test
 TEST_QEMU_IMG_inittab-phase ?= $(TEST_INITTAB_IMAGE)
 TEST_QEMU_FLAVOR_gui-desktop ?= OS01_TESTD=1
 TEST_QEMU_IMG_gui-desktop ?= $(IMAGE_SET_ROOT)/testd/disk.img
-WM_TESTD_VARIANT := $(if $(filter 1,$(KERNEL_LOCKDEP)),testd-lockdep,testd)
+WM_TESTD_VARIANT := testd$(if $(filter 1,$(KERNEL_LOCKDEP)),-lockdep)$(if $(filter 1,$(KERNEL_EVENT_TRACE)),-event-trace)
 TEST_QEMU_FLAVOR_wm ?= OS01_TESTD=1
 TEST_QEMU_IMG_wm ?= $(IMAGE_SET_ROOT)/$(WM_TESTD_VARIANT)/disk.img
 TEST_QEMU_FLAVOR_terminal-wm ?= OS01_TESTD=1

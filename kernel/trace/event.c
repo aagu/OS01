@@ -65,3 +65,112 @@ bool event_ring_read(const struct event_ring *ring, uint64_t seq, struct event_r
     out->arg1 = w3;
     return true;
 }
+
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+
+#include <arch/irq.h>
+#include <memory/slab.h>
+#include <percpu/percpu.h>
+#include <string.h>
+#include <time/clocksource.h>
+
+// kmalloc() refuses anything larger (kernel/memory/slab.c).
+#define EVENT_TRACE_KMALLOC_MAX 1048576u
+
+// The table pointer is the only publication word: stored with release
+// once the whole table is zeroed, loaded with acquire on every access.
+// g_event_ring_count is written before that release and read after the
+// acquire, so it never needs an atomic of its own.
+static struct event_ring *g_event_rings;
+static uint32_t g_event_ring_count;
+static int g_event_trace_failed;
+
+// Reachable from early IRQ entry: before publication the only work is an
+// acquire load and a compare, with no stack-canary dependency.
+__attribute__((no_stack_protector))
+int event_trace_init(void)
+{
+    struct event_ring *rings = __atomic_load_n(&g_event_rings, __ATOMIC_ACQUIRE);
+    if (rings)
+        return 0;
+
+    uint32_t n = num_cpus;
+    if (n == 0 || (size_t)n > SIZE_MAX / sizeof(struct event_ring) ||
+        (uint64_t)n * sizeof(struct event_ring) > EVENT_TRACE_KMALLOC_MAX)
+        goto fail;
+
+    rings = kmalloc((size_t)n * sizeof(struct event_ring));
+    if (!rings)
+        goto fail;
+    memset(rings, 0, (size_t)n * sizeof(struct event_ring));
+
+    g_event_ring_count = n;
+    __atomic_store_n(&g_event_trace_failed, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_event_rings, rings, __ATOMIC_RELEASE);
+    return 0;
+
+fail:
+    __atomic_store_n(&g_event_trace_failed, 1, __ATOMIC_RELEASE);
+    return -ENOMEM;
+}
+
+__attribute__((no_stack_protector))
+void event_trace_emit(uint32_t id, uint64_t arg0, uint64_t arg1)
+{
+    struct event_ring *rings = __atomic_load_n(&g_event_rings, __ATOMIC_ACQUIRE);
+    // Before publication (and for unknown ids) no per-CPU state is read.
+    if (!rings || id == 0 || id > EVENT_ID_MAX)
+        return;
+
+    // The CPU is picked with local IRQs disabled: no migration can move
+    // the writer between here and the restore, so the ring stays
+    // single-writer.
+    arch_irq_state_t flags = arch_local_irq_save();
+
+    percpu_t *cpu = this_cpu();
+    if (cpu) {
+        uint32_t cpuid = __atomic_load_n(&cpu->cpu_id, __ATOMIC_ACQUIRE);
+        uint32_t online = __atomic_load_n(&cpu->online, __ATOMIC_ACQUIRE);
+        if (online && cpuid < g_event_ring_count) {
+            struct event_record rec = {
+                .timestamp = clocksource_read_ns(),
+                .cpu = cpuid,
+                .event_id = id,
+                .arg0 = arg0,
+                .arg1 = arg1,
+            };
+            event_ring_push(&rings[cpuid], &rec);
+        }
+    }
+
+    arch_local_irq_restore(flags);
+}
+
+int event_trace_table(const struct event_ring **rings, uint32_t *count)
+{
+    if (!rings || !count)
+        return -EINVAL;
+
+    struct event_ring *table = __atomic_load_n(&g_event_rings, __ATOMIC_ACQUIRE);
+    if (!table) {
+        return __atomic_load_n(&g_event_trace_failed, __ATOMIC_ACQUIRE) ? -ENOMEM : -EAGAIN;
+    }
+    *rings = table;
+    *count = g_event_ring_count;
+    return 0;
+}
+
+#ifdef OS01_HOST_TEST
+void event_trace_reset_for_test(void)
+{
+    struct event_ring *rings = __atomic_load_n(&g_event_rings, __ATOMIC_ACQUIRE);
+    if (rings) {
+        __atomic_store_n(&g_event_rings, NULL, __ATOMIC_SEQ_CST);
+        (void)kfree(rings);
+    }
+    g_event_ring_count = 0;
+    __atomic_store_n(&g_event_trace_failed, 0, __ATOMIC_SEQ_CST);
+}
+#endif
+
+#endif /* CONFIG_KERNEL_EVENT_TRACE */

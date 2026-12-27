@@ -62,6 +62,7 @@
 #include <intr/softirq.h>
 #include <sync/lockdep.h>
 #include <percpu/percpu.h>
+#include <trace/event.h>
 
 void arch_context_run_deferred_work(void)
 {
@@ -185,8 +186,12 @@ void aarch64_tlb_sgi_handler(uint32_t intid, uint64_t param,
      * tlb_ack_gen wait observes completion. Handler context is
      * serialized per-CPU and IRQ-masked; cpu_id() is valid here
      * (IRQs are only unmasked after percpu_install_gs/percpu_init). */
-    __atomic_fetch_add(&percpu_data[cpu_id()].tlb_ack_gen, 1,
-                       __ATOMIC_RELEASE);
+    /* Traced generation = this fetch_add's old value + 1 (u32 wrap); the
+     * counter is never read a second time to derive it. */
+    uint32_t ack_gen = __atomic_fetch_add(&percpu_data[cpu_id()].tlb_ack_gen, 1,
+                                          __ATOMIC_RELEASE);
+    event_trace_emit(EVENT_TLB_IPI, (uint32_t)(ack_gen + 1u), 0);
+    (void)ack_gen; /* unused when event tracing is compiled out */
 }
 
 void arch_install_exception_vectors(void)

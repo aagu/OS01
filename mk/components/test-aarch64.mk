@@ -616,7 +616,7 @@ test-aarch64-ssh:
 	  --timeout 120
 
 .PHONY: test-aarch64-wm test-aarch64-terminal-wm
-AARCH64_WM_TESTD_VARIANT := $(if $(filter 1,$(KERNEL_LOCKDEP)),testd-lockdep,testd)
+AARCH64_WM_TESTD_VARIANT := testd$(if $(filter 1,$(KERNEL_LOCKDEP)),-lockdep)$(if $(filter 1,$(KERNEL_EVENT_TRACE)),-event-trace)
 test-aarch64-wm:
 	$(call require_aarch64)
 	$(call require_capability,uefi)

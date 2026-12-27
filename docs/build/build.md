@@ -325,6 +325,13 @@ AArch64 的 [MODE=sched 与其他验收入口](../testing/suites.md#aarch64-测�
 - 隔离产物路径：`KERNEL_LOCKDEP=1` 将编译产物输出至 `build/<profile>/kernel/lockdep/kernel.elf` 与 `build/<profile>/image/lockdep/disk.img`，不覆盖默认 `artifacts/kernel.elf`。
 - 非调试零开销：`KERNEL_LOCKDEP=0`（默认）不编译 `kernel/sync/lockdep.c`，所有 `lockdep_*` 与 `CONC_SCHED_POINT()` 宏完全消除，`llvm-nm` 审计无残留符号。
 
+## 每核事件追踪调试构建（`KERNEL_EVENT_TRACE=1`）
+
+- 启用方式：`make PROFILE=x86_64-clang KERNEL_EVENT_TRACE=1 kernel`（或 `image`），以及 `make PROFILE=aarch64-clang AARCH64_PLATFORM=qemu-virt KERNEL_EVENT_TRACE=1 kernel`（或 `image`）。可与 `KERNEL_LOCKDEP=1` 叠加。
+- 隔离产物路径：内核输出至 `build/<profile>/kernel/<变体>/kernel.elf`，镜像输出至 `build/<profile>/image/<变体>/disk.img`。变体名按 `testd`、`lockdep`、`event-trace` 的顺序以连字符拼接：`KERNEL_LOCKDEP=1 KERNEL_EVENT_TRACE=1` 为 `lockdep-event-trace`；再叠加 `OS01_TESTD=1` 时镜像为 `testd-lockdep-event-trace`，内核目录为 `lockdep-event-trace-testd`（该内核额外携带仅测试使用的探针钩子）。
+- 关闭零开销：`KERNEL_EVENT_TRACE=0`（默认）不编译 `kernel/trace/`，`event_trace_emit()` 展开为不求值的空宏，内核不含任何追踪符号，`/proc` 根目录没有 `trace`。
+- 仅用于可信调试环境：启用后 `/proc/trace` 只读，所有能读 procfs 的进程都能看到系统范围的 PID 与时序。
+
 ## 过时代码与配置治理
 
 - **PR 门禁入口**：`make check-debt [DEBT_BASE=<ref>]`（不解析产品 Make 配置、不构建产物、不下载依赖）。校验 `config/retirements.json` 与仓库内配置断链（`recipe-source-missing`、`image-root-unknown`）。传 `DEBT_BASE` 时只拦截相对于基点新增的断链。退出状态：`0` 通过、`1` 存在配置断链、`2` 退役记录或输入读取错误。

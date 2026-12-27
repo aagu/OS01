@@ -21,6 +21,7 @@
 #include <core/assert.h>
 #include <arch/features.h>
 #include <selftest/sched_selftest_hooks.h>
+#include <trace/event.h>
 
 // ── Preemption flag ──────────────────────────────────────
 // Now per-CPU (percpu_t.need_resched, offset 8 from GS base).
@@ -814,6 +815,7 @@ void schedule(void)
     arch_task_check_prev(current);
     if (next != current)
         sched_hook_observe_switch_tasks(current, next);
+    event_trace_emit(EVENT_SCHED_SWITCH, (uint64_t)current->pid, (uint64_t)next->pid);
     switch_to(current, next);
     // Resumed here when this task is switched back: we are running
     // again — stack in use, so on_cpu = 1.
