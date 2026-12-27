@@ -245,6 +245,12 @@ LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(
 LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(GUI_M3_WIDGET_OBJS) $(GUI_GFX_M3_OBJS)
 LINK_LDFLAGS_desktop-suite = -lpthread -lm -lrt
 
+# GUI-6D Phase 4: real socketpair + wm_server + shell_wm_bridge host E2E
+$(TEST_BLD)/test_desktop_wm_e2e.o: | $(GUI_HOST_UAPI_HEADERS)
+LINK_CFLAGS_desktop-wm-e2e = $(WM_COMP_CFLAGS) -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgui/internal -I$(TESTS_DIR)/user/wm_shell -idirafter $(TEST_INC)
+LINK_GROUP_desktop-wm-e2e = $(GUI_DESKTOP_OBJS) $(GUI_WM_SHELL_DIR)/shell_wm_bridge.o $(GUI_M3_WIDGET_OBJS) $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_LDFLAGS_desktop-wm-e2e = -lrt -lpthread -lm
+
 .PHONY: test-gui-desktop-suite
 test-gui-desktop-suite: $(TEST_BLD)/test_desktop_suite.elf
 	python3 $(TESTS_DIR)/qemutests/run_hosttests.py \

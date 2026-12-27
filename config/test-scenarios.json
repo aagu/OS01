@@ -15335,6 +15335,34 @@
         "action": "unique",
         "reason": "Primary host unit test verifying gui module state behavior"
       }
+    },
+    {
+      "id": "gui.desktop.wm_e2e",
+      "owner": "host",
+      "component": "wm_shell",
+      "behavior": "wm_shell_wm_e2e",
+      "trigger": "host runner invokes test_desktop_wm_e2e.elf over real socketpair with wm_server",
+      "assertions": [
+        "Privileged socketpair handshake grants WM_CAP_SHELL_MGMT, maps Desktop topbar+dock(with input_rect)+status_pill under 1 MiB",
+        "WM_REQ_SHELL_SET_CONFIG scale 150% switches 1280x720 to Compact 68dp rail and constrains Overview strictly inside work area",
+        "Overlay mutual exclusion (Super+Space -> Super+Tab) keeps server overlay count <= 1 and outside click dismisses overlay & frees budget",
+        "Mobile 390x844 on-demand mobile_home is destroyed when NORMAL client maps, restored on SHOW_DESKTOP, and second Home tap does not re-toggle SHOW_DESKTOP",
+        "Degraded non-privileged UNIX connection blocks WM_REQ_SHELL_* without disconnect and tight-budget OOM rejects overlay without harming chrome"
+      ],
+      "failure_modes": [
+        "Privileged handshake failure, chrome topology mismatch, overlay bounds violation, or budget leak on dismiss/OOM"
+      ],
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying gui module state behavior"
+      },
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_desktop_wm_e2e.c",
+        "selector": "test_desktop_wm_e2e",
+        "evidence": "test_desktop_wm_e2e passes all 6 live socketpair wm_server + shell_wm_bridge E2E cases"
+      }
     }
   ]
 }

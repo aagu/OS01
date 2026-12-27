@@ -7571,6 +7571,33 @@
       ]
     },
     {
+      "id": "test_desktop_wm_e2e",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.desktop.wm_e2e"
+      ],
+      "link": "desktop-wm-e2e",
+      "framework": "none",
+      "subcases": [
+        "desktop_privileged_handshake_chrome_and_budget",
+        "compact_scale_change_rebuilds_rail_and_overview_bounds",
+        "overlay_mutual_exclusion_and_outside_click_dismiss",
+        "mobile_on_demand_home_and_show_desktop_guard",
+        "degraded_non_privileged_client_blocks_shell_mgmt",
+        "tight_budget_oom_rejects_overlay_without_harming_chrome"
+      ],
+      "source": "hosttests/cases/test_desktop_wm_e2e.c",
+      "subject": "desktop-wm-e2e",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_device_boot",
       "layer": "host",
       "subsystem": "drivers",

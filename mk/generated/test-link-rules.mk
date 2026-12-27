@@ -300,6 +300,12 @@ $(TEST_BLD)/test_desktop_suite.o: $(TEST_CASES)/test_desktop_suite.c
 $(TEST_BLD)/test_desktop_suite.elf: $(TEST_BLD)/test_desktop_suite.o $(LINK_GROUP_desktop-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_desktop-suite) -o $@ $^
 
+$(TEST_BLD)/test_desktop_wm_e2e.o: $(TEST_CASES)/test_desktop_wm_e2e.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_desktop-wm-e2e)),$(LINK_CFLAGS_desktop-wm-e2e),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_desktop_wm_e2e.elf: $(TEST_BLD)/test_desktop_wm_e2e.o $(LINK_GROUP_desktop-wm-e2e)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_desktop-wm-e2e) -o $@ $^
+
 $(TEST_BLD)/test_device_boot.o: $(TEST_CASES)/test_device_boot.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_device-boot)),$(LINK_CFLAGS_device-boot),$(HOST_CFLAGS)) -c $< -o $@
