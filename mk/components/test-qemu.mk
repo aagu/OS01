@@ -715,6 +715,105 @@ test-curl-dns: $(TEST_CURL_DNS_FIRMWARE_DEP)
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --timeout 120
 
+# ── OSREF-5 ① per-CPU event trace acceptance ──────────────────
+# Standalone entrypoint: builds the testd image with KERNEL_EVENT_TRACE=1
+# (and KERNEL_LOCKDEP=1) and runs the WM E2E with --event-trace, which
+# captures /proc/trace on a two-CPU guest around real workloads (boot-time
+# TLB shootdown, open/seek contract, futex pair, compositor presents; see
+# qemutests/event_trace.py).  The variant switches are set here and win
+# over inherited ones.  TRACE_CASE=disabled boots a kernel without tracing
+# and expects no /proc/trace; TRACE_CASE=single boots the traced kernel on
+# one CPU.  The regular WM suite (SUITE=wm) is unchanged.
+ifneq ($(filter test-event-trace,$(MAKECMDGOALS)),)
+ifeq ($(filter $(PROFILE),x86_64-clang aarch64-clang),)
+$(error ERROR: test-event-trace requires PROFILE=x86_64-clang or aarch64-clang (got '$(PROFILE)'))
+endif
+ifneq ($(strip $(TRACE_CASE)),$(filter $(TRACE_CASE),disabled single))
+$(error ERROR: TRACE_CASE must be 'disabled' or 'single' (got '$(TRACE_CASE)'))
+endif
+ifneq ($(filter 1,$(OS01_SYSTEST) $(KERNEL_SELFTEST) $(OS01_USERSPACE_TEST) $(OS01_NETTEST) $(DOOM_TEST) $(CAPACITY_TEST) $(FB_RESOLUTION_TEST) $(ITIMER_ACCEPTANCE) $(AARCH64_NET_BOOT_TEST) $(OS01_PCI_MSI_SELFTEST)),)
+$(error ERROR: test-event-trace must not be combined with conflicting test variant flags)
+endif
+ifneq ($(filter-out none,$(strip $(BOOT_FAILURE_TEST) $(BOOT_CONTRACT_TEST) $(BOOT_SERVICES_TEST))),)
+$(error ERROR: test-event-trace must not be combined with boot variant flags)
+endif
+ifneq ($(filter-out none,$(strip $(OS01_QEMU_CASE) $(DRIVER_MODEL_FAULT))),)
+$(error ERROR: test-event-trace must not be combined with OS01_QEMU_CASE/DRIVER_MODEL_FAULT)
+endif
+ifneq ($(filter-out config/inittab config/inittab.aarch64 config/inittab.testd,$(strip $(INITTAB_FILE))),)
+$(error ERROR: test-event-trace must not be combined with a conflicting INITTAB_FILE)
+endif
+ifeq ($(PROFILE),aarch64-clang)
+ifneq ($(AARCH64_PLATFORM),qemu-virt)
+$(error ERROR: test-event-trace requires AARCH64_PLATFORM=qemu-virt (got '$(AARCH64_PLATFORM)'))
+endif
+endif
+endif
+
+ifeq ($(TRACE_CASE),disabled)
+TEST_EVENT_TRACE_LOCKDEP := 1
+TEST_EVENT_TRACE_TRACE := 0
+else
+TEST_EVENT_TRACE_LOCKDEP := 1
+TEST_EVENT_TRACE_TRACE := 1
+endif
+ifneq ($(filter command line environment,$(origin OS01_TESTD)),)
+ifneq ($(OS01_TESTD),1)
+$(error ERROR: test-event-trace sets OS01_TESTD=1 itself; TRACE_CASE=$(if $(TRACE_CASE),$(TRACE_CASE),full))
+endif
+endif
+ifneq ($(filter command line environment,$(origin KERNEL_LOCKDEP)),)
+ifneq ($(KERNEL_LOCKDEP),$(TEST_EVENT_TRACE_LOCKDEP))
+$(error ERROR: test-event-trace sets KERNEL_LOCKDEP=$(TEST_EVENT_TRACE_LOCKDEP) itself; TRACE_CASE=$(if $(TRACE_CASE),$(TRACE_CASE),full))
+endif
+endif
+ifneq ($(filter command line environment,$(origin KERNEL_EVENT_TRACE)),)
+ifneq ($(KERNEL_EVENT_TRACE),$(TEST_EVENT_TRACE_TRACE))
+$(error ERROR: test-event-trace sets KERNEL_EVENT_TRACE=$(TEST_EVENT_TRACE_TRACE) itself; TRACE_CASE=$(if $(TRACE_CASE),$(TRACE_CASE),full))
+endif
+endif
+TEST_EVENT_TRACE_FLAVOR := OS01_TESTD=1 KERNEL_LOCKDEP=$(TEST_EVENT_TRACE_LOCKDEP) KERNEL_EVENT_TRACE=$(TEST_EVENT_TRACE_TRACE)
+TEST_EVENT_TRACE_VARIANT := testd$(if $(filter 1,$(TEST_EVENT_TRACE_LOCKDEP)),-lockdep)$(if $(filter 1,$(TEST_EVENT_TRACE_TRACE)),-event-trace)
+ifeq ($(TRACE_CASE),disabled)
+TEST_EVENT_TRACE_MODE := --trace-smoke=disabled --cpus 1
+else ifeq ($(TRACE_CASE),single)
+TEST_EVENT_TRACE_MODE := --trace-smoke=single --cpus 1
+else
+TEST_EVENT_TRACE_MODE := --event-trace --cpus 2
+endif
+# testd images take the legacy rootfs manifest (IMAGE_SET only selects the
+# directory); test-gui is what the WM suites use.
+TEST_EVENT_TRACE_SET := test-gui
+TEST_EVENT_TRACE_IMAGE_ROOT := $(BUILD_DIR)/image$(if $(filter $(TEST_EVENT_TRACE_SET),$(IMAGE_SET_DEFAULT)),,/sets/$(TEST_EVENT_TRACE_SET))
+
+ifeq ($(PROFILE),x86_64-clang)
+TEST_EVENT_TRACE_ARCH := x86_64
+TEST_EVENT_TRACE_CAPABILITY := x86-qemu
+TEST_EVENT_TRACE_QEMU := $(QEMU_BIN)
+TEST_EVENT_TRACE_FIRMWARE := $(OVMF_FIRMWARE)
+TEST_EVENT_TRACE_FIRMWARE_DEP := $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
+else ifeq ($(PROFILE),aarch64-clang)
+TEST_EVENT_TRACE_ARCH := aarch64
+TEST_EVENT_TRACE_CAPABILITY := uefi
+TEST_EVENT_TRACE_QEMU := $(AARCH64_QEMU)
+TEST_EVENT_TRACE_FIRMWARE := $(AARCH64_UEFI_FIRMWARE)
+TEST_EVENT_TRACE_FIRMWARE_DEP := $(if $(filter uefi,$(PROFILE_CAPABILITIES)),$(AARCH64_UEFI_FIRMWARE))
+endif
+
+.PHONY: test-event-trace
+test-event-trace: $(TEST_EVENT_TRACE_FIRMWARE_DEP)
+	$(call require_capability,$(TEST_EVENT_TRACE_CAPABILITY))
+	$(MAKE) --no-print-directory wm-viewer-headless
+	$(MAKE) --no-print-directory $(TEST_EVENT_TRACE_FLAVOR) IMAGE_SET=$(TEST_EVENT_TRACE_SET) image
+	python3 qemutests/wm_e2e_test.py \
+	  --arch "$(TEST_EVENT_TRACE_ARCH)" \
+	  --qemu "$(TEST_EVENT_TRACE_QEMU)" \
+	  --firmware "$(TEST_EVENT_TRACE_FIRMWARE)" \
+	  --image "$(TEST_EVENT_TRACE_IMAGE_ROOT)/$(TEST_EVENT_TRACE_VARIANT)/disk.img" \
+	  --build-dir "$(abspath $(BUILD_DIR))" \
+	  --timeout 240 \
+	  $(TEST_EVENT_TRACE_MODE)
+
 # ── CURL-5/CURL-6 dual-arch TLS/HTTPS acceptance ──────────────
 # Standalone entrypoint: builds the regular base image (with /bin/curl,
 # default CA bundle, and the CURL-5 mbedTLS probe artifact), then drives

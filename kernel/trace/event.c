@@ -173,4 +173,47 @@ void event_trace_reset_for_test(void)
 }
 #endif
 
+#ifdef CONFIG_EVENT_TRACE_TESTD
+
+#include <arch/cpu.h>
+#include <driver/testchan.h>
+#include <memory/tlb.h>
+#include <stdio.h>
+
+// Everything reported here comes from the real paths: the shootdown's
+// IPI completes in the ordinary handler on CPU 1, which traces it; this
+// function never writes into a ring itself.
+void event_trace_testd_probe(void)
+{
+    if (num_cpus < 2)
+        return;
+
+    uint32_t gen = 0;
+    bool ok = false;
+    uint64_t freq = arch_cycle_freq();
+    if (freq != 0) {
+        // Bounded: at most one second of cycles for CPU 1 to come online
+        // with its IPI channel up.
+        uint64_t start = arch_cycle_counter();
+        for (;;) {
+            if (__atomic_load_n(&percpu_data[1].online, __ATOMIC_ACQUIRE) &&
+                __atomic_load_n(&percpu_data[1].ipi_ready, __ATOMIC_ACQUIRE)) {
+                uint32_t old = __atomic_load_n(&percpu_data[1].tlb_ack_gen, __ATOMIC_ACQUIRE);
+                tlb_shootdown();
+                gen = __atomic_load_n(&percpu_data[1].tlb_ack_gen, __ATOMIC_ACQUIRE);
+                ok = gen == (uint32_t)(old + 1u);
+                break;
+            }
+            if (arch_cycle_counter() - start >= freq)
+                break;              // not ready in time: report the failure
+        }
+    }
+
+    char kv[64];
+    snprintf(kv, sizeof(kv), "\"cpu\":1,\"gen\":%u,\"ok\":%s", gen, ok ? "true" : "false");
+    (void)testchan_emit_event("event_trace_tlb", kv);
+}
+
+#endif /* CONFIG_EVENT_TRACE_TESTD */
+
 #endif /* CONFIG_KERNEL_EVENT_TRACE */

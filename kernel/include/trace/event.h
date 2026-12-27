@@ -106,6 +106,14 @@ int event_trace_table(const struct event_ring **rings, uint32_t *count);
 void event_trace_reset_for_test(void);
 #endif
 
+#ifdef CONFIG_EVENT_TRACE_TESTD
+// OS01_TESTD + tracing kernels only: run one real cross-CPU TLB
+// shootdown against CPU 1 while the system is still quiet and report the
+// target and its ack generation on the test channel.  Skipped on a
+// single CPU.  Records nothing that the ordinary handlers do not.
+void event_trace_testd_probe(void);
+#endif
+
 #else
 
 // Tracing compiled out: nothing is recorded and no argument is evaluated.

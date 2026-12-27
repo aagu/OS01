@@ -22,6 +22,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -264,6 +265,200 @@ class ValidatorTests(unittest.TestCase):
         res = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("usage", (res.stderr + res.stdout).lower())
+
+
+
+# ── live capture helpers (qemutests/event_trace.py) ───────────────────
+
+def load_capture_module():
+    spec = importlib.util.spec_from_file_location(
+        "os01_event_trace", REPO_ROOT / "qemutests" / "event_trace.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class FakeSession:
+    """Stands in for MachineSession: answers exec_cmd from the guest tool's
+    command line and records every (step_id, command)."""
+
+    def __init__(self, data: bytes, *, capture_rc=0, capture_out=None,
+                 chunk_override=None, truncated=()):
+        self.data = data
+        self.capture_rc = capture_rc
+        self.capture_out = capture_out
+        self.chunk_override = chunk_override      # index -> (rc, stdout)
+        self.reader = types.SimpleNamespace(
+            result=types.SimpleNamespace(output_truncated=set(truncated)))
+        self.calls = []
+
+    def exec_cmd(self, cmd, *, step_id=None, timeout=30.0):
+        self.calls.append((step_id, cmd, timeout))
+        parts = cmd.split(" ")
+        if parts[1] == "capture":
+            out = str(len(self.data)) if self.capture_out is None else self.capture_out
+            return self.capture_rc, out
+        if parts[1] == "chunk":
+            index = sum(1 for c in self.calls if " chunk " in c[1]) - 1
+            override = self.chunk_override.get(index) if self.chunk_override else None
+            if override is not None:
+                return override
+            offset, length = int(parts[3]), int(parts[4])
+            return 0, self.data[offset:offset + length].decode()
+        raise AssertionError(f"unexpected command: {cmd}")
+
+
+def live_trace(cpu1=True, tlb_gen=7, tag="1", wait_tid=0, wake_tid=0, wm_pid=0):
+    """A two-CPU (or CPU 0 only) snapshot with the records the live
+    acceptance looks for.  Each CPU's head equals the records it lists, so
+    the loss accounting closes (overwritten 0, missed 0)."""
+    cpu0 = [event(0, 1, 1000, 2, 32, tag), event(0, 2, 1001, 1, 1, 2)]
+    if wait_tid:
+        cpu0.append(event(0, len(cpu0) + 1, 1003, 4, wait_tid, 1))
+    if wm_pid:
+        cpu0.append(event(0, len(cpu0) + 1, 1004, 6, wm_pid, 12))
+    elements = [meta(0, len(cpu0), 0, 0)] + cpu0
+    if cpu1:
+        c1 = [event(1, 1, 2000, 2, 32, tag),
+              event(1, 2, 2001, 1, 3, 4),
+              event(1, 3, 2002, 3, tlb_gen, 0)]
+        if wake_tid:
+            c1.append(event(1, len(c1) + 1, 2003, 5, wake_tid, 1))
+        elements += [meta(1, len(c1), 0, 0)] + c1
+    return dump(elements)
+
+
+def tlb_message(cpu=1, gen=7, ok=True):
+    return {"ev": "event_trace_tlb", "cpu": cpu, "gen": gen, "ok": ok}
+
+
+def padded_to(total):
+    """A valid snapshot of exactly `total` bytes (JSON tolerates trailing
+    newlines)."""
+    base = live_trace()
+    assert len(base) < total
+    return base + b"\n" * (total - len(base))
+
+
+class CaptureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load_capture_module()
+
+    def test_8193_bytes_arrive_in_two_chunks_at_0_and_8192(self):
+        data = padded_to(8193)
+        session = FakeSession(data)
+        with tempfile.TemporaryDirectory() as tmp:
+            res = self.m.capture(session, tmp, "tlb")
+            self.assertEqual(res["bytes"], 8193)
+            self.assertEqual(res["chunks"], 2)
+            tool = self.m.TOOL
+            guest = "/tmp/event-trace-tlb.json"
+            self.assertEqual([c for _, c, _ in session.calls], [
+                f"{tool} capture {guest}",
+                f"{tool} chunk {guest} 0 8192",
+                f"{tool} chunk {guest} 8192 1",
+            ])
+            step_ids = [s for s, _, _ in session.calls]
+            self.assertEqual(len(set(step_ids)), 3, "every step needs its own id")
+            self.assertTrue(all(s.startswith("etrace_tlb_") for s in step_ids))
+            self.assertEqual(Path(res["path"]).read_bytes(), data)
+            self.assertEqual(Path(res["perfetto"]).read_bytes(), data)
+
+    def test_exact_chunk_multiple_needs_no_empty_chunk(self):
+        data = padded_to(8192)
+        session = FakeSession(data)
+        with tempfile.TemporaryDirectory() as tmp:
+            res = self.m.capture(session, tmp, "x")
+        self.assertEqual(res["chunks"], 1)
+        self.assertEqual(session.calls[-1][1].endswith(" 0 8192"), True)
+
+    def test_capture_failures(self):
+        good = padded_to(2048)
+        cases = {
+            "capture exits non-zero": FakeSession(good, capture_rc=1),
+            "capture prints no byte count": FakeSession(good, capture_out="done"),
+            "truncated chunk": FakeSession(padded_to(8193), truncated={"etrace_a_chunk1"}),
+            "short chunk": FakeSession(padded_to(8193), chunk_override={1: (0, "")}),
+            "long chunk": FakeSession(padded_to(8193), chunk_override={1: (0, "xx")}),
+            "chunk exits non-zero": FakeSession(padded_to(8193), chunk_override={1: (7, "")}),
+            "invalid snapshot": FakeSession(b"{\"traceEvents\":[\n"),
+        }
+        for label, session in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(Exception):
+                    self.m.capture(session, tmp, "a")
+                fragments = list(Path(tmp).glob("event-trace-a.partial*"))
+                if label in ("short chunk", "chunk exits non-zero"):
+                    self.assertTrue(fragments, f"{label}: the failed fragment must be kept")
+
+    def test_check_tlb(self):
+        trace = self.m.validator().validate(live_trace(tlb_gen=7, tag="1"))
+        self.m.check_tlb(trace, [tlb_message(gen=7)], "x86_64")
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(trace, [tlb_message(gen=8)], "x86_64")        # wrong generation
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(trace, [], "x86_64")                           # message missing
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(trace, [tlb_message(gen=7)] * 2, "x86_64")     # duplicated
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(trace, [tlb_message(gen=7, ok=False)], "x86_64")
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(trace, [tlb_message(cpu=0, gen=7)], "x86_64")  # wrong target CPU
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(trace, [tlb_message(gen=7)], "aarch64")        # arch tag mismatch
+        single = self.m.validator().validate(live_trace(cpu1=False))
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(single, [tlb_message(gen=7)], "x86_64")        # target CPU missing
+        no_tlb = self.m.validator().validate(dump([
+            meta(0, 3, 0, 0), event(0, 1, 5, 1, 1, 2), event(0, 2, 6, 2, 32, "1"), event(0, 3, 7, 2, 32, "1"),
+            meta(1, 2, 0, 0), event(1, 1, 5, 1, 1, 2), event(1, 2, 6, 2, 32, "1")]))
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_tlb(no_tlb, [tlb_message(gen=7)], "x86_64")        # ID 3 never recorded
+
+    def test_tlb_messages_read_harness_events(self):
+        # The harness reader polls its log and yields V2Event objects; only
+        # the probe's messages, with their payload, reach check_tlb.
+        polled = []
+        events = [types.SimpleNamespace(payload={"ev": "start", "suite": "wm"}),
+                  types.SimpleNamespace(payload=tlb_message(gen=7)),
+                  "not an event",
+                  types.SimpleNamespace(payload={"ev": "pass", "id": "cmd_1"})]
+        session = types.SimpleNamespace(reader=types.SimpleNamespace(
+            poll=lambda: polled.append(1) or [],
+            result=types.SimpleNamespace(events=events, output_truncated=set())))
+        messages = self.m.tlb_messages(session)
+        self.assertEqual(polled, [1])
+        self.assertEqual(messages, [tlb_message(gen=7)])
+        trace = self.m.validator().validate(live_trace(tlb_gen=7))
+        self.assertEqual(self.m.check_tlb(trace, messages, "x86_64")["gen"], 7)
+
+    def test_check_futex(self):
+        trace = self.m.validator().validate(live_trace(wait_tid=311, wake_tid=312))
+        self.m.check_futex(trace, 311, 312)
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_futex(trace, 312, 311)                             # swapped TIDs
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_futex(trace, 311, 999)                             # waker missing
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_futex(trace, 999, 312)                             # waiter missing
+        no_wait = self.m.validator().validate(live_trace(wait_tid=0, wake_tid=312))
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_futex(no_wait, 311, 312)                           # ID 4 never recorded
+
+    def test_check_wm(self):
+        trace = self.m.validator().validate(live_trace(wm_pid=77))
+        res = self.m.check_wm(trace, 77)
+        self.assertEqual(res["rect_counts"], [12])
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_wm(trace, 78)                                      # wrong PID
+        with self.assertRaises(self.m.TraceCaptureError):
+            self.m.check_wm(self.m.validator().validate(live_trace()), 77)  # ID 6 never recorded
+
+    def test_two_cpus_all_ids(self):
+        trace = self.m.validator().validate(live_trace(wait_tid=311, wake_tid=312, wm_pid=77))
+        self.assertEqual(self.m.cpu_ids(trace), {0, 1})
+        self.assertEqual(self.m.event_ids(trace), {1, 2, 3, 4, 5, 6})
 
 
 # ── real C snapshot check (make test-event-trace-export) ──────────────
