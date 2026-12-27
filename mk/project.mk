@@ -225,7 +225,9 @@ $(error $(ACTIVE_ISOLATED_VARIANTS) cannot be combined with KERNEL_SELFTEST/OS01
 endif
 endif
 
-IMAGE_VARIANT := $(strip \
+_OS01_EMPTY :=
+_OS01_SPACE := $(_OS01_EMPTY) $(_OS01_EMPTY)
+IMAGE_VARIANT := $(subst $(_OS01_SPACE),-,$(strip \
   $(if $(filter 1,$(DOOM_TEST)),doom-test) \
   $(if $(filter 1,$(CAPACITY_TEST)),arch10-capacity) \
   $(if $(filter 1,$(OS01_SYSTEST)),systest) \
@@ -247,7 +249,7 @@ IMAGE_VARIANT := $(strip \
   $(if $(strip $(BOOT_SERVICES_CASE)),boot-services-$(BOOT_SERVICES_CASE)) \
   $(if $(filter 1,$(KERNEL_UBSAN)),san-ubsan) \
   $(if $(filter 1,$(KERNEL_KASAN)),san-kasan) \
-  $(if $(filter 1,$(KERNEL_LOCKDEP)),lockdep))
+  $(if $(filter 1,$(KERNEL_LOCKDEP)),lockdep)))
 USER_VARIANT  := $(if $(filter 1,$(DOOM_TEST)),doom-diag)$(if $(filter 1,$(CAPACITY_TEST)),arch10-capacity)$(if $(filter 1,$(OS01_SYSTEST)),systest)$(if $(filter 1,$(FB_RESOLUTION_TEST)),resolution-test)$(if $(filter 1,$(USER_DEBUG)),user-debug)$(if $(filter 1,$(OS01_TESTD)),testd)$(if $(filter 1,$(OS01_USERSPACE_TEST)),userspace-test)
 
 # ── Image set resolution ─────────────────────────────────────────

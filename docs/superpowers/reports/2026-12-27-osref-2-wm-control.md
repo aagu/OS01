@@ -43,12 +43,26 @@
   - `make check-wm-proto`：exit 0
   - `git diff --check`：exit 0
 
-### 未完成 / 环境阻塞
+### 完整双架构 QEMU 矩阵结果（均含 SMP=1 与 SMP=2）
+
+| 架构 | `KERNEL_LOCKDEP` | 套件 | 结果 |
+| --- | --- | --- | --- |
+| `x86_64-clang` | 0 | `SUITE=wm` | SMP=1 13/13 PASS（首次）；SMP=2 13/13 PASS（复测；另一轮 `wm_wallpaper_lifecycle` 偶发未映射） |
+| `x86_64-clang` | 0 | `SUITE=terminal-wm` | SMP=1/2 全部 14/14 PASS |
+| `x86_64-clang` | 1 | `SUITE=wm` | SMP=1/2 全部 13/13 PASS（无 lockdep 告警） |
+| `x86_64-clang` | 1 | `SUITE=terminal-wm` | SMP=1/2 全部 14/14 PASS（无 lockdep 告警） |
+| `aarch64-clang` | 0 | `test-aarch64-wm` | SMP=1/2 全部 13/13 PASS |
+| `aarch64-clang` | 0 | `test-aarch64-terminal-wm` | SMP=1/2 全部 14/14 PASS |
+| `aarch64-clang` | 1 | `test-aarch64-wm` | SMP=1/2 全部 13/13 PASS（无 lockdep 告警） |
+| `aarch64-clang` | 1 | `test-aarch64-terminal-wm` | SMP=1/2 全部 14/14 PASS（无 lockdep 告警） |
+
+### 构建系统修复
+
+- `mk/project.mk`：`IMAGE_VARIANT` 多词用 `-` 拼接（`testd lockdep` → `testd-lockdep`），修复 `OS01_TESTD=1` + `KERNEL_LOCKDEP=1` 下 `IMAGE_DIR` 含空格导致的循环依赖与空 manifest。
+- `mk/targets/aarch64.mk`：`IMAGE_SUBDIR` 优先取 `IMAGE_VARIANT`（而非 `KERNEL_VARIANT`），使 `test-aarch64-*` 在 `KERNEL_LOCKDEP=1` 下正确产出 `image/testd-lockdep/disk.img`。
+
+### 其他检查
 
 - `make PROFILE=x86_64-clang IMAGE_SET=desktop image`：去掉 `PACKAGES_DIR` 使用本地锁定缓存后已构建成功（`disk.img` 192 MB，exit 0）。
-- `make PROFILE=x86_64-clang test-static`：除 `gui-build-audit` 依赖 `testd` 镜像 `/bin/test_gui_input` 外，其余审计项（`runtime-link-order`、`kernel-runtime-link`、`syscall-boundary`、`kernel-layout`、`kernel-canary-contract`、`header-object-audit`、`stack-frame-audit`、`driver-model-boundary`）均 PASS。
-- QEMU E2E（`x86_64-clang`, `KERNEL_LOCKDEP=0`, `OS01_TESTD=1`）：
-  - `SUITE=terminal-wm`：**SMP=1 与 SMP=2 全部 14/14 PASS**（含新增 `term_wm_control_stream` 与 `term_wm_control_editor`，exit 0）。
-  - `SUITE=wm`：**SMP=1 13/13 PASS**（首次），**SMP=2 13/13 PASS**（复测）；新增 `wm_control_lifecycle` 与 `wm_layer_focus_and_clip`（含 `/dev/wm/resize`）在两次运行的 SMP=1/2 上全部 PASS。`wm_wallpaper_lifecycle` 偶发 `custom PPM wallpaper did not map`（与控制节点无关的既有竞态）。
-- `KERNEL_LOCKDEP=1` 内核已编译链接通过；`make PROFILE=x86_64-clang KERNEL_LOCKDEP=1 test-qemu SUITE=terminal-wm` 命中既有 `mk/components/image.mk:363` `testd` 循环依赖/空 manifest 问题。
-- `aarch64-clang` `test-aarch64-wm` / `test-aarch64-terminal-wm` 待后续在 `image.mk` 变体修复后补齐。`docs/roadmap.md` 与 `docs/changelog.md` 留待矩阵全绿后更新。
+- `make PROFILE=x86_64-clang test-static`：除 `gui-build-audit` 依赖 `testd` 镜像 `/bin/test_gui_input` 外，其余 8 项审计全部 PASS。
+- `docs/roadmap.md` 与 `docs/changelog.md` 尚未改动，可随合回 `master` 时一并更新。

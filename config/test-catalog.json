@@ -8921,6 +8921,7 @@
         "prim_test_scroll_null_and_zero_safety",
         "prim_test_sprite_argb_alpha_blend",
         "prim_test_sprite_argb_clipped_and_null_safety",
+        "test_gfx_borrowed_fd",
         "prim_test_glyph_alpha_blend_and_stride",
         "prim_test_glyph_alpha_clipped_and_null_safety"
       ],
