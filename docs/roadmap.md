@@ -12,7 +12,7 @@
 |-------|------|---------|------|
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
-| **P2** | aarch64 适配 | 4 | 能力齐平 3（[网络栈后续](#aarch64-网络栈接入) / PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
+| **P2** | aarch64 适配 | 3 | 能力齐平 2（PCIe 二期 / E2E 套件）· 真机阻断 1（GICv2 Group 1 交接取证——仅余 RPi5 侧；Q8B 实为 GICv3，不适用本项） |
 | **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 6 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -31,17 +31,8 @@
 
 | 任务 | 剩余范围 | 前置 |
 |------|----------|------|
-| [aarch64 网络栈后续](#aarch64-网络栈接入) | **剩余**：QEMU 端口转发（默认 `127.0.0.1:2222 -> :22`）下的 aarch64 自动化 SSH 登录验收（实机 Dropbear SSH 已在 RPi5 与 Q8B 验证通过） | 复用现有 VFS、用户态、定时器、GIC 和 virtio-mmio |
 | PCIe 总线二期 | **剩余**：带非 1:1 `dma-ranges` 窗口的通用 PCIe 端点硬件真机取证（Q8B 仅 TC956x、RPi5 仅板载 RP1）。底账见 [`arch.md`](arch.md#缺口-1pcie-总线二期与设备生态) | PCIe 一期 ✅ |
 | E2E 套件 aarch64 化 | `test-qemu` 的 **19 个 x86-only 套件**仍待按需逐套件解禁；aarch64 侧已有 `test-aarch64 MODE=<...>` + `test-aarch64-pcie` + `SUITE=aarch64-*` **9 项**（含 `aarch64-wm`、`aarch64-terminal-wm`、`aarch64-systest`）+ `test-contract`。**剩余**：按需迁移其余 x86-only E2E 套件（如 `terminal-present` 等） | 无硬前置 |
-
-### aarch64 网络栈接入
-
-首期 QEMU `virt` 网络栈与双真机（RPi5 `rp1-eth` MSI-X、Dragon Q8B `tc956x` Poll）IRQ/DMA 取证已完成（闭环记录见 [`changelog.md`](changelog.md#2026-12-05)）。
-
-| 后续项 | 剩余范围与验收 |
-|--------|----------------|
-| aarch64 SSH 登录验证 | 两架构均可通过 `IMAGE_SET=ssh` 安装并启动 Dropbear，启动项由包声明生成；实机 Dropbear SSH 已在 RPi5 与 Dragon Q8B 验证通过；**剩余**为 QEMU 端口转发（默认 `127.0.0.1:2222 -> :22`）下的自动化登录验收 |
 
 ### 真机阻断：树莓派 5 & Radxa Dragon Q8B
 
@@ -161,6 +152,7 @@
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **aarch64 SSH 登录验证闭环**（`test-aarch64-ssh`：`IMAGE_SET=ssh` 离线校验含 `/bin/dropbear` 且无内嵌凭据；私有 scratch 仅注入临时 ed25519 `authorized_keys`；QEMU hostfwd `127.0.0.1:2222 -> :22` 下 root 公钥登录成功，远程 shell/`uname -a` aarch64/`/proc/1/status` `Name: init`/`Pid: 1`/运行时 `dropbear_ed25519_host_key` 生成与 Dropbear inittab 启动项全绿；源镜像 SHA-256 前后一致） | 12-27 | [report](superpowers/reports/2026-12-27-aarch64-ssh-login.md) · [net](net/network.md) |
 | **`CURL-5`/`CURL-6`：双架构 TLS/HTTPS QEMU 验收闭环**（`test-curl-tls` 独立入口；宿主双 CA 四证书 TLS 1.2 夹具；`/bin/curl` 验证 `--version` mbedTLS/HTTPS、HTTP 回归、默认 CA/`--cacert` 成功及未知 CA/主机名不匹配/过期证书 rc=60 且无请求；`user/test_curl_tls` 最小 mbedTLS 探针经目标 `-lmbedtls` 链接验证 PSA/`getrandom`/PEM CA/RTC 与 verify flags `0x08`/`0x04`；x86_64/aarch64 PASS，登记 `curl-tls-x86_64`/`curl-tls-aarch64` 夜间 suite 与 CI） | 12-27 | [report](superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md) · [net](net/network.md) |
 | **`OSREF-2` ①：声明式 `.ipc` IDL 与 `wm_proto` 三端统一重构**（`scripts/gen_ipc.py` + `libwm/proto/wm.ipc` 28 条消息 SSOT 生成 wire/client/server 编解码与 `libwm_server.a`；`libwm`/`user/wm`/`tools/wm-viewer` 迁移到 `wm_proto_dispatch_req()`/`dispatch_evt()` 回调表；`check-wm-proto` 与双架构 `test-wm-proto-idl` 静态门禁） | 12-26 | [changelog](changelog.md#2026-12-26) · [spec](superpowers/specs/2026-12-26-osref-2-wm-ipc-idl-design.md) |
 | **`DYNLINK-M1`–`M4` 动态链接器演进全量闭环**（搜索路径与 `DT_GNU_HASH`/`(dev,ino)` 去重/动态 DSO 表 256 上限；`ABS64`/`COPY`/`IRELATIVE`/`PT_GNU_RELRO`/`DT_INIT_ARRAY`/`DT_FINI_ARRAY` 与 `__cxa_atexit`；`dlopen`/`dlsym`/`dlclose`/`dladdr`/`<dlfcn.h>`/空 `libdl.a`；统一 `os01_tcb_t` 与双架构共享库 TLS/DTV/`R_AARCH64_TLSDESC`；宿主 `test_ldso_units`/`test_elf_load_4k` 与双架构 `systest` `exec_dyn_m1..m4` 全绿） | 12-26 | [changelog](changelog.md#2026-12-26) · [syscall](syscall/syscall.md#动态链接器t1t2t3t4-已闭环双架构) |
@@ -176,9 +168,10 @@
 | **`OSREF-0`：`os01_pledge` v1 实现**（`SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级共享与 fork/exec 继承、原生与 Linux 兼容入口共用策略门禁；8 组宿主测试、x86_64 `systest` total=184 passed=183 failed=0 skipped=1（含 `pledge_path_open` 与 `pledge_linux_abi_compat`）与 aarch64 `systest` total=162 passed=161 failed=0 skipped=1（含 `pledge_path_open`）的完整镜像 QEMU E2E 全绿） | 12-23 ~ 12-26 | [changelog](changelog.md#2026-12-26) · [pledge spec](superpowers/specs/2026-12-22-syscall-pledge-design.md) |
 | **wm-viewer 窗口外观**（SDL2 前端改为无边框窗口自绘客户端装饰：24px 标题栏 + 2px 边框，四角统一直角，对齐 `user/wm` SSD；标题栏拖动/关闭、右下角缩放握柄与内容坐标换算；headless 像素输出与 `wm_proto`/guest 零改动；宿主 `test_wm_tcp` 覆盖装饰布局与命中测试） | 12-26 | [changelog](changelog.md#2026-12-26) · [gui](gui/gui.md) |
 | **测试框架 Schema v2 全量迁移与防漂移门禁收口（TEST-3，已闭环）**：完成 M1–M10 全量迁移：全量 QEMU runner 切至 `MachineSession` 与 `RunReport(schema_version=2)`（M1–M5）；`user/systest`（188 用例 `.systest_cases`）、`kernel/selftest`（`.ktest_cases`）与 `hosttests/cases/test_*.c`（222 文件 `HOST_CASE`）三层自注册收口（M6–M8）；`scan_tests.py` 场景反向派生与 670/670 目录条目全量绑定 581 条 schema-v2 场景（0 空 `scenarios`、0 缺失 `distinct_risk`，M9）；`assertion_policy_audit.py` 与 `scan_tests.py` 启用 fail-closed 防漂移门禁并退役旧注册路径（M10） | 12-25 | [testing-policy](testing/testing-policy.md#93-schema-v2-全量迁移与防漂移门禁test-3已闭环) |
-| **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件，harness 单测 84 模块并入 14 个域套件、5 个兼容宿主测试并入域套件、30 处重复对象编译去重；`audit-test-overlap`（586 场景 0 缺失 `distinct_risk`）与 598/598 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；当前 `hosttests/mk` 9,221 行、`hosttests/cases/test_*.c` 218、host 目录条目 222；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口、终态全量回归 | 12-25 ~ 12-26 | [testing-policy](testing/testing-policy.md) |
+| **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件，harness 单测 84 模块并入 14 个域套件、5 个兼容宿主测试并入域套件、30 处重复对象编译去重；`audit-test-overlap`（588 场景 0 缺失 `distinct_risk`）与 599/599 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；当前 `hosttests/mk` 9,221 行、`hosttests/cases/test_*.c` 218、host 目录条目 222；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口、终态全量回归 | 12-25 ~ 12-26 | [testing-policy](testing/testing-policy.md) |
 | **`CURL-1`：IPv4 非阻塞 TCP connect 与 `getsockopt(SOL_SOCKET, SO_ERROR)`**（`a719eb35`：`socket_t.so_error` + `NETCONN_EVT_ERROR` 映射 `ECONNREFUSED`、重复 connect 守卫、一次性 `SO_ERROR`；`user/nettest.c` `tcp_nonblock` 探针覆盖成功/拒绝/超时，双架构网络 E2E 门禁） | 12-23 | [changelog](changelog.md#2026-12-23) |
 | **`lseek` 声明归位到 `libc/include/unistd.h`**（`3b599987` 将声明从 `sys/stat.h` 迁出，`b8ca11fd` 清理 hosttest 重复 extern；配套 SDK/包锁同步） | 12-22 | [changelog](changelog.md#2026-12-22) |
+| **路线图清理（2026-12-27，aarch64 网络栈）**：移除 aarch64 网络栈后续 / SSH 登录验证条目与章节，P2 能力齐平 3→2、总未完成 4→3；同步 net/testing/changelog 文档 | 12-27 | [changelog](changelog.md#2026-12-27) |
 | **路线图清理（2026-12-27）**：移除 curl 专题（`CURL-5`/`CURL-6` 已闭环），基准更新至 `5a3ee222`；同步 net/syscall/testing/suites/changelog 等配套文档 | 12-27 | [changelog](changelog.md#2026-12-27) |
 | **路线图清理（2026-12-26）**：移除已闭环 `DYNLINK-M1`–`M4` 专题章节与 P5 行、`OSREF-3` 行、`CURL-2`/`CURL-3`/`CURL-4` 行；`OSREF-2` 收窄为剩余 ③；基准更新至 `e11a88b6`；同步 syscall/libc/arch/net/testing/changelog 等配套文档 | 12-26 | [changelog](changelog.md#2026-12-26) |
 | **路线图清理（2026-12-25）**：移除已完成主线 A/B、USB 热插拔、`OSREF-4`、ACPI `_PIC(1)`/`_PRT`、`CURL-1` 与 `lseek` 归位条目；同步更新配套底账与实机回归清单索引 | 12-25 | [changelog](changelog.md#2026-12-25) |

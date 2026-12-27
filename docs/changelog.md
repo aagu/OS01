@@ -1,9 +1,13 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-26）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-27）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
 
 ## 2026-12-27
+
+- test(ssh): **AArch64 SSH 登录 QEMU 验收闭环**（[报告](superpowers/reports/2026-12-27-aarch64-ssh-login.md)）：
+  - 新增 `make PROFILE=aarch64-clang test-aarch64-ssh` 独立入口、`qemutests/aarch64_ssh_e2e.py` 与 `qemutests/test_aarch64_ssh.py`（9 项宿主单测）；离线校验 `IMAGE_SET=ssh` 镜像含 `/bin/dropbear` 且无内嵌凭据，私有 scratch 仅注入临时 ed25519 公钥，经 QEMU hostfwd `127.0.0.1:2222 -> :22` 完成 root 公钥登录；验证远程 shell、`uname -a`（aarch64）、`/proc/1/status`（`Name: init`/`Pid: 1`）、运行时 `/etc/dropbear/dropbear_ed25519_host_key` 生成与 `/etc/inittab` Dropbear 启动项；源镜像 SHA-256 前后一致。
+  - 场景 `net.ssh.aarch64_login`、`test_framework.aarch64_ssh.unit` 登记并 re-gen catalog（599 条目 / 588 场景）；同步 `docs/roadmap.md`（P2 计数 4→3、移除 aarch64 网络栈后续/SSH 行与章节）、`docs/net/network.md`、`docs/testing/suites.md`、`docs/testing/testing-policy.md`。
 
 - test(curl): **`CURL-5`/`CURL-6` 双架构 TLS/HTTPS QEMU 验收闭环**（[报告](superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md)）：
   - 新增 `test-curl-tls` 独立入口、`qemutests/curl_tls_service.py`（双测试 CA + 受信任/第二 CA/主机名不匹配/过期四证书 TLS 1.2 服务器与请求记录）、`qemutests/curl_tls_e2e.py`（私有 scratch 镜像注入 CA/探针并驱动常规 base 镜像串口 shell）与 `qemutests/test_curl_tls.py`（16 项宿主单测）。`user/test_curl_tls/` 最小 mbedTLS 探针以目标 `-lmbedtls` 链接、调用 `psa_crypto_init()`、读取 PEM CA 文件并校验 TLS 1.2 证书/主机名与 RTC。

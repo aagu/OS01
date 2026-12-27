@@ -6273,6 +6273,22 @@
       "requires": []
     },
     {
+      "id": "test_aarch64_ssh",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.aarch64_ssh.unit",
+        "net.ssh.aarch64_login"
+      ],
+      "source": "qemutests/test_aarch64_ssh.py",
+      "subject": "qemutests/test_aarch64_ssh.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
       "id": "test_aarch64_thermal_suite",
       "layer": "host",
       "subsystem": "monitor",

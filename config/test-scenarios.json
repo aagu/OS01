@@ -10796,6 +10796,43 @@
       }
     },
     {
+      "id": "net.ssh.aarch64_login",
+      "owner": "qemu_e2e",
+      "component": "net",
+      "behavior": "ssh",
+      "trigger": "make PROFILE=aarch64-clang test-aarch64-ssh",
+      "assertions": [
+        "The aarch64 ssh image contains /bin/dropbear and embeds neither authorized_keys nor a Dropbear host key",
+        "A private scratch image injects only a throwaway ed25519 authorized_keys and QEMU hostfwd 127.0.0.1:2222 -> :22 accepts a root SSH login",
+        "Remote shell commands execute, uname reports aarch64, and /proc/1/status reports init as PID 1",
+        "Dropbear generates /etc/dropbear/dropbear_ed25519_host_key at runtime and /etc/inittab contains dropbear startup entries"
+      ],
+      "failure_modes": [
+        "SSH login fails, times out, or is rejected with publickey authentication",
+        "Source image embeds credentials, image digest changes, or runtime host key is missing",
+        "Serial log reports a kernel panic or guest PID 1 is not init"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/aarch64_ssh_e2e.py",
+        "selector": "aarch64_ssh_e2e",
+        "evidence": "ssh.json with source precheck, SSH step rc/stdout/stderr, source image digest, and result.json schema v2"
+      },
+      "supporting": [
+        {
+          "layer": "harness",
+          "source": "qemutests/test_aarch64_ssh.py",
+          "selector": "test_aarch64_ssh",
+          "evidence": "EXIT_0",
+          "distinct_risk": "SSH evidence validation and ext2 credential injection can accept a wrong login, embedded credential, or malformed runtime host-key evidence"
+        }
+      ],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary aarch64 QEMU E2E acceptance for automatic SSH login through the default 127.0.0.1:2222 -> :22 port forwarding path"
+      }
+    },
+    {
       "id": "net.probe.udp_retry",
       "owner": "host",
       "component": "net",
@@ -14768,6 +14805,32 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "test_framework scenario covering CURL-5/CURL-6 TLS fixture, evidence validation, and image injection"
+      }
+    },
+    {
+      "id": "test_framework.aarch64_ssh.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "aarch64_ssh",
+      "trigger": "python3 -m unittest qemutests.test_aarch64_ssh -v",
+      "assertions": [
+        "SSH runner evidence validator accepts complete login/shell/PID1/host-key evidence",
+        "Validator rejects failed login, wrong architecture, non-init PID 1, missing runtime host key, embedded credentials, and changed image digest",
+        "ext2 authorized_keys injection writes mode 0600 content into a private image slice"
+      ],
+      "failure_modes": [
+        "aarch64 SSH runner evidence validation or credential injection regression"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_aarch64_ssh.py",
+        "selector": "test_aarch64_ssh",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering aarch64 SSH runner evidence validation and authorized_keys injection"
       }
     },
     {

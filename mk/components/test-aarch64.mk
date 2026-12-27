@@ -600,6 +600,21 @@ test-aarch64-network:
 	  --qemu "$(AARCH64_QEMU)" \
 	  --build-dir "$(BUILD_DIR)" --profile "$(PROFILE)"
 
+.PHONY: test-aarch64-ssh
+AARCH64_SSH_PORT ?= 2222
+test-aarch64-ssh:
+	$(call require_aarch64)
+	$(call require_capability,uefi)
+	$(MAKE) --no-print-directory IMAGE_SET=ssh image
+	python3 qemutests/aarch64_ssh_e2e.py \
+	  --profile "$(PROFILE)" \
+	  --qemu "$(AARCH64_QEMU)" \
+	  --firmware "$(AARCH64_UEFI_FIRMWARE)" \
+	  --image "$(BUILD_DIR)/image/sets/ssh/disk.img" \
+	  --build-dir "$(abspath $(BUILD_DIR))" \
+	  --port "$(AARCH64_SSH_PORT)" \
+	  --timeout 120
+
 .PHONY: test-aarch64-wm test-aarch64-terminal-wm
 AARCH64_WM_TESTD_VARIANT := $(if $(filter 1,$(KERNEL_LOCKDEP)),testd-lockdep,testd)
 test-aarch64-wm:

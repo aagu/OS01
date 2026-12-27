@@ -31,6 +31,7 @@
 | `test-syscall-repeat` | 使用 `x86_64_systest_repeat.py`（与 `run_test.py` 不同）和普通镜像 variant |
 | `test-curl-dns` | 使用 `qemutests/curl_dns_e2e.py` 与独立隔离以太网夹具，双架构 testd 镜像 |
 | `test-curl-tls` | 使用 `qemutests/curl_tls_e2e.py` 与宿主 TLS 1.2/HTTP 夹具，双架构常规 base 镜像 |
+| `test-aarch64-ssh` | 使用 `qemutests/aarch64_ssh_e2e.py`、`IMAGE_SET=ssh` 镜像与 QEMU hostfwd `127.0.0.1:2222 -> :22`，需宿主 `ssh`/`ssh-keygen` |
 | `test-user-canary` | `test-static` 的子集但可单独调用；前置条件（`USER_ARTIFACTS`、busybox、rootfs 清单）不同 |
 | `test-pmm-boot-reservation` | `test-host` 的子步骤；可单独调用以便 PMM-only 调试 |
 
@@ -237,6 +238,23 @@ DHCP/ARP/DNS 夹具，在单 CPU、512 MiB 下通过 QEMU socket 帧验证 libc
 崩溃或超时会在停机前保存 `forensics.json`。该目标拒绝其他 profile 及冲突的
 测试变体；`make test-qemu SUITE=curl-dns-x86_64` / `SUITE=curl-dns-aarch64`
 会提示改用独立入口。对应夜间 suite 为 `curl-dns-x86_64` 与 `curl-dns-aarch64`。
+
+### `test-aarch64-ssh`：AArch64 SSH 登录验收
+
+```bash
+make PROFILE=aarch64-clang test-aarch64-ssh [AARCH64_SSH_PORT=2222]
+```
+
+独立入口构建 `IMAGE_SET=ssh` 的 aarch64 镜像（`base` + `dropbear`），离线确认镜像
+`/bin/dropbear` 存在且不含任何 `authorized_keys` / Dropbear 主机密钥；把镜像复制为私有
+scratch 盘，仅通过 debugfs 注入一次性的 ed25519 公钥（`/root/.ssh/authorized_keys`，0600），
+再用 QEMU 用户网络 `hostfwd=tcp:127.0.0.1:<port>-:22`（默认 2222）启动。运行器
+`qemutests/aarch64_ssh_e2e.py` 使用宿主 OpenSSH 客户端完成 `root` 公钥登录，验证远程
+`/bin/sh`/`uname -a`（aarch64）、`/proc/1/status`（`Name: init` / `Pid: 1`）、运行时
+`/etc/dropbear/dropbear_ed25519_host_key` 生成以及 `/etc/inittab` 的 Dropbear 启动项；
+证据在 `build/<profile>/logs/tests/aarch64-ssh/<run-id>/`（`result.json`、`ssh.json`、`serial.log`）。
+该目标需要宿主 `ssh` 与 `ssh-keygen`，不属于当前 CI 镜像的夜间 schedule；验收记录见
+[`../superpowers/reports/2026-12-27-aarch64-ssh-login.md`](../superpowers/reports/2026-12-27-aarch64-ssh-login.md)。
 
 ### `test-curl-tls`：CURL-5/CURL-6 双架构 TLS/HTTPS 验收
 
