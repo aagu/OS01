@@ -358,3 +358,7 @@ uint16_t netbuf_fromport(struct netbuf *nb)
 }
 
 uint64_t sched_bsp_early_cpumask_word = 1ULL;
+
+spinlock_T task_list_lock = SPINLOCK_INIT;
+union task_union init_task_union;
+list_t *task_list_next(list_t *pos) { (void)pos; return &init_task_union.task.list; }

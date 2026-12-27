@@ -115,5 +115,6 @@ extern int vfs_append_user_copy_fault;
  * buffer fail.
  */
 extern int vfs_append_bounce_alloc_fail;
+int signal_pgrp(pid_t target, int sig);
 
 #endif /* OS01_VFS_APPEND_RUNTIME_H */

@@ -34,3 +34,10 @@ __attribute__((weak)) void netbuf_delete(struct netbuf *nb)
 {
     (void)nb;
 }
+
+int sched_pgrp_is_orphaned_locked(pid_t pgrp, pid_t sid)
+{
+    (void)pgrp;
+    (void)sid;
+    return 0;
+}

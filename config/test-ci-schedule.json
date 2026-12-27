@@ -11,6 +11,11 @@
       "timing": "strict"
     },
     {
+      "suite": "aarch64-job-control-e2e",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
       "suite": "aarch64-sched-strict",
       "tier": "nightly",
       "timing": "strict"
@@ -153,6 +158,11 @@
     },
     {
       "suite": "wm-all",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
+      "suite": "x86-job-control-e2e",
       "tier": "nightly",
       "timing": "strict"
     },
