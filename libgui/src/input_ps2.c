@@ -57,6 +57,8 @@
 #define PS2_KEY_LALT   GUI_PS2_KEY_LALT
 #define PS2_KEY_RALT   GUI_PS2_KEY_RALT
 #define PS2_KEY_CAPS   GUI_PS2_KEY_CAPS
+#define PS2_KEY_LSUPER GUI_PS2_KEY_LSUPER
+#define PS2_KEY_RSUPER GUI_PS2_KEY_RSUPER
 
 /* ── 解析阶段 ───────────────────────────────────────────────── */
 
@@ -103,6 +105,8 @@ static uint16_t ps2_modifier_bit(uint16_t physical)
     case PS2_KEY_RCTRL:  return GUI_MOD_RCTRL;
     case PS2_KEY_LALT:   return GUI_MOD_LALT;
     case PS2_KEY_RALT:   return GUI_MOD_RALT;
+    case PS2_KEY_LSUPER: return GUI_MOD_LSUPER;
+    case PS2_KEY_RSUPER: return GUI_MOD_RSUPER;
     default:             return 0;
     }
 }
@@ -110,8 +114,9 @@ static uint16_t ps2_modifier_bit(uint16_t physical)
 /* 当前是否有 Ctrl/Alt 被按住：组合键不产生字符。 */
 static int ps2_ctrl_alt_active(uint16_t modifiers)
 {
-    return (modifiers & (GUI_MOD_LCTRL | GUI_MOD_RCTRL |
-                         GUI_MOD_LALT  | GUI_MOD_RALT)) != 0;
+    return (modifiers & (GUI_MOD_LCTRL  | GUI_MOD_RCTRL |
+                         GUI_MOD_LALT   | GUI_MOD_RALT |
+                         GUI_MOD_LSUPER | GUI_MOD_RSUPER)) != 0;
 }
 
 /* 按当前修饰键快照翻译一个主键区扫描码。 */

@@ -1146,6 +1146,12 @@ $(TEST_BLD)/test_wm_form_factor_layout.o: $(TEST_CASES)/test_wm_form_factor_layo
 $(TEST_BLD)/test_wm_form_factor_layout.elf: $(TEST_BLD)/test_wm_form_factor_layout.o $(LINK_GROUP_wm-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-suite) -o $@ $^
 
+$(TEST_BLD)/test_wm_hotkeys.o: $(TEST_CASES)/test_wm_hotkeys.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-suite)),$(LINK_CFLAGS_wm-suite),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_wm_hotkeys.elf: $(TEST_BLD)/test_wm_hotkeys.o $(LINK_GROUP_wm-suite)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-suite) -o $@ $^
+
 $(TEST_BLD)/test_wm_m3_ssd_render.o: $(TEST_CASES)/test_wm_m3_ssd_render.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-suite)),$(LINK_CFLAGS_wm-suite),$(HOST_CFLAGS)) -c $< -o $@

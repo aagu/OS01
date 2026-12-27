@@ -15178,6 +15178,31 @@
         "action": "unique",
         "reason": "GUI-6B Phase 3 Material 3 SSD rendering unit coverage"
       }
+    },
+    {
+      "id": "gui.wm.hotkeys",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "wm",
+      "trigger": "host runner invokes test_wm_hotkeys.elf",
+      "assertions": [
+        "test_wm_hotkeys passes global WM hotkeys (Alt+Tab, Alt+F4, Super+Arrows/D/F/Space/Tab, Alt+F10/F11), orphan UP/REPEAT suppression, E0 slot separation, and WM_GRAB_KEYBOARD isolation"
+      ],
+      "failure_modes": [
+        "global hotkey leaked key events to client or failed to suppress orphan UP/REPEAT",
+        "WM_GRAB_KEYBOARD failed to isolate regular hotkeys or Ctrl+Alt+Esc failed to break grab"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_wm_hotkeys.c",
+        "selector": "test_wm_hotkeys",
+        "evidence": "PASS: test_wm_hotkeys"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "GUI-6B Phase 4 global hotkey engine unit coverage"
+      }
     }
   ]
 }

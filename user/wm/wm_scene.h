@@ -25,10 +25,19 @@ extern "C" {
 #define WM_MIN_CONTENT_H      64
 #define WM_TITLE_KEEP_VISIBLE 32
 
+#define WM_MOD_LSHIFT_BIT     (1u << 0)
+#define WM_MOD_RSHIFT_BIT     (1u << 1)
 #define WM_MOD_LCTRL_BIT      (1u << 2)
 #define WM_MOD_RCTRL_BIT      (1u << 3)
 #define WM_MOD_LALT_BIT       (1u << 4)
 #define WM_MOD_RALT_BIT       (1u << 5)
+#define WM_MOD_LSUPER_BIT     (1u << 7)
+#define WM_MOD_RSUPER_BIT     (1u << 8)
+
+typedef enum wm_shell_hotkey {
+    WM_SHELL_HOTKEY_LAUNCHER = 1, /* Super+Space (reserved for GUI-6C) */
+    WM_SHELL_HOTKEY_OVERVIEW = 2, /* Super+Tab (reserved for GUI-6C) */
+} wm_shell_hotkey_t;
 
 typedef uint32_t wm_win_handle_t; /* 1..WM_MAX_WINDOWS; 0 == none */
 
@@ -132,6 +141,7 @@ typedef struct wm_scene_ops {
                             const wm_evt_grab_state_t *evt);
     void (*emit_close)(void *ctx, const wm_window_t *win);
     void (*on_window_destroy)(void *ctx, wm_window_t *win);
+    void (*on_shell_hotkey)(void *ctx, wm_shell_hotkey_t hk);
 } wm_scene_ops_t;
 
 typedef struct wm_scene {
@@ -179,6 +189,7 @@ typedef struct wm_scene {
     int32_t            ptr_x;
     int32_t            ptr_y;
     uint8_t            ptr_buttons;
+    uint8_t            suppressed_keys[32]; /* 256-bit bitmap indexed by wm_key_slot */
     wm_irect_t         damage[WM_SCENE_DAMAGE_CAP];
     size_t             damage_count;
     wm_scene_ops_t     ops;

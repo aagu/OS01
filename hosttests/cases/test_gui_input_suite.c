@@ -2735,4 +2735,48 @@ HOST_CASE(HOSTTEST_SUITE_ID, test_pointer_click_clamp_slider_and_buttons, NULL, 
 HOST_CASE(HOSTTEST_SUITE_ID, test_hover_wheel_scroll_and_focus_preservation, NULL, test_hover_wheel_scroll_and_focus_preservation, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_cursor_icon_resource_and_rendering, NULL, test_cursor_icon_resource_and_rendering, NULL);
 
+
+static void test_ps2_super_modifier_bits(void)
+{
+    gui_ps2_state_t st;
+    gui_ps2_init(&st, 0u);
+    gui_key_event_t ev[8];
+    /* Left Super down: E0 5B, then 'd' (0x20), then 'd' up (0xA0), then Left Super up: E0 DB */
+    const uint8_t seq1[] = { 0xE0, 0x5B, 0x20, 0xA0, 0xE0, 0xDB };
+    size_t n = 0;
+    for (size_t i = 0; i < sizeof(seq1); ++i) {
+        gui_key_event_t one;
+        if (gui_ps2_feed(&st, seq1[i], 100u + i, &one) == 1) {
+            ev[n++] = one;
+        }
+    }
+    assert_eq(n, 4u);
+    assert_eq(ev[0].physical_key, GUI_PS2_KEY_LSUPER);
+    assert_eq(ev[0].action, GUI_KEY_DOWN);
+    assert_true((ev[0].modifiers & GUI_MOD_LSUPER) != 0);
+    assert_eq(ev[1].physical_key, 0x20u);
+    assert_eq(ev[1].action, GUI_KEY_DOWN);
+    assert_true((ev[1].modifiers & GUI_MOD_LSUPER) != 0);
+    assert_eq(ev[1].codepoint, 0u);
+    assert_eq(ev[3].physical_key, GUI_PS2_KEY_LSUPER);
+    assert_eq(ev[3].action, GUI_KEY_UP);
+    assert_true((ev[3].modifiers & GUI_MOD_LSUPER) == 0);
+
+    /* Right Super down/up: E0 5C / E0 DC */
+    const uint8_t seq2[] = { 0xE0, 0x5C, 0xE0, 0xDC };
+    n = 0;
+    for (size_t i = 0; i < sizeof(seq2); ++i) {
+        gui_key_event_t one;
+        if (gui_ps2_feed(&st, seq2[i], 200u + i, &one) == 1) {
+            ev[n++] = one;
+        }
+    }
+    assert_eq(n, 2u);
+    assert_eq(ev[0].physical_key, GUI_PS2_KEY_RSUPER);
+    assert_true((ev[0].modifiers & GUI_MOD_RSUPER) != 0);
+    assert_true((ev[1].modifiers & GUI_MOD_RSUPER) == 0);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_ps2_super_modifier_bits, NULL, test_ps2_super_modifier_bits, NULL);
+
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -54,7 +54,9 @@ typedef enum {
     GUI_MOD_RCTRL  = 1 << 3,  /* 右 Ctrl */
     GUI_MOD_LALT   = 1 << 4,  /* 左 Alt */
     GUI_MOD_RALT   = 1 << 5,  /* 右 Alt */
-    GUI_MOD_CAPS   = 1 << 6   /* Caps Lock 锁存状态 */
+    GUI_MOD_CAPS   = 1 << 6,  /* Caps Lock 锁存状态 */
+    GUI_MOD_LSUPER = 1 << 7,  /* 左 Super (Win/Meta) */
+    GUI_MOD_RSUPER = 1 << 8   /* 右 Super (Win/Meta) */
 } gui_modifier_t;
 
 /**

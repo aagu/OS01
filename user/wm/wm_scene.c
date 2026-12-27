@@ -2388,18 +2388,161 @@ void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
     }
 }
 
+static int wm_key_slot(uint16_t physical_key)
+{
+    if (physical_key < 0x80u) {
+        return (int)physical_key;
+    }
+    if (physical_key >= 0x100u && physical_key < 0x180u) {
+        return 128 + (int)(physical_key - 0x100u);
+    }
+    return -1;
+}
+
+static bool wm_key_suppressed_get(const wm_scene_t *scene, int slot)
+{
+    if (slot < 0 || slot >= 256) {
+        return false;
+    }
+    return ((scene->suppressed_keys[slot >> 3] >> (slot & 7)) & 1u) != 0u;
+}
+
+static void wm_key_suppressed_set(wm_scene_t *scene, int slot)
+{
+    if (slot < 0 || slot >= 256) {
+        return;
+    }
+    scene->suppressed_keys[slot >> 3] |= (uint8_t)(1u << (slot & 7));
+}
+
+static void wm_key_suppressed_clear(wm_scene_t *scene, int slot)
+{
+    if (slot < 0 || slot >= 256) {
+        return;
+    }
+    scene->suppressed_keys[slot >> 3] &= (uint8_t)~(1u << (slot & 7));
+}
+
 void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
 {
     if (!scene || !key) {
         return;
     }
 
-    bool has_ctrl = (key->modifiers & (WM_MOD_LCTRL_BIT | WM_MOD_RCTRL_BIT)) != 0u;
-    bool has_alt = (key->modifiers & (WM_MOD_LALT_BIT | WM_MOD_RALT_BIT)) != 0u;
+    int slot = wm_key_slot(key->physical_key);
+
+    /* 1. Unconditional UP cleanup & REPEAT suppression for intercepted hotkeys */
+    if (key->action == WM_KEY_UP) {
+        if (wm_key_suppressed_get(scene, slot)) {
+            wm_key_suppressed_clear(scene, slot);
+            return;
+        }
+    } else if (key->action == WM_KEY_REPEAT) {
+        if (wm_key_suppressed_get(scene, slot)) {
+            return;
+        }
+    }
+
+    bool has_shift = (key->modifiers & (WM_MOD_LSHIFT_BIT | WM_MOD_RSHIFT_BIT)) != 0u;
+    bool has_ctrl  = (key->modifiers & (WM_MOD_LCTRL_BIT  | WM_MOD_RCTRL_BIT))  != 0u;
+    bool has_alt   = (key->modifiers & (WM_MOD_LALT_BIT   | WM_MOD_RALT_BIT))   != 0u;
+    bool has_super = (key->modifiers & (WM_MOD_LSUPER_BIT | WM_MOD_RSUPER_BIT)) != 0u;
+
+    /* 2. Ctrl+Alt+Esc always releases grabs even when keyboard_grab_win is active */
     bool is_esc = (key->physical_key == 0x01u || key->codepoint == 0x1Bu);
     if (key->action == WM_KEY_DOWN && has_ctrl && has_alt && is_esc) {
         if (scene->pointer_grab_win != 0 || scene->keyboard_grab_win != 0) {
             wm_scene_release_all_grabs(scene);
+            wm_key_suppressed_set(scene, slot);
+            return;
+        }
+    }
+
+    /* 3. Global WM hotkeys (disabled while a client holds WM_GRAB_KEYBOARD) */
+    if (key->action == WM_KEY_DOWN && scene->keyboard_grab_win == 0) {
+        uint16_t pk = key->physical_key;
+        wm_window_t *fw = wm_scene_get_window(scene, scene->focused_win);
+        bool fw_normal = (fw && fw->layer == WM_LAYER_NORMAL);
+        bool consumed = false;
+
+        if (has_alt && !has_ctrl && !has_super && pk == 0x0Fu) {
+            /* Alt+Tab / Alt+Shift+Tab: MRU focus cycling */
+            wm_scene_cycle_focus(scene, has_shift ? -1 : 1);
+            consumed = true;
+        } else if (has_alt && !has_ctrl && !has_super && pk == 0x3Eu) {
+            /* Alt+F4: close focused normal window */
+            if (fw_normal && scene->ops.emit_close) {
+                scene->ops.emit_close(scene->ops_ctx, fw);
+            }
+            consumed = true;
+        } else if ((has_super && !has_alt && !has_ctrl && pk == 0x148u) ||
+                   (has_alt && !has_ctrl && !has_super && pk == 0x44u)) {
+            /* Super+Up or Alt+F10: toggle maximize */
+            if (fw_normal) {
+                wm_win_mode_t next = (fw->mode == WM_WIN_MODE_MAXIMIZED)
+                                         ? WM_WIN_MODE_FLOATING
+                                         : WM_WIN_MODE_MAXIMIZED;
+                wm_scene_set_window_mode(scene, fw->handle, next);
+            }
+            consumed = true;
+        } else if (has_super && !has_alt && !has_ctrl && pk == 0x150u) {
+            /* Super+Down: restore floating if maximized/tiled, else minimize */
+            if (fw_normal) {
+                if (fw->mode == WM_WIN_MODE_MAXIMIZED ||
+                    fw->mode == WM_WIN_MODE_TILED_LEFT ||
+                    fw->mode == WM_WIN_MODE_TILED_RIGHT) {
+                    wm_scene_set_window_mode(scene, fw->handle, WM_WIN_MODE_FLOATING);
+                } else if (fw->mode == WM_WIN_MODE_FLOATING) {
+                    wm_scene_set_minimized(scene, fw->handle, true);
+                }
+            }
+            consumed = true;
+        } else if (has_super && !has_alt && !has_ctrl && pk == 0x14Bu) {
+            /* Super+Left: tile left */
+            if (fw_normal) {
+                wm_scene_set_window_mode(scene, fw->handle, WM_WIN_MODE_TILED_LEFT);
+            }
+            consumed = true;
+        } else if (has_super && !has_alt && !has_ctrl && pk == 0x14Du) {
+            /* Super+Right: tile right */
+            if (fw_normal) {
+                wm_scene_set_window_mode(scene, fw->handle, WM_WIN_MODE_TILED_RIGHT);
+            }
+            consumed = true;
+        } else if (has_super && !has_alt && !has_ctrl && pk == 0x20u) {
+            /* Super+D: toggle show desktop */
+            wm_scene_toggle_show_desktop(scene);
+            consumed = true;
+        } else if ((has_super && !has_alt && !has_ctrl && pk == 0x21u) ||
+                   (has_alt && !has_ctrl && !has_super && pk == 0x57u)) {
+            /* Super+F or Alt+F11: toggle fullscreen */
+            if (fw_normal) {
+                if (fw->mode == WM_WIN_MODE_FULLSCREEN) {
+                    wm_win_mode_t back = (fw->pre_fullscreen_mode != WM_WIN_MODE_FULLSCREEN)
+                                             ? fw->pre_fullscreen_mode
+                                             : WM_WIN_MODE_FLOATING;
+                    wm_scene_set_window_mode(scene, fw->handle, back);
+                } else {
+                    wm_scene_set_window_mode(scene, fw->handle, WM_WIN_MODE_FULLSCREEN);
+                }
+            }
+            consumed = true;
+        } else if (has_super && !has_alt && !has_ctrl && pk == 0x39u) {
+            /* Super+Space: shell launcher hook (reserved for GUI-6C) */
+            if (scene->ops.on_shell_hotkey) {
+                scene->ops.on_shell_hotkey(scene->ops_ctx, WM_SHELL_HOTKEY_LAUNCHER);
+            }
+            consumed = true;
+        } else if (has_super && !has_alt && !has_ctrl && pk == 0x0Fu) {
+            /* Super+Tab: shell overview hook (reserved for GUI-6C) */
+            if (scene->ops.on_shell_hotkey) {
+                scene->ops.on_shell_hotkey(scene->ops_ctx, WM_SHELL_HOTKEY_OVERVIEW);
+            }
+            consumed = true;
+        }
+
+        if (consumed) {
+            wm_key_suppressed_set(scene, slot);
             return;
         }
     }

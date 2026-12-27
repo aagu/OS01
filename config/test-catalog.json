@@ -9106,7 +9106,8 @@
         "test_editing_keys_in_textinput",
         "test_pointer_click_clamp_slider_and_buttons",
         "test_hover_wheel_scroll_and_focus_preservation",
-        "test_cursor_icon_resource_and_rendering"
+        "test_cursor_icon_resource_and_rendering",
+        "test_ps2_super_modifier_bits"
       ],
       "source": "hosttests/cases/test_gui_input_suite.c",
       "subject": "gui-input-suite",
@@ -13363,6 +13364,30 @@
         "mobile_borderless_and_dynamic_override"
       ],
       "source": "hosttests/cases/test_wm_form_factor_layout.c",
+      "subject": "wm-suite",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
+      "id": "test_wm_hotkeys",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.wm.hotkeys"
+      ],
+      "link": "wm-suite",
+      "framework": "none",
+      "subcases": [
+        "alt_tab_and_orphan_up_suppression",
+        "window_management_hotkeys",
+        "keyboard_grab_isolation_and_slot_separation"
+      ],
+      "source": "hosttests/cases/test_wm_hotkeys.c",
       "subject": "wm-suite",
       "scope": "gui",
       "requires": [
