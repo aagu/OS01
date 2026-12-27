@@ -280,8 +280,8 @@ make test-flake-report MERGE=<downloaded fragment> UPDATE_LEDGER=1
 | 何时运行 | 入口和范围 |
 |---|---|
 | 本地日常 | `make test`：完整宿主回归、目录漂移、框架退出码及断言规范检查。调试单个子系统优先用定点目标；涉及客体行为时另跑对应套件。 |
-| PR / 推送 | 框架回归及独立目录漂移检查；x86 宿主和静态审计、`phase-0` / `systest` 各跑 1/2 核、内核自测跑 8 核；AArch64 SMP 冒烟。会执行清理的构建契约留在独立 job。 |
-| 夜间 / 手动 | 加跑 `full-matrix`：x86 `phase-0` / `systest` 各跑 1/2/4/8 核，并保留 RAM、设备和故障套件。夜间 syscall 基础超时仍为 240 秒；重试仅限日程的宽容白名单。 |
+| PR / 推送 | 框架回归及独立目录漂移检查；x86 宿主和静态审计、`phase-0` / `systest` 各跑 1/2 核、内核自测跑 8 核；AArch64 SMP 冒烟与单核 `systest`。会执行清理的构建契约留在独立 job。 |
+| 夜间 / 手动 | 加跑 `full-matrix`：x86 `phase-0` / `systest` 各跑 1/2/4/8 核，并保留 RAM、设备和故障套件。AArch64 `systest` 跑 1/2/4 核，每档超时 300 秒。x86 夜间 syscall 基础超时仍为 240 秒；重试仅限日程的宽容白名单。 |
 
 ### 8.9 suite 表与执行入口
 

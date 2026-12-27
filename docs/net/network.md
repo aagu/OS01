@@ -110,8 +110,8 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 * 目前实际支持的传输即上述两条：x86_64 PCI legacy 与 aarch64 virtio-mmio；两者共用同一份协议实现。
 * 验收入口：宿主用例 `make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES='test_virtio_net_instances test_virtio_net_mmio'`
   （场景 `net.virtio.net_instances` 与 `net.virtio.mmio_core`），x86 拓扑回归 `make PROFILE=x86_64-clang test-qemu SUITE=driver-model`，
-  x86 网络回归 `make PROFILE=x86_64-clang test-qemu SUITE=network`，aarch64 三模式 E2E
-  `make PROFILE=aarch64-clang test-aarch64-network AARCH64_NET_E2E_CASE=all`。
+  x86 网络回归 `make PROFILE=x86_64-clang test-qemu SUITE=network`，aarch64 常规回归 `make PROFILE=aarch64-clang test-aarch64-network` 默认跑单核中断模式 `up-irq`。
+  修改 virtio-mmio、中断回退或多核收发时，按需指定 `AARCH64_NET_E2E_CASE=up-poll` 或 `AARCH64_NET_E2E_CASE=smp-irq`，用 `AARCH64_NET_E2E_CASE=all` 跑全部三种模式。
   设计 spec 见 [`../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md`](../superpowers/specs/2026-12-12-dup-5-virtio-net-core-design.md)。
 
 **roadmap 归属**：P2「aarch64 网络栈后续 / aarch64 SSH 登录验证」已于 2026-12-27 闭环：
@@ -125,5 +125,5 @@ OS01 的网卡一律经 `struct net_device` / `net_device_ops`（`kernel/include
 P5: socket ✅ → AF_UNIX 流式 socketpair ✅（2026-12-13）+ 命名 AF_UNIX ✅ + SCM_RIGHTS/memfd_create ✅（余抽象地址、SOCK_DGRAM）
     CURL-1 ✅ IPv4 非阻塞 TCP connect + SO_ERROR（2026-12-23）→ CURL-2 ✅ 双架构同步 IPv4 DNS 验收（2026-12-25）→ CURL-3 ✅ 配方与双架构 HTTP/1.1 验收（2026-12-25）→ CURL-4 ✅ 目标依赖锁定与缓存键
     CURL-5 ✅ / CURL-6 ✅：os01-packages mbedTLS HTTPS 后端 + ca-certificates 与镜像 `/bin/curl`/CA bundle；双架构 QEMU 受控 HTTPS/CA 与最小 mbedTLS 探针验收（`test-curl-tls`，2026-12-27）
-    BusyBox 内建 TLS ✅ → HTTPS wget E2E ✅（x86_64，2026-12-13；aarch64 HTTPS 用例待接入）
+    BusyBox 内建 TLS ✅ → HTTPS wget E2E ✅（x86_64，2026-12-13；aarch64 BusyBox wget HTTPS 按需验证）
 ```

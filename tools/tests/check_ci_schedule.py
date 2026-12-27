@@ -337,7 +337,7 @@ def check(root: str | Path) -> list[str]:
     if not re.search(r"make\s+PROFILE=aarch64-clang\s+test-aarch64\s+MODE=smp\b", aarch64_cmds):
         errors.append("aarch64-checks missing PR aarch64 MODE=smp")
 
-    for job, cpus in (("aarch64-checks", "1 2"), ("full-matrix-aarch64", "1 2 4")):
+    for job, cpus in (("aarch64-checks", "1"), ("full-matrix-aarch64", "1 2 4")):
         # The budget is part of the gate: the aarch64 systest leg runs
         # the WHOLE 149-case suite inside one timeout, so a ceiling that
         # is too small truncates the run on a loaded runner and reports

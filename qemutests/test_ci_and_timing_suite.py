@@ -381,15 +381,15 @@ class CiScheduleCheckTests(unittest.TestCase):
              'run: |\n          QEMU_SMP=1 make test-qemu SUITE=phase-0\n'
              '          make test-qemu SUITE=phase-0 QEMU_SMP_MATRIX="1 2"',
              "x86-checks", "phase-0"),
-            ('MODE=systest QEMU_SMP_MATRIX="1 2"', 'MODE=systest QEMU_SMP_MATRIX="1"',
+            ('MODE=systest QEMU_SMP_MATRIX="1"', 'MODE=systest QEMU_SMP_MATRIX="1 2"',
              "aarch64-checks", "aarch64-systest"),
             ('MODE=systest QEMU_SMP_MATRIX="1 2 4"', 'MODE=systest QEMU_SMP_MATRIX="1 2"',
              "full-matrix-aarch64", "aarch64-systest"),
             ('make -j"$(nproc)" PROFILE=aarch64-clang test-aarch64 MODE=systest',
              'make PROFILE=aarch64-clang test-aarch64 MODE=systest',
              "full-matrix-aarch64", "aarch64-systest"),
-            ('QEMU_SMP_MATRIX="1 2" SYSTEST_TIMEOUT=300',
-             'QEMU_SMP_MATRIX="1 2"',
+            ('QEMU_SMP_MATRIX="1" SYSTEST_TIMEOUT=300',
+             'QEMU_SMP_MATRIX="1"',
              "aarch64-checks", "aarch64-systest"),
             ('QEMU_SMP_MATRIX="1 2 4" SYSTEST_TIMEOUT=300',
              'QEMU_SMP_MATRIX="1 2 4"',
@@ -419,7 +419,7 @@ class CiScheduleCheckTests(unittest.TestCase):
         import check_ci_schedule
 
         ci_text = (_ci_schedule_check__ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        for cpus in ("1 2", "1 2 4"):
+        for cpus in ("1", "1 2 4"):
             with self.subTest(cpus=cpus):
                 self.assertIn(
                     f'QEMU_SMP_MATRIX="{cpus}" '
