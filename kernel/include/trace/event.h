@@ -1,6 +1,7 @@
 #ifndef _KERNEL_TRACE_EVENT_H
 #define _KERNEL_TRACE_EVENT_H
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -79,6 +80,45 @@ uint64_t event_ring_head(const struct event_ring *ring);
 // untouched, when seq is 0, was never written, was overwritten, or is
 // being overwritten right now.  One attempt, no waiting.
 bool event_ring_read(const struct event_ring *ring, uint64_t seq, struct event_record *out);
+
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+
+// Boot-time setup, called once after the CPU topology is published:
+// allocate one zeroed ring per logical CPU (num_cpus, read once) and
+// publish the table.  Returns 0, or -ENOMEM when the table cannot be
+// allocated; the kernel keeps booting either way.
+int event_trace_init(void);
+
+// Record one event on the current CPU.  Valid from task context (under
+// locks, preemption disabled) and from ordinary IRQ/IPI context.  Never
+// call it from NMI, FIQ, exception or panic paths.  Returns at once,
+// without touching any per-CPU state, until the table is published.
+// The write path allocates nothing, takes no lock, never waits.
+void event_trace_emit(uint32_t id, uint64_t arg0, uint64_t arg1);
+
+// Read-only view of the published table.  Returns 0, -EAGAIN before
+// publication, -ENOMEM when the table allocation failed.
+int event_trace_table(const struct event_ring **rings, uint32_t *count);
+
+#ifdef OS01_HOST_TEST
+// Host tests only: drop the table and its state so the next case starts
+// unpublished and re-initializes.
+void event_trace_reset_for_test(void);
+#endif
+
+#else
+
+// Tracing compiled out: nothing is recorded and no argument is evaluated.
+#define event_trace_emit(id, arg0, arg1) ((void)0)
+static inline int event_trace_init(void) { return 0; }
+static inline int event_trace_table(const struct event_ring **rings, uint32_t *count)
+{
+    (void)rings;
+    (void)count;
+    return -ENOENT;
+}
+
+#endif
 
 #ifdef OS01_HOST_TEST
 // Deterministic pause points.  They exist only in host-test builds of

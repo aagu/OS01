@@ -10,6 +10,7 @@
 #include <arch/cpu.h>
 #include <arch/x86_64/gate.h>
 #include <arch/x86_64/vmm.h>
+#include <trace/event.h>
 
 // ── File-scope: generate assembly stubs ──────────────────
 // MUST be outside any function so the stub code is not
@@ -39,7 +40,11 @@ static void ipi_tlb_handler(uint64_t nr __attribute__((unused)),
     selftest_x86_intr_tlb(cpu_id());
 #endif
     __sync_synchronize();
-    __atomic_fetch_add(&cpu->tlb_ack_gen, 1, __ATOMIC_RELEASE);
+    /* Traced generation = this fetch_add's old value + 1 (u32 wrap); the
+     * counter is never read a second time to derive it. */
+    uint32_t ack_gen = __atomic_fetch_add(&cpu->tlb_ack_gen, 1, __ATOMIC_RELEASE);
+    event_trace_emit(EVENT_TLB_IPI, (uint32_t)(ack_gen + 1u), 0);
+    (void)ack_gen; /* unused when event tracing is compiled out */
     lapic_eoi();
 }
 

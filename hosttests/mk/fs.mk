@@ -711,14 +711,30 @@ LINK_GROUP_bugreport-logic = $(TEST_BLD)/bugreport_config.o $(TEST_BLD)/bugrepor
 # Per-CPU event trace (OSREF-5 ①).  The cases drive the REAL
 # kernel/trace/event.c ring protocol; the deterministic pause points exist
 # only in the host-test build of that object.
+#
+# The case TU is a glibc/pthread program: it gets only the kernel include
+# path (as in Task 1), never $(LIBC_INC) — libc/include shadows assert.h,
+# pthread.h, sched.h ... with the OS01 copies, which hangs the gate
+# handshake.  The production object and the per-CPU runtime object carry
+# the full kernel headers; the production object alone gets OS01_CONC_TEST,
+# so arch/irq.h routes arch_local_irq_save/restore to the det_sched_irq_*
+# doubles the case defines, and mock/event_trace/arch/percpu.h replaces
+# the %gs:0 read.
 EVENT_TRACE_HOST_CFLAGS := $(HOST_CFLAGS) -DCONFIG_KERNEL_EVENT_TRACE=1 -pthread \
-    $(KERNEL_INC)
+    -I$(TEST_MOCK)/event_trace $(KERNEL_INC)
+EVENT_TRACE_KERNEL_CFLAGS := $(EVENT_TRACE_HOST_CFLAGS) $(LIBC_INC)
+
 $(TEST_BLD)/event_trace_production.o: $(TESTS_DIR)/kernel/trace/event.c \
-		$(TESTS_DIR)/kernel/include/trace/event.h
+		$(TESTS_DIR)/kernel/include/trace/event.h $(TEST_MOCK)/event_trace/arch/percpu.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(EVENT_TRACE_HOST_CFLAGS) -c $< -o $@
+	$(HOST_CC) $(EVENT_TRACE_KERNEL_CFLAGS) -DOS01_CONC_TEST=1 -c $< -o $@
+
+$(TEST_BLD)/event_trace_runtime.o: $(TEST_MOCK)/event_trace/runtime.c \
+		$(TEST_MOCK)/event_trace/runtime.h $(TEST_MOCK)/event_trace/arch/percpu.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(EVENT_TRACE_KERNEL_CFLAGS) -c $< -o $@
 
 # test_event_trace — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_event-trace = $(EVENT_TRACE_HOST_CFLAGS)
 LINK_LDFLAGS_event-trace = -pthread
-LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o
+LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o $(TEST_BLD)/event_trace_runtime.o

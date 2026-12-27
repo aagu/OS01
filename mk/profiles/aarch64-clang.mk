@@ -301,6 +301,15 @@ endif
 ifneq ($(filter 1,$(KERNEL_LOCKDEP)),)
 KERNEL_VARIANT := $(if $(KERNEL_VARIANT),$(KERNEL_VARIANT)-lockdep,lockdep)
 endif
+# Per-CPU event tracing (KERNEL_EVENT_TRACE=1).  The testd combination is
+# its own kernel: it carries the CONFIG_EVENT_TRACE_TESTD probe hooks, so
+# its build directory must not be shared with the plain tracing kernel.
+ifneq ($(filter 1,$(KERNEL_EVENT_TRACE)),)
+KERNEL_VARIANT := $(if $(KERNEL_VARIANT),$(KERNEL_VARIANT)-event-trace,event-trace)
+ifneq ($(filter 1,$(OS01_TESTD)),)
+KERNEL_VARIANT := $(if $(KERNEL_VARIANT),$(KERNEL_VARIANT)-testd,testd)
+endif
+endif
 KERNEL_BUILD_DIR := $(BUILD_DIR)/kernel$(if $(KERNEL_VARIANT),/$(KERNEL_VARIANT))
 # Compile-affecting variant (OS01_SYSTEST / USER_DEBUG re-key the user dirs).
 # project.mk sets USER_VARIANT before including this profile; the ?= default

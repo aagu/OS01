@@ -10,6 +10,7 @@
 #include <arch/cpu.h>         // arch_cycle_counter, arch_cpu_halt
 #include <arch/boot.h>        // arch_* boot facade hooks and OS01_HAS_* feature gates
 #include <random/random.h>    // random_init
+#include <trace/event.h>    // event_trace_init
 
 _Static_assert(BOOT_CONTEXT_VERSION_V3 == 3u, "boot_context v3");
 _Static_assert(BOOT_CONTEXT_V3_SIZE == 200u, "boot_context v3 wire size");
@@ -200,6 +201,14 @@ int kernel_main(const struct boot_context *bootctx)
             boot_failure_stop("subsys", comp ? comp : "boot-contract", rc, -1, 0);
         log_info("[boot-4] checkpoint=runtime status=ok\n");
     }
+
+#ifdef CONFIG_KERNEL_EVENT_TRACE
+    // ═══ 8.4. Per-CPU event tracing ════════════════════════════
+    // The topology is published and TSC calibration has ended.  Losing
+    // the ring table only costs /proc/trace; the kernel keeps booting.
+    if (event_trace_init() != 0)
+        log_warn("trace: per-CPU event ring table unavailable\n");
+#endif
 
     // ═══ 8.5. Post-SMP selftest & probes ══════════════════════
     arch_post_smp_selftest();

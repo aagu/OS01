@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <errno.h>
 #include <arch/aarch64/gic.h>
+#include <trace/event.h>
 #ifdef AARCH64_AP_SCHED_WAKE_TEST
 #include <selftest/aarch64_ap_scheduler.h>
 #endif
@@ -1313,6 +1314,7 @@ void gic_dev_dispatch(struct gic_dev *dev, struct pt_regs *regs)
     uint32_t intid = dev->is_v3 ? (iar & 0x00ffffffu) : (iar & 0x3ffu);
     if (intid >= 1020u && intid <= 1023u)
         return;                                       /* 1020-1023 绝不查表、绝不写 EOIR */
+    event_trace_emit(EVENT_IRQ, intid, 2);            /* 追踪：已校验 INTID 的分派入口 */
 #ifdef AARCH64_USER_RUNTIME_CASE_MIGRATION
     aarch64_user_mig_note_irq(intid);
 #endif

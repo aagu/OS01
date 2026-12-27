@@ -11,14 +11,17 @@
 
 #include <assert.h>
 #include "../include/test_framework.h"
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <trace/event.h>
+#include "../mock/event_trace/runtime.h"
 
 /* The record and slot layout is a protocol: the writer publishes the four
  * slot words one u64 at a time, so the offsets are part of the contract. */
@@ -187,9 +190,11 @@ static void test_layout(void)
 {
     assert(sizeof(struct event_record) == 32);
     assert(sizeof(struct event_slot) == 40);
-    /* head lives on its own cache line, past the slot array. */
-    assert(offsetof(struct event_ring, head) >= EVENT_RING_SLOTS * sizeof(struct event_slot));
-    assert(offsetof(struct event_ring, head) % 64 == 0);
+    /* 10240 bytes of slots, then head on its own cache line; the control
+     * area is padded to the ring's 64-byte alignment. */
+    assert(EVENT_RING_SLOTS * sizeof(struct event_slot) == 10240);
+    assert(offsetof(struct event_ring, head) == 10240);
+    assert(sizeof(struct event_ring) == 10240 + 64);
     assert(offsetof(struct event_slot, words) == 8);
 }
 
@@ -477,11 +482,261 @@ static void test_parallel(void)
     pthread_barrier_destroy(&g_par.start);
 }
 
+/* ── emit context doubles ────────────────────────────────────────
+ * kernel/trace/event.c is compiled for the host with OS01_CONC_TEST, so
+ * arch/irq.h routes the IRQ primitives to the det_sched_irq_* names below.
+ * The current CPU comes from mock/event_trace/runtime.c (a thread-local
+ * pointer answering arch_this_cpu_ptr on the production percpu layout).
+ * Every double counts its calls. */
+#define TEST_CPUS EVT_MAX_CPUS
+
+static int g_irq_enabled = 1;
+static int g_irq_saves;
+static int g_irq_restores;
+static int g_migrate_on_save;
+
+static uint64_t g_now_ns;
+static int g_clock_calls;
+
+static int g_alloc_calls;
+static int g_live_allocs;
+static int g_fail_alloc;
+
+bool det_sched_irqs_disabled(void) { return !g_irq_enabled; }
+void det_sched_irq_enable(void) { g_irq_enabled = 1; }
+void det_sched_irq_disable(void) { g_irq_enabled = 0; }
+
+/* Saving the IRQ state is the point after which the kernel cannot migrate
+ * the task any more; the migration double moves it right before that. */
+uint64_t det_sched_irq_save(void)
+{
+    uint64_t flags = (uint64_t)g_irq_enabled;
+    g_irq_saves++;
+    g_irq_enabled = 0;
+    if (g_migrate_on_save) {
+        g_migrate_on_save = 0;
+        evt_cpu_select(1);
+    }
+    return flags;
+}
+
+void det_sched_irq_restore(uint64_t flags)
+{
+    g_irq_restores++;
+    g_irq_enabled = (int)(flags & 1u);
+}
+
+uint64_t clocksource_read_ns(void)
+{
+    g_clock_calls++;
+    return g_now_ns++;
+}
+
+void *kmalloc(size_t size)
+{
+    g_alloc_calls++;
+    if (g_fail_alloc)
+        return NULL;
+    void *p = malloc(size ? size : 1);
+    if (p)
+        g_live_allocs++;
+    return p;
+}
+
+size_t kfree(void *address)
+{
+    if (address) {
+        g_live_allocs--;
+        free(address);
+    }
+    return 0;
+}
+static void ctx_reset(void)
+{
+    evt_cpu_reset();
+    evt_set_num_cpus(TEST_CPUS);
+    g_irq_enabled = 1;
+    g_irq_saves = 0;
+    g_irq_restores = 0;
+    g_migrate_on_save = 0;
+    g_now_ns = 5000;
+    g_clock_calls = 0;
+    g_alloc_calls = 0;
+    g_live_allocs = 0;
+    g_fail_alloc = 0;
+}
+
+static uint64_t total_heads(const struct event_ring *rings, uint32_t count)
+{
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < count; i++)
+        total += event_ring_head(&rings[i]);
+    return total;
+}
+
+static void trace_teardown(void)
+{
+    event_trace_reset_for_test();
+    assert(g_live_allocs == 0);
+}
+
+static void test_emit_context(void)
+{
+    const struct event_ring *rings = NULL;
+    uint32_t count = 0;
+    struct event_record out;
+
+    /* Before publication nothing is touched at all. */
+    event_trace_reset_for_test();
+    ctx_reset();
+    event_trace_emit(EVENT_IRQ, 1, 1);
+    event_trace_emit(0, 1, 1);
+    assert(evt_this_cpu_calls() == 0);
+    assert(g_irq_saves == 0 && g_irq_restores == 0);
+    assert(g_clock_calls == 0);
+    assert(event_trace_table(&rings, &count) == -EAGAIN);
+
+    assert(event_trace_init() == 0);
+    assert(event_trace_table(&rings, &count) == 0);
+    assert(rings != NULL && count == TEST_CPUS);
+    assert(total_heads(rings, count) == 0);
+
+    /* IRQs enabled on entry: record lands on the running CPU only, the
+     * IRQ state comes back enabled. */
+    evt_cpu_select(0);
+    g_irq_enabled = 1;
+    g_now_ns = 4242;
+    event_trace_emit(EVENT_SCHED_SWITCH, 11, 22);
+    assert(event_ring_head(&rings[0]) == 1);
+    assert(total_heads(rings, count) == 1);
+    assert(event_ring_read(&rings[0], 1, &out));
+    assert(out.timestamp == 4242 && out.cpu == 0 && out.event_id == EVENT_SCHED_SWITCH);
+    assert(out.arg0 == 11 && out.arg1 == 22);
+    assert(g_irq_saves == 1 && g_irq_restores == 1);
+    assert(g_irq_enabled == 1);
+    assert(g_clock_calls == 1);
+
+    /* IRQs already disabled on entry: stay disabled on exit. */
+    g_irq_enabled = 0;
+    event_trace_emit(EVENT_IRQ, 0x20, 1);
+    assert(event_ring_head(&rings[0]) == 2);
+    assert(g_irq_saves == 2 && g_irq_restores == 2);
+    assert(g_irq_enabled == 0);
+    g_irq_enabled = 1;
+
+    /* Migrated between the state check and the IRQ save: only the CPU the
+     * task runs on with IRQs disabled gets the record. */
+    evt_cpu_select(0);
+    g_migrate_on_save = 1;
+    event_trace_emit(EVENT_TLB_IPI, 7, 0);
+    assert(event_ring_head(&rings[0]) == 2);
+    assert(event_ring_head(&rings[1]) == 1);
+    assert(total_heads(rings, count) == 3);
+    assert(event_ring_read(&rings[1], 1, &out) && out.cpu == 1 && out.event_id == EVENT_TLB_IPI);
+    assert(g_irq_enabled == 1);
+
+    /* Invalid IDs: no CPU lookup, no IRQ touch, no clock, no write. */
+    uint64_t before = total_heads(rings, count);
+    uint32_t cpus = evt_this_cpu_calls();
+    int saves = g_irq_saves, clocks = g_clock_calls;
+    evt_cpu_select(0);
+    event_trace_emit(0, 1, 1);
+    event_trace_emit(EVENT_ID_MAX + 1, 1, 1);
+    event_trace_emit(0xFFFFFFFFu, 1, 1);
+    assert(total_heads(rings, count) == before);
+    assert(evt_this_cpu_calls() == cpus && g_irq_saves == saves && g_clock_calls == clocks);
+    assert(g_irq_enabled == 1);
+
+    /* No per-CPU pointer. */
+    evt_cpu_select(-1);
+    saves = g_irq_saves;
+    event_trace_emit(EVENT_IRQ, 1, 1);
+    assert(total_heads(rings, count) == before);
+    assert(evt_this_cpu_calls() == cpus + 1);
+    assert(g_irq_saves == saves + 1 && g_irq_restores == saves + 1);
+    assert(g_clock_calls == clocks);
+
+    /* CPU offline. */
+    evt_cpu_select(2);
+    evt_cpu_set(2, 2, 0);
+    saves = g_irq_saves;
+    event_trace_emit(EVENT_IRQ, 1, 1);
+    assert(total_heads(rings, count) == before);
+    assert(g_irq_saves == saves + 1 && g_irq_restores == saves + 1);
+    assert(g_clock_calls == clocks);
+    evt_cpu_set(2, 2, 1);
+
+    /* CPU id outside the table: at the boundary and far beyond. */
+    evt_cpu_select(3);
+    evt_cpu_set(3, count, 1);
+    saves = g_irq_saves;
+    event_trace_emit(EVENT_IRQ, 1, 1);
+    assert(total_heads(rings, count) == before);
+    assert(g_irq_saves == saves + 1 && g_irq_restores == saves + 1);
+    evt_cpu_set(3, 0xFFFFFFFFu, 1);
+    saves = g_irq_saves;
+    event_trace_emit(EVENT_IRQ, 1, 1);
+    assert(total_heads(rings, count) == before);
+    assert(g_irq_saves == saves + 1 && g_irq_restores == saves + 1);
+    assert(g_clock_calls == clocks);
+}
+
+static void test_init_failure(void)
+{
+    const struct event_ring *rings = NULL;
+    uint32_t count = 0;
+
+    /* Allocation failure: distinguishable from "not initialized". */
+    event_trace_reset_for_test();
+    ctx_reset();
+    g_fail_alloc = 1;
+    assert(event_trace_init() == -ENOMEM);
+    assert(g_alloc_calls == 1 && g_live_allocs == 0);
+    assert(event_trace_table(&rings, &count) == -ENOMEM);
+    assert(rings == NULL);
+    event_trace_emit(EVENT_IRQ, 1, 1);
+    assert(evt_this_cpu_calls() == 0);
+
+    /* The product of the CPU count and the ring size must fit the 1 MiB
+     * kmalloc limit; an oversized table is rejected before any allocation. */
+    const uint32_t max_cpus = (uint32_t)(1048576u / sizeof(struct event_ring));
+    assert(max_cpus >= 1);
+    g_fail_alloc = 0;
+    evt_set_num_cpus(max_cpus + 1u);
+    assert(event_trace_init() == -ENOMEM);
+    assert(g_alloc_calls == 1);
+    evt_set_num_cpus(0xFFFFFFFFu);
+    assert(event_trace_init() == -ENOMEM);
+    assert(g_alloc_calls == 1);
+    assert(event_trace_table(&rings, &count) == -ENOMEM);
+    evt_set_num_cpus(0u);
+    assert(event_trace_init() == -ENOMEM);
+    assert(g_alloc_calls == 1);
+
+    /* A later attempt can still succeed and publishes the whole table. */
+    evt_set_num_cpus(max_cpus);
+    assert(event_trace_init() == 0);
+    assert(g_alloc_calls == 2 && g_live_allocs == 1);
+    assert(event_trace_table(&rings, &count) == 0 && count == max_cpus);
+    assert(total_heads(rings, count) == 0);
+    evt_cpu_select(0);
+    event_trace_emit(EVENT_IRQ, 1, 1);
+    assert(event_ring_head(&rings[0]) == 1);
+
+    /* Initialization is idempotent: no second table. */
+    assert(event_trace_init() == 0);
+    assert(g_alloc_calls == 2 && g_live_allocs == 1);
+
+    evt_set_num_cpus(TEST_CPUS);
+}
+
 HOST_CASE(event_trace, test_layout, NULL, test_layout, NULL);
 HOST_CASE(event_trace, test_empty_and_full, NULL, test_empty_and_full, NULL);
 HOST_CASE(event_trace, test_wrap, NULL, test_wrap, NULL);
 HOST_CASE(event_trace, test_saturation, NULL, test_saturation, NULL);
 HOST_CASE(event_trace, test_overwrite_interleaving, NULL, test_overwrite_interleaving, NULL);
 HOST_CASE(event_trace, test_parallel, NULL, test_parallel, NULL);
+HOST_CASE(event_trace, test_emit_context, NULL, test_emit_context, trace_teardown);
+HOST_CASE(event_trace, test_init_failure, NULL, test_init_failure, trace_teardown);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

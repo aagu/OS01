@@ -44,6 +44,7 @@
 #include <arch/x86_64/intr_decode.h>
 #include <arch/x86_64/intr_dispatch.h>
 #include <sync/lockdep.h>
+#include <trace/event.h>
 
 #include <arch/x86_64/intr_vectors.h>
 
@@ -171,16 +172,21 @@ void arch_intr_handle_irq(const struct intr_event *event, pt_regs_t *regs)
     if ((vector >= X86_VECTOR_DEVICE_FIRST && vector <= X86_VECTOR_DEVICE_LAST) ||
         vector == X86_VECTOR_FIXED_MSIX ||
         (vector >= X86_VECTOR_DEVICE_EXT_FIRST && vector <= X86_VECTOR_DEVICE_EXT_LAST)) {
+        /* Traced: every validated device, timer and registered-IPI
+         * dispatch; spurious and bad vectors are not recorded. */
+        event_trace_emit(EVENT_IRQ, vector, 1);
         x86_handle_device_irq(regs, vector);
         lockdep_irq_exit();
         return;
     }
     switch (vector) {
     case X86_VECTOR_LAPIC_TIMER:
+        event_trace_emit(EVENT_IRQ, vector, 1);
         x86_handle_lapic_timer_irq(regs, vector);
         break;
     case X86_VECTOR_TLB:
     case X86_VECTOR_RESCHED:
+        event_trace_emit(EVENT_IRQ, vector, 1);
         x86_handle_registered_irq(regs, vector);
         break;
     case X86_VECTOR_SPURIOUS:

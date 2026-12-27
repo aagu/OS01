@@ -79,7 +79,7 @@ $(LIBC_BUILD_DIR)/lib/libk.a: $(wildcard libc/stdio/*.c libc/string/*.c libc/cty
 	@$(call os01_submake,libc,all ARCH=aarch64 $(OS01_SUBMAKE_ARGS))
 
 # ── aarch64 kernel artifact ─────────────────────────────────
-AARCH64_KERNEL_ARTIFACT := $(if $(filter 1,$(KERNEL_LOCKDEP)),$(BUILD_DIR)/artifacts/kernel/$(KERNEL_VARIANT)/kernel.elf,$(BUILD_DIR)/artifacts/kernel.elf)
+AARCH64_KERNEL_ARTIFACT := $(if $(filter 1,$(KERNEL_LOCKDEP) $(KERNEL_EVENT_TRACE)),$(BUILD_DIR)/artifacts/kernel/$(KERNEL_VARIANT)/kernel.elf,$(BUILD_DIR)/artifacts/kernel.elf)
 $(AARCH64_KERNEL_ARTIFACT): $(LIBC_BUILD_DIR)/lib/libk.a FORCE
 	@mkdir -p $(dir $@)
 	@$(call os01_submake,kernel,all ARCH=aarch64 \
