@@ -1,4 +1,11 @@
 #include <fs/file.h>
+#include <driver/wm_control.h>
+
+__attribute__((weak)) bool wm_ctl_is_file(const struct file *f)
+{
+    (void)f;
+    return false;
+}
 #include <fs/flock.h>
 #ifdef OS01_HOST_TEST
 __attribute__((weak)) void flock_release_file(files_t *owner, file_t *f)
@@ -1153,7 +1160,8 @@ int64_t fd_read(file_t *f, void *buf, uint64_t size)
 
     /* Local endpoints own the zero-length/NULL contract: a valid socket
      * returns 0 for size == 0 even with a NULL buffer. */
-    if (f->type == FD_UNIX_SOCKET && f->f_ops && f->f_ops->read)
+    if ((f->type == FD_UNIX_SOCKET || wm_ctl_is_file(f)) &&
+        f->f_ops && f->f_ops->read)
         return f->f_ops->read(f, buf, size);
 
     if (!buf || size == 0) return -1;
@@ -1515,7 +1523,8 @@ int64_t fd_write(file_t *f, const void *buf, uint64_t size)
     if (!f) return -1;
 
     /* Same local-endpoint contract as fd_read. */
-    if (f->type == FD_UNIX_SOCKET && f->f_ops && f->f_ops->write)
+    if ((f->type == FD_UNIX_SOCKET || wm_ctl_is_file(f)) &&
+        f->f_ops && f->f_ops->write)
         return f->f_ops->write(f, buf, size);
 
     if (!buf || size == 0) return -1;

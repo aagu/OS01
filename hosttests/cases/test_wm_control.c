@@ -162,46 +162,36 @@ size_t kfree(void *ptr)
     return 0;
 }
 
-int user_access_ok_read(const void *ptr, size_t len)
+bool syscall_check_user_range(uint64_t addr, uint64_t len, bool writable)
 {
-    return ptr != NULL && len <= 0x100000;
+    (void)writable;
+    return addr != 0 && len <= 0x100000;
 }
 
-int user_access_ok_write(const void *ptr, size_t len)
+int uaccess_prefault(uint64_t addr, size_t len, bool writable)
 {
-    return ptr != NULL && len <= 0x100000;
-}
-
-int prefault_user_read(const void *ptr, size_t len)
-{
-    (void)ptr;
+    (void)addr;
     (void)len;
+    (void)writable;
     return 0;
 }
 
-int prefault_user_write(void *ptr, size_t len)
-{
-    (void)ptr;
-    (void)len;
-    return 0;
-}
-
-int copy_from_user_ft(void *dst, const void *src, size_t n)
+ssize_t copy_from_user_ft(void *dst, const void *src, size_t n)
 {
     if (g_copy_from_fail || !src)
         return -EFAULT;
     memcpy(dst, src, n);
-    return 0;
+    return (ssize_t)n;
 }
 
-int copy_to_user_ft(void *dst, const void *src, size_t n)
+ssize_t copy_to_user_ft(void *dst, const void *src, size_t n)
 {
     if (g_copy_to_hook)
         g_copy_to_hook(dst, src, n);
     if (g_copy_to_fail || !dst)
         return -EFAULT;
     memcpy(dst, src, n);
-    return 0;
+    return (ssize_t)n;
 }
 
 /* ---------- Test cases ---------- */

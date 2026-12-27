@@ -48,6 +48,7 @@
 
 #ifdef OS01_HOST_TEST
 #pragma weak wm_ctl_init
+#pragma weak wm_ctl_publish
 #pragma weak wm_ctl_take
 #pragma weak wm_ctl_reply
 #pragma weak wm_ctl_poll
@@ -138,6 +139,8 @@ void gfx_init(void)
     for (int i = 0; i < GFX_MAX_VIEWS; i++) g_gfx_table.slots[i] = NULL;
     if (wm_ctl_init)
         wm_ctl_init();
+    if (wm_ctl_publish)
+        (void)wm_ctl_publish();
 }
 
 // ── gfx_open: allocate the per-file view struct ─────────────

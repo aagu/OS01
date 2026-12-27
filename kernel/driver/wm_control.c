@@ -21,8 +21,14 @@
 #include <string.h>
 #include <arch/spinlock.h>
 #include <sync/wait.h>
+#include <time/clockevent.h>
 #include <time/clocksource.h>
 #include <time/timer.h>
+
+#ifndef container_of
+#define container_of(ptr, type, member) \
+    ((type *)((char *)(ptr) - __builtin_offsetof(type, member)))
+#endif
 
 #define WM_CTL_SLOTS         8u
 #define WM_CTL_TIMEOUT_NS    5000000000ULL /* 5 s */
@@ -479,9 +485,9 @@ int wm_ctl_take(const void *view, void *user)
         return -EINVAL;
     wm_ctl_ensure_init();
 
-    if (!user_access_ok_write(user, sizeof(wm_ctl_msg_t)))
+    if (!syscall_check_user_range((uint64_t)(uintptr_t)user, sizeof(wm_ctl_msg_t), true))
         return -EFAULT;
-    if (prefault_user_write(user, sizeof(wm_ctl_msg_t)) != 0)
+    if (uaccess_prefault((uint64_t)(uintptr_t)user, sizeof(wm_ctl_msg_t), true) != 0)
         return -EFAULT;
 
     wm_ctl_msg_t *stage = kmalloc(sizeof(*stage));
@@ -520,7 +526,7 @@ int wm_ctl_take(const void *view, void *user)
     memcpy(stage, &slot->msg, sizeof(*stage));
     spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
 
-    int copy_rc = copy_to_user_ft(user, stage, sizeof(*stage));
+    ssize_t copy_rc = copy_to_user_ft(user, stage, sizeof(*stage));
     kfree(stage);
 
     flags = spin_lock_irqsave(&g_wm_ctl.lock);
@@ -533,7 +539,7 @@ int wm_ctl_take(const void *view, void *user)
         spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
         return -ESTALE;
     }
-    if (copy_rc != 0) {
+    if (copy_rc != (ssize_t)sizeof(*stage)) {
         for (uint32_t i = 0; i < WM_CTL_SLOTS; i++) {
             wm_ctl_slot_t *s = &g_wm_ctl.slots[i];
             if (s->state == WM_CTL_SLOT_TAKEN &&
@@ -556,9 +562,9 @@ int wm_ctl_reply(const void *view, const void *user)
         return -EINVAL;
     wm_ctl_ensure_init();
 
-    if (!user_access_ok_read(user, sizeof(wm_ctl_msg_t)))
+    if (!syscall_check_user_range((uint64_t)(uintptr_t)user, sizeof(wm_ctl_msg_t), false))
         return -EFAULT;
-    if (prefault_user_read(user, sizeof(wm_ctl_msg_t)) != 0)
+    if (uaccess_prefault((uint64_t)(uintptr_t)user, sizeof(wm_ctl_msg_t), false) != 0)
         return -EFAULT;
 
     uint64_t flags = spin_lock_irqsave(&g_wm_ctl.lock);
@@ -572,8 +578,8 @@ int wm_ctl_reply(const void *view, const void *user)
     if (!rep)
         return -ENOMEM;
 
-    int copy_rc = copy_from_user_ft(rep, user, sizeof(*rep));
-    if (copy_rc != 0) {
+    ssize_t copy_rc = copy_from_user_ft(rep, user, sizeof(*rep));
+    if (copy_rc != (ssize_t)sizeof(*rep)) {
         kfree(rep);
         return -EFAULT;
     }
@@ -655,3 +661,332 @@ uint32_t wm_ctl_poll(const void *view, uint32_t requested, struct poll_table *pt
     spin_unlock_irqrestore(&g_wm_ctl.lock, flags);
     return revoked ? POLLHUP : 0;
 }
+
+#ifndef OS01_HOST_TEST
+#include <log/log.h>
+#include <fs/devfs.h>
+#include <fs/file.h>
+#include <sync/mutex.h>
+
+#ifndef O_ACCMODE
+#define O_ACCMODE 3
+#endif
+#ifndef O_RDONLY
+#define O_RDONLY 0
+#endif
+#ifndef O_WRONLY
+#define O_WRONLY 1
+#endif
+#ifndef O_RDWR
+#define O_RDWR 2
+#endif
+
+typedef enum {
+    WM_CTL_NODE_RESIZE    = 0,
+    WM_CTL_NODE_CLIPBOARD = 1,
+} wm_ctl_node_kind_t;
+
+typedef struct wm_ctl_file {
+    wm_ctl_node_kind_t kind;
+    uint64_t           epoch;
+    bool               snapshot_valid;
+    uint32_t           snapshot_len;
+    uint32_t           cursor;
+    uint8_t            snapshot[WM_CTL_CLIP_MAX];
+} wm_ctl_file_t;
+
+static int wm_ctl_copy_from_user_checked(void *dst, const void *src, size_t len)
+{
+    if (!syscall_check_user_range((uint64_t)(uintptr_t)src, len, false))
+        return -EFAULT;
+    if (uaccess_prefault((uint64_t)(uintptr_t)src, len, false) != 0)
+        return -EFAULT;
+    return copy_from_user_ft(dst, src, len) == (ssize_t)len ? 0 : -EFAULT;
+}
+
+static int wm_ctl_copy_to_user_checked(void *dst, const void *src, size_t len)
+{
+    if (!syscall_check_user_range((uint64_t)(uintptr_t)dst, len, true))
+        return -EFAULT;
+    if (uaccess_prefault((uint64_t)(uintptr_t)dst, len, true) != 0)
+        return -EFAULT;
+    return copy_to_user_ft(dst, src, len) == (ssize_t)len ? 0 : -EFAULT;
+}
+
+static int64_t wm_ctl_file_read(file_t *f, void *buf, uint64_t size)
+{
+    if (!f || !f->dev_private)
+        return -EINVAL;
+    int acc = f->flags & O_ACCMODE;
+    if (acc == O_WRONLY)
+        return -EBADF;
+
+    wm_ctl_file_t *cf = (wm_ctl_file_t *)f->dev_private;
+    if (cf->epoch == 0 || cf->epoch != wm_ctl_epoch())
+        return -ENODEV;
+    if (size == 0)
+        return 0;
+    if (!buf)
+        return -EFAULT;
+
+    bool nonblock = (f->flags & O_NONBLOCK) != 0;
+    if (nonblock) {
+        if (!mutex_trylock(&f->pos_lock))
+            return -EAGAIN;
+    } else {
+        mutex_lock(&f->pos_lock);
+    }
+
+    if (cf->epoch != wm_ctl_epoch()) {
+        mutex_unlock(&f->pos_lock);
+        return -ENODEV;
+    }
+
+    if (!cf->snapshot_valid) {
+        if (nonblock) {
+            mutex_unlock(&f->pos_lock);
+            return -EAGAIN;
+        }
+        wm_ctl_msg_t *msg = kmalloc(sizeof(*msg));
+        if (!msg) {
+            mutex_unlock(&f->pos_lock);
+            return -ENOMEM;
+        }
+        memset(msg, 0, sizeof(*msg));
+        msg->epoch = cf->epoch;
+        msg->op = (cf->kind == WM_CTL_NODE_RESIZE) ? WM_CTL_GET_SIZE : WM_CTL_GET_CLIP;
+        int rc = wm_ctl_submit(msg);
+        if (rc < 0) {
+            kfree(msg);
+            mutex_unlock(&f->pos_lock);
+            return rc;
+        }
+        if (msg->status != 0) {
+            rc = msg->status;
+            kfree(msg);
+            mutex_unlock(&f->pos_lock);
+            return rc;
+        }
+        uint32_t max_len = (cf->kind == WM_CTL_NODE_RESIZE) ? WM_CTL_SIZE_MAX : WM_CTL_CLIP_MAX;
+        if (msg->len > max_len) {
+            kfree(msg);
+            mutex_unlock(&f->pos_lock);
+            return -EIO;
+        }
+        if (msg->len > 0)
+            memcpy(cf->snapshot, msg->data, msg->len);
+        cf->snapshot_len = msg->len;
+        cf->cursor = 0;
+        cf->snapshot_valid = true;
+        kfree(msg);
+    }
+
+    uint32_t avail = (cf->cursor <= cf->snapshot_len) ? (cf->snapshot_len - cf->cursor) : 0;
+    size_t to_copy = (size < avail) ? (size_t)size : (size_t)avail;
+    if (to_copy == 0) {
+        mutex_unlock(&f->pos_lock);
+        return 0;
+    }
+
+    if (wm_ctl_copy_to_user_checked(buf, cf->snapshot + cf->cursor, to_copy) != 0) {
+        mutex_unlock(&f->pos_lock);
+        return -EFAULT;
+    }
+
+    cf->cursor += (uint32_t)to_copy;
+    mutex_unlock(&f->pos_lock);
+    return (int64_t)to_copy;
+}
+
+static int64_t wm_ctl_file_write(file_t *f, const void *buf, uint64_t size)
+{
+    if (!f || !f->dev_private)
+        return -EINVAL;
+    int acc = f->flags & O_ACCMODE;
+    if (acc == O_RDONLY)
+        return -EBADF;
+
+    wm_ctl_file_t *cf = (wm_ctl_file_t *)f->dev_private;
+    if (cf->epoch == 0 || cf->epoch != wm_ctl_epoch())
+        return -ENODEV;
+    if (size == 0)
+        return 0;
+    if (!buf)
+        return -EFAULT;
+
+    uint32_t max_len = (cf->kind == WM_CTL_NODE_RESIZE) ? WM_CTL_SIZE_MAX : WM_CTL_CLIP_MAX;
+    if (size > max_len)
+        return -E2BIG;
+    if ((f->flags & O_NONBLOCK) != 0)
+        return -EAGAIN;
+
+    wm_ctl_msg_t *msg = kmalloc(sizeof(*msg));
+    if (!msg)
+        return -ENOMEM;
+    memset(msg, 0, sizeof(*msg));
+    msg->epoch = cf->epoch;
+    msg->op = (cf->kind == WM_CTL_NODE_RESIZE) ? WM_CTL_SET_SIZE : WM_CTL_SET_CLIP;
+    msg->len = (uint32_t)size;
+    if (wm_ctl_copy_from_user_checked(msg->data, buf, (size_t)size) != 0) {
+        kfree(msg);
+        return -EFAULT;
+    }
+
+    int rc = wm_ctl_submit(msg);
+    if (rc < 0) {
+        kfree(msg);
+        return rc;
+    }
+    rc = msg->status;
+    kfree(msg);
+    return (rc < 0) ? rc : (int64_t)size;
+}
+
+static int64_t wm_ctl_file_ioctl(file_t *f, int cmd, void *arg)
+{
+    (void)arg;
+    if (!f || !f->dev_private)
+        return -EINVAL;
+    wm_ctl_file_t *cf = (wm_ctl_file_t *)f->dev_private;
+    if ((uint32_t)cmd != WM_CTL_CLEAR || cf->kind != WM_CTL_NODE_CLIPBOARD)
+        return -ENOTTY;
+    if ((f->flags & O_ACCMODE) == O_RDONLY)
+        return -EBADF;
+    if (cf->epoch == 0 || cf->epoch != wm_ctl_epoch())
+        return -ENODEV;
+    if ((f->flags & O_NONBLOCK) != 0)
+        return -EAGAIN;
+
+    wm_ctl_msg_t *msg = kmalloc(sizeof(*msg));
+    if (!msg)
+        return -ENOMEM;
+    memset(msg, 0, sizeof(*msg));
+    msg->epoch = cf->epoch;
+    msg->op = WM_CTL_CLEAR_CLIP;
+    int rc = wm_ctl_submit(msg);
+    if (rc < 0) {
+        kfree(msg);
+        return rc;
+    }
+    rc = msg->status;
+    kfree(msg);
+    return rc;
+}
+
+static uint32_t wm_ctl_file_poll(file_t *f, uint32_t requested, poll_table_t *pt)
+{
+    (void)requested;
+    (void)pt;
+    if (!f || !f->dev_private)
+        return POLLNVAL;
+    wm_ctl_file_t *cf = (wm_ctl_file_t *)f->dev_private;
+    if (cf->epoch == 0 || cf->epoch != wm_ctl_epoch())
+        return POLLHUP;
+    int acc = f->flags & O_ACCMODE;
+    uint32_t mask = 0;
+    if (acc == O_RDONLY || acc == O_RDWR)
+        mask |= POLLIN | POLLRDNORM;
+    if (acc == O_WRONLY || acc == O_RDWR)
+        mask |= POLLOUT | POLLWRNORM;
+    return mask;
+}
+
+static const file_ops_t wm_ctl_file_ops = {
+    .read  = wm_ctl_file_read,
+    .write = wm_ctl_file_write,
+    .ioctl = wm_ctl_file_ioctl,
+    .poll  = wm_ctl_file_poll,
+};
+
+static bool g_wm_ctl_published = false;
+
+bool wm_ctl_is_file(const struct file *f)
+{
+    return f && f->f_ops == &wm_ctl_file_ops;
+}
+
+static int wm_ctl_open_common(wm_ctl_node_kind_t kind, int flags, file_t **out_file)
+{
+    if (!out_file)
+        return -EINVAL;
+    int acc = flags & O_ACCMODE;
+    if (acc != O_RDONLY && acc != O_WRONLY && acc != O_RDWR)
+        return -EINVAL;
+    if (flags & O_APPEND)
+        return -EINVAL;
+    if (!g_wm_ctl_published)
+        return -ENODEV;
+
+    uint64_t ep = wm_ctl_epoch();
+    if (ep == 0)
+        return -ENODEV;
+
+    file_t *f = file_alloc();
+    if (!f)
+        return -ENOMEM;
+    wm_ctl_file_t *cf = kmalloc(sizeof(*cf));
+    if (!cf) {
+        file_free(f);
+        return -ENOMEM;
+    }
+    memset(cf, 0, sizeof(*cf));
+    cf->kind = kind;
+    cf->epoch = ep;
+
+    f->type = FD_DEV;
+    f->f_ops = &wm_ctl_file_ops;
+    f->dev_private = cf;
+    f->flags = flags;
+    *out_file = f;
+    return 0;
+}
+
+static int wm_ctl_open_resize(const char *path, int flags, file_t **out_file)
+{
+    (void)path;
+    return wm_ctl_open_common(WM_CTL_NODE_RESIZE, flags, out_file);
+}
+
+static int wm_ctl_open_clipboard(const char *path, int flags, file_t **out_file)
+{
+    (void)path;
+    return wm_ctl_open_common(WM_CTL_NODE_CLIPBOARD, flags, out_file);
+}
+
+static void wm_ctl_release_file(file_t *f)
+{
+    if (!f || !f->dev_private)
+        return;
+    kfree(f->dev_private);
+    f->dev_private = NULL;
+}
+
+static const struct devfs_ops wm_ctl_resize_ops = {
+    .open_flags   = wm_ctl_open_resize,
+    .release_file = wm_ctl_release_file,
+};
+
+static const struct devfs_ops wm_ctl_clipboard_ops = {
+    .open_flags   = wm_ctl_open_clipboard,
+    .release_file = wm_ctl_release_file,
+};
+
+int wm_ctl_publish(void)
+{
+    if (g_wm_ctl_published)
+        return 0;
+    int rc = devfs_register_path("wm/resize", NULL, &wm_ctl_resize_ops);
+    if (rc < 0) {
+        log_err("wm_ctl: failed to register /dev/wm/resize (%d)\n", rc);
+        return rc;
+    }
+    rc = devfs_register_path("wm/clipboard", NULL, &wm_ctl_clipboard_ops);
+    if (rc < 0) {
+        log_err("wm_ctl: failed to register /dev/wm/clipboard (%d)\n", rc);
+        devfs_unregister_path("wm/resize");
+        return rc;
+    }
+    g_wm_ctl_published = true;
+    return 0;
+}
+#endif /* !OS01_HOST_TEST */

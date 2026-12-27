@@ -12,6 +12,7 @@
 #include <fs/unix_socket.h>
 #include <fs/devfs.h>
 #include <fs/file.h>
+#include <driver/wm_control.h>
 #include <fs/flock.h>
 #include <fs/poll.h>
 #include <fs/select.h>
@@ -466,6 +467,8 @@ static __attribute__((noinline)) int64_t sys_open_at(int dirfd, const char *path
         ret = newfd;
         goto out_open;
     }
+    if (wm_ctl_is_file(f) && (flags & O_CLOEXEC))
+        fd_set_flags(current->files, newfd, FD_CLOEXEC);
     f = NULL;
     ret = newfd;
 out_open:
@@ -648,6 +651,19 @@ int64_t sys_fs_dispatch(syscall_ctx_t *ctx)
             kfree(kiov);
             syscall_result = -EBADF;
             break;
+        }
+        if (is_write && wm_ctl_is_file(f)) {
+            int nonempty = 0;
+            for (int i = 0; i < iovcnt; i++) {
+                if (kiov[i].iov_len > 0)
+                    nonempty++;
+            }
+            if (nonempty > 1) {
+                file_put(f);
+                kfree(kiov);
+                syscall_result = -EINVAL;
+                break;
+            }
         }
         int64_t total = 0;
         for (int i = 0; i < iovcnt; i++) {
@@ -932,12 +948,16 @@ rwv_done:
             break;
         }
 
-        file_t *f = current->files->fd[fd];
-        if (!f->node) { syscall_result = -ESPIPE; break; }
+        file_t *f = files_get_file(current->files, fd);
+        if (!f) { syscall_result = -EBADF; break; }
+        if (wm_ctl_is_file(f) || !f->node) {
+            file_put(f);
+            syscall_result = -ESPIPE;
+            break;
+        }
 
         bool lock_pos = (f->type == FD_VFS);
         if (lock_pos) {
-            file_get(f);
             mutex_lock(&f->pos_lock);
         }
 
@@ -957,18 +977,16 @@ rwv_done:
             break;
         }
         if (new_offset < 0) {
-            if (lock_pos) {
+            if (lock_pos)
                 mutex_unlock(&f->pos_lock);
-                file_put(f);
-            }
+            file_put(f);
             syscall_result = -EINVAL;
             break;
         }
         f->offset = (uint64_t)new_offset;
-        if (lock_pos) {
+        if (lock_pos)
             mutex_unlock(&f->pos_lock);
-            file_put(f);
-        }
+        file_put(f);
         syscall_result = new_offset;
         break;
     }
@@ -1013,6 +1031,10 @@ rwv_done:
             syscall_result = (int64_t)f->flags;
             break;
         case F_SETFL: {
+            if (wm_ctl_is_file(f) && (arg & O_APPEND)) {
+                syscall_result = -EINVAL;
+                break;
+            }
             int modifiable = O_APPEND | O_NONBLOCK;
             f->flags = (f->flags & ~modifiable) | (int)(arg & modifiable);
 #if OS01_HAS_NET

@@ -71,6 +71,8 @@ struct devfs_ops {
                           struct poll_table *pt);
     // ── Optional node lifecycle teardown hook (appended last) ──
     void (*release_node)(void *private_data);
+    // ── Optional flags-aware open hook (appended last) ─────────
+    int (*open_flags)(const char *path, int flags, struct file **out_file);
 };
 
 // Register a character device that will appear under /dev/.

@@ -1,9 +1,11 @@
 #ifndef _DRIVER_WM_CONTROL_H
 #define _DRIVER_WM_CONTROL_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <uapi/wm_control.h>
 
+struct file;
 struct poll_table;
 
 /* Kernel-private WM control transaction queue.
@@ -14,6 +16,8 @@ struct poll_table;
  * display_state_lock -> wm_ctl lock). */
 
 void     wm_ctl_init(void);
+int      wm_ctl_publish(void);
+bool     wm_ctl_is_file(const struct file *f);
 int      wm_ctl_bind(const void *view);
 int      wm_ctl_unbind(const void *view);
 void     wm_ctl_revoke(const void *view);

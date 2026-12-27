@@ -823,8 +823,10 @@ int devfs_open_node(vfs_node_t *node, const char *path, int flags, file_t **out)
 #ifndef OS01_HOST_TEST
         dev->ops && (uint64_t)dev->ops >= ARCH_PAGE_OFFSET &&
 #endif
-        dev->ops && dev->ops->open) {
-        int rc = dev->ops->open(path, out);
+        dev->ops && (dev->ops->open_flags || dev->ops->open)) {
+        int rc = dev->ops->open_flags
+                     ? dev->ops->open_flags(path, flags, out)
+                     : dev->ops->open(path, out);
         if (rc == 0 && *out) {
             if ((*out)->type == FD_NONE) (*out)->type = FD_DEV;
             if (!(*out)->node) (*out)->node = vfs_node_get(node);

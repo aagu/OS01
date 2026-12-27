@@ -47,12 +47,10 @@ void *kmalloc(size_t size);
 size_t kfree(void *ptr);
 
 /* Fault-safe user copy surface (implemented by test TU). */
-int copy_from_user_ft(void *dst, const void *src, size_t n);
-int copy_to_user_ft(void *dst, const void *src, size_t n);
-int user_access_ok_read(const void *ptr, size_t len);
-int user_access_ok_write(const void *ptr, size_t len);
-int prefault_user_read(const void *ptr, size_t len);
-int prefault_user_write(void *ptr, size_t len);
+ssize_t copy_from_user_ft(void *dst, const void *src, size_t n);
+ssize_t copy_to_user_ft(void *dst, const void *src, size_t n);
+bool syscall_check_user_range(uint64_t addr, uint64_t len, bool writable);
+int uaccess_prefault(uint64_t addr, size_t len, bool writable);
 
 #ifndef OS01_TICK_HZ
 #define OS01_TICK_HZ 100ULL
