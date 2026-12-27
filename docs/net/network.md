@@ -6,7 +6,7 @@
 
 ## lwIP 网络栈 + E1000 驱动（已完成，合并于 7416f40）
 
-**状态:** 已合并到主线。具备 lwIP 2.2.1、E1000/virtio-net、DHCP/DNS、TCP/UDP socket、IPv4 非阻塞 TCP connect + `SO_ERROR`、poll/select 网络就绪通知、HTTP wget、匿名与命名 `AF_UNIX` 流式 socket + `SCM_RIGHTS`/`memfd_create`，以及 x86_64 上经 BusyBox 内建 TLS 的 HTTPS wget 端到端验收；os01-packages 的 curl 配方已启用 mbedTLS HTTPS 后端并合入 `ca-certificates`，compat 镜像已纳入 `/bin/curl` 与默认 CA bundle（受控 HTTPS E2E 待补）。
+**状态:** 已合并到主线。具备 lwIP 2.2.1、E1000/virtio-net、DHCP/DNS、TCP/UDP socket、IPv4 非阻塞 TCP connect + `SO_ERROR`、poll/select 网络就绪通知、HTTP wget、匿名与命名 `AF_UNIX` 流式 socket + `SCM_RIGHTS`/`memfd_create`，以及 x86_64 上经 BusyBox 内建 TLS 的 HTTPS wget 端到端验收；os01-packages 的 curl 配方已启用 mbedTLS HTTPS 后端并合入 `ca-certificates`，兼容/常规镜像已纳入 `/bin/curl` 与默认 CA bundle，双架构受控 HTTPS/TLS QEMU 验收已闭环（CURL-5/CURL-6，2026-12-27）。
 
 | 任务 | 工作量 | 借鉴 |
 |------|--------|------|
@@ -14,7 +14,7 @@
 | E1000/virtio-net 驱动 | ✅ | PCI、MSI-X、IRQ RX 缓冲 |
 | socket syscall 层 | ✅ | TCP/UDP、DNS、shutdown、非阻塞 connect/`SO_ERROR`、部分读缓存 |
 | poll/select 网络集成 | ✅ | `FD_SOCKET` readiness 回调 |
-| HTTPS/TLS | ✅（x86_64 BusyBox；curl 受控 E2E 待补） | BusyBox 内建 TLS；`wget_https` 从 host TLS fixture（TLS 1.2 + AES128-GCM）下载已知 payload；os01-packages 已启用 curl mbedTLS HTTPS 后端，主仓 compat 镜像含 `/bin/curl` 与默认 CA bundle |
+| HTTPS/TLS | ✅（x86_64 BusyBox；curl 双架构） | BusyBox 内建 TLS；`wget_https` 从 host TLS fixture（TLS 1.2 + AES128-GCM）下载已知 payload；curl 8.24.0 + mbedTLS 3.6.2 在双架构 QEMU 验证默认 CA/`--cacert` 成功及未知 CA/主机名不匹配/过期证书失败（CURL-5/6） |
 | `AF_UNIX` 流式 socket | ✅（流式） | 匿名 `socketpair` + 命名 `AF_UNIX` + `SCM_RIGHTS`/`memfd_create`；抽象地址与 `SOCK_DGRAM` 待后续 |
 
 **收益:** 网络栈是从"玩具 OS"到"可用 OS"的最大一步。
@@ -124,6 +124,6 @@ aarch64 自动化 SSH 登录验收；两块真机的网卡驱动与 IRQ / DMA �
 ```
 P5: socket ✅ → AF_UNIX 流式 socketpair ✅（2026-12-13）+ 命名 AF_UNIX ✅ + SCM_RIGHTS/memfd_create ✅（余抽象地址、SOCK_DGRAM）
     CURL-1 ✅ IPv4 非阻塞 TCP connect + SO_ERROR（2026-12-23）→ CURL-2 ✅ 双架构同步 IPv4 DNS 验收（2026-12-25）→ CURL-3 ✅ 配方与双架构 HTTP/1.1 验收（2026-12-25）→ CURL-4 ✅ 目标依赖锁定与缓存键
-    CURL-5 / CURL-6：os01-packages mbedTLS HTTPS 后端 + ca-certificates 与 compat 镜像 `/bin/curl`/CA bundle 已落地；受控 HTTPS/CA E2E 与夜间 suite 接线待做
+    CURL-5 ✅ / CURL-6 ✅：os01-packages mbedTLS HTTPS 后端 + ca-certificates 与镜像 `/bin/curl`/CA bundle；双架构 QEMU 受控 HTTPS/CA 与最小 mbedTLS 探针验收（`test-curl-tls`，2026-12-27）
     BusyBox 内建 TLS ✅ → HTTPS wget E2E ✅（x86_64，2026-12-13；aarch64 HTTPS 用例待接入）
 ```

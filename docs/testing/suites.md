@@ -30,6 +30,7 @@
 | --- | --- |
 | `test-syscall-repeat` | 使用 `x86_64_systest_repeat.py`（与 `run_test.py` 不同）和普通镜像 variant |
 | `test-curl-dns` | 使用 `qemutests/curl_dns_e2e.py` 与独立隔离以太网夹具，双架构 testd 镜像 |
+| `test-curl-tls` | 使用 `qemutests/curl_tls_e2e.py` 与宿主 TLS 1.2/HTTP 夹具，双架构常规 base 镜像 |
 | `test-user-canary` | `test-static` 的子集但可单独调用；前置条件（`USER_ARTIFACTS`、busybox、rootfs 清单）不同 |
 | `test-pmm-boot-reservation` | `test-host` 的子步骤；可单独调用以便 PMM-only 调试 |
 
@@ -236,6 +237,30 @@ DHCP/ARP/DNS 夹具，在单 CPU、512 MiB 下通过 QEMU socket 帧验证 libc
 崩溃或超时会在停机前保存 `forensics.json`。该目标拒绝其他 profile 及冲突的
 测试变体；`make test-qemu SUITE=curl-dns-x86_64` / `SUITE=curl-dns-aarch64`
 会提示改用独立入口。对应夜间 suite 为 `curl-dns-x86_64` 与 `curl-dns-aarch64`。
+
+### `test-curl-tls`：CURL-5/CURL-6 双架构 TLS/HTTPS 验收
+
+```bash
+make PROFILE=x86_64-clang test-curl-tls
+make PROFILE=aarch64-clang test-curl-tls
+```
+
+独立入口构建常规 `IMAGE_SET=base` 镜像（含 v2 包集合的 `/bin/curl` 与默认
+`/etc/ssl/certs/ca-certificates.crt`），把 CURL-5 最小 mbedTLS 探针
+（`test_curl_tls.elf`，链接目标 `libmbedtls.a`）和两套测试 CA 注入私有 scratch
+镜像，通过 QEMU 用户网络连接宿主的 TLS 1.2/HTTP 夹具，并在串口 shell 中依次验证：
+
+1. `curl --version` 显示 `mbedTLS` 后端、`http https` 协议与 `SSL` 特性；
+2. HTTP payload / 重定向 / 拒绝连接回归；
+3. 默认 CA bundle 与 `--cacert` 两种信任根加载方式成功握手；
+4. 未知 CA、主机名不匹配、过期证书均以 curl rc=60 失败且宿主未收到 HTTP 请求；
+5. 探针读取 PEM CA 文件并完成 TLS 1.2 证书/主机名校验，输出有效 RTC 与
+   `psa=0`；未知 CA（`0x08`）和主机名不匹配（`0x04`）的 verify flags 必须命中。
+
+证据在 `build/<profile>/logs/tests/curl-tls-<arch>/<run-id>/`：`result.json`
+（schema v2）、`curl-tls.json`（逐步骤 rc/输出、宿主逐端点请求与镜像摘要）、
+`serial.log`。对应夜间 suite 为 `curl-tls-x86_64` 与 `curl-tls-aarch64`；
+验收记录见 [`../superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md`](../superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md)。
 
 ### `test-qemu-usb-boot`：USB boot 门禁（单组入口）
 

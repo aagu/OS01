@@ -10758,6 +10758,44 @@
       }
     },
     {
+      "id": "net.tls.curl_https",
+      "owner": "qemu_e2e",
+      "component": "net",
+      "behavior": "tls",
+      "trigger": "make PROFILE=x86_64-clang test-curl-tls or make PROFILE=aarch64-clang test-curl-tls",
+      "assertions": [
+        "curl --version on both architectures reports libcurl 8.24.0 with HTTPS and SSL plus the mbedTLS backend",
+        "HTTP payload, redirect, and refused-connection regression cases behave as expected on the regular base image",
+        "Default CA bundle and --cacert trust roots load correctly for HTTPS requests over mbedTLS",
+        "Controlled HTTPS cases accept a trusted certificate and reject unknown CA, expired certificate, and hostname mismatch with curl rc=60 and no HTTP request",
+        "The CURL-5 minimal mbedTLS probe links the target archive, reads a PEM CA file, reports a valid RTC and PSA init, and fails unknown CA/hostname mismatch with the expected verify flags"
+      ],
+      "failure_modes": [
+        "Guest shell transcript is missing a step marker, a step times out, or the serial log shows a kernel panic",
+        "Any host-side trusted server receives no request or any negative-case server receives an HTTP request",
+        "Probe RTC drifts outside the host time window, PSA init fails, or mbedTLS verify flags differ from NOT_TRUSTED/CN_MISMATCH"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "user/test_curl_tls/test_curl_tls.c",
+        "selector": "test_curl_tls",
+        "evidence": "PASS/FAIL probe lines with rc, flags, RTC, PSA, CA and cipher fields plus curl rc/output and host request records"
+      },
+      "supporting": [
+        {
+          "layer": "harness",
+          "source": "qemutests/test_curl_tls.py",
+          "selector": "test_curl_tls",
+          "evidence": "EXIT_0",
+          "distinct_risk": "TLS fixture PKI generation, ext2 image injection, or transcript/evidence validation can misjudge certificate and request outcomes"
+        }
+      ],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary dual-architecture QEMU E2E acceptance for CURL-5 mbedTLS TLS client configuration and CURL-6 curl HTTPS/CA behavior"
+      }
+    },
+    {
       "id": "net.probe.udp_retry",
       "owner": "host",
       "component": "net",
@@ -14703,6 +14741,33 @@
       "overlap_decision": {
         "action": "unique",
         "reason": "test_framework scenario covering AArch64 QEMU runner unit tests"
+      }
+    },
+    {
+      "id": "test_framework.curl_tls.unit",
+      "owner": "harness",
+      "component": "test_framework",
+      "behavior": "curl_tls",
+      "trigger": "python3 -m unittest qemutests.test_curl_tls -v",
+      "assertions": [
+        "TLS fixture generates trusted, second-CA, hostname-mismatch, and expired certificates and records HTTP requests",
+        "Validator rejects malformed version/probe/curl evidence, bad verify flags, bad RTC, and unexpected host requests",
+        "ext2 injection adds files and appends trust roots into a scratch image partition"
+      ],
+      "failure_modes": [
+        "CURL-5/CURL-6 TLS fixture or runner harness regression",
+        "Malformed certificate evidence accepted despite missing TLS/CA/flag/request expectations"
+      ],
+      "primary": {
+        "layer": "harness",
+        "source": "qemutests/test_curl_tls.py",
+        "selector": "test_curl_tls",
+        "evidence": "EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "test_framework scenario covering CURL-5/CURL-6 TLS fixture, evidence validation, and image injection"
       }
     },
     {

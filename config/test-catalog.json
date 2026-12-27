@@ -483,6 +483,60 @@
       "requires": []
     },
     {
+      "id": "curl-tls-aarch64",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "net.tls.curl_https"
+      ],
+      "kind": "suite",
+      "profile": "aarch64-clang",
+      "entrypoint": "test-curl-tls",
+      "capability": "uefi",
+      "variant": "none",
+      "cpus": "1",
+      "memory_mib": 512,
+      "timeout_s": 180,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "prepare_target": "-",
+      "run_target": "-",
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
+      "id": "curl-tls-x86_64",
+      "layer": "qemu_e2e",
+      "subsystem": "general",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "net.tls.curl_https"
+      ],
+      "kind": "suite",
+      "profile": "x86_64-clang",
+      "entrypoint": "test-curl-tls",
+      "capability": "x86-qemu",
+      "variant": "none",
+      "cpus": "1",
+      "memory_mib": 512,
+      "timeout_s": 180,
+      "image_policy": "read-only",
+      "resource": "shared",
+      "prepare_target": "-",
+      "run_target": "-",
+      "source": "qemutests/suites.py",
+      "subject": "qemutests/suites.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
       "id": "doom",
       "layer": "qemu_e2e",
       "subsystem": "general",
@@ -7438,6 +7492,22 @@
       ],
       "source": "qemutests/test_curl_dns.py",
       "subject": "qemutests/test_curl_dns.py",
+      "scope": "harness",
+      "requires": []
+    },
+    {
+      "id": "test_curl_tls",
+      "layer": "harness",
+      "subsystem": "test-framework",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "test_framework.curl_tls.unit",
+        "net.tls.curl_https"
+      ],
+      "source": "qemutests/test_curl_tls.py",
+      "subject": "qemutests/test_curl_tls.py",
       "scope": "harness",
       "requires": []
     },

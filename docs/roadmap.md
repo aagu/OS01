@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`e11a88b6`（master，2026-12-26）　**日期**：2026-12-26
+> **基准**：`5a3ee222`（master，2026-12-27）　**日期**：2026-12-27
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -16,7 +16,6 @@
 | **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 6 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **专题（curl）** | [curl 移植](#curl-移植) | 2 | `CURL-5` / `CURL-6`（`CURL-1`–`CURL-4` 已闭环），双架构 HTTP/HTTPS 客户端 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 4 | 4 项架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议，剩余 ③ 虚拟控制接口**；`OSREF-0` / `OSREF-3` 已闭环；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（工作台与窗口协议演进，`OSREF-2`）**（①/② 已闭环，剩余 ③ 虚拟控制接口）；其余方向按需承接，原有 P2–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
@@ -78,27 +77,16 @@
 
 底账：[`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) · [`libc/libc.md`](libc/libc.md#5-已知限制) · [`signal/signal.md`](signal/signal.md#信号侧缺口汇总roadmap-p5) · [`fs/filesystem.md`](fs/filesystem.md#procfs-缺口roadmap-p5)
 
-依赖链：`ELF loader ✅ → 动态链接器 T1–T4 + DYNLINK-M1–M4 ✅（双架构：搜索路径/DT_GNU_HASH/RELRO/构造析构/dlopen/共享库 TLS）→ Alpine apk/musl`；`futex ✅ → 原生 1:1 线程 + pthread + Linux SYS_clone(CLONE_THREAD) + sem_* ✅`；`socket ✅ → AF_UNIX 流式 + SCM_RIGHTS + memfd_create ✅`；`mbedTLS ✅（os01-packages 配方为 curl 提供 HTTPS 后端；OS01 侧 libmbedtls.a 仍供 ospkg 复用 SHA-256，BusyBox 走内建 TLS）→ HTTPS`；`ospkg ✅（原生包管理客户端，2026-12-10）→ 自有包生态`。
+依赖链：`ELF loader ✅ → 动态链接器 T1–T4 + DYNLINK-M1–M4 ✅（双架构：搜索路径/DT_GNU_HASH/RELRO/构造析构/dlopen/共享库 TLS）→ Alpine apk/musl`；`futex ✅ → 原生 1:1 线程 + pthread + Linux SYS_clone(CLONE_THREAD) + sem_* ✅`；`socket ✅ → AF_UNIX 流式 + SCM_RIGHTS + memfd_create ✅`；`curl ✅（CURL-1–CURL-6 闭环：双架构 HTTP/HTTPS + mbedTLS + CA bundle 受控 QEMU 验收）· mbedTLS ✅（os01-packages 配方为 curl 提供 HTTPS 后端；OS01 侧 libmbedtls.a 仍供 ospkg 复用 SHA-256，BusyBox 走内建 TLS）→ HTTPS`；`ospkg ✅（原生包管理客户端，2026-12-10）→ 自有包生态`。
 
 | 项 | 剩余范围 |
 |----|----------|
 | rt_sigaction | 现代信号语义（SA_RESTART / si_value / 实时信号）——**载体已有**（`sys_native_signal` 存取 `sa_flags`/`sa_mask`/`sa_restorer`，trap 侧合入 `sa_mask`，libc `sigaction()` 是真实入口），**但三项语义 0/3**：内核仍无原生 `SYS_sigaction`，兼容层只转发到 `SYS_signal`，`SA_RESTART` 全树零消费、无 `si_value`、无实时信号（`NSIG 32`） |
 | FIFO 命名管道 | `S_IFIFO` 语义 + mkfifo（当前仅有 pipe 的合成 stat，无 mkfifo） |
 | 作业控制（剩余） | **只剩 stop/continue 状态机 + SIGCONT 恢复 + shell 的 bg/fg/jobs**——`TASK_STOPPED` 有定义但内核无任何置位点，TTY 明确丢弃 VSUSP 字符（控制终端与前台进程组语义已具备，无需重做） |
-| HTTPS/TLS | aarch64 网络套件的 HTTPS 用例仍待接入；curl 的受控 HTTPS/CA 校验验收与夜间 suite 接线见 [curl 移植](#curl-移植) 的 `CURL-5`、`CURL-6`（os01-packages 的 mbedTLS HTTPS 后端与 compat 镜像集成已落地） |
+| HTTPS/TLS | aarch64 网络套件的 HTTPS 用例仍待接入（curl 的双架构 mbedTLS HTTPS/CA 受控验收已于 2026-12-27 闭环，见 [`net/network.md`](net/network.md)） |
 | AF_UNIX/socketpair | **剩余**：抽象地址、数据报（`SOCK_DGRAM`）待后续按需补齐 |
 | Alpine apk/musl | musl 二进制包兼容路线——前置裁决：GNU-note 主镜像 + `PT_INTERP` 维持 exec 两入口 `-ENOEXEC`，打开 GNU-note 动态二进制前须先裁决解释器任务级 `PF_LINUX_ABI` 分流（现状见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) 动态链接器小节）。**相邻但不覆盖本项**：OS01 原生包管理路线 `ospkg`（static-PIE 客户端）已闭环，但走自有索引与包格式，**不等价于** apk 仓库兼容 |
-
-## curl 移植
-
-首版以 curl 8.24.0 为基线，为 `x86_64-clang` 和 `aarch64-clang` 交付 static PIE `/bin/curl`，支持 IPv4、HTTP/1.1 和默认校验证书的 HTTPS。配方放在 `os01-packages`，主仓负责锁定产物和镜像集成。可配置 DNS、异步 DNS、HTTP/2、HTTP/3、SFTP 和压缩支持留待后续评估。
-
-| 编号 | 任务 | 前置 | 独立验收标准 |
-|------|------|------|--------------|
-| **CURL-5** | **剩余**：双架构 QEMU 下最小 TLS 客户端对本地 TLS 1.2 服务的证书及主机名校验（未知 CA、主机名不匹配时握手失败）。mbedTLS 配置（PSA Crypto、`FS_IO`、OS01 `getrandom` 熵源）已在 os01-packages PR #3 落地 | 现有 mbedTLS 配方、`getrandom()` 和 RTC | 双架构目标归档链接；QEMU 读取有效实时时钟与测试 CA，完成证书/主机名正反例 |
-| **CURL-6** | **剩余**：受控 HTTPS 用例（可信证书成功以及未知 CA、过期证书、主机名不匹配失败）、默认 CA 路径与 `--cacert` 加载验收与夜间 suite 接线。mbedTLS HTTPS 后端与 `ca-certificates` 配方已合入 os01-packages PR #4，compat 镜像已纳入 `/bin/curl` 与默认 CA bundle（`2c26c7cf`） | `CURL-3` ✅、`CURL-4` ✅、`CURL-5` | 双架构从常规镜像运行 `/bin/curl`，`curl --version` 显示 HTTPS 和 mbedTLS，HTTP 回归与上述受控 HTTPS 用例全绿 |
-
-`CURL-1`（IPv4 非阻塞 TCP connect + `getsockopt(SOL_SOCKET, SO_ERROR)`）、`CURL-2`（双架构同步 IPv4 DNS 验收，[报告](superpowers/reports/2026-12-25-curl-2-ipv4-dns.md)）、`CURL-3`（os01-packages curl 8.24.0 static PIE 配方与双架构 HTTP/1.1 CLI 验收）与 `CURL-4`（os01-packages 目标依赖摘要锁定与缓存键，PR #3）已闭环。
 
 ## 其他 OS 设计借鉴
 
@@ -136,18 +124,19 @@
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
-## 近期闭环索引（2026-12-22 ~ 2026-12-26）
+## 近期闭环索引（2026-12-22 ~ 2026-12-27）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`CURL-5`/`CURL-6`：双架构 TLS/HTTPS QEMU 验收闭环**（`test-curl-tls` 独立入口；宿主双 CA 四证书 TLS 1.2 夹具；`/bin/curl` 验证 `--version` mbedTLS/HTTPS、HTTP 回归、默认 CA/`--cacert` 成功及未知 CA/主机名不匹配/过期证书 rc=60 且无请求；`user/test_curl_tls` 最小 mbedTLS 探针经目标 `-lmbedtls` 链接验证 PSA/`getrandom`/PEM CA/RTC 与 verify flags `0x08`/`0x04`；x86_64/aarch64 PASS，登记 `curl-tls-x86_64`/`curl-tls-aarch64` 夜间 suite 与 CI） | 12-27 | [report](superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md) · [net](net/network.md) |
 | **`OSREF-2` ①：声明式 `.ipc` IDL 与 `wm_proto` 三端统一重构**（`scripts/gen_ipc.py` + `libwm/proto/wm.ipc` 28 条消息 SSOT 生成 wire/client/server 编解码与 `libwm_server.a`；`libwm`/`user/wm`/`tools/wm-viewer` 迁移到 `wm_proto_dispatch_req()`/`dispatch_evt()` 回调表；`check-wm-proto` 与双架构 `test-wm-proto-idl` 静态门禁） | 12-26 | [changelog](changelog.md#2026-12-26) · [spec](superpowers/specs/2026-12-26-osref-2-wm-ipc-idl-design.md) |
 | **`DYNLINK-M1`–`M4` 动态链接器演进全量闭环**（搜索路径与 `DT_GNU_HASH`/`(dev,ino)` 去重/动态 DSO 表 256 上限；`ABS64`/`COPY`/`IRELATIVE`/`PT_GNU_RELRO`/`DT_INIT_ARRAY`/`DT_FINI_ARRAY` 与 `__cxa_atexit`；`dlopen`/`dlsym`/`dlclose`/`dladdr`/`<dlfcn.h>`/空 `libdl.a`；统一 `os01_tcb_t` 与双架构共享库 TLS/DTV/`R_AARCH64_TLSDESC`；宿主 `test_ldso_units`/`test_elf_load_4k` 与双架构 `systest` `exec_dyn_m1..m4` 全绿） | 12-26 | [changelog](changelog.md#2026-12-26) · [syscall](syscall/syscall.md#动态链接器t1t2t3t4-已闭环双架构) |
 | **`OSREF-3`：ext2 写乱序与挂载中拔盘崩溃一致性深化闭环**（`crash_disk` M4 脚本化回放与 flush/write `-EIO` 故障注入；`ext2` 单扇区原位改名与增长 barrier→inode→size 发布序；`test_ext2_bcache_suite` 覆盖 9 类 M4 工作负载与挂载中拔盘矩阵，`ext2_fsck_checker` + 离线 `e2fsck -fn` 双检；双架构 `KERNEL_LOCKDEP=1` USBHP-5 5d/5e RW 改名拔盘恢复 PASS） | 12-26 | [report](superpowers/reports/2026-12-26-osref-3-ext2-hot-unplug.md) · [fs](fs/filesystem.md) |
 | **`OSREF-2` ②：分层表面、工作区与独立壁纸客户端**（`WM_CAP_LAYERS` + `WM_REQ_CREATE_LAYER_SURFACE`，`BACKGROUND`/`NORMAL`/`TOP`/`OVERLAY` 层叠裁剪与 `exclusive_zone` 工作区；`/bin/wm_wallpaper` 拆为独立客户端；双架构 WM/terminal-wm E2E 覆盖独立壁纸、焦点层叠与远程 `wm-viewer` 兼容） | 12-25 | [changelog](changelog.md#2026-12-25) · [spec](superpowers/specs/2026-12-25-osref-2-wm-layers-design.md) |
 | **`CURL-2`：双架构同步 IPv4 DNS 验收闭环**（隔离 QEMU DHCP/ARP/DNS 夹具与 `test-curl-dns` 入口；libc `getaddrinfo()` 覆盖 IPv4 字面量/A 记录/NXDOMAIN/无应答超时，双架构 testd schema-v2 PASS，登记 `curl-dns-x86_64`/`curl-dns-aarch64` 夜间 suite） | 12-25 | [report](superpowers/reports/2026-12-25-curl-2-ipv4-dns.md) · [testing](testing/suites.md) |
-| **CURL-3/4 闭环与 curl/mbedTLS 集成**（os01-packages PR #3 merge `00a792f` 合入 curl 8.24.0 static PIE 配方与双架构 HTTP/1.1 CLI 验收、目标依赖摘要锁定与缓存键、mbedTLS PSA Crypto/FS_IO/getrandom 配置；PR #4 merge `7a6fa18` 合入 HTTPS 后端与 `ca-certificates`；OS01 compat 镜像纳入 `/bin/curl` 与默认 CA bundle（`2c26c7cf`）；`CURL-5`/`CURL-6` 受控 HTTPS 用例与夜间 suite 接线仍待接入） | 12-26 | [net](net/network.md) · [changelog](changelog.md#2026-12-26) |
+| **CURL-3/4 闭环与 curl/mbedTLS 集成**（os01-packages PR #3 merge `00a792f` 合入 curl 8.24.0 static PIE 配方与双架构 HTTP/1.1 CLI 验收、目标依赖摘要锁定与缓存键、mbedTLS PSA Crypto/FS_IO/getrandom 配置；PR #4 merge `7a6fa18` 合入 HTTPS 后端与 `ca-certificates`；OS01 compat 镜像纳入 `/bin/curl` 与默认 CA bundle（`2c26c7cf`）；`CURL-5`/`CURL-6` 于 2026-12-27 闭环） | 12-26 | [net](net/network.md) · [changelog](changelog.md#2026-12-26) |
 | **`/proc` 完善闭环**（新增 `/proc/<pid>/stat` 与 `/proc/<pid>/cmdline`——`exec` 时序列化 `argv`、fork 继承；`/proc/<pid>/status` 补齐 `UTimeTicks`/`STimeTicks` 与 `SigPnd`/`SigBlk`/`SigIgn`/`SigCgt`；`cmdline` 置于 `task_t` 尾部以保持 x86 `#PF` 汇编偏移不变；宿主 `test_procfs_suite` 与双架构 QEMU `systest` 全绿） | 12-25 | [syscall](syscall/syscall.md#文件系统接口缺口) |
 | **`clone/pthread` 剩余项闭环**（Linux 兼容 `SYS_clone` nr 56 支持 `CLONE_VM\|CLONE_FILES\|CLONE_SIGHAND\|CLONE_THREAD` 与 `CLONE_SETTLS`/`CLONE_PARENT_SETTID`/`CLONE_CHILD_SETTID`/`CLONE_CHILD_CLEARTID`，复用 `sched_clone_thread` 路径并保留 fork 等价分支；libc 补齐 `pthread_rwlock_*`、`pthread_barrier_*`、`pthread_atfork`、`libc/unistd/fork.c` 与 `<semaphore.h>` 无名 POSIX 信号量 `sem_*`；`test_compat_linux`、双架构 `audit_libc_api` 与 QEMU `systest` 全绿） | 12-25 | [syscall](syscall/syscall.md#进程与线程模型缺口) · [libc](libc/libc.md#5-已知限制) |
 | **`OSREF-4`：UDM 设备托管资源（`devres`）与宿主机驱动沙箱 Phase 1–4 全量闭环**（`kernel/device/devres.c` LIFO 托管资源核心与 `udm_sandbox` 宿主沙箱；Phase 2 `devm_quarantine_retain_*` 隔离保留、`devm_mmio_map` 与 PCI 托管 IRQ/MMIO 接口；Phase 3 `pvpanic`/`ahci`/`e1000`/`virtio_pci`+`virtio_net_pci` 全量迁移；Phase 4 `virtio_blk`/`xhci_platform`/`rp1_xhci`/`q8b_xhci`/`rp1_eth`/`q8b_sdhci`/`q8b_fan`/`xhci_hid` 迁移，达成 UDM 驱动 `devres` 全覆盖；15 组宿主测试、`HOST_SANITIZE=1` 与双架构 QEMU E2E 全绿） | 12-24 ~ 12-25 | [changelog](changelog.md#2026-12-25) |
@@ -156,8 +145,9 @@
 | **`OSREF-0`：`os01_pledge` v1 实现**（`SYS_pledge=100` 与 `OS01_PLEDGE_{STDIO,PATH_OPEN,ALL}` 单向收紧 ABI、进程级共享与 fork/exec 继承、原生与 Linux 兼容入口共用策略门禁；8 组宿主测试、x86_64 `systest` total=184 passed=183 failed=0 skipped=1（含 `pledge_path_open` 与 `pledge_linux_abi_compat`）与 aarch64 `systest` total=162 passed=161 failed=0 skipped=1（含 `pledge_path_open`）的完整镜像 QEMU E2E 全绿） | 12-23 ~ 12-26 | [changelog](changelog.md#2026-12-26) · [pledge spec](superpowers/specs/2026-12-22-syscall-pledge-design.md) |
 | **wm-viewer 窗口外观**（SDL2 前端改为无边框窗口自绘客户端装饰：24px 标题栏 + 2px 边框，四角统一直角，对齐 `user/wm` SSD；标题栏拖动/关闭、右下角缩放握柄与内容坐标换算；headless 像素输出与 `wm_proto`/guest 零改动；宿主 `test_wm_tcp` 覆盖装饰布局与命中测试） | 12-26 | [changelog](changelog.md#2026-12-26) · [gui](gui/gui.md) |
 | **测试框架 Schema v2 全量迁移与防漂移门禁收口（TEST-3，已闭环）**：完成 M1–M10 全量迁移：全量 QEMU runner 切至 `MachineSession` 与 `RunReport(schema_version=2)`（M1–M5）；`user/systest`（188 用例 `.systest_cases`）、`kernel/selftest`（`.ktest_cases`）与 `hosttests/cases/test_*.c`（222 文件 `HOST_CASE`）三层自注册收口（M6–M8）；`scan_tests.py` 场景反向派生与 670/670 目录条目全量绑定 581 条 schema-v2 场景（0 空 `scenarios`、0 缺失 `distinct_risk`，M9）；`assertion_policy_audit.py` 与 `scan_tests.py` 启用 fail-closed 防漂移门禁并退役旧注册路径（M10） | 12-25 | [testing-policy](testing/testing-policy.md#93-schema-v2-全量迁移与防漂移门禁test-3已闭环) |
-| **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件，harness 单测 84 模块并入 14 个域套件、5 个兼容宿主测试并入域套件、30 处重复对象编译去重；`audit-test-overlap`（584 场景 0 缺失 `distinct_risk`）与 595/595 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；当前 `hosttests/mk` 9,221 行、`hosttests/cases/test_*.c` 218、host 目录条目 222；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口、终态全量回归 | 12-25 ~ 12-26 | [testing-policy](testing/testing-policy.md) |
+| **测试套件合并与去宏化（TEST-2，进行中）**：完成两阶段 `ktest_config_init_early()` + AArch64 `boot_ext` TLV、`.ktest_cases` 调度器、`OS01_USERSPACE_TEST=1`、`console-scrape-legacy` 豁免清零（0 条）；彻底迁移并删除 37 个编译期故障宏（`ARCH6_FSSTRESS_TEST` 并入 userspace-test 镜像、`TERM_PRESENT_TEST` 退役；`CAPACITY_TEST`/`FB_RESOLUTION_TEST` 为记录理由的显式例外）；删除 `config/test-bridge.json` 并迁移 226/226 legacy 条目；落地 `HOST_CASE` 聚合套件，harness 单测 84 模块并入 14 个域套件、5 个兼容宿主测试并入域套件、30 处重复对象编译去重；`audit-test-overlap`（586 场景 0 缺失 `distinct_risk`）与 598/598 目录条目场景绑定；`TEST_MANIFEST` 47→25；宿主手写规则 `link:` 元数据化 167 条（`framework: none` 字段）；当前 `hosttests/mk` 9,221 行、`hosttests/cases/test_*.c` 218、host 目录条目 222；尚余 Phase 4.5 二进制聚合（306→80–120）与 `.mk` `< 1,500` 行收口、终态全量回归 | 12-25 ~ 12-26 | [testing-policy](testing/testing-policy.md) |
 | **`CURL-1`：IPv4 非阻塞 TCP connect 与 `getsockopt(SOL_SOCKET, SO_ERROR)`**（`a719eb35`：`socket_t.so_error` + `NETCONN_EVT_ERROR` 映射 `ECONNREFUSED`、重复 connect 守卫、一次性 `SO_ERROR`；`user/nettest.c` `tcp_nonblock` 探针覆盖成功/拒绝/超时，双架构网络 E2E 门禁） | 12-23 | [changelog](changelog.md#2026-12-23) |
 | **`lseek` 声明归位到 `libc/include/unistd.h`**（`3b599987` 将声明从 `sys/stat.h` 迁出，`b8ca11fd` 清理 hosttest 重复 extern；配套 SDK/包锁同步） | 12-22 | [changelog](changelog.md#2026-12-22) |
+| **路线图清理（2026-12-27）**：移除 curl 专题（`CURL-5`/`CURL-6` 已闭环），基准更新至 `5a3ee222`；同步 net/syscall/testing/suites/changelog 等配套文档 | 12-27 | [changelog](changelog.md#2026-12-27) |
 | **路线图清理（2026-12-26）**：移除已闭环 `DYNLINK-M1`–`M4` 专题章节与 P5 行、`OSREF-3` 行、`CURL-2`/`CURL-3`/`CURL-4` 行；`OSREF-2` 收窄为剩余 ③；基准更新至 `e11a88b6`；同步 syscall/libc/arch/net/testing/changelog 等配套文档 | 12-26 | [changelog](changelog.md#2026-12-26) |
 | **路线图清理（2026-12-25）**：移除已完成主线 A/B、USB 热插拔、`OSREF-4`、ACPI `_PIC(1)`/`_PRT`、`CURL-1` 与 `lseek` 归位条目；同步更新配套底账与实机回归清单索引 | 12-25 | [changelog](changelog.md#2026-12-25) |

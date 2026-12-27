@@ -3,6 +3,15 @@
 > OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-26）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
 
+## 2026-12-27
+
+- test(curl): **`CURL-5`/`CURL-6` 双架构 TLS/HTTPS QEMU 验收闭环**（[报告](superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md)）：
+  - 新增 `test-curl-tls` 独立入口、`qemutests/curl_tls_service.py`（双测试 CA + 受信任/第二 CA/主机名不匹配/过期四证书 TLS 1.2 服务器与请求记录）、`qemutests/curl_tls_e2e.py`（私有 scratch 镜像注入 CA/探针并驱动常规 base 镜像串口 shell）与 `qemutests/test_curl_tls.py`（16 项宿主单测）。`user/test_curl_tls/` 最小 mbedTLS 探针以目标 `-lmbedtls` 链接、调用 `psa_crypto_init()`、读取 PEM CA 文件并校验 TLS 1.2 证书/主机名与 RTC。
+  - 双架构 QEMU 验证 `curl 8.24.0 ... mbedTLS/3.6.2` / `Protocols: http https` / `Features: SSL`、HTTP payload/redirect/refused 回归、默认 CA bundle 与 `--cacert` 成功、未知 CA/主机名不匹配/过期证书均 rc=60 且宿主无请求，以及探针 `PASS ... rtc=... ca=1 psa=0 cipher=TLS-ECDHE-RSA-WITH-AES-128-GCM-SHA256` 与 `FAIL ... flags=0x00000008/0x00000004` 证据；x86_64 与 aarch64 均 schema-v2 PASS。
+  - 登记夜间 suite `curl-tls-x86_64`/`curl-tls-aarch64` 与 CI schedule、场景 `net.tls.curl_https`、`test_framework.curl_tls.unit`；同步 `docs/roadmap.md`、`docs/net/network.md`、`docs/syscall/syscall.md`、`docs/testing/suites.md`、`docs/testing/testing-policy.md`。
+
+- docs(roadmap): **路线图清理——移除 curl 专题并同步配套文档**：curl 专题 2→0（`CURL-1`–`CURL-6` 全部闭环），移除 curl 章节与总览行；基准更新至 `5a3ee222`；同步 network/syscall/testing/suites/changelog 等配套文档。
+
 ## 2026-12-26
 
 - docs(roadmap): **路线图清理——移除已完成项并同步配套文档**：
@@ -20,7 +29,7 @@
   - `ext2_vfs_rename` 传播目标查找错误并支持同目录同扇区单扇区原位改名；`ext2_write_locked` 对所有增长先 barrier 再写 inode，成功后才发布活动节点大小（部分写保留原错误）。
   - `test_ext2_bcache_suite` 覆盖 9 类工作负载 M4 写乱序矩阵、挂载中拔盘/增长拔盘矩阵（原始镜像逐片 `ext2_fsck_checker` + `e2fsck -fn` + 生产 VFS 重挂遍历）；`usb_hotplug_e2e.py` 新增 5d/5e RW 改名拔盘恢复与 `--require-lockdep` 门禁，双架构 `KERNEL_LOCKDEP=1` PASS；修复 uACPI 自旋锁按调用点分配 lockdep key 的 `SELF_DEADLOCK` 假阳性（`5c317243`）。
 
-- feat(pkg,image): **curl 配方与 HTTPS 集成（`CURL-3`–`CURL-6`）**：os01-packages PR #3（merge `00a792f`：`1abcee9` curl 8.24.0 HTTP-only 配方、`8b3cf46` 目标依赖摘要锁定与缓存键、`8d2e4be` mbedTLS PSA Crypto/`FS_IO`/OS01 `getrandom` 配置）与 PR #4（merge `7a6fa18`：`cebbd7e` mbedTLS HTTPS 后端 + `ca-certificates` 2026-12-03；`998a782` 锁定 GCS 摘要）已合入；主仓 `2c26c7cf` 将 `/bin/curl` 与默认 CA bundle 接入 compat 镜像。`CURL-3`（配方与双架构 HTTP/1.1 CLI 验收）与 `CURL-4` 闭环；`CURL-5`/`CURL-6` 的受控 HTTPS/CA E2E 与夜间 suite 接线仍待完成。
+- feat(pkg,image): **curl 配方与 HTTPS 集成（`CURL-3`–`CURL-6`）**：os01-packages PR #3（merge `00a792f`：`1abcee9` curl 8.24.0 HTTP-only 配方、`8b3cf46` 目标依赖摘要锁定与缓存键、`8d2e4be` mbedTLS PSA Crypto/`FS_IO`/OS01 `getrandom` 配置）与 PR #4（merge `7a6fa18`：`cebbd7e` mbedTLS HTTPS 后端 + `ca-certificates` 2026-12-03；`998a782` 锁定 GCS 摘要）已合入；主仓 `2c26c7cf` 将 `/bin/curl` 与默认 CA bundle 接入 compat 镜像。`CURL-3`（配方与双架构 HTTP/1.1 CLI 验收）与 `CURL-4` 闭环；`CURL-5`/`CURL-6` 于 2026-12-27 闭环（见 2026-12-27 条目）。
 
 - feat(wm): **`OSREF-2` ① 声明式 `.ipc` IDL 与 `wm_proto` 三端统一重构**：
   - 新增协议无关编译器 `scripts/gen_ipc.py`（Python 3 stdlib）与 `libwm/proto/wm.ipc`（28 条 v1/v2 消息 SSOT），物理拆分生成 `wm_proto_{wire,client,server}_gen.h` 与 `wm_proto_{common,client,server}_gen.c`，并引入 `libwm_server.a` 实现客户端/服务端符号隔离。

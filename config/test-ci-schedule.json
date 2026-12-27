@@ -72,6 +72,16 @@
       "timing": "strict"
     },
     {
+      "suite": "curl-tls-aarch64",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
+      "suite": "curl-tls-x86_64",
+      "tier": "nightly",
+      "timing": "strict"
+    },
+    {
       "suite": "doom",
       "tier": "nightly",
       "timing": "strict"

@@ -202,6 +202,22 @@ def _normalize_suite_calls(run_lines: list[str]) -> tuple[set[str], dict[str, bo
                         subshell_suites.append(sid)
             continue
 
+        # 3d. standalone dual-arch CURL-5/CURL-6 TLS acceptance: test-curl-tls
+        if re.search(r"(?:^|\s)test-curl-tls(?:\s|$)", cmd):
+            m_profile = re.search(r"\bPROFILE=([^\s;]+)", cmd)
+            if m_profile:
+                profile = m_profile.group(1).strip("\"'")
+                sid = {
+                    "x86_64-clang": "curl-tls-x86_64",
+                    "aarch64-clang": "curl-tls-aarch64",
+                }.get(profile)
+                if sid:
+                    suites.add(sid)
+                    tolerated[sid] = tolerated.get(sid, False) or is_tolerated
+                    if subshell_depth > 0:
+                        subshell_suites.append(sid)
+            continue
+
         # 3b. standalone aarch64 GUI targets: test-aarch64-wm / test-aarch64-terminal-wm
         m_a64_gui = re.search(r"\btest-aarch64-(terminal-wm|wm)\b", cmd)
         if m_a64_gui:

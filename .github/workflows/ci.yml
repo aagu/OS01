@@ -644,6 +644,7 @@ jobs:
           make -j"$(nproc)" test-qemu SUITE=dynamic-smp-all QEMU_SMP_MATRIX="16 65"
           make test-syscall-repeat
           make -j"$(nproc)" PROFILE=x86_64-clang test-curl-dns
+          make -j"$(nproc)" PROFILE=x86_64-clang test-curl-tls
 
       - name: Full incremental build contract (incl. BusyBox A->B->A)
         if: matrix.group == 'core'
@@ -748,6 +749,10 @@ jobs:
       - name: AArch64 CURL-2 IPv4 DNS E2E
         if: matrix.group == 'core'
         run: make -j"$(nproc)" PROFILE=aarch64-clang test-curl-dns
+
+      - name: AArch64 CURL-5/CURL-6 TLS/HTTPS E2E
+        if: matrix.group == 'core'
+        run: make -j"$(nproc)" PROFILE=aarch64-clang test-curl-tls
 
       - name: AArch64 USB HID E2E
         if: matrix.group == 'systest'

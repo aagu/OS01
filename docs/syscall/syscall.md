@@ -282,7 +282,7 @@ OS01 provides an isolated compatibility layer for executing Linux x86_64 binarie
 | 项 | 现状与证据 | 剩余范围 |
 |----|------------|----------|
 | **AF_UNIX / socketpair** | **流式 AF_UNIX + `SCM_RIGHTS` + `memfd_create` 已闭环**：匿名首版（`SYS_socketpair = 89`）与 GUI-5a 命名 `AF_UNIX` `SOCK_STREAM`（`kernel/fs/unix_socket.c`）均已落地；`SYS_sendmsg`(90)/`SYS_recvmsg`(91) 支持 `SCM_RIGHTS` 文件描述符传递，`SYS_memfd_create`(92) + 文件封存（`F_SEAL_SHRINK`/`GROW`/`WRITE`/`SEAL`）已落地并接入 `user/wm`/`libwm`。**剩余**：抽象地址、数据报（`SOCK_DGRAM`） | —（流式与 FD 传递已落地） |
-| **HTTPS / TLS** | **首版已闭环（2026-12-13）**：路线裁决冻结为 BusyBox 1.36 内建 TLS（`CONFIG_TLS=y` / `CONFIG_FEATURE_WGET_HTTPS=y`），`libmbedtls.a` 仍只入库不链接（`ospkg` 仅复用其 SHA-256）。x86_64 网络套件新增 `wget_https`：guest 从 `10.0.2.2:18443` 下载 `OS01 HTTPS test\n`，host fixture 记录本轮 TLS 请求，`make test-qemu SUITE=network` 以 `12 passed` 为门禁。os01-packages 已为 curl 启用 mbedTLS 客户端配置（PSA Crypto、`FS_IO`、OS01 `getrandom`）与 HTTPS 后端并合入 `ca-certificates`，compat 镜像已纳入 `/bin/curl` 与默认 CA bundle（CURL-6 集成部分）。**剩余**：aarch64 网络套件维持 11 项、不启用 HTTPS；curl 的受控 HTTPS/CA 校验 E2E（可信证书成功以及未知 CA/过期证书/主机名不匹配失败）与夜间 suite 接线待补（见 roadmap `CURL-5`/`CURL-6`） | —（首版已落地） |
+| **HTTPS / TLS** | **首版已闭环（2026-12-13）**：路线裁决冻结为 BusyBox 1.36 内建 TLS（`CONFIG_TLS=y` / `CONFIG_FEATURE_WGET_HTTPS=y`），`libmbedtls.a` 仍只入库不链接（`ospkg` 仅复用其 SHA-256）。x86_64 网络套件新增 `wget_https`：guest 从 `10.0.2.2:18443` 下载 `OS01 HTTPS test\n`，host fixture 记录本轮 TLS 请求，`make test-qemu SUITE=network` 以 `12 passed` 为门禁。os01-packages 已为 curl 启用 mbedTLS 客户端配置（PSA Crypto、`FS_IO`、OS01 `getrandom`）与 HTTPS 后端并合入 `ca-certificates`，镜像已纳入 `/bin/curl` 与默认 CA bundle；CURL-5/CURL-6 的双架构 QEMU 受控 HTTPS/CA 验收（可信证书、默认 CA/`--cacert`、未知 CA/过期证书/主机名不匹配失败与最小 mbedTLS 探针）已闭环（`test-curl-tls`）。**剩余**：aarch64 网络套件维持 11 项、不启用 HTTPS | —（首版已落地） |
 
 ### libc 侧相关缺口
 
