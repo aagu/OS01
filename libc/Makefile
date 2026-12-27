@@ -335,6 +335,14 @@ endif
 clean:
 	rm -rf $(BUILD_DIR)
 
+# ── Debt probe query (read-only) ───────────────────────────
+LIBC_DEBT_ARCH_SOURCES := $(foreach o,$(ARCH_FREEOBJS) $(ARCH_HOSTEDOBJS),$(firstword $(wildcard $(o:.o=.c) $(o:.o=.S))))
+LIBC_DEBT_CRT0_SOURCE := $(firstword $(wildcard arch/$(HOSTARCH)/crt0.S arch/$(HOSTARCH)/crt0.c))
+
+.PHONY: print-debt-libc-sources
+print-debt-libc-sources:
+	@for s in $(sort $(LIBC_C_SOURCES) $(LIBK_C_SOURCES) $(LIBM_C_SOURCES) $(LIBC_DEBT_ARCH_SOURCES) $(LIBC_DEBT_CRT0_SOURCE)); do printf 'source\t%s\n' "$$s"; done
+
 # ── Dependency tracking ────────────────────────────────────
 # Deferred (=): LIBC_PIC_OBJS is defined near the end of this file; an
 # immediate := here would silently include nothing for the PIC pass.

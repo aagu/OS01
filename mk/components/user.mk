@@ -123,4 +123,9 @@ $(USER_ARTIFACT_DIR)/busybox.elf: $(PKG_STAMP_DIR)/busybox.stamp $(SYSROOT_STAMP
 	cmp -s "$$src" "$@" || cp "$$src" "$@"; \
 	chmod 0755 "$@"
 
+.PHONY: print-debt-user-sources
+print-debt-user-sources:
+	@$(call os01_submake_cmd,user,-s --no-print-directory print-debt-user-sources $(OS01_SUBMAKE_ARGS))
+	@for s in $(sort $(addprefix ospkg/,$(OSPKG_SRCS))); do printf 'source\t%s\n' "$$s"; done
+
 endif

@@ -199,4 +199,8 @@ $(UEFI_EFI_ARTIFACT): $(UEFI_RUNTIME_STAMP) boot/uefi/Makefile \
 	    UEFI_RUNTIME_MAKE='$(UEFI_RUNTIME_MAKE)' $(OS01_SUBMAKE_ARGS)))
 	@cmp -s $(UEFI_BUILD_DIR)/$(UEFI_TARGET_EFI) $@ || cp $(UEFI_BUILD_DIR)/$(UEFI_TARGET_EFI) $@
 
+.PHONY: print-debt-boot-sources
+print-debt-boot-sources:
+	@for s in $(sort $(UEFI_BOOT_SRCS)); do printf 'source\t%s\n' "$$s"; done
+
 endif

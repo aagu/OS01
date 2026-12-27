@@ -95,6 +95,10 @@ $(STAMPS_DIR)/libc-install.stamp: FORCE
 	} | sha256sum | cut -d' ' -f1 ); \
 	$(call staging_stamp_tail,libc,libc,install,ARCH=$(SYSROOT_ARCH))
 
+.PHONY: print-debt-libc-sources
+print-debt-libc-sources:
+	@$(call os01_submake_cmd,libc,-s --no-print-directory print-debt-libc-sources ARCH=$(SYSROOT_ARCH) $(OS01_SUBMAKE_ARGS))
+
 # ── libgfx staging (Task 3) ─────────────────────────────────────
 # Static userland 2D graphics library.  Ordered AFTER the kernel
 # headers stamp and the libc stamp because gfx.h #includes

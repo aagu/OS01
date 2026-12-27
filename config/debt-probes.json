@@ -114,6 +114,121 @@
       "profiles": ["aarch64-clang"],
       "args": ["KERNEL_SELFTEST=1", "AARCH64_USER_RUNTIME_TEST=migration"],
       "source": "kernel/Makefile (AARCH64_USER_RUNTIME_TEST=migration)"
+    },
+    {
+      "id": "pci-msi-selftest",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": ["OS01_PCI_MSI_SELFTEST=1"],
+      "source": "kernel/Makefile (OS01_PCI_MSI_SELFTEST=1)"
+    },
+    {
+      "id": "resolution",
+      "profiles": ["x86_64-clang"],
+      "args": ["FB_RESOLUTION_TEST=1"],
+      "source": "kernel/Makefile (FB_RESOLUTION_TEST=1)"
+    },
+    {
+      "id": "capacity",
+      "profiles": ["x86_64-clang"],
+      "args": ["CAPACITY_TEST=1"],
+      "source": "kernel/Makefile (CAPACITY_TEST=1)"
+    },
+    {
+      "id": "boot-irq-time",
+      "profiles": ["x86_64-clang"],
+      "args": ["X86_BOOT_IRQ_TIME_TEST=force-rtc"],
+      "source": "kernel/Makefile (X86_BOOT_IRQ_TIME_TEST=force-rtc)"
+    }
+  ],
+  "boot_variants": [
+    {
+      "id": "default",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": [],
+      "source": "mk/components/uefi.mk (default)"
+    }
+  ],
+  "libc_variants": [
+    {
+      "id": "default",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": [],
+      "source": "libc/Makefile (default)"
+    }
+  ],
+  "user_variants": [
+    {
+      "id": "default",
+      "profiles": ["x86_64-clang", "aarch64-clang"],
+      "args": [],
+      "source": "user/apps.mk (default)"
+    },
+    {
+      "id": "testd",
+      "profiles": ["x86_64-clang"],
+      "args": ["OS01_TESTD=1"],
+      "source": "user/apps.mk (OS01_TESTD=1)"
+    },
+    {
+      "id": "doom-test",
+      "profiles": ["x86_64-clang"],
+      "args": ["DOOM_TEST=1"],
+      "source": "user/apps.mk (DOOM_TEST=1)"
+    },
+    {
+      "id": "selftest",
+      "profiles": ["x86_64-clang"],
+      "args": ["KERNEL_SELFTEST=1"],
+      "source": "user/apps.mk (KERNEL_SELFTEST=1)"
+    },
+    {
+      "id": "resolution",
+      "profiles": ["x86_64-clang"],
+      "args": ["FB_RESOLUTION_TEST=1"],
+      "source": "user/apps.mk (FB_RESOLUTION_TEST=1)"
+    },
+    {
+      "id": "itimer-acceptance",
+      "profiles": ["x86_64-clang"],
+      "args": ["ITIMER_ACCEPTANCE=1"],
+      "source": "user/apps.mk (ITIMER_ACCEPTANCE=1)"
+    },
+    {
+      "id": "systest",
+      "profiles": ["x86_64-clang"],
+      "args": ["OS01_SYSTEST=1"],
+      "source": "user/apps.mk (OS01_SYSTEST=1)"
+    },
+    {
+      "id": "aarch64-net-boot-test",
+      "profiles": ["aarch64-clang"],
+      "args": ["AARCH64_NET_BOOT_TEST=1"],
+      "source": "user/apps.mk (AARCH64_NET_BOOT_TEST=1)"
+    }
+  ],
+  "reference_probes": [
+    {
+      "id": "refs:runtime",
+      "kind": "runtime",
+      "scope_dir": "runtime",
+      "manifests": [
+        "runtime/Makefile",
+        "user/Makefile",
+        "mk/components/user.mk",
+        "hosttests/mk/framework.mk",
+        "config/test-catalog.json"
+      ]
+    },
+    {
+      "id": "refs:hosttests",
+      "kind": "hosttests",
+      "scope_dir": "hosttests",
+      "manifests": [
+        "hosttests/mk/*.mk",
+        "mk/generated/test-link-rules.mk",
+        "mk/generated/test-scope.mk",
+        "config/test-catalog.json"
+      ]
     }
   ],
   "direct_consumers": [
@@ -122,12 +237,18 @@
       "kind": "image",
       "consumer": "qemutests/test_resolution_switcher.py",
       "inputs": ["config/inittab.display-raw"]
+    },
+    {
+      "id": "direct:gui-ps2-probe",
+      "kind": "hosttests",
+      "consumer": "qemutests/gui_build_audit.py",
+      "inputs": ["hosttests/cases/probe_gui_ps2_public.c"]
     }
   ],
   "coverage_gaps": [
     "Physical hardware profiles and board-specific bring-up options are not probed automatically.",
     "Cross-combinations of multiple optional kernel switches (e.g. lockdep + sanitizer) are not enumerated.",
     "Manual INITTAB_FILE overrides outside registered variants and direct consumers are not probed.",
-    "Non-kernel .c/.S files (boot/, libc/, user/, runtime/, hosttests/) are outside the v1 code probe scope."
+    "runtime/ and hosttests/ probes match source filenames against declared build manifests and test catalogs rather than invoking host-test Make rules."
   ]
 }

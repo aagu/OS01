@@ -61,14 +61,26 @@ def _coverage_signature(probe_list: list[ProbeResult]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+INVENTORY_RULES: tuple[tuple[str, str], ...] = (
+    ("image", "inittab-unused"),
+    ("kernel", "kernel-source-unused"),
+    ("boot", "boot-source-unused"),
+    ("libc", "libc-source-unused"),
+    ("user", "user-source-unused"),
+    ("runtime", "runtime-source-unused"),
+    ("hosttests", "hosttests-source-unused"),
+)
+
+
 def _managed_inventory(tracked: set[str], kind: str) -> list[str]:
     if kind == "image":
         return sorted(p for p in tracked if p.startswith("config/inittab."))
-    if kind == "kernel":
+    if kind in ("kernel", "boot", "libc", "user", "runtime", "hosttests"):
+        prefix = f"{kind}/"
         return sorted(
             p
             for p in tracked
-            if p.startswith("kernel/") and (p.endswith(".c") or p.endswith(".S"))
+            if p.startswith(prefix) and (p.endswith(".c") or p.endswith(".S"))
         )
     return []
 
@@ -196,8 +208,9 @@ def build_report(
     findings_map: dict[tuple[str, str, str, str], Finding] = {
         f.identity(): f for f in cfg_findings
     }
-    used_by_kind: dict[str, set[str]] = {"image": set(), "kernel": set()}
-    checked_by_kind: dict[str, list[str]] = {"image": [], "kernel": []}
+    all_kinds = tuple(k for k, _ in INVENTORY_RULES)
+    used_by_kind: dict[str, set[str]] = {k: set() for k in all_kinds}
+    checked_by_kind: dict[str, list[str]] = {k: [] for k in all_kinds}
     insufficient_kinds: set[str] = set()
     errors: list[dict[str, str]] = []
 
@@ -223,12 +236,14 @@ def build_report(
                         findings_map[f.identity()] = f
 
     candidates: list[dict[str, Any]] = []
-    for kind, rule in (("image", "inittab-unused"), ("kernel", "kernel-source-unused")):
+    for kind, rule in INVENTORY_RULES:
         if kind in insufficient_kinds:
             continue
         inventory = _managed_inventory(tracked, kind)
         used = used_by_kind.get(kind, set())
         checked = sorted(checked_by_kind.get(kind, []))
+        if not checked:
+            continue
         for rel in inventory:
             if rel in used:
                 continue

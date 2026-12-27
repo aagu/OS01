@@ -80,6 +80,21 @@ def sanitize_env(source_env: dict[str, str] | None = None) -> dict[str, str]:
     return clean
 
 
+MAKE_PROBE_TARGETS = {
+    "image": "print-debt-image-inputs",
+    "kernel": "print-debt-kernel-sources",
+    "boot": "print-debt-boot-sources",
+    "libc": "print-debt-libc-sources",
+    "user": "print-debt-user-sources",
+}
+
+MAKE_PROBE_PREFIX = {
+    "kernel": "kernel/",
+    "libc": "libc/",
+    "user": "user/",
+}
+
+
 def _normalize_repo_path(root: Path, raw: str, *, kind: str) -> str:
     value = raw.strip()
     if not value:
@@ -93,8 +108,9 @@ def _normalize_repo_path(root: Path, raw: str, *, kind: str) -> str:
             return value
     else:
         rel = value
-    if kind == "kernel":
-        rel = f"kernel/{rel}"
+    prefix = MAKE_PROBE_PREFIX.get(kind, "")
+    if prefix:
+        rel = f"{prefix}{rel}"
     norm = posixpath.normpath(rel)
     if norm.startswith("/") or norm == ".." or norm.startswith("../"):
         return norm
@@ -129,7 +145,16 @@ def run_make_probe(
 ) -> ProbeResult:
     """Execute one read-only Make query probe and return a structured ProbeResult."""
     root = Path(root).resolve()
-    target = "print-debt-image-inputs" if kind == "image" else "print-debt-kernel-sources"
+    target = MAKE_PROBE_TARGETS.get(kind)
+    if target is None:
+        return ProbeResult(
+            id=probe_id,
+            kind=kind,
+            args=tuple(args),
+            status="error",
+            inputs=(),
+            detail=f"unsupported make probe kind: {kind!r}",
+        )
     cmd_args = ("OFFLINE=1", f"PROFILE={profile}", *args, target)
     cmd = ["make", "-s", "--no-print-directory", "-C", str(root), *cmd_args]
     run_fn = subprocess.run if runner is None else runner
@@ -228,6 +253,59 @@ def _check_image_set_support(
         return "error", msg
 
 
+def run_reference_probe(root: Path, spec: dict[str, Any]) -> ProbeResult:
+    """Match tracked .c/.S filenames under scope_dir against declared manifests."""
+    root = Path(root).resolve()
+    probe_id = spec["id"]
+    kind = spec["kind"]
+    scope_dir = spec["scope_dir"].rstrip("/")
+    manifests = list(spec.get("manifests", []))
+    matched_files: list[Path] = []
+    missing_patterns: list[str] = []
+    for pat in manifests:
+        hits = sorted(p for p in root.glob(pat) if p.is_file())
+        if not hits:
+            missing_patterns.append(pat)
+        else:
+            matched_files.extend(hits)
+    if missing_patterns:
+        return ProbeResult(
+            id=probe_id,
+            kind=kind,
+            args=(),
+            status="error",
+            inputs=(),
+            detail=f"missing manifest(s): {', '.join(missing_patterns)}",
+        )
+    scope_path = root / scope_dir
+    if not scope_path.is_dir():
+        return ProbeResult(
+            id=probe_id,
+            kind=kind,
+            args=(),
+            status="error",
+            inputs=(),
+            detail=f"missing scope directory: {scope_dir}",
+        )
+    blob = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace") for p in matched_files
+    )
+    used: list[str] = []
+    for src in sorted(scope_path.rglob("*")):
+        if not src.is_file() or src.suffix not in (".c", ".S"):
+            continue
+        if src.name in blob:
+            used.append(src.relative_to(root).as_posix())
+    return ProbeResult(
+        id=probe_id,
+        kind=kind,
+        args=(),
+        status="ok",
+        inputs=tuple(used),
+        detail=f"reference scan across {len(matched_files)} manifest(s)",
+    )
+
+
 def collect(
     root: Path,
     *,
@@ -293,23 +371,33 @@ def collect(
                 )
             )
 
-    # 3. Kernel variant probes from config/debt-probes.json.
-    for variant in cfg.get("kernel_variants", []):
-        var_id = variant["id"]
-        var_args = list(variant.get("args", []))
-        for prof_name in variant.get("profiles", []):
-            probe_id = f"kernel:{prof_name}:variant:{var_id}"
-            results.append(
-                run_make_probe(
-                    root,
-                    probe_id=probe_id,
-                    kind="kernel",
-                    profile=prof_name,
-                    args=var_args,
-                    timeout=timeout,
-                    runner=runner,
+    # 3. Source variant probes from config/debt-probes.json.
+    for kind, cfg_key in (
+        ("kernel", "kernel_variants"),
+        ("boot", "boot_variants"),
+        ("libc", "libc_variants"),
+        ("user", "user_variants"),
+    ):
+        for variant in cfg.get(cfg_key, []):
+            var_id = variant["id"]
+            var_args = list(variant.get("args", []))
+            for prof_name in variant.get("profiles", []):
+                probe_id = f"{kind}:{prof_name}:variant:{var_id}"
+                results.append(
+                    run_make_probe(
+                        root,
+                        probe_id=probe_id,
+                        kind=kind,
+                        profile=prof_name,
+                        args=var_args,
+                        timeout=timeout,
+                        runner=runner,
+                    )
                 )
-            )
+
+    # 3b. Manifest reference probes for host/runtime directories.
+    for ref_probe in cfg.get("reference_probes", []):
+        results.append(run_reference_probe(root, ref_probe))
 
     # 4. Direct consumers outside Make (e.g. QEMU test runners).
     for consumer in cfg.get("direct_consumers", []):

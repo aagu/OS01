@@ -296,6 +296,81 @@ class DebtProbeErrorHandlingTests(unittest.TestCase):
         cmd_str = " ".join(write_cmds[0])
         self.assertIn(str(ROOT / expected_template), cmd_str)
 
+    def test_kernel_optional_variants_registered(self) -> None:
+        from tools.debt_probes import run_make_probe
+
+        checks = [
+            ("x86_64-clang", ["OS01_PCI_MSI_SELFTEST=1"], "kernel/bus/pci/msi_selftest.c"),
+            ("aarch64-clang", ["OS01_PCI_MSI_SELFTEST=1"], "kernel/bus/pci/msi_selftest.c"),
+            ("x86_64-clang", ["FB_RESOLUTION_TEST=1"], "kernel/driver/fb_test.c"),
+            ("x86_64-clang", ["CAPACITY_TEST=1"], "kernel/selftest/arch10_capacity_fixture.c"),
+            ("x86_64-clang", ["X86_BOOT_IRQ_TIME_TEST=force-rtc"], "kernel/selftest/boot_irq_time_fixture.c"),
+        ]
+        for profile, args, expected in checks:
+            with self.subTest(profile=profile, args=args):
+                res = run_make_probe(
+                    ROOT,
+                    probe_id=f"check-{profile}-{'-'.join(args)}",
+                    kind="kernel",
+                    profile=profile,
+                    args=args,
+                )
+                self.assertEqual(res.status, "ok", res.detail)
+                self.assertIn(expected, res.inputs)
+
+    def test_reference_probe_and_missing_manifest(self) -> None:
+        from tools.debt_probes import run_reference_probe
+
+        rt = run_reference_probe(
+            ROOT,
+            {
+                "id": "refs:runtime",
+                "kind": "runtime",
+                "scope_dir": "runtime",
+                "manifests": [
+                    "runtime/Makefile",
+                    "user/Makefile",
+                    "mk/components/user.mk",
+                    "hosttests/mk/framework.mk",
+                    "config/test-catalog.json",
+                ],
+            },
+        )
+        self.assertEqual(rt.status, "ok", rt.detail)
+        self.assertIn("runtime/builtins/udivti3.c", rt.inputs)
+
+        bad = run_reference_probe(
+            ROOT,
+            {
+                "id": "refs:missing",
+                "kind": "hosttests",
+                "scope_dir": "hosttests",
+                "manifests": ["does/not/exist/*.mk"],
+            },
+        )
+        self.assertEqual(bad.status, "error", bad)
+        self.assertIn("does/not/exist", bad.detail)
+
+    def test_expanded_make_probes_smoke(self) -> None:
+        from tools.debt_probes import run_make_probe
+
+        for kind, profile, expected in (
+            ("boot", "x86_64-clang", "boot/uefi/main.c"),
+            ("boot", "aarch64-clang", "boot/uefi/arch/aarch64/handoff.S"),
+            ("libc", "x86_64-clang", "libc/stdlib/malloc.c"),
+            ("user", "x86_64-clang", "user/ospkg/main.c"),
+        ):
+            with self.subTest(kind=kind, profile=profile):
+                res = run_make_probe(
+                    ROOT,
+                    probe_id=f"{kind}:{profile}:smoke",
+                    kind=kind,
+                    profile=profile,
+                    args=[],
+                )
+                self.assertEqual(res.status, "ok", res.detail)
+                self.assertIn(expected, res.inputs)
+
 
 if __name__ == "__main__":
     unittest.main()

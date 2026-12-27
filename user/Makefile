@@ -918,5 +918,22 @@ $(foreach app,$(USER_DIRECTORY_PROGRAMS),$(eval $(call directory_program,$(app))
 .SECONDARY: $(USER_OBJECTS)
 -include $(filter %.d,$(USER_OBJECTS:.o=.d))
 
+USER_DEBT_FIXTURE_SOURCES := \
+    systest/fixtures/aslr_b_exec.S \
+    systest/fixtures/linux_smoke.S systest/fixtures/linux_smoke.c \
+    $(INTERP_DIR)/interp_entry.S ldso/ldso.c \
+    $(if $(filter aarch64,$(USER_ARCH)),ldso/tlsdesc_aarch64.S) \
+    systest/fixtures/ptls_entry.S systest/fixtures/ptls_probe.c \
+    systest/fixtures/interp_probe.c \
+    $(T2_LIB_SRC) $(T2_MAIN_SRC) $(T3_MAIN_SRC) \
+    $(T3B_LIB_SRC) $(T3B_MAIN_SRC) $(M1_LIB_SRC) $(M1_MAIN_SRC) \
+    $(M2_LIBB_SRC) $(M2_LIBC_SRC) $(M2_LIBA_SRC) $(M2_COPY_SRC) $(M2_MAIN_SRC) \
+    $(M3_DEP_SRC) $(M3_LOCAL_SRC) $(M3_GLOBAL_SRC) $(M3_WRAP_SRC) $(M3_BAD_SRC) $(M3_MAIN_SRC) \
+    $(M4_STATIC_SRC) $(M4_DYN_SRC) $(M4_MAIN_SRC)
+
+.PHONY: print-debt-user-sources
+print-debt-user-sources:
+	@for s in $(sort $(USER_FLAT_SOURCES) $(foreach app,$(USER_DIRECTORY_PROGRAMS),$(USER_APP_$(app)_SOURCES)) $(USER_DEBT_FIXTURE_SOURCES)); do printf 'source\t%s\n' "$$s"; done
+
 clean:
 	rm -rf $(BUILD_DIR)
