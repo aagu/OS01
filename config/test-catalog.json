@@ -8911,6 +8911,29 @@
       ]
     },
     {
+      "id": "test_gfx_m3_primitives",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.m3.primitives"
+      ],
+      "subcases": [
+        "corner_lut_footprint_and_fallback_parity",
+        "fill_rrect_and_stroke_and_pill",
+        "rounded_clip_zero_scratch_buffer",
+        "shadow_9slice_skips_interior_and_darkens_halo"
+      ],
+      "source": "hosttests/cases/test_gfx_m3_primitives.c",
+      "subject": "hosttests/cases/test_gfx_m3_primitives.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gicv3_suite",
       "layer": "host",
       "subsystem": "intr",

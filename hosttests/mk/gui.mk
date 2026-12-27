@@ -582,3 +582,23 @@ test-gui-theme-tokens: $(TEST_BLD)/test_gui_theme_tokens.elf
 	    --build-dir $(BUILD_DIR) --profile $(PROFILE) \
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
+
+$(GUI_HOST_DIR)/gfx_m3_primitives.o: $(TESTS_DIR)/libgfx/gfx_m3_primitives.c $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx_tokens.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/gfx_m3_shadow.o: $(TESTS_DIR)/libgfx/gfx_m3_shadow.c $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx_tokens.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/test_gfx_m3_primitives.o: $(TEST_CASES)/test_gfx_m3_primitives.c $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx_tokens.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(TEST_BLD)/test_gfx_m3_primitives.elf: $(GUI_HOST_DIR)/test_gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_m3_shadow.o $(GUI_HOST_DIR)/gfx_tokens.o
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^
+
+.PHONY: test-gfx-m3-primitives
+test-gfx-m3-primitives: $(TEST_BLD)/test_gfx_m3_primitives.elf
+	$(TEST_BLD)/test_gfx_m3_primitives.elf

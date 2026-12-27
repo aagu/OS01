@@ -134,7 +134,7 @@ install: $(ARCHIVE) $(SHARED)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install requires INSTALL_ROOT (staging tree)"; exit 1; }
 	rm -rf $(INSTALL_ROOT)
 	mkdir -p $(INSTALL_ROOT)/usr/include $(INSTALL_ROOT)/usr/lib
-	cp $(LIBGFX_DIR)/gfx.h $(LIBGFX_DIR)/gfx_tokens.h $(INSTALL_ROOT)/usr/include/
+	cp $(LIBGFX_DIR)/gfx.h $(LIBGFX_DIR)/gfx_tokens.h $(LIBGFX_DIR)/gfx_m3.h $(INSTALL_ROOT)/usr/include/
 	cp $(ARCHIVE) $(INSTALL_ROOT)/usr/lib/libgfx.a
 	cp $(SHARED) $(INSTALL_ROOT)/usr/lib/libgfx.so
 	@find $(INSTALL_ROOT) -type f ! -name manifest | sed 's|^$(INSTALL_ROOT)/||' | sort > $(INSTALL_ROOT)/manifest

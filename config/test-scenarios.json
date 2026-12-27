@@ -15008,6 +15008,30 @@
         "action": "unique",
         "reason": "Primary host unit test verifying GUI-6A shared libgfx Material 3 design tokens and palettes"
       }
+    },
+    {
+      "id": "gui.m3.primitives",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "m3_primitives",
+      "trigger": "host runner invokes test_gfx_m3_primitives.elf",
+      "assertions": [
+        "test_gfx_m3_primitives verifies corner LUT < 4 KiB, <= 1/255 parity with 4x4 integer fallback, zero-scratch-buffer rounded clip, and interior-skipping L1/L2 shadows"
+      ],
+      "failure_modes": [
+        "corner LUT exceeds 4 KiB, fallback parity drift > 1/255, rounded clip leaks corners, or 9-slice shadow overwrites interior pixels"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gfx_m3_primitives.c",
+        "selector": "test_gfx_m3_primitives",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-6A libgfx AA rounded rects, rounded clip, and 9-slice shadows"
+      }
     }
   ]
 }
