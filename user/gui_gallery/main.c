@@ -21,6 +21,7 @@
 #include <gui/gui_m3_widgets.h>
 
 #ifndef OS01_HOST_GALLERY
+#include <errno.h>
 #include <gfx.h>
 #include <unistd.h>
 #endif
@@ -387,9 +388,21 @@ int main(int argc, char **argv)
         free(pixels);
         return 1;
     }
-    gfx_sprite_blit(gfx, 0, 0, pixels, (uint32_t)opts.width,
+    if (gfx_acquire(gfx) != 0) {
+        fprintf(stderr, "gui_gallery: gfx_acquire failed (errno=%d)\n", errno);
+        gfx_close(gfx);
+        free(pixels);
+        return 1;
+    }
+    gfx_sprite_blit(gfx, 0, 0, pixels, (uint32_t)opts.width * 4u,
                     (uint32_t)opts.width, (uint32_t)opts.height, false, 0);
-    gfx_present(gfx);
+    if (gfx_present(gfx) != 0) {
+        fprintf(stderr, "gui_gallery: gfx_present failed (errno=%d)\n", errno);
+        gfx_release(gfx);
+        gfx_close(gfx);
+        free(pixels);
+        return 1;
+    }
 
     /* Simple interactive console controls: 1-4 seed, d dark/light, s scale, h focus, q quit */
     int ch;
@@ -409,10 +422,13 @@ int main(int argc, char **argv)
         gui_m3_theme_init(&theme, opts.seed, opts.dark_mode, opts.scale_pct);
         gui_m3_theme_set_high_contrast(&theme, opts.high_contrast);
         render_gallery(&surface, &theme);
-        gfx_sprite_blit(gfx, 0, 0, pixels, (uint32_t)opts.width,
+        gfx_sprite_blit(gfx, 0, 0, pixels, (uint32_t)opts.width * 4u,
                         (uint32_t)opts.width, (uint32_t)opts.height, false, 0);
-        gfx_present(gfx);
+        if (gfx_present(gfx) != 0) {
+            fprintf(stderr, "gui_gallery: gfx_present failed (errno=%d)\n", errno);
+        }
     }
+    gfx_release(gfx);
     gfx_close(gfx);
 #endif
 
