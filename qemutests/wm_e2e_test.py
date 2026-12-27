@@ -424,8 +424,9 @@ class WmCaseRunner:
                     f"fd syscall check failed (ok={ok_fd} rc={rc_fd} out={out_fd!r})",
                 )
             self._run_cmd_with_rc(
-                "rm -f /tmp/wmctl_ready /tmp/wmctl_go /tmp/wmctl_rst.out; "
-                "/bin/test_wm_control restart /tmp/wmctl_ready /tmp/wmctl_go > /tmp/wmctl_rst.out 2>&1 & "
+                "rm -f /tmp/wmctl_ready /tmp/wmctl_go /tmp/wmctl_rst.out /tmp/wmctl_rst.rc; "
+                "(/bin/test_wm_control restart /tmp/wmctl_ready /tmp/wmctl_go > /tmp/wmctl_rst.out 2>&1; "
+                "echo $? > /tmp/wmctl_rst.rc) & "
                 "printf '%s\\n' \"$!\" > /tmp/wmctl_rst.pid",
                 timeout=self.cmd_timeout,
             )
@@ -445,13 +446,14 @@ class WmCaseRunner:
             if not ctl_kv2:
                 return self._fail(reasons, outcomes, case_name, "restarted WM did not become ready")
             self._run_cmd_with_rc("echo GO > /tmp/wmctl_go", timeout=self.cmd_timeout)
+            self._wait_kv("/tmp/wmctl_rst.rc", lambda d: True, timeout=12.0)
             ok_rw, rc_rw, out_rw = self._run_cmd_with_rc(
-                "wait $(cat /tmp/wmctl_rst.pid 2>/dev/null); rc=$?; cat /tmp/wmctl_rst.out; exit $rc",
-                timeout=15.0,
+                "rc=$(cat /tmp/wmctl_rst.rc 2>/dev/null || echo 1); cat /tmp/wmctl_rst.out; exit $rc",
+                timeout=self.cmd_timeout,
             )
             self._run_cmd_with_rc(
                 "kill $(cat /tmp/wm_ctl.pid 2>/dev/null) 2>/dev/null; "
-                f"rm -f {ctl_sock} {ctl_probe} {ctl_probe2} /tmp/wm_ctl.pid /tmp/wmctl_ready /tmp/wmctl_go /tmp/wmctl_rst.pid /tmp/wmctl_rst.out",
+                f"rm -f {ctl_sock} {ctl_probe} {ctl_probe2} /tmp/wm_ctl.pid /tmp/wmctl_ready /tmp/wmctl_go /tmp/wmctl_rst.pid /tmp/wmctl_rst.out /tmp/wmctl_rst.rc",
                 timeout=self.cmd_timeout,
             )
             time.sleep(0.4)

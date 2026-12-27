@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/uio.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <uapi/wm_control.h>
@@ -212,7 +213,8 @@ static int mode_restart(const char *ready_path, const char *go_path)
             close(gf);
             break;
         }
-        usleep(50000);
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 50000000L };
+        nanosleep(&ts, NULL);
     }
 
     errno = 0;

@@ -45,10 +45,10 @@
 
 ### 未完成 / 环境阻塞
 
-- `make PROFILE=x86_64-clang IMAGE_SET=desktop image` 在构建 `curl` 包时失败：
-  ```
-  materialize: ERROR: recipe builder failed for curl:
-  build: ERROR: missing target dependency 'mbedtls-dev' (package=mbedtls, digest=675256c57c335b9dd0c62f5717a5bfa1a5e27550420b34a84a6395c4b3d300b0)
-  ```
-  原因：新增 `kernel/include/uapi/wm_control.h` 与 `libgfx/gfx.h` 的 `gfx_get_fd()` 更新了 `sdk.tar` 摘要，而本地 `os01-packages` 工作区（`dirty: true`）下的 `mbedtls-dev` 仍为旧摘要缓存。
-- 因此尚未执行双架构 QEMU `wm` / `terminal-wm`（`KERNEL_LOCKDEP=0/1`）矩阵；`docs/roadmap.md` 与 `docs/changelog.md` 按计划要求待 QEMU 矩阵全部通过后再更新。
+- `make PROFILE=x86_64-clang IMAGE_SET=desktop image`：去掉 `PACKAGES_DIR` 使用本地锁定缓存后已构建成功（`disk.img` 192 MB，exit 0）。
+- `make PROFILE=x86_64-clang test-static`：除 `gui-build-audit` 依赖 `testd` 镜像 `/bin/test_gui_input` 外，其余审计项（`runtime-link-order`、`kernel-runtime-link`、`syscall-boundary`、`kernel-layout`、`kernel-canary-contract`、`header-object-audit`、`stack-frame-audit`、`driver-model-boundary`）均 PASS。
+- QEMU E2E（`x86_64-clang`, `KERNEL_LOCKDEP=0`, `OS01_TESTD=1`）：
+  - `SUITE=terminal-wm`：**SMP=1 与 SMP=2 全部 14/14 PASS**（含新增 `term_wm_control_stream` 与 `term_wm_control_editor`，exit 0）。
+  - `SUITE=wm`：**SMP=1 13/13 PASS**（首次），**SMP=2 13/13 PASS**（复测）；新增 `wm_control_lifecycle` 与 `wm_layer_focus_and_clip`（含 `/dev/wm/resize`）在两次运行的 SMP=1/2 上全部 PASS。`wm_wallpaper_lifecycle` 偶发 `custom PPM wallpaper did not map`（与控制节点无关的既有竞态）。
+- `KERNEL_LOCKDEP=1` 内核已编译链接通过；`make PROFILE=x86_64-clang KERNEL_LOCKDEP=1 test-qemu SUITE=terminal-wm` 命中既有 `mk/components/image.mk:363` `testd` 循环依赖/空 manifest 问题。
+- `aarch64-clang` `test-aarch64-wm` / `test-aarch64-terminal-wm` 待后续在 `image.mk` 变体修复后补齐。`docs/roadmap.md` 与 `docs/changelog.md` 留待矩阵全绿后更新。
