@@ -19,7 +19,16 @@ cat /dev/wm/clipboard
 /bin/wmclip --clear
 ```
 
-dte 命令行使用 `exec -s -i buffer -e errmsg /bin/wmclip` 发送缓冲区或选区，使用 `exec -s -o buffer -e errmsg /bin/cat /dev/wm/clipboard` 插入内容。调整窗口可用 `exec -s -e errmsg /bin/ash -c 'echo 640 400 > /dev/wm/resize'`。以锁定版 dte 的实际命令执行、文本转换和子进程状态为准。编辑器保存普通文件的临时文件和 rename 流程不适用于设备。
+在 dte 命令行执行以下命令。示例使用已保存的 /tmp/notes.txt 和独立的输出路径，先确认输出路径可覆盖。
+
+```text
+exec -s /bin/ash -c '/bin/wmclip < /tmp/notes.txt'
+exec -s /bin/ash -c 'cat /dev/wm/clipboard > /tmp/from-clip.txt'
+open /tmp/from-clip.txt
+exec -s /bin/ash -c 'echo 640 400 > /dev/wm/resize'
+```
+
+锁定版 dte 的 fork_exec 在父进程等待错误管道 EOF 后才泵送缓冲区。当前 OS01 的 pipe2 和 exec 路径不能保证该管道在 exec 时关闭。使用 ash 的文件重定向，让子进程独立完成 I/O，避免 exec -i buffer 和 -o buffer 的管道互等。编辑器保存普通文件的临时文件和 rename 流程不适用于设备。
 
 - 支持 O_RDONLY、O_WRONLY、O_RDWR、O_CLOEXEC 和 shell 的 O_CREAT、O_TRUNC。打开和关闭无写入副作用。拒绝 O_APPEND 和非法访问模式（EINVAL），错误方向 EBADF。非阻塞操作需要转交 WM 时返回 EAGAIN，缓存读取可立即完成。lseek 返回 ESPIPE。节点不提供 mmap 或普通文件截断。 F_SETFL 不允许设置 O_APPEND，变更 O_NONBLOCK 后按新值执行。非阻塞 I/O 对共享 pos_lock 用 mutex_trylock，竞争返回 EAGAIN。
 - 每个打开文件描述绑定当前服务代次。首次非零长度读取向 WM 取快照，按字节分段读到 EOF，同一描述的 dup、fork 共享游标，重新打开获取新值。快照在服务换代后失效，旧描述后续操作返回 ENODEV。读取失败不推进游标。写入独立于读取游标，已取得的快照保持到关闭。
