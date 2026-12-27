@@ -354,6 +354,12 @@ $(TEST_BLD)/test_elf_load_4k.o: $(TEST_CASES)/test_elf_load_4k.c
 $(TEST_BLD)/test_elf_load_4k.elf: $(TEST_BLD)/test_elf_load_4k.o $(LINK_GROUP_elf-load-4k)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_elf-load-4k) -o $@ $^
 
+$(TEST_BLD)/test_event_trace.o: $(TEST_CASES)/test_event_trace.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_event-trace)),$(LINK_CFLAGS_event-trace),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_event_trace.elf: $(TEST_BLD)/test_event_trace.o $(LINK_GROUP_event-trace)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_event-trace) -o $@ $^
+
 $(TEST_BLD)/test_exception_trace.o: $(TEST_CASES)/test_exception_trace.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_exception-trace)),$(LINK_CFLAGS_exception-trace),$(HOST_CFLAGS)) -c $< -o $@

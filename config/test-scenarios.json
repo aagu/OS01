@@ -13122,6 +13122,34 @@
       }
     },
     {
+      "id": "trace.percpu.host",
+      "owner": "host",
+      "component": "trace",
+      "behavior": "percpu_event_ring",
+      "trigger": "host runner invokes test_event_trace.elf",
+      "assertions": [
+        "per-CPU event ring keeps the 32-byte record and 40-byte slot layout, rejects seq 0 and overwritten sequence numbers, saturates at UINT64_MAX, and reports an overwrite in progress or during copy as missed without tearing or retrying",
+        "four independent rings take 10000 concurrent writes each while two readers accept only intact records; emit validates publication state, id, CPU and IRQ state; snapshots and /proc/trace handles reproduce every record, loss metadata and boundary read"
+      ],
+      "failure_modes": [
+        "reader accepts a torn record, a record from another CPU, or a sequence number outside the window",
+        "writer wraps the sequence counter past UINT64_MAX or the reader spins on an in-flight overwrite",
+        "snapshot drops records, reports wrong overwritten/missed counts, or emits invalid Chrome Trace JSON"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_event_trace.c",
+        "selector": "test_event_trace",
+        "subcase": "test_wrap",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying the per-CPU lock-free event ring protocol, emit validation, snapshot formatting and procfs trace-handle contracts"
+      }
+    },
+    {
       "id": "userland.bugreport.host",
       "owner": "host",
       "component": "monitor",

@@ -707,3 +707,18 @@ $(TEST_BLD)/bugreport_tar.o: $(TESTS_DIR)/user/bugreport/tar.c $(TESTS_DIR)/user
 
 LINK_CFLAGS_bugreport-logic = $(BUGREPORT_HOST_CFLAGS)
 LINK_GROUP_bugreport-logic = $(TEST_BLD)/bugreport_config.o $(TEST_BLD)/bugreport_tar.o
+
+# Per-CPU event trace (OSREF-5 ①).  The cases drive the REAL
+# kernel/trace/event.c ring protocol; the deterministic pause points exist
+# only in the host-test build of that object.
+EVENT_TRACE_HOST_CFLAGS := $(HOST_CFLAGS) -DCONFIG_KERNEL_EVENT_TRACE=1 -pthread \
+    $(KERNEL_INC)
+$(TEST_BLD)/event_trace_production.o: $(TESTS_DIR)/kernel/trace/event.c \
+		$(TESTS_DIR)/kernel/include/trace/event.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(EVENT_TRACE_HOST_CFLAGS) -c $< -o $@
+
+# test_event_trace — generated via link: metadata (see mk/generated/test-link-rules.mk)
+LINK_CFLAGS_event-trace = $(EVENT_TRACE_HOST_CFLAGS)
+LINK_LDFLAGS_event-trace = -pthread
+LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o
