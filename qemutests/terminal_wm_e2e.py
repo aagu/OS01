@@ -724,6 +724,67 @@ class TerminalWmCaseRunner:
             time.sleep(0.3)
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
+            # ── 7-pre. Control node streaming clipboard (wmclip) & direct ash redirection ──
+            case_name = "term_wm_control_stream"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            stream_script = (
+                "set -e\n"
+                "printf '%s' 'ash-direct' > /dev/wm/clipboard\n"
+                "got=$(cat /dev/wm/clipboard)\n"
+                "[ \"$got\" = 'ash-direct' ]\n"
+                "n=$(wc -c < /dev/wm/clipboard)\n"
+                "[ \"$n\" -eq 10 ]\n"
+                "i=0; : > /tmp/clip3840.txt\n"
+                "while [ $i -lt 384 ]; do printf '0123456789' >> /tmp/clip3840.txt; i=$((i+1)); done\n"
+                "cat /tmp/clip3840.txt | /bin/wmclip\n"
+                "cmp /tmp/clip3840.txt /dev/wm/clipboard\n"
+                "cp /tmp/clip3840.txt /tmp/clip3841.txt; printf 'Z' >> /tmp/clip3841.txt\n"
+                "if /bin/wmclip < /tmp/clip3841.txt 2>/dev/null; then exit 11; fi\n"
+                "cmp /tmp/clip3840.txt /dev/wm/clipboard\n"
+                "/bin/wmclip --clear\n"
+                "n=$(wc -c < /dev/wm/clipboard)\n"
+                "[ \"$n\" -eq 0 ]\n"
+                "rm -f /tmp/clip3840.txt /tmp/clip3841.txt\n"
+                "echo STREAM_OK\n"
+            )
+            ok_st, rc_st, out_st = self._run_cmd_with_rc(
+                f"cat <<'EOF' > /tmp/wm_ctl_stream.sh\n{stream_script}EOF\nsh /tmp/wm_ctl_stream.sh",
+                timeout=30.0,
+            )
+            if not ok_st or rc_st != 0 or "STREAM_OK" not in out_st:
+                return self._fail(
+                    reasons, outcomes, case_name,
+                    f"stream control failed: ok={ok_st} rc={rc_st} out={out_st!r}",
+                )
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 7-pre2. Control node dte editor clipboard roundtrip (>512 bytes) ──
+            case_name = "term_wm_control_editor"
+            self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
+            editor_script = (
+                "set -e\n"
+                "i=0; : > /tmp/notes.txt\n"
+                "while [ $i -lt 40 ]; do printf 'LINE_%02d_OS01_EDITOR_CLIP\\n' $i >> /tmp/notes.txt; i=$((i+1)); done\n"
+                "rm -f /tmp/from-clip.txt\n"
+                "/bin/dte -c \"exec -s /bin/ash -c '/bin/wmclip < /tmp/notes.txt'\" "
+                "-c \"exec -s /bin/ash -c 'cat /dev/wm/clipboard > /tmp/from-clip.txt'\" "
+                "-c 'open /tmp/from-clip.txt' -c 'quit -f'\n"
+                "cmp /tmp/notes.txt /dev/wm/clipboard\n"
+                "cmp /tmp/notes.txt /tmp/from-clip.txt\n"
+                "rm -f /tmp/notes.txt /tmp/from-clip.txt\n"
+                "echo EDITOR_OK\n"
+            )
+            ok_ed, rc_ed, out_ed = self._run_cmd_with_rc(
+                f"cat <<'EOF' > /tmp/wm_ctl_editor.sh\n{editor_script}EOF\nsh /tmp/wm_ctl_editor.sh",
+                timeout=30.0,
+            )
+            if not ok_ed or rc_ed != 0 or "EDITOR_OK" not in out_ed:
+                return self._fail(
+                    reasons, outcomes, case_name,
+                    f"editor control failed: ok={ok_ed} rc={rc_ed} out={out_ed!r}",
+                )
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
             # ── 7a. Cross-window clipboard (drag-select + Ctrl+Shift+C in TermB -> Ctrl+Shift+V in TermA) ──
             case_name = "term_wm_clipboard_roundtrip"
             self.log(f"  [terminal-wm smp={self.smp}] {case_name}")

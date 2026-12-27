@@ -19,7 +19,7 @@ ifneq ($(ITIMER_ACCEPTANCE),1)
 USER_FLAT_SOURCES := $(filter-out itimer_probe.c,$(USER_FLAT_SOURCES))
 endif
 ifneq ($(OS01_TESTD),1)
-USER_FLAT_SOURCES := $(filter-out test_curl_dns.c,$(USER_FLAT_SOURCES))
+USER_FLAT_SOURCES := $(filter-out test_curl_dns.c test_wm_control.c,$(USER_FLAT_SOURCES))
 endif
 ifneq ($(filter 1,$(OS01_SYSTEST) $(OS01_TESTD) $(OS01_USERSPACE_TEST)),1)
 USER_FLAT_SOURCES := $(filter-out test_af_unix.c,$(USER_FLAT_SOURCES))

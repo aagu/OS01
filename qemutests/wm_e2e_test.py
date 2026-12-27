@@ -391,6 +391,77 @@ class WmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, "initial screendump failed")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
+            # ── 0a. WM control node lifecycle & real syscall checks ──
+            case_name = "wm_control_lifecycle"
+            self.log(f"  [wm smp={self.smp}] {case_name}")
+            ok_abs, rc_abs, out_abs = self._run_cmd_with_rc(
+                "/bin/test_wm_control absent", timeout=self.cmd_timeout
+            )
+            if not ok_abs or rc_abs != 0:
+                return self._fail(
+                    reasons, outcomes, case_name,
+                    f"absent check failed (ok={ok_abs} rc={rc_abs} out={out_abs!r})",
+                )
+            ctl_nonce = f"ctl{self.smp}_{int(time.time())}"
+            ctl_sock = f"/tmp/wm-ctl-{ctl_nonce}.sock"
+            ctl_probe = f"/tmp/wm-probe-{ctl_nonce}.state"
+            ok_s, rc_s, _ = self._run_cmd_with_rc(
+                f"/bin/wm --socket {ctl_sock} --probe {ctl_nonce} & printf '%s\\n' \"$!\" > /tmp/wm_ctl.pid",
+                timeout=self.cmd_timeout,
+            )
+            if not ok_s or rc_s != 0:
+                return self._fail(reasons, outcomes, case_name, "failed to start WM for control lifecycle")
+            ctl_kv = self._wait_kv(ctl_probe, lambda d: d.get("ready") == "1", timeout=STARTUP_TIMEOUT_SECONDS)
+            if not ctl_kv:
+                return self._fail(reasons, outcomes, case_name, "WM control lifecycle instance not ready")
+            ok_fd, rc_fd, out_fd = self._run_cmd_with_rc(
+                "/bin/test_wm_control fd", timeout=self.cmd_timeout
+            )
+            if not ok_fd or rc_fd != 0:
+                self._run_cmd_with_rc("kill $(cat /tmp/wm_ctl.pid 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+                return self._fail(
+                    reasons, outcomes, case_name,
+                    f"fd syscall check failed (ok={ok_fd} rc={rc_fd} out={out_fd!r})",
+                )
+            self._run_cmd_with_rc(
+                "rm -f /tmp/wmctl_ready /tmp/wmctl_go /tmp/wmctl_rst.out; "
+                "/bin/test_wm_control restart /tmp/wmctl_ready /tmp/wmctl_go > /tmp/wmctl_rst.out 2>&1 & "
+                "printf '%s\\n' \"$!\" > /tmp/wmctl_rst.pid",
+                timeout=self.cmd_timeout,
+            )
+            rst_ready = self._wait_kv("/tmp/wmctl_ready", lambda d: True, timeout=8.0)
+            if rst_ready is None:
+                self._run_cmd_with_rc("kill $(cat /tmp/wm_ctl.pid 2>/dev/null) $(cat /tmp/wmctl_rst.pid 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+                return self._fail(reasons, outcomes, case_name, "restart probe did not signal ready")
+            self._run_cmd_with_rc("kill $(cat /tmp/wm_ctl.pid 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+            time.sleep(0.5)
+            ctl_nonce2 = f"ctl2{self.smp}_{int(time.time())}"
+            ctl_probe2 = f"/tmp/wm-probe-{ctl_nonce2}.state"
+            self._run_cmd_with_rc(
+                f"/bin/wm --socket {ctl_sock} --probe {ctl_nonce2} & printf '%s\\n' \"$!\" > /tmp/wm_ctl.pid",
+                timeout=self.cmd_timeout,
+            )
+            ctl_kv2 = self._wait_kv(ctl_probe2, lambda d: d.get("ready") == "1", timeout=STARTUP_TIMEOUT_SECONDS)
+            if not ctl_kv2:
+                return self._fail(reasons, outcomes, case_name, "restarted WM did not become ready")
+            self._run_cmd_with_rc("echo GO > /tmp/wmctl_go", timeout=self.cmd_timeout)
+            ok_rw, rc_rw, out_rw = self._run_cmd_with_rc(
+                "wait $(cat /tmp/wmctl_rst.pid 2>/dev/null); rc=$?; cat /tmp/wmctl_rst.out; exit $rc",
+                timeout=15.0,
+            )
+            self._run_cmd_with_rc(
+                "kill $(cat /tmp/wm_ctl.pid 2>/dev/null) 2>/dev/null; "
+                f"rm -f {ctl_sock} {ctl_probe} {ctl_probe2} /tmp/wm_ctl.pid /tmp/wmctl_ready /tmp/wmctl_go /tmp/wmctl_rst.pid /tmp/wmctl_rst.out",
+                timeout=self.cmd_timeout,
+            )
+            time.sleep(0.4)
+            if not ok_rw or rc_rw != 0:
+                return self._fail(
+                    reasons, outcomes, case_name,
+                    f"restart check failed (ok={ok_rw} rc={rc_rw} out={out_rw!r})",
+                )
+            outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
             # ── 0b. Layered surface stacking, work area, focus, and clipping ──
             case_name = "wm_layer_focus_and_clip"
             self.log(f"  [wm smp={self.smp}] {case_name}")
@@ -928,6 +999,45 @@ class WmCaseRunner:
             )
             if not kv or int(kv.get("focused", "0")) != norm_w["id"]:
                 return False, 1, f"focus did not fall back to NORMAL after OVERLAY close: {kv}"
+
+            # Control node resize check on focused LyNorm (restore initial size afterwards)
+            orig_cw, orig_ch = norm_w["cw"], norm_w["ch"]
+            ok_rz, rc_rz, out_rz = self._run_cmd_with_rc(
+                "echo '320 200' > /dev/wm/resize", timeout=self.cmd_timeout
+            )
+            if not ok_rz or rc_rz != 0:
+                return False, 1, f"/dev/wm/resize write failed (ok={ok_rz} rc={rc_rz} out={out_rz!r})"
+            kv_rz = self._wait_kv(
+                probe,
+                lambda d: any(
+                    w.get("title") == "LyNorm" and w.get("cw") == 320 and w.get("ch") == 200
+                    for w in self._get_wm_windows(d, include_passive=True)
+                ),
+                timeout=8.0,
+            )
+            if not kv_rz:
+                return False, 1, "LyNorm did not resize to 320x200 via /dev/wm/resize"
+            ok_rb, rc_rb, out_rb = self._run_cmd_with_rc(
+                "cat /dev/wm/resize", timeout=self.cmd_timeout
+            )
+            if not ok_rb or rc_rb != 0 or out_rb.strip() != "320 200":
+                return False, 1, f"/dev/wm/resize readback mismatch: ok={ok_rb} rc={rc_rb} out={out_rb!r}"
+            ok_bad, rc_bad, _ = self._run_cmd_with_rc(
+                "echo '10 10' > /dev/wm/resize", timeout=self.cmd_timeout
+            )
+            if ok_bad and rc_bad == 0:
+                return False, 1, "/dev/wm/resize accepted out-of-range 10x10"
+            self._run_cmd_with_rc(
+                f"echo '{orig_cw} {orig_ch}' > /dev/wm/resize", timeout=self.cmd_timeout
+            )
+            self._wait_kv(
+                probe,
+                lambda d: any(
+                    w.get("title") == "LyNorm" and w.get("cw") == orig_cw and w.get("ch") == orig_ch
+                    for w in self._get_wm_windows(d, include_passive=True)
+                ),
+                timeout=8.0,
+            )
 
             # Close TOP -> work_top returns to 0
             self._run_cmd_with_rc("kill $(cat /tmp/ly_top.pid 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
