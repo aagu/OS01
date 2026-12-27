@@ -206,8 +206,16 @@ int kernel_main(const struct boot_context *bootctx)
     // ═══ 8.4. Per-CPU event tracing ════════════════════════════
     // The topology is published and TSC calibration has ended.  Losing
     // the ring table only costs /proc/trace; the kernel keeps booting.
-    if (event_trace_init() != 0)
+    if (event_trace_init() != 0) {
         log_warn("trace: per-CPU event ring table unavailable\n");
+    }
+#ifdef CONFIG_EVENT_TRACE_TESTD
+    else {
+        // One real cross-CPU TLB shootdown while nothing else runs, so
+        // the acceptance can match its completion in a later snapshot.
+        event_trace_testd_probe();
+    }
+#endif
 #endif
 
     // ═══ 8.5. Post-SMP selftest & probes ══════════════════════

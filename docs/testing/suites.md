@@ -35,6 +35,7 @@
 | `test-user-canary` | `test-static` 的子集但可单独调用；前置条件（`USER_ARTIFACTS`、busybox、rootfs 清单）不同 |
 | `test-pmm-boot-reservation` | `test-host` 的子步骤；可单独调用以便 PMM-only 调试 |
 | `test-event-trace-export` | 由 `test_event_trace` 宿主用例输出真实 C 快照（`kernel/trace/export.c`），交给 `scripts/trace_to_perfetto.py` 校验并逐字节比对；横跨 C 导出器与 Python 校验器 |
+| `test-event-trace` | 复用 `qemutests/wm_e2e_test.py --event-trace` 与 `testd` + lockdep + event-trace 镜像，在真实 WM 工作负载周围由客体的 `/bin/test_event_trace` 分块回传 `/proc/trace` 快照；横跨内核追踪、procfs 与 Python 校验器 |
 
 **Focused compatibility checks** 在 alias 窗口期间保留可见于 `make help`，保留其原始的窄行为：
 
@@ -280,6 +281,51 @@ make PROFILE=aarch64-clang test-curl-tls
 （schema v2）、`curl-tls.json`（逐步骤 rc/输出、宿主逐端点请求与镜像摘要）、
 `serial.log`。对应夜间 suite 为 `curl-tls-x86_64` 与 `curl-tls-aarch64`；
 验收记录见 [`../superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md`](../superpowers/reports/2026-12-27-curl-5-6-tls-qemu.md)。
+
+### `test-event-trace`：OSREF-5 ① 每核事件追踪双架构实采
+
+```bash
+make PROFILE=x86_64-clang test-event-trace
+make PROFILE=aarch64-clang test-event-trace
+make PROFILE=<profile> test-event-trace TRACE_CASE=disabled   # 或 TRACE_CASE=single
+```
+
+独立入口先构建 `wm-viewer-headless` 与 `OS01_TESTD=1 KERNEL_LOCKDEP=1
+KERNEL_EVENT_TRACE=1 IMAGE_SET=test-gui` 的镜像
+`build/<profile>/image/sets/test-gui/testd-lockdep-event-trace/disk.img`
+（含 `/bin/testd` 与 `/bin/test_event_trace`），再运行
+`qemutests/wm_e2e_test.py --event-trace --cpus 2`：常规 WM 用例照常执行，另加三个
+追踪用例。
+
+1. `event_trace_tlb`：testd 内核在引导早期（`event_trace_init` 成功后、其余初始化前）
+   向 CPU 1 发起一次真实的跨核 TLB shootdown，并经 testchan 报告
+   `event_trace_tlb {cpu,gen,ok}`。握手后的第一个快照必须在 CPU 1 上含有带该代数的
+   `tlb_ipi`（ID 3）记录、带架构标识的 `irq`（ID 2，`arg1` 在 x86_64 为 1、aarch64 为 2）
+   与 `sched_switch`（ID 1）。每个 CPU 只保留最近 256 条记录，周期时钟会不断覆盖窗口，
+   因此这一步先于其他用例执行；记录缺失只能换一台新 VM 重跑。
+2. `event_trace_syscalls`：客体工具检查 `/proc/trace` 的只读打开与 seek 契约
+   （写、读写与截断打开 `EACCES`；`dup` 共享偏移；分段读一致；`SEEK_SET` 回读；
+   `SEEK_END` 与溢出的 `SEEK_CUR` 返回 `EINVAL` 且不动偏移），随后运行一对 futex
+   等待/唤醒线程；快照必须含有等待者的 `futex_wait`（ID 4，带超时）与唤醒者的
+   `futex_wake`（ID 5，唤醒 1 个）。
+3. `event_trace_wm`：三个窗口映射并确认画面更新后读取 `/tmp/wm.pid`；快照必须含有
+   该合成器 PID 的 `wm_frame`（ID 6，矩形数 ≥ 1）。WM 按需渲染，未采到提交时会先做一次
+   真实的指针移动再采（至多 3 次）。三份快照合起来必须覆盖 ID 1–6，WM 快照覆盖两个 CPU。
+
+每份快照都由**一次** `open("/proc/trace")` 取得（每次打开各自不变），经 testd 通道按
+≤ 8192 字节分块回传并逐段核对长度，再交给 `scripts/trace_to_perfetto.py` 校验；校验
+通过后才写出 Perfetto 文件并逐字节比对。证据在
+`build/<profile>/logs/tests/<suite>/<run-id>/smp2/`：`event-trace-{tlb,futex,wm}.json`
+与对应的 `.perfetto.json`，回传失败时保留 `event-trace-<label>.partial`
+（suite 为 x86_64 的 `wm` / aarch64 的 `aarch64-wm`）。
+
+`TRACE_CASE=disabled` 构建 `KERNEL_EVENT_TRACE=0` 的 `testd-lockdep` 镜像并以
+`--trace-smoke=disabled --cpus 1` 启动：`/proc/trace` 必须是 `ENOENT` 且 `/proc` 中无
+`trace` 项。`TRACE_CASE=single` 用追踪镜像以 `--trace-smoke=single --cpus 1` 启动：
+检查打开/seek 契约并采一份快照，只覆盖 CPU 0，且没有 `event_trace_tlb` 消息（探针在
+单核上跳过）。两种 smoke 在握手后执行完即退出。该目标拒绝其他 profile、冲突的测试或
+启动变体开关，以及与所选 `TRACE_CASE` 不一致的 `OS01_TESTD` / `KERNEL_LOCKDEP` /
+`KERNEL_EVENT_TRACE`。
 
 ### `test-qemu-usb-boot`：USB boot 门禁（单组入口）
 

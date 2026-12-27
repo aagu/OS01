@@ -41,6 +41,20 @@ from qemutests.gui_test import (  # noqa: E402
     parse_ppm,
     surface_diff,
 )
+from qemutests.event_trace import (  # noqa: E402
+    ALL_EVENT_IDS,
+    TraceCaptureError,
+    capture,
+    check_futex,
+    check_tlb,
+    check_wm,
+    cpu_ids,
+    event_ids,
+    run_absent,
+    run_access,
+    run_futex,
+    tlb_messages,
+)
 
 CORE_MATRIX = (1, 2)
 KEY_PACE_SECONDS = 0.05
@@ -49,6 +63,12 @@ MOUSE_STEP_MAX = 48
 STARTUP_TIMEOUT_SECONDS = 20.0
 MIN_DISTINCT_COLORS = 5
 MIN_SURFACE_DIFF = 0.01
+# --event-trace WM capture: the WM renders on demand and every CPU keeps
+# only its last 256 records, so a capture that shows no present is followed
+# by a real one (a pointer move) and taken again.
+TRACE_WM_ATTEMPTS = 3
+TRACE_WM_MOVE = 24
+TRACE_WM_SETTLE_SECONDS = 0.4
 
 _ACTIVE_RUNNERS: List["WmCaseRunner"] = []
 
@@ -131,9 +151,13 @@ class WmCaseRunner:
         timeout: Optional[float] = None,
         arch: str = "x86_64",
         qemu_bin: Optional[str] = None,
+        event_trace: bool = False,
+        trace_smoke: Optional[str] = None,
     ):
         if arch not in ("x86_64", "aarch64"):
             raise ValueError(f"unsupported arch: {arch!r}")
+        if trace_smoke not in (None, "disabled", "single"):
+            raise ValueError(f"unsupported trace smoke mode: {trace_smoke!r}")
         self.smp = smp
         self.image = image
         self.firmware = firmware
@@ -148,6 +172,9 @@ class WmCaseRunner:
         self.cmd_timeout = min(self.timeout, 20.0 if arch == "aarch64" else 15.0)
         self.qmp: Optional[Any] = None
         self.session: Optional[Any] = None
+        self.event_trace = event_trace
+        self.trace_smoke = trace_smoke
+        self._trace_snapshots: List[dict] = []
 
     def _serial_text(self) -> str:
         if isinstance(self.session, MachineSession):
@@ -305,6 +332,131 @@ class WmCaseRunner:
         outcomes.append({"smp": self.smp, "case": case_name, "status": "FAIL", "reason": reason})
         return False, reasons, outcomes
 
+    # ── event tracing (OSREF-5 ①) ──
+    # qemutests/event_trace.py raises TraceCaptureError with the reason; a
+    # case either passes whole or fails through _fail, and every snapshot
+    # it took stays in run_dir.  A missing TLB record cannot be produced
+    # again (the probe runs once at boot: that takes a new VM); any other
+    # missing record takes the workload that produces it to run again.
+
+    def _trace_capture(self, label: str) -> dict:
+        snap = capture(self.session, self.run_dir, label)
+        self._trace_snapshots.append(snap)
+        self.log(
+            f"  [wm smp={self.smp}] event trace {label}: {snap['bytes']} bytes "
+            f"in {snap['chunks']} chunk(s) -> {snap['path']}"
+        )
+        return snap
+
+    def _trace_case(
+        self,
+        reasons: List[str],
+        outcomes: List[dict],
+        case_name: str,
+        steps: Callable[[], None],
+    ) -> Optional[Tuple[bool, List[str], List[dict]]]:
+        self.log(f"  [wm smp={self.smp}] {case_name}")
+        try:
+            steps()
+        except TraceCaptureError as exc:
+            return self._fail(reasons, outcomes, case_name, f"event trace check failed: {exc}")
+        outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+        return None
+
+    def _run_trace_smoke(
+        self, reasons: List[str], outcomes: List[dict]
+    ) -> Tuple[bool, List[str], List[dict]]:
+        """--trace-smoke on one CPU: the only case of the run."""
+
+        def steps() -> None:
+            if self.trace_smoke == "disabled":
+                run_absent(self.session, "disabled")
+                return
+            run_access(self.session, "access")
+            snap = self._trace_capture("single")
+            cpus = cpu_ids(snap["trace"])
+            if cpus != {0}:
+                raise TraceCaptureError(f"the one-CPU snapshot covers CPUs {sorted(cpus)}")
+            messages = tlb_messages(self.session)
+            if messages:
+                raise TraceCaptureError(f"{len(messages)} event_trace_tlb message(s) on one CPU")
+
+        failure = self._trace_case(reasons, outcomes, f"trace_smoke_{self.trace_smoke}", steps)
+        if failure:
+            return failure
+        return True, reasons, outcomes
+
+    def _run_trace_boot_checks(
+        self, reasons: List[str], outcomes: List[dict]
+    ) -> Optional[Tuple[bool, List[str], List[dict]]]:
+        """--event-trace, straight after the handshake.  The TLB shootdown
+        goes first: its completion is the oldest record in CPU 1's ring and
+        the periodic tick keeps overwriting the window."""
+        if self.smp < 2:
+            return self._fail(
+                reasons, outcomes, "event_trace_tlb",
+                "--event-trace needs a two-CPU guest (--cpus 2): the shootdown completes on CPU 1",
+            )
+
+        def tlb_steps() -> None:
+            snap = self._trace_capture("tlb")
+            info = check_tlb(snap["trace"], tlb_messages(self.session), arch=self.arch)
+            self.log(
+                f"  [wm smp={self.smp}] event trace tlb: cpu={info['cpu']} "
+                f"gen={info['gen']} at {info['timestamp']} ns"
+            )
+
+        failure = self._trace_case(reasons, outcomes, "event_trace_tlb", tlb_steps)
+        if failure:
+            return failure
+
+        def syscall_steps() -> None:
+            run_access(self.session, "access")
+            wait_tid, wake_tid = run_futex(self.session, "futex")
+            snap = self._trace_capture("futex")
+            check_futex(snap["trace"], wait_tid, wake_tid)
+
+        return self._trace_case(reasons, outcomes, "event_trace_syscalls", syscall_steps)
+
+    def _trace_wm_steps(self) -> None:
+        ok, rc, out = self._run_cmd_with_rc("cat /tmp/wm.pid", timeout=self.cmd_timeout)
+        words = out.split()
+        pid_text = words[-1] if words else ""
+        if not ok or rc != 0 or not pid_text.isdigit():
+            raise TraceCaptureError(
+                f"cannot read the WM pid from /tmp/wm.pid (ok={ok} rc={rc} out={out!r})")
+        pid = int(pid_text)
+
+        snap: dict = {}
+        last: Optional[TraceCaptureError] = None
+        for attempt in range(TRACE_WM_ATTEMPTS):
+            if attempt:
+                self._move_rel(TRACE_WM_MOVE, TRACE_WM_MOVE)
+                time.sleep(TRACE_WM_SETTLE_SECONDS)
+            snap = self._trace_capture("wm" if attempt == 0 else f"wm-retry{attempt}")
+            try:
+                check_wm(snap["trace"], pid)
+            except TraceCaptureError as exc:
+                last = exc
+                continue
+            last = None
+            break
+        if last is not None:
+            raise last
+
+        # Taken together, the run's snapshots carry the whole event
+        # dictionary, and the WM one both CPUs.
+        ids: set = set()
+        for taken in self._trace_snapshots:
+            ids |= event_ids(taken["trace"])
+        missing = sorted(ALL_EVENT_IDS - ids)
+        if missing:
+            raise TraceCaptureError(f"the captures lack event ids {missing}")
+        cpus = cpu_ids(snap["trace"])
+        if cpus != set(range(self.smp)):
+            raise TraceCaptureError(
+                f"the WM snapshot covers CPUs {sorted(cpus)}, expected {list(range(self.smp))}")
+
     def run_all(self) -> Tuple[bool, List[str], List[dict]]:
         reasons: List[str] = []
         outcomes: List[dict] = []
@@ -390,6 +542,15 @@ class WmCaseRunner:
             if terminal_shot is None:
                 return self._fail(reasons, outcomes, case_name, "initial screendump failed")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 0t. Event tracing: --trace-smoke is the whole run; --event-trace
+            # takes the boot-time TLB shootdown before anything else runs ──
+            if self.trace_smoke is not None:
+                return self._run_trace_smoke(reasons, outcomes)
+            if self.event_trace:
+                failure = self._run_trace_boot_checks(reasons, outcomes)
+                if failure:
+                    return failure
 
             # ── 0a. WM control node lifecycle & real syscall checks ──
             case_name = "wm_control_lifecycle"
@@ -536,6 +697,12 @@ class WmCaseRunner:
             if surface_diff(terminal_shot, shot_three) < MIN_SURFACE_DIFF:
                 return self._fail(reasons, outcomes, case_name, "screen did not change after launching 3 windows")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
+
+            # ── 2t. Event tracing: the compositor's presents, with the WM up ──
+            if self.event_trace:
+                failure = self._trace_case(reasons, outcomes, "event_trace_wm", self._trace_wm_steps)
+                if failure:
+                    return failure
 
             # ── 3. Pointer click lower window -> Z-order raise & focus switch ──
             case_name = "wm_zorder_raise_and_focus"
@@ -1449,6 +1616,8 @@ def run_matrix(
     cpus: Optional[Tuple[int, ...]] = None,
     arch: str = "x86_64",
     qemu_bin: Optional[str] = None,
+    event_trace: bool = False,
+    trace_smoke: Optional[str] = None,
 ) -> Tuple[bool, Dict[int, List[str]]]:
     _install_signal_handlers()
     suite_name = "aarch64-wm" if arch == "aarch64" else "wm"
@@ -1487,6 +1656,8 @@ def run_matrix(
             timeout=timeout,
             arch=arch,
             qemu_bin=qemu_bin,
+            event_trace=event_trace,
+            trace_smoke=trace_smoke,
         )
         _ACTIVE_RUNNERS.append(runner)
         try:
@@ -1566,6 +1737,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--build-dir", default=os.environ.get("OS01_BUILD_DIR"))
     ap.add_argument("--timeout", type=int, default=240)
     ap.add_argument("--cpus", nargs="+", type=int, default=list(CORE_MATRIX))
+    # OSREF-5 ①: --event-trace adds /proc/trace captures (make test-event-trace);
+    # --trace-smoke boots the one given configuration, checks it and exits.
+    trace = ap.add_mutually_exclusive_group()
+    trace.add_argument(
+        "--event-trace", action="store_true",
+        help="capture /proc/trace around the WM run and check it (needs --cpus 2)")
+    trace.add_argument(
+        "--trace-smoke", choices=("disabled", "single"), default=None,
+        help="tracing compiled out (absent /proc/trace) or a one-CPU traced kernel")
     args = ap.parse_args(argv)
     if not args.firmware:
         print("ERROR: --firmware or OVMF_FIRMWARE required", file=sys.stderr)
@@ -1578,6 +1758,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         cpus=args.cpus,
         arch=args.arch,
         qemu_bin=args.qemu,
+        event_trace=args.event_trace,
+        trace_smoke=args.trace_smoke,
     )
     if not ok:
         for smp in sorted(reasons):
