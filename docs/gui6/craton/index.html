@@ -1,0 +1,2048 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-seed="sage">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Craton OS01 · Shell 03</title>
+<style>
+  /* ==========================================================================
+     Craton OS01 GUI Shell — Material Design 3 (with Fluent 8px Window Radius)
+     Zero external dependencies · Zero-blur tonal surfaces for libgui
+     ========================================================================== */
+  :root {
+    --radius-window: 8px;      /* 仅窗口外圆角参考 Fluent Design 2 */
+    --radius-card: 16px;       /* M3 卡片圆角 */
+    --radius-sheet: 26px;      /* M3 悬浮面板圆角 */
+    --radius-pill: 9999px;
+    --radius-mobile-icon: 16px;/* 移动端底栏统一图标圆角 */
+
+    --topbar-h: 32px;
+    --rail-w: 68px;
+    --shelf-h: 54px;
+    --mobile-status-h: 36px;
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  }
+
+  /* ---- Material You Dynamic Seeds (Light / Dark) ---- */
+  html[data-theme="light"][data-seed="sage"] {
+    --m3-primary: #386a38;
+    --m3-on-primary: #ffffff;
+    --m3-primary-container: #b0e8aa;
+    --m3-on-primary-container: #0c210e;
+    --m3-secondary: #516350;
+    --m3-secondary-container: #d3e8cf;
+    --m3-on-secondary-container: #101f10;
+    --m3-surface: #f4f7f2;
+    --m3-surface-container-low: #ecf1e9;
+    --m3-surface-container: #e5ebe2;
+    --m3-surface-container-high: #dfe6dc;
+    --m3-surface-container-highest: #d5ddd2;
+    --m3-on-surface: #181d18;
+    --m3-on-surface-variant: #444c43;
+    --m3-outline: #747d72;
+    --m3-outline-variant: #c4cdc1;
+    --m3-error: #ba1a1a;
+    --wp-a: #d5e6d2;
+    --wp-b: #e7f0e5;
+    --wp-c: #c6dfc4;
+    --wp-wave-1: rgba(56, 106, 56, 0.09);
+    --wp-wave-2: rgba(56, 106, 56, 0.05);
+  }
+  html[data-theme="dark"][data-seed="sage"] {
+    --m3-primary: #9ad196;
+    --m3-on-primary: #0a3811;
+    --m3-primary-container: #204f24;
+    --m3-on-primary-container: #b5ebb0;
+    --m3-secondary: #b8ccb5;
+    --m3-secondary-container: #394b39;
+    --m3-on-secondary-container: #d4e8d0;
+    --m3-surface: #111511;
+    --m3-surface-container-low: #181d18;
+    --m3-surface-container: #1e231e;
+    --m3-surface-container-high: #272d27;
+    --m3-surface-container-highest: #313831;
+    --m3-on-surface: #e2e8e0;
+    --m3-on-surface-variant: #c0c9be;
+    --m3-outline: #8b9489;
+    --m3-outline-variant: #3b443b;
+    --m3-error: #ffb4ab;
+    --wp-a: #121c14;
+    --wp-b: #19261b;
+    --wp-c: #0e1610;
+    --wp-wave-1: rgba(154, 209, 150, 0.09);
+    --wp-wave-2: rgba(154, 209, 150, 0.05);
+  }
+
+  html[data-theme="light"][data-seed="slate"] {
+    --m3-primary: #345ea8;
+    --m3-on-primary: #ffffff;
+    --m3-primary-container: #d8e2ff;
+    --m3-on-primary-container: #001a43;
+    --m3-secondary: #565e71;
+    --m3-secondary-container: #dae2f9;
+    --m3-on-secondary-container: #131b2c;
+    --m3-surface: #f5f7fc;
+    --m3-surface-container-low: #eef1f8;
+    --m3-surface-container: #e8ecf4;
+    --m3-surface-container-high: #e1e6f0;
+    --m3-surface-container-highest: #d8dfeb;
+    --m3-on-surface: #191c22;
+    --m3-on-surface-variant: #44474f;
+    --m3-outline: #74777f;
+    --m3-outline-variant: #c5c8d2;
+    --m3-error: #ba1a1a;
+    --wp-a: #dce5f7;
+    --wp-b: #eaf0fb;
+    --wp-c: #cbd8f2;
+    --wp-wave-1: rgba(52, 94, 168, 0.09);
+    --wp-wave-2: rgba(52, 94, 168, 0.05);
+  }
+  html[data-theme="dark"][data-seed="slate"] {
+    --m3-primary: #adc6ff;
+    --m3-on-primary: #002e69;
+    --m3-primary-container: #18468f;
+    --m3-on-primary-container: #d8e2ff;
+    --m3-secondary: #bec6dc;
+    --m3-secondary-container: #3e4759;
+    --m3-on-secondary-container: #dae2f9;
+    --m3-surface: #111318;
+    --m3-surface-container-low: #181c22;
+    --m3-surface-container: #1f232a;
+    --m3-surface-container-high: #282d36;
+    --m3-surface-container-highest: #323742;
+    --m3-on-surface: #e2e5ee;
+    --m3-on-surface-variant: #c4c6d0;
+    --m3-outline: #8e9099;
+    --m3-outline-variant: #3d424d;
+    --m3-error: #ffb4ab;
+    --wp-a: #121826;
+    --wp-b: #192236;
+    --wp-c: #0d121d;
+    --wp-wave-1: rgba(173, 198, 255, 0.09);
+    --wp-wave-2: rgba(173, 198, 255, 0.05);
+  }
+
+  html[data-theme="light"][data-seed="orchid"] {
+    --m3-primary: #744c9e;
+    --m3-on-primary: #ffffff;
+    --m3-primary-container: #efdbff;
+    --m3-on-primary-container: #2b0b4e;
+    --m3-secondary: #635b70;
+    --m3-secondary-container: #e9def8;
+    --m3-on-secondary-container: #1f182a;
+    --m3-surface: #f9f6fc;
+    --m3-surface-container-low: #f3eff7;
+    --m3-surface-container: #ede7f3;
+    --m3-surface-container-high: #e6e0ee;
+    --m3-surface-container-highest: #dfd8e8;
+    --m3-on-surface: #1d1b20;
+    --m3-on-surface-variant: #49454e;
+    --m3-outline: #7a757f;
+    --m3-outline-variant: #cbc5d1;
+    --m3-error: #ba1a1a;
+    --wp-a: #ebe0f5;
+    --wp-b: #f4edfa;
+    --wp-c: #decff0;
+    --wp-wave-1: rgba(116, 76, 158, 0.09);
+    --wp-wave-2: rgba(116, 76, 158, 0.05);
+  }
+  html[data-theme="dark"][data-seed="orchid"] {
+    --m3-primary: #dab9ff;
+    --m3-on-primary: #431d6c;
+    --m3-primary-container: #5b3584;
+    --m3-on-primary-container: #efdbff;
+    --m3-secondary: #cdc2db;
+    --m3-secondary-container: #4b4358;
+    --m3-on-secondary-container: #e9def8;
+    --m3-surface: #141218;
+    --m3-surface-container-low: #1c1a22;
+    --m3-surface-container: #221f29;
+    --m3-surface-container-high: #2c2834;
+    --m3-surface-container-highest: #363240;
+    --m3-on-surface: #e6e1eb;
+    --m3-on-surface-variant: #cac4cf;
+    --m3-outline: #948f99;
+    --m3-outline-variant: #46414d;
+    --m3-error: #ffb4ab;
+    --wp-a: #1a1426;
+    --wp-b: #241b33;
+    --wp-c: #120e1a;
+    --wp-wave-1: rgba(218, 185, 255, 0.09);
+    --wp-wave-2: rgba(218, 185, 255, 0.05);
+  }
+
+  html[data-theme="light"][data-seed="clay"] {
+    --m3-primary: #994624;
+    --m3-on-primary: #ffffff;
+    --m3-primary-container: #ffdbce;
+    --m3-on-primary-container: #380d00;
+    --m3-secondary: #77574c;
+    --m3-secondary-container: #f8dfd6;
+    --m3-on-secondary-container: #2c160d;
+    --m3-surface: #fcf6f3;
+    --m3-surface-container-low: #f6efe9;
+    --m3-surface-container: #f0e8e2;
+    --m3-surface-container-high: #eae1da;
+    --m3-surface-container-highest: #e3d9d1;
+    --m3-on-surface: #221a17;
+    --m3-on-surface-variant: #52443e;
+    --m3-outline: #85736d;
+    --m3-outline-variant: #d7c3bb;
+    --m3-error: #ba1a1a;
+    --wp-a: #f5e2d8;
+    --wp-b: #faeee7;
+    --wp-c: #ebd1c4;
+    --wp-wave-1: rgba(153, 70, 36, 0.09);
+    --wp-wave-2: rgba(153, 70, 36, 0.05);
+  }
+  html[data-theme="dark"][data-seed="clay"] {
+    --m3-primary: #ffb59a;
+    --m3-on-primary: #5b1b00;
+    --m3-primary-container: #7b3010;
+    --m3-on-primary-container: #ffdbce;
+    --m3-secondary: #e7bdb0;
+    --m3-secondary-container: #5d4036;
+    --m3-on-secondary-container: #ffdbce;
+    --m3-surface: #181210;
+    --m3-surface-container-low: #211a17;
+    --m3-surface-container: #27201c;
+    --m3-surface-container-high: #322925;
+    --m3-surface-container-highest: #3d332e;
+    --m3-on-surface: #eee0da;
+    --m3-on-surface-variant: #d7c2ba;
+    --m3-outline: #a08d85;
+    --m3-outline-variant: #4f423c;
+    --m3-error: #ffb4ab;
+    --wp-a: #241712;
+    --wp-b: #2e1e18;
+    --wp-c: #19100d;
+    --wp-wave-1: rgba(255, 181, 154, 0.09);
+    --wp-wave-2: rgba(255, 181, 154, 0.05);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  input, textarea, .selectable { user-select: text; }
+  svg { display: block; flex-shrink: 0; }
+
+  body {
+    font-family: var(--font-sans);
+    background: #0b0e14;
+    color: #e6eaf2;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---- Outer Prototype Switcher Bar ---- */
+  .proto-bar {
+    height: 52px; background: #10141d; border-bottom: 1px solid rgba(255,255,255,0.08);
+    padding: 0 16px; display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-shrink: 0; z-index: 1000;
+  }
+  .proto-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .proto-logo {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .proto-title { font-size: 13px; font-weight: 600; color: #f1f5f9; white-space: nowrap; }
+  .proto-sub { font-size: 11px; color: #8c96ab; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .proto-modes {
+    display: flex; align-items: center; background: #181e2c;
+    border: 1px solid rgba(255,255,255,0.08); border-radius: 999px; padding: 3px; gap: 2px;
+  }
+  .proto-mode-btn {
+    border: none; background: transparent; color: #9ba5ba; font-size: 12px; font-weight: 500;
+    padding: 5px 12px; border-radius: 999px; cursor: pointer;
+    display: flex; align-items: center; gap: 6px; transition: background .15s, color .15s;
+  }
+  .proto-mode-btn:hover { color: #e2e8f0; }
+  .proto-mode-btn.active { background: #2b3c61; color: #dbe8ff; }
+
+  .proto-actions { display: flex; align-items: center; gap: 8px; }
+  .seed-picker {
+    display: flex; align-items: center; gap: 6px; background: #181e2c;
+    border: 1px solid rgba(255,255,255,0.08); padding: 5px 9px; border-radius: 999px;
+  }
+  .seed-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; transition: transform .15s; }
+  .seed-dot:hover { transform: scale(1.15); }
+  .seed-dot.active { border-color: #ffffff; transform: scale(1.1); }
+  .proto-btn {
+    background: #181e2c; color: #cbd5e1; border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+    display: flex; align-items: center; gap: 5px; transition: background .15s;
+  }
+  .proto-btn:hover { background: #232c40; color: #fff; }
+
+  /* ---- Stage ---- */
+  .stage {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    overflow: hidden; position: relative;
+    background: radial-gradient(circle at 50% 25%, #161c2a 0%, #0b0e14 75%);
+  }
+
+  .os-viewport {
+    position: relative; overflow: hidden; background: var(--m3-surface); color: var(--m3-on-surface);
+    transition: width .22s ease, height .22s ease, border-radius .22s ease;
+    display: flex; flex-direction: column;
+  }
+  .os-viewport.mode-desktop { width: 100%; height: 100%; border-radius: 0; border: none; }
+  .os-viewport.mode-compact {
+    width: 853px; height: 480px;
+    max-width: calc(100vw - 32px); max-height: calc(100vh - 84px);
+    border-radius: 18px; border: 6px solid #1c212b;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.08);
+  }
+  .os-viewport.mode-mobile {
+    width: 390px; height: 844px;
+    max-width: calc(100vw - 24px); max-height: calc(100vh - 76px);
+    border-radius: 36px; border: 8px solid #1c212b;
+    box-shadow: 0 28px 70px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.1);
+  }
+
+  /* ---- Zero-Blur Material You Wallpaper ---- */
+  .wallpaper {
+    position: absolute; inset: 0;
+    background: linear-gradient(145deg, var(--wp-a) 0%, var(--wp-b) 55%, var(--wp-c) 100%);
+    pointer-events: none; z-index: 0; overflow: hidden;
+  }
+  .wallpaper::before {
+    content: ""; position: absolute; width: 135%; height: 85%; left: -18%; bottom: -38%;
+    border-radius: 50%; background: var(--wp-wave-1);
+  }
+  .wallpaper::after {
+    content: ""; position: absolute; width: 70%; height: 70%; right: -14%; top: -18%;
+    border-radius: 50%; background: var(--wp-wave-2);
+  }
+
+  /* ---- Compact 7" Top Status Bar ---- */
+  .topbar {
+    height: var(--topbar-h); background: var(--m3-surface-container);
+    border-bottom: 1px solid var(--m3-outline-variant);
+    padding: 0 10px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; position: relative; z-index: 40; flex-shrink: 0;
+  }
+  .mode-desktop .topbar, .mode-mobile .topbar { display: none; }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; }
+  .topbar-pill {
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+    font-weight: 600; font-size: 11px; padding: 3px 10px; border-radius: var(--radius-pill);
+  }
+  .topbar-meta { font-size: 11px; color: var(--m3-on-surface-variant); font-family: var(--font-mono); }
+  .topbar-center {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    font-weight: 600; font-size: 12px; color: var(--m3-on-surface); pointer-events: none; white-space: nowrap;
+  }
+  .status-trigger {
+    display: flex; align-items: center; gap: 8px; padding: 3px 10px;
+    border-radius: var(--radius-pill); border: none; background: transparent;
+    color: var(--m3-on-surface); font-size: 12px; font-weight: 600; cursor: pointer; transition: background .15s;
+  }
+  .status-trigger:hover, .status-trigger.active { background: var(--m3-surface-container-highest); }
+
+  /* ---- Desktop / Compact Workspace ---- */
+  .workspace-shell { flex: 1; position: relative; display: flex; min-height: 0; z-index: 10; }
+  .mode-mobile .workspace-shell { display: none; }
+
+  /* ---- Compact 7" Left Navigation Rail ---- */
+  .compact-rail {
+    width: var(--rail-w); background: var(--m3-surface-container-low);
+    border-right: 1px solid var(--m3-outline-variant);
+    display: none; flex-direction: column; align-items: center;
+    padding: 8px 4px; gap: 4px; z-index: 35; flex-shrink: 0;
+  }
+  .mode-compact .compact-rail { display: flex; }
+
+  .rail-launcher-btn {
+    width: 44px; height: 44px; border-radius: 16px; border: none;
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; margin-bottom: 4px; transition: filter .15s, background .15s;
+  }
+  .rail-launcher-btn:hover { filter: brightness(0.95); }
+  .rail-launcher-btn.active { background: var(--m3-primary); color: var(--m3-on-primary); }
+
+  .rail-items {
+    flex: 1; display: flex; flex-direction: column; align-items: center;
+    gap: 2px; width: 100%; overflow-y: auto;
+  }
+  .rail-item {
+    width: 58px; border: none; background: transparent; color: var(--m3-on-surface-variant);
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 4px 0; cursor: pointer; border-radius: 12px;
+  }
+  .rail-item-pill {
+    width: 48px; height: 26px; border-radius: var(--radius-pill);
+    display: flex; align-items: center; justify-content: center; transition: background .15s, color .15s;
+  }
+  .rail-item:hover .rail-item-pill { background: var(--m3-surface-container-highest); }
+  .rail-item.active .rail-item-pill { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+  .rail-item.active { color: var(--m3-on-surface); font-weight: 600; }
+  .rail-item-label { font-size: 10px; line-height: 1.1; }
+
+  .rail-footer {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding-top: 4px; border-top: 1px solid var(--m3-outline-variant); width: 44px;
+  }
+  .rail-util-btn {
+    width: 36px; height: 30px; border-radius: var(--radius-pill); border: none; background: transparent;
+    color: var(--m3-on-surface-variant); display: flex; align-items: center; justify-content: center; cursor: pointer;
+    position: relative;
+  }
+  .rail-util-btn:hover, .rail-util-btn.active {
+    background: var(--m3-secondary-container); color: var(--m3-on-secondary-container);
+  }
+
+  /* ---- Window Canvas ---- */
+  .window-stage { flex: 1; position: relative; overflow: hidden; }
+  .ambient-clock { position: absolute; top: 32px; left: 32px; pointer-events: none; z-index: 1; }
+  .ambient-time { font-size: 56px; font-weight: 700; letter-spacing: -1.5px; line-height: 1; color: var(--m3-on-surface); }
+  .ambient-sub { margin-top: 10px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--m3-on-surface-variant); }
+  .ambient-chip {
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+    padding: 4px 12px; border-radius: var(--radius-pill); font-weight: 600; font-size: 12px;
+  }
+
+  /* ---- Windows: M3 Tonal Surface + Fluent 8px Corner (NO dark focus border) ---- */
+  .os-window {
+    position: absolute;
+    background: var(--m3-surface-container-low);
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: var(--radius-window);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.09);
+    display: flex; flex-direction: column; overflow: hidden;
+    min-width: 280px; min-height: 180px;
+    transition: box-shadow .16s ease;
+  }
+  .os-window.focused {
+    border-color: var(--m3-outline-variant);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.16), 0 2px 8px rgba(0,0,0,0.06);
+  }
+  .win-titlebar {
+    height: 42px; background: var(--m3-surface-container);
+    border-bottom: 1px solid var(--m3-outline-variant);
+    padding: 0 10px 0 14px; display: flex; align-items: center; justify-content: space-between;
+    cursor: grab; flex-shrink: 0; transition: background .15s;
+  }
+  .os-window.focused .win-titlebar { background: var(--m3-surface-container-high); }
+  .win-titlebar:active { cursor: grabbing; }
+  .win-title-left { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; color: var(--m3-on-surface); min-width: 0; }
+  .win-title-icon {
+    width: 24px; height: 24px; border-radius: 50%;
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .win-controls { display: flex; align-items: center; gap: 6px; }
+  .win-btn {
+    width: 28px; height: 28px; border: none; border-radius: var(--radius-pill);
+    background: var(--m3-surface-container-highest); color: var(--m3-on-surface-variant);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    transition: background .12s, color .12s;
+  }
+  .win-btn:hover { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+  .win-btn.close:hover { background: var(--m3-error); color: #fff; }
+  .win-body { flex: 1; overflow: auto; background: var(--m3-surface); position: relative; display: flex; flex-direction: column; }
+  .win-resizer { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; z-index: 5; }
+
+  /* ---- Desktop Bottom Floating M3 Shelf + Bottom-Right Control Trigger ---- */
+  .desktop-bottom-bar {
+    position: absolute; bottom: 12px; left: 14px; right: 14px;
+    height: var(--shelf-h); pointer-events: none; z-index: 45;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .mode-compact .desktop-bottom-bar,
+  .mode-mobile .desktop-bottom-bar { display: none; }
+
+  .desktop-shelf {
+    pointer-events: auto;
+    height: var(--shelf-h); background: var(--m3-surface-container-high);
+    border: 1px solid var(--m3-outline-variant); border-radius: var(--radius-pill);
+    padding: 0 10px; display: flex; align-items: center; gap: 6px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.14);
+  }
+  .shelf-btn {
+    width: 40px; height: 40px; border-radius: 50%; border: none; background: transparent;
+    color: var(--m3-on-surface-variant); display: flex; align-items: center; justify-content: center;
+    cursor: pointer; position: relative; transition: background .15s, transform .12s;
+  }
+  .shelf-btn:hover { background: var(--m3-surface-container-highest); color: var(--m3-on-surface); transform: translateY(-2px); }
+  .shelf-btn.launcher { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+  .shelf-btn.launcher.active { background: var(--m3-primary); color: var(--m3-on-primary); }
+  .shelf-btn.running::after {
+    content: ""; position: absolute; bottom: 3px; width: 12px; height: 3px;
+    border-radius: 2px; background: var(--m3-primary);
+  }
+  .shelf-btn.focused-app, .shelf-btn.active { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+  .shelf-divider { width: 1px; height: 24px; background: var(--m3-outline-variant); margin: 0 2px; }
+
+  .desktop-status-pill {
+    pointer-events: auto; position: absolute; right: 0;
+    height: 44px; padding: 0 14px;
+    background: var(--m3-surface-container-high); border: 1px solid var(--m3-outline-variant);
+    border-radius: var(--radius-pill); color: var(--m3-on-surface);
+    display: flex; align-items: center; gap: 10px;
+    font-size: 12.5px; font-weight: 600; cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.12); transition: background .15s;
+  }
+  .desktop-status-pill:hover, .desktop-status-pill.active {
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+  }
+
+  /* ---- Popovers: Launcher, Control Center, & Unified Running Apps Overview ---- */
+  .popover {
+    position: absolute; background: var(--m3-surface-container-high);
+    border: 1px solid var(--m3-outline-variant); border-radius: var(--radius-sheet);
+    box-shadow: 0 16px 40px rgba(0,0,0,0.20); z-index: 60;
+    display: none; flex-direction: column; overflow: hidden;
+  }
+  .popover.open { display: flex; }
+
+  /* Desktop Popovers */
+  .mode-desktop .popover-launcher {
+    bottom: 76px; left: 50%; transform: translateX(-50%);
+    width: 420px; max-height: calc(100% - 96px); padding: 16px;
+  }
+  .mode-desktop .popover-control {
+    bottom: 76px; right: 14px; top: auto;
+    width: 344px; max-height: calc(100% - 96px); padding: 16px; overflow-y: auto;
+  }
+  .mode-desktop .popover-overview {
+    top: 24px; left: 24px; right: 24px; bottom: 82px;
+    padding: 18px;
+  }
+
+  /* Compact 7" Popovers (Strictly outside 68px rail & 32px topbar) */
+  .mode-compact .popover-launcher {
+    top: calc(var(--topbar-h) + 8px);
+    left: calc(var(--rail-w) + 8px);
+    width: 356px; max-height: calc(100% - var(--topbar-h) - 16px);
+    padding: 14px; overflow-y: auto;
+  }
+  .mode-compact .popover-control {
+    top: calc(var(--topbar-h) + 8px);
+    right: 8px; bottom: auto;
+    width: 326px; max-height: calc(100% - var(--topbar-h) - 16px);
+    padding: 12px; overflow-y: auto;
+  }
+  .mode-compact .popover-overview {
+    top: calc(var(--topbar-h) + 8px);
+    left: calc(var(--rail-w) + 8px);
+    right: 8px; bottom: 8px;
+    padding: 14px;
+  }
+
+  /* Mobile Popovers: Launcher above Bottom Dock; Control Center below Status Bar; Overview centered */
+  .mode-mobile .popover-launcher {
+    bottom: 118px; left: 10px; right: 10px; top: auto; width: auto;
+    max-height: calc(100% - 164px); padding: 14px; overflow-y: auto;
+  }
+  .mode-mobile .popover-control {
+    top: calc(var(--mobile-status-h) + 6px); left: 10px; right: 10px; bottom: auto; width: auto;
+    max-height: calc(100% - var(--mobile-status-h) - 24px); padding: 14px; overflow-y: auto;
+  }
+  .mode-mobile .popover-overview {
+    top: calc(var(--mobile-status-h) + 8px); left: 10px; right: 10px; bottom: 38px;
+    padding: 14px;
+  }
+
+  /* Running Apps Overview UI */
+  .overview-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 12px; margin-bottom: 12px;
+    border-bottom: 1px solid var(--m3-outline-variant);
+    gap: 8px; flex-shrink: 0;
+  }
+  .overview-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .overview-actions { display: flex; align-items: center; gap: 6px; }
+  .overview-grid {
+    flex: 1; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px; align-content: start;
+  }
+  .mode-mobile .overview-grid { grid-template-columns: 1fr; }
+  .overview-card {
+    background: var(--m3-surface-container-low);
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: var(--radius-window); /* 8px 窗口缩略卡片圆角 */
+    padding: 12px; cursor: pointer;
+    display: flex; flex-direction: column; gap: 10px;
+    transition: background .14s, transform .12s;
+  }
+  .overview-card:hover { background: var(--m3-surface-container); transform: translateY(-1px); }
+  .overview-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .overview-card-app { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .overview-card-icon {
+    width: 32px; height: 32px; border-radius: 10px;
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .overview-card-preview {
+    height: 62px; border-radius: 6px;
+    background: var(--m3-surface); border: 1px solid var(--m3-outline-variant);
+    padding: 8px 10px; font-size: 11px; color: var(--m3-on-surface-variant);
+    font-family: var(--font-mono); overflow: hidden;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .overview-empty {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; color: var(--m3-on-surface-variant); font-size: 13px; text-align: center;
+  }
+
+  /* Launcher Content */
+  .launcher-search {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--m3-surface-container-highest); border-radius: var(--radius-pill);
+    padding: 9px 14px; margin-bottom: 12px;
+  }
+  .launcher-search input { border: none; background: transparent; color: var(--m3-on-surface); font-size: 13px; width: 100%; outline: none; }
+  .launcher-section-title { font-size: 11.5px; font-weight: 600; color: var(--m3-on-surface-variant); margin-bottom: 10px; }
+  .launcher-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .launcher-app {
+    border: none; background: transparent; display: flex; flex-direction: column;
+    align-items: center; gap: 6px; padding: 8px 4px; border-radius: 16px;
+    cursor: pointer; color: var(--m3-on-surface); transition: background .12s;
+  }
+  .launcher-app:hover { background: var(--m3-surface-container-highest); }
+  .launcher-app-icon {
+    width: 48px; height: 48px; border-radius: 16px;
+    background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .launcher-app span { font-size: 12px; font-weight: 500; }
+  .launcher-footer {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-top: 10px; border-top: 1px solid var(--m3-outline-variant); gap: 8px;
+  }
+  .user-chip { display: flex; align-items: center; gap: 8px; }
+  .user-avatar {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: var(--m3-primary); color: var(--m3-on-primary);
+    font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center;
+  }
+
+  /* Control Center Content */
+  .qs-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+  .qs-tile {
+    border: none; border-radius: 20px; padding: 10px 12px;
+    background: var(--m3-surface-container); color: var(--m3-on-surface);
+    display: flex; align-items: center; gap: 9px; cursor: pointer; text-align: left;
+    transition: background .15s, color .15s;
+  }
+  .qs-tile.on { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+  .qs-tile-title { font-size: 12px; font-weight: 600; line-height: 1.2; }
+  .qs-tile-sub { font-size: 10.5px; opacity: 0.78; margin-top: 1px; }
+
+  .m3-slider-row {
+    background: var(--m3-surface-container); border-radius: var(--radius-pill);
+    height: 36px; padding: 0 12px; display: flex; align-items: center; gap: 10px;
+    margin-bottom: 8px; position: relative; overflow: hidden;
+  }
+  .m3-slider-fill {
+    position: absolute; left: 0; top: 0; bottom: 0;
+    background: var(--m3-primary); border-radius: var(--radius-pill); pointer-events: none;
+  }
+  .m3-slider-content {
+    position: relative; z-index: 2; display: flex; align-items: center;
+    justify-content: space-between; width: 100%; font-size: 12px; font-weight: 600; pointer-events: none;
+  }
+  .m3-slider-left { display: flex; align-items: center; gap: 6px; color: var(--m3-on-primary); }
+  .m3-slider-val {
+    color: var(--m3-on-surface); font-size: 11px;
+    background: var(--m3-surface-container-high); padding: 2px 8px; border-radius: 99px;
+  }
+  .m3-slider-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 3; }
+
+  .scale-seg {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    background: var(--m3-surface-container); padding: 3px;
+    border-radius: var(--radius-pill); margin-top: 6px; margin-bottom: 10px;
+  }
+  .scale-btn {
+    border: none; background: transparent; color: var(--m3-on-surface-variant);
+    font-size: 11px; font-weight: 600; padding: 5px 0; border-radius: var(--radius-pill); cursor: pointer;
+  }
+  .scale-btn.active { background: var(--m3-primary-container); color: var(--m3-on-primary-container); }
+
+  .notif-header {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11.5px; font-weight: 600; margin-bottom: 6px; padding-top: 6px;
+    border-top: 1px solid var(--m3-outline-variant);
+  }
+  .notif-clear { border: none; background: transparent; color: var(--m3-primary); font-size: 11px; font-weight: 600; cursor: pointer; }
+  .notif-item { background: var(--m3-surface-container); border-radius: 14px; padding: 8px 10px; font-size: 11.5px; margin-bottom: 6px; }
+  .notif-empty { text-align: center; font-size: 11.5px; color: var(--m3-on-surface-variant); padding: 10px 0; }
+
+  /* ==========================================================================
+     Mobile Mode Layout (390x844 — Widgets-Only Home + Unified Bottom Dock)
+     ========================================================================== */
+  .mobile-shell { display: none; flex-direction: column; height: 100%; position: relative; z-index: 10; }
+  .mode-mobile .mobile-shell { display: flex; }
+
+  .mobile-statusbar {
+    height: var(--mobile-status-h); padding: 0 18px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 600; color: var(--m3-on-surface);
+    z-index: 45; cursor: pointer; flex-shrink: 0;
+  }
+  .mobile-statusbar:hover { background: rgba(127,127,127,0.08); }
+  .mobile-status-right { display: flex; align-items: center; gap: 7px; }
+
+  .mobile-home {
+    flex: 1; padding: 10px 16px 14px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 12px; min-height: 0;
+  }
+  .mobile-widgets-stack {
+    flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+  }
+  .mobile-widget {
+    background: var(--m3-surface-container-low); border: 1px solid var(--m3-outline-variant);
+    border-radius: 22px; padding: 15px 16px;
+  }
+  .mobile-widget.clickable { cursor: pointer; transition: background .14s; }
+  .mobile-widget.clickable:hover { background: var(--m3-surface-container); }
+  .mobile-widget-time { font-size: 42px; font-weight: 700; line-height: 1; letter-spacing: -1px; }
+  .mobile-widget-meta { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--m3-on-surface-variant); }
+  .mobile-widget-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 600; margin-bottom: 8px;
+  }
+  .widget-kv-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .widget-kv {
+    background: var(--m3-surface-container); border-radius: 14px; padding: 9px 10px;
+    font-size: 11.5px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .widget-kv span { font-size: 10.5px; color: var(--m3-on-surface-variant); }
+
+  /* Unified Mobile Bottom Dock (All Apps Launcher + Pinned Apps) */
+  .m3-mobile-app-icon {
+    width: 52px; height: 52px;
+    border-radius: var(--radius-mobile-icon);
+    background: var(--m3-primary-container);
+    color: var(--m3-on-primary-container);
+    border: 1px solid var(--m3-outline-variant);
+    display: flex; align-items: center; justify-content: center;
+    transition: transform .12s ease, background .14s ease;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+  }
+  .mobile-dock-btn:hover .m3-mobile-app-icon { transform: scale(1.05); }
+  .mobile-dock-btn.active .m3-mobile-app-icon {
+    background: var(--m3-primary); color: var(--m3-on-primary);
+  }
+  .mobile-dock {
+    background: var(--m3-surface-container-high); border: 1px solid var(--m3-outline-variant);
+    border-radius: 26px; padding: 10px 14px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; place-items: center;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.10); flex-shrink: 0;
+  }
+  .mobile-dock-btn { border: none; background: transparent; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+
+  /* Mobile Fullscreen App View */
+  .mobile-app-view { flex: 1; display: none; flex-direction: column; background: var(--m3-surface); min-height: 0; }
+  .mobile-app-view.active { display: flex; }
+  .mobile-home.hidden { display: none; }
+
+  .mobile-app-header {
+    height: 46px; background: var(--m3-surface-container);
+    border-bottom: 1px solid var(--m3-outline-variant);
+    padding: 0 10px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  }
+  .mobile-app-header-left { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+  .mobile-icon-btn {
+    width: 34px; height: 34px; border-radius: 50%; border: none; background: transparent;
+    color: var(--m3-on-surface); display: flex; align-items: center; justify-content: center; cursor: pointer;
+  }
+  .mobile-icon-btn:hover { background: var(--m3-surface-container-highest); }
+  .mobile-app-content { flex: 1; overflow: auto; display: flex; flex-direction: column; }
+
+  .mobile-gesture-bar {
+    height: 30px; background: var(--m3-surface-container-low);
+    border-top: 1px solid var(--m3-outline-variant);
+    display: flex; align-items: center; justify-content: center; gap: 28px; flex-shrink: 0; z-index: 30;
+  }
+  .gesture-pill { width: 110px; height: 5px; border-radius: 99px; background: var(--m3-outline); border: none; cursor: pointer; }
+  .gesture-pill:hover { background: var(--m3-primary); }
+  .gesture-nav-btn {
+    border: none; background: transparent; color: var(--m3-on-surface-variant);
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+    width: 28px; height: 24px; border-radius: 99px;
+  }
+  .gesture-nav-btn:hover, .gesture-nav-btn.active {
+    background: var(--m3-secondary-container); color: var(--m3-on-secondary-container);
+  }
+
+  /* ---- App Internal M3 Styles ---- */
+  .app-pad { padding: 14px; display: flex; flex-direction: column; gap: 12px; height: 100%; }
+  .term-wrap {
+    background: #101412; color: #d7e8d8; font-family: var(--font-mono); font-size: 12px;
+    padding: 12px; height: 100%; display: flex; flex-direction: column; overflow: auto;
+  }
+  .term-out { flex: none; white-space: pre-wrap; line-height: 1.5; }
+  .term-input-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .term-prompt { color: #8ad68d; font-weight: 600; white-space: nowrap; }
+  .term-input { flex: 1; background: transparent; border: none; outline: none; color: #f4faf4; font-family: var(--font-mono); font-size: 12px; }
+
+  .mon-card { background: var(--m3-surface-container-low); border: 1px solid var(--m3-outline-variant); border-radius: var(--radius-card); padding: 12px; }
+  .core-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+  .core-box { background: var(--m3-surface-container); border-radius: 12px; padding: 7px 8px; font-size: 11px; }
+  .core-bar-bg { height: 6px; background: var(--m3-surface-container-highest); border-radius: 99px; margin-top: 5px; overflow: hidden; }
+  .core-bar-fill { height: 100%; background: var(--m3-primary); border-radius: 99px; }
+
+  .os-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .os-table th { text-align: left; font-size: 11px; color: var(--m3-on-surface-variant); padding: 7px 8px; border-bottom: 1px solid var(--m3-outline-variant); }
+  .os-table td { padding: 7px 8px; border-bottom: 1px solid var(--m3-outline-variant); }
+
+  .m3-btn {
+    border: none; border-radius: var(--radius-pill); padding: 7px 14px;
+    font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .m3-btn.tonal { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+  .m3-btn.filled { background: var(--m3-primary); color: var(--m3-on-primary); }
+  .m3-btn.outline { background: transparent; border: 1px solid var(--m3-outline); color: var(--m3-on-surface); }
+
+  .files-layout { display: flex; height: 100%; min-height: 0; }
+  .files-sidebar {
+    width: 136px; background: var(--m3-surface-container-low);
+    border-right: 1px solid var(--m3-outline-variant); padding: 8px;
+    display: flex; flex-direction: column; gap: 4px; flex-shrink: 0;
+  }
+  .files-nav-btn {
+    border: none; background: transparent; color: var(--m3-on-surface-variant); text-align: left;
+    padding: 7px 10px; border-radius: var(--radius-pill); font-size: 12px; cursor: pointer;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .files-nav-btn.active { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); font-weight: 600; }
+  .files-main { flex: 1; padding: 12px; overflow: auto; }
+
+  .editor-tabs {
+    display: flex; gap: 6px; padding: 8px 10px;
+    background: var(--m3-surface-container-low); border-bottom: 1px solid var(--m3-outline-variant);
+  }
+  .editor-tab {
+    border: none; background: transparent; color: var(--m3-on-surface-variant);
+    padding: 5px 12px; font-size: 11.5px; font-family: var(--font-mono);
+    border-radius: var(--radius-pill); cursor: pointer;
+  }
+  .editor-tab.active { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); font-weight: 600; }
+  .editor-area {
+    flex: 1; width: 100%; border: none; outline: none; resize: none;
+    padding: 12px; background: var(--m3-surface); color: var(--m3-on-surface);
+    font-family: var(--font-mono); font-size: 12px; line-height: 1.55;
+  }
+
+  /* Token Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+    display: none; align-items: center; justify-content: center; z-index: 2000; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    background: #141923; color: #e2e8f0; border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 20px; width: 680px; max-width: 100%; max-height: 82vh;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-head {
+    padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.1);
+    display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: 14px;
+  }
+  .modal-code {
+    flex: 1; overflow: auto; padding: 14px 16px;
+    font-family: var(--font-mono); font-size: 12px; line-height: 1.5;
+    background: #0d1118; color: #a9d1ff; white-space: pre;
+  }
+
+.window-stage {isolation:isolate}
+.os-window.focused {outline:2px solid var(--m3-primary);outline-offset:-2px}
+.mode-compact .win-controls button:nth-last-child(2),.mode-compact .win-resizer {display:none}
+.term-input {min-width:0}
+.term-out {overflow-wrap:anywhere}
+#launcherGrid button:focus-visible,button:focus-visible {outline:2px solid var(--m3-primary);outline-offset:-2px}
+#launcherGrid:empty:after {content:"未找到应用，试试「终端」或「文件」";grid-column:1/-1;text-align:center;padding:20px;font-size:13px}
+.shelf-btn.minimized:after {background:transparent;border:1px solid currentColor}
+.mode-compact .win-btn {width:30px;height:30px}
+.win-titlebar,.win-resizer {touch-action:none}
+@media(max-width:950px){.proto-sub,.seed-picker{display:none!important}.proto-bar{padding:6px;gap:4px}.proto-title{font-size:12px}}
+@media(max-width:650px){.proto-brand,.proto-actions button:last-child{display:none}.proto-mode-btn{padding:6px 8px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.launcher-footer {flex-wrap:wrap;gap:10px}
+.launcher-footer>div:last-child{flex-wrap:wrap}
+.mode-compact .launcher-footer .user-chip,.mode-mobile .launcher-footer .user-chip{display:none}
+.mode-compact .launcher-footer>div:last-child,.mode-mobile .launcher-footer>div:last-child{width:100%;justify-content:space-between}
+</style>
+</head>
+<body>
+
+  <!-- Outer Prototype Switcher Bar -->
+  <header class="proto-bar">
+    <div class="proto-brand">
+      <div class="proto-logo" id="brandLogo"></div>
+      <div>
+        <div class="proto-title">Craton OS01 · Shell 03</div>
+        <div class="proto-sub" id="protoSub"></div>
+      </div>
+    </div>
+
+    <div class="proto-modes">
+      <button class="proto-mode-btn" data-mode="desktop" onclick="setMode('desktop')">大屏桌面</button>
+      <button class="proto-mode-btn active" data-mode="compact" onclick="setMode('compact')">紧凑屏 7"</button>
+      <button class="proto-mode-btn" data-mode="mobile" onclick="setMode('mobile')">移动端</button>
+    </div>
+
+    <div class="proto-actions">
+      <div class="seed-picker" title="Material You 动态色种子">
+        <button class="seed-dot" data-seed="slate" style="background:#5b82c8" onclick="setSeed('slate')"></button>
+        <button class="seed-dot" data-seed="orchid" style="background:#9d74c7" onclick="setSeed('orchid')"></button>
+        <button class="seed-dot active" data-seed="sage" style="background:#7bc47f" onclick="setSeed('sage')"></button>
+        <button class="seed-dot" data-seed="clay" style="background:#c47a5b" onclick="setSeed('clay')"></button>
+      </div>
+      <button class="proto-btn" onclick="toggleTheme()" id="themeBtn">浅色</button>
+      <button class="proto-btn" onclick="openTokenModal()">导出 C Tokens</button>
+    </div>
+  </header>
+
+  <!-- Main Viewport Stage -->
+  <main class="stage">
+    <div class="os-viewport mode-compact" id="osViewport">
+      <div class="wallpaper"></div>
+
+      <!-- Compact 7" Top Status Bar (height: 32px) -->
+      <div class="topbar">
+        <div class="topbar-left">
+          <span class="topbar-pill">Craton M3</span>
+          <span class="topbar-meta" id="topbarMeta">853×480 @ 150%</span>
+        </div>
+        <div class="topbar-center" id="topbarTitle">Craton Shell</div>
+        <div class="topbar-right">
+          <button class="status-trigger" id="compactControlTrigger" data-popover-trigger="control" onclick="toggleShellPanel('control')">
+            <span data-ico="wifi" data-size="13"></span>
+            <span data-ico="shield" data-size="13"></span>
+            <span>10:31</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Desktop & Compact Workspace -->
+      <div class="workspace-shell">
+        <!-- Compact 7" Left Navigation Rail (width: 68px) -->
+        <aside class="compact-rail">
+          <button class="rail-launcher-btn" id="compactLauncherBtn" data-popover-trigger="launcher" title="所有应用" onclick="toggleShellPanel('launcher')"></button>
+          <div class="rail-items" id="railItems"></div>
+          <div class="rail-footer">
+            <button class="rail-util-btn" id="compactSplitBtn" title="50/50 并排平铺" onclick="toggleCompactSplit()"></button>
+            <button class="rail-util-btn" id="compactOverviewBtn" data-popover-trigger="overview" title="正在运行的应用" onclick="toggleShellPanel('overview')"></button>
+          </div>
+        </aside>
+
+        <!-- Window Stage -->
+        <section class="window-stage" id="windowStage">
+          <div class="ambient-clock" id="ambientClock">
+            <div class="ambient-time">10:31</div>
+            <div class="ambient-sub">
+              <span class="ambient-chip">Craton OS01</span>
+              <span>12月27日 · Material Design 3</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Desktop Bottom Floating M3 Shelf + Bottom-Right Control Trigger -->
+      <div class="desktop-bottom-bar">
+        <nav class="desktop-shelf" id="desktopShelf"></nav>
+        <button class="desktop-status-pill" id="desktopControlTrigger" data-popover-trigger="control" onclick="toggleShellPanel('control')">
+          <span data-ico="wifi" data-size="14"></span>
+          <span data-ico="shield" data-size="14"></span>
+          <span>10:31</span>
+        </button>
+      </div>
+
+      <!-- Mobile Shell (390x844 — Widgets-Only Home + Unified Bottom Dock) -->
+      <div class="mobile-shell" id="mobileShell">
+        <!-- Mobile Top Status Bar (ONLY trigger for Control Center on mobile) -->
+        <div class="mobile-statusbar" data-popover-trigger="control" onclick="toggleShellPanel('control')" title="点击展开控制中心">
+          <span>10:31</span>
+          <div class="mobile-status-right">
+            <span data-ico="wifi" data-size="13"></span>
+            <span data-ico="shield" data-size="13"></span>
+            <span data-ico="battery" data-size="15"></span>
+          </div>
+        </div>
+
+        <!-- Mobile Home Screen (Widgets ONLY, no flat app grid) -->
+        <div class="mobile-home" id="mobileHome">
+          <div class="mobile-widgets-stack">
+            <!-- Widget 1: Clock & System Info -->
+            <div class="mobile-widget">
+              <div class="mobile-widget-time">10:31</div>
+              <div class="mobile-widget-meta">
+                <span><strong style="color:var(--m3-primary)">Craton OS01</strong> · aarch64</span>
+                <span id="mobileScaleBadge">OS01_SCALE 150%</span>
+              </div>
+            </div>
+
+            <!-- Widget 2: Live Monitor Widget -->
+            <div class="mobile-widget clickable" onclick="openMobileApp('monitor')">
+              <div class="mobile-widget-head">
+                <span style="display:flex;align-items:center;gap:6px"><span data-ico="activity" data-size="14"></span>系统监控 · /bin/monitor</span>
+                <span style="color:var(--m3-primary)">38.6% CPU</span>
+              </div>
+              <canvas class="mon-canvas" width="320" height="68" style="width:100%;height:68px;display:block;margin-bottom:8px"></canvas>
+              <div class="core-grid">
+                <div class="core-box"><div style="display:flex;justify-content:space-between"><span>C0</span><span>34%</span></div><div class="core-bar-bg"><div class="core-bar-fill" style="width:34%"></div></div></div>
+                <div class="core-box"><div style="display:flex;justify-content:space-between"><span>C1</span><span>52%</span></div><div class="core-bar-bg"><div class="core-bar-fill" style="width:52%"></div></div></div>
+                <div class="core-box"><div style="display:flex;justify-content:space-between"><span>C2</span><span>21%</span></div><div class="core-bar-bg"><div class="core-bar-fill" style="width:21%"></div></div></div>
+                <div class="core-box"><div style="display:flex;justify-content:space-between"><span>C3</span><span>68%</span></div><div class="core-bar-bg"><div class="core-bar-fill" style="width:68%"></div></div></div>
+              </div>
+            </div>
+
+            <!-- Widget 3: Storage & Services Widget -->
+            <div class="mobile-widget clickable" onclick="openMobileApp('files')">
+              <div class="mobile-widget-head">
+                <span style="display:flex;align-items:center;gap:6px"><span data-ico="usb" data-size="14"></span>存储与服务</span>
+                <span style="font-size:11px;color:var(--m3-on-surface-variant)">点击浏览</span>
+              </div>
+              <div class="widget-kv-grid">
+                <div class="widget-kv">
+                  <span>USB MSC</span>
+                  <strong id="widgetUsbStatus">已挂载 /mnt/usb0</strong>
+                </div>
+                <div class="widget-kv">
+                  <span>Dropbear SSH</span>
+                  <strong id="widgetSshStatus">运行中 (:22)</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unified Mobile Bottom Dock: [所有应用] + Pinned Apps -->
+          <div class="mobile-dock" id="mobileDock"></div>
+        </div>
+
+        <!-- Mobile Fullscreen App View -->
+        <div class="mobile-app-view" id="mobileAppView">
+          <div class="mobile-app-header">
+            <div class="mobile-app-header-left">
+              <button class="mobile-icon-btn" id="mobileBackBtn" onclick="closeMobileApp()" title="返回桌面"></button>
+              <span id="mobileAppTitle">Terminal</span>
+            </div>
+            <!-- Top-right Settings button opens Settings app ONLY, NEVER Control Center -->
+            <button class="mobile-icon-btn" id="mobileAppRightBtn" onclick="handleMobileAppRightBtn()" title="系统设置"></button>
+          </div>
+          <div class="mobile-app-content" id="mobileAppContent"></div>
+        </div>
+
+        <!-- Mobile Bottom Gesture Bar (Right button unified to Running Apps Overview) -->
+        <div class="mobile-gesture-bar">
+          <button class="gesture-nav-btn" id="mobGestureBack" onclick="closeMobileApp()" title="返回"></button>
+          <button class="gesture-pill" onclick="closeMobileApp()" title="回到主屏"></button>
+          <button class="gesture-nav-btn" id="mobileOverviewBtn" data-popover-trigger="overview" onclick="toggleShellPanel('overview')" title="正在运行的应用"></button>
+        </div>
+      </div>
+
+      <!-- Popover 1: All Apps Launcher (Desktop, Compact, AND Mobile!) -->
+      <div class="popover popover-launcher" id="popoverLauncher">
+        <div class="launcher-search">
+          <span data-ico="search" data-size="15" style="color:var(--m3-on-surface-variant)"></span>
+          <input type="text" id="launcherSearchInput" placeholder="搜索应用或路径 · Enter 打开" oninput="renderLauncherGrid(this.value)" />
+        </div>
+        <div class="launcher-section-title">所有应用</div>
+        <div class="launcher-grid" id="launcherGrid"></div>
+        <div class="launcher-footer">
+          <div class="user-chip">
+            <div class="user-avatar">A</div>
+            <div>
+              <div style="font-size:12px;font-weight:600">aagu@craton</div>
+              <div style="font-size:10.5px;color:var(--m3-on-surface-variant)">Craton OS01 · x86_64 / aarch64</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="m3-btn tonal" onclick="newTerm()" title="Ctrl + Shift + Enter">＋ 终端</button>
+            <button class="m3-btn tonal" id="launcherSplitBtn" onclick="toggleCompactSplit(); closePopovers();">并排平铺</button>
+            <button class="m3-btn outline" id="powerBtn" style="padding:6px 9px" title="关机 (uACPI _S5)" onclick="addNotif('uACPI _S5', '模拟软关机信号已拦截（原型模式）'); closePopovers();"></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Popover 2: Control Center -->
+      <div class="popover popover-control" id="popoverControl">
+        <div class="qs-grid">
+          <button class="qs-tile on" id="qsWifi" onclick="toggleQs('wifi')">
+            <span data-ico="wifi" data-size="16"></span>
+            <div><div class="qs-tile-title">Wi-Fi</div><div class="qs-tile-sub" id="qsWifiSub">Home-5G</div></div>
+          </button>
+          <button class="qs-tile on" id="qsSsh" onclick="toggleQs('ssh')">
+            <span data-ico="shield" data-size="16"></span>
+            <div><div class="qs-tile-title">Dropbear SSH</div><div class="qs-tile-sub" id="qsSshSub">端口 :22</div></div>
+          </button>
+          <button class="qs-tile" id="qsTheme" onclick="toggleTheme()">
+            <span data-ico="sun" data-size="16"></span>
+            <div><div class="qs-tile-title" id="qsThemeTitle">浅色主题</div><div class="qs-tile-sub">Material You</div></div>
+          </button>
+          <button class="qs-tile on" id="qsUsb" onclick="toggleQs('usb')">
+            <span data-ico="usb" data-size="16"></span>
+            <div><div class="qs-tile-title">USB MSC</div><div class="qs-tile-sub" id="qsUsbSub">已挂载 /mnt/usb0</div></div>
+          </button>
+        </div>
+
+        <div class="m3-slider-row">
+          <div class="m3-slider-fill" id="brightFill" style="width:88%"></div>
+          <div class="m3-slider-content">
+            <span class="m3-slider-left"><span data-ico="sun" data-size="14"></span>亮度</span>
+            <span class="m3-slider-val" id="brightVal">88%</span>
+          </div>
+          <input class="m3-slider-input" type="range" min="20" max="100" value="88" oninput="updateSlider('bright', this.value)" />
+        </div>
+
+        <div class="m3-slider-row">
+          <div class="m3-slider-fill" id="volFill" style="width:65%"></div>
+          <div class="m3-slider-content">
+            <span class="m3-slider-left"><span data-ico="volume" data-size="14"></span>音量</span>
+            <span class="m3-slider-val" id="volVal">65%</span>
+          </div>
+          <input class="m3-slider-input" type="range" min="0" max="100" value="65" oninput="updateSlider('vol', this.value)" />
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-top:4px">
+          <span style="font-weight:600;color:var(--m3-on-surface-variant)">HiDPI 缩放 (OS01_SCALE)</span>
+          <span style="color:var(--m3-primary);font-weight:600" id="scaleHint">150% (RPi5 7" 推荐)</span>
+        </div>
+        <div class="scale-seg">
+          <button class="scale-btn" data-scale="100" onclick="setScale(100)">100%</button>
+          <button class="scale-btn" data-scale="125" onclick="setScale(125)">125%</button>
+          <button class="scale-btn active" data-scale="150" onclick="setScale(150)">150%</button>
+          <button class="scale-btn" data-scale="200" onclick="setScale(200)">200%</button>
+        </div>
+
+        <div class="notif-header">
+          <span>通知</span>
+          <button class="notif-clear" onclick="clearNotifs()">全部清除</button>
+        </div>
+        <div id="notifList"></div>
+      </div>
+
+      <!-- Popover 3: Unified Running Apps Overview (All 3 Modes) -->
+      <div class="popover popover-overview" id="popoverOverview">
+        <div class="overview-head">
+          <div class="overview-title">
+            <span data-ico="layers" data-size="16"></span>
+            <span id="overviewTitleText">正在运行的应用</span>
+          </div>
+          <div class="overview-actions">
+            <button class="m3-btn tonal" onclick="showDesktop(); closePopovers();">显示桌面</button>
+            <button class="m3-btn outline" onclick="closeAllApps()">全部关闭</button>
+          </div>
+        </div>
+        <div class="overview-grid" id="overviewGrid"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- C Header Token Export Modal -->
+  <div class="modal-backdrop" id="tokenModal" onclick="closeTokenModal()">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <div class="modal-head">
+        <span>craton_m3_tokens.h — libgui / user/desktop 实现参考</span>
+        <div style="display:flex;gap:8px">
+          <button class="proto-btn" onclick="copyTokens()">复制头文件</button>
+          <button class="proto-btn" onclick="closeTokenModal()">关闭</button>
+        </div>
+      </div>
+      <pre class="modal-code selectable" id="tokenCode"></pre>
+    </div>
+  </div>
+
+<script>
+  /* ---- Zero-Dependency Inline SVG Icon Library (Material Design 3 style) ---- */
+  const ICONS = {
+    grid:     '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+    terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+    activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+    folder:   '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+    editor:   '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>',
+    pkg:      '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    wifi:     '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>',
+    shield:   '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
+    sun:      '<circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.22" y1="4.22" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.78" y2="19.78"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.22" y1="19.78" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.78" y2="4.22"/>',
+    usb:      '<circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/>',
+    volume:   '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    search:   '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    split:    '<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="12" y1="3" x2="12" y2="21"/>',
+    layers:   '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>',
+    power:    '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>',
+    minus:    '<line x1="5" y1="12" x2="19" y2="12"/>',
+    square:   '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+    close:    '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+    back:     '<polyline points="15 18 9 12 15 6"/>',
+    battery:  '<rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/><rect x="5" y="10" width="8" height="4" rx="1"/>',
+    code:     '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>'
+  };
+
+  function ico(name, size = 18) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+  }
+
+  function hydrateStaticIcons() {
+    document.querySelectorAll('[data-ico]').forEach(el => {
+      el.innerHTML = ico(el.dataset.ico, Number(el.dataset.size || 16));
+    });
+    document.getElementById('brandLogo').innerHTML = ico('grid', 15);
+    document.getElementById('compactLauncherBtn').innerHTML = ico('grid', 20);
+    document.getElementById('compactSplitBtn').innerHTML = ico('split', 16);
+    document.getElementById('compactOverviewBtn').innerHTML = ico('layers', 16);
+    document.getElementById('powerBtn').innerHTML = ico('power', 14);
+    document.getElementById('mobileBackBtn').innerHTML = ico('back', 18);
+    document.getElementById('mobGestureBack').innerHTML = ico('back', 16);
+    document.getElementById('mobileOverviewBtn').innerHTML = ico('layers', 15);
+  }
+
+  /* ---- App Registry & Unified State ---- */
+  const APPS = [
+    { id: 'terminal', name: 'Terminal', bin: '/bin/terminal', icon: 'terminal', w: 560, h: 360, summary: 'aagu@craton:~$ ash shell' },
+    { id: 'monitor',  name: 'Monitor',  bin: '/bin/monitor',  icon: 'activity', w: 540, h: 380, summary: 'CPU 38.6% · 8 Cores · 60 FPS' },
+    { id: 'files',    name: 'Files',    bin: '/bin/files',    icon: 'folder',   w: 560, h: 360, summary: '/home/aagu · /mnt/usb0' },
+    { id: 'editor',   name: 'Editor',   bin: '/bin/dte',      icon: 'editor',   w: 580, h: 380, summary: 'craton_m3_tokens.h' },
+    { id: 'packages', name: 'Packages', bin: '/bin/ospkg',    icon: 'pkg',      w: 540, h: 370, summary: 'packages.lock (format 3)' },
+    { id: 'settings', name: 'Settings', bin: '/bin/setscale', icon: 'settings', w: 520, h: 380, summary: 'OS01_SCALE · Material You' }
+  ];
+
+  // Mobile Bottom Dock: All Apps Launcher + 3 Pinned Apps (4 uniform icons)
+  const MOBILE_PINNED_IDS = ['terminal', 'monitor', 'files'];
+
+  const state = {
+    mode: 'compact',
+    theme: 'light',
+    seed: 'sage',
+    scale: 150,
+    compactSplit: false,
+    windows: [],
+    nextZ: 10,
+    focusedWinId: null,
+    mobileAppId: null,
+    qs: { wifi: true, ssh: true, usb: true },
+    notifs: [
+      { title: 'USB MSC 已挂载', body: '/dev/sda1 (ext2) → /mnt/usb0' }
+    ],
+    termHistory: [
+      'Craton OS01 (x86_64/aarch64) · Shell 03',
+      '输入 help 查看命令 · Ctrl ⇧ Enter 新建终端'
+    ],
+    vfsDir: '/home/aagu',
+    editorTab: 'tokens',
+    editorBuffers: {
+      tokens: `/* user/desktop/craton_m3_tokens.h */\n#define SHELL_RADIUS_WINDOW  8   /* Fluent 2 8px window corner */\n#define SHELL_RADIUS_SHEET   26  /* Material 3 popover */\n#define SHELL_TOPBAR_HEIGHT  32\n#define SHELL_RAIL_WIDTH     68`,
+      layer: `/* libwm/include/wm_layer.h (OSREF-2 draft) */\ntypedef enum {\n  WM_LAYER_BACKGROUND = 0,\n  WM_LAYER_BOTTOM     = 1,\n  WM_LAYER_TOP        = 2,\n  WM_LAYER_OVERLAY    = 3\n} wm_layer_t;`,
+      lock: `# config/packages.lock (format 3)\nbusybox=1.36.1\ndropbear=2024.85\ndte=1.11.1\nsqlite3=3.55.0\nzstd=1.5.7\nlz4=1.10.0`
+    },
+    packages: [
+      { name: 'busybox', ver: '1.36.1', desc: 'ash shell 与基础 POSIX 工具集', installed: true },
+      { name: 'dropbear', ver: '2024.85', desc: '轻量级 SSH 服务端 (:22)', installed: true },
+      { name: 'dte', ver: '1.11.1', desc: '轻量终端与代码编辑器', installed: true },
+      { name: 'tinycc', ver: '0.9.27', desc: 'C 编译器 (tcc)', installed: true },
+      { name: 'sqlite3', ver: '3.55.0', desc: '嵌入式 SQL 数据库', installed: true },
+      { name: 'doomgeneric', ver: '1.0', desc: '软件帧缓冲测试端口', installed: false }
+    ]
+  };
+
+  const VFS = {
+    '/home/aagu': [
+      { name: 'craton_m3_tokens.h', size: '1.4 KB', type: 'file' },
+      { name: 'wm_layer_draft.c', size: '3.2 KB', type: 'file' },
+      { name: 'notes.md', size: '820 B', type: 'file' }
+    ],
+    '/bin': [
+      { name: 'terminal', size: '142 KB', type: 'bin' },
+      { name: 'monitor', size: '118 KB', type: 'bin' },
+      { name: 'desktop', size: '264 KB', type: 'bin' },
+      { name: 'setscale', size: '48 KB', type: 'bin' },
+      { name: 'ospkg', size: '96 KB', type: 'bin' }
+    ],
+    '/mnt/usb0': [
+      { name: 'rpi5_boot.img', size: '32.0 MB', type: 'file' },
+      { name: 'packages_cache/', size: '4.8 MB', type: 'dir' }
+    ],
+    '/proc': [
+      { name: 'usbstat', size: '0 B', type: 'proc' },
+      { name: 'netstat', size: '0 B', type: 'proc' },
+      { name: 'cpuinfo', size: '0 B', type: 'proc' }
+    ]
+  };
+
+  /* ---- Global Click-Outside to Dismiss Popovers ---- */
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.popover') || e.target.closest('[data-popover-trigger]')) return;
+    closePopovers();
+  });
+
+  function setMode(mode) {
+    if(state.mode==='mobile' && mode!=='mobile'){
+      state.mobileAppId=null;
+      document.getElementById('windowStage').querySelectorAll('.os-window').forEach(el=>el.remove());
+    }
+    state.mode = mode;
+    document.getElementById('osViewport').className = 'os-viewport mode-' + mode;
+    document.querySelectorAll('.proto-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    document.getElementById('launcherSplitBtn').style.display = mode === 'compact' ? 'inline-flex' : 'none';
+    closePopovers();
+    updateHeaderMeta();
+    if (mode === 'mobile') {
+      renderMobileDock();
+      if (state.mobileAppId) openMobileApp(state.mobileAppId);
+      else closeMobileApp();
+      drawMonitorGraph();
+    } else {
+      renderWindows();
+    }
+  }
+
+  function setSeed(seed) {
+    state.seed = seed;
+    document.documentElement.setAttribute('data-seed', seed);
+    document.querySelectorAll('.seed-dot').forEach(d => d.classList.toggle('active', d.dataset.seed === seed));
+    updateHeaderMeta();
+    drawMonitorGraph();
+  }
+
+  function toggleTheme() {
+    state.theme = state.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    const isLight = state.theme === 'light';
+    document.getElementById('themeBtn').textContent = isLight ? '浅色' : '深色';
+    document.getElementById('qsThemeTitle').textContent = isLight ? '浅色主题' : '深色主题';
+    document.getElementById('qsTheme').classList.toggle('on', !isLight);
+    drawMonitorGraph();
+  }
+
+  function setScale(val) {
+    state.scale = val;
+    document.querySelectorAll('.scale-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.scale) === val));
+    document.getElementById('scaleHint').textContent = val === 150 ? '150% (RPi5 7" 推荐)' : val + '%';
+    document.getElementById('mobileScaleBadge').textContent = `OS01_SCALE ${val}%`;
+    updateHeaderMeta();
+    refreshAppContent('settings');
+  }
+
+  function updateHeaderMeta() {
+    const modeText = state.mode === 'desktop' ? 'Desktop (≥1024px)'
+      : state.mode === 'compact' ? 'Compact 7" (853×480)' : 'Mobile (390×844)';
+    document.getElementById('protoSub').textContent =
+      `${modeText}  ·  模拟环境  ·  Ctrl K 搜索`;
+    document.getElementById('topbarMeta').textContent = `853×480 @ ${state.scale}%`;
+  }
+
+  /* ---- Unified Popover System (Launcher / Control Center / Running Apps Overview) ---- */
+  function toggleShellPanel(which) {
+    const map = {
+      launcher: document.getElementById('popoverLauncher'),
+      control:  document.getElementById('popoverControl'),
+      overview: document.getElementById('popoverOverview')
+    };
+    const target = map[which];
+    const willOpen = !target.classList.contains('open');
+    Object.values(map).forEach(el => el.classList.remove('open'));
+    if (willOpen) target.classList.add('open');
+    syncPopoverActiveStates();
+    if (willOpen && which === 'launcher') {
+      document.getElementById('launcherSearchInput').value = '';
+      renderLauncherGrid(''); document.getElementById('launcherSearchInput').focus();
+    }
+    if (willOpen && which === 'overview') {
+      renderOverview();
+    }
+  }
+
+  function closePopovers() {
+    document.getElementById('popoverLauncher').classList.remove('open');
+    document.getElementById('popoverControl').classList.remove('open');
+    document.getElementById('popoverOverview').classList.remove('open');
+    syncPopoverActiveStates();
+  }
+
+  function syncPopoverActiveStates() {
+    const lOpen = document.getElementById('popoverLauncher').classList.contains('open');
+    const cOpen = document.getElementById('popoverControl').classList.contains('open');
+    const oOpen = document.getElementById('popoverOverview').classList.contains('open');
+    document.getElementById('compactLauncherBtn')?.classList.toggle('active', lOpen);
+    document.getElementById('desktopLauncherBtn')?.classList.toggle('active', lOpen);
+    document.getElementById('mobileLauncherBtn')?.classList.toggle('active', lOpen);
+    document.getElementById('compactControlTrigger')?.classList.toggle('active', cOpen);
+    document.getElementById('desktopControlTrigger')?.classList.toggle('active', cOpen);
+    document.getElementById('compactOverviewBtn')?.classList.toggle('active', oOpen);
+    document.getElementById('desktopOverviewBtn')?.classList.toggle('active', oOpen);
+    document.getElementById('mobileOverviewBtn')?.classList.toggle('active', oOpen);
+  }
+
+  function renderLauncherGrid(filter = '') {
+    const q = filter.trim().toLowerCase();
+    const aliases = {terminal:'终端 命令行',monitor:'系统监视器 性能',files:'文件管理器',editor:'文本编辑器',packages:'软件包管理器',settings:'系统设置 主题 缩放'};
+    const list = APPS.filter(a => aliases[a.id].includes(q) || a.name.toLowerCase().includes(q) || a.bin.toLowerCase().includes(q));
+    document.getElementById('launcherGrid').innerHTML = list.map(a => `
+      <button class="launcher-app" onclick="launchApp('${a.id}'); closePopovers();">
+        <div class="launcher-app-icon">${ico(a.icon, 22)}</div>
+        <span>${a.name}</span>
+      </button>
+    `).join('');
+  }
+
+  /* ---- Unified Running Apps Overview (Same across Desktop / Compact / Mobile) ---- */
+  function renderOverview() {
+    const grid = document.getElementById('overviewGrid');
+    const count = state.windows.length;
+    document.getElementById('overviewTitleText').textContent = `正在运行的应用 (${count})`;
+
+    if (!count) {
+      grid.style.display = 'flex';
+      grid.innerHTML = `
+        <div class="overview-empty">
+          <div>当前没有正在运行的应用</div>
+          <button class="m3-btn tonal" onclick="toggleShellPanel('launcher')">打开所有应用</button>
+        </div>
+      `;
+      return;
+    }
+
+    grid.style.display = 'grid';
+    const sorted = [...state.windows].sort((a,b) => b.z - a.z);
+    grid.innerHTML = sorted.map(win => {
+      const app = APPS.find(a => a.id === win.appId);
+      const isCurrent = state.mode === 'mobile'
+        ? state.focusedWinId === win.id
+        : (state.focusedWinId === win.id && !win.minimized);
+      const badge = isCurrent ? '当前窗口' : (win.minimized ? '已最小化' : '后台运行');
+      return `
+        <div class="overview-card" onclick="switchToRunningApp('${win.id}')">
+          <div class="overview-card-top">
+            <div class="overview-card-app">
+              <div class="overview-card-icon">${ico(app.icon, 16)}</div>
+              <div style="min-width:0">
+                <div style="font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${win.title}</div>
+                <div style="font-size:10.5px;color:var(--m3-on-surface-variant);font-family:var(--font-mono)">${app.bin}</div>
+              </div>
+            </div>
+            <button class="win-btn close" title="关闭应用" onclick="closeRunningApp('${win.id}', event)">${ico('close', 12)}</button>
+          </div>
+          <div class="overview-card-preview">
+            <div>${app.summary}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="color:var(--m3-primary);font-weight:600">${badge}</span>
+              <span>点击切换</span>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+
+  let serial = 0, slots = [];
+  const byZ = () => [...state.windows].sort((a,b)=>b.z-a.z);
+  const active = () => state.windows.find(w=>w.id===state.focusedWinId);
+  function newTerm(){
+    closePopovers();
+    ensureWindowRecord('terminal',true);
+    launchApp('terminal');
+  }
+  function switchToRunningApp(id){
+    closePopovers();
+    focusWindow(id);
+    if(state.mode==='mobile') openMobileApp(active().appId);
+    else document.getElementById(id)?.querySelector('.term-input,textarea')?.focus();
+  }
+  function shelfClick(appId){
+    const wins=byZ().filter(w=>w.appId===appId);
+    if(wins.length>1) switchToRunningApp((active()===wins[0]?wins.at(-1):wins[0]).id);
+    else if(wins.length && wins[0]===active()) minimizeWindow(wins[0].id);
+    else launchApp(appId);
+  }
+  function closeRunningApp(winId, ev) {
+    if (ev) ev.stopPropagation();
+    const wasCurrent = state.focusedWinId === winId; const target = state.windows.find(w => w.id === winId);
+    closeWindow(winId);
+    if (target && state.mobileAppId === target.appId && state.mode==="mobile" && wasCurrent) {
+      closeMobileApp();
+    }
+    renderOverview();
+  }
+
+  function showDesktop() {
+    state.windows.forEach(w => w.minimized = true);
+    state.focusedWinId = null;
+    if (state.mode === 'mobile') closeMobileApp();
+    layoutWindows();
+    updateChromeBars();
+  }
+
+  function closeAllApps() {
+    state.windows = [];
+    state.focusedWinId = null;
+    if (state.mode === 'mobile') closeMobileApp();
+    renderWindows();
+    renderOverview();
+  }
+
+  /* ---- Window & App Lifecycle (Unified across all 3 modes) ---- */
+  function ensureWindowRecord(appId, fresh=false) {
+    let win = !fresh && byZ().find(w => w.appId === appId);
+    if (!win) {
+      const app = APPS.find(a => a.id === appId);
+      const offset = (state.windows.length % 4) * 28;
+      win = {
+        id: 'win_' + appId + (appId==='terminal'? ++serial:''), appId, title: appId==='terminal'?'Terminal · '+serial:app.name, history:[...state.termHistory], draft:'', icon: app.icon,
+        x: 56 + offset, y: 36 + offset, w: app.w, h: app.h, z: ++state.nextZ,
+        maximized: false, minimized: false
+      };
+      state.windows.push(win);
+    } else {
+      win.z = ++state.nextZ;
+      win.minimized = false;
+    }
+    state.focusedWinId = win.id;
+    return win;
+  }
+
+  function launchApp(appId) {
+    ensureWindowRecord(appId);
+    if (state.mode === 'mobile') {
+      openMobileApp(appId);
+      return;
+    }
+    renderWindows();
+    document.getElementById(state.focusedWinId)?.querySelector('.term-input,textarea')?.focus();
+  }
+
+  function focusWindow(winId) {
+    const win = state.windows.find(w => w.id === winId);
+    if (!win) return;
+    win.z = ++state.nextZ; win.minimized = false; state.focusedWinId = win.id;
+    updateChromeBars(); layoutWindows();
+  }
+
+  function closeWindow(winId, ev) {
+    if (ev) ev.stopPropagation();
+    state.windows = state.windows.filter(w => w.id !== winId);
+    if (state.focusedWinId === winId) {
+      const top = [...state.windows].filter(w => !w.minimized).sort((a,b) => b.z - a.z)[0];
+      state.focusedWinId = top ? top.id : null;
+    }
+    renderWindows();
+  }
+
+  function minimizeWindow(winId, ev) {
+    if (ev) ev.stopPropagation();
+    const win = state.windows.find(w => w.id === winId);
+    if (win) win.minimized = true;
+    const top = [...state.windows].filter(w => !w.minimized).sort((a,b) => b.z - a.z)[0];
+    state.focusedWinId = top ? top.id : null;
+    layoutWindows(); updateChromeBars();
+  }
+
+  function toggleMaximizeWindow(winId, ev) {
+    if (ev) ev.stopPropagation();
+    const win = state.windows.find(w => w.id === winId);
+    if (!win || state.mode!=='desktop') return;
+    win.maximized = !win.maximized;
+    focusWindow(winId);
+  }
+
+  function toggleCompactSplit() {
+    state.compactSplit = !state.compactSplit;
+    document.getElementById('compactSplitBtn').classList.toggle('active', state.compactSplit);
+
+    if(state.compactSplit && !active()) ensureWindowRecord('terminal');
+    if(state.compactSplit && state.windows.filter(w=>!w.minimized).length<2){
+      ensureWindowRecord(active().appId==='monitor'?'terminal':'monitor');
+    }
+    renderWindows();
+  }
+
+  function renderWindows() {
+    const stage = document.getElementById('windowStage');
+    stage.querySelectorAll('.os-window').forEach(el => {if(!state.windows.some(w=>w.id===el.id)) el.remove()});
+    state.windows.forEach(win => {
+      if(document.getElementById(win.id)) return;
+      const el = document.createElement('div');
+      el.className = 'os-window' + (win.id === state.focusedWinId ? ' focused' : '');
+      el.id = win.id;
+      el.onfocusin = () => {if(active()!==win) focusWindow(win.id)};
+      el.onpointerdown = () => {if(active()!==win) focusWindow(win.id)};
+      el.innerHTML = `
+        <div class="win-titlebar" ondblclick="toggleMaximizeWindow('${win.id}', event)">
+          <div class="win-title-left">
+            <span class="win-title-icon">${ico(win.icon, 13)}</span>
+            <span>${win.title}</span>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn" title="最小化" onclick="minimizeWindow('${win.id}', event)">${ico('minus', 13)}</button>
+            <button class="win-btn" title="最大化/还原" onclick="toggleMaximizeWindow('${win.id}', event)">${ico('square', 11)}</button>
+            <button class="win-btn close" title="关闭" onclick="closeWindow('${win.id}', event)">${ico('close', 13)}</button>
+          </div>
+        </div>
+        <div class="win-body" id="body_${win.id.slice(4)}">${buildAppHTML(win.appId,win)}</div>
+        <div class="win-resizer"></div>
+      `;
+      bindWindowDragAndResize(el, win);
+      stage.appendChild(el);
+    });
+    layoutWindows(); updateChromeBars(); drawMonitorGraph();
+  }
+
+  function layoutWindows() {
+    const visible = state.windows.filter(w => !w.minimized).sort((a,b) => b.z - a.z);
+    if(state.mode==='compact'){
+      slots=slots.map(id=>visible.some(w=>w.id===id)?id:null);
+      for(const w of visible.slice(0,2)){
+        if(slots.includes(w.id)) continue;
+        const i=slots.findIndex(id=>!visible.slice(0,2).some(v=>v.id===id));
+        slots[i<0?slots.length:i]=w.id;
+      }
+      document.getElementById('launcherSplitBtn').textContent=state.compactSplit?'退出分屏':'并排平铺';
+    }
+    const ambient = document.getElementById('ambientClock');
+    if (ambient) ambient.style.opacity = visible.length ? '0.18' : '1';
+
+    state.windows.forEach(win => {
+      const el = document.getElementById(win.id);
+      if (!el) return;
+      el.classList.toggle('focused', win.id === state.focusedWinId);
+      el.style.zIndex = win.z;
+      if (win.minimized) { el.style.display = 'none'; return; }
+      el.style.display = 'flex';
+
+      if (state.mode === 'compact') {
+        if (state.compactSplit && visible.length >= 2) {
+          const idx = slots.indexOf(win.id);
+          if (idx === 0 || idx === 1) {
+            el.style.top = '6px'; el.style.height = 'calc(100% - 12px)';
+            el.style.width = 'calc(50% - 9px)';
+            el.style.left = idx === 0 ? '6px' : 'calc(50% + 3px)';
+          } else { el.style.display = 'none'; }
+        } else {
+          if (visible[0] && visible[0].id === win.id) {
+            el.style.left = '6px'; el.style.top = '6px';
+            el.style.width = 'calc(100% - 12px)'; el.style.height = 'calc(100% - 12px)';
+          } else { el.style.display = 'none'; }
+        }
+      } else {
+        if (win.maximized) {
+          el.style.left = '10px'; el.style.top = '10px';
+          el.style.width = 'calc(100% - 20px)'; el.style.height = 'calc(100% - 86px)';
+        } else {
+          el.style.left = win.x + 'px'; el.style.top = win.y + 'px';
+          el.style.width = win.w + 'px'; el.style.height = win.h + 'px';
+        }
+      }
+    });
+
+    const focused = state.windows.find(w => w.id === state.focusedWinId && !w.minimized);
+    document.getElementById('topbarTitle').textContent = focused ? focused.title : 'Craton Shell';
+  }
+
+  function bindWindowDragAndResize(el, win) {
+    el.querySelector('.win-titlebar').addEventListener('pointerdown', e => {
+      if (state.mode !== 'desktop' || win.maximized || e.target.closest('.win-controls')) return;
+      const sx = e.clientX, sy = e.clientY, ox = win.x, oy = win.y;
+      const onMove = ev => {
+        win.x = Math.max(0, Math.min(el.parentElement.clientWidth-100,ox + (ev.clientX - sx)));
+        win.y = Math.max(0, Math.min(el.parentElement.clientHeight-100,oy + (ev.clientY - sy)));
+        el.style.left = win.x + 'px'; el.style.top = win.y + 'px';
+      };
+      const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+      window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+    });
+    el.querySelector('.win-resizer').addEventListener('pointerdown', e => {
+      if (state.mode !== 'desktop' || win.maximized) return;
+      e.stopPropagation();
+      const sx = e.clientX, sy = e.clientY, ow = win.w, oh = win.h;
+      const onMove = ev => {
+        win.w = Math.max(300, ow + (ev.clientX - sx));
+        win.h = Math.max(200, oh + (ev.clientY - sy));
+        el.style.width = win.w + 'px'; el.style.height = win.h + 'px';
+      };
+      const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
+      window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp);
+    });
+  }
+
+  function updateChromeBars() {
+    document.getElementById('railItems').innerHTML = APPS.slice(0, 5).map(a => {
+      const isFocused = active()?.appId === a.id;
+      return `
+        <button class="rail-item ${isFocused ? 'active' : ''}" onclick="launchApp('${a.id}')">
+          <div class="rail-item-pill">${ico(a.icon, 16)}</div>
+          <span class="rail-item-label">${a.name}</span>
+        </button>
+      `;
+    }).join('');
+
+    document.getElementById('desktopShelf').innerHTML = `
+      <button class="shelf-btn launcher" id="desktopLauncherBtn" data-popover-trigger="launcher" title="所有应用" onclick="toggleShellPanel('launcher')">
+        ${ico('grid', 18)}
+      </button>
+      <div class="shelf-divider"></div>
+      ${APPS.filter(a=>MOBILE_PINNED_IDS.includes(a.id)||state.windows.some(w=>w.appId===a.id)).map(a => {
+        const win = byZ().find(w => w.appId === a.id);
+        const isFocused = active()?.appId === a.id && win && !win.minimized;
+        return `
+          <button class="shelf-btn ${win?.minimized?'minimized':''} ${win ? 'running' : ''} ${isFocused ? 'focused-app' : ''}" title="${a.name}" onclick="shelfClick('${a.id}')">
+            ${ico(a.icon, 19)}
+          </button>
+        `;
+      }).join('')}
+      <div class="shelf-divider"></div>
+      <button class="shelf-btn" id="desktopOverviewBtn" data-popover-trigger="overview" title="正在运行的应用" onclick="toggleShellPanel('overview')">
+        ${ico('layers', 17)}
+      </button>
+    `;
+    syncPopoverActiveStates();
+  }
+
+  /* ---- Mobile Dock (All Apps Button + Pinned Apps) & Fullscreen App View ---- */
+  function renderMobileDock() {
+    const dock = document.getElementById('mobileDock');
+    const launcherHTML = `
+      <button class="mobile-dock-btn" id="mobileLauncherBtn" data-popover-trigger="launcher" title="所有应用" onclick="toggleShellPanel('launcher')">
+        <div class="m3-mobile-app-icon">${ico('grid', 23)}</div>
+      </button>
+    `;
+    const pinnedHTML = MOBILE_PINNED_IDS.map(id => {
+      const a = APPS.find(x => x.id === id);
+      return `
+        <button class="mobile-dock-btn" title="${a.name}" onclick="launchApp('${a.id}')">
+          <div class="m3-mobile-app-icon">${ico(a.icon, 23)}</div>
+        </button>
+      `;
+    }).join('');
+    dock.innerHTML = launcherHTML + pinnedHTML;
+    syncPopoverActiveStates();
+  }
+
+  function openMobileApp(appId) {
+    ensureWindowRecord(appId);
+    closePopovers();
+    state.mobileAppId = appId;
+    const app = APPS.find(a => a.id === appId);
+    document.getElementById('mobileHome').classList.add('hidden');
+    document.getElementById('mobileAppView').classList.add('active');
+    document.getElementById('mobileAppTitle').textContent = `${active().title}`;
+    document.getElementById('mobileAppContent').innerHTML = buildAppHTML(appId);
+
+    const rightBtn = document.getElementById('mobileAppRightBtn');
+    if (appId === 'settings') {
+      rightBtn.title = '导出 C Tokens';
+      rightBtn.innerHTML = ico('code', 17);
+    } else {
+      rightBtn.title = '打开系统设置 (/bin/setscale)';
+      rightBtn.innerHTML = ico('settings', 17);
+    }
+    updateChromeBars();
+    drawMonitorGraph();
+  }
+
+  function handleMobileAppRightBtn() {
+    if (state.mobileAppId === 'settings') openTokenModal();
+    else openMobileApp('settings');
+  }
+
+  function closeMobileApp() {
+    state.mobileAppId = null;
+    document.getElementById('mobileAppView').classList.remove('active');
+    document.getElementById('mobileHome').classList.remove('hidden');
+    drawMonitorGraph();
+  }
+
+  /* ---- Built-in OS01 Apps ---- */
+  function escapeText(str){return str.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')}
+  function buildAppHTML(appId,win=active()) {
+    if (appId === 'terminal') {
+      return `
+        <div class="term-wrap" onclick="this.querySelector('input').focus()">
+          <div class="term-out selectable">${escapeText(win.history.join('\n'))}</div>
+          <div class="term-input-row">
+            <span class="term-prompt">aagu@craton:~$</span>
+            <input class="term-input" value="${escapeText(win.draft)}" oninput="active().draft=this.value" type="text" placeholder="help / neofetch / setscale 150"
+              onkeydown="if(event.key==='Enter'){ runTermCmd(this); }" />
+          </div>
+        </div>
+      `;
+    }
+    if (appId === 'monitor') {
+      const cores = [34, 52, 21, 68, 41, 29, 18, 46];
+      return `
+        <div class="app-pad">
+          <div class="mon-card">
+            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:6px">
+              <span>CPU 负载 (8 Cores · aarch64)</span>
+              <span style="color:var(--m3-primary)">38.6% · 60 FPS</span>
+            </div>
+            <canvas class="mon-canvas" width="460" height="84" style="width:100%;height:84px;display:block"></canvas>
+            <div class="core-grid">
+              ${cores.map((c,i) => `
+                <div class="core-box">
+                  <div style="display:flex;justify-content:space-between"><span>C${i}</span><span>${c}%</span></div>
+                  <div class="core-bar-bg"><div class="core-bar-fill" style="width:${c}%"></div></div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div class="mon-card" style="flex:1">
+            <table class="os-table">
+              <thead><tr><th>PID</th><th>进程</th><th>VmRSS</th><th>状态</th></tr></thead>
+              <tbody>
+                <tr><td>1</td><td>/sbin/init</td><td>1.8 MB</td><td>Sleeping</td></tr>
+                <tr><td>14</td><td>/bin/wm (kqueue)</td><td>6.4 MB</td><td>Running</td></tr>
+                <tr><td>18</td><td>/bin/desktop</td><td>4.2 MB</td><td>Running</td></tr>
+                <tr><td>22</td><td>/bin/dropbear</td><td>2.1 MB</td><td>Listening :22</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+    if (appId === 'files') {
+      const items = state.vfsDir === '/mnt/usb0' && !state.qs.usb ? [] : (VFS[state.vfsDir] || []);
+      return `
+        <div class="files-layout">
+          <div class="files-sidebar">
+            ${Object.keys(VFS).map(dir => `
+              <button class="files-nav-btn ${state.vfsDir === dir ? 'active' : ''}" onclick="setVfsDir('${dir}')">
+                ${ico(dir.includes('usb') ? 'usb' : 'folder', 13)}<span>${dir}</span>
+              </button>
+            `).join('')}
+          </div>
+          <div class="files-main">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <strong style="font-size:12.5px;font-family:var(--font-mono)">${state.vfsDir}</strong>
+              ${state.vfsDir === '/mnt/usb0' ? `<button class="m3-btn tonal" onclick="toggleQs('usb')">${state.qs.usb ? '卸载 USB' : '重新挂载'}</button>` : ''}
+            </div>
+            ${items.length ? `
+              <table class="os-table">
+                <thead><tr><th>名称</th><th>大小</th><th>类型</th></tr></thead>
+                <tbody>${items.map(f => `<tr><td>${f.name}</td><td>${f.size}</td><td>${f.type}</td></tr>`).join('')}</tbody>
+              </table>
+            ` : `<div class="notif-empty">USB MSC 设备未挂载</div>`}
+          </div>
+        </div>
+      `;
+    }
+    if (appId === 'editor') {
+      return `
+        <div class="editor-tabs">
+          <button class="editor-tab ${state.editorTab==='tokens'?'active':''}" onclick="setEditorTab('tokens')">craton_m3_tokens.h</button>
+          <button class="editor-tab ${state.editorTab==='layer'?'active':''}" onclick="setEditorTab('layer')">wm_layer.h</button>
+          <button class="editor-tab ${state.editorTab==='lock'?'active':''}" onclick="setEditorTab('lock')">packages.lock</button>
+        </div>
+        <textarea class="editor-area" oninput="state.editorBuffers[state.editorTab]=this.value">${escapeText(state.editorBuffers[state.editorTab])}</textarea>
+      `;
+    }
+    if (appId === 'packages') {
+      return `
+        <div class="app-pad">
+          <div style="font-size:12px;color:var(--m3-on-surface-variant)">ospkg · config/packages.lock (format 3)</div>
+          <table class="os-table">
+            <thead><tr><th>软件包</th><th>版本</th><th>说明</th><th>操作</th></tr></thead>
+            <tbody>
+              ${state.packages.map((p, idx) => `
+                <tr>
+                  <td><strong>${p.name}</strong></td>
+                  <td style="font-family:var(--font-mono)">${p.ver}</td>
+                  <td>${p.desc}</td>
+                  <td><button class="m3-btn ${p.installed ? 'outline' : 'tonal'}" onclick="togglePkg(${idx})">${p.installed ? '卸载' : '安装'}</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+    if (appId === 'settings') {
+      return `
+        <div class="app-pad">
+          <div class="mon-card">
+            <div style="font-size:13px;font-weight:600;margin-bottom:8px">Material Design 3 外观</div>
+            <div style="font-size:12px;color:var(--m3-on-surface-variant);margin-bottom:10px">
+              保持纯正 Material You 动态色与圆形控件，仅窗口外圆角采用 <strong>8px</strong> 小圆角。
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${['slate','orchid','sage','clay'].map(s => `
+                <button class="m3-btn ${state.seed===s?'filled':'tonal'}" onclick="setSeed('${s}'); refreshAppContent('settings');">${s}</button>
+              `).join('')}
+              <button class="m3-btn outline" onclick="toggleTheme(); refreshAppContent('settings');">切换深/浅色</button>
+            </div>
+          </div>
+          <div class="mon-card">
+            <div style="font-size:13px;font-weight:600;margin-bottom:6px">HiDPI 显示缩放 (/bin/setscale --all)</div>
+            <div class="scale-seg" style="margin-bottom:4px">
+              ${[100,125,150,200].map(v => `
+                <button class="scale-btn ${state.scale===v?'active':''}" onclick="setScale(${v})">${v}%</button>
+              `).join('')}
+            </div>
+          </div>
+          <div><button class="m3-btn filled" onclick="openTokenModal()">查看 / 导出 craton_m3_tokens.h</button></div>
+        </div>
+      `;
+    }
+    return '';
+  }
+
+  function refreshAppContent(appId) {
+    const winBody = document.getElementById('body_' + appId);
+    if (winBody) winBody.innerHTML = buildAppHTML(appId);
+    if (state.mode === 'mobile' && state.mobileAppId === appId) {
+      document.getElementById('mobileAppContent').innerHTML = buildAppHTML(appId);
+    }
+    if (appId === 'monitor') drawMonitorGraph();
+  }
+
+  function runTermCmd(input) {
+    const win=active(), raw=input.value;
+    const cmd = raw.trim();
+    if (!cmd) return;
+    win.history.push('aagu@craton:~$ ' + cmd);
+    const [head, arg] = cmd.split(/\s+/);
+    if (head === 'help') win.history.push('可用命令: help, uname, neofetch, ps, ospkg, theme <dark|light>, seed <slate|orchid|sage|clay>, setscale <100|125|150|200>, clear');
+    else if (head === 'clear') win.history = [];
+    else if (head === 'uname') win.history.push('Craton OS01 0.9.4 aarch64/x86_64 Clang/lld');
+    else if (head === 'neofetch') win.history.push(`Craton OS01 | Shell: Material 3 (8px Window) | Scale: ${state.scale}% | Seed: ${state.seed}`);
+    else if (head === 'ps') win.history.push('PID 1 init | PID 14 wm | PID 18 desktop | PID 22 dropbear');
+    else if (head === 'ospkg') win.history.push(state.packages.filter(p=>p.installed).map(p=>`${p.name}@${p.ver}`).join('  '));
+    else if (head === 'theme' && (arg === 'dark' || arg === 'light')) { if (state.theme !== arg) toggleTheme(); win.history.push('已切换主题 → ' + arg); }
+    else if (head === 'seed' && ['slate','orchid','sage','clay'].includes(arg)) { setSeed(arg); win.history.push('已切换 Material You Seed → ' + arg); }
+    else if (head === 'setscale' && [100,125,150,200].includes(Number(arg))) { setScale(Number(arg)); win.history.push(`OS01_SCALE 已更新为 ${arg}%`); }
+    else win.history.push(`ash: ${head}: command not found`);
+    input.value=win.draft='';
+    const out=input.closest('.term-wrap').querySelector('.term-out');
+    out.textContent=win.history.join('\n');
+    out.parentElement.scrollTop=out.parentElement.scrollHeight;
+    out.scrollTop=out.scrollHeight;
+  }
+
+  function setVfsDir(dir) { state.vfsDir = dir; refreshAppContent('files'); }
+  function setEditorTab(tab) { state.editorTab = tab; refreshAppContent('editor'); }
+  function togglePkg(idx) { state.packages[idx].installed = !state.packages[idx].installed; refreshAppContent('packages'); }
+
+  function toggleQs(key) {
+    state.qs[key] = !state.qs[key];
+    if (key === 'wifi') {
+      document.getElementById('qsWifi').classList.toggle('on', state.qs.wifi);
+      document.getElementById('qsWifiSub').textContent = state.qs.wifi ? 'Home-5G' : '已断开';
+    } else if (key === 'ssh') {
+      document.getElementById('qsSsh').classList.toggle('on', state.qs.ssh);
+      document.getElementById('qsSshSub').textContent = state.qs.ssh ? '端口 :22' : '已停止';
+      document.getElementById('widgetSshStatus').textContent = state.qs.ssh ? '运行中 (:22)' : '已停止';
+    } else if (key === 'usb') {
+      document.getElementById('qsUsb').classList.toggle('on', state.qs.usb);
+      document.getElementById('qsUsbSub').textContent = state.qs.usb ? '已挂载 /mnt/usb0' : '已安全弹出';
+      document.getElementById('widgetUsbStatus').textContent = state.qs.usb ? '已挂载 /mnt/usb0' : '未挂载';
+      refreshAppContent('files');
+    }
+  }
+
+  function updateSlider(type, val) {
+    document.getElementById(type + 'Fill').style.width = val + '%';
+    document.getElementById(type + 'Val').textContent = val + '%';
+  }
+
+  function renderNotifs() {
+    const el = document.getElementById('notifList');
+    if (!state.notifs.length) { el.innerHTML = '<div class="notif-empty">暂无新通知</div>'; return; }
+    el.innerHTML = state.notifs.map(n => `
+      <div class="notif-item">
+        <div style="font-weight:600">${n.title}</div>
+        <div style="color:var(--m3-on-surface-variant);margin-top:2px">${n.body}</div>
+      </div>
+    `).join('');
+  }
+  function addNotif(title, body) { state.notifs.unshift({ title, body }); renderNotifs(); }
+  function clearNotifs() { state.notifs = []; renderNotifs(); }
+
+  function drawMonitorGraph() {
+    document.querySelectorAll('.mon-canvas').forEach(canvas => {
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      const styles = getComputedStyle(document.documentElement);
+      const primary = styles.getPropertyValue('--m3-primary').trim() || '#386a38';
+      const grid = styles.getPropertyValue('--m3-outline-variant').trim() || '#c4cdc1';
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = grid; ctx.lineWidth = 1;
+      for (let y = 18; y < h; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+      const pts = [28, 35, 31, 44, 48, 42, 36, 54, 49, 39, 43, 38];
+      ctx.beginPath(); ctx.strokeStyle = primary; ctx.lineWidth = 2.5;
+      pts.forEach((p, i) => {
+        const x = (i / (pts.length - 1)) * w;
+        const y = h - (p / 100) * (h - 10) - 5;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    });
+  }
+
+  function openTokenModal() {
+    const cs = getComputedStyle(document.documentElement);
+    const g = k => cs.getPropertyValue(k).trim();
+    document.getElementById('tokenCode').textContent =
+`/* Auto-generated from Craton OS01 Material 3 Shell Prototype
+ * Theme: ${state.theme} | Seed: ${state.seed} | OS01_SCALE: ${state.scale}%
+ */
+#ifndef CRATON_M3_TOKENS_H
+#define CRATON_M3_TOKENS_H
+
+#define SHELL_RADIUS_WINDOW       8   /* Fluent Design 2 crisp window corner */
+#define SHELL_RADIUS_CARD         16  /* Material 3 card & widget */
+#define SHELL_RADIUS_SHEET        26  /* Material 3 floating popover */
+#define SHELL_RADIUS_MOBILE_ICON  16  /* Unified mobile dock icon */
+
+#define SHELL_TOPBAR_HEIGHT       32
+#define SHELL_COMPACT_RAIL_WIDTH  68
+#define SHELL_POPOVER_GAP         8
+#define SHELL_DESKTOP_SHELF_H     54
+
+#define M3_PRIMARY                "${g('--m3-primary')}"
+#define M3_PRIMARY_CONTAINER      "${g('--m3-primary-container')}"
+#define M3_SECONDARY_CONTAINER    "${g('--m3-secondary-container')}"
+#define M3_SURFACE                "${g('--m3-surface')}"
+#define M3_SURFACE_CONTAINER_LOW  "${g('--m3-surface-container-low')}"
+#define M3_SURFACE_CONTAINER      "${g('--m3-surface-container')}"
+#define M3_SURFACE_CONTAINER_HIGH "${g('--m3-surface-container-high')}"
+#define M3_ON_SURFACE             "${g('--m3-on-surface')}"
+#define M3_OUTLINE_VARIANT        "${g('--m3-outline-variant')}"
+
+#endif /* CRATON_M3_TOKENS_H */`;
+    document.getElementById('tokenModal').classList.add('open');
+  }
+
+  function closeTokenModal() { document.getElementById('tokenModal').classList.remove('open'); }
+  function copyTokens() {
+    navigator.clipboard?.writeText(document.getElementById('tokenCode').textContent);
+    addNotif('C Tokens 已复制', 'craton_m3_tokens.h 已复制到剪贴板');
+  }
+
+
+  document.addEventListener('keydown',e=>{
+    if(e.isComposing)return;
+    if(e.key==='Escape'){closePopovers();closeTokenModal();return}
+    if(document.getElementById('tokenModal').classList.contains('open'))return;
+    if(e.ctrlKey && e.key.toLowerCase()==='k'){e.preventDefault();toggleShellPanel('launcher')}
+    else if(e.ctrlKey && e.shiftKey && e.key==='Enter'){e.preventDefault();e.stopPropagation();newTerm()}
+    else if(e.target.id==='launcherSearchInput' && e.key==='Enter')document.querySelector('#launcherGrid button')?.click();
+    else if(e.key==='F6' && state.windows.length){e.preventDefault();switchToRunningApp(byZ().at(-1).id)}
+  },true);
+  /* ---- Init ---- */
+  hydrateStaticIcons();
+  renderNotifs();
+  renderLauncherGrid('');
+  renderMobileDock();
+  updateChromeBars();
+  updateHeaderMeta();
+  drawMonitorGraph();
+  ensureWindowRecord('terminal');
+  ensureWindowRecord('monitor');
+  state.windows[1].x=Math.min(648,Math.max(140,window.innerWidth-600));
+  state.windows[1].y=96;
+  slots=['win_terminal1','win_monitor'];
+  toggleCompactSplit();
+</script>
+</body>
+</html>

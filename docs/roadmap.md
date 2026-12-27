@@ -4,7 +4,7 @@
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
-**专题底账**（改代码前先读对应文档）：[`arch.md`](arch.md)（aarch64 能力齐平）· [`syscall/syscall.md`](syscall/syscall.md)（P5）· [`gui/gui.md`](gui/gui.md)（P3）· [`driver/driver.md`](driver/driver.md)（P4 + aarch64 USB/显示/网卡）· [`net/network.md`](net/network.md)（lwIP + 网卡驱动）· [`build/build.md`](build/build.md)（P1 插桩）· [`libc/libc.md`](libc/libc.md) · [`signal/signal.md`](signal/signal.md) · [`fs/filesystem.md`](fs/filesystem.md) · [`testing/testing-policy.md`](testing/testing-policy.md)
+**专题底账**（改代码前先读对应文档）：[`arch.md`](arch.md)（aarch64 能力齐平）· [`syscall/syscall.md`](syscall/syscall.md)（P5）· [`gui/gui.md`](gui/gui.md)（P3）· [`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md)（GUI-6）· [`driver/driver.md`](driver/driver.md)（P4 + aarch64 USB/显示/网卡）· [`net/network.md`](net/network.md)（lwIP + 网卡驱动）· [`build/build.md`](build/build.md)（P1 插桩）· [`libc/libc.md`](libc/libc.md) · [`signal/signal.md`](signal/signal.md) · [`fs/filesystem.md`](fs/filesystem.md) · [`testing/testing-policy.md`](testing/testing-policy.md)
 
 ## 待办总览
 
@@ -16,9 +16,10 @@
 | **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 6 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
+| **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 8 | `GUI-6A`–`GUI-6H`（M1–M4）；GUI-6A Spec/Plan 已批准，5 Phase 待实施；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 4 | 4 项架构借鉴（**下一阶段重点：方向 2 工作台/窗口协议，剩余 ③ 虚拟控制接口**；`OSREF-0` / `OSREF-3` 已闭环；方向 4 UDM `devres`/宿主机驱动沙箱已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（工作台与窗口协议演进，`OSREF-2`）**（①/② 已闭环，剩余 ③ 虚拟控制接口）；其余方向按需承接，原有 P2–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
+推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)（自 `GUI-6A` Material 3 视觉底座起步）与 [其他 OS 设计借鉴](#其他-os-设计借鉴) 中的 **方向 2（`OSREF-2` 剩余 ③ 虚拟控制接口）**；其余方向按需承接，原有 P2–P5 遗留项继续按需收敛，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -60,6 +61,36 @@
 |----|----------|------|
 | 可选能力（图片解码库） | 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`lseek` 声明归位、`pthread` v1、帧时序、surface/layer 生命周期与归档审计均已闭环） | — |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；`aarch64-wm` / `aarch64-terminal-wm` E2E 已闭环；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
+
+> GUI-6（Craton Desktop Environment）专题见 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)。
+
+## GUI-6：Craton Desktop Environment
+
+> 总纲：[`gui6/GUI-6_MASTER_DESIGN.md`](gui6/GUI-6_MASTER_DESIGN.md) · GUI-6A：[`spec`](gui6/GUI-6A_MATERIAL3_SPEC.md) / [`plan`](gui6/GUI-6A_MATERIAL3_PLAN.md) · 原型：[`gui6/craton/index.html`](gui6/craton/index.html)。
+> 目标：以 Shell 03（Material Design 3 + Fluent 8 dp 窗口圆角、零高斯模糊纯色层级、RPi 5 7" `1280×720 @ 150%` 及 Desktop / Compact / Mobile 三形态）为基线，重建 `libgfx` 视觉底座、`libgui` 组件体系、`user/wm` 窗口管理、`user/desktop` 三形态 Shell 与独立进程系统应用。另见 [高保真原型参考](gui6/craton/index.html)。
+
+### 里程碑（M1–M4）
+
+| 里程碑 | 子专题 | 当前状态 / 剩余范围 |
+|--------|--------|---------------------|
+| **M1 视觉底座 + 窗口管理升级** | `GUI-6A` Material 3 视觉基础设施 + `/bin/gui_gallery`；`GUI-6B` WM 状态机、三形态布局、SSD 重构、全局快捷键 | **GUI-6A**：Spec/Plan 已批准，5 Phase 待实施（见下表）；**GUI-6B**：待 Spec/实施 |
+| **M2 协议闭环 + 三形态 Shell** | `GUI-6C` Shell 管理协议与特权 fd 注入 + Layer V2 `input_rect`/Overlay 外部点击 dismiss；`GUI-6D` 三形态 Desktop Shell + 统一 Launcher/Overview/Control Center | 待 Spec/实施（依赖 GUI-6B） |
+| **M3 核心系统应用产品化** | `GUI-6E` Terminal & Monitor 多实例与 M3 主题化；`GUI-6F` 独立进程版 Files 与 Packages | 待 Spec/实施（依赖 GUI-6C/D） |
+| **M4 系统设置 + 端到端验收** | `GUI-6G` Settings + 系统服务桥接 + `/bin/setscale` 联动；`GUI-6H` 双架构 QEMU + RPi 5 7" 回归与性能验收 | 待 Spec/实施 |
+
+### GUI-6A（Phase 1–5，当前执行项）
+
+| Phase | 范围 | 阶段验收 |
+|-------|------|----------|
+| **1** `libgfx` Design Tokens | `gfx_tokens.h/.c`（8 套 `0xFFRRGGBB` 色板、`gui_dp_to_px`/`gui_hairline_px`、圆角/间距/Chrome/全整数排版、State Layer 常量）+ `test_gui_theme_tokens` | `check-test-catalog test-host`、`audit_libc_api.py --audit`、双架构 `libgfx` 编译 |
+| **2** 抗锯齿原语与阴影 | `gfx_m3.h`、`gfx_clip_t` 圆角裁剪扩展（零全窗口 scratch）、圆角/圆/胶囊填充描边、Level-1/2 九宫格阴影 + `test_gfx_m3_primitives` | `test-host`、双架构 `libgfx` 编译 |
+| **3** 图标与 CJK 子集 | 22 图标 Alpha Mask（`~17.9 KiB`）+ 500 字 CJK UI 子集（`~65.4 KiB < 128 KiB`）、生成物入库、`gfx_icon.c`/`gfx_cjk_font.c` + `test_gfx_atlas_and_cjk` | `test-host`、双架构编译 |
+| **4** `libgui` 主题与组件 | 主题接入 `gfx_tokens.h`/`OS01_SCALE`/State Layer；13 个 Material 3 组件（`gui_m3_{buttons,nav,inputs,overlays}.c`）+ `test_gui_m3_widgets` | `test-host`、`audit_libc_api.py --audit`、双架构 `libgui` 编译 |
+| **5** `/bin/gui_gallery` 与视觉黄金测试 | 独立 WM 客户端展示 13 组件/22 图标/排版阶梯/8 色板/三档缩放；rootfs manifest 同步；`tools/tests/test_gui_gallery_golden.sh` + `tests/golden/gui6a/`（Sage Light 100%、Sage Dark 150%、Slate Light 200%） | 总纲 6 项统一门禁全过（含双架构完整构建、aarch64 `audit_user_pie.py`、QEMU + wm-viewer 无头 PPM 黄金比对） |
+
+**统一工程门禁（每个 GUI-6 专题必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 完整构建；`python3 tools/tests/audit_user_pie.py --machine aarch64`；`config/rootfs.mk` 与 `mk/components/image.mk`（`rootfs.product.manifest`）同步校验；`tools/wm-viewer` 无头 PPM 黄金回归。
+**架构约束**：`user/wm` 是窗口状态单一真源；`user/desktop` 为三形态 Shell；Terminal/Monitor/Files/Packages/Settings 为独立 WM 客户端；`libgfx`/`libgui`/`user/wm` 核心渲染零浮点、4/8 字节自然对齐、无 PIE 非法重定位；`GUI_SURFACE_BUDGET_BYTES = 16 MiB` per-process，Overlay 按需创建/关闭释放，OOM 返回 `NULL` 平稳降级。
+**明确推迟至 `GUI-7`**：中文输入法（IME）、屏幕虚拟键盘、图形化代码编辑器（Editor）、运行时动态莫奈取色算法、运行时高斯模糊效果。
 
 ## P4 硬件适配
 
