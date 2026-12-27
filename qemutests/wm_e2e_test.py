@@ -623,7 +623,7 @@ class WmCaseRunner:
             orig_cw, orig_ch = top_win["cw"], top_win["ch"]
 
             # 标题栏中点拖拽移动 (+48, +32)
-            self._move_pointer_to(wm_probe, orig_fx + top_win["fw"] // 2, orig_fy + 12)
+            self._move_pointer_to(wm_probe, orig_fx + top_win["fw"] // 2, orig_fy + 21)
             self.qmp.input_events([qmp_btn_event(True, "left")])
             time.sleep(0.08)
             self._move_rel(48, 32)

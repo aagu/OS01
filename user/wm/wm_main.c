@@ -54,6 +54,16 @@ static uint32_t hash_str(uint32_t h, const char *s)
     return h;
 }
 
+static const char *form_factor_name(wm_form_factor_t ff)
+{
+    switch (ff) {
+    case WM_FORM_DESKTOP: return "desktop";
+    case WM_FORM_COMPACT: return "compact";
+    case WM_FORM_MOBILE:  return "mobile";
+    default:              return "desktop";
+    }
+}
+
 static void write_probe_state(const char *nonce, const wm_server_t *srv,
                               uint64_t loop_wakes, bool force)
 {
@@ -83,6 +93,11 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     h = (h ^ sc->work_bottom) * 16777619u;
     h = (h ^ srv->clipboard_gen) * 16777619u;
     h = (h ^ srv->clipboard_len) * 16777619u;
+    h = (h ^ sc->scale_pct) * 16777619u;
+    h = (h ^ (uint32_t)sc->form_factor) * 16777619u;
+    h = (h ^ (uint32_t)(sc->compact_split ? 1u : 0u)) * 16777619u;
+    h = (h ^ (uint32_t)sc->theme_seed) * 16777619u;
+    h = (h ^ (uint32_t)(sc->dark_mode ? 1u : 0u)) * 16777619u;
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
         if (!w) {
@@ -101,6 +116,8 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
         h = (h ^ w->exclusive_zone) * 16777619u;
         h = (h ^ (uint32_t)(w->passive ? 1u : 0u)) * 16777619u;
         h = (h ^ pid) * 16777619u;
+        h = (h ^ (uint32_t)w->mode) * 16777619u;
+        h = (h ^ (uint32_t)(w->minimized ? 1u : 0u)) * 16777619u;
         h = hash_str(h, w->title);
     }
     if (has_written && !force && h == last_hash) {
@@ -123,7 +140,8 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
             "focused=%u\npointer_grab=%u\nkeyboard_grab=%u\nptr_x=%d\nptr_y=%d\n"
             "wallpaper=%d\nwallpaper_pid=%u\nwork_left=%u\nwork_top=%u\n"
             "work_right=%u\nwork_bottom=%u\n"
-            "loop_wakes=%llu\nclip_gen=%u\nclip_len=%u\n",
+            "loop_wakes=%llu\nclip_gen=%u\nclip_len=%u\n"
+            "scale_pct=%u\nform_factor=%s\ncompact_split=%d\ntheme_seed=%u\ndark_mode=%d\n",
             sc->screen_w, sc->screen_h,
             wm_server_client_count(srv),
             wm_server_mapped_window_count(srv),
@@ -140,7 +158,12 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
             sc->work_bottom,
             (unsigned long long)loop_wakes,
             srv->clipboard_gen,
-            srv->clipboard_len);
+            srv->clipboard_len,
+            sc->scale_pct,
+            form_factor_name(sc->form_factor),
+            sc->compact_split ? 1 : 0,
+            (unsigned)sc->theme_seed,
+            sc->dark_mode ? 1 : 0);
     uint32_t out_idx = 0;
     for (uint32_t i = 0; i < sc->z_count; ++i) {
         const wm_window_t *w = wm_scene_get_window_const(sc, sc->z_order[i]);
@@ -153,11 +176,12 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
         wm_irect_t fr = wm_window_frame_rect(w);
         wm_irect_t cr = wm_window_content_rect(w);
         fprintf(fp,
-                "win_%u=id:%u,mapped:%d,fx:%d,fy:%d,fw:%d,fh:%d,cx:%d,cy:%d,cw:%d,ch:%d,layer:%u,zone:%u,passive:%d,pid:%u,title:%s\n",
+                "win_%u=id:%u,mapped:%d,fx:%d,fy:%d,fw:%d,fh:%d,cx:%d,cy:%d,cw:%d,ch:%d,layer:%u,zone:%u,passive:%d,pid:%u,mode:%u,minimized:%d,title:%s\n",
                 out_idx++, w->handle, w->mapped ? 1 : 0,
                 fr.x, fr.y, fr.w, fr.h,
                 cr.x, cr.y, cr.w, cr.h,
                 w->layer, w->exclusive_zone, w->passive ? 1 : 0, pid,
+                (unsigned)w->mode, w->minimized ? 1 : 0,
                 w->title[0] ? w->title : "OS01 Window");
     }
     fclose(fp);
@@ -233,14 +257,14 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
             }
             has_pending_motion = false;
             cur_buttons = me->buttons;
-            wm_scene_handle_pointer(scene, acc_x, acc_y, me->buttons, changed, me->wheel);
+            wm_scene_handle_pointer_at(scene, acc_x, acc_y, me->buttons, changed, me->wheel, monotonic_ms());
             acc_x = scene->ptr_x;
             acc_y = scene->ptr_y;
             cur_buttons = scene->ptr_buttons;
         }
     }
     if (has_pending_motion) {
-        wm_scene_handle_pointer(scene, acc_x, acc_y, cur_buttons, 0u, 0);
+        wm_scene_handle_pointer_at(scene, acc_x, acc_y, cur_buttons, 0u, 0, monotonic_ms());
     }
 }
 
@@ -276,6 +300,20 @@ int main(int argc, char **argv)
     const char *sock_path = WM_DEFAULT_SOCKET_PATH;
     const char *listen_tcp = NULL;
     const char *probe_nonce = NULL;
+    uint32_t opt_scale_pct = 0u;
+    bool opt_ff_override = false;
+    wm_form_factor_t opt_ff = WM_FORM_DESKTOP;
+    gfx_seed_t opt_seed = GFX_SEED_SAGE;
+    bool opt_dark = false;
+    uint8_t opt_focus_ring = 0u;
+
+    const char *env_scale = getenv("OS01_SCALE");
+    if (env_scale && env_scale[0] != '\0') {
+        int s = atoi(env_scale);
+        if (s >= 100 && s <= 250) {
+            opt_scale_pct = (uint32_t)s;
+        }
+    }
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
@@ -284,6 +322,53 @@ int main(int argc, char **argv)
             listen_tcp = argv[++i];
         } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
             probe_nonce = argv[++i];
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            int s = atoi(argv[++i]);
+            if (s < 100 || s > 250) {
+                fprintf(stderr, "wm: invalid --scale '%d' (expected 100..250)\n", s);
+                return 1;
+            }
+            opt_scale_pct = (uint32_t)s;
+        } else if (strcmp(argv[i], "--form-factor") == 0 && i + 1 < argc) {
+            const char *v = argv[++i];
+            if (strcmp(v, "auto") == 0) {
+                opt_ff_override = false;
+            } else if (strcmp(v, "desktop") == 0) {
+                opt_ff_override = true;
+                opt_ff = WM_FORM_DESKTOP;
+            } else if (strcmp(v, "compact") == 0) {
+                opt_ff_override = true;
+                opt_ff = WM_FORM_COMPACT;
+            } else if (strcmp(v, "mobile") == 0) {
+                opt_ff_override = true;
+                opt_ff = WM_FORM_MOBILE;
+            } else {
+                fprintf(stderr, "wm: invalid --form-factor '%s'\n", v);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+            const char *v = argv[++i];
+            if (strcmp(v, "sage") == 0) {
+                opt_seed = GFX_SEED_SAGE;
+            } else if (strcmp(v, "slate") == 0) {
+                opt_seed = GFX_SEED_SLATE;
+            } else if (strcmp(v, "orchid") == 0) {
+                opt_seed = GFX_SEED_ORCHID;
+            } else if (strcmp(v, "clay") == 0) {
+                opt_seed = GFX_SEED_CLAY;
+            } else {
+                fprintf(stderr, "wm: invalid --seed '%s'\n", v);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--dark") == 0) {
+            opt_dark = true;
+        } else if (strcmp(argv[i], "--focus-ring") == 0 && i + 1 < argc) {
+            int fr = atoi(argv[++i]);
+            if (fr < 0 || fr > 2) {
+                fprintf(stderr, "wm: invalid --focus-ring '%d' (expected 0..2)\n", fr);
+                return 1;
+            }
+            opt_focus_ring = (uint8_t)fr;
         } else {
             fprintf(stderr, "wm: unknown argument '%s'\n", argv[i]);
             return 1;
@@ -354,6 +439,15 @@ int main(int argc, char **argv)
 
     static wm_server_t srv;
     wm_server_init(&srv, (int32_t)fb.width, (int32_t)fb.height);
+    srv.scene.theme_seed = opt_seed;
+    srv.scene.dark_mode = opt_dark;
+    srv.scene.focus_ring_dp = opt_focus_ring;
+    if (opt_scale_pct != 0u) {
+        wm_scene_set_scale(&srv.scene, opt_scale_pct);
+    }
+    if (opt_ff_override) {
+        wm_scene_set_form_factor_override(&srv.scene, true, opt_ff);
+    }
     if (wm_server_listen(&srv, sock_path) != 0) {
         fprintf(stderr, "wm: listen on '%s' failed (errno=%d)\n", sock_path, errno);
         gfx_unbind_input(gfx);

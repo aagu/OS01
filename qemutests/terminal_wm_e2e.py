@@ -543,7 +543,7 @@ class TerminalWmCaseRunner:
 
             orig_b_fx = win_b["fx"]
             # Drag TermB by titlebar (+480, +20) so it sits cleanly to the right of TermA
-            self._move_pointer_to(wm_probe, win_b["fx"] + win_b["fw"] // 2, win_b["fy"] + 12)
+            self._move_pointer_to(wm_probe, win_b["fx"] + win_b["fw"] // 2, win_b["fy"] + 21)
             self.qmp.input_events([qmp_btn_event(True, "left")])
             time.sleep(0.08)
             self._move_rel(480, 20)
@@ -843,9 +843,9 @@ class TerminalWmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, f"missing TermB state before close: {tb_kv} {win_b}")
 
             tb_shell_pid = int(tb_kv.get("shell_pid", "0"))
-            # Close button sits in [fx + fw - 25, fx + fw - 5) x [fy + 3, fy + 21)
-            close_x = win_b["fx"] + win_b["fw"] - 15
-            close_y = win_b["fy"] + 12
+            # Close button sits in [fx + fw - 39, fx + fw - 11) x [fy + 7, fy + 35) (42dp M3 titlebar)
+            close_x = win_b["fx"] + win_b["fw"] - 24
+            close_y = win_b["fy"] + 21
             if _rect_contains(win_a, close_x, close_y):
                 return self._fail(
                     reasons,
