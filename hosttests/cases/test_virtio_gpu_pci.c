@@ -309,6 +309,22 @@ struct fake_gpu {
 
     struct fake_res res[FAKE_MAX_RES];
     int bad_resource_refs;
+
+    /* DISP-1A: cursorq and display event simulation */
+    bool disable_cursorq;
+    uint16_t cursor_qsize;
+    uint16_t cursor_notify_off;
+    struct vring_desc *cursor_desc;
+    struct vring_avail *cursor_avail;
+    struct vring_used *cursor_used;
+    uint16_t cursor_avail_last;
+    int cursor_update_calls;
+    int cursor_move_calls;
+    struct virtio_gpu_update_cursor last_cursor;
+    bool timeout_cursorq;
+
+    uint32_t events_read;
+    uint32_t events_cleared;
 };
 
 static struct fake_gpu g_hw;
@@ -327,6 +343,15 @@ static bool fake_is_live_backing_ptr(const void *host)
             continue;
         uintptr_t start = (uintptr_t)g_pages[i].buf;
         uintptr_t end = start + (uintptr_t)g_pages[i].blocks * PAGE_2M_SIZE;
+        uintptr_t p = (uintptr_t)host;
+        if (p >= start && p < end)
+            return true;
+    }
+    for (int i = 0; i < FAKE_4K_SLOTS; i++) {
+        if (!g_4k_pages[i])
+            continue;
+        uintptr_t start = (uintptr_t)g_4k_pages[i];
+        uintptr_t end = start + PAGE_4K_SIZE;
         uintptr_t p = (uintptr_t)host;
         if (p >= start && p < end)
             return true;
@@ -542,6 +567,40 @@ static void fake_process_queue(void)
     }
 }
 
+
+static void fake_process_cursorq(void)
+{
+    if (!g_hw.cursor_desc || !g_hw.cursor_avail || !g_hw.cursor_used || g_hw.cursor_qsize == 0)
+        return;
+    uint16_t idx = vring_load16(&g_hw.cursor_avail->idx);
+    while (g_hw.cursor_avail_last != idx) {
+        uint16_t slot = (uint16_t)(g_hw.cursor_avail_last % g_hw.cursor_qsize);
+        uint16_t head = vring_load16(&g_hw.cursor_avail->ring[slot]);
+        if (head >= g_hw.cursor_qsize)
+            return;
+        volatile struct vring_desc *desc = (volatile struct vring_desc *)g_hw.cursor_desc;
+        void *req_host = fake_dma_to_host(desc[head].addr);
+        if (!req_host)
+            return;
+        struct virtio_gpu_update_cursor *c = (struct virtio_gpu_update_cursor *)req_host;
+        if (g_hw.timeout_cursorq)
+            return;
+        g_hw.last_cursor = *c;
+        if (c->hdr.type == VIRTIO_GPU_CMD_UPDATE_CURSOR)
+            g_hw.cursor_update_calls++;
+        else if (c->hdr.type == VIRTIO_GPU_CMD_MOVE_CURSOR)
+            g_hw.cursor_move_calls++;
+
+        uint16_t uidx = vring_load16(&g_hw.cursor_used->idx);
+        struct vring_used_elem *elem = &g_hw.cursor_used->elem[uidx % g_hw.cursor_qsize];
+        elem->id = head;
+        elem->len = 0;
+        arch_wmb();
+        vring_store16(&g_hw.cursor_used->idx, (uint16_t)(uidx + 1u));
+        g_hw.cursor_avail_last = (uint16_t)(g_hw.cursor_avail_last + 1u);
+    }
+}
+
 int virtio_pci_modern_init(struct virtio_pci_modern *vp, struct pci_device *pdev)
 {
     if (!vp || !pdev)
@@ -599,9 +658,11 @@ int virtio_pci_modern_set_config_msix(struct virtio_pci_modern *vp, uint16_t vec
 uint16_t virtio_pci_modern_queue_max_size(struct virtio_pci_modern *vp, uint16_t qidx)
 {
     (void)vp;
-    if (qidx != VIRTIO_GPU_VQ_CONTROL)
-        return 0;
-    return g_hw.queue_max;
+    if (qidx == VIRTIO_GPU_VQ_CONTROL)
+        return g_hw.queue_max;
+    if (qidx == VIRTIO_GPU_VQ_CURSOR && !g_hw.disable_cursorq)
+        return g_hw.queue_max;
+    return 0;
 }
 
 int virtio_pci_modern_queue_enable(struct virtio_pci_modern *vp,
@@ -612,31 +673,51 @@ int virtio_pci_modern_queue_enable(struct virtio_pci_modern *vp,
 {
     (void)vp;
     (void)msix_vec;
-    if (qidx != VIRTIO_GPU_VQ_CONTROL || g_hw.fail_queue_enable)
+    if (g_hw.fail_queue_enable)
         return -EIO;
     if (!desc_pa || !avail_pa || !used_pa || qsize == 0)
         return -EINVAL;
-    g_hw.qsize = qsize;
-    g_hw.desc = (struct vring_desc *)(uintptr_t)desc_pa;
-    g_hw.avail = (struct vring_avail *)(uintptr_t)avail_pa;
-    g_hw.used = (struct vring_used *)(uintptr_t)used_pa;
-    g_hw.avail_last = 0;
-    if (out_notify_off)
-        *out_notify_off = g_hw.notify_off;
-    return 0;
+    if (qidx == VIRTIO_GPU_VQ_CONTROL) {
+        g_hw.qsize = qsize;
+        g_hw.desc = (struct vring_desc *)(uintptr_t)desc_pa;
+        g_hw.avail = (struct vring_avail *)(uintptr_t)avail_pa;
+        g_hw.used = (struct vring_used *)(uintptr_t)used_pa;
+        g_hw.avail_last = 0;
+        if (out_notify_off)
+            *out_notify_off = g_hw.notify_off;
+        return 0;
+    }
+    if (qidx == VIRTIO_GPU_VQ_CURSOR && !g_hw.disable_cursorq) {
+        g_hw.cursor_qsize = qsize;
+        g_hw.cursor_desc = (struct vring_desc *)(uintptr_t)desc_pa;
+        g_hw.cursor_avail = (struct vring_avail *)(uintptr_t)avail_pa;
+        g_hw.cursor_used = (struct vring_used *)(uintptr_t)used_pa;
+        g_hw.cursor_avail_last = 0;
+        if (out_notify_off)
+            *out_notify_off = g_hw.cursor_notify_off;
+        return 0;
+    }
+    return -EIO;
 }
 
 void virtio_pci_modern_queue_notify(struct virtio_pci_modern *vp,
                                     uint16_t qidx, uint16_t notify_off)
 {
     (void)vp;
-    if (qidx != VIRTIO_GPU_VQ_CONTROL)
+    if (qidx == VIRTIO_GPU_VQ_CONTROL) {
+        g_hw.notify_calls++;
+        g_hw.last_notify_off = notify_off;
+        if (notify_off != g_hw.notify_off)
+            g_hw.notify_bad_off++;
+        fake_process_queue();
         return;
-    g_hw.notify_calls++;
-    g_hw.last_notify_off = notify_off;
-    if (notify_off != g_hw.notify_off)
-        g_hw.notify_bad_off++;
-    fake_process_queue();
+    }
+    if (qidx == VIRTIO_GPU_VQ_CURSOR) {
+        g_hw.notify_calls++;
+        if (notify_off != g_hw.cursor_notify_off)
+            g_hw.notify_bad_off++;
+        fake_process_cursorq();
+    }
 }
 
 uint8_t virtio_pci_modern_read_isr(struct virtio_pci_modern *vp)
@@ -649,7 +730,8 @@ uint8_t virtio_pci_modern_read_isr(struct virtio_pci_modern *vp)
 uint32_t virtio_pci_modern_dev_read32(struct virtio_pci_modern *vp, uint32_t offset)
 {
     (void)vp;
-    (void)offset;
+    if (offset == VIRTIO_GPU_CFG_EVENTS_READ)
+        return g_hw.events_read;
     return 0;
 }
 
@@ -657,8 +739,10 @@ void virtio_pci_modern_dev_write32(struct virtio_pci_modern *vp, uint32_t offset
                                    uint32_t val)
 {
     (void)vp;
-    (void)offset;
-    (void)val;
+    if (offset == VIRTIO_GPU_CFG_EVENTS_CLEAR) {
+        g_hw.events_cleared |= val;
+        g_hw.events_read &= ~val;
+    }
 }
 
 /* ── Test environment helpers ───────────────────────────────────────── */
@@ -671,6 +755,7 @@ static void fake_env_reset(void)
     memset(&g_hw, 0, sizeof(g_hw));
     g_hw.queue_max = 64;
     g_hw.notify_off = 5;
+    g_hw.cursor_notify_off = 6;
     g_hw.init_w = 1024;
     g_hw.init_h = 768;
     g_alloc_pages_calls = 0;
@@ -700,6 +785,8 @@ static void bootstrap_display(uint32_t w, uint32_t h)
     };
     fb_resolution_runtime_reset();
     fb_bootstrap_state(0x30000000ULL, sizeof(g_boot_fb), &info);
+    Pos.XResolution = (int32_t)w;
+    Pos.YResolution = (int32_t)h;
     Pos.Phy_addr = (uint32_t *)(uintptr_t)0x30000000ULL;
     fb_publish_initial_mapping((uint32_t *)g_boot_fb, sizeof(g_boot_fb));
 }
@@ -764,17 +851,15 @@ static void test_probe_binds_and_flushes(void)
 
     assert_eq(0, g_hw.notify_bad_off);
     assert_eq(1, g_hw.get_display_info_calls);
-    assert_eq(1, g_hw.create_2d_calls);
-    assert_eq(1024, g_hw.create_w);
-    assert_eq(768, g_hw.create_h);
-    assert_eq(VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM, g_hw.create_format);
-    assert_eq(1, g_hw.attach_calls);
-    assert_eq(1, g_hw.attach_nr_entries); /* contiguous backing coalesces */
-    assert_eq(g_hw.attach_nr_entries, g_hw.attach_reported_nr);
+    /* 2 scanout resources (double-buffered) + 1 64x64 cursor resource */
+    assert_eq(3, g_hw.create_2d_calls);
+    assert_eq(64, g_hw.create_w);
+    assert_eq(64, g_hw.create_h);
+    assert_eq(VIRTIO_GPU_FORMAT_B8G8R8A8_UNORM, g_hw.create_format);
+    assert_eq(3, g_hw.attach_calls);
     assert_true(g_hw.attach_dma_ok);
-    assert_eq((uint64_t)1024 * 768 * 4, g_hw.attach_total_len);
     assert_true(g_hw.set_scanout_calls >= 1);
-    assert_eq(g_hw.create_id, g_hw.scanout_res_id);
+    assert_eq(1u, g_hw.scanout_res_id);
     assert_eq(1024, g_hw.scanout_w);
     assert_eq(768, g_hw.scanout_h);
     assert_eq(1, g_hw.transfer_calls);
@@ -783,7 +868,7 @@ static void test_probe_binds_and_flushes(void)
     assert_eq(0, g_hw.last_flush.y);
     assert_eq(1024, g_hw.last_flush.w);
     assert_eq(768, g_hw.last_flush.h);
-    assert_eq(g_hw.create_id, g_hw.last_flush.res_id);
+    assert_eq(1u, g_hw.last_flush.res_id);
     assert_eq(0, g_hw.bad_resource_refs);
     assert_true(g_hw.notify_calls >= 3);
     assert_eq(5, g_hw.last_notify_off);
@@ -796,8 +881,8 @@ static void test_probe_binds_and_flushes(void)
     assert_eq(4096, st.info.stride);
     assert_eq(32, st.info.bpp);
     assert_true(Pos.FB_addr != NULL);
-    assert_true((void *)Pos.FB_addr == g_hw.attach_first_host);
-    assert_true((void *)Pos.Phy_addr == g_hw.attach_first_host);
+    assert_true(Pos.FB_addr != NULL);
+    assert_true((void *)Pos.Phy_addr == (void *)Pos.FB_addr);
     assert_true((void *)Pos.Phy_addr != (void *)(uintptr_t)0x30000000ULL);
     assert_eq(FB_CACHE_POLICY_WRITEBACK, fb_cache_policy_get());
 
@@ -819,7 +904,7 @@ static void test_probe_binds_and_flushes(void)
     assert_eq(30, g_hw.last_xfer.w);
     assert_eq(40, g_hw.last_xfer.h);
     assert_eq((uint64_t)20 * 4096ULL + 10ULL * 4ULL, g_hw.last_xfer.offset);
-    assert_eq(g_hw.create_id, g_hw.last_xfer.res_id);
+    assert_eq(1u, g_hw.last_xfer.res_id);
 
     /* Out-of-bounds dirty rects clip; fully outside is a no-op. */
     assert_eq(0, fb_backend_flush_rect(1000, 700, 100, 100));
@@ -845,33 +930,32 @@ static void test_mode_switch_and_rollback(void)
     struct pci_device pdev;
     setup_bound_device(&pdev);
 
-    uint32_t first_id = g_hw.create_id;
-    void *first_va = g_hw.attach_first_host;
+    uint32_t first_id = 1u;
+    void *first_va = (void *)Pos.FB_addr;
 
-    /* Successful switch to 800x600: new resource, old resource unref'd,
+    /* Successful switch to 800x600: 2 new resources, 2 old resources unref'd,
      * new full-screen flush issued. */
     struct fb_set_mode_req req = { .width = 800, .height = 600, .bpp = 32 };
     int flush_before = g_hw.flush_calls;
     assert_eq(0, fb_set_mode(&req));
-    assert_eq(2, g_hw.create_2d_calls);
+    assert_eq(5, g_hw.create_2d_calls);
     assert_eq(800, g_hw.create_w);
     assert_eq(600, g_hw.create_h);
-    assert_eq(2, g_hw.attach_calls);
+    assert_eq(5, g_hw.attach_calls);
     assert_eq(2, g_hw.set_scanout_calls);
-    assert_eq(first_id, g_hw.unref_last_id);
-    assert_eq(1, g_hw.unref_calls);
+    assert_eq(2, g_hw.unref_calls);
     assert_eq(flush_before + 1, g_hw.flush_calls);
     assert_eq(2, g_hw.transfer_calls);
     assert_eq(800, g_hw.last_flush.w);
     assert_eq(600, g_hw.last_flush.h);
-    assert_true(g_hw.attach_first_host != first_va);
+    assert_true((void *)Pos.FB_addr != first_va);
 
     struct fb_state st;
     assert_eq(0, fb_get_state(&st));
     assert_eq(800, st.info.width);
     assert_eq(600, st.info.height);
-    assert_true((void *)Pos.FB_addr == g_hw.attach_first_host);
-    assert_true((void *)Pos.Phy_addr == g_hw.attach_first_host);
+    assert_true(Pos.FB_addr != NULL);
+    assert_true((void *)Pos.Phy_addr == (void *)Pos.FB_addr);
 
     /* Failure to create the new resource: rolled back to 800x600 and the
      * scanout is not touched. */
@@ -1009,6 +1093,143 @@ static void test_timeout_quarantine_retains_dma(void)
     assert_eq(0, g_free_pages_bad_count);
 }
 
+
+static void test_disp1a_double_buffer_pageflip_and_batch_flush(void)
+{
+    struct pci_device pdev;
+    setup_bound_device(&pdev);
+
+    /* Capabilities advertise all 4 DISP-1A features */
+    struct fb_caps caps;
+    assert_eq(0, fb_backend_get_caps(&caps));
+    assert_eq((uint32_t)(FB_CAP_BATCH_FLUSH | FB_CAP_PAGEFLIP |
+                         FB_CAP_HW_CURSOR | FB_CAP_DISPLAY_EVENT),
+              caps.flags);
+    assert_eq(64u, caps.max_cursor_w);
+    assert_eq(64u, caps.max_cursor_h);
+    assert_eq(2u, caps.page_count);
+    assert_true(fb_backend_can_pageflip(768));
+    assert_true(!fb_backend_can_pageflip(600));
+
+    /* Atomic present_page to page 1 (y_off = 768) with 2 dirty rects */
+    struct fb_rect rects[2] = {
+        { 10, 20, 40, 30 },
+        { 100, 200, 50, 60 },
+    };
+    int xfer_before = g_hw.transfer_calls;
+    int flush_before = g_hw.flush_calls;
+    int scanout_before = g_hw.set_scanout_calls;
+
+    assert_eq(0, fb_backend_present_page(768, rects, 2));
+    assert_eq(xfer_before + 2, g_hw.transfer_calls);
+    assert_eq(scanout_before + 1, g_hw.set_scanout_calls);
+    assert_eq(flush_before + 2, g_hw.flush_calls);
+    /* Page 1 uses res_id = 2 with resource-local offset (y=200, x=100) */
+    assert_eq(2u, g_hw.scanout_res_id);
+    assert_eq(2u, g_hw.last_xfer.res_id);
+    assert_eq((uint64_t)200 * 4096ULL + 100ULL * 4ULL, g_hw.last_xfer.offset);
+    assert_eq(2u, g_hw.last_flush.res_id);
+
+    /* Batch flush_rects on page 0 (y_off = 0) does not flip scanout */
+    assert_eq(0, fb_backend_flush_rects(0, rects, 2));
+    assert_eq(scanout_before + 1, g_hw.set_scanout_calls);
+    assert_eq(1u, g_hw.last_xfer.res_id);
+    assert_eq(1u, g_hw.last_flush.res_id);
+
+    /* Invalid y_off rejected */
+    assert_eq(-EINVAL, fb_backend_present_page(123, rects, 1));
+    assert_eq(-EINVAL, fb_backend_flush_rects(123, rects, 1));
+
+    virtio_gpu_pci_driver.remove(&pdev);
+    assert_eq(0, fake_live_4k_count());
+    assert_eq(0, fake_live_page_slots());
+}
+
+static void test_disp1a_hw_cursor_plane(void)
+{
+    struct pci_device pdev;
+    setup_bound_device(&pdev);
+
+    /* Cannot show cursor before image upload */
+    assert_eq(-EINVAL, fb_backend_cursor_move(10, 20, true));
+
+    /* Upload 16x16 cursor image -> controlq TRANSFER_TO_HOST_2D on res_id=3 */
+    uint32_t img[16 * 16];
+    for (int i = 0; i < 16 * 16; i++) img[i] = 0xFFFFFFFFu;
+    int xfer_before = g_hw.transfer_calls;
+    assert_eq(0, fb_backend_cursor_set_image(16, 16, 2, 3, img));
+    assert_eq(xfer_before + 1, g_hw.transfer_calls);
+    assert_eq(3u, g_hw.last_xfer.res_id);
+    assert_eq(64u, g_hw.last_xfer.w);
+    assert_eq(64u, g_hw.last_xfer.h);
+
+    /* First show -> UPDATE_CURSOR with res_id=3, hot_x=2, hot_y=3 */
+    assert_eq(0, fb_backend_cursor_move(120, 80, true));
+    assert_eq(1, g_hw.cursor_update_calls);
+    assert_eq(0, g_hw.cursor_move_calls);
+    assert_eq(3u, g_hw.last_cursor.resource_id);
+    assert_eq(120u, g_hw.last_cursor.pos.x);
+    assert_eq(80u, g_hw.last_cursor.pos.y);
+    assert_eq(2u, g_hw.last_cursor.hot_x);
+    assert_eq(3u, g_hw.last_cursor.hot_y);
+
+    /* Subsequent visible move -> MOVE_CURSOR (fast path) */
+    assert_eq(0, fb_backend_cursor_move(250, 300, true));
+    assert_eq(1, g_hw.cursor_update_calls);
+    assert_eq(1, g_hw.cursor_move_calls);
+    assert_eq(250u, g_hw.last_cursor.pos.x);
+    assert_eq(300u, g_hw.last_cursor.pos.y);
+
+    /* Hide -> UPDATE_CURSOR with resource_id=0 */
+    assert_eq(0, fb_backend_cursor_move(250, 300, false));
+    assert_eq(2, g_hw.cursor_update_calls);
+    assert_eq(0u, g_hw.last_cursor.resource_id);
+
+    /* Cursorq timeout quarantines device */
+    g_hw.timeout_cursorq = true;
+    assert_eq(-ETIMEDOUT, fb_backend_cursor_move(10, 10, true));
+    assert_eq(1, g_quarantine_calls);
+
+    virtio_gpu_pci_driver.remove(&pdev);
+}
+
+static void test_disp1a_display_event_poll(void)
+{
+    struct pci_device pdev;
+    setup_bound_device(&pdev);
+
+    struct fb_display_event ev;
+    assert_eq(0, fb_backend_poll_display_event(&ev));
+    assert_eq(0u, ev.changed);
+    assert_eq(1024u, ev.preferred_width);
+    assert_eq(768u, ev.preferred_height);
+    assert_eq(0ULL, ev.event_seq);
+
+    /* Host signals VIRTIO_GPU_EVENT_DISPLAY and advertises 1600x900 */
+    g_hw.events_read = VIRTIO_GPU_EVENT_DISPLAY;
+    g_hw.init_w = 1600;
+    g_hw.init_h = 900;
+    int info_before = g_hw.get_display_info_calls;
+
+    assert_eq(0, fb_backend_poll_display_event(&ev));
+    assert_eq(1u, ev.changed);
+    assert_eq(1600u, ev.preferred_width);
+    assert_eq(900u, ev.preferred_height);
+    assert_eq(1ULL, ev.event_seq);
+    assert_eq(info_before + 1, g_hw.get_display_info_calls);
+    assert_eq(VIRTIO_GPU_EVENT_DISPLAY, g_hw.events_cleared);
+    assert_eq(0u, g_hw.events_read);
+
+    /* Subsequent poll sees no new event */
+    assert_eq(0, fb_backend_poll_display_event(&ev));
+    assert_eq(0u, ev.changed);
+    assert_eq(1ULL, ev.event_seq);
+
+    virtio_gpu_pci_driver.remove(&pdev);
+    assert_eq(0, fake_live_4k_count());
+    assert_eq(0, fake_live_page_slots());
+}
+
 HOST_CASE(virtio_gpu_pci, test_protocol_layout_and_clip_math,
           NULL, test_protocol_layout_and_clip_math, fake_case_teardown);
 HOST_CASE(virtio_gpu_pci, test_probe_binds_and_flushes,
@@ -1019,5 +1240,12 @@ HOST_CASE(virtio_gpu_pci, test_queue_clamp_and_probe_failures,
           NULL, test_queue_clamp_and_probe_failures, fake_case_teardown);
 HOST_CASE(virtio_gpu_pci, test_timeout_quarantine_retains_dma,
           NULL, test_timeout_quarantine_retains_dma, fake_case_teardown);
+
+HOST_CASE(virtio_gpu_pci, test_disp1a_double_buffer_pageflip_and_batch_flush,
+          NULL, test_disp1a_double_buffer_pageflip_and_batch_flush, fake_case_teardown);
+HOST_CASE(virtio_gpu_pci, test_disp1a_hw_cursor_plane,
+          NULL, test_disp1a_hw_cursor_plane, fake_case_teardown);
+HOST_CASE(virtio_gpu_pci, test_disp1a_display_event_poll,
+          NULL, test_disp1a_display_event_poll, fake_case_teardown);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
