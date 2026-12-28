@@ -1,7 +1,14 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-27）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-28）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-28
+
+- feat(files,packages): **`GUI-6F` 独立进程版 `/bin/files` 与 `/bin/packages` Material 3 应用闭环**（[spec](superpowers/specs/2026-12-28-gui-6f-files-packages-design.md) / [plan](superpowers/plans/2026-12-28-gui-6f-files-packages.md)）：
+  - 新增 `user/files/` 构建 `/bin/files`（`files.elf`）：纯整数 M3 零浮点渲染与 Wide / Compact / Mobile 三形态响应式布局（Mobile `>= 44 dp` 触控目标）、目录浏览/排序/搜索、`mkdir`/`rename`/`unlink`/`rmdir` 确认对话框、常规文件临时文件原子复制与跨文件系统 `EXDEV` 移动回退、`/proc/mounts` 动态侧栏与 `/mnt/*` 一键 `umount2` 弹出、32 KiB 只读文本预览与二进制嗅探、WM 剪贴板路径复制（`wm_clipboard_set_text`）及「在终端打开」（`fork` + `chdir` + `execv("/bin/terminal")`）。
+  - 新增 `user/packages/` 构建 `/bin/packages`（`packages.elf`）：基于独立非阻塞 `stdout`/`stderr` 双管道 + `poll()` 的 `/bin/ospkg` 异步封装（空闲无限等待零 CPU 占用、运行中 100 ms 动画刷新）、All / Installed / Upgradable / Available 状态筛选与搜索、`Update`/`Install`/`Upgrade`/`Remove`/`Rollback`/`Upgrade All`/`Verify`、`ospkg files` 文件清单详情与可折叠 `64 KiB` / `512` 行环形实时日志抽屉。
+  - 接线与验证：接入 `user/Makefile`（`USER_DYNAMIC_PROGRAMS`）与 `config/packages/desktop/recipe.json`；通过 `scripts/audit_libc_api.py --audit`、`check-test-catalog`、`check-scenarios`、`test_gui6f_files`、`test_gui6f_packages`、`x86_64-clang` & `aarch64-clang` 动态 PIE 编译链接、`audit_user_pie.py --machine aarch64 --allow-dynamic`、以及 6 场景无头 PPM 黄金回归 `tools/tests/test_gui6f_golden.sh`（`tests/golden/gui6f/manifest.sha256`）且既有 GUI-6A/6B/6D 黄金图零回归。
 
 ## 2026-12-27
 
