@@ -338,8 +338,10 @@ rollback:
     return rc;
 }
 
-/* Only the current task owns the x86 VMA list for this mm. Backing
- * truncation can invalidate shared leaves and is handled by the mapper. */
+/* Backing truncation can invalidate shared leaves and is handled by the
+ * mapper.  Sibling threads may mutate mm->vma_list concurrently, so the
+ * VMA classification snapshot happens under mm->lock and the mappers
+ * re-lookup under the same lock themselves. */
 static int prepare_demand_page(mm_t *mm, uint64_t va, enum user_vm_access access)
 {
     uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
@@ -347,10 +349,14 @@ static int prepare_demand_page(mm_t *mm, uint64_t va, enum user_vm_access access
     if (arch_user_range_accessible(pgd, va, 1, writable))
         return 0;
 
+    spin_lock(&mm->lock);
     vma_t *vma = vm_area_lookup(mm, va);
-    if (!vma)
+    bool found = vma != NULL;
+    bool shared = found && vma->vm_shared_backing != NULL;
+    spin_unlock(&mm->lock);
+    if (!found)
         return -EFAULT;
-    if (vma->vm_shared_backing) {
+    if (shared) {
 #ifdef OS01_HOST_TEST
         if (!x86_map_shared_fault || !x86_map_shared_access)
             return -EFAULT;
@@ -368,7 +374,7 @@ static int prepare_demand_page(mm_t *mm, uint64_t va, enum user_vm_access access
     if (!x86_map_private_demand)
         return -EFAULT;
 #endif
-    return x86_map_private_demand(mm, vma, va, access);
+    return x86_map_private_demand(mm, va, access);
 }
 
 static int prepare_demand_range(mm_t *mm, uint64_t addr, size_t len,

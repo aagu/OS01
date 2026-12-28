@@ -2911,18 +2911,28 @@ static void test_pty_isig_vsusp(void)
     char spath[32];
     snprintf(spath, sizeof(spath), "/dev/pts%u", ptn);
 
-    int sync_p[2];
-    if (pipe(sync_p) != 0) { close(master); FAIL("pty_isig_vsusp", "pipe"); return; }
+    int sync_p[2];   /* grandchild -> parent: grandchild pid */
+    int fg_p[2];     /* session leader -> parent: foreground pgrp installed */
+    int hold_p[2];   /* parent keeps write end open; grandchild blocks in read */
+    if (pipe(sync_p) != 0 || pipe(fg_p) != 0 || pipe(hold_p) != 0) {
+        close(master);
+        FAIL("pty_isig_vsusp", "pipe");
+        return;
+    }
 
     pid_t pid = fork();
     if (pid < 0) {
-        close(sync_p[0]); close(sync_p[1]); close(master);
+        close(sync_p[0]); close(sync_p[1]);
+        close(fg_p[0]); close(fg_p[1]);
+        close(hold_p[0]); close(hold_p[1]);
+        close(master);
         FAIL("pty_isig_vsusp", "fork");
         return;
     }
     if (pid == 0) {
         close(master);
         close(sync_p[0]);
+        close(fg_p[0]);
         if (setsid() < 0) _exit(10);
         int slave = open(spath, O_RDWR);
         if (slave < 0) _exit(11);
@@ -2937,15 +2947,28 @@ static void test_pty_isig_vsusp(void)
         pid_t gc = fork();
         if (gc < 0) _exit(13);
         if (gc == 0) {
+            close(fg_p[1]);
+            close(hold_p[1]);
             if (setpgid(0, 0) != 0) _exit(20);
-            char ready = 'R';
-            (void)write(sync_p[1], &ready, 1);
+            pid_t me = getpid();
+            ssize_t pw;
+            do {
+                errno = 0;
+                pw = write(sync_p[1], &me, sizeof(me));
+            } while (pw < 0 && errno == EINTR);
             close(sync_p[1]);
+            if (pw != (ssize_t)sizeof(me)) _exit(26);
 
-            /* Block reading slave until ^Z arrives */
-            char ch = 0;
-            ssize_t r = read(slave, &ch, 1);
-            (void)r; /* -1/EINTR after stop+cont, or data */
+            /* Block here (not on the slave) until ^Z stops us.  The
+             * parent holds hold_p[1] open and only raises ^Z after the
+             * foreground handshake and after seeing this task asleep,
+             * so the stop always interrupts this read (-1/EINTR) and no
+             * slave access can race the tcsetpgrp (SIGTTIN). */
+            char hold = 0;
+            ssize_t r = read(hold_p[0], &hold, 1);
+            close(hold_p[0]);
+            (void)hold;
+            (void)r; /* -1/EINTR after stop+cont */
 
             /* Now disable ISIG and read a raw 0x1a byte */
             struct termios tio;
@@ -2954,18 +2977,23 @@ static void test_pty_isig_vsusp(void)
             if (tcsetattr(slave, TCSANOW, &tio) != 0) _exit(22);
             char tag = 'N';
             (void)write(slave, &tag, 1);
-            ch = 0;
+            char ch = 0;
             r = read(slave, &ch, 1);
             close(slave);
             _exit((r == 1 && (unsigned char)ch == 0x1a) ? 0 : 23);
         }
-        setpgid(gc, gc);
+        close(sync_p[1]);
+        close(hold_p[0]);
+        close(hold_p[1]);
+        if (setpgid(gc, gc) != 0) _exit(25);
         /* Foreground is now the grandchild's pgrp; we are background
          * against the ctty, so ignore SIGTTOU for the tcsetpgrp. */
         signal(SIGTTOU, SIG_IGN);
         if (tcsetpgrp(slave, gc) != 0) _exit(24);
         signal(SIGTTOU, SIG_DFL);
-        close(sync_p[1]);
+        char fmark = 'F';
+        (void)write(fg_p[1], &fmark, 1);
+        close(fg_p[1]);
 
         int st = 0;
         pid_t wr = waitpid(gc, &st, WUNTRACED);
@@ -2982,13 +3010,36 @@ static void test_pty_isig_vsusp(void)
     }
 
     close(sync_p[1]);
-    char ready = 0;
-    (void)read(sync_p[0], &ready, 1);
+    close(fg_p[1]);
+    close(hold_p[0]);
+
+    pid_t gc_pid = 0;
+    ssize_t rr;
+    do {
+        errno = 0;
+        rr = read(sync_p[0], &gc_pid, sizeof(gc_pid));
+    } while (rr < 0 && errno == EINTR);
     close(sync_p[0]);
 
-    /* Small settle so grandchild enters blocking read */
-    struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
-    nanosleep(&ts, NULL);
+    char fmark = 0;
+    ssize_t fr;
+    do {
+        errno = 0;
+        fr = read(fg_p[0], &fmark, 1);
+    } while (fr < 0 && errno == EINTR);
+    close(fg_p[0]);
+    (void)fr;
+    (void)fmark;
+
+    /* Wait until the grandchild is blocked in its hold_p read so ^Z is
+     * delivered while it sleeps there (bounded: 3 s). */
+    if (rr == (ssize_t)sizeof(gc_pid) && gc_pid > 0) {
+        for (int i = 0; i < 300; i++) {
+            if (read_proc_stat_state((int)gc_pid) == 'S')
+                break;
+            nanosleep(&(struct timespec){ .tv_sec = 0, .tv_nsec = 10000000L }, NULL);
+        }
+    }
 
     /* Send ^Z (0x1a) to PTY master -> must stop the foreground grandchild */
     char cz = 0x1a;
@@ -3018,6 +3069,7 @@ static void test_pty_isig_vsusp(void)
     int st = 0;
     pid_t wr = waitpid(pid, &st, 0);
     close(master);
+    close(hold_p[1]);
     CHECK3(wr == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
            "pty_isig_vsusp",
            "grandchild read raw 0x1a after ISIG off (child rc=0)");

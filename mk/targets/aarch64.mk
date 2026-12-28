@@ -23,7 +23,14 @@ $(error AARCH64_PLATFORM=$(AARCH64_PLATFORM) only supports the normal image (got
 endif
 endif
 
-IMAGE_SUBDIR          := $(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),$(AARCH64_PLATFORM),$(if $(IMAGE_VARIANT),$(IMAGE_VARIANT),$(KERNEL_VARIANT)))
+# Dedicated kernel variants (sched-*, sched-ap*, sched-wake, sched-tick,
+# user-runtime-*, m4-1, selftest, ...) own their image tree and the test
+# runners look them up by that KERNEL_VARIANT name.  Product testd trees
+# (testd, testd-lockdep, testd-event-trace, ...) carry their composite
+# identity in IMAGE_VARIANT while KERNEL_VARIANT only holds a modifier
+# suffix (lockdep/event-trace) or is empty, so IMAGE_VARIANT must win
+# there.  Keep the rpi5/dragon-q8b single platform directory as before.
+IMAGE_SUBDIR          := $(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),$(AARCH64_PLATFORM),$(if $(filter testd%,$(IMAGE_VARIANT)),$(IMAGE_VARIANT),$(if $(KERNEL_VARIANT),$(KERNEL_VARIANT),$(IMAGE_VARIANT))))
 AARCH64_ESP_CONFIG    := $(OS01_ROOT)/config/aarch64/uefi-$(AARCH64_PLATFORM).txt
 AARCH64_UEFI_FIRMWARE ?= $(BUILD_DIR)/firmware/QEMU_EFI.fd
 UEFI_FIRMWARE         ?= $(AARCH64_UEFI_FIRMWARE)

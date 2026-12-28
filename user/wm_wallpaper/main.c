@@ -56,7 +56,7 @@ static void on_disconnect(wm_client_t *client, int err, void *user_data)
 
 int main(int argc, char **argv)
 {
-    const char *socket_path = WM_DEFAULT_SOCKET_PATH;
+    const char *socket_path = NULL;
     const char *wallpaper_path = WM_DEFAULT_WALLPAPER_PATH;
     const char *mode_str = "cover";
     bool explicit_path = false;
@@ -87,6 +87,12 @@ int main(int argc, char **argv)
         }
     }
 
+    if (!socket_path || socket_path[0] == '\0') {
+        const char *env_socket = getenv("WM_SOCKET");
+        socket_path = (env_socket && env_socket[0] != '\0')
+                          ? env_socket
+                          : WM_DEFAULT_SOCKET_PATH;
+    }
     if (strncmp(socket_path, "tcp://", 6) == 0) {
         fprintf(stderr, "wm_wallpaper: TCP endpoints are not supported\n");
         return 1;

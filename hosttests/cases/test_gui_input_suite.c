@@ -2606,14 +2606,14 @@ static void test_hover_wheel_scroll_and_focus_preservation(void)
     assert_eq(0, gui_focus_get(fx.input, &cur));
     assert_eq(btn.id, cur.id);
 
-    /* Positive wheel scrolls down; negative wheel scrolls back */
+    /* Negative wheel (wheel-down) scrolls down; positive (wheel-up) scrolls back */
     int32_t sx = 0, sy = 0;
-    fx_mouse(&fx, 0, 0, 0, 1);
+    fx_mouse(&fx, 0, 0, 0, -1);
     fx_step(&fx, 10, NULL);
     assert_eq(0, gui_widget_get_scroll(fx.platform, box, &sx, &sy));
     assert_true(sy > 0);
 
-    fx_mouse(&fx, 0, 0, 0, -1);
+    fx_mouse(&fx, 0, 0, 0, 1);
     fx_step(&fx, 10, NULL);
     assert_eq(0, gui_widget_get_scroll(fx.platform, box, &sx, &sy));
     assert_eq(0, sy);
@@ -2621,7 +2621,7 @@ static void test_hover_wheel_scroll_and_focus_preservation(void)
     /* Hidden scroll box ignores wheel */
     assert_eq(0, gui_widget_set_visible(fx.platform, box, false));
     fx_step(&fx, 10, NULL);
-    fx_mouse(&fx, 0, 0, 0, 1);
+    fx_mouse(&fx, 0, 0, 0, -1);
     fx_step(&fx, 10, NULL);
     assert_eq(0, gui_widget_get_scroll(fx.platform, box, &sx, &sy));
     assert_eq(0, sy);
