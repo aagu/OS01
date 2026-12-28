@@ -132,11 +132,71 @@ static void test_ttf_corrupt_and_missing_fallback(void)
     assert_true(ink > 20);
 }
 
+static uint8_t top_row_max(const gfx_glyph_view_t *gv)
+{
+    uint8_t mx = 0u;
+    if (!gv || !gv->bitmap || gv->width == 0u || gv->height == 0u) {
+        return 0u;
+    }
+    for (uint32_t x = 0u; x < gv->width; x++) {
+        if (gv->bitmap[x] > mx) {
+            mx = gv->bitmap[x];
+        }
+    }
+    return mx;
+}
+
+static void test_ttf_hinting_and_cross_size_cache(void)
+{
+    /* Reject non-zero index for single SFNT font and high-bit named-instance index. */
+    assert_true(gfx_font_face_open("sans.ttf", 1u, 0u) == NULL);
+    assert_true(gfx_font_face_open("sans.ttf", 0x10000u, 0u) == NULL);
+
+    gfx_font_face_t *sans = gfx_font_face_open("sans.ttf", 0u, GFX_FONT_DEFAULT_CACHE_BYTES);
+    gfx_font_face_t *mono = gfx_font_face_open("mono.ttf", 0u, GFX_FONT_DEFAULT_CACHE_BYTES);
+    gfx_font_face_t *cjk  = gfx_font_face_open("cjk.ttf",  0u, GFX_FONT_DEFAULT_CACHE_BYTES);
+    assert_true(sans != NULL);
+    assert_true(mono != NULL);
+    assert_true(cjk  != NULL);
+
+    gfx_glyph_view_t g_sans_14, g_mono_16, g_cjk_14;
+    assert_true(gfx_font_get_glyph(sans, 14u, 'H',     &g_sans_14));
+    assert_true(gfx_font_get_glyph(mono, 16u, 'H',     &g_mono_16));
+    assert_true(gfx_font_get_glyph(cjk,  14u, 0x4E2Du, &g_cjk_14)); /* '中' */
+
+    /* Hinting / auto-hint must snap horizontal top strokes to full 255 coverage. */
+    assert_eq(255u, (unsigned)top_row_max(&g_sans_14));
+    assert_eq(255u, (unsigned)top_row_max(&g_mono_16));
+    assert_eq(255u, (unsigned)top_row_max(&g_cjk_14));
+
+    /* Copy 14 px bitmap, switch to 28 px, then back to 14 px; contents must match. */
+    size_t sz14 = (size_t)g_sans_14.width * (size_t)g_sans_14.height;
+    uint8_t *copy14 = (uint8_t *)malloc(sz14);
+    assert_true(copy14 != NULL);
+    memcpy(copy14, g_sans_14.bitmap, sz14);
+    uint16_t w14 = g_sans_14.width, h14 = g_sans_14.height;
+
+    gfx_glyph_view_t g_sans_28, g_sans_14_again;
+    assert_true(gfx_font_get_glyph(sans, 28u, 'H', &g_sans_28));
+    assert_true(g_sans_28.height > h14);
+    assert_true(gfx_font_get_glyph(sans, 14u, 'H', &g_sans_14_again));
+    assert_eq((unsigned)w14, (unsigned)g_sans_14_again.width);
+    assert_eq((unsigned)h14, (unsigned)g_sans_14_again.height);
+    assert_eq(0, memcmp(copy14, g_sans_14_again.bitmap, sz14));
+    free(copy14);
+
+    assert_eq(0, gfx_font_face_unref(cjk));
+    assert_eq(0, gfx_font_face_unref(mono));
+    assert_eq(0, gfx_font_face_unref(sans));
+}
+
 HOST_CASE(gui_font_ttf, open_metrics_and_refcount, NULL,
           test_ttf_open_metrics_and_refcount, NULL);
 HOST_CASE(gui_font_ttf, lru_eviction_and_rendering, NULL,
           test_ttf_lru_eviction_and_rendering, NULL);
 HOST_CASE(gui_font_ttf, corrupt_and_missing_fallback, NULL,
           test_ttf_corrupt_and_missing_fallback, NULL);
+HOST_CASE(gui_font_ttf, hinting_and_cross_size_cache, NULL,
+          test_ttf_hinting_and_cross_size_cache, NULL);
 
 HOST_CASE_MAIN("hosttests")

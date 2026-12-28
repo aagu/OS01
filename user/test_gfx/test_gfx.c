@@ -71,6 +71,7 @@
 #include <unistd.h>
 
 #include <gfx.h>
+#include <gfx_font.h>
 #include <uapi/fb.h>
 #include <uapi/gfx.h>
 
@@ -665,8 +666,64 @@ static int present_ab(void)
     return 0;
 }
 
+static int font_probe_mode(void)
+{
+    static const struct {
+        const char        *name;
+        gfx_font_family_t  fam;
+        uint32_t           cp;
+        uint16_t           px;
+    } k_samples[] = {
+        { "sans.ttf", GFX_FONT_FAMILY_SANS, 0x0048u, 14u }, /* 'H' */
+        { "mono.ttf", GFX_FONT_FAMILY_MONO, 0x0048u, 16u }, /* 'H' */
+        { "cjk.ttf",  GFX_FONT_FAMILY_CJK,  0x4E2Du, 14u }, /* '中' */
+    };
+    for (size_t i = 0u; i < sizeof(k_samples) / sizeof(k_samples[0]); i++) {
+        gfx_font_face_t *face = gfx_font_default(k_samples[i].fam);
+        if (!face) {
+            printf("[FONT PROBE] FAIL: missing face %s\n", k_samples[i].name);
+            return 1;
+        }
+        gfx_font_metrics_t fm;
+        if (!gfx_font_get_metrics(face, k_samples[i].px, &fm)) {
+            printf("[FONT PROBE] FAIL: metrics failed for %s\n", k_samples[i].name);
+            return 1;
+        }
+        gfx_glyph_view_t gv;
+        if (!gfx_font_get_glyph(face, k_samples[i].px, k_samples[i].cp, &gv) ||
+            gv.is_tofu || !gv.bitmap || gv.width == 0u || gv.height == 0u) {
+            printf("[FONT PROBE] FAIL: glyph failed for %s U+%04X\n",
+                   k_samples[i].name, (unsigned)k_samples[i].cp);
+            return 1;
+        }
+        uint32_t top_max = 0u;
+        for (uint32_t x = 0u; x < gv.width; x++) {
+            if (gv.bitmap[x] > top_max) {
+                top_max = gv.bitmap[x];
+            }
+        }
+        printf("FONT_PROBE %s U+%04X %u %u %u %d %d %u %u %d %d %u %u ",
+               k_samples[i].name, (unsigned)k_samples[i].cp,
+               (unsigned)k_samples[i].px,
+               (unsigned)gv.width, (unsigned)gv.height,
+               (int)gv.bearing_x, (int)gv.bearing_y, (unsigned)gv.advance,
+               top_max,
+               (int)fm.ascender, (int)fm.descender,
+               (unsigned)fm.line_height, (unsigned)fm.advance_mono);
+        size_t n = (size_t)gv.width * (size_t)gv.height;
+        for (size_t j = 0u; j < n; j++) {
+            printf("%02x", (unsigned)gv.bitmap[j]);
+        }
+        putchar('\n');
+    }
+    printf("[FONT PROBE] PASS\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "--font-probe") == 0)
+        return font_probe_mode();
     if (argc == 2 && strcmp(argv[1], "--present-ab") == 0)
         return present_ab();
     if (argc >= 2 && strcmp(argv[1], "--present-rect-surface") == 0) {
