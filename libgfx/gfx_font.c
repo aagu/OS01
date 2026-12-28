@@ -12,7 +12,7 @@
  */
 
 #include "gfx_font.h"
-#include "gfx_ttf_stb.h"
+#include "gfx_ttf_backend.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -416,7 +416,11 @@ bool gfx_font_get_metrics(gfx_font_face_t *face, uint16_t pixel_height,
         return false;
     }
     uint16_t px = clamp_pixel_height(pixel_height);
-    if (!face || !face->backend) {
+    if (!face || !face->backend ||
+        !gfx_ttf_backend_vmetrics(face->backend, px,
+                                  &out->ascender, &out->descender,
+                                  &out->line_gap, &out->line_height,
+                                  &out->advance_mono)) {
         int16_t asc = (int16_t)((px * 4u + 2u) / 5u);
         int16_t desc = (int16_t)(asc - (int16_t)px);
         out->ascender = asc;
@@ -426,10 +430,6 @@ bool gfx_font_get_metrics(gfx_font_face_t *face, uint16_t pixel_height,
         out->advance_mono = 0u;
         return false;
     }
-    gfx_ttf_backend_vmetrics(face->backend, px,
-                             &out->ascender, &out->descender,
-                             &out->line_gap, &out->line_height,
-                             &out->advance_mono);
     return true;
 }
 

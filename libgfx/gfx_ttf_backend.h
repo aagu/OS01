@@ -1,13 +1,12 @@
 /*
- * libgfx/gfx_ttf_stb.h — Private stb_truetype isolation wrapper (FONT-1)
+ * libgfx/gfx_ttf_backend.h — Private vector font backend interface (FONT-2)
  *
- * Keeps stb_truetype.h strictly isolated to a single translation unit
- * (libgfx/gfx_ttf_stb.c) with STBTT_STATIC so zero stbtt_* symbols are
- * exported from libgfx.so or libgfx.a.
+ * Isolates FreeType2 to a single translation unit (libgfx/gfx_ttf_ft.c) and
+ * exposes only six hidden-visibility entry points to libgfx/gfx_font.c.
  */
 
-#ifndef _LIBGFX_GFX_TTF_STB_H
-#define _LIBGFX_GFX_TTF_STB_H
+#ifndef _LIBGFX_GFX_TTF_BACKEND_H
+#define _LIBGFX_GFX_TTF_BACKEND_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -30,7 +29,7 @@ GFX_TTF_INTERNAL uint32_t gfx_ttf_backend_num_glyphs(const gfx_ttf_backend_t *b)
 GFX_TTF_INTERNAL int32_t  gfx_ttf_backend_find_glyph(const gfx_ttf_backend_t *b,
                                                      uint32_t codepoint);
 
-GFX_TTF_INTERNAL void gfx_ttf_backend_vmetrics(const gfx_ttf_backend_t *b,
+GFX_TTF_INTERNAL bool gfx_ttf_backend_vmetrics(gfx_ttf_backend_t *b,
                                                uint16_t pixel_height,
                                                int16_t *out_ascender,
                                                int16_t *out_descender,
@@ -38,7 +37,7 @@ GFX_TTF_INTERNAL void gfx_ttf_backend_vmetrics(const gfx_ttf_backend_t *b,
                                                uint16_t *out_line_height,
                                                uint16_t *out_advance_mono);
 
-GFX_TTF_INTERNAL bool gfx_ttf_backend_rasterize(const gfx_ttf_backend_t *b,
+GFX_TTF_INTERNAL bool gfx_ttf_backend_rasterize(gfx_ttf_backend_t *b,
                                                 int32_t glyph_index,
                                                 uint16_t pixel_height,
                                                 uint8_t **out_bitmap,
@@ -48,4 +47,4 @@ GFX_TTF_INTERNAL bool gfx_ttf_backend_rasterize(const gfx_ttf_backend_t *b,
                                                 int16_t *out_bearing_y,
                                                 uint16_t *out_advance);
 
-#endif /* _LIBGFX_GFX_TTF_STB_H */
+#endif /* _LIBGFX_GFX_TTF_BACKEND_H */

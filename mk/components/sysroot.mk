@@ -110,17 +110,20 @@ print-debt-libc-sources:
 # that destination (sysroot.mk's generation-copy loop rejects
 # duplicate destinations and aborts the publish).
 $(STAMPS_DIR)/libgfx-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
-                                    $(STAMPS_DIR)/libc-install.stamp FORCE
+                                    $(STAMPS_DIR)/libc-install.stamp \
+                                    $(PKG_STAMP_DIR)/freetype.stamp FORCE
 	@mkdir -p $(dir $@) $(RECEIPTS_DIR)
 	@in_key=$$( { \
 	  find $(OS01_ROOT)/libgfx -type f -exec sha256sum {} + 2>/dev/null | sort; \
+	  if [ -f "$(PKG_PKG_ROOT)/freetype/materialize.json" ]; then sha256sum "$(PKG_PKG_ROOT)/freetype/materialize.json"; fi; \
+	  if [ -d "$(PKG_PKG_ROOT)/freetype/freetype-dev" ]; then find "$(PKG_PKG_ROOT)/freetype/freetype-dev" -type f -exec sha256sum {} + 2>/dev/null | sort; fi; \
 	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
 	  if [ -f "$(STAMPS_DIR)/kernel-headers-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/kernel-headers-install.stamp.receipt"; fi; \
 	  printf 'toolchain: %s\n' "$$($(CLANG) --version 2>/dev/null | head -1)"; \
 	  printf 'launcher: %s\n' "$(COMPILER_LAUNCHER)"; \
 	  printf 'user_cflags: %s\n' "$(RUNTIME_CFLAGS_user)"; \
 	} | sha256sum | cut -d' ' -f1 ); \
-	$(call staging_stamp_tail,libgfx,libgfx,install,)
+	$(call staging_stamp_tail,libgfx,libgfx,install,FREETYPE_STAGE="$(PKG_PKG_ROOT)/freetype/freetype-dev" LIBGFX_INPUT_KEY="$$in_key")
 
 # ── libwm staging (GUI-5b) ───────────────────────────────────────
 $(STAMPS_DIR)/libwm-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR)/lz4-install.stamp FORCE

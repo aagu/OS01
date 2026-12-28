@@ -13,6 +13,9 @@ TARGET    ?= $(BUILD_DIR)/wm-viewer
 OBJ_DIR   := $(if $(filter 1,$(WM_VIEWER_HEADLESS)),$(BUILD_DIR)/headless,$(BUILD_DIR))
 PROFILE   ?= x86_64-clang
 WM_VIEWER_LZ4_STAGE ?= $(OS01_ROOT)/build/$(PROFILE)/pkg/packages/lz4/lz4-host
+WM_VIEWER_FT_STAGE  ?= $(OS01_ROOT)/build/$(PROFILE)/pkg/packages/freetype/freetype-host
+WM_VIEWER_FT_INC    := $(WM_VIEWER_FT_STAGE)/usr/include/freetype2
+WM_VIEWER_FT_LIB    := $(WM_VIEWER_FT_STAGE)/usr/lib/libfreetype.a
 
 CFLAGS_BASE := -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE \
                -I$(OS01_ROOT)/libwm/include -I$(OS01_ROOT)/libgfx -I$(CURDIR) \
@@ -49,7 +52,7 @@ OBJS := \
     $(OBJ_DIR)/gfx_m3_primitives.o \
     $(OBJ_DIR)/gfx_icon.o \
     $(OBJ_DIR)/gfx_font.o \
-    $(OBJ_DIR)/gfx_ttf_stb.o \
+    $(OBJ_DIR)/gfx_ttf_ft.o \
     $(OBJ_DIR)/gfx_cjk_font.o \
     $(OBJ_DIR)/wm_viewer_core.o \
     $(OBJ_DIR)/wm_viewer_chrome.o \
@@ -87,6 +90,12 @@ $(OBJ_DIR)/wm_viewer_core.o: wm_viewer_core.c wm_viewer_core.h $(WM_PROTO_GEN_HD
 $(OBJ_DIR)/wm_viewer_chrome.o: wm_viewer_chrome.c wm_viewer_chrome.h $(WM_PROTO_GEN_HDRS) | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
+$(WM_VIEWER_FT_LIB):
+	@$(MAKE) --no-print-directory -C "$(OS01_ROOT)" PROFILE="$(PROFILE)" pkg-freetype
+
+$(OBJ_DIR)/gfx_ttf_ft.o: $(OS01_ROOT)/libgfx/gfx_ttf_ft.c $(OS01_ROOT)/libgfx/gfx_ttf_backend.h $(OS01_ROOT)/libgfx/gfx_font.h $(WM_VIEWER_FT_LIB) | $(OBJ_DIR)
+	$(CC) $(CFLAGS_BASE) -I$(WM_VIEWER_FT_INC) -c $< -o $@
+
 $(OBJ_DIR)/gfx_%.o: $(OS01_ROOT)/libgfx/gfx_%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) -c $< -o $@
 
@@ -96,8 +105,8 @@ $(OBJ_DIR)/wm_viewer_sdl.o: wm_viewer_sdl.c wm_viewer_core.h wm_viewer_chrome.h 
 $(OBJ_DIR)/wm_viewer_main.o: wm_viewer_main.c wm_viewer_core.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS_BASE) $(MODE_FLAGS) -c $< -o $@
 
-$(TARGET): $(OBJS)
-	$(CC) -o $@ $^ $(MODE_LIBS) -lm
+$(TARGET): $(OBJS) $(WM_VIEWER_FT_LIB)
+	$(CC) -o $@ $(OBJS) $(WM_VIEWER_FT_LIB) $(MODE_LIBS) -lm
 
 clean:
 	rm -rf $(BUILD_DIR)

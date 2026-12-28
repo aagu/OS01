@@ -46,10 +46,19 @@ APP_FLAGS=(
     -I"${ROOT}/libgfx"
 )
 
+PROFILE="${PROFILE:-x86_64-clang}"
+FT_STAGE="${ROOT}/build/${PROFILE}/pkg/packages/freetype/freetype-host"
+FT_INC="${FT_STAGE}/usr/include/freetype2"
+FT_LIB="${FT_STAGE}/usr/lib/libfreetype.a"
+if [ ! -f "$FT_LIB" ]; then
+    make --no-print-directory -C "$ROOT" PROFILE="$PROFILE" pkg-freetype
+fi
+
 # 1. Compile libgfx production objects
-for src in gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_ttf_stb.c gfx_cjk_font.c; do
+for src in gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_cjk_font.c; do
     "$HOST_CC" "${GFX_FLAGS[@]}" -c "${ROOT}/libgfx/${src}" -o "${TMP_DIR}/${src%.c}.o"
 done
+"$HOST_CC" "${GFX_FLAGS[@]}" -I"${FT_INC}" -c "${ROOT}/libgfx/gfx_ttf_ft.c" -o "${TMP_DIR}/gfx_ttf_ft.o"
 
 # 2. Compile libgui M3 widgets
 for src in gui_m3_buttons.c gui_m3_nav.c gui_m3_inputs.c gui_m3_overlays.c; do
@@ -69,7 +78,7 @@ done
 # 5. Compile golden runner
 "$HOST_CC" "${APP_FLAGS[@]}" -c "${ROOT}/tools/tests/gui6f_golden_runner.c" -o "${TMP_DIR}/runner.o"
 
-"$HOST_CC" "${TMP_DIR}"/*.o -lm -o "$BIN"
+"$HOST_CC" "${TMP_DIR}"/*.o "$FT_LIB" -lm -o "$BIN"
 
 SCENES=(
     "files_wide_light:files_wide_light:1411210"
@@ -87,6 +96,10 @@ for entry in "${SCENES[@]}"; do
     IFS=: read -r name scene min_bytes <<< "$entry"
     out_ppm="${TMP_DIR}/${name}.ppm"
     "$BIN" --scene "$scene" --dump-ppm "$out_ppm"
+    if [ -n "${GOLDEN_PPM_DIR:-}" ]; then
+        mkdir -p "${GOLDEN_PPM_DIR}/gui6f"
+        cp "$out_ppm" "${GOLDEN_PPM_DIR}/gui6f/${name}.ppm"
+    fi
     size="$(wc -c < "$out_ppm")"
     if [ "$size" -lt "$min_bytes" ]; then
         echo "FAIL: ${name}.ppm too small (${size} < ${min_bytes} bytes)" >&2

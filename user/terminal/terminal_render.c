@@ -55,7 +55,7 @@ static void term_render_draw_ttf_cell(gfx_handle_t *gfx, const term_font_t *font
         return;
     }
 
-    int32_t gx = dst_x + (int32_t)gv.bearing_x;
+    int32_t gx = dst_x + font->x_origin + (int32_t)gv.bearing_x;
     int32_t gy = dst_y + font->ascender - (int32_t)gv.bearing_y;
     int32_t cell_x1 = dst_x + (int32_t)font->width;
     int32_t cell_y1 = dst_y + (int32_t)font->height;
