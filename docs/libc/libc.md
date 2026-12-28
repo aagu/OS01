@@ -115,7 +115,7 @@ libc 分配缓冲区，**调用方负责 free**。
 `libm.a` 是**独立的第三个归档**（2026-11-21 落地），既不属于 `libc.a`，也不属于内核的
 `libk.a`。它是 sysroot 里唯一会做数学计算的库。
 
-### 4.1 符号集（16 个）
+### 4.1 符号集（19 个）
 
 | 函数 | 变体 | 说明 |
 |---|---|---|
@@ -127,52 +127,50 @@ libc 分配缓冲区，**调用方负责 free**。
 | `round` | `roundf` | 四舍五入（远离零） |
 | `fmod` | `fmodf` | 浮点取模 |
 | `sqrt` | `sqrtf` | 平方根 |
+| `cos` | — | 余弦（自包含 C11 硬件浮点实现） |
+| `acos` | — | 反余弦（自包含 C11 硬件浮点实现） |
+| `pow` | — | 幂函数（自包含 C11 硬件浮点实现） |
 
-来源为 **musl 1.2.5** vendored（SHA256 钉在 `thirdpart/musl-libc-algorithms.manifest`，
-MIT 许可）。`libc/include/math.h` 按 musl 格式改写为公开契约，声明**恰为这 16 个**。
+前 16 个基础代数符号来源于 **musl 1.2.5** vendored（SHA256 钉在
+`thirdpart/musl-libc-algorithms.manifest`，MIT 许可）；`cos`/`acos`/`pow` 3 个双精度
+函数为自包含 C11 实现（服务于 `libgfx` TTF 光栅化与通用用户态数学调用）。
+`libc/include/math.h` 声明**恰为这 19 个**。
 
 ### 4.2 归属与调用方式
 
 - **内核不链接 libm**：`libm.a` 不进 `libk.a`，内核保持 FP-free。`test-libc-api-audit`
-  断言这 16 个符号**只**由 `libm.a` 导出——`libc.a` 与 `libk.a` 都不得定义它们。
-- **调用方需显式链接 `-lm`**（如 `user/doom/app.mk`）。
-- 归档位置：`build/<profile>/staging/libc/usr/lib/libm.a`，随 sysroot generation 发布。
+  断言这 19 个符号**只**由 `libm.a` 导出——`libc.a` 与 `libk.a` 都不得定义它们。
+- **静态调用方需显式链接 `-lm`**（如 `user/doom/app.mk` 及所有静态链接 `-lgfx` 的用户程序，`-lm` 排在 `-lgfx` 之后、`-lc` 之前）；动态库 `libgfx.so` 通过 `DT_NEEDED /lib/libm.so` 自动传递依赖。
+- 归档位置：`build/<profile>/staging/libc/usr/lib/libm.a` 与 `libm.so`，随 sysroot generation 发布。
 
-### 4.3 实现方法：整数位运算
+### 4.3 实现边界：内核隔离与用户态硬件浮点
 
-全部函数用**整数位操作**计算，浮点单元从不做算术。这样 NaN 载荷与负零符号能原样保留——
-浮点算术路径（尤其 FMA 与取整）会规范化掉这些位。
+16 个 vendored musl 基础代数符号保持原样（整数位语义与 NaN/负零保位不变）；
+新增的 `cos`/`acos`/`pow` 直接使用标准 C11 硬件浮点运算。
 
-`scripts/audit_libm_asm.py` 审计**已发布**归档（`$(SYSROOT)/usr/lib/libm.a`）的反汇编，
-证明方法而非只证明结果：不得出现浮点加减乘除、FMA、平方根、比较、取整或整数↔浮点
-转换指令；浮点寄存器只允许被数据搬运指令触及（x86_64 的 `movsd/movss/xorps`，
-aarch64 的 `fmov/fcsel/movi/ldr/str`）。profile 决定架构，外来架构的归档是**失败**
-而非警告。
+历史上的用户态 `libm` 零浮点反汇编审计（`scripts/audit_libm_asm.py` / `test-libm-asm`）
+源自早期尚未支持多架构用户态 FP/SIMD 上下文切换的阶段；随着 `x86_64` 与 `aarch64`
+均已支持完整的 EL0 硬件浮点/SIMD 上下文保存与恢复，该用户态反汇编审计已过时并于
+2026-12-27 移除。内核侧零浮点隔离继续由 `test-libc-api-audit`（`libk.a` 禁止导出
+`libm` 符号）与内核编译参数（`-mgeneral-regs-only` / `-mno-sse`）保障。
 
 ### 4.4 怎么验证
 
 ```bash
-# 符号归属：16 个符号只由 libm.a 导出
+# 符号归属：19 个符号只由 libm.a 导出
 make PROFILE=x86_64-clang test-libc-api-audit
+make PROFILE=aarch64-clang test-libc-api-audit
 
-# 指令审计：已发布归档无浮点算术指令（两个 profile 各跑一次）
-make PROFILE=x86_64-clang test-libm-asm
-make PROFILE=aarch64-clang test-libm-asm
+# 宿主对拍宿主 glibc（基础 16 符号按位比对 + cos/acos/pow <= 4 ULP）
+make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES=test_libc_math
 
-# 宿主对拍宿主 glibc
-make PROFILE=x86_64-clang test-libc-host LIBC_CASE=math
-
-# guest 实跑 16 个符号
+# guest 实跑 libm 用例
 make OS01_SYSTEST=1 test-syscall
 ```
 
-审计脚本自身的负向能力用 `--selftest` 复现：它现场组装临时夹具，确认干净夹具通过，
-而 `addsd`/`cvttss2si`/`vfmadd213sd`（x86_64）与 `fadd`/`scvtf`/`frintn`（aarch64）逐一
-被点名拒绝。
-
 ### 4.5 剩余范围（未实现）
 
-三角/对数/幂等等超越函数、`long double` 变体（x86_64 是 x87 80-bit、aarch64 是
+其余三角/对数/指数超越函数（除 `cos`/`acos`/`pow` 外）、`float` 版超越函数、`long double` 变体（x86_64 是 x87 80-bit、aarch64 是
 binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`math.h` 不声明它们。
 `long double` 变体的排除是显式决定：x87 与 compiler-rt 软浮点都会把 OS01 当前没有的
 依赖拖进来。

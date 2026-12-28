@@ -128,19 +128,12 @@ make PROFILE=aarch64-clang test-libc-api-audit  # 仅 libk（aarch64 不产出 l
 
 libk 基线按 profile 区分（x86_64 与 aarch64 的 `libk.a` 导出集合不同），脚本接受 `--profile`，默认从归档路径推断。
 
-### libm 的归属与指令审计
+### libm 的归属审计
 
-基础代数数学集由独立的 `usr/lib/libm.a` 承载，来源是 libc stage（`libc/math/*.c`，vendored musl 1.2.5）：
+数学库由独立的 `usr/lib/libm.a` / `libm.so` 承载，来源是 libc stage（`libc/math/*.c`：16 个 vendored musl 1.2.5 基础代数符号 + 3 个自包含 C11 硬件浮点符号 `cos`/`acos`/`pow`）：
 
-- **归属**：`test-libc-api-audit` 断言这 16 个符号（`fabs/fabsf`、`copysign/copysignf`、`floor/floorf`、`ceil/ceilf`、`trunc/truncf`、`round/roundf`、`fmod/fmodf`、`sqrt/sqrtf`）**只**由 `libm.a` 导出，`libc.a` 与 `libk.a` 都不得定义它们——内核因此保持 FP-free。调用方需要显式链接 `-lm`（例如 `user/doom/app.mk`）。
-- **指令**：`test-libm-asm` 审计**已发布**归档（`$(SYSROOT)/usr/lib/libm.a`）的反汇编，证明每个函数只用整数位运算：不得出现浮点加减乘除、FMA、平方根、比较、取整或整数↔浮点转换指令；浮点寄存器只允许被数据搬运指令触及（x86_64 的 `movsd/movss/xorps`，aarch64 的 `fmov/fcsel/movi/ldr/str`），这样 NaN 载荷与负零符号才能原样保留。profile 决定架构，外来架构的归档会被拒绝。
-
-```
-make PROFILE=x86_64-clang test-libm-asm   # x86_64 指令审计
-make PROFILE=aarch64-clang test-libm-asm  # aarch64 指令审计
-```
-
-审计脚本自身的负向能力可用 `--selftest` 复现：它现场组装临时夹具，确认干净夹具通过，而 `addsd`、`cvttss2si`、`vfmadd213sd`（x86_64）与 `fadd`、`scvtf`、`frintn`（aarch64）逐一被点名拒绝，无法解析的指令行与错误架构同样被拒绝。
+- **归属**：`test-libc-api-audit` 断言这 19 个符号（`fabs/fabsf`、`copysign/copysignf`、`floor/floorf`、`ceil/ceilf`、`trunc/truncf`、`round/roundf`、`fmod/fmodf`、`sqrt/sqrtf`、`cos`、`acos`、`pow`）**只**由 `libm.a` 导出，`libc.a` 与 `libk.a` 都不得定义它们——内核因此保持 FP-free。静态调用方需显式链接 `-lm`（如 `user/doom/app.mk` 及所有静态 `-lgfx` 消费者）。
+- 历史上针对用户态 `libm.a` 的零浮点反汇编审计（`test-libm-asm`）因双架构 EL0 硬件 FP/SIMD 上下文切换已完善而于 2026-12-27 退役。
 
 所有测试**只**从仓库根的 make 入口运行：`make PROFILE=x86_64-clang test-libc-host LIBC_CASE=...`。**不要**用 `make -C hosttests`。
 
