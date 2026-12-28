@@ -114,6 +114,9 @@ run-aarch64-uefi_SMP = $(if $(filter-out file undefined,$(origin SMP)),$(SMP),1)
 # built disk.img stays byte-for-byte unchanged.
 .PHONY: run-aarch64-uefi
 AARCH64_QEMU_DISPLAY ?= bochs-display
+ifeq ($(filter $(AARCH64_QEMU_DISPLAY),bochs-display virtio-gpu-pci),)
+$(error AARCH64_QEMU_DISPLAY must be bochs-display or virtio-gpu-pci, got '$(AARCH64_QEMU_DISPLAY)')
+endif
 
 # Modern virtio-mmio NIC + user-mode networking (with SSH port forwarding) for
 # aarch64 QEMU runs, enabled by default (`AARCH64_NET=off` disables the NIC).
