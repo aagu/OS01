@@ -2798,17 +2798,25 @@ static void test_job_orphan_pgrp(void)
      * (its pgrp is its own, mid-parent exits), post SIGTSTP, and verify
      * it stays runnable instead of freezing in T forever. */
     int cmd_fd[2];
+    int pid_fd[2];
     CHECK3(pipe(cmd_fd) == 0, "job_orphan_pgrp", "pipe cmd");
+    CHECK3(pipe(pid_fd) == 0, "job_orphan_pgrp", "pipe pid");
     int mid2 = fork();
     CHECK3(mid2 >= 0, "job_orphan_pgrp", "fork mid2");
     if (mid2 == 0) {
-        /* mid2: session leader; reports gc2's pid via the pipe and exits,
-         * orphaning gc2 while it is still running. */
+        /* mid2: session leader; reports gc2's pid via pid_fd and exits,
+         * orphaning gc2 while it is still running.  The pid report and the
+         * parent -> gc2 command use SEPARATE pipes: gc2's blocking read
+         * for 'Q' must not share cmd_fd[0] with the harness read, or the
+         * two readers race and gc2 can consume the first byte(s) of the
+         * 4-byte pid report (leaving a short read / bogus command). */
+        close(pid_fd[0]);   /* mid2 only writes the pid report */
+        close(cmd_fd[1]);   /* gc2 only reads the command pipe */
         setsid();
         int gc2 = fork();
         if (gc2 == 0) {
             /* gc2: own pgrp; waits for the 'Q' command byte. */
-            close(cmd_fd[1]);
+            close(pid_fd[1]);
             setpgid(0, 0);
             char q = 0;
             while (read(cmd_fd[0], &q, 1) != 1) {
@@ -2821,21 +2829,25 @@ static void test_job_orphan_pgrp(void)
         ssize_t wr;
         do {
             errno = 0;
-            wr = write(cmd_fd[1], &gc2, sizeof(gc2));
+            wr = write(pid_fd[1], &gc2, sizeof(gc2));
         } while (wr < 0 && errno == EINTR);
+        close(pid_fd[1]);
         _exit(0);
     }
-    /* Parent: read pid, keep cmd_fd[1] to command gc2 later.  The read
-     * is EINTR-retried (blocking reads may legally be interrupted) and
-     * a failed read must NOT fall through: kill(0, sig) would signal
+    /* Parent: close the ends it does not use so the pid read gets EOF if
+     * mid2 dies without writing, and gc2 owns the command pipe's read end.
+     * The read is EINTR-retried (blocking reads may legally be interrupted)
+     * and a failed read must NOT fall through: kill(0, sig) would signal
      * our whole process group and truncate the suite. */
+    close(cmd_fd[0]);
+    close(pid_fd[1]);
     int gc2_pid = 0;
     ssize_t gr;
     do {
         errno = 0;
-        gr = read(cmd_fd[0], &gc2_pid, sizeof(gc2_pid));
+        gr = read(pid_fd[0], &gc2_pid, sizeof(gc2_pid));
     } while (gr < 0 && errno == EINTR);
-    close(cmd_fd[0]);
+    close(pid_fd[0]);
     CHECK3(gr == (ssize_t)sizeof(gc2_pid) && gc2_pid > 0,
            "job_orphan_pgrp", "received gc2 pid");
 
