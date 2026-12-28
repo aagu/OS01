@@ -14,8 +14,16 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gui6f-golden.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 UPDATE=0
-if [ "${1:-}" = "--update" ]; then
-    UPDATE=1
+if [ "$#" -gt 1 ]; then
+    echo "Usage: $0 [--update]" >&2
+    exit 2
+elif [ "$#" -eq 1 ]; then
+    if [ "$1" = "--update" ]; then
+        UPDATE=1
+    else
+        echo "Usage: $0 [--update]" >&2
+        exit 2
+    fi
 fi
 
 HOST_CC="${HOST_CC:-clang}"

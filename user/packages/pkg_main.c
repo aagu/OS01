@@ -172,13 +172,15 @@ static void handle_click(pkg_app_t *app, int32_t x, int32_t y) {
                 pkg_model_request_job(&app->model, PKG_JOB_UPGRADE, e->name);
             } else if (e->status == PKG_STATUS_AVAILABLE) {
                 pkg_model_request_job(&app->model, PKG_JOB_INSTALL, e->name);
+            } else if (e->status == PKG_STATUS_INSTALLED) {
+                pkg_model_open_dialog(&app->model, PKG_DIALOG_CONFIRM_REMOVE, e->name);
             }
         }
         break;
     }
     case PKG_HIT_DETAIL_SECONDARY: {
         const pkg_item_t *e = pkg_model_selected_item(&app->model);
-        if (e && e->status != PKG_STATUS_AVAILABLE) {
+        if (e && e->status == PKG_STATUS_UPGRADABLE) {
             pkg_model_open_dialog(&app->model, PKG_DIALOG_CONFIRM_REMOVE, e->name);
         }
         break;
@@ -347,7 +349,7 @@ int main(int argc, char **argv) {
         req_log_h = PKG_DEFAULT_HEIGHT;
     }
 
-    char title[64];
+    char title[PKG_PATH_MAX + 32];
     pkg_cli_format_title(&app.cfg, title, sizeof(title));
     app.surface = wm_surface_create_scaled(app.client, req_log_w, req_log_h,
                                            app.theme.scale_pct, 0u, title);
@@ -422,8 +424,13 @@ int main(int argc, char **argv) {
             break;
         }
         if (r > 0) {
-            if (idx_wm >= 0 && (pfds[idx_wm].revents & POLLIN) != 0) {
-                if (wm_client_dispatch(app.client) < 0) {
+            if (idx_wm >= 0) {
+                if ((pfds[idx_wm].revents & POLLIN) != 0) {
+                    if (wm_client_dispatch(app.client) < 0) {
+                        break;
+                    }
+                }
+                if ((pfds[idx_wm].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
                     break;
                 }
             }

@@ -92,10 +92,14 @@ static void write_probe(files_app_t *app)
     app->probe_written = true;
 }
 
-static void spawn_terminal_in_cwd(const files_app_t *app)
+static void spawn_terminal_in_cwd(files_app_t *app, uint64_t now_ms)
 {
     pid_t pid = fork();
-    if (pid != 0) {
+    if (pid < 0) {
+        files_model_show_snackbar(&app->model, "无法启动终端", now_ms);
+        return;
+    }
+    if (pid > 0) {
         return;
     }
     sigset_t empty;
@@ -109,7 +113,9 @@ static void spawn_terminal_in_cwd(const files_app_t *app)
     for (int fd = 3; fd < 256; fd++) {
         (void)close(fd);
     }
-    (void)chdir(app->model.cwd);
+    if (chdir(app->model.cwd) != 0) {
+        _exit(126);
+    }
 
     char scale_buf[16];
     snprintf(scale_buf, sizeof(scale_buf), "%u", (unsigned)app->theme.scale_pct);
@@ -141,6 +147,15 @@ static void handle_click(files_app_t *app, int32_t px, int32_t py, uint64_t now_
     }
 
     /* 2. Toolbar */
+    if (files_rect_hit(lay->search_bar, px, py)) {
+        m->search_focused = true;
+        m->dirty = true;
+        return;
+    }
+    if (m->search_focused) {
+        m->search_focused = false;
+        m->dirty = true;
+    }
     if (files_rect_hit(lay->btn_back, px, py)) {
         (void)files_model_go_back(m);
         return;
@@ -167,12 +182,6 @@ static void handle_click(files_app_t *app, int32_t px, int32_t py, uint64_t now_
         files_model_request_open_terminal(m);
         return;
     }
-    if (files_rect_hit(lay->search_bar, px, py)) {
-        m->search_focused = true;
-        m->dirty = true;
-        return;
-    }
-    m->search_focused = false;
 
     /* 3. Status bar actions */
     if (files_rect_hit(lay->btn_copy_path, px, py)) {
@@ -227,11 +236,14 @@ static void handle_click(files_app_t *app, int32_t px, int32_t py, uint64_t now_
         int32_t row = m->scroll_row + (py - lay->list_body.y) / lay->row_h;
         if (row >= 0 && (size_t)row < m->visible_count) {
             bool dbl = (row == app->last_click_row && (now_ms - app->last_click_ms) < 400ULL);
-            app->last_click_row = row;
-            app->last_click_ms = now_ms;
             files_model_select(m, row);
             if (dbl) {
+                app->last_click_row = -1;
+                app->last_click_ms = 0ULL;
                 files_model_activate_selected(m, now_ms);
+            } else {
+                app->last_click_row = row;
+                app->last_click_ms = now_ms;
             }
         }
     }
@@ -277,7 +289,10 @@ static void cb_pointer(wm_surface_t *s, const wm_evt_pointer_t *ev, void *ud)
         return;
     }
     if (ev->kind == WM_POINTER_WHEEL && ev->wheel != 0) {
-        int32_t next = app->model.scroll_row - (int32_t)ev->wheel * 3;
+        int32_t wheel = ev->wheel;
+        if (wheel > 100) wheel = 100;
+        if (wheel < -100) wheel = -100;
+        int32_t next = app->model.scroll_row - wheel * 3;
         if (next < 0) next = 0;
         if (app->model.visible_count > 0u && (size_t)next >= app->model.visible_count) {
             next = (int32_t)(app->model.visible_count - 1u);
@@ -317,6 +332,7 @@ static void render_and_commit(files_app_t *app)
 {
     files_layout_compute(&app->model, (int32_t)app->surf_w, (int32_t)app->surf_h,
                          app->theme.scale_pct, &app->layout);
+    app->model.visible_rows = app->layout.visible_rows;
     wm_buffer_t buf;
     if (wm_surface_acquire_buffer(app->surface, &buf) != 0 || !buf.pixels) {
         return;
@@ -403,7 +419,7 @@ int main(int argc, char **argv)
         }
         if (app.model.want_open_terminal) {
             app.model.want_open_terminal = false;
-            spawn_terminal_in_cwd(&app);
+            spawn_terminal_in_cwd(&app, monotonic_ms());
         }
 
         /* Reap any exited terminal children */
@@ -427,8 +443,13 @@ int main(int argc, char **argv)
         if (rc < 0 && errno != EINTR) {
             break;
         }
-        if (rc > 0 && (pfd.revents & POLLIN) != 0) {
-            if (wm_client_dispatch(app.client) < 0) {
+        if (rc > 0) {
+            if ((pfd.revents & POLLIN) != 0) {
+                if (wm_client_dispatch(app.client) < 0) {
+                    break;
+                }
+            }
+            if ((pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
                 break;
             }
         }

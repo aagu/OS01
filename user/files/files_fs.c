@@ -169,6 +169,10 @@ int files_fs_list_dir(const char *dir_path, bool show_hidden,
         if (!show_hidden && de->d_name[0] == '.') {
             continue;
         }
+        size_t name_len = strlen(de->d_name);
+        if (name_len >= FILES_NAME_MAX) {
+            continue;
+        }
         if (count >= cap || count >= FILES_MAX_ENTRIES) {
             break;
         }
@@ -180,7 +184,7 @@ int files_fs_list_dir(const char *dir_path, bool show_hidden,
 
         files_entry_t *ent = &out[count];
         memset(ent, 0, sizeof(*ent));
-        snprintf(ent->name, sizeof(ent->name), "%s", de->d_name);
+        memcpy(ent->name, de->d_name, name_len + 1u);
 
         struct stat st;
         if (lstat(full, &st) == 0) {
@@ -231,6 +235,12 @@ int files_fs_parse_mounts_stream(FILE *fp, files_mount_t *out,
     char line[512];
     size_t count = 0u;
     while (fgets(line, sizeof(line), fp) != NULL && count < cap && count < FILES_MAX_MOUNTS) {
+        size_t len = strlen(line);
+        if (len == sizeof(line) - 1u && line[len - 1u] != '\n') {
+            int ch;
+            while ((ch = fgetc(fp)) != EOF && ch != '\n') {}
+            continue;
+        }
         char dev[64];
         char mnt[FILES_PATH_MAX];
         char fstype[32];
@@ -317,16 +327,29 @@ int files_fs_rename(const char *dir_path, const char *old_name, const char *new_
 
 int files_fs_delete(const char *full_path, bool is_dir)
 {
-    if (!full_path || full_path[0] == '\0' || strcmp(full_path, "/") == 0) {
+    (void)is_dir;
+    if (!full_path || full_path[0] == '\0') {
         return -EINVAL;
     }
-    if (is_dir) {
-        if (rmdir(full_path) != 0) {
+    char norm[FILES_PATH_MAX];
+    int rc = files_path_normalize(full_path, norm, sizeof(norm));
+    if (rc != 0) {
+        return rc;
+    }
+    if (strcmp(norm, "/") == 0) {
+        return -EINVAL;
+    }
+    struct stat st;
+    if (lstat(norm, &st) != 0) {
+        return -errno;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        if (rmdir(norm) != 0) {
             return -errno;
         }
         return 0;
     }
-    if (unlink(full_path) != 0) {
+    if (unlink(norm) != 0) {
         return -errno;
     }
     return 0;
@@ -338,46 +361,70 @@ int files_fs_copy_file(const char *src_path, const char *dst_dir, const char *ds
         return -EINVAL;
     }
 
-    struct stat sst;
-    if (lstat(src_path, &sst) != 0) {
+    int sflags = O_RDONLY;
+#ifdef O_NOFOLLOW
+    sflags |= O_NOFOLLOW;
+#endif
+    int sfd = open(src_path, sflags);
+    if (sfd < 0) {
+        if (errno == ELOOP) {
+            return -ENOTSUP;
+        }
         return -errno;
     }
+
+    struct stat sst;
+    if (fstat(sfd, &sst) != 0) {
+        int err = errno;
+        close(sfd);
+        return -err;
+    }
     if (!S_ISREG(sst.st_mode)) {
+        close(sfd);
         return -ENOTSUP;
     }
 
     char dst_full[FILES_PATH_MAX];
     int rc = files_path_join(dst_dir, dst_name, dst_full, sizeof(dst_full));
     if (rc != 0) {
+        close(sfd);
         return rc;
     }
     if (strcmp(src_path, dst_full) == 0) {
+        close(sfd);
         return -EEXIST;
     }
 
     struct stat dst_st;
     if (lstat(dst_full, &dst_st) == 0) {
+        close(sfd);
         return -EEXIST;
     }
 
-    char tmp_name[64];
-    snprintf(tmp_name, sizeof(tmp_name), ".files_copy_%ld.tmp", (long)getpid());
     char tmp_full[FILES_PATH_MAX];
-    rc = files_path_join(dst_dir, tmp_name, tmp_full, sizeof(tmp_full));
-    if (rc != 0) {
-        return rc;
+    int dfd = -1;
+    int open_err = EEXIST;
+    for (unsigned attempt = 0u; attempt < 64u; attempt++) {
+        char tmp_name[64];
+        snprintf(tmp_name, sizeof(tmp_name), ".files_copy_%ld_%u.tmp",
+                 (long)getpid(), attempt);
+        rc = files_path_join(dst_dir, tmp_name, tmp_full, sizeof(tmp_full));
+        if (rc != 0) {
+            close(sfd);
+            return rc;
+        }
+        dfd = open(tmp_full, O_WRONLY | O_CREAT | O_EXCL, (int)(sst.st_mode & 0777u));
+        if (dfd >= 0) {
+            break;
+        }
+        open_err = errno;
+        if (open_err != EEXIST) {
+            break;
+        }
     }
-
-    int sfd = open(src_path, O_RDONLY);
-    if (sfd < 0) {
-        return -errno;
-    }
-
-    int dfd = open(tmp_full, O_WRONLY | O_CREAT | O_EXCL, (int)(sst.st_mode & 0777u));
     if (dfd < 0) {
-        int err = errno;
         close(sfd);
-        return -err;
+        return -open_err;
     }
 
     uint8_t buf[8192];
@@ -438,12 +485,17 @@ int files_fs_move_entry(const char *src_path, const char *dst_dir, const char *d
     if (!src_path || !dst_dir || !files_name_is_valid(dst_name)) {
         return -EINVAL;
     }
+    char src_norm[FILES_PATH_MAX];
     char dst_full[FILES_PATH_MAX];
-    int rc = files_path_join(dst_dir, dst_name, dst_full, sizeof(dst_full));
+    int rc = files_path_normalize(src_path, src_norm, sizeof(src_norm));
     if (rc != 0) {
         return rc;
     }
-    if (strcmp(src_path, dst_full) == 0) {
+    rc = files_path_join(dst_dir, dst_name, dst_full, sizeof(dst_full));
+    if (rc != 0) {
+        return rc;
+    }
+    if (strcmp(src_norm, dst_full) == 0) {
         return 0;
     }
     struct stat dst_st;
@@ -451,7 +503,7 @@ int files_fs_move_entry(const char *src_path, const char *dst_dir, const char *d
         return -EEXIST;
     }
 
-    if (rename(src_path, dst_full) == 0) {
+    if (rename(src_norm, dst_full) == 0) {
         return 0;
     }
     if (errno != EXDEV) {
@@ -459,11 +511,12 @@ int files_fs_move_entry(const char *src_path, const char *dst_dir, const char *d
     }
 
     /* EXDEV fallback: atomic copy to temp file + rename, then unlink source. */
-    rc = files_fs_copy_file(src_path, dst_dir, dst_name);
+    rc = files_fs_copy_file(src_norm, dst_dir, dst_name);
     if (rc != 0) {
         return rc;
     }
-    if (unlink(src_path) != 0) {
+    if (unlink(src_norm) != 0) {
+        /* Distinct error so caller knows destination copy exists but source remains. */
         return -errno;
     }
     return 0;
@@ -511,19 +564,34 @@ int files_fs_read_preview(const char *full_path, files_preview_t *out)
     }
     memset(out, 0, sizeof(*out));
 
-    struct stat st;
-    if (lstat(full_path, &st) != 0) {
+    int pflags = O_RDONLY | O_NONBLOCK;
+#ifdef O_NOFOLLOW
+    pflags |= O_NOFOLLOW;
+#endif
+    int fd = open(full_path, pflags);
+    if (fd < 0) {
+        if (errno == ELOOP) {
+            struct stat lst;
+            if (lstat(full_path, &lst) == 0) {
+                out->total_size = (lst.st_size > 0) ? (uint64_t)lst.st_size : 0u;
+                out->is_binary = true;
+                return 0;
+            }
+        }
         return -errno;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int err = errno;
+        close(fd);
+        return -err;
     }
     out->total_size = (st.st_size > 0) ? (uint64_t)st.st_size : 0u;
     if (!S_ISREG(st.st_mode)) {
+        close(fd);
         out->is_binary = true;
         return 0;
-    }
-
-    int fd = open(full_path, O_RDONLY);
-    if (fd < 0) {
-        return -errno;
     }
 
     size_t total = 0u;
@@ -544,7 +612,10 @@ int files_fs_read_preview(const char *full_path, files_preview_t *out)
     }
 
     uint8_t extra = 0u;
-    ssize_t more = read(fd, &extra, 1u);
+    ssize_t more;
+    do {
+        more = read(fd, &extra, 1u);
+    } while (more < 0 && errno == EINTR);
     close(fd);
 
     out->len       = total;

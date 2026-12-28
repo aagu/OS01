@@ -255,6 +255,21 @@ const files_entry_t *files_model_selected_entry(const files_model_t *m)
     return &m->entries[m->visible_idx[m->selected]];
 }
 
+void files_model_ensure_visible(files_model_t *m)
+{
+    if (!m || m->selected < 0 || m->visible_rows <= 0) {
+        return;
+    }
+    if (m->selected < m->scroll_row) {
+        m->scroll_row = m->selected;
+    } else if (m->selected >= m->scroll_row + m->visible_rows) {
+        m->scroll_row = m->selected - m->visible_rows + 1;
+    }
+    if (m->scroll_row < 0) {
+        m->scroll_row = 0;
+    }
+}
+
 void files_model_select(files_model_t *m, int32_t vis_idx)
 {
     if (!m || m->visible_count == 0u) {
@@ -264,8 +279,11 @@ void files_model_select(files_model_t *m, int32_t vis_idx)
     if ((size_t)vis_idx >= m->visible_count) {
         vis_idx = (int32_t)(m->visible_count - 1u);
     }
-    if (m->selected != vis_idx) {
-        m->selected = vis_idx;
+    int32_t old_scroll = m->scroll_row;
+    bool changed = (m->selected != vis_idx);
+    m->selected = vis_idx;
+    files_model_ensure_visible(m);
+    if (changed || m->scroll_row != old_scroll) {
         m->dirty = true;
     }
 }
@@ -376,6 +394,7 @@ int files_model_confirm_dialog(files_model_t *m, uint64_t now_ms)
             for (size_t i = 0; i < m->visible_count; i++) {
                 if (strcmp(m->entries[m->visible_idx[i]].name, input_copy) == 0) {
                     m->selected = (int32_t)i;
+                    files_model_ensure_visible(m);
                     break;
                 }
             }
@@ -392,17 +411,11 @@ int files_model_confirm_dialog(files_model_t *m, uint64_t now_ms)
             files_model_show_snackbar(m, (rc == -EEXIST) ? "目标名称已存在" : "重命名失败", now_ms);
         }
     } else if (kind == FILES_DIALOG_DELETE) {
-        bool is_dir = false;
-        for (size_t i = 0; i < m->entry_count; i++) {
-            if (strcmp(m->entries[i].name, target_copy) == 0) {
-                is_dir = (m->entries[i].kind == FILES_KIND_DIR);
-                break;
-            }
-        }
         char full[FILES_PATH_MAX];
         rc = files_path_join(m->cwd, target_copy, full, sizeof(full));
         if (rc == 0) {
-            rc = files_fs_delete(full, is_dir);
+            /* files_fs_delete determines entry type via lstat(). */
+            rc = files_fs_delete(full, false);
         }
         if (rc == 0) {
             m->preview_open = false;
@@ -496,6 +509,19 @@ void files_model_request_open_terminal(files_model_t *m)
     m->dirty = true;
 }
 
+bool files_model_cwd_under(const char *cwd, const char *mountpoint)
+{
+    if (!cwd || !mountpoint || mountpoint[0] == '\0') {
+        return false;
+    }
+    if (strcmp(mountpoint, "/") == 0) {
+        return cwd[0] == '/';
+    }
+    size_t tlen = strlen(mountpoint);
+    return strcmp(cwd, mountpoint) == 0 ||
+           (strncmp(cwd, mountpoint, tlen) == 0 && cwd[tlen] == '/');
+}
+
 int files_model_unmount(files_model_t *m, size_t mount_idx, uint64_t now_ms)
 {
     if (!m || mount_idx >= m->mount_count) {
@@ -505,7 +531,7 @@ int files_model_unmount(files_model_t *m, size_t mount_idx, uint64_t now_ms)
     snprintf(target, sizeof(target), "%s", m->mounts[mount_idx].mountpoint);
     int rc = files_fs_unmount(target);
     if (rc == 0) {
-        if (strncmp(m->cwd, target, strlen(target)) == 0) {
+        if (files_model_cwd_under(m->cwd, target)) {
             (void)files_model_open_dir(m, "/", true);
         }
         files_model_refresh_mounts(m);
@@ -593,6 +619,7 @@ bool files_model_handle_key(files_model_t *m, uint32_t keycode,
             files_model_rebuild_view(m);
             return true;
         }
+        return false;
     }
 
     bool ctrl  = (modifiers & FILES_MOD_CTRL_MASK) != 0u;

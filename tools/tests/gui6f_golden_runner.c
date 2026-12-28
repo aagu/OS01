@@ -26,7 +26,10 @@ static void write_ppm(const char *path, const uint32_t *pixels,
         fprintf(stderr, "failed to open %s for writing\n", path);
         exit(2);
     }
-    fprintf(fp, "P6\n%u %u\n255\n", (unsigned)w, (unsigned)h);
+    if (fprintf(fp, "P6\n%u %u\n255\n", (unsigned)w, (unsigned)h) < 0) {
+        fclose(fp);
+        exit(2);
+    }
     size_t row_bytes = (size_t)w * 3u;
     uint8_t *row = (uint8_t *)malloc(row_bytes);
     if (!row) {
@@ -48,7 +51,9 @@ static void write_ppm(const char *path, const uint32_t *pixels,
         }
     }
     free(row);
-    fclose(fp);
+    if (fclose(fp) != 0) {
+        exit(2);
+    }
 }
 
 static void populate_files_fixture(files_model_t *m, bool dark_scene)
@@ -213,6 +218,10 @@ int main(int argc, char **argv)
 
     if (!is_packages) {
         files_model_t *m = (files_model_t *)calloc(1, sizeof(*m));
+        if (!m) {
+            free(pixels);
+            return 2;
+        }
         files_layout_t lay;
         populate_files_fixture(m, dark != 0);
         if (w < 420u) {
@@ -223,6 +232,10 @@ int main(int argc, char **argv)
         free(m);
     } else {
         pkg_model_t *m = (pkg_model_t *)calloc(1, sizeof(*m));
+        if (!m) {
+            free(pixels);
+            return 2;
+        }
         pkg_layout_t lay;
         bool with_log = (strcmp(scene, "packages_wide_dark_log") == 0);
         bool with_dlg = (strcmp(scene, "packages_mobile_dialog") == 0);

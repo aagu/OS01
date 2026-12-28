@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static void copy_str(char *dst, size_t cap, const char *src) {
@@ -108,6 +109,8 @@ int pkg_proc_spawn(pkg_proc_t *p, const char *ospkg_bin, const char *root_dir,
     default:                  return -1;
     }
     if (needs_pkg && (!target_pkg || !target_pkg[0])) return -1;
+    /* ospkg does not support '--' and rejects leading '-' as an unknown option. */
+    if (needs_pkg && target_pkg[0] == '-') return -1;
 
     if (!p->stdout_buf) {
         p->stdout_buf = (char *)malloc(PKG_PROC_STDOUT_CAP);
@@ -156,9 +159,16 @@ int pkg_proc_spawn(pkg_proc_t *p, const char *ospkg_bin, const char *root_dir,
             (void)dup2(devnull, STDIN_FILENO);
             if (devnull >= 3) close(devnull);
         }
-        close(out_pipe[0]); close(out_pipe[1]);
-        close(err_pipe[0]); close(err_pipe[1]);
-        for (int fd = 3; fd < 64; fd++) {
+        if (out_pipe[0] >= 3) close(out_pipe[0]);
+        if (out_pipe[1] >= 3) close(out_pipe[1]);
+        if (err_pipe[0] >= 3) close(err_pipe[0]);
+        if (err_pipe[1] >= 3) close(err_pipe[1]);
+        long max_fd = 1024;
+#ifdef _SC_OPEN_MAX
+        max_fd = sysconf(_SC_OPEN_MAX);
+        if (max_fd <= 0 || max_fd > 1024) max_fd = 1024;
+#endif
+        for (int fd = 3; fd < (int)max_fd; fd++) {
             (void)close(fd);
         }
         execv(ospkg_bin, argv);
@@ -168,6 +178,8 @@ int pkg_proc_spawn(pkg_proc_t *p, const char *ospkg_bin, const char *root_dir,
     /* Parent */
     close(out_pipe[1]);
     close(err_pipe[1]);
+    (void)fcntl(out_pipe[0], F_SETFD, FD_CLOEXEC);
+    (void)fcntl(err_pipe[0], F_SETFD, FD_CLOEXEC);
     set_nonblock(out_pipe[0]);
     set_nonblock(err_pipe[0]);
 
@@ -245,6 +257,11 @@ bool pkg_proc_poll_io(pkg_proc_t *p) {
                 p->exit_code = 1;
             }
             progress = true;
+        } else if (r == -1 && errno == ECHILD) {
+            p->child_exited = true;
+            p->pid = -1;
+            p->exit_code = 1;
+            progress = true;
         }
     }
 
@@ -272,7 +289,20 @@ void pkg_proc_cancel(pkg_proc_t *p) {
     if (p->pid > 0) {
         (void)kill(p->pid, SIGTERM);
         int st = 0;
-        (void)waitpid(p->pid, &st, 0);
+        pid_t r = 0;
+        for (int i = 0; i < 50; i++) {
+            r = waitpid(p->pid, &st, WNOHANG);
+            if (r == p->pid || (r == -1 && errno == ECHILD)) break;
+            if (r == -1 && errno == EINTR) continue;
+            struct timespec ts = { 0, 5000000L };
+            (void)nanosleep(&ts, NULL);
+        }
+        if (r == 0) {
+            (void)kill(p->pid, SIGKILL);
+            do {
+                r = waitpid(p->pid, &st, 0);
+            } while (r == -1 && errno == EINTR);
+        }
         p->pid = -1;
     }
     if (p->stdout_fd >= 0) {

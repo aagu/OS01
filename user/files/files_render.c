@@ -96,7 +96,7 @@ static void draw_sidebar(gfx_surface_t *s, const gui_m3_theme_t *t,
             uint32_t fg = active ? c->on_secondary_container : c->on_surface;
             gfx_draw_icon(s, m->mounts[i].external ? GFX_ICON_USB : GFX_ICON_FILES,
                           r.x + pad, r.y + (r.h - ico_sz) / 2, ico_sz, fg);
-            draw_clipped_text(s, r.x + pad * 2 + ico_sz, r.y, r.w - pad * 2 - ico_sz, r.h,
+            draw_clipped_text(s, r.x + pad * 2 + ico_sz, r.y, r.w - pad * 3 - ico_sz, r.h,
                               r.x + pad * 2 + ico_sz, r.y + (r.h - text_h) / 2,
                               lay->scale_pct, fg, m->mounts[i].mountpoint);
             if (lay->unmount_rects[i].w > 0) {
@@ -157,6 +157,15 @@ static void draw_preview_panel(gfx_surface_t *s, const gui_m3_theme_t *t,
         while (cur[l] != '\0' && cur[l] != '\n' && cur[l] != '\r' && l + 1u < sizeof(line_buf)) {
             line_buf[l] = (cur[l] == '\t') ? ' ' : cur[l];
             l++;
+        }
+        /* Avoid splitting a multi-byte UTF-8 sequence across wrapped lines. */
+        if (l + 1u == sizeof(line_buf) && ((unsigned char)cur[l] & 0xC0u) == 0x80u) {
+            while (l > 0u && ((unsigned char)cur[l] & 0xC0u) == 0x80u) {
+                l--;
+            }
+            if (l == 0u) {
+                l = sizeof(line_buf) - 1u;
+            }
         }
         line_buf[l] = '\0';
         draw_clipped_text(s, p.x + pad, y, p.w - pad * 2, lh,

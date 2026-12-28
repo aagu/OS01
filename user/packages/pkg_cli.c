@@ -1,5 +1,7 @@
 #include "pkg_cli.h"
 
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,10 +21,11 @@ static void copy_str(char *dst, size_t cap, const char *src) {
 }
 
 static bool parse_u32(const char *s, uint32_t *out) {
-    if (!s || !*s) return false;
+    if (!s || !*s || s[0] == '-' || isspace((unsigned char)s[0])) return false;
+    errno = 0;
     char *end = NULL;
     unsigned long v = strtoul(s, &end, 0);
-    if (!end || *end != '\0' || v > 0xFFFFFFFFUL) return false;
+    if (errno != 0 || !end || *end != '\0' || v > 0xFFFFFFFFUL) return false;
     *out = (uint32_t)v;
     return true;
 }

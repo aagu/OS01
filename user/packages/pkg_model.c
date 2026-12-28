@@ -20,19 +20,50 @@ void pkg_log_ring_init(pkg_log_ring_t *r) {
     memset(r, 0, sizeof(*r));
 }
 
+static bool ranges_overlap(uint32_t a0, uint32_t a1, uint32_t b0, uint32_t b1) {
+    return a0 < b1 && b0 < a1;
+}
+
 void pkg_log_ring_append(pkg_log_ring_t *r, const char *line, bool is_stderr) {
     if (!r || !line) return;
     size_t len = strlen(line);
     if (len > 511u) len = 511u;
+    uint32_t need = (uint32_t)len + 1u;
 
     /* Wrap write_pos cleanly so each line is contiguous in buf[]. */
-    if (r->write_pos + len + 1u > PKG_LOG_BUF_BYTES) {
+    if (r->write_pos + need > PKG_LOG_BUF_BYTES) {
+        uint32_t old_wp = r->write_pos;
+        /* Drop oldest entries residing in the tail [old_wp, PKG_LOG_BUF_BYTES). */
+        while (r->count > 0u) {
+            const pkg_log_line_t *e = &r->lines[r->head];
+            if (e->offset >= old_wp) {
+                r->head = (r->head + 1u) % PKG_LOG_MAX_LINES;
+                r->count--;
+            } else {
+                break;
+            }
+        }
         r->write_pos = 0u;
     }
+
     uint32_t off = r->write_pos;
+    uint32_t end = off + need;
+    /* Drop any oldest entries whose byte range overlaps [off, off + len + 1). */
+    while (r->count > 0u) {
+        const pkg_log_line_t *e = &r->lines[r->head];
+        uint32_t e0 = e->offset;
+        uint32_t e1 = e0 + (uint32_t)e->len + 1u;
+        if (ranges_overlap(e0, e1, off, end)) {
+            r->head = (r->head + 1u) % PKG_LOG_MAX_LINES;
+            r->count--;
+        } else {
+            break;
+        }
+    }
+
     if (len > 0u) memcpy(r->buf + off, line, len);
     r->buf[off + len] = '\0';
-    r->write_pos = off + (uint32_t)len + 1u;
+    r->write_pos = off + need;
 
     uint32_t slot;
     if (r->count < PKG_LOG_MAX_LINES) {
@@ -165,12 +196,13 @@ void pkg_model_select_row(pkg_model_t *m, int32_t row) {
     if (!it) return;
 
     if (strcmp(m->detail_pkg_name, it->name) != 0) {
-        copy_str(m->detail_pkg_name, sizeof(m->detail_pkg_name), it->name);
         pkg_file_list_clear(&m->detail_files);
         m->detail_loading = false;
+        m->detail_pkg_name[0] = '\0';
         /* Only call ospkg files for installed / upgradable packages (Spec §4.3). */
         if ((it->status == PKG_STATUS_INSTALLED || it->status == PKG_STATUS_UPGRADABLE) &&
             !m->job_running) {
+            copy_str(m->detail_pkg_name, sizeof(m->detail_pkg_name), it->name);
             m->detail_loading = true;
             pkg_model_request_job(m, PKG_JOB_FILES, it->name);
         }
@@ -263,6 +295,15 @@ void pkg_model_on_proc_done(pkg_model_t *m, pkg_job_kind_t kind,
         if (exit_code == PKG_OSPKG_OK) {
             pkg_parse_list_text(stdout_buf, &m->list);
             pkg_model_rebuild_filter(m);
+            pkg_file_list_clear(&m->detail_files);
+            m->detail_pkg_name[0] = '\0';
+            const pkg_item_t *sel = pkg_model_selected_item(m);
+            if (sel && (sel->status == PKG_STATUS_INSTALLED ||
+                        sel->status == PKG_STATUS_UPGRADABLE)) {
+                copy_str(m->detail_pkg_name, sizeof(m->detail_pkg_name), sel->name);
+                m->detail_loading = true;
+                pkg_model_request_job(m, PKG_JOB_FILES, sel->name);
+            }
             snprintf(m->last_status_line, sizeof(m->last_status_line),
                      "Loaded %zu packages (%zu installed, %zu upgradable)",
                      m->list.count, m->list.installed_count, m->list.upgradable_count);
@@ -311,13 +352,10 @@ void pkg_model_on_proc_done(pkg_model_t *m, pkg_job_kind_t kind,
     }
 
     /* Mutating jobs: UPDATE / INSTALL / UPGRADE / UPGRADE_ALL / REMOVE / ROLLBACK */
+    (void)target_pkg;
     if (exit_code == PKG_OSPKG_OK) {
         char msg[128];
-        if (target_pkg && target_pkg[0]) {
-            snprintf(msg, sizeof(msg), "%s succeeded (%s)", m->running_label, target_pkg);
-        } else {
-            snprintf(msg, sizeof(msg), "%s succeeded", m->running_label);
-        }
+        snprintf(msg, sizeof(msg), "%s succeeded", m->running_label);
         pkg_model_show_snackbar(m, msg, false, now_ms);
         copy_str(m->last_status_line, sizeof(m->last_status_line), msg);
         /* Refresh list automatically after mutating action */

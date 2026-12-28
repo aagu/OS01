@@ -51,6 +51,15 @@ void pkg_layout_compute(pkg_layout_t *out, uint32_t phys_w, uint32_t phys_h,
     int32_t bw_ver = (out->form == PKG_FORM_MOBILE) ? pkg_dp(68, scale_pct) : pkg_dp(76, scale_pct);
     int32_t bw_rb  = (out->form == PKG_FORM_MOBILE) ? pkg_dp(74, scale_pct) : pkg_dp(86, scale_pct);
 
+    int32_t total_bw = bw_upd + bw_upg + bw_ver + bw_rb;
+    int32_t avail_bw = W - pad * 2 - gap * 3;
+    if (W < 340 && avail_bw > 0 && total_bw > avail_bw) {
+        bw_upd = (bw_upd * avail_bw) / total_bw;
+        bw_upg = (bw_upg * avail_bw) / total_bw;
+        bw_ver = (bw_ver * avail_bw) / total_bw;
+        bw_rb  = avail_bw - bw_upd - bw_upg - bw_ver;
+    }
+
     out->btn_update      = (pkg_rect_t){bx, btn_y, bw_upd, btn_h}; bx += bw_upd + gap;
     out->btn_upgrade_all = (pkg_rect_t){bx, btn_y, bw_upg, btn_h}; bx += bw_upg + gap;
     out->btn_verify      = (pkg_rect_t){bx, btn_y, bw_ver, btn_h}; bx += bw_ver + gap;
@@ -104,8 +113,17 @@ void pkg_layout_compute(pkg_layout_t *out, uint32_t phys_w, uint32_t phys_h,
     if (log_body_h > H / 2) log_body_h = H / 2;
 
     int32_t content_bottom = H - log_bar_h - log_body_h;
-    if (content_bottom < content_top + pkg_dp(60, scale_pct)) {
-        content_bottom = content_top + pkg_dp(60, scale_pct);
+    int32_t min_bottom = content_top + pkg_dp(60, scale_pct);
+    if (min_bottom > H - log_bar_h) min_bottom = H - log_bar_h;
+    if (min_bottom < content_top) min_bottom = content_top;
+    if (content_bottom < min_bottom) {
+        content_bottom = min_bottom;
+        log_body_h = H - log_bar_h - content_bottom;
+        if (log_body_h < 0) log_body_h = 0;
+    }
+    if (content_bottom + log_bar_h > H) {
+        content_bottom = (H > log_bar_h) ? (H - log_bar_h) : 0;
+        log_body_h = 0;
     }
 
     out->log_bar_rect = (pkg_rect_t){0, content_bottom, W, log_bar_h};

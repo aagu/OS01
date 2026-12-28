@@ -1,6 +1,7 @@
 #include "pkg_parse.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,7 +46,7 @@ bool pkg_parse_list_line(const char *line, pkg_item_t *out) {
     if (*line == '\0' || *line == '\n' || *line == '\r') return false;
 
     /* Find status bracket '[' */
-    const char *lbr = strchr(line, '[');
+    const char *lbr = strrchr(line, '[');
     const char *rbr = lbr ? strchr(lbr, ']') : NULL;
     if (!lbr || !rbr || rbr <= lbr + 1) return false;
 
@@ -168,7 +169,16 @@ bool pkg_parse_files_line(const char *line, pkg_file_entry_t *out) {
 
     char sz_buf[32];
     copy_slice(sz_buf, sizeof(sz_buf), cols[6], clens[6]);
-    out->size = (uint64_t)strtoull(sz_buf, NULL, 10);
+    if (sz_buf[0] == '\0' || sz_buf[0] == '-' || isspace((unsigned char)sz_buf[0])) {
+        return false;
+    }
+    errno = 0;
+    char *endptr = NULL;
+    unsigned long long sz = strtoull(sz_buf, &endptr, 10);
+    if (errno != 0 || !endptr || *endptr != '\0') {
+        return false;
+    }
+    out->size = (uint64_t)sz;
     return out->path[0] != '\0';
 }
 
@@ -243,6 +253,7 @@ void pkg_parse_verify_text(const char *text, pkg_verify_summary_t *sum) {
         if (len >= sizeof(line)) len = sizeof(line) - 1u;
         memcpy(line, p, len);
         line[len] = '\0';
+        if (len > 0u && line[len - 1u] == '\r') line[len - 1u] = '\0';
         pkg_verify_tag_t tag = pkg_parse_verify_line(line);
         if (tag != PKG_VERIFY_TAG_UNKNOWN && tag < PKG_VERIFY_TAG_COUNT) {
             sum->by_tag[tag]++;
