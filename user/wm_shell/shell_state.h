@@ -36,7 +36,9 @@ typedef enum {
     SHELL_INTENT_WM_WINDOW_ACTION,
     SHELL_INTENT_WM_SET_CONFIG,
     SHELL_INTENT_LAUNCH_APP,
-    SHELL_INTENT_POWEROFF
+    SHELL_INTENT_POWEROFF,
+    SHELL_INTENT_TOGGLE_SSH,
+    SHELL_INTENT_REFRESH_SERVICES
 } shell_intent_kind_t;
 
 typedef struct {
@@ -171,5 +173,11 @@ shell_rect_t shell_geom_mobile_settings_btn(const shell_state_t *st);
 shell_rect_t shell_geom_control_slider_brightness(const shell_state_t *st);
 shell_rect_t shell_geom_control_slider_volume(const shell_state_t *st);
 shell_rect_t shell_geom_control_scale_segmented(const shell_state_t *st);
+
+/* Applies external desktop configuration (scale/seed/dark) into shell state. */
+void shell_state_apply_external_config(shell_state_t *st,
+                                       uint32_t scale_pct,
+                                       gfx_seed_t seed,
+                                       bool dark_mode);
 
 #endif /* OS01_WM_SHELL_STATE_H */

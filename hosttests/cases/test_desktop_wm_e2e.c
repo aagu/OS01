@@ -542,4 +542,70 @@ HOST_CASE(HOSTTEST_SUITE_ID, overlay_mutual_exclusion_and_outside_click_dismiss,
 HOST_CASE(HOSTTEST_SUITE_ID, mobile_on_demand_home_and_show_desktop_guard, NULL, mobile_on_demand_home_and_show_desktop_guard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, degraded_non_privileged_client_blocks_shell_mgmt, NULL, degraded_non_privileged_client_blocks_shell_mgmt, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, tight_budget_oom_rejects_overlay_without_harming_chrome, NULL, tight_budget_oom_rejects_overlay_without_harming_chrome, NULL);
+
+/* 7. GUI-6G: desktop_config live watcher -> WM_REQ_SHELL_SET_CONFIG + self-write suppression. */
+static void desktop_config_watch_sync_and_self_write_suppression(void)
+{
+    char dir[] = "/tmp/os01-wm-e2e-cfg.XXXXXX";
+    assert_true(mkdtemp(dir) != NULL);
+    char conf_path[256];
+    snprintf(conf_path, sizeof(conf_path), "%s/os01-desktop.conf", dir);
+    assert_eq(0, setenv("OS01_DESKTOP_CONF", conf_path, 1));
+
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 1280, 720);
+
+    int sv[2] = {-1, -1};
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
+    assert_eq(0, wm_server_attach_privileged_fd(srv, sv[0]));
+
+    e2e_srv_ctx_t sctx = { .srv = srv, .stop = false };
+    pthread_mutex_init(&sctx.mu, NULL);
+    pthread_t th;
+    assert_eq(0, pthread_create(&th, NULL, e2e_srv_thread, &sctx));
+
+    shell_cli_config_t cfg;
+    make_default_cfg(&cfg);
+
+    shell_wm_bridge_t br;
+    assert_eq(0, shell_wm_bridge_init(&br, &cfg, sv[1], NULL, 100u, SHELL_BUDGET_MAX_BYTES));
+    pump_bridge(&br, 10);
+    assert_true(!br.state.dark_mode);
+    assert_eq((uint32_t)GFX_SEED_SAGE, (uint32_t)br.state.seed);
+
+    /* External write by /bin/settings -> wm_shell watcher picks it up and pushes WM_REQ_SHELL_SET_CONFIG. */
+    desktop_config_t ext_cfg;
+    desktop_config_defaults(&ext_cfg);
+    ext_cfg.scale_pct = 150u;
+    ext_cfg.theme_seed = 3u; /* clay */
+    ext_cfg.dark_mode = true;
+    ext_cfg.focus_ring_dp = 1u;
+    assert_eq(0, desktop_config_save(conf_path, &ext_cfg));
+
+    pump_bridge(&br, 15);
+    assert_true(br.state.dark_mode);
+    assert_eq((uint32_t)GFX_SEED_CLAY, (uint32_t)br.state.seed);
+    assert_eq(150u, br.state.scale_pct);
+    assert_eq((uint32_t)SHELL_FORM_COMPACT, (uint32_t)br.state.form_factor);
+
+    /* Self-write suppression: subsequent poll with no external change returns false. */
+    assert_true(!shell_wm_bridge_poll_config(&br, 1000ull));
+
+    shell_wm_bridge_shutdown(&br);
+    pthread_mutex_lock(&sctx.mu);
+    sctx.stop = true;
+    pthread_mutex_unlock(&sctx.mu);
+    pthread_join(th, NULL);
+    pthread_mutex_destroy(&sctx.mu);
+    wm_server_shutdown(srv);
+    free(srv);
+
+    (void)unsetenv("OS01_DESKTOP_CONF");
+    (void)unlink(conf_path);
+    (void)rmdir(dir);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, desktop_config_watch_sync_and_self_write_suppression, NULL, desktop_config_watch_sync_and_self_write_suppression, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
+

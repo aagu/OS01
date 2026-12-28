@@ -1,4 +1,5 @@
 #include "shell_wm_bridge.h"
+#include "sys_service.h"
 
 #include "shell_apps.h"
 #include "shell_render.h"
@@ -313,8 +314,18 @@ static void stop_wallpaper(shell_wm_bridge_t *br)
     }
     if (br->wallpaper_pid > 0) {
         int st = 0;
-        (void)waitpid(br->wallpaper_pid, &st, WNOHANG);
+        pid_t wp_pid = br->wallpaper_pid;
         br->wallpaper_pid = -1;
+        if (waitpid(wp_pid, &st, WNOHANG) == 0) {
+            (void)kill(wp_pid, SIGTERM);
+            for (int i = 0; i < 20; i++) {
+                if (waitpid(wp_pid, &st, WNOHANG) != 0) {
+                    break;
+                }
+                struct timespec ts = { 0, 10000000l }; /* 10 ms */
+                (void)nanosleep(&ts, NULL);
+            }
+        }
     }
 }
 
@@ -391,10 +402,45 @@ int shell_wm_bridge_init(shell_wm_bridge_t *br,
         return -1;
     }
 
+    desktop_config_t dcfg;
+    bool have_dcfg = (desktop_config_load(NULL, &dcfg) == 0);
+    uint32_t eff_scale = have_dcfg ? dcfg.scale_pct : initial_scale_pct;
+    gfx_seed_t eff_seed = cfg->seed;
+    bool eff_dark = cfg->dark_mode;
+    if (have_dcfg) {
+        if (!cfg->dark_explicit) {
+            eff_dark = dcfg.dark_mode;
+        }
+        if (cfg->seed == GFX_SEED_SAGE && dcfg.theme_seed <= 3u) {
+            eff_seed = (gfx_seed_t)dcfg.theme_seed;
+        }
+        if (!cfg->no_wallpaper && !cfg->wallpaper_explicit) {
+            if (strcmp(dcfg.wallpaper, "none") == 0) {
+                br->cfg.wallpaper_path[0] = '\0';
+            } else if (dcfg.wallpaper[0] == '/') {
+                snprintf(br->cfg.wallpaper_path, sizeof(br->cfg.wallpaper_path), "%s", dcfg.wallpaper);
+            }
+        }
+    }
+
     bool privileged = wm_client_has_capability(br->client, WM_CAP_SHELL_MGMT);
     shell_budget_init(&br->budget, budget_max_bytes > 0ull ? budget_max_bytes : SHELL_BUDGET_MAX_BYTES);
-    shell_state_init(&br->state, info.width, info.height, initial_scale_pct,
-                     cfg->seed, cfg->dark_mode, cfg->high_contrast, privileged);
+    shell_state_init(&br->state, info.width, info.height, eff_scale,
+                     eff_seed, eff_dark, cfg->high_contrast, privileged);
+    br->state.wifi_enabled = false;
+
+    desktop_config_defaults(&br->last_desktop_cfg);
+    if (have_dcfg) {
+        br->last_desktop_cfg = dcfg;
+    }
+    br->last_desktop_cfg.scale_pct = br->state.scale_pct;
+    br->last_desktop_cfg.theme_seed = (uint32_t)br->state.seed;
+    br->last_desktop_cfg.dark_mode = br->state.dark_mode;
+    if (br->cfg.wallpaper_path[0] == '/') {
+        snprintf(br->last_desktop_cfg.wallpaper, sizeof(br->last_desktop_cfg.wallpaper),
+                 "%s", br->cfg.wallpaper_path);
+    }
+    desktop_config_watch_init(&br->cfg_watch, NULL, &br->last_desktop_cfg);
 
     start_wallpaper(br);
 
@@ -433,6 +479,7 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
         return -1;
     }
 
+    (void)shell_wm_bridge_poll_config(br, now_ms);
     shell_state_tick(&br->state, now_ms);
 
     count = shell_state_drain_intents(&br->state, intents, SHELL_MAX_INTENTS);
@@ -456,8 +503,60 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
         case SHELL_INTENT_WM_SET_CONFIG:
             if (br->state.privileged) {
                 (void)wm_shell_set_config(br->client, &it->wm_cfg);
+                if (it->wm_cfg.field_mask & WM_SHELL_CFG_SCALE) {
+                    br->last_desktop_cfg.scale_pct = it->wm_cfg.scale_pct;
+                }
+                if (it->wm_cfg.field_mask & WM_SHELL_CFG_THEME_SEED) {
+                    br->last_desktop_cfg.theme_seed = it->wm_cfg.theme_seed;
+                }
+                if (it->wm_cfg.field_mask & WM_SHELL_CFG_DARK_MODE) {
+                    br->last_desktop_cfg.dark_mode = (it->wm_cfg.dark_mode != 0u);
+                }
+                if (it->wm_cfg.field_mask & WM_SHELL_CFG_FOCUS_RING) {
+                    br->last_desktop_cfg.focus_ring_dp = (uint8_t)it->wm_cfg.focus_ring_dp;
+                }
+                if (desktop_config_save(NULL, &br->last_desktop_cfg) == 0) {
+                    desktop_config_watch_mark_saved(&br->cfg_watch, &br->last_desktop_cfg);
+                }
             }
             break;
+        case SHELL_INTENT_TOGGLE_SSH: {
+            sys_ssh_status_t ssh = sys_service_probe_ssh();
+            if (ssh.running) {
+                if (sys_service_stop_ssh(ssh.pid) == 0) {
+                    br->state.ssh_enabled = false;
+                    shell_state_show_snackbar(&br->state, "已停止 SSH 服务 (dropbear)", now_ms);
+                } else {
+                    shell_state_show_snackbar(&br->state, "无法停止 SSH 服务", now_ms);
+                }
+            } else {
+                if (access("/bin/dropbear", X_OK) != 0) {
+                    br->state.ssh_enabled = false;
+                    shell_state_show_snackbar(&br->state, "SSH 未安装 (/bin/dropbear)", now_ms);
+                } else if (sys_service_start_ssh("/bin/dropbear") == 0) {
+                    br->state.ssh_enabled = true;
+                    shell_state_show_snackbar(&br->state, "已启动 SSH 服务 (dropbear)", now_ms);
+                } else {
+                    shell_state_show_snackbar(&br->state, "启动 SSH 服务失败", now_ms);
+                }
+            }
+            shell_state_mark_dirty(&br->state, SHELL_SURFACE_OVERLAY);
+            break;
+        }
+        case SHELL_INTENT_REFRESH_SERVICES: {
+            sys_mount_entry_t mounts[4];
+            size_t mc = sys_service_list_external_mounts(mounts, 4u);
+            br->state.usb_mounted = (mc > 0u);
+            if (mc > 0u) {
+                char msg[SHELL_SNACKBAR_MAX];
+                snprintf(msg, sizeof(msg), "外部存储已挂载: %s", mounts[0].mountpoint);
+                shell_state_show_snackbar(&br->state, msg, now_ms);
+            } else {
+                shell_state_show_snackbar(&br->state, "未检测到 USB 存储设备", now_ms);
+            }
+            shell_state_mark_dirty(&br->state, SHELL_SURFACE_OVERLAY);
+            break;
+        }
         case SHELL_INTENT_LAUNCH_APP:
             if (shell_app_launch(it->app_id,
                                  br->resolved_socket[0] ? br->resolved_socket : "/tmp/wm.sock",
@@ -508,8 +607,9 @@ void shell_wm_bridge_refresh_system(shell_wm_bridge_t *br, uint64_t now_ms)
         shell_state_set_clock(&br->state, buf);
     }
 
-    bool ssh_up = (access("/etc/dropbear", F_OK) == 0);
-    bool usb_up = (access("/mnt/usb0", F_OK) == 0);
+    bool ssh_up = sys_service_probe_ssh().running;
+    bool usb_up = (sys_service_list_external_mounts(NULL, 0u) > 0u);
+    br->state.wifi_enabled = false;
     int32_t mem_pm = 0;
 
     FILE *fp = fopen("/proc/meminfo", "r");
@@ -576,4 +676,51 @@ void shell_wm_bridge_write_probe(shell_wm_bridge_t *br)
     fclose(fp);
     (void)rename(tmp_path, br->cfg.probe_path);
     br->probe_seq++;
+}
+
+bool shell_wm_bridge_poll_config(shell_wm_bridge_t *br, uint64_t now_ms)
+{
+    (void)now_ms;
+    if (!br || !br->client) {
+        return false;
+    }
+    desktop_config_t next;
+    if (!desktop_config_watch_poll(&br->cfg_watch, &next)) {
+        return false;
+    }
+
+    bool scale_changed = (next.scale_pct != br->state.scale_pct);
+    bool wp_changed = (strcmp(next.wallpaper, br->last_desktop_cfg.wallpaper) != 0);
+
+    shell_state_apply_external_config(&br->state,
+                                      next.scale_pct,
+                                      (gfx_seed_t)next.theme_seed,
+                                      next.dark_mode);
+
+    if (br->state.privileged) {
+        wm_req_shell_set_config_t wm_cfg;
+        memset(&wm_cfg, 0, sizeof(wm_cfg));
+        wm_cfg.field_mask = WM_SHELL_CFG_THEME_SEED | WM_SHELL_CFG_DARK_MODE | WM_SHELL_CFG_FOCUS_RING;
+        if (scale_changed) {
+            wm_cfg.field_mask |= WM_SHELL_CFG_SCALE;
+        }
+        wm_cfg.scale_pct = next.scale_pct;
+        wm_cfg.theme_seed = next.theme_seed;
+        wm_cfg.dark_mode = next.dark_mode ? 1u : 0u;
+        wm_cfg.focus_ring_dp = (uint32_t)next.focus_ring_dp;
+        (void)wm_shell_set_config(br->client, &wm_cfg);
+    }
+
+    if (wp_changed && !br->cfg.no_wallpaper) {
+        stop_wallpaper(br);
+        if (strcmp(next.wallpaper, "none") == 0) {
+            br->cfg.wallpaper_path[0] = '\0';
+        } else if (next.wallpaper[0] == '/') {
+            snprintf(br->cfg.wallpaper_path, sizeof(br->cfg.wallpaper_path), "%s", next.wallpaper);
+            start_wallpaper(br);
+        }
+    }
+
+    br->last_desktop_cfg = next;
+    return true;
 }
