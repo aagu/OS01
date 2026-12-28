@@ -5,6 +5,11 @@
 
 ## 2026-12-28
 
+- feat(settings,wm_shell,common): **`GUI-6G` 系统设置（`/bin/settings`）、系统服务桥接与 `/bin/setscale` 联动闭环**（[spec](superpowers/specs/2026-12-28-gui-6g-settings-bridge-design.md) / [plan](superpowers/plans/2026-12-28-gui-6g-settings-bridge.md)）：
+  - 新增共享模块 `user/common/desktop_config.{h,c}`（原子临时文件 + `fsync` + `rename`、`(st_ino, st_mtime, st_size)` + 等价性防回环监听）与 `user/common/sys_service.{h,c}`（`dropbear` SSH 探测/启停、`CLOCK_MONOTONIC` 运行时间、`SYS_getifaddr`、`/proc/mounts`、`/proc/meminfo`、壁纸枚举与 `setres -l` 解析）。
+  - 新增独立 `/bin/settings`（`settings.elf`）M3 零浮点客户端并纳入 `desktop` 包配方：4 板块（Appearance / Display & Scale / Network & Services / System & About）、窗口本地三形态布局（Wide / Compact / Mobile，`>= 44 dp` 触控目标）、异步子进程运行器（`setscale --all`、`setres`、`bugreport`）与二次确认电源对话框。
+  - `wm_shell` Control Center 接入 `sys_service`（SSH 真实启停与 USB 挂载计数，Wi-Fi 诚实标注不可用），`shell_wm_bridge.c` 监听 `/etc/os01-desktop.conf` 并通过 `WM_REQ_SHELL_SET_CONFIG` 同步至 `wm` + 有界回收热重启 `/bin/wm_wallpaper`，保持 `WM_CAP_SHELL_MGMT` 边界不变且 `test_shell_m3_golden.sh` 6 场景零漂移。
+  - 验证：`test_gui6g_sys_service` / `test_gui6g_settings` / `test_shell_layout_and_apps` / `test_desktop_suite` / `test_desktop_wm_e2e`、4 场景黄金 PPM（`tools/tests/test_gui6g_golden.sh`）、`x86_64-clang` 与 `aarch64-clang` 双架构动态 PIE 构建及 `audit_user_pie.py` 全量通过。
 - feat(files,packages): **`GUI-6F` 独立进程版 `/bin/files` 与 `/bin/packages` Material 3 应用闭环**（[spec](superpowers/specs/2026-12-28-gui-6f-files-packages-design.md) / [plan](superpowers/plans/2026-12-28-gui-6f-files-packages.md)）：
   - 新增 `user/files/` 构建 `/bin/files`（`files.elf`）：纯整数 M3 零浮点渲染与 Wide / Compact / Mobile 三形态响应式布局（Mobile `>= 44 dp` 触控目标）、目录浏览/排序/搜索、`mkdir`/`rename`/`unlink`/`rmdir` 确认对话框、常规文件临时文件原子复制与跨文件系统 `EXDEV` 移动回退、`/proc/mounts` 动态侧栏与 `/mnt/*` 一键 `umount2` 弹出、32 KiB 只读文本预览与二进制嗅探、WM 剪贴板路径复制（`wm_clipboard_set_text`）及「在终端打开」（`fork` + `chdir` + `execv("/bin/terminal")`）。
   - 新增 `user/packages/` 构建 `/bin/packages`（`packages.elf`）：基于独立非阻塞 `stdout`/`stderr` 双管道 + `poll()` 的 `/bin/ospkg` 异步封装（空闲无限等待零 CPU 占用、运行中 100 ms 动画刷新）、All / Installed / Upgradable / Available 状态筛选与搜索、`Update`/`Install`/`Upgrade`/`Remove`/`Rollback`/`Upgrade All`/`Verify`、`ospkg files` 文件清单详情与可折叠 `64 KiB` / `512` 行环形实时日志抽屉。

@@ -60,7 +60,7 @@
 | **M1（视觉底座 + 窗口管理升级）** | `GUI-6A`（Material 3 视觉系统 + `/bin/gui_gallery`）+ `GUI-6B`（WM 状态机、三形态布局、SSD 重构、全局快捷键） | ✅ 已闭环（2026-12-27） |
 | **M2（协议闭环 + 三形态 Shell）** | `GUI-6C`（Shell 管理协议与特权 fd + Layer V2 增强）+ `GUI-6D`（三形态 `/bin/wm_shell` + 统一 Launcher/Overview/Control Center） | ✅ 已闭环（2026-12-27） |
 | **M3（核心系统应用产品化）** | `GUI-6E`（Terminal & Monitor 多实例与 M3 主题化）+ `GUI-6F`（独立进程版 Files 与 Packages） | 待 Spec/实施 |
-| **M4（系统设置 + 端到端验收）** | `GUI-6G`（Settings + 系统服务桥接 + `/bin/setscale` 联动）+ `GUI-6H`（双架构 QEMU + RPi 5 7" 回归与性能验收） | 待 Spec/实施 |
+| **M4（系统设置 + 端到端验收）** | `GUI-6G`（Settings + 系统服务桥接 + `/bin/setscale` 联动）+ `GUI-6H`（双架构 QEMU + RPi 5 7" 回归与性能验收） | `GUI-6G` 已闭环；`GUI-6H` 待 Spec/实施 |
 
 - **M1（视觉底座 + 窗口管理升级）**：`GUI-6A` Material 3 视觉系统 + `/bin/gui_gallery`（[spec](../superpowers/specs/2026-12-26-gui-6a-material3-design.md) / [plan](../superpowers/plans/2026-12-26-gui-6a-material3.md)）+ `GUI-6B`（[spec](../superpowers/specs/2026-12-27-gui-6b-wm-upgrade-design.md) / [plan](../superpowers/plans/2026-12-27-gui-6b-wm-upgrade.md)）。
 - **M2（协议闭环 + 三形态 Shell）**：`GUI-6C`（[spec](../superpowers/specs/2026-12-27-gui-6c-shell-protocol-design.md) / [plan](../superpowers/plans/2026-12-27-gui-6c-shell-protocol.md)）+ `GUI-6D`（[spec](../superpowers/specs/2026-12-27-gui-6d-desktop-shell-design.md) / [plan](../superpowers/plans/2026-12-27-gui-6d-desktop-shell.md)）。
