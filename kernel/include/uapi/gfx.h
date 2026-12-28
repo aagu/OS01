@@ -3,6 +3,7 @@
 
 #include <stddef.h>      /* offsetof for ABI static_asserts */
 #include <stdint.h>
+#include <uapi/fb.h>
 
 /* /dev/gfx0 — 2D graphics view UAPI.
  *
@@ -257,5 +258,15 @@ _Static_assert(offsetof(gfx_bind_input_t, reserved)         == 12, "reserved off
 _Static_assert(offsetof(gfx_bind_input_t, generation)       == 16, "generation offset");
 _Static_assert(offsetof(gfx_bind_input_t, initial_modifiers) == 24, "initial_modifiers offset");
 _Static_assert(offsetof(gfx_bind_input_t, reserved2)        == 28, "reserved2 offset");
+
+
+/* DISP-1A: unified display caps, hardware cursor plane, and display events.
+ * Reuses struct fb_caps, struct fb_cursor_image_req, struct fb_cursor_move_req,
+ * and struct fb_display_event from <uapi/fb.h>. */
+/* Note: 0x470F..0x4712 are used by <uapi/wm_control.h> (GFX_WM_*). */
+#define GFX_GET_DISPLAY_CAPS 0x4713
+#define GFX_CURSOR_SET_IMAGE 0x4714
+#define GFX_CURSOR_MOVE      0x4715
+#define GFX_POLL_DISPLAY_EVT 0x4716
 
 #endif /* _UAPI_GFX_H */

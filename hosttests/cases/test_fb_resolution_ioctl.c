@@ -744,6 +744,225 @@ static void test_compositor_blocks_surrender_and_set_mode(void)
     CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOSURRENDER, NULL));
 }
 
+
+/* ── Test 9: DISP-1A /dev/fb ioctls (caps, flush_rects, flip, cursor, poll_evt) ── */
+static int g_mock_flush_calls;
+static uint32_t g_mock_flush_count;
+static int g_mock_flip_calls;
+static uint16_t g_mock_flip_yoff;
+static int g_mock_cursor_img_calls;
+static uint32_t g_mock_cursor_w, g_mock_cursor_h;
+static int g_mock_cursor_move_calls;
+static int32_t g_mock_cursor_x, g_mock_cursor_y;
+static uint32_t g_mock_cursor_visible;
+static int g_mock_evt_pending;
+
+static bool mock_accel_can_pageflip(void *ctx, uint32_t height)
+{
+    (void)ctx;
+    return height > 0;
+}
+
+static int mock_accel_flush_rects(void *ctx, uint32_t y_off,
+                                  const struct fb_rect *rects, uint32_t count)
+{
+    (void)ctx; (void)y_off;
+    g_mock_flush_calls++;
+    g_mock_flush_count = count;
+    return (rects && count > 0) ? 0 : -EINVAL;
+}
+
+static int mock_accel_present_page(void *ctx, uint16_t y_off,
+                                   const struct fb_rect *rects, uint32_t count)
+{
+    (void)ctx; (void)rects; (void)count;
+    g_mock_flip_calls++;
+    g_mock_flip_yoff = y_off;
+    return 0;
+}
+
+static int mock_accel_cursor_set_image(void *ctx, uint32_t w, uint32_t h,
+                                       uint32_t hot_x, uint32_t hot_y,
+                                       const uint32_t *argb8888)
+{
+    (void)ctx; (void)argb8888; (void)hot_x; (void)hot_y;
+    g_mock_cursor_img_calls++;
+    g_mock_cursor_w = w;
+    g_mock_cursor_h = h;
+    return 0;
+}
+
+static int mock_accel_cursor_move(void *ctx, int32_t x, int32_t y, bool visible)
+{
+    (void)ctx;
+    g_mock_cursor_move_calls++;
+    g_mock_cursor_x = x;
+    g_mock_cursor_y = y;
+    g_mock_cursor_visible = visible ? 1u : 0u;
+    return 0;
+}
+
+static int mock_accel_poll_evt(void *ctx, struct fb_display_event *out)
+{
+    (void)ctx;
+    memset(out, 0, sizeof(*out));
+    if (g_mock_evt_pending) {
+        out->changed = 1;
+        out->preferred_width = 1280;
+        out->preferred_height = 720;
+        out->event_seq = 1;
+        g_mock_evt_pending = 0;
+    }
+    return 0;
+}
+
+
+static uint32_t mock_accel_filter_modes(void *ctx, const fb_backend_caps_t *caps,
+                                        uint64_t mapped_size,
+                                        struct fb_info out[FB_MAX_MODES])
+{
+    (void)ctx; (void)caps; (void)mapped_size; (void)out;
+    return 0;
+}
+
+static enum fb_backend_result mock_accel_apply_mode(void *ctx,
+                                                    const struct fb_info *target,
+                                                    struct fb_mode_result *out)
+{
+    (void)ctx;
+    if (out && target) {
+        out->info = *target;
+        out->phys_addr = 0;
+        out->mapped_addr = NULL;
+        out->mapped_size = 0;
+    }
+    return FB_BACKEND_APPLIED;
+}
+
+static const struct fb_backend_ops g_mock_accel_ops = {
+    .filter_modes = mock_accel_filter_modes,
+    .apply_mode = mock_accel_apply_mode,
+    .name = "mock-virtio-gpu",
+    .can_pageflip = mock_accel_can_pageflip,
+    .flush_rects = mock_accel_flush_rects,
+    .present_page = mock_accel_present_page,
+    .cursor_set_image = mock_accel_cursor_set_image,
+    .cursor_move = mock_accel_cursor_move,
+    .poll_display_event = mock_accel_poll_evt,
+};
+
+static void test_disp1a_fb_ioctls(void)
+{
+    printf("\n--- test_disp1a_fb_ioctls ---\n");
+    setup_test_environment();
+    g_mock_flush_calls = 0;
+    g_mock_flush_count = 0;
+    g_mock_flip_calls = 0;
+    g_mock_flip_yoff = 9999;
+    g_mock_cursor_img_calls = 0;
+    g_mock_cursor_move_calls = 0;
+    g_mock_evt_pending = 0;
+
+    /* 1. Without accelerated backend: flags=0, flip/cursor -> -ENOTSUP, poll -> changed=0 */
+    struct fb_caps caps;
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOGET_CAPS, &caps));
+    CHECK_EQ(0u, caps.flags);
+    CHECK_EQ(1u, caps.page_count);
+
+    struct fb_flip_req flip = { .page_index = 1, .flags = 0, .rects = 0, .rect_count = 0, .reserved = 0 };
+    CHECK_EQ(-ENOTSUP, fb_ops.ioctl(NULL, FBIOFLIP, &flip));
+
+    struct fb_cursor_move_req cmove = { .x = 10, .y = 20, .visible = 1, .reserved = 0 };
+    CHECK_EQ(-ENOTSUP, fb_ops.ioctl(NULL, FBIOMOVE_CURSOR, &cmove));
+
+    struct fb_display_event ev;
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOPOLL_DISPLAY_EVT, &ev));
+    CHECK_EQ(0u, ev.changed);
+
+    /* 2. Register accelerated mock backend */
+    fb_backend_caps_t bcaps = {
+        .vram_bytes = 16u * 1024u * 1024u,
+        .max_width = 1920,
+        .max_height = 1080,
+        .max_bpp = 32,
+        .flags = FB_BACKEND_FLAG_BATCH_FLUSH | FB_BACKEND_FLAG_PAGEFLIP |
+                 FB_BACKEND_FLAG_HW_CURSOR | FB_BACKEND_FLAG_DISPLAY_EVENT,
+    };
+    static uint32_t mock_fb_buf[64];
+    CHECK_EQ(0, fb_install_backend_ops(&g_mock_accel_ops, NULL, &bcaps, mock_fb_buf, 16u * 1024u * 1024u));
+
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOGET_CAPS, &caps));
+    CHECK_EQ((uint32_t)(FB_CAP_BATCH_FLUSH | FB_CAP_PAGEFLIP |
+                        FB_CAP_HW_CURSOR | FB_CAP_DISPLAY_EVENT),
+             caps.flags);
+    CHECK_EQ(64u, caps.max_cursor_w);
+    CHECK_EQ(64u, caps.max_cursor_h);
+    CHECK_EQ(2u, caps.page_count);
+
+    /* 3. FBIOFLUSH_RECTS happy path + validation */
+    struct fb_rect rects[2] = { { 0, 0, 100, 50 }, { 10, 10, 20, 20 } };
+    struct fb_flush_rects_req freq = { .rects = (uint64_t)(uintptr_t)rects, .count = 2, .y_offset = 0 };
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOFLUSH_RECTS, &freq));
+    CHECK_EQ(1, g_mock_flush_calls);
+    CHECK_EQ(2u, g_mock_flush_count);
+
+    struct fb_flush_rects_req bad_freq = { .rects = (uint64_t)(uintptr_t)rects, .count = 0, .y_offset = 0 };
+    CHECK_EQ(-EINVAL, fb_ops.ioctl(NULL, FBIOFLUSH_RECTS, &bad_freq));
+    bad_freq.count = FB_FLUSH_RECTS_MAX + 1;
+    CHECK_EQ(-EINVAL, fb_ops.ioctl(NULL, FBIOFLUSH_RECTS, &bad_freq));
+    struct fb_rect oob_rect = { 790, 0, 20, 10 };
+    struct fb_flush_rects_req oob_freq = { .rects = (uint64_t)(uintptr_t)&oob_rect, .count = 1, .y_offset = 0 };
+    CHECK_EQ(-EINVAL, fb_ops.ioctl(NULL, FBIOFLUSH_RECTS, &oob_freq));
+
+    /* 4. FBIOFLIP happy path + bad page */
+    flip.page_index = 1;
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOFLIP, &flip));
+    CHECK_EQ(1, g_mock_flip_calls);
+    CHECK_EQ(600u, g_mock_flip_yoff);
+    flip.page_index = 2;
+    CHECK_EQ(-EINVAL, fb_ops.ioctl(NULL, FBIOFLIP, &flip));
+
+    /* 5. FBIOSET_CURSOR_IMAGE & FBIOMOVE_CURSOR */
+    uint32_t pixels[16 * 16];
+    memset(pixels, 0xFF, sizeof(pixels));
+    struct fb_cursor_image_req cimg = {
+        .width = 16, .height = 16, .hot_x = 1, .hot_y = 2,
+        .pixels = (uint64_t)(uintptr_t)pixels,
+        .flags = 0, .reserved = 0,
+    };
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOSET_CURSOR_IMAGE, &cimg));
+    CHECK_EQ(1, g_mock_cursor_img_calls);
+    CHECK_EQ(16u, g_mock_cursor_w);
+    CHECK_EQ(16u, g_mock_cursor_h);
+
+    /* Invalid hotspot >= width */
+    cimg.hot_x = 16;
+    CHECK_EQ(-EINVAL, fb_ops.ioctl(NULL, FBIOSET_CURSOR_IMAGE, &cimg));
+
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOMOVE_CURSOR, &cmove));
+    CHECK_EQ(1, g_mock_cursor_move_calls);
+    CHECK_EQ(10, g_mock_cursor_x);
+    CHECK_EQ(20, g_mock_cursor_y);
+    CHECK_EQ(1u, g_mock_cursor_visible);
+
+    /* 6. FBIOPOLL_DISPLAY_EVT */
+    g_mock_evt_pending = 1;
+    CHECK_EQ(0, fb_ops.ioctl(NULL, FBIOPOLL_DISPLAY_EVT, &ev));
+    CHECK_EQ(1u, ev.changed);
+    CHECK_EQ(1280u, ev.preferred_width);
+    CHECK_EQ(720u, ev.preferred_height);
+
+    /* 7. Compositor isolation blocks mutating /dev/fb ioctls */
+    int comp_cookie = 88;
+    gfx_view_desc_t full = { 0, 0, 800, 600 };
+    CHECK_EQ(0, fb_owner_acquire_ex(&comp_cookie, 1, GFX_ACQUIRE_FLAG_COMPOSITOR, &full));
+    CHECK_EQ(-EACCES, fb_ops.ioctl(NULL, FBIOFLUSH_RECTS, &freq));
+    flip.page_index = 0;
+    CHECK_EQ(-EACCES, fb_ops.ioctl(NULL, FBIOFLIP, &flip));
+    CHECK_EQ(-EACCES, fb_ops.ioctl(NULL, FBIOMOVE_CURSOR, &cmove));
+    fb_owner_detach(&comp_cookie);
+}
+
 /* ── Main Test Runner ── */
 static void fold_g_failed_teardown(void)
 {
@@ -762,5 +981,6 @@ HOST_CASE(fb_resolution_ioctl, test_set_failed_backend, NULL, test_set_failed_ba
 HOST_CASE(fb_resolution_ioctl, test_raw_sticky_behavior, NULL, test_raw_sticky_behavior, fold_g_failed_teardown);
 HOST_CASE(fb_resolution_ioctl, test_unprobed_bga, NULL, test_unprobed_bga, fold_g_failed_teardown);
 HOST_CASE(fb_resolution_ioctl, test_compositor_blocks_surrender_and_set_mode, NULL, test_compositor_blocks_surrender_and_set_mode, fold_g_failed_teardown);
+HOST_CASE(fb_resolution_ioctl, test_disp1a_fb_ioctls, NULL, test_disp1a_fb_ioctls, fold_g_failed_teardown);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

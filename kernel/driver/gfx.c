@@ -73,6 +73,57 @@ __attribute__((weak)) int fb_backend_flush_rect(uint32_t x, uint32_t y,
     (void)x; (void)y; (void)w; (void)h;
     return 0;
 }
+__attribute__((weak)) int fb_backend_get_caps(struct fb_caps *out)
+{
+    if (!out) return -EINVAL;
+    memset(out, 0, sizeof(*out));
+    out->max_flush_rects = FB_FLUSH_RECTS_MAX;
+    out->page_count = 1u;
+    return 0;
+}
+__attribute__((weak)) int fb_backend_flush_rects(uint32_t y_off,
+                                                 const struct fb_rect *rects,
+                                                 uint32_t count)
+{
+    (void)y_off;
+    if (!rects || count == 0u) return 0;
+    for (uint32_t i = 0u; i < count; ++i) {
+        int rc = fb_backend_flush_rect(rects[i].x, rects[i].y,
+                                       rects[i].w, rects[i].h);
+        if (rc < 0) return rc;
+    }
+    return 0;
+}
+__attribute__((weak)) int fb_backend_present_page(uint16_t y_off,
+                                                  const struct fb_rect *rects,
+                                                  uint32_t count)
+{
+    (void)rects; (void)count;
+    return fb_backend_set_y_offset(y_off);
+}
+__attribute__((weak)) int fb_backend_cursor_set_image(uint32_t width, uint32_t height,
+                                                      uint32_t hot_x, uint32_t hot_y,
+                                                      const uint32_t *argb_pixels)
+{
+    (void)width; (void)height; (void)hot_x; (void)hot_y; (void)argb_pixels;
+    return -ENOTSUP;
+}
+__attribute__((weak)) int fb_backend_cursor_move(int32_t x, int32_t y, bool visible)
+{
+    (void)x; (void)y; (void)visible;
+    return -ENOTSUP;
+}
+__attribute__((weak)) int fb_backend_poll_display_event(struct fb_display_event *out)
+{
+    if (!out) return -EINVAL;
+    memset(out, 0, sizeof(*out));
+    return 0;
+}
+__attribute__((weak)) int fb_owner_check(const void *cookie, uint64_t expected_mode)
+{
+    (void)cookie; (void)expected_mode;
+    return 0;
+}
 __attribute__((weak)) int fb_write_row_page_leased(const fb_lease_t *lease,
                                                    uint32_t x, uint32_t y,
                                                    uint32_t y_offset,
@@ -207,6 +258,17 @@ static void gfx_pageflip_reset(gfx_view_t *v)
     v->pf_prev_count = 0u;
 }
 
+static void gfx_hw_cursor_cleanup(gfx_view_t *v)
+{
+    if (!v || !v->hw_cursor_used) {
+        return;
+    }
+    if (fb_owner_check(v, 0ULL) == 0) {
+        (void)fb_backend_cursor_set_image(0u, 0u, 0u, 0u, NULL);
+    }
+    v->hw_cursor_used = false;
+}
+
 static bool gfx_rect_overlaps(const gfx_rect_t *a, const gfx_rect_t *b)
 {
     uint64_t ax2 = (uint64_t)a->x + (uint64_t)a->w;
@@ -261,6 +323,7 @@ static void gfx_release_file(file_t *f)
     if (!f || !f->dev_private) return;
     gfx_view_t *v = (gfx_view_t *)f->dev_private;
 
+    gfx_hw_cursor_cleanup(v);
     gfx_pageflip_reset(v);
 
     // Detach view unconditionally from display coordinator before
@@ -1145,37 +1208,74 @@ static int gfx_ioctl_present_rects(file_t *f, gfx_present_rects_req_t *ureq)
     }
     uaccess_fault_end(uf);
 
+    struct fb_rect *flush_list = NULL;
+    uint32_t flush_count = 0u;
+    uint16_t flip_y_off = 0u;
+    bool do_present_page = false;
+
     if (use_pageflip) {
         if (rc == 0) {
             __sync_synchronize();
-            if (fb_backend_set_y_offset((uint16_t)back_y_off) == 0) {
-                bool was_active = v->pf_active;
-                v->pf_active = true;
-                v->pf_front_page = back_page;
-                /* Frame 0 initialized page 1; Frame 1 initializes page 0;
-                 * Frame 2+ has both pages synchronized for partial deltas. */
-                v->pf_need_full_sync = !was_active;
-                v->pf_prev_count = kreq.count;
-                memcpy(v->pf_prev_rects, krects,
-                       (size_t)kreq.count * sizeof(gfx_rect_t));
-                completed = kreq.count;
-            } else {
-                v->pf_need_full_sync = true;
-                rc = -EIO;
+            flush_list = (struct fb_rect *)kmalloc((size_t)upload_count * sizeof(struct fb_rect));
+            if (flush_list) {
+                for (uint32_t i = 0u; i < upload_count; ++i) {
+                    flush_list[i].x = v_x + upload_rects[i].x;
+                    flush_list[i].y = v_y + upload_rects[i].y;
+                    flush_list[i].w = upload_rects[i].w;
+                    flush_list[i].h = upload_rects[i].h;
+                }
+                flush_count = upload_count;
             }
+            flip_y_off = (uint16_t)back_y_off;
+            do_present_page = true;
         } else {
             /* Back buffer may be partially written; keep front page intact
              * and force a clean full sync on the next valid frame. */
             v->pf_need_full_sync = true;
         }
+    } else if (completed > 0u) {
+        flush_list = (struct fb_rect *)kmalloc((size_t)completed * sizeof(struct fb_rect));
+        if (flush_list) {
+            for (uint32_t i = 0u; i < completed; ++i) {
+                flush_list[i].x = v_x + krects[i].x;
+                flush_list[i].y = v_y + krects[i].y;
+                flush_list[i].w = krects[i].w;
+                flush_list[i].h = krects[i].h;
+            }
+            flush_count = completed;
+        }
     }
 
     kfree(row_buf);
     if (upload_rects_owned) kfree(upload_rects);
-    kfree(krects);
     fb_writer_end(&lease);
-    if (bx != UINT32_MAX && by != UINT32_MAX)
-        fb_backend_flush_rect(v_x + bx, v_y + by, bx2 - bx, by2 - by);
+
+    if (do_present_page) {
+        if (fb_backend_present_page(flip_y_off, flush_list, flush_count) == 0) {
+            bool was_active = v->pf_active;
+            v->pf_active = true;
+            v->pf_front_page = back_page;
+            /* Frame 0 initialized page 1; Frame 1 initializes page 0;
+             * Frame 2+ has both pages synchronized for partial deltas. */
+            v->pf_need_full_sync = !was_active;
+            v->pf_prev_count = kreq.count;
+            memcpy(v->pf_prev_rects, krects,
+                   (size_t)kreq.count * sizeof(gfx_rect_t));
+            completed = kreq.count;
+        } else {
+            v->pf_need_full_sync = true;
+            rc = -EIO;
+        }
+    } else if (!use_pageflip) {
+        if (flush_list && flush_count > 0u) {
+            (void)fb_backend_flush_rects(0u, flush_list, flush_count);
+        } else if (bx != UINT32_MAX && by != UINT32_MAX) {
+            (void)fb_backend_flush_rect(v_x + bx, v_y + by, bx2 - bx, by2 - by);
+        }
+    }
+
+    if (flush_list) kfree(flush_list);
+    kfree(krects);
 
     /* Best-effort write-back — a fault here does not change rc. */
     kreq.completed_rects = completed;
@@ -1345,6 +1445,7 @@ static int gfx_ioctl_file(file_t *f, int cmd, void *arg)
             }
             spin_unlock_irqrestore(&g_gfx_table.lock, flags);
         }
+        gfx_hw_cursor_cleanup(v);
         gfx_pageflip_reset(v);
         return fb_owner_release(v);
     }
@@ -1607,6 +1708,113 @@ static int gfx_ioctl_file(file_t *f, int cmd, void *arg)
         if (rc == 0 && v->wm_ctl_state == GFX_WM_CTL_BOUND)
             v->wm_ctl_state = GFX_WM_CTL_REVOKED;
         return rc;
+    }
+    case GFX_GET_DISPLAY_CAPS: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_caps), true))
+            return -EFAULT;
+        struct fb_caps kcaps;
+        int rc = fb_backend_get_caps(&kcaps);
+        if (rc < 0) return rc;
+        if (copy_to_user_ft(arg, &kcaps, sizeof(kcaps)) < 0)
+            return -EFAULT;
+        return 0;
+    }
+    case GFX_CURSOR_SET_IMAGE: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_cursor_image_req), false))
+            return -EFAULT;
+        struct fb_cursor_image_req kreq;
+        if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
+            return -EFAULT;
+        if (kreq.flags != 0u || kreq.reserved != 0u)
+            return -EINVAL;
+        if ((kreq.width == 0u) != (kreq.height == 0u))
+            return -EINVAL;
+
+        gfx_view_t *v = (gfx_view_t *)f->dev_private;
+        if (!v) return -EINVAL;
+        uint64_t mode_seq;
+        {
+            uint64_t flags = spin_lock_irqsave(&g_gfx_table.lock);
+            if (!v->configured) {
+                spin_unlock_irqrestore(&g_gfx_table.lock, flags);
+                return -EINVAL;
+            }
+            mode_seq = v->mode_seq;
+            spin_unlock_irqrestore(&g_gfx_table.lock, flags);
+        }
+
+        int orc = fb_owner_check(v, mode_seq);
+        if (orc < 0) return orc;
+
+        if (kreq.width == 0u) {
+            if (kreq.hot_x != 0u || kreq.hot_y != 0u)
+                return -EINVAL;
+            int rc = fb_backend_cursor_set_image(0u, 0u, 0u, 0u, NULL);
+            if (rc == 0) v->hw_cursor_used = false;
+            return rc;
+        }
+        if (kreq.width > FB_CURSOR_MAX_SIZE || kreq.height > FB_CURSOR_MAX_SIZE ||
+            kreq.hot_x >= kreq.width || kreq.hot_y >= kreq.height)
+            return -EINVAL;
+        if (kreq.pixels == 0ULL)
+            return -EFAULT;
+
+        size_t px_bytes = (size_t)kreq.width * (size_t)kreq.height * 4u;
+        if (!syscall_check_user_range(kreq.pixels, px_bytes, false))
+            return -EFAULT;
+        uint32_t *kpixels = (uint32_t *)kmalloc(px_bytes);
+        if (!kpixels)
+            return -ENOMEM;
+        if (copy_from_user_ft(kpixels, (const void *)(uintptr_t)kreq.pixels, px_bytes) < 0) {
+            kfree(kpixels);
+            return -EFAULT;
+        }
+        int rc = fb_backend_cursor_set_image(kreq.width, kreq.height,
+                                             kreq.hot_x, kreq.hot_y, kpixels);
+        kfree(kpixels);
+        if (rc == 0) v->hw_cursor_used = true;
+        return rc;
+    }
+    case GFX_CURSOR_MOVE: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_cursor_move_req), false))
+            return -EFAULT;
+        struct fb_cursor_move_req kreq;
+        if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
+            return -EFAULT;
+        if (kreq.visible > 1u || kreq.reserved != 0u)
+            return -EINVAL;
+
+        gfx_view_t *v = (gfx_view_t *)f->dev_private;
+        if (!v) return -EINVAL;
+        uint64_t mode_seq;
+        {
+            uint64_t flags = spin_lock_irqsave(&g_gfx_table.lock);
+            if (!v->configured) {
+                spin_unlock_irqrestore(&g_gfx_table.lock, flags);
+                return -EINVAL;
+            }
+            mode_seq = v->mode_seq;
+            spin_unlock_irqrestore(&g_gfx_table.lock, flags);
+        }
+
+        int orc = fb_owner_check(v, mode_seq);
+        if (orc < 0) return orc;
+
+        return fb_backend_cursor_move(kreq.x, kreq.y, kreq.visible != 0u);
+    }
+    case GFX_POLL_DISPLAY_EVT: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_display_event), true))
+            return -EFAULT;
+        struct fb_display_event kevt;
+        int rc = fb_backend_poll_display_event(&kevt);
+        if (rc < 0) return rc;
+        if (copy_to_user_ft(arg, &kevt, sizeof(kevt)) < 0)
+            return -EFAULT;
+        return 0;
     }
     default:
         return -ENOTTY;

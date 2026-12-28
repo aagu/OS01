@@ -79,6 +79,15 @@ bool fb_has_backend(void);
 bool fb_backend_can_pageflip(uint32_t height);
 int  fb_backend_set_y_offset(uint16_t y_off);
 int  fb_backend_flush_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+int  fb_backend_get_caps(struct fb_caps *out);
+int  fb_backend_flush_rects(uint32_t y_off, const struct fb_rect *rects, uint32_t count);
+int  fb_backend_present_page(uint16_t y_off, const struct fb_rect *rects, uint32_t count);
+int  fb_backend_cursor_set_image(uint32_t width, uint32_t height,
+                                 uint32_t hot_x, uint32_t hot_y,
+                                 const uint32_t *argb_pixels);
+int  fb_backend_cursor_move(int32_t x, int32_t y, bool visible);
+int  fb_backend_poll_display_event(struct fb_display_event *out);
+int  fb_owner_check(const void *cookie, uint64_t expected_mode);
 void fb_sync_initial_stride(uint32_t stride);
 
 void fb_control_lock(void);

@@ -476,6 +476,15 @@ int fb_owner_get_state(const void *cookie, gfx_display_state_t *out)
     return 0;
 }
 
+
+int fb_owner_check(const void *cookie, uint64_t expected_mode)
+{
+    if (!cookie) return -EINVAL;
+    if (expected_mode != 0 && expected_mode != test_mode_generation) return -ESTALE;
+    if (g_test_owner != cookie) return -EACCES;
+    return 0;
+}
+
 /* The input lease is not part of this fixture: the bind ioctl refuses
  * the lease and the unbind is a no-op. */
 int fb_input_bind(const void *view, uint64_t expected_mode,
@@ -2635,6 +2644,59 @@ TEST_FUNC(test_compositor_acquire_ex_and_create_view_rejection) {
     file_put(comp);
 }
 
+
+TEST_FUNC(test_disp1a_gfx_caps_cursor_and_events) {
+    reset_test_state();
+    file_t *f = open_gfx0();
+    assert_not_null(f);
+
+    /* GFX_GET_DISPLAY_CAPS succeeds even before view creation */
+    struct fb_caps caps;
+    memset(&caps, 0xAA, sizeof(caps));
+    assert_eq(0, fd_ioctl(f, GFX_GET_DISPLAY_CAPS, &caps));
+    assert_eq(0u, caps.flags);
+    assert_eq(1u, caps.page_count);
+
+    /* GFX_POLL_DISPLAY_EVT succeeds with pending=0 */
+    struct fb_display_event ev;
+    memset(&ev, 0xAA, sizeof(ev));
+    assert_eq(0, fd_ioctl(f, GFX_POLL_DISPLAY_EVT, &ev));
+    assert_eq(0u, ev.changed);
+
+    /* Cursor ioctls require configured view & active owner */
+    struct fb_cursor_move_req cmove = { .x = 4, .y = 5, .visible = 1, .reserved = 0 };
+    assert_eq(-EINVAL, fd_ioctl(f, GFX_CURSOR_MOVE, &cmove));
+
+    gfx_view_desc_t v = { 0, 0, TEST_FB_WIDTH, TEST_FB_HEIGHT };
+    assert_eq(0, do_create_view(f, &v));
+    /* Not yet owner -> -EACCES */
+    assert_eq(-EACCES, fd_ioctl(f, GFX_CURSOR_MOVE, &cmove));
+
+    assert_eq(0, do_acquire(f));
+    /* Owner, but linear hosttest stub has no HW cursor -> -ENOTSUP */
+    assert_eq(-ENOTSUP, fd_ioctl(f, GFX_CURSOR_MOVE, &cmove));
+
+    /* Reserved != 0 -> -EINVAL */
+    cmove.reserved = 1;
+    assert_eq(-EINVAL, fd_ioctl(f, GFX_CURSOR_MOVE, &cmove));
+
+    /* Invalid cursor image dimensions -> -EINVAL */
+    uint32_t *pix = (uint32_t *)(g_user_sim.buf + 0xA000);
+    struct fb_cursor_image_req cimg = {
+        .pixels = (uint64_t)(uintptr_t)pix,
+        .width = 0, .height = 16, .hot_x = 0, .hot_y = 0,
+    };
+    assert_eq(-EINVAL, fd_ioctl(f, GFX_CURSOR_SET_IMAGE, &cimg));
+    cimg.width = 16;
+    cimg.hot_x = 16;
+    assert_eq(-EINVAL, fd_ioctl(f, GFX_CURSOR_SET_IMAGE, &cimg));
+    cimg.hot_x = 0;
+    /* Valid geometry, but backend lacks HW cursor -> -ENOTSUP */
+    assert_eq(-ENOTSUP, fd_ioctl(f, GFX_CURSOR_SET_IMAGE, &cimg));
+
+    file_put(f);
+}
+
 HOST_CASE(gfx_device, test_create_view_rejects_zero_size, NULL, test_create_view_rejects_zero_size, NULL);
 HOST_CASE(gfx_device, test_create_view_rejects_uint32_max_overflow, NULL, test_create_view_rejects_uint32_max_overflow, NULL);
 HOST_CASE(gfx_device, test_create_view_rejects_stride_overflow, NULL, test_create_view_rejects_stride_overflow, NULL);
@@ -2684,5 +2746,6 @@ HOST_CASE(gfx_device, test_rects_eacces_zero_writes, NULL, test_rects_eacces_zer
 HOST_CASE(gfx_device, test_rects_enomem_cleanup, NULL, test_rects_enomem_cleanup, NULL);
 HOST_CASE(gfx_device, test_rects_overlap_in_order, NULL, test_rects_overlap_in_order, NULL);
 HOST_CASE(gfx_device, test_compositor_acquire_ex_and_create_view_rejection, NULL, test_compositor_acquire_ex_and_create_view_rejection, NULL);
+HOST_CASE(gfx_device, test_disp1a_gfx_caps_cursor_and_events, NULL, test_disp1a_gfx_caps_cursor_and_events, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

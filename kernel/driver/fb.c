@@ -22,7 +22,8 @@
 #include <arch/clocksource.h>    // arch_clocksource_read_ns (terminal-cpu probe)
 #include <fs/vfs.h>             // vfs_node_t, vfs_node_put
 #include <fs/devfs.h>           // devfs_ops
-#include <memory/uaccess.h>     // syscall_check_user_range, copy_*_ft
+#include <memory/uaccess.h>
+#include <memory/slab.h>     // syscall_check_user_range, copy_*_ft
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -196,6 +197,20 @@ static int fb_mmap(struct vfs_node *node, struct vma *vma_,
     return 0;
 }
 
+
+static int fb_validate_rects(const struct fb_rect *rects, uint32_t count,
+                             uint32_t fb_w, uint32_t fb_h)
+{
+    for (uint32_t i = 0u; i < count; ++i) {
+        if (rects[i].w == 0u || rects[i].h == 0u ||
+            rects[i].x > fb_w || rects[i].w > fb_w - rects[i].x ||
+            rects[i].y > fb_h || rects[i].h > fb_h - rects[i].y) {
+            return -EINVAL;
+        }
+    }
+    return 0;
+}
+
 // ── fb_ioctl: device control ─────────────────────────────────
 static int fb_ioctl(struct vfs_node *node, int cmd, void *arg)
 {
@@ -267,6 +282,183 @@ static int fb_ioctl(struct vfs_node *node, int cmd, void *arg)
         if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
             return -EFAULT;
         return fb_set_mode(&kreq);
+    }
+
+    case FBIOGET_CAPS: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_caps), true))
+            return -EFAULT;
+        struct fb_caps kcaps;
+        int rc = fb_backend_get_caps(&kcaps);
+        if (rc < 0) return rc;
+        if (copy_to_user_ft(arg, &kcaps, sizeof(kcaps)) < 0)
+            return -EFAULT;
+        return 0;
+    }
+
+    case FBIOFLUSH_RECTS: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_flush_rects_req), false))
+            return -EFAULT;
+        struct fb_flush_rects_req kreq;
+        if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
+            return -EFAULT;
+        if (kreq.count == 0u || kreq.count > FB_FLUSH_RECTS_MAX)
+            return -EINVAL;
+        if (kreq.rects == 0ULL)
+            return -EFAULT;
+
+        fb_snapshot_t snap;
+        int rc = fb_snapshot_read(&snap);
+        if (rc < 0) return rc;
+        if (snap.compositor_active)
+            return -EACCES;
+
+        uint32_t fb_w = snap.state.info.width;
+        uint32_t fb_h = snap.state.info.height;
+        if (kreq.y_offset != 0u && kreq.y_offset != fb_h)
+            return -EINVAL;
+
+        size_t rects_bytes = (size_t)kreq.count * sizeof(struct fb_rect);
+        if (!syscall_check_user_range(kreq.rects, rects_bytes, false))
+            return -EFAULT;
+        struct fb_rect *krects = (struct fb_rect *)kmalloc(rects_bytes);
+        if (!krects)
+            return -ENOMEM;
+        if (copy_from_user_ft(krects, (const void *)(uintptr_t)kreq.rects, rects_bytes) < 0) {
+            kfree(krects);
+            return -EFAULT;
+        }
+        rc = fb_validate_rects(krects, kreq.count, fb_w, fb_h);
+        if (rc == 0) {
+            rc = fb_backend_flush_rects(kreq.y_offset, krects, kreq.count);
+        }
+        kfree(krects);
+        return rc;
+    }
+
+    case FBIOFLIP: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_flip_req), false))
+            return -EFAULT;
+        struct fb_flip_req kreq;
+        if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
+            return -EFAULT;
+        if (kreq.page_index > 1u || kreq.flags != 0u || kreq.reserved != 0u ||
+            kreq.rect_count > FB_FLUSH_RECTS_MAX)
+            return -EINVAL;
+        if (kreq.rect_count > 0u && kreq.rects == 0ULL)
+            return -EFAULT;
+
+        fb_snapshot_t snap;
+        int rc = fb_snapshot_read(&snap);
+        if (rc < 0) return rc;
+        if (snap.compositor_active)
+            return -EACCES;
+
+        uint32_t fb_w = snap.state.info.width;
+        uint32_t fb_h = snap.state.info.height;
+        if (fb_h == 0u || fb_h > 0x7FFFu || !fb_backend_can_pageflip(fb_h))
+            return -ENOTSUP;
+
+        struct fb_rect *krects = NULL;
+        if (kreq.rect_count > 0u) {
+            size_t rects_bytes = (size_t)kreq.rect_count * sizeof(struct fb_rect);
+            if (!syscall_check_user_range(kreq.rects, rects_bytes, false))
+                return -EFAULT;
+            krects = (struct fb_rect *)kmalloc(rects_bytes);
+            if (!krects)
+                return -ENOMEM;
+            if (copy_from_user_ft(krects, (const void *)(uintptr_t)kreq.rects, rects_bytes) < 0) {
+                kfree(krects);
+                return -EFAULT;
+            }
+            rc = fb_validate_rects(krects, kreq.rect_count, fb_w, fb_h);
+            if (rc < 0) {
+                kfree(krects);
+                return rc;
+            }
+        }
+        uint16_t y_off = (uint16_t)(kreq.page_index * fb_h);
+        rc = fb_backend_present_page(y_off, krects, kreq.rect_count);
+        if (krects) kfree(krects);
+        return rc;
+    }
+
+    case FBIOSET_CURSOR_IMAGE: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_cursor_image_req), false))
+            return -EFAULT;
+        struct fb_cursor_image_req kreq;
+        if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
+            return -EFAULT;
+        if (kreq.flags != 0u || kreq.reserved != 0u)
+            return -EINVAL;
+        if ((kreq.width == 0u) != (kreq.height == 0u))
+            return -EINVAL;
+
+        fb_snapshot_t snap;
+        int rc = fb_snapshot_read(&snap);
+        if (rc < 0) return rc;
+        if (snap.compositor_active)
+            return -EACCES;
+
+        if (kreq.width == 0u) {
+            if (kreq.hot_x != 0u || kreq.hot_y != 0u)
+                return -EINVAL;
+            return fb_backend_cursor_set_image(0u, 0u, 0u, 0u, NULL);
+        }
+        if (kreq.width > FB_CURSOR_MAX_SIZE || kreq.height > FB_CURSOR_MAX_SIZE ||
+            kreq.hot_x >= kreq.width || kreq.hot_y >= kreq.height)
+            return -EINVAL;
+        if (kreq.pixels == 0ULL)
+            return -EFAULT;
+
+        size_t px_bytes = (size_t)kreq.width * (size_t)kreq.height * 4u;
+        if (!syscall_check_user_range(kreq.pixels, px_bytes, false))
+            return -EFAULT;
+        uint32_t *kpixels = (uint32_t *)kmalloc(px_bytes);
+        if (!kpixels)
+            return -ENOMEM;
+        if (copy_from_user_ft(kpixels, (const void *)(uintptr_t)kreq.pixels, px_bytes) < 0) {
+            kfree(kpixels);
+            return -EFAULT;
+        }
+        rc = fb_backend_cursor_set_image(kreq.width, kreq.height,
+                                         kreq.hot_x, kreq.hot_y, kpixels);
+        kfree(kpixels);
+        return rc;
+    }
+
+    case FBIOMOVE_CURSOR: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_cursor_move_req), false))
+            return -EFAULT;
+        struct fb_cursor_move_req kreq;
+        if (copy_from_user_ft(&kreq, arg, sizeof(kreq)) < 0)
+            return -EFAULT;
+        if (kreq.visible > 1u || kreq.reserved != 0u)
+            return -EINVAL;
+
+        fb_snapshot_t snap;
+        int rc = fb_snapshot_read(&snap);
+        if (rc < 0) return rc;
+        if (snap.compositor_active)
+            return -EACCES;
+
+        return fb_backend_cursor_move(kreq.x, kreq.y, kreq.visible != 0u);
+    }
+
+    case FBIOPOLL_DISPLAY_EVT: {
+        if (!arg) return -EFAULT;
+        if (!syscall_check_user_range((uint64_t)arg, sizeof(struct fb_display_event), true))
+            return -EFAULT;
+        struct fb_display_event kevt;
+        int rc = fb_backend_poll_display_event(&kevt);
+        if (rc < 0) return rc;
+        if (copy_to_user_ft(arg, &kevt, sizeof(kevt)) < 0)
+            return -EFAULT;
+        return 0;
     }
 
     default:

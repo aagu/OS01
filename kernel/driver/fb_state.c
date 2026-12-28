@@ -272,6 +272,247 @@ int fb_backend_flush_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h)
     return flush_fn(ctx, x, y, w, h);
 }
 
+int fb_backend_get_caps(struct fb_caps *out)
+{
+    if (!out) {
+        return -EINVAL;
+    }
+    memset(out, 0, sizeof(*out));
+    out->max_flush_rects = FB_FLUSH_RECTS_MAX;
+    out->page_count = 1u;
+
+    const struct fb_backend_ops *ops = NULL;
+    void *ctx = NULL;
+    uint32_t backend_flags = 0u;
+    uint32_t fb_h = 0u;
+    bool initialized = false;
+    bool failed = false;
+
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    initialized = g_initialized;
+    failed = g_backend_failed;
+    if (initialized && !failed && g_backend_ready && g_backend_ops) {
+        ops = g_backend_ops;
+        ctx = g_backend_ctx;
+        backend_flags = g_backend_caps.flags;
+        fb_h = g_fb_state.info.height;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (!initialized) {
+        return -EAGAIN;
+    }
+    if (failed) {
+        return -EIO;
+    }
+    if (!ops) {
+        return 0;
+    }
+
+    if (ops->flush_rects || (backend_flags & FB_BACKEND_FLAG_BATCH_FLUSH)) {
+        out->flags |= FB_CAP_BATCH_FLUSH;
+    }
+    if (ops->can_pageflip && fb_h > 0u && ops->can_pageflip(ctx, fb_h)) {
+        out->flags |= FB_CAP_PAGEFLIP;
+        out->page_count = 2u;
+    }
+    if (ops->cursor_set_image && ops->cursor_move &&
+        (backend_flags & FB_BACKEND_FLAG_HW_CURSOR)) {
+        out->flags |= FB_CAP_HW_CURSOR;
+        out->max_cursor_w = FB_CURSOR_MAX_SIZE;
+        out->max_cursor_h = FB_CURSOR_MAX_SIZE;
+    }
+    if (ops->poll_display_event &&
+        (backend_flags & FB_BACKEND_FLAG_DISPLAY_EVENT)) {
+        out->flags |= FB_CAP_DISPLAY_EVENT;
+    }
+    return 0;
+}
+
+int fb_backend_flush_rects(uint32_t y_off, const struct fb_rect *rects,
+                           uint32_t count)
+{
+    if (!rects || count == 0u) {
+        return 0;
+    }
+
+    int (*flush_rects_fn)(void *, uint32_t, const struct fb_rect *, uint32_t) = NULL;
+    int (*flush_rect_fn)(void *, uint32_t, uint32_t, uint32_t, uint32_t) = NULL;
+    void *ctx = NULL;
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+
+    if (g_backend_ready && !g_backend_failed && g_backend_ops) {
+        flush_rects_fn = g_backend_ops->flush_rects;
+        flush_rect_fn  = g_backend_ops->flush_rect;
+        ctx            = g_backend_ctx;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (flush_rects_fn) {
+        return flush_rects_fn(ctx, y_off, rects, count);
+    }
+    if (flush_rect_fn) {
+        for (uint32_t i = 0u; i < count; ++i) {
+            int rc = flush_rect_fn(ctx, rects[i].x, rects[i].y,
+                                   rects[i].w, rects[i].h);
+            if (rc < 0) {
+                return rc;
+            }
+        }
+    }
+    return 0;
+}
+
+int fb_backend_present_page(uint16_t y_off, const struct fb_rect *rects,
+                            uint32_t count)
+{
+    int (*present_fn)(void *, uint16_t, const struct fb_rect *, uint32_t) = NULL;
+    int (*set_y_fn)(void *, uint16_t) = NULL;
+    void *ctx = NULL;
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+
+    if (g_backend_ready && !g_backend_failed && g_backend_ops) {
+        present_fn = g_backend_ops->present_page;
+        set_y_fn   = g_backend_ops->set_scanout_y_offset;
+        ctx        = g_backend_ctx;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (present_fn) {
+        return present_fn(ctx, y_off, rects, count);
+    }
+    if (set_y_fn) {
+        return set_y_fn(ctx, y_off);
+    }
+    return -ENODEV;
+}
+
+int fb_backend_cursor_set_image(uint32_t width, uint32_t height,
+                                uint32_t hot_x, uint32_t hot_y,
+                                const uint32_t *argb_pixels)
+{
+    int (*fn)(void *, uint32_t, uint32_t, uint32_t, uint32_t,
+              const uint32_t *) = NULL;
+    void *ctx = NULL;
+    bool initialized = false;
+    bool failed = false;
+
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    initialized = g_initialized;
+    failed = g_backend_failed;
+    if (initialized && !failed && g_backend_ready && g_backend_ops &&
+        (g_backend_caps.flags & FB_BACKEND_FLAG_HW_CURSOR)) {
+        fn = g_backend_ops->cursor_set_image;
+        ctx = g_backend_ctx;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (!initialized) {
+        return -EAGAIN;
+    }
+    if (failed) {
+        return -EIO;
+    }
+    if (!fn) {
+        return -ENOTSUP;
+    }
+    return fn(ctx, width, height, hot_x, hot_y, argb_pixels);
+}
+
+int fb_backend_cursor_move(int32_t x, int32_t y, bool visible)
+{
+    int (*fn)(void *, int32_t, int32_t, bool) = NULL;
+    void *ctx = NULL;
+    bool initialized = false;
+    bool failed = false;
+
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    initialized = g_initialized;
+    failed = g_backend_failed;
+    if (initialized && !failed && g_backend_ready && g_backend_ops &&
+        (g_backend_caps.flags & FB_BACKEND_FLAG_HW_CURSOR)) {
+        fn = g_backend_ops->cursor_move;
+        ctx = g_backend_ctx;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (!initialized) {
+        return -EAGAIN;
+    }
+    if (failed) {
+        return -EIO;
+    }
+    if (!fn) {
+        return -ENOTSUP;
+    }
+    return fn(ctx, x, y, visible);
+}
+
+int fb_backend_poll_display_event(struct fb_display_event *out)
+{
+    if (!out) {
+        return -EINVAL;
+    }
+    memset(out, 0, sizeof(*out));
+
+    int (*fn)(void *, struct fb_display_event *) = NULL;
+    void *ctx = NULL;
+    bool initialized = false;
+    bool failed = false;
+    uint32_t cur_w = 0u, cur_h = 0u;
+
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    initialized = g_initialized;
+    failed = g_backend_failed;
+    cur_w = g_fb_state.info.width;
+    cur_h = g_fb_state.info.height;
+    if (initialized && !failed && g_backend_ready && g_backend_ops &&
+        (g_backend_caps.flags & FB_BACKEND_FLAG_DISPLAY_EVENT)) {
+        fn = g_backend_ops->poll_display_event;
+        ctx = g_backend_ctx;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+
+    if (!initialized) {
+        return -EAGAIN;
+    }
+    if (failed) {
+        return -EIO;
+    }
+    if (!fn) {
+        out->preferred_width = cur_w;
+        out->preferred_height = cur_h;
+        return 0;
+    }
+    return fn(ctx, out);
+}
+
+int fb_owner_check(const void *cookie, uint64_t expected_mode)
+{
+    if (!cookie) {
+        return -EINVAL;
+    }
+    uint64_t flags = spin_lock_irqsave(&display_state_lock);
+    if (!g_initialized) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -EAGAIN;
+    }
+    if (g_backend_failed) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -EIO;
+    }
+    if (g_owner != cookie) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -EACCES;
+    }
+    if (expected_mode != 0ULL && expected_mode != g_fb_state.generation) {
+        spin_unlock_irqrestore(&display_state_lock, flags);
+        return -ESTALE;
+    }
+    spin_unlock_irqrestore(&display_state_lock, flags);
+    return 0;
+}
+
 void fb_sync_initial_stride(uint32_t stride)
 {
     uint64_t flags = spin_lock_irqsave(&display_state_lock);
