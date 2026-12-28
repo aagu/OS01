@@ -90,10 +90,47 @@ static bool init_ttf_font_for_px(uint16_t px, term_font_t *out)
     if (asc <= 0)
         asc = (int32_t)((cell_h * 4u) / 5u);
 
+    /* Merge ink bounds across printable ASCII (0x20..0x7e) so glyphs such as
+     * '#', '%', '&', '_' are not clipped against the nominal monospace cell. */
+    int64_t min_x = 0;
+    int64_t max_x = (int64_t)cell_w;
+    int64_t min_y = -(int64_t)asc;
+    int64_t max_y = (int64_t)cell_h - (int64_t)asc;
+    for (uint32_t cp = 0x20u; cp <= 0x7eu; cp++) {
+        gfx_glyph_view_t gv;
+        if (!gfx_font_get_glyph(mono, px, cp, &gv)) {
+            if (gfx_font_has_codepoint(mono, cp))
+                return false;
+            continue;
+        }
+        if (gv.is_tofu || !gv.bitmap || gv.width == 0u || gv.height == 0u)
+            continue;
+        int64_t gx0 = (int64_t)gv.bearing_x;
+        int64_t gx1 = gx0 + (int64_t)gv.width;
+        int64_t gy0 = -(int64_t)gv.bearing_y;
+        int64_t gy1 = gy0 + (int64_t)gv.height;
+        if (gx0 < min_x) min_x = gx0;
+        if (gx1 > max_x) max_x = gx1;
+        if (gy0 < min_y) min_y = gy0;
+        if (gy1 > max_y) max_y = gy1;
+    }
+
+    int64_t span_w = max_x - min_x;
+    int64_t span_h = max_y - min_y;
+    int64_t x_orig = (min_x < 0) ? -min_x : 0;
+    int64_t new_asc = (min_y < 0) ? -min_y : 0;
+    if (span_w <= 0 || span_w > 65535 ||
+        span_h <= 0 || span_h > 65535 ||
+        x_orig < INT32_MIN || x_orig > INT32_MAX ||
+        new_asc < INT32_MIN || new_asc > INT32_MAX) {
+        return false;
+    }
+
     memset(out, 0, sizeof(*out));
-    out->width = cell_w;
-    out->height = cell_h;
-    out->ascender = asc;
+    out->width = (uint32_t)span_w;
+    out->height = (uint32_t)span_h;
+    out->ascender = (int32_t)new_asc;
+    out->x_origin = (int32_t)x_orig;
     out->pixel_height = px;
     out->is_ttf = true;
     out->mono = mono;

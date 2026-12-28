@@ -88,6 +88,24 @@
       "publish": true,
       "version": "1.11.1"
     },
+    "freetype": {
+      "outputs": {
+        "freetype-dev": {
+          "build_edges": [
+            "libc-dev"
+          ],
+          "domain": "target",
+          "runtime_edges": []
+        },
+        "freetype-host": {
+          "build_edges": [],
+          "domain": "host",
+          "runtime_edges": []
+        }
+      },
+      "publish": false,
+      "version": "2.15.0"
+    },
     "lz4": {
       "outputs": {
         "lz4-dev": {

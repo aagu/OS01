@@ -23,6 +23,7 @@ typedef struct {
     uint32_t         width;        /* Cell advance width in px */
     uint32_t         height;       /* Cell line height in px */
     int32_t          ascender;     /* Baseline offset from cell top in px */
+    int32_t          x_origin;     /* Horizontal draw origin inside cell (0 for PSF2) */
     uint16_t         pixel_height; /* TTF rasterization pixel height (0 for PSF2) */
     bool             is_ttf;
     gfx_font_face_t *mono;         /* Primary monospace TTF face (owned by gfx_font_default) */

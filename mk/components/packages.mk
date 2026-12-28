@@ -106,6 +106,9 @@ ifeq ($(filter userland,$(PROFILE_CAPABILITIES)),userland)
 # non-ABI-breaking libc/header edits in the working tree.
 PKG_STAMP_SDK_DEP := $(if $(strip $(PACKAGES_DIR)),$(SDK_JSON),)
 
+.PHONY: pkg-freetype
+pkg-freetype: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/freetype.stamp)
+
 $(PKG_STAMP_DIR)/%.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS01_ROOT)/tools/pkg/plan.py $(OS01_ROOT)/tools/pkg/cache.py $(PKG_STAMP_SDK_DEP)
 	@mkdir -p "$(PKG_STAMP_DIR)"
 	@python3 "$(OS01_ROOT)/tools/pkg/materialize.py" \
@@ -119,6 +122,9 @@ $(PKG_STAMP_DIR)/%.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS
 	  $(if $(strip $(PKG_SOURCE_DIR)),--source-dir "$(PKG_SOURCE_DIR)",) \
 	  $(if $(filter 1,$(OFFLINE)),--offline,)
 	@touch $@
+
+# Re-run materialization if a local candidate manifest changes.
+$(PKG_STAMP_DIR)/freetype.stamp: $(wildcard $(BUILD_DIR)/p-candidates/freetype/candidate.json)
 endif
 
 .PHONY: pkg-lock-sync

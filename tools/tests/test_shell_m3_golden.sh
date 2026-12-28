@@ -37,10 +37,19 @@ SHELL_FLAGS=(
     -I"${ROOT}/libgfx"
 )
 
+PROFILE="${PROFILE:-x86_64-clang}"
+FT_STAGE="${ROOT}/build/${PROFILE}/pkg/packages/freetype/freetype-host"
+FT_INC="${FT_STAGE}/usr/include/freetype2"
+FT_LIB="${FT_STAGE}/usr/lib/libfreetype.a"
+if [ ! -f "$FT_LIB" ]; then
+    make --no-print-directory -C "$ROOT" PROFILE="$PROFILE" pkg-freetype
+fi
+
 # 1. Compile libgfx production objects
-for src in gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_ttf_stb.c gfx_cjk_font.c; do
+for src in gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_cjk_font.c; do
     "$HOST_CC" "${GFX_FLAGS[@]}" -c "${ROOT}/libgfx/${src}" -o "${TMP_DIR}/${src%.c}.o"
 done
+"$HOST_CC" "${GFX_FLAGS[@]}" -I"${FT_INC}" -c "${ROOT}/libgfx/gfx_ttf_ft.c" -o "${TMP_DIR}/gfx_ttf_ft.o"
 
 # 2. Compile libgui M3 widgets (4 units)
 for src in gui_m3_buttons.c gui_m3_nav.c gui_m3_inputs.c gui_m3_overlays.c; do
@@ -53,7 +62,7 @@ for src in shell_apps.c shell_layout.c shell_state.c shell_render.c; do
 done
 "$HOST_CC" "${SHELL_FLAGS[@]}" -c "${ROOT}/tools/tests/shell_m3_golden_runner.c" -o "${TMP_DIR}/runner.o"
 
-"$HOST_CC" "${TMP_DIR}"/*.o -lm -o "$BIN"
+"$HOST_CC" "${TMP_DIR}"/*.o "$FT_LIB" -lm -o "$BIN"
 
 SCENES=(
     "desktop_1280x720_sage_light_launcher:desktop_launcher:2764810"

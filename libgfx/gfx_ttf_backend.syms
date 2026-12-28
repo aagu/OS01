@@ -1,0 +1,6 @@
+gfx_ttf_backend_create
+gfx_ttf_backend_destroy
+gfx_ttf_backend_num_glyphs
+gfx_ttf_backend_find_glyph
+gfx_ttf_backend_vmetrics
+gfx_ttf_backend_rasterize

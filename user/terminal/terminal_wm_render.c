@@ -381,7 +381,7 @@ static void draw_ttf_glyph_shadow(term_wm_render_t *r, uint32_t dst_x, uint32_t 
         return;
     }
 
-    int32_t gx = (int32_t)dst_x + (int32_t)gv.bearing_x;
+    int32_t gx = (int32_t)dst_x + font->x_origin + (int32_t)gv.bearing_x;
     int32_t gy = (int32_t)dst_y + font->ascender - (int32_t)gv.bearing_y;
     int32_t clip_x0 = (int32_t)dst_x;
     int32_t clip_y0 = (int32_t)dst_y;

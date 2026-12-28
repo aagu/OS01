@@ -68,8 +68,14 @@ WM_GFX_M3_OBJS := \
     $(WM_HOST_DIR)/gfx_m3_bridge.o \
     $(WM_HOST_DIR)/gfx_icon.o \
     $(WM_HOST_DIR)/gfx_font.o \
-    $(WM_HOST_DIR)/gfx_ttf_stb.o \
-    $(WM_HOST_DIR)/gfx_cjk_font.o
+    $(WM_HOST_DIR)/gfx_ttf_ft.o \
+    $(WM_HOST_DIR)/gfx_cjk_font.o \
+    $(HOST_FREETYPE_LIB)
+
+$(WM_HOST_DIR)/gfx_ttf_ft.o: $(TESTS_DIR)/libgfx/gfx_ttf_ft.c $(TESTS_DIR)/libgfx/gfx_ttf_backend.h $(TESTS_DIR)/libgfx/gfx_font.h $(HOST_FREETYPE_STAMP)
+	@mkdir -p $(WM_HOST_DIR)
+	@test -d "$(HOST_FREETYPE_INC)" || { echo "ERROR: missing FreeType host headers at $(HOST_FREETYPE_INC)" >&2; exit 1; }
+	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -I$(HOST_FREETYPE_INC) -MMD -MP -c $< -o $@
 
 $(WM_HOST_DIR)/gfx_%.o: $(TESTS_DIR)/libgfx/gfx_%.c
 	@mkdir -p $(WM_HOST_DIR)

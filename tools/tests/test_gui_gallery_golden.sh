@@ -23,10 +23,17 @@ if [ "${1:-}" = "--update" ]; then
 fi
 
 HOST_CC="${HOST_CC:-clang}"
+PROFILE="${PROFILE:-x86_64-clang}"
+FT_STAGE="${ROOT}/build/${PROFILE}/pkg/packages/freetype/freetype-host"
+FT_INC="${FT_STAGE}/usr/include/freetype2"
+FT_LIB="${FT_STAGE}/usr/lib/libfreetype.a"
+if [ ! -f "$FT_LIB" ]; then
+    make --no-print-directory -C "$ROOT" PROFILE="$PROFILE" pkg-freetype
+fi
 BIN="${TMP_DIR}/gui_gallery_host"
 
 "$HOST_CC" -O2 -Wall -Wextra -Werror -DOS01_HOST_GALLERY "-DOS01_HOST_FONT_DIR=\"${ROOT}/assets/fonts\"" \
-    -I"${ROOT}/libgui/include" -I"${ROOT}/libgfx" \
+    -I"${ROOT}/libgui/include" -I"${ROOT}/libgfx" -I"${FT_INC}" \
     "${ROOT}/user/gui_gallery/main.c" \
     "${ROOT}/libgui/src/gui_m3_buttons.c" \
     "${ROOT}/libgui/src/gui_m3_nav.c" \
@@ -37,9 +44,9 @@ BIN="${TMP_DIR}/gui_gallery_host"
     "${ROOT}/libgfx/gfx_m3_shadow.c" \
     "${ROOT}/libgfx/gfx_icon.c" \
     "${ROOT}/libgfx/gfx_font.c" \
-    "${ROOT}/libgfx/gfx_ttf_stb.c" \
+    "${ROOT}/libgfx/gfx_ttf_ft.c" \
     "${ROOT}/libgfx/gfx_cjk_font.c" \
-    -lm -o "$BIN"
+    "$FT_LIB" -lm -o "$BIN"
 
 SCENES=(
     "sage_light_100:--seed sage --light --scale 100"
@@ -57,6 +64,10 @@ for entry in "${SCENES[@]}"; do
     out_ppm="${TMP_DIR}/${name}.ppm"
     # shellcheck disable=SC2086
     "$BIN" $flags --width 1280 --height 800 --dump-ppm "$out_ppm"
+    if [ -n "${GOLDEN_PPM_DIR:-}" ]; then
+        mkdir -p "${GOLDEN_PPM_DIR}/gui6a"
+        cp "$out_ppm" "${GOLDEN_PPM_DIR}/gui6a/${name}.ppm"
+    fi
     # Verify non-empty P6 1280x800 header (1280*800*3 = 3072000 bytes + header)
     size="$(wc -c < "$out_ppm")"
     if [ "$size" -lt 3072010 ]; then
