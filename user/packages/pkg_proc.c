@@ -207,7 +207,11 @@ static bool drain_fd(pkg_proc_t *p, int *fd_ptr, bool *eof_ptr, bool is_stderr) 
             break;
         } else {
             if (errno == EINTR) continue;
+#ifdef EWOULDBLOCK
             if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+#else
+            if (errno == EAGAIN) break;
+#endif
             /* Hard read error: treat as EOF */
             flush_partial_line(p, is_stderr);
             close(*fd_ptr);
