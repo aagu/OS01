@@ -9012,7 +9012,8 @@
       "subcases": [
         "open_metrics_and_refcount",
         "lru_eviction_and_rendering",
-        "corrupt_and_missing_fallback"
+        "corrupt_and_missing_fallback",
+        "hinting_and_cross_size_cache"
       ],
       "source": "hosttests/cases/test_gfx_font_ttf.c",
       "subject": "gfx-font-ttf",

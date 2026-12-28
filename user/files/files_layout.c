@@ -91,7 +91,7 @@ void files_layout_compute(const files_model_t *m, int32_t win_w_px, int32_t win_
     int32_t main_w = win_w_px;
     bool show_sidebar = (out->ff == FILES_FF_WIDE) || (m && m->places_drawer_open);
     if (show_sidebar) {
-        int32_t sb_w = files_dp(168, scale_pct);
+        int32_t sb_w = files_dp(188, scale_pct);
         if (sb_w > win_w_px - files_dp(80, scale_pct)) {
             sb_w = win_w_px - files_dp(40, scale_pct);
         }
@@ -134,7 +134,7 @@ void files_layout_compute(const files_model_t *m, int32_t win_w_px, int32_t win_
     bool preview_open = m && m->preview_open;
     if (preview_open) {
         if (out->ff == FILES_FF_WIDE && main_w >= files_dp(420, scale_pct)) {
-            int32_t pw = files_dp(220, scale_pct);
+            int32_t pw = files_dp(252, scale_pct);
             out->preview_panel = (files_rect_t){ main_x + main_w - pw, body_y, pw, body_h };
             main_w -= pw;
         } else {

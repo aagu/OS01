@@ -935,5 +935,13 @@ USER_DEBT_FIXTURE_SOURCES := \
 print-debt-user-sources:
 	@for s in $(sort $(USER_FLAT_SOURCES) $(foreach app,$(USER_DIRECTORY_PROGRAMS),$(USER_APP_$(app)_SOURCES)) $(USER_DEBT_FIXTURE_SOURCES)); do printf 'source\t%s\n' "$$s"; done
 
+ifneq ($(filter test_gfx,$(USER_PROGRAMS)),)
+all: $(BUILD_DIR)/font_static_probe.elf
+$(BUILD_DIR)/font_static_probe.elf: $(USER_APP_test_gfx_OBJECTS) $(COMMON_LINK_DEPS) \
+        $(call user_lib_dep,-lgfx -lm) $(TARGET_LIBC)
+	$(TARGET_LD) $(USER_RAW_LDFLAGS) -o $@ $(CRT0_OBJ) $(USER_APP_test_gfx_OBJECTS) -lgfx -lm -lc
+	$(OBJ_CPY) --strip-debug $@
+endif
+
 clean:
 	rm -rf $(BUILD_DIR)

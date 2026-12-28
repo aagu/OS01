@@ -41,11 +41,12 @@ test-pmm-boot-reservation:
 	python3 qemutests/pmm_boot_reservation_test.py
 
 .PHONY: test-user-pie
-test-user-pie: $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf
+test-user-pie: $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf $(USER_BUILD_DIR)/font_static_probe.elf
 	python3 tools/tests/audit_user_pie.py --selftest
 	python3 tools/tests/audit_user_pie.py --allow-dynamic \
 	  --machine $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64,x86_64) \
-	  $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf
+	  $(USER_ARTIFACTS) $(USER_RUNTIME_PROBE) $(USER_ARTIFACT_DIR)/busybox.elf \
+	  $(USER_BUILD_DIR)/font_static_probe.elf
 
 .PHONY: print-host-test-inventory check-registry-unique
 print-host-test-inventory:
