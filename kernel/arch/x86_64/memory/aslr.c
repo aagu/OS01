@@ -15,6 +15,18 @@ _Static_assert(X86_USER_PIE_MAX_END <= X86_USER_HEAP_LIMIT,
 _Static_assert(X86_USER_STACK_RND_BASE >= X86_USER_STACK_BASE &&
                X86_USER_STACK_RND_END + 0x10000ULL <= X86_USER_MMAP_RND_BASE,
                "x86_64 ASLR stack window invalid");
+_Static_assert((X86_USER_INTERP_BIAS_BASE & 0xFFFULL) == 0 &&
+               X86_USER_INTERP_BIAS_END > X86_USER_INTERP_BIAS_BASE,
+               "x86_64 interpreter bias window invalid");
+_Static_assert(X86_USER_STACK_RND_END +
+                   (uint64_t)X86_USER_STACK_SIZE <=
+               X86_USER_INTERP_BIAS_BASE,
+               "x86_64 interpreter window must clear the stack window");
+_Static_assert(X86_USER_INTERP_BIAS_BASE >= X86_USER_HEAP_LIMIT,
+               "x86_64 interpreter window must be outside the heap range");
+_Static_assert(X86_USER_INTERP_BIAS_END + X86_USER_PIE_LINK_END <=
+               X86_USER_MMAP_RND_BASE,
+               "x86_64 interpreter window must stay below the mmap window");
 
 uint64_t x86_aslr_derive_mmap_base(uint64_t raw_entropy)
 {
@@ -29,6 +41,13 @@ int x86_aslr_init_mmap_base(mm_t *mm)
 int x86_aslr_get_pie_bias(uint64_t *out_bias)
 {
     return aslr_get_pie_bias(out_bias);
+}
+
+int x86_aslr_get_interp_bias(uint64_t *out_bias)
+{
+    return aslr_get_bias_window(out_bias,
+                                X86_USER_INTERP_BIAS_BASE,
+                                X86_USER_INTERP_BIAS_BITS);
 }
 
 uint64_t x86_aslr_derive_stack_base(uint64_t raw_entropy)

@@ -47,4 +47,18 @@
 #define X86_USER_PIE_BIAS_END  (X86_USER_PIE_BIAS_BASE + X86_USER_PIE_BIAS_SPAN)
 #define X86_USER_PIE_MAX_END   (X86_USER_PIE_BIAS_END - 0x1000ULL + X86_USER_PIE_LINK_END)
 
+/*
+ * ELF interpreter (ld.so) load window: a dedicated 64 MiB window of
+ * 4 KiB slots high in the user envelope, above the randomized stack
+ * window and below the mmap ASLR window.  The PIE window
+ * [X86_USER_PIE_BIAS_BASE, X86_USER_PIE_MAX_END) overlaps the future
+ * brk heap range [main_end, X86_USER_HEAP_LIMIT); placing an
+ * interpreter there lets heap growth collide with its RO/RX leaves,
+ * so the interpreter gets its own disjoint window.
+ */
+#define X86_USER_INTERP_BIAS_BASE 0x0000300000000000ULL
+#define X86_USER_INTERP_BIAS_BITS 14U
+#define X86_USER_INTERP_BIAS_SPAN (1ULL << (X86_USER_INTERP_BIAS_BITS + 12U))
+#define X86_USER_INTERP_BIAS_END  (X86_USER_INTERP_BIAS_BASE + X86_USER_INTERP_BIAS_SPAN)
+
 #endif /* _ARCH_X86_64_USER_LAYOUT_H */
