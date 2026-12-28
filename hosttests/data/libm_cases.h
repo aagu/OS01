@@ -34,6 +34,7 @@
 #define LIBM_CMP_EXACT      0
 #define LIBM_CMP_NAN        1
 #define LIBM_CMP_FIXED_NAN  2
+#define LIBM_CMP_ULP        3
 
 struct libm_case {
     const char *id;          /* the unique case id */
@@ -318,6 +319,43 @@ static const struct libm_case libm_cases[] = {
     { "sqrt.f.nqnan", "sqrtf", 32, 0x00000000ffc00000ULL, 0x0000000000000000ULL, 2, 0 },
     { "sqrt.f.snan", "sqrtf", 32, 0x000000007f800001ULL, 0x0000000000000000ULL, 2, 0 },
     { "sqrt.f.nsnan", "sqrtf", 32, 0x00000000ff800001ULL, 0x0000000000000000ULL, 2, 0 },
+    /* cos(double) */
+    { "cos.d.zero", "cos", 64, 0x0000000000000000ULL, 0x0000000000000000ULL, 0, 0 },
+    { "cos.d.nzero", "cos", 64, 0x8000000000000000ULL, 0x0000000000000000ULL, 0, 0 },
+    { "cos.d.one", "cos", 64, 0x3ff0000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "cos.d.neg_one", "cos", 64, 0xbff0000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "cos.d.pio2", "cos", 64, 0x3ff921fb54442d18ULL, 0x0000000000000000ULL, 3, 0 },
+    { "cos.d.pi", "cos", 64, 0x400921fb54442d18ULL, 0x0000000000000000ULL, 3, 0 },
+    { "cos.d.twopi", "cos", 64, 0x401921fb54442d18ULL, 0x0000000000000000ULL, 3, 0 },
+    { "cos.d.ten", "cos", 64, 0x4024000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "cos.d.inf", "cos", 64, 0x7ff0000000000000ULL, 0x0000000000000000ULL, 2, 33 },
+    { "cos.d.ninf", "cos", 64, 0xfff0000000000000ULL, 0x0000000000000000ULL, 2, 33 },
+    { "cos.d.qnan", "cos", 64, 0x7ff8000000000000ULL, 0x0000000000000000ULL, 1, 0 },
+    /* acos(double) */
+    { "acos.d.one", "acos", 64, 0x3ff0000000000000ULL, 0x0000000000000000ULL, 0, 0 },
+    { "acos.d.neg_one", "acos", 64, 0xbff0000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "acos.d.zero", "acos", 64, 0x0000000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "acos.d.half", "acos", 64, 0x3fe0000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "acos.d.neg_half", "acos", 64, 0xbfe0000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "acos.d.three_quarters", "acos", 64, 0x3fe8000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "acos.d.neg_three_quarters", "acos", 64, 0xbfe8000000000000ULL, 0x0000000000000000ULL, 3, 0 },
+    { "acos.d.gt_one", "acos", 64, 0x3ff8000000000000ULL, 0x0000000000000000ULL, 2, 33 },
+    { "acos.d.lt_neg_one", "acos", 64, 0xbff8000000000000ULL, 0x0000000000000000ULL, 2, 33 },
+    { "acos.d.qnan", "acos", 64, 0x7ff8000000000000ULL, 0x0000000000000000ULL, 1, 0 },
+    /* pow(double, double) */
+    { "pow.d.two_three", "pow", 64, 0x4000000000000000ULL, 0x4008000000000000ULL, 0, 0 },
+    { "pow.d.ten_neg2", "pow", 64, 0x4024000000000000ULL, 0xc000000000000000ULL, 0, 0 },
+    { "pow.d.two_half", "pow", 64, 0x4000000000000000ULL, 0x3fe0000000000000ULL, 3, 0 },
+    { "pow.d.three_point5", "pow", 64, 0x4008000000000000ULL, 0x3ff8000000000000ULL, 3, 0 },
+    { "pow.d.any_zero", "pow", 64, 0xc014000000000000ULL, 0x0000000000000000ULL, 0, 0 },
+    { "pow.d.one_nan", "pow", 64, 0x3ff0000000000000ULL, 0x7ff8000000000000ULL, 0, 0 },
+    { "pow.d.nan_zero", "pow", 64, 0x7ff8000000000000ULL, 0x0000000000000000ULL, 0, 0 },
+    { "pow.d.neg_int_odd", "pow", 64, 0xc000000000000000ULL, 0x4008000000000000ULL, 0, 0 },
+    { "pow.d.neg_int_even", "pow", 64, 0xc000000000000000ULL, 0x4010000000000000ULL, 0, 0 },
+    { "pow.d.neg_frac", "pow", 64, 0xc000000000000000ULL, 0x3fe0000000000000ULL, 2, 33 },
+    { "pow.d.zero_neg", "pow", 64, 0x0000000000000000ULL, 0xbff0000000000000ULL, 0, 34 },
+    { "pow.d.overflow", "pow", 64, 0x4024000000000000ULL, 0x4079000000000000ULL, 0, 34 },
+    { "pow.d.qnan", "pow", 64, 0x7ff8000000000000ULL, 0x4000000000000000ULL, 1, 0 },
 };
 
 #define LIBM_CASE_COUNT ((int)(sizeof(libm_cases) / sizeof(libm_cases[0])))

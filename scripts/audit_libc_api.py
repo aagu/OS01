@@ -179,6 +179,7 @@ LIBM_SYMBOLS: tuple[str, ...] = (
     "round", "roundf",
     "fmod", "fmodf",
     "sqrt", "sqrtf",
+    "cos", "acos", "pow",
 )
 
 # ── The api group inventory ────────────────────────────────────────────

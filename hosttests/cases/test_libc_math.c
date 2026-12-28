@@ -232,6 +232,9 @@ static uint64_t libm_call_os01(const struct libm_case *c)
         else if (!strcmp(c->fn, "round"))     r = round(x);
         else if (!strcmp(c->fn, "fmod"))      r = fmod(x, y);
         else if (!strcmp(c->fn, "sqrt"))      r = sqrt(x);
+        else if (!strcmp(c->fn, "cos"))       r = cos(x);
+        else if (!strcmp(c->fn, "acos"))      r = acos(x);
+        else if (!strcmp(c->fn, "pow"))       r = pow(x, y);
         else { printf("  [FAIL] unknown function %s\n", c->fn); return 0; }
         return libm_double_to_bits(r);
     } else {
@@ -254,6 +257,13 @@ static uint64_t libm_call_os01(const struct libm_case *c)
 /* Check the oracle transcript against the case table AND compare every
  * case with the OS01 implementation.  Returns the number of problems;
  * with report != 0 every problem is printed. */
+static uint64_t libm_ulp_dist_d(uint64_t a, uint64_t b)
+{
+    int64_t ia = (a >> 63) ? -(int64_t)(a & 0x7fffffffffffffffULL) : (int64_t)a;
+    int64_t ib = (b >> 63) ? -(int64_t)(b & 0x7fffffffffffffffULL) : (int64_t)b;
+    return (ia >= ib) ? (uint64_t)(ia - ib) : (uint64_t)(ib - ia);
+}
+
 static int libm_check_transcript(const char *out, int report)
 {
     static unsigned char seen[LIBM_CASE_COUNT];
@@ -374,6 +384,18 @@ static int libm_check_transcript(const char *out, int report)
                     printf("  [FAIL] %s: os01 %016llx, the fixed quiet NaN is %016llx\n",
                            c->id, (unsigned long long)os01_bits,
                            (unsigned long long)want_fixed);
+                problems++;
+            }
+            break;
+        case LIBM_CMP_ULP:
+            if (libm_bits_is_nan(os01_bits, c->width) ||
+                libm_bits_is_nan(oracle_bits[i], c->width) ||
+                libm_ulp_dist_d(os01_bits, oracle_bits[i]) > 4ULL) {
+                if (report)
+                    printf("  [FAIL] %s: os01 %016llx, glibc %016llx (ulp=%llu > 4)\n",
+                           c->id, (unsigned long long)os01_bits,
+                           (unsigned long long)oracle_bits[i],
+                           (unsigned long long)libm_ulp_dist_d(os01_bits, oracle_bits[i]));
                 problems++;
             }
             break;

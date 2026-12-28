@@ -85,13 +85,12 @@ LIBC_C_SOURCES := \
 LIBK_C_SOURCES := $(filter-out stdlib/free.c, $(LIBK_C_SOURCES))
 LIBC_C_SOURCES := $(filter-out stdlib/free.c, $(LIBC_C_SOURCES))
 
-# ── libm (vendored musl math subset) ──────────────────────────
-# The 16 base-algebra symbols live in their OWN archive: the sysroot
-# publishes it as usr/lib/libm.a and the linker resolves -lm against it.
+# ── libm (userspace math library) ─────────────────────────────
+# The 19 public symbols (16 vendored musl base-algebra + cos/acos/pow)
+# live in their OWN archive/DSO: the sysroot publishes usr/lib/libm.a
+# and usr/lib/libm.so, and the linker resolves -lm against them.
 # libm is NOT part of libk.a (the kernel stays FP-free) and the math
 # sources are NOT part of LIBC_C_SOURCES (that list builds libc.a).
-# The sources use integer bit manipulation only; the floating-point unit
-# is never asked to do arithmetic.
 LIBM_C_SOURCES := $(wildcard math/*.c)
 LIBM_OBJS := $(addprefix $(BUILD_DIR)/, $(LIBM_C_SOURCES:.c=.o))
 LIBM_PIC_OBJS := $(addprefix $(BUILD_DIR)/, $(LIBM_C_SOURCES:.c=.pic.o))
