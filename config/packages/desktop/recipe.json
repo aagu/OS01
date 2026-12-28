@@ -16,6 +16,11 @@
       "path": "/bin/wm_shell"
     },
     {
+      "from": "artifact/files.elf",
+      "mode": "0755",
+      "path": "/bin/files"
+    },
+    {
       "from": "artifact/gui_gallery.elf",
       "mode": "0755",
       "path": "/bin/gui_gallery"
