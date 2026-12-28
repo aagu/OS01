@@ -1531,8 +1531,34 @@ static int virtio_gpu_pci_probe(struct pci_device *pdev, const struct pci_device
         }
     }
 
+    bool bootstrapped_fb = false;
     rc = fb_transition_begin(true);
-    if (rc != 0) {
+    if (rc == -EAGAIN) {
+        /* No UEFI GOP framebuffer was present at boot (e.g. aarch64 QEMU with
+         * -device virtio-gpu-pci); bootstrap fb_state from our initial scanout. */
+        struct fb_info init_info;
+        memset(&init_info, 0, sizeof(init_info));
+        init_info.width  = init_w;
+        init_info.height = init_h;
+        init_info.stride = init_w * 4u;
+        init_info.bpp    = 32u;
+        init_info.format = FB_FORMAT_RGB32;
+
+        uint64_t pos_flags = spin_lock_irqsave(&Pos.lock);
+        Pos.Phy_addr    = (uint32_t *)(uintptr_t)inst->active.pa;
+        Pos.FB_addr     = (uint32_t *)inst->active.va;
+        Pos.FB_length   = inst->active.size_bytes;
+        Pos.XResolution = (int32_t)init_w;
+        Pos.YResolution = (int32_t)init_h;
+        Pos.XPosition   = 0;
+        Pos.YPosition   = 0;
+        spin_unlock_irqrestore(&Pos.lock, pos_flags);
+
+        fb_bootstrap_state(inst->active.pa, inst->active.size_bytes, &init_info);
+        fb_publish_initial_mapping((uint32_t *)inst->active.va, inst->active.size_bytes);
+        bootstrapped_fb = true;
+        rc = 0;
+    } else if (rc != 0) {
         vgpu_release_cursor_resources(inst);
         vgpu_free_resource_backing(inst, &inst->active);
         goto fail_device;
@@ -1571,7 +1597,8 @@ static int virtio_gpu_pci_probe(struct pci_device *pdev, const struct pci_device
             spin_unlock_irqrestore(&Pos.lock, pos_flags);
         }
     }
-    fb_transition_end();
+    if (!bootstrapped_fb)
+        fb_transition_end();
     if (rc != 0) {
         vgpu_release_cursor_resources(inst);
         vgpu_destroy_resource(inst, &inst->active);
