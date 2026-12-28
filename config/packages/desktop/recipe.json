@@ -26,6 +26,11 @@
       "path": "/bin/packages"
     },
     {
+      "from": "artifact/settings.elf",
+      "mode": "0755",
+      "path": "/bin/settings"
+    },
+    {
       "from": "artifact/gui_gallery.elf",
       "mode": "0755",
       "path": "/bin/gui_gallery"
