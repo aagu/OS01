@@ -15799,6 +15799,31 @@
         "action": "unique",
         "reason": "Host unit test for GUI-6F standalone Packages app CLI, ospkg parser, dual-pipe proc runner, state machine, and layout"
       }
+    },
+    {
+      "id": "gui.gui6g.desktop_config_and_services",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "gui6g",
+      "trigger": "host runner invokes test_gui6g_sys_service.elf",
+      "assertions": [
+        "desktop_config atomic save/load, fallback validation, and mtime watch work deterministically",
+        "sys_service SSH /proc probe, /mnt/* mount parser, meminfo/uptime parsers, setres -l parser, and wallpaper listing pass all assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_gui6g_sys_service"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_gui6g_sys_service.c",
+        "selector": "test_gui6g_sys_service",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-6G shared desktop_config and sys_service modules"
+      }
     }
   ]
 }
