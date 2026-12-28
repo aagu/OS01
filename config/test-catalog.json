@@ -9328,6 +9328,29 @@
       ]
     },
     {
+      "id": "test_gui6g_sys_service",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui6g.desktop_config_and_services"
+      ],
+      "link": "gui6g-sys-service",
+      "framework": "none",
+      "subcases": [
+        "desktop_config_roundtrip_and_watch",
+        "sys_service_parsers_and_probes"
+      ],
+      "source": "hosttests/cases/test_gui6g_sys_service.c",
+      "subject": "gui6g-sys-service",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gui_input_suite",
       "layer": "host",
       "subsystem": "gui",

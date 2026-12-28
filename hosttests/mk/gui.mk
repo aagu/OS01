@@ -705,3 +705,14 @@ $(GUI_PACKAGES_DIR)/%.o: $(TESTS_DIR)/user/packages/%.c
 LINK_CFLAGS_gui6f-packages = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/packages -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
 LINK_GROUP_gui6f-packages = $(GUI_PACKAGES_DIR)/pkg_cli.o $(GUI_PACKAGES_DIR)/pkg_parse.o $(GUI_PACKAGES_DIR)/pkg_proc.o $(GUI_PACKAGES_DIR)/pkg_model.o $(GUI_PACKAGES_DIR)/pkg_layout.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6f-packages =
+
+# ── GUI-6G desktop_config & sys_service shared host objects ───────
+GUI_COMMON_DIR := $(TEST_BLD)/gui_common
+
+$(GUI_COMMON_DIR)/%.o: $(TESTS_DIR)/user/common/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/common -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_gui6g-sys-service = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/common
+LINK_GROUP_gui6g-sys-service = $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o
+LINK_LDFLAGS_gui6g-sys-service =

@@ -1,0 +1,212 @@
+/* @os01-test
+ * id: test_gui6g_sys_service
+ * layer: host
+ * subsystem: gui
+ * timing: strict
+ * tier: nightly
+ * link: gui6g-sys-service
+ * framework: none
+ * scenarios: [gui.gui6g.desktop_config_and_services]
+ */
+#define HOSTTEST_SUITE_ID gui6g_sys_service
+#include "test_framework.h"
+
+#include "desktop_config.h"
+#include "sys_service.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static void test_desktop_config_roundtrip_and_watch(void)
+{
+    char dir[] = "/tmp/os01-gui6g-cfg.XXXXXX";
+    assert_true(mkdtemp(dir) != NULL);
+
+    char path[256];
+    snprintf(path, sizeof(path), "%s/os01-desktop.conf", dir);
+
+    desktop_config_t cfg;
+    assert_true(desktop_config_load(path, &cfg) == -1);
+    assert_true(cfg.scale_pct == 100u);
+    assert_true(cfg.theme_seed == 0u);
+    assert_true(!cfg.dark_mode);
+    assert_true(cfg.focus_ring_dp == 2u);
+    assert_true(strcmp(cfg.wallpaper, DESKTOP_CONF_DEFAULT_WP) == 0);
+
+    desktop_config_watch_t watch;
+    desktop_config_watch_init(&watch, path, &cfg);
+    desktop_config_t polled;
+    assert_true(!desktop_config_watch_poll(&watch, &polled));
+
+    /* External save -> watcher detects */
+    cfg.scale_pct = 150u;
+    cfg.theme_seed = 2u; /* orchid */
+    cfg.dark_mode = true;
+    cfg.focus_ring_dp = 1u;
+    cfg.tty_sync = true;
+    snprintf(cfg.wallpaper, sizeof(cfg.wallpaper), "/usr/share/wallpapers/custom.jpg");
+    assert_true(desktop_config_save(path, &cfg) == 0);
+
+    assert_true(desktop_config_watch_poll(&watch, &polled));
+    assert_true(desktop_config_equals(&polled, &cfg));
+    assert_true(polled.scale_pct == 150u);
+    assert_true(polled.theme_seed == 2u);
+    assert_true(polled.dark_mode);
+    assert_true(polled.focus_ring_dp == 1u);
+    assert_true(polled.tty_sync);
+    assert_true(strcmp(polled.wallpaper, "/usr/share/wallpapers/custom.jpg") == 0);
+
+    /* Unchanged poll returns false */
+    assert_true(!desktop_config_watch_poll(&watch, &polled));
+
+    /* Same-second, same-size atomic edit (dark=1 -> dark=0) MUST be detected via inode */
+    cfg.dark_mode = false;
+    assert_true(desktop_config_save(path, &cfg) == 0);
+    assert_true(desktop_config_watch_poll(&watch, &polled));
+    assert_true(!polled.dark_mode);
+
+    /* Self-write suppression via mark_saved() */
+    cfg.theme_seed = 3u; /* clay */
+    snprintf(cfg.wallpaper, sizeof(cfg.wallpaper), "none");
+    assert_true(desktop_config_save(path, &cfg) == 0);
+    desktop_config_watch_mark_saved(&watch, &cfg);
+    assert_true(!desktop_config_watch_poll(&watch, &polled));
+
+    /* Explicit wallpaper=none is preserved on load */
+    assert_true(desktop_config_load(path, &polled) == 0);
+    assert_true(strcmp(polled.wallpaper, "none") == 0);
+
+    /* Invalid values in file fall back safely */
+    FILE *fp = fopen(path, "w");
+    assert_true(fp != NULL);
+    fprintf(fp, "scale=999\nseed=invalid\ndark=1\nfocus_ring=9\nwallpaper=relative.jpg\n");
+    fclose(fp);
+
+    assert_true(desktop_config_load(path, &polled) == 0);
+    assert_true(polled.scale_pct == 100u);
+    assert_true(polled.theme_seed == 0u);
+    assert_true(polled.dark_mode);
+    assert_true(polled.focus_ring_dp == 2u);
+    assert_true(strcmp(polled.wallpaper, DESKTOP_CONF_DEFAULT_WP) == 0);
+
+    (void)unlink(path);
+    (void)rmdir(dir);
+}
+
+static void test_sys_service_parsers_and_probes(void)
+{
+    /* 1a. Fake /proc with OS01 /proc/<pid>/status (Name:\tdropbear) */
+    char proc_dir[] = "/tmp/os01-gui6g-proc.XXXXXX";
+    assert_true(mkdtemp(proc_dir) != NULL);
+
+    char pid_dir[256];
+    char status_path[256];
+    char cmdline_path[256];
+    snprintf(pid_dir, sizeof(pid_dir), "%s/4242", proc_dir);
+    assert_true(mkdir(pid_dir, 0755) == 0);
+    snprintf(status_path, sizeof(status_path), "%s/status", pid_dir);
+    FILE *fp = fopen(status_path, "w");
+    assert_true(fp != NULL);
+    fprintf(fp, "Name:\tdropbear\nPid:\t4242\nState:\tS (sleeping)\n");
+    fclose(fp);
+
+    sys_ssh_status_t ssh = sys_service_probe_ssh_in(proc_dir);
+    assert_true(ssh.running);
+    assert_true(ssh.pid == 4242);
+
+    /* 1b. Fallback to /proc/<pid>/cmdline when status is absent */
+    (void)unlink(status_path);
+    snprintf(cmdline_path, sizeof(cmdline_path), "%s/cmdline", pid_dir);
+    fp = fopen(cmdline_path, "wb");
+    assert_true(fp != NULL);
+    const char cmd[] = "/bin/dropbear\0-R\0-F\0";
+    assert_true(fwrite(cmd, 1u, sizeof(cmd) - 1u, fp) == sizeof(cmd) - 1u);
+    fclose(fp);
+
+    ssh = sys_service_probe_ssh_in(proc_dir);
+    assert_true(ssh.running);
+    assert_true(ssh.pid == 4242);
+
+    (void)unlink(cmdline_path);
+    (void)rmdir(pid_dir);
+    ssh = sys_service_probe_ssh_in(proc_dir);
+    assert_true(!ssh.running);
+    (void)rmdir(proc_dir);
+
+    /* 2. External mounts parser */
+    FILE *mf = tmpfile();
+    assert_true(mf != NULL);
+    fprintf(mf,
+            "/dev/vda1 / ext2 rw 0 0\n"
+            "proc /proc proc rw 0 0\n"
+            "/dev/sda1 /mnt/usb0 fat32 rw 0 0\n"
+            "/dev/sdb1 /mnt/backup ext2 ro 0 0\n");
+    rewind(mf);
+    sys_mount_entry_t mounts[4];
+    size_t mc = sys_service_parse_external_mounts(mf, mounts, 4);
+    fclose(mf);
+    assert_true(mc == 2u);
+    assert_true(strcmp(mounts[0].mountpoint, "/mnt/usb0") == 0);
+    assert_true(strcmp(mounts[1].fstype, "ext2") == 0);
+
+    /* 3. meminfo parser + live sysinfo snapshot (CLOCK_MONOTONIC) */
+    FILE *memf = tmpfile();
+    assert_true(memf != NULL);
+    fprintf(memf, "MemTotal:       524288 kB\nMemFree:        100000 kB\nMemAvailable:   312000 kB\n");
+    rewind(memf);
+    uint64_t total_kb = 0, avail_kb = 0;
+    sys_service_parse_meminfo(memf, &total_kb, &avail_kb);
+    fclose(memf);
+    assert_true(total_kb == 524288ULL);
+    assert_true(avail_kb == 312000ULL);
+
+    sys_info_snapshot_t snap;
+    sys_service_read_sysinfo(&snap);
+    assert_true(snap.sysname[0] != '\0');
+    assert_true(!snap.wifi_available);
+
+    /* 4. setres -l parser */
+    const char *setres_out =
+        "Supported modes:\n"
+        "  800x600\n"
+        "  1024x768\n"
+        "  1280x720 *\n"
+        "  1920x1080\n"
+        "Current: 1280x720\n";
+    sys_display_modes_t dm;
+    sys_service_parse_setres_list(setres_out, &dm);
+    assert_true(dm.count == 4u);
+    assert_true(dm.has_current);
+    assert_true(dm.current_w == 1280u);
+    assert_true(dm.current_h == 720u);
+    assert_true(dm.modes[3].width == 1920u);
+    assert_true(dm.modes[3].height == 1080u);
+
+    /* 5. Wallpaper enumerator */
+    char wp_dir[] = "/tmp/os01-gui6g-wp.XXXXXX";
+    assert_true(mkdtemp(wp_dir) != NULL);
+    char f1[256], f2[256], f3[256];
+    snprintf(f1, sizeof(f1), "%s/b_wall.jpg", wp_dir);
+    snprintf(f2, sizeof(f2), "%s/a_wall.ppm", wp_dir);
+    snprintf(f3, sizeof(f3), "%s/notes.txt", wp_dir);
+    FILE *w1 = fopen(f1, "w"); assert_true(w1 != NULL); fclose(w1);
+    FILE *w2 = fopen(f2, "w"); assert_true(w2 != NULL); fclose(w2);
+    FILE *w3 = fopen(f3, "w"); assert_true(w3 != NULL); fclose(w3);
+
+    char wps[4][SYS_SVC_PATH_MAX];
+    size_t wc = sys_service_list_wallpapers(wp_dir, wps, 4);
+    assert_true(wc == 2u);
+    assert_true(strstr(wps[0], "a_wall.ppm") != NULL);
+    assert_true(strstr(wps[1], "b_wall.jpg") != NULL);
+
+    (void)unlink(f1); (void)unlink(f2); (void)unlink(f3);
+    (void)rmdir(wp_dir);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, desktop_config_roundtrip_and_watch, NULL, test_desktop_config_roundtrip_and_watch, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, sys_service_parsers_and_probes, NULL, test_sys_service_parsers_and_probes, NULL);
+
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

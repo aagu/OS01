@@ -528,6 +528,12 @@ $(TEST_BLD)/test_gui6f_packages.o: $(TEST_CASES)/test_gui6f_packages.c
 $(TEST_BLD)/test_gui6f_packages.elf: $(TEST_BLD)/test_gui6f_packages.o $(LINK_GROUP_gui6f-packages)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gui6f-packages) -o $@ $^
 
+$(TEST_BLD)/test_gui6g_sys_service.o: $(TEST_CASES)/test_gui6g_sys_service.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui6g-sys-service)),$(LINK_CFLAGS_gui6g-sys-service),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_gui6g_sys_service.elf: $(TEST_BLD)/test_gui6g_sys_service.o $(LINK_GROUP_gui6g-sys-service)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_gui6g-sys-service) -o $@ $^
+
 $(TEST_BLD)/test_gui_input_suite.o: $(TEST_CASES)/test_gui_input_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_gui-input-suite)),$(LINK_CFLAGS_gui-input-suite),$(HOST_CFLAGS)) -c $< -o $@
