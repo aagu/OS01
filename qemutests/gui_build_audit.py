@@ -932,7 +932,7 @@ def audit_link_probe(
     crt0 startup object and the real linker script, in the exact
     library order user/Makefile uses::
 
-        crt0.o consumer.o -lgui -lgfx -lc
+        crt0.o consumer.o -lgui -lwm -lgfx -lm -lc
     """
     user_dir = repo_root / "user"
     cc = profile_vars.get("cc", "").split()
@@ -992,6 +992,7 @@ def audit_link_probe(
         "-lgui",
         "-lwm",
         "-lgfx",
+        "-lm",
         "-lc",
     ]
     res = run_cmd(link_cmd, cwd=user_dir)
@@ -1052,6 +1053,7 @@ def audit_link_probe(
         "-lgui",
         "-lwm",
         "-lgfx",
+        "-lm",
         "-lc",
     ]
     res = run_cmd(neg_link, cwd=user_dir)
@@ -1385,7 +1387,7 @@ def audit_ps2_decoder_link_map(
     against the PUBLISHED generation only, and linked in the exact order
     user/Makefile uses::
 
-        crt0.o probe.o -lgui -lgfx -lc
+        crt0.o probe.o -lgui -lwm -lgfx -lm -lc
 
     The link map then answers the question the contract asks: what did
     this consumer really drag in?  Only the decoder and libc may answer.
@@ -1471,6 +1473,7 @@ def audit_ps2_decoder_link_map(
         "-lgui",
         "-lwm",
         "-lgfx",
+        "-lm",
         "-lc",
     ]
     res = run_cmd(link_cmd, cwd=repo_root / "user")

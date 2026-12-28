@@ -2,224 +2,27 @@
  * libgfx/gfx_ttf_stb.c — Single-TU stb_truetype v1.26 isolation wrapper (FONT-1)
  *
  * Compiles stb_truetype.h with STBTT_STATIC so zero stbtt_* symbols are
- * exported. Supplies tiny static math helpers so libgfx.a has zero transitive
- * dependency on libm for static consumers.
+ * exported. Uses standard <math.h> (libm) directly; static -lgfx consumers
+ * link -lm alongside -lgfx, and libgfx.so carries DT_NEEDED /lib/libm.so.
  */
 
 #include "gfx_ttf_stb.h"
 #include "gfx_font.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-static double gfx_stb_fabs(double x)
-{
-    return x < 0.0 ? -x : x;
-}
-
-static double gfx_stb_floor(double x)
-{
-    if (x != x || x >= 4503599627370496.0 || x <= -4503599627370496.0) {
-        return x;
-    }
-    int64_t i = (int64_t)x;
-    double d = (double)i;
-    return (d > x) ? (d - 1.0) : d;
-}
-
-static double gfx_stb_ceil(double x)
-{
-    if (x != x || x >= 4503599627370496.0 || x <= -4503599627370496.0) {
-        return x;
-    }
-    int64_t i = (int64_t)x;
-    double d = (double)i;
-    return (d < x) ? (d + 1.0) : d;
-}
-
-static double gfx_stb_fmod(double x, double y)
-{
-    if (y == 0.0 || x != x || y != y) {
-        return 0.0;
-    }
-    double q = x / y;
-    if (q >= 4503599627370496.0 || q <= -4503599627370496.0) {
-        return 0.0;
-    }
-    double trunc_q = (double)(int64_t)q;
-    return x - trunc_q * y;
-}
-
-static double gfx_stb_sqrt(double x)
-{
-    if (x <= 0.0 || x != x) {
-        return 0.0;
-    }
-    /* Normalize x = m * 2^(2k) with m in [0.25, 4.0) for fast convergence. */
-    double m = x;
-    double scale = 1.0;
-    while (m >= 4.0) {
-        m *= 0.25;
-        scale *= 2.0;
-    }
-    while (m < 0.25) {
-        m *= 4.0;
-        scale *= 0.5;
-    }
-    double g = 0.5 * (m + 1.0);
-    for (int i = 0; i < 8; i++) {
-        g = 0.5 * (g + m / g);
-    }
-    return g * scale;
-}
-
-static double gfx_stb_cos(double x)
-{
-    const double two_pi = 6.28318530717958647692;
-    const double pi     = 3.14159265358979323846;
-    x = gfx_stb_fmod(x, two_pi);
-    if (x < -pi) {
-        x += two_pi;
-    } else if (x > pi) {
-        x -= two_pi;
-    }
-    double x2 = x * x;
-    double term = 1.0;
-    double sum = 1.0;
-    for (int n = 1; n <= 9; n++) {
-        term *= -x2 / (double)((2 * n - 1) * (2 * n));
-        sum += term;
-    }
-    return sum;
-}
-
-static double gfx_stb_sin(double x)
-{
-    return gfx_stb_cos(1.57079632679489661923 - x);
-}
-
-static double gfx_stb_acos(double x)
-{
-    if (x <= -1.0) {
-        return 3.14159265358979323846;
-    }
-    if (x >= 1.0) {
-        return 0.0;
-    }
-    /* Newton-Raphson on cos(y) - x = 0 starting from linear approx. */
-    double y = 1.57079632679489661923 - x * (1.0 + x * x * 0.16666666666666666);
-    if (y < 0.0) {
-        y = 0.05;
-    } else if (y > 3.14159265358979323846) {
-        y = 3.09;
-    }
-    for (int i = 0; i < 8; i++) {
-        double s = gfx_stb_sin(y);
-        if (gfx_stb_fabs(s) < 1e-12) {
-            break;
-        }
-        double dy = (gfx_stb_cos(y) - x) / s;
-        y += dy;
-        if (gfx_stb_fabs(dy) < 1e-12) {
-            break;
-        }
-    }
-    return y;
-}
-
-static double gfx_stb_ln(double x)
-{
-    if (x <= 0.0) {
-        return 0.0;
-    }
-    int k = 0;
-    while (x > 1.4142135623730950488) {
-        x *= 0.5;
-        k++;
-    }
-    while (x < 0.7071067811865475244) {
-        x *= 2.0;
-        k--;
-    }
-    double y = (x - 1.0) / (x + 1.0);
-    double y2 = y * y;
-    double term = y;
-    double sum = 0.0;
-    for (int n = 1; n <= 19; n += 2) {
-        sum += term / (double)n;
-        term *= y2;
-    }
-    return 2.0 * sum + (double)k * 0.69314718055994530942;
-}
-
-static double gfx_stb_exp(double x)
-{
-    const double ln2 = 0.69314718055994530942;
-    if (x > 700.0) {
-        x = 700.0;
-    } else if (x < -700.0) {
-        return 0.0;
-    }
-    int k = (int)gfx_stb_floor(x / ln2 + 0.5);
-    double r = x - (double)k * ln2;
-    double term = 1.0;
-    double sum = 1.0;
-    for (int n = 1; n <= 16; n++) {
-        term *= r / (double)n;
-        sum += term;
-    }
-    while (k > 0) {
-        sum *= 2.0;
-        k--;
-    }
-    while (k < 0) {
-        sum *= 0.5;
-        k++;
-    }
-    return sum;
-}
-
-static double gfx_stb_pow(double base, double exp_val)
-{
-    if (exp_val == 0.0) {
-        return 1.0;
-    }
-    if (base == 0.0) {
-        return 0.0;
-    }
-    /* Fast exact path for small integer exponents (e.g., CFF 10^e). */
-    double rounded = gfx_stb_floor(exp_val + 0.5);
-    if (gfx_stb_fabs(exp_val - rounded) < 1e-12 && gfx_stb_fabs(rounded) < 1024.0) {
-        int e = (int)rounded;
-        int neg = e < 0;
-        unsigned int ue = (unsigned int)(neg ? -e : e);
-        double res = 1.0;
-        double b = base;
-        while (ue > 0u) {
-            if (ue & 1u) {
-                res *= b;
-            }
-            b *= b;
-            ue >>= 1;
-        }
-        return neg ? (1.0 / res) : res;
-    }
-    if (base < 0.0) {
-        return 0.0;
-    }
-    return gfx_stb_exp(exp_val * gfx_stb_ln(base));
-}
-
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
-#define STBTT_ifloor(x)   ((int)gfx_stb_floor(x))
-#define STBTT_iceil(x)    ((int)gfx_stb_ceil(x))
-#define STBTT_sqrt(x)     gfx_stb_sqrt(x)
-#define STBTT_pow(x, y)   gfx_stb_pow((x), (y))
-#define STBTT_fmod(x, y)  gfx_stb_fmod((x), (y))
-#define STBTT_cos(x)      gfx_stb_cos(x)
-#define STBTT_acos(x)     gfx_stb_acos(x)
-#define STBTT_fabs(x)     gfx_stb_fabs(x)
+#define STBTT_ifloor(x)   ((int)floor(x))
+#define STBTT_iceil(x)    ((int)ceil(x))
+#define STBTT_sqrt(x)     sqrt(x)
+#define STBTT_pow(x, y)   pow((x), (y))
+#define STBTT_fmod(x, y)  fmod((x), (y))
+#define STBTT_cos(x)      cos(x)
+#define STBTT_acos(x)     acos(x)
+#define STBTT_fabs(x)     fabs(x)
 #define STBTT_malloc(x,u) ((void)(u), malloc(x))
 #define STBTT_free(x,u)   ((void)(u), free(x))
 #define STBTT_assert(x)   ((void)0)
@@ -366,7 +169,7 @@ GFX_TTF_INTERNAL int32_t gfx_ttf_backend_find_glyph(const gfx_ttf_backend_t *b,
 
 static int32_t round_float_to_i32(float v)
 {
-    return (int32_t)gfx_stb_floor((double)v + 0.5);
+    return (int32_t)floor((double)v + 0.5);
 }
 
 GFX_TTF_INTERNAL void gfx_ttf_backend_vmetrics(const gfx_ttf_backend_t *b,

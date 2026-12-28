@@ -80,6 +80,7 @@ test-terminal-suite: $(TEST_BLD)/test_terminal_suite.elf
 # monitor_wm_theme.o is built in monitor.mk).
 LINK_CFLAGS_gui6e-terminal-monitor = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/user/monitor -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/libwm/include
 LINK_GROUP_gui6e-terminal-monitor = $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_fonts.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/terminal_wm_theme.o $(TEST_BLD)/monitor_wm_theme.o $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_stb.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_LDFLAGS_gui6e-terminal-monitor = -lm
 
 .PHONY: test-gui6e-terminal-monitor
 test-gui6e-terminal-monitor: $(TEST_BLD)/test_gui6e_terminal_monitor.elf
