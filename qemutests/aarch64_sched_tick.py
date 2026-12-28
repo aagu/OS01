@@ -92,18 +92,20 @@ TICK_IDS = (
     "tick-remote",
 )
 
-#: The early cases of the kernel-selftest v1 protocol on aarch64.
+#: The early cases of the kernel-selftest v1 protocol on aarch64
+#: (link-section order, same set as the other aarch64 runners).
 EARLY_IDS = (
+    "aarch64_pt_vmm",
+    "section_smoke",
+    "slab_16_caches",
     "slab_alloc_free",
     "slab_many_sizes",
-    "slab_16_caches",
-    "aarch64_pt_vmm",
     "spinlock_basic",
 )
 
 #: The complete manifest the tick variant must publish.
 EXPECTED_IDS = tuple(EARLY_IDS) + TICK_IDS
-EXPECTED_TOTAL = len(EXPECTED_IDS)          # 12
+EXPECTED_TOTAL = len(EXPECTED_IDS)          # 13
 
 START_RE = re.compile(r"^\[sched-tick\] START cpus=(\d+) accepted_mask=(\d+)$")
 CASE_RE = re.compile(r"^\[sched-tick\] case=([a-z0-9-]+) cpu=(\d+)(?:\s+(.*))?$")
@@ -645,6 +647,20 @@ def _write_report(archive, *, argv, profile, cpu, variant, firmware, image,
     )
 
 
+SELFTEST_END_RE = re.compile(r"^\[TEST\] END suite=kernel-selftest\b",
+                               re.MULTILINE)
+
+
+def _trace_terminal(text):
+    """True once both the selftest END and the [sched-tick] END landed.
+
+    Evidence must precede the ENDs (enforced by parse_sched_tick_evidence),
+    so a trace that carries both is complete: waiting for the absolute
+    deadline can only add latency to an already-decided failure.
+    """
+    return bool(SELFTEST_END_RE.search(text) and END_RE.search(text))
+
+
 def run_boot(args, cpus, repetition, deadline_s=None, dtb_factory=None):
     """One QEMU boot of the tick variant.
 
@@ -708,7 +724,8 @@ def run_boot(args, cpus, repetition, deadline_s=None, dtb_factory=None):
                                  timeout_s=budget - drain,
                                  argv_override=command)
         session.start()
-        session.wait_for(lambda text: parse_sched_tick_evidence(text, cpus)[0])
+        session.wait_for(lambda text: parse_sched_tick_evidence(text, cpus)[0]
+                          or _trace_terminal(text))
         session.observe(drain)
         child_exited_before_runner_stop = session.returncode is not None
         session.stop()
