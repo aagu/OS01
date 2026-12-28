@@ -9300,6 +9300,32 @@
       ]
     },
     {
+      "id": "test_gui6f_packages",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui6f.packages_parse_and_proc"
+      ],
+      "link": "gui6f-packages",
+      "framework": "none",
+      "subcases": [
+        "cli_defaults_and_overrides",
+        "list_files_verify_9tags_and_exit_codes",
+        "log_ring_and_state_model",
+        "dual_pipe_proc_and_eof_drain",
+        "three_form_factor_layout"
+      ],
+      "source": "hosttests/cases/test_gui6f_packages.c",
+      "subject": "gui6f-packages",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gui_input_suite",
       "layer": "host",
       "subsystem": "gui",
