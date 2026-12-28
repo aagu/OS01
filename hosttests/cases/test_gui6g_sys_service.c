@@ -92,6 +92,40 @@ static void test_desktop_config_roundtrip_and_watch(void)
     assert_true(polled.focus_ring_dp == 2u);
     assert_true(strcmp(polled.wallpaper, DESKTOP_CONF_DEFAULT_WP) == 0);
 
+    /* Trailing garbage, invalid tty_sync, '..' wallpaper, and oversized line (>384 B) */
+    fp = fopen(path, "w");
+    assert_true(fp != NULL);
+    fprintf(fp, "tty_sync=1\nscale=100abc\nfocus_ring=abc\ntty_sync=invalid\n"
+                "wallpaper=/usr/share/wallpapers/../etc/passwd\n");
+    fprintf(fp, "# ");
+    for (int i = 0; i < 420; i++) {
+        fputc('x', fp);
+    }
+    fprintf(fp, "dark=0\nscale=200\n");
+    fclose(fp);
+
+    assert_true(desktop_config_load(path, &polled) == 0);
+    assert_true(polled.scale_pct == 200u);
+    assert_true(polled.focus_ring_dp == 2u);
+    assert_true(polled.tty_sync);
+    assert_true(!polled.dark_mode); /* default false, oversized line tail discarded */
+    assert_true(strcmp(polled.wallpaper, DESKTOP_CONF_DEFAULT_WP) == 0);
+
+    /* Oversized line where tail looks like a key=value must be discarded */
+    fp = fopen(path, "w");
+    assert_true(fp != NULL);
+    fprintf(fp, "wallpaper=/");
+    for (int i = 0; i < 420; i++) {
+        fputc('a', fp);
+    }
+    fprintf(fp, "scale=150\ndark=1\n");
+    fclose(fp);
+
+    assert_true(desktop_config_load(path, &polled) == 0);
+    assert_true(polled.scale_pct == 100u);
+    assert_true(polled.dark_mode);
+    assert_true(strcmp(polled.wallpaper, DESKTOP_CONF_DEFAULT_WP) == 0);
+
     (void)unlink(path);
     (void)rmdir(dir);
 }
@@ -117,6 +151,18 @@ static void test_sys_service_parsers_and_probes(void)
     assert_true(ssh.running);
     assert_true(ssh.pid == 4242);
 
+    /* 1a-zombie. Zombie dropbear must NOT be reported as running */
+    fp = fopen(status_path, "w");
+    assert_true(fp != NULL);
+    fprintf(fp, "Name:\tdropbear\nPid:\t4242\nState:\tZ (zombie)\n");
+    fclose(fp);
+    ssh = sys_service_probe_ssh_in(proc_dir);
+    assert_true(!ssh.running);
+
+    /* sys_service_stop_ssh rejects pid <= 1 */
+    assert_true(sys_service_stop_ssh(0) == -1);
+    assert_true(sys_service_stop_ssh(-1) == -1);
+
     /* 1b. Fallback to /proc/<pid>/cmdline when status is absent */
     (void)unlink(status_path);
     snprintf(cmdline_path, sizeof(cmdline_path), "%s/cmdline", pid_dir);
@@ -136,14 +182,18 @@ static void test_sys_service_parsers_and_probes(void)
     assert_true(!ssh.running);
     (void)rmdir(proc_dir);
 
-    /* 2. External mounts parser */
+    /* 2. External mounts parser (including oversized line >512 B) */
     FILE *mf = tmpfile();
     assert_true(mf != NULL);
     fprintf(mf,
             "/dev/vda1 / ext2 rw 0 0\n"
             "proc /proc proc rw 0 0\n"
-            "/dev/sda1 /mnt/usb0 fat32 rw 0 0\n"
-            "/dev/sdb1 /mnt/backup ext2 ro 0 0\n");
+            "/dev/sda1 /mnt/usb0 fat32 rw 0 0\n");
+    for (int i = 0; i < 550; i++) {
+        fputc('z', mf);
+    }
+    fprintf(mf, " /dev/sdc1 /mnt/ghost ext2 rw 0 0\n"
+                "/dev/sdb1 /mnt/backup ext2 ro 0 0\n");
     rewind(mf);
     sys_mount_entry_t mounts[4];
     size_t mc = sys_service_parse_external_mounts(mf, mounts, 4);
@@ -152,7 +202,7 @@ static void test_sys_service_parsers_and_probes(void)
     assert_true(strcmp(mounts[0].mountpoint, "/mnt/usb0") == 0);
     assert_true(strcmp(mounts[1].fstype, "ext2") == 0);
 
-    /* 3. meminfo parser + live sysinfo snapshot (CLOCK_MONOTONIC) */
+    /* 3. meminfo parser + MemFree fallback + live sysinfo snapshot (CLOCK_MONOTONIC) */
     FILE *memf = tmpfile();
     assert_true(memf != NULL);
     fprintf(memf, "MemTotal:       524288 kB\nMemFree:        100000 kB\nMemAvailable:   312000 kB\n");
@@ -163,14 +213,26 @@ static void test_sys_service_parsers_and_probes(void)
     assert_true(total_kb == 524288ULL);
     assert_true(avail_kb == 312000ULL);
 
+    memf = tmpfile();
+    assert_true(memf != NULL);
+    fprintf(memf, "MemTotal:       262144 kB\nMemFree:        123456 kB\n");
+    rewind(memf);
+    sys_service_parse_meminfo(memf, &total_kb, &avail_kb);
+    fclose(memf);
+    assert_true(total_kb == 262144ULL);
+    assert_true(avail_kb == 123456ULL);
+
     sys_info_snapshot_t snap;
     sys_service_read_sysinfo(&snap);
     assert_true(snap.sysname[0] != '\0');
     assert_true(!snap.wifi_available);
 
-    /* 4. setres -l parser */
+    /* 4. setres -l parser: overflow token, deduplication, and SYS_SVC_MAX_MODES cap */
     const char *setres_out =
         "Supported modes:\n"
+        "  99999999999999999999999999999999999x720\n"
+        "  1280x99999999999999999999999999999999999\n"
+        "  800x600\n"
         "  800x600\n"
         "  1024x768\n"
         "  1280x720 *\n"
@@ -185,16 +247,27 @@ static void test_sys_service_parsers_and_probes(void)
     assert_true(dm.modes[3].width == 1920u);
     assert_true(dm.modes[3].height == 1080u);
 
-    /* 5. Wallpaper enumerator */
+    char many_modes[1024];
+    size_t pos = 0u;
+    for (uint32_t i = 0; i < SYS_SVC_MAX_MODES + 4u; i++) {
+        pos += (size_t)snprintf(many_modes + pos, sizeof(many_modes) - pos,
+                                "  %ux%u\n", 640u + i * 16u, 480u + i * 12u);
+    }
+    sys_service_parse_setres_list(many_modes, &dm);
+    assert_true(dm.count == SYS_SVC_MAX_MODES);
+
+    /* 5. Wallpaper enumerator: sorting, hidden files, cap truncation, NULL out_paths */
     char wp_dir[] = "/tmp/os01-gui6g-wp.XXXXXX";
     assert_true(mkdtemp(wp_dir) != NULL);
-    char f1[256], f2[256], f3[256];
+    char f1[256], f2[256], f3[256], f4[256];
     snprintf(f1, sizeof(f1), "%s/b_wall.jpg", wp_dir);
     snprintf(f2, sizeof(f2), "%s/a_wall.ppm", wp_dir);
     snprintf(f3, sizeof(f3), "%s/notes.txt", wp_dir);
+    snprintf(f4, sizeof(f4), "%s/.hidden.jpg", wp_dir);
     FILE *w1 = fopen(f1, "w"); assert_true(w1 != NULL); fclose(w1);
     FILE *w2 = fopen(f2, "w"); assert_true(w2 != NULL); fclose(w2);
     FILE *w3 = fopen(f3, "w"); assert_true(w3 != NULL); fclose(w3);
+    FILE *w4 = fopen(f4, "w"); assert_true(w4 != NULL); fclose(w4);
 
     char wps[4][SYS_SVC_PATH_MAX];
     size_t wc = sys_service_list_wallpapers(wp_dir, wps, 4);
@@ -202,7 +275,10 @@ static void test_sys_service_parsers_and_probes(void)
     assert_true(strstr(wps[0], "a_wall.ppm") != NULL);
     assert_true(strstr(wps[1], "b_wall.jpg") != NULL);
 
-    (void)unlink(f1); (void)unlink(f2); (void)unlink(f3);
+    assert_true(sys_service_list_wallpapers(wp_dir, wps, 1) == 1u);
+    assert_true(sys_service_list_wallpapers(wp_dir, NULL, 0) == 2u);
+
+    (void)unlink(f1); (void)unlink(f2); (void)unlink(f3); (void)unlink(f4);
     (void)rmdir(wp_dir);
 }
 

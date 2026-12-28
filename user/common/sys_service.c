@@ -5,11 +5,15 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -37,6 +41,7 @@ static bool status_matches_dropbear(const char *status_path)
     if (!fp) return false;
     char line[160];
     bool matched = false;
+    bool is_zombie = false;
     while (fgets(line, (int)sizeof(line), fp) != NULL) {
         if (strncmp(line, "Name:", 5) == 0) {
             const char *p = line + 5;
@@ -52,11 +57,16 @@ static bool status_matches_dropbear(const char *status_path)
             if (strcmp(name, "dropbear") == 0) {
                 matched = true;
             }
-            break;
+        } else if (strncmp(line, "State:", 6) == 0) {
+            const char *p = line + 6;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == 'Z') {
+                is_zombie = true;
+            }
         }
     }
     fclose(fp);
-    return matched;
+    return matched && !is_zombie;
 }
 
 static bool cmdline_matches_dropbear(const char *cmdline_path)
@@ -96,11 +106,15 @@ sys_ssh_status_t sys_service_probe_ssh_in(const char *proc_root)
             continue;
         }
         char pbuf[SYS_SVC_PATH_MAX];
+        struct stat st;
         int n = snprintf(pbuf, sizeof(pbuf), "%s/%s/status", root, ent->d_name);
-        if (n > 0 && (size_t)n < sizeof(pbuf) && status_matches_dropbear(pbuf)) {
-            res.running = true;
-            res.pid = (int64_t)strtoll(ent->d_name, NULL, 10);
-            break;
+        if (n > 0 && (size_t)n < sizeof(pbuf) && stat(pbuf, &st) == 0) {
+            if (status_matches_dropbear(pbuf)) {
+                res.running = true;
+                res.pid = (int64_t)strtoll(ent->d_name, NULL, 10);
+                break;
+            }
+            continue;
         }
         n = snprintf(pbuf, sizeof(pbuf), "%s/%s/cmdline", root, ent->d_name);
         if (n > 0 && (size_t)n < sizeof(pbuf) && cmdline_matches_dropbear(pbuf)) {
@@ -127,15 +141,56 @@ int sys_service_start_ssh(const char *dropbear_bin)
         return -1;
     }
     if (pid == 0) {
+        pid_t grand = fork();
+        if (grand < 0) {
+            _exit(127);
+        }
+        if (grand > 0) {
+            _exit(0);
+        }
+
+        sigset_t empty;
+        sigemptyset(&empty);
+        (void)sigprocmask(SIG_SETMASK, &empty, NULL);
+        (void)signal(SIGPIPE, SIG_DFL);
+        (void)signal(SIGINT, SIG_DFL);
+        (void)signal(SIGTERM, SIG_DFL);
+        (void)signal(SIGCHLD, SIG_DFL);
+
         (void)setsid();
-        for (int fd = 3; fd < 64; fd++) {
+
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            (void)dup2(devnull, STDIN_FILENO);
+            (void)dup2(devnull, STDOUT_FILENO);
+            (void)dup2(devnull, STDERR_FILENO);
+            if (devnull > STDERR_FILENO) {
+                (void)close(devnull);
+            }
+        }
+
+        int max_fd = 256;
+#ifdef _SC_OPEN_MAX
+        long sc = sysconf(_SC_OPEN_MAX);
+        if (sc > 3 && sc <= 1024) {
+            max_fd = (int)sc;
+        }
+#endif
+        for (int fd = 3; fd < max_fd; fd++) {
             (void)close(fd);
         }
         char *const argv[] = { (char *)bin, "-R", "-F", NULL };
         execv(bin, argv);
         _exit(127);
     }
-    return 0;
+
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) {
+            return -1;
+        }
+    }
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
 }
 
 int sys_service_stop_ssh(int64_t pid)
@@ -152,6 +207,13 @@ size_t sys_service_parse_external_mounts(FILE *fp, sys_mount_entry_t *out, size_
     size_t count = 0u;
     char line[512];
     while (fgets(line, (int)sizeof(line), fp) != NULL) {
+        if (strchr(line, '\n') == NULL && !feof(fp)) {
+            int ch;
+            while ((ch = fgetc(fp)) != EOF && ch != '\n') {
+                /* discard remainder of oversized line */
+            }
+            continue;
+        }
         char dev[64] = {0};
         char mp[SYS_SVC_PATH_MAX] = {0};
         char fst[32] = {0};
@@ -291,6 +353,9 @@ size_t sys_service_list_wallpapers(const char *dir_path,
             memcpy(out_paths[j], key, sizeof(key));
         }
     }
+    if (!out_paths) {
+        return count;
+    }
     return (count < cap) ? count : cap;
 }
 
@@ -304,15 +369,23 @@ static bool parse_wxh_token(const char *s, uint32_t *out_w, uint32_t *out_h)
             while (*p >= '0' && *p <= '9') {
                 w = w * 10ul + (unsigned long)(*p - '0');
                 p++;
+                if (w > 7680ul) {
+                    while (*p >= '0' && *p <= '9') p++;
+                    break;
+                }
             }
-            if ((*p == 'x' || *p == 'X') && p[1] >= '0' && p[1] <= '9') {
+            if (w <= 7680ul && (*p == 'x' || *p == 'X') && p[1] >= '0' && p[1] <= '9') {
                 p++;
                 unsigned long h = 0ul;
                 while (*p >= '0' && *p <= '9') {
                     h = h * 10ul + (unsigned long)(*p - '0');
                     p++;
+                    if (h > 4320ul) {
+                        while (*p >= '0' && *p <= '9') p++;
+                        break;
+                    }
                 }
-                if (w >= 320ul && w <= 7680ul && h >= 200ul && h <= 4320ul) {
+                if (w >= 320ul && h >= 200ul && h <= 4320ul) {
                     *out_w = (uint32_t)w;
                     *out_h = (uint32_t)h;
                     return true;

@@ -589,8 +589,22 @@ static void desktop_config_watch_sync_and_self_write_suppression(void)
     assert_eq(150u, br.state.scale_pct);
     assert_eq((uint32_t)SHELL_FORM_COMPACT, (uint32_t)br.state.form_factor);
 
-    /* Self-write suppression: subsequent poll with no external change returns false. */
-    assert_true(!shell_wm_bridge_poll_config(&br, 1000ull));
+    /* Self-write suppression: queue SHELL_INTENT_WM_SET_CONFIG -> bridge saves & calls mark_saved(). */
+    shell_intent_t si;
+    memset(&si, 0, sizeof(si));
+    si.kind = SHELL_INTENT_WM_SET_CONFIG;
+    si.wm_cfg.field_mask = WM_SHELL_CFG_THEME_SEED | WM_SHELL_CFG_DARK_MODE;
+    si.wm_cfg.theme_seed = (uint32_t)GFX_SEED_ORCHID;
+    si.wm_cfg.dark_mode = 0u;
+    assert_true(br.state.intents.count < SHELL_MAX_INTENTS);
+    br.state.intents.items[br.state.intents.count++] = si;
+    assert_eq(0, shell_wm_bridge_step(&br, 1000ull));
+    assert_true(!shell_wm_bridge_poll_config(&br, 1010ull));
+
+    desktop_config_t saved;
+    assert_eq(0, desktop_config_load(conf_path, &saved));
+    assert_eq((uint32_t)GFX_SEED_ORCHID, saved.theme_seed);
+    assert_true(!saved.dark_mode);
 
     shell_wm_bridge_shutdown(&br);
     pthread_mutex_lock(&sctx.mu);

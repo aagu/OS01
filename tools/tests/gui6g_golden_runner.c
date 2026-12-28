@@ -21,7 +21,10 @@ static int write_ppm(const char *path, const uint32_t *pixels, uint32_t w, uint3
 {
     FILE *fp = fopen(path, "wb");
     if (!fp) return -1;
-    fprintf(fp, "P6\n%u %u\n255\n", w, h);
+    if (fprintf(fp, "P6\n%u %u\n255\n", w, h) < 0) {
+        fclose(fp);
+        return -1;
+    }
     uint8_t *row = (uint8_t *)malloc((size_t)w * 3u);
     if (!row) {
         fclose(fp);
@@ -42,7 +45,9 @@ static int write_ppm(const char *path, const uint32_t *pixels, uint32_t w, uint3
         }
     }
     free(row);
-    fclose(fp);
+    if (fclose(fp) != 0) {
+        return -1;
+    }
     return 0;
 }
 
@@ -146,6 +151,9 @@ int main(int argc, char **argv)
             scene = argv[++i];
         } else if (strcmp(argv[i], "--dump-ppm") == 0 && i + 1 < argc) {
             dump_ppm = argv[++i];
+        } else {
+            fprintf(stderr, "usage: gui6g_golden_runner --scene <name> --dump-ppm <path>\n");
+            return 1;
         }
     }
     if (!scene || !dump_ppm) {

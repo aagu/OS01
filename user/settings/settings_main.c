@@ -48,29 +48,40 @@ typedef struct settings_app {
 static void write_probe(const settings_app_t *app)
 {
     if (!app || !app->cli.probe_explicit || app->cli.probe_path[0] == '\0') return;
-    char tmp[SETTINGS_PATH_MAX + 16u];
-    snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", app->cli.probe_path, (long)getpid());
+    char tmp[SETTINGS_PATH_MAX + 32u];
+    int n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", app->cli.probe_path, (long)getpid());
+    if (n < 0 || (size_t)n >= sizeof(tmp)) return;
     FILE *fp = fopen(tmp, "wb");
     if (!fp) return;
-    fprintf(fp,
-            "section=%s\n"
-            "scale_pct=%u\n"
-            "seed=%s\n"
-            "dark_mode=%d\n"
-            "focus_ring_dp=%u\n"
-            "tty_sync=%d\n"
-            "ssh_running=%d\n"
-            "mounts=%u\n",
-            settings_section_name(app->model.section),
-            (unsigned)app->model.cfg.scale_pct,
-            desktop_config_seed_to_str(app->model.cfg.theme_seed),
-            app->model.cfg.dark_mode ? 1 : 0,
-            (unsigned)app->model.cfg.focus_ring_dp,
-            app->model.cfg.tty_sync ? 1 : 0,
-            app->model.ssh.running ? 1 : 0,
-            (unsigned)app->model.mount_count);
-    fclose(fp);
-    (void)rename(tmp, app->cli.probe_path);
+    int ok = fprintf(fp,
+                     "section=%s\n"
+                     "scale_pct=%u\n"
+                     "seed=%s\n"
+                     "dark_mode=%d\n"
+                     "focus_ring_dp=%u\n"
+                     "tty_sync=%d\n"
+                     "ssh_running=%d\n"
+                     "mounts=%u\n",
+                     settings_section_name(app->model.section),
+                     (unsigned)app->model.cfg.scale_pct,
+                     desktop_config_seed_to_str(app->model.cfg.theme_seed),
+                     app->model.cfg.dark_mode ? 1 : 0,
+                     (unsigned)app->model.cfg.focus_ring_dp,
+                     app->model.cfg.tty_sync ? 1 : 0,
+                     app->model.ssh.running ? 1 : 0,
+                     (unsigned)app->model.mount_count);
+    if (ok < 0 || fflush(fp) != 0) {
+        (void)fclose(fp);
+        (void)unlink(tmp);
+        return;
+    }
+    if (fclose(fp) != 0) {
+        (void)unlink(tmp);
+        return;
+    }
+    if (rename(tmp, app->cli.probe_path) != 0) {
+        (void)unlink(tmp);
+    }
 }
 
 static void handle_hit(settings_app_t *app, settings_hit_result_t hit, uint64_t now_ms)
@@ -227,7 +238,9 @@ int main(int argc, char **argv)
     const char *env_sock = getenv("WM_SOCKET");
     if (!app.cli.socket_explicit && env_sock && env_sock[0] != '\0') {
         const char *v = (strncmp(env_sock, "unix://", 7) == 0) ? (env_sock + 7) : env_sock;
-        snprintf(app.cli.socket_path, sizeof(app.cli.socket_path), "%s", v);
+        if (v[0] != '\0' && strlen(v) < sizeof(app.cli.socket_path)) {
+            snprintf(app.cli.socket_path, sizeof(app.cli.socket_path), "%s", v);
+        }
     }
 
     signal(SIGINT, on_stop_signal);
@@ -305,6 +318,9 @@ int main(int argc, char **argv)
             }
             if ((pfds[0].revents & POLLIN) != 0) {
                 if (wm_client_dispatch(app.client) != 0 && errno != EAGAIN) break;
+            }
+            if (nfds > 1u && (pfds[1].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                (void)settings_model_poll_job(&app.model, now_monotonic_ms());
             }
         }
     }

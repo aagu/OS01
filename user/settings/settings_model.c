@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 void settings_model_init(settings_model_t *m, const settings_cli_config_t *cli)
@@ -58,9 +59,23 @@ void settings_model_shutdown(settings_model_t *m)
     }
     if (m->job.pid > 0) {
         int st = 0;
-        if (waitpid(m->job.pid, &st, WNOHANG) == 0) {
-            (void)kill(m->job.pid, SIGTERM);
-            (void)waitpid(m->job.pid, &st, WNOHANG);
+        pid_t w = -1;
+        for (int i = 0; i < 20; i++) {
+            w = waitpid(m->job.pid, &st, WNOHANG);
+            if (w == m->job.pid || (w < 0 && errno != EINTR)) {
+                break;
+            }
+            if (i == 0 && w == 0) {
+                (void)kill(m->job.pid, SIGTERM);
+            }
+            struct timespec ts = { 0, 10000000l }; /* 10 ms */
+            (void)nanosleep(&ts, NULL);
+        }
+        if (w == 0) {
+            (void)kill(m->job.pid, SIGKILL);
+            do {
+                w = waitpid(m->job.pid, &st, 0);
+            } while (w < 0 && errno == EINTR);
         }
         m->job.pid = -1;
     }
@@ -162,13 +177,12 @@ int settings_model_set_scale(settings_model_t *m, uint32_t scale_pct, uint64_t n
     int rc = save_cfg_with_feedback(m, NULL, now_ms);
 
     if (m->cfg.tty_sync) {
+        m->pending_wm_scale = true;
+        m->pending_wm_scale_pct = scale_pct;
         char pct_str[16];
         snprintf(pct_str, sizeof(pct_str), "%u", (unsigned)scale_pct);
         char *const argv[] = { "/bin/setscale", pct_str, "--all", NULL };
-        if (settings_model_start_job(m, SETTINGS_JOB_SETSCALE, "setscale --all", argv, now_ms) != 0) {
-            m->pending_wm_scale = true;
-            m->pending_wm_scale_pct = scale_pct;
-        }
+        (void)settings_model_start_job(m, SETTINGS_JOB_SETSCALE, "setscale --all", argv, now_ms);
     } else {
         m->pending_wm_scale = true;
         m->pending_wm_scale_pct = scale_pct;
@@ -229,7 +243,10 @@ int settings_model_toggle_ssh(settings_model_t *m, const char *dropbear_bin, uin
         return -1;
     }
     if (sys_service_start_ssh(bin) == 0) {
-        m->ssh.running = true;
+        m->ssh = sys_service_probe_ssh();
+        if (!m->ssh.running) {
+            m->ssh.running = true;
+        }
         settings_model_show_snackbar(m, "SSH service started", now_ms);
         return 0;
     }
@@ -303,10 +320,22 @@ int settings_model_start_job(settings_model_t *m,
     }
     if (pid == 0) {
         close(pfd[0]);
-        (void)dup2(pfd[1], STDOUT_FILENO);
-        (void)dup2(pfd[1], STDERR_FILENO);
-        close(pfd[1]);
-        for (int fd = 3; fd < 64; fd++) {
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            if (dup2(devnull, STDIN_FILENO) < 0) _exit(126);
+            if (devnull > 2) close(devnull);
+        }
+        if (dup2(pfd[1], STDOUT_FILENO) < 0) _exit(126);
+        if (dup2(pfd[1], STDERR_FILENO) < 0) _exit(126);
+        if (pfd[1] > 2) close(pfd[1]);
+        long max_fd = 256;
+#ifdef _SC_OPEN_MAX
+        long sc_max = sysconf(_SC_OPEN_MAX);
+        if (sc_max > 0) {
+            max_fd = (sc_max > 1024) ? 1024 : sc_max;
+        }
+#endif
+        for (int fd = 3; fd < (int)max_fd; fd++) {
             (void)close(fd);
         }
         execv(argv[0], argv);
@@ -339,8 +368,17 @@ bool settings_model_poll_job(settings_model_t *m, uint64_t now_ms)
             if (m->job.output_len + 1u >= sizeof(m->job.output)) {
                 char discard[128];
                 ssize_t r = read(m->job.pipe_fd, discard, sizeof(discard));
-                if (r <= 0) break;
-                continue;
+                if (r > 0) continue;
+                if (r < 0 && errno == EINTR) continue;
+#ifdef EWOULDBLOCK
+                if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+#else
+                if (r == 0 || (r < 0 && errno != EAGAIN)) {
+#endif
+                    close(m->job.pipe_fd);
+                    m->job.pipe_fd = -1;
+                }
+                break;
             }
             ssize_t r = read(m->job.pipe_fd,
                              m->job.output + m->job.output_len,
@@ -348,8 +386,14 @@ bool settings_model_poll_job(settings_model_t *m, uint64_t now_ms)
             if (r > 0) {
                 m->job.output_len += (size_t)r;
                 m->job.output[m->job.output_len] = '\0';
+            } else if (r < 0 && errno == EINTR) {
+                continue;
             } else {
-                if (r == 0) {
+#ifdef EWOULDBLOCK
+                if (r == 0 || (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+#else
+                if (r == 0 || (r < 0 && errno != EAGAIN)) {
+#endif
                     close(m->job.pipe_fd);
                     m->job.pipe_fd = -1;
                 }
@@ -359,9 +403,27 @@ bool settings_model_poll_job(settings_model_t *m, uint64_t now_ms)
     }
 
     int status = 0;
-    pid_t w = waitpid(m->job.pid, &status, WNOHANG);
-    if (w <= 0) {
+    pid_t w;
+    do {
+        w = waitpid(m->job.pid, &status, WNOHANG);
+    } while (w < 0 && errno == EINTR);
+    if (w == 0) {
         return false;
+    }
+    if (w < 0) {
+        if (m->job.pipe_fd >= 0) {
+            close(m->job.pipe_fd);
+            m->job.pipe_fd = -1;
+        }
+        m->job.active = false;
+        m->job.pid = -1;
+        m->job.last_failed = true;
+        m->job.last_exit_code = -1;
+        char msg[SETTINGS_SNACKBAR_MAX];
+        snprintf(msg, sizeof(msg), "%s lost child process", m->job.label);
+        settings_model_show_snackbar(m, msg, now_ms);
+        m->dirty = true;
+        return true;
     }
 
     if (m->job.pipe_fd >= 0) {
@@ -370,15 +432,21 @@ bool settings_model_poll_job(settings_model_t *m, uint64_t now_ms)
             ssize_t r = read(m->job.pipe_fd,
                              m->job.output + m->job.output_len,
                              sizeof(m->job.output) - 1u - m->job.output_len);
-            if (r <= 0) break;
-            m->job.output_len += (size_t)r;
-            m->job.output[m->job.output_len] = '\0';
+            if (r > 0) {
+                m->job.output_len += (size_t)r;
+                m->job.output[m->job.output_len] = '\0';
+            } else if (r < 0 && errno == EINTR) {
+                continue;
+            } else {
+                break;
+            }
         }
         close(m->job.pipe_fd);
         m->job.pipe_fd = -1;
     }
 
-    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+    int code = WIFEXITED(status) ? WEXITSTATUS(status)
+             : (WIFSIGNALED(status) ? (128 + WTERMSIG(status)) : 128);
     m->job.last_exit_code = code;
     m->job.last_failed = (code != 0);
     m->job.active = false;

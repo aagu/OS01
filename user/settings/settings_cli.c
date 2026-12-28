@@ -3,6 +3,7 @@
  */
 #include "settings_cli.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,10 +34,11 @@ const char *settings_section_name(settings_section_t sec)
 
 static bool parse_u32(const char *s, uint32_t *out)
 {
-    if (!s || s[0] == '\0' || !out) return false;
+    if (!s || s[0] < '0' || s[0] > '9' || !out) return false;
+    errno = 0;
     char *end = NULL;
     unsigned long v = strtoul(s, &end, 10);
-    if (!end || *end != '\0') return false;
+    if (errno == ERANGE || !end || *end != '\0' || v > (unsigned long)UINT32_MAX) return false;
     *out = (uint32_t)v;
     return true;
 }

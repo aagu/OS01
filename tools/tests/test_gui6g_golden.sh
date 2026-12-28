@@ -14,8 +14,16 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gui6g-golden.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 UPDATE=0
-if [ "${1:-}" = "--update" ]; then
-    UPDATE=1
+if [ "$#" -gt 1 ]; then
+    echo "Usage: $0 [--update]" >&2
+    exit 2
+elif [ "$#" -eq 1 ]; then
+    if [ "$1" = "--update" ]; then
+        UPDATE=1
+    else
+        echo "Usage: $0 [--update]" >&2
+        exit 2
+    fi
 fi
 
 HOST_CC="${HOST_CC:-clang}"
@@ -25,7 +33,6 @@ GFX_FLAGS=(
     -O2 -Wall -Wextra -Wno-unused-parameter -Wno-macro-redefined -DOS01_HOST_TEST
     -I"${ROOT}/libgfx"
     -I"${ROOT}/shared/include"
-    -I"${ROOT}/kernel/include" -I"${ROOT}/kernel/include" -I"${ROOT}/shared/include"
     -I"${ROOT}/kernel/include"
     "-Derrno=(*__errno_location())"
     -include "${ROOT}/hosttests/include/gfx_client_errno.h"
@@ -39,8 +46,6 @@ APP_FLAGS=(
     -I"${ROOT}/libgui/include"
     -I"${ROOT}/libwm/include"
     -I"${ROOT}/libgfx"
-    -I"${ROOT}/shared/include"
-    -I"${ROOT}/kernel/include"
 )
 
 # 1. Compile libgfx production objects
@@ -57,10 +62,11 @@ done
 for src in desktop_config.c sys_service.c; do
     "$HOST_CC" "${APP_FLAGS[@]}" -c "${ROOT}/user/common/${src}" -o "${TMP_DIR}/${src%.c}.o"
 done
-for src in settings_cli.c settings_model.c settings_layout.c settings_render.c; do
+for src in settings_cli.c settings_model.c settings_layout.c; do
     "$HOST_CC" "${APP_FLAGS[@]}" -c "${ROOT}/user/settings/${src}" -o "${TMP_DIR}/${src%.c}.o"
 done
-"$HOST_CC" "${APP_FLAGS[@]}" -c "${ROOT}/tools/tests/gui6g_golden_runner.c" -o "${TMP_DIR}/runner.o"
+"$HOST_CC" "${APP_FLAGS[@]}" -I"${ROOT}/kernel/include" -I"${ROOT}/shared/include" -c "${ROOT}/user/settings/settings_render.c" -o "${TMP_DIR}/settings_render.o"
+"$HOST_CC" "${APP_FLAGS[@]}" -I"${ROOT}/kernel/include" -I"${ROOT}/shared/include" -c "${ROOT}/tools/tests/gui6g_golden_runner.c" -o "${TMP_DIR}/runner.o"
 
 "$HOST_CC" "${TMP_DIR}"/*.o -lm -o "$BIN"
 
