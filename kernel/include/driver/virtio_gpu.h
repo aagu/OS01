@@ -29,6 +29,9 @@
 #define VIRTIO_GPU_CFG_NUM_SCANOUTS    0x08u
 #define VIRTIO_GPU_CFG_NUM_CAPSETS     0x0Cu
 
+/* Device config event bits */
+#define VIRTIO_GPU_EVENT_DISPLAY       (1u << 0)
+
 /* Control header flags */
 #define VIRTIO_GPU_FLAG_FENCE          (1u << 0)
 
@@ -43,6 +46,10 @@ enum virtio_gpu_ctrl_type {
     VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D     = 0x0105,
     VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING = 0x0106,
     VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING = 0x0107,
+
+    /* Cursor commands (submitted on cursorq) */
+    VIRTIO_GPU_CMD_UPDATE_CURSOR           = 0x0300,
+    VIRTIO_GPU_CMD_MOVE_CURSOR             = 0x0301,
 
     /* Success responses */
     VIRTIO_GPU_RESP_OK_NODATA              = 0x1100,
@@ -144,6 +151,23 @@ struct __attribute__((packed)) virtio_gpu_resource_flush {
     uint32_t padding;
 };
 
+
+struct __attribute__((packed)) virtio_gpu_cursor_pos {
+    uint32_t scanout_id;
+    uint32_t x;
+    uint32_t y;
+    uint32_t padding;
+};
+
+struct __attribute__((packed)) virtio_gpu_update_cursor {
+    struct virtio_gpu_ctrl_hdr hdr;
+    struct virtio_gpu_cursor_pos pos;
+    uint32_t resource_id;
+    uint32_t hot_x;
+    uint32_t hot_y;
+    uint32_t padding;
+};
+
 /* Wire-format size assertions (VirtIO 1.2 §5.7.6) */
 _Static_assert(sizeof(struct virtio_gpu_ctrl_hdr) == 24, "ctrl_hdr size");
 _Static_assert(sizeof(struct virtio_gpu_rect) == 16, "rect size");
@@ -156,6 +180,8 @@ _Static_assert(sizeof(struct virtio_gpu_resource_attach_backing) == 32, "attach_
 _Static_assert(sizeof(struct virtio_gpu_set_scanout) == 48, "set_scanout size");
 _Static_assert(sizeof(struct virtio_gpu_transfer_to_host_2d) == 56, "transfer_2d size");
 _Static_assert(sizeof(struct virtio_gpu_resource_flush) == 48, "flush size");
+_Static_assert(sizeof(struct virtio_gpu_cursor_pos) == 16, "cursor_pos size");
+_Static_assert(sizeof(struct virtio_gpu_update_cursor) == 56, "update_cursor size");
 
 int virtio_gpu_pci_driver_init(void);
 
