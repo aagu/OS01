@@ -286,6 +286,12 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
     case GFX_UNBIND_INPUT:
         rv = mock_ioctl_unbind_rv;
         break;
+    case GFX_GET_DISPLAY_CAPS:
+    case GFX_CURSOR_SET_IMAGE:
+    case GFX_CURSOR_MOVE:
+    case GFX_POLL_DISPLAY_EVT:
+        rv = 0;
+        break;
     default:
         rv = -ENOTTY;
         break;
@@ -2720,4 +2726,61 @@ HOST_CASE(HOSTTEST_SUITE_ID, prim_test_glyph_alpha_blend_and_stride, reset_mocks
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_glyph_alpha_clipped_and_null_safety, reset_mocks, test_glyph_alpha_clipped_and_null_safety, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_sprite_blit_scaled_modes_and_clip, reset_mocks, test_sprite_blit_scaled_modes_and_clip, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, prim_test_glyph_mask_stride_2, reset_mocks, test_glyph_mask_stride_2, NULL);
+
+static void test_disp1a_libgfx_wrappers(void)
+{
+    TEST_SUITE("libgfx: DISP-1A caps/cursor/events wrappers");
+    struct fb_caps caps;
+    struct fb_display_event ev;
+    uint32_t pix[4] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+
+    /* NULL guards issue no ioctl */
+    int before = mock_ioctl_count;
+    errno = 0;
+    assert_eq(-1, gfx_get_display_caps(NULL, &caps));
+    assert_eq(EINVAL, errno);
+    assert_eq(-1, gfx_cursor_set_image(NULL, 2, 2, 0, 0, pix));
+    assert_eq(EINVAL, errno);
+    assert_eq(-1, gfx_cursor_move(NULL, 10, 20, true));
+    assert_eq(EINVAL, errno);
+    assert_eq(-1, gfx_poll_display_event(NULL, &ev));
+    assert_eq(EINVAL, errno);
+    assert_eq(before, mock_ioctl_count);
+
+    gfx_handle_t *h = gfx_open(0, 0, 4, 4);
+    assert_not_null(h);
+
+    /* Invalid cursor image args rejected client-side */
+    before = mock_ioctl_count;
+    assert_eq(-1, gfx_cursor_set_image(h, 2, 0, 0, 0, pix));
+    assert_eq(EINVAL, errno);
+    assert_eq(-1, gfx_cursor_set_image(h, 2, 2, 2, 0, pix));
+    assert_eq(EINVAL, errno);
+    assert_eq(-1, gfx_cursor_set_image(h, 65, 2, 0, 0, pix));
+    assert_eq(EINVAL, errno);
+    assert_eq(-1, gfx_cursor_set_image(h, 2, 2, 0, 0, NULL));
+    assert_eq(EINVAL, errno);
+    assert_eq(before, mock_ioctl_count);
+
+    /* Valid calls dispatch exact DISP-1A ioctls */
+    int idx = mock_ioctl_count;
+    assert_eq(0, gfx_get_display_caps(h, &caps));
+    assert_eq((unsigned long)GFX_GET_DISPLAY_CAPS, mock_ioctl_log[idx].cmd);
+
+    idx = mock_ioctl_count;
+    assert_eq(0, gfx_cursor_set_image(h, 2, 2, 1, 0, pix));
+    assert_eq((unsigned long)GFX_CURSOR_SET_IMAGE, mock_ioctl_log[idx].cmd);
+
+    idx = mock_ioctl_count;
+    assert_eq(0, gfx_cursor_move(h, 12, 34, true));
+    assert_eq((unsigned long)GFX_CURSOR_MOVE, mock_ioctl_log[idx].cmd);
+
+    idx = mock_ioctl_count;
+    assert_eq(0, gfx_poll_display_event(h, &ev));
+    assert_eq((unsigned long)GFX_POLL_DISPLAY_EVT, mock_ioctl_log[idx].cmd);
+
+    gfx_close(h);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_disp1a_libgfx_wrappers, reset_mocks, test_disp1a_libgfx_wrappers, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -726,6 +726,8 @@ int main(int argc, char **argv)
 
     wm_render_state_t rs;
     wm_render_init(&rs);
+    (void)wm_render_enable_hw_cursor(gfx, &rs, srv.scene.scale_pct,
+                                     srv.scene.ptr_x, srv.scene.ptr_y);
     wm_render_frame(gfx, &srv, &rs);
 
     uint64_t loop_wakes = 0;
@@ -871,9 +873,13 @@ int main(int argc, char **argv)
 
         uint64_t now_ms = monotonic_ms();
         gui_ps2_expire(&ps2, now_ms);
-        bool cursor_dirty = !rs.has_prev_cursor ||
-                            rs.prev_cursor_rect.x != srv.scene.ptr_x ||
-                            rs.prev_cursor_rect.y != srv.scene.ptr_y;
+        if (rs.hw_cursor_active) {
+            wm_render_sync_hw_cursor(gfx, &srv, &rs);
+        }
+        bool cursor_dirty = !rs.hw_cursor_active &&
+                            (!rs.has_prev_cursor ||
+                             rs.prev_cursor_rect.x != srv.scene.ptr_x ||
+                             rs.prev_cursor_rect.y != srv.scene.ptr_y);
         bool frame_dirty = (srv.scene.damage_count > 0u) || cursor_dirty;
         if (frame_dirty) {
             if (immediate_present ||
@@ -909,6 +915,9 @@ int main(int argc, char **argv)
 
     if (tc_fd >= 0) {
         close(tc_fd);
+    }
+    if (rs.hw_cursor_active) {
+        (void)gfx_cursor_move(gfx, 0, 0, false);
     }
     wm_render_destroy(&rs);
     if (wm_ctl_bound) {

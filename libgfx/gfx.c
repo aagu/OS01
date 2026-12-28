@@ -434,3 +434,74 @@ int gfx_get_fd(const gfx_handle_t *h)
     return h->fd;
 }
 
+
+/* ── DISP-1A: Display capabilities, hardware cursor plane, display events ── */
+
+int gfx_get_display_caps(gfx_handle_t *h, struct fb_caps *out)
+{
+    if (!h || !out) {
+        errno = EINVAL;
+        return -1;
+    }
+    return ioctl(h->fd, GFX_GET_DISPLAY_CAPS, out);
+}
+
+int gfx_cursor_set_image(gfx_handle_t *h,
+                         uint32_t width, uint32_t height,
+                         uint32_t hot_x, uint32_t hot_y,
+                         const uint32_t *argb_pixels)
+{
+    if (!h) {
+        errno = EINVAL;
+        return -1;
+    }
+    if ((width == 0u) != (height == 0u)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (width > 0u) {
+        if (width > FB_CURSOR_MAX_SIZE || height > FB_CURSOR_MAX_SIZE ||
+            hot_x >= width || hot_y >= height || !argb_pixels) {
+            errno = EINVAL;
+            return -1;
+        }
+    } else if (hot_x != 0u || hot_y != 0u) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    struct fb_cursor_image_req req;
+    memset(&req, 0, sizeof(req));
+    req.width  = width;
+    req.height = height;
+    req.hot_x  = hot_x;
+    req.hot_y  = hot_y;
+    req.pixels = (uint64_t)(uintptr_t)argb_pixels;
+    req.flags  = 0;
+    req.reserved = 0;
+    return ioctl(h->fd, GFX_CURSOR_SET_IMAGE, &req);
+}
+
+int gfx_cursor_move(gfx_handle_t *h, int32_t x, int32_t y, bool visible)
+{
+    if (!h) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct fb_cursor_move_req req;
+    memset(&req, 0, sizeof(req));
+    req.x        = x;
+    req.y        = y;
+    req.visible  = visible ? 1u : 0u;
+    req.reserved = 0;
+    return ioctl(h->fd, GFX_CURSOR_MOVE, &req);
+}
+
+int gfx_poll_display_event(gfx_handle_t *h, struct fb_display_event *out)
+{
+    if (!h || !out) {
+        errno = EINVAL;
+        return -1;
+    }
+    return ioctl(h->fd, GFX_POLL_DISPLAY_EVT, out);
+}
