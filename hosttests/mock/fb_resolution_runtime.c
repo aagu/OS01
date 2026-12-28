@@ -428,3 +428,13 @@ void putchar_at_shadow_only(const printk_fb_view_t *view, uint8_t *shadow,
     (void)view; (void)shadow; (void)col; (void)row;
     (void)FRcolor; (void)BKcolor; (void)c;
 }
+
+__attribute__((weak)) void *kmalloc(size_t size)
+{
+    return malloc(size ? size : 1);
+}
+
+__attribute__((weak)) void kfree(void *ptr)
+{
+    free(ptr);
+}

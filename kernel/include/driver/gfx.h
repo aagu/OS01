@@ -57,6 +57,7 @@ typedef struct gfx_view {
     uint32_t   pf_front_page;
     uint32_t   pf_prev_count;
     gfx_rect_t pf_prev_rects[GFX_PRESENT_RECTS_MAX];
+    bool       hw_cursor_used;
 } gfx_view_t;
 
 // Maximum simultaneous views (spec §3 — 固定视图表最多 16 个).
