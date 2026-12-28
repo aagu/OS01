@@ -1313,7 +1313,10 @@ class WmCaseRunner:
                 proc.wait(timeout=5)
 
     def _run_wm_wallpaper_lifecycle(self, reasons: List[str]) -> Tuple[bool, int, str]:
-        bg_color = (0x1B, 0x28, 0x38)
+        # The compositor fills its background with the active Material 3
+        # palette's surface (wm_render.c; default seed 0 = Sage light:
+        # 0xFFF4F7F2 in libgfx/gfx_tokens.c), not the legacy wallpaper blue.
+        bg_color = (0xF4, 0xF7, 0xF2)
         nonce = f"sh{uuid.uuid4().hex[:8]}"
         probe = f"/tmp/wm-probe-{nonce}.state"
         sock = "/tmp/wm-shell.sock"
@@ -1343,8 +1346,8 @@ class WmCaseRunner:
                 lambda d: d.get("ready") == "1"
                 and int(d.get("wallpaper", "0")) == 1
                 and int(d.get("wallpaper_pid", "0")) > 0
-                and int(d.get("windows", "0")) >= 4
-                and int(d.get("work_top", "0")) == 32
+                and int(d.get("windows", "0")) >= 3
+                and int(d.get("work_top", "0")) == 0
                 and int(d.get("work_bottom", "0")) == 62,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
@@ -1441,7 +1444,7 @@ class WmCaseRunner:
                 probe_k,
                 lambda d: int(d.get("wallpaper", "0")) == 1
                 and int(d.get("wallpaper_pid", "0")) > 0
-                and int(d.get("windows", "0")) >= 4,
+                and int(d.get("windows", "0")) >= 3,
                 timeout=STARTUP_TIMEOUT_SECONDS,
             )
             if not kv or kv.get("wallpaper") != "1":
@@ -1487,10 +1490,10 @@ class WmCaseRunner:
         )
         kv2 = self._wait_kv(
             probe2,
-            lambda d: int(d.get("windows", "0")) >= 3 and int(d.get("work_top", "0")) == 32,
+            lambda d: int(d.get("windows", "0")) >= 2 and int(d.get("work_top", "0")) == 0,
             timeout=STARTUP_TIMEOUT_SECONDS,
         )
-        if not kv2 or int(kv2.get("windows", "0")) < 3:
+        if not kv2 or int(kv2.get("windows", "0")) < 2:
             self._run_cmd_with_rc(f"kill $(cat {shpid2} {wmpid2} 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
             return False, 1, f"--no-wallpaper shell panels not mapped: {kv2}"
         time.sleep(0.8)

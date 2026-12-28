@@ -611,8 +611,23 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 			return;
 		}
 
+		/* Sibling threads share t->mm and mutate vma_list under
+		 * mm->lock (mmap insert / munmap unlink).  Look the VMA up
+		 * under the same lock and snapshot the fields used below so
+		 * a lock-free traversal can neither miss the VMA nor keep a
+		 * pointer that munmap may free. */
+		bool vma_found = false;
+		uint64_t vma_flags = 0;
+		bool vma_shared = false;
+		uint64_t lock_flags = spin_lock_irqsave(&t->mm->lock);
 		vma_t *vma = vm_area_lookup(t->mm, cr2);
-		if (!vma) {
+		if (vma) {
+			vma_found = true;
+			vma_flags = vma->vm_flags;
+			vma_shared = vma->vm_shared_backing != NULL;
+		}
+		spin_unlock_irqrestore(&t->mm->lock, lock_flags);
+		if (!vma_found) {
 			// Forked-image COW write: the ELF loader installs
 			// page-table entries for the image but NO VMA for
 			// them (no demand paging for the image), so
@@ -673,7 +688,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		// error_code: bit 0=P, bit 1=W/R, bit 4=I/D
 
 		// PROT_NONE VMA -> any access is SIGSEGV
-		if (!(vma->vm_flags & (VMA_PROT_READ | VMA_PROT_WRITE | VMA_PROT_EXEC))) {
+		if (!(vma_flags & (VMA_PROT_READ | VMA_PROT_WRITE | VMA_PROT_EXEC))) {
 			log_debug("PF: pid=%d cr2=%p PROTNONE\n", t->pid, cr2);
 			kill_user_pf(regs, t, cr2, error_code, "prot-none");
 			return;
@@ -683,7 +698,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		// unauthorized first write must be rejected BEFORE the
 		// demand path allocates a leaf — a P=0 write fault on a
 		// read-only VMA never gets a page (PTE permissions plan).
-		if ((error_code & 0x02) && !(vma->vm_flags & VMA_PROT_WRITE)) {
+		if ((error_code & 0x02) && !(vma_flags & VMA_PROT_WRITE)) {
 			log_debug("PF: pid=%d cr2=%p write to RO page\n",
 			          t->pid, cr2);
 			kill_user_pf(regs, t, cr2, error_code, "write-ro");
@@ -691,7 +706,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 		}
 
 		// Instruction fetch (I=1)
-		if ((error_code & 0x10) && !(vma->vm_flags & VMA_PROT_EXEC)) {
+		if ((error_code & 0x10) && !(vma_flags & VMA_PROT_EXEC)) {
 			kill_user_pf(regs, t, cr2, error_code, "exec-nx");
 			return;
 		}
@@ -707,10 +722,10 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 			    (uint64_t *)Phy_To_Virt((uint64_t)t->mm->pgdir);
 			uint64_t *pte = vmm_pt_walk(user_pgd, cr2, 0, 0);
 			if (pte && (*pte & PAGE_COW)) {
-				int heap_vma = !!(vma->vm_flags & VMA_HEAP);
-				uint64_t lock_flags = 0;
+				int heap_vma = !!(vma_flags & VMA_HEAP);
+				uint64_t cow_lock_flags = 0;
 				if (heap_vma) {
-					lock_flags = spin_lock_irqsave(&t->mm->lock);
+					cow_lock_flags = spin_lock_irqsave(&t->mm->lock);
 					uint64_t committed_top =
 					    (t->mm->end_brk +
 					     (PAGE_4K_SIZE - 1)) & PAGE_4K_MASK;
@@ -721,7 +736,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 						 * to the COW resolve */
 					} else {
 						spin_unlock_irqrestore(
-						    &t->mm->lock, lock_flags);
+						    &t->mm->lock, cow_lock_flags);
 						kill_user_pf(regs, t, cr2,
 						             error_code,
 						             "heap-cow-outside");
@@ -746,7 +761,7 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 					if (heap_vma)
 						spin_unlock_irqrestore(
 						    &t->mm->lock,
-						    lock_flags);
+						    cow_lock_flags);
 					kill_user_pf(regs, t, cr2,
 					             error_code,
 					             "vma-cow-prepare");
@@ -756,12 +771,12 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 				                  ? staged.new_pa
 				                  : old_phys;
 				*pte = x86_pte_4k_make(
-				    dst_phys, x86_vma_pte_flags(vma->vm_flags));
+				    dst_phys, x86_vma_pte_flags(vma_flags));
 				pf_race_path(t, "cow:vma");
 
 				if (heap_vma)
 					spin_unlock_irqrestore(
-					    &t->mm->lock, lock_flags);
+					    &t->mm->lock, cow_lock_flags);
 				flush_tlb();
 				if (user_vm_cow_finish(&staged) < 0)
 					x86_user_resident_invariant("trap vma cow_finish failed");
@@ -785,9 +800,9 @@ void x86_handle_page_fault(pt_regs_t * regs, uint64_t error_code, uint64_t cr2)
 			    (error_code & 0x10) ? USER_VM_ACCESS_EXEC :
 			    (error_code & 0x02) ? USER_VM_ACCESS_WRITE :
 			                          USER_VM_ACCESS_READ;
-			int rc = vma->vm_shared_backing
+			int rc = vma_shared
 			    ? x86_map_shared_access(t->mm, cr2, access)
-			    : x86_map_private_demand(t->mm, vma, cr2, access);
+			    : x86_map_private_demand(t->mm, cr2, access);
 			pf_race_path(t, rc == 0 ? "demand:ok" : "demand:fail");
 			if (rc != 0 && rc != -EAGAIN)
 				kill_user_pf(regs, t, cr2, error_code, "demand-fail");

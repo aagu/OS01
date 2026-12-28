@@ -168,24 +168,52 @@ fail:
     return -ENOMEM;
 }
 
-int x86_map_private_demand(mm_t *mm, const vma_t *vma, uint64_t addr,
+int x86_map_private_demand(mm_t *mm, uint64_t addr,
                            enum user_vm_access access)
 {
+    if (!mm || !mm->pgdir)
+        return -EINVAL;
     uint64_t va = addr & PAGE_4K_MASK;
+
+    /* Sibling threads share this mm: snapshot the VMA under mm->lock
+     * instead of trusting a caller-held pointer that a concurrent munmap
+     * could unlink and free. */
+    spin_lock(&mm->lock);
+    vma_t *vma = vm_area_lookup(mm, va);
     enum user_vm_fill_source source;
-    uint64_t flags = x86_vma_pte_flags(vma->vm_flags);
-    if (!(flags & PAGE_VALID) || (vma->vm_flags & (VMA_HEAP | VMA_STACK)) ||
+    if (!vma || vma->vm_shared_backing ||
+        !(x86_vma_pte_flags(vma->vm_flags) & PAGE_VALID) ||
+        (vma->vm_flags & (VMA_HEAP | VMA_STACK)) ||
         user_vm_demand_source(vma, va, USER_VM_DEMAND,
-                              USER_RESIDENT_ABSENT, access, &source) != 0)
+                              USER_RESIDENT_ABSENT, access, &source) != 0) {
+        spin_unlock(&mm->lock);
         return -EFAULT;
+    }
+    vma_t snap = *vma;
+    if (snap.vm_file)
+        vfs_node_get(snap.vm_file);
+    spin_unlock(&mm->lock);
 
     struct user_vm_candidate cand;
-    int rc = user_vm_prepare_page(vma, va, source, &cand);
+    int rc = user_vm_prepare_page(&snap, va, source, &cand);
+    if (snap.vm_file)
+        vfs_node_put(snap.vm_file);
     if (rc != 0)
         return rc;
 
     uint64_t *pgd = (uint64_t *)Phy_To_Virt((uint64_t)mm->pgdir);
     spin_lock(&mm->lock);
+    vma = vm_area_lookup(mm, va);
+    if (!vma || vma->vm_shared_backing ||
+        !(x86_vma_pte_flags(vma->vm_flags) & PAGE_VALID) ||
+        (vma->vm_flags & (VMA_HEAP | VMA_STACK)) ||
+        user_vm_demand_source(vma, va, USER_VM_DEMAND,
+                              USER_RESIDENT_ABSENT, access, &source) != 0) {
+        spin_unlock(&mm->lock);
+        user_vm_cancel_page(&cand);
+        return -EFAULT;
+    }
+    uint64_t flags = x86_vma_pte_flags(vma->vm_flags);
     struct user_resident_leaf existing = {0};
     if (x86_user_resident_query(pgd, va, vma, &existing) == 0 &&
         existing.state != USER_RESIDENT_ABSENT) {

@@ -133,7 +133,11 @@ static void wheel_scroll(gui_input_t *input, int32_t detents)
         return;
     }
 
-    int32_t remaining = detents * GUI_INPUT_WHEEL_STEP_PX;
+    /* mouse_event_t.wheel / wm_evt_pointer_t.wheel convention (uapi):
+     * positive = wheel-up (away from the user), negative = wheel-down.
+     * Widget scroll offsets grow downward, so a negative detent moves the
+     * offset by +step and a positive detent moves it by -step. */
+    int32_t remaining = -detents * GUI_INPUT_WHEEL_STEP_PX;
     gui_widget_slot_t *scroller = find_vertical_scroller(platform, hit);
 
     while (scroller && remaining != 0) {

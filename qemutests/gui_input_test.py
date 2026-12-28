@@ -2146,12 +2146,12 @@ class GuiInputScenarios:
         move the hovered container down by exactly 32 px and a wheel-up
         detent must move it back up by exactly 32 px.
 
-        The sign follows the guest's convention: a wheel-up lowers the
-        PS/2 wheel delta (the guest reports wheel = -1), so it scrolls
-        the content UP, which DECREASES the scroll offset.  A wheel-up at
-        the top of the container has no room, so the detent that creates
-        the room comes first and the wheel-up is measured on the way
-        back.
+        The guest reports wheel-up as a positive delta and wheel-down as a
+        negative one; the GUI layer maps a negative detent to a larger
+        scroll offset (content moves down) and a positive detent to a
+        smaller offset (content moves up).  A wheel-up at the top of the
+        container has no room, so the detent that creates the room comes
+        first and the wheel-up is measured on the way back.
 
         The wheel must not leak into the click counter, the focus or the
         textareas: those fields are compared exactly.
