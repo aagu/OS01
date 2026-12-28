@@ -1,6 +1,7 @@
 #ifndef OS01_WM_SHELL_BRIDGE_H
 #define OS01_WM_SHELL_BRIDGE_H
 
+#include "desktop_config.h"
 #include "shell_cli.h"
 #include "shell_layout.h"
 #include "shell_state.h"
@@ -24,6 +25,10 @@ typedef struct {
     /* Wallpaper child process management */
     pid_t wallpaper_pid;
     int wallpaper_pipe_w;
+
+    /* Desktop config live sync (GUI-6G) */
+    desktop_config_watch_t cfg_watch;
+    desktop_config_t last_desktop_cfg;
 
     /* Probe change tracking */
     uint64_t probe_seq;
@@ -52,5 +57,8 @@ void shell_wm_bridge_refresh_system(shell_wm_bridge_t *br, uint64_t now_ms);
 
 /* Writes atomic KV probe file (when cfg.probe_explicit is set). */
 void shell_wm_bridge_write_probe(shell_wm_bridge_t *br);
+
+/* Polls /etc/os01-desktop.conf for external changes and pushes WM_REQ_SHELL_SET_CONFIG. */
+bool shell_wm_bridge_poll_config(shell_wm_bridge_t *br, uint64_t now_ms);
 
 #endif /* OS01_WM_SHELL_BRIDGE_H */

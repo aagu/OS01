@@ -632,11 +632,14 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
             shell_rect_t tr = { pad + col * (tile_w + gap), tile_top + row * (tile_h + gap), tile_w, tile_h };
             if (shell_rect_contains(tr, px, py)) {
                 if (idx == 0) {
-                    st->wifi_enabled = !st->wifi_enabled;
+                    st->wifi_enabled = false;
                     shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
+                    shell_state_show_snackbar(st, "Wi-Fi 不可用 (无无线驱动)", now_ms);
                 } else if (idx == 1) {
-                    st->ssh_enabled = !st->ssh_enabled;
-                    shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
+                    shell_intent_t it;
+                    memset(&it, 0, sizeof(it));
+                    it.kind = SHELL_INTENT_TOGGLE_SSH;
+                    push_intent(st, &it);
                 } else if (idx == 2) {
                     bool next_dark = !st->dark_mode;
                     wm_req_shell_set_config_t cfg;
@@ -650,7 +653,10 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
                     }
                     emit_wm_config(st, &cfg, now_ms);
                 } else {
-                    shell_state_show_snackbar(st, st->usb_mounted ? "USB MSC 已挂载" : "未检测到 USB 存储设备", now_ms);
+                    shell_intent_t it;
+                    memset(&it, 0, sizeof(it));
+                    it.kind = SHELL_INTENT_REFRESH_SERVICES;
+                    push_intent(st, &it);
                 }
                 return;
             }
@@ -967,4 +973,32 @@ uint32_t shell_state_drain_intents(shell_state_t *st, shell_intent_t *out, uint3
         st->intents.count = 0u;
     }
     return n;
+}
+
+void shell_state_apply_external_config(shell_state_t *st,
+                                       uint32_t scale_pct,
+                                       gfx_seed_t seed,
+                                       bool dark_mode)
+{
+    if (!st) return;
+    uint32_t clamped = gui_clamp_scale_pct(scale_pct);
+    bool scale_changed = (st->scale_pct != clamped);
+    bool theme_changed = (st->seed != seed) || (st->dark_mode != dark_mode);
+    if (!scale_changed && !theme_changed) {
+        return;
+    }
+    st->seed = seed;
+    st->dark_mode = dark_mode;
+    if (scale_changed) {
+        st->scale_pct = clamped;
+        st->form_factor = shell_layout_derive_form_factor(st->screen_w, st->scale_pct);
+        shell_layout_compute_chrome(st->screen_w, st->screen_h, st->scale_pct,
+                                    st->form_factor, &st->chrome_layout);
+        shell_intent_t it;
+        memset(&it, 0, sizeof(it));
+        it.kind = SHELL_INTENT_REBUILD_CHROME;
+        push_intent(st, &it);
+    }
+    sync_theme(st);
+    shell_state_mark_all_dirty(st);
 }
