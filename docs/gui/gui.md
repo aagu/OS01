@@ -723,3 +723,21 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case
   bash tools/tests/test_shell_m3_golden.sh
   ```
+
+## GUI-6G：系统设置（`/bin/settings`）、系统服务桥接与 `/bin/setscale` 联动（2026-12-28）
+
+- **共享配置与系统服务模块（`user/common/`）**：
+  - `desktop_config.{h,c}`：提供 `/etc/os01-desktop.conf` 原子读写（`<path>.tmp.<pid>` + `fflush` + `fsync` + `rename`）、`(st_ino, st_mtime, st_size)` + 内容等价性监听与 `desktop_config_watch_mark_saved()` 自写抑制防反馈环。
+  - `sys_service.{h,c}`：零浮点纯 C11 桥接模块，支持 OS01 `procfs`（`/proc/<pid>/status` `Name:` + `/proc/<pid>/cmdline` 回退）探测与启停 `dropbear` SSH、`CLOCK_MONOTONIC` 运行时间、`SYS_getifaddr` IPv4 查询、`/proc/mounts` `/mnt/*` 外部挂载枚举、`/proc/meminfo` 内存统计、`/usr/share/wallpapers` 壁纸枚举及 `setres -l` 分辨率列表解析。
+- **独立 `/bin/settings` M3 应用（`user/settings/`）**：
+  - 遵循 `GUI_SURFACE_BUDGET_BYTES = 16 MiB` 单窗口预算，不突破 `GUI-6C` `WM_CAP_SHELL_MGMT` 权限边界（无需变更 `wm.ipc`）。
+  - 4 大功能板块：**Appearance**（4 主题种子 `sage`/`slate`/`orchid`/`clay`、Dark/Light、焦点环 `0/1/2 dp`、壁纸选择含 `none`）、**Display & Scale**（`100/125/150/200%` 缩放、仅 GUI vs. `setscale --all` TTY 联动、`/bin/setres` 分辨率切换）、**Network & Services**（IPv4、SSH `dropbear` 真实启停、`/mnt/*` 挂载列表、Wi-Fi 诚实标注不可用）、**System & About**（`uname`、运行时间、内存、异步 `/bin/bugreport`、二次确认门控 `/bin/reboot` 与 `/bin/poweroff`）。
+  - 窗口本地三形态自适应布局：Wide（`>= 600 dp` 侧边栏）、Compact（`420–599 dp` 导航轨）、Mobile（`< 420 dp` 底部导航栏，触控目标 `>= 44 dp`）。
+- **`/bin/wm_shell` 实时联动与 Control Center 桥接**：
+  - `shell_state.{h,c}` 保持纯状态机（新增 `SHELL_INTENT_TOGGLE_SSH` / `SHELL_INTENT_REFRESH_SERVICES`），`shell_wm_bridge.{h,c}` 负责监听 `/etc/os01-desktop.conf`、通过 `WM_REQ_SHELL_SET_CONFIG` 广播至 `wm`、带粘性 `--no-wallpaper` 与 200 ms 有界回收的 `/bin/wm_wallpaper` 热重启，以及 Control Center SSH/USB 真实状态联动；`test_shell_m3_golden.sh` 6 场景零漂移。
+- **验证入口**：
+  ```bash
+  make PROFILE=x86_64-clang check-test-catalog check-scenarios
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gui6g_sys_service test_gui6g_settings test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case
+  bash tools/tests/test_gui6g_golden.sh
+  ```
