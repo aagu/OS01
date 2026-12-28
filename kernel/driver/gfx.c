@@ -45,6 +45,7 @@
 #include <driver/wm_control.h>
 #include <fs/poll.h>
 #include <errno.h>
+#include <string.h>
 
 #ifdef OS01_HOST_TEST
 #pragma weak wm_ctl_init
