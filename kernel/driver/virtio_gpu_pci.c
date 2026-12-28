@@ -381,22 +381,26 @@ static int vgpu_cmd_get_display_info_locked(struct virtio_gpu_pci_instance *inst
                                             uint32_t *out_w, uint32_t *out_h)
 {
     struct virtio_gpu_ctrl_hdr req;
-    struct virtio_gpu_resp_display_info resp;
+    const struct virtio_gpu_resp_display_info *resp;
     int rc;
 
     memset(&req, 0, sizeof(req));
-    memset(&resp, 0, sizeof(resp));
     req.type = VIRTIO_GPU_CMD_GET_DISPLAY_INFO;
 
+    /*
+     * Read directly from inst->resp_va while holding inst->cmd_mutex so the
+     * 408-byte display_info response does not sit on the kernel stack.
+     */
     rc = vgpu_submit_cmd_locked(inst, &req, sizeof(req), 0, 0,
-                                &resp, sizeof(resp));
+                                NULL, (uint32_t)sizeof(*resp));
     if (rc == 0) {
-        if (resp.hdr.type == VIRTIO_GPU_RESP_OK_DISPLAY_INFO &&
-            resp.pmodes[0].enabled &&
-            resp.pmodes[0].r.width > 0 &&
-            resp.pmodes[0].r.height > 0) {
-            *out_w = resp.pmodes[0].r.width;
-            *out_h = resp.pmodes[0].r.height;
+        resp = (const struct virtio_gpu_resp_display_info *)inst->resp_va;
+        if (resp->hdr.type == VIRTIO_GPU_RESP_OK_DISPLAY_INFO &&
+            resp->pmodes[0].enabled &&
+            resp->pmodes[0].r.width > 0 &&
+            resp->pmodes[0].r.height > 0) {
+            *out_w = resp->pmodes[0].r.width;
+            *out_h = resp->pmodes[0].r.height;
         } else {
             *out_w = VIRTIO_GPU_DEFAULT_WIDTH;
             *out_h = VIRTIO_GPU_DEFAULT_HEIGHT;
