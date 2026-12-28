@@ -237,6 +237,16 @@ int gfx_unbind_input(gfx_handle_t *h);
  * Returns -1 with errno=EINVAL if h is NULL. */
 int gfx_get_fd(const gfx_handle_t *h);
 
+/* ── DISP-1A: Display capabilities, hardware cursor plane, display events ── */
+int gfx_get_display_caps(gfx_handle_t *h, struct fb_caps *out);
+int gfx_cursor_set_image(gfx_handle_t *h,
+                         uint32_t width, uint32_t height,
+                         uint32_t hot_x, uint32_t hot_y,
+                         const uint32_t *argb_pixels);
+int gfx_cursor_move(gfx_handle_t *h, int32_t x, int32_t y, bool visible);
+int gfx_poll_display_event(gfx_handle_t *h, struct fb_display_event *out);
+
+
 /* ── Archive-function declarations (Task 4) ────────────────────
  *
  * Each primitive routes through one `gfx__*_impl` function in
