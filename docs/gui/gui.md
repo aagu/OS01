@@ -163,7 +163,7 @@ make test-qemu SUITE=gui
 
 当前无剩余功能任务（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环，详见 [`changelog.md`](../changelog.md)）。
 
-**Craton Desktop Environment（GUI-6 专题）**按 [`GUI-6_MASTER_DESIGN.md`](../gui6/GUI-6_MASTER_DESIGN.md) 推进：`GUI-6A`–`GUI-6D`（M1–M2，视觉底座 / WM 升级 / Shell 管理协议 / 三形态 `/bin/wm_shell`）已于 2026-12-27 闭环；剩余 `GUI-6E`–`GUI-6H` 见 roadmap 的 GUI-6 专题；`GUI-6F` 独立进程 `/bin/files`（`user/files/`：目录浏览、基础文件操作、`EXDEV` 跨文件系统移动回退、`/proc/mounts` 动态挂载点与 `umount2` 一键弹出、32 KiB 只读文本预览、在终端打开与剪贴板路径复制）与 `/bin/packages`（`user/packages/`：双管道非阻塞 `poll()` 异步封装 `/bin/ospkg`、状态筛选与搜索、Update/Install/Upgrade/Remove/Rollback/Verify、文件列表与 64 KiB/512 行环形日志抽屉）已接入 `desktop` 软件包并通过双架构构建、PIE 审计与 `tools/tests/test_gui6f_golden.sh`（6 场景黄金图）。
+**Craton Desktop Environment（GUI-6 专题）**按 [`GUI-6_MASTER_DESIGN.md`](../gui6/GUI-6_MASTER_DESIGN.md) 推进：`GUI-6A`–`GUI-6D`（M1–M2，视觉底座 / WM 升级 / Shell 管理协议 / 三形态 `/bin/wm_shell`）已闭环；`GUI-6F` 独立进程 `/bin/files`（`user/files/`：目录浏览、基础文件操作、`EXDEV` 跨文件系统移动回退、`/proc/mounts` 动态挂载点与 `umount2` 一键弹出、32 KiB 只读文本预览、在终端打开与剪贴板路径复制）与 `/bin/packages`（`user/packages/`：双管道非阻塞 `poll()` 异步封装 `/bin/ospkg`、状态筛选与搜索、Update/Install/Upgrade/Remove/Rollback/Verify、文件列表与 64 KiB/512 行环形日志抽屉）已接入 `desktop` 软件包；剩余 `GUI-6E`、`GUI-6G`–`GUI-6H` 见 roadmap 的 GUI-6 专题。
 
 #### 原生 libgui 的现状边界
 

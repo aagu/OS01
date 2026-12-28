@@ -19,14 +19,22 @@ static void draw_clipped_text(gfx_surface_t *s, int32_t x, int32_t y, int32_t ma
     }
     if (max_chars >= sizeof(buf)) max_chars = sizeof(buf) - 1u;
     if (max_chars > 3u) {
-        memcpy(buf, text, max_chars - 3u);
-        buf[max_chars - 3u] = '.';
-        buf[max_chars - 2u] = '.';
-        buf[max_chars - 1u] = '.';
-        buf[max_chars] = '\0';
+        size_t cut = max_chars - 3u;
+        while (cut > 0u && (((unsigned char)text[cut]) & 0xC0u) == 0x80u) {
+            cut--;
+        }
+        memcpy(buf, text, cut);
+        buf[cut] = '.';
+        buf[cut + 1u] = '.';
+        buf[cut + 2u] = '.';
+        buf[cut + 3u] = '\0';
     } else {
-        memcpy(buf, text, max_chars);
-        buf[max_chars] = '\0';
+        size_t cut = max_chars;
+        while (cut > 0u && (((unsigned char)text[cut]) & 0xC0u) == 0x80u) {
+            cut--;
+        }
+        memcpy(buf, text, cut);
+        buf[cut] = '\0';
     }
     gfx_cjk_draw_text(s, buf, x, y, scale_pct, color);
 }
@@ -318,7 +326,7 @@ static void draw_log_drawer(gfx_surface_t *s, const gfx_color_scheme_t *c,
     uint32_t start = (m->log_scroll > 0) ? (uint32_t)m->log_scroll : 0u;
     if (start > total) start = total;
 
-    char lbuf[256];
+    char lbuf[512];
     for (uint32_t i = start; i < total && y + line_h <= body.y + body.h; i++) {
         bool is_err = false;
         if (pkg_log_ring_get(&m->log, i, lbuf, sizeof(lbuf), &is_err)) {

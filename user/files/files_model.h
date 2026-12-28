@@ -82,6 +82,7 @@ typedef struct files_model {
 
     int32_t           selected;
     int32_t           scroll_row;
+    int32_t           visible_rows;
     bool              show_hidden;
     files_sort_mode_t sort_mode;
     bool              sort_desc;
@@ -133,6 +134,7 @@ bool files_model_go_up(files_model_t *m);
 
 const files_entry_t *files_model_selected_entry(const files_model_t *m);
 void files_model_select(files_model_t *m, int32_t vis_idx);
+void files_model_ensure_visible(files_model_t *m);
 void files_model_activate_selected(files_model_t *m, uint64_t now_ms);
 
 void files_model_open_dialog(files_model_t *m, files_dialog_kind_t kind);
@@ -143,6 +145,7 @@ void files_model_stage_clipboard(files_model_t *m, files_clip_mode_t mode, uint6
 int  files_model_paste(files_model_t *m, uint64_t now_ms);
 void files_model_request_copy_path(files_model_t *m, uint64_t now_ms);
 void files_model_request_open_terminal(files_model_t *m);
+bool files_model_cwd_under(const char *cwd, const char *mountpoint);
 int  files_model_unmount(files_model_t *m, size_t mount_idx, uint64_t now_ms);
 
 void files_model_show_snackbar(files_model_t *m, const char *msg, uint64_t now_ms);
