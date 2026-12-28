@@ -1484,8 +1484,16 @@ class WmCaseRunner:
         shpid2 = "/tmp/wm-shell-nw.pid"
         self._run_cmd_with_rc(
             f"rm -f {probe2} {sock2} {wmpid2} {shpid2}; "
-            f"/bin/wm --socket {sock2} --probe {nonce2} & printf '%s\\n' \"$!\" > {wmpid2}; "
-            f"sleep 0.5; /bin/wm_shell --socket {sock2} --no-wallpaper & printf '%s\\n' \"$!\" > {shpid2}",
+            f"/bin/wm --socket {sock2} --probe {nonce2} & printf '%s\\n' \"$!\" > {wmpid2}",
+            timeout=self.cmd_timeout,
+        )
+        kv2 = self._wait_kv(probe2, lambda d: d.get("ready") == "1",
+                            timeout=STARTUP_TIMEOUT_SECONDS)
+        if not kv2:
+            self._run_cmd_with_rc(f"kill $(cat {wmpid2} 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+            return False, 1, f"--no-wallpaper wm not ready: {kv2}"
+        self._run_cmd_with_rc(
+            f"/bin/wm_shell --socket {sock2} --no-wallpaper & printf '%s\\n' \"$!\" > {shpid2}",
             timeout=self.cmd_timeout,
         )
         kv2 = self._wait_kv(
@@ -1519,8 +1527,16 @@ class WmCaseRunner:
         pidf3 = "/tmp/wm-custom-wp.pid"
         self._run_cmd_with_rc(
             f"rm -f {probe3} {sock3} {pidf3}; "
-            f"/bin/wm --socket {sock3} --probe {nonce3} & printf '%s\\n' \"$!\" > {pidf3}; "
-            f"sleep 0.5; /bin/wm_wallpaper --socket {sock3} --wallpaper {ppm_path} "
+            f"/bin/wm --socket {sock3} --probe {nonce3} & printf '%s\\n' \"$!\" > {pidf3}",
+            timeout=self.cmd_timeout,
+        )
+        kv3 = self._wait_kv(probe3, lambda d: d.get("ready") == "1",
+                            timeout=STARTUP_TIMEOUT_SECONDS)
+        if not kv3:
+            self._run_cmd_with_rc(f"kill $(cat {pidf3} 2>/dev/null) 2>/dev/null; true", timeout=self.cmd_timeout)
+            return False, 1, f"custom PPM wm not ready: {kv3}"
+        self._run_cmd_with_rc(
+            f"/bin/wm_wallpaper --socket {sock3} --wallpaper {ppm_path} "
             f"--wallpaper-mode stretch >/dev/null 2>&1 &",
             timeout=self.cmd_timeout,
         )
