@@ -685,3 +685,13 @@ $(GUI_WM_SHELL_DIR)/%.o: $(TESTS_DIR)/user/wm_shell/%.c
 LINK_CFLAGS_shell-core-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
 LINK_GROUP_shell-core-suite = $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_HOST_DIR)/gfx_tokens.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o
 LINK_LDFLAGS_shell-core-suite =
+
+# ── GUI-6F Files host objects & suite ─────────────────────────
+GUI_FILES_DIR := $(TEST_BLD)/gui_files
+$(GUI_FILES_DIR)/%.o: $(TESTS_DIR)/user/files/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/files -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_gui6f-files = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/files -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
+LINK_GROUP_gui6f-files = $(GUI_FILES_DIR)/files_cli.o $(GUI_FILES_DIR)/files_fs.o $(GUI_FILES_DIR)/files_model.o $(GUI_FILES_DIR)/files_layout.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_LDFLAGS_gui6f-files =

@@ -9274,6 +9274,32 @@
       ]
     },
     {
+      "id": "test_gui6f_files",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui6f.files_model_and_fs"
+      ],
+      "link": "gui6f-files",
+      "framework": "none",
+      "subcases": [
+        "cli_defaults_and_overrides",
+        "path_normalize_and_bounds",
+        "mounts_parser",
+        "fs_ops_copy_preview_and_model",
+        "three_form_factor_layout_invariants"
+      ],
+      "source": "hosttests/cases/test_gui6f_files.c",
+      "subject": "gui6f-files",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gui_input_suite",
       "layer": "host",
       "subsystem": "gui",
