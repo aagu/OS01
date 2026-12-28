@@ -70,7 +70,12 @@ void settings_layout_compute(const settings_model_t *m,
 
     int32_t cx = out->content_area.x + pad;
     int32_t cw = out->content_area.w - 2 * pad;
-    if (cw < gui_dp_to_px(160, s)) cw = gui_dp_to_px(160, s);
+    int32_t min_cw = gui_dp_to_px(160, s);
+    int32_t max_cw = w - 2 * pad;
+    if (max_cw < 0) max_cw = 0;
+    if (min_cw > max_cw) min_cw = max_cw;
+    if (cw < min_cw) cw = min_cw;
+    if (cw > max_cw) cw = max_cw;
     int32_t cy = out->content_area.y + gui_dp_to_px(56, s);
 
     /* Section 0: Appearance */
@@ -131,10 +136,12 @@ void settings_layout_compute(const settings_model_t *m,
     {
         int32_t y_ssh = cy + gui_dp_to_px(92, s);
         out->ssh_toggle = (settings_rect_t){ cx, y_ssh, cw, target_h };
+        int32_t refresh_w = gui_dp_to_px(150, s);
+        if (refresh_w > cw) refresh_w = cw;
         out->refresh_btn = (settings_rect_t){
             cx,
             y_ssh + target_h + gui_dp_to_px(14, s),
-            gui_dp_to_px(150, s),
+            refresh_w,
             target_h
         };
     }
@@ -153,14 +160,21 @@ void settings_layout_compute(const settings_model_t *m,
     {
         int32_t dw = gui_dp_to_px(out->form == SETTINGS_FORM_MOBILE ? 300 : 340, s);
         if (dw > w - 2 * pad) dw = w - 2 * pad;
+        if (dw < 0) dw = 0;
         int32_t dh = gui_dp_to_px(164, s);
+        if (dh > h) dh = h;
         int32_t dx = (w - dw) / 2;
         int32_t dy = (h - dh) / 2;
         out->dialog_box = (settings_rect_t){ dx, dy, dw, dh };
         int32_t bw = gui_dp_to_px(108, s);
+        int32_t btn_pad = gui_dp_to_px(26, s);
+        if (2 * bw + btn_pad > dw) {
+            bw = (dw - btn_pad) / 2;
+            if (bw < 0) bw = 0;
+        }
         int32_t bh = gui_dp_to_px(out->form == SETTINGS_FORM_MOBILE ? 44 : 38, s);
         int32_t by = dy + dh - bh - gui_dp_to_px(16, s);
-        out->dialog_cancel = (settings_rect_t){ dx + dw - 2 * bw - gui_dp_to_px(26, s), by, bw, bh };
+        out->dialog_cancel = (settings_rect_t){ dx + dw - 2 * bw - btn_pad, by, bw, bh };
         out->dialog_ok = (settings_rect_t){ dx + dw - bw - gui_dp_to_px(16, s), by, bw, bh };
     }
 

@@ -9342,8 +9342,11 @@
       "framework": "none",
       "subcases": [
         "cli_and_model_persistence",
+        "cli_edge_cases",
         "three_form_factor_layout_and_hit_test",
-        "async_command_runner_success_and_error_paths"
+        "layout_narrow_and_hidpi_bounds",
+        "async_command_runner_success_and_error_paths",
+        "async_job_edge_cases"
       ],
       "source": "hosttests/cases/test_gui6g_settings.c",
       "subject": "gui6g-settings",

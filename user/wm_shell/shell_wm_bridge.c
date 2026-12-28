@@ -315,17 +315,27 @@ static void stop_wallpaper(shell_wm_bridge_t *br)
     if (br->wallpaper_pid > 0) {
         int st = 0;
         pid_t wp_pid = br->wallpaper_pid;
-        br->wallpaper_pid = -1;
-        if (waitpid(wp_pid, &st, WNOHANG) == 0) {
+        pid_t r = waitpid(wp_pid, &st, WNOHANG);
+        if (r == 0) {
             (void)kill(wp_pid, SIGTERM);
+            bool exited = false;
             for (int i = 0; i < 20; i++) {
-                if (waitpid(wp_pid, &st, WNOHANG) != 0) {
+                r = waitpid(wp_pid, &st, WNOHANG);
+                if (r == wp_pid || (r < 0 && errno != EINTR)) {
+                    exited = true;
                     break;
                 }
                 struct timespec ts = { 0, 10000000l }; /* 10 ms */
                 (void)nanosleep(&ts, NULL);
             }
+            if (!exited) {
+                (void)kill(wp_pid, SIGKILL);
+                while (waitpid(wp_pid, &st, 0) < 0 && errno == EINTR) {
+                    /* retry */
+                }
+            }
         }
+        br->wallpaper_pid = -1;
     }
 }
 
