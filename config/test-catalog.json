@@ -8485,7 +8485,8 @@
         "test_set_failed_backend",
         "test_raw_sticky_behavior",
         "test_unprobed_bga",
-        "test_compositor_blocks_surrender_and_set_mode"
+        "test_compositor_blocks_surrender_and_set_mode",
+        "test_disp1a_fb_ioctls"
       ],
       "source": "hosttests/cases/test_fb_resolution_ioctl.c",
       "subject": "fb-resolution-ioctl",
@@ -8964,7 +8965,8 @@
         "test_rects_eacces_zero_writes",
         "test_rects_enomem_cleanup",
         "test_rects_overlap_in_order",
-        "test_compositor_acquire_ex_and_create_view_rejection"
+        "test_compositor_acquire_ex_and_create_view_rejection",
+        "test_disp1a_gfx_caps_cursor_and_events"
       ],
       "source": "hosttests/cases/test_gfx_device.c",
       "subject": "gfx-device",
@@ -9151,7 +9153,8 @@
         "prim_test_glyph_alpha_blend_and_stride",
         "prim_test_glyph_alpha_clipped_and_null_safety",
         "prim_test_sprite_blit_scaled_modes_and_clip",
-        "prim_test_glyph_mask_stride_2"
+        "prim_test_glyph_mask_stride_2",
+        "test_disp1a_libgfx_wrappers"
       ],
       "source": "hosttests/cases/test_gfx_libgfx_suite.c",
       "subject": "gfx-libgfx-suite",
@@ -13598,7 +13601,10 @@
         "test_probe_binds_and_flushes",
         "test_mode_switch_and_rollback",
         "test_queue_clamp_and_probe_failures",
-        "test_timeout_quarantine_retains_dma"
+        "test_timeout_quarantine_retains_dma",
+        "test_disp1a_double_buffer_pageflip_and_batch_flush",
+        "test_disp1a_hw_cursor_plane",
+        "test_disp1a_display_event_poll"
       ],
       "source": "hosttests/cases/test_virtio_gpu_pci.c",
       "subject": "virtio-gpu-pci",

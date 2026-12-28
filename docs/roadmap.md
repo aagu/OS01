@@ -77,7 +77,7 @@
 
 | 里程碑 | 子专题 | 当前状态 / 剩余范围 |
 |--------|--------|---------------------|
-| **DISP-1A 呈现链路加速** | aarch64 `virtio-gpu-pci` 对齐 + 脏区提交 / 硬件光标 / 双缓冲 | 待 Spec/实施：aarch64 独立支持切换至 `virtio-gpu-pci` 驱动；在现有 `TRANSFER_TO_HOST_2D`/`RESOURCE_FLUSH`/`SET_SCANOUT`/`GET_DISPLAY_INFO` 基础上补齐统一显示/fb 扩展 ioctl（脏矩形批量提交、双缓冲翻页防撕裂、动态分辨率通知）及硬件光标平面（`UPDATE_CURSOR`/`MOVE_CURSOR`，消除鼠标移动时的底图重绘与脏区裁剪）；线性 `/dev/fb` 保留自动软件降级，物理机零回归 |
+| **DISP-1A 呈现链路加速** | 双架构 `virtio-gpu-pci` 对齐 + 脏区提交 / 硬件光标 / 双缓冲 | 已完成（`docs/superpowers/specs/2026-12-28-disp-1a-virtio-gpu-accel-design.md`）：双架构（`x86_64` + `aarch64`，含无 GOP 启动自举与 `AARCH64_QEMU_DISPLAY=virtio-gpu-pci`）支持 `virtio-gpu-pci`；补齐 `/dev/fb` 与 `/dev/gfx0` 扩展 ioctl（能力查询、脏矩形批量提交、双缓冲翻页防撕裂、动态分辨率事件轮询及 `cursorq` 硬件光标平面）；`libgfx` 与 `user/wm` 接入硬件光标零底图重绘并在无硬件光标后端保留自动软件降级，`bochs-display` / RPi 5 / Golden 零回归 |
 | **DISP-1B 光栅化 SIMD 加速** | `libgfx` SSE2（`x86_64`）与 NEON（`aarch64`）2D 热路径 | 待 Spec/实施：为 `fill_rect`、`blit_opaque`、`blit_argb_alpha`（Porter-Duff `src-over`）、`draw_glyph_alpha`（TTF 抗锯齿字形混合）及圆角矩形内部填充补齐双架构 SIMD 快路径；保留标量参考实现，在 `test-host` 中建立标量 vs SIMD 逐像素等价断言与微基准对照 |
 
 **统一工程门禁**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 内核、UEFI 与用户态构建 + `audit_user_pie.py`；既有 GUI-6B/6D 无头 PPM Golden 哈希 100% 一致；双架构 QEMU E2E 验证 `virtio-gpu-pci` 脏区提交与硬件光标。
