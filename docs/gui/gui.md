@@ -191,7 +191,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 #### 构建与版本维护的现状边界
 
-**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit` / `test-libm-asm`；版本固定走 `thirdpart/*.manifest`（`busybox` / `doomgeneric` / `dropbear` / `dte` / `lz4` / `musl-libc-algorithms` / `posix-uefi` / `sqlite3` / `tinycc` / `zstd`——**mbedtls 与 lwip 无 manifest**，分别走 `config/mbedtls-sources.mk` 与内核网络配置；LVGL 已随 GUI-4 移除）。
+**现有覆盖**：`make test-gui-incremental`（`mk/components/run.mk:1790-1862`，配套脚本 `qemutests/gui_build_audit.py`）已覆盖**五**个子项——无修改构建不重编、touch 公共头重编依赖者、install 清孤儿头文件、**发布态 generation 干净且旧 generation 保留**、发布态 PS2 头改动触发 generation rekey 并重编消费者；「用已发布 sysroot 编译链接一个真实 target ELF」由 `qemutests/gui_build_audit.py:875` 的 `audit_link_probe()` 实现。符号审计 `test-libc-api-audit`；版本固定走 `thirdpart/*.manifest`（`busybox` / `doomgeneric` / `dropbear` / `dte` / `lz4` / `musl-libc-algorithms` / `posix-uefi` / `sqlite3` / `tinycc` / `zstd`——**mbedtls 与 lwip 无 manifest**，分别走 `config/mbedtls-sources.mk` 与内核网络配置；LVGL 已随 GUI-4 移除）。
 
 **已闭环（`WB-4`）**：`libc/Makefile`（`libk.a`/`libm.a`）、`libgfx/Makefile` 与 `libwm/Makefile` 已全部对齐对象清单 stamp + `rm -f $@` + 显式对象列表（避免 `$^` 混入 `.stamp`）；新增 `scripts/audit_archive_members.py`（严格 `collections.Counter` 多重集相等，兼容 `libc.a` 跨目录同名 `.o` 并拒绝非 `.o` 成员）、双架构离线目标 `make PROFILE=<profile> test-archive-audit`（校验 6 个库构建目录与 staging 目录共 12 份归档）以及 `qemutests/test_build_incremental.py` 中的 `ArchiveMemberContractTests` 回归。
 

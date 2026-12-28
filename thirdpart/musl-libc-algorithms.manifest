@@ -193,8 +193,8 @@
 #   - the guest case 64_libm (user/systest/test_libm.c) runs the same
 #     contract inside the running system, over 68 bit-pattern
 #     assertions;
-#   - the instruction audit (scripts/audit_libm_asm.py, reached through
-#     `make test-libm-asm`) reads the disassembly of the PUBLISHED
-#     archive on both profiles: no floating-point arithmetic, FMA,
-#     rounding or conversion instruction, and the floating-point
-#     registers are touched only by data moves.
+#   - historically (2026-11-21), a disassembly audit verified that these
+#     16 vendored files emitted no FP arithmetic instructions; that audit
+#     was retired on 2026-12-27 once both x86_64 and aarch64 supported
+#     full EL0 hardware FP/SIMD context save/restore and libm expanded
+#     with self-contained C11 hardware-FP cos/acos/pow.

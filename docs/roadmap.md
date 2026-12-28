@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
 | **P2** | aarch64 适配 | 2 | 能力齐平 2（PCIe 二期 / E2E 套件） |
-| **P3** | GUI | 3 | 优化验证 2（可选能力、`libgfx` 依赖 `libm` 契约）+ aarch64 GUI 栈 1（GUI-4/5/6 与 WB-4 帧时序/surface-layer 生命周期/归档审计均已闭环；余可选解码库、`libgfx -> libm` 静态链接契约与 E2E 套件 aarch64 化） |
+| **P3** | GUI | 2 | 优化验证 1（可选能力）+ aarch64 GUI 栈 1（GUI-4/5/6、WB-4 帧时序/surface-layer 生命周期/归档审计与 `libgfx`→`libm` 契约均已闭环；余可选解码库与 E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 5 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 8 | `GUI-6A`–`GUI-6H`（M1–M4）；GUI-6A Spec/Plan 已批准，5 Phase 待实施；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
@@ -43,7 +43,6 @@
 | 项 | 剩余范围 | 依赖 |
 |----|----------|------|
 | 可选能力（图片解码库） | 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`lseek` 声明归位、`pthread` v1、帧时序、surface/layer 生命周期与归档审计均已闭环） | — |
-| `libgfx` 依赖 `libm` 契约（FONT-1 后续） | 动态库 `libgfx.so` 已声明 `NEEDED: /lib/libm.so`，但 `libgfx.a` 当前通过 `libgfx/gfx_ttf_stb.c` 内的静态数学 helper 保持对 `libm` 零未定义符号；若改为正式依赖 `libm`，需在 `qemutests/gui_build_audit.py` 的 3 处 link probe 及其余 12 个使用 `-lgfx` 但未显式写 `-lm` 的 `user/*/app.mk` 补齐 `-lm`（排在 `-lgfx` 后、`-lc` 前），并按需决定是否向 `libm` 补充 `cos`/`acos`/`pow` 以移除剩余手写 helper | FONT-1 ✅ |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；`aarch64-wm` / `aarch64-terminal-wm` E2E 已闭环；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
 
 > GUI-6（Craton Desktop Environment）专题见 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)。
@@ -147,6 +146,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`libgfx` 依赖 `libm` 契约闭环与过时零浮点审计清理**（移除 `scripts/audit_libm_asm.py` 与 `test-libm-asm`；`libm` 新增 `cos`/`acos`/`pow` 至 19 符号并补齐 glibc ULP 对拍；`libgfx/gfx_ttf_stb.c` 清除全部手写 `gfx_stb_*` 改用 `<math.h>`；12 个 `user/*/app.mk`、`qemutests/gui_build_audit.py` 与 `hosttests/mk/terminal.mk` 对齐 `-lm`） | 12-27 | [libc](libc/libc.md#4-libm) · [gui](gui/gui.md) |
 | **GICv2 Group 0 / NS Group 1 交接取证（RPi5 侧）闭环**（VideoCore + WoR UEFI v0.3 `RPI_EFI.fd`，GICv2 `SecurityExtn=1`、`GICD_TYPER=0xfc69`、`PIDR2=0x2b`；NS 写 `GICC_PMR=0xff` 读回 `0xf0`，每核 target `0x1/0x2/0x4/0x8`、`GICC_CTLR=1`；4 核 CNTP 每核 ~100 Hz、BSP↔AP1..3 双向定向 SGI4 `handler_hits=1` 且完整 `IAR/EOIR` 匹配、PL011 RX 经 MSI-X SPI intid=161 两次 TTY 消费；物理 SError 注入单列 Parked） | 12-27 | [changelog](changelog.md#2026-12-27) · [arch](arch.md#aarch64-serror-与-gicv2-phase-22026-11-21) · `test-results/rpi5-gicv2/` |
 | **路线图清理（2026-12-27，GICv2 交接取证）**：移除 P2 真机阻断「GICv2 Group 0 / NS Group 1 交接取证」行与子节，P2 未完成项 3→2；物理 SError 注入移入 Parked；同步 arch/changelog 文档 | 12-27 | [changelog](changelog.md#2026-12-27) |
 | **aarch64 SSH 登录验证闭环**（`test-aarch64-ssh`：`IMAGE_SET=ssh` 离线校验含 `/bin/dropbear` 且无内嵌凭据；私有 scratch 仅注入临时 ed25519 `authorized_keys`；QEMU hostfwd `127.0.0.1:2222 -> :22` 下 root 公钥登录成功，远程 shell/`uname -a` aarch64/`/proc/1/status` `Name: init`/`Pid: 1`/运行时 `dropbear_ed25519_host_key` 生成与 Dropbear inittab 启动项全绿；源镜像 SHA-256 前后一致） | 12-27 | [report](superpowers/reports/2026-12-27-aarch64-ssh-login.md) · [net](net/network.md) |
