@@ -26,6 +26,15 @@ int x86_aslr_init_mmap_base(mm_t *mm);
 int x86_aslr_get_pie_bias(uint64_t *out_bias);
 
 /**
+ * Sample a 4 KiB-aligned ELF interpreter load bias in
+ * [X86_USER_INTERP_BIAS_BASE, X86_USER_INTERP_BIAS_END) using
+ * kernel_random_get_strong(). Fails closed with -EAGAIN (leaving
+ * *out_bias untouched) when STRONG entropy is unavailable, or -EINVAL
+ * if out_bias is NULL.
+ */
+int x86_aslr_get_interp_bias(uint64_t *out_bias);
+
+/**
  * Derive a 2 MiB-aligned user stack base within
  * [X86_USER_STACK_RND_BASE, X86_USER_STACK_RND_END) from raw entropy.
  */

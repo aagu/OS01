@@ -18,10 +18,10 @@
  *     the caller's mm.  After a successful return the caller
  *     owns the mm entirely.
  *   * An ET_DYN main image with PT_INTERP additionally loads the
- *     named interpreter as a second image into the same mm (own
- *     ASLR-B bias, collision-resampled) and publishes interp_base /
- *     interp_entry; the initial RIP then belongs to the interpreter.
- *     ET_EXEC with PT_INTERP is rejected outright.
+ *     named interpreter as a second image into the same mm (dedicated
+ *     high interpreter ASLR window, collision-resampled) and publishes
+ *     interp_base / interp_entry; the initial RIP then belongs to the
+ *     interpreter.  ET_EXEC with PT_INTERP is rejected outright.
  *
  * This file replaces the pre-Task-2 huge-page loader (which mapped
  * each 2 MiB-aligned 2 MiB block once, regardless of where PT_LOADs
@@ -843,13 +843,13 @@ rollback:
  * The main image named an interpreter; open it and load it as a
  * second ET_DYN image into the same address space at its own bias.
  *
- * Placement: the PIE window is shared with the main image, so each
- * attempt samples a fresh ASLR-B bias; a collision (-EEXIST) resamples
- * (bounded by X86_ELF_INTERP_RETRIES — the window is ~256 MiB and the
- * images are a few pages, so exhaustion means the address space is
- * pathologically full and is reported as -ENOMEM).  TLS/stack live
- * above the PIE window, and the heap VMA does not exist yet, so the
- * main image is the only collision source.
+ * Placement: the interpreter gets a dedicated window above the stack
+ * ASLR window and below the mmap ASLR window, disjoint from the main
+ * PIE image and the future brk heap range (the main PIE window sits
+ * inside [start_brk, heap_limit)).  Each attempt samples a fresh bias
+ * in that window; a collision (-EEXIST) resamples (bounded by
+ * X86_ELF_INTERP_RETRIES — exhaustion means the window is
+ * pathologically full and is reported as -ENOMEM).
  *
  * Relocation ownership (T1): the kernel still applies the main
  * image's R_X86_64_RELATIVE fixups itself; the interpreter skeleton
@@ -879,7 +879,7 @@ static int elf_load_interp(mm_t *mm, x86_elf_image_t *out_image)
     int rc = -ENOMEM;
     for (unsigned attempt = 0; attempt < X86_ELF_INTERP_RETRIES; attempt++) {
         uint64_t bias = 0;
-        rc = x86_aslr_get_pie_bias(&bias);
+        rc = x86_aslr_get_interp_bias(&bias);
         if (rc != 0)
             break;
         rc = elf_load_at(interp_node, mm, &interp_img, &bias, false, true);

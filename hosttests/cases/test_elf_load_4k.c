@@ -1540,6 +1540,8 @@ TEST_FUNC(test_pie_phdr_snapshot)
  * image's auxv anchors untouched. */
 
 #define INTERP_MAIN_ENTRY 0x80ULL
+/* raw=0xffff masks to the 14-bit interpreter window top slot. */
+#define INTERP_BIAS_HI (X86_USER_INTERP_BIAS_END - 0x1000ULL)
 
 static uint8_t   interp_buf[ELF_MAX_BYTES];
 static vfs_node_t interp_fixture_node;
@@ -1774,8 +1776,8 @@ TEST_FUNC(test_pie_interp_accepted_and_published)
     setup_fixture(sz, 0x100000ULL);
     stubs_lookup_node = &interp_fixture_node;   /* after stubs_reset() */
 
-    /* Main bias raw=0 → 0x400000; interp raw=0xffff → 0x103ff000
-     * (raw 0 would collide with the main image). */
+    /* Main bias raw=0 → 0x400000; interp raw=0xffff → top slot of
+     * the dedicated interpreter window (outside the heap range). */
     stubs_rng_push(true, 0ULL);
     stubs_rng_push(true, 0xffffULL);
 
@@ -1787,8 +1789,9 @@ TEST_FUNC(test_pie_interp_accepted_and_published)
     assert_eq(0, strcmp(img.interp_path, "/lib/ld.so"));
     assert_eq(0x400000ULL, img.base);
     assert_eq(0x400000ULL + INTERP_MAIN_ENTRY, img.entry);
-    assert_eq(0x103ff000ULL, img.interp_base);
-    assert_eq(0x103ff000ULL + 0x40ULL, img.interp_entry);
+    assert_eq(INTERP_BIAS_HI, img.interp_base);
+    assert_eq(INTERP_BIAS_HI + 0x40ULL, img.interp_entry);
+    assert_true(img.interp_base >= X86_USER_HEAP_LIMIT);
     /* AT_PHDR anchors stay on the main image. */
     assert_eq(0x400000ULL + sizeof(elf64_ehdr_t), img.phdr);
     /* mm code bounds still describe the MAIN image — the heap is
@@ -1797,8 +1800,8 @@ TEST_FUNC(test_pie_interp_accepted_and_published)
     assert_eq(0x400000ULL, fixture_mm.start_code);
     /* Both images are resident, at disjoint bases. */
     assert_not_null(stubs_find_mapping(0x400000ULL));
-    assert_not_null(stubs_find_mapping(0x103ff000ULL));
-    assert_not_null(stubs_find_mapping(0x103ff000ULL + 0x1000ULL));
+    assert_not_null(stubs_find_mapping(INTERP_BIAS_HI));
+    assert_not_null(stubs_find_mapping(INTERP_BIAS_HI + 0x1000ULL));
     /* The loader released the interpreter node. */
     assert_true(elf_load_state.total_node_puts >= 1);
     teardown_fixture();
@@ -1811,16 +1814,18 @@ TEST_FUNC(test_pie_interp_collision_resamples)
     setup_fixture(sz, 0x100000ULL);
     stubs_lookup_node = &interp_fixture_node;   /* after stubs_reset() */
 
-    /* Attempt 1 samples the main image's own bias → occupied leaves
-     * (-EEXIST); attempt 2 lands free. */
+    /* Attempt 1 samples the first slot of the dedicated interpreter
+     * window, which this fixture pre-occupies → -EEXIST; attempt 2
+     * samples the next slot and lands free. */
+    stubs_put_pte(X86_USER_INTERP_BIAS_BASE, PAGE_VALID_BIT);
     stubs_rng_push(true, 0ULL);
     stubs_rng_push(true, 0ULL);
-    stubs_rng_push(true, 0xffffULL);
+    stubs_rng_push(true, 1ULL);
 
     x86_elf_image_t img;
     memset(&img, 0, sizeof(img));
     assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
-    assert_eq(0x103ff000ULL, img.interp_base);
+    assert_eq(X86_USER_INTERP_BIAS_BASE + 0x1000ULL, img.interp_base);
     assert_eq(3, elf_load_state.total_rng_calls);
     teardown_fixture();
 }
@@ -1913,8 +1918,11 @@ TEST_FUNC(test_pie_interp_collision_exhausted)
     setup_fixture(sz, 0x100000ULL);
     stubs_lookup_node = &interp_fixture_node;   /* after stubs_reset() */
 
-    /* Main + 16 colliding interp samples: placement is reported as
-     * -ENOMEM and the main image survives intact. */
+    /* Main + 16 colliding interp samples: pre-place the first slot of
+     * the dedicated interpreter window so every resample hits it; the
+     * placement failure is reported as -ENOMEM and the main image
+     * survives intact. */
+    stubs_put_pte(X86_USER_INTERP_BIAS_BASE, PAGE_VALID_BIT);
     stubs_rng_push(true, 0ULL);
     for (int i = 0; i < 16; i++)
         stubs_rng_push(true, 0ULL);
@@ -2036,7 +2044,7 @@ TEST_FUNC(test_pie_interp_accepts_needed_jmprel)
     assert_eq(0, elf_load(&fixture_node, &fixture_mm, &img));
     assert_true(img.has_interp);
     assert_not_null(stubs_find_mapping(0x400000ULL));
-    assert_not_null(stubs_find_mapping(0x103ff000ULL));
+    assert_not_null(stubs_find_mapping(INTERP_BIAS_HI));
     teardown_fixture();
 }
 
