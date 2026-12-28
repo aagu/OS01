@@ -1,6 +1,6 @@
 # OS01 优化路线图
 
-> **基准**：`89dbacb2`（master，2026-12-27）　**日期**：2026-12-27
+> **基准**：`84568479`（master，2026-12-28）　**日期**：2026-12-28
 
 本文件**只列未完成 / 进行中**的规划项，且只保留**状态与指针**——每个缺口的现状、证据、文件行号与剩余范围记在专题文档里。已完成工作见 [`changelog.md`](changelog.md)，近期闭环条目另见本文件末尾的「近期闭环索引」，文档全景见 [`README.md`](README.md)。
 
@@ -17,9 +17,11 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 4 | `GUI-6E`–`GUI-6H`（M3–M4）；`GUI-6A`–`GUI-6D`（M1–M2）已闭环；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
+| **专题（DISP-1）** | [2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化) | 2 | `DISP-1A`（aarch64 `virtio-gpu-pci` 对齐 + 脏区提交/硬件光标/双缓冲）· `DISP-1B`（`libgfx` SSE2/NEON SIMD 2D 光栅化）；与 `GUI-7` 并行解耦 |
+| **专题（GUI-7）** | [现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架) | 4 | `GUI-7A`–`GUI-7D`（Theme Token 广播 → `libui.so` 声明式内核/纯整数布局/脏区 Diff → MD3 黄金控件集 → 原生应用迁移）；接续 `GUI-6` |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 剩余 M3/M4（`GUI-6E`/`GUI-6F` → `GUI-6G`/`GUI-6H`）；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
+推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 剩余 M3/M4（`GUI-6E`/`GUI-6F` → `GUI-6G`/`GUI-6H`），可并行推进 [DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化)（`DISP-1A`–`DISP-1B`），随后接续 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)（`GUI-7A`–`GUI-7D`）；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -45,7 +47,7 @@
 | 可选能力（图片解码库） | 图片解码库（FreeType / ThorVG 等）随 LVGL 移除后全树无 vendored 源码，若要支持需重新引入并逐项审计（`lseek` 声明归位、`pthread` v1、帧时序、surface/layer 生命周期与归档审计均已闭环） | — |
 | aarch64 GUI 栈 | 显示驱动（Bochs Display PCIe + RPi5 VideoCore mailbox，`setres -l` 真机已取证）已就绪；`aarch64-wm` / `aarch64-terminal-wm` E2E 已闭环；**仍缺**：`gfx`/`gui`/`gui-desktop` E2E 套件仍是 x86-only | 显示驱动 ✅ |
 
-> GUI-6（Craton Desktop Environment）专题见 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)。
+> 桌面与显示加速专题见 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment)、[DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化) 与 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)。
 
 ## GUI-6：Craton Desktop Environment
 
@@ -63,7 +65,39 @@
 
 **统一工程门禁（每个 GUI-6 专题必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 完整构建；`python3 tools/tests/audit_user_pie.py --machine aarch64`；`config/rootfs.mk` 与 `mk/components/image.mk`（`rootfs.product.manifest`）同步校验；`tools/wm-viewer` 无头 PPM 黄金回归。
 **架构约束**：`user/wm` 是窗口状态单一真源；`user/wm_shell` 为三形态 Shell；Terminal/Monitor/Files/Packages/Settings 为独立 WM 客户端；`libgfx`/`libgui`/`user/wm` 核心渲染零浮点、4/8 字节自然对齐、无 PIE 非法重定位；`GUI_SURFACE_BUDGET_BYTES = 16 MiB` per-process，Overlay 按需创建/关闭释放，OOM 返回 `NULL` 平稳降级。
-**明确推迟至 `GUI-7`**：中文输入法（IME）、屏幕虚拟键盘、图形化代码编辑器（Editor）、运行时动态莫奈取色算法、运行时高斯模糊效果。
+**明确推迟至 `GUI-7` 及后续**：中文输入法（IME）、屏幕虚拟键盘、图形化代码编辑器（Editor）、运行时动态莫奈取色算法、运行时高斯模糊效果（`GUI-7` 核心里程碑 `7A`–`7D` 先聚焦声明式 UI 框架与 MD3 控件库，上述重型能力作为 `GUI-7` 之后的扩展项按需承接）。
+
+## DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化
+
+> 定位：与 `GUI-7` 并行解耦的 2D 显示呈现与光栅化加速专题；前置：`GUI-6E`、`x86_64` 默认 `virtio-gpu-pci`（`87b0ae9a`）。
+> 目标：在不引入 Virgl3D / Venus / Mesa 重型 3D 驱动栈的前提下，从「`virtio-gpu` 2D 显示呈现」与「`libgfx` 双架构 SIMD 软光栅化」两层补齐 2D 性能，同时覆盖 QEMU 双架构与物理机（RPi 5 / x86 UEFI）。
+
+### 里程碑（DISP-1A–1B）
+
+| 里程碑 | 子专题 | 当前状态 / 剩余范围 |
+|--------|--------|---------------------|
+| **DISP-1A 呈现链路加速** | aarch64 `virtio-gpu-pci` 对齐 + 脏区提交 / 硬件光标 / 双缓冲 | 待 Spec/实施：aarch64 独立支持切换至 `virtio-gpu-pci` 驱动；在现有 `TRANSFER_TO_HOST_2D`/`RESOURCE_FLUSH`/`SET_SCANOUT`/`GET_DISPLAY_INFO` 基础上补齐统一显示/fb 扩展 ioctl（脏矩形批量提交、双缓冲翻页防撕裂、动态分辨率通知）及硬件光标平面（`UPDATE_CURSOR`/`MOVE_CURSOR`，消除鼠标移动时的底图重绘与脏区裁剪）；线性 `/dev/fb` 保留自动软件降级，物理机零回归 |
+| **DISP-1B 光栅化 SIMD 加速** | `libgfx` SSE2（`x86_64`）与 NEON（`aarch64`）2D 热路径 | 待 Spec/实施：为 `fill_rect`、`blit_opaque`、`blit_argb_alpha`（Porter-Duff `src-over`）、`draw_glyph_alpha`（TTF 抗锯齿字形混合）及圆角矩形内部填充补齐双架构 SIMD 快路径；保留标量参考实现，在 `test-host` 中建立标量 vs SIMD 逐像素等价断言与微基准对照 |
+
+**统一工程门禁**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 内核、UEFI 与用户态构建 + `audit_user_pie.py`；既有 GUI-6B/6D 无头 PPM Golden 哈希 100% 一致；双架构 QEMU E2E 验证 `virtio-gpu-pci` 脏区提交与硬件光标。
+**架构边界**：`virtio-gpu` 2D 仅负责呈现加速（DMA 脏区提交、硬件光标、翻页与动态分辨率），像素光栅化统一由 `libgfx` 承担；明确不引入 `virtio-gpu-gl-pci`（Virgl3D/Venus）与重型 3D 着色器栈。
+
+## GUI-7：现代化 MD3 控件库与声明式 UI 框架
+
+> 定位：接续 `GUI-6` 的应用层 UI 基础设施专题；前置：`GUI-6E`、`FONT-1`（`gfx_font` TTF 矢量字体管线）、`OSREF-2`（`wm.ipc` v2）。
+> 目标：提供纯 C11 共享库 `libui.so`，采用「混合声明式 API（C11 作用域宏描述树）+ 帧级 Arena 分配 + ID 索引持久化交互状态池 + Command List 脏矩形 Diff」架构，消除新增程序重复适配 MD3 主题与手绘控件的样板代码，天然适配 Desktop / Compact / Mobile 三形态与 HiDPI 缩放。
+
+### 里程碑（GUI-7A–7D）
+
+| 里程碑 | 子专题 | 当前状态 / 剩余范围 |
+|--------|--------|---------------------|
+| **M1 主题单一真源** | `GUI-7A` MD3 Theme Token 下沉 + `wm.ipc` 主题广播 | 待 Spec/实施：将分散在 `user/wm` 与 `user/wm_shell` 的 MD3 色板（Seed 派生、Light/Dark Surface 阶梯）、圆角阶梯（含 Fluent `8dp` 窗口外圆角）、4dp 间距网格与字号阶梯抽离为共享 Theme 模块；在 `libwm/proto/wm.ipc` 新增主题与形态广播事件（`WM_EVT_THEME_CHANGED`，携带 seed/dark/scale/form_factor），客户端零适配自动响应动态换肤与形态切换 |
+| **M2 声明式框架内核** | `GUI-7B` `libui.so` 内核、纯整数 Flexbox 布局与脏区 Diff | 待 Spec/实施：实现帧级 Arena 节点分配器（零 `malloc`/`free` 碎片）、C11 作用域宏声明式 DSL（`UI_ROW`/`UI_COLUMN` 等）、纯整数 Flexbox 布局引擎（`Fixed`/`Fit`/`Grow`/`Percent` + `gfx_font` 文本折行度量 + 三形态响应式断点）、ID 索引持久化交互状态池（`hovered`/`active`/`focused`/`scroll`）、Command List 脏矩形 Diff 输出最小 `dirty_rect`，以及 `UI_CUSTOM_CANVAS` 自定义画布逃生舱 |
+| **M3 MD3 黄金控件集** | `GUI-7C` 核心 MD3 控件、虚拟列表、文本输入与 `/bin/ui_gallery` | 待 Spec/实施：实现首批 80/20 高频控件——交互类（`Button` 四变体/`IconButton`/`Switch`/`Checkbox`/`Radio`/`Slider`/`Chip`）、容器与导航类（`Card`/`ListItem`/`TopAppBar`/`NavigationRail`/`NavigationBar`/`Tabs`/`ScrollView`/`UI_VIRTUAL_LIST`/`Dialog`/`Popover`）、输入类（单行 UTF-8 `TextField`，接入 `WM_CAP_CLIPBOARD` 剪贴板）；内置统一键盘焦点环（`Tab`/`Shift+Tab`）与方向键导航；交付回归展厅 `/bin/ui_gallery` |
+| **M4 真实应用迁移** | `GUI-7D` 原生应用迁移验证与双架构 QEMU E2E | 待 Spec/实施：使用 `libui.so` 迁移或新建 1~2 个高频原生应用（如 `Settings` / `monitor` 或 `wm_shell` Overlay 面板），以真实业务反哺并冻结 `libui` v1 API；验证样板代码收敛、运行时 SHM 占用与双架构交互/换肤回归 |
+
+**统一工程门禁（每个 GUI-7 专题必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 完整构建与 `audit_user_pie.py`；`config/rootfs.mk` 与 `mk/components/image.mk`（`rootfs.product.manifest`）同步校验；`libui` / `ui_gallery` 无头 PPM 黄金回归；`GUI-7D` 补齐双架构 QEMU E2E。
+**架构约束与边界**：保持 `poll()` 事件驱动重绘（零 60fps 空转）；核心布局与渲染保持纯整数确定性以消除跨架构 Golden 抖动；与 `DISP-1` 通过「`dirty_rect` 输出 + `libgfx` 绘制」完全解耦；严守 `GUI_SURFACE_BUDGET_BYTES = 16 MiB` per-process；克制 60fps 涟漪动画（以 MD3 静态 State Layer 为主）；不引入脚本引擎或 GC 运行时；终端/实时波形等特化视图通过 `UI_CUSTOM_CANVAS` 嵌入。IME、屏幕虚拟键盘、图形化代码编辑器、运行时莫奈取色与高斯模糊作为 `GUI-7` 之后的扩展项。
 
 ## P4 硬件适配
 
