@@ -1,5 +1,5 @@
 APP_SOURCES := terminal.c terminal_core.c terminal_damage.c terminal_fonts.c terminal_render.c terminal_display.c terminal_key.c terminal_wm_theme.c terminal_wm_render.c terminal_wm.c
-APP_LDLIBS := -lgfx -lwm
+APP_LDLIBS := -lgfx -lwm -lm
 
 # Optional 2 KiB emergency 8x16 PSF2 fallback when /usr/share/fonts/mono.ttf is absent.
 # Set CONFIG_TERM_EMBED_FALLBACK=0 for zero embedded font bytes in terminal.elf.

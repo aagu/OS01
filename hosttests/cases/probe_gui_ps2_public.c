@@ -9,7 +9,7 @@
  *   - 用目标工具链、只用发布 generation 的包含路径编译（不得出现仓库
  *     源头的包含路径，也不得出现 libgui/internal）；
  *   - 按目标链接顺序 crt0.o → sigreturn_trampoline.o → 本对象 →
- *     -lgui -lgfx -lc 链接，并输出链接 map；
+ *     -lgui -lwm -lgfx -lm -lc 链接，并输出链接 map；
  *   - 审计据此断言：链接进来的对象只有解码器本身与 libc，平台层、
  *     完整 input 适配层与 LVGL 对象一个都不许出现。
  *
