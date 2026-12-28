@@ -7735,7 +7735,8 @@
         "overlay_mutual_exclusion_and_outside_click_dismiss",
         "mobile_on_demand_home_and_show_desktop_guard",
         "degraded_non_privileged_client_blocks_shell_mgmt",
-        "tight_budget_oom_rejects_overlay_without_harming_chrome"
+        "tight_budget_oom_rejects_overlay_without_harming_chrome",
+        "desktop_config_watch_sync_and_self_write_suppression"
       ],
       "source": "hosttests/cases/test_desktop_wm_e2e.c",
       "subject": "desktop-wm-e2e",
@@ -9322,6 +9323,30 @@
       ],
       "source": "hosttests/cases/test_gui6f_packages.c",
       "subject": "gui6f-packages",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
+      "id": "test_gui6g_settings",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui6g.settings_model_and_layout"
+      ],
+      "link": "gui6g-settings",
+      "framework": "none",
+      "subcases": [
+        "cli_and_model_persistence",
+        "three_form_factor_layout_and_hit_test",
+        "async_command_runner_success_and_error_paths"
+      ],
+      "source": "hosttests/cases/test_gui6g_settings.c",
+      "subject": "gui6g-settings",
       "scope": "gui",
       "requires": [
         "path:libgui"

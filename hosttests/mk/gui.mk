@@ -716,3 +716,13 @@ $(GUI_COMMON_DIR)/%.o: $(TESTS_DIR)/user/common/%.c
 LINK_CFLAGS_gui6g-sys-service = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/common
 LINK_GROUP_gui6g-sys-service = $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o
 LINK_LDFLAGS_gui6g-sys-service =
+
+# ── GUI-6G Settings model & layout host tests ─────────────────────
+GUI_SETTINGS_DIR := $(TEST_BLD)/gui_settings
+$(GUI_SETTINGS_DIR)/%.o: $(TESTS_DIR)/user/settings/%.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/settings -I$(TESTS_DIR)/user/common -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_gui6g-settings = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/settings -I$(TESTS_DIR)/user/common
+LINK_GROUP_gui6g-settings = $(GUI_SETTINGS_DIR)/settings_cli.o $(GUI_SETTINGS_DIR)/settings_model.o $(GUI_SETTINGS_DIR)/settings_layout.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_LDFLAGS_gui6g-settings = -lm
