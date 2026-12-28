@@ -73,6 +73,9 @@ int main(void)
             else if (!strcmp(c->fn, "round"))     r = round(x);
             else if (!strcmp(c->fn, "fmod"))      r = fmod(x, y);
             else if (!strcmp(c->fn, "sqrt"))      r = sqrt(x);
+            else if (!strcmp(c->fn, "cos"))       r = cos(x);
+            else if (!strcmp(c->fn, "acos"))      r = acos(x);
+            else if (!strcmp(c->fn, "pow"))       r = pow(x, y);
             else { fprintf(stderr, "unknown fn %s\n", c->fn); return 2; }
             result = double_to_bits(r);
         } else {

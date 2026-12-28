@@ -170,7 +170,7 @@ static inline int os01_isnormal_ld(long double x)
     return os01_fpclassify_ld(x) == FP_NORMAL;
 }
 
-/* ── the sixteen public functions ───────────────────────────────────
+/* ── the nineteen public functions ───────────────────────────────────
  *
  * They live in the standalone usr/lib/libm.a (the vendored musl math
  * subset), NOT in libc.a and NOT in libk.a: the kernel stays FP-free.
@@ -196,6 +196,9 @@ double      fmod(double, double);
 float       fmodf(float, float);
 double      sqrt(double);
 float       sqrtf(float);
+double      cos(double);
+double      acos(double);
+double      pow(double, double);
 
 #ifdef __cplusplus
 }

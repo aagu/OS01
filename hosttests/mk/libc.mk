@@ -35,6 +35,7 @@ OS01_LIBM_PREFIX_DEFS := \
     -Dround=os01_round -Droundf=os01_roundf \
     -Dfmod=os01_fmod -Dfmodf=os01_fmodf \
     -Dsqrt=os01_sqrt -Dsqrtf=os01_sqrtf \
+    -Dcos=os01_cos -Dacos=os01_acos -Dpow=os01_pow \
     -Derrno=os01_errno
 
 OS01_LIBM_DIR   := $(TEST_BLD)/user-libm
