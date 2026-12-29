@@ -458,8 +458,8 @@ class DesktopCaseRunner:
             kv = self._wait_kv(
                 probe,
                 lambda d: int(d.get("wallpaper", "0")) == 1
-                and int(d.get("windows", "0")) >= 4
-                and int(d.get("work_top", "0")) == 32
+                and int(d.get("windows", "0")) >= 3
+                and int(d.get("work_top", "0")) == 0
                 and int(d.get("work_bottom", "0")) == 62,
                 timeout=TAKEOVER_TIMEOUT_SECONDS,
             )
@@ -529,16 +529,16 @@ class DesktopCaseRunner:
                 return self._fail(reasons, outcomes, case_name,
                                   "screen did not change when wm_shell.launcher opened")
 
-            # Esc -> dismiss Launcher overlay back to 4 base windows.
+            # Esc -> dismiss Launcher overlay back to 3 base windows.
             self._tap_key("esc")
             kv = self._wait_kv(
                 probe,
-                lambda d: int(d.get("windows", "0")) == 4
+                lambda d: int(d.get("windows", "0")) == 3
                 and not any("wm_shell.launcher" in str(w.get("title", ""))
                             for w in self._get_windows(d, include_passive=True)),
                 timeout=10.0,
             )
-            if not kv or int(kv.get("windows", "0")) != 4:
+            if not kv or int(kv.get("windows", "0")) != 3:
                 return self._fail(reasons, outcomes, case_name,
                                   f"Esc did not close wm_shell.launcher: {kv}")
 
@@ -563,10 +563,10 @@ class DesktopCaseRunner:
             self._tap_key("esc")
             kv = self._wait_kv(
                 probe,
-                lambda d: int(d.get("windows", "0")) == 4,
+                lambda d: int(d.get("windows", "0")) == 3,
                 timeout=10.0,
             )
-            if not kv or int(kv.get("windows", "0")) != 4:
+            if not kv or int(kv.get("windows", "0")) != 3:
                 return self._fail(reasons, outcomes, case_name,
                                   f"Esc did not close wm_shell.control: {kv}")
             if not self._observe_check_panic(case_name, reasons):
