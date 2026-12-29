@@ -133,7 +133,7 @@ libc 分配缓冲区，**调用方负责 free**。
 
 前 16 个基础代数符号来源于 **musl 1.2.5** vendored（SHA256 钉在
 `thirdpart/musl-libc-algorithms.manifest`，MIT 许可）；`cos`/`acos`/`pow` 3 个双精度
-函数为自包含 C11 实现（服务于 `libgfx` TTF 光栅化与通用用户态数学调用）。
+函数为自包含 C11 实现（供通用用户态数学调用；`FONT-2` 后 `libgfx` TTF 后端为内存-only FreeType2 2.15.0、零 `libm` 依赖）。
 `libc/include/math.h` 声明**恰为这 19 个**。
 
 ### 4.2 归属与调用方式

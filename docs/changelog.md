@@ -5,6 +5,17 @@
 
 ## 2026-12-29
 
+- docs(roadmap): **路线图清理——移除 `GUI-6E`–`GUI-6G`、`DISP-1A` 与 `GUI-7A` 已完成任务并同步配套文档**：
+  - `GUI-6` 未完成项 4→1（仅余 `GUI-6H` RPi 5 7" 真机回归与性能验收；M3 与 GUI-6G 已闭环，GUI-6H 双架构 QEMU/Golden/PIE 已验收）；移除 `DISP-1A` 里程碑行（DISP-1 2→1，余 `DISP-1B`）；移除 `GUI-7A` 已完成里程碑行（余 `GUI-7B`–`GUI-7D`）；`OSREF-2` 推进说明更新为全部闭环；基准更新至 `22c8ca00`。
+  - 测试目录计数刷新为 `config/test-catalog.json` 637 条目 / `config/test-scenarios.json` 626 场景（0 空 `scenarios`）；同步 `docs/gui/gui.md`、`docs/gui6/GUI-6_MASTER_DESIGN.md`、`docs/driver/driver.md`、`docs/structure.md`、`docs/testing/testing-policy.md` 与本文件。
+- feat(font-2,gfx,terminal): **`FONT-2`：`libgfx` TTF 后端切换至裁剪 FreeType2 2.15.0 hinting 闭环**（[spec](superpowers/specs/2026-12-28-font-2-freetype-hinting-design.md) / [plan](superpowers/specs/2026-12-28-font-2-freetype-hinting.md) / [report](superpowers/reports/2026-12-29-font-2-freetype-report.md)）：
+  - 以内存-only 裁剪 FreeType2 2.15.0 替换 vendored `stb_truetype`（`gfx_ttf_ft.c` 实现 6 个隐藏 `gfx_ttf_backend_*` 入口，`ld.lld -r` + `objcopy --keep-global-symbols` 封装并零 `FT_*` 符号泄漏）；支持 TrueType/CFF/TTC、em 字号缩放与原生/强制自动 hinting 回退，`gfx_ttf_stb.c` 与 `stb_truetype.h` 移除。
+  - 终端新增 ASCII 墨迹边界扫描以对齐单格宽高；5 套 23 场景黄金 PPM 重基线（`gui6a`/`gui6b`/`gui6d`/`gui6f`/`gui6g`），9 个宿主单测（含 `test_gfx_font_ttf` hinting 断言）、双架构 `libgfx.a/.so` 与静态/动态 PIE 探针审计通过。
+- test(gui-6h,gui-6e): **`GUI-6H` 双架构 QEMU 端到端验收闭环（余 RPi 5 7" 真机验收）与 `GUI-6E` 验收收口**：
+  - 双架构 QEMU/Golden/PIE 全量验收：`audit_libc_api`、`check-test-catalog`、5 套 23 场景黄金 PPM、双架构 13 ELF `--allow-dynamic` PIE 审计、x86_64 `wm`/`terminal-wm`/`gui-desktop` 与 aarch64 `test-aarch64-wm`/`test-aarch64-terminal-wm` SMP=1/2 全绿；修复 `qemutests/gui_desktop_test.py` 陈旧 `windows==4`/`work_top==32` 断言；`test-host` 246/247（仅非 GUI `test_unwind_aarch64` 失败）。
+  - `GUI-6E` Terminal & Monitor 多实例与 M3 主题化（四色种子 + Dark/Light 主题、`--seed`/`--dark`/`--light`/`--instance`、`OS01_THEME_SEED`/`OS01_THEME_DARK` 环境变量传递、Monitor 3-Tab 视图与热键、`wm_shell` 启动透传）随本验收完成完整 `test-host`/双架构链接/QEMU 复跑；`test_gui6e_terminal_monitor` 与 `test_monitor_wm_format` 通过。
+- feat(display,virtio-gpu,wm,libgfx): **`DISP-1A` 双架构 `virtio-gpu-pci` 2D 呈现链路加速闭环**（[spec](superpowers/specs/2026-12-28-disp-1a-virtio-gpu-accel-design.md) / [plan](superpowers/specs/2026-12-28-disp-1a-virtio-gpu-accel.md)）：
+  - 双架构（`x86_64` + `aarch64`，含无 GOP 自举与 `AARCH64_QEMU_DISPLAY=virtio-gpu-pci`）补齐 `/dev/fb` 与 `/dev/gfx0` 能力查询、脏矩形批量提交、双缓冲翻页防撕裂、动态分辨率事件轮询与 `cursorq` 硬件光标平面；`libgfx` 与 `user/wm` 接入硬件光标零底图重绘并在无硬件光标后端保留软件光标降级；`bochs-display` / RPi 5 / 既有 Golden 零回归；`show-cursor=on` 默认加入 GTK 显示包装器以修复宿主窗口指针隐藏。
 - feat(libinput,libgui,wm,terminal,doom): **独立物理输入库 `libinput` 拆分与首批消费者迁移闭环**（[spec](superpowers/specs/2026-12-29-libinput-split-design.md) / [plan](superpowers/plans/2026-12-29-libinput-split.md)）：
   - 新建 `libinput/` 交付独立纯 C11 静态库 `libinput.a`（`<input/{input,ps2,mouse,device}.h>`），仅依赖 `libc` 与内核 UAPI `<uapi/mouse.h>`，强制 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`）实现双架构零浮点/零 SIMD 指令，接入双架构 sysroot、`test-archive-audit` 与 `hosttests/cases/test_libinput.c`（4 用例 92 断言）。
   - `libgui/include/gui/gui_input_ps2.h` 与 `libgui/src/input_ps2.c` 委托至 `libinput` 并通过 `_Static_assert` 锁定 ABI 等价（净减 414 行），同步更新 `qemutests/gui_build_audit.py` 与遗留 `-lgui` 应用链接清单。

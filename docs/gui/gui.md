@@ -122,7 +122,7 @@ typedef struct {            /* 32 B；completed_rects 入 0 / 出 k */
 ### 限制（spec §2 / §4 明示）
 
 - **没有 owner / 委托 / compositor**：任何进程可打开 `/dev/gfx0`，任何进程可继续打开 `/dev/fb`，视图矩形重叠时由 present 顺序覆盖；不提供跨进程权限隔离
-- **无 vsync / page-flip**：present 同步返回，QEMU stdvga 行为；真实硬件需自实现刷新策略
+- **无 vsync / page-flip（2026-09-30 基线）**：present 同步返回，QEMU stdvga 行为；2026-12-29 `DISP-1A` 起 `virtio-gpu-pci` 后端可通过 `/dev/fb`/`/dev/gfx0` 扩展能力接口启用双缓冲翻页与硬件光标，线性后端仍走同步呈现（见 [`../driver/driver.md`](../driver/driver.md)）
 - **无 alpha blend**：仅 RGB32 host-endian
 - **无多 fb 格式**：仅 `format=0` (32 bpp)；行跨度固定为 `width*4`
 - **视图表大小固定 16**：超出需动态扩表（本阶段不做）
@@ -163,7 +163,7 @@ make test-qemu SUITE=gui
 
 当前无剩余功能任务（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环，详见 [`changelog.md`](../changelog.md)）。
 
-**Craton Desktop Environment（GUI-6 专题）**按 [`GUI-6_MASTER_DESIGN.md`](../gui6/GUI-6_MASTER_DESIGN.md) 推进：`GUI-6A`–`GUI-6D`（M1–M2，视觉底座 / WM 升级 / Shell 管理协议 / 三形态 `/bin/wm_shell`）已闭环；`GUI-6F` 独立进程 `/bin/files`（`user/files/`：目录浏览、基础文件操作、`EXDEV` 跨文件系统移动回退、`/proc/mounts` 动态挂载点与 `umount2` 一键弹出、32 KiB 只读文本预览、在终端打开与剪贴板路径复制）与 `/bin/packages`（`user/packages/`：双管道非阻塞 `poll()` 异步封装 `/bin/ospkg`、状态筛选与搜索、Update/Install/Upgrade/Remove/Rollback/Verify、文件列表与 64 KiB/512 行环形日志抽屉）已接入 `desktop` 软件包；剩余 `GUI-6E`、`GUI-6G`–`GUI-6H` 见 roadmap 的 GUI-6 专题。
+**Craton Desktop Environment（GUI-6 专题）**按 [`GUI-6_MASTER_DESIGN.md`](../gui6/GUI-6_MASTER_DESIGN.md) 推进：`GUI-6A`–`GUI-6G`（M1–M3 与系统设置/服务桥接）已闭环；`GUI-6H` 双架构 QEMU/Golden/PIE 已于 2026-12-29 验收，仅余 RPi 5 7" 真机回归与性能验收（见 roadmap 的 GUI-6 剩余范围）。其中 `GUI-6E` Terminal/Monitor 主题化与多实例、`GUI-6F` `/bin/files` 与 `/bin/packages`、`GUI-6G` `/bin/settings` 与 Control Center 桥接均已接入 `desktop` 软件包，实现记录见下文各节与 [`changelog.md`](../changelog.md)。
 
 #### 原生 libgui 的现状边界
 
@@ -181,7 +181,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 | 项 | 当前边界 / 后续工作 | 验收依据 |
 |----|---------------------|----------|
-| 可选能力 | 图片解码库（FreeType / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`lseek` 声明已归位到 `libc/include/unistd.h`，`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
+| 可选能力 | 图片解码库（PNG / JPEG / ThorVG 等；随 LVGL 移除后全树无 vendored 源码，需重新引入并逐项审计；`lseek` 声明已归位到 `libc/include/unistd.h`，`pthread` v1 后端已闭环，详见 [`../libc/libc.md`](../libc/libc.md)。`FONT-2` 已引入裁剪 FreeType2 2.15.0 作为 `libgfx` TTF hinting 后端，但不提供图片解码） | 每次配置扩展重新验证构建、符号和运行时；不让可选依赖阻塞基础桌面 |
 
 #### 帧耗时的现状边界（`WB-4` 已闭环）
 
@@ -199,7 +199,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 ### aarch64 GUI 栈
 
-**显示基础已就绪**（2026-11-28）：`kernel/arch/aarch64/driver/bga.c`（Bochs Display PCIe MMIO，`BAR2 DISPI +0x500`）使 `setres` / `FBIOGET_MODES` / `FBIOSET_MODE` 在 aarch64 生效，`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端；`kernel/arch/aarch64/boot/main.c:951-958` 在 `Pos.FB_addr` 有效时注册 `/dev/fb` 与 `/dev/gfx0` 并 `gfx_init()`。
+**显示基础已就绪**（2026-11-28，`DISP-1A` 2026-12-29 补齐呈现加速）：`kernel/arch/aarch64/driver/bga.c`（Bochs Display PCIe MMIO，`BAR2 DISPI +0x500`）使 `setres` / `FBIOGET_MODES` / `FBIOSET_MODE` 在 aarch64 生效，`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端，`AARCH64_QEMU_DISPLAY=virtio-gpu-pci` 可切换至双架构 `virtio-gpu-pci` 驱动（批量脏区/双缓冲翻页/硬件光标）；`kernel/arch/aarch64/boot/main.c:951-958` 在 `Pos.FB_addr` 有效时注册 `/dev/fb` 与 `/dev/gfx0` 并 `gfx_init()`。
 
 **仍缺**：
 
@@ -210,7 +210,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 ```
 P3 剩余：可选图片解码库与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；
-     aarch64 显示驱动 ✅（2026-11-28），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
+     aarch64 显示驱动 ✅（2026-11-28）、DISP-1A 双架构 virtio-gpu-pci ✅（2026-12-29），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
 ```
 
 ---
@@ -724,6 +724,18 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   bash tools/tests/test_shell_m3_golden.sh
   ```
 
+## GUI-6E：Terminal & Monitor 多实例与 M3 主题化（2026-12-27 ~ 2026-12-29）
+
+- **Terminal**：`user/terminal` 接入 M3 四色种子（sage/slate/orchid/clay）与 Dark/Light 主题，新增 `--seed`/`--dark`/`--light`/`--instance` CLI 与多实例窗口标题区分；`user/wm_shell` 启动应用时透传 `OS01_THEME_SEED`/`OS01_THEME_DARK` 环境变量。
+- **Monitor**：`user/monitor` 接入同一 M3 主题解析与 Dark/Light 配色，新增 3-Tab 视图切换与对应热键，并支持多实例窗口。
+- **验证**：`test_gui6e_terminal_monitor`（ASan+UBSan）、`test_monitor_wm_format`、`audit_libc_api` 与 `check-test-catalog`；完整 `test-host`/双架构链接/PIE 审计/QEMU 复跑随 `GUI-6H` 2026-12-29 验收完成。
+
+## GUI-6F：独立进程版 `/bin/files` 与 `/bin/packages`（2026-12-28）
+
+- **`/bin/files`（`user/files/`）**：纯整数 M3 零浮点渲染与 Wide / Compact / Mobile 三形态响应式布局（Mobile `>= 44 dp` 触控目标）；目录浏览/排序/搜索、`mkdir`/`rename`/`unlink`/`rmdir` 确认对话框、常规文件临时文件原子复制与跨文件系统 `EXDEV` 移动回退、`/proc/mounts` 动态侧栏与 `/mnt/*` 一键 `umount2` 弹出、32 KiB 只读文本预览与二进制嗅探、WM 剪贴板路径复制及「在终端打开」（`fork` + `chdir` + `execv("/bin/terminal")`）。
+- **`/bin/packages`（`user/packages/`）**：基于独立非阻塞 `stdout`/`stderr` 双管道 + `poll()` 的 `/bin/ospkg` 异步封装（空闲零 CPU 占用、运行中 100 ms 动画刷新）；All / Installed / Upgradable / Available 状态筛选与搜索、`Update`/`Install`/`Upgrade`/`Remove`/`Rollback`/`Upgrade All`/`Verify`、`ospkg files` 文件清单详情与 64 KiB / 512 行环形日志抽屉。
+- **接线与验证**：接入 `user/Makefile`（`USER_DYNAMIC_PROGRAMS`）与 `config/packages/desktop/recipe.json`；`test_gui6f_files`、`test_gui6f_packages`、双架构动态 PIE + `audit_user_pie.py --machine aarch64 --allow-dynamic`、6 场景黄金回归 `tools/tests/test_gui6f_golden.sh`（`tests/golden/gui6f/manifest.sha256`）通过。
+
 ## GUI-6G：系统设置（`/bin/settings`）、系统服务桥接与 `/bin/setscale` 联动（2026-12-28）
 
 - **共享配置与系统服务模块（`user/common/`）**：
@@ -741,6 +753,12 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gui6g_sys_service test_gui6g_settings test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case
   bash tools/tests/test_gui6g_golden.sh
   ```
+
+## GUI-6H：双架构 QEMU 端到端与性能验收（2026-12-29，余 RPi 5 7" 真机）
+
+- **验收范围**：`audit_libc_api.py --audit`、`check-test-catalog`、5 套 23 场景黄金 PPM（`gui6a`/`gui6b`/`gui6d`/`gui6f`/`gui6g`）、双架构 13 ELF `--allow-dynamic` PIE 审计、x86_64 `wm`/`terminal-wm`/`gui-desktop` 与 aarch64 `test-aarch64-wm`/`test-aarch64-terminal-wm` SMP=1/2 全绿。
+- **修复**：`qemutests/gui_desktop_test.py` 陈旧 `windows==4`/`work_top==32` 断言已对齐当前桌面窗口布局；`test-host` 246/247，仅非 GUI `test_unwind_aarch64` 失败。
+- **仍余**：RPi 5 7" 真机回归与性能验收（见 roadmap GUI-6 剩余范围）。
 
 ## GUI-7A：四库架构边界锁定、MD3 Theme Token 单一真源与 `wm.ipc` 主题广播（2026-12-29）
 
@@ -785,3 +803,15 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make PROFILE=aarch64-clang lib test-archive-audit user
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_libinput test_gui_input_suite test_gui_widget_suite test_terminal_suite test_doom_input_suite test_doom_runtime_suite test_wm_suite test_wm_hotkeys test_wm_theme_broadcast" test-host-case
   ```
+
+## FONT-2：`libgfx` TTF 后端切换至 FreeType2 2.15.0 hinting（2026-12-29）
+
+- **后端替换**：以内存-only 裁剪 FreeType2 2.15.0 替换 `stb_truetype`（移除 `libgfx/gfx_ttf_stb.c` 与 `libgfx/thirdparty/stb_truetype.h`）；新增 `libgfx/gfx_ttf_ft.c`，支持 Unicode SFNT TrueType / OpenType CFF / TTC（仅索引 0），统一使用 `FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL | FT_LOAD_NO_BITMAP`，对缺提示表的轮廓启用 `FT_LOAD_FORCE_AUTOHINT` 回退。
+- **构建与符号隔离**：`libgfx/Makefile` 通过 `ld.lld -r --whole-archive` 合并后端与 FreeType 归档，再用 `llvm-objcopy --keep-global-symbols=libgfx/gfx_ttf_backend.syms` 仅保留 6 个隐藏 `gfx_ttf_backend_*` 入口；`libgfx.a`/`libgfx.so` 零 `FT_*`/`ft_*` 符号泄漏，静态消费者无需 `-lfreetype`。
+- **终端与验收**：终端启动时扫描 `mono.ttf` 可打印 ASCII 生成单格墨迹边界；5 套 23 场景黄金 PPM 重基线；`test_gfx_font_ttf`（含 hinting 与跨字号缓存）、`test_gfx_atlas_and_cjk`、`test_terminal_suite`、`test_gui6e_terminal_monitor`、`test_gui6f_files`/`packages`、`test_gui6g_*` 等 9 个宿主单测及双架构静态/动态 PIE 探针通过（[报告](../superpowers/reports/2026-12-29-font-2-freetype-report.md)）。
+
+## DISP-1A：双架构 `virtio-gpu-pci` 2D 呈现链路加速（2026-12-28 ~ 2026-12-29）
+
+- **驱动与 UAPI**：`kernel/driver/virtio_gpu_pci.c` 与 `fb_backend_ops`/`fb_state` 扩展批量脏矩形 `flush_rects`、双缓冲翻页 `present_page`（`can_pageflip`）、`cursorq` 硬件光标（`cursor_set_image`/`cursor_move`）与动态分辨率事件 `poll_display_event`；`/dev/fb` 与 `/dev/gfx0` 新增 `FB_CAP_*`/`GFX_CAP_*` 能力查询、批量提交、翻页、光标与事件轮询 ioctl；无 GOP 启动时自举 `fb_state`，aarch64 支持 `AARCH64_QEMU_DISPLAY=virtio-gpu-pci`。
+- **用户态接入**：`libgfx` 暴露对应能力接口；`user/wm` 在 `FB_CAP_HW_CURSOR` 下鼠标移动零底图重绘、零 `GFX_PRESENT_RECTS`，`bochs-display` / RPi 5 VideoCore mailbox / x86 UEFI GOP / 无头 `wm-viewer` 自动降级软件光标；`GTK` 显示包装器默认 `show-cursor=on` 避免宿主窗口隐藏指针。
+- **验证**：宿主 `test_virtio_gpu_pci`、`test_fb_state` 等回归、双架构构建与 PIE 审计；既有 GUI-6B/6D 等黄金 PPM 哈希零回归（[spec](../superpowers/specs/2026-12-28-disp-1a-virtio-gpu-accel-design.md)）。

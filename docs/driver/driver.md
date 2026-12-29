@@ -522,7 +522,7 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
 **aarch64 显示设备**：`kernel/arch/aarch64/driver/bga.c` 实现 Bochs Display PCIe MMIO
 （BAR2 DISPI `+0x500`）模式设置，`bga_filter_modes()` / `bga_apply_mode()` 使 `setres` / `FBIOGET_MODES` /
 `FBIOSET_MODE` 生效；BAR0 预映射在 `kernel/arch/aarch64/bus/pci.c` 的 `pcie_prepare_bochs_bar0()` 完成。
-`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端。
+`mk/components/run.mk` 的 `AARCH64_QEMU_DISPLAY ?= bochs-display` 成为 aarch64 默认 QEMU 显示后端；`AARCH64_QEMU_DISPLAY=virtio-gpu-pci` 可切换至同一份架构无关 `virtio-gpu-pci` 驱动（DISP-1A）。
 
 **aarch64 侧仍缺（如实记录）**：
 
@@ -637,10 +637,26 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
   隔离保留），接入 `fb_backend_ops` 与 `fb_state` 协调器；`fb_backend_ops` / `fb_state` 增加
   `flush_rect` 路径并接入 `gfx` present。
 * **QEMU 默认显示**：`mk/components/run.mk` 在非 headless `DISPLAY` 下为 x86_64 `-M q35` 默认加
-  `-vga virtio`（`virtio-gpu-pci` 同时保留 GOP 模式）；aarch64 默认为 `bochs-display`，`DISPLAY=none`
-  时不挂显示设备。
+  `-vga virtio`（`virtio-gpu-pci` 同时保留 GOP 模式）；aarch64 默认为 `bochs-display`，可通过
+  `AARCH64_QEMU_DISPLAY=virtio-gpu-pci` 切换至 `virtio-gpu-pci`，`DISPLAY=none` 时不挂显示设备。
 * **验证**：宿主单测 `hosttests/cases/test_virtio_gpu_pci.c` 覆盖 controlq、DMA、脏矩形 flush、
   模式切换/回滚与 quarantine；场景见 `config/test-scenarios.json`。
+
+#### DISP-1A：VirtIO-GPU 2D 呈现链路加速（2026-12-28 ~ 2026-12-29 闭环）
+
+* **驱动能力**：`virtio_gpu_pci.c` 在既有 2D 控制队列上补齐双缓冲翻页（`present_page` / `can_pageflip`）、
+  批量脏矩形 `flush_rects`、`cursorq` 硬件光标（`cursor_set_image` / `cursor_move`）与
+  `VIRTIO_GPU_EVENT_DISPLAY` 动态分辨率事件轮询（`poll_display_event`）；无 GOP 启动时自举 `fb_state`。
+* **协调器与 UAPI**：`fb_backend_ops`/`fb_state` 增加可选钩子与安全封装，`/dev/fb` 与 `/dev/gfx0`
+  新增 `FB_CAP_*` 能力查询、批量提交、翻页、光标图像/移动与显示事件轮询 ioctl（`uapi/fb.h`、
+  `uapi/gfx.h`）；无钩子后端保持降级兼容（`-ENOTSUP`/逐矩形回退）。
+* **用户态**：`libgfx` 暴露 `gfx_get_caps` / 批量 present / 硬件光标 / 显示事件接口；`user/wm`
+  在 `FB_CAP_HW_CURSOR` 下鼠标移动零底图重绘、零 `GFX_PRESENT_RECTS`，`bochs-display` / RPi 5
+  VideoCore mailbox / x86 UEFI GOP / 无头 `wm-viewer` 自动降级软件光标；GTK 包装器默认
+  `show-cursor=on` 避免宿主窗口隐藏指针。
+* **验证**：宿主 `test_virtio_gpu_pci` / `test_fb_state` 等回归、双架构构建与 PIE 审计，既有
+  GUI-6B/6D 等黄金 PPM 哈希 100% 一致。详见
+  [`superpowers/specs/2026-12-28-disp-1a-virtio-gpu-accel-design.md`](../superpowers/specs/2026-12-28-disp-1a-virtio-gpu-accel-design.md)。
 
 #### 帧缓冲协调器与显示所有权（Display Ownership Coordinator，2026-10-11）
 
@@ -763,7 +779,7 @@ QEMU 可通过 `qemutests/run_test.py --disk <诊断镜像的副本> gfx-present
 **所有权与安全限制**：
 
 - 2026-10-11 起接通帧缓冲所有权协调器：非当前 owner 执行 `GFX_PRESENT` 返回 `-EACCES`
-- 无 vsync / page-flip / 硬件双缓冲
+- 能力查询/批量提交/翻页/硬件光标由后端通过 `FB_CAP_*` 暴露：`virtio-gpu-pci` 支持双缓冲翻页与硬件光标（DISP-1A），线性后端仍为单缓冲 + 软件光标降级；非 `virtio-gpu` 后端无 vsync
 - 仅 RGB32 host-endian，无 alpha blend
 - 视图表固定 16 项（超出需动态扩表）
 - 关闭 path 不支持（仅 `file_put` 触发 release）
