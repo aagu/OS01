@@ -12984,6 +12984,32 @@
       "requires": []
     },
     {
+      "id": "test_ui_theme",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui7a.ui_theme_tokens"
+      ],
+      "link": "ui-theme",
+      "framework": "none",
+      "subcases": [
+        "palettes_match_legacy_gfx_tokens",
+        "out_of_range_seed_fallback",
+        "ssd_style_resolution",
+        "seed_parsing",
+        "scale_helpers"
+      ],
+      "source": "hosttests/cases/test_ui_theme.c",
+      "subject": "ui-theme",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_unwind_aarch64",
       "layer": "host",
       "subsystem": "intr",
