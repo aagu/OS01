@@ -25,7 +25,7 @@ sysroot-sdk-stamps: $(SDK_INSTALL_STAMPS)
 # mbedTLS yet) and must name the libc cross-arch (libc/Makefile derives
 # HOSTARCH from the ARCH command line).
 SYSROOT_ARCH   ?= x86_64
-SYSROOT_STAGES ?= kernel-headers libc libgfx libwm libui gui mbedtls zstd lz4 zlib sqlite3 compat-libs
+SYSROOT_STAGES ?= kernel-headers libc libinput libgfx libwm libui gui mbedtls zstd lz4 zlib sqlite3 compat-libs
 SYSROOT_STAMP_PREREQS := $(foreach s,$(SYSROOT_STAGES),$(STAMPS_DIR)/$(s)-install.stamp)
 
 # ── Content-gated staging stamps (R1) ─────────────────────────────
@@ -137,6 +137,18 @@ $(STAMPS_DIR)/libwm-install.stamp: $(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR
 	  printf 'user_cflags: %s\n' "$(RUNTIME_CFLAGS_user)"; \
 	} | sha256sum | cut -d' ' -f1 ); \
 	$(call staging_stamp_tail,libwm,libwm,install,)
+
+# ── libinput staging ─────────────────────────────────────────────
+$(STAMPS_DIR)/libinput-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp $(STAMPS_DIR)/libc-install.stamp FORCE
+	@mkdir -p $(STAMPS_DIR)
+	@in_key=$$({ \
+	  find $(OS01_ROOT)/libinput -type f -exec sha256sum {} + 2>/dev/null | sort; \
+	  if [ -f "$(STAMPS_DIR)/kernel-headers-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/kernel-headers-install.stamp.receipt"; fi; \
+	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
+	  printf 'profile=%s\n' "$(PROFILE_NAME)"; \
+	  printf 'cc=%s\n' "$$($(EFFECTIVE_CC) --version 2>/dev/null | head -1)"; \
+	} | sha256sum | awk '{print $$1}'); \
+	$(call staging_stamp_tail,libinput,libinput,install,)
 
 # ── libui staging (GUI-7A) ───────────────────────────────────────
 $(STAMPS_DIR)/libui-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE

@@ -91,6 +91,8 @@ STATIC_AUDIT_ARG_archive-audit = python3 scripts/audit_archive_members.py \
   --check "$(STAGING_DIR)/libc/usr/lib/libk.a:$(LIBC_BUILD_DIR)/.libk_objlist.stamp" \
   --check "$(LIBC_BUILD_DIR)/lib/libm.a:$(LIBC_BUILD_DIR)/.libm_objlist.stamp" \
   --check "$(STAGING_DIR)/libc/usr/lib/libm.a:$(LIBC_BUILD_DIR)/.libm_objlist.stamp" \
+  --check "$(LIBINPUT_BUILD_DIR)/lib/libinput.a:$(LIBINPUT_BUILD_DIR)/.libinput_objlist.stamp" \
+  --check "$(STAGING_DIR)/libinput/usr/lib/libinput.a:$(LIBINPUT_BUILD_DIR)/.libinput_objlist.stamp" \
   --check "$(LIBGFX_BUILD_DIR)/lib/libgfx.a:$(LIBGFX_BUILD_DIR)/.libgfx_objlist.stamp" \
   --check "$(STAGING_DIR)/libgfx/usr/lib/libgfx.a:$(LIBGFX_BUILD_DIR)/.libgfx_objlist.stamp" \
   --check "$(LIBWM_BUILD_DIR)/lib/libwm.a:$(LIBWM_BUILD_DIR)/.libwm_objlist.stamp" \
@@ -116,7 +118,7 @@ $(eval $(call _static_audit_rule,wm-proto-idl,userland,$(STAMPS_DIR)/libwm-insta
 .PHONY: check-wm-proto
 check-wm-proto:
 	python3 scripts/gen_ipc.py --input libwm/proto/wm.ipc --header-dir libwm/include/wm --client-src libwm/src --server-src libwm/server --include-prefix wm/ --source-label libwm/proto/wm.ipc --check
-$(eval $(call _static_audit_rule,archive-audit,userland,$(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR)/libgfx-install.stamp $(STAMPS_DIR)/libwm-install.stamp $(STAMPS_DIR)/libui-install.stamp $(STAMPS_DIR)/gui-install.stamp))
+$(eval $(call _static_audit_rule,archive-audit,userland,$(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR)/libinput-install.stamp $(STAMPS_DIR)/libgfx-install.stamp $(STAMPS_DIR)/libwm-install.stamp $(STAMPS_DIR)/libui-install.stamp $(STAMPS_DIR)/gui-install.stamp))
 test-static-prereqs:
 	$(call require_capability,x86-qemu)
 	$(MAKE) --no-print-directory $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT)) $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))

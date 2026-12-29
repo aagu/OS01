@@ -10859,6 +10859,31 @@
       "requires": []
     },
     {
+      "id": "test_libinput",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.libinput.ps2_mouse_device"
+      ],
+      "link": "libinput",
+      "framework": "none",
+      "subcases": [
+        "ps2_basic_and_modifiers",
+        "ps2_special_sequences_and_timeout",
+        "mouse_integrator_clamping_and_buttons",
+        "device_drain_and_mouse_coalescing"
+      ],
+      "source": "hosttests/cases/test_libinput.c",
+      "subject": "libinput",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_lockdep",
       "layer": "host",
       "subsystem": "sync",

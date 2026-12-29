@@ -726,6 +726,12 @@ $(TEST_BLD)/test_libc_time.o: $(TEST_CASES)/test_libc_time.c
 $(TEST_BLD)/test_libc_time.elf: $(TEST_BLD)/test_libc_time.o $(LINK_GROUP_libc-time)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-time) -o $@ $^
 
+$(TEST_BLD)/test_libinput.o: $(TEST_CASES)/test_libinput.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libinput)),$(LINK_CFLAGS_libinput),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_libinput.elf: $(TEST_BLD)/test_libinput.o $(LINK_GROUP_libinput)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libinput) -o $@ $^
+
 $(TEST_BLD)/test_lockdep.o: $(TEST_CASES)/test_lockdep.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_lockdep)),$(LINK_CFLAGS_lockdep),$(HOST_CFLAGS)) -c $< -o $@
