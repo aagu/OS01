@@ -741,3 +741,28 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gui6g_sys_service test_gui6g_settings test_shell_layout_and_apps test_desktop_suite test_desktop_wm_e2e" test-host-case
   bash tools/tests/test_gui6g_golden.sh
   ```
+
+## GUI-7A：四库架构边界锁定、MD3 Theme Token 单一真源与 `wm.ipc` 主题广播（2026-12-29）
+
+- **四库演进边界（锁定）**：
+  - **`libgfx`**（`libc`、`libm`）：纯 2D 光栅化引擎、通用圆角/阴影/混合原语、TTF/CJK 字体、图标与光标；**零设计语言（MD3）硬编码**（过渡期保留 `gfx_tokens.h` 兼容旧消费者）。
+  - **`libinput`**（`libc`，独立后续任务拆分）：轻量物理输入解码库（`/dev/keyboard` PS/2 Set 1、`/dev/mouse`、输入租约），承接 `libgui` 退役后的物理输入能力。
+  - **`libwm`**（`libc`）：纯窗口与桌面协议/传输层（`wm.ipc`、SHM 表面、Layer V2、Shell 协议、缩放与主题标量广播；产出 `libwm.so` + `libwm_server.a`）。`libwm.so` 的 `DT_NEEDED` 严格仅含 `/lib/libc.so`。
+  - **`libui`**（`libwm`、`libgfx`、`libc`；**零依赖 `libgui`**）：单目录多产物组件（参照 `libwm`）——`GUI-7A` 交付零依赖静态库 `libui_theme.a`（`<ui/theme.h>`）作为 MD3 Design Token 单一真源；`GUI-7B+` 交付 `libui.so` 声明式 UI 内核、纯整数 Flexbox 布局、MD3 控件与 WM 事件/表面桥接。
+  - **`libgui`**：冻结为遗留兼容层（GUI-2~6），待原生应用完成迁移至 `libui` 后退役。
+- **WM SSD 机制与策略分离（`user/wm`）**：
+  - `user/wm` 保留 SSD 渲染（标题栏、8dp 圆角、焦点环）作为主题无关的合成器机制，内置中性默认值（与 Sage Light 逐像素等价，保证无 `wm_shell` 时黄金 PPM 零漂移），**不链接 `libui_theme.a`**。
+  - 新增 `wm_ssd_style_t` 与 `wm_scene_apply_ssd_style()`；`user/wm` 全面移除 `<gfx_tokens.h>` 与 `gui_*` 缩放辅助调用，改用 `libwm` 提供的 `wm_scale_clamp_pct()` / `wm_scale_dp_to_px()` / `wm_scale_hairline_px()`。
+- **主题广播与 SSD 策略下发协议（`libwm/proto/wm.ipc`）**：
+  - 新增能力位 `WM_CAP_THEME = 1u << 8`（`wm_connect()` 在注册 `on_theme_changed` 时自动请求），握手成功后立即发送 `generation = 1` 的初始 `WM_EVT_THEME_CHANGED (0x0110)` 快照（携带 `generation`、`theme_seed`、`dark_mode`、`scale_pct`、`form_factor`、`focus_ring_dp`）。
+  - 新增特权请求 `WM_REQ_SHELL_SET_THEME (0x0018)`（`transport=unix, cap=WM_CAP_SHELL_MGMT`），由 `wm_shell` 通过 `libui_theme.a` 的 `ui_theme_resolve_ssd_style()` 解析 17 个色槽与几何参数并推送至 `user/wm`，几何变更自动刷新所有窗口 SSD 并触发 `wm_scene_relayout()`，同时递增 `theme_generation` 广播 `WM_EVT_THEME_CHANGED`。
+  - 缩放变更（`wm_server_set_scale`）与旧 `WM_REQ_SHELL_SET_CONFIG` 主题字段变更同步触发 `WM_EVT_THEME_CHANGED` 广播，保持向后兼容。
+- **首批接入客户端**：
+  - `user/wm_shell` 链接 `libui_theme.a`，在握手后、Control Center 主题操作与 `/etc/os01-desktop.conf` 热更新时（门控 `privileged`）通过 `wm_shell_set_theme()` 推送 MD3 SSD 参数。
+  - `user/terminal` 链接 `libui_theme.a` 并注册 `on_theme_changed`，无 `--seed`/`--dark`/`--light` 锁定（`theme_pinned_by_cli == false`）时自动响应全桌面主题切换并触发全屏脏区重绘。
+- **验证入口**：
+  ```bash
+  python3 scripts/audit_libc_api.py --audit
+  make PROFILE=x86_64-clang check-wm-proto check-test-catalog test-archive-audit test-wm-proto-idl
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_theme test_wm_theme_broadcast test_wm_suite test_gui6e_terminal_monitor test_terminal_suite test_desktop_suite test_desktop_wm_e2e test_shell_layout_and_apps" test-host-case
+  ```
