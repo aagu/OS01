@@ -144,6 +144,7 @@ $(FT_MERGED_PIC_OBJ): $(FT_RAW_PIC_OBJ) $(FT_ARCHIVE) $(FT_BACKEND_SYMS) $(LOCAL
 $(BUILD_DIR)/%.o: $(LIBGFX_DIR)/%.c \
 		$(LIBGFX_DIR)/gfx.h \
 		$(LIBGFX_DIR)/internal.h \
+		$(LIBGFX_DIR)/gfx_simd.h \
 		$(LIBGFX_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
@@ -151,6 +152,7 @@ $(BUILD_DIR)/%.o: $(LIBGFX_DIR)/%.c \
 $(BUILD_DIR)/%.pic.o: $(LIBGFX_DIR)/%.c \
 		$(LIBGFX_DIR)/gfx.h \
 		$(LIBGFX_DIR)/internal.h \
+		$(LIBGFX_DIR)/gfx_simd.h \
 		$(LIBGFX_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(PIC_CFLAGS) -MMD -MP -c $< -o $@
