@@ -9187,6 +9187,34 @@
       ]
     },
     {
+      "id": "test_gfx_simd",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gfx.simd"
+      ],
+      "subcases": [
+        "backend_name",
+        "div255_exact_math",
+        "fill_u32_equivalence",
+        "blit_opaque_equivalence",
+        "blit_argb_equivalence",
+        "draw_glyph_alpha_equivalence",
+        "blend_const_equivalence",
+        "high_level_apis",
+        "microbenchmark_smoke"
+      ],
+      "source": "hosttests/cases/test_gfx_simd.c",
+      "subject": "hosttests/cases/test_gfx_simd.c",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_gicv3_suite",
       "layer": "host",
       "subsystem": "intr",

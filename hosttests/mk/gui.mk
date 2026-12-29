@@ -610,6 +610,10 @@ $(GUI_HOST_DIR)/gfx_m3_shadow.o: $(TESTS_DIR)/libgfx/gfx_m3_shadow.c $(TESTS_DIR
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 
+$(GUI_HOST_DIR)/gfx_m3_bridge.o: $(TESTS_DIR)/libgfx/gfx_m3_bridge.c $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx.h $(TESTS_DIR)/libgfx/gfx_simd.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -c $< -o $@
+
 $(GUI_HOST_DIR)/test_gfx_m3_primitives.o: $(TEST_CASES)/test_gfx_m3_primitives.c $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx_tokens.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx -c $< -o $@
@@ -621,6 +625,18 @@ $(TEST_BLD)/test_gfx_m3_primitives.elf: $(GUI_HOST_DIR)/test_gfx_m3_primitives.o
 .PHONY: test-gfx-m3-primitives
 test-gfx-m3-primitives: $(TEST_BLD)/test_gfx_m3_primitives.elf
 	$(TEST_BLD)/test_gfx_m3_primitives.elf
+
+$(GUI_HOST_DIR)/test_gfx_simd.o: $(TEST_CASES)/test_gfx_simd.c $(TESTS_DIR)/libgfx/gfx_simd.h $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx.h $(TESTS_DIR)/libgfx/internal.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -c $< -o $@
+
+$(TEST_BLD)/test_gfx_simd.elf: $(GUI_HOST_DIR)/test_gfx_simd.o $(GUI_HOST_DIR)/gfx_simd.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_m3_bridge.o $(GUI_HOST_DIR)/gfx_tokens.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^ -lrt
+
+.PHONY: test-gfx-simd
+test-gfx-simd: $(TEST_BLD)/test_gfx_simd.elf
+	$(TEST_BLD)/test_gfx_simd.elf
 
 $(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/gfx_icon.h $(TESTS_DIR)/libgfx/generated/gfx_icons_data.h
 	@mkdir -p $(GUI_HOST_DIR)
