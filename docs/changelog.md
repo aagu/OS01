@@ -5,6 +5,11 @@
 
 ## 2026-12-29
 
+- feat(libinput,libgui,wm,terminal,doom): **独立物理输入库 `libinput` 拆分与首批消费者迁移闭环**（[spec](superpowers/specs/2026-12-29-libinput-split-design.md) / [plan](superpowers/plans/2026-12-29-libinput-split.md)）：
+  - 新建 `libinput/` 交付独立纯 C11 静态库 `libinput.a`（`<input/{input,ps2,mouse,device}.h>`），仅依赖 `libc` 与内核 UAPI `<uapi/mouse.h>`，强制 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`）实现双架构零浮点/零 SIMD 指令，接入双架构 sysroot、`test-archive-audit` 与 `hosttests/cases/test_libinput.c`（4 用例 92 断言）。
+  - `libgui/include/gui/gui_input_ps2.h` 与 `libgui/src/input_ps2.c` 委托至 `libinput` 并通过 `_Static_assert` 锁定 ABI 等价（净减 414 行），同步更新 `qemutests/gui_build_audit.py` 与遗留 `-lgui` 应用链接清单。
+  - 迁移 `user/wm`（采用 `<input/device.h>` / `<input/mouse.h>` / `<input/ps2.h>` 替代手写设备排空）、`user/terminal`（移除 `libgui` 输入头引用）与 `user/doom`（彻底剥离 `-lgui` / `libgui.so` 依赖）。
+  - 验证：双架构 `lib` / `user` / `test-archive-audit` / `audit_user_pie.py`、`audit_libc_api.py --audit`、`test-gui-build-audit`、相关宿主单测及双架构 QEMU `wm` / `terminal-wm` / `gui-desktop` E2E 全量通过。
 - feat(libui,libwm,wm,wm_shell,terminal): **`GUI-7A` MD3 Theme Token 单一真源、`wm.ipc` 主题广播与 WM SSD 策略解耦闭环**（[spec](superpowers/specs/2026-12-29-gui-7a-theme-broadcast-design.md) / [plan](superpowers/plans/2026-12-29-gui-7a-theme-broadcast.md)）：
   - 锁定 GUI 四库架构边界：`libgfx`（纯 2D 光栅化，零 MD3 硬编码）、`libinput`（独立后续拆分物理输入解码）、`libwm`（纯窗口协议/传输，`libwm.so` 仅依赖 `/lib/libc.so`）、`libui`（单目录多产物，零依赖 `libgui`），`libgui` 冻结为遗留兼容层。
   - 新建 `libui/` 交付零依赖静态库 `libui_theme.a`（`<ui/theme.h>`）：提供 8 套 MD3 色板、圆角/4dp 间距/字号/State Layer/Chrome 几何常量、`ui_ssd_style_t` 解析、dp 缩放辅助与 `test_ui_theme` 宿主测试，接入双架构 sysroot 与 `test-archive-audit`。
