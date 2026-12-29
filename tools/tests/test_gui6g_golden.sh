@@ -57,7 +57,7 @@ if [ ! -f "$FT_LIB" ]; then
 fi
 
 # 1. Compile libgfx production objects
-for src in gfx_tokens.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_cjk_font.c; do
+for src in gfx_tokens.c gfx_simd.c gfx_m3_primitives.c gfx_m3_shadow.c gfx_m3_bridge.c gfx_icon.c gfx_font.c gfx_cjk_font.c; do
     "$HOST_CC" "${GFX_FLAGS[@]}" -c "${ROOT}/libgfx/${src}" -o "${TMP_DIR}/${src%.c}.o"
 done
 "$HOST_CC" "${GFX_FLAGS[@]}" -I"${FT_INC}" -c "${ROOT}/libgfx/gfx_ttf_ft.c" -o "${TMP_DIR}/gfx_ttf_ft.o"

@@ -8,6 +8,7 @@
 
 #include "internal.h"
 #include "gfx_m3.h"
+#include "gfx_simd.h"
 
 #include <string.h>
 
@@ -75,8 +76,7 @@ void gfx_m3_blit_xrgb(gfx_surface_t *dst, int32_t dx, int32_t dy,
         uint32_t *drow = dst->pixels + (size_t)y * (size_t)dst->stride_px;
         const uint32_t *srow = src + (size_t)(y - dy) * (size_t)src_stride_px;
         if (r == 0 || (y >= inner_y0 && y < inner_y1)) {
-            memcpy(drow + x0, srow + (x0 - dx),
-                   (size_t)(x1 - x0) * sizeof(uint32_t));
+            gfx_simd_blit_opaque(drow + x0, srow + (x0 - dx), (size_t)(x1 - x0));
             continue;
         }
         /* Corner-band scanline: fast copy interior, AA-blend corner edges */
@@ -93,8 +93,8 @@ void gfx_m3_blit_xrgb(gfx_surface_t *dst, int32_t dx, int32_t dy,
         int32_t mid_x0 = x0 > inner_x0 ? x0 : inner_x0;
         int32_t mid_x1 = x1 < inner_x1 ? x1 : inner_x1;
         if (mid_x0 < mid_x1) {
-            memcpy(drow + mid_x0, srow + (mid_x0 - dx),
-                   (size_t)(mid_x1 - mid_x0) * sizeof(uint32_t));
+            gfx_simd_blit_opaque(drow + mid_x0, srow + (mid_x0 - dx),
+                                 (size_t)(mid_x1 - mid_x0));
         }
         int32_t right_start = inner_x1 > x0 ? inner_x1 : x0;
         for (int32_t x = right_start; x < x1; ++x) {

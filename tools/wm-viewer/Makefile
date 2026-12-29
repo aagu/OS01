@@ -49,6 +49,7 @@ OBJS := \
     $(OBJ_DIR)/wm_proto_server_gen.o \
     $(OBJ_DIR)/wm_lz4.o \
     $(OBJ_DIR)/gfx_tokens.o \
+    $(OBJ_DIR)/gfx_simd.o \
     $(OBJ_DIR)/gfx_m3_primitives.o \
     $(OBJ_DIR)/gfx_icon.o \
     $(OBJ_DIR)/gfx_font.o \

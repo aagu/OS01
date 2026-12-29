@@ -10,6 +10,7 @@
  */
 
 #include "gfx_m3.h"
+#include "gfx_simd.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -354,12 +355,18 @@ void gfx_m3_fill_rect(gfx_surface_t *s, int32_t x, int32_t y,
     }
     uint32_t rgb = argb & 0x00FFFFFFu;
 
-    if (s->clip.radius_px <= 0 && alpha == 255u) {
-        uint32_t solid = 0xFF000000u | rgb;
-        for (int32_t py = y0; py < y1; py++) {
-            uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
-            for (int32_t px = x0; px < x1; px++) {
-                row[px] = solid;
+    if (s->clip.radius_px <= 0) {
+        size_t span = (size_t)(x1 - x0);
+        if (alpha == 255u) {
+            uint32_t solid = 0xFF000000u | rgb;
+            for (int32_t py = y0; py < y1; py++) {
+                uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
+                gfx_simd_fill_u32(row + x0, span, solid);
+            }
+        } else {
+            for (int32_t py = y0; py < y1; py++) {
+                uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
+                gfx_simd_blend_const(row + x0, span, rgb, alpha, 0xFF000000u);
             }
         }
         return;
@@ -399,10 +406,13 @@ void gfx_m3_fill_rrect(gfx_surface_t *s, int32_t x, int32_t y,
     for (int32_t py = y0; py < y1; py++) {
         int in_y_corner = (py < top_end || py >= bot_start);
         if (!in_y_corner) {
-            if (s->clip.radius_px <= 0 && src_alpha == 255u) {
+            if (s->clip.radius_px <= 0) {
                 uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
-                for (int32_t px = x0; px < x1; px++) {
-                    row[px] = solid;
+                size_t span = (size_t)(x1 - x0);
+                if (src_alpha == 255u) {
+                    gfx_simd_fill_u32(row + x0, span, solid);
+                } else {
+                    gfx_simd_blend_const(row + x0, span, rgb, src_alpha, 0xFF000000u);
                 }
             } else {
                 for (int32_t px = x0; px < x1; px++) {
@@ -426,10 +436,13 @@ void gfx_m3_fill_rrect(gfx_surface_t *s, int32_t x, int32_t y,
         int32_t mx0 = x0 > left_end ? x0 : left_end;
         int32_t mx1 = x1 < right_start ? x1 : right_start;
         if (mx0 < mx1) {
-            if (s->clip.radius_px <= 0 && src_alpha == 255u) {
+            if (s->clip.radius_px <= 0) {
                 uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
-                for (int32_t px = mx0; px < mx1; px++) {
-                    row[px] = solid;
+                size_t span = (size_t)(mx1 - mx0);
+                if (src_alpha == 255u) {
+                    gfx_simd_fill_u32(row + mx0, span, solid);
+                } else {
+                    gfx_simd_blend_const(row + mx0, span, rgb, src_alpha, 0xFF000000u);
                 }
             } else {
                 for (int32_t px = mx0; px < mx1; px++) {

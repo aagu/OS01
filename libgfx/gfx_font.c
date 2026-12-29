@@ -13,6 +13,7 @@
 
 #include "gfx_font.h"
 #include "gfx_ttf_backend.h"
+#include "gfx_simd.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -688,6 +689,16 @@ static void blit_a8_glyph_surface(gfx_surface_t *s,
     }
 
     uint32_t rgb = argb & 0x00FFFFFFu;
+    if (s->clip.radius_px <= 0 && src_a == 255u) {
+        size_t span = (size_t)(x1 - x0);
+        size_t gx0 = (size_t)(x0 - gx);
+        for (int32_t py = y0; py < y1; py++) {
+            uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
+            const uint8_t *g_row = g->bitmap + (size_t)(py - gy) * (size_t)g->width;
+            gfx_simd_draw_glyph_alpha(row + x0, g_row + gx0, span, rgb, 0xFF000000u);
+        }
+        return;
+    }
     for (int32_t py = y0; py < y1; py++) {
         uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
         const uint8_t *g_row = g->bitmap + (size_t)(py - gy) * (size_t)g->width;

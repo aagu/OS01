@@ -37,6 +37,7 @@
  *     allocation, no syscall.
  */
 #include "internal.h"
+#include "gfx_simd.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -181,9 +182,7 @@ void gfx__hline_impl(gfx_handle_t *h,
 
     /* Single-row fill — pixels are contiguous. */
     size_t row = (size_t)cy * (size_t)h->info.width;
-    for (uint32_t i = 0; i < cw; ++i) {
-        h->pixels[row + (size_t)cx + (size_t)i] = color;
-    }
+    gfx_simd_fill_u32(h->pixels + row + (size_t)cx, (size_t)cw, color);
 }
 
 void gfx__vline_impl(gfx_handle_t *h,
@@ -266,9 +265,7 @@ void gfx__fill_rect_impl(gfx_handle_t *h,
     size_t width = (size_t)h->info.width;
     for (uint32_t row = 0; row < ch; ++row) {
         size_t base = ((size_t)cy + (size_t)row) * width + (size_t)cx;
-        for (uint32_t col = 0; col < cw; ++col) {
-            h->pixels[base + col] = color;
-        }
+        gfx_simd_fill_u32(h->pixels + base, (size_t)cw, color);
     }
 }
 
