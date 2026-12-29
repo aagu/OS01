@@ -173,7 +173,7 @@ test-doom-video: $(TEST_BLD)/test_doom_runtime_suite.elf
 DOOM_INPUT_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(TESTS_DIR)/user/doom \
     -I$(TESTS_DIR)/user \
-    -I$(TESTS_DIR)/libgui/include \
+    -I$(TESTS_DIR)/libinput/include \
     -I$(TESTS_DIR)/libgfx \
     $(KERNEL_INC) \
     -I$(DOOM_ENGINE_SRC) \
@@ -187,7 +187,7 @@ $(DOOM_HOST_DIR)/doom_input.o: $(TESTS_DIR)/user/doom/doom_input.c | $(DOOM_HOST
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_INPUT_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
-$(DOOM_HOST_DIR)/input_ps2.o: $(TESTS_DIR)/libgui/src/input_ps2.c
+$(DOOM_HOST_DIR)/libinput_ps2.o: $(TESTS_DIR)/libinput/src/ps2.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(DOOM_INPUT_HOST_CFLAGS) -MMD -MP -c $< -o $@
 
@@ -203,7 +203,7 @@ $(DOOM_HOST_DIR)/d_event.o: $(DOOM_ENGINE_SRC)/d_event.c $(DOOM_HOST_DIR)/.priva
 
 # Aggregated Doom input + engine suite (@os01-test link: doom-input-suite)
 LINK_CFLAGS_doom-input-suite = $(DOOM_INPUT_HOST_CFLAGS)
-LINK_GROUP_doom-input-suite = $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/i_input.o $(DOOM_HOST_DIR)/d_event.o
+LINK_GROUP_doom-input-suite = $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/libinput_ps2.o $(DOOM_HOST_DIR)/i_input.o $(DOOM_HOST_DIR)/d_event.o
 LINK_LDFLAGS_doom-input-suite = -Wl,--wrap=open,--wrap=read,--wrap=close
 
 .PHONY: test-doom-input
@@ -220,7 +220,7 @@ DOOM_RUNTIME_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(TESTS_DIR)/user/doom \
     -I$(TESTS_DIR)/user \
     -I$(TESTS_DIR)/user/common \
-    -I$(TESTS_DIR)/libgui/include \
+    -I$(TESTS_DIR)/libinput/include \
     -I$(TESTS_DIR)/libgfx \
     $(KERNEL_INC) \
     -I$(DOOM_ENGINE_SRC) \
@@ -245,7 +245,7 @@ $(DOOM_HOST_DIR)/diag.o: $(TESTS_DIR)/user/doom/diag.c
 
 # Aggregated Doom runtime + diagnostic suite (@os01-test link: doom-runtime-suite)
 LINK_CFLAGS_doom-runtime-suite = $(DOOM_RUNTIME_HOST_CFLAGS)
-LINK_GROUP_doom-runtime-suite = $(DOOM_HOST_DIR)/doom_os01.o $(DOOM_HOST_DIR)/doom_runtime.o $(DOOM_HOST_DIR)/doom_video.o $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/input_ps2.o $(DOOM_HOST_DIR)/gfx_client_policy.o $(DOOM_HOST_DIR)/diag.o
+LINK_GROUP_doom-runtime-suite = $(DOOM_HOST_DIR)/doom_os01.o $(DOOM_HOST_DIR)/doom_runtime.o $(DOOM_HOST_DIR)/doom_video.o $(DOOM_HOST_DIR)/doom_input.o $(DOOM_HOST_DIR)/libinput_ps2.o $(DOOM_HOST_DIR)/gfx_client_policy.o $(DOOM_HOST_DIR)/diag.o
 LINK_LDFLAGS_doom-runtime-suite = -Wl,--wrap=open,--wrap=read,--wrap=close,--wrap=nanosleep,--wrap=clock_gettime,--wrap=abort,--wrap=exit
 
 .PHONY: test-doom-runtime test-doom-diag

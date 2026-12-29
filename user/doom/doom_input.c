@@ -8,7 +8,7 @@
 
 #include <uapi/fb.h>
 #include <gfx.h>
-#include <gui/gui_input_ps2.h>
+#include <input/ps2.h>
 #include "doom_input.h"
 #include "doomkeys.h"
 
@@ -65,7 +65,7 @@ static unsigned char map_ps2_to_doom(uint16_t physical_key)
     if (physical_key == 0x138) return KEY_LALT;
 
     /* Bare non-extended keys */
-    if (!(physical_key & GUI_PS2_KEY_E0)) {
+    if (!(physical_key & INPUT_PS2_KEY_E0)) {
         uint8_t sc = (uint8_t)physical_key;
         switch (sc) {
         case 0x01: return KEY_ESCAPE;
@@ -203,8 +203,8 @@ int doom_input_open(doom_input_t *in, gfx_handle_t *h)
     in->gfx_handle = h;
     in->bound = 1;
 
-    uint16_t initial_mods = (st.initial_modifiers & 1) ? GUI_MOD_CAPS : 0;
-    gui_ps2_init(&in->ps2, initial_mods);
+    uint16_t initial_mods = (st.initial_modifiers & 1) ? INPUT_MOD_CAPS : 0;
+    input_ps2_init(&in->ps2, initial_mods);
 
     return 0;
 }
@@ -229,7 +229,7 @@ int doom_input_pump(doom_input_t *in, uint64_t now_ms)
     ssize_t n = read(in->kbd_fd, buf, sizeof(buf));
     if (n < 0) {
         if (errno == EINTR || errno == EAGAIN) {
-            gui_ps2_expire(&in->ps2, now_ms);
+            input_ps2_expire(&in->ps2, now_ms);
             return 0;
         }
         in->error = 1;
@@ -244,18 +244,18 @@ int doom_input_pump(doom_input_t *in, uint64_t now_ms)
     }
 
     for (ssize_t i = 0; i < n; i++) {
-        gui_key_event_t ev;
-        int rc = gui_ps2_feed(&in->ps2, buf[i], now_ms, &ev);
+        input_key_event_t ev;
+        int rc = input_ps2_feed(&in->ps2, buf[i], now_ms, &ev);
         if (rc == 1) {
-            if (ev.action == GUI_KEY_REPEAT) {
+            if (ev.action == INPUT_KEY_REPEAT) {
                 continue;
             }
             unsigned char dkey = map_ps2_to_doom(ev.physical_key);
             if (dkey == 0) {
                 continue;
             }
-            unsigned slot = gui_ps2_key_slot(ev.physical_key);
-            if (ev.action == GUI_KEY_DOWN) {
+            unsigned slot = input_ps2_key_slot(ev.physical_key);
+            if (ev.action == INPUT_KEY_DOWN) {
                 int was_down = (in->phys_down[slot / 8] >> (slot % 8)) & 1;
                 if (was_down) {
                     continue;
@@ -268,7 +268,7 @@ int doom_input_pump(doom_input_t *in, uint64_t now_ms)
                         return -1;
                     }
                 }
-            } else if (ev.action == GUI_KEY_UP) {
+            } else if (ev.action == INPUT_KEY_UP) {
                 int was_down = (in->phys_down[slot / 8] >> (slot % 8)) & 1;
                 if (!was_down) {
                     continue;
@@ -290,7 +290,7 @@ int doom_input_pump(doom_input_t *in, uint64_t now_ms)
         }
     }
 
-    gui_ps2_expire(&in->ps2, now_ms);
+    input_ps2_expire(&in->ps2, now_ms);
     return 0;
 }
 

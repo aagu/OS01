@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 #include <gfx.h>
-#include <gui/gui_input_ps2.h>
+#include <input/ps2.h>
 
 #define DOOM_INPUT_QUEUE_CAP 256
 
@@ -17,8 +17,8 @@ typedef struct doom_input {
     gfx_handle_t *gfx_handle;
     int bound;
     int error;
-    gui_ps2_state_t ps2;
-    uint8_t phys_down[GUI_PS2_KEY_SLOTS / 8];
+    input_ps2_state_t ps2;
+    uint8_t phys_down[INPUT_PS2_KEY_SLOTS / 8];
     uint8_t logical_refcount[256];
     doom_input_event_t queue[DOOM_INPUT_QUEUE_CAP];
     int head;
