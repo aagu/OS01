@@ -255,7 +255,7 @@ LINK_LDFLAGS_desktop-suite = -lpthread -lm -lrt
 # GUI-6D Phase 4: real socketpair + wm_server + shell_wm_bridge host E2E
 $(TEST_BLD)/test_desktop_wm_e2e.o: | $(GUI_HOST_UAPI_HEADERS)
 LINK_CFLAGS_desktop-wm-e2e = $(WM_COMP_CFLAGS) -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgui/internal -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/user/common -idirafter $(TEST_INC)
-LINK_GROUP_desktop-wm-e2e = $(GUI_DESKTOP_OBJS) $(GUI_WM_SHELL_DIR)/shell_wm_bridge.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_M3_WIDGET_OBJS) $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_GROUP_desktop-wm-e2e = $(GUI_DESKTOP_OBJS) $(GUI_WM_SHELL_DIR)/shell_wm_bridge.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_M3_WIDGET_OBJS) $(GUI_HOST_DIR)/ui_theme.o $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
 LINK_LDFLAGS_desktop-wm-e2e = -lrt -lpthread -lm
 
 .PHONY: test-gui-desktop-suite
@@ -684,7 +684,7 @@ test-gui-m3-widgets: $(TEST_BLD)/test_gui_m3_widgets.elf
 # ── GUI-6D wm_shell host objects & suites ─────────────────────────
 $(GUI_WM_SHELL_DIR)/%.o: $(TESTS_DIR)/user/wm_shell/%.c
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
+	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_shell-core-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
 LINK_GROUP_shell-core-suite = $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_HOST_DIR)/gfx_tokens.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o

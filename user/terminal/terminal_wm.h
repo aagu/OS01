@@ -13,9 +13,10 @@ typedef struct {
     const char *probe_path;  /* NULL -> disabled */
     uint32_t    width;       /* 0 -> default 640 */
     uint32_t    height;      /* 0 -> default 400 */
-    gfx_seed_t  seed;        /* M3 palette seed (default GFX_SEED_SAGE) */
-    int         dark;        /* 0 = light, 1 = dark, -1 = default dark */
-    uint32_t    instance;    /* 0 = unnamed, >=1 = "Terminal #<N>" when title==NULL */
+    ui_seed_t   seed;                /* M3 palette seed (default UI_SEED_SAGE) */
+    int         dark;                /* 0 = light, 1 = dark, -1 = default dark */
+    uint32_t    instance;            /* 0 = unnamed, >=1 = "Terminal #<N>" when title==NULL */
+    bool        theme_pinned_by_cli; /* true when --seed/--dark/--light explicitly passed */
 } terminal_wm_config_t;
 
 /* Run terminal in windowed libwm mode. Returns process exit code. */

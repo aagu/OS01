@@ -196,6 +196,7 @@ typedef struct {
     uint32_t          phys_h;
     uint32_t          wm_scale_pct;
     term_wm_theme_t   theme;
+    bool              theme_pinned_by_cli;
     uint32_t          instance;
     int32_t           local_zoom_steps;
     bool              focused;
@@ -764,6 +765,30 @@ static void on_wm_output_scale(wm_client_t *client,
     reconfigure_window(app, app->width, app->height, ev->scale_pct, app->local_zoom_steps);
 }
 
+static void on_wm_theme_changed(wm_client_t *client,
+                                const wm_evt_theme_changed_t *ev,
+                                void *user_data)
+{
+    (void)client;
+    term_wm_app_t *app = (term_wm_app_t *)user_data;
+    if (!app || !ev || app->theme_pinned_by_cli) {
+        return;
+    }
+    ui_seed_t next_seed = (ev->theme_seed < (uint32_t)UI_SEED_COUNT)
+                              ? (ui_seed_t)ev->theme_seed
+                              : UI_SEED_SAGE;
+    int next_dark = (ev->dark_mode != 0u) ? 1 : 0;
+    if (next_seed == app->theme.seed && next_dark == app->theme.dark) {
+        return;
+    }
+    term_wm_theme_resolve(next_seed, next_dark, &app->theme);
+    if (app->render.shadow) {
+        term_wm_render_set_theme(&app->render, &app->theme);
+        app->dirty_pending = true;
+        app->immediate_present = true;
+    }
+}
+
 static void on_wm_key(wm_surface_t *surface, const wm_evt_key_t *ev, void *user_data)
 {
     (void)surface;
@@ -1030,8 +1055,9 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
     term_wm_format_title(cfg ? cfg->title : NULL, instance, title_buf, sizeof(title_buf));
     const char *title = title_buf;
     app->instance = instance;
-    gfx_seed_t seed = cfg ? cfg->seed : GFX_SEED_SAGE;
+    ui_seed_t seed = cfg ? cfg->seed : UI_SEED_SAGE;
     int dark = (cfg && cfg->dark == 0) ? 0 : 1;
+    app->theme_pinned_by_cli = cfg ? cfg->theme_pinned_by_cli : false;
     term_wm_theme_resolve(seed, dark, &app->theme);
 
     g_wm_stop = 0;
@@ -1050,6 +1076,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
     cbs.on_disconnect     = on_wm_disconnect;
     cbs.on_clipboard_data = on_wm_clipboard_data;
     cbs.on_output_scale   = on_wm_output_scale;
+    cbs.on_theme_changed  = on_wm_theme_changed;
 
     app->client = wm_connect(sock_path, &cbs, app);
     if (!app->client) {

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <gfx_tokens.h>
+#include <ui/theme.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,7 +13,7 @@ extern "C" {
 /* Pure C11, zero-float Material Design 3 color mapping for windowed Terminal.
  * Colors are 0x00RRGGBB (matching term_wm_render_t shadow XRGB8888 pixels). */
 typedef struct {
-    gfx_seed_t seed;
+    ui_seed_t  seed;
     int        dark;
     uint32_t   fg;
     uint32_t   bg;
@@ -26,9 +26,9 @@ typedef struct {
     uint32_t   sb_thumb_active;
 } term_wm_theme_t;
 
-bool        term_wm_theme_parse_seed(const char *name, gfx_seed_t *out);
-const char *term_wm_theme_seed_name(gfx_seed_t seed);
-void        term_wm_theme_resolve(gfx_seed_t seed, int dark, term_wm_theme_t *out);
+bool        term_wm_theme_parse_seed(const char *name, ui_seed_t *out);
+const char *term_wm_theme_seed_name(ui_seed_t seed);
+void        term_wm_theme_resolve(ui_seed_t seed, int dark, term_wm_theme_t *out);
 
 /* Resolve window title for single- or multi-instance Terminal launches.
  * - If explicit_title is non-empty, copies it verbatim.
