@@ -184,6 +184,43 @@ static inline void wm_scale_rect_to_phys(int32_t lx, int32_t ly,
     if (ph) *ph = (uint32_t)h;
 }
 
+/*
+ * Continuous [100, 300] scale clamping and dp-to-px helpers (pure integer).
+ * Unlike wm_scale_normalize() which snaps to the discrete output-scale set
+ * {100, 125, 150, 200}, these helpers accept any percentage in [100, 300]
+ * matching legacy gui_clamp_scale_pct / gui_dp_to_px / gui_hairline_px.
+ */
+static inline uint32_t wm_scale_clamp_pct(uint32_t scale_pct) {
+    if (scale_pct < 100u) {
+        return 100u;
+    }
+    if (scale_pct > 300u) {
+        return 300u;
+    }
+    return scale_pct;
+}
+
+static inline int32_t wm_scale_dp_to_px(int32_t dp, uint32_t scale_pct) {
+    int64_t sp = (int64_t)wm_scale_clamp_pct(scale_pct);
+    int64_t v;
+    if (dp >= 0) {
+        v = ((int64_t)dp * sp + 50) / 100;
+    } else {
+        v = -(((-(int64_t)dp) * sp + 50) / 100);
+    }
+    if (v > (int64_t)INT32_MAX) {
+        return INT32_MAX;
+    }
+    if (v < (int64_t)INT32_MIN) {
+        return INT32_MIN;
+    }
+    return (int32_t)v;
+}
+
+static inline int32_t wm_scale_hairline_px(uint32_t scale_pct) {
+    return (wm_scale_clamp_pct(scale_pct) >= 200u) ? 2 : 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

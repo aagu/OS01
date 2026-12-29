@@ -698,6 +698,20 @@ static int wm_cli_on_output_scale(void *user_ctx,
     return 0;
 }
 
+static int wm_cli_on_theme_changed(void *user_ctx,
+                                   const wm_msg_hdr_t *hdr,
+                                   const wm_evt_theme_changed_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (!client || !ev) {
+        return -1;
+    }
+    if (client->callbacks.on_theme_changed) {
+        client->callbacks.on_theme_changed(client, ev, client->user_data);
+    }
+    return 0;
+}
+
 static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
     .on_welcome = NULL,
     .on_error = wm_cli_on_error,
@@ -715,6 +729,7 @@ static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
     .on_shell_hotkey = wm_cli_on_shell_hotkey,
     .on_dismiss = wm_cli_on_dismiss,
     .on_output_scale = wm_cli_on_output_scale,
+    .on_theme_changed = wm_cli_on_theme_changed,
 };
 
 static int wm_client_handle_frame(wm_client_t *client,
@@ -946,6 +961,9 @@ static int wm_client_handshake(wm_client_t *client, bool request_shell_mgmt) {
 
     if (client->callbacks.on_output_scale != NULL) {
         hello.capabilities |= WM_CAP_SCALE;
+    }
+    if (client->callbacks.on_theme_changed != NULL) {
+        hello.capabilities |= WM_CAP_THEME;
     }
 
     int64_t deadline = wm_deadline_after_ms(WM_HANDSHAKE_TIMEOUT_MS);
@@ -1512,6 +1530,32 @@ int wm_shell_set_config(wm_client_t *client,
 
     if (wm_proto_encode_req_shell_set_config(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
                                              cfg, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(client, frame, frame_len, false);
+}
+
+int wm_shell_set_theme(wm_client_t *client,
+                       const wm_req_shell_set_theme_t *req) {
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_shell_set_theme_t)];
+    size_t frame_len = 0u;
+
+    if (!client || !req) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!client->connected || client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((client->screen.capabilities & WM_CAP_SHELL_MGMT) == 0u) {
+        errno = ENOTSUP;
+        return -1;
+    }
+
+    if (wm_proto_encode_req_shell_set_theme(frame, sizeof(frame), WM_PROTO_VERSION, 0u,
+                                            req, &frame_len) != 0) {
         errno = EINVAL;
         return -1;
     }
