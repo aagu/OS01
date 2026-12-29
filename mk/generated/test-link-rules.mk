@@ -1260,6 +1260,12 @@ $(TEST_BLD)/test_wm_suite.o: $(TEST_CASES)/test_wm_suite.c
 $(TEST_BLD)/test_wm_suite.elf: $(TEST_BLD)/test_wm_suite.o $(LINK_GROUP_wm-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-suite) -o $@ $^
 
+$(TEST_BLD)/test_wm_theme_broadcast.o: $(TEST_CASES)/test_wm_theme_broadcast.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_wm-theme-broadcast)),$(LINK_CFLAGS_wm-theme-broadcast),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_wm_theme_broadcast.elf: $(TEST_BLD)/test_wm_theme_broadcast.o $(LINK_GROUP_wm-theme-broadcast)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_wm-theme-broadcast) -o $@ $^
+
 $(TEST_BLD)/test_x86_ap_gdt_tss.o: $(TEST_CASES)/test_x86_ap_gdt_tss.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_x86-ap-gdt-tss)),$(LINK_CFLAGS_x86-ap-gdt-tss),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

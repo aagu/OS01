@@ -108,7 +108,7 @@ static wm_win_handle_t top_managed_normal(const wm_scene_t *scene)
 
 wm_form_factor_t wm_scene_detect_form_factor(int32_t screen_w, uint32_t scale_pct)
 {
-    uint32_t scale = gui_clamp_scale_pct(scale_pct);
+    uint32_t scale = wm_scale_clamp_pct(scale_pct);
     int32_t logical_w = (int32_t)(((int64_t)screen_w * 100) / (int64_t)scale);
     if (logical_w >= 1024) {
         return WM_FORM_DESKTOP;
@@ -403,9 +403,10 @@ void wm_scene_init_scaled(wm_scene_t *scene, int32_t phys_w, int32_t phys_h,
     scene->screen_h = scene->phys_h;
     scene->scale_pct = scale_pct;
     scene->form_factor = wm_scene_detect_form_factor(scene->screen_w, scene->scale_pct);
-    scene->theme_seed = GFX_SEED_SAGE;
+    scene->theme_seed = 0u;
     scene->dark_mode = false;
-    scene->focus_ring_dp = GFX_FOCUS_RING_DP_DEFAULT;
+    scene->focus_ring_dp = 0u;
+    wm_ssd_style_init_default(&scene->ssd_style);
     scene->ptr_x = scene->screen_w / 2;
     scene->ptr_y = scene->screen_h / 2;
     scene->phys_ptr_x = scene->ptr_x;
@@ -457,6 +458,79 @@ wm_window_t *wm_scene_find_by_client_surface(wm_scene_t *scene,
     return NULL;
 }
 
+void wm_ssd_style_init_default(wm_ssd_style_t *style)
+{
+    if (!style) {
+        return;
+    }
+    /* Neutral default SSD visual parameters (pixel-identical to Sage Light
+     * so headless WM without wm_shell preserves golden screenshot parity). */
+    style->bg_surface           = 0xFFF4F7F2u;
+    style->frame_bg             = 0xFFECF1E9u;
+    style->titlebar_active_bg   = 0xFFDFE6DCu;
+    style->titlebar_inactive_bg = 0xFFE5EBE2u;
+    style->titlebar_active_fg   = 0xFF181D18u;
+    style->titlebar_inactive_fg = 0xFF444C43u;
+    style->border_color         = 0xFFC4CDC1u;
+    style->resize_grip_color    = 0xFF747D72u;
+    style->focus_ring_color     = 0xFF386A38u;
+    style->btn_bg               = 0xFFD5DDD2u;
+    style->btn_fg               = 0xFF444C43u;
+    style->btn_hover_bg         = 0xFFD3E8CFu;
+    style->btn_hover_fg         = 0xFF101F10u;
+    style->btn_active_bg        = 0xFFB0E8AAu;
+    style->btn_active_fg        = 0xFF0C210Eu;
+    style->btn_close_hover_bg   = 0xFFBA1A1Au;
+    style->btn_close_hover_fg   = 0xFFFFFFFFu;
+    style->corner_radius_dp     = WM_SSD_DEFAULT_CORNER_RADIUS_DP;
+    style->titlebar_h_dp        = WM_SSD_DEFAULT_TITLEBAR_H_DP;
+    style->btn_size_dp          = WM_SSD_DEFAULT_BTN_SIZE_DP;
+    style->btn_size_compact_dp  = WM_SSD_DEFAULT_BTN_SIZE_COMPACT_DP;
+    style->pressed_alpha        = 31u;
+    style->dark_shadow          = 0u;
+}
+
+void wm_scene_apply_ssd_style(wm_scene_t *scene, const wm_ssd_style_t *style)
+{
+    if (!scene || !style) {
+        return;
+    }
+    wm_ssd_style_t next = *style;
+    if (next.corner_radius_dp > 24u) {
+        next.corner_radius_dp = 24u;
+    }
+    if (next.titlebar_h_dp == 0u) {
+        next.titlebar_h_dp = WM_SSD_DEFAULT_TITLEBAR_H_DP;
+    }
+    if (next.btn_size_dp == 0u) {
+        next.btn_size_dp = WM_SSD_DEFAULT_BTN_SIZE_DP;
+    }
+    if (next.btn_size_compact_dp == 0u) {
+        next.btn_size_compact_dp = WM_SSD_DEFAULT_BTN_SIZE_COMPACT_DP;
+    }
+    if (next.pressed_alpha > 255u) {
+        next.pressed_alpha = 255u;
+    }
+    next.dark_shadow = next.dark_shadow ? 1u : 0u;
+
+    bool geom_changed =
+        (scene->ssd_style.corner_radius_dp    != next.corner_radius_dp) ||
+        (scene->ssd_style.titlebar_h_dp       != next.titlebar_h_dp) ||
+        (scene->ssd_style.btn_size_dp         != next.btn_size_dp) ||
+        (scene->ssd_style.btn_size_compact_dp != next.btn_size_compact_dp);
+
+    scene->ssd_style = next;
+    if (geom_changed) {
+        for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
+            if (scene->windows[i].in_use) {
+                wm_scene_refresh_window_ssd(scene, &scene->windows[i]);
+            }
+        }
+        wm_scene_relayout(scene);
+    }
+    wm_scene_damage_screen(scene, (wm_irect_t){0, 0, scene->screen_w, scene->screen_h});
+}
+
 void wm_scene_refresh_window_ssd(const wm_scene_t *scene, wm_window_t *win)
 {
     if (!win) {
@@ -471,27 +545,36 @@ void wm_scene_refresh_window_ssd(const wm_scene_t *scene, wm_window_t *win)
     if (ff == WM_FORM_MOBILE && win->layer == WM_LAYER_NORMAL && !win->fixed_size) {
         return;
     }
-    uint32_t scale = gui_clamp_scale_pct(scene ? scene->scale_pct : 100u);
-    win->ssd.border_px = gui_hairline_px(scale);
-    win->ssd.title_h_px = gui_dp_to_px(GFX_CHROME_TITLEBAR_H, scale);
+    uint32_t scale = wm_scale_clamp_pct(scene ? scene->scale_pct : 100u);
+    int32_t titlebar_h_dp = scene ? (int32_t)scene->ssd_style.titlebar_h_dp
+                                  : (int32_t)WM_SSD_DEFAULT_TITLEBAR_H_DP;
+    int32_t radius_dp = scene ? (int32_t)scene->ssd_style.corner_radius_dp
+                              : (int32_t)WM_SSD_DEFAULT_CORNER_RADIUS_DP;
+    int32_t btn_dp = scene ? (int32_t)scene->ssd_style.btn_size_dp
+                           : (int32_t)WM_SSD_DEFAULT_BTN_SIZE_DP;
+    int32_t btn_compact_dp = scene ? (int32_t)scene->ssd_style.btn_size_compact_dp
+                                   : (int32_t)WM_SSD_DEFAULT_BTN_SIZE_COMPACT_DP;
+
+    win->ssd.border_px = wm_scale_hairline_px(scale);
+    win->ssd.title_h_px = wm_scale_dp_to_px(titlebar_h_dp, scale);
     if (ff == WM_FORM_COMPACT && win->layer == WM_LAYER_NORMAL && !win->fixed_size) {
-        win->ssd.radius_px = gui_dp_to_px(GFX_RADIUS_WINDOW, scale);
-        win->ssd.btn_size_px = gui_dp_to_px(GFX_CHROME_WIN_BTN_COMPACT, scale);
-        win->ssd.btn_gap_px = gui_dp_to_px(6, scale);
-        win->ssd.btn_pad_r_px = gui_dp_to_px(10, scale);
+        win->ssd.radius_px = wm_scale_dp_to_px(radius_dp, scale);
+        win->ssd.btn_size_px = wm_scale_dp_to_px(btn_compact_dp, scale);
+        win->ssd.btn_gap_px = wm_scale_dp_to_px(6, scale);
+        win->ssd.btn_pad_r_px = wm_scale_dp_to_px(10, scale);
         win->ssd.resize_grip_px = 0;
         return;
     }
     win->ssd.radius_px = (win->mode == WM_WIN_MODE_FLOATING)
-                             ? gui_dp_to_px(GFX_RADIUS_WINDOW, scale)
+                             ? wm_scale_dp_to_px(radius_dp, scale)
                              : 0;
-    win->ssd.btn_size_px = gui_dp_to_px(GFX_CHROME_WIN_BTN_SIZE, scale);
-    win->ssd.btn_gap_px = gui_dp_to_px(6, scale);
-    win->ssd.btn_pad_r_px = gui_dp_to_px(10, scale);
+    win->ssd.btn_size_px = wm_scale_dp_to_px(btn_dp, scale);
+    win->ssd.btn_gap_px = wm_scale_dp_to_px(6, scale);
+    win->ssd.btn_pad_r_px = wm_scale_dp_to_px(10, scale);
     if ((win->flags & WM_SURFACE_FLAG_RESIZABLE) != 0u &&
         !win->fixed_size &&
         win->mode == WM_WIN_MODE_FLOATING) {
-        win->ssd.resize_grip_px = gui_dp_to_px(14, scale);
+        win->ssd.resize_grip_px = wm_scale_dp_to_px(14, scale);
     }
 }
 
@@ -1625,7 +1708,7 @@ void wm_scene_relayout(wm_scene_t *scene)
     }
 
     wm_irect_t wa = wm_scene_work_area(scene);
-    uint32_t scale = gui_clamp_scale_pct(scene->scale_pct);
+    uint32_t scale = wm_scale_clamp_pct(scene->scale_pct);
 
     if (scene->form_factor == WM_FORM_DESKTOP) {
         for (uint32_t i = 0; i < WM_MAX_WINDOWS; ++i) {
@@ -1641,8 +1724,8 @@ void wm_scene_relayout(wm_scene_t *scene)
         }
     } else if (scene->form_factor == WM_FORM_COMPACT) {
         sync_compact_slots(scene);
-        int32_t pad = gui_dp_to_px(6, scale);
-        int32_t gap = gui_dp_to_px(6, scale);
+        int32_t pad = wm_scale_dp_to_px(6, scale);
+        int32_t gap = wm_scale_dp_to_px(6, scale);
         int32_t inner_w = wa.w - 2 * pad;
         int32_t inner_h = wa.h - 2 * pad;
         if (inner_w < 1) {
@@ -2266,7 +2349,7 @@ void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
         int32_t dx = px - scene->anchor_ptr_x;
         int32_t dy = py - scene->anchor_ptr_y;
         int32_t dist = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
-        int32_t thresh = gui_dp_to_px(8, gui_clamp_scale_pct(scene->scale_pct));
+        int32_t thresh = wm_scale_dp_to_px(8, wm_scale_clamp_pct(scene->scale_pct));
         if (dist > thresh) {
             wm_irect_t old_fr = wm_window_frame_rect(w);
             int32_t old_w = old_fr.w > 0 ? old_fr.w : 1;
@@ -2335,9 +2418,9 @@ void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
             scene->interact_win = 0;
             if (left_released && can_snap) {
                 wm_irect_t wa = wm_scene_work_area(scene);
-                uint32_t scale = gui_clamp_scale_pct(scene->scale_pct);
-                int32_t snap_edge = gui_dp_to_px(12, scale);
-                int32_t snap_top = gui_dp_to_px(8, scale);
+                uint32_t scale = wm_scale_clamp_pct(scene->scale_pct);
+                int32_t snap_edge = wm_scale_dp_to_px(12, scale);
+                int32_t snap_top = wm_scale_dp_to_px(8, scale);
                 if (px <= wa.x + snap_edge) {
                     (void)wm_scene_set_window_mode(scene, moved_h, WM_WIN_MODE_TILED_LEFT);
                 } else if (px >= wa.x + wa.w - 1 - snap_edge) {
@@ -2508,7 +2591,7 @@ void wm_scene_handle_pointer_at(wm_scene_t *scene, int32_t px, int32_t py,
                     int32_t ddx = px - scene->last_title_click_x;
                     int32_t ddy = py - scene->last_title_click_y;
                     int32_t dist = (ddx < 0 ? -ddx : ddx) + (ddy < 0 ? -ddy : ddy);
-                    int32_t tol = gui_dp_to_px(4, gui_clamp_scale_pct(scene->scale_pct));
+                    int32_t tol = wm_scale_dp_to_px(4, wm_scale_clamp_pct(scene->scale_pct));
                     if (scene->last_title_click_win == hit_win &&
                         now_ms >= scene->last_title_click_ms &&
                         (now_ms - scene->last_title_click_ms) <= 400u &&

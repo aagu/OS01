@@ -86,6 +86,11 @@ LINK_CFLAGS_wm-suite = $(WM_COMP_CFLAGS) -DOS01_SOURCE_ROOT=\"$(TESTS_DIR)\" -id
 LINK_GROUP_wm-suite = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_control.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_render.o $(WM_HOST_DIR)/wm_render_fixture.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
 LINK_LDFLAGS_wm-suite = -lrt -lpthread -lm -Wl,--wrap=gfx_sprite_blit
 
+# test_wm_theme_broadcast — GUI-7A theme broadcast & SSD style host test
+LINK_CFLAGS_wm-theme-broadcast = $(WM_COMP_CFLAGS) -idirafter $(TEST_INC) -idirafter $(TESTS_DIR)/kernel/include
+LINK_GROUP_wm-theme-broadcast = $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS)
+LINK_LDFLAGS_wm-theme-broadcast = -lrt -lpthread
+
 WM_VIEWER_CFLAGS := $(WM_HOST_CFLAGS) -I$(TESTS_DIR)/tools/wm-viewer
 
 $(WM_HOST_DIR)/wm_viewer_core.o: $(TESTS_DIR)/tools/wm-viewer/wm_viewer_core.c $(TESTS_DIR)/tools/wm-viewer/wm_viewer_core.h

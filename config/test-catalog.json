@@ -14090,6 +14090,29 @@
       ]
     },
     {
+      "id": "test_wm_theme_broadcast",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui7a.wm_theme_broadcast"
+      ],
+      "link": "wm-theme-broadcast",
+      "framework": "none",
+      "subcases": [
+        "theme_cap_negotiation_and_initial_snapshot",
+        "shell_set_theme_permission_ssd_style_and_broadcast"
+      ],
+      "source": "hosttests/cases/test_wm_theme_broadcast.c",
+      "subject": "wm-theme-broadcast",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_x86_ap_gdt_tss",
       "layer": "host",
       "subsystem": "intr",

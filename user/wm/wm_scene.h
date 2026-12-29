@@ -4,7 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <gfx_tokens.h>
 #include <gfx_m3.h>
 #include <wm/wm_proto.h>
 #include <wm/wm_scale.h>
@@ -17,11 +16,15 @@ extern "C" {
 #define WM_MAX_WINDOWS        32u
 #define WM_SCENE_DAMAGE_CAP   64u
 
-#define WM_SSD_BORDER         1
-#define WM_SSD_TITLE_H        GFX_CHROME_TITLEBAR_H
-#define WM_SSD_CLOSE_W        GFX_CHROME_WIN_BTN_SIZE
-#define WM_SSD_CLOSE_H        GFX_CHROME_WIN_BTN_SIZE
-#define WM_SSD_RESIZE_GRIP    14
+#define WM_SSD_BORDER                    1
+#define WM_SSD_DEFAULT_TITLEBAR_H_DP     42u
+#define WM_SSD_DEFAULT_BTN_SIZE_DP       28u
+#define WM_SSD_DEFAULT_BTN_SIZE_COMPACT_DP 30u
+#define WM_SSD_DEFAULT_CORNER_RADIUS_DP  8u
+#define WM_SSD_TITLE_H                   ((int32_t)WM_SSD_DEFAULT_TITLEBAR_H_DP)
+#define WM_SSD_CLOSE_W                   ((int32_t)WM_SSD_DEFAULT_BTN_SIZE_DP)
+#define WM_SSD_CLOSE_H                   ((int32_t)WM_SSD_DEFAULT_BTN_SIZE_DP)
+#define WM_SSD_RESIZE_GRIP               14
 #define WM_MIN_CONTENT_W      96
 #define WM_MIN_CONTENT_H      64
 #define WM_TITLE_KEEP_VISIBLE 32
@@ -64,14 +67,40 @@ typedef struct wm_saved_geom {
     uint32_t content_h;
 } wm_saved_geom_t;
 
+typedef struct wm_ssd_style {
+    uint32_t bg_surface;
+    uint32_t frame_bg;
+    uint32_t titlebar_active_bg;
+    uint32_t titlebar_inactive_bg;
+    uint32_t titlebar_active_fg;
+    uint32_t titlebar_inactive_fg;
+    uint32_t border_color;
+    uint32_t resize_grip_color;
+    uint32_t focus_ring_color;
+    uint32_t btn_bg;
+    uint32_t btn_fg;
+    uint32_t btn_hover_bg;
+    uint32_t btn_hover_fg;
+    uint32_t btn_active_bg;
+    uint32_t btn_active_fg;
+    uint32_t btn_close_hover_bg;
+    uint32_t btn_close_hover_fg;
+    uint32_t corner_radius_dp;
+    uint32_t titlebar_h_dp;
+    uint32_t btn_size_dp;
+    uint32_t btn_size_compact_dp;
+    uint32_t pressed_alpha;
+    uint32_t dark_shadow;
+} wm_ssd_style_t;
+
 typedef struct wm_ssd_metrics {
-    int32_t border_px;      /* gui_hairline_px(scale_pct); 0 when undecorated/borderless */
-    int32_t title_h_px;     /* gui_dp_to_px(42, scale_pct); 0 when undecorated/borderless */
-    int32_t radius_px;      /* gui_dp_to_px(8, scale_pct) when decorated & rounded, else 0 */
-    int32_t btn_size_px;    /* gui_dp_to_px(28 or 30, scale_pct) */
-    int32_t btn_gap_px;     /* gui_dp_to_px(6, scale_pct) */
-    int32_t btn_pad_r_px;   /* gui_dp_to_px(10, scale_pct) */
-    int32_t resize_grip_px; /* gui_dp_to_px(14, scale_pct) when resizable floating */
+    int32_t border_px;      /* wm_scale_hairline_px(scale_pct); 0 when undecorated/borderless */
+    int32_t title_h_px;     /* wm_scale_dp_to_px(titlebar_h_dp, scale_pct); 0 when undecorated */
+    int32_t radius_px;      /* wm_scale_dp_to_px(corner_radius_dp, scale_pct) when rounded */
+    int32_t btn_size_px;    /* wm_scale_dp_to_px(btn_size_dp or compact, scale_pct) */
+    int32_t btn_gap_px;     /* wm_scale_dp_to_px(6, scale_pct) */
+    int32_t btn_pad_r_px;   /* wm_scale_dp_to_px(10, scale_pct) */
+    int32_t resize_grip_px; /* wm_scale_dp_to_px(14, scale_pct) when resizable floating */
 } wm_ssd_metrics_t;
 
 typedef enum wm_hit_zone {
@@ -162,9 +191,10 @@ typedef struct wm_scene {
     wm_form_factor_t   form_factor_override_val;
     bool               compact_split;
     wm_win_handle_t    compact_slots[2];
-    gfx_seed_t         theme_seed;
+    uint32_t           theme_seed;
     bool               dark_mode;
     uint8_t            focus_ring_dp;
+    wm_ssd_style_t     ssd_style;
     wm_win_handle_t    btn_hover_win;
     wm_hit_zone_t      btn_hover_zone;
     uint64_t           last_title_click_ms;
@@ -226,6 +256,8 @@ void wm_scene_set_form_factor_override(wm_scene_t *scene, bool enabled, wm_form_
 void wm_scene_toggle_compact_split(wm_scene_t *scene);
 void wm_scene_relayout(wm_scene_t *scene);
 
+void wm_ssd_style_init_default(wm_ssd_style_t *style);
+void wm_scene_apply_ssd_style(wm_scene_t *scene, const wm_ssd_style_t *style);
 void wm_scene_refresh_window_ssd(const wm_scene_t *scene, wm_window_t *win);
 bool wm_scene_window_is_visible(const wm_scene_t *scene, const wm_window_t *win);
 
