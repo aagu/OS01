@@ -17,7 +17,7 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 1 | 仅余 `GUI-6H` RPi 5 7" 真机回归与性能验收；`GUI-6A`–`GUI-6G`（M1–M3 与 GUI-6G）已闭环，`GUI-6H` 双架构 QEMU/Golden/PIE 已验收；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
-| **专题（DISP-1）** | [2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化) | 1 | `DISP-1A`（双架构 `virtio-gpu-pci` + 脏区批量提交/翻页/硬件光标）已闭环；余 `DISP-1B`（`libgfx` SSE2/NEON SIMD 2D 光栅化）；与 `GUI-7` 并行解耦 |
+| **专题（DISP-1）** | [2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化) | 0 | **已闭环**：`DISP-1A`（双架构 `virtio-gpu-pci` + 脏区批量提交/翻页/硬件光标）与 `DISP-1B`（`libgfx` SSE2/NEON 双架构 SIMD 2D 光栅化）均已闭环 |
 | **专题（GUI-7）** | [现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架) | 3 | `GUI-7A` 已闭环（四库边界锁定 + `libui_theme.a` + `WM_CAP_THEME`/`WM_EVT_THEME_CHANGED` + WM SSD 策略解耦）；余 `GUI-7B`–`GUI-7D`（`libui.so` 声明式内核 → MD3 黄金控件集 → 原生应用迁移；`libinput` 独立静态库已前置拆分闭环） |
 | **专题（OPI6P）** | [Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配) | 4 | `OPI6P-M1`–`OPI6P-M4`（替代损坏的 Dragon Q8B，对标 RPi5 适配度：平台/DBG2/IORT/MCFG 底座 → DWC3 xHCI + TF/键鼠 → 双 RTL8126 5GbE + SSH → 温控/风扇与真机回归）；硬件采集基线见 [`2026-12-29-orangepi6plus-uefi-hardware-info.md`](superpowers/reports/2026-12-29-orangepi6plus-uefi-hardware-info.md) |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
@@ -75,7 +75,7 @@
 
 | 里程碑 | 子专题 | 当前状态 / 剩余范围 |
 |--------|--------|---------------------|
-| **DISP-1B 光栅化 SIMD 加速** | `libgfx` SSE2（`x86_64`）与 NEON（`aarch64`）2D 热路径 | 待 Spec/实施：为 `fill_rect`、`blit_opaque`、`blit_argb_alpha`（Porter-Duff `src-over`）、`draw_glyph_alpha`（TTF 抗锯齿字形混合）及圆角矩形内部填充补齐双架构 SIMD 快路径；保留标量参考实现，在 `test-host` 中建立标量 vs SIMD 逐像素等价断言与微基准对照 |
+| **DISP-1B 光栅化 SIMD 加速** | `libgfx` SSE2（`x86_64`）与 NEON（`aarch64`）2D 热路径 | **已闭环**（[spec](superpowers/specs/2026-12-29-disp-1b-libgfx-simd-design.md) / [plan](superpowers/plans/2026-12-29-disp-1b-libgfx-simd.md)）：新增私有 `libgfx/gfx_simd.{h,c}` 实现基线 SSE2（`x86_64`，零 SSSE3/SSE4/AVX/FP）与基线 ARMv8-A NEON（`aarch64`，零 FP）双架构整数 2D span 内核（`fill_u32` / `blit_opaque` / `blit_argb_over` / `draw_glyph_alpha` / `blend_const_u32`），以 `(x + (x >> 8)) >> 8` 实现全 `[0..255]³` 与 `(num + 127) / 255` 100% 逐位等价并接入 `line`/`sprite`/`gfx_font`/`gfx_m3_primitives`/`gfx_m3_bridge` 五条热路径；新增 `test_gfx_simd`（9 用例 `133,441` 断言全绿，`-O2` 微基准 `blit_argb` `3.56x` / `draw_glyph_alpha` `3.15x` / `blend_const` `2.50x`）；5 套 23 场景黄金 PPM SHA-256 100% 一致，双架构构建/归档/PIE/反汇编审计与双架构 QEMU `wm` & `terminal-wm`（`SMP=1/2`）E2E 全量通过 |
 
 **统一工程门禁**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 内核、UEFI 与用户态构建 + `audit_user_pie.py`；既有 GUI-6B/6D 无头 PPM Golden 哈希 100% 一致；双架构 QEMU E2E 验证 `virtio-gpu-pci` 脏区提交与硬件光标。
 **架构边界**：`virtio-gpu` 2D 仅负责呈现加速（DMA 脏区提交、硬件光标、翻页与动态分辨率），像素光栅化统一由 `libgfx` 承担；明确不引入 `virtio-gpu-gl-pci`（Virgl3D/Venus）与重型 3D 着色器栈。
@@ -184,6 +184,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`DISP-1B`：`libgfx` 双架构 SIMD 2D 光栅化快路径闭环（`DISP-1` 全部闭环）**（私有 `libgfx/gfx_simd.{h,c}` 实现基线 SSE2 与基线 ARMv8-A NEON 五大纯整数 span 内核，接入 `fill_rect` / `blit_opaque` / `blit_argb_alpha` / `draw_glyph_alpha` / 圆角矩形内部填充；`test_gfx_simd` 9 用例 `133,441` 断言逐位等价、`-O2` alpha 混合加速 `2.50x`–`3.56x`；5 套 23 场景黄金 PPM 零漂移、双架构 ISA/归档/PIE 审计与 QEMU `wm`/`terminal-wm` `SMP=1/2` 全绿） | 12-29 | [changelog](changelog.md#2026-12-29) · [gui](gui/gui.md) · [spec](superpowers/specs/2026-12-29-disp-1b-libgfx-simd-design.md) |
 | **路线图清理（2026-12-29，GUI-6 M3/M4、DISP-1A、GUI-7A 闭环）**：移除已完成 `GUI-6E`/`GUI-6F`/`GUI-6G` 里程碑与 `GUI-6H` 已完成验收描述（GUI-6 未完成项 4→1，仅余 RPi 5 7" 真机验收），移除 `DISP-1A` 行（DISP-1 2→1），移除 `GUI-7A` 行（保留 `GUI-7B`–`GUI-7D`）；基准更新至 `22c8ca00`；测试目录计数刷新为 `config/test-catalog.json` 637 条目 / `config/test-scenarios.json` 626 场景（0 空 `scenarios`）；同步 gui/gui6/driver/structure/testing/changelog 文档 | 12-29 | [changelog](changelog.md#2026-12-29) |
 | **`FONT-2`：`libgfx` TTF 后端切换至 FreeType2 2.15.0 hinting 闭环**（裁剪内存-only FreeType2：TrueType/CFF/TTC + `FT_LOAD_FORCE_AUTOHINT` 回退；`gfx_ttf_stb.c` 与 vendored `stb_truetype.h` 移除，6 个隐藏 `gfx_ttf_backend_*` 入口隔离符号；终端 ASCII 墨迹边界扫描；5 套 23 场景黄金 PPM 重基线，9 个宿主单测与双架构静态/动态 PIE 审计通过） | 12-29 | [report](superpowers/reports/2026-12-29-font-2-freetype-report.md) · [spec](superpowers/specs/2026-12-28-font-2-freetype-hinting-design.md) |
 | **`GUI-6H`：双架构 QEMU 端到端验收闭环**（`audit_libc_api`、`check-test-catalog`、5 套 23 场景黄金 PPM、双架构 13 ELF `--allow-dynamic` PIE 审计、x86_64 `wm`/`terminal-wm`/`gui-desktop` 与 aarch64 `test-aarch64-wm`/`test-aarch64-terminal-wm` SMP=1/2 全绿，修复 `gui_desktop_test.py` 陈旧窗口/工作区断言；`test-host` 246/247 仅非 GUI `test_unwind_aarch64` 失败；余 RPi 5 7" 真机回归与性能验收） | 12-29 | [roadmap](roadmap.md) · [changelog](changelog.md#2026-12-29) |

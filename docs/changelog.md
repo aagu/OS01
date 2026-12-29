@@ -5,6 +5,11 @@
 
 ## 2026-12-29
 
+- feat(libgfx,simd): **`DISP-1B` `libgfx` 双架构 SIMD（SSE2 / NEON）2D 光栅化快路径闭环**（[spec](superpowers/specs/2026-12-29-disp-1b-libgfx-simd-design.md) / [plan](superpowers/plans/2026-12-29-disp-1b-libgfx-simd.md)）：
+  - 新增 `libgfx` 私有模块 `libgfx/gfx_simd.{h,c}`（不安装至 sysroot、零公有 ABI 变更），实现五大纯整数零浮点 2D span 内核（`fill_u32` / `blit_opaque` / `blit_argb_over` / `draw_glyph_alpha` / `blend_const_u32`），`x86_64` 仅用基线 SSE2、`aarch64` 仅用基线 ARMv8-A NEON，并保留标量参考实现；以 `(x + (x >> 8)) >> 8` 保证全 `[0..255]³` 与 `(num + 127) / 255` 100% 逐位等价。
+  - 将五大热路径接入 SIMD 内核：`fill_rect`（`line.c`）、`blit_opaque` 与 `blit_argb_alpha`（`sprite.c`）、`draw_glyph_alpha`（`gfx_font.c`）及圆角/直角矩形内部填充（`gfx_m3_primitives.c` / `gfx_m3_bridge.c`），同步 hosttests、黄金测试脚本与 `tools/wm-viewer/Makefile` 构建接线。
+  - 新增 `hosttests/cases/test_gfx_simd.c`（9 用例 `133,441` 断言）并纳入 `config/test-{scenarios,catalog}.json` 与生成清单；`-O2` 宿主微基准（`1280×800 × 60` 帧）实测 `blit_argb` `3.56x`、`draw_glyph_alpha` `3.15x`、`blend_const` `2.50x`。
+  - 验证：`audit_libc_api.py --audit`、`check-test-catalog`（627 场景）、11 套 GUI/display/wm/terminal 宿主测试 + `test_gfx_simd`、5 套 23 场景黄金 PPM（SHA-256 100% 一致）、双架构 `lib` / `test-archive-audit` / `test-gui-build-audit` / `audit_user_pie.py`（x86_64 72 ELF + aarch64 71 ELF）/ `llvm-objdump` 指令审计，以及双架构 QEMU `wm` & `terminal-wm`（`SMP=1/2`）E2E 全量通过。
 - docs(roadmap): **路线图清理——移除 `GUI-6E`–`GUI-6G`、`DISP-1A` 与 `GUI-7A` 已完成任务并同步配套文档**：
   - `GUI-6` 未完成项 4→1（仅余 `GUI-6H` RPi 5 7" 真机回归与性能验收；M3 与 GUI-6G 已闭环，GUI-6H 双架构 QEMU/Golden/PIE 已验收）；移除 `DISP-1A` 里程碑行（DISP-1 2→1，余 `DISP-1B`）；移除 `GUI-7A` 已完成里程碑行（余 `GUI-7B`–`GUI-7D`）；`OSREF-2` 推进说明更新为全部闭环；基准更新至 `22c8ca00`。
   - 测试目录计数刷新为 `config/test-catalog.json` 637 条目 / `config/test-scenarios.json` 626 场景（0 空 `scenarios`）；同步 `docs/gui/gui.md`、`docs/gui6/GUI-6_MASTER_DESIGN.md`、`docs/driver/driver.md`、`docs/structure.md`、`docs/testing/testing-policy.md` 与本文件。
