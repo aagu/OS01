@@ -1380,7 +1380,7 @@ void wm_scene_mark_mapped(wm_scene_t *scene, wm_win_handle_t h)
     if (w->exclusive_zone > 0u) {
         scene_update_work_area(scene);
     } else {
-        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+        wm_scene_damage_screen(scene, wm_window_shadow_bounds(scene, w));
     }
     if (scene->interact_mode == WM_INTERACT_NONE && scene->keyboard_grab_win == 0) {
         wm_scene_raise(scene, h);
@@ -1428,7 +1428,7 @@ void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
         return;
     }
     if (w->mapped) {
-        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+        wm_scene_damage_screen(scene, wm_window_shadow_bounds(scene, w));
     }
     w->content_w = new_w;
     w->content_h = new_h;
@@ -1450,7 +1450,7 @@ void wm_scene_apply_commit_size(wm_scene_t *scene, wm_win_handle_t h,
         }
     }
     if (w->mapped) {
-        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+        wm_scene_damage_screen(scene, wm_window_shadow_bounds(scene, w));
         if (scene->pointer_grab_win == 0 && scene->interact_mode == WM_INTERACT_NONE) {
             sync_hover(scene, scene->ptr_x, scene->ptr_y, scene->ptr_buttons);
         }
@@ -1935,7 +1935,7 @@ int wm_scene_restore_window(wm_scene_t *scene, wm_win_handle_t h)
         reposition_z_order(scene, w, false);
         wm_scene_damage_screen(scene, (wm_irect_t){0, 0, scene->screen_w, scene->screen_h});
     } else if (w->mapped) {
-        wm_scene_damage_screen(scene, wm_scene_visible_frame(scene, w));
+        wm_scene_damage_screen(scene, wm_window_shadow_bounds(scene, w));
     }
 
     wm_scene_raise(scene, h);
