@@ -43,9 +43,9 @@ static uint8_t *make_test_psf2_font(uint32_t w, uint32_t h)
 
 static void test_terminal_themes_and_titles(void)
 {
-    const char *names[GFX_SEED_COUNT] = { "sage", "slate", "orchid", "clay" };
-    for (int s = 0; s < (int)GFX_SEED_COUNT; ++s) {
-        gfx_seed_t parsed = GFX_SEED_SAGE;
+    const char *names[UI_SEED_COUNT] = { "sage", "slate", "orchid", "clay" };
+    for (int s = 0; s < (int)UI_SEED_COUNT; ++s) {
+        ui_seed_t parsed = UI_SEED_SAGE;
         assert_true(term_wm_theme_parse_seed(names[s], &parsed));
         assert_eq((int)parsed, s);
         assert_eq(strcmp(term_wm_theme_seed_name(parsed), names[s]), 0);
@@ -65,7 +65,7 @@ static void test_terminal_themes_and_titles(void)
         assert_true(dark.sb_thumb_active == dark.cursor_fg);
     }
 
-    gfx_seed_t bad = GFX_SEED_SLATE;
+    ui_seed_t bad = UI_SEED_SLATE;
     assert_true(!term_wm_theme_parse_seed("invalid", &bad));
     assert_true(!term_wm_theme_parse_seed(NULL, &bad));
 
@@ -92,8 +92,8 @@ static void test_terminal_render_dynamic_theme(void)
 
     term_wm_render_t r;
     term_wm_theme_t sage_dark, orchid_light;
-    term_wm_theme_resolve(GFX_SEED_SAGE, 1, &sage_dark);
-    term_wm_theme_resolve(GFX_SEED_ORCHID, 0, &orchid_light);
+    term_wm_theme_resolve(UI_SEED_SAGE, 1, &sage_dark);
+    term_wm_theme_resolve(UI_SEED_ORCHID, 0, &orchid_light);
 
     assert_true(term_wm_render_init(&r, &font, &core, 86u, 64u,
                                     sage_dark.fg, sage_dark.bg,

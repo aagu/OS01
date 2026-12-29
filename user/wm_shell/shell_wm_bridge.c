@@ -1,4 +1,5 @@
 #include "shell_wm_bridge.h"
+#include <ui/theme.h>
 #include "sys_service.h"
 
 #include "shell_apps.h"
@@ -339,6 +340,55 @@ static void stop_wallpaper(shell_wm_bridge_t *br)
     }
 }
 
+static void push_wm_theme(shell_wm_bridge_t *br)
+{
+    if (!br || !br->client || !br->state.privileged) {
+        return;
+    }
+    uint32_t focus_ring_dp = br->state.high_contrast
+                                 ? 2u
+                                 : (uint32_t)br->last_desktop_cfg.focus_ring_dp;
+    if (focus_ring_dp > UI_FOCUS_RING_DP_MAX) {
+        focus_ring_dp = UI_FOCUS_RING_DP_MAX;
+    }
+    ui_ssd_style_t st;
+    ui_theme_resolve_ssd_style((ui_seed_t)br->state.seed,
+                               br->state.dark_mode ? 1 : 0,
+                               focus_ring_dp,
+                               &st);
+    wm_req_shell_set_theme_t req;
+    memset(&req, 0, sizeof(req));
+    req.theme_seed           = (uint32_t)br->state.seed;
+    req.dark_mode            = br->state.dark_mode ? 1u : 0u;
+    req.focus_ring_dp        = st.focus_ring_dp;
+    req.flags                = 0u;
+    req.bg_surface           = st.bg_surface;
+    req.frame_bg             = st.frame_bg;
+    req.titlebar_active_bg   = st.titlebar_active_bg;
+    req.titlebar_inactive_bg = st.titlebar_inactive_bg;
+    req.titlebar_active_fg   = st.titlebar_active_fg;
+    req.titlebar_inactive_fg = st.titlebar_inactive_fg;
+    req.border_color         = st.border_color;
+    req.resize_grip_color    = st.resize_grip_color;
+    req.focus_ring_color     = st.focus_ring_color;
+    req.btn_bg               = st.btn_bg;
+    req.btn_fg               = st.btn_fg;
+    req.btn_hover_bg         = st.btn_hover_bg;
+    req.btn_hover_fg         = st.btn_hover_fg;
+    req.btn_active_bg        = st.btn_active_bg;
+    req.btn_active_fg        = st.btn_active_fg;
+    req.btn_close_hover_bg   = st.btn_close_hover_bg;
+    req.btn_close_hover_fg   = st.btn_close_hover_fg;
+    req.corner_radius_dp     = st.corner_radius_dp;
+    req.titlebar_h_dp        = st.titlebar_h_dp;
+    req.btn_size_dp          = st.btn_size_dp;
+    req.btn_size_compact_dp  = st.btn_size_compact_dp;
+    req.pressed_alpha        = st.pressed_alpha;
+    req.dark_shadow          = st.dark_shadow;
+    req.reserved             = 0u;
+    (void)wm_shell_set_theme(br->client, &req);
+}
+
 /* ── Public API ── */
 
 int shell_wm_bridge_init(shell_wm_bridge_t *br,
@@ -451,6 +501,7 @@ int shell_wm_bridge_init(shell_wm_bridge_t *br,
                  "%s", br->cfg.wallpaper_path);
     }
     desktop_config_watch_init(&br->cfg_watch, NULL, &br->last_desktop_cfg);
+    push_wm_theme(br);
 
     start_wallpaper(br);
 
@@ -524,6 +575,10 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
                 }
                 if (it->wm_cfg.field_mask & WM_SHELL_CFG_FOCUS_RING) {
                     br->last_desktop_cfg.focus_ring_dp = (uint8_t)it->wm_cfg.focus_ring_dp;
+                }
+                if ((it->wm_cfg.field_mask &
+                     (WM_SHELL_CFG_THEME_SEED | WM_SHELL_CFG_DARK_MODE | WM_SHELL_CFG_FOCUS_RING)) != 0u) {
+                    push_wm_theme(br);
                 }
                 if (desktop_config_save(NULL, &br->last_desktop_cfg) == 0) {
                     desktop_config_watch_mark_saved(&br->cfg_watch, &br->last_desktop_cfg);
@@ -719,6 +774,8 @@ bool shell_wm_bridge_poll_config(shell_wm_bridge_t *br, uint64_t now_ms)
         wm_cfg.dark_mode = next.dark_mode ? 1u : 0u;
         wm_cfg.focus_ring_dp = (uint32_t)next.focus_ring_dp;
         (void)wm_shell_set_config(br->client, &wm_cfg);
+        br->last_desktop_cfg.focus_ring_dp = next.focus_ring_dp;
+        push_wm_theme(br);
     }
 
     if (wp_changed && !br->cfg.no_wallpaper) {

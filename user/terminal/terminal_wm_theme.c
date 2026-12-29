@@ -8,48 +8,25 @@ static uint32_t strip_alpha(uint32_t argb)
     return argb & 0x00FFFFFFu;
 }
 
-bool term_wm_theme_parse_seed(const char *name, gfx_seed_t *out)
+bool term_wm_theme_parse_seed(const char *name, ui_seed_t *out)
 {
-    if (!name || !out) return false;
-    if (strcmp(name, "sage") == 0) {
-        *out = GFX_SEED_SAGE;
-        return true;
-    }
-    if (strcmp(name, "slate") == 0) {
-        *out = GFX_SEED_SLATE;
-        return true;
-    }
-    if (strcmp(name, "orchid") == 0) {
-        *out = GFX_SEED_ORCHID;
-        return true;
-    }
-    if (strcmp(name, "clay") == 0) {
-        *out = GFX_SEED_CLAY;
-        return true;
-    }
-    return false;
+    return ui_theme_parse_seed(name, out);
 }
 
-const char *term_wm_theme_seed_name(gfx_seed_t seed)
+const char *term_wm_theme_seed_name(ui_seed_t seed)
 {
-    switch (seed) {
-    case GFX_SEED_SLATE:  return "slate";
-    case GFX_SEED_ORCHID: return "orchid";
-    case GFX_SEED_CLAY:   return "clay";
-    case GFX_SEED_SAGE:
-    default:              return "sage";
-    }
+    return ui_theme_seed_name(seed);
 }
 
-void term_wm_theme_resolve(gfx_seed_t seed, int dark, term_wm_theme_t *out)
+void term_wm_theme_resolve(ui_seed_t seed, int dark, term_wm_theme_t *out)
 {
     if (!out) return;
-    uint32_t idx = ((uint32_t)seed < (uint32_t)GFX_SEED_COUNT)
-                   ? (uint32_t)seed : (uint32_t)GFX_SEED_SAGE;
+    uint32_t idx = ((uint32_t)seed < (uint32_t)UI_SEED_COUNT)
+                   ? (uint32_t)seed : (uint32_t)UI_SEED_SAGE;
     int is_dark = dark ? 1 : 0;
-    const gfx_color_scheme_t *s = gfx_palette_get((gfx_seed_t)idx, is_dark);
+    const ui_color_scheme_t *s = ui_theme_palette_get((ui_seed_t)idx, is_dark);
 
-    out->seed = (gfx_seed_t)idx;
+    out->seed = (ui_seed_t)idx;
     out->dark = is_dark;
     out->fg = strip_alpha(s->on_surface);
     out->bg = strip_alpha(is_dark ? s->surface_container_low : s->surface);

@@ -240,7 +240,7 @@ int main(int argc, char **argv)
     const char *ctl_socket_path = DEFAULT_TTY_CTL_SOCKET;
     terminal_wm_config_t wm_cfg;
     memset(&wm_cfg, 0, sizeof(wm_cfg));
-    wm_cfg.seed = GFX_SEED_SAGE;
+    wm_cfg.seed = UI_SEED_SAGE;
     wm_cfg.dark = 1;
     const char *env_seed = getenv("OS01_THEME_SEED");
     if (env_seed && env_seed[0] != '\0') {
@@ -288,11 +288,15 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--ctl-socket") == 0 && i + 1 < argc) {
             ctl_socket_path = argv[++i];
         } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
-            (void)term_wm_theme_parse_seed(argv[++i], &wm_cfg.seed);
+            if (term_wm_theme_parse_seed(argv[++i], &wm_cfg.seed)) {
+                wm_cfg.theme_pinned_by_cli = true;
+            }
         } else if (strcmp(argv[i], "--dark") == 0 && i + 1 < argc) {
             wm_cfg.dark = (strcmp(argv[++i], "0") == 0) ? 0 : 1;
+            wm_cfg.theme_pinned_by_cli = true;
         } else if (strcmp(argv[i], "--light") == 0) {
             wm_cfg.dark = 0;
+            wm_cfg.theme_pinned_by_cli = true;
         } else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc) {
             wm_cfg.instance = (uint32_t)strtoul(argv[++i], NULL, 10);
         }
