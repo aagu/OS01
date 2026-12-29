@@ -100,6 +100,7 @@ SYSROOT := $(BUILD_DIR)/sysroot
 TARGET_INCLUDEDIR := $(SYSROOT)/usr/include
 TARGET_LIBDIR := $(SYSROOT)/usr/lib
 LIBC_BUILD_DIR := $(BUILD_DIR)/libc
+LIBINPUT_BUILD_DIR := $(BUILD_DIR)/libinput
 LIBGFX_BUILD_DIR := $(BUILD_DIR)/libgfx
 LIBWM_BUILD_DIR  := $(BUILD_DIR)/libwm
 LIBUI_BUILD_DIR  := $(BUILD_DIR)/libui
@@ -342,7 +343,7 @@ STAGING_DIR := $(BUILD_DIR)/staging
 # and the compat stubs. SYSROOT_ARCH selects the libc cross-arch for the
 # staging sub-make.
 SYSROOT_ARCH   := aarch64
-SYSROOT_STAGES := kernel-headers libc libgfx libwm libui gui mbedtls zstd lz4 zlib sqlite3 compat-libs
+SYSROOT_STAGES := kernel-headers libc libinput libgfx libwm libui gui mbedtls zstd lz4 zlib sqlite3 compat-libs
 
 # ── aarch64 compiler / QEMU settings (retained from the legacy Makefile) ──
 # This profile does NOT include mk/toolchains/clang.mk — that is the x86
