@@ -1,7 +1,17 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-28）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-29）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-29
+
+- feat(libui,libwm,wm,wm_shell,terminal): **`GUI-7A` MD3 Theme Token 单一真源、`wm.ipc` 主题广播与 WM SSD 策略解耦闭环**（[spec](superpowers/specs/2026-12-29-gui-7a-theme-broadcast-design.md) / [plan](superpowers/plans/2026-12-29-gui-7a-theme-broadcast.md)）：
+  - 锁定 GUI 四库架构边界：`libgfx`（纯 2D 光栅化，零 MD3 硬编码）、`libinput`（独立后续拆分物理输入解码）、`libwm`（纯窗口协议/传输，`libwm.so` 仅依赖 `/lib/libc.so`）、`libui`（单目录多产物，零依赖 `libgui`），`libgui` 冻结为遗留兼容层。
+  - 新建 `libui/` 交付零依赖静态库 `libui_theme.a`（`<ui/theme.h>`）：提供 8 套 MD3 色板、圆角/4dp 间距/字号/State Layer/Chrome 几何常量、`ui_ssd_style_t` 解析、dp 缩放辅助与 `test_ui_theme` 宿主测试，接入双架构 sysroot 与 `test-archive-audit`。
+  - 扩展 `libwm/proto/wm.ipc` 与 `libwm` 客户端/服务端生成代码：新增 `WM_CAP_THEME (1 << 8)`、特权请求 `WM_REQ_SHELL_SET_THEME (0x0018)`、广播事件 `WM_EVT_THEME_CHANGED (0x0110)`，以及 `libwm/include/wm/wm_scale.h` 的纯整数 dp/hairline 辅助函数。
+  - 解耦 `user/wm` SSD 策略与机制：移除 `<gfx_tokens.h>` 与 `gui_*` 依赖，新增 `wm_ssd_style_t`（内置 Sage Light 等价中性默认值，保证无 Shell 时黄金 PPM 零漂移）与 `wm_scene_apply_ssd_style()`（几何变更触发 relayout）；握手发送初始 `generation=1` 主题快照，`shell_set_theme` / `set_scale` / `shell_set_config` 统一递增广播；新增 `test_wm_theme_broadcast` 宿主测试。
+  - 接入首批消费者：`user/wm_shell` 链接 `libui_theme.a` 并在初始化/Control Center/配置监听时通过 `wm_shell_set_theme()` 下发 MD3 SSD 参数；`user/terminal` 迁移至 `<ui/theme.h>` 并注册 `on_theme_changed` 实现未加 `--seed`/`--dark`/`--light` 锁定时的实时换肤热重载。
+  - 验证：`audit_libc_api.py --audit`、`check-wm-proto`、`check-test-catalog`、双架构 `lib` / `test-wm-proto-idl` / `test-archive-audit`、`test_ui_theme` / `test_wm_theme_broadcast` / `test_wm_suite` / `test_gui6e_terminal_monitor` / `test_terminal_suite` / `test_desktop_suite` / `test_desktop_wm_e2e` / `test_shell_layout_and_apps`，以及双架构 6 个 GUI 动态 PIE 应用构建与 `audit_user_pie.py` 全量通过。
 
 ## 2026-12-28
 
