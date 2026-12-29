@@ -724,7 +724,9 @@ wm_irect_t wm_window_shadow_bounds(const wm_scene_t *scene, const wm_window_t *w
         .h = fr.h + 2 * spread + dy,
     };
     wm_irect_t bounds = {0, 0, scene->screen_w, scene->screen_h};
-    if (win->layer == WM_LAYER_NORMAL && win->mode != WM_WIN_MODE_FULLSCREEN) {
+    if (win->layer == WM_LAYER_NORMAL &&
+        win->mode != WM_WIN_MODE_FULLSCREEN &&
+        win->mode != WM_WIN_MODE_FLOATING) {
         bounds = wm_scene_work_area(scene);
     }
     wm_irect_t out;
@@ -779,7 +781,9 @@ wm_irect_t wm_scene_visible_frame(const wm_scene_t *scene, const wm_window_t *wi
     wm_irect_t bounds = {
         .x = 0, .y = 0, .w = scene->screen_w, .h = scene->screen_h,
     };
-    if (win->layer == WM_LAYER_NORMAL && win->mode != WM_WIN_MODE_FULLSCREEN) {
+    if (win->layer == WM_LAYER_NORMAL &&
+        win->mode != WM_WIN_MODE_FULLSCREEN &&
+        win->mode != WM_WIN_MODE_FLOATING) {
         bounds = wm_scene_work_area(scene);
     }
     wm_irect_t out;
