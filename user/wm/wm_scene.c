@@ -496,8 +496,8 @@ void wm_scene_apply_ssd_style(wm_scene_t *scene, const wm_ssd_style_t *style)
         return;
     }
     wm_ssd_style_t next = *style;
-    if (next.corner_radius_dp > 24u) {
-        next.corner_radius_dp = 24u;
+    if (next.corner_radius_dp > 32u) {
+        next.corner_radius_dp = 32u;
     }
     if (next.titlebar_h_dp == 0u) {
         next.titlebar_h_dp = WM_SSD_DEFAULT_TITLEBAR_H_DP;

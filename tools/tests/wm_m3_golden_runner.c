@@ -6,7 +6,7 @@
  * framebuffer and writes binary P6 PPM output for SHA-256 golden verification.
  */
 #include <gfx.h>
-#include <gfx_tokens.h>
+#include <ui/theme.h>
 #include <gui/gui_resource.h>
 #include "internal.h"
 #include "wm_render.h"
@@ -129,15 +129,15 @@ int main(int argc, char **argv)
 
     uint32_t w = 1280u, h = 720u;
     uint32_t scale_pct = 100u;
-    gfx_seed_t seed = GFX_SEED_SAGE;
+    ui_seed_t seed = UI_SEED_SAGE;
     bool dark = false;
 
     if (strcmp(scene_name, "desktop") == 0) {
-        w = 1280u; h = 720u; scale_pct = 100u; seed = GFX_SEED_SAGE; dark = false;
+        w = 1280u; h = 720u; scale_pct = 100u; seed = UI_SEED_SAGE; dark = false;
     } else if (strcmp(scene_name, "compact_split") == 0) {
-        w = 1280u; h = 720u; scale_pct = 150u; seed = GFX_SEED_SAGE; dark = true;
+        w = 1280u; h = 720u; scale_pct = 150u; seed = UI_SEED_SAGE; dark = true;
     } else if (strcmp(scene_name, "mobile") == 0) {
-        w = 390u; h = 844u; scale_pct = 100u; seed = GFX_SEED_SLATE; dark = false;
+        w = 390u; h = 844u; scale_pct = 100u; seed = UI_SEED_SLATE; dark = false;
     } else {
         fprintf(stderr, "unknown scene '%s'\n", scene_name);
         return 1;
@@ -157,8 +157,38 @@ int main(int argc, char **argv)
     gfx_handle_t gfx;
     init_mem_gfx(&gfx, fb, w, h);
     wm_server_init(srv, (int32_t)w, (int32_t)h);
-    srv->scene.theme_seed = seed;
+    srv->scene.theme_seed = (uint32_t)seed;
     srv->scene.dark_mode = dark;
+    {
+        ui_ssd_style_t st;
+        ui_theme_resolve_ssd_style(seed, dark ? 1 : 0, srv->scene.focus_ring_dp, &st);
+        wm_ssd_style_t wm_st = {
+            .bg_surface           = st.bg_surface,
+            .frame_bg             = st.frame_bg,
+            .titlebar_active_bg   = st.titlebar_active_bg,
+            .titlebar_inactive_bg = st.titlebar_inactive_bg,
+            .titlebar_active_fg   = st.titlebar_active_fg,
+            .titlebar_inactive_fg = st.titlebar_inactive_fg,
+            .border_color         = st.border_color,
+            .resize_grip_color    = st.resize_grip_color,
+            .focus_ring_color     = st.focus_ring_color,
+            .btn_bg               = st.btn_bg,
+            .btn_fg               = st.btn_fg,
+            .btn_hover_bg         = st.btn_hover_bg,
+            .btn_hover_fg         = st.btn_hover_fg,
+            .btn_active_bg        = st.btn_active_bg,
+            .btn_active_fg        = st.btn_active_fg,
+            .btn_close_hover_bg   = st.btn_close_hover_bg,
+            .btn_close_hover_fg   = st.btn_close_hover_fg,
+            .corner_radius_dp     = st.corner_radius_dp,
+            .titlebar_h_dp        = st.titlebar_h_dp,
+            .btn_size_dp          = st.btn_size_dp,
+            .btn_size_compact_dp  = st.btn_size_compact_dp,
+            .pressed_alpha        = st.pressed_alpha,
+            .dark_shadow          = st.dark_shadow,
+        };
+        wm_scene_apply_ssd_style(&srv->scene, &wm_st);
+    }
     wm_scene_set_scale(&srv->scene, scale_pct);
     srv->scene.ptr_x = (int32_t)w - 2;
     srv->scene.ptr_y = (int32_t)h - 2;

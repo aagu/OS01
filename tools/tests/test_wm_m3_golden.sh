@@ -35,7 +35,7 @@ COMMON_FLAGS=(
     -O2 -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -DOS01_HOST_TEST
     -I"${ROOT}/libwm/include" -I"${ROOT}/libwm/internal"
     -I"${ROOT}/user/wm" -I"${ROOT}/user/wm_wallpaper"
-    -I"${ROOT}/libgfx" -I"${ROOT}/libgui/include"
+    -I"${ROOT}/libgfx" -I"${ROOT}/libui/include" -I"${ROOT}/libgui/include"
     -I"${LZ4_INC}"
     -idirafter "${ROOT}/kernel/include" -idirafter "${ROOT}/shared/include"
 )
@@ -63,6 +63,7 @@ done
 "$HOST_CC" "${GFX_FLAGS[@]}" -I"${FT_INC}" -c "${ROOT}/libgfx/gfx_ttf_ft.c" -o "${TMP_DIR}/gfx_ttf_ft.o"
 
 # Compile WM + libwm + runner objects
+"$HOST_CC" "${COMMON_FLAGS[@]}" -c "${ROOT}/libui/src/ui_theme.c" -o "${TMP_DIR}/ui_theme.o"
 "$HOST_CC" "${COMMON_FLAGS[@]}" -c "${ROOT}/tools/tests/wm_m3_golden_runner.c" -o "${TMP_DIR}/runner.o"
 "$HOST_CC" "${COMMON_FLAGS[@]}" -c "${ROOT}/user/wm/wm_rect.c" -o "${TMP_DIR}/wm_rect.o"
 "$HOST_CC" "${COMMON_FLAGS[@]}" -c "${ROOT}/user/wm/wm_scene.c" -o "${TMP_DIR}/wm_scene.o"
