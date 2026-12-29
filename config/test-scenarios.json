@@ -15879,6 +15879,34 @@
         "action": "unique",
         "reason": "Primary host unit test verifying GUI-7A libui_theme.a MD3 Design Token SSOT and SSD style resolver"
       }
+    },
+    {
+      "id": "gui.gui7a.wm_theme_broadcast",
+      "owner": "host",
+      "component": "gui",
+      "behavior": "gui7a",
+      "trigger": "host runner invokes test_wm_theme_broadcast.elf",
+      "assertions": [
+        "Clients negotiating WM_CAP_THEME receive an immediate generation 1 WM_EVT_THEME_CHANGED snapshot after WM_EVT_WELCOME while non-negotiated clients receive none",
+        "Unprivileged clients sending WM_REQ_SHELL_SET_THEME are rejected with WM_ERR_PROTOCOL while privileged Shell updates wm_scene_t.ssd_style, triggers SSD geometry relayout, and broadcasts WM_EVT_THEME_CHANGED",
+        "Output scale changes and legacy WM_REQ_SHELL_SET_CONFIG theme mutations broadcast updated WM_EVT_THEME_CHANGED snapshots"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_wm_theme_broadcast.c",
+        "selector": "test_wm_theme_broadcast",
+        "evidence": "host runner exit 0 with wm_theme_broadcast suite assertions"
+      },
+      "failure_modes": [
+        "WM_CAP_THEME client fails to receive initial generation 1 snapshot or opt-out client receives spurious event",
+        "Unprivileged client bypasses WM_CAP_SHELL_MGMT check on WM_REQ_SHELL_SET_THEME",
+        "Privileged WM_REQ_SHELL_SET_THEME fails to update ssd_style, trigger relayout, or broadcast updated generation"
+      ],
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "GUI-7A WM theme broadcast, SSD policy decoupling, and capability negotiation host test"
+      }
     }
   ]
 }

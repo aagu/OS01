@@ -323,7 +323,7 @@ int main(int argc, char **argv)
     uint32_t opt_scale_pct = 0u;
     bool opt_ff_override = false;
     wm_form_factor_t opt_ff = WM_FORM_DESKTOP;
-    gfx_seed_t opt_seed = GFX_SEED_SAGE;
+    uint32_t opt_seed = 0u;
     bool opt_dark = false;
     uint8_t opt_focus_ring = 0u;
     int opt_shell_fd = -1;
@@ -372,13 +372,13 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
             const char *v = argv[++i];
             if (strcmp(v, "sage") == 0) {
-                opt_seed = GFX_SEED_SAGE;
+                opt_seed = 0u;
             } else if (strcmp(v, "slate") == 0) {
-                opt_seed = GFX_SEED_SLATE;
+                opt_seed = 1u;
             } else if (strcmp(v, "orchid") == 0) {
-                opt_seed = GFX_SEED_ORCHID;
+                opt_seed = 2u;
             } else if (strcmp(v, "clay") == 0) {
-                opt_seed = GFX_SEED_CLAY;
+                opt_seed = 3u;
             } else {
                 fprintf(stderr, "wm: invalid --seed '%s'\n", v);
                 return 1;

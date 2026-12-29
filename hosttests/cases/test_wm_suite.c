@@ -3778,7 +3778,7 @@ static void test_wm_idl_roundtrip_all(void) {
     size_t meta_count = 0;
     const wm_proto_msg_meta_t *tbl = wm_proto_msg_meta_table(&meta_count);
     assert_not_null(tbl);
-    assert_eq(meta_count, 39u);
+    assert_eq(meta_count, 41u);
 
     uint8_t buf[WM_V2_MAX_PAYLOAD_BYTES + 64u];
     size_t out_len = 0, consumed = 0;

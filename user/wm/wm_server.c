@@ -374,6 +374,44 @@ static void ops_on_window_destroy(void *ctx, wm_window_t *win)
     }
 }
 
+static void send_theme_changed_to(wm_server_t *srv, uint32_t client_idx)
+{
+    wm_client_conn_t *c = &srv->clients[client_idx];
+    if (!c->in_use || !c->greeted || c->drop_requested ||
+        (c->chan.negotiated_caps & WM_CAP_THEME) == 0u) {
+        return;
+    }
+    wm_evt_theme_changed_t ev = {
+        .generation    = srv->theme_generation,
+        .theme_seed    = srv->scene.theme_seed,
+        .dark_mode     = srv->scene.dark_mode ? 1u : 0u,
+        .scale_pct     = srv->scene.scale_pct,
+        .form_factor   = (uint32_t)srv->scene.form_factor,
+        .focus_ring_dp = (uint32_t)srv->scene.focus_ring_dp,
+    };
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_evt_theme_changed_t)];
+    size_t out_len = 0u;
+    if (wm_proto_encode_evt_theme_changed(frame, sizeof(frame),
+                                          client_tx_version(c), 0u,
+                                          &ev, &out_len) == 0) {
+        queue_raw_frame(srv, client_idx, frame, out_len);
+    }
+}
+
+static void broadcast_theme_changed(wm_server_t *srv)
+{
+    if (!srv) {
+        return;
+    }
+    srv->theme_generation++;
+    if (srv->theme_generation == 0u) {
+        srv->theme_generation = 1u;
+    }
+    for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
+        send_theme_changed_to(srv, i);
+    }
+}
+
 static void ops_on_scale_request(void *ctx, uint32_t new_scale_pct)
 {
     wm_server_t *srv = (wm_server_t *)ctx;
@@ -412,6 +450,7 @@ bool wm_server_set_scale(wm_server_t *srv, uint32_t new_scale_pct)
             queue_raw_frame(srv, i, frame, out_len);
         }
     }
+    broadcast_theme_changed(srv);
     srv->shell_list_dirty = true;
     return true;
 }
@@ -423,6 +462,7 @@ void wm_server_init_scaled(wm_server_t *srv, int32_t phys_w, int32_t phys_h,
     srv->listen_fd = -1;
     srv->tcp_listen_fd = -1;
     srv->shell_client_idx = WM_MAX_CLIENTS;
+    srv->theme_generation = 1u;
     for (uint32_t i = 0; i < WM_MAX_CLIENTS; ++i) {
         srv->clients[i].fd = -1;
     }
@@ -991,6 +1031,9 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
     if ((req->capabilities & WM_CAP_SCALE) != 0u) {
         welcome_caps |= WM_CAP_SCALE;
     }
+    if ((req->capabilities & WM_CAP_THEME) != 0u) {
+        welcome_caps |= WM_CAP_THEME;
+    }
     c->chan.negotiated_caps = welcome_caps & req->capabilities;
     c->capabilities = c->chan.negotiated_caps;
 
@@ -1009,6 +1052,9 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
     if (wm_proto_encode_evt_welcome(frame, sizeof(frame), client_tx_version(c),
                                     0u, &welcome, &out_len) == 0) {
         queue_raw_frame(srv, client_idx, frame, out_len);
+    }
+    if ((c->chan.negotiated_caps & WM_CAP_THEME) != 0u) {
+        send_theme_changed_to(srv, client_idx);
     }
     if ((c->chan.negotiated_caps & WM_CAP_SHELL_MGMT) != 0u) {
         srv->shell_list_dirty = true;
@@ -1979,7 +2025,7 @@ static int srv_on_shell_set_config(void *user_ctx, const wm_msg_hdr_t *hdr,
         return 0;
     }
     if ((req->field_mask & WM_SHELL_CFG_THEME_SEED) != 0u &&
-        req->theme_seed > (uint32_t)GFX_SEED_CLAY) {
+        req->theme_seed > 3u) {
         send_error(srv, client_idx, 0u, WM_ERR_INVALID_ARG,
                    WM_REQ_SHELL_SET_CONFIG, req->theme_seed);
         return 0;
@@ -1997,21 +2043,71 @@ static int srv_on_shell_set_config(void *user_ctx, const wm_msg_hdr_t *hdr,
         return 0;
     }
 
+    bool theme_updated = false;
     if ((req->field_mask & WM_SHELL_CFG_THEME_SEED) != 0u) {
-        srv->scene.theme_seed = (gfx_seed_t)req->theme_seed;
+        srv->scene.theme_seed = req->theme_seed;
+        theme_updated = true;
     }
     if ((req->field_mask & WM_SHELL_CFG_DARK_MODE) != 0u) {
         srv->scene.dark_mode = (req->dark_mode != 0u);
+        srv->scene.ssd_style.dark_shadow = srv->scene.dark_mode ? 1u : 0u;
+        theme_updated = true;
     }
     if ((req->field_mask & WM_SHELL_CFG_FOCUS_RING) != 0u) {
         srv->scene.focus_ring_dp = (uint8_t)req->focus_ring_dp;
+        theme_updated = true;
     }
     if ((req->field_mask & WM_SHELL_CFG_SCALE) != 0u) {
         (void)wm_server_set_scale(srv, req->scale_pct);
     } else {
+        if (theme_updated) {
+            broadcast_theme_changed(srv);
+        }
         wm_scene_damage_screen(&srv->scene,
                                (wm_irect_t){0, 0, srv->scene.screen_w, srv->scene.screen_h});
     }
+    srv->shell_list_dirty = true;
+    return 0;
+}
+
+static int srv_on_shell_set_theme(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                  const wm_req_shell_set_theme_t *req)
+{
+    wm_srv_dispatch_ctx_t *dctx = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = dctx->srv;
+    (void)hdr;
+
+    srv->scene.theme_seed = req->theme_seed;
+    srv->scene.dark_mode = (req->dark_mode != 0u);
+    srv->scene.focus_ring_dp = (uint8_t)req->focus_ring_dp;
+
+    wm_ssd_style_t style = {
+        .bg_surface           = req->bg_surface,
+        .frame_bg             = req->frame_bg,
+        .titlebar_active_bg   = req->titlebar_active_bg,
+        .titlebar_inactive_bg = req->titlebar_inactive_bg,
+        .titlebar_active_fg   = req->titlebar_active_fg,
+        .titlebar_inactive_fg = req->titlebar_inactive_fg,
+        .border_color         = req->border_color,
+        .resize_grip_color    = req->resize_grip_color,
+        .focus_ring_color     = req->focus_ring_color,
+        .btn_bg               = req->btn_bg,
+        .btn_fg               = req->btn_fg,
+        .btn_hover_bg         = req->btn_hover_bg,
+        .btn_hover_fg         = req->btn_hover_fg,
+        .btn_active_bg        = req->btn_active_bg,
+        .btn_active_fg        = req->btn_active_fg,
+        .btn_close_hover_bg   = req->btn_close_hover_bg,
+        .btn_close_hover_fg   = req->btn_close_hover_fg,
+        .corner_radius_dp     = req->corner_radius_dp,
+        .titlebar_h_dp        = req->titlebar_h_dp,
+        .btn_size_dp          = req->btn_size_dp,
+        .btn_size_compact_dp  = req->btn_size_compact_dp,
+        .pressed_alpha        = req->pressed_alpha,
+        .dark_shadow          = req->dark_shadow,
+    };
+    wm_scene_apply_ssd_style(&srv->scene, &style);
+    broadcast_theme_changed(srv);
     srv->shell_list_dirty = true;
     return 0;
 }
@@ -2086,6 +2182,7 @@ static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_shell_set_config        = srv_on_shell_set_config,
     .on_set_scale               = srv_on_set_scale,
     .on_set_buffer_scale        = srv_on_set_buffer_scale,
+    .on_shell_set_theme         = srv_on_shell_set_theme,
 };
 
 /* -------------------------------------------------------------------------

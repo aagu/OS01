@@ -94,6 +94,7 @@ typedef struct wm_server {
     uint32_t           shell_client_idx;
     uint32_t           shell_list_gen;
     bool               shell_list_dirty;
+    uint32_t           theme_generation;
 } wm_server_t;
 
 void wm_server_init(wm_server_t *srv, int32_t screen_w, int32_t screen_h);

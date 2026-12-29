@@ -1,6 +1,5 @@
 #include "wm_render.h"
 
-#include <gfx_tokens.h>
 #include <gfx_m3.h>
 #include <gfx_icon.h>
 #include <gfx_cjk_font.h>
@@ -17,7 +16,7 @@ static uint32_t to_xrgb(uint32_t argb)
 typedef struct ssd_draw_ctx {
     const wm_scene_t         *scene;
     const wm_window_t        *win;
-    const gfx_color_scheme_t *scheme;
+    const wm_ssd_style_t     *style;
     wm_irect_t                clip;
     bool                      is_focused;
     const uint32_t           *client_pixels;
@@ -37,7 +36,7 @@ static void draw_shadow_cb(gfx_surface_t *s, void *ctx_ptr)
     gfx_set_clip_rect(s, ctx->clip.x, ctx->clip.y, ctx->clip.w, ctx->clip.h);
     gfx_m3_draw_shadow(s, fr.x, fr.y, fr.w, fr.h,
                        ctx->win->ssd.radius_px, elev,
-                       ctx->scene->dark_mode ? 1 : 0);
+                       ctx->style->dark_shadow ? 1 : 0);
 }
 
 static void draw_ssd_button(gfx_surface_t *s,
@@ -50,7 +49,7 @@ static void draw_ssd_button(gfx_surface_t *s,
     if (!wm_irect_valid(br)) {
         return;
     }
-    const gfx_color_scheme_t *sc = ctx->scheme;
+    const wm_ssd_style_t *st = ctx->style;
     bool hovered = (ctx->scene->btn_hover_win == ctx->win->handle &&
                     ctx->scene->btn_hover_zone == zone);
     bool pressed = false;
@@ -64,28 +63,28 @@ static void draw_ssd_button(gfx_surface_t *s,
         }
     }
 
-    uint32_t bg = sc->surface_container_highest;
-    uint32_t fg = sc->on_surface_variant;
+    uint32_t bg = st->btn_bg;
+    uint32_t fg = st->btn_fg;
     if (zone == WM_HIT_CLOSE_BTN && (hovered || pressed)) {
-        bg = sc->error;
-        fg = sc->on_error;
+        bg = st->btn_close_hover_bg;
+        fg = st->btn_close_hover_fg;
     } else if (active_highlight) {
-        bg = sc->primary_container;
-        fg = sc->on_primary_container;
+        bg = st->btn_active_bg;
+        fg = st->btn_active_fg;
     } else if (hovered || pressed) {
-        bg = sc->secondary_container;
-        fg = sc->on_secondary_container;
+        bg = st->btn_hover_bg;
+        fg = st->btn_hover_fg;
     }
 
     int32_t rad = br.w / 2;
     gfx_m3_fill_rrect(s, br.x, br.y, br.w, br.h, rad, bg);
     if (pressed) {
         gfx_m3_draw_state_layer(s, br.x, br.y, br.w, br.h, rad,
-                                fg, GFX_STATE_ALPHA_PRESSED);
+                                fg, (uint8_t)st->pressed_alpha);
     }
 
-    uint32_t scale = gui_clamp_scale_pct(ctx->scene->scale_pct);
-    int32_t icon_px = gui_dp_to_px(14, scale);
+    uint32_t scale = wm_scale_clamp_pct(ctx->scene->scale_pct);
+    int32_t icon_px = wm_scale_dp_to_px(14, scale);
     if (icon_px > br.w - 4) {
         icon_px = br.w - 4;
     }
@@ -101,31 +100,31 @@ static void draw_ssd_chrome_cb(gfx_surface_t *s, void *ctx_ptr)
 {
     const ssd_draw_ctx_t *ctx = (const ssd_draw_ctx_t *)ctx_ptr;
     const wm_window_t *w = ctx->win;
-    const gfx_color_scheme_t *sc = ctx->scheme;
-    uint32_t scale = gui_clamp_scale_pct(ctx->scene->scale_pct);
+    const wm_ssd_style_t *st = ctx->style;
+    uint32_t scale = wm_scale_clamp_pct(ctx->scene->scale_pct);
     wm_irect_t fr = wm_window_frame_rect(w);
     int32_t r = w->ssd.radius_px;
     int32_t border = w->ssd.border_px;
     int32_t title_h = w->ssd.title_h_px;
 
-    /* 1. Base rounded container fill (surface_container_low) */
+    /* 1. Base rounded container fill */
     gfx_set_clip_rect(s, ctx->clip.x, ctx->clip.y, ctx->clip.w, ctx->clip.h);
-    gfx_m3_fill_rrect(s, fr.x, fr.y, fr.w, fr.h, r, sc->surface_container_low);
+    gfx_m3_fill_rrect(s, fr.x, fr.y, fr.w, fr.h, r, st->frame_bg);
 
     /* 2. Titlebar band (clipped to outer rounded rect intersected with titlebar) */
     if (title_h > 0) {
         wm_irect_t tb = { fr.x, fr.y, fr.w, title_h };
         wm_irect_t tb_clip;
         if (wm_irect_intersect(tb, ctx->clip, &tb_clip)) {
-            uint32_t tb_col = ctx->is_focused ? sc->surface_container_high
-                                              : sc->surface_container;
+            uint32_t tb_col = ctx->is_focused ? st->titlebar_active_bg
+                                              : st->titlebar_inactive_bg;
             gfx_set_clip_rect(s, tb_clip.x, tb_clip.y, tb_clip.w, tb_clip.h);
             gfx_m3_fill_rrect(s, fr.x, fr.y, fr.w, fr.h, r, tb_col);
 
             /* Bottom divider hairline */
             if (border > 0) {
                 gfx_m3_fill_rect(s, fr.x, fr.y + title_h - border,
-                                 fr.w, border, sc->outline_variant);
+                                 fr.w, border, st->border_color);
             }
 
             /* Right-side 3 capsule icon buttons */
@@ -147,8 +146,8 @@ static void draw_ssd_chrome_cb(gfx_surface_t *s, void *ctx_ptr)
             draw_ssd_button(s, ctx, cb, WM_HIT_CLOSE_BTN, GFX_ICON_CLOSE, false);
 
             /* Left-aligned UTF-8 title (CJK + ASCII) clipped before leftmost button */
-            int32_t pad_l = gui_dp_to_px(14, scale);
-            int32_t pad_r = gui_dp_to_px(8, scale);
+            int32_t pad_l = wm_scale_dp_to_px(14, scale);
+            int32_t pad_r = wm_scale_dp_to_px(8, scale);
             int32_t text_x = fr.x + pad_l;
             int32_t text_max_x = fr.x + fr.w - pad_r;
             if (wm_irect_valid(minb)) {
@@ -162,11 +161,11 @@ static void draw_ssd_chrome_cb(gfx_surface_t *s, void *ctx_ptr)
                 wm_irect_t text_box = { text_x, fr.y, text_max_x - text_x, title_h };
                 wm_irect_t text_clip;
                 if (wm_irect_intersect(text_box, tb_clip, &text_clip)) {
-                    int32_t glyph_h = gui_dp_to_px(16, scale);
+                    int32_t glyph_h = wm_scale_dp_to_px(16, scale);
                     int32_t text_y = fr.y + (title_h - glyph_h) / 2;
                     const char *title = (w->title[0] != '\0') ? w->title : "Craton Window";
-                    uint32_t text_col = ctx->is_focused ? sc->on_surface
-                                                        : sc->on_surface_variant;
+                    uint32_t text_col = ctx->is_focused ? st->titlebar_active_fg
+                                                        : st->titlebar_inactive_fg;
                     gfx_set_clip_rect(s, text_clip.x, text_clip.y,
                                       text_clip.w, text_clip.h);
                     gfx_cjk_draw_text(s, title, text_x, text_y, scale, text_col);
@@ -222,30 +221,30 @@ static void draw_ssd_chrome_cb(gfx_surface_t *s, void *ctx_ptr)
     }
 
 after_client_blit:
-    /* 4. Outer hairline stroke (outline_variant; never black focus border) */
+    /* 4. Outer hairline stroke (never black focus border) */
     gfx_set_clip_rect(s, ctx->clip.x, ctx->clip.y, ctx->clip.w, ctx->clip.h);
     if (border > 0) {
-        gfx_m3_stroke_rrect(s, fr.x, fr.y, fr.w, fr.h, r, border, sc->outline_variant);
+        gfx_m3_stroke_rrect(s, fr.x, fr.y, fr.w, fr.h, r, border, st->border_color);
     }
 
     /* Optional high-contrast accessibility focus ring (focus_ring_dp > 0) */
     if (ctx->is_focused && ctx->scene->focus_ring_dp > 0u) {
-        int32_t ring_px = gui_dp_to_px((int32_t)ctx->scene->focus_ring_dp, scale);
+        int32_t ring_px = wm_scale_dp_to_px((int32_t)ctx->scene->focus_ring_dp, scale);
         if (ring_px > 0) {
-            gfx_m3_stroke_rrect(s, fr.x, fr.y, fr.w, fr.h, r, ring_px, sc->primary);
+            gfx_m3_stroke_rrect(s, fr.x, fr.y, fr.w, fr.h, r, ring_px, st->focus_ring_color);
         }
     }
 
     /* 5. Bottom-right resize grip indicator (Desktop resizable floating only) */
     wm_irect_t rg = wm_window_resize_grip_rect(w);
     if (wm_irect_valid(rg)) {
-        int32_t t = gui_hairline_px(scale);
-        int32_t l1 = gui_dp_to_px(7, scale);
-        int32_t l2 = gui_dp_to_px(4, scale);
-        int32_t off = gui_dp_to_px(3, scale);
-        gfx_m3_fill_rect(s, rg.x + rg.w - off - l1, rg.y + rg.h - off - t, l1, t, sc->outline);
-        gfx_m3_fill_rect(s, rg.x + rg.w - off - t, rg.y + rg.h - off - l1, t, l1, sc->outline);
-        gfx_m3_fill_rect(s, rg.x + rg.w - off - l2, rg.y + rg.h - off - 2 * off - t, l2, t, sc->outline);
+        int32_t t = wm_scale_hairline_px(scale);
+        int32_t l1 = wm_scale_dp_to_px(7, scale);
+        int32_t l2 = wm_scale_dp_to_px(4, scale);
+        int32_t off = wm_scale_dp_to_px(3, scale);
+        gfx_m3_fill_rect(s, rg.x + rg.w - off - l1, rg.y + rg.h - off - t, l1, t, st->resize_grip_color);
+        gfx_m3_fill_rect(s, rg.x + rg.w - off - t, rg.y + rg.h - off - l1, t, l1, st->resize_grip_color);
+        gfx_m3_fill_rect(s, rg.x + rg.w - off - l2, rg.y + rg.h - off - 2 * off - t, l2, t, st->resize_grip_color);
     }
 }
 
@@ -368,8 +367,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
         return;
     }
     wm_scene_t *scene = &srv->scene;
-    const gfx_color_scheme_t *scheme =
-        gfx_palette_get(scene->theme_seed, scene->dark_mode ? 1 : 0);
+    const wm_ssd_style_t *style = &scene->ssd_style;
 
     uint32_t scale_pct = wm_scale_normalize(scene->scale_pct);
     wm_irect_t screen = {0, 0, scene->screen_w, scene->screen_h};
@@ -431,7 +429,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     wm_irect_t bg_rects[GFX_PRESENT_RECTS_MAX];
     size_t bg_n = wm_occlude_rects(dirty, dirty_count, opaque_frames, mapped_n,
                                    bg_rects, GFX_PRESENT_RECTS_MAX);
-    uint32_t bg_color = to_xrgb(scheme->surface);
+    uint32_t bg_color = to_xrgb(style->bg_surface);
     gfx_set_clip(gfx, 0, 0, (uint32_t)scene->screen_w, (uint32_t)scene->screen_h);
     for (size_t i = 0; i < bg_n; ++i) {
         wm_irect_t r = bg_rects[i];
@@ -471,7 +469,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
                     memset(&sctx, 0, sizeof(sctx));
                     sctx.scene = scene;
                     sctx.win = w;
-                    sctx.scheme = scheme;
+                    sctx.style = style;
                     sctx.clip = sh_vis[vi];
                     sctx.is_focused = (scene->focused_win == w->handle);
                     gfx_set_clip(gfx, sh_vis[vi].x, sh_vis[vi].y,
@@ -525,7 +523,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
                 memset(&sctx, 0, sizeof(sctx));
                 sctx.scene = scene;
                 sctx.win = w;
-                sctx.scheme = scheme;
+                sctx.style = style;
                 sctx.clip = clip;
                 sctx.is_focused = is_focused;
                 if (rounded_client && has_pixels) {
@@ -573,7 +571,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
                 } else if (!has_ssd) {
                     gfx_fill_rect(gfx, cr.x, cr.y,
                                   (uint32_t)cr.w, (uint32_t)cr.h,
-                                  to_xrgb(scheme->surface_container_low));
+                                  to_xrgb(style->frame_bg));
                 }
             }
         }
