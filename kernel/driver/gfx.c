@@ -1763,6 +1763,14 @@ static int gfx_ioctl_file(file_t *f, int cmd, void *arg)
             return -EFAULT;
 
         size_t px_bytes = (size_t)kreq.width * (size_t)kreq.height * 4u;
+        // The icon buffer is app .rodata in the ld.so mmap window: on x86_64
+        // it is demand-paged and typically not yet faulted in when the WM
+        // enables the cursor plane (before its first render).  Kernel-mode
+        // #PF longjmps instead of demand-paging, so the strict range precheck
+        // would return -EFAULT for a perfectly valid buffer.  Prefault
+        // explicitly (sleepable syscall context) before checking/copying.
+        if (uaccess_prefault(kreq.pixels, px_bytes, false) != 0)
+            return -EFAULT;
         if (!syscall_check_user_range(kreq.pixels, px_bytes, false))
             return -EFAULT;
         uint32_t *kpixels = (uint32_t *)kmalloc(px_bytes);
