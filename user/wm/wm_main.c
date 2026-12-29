@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 #include <gfx.h>
-#include <gui/gui_input_ps2.h>
+#include <input/device.h>
 #include <uapi/fb.h>
 #include <uapi/mouse.h>
 #include <wm/wm_proto.h>
@@ -208,8 +208,9 @@ static void write_probe_state(const char *nonce, const wm_server_t *srv,
     rename(tmp_path, final_path);
 }
 
-static void emit_decoded_key(wm_scene_t *scene, const gui_key_event_t *kev)
+static void on_input_key(const input_key_event_t *kev, void *userdata)
 {
+    wm_scene_t *scene = (wm_scene_t *)userdata;
     wm_evt_key_t out = {
         .physical_key = kev->physical_key,
         .modifiers = kev->modifiers,
@@ -220,22 +221,25 @@ static void emit_decoded_key(wm_scene_t *scene, const gui_key_event_t *kev)
     wm_scene_handle_key(scene, &out);
 }
 
-static void drain_keyboard(int kbd_fd, gui_ps2_state_t *ps2, wm_scene_t *scene)
+static void drain_keyboard(int kbd_fd, input_ps2_state_t *ps2, wm_scene_t *scene)
 {
-    uint8_t buf[64];
-    for (;;) {
-        ssize_t n = read(kbd_fd, buf, sizeof(buf));
-        if (n <= 0) {
-            break;
-        }
-        uint64_t now = monotonic_ms();
-        for (ssize_t i = 0; i < n; ++i) {
-            gui_key_event_t kev;
-            if (gui_ps2_feed(ps2, buf[i], now, &kev)) {
-                emit_decoded_key(scene, &kev);
-            }
-        }
-    }
+    (void)input_dev_drain_keyboard(kbd_fd, ps2, monotonic_ms(), on_input_key, scene);
+}
+
+typedef struct {
+    wm_scene_t *scene;
+    input_mouse_state_t *ms;
+} wm_mouse_ctx_t;
+
+static void on_input_pointer(const input_pointer_event_t *pev, void *userdata)
+{
+    wm_mouse_ctx_t *ctx = (wm_mouse_ctx_t *)userdata;
+    wm_scene_handle_pointer_at(ctx->scene, pev->x, pev->y,
+                               pev->buttons, pev->changed_buttons,
+                               pev->wheel, monotonic_ms());
+    ctx->ms->x = ctx->scene->ptr_x;
+    ctx->ms->y = ctx->scene->ptr_y;
+    ctx->ms->buttons = ctx->scene->ptr_buttons;
 }
 
 static void drain_mouse(int mouse_fd, wm_scene_t *scene)
@@ -243,49 +247,11 @@ static void drain_mouse(int mouse_fd, wm_scene_t *scene)
     if (mouse_fd < 0) {
         return;
     }
-    mouse_event_t evs[32];
-    int32_t acc_x = scene->ptr_x;
-    int32_t acc_y = scene->ptr_y;
-    uint8_t cur_buttons = scene->ptr_buttons;
-    bool has_pending_motion = false;
-
-    for (;;) {
-        ssize_t n = read(mouse_fd, evs, sizeof(evs));
-        if (n <= 0) {
-            break;
-        }
-        size_t count = (size_t)n / sizeof(mouse_event_t);
-        for (size_t i = 0; i < count; ++i) {
-            const mouse_event_t *me = &evs[i];
-            uint8_t changed = (uint8_t)(cur_buttons ^ me->buttons);
-            acc_x += (int32_t)me->dx;
-            acc_y += (int32_t)me->dy;
-            if (acc_x < 0) {
-                acc_x = 0;
-            } else if (scene->screen_w > 0 && acc_x >= scene->screen_w) {
-                acc_x = scene->screen_w - 1;
-            }
-            if (acc_y < 0) {
-                acc_y = 0;
-            } else if (scene->screen_h > 0 && acc_y >= scene->screen_h) {
-                acc_y = scene->screen_h - 1;
-            }
-
-            if (changed == 0u && me->wheel == 0) {
-                has_pending_motion = true;
-                continue;
-            }
-            has_pending_motion = false;
-            cur_buttons = me->buttons;
-            wm_scene_handle_pointer_at(scene, acc_x, acc_y, me->buttons, changed, me->wheel, monotonic_ms());
-            acc_x = scene->ptr_x;
-            acc_y = scene->ptr_y;
-            cur_buttons = scene->ptr_buttons;
-        }
-    }
-    if (has_pending_motion) {
-        wm_scene_handle_pointer_at(scene, acc_x, acc_y, cur_buttons, 0u, 0, monotonic_ms());
-    }
+    input_mouse_state_t ms;
+    input_mouse_init(&ms, scene->ptr_x, scene->ptr_y, scene->screen_w, scene->screen_h);
+    ms.buttons = scene->ptr_buttons;
+    wm_mouse_ctx_t ctx = { .scene = scene, .ms = &ms };
+    (void)input_dev_drain_mouse(mouse_fd, &ms, on_input_pointer, &ctx);
 }
 
 static int wm_kq_sync_clients(wm_server_t *srv, struct kevent *changes, int cap)
@@ -460,14 +426,14 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    int kbd_fd = open("/dev/keyboard", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int kbd_fd = input_dev_open_keyboard();
     if (kbd_fd < 0) {
         fprintf(stderr, "wm: failed to open /dev/keyboard (errno=%d)\n", errno);
         gfx_release(gfx);
         gfx_close(gfx);
         return 1;
     }
-    int mouse_fd = open("/dev/mouse", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int mouse_fd = input_dev_open_mouse();
 
     gfx_input_state_t ist;
     memset(&ist, 0, sizeof(ist));
@@ -482,9 +448,9 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    gui_ps2_state_t ps2;
-    uint16_t init_mod = (ist.initial_modifiers & 1u) ? GUI_MOD_CAPS : 0u;
-    gui_ps2_init(&ps2, init_mod);
+    input_ps2_state_t ps2;
+    uint16_t init_mod = (ist.initial_modifiers & 1u) ? INPUT_MOD_CAPS : 0u;
+    input_ps2_init(&ps2, init_mod);
 
     static wm_server_t srv;
     wm_server_init_scaled(&srv, (int32_t)fb.width, (int32_t)fb.height,
@@ -770,10 +736,10 @@ int main(int argc, char **argv)
             uint64_t now_ms = monotonic_ms();
             uint64_t elapsed = (now_ms >= ps2.prefix_ms)
                                    ? (now_ms - ps2.prefix_ms)
-                                   : GUI_PS2_PREFIX_TIMEOUT_MS;
-            int64_t rem = (elapsed >= GUI_PS2_PREFIX_TIMEOUT_MS)
+                                   : INPUT_PS2_PREFIX_TIMEOUT_MS;
+            int64_t rem = (elapsed >= INPUT_PS2_PREFIX_TIMEOUT_MS)
                               ? 1
-                              : (int64_t)(GUI_PS2_PREFIX_TIMEOUT_MS - elapsed);
+                              : (int64_t)(INPUT_PS2_PREFIX_TIMEOUT_MS - elapsed);
             EV_SET(&changes[nchanges++], WM_TIMER_PS2, EVFILT_TIMER,
                    EV_ADD | EV_ONESHOT, 0, rem, NULL);
             ps2_timer_armed = true;
@@ -872,7 +838,7 @@ int main(int argc, char **argv)
         wm_server_flush_all(&srv);
 
         uint64_t now_ms = monotonic_ms();
-        gui_ps2_expire(&ps2, now_ms);
+        input_ps2_expire(&ps2, now_ms);
         if (rs.hw_cursor_active) {
             wm_render_sync_hw_cursor(gfx, &srv, &rs);
         }

@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <wm/wm_proto.h>
 
-/* Modifier bitmasks matching gui_modifier_t in libgui/include/gui/gui_event.h */
+/* Modifier bitmasks matching input_modifier_t in libinput/include/input/input.h */
 #define TERM_MOD_LSHIFT (1u << 0)
 #define TERM_MOD_RSHIFT (1u << 1)
 #define TERM_MOD_LCTRL  (1u << 2)

@@ -1,5 +1,5 @@
 #include "terminal_key.h"
-#include <gui/gui_input_ps2.h>
+#include <input/ps2.h>
 #include <string.h>
 
 static bool emit_bytes(term_key_result_t *out, const char *s, size_t n)
@@ -28,7 +28,7 @@ bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t 
     uint32_t mods = ev->modifiers;
 
     /* 1. Ignore pure modifier keys. */
-    if (gui_ps2_is_modifier_key(sc)) return false;
+    if (input_ps2_is_modifier_key(sc)) return false;
 
     /* 1b. Scrollback shortcuts: exact Shift (no Ctrl/Alt), repeat allowed.
      * Fallback VT100 bytes are also populated so alt-screen apps can receive them. */
@@ -91,7 +91,7 @@ bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t 
     if ((mods & TERM_MOD_CTRL) != 0u &&
         (mods & TERM_MOD_SHIFT) != 0u &&
         (mods & TERM_MOD_ALT) == 0u) {
-        char base = (char)gui_ps2_scancode_to_ascii(sc, 0, 0);
+        char base = (char)input_ps2_scancode_to_ascii(sc, 0, 0);
         term_key_action_t act = TERM_KEY_ACTION_NONE;
         if (base == 'c') {
             act = TERM_KEY_ACTION_COPY;
@@ -115,9 +115,9 @@ bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t 
         }
     }
 
-    /* 3. Ctrl combinations (libgui sets codepoint=0 when Ctrl is held). */
+    /* 3. Ctrl combinations (libinput sets codepoint=0 when Ctrl is held). */
     if ((mods & TERM_MOD_CTRL) != 0u) {
-        char base = (char)gui_ps2_scancode_to_ascii(sc, 0, 0);
+        char base = (char)input_ps2_scancode_to_ascii(sc, 0, 0);
         if (base >= 'a' && base <= 'z') {
             uint8_t ctrl = (uint8_t)(base - 'a' + 1);
             if (base == 'c') out->send_sigint = true;
@@ -135,9 +135,9 @@ bool term_key_translate(const wm_evt_key_t *ev, bool focused, term_key_result_t 
         }
     }
 
-    /* 4. Alt combinations (libgui sets codepoint=0 when Alt is held). */
+    /* 4. Alt combinations (libinput sets codepoint=0 when Alt is held). */
     if ((mods & TERM_MOD_ALT) != 0u) {
-        char ch = (char)gui_ps2_scancode_to_ascii(
+        char ch = (char)input_ps2_scancode_to_ascii(
             sc,
             (mods & TERM_MOD_SHIFT) != 0u,
             (mods & TERM_MOD_CAPS)  != 0u);
