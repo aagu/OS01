@@ -266,7 +266,9 @@ int main(int argc, char **argv)
 
     app.win_w = app.cli.width;
     app.win_h = app.cli.height;
-    app.surface = wm_surface_create(app.client, app.win_w, app.win_h, 0u, "Settings");
+    app.surface = wm_surface_create(app.client, app.win_w, app.win_h,
+                                    WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                    "Settings");
     if (!app.surface) {
         wm_disconnect(app.client);
         settings_model_shutdown(&app.model);

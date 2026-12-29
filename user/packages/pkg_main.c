@@ -352,7 +352,9 @@ int main(int argc, char **argv) {
     char title[PKG_PATH_MAX + 32];
     pkg_cli_format_title(&app.cfg, title, sizeof(title));
     app.surface = wm_surface_create_scaled(app.client, req_log_w, req_log_h,
-                                           app.theme.scale_pct, 0u, title);
+                                           app.theme.scale_pct,
+                                           WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                           title);
     if (!app.surface) {
         wm_disconnect(app.client);
         pkg_proc_destroy(&app.proc);
