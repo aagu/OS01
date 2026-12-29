@@ -990,6 +990,7 @@ def audit_link_probe(
         str(crt0_o),
         str(consumer_o),
         "-lgui",
+        "-linput",
         "-lwm",
         "-lgfx",
         "-lm",
@@ -1051,6 +1052,7 @@ def audit_link_probe(
         str(crt0_o),
         str(neg_o),
         "-lgui",
+        "-linput",
         "-lwm",
         "-lgfx",
         "-lm",
@@ -1109,7 +1111,7 @@ PS2_ALLOWED_GUI_SYMBOLS = frozenset({
 # The includes the published header may name.  Anything else (LVGL, the
 # private bridge headers, the gfx client) would make the published header
 # unusable by an independent consumer.
-PS2_ALLOWED_HEADER_INCLUDES = frozenset({"stdint.h", "gui/gui_input.h"})
+PS2_ALLOWED_HEADER_INCLUDES = frozenset({"stdint.h", "gui/gui_input.h", "input/ps2.h"})
 
 
 def _map_members(map_file: Path) -> list[tuple[str, str]]:
@@ -1471,6 +1473,7 @@ def audit_ps2_decoder_link_map(
         str(crt0_o),
         str(probe_o),
         "-lgui",
+        "-linput",
         "-lwm",
         "-lgfx",
         "-lm",
@@ -1495,6 +1498,7 @@ def audit_ps2_decoder_link_map(
     libgui_members = sorted({m for a, m in members if a.startswith("libgui.a")})
     libgfx_members = sorted({m for a, m in members if a.startswith("libgfx.a")})
     libwm_members = sorted({m for a, m in members if a.startswith("libwm.a")})
+    libinput_members = sorted({m for a, m in members if a.startswith("libinput.a")})
     lvgl_members = sorted(
         {m for _a, m in members if m.startswith(PS2_FORBIDDEN_MEMBER_PREFIXES)}
     )
@@ -1534,6 +1538,13 @@ def audit_ps2_decoder_link_map(
         errors.append(
             "decoder_only_link_map: the wm library was linked in: "
             f"{libwm_members}"
+        )
+        ok = False
+    extra_input = sorted(set(libinput_members) - {"ps2.o"})
+    if extra_input:
+        errors.append(
+            "decoder_only_link_map: libinput contributed non-PS/2 members: "
+            f"{extra_input}"
         )
         ok = False
 

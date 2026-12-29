@@ -1,243 +1,57 @@
 /*
- * input_ps2.c — 纯用户态 PS/2 Set 1 键盘解码器
+ * input_ps2.c — libgui PS/2 Set 1 decoder compatibility shim
  *
- * 把 PS/2 Set 1 字节流翻译成原生按键事件（gui_key_event_t）。
- *
- * 内核路由（kernel/driver/input_route.c）向 ACTIVE 消费者发布的是
- * **原始 Set 1 字节**：租约边界是整段序列，但载荷仍未解码。因此本
- * 解码器是同一套 Set 1 状态机的**独立实现**——它自行重新组帧并翻译
- * 字节，绝不复用内核私有头（kernel/include/driver/input_ps2.h）与内核
- * 对象。
- *
- * 解码器是纯的：不做设备 IO、不加锁、不调用 LVGL，只把字节翻译成
- * 事件。软件重复策略（首次 400 ms、后续 40 ms）属于 libgui 的 LVGL
- * 适配层（Task 7），本文件只报告**真实硬件边沿**。
- *
- *   - 普通 make/break 与 E0 前缀可跨任意 read 分片；
- *   - PrintScreen（E0 2A E0 37 / E0 B7 E0 AA）与 Pause
- *     （E1 1D 45 E1 9D C5）整段吞掉：不产生事件，也不污染
- *     Shift/Ctrl 状态——这正是整个 GUI-2 计划要防的幽灵 Shift；
- *   - 未知/损坏的前缀恢复到序列边界并被吞掉，绝不产生假的修饰键；
- *   - 截断的前缀超过 100 ms 后清除，晚到的字节重新开始一个序列；
- *   - 字母使用 Shift XOR Caps，数字与标点只受 Shift 影响；
- *   - 左右 Shift/Ctrl/Alt 分别跟踪，物理身份互相独立；
- *   - Caps 只在真实的 up -> down 边沿翻转，typematic 重复 make
- *     不翻转、也不产生新的 DOWN 边沿；
- *   - UP 事件沿用对应 DOWN 的物理身份，codepoint 恒为 0。
+ * Delegates all PS/2 Set 1 decoding to libinput (input_ps2_*) while
+ * preserving the exported gui_ps2_init / gui_ps2_feed / gui_ps2_expire
+ * ABI for legacy libgui consumers and decoder-only link audits.
  */
 
 #include <errno.h>
+#include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 
 #include <gui/gui_input.h>
 #include <gui/gui_input_ps2.h>
+#include <input/ps2.h>
 
-/* ── Set 1 前缀与特殊序列字节 ───────────────────────────────── */
+/* Compile-time ABI parity guards between libgui and libinput types. */
+_Static_assert((int)GUI_KEY_DOWN   == (int)INPUT_KEY_DOWN,   "key action DOWN mismatch");
+_Static_assert((int)GUI_KEY_UP     == (int)INPUT_KEY_UP,     "key action UP mismatch");
+_Static_assert((int)GUI_KEY_REPEAT == (int)INPUT_KEY_REPEAT, "key action REPEAT mismatch");
 
-#define PS2_E0 0xE0u
-#define PS2_E1 0xE1u
+_Static_assert((unsigned)GUI_MOD_LSHIFT == (unsigned)INPUT_MOD_LSHIFT, "LSHIFT bit mismatch");
+_Static_assert((unsigned)GUI_MOD_RSHIFT == (unsigned)INPUT_MOD_RSHIFT, "RSHIFT bit mismatch");
+_Static_assert((unsigned)GUI_MOD_LCTRL  == (unsigned)INPUT_MOD_LCTRL,  "LCTRL bit mismatch");
+_Static_assert((unsigned)GUI_MOD_RCTRL  == (unsigned)INPUT_MOD_RCTRL,  "RCTRL bit mismatch");
+_Static_assert((unsigned)GUI_MOD_LALT   == (unsigned)INPUT_MOD_LALT,   "LALT bit mismatch");
+_Static_assert((unsigned)GUI_MOD_RALT   == (unsigned)INPUT_MOD_RALT,   "RALT bit mismatch");
+_Static_assert((unsigned)GUI_MOD_CAPS   == (unsigned)INPUT_MOD_CAPS,   "CAPS bit mismatch");
+_Static_assert((unsigned)GUI_MOD_LSUPER == (unsigned)INPUT_MOD_LSUPER, "LSUPER bit mismatch");
+_Static_assert((unsigned)GUI_MOD_RSUPER == (unsigned)INPUT_MOD_RSUPER, "RSUPER bit mismatch");
 
-/* PrintScreen make: E0 2A E0 37（其中 E0 2A 是假左 Shift）。
- * PrintScreen break: E0 B7 E0 AA（其中 E0 B7 是假右 Shift）。
- * Pause: E1 1D 45 E1 9D C5（其中 E1 1D 45 是假左 Ctrl）。 */
-#define PS2_PS_MAKE_TAIL  0x37u
-#define PS2_PS_BREAK_TAIL 0xAAu
-#define PS2_PAUSE_CTRL    0x1Du
-#define PS2_PAUSE_KEY     0x45u
-#define PS2_PAUSE_TAIL_1  0x9Du
-#define PS2_PAUSE_TAIL_2  0xC5u
-
-/* ── 修饰键与 Caps 的 Set 1 身份 ─────────────────────────────── */
-
-#define PS2_KEY_LSHIFT GUI_PS2_KEY_LSHIFT
-#define PS2_KEY_RSHIFT GUI_PS2_KEY_RSHIFT
-#define PS2_KEY_LCTRL  GUI_PS2_KEY_LCTRL
-#define PS2_KEY_RCTRL  GUI_PS2_KEY_RCTRL
-#define PS2_KEY_LALT   GUI_PS2_KEY_LALT
-#define PS2_KEY_RALT   GUI_PS2_KEY_RALT
-#define PS2_KEY_CAPS   GUI_PS2_KEY_CAPS
-#define PS2_KEY_LSUPER GUI_PS2_KEY_LSUPER
-#define PS2_KEY_RSUPER GUI_PS2_KEY_RSUPER
-
-/* ── 解析阶段 ───────────────────────────────────────────────── */
-
-/* 解码器的全部持久状态就是一个阶段号：每个阶段恰好知道下一个
- * 期望的字节。 */
-enum {
-    PS2_PH_IDLE = 0,     /* 序列边界 */
-    PS2_PH_E0,           /* 已消费 E0，等待键码 */
-    PS2_PH_PS_MAKE,      /* 已消费 E0 2A，等待 E0 */
-    PS2_PH_PS_MAKE_E0,   /* 已消费 E0 2A E0，等待 37 */
-    PS2_PH_PS_BREAK,     /* 已消费 E0 B7，等待 E0 */
-    PS2_PH_PS_BREAK_E0,  /* 已消费 E0 B7 E0，等待 AA */
-    PS2_PH_PAUSE_1D,     /* 已消费 E1，等待 1D */
-    PS2_PH_PAUSE_45,     /* 已消费 E1 1D，等待 45 */
-    PS2_PH_PAUSE_E1,     /* 已消费 E1 1D 45，等待 E1 */
-    PS2_PH_PAUSE_9D,     /* 已消费 E1 1D 45 E1，等待 9D */
-    PS2_PH_PAUSE_C5      /* 已消费 E1 1D 45 E1 9D，等待 C5 */
-};
-
-/* ── 位图与小工具 ───────────────────────────────────────────── */
-
-static int ps2_is_pressed(const gui_ps2_state_t *st, unsigned slot)
-{
-    return (st->pressed[slot >> 3] >> (slot & 7u)) & 1u;
-}
-
-static void ps2_set_pressed(gui_ps2_state_t *st, unsigned slot)
-{
-    st->pressed[slot >> 3] |= (uint8_t)(1u << (slot & 7u));
-}
-
-static void ps2_clear_pressed(gui_ps2_state_t *st, unsigned slot)
-{
-    st->pressed[slot >> 3] &= (uint8_t)~(1u << (slot & 7u));
-}
-
-/* 物理键身份对应的修饰键位（非修饰键返回 0）。 */
-static uint16_t ps2_modifier_bit(uint16_t physical)
-{
-    switch (physical) {
-    case PS2_KEY_LSHIFT: return GUI_MOD_LSHIFT;
-    case PS2_KEY_RSHIFT: return GUI_MOD_RSHIFT;
-    case PS2_KEY_LCTRL:  return GUI_MOD_LCTRL;
-    case PS2_KEY_RCTRL:  return GUI_MOD_RCTRL;
-    case PS2_KEY_LALT:   return GUI_MOD_LALT;
-    case PS2_KEY_RALT:   return GUI_MOD_RALT;
-    case PS2_KEY_LSUPER: return GUI_MOD_LSUPER;
-    case PS2_KEY_RSUPER: return GUI_MOD_RSUPER;
-    default:             return 0;
-    }
-}
-
-/* 当前是否有 Ctrl/Alt 被按住：组合键不产生字符。 */
-static int ps2_ctrl_alt_active(uint16_t modifiers)
-{
-    return (modifiers & (GUI_MOD_LCTRL  | GUI_MOD_RCTRL |
-                         GUI_MOD_LALT   | GUI_MOD_RALT |
-                         GUI_MOD_LSUPER | GUI_MOD_RSUPER)) != 0;
-}
-
-/* 按当前修饰键快照翻译一个主键区扫描码。 */
-static uint32_t ps2_translate(uint8_t code, int extended, uint16_t modifiers)
-{
-    /* E0 键（导航区、keypad、Enter 等）只报告物理身份，不产生字符。 */
-    if (extended)
-        return 0;
-
-    return gui_ps2_scancode_to_ascii(
-        code,
-        (modifiers & (GUI_MOD_LSHIFT | GUI_MOD_RSHIFT)) != 0,
-        (modifiers & GUI_MOD_CAPS) != 0);
-}
-
-/* ── 序列恢复 ───────────────────────────────────────────────── */
-
-/* 序列完成：回到序列边界，下一个字节开始一个新序列。 */
-static void ps2_sequence_done(gui_ps2_state_t *st)
-{
-    st->phase  = PS2_PH_IDLE;
-    st->prefix = 0;
-}
-
-/* 损坏的序列：整个片段被吞掉并恢复到序列边界。绝不把已消费的字节
- * 重新解释成独立修饰键，因此永远不会产生假的 Shift/Ctrl。 */
-static int ps2_corrupt(gui_ps2_state_t *st)
-{
-    ps2_sequence_done(st);
-    return 0;
-}
-
-/* 特殊序列（PrintScreen / Pause）：整段吞掉，不产生按键事件，也不
- * 触碰修饰键状态。 */
-static int ps2_swallow(gui_ps2_state_t *st)
-{
-    ps2_sequence_done(st);
-    return 0;
-}
-
-/* ── 边沿产生 ───────────────────────────────────────────────── */
-
-/* 处理一个完整键序列（普通或 E0 前缀）的按下/释放边沿。 */
-static int ps2_emit(gui_ps2_state_t *st, uint8_t code, int is_break, int extended,
-                    gui_key_event_t *out)
-{
-    uint16_t physical = extended ? (uint16_t)(GUI_PS2_KEY_E0 | code)
-                                  : (uint16_t)code;
-    unsigned slot = gui_ps2_key_slot(physical);
-    uint16_t modbit = ps2_modifier_bit(physical);
-    uint32_t codepoint;
-
-    if (is_break) {
-        int was_pressed = ps2_is_pressed(st, slot);
-
-        /* 物理修饰状态必须收敛：初始快照可能带入了修饰键。 */
-        if (modbit)
-            st->modifiers &= (uint16_t)~modbit;
-
-        /* 没有对应的按下边沿：不是可归属的真实边沿，不产生 UP 事件。 */
-        if (!was_pressed)
-            return 0;
-
-        ps2_clear_pressed(st, slot);
-        st->cached[slot] = 0;
-
-        out->physical_key = physical;
-        out->modifiers    = st->modifiers;
-        out->codepoint    = 0;          /* UP 恒无字符 */
-        out->action       = GUI_KEY_UP;
-        return 1;
-    }
-
-    /* typematic 重复 make：保持按住状态，但不是新的按下边沿。 */
-    if (ps2_is_pressed(st, slot))
-        return 0;
-    ps2_set_pressed(st, slot);
-
-    /* 先更新状态，再报告事件：事件的 modifiers 是处理时刻的快照。 */
-    if (physical == PS2_KEY_CAPS)
-        st->modifiers ^= GUI_MOD_CAPS;  /* 只在真实的 up -> down 边沿翻转 */
-    else if (modbit)
-        st->modifiers |= modbit;
-
-    codepoint = 0;
-    if (!modbit && physical != PS2_KEY_CAPS && !ps2_ctrl_alt_active(st->modifiers))
-        codepoint = ps2_translate(code, extended, st->modifiers);
-
-    st->cached[slot] = (uint8_t)codepoint;
-
-    out->physical_key = physical;
-    out->modifiers    = st->modifiers;
-    out->codepoint    = codepoint;
-    out->action       = GUI_KEY_DOWN;
-    return 1;
-}
-
-/* ── 公共接口 ───────────────────────────────────────────────── */
+_Static_assert(sizeof(gui_key_event_t) == sizeof(input_key_event_t),
+               "key_event struct size mismatch");
+_Static_assert(offsetof(gui_key_event_t, physical_key) ==
+               offsetof(input_key_event_t, physical_key),
+               "key_event.physical_key offset mismatch");
+_Static_assert(offsetof(gui_key_event_t, modifiers) ==
+               offsetof(input_key_event_t, modifiers),
+               "key_event.modifiers offset mismatch");
+_Static_assert(offsetof(gui_key_event_t, codepoint) ==
+               offsetof(input_key_event_t, codepoint),
+               "key_event.codepoint offset mismatch");
+_Static_assert(offsetof(gui_key_event_t, action) ==
+               offsetof(input_key_event_t, action),
+               "key_event.action offset mismatch");
 
 void gui_ps2_init(gui_ps2_state_t *st, uint16_t initial_modifiers)
 {
-    if (!st)
-        return;
-
-    st->prefix    = 0;
-    st->phase     = PS2_PH_IDLE;
-    st->prefix_ms = 0;
-    st->modifiers = initial_modifiers;
-    memset(st->pressed, 0, sizeof(st->pressed));
-    memset(st->cached, 0, sizeof(st->cached));
+    input_ps2_init(st, initial_modifiers);
 }
 
 void gui_ps2_expire(gui_ps2_state_t *st, uint64_t now_ms)
 {
-    if (!st || st->prefix == 0)
-        return;
-
-    if (now_ms - st->prefix_ms >= GUI_PS2_PREFIX_TIMEOUT_MS) {
-        st->phase  = PS2_PH_IDLE;
-        st->prefix = 0;
-    }
+    input_ps2_expire(st, now_ms);
 }
 
 int gui_ps2_feed(gui_ps2_state_t *st, uint8_t byte, uint64_t now_ms,
@@ -248,96 +62,13 @@ int gui_ps2_feed(gui_ps2_state_t *st, uint8_t byte, uint64_t now_ms,
         return -1;
     }
 
-    /* 超时的待定前缀必须先丢弃：新字节不得复活一个幽灵前缀。 */
-    gui_ps2_expire(st, now_ms);
-
-    switch (st->phase) {
-    case PS2_PH_IDLE:
-        if (byte == PS2_E0) {
-            st->prefix    = PS2_E0;
-            st->phase     = PS2_PH_E0;
-            st->prefix_ms = now_ms;
-            return 0;
-        }
-        if (byte == PS2_E1) {
-            st->prefix    = PS2_E1;
-            st->phase     = PS2_PH_PAUSE_1D;
-            st->prefix_ms = now_ms;
-            return 0;
-        }
-        /* 普通 make/break 自身即是一个完整序列。 */
-        return ps2_emit(st, (uint8_t)(byte & 0x7Fu), (byte & 0x80u) != 0, 0, out);
-
-    case PS2_PH_E0:
-        /* E0 2A 与 E0 B7 打开 PrintScreen 的两个序列。它们**不是**
-         * 左/右 Shift 的按下，绝不能更新修饰键状态。 */
-        if (byte == 0x2Au) {
-            st->phase = PS2_PH_PS_MAKE;
-            return 0;
-        }
-        if (byte == 0xB7u) {
-            st->phase = PS2_PH_PS_BREAK;
-            return 0;
-        }
-        /* 前缀之后不能再出现前缀：E0 E0 / E0 E1 不是合法序列。 */
-        if (byte == PS2_E0 || byte == PS2_E1)
-            return ps2_corrupt(st);
-        /* 普通的 E0 前缀键在扫描码之后即完成。 */
-        ps2_sequence_done(st);
-        return ps2_emit(st, (uint8_t)(byte & 0x7Fu), (byte & 0x80u) != 0, 1, out);
-
-    case PS2_PH_PS_MAKE:
-        if (byte != PS2_E0)
-            return ps2_corrupt(st);
-        st->phase = PS2_PH_PS_MAKE_E0;
-        return 0;
-
-    case PS2_PH_PS_MAKE_E0:
-        if (byte != PS2_PS_MAKE_TAIL)
-            return ps2_corrupt(st);
-        return ps2_swallow(st);
-
-    case PS2_PH_PS_BREAK:
-        if (byte != PS2_E0)
-            return ps2_corrupt(st);
-        st->phase = PS2_PH_PS_BREAK_E0;
-        return 0;
-
-    case PS2_PH_PS_BREAK_E0:
-        if (byte != PS2_PS_BREAK_TAIL)
-            return ps2_corrupt(st);
-        return ps2_swallow(st);
-
-    case PS2_PH_PAUSE_1D:
-        if (byte != PS2_PAUSE_CTRL)
-            return ps2_corrupt(st);
-        st->phase = PS2_PH_PAUSE_45;
-        return 0;
-
-    case PS2_PH_PAUSE_45:
-        if (byte != PS2_PAUSE_KEY)
-            return ps2_corrupt(st);
-        st->phase = PS2_PH_PAUSE_E1;
-        return 0;
-
-    case PS2_PH_PAUSE_E1:
-        if (byte != PS2_E1)
-            return ps2_corrupt(st);
-        st->phase = PS2_PH_PAUSE_9D;
-        return 0;
-
-    case PS2_PH_PAUSE_9D:
-        if (byte != PS2_PAUSE_TAIL_1)
-            return ps2_corrupt(st);
-        st->phase = PS2_PH_PAUSE_C5;
-        return 0;
-
-    case PS2_PH_PAUSE_C5:
-        if (byte != PS2_PAUSE_TAIL_2)
-            return ps2_corrupt(st);
-        return ps2_swallow(st);
-
-    default:
-        return ps2_corrupt(st);
+    input_key_event_t ev;
+    int rc = input_ps2_feed(st, byte, now_ms, &ev);
+    if (rc == 1) {
+        out->physical_key = ev.physical_key;
+        out->modifiers    = ev.modifiers;
+        out->codepoint    = ev.codepoint;
+        out->action       = (gui_key_action_t)ev.action;
     }
+    return rc;
 }

@@ -19,7 +19,7 @@ include $(OS01_PROFILE_FILE)
 BUILD_DIR    := $(LIBINPUT_BUILD_DIR)
 LIBINPUT_DIR := $(abspath $(dir $(LOCAL_MAKEFILE)))
 
-LIBINPUT_ARCH_CFLAGS := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIE -mgeneral-regs-only,-fPIE -mcmodel=small -mno-red-zone -mno-sse -mno-sse2 -mno-mmx)
+LIBINPUT_ARCH_CFLAGS := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),-fPIC -mgeneral-regs-only,-fPIC -mcmodel=small -mno-red-zone -mno-sse -mno-sse2 -mno-mmx)
 CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
           -ffreestanding -fno-builtin -Wall -Wextra -O2 \
           $(LIBINPUT_ARCH_CFLAGS) \
