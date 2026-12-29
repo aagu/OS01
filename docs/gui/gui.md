@@ -815,3 +815,27 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **驱动与 UAPI**：`kernel/driver/virtio_gpu_pci.c` 与 `fb_backend_ops`/`fb_state` 扩展批量脏矩形 `flush_rects`、双缓冲翻页 `present_page`（`can_pageflip`）、`cursorq` 硬件光标（`cursor_set_image`/`cursor_move`）与动态分辨率事件 `poll_display_event`；`/dev/fb` 与 `/dev/gfx0` 新增 `FB_CAP_*`/`GFX_CAP_*` 能力查询、批量提交、翻页、光标与事件轮询 ioctl；无 GOP 启动时自举 `fb_state`，aarch64 支持 `AARCH64_QEMU_DISPLAY=virtio-gpu-pci`。
 - **用户态接入**：`libgfx` 暴露对应能力接口；`user/wm` 在 `FB_CAP_HW_CURSOR` 下鼠标移动零底图重绘、零 `GFX_PRESENT_RECTS`，`bochs-display` / RPi 5 VideoCore mailbox / x86 UEFI GOP / 无头 `wm-viewer` 自动降级软件光标；`GTK` 显示包装器默认 `show-cursor=on` 避免宿主窗口隐藏指针。
 - **验证**：宿主 `test_virtio_gpu_pci`、`test_fb_state` 等回归、双架构构建与 PIE 审计；既有 GUI-6B/6D 等黄金 PPM 哈希零回归（[spec](../superpowers/specs/2026-12-28-disp-1a-virtio-gpu-accel-design.md)）。
+
+## DISP-1B：`libgfx` 双架构 SIMD 2D 光栅化快路径（2026-12-29）
+
+- **架构边界与编译约束（`libgfx/gfx_simd.{h,c}`）**：
+  - `gfx_simd.h` 为 `libgfx` 严格内部私有头，**不安装至 sysroot**，公有 ABI（`<gfx.h>` / `<gfx_font.h>` / `<gfx_m3.h>`）零变更。
+  - 纯整数、零浮点实现：`x86_64` 严格限定基线 SSE2（`<emmintrin.h>`，零 SSSE3/SSE4/AVX/FP 指令）；`aarch64` 严格限定基线 ARMv8-A NEON（`<arm_neon.h>`，零 FP 指令）；未定义对应向量扩展时自动回退至同源标量参考实现。
+  - 保留全部 `gfx_simd_*_scalar` 符号随库编译，供宿主等价性测试与微基准同进程直拍对照。
+- **精确 `/ 255` 恒等式与五大热路径**：
+  - 对全部 `(sr, dr, a) ∈ [0..255]³`，利用恒等式 `x = sr * a + dr * (255 - a) + 128; (x + (x >> 8)) >> 8` 实现与标量 `(sr * a + dr * (255 - a) + 127) / 255` 100% 逐位等价；严格保持 `a == 0` 目标像素（含高字节）原样不写，以及 `blit_argb` / `draw_glyph_alpha`（高字节 `0x00`）与 M3 原语（高字节 `0xFF`）的既有 alpha 字节约定。
+  - 接入五大 2D 光栅化热路径：
+    1. `fill_rect` / `gfx_hline_raw`（`libgfx/line.c`）→ `gfx_simd_fill_u32`；
+    2. `blit_opaque`（`libgfx/sprite.c` 无 color-key 路径，支持任意字节对齐 `src`）→ `gfx_simd_blit_opaque`；
+    3. `blit_argb_alpha`（`libgfx/sprite.c` Porter-Duff `src-over` 非预乘 ARGB8888）→ `gfx_simd_blit_argb_over`；
+    4. `draw_glyph_alpha`（`libgfx/gfx_font.c` 8-bpp 抗锯齿字形混合）→ `gfx_simd_draw_glyph_alpha`；
+    5. 圆角/直角矩形内部填充（`libgfx/gfx_m3_primitives.c` 与 `libgfx/gfx_m3_bridge.c`，含不透明与半透明内芯）→ `gfx_simd_fill_u32` / `gfx_simd_blend_const_u32`。
+  - 同步 `hosttests/mk/{display,gui,wm,terminal}.mk`、`tools/tests/test_{gui_gallery,wm_m3,shell_m3,gui6f,gui6g}_golden.sh` 与 `tools/wm-viewer/Makefile` 编译接线。
+- **验证与宿主微基准（`x86_64` SSE2，Clang `-O2`，`1280×800 × 60` 帧）**：
+  - `test_gfx_simd`：9 用例 `133,441` 断言全绿（含全 `[0..255]³` 边界、非对齐偏移 `0..15`、宽度 `0..67`、标量 vs SIMD 逐像素比对）；微基准实测 `blit_argb` `3.56x`（`272.6 → 969.5 MPix/s`）、`draw_glyph_alpha` `3.15x`（`300.2 → 946.5 MPix/s`）、`blend_const` `2.50x`（`855.8 → 2135.8 MPix/s`）、`fill_u32` `1.03x`（内存带宽受限 ~23 GB/s）。
+  - 5 套 23 场景无头黄金 PPM SHA-256 100% 一致；双架构 `lib` / `test-archive-audit` / `test-gui-build-audit` / `audit_user_pie.py` / `llvm-objdump` 指令审计与双架构 QEMU `wm` & `terminal-wm`（`SMP=1/2`）E2E 全量通过。
+  ```bash
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gfx_simd test_gfx_libgfx_suite test_gfx_m3_primitives test_gfx_font_ttf test_gfx_atlas_and_cjk" test-host-case
+  make PROFILE=x86_64-clang lib test-archive-audit test-gui-build-audit
+  make PROFILE=aarch64-clang lib test-archive-audit
+  ```
