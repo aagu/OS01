@@ -320,6 +320,8 @@ static int fb_ioctl(struct vfs_node *node, int cmd, void *arg)
             return -EINVAL;
 
         size_t rects_bytes = (size_t)kreq.count * sizeof(struct fb_rect);
+        if (uaccess_prefault(kreq.rects, rects_bytes, false) != 0)
+            return -EFAULT;
         if (!syscall_check_user_range(kreq.rects, rects_bytes, false))
             return -EFAULT;
         struct fb_rect *krects = (struct fb_rect *)kmalloc(rects_bytes);
@@ -364,6 +366,8 @@ static int fb_ioctl(struct vfs_node *node, int cmd, void *arg)
         struct fb_rect *krects = NULL;
         if (kreq.rect_count > 0u) {
             size_t rects_bytes = (size_t)kreq.rect_count * sizeof(struct fb_rect);
+            if (uaccess_prefault(kreq.rects, rects_bytes, false) != 0)
+                return -EFAULT;
             if (!syscall_check_user_range(kreq.rects, rects_bytes, false))
                 return -EFAULT;
             krects = (struct fb_rect *)kmalloc(rects_bytes);
@@ -415,6 +419,8 @@ static int fb_ioctl(struct vfs_node *node, int cmd, void *arg)
             return -EFAULT;
 
         size_t px_bytes = (size_t)kreq.width * (size_t)kreq.height * 4u;
+        if (uaccess_prefault(kreq.pixels, px_bytes, false) != 0)
+            return -EFAULT;
         if (!syscall_check_user_range(kreq.pixels, px_bytes, false))
             return -EFAULT;
         uint32_t *kpixels = (uint32_t *)kmalloc(px_bytes);

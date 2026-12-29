@@ -341,6 +341,7 @@ void wm_render_sync_hw_cursor(gfx_handle_t *gfx, wm_server_t *srv,
     uint32_t norm_scale = wm_scale_normalize(scene->scale_pct);
     if (norm_scale != rs->hw_cursor_scale_pct) {
         if (!upload_hw_cursor_icon(gfx, norm_scale)) {
+            (void)gfx_cursor_set_image(gfx, 0u, 0u, 0u, 0u, NULL);
             rs->hw_cursor_active = false;
             rs->has_prev_cursor = false;
             wm_scene_damage_screen(scene, cursor_rect_at(scene->ptr_x, scene->ptr_y, norm_scale));
@@ -350,6 +351,7 @@ void wm_render_sync_hw_cursor(gfx_handle_t *gfx, wm_server_t *srv,
     }
     if (scene->ptr_x != rs->hw_cursor_x || scene->ptr_y != rs->hw_cursor_y) {
         if (gfx_cursor_move(gfx, scene->ptr_x, scene->ptr_y, true) != 0) {
+            (void)gfx_cursor_set_image(gfx, 0u, 0u, 0u, 0u, NULL);
             rs->hw_cursor_active = false;
             rs->has_prev_cursor = false;
             wm_scene_damage_screen(scene, cursor_rect_at(scene->ptr_x, scene->ptr_y, norm_scale));

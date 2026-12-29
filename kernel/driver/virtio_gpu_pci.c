@@ -1149,7 +1149,6 @@ static int vgpu_cursor_move(void *ctx, int32_t x, int32_t y, bool visible)
     inst->cursor_y = y;
 
     if (visible != inst->cursor_visible) {
-        inst->cursor_visible = visible;
         memset(&cur_req, 0, sizeof(cur_req));
         cur_req.hdr.type       = VIRTIO_GPU_CMD_UPDATE_CURSOR;
         cur_req.pos.scanout_id = 0;
@@ -1159,6 +1158,8 @@ static int vgpu_cursor_move(void *ctx, int32_t x, int32_t y, bool visible)
         cur_req.hot_x          = visible ? inst->cursor_hot_x : 0;
         cur_req.hot_y          = visible ? inst->cursor_hot_y : 0;
         rc = vgpu_submit_cursor_locked(inst, &cur_req);
+        if (rc == 0)
+            inst->cursor_visible = visible;
     } else if (visible) {
         memset(&cur_req, 0, sizeof(cur_req));
         cur_req.hdr.type       = VIRTIO_GPU_CMD_MOVE_CURSOR;
