@@ -343,13 +343,15 @@ class MapSharedRuntimeTests(unittest.TestCase):
         # -serial stdio and -no-reboot are all load-bearing, and the
         # display value uses the gtk zoom-to-fit wrapper (shared with the
         # x86 QEMU_COMMON_ARGS form; $(comma) is defined in run.mk).
+        # show-cursor=on keeps the pointer visible in the GTK window even
+        # in absolute-pointer / grab states (GDK_BLANK_CURSOR otherwise).
         self.assertIn(
             "-snapshot -serial stdio -display "
-            "$(if $(filter gtk,$(DISPLAY)),gtk$(comma)zoom-to-fit=off,$(DISPLAY)) "
+            "$(if $(filter gtk,$(DISPLAY)),gtk$(comma)zoom-to-fit=off$(comma)show-cursor=on,$(DISPLAY)) "
             "-no-reboot",
             run_mk,
             "run-aarch64-uefi must keep -snapshot/-serial stdio/-no-reboot "
-            "and the gtk zoom-to-fit display wrapper",
+            "and the gtk zoom-to-fit+show-cursor display wrapper",
         )
 
     def test_other_cases_drive_stays_readonly(self):

@@ -282,6 +282,8 @@ QEMU virt 使用 `qemu-system-aarch64` 和 `build/aarch64-clang/firmware/QEMU_EF
 
 两种 QEMU 入口默认打开 GTK 窗口，串口输出到标准输出。无图形环境可加 `DISPLAY=none`，或运行相应的[引导测试](../testing/suites.md)。
 
+`DISPLAY` 恰为 `gtk`（默认值）时自动补 `zoom-to-fit=off,show-cursor=on`——`show-cursor=on` 使 GTK 在 grab 或绝对指针模式下仍显示窗口指针（否则置 `GDK_BLANK_CURSOR` 隐藏，显示的是宿主默认箭头，非 guest 自绘光标位图）；其余值原样透传给 `-display`，需自行携带这些子选项。要确认 guest 上传的光标位图本体，用支持 RichCursor 的 VNC 客户端连接 `DISPLAY="vnc=127.0.0.1:0"`。
+
 ## 测试入口
 
 首次检出先运行 `make lib`，再执行宿主测试。系统调用测试与内核自测分别运行，避免自测线程干扰进程生命周期用例。x86_64 使用 `test-host` 和 `test-static`，AArch64 的产物审计使用 `make PROFILE=aarch64-clang test-aarch64-audit`。
