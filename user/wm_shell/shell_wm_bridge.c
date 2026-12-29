@@ -563,8 +563,15 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
             break;
         case SHELL_INTENT_WM_SET_CONFIG:
             if (br->state.privileged) {
-                (void)wm_shell_set_config(br->client, &it->wm_cfg);
+                bool has_theme = ((it->wm_cfg.field_mask &
+                                   (WM_SHELL_CFG_THEME_SEED | WM_SHELL_CFG_DARK_MODE |
+                                    WM_SHELL_CFG_FOCUS_RING)) != 0u);
                 if (it->wm_cfg.field_mask & WM_SHELL_CFG_SCALE) {
+                    wm_req_shell_set_config_t scale_cfg = {
+                        .field_mask = WM_SHELL_CFG_SCALE,
+                        .scale_pct  = it->wm_cfg.scale_pct,
+                    };
+                    (void)wm_shell_set_config(br->client, &scale_cfg);
                     br->last_desktop_cfg.scale_pct = it->wm_cfg.scale_pct;
                 }
                 if (it->wm_cfg.field_mask & WM_SHELL_CFG_THEME_SEED) {
@@ -576,8 +583,7 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
                 if (it->wm_cfg.field_mask & WM_SHELL_CFG_FOCUS_RING) {
                     br->last_desktop_cfg.focus_ring_dp = (uint8_t)it->wm_cfg.focus_ring_dp;
                 }
-                if ((it->wm_cfg.field_mask &
-                     (WM_SHELL_CFG_THEME_SEED | WM_SHELL_CFG_DARK_MODE | WM_SHELL_CFG_FOCUS_RING)) != 0u) {
+                if (has_theme) {
                     push_wm_theme(br);
                 }
                 if (desktop_config_save(NULL, &br->last_desktop_cfg) == 0) {
@@ -763,17 +769,13 @@ bool shell_wm_bridge_poll_config(shell_wm_bridge_t *br, uint64_t now_ms)
                                       next.dark_mode);
 
     if (br->state.privileged) {
-        wm_req_shell_set_config_t wm_cfg;
-        memset(&wm_cfg, 0, sizeof(wm_cfg));
-        wm_cfg.field_mask = WM_SHELL_CFG_THEME_SEED | WM_SHELL_CFG_DARK_MODE | WM_SHELL_CFG_FOCUS_RING;
         if (scale_changed) {
-            wm_cfg.field_mask |= WM_SHELL_CFG_SCALE;
+            wm_req_shell_set_config_t wm_cfg;
+            memset(&wm_cfg, 0, sizeof(wm_cfg));
+            wm_cfg.field_mask = WM_SHELL_CFG_SCALE;
+            wm_cfg.scale_pct = next.scale_pct;
+            (void)wm_shell_set_config(br->client, &wm_cfg);
         }
-        wm_cfg.scale_pct = next.scale_pct;
-        wm_cfg.theme_seed = next.theme_seed;
-        wm_cfg.dark_mode = next.dark_mode ? 1u : 0u;
-        wm_cfg.focus_ring_dp = (uint32_t)next.focus_ring_dp;
-        (void)wm_shell_set_config(br->client, &wm_cfg);
         br->last_desktop_cfg.focus_ring_dp = next.focus_ring_dp;
         push_wm_theme(br);
     }
