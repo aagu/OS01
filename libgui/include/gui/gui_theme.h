@@ -2,7 +2,8 @@
 #define _GUI_THEME_H
 
 /*
- * gui_theme.h — Material 设计令牌表（GUI-3）
+ * gui_theme.h — [DEPRECATED / LEGACY] Material 设计令牌表（GUI-3）
+ * NOTE (GUI-7A): 已冻结退役路径，唯一真源请改用 <ui/theme.h> (libui_theme.a)。
  *
  * 本头是 OS01 用户态 GUI 的**唯一**视觉真源：颜色角色、字号层级、间距、
  * 圆角与 elevation 全部由这里定义，界面代码不得出现裸颜色字面量与裸字号。

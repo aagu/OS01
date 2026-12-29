@@ -730,3 +730,12 @@ $(GUI_SETTINGS_DIR)/%.o: $(TESTS_DIR)/user/settings/%.c
 LINK_CFLAGS_gui6g-settings = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/settings -I$(TESTS_DIR)/user/common
 LINK_GROUP_gui6g-settings = $(GUI_SETTINGS_DIR)/settings_cli.o $(GUI_SETTINGS_DIR)/settings_model.o $(GUI_SETTINGS_DIR)/settings_layout.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6g-settings = -lm
+
+# ── GUI-7A libui_theme host object & unit suite ───────────────────
+$(GUI_HOST_DIR)/ui_theme.o: $(TESTS_DIR)/libui/src/ui_theme.c $(TESTS_DIR)/libui/include/ui/theme.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libui/include -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_ui-theme = $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libgfx
+LINK_GROUP_ui-theme = $(GUI_HOST_DIR)/ui_theme.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_LDFLAGS_ui-theme =
