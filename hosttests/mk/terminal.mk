@@ -69,7 +69,7 @@ $(TEST_BLD)/terminal_wm_theme.o: $(TESTS_DIR)/user/terminal/terminal_wm_theme.c 
 
 # test_terminal_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_terminal-suite = $(GFX_CLIENT_HOST_CFLAGS) -I$(TEST_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libinput/include -DREPO_ROOT=\"$(TESTS_DIR)\"
-LINK_GROUP_terminal-suite = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.o $(TEST_BLD)/terminal_fonts.o $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_key.o $(TEST_BLD)/terminal_wm_render.o $(GUI_HOST_DIR)/ui_theme.o $(TEST_BLD)/gui/gfx_font.o $(TEST_BLD)/gui/gfx_ttf_ft.o $(TEST_BLD)/gui/gfx_m3_primitives.o $(TEST_BLD)/gui/gfx_tokens.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o $(HOST_FREETYPE_LIB)
+LINK_GROUP_terminal-suite = $(TEST_BLD)/terminal_display.o $(TEST_BLD)/user_log.o $(TEST_BLD)/terminal_fonts.o $(TEST_BLD)/terminal_render.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_key.o $(TEST_BLD)/terminal_wm_render.o $(GUI_HOST_DIR)/ui_theme.o $(TEST_BLD)/gui/gfx_font.o $(TEST_BLD)/gui/gfx_ttf_ft.o $(TEST_BLD)/gui/gfx_m3_primitives.o $(TEST_BLD)/gui/gfx_simd.o $(TEST_BLD)/gui/gfx_tokens.o $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o $(HOST_FREETYPE_LIB)
 LINK_LDFLAGS_terminal-suite = -Wl,--wrap=malloc -lm
 
 test-terminal-suite: $(TEST_BLD)/test_terminal_suite.elf
@@ -79,7 +79,7 @@ test-terminal-suite: $(TEST_BLD)/test_terminal_suite.elf
 # monitor production sources (@os01-test metadata in test_gui6e_terminal_monitor.c;
 # monitor_wm_theme.o is built in monitor.mk).
 LINK_CFLAGS_gui6e-terminal-monitor = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/user/monitor -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/libwm/include
-LINK_GROUP_gui6e-terminal-monitor = $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_fonts.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/terminal_wm_theme.o $(TEST_BLD)/monitor_wm_theme.o $(GUI_HOST_DIR)/ui_theme.o $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_ft.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o $(HOST_FREETYPE_LIB)
+LINK_GROUP_gui6e-terminal-monitor = $(TEST_BLD)/terminal_core.o $(TEST_BLD)/terminal_damage.o $(TEST_BLD)/terminal_fonts.o $(TEST_BLD)/terminal_wm_render.o $(TEST_BLD)/terminal_wm_theme.o $(TEST_BLD)/monitor_wm_theme.o $(GUI_HOST_DIR)/ui_theme.o $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_ft.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_simd.o $(GUI_HOST_DIR)/gfx_tokens.o $(HOST_FREETYPE_LIB)
 LINK_LDFLAGS_gui6e-terminal-monitor = -lm
 
 .PHONY: test-gui6e-terminal-monitor

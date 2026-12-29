@@ -149,7 +149,7 @@ $(TEST_BLD)/libgfx_gfx_production.o: $(TESTS_DIR)/libgfx/gfx.c \
 
 # test_gfx_libgfx_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_gfx-libgfx-suite = $(GFX_CLIENT_TEST_CFLAGS)
-LINK_GROUP_gfx-libgfx-suite = $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_GROUP_gfx-libgfx-suite = $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o $(TEST_BLD)/libgfx_simd_production.o
 LINK_LDFLAGS_gfx-libgfx-suite = -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=malloc,--wrap=calloc,--wrap=free,--wrap=mmap,--wrap=munmap
 
 
@@ -177,6 +177,7 @@ test-gfx-libgfx-suite: $(TEST_BLD)/test_gfx_libgfx_suite.elf
 $(TEST_BLD)/libgfx_line_production.o: $(TESTS_DIR)/libgfx/line.c \
 		$(TESTS_DIR)/libgfx/gfx.h \
 		$(TESTS_DIR)/libgfx/internal.h \
+		$(TESTS_DIR)/libgfx/gfx_simd.h \
 		$(TESTS_DIR)/kernel/include/uapi/gfx.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -c $< -o $@
@@ -184,7 +185,13 @@ $(TEST_BLD)/libgfx_line_production.o: $(TESTS_DIR)/libgfx/line.c \
 $(TEST_BLD)/libgfx_sprite_production.o: $(TESTS_DIR)/libgfx/sprite.c \
 		$(TESTS_DIR)/libgfx/gfx.h \
 		$(TESTS_DIR)/libgfx/internal.h \
+		$(TESTS_DIR)/libgfx/gfx_simd.h \
 		$(TESTS_DIR)/kernel/include/uapi/gfx.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/libgfx_simd_production.o: $(TESTS_DIR)/libgfx/gfx_simd.c \
+		$(TESTS_DIR)/libgfx/gfx_simd.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -c $< -o $@
 

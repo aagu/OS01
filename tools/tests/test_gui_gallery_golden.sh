@@ -40,6 +40,7 @@ BIN="${TMP_DIR}/gui_gallery_host"
     "${ROOT}/libgui/src/gui_m3_inputs.c" \
     "${ROOT}/libgui/src/gui_m3_overlays.c" \
     "${ROOT}/libgfx/gfx_tokens.c" \
+    "${ROOT}/libgfx/gfx_simd.c" \
     "${ROOT}/libgfx/gfx_m3_primitives.c" \
     "${ROOT}/libgfx/gfx_m3_shadow.c" \
     "${ROOT}/libgfx/gfx_icon.c" \

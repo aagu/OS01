@@ -63,6 +63,7 @@ $(WM_HOST_DIR)/wm_render_fixture.o: $(TEST_CASES)/wm_render_fixture.c
 # Self-contained libgfx M3 host objects for WM SSD rendering (keeps wm.mk independent of gui.mk)
 WM_GFX_M3_OBJS := \
     $(WM_HOST_DIR)/gfx_tokens.o \
+    $(WM_HOST_DIR)/gfx_simd.o \
     $(WM_HOST_DIR)/gfx_m3_primitives.o \
     $(WM_HOST_DIR)/gfx_m3_shadow.o \
     $(WM_HOST_DIR)/gfx_m3_bridge.o \
@@ -77,7 +78,7 @@ $(WM_HOST_DIR)/gfx_ttf_ft.o: $(TESTS_DIR)/libgfx/gfx_ttf_ft.c $(TESTS_DIR)/libgf
 	@test -d "$(HOST_FREETYPE_INC)" || { echo "ERROR: missing FreeType host headers at $(HOST_FREETYPE_INC)" >&2; exit 1; }
 	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -I$(HOST_FREETYPE_INC) -MMD -MP -c $< -o $@
 
-$(WM_HOST_DIR)/gfx_%.o: $(TESTS_DIR)/libgfx/gfx_%.c
+$(WM_HOST_DIR)/gfx_%.o: $(TESTS_DIR)/libgfx/gfx_%.c $(TESTS_DIR)/libgfx/gfx_simd.h
 	@mkdir -p $(WM_HOST_DIR)
 	$(HOST_CC) $(GFX_CLIENT_PROD_CFLAGS) -DOS01_HOST_FONT_DIR=\"$(TESTS_DIR)/assets/fonts\" -MMD -MP -c $< -o $@
 

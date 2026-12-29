@@ -33,6 +33,7 @@ GUI_NATIVE_CORE_OBJS := \
     $(GUI_HOST_DIR)/gfx_ttf_ft.o \
     $(HOST_FREETYPE_LIB) \
     $(GUI_HOST_DIR)/gfx_m3_primitives.o \
+    $(GUI_HOST_DIR)/gfx_simd.o \
     $(GUI_HOST_DIR)/gfx_tokens.o \
     $(GUI_NATIVE_CORE_DIR)/icon_builtin.o \
     $(GUI_NATIVE_CORE_DIR)/render_prim.o \
@@ -233,6 +234,7 @@ LINK_LDFLAGS_gui-integration-suite = $(GUI_INTEGRATION_WRAPS) -lpthread -lm -lrt
 GUI_WM_SHELL_DIR := $(GUI_HOST_DIR)/wm_shell
 GUI_GFX_M3_OBJS := \
     $(GUI_HOST_DIR)/gfx_tokens.o \
+    $(GUI_HOST_DIR)/gfx_simd.o \
     $(GUI_HOST_DIR)/gfx_m3_primitives.o \
     $(GUI_HOST_DIR)/gfx_m3_shadow.o \
     $(GUI_HOST_DIR)/gfx_icon.o \
@@ -596,7 +598,11 @@ test-gui-theme-tokens: $(TEST_BLD)/test_gui_theme_tokens.elf
 	    --timeout $(HOST_TEST_TIMEOUT) \
 	    $<
 
-$(GUI_HOST_DIR)/gfx_m3_primitives.o: $(TESTS_DIR)/libgfx/gfx_m3_primitives.c $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx_tokens.h
+$(GUI_HOST_DIR)/gfx_simd.o: $(TESTS_DIR)/libgfx/gfx_simd.c $(TESTS_DIR)/libgfx/gfx_simd.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/gfx_m3_primitives.o: $(TESTS_DIR)/libgfx/gfx_m3_primitives.c $(TESTS_DIR)/libgfx/gfx_m3.h $(TESTS_DIR)/libgfx/gfx_tokens.h $(TESTS_DIR)/libgfx/gfx_simd.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 
@@ -608,7 +614,7 @@ $(GUI_HOST_DIR)/test_gfx_m3_primitives.o: $(TEST_CASES)/test_gfx_m3_primitives.c
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx -c $< -o $@
 
-$(TEST_BLD)/test_gfx_m3_primitives.elf: $(GUI_HOST_DIR)/test_gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_m3_shadow.o $(GUI_HOST_DIR)/gfx_tokens.o
+$(TEST_BLD)/test_gfx_m3_primitives.elf: $(GUI_HOST_DIR)/test_gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_m3_shadow.o $(GUI_HOST_DIR)/gfx_simd.o $(GUI_HOST_DIR)/gfx_tokens.o
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^
 
@@ -620,7 +626,7 @@ $(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/g
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 
-$(GUI_HOST_DIR)/gfx_font.o: $(TESTS_DIR)/libgfx/gfx_font.c $(TESTS_DIR)/libgfx/gfx_font.h $(TESTS_DIR)/libgfx/gfx_ttf_backend.h
+$(GUI_HOST_DIR)/gfx_font.o: $(TESTS_DIR)/libgfx/gfx_font.c $(TESTS_DIR)/libgfx/gfx_font.h $(TESTS_DIR)/libgfx/gfx_ttf_backend.h $(TESTS_DIR)/libgfx/gfx_simd.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_FONT_DIR=\"$(TESTS_DIR)/assets/fonts\" -I$(TESTS_DIR)/libgfx -c $< -o $@
 
@@ -637,13 +643,13 @@ $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o: $(TEST_CASES)/test_gfx_atlas_and_cjk.c
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx -c $< -o $@
 
-$(TEST_BLD)/test_gfx_atlas_and_cjk.elf: $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o $(GUI_HOST_DIR)/gfx_icon.o $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_ft.o $(GUI_HOST_DIR)/gfx_cjk_font.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o $(HOST_FREETYPE_LIB)
+$(TEST_BLD)/test_gfx_atlas_and_cjk.elf: $(GUI_HOST_DIR)/test_gfx_atlas_and_cjk.o $(GUI_HOST_DIR)/gfx_icon.o $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_ft.o $(GUI_HOST_DIR)/gfx_cjk_font.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_simd.o $(GUI_HOST_DIR)/gfx_tokens.o $(HOST_FREETYPE_LIB)
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^ -lm
 
 # test_gfx_font_ttf — generated via link: metadata (FONT-1/FONT-2)
 LINK_CFLAGS_gfx-font-ttf = $(HOST_CFLAGS) -I$(TEST_INC) -include $(TEST_MOCK)/test_platform.h -I$(TESTS_DIR)/libgfx
-LINK_GROUP_gfx-font-ttf = $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_ft.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_tokens.o $(HOST_FREETYPE_LIB)
+LINK_GROUP_gfx-font-ttf = $(GUI_HOST_DIR)/gfx_font.o $(GUI_HOST_DIR)/gfx_ttf_ft.o $(GUI_HOST_DIR)/gfx_m3_primitives.o $(GUI_HOST_DIR)/gfx_simd.o $(GUI_HOST_DIR)/gfx_tokens.o $(HOST_FREETYPE_LIB)
 LINK_LDFLAGS_gfx-font-ttf = -lm
 
 .PHONY: test-gfx-atlas-and-cjk
@@ -675,6 +681,7 @@ $(TEST_BLD)/test_gui_m3_widgets.elf: \
     $(HOST_FREETYPE_LIB) \
     $(GUI_HOST_DIR)/gfx_m3_primitives.o \
     $(GUI_HOST_DIR)/gfx_m3_shadow.o \
+    $(GUI_HOST_DIR)/gfx_simd.o \
     $(GUI_HOST_DIR)/gfx_tokens.o
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_LDFLAGS) -o $@ $^ -lm
