@@ -164,12 +164,14 @@ $(STAMPS_DIR)/libui-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
 # ── libgui staging ───────────────────────────────────────────────
 $(STAMPS_DIR)/gui-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
                                  $(STAMPS_DIR)/libc-install.stamp \
+                                 $(STAMPS_DIR)/libinput-install.stamp \
                                  $(STAMPS_DIR)/libgfx-install.stamp \
                                  $(STAMPS_DIR)/libwm-install.stamp FORCE
 	@mkdir -p $(dir $@) $(RECEIPTS_DIR)
 	@in_key=$$( { \
 	  find $(OS01_ROOT)/libgui -type f -exec sha256sum {} + 2>/dev/null | sort; \
 	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
+	  if [ -f "$(STAMPS_DIR)/libinput-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libinput-install.stamp.receipt"; fi; \
 	  if [ -f "$(STAMPS_DIR)/libgfx-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libgfx-install.stamp.receipt"; fi; \
 	  if [ -f "$(STAMPS_DIR)/libwm-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libwm-install.stamp.receipt"; fi; \
 	  printf 'toolchain: %s\n' "$$($(CLANG) --version 2>/dev/null | head -1)"; \

@@ -61,6 +61,7 @@ $(GUI_NATIVE_CORE_DIR)/%.o: $(TESTS_DIR)/libgui/src/%.c $(GUI_HOST_UAPI_HEADERS)
 
 GUI_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
     -I$(GUI_HOST_DIR)/include \
+    -I$(TESTS_DIR)/libinput/include \
     -I$(TESTS_DIR)/libgui/include \
     -I$(TESTS_DIR)/libgui/internal \
     -I$(TESTS_DIR)/libgfx \
@@ -93,6 +94,7 @@ GUI_INPUT_UNIT_OBJS := $(GUI_INPUT_UNIT_DIR)/input.o \
                        $(GUI_INPUT_UNIT_DIR)/input_dispatch.o \
                        $(GUI_INPUT_UNIT_DIR)/input_focus.o \
                        $(GUI_INPUT_UNIT_DIR)/input_ps2.o \
+                       $(GUI_HOST_DIR)/libinput_ps2.o \
                        $(GUI_INPUT_UNIT_DIR)/cursor_icon.o
 
 $(GUI_INPUT_UNIT_DIR)/%.o: $(TESTS_DIR)/libgui/src/%.c
@@ -471,7 +473,7 @@ test-gui-gfx-input: $(TEST_BLD)/test_gfx_input.elf
 # while host glibc provides a TLS errno, so `errno` is defined as
 # glibc's TLS accessor for this binary only.
 GUI_INPUT_HOST_CFLAGS := $(HOST_CFLAGS) \
-    -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgui/internal \
+    -I$(TESTS_DIR)/libinput/include -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgui/internal \
     -I$(TEST_INC) $(LIBC_INC) \
     -D'errno=(*__errno_location())' -include $(TEST_INC)/gfx_client_errno.h
 
