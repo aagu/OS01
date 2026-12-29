@@ -19,9 +19,10 @@
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 4 | `GUI-6E`–`GUI-6H`（M3–M4）；`GUI-6A`–`GUI-6D`（M1–M2）已闭环；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
 | **专题（DISP-1）** | [2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化) | 2 | `DISP-1A`（aarch64 `virtio-gpu-pci` 对齐 + 脏区提交/硬件光标/双缓冲）· `DISP-1B`（`libgfx` SSE2/NEON SIMD 2D 光栅化）；与 `GUI-7` 并行解耦 |
 | **专题（GUI-7）** | [现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架) | 4 | `GUI-7A`–`GUI-7D`（Theme Token 广播 → `libui.so` 声明式内核/纯整数布局/脏区 Diff → MD3 黄金控件集 → 原生应用迁移）；接续 `GUI-6` |
+| **专题（OPI6P）** | [Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配) | 4 | `OPI6P-M1`–`OPI6P-M4`（替代损坏的 Dragon Q8B，对标 RPi5 适配度：平台/DBG2/IORT/MCFG 底座 → DWC3 xHCI + TF/键鼠 → 双 RTL8126 5GbE + SSH → 温控/风扇与真机回归）；硬件采集基线见 [`2026-12-29-orangepi6plus-uefi-hardware-info.md`](superpowers/reports/2026-12-29-orangepi6plus-uefi-hardware-info.md) |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 剩余 M3/M4（`GUI-6E`/`GUI-6F` → `GUI-6G`/`GUI-6H`），可并行推进 [DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化)（`DISP-1A`–`DISP-1B`），随后接续 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)（`GUI-7A`–`GUI-7D`）；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
+推进顺序：主线 A/B 首轮闭环后，下一阶段重点推进 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 剩余 M3/M4（`GUI-6E`/`GUI-6F` → `GUI-6G`/`GUI-6H`），可并行推进 [DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化)（`DISP-1A`–`DISP-1B`），随后接续 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)（`GUI-7A`–`GUI-7D`）；物理机硬件适配侧以 [OPI6P：Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配)（`OPI6P-M1`–`OPI6P-M4`）接替已损坏退役的 Radxa Dragon Q8B，目标对标 RPi5 同等适配度；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -98,6 +99,23 @@
 
 **统一工程门禁（每个 GUI-7 专题必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 完整构建与 `audit_user_pie.py`；`config/rootfs.mk` 与 `mk/components/image.mk`（`rootfs.product.manifest`）同步校验；`libui` / `ui_gallery` 无头 PPM 黄金回归；`GUI-7D` 补齐双架构 QEMU E2E。
 **架构约束与边界**：保持 `poll()` 事件驱动重绘（零 60fps 空转）；核心布局与渲染保持纯整数确定性以消除跨架构 Golden 抖动；与 `DISP-1` 通过「`dirty_rect` 输出 + `libgfx` 绘制」完全解耦；严守 `GUI_SURFACE_BUDGET_BYTES = 16 MiB` per-process；克制 60fps 涟漪动画（以 MD3 静态 State Layer 为主）；不引入脚本引擎或 GC 运行时；终端/实时波形等特化视图通过 `UI_CUSTOM_CANVAS` 嵌入。IME、屏幕虚拟键盘、图形化代码编辑器、运行时莫奈取色与高斯模糊作为 `GUI-7` 之后的扩展项。
+
+## OPI6P：Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配
+
+> 硬件基线：[`superpowers/reports/2026-12-29-orangepi6plus-uefi-hardware-info.md`](superpowers/reports/2026-12-29-orangepi6plus-uefi-hardware-info.md)（`BiosV1.4-W20260130-97268c4c`，EDK II UEFI v2.70，纯 ACPI 无 DTB，12 核 `CIX P1 CD8160`，16 GB LPDDR5）。
+> 目标：替代已损坏退役的 Radxa Dragon Q8B，作为主力 AArch64 UEFI/ACPI 物理验证平台，分 4 个垂直切片达到与 Raspberry Pi 5 同等的硬件适配度（内核自举 + 12 核 SMP/GICv4 + UEFI GOP GUI + USB 键鼠/存储/板载 TF + 有线网卡/SSH + 温控与优雅关机）。
+
+### 里程碑（OPI6P-M1–M4）
+
+| 里程碑 | 子专题 | 当前状态 / 剩余范围 |
+|--------|--------|---------------------|
+| **M1 平台底座与最小启动闭环** | `OPI6P-M1` 平台配置、`0xA8000000` 布局、`DBG2` 串口、`IORT` 两跳、`MCFG` 多区间 | 待 Spec/实施：新增 `AARCH64_PLATFORM=opi6plus` / `UEFI_BOOT_PLATFORM_OPI6PLUS`，将 `AARCH64_BOOT_BLOCK_BASE` 设为 `0xA8000000`（避开 `0xA0000000–0xA7FFFFFF` Reserved 空洞，沿用 `AARCH64_BOOT_MAP_END=0xC0000000`）并解耦 `arch_platform_name()`；`boot/uefi/arch/aarch64/acpi_early.c` 与 `shared/src/acpi_parse.c` 补齐 `DBG2` 搬运与解析（`0x040D0000` PL011，`SPCR` 默认关闭时的 fallback）；`parse_iort()` 补齐 `Type 2 (RC) -> Type 4 (SMMUv3) -> Type 0 (ITS)` 两跳 ID 映射；`kernel/arch/aarch64/bus/pci.c` 的 `find_ready_root()` 改为按 `(domain, bus)` 匹配以支持同 `Segment 0` 下 `Bus 0x30–0x4F` 与 `0x60–0x7F` 双非连续 ECAM 区间；实机验证 12 核非递增 MPIDR（`0xA00/0xB00/0x000..0x900`）+ GICv4 256 KB stride + UEFI GOP（`0x84800000`, `1920×1080`）+ PSCI SMC 关机重启与 `SOC Watchdog`（`0x16003000`）安全处理 |
+| **M2 USB xHCI 与存储/键鼠闭环** | `OPI6P-M2` 补采 `DSDT`/`SSDT` + `sky1_xhci`（DWC3）+ 键鼠/U 盘/板载 TF | 待 Spec/实施：通过 Linux 或带存储的 UEFI Shell 补充导出 `DSDT`/`SSDT`，锁定 10 个 DWC3 xHCI 控制器（`CIXH5010`）`_CRS` MMIO/IRQ 与 PCIe `_CRS`/`_PRT`；参考 `q8b_xhci.c` 实现 `sky1_xhci` 接入共享 `kernel/driver/xhci_platform.c`；实机验证 USB 键鼠（HID）、USB Hub 热插拔、U 盘与板载 Genesys USB 读卡器（`05e3:0761`）TF 卡 ext2 rootfs 启动挂载 |
+| **M3 有线网卡与 SSH 闭环** | `OPI6P-M3` 双 Realtek RTL8126 5GbE（`10ec:8126`）驱动 + SMMUv3 核查 + lwIP/SSH | 待 Spec/实施：新增 PCIe `rtl8126` 驱动（主动使能 `00:31:00.0`/`00:61:00.0` 及上游桥 `00:30:00.0`/`00:60:00.0` 的 Memory Space 与 Bus Master，接入 GICv3 ITS MSI/MSI-X 与 64-bit DMA 描述符环，按实机链路稳定性决定是否内嵌开源 `rtl_nic` 微码）；确认 UEFI `ExitBootServices` 后 SMMUv3（`0x0B010000`）处于 bypass/无中断风暴状态；接入 `kernel/net/device.c` + lwIP，实机验收 DHCP、`wget`/`curl` 与 Dropbear SSH 登录 |
+| **M4 温控、风扇与 RPi5 齐平验收** | `OPI6P-M4` ACPI/SCMI 温控、`cix-ec-fan` 风扇与 Workbench 真机回归 | 待 Spec/实施：基于 `DSDT` 为 `kernel/arch/aarch64/cpu/thermal.c` 新增温控后端（优先 uACPI `ThermalZone._TMP`，若无则评估精简 SCMI Mailbox）并接入 `/bin/monitor`；按需通过 EC/ACPI 接入 `cix-ec-fan` 至 `/dev/fan0` + `user/fand`；完成 GUI Workbench（`wm` + `wm_shell` + `terminal` + `monitor`）与 5 阶段优雅关机真机回归 |
+
+**统一工程门禁（每个 OPI6P 里程碑必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`aarch64-clang` 全平台（`qemu-virt` / `rpi5` / `dragon-q8b` / `opi6plus`）内核与 `BOOTAA64.EFI` 构建；对应宿主单测（`DBG2` 解析、`IORT` 两跳、`MCFG` 多区间、`rtl8126` 沙箱）；无头 QEMU `aarch64` 回归零破坏与香橙派 6 Plus 真机串口/网络取证。
+**明确推迟（非 RPi5 齐平阻断项）**：M.2 PCIe NVMe 驱动（复用 P4 NVMe 项单列推进，不阻塞先以 TF/USB 根盘对标 RPi5）、板载 M.2 Wi-Fi（RTL8852BE）、Mali-G720 3D / 周易 NPU 驱动，以及 12 核异构大核优先调度（前期按平权 SMP 跑通）。
 
 ## P4 硬件适配
 
