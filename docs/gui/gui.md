@@ -746,7 +746,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 
 - **四库演进边界（锁定）**：
   - **`libgfx`**（`libc`、`libm`）：纯 2D 光栅化引擎、通用圆角/阴影/混合原语、TTF/CJK 字体、图标与光标；**零设计语言（MD3）硬编码**（过渡期保留 `gfx_tokens.h` 兼容旧消费者）。
-  - **`libinput`**（`libc`，独立后续任务拆分）：轻量物理输入解码库（`/dev/keyboard` PS/2 Set 1、`/dev/mouse`、输入租约），承接 `libgui` 退役后的物理输入能力。
+  - **`libinput`**（`libc` + 内核 UAPI `<uapi/mouse.h>`，已独立拆分）：零浮点/零 SIMD 物理输入解码静态库（`libinput.a`，`<input/{input,ps2,mouse,device}.h>`），承接 `libgui` 退役后的物理输入能力。
   - **`libwm`**（`libc`）：纯窗口与桌面协议/传输层（`wm.ipc`、SHM 表面、Layer V2、Shell 协议、缩放与主题标量广播；产出 `libwm.so` + `libwm_server.a`）。`libwm.so` 的 `DT_NEEDED` 严格仅含 `/lib/libc.so`。
   - **`libui`**（`libwm`、`libgfx`、`libc`；**零依赖 `libgui`**）：单目录多产物组件（参照 `libwm`）——`GUI-7A` 交付零依赖静态库 `libui_theme.a`（`<ui/theme.h>`）作为 MD3 Design Token 单一真源；`GUI-7B+` 交付 `libui.so` 声明式 UI 内核、纯整数 Flexbox 布局、MD3 控件与 WM 事件/表面桥接。
   - **`libgui`**：冻结为遗留兼容层（GUI-2~6），待原生应用完成迁移至 `libui` 后退役。
@@ -765,4 +765,23 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   python3 scripts/audit_libc_api.py --audit
   make PROFILE=x86_64-clang check-wm-proto check-test-catalog test-archive-audit test-wm-proto-idl
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_theme test_wm_theme_broadcast test_wm_suite test_gui6e_terminal_monitor test_terminal_suite test_desktop_suite test_desktop_wm_e2e test_shell_layout_and_apps" test-host-case
+  ```
+
+## `libinput`：独立物理输入解码静态库拆分（2026-12-29）
+
+- **库边界与编译契约（`libinput/`）**：
+  - 独立产出纯 C11 静态库 `libinput.a`（`-fPIC`，可同时链接至 PIE 可执行文件与 `libgui.so`），公开头文件位于 `libinput/include/input/`：`input.h`（统一聚合头）、`ps2.h`（PS/2 Set 1 扫描码解码器、修饰键位掩码、扩展键与截断前缀超时状态机）、`mouse.h`（`mouse_event_t` 绝对坐标积分与边界夹取）、`device.h`（`/dev/keyboard` 与 `/dev/mouse` 非阻塞打开/排空与事件合并辅助）。
+  - 严格仅依赖 `libc` 与内核 UAPI `<uapi/mouse.h>`，零 `libgfx`/`libwm`/`libgui` 依赖；编译强制启用 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`），确保双架构 `libinput.a` 零浮点与零 SIMD 指令，并接入双架构 sysroot 与 `test-archive-audit`。
+- **`libgui` 兼容层委托与构建审计**：
+  - `libgui/include/gui/gui_input_ps2.h` 与 `libgui/src/input_ps2.c` 委托至 `<input/ps2.h>` / `input_ps2_*`，通过 `_Static_assert` 锁定结构体大小、字段偏移与常量枚举 ABI 等价，移除重复的 400+ 行扫描码表实现。
+  - `libgui/Makefile` 链接 `libinput.a`，`qemutests/gui_build_audit.py` 扩展校验 `libinput.a` 按需仅拉入 `ps2.o`；10 个遗留 `-lgui` 应用补充 `-linput`。
+- **原生消费者迁移**：
+  - `user/wm`（`wm_main.c`）：以 `<input/device.h>`、`input_mouse_t` 与 `input_ps2_*` 替代手写 `/dev/keyboard`、`/dev/mouse` 排空循环与 `gui_ps2_*` 调用。
+  - `user/terminal`（`terminal_key.{h,c}`）：迁移至 `<input/ps2.h>`，移除对 `libgui` 头的引用。
+  - `user/doom`（`doom_input.{h,c}`、`user/doom/app.mk`）：迁移至 `<input/ps2.h>` 并彻底移除 `-lgui` 链接依赖（`doom.elf` 零 `libgui.so` 与 `gui_*` 符号依赖）。
+- **验证入口**：
+  ```bash
+  make PROFILE=x86_64-clang lib test-archive-audit test-gui-build-audit
+  make PROFILE=aarch64-clang lib test-archive-audit user
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_libinput test_gui_input_suite test_gui_widget_suite test_terminal_suite test_doom_input_suite test_doom_runtime_suite test_wm_suite test_wm_hotkeys test_wm_theme_broadcast" test-host-case
   ```
