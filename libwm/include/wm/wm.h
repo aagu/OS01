@@ -75,6 +75,9 @@ typedef struct wm_callbacks {
     void (*on_output_scale)(wm_client_t *client,
                             const wm_evt_output_scale_t *ev,
                             void *user_data);
+    void (*on_theme_changed)(wm_client_t *client,
+                             const wm_evt_theme_changed_t *ev,
+                             void *user_data);
 } wm_callbacks_t;
 
 /* Connection lifecycle and event loop integration */
@@ -195,6 +198,8 @@ int wm_shell_window_action(wm_client_t *client,
                            wm_shell_action_t action);
 int wm_shell_set_config(wm_client_t *client,
                         const wm_req_shell_set_config_t *cfg);
+int wm_shell_set_theme(wm_client_t *client,
+                       const wm_req_shell_set_theme_t *req);
 
 #ifdef __cplusplus
 }

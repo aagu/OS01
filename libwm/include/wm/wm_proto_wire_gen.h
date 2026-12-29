@@ -57,6 +57,7 @@ extern "C" {
 #define WM_CAP_LAYER_V2 (1u << 5u)
 #define WM_CAP_SHELL_MGMT (1u << 6u)
 #define WM_CAP_SCALE (1u << 7u)
+#define WM_CAP_THEME (1u << 8u)
 
 /* Flags: wm_layer_anchor_flags */
 #define WM_LAYER_ANCHOR_TOP (1u << 0u)
@@ -180,6 +181,7 @@ typedef enum wm_msg_type {
     WM_REQ_SHELL_SET_CONFIG = 0x0015u,
     WM_REQ_SET_SCALE = 0x0016u,
     WM_REQ_SET_BUFFER_SCALE = 0x0017u,
+    WM_REQ_SHELL_SET_THEME = 0x0018u,
     WM_EVT_WELCOME = 0x0100u,
     WM_EVT_ERROR = 0x0101u,
     WM_EVT_CONFIGURE = 0x0102u,
@@ -195,7 +197,8 @@ typedef enum wm_msg_type {
     WM_EVT_SHELL_WINDOW_LIST = 0x010Cu,
     WM_EVT_SHELL_HOTKEY = 0x010Du,
     WM_EVT_DISMISS = 0x010Eu,
-    WM_EVT_OUTPUT_SCALE = 0x010Fu
+    WM_EVT_OUTPUT_SCALE = 0x010Fu,
+    WM_EVT_THEME_CHANGED = 0x0110u
 } wm_msg_type_t;
 
 typedef struct wm_msg_hdr {
@@ -386,6 +389,37 @@ typedef struct wm_req_set_buffer_scale {
     uint32_t reserved;
 } wm_req_set_buffer_scale_t;
 
+typedef struct wm_req_shell_set_theme {
+    uint32_t theme_seed;
+    uint32_t dark_mode;
+    uint32_t focus_ring_dp;
+    uint32_t flags;
+    uint32_t bg_surface;
+    uint32_t frame_bg;
+    uint32_t titlebar_active_bg;
+    uint32_t titlebar_inactive_bg;
+    uint32_t titlebar_active_fg;
+    uint32_t titlebar_inactive_fg;
+    uint32_t border_color;
+    uint32_t resize_grip_color;
+    uint32_t focus_ring_color;
+    uint32_t btn_bg;
+    uint32_t btn_fg;
+    uint32_t btn_hover_bg;
+    uint32_t btn_hover_fg;
+    uint32_t btn_active_bg;
+    uint32_t btn_active_fg;
+    uint32_t btn_close_hover_bg;
+    uint32_t btn_close_hover_fg;
+    uint32_t corner_radius_dp;
+    uint32_t titlebar_h_dp;
+    uint32_t btn_size_dp;
+    uint32_t btn_size_compact_dp;
+    uint32_t pressed_alpha;
+    uint32_t dark_shadow;
+    uint32_t reserved;
+} wm_req_shell_set_theme_t;
+
 typedef struct wm_evt_welcome {
     uint32_t server_version;
     uint32_t capabilities;
@@ -492,6 +526,15 @@ typedef struct wm_evt_output_scale {
     uint32_t phys_height;
     uint32_t reserved;
 } wm_evt_output_scale_t;
+
+typedef struct wm_evt_theme_changed {
+    uint32_t generation;
+    uint32_t theme_seed;
+    uint32_t dark_mode;
+    uint32_t scale_pct;
+    uint32_t form_factor;
+    uint32_t focus_ring_dp;
+} wm_evt_theme_changed_t;
 
 typedef struct wm_req_damage_view {
     wm_req_damage_t hdr;
@@ -657,6 +700,35 @@ _Static_assert(offsetof(wm_req_set_scale_t, reserved) == 4, "wm_req_set_scale_t.
 _Static_assert(sizeof(wm_req_set_buffer_scale_t) == 8, "wm_req_set_buffer_scale_t ABI");
 _Static_assert(offsetof(wm_req_set_buffer_scale_t, scale_pct) == 0, "wm_req_set_buffer_scale_t.scale_pct ABI");
 _Static_assert(offsetof(wm_req_set_buffer_scale_t, reserved) == 4, "wm_req_set_buffer_scale_t.reserved ABI");
+_Static_assert(sizeof(wm_req_shell_set_theme_t) == 112, "wm_req_shell_set_theme_t ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, theme_seed) == 0, "wm_req_shell_set_theme_t.theme_seed ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, dark_mode) == 4, "wm_req_shell_set_theme_t.dark_mode ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, focus_ring_dp) == 8, "wm_req_shell_set_theme_t.focus_ring_dp ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, flags) == 12, "wm_req_shell_set_theme_t.flags ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, bg_surface) == 16, "wm_req_shell_set_theme_t.bg_surface ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, frame_bg) == 20, "wm_req_shell_set_theme_t.frame_bg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, titlebar_active_bg) == 24, "wm_req_shell_set_theme_t.titlebar_active_bg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, titlebar_inactive_bg) == 28, "wm_req_shell_set_theme_t.titlebar_inactive_bg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, titlebar_active_fg) == 32, "wm_req_shell_set_theme_t.titlebar_active_fg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, titlebar_inactive_fg) == 36, "wm_req_shell_set_theme_t.titlebar_inactive_fg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, border_color) == 40, "wm_req_shell_set_theme_t.border_color ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, resize_grip_color) == 44, "wm_req_shell_set_theme_t.resize_grip_color ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, focus_ring_color) == 48, "wm_req_shell_set_theme_t.focus_ring_color ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_bg) == 52, "wm_req_shell_set_theme_t.btn_bg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_fg) == 56, "wm_req_shell_set_theme_t.btn_fg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_hover_bg) == 60, "wm_req_shell_set_theme_t.btn_hover_bg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_hover_fg) == 64, "wm_req_shell_set_theme_t.btn_hover_fg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_active_bg) == 68, "wm_req_shell_set_theme_t.btn_active_bg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_active_fg) == 72, "wm_req_shell_set_theme_t.btn_active_fg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_close_hover_bg) == 76, "wm_req_shell_set_theme_t.btn_close_hover_bg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_close_hover_fg) == 80, "wm_req_shell_set_theme_t.btn_close_hover_fg ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, corner_radius_dp) == 84, "wm_req_shell_set_theme_t.corner_radius_dp ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, titlebar_h_dp) == 88, "wm_req_shell_set_theme_t.titlebar_h_dp ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_size_dp) == 92, "wm_req_shell_set_theme_t.btn_size_dp ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, btn_size_compact_dp) == 96, "wm_req_shell_set_theme_t.btn_size_compact_dp ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, pressed_alpha) == 100, "wm_req_shell_set_theme_t.pressed_alpha ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, dark_shadow) == 104, "wm_req_shell_set_theme_t.dark_shadow ABI");
+_Static_assert(offsetof(wm_req_shell_set_theme_t, reserved) == 108, "wm_req_shell_set_theme_t.reserved ABI");
 _Static_assert(sizeof(wm_evt_welcome_t) == 24, "wm_evt_welcome_t ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, server_version) == 0, "wm_evt_welcome_t.server_version ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, capabilities) == 4, "wm_evt_welcome_t.capabilities ABI");
@@ -736,6 +808,13 @@ _Static_assert(offsetof(wm_evt_output_scale_t, logical_height) == 8, "wm_evt_out
 _Static_assert(offsetof(wm_evt_output_scale_t, phys_width) == 12, "wm_evt_output_scale_t.phys_width ABI");
 _Static_assert(offsetof(wm_evt_output_scale_t, phys_height) == 16, "wm_evt_output_scale_t.phys_height ABI");
 _Static_assert(offsetof(wm_evt_output_scale_t, reserved) == 20, "wm_evt_output_scale_t.reserved ABI");
+_Static_assert(sizeof(wm_evt_theme_changed_t) == 24, "wm_evt_theme_changed_t ABI");
+_Static_assert(offsetof(wm_evt_theme_changed_t, generation) == 0, "wm_evt_theme_changed_t.generation ABI");
+_Static_assert(offsetof(wm_evt_theme_changed_t, theme_seed) == 4, "wm_evt_theme_changed_t.theme_seed ABI");
+_Static_assert(offsetof(wm_evt_theme_changed_t, dark_mode) == 8, "wm_evt_theme_changed_t.dark_mode ABI");
+_Static_assert(offsetof(wm_evt_theme_changed_t, scale_pct) == 12, "wm_evt_theme_changed_t.scale_pct ABI");
+_Static_assert(offsetof(wm_evt_theme_changed_t, form_factor) == 16, "wm_evt_theme_changed_t.form_factor ABI");
+_Static_assert(offsetof(wm_evt_theme_changed_t, focus_ring_dp) == 20, "wm_evt_theme_changed_t.focus_ring_dp ABI");
 #endif
 
 typedef enum wm_proto_transport {
