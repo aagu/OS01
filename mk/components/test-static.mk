@@ -101,6 +101,8 @@ STATIC_AUDIT_ARG_archive-audit = python3 scripts/audit_archive_members.py \
   --check "$(STAGING_DIR)/libwm/usr/lib/libwm_server.a:$(LIBWM_BUILD_DIR)/.libwm_server_objlist.stamp" \
   --check "$(LIBUI_BUILD_DIR)/lib/libui_theme.a:$(LIBUI_BUILD_DIR)/.libui_theme_objlist.stamp" \
   --check "$(STAGING_DIR)/libui/usr/lib/libui_theme.a:$(LIBUI_BUILD_DIR)/.libui_theme_objlist.stamp" \
+  --check "$(LIBUI_BUILD_DIR)/lib/libui.a:$(LIBUI_BUILD_DIR)/.libui_objlist.stamp" \
+  --check "$(STAGING_DIR)/libui/usr/lib/libui.a:$(LIBUI_BUILD_DIR)/.libui_objlist.stamp" \
   --check "$(LIBGUI_BUILD_DIR)/lib/libgui.a:$(LIBGUI_BUILD_DIR)/.libgui_objlist.stamp" \
   --check "$(STAGING_DIR)/gui/usr/lib/libgui.a:$(LIBGUI_BUILD_DIR)/.libgui_objlist.stamp" 
 $(eval $(call _static_audit_rule,syscall-boundary,x86-qemu,))
