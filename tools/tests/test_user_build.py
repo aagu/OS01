@@ -167,7 +167,7 @@ class UserBuildTest(unittest.TestCase):
         # $(OS01_ROOT)/assets/fonts; mirror those inputs as well.
         fonts_dir = self.root / 'assets/fonts'
         fonts_dir.mkdir(parents=True)
-        for name in ('sans.ttf', 'mono.ttf', 'cjk.ttf', 'LICENSE'):
+        for name in ('sans.ttf', 'mono.ttf', 'cjk.ttf', 'icons.ttf', 'LICENSE'):
             (fonts_dir / name).write_bytes(b'fixture')
         wrapper = self.root / 'root.mk'
         wrapper.write_text(f'OS01_ROOT := {self.root}\nPROFILE_CAPABILITIES := rootfs\nPROFILE := fixture\nBUILD_DIR := {self.root}/build\nUSER_ARTIFACT_DIR := {artifacts}\nKERNEL_ARTIFACT := {self.root}/kernel.bin\nINITTAB_FILE := {self.root}/inittab\ninclude {self.user}/apps.mk\nUSER_ARTIFACTS := $(addprefix $(USER_ARTIFACT_DIR)/,$(addsuffix .elf,$(USER_PROGRAMS)))\ninclude {ROOT}/mk/components/image.mk\n.PHONY: FORCE\nFORCE:\n')
@@ -215,7 +215,7 @@ class UserBuildTest(unittest.TestCase):
         wallpaper.write_bytes(b'fixture')
         fonts_dir = self.root / 'assets/fonts'
         fonts_dir.mkdir(parents=True)
-        for name in ('sans.ttf', 'mono.ttf', 'cjk.ttf', 'LICENSE'):
+        for name in ('sans.ttf', 'mono.ttf', 'cjk.ttf', 'icons.ttf', 'LICENSE'):
             (fonts_dir / name).write_bytes(b'fixture')
 
         pkg_root = self.root / 'pkg/packages'

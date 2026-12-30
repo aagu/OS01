@@ -122,5 +122,6 @@ ifneq ($(strip $(OS01_FONTS_DIR)),)
 ROOTFS_FILES += /usr/share/fonts/sans.ttf=$(OS01_FONTS_DIR)/sans.ttf:0644 \
                 /usr/share/fonts/mono.ttf=$(OS01_FONTS_DIR)/mono.ttf:0644 \
                 /usr/share/fonts/cjk.ttf=$(OS01_FONTS_DIR)/cjk.ttf:0644 \
+                /usr/share/fonts/icons.ttf=$(OS01_FONTS_DIR)/icons.ttf:0644 \
                 /usr/share/licenses/fonts/LICENSE=$(OS01_FONTS_DIR)/LICENSE:0644
 endif
