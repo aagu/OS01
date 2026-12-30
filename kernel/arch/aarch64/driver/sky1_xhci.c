@@ -399,6 +399,27 @@ static int sky1_xhci_init(void)
             break;
         /* Single-device non-unsafe errors are recorded on the device; continue. */
     }
+
+    /* Post-HCRST settle: Sky1 USBSSP root ports report CCS=0 immediately after
+     * HCRST and re-assert CCS=1 once connect detection completes (~500 ms).
+     * Wait once across all started controllers, then re-probe any controller
+     * with a newly connected port. */
+    xhci_delay_ms(500);
+    for (uint32_t i = 0U; i < s_sky1_prepared_count && i < AARCH64_SKY1_MAX_XHCI; i++) {
+        struct xhci_controller *ctrl = s_sky1_ctrls[i];
+        if (!ctrl || !ctrl->op_regs)
+            continue;
+        bool any_ccs = false;
+        for (uint32_t p = 1; p <= ctrl->max_ports; p++) {
+            uint32_t psc = xhci_read32(ctrl->op_regs + 0x400 + (p - 1) * 0x10);
+            if (psc & XHCI_PORTSC_CCS) {
+                any_ccs = true;
+                break;
+            }
+        }
+        if (any_ccs)
+            xhci_probe_ports(ctrl);
+    }
     return 0;
 }
 
