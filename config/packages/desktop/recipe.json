@@ -36,6 +36,11 @@
       "path": "/bin/gui_gallery"
     },
     {
+      "from": "artifact/ui_gallery.elf",
+      "mode": "0755",
+      "path": "/bin/ui_gallery"
+    },
+    {
       "from": "artifact/terminal.elf",
       "mode": "0755",
       "path": "/bin/terminal"
@@ -83,7 +88,7 @@
   "links": [],
   "name": "desktop",
   "protected": false,
-  "revision": 1,
+  "revision": 2,
   "services": [],
   "startup": [
     {
