@@ -5313,6 +5313,34 @@
       }
     },
     {
+      "id": "driver.aarch64.sky1_xhci",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "sky1_xhci",
+      "trigger": "host runner invokes test_sky1_xhci.elf",
+      "assertions": [
+        "Sky1 default descriptor table matches DSDT0000.dsl (10 controllers XHC0..XHC5/USB0..USB3, 32 KiB Memory32Fixed in [0x09018000, 0x09300000), unique GICv4 SPI GSIVs 272..312, _CCA=0 non-coherent DMA)",
+        "sky1_xhci_prepare_table validates boot_context and maps valid MMIO windows",
+        "sky1_xhci_attach_mmio probes presence (rejects 0x0/0xFFFFFFFF), clamps DMA window to 4 GiB when AC64==0, wires GIC SPI with graceful fallback to polling on IRQ failure",
+        "UDM multi-controller registration isolates per-device errors and tears down cleanly via devres/shutdown",
+        "sky1-xhci subsystem registers as optional before usb-host/usb-msc"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_sky1_xhci"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sky1_xhci.c",
+        "selector": "test_sky1_xhci",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying Orange Pi 6 Plus (CIX P1 / Sky1) 10-controller platform xHCI driver, DMA window clamping, IRQ fallback, and UDM lifecycle"
+      }
+    },
+    {
       "id": "driver.aarch64.geni_console",
       "owner": "host",
       "component": "driver",

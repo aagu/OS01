@@ -960,6 +960,12 @@ $(TEST_BLD)/test_shell_layout_and_apps.o: $(TEST_CASES)/test_shell_layout_and_ap
 $(TEST_BLD)/test_shell_layout_and_apps.elf: $(TEST_BLD)/test_shell_layout_and_apps.o $(LINK_GROUP_shell-core-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_shell-core-suite) -o $@ $^
 
+$(TEST_BLD)/test_sky1_xhci.o: $(TEST_CASES)/test_sky1_xhci.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sky1-xhci)),$(LINK_CFLAGS_sky1-xhci),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_sky1_xhci.elf: $(TEST_BLD)/test_sky1_xhci.o $(LINK_GROUP_sky1-xhci)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sky1-xhci) -o $@ $^
+
 $(TEST_BLD)/test_slab_reservation_suite.o: $(TEST_CASES)/test_slab_reservation_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_slab-reservation-suite)),$(LINK_CFLAGS_slab-reservation-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

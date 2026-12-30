@@ -12348,6 +12348,29 @@
       ]
     },
     {
+      "id": "test_sky1_xhci",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "driver.aarch64.sky1_xhci"
+      ],
+      "link": "sky1-xhci",
+      "subcases": [
+        "test_sky1_default_table_matches_dsdt",
+        "test_sky1_prepare_table_and_validation",
+        "test_sky1_attach_mmio_presence_dma_and_irq",
+        "test_sky1_udm_multi_controller_isolation_and_teardown",
+        "test_sky1_subsys_orders_before_usb_host_and_msc"
+      ],
+      "source": "hosttests/cases/test_sky1_xhci.c",
+      "subject": "sky1-xhci",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_slab_reservation_suite",
       "layer": "host",
       "subsystem": "memory",
