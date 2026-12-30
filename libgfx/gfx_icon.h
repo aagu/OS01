@@ -1,8 +1,9 @@
 /*
- * libgfx/gfx_icon.h — 22-Icon Material Symbols Alpha Mask Atlas API (GUI-6A)
+ * libgfx/gfx_icon.h — 22-Icon Material Symbols Outlined Vector Icon API (ICON-1)
  *
- * Pure C11 integer-only tinted icon blitting with automatic 16x16 / 24x24
- * selection and integer HiDPI scaling.
+ * Renders Material Symbols Outlined glyphs from disk icons.ttf via FreeType2
+ * (GFX_FONT_FAMILY_ICONS) with hinting and LRU-cached A8 coverage at any
+ * logical/HiDPI pixel size. Zero embedded bitmap .rodata.
  */
 
 #ifndef _LIBGFX_GFX_ICON_H
@@ -43,16 +44,16 @@ typedef enum {
     GFX_ICON_COUNT
 } gfx_icon_id_t;
 
-/* Draw icon `id` tinted with `tint_argb` at (x, y) scaled to size_px x size_px.
- * Respects gfx_surface_t clip (including rounded clip). */
 void gfx_draw_icon(gfx_surface_t *s, gfx_icon_id_t id,
                    int32_t x, int32_t y, int32_t size_px, uint32_t tint_argb);
 
-/* Raw alpha mask pointer (16x16 if size_px <= 18 else 24x24). Returns NULL if invalid. */
 const uint8_t *gfx_icon_get_mask(gfx_icon_id_t id, int32_t size_px, int32_t *out_dim);
 
-/* Static atlas byte footprint (18,304 bytes). */
 size_t gfx_icon_atlas_bytes(void);
+
+uint32_t gfx_icon_codepoint(gfx_icon_id_t id);
+
+uint32_t gfx_icon_glyph_count(void);
 
 #ifdef __cplusplus
 }

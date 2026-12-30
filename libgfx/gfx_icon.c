@@ -1,68 +1,69 @@
 /*
- * libgfx/gfx_icon.c — 22-Icon Alpha Mask Atlas Implementation (GUI-6A)
+ * libgfx/gfx_icon.c — Material Symbols Outlined Vector Icon Renderer (ICON-1)
  *
- * Zero pointer arrays in .rodata (PIE-clean), pure integer straight-alpha
- * tinting and bilinear integer scaling for arbitrary HiDPI sizes.
+ * PIE-clean flat codepoint table mapping gfx_icon_id_t -> Material Symbols
+ * Outlined Unicode PUA codepoints in icons.ttf, rendered via libgfx's
+ * FreeType2 vector font engine (GFX_FONT_FAMILY_ICONS) with LRU A8 caching.
  */
 
 #include "gfx_icon.h"
-#include "generated/gfx_icons_data.h"
+#include "gfx_font.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
+static const uint32_t s_icon_codepoints[GFX_ICON_COUNT] = {
+    [GFX_ICON_TERMINAL]   = 0xEB8Eu, /* terminal */
+    [GFX_ICON_MONITOR]    = 0xEAA2u, /* monitor_heart */
+    [GFX_ICON_FILES]      = 0xE2C7u, /* folder */
+    [GFX_ICON_PACKAGES]   = 0xE1A1u, /* inventory_2 */
+    [GFX_ICON_SETTINGS]   = 0xE8B8u, /* settings */
+    [GFX_ICON_APPS]       = 0xE5C3u, /* apps */
+    [GFX_ICON_OVERVIEW]   = 0xE53Bu, /* layers */
+    [GFX_ICON_SPLIT]      = 0xE949u, /* vertical_split */
+    [GFX_ICON_WIFI]       = 0xE63Eu, /* wifi */
+    [GFX_ICON_SSH]        = 0xE899u, /* lock */
+    [GFX_ICON_USB]        = 0xE1E0u, /* usb */
+    [GFX_ICON_SUN]        = 0xE518u, /* light_mode */
+    [GFX_ICON_MOON]       = 0xE51Cu, /* dark_mode */
+    [GFX_ICON_BRIGHTNESS] = 0xE3ABu, /* brightness_6 */
+    [GFX_ICON_VOLUME]     = 0xE050u, /* volume_up */
+    [GFX_ICON_SEARCH]     = 0xEF7Au, /* search */
+    [GFX_ICON_CLOSE]      = 0xE5CDu, /* close */
+    [GFX_ICON_MINIMIZE]   = 0xE931u, /* minimize */
+    [GFX_ICON_MAXIMIZE]   = 0xE3C6u, /* crop_square */
+    [GFX_ICON_RESTORE]    = 0xE3E0u, /* filter_none */
+    [GFX_ICON_POWER]      = 0xF8C7u, /* power_settings_new */
+    [GFX_ICON_EDITOR]     = 0xF097u, /* edit */
+};
+
+uint32_t gfx_icon_codepoint(gfx_icon_id_t id)
+{
+    if ((int)id < 0 || (int)id >= GFX_ICON_COUNT) {
+        return 0u;
+    }
+    return s_icon_codepoints[id];
+}
+
+uint32_t gfx_icon_glyph_count(void)
+{
+    gfx_font_face_t *face = gfx_font_default(GFX_FONT_FAMILY_ICONS);
+    return face ? gfx_font_face_glyph_count(face) : 0u;
+}
+
 const uint8_t *gfx_icon_get_mask(gfx_icon_id_t id, int32_t size_px, int32_t *out_dim)
 {
-    if ((int)id < 0 || (int)id >= GFX_ICON_ATLAS_COUNT) {
-        if (out_dim) *out_dim = 0;
-        return NULL;
+    (void)id;
+    (void)size_px;
+    if (out_dim) {
+        *out_dim = 0;
     }
-    if (size_px <= 18) {
-        if (out_dim) *out_dim = 16;
-        return &g_gfx_icon_alpha_16[(size_t)id * GFX_ICON_STRIDE_16];
-    }
-    if (out_dim) *out_dim = 24;
-    return &g_gfx_icon_alpha_24[(size_t)id * GFX_ICON_STRIDE_24];
+    return NULL;
 }
 
 size_t gfx_icon_atlas_bytes(void)
 {
-    return sizeof(g_gfx_icon_alpha_16) + sizeof(g_gfx_icon_alpha_24);
-}
-
-static uint8_t sample_mask_bilinear(const uint8_t *mask, int32_t dim,
-                                    int32_t dst_x, int32_t dst_y, int32_t dst_size)
-{
-    if (dst_size == dim) {
-        return mask[(size_t)dst_y * (size_t)dim + (size_t)dst_x];
-    }
-    /* Map dst pixel center to src coordinate in 8.8 fixed point. */
-    int32_t sx_fp = ((dst_x * 2 + 1) * dim * 128) / dst_size - 128;
-    int32_t sy_fp = ((dst_y * 2 + 1) * dim * 128) / dst_size - 128;
-    if (sx_fp < 0) sx_fp = 0;
-    if (sy_fp < 0) sy_fp = 0;
-    int32_t max_fp = (dim - 1) * 256;
-    if (sx_fp > max_fp) sx_fp = max_fp;
-    if (sy_fp > max_fp) sy_fp = max_fp;
-
-    int32_t x0 = sx_fp >> 8;
-    int32_t y0 = sy_fp >> 8;
-    int32_t x1 = (x0 + 1 < dim) ? (x0 + 1) : x0;
-    int32_t y1 = (y0 + 1 < dim) ? (y0 + 1) : y0;
-    uint32_t fx = (uint32_t)(sx_fp & 255);
-    uint32_t fy = (uint32_t)(sy_fp & 255);
-    uint32_t ifx = 256u - fx;
-    uint32_t ify = 256u - fy;
-
-    uint32_t v00 = mask[(size_t)y0 * (size_t)dim + (size_t)x0];
-    uint32_t v10 = mask[(size_t)y0 * (size_t)dim + (size_t)x1];
-    uint32_t v01 = mask[(size_t)y1 * (size_t)dim + (size_t)x0];
-    uint32_t v11 = mask[(size_t)y1 * (size_t)dim + (size_t)x1];
-
-    uint32_t top = v00 * ifx + v10 * fx;
-    uint32_t bot = v01 * ifx + v11 * fx;
-    uint32_t val = (top * ify + bot * fy + 32768u) >> 16;
-    return val > 255u ? 255u : (uint8_t)val;
+    return 0u;
 }
 
 void gfx_draw_icon(gfx_surface_t *s, gfx_icon_id_t id,
@@ -75,16 +76,37 @@ void gfx_draw_icon(gfx_surface_t *s, gfx_icon_id_t id,
     if (tint_a == 0u) {
         return;
     }
-    int32_t dim = 0;
-    const uint8_t *mask = gfx_icon_get_mask(id, size_px, &dim);
-    if (!mask || dim <= 0) {
+    uint32_t cp = gfx_icon_codepoint(id);
+    if (cp == 0u) {
         return;
     }
 
-    int32_t x0 = x;
-    int32_t y0 = y;
-    int32_t x1 = x + size_px;
-    int32_t y1 = y + size_px;
+    gfx_font_face_t *face = gfx_font_default(GFX_FONT_FAMILY_ICONS);
+    if (!face) {
+        return;
+    }
+
+    int32_t px_clamped = size_px;
+    if (px_clamped > (int32_t)GFX_FONT_MAX_PIXEL_HEIGHT) {
+        px_clamped = (int32_t)GFX_FONT_MAX_PIXEL_HEIGHT;
+    }
+
+    gfx_glyph_view_t gv;
+    if (!gfx_font_get_glyph(face, (uint16_t)px_clamped, cp, &gv) ||
+        !gv.bitmap || gv.width == 0u || gv.height == 0u) {
+        return;
+    }
+
+    int32_t adv_pad = (gv.advance > 0u && (int32_t)gv.advance < px_clamped)
+        ? (px_clamped - (int32_t)gv.advance) / 2
+        : 0;
+    int32_t gx = x + adv_pad + (int32_t)gv.bearing_x;
+    int32_t gy = y + px_clamped - (int32_t)gv.bearing_y;
+
+    int32_t x0 = gx;
+    int32_t y0 = gy;
+    int32_t x1 = gx + (int32_t)gv.width;
+    int32_t y1 = gy + (int32_t)gv.height;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > s->width) x1 = s->width;
@@ -99,9 +121,10 @@ void gfx_draw_icon(gfx_surface_t *s, gfx_icon_id_t id,
 
     uint32_t rgb = tint_argb & 0x00FFFFFFu;
     for (int32_t py = y0; py < y1; py++) {
-        uint32_t *row = &s->pixels[(size_t)py * (size_t)s->stride_px];
+        const uint8_t *src_row = &gv.bitmap[(size_t)(py - gy) * (size_t)gv.width];
+        uint32_t *dst_row = &s->pixels[(size_t)py * (size_t)s->stride_px];
         for (int32_t px = x0; px < x1; px++) {
-            uint8_t ma = sample_mask_bilinear(mask, dim, px - x, py - y, size_px);
+            uint8_t ma = src_row[px - gx];
             if (ma == 0u) {
                 continue;
             }
@@ -116,7 +139,7 @@ void gfx_draw_icon(gfx_surface_t *s, gfx_icon_id_t id,
                 }
             }
             if (a > 0u) {
-                row[px] = gfx_blend_straight_alpha(row[px], rgb, a);
+                dst_row[px] = gfx_blend_straight_alpha(dst_row[px], rgb, a);
             }
         }
     }
