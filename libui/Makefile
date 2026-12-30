@@ -45,14 +45,18 @@ CORE_SOURCES  := $(LIBUI_DIR)/src/ui_theme.c \
                  $(LIBUI_DIR)/src/ui_layout.c \
                  $(LIBUI_DIR)/src/ui_render.c \
                  $(LIBUI_DIR)/src/ui_core.c \
-                 $(LIBUI_DIR)/src/ui_wm_bridge.c
+                 $(LIBUI_DIR)/src/ui_wm_bridge.c \
+                 $(LIBUI_DIR)/src/ui_widgets_basic.c \
+                 $(LIBUI_DIR)/src/ui_widgets_nav.c \
+                 $(LIBUI_DIR)/src/ui_widgets_input.c \
+                 $(LIBUI_DIR)/src/ui_widgets_overlay.c
 CORE_OBJS     := $(addprefix $(BUILD_DIR)/, $(notdir $(CORE_SOURCES:.c=.o)))
 CORE_PIC_OBJS := $(addprefix $(BUILD_DIR)/, $(notdir $(CORE_SOURCES:.c=.pic.o)))
 CORE_ARCHIVE  := $(BUILD_DIR)/lib/libui.a
 CORE_SHARED   := $(BUILD_DIR)/lib/libui.so
 SONAME        := /lib/libui.so
 
-PUBLIC_HEADERS := theme.h layout.h state.h canvas.h wm_bridge.h ui.h
+PUBLIC_HEADERS := theme.h layout.h state.h canvas.h wm_bridge.h ui.h widgets.h
 INTERNAL_HEADERS := $(LIBUI_DIR)/internal/ui_internal.h
 
 LIBUI_SO_LD_EMUL := $(if $(filter aarch64-none-elf,$(RUNTIME_TARGET_user)),aarch64elf,elf_x86_64)
