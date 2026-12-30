@@ -656,6 +656,37 @@ LINK_GROUP_q8b-xhci-resources := \
     $(TEST_BLD)/aarch64_pt_production.o \
     $(LIBC_OBJS)
 
+$(TEST_BLD)/sky1_xhci_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/driver/sky1_xhci.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/sky1_xhci.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/xhci_dma.h \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/boot_mmio.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/sky1_xhci_platform_production.o: \
+		$(TESTS_DIR)/kernel/driver/xhci_platform.c \
+		$(TESTS_DIR)/kernel/include/driver/xhci_platform.h \
+		$(TESTS_DIR)/kernel/include/driver/xhci.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_sky1-xhci = $(XHCI_HOST_CFLAGS)
+LINK_GROUP_sky1-xhci := \
+    $(TEST_BLD)/sky1_xhci_production.o \
+    $(TEST_BLD)/sky1_xhci_platform_production.o \
+    $(TEST_BLD)/aarch64_xhci_dma_production.o \
+    $(TEST_BLD)/device_core_production.o \
+    $(TEST_BLD)/device_devres_production.o \
+    $(TEST_BLD)/device_class_production.o \
+    $(TEST_BLD)/device_pm_production.o \
+    $(TEST_BLD)/platform_bus_production.o \
+    $(TEST_BLD)/subsys_production.o \
+    $(TEST_BLD)/cpumask_production.o \
+    $(LIBC_OBJS)
+
 
 
 
