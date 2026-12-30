@@ -1,0 +1,2 @@
+platform opi6plus
+console acpi

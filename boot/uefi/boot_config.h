@@ -14,6 +14,7 @@ enum uefi_boot_platform {
     UEFI_BOOT_PLATFORM_QEMU_VIRT = 1,
     UEFI_BOOT_PLATFORM_RPI5 = 2,
     UEFI_BOOT_PLATFORM_DRAGON_Q8B = 3,
+    UEFI_BOOT_PLATFORM_OPI6PLUS = 4,
 };
 
 enum uefi_boot_console {

@@ -17,10 +17,10 @@ AARCH64_PLATFORM := qemu-virt
 else
 AARCH64_PLATFORM := $(strip $(AARCH64_PLATFORM))
 ifneq ($(words $(AARCH64_PLATFORM)),1)
-$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be a single word (qemu-virt, rpi5, or dragon-q8b))
+$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be a single word (qemu-virt, rpi5, dragon-q8b, or opi6plus))
 endif
-ifeq ($(filter qemu-virt rpi5 dragon-q8b,$(AARCH64_PLATFORM)),)
-$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be qemu-virt, rpi5, or dragon-q8b)
+ifeq ($(filter qemu-virt rpi5 dragon-q8b opi6plus,$(AARCH64_PLATFORM)),)
+$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be qemu-virt, rpi5, dragon-q8b, or opi6plus)
 endif
 endif
 
@@ -40,6 +40,8 @@ endif
 else
 ifeq ($(strip $(AARCH64_PLATFORM)),dragon-q8b)
 AARCH64_BOOT_BLOCK_BASE := 0xA0000000
+else ifeq ($(strip $(AARCH64_PLATFORM)),opi6plus)
+AARCH64_BOOT_BLOCK_BASE := 0xA8000000
 else
 AARCH64_BOOT_BLOCK_BASE := 0x40000000
 endif
@@ -61,8 +63,8 @@ endif
 # POSIX single-quote escaping: close the quote, emit an escaped quote,
 # reopen — so the value stays exactly one shell word.
 AARCH64_BOOT_BLOCK_BASE_SH := $(subst ','\'',$(AARCH64_BOOT_BLOCK_BASE))
-ifeq ($(strip $(AARCH64_PLATFORM)),dragon-q8b)
-AARCH64_BOOT_BLOCK_BASE_CHECK := $(shell bash -c 'v="$$1"; if ! [[ "$$v" =~ ^(0x[0-9a-fA-F]+|[0-9]+)$$ ]]; then echo "must be a single decimal or 0x hex integer"; exit 0; fi; n=$$(("$$1")); if (( n < 0x80000000 )); then echo "outside the dragon-q8b M0 map [0x80000000..0xC0000000]"; elif (( n % 0x200000 != 0 )); then echo "not 2 MiB aligned"; elif (( n + 0x1000000 > 0xC0000000 )); then echo "outside the dragon-q8b M0 map [0x80000000..0xC0000000]"; elif (( 0xC0000000 - n - 0x1000000 < 0x01400000 )); then echo "no room for the minimum 20 MiB early-arena window"; else echo OK; fi' _ '$(AARCH64_BOOT_BLOCK_BASE_SH)' 2>/dev/null)
+ifneq ($(filter dragon-q8b opi6plus,$(AARCH64_PLATFORM)),)
+AARCH64_BOOT_BLOCK_BASE_CHECK := $(shell bash -c 'v="$$1"; if ! [[ "$$v" =~ ^(0x[0-9a-fA-F]+|[0-9]+)$$ ]]; then echo "must be a single decimal or 0x hex integer"; exit 0; fi; n=$$(("$$1")); if (( n < 0x80000000 )); then echo "outside the high-RAM M0 map [0x80000000..0xC0000000]"; elif (( n % 0x200000 != 0 )); then echo "not 2 MiB aligned"; elif (( n + 0x1000000 > 0xC0000000 )); then echo "outside the high-RAM M0 map [0x80000000..0xC0000000]"; elif (( 0xC0000000 - n - 0x1000000 < 0x01400000 )); then echo "no room for the minimum 20 MiB early-arena window"; else echo OK; fi' _ '$(AARCH64_BOOT_BLOCK_BASE_SH)' 2>/dev/null)
 else
 AARCH64_BOOT_BLOCK_BASE_CHECK := $(shell bash -c 'v="$$1"; if ! [[ "$$v" =~ ^(0x[0-9a-fA-F]+|[0-9]+)$$ ]]; then echo "must be a single decimal or 0x hex integer"; exit 0; fi; n=$$(("$$1")); if (( n < 0 )); then echo "outside the M0 map [0..0x80000000]"; elif (( n % 0x200000 != 0 )); then echo "not 2 MiB aligned"; elif (( n < 0x0a000000 && n + 0x1000000 > 0x08000000 )); then echo "overlaps the boot device window D [0x08000000..0x0a000000]"; elif (( n + 0x1000000 > 0x80000000 )); then echo "outside the M0 map [0..0x80000000]"; elif (( 0x80000000 - n - 0x1000000 < 0x01400000 )); then echo "no room for the minimum 20 MiB early-arena window"; else echo OK; fi' _ '$(AARCH64_BOOT_BLOCK_BASE_SH)' 2>/dev/null)
 endif
@@ -70,9 +72,21 @@ ifneq ($(strip $(AARCH64_BOOT_BLOCK_BASE_CHECK)),OK)
 $(error invalid AARCH64_BOOT_BLOCK_BASE='$(AARCH64_BOOT_BLOCK_BASE)': $(AARCH64_BOOT_BLOCK_BASE_CHECK))
 endif
 
-# The single -D consumed by kernel C, assembly and the linker-script
-# preprocessing; boot_layout.h derives every other layout constant from it.
-AARCH64_LAYOUT_CFLAGS := -DAARCH64_BOOT_BLOCK_BASE=$(AARCH64_BOOT_BLOCK_BASE)
+# Numeric platform ID forwarded alongside AARCH64_BOOT_BLOCK_BASE so
+# arch_platform_name() is decoupled from boot-block address heuristics.
+ifeq ($(strip $(AARCH64_PLATFORM)),rpi5)
+AARCH64_PLATFORM_ID := 2
+else ifeq ($(strip $(AARCH64_PLATFORM)),dragon-q8b)
+AARCH64_PLATFORM_ID := 3
+else ifeq ($(strip $(AARCH64_PLATFORM)),opi6plus)
+AARCH64_PLATFORM_ID := 4
+else
+AARCH64_PLATFORM_ID := 1
+endif
+
+# Consumed by kernel C, assembly, UEFI and the linker-script preprocessing;
+# boot_layout.h derives every other layout constant from AARCH64_BOOT_BLOCK_BASE.
+AARCH64_LAYOUT_CFLAGS := -DAARCH64_BOOT_BLOCK_BASE=$(AARCH64_BOOT_BLOCK_BASE) -DAARCH64_PLATFORM_ID=$(AARCH64_PLATFORM_ID)
 
 # ── Independent output root ─────────────────────────────────────
 # AARCH64_BUILD_ROOT relocates the ENTIRE profile layout (kernel/UEFI/

@@ -229,7 +229,7 @@ validate-profile:
 .PHONY: print-run-paths
 print-run-paths:
 	$(call require_capability,rootfs)
-	@echo firmware=$(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),,$(abspath $(UEFI_FIRMWARE)))
+	@echo firmware=$(if $(filter rpi5 dragon-q8b opi6plus,$(AARCH64_PLATFORM)),,$(abspath $(UEFI_FIRMWARE)))
 	@echo image=$(abspath $(DISK_IMG))
 
 # Prints the resolved image-set selection and paths (cheap introspection for
