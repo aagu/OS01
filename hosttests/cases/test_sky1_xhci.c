@@ -265,6 +265,11 @@ void xhci_probe_ports(struct xhci_controller *ctrl)
     (void)ctrl;
 }
 
+void xhci_delay_ms(uint32_t ms)
+{
+    (void)ms;
+}
+
 int xhci_publish_controller(struct xhci_controller *ctrl)
 {
     s_mock_publish_calls++;

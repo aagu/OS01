@@ -428,8 +428,11 @@ int xhci_parse_capabilities(struct xhci_controller *ctrl)
     if (ctrl->mmio_len == 0)
         ctrl->mmio_len = 0x1000;
 
-    ctrl->cap_length = ctrl->mmio_virt[XHCI_CAP_CAPLENGTH];
-    ctrl->hci_version = *(volatile uint16_t *)(ctrl->mmio_virt + XHCI_CAP_HCIVERSION);
+    /* Read CAPLENGTH and HCIVERSION via a single 32-bit MMIO read: some ARM64
+     * xHCI controllers (e.g. CIX Sky1) fault or hang on sub-word MMIO reads. */
+    uint32_t cap0 = xhci_read32(ctrl->mmio_virt + XHCI_CAP_CAPLENGTH);
+    ctrl->cap_length = (uint8_t)(cap0 & 0xFFU);
+    ctrl->hci_version = (uint16_t)((cap0 >> 16) & 0xFFFFU);
 
     uint32_t hcsparams1 = xhci_read32(ctrl->mmio_virt + XHCI_CAP_HCSPARAMS1);
     ctrl->max_slots = hcsparams1 & 0xFF;
