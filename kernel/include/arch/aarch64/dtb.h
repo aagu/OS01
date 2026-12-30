@@ -49,6 +49,8 @@ struct aarch64_platform_info {
     uint64_t mbox_size;    /* BCM2835/BCM2712 VideoCore mailbox MMIO size */
     uint64_t pl031_base;   /* ARM PrimeCell PL031 RTC MMIO base (optional) */
     uint64_t pl031_size;   /* ARM PrimeCell PL031 RTC MMIO size */
+    uint64_t wdt_refresh_base; /* ARM SBSA Generic Watchdog refresh frame (optional) */
+    uint64_t wdt_control_base; /* ARM SBSA Generic Watchdog control frame (optional) */
     bool qemu_virt;        /* root compatible contains `linux,dummy-virt` */
 };
 
@@ -89,6 +91,8 @@ uint64_t dtb_mbox_base(void);
 uint64_t dtb_mbox_size(void);
 uint64_t dtb_pl031_base(void);
 uint64_t dtb_pl031_size(void);
+uint64_t dtb_wdt_control_base(void);
+uint64_t dtb_wdt_refresh_base(void);
 bool dtb_is_qemu_virt(void);
 enum psci_conduit dtb_psci_conduit(void);
 /* Legacy accessor encoding: SMC=0, HVC=1, unavailable=UINT32_MAX. */

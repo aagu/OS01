@@ -754,6 +754,27 @@ void arch_boot_controllers(const struct boot_context *bootctx)
     s_runtime_mmio_ready = (aarch64_boot_mmio_ctx_init(bootctx, &s_runtime_mmio_ctx) == 0);
     dtb_init(bootctx);
     pl011_init();
+    /* Safely quiesce firmware-armed ARM SBSA Generic Watchdog (e.g. Orange Pi
+     * 6 Plus GTDT Type 1 @ 0x16003000) before long bring-up phases. */
+    {
+        uint64_t wdt_ctrl = dtb_wdt_control_base();
+        if (wdt_ctrl != 0ULL) {
+            void *wdt_va = NULL;
+            if (arch_mmio_map(wdt_ctrl, 0x1000ULL, &wdt_va) == 0 && wdt_va != NULL) {
+                volatile uint32_t *wcs = (volatile uint32_t *)wdt_va;
+                uint32_t val = *wcs;
+                if ((val & 1U) != 0U) {
+                    *wcs = val & ~1U;
+                    __asm__ __volatile__("dsb sy\n\tisb" ::: "memory");
+                    log_info("[wdt] disabled ARM SBSA generic watchdog @ %lx\n",
+                             (unsigned long)wdt_ctrl);
+                }
+            } else {
+                log_warn("[wdt] failed to map SBSA watchdog control @ %lx\n",
+                         (unsigned long)wdt_ctrl);
+            }
+        }
+    }
     {
         int vio_rc = aarch64_virtio_mmio_prepare(bootctx);
         if (vio_rc != 0) {

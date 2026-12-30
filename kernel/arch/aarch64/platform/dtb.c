@@ -343,6 +343,8 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     }
     platform.gicr_region_count = nr_regions;
     platform.pl011_base = acpi->spcr_base;
+    platform.wdt_refresh_base = acpi->wdt_refresh_base;
+    platform.wdt_control_base = acpi->wdt_control_base;
     platform.cntp_ppi = (acpi->cntp_ppi >= 16u && acpi->cntp_ppi < 32u)
         ? acpi->cntp_ppi : 30u;
 
@@ -630,9 +632,18 @@ void dtb_init(const struct boot_context *handoff)
     kputs("\n");
 }
 
+uint64_t dtb_wdt_control_base(void) { return platform.wdt_control_base; }
+uint64_t dtb_wdt_refresh_base(void) { return platform.wdt_refresh_base; }
+
 const char *arch_platform_name(void)
 {
-#if defined(AARCH64_BOOT_BLOCK_BASE) && (AARCH64_BOOT_BLOCK_BASE >= 0x80000000ULL)
+#if defined(AARCH64_PLATFORM_ID) && (AARCH64_PLATFORM_ID == AARCH64_PLATFORM_ID_OPI6PLUS)
+    return "opi6plus";
+#elif defined(AARCH64_PLATFORM_ID) && (AARCH64_PLATFORM_ID == AARCH64_PLATFORM_ID_DRAGON_Q8B)
+    return "dragon-q8b";
+#elif defined(AARCH64_PLATFORM_ID) && (AARCH64_PLATFORM_ID == AARCH64_PLATFORM_ID_RPI5)
+    return "rpi5";
+#elif defined(AARCH64_BOOT_BLOCK_BASE) && (AARCH64_BOOT_BLOCK_BASE >= 0x80000000ULL)
     return "dragon-q8b";
 #else
     return dtb_is_qemu_virt() ? "qemu-virt" : "rpi5";

@@ -56,6 +56,56 @@ static void parse_spcr(const uint8_t *t, uint32_t len,
     out->spcr_gsiv = acpi_rd32(t + 56);
 }
 
+static bool dbg2_uart_subtype_supported(uint16_t subtype)
+{
+    return subtype == AARCH64_ACPI_SPCR_IFACE_PL011 ||
+           subtype == AARCH64_ACPI_SPCR_IFACE_SBSA_32 ||
+           subtype == AARCH64_ACPI_SPCR_IFACE_SBSA ||
+           subtype == AARCH64_ACPI_SPCR_IFACE_QCOM_GENI;
+}
+
+static void parse_dbg2(const uint8_t *t, uint32_t len,
+                       struct aarch64_acpi_info *out)
+{
+    if (len < 44u || !acpi_checksum_ok(t, len))
+        return;
+
+    uint32_t dev_off = acpi_rd32(t + 36u);
+    uint32_t dev_cnt = acpi_rd32(t + 40u);
+    if (dev_cnt == 0u || dev_off < 44u || dev_off >= len)
+        return;
+
+    uint32_t off = dev_off;
+    for (uint32_t i = 0u; i < dev_cnt; ++i) {
+        if (off > len || len - off < 22u)
+            break;
+        uint16_t dlen = acpi_rd16(t + off + 1u);
+        if (dlen < 22u || (uint32_t)dlen > len - off)
+            break;
+
+        uint8_t  gas_cnt      = t[off + 3u];
+        uint16_t port_type    = acpi_rd16(t + off + 12u);
+        uint16_t port_subtype = acpi_rd16(t + off + 14u);
+        uint16_t bar_off      = acpi_rd16(t + off + 18u);
+
+        if (port_type == AARCH64_ACPI_DBG2_PORT_SERIAL &&
+            dbg2_uart_subtype_supported(port_subtype) &&
+            gas_cnt >= 1u &&
+            (uint32_t)bar_off <= (uint32_t)dlen &&
+            (uint32_t)dlen - (uint32_t)bar_off >= 12u) {
+            const uint8_t *gas = t + off + bar_off;
+            uint8_t  addr_space = gas[0];
+            uint64_t addr       = acpi_rd64(gas + 4u);
+            if (addr_space == 0u && addr != 0u) {
+                out->dbg2_base  = addr;
+                out->dbg2_iface = (uint8_t)port_subtype;
+                return;
+            }
+        }
+        off += (uint32_t)dlen;
+    }
+}
+
 static void add_gicr_region(struct aarch64_acpi_info *out, uint64_t base,
                             uint64_t size, bool from_gicc)
 {
@@ -214,6 +264,33 @@ static void parse_gtdt(const uint8_t *t, uint32_t len,
         return;
     out->cntp_ppi = acpi_rd32(t + 56u);
     out->cntv_ppi = acpi_rd32(t + 64u);
+
+    if (len < 96u)
+        return;
+    uint32_t pt_count = acpi_rd32(t + 88u);
+    uint32_t pt_off   = acpi_rd32(t + 92u);
+    if (pt_count == 0u || pt_off < 96u || pt_off >= len)
+        return;
+
+    uint32_t off = pt_off;
+    for (uint32_t i = 0u; i < pt_count; ++i) {
+        if (off > len || len - off < 4u)
+            break;
+        uint8_t  ptype = t[off];
+        uint16_t plen  = acpi_rd16(t + off + 1u);
+        if (plen < 4u || (uint32_t)plen > len - off)
+            break;
+        /* GTDT Platform Timer Type 1: ARM SBSA Generic Watchdog (28 bytes). */
+        if (ptype == 1u && plen >= 28u && out->wdt_control_base == 0u) {
+            uint64_t refresh = acpi_rd64(t + off + 4u);
+            uint64_t control = acpi_rd64(t + off + 12u);
+            if (control != 0u && control != UINT64_MAX) {
+                out->wdt_refresh_base = (refresh != UINT64_MAX) ? refresh : 0u;
+                out->wdt_control_base = control;
+            }
+        }
+        off += (uint32_t)plen;
+    }
 }
 
 static void parse_mcfg(const uint8_t *t, uint32_t len,
@@ -245,14 +322,16 @@ static void parse_mcfg(const uint8_t *t, uint32_t len,
         if (eff_base > UINT64_MAX - active_size)
             continue;
 
-        bool dup = false;
+        bool overlap = false;
         for (uint32_t i = 0; i < out->mcfg_count; i++) {
-            if (out->mcfg[i].segment == segment) {
-                dup = true;
+            if (out->mcfg[i].segment == segment &&
+                !(bus_end < out->mcfg[i].bus_start ||
+                  bus_start > out->mcfg[i].bus_end)) {
+                overlap = true;
                 break;
             }
         }
-        if (dup)
+        if (overlap)
             continue;
 
         out->mcfg[out->mcfg_count].base_addr = base_addr;
@@ -268,6 +347,40 @@ struct iort_its_group {
     uint32_t its_id;
 };
 
+struct iort_smmuv3_node {
+    uint32_t node_off;
+    uint32_t id_map_count;
+    uint32_t id_map_off;
+};
+
+static bool iort_lookup_its(const struct iort_its_group *groups, uint32_t count,
+                            uint32_t ref_off, uint32_t *its_id_out)
+{
+    for (uint32_t g = 0u; g < count; ++g) {
+        if (groups[g].node_off == ref_off) {
+            *its_id_out = groups[g].its_id;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void iort_emit_map(struct aarch64_acpi_info *out, uint32_t segment,
+                          uint32_t input_base, uint32_t id_count,
+                          uint32_t output_base, uint32_t its_id,
+                          bool single_map)
+{
+    if (out->iort_map_count >= AARCH64_ACPI_MAX_IORT_MAPS)
+        return;
+    struct aarch64_acpi_iort_map *dst = &out->iort_maps[out->iort_map_count++];
+    dst->segment     = segment;
+    dst->input_base  = input_base;
+    dst->id_count    = id_count;
+    dst->output_base = output_base;
+    dst->its_id      = its_id;
+    dst->single_map  = single_map;
+}
+
 static __attribute__((noinline)) void
 parse_iort(const uint8_t *t, uint32_t len, struct aarch64_acpi_info *out)
 {
@@ -281,8 +394,10 @@ parse_iort(const uint8_t *t, uint32_t len, struct aarch64_acpi_info *out)
 
     struct iort_its_group its_groups[16];
     uint32_t its_group_count = 0u;
+    struct iort_smmuv3_node smmus[16];
+    uint32_t smmu_count = 0u;
 
-    /* Pass 1: collect Type 0 (ITS Group) nodes. */
+    /* Pass 1: collect Type 0 (ITS Group) and Type 4 (SMMUv3) nodes. */
     uint32_t off = node_offset;
     for (uint32_t idx = 0u; idx < node_count; ++idx) {
         if (off > len || len - off < 16u)
@@ -299,6 +414,17 @@ parse_iort(const uint8_t *t, uint32_t len, struct aarch64_acpi_info *out)
                 its_groups[its_group_count].its_id = acpi_rd32(t + off + 20u);
                 its_group_count++;
             }
+        } else if (ntype == 4u && nlen >= 68u && smmu_count < 16u) {
+            uint32_t map_cnt = acpi_rd32(t + off + 8u);
+            uint32_t map_off = acpi_rd32(t + off + 12u);
+            if (map_cnt > 0u &&
+                map_off <= (uint32_t)nlen &&
+                map_cnt <= ((uint32_t)nlen - map_off) / 20u) {
+                smmus[smmu_count].node_off     = off;
+                smmus[smmu_count].id_map_count = map_cnt;
+                smmus[smmu_count].id_map_off   = map_off;
+                smmu_count++;
+            }
         }
         off += (uint32_t)nlen;
     }
@@ -306,7 +432,8 @@ parse_iort(const uint8_t *t, uint32_t len, struct aarch64_acpi_info *out)
     if (its_group_count == 0u)
         return;
 
-    /* Pass 2: collect Type 2 (PCI Root Complex) -> Type 0 (ITS Group) ID maps. */
+    /* Pass 2: collect Type 2 (PCI Root Complex) -> Type 0 (ITS Group) 1-hop
+     * and Type 2 (RC) -> Type 4 (SMMUv3) -> Type 0 (ITS Group) 2-hop ID maps. */
     off = node_offset;
     for (uint32_t idx = 0u; idx < node_count; ++idx) {
         if (off > len || len - off < 16u)
@@ -331,25 +458,72 @@ parse_iort(const uint8_t *t, uint32_t len, struct aarch64_acpi_info *out)
                     uint32_t output_base = acpi_rd32(mp + 8u);
                     uint32_t output_ref  = acpi_rd32(mp + 12u);
                     uint32_t flags       = acpi_rd32(mp + 16u);
-                    bool found_its = false;
-                    uint32_t its_id = 0u;
-                    for (uint32_t g = 0u; g < its_group_count; ++g) {
-                        if (its_groups[g].node_off == output_ref) {
-                            its_id = its_groups[g].its_id;
-                            found_its = true;
-                            break;
-                        }
-                    }
-                    if (!found_its)
+                    bool     single1     = (flags & 1u) != 0u;
+                    uint32_t its_id      = 0u;
+
+                    if (iort_lookup_its(its_groups, its_group_count,
+                                        output_ref, &its_id)) {
+                        iort_emit_map(out, segment, input_base, id_count,
+                                      output_base, its_id, single1);
                         continue;
-                    struct aarch64_acpi_iort_map *dst =
-                        &out->iort_maps[out->iort_map_count++];
-                    dst->segment     = segment;
-                    dst->input_base  = input_base;
-                    dst->id_count    = id_count;
-                    dst->output_base = output_base;
-                    dst->its_id      = its_id;
-                    dst->single_map  = (flags & 1u) != 0u;
+                    }
+
+                    /* Two-hop: RC -> SMMUv3 -> ITS Group. */
+                    for (uint32_t s = 0u; s < smmu_count; ++s) {
+                        if (smmus[s].node_off != output_ref)
+                            continue;
+                        for (uint32_t m2 = 0u; m2 < smmus[s].id_map_count; ++m2) {
+                            if (out->iort_map_count >= AARCH64_ACPI_MAX_IORT_MAPS)
+                                break;
+                            const uint8_t *mp2 =
+                                t + smmus[s].node_off + smmus[s].id_map_off + m2 * 20u;
+                            uint32_t in2    = acpi_rd32(mp2 + 0u);
+                            uint32_t cnt2   = acpi_rd32(mp2 + 4u);
+                            uint32_t out2   = acpi_rd32(mp2 + 8u);
+                            uint32_t ref2   = acpi_rd32(mp2 + 12u);
+                            uint32_t flags2 = acpi_rd32(mp2 + 16u);
+
+                            /* Skip SMMUv3 single-map entries (own Event/PRI/GERR MSIs). */
+                            if ((flags2 & 1u) != 0u)
+                                continue;
+                            if (!iort_lookup_its(its_groups, its_group_count,
+                                                 ref2, &its_id))
+                                continue;
+
+                            uint64_t m2_lo = (uint64_t)in2;
+                            uint64_t m2_hi = m2_lo + (uint64_t)cnt2;
+
+                            if (single1) {
+                                uint64_t sid = (uint64_t)output_base;
+                                if (sid >= m2_lo && sid <= m2_hi) {
+                                    uint64_t dev_id = (uint64_t)out2 + (sid - m2_lo);
+                                    if (dev_id <= UINT32_MAX) {
+                                        iort_emit_map(out, segment, input_base, 0u,
+                                                      (uint32_t)dev_id, its_id, true);
+                                    }
+                                }
+                            } else {
+                                uint64_t mid_lo = (uint64_t)output_base;
+                                uint64_t mid_hi = mid_lo + (uint64_t)id_count;
+                                uint64_t ov_lo  = (mid_lo > m2_lo) ? mid_lo : m2_lo;
+                                uint64_t ov_hi  = (mid_hi < m2_hi) ? mid_hi : m2_hi;
+                                if (ov_lo <= ov_hi) {
+                                    uint64_t c_in  = (uint64_t)input_base + (ov_lo - mid_lo);
+                                    uint64_t c_out = (uint64_t)out2 + (ov_lo - m2_lo);
+                                    uint64_t c_cnt = ov_hi - ov_lo;
+                                    if (c_in <= UINT32_MAX && c_out <= UINT32_MAX &&
+                                        c_cnt <= UINT32_MAX) {
+                                        iort_emit_map(out, segment,
+                                                      (uint32_t)c_in,
+                                                      (uint32_t)c_cnt,
+                                                      (uint32_t)c_out,
+                                                      its_id, false);
+                                    }
+                                }
+                            }
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -404,6 +578,8 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
             continue;
         if (acpi_sig_eq(t, "SPCR"))
             parse_spcr(t, tl, out);
+        else if (acpi_sig_eq(t, "DBG2"))
+            parse_dbg2(t, tl, out);
         else if (acpi_sig_eq(t, "APIC")) {
             if (parse_madt(t, tl, out) != 0)
                 return -1;
@@ -421,6 +597,12 @@ int aarch64_acpi_parse(uint64_t rsdp_phys, uint64_t max_phys,
              * bit 1 = PSCI_USE_HVC. */
             out->psci_use_hvc = (acpi_rd16(t + 129u) & 0x0002u) != 0u;
         }
+    }
+
+    /* Fall back to DBG2 serial console when SPCR is absent or disabled. */
+    if (out->spcr_base == 0u && out->dbg2_base != 0u) {
+        out->spcr_base  = out->dbg2_base;
+        out->spcr_iface = out->dbg2_iface;
     }
 
     return 0;
