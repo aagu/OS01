@@ -1,7 +1,15 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-29）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-30）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-30
+
+- feat(libui,gui-7b): **`GUI-7B` `libui.so` 声明式 UI 内核、纯整数 Flexbox 布局与脏区 Diff 闭环**（[spec](superpowers/specs/2026-12-30-gui-7b-declarative-core-design.md) / [plan](superpowers/plans/2026-12-30-gui-7b-declarative-core.md)）：
+  - 在 `libui/` 既有 `libui_theme.a`（GUI-7A，ABI 不变）旁新增 `libui.a` 与 `libui.so`（`SONAME /lib/libui.so`），交付公开头 `<ui/{layout,state,canvas,wm_bridge,ui}.h>`；双架构 `libui.so` 的 `DT_NEEDED` 严格仅含 `/lib/libwm.so`、`/lib/libgfx.so`、`/lib/libc.so`（零 `libgui.so` / `libinput.a` / `libm.so`），启用 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`）实现双架构 `llvm-objdump` 零浮点指令。
+  - 实现声明式 UI 五大核心模块：帧级 Arena 分配器（O(1) 复位、零逐帧堆分配、OOM 安全降级）、C11 作用域宏 DSL（`UI_BOX`/`UI_ROW`/`UI_COLUMN`/`UI_STACK`/`UI_SCROLL`/`UI_ID_SCOPE`/`UI_ID_INDEX` + `UI_CUSTOM_CANVAS`）、纯整数三趟 Flexbox 布局（`Fixed`/`Fit`/`Grow`/`Percent`、`min`/`max` 迭代冻结、负余数确定性收缩、6 种 `justify`/4 种 `align`/`wrap`、O(N) `gfx_font` UTF-8/CJK 折行与三形态响应式断点）、64-bit FNV-1a 持久化状态池（逆绘制序命中、裁剪遮罩、指针捕获、焦点环、滚轮夹取、2 帧 GC 与原地墓碑重哈希）、Command List 64-bit 哈希脏区 Diff（L1/L2 阴影外扩、空闲帧 0 脏区、`<= 16` 脏区合并）与事件驱动 `poll()` WM 桥接（`WM_EVT_THEME_CHANGED`/`WM_EVT_OUTPUT_SCALE` 自动同步、双缓冲脏区并集、16 MiB 表面预算）。
+  - 接入双架构 sysroot、`user/Makefile`、`config/rootfs.mk`、`config/packages/libgui/recipe.json`（revision 4）、`test-archive-audit` 与 `tools/tests/test_user_build.py`；新增宿主单测 `hosttests/cases/test_ui_core.c`（8 用例，注册 `gui.gui7b.declarative_core`）与 3 场景无头黄金 PPM 套件 `tools/tests/test_ui_core_golden.sh`（`tests/golden/gui7b/manifest.sha256`）。
+  - 验证：`audit_libc_api.py --audit`、`check-test-catalog` / `check-scenarios`（628 场景）、双架构 `lib` / `test-archive-audit` / `DT_NEEDED` / 零浮点指令审计、`test_user_build.py`（9/9）、`test_ui_core` + `test_ui_theme`、GUI-7B 3 场景黄金 PPM（连续两次确定性匹配 + 空闲帧 0 脏区）与既有 5 套 23 场景黄金 PPM 全绿。
 
 ## 2026-12-29
 

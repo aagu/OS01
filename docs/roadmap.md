@@ -18,11 +18,11 @@
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 1 | 仅余 `GUI-6H` RPi 5 7" 真机回归与性能验收；`GUI-6A`–`GUI-6G`（M1–M3 与 GUI-6G）已闭环，`GUI-6H` 双架构 QEMU/Golden/PIE 已验收；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
 | **专题（DISP-1）** | [2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化) | 0 | **已闭环**：`DISP-1A`（双架构 `virtio-gpu-pci` + 脏区批量提交/翻页/硬件光标）与 `DISP-1B`（`libgfx` SSE2/NEON 双架构 SIMD 2D 光栅化）均已闭环 |
-| **专题（GUI-7）** | [现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架) | 3 | `GUI-7A` 已闭环（四库边界锁定 + `libui_theme.a` + `WM_CAP_THEME`/`WM_EVT_THEME_CHANGED` + WM SSD 策略解耦）；余 `GUI-7B`–`GUI-7D`（`libui.so` 声明式内核 → MD3 黄金控件集 → 原生应用迁移；`libinput` 独立静态库已前置拆分闭环） |
+| **专题（GUI-7）** | [现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架) | 2 | `GUI-7A`（四库边界 + `libui_theme.a` + 主题广播）与 `GUI-7B`（`libui.so` 声明式内核 + 纯整数 Flexbox + 脏区 Diff + poll WM 桥接）已闭环；余 `GUI-7C`–`GUI-7D`（MD3 黄金控件集 → 原生应用迁移；`libinput` 独立静态库已前置拆分闭环） |
 | **专题（OPI6P）** | [Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配) | 4 | `OPI6P-M1`–`OPI6P-M4`（替代损坏的 Dragon Q8B，对标 RPi5 适配度：平台/DBG2/IORT/MCFG 底座 → DWC3 xHCI + TF/键鼠 → 双 RTL8126 5GbE + SSH → 温控/风扇与真机回归）；硬件采集基线见 [`2026-12-29-orangepi6plus-uefi-hardware-info.md`](superpowers/reports/2026-12-29-orangepi6plus-uefi-hardware-info.md) |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：下一阶段重点推进 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)（`GUI-7B`–`GUI-7D`）与 [DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化)（`DISP-1B`），并完成 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 仅余的 `GUI-6H` RPi 5 7" 真机验收；物理机硬件适配侧以 [OPI6P：Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配)（`OPI6P-M1`–`OPI6P-M4`）接替已损坏退役的 Radxa Dragon Q8B，目标对标 RPi5 同等适配度；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
+推进顺序：下一阶段重点推进 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)（`GUI-7C`–`GUI-7D`）与 [DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化)（`DISP-1B`），并完成 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 仅余的 `GUI-6H` RPi 5 7" 真机验收；物理机硬件适配侧以 [OPI6P：Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配)（`OPI6P-M1`–`OPI6P-M4`）接替已损坏退役的 Radxa Dragon Q8B，目标对标 RPi5 同等适配度；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -82,14 +82,13 @@
 
 ## GUI-7：现代化 MD3 控件库与声明式 UI 框架
 
-> 定位：接续 `GUI-6` 的应用层 UI 基础设施专题；前置：`GUI-6E` ✅、`FONT-1`/`FONT-2` ✅（`gfx_font` TTF 管线与 FreeType2 hinting 后端）、`OSREF-2` ✅（`wm.ipc` v2）；`GUI-7A` 已闭环（四库边界 + `libui_theme.a`），`libinput` 已独立拆分。
+> 定位：接续 `GUI-6` 的应用层 UI 基础设施专题；前置：`GUI-6E` ✅、`FONT-1`/`FONT-2` ✅（`gfx_font` TTF 管线与 FreeType2 hinting 后端）、`OSREF-2` ✅（`wm.ipc` v2）；`GUI-7A`（四库边界 + `libui_theme.a`）与 `GUI-7B`（`libui.so` 声明式内核）已闭环，`libinput` 已独立拆分。
 > 目标：提供纯 C11 共享库 `libui.so`，采用「混合声明式 API（C11 作用域宏描述树）+ 帧级 Arena 分配 + ID 索引持久化交互状态池 + Command List 脏矩形 Diff」架构，消除新增程序重复适配 MD3 主题与手绘控件的样板代码，天然适配 Desktop / Compact / Mobile 三形态与 HiDPI 缩放。
 
-### 剩余里程碑（GUI-7B–7D）
+### 剩余里程碑（GUI-7C–7D）
 
 | 里程碑 | 子专题 | 当前状态 / 剩余范围 |
 |--------|--------|---------------------|
-| **M2 声明式框架内核** | `GUI-7B` `libui.so` 内核、纯整数 Flexbox 布局与脏区 Diff | 待 Spec/实施：实现帧级 Arena 节点分配器（零 `malloc`/`free` 碎片）、C11 作用域宏声明式 DSL（`UI_ROW`/`UI_COLUMN` 等）、纯整数 Flexbox 布局引擎（`Fixed`/`Fit`/`Grow`/`Percent` + `gfx_font` 文本折行度量 + 三形态响应式断点）、ID 索引持久化交互状态池（`hovered`/`active`/`focused`/`scroll`）、Command List 脏矩形 Diff 输出最小 `dirty_rect`，以及 `UI_CUSTOM_CANVAS` 自定义画布逃生舱 |
 | **M3 MD3 黄金控件集** | `GUI-7C` 核心 MD3 控件、虚拟列表、文本输入与 `/bin/ui_gallery` | 待 Spec/实施：实现首批 80/20 高频控件——交互类（`Button` 四变体/`IconButton`/`Switch`/`Checkbox`/`Radio`/`Slider`/`Chip`）、容器与导航类（`Card`/`ListItem`/`TopAppBar`/`NavigationRail`/`NavigationBar`/`Tabs`/`ScrollView`/`UI_VIRTUAL_LIST`/`Dialog`/`Popover`）、输入类（单行 UTF-8 `TextField`，接入 `WM_CAP_CLIPBOARD` 剪贴板）；内置统一键盘焦点环（`Tab`/`Shift+Tab`）与方向键导航；交付回归展厅 `/bin/ui_gallery` |
 | **M4 真实应用迁移** | `GUI-7D` 原生应用迁移验证与双架构 QEMU E2E | 待 Spec/实施：使用 `libui.so` 迁移或新建 1~2 个高频原生应用（如 `Settings` / `monitor` 或 `wm_shell` Overlay 面板），以真实业务反哺并冻结 `libui` v1 API；验证样板代码收敛、运行时 SHM 占用与双架构交互/换肤回归 |
 
@@ -184,6 +183,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`GUI-7B`：`libui.so` 声明式 UI 内核、纯整数 Flexbox 布局与脏区 Diff 闭环**（帧级 Arena 零逐帧分配、C11 作用域宏 DSL、`UI_CUSTOM_CANVAS`、纯整数三趟 Flexbox 与 UTF-8/CJK 折行、三形态响应式断点、64-bit ID 持久化状态池与原地墓碑重哈希、Command List 64-bit 哈希脏区 Diff 与阴影外扩、事件驱动 `poll()` WM 桥接与 16 MiB 表面预算；双架构 `libui.so`/`libui.a` 零浮点、严格 `DT_NEEDED` 仅 `/lib/libwm.so`+`/lib/libgfx.so`+`/lib/libc.so`；`test_ui_core` 8 用例与 3 场景黄金 PPM 通过，既有 5 套 23 场景黄金 PPM 零漂移） | 12-30 | [changelog](changelog.md#2026-12-30) · [gui](gui/gui.md) · [spec](superpowers/specs/2026-12-30-gui-7b-declarative-core-design.md) |
 | **`DISP-1B`：`libgfx` 双架构 SIMD 2D 光栅化快路径闭环（`DISP-1` 全部闭环）**（私有 `libgfx/gfx_simd.{h,c}` 实现基线 SSE2 与基线 ARMv8-A NEON 五大纯整数 span 内核，接入 `fill_rect` / `blit_opaque` / `blit_argb_alpha` / `draw_glyph_alpha` / 圆角矩形内部填充；`test_gfx_simd` 9 用例 `133,441` 断言逐位等价、`-O2` alpha 混合加速 `2.50x`–`3.56x`；5 套 23 场景黄金 PPM 零漂移、双架构 ISA/归档/PIE 审计与 QEMU `wm`/`terminal-wm` `SMP=1/2` 全绿） | 12-29 | [changelog](changelog.md#2026-12-29) · [gui](gui/gui.md) · [spec](superpowers/specs/2026-12-29-disp-1b-libgfx-simd-design.md) |
 | **路线图清理（2026-12-29，GUI-6 M3/M4、DISP-1A、GUI-7A 闭环）**：移除已完成 `GUI-6E`/`GUI-6F`/`GUI-6G` 里程碑与 `GUI-6H` 已完成验收描述（GUI-6 未完成项 4→1，仅余 RPi 5 7" 真机验收），移除 `DISP-1A` 行（DISP-1 2→1），移除 `GUI-7A` 行（保留 `GUI-7B`–`GUI-7D`）；基准更新至 `22c8ca00`；测试目录计数刷新为 `config/test-catalog.json` 637 条目 / `config/test-scenarios.json` 626 场景（0 空 `scenarios`）；同步 gui/gui6/driver/structure/testing/changelog 文档 | 12-29 | [changelog](changelog.md#2026-12-29) |
 | **`FONT-2`：`libgfx` TTF 后端切换至 FreeType2 2.15.0 hinting 闭环**（裁剪内存-only FreeType2：TrueType/CFF/TTC + `FT_LOAD_FORCE_AUTOHINT` 回退；`gfx_ttf_stb.c` 与 vendored `stb_truetype.h` 移除，6 个隐藏 `gfx_ttf_backend_*` 入口隔离符号；终端 ASCII 墨迹边界扫描；5 套 23 场景黄金 PPM 重基线，9 个宿主单测与双架构静态/动态 PIE 审计通过） | 12-29 | [report](superpowers/reports/2026-12-29-font-2-freetype-report.md) · [spec](superpowers/specs/2026-12-28-font-2-freetype-hinting-design.md) |
