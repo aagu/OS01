@@ -6437,6 +6437,28 @@
       "requires": []
     },
     {
+      "id": "test_aarch64_smmuv3",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "driver.aarch64.smmuv3_bypass"
+      ],
+      "link": "aarch64-smmuv3",
+      "subcases": [
+        "test_iort_smmuv3_parsing",
+        "test_smmuv3_already_bypass",
+        "test_smmuv3_quiesce_active_storm_and_abort",
+        "test_smmuv3_error_paths"
+      ],
+      "source": "hosttests/cases/test_aarch64_smmuv3.c",
+      "subject": "aarch64-smmuv3",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_aarch64_ssh",
       "layer": "harness",
       "subsystem": "test-framework",

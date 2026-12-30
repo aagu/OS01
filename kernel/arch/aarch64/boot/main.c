@@ -16,6 +16,7 @@
 #include <arch/aarch64/rp1_xhci.h>     // aarch64_rp1_xhci_prepare
 #include <arch/aarch64/q8b_xhci.h>     // aarch64_q8b_xhci_prepare
 #include <arch/aarch64/sky1_xhci.h>    // aarch64_sky1_xhci_prepare
+#include <arch/aarch64/smmuv3_check.h> // aarch64_smmuv3_prepare
 #include <arch/aarch64/q8b_sdhci.h>    // aarch64_q8b_sdhci_prepare
 #include <arch/aarch64/q8b_fan.h>       // aarch64_q8b_fan_prepare
 #include <arch/aarch64/rp1_pcie.h>     // aarch64_rp1_pcie_prepare
@@ -793,6 +794,7 @@ void arch_boot_controllers(const struct boot_context *bootctx)
     (void)aarch64_rp1_eth_prepare(bootctx);
     (void)aarch64_thermal_prepare(bootctx);
     (void)aarch64_q8b_xhci_prepare(bootctx);
+    (void)aarch64_smmuv3_prepare(bootctx);
     (void)aarch64_sky1_xhci_prepare(bootctx);
     (void)aarch64_q8b_sdhci_prepare(bootctx);
     (void)aarch64_q8b_fan_prepare(bootctx);

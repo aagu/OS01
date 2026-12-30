@@ -19,6 +19,7 @@
 #define AARCH64_ACPI_MAX_MCFG_ALLOCS        8u
 #define AARCH64_ACPI_MAX_ITS                4u
 #define AARCH64_ACPI_MAX_IORT_MAPS          16u
+#define AARCH64_ACPI_MAX_SMMUV3             4u
 
 struct aarch64_acpi_gic_region {
     uint64_t base;
@@ -46,6 +47,15 @@ struct aarch64_acpi_iort_map {
     uint32_t output_base;
     uint32_t its_id;
     bool     single_map;
+};
+
+struct aarch64_acpi_smmuv3_desc {
+    uint64_t base_addr;
+    uint32_t flags;
+    uint32_t event_gsiv;
+    uint32_t pri_gsiv;
+    uint32_t gerr_gsiv;
+    uint32_t sync_gsiv;
 };
 
 struct aarch64_acpi_info {
@@ -77,6 +87,8 @@ struct aarch64_acpi_info {
     struct aarch64_acpi_its_desc its[AARCH64_ACPI_MAX_ITS];
     uint32_t  iort_map_count;
     struct aarch64_acpi_iort_map iort_maps[AARCH64_ACPI_MAX_IORT_MAPS];
+    uint32_t  smmuv3_count;
+    struct aarch64_acpi_smmuv3_desc smmuv3[AARCH64_ACPI_MAX_SMMUV3];
     /* Populated by UEFI acpi_early.c handoff planner/packer (AML-3). */
     bool      psci_use_hvc;
     bool      hw_reduced_acpi;

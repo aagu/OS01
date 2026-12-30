@@ -93,6 +93,8 @@ uint64_t dtb_pl031_base(void);
 uint64_t dtb_pl031_size(void);
 uint64_t dtb_wdt_control_base(void);
 uint64_t dtb_wdt_refresh_base(void);
+uint32_t dtb_smmuv3_count(void);
+uint64_t dtb_smmuv3_base(uint32_t i);
 bool dtb_is_qemu_virt(void);
 enum psci_conduit dtb_psci_conduit(void);
 /* Legacy accessor encoding: SMC=0, HVC=1, unavailable=UINT32_MAX. */
