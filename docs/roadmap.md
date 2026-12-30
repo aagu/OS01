@@ -91,6 +91,9 @@
 |--------|--------|---------------------|
 | **M4 真实应用迁移** | `GUI-7D` 原生应用迁移验证与双架构 QEMU E2E | 待 Spec/实施：使用 `libui.so` 迁移或新建 1~2 个高频原生应用（如 `Settings` / `monitor` 或 `wm_shell` Overlay 面板），以真实业务反哺并冻结 `libui` v1 API；验证样板代码收敛、运行时 SHM 占用与双架构交互/换肤回归 |
 
+**GUI-7D 实现注意事项**：
+- **覆盖层声明顺序**：`ui_begin_overlay_box()` 目前总是把 `Dialog` / `Popover` 节点挂到 `ctx->root` 末尾，且模态焦点/命中屏障基于 paint/focus order。应用必须在页面内容**之后**声明 `UI_DIALOG` / `UI_POPOVER`；若在页面之前声明，后续流式节点会获得更高的 paint/focus order，可能盖住覆盖层并绕过模态焦点陷阱。迁移原生应用时遵守「覆盖层后置」约定，或作为 `GUI-7D` 候选改进把 overlay 统一收集到独立绘制/焦点层（按声明次序在所有流程节点之后渲染）。
+
 **统一工程门禁（每个 GUI-7 专题必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 完整构建与 `audit_user_pie.py`；`config/rootfs.mk` 与 `mk/components/image.mk`（`rootfs.product.manifest`）同步校验；`libui` / `ui_gallery` 无头 PPM 黄金回归；`GUI-7D` 补齐双架构 QEMU E2E。
 **架构约束与边界**：保持 `poll()` 事件驱动重绘（零 60fps 空转）；核心布局与渲染保持纯整数确定性以消除跨架构 Golden 抖动；与 `DISP-1` 通过「`dirty_rect` 输出 + `libgfx` 绘制」完全解耦；严守 `GUI_SURFACE_BUDGET_BYTES = 16 MiB` per-process；克制 60fps 涟漪动画（以 MD3 静态 State Layer 为主）；不引入脚本引擎或 GC 运行时；终端/实时波形等特化视图通过 `UI_CUSTOM_CANVAS` 嵌入。IME、屏幕虚拟键盘、图形化代码编辑器、运行时莫奈取色与高斯模糊作为 `GUI-7` 之后的扩展项。
 

@@ -1,6 +1,6 @@
 # GUI-7C Design Spec: MD3 Golden Widget Set, Virtual List, UTF-8 TextField & `/bin/ui_gallery`
 
-- **Status**: Draft (pending spec review)
+- **Status**: Approved
 - **Date**: 2026-12-30
 - **Milestone**: `GUI-7C` (M3 of GUI-7: Modern MD3 Widget Kit & Declarative UI Framework)
 - **Base Commit**: `bf0f9bd` (`master`, after GUI-7B merge)
@@ -15,7 +15,7 @@ Deliver the 80/20 Material Design 3 widget library on top of GUI-7B's declarativ
 1. **Core Input, Focus-Trap & Clipboard Extensions** (`libui/include/ui/{state,ui,wm_bridge}.h`, `ui_state.c`, `ui_core.c`, `ui_wm_bridge.c`):
    - Extended PS/2 Set 1 key constants (`ESC`, `BACKSPACE`, `DELETE`, `LEFT`/`RIGHT`/`UP`/`DOWN`, `HOME`/`END`, `PAGE_UP`/`PAGE_DOWN`, `A`/`C`/`V`/`X`) and `CTRL`/`ALT` modifier masks.
    - Per-frame key event ring (fixed capacity 32, zero per-frame malloc) so focused widgets (`TextField`, `Slider`, `Tabs`, `NavRail`/`NavBar`, `Dialog`/`Popover`) consume keyboard events cleanly during tree build.
-   - Programmatic focus API (`ui_set_focus`, `ui_get_focus`, `ui_clear_focus`) and modal focus/hit-test scoping (`ui_modal_begin` / `ui_modal_end`) so open `Dialog` overlays trap `Tab`/`Shift+Tab` and block background clicks.
+   - Programmatic focus API (`ui_set_focus`, `ui_get_focus`, `ui_clear_focus`) and modal focus/hit-test scoping (`UI_FLAG_MODAL_SCOPE` on overlay containers) so open `Dialog` overlays trap `Tab`/`Shift+Tab` and block background clicks.
    - Cross-window UTF-8 clipboard hook interface (`ui_clipboard_hooks_t`, `ui_set_clipboard_hooks`, `UI_INPUT_CLIPBOARD`) wired in `ui_wm_bridge.c` via `WM_CAP_CLIPBOARD` (`wm_clipboard_set_text` / `wm_clipboard_request` / `on_clipboard_data`).
 2. **Interactive MD3 Widgets** (`libui/include/ui/widgets.h`, `libui/src/ui_widgets_basic.c`):
    - `Button` (4 variants: `Filled`, `Tonal`, `Outlined`, `Text`; optional leading icon)
@@ -27,7 +27,7 @@ Deliver the 80/20 Material Design 3 widget library on top of GUI-7B's declarativ
    - `Chip` (3 variants: `Assist`, `Filter`, `Input`)
 3. **Containers, Navigation & Virtual List** (`libui/src/ui_widgets_nav.c`):
    - `Card` (`Elevated`, `Filled`, `Outlined`)
-   - `ListItem` (1-line 56dp / 2-line 72dp with leading icon & trailing text)
+   - `ListItem` (1-line 48dp / 2-line 64dp, 52dp 1-line on Mobile, with leading icon & trailing text)
    - `TopAppBar` (title + optional leading nav icon + trailing action slot)
    - `NavigationRail` (Desktop/Compact vertical rail with `Up`/`Down` keyboard nav)
    - `NavigationBar` (Mobile bottom bar with `Left`/`Right` keyboard nav)
@@ -248,7 +248,7 @@ All widgets follow a consistent, ergonomic C11 immediate-declarative pattern:
    ```
    - Keyboard arrow navigation: when any item inside `ui_nav_rail` has focus, `Up`/`Down` moves `*selected` (wrapping or clamping cleanly) and moves focus to the newly selected item; `ui_nav_bar` and `ui_tabs` handle `Left`/`Right` identically.
 5. **ScrollView**:
-   - `UI_SCROLL_VIEW(ctx, id, style)`: wraps `UI_SCROLL` inside a `UI_STACK` so a thin 4dp vertical scrollbar thumb is overlaid on the right edge when `content_h > inner_h`.
+   - `UI_SCROLL_VIEW(ctx, id, style)`: wraps `UI_SCROLL` inside a `UI_STACK` so a thin 6dp vertical scrollbar thumb is overlaid on the right edge when `content_h > inner_h`.
 6. **Virtual List (`UI_VIRTUAL_LIST`)**:
    ```c
    typedef struct ui_vlist_range {
@@ -261,7 +261,7 @@ All widgets follow a consistent, ergonomic C11 immediate-declarative pattern:
    ui_vlist_range_t ui_vlist_begin(ui_ctx_t *ctx, const char *id,
                                    uint32_t total_count, int32_t item_h_dp,
                                    ui_style_t style);
-   void ui_vlist_end(ui_ctx_t *ctx, int32_t bot_pad_dp);
+   void ui_vlist_end(ui_ctx_t *ctx, const char *id, int32_t bot_pad_dp);
    ```
    - Reads persisted `scroll_y` and `inner_h` (converted to dp via `ui_px_to_dp` using `ctx->scale_pct`, falling back to `viewport_h` on frame 1 before `inner_h` is known).
    - Computes `first = max(0, scroll_y_dp / item_h_dp - 1)` and `end = min(total_count, (scroll_y_dp + view_h_dp) / item_h_dp + 2)`.
@@ -328,7 +328,7 @@ uint32_t ui_textfield(ui_ctx_t *ctx, const char *id,
      - Checks `Escape` key in `frame_keys` -> sets `*open = false` and closes cleanly.
      - Emits a full-viewport modal backdrop (`UI_FLAG_INTERACTIVE | UI_FLAG_MODAL_SCOPE`, `bg = 0x66000000u`, `justify = CENTER`, `align = CENTER`) positioned over the root via a dedicated overlay stack layer.
      - Clicking the backdrop outside the dialog card dismisses (`*open = false`).
-     - Inside the centered dialog card (`min_w = 280dp`, `max_w = 560dp`, `radius_dp = 28`, `elevation = 2`, `bg = surface_container_high`, `padding = 24dp`, `gap = 16dp`), renders optional title and yields body to caller (where caller places content and action buttons).
+     - Inside the centered dialog card (`min_w = 280dp`, `max_w = 520dp`, `radius_dp = 28`, `elevation = 2`, `bg = surface_container_high`, `padding = 24dp`, `gap = 16dp`), renders optional title and yields body to caller (where caller places content and action buttons).
 2. **Popover**:
    ```c
    bool ui_popover_begin(ui_ctx_t *ctx, const char *id, ui_rect_t anchor_rect,

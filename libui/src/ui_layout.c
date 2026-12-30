@@ -941,7 +941,7 @@ static void pass3_resolve_y(ui_ctx_t *ctx, ui_node_t *n)
         } else if (c->style.h.kind == UI_SIZE_KIND_PERCENT) {
             ch = resolve_percent_px(ctx->viewport_h, c->style.h.value);
         } else {
-            ch = c->fit_h;
+            ch = ui_min_i32(c->fit_h, avail_h);
         }
         c->rect.h = clamp_min_max(ch, c->min_h_px, c->max_h_px);
         pass3_resolve_y(ctx, c);

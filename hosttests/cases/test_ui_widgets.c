@@ -302,6 +302,25 @@ static void test_navigation_arrow_keys(void)
     assert_true(ui_end_frame(ctx) == 0);
     assert_eq(rail_sel, 1);
 
+    /* Tab twice from rail item 1 -> rail item 2 -> tabs tab 0; Right moves tabs 0 -> 1 */
+    for (int t = 0; t < 2; t++) {
+        push_key(ctx, UI_KEY_TAB, 0u, 0u);
+        ui_begin_frame(ctx);
+        UI_ROW(ctx, "nav_root", row) {
+            (void)ui_nav_rail(ctx, "rail", items, 3u, &rail_sel);
+            (void)ui_tabs(ctx, "tabs", tabs, 3u, &tab_sel);
+        }
+        assert_true(ui_end_frame(ctx) == 0);
+    }
+    push_key(ctx, UI_KEY_RIGHT, 0u, 0u);
+    ui_begin_frame(ctx);
+    UI_ROW(ctx, "nav_root", row) {
+        (void)ui_nav_rail(ctx, "rail", items, 3u, &rail_sel);
+        (void)ui_tabs(ctx, "tabs", tabs, 3u, &tab_sel);
+    }
+    assert_true(ui_end_frame(ctx) == 0);
+    assert_eq(tab_sel, 1);
+
     ui_ctx_destroy(ctx);
 }
 
@@ -496,6 +515,45 @@ static void test_textfield_utf8_and_clipboard(void)
     assert_true(ui_end_frame(ctx) == 0);
     assert_true((res & UI_TEXTFIELD_SUBMITTED) != 0u);
 
+    /* Click-to-caret at start (pad_x=12 -> rel_x < 0), Delete, End, Shift+Left, Backspace */
+    push_click(ctx, r.x + 2, r.y + r.h / 2);
+    ui_begin_frame(ctx);
+    (void)ui_textfield(ctx, "tf1", &tf, &opts);
+    assert_true(ui_end_frame(ctx) == 0);
+    assert_eq(tf.cursor, 0u);
+    assert_eq(tf.sel_anchor, 0u);
+
+    push_key(ctx, UI_KEY_DELETE, 0u, 0u);
+    ui_begin_frame(ctx);
+    res = ui_textfield(ctx, "tf1", &tf, &opts);
+    assert_true(ui_end_frame(ctx) == 0);
+    assert_true((res & UI_TEXTFIELD_CHANGED) != 0u);
+    assert_true(strcmp(tf.buf, "ello OS01") == 0);
+    assert_eq(tf.len, 9u);
+
+    push_key(ctx, UI_KEY_END, 0u, 0u);
+    ui_begin_frame(ctx);
+    (void)ui_textfield(ctx, "tf1", &tf, &opts);
+    assert_true(ui_end_frame(ctx) == 0);
+    assert_eq(tf.cursor, 9u);
+    assert_eq(tf.sel_anchor, 9u);
+
+    push_key(ctx, UI_KEY_LEFT, UI_MOD_LSHIFT, 0u);
+    ui_begin_frame(ctx);
+    (void)ui_textfield(ctx, "tf1", &tf, &opts);
+    assert_true(ui_end_frame(ctx) == 0);
+    assert_eq(tf.cursor, 8u);
+    assert_eq(tf.sel_anchor, 9u);
+
+    push_key(ctx, UI_KEY_BACKSPACE, 0u, 0u);
+    ui_begin_frame(ctx);
+    res = ui_textfield(ctx, "tf1", &tf, &opts);
+    assert_true(ui_end_frame(ctx) == 0);
+    assert_true((res & UI_TEXTFIELD_CHANGED) != 0u);
+    assert_true(strcmp(tf.buf, "ello OS0") == 0);
+    assert_eq(tf.len, 8u);
+    assert_eq(tf.cursor, 8u);
+
     ui_ctx_destroy(ctx);
 }
 
@@ -531,6 +589,19 @@ static void test_dialog_focus_trap_and_popover(void)
     }
     assert_true(ui_end_frame(ctx) == 0);
     assert_true(r_bg.w > 0 && r_da.w > 0);
+
+    /* Clicking inside the dialog card must reach the dialog button (not scrim) */
+    push_click(ctx, r_da.x + 4, r_da.y + r_da.h / 2);
+    ui_begin_frame(ctx);
+    if (ui_button(ctx, "bg_btn", "Background", GFX_ICON_COUNT, UI_BTN_FILLED, true)) bg_clicks++;
+    UI_DIALOG(ctx, "dlg", "Confirm", &dlg_open) {
+        if (ui_button(ctx, "dlg_a", "A", GFX_ICON_COUNT, UI_BTN_TEXT, true)) dlg_clicks++;
+        if (ui_button(ctx, "dlg_b", "B", GFX_ICON_COUNT, UI_BTN_FILLED, true)) dlg_clicks++;
+    }
+    assert_true(ui_end_frame(ctx) == 0);
+    assert_eq(dlg_clicks, 1);
+    assert_eq(bg_clicks, 0);
+    assert_true(dlg_open == true);
 
     /* Click on background button coordinates -> blocked by modal scrim! */
     push_click(ctx, r_bg.x + 10, r_bg.y + 10);
