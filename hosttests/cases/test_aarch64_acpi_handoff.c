@@ -424,9 +424,86 @@ static void test_table_overflow_sets_truncated_flag(void)
     assert_eq(info.packed_table_count, 32u);
 }
 
+static size_t build_opi6p_dbg2(size_t *cursor)
+{
+    /* Exact Orange Pi 6 Plus DBG2 layout (Length=92):
+     * Header (36) + OffsetDbgDeviceInfo (4) + NumberDbgDeviceInfo (4) = 44
+     * Debug Device Info (48 bytes):
+     *   [0]=rev(0), [1..2]=len(48), [3]=num_regs(1), [4..5]=ns_len(10),
+     *   [6..7]=ns_off(38), [8..9]=oem_len(0), [10..11]=oem_off(0),
+     *   [12..13]=port_type(0x8000), [14..15]=port_subtype(0x0003 PL011),
+     *   [16..17]=reserved(0), [18..19]=base_off(22), [20..21]=size_off(34),
+     *   [22..33]=GAS(space=0, bw=32, bo=0, as=3, addr=0x040D0000),
+     *   [34..37]=AddressSize(0x1000),
+     *   [38..47]="\\_SB.COM2\0"
+     */
+    uint8_t body[92 - 36];
+    memset(body, 0, sizeof(body));
+    put32(body + 0, 44u);  /* OffsetDbgDeviceInfo */
+    put32(body + 4, 1u);   /* NumberDbgDeviceInfo */
+    uint8_t *dev = body + 8;
+    dev[0] = 0u;
+    put16(dev + 1, 48u);
+    dev[3] = 1u;
+    put16(dev + 4, 10u);
+    put16(dev + 6, 38u);
+    put16(dev + 12, 0x8000u);
+    put16(dev + 14, 0x0003u);
+    put16(dev + 18, 22u);
+    put16(dev + 20, 34u);
+    dev[22] = 0u;  /* System Memory */
+    dev[23] = 32u;
+    dev[24] = 0u;
+    dev[25] = 3u;
+    put64(dev + 26, UINT64_C(0x040D0000));
+    put32(dev + 34, 0x1000u);
+    memcpy(dev + 38, "\\_SB.COM2", 10);
+    return append_table(cursor, "DBG2", 0, body, sizeof(body));
+}
+
+static void test_dbg2_packed_without_spcr_fallback(void)
+{
+    memset(s_src, 0, sizeof(s_src));
+    memset(s_dst, 0, sizeof(s_dst));
+    size_t cur = 0x100;
+    uint64_t base = (uint64_t)(uintptr_t)s_src;
+
+    size_t madt_off = build_madt(&cur);
+    size_t dbg2_off = build_opi6p_dbg2(&cur);
+    size_t gtdt_off = build_gtdt(&cur);
+
+    /* XSDT has MADT + DBG2 + GTDT (no SPCR, matching Orange Pi 6 Plus UEFI) */
+    uint64_t xsdt_entries[] = {
+        base + madt_off,
+        base + dbg2_off,
+        base + gtdt_off,
+    };
+    uint64_t rsdp_pa = build_rsdp_xsdt(&cur, xsdt_entries, 3);
+
+    uint32_t out_size = 0;
+    struct aarch64_acpi_info info;
+    memset(&info, 0, sizeof(info));
+
+    int rc = pack_via_uefi_handoff(rsdp_pa, s_dst, sizeof(s_dst), &out_size, &info);
+    assert_eq(rc, 0);
+    assert_eq(info.dbg2_base, UINT64_C(0x040D0000));
+    assert_eq(info.dbg2_iface, AARCH64_ACPI_SPCR_IFACE_PL011);
+    assert_eq(info.spcr_base, UINT64_C(0x040D0000));
+    assert_eq(info.spcr_iface, AARCH64_ACPI_SPCR_IFACE_PL011);
+
+    /* Re-parse packed handoff RSDP and confirm DBG2 survived relocation */
+    struct aarch64_acpi_info parsed;
+    uint64_t mpidrs[4] = { 0 };
+    assert_eq(aarch64_acpi_parse((uint64_t)(uintptr_t)s_dst, 0u, &parsed, mpidrs, 4u), 0);
+    assert_eq(parsed.dbg2_base, UINT64_C(0x040D0000));
+    assert_eq(parsed.spcr_base, UINT64_C(0x040D0000));
+    assert_eq(parsed.spcr_iface, AARCH64_ACPI_SPCR_IFACE_PL011);
+}
+
 HOST_CASE(aarch64_acpi_handoff, test_full_hw_reduced_aml_pack, NULL, test_full_hw_reduced_aml_pack, NULL);
 HOST_CASE(aarch64_acpi_handoff, test_non_hw_reduced_degrades_to_static, NULL, test_non_hw_reduced_degrades_to_static, NULL);
 HOST_CASE(aarch64_acpi_handoff, test_short_facp_bounds_degrades_safely, NULL, test_short_facp_bounds_degrades_safely, NULL);
 HOST_CASE(aarch64_acpi_handoff, test_table_overflow_sets_truncated_flag, NULL, test_table_overflow_sets_truncated_flag, NULL);
+HOST_CASE(aarch64_acpi_handoff, test_dbg2_packed_without_spcr_fallback, NULL, test_dbg2_packed_without_spcr_fallback, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
