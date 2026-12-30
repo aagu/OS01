@@ -115,6 +115,11 @@ _start:
     mov     x0, #1
     lsl     x0, x0, #31                        /* HCR_EL2.RW = 1 */
     msr     hcr_el2, x0
+    /* EL1 reads the virtual IDs; seed both from this PE before eret. */
+    mrs     x0, mpidr_el1
+    msr     vmpidr_el2, x0
+    mrs     x0, midr_el1
+    msr     vpidr_el2, x0
     mov     x0, #0x33ff                        /* CPTR_EL2: TFP=0 (allow FP/SIMD at EL1/EL0) */
     msr     cptr_el2, x0
     mov     x0, #0x3c5                         /* SPSR_EL2 = EL1h + DAIF */

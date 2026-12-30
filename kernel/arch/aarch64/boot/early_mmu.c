@@ -134,6 +134,11 @@ void aarch64_build_boot_page_tables(uint64_t tables[AARCH64_BOOT_PT_COUNT][512],
             tables[table][slot] = pa | block_flags | attrs | pxn;
         }
     }
+#if AARCH64_PLATFORM_ID == AARCH64_PLATFORM_ID_OPI6PLUS
+    /* Leave PA [0, 2 MiB) unmapped in the shared M0 root on Sky1 / Orange Pi
+     * 6 Plus to avoid hanging subsequent PSCI SMC calls. */
+    tables[2][0] = 0;
+#endif
 }
 
 /* Device blocks are never executable and never shareable: the same
