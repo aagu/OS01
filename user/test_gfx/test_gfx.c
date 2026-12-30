@@ -674,9 +674,10 @@ static int font_probe_mode(void)
         uint32_t           cp;
         uint16_t           px;
     } k_samples[] = {
-        { "sans.ttf", GFX_FONT_FAMILY_SANS, 0x0048u, 14u }, /* 'H' */
-        { "mono.ttf", GFX_FONT_FAMILY_MONO, 0x0048u, 16u }, /* 'H' */
-        { "cjk.ttf",  GFX_FONT_FAMILY_CJK,  0x4E2Du, 14u }, /* '中' */
+        { "sans.ttf",  GFX_FONT_FAMILY_SANS,  0x0048u, 14u }, /* 'H' */
+        { "mono.ttf",  GFX_FONT_FAMILY_MONO,  0x0048u, 16u }, /* 'H' */
+        { "cjk.ttf",   GFX_FONT_FAMILY_CJK,   0x4E2Du, 14u }, /* '中' */
+        { "icons.ttf", GFX_FONT_FAMILY_ICONS, 0xEB8Eu, 24u }, /* GFX_ICON_TERMINAL */
     };
     for (size_t i = 0u; i < sizeof(k_samples) / sizeof(k_samples[0]); i++) {
         gfx_font_face_t *face = gfx_font_default(k_samples[i].fam);
