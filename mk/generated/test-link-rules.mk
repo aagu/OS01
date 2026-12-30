@@ -1008,6 +1008,12 @@ $(TEST_BLD)/test_syscall_dispatch.o: $(TEST_CASES)/test_syscall_dispatch.c
 $(TEST_BLD)/test_syscall_dispatch.elf: $(TEST_BLD)/test_syscall_dispatch.o $(LINK_GROUP_syscall-dispatch)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_syscall-dispatch) -o $@ $^
 
+$(TEST_BLD)/test_terminal_pty.o: $(TEST_CASES)/test_terminal_pty.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-pty)),$(LINK_CFLAGS_terminal-pty),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_terminal_pty.elf: $(TEST_BLD)/test_terminal_pty.o $(LINK_GROUP_terminal-pty)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_terminal-pty) -o $@ $^
+
 $(TEST_BLD)/test_terminal_suite.o: $(TEST_CASES)/test_terminal_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_terminal-suite)),$(LINK_CFLAGS_terminal-suite),$(HOST_CFLAGS)) -c $< -o $@
