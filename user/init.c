@@ -524,7 +524,7 @@ static void parse_inittab(void)
 static void setup_fallback_actions(void)
 {
     printf("init: no /etc/inittab, using built-in defaults\n");
-    add_action(ACT_RESPAWN, "", "/bin/terminal");
+    add_action(ACT_RESPAWN, "", "/bin/console");
 }
 
 // ── Non-interactive testd hook (TEST-1) ─────────────────────

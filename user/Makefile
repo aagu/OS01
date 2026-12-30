@@ -119,7 +119,7 @@ USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lsblk lspci lsusb mount \
                          mousetest netmodeltest nettest poweroff \
                          reboot sh sigtest smp_stress socktest spin umount \
                          udptest \
-                         wm_shell settings doom files packages gui_gallery ui_gallery monitor setres terminal tetris wm wm_demo wm_gui_app wm_wallpaper \
+                         wm_shell settings doom files packages gui_gallery ui_gallery monitor setres console terminal tetris wm wm_demo wm_gui_app wm_wallpaper \
                          fb_pixel_test test_display_owner test_fp test_gfx \
                          test_gui_fault test_gui_input test_lvgl \
                          test_monitor test_terminal_screen tetris_dump
@@ -899,15 +899,15 @@ $$(OBJ_DIR)/$(1)/.app_key: USER_COMPILE_KEY_FORCE
 	@mkdir -p $$(dir $$@)
 	@printf '%s\n' 'cflags=$(strip $$(USER_APP_$(1)_CFLAGS)) ldflags=$(strip $$(USER_APP_$(1)_LDFLAGS))' > $$@.new
 	@cmp -s $$@.new $$@ || mv -f $$@.new $$@
-$(call user_objects,$(filter $(1)/%,$(USER_APP_$(1)_SOURCES))): override CFLAGS += $(USER_APP_$(1)_CFLAGS)
-$(call user_objects,$(USER_APP_$(1)_SOURCES)): $(1)/app.mk $$(OBJ_DIR)/$(1)/.app_key
+$(call user_objects,$(filter $(USER_APP_$(1)_DIR)/%,$(USER_APP_$(1)_SOURCES))): override CFLAGS += $(USER_APP_$(1)_CFLAGS)
+$(call user_objects,$(USER_APP_$(1)_SOURCES)): $(USER_APP_$(1)_DIR)/app.mk $$(OBJ_DIR)/$(1)/.app_key
 ifeq ($$(filter $(1),$(USER_DYNAMIC_PROGRAMS)),)
-$(BUILD_DIR)/$(1).elf: $$(USER_APP_$(1)_OBJECTS) $(COMMON_LINK_DEPS) $(1)/app.mk $$(call user_lib_dep,$$(USER_APP_$(1)_LDLIBS)) $$(OBJ_DIR)/$(1)/.app_key $(TARGET_LIBC)
+$(BUILD_DIR)/$(1).elf: $$(USER_APP_$(1)_OBJECTS) $(COMMON_LINK_DEPS) $(USER_APP_$(1)_DIR)/app.mk $$(call user_lib_dep,$$(USER_APP_$(1)_LDLIBS)) $$(OBJ_DIR)/$(1)/.app_key $(TARGET_LIBC)
 	@mkdir -p $$(dir $$@)
 	$$(TARGET_LD) $$(USER_RAW_LDFLAGS) $(USER_APP_$(1)_LDFLAGS) -o $$@ $$(CRT0_OBJ) $$(USER_APP_$(1)_OBJECTS) $(USER_APP_$(1)_LDLIBS) -lc
 	$$(OBJ_CPY) --strip-debug $$@
 else
-$(BUILD_DIR)/$(1).elf: $$(USER_APP_$(1)_OBJECTS) $(COMMON_LINK_DEPS) $(1)/app.mk $$(call user_dyn_lib_dep,$$(USER_APP_$(1)_LDLIBS)) $$(OBJ_DIR)/$(1)/.app_key $(TARGET_LIBDIR_LOCAL)/libc.so
+$(BUILD_DIR)/$(1).elf: $$(USER_APP_$(1)_OBJECTS) $(COMMON_LINK_DEPS) $(USER_APP_$(1)_DIR)/app.mk $$(call user_dyn_lib_dep,$$(USER_APP_$(1)_LDLIBS)) $$(OBJ_DIR)/$(1)/.app_key $(TARGET_LIBDIR_LOCAL)/libc.so
 	@mkdir -p $$(dir $$@)
 	$$(TARGET_LD) $$(USER_DYNAMIC_LDFLAGS) $(USER_APP_$(1)_LDFLAGS) -o $$@ $$(CRT0_OBJ) $$(USER_APP_$(1)_OBJECTS) $$(call user_dyn_ldlibs,$$(USER_APP_$(1)_LDLIBS)) $(TARGET_LIBDIR_LOCAL)/libc.so
 	$$(OBJ_CPY) --strip-debug $$@

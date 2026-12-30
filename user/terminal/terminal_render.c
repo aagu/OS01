@@ -2,31 +2,6 @@
 #include "terminal_damage.h"
 #include <string.h>
 
-bool term_font_validate(const void *data, size_t size, const psf2_t **out_font)
-{
-    if (!data || size < sizeof(psf2_t)) return false;
-
-    const psf2_t *hdr = (const psf2_t *)data;
-    if (hdr->magic != PSF2_MAGIC) return false;
-    if (hdr->headersize < sizeof(psf2_t) || hdr->headersize > size) return false;
-    if (hdr->numglyph == 0u || hdr->bytesperglyph == 0u) return false;
-    if (hdr->width == 0u || hdr->height == 0u) return false;
-
-    // Check glyph capacity: bytesperglyph must hold at least ceil(width / 8) * height
-    uint32_t row_bytes = hdr->width / 8u + ((hdr->width & 7u) != 0u);
-    if (hdr->height > UINT32_MAX / row_bytes) return false;
-    uint32_t min_bytes_per_glyph = row_bytes * hdr->height;
-    if (hdr->bytesperglyph < min_bytes_per_glyph) return false;
-
-    // Check total file size: headersize + numglyph * bytesperglyph <= size
-    if (hdr->bytesperglyph > (SIZE_MAX - hdr->headersize) / hdr->numglyph) return false;
-    size_t required_size = (size_t)hdr->headersize + (size_t)hdr->numglyph * (size_t)hdr->bytesperglyph;
-    if (size < required_size) return false;
-
-    if (out_font) *out_font = hdr;
-    return true;
-}
-
 static uint32_t term_blend_a8_rgb(uint32_t bg, uint32_t fg, uint8_t a)
 {
     if (a == 0u) return bg;

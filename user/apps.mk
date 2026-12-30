@@ -33,6 +33,50 @@ USER_FLAT_SOURCES := $(filter-out aarch64_net_boot_probe.c,$(USER_FLAT_SOURCES))
 endif
 USER_FLAT_PROGRAMS := $(basename $(USER_FLAT_SOURCES))
 USER_DIRECTORY_PROGRAMS := $(notdir $(patsubst %/,%,$(dir $(USER_APP_MAKEFILES))))
+USER_EXTRA_DIRECTORY_PROGRAMS :=
+
+# Reset each manifest's inputs and snapshot immediately: no cross-app leakage.
+# APP_SOURCES are relative to APP_DIR; APP_SHARED_SOURCES are relative to user/.
+# An app.mk may also list additional programs in APP_EXTRA_PROGRAMS (each with
+# APP_<prog>_{SOURCES,SHARED_SOURCES,CFLAGS,LDFLAGS,LDLIBS,EXTRA_OBJS}) that
+# live in the same directory and share private build artifacts (e.g., libterm.a).
+define register_extra_user_app
+ifeq ($$(strip $$(APP_$(1)_SOURCES)),)
+$$(error $(2) must define non-empty APP_$(1)_SOURCES for extra program $(1))
+endif
+USER_EXTRA_DIRECTORY_PROGRAMS += $(1)
+USER_APP_$(1)_DIR := $$(APP_DIR)
+USER_APP_$(1)_SOURCES := $$(addprefix $$(APP_DIR)/,$$(APP_$(1)_SOURCES)) $$(APP_$(1)_SHARED_SOURCES)
+USER_APP_$(1)_CFLAGS := $$(APP_$(1)_CFLAGS)
+USER_APP_$(1)_LDFLAGS := $$(APP_$(1)_LDFLAGS)
+USER_APP_$(1)_LDLIBS := $$(APP_$(1)_LDLIBS)
+USER_APP_$(1)_EXTRA_OBJS := $$(APP_$(1)_EXTRA_OBJS)
+endef
+
+define load_user_app
+APP_DIR := $(patsubst $(USER_SOURCE_DIR)/%,%,$(patsubst %/,%,$(dir $(1))))
+APP_SOURCES :=
+APP_SHARED_SOURCES :=
+APP_CFLAGS :=
+APP_LDFLAGS :=
+APP_LDLIBS :=
+APP_EXTRA_OBJS :=
+APP_EXTRA_PROGRAMS :=
+include $(1)
+ifeq ($$(strip $$(APP_SOURCES)),)
+$$(error $(1) must define non-empty APP_SOURCES)
+endif
+USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_DIR := $$(APP_DIR)
+USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_SOURCES := $$(addprefix $$(APP_DIR)/,$$(APP_SOURCES)) $$(APP_SHARED_SOURCES)
+USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_CFLAGS := $$(APP_CFLAGS)
+USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_LDFLAGS := $$(APP_LDFLAGS)
+USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_LDLIBS := $$(APP_LDLIBS)
+USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_EXTRA_OBJS := $$(APP_EXTRA_OBJS)
+$$(foreach extra,$$(APP_EXTRA_PROGRAMS),$$(eval $$(call register_extra_user_app,$$(extra),$(1))))
+endef
+$(foreach app,$(USER_APP_MAKEFILES),$(eval $(call load_user_app,$(app))))
+
+USER_DIRECTORY_PROGRAMS := $(sort $(USER_DIRECTORY_PROGRAMS) $(USER_EXTRA_DIRECTORY_PROGRAMS))
 USER_DUPLICATES := $(filter $(USER_FLAT_PROGRAMS),$(USER_DIRECTORY_PROGRAMS))
 ifneq ($(strip $(USER_DUPLICATES)),)
 $(error duplicate user program names: $(USER_DUPLICATES))
@@ -48,25 +92,3 @@ endif
 ifneq ($(filter busybox,$(USER_PROGRAMS)),)
 $(error user program name busybox is reserved for the external busybox package)
 endif
-
-# Reset each manifest's inputs and snapshot immediately: no cross-app leakage.
-# APP_SOURCES are relative to APP_DIR; APP_SHARED_SOURCES are relative to user/.
-define load_user_app
-APP_DIR := $(patsubst $(USER_SOURCE_DIR)/%,%,$(patsubst %/,%,$(dir $(1))))
-APP_SOURCES :=
-APP_SHARED_SOURCES :=
-APP_CFLAGS :=
-APP_LDFLAGS :=
-APP_LDLIBS :=
-APP_EXTRA_OBJS :=
-include $(1)
-ifeq ($$(strip $$(APP_SOURCES)),)
-$$(error $(1) must define non-empty APP_SOURCES)
-endif
-USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_SOURCES := $$(addprefix $$(APP_DIR)/,$$(APP_SOURCES)) $$(APP_SHARED_SOURCES)
-USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_CFLAGS := $$(APP_CFLAGS)
-USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_LDFLAGS := $$(APP_LDFLAGS)
-USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_LDLIBS := $$(APP_LDLIBS)
-USER_APP_$(notdir $(patsubst %/,%,$(dir $(1))))_EXTRA_OBJS := $$(APP_EXTRA_OBJS)
-endef
-$(foreach app,$(USER_APP_MAKEFILES),$(eval $(call load_user_app,$(app))))

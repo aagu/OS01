@@ -2,13 +2,13 @@
 #include "terminal_core.h"
 #include "terminal_fonts.h"
 #include "terminal_key.h"
+#include "terminal_pty.h"
 #include "terminal_wm_render.h"
 #include "terminal_wm_theme.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <pty.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,17 +24,12 @@
 #include <wm/wm.h>
 #include <wm/wm_scale.h>
 
-extern char **environ;
-
-#define BUSYBOX_PATH       "/bin/busybox"
-#define SH_PATH            "/bin/sh"
 #define DEFAULT_WM_SOCKET  "/tmp/wm.sock"
 #define DEFAULT_WIDTH      640u
 #define DEFAULT_HEIGHT     400u
 #define FRAME_INTERVAL_MS  33u
 #define PTY_TX_CAP         8192u
 #define PTY_TX_BURST_MAX   256u
-#define CHILD_FD_SWEEP_MAX        64
 #define TERM_WM_SCROLLBACK_LINES  2000
 #define TERM_WM_WHEEL_LINES       3
 #define TERM_WM_ALT_WHEEL_MAX     5
@@ -185,9 +180,7 @@ typedef struct {
     term_core_t       core;
     term_wm_render_t  render;
 
-    int               pty_fd;
-    pid_t             ash_pid;
-    char              pty_path[64];
+    term_pty_t        pty;
     const char       *probe_path;
 
     uint32_t          width;
@@ -286,7 +279,7 @@ static void pty_tx_enqueue(term_wm_app_t *app, const uint8_t *data, size_t n)
 {
     bool raw_cr = false;
     struct termios tio;
-    if (app->pty_fd >= 0 && tcgetattr(app->pty_fd, &tio) == 0 &&
+    if (app->pty.master_fd >= 0 && tcgetattr(app->pty.master_fd, &tio) == 0 &&
         !(tio.c_iflag & ICRNL)) {
         raw_cr = true;
     }
@@ -300,18 +293,18 @@ static void pty_tx_enqueue(term_wm_app_t *app, const uint8_t *data, size_t n)
     }
 }
 
-/* Drain outgoing key bytes to pty_fd 1 byte at a time, re-checking POLLOUT
+/* Drain outgoing key bytes to pty master 1 byte at a time, re-checking POLLOUT
  * before each byte after the first so kernel pipe_write_impl() can never
  * block the WM event loop. */
 static void pty_tx_drain(term_wm_app_t *app)
 {
-    if (app->pty_fd < 0 || app->pty_tx_len == 0u) return;
+    if (app->pty.master_fd < 0 || app->pty_tx_len == 0u) return;
 
     size_t sent = 0u;
     while (app->pty_tx_len > 0u && sent < PTY_TX_BURST_MAX) {
         if (sent > 0u) {
             struct pollfd pfd;
-            pfd.fd = app->pty_fd;
+            pfd.fd = app->pty.master_fd;
             pfd.events = POLLOUT;
             pfd.revents = 0;
             int pr = poll(&pfd, 1, 0);
@@ -319,13 +312,11 @@ static void pty_tx_drain(term_wm_app_t *app)
         }
 
         uint8_t ch = app->pty_tx_buf[app->pty_tx_head];
-        ssize_t w = write(app->pty_fd, &ch, 1u);
+        ssize_t w = term_pty_write(&app->pty, &ch, 1u);
         if (w == 1) {
             app->pty_tx_head = (app->pty_tx_head + 1u) % PTY_TX_CAP;
             app->pty_tx_len--;
             sent++;
-        } else if (w < 0 && errno == EINTR) {
-            continue;
         } else {
             break;
         }
@@ -334,13 +325,12 @@ static void pty_tx_drain(term_wm_app_t *app)
 
 static bool send_pty_winsize(term_wm_app_t *app)
 {
-    if (app->pty_fd < 0 || app->core.rows <= 0 || app->core.cols <= 0) return false;
-    struct winsize ws;
-    ws.ws_row    = (unsigned short)app->core.rows;
-    ws.ws_col    = (unsigned short)app->core.cols;
-    ws.ws_xpixel = (unsigned short)app->phys_w;
-    ws.ws_ypixel = (unsigned short)app->phys_h;
-    if (ioctl(app->pty_fd, TIOCSWINSZ, &ws) < 0) {
+    if (app->pty.master_fd < 0 || app->core.rows <= 0 || app->core.cols <= 0) return false;
+    if (term_pty_resize(&app->pty,
+                        (uint16_t)app->core.cols,
+                        (uint16_t)app->core.rows,
+                        (uint16_t)app->phys_w,
+                        (uint16_t)app->phys_h) != 0) {
         app->pending_winsize = true;
         return false;
     }
@@ -400,8 +390,8 @@ static void write_app_probe(term_wm_app_t *app)
                      (unsigned long long)app->clipboard_copies,
                      (unsigned long long)app->clipboard_pastes,
                      app->close_requested ? 1 : 0,
-                     (int)app->ash_pid,
-                     app->pty_path);
+                     (int)app->pty.child_pid,
+                     app->pty.slave_path);
     if (n > 0 && (size_t)n < sizeof(buf)) {
         (void)write_file_atomic(app->probe_path, buf, (size_t)n);
     }
@@ -952,75 +942,7 @@ static void try_present_frame(term_wm_app_t *app, uint64_t *last_present_ms)
     if (last_present_ms) *last_present_ms = monotonic_ms();
 }
 
-/* ── Bounded child teardown ───────────────────────────────────────── */
 
-static bool wait_child_bounded(pid_t pid, uint32_t timeout_ms)
-{
-    uint64_t deadline = monotonic_ms() + timeout_ms;
-    for (;;) {
-        int wst = 0;
-        pid_t r = waitpid(pid, &wst, WNOHANG);
-        if (r == pid || (r < 0 && errno == ECHILD)) return true;
-        if (monotonic_ms() >= deadline) return false;
-        (void)poll(NULL, 0, 10);
-    }
-}
-
-static void teardown_child_and_pty(term_wm_app_t *app)
-{
-    if (app->ash_pid <= 0) {
-        if (app->pty_fd >= 0) {
-            close(app->pty_fd);
-            app->pty_fd = -1;
-        }
-        return;
-    }
-
-    if (app->shell_exited) {
-        if (app->pty_fd >= 0) {
-            close(app->pty_fd);
-            app->pty_fd = -1;
-        }
-        int wst = 0;
-        (void)waitpid(app->ash_pid, &wst, 0);
-        app->ash_pid = -1;
-        return;
-    }
-
-    pid_t fg_pgrp = -1;
-    pid_t self_pgrp = getpgrp();
-    if (app->pty_fd >= 0) {
-        if (ioctl(app->pty_fd, TIOCGPGRP, &fg_pgrp) != 0 ||
-            fg_pgrp <= 0 || fg_pgrp == self_pgrp) {
-            fg_pgrp = -1;
-        }
-        close(app->pty_fd);
-        app->pty_fd = -1;
-    }
-
-    /* Phase 1: SIGHUP (500 ms) */
-    if (fg_pgrp > 0) (void)killpg(fg_pgrp, SIGHUP);
-    (void)kill(app->ash_pid, SIGHUP);
-    if (wait_child_bounded(app->ash_pid, 500u)) {
-        app->ash_pid = -1;
-        return;
-    }
-
-    /* Phase 2: SIGTERM (200 ms) */
-    if (fg_pgrp > 0) (void)killpg(fg_pgrp, SIGTERM);
-    (void)kill(app->ash_pid, SIGTERM);
-    if (wait_child_bounded(app->ash_pid, 200u)) {
-        app->ash_pid = -1;
-        return;
-    }
-
-    /* Phase 3: SIGKILL + blocking waitpid */
-    if (fg_pgrp > 0) (void)killpg(fg_pgrp, SIGKILL);
-    (void)kill(app->ash_pid, SIGKILL);
-    int wst = 0;
-    (void)waitpid(app->ash_pid, &wst, 0);
-    app->ash_pid = -1;
-}
 
 /* ── Main windowed runtime entry ──────────────────────────────────── */
 
@@ -1033,8 +955,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
 
     int rc = 1;
     app->font = font;
-    app->pty_fd = -1;
-    app->ash_pid = -1;
+    term_pty_init(&app->pty);
     app->probe_path = cfg ? cfg->probe_path : NULL;
 
     uint32_t init_w = (cfg && cfg->width  > 0u) ? cfg->width  : DEFAULT_WIDTH;
@@ -1130,93 +1051,18 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
     app->focused = true;
     term_wm_render_set_focused(&app->render, true);
 
-    /* Allocate PTY master and resolve unique slave path via ptsname_r(). */
-    app->pty_fd = open("/dev/ptmx", O_RDWR);
-    if (app->pty_fd < 0 || ptsname_r(app->pty_fd, app->pty_path, sizeof(app->pty_path)) != 0) {
+    /* Spawn PTY + shell session via libterm.a */
+    term_pty_opts_t pty_opts;
+    memset(&pty_opts, 0, sizeof(pty_opts));
+    pty_opts.cols = (uint16_t)app->core.cols;
+    pty_opts.rows = (uint16_t)app->core.rows;
+    pty_opts.xpixel = (uint16_t)app->phys_w;
+    pty_opts.ypixel = (uint16_t)app->phys_h;
+    pty_opts.exec_cmd = (cfg && cfg->exec_cmd && cfg->exec_cmd[0]) ? cfg->exec_cmd : NULL;
+    pty_opts.nonblock = true;
+
+    if (term_pty_spawn(&pty_opts, &app->pty) != 0) {
         goto cleanup;
-    }
-
-    (void)send_pty_winsize(app);
-
-    /* Create sync_pipe so child opens slave AFTER setsid() + TIOCSCTTY before
-     * parent reads/writes PTY master or queries TIOCGPGRP. */
-    int sync_pipe[2] = { -1, -1 };
-    if (pipe(sync_pipe) != 0) {
-        goto cleanup;
-    }
-
-    struct stat st;
-    bool has_busybox = (stat(BUSYBOX_PATH, &st) == 0);
-    const char *exec_cmd = (cfg && cfg->exec_cmd && cfg->exec_cmd[0]) ? cfg->exec_cmd : NULL;
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(sync_pipe[0]);
-        close(sync_pipe[1]);
-        goto cleanup;
-    }
-
-    if (pid == 0) {
-        close(sync_pipe[0]);
-        (void)setsid();
-        int slave = open(app->pty_path, O_RDWR);
-        if (slave < 0) {
-            char err_tag = 'E';
-            (void)write(sync_pipe[1], &err_tag, 1u);
-            _exit(127);
-        }
-        (void)ioctl(slave, TIOCSCTTY, 0);
-        (void)dup2(slave, 0);
-        (void)dup2(slave, 1);
-        (void)dup2(slave, 2);
-
-        char ok_tag = 'O';
-        (void)write(sync_pipe[1], &ok_tag, 1u);
-
-        /* Explicitly sweep fd 3..63 because kernel exec does not enforce FD_CLOEXEC. */
-        for (int fd = 3; fd < CHILD_FD_SWEEP_MAX; ++fd) {
-            close(fd);
-        }
-
-        signal(SIGINT, SIG_DFL);
-        signal(SIGQUIT, SIG_DFL);
-        signal(SIGTSTP, SIG_DFL);
-        signal(SIGTTIN, SIG_DFL);
-        signal(SIGTTOU, SIG_DFL);
-        signal(SIGTERM, SIG_DFL);
-        signal(SIGPIPE, SIG_DFL);
-
-        if (exec_cmd) {
-            char *argv_cmd[] = { (char *)"sh", (char *)"-c", (char *)exec_cmd, NULL };
-            exec(SH_PATH, argv_cmd, environ);
-        } else {
-            const char *shell_path = has_busybox ? BUSYBOX_PATH : SH_PATH;
-            char *argv_sh[] = { (char *)(has_busybox ? "-ash" : "-sh"), NULL };
-            exec(shell_path, argv_sh, environ);
-        }
-        _exit(127);
-    }
-
-    /* Parent: wait for child setsid() + TIOCSCTTY handshake. */
-    close(sync_pipe[1]);
-    char sync_tag = 0;
-    ssize_t sr = -1;
-    do {
-        sr = read(sync_pipe[0], &sync_tag, 1u);
-    } while (sr < 0 && errno == EINTR);
-    close(sync_pipe[0]);
-
-    if (sr != 1 || sync_tag != 'O') {
-        int wst = 0;
-        (void)waitpid(pid, &wst, 0);
-        goto cleanup;
-    }
-
-    app->ash_pid = pid;
-
-    int fl = fcntl(app->pty_fd, F_GETFL, 0);
-    if (fl >= 0) {
-        (void)fcntl(app->pty_fd, F_SETFL, fl | O_NONBLOCK);
     }
 
     /* Initial full-frame present + flush so WM maps the window immediately. */
@@ -1239,7 +1085,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
         fds[0].events = POLLIN | (wm_client_has_pending_tx(app->client) ? POLLOUT : 0);
         fds[0].revents = 0;
 
-        fds[1].fd = app->pty_fd;
+        fds[1].fd = app->pty.master_fd;
         fds[1].events = POLLIN | (app->pty_tx_len > 0u ? POLLOUT : 0);
         fds[1].revents = 0;
 
@@ -1274,7 +1120,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
             }
             if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
                 for (int reads = 0; reads < 8; ++reads) {
-                    ssize_t n = read(app->pty_fd, pty_rx_buf, sizeof(pty_rx_buf));
+                    ssize_t n = term_pty_read(&app->pty, pty_rx_buf, sizeof(pty_rx_buf));
                     if (n > 0) {
                         bool prev_alt = app->core.alt_active;
                         for (ssize_t i = 0; i < n; ++i) {
@@ -1289,11 +1135,8 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
                             app->probe_dirty = true;
                         }
                     } else if (n == 0) {
-                        app->shell_exited = true;
                         break;
                     } else {
-                        if (errno == EAGAIN) break;
-                        if (errno == EINTR) continue;
                         app->shell_exited = true;
                         break;
                     }
@@ -1331,7 +1174,7 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
     rc = 0;
 
 cleanup:
-    teardown_child_and_pty(app);
+    term_pty_close(&app->pty);
     if (app->surface) {
         wm_surface_destroy(app->surface);
         app->surface = NULL;

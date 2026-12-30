@@ -1,8 +1,8 @@
 #include "terminal_fonts.h"
+#include "terminal_scale.h"
 
 #include <stddef.h>
 #include <string.h>
-#include <wm/wm_scale.h>
 
 #ifndef CONFIG_TERM_EMBED_FALLBACK
 #define CONFIG_TERM_EMBED_FALLBACK 1
@@ -13,9 +13,34 @@ extern char _binary_terminal_font_psf_start[];
 extern char _binary_terminal_font_psf_end[];
 #endif
 
-static term_font_t g_scale_cache[WM_SCALE_COUNT];
-static bool        g_scale_init[WM_SCALE_COUNT];
-static bool        g_scale_valid[WM_SCALE_COUNT];
+static term_font_t g_scale_cache[TERM_SCALE_COUNT];
+static bool        g_scale_init[TERM_SCALE_COUNT];
+static bool        g_scale_valid[TERM_SCALE_COUNT];
+
+bool term_font_validate(const void *data, size_t size, const psf2_t **out_font)
+{
+    if (!data || size < sizeof(psf2_t)) return false;
+
+    const psf2_t *hdr = (const psf2_t *)data;
+    if (hdr->magic != PSF2_MAGIC) return false;
+    if (hdr->headersize < sizeof(psf2_t) || hdr->headersize > size) return false;
+    if (hdr->numglyph == 0u || hdr->bytesperglyph == 0u) return false;
+    if (hdr->width == 0u || hdr->height == 0u) return false;
+
+    // Check glyph capacity: bytesperglyph must hold at least ceil(width / 8) * height
+    uint32_t row_bytes = hdr->width / 8u + ((hdr->width & 7u) != 0u);
+    if (hdr->height > UINT32_MAX / row_bytes) return false;
+    uint32_t min_bytes_per_glyph = row_bytes * hdr->height;
+    if (hdr->bytesperglyph < min_bytes_per_glyph) return false;
+
+    // Check total file size: headersize + numglyph * bytesperglyph <= size
+    if (hdr->bytesperglyph > (SIZE_MAX - hdr->headersize) / hdr->numglyph) return false;
+    size_t required_size = (size_t)hdr->headersize + (size_t)hdr->numglyph * (size_t)hdr->bytesperglyph;
+    if (size < required_size) return false;
+
+    if (out_font) *out_font = hdr;
+    return true;
+}
 
 bool term_font_from_psf2(const psf2_t *psf, term_font_t *out)
 {
@@ -154,10 +179,10 @@ static bool init_embedded_psf2_fallback(term_font_t *out)
 
 const term_font_t *term_font_for_scale(uint32_t scale_pct)
 {
-    static const uint16_t k_scale_px[WM_SCALE_COUNT] = { 16u, 20u, 24u, 32u };
+    static const uint16_t k_scale_px[TERM_SCALE_COUNT] = { 16u, 20u, 24u, 32u };
 
-    uint32_t idx = wm_scale_index(scale_pct);
-    if (idx >= WM_SCALE_COUNT)
+    uint32_t idx = term_scale_index(scale_pct);
+    if (idx >= TERM_SCALE_COUNT)
         idx = 0u;
 
     if (!g_scale_init[idx]) {
@@ -178,7 +203,7 @@ const term_font_t *term_font_for_scale(uint32_t scale_pct)
     if (g_scale_valid[idx])
         return &g_scale_cache[idx];
     if (idx != 0u)
-        return term_font_for_scale(WM_SCALE_PCT_100);
+        return term_font_for_scale(TERM_SCALE_PCT_100);
     return NULL;
 }
 

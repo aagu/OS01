@@ -4,4 +4,4 @@
 
 dropbear_dir:sysinit:/bin/mkdir /etc/dropbear
 sshd:once:/bin/dropbear -R -F
-tty1:respawn:/bin/terminal
+tty1:respawn:/bin/console
