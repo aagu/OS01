@@ -48,7 +48,7 @@
 6. **RTL8126 默认未开启 MMIO/BusMaster**：采集时 `00:31:00.0` 和 `00:61:00.0` 的 PCI `Command` 寄存器均为 `0x0000`，驱动初始化前需使能 Memory Space 与 Bus Master。
 7. **ACPI 映射与 `ExitBootServices`**：`RSDP` 位于 `0x4798D0018`（超过 4 GB），`XSDT` 位于 `0x4798DFE98`，`ACPI_Recl` 在 `0x4798B0000–0x4798DFFFF`；内核 `arch_acpi_map()` / 直接映射需支持 64 位物理地址。
 8. **SOC Watchdog 默认开启**：若长时间停留在早期启动/调试阶段且不喂狗，可能触发复位；可在 UEFI 设置里临时关闭 `Platform Configuration -> SOC Watchdog Timer` 验证。
-9. **未采集的巨型 AML 表**：`DSDT` 和 2 张 `SSDT` 未通过串口拉取完整十六进制；如需具体设备 `_HID`/`_CRS`/`_PRT`，可在 Linux 或带存储的 UEFI Shell 中 `acpiview -s DSDT > dsdt.txt` 导出。
+9. **AML 表已于 2026-12-30 补采**：已通过 UEFI Shell `acpiview -s <SIG> -d` 导出 13 张原始 `.bin`（全部校验 OK）并用 `iasl -d` 反编译 `DSDT`/`SSDT0000`/`SSDT0001`，摘要见文末第 6 节。
 
 ## 3. CPU 拓扑（来自 MADT + PPTT）
 
@@ -3104,3 +3104,73 @@ Shell>
 ```
 
 </details>
+
+---
+
+## 6. DSDT / SSDT 补充采集（2026-12-30）
+
+> 采集方式：UEFI Shell `FS0:\acpi\` 下执行 `acpiview -s <SIG> -d`，并由宿主机 `iasl -d`（ACPICA 20261217）零错误反编译。  
+> 归档包：`/home/aagu/Downloads/opi6p-acpi-tables.tar.gz`（含 `.bin` 与 `.dsl`）。
+
+### 6.1 导出表与校验（13/13 OK）
+
+| 文件 | 签名 | 修订号 | 大小 (bytes) | 校验 |
+| --- | --- | --- | --- | --- |
+| `APIC0000.bin` | `APIC` | 5 | 1,064 | OK |
+| `CSRT0000.bin` | `CSRT` | 0 | 140 | OK |
+| `DBG20000.bin` | `DBG2` | 0 | 92 | OK |
+| `DSDT0000.bin` | `DSDT` | 2 | 77,645 | OK |
+| `FACP0000.bin` | `FACP` | 6 | 276 | OK |
+| `GTDT0000.bin` | `GTDT` | 3 | 132 | OK |
+| `IORT0000.bin` | `IORT` | 5 | 2,776 | OK |
+| `MCFG0000.bin` | `MCFG` | 1 | 76 | OK |
+| `PCCT0000.bin` | `PCCT` | 2 | 138 | OK |
+| `PPTT0000.bin` | `PPTT` | 2 | 396 | OK |
+| `SDEI0000.bin` | `SDEI` | 1 | 36 | OK |
+| `SSDT0000.bin` | `SSDT` | 2 | 14,411 | OK |
+| `SSDT0001.bin` | `SSDT` | 2 | 5,120 | OK |
+
+反编译输出：`DSDT0000.dsl`（670,592 B）、`SSDT0000.dsl`（110,565 B）、`SSDT0001.dsl`（77,251 B）。
+
+### 6.2 USB xHCI 控制器（`DSDT0000.dsl`，OPI6P-M2）
+
+> 注：`CIXH5010` 实为 `DPU0`–`DPU4` 显示控制器；10 个 USB xHCI 控制器均为标准 `_HID = "PNP0D10"`、`_CCA = 0`（非一致性 DMA，注意缓存维护）、`Memory32Fixed` 长度 `0x8000`、中断 `Level / ActiveHigh / Exclusive`。
+
+| 设备 | `_UID` | MMIO 基址 | 长度 | GIC GSIV |
+| --- | --- | --- | --- | --- |
+| `XHC0` | 0 | `0x09018000` | `0x8000` | `0x126` (294) |
+| `XHC1` | 1 | `0x09088000` | `0x8000` | `0x12C` (300) |
+| `XHC2` | 2 | `0x090F8000` | `0x8000` | `0x132` (306) |
+| `XHC3` | 3 | `0x09168000` | `0x8000` | `0x138` (312) |
+| `XHC4` | 4 | `0x091D8000` | `0x8000` | `0x11C` (284) |
+| `XHC5` | 5 | `0x091E8000` | `0x8000` | `0x121` (289) |
+| `USB0` | 6 | `0x09268000` | `0x8000` | `0x110` (272) |
+| `USB1` | 7 | `0x09298000` | `0x8000` | `0x113` (275) |
+| `USB2` | 8 | `0x092C8000` | `0x8000` | `0x116` (278) |
+| `USB3` | 9 | `0x092F8000` | `0x8000` | `0x119` (281) |
+
+### 6.3 PCIe Root Bridge `_CRS` / `_PRT`（`DSDT0000.dsl`，OPI6P-M3）
+
+共 5 个 `PNP0A08`（均 `_SEG = 0`、`_CCA = 1`）：
+
+| 设备 | `_BBN` | Bus 范围 | MMIO32 (`DWordMemory`) | MMIO64 (`QWordMemory`) | `_PRT` GSIV (INT A–D) |
+| --- | --- | --- | --- | --- | --- |
+| `PCI0` | `0xC0` | `0xC0–0xFF` | `0x60000000–0x7FFFFFFF` | `0x1800000000–0x1BFFFFFFFF` | `0x1B7`–`0x1BA` |
+| `PCI1` | `0x90` | `0x90–0xAF` | `0x50000000–0x5FFFFFFF` | `0x1400000000–0x17FFFFFFFF` | `0x1C1`–`0x1C4` |
+| `PCI2` | `0x60` | `0x60–0x7F` | `0x40000000–0x4FFFFFFF` | `0x1000000000–0x13FFFFFFFF` | `0x1CB`–`0x1CE` |
+| `PCI3` | `0x30` | `0x30–0x4F` | `0x38000000–0x3FFFFFFF` | `0x0C00000000–0x0FFFFFFFFF` | `0x1DD`–`0x1E0` |
+| `PCI4` | `0x00` | `0x00–0x1F` | `0x30000000–0x37FFFFFF` | `0x0800000000–0x0BFFFFFFFF` | `0x1D4`–`0x1D7` |
+
+其中 M1 实测 Link Up 的两路为 `PCI2`（`0:97:0.0`，`BAR3=0x40000000`/`BAR5=0x40010000`）与 `PCI3`（`0:49:0.0`，`BAR3=0x38000000`/`BAR5=0x38010000`），与 `_CRS` 完全一致。
+
+### 6.4 温控与 EC（OPI6P-M4）
+
+- `DSDT0000.dsl` 包含 13 个 `ThermalZone`：`TZVU`、`TZGB`、`TZBR`、`TZDB`、`TZDT`、`TZCT`、`TZNU`、`TZB0`、`TZB1`、`TZM0`、`TZM1`、`TZTR`、`TZGT`（均定义 `_TZP`）。
+- `SSDT0000.dsl:459` 包含 `Device (EC0)`。
+
+### 6.5 OPI6P-M1 真机串口验证补注（2026-12-30，`master` @ `c144e8a9`）
+
+- 首轮验证命中 GICv4 分类问题：`gic.c` 中 `dtb_gic_version() == 3u` 将 `ver=4` 误判为 GICv2 而被 8 核上限拒绝；修复为 `>= 3u` 后通过（PR #130 已 rebase 合并）。
+- 实测通过：`DBG2` PL011（`0x040d0000`）、`0xA8080000` 入口、16 GiB RAM（`M1 BSP PASS`）、GOP `1920x1080`、12 核 `BSP MPIDR=0xa00`、GICv4（`intids=544`, `gicr=0xe090000`）、ITS（`base=0xe050000`）、2 个非连续 ECAM root（`pci_devfs: published 28 attribute nodes for 4 PCI devices`）、`[boot-4] checkpoint=devices status=ok`。
+- 预期停留点：`[boot-3] FATAL stage=fs component=root rc=-19`（`candidates=0`，待 M2 `sky1_xhci` 接入）；`boot_failure_stop()` 关中断后执行 `wfi`，非忙等。
+- M3 线索：`0:49:0.0` 与 `0:97:0.0` 当前报 `BAR translate failed (rc=-2)`，需接入上述 `PCI2`/`PCI3` `_CRS` 窗口。
