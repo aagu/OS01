@@ -18,11 +18,11 @@
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（GUI-6）** | [Craton Desktop Environment](#gui-6craton-desktop-environment) | 1 | 仅余 `GUI-6H` RPi 5 7" 真机回归与性能验收；`GUI-6A`–`GUI-6G`（M1–M3 与 GUI-6G）已闭环，`GUI-6H` 双架构 QEMU/Golden/PIE 已验收；Shell 03 高保真原型见 [`docs/gui6/craton/index.html`](gui6/craton/index.html) |
 | **专题（DISP-1）** | [2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化) | 0 | **已闭环**：`DISP-1A`（双架构 `virtio-gpu-pci` + 脏区批量提交/翻页/硬件光标）与 `DISP-1B`（`libgfx` SSE2/NEON 双架构 SIMD 2D 光栅化）均已闭环 |
-| **专题（GUI-7）** | [现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架) | 2 | `GUI-7A`（四库边界 + `libui_theme.a` + 主题广播）与 `GUI-7B`（`libui.so` 声明式内核 + 纯整数 Flexbox + 脏区 Diff + poll WM 桥接）已闭环；余 `GUI-7C`–`GUI-7D`（MD3 黄金控件集 → 原生应用迁移；`libinput` 独立静态库已前置拆分闭环） |
+| **专题（GUI-7）** | [现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架) | 1 | `GUI-7A`（四库边界 + `libui_theme.a` + 主题广播）、`GUI-7B`（`libui.so` 声明式内核）与 `GUI-7C`（MD3 黄金控件集 + 虚拟列表 + UTF-8 TextField + `/bin/ui_gallery`）已闭环；余 `GUI-7D`（原生应用迁移与双架构 QEMU E2E；`libinput` 独立静态库已前置拆分闭环） |
 | **专题（OPI6P）** | [Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配) | 4 | `OPI6P-M1`–`OPI6P-M4`（替代损坏的 Dragon Q8B，对标 RPi5 适配度：平台/DBG2/IORT/MCFG 底座 → DWC3 xHCI + TF/键鼠 → 双 RTL8126 5GbE + SSH → 温控/风扇与真机回归）；硬件采集基线见 [`2026-12-29-orangepi6plus-uefi-hardware-info.md`](superpowers/reports/2026-12-29-orangepi6plus-uefi-hardware-info.md) |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：下一阶段重点推进 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)（`GUI-7C`–`GUI-7D`）与 [DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化)（`DISP-1B`），并完成 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 仅余的 `GUI-6H` RPi 5 7" 真机验收；物理机硬件适配侧以 [OPI6P：Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配)（`OPI6P-M1`–`OPI6P-M4`）接替已损坏退役的 Radxa Dragon Q8B，目标对标 RPi5 同等适配度；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
+推进顺序：下一阶段重点推进 [GUI-7：现代化 MD3 控件库与声明式 UI 框架](#gui-7现代化-md3-控件库与声明式-ui-框架)（余 `GUI-7D`）与 [DISP-1：2D 显示呈现加速与双架构 SIMD 光栅化](#disp-12d-显示呈现加速与双架构-simd-光栅化)（`DISP-1B`），并完成 [GUI-6：Craton Desktop Environment](#gui-6craton-desktop-environment) 仅余的 `GUI-6H` RPi 5 7" 真机验收；物理机硬件适配侧以 [OPI6P：Orange Pi 6 Plus（CIX P1 CD8160）真机硬件适配](#opi6porange-pi-6-pluscix-p1-cd8160真机硬件适配)（`OPI6P-M1`–`OPI6P-M4`）接替已损坏退役的 Radxa Dragon Q8B，目标对标 RPi5 同等适配度；[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -82,14 +82,13 @@
 
 ## GUI-7：现代化 MD3 控件库与声明式 UI 框架
 
-> 定位：接续 `GUI-6` 的应用层 UI 基础设施专题；前置：`GUI-6E` ✅、`FONT-1`/`FONT-2` ✅（`gfx_font` TTF 管线与 FreeType2 hinting 后端）、`OSREF-2` ✅（`wm.ipc` v2）；`GUI-7A`（四库边界 + `libui_theme.a`）与 `GUI-7B`（`libui.so` 声明式内核）已闭环，`libinput` 已独立拆分。
+> 定位：接续 `GUI-6` 的应用层 UI 基础设施专题；前置：`GUI-6E` ✅、`FONT-1`/`FONT-2` ✅（`gfx_font` TTF 管线与 FreeType2 hinting 后端）、`OSREF-2` ✅（`wm.ipc` v2）；`GUI-7A`（四库边界 + `libui_theme.a`）、`GUI-7B`（`libui.so` 声明式内核）与 `GUI-7C`（MD3 黄金控件集 + `/bin/ui_gallery`）已闭环，`libinput` 已独立拆分。
 > 目标：提供纯 C11 共享库 `libui.so`，采用「混合声明式 API（C11 作用域宏描述树）+ 帧级 Arena 分配 + ID 索引持久化交互状态池 + Command List 脏矩形 Diff」架构，消除新增程序重复适配 MD3 主题与手绘控件的样板代码，天然适配 Desktop / Compact / Mobile 三形态与 HiDPI 缩放。
 
-### 剩余里程碑（GUI-7C–7D）
+### 剩余里程碑（GUI-7D）
 
 | 里程碑 | 子专题 | 当前状态 / 剩余范围 |
 |--------|--------|---------------------|
-| **M3 MD3 黄金控件集** | `GUI-7C` 核心 MD3 控件、虚拟列表、文本输入与 `/bin/ui_gallery` | 待 Spec/实施：实现首批 80/20 高频控件——交互类（`Button` 四变体/`IconButton`/`Switch`/`Checkbox`/`Radio`/`Slider`/`Chip`）、容器与导航类（`Card`/`ListItem`/`TopAppBar`/`NavigationRail`/`NavigationBar`/`Tabs`/`ScrollView`/`UI_VIRTUAL_LIST`/`Dialog`/`Popover`）、输入类（单行 UTF-8 `TextField`，接入 `WM_CAP_CLIPBOARD` 剪贴板）；内置统一键盘焦点环（`Tab`/`Shift+Tab`）与方向键导航；交付回归展厅 `/bin/ui_gallery` |
 | **M4 真实应用迁移** | `GUI-7D` 原生应用迁移验证与双架构 QEMU E2E | 待 Spec/实施：使用 `libui.so` 迁移或新建 1~2 个高频原生应用（如 `Settings` / `monitor` 或 `wm_shell` Overlay 面板），以真实业务反哺并冻结 `libui` v1 API；验证样板代码收敛、运行时 SHM 占用与双架构交互/换肤回归 |
 
 **统一工程门禁（每个 GUI-7 专题必过）**：`python3 scripts/audit_libc_api.py --audit`；`make PROFILE=x86_64-clang check-test-catalog test-host`；`x86_64-clang`/`aarch64-clang` 完整构建与 `audit_user_pie.py`；`config/rootfs.mk` 与 `mk/components/image.mk`（`rootfs.product.manifest`）同步校验；`libui` / `ui_gallery` 无头 PPM 黄金回归；`GUI-7D` 补齐双架构 QEMU E2E。
