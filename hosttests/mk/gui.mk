@@ -797,7 +797,11 @@ UI_CORE_HOST_OBJS := \
     $(GUI_HOST_DIR)/ui_layout.o \
     $(GUI_HOST_DIR)/ui_render.o \
     $(GUI_HOST_DIR)/ui_core.o \
-    $(GUI_HOST_DIR)/ui_wm_bridge.o
+    $(GUI_HOST_DIR)/ui_wm_bridge.o \
+    $(GUI_HOST_DIR)/ui_widgets_basic.o \
+    $(GUI_HOST_DIR)/ui_widgets_nav.o \
+    $(GUI_HOST_DIR)/ui_widgets_input.o \
+    $(GUI_HOST_DIR)/ui_widgets_overlay.o
 
 $(GUI_HOST_DIR)/ui_%.o: $(TESTS_DIR)/libui/src/ui_%.c \
 		$(TESTS_DIR)/libui/include/ui/ui.h \
@@ -806,6 +810,7 @@ $(GUI_HOST_DIR)/ui_%.o: $(TESTS_DIR)/libui/src/ui_%.c \
 		$(TESTS_DIR)/libui/include/ui/canvas.h \
 		$(TESTS_DIR)/libui/include/ui/wm_bridge.h \
 		$(TESTS_DIR)/libui/include/ui/theme.h \
+		$(TESTS_DIR)/libui/include/ui/widgets.h \
 		$(TESTS_DIR)/libui/internal/ui_internal.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(UI_CORE_HOST_CFLAGS) -MMD -MP -c $< -o $@

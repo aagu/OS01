@@ -13099,6 +13099,32 @@
       ]
     },
     {
+      "id": "test_ui_widgets",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui7c.md3_widgets"
+      ],
+      "link": "ui-core",
+      "framework": "none",
+      "subcases": [
+        "basic_controls_and_slider",
+        "navigation_arrow_keys",
+        "virtual_list_10k_rows",
+        "textfield_utf8_and_clipboard",
+        "dialog_focus_trap_and_popover"
+      ],
+      "source": "hosttests/cases/test_ui_widgets.c",
+      "subject": "ui-core",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_unwind_aarch64",
       "layer": "host",
       "subsystem": "intr",
