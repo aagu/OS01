@@ -92,6 +92,16 @@ static struct aarch64_pci_bar_window s_bochs_bar0_window;
 static struct aarch64_pci_bar_window s_tc956x_bar_windows[AARCH64_PCIE_MAX_TC956X_BARS];
 static uint32_t s_tc956x_bar_count = 0U;
 
+#define AARCH64_PCIE_MAX_RTL8126_BARS 16U
+#define AARCH64_RTL8126_VENDOR_ID     0x10ECU
+#define AARCH64_RTL8126_DEVICE_ID     0x8126U
+#define AARCH64_RTL8126_BAR2_FALLBACK 0x10000ULL /* 64 KiB MAC MMIO */
+#define AARCH64_RTL8126_BAR4_FALLBACK 0x4000ULL  /* 16 KiB MSI-X Table/PBA */
+#define AARCH64_RTL8126_BAR_MAX_MAP   (16ULL * 1024ULL * 1024ULL)
+
+static struct aarch64_pci_bar_window s_rtl8126_bar_windows[AARCH64_PCIE_MAX_RTL8126_BARS];
+static uint32_t s_rtl8126_bar_count = 0U;
+
 #define AARCH64_PCIE_MAX_VIRTIO_BARS 16U
 #define AARCH64_VIRTIO_VENDOR_ID     0x1AF4U
 #define AARCH64_VIRTIO_DEV_MIN       0x1040U
@@ -541,6 +551,14 @@ static int aarch64_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t len
             return 0;
         }
     }
+    for (uint32_t i = 0U; i < s_rtl8126_bar_count; i++) {
+        const struct aarch64_pci_bar_window *win = &s_rtl8126_bar_windows[i];
+        if (win->valid && win->domain == domain &&
+            pcie_range_contains(win->cpu_pa, win->map_size, cpu_phys, length, NULL)) {
+            *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
+            return 0;
+        }
+    }
     for (uint32_t i = 0U; i < s_virtio_pci_bar_count; i++) {
         const struct aarch64_pci_bar_window *win = &s_virtio_pci_bar_windows[i];
         if (win->valid && win->domain == domain &&
@@ -628,6 +646,12 @@ static uint64_t aarch64_pci_prepared_bar_size(struct pci_bdf bdf, unsigned int i
     }
     win = pci_bar_window_match(
         s_tc956x_bar_windows, s_tc956x_bar_count,
+        bdf.domain, bdf.bus, bdf.slot, bdf.fn, index, raw_pci_addr);
+    if (win) {
+        return win->bar_size;
+    }
+    win = pci_bar_window_match(
+        s_rtl8126_bar_windows, s_rtl8126_bar_count,
         bdf.domain, bdf.bus, bdf.slot, bdf.fn, index, raw_pci_addr);
     if (win) {
         return win->bar_size;
@@ -1197,6 +1221,161 @@ static bool aarch64_pcie_tc956x_bars_ready(const struct pci_device *pdev)
     return (pdev->fn == 0U) ? (have_bar0 && have_bar4) : have_bar4;
 }
 
+static __attribute__((noinline)) void
+pcie_prepare_rtl8126_bars(const struct aarch64_pcie_root_desc *ready,
+                          const struct boot_pci_bars_info *bars,
+                          const struct aarch64_boot_mmio_ctx *mmio_ctx)
+{
+    if (!ready || !mmio_ctx || !s_pci_allowlist_active) {
+        return;
+    }
+#ifdef AARCH64_PCIE_HOST_TEST
+    if (msync((void *)(uintptr_t)(ARCH_PAGE_OFFSET + ready->reg_cpu_base),
+              4096U, MS_ASYNC) != 0) {
+        return;
+    }
+#endif
+
+    static const uint8_t target_bars[2] = { 2U, 4U };
+
+    for (uint32_t a = 0U; a < s_pci_allowlist_count; a++) {
+        const struct boot_pci_bdf *bdf = &s_pci_allowlist[a];
+        if (bdf->domain != ready->domain ||
+            bdf->bus < ready->bus_start || bdf->bus > ready->bus_end) {
+            continue;
+        }
+        uint32_t id = 0U;
+        if (aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                               0x00U, &id, NULL) != 0 ||
+            id == 0xFFFFFFFFU) {
+            continue;
+        }
+        if ((id & 0xFFFFU) != AARCH64_RTL8126_VENDOR_ID ||
+            ((id >> 16) & 0xFFFFU) != AARCH64_RTL8126_DEVICE_ID) {
+            /* Ensure upstream PCIe bridges have MEM + BME enabled. */
+            uint32_t hdr = 0U, cmd = 0U;
+            if (aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                   0x0CU, &hdr, NULL) == 0 &&
+                (((hdr >> 16) & 0x7FU) == 1U) &&
+                aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                   0x04U, &cmd, NULL) == 0 &&
+                (cmd & 0x0006U) != 0x0006U) {
+                (void)aarch64_pci_write32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                          0x04U, (cmd & 0xFFFFU) | 0x0006U, NULL);
+            }
+            continue;
+        }
+
+        for (uint32_t bi = 0U; bi < 2U; bi++) {
+            uint8_t bar_idx = target_bars[bi];
+            if (s_rtl8126_bar_count >= AARCH64_PCIE_MAX_RTL8126_BARS) {
+                log_warn("pcie: rtl8126 BAR window table full\n");
+                return;
+            }
+
+            uint16_t reg_off = (uint16_t)(0x10U + (uint16_t)bar_idx * 4U);
+            uint32_t bar_lo = 0U;
+            if (aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                   reg_off, &bar_lo, NULL) != 0 ||
+                (bar_lo & 0x1U) != 0U) {
+                continue;
+            }
+
+            uint64_t pci_addr = 0ULL;
+            uint8_t bar_type = (uint8_t)((bar_lo >> 1) & 0x3U);
+            if (bar_type == 0x2U) {
+                uint32_t bar_hi = 0U;
+                if (bar_idx >= 5U ||
+                    aarch64_pci_read32(bdf->domain, bdf->bus, bdf->slot, bdf->fn,
+                                       (uint16_t)(reg_off + 4U), &bar_hi, NULL) != 0) {
+                    continue;
+                }
+                pci_addr = ((uint64_t)bar_hi << 32) | (uint64_t)(bar_lo & ~0xFULL);
+            } else if (bar_type == 0x0U) {
+                pci_addr = (uint64_t)(bar_lo & ~0xFULL);
+            } else {
+                continue;
+            }
+            if (pci_addr == 0ULL) {
+                continue;
+            }
+
+            uint64_t bar_size = (bar_idx == 2U)
+                                    ? AARCH64_RTL8126_BAR2_FALLBACK
+                                    : AARCH64_RTL8126_BAR4_FALLBACK;
+            if (bars) {
+                for (uint32_t j = 0U; j < bars->count; j++) {
+                    if (bars->entries[j].domain == bdf->domain &&
+                        bars->entries[j].bus == bdf->bus &&
+                        bars->entries[j].slot == bdf->slot &&
+                        bars->entries[j].fn == bdf->fn &&
+                        bars->entries[j].pci_addr == pci_addr &&
+                        bars->entries[j].size > 0ULL &&
+                        bars->entries[j].size <= AARCH64_RTL8126_BAR_MAX_MAP) {
+                        bar_size = bars->entries[j].size;
+                        break;
+                    }
+                }
+            }
+
+            uint8_t space = (pci_addr + bar_size <= UINT64_C(0x100000000))
+                                ? PCI_SPACE_MMIO32
+                                : PCI_SPACE_MMIO64;
+
+            uint64_t cpu_pa = 0ULL;
+            int trc = aarch64_pci_translate_resource(ready->domain, space, pci_addr,
+                                                     bar_size, &cpu_pa);
+            if (trc != 0) {
+                log_warn("pcie: rtl8126 %04x:%02x:%02x.%u BAR%u translate failed (%d) sp=%u pci=%lx sz=%lx\n",
+                         (unsigned int)bdf->domain, (unsigned int)bdf->bus,
+                         (unsigned int)bdf->slot, (unsigned int)bdf->fn,
+                         (unsigned int)bar_idx, trc, (unsigned int)space,
+                         (unsigned long)pci_addr, (unsigned long)bar_size);
+                continue;
+            }
+
+            if (!pcie_map_device_window_2m(ready->domain,
+                                           (bar_idx == 2U) ? "RTL8126-BAR2" : "RTL8126-BAR4",
+                                           cpu_pa, bar_size, mmio_ctx)) {
+                continue;
+            }
+
+            s_rtl8126_bar_windows[s_rtl8126_bar_count++] = (struct aarch64_pci_bar_window){
+                .valid = true,
+                .domain = bdf->domain,
+                .bus = bdf->bus,
+                .slot = bdf->slot,
+                .fn = bdf->fn,
+                .bar_idx = bar_idx,
+                .pci_addr = pci_addr,
+                .cpu_pa = cpu_pa,
+                .bar_size = bar_size,
+                .map_size = bar_size,
+            };
+        }
+    }
+}
+
+static bool aarch64_pcie_rtl8126_bars_ready(const struct pci_device *pdev)
+{
+    if (!pdev || pdev->vendor != AARCH64_RTL8126_VENDOR_ID ||
+        pdev->device != AARCH64_RTL8126_DEVICE_ID) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < s_rtl8126_bar_count; i++) {
+        const struct aarch64_pci_bar_window *win = &s_rtl8126_bar_windows[i];
+        if (win->valid &&
+            win->domain == pdev->domain &&
+            win->bus == pdev->bus &&
+            win->slot == pdev->slot &&
+            win->fn == pdev->fn &&
+            win->bar_idx == 2U) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool pcie_range_is_mapped_mmio32(const struct aarch64_pcie_root_desc *ready,
                                         uint64_t cpu_pa, uint64_t length)
 {
@@ -1469,6 +1648,10 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
     for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_TC956X_BARS; i++) {
         s_tc956x_bar_windows[i] = (struct aarch64_pci_bar_window){0};
     }
+    s_rtl8126_bar_count = 0U;
+    for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_RTL8126_BARS; i++) {
+        s_rtl8126_bar_windows[i] = (struct aarch64_pci_bar_window){0};
+    }
     s_virtio_pci_bar_count = 0U;
     for (uint32_t i = 0U; i < AARCH64_PCIE_MAX_VIRTIO_BARS; i++) {
         s_virtio_pci_bar_windows[i] = (struct aarch64_pci_bar_window){0};
@@ -1604,6 +1787,7 @@ int aarch64_pcie_prepare(const struct boot_context *ctx)
 
         pcie_prepare_xhci_bar0(ready, &mmio_ctx);
         pcie_prepare_tc956x_bars(ready, pci_bars, &mmio_ctx);
+        pcie_prepare_rtl8126_bars(ready, pci_bars, &mmio_ctx);
         if (pcie_prepare_virtio_pci_bars(ready, &mmio_ctx) == DEVICE_UNSAFE) {
             s_ready_root_count--;
             kfree(ready);
@@ -1663,7 +1847,8 @@ static bool aarch64_v2m_matches_dev(const struct pci_device *pdev)
 bool arch_pci_device_ready(const struct pci_device *pdev)
 {
     return aarch64_pcie_xhci_bar0_ready(pdev) ||
-           aarch64_pcie_tc956x_bars_ready(pdev);
+           aarch64_pcie_tc956x_bars_ready(pdev) ||
+           aarch64_pcie_rtl8126_bars_ready(pdev);
 }
 
 bool aarch64_v2m_query(const struct pci_device *pdev,
