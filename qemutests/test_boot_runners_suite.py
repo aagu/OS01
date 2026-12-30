@@ -142,6 +142,11 @@ class TestBootContractParser(unittest.TestCase):
             self.assertIsNone(res.variant)
             self.assertIsNone(res.fatal)
 
+    def test_x86_interleaved_shell_prompt_accepted(self) -> None:
+        # The shell prompt can share its serial line with another writer.
+        line = "# init: started pid 7: '/bin/busybox ash' (respawn)\n"
+        self.assertIsNotNone(bc._X86_SHELL_RE.search(line))
+
     def test_normal_aarch64_positive(self) -> None:
         for cpus in (1, 2, 4):
             text = make_aarch64_normal_stream(cpus)
@@ -759,6 +764,13 @@ class BootFailure_CheckEvidenceNormal(unittest.TestCase):
             with self.subTest(cpus=cpus):
                 ok, errs = bf.check_evidence(_boot_failure__normal_stream(cpus), bf.CASE_NORMAL, cpus)
                 self.assertTrue(ok, errs)
+
+    def test_interleaved_shell_prompt_accepted(self) -> None:
+        line = "# init: started pid 7: '/bin/busybox ash' (respawn)\n"
+        stream = _boot_failure__normal_stream(1).replace(
+            NORMAL_SHELL + "\n", line)
+        ok, errs = bf.check_evidence(stream, bf.CASE_NORMAL, 1)
+        self.assertTrue(ok, f"interleaved prompt rejected: {errs}")
 
     def test_normal_rejects_variant_header(self) -> None:
         stream = _boot_failure__variant_line("root") + "\n" + _boot_failure__normal_stream(1)
@@ -2445,6 +2457,16 @@ class BootServicesParserTests(unittest.TestCase):
             self.assertEqual(res.markers, ["vfs-runtime", "init-created", "runtime-ready"])
             self.assertIsNone(res.variant)
             self.assertIsNone(res.overlap_info)
+
+    def test_interleaved_shell_prompt_accepted(self):
+        # The shell prompt shares its UART line with another writer's
+        # output (CI run 52729572466: "# init: started pid 7: ...").
+        line = "# init: started pid 7: '/bin/busybox ash' (respawn)\n"
+        stream = make_normal_stream(8).replace("# \n", line)
+        res = bs.parse_serial(stream, bs.CASE_NORMAL, 8)
+        self.assertTrue(res.ok, f"interleaved prompt rejected: {res.errors}")
+        self.assertIsNotNone(bs._SHELL_RE.search(line),
+                             "wait predicate must accept an interleaved prompt")
 
     def test_no_net_streams_pass(self):
         for cpus in (1, 2):

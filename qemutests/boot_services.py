@@ -62,7 +62,12 @@ MARKER_RUNTIME_READY = "[boot-5] runtime-ready window=closed"
 _FATAL_RE = re.compile(
     r"\[boot-3\] FATAL stage=(\S+) component=(\S+) rc=(-?\d+) phase=(-?\d+) cpu=(-?\d+)"
 )
-_SHELL_RE = re.compile(r"(?m)^# ?$")
+# The shell writes its prompt while other processes (init's respawn
+# notice, DHCP logs) write to the same UART, so the prompt can land on a
+# line carrying trailing output ("# init: started pid 7: ...").  Anchor
+# to the line start but accept trailing content: the prompt still proves
+# the shell is up.
+_SHELL_RE = re.compile(r"(?m)^#(?: .*)?$")
 
 _OVERLAP_LINE_RE = re.compile(
     r"^\[boot-5-test\] overlap pid=(\d+) cpu=(\d+) bootstrap=(\d+) locked=(\d+) bsp_scheduler_ok=(\d+) window=(\w+)"
@@ -175,7 +180,7 @@ def parse_serial(text: str, case: str, cpus: int) -> ParseResult:
             errors.append(f"PID 1 user output at line {u_idx} preceded vfs-runtime at line {vfs_idx}")
 
     # Must reach shell prompt
-    if not _SHELL_RE.search(text) and "# " not in text:
+    if not _SHELL_RE.search(text):
         errors.append("Missing shell prompt '# '")
 
     # Case-specific checks:

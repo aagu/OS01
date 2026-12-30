@@ -59,7 +59,10 @@ DEFAULT_TIMEOUT = 120.0
 _FATAL_RE = re.compile(
     r"\[boot-3\] FATAL stage=(\S+) component=(\S+) rc=(-?\d+) phase=(-?\d+) cpu=(-?\d+)"
 )
-_X86_SHELL_RE = re.compile(r"(?m)^# ?$")
+# The prompt may share its serial line with another writer's output (the
+# shell and init write to the same UART without line atomicity), so
+# accept a prompt with trailing content instead of a bare "#" line.
+_X86_SHELL_RE = re.compile(r"(?m)^#(?: .*)?$")
 _ARM_DONE_RE = re.compile(r"\[boot-4\] checkpoint=runtime status=ok")
 
 
