@@ -12601,6 +12601,29 @@
       "requires": []
     },
     {
+      "id": "test_terminal_pty",
+      "layer": "host",
+      "subsystem": "terminal",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "terminal.libterm.pty"
+      ],
+      "link": "terminal-pty",
+      "subcases": [
+        "test_scale_helpers",
+        "test_pty_spawn_io_and_exit",
+        "test_pty_close_reaps_stubborn_child"
+      ],
+      "source": "hosttests/cases/test_terminal_pty.c",
+      "subject": "terminal-pty",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_terminal_suite",
       "layer": "host",
       "subsystem": "terminal",

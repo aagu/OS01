@@ -122,3 +122,14 @@ $(TEST_BLD)/test_user_log_off.elf: $(TEST_BLD)/test_user_log_off.o
 test-user-log: $(TEST_BLD)/test_user_log.elf $(TEST_BLD)/test_user_log_off.elf
 	$(TEST_BLD)/test_user_log.elf
 	$(TEST_BLD)/test_user_log_off.elf
+
+# Terminal PTY + scale host test — compiles REAL user/terminal/terminal_pty.c
+# Uses host glibc headers directly (omits $(TEST_INC) / $(LIBC_INC) to avoid
+# non-TLS errno mismatch, matching user_log.o above).
+$(TEST_BLD)/terminal_pty.o: $(TESTS_DIR)/user/terminal/terminal_pty.c \
+		$(TESTS_DIR)/user/terminal/terminal_pty.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/user/terminal -c $< -o $@
+
+LINK_CFLAGS_terminal-pty = $(HOST_CFLAGS) -I$(TESTS_DIR)/user/terminal
+LINK_GROUP_terminal-pty = $(TEST_BLD)/terminal_pty.o
