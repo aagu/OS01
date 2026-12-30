@@ -15,6 +15,7 @@
 #include <arch/aarch64/thermal_dtb.h>
 #include <arch/aarch64/rp1_xhci.h>     // aarch64_rp1_xhci_prepare
 #include <arch/aarch64/q8b_xhci.h>     // aarch64_q8b_xhci_prepare
+#include <arch/aarch64/sky1_xhci.h>    // aarch64_sky1_xhci_prepare
 #include <arch/aarch64/q8b_sdhci.h>    // aarch64_q8b_sdhci_prepare
 #include <arch/aarch64/q8b_fan.h>       // aarch64_q8b_fan_prepare
 #include <arch/aarch64/rp1_pcie.h>     // aarch64_rp1_pcie_prepare
@@ -792,6 +793,7 @@ void arch_boot_controllers(const struct boot_context *bootctx)
     (void)aarch64_rp1_eth_prepare(bootctx);
     (void)aarch64_thermal_prepare(bootctx);
     (void)aarch64_q8b_xhci_prepare(bootctx);
+    (void)aarch64_sky1_xhci_prepare(bootctx);
     (void)aarch64_q8b_sdhci_prepare(bootctx);
     (void)aarch64_q8b_fan_prepare(bootctx);
     (void)aarch64_rpi5_fb_prepare(bootctx);
@@ -908,7 +910,7 @@ static int aarch64_usb_host_init(void)
 }
 
 static const char *const aarch64_usb_host_requires[] = {
-    "device-boot", "rp1-xhci", "q8b-xhci", "virtio-blk"
+    "device-boot", "rp1-xhci", "q8b-xhci", "sky1-xhci", "virtio-blk"
 };
 
 static int aarch64_usb_host_register(void)
