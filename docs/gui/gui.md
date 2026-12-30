@@ -860,3 +860,19 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_core test_ui_theme" test-host-case
   bash tools/tests/test_ui_core_golden.sh
   ```
+
+## GUI-7C：MD3 黄金控件集、虚拟列表、UTF-8 TextField 与 `/bin/ui_gallery`（2026-12-30）
+
+- **内核与事件扩展（`libui/include/ui/{state,layout,ui}.h`、`libui/src/`）**：
+  - 扩展键码常量（方向键、Home/End、Backspace/Delete、PageUp/PageDown、Escape、A/C/V/X）与帧级键值/剪贴板事件缓冲（`UI_MAX_FRAME_KEYS=16`，`ui_frame_key_at`/`ui_consume_frame_key`、`ui_request_clipboard`/`ui_set_clipboard`、`ui_wm_bridge` 自动挂载 `WM_CAP_CLIPBOARD` 回调，单帧纯整数零堆分配）。
+  - 扩展 `UI_FLAG_MODAL_SCOPE`（模态焦点陷阱：存在活动模态层时 `Tab`/`Shift+Tab` 焦点环与指针命中严格限制在模态子树内，防止穿透至背景控件）与 `ui_begin_overlay_box()`（直接挂载至 `ctx->root` 且 `is_overlay=true`，末序绘制并支持绝对视口定位，不影响父 Flexbox 尺寸与滚动容器 `content_h`）。
+- **MD3 黄金控件集（`libui/include/ui/widgets.h`、`libui/src/ui_widgets_{basic,nav,input,overlay}.c`）**：
+  - **基础交互控件（`ui_widgets_basic.c`）**：`ui_button`（Filled/Tonal/Outlined/Text 四变体 + 可选图标 + 禁用态）、`ui_icon_button`（Standard/Filled/Tonal/Outlined + 选中态）、`ui_switch`、`ui_checkbox`、`ui_radio`、`ui_slider`（指针拖拽 + 左右方向键步进夹取）、`ui_chip`（Filter/Assist/Suggestion）。
+  - **容器、导航与虚拟列表（`ui_widgets_nav.c`）**：`UI_CARD`（Elevated/Filled/Outlined）、`ui_list_item`（1/2 行 + 前导图标 + 尾随文本）、`UI_TOP_APP_BAR`、`ui_nav_rail`（桌面/紧凑态 + 上下方向键）、`ui_nav_bar`（移动态 + 左右方向键）、`ui_tabs`（左右方向键）、`UI_SCROLL_VIEW`（自动 6dp 滚动条覆盖层）、`UI_VIRTUAL_LIST`（`O(visible_items)` 帧级 Arena 分配，支持 10,000+ 行恒定内存与精确虚拟总高 `total_count * item_h_dp`）。
+  - **单行 UTF-8 文本输入（`ui_widgets_input.c`）**：`ui_text_field`（UTF-8 多字节码点安全插入/删除、光标移动与 `Shift+方向键`/`Ctrl+A` 选区、`Ctrl+C`/`Ctrl+X`/`Ctrl+V` 剪贴板、`Home`/`End`、水平滚动跟随与占位文本）。
+  - **模态与浮层（`ui_widgets_overlay.c`）**：`UI_DIALOG`（全视口半透明遮罩 + L2 阴影 28dp 卡片 + 模态焦点陷阱 + `Escape`/背景点击关闭）与 `UI_POPOVER`（锚点相对定位 + 视口自动翻转/边界夹取 + `Escape`/外部点击关闭）。
+- **原生声明式展厅应用（`user/ui_gallery/`）**：
+  - 纯 `libui.so` 声明式实现 `/bin/ui_gallery`（动态 PIE，`DT_NEEDED` 严格仅含 `/lib/libui.so`、`/lib/libwm.so`、`/lib/libgfx.so`、`/lib/libc.so`，零 `libgui.so` / `libinput.a`），涵盖 Controls、10,000 行 Virtual List、UTF-8 TextField & Dialog、Responsive & Theme 四个分区，随 `desktop` 包（revision 2）发布。
+- **验证与回归**：
+  - 新增 `hosttests/cases/test_ui_widgets.c`（5 用例 87 断言，注册 `gui.gui7c.md3_widgets`）与 4 场景无头黄金 PPM 套件 `tools/tests/test_ui_gallery_golden.sh`（`tests/golden/gui7c/manifest.sha256`：Desktop Sage Light、Compact 150% Slate Dark Virtual List、Desktop Orchid Light Input+Dialog、Mobile 390×844 Clay Light Popover；连续两次 SHA-256 100% 一致 + 空闲帧 0 脏区）。
+  - `libui.so` 双架构 `DT_NEEDED` 与零浮点指令审计、`ui_gallery.elf` 双架构构建与 `audit_user_pie.py --allow-dynamic`、`test_ui_widgets`/`test_ui_core`/`test_ui_theme`、`test_user_build.py`（9/9）、既有 6 套 26 场景黄金 PPM（总计 7 套 30 场景零漂移）全绿。
