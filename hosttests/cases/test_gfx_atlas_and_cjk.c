@@ -13,44 +13,61 @@
 
 #include "test_framework.h"
 #include "gfx_icon.h"
+#include "gfx_font.h"
 #include "gfx_cjk_font.h"
 
 static void test_icon_atlas_22_icons_and_tinting(void)
 {
     assert_eq(22, GFX_ICON_COUNT);
-    assert_eq(18304u, gfx_icon_atlas_bytes());
+    assert_eq(0u, gfx_icon_atlas_bytes());
+    assert_true(gfx_icon_glyph_count() >= 22u);
+
+    int32_t legacy_dim = 99;
+    assert_true(gfx_icon_get_mask(GFX_ICON_TERMINAL, 16, &legacy_dim) == NULL);
+    assert_eq(0, legacy_dim);
+    assert_true(gfx_icon_get_mask(GFX_ICON_COUNT, 16, NULL) == NULL);
+    assert_eq(0u, gfx_icon_codepoint(GFX_ICON_COUNT));
+
+    gfx_font_face_t *icon_face = gfx_font_default(GFX_FONT_FAMILY_ICONS);
+    assert_true(icon_face != NULL);
+
+    static const uint16_t k_sizes[] = { 14u, 16u, 20u, 24u, 28u, 36u, 48u };
+    for (int id = 0; id < GFX_ICON_COUNT; id++) {
+        uint32_t cp = gfx_icon_codepoint((gfx_icon_id_t)id);
+        assert_true(cp != 0u);
+        assert_true(gfx_font_has_codepoint(icon_face, cp));
+
+        for (size_t si = 0; si < sizeof(k_sizes) / sizeof(k_sizes[0]); si++) {
+            uint16_t sz = k_sizes[si];
+            gfx_glyph_view_t gv;
+            assert_true(gfx_font_get_glyph(icon_face, sz, cp, &gv));
+            assert_true(!gv.is_tofu);
+            assert_true(gv.bitmap != NULL && gv.width > 0u && gv.height > 0u);
+
+            uint8_t peak = 0u;
+            size_t n = (size_t)gv.width * (size_t)gv.height;
+            for (size_t k = 0; k < n; k++) {
+                if (gv.bitmap[k] > peak) peak = gv.bitmap[k];
+            }
+            assert_true(peak >= 240u);
+            if (sz >= 20u || id == GFX_ICON_TERMINAL || id == GFX_ICON_MINIMIZE ||
+                id == GFX_ICON_MAXIMIZE || id == GFX_ICON_FILES) {
+                assert_eq(255u, (uint32_t)peak);
+            }
+        }
+    }
 
     enum { W = 48, H = 48 };
     uint32_t buf[W * H];
     gfx_surface_t s;
     gfx_surface_init(&s, buf, W, H, W);
 
-    for (int id = 0; id < GFX_ICON_COUNT; id++) {
-        int32_t dim16 = 0, dim24 = 0;
-        const uint8_t *m16 = gfx_icon_get_mask((gfx_icon_id_t)id, 16, &dim16);
-        const uint8_t *m24 = gfx_icon_get_mask((gfx_icon_id_t)id, 24, &dim24);
-        assert_true(m16 != NULL && dim16 == 16);
-        assert_true(m24 != NULL && dim24 == 24);
-
-        /* Every icon must have non-zero alpha pixels in both 16x16 and 24x24 masks. */
-        uint32_t sum16 = 0, sum24 = 0;
-        for (int i = 0; i < 256; i++) sum16 += m16[i];
-        for (int i = 0; i < 576; i++) sum24 += m24[i];
-        assert_true(sum16 > 0u);
-        assert_true(sum24 > 0u);
-    }
-
-    /* Invalid icon id returns NULL safely. */
-    assert_true(gfx_icon_get_mask(GFX_ICON_COUNT, 16, NULL) == NULL);
-
-    /* Tinted draw at 150% HiDPI (36x36) modifies buffer toward tint color. */
     for (int i = 0; i < W * H; i++) buf[i] = 0xFF000000u;
     gfx_draw_icon(&s, GFX_ICON_SETTINGS, 6, 6, 36, 0xFF386A38u);
     int tinted_pixels = 0;
     for (int i = 0; i < W * H; i++) {
         if (buf[i] != 0xFF000000u) {
             tinted_pixels++;
-            /* Green channel must be >= red/blue for Sage green tint 0x386A38. */
             uint32_t r = (buf[i] >> 16) & 0xFFu;
             uint32_t g = (buf[i] >> 8) & 0xFFu;
             assert_true(g >= r);

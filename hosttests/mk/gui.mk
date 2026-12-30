@@ -638,7 +638,7 @@ $(TEST_BLD)/test_gfx_simd.elf: $(GUI_HOST_DIR)/test_gfx_simd.o $(GUI_HOST_DIR)/g
 test-gfx-simd: $(TEST_BLD)/test_gfx_simd.elf
 	$(TEST_BLD)/test_gfx_simd.elf
 
-$(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/gfx_icon.h $(TESTS_DIR)/libgfx/generated/gfx_icons_data.h
+$(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/gfx_icon.h $(TESTS_DIR)/libgfx/gfx_font.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 

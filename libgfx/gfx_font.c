@@ -7,7 +7,7 @@
  *   - Read-only MAP_PRIVATE mmap with immediate close(fd) and malloc+read
  *     fallback when mmap fails.
  *   - 256-bucket hash table + bounded LRU cache keyed by (pixel_height, cp).
- *   - Lazy default face singletons (sans.ttf / cjk.ttf / mono.ttf).
+ *   - Lazy default face singletons (sans.ttf / cjk.ttf / mono.ttf / icons.ttf).
  *   - Safe Tofu fallback when a codepoint or disk font file is unavailable.
  */
 
@@ -65,6 +65,7 @@ static const char *const g_default_names[GFX_FONT_FAMILY_COUNT] = {
     "sans.ttf",
     "cjk.ttf",
     "mono.ttf",
+    "icons.ttf",
 };
 
 static uint32_t cache_hash(uint16_t pixel_height, uint32_t codepoint)

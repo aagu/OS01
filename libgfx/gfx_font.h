@@ -71,11 +71,12 @@ int32_t gfx_font_find_glyph_index(const gfx_font_face_t *face, uint32_t codepoin
 bool gfx_font_get_glyph(gfx_font_face_t *face, uint16_t pixel_height,
                         uint32_t codepoint, gfx_glyph_view_t *out);
 
-/* Lazy process-wide default font families (sans / cjk / mono). */
+/* Lazy process-wide default font families (sans / cjk / mono / icons). */
 typedef enum {
-    GFX_FONT_FAMILY_SANS = 0,
-    GFX_FONT_FAMILY_CJK  = 1,
-    GFX_FONT_FAMILY_MONO = 2,
+    GFX_FONT_FAMILY_SANS  = 0,
+    GFX_FONT_FAMILY_CJK   = 1,
+    GFX_FONT_FAMILY_MONO  = 2,
+    GFX_FONT_FAMILY_ICONS = 3,
     GFX_FONT_FAMILY_COUNT
 } gfx_font_family_t;
 
