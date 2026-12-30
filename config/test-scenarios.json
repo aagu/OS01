@@ -15988,6 +15988,40 @@
         "action": "unique",
         "reason": "Primary host unit test verifying GUI-7B libui declarative UI core engine"
       }
+    },
+    {
+      "id": "gui.gui7c.md3_widgets",
+      "owner": "host",
+      "component": "libui",
+      "behavior": "GUI-7C MD3 golden widget set in libui.so: Button, IconButton, Switch, Checkbox, Radio, Slider (integer drag & keyboard), Chip, Card, ListItem, TopAppBar, NavigationRail/Bar/Tabs arrow navigation, ScrollView, O(visible) 10,000-row UI_VIRTUAL_LIST, single-line UTF-8 TextField with selection/clipboard/caret, modal Dialog focus trap, and viewport-clamped Popover",
+      "trigger": "host test execution of test_ui_widgets",
+      "assertions": [
+        "Button, IconButton, Switch, Checkbox, Radio, Slider, and Chip handle pointer/keyboard interactions and disabled state cleanly",
+        "NavigationRail, NavigationBar, and Tabs support Up/Down and Left/Right keyboard navigation",
+        "UI_VIRTUAL_LIST with 10,000 rows keeps Arena usage O(visible), preserves exact virtual content_h, updates window on wheel scroll, and emits 0 dirty rects on idle frames",
+        "Single-line UTF-8 TextField supports ASCII/CJK codepoint editing, Shift selection, Backspace/Delete, Ctrl+A/C/X/V clipboard hooks with CR/LF stripping, Enter submit, and click-to-caret",
+        "Modal Dialog blocks background clicks, traps Tab focus inside the dialog, and dismisses on Escape or backdrop click; Popover clamps to viewport and dismisses on outside click or Escape"
+      ],
+      "failure_indicators": [
+        "assertion failure or exit-code mismatch in test_ui_widgets"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_ui_widgets.c",
+        "selector": "test_ui_widgets",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-7C MD3 widget kit, virtual list, UTF-8 TextField, and modal/popover overlays"
+      },
+      "failure_modes": [
+        "button/switch/checkbox/radio/slider/chip interaction or keyboard activation regression",
+        "virtual list allocates O(total_items) nodes or violates 10000-row scroll virtualization",
+        "UTF-8 TextField editing, cursor movement, selection, or clipboard copy/paste corruption",
+        "modal dialog focus trap leaks Tab/click to background or popover clips outside viewport"
+      ]
     }
   ]
 }

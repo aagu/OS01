@@ -1086,6 +1086,12 @@ $(TEST_BLD)/test_ui_theme.o: $(TEST_CASES)/test_ui_theme.c
 $(TEST_BLD)/test_ui_theme.elf: $(TEST_BLD)/test_ui_theme.o $(LINK_GROUP_ui-theme)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ui-theme) -o $@ $^
 
+$(TEST_BLD)/test_ui_widgets.o: $(TEST_CASES)/test_ui_widgets.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ui-core)),$(LINK_CFLAGS_ui-core),$(HOST_CFLAGS)) -c $< -o $@
+$(TEST_BLD)/test_ui_widgets.elf: $(TEST_BLD)/test_ui_widgets.o $(LINK_GROUP_ui-core)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ui-core) -o $@ $^
+
 $(TEST_BLD)/test_unwind_aarch64.o: $(TEST_CASES)/test_unwind_aarch64.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_unwind-aarch64)),$(LINK_CFLAGS_unwind-aarch64),$(HOST_CFLAGS)) -c $< -o $@
