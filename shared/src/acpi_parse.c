@@ -414,16 +414,30 @@ parse_iort(const uint8_t *t, uint32_t len, struct aarch64_acpi_info *out)
                 its_groups[its_group_count].its_id = acpi_rd32(t + off + 20u);
                 its_group_count++;
             }
-        } else if (ntype == 4u && nlen >= 68u && smmu_count < 16u) {
-            uint32_t map_cnt = acpi_rd32(t + off + 8u);
-            uint32_t map_off = acpi_rd32(t + off + 12u);
-            if (map_cnt > 0u &&
-                map_off <= (uint32_t)nlen &&
-                map_cnt <= ((uint32_t)nlen - map_off) / 20u) {
-                smmus[smmu_count].node_off     = off;
-                smmus[smmu_count].id_map_count = map_cnt;
-                smmus[smmu_count].id_map_off   = map_off;
-                smmu_count++;
+        } else if (ntype == 4u && nlen >= 68u) {
+            uint64_t smmu_base = acpi_rd64(t + off + 16u);
+            if (smmu_base != 0u && (smmu_base & UINT64_C(0xFFF)) == 0u &&
+                out->smmuv3_count < AARCH64_ACPI_MAX_SMMUV3) {
+                struct aarch64_acpi_smmuv3_desc *sd =
+                    &out->smmuv3[out->smmuv3_count++];
+                sd->base_addr  = smmu_base;
+                sd->flags      = acpi_rd32(t + off + 24u);
+                sd->event_gsiv = acpi_rd32(t + off + 44u);
+                sd->pri_gsiv   = acpi_rd32(t + off + 48u);
+                sd->gerr_gsiv  = acpi_rd32(t + off + 52u);
+                sd->sync_gsiv  = acpi_rd32(t + off + 56u);
+            }
+            if (smmu_count < 16u) {
+                uint32_t map_cnt = acpi_rd32(t + off + 8u);
+                uint32_t map_off = acpi_rd32(t + off + 12u);
+                if (map_cnt > 0u &&
+                    map_off <= (uint32_t)nlen &&
+                    map_cnt <= ((uint32_t)nlen - map_off) / 20u) {
+                    smmus[smmu_count].node_off     = off;
+                    smmus[smmu_count].id_map_count = map_cnt;
+                    smmus[smmu_count].id_map_off   = map_off;
+                    smmu_count++;
+                }
             }
         }
         off += (uint32_t)nlen;

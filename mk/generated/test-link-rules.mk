@@ -108,6 +108,12 @@ $(TEST_BLD)/test_aarch64_signal_delivery.o: $(TEST_CASES)/test_aarch64_signal_de
 $(TEST_BLD)/test_aarch64_signal_delivery.elf: $(TEST_BLD)/test_aarch64_signal_delivery.o $(LINK_GROUP_aarch64-signal-delivery)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-signal-delivery) -o $@ $^
 
+$(TEST_BLD)/test_aarch64_smmuv3.o: $(TEST_CASES)/test_aarch64_smmuv3.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-smmuv3)),$(LINK_CFLAGS_aarch64-smmuv3),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_aarch64_smmuv3.elf: $(TEST_BLD)/test_aarch64_smmuv3.o $(LINK_GROUP_aarch64-smmuv3)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_aarch64-smmuv3) -o $@ $^
+
 $(TEST_BLD)/test_aarch64_thermal_suite.o: $(TEST_CASES)/test_aarch64_thermal_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_aarch64-thermal-suite)),$(LINK_CFLAGS_aarch64-thermal-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

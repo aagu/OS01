@@ -24,6 +24,8 @@ void kputx(uint64_t v);
 
 static struct aarch64_platform_info platform;
 static struct aarch64_pcie_topology s_pcie_topology;
+static uint64_t s_smmuv3_bases[AARCH64_ACPI_MAX_SMMUV3];
+static uint32_t s_smmuv3_count;
 static struct aarch64_rp1_xhci_desc s_rp1_xhci_desc;
 static struct aarch64_rp1_irq_desc s_rp1_irq_desc;
 static struct aarch64_rp1_eth_desc s_rp1_eth_desc;
@@ -401,6 +403,14 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
         s_qcom_tsens_desc.sensor_mask = QCOM_SC8280XP_TSENS0_CPU_MASK;
     }
 
+    /* Import ACPI IORT Type 4 SMMUv3 MMIO bases for early bypass verification. */
+    s_smmuv3_count = 0u;
+    for (uint32_t i = 0u; i < acpi->smmuv3_count && i < AARCH64_ACPI_MAX_SMMUV3; ++i) {
+        if (acpi->smmuv3[i].base_addr != 0u) {
+            s_smmuv3_bases[s_smmuv3_count++] = acpi->smmuv3[i].base_addr;
+        }
+    }
+
     /* Import ACPI MADT Type 0x0F ITS descriptors into PCIe topology. */
     uint32_t its_n = acpi->its_count;
     if (its_n > AARCH64_GIC_MAX_ITS)
@@ -634,6 +644,8 @@ void dtb_init(const struct boot_context *handoff)
 
 uint64_t dtb_wdt_control_base(void) { return platform.wdt_control_base; }
 uint64_t dtb_wdt_refresh_base(void) { return platform.wdt_refresh_base; }
+uint32_t dtb_smmuv3_count(void) { return s_smmuv3_count; }
+uint64_t dtb_smmuv3_base(uint32_t i) { return (i < s_smmuv3_count) ? s_smmuv3_bases[i] : 0u; }
 
 const char *arch_platform_name(void)
 {

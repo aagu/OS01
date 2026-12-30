@@ -674,6 +674,26 @@ $(TEST_BLD)/sky1_xhci_platform_production.o: \
 	$(HOST_CC) $(XHCI_HOST_CFLAGS) -c $< -o $@
 
 LINK_CFLAGS_sky1-xhci = $(XHCI_HOST_CFLAGS)
+SMMUV3_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -DOS01_HOST_TEST
+
+$(TEST_BLD)/smmuv3_check_production.o: \
+		$(TESTS_DIR)/kernel/arch/aarch64/driver/smmuv3_check.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/smmuv3_check.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SMMUV3_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/smmuv3_acpi_parse_production.o: \
+		$(TESTS_DIR)/shared/src/acpi_parse.c \
+		$(TESTS_DIR)/shared/include/arch/aarch64/acpi.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SMMUV3_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_aarch64-smmuv3 = $(SMMUV3_HOST_CFLAGS)
+LINK_GROUP_aarch64-smmuv3 := \
+    $(TEST_BLD)/smmuv3_check_production.o \
+    $(TEST_BLD)/smmuv3_acpi_parse_production.o \
+    $(LIBC_OBJS)
+
 LINK_GROUP_sky1-xhci := \
     $(TEST_BLD)/sky1_xhci_production.o \
     $(TEST_BLD)/sky1_xhci_platform_production.o \

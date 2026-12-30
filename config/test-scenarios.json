@@ -16074,6 +16074,33 @@
         "UTF-8 TextField editing, cursor movement, selection, or clipboard copy/paste corruption",
         "modal dialog focus trap leaks Tab/click to background or popover clips outside viewport"
       ]
+    },
+    {
+      "id": "driver.aarch64.smmuv3_bypass",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "aarch64_smmuv3",
+      "trigger": "host runner invokes test_aarch64_smmuv3.elf",
+      "assertions": [
+        "ACPI IORT parser extracts Type 4 SMMUv3 nodes (including 0-mapping nodes) while preserving 2-hop RC->SMMUv3->ITS ID mappings",
+        "smmuv3_quiesce_and_verify accepts already-bypassed SMMUv3 instances without unnecessary writes",
+        "smmuv3_quiesce_and_verify disables active IRQ_CTRL storm bits, CR0 translation/queues, GBPA.ABORT, and acknowledges latched GERROR",
+        "smmuv3_quiesce_and_verify rejects NULL ops, dead 0xFFFFFFFF MMIO, and ACK/UPDATE timeouts"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_aarch64_smmuv3"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_aarch64_smmuv3.c",
+        "selector": "test_aarch64_smmuv3",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying ACPI IORT SMMUv3 parsing and early bypass/IRQ-storm quiescing"
+      }
     }
   ]
 }
