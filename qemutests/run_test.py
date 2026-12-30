@@ -683,7 +683,7 @@ def test_systest(tester):
     deadline = time.monotonic() + systest_timeout_s
     # Each region's child signals only after fork, immediately before read.
     # Exact markers prevent replaying input for a previously handled region.
-    result_pattern = r"(\[SYS TEST\] RESULT:|'/bin/terminal|BusyBox v)"
+    result_pattern = r"(\[SYS TEST\] RESULT:|'/bin/console|'/bin/terminal|BusyBox v)"
     m = None
     for region in range(4):
         pattern = re.compile(rf"\[COW TTY READY {region}\]|{result_pattern}")
@@ -706,7 +706,7 @@ def test_systest(tester):
         print("FAIL: systest did not complete")
         return False
     matched = m.group(0)
-    if "'/bin/terminal" in matched or "BusyBox v" in matched:
+    if "'/bin/console" in matched or "'/bin/terminal" in matched or "BusyBox v" in matched:
         print("FAIL: disk.img is not a systest build (booted /bin/terminal "
               "instead of /bin/systest). Rebuild with: make OS01_SYSTEST=1 test-qemu SUITE=systest")
         return False

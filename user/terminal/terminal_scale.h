@@ -29,6 +29,14 @@ static inline uint32_t term_scale_normalize(uint32_t scale_pct)
     return term_scale_is_valid(scale_pct) ? scale_pct : TERM_SCALE_PCT_100;
 }
 
+static inline uint32_t term_scale_index(uint32_t scale_pct)
+{
+    if (scale_pct == TERM_SCALE_PCT_125) return 1u;
+    if (scale_pct == TERM_SCALE_PCT_150) return 2u;
+    if (scale_pct == TERM_SCALE_PCT_200) return 3u;
+    return 0u;
+}
+
 static inline uint32_t term_scale_step(uint32_t cur_pct, int delta)
 {
     static const uint32_t k_scales[TERM_SCALE_COUNT] = {
@@ -37,11 +45,7 @@ static inline uint32_t term_scale_step(uint32_t cur_pct, int delta)
         TERM_SCALE_PCT_150,
         TERM_SCALE_PCT_200
     };
-    int idx = 0;
-    if (cur_pct == TERM_SCALE_PCT_125) idx = 1;
-    else if (cur_pct == TERM_SCALE_PCT_150) idx = 2;
-    else if (cur_pct == TERM_SCALE_PCT_200) idx = 3;
-
+    int idx = (int)term_scale_index(cur_pct);
     if (delta > 0 && idx < (int)TERM_SCALE_COUNT - 1) idx++;
     else if (delta < 0 && idx > 0) idx--;
     return k_scales[idx];

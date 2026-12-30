@@ -54,7 +54,7 @@ $(TEST_BLD)/terminal_key.o: $(TESTS_DIR)/user/terminal/terminal_key.c \
 
 $(TEST_BLD)/terminal_fonts.o: $(TESTS_DIR)/user/terminal/terminal_fonts.c $(TESTS_DIR)/user/terminal/terminal_fonts.h $(TESTS_DIR)/user/terminal/terminal_types.h
 	@mkdir -p $(TEST_BLD)
-	$(HOST_CC) $(HOST_CFLAGS) -DCONFIG_TERM_EMBED_FALLBACK=0 $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/libwm/include -c $< -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -DCONFIG_TERM_EMBED_FALLBACK=0 $(FRAMEWORK_INC) $(LIBC_INC) -I$(TESTS_DIR)/user/terminal -I$(TESTS_DIR)/libgfx -c $< -o $@
 
 $(TEST_BLD)/terminal_wm_render.o: $(TESTS_DIR)/user/terminal/terminal_wm_render.c $(TESTS_DIR)/user/terminal/terminal_wm_render.h $(TESTS_DIR)/user/terminal/terminal_fonts.h $(TESTS_DIR)/user/terminal/terminal_wm_theme.h $(TESTS_DIR)/user/terminal/terminal_damage.h $(TESTS_DIR)/user/terminal/terminal_types.h $(TESTS_DIR)/libui/include/ui/theme.h
 	@mkdir -p $(TEST_BLD)

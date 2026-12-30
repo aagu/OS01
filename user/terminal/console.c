@@ -1,9 +1,11 @@
-/* terminal.elf — OS01 userspace VT100 terminal emulator (libgfx backend)
+/* console.elf — OS01 userspace fullscreen TUI console (libterm + libgfx)
  *
- * Keyboard path: open /dev/tty BEFORE ctty set → CTTY_NONE → phys TTY
- *   kbd IRQ → kbd_tty ring buffer → /dev/tty fd → terminal.elf → PTY master → ash
+ * Keyboard path: open /dev/tty BEFORE ctty set -> CTTY_NONE -> phys TTY
+ *   kbd IRQ -> kbd_tty ring buffer -> /dev/tty fd -> console.elf -> PTY master -> ash
  *
- * Ash output path: ash → PTY slave → pipe → PTY master fd → terminal.elf → libgfx
+ * Ash output path: ash -> PTY slave -> pipe -> PTY master fd -> console.elf -> libgfx
+ *
+ * Zero libwm / libui_theme dependency: links only libterm.a, libgfx.so, libm.so, libc.so.
  */
 
 #include <stdint.h>
@@ -17,22 +19,22 @@
 #include <poll.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
-#include <sys/stat.h>   // struct winsize (TIOCSWINSZ target)
+#include <sys/stat.h>
 #include <termios.h>
 #include <time.h>
 #include <gfx.h>
-#include "terminal_core.h"
-#include "terminal_render.h"
-#include <pty.h>
-#include "terminal_display.h"
-#include "terminal_fonts.h"
-#include "terminal_wm.h"
-#include "user_log.h"
 #include <uapi/fb.h>
-#include <wm/wm_scale.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+
+#include "terminal_core.h"
+#include "terminal_display.h"
+#include "terminal_fonts.h"
+#include "terminal_pty.h"
+#include "terminal_render.h"
+#include "terminal_scale.h"
+#include "user_log.h"
 
 #define BUSYBOX_PATH "/bin/busybox"
 #define SH_PATH      "/bin/sh"
@@ -41,16 +43,17 @@
 
 #define DEFAULT_TTY_CTL_SOCKET "/tmp/terminal-tty1.sock"
 
-// ── Terminal state ──────────────────────────────────────────
-// terminal.c owns: fb_fd (parent lifetime), the PTY, ash, the core storage and
-// the final cleanup.  terminal_display.c only drives the gfx view/renderer.
+// ── Console state ───────────────────────────────────────────
+// console.c owns: fb_fd (parent lifetime), the PTY session (via libterm.a),
+// the core storage, and final cleanup. terminal_display.c only drives the
+// gfx view/renderer.
 static struct fb_state fb_st;
 static const term_font_t *font;
-static uint32_t cur_scale_pct = WM_SCALE_PCT_100;
+static uint32_t cur_scale_pct = TERM_SCALE_PCT_100;
 static uint32_t fg = 0xFFFFFFFF, bg = 0x00000000;
 static term_core_t core;
 static terminal_display_t disp;
-static int g_pty_fd_for_scale = -1;
+static term_pty_t g_pty;
 static uint64_t g_now_ms_for_scale = 0;
 
 static uint64_t term_now_ms(void)
@@ -64,32 +67,28 @@ static uint64_t term_now_ms(void)
 //  Input handler (dual-mode: cooked / raw)
 // ═══════════════════════════════════════════════════════════
 
-static void handle_input(char *buf, int n, int pty_fd, int ash_pid)
+static void handle_input(char *buf, int n, term_pty_t *pty)
 {
-    (void)ash_pid;
+    if (!pty || pty->master_fd < 0) return;
     bool raw_cr = false;
     struct termios tio;
-    if (tcgetattr(pty_fd, &tio) == 0 && !(tio.c_iflag & ICRNL))
+    if (tcgetattr(pty->master_fd, &tio) == 0 && !(tio.c_iflag & ICRNL))
         raw_cr = true;
 
     for (int i = 0; i < n; i++) {
         char c = buf[i];
         if (c == '\n' && raw_cr)
             c = '\r';
-        write(pty_fd, &c, 1);
+        (void)term_pty_write(pty, &c, 1u);
     }
 }
-
-// ═══════════════════════════════════════════════════════════
-//  Main
-// ═══════════════════════════════════════════════════════════
 
 static void serial_msg(int serial_fd, const char *msg)
 {
     if (serial_fd >= 0) write(serial_fd, msg, strlen(msg));
 }
 
-// exec() must not hand the terminal's SIG_IGN disposition to the shell:
+// exec() must not hand the console's SIG_IGN disposition to the fallback shell:
 // POSIX keeps ignored signals across exec, and BusyBox ash treats an
 // inherited SIG_IGN on SIGINT as permanent (S_HARD_IGN), disabling ^C.
 static int exec_shell(const char *path, char **argv)
@@ -102,22 +101,31 @@ static int exec_shell(const char *path, char **argv)
     return exec(path, argv, environ);
 }
 
+// Child pre-exec hook: close parent's gfx handle before execing the shell.
+static void on_child_before_exec(void *ctx)
+{
+    terminal_display_t *d = (terminal_display_t *)ctx;
+    if (d && d->gfx) {
+        gfx_close(d->gfx);
+        d->gfx = NULL;
+    }
+}
+
 // Deliver the current view geometry to the PTY master (4 winsize fields).
 // Returns 0 on success (pending cleared) or -1 (still pending, caller retries).
-static int send_winsize(int pty_fd)
+static int send_winsize(term_pty_t *pty)
 {
-    struct winsize ws;
     unsigned short r, c, x, y;
     if (!terminal_display_winsize(&disp, &r, &c, &x, &y)) return 0;
-    ws.ws_row = r; ws.ws_col = c; ws.ws_xpixel = x; ws.ws_ypixel = y;
-    if (ioctl(pty_fd, TIOCSWINSZ, &ws) < 0) return -1;
+    if (term_pty_resize(pty, (uint16_t)c, (uint16_t)r, (uint16_t)x, (uint16_t)y) != 0)
+        return -1;
     disp.pending_winsize = false;
     return 0;
 }
 
-static int apply_fullscreen_scale(uint32_t target_pct, uint64_t now_ms, int pty_fd)
+static int apply_fullscreen_scale(uint32_t target_pct, uint64_t now_ms, term_pty_t *pty)
 {
-    if (!wm_scale_is_valid(target_pct)) {
+    if (!term_scale_is_valid(target_pct)) {
         errno = EINVAL;
         return -1;
     }
@@ -131,8 +139,8 @@ static int apply_fullscreen_scale(uint32_t target_pct, uint64_t now_ms, int pty_
     }
     font = nf;
     cur_scale_pct = target_pct;
-    if (pty_fd >= 0) {
-        (void)send_winsize(pty_fd);
+    if (pty && pty->master_fd >= 0) {
+        (void)send_winsize(pty);
     }
     return 0;
 }
@@ -143,11 +151,11 @@ static void on_fullscreen_osc_scale(term_scale_req_kind_t kind, uint32_t pct, vo
     uint32_t target = cur_scale_pct;
     switch (kind) {
     case TERM_SCALE_REQ_SET:   target = pct; break;
-    case TERM_SCALE_REQ_UP:    target = wm_scale_step(cur_scale_pct, 1); break;
-    case TERM_SCALE_REQ_DOWN:  target = wm_scale_step(cur_scale_pct, -1); break;
-    case TERM_SCALE_REQ_RESET: target = WM_SCALE_PCT_100; break;
+    case TERM_SCALE_REQ_UP:    target = term_scale_step(cur_scale_pct, 1); break;
+    case TERM_SCALE_REQ_DOWN:  target = term_scale_step(cur_scale_pct, -1); break;
+    case TERM_SCALE_REQ_RESET: target = TERM_SCALE_PCT_100; break;
     }
-    (void)apply_fullscreen_scale(target, g_now_ms_for_scale, g_pty_fd_for_scale);
+    (void)apply_fullscreen_scale(target, g_now_ms_for_scale, &g_pty);
 }
 
 static int open_ctl_socket(const char *path)
@@ -171,7 +179,7 @@ static int open_ctl_socket(const char *path)
     return fd;
 }
 
-static void handle_ctl_connection(int listen_fd, uint64_t now_ms, int pty_fd)
+static void handle_ctl_connection(int listen_fd, uint64_t now_ms, term_pty_t *pty)
 {
     for (;;) {
         int cfd = accept(listen_fd, NULL, NULL);
@@ -205,17 +213,17 @@ static void handle_ctl_connection(int listen_fd, uint64_t now_ms, int pty_fd)
             uint32_t target = 0u;
             bool ok_arg = true;
             if (strcmp(arg, "up") == 0) {
-                target = wm_scale_step(cur_scale_pct, 1);
+                target = term_scale_step(cur_scale_pct, 1);
             } else if (strcmp(arg, "down") == 0) {
-                target = wm_scale_step(cur_scale_pct, -1);
+                target = term_scale_step(cur_scale_pct, -1);
             } else if (strcmp(arg, "reset") == 0) {
-                target = WM_SCALE_PCT_100;
-            } else if (!wm_scale_parse(arg, &target)) {
+                target = TERM_SCALE_PCT_100;
+            } else if (!term_scale_parse(arg, &target)) {
                 ok_arg = false;
             }
             if (!ok_arg) {
                 rsz = snprintf(resp, sizeof(resp), "err invalid_scale\n");
-            } else if (apply_fullscreen_scale(target, now_ms, pty_fd) != 0) {
+            } else if (apply_fullscreen_scale(target, now_ms, pty) != 0) {
                 rsz = snprintf(resp, sizeof(resp), "err apply_failed\n");
             } else {
                 rsz = snprintf(resp, sizeof(resp), "ok %u %dx%d\n",
@@ -233,86 +241,30 @@ static void handle_ctl_connection(int listen_fd, uint64_t now_ms, int pty_fd)
 
 int main(int argc, char **argv)
 {
-    /* Parse CLI arguments BEFORE installing signal(SIGINT, SIG_IGN) so
-     * --winch-probe and windowed mode own their own signal disposition. */
-    bool force_windowed = false;
-    bool force_fullscreen = false;
     const char *ctl_socket_path = DEFAULT_TTY_CTL_SOCKET;
-    terminal_wm_config_t wm_cfg;
-    memset(&wm_cfg, 0, sizeof(wm_cfg));
-    wm_cfg.seed = UI_SEED_SAGE;
-    wm_cfg.dark = 1;
-    const char *env_seed = getenv("OS01_THEME_SEED");
-    if (env_seed && env_seed[0] != '\0') {
-        (void)term_wm_theme_parse_seed(env_seed, &wm_cfg.seed);
-    }
-    const char *env_dark = getenv("OS01_THEME_DARK");
-    if (env_dark && env_dark[0] != '\0') {
-        wm_cfg.dark = (env_dark[0] == '0') ? 0 : 1;
-    }
 
     const char *env_scale = getenv("OS01_SCALE");
     if (env_scale && env_scale[0] != '\0') {
         uint32_t parsed = 0;
-        if (wm_scale_parse(env_scale, &parsed)) {
+        if (term_scale_parse(env_scale, &parsed)) {
             cur_scale_pct = parsed;
         }
     }
 
     for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--winch-probe") == 0) {
-            if (i + 2 >= argc) return 2;
-            return terminal_winch_probe_run(argv[i + 1], atoi(argv[i + 2]));
-        } else if (strcmp(argv[i], "--windowed") == 0) {
-            force_windowed = true;
-        } else if (strcmp(argv[i], "--fullscreen") == 0) {
-            force_fullscreen = true;
-        } else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
-            wm_cfg.socket_path = argv[++i];
-            force_windowed = true;
-        } else if (strcmp(argv[i], "--width") == 0 && i + 1 < argc) {
-            wm_cfg.width = (uint32_t)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--height") == 0 && i + 1 < argc) {
-            wm_cfg.height = (uint32_t)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
-            wm_cfg.title = argv[++i];
-        } else if (strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
-            wm_cfg.exec_cmd = argv[++i];
-        } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
-            wm_cfg.probe_path = argv[++i];
-        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             uint32_t parsed = 0;
-            if (wm_scale_parse(argv[++i], &parsed)) {
+            if (term_scale_parse(argv[++i], &parsed)) {
                 cur_scale_pct = parsed;
             }
         } else if (strcmp(argv[i], "--ctl-socket") == 0 && i + 1 < argc) {
             ctl_socket_path = argv[++i];
-        } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
-            if (term_wm_theme_parse_seed(argv[++i], &wm_cfg.seed)) {
-                wm_cfg.theme_pinned_by_cli = true;
-            }
-        } else if (strcmp(argv[i], "--dark") == 0 && i + 1 < argc) {
-            wm_cfg.dark = (strcmp(argv[++i], "0") == 0) ? 0 : 1;
-            wm_cfg.theme_pinned_by_cli = true;
-        } else if (strcmp(argv[i], "--light") == 0) {
-            wm_cfg.dark = 0;
-            wm_cfg.theme_pinned_by_cli = true;
-        } else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc) {
-            wm_cfg.instance = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--fullscreen") == 0) {
+            /* Accepted for compatibility; console is always fullscreen TUI. */
         }
     }
 
-    const char *env_wm_sock = getenv("WM_SOCKET");
-    bool use_windowed = !force_fullscreen &&
-        (force_windowed || (env_wm_sock && env_wm_sock[0] != '\0'));
-
-    if (use_windowed) {
-        const term_font_t *wm_font = term_font_for_scale(WM_SCALE_PCT_100);
-        if (!wm_font) {
-            return 1;
-        }
-        return terminal_wm_run(&wm_cfg, wm_font);
-    }
+    term_pty_init(&g_pty);
 
     struct stat st;
     bool has_busybox = (stat(BUSYBOX_PATH, &st) == 0);
@@ -325,26 +277,25 @@ int main(int argc, char **argv)
     // 1. Open /dev/tty
     int tty_fd = open("/dev/tty", O_RDONLY);
     if (tty_fd < 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: cannot open /dev/tty\r\n");
+        serial_msg(serial_fd, "[console] ERROR: cannot open /dev/tty\r\n");
         exec_shell(shell_path, ash_argv);
         return 1;
     }
 
-    // 2. Validate embedded PSF2 font for initial scale
+    // 2. Validate embedded PSF2 / TTF font for initial scale
     font = term_font_for_scale(cur_scale_pct);
     if (!font) {
-        serial_msg(serial_fd, "[terminal] ERROR: invalid embedded PSF2 font\r\n");
+        serial_msg(serial_fd, "[console] ERROR: invalid font\r\n");
         dup2(tty_fd, 0); close(tty_fd);
         exec_shell(shell_path, ash_argv);
         return 1;
     }
 
-    // 3. Query framebuffer state (geometry + mode generation).  fb_fd stays
-    //    open for the whole terminal lifetime: it is used to detect mode
-    //    switches; the ash child closes its copy.
+    // 3. Query framebuffer state (geometry + mode generation). fb_fd stays
+    //    open for the whole console lifetime to detect mode switches.
     int fb_fd = open("/dev/fb", O_RDWR);
     if (fb_fd < 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: cannot open /dev/fb\r\n");
+        serial_msg(serial_fd, "[console] ERROR: cannot open /dev/fb\r\n");
         dup2(tty_fd, 0); close(tty_fd);
         exec_shell(shell_path, ash_argv);
         return 1;
@@ -352,7 +303,7 @@ int main(int argc, char **argv)
 
     if (ioctl(fb_fd, FBIOGET_STATE, &fb_st) < 0 ||
         fb_st.info.width == 0 || fb_st.info.height == 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: invalid /dev/fb state\r\n");
+        serial_msg(serial_fd, "[console] ERROR: invalid /dev/fb state\r\n");
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
         exec_shell(shell_path, ash_argv);
@@ -362,7 +313,7 @@ int main(int argc, char **argv)
     int term_cols = (int)(fb_st.info.width / font->width);
     int term_rows = (int)(fb_st.info.height / font->height);
     if (term_cols <= 0 || term_rows <= 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: non-positive terminal geometry\r\n");
+        serial_msg(serial_fd, "[console] ERROR: non-positive terminal geometry\r\n");
         close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
         exec_shell(shell_path, ash_argv);
@@ -372,8 +323,8 @@ int main(int argc, char **argv)
     // 4. Open 2D graphics view (/dev/gfx0)
     gfx_handle_t *gfx = gfx_open(0, 0, fb_st.info.width, fb_st.info.height);
     if (!gfx) {
-        serial_msg(serial_fd, "[terminal] ERROR: gfx_open failed\r\n");
-        close(fb_fd); // Do NOT surrender kernel console
+        serial_msg(serial_fd, "[console] ERROR: gfx_open failed\r\n");
+        close(fb_fd);
         dup2(tty_fd, 0); close(tty_fd);
         exec_shell(shell_path, ash_argv);
         return 1;
@@ -382,7 +333,7 @@ int main(int argc, char **argv)
     // 5. Initialize terminal core and verify memory buffers
     term_core_init(&core, term_rows, term_cols);
     if (!core.main_buf || !core.alt_buf || !core.dirty) {
-        serial_msg(serial_fd, "[terminal] ERROR: buffer allocation failed\r\n");
+        serial_msg(serial_fd, "[console] ERROR: buffer allocation failed\r\n");
         term_core_free(&core);
         gfx_close(gfx);
         close(fb_fd);
@@ -393,14 +344,12 @@ int main(int argc, char **argv)
 
     term_core_set_scale_cb(&core, on_fullscreen_osc_scale, NULL);
 
-    // From here on the view is owned by `disp` (closed once, via
-    // terminal_display_close()).
     terminal_display_init(&disp, gfx, &core, font, &fb_st.info,
                           fb_st.generation, fg, bg);
 
     // 6. Register fallback role before first present
     if (gfx_register_fallback(disp.gfx) != 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: gfx_register_fallback failed\r\n");
+        serial_msg(serial_fd, "[console] ERROR: gfx_register_fallback failed\r\n");
         term_core_free(&core);
         terminal_display_close(&disp);
         close(fb_fd);
@@ -416,7 +365,7 @@ int main(int argc, char **argv)
 
     // 7. Initial gfx_present after registering fallback
     if (gfx_present(disp.gfx) != 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: initial gfx_present failed\r\n");
+        serial_msg(serial_fd, "[console] ERROR: initial gfx_present failed\r\n");
         term_core_free(&core);
         terminal_display_close(&disp);
         close(fb_fd);
@@ -425,87 +374,58 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    // 8. Allocate PTY
-    int pty_fd = open("/dev/ptmx", O_RDWR);
-    if (pty_fd < 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: open /dev/ptmx failed\r\n");
-        term_core_free(&core); terminal_display_close(&disp); close(fb_fd);
-        dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
-        return 1;
-    }
-    char slave_path[64];
-    if (ptsname_r(pty_fd, slave_path, sizeof(slave_path)) != 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: ptsname_r failed\r\n");
-        close(pty_fd); term_core_free(&core); terminal_display_close(&disp);
-        close(fb_fd);
-        dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
-        return 1;
-    }
-    int slave = open(slave_path, O_RDWR);
-    if (slave < 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: open PTY slave failed\r\n");
-        close(pty_fd); term_core_free(&core); terminal_display_close(&disp);
-        close(fb_fd);
-        dup2(tty_fd, 0); close(tty_fd);
-        exec_shell(shell_path, ash_argv);
-        return 1;
-    }
-
-    // 9. Initial window size via the PTY master (failure stays pending and is
-    //    retried by the event loop; it never rebuilds the graphics).
-    disp.pending_winsize = true;
-    uint64_t ws_retry_ms = 0;
-    (void)send_winsize(pty_fd);
-
     char *buf = (char *)malloc(2048);
+    if (!buf) {
+        serial_msg(serial_fd, "[console] ERROR: io buffer allocation failed\r\n");
+        term_core_free(&core);
+        terminal_display_close(&disp);
+        close(fb_fd);
+        dup2(tty_fd, 0); close(tty_fd);
+        exec_shell(shell_path, ash_argv);
+        return 1;
+    }
 
-    // 10. Fork ash
-    int ash_pid = buf ? fork() : -1;
-    if (ash_pid == 0) {
-        gfx_close(disp.gfx);
-        dup2(slave, 0); dup2(slave, 1); dup2(slave, 2);
-        close(slave); close(pty_fd); close(tty_fd); close(fb_fd);
-        int erc = exec_shell(shell_path, ash_argv);
+    // 8. Spawn PTY + shell via libterm.a
+    unsigned short ws_r = 0, ws_c = 0, ws_x = 0, ws_y = 0;
+    (void)terminal_display_winsize(&disp, &ws_r, &ws_c, &ws_x, &ws_y);
+
+    term_pty_opts_t pty_opts;
+    memset(&pty_opts, 0, sizeof(pty_opts));
+    pty_opts.cols = (uint16_t)(ws_c ? ws_c : term_cols);
+    pty_opts.rows = (uint16_t)(ws_r ? ws_r : term_rows);
+    pty_opts.xpixel = (uint16_t)ws_x;
+    pty_opts.ypixel = (uint16_t)ws_y;
+    pty_opts.shell_path = shell_path;
+    pty_opts.shell_argv = ash_argv;
+    pty_opts.nonblock = true;
+    pty_opts.before_exec = on_child_before_exec;
+    pty_opts.before_exec_ctx = &disp;
+
+    int sp_rc = term_pty_spawn(&pty_opts, &g_pty);
+    if (sp_rc != 0) {
         char ebuf[112];
         snprintf(ebuf, sizeof ebuf,
-                 "[terminal] ERROR: exec %s failed rc=%d errno=%d\r\n",
-                 shell_path, erc, errno);
+                 "[console] ERROR: term_pty_spawn failed rc=%d\r\n", sp_rc);
         serial_msg(serial_fd, ebuf);
-        exit(1);
+        free(buf);
+        term_core_free(&core);
+        terminal_display_close(&disp);
+        close(fb_fd);
+        dup2(tty_fd, 0); close(tty_fd);
+        exec_shell(shell_path, ash_argv);
+        return 1;
     }
-    close(slave);
 
-    bool done = false;       // skip the loop on early ash failure
-    bool fatal_exit = false;
-    if (ash_pid < 0) {
-        serial_msg(serial_fd, "[terminal] ERROR: fork failed\r\n");
-        done = true;
-    } else {
-        // Make ash's process group the PTY foreground group (master side
-        // only; the physical TTY / its group is not touched).
-        int pgid = getpgid(ash_pid);
-        if (pgid < 0) {
-            // ash may already be gone (fast exit): reap it and fall to cleanup.
-            if (waitpid(ash_pid, NULL, WNOHANG) == ash_pid) {
-                serial_msg(serial_fd, "[terminal] ERROR: ash exited immediately\r\n");
-                ash_pid = -1;
-                done = true;
-            }
-        } else if (ioctl(pty_fd, TIOCSPGRP, &pgid) < 0) {
-            serial_msg(serial_fd, "[terminal] WARN: PTY TIOCSPGRP failed\r\n");
-        }
-    }
+    disp.pending_winsize = false;
+    uint64_t ws_retry_ms = 0;
 
     int ctl_fd = open_ctl_socket(ctl_socket_path);
-    g_pty_fd_for_scale = pty_fd;
 
-    // 12. Main event loop: 30 FPS throttle; poll never blocks longer than
-    //     250ms so display recovery / winsize retry always make progress.
+    // 9. Main event loop: 30 FPS throttle; poll never blocks longer than
+    //    250ms so display recovery / winsize retry always make progress.
     struct pollfd fds[3] = {
         {.fd = tty_fd, .events = POLLIN},
-        {.fd = pty_fd, .events = POLLIN},
+        {.fd = g_pty.master_fd, .events = POLLIN},
         {.fd = ctl_fd, .events = POLLIN}
     };
     nfds_t nfds = (ctl_fd >= 0) ? 3u : 2u;
@@ -513,18 +433,9 @@ int main(int argc, char **argv)
     int present_failures = 0;
     bool dirty_pending = false;
     bool serial_only_logged = false;
+    bool done = false;
+    bool fatal_exit = false;
 
-    /* ── Terminal-CPU probe (Phase 1 instrumentation) ──────────────
-     * Per-second wakeup/present counters dumped to /dev/serial so the
-     * kernel's avg_ns/present pairs up with the per-second present
-     * rate: avg_ns * presents_sec == terminal CPU on CPU0 (modulo the
-     * few µs per idle wakeup).  Removed once we have the numbers.
-     *
-     * The probe is a DEBUG-level diagnostic: the whole instrumentation
-     * is compiled out unless the build sets USER_DEBUG=1 (see
-     * user/common/user_log.h), so the default build keeps the serial
-     * port free of the per-second [term-probe] records.
-     */
 #if USER_DEBUG
     uint64_t s_wakeups = 0;
     uint64_t s_presents = 0;
@@ -536,10 +447,6 @@ int main(int argc, char **argv)
     uint64_t s_seg_refresh_max = 0;
     uint64_t s_seg_present_sum = 0;
     uint64_t s_seg_present_max = 0;
-    uint64_t s_seg_drain_sum = 0;
-    uint64_t s_seg_drain_max = 0;
-    uint64_t s_seg_other_sum = 0;
-    uint64_t s_seg_other_max = 0;
     uint64_t s_stats_period_start_ms = 0;
 #endif
 
@@ -549,18 +456,14 @@ int main(int argc, char **argv)
         uint64_t now_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 #if USER_DEBUG
         s_wakeups++;
-        /* probe: t_iter_begin_ns captured here, sampled again at the
-         * poll() entry below to get the per-iteration work cost
-         * excluding the poll() blocking wait. */
         s_iter_begin_ns = (uint64_t)now.tv_sec * 1000000000ull + now.tv_nsec;
 #endif
 
-        // 0. Display mode recovery (checked every wakeup, independent of dirty state).
+        // 0. Display mode recovery
         uint64_t gen_before = disp.generation;
         int rr = terminal_display_refresh(&disp, fb_fd, now_ms);
 #if USER_DEBUG
         {
-            /* probe: capture post-refresh timestamp. */
             struct timespec tnow;
             clock_gettime(CLOCK_MONOTONIC, &tnow);
             s_after_refresh_ns = (uint64_t)tnow.tv_sec * 1000000000ull + tnow.tv_nsec;
@@ -570,31 +473,21 @@ int main(int argc, char **argv)
         }
 #endif
         if (rr < 0 && !serial_only_logged) {
-            serial_msg(serial_fd, "\r\n[terminal] graphics unavailable, serial only\r\n");
+            serial_msg(serial_fd, "\r\n[console] graphics unavailable, serial only\r\n");
             serial_only_logged = true;
         }
         if (disp.generation != gen_before || disp.refresh_presented) {
-            last_present_ms = now_ms;       // redraw already presented
+            last_present_ms = now_ms;
             dirty_pending = false;
             present_failures = 0;
         }
         if (disp.pending_winsize && now_ms >= ws_retry_ms) {
-            if (send_winsize(pty_fd) != 0) ws_retry_ms = now_ms + TERMINAL_RETRY_MS;
+            if (send_winsize(&g_pty) != 0) ws_retry_ms = now_ms + TERMINAL_RETRY_MS;
         }
 
         uint64_t elapsed = now_ms - last_present_ms;
 
-        // 1. Present immediately if the frame interval elapsed, the
-        //    present-side rate limit has expired, and the bound view is
-        //    still valid.
-        //
-        //    The three conditions are independent on purpose (roadmap
-        //    parked "QEMU 分辨率切换器收尾 follow-up" item 3): the rate
-        //    limit belongs to a FAILED PRESENT, the refresh-side backoff
-        //    to a failed state query / resource prepare, and view_stale
-        //    marks a view the mode switch invalidated.  Sharing one
-        //    deadline for all three made a transient query failure
-        //    suppress a valid present for a full 250 ms.
+        // 1. Present frame if interval elapsed and view is valid
         if (dirty_pending && elapsed >= FRAME_INTERVAL_MS &&
             !disp.view_stale &&
             !(disp.present_retry_deadline_ms &&
@@ -602,10 +495,6 @@ int main(int argc, char **argv)
             int prc = terminal_display_present(&disp, now_ms);
 #if USER_DEBUG
             {
-                /* probe: capture post-present timestamp for the
-                 * present segment measurement. Only a successful
-                 * present is counted in seg_present; failure paths
-                 * contribute to seg_drain_or_other below. */
                 struct timespec tnow;
                 clock_gettime(CLOCK_MONOTONIC, &tnow);
                 uint64_t t = (uint64_t)tnow.tv_sec * 1000000000ull + tnow.tv_nsec;
@@ -619,26 +508,18 @@ int main(int argc, char **argv)
                 dirty_pending = false;
                 present_failures = 0;
 #if USER_DEBUG
-                s_presents++;          /* ── probe ─────────────────── */
+                s_presents++;
 #endif
             } else if (prc == TERMINAL_PRESENT_SKIPPED) {
-                // Background pause: keep dirty_pending to flush when restored, reset failure counter
                 last_present_ms = now_ms;
                 present_failures = 0;
             } else {
                 int e = errno;
                 last_present_ms = now_ms;
-                // Mode-related failures are recovered via refresh and never
-                // count toward the fatal limit. EACCES is already handled as
-                // skipped.  The recoverable set is taken from the SAME
-                // classifier the present path uses, so the two can never
-                // drift apart again: EBUSY used to sit in a limbo — excluded
-                // from this counter, yet never given a retry either, so the
-                // terminal spun on it without ever escalating.
                 if (terminal_present_errno_classify(e) ==
                         TERMINAL_PRESENT_ERRNO_FATAL &&
                     ++present_failures >= MAX_PRESENT_FAILURES) {
-                    serial_msg(serial_fd, "\r\n[terminal] FATAL: graphics present failed repeatedly, aborting\r\n");
+                    serial_msg(serial_fd, "\r\n[console] FATAL: graphics present failed repeatedly, aborting\r\n");
                     fatal_exit = true;
                     sleep(2);
                     break;
@@ -647,12 +528,6 @@ int main(int argc, char **argv)
         }
 
         // 2. Compute poll timeout
-        //
-        //    The base interval is only meaningful when a present can
-        //    actually happen: not rate-limited by the present-side
-        //    deadline, and the bound view is not stale.  (The refresh-side
-        //    deadline does NOT gate presents — it only defers the mode
-        //    rebind — so it must not suppress the frame interval here.)
         int base = -1;
         if (dirty_pending && disp.foreground && !disp.view_stale &&
             !(disp.present_retry_deadline_ms &&
@@ -664,7 +539,6 @@ int main(int argc, char **argv)
         int timeout_ms = terminal_display_poll_timeout(&disp, base, now_ms);
 
 #if USER_DEBUG
-        /* probe: per-iteration work (excludes the poll() blocking wait). */
         {
             struct timespec tnow;
             clock_gettime(CLOCK_MONOTONIC, &tnow);
@@ -680,12 +554,11 @@ int main(int argc, char **argv)
             if (errno == EINTR) continue;
             char perr[96];
             snprintf(perr, sizeof perr,
-                     "[terminal] WARN: poll failed errno=%d\r\n", errno);
+                     "[console] WARN: poll failed errno=%d\r\n", errno);
             serial_msg(serial_fd, perr);
             break;
         }
 
-        /* ── probe: dump per-second counters via serial (debug only) ── */
 #if USER_DEBUG
         if (s_stats_period_start_ms == 0) s_stats_period_start_ms = now_ms;
         if (now_ms - s_stats_period_start_ms >= 1000) {
@@ -694,7 +567,6 @@ int main(int argc, char **argv)
             uint64_t avg_refresh_ns = w ? (s_seg_refresh_sum / w) : 0;
             uint64_t avg_rest_ns    = (avg_iter_ns > avg_refresh_ns)
                                     ? (avg_iter_ns - avg_refresh_ns) : 0;
-            /* present segment uses s_presents as denom (not always hit). */
             uint64_t p = s_presents;
             uint64_t avg_present_ns = p ? (s_seg_present_sum / p) : 0;
             char sbuf[192];
@@ -713,10 +585,6 @@ int main(int argc, char **argv)
                 (unsigned long long)(avg_rest_ns / 1000),
                 (unsigned long long)(avg_present_ns / 1000),
                 (unsigned long long)(s_seg_present_max / 1000));
-            /* Debug-gated emission: the record reaches the wire through
-             * log_debug() (user/common/user_log.h), i.e. through the
-             * sink the display registered.  The bytes are exactly the
-             * canonical [term-probe] record. */
             if (sl > 0) log_debug("%s", sbuf);
             s_wakeups = 0;
             s_presents = 0;
@@ -730,52 +598,41 @@ int main(int argc, char **argv)
         }
 #endif
 
-        // 3. Process keyboard input (forwarded even when graphics are down)
+        // 3. Process keyboard input
         if (fds[0].revents & POLLIN) {
             int n = read(tty_fd, buf, 2048);
             if (n > 0) {
-                handle_input(buf, n, pty_fd, ash_pid);
+                handle_input(buf, n, &g_pty);
             }
         }
 
         // 4. Process PTY master output (eager drain collapses burst writes)
-        if (fds[1].revents & POLLIN) {
+        if (fds[1].revents & (POLLIN | POLLHUP | POLLERR)) {
             int drain_count = 0;
-            const int MAX_DRAIN_CHUNKS = 32; // Drain up to 64 KB per frame to prevent starvation
+            const int MAX_DRAIN_CHUNKS = 32;
             bool shell_exited = false;
 
             while (drain_count < MAX_DRAIN_CHUNKS) {
-                int n = read(pty_fd, buf, 2048);
+                ssize_t n = term_pty_read(&g_pty, buf, 2048u);
                 if (n > 0) {
-                    for (int i = 0; i < n; i++) {
-                        if (term_core_input(&core, buf[i])) dirty_pending = true;
+                    for (ssize_t i = 0; i < n; i++) {
+                        if (term_core_input(&core, (uint8_t)buf[i])) dirty_pending = true;
                     }
                     if (serial_fd >= 0) write(serial_fd, buf, (size_t)n);
                     drain_count++;
                 } else if (n == 0) {
-                    // Shell died
-                    serial_msg(serial_fd,
-                        "[terminal] WARN: pty master EOF, shell exited\r\n");
-                    shell_exited = true;
                     break;
-                } else if (errno == EINTR) {
-                    continue;
-                } else if (errno == EAGAIN) {
+                } else if (n == -EPIPE) {
+                    serial_msg(serial_fd,
+                        "[console] WARN: pty master EOF, shell exited\r\n");
+                    shell_exited = true;
                     break;
                 } else {
                     char rerr[96];
                     snprintf(rerr, sizeof rerr,
-                             "[terminal] WARN: pty master read n=%d errno=%d\r\n",
-                             n, errno);
+                             "[console] WARN: pty master read rc=%zd\r\n", n);
                     serial_msg(serial_fd, rerr);
                     shell_exited = true;
-                    break;
-                }
-
-                // Check if more data is immediately waiting without blocking
-                struct pollfd pfd = { .fd = pty_fd, .events = POLLIN };
-                int pr_pty = poll(&pfd, 1, 0);
-                if (pr_pty <= 0 || !(pfd.revents & POLLIN)) {
                     break;
                 }
             }
@@ -786,31 +643,31 @@ int main(int argc, char **argv)
 
         // 5. Process runtime scale control socket commands
         if (ctl_fd >= 0 && (fds[2].revents & POLLIN)) {
-            handle_ctl_connection(ctl_fd, term_now_ms(), pty_fd);
+            handle_ctl_connection(ctl_fd, term_now_ms(), &g_pty);
             dirty_pending = true;
         }
     }
 
-    // 13. Teardown (the view is closed exactly once, via terminal_display_close)
+    // 10. Teardown
     if (!fatal_exit && !disp.serial_only && disp.gfx && disp.foreground) {
         term_render_clear(&disp.render);
         gfx_present(disp.gfx);
     }
-    if (ash_pid > 0) {
-        int wst = 0;
-        waitpid(ash_pid, &wst, 0);
+    term_pty_close(&g_pty);
+    if (g_pty.exited) {
         char wbuf[112];
-        if (WIFEXITED(wst))
+        if (WIFEXITED(g_pty.exit_status))
             snprintf(wbuf, sizeof wbuf,
-                     "[terminal] WARN: ash exited code=%d\r\n",
-                     WEXITSTATUS(wst));
-        else if (WIFSIGNALED(wst))
+                     "[console] WARN: ash exited code=%d\r\n",
+                     WEXITSTATUS(g_pty.exit_status));
+        else if (WIFSIGNALED(g_pty.exit_status))
             snprintf(wbuf, sizeof wbuf,
-                     "[terminal] WARN: ash killed by signal %d\r\n",
-                     WTERMSIG(wst));
+                     "[console] WARN: ash killed by signal %d\r\n",
+                     WTERMSIG(g_pty.exit_status));
         else
             snprintf(wbuf, sizeof wbuf,
-                     "[terminal] WARN: ash wait status=%#x\r\n", wst);
+                     "[console] WARN: ash wait status=%#x\r\n",
+                     g_pty.exit_status);
         serial_msg(serial_fd, wbuf);
     }
     if (ctl_fd >= 0) {
@@ -822,7 +679,7 @@ int main(int argc, char **argv)
     term_core_free(&core);
     terminal_display_close(&disp);
     close(fb_fd);
-    close(pty_fd); close(tty_fd);
+    close(tty_fd);
     if (serial_fd >= 0) close(serial_fd);
     free(buf);
     return 0;

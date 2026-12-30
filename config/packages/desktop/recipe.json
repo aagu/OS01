@@ -41,6 +41,11 @@
       "path": "/bin/ui_gallery"
     },
     {
+      "from": "artifact/console.elf",
+      "mode": "0755",
+      "path": "/bin/console"
+    },
+    {
       "from": "artifact/terminal.elf",
       "mode": "0755",
       "path": "/bin/terminal"
@@ -93,7 +98,7 @@
   "startup": [
     {
       "action": "respawn",
-      "command": "/bin/terminal",
+      "command": "/bin/console",
       "id": "tty1"
     }
   ],
