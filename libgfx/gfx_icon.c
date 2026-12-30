@@ -97,11 +97,12 @@ void gfx_draw_icon(gfx_surface_t *s, gfx_icon_id_t id,
         return;
     }
 
+    int32_t clamp_pad = (size_px - px_clamped) / 2;
     int32_t adv_pad = (gv.advance > 0u && (int32_t)gv.advance < px_clamped)
         ? (px_clamped - (int32_t)gv.advance) / 2
         : 0;
-    int32_t gx = x + adv_pad + (int32_t)gv.bearing_x;
-    int32_t gy = y + px_clamped - (int32_t)gv.bearing_y;
+    int32_t gx = x + clamp_pad + adv_pad + (int32_t)gv.bearing_x;
+    int32_t gy = y + clamp_pad + px_clamped - (int32_t)gv.bearing_y;
 
     int32_t x0 = gx;
     int32_t y0 = gy;
