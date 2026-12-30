@@ -44,7 +44,7 @@ int kernel_thread_on_cpu(uint64_t (*fn)(uint64_t), uint64_t arg, unsigned cpu);
 #define XHCI_HID_EVENT_BUDGET             64U
 #define XHCI_HID_REPORT_BUF_CAP           64U
 #define XHCI_HID_MON_BUF_CAP              64U
-#define XHCI_HID_MAX_CONTROLLERS          8U
+#define XHCI_HID_MAX_CONTROLLERS          16U
 #define XHCI_HID_MAX_HUB_DEPTH            5U
 #define XHCI_HID_MAX_HUB_MONITORS         10U
 
