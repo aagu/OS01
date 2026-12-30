@@ -26,7 +26,7 @@ __attribute__((weak)) uint64_t arch_clocksource_read_ns(void) { return 0; }
 
 #define XHCI_TIMEOUT_LOOPS 500000
 
-#define XHCI_MAX_CONTROLLERS 4
+#define XHCI_MAX_CONTROLLERS 16
 static struct xhci_controller *s_xhci_controllers[XHCI_MAX_CONTROLLERS];
 static uint8_t s_xhci_controller_count = 0;
 
