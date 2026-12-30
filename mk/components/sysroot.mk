@@ -150,14 +150,21 @@ $(STAMPS_DIR)/libinput-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp
 	} | sha256sum | awk '{print $$1}'); \
 	$(call staging_stamp_tail,libinput,libinput,install,)
 
-# ── libui staging (GUI-7A) ───────────────────────────────────────
-$(STAMPS_DIR)/libui-install.stamp: $(STAMPS_DIR)/libc-install.stamp FORCE
+# ── libui staging (GUI-7A/7B) ────────────────────────────────────
+$(STAMPS_DIR)/libui-install.stamp: $(STAMPS_DIR)/kernel-headers-install.stamp \
+                                   $(STAMPS_DIR)/libc-install.stamp \
+                                   $(STAMPS_DIR)/libgfx-install.stamp \
+                                   $(STAMPS_DIR)/libwm-install.stamp FORCE
 	@mkdir -p $(STAMPS_DIR)
 	@in_key=$$({ \
 	  find $(OS01_ROOT)/libui -type f -exec sha256sum {} + 2>/dev/null | sort; \
 	  if [ -f "$(STAMPS_DIR)/libc-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libc-install.stamp.receipt"; fi; \
+	  if [ -f "$(STAMPS_DIR)/libgfx-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libgfx-install.stamp.receipt"; fi; \
+	  if [ -f "$(STAMPS_DIR)/libwm-install.stamp.receipt" ]; then cat "$(STAMPS_DIR)/libwm-install.stamp.receipt"; fi; \
 	  printf 'profile=%s\n' "$(PROFILE_NAME)"; \
 	  printf 'cc=%s\n' "$$($(EFFECTIVE_CC) --version 2>/dev/null | head -1)"; \
+	  printf 'launcher=%s\n' "$(COMPILER_LAUNCHER)"; \
+	  printf 'flags=%s\n' "$(RUNTIME_CFLAGS_user)"; \
 	} | sha256sum | awk '{print $$1}'); \
 	$(call staging_stamp_tail,libui,libui,install,)
 

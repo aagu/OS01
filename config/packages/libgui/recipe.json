@@ -25,6 +25,11 @@
       "path": "/lib/libwm.so"
     },
     {
+      "from": "artifact/libui.so",
+      "mode": "0755",
+      "path": "/lib/libui.so"
+    },
+    {
       "from": "sysroot/usr/share/licenses/freetype/FTL.TXT",
       "mode": "0644",
       "path": "/usr/share/licenses/freetype/FTL.TXT"
@@ -45,7 +50,7 @@
   "links": [],
   "name": "libgui",
   "protected": false,
-  "revision": 3,
+  "revision": 4,
   "services": [],
   "startup": [],
   "test_only": false,
