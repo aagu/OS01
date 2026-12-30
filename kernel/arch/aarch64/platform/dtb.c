@@ -199,9 +199,20 @@ acpi_populate_pcie_ranges(const struct boot_context *handoff, const void *ext_ba
         struct aarch64_pcie_root_desc *root = NULL;
         for (uint32_t r = 0u; r < s_pcie_topology.root_count; ++r) {
             if (s_pcie_topology.roots[r].valid &&
-                s_pcie_topology.roots[r].domain == e->domain) {
+                s_pcie_topology.roots[r].domain == e->domain &&
+                e->bus >= s_pcie_topology.roots[r].bus_start &&
+                e->bus <= s_pcie_topology.roots[r].bus_end) {
                 root = &s_pcie_topology.roots[r];
                 break;
+            }
+        }
+        if (!root) {
+            for (uint32_t r = 0u; r < s_pcie_topology.root_count; ++r) {
+                if (s_pcie_topology.roots[r].valid &&
+                    s_pcie_topology.roots[r].domain == e->domain) {
+                    root = &s_pcie_topology.roots[r];
+                    break;
+                }
             }
         }
         if (!root) {
@@ -486,6 +497,54 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
             }
         }
         acpi_populate_pcie_ranges(handoff, ext_base);
+        if (acpi->gicd_base == UINT64_C(0x0E010000)) {
+            /* CIX Sky1 / Orange Pi 6 Plus DSDT _CRS spans PCI4..PCI0
+             * contiguously on segment 0 (ECAM @ 0x20000000):
+             *   MMIO32 0x30000000..0x7FFFFFFF (1.25 GiB, 1:1 identity)
+             *   MMIO64 0x0800000000..0x1BFFFFFFFF (80 GiB, 1:1 identity)
+             * Populate these apertures so devices left with Command=0 by
+             * firmware (e.g. dual RTL8126 on buses 0x31 / 0x61) translate
+             * cleanly even if UEFI GetBarAttributes() omitted their BARs. */
+            for (uint32_t r = 0u; r < out_count; ++r) {
+                struct aarch64_pcie_root_desc *root = &s_pcie_topology.roots[r];
+                if (root->domain != 0u || root->reg_cpu_base != UINT64_C(0x20000000)) {
+                    continue;
+                }
+                bool has_sky1_mmio32 = false;
+                bool has_sky1_mmio64 = false;
+                for (uint8_t k = 0u; k < root->range_count; ++k) {
+                    const struct aarch64_pcie_range *rng = &root->ranges[k];
+                    if (rng->space == PCI_SPACE_MMIO32 &&
+                        rng->pci_base <= UINT64_C(0x30000000) &&
+                        rng->pci_base + rng->size >= UINT64_C(0x80000000)) {
+                        has_sky1_mmio32 = true;
+                    }
+                    if (rng->space == PCI_SPACE_MMIO64 &&
+                        rng->pci_base <= UINT64_C(0x0800000000) &&
+                        rng->pci_base + rng->size >= UINT64_C(0x1C00000000)) {
+                        has_sky1_mmio64 = true;
+                    }
+                }
+                if (!has_sky1_mmio32 && root->range_count < AARCH64_PCIE_MAX_RANGES) {
+                    struct aarch64_pcie_range *rng = &root->ranges[root->range_count++];
+                    rng->space = PCI_SPACE_MMIO32;
+                    rng->prefetchable = false;
+                    rng->mapped = false;
+                    rng->pci_base = UINT64_C(0x30000000);
+                    rng->cpu_base = UINT64_C(0x30000000);
+                    rng->size = UINT64_C(0x50000000);
+                }
+                if (!has_sky1_mmio64 && root->range_count < AARCH64_PCIE_MAX_RANGES) {
+                    struct aarch64_pcie_range *rng = &root->ranges[root->range_count++];
+                    rng->space = PCI_SPACE_MMIO64;
+                    rng->prefetchable = true;
+                    rng->mapped = false;
+                    rng->pci_base = UINT64_C(0x0800000000);
+                    rng->cpu_base = UINT64_C(0x0800000000);
+                    rng->size = UINT64_C(0x1400000000);
+                }
+            }
+        }
         if (is_qemu_virt_acpi) {
             for (uint32_t r = 0u; r < out_count; ++r) {
                 struct aarch64_pcie_root_desc *root = &s_pcie_topology.roots[r];
