@@ -179,6 +179,10 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
+- **Orange Pi 6 Plus（Sky1）低地址与高半区同时取消 `[0, 0x200000)` 映射根因深挖（2026-12-30）**：
+  - 当前已在 `kernel/arch/aarch64/boot/early_mmu.c` 中针对 `AARCH64_PLATFORM_ID_OPI6PLUS` 将 `tables[2][0]` 置 `0`（在共享 M0 根表中同时取消低地址与高半区 PA `[0, 0x200000)` 映射），干净正式镜像已实机通过 12 核 SMP、`spinlock`、`runtime` 与 BusyBox `ash` `#` 启动验收。
+  - 待后续深挖：为什么保留 `[0, 0x200000)` 映射会导致 `ktest_config_init_early()` / `boot_ext_next()` 之后的 `PSCI_VERSION`（`smc #0`）静默卡死并伴随前一条串口输出首字符丢失（需总线跟踪或进一步核查 Sky1 推测读取 / `boot_ext_next()` NULL 迭代器 / 固件行为，并评估是否将 `[0, 0x200000)` 去映射收敛为通用 AArch64 早期页表契约）。详见 [`superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md`](superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md)。
+
 ## 近期闭环索引（2026-12-28 ~ 2026-12-29）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
