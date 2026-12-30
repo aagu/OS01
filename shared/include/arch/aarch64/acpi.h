@@ -10,8 +10,10 @@
  * inside the caller's mapped window (max_phys, or 0 for unchecked). */
 
 #define AARCH64_ACPI_SPCR_IFACE_PL011     0x03u
+#define AARCH64_ACPI_SPCR_IFACE_SBSA_32   0x0Du
 #define AARCH64_ACPI_SPCR_IFACE_SBSA      0x0Eu
 #define AARCH64_ACPI_SPCR_IFACE_QCOM_GENI 0x13u
+#define AARCH64_ACPI_DBG2_PORT_SERIAL     0x8000u
 
 #define AARCH64_ACPI_GIC_MAX_REDIST_REGIONS 16u
 #define AARCH64_ACPI_MAX_MCFG_ALLOCS        8u
@@ -50,6 +52,10 @@ struct aarch64_acpi_info {
     uint64_t spcr_base;
     uint32_t spcr_gsiv;
     uint8_t  spcr_iface;
+    uint64_t dbg2_base;
+    uint8_t  dbg2_iface;
+    uint64_t wdt_refresh_base;
+    uint64_t wdt_control_base;
     uint64_t gicd_base;
     uint64_t gicc_base;
     uint64_t gicr_base;

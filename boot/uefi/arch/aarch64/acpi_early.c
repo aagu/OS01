@@ -97,9 +97,9 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
     if (xsdt_len < 36u)
         return -1;
 
-    const uint8_t *spcr = NULL, *madt = NULL, *gtdt = NULL;
+    const uint8_t *spcr = NULL, *dbg2 = NULL, *madt = NULL, *gtdt = NULL;
     const uint8_t *mcfg = NULL, *iort = NULL, *facp = NULL;
-    uint32_t spcr_len = 0u, madt_len = 0u, gtdt_len = 0u;
+    uint32_t spcr_len = 0u, dbg2_len = 0u, madt_len = 0u, gtdt_len = 0u;
     uint32_t mcfg_len = 0u, iort_len = 0u, facp_len = 0u;
 
     const uint8_t *ssdt_tbls[ACPI_PACK_MAX_TABLES];
@@ -117,6 +117,8 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
             continue;
         if (memcmp(t, "SPCR", 4) == 0 && !spcr) {
             spcr = t; spcr_len = tl;
+        } else if (memcmp(t, "DBG2", 4) == 0 && tl >= 44u && !dbg2) {
+            dbg2 = t; dbg2_len = tl;
         } else if (memcmp(t, "APIC", 4) == 0 && !madt) {
             madt = t; madt_len = tl;
         } else if (memcmp(t, "GTDT", 4) == 0 && !gtdt) {
@@ -163,6 +165,7 @@ static int acpi_plan_handoff(uint64_t rsdp_phys, struct aarch64_acpi_info *out,
 
     /* Always pack core static tables first in deterministic priority order. */
     (void)acpi_plan_append(plan, spcr, spcr_len);
+    (void)acpi_plan_append(plan, dbg2, dbg2_len);
     (void)acpi_plan_append(plan, madt, madt_len);
     (void)acpi_plan_append(plan, gtdt, gtdt_len);
     (void)acpi_plan_append(plan, mcfg, mcfg_len);
