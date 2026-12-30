@@ -10,14 +10,14 @@ AARCH64_PLATFORM := qemu-virt
 else
 AARCH64_PLATFORM := $(strip $(AARCH64_PLATFORM))
 ifneq ($(words $(AARCH64_PLATFORM)),1)
-$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be a single word (qemu-virt, rpi5, or dragon-q8b))
+$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be a single word (qemu-virt, rpi5, dragon-q8b, or opi6plus))
 endif
-ifeq ($(filter qemu-virt rpi5 dragon-q8b,$(AARCH64_PLATFORM)),)
-$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be qemu-virt, rpi5, or dragon-q8b)
+ifeq ($(filter qemu-virt rpi5 dragon-q8b opi6plus,$(AARCH64_PLATFORM)),)
+$(error invalid AARCH64_PLATFORM='$(AARCH64_PLATFORM)': must be qemu-virt, rpi5, dragon-q8b, or opi6plus)
 endif
 endif
 
-ifneq ($(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),)
+ifneq ($(filter rpi5 dragon-q8b opi6plus,$(AARCH64_PLATFORM)),)
 ifneq ($(strip $(KERNEL_VARIANT)$(IMAGE_VARIANT)),)
 $(error AARCH64_PLATFORM=$(AARCH64_PLATFORM) only supports the normal image (got KERNEL_VARIANT='$(KERNEL_VARIANT)' IMAGE_VARIANT='$(IMAGE_VARIANT)'))
 endif
@@ -30,7 +30,7 @@ endif
 # identity in IMAGE_VARIANT while KERNEL_VARIANT only holds a modifier
 # suffix (lockdep/event-trace) or is empty, so IMAGE_VARIANT must win
 # there.  Keep the rpi5/dragon-q8b single platform directory as before.
-IMAGE_SUBDIR          := $(if $(filter rpi5 dragon-q8b,$(AARCH64_PLATFORM)),$(AARCH64_PLATFORM),$(if $(filter testd%,$(IMAGE_VARIANT)),$(IMAGE_VARIANT),$(if $(KERNEL_VARIANT),$(KERNEL_VARIANT),$(IMAGE_VARIANT))))
+IMAGE_SUBDIR          := $(if $(filter rpi5 dragon-q8b opi6plus,$(AARCH64_PLATFORM)),$(AARCH64_PLATFORM),$(if $(filter testd%,$(IMAGE_VARIANT)),$(IMAGE_VARIANT),$(if $(KERNEL_VARIANT),$(KERNEL_VARIANT),$(IMAGE_VARIANT))))
 AARCH64_ESP_CONFIG    := $(OS01_ROOT)/config/aarch64/uefi-$(AARCH64_PLATFORM).txt
 AARCH64_UEFI_FIRMWARE ?= $(BUILD_DIR)/firmware/QEMU_EFI.fd
 UEFI_FIRMWARE         ?= $(AARCH64_UEFI_FIRMWARE)

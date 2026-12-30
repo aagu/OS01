@@ -24,6 +24,12 @@
 #ifndef OS01_AARCH64_BOOT_LAYOUT_H
 #define OS01_AARCH64_BOOT_LAYOUT_H
 
+/* Bare numeric platform IDs (usable in C, assembly, and linker scripts). */
+#define AARCH64_PLATFORM_ID_QEMU_VIRT  1
+#define AARCH64_PLATFORM_ID_RPI5       2
+#define AARCH64_PLATFORM_ID_DRAGON_Q8B 3
+#define AARCH64_PLATFORM_ID_OPI6PLUS   4
+
 /* The ONLY configured input; everything below derives from it. */
 #ifndef AARCH64_BOOT_BLOCK_BASE
 #define AARCH64_BOOT_BLOCK_BASE 0x40000000

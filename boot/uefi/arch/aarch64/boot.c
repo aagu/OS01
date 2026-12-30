@@ -1142,22 +1142,25 @@ static efi_status_t fill_aarch64_acpi(struct boot_context *ctx,
         return EFI_LOAD_ERROR;
     }
 
+    uint64_t rsdp_phys = (uint64_t)(__UINTPTR_TYPE__)rsdp;
     uint32_t acpi_bytes = 0u;
     uint32_t acpi_pages = 0u;
-    if (aarch64_acpi_measure_handoff((uint64_t)(uintptr_t)rsdp,
+    if (aarch64_acpi_measure_handoff(rsdp_phys,
                                      &acpi_bytes, &acpi_pages, &acpi) != 0 ||
         acpi_pages == 0u) {
-        uefi_puts("UEFI-Q8B: ACPI measure failed\r\n");
+        uefi_puts(is_q8b ? "UEFI-Q8B: ACPI measure failed\r\n"
+                         : "UEFI-A64: ACPI measure failed\r\n");
         return EFI_LOAD_ERROR;
     }
 
     status = alloc_handoff_pages((uintn_t)acpi_pages, &acpi_phys);
     if (EFI_ERROR(status)) {
-        uefi_puts("UEFI-Q8B: ACPI handoff alloc failed\r\n");
+        uefi_puts(is_q8b ? "UEFI-Q8B: ACPI handoff alloc failed\r\n"
+                         : "UEFI-A64: ACPI handoff alloc failed\r\n");
         return status;
     }
-    if (aarch64_acpi_pack_handoff((uint64_t)(uintptr_t)rsdp,
-                                  (void *)(uintptr_t)acpi_phys,
+    if (aarch64_acpi_pack_handoff(rsdp_phys,
+                                  (void *)(__UINTPTR_TYPE__)acpi_phys,
                                   acpi_pages * (uint32_t)AARCH64_PAGE_SIZE,
                                   (uint64_t)acpi_phys, &acpi) != 0) {
         (void)BS->FreePages(acpi_phys, (uintn_t)acpi_pages);
@@ -1495,8 +1498,10 @@ efi_status_t arch_fill_firmware(struct boot_context *ctx,
     enum aarch64_fdt_scan_result scan_rc;
     EFI_STATUS status;
 
-    if (config && config->platform == UEFI_BOOT_PLATFORM_DRAGON_Q8B) {
-        status = fill_aarch64_acpi(ctx, devpath, true);
+    if (config && (config->platform == UEFI_BOOT_PLATFORM_DRAGON_Q8B ||
+                   config->platform == UEFI_BOOT_PLATFORM_OPI6PLUS)) {
+        status = fill_aarch64_acpi(ctx, devpath,
+                                   config->platform == UEFI_BOOT_PLATFORM_DRAGON_Q8B);
         if (!EFI_ERROR(status))
             capture_boot_time(ctx);
         return status;

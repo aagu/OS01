@@ -163,6 +163,9 @@ int uefi_boot_config_parse(const char *data, size_t size, bool aarch64,
                 } else if (span_eq(data + val_start, e - val_start,
                                    "dragon-q8b")) {
                     out->platform = UEFI_BOOT_PLATFORM_DRAGON_Q8B;
+                } else if (span_eq(data + val_start, e - val_start,
+                                   "opi6plus")) {
+                    out->platform = UEFI_BOOT_PLATFORM_OPI6PLUS;
                 } else {
                     if (error_line)
                         *error_line = line_no;
@@ -208,6 +211,7 @@ int uefi_boot_config_parse(const char *data, size_t size, bool aarch64,
     }
     if (aarch64 && out->console == UEFI_BOOT_CONSOLE_ACPI &&
         out->platform != UEFI_BOOT_PLATFORM_DRAGON_Q8B &&
+        out->platform != UEFI_BOOT_PLATFORM_OPI6PLUS &&
         out->platform != UEFI_BOOT_PLATFORM_AUTO) {
         if (error_line)
             *error_line = console_line;
