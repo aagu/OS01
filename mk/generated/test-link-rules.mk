@@ -912,6 +912,12 @@ $(TEST_BLD)/test_rp1_mip_suite.o: $(TEST_CASES)/test_rp1_mip_suite.c
 $(TEST_BLD)/test_rp1_mip_suite.elf: $(TEST_BLD)/test_rp1_mip_suite.o $(LINK_GROUP_rp1-mip-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_rp1-mip-suite) -o $@ $^
 
+$(TEST_BLD)/test_rtl8126.o: $(TEST_CASES)/test_rtl8126.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_rtl8126)),$(LINK_CFLAGS_rtl8126),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_rtl8126.elf: $(TEST_BLD)/test_rtl8126.o $(LINK_GROUP_rtl8126)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_rtl8126) -o $@ $^
+
 $(TEST_BLD)/test_sched_aarch64_migration.o: $(TEST_CASES)/test_sched_aarch64_migration.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-aarch64-migration)),$(LINK_CFLAGS_sched-aarch64-migration),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

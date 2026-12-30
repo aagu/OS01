@@ -210,3 +210,13 @@ $(TEST_BLD)/virtio_net_pci_production.o: $(TESTS_DIR)/kernel/driver/virtio_net_p
 	$(HOST_CC) $(VIRTIO_HOST_CFLAGS) -c $< -o $@
 
 
+
+# Realtek RTL8126 5GbE PCIe NIC driver host test (@os01-test link: rtl8126)
+RTL8126_HOST_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -DOS01_HOST_TEST
+
+$(TEST_BLD)/rtl8126_production.o: $(TESTS_DIR)/kernel/driver/rtl8126.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(RTL8126_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_rtl8126 = $(RTL8126_HOST_CFLAGS)
+LINK_GROUP_rtl8126 := $(TEST_BLD)/rtl8126_production.o

@@ -12023,6 +12023,30 @@
       "requires": []
     },
     {
+      "id": "test_rtl8126",
+      "layer": "host",
+      "subsystem": "net",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "driver.net.rtl8126"
+      ],
+      "link": "rtl8126",
+      "subcases": [
+        "test_init_rings_and_mac",
+        "test_tx_rx_and_irq_w1c",
+        "test_reset_timeout_and_dead_mmio",
+        "test_speed_decode"
+      ],
+      "source": "hosttests/cases/test_rtl8126.c",
+      "subject": "rtl8126",
+      "scope": "net",
+      "requires": [
+        "path:thirdpart/lwip"
+      ]
+    },
+    {
       "id": "test_run_test_harness",
       "layer": "harness",
       "subsystem": "test-framework",
