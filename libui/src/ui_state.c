@@ -184,6 +184,7 @@ static ui_id_t hit_test_flag(const ui_ctx_t *ctx, int32_t px, int32_t py, uint32
         if (e->last_seen_frame != ctx->frame_index) continue;
         if ((e->flags & req_flag) == 0u) continue;
         if ((e->flags & UI_FLAG_DISABLED) != 0u) continue;
+        if (ctx->modal_min_paint_order > 0u && e->paint_order < ctx->modal_min_paint_order) continue;
         if (!ui_rect_contains(e->last_hit_rect, px, py)) continue;
         if (!found || e->paint_order >= best_order) {
             best_order = e->paint_order;
@@ -210,7 +211,8 @@ static void cycle_focus(ui_ctx_t *ctx, bool reverse)
         const ui_state_entry_t *cur = ui_state_pool_find(p, ctx->focused_id);
         if (cur && cur->last_seen_frame == ctx->frame_index &&
             (cur->flags & UI_FLAG_FOCUSABLE) != 0u &&
-            (cur->flags & UI_FLAG_DISABLED) == 0u) {
+            (cur->flags & UI_FLAG_DISABLED) == 0u &&
+            (ctx->modal_min_paint_order == 0u || cur->focus_order >= ctx->modal_min_focus_order)) {
             has_curr = true;
             curr_order = cur->focus_order;
         }
@@ -230,6 +232,7 @@ static void cycle_focus(ui_ctx_t *ctx, bool reverse)
         if (e->last_seen_frame != ctx->frame_index) continue;
         if ((e->flags & UI_FLAG_FOCUSABLE) == 0u) continue;
         if ((e->flags & UI_FLAG_DISABLED) != 0u) continue;
+        if (ctx->modal_min_paint_order > 0u && e->focus_order < ctx->modal_min_focus_order) continue;
 
         if (!any || e->focus_order < first_order) {
             first_order = e->focus_order;
@@ -290,6 +293,7 @@ void ui_state_handle_input(ui_ctx_t *ctx, const ui_input_event_t *ev)
         if ((ev->changed_buttons & UI_MOUSE_LEFT) != 0u) {
             bool pressed = (ev->buttons & UI_MOUSE_LEFT) != 0u;
             if (pressed) {
+                ctx->pending_pointer_pressed = true;
                 if (ctx->hovered_id != 0u) {
                     ctx->active_id = ctx->hovered_id;
                     const ui_state_entry_t *e = ui_state_pool_find(&ctx->state_pool, ctx->hovered_id);
@@ -327,6 +331,14 @@ void ui_state_handle_input(ui_ctx_t *ctx, const ui_input_event_t *ev)
     }
 
     case UI_INPUT_KEY:
+        if (ctx->pending_key_count < UI_MAX_FRAME_KEYS) {
+            ui_key_event_t *ke = &ctx->pending_keys[ctx->pending_key_count++];
+            ke->key = ev->key;
+            ke->modifiers = ev->modifiers;
+            ke->codepoint = ev->codepoint;
+            ke->action = (uint8_t)ev->action;
+            ke->consumed = false;
+        }
         if (ev->action == UI_KEY_ACTION_DOWN || ev->action == UI_KEY_ACTION_REPEAT) {
             if (ev->key == UI_KEY_TAB) {
                 bool reverse = (ev->modifiers & UI_MOD_SHIFT) != 0u;
@@ -335,7 +347,8 @@ void ui_state_handle_input(ui_ctx_t *ctx, const ui_input_event_t *ev)
                        ev->action == UI_KEY_ACTION_DOWN &&
                        ctx->focused_id != 0u) {
                 const ui_state_entry_t *e = ui_state_pool_find(&ctx->state_pool, ctx->focused_id);
-                if (e && (e->flags & UI_FLAG_DISABLED) == 0u) {
+                if (e && (e->flags & UI_FLAG_DISABLED) == 0u &&
+                    (e->flags & UI_FLAG_TEXT_INPUT) == 0u) {
                     ctx->pending_clicked_id = ctx->focused_id;
                 }
             }
@@ -362,6 +375,18 @@ void ui_state_handle_input(ui_ctx_t *ctx, const ui_input_event_t *ev)
     case UI_INPUT_THEME:
         ui_set_theme(ctx, ev->theme_seed, ev->theme_dark);
         break;
+
+    case UI_INPUT_CLIPBOARD:
+        if (ev->clip_utf8 && ev->clip_len > 0u) {
+            size_t n = (ev->clip_len > UI_CLIPBOARD_MAX_BYTES)
+                ? UI_CLIPBOARD_MAX_BYTES
+                : ev->clip_len;
+            memcpy(ctx->pending_clip_buf, ev->clip_utf8, n);
+            ctx->pending_clip_buf[n] = '\0';
+            ctx->pending_clip_len = n;
+            ctx->pending_clip_ready = true;
+        }
+        break;
     }
 }
 
@@ -372,6 +397,10 @@ static void sync_node_recursive(ui_ctx_t *ctx, ui_node_t *n,
 {
     if (!n) return;
     n->paint_order = (*paint_seq)++;
+    if ((n->style.flags & UI_FLAG_MODAL_SCOPE) != 0u) {
+        ctx->modal_min_paint_order = n->paint_order;
+        ctx->modal_min_focus_order = *focus_seq;
+    }
     if ((n->style.flags & UI_FLAG_FOCUSABLE) != 0u &&
         (n->style.flags & UI_FLAG_DISABLED) == 0u) {
         n->focus_order = (*focus_seq)++;
@@ -403,6 +432,8 @@ static void sync_node_recursive(ui_ctx_t *ctx, ui_node_t *n,
 void ui_state_sync_tree(ui_ctx_t *ctx, ui_node_t *root)
 {
     if (!ctx || !root) return;
+    ctx->modal_min_paint_order = 0u;
+    ctx->modal_min_focus_order = 0u;
     uint32_t paint_seq = 1u;
     uint32_t focus_seq = 1u;
     sync_node_recursive(ctx, root, &paint_seq, &focus_seq);

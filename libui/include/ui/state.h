@@ -77,25 +77,52 @@ typedef struct ui_interact {
 
 /* ── Input Event Types & Key Constants ───────────────────────────── */
 
-/* PS/2 Set 1 scancodes matching libinput/include/input/input.h & libwm */
-#define UI_KEY_TAB     15u
-#define UI_KEY_ENTER   28u
-#define UI_KEY_SPACE   57u
+/* PS/2 Set 1 scancodes matching libinput/include/input/ps2.h & libwm */
+#define UI_KEY_ESC       0x01u
+#define UI_KEY_BACKSPACE 0x0Eu
+#define UI_KEY_TAB       0x0Fu
+#define UI_KEY_ENTER     0x1Cu
+#define UI_KEY_A         0x1Eu
+#define UI_KEY_X         0x2Du
+#define UI_KEY_C         0x2Eu
+#define UI_KEY_V         0x2Fu
+#define UI_KEY_SPACE     0x39u
+
+/* Extended PS/2 Set 1 scancodes (0x100u | scancode) */
+#define UI_KEY_HOME      0x147u
+#define UI_KEY_UP        0x148u
+#define UI_KEY_PAGE_UP   0x149u
+#define UI_KEY_LEFT      0x14Bu
+#define UI_KEY_RIGHT     0x14Du
+#define UI_KEY_END       0x14Fu
+#define UI_KEY_DOWN      0x150u
+#define UI_KEY_PAGE_DOWN 0x151u
+#define UI_KEY_DELETE    0x153u
 
 /* Key actions matching WM_KEY_DOWN / UP / REPEAT */
 #define UI_KEY_ACTION_DOWN   0u
 #define UI_KEY_ACTION_UP     1u
 #define UI_KEY_ACTION_REPEAT 2u
 
-/* Modifier bitmask: LSHIFT (1<<0) | RSHIFT (1<<1) */
+/* Modifier bitmask matching libinput/include/input/input.h & libwm */
 #define UI_MOD_LSHIFT (1u << 0)
 #define UI_MOD_RSHIFT (1u << 1)
 #define UI_MOD_SHIFT  (UI_MOD_LSHIFT | UI_MOD_RSHIFT)
+#define UI_MOD_LCTRL  (1u << 2)
+#define UI_MOD_RCTRL  (1u << 3)
+#define UI_MOD_CTRL   (UI_MOD_LCTRL | UI_MOD_RCTRL)
+#define UI_MOD_LALT   (1u << 4)
+#define UI_MOD_RALT   (1u << 5)
+#define UI_MOD_ALT    (UI_MOD_LALT | UI_MOD_RALT)
 
 /* Pointer button bits matching libwm */
 #define UI_MOUSE_LEFT   (1u << 0)
 #define UI_MOUSE_RIGHT  (1u << 1)
 #define UI_MOUSE_MIDDLE (1u << 2)
+
+/* Maximum UTF-8 clipboard payload (matches WM_CLIPBOARD_MAX_BYTES) */
+#define UI_CLIPBOARD_MAX_BYTES 3840u
+#define UI_MAX_FRAME_KEYS      32u
 
 typedef enum ui_input_kind {
     UI_INPUT_POINTER_MOVE   = 0,
@@ -105,8 +132,23 @@ typedef enum ui_input_kind {
     UI_INPUT_FOCUS          = 4,
     UI_INPUT_RESIZE         = 5,
     UI_INPUT_SCALE          = 6,
-    UI_INPUT_THEME          = 7
+    UI_INPUT_THEME          = 7,
+    UI_INPUT_CLIPBOARD      = 8
 } ui_input_kind_t;
+
+typedef struct ui_key_event {
+    uint32_t key;
+    uint32_t modifiers;
+    uint32_t codepoint;
+    uint8_t  action;   /* UI_KEY_ACTION_DOWN / UP / REPEAT */
+    bool     consumed;
+} ui_key_event_t;
+
+typedef struct ui_clipboard_hooks {
+    void (*set_text)(const char *utf8, size_t len, void *user_data);
+    void (*request_paste)(void *user_data);
+    void *user_data;
+} ui_clipboard_hooks_t;
 
 typedef struct ui_input_event {
     ui_input_kind_t kind;
@@ -125,6 +167,8 @@ typedef struct ui_input_event {
     uint32_t        scale_pct;       /* for UI_INPUT_SCALE */
     ui_seed_t       theme_seed;      /* for UI_INPUT_THEME */
     bool            theme_dark;      /* for UI_INPUT_THEME */
+    const char     *clip_utf8;       /* for UI_INPUT_CLIPBOARD */
+    size_t          clip_len;        /* for UI_INPUT_CLIPBOARD */
 } ui_input_event_t;
 
 #ifdef __cplusplus

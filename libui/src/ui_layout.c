@@ -188,16 +188,20 @@ static void pass1_measure_x(const ui_ctx_t *ctx, ui_node_t *n)
             intrinsic_w = pad_x;
         } else if (n->style.dir == UI_DIR_ROW && !n->style.wrap) {
             int64_t sum = 0;
+            uint32_t flow_cnt = 0u;
             for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                if (c->is_overlay) continue;
                 sum += (int64_t)c->fit_w;
+                flow_cnt++;
             }
-            if (n->child_count > 1u) {
-                sum += (int64_t)n->gap_px * (int64_t)(n->child_count - 1u);
+            if (flow_cnt > 1u) {
+                sum += (int64_t)n->gap_px * (int64_t)(flow_cnt - 1u);
             }
             intrinsic_w = sum + pad_x;
         } else {
             int64_t mx = 0;
             for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                if (c->is_overlay) continue;
                 if ((int64_t)c->fit_w > mx) mx = (int64_t)c->fit_w;
             }
             intrinsic_w = mx + pad_x;
@@ -388,15 +392,23 @@ static void pass2_resolve_x(ui_ctx_t *ctx, ui_node_t *n)
 
     if (n->child_count == 0u) return;
 
-    uint32_t cnt = n->child_count;
-    ui_node_t **kids = (ui_node_t **)ui_arena_alloc(&ctx->arena, cnt * sizeof(ui_node_t *), 8u);
-    if (!kids) return;
-    uint32_t k = 0u;
+    uint32_t cnt = 0u;
     for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
-        kids[k++] = c;
+        if (!c->is_overlay) cnt++;
+    }
+    ui_node_t **kids = NULL;
+    if (cnt > 0u) {
+        kids = (ui_node_t **)ui_arena_alloc(&ctx->arena, cnt * sizeof(ui_node_t *), 8u);
+        if (!kids) return;
+        uint32_t k = 0u;
+        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (!c->is_overlay) kids[k++] = c;
+        }
     }
 
-    if (n->style.dir == UI_DIR_ROW) {
+    if (cnt == 0u) {
+        /* Only overlay children present */
+    } else if (n->style.dir == UI_DIR_ROW) {
         int32_t *sizes = (int32_t *)ui_arena_alloc(&ctx->arena, cnt * sizeof(int32_t), 8u);
         int32_t *mins = (int32_t *)ui_arena_alloc(&ctx->arena, cnt * sizeof(int32_t), 8u);
         int32_t *maxs = (int32_t *)ui_arena_alloc(&ctx->arena, cnt * sizeof(int32_t), 8u);
@@ -488,6 +500,22 @@ static void pass2_resolve_x(ui_ctx_t *ctx, ui_node_t *n)
 
     for (uint32_t i = 0; i < cnt; i++) {
         pass2_resolve_x(ctx, kids[i]);
+    }
+    for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+        if (!c->is_overlay) continue;
+        int32_t avail_w = ui_max_i32(0, ctx->viewport_w - c->overlay_x_px);
+        int32_t cw = 0;
+        if (c->style.w.kind == UI_SIZE_KIND_GROW) {
+            cw = avail_w;
+        } else if (c->style.w.kind == UI_SIZE_KIND_FIXED) {
+            cw = ui_max_i32(0, ui_dp_to_px(c->style.w.value, ctx->scale_pct));
+        } else if (c->style.w.kind == UI_SIZE_KIND_PERCENT) {
+            cw = resolve_percent_px(ctx->viewport_w, c->style.w.value);
+        } else {
+            cw = ui_min_i32(c->fit_w, avail_w);
+        }
+        c->rect.w = clamp_min_max(cw, c->min_w_px, c->max_w_px);
+        pass2_resolve_x(ctx, c);
     }
 }
 
@@ -732,11 +760,14 @@ static void pass3_measure_y(ui_ctx_t *ctx, ui_node_t *n)
             intrinsic_h = pad_y;
         } else if (n->style.dir == UI_DIR_COLUMN) {
             int64_t sum = 0;
+            uint32_t flow_cnt = 0u;
             for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                if (c->is_overlay) continue;
                 sum += (int64_t)c->fit_h;
+                flow_cnt++;
             }
-            if (n->child_count > 1u) {
-                sum += (int64_t)n->gap_px * (int64_t)(n->child_count - 1u);
+            if (flow_cnt > 1u) {
+                sum += (int64_t)n->gap_px * (int64_t)(flow_cnt - 1u);
             }
             intrinsic_h = sum + pad_y;
         } else if (n->style.dir == UI_DIR_ROW && n->style.wrap && n->wrap_lines && n->wrap_line_count > 0u) {
@@ -745,7 +776,9 @@ static void pass3_measure_y(ui_ctx_t *ctx, ui_node_t *n)
                 &ctx->arena, n->child_count * sizeof(ui_node_t *), 8u);
             if (kids) {
                 uint32_t k = 0u;
-                for (ui_node_t *c = n->first_child; c; c = c->next_sibling) kids[k++] = c;
+                for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                    if (!c->is_overlay) kids[k++] = c;
+                }
                 int64_t sum_h = 0;
                 for (uint32_t li = 0; li < n->wrap_line_count; li++) {
                     ui_wrap_line_t *wl = &n->wrap_lines[li];
@@ -767,6 +800,7 @@ static void pass3_measure_y(ui_ctx_t *ctx, ui_node_t *n)
         } else {
             int64_t mx = 0;
             for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                if (c->is_overlay) continue;
                 if ((int64_t)c->fit_h > mx) mx = (int64_t)c->fit_h;
             }
             intrinsic_h = mx + pad_y;
@@ -818,13 +852,23 @@ static void pass3_resolve_y(ui_ctx_t *ctx, ui_node_t *n)
 
     if (n->child_count == 0u) return;
 
-    uint32_t cnt = n->child_count;
-    ui_node_t **kids = (ui_node_t **)ui_arena_alloc(&ctx->arena, cnt * sizeof(ui_node_t *), 8u);
-    if (!kids) return;
-    uint32_t k = 0u;
-    for (ui_node_t *c = n->first_child; c; c = c->next_sibling) kids[k++] = c;
+    uint32_t cnt = 0u;
+    for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+        if (!c->is_overlay) cnt++;
+    }
+    ui_node_t **kids = NULL;
+    if (cnt > 0u) {
+        kids = (ui_node_t **)ui_arena_alloc(&ctx->arena, cnt * sizeof(ui_node_t *), 8u);
+        if (!kids) return;
+        uint32_t k = 0u;
+        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (!c->is_overlay) kids[k++] = c;
+        }
+    }
 
-    if (n->style.dir == UI_DIR_COLUMN) {
+    if (cnt == 0u) {
+        /* Only overlay children present */
+    } else if (n->style.dir == UI_DIR_COLUMN) {
         int32_t *sizes = (int32_t *)ui_arena_alloc(&ctx->arena, cnt * sizeof(int32_t), 8u);
         int32_t *mins = (int32_t *)ui_arena_alloc(&ctx->arena, cnt * sizeof(int32_t), 8u);
         int32_t *maxs = (int32_t *)ui_arena_alloc(&ctx->arena, cnt * sizeof(int32_t), 8u);
@@ -885,6 +929,22 @@ static void pass3_resolve_y(ui_ctx_t *ctx, ui_node_t *n)
 
     for (uint32_t i = 0; i < cnt; i++) {
         pass3_resolve_y(ctx, kids[i]);
+    }
+    for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+        if (!c->is_overlay) continue;
+        int32_t avail_h = ui_max_i32(0, ctx->viewport_h - c->overlay_y_px);
+        int32_t ch = 0;
+        if (c->style.h.kind == UI_SIZE_KIND_GROW) {
+            ch = avail_h;
+        } else if (c->style.h.kind == UI_SIZE_KIND_FIXED) {
+            ch = ui_max_i32(0, ui_dp_to_px(c->style.h.value, ctx->scale_pct));
+        } else if (c->style.h.kind == UI_SIZE_KIND_PERCENT) {
+            ch = resolve_percent_px(ctx->viewport_h, c->style.h.value);
+        } else {
+            ch = c->fit_h;
+        }
+        c->rect.h = clamp_min_max(ch, c->min_h_px, c->max_h_px);
+        pass3_resolve_y(ctx, c);
     }
 }
 
@@ -971,24 +1031,31 @@ static void pass3_position(ui_ctx_t *ctx, ui_node_t *n, ui_rect_t parent_clip)
     int32_t content_x0 = ui_sat_add_i32(n->rect.x, n->pad_l);
     int32_t content_y0 = ui_sat_add_i32(n->rect.y, n->pad_t);
 
-    /* Compute real content dimensions for scroll clamping */
+    /* Compute real content dimensions for scroll clamping (excluding overlays) */
+    uint32_t flow_cnt = 0u;
+    for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+        if (!c->is_overlay) flow_cnt++;
+    }
     int64_t cw = 0;
     int64_t ch = 0;
-    if (n->child_count > 0u) {
+    if (flow_cnt > 0u) {
         if (n->style.dir == UI_DIR_ROW && !n->style.wrap) {
             for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                if (c->is_overlay) continue;
                 cw += (int64_t)c->rect.w;
                 if ((int64_t)c->rect.h > ch) ch = (int64_t)c->rect.h;
             }
-            if (n->child_count > 1u) {
-                cw += (int64_t)n->gap_px * (int64_t)(n->child_count - 1u);
+            if (flow_cnt > 1u) {
+                cw += (int64_t)n->gap_px * (int64_t)(flow_cnt - 1u);
             }
         } else if (n->style.dir == UI_DIR_ROW && n->style.wrap && n->wrap_lines && n->wrap_line_count > 0u) {
             ui_node_t **kids = (ui_node_t **)ui_arena_alloc(
-                &ctx->arena, n->child_count * sizeof(ui_node_t *), 8u);
+                &ctx->arena, flow_cnt * sizeof(ui_node_t *), 8u);
             if (kids) {
                 uint32_t k = 0u;
-                for (ui_node_t *c = n->first_child; c; c = c->next_sibling) kids[k++] = c;
+                for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                    if (!c->is_overlay) kids[k++] = c;
+                }
                 for (uint32_t li = 0; li < n->wrap_line_count; li++) {
                     const ui_wrap_line_t *wl = &n->wrap_lines[li];
                     int64_t lw = 0;
@@ -1007,15 +1074,17 @@ static void pass3_position(ui_ctx_t *ctx, ui_node_t *n, ui_rect_t parent_clip)
             }
         } else if (n->style.dir == UI_DIR_COLUMN) {
             for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                if (c->is_overlay) continue;
                 if ((int64_t)c->rect.w > cw) cw = (int64_t)c->rect.w;
                 ch += (int64_t)c->rect.h;
             }
-            if (n->child_count > 1u) {
-                ch += (int64_t)n->gap_px * (int64_t)(n->child_count - 1u);
+            if (flow_cnt > 1u) {
+                ch += (int64_t)n->gap_px * (int64_t)(flow_cnt - 1u);
             }
         } else {
             /* UI_DIR_STACK */
             for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+                if (c->is_overlay) continue;
                 if ((int64_t)c->rect.w > cw) cw = (int64_t)c->rect.w;
                 if ((int64_t)c->rect.h > ch) ch = (int64_t)c->rect.h;
             }
@@ -1044,26 +1113,34 @@ static void pass3_position(ui_ctx_t *ctx, ui_node_t *n, ui_rect_t parent_clip)
     int32_t ox = content_x0 - n->scroll_x;
     int32_t oy = content_y0 - n->scroll_y;
 
-    if (n->style.dir == UI_DIR_ROW && !n->style.wrap) {
+    if (flow_cnt == 0u) {
+        /* Only overlay children present */
+    } else if (n->style.dir == UI_DIR_ROW && !n->style.wrap) {
         int64_t total_w = 0;
-        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) total_w += (int64_t)c->rect.w;
+        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (!c->is_overlay) total_w += (int64_t)c->rect.w;
+        }
         int32_t lead = 0, step_gap = 0, gap_rem = 0;
         compute_justify_offsets(n->style.justify, n->inner_w, ui_sat_nonneg_i32(total_w),
-                                n->gap_px, n->child_count, &lead, &step_gap, &gap_rem);
+                                n->gap_px, flow_cnt, &lead, &step_gap, &gap_rem);
         int32_t cursor_x = ui_sat_add_i32(ox, lead);
         uint32_t idx = 0u;
-        for (ui_node_t *c = n->first_child; c; c = c->next_sibling, idx++) {
+        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (c->is_overlay) continue;
             c->rect.x = cursor_x;
             c->rect.y = ui_sat_add_i32(oy, align_cross_offset(n->style.align, n->inner_h, c->rect.h));
             int32_t extra = ((int32_t)idx < gap_rem) ? 1 : 0;
             cursor_x = ui_sat_add_i32(cursor_x, ui_sat_add_i32(c->rect.w, step_gap + extra));
+            idx++;
         }
     } else if (n->style.dir == UI_DIR_ROW && n->style.wrap && n->wrap_lines && n->wrap_line_count > 0u) {
         ui_node_t **kids = (ui_node_t **)ui_arena_alloc(
-            &ctx->arena, n->child_count * sizeof(ui_node_t *), 8u);
+            &ctx->arena, flow_cnt * sizeof(ui_node_t *), 8u);
         if (!kids) return;
         uint32_t k = 0u;
-        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) kids[k++] = c;
+        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (!c->is_overlay) kids[k++] = c;
+        }
 
         int32_t cursor_y = oy;
         for (uint32_t li = 0; li < n->wrap_line_count; li++) {
@@ -1088,21 +1165,26 @@ static void pass3_position(ui_ctx_t *ctx, ui_node_t *n, ui_rect_t parent_clip)
         }
     } else if (n->style.dir == UI_DIR_COLUMN) {
         int64_t total_h = 0;
-        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) total_h += (int64_t)c->rect.h;
+        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (!c->is_overlay) total_h += (int64_t)c->rect.h;
+        }
         int32_t lead = 0, step_gap = 0, gap_rem = 0;
         compute_justify_offsets(n->style.justify, n->inner_h, ui_sat_nonneg_i32(total_h),
-                                n->gap_px, n->child_count, &lead, &step_gap, &gap_rem);
+                                n->gap_px, flow_cnt, &lead, &step_gap, &gap_rem);
         int32_t cursor_y = ui_sat_add_i32(oy, lead);
         uint32_t idx = 0u;
-        for (ui_node_t *c = n->first_child; c; c = c->next_sibling, idx++) {
+        for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (c->is_overlay) continue;
             c->rect.x = ui_sat_add_i32(ox, align_cross_offset(n->style.align, n->inner_w, c->rect.w));
             c->rect.y = cursor_y;
             int32_t extra = ((int32_t)idx < gap_rem) ? 1 : 0;
             cursor_y = ui_sat_add_i32(cursor_y, ui_sat_add_i32(c->rect.h, step_gap + extra));
+            idx++;
         }
     } else {
         /* UI_DIR_STACK: overlay children aligned within (inner_w, inner_h) */
         for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
+            if (c->is_overlay) continue;
             c->rect.x = ui_sat_add_i32(ox, align_cross_offset(n->style.align, n->inner_w, c->rect.w));
             int32_t y_off = 0;
             if (n->style.justify == UI_JUSTIFY_CENTER) {
@@ -1114,8 +1196,15 @@ static void pass3_position(ui_ctx_t *ctx, ui_node_t *n, ui_rect_t parent_clip)
         }
     }
 
+    ui_rect_t vp_clip = { 0, 0, ui_max_i32(0, ctx->viewport_w), ui_max_i32(0, ctx->viewport_h) };
     for (ui_node_t *c = n->first_child; c; c = c->next_sibling) {
-        pass3_position(ctx, c, n->clip_rect);
+        if (c->is_overlay) {
+            c->rect.x = c->overlay_x_px;
+            c->rect.y = c->overlay_y_px;
+            pass3_position(ctx, c, vp_clip);
+        } else {
+            pass3_position(ctx, c, n->clip_rect);
+        }
     }
 }
 

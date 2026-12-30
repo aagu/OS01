@@ -128,6 +128,8 @@ typedef enum ui_align {
 #define UI_FLAG_SCROLLABLE  (1u << 2)
 #define UI_FLAG_DISABLED    (1u << 3)
 #define UI_FLAG_STATE_LAYER (1u << 4)
+#define UI_FLAG_TEXT_INPUT  (1u << 5)
+#define UI_FLAG_MODAL_SCOPE (1u << 6)
 
 /* ── Node Style Descriptor ───────────────────────────────────────── */
 

@@ -92,6 +92,7 @@ int       ui_end_frame(ui_ctx_t *ctx);
 /* ── Container & ID Scope Primitives ─────────────────────────────── */
 
 void      ui_begin_box(ui_ctx_t *ctx, const char *id, ui_style_t style);
+void      ui_begin_overlay_box(ui_ctx_t *ctx, const char *id, ui_style_t style, int32_t x_px, int32_t y_px);
 void      ui_end_box(ui_ctx_t *ctx);
 void      ui_push_id_str(ui_ctx_t *ctx, const char *scope);
 void      ui_push_id_u64(ui_ctx_t *ctx, uint64_t index);
@@ -144,6 +145,18 @@ ui_interact_t ui_icon(ui_ctx_t *ctx, const char *id, gfx_icon_id_t icon_id,
 /* ── State Query & Rendering ─────────────────────────────────────── */
 
 ui_interact_t    ui_query_interact(const ui_ctx_t *ctx, const char *id);
+void             ui_set_focus(ui_ctx_t *ctx, ui_id_t id);
+ui_id_t          ui_get_focus(const ui_ctx_t *ctx);
+void             ui_clear_focus(ui_ctx_t *ctx);
+void             ui_pointer_pos(const ui_ctx_t *ctx, int32_t *out_x, int32_t *out_y);
+bool             ui_pointer_pressed(const ui_ctx_t *ctx);
+uint32_t         ui_frame_key_count(const ui_ctx_t *ctx);
+const ui_key_event_t *ui_frame_key_at(const ui_ctx_t *ctx, uint32_t idx);
+void             ui_consume_frame_key(ui_ctx_t *ctx, uint32_t idx);
+void             ui_set_clipboard_hooks(ui_ctx_t *ctx, const ui_clipboard_hooks_t *hooks);
+const char      *ui_frame_clipboard_text(const ui_ctx_t *ctx, size_t *out_len);
+void             ui_clipboard_copy(ui_ctx_t *ctx, const char *utf8, size_t len);
+void             ui_clipboard_request_paste(ui_ctx_t *ctx);
 uint64_t         ui_state_get_custom(const ui_ctx_t *ctx, ui_id_t id);
 void             ui_state_set_custom(ui_ctx_t *ctx, ui_id_t id, uint64_t value);
 
