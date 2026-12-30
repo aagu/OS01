@@ -782,3 +782,34 @@ $(GUI_HOST_DIR)/ui_theme.o: $(TESTS_DIR)/libui/src/ui_theme.c $(TESTS_DIR)/libui
 LINK_CFLAGS_ui-theme = $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libgfx
 LINK_GROUP_ui-theme = $(GUI_HOST_DIR)/ui_theme.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_ui-theme =
+
+# ── GUI-7B libui declarative core host objects & unit suite ──────
+UI_CORE_HOST_CFLAGS := $(HOST_CFLAGS) -DOS01_HOST_TEST \
+    -I$(TESTS_DIR)/libui/include \
+    -I$(TESTS_DIR)/libui/internal \
+    -I$(TESTS_DIR)/libgfx \
+    -I$(TESTS_DIR)/libwm/include
+
+UI_CORE_HOST_OBJS := \
+    $(GUI_HOST_DIR)/ui_theme.o \
+    $(GUI_HOST_DIR)/ui_arena.o \
+    $(GUI_HOST_DIR)/ui_state.o \
+    $(GUI_HOST_DIR)/ui_layout.o \
+    $(GUI_HOST_DIR)/ui_render.o \
+    $(GUI_HOST_DIR)/ui_core.o \
+    $(GUI_HOST_DIR)/ui_wm_bridge.o
+
+$(GUI_HOST_DIR)/ui_%.o: $(TESTS_DIR)/libui/src/ui_%.c \
+		$(TESTS_DIR)/libui/include/ui/ui.h \
+		$(TESTS_DIR)/libui/include/ui/layout.h \
+		$(TESTS_DIR)/libui/include/ui/state.h \
+		$(TESTS_DIR)/libui/include/ui/canvas.h \
+		$(TESTS_DIR)/libui/include/ui/wm_bridge.h \
+		$(TESTS_DIR)/libui/include/ui/theme.h \
+		$(TESTS_DIR)/libui/internal/ui_internal.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(UI_CORE_HOST_CFLAGS) -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_ui-core = $(HOST_CFLAGS) $(FRAMEWORK_INC) -DOS01_HOST_TEST -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libgfx -I$(TESTS_DIR)/libwm/include
+LINK_GROUP_ui-core = $(UI_CORE_HOST_OBJS) $(GUI_GFX_M3_OBJS) $(WM_HOST_OBJS)
+LINK_LDFLAGS_ui-core = -lpthread -lm -lrt

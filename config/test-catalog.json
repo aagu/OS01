@@ -13044,6 +13044,35 @@
       "requires": []
     },
     {
+      "id": "test_ui_core",
+      "layer": "host",
+      "subsystem": "gui",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "gui.gui7b.declarative_core"
+      ],
+      "link": "ui-core",
+      "framework": "none",
+      "subcases": [
+        "arena_reset_and_oom",
+        "macros_and_unbalanced_stack",
+        "flexbox_grow_freeze_and_shrink",
+        "flexbox_justify_align_wrap_and_stack",
+        "utf8_cjk_text_wrapping",
+        "form_factor_breakpoints",
+        "state_hit_capture_focus_scroll_and_rehash",
+        "diff_shadows_canvas_and_budget"
+      ],
+      "source": "hosttests/cases/test_ui_core.c",
+      "subject": "ui-core",
+      "scope": "gui",
+      "requires": [
+        "path:libgui"
+      ]
+    },
+    {
       "id": "test_ui_theme",
       "layer": "host",
       "subsystem": "gui",

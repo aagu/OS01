@@ -15958,6 +15958,36 @@
         "action": "unique",
         "reason": "Primary host unit test verifying standalone libinput.a PS/2 decoder, mouse integrator, and raw device drain helpers"
       }
+    },
+    {
+      "id": "gui.gui7b.declarative_core",
+      "owner": "host",
+      "component": "libui",
+      "behavior": "GUI-7B declarative UI core in libui.so: frame-scoped Arena allocator with O(1) reset and OOM recovery, C11 scoped-macro DSL, pure-integer 3-pass Flexbox layout, UTF-8/CJK text wrap, 3-form-factor breakpoints, persistent ID state pool with hit-testing/capture/focus/scroll/GC/rehash, command-list dirty-rect diff with shadow expansion, UI_CUSTOM_CANVAS, and 16 MiB surface budget",
+      "trigger": "host test execution of test_ui_core",
+      "assertions": [
+        "Frame Arena resets in O(1) with zero per-frame growth and degrades/recovers cleanly on OOM",
+        "C11 scoped macros generate distinct scoped/indexed IDs and detect/recover unbalanced container stacks",
+        "Pure-integer Flexbox resolves Grow weights, remainder distribution, iterative min/max freeze, negative-remainder shrink, Percent/BPS, all 6 justify modes, all 4 align modes, multi-line wrap, and Stack overlap",
+        "UTF-8/CJK text wrapping and max_lines clamping produce deterministic integer layout bounds",
+        "3-form-factor breakpoints match wm_scene (Desktop >= 1024dp, Compact 600..1023dp, Mobile < 600dp)",
+        "Persistent state pool enforces reverse paint-order hit-test, clip masking, pointer capture, focus-loss reset, Tab/Shift+Tab focus ring, Enter activation, wheel scroll clamping, 2-frame GC, and zero-malloc tombstone compaction",
+        "Command-list diff yields full-screen dirty on frame 1, 0 dirty on idle frames, shadow-expanded dirty bounds, <=16 coalesced rects, UI_CUSTOM_CANVAS version skip, and 16 MiB surface budget enforcement"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_ui_core"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_ui_core.c",
+        "selector": "test_ui_core",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GUI-7B libui declarative UI core engine"
+      }
     }
   ]
 }
