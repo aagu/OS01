@@ -839,3 +839,24 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   make PROFILE=x86_64-clang lib test-archive-audit test-gui-build-audit
   make PROFILE=aarch64-clang lib test-archive-audit
   ```
+
+## GUI-7B：`libui.so` 声明式 UI 内核、纯整数 Flexbox 布局与脏区 Diff（2026-12-30）
+
+- **库产物与依赖契约（`libui/`）**：
+  - 在既有零依赖 `libui_theme.a`（GUI-7A，ABI 不变）之上，同目录产出 `libui.a` 与 `libui.so`（`SONAME /lib/libui.so`），公开头文件位于 `libui/include/ui/{theme,layout,state,canvas,wm_bridge,ui}.h`。
+  - 双架构（`x86_64-clang` / `aarch64-clang`）`libui.so` 的 `DT_NEEDED` 严格仅含 `/lib/libwm.so`、`/lib/libgfx.so`、`/lib/libc.so`（**零 `libgui.so`、零 `libinput.a`、零 `libm.so`**）；编译启用 `-mno-sse -mno-sse2 -mno-mmx`（`x86_64`）与 `-mgeneral-regs-only`（`aarch64`），`llvm-objdump` 审计零浮点指令。
+  - 接入双架构 sysroot、`user/Makefile`（`libui` 别名）、`config/rootfs.mk`、`config/packages/libgui/recipe.json`（revision 4，含 `/lib/libui.so`）与 `test-archive-audit`。
+- **核心引擎架构（`libui/src/`）**：
+  - **帧级 Arena 分配器（`ui_arena.c`）**：固定预分配（默认 256 KiB，上下限 `[16 KiB, 4 MiB]`），每帧 O(1) 复位实现零逐帧 `malloc`/`free`；OOM 时安全降级并由 `ui_end_frame()` 返回 `-1`，下一帧自动恢复；提供 NUL 终止 `ui_arena_strndup()`。
+  - **C11 作用域宏声明式 DSL（`ui.h`、`ui_core.c`）**：提供 `UI_BOX`/`UI_ROW`/`UI_COLUMN`/`UI_STACK`/`UI_SCROLL`/`UI_ID_SCOPE`/`UI_ID_INDEX`（`__COUNTER__` 唯一化并带 `__LINE__` 回退），叶原语 `ui_spacer`/`ui_rect`/`ui_text`/`ui_icon` 与自定义画布逃生舱 `UI_CUSTOM_CANVAS`；`ui_end_frame()` 自动检测并恢复未闭合栈（`stack_unbalanced`）。
+  - **纯整数三趟 Flexbox 布局（`ui_layout.c`）**：支持 `Fixed`/`Fit`/`Grow`（权重 + 余数确定性分配 + `min`/`max` 迭代冻结）/`Percent`/`BPS`（含 `Fit` 父容器回退）、负余数确定性收缩、6 种 `justify`、4 种 `align`、`wrap` 多行折行与 `UI_DIR_STACK` 叠放；集成 O(N) `gfx_font` UTF-8/CJK 文本折行（`max_lines` + `"..."` 截断）及与 `user/wm/wm_scene.c` 逐像素一致的三形态响应式断点（Desktop `>= 1024dp` / Compact `600..1023dp` / Mobile `< 600dp`）。
+  - **ID 索引持久化状态池（`ui_state.c`）**：64-bit FNV-1a 层级哈希、2 的幂开放寻址（`i < cap` 探测上界）、逆绘制序命中测试 + 祖先裁剪遮罩、指针捕获与失焦复位、`Tab`/`Shift+Tab` 焦点环、`Enter`/`Space` 激活、滚轮 `inner_h` 夹取、2 帧 GC 及 `tombstones > cap / 4` 零分配原地重哈希。
+  - **Command List 脏矩形 Diff（`ui_render.c`）**：每条命令 64-bit FNV-1a 内容哈希对比，首帧全屏脏区、空闲帧严格 `0` 脏区、L1（6/6/6/8 px）与 L2+（14/14/14/20 px）阴影外扩、最多 16 脏区合并、`CLIP_PUSH`/`CLIP_POP` 永不裁剪与圆角裁剪安全处理、`UI_CUSTOM_CANVAS` `content_version` 空闲跳过。
+  - **事件驱动 `poll()` WM 桥接（`ui_wm_bridge.c`）**：零 60fps 空转，自动同步 `WM_EVT_THEME_CHANGED` 与 `WM_EVT_OUTPUT_SCALE`，双缓冲 `curr_dirty ∪ prev_frame_dirty` 跨空闲帧保留与缩放重置，强制 `16 MiB` 双缓冲表面预算，零 `/dev/fb` 直绘。
+- **验证入口**：
+  ```bash
+  make PROFILE=x86_64-clang lib test-archive-audit
+  make PROFILE=aarch64-clang lib test-archive-audit
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_core test_ui_theme" test-host-case
+  bash tools/tests/test_ui_core_golden.sh
+  ```
