@@ -28,10 +28,11 @@ SIZE_LIMITS = {
     "sans.ttf": 1024 * 1024,        # 1 MiB
     "mono.ttf": 512 * 1024,         # 512 KiB
     "cjk.ttf": 2 * 1024 * 1024,     # 2 MiB
+    "icons.ttf": 64 * 1024,         # 64 KiB
     "LICENSE": 64 * 1024,           # 64 KiB
 }
 
-REQUIRED_FILES = ("sans.ttf", "mono.ttf", "cjk.ttf", "LICENSE")
+REQUIRED_FILES = ("sans.ttf", "mono.ttf", "cjk.ttf", "icons.ttf", "LICENSE")
 
 SANS_CANDIDATES = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -47,6 +48,38 @@ CJK_CANDIDATES = [
     ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
     ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 2),
     ("/usr/share/fonts/adobe-source-han-sans/SourceHanSansCN-Regular.otf", -1),
+]
+
+
+ICONS_CANDIDATES = [
+    "/usr/share/fonts/truetype/material-symbols/MaterialSymbolsOutlined[FILL,GRAD,opsz,wght].ttf",
+    "/usr/share/fonts/material-symbols/MaterialSymbolsOutlined[FILL,GRAD,opsz,wght].ttf",
+]
+
+# Ordered 22-icon Material Symbols Outlined codepoints matching gfx_icon_id_t (ICON-1).
+ICON_UNICODES = [
+    0xEB8E,  # GFX_ICON_TERMINAL   (terminal)
+    0xEAA2,  # GFX_ICON_MONITOR    (monitor_heart)
+    0xE2C7,  # GFX_ICON_FILES      (folder)
+    0xE1A1,  # GFX_ICON_PACKAGES   (inventory_2)
+    0xE8B8,  # GFX_ICON_SETTINGS   (settings)
+    0xE5C3,  # GFX_ICON_APPS       (apps)
+    0xE53B,  # GFX_ICON_OVERVIEW   (layers)
+    0xE949,  # GFX_ICON_SPLIT      (vertical_split)
+    0xE63E,  # GFX_ICON_WIFI       (wifi)
+    0xE899,  # GFX_ICON_SSH        (lock)
+    0xE1E0,  # GFX_ICON_USB        (usb)
+    0xE518,  # GFX_ICON_SUN        (light_mode)
+    0xE51C,  # GFX_ICON_MOON       (dark_mode)
+    0xE3AB,  # GFX_ICON_BRIGHTNESS (brightness_6)
+    0xE050,  # GFX_ICON_VOLUME     (volume_up)
+    0xEF7A,  # GFX_ICON_SEARCH     (search)
+    0xE5CD,  # GFX_ICON_CLOSE      (close)
+    0xE931,  # GFX_ICON_MINIMIZE   (minimize)
+    0xE3C6,  # GFX_ICON_MAXIMIZE   (crop_square)
+    0xE3E0,  # GFX_ICON_RESTORE    (filter_none)
+    0xF8C7,  # GFX_ICON_POWER      (power_settings_new)
+    0xF097,  # GFX_ICON_EDITOR     (edit)
 ]
 
 # Legacy GUI-6A/6D UI corpus — guaranteed 100% present in cjk.ttf.
@@ -178,30 +211,46 @@ def subset_font(src_path, dst_path, unicodes, font_number=-1):
     font.close()
 
 
-def generate_assets(sans_src=None, mono_src=None, cjk_src=None):
-    os.makedirs(FONTS_DIR, exist_ok=True)
 
-    sans_path = sans_src or find_existing(SANS_CANDIDATES)
-    mono_path = mono_src or find_existing(MONO_CANDIDATES)
-    if cjk_src:
-        cjk_path, cjk_idx = cjk_src, (2 if cjk_src.endswith(".ttc") else -1)
-    else:
-        cjk_path, cjk_idx = find_existing(CJK_CANDIDATES)
+def instantiate_and_subset_icons(src_path, dst_path, unicodes):
+    from fontTools.subset import Options, Subsetter
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib.instancer import instantiateVariableFont
 
-    sans_out = os.path.join(FONTS_DIR, "sans.ttf")
-    mono_out = os.path.join(FONTS_DIR, "mono.ttf")
-    cjk_out = os.path.join(FONTS_DIR, "cjk.ttf")
+    font = TTFont(src_path)
+    if "fvar" in font:
+        instantiateVariableFont(
+            font,
+            {"wght": 400, "FILL": 0, "GRAD": 0, "opsz": 24},
+            inplace=True,
+        )
 
-    print(f"[gen_font_assets] sans.ttf <- {sans_path}")
-    subset_font(sans_path, sans_out, build_sans_unicodes(), font_number=-1)
+    opts = Options()
+    opts.recalc_timestamp = False
+    opts.recalc_bounds = True
+    opts.recalc_average_width = True
+    opts.hinting = False
+    opts.desubroutinize = False
+    opts.layout_features = []
+    opts.name_IDs = [0, 1, 2, 3, 4, 5, 6, 13, 14]
+    opts.notdef_glyph = True
+    opts.notdef_outline = True
+    opts.drop_tables += ["DSIG", "GSUB", "GPOS", "GDEF", "STAT", "fvar", "gvar", "avar"]
 
-    print(f"[gen_font_assets] mono.ttf <- {mono_path}")
-    subset_font(mono_path, mono_out, build_sans_unicodes(), font_number=-1)
+    subsetter = Subsetter(options=opts)
+    subsetter.populate(unicodes=unicodes)
+    subsetter.subset(font)
 
-    print(f"[gen_font_assets] cjk.ttf  <- {cjk_path} (index={cjk_idx})")
-    subset_font(cjk_path, cjk_out, build_cjk_unicodes(), font_number=cjk_idx)
+    if "head" in font:
+        font["head"].created = 3800000000
+        font["head"].modified = 3800000000
 
-    # Write manifest.sha256 (sorted deterministic order)
+    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    font.save(dst_path)
+    font.close()
+
+
+def write_manifest():
     lines = []
     for name in sorted(REQUIRED_FILES):
         p = os.path.join(FONTS_DIR, name)
@@ -211,11 +260,41 @@ def generate_assets(sans_src=None, mono_src=None, cjk_src=None):
         lines.append(f"{digest}  {name}\n")
     with open(MANIFEST_PATH, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(lines)
-
     for name in REQUIRED_FILES:
         p = os.path.join(FONTS_DIR, name)
         print(f"  {name:10s}: {os.path.getsize(p):9d} bytes  sha256={sha256_file(p)[:16]}...")
     print(f"[gen_font_assets] wrote {MANIFEST_PATH}")
+
+def generate_assets(sans_src=None, mono_src=None, cjk_src=None, icons_src=None, icons_only=False):
+    os.makedirs(FONTS_DIR, exist_ok=True)
+
+    if not icons_only:
+        sans_path = sans_src or find_existing(SANS_CANDIDATES)
+        mono_path = mono_src or find_existing(MONO_CANDIDATES)
+        if cjk_src:
+            cjk_path, cjk_idx = cjk_src, (2 if cjk_src.endswith(".ttc") else -1)
+        else:
+            cjk_path, cjk_idx = find_existing(CJK_CANDIDATES)
+
+        sans_out = os.path.join(FONTS_DIR, "sans.ttf")
+        mono_out = os.path.join(FONTS_DIR, "mono.ttf")
+        cjk_out = os.path.join(FONTS_DIR, "cjk.ttf")
+
+        print(f"[gen_font_assets] sans.ttf <- {sans_path}")
+        subset_font(sans_path, sans_out, build_sans_unicodes(), font_number=-1)
+
+        print(f"[gen_font_assets] mono.ttf <- {mono_path}")
+        subset_font(mono_path, mono_out, build_sans_unicodes(), font_number=-1)
+
+        print(f"[gen_font_assets] cjk.ttf  <- {cjk_path} (index={cjk_idx})")
+        subset_font(cjk_path, cjk_out, build_cjk_unicodes(), font_number=cjk_idx)
+
+    icons_path = icons_src or find_existing(ICONS_CANDIDATES)
+    icons_out = os.path.join(FONTS_DIR, "icons.ttf")
+    print(f"[gen_font_assets] icons.ttf <- {icons_path}")
+    instantiate_and_subset_icons(icons_path, icons_out, ICON_UNICODES)
+
+    write_manifest()
 
 
 def check_assets():
@@ -288,14 +367,16 @@ def main():
     parser = argparse.ArgumentParser(description="OS01 disk font asset pipeline")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--generate", action="store_true", help="Generate TTF assets and manifest")
+    group.add_argument("--icons-only", action="store_true", help="Regenerate only icons.ttf and manifest")
     group.add_argument("--check", action="store_true", help="Verify assets against manifest.sha256")
     parser.add_argument("--sans", help="Override upstream Sans TTF path")
     parser.add_argument("--mono", help="Override upstream Mono TTF path")
     parser.add_argument("--cjk", help="Override upstream CJK TTF/OTF/TTC path")
+    parser.add_argument("--icons", help="Override upstream Material Symbols Outlined TTF path")
     args = parser.parse_args()
 
-    if args.generate:
-        generate_assets(args.sans, args.mono, args.cjk)
+    if args.generate or args.icons_only:
+        generate_assets(args.sans, args.mono, args.cjk, args.icons, icons_only=args.icons_only)
         return check_assets()
     return check_assets()
 
