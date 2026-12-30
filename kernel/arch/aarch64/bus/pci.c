@@ -171,10 +171,23 @@ static inline void aarch64_pcie_dsb_sy_isb(void)
 }
 #endif
 
-static const struct aarch64_pcie_root_desc *find_ready_root(uint16_t domain)
+static const struct aarch64_pcie_root_desc *find_ready_root_domain(uint16_t domain)
 {
     for (uint32_t i = 0U; i < s_ready_root_count; i++) {
         if (s_ready_roots[i].valid && s_ready_roots[i].domain == domain) {
+            return &s_ready_roots[i];
+        }
+    }
+    return NULL;
+}
+
+static const struct aarch64_pcie_root_desc *find_ready_root(uint16_t domain, uint8_t bus)
+{
+    for (uint32_t i = 0U; i < s_ready_root_count; i++) {
+        if (s_ready_roots[i].valid &&
+            s_ready_roots[i].domain == domain &&
+            bus >= s_ready_roots[i].bus_start &&
+            bus <= s_ready_roots[i].bus_end) {
             return &s_ready_roots[i];
         }
     }
@@ -187,15 +200,17 @@ static int aarch64_pci_read32(uint16_t domain, uint8_t bus, uint8_t slot, uint8_
     if (scope) {
         *scope = PCI_ERROR_FUNCTION;
     }
-    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
+    const struct aarch64_pcie_root_desc *r = find_ready_root(domain, bus);
     if (!r) {
-        if (scope) {
-            *scope = PCI_ERROR_ROOT;
+        if (!find_ready_root_domain(domain)) {
+            if (scope) {
+                *scope = PCI_ERROR_ROOT;
+            }
+            return -ENODEV;
         }
-        return -ENODEV;
+        return -EINVAL;
     }
-    if (!out || bus < r->bus_start || bus > r->bus_end ||
-        slot >= 32U || fn >= 8U || (offset & 3U) != 0U || offset > 4092U) {
+    if (!out || slot >= 32U || fn >= 8U || (offset & 3U) != 0U || offset > 4092U) {
         return -EINVAL;
     }
     if (s_pci_allowlist_active && !pci_bdf_in_allowlist(domain, bus, slot, fn)) {
@@ -234,15 +249,17 @@ static int aarch64_pci_write32(uint16_t domain, uint8_t bus, uint8_t slot, uint8
     if (scope) {
         *scope = PCI_ERROR_FUNCTION;
     }
-    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
+    const struct aarch64_pcie_root_desc *r = find_ready_root(domain, bus);
     if (!r) {
-        if (scope) {
-            *scope = PCI_ERROR_ROOT;
+        if (!find_ready_root_domain(domain)) {
+            if (scope) {
+                *scope = PCI_ERROR_ROOT;
+            }
+            return -ENODEV;
         }
-        return -ENODEV;
+        return -EINVAL;
     }
-    if (bus < r->bus_start || bus > r->bus_end ||
-        slot >= 32U || fn >= 8U || (offset & 3U) != 0U || offset > 4092U) {
+    if (slot >= 32U || fn >= 8U || (offset & 3U) != 0U || offset > 4092U) {
         return -EINVAL;
     }
     if (s_pci_allowlist_active && !pci_bdf_in_allowlist(domain, bus, slot, fn)) {
@@ -278,7 +295,10 @@ static int aarch64_pci_route_gsi(const struct pci_device *pdev, uint32_t *out)
     if (!pdev || !out) {
         return -EINVAL;
     }
-    const struct aarch64_pcie_root_desc *r = find_ready_root(pdev->domain);
+    const struct aarch64_pcie_root_desc *r = find_ready_root(pdev->domain, pdev->bus);
+    if (!r) {
+        r = find_ready_root_domain(pdev->domain);
+    }
     if (!r) {
         return -ENODEV;
     }
@@ -356,23 +376,28 @@ static int aarch64_pci_translate_resource(uint16_t domain, uint8_t space,
     if (!out_cpu_addr) {
         return -EINVAL;
     }
-    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
-    if (!r) {
+    if (!find_ready_root_domain(domain)) {
         return -ENODEV;
     }
     if (size > 0ULL && pci_addr > UINT64_MAX - size) {
         return -EOVERFLOW;
     }
 
-    for (uint8_t i = 0U; i < r->range_count; i++) {
-        const struct aarch64_pcie_range *rng = &r->ranges[i];
-        uint64_t off = 0ULL;
-        if (rng->space != space ||
-            !pcie_range_contains(rng->pci_base, rng->size, pci_addr, size, &off)) {
+    for (uint32_t idx = 0U; idx < s_ready_root_count; idx++) {
+        const struct aarch64_pcie_root_desc *r = &s_ready_roots[idx];
+        if (!r->valid || r->domain != domain) {
             continue;
         }
-        *out_cpu_addr = rng->cpu_base + off;
-        return 0;
+        for (uint8_t i = 0U; i < r->range_count; i++) {
+            const struct aarch64_pcie_range *rng = &r->ranges[i];
+            uint64_t off = 0ULL;
+            if (rng->space != space ||
+                !pcie_range_contains(rng->pci_base, rng->size, pci_addr, size, &off)) {
+                continue;
+            }
+            *out_cpu_addr = rng->cpu_base + off;
+            return 0;
+        }
     }
     return -ENOENT;
 }
@@ -386,28 +411,35 @@ static int aarch64_pci_translate_dma(uint16_t domain, uint64_t cpu_phys,
     if (cpu_phys > UINT64_MAX - size) {
         return -EOVERFLOW;
     }
-    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
-    if (!r) {
+    if (!find_ready_root_domain(domain)) {
         return -ENODEV;
     }
-    if (!r->has_dma_ranges) {
-        *out_dma_addr = cpu_phys;
-        return 0;
-    }
-    for (uint8_t i = 0U; i < r->dma_range_count; i++) {
-        const struct aarch64_pcie_dma_range *rng = &r->dma_ranges[i];
-        uint64_t off = 0ULL;
-        if (!pcie_range_contains(rng->cpu_base, rng->size, cpu_phys, size, &off)) {
+    bool any_dma_ranges = false;
+    for (uint32_t idx = 0U; idx < s_ready_root_count; idx++) {
+        const struct aarch64_pcie_root_desc *r = &s_ready_roots[idx];
+        if (!r->valid || r->domain != domain || !r->has_dma_ranges) {
             continue;
         }
-        if (rng->pci_base > UINT64_MAX - off) {
-            return -EOVERFLOW;
+        any_dma_ranges = true;
+        for (uint8_t i = 0U; i < r->dma_range_count; i++) {
+            const struct aarch64_pcie_dma_range *rng = &r->dma_ranges[i];
+            uint64_t off = 0ULL;
+            if (!pcie_range_contains(rng->cpu_base, rng->size, cpu_phys, size, &off)) {
+                continue;
+            }
+            if (rng->pci_base > UINT64_MAX - off) {
+                return -EOVERFLOW;
+            }
+            uint64_t dma_addr = rng->pci_base + off;
+            if (size > UINT64_MAX - dma_addr) {
+                return -EOVERFLOW;
+            }
+            *out_dma_addr = dma_addr;
+            return 0;
         }
-        uint64_t dma_addr = rng->pci_base + off;
-        if (size > UINT64_MAX - dma_addr) {
-            return -EOVERFLOW;
-        }
-        *out_dma_addr = dma_addr;
+    }
+    if (!any_dma_ranges) {
+        *out_dma_addr = cpu_phys;
         return 0;
     }
     return -ERANGE;
@@ -422,28 +454,35 @@ static int aarch64_pci_translate_dma_to_cpu(uint16_t domain, uint64_t dma_addr,
     if (dma_addr > UINT64_MAX - size) {
         return -EOVERFLOW;
     }
-    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
-    if (!r) {
+    if (!find_ready_root_domain(domain)) {
         return -ENODEV;
     }
-    if (!r->has_dma_ranges) {
-        *out_cpu_phys = dma_addr;
-        return 0;
-    }
-    for (uint8_t i = 0U; i < r->dma_range_count; i++) {
-        const struct aarch64_pcie_dma_range *rng = &r->dma_ranges[i];
-        uint64_t off = 0ULL;
-        if (!pcie_range_contains(rng->pci_base, rng->size, dma_addr, size, &off)) {
+    bool any_dma_ranges = false;
+    for (uint32_t idx = 0U; idx < s_ready_root_count; idx++) {
+        const struct aarch64_pcie_root_desc *r = &s_ready_roots[idx];
+        if (!r->valid || r->domain != domain || !r->has_dma_ranges) {
             continue;
         }
-        if (rng->cpu_base > UINT64_MAX - off) {
-            return -EOVERFLOW;
+        any_dma_ranges = true;
+        for (uint8_t i = 0U; i < r->dma_range_count; i++) {
+            const struct aarch64_pcie_dma_range *rng = &r->dma_ranges[i];
+            uint64_t off = 0ULL;
+            if (!pcie_range_contains(rng->pci_base, rng->size, dma_addr, size, &off)) {
+                continue;
+            }
+            if (rng->cpu_base > UINT64_MAX - off) {
+                return -EOVERFLOW;
+            }
+            uint64_t cpu_pa = rng->cpu_base + off;
+            if (size > UINT64_MAX - cpu_pa) {
+                return -EOVERFLOW;
+            }
+            *out_cpu_phys = cpu_pa;
+            return 0;
         }
-        uint64_t cpu_pa = rng->cpu_base + off;
-        if (size > UINT64_MAX - cpu_pa) {
-            return -EOVERFLOW;
-        }
-        *out_cpu_phys = cpu_pa;
+    }
+    if (!any_dma_ranges) {
+        *out_cpu_phys = dma_addr;
         return 0;
     }
     return -ERANGE;
@@ -459,19 +498,25 @@ static int aarch64_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t len
         return -EINVAL;
     }
 
-    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
+    const struct aarch64_pcie_root_desc *r = find_ready_root_domain(domain);
     if (!r) {
         return -ENODEV;
     }
 
-    for (uint8_t i = 0U; i < r->range_count; i++) {
-        const struct aarch64_pcie_range *rng = &r->ranges[i];
-        if (!rng->mapped) {
+    for (uint32_t idx = 0U; idx < s_ready_root_count; idx++) {
+        const struct aarch64_pcie_root_desc *root = &s_ready_roots[idx];
+        if (!root->valid || root->domain != domain) {
             continue;
         }
-        if (pcie_range_contains(rng->cpu_base, rng->size, cpu_phys, length, NULL)) {
-            *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
-            return 0;
+        for (uint8_t i = 0U; i < root->range_count; i++) {
+            const struct aarch64_pcie_range *rng = &root->ranges[i];
+            if (!rng->mapped) {
+                continue;
+            }
+            if (pcie_range_contains(rng->cpu_base, rng->size, cpu_phys, length, NULL)) {
+                *out_virt = (void *)(uintptr_t)(ARCH_PAGE_OFFSET + cpu_phys);
+                return 0;
+            }
         }
     }
     for (uint32_t i = 0U; i < s_xhci_bar0_count; i++) {
@@ -533,15 +578,30 @@ static int aarch64_pci_map_mmio(uint16_t domain, uint64_t cpu_phys, uint64_t len
 
 static int aarch64_pci_bus_range(uint16_t domain, uint8_t *out_bus_start, uint8_t *out_bus_end)
 {
-    const struct aarch64_pcie_root_desc *r = find_ready_root(domain);
-    if (!r) {
+    bool found = false;
+    uint8_t min_start = 255U;
+    uint8_t max_end = 0U;
+    for (uint32_t i = 0U; i < s_ready_root_count; i++) {
+        const struct aarch64_pcie_root_desc *r = &s_ready_roots[i];
+        if (!r->valid || r->domain != domain) {
+            continue;
+        }
+        if (!found || r->bus_start < min_start) {
+            min_start = r->bus_start;
+        }
+        if (!found || r->bus_end > max_end) {
+            max_end = r->bus_end;
+        }
+        found = true;
+    }
+    if (!found) {
         return -ENODEV;
     }
     if (out_bus_start) {
-        *out_bus_start = r->bus_start;
+        *out_bus_start = min_start;
     }
     if (out_bus_end) {
-        *out_bus_end = r->bus_end;
+        *out_bus_end = max_end;
     }
     return 0;
 }
@@ -554,7 +614,7 @@ static bool aarch64_pci_can_size_bar(struct pci_bdf bdf)
     if (s_pci_allowlist_active) {
         return false;
     }
-    return find_ready_root(bdf.domain) != NULL;
+    return find_ready_root(bdf.domain, bdf.bus) != NULL;
 }
 
 static uint64_t aarch64_pci_prepared_bar_size(struct pci_bdf bdf, unsigned int index,
@@ -1590,7 +1650,7 @@ static bool aarch64_v2m_matches_dev(const struct pci_device *pdev)
     if (!s_v2m_ready || !pdev) {
         return false;
     }
-    const struct aarch64_pcie_root_desc *r = find_ready_root(pdev->domain);
+    const struct aarch64_pcie_root_desc *r = find_ready_root(pdev->domain, pdev->bus);
     if (!r) {
         return false;
     }
@@ -1654,7 +1714,7 @@ int aarch64_pcie_register_rp1_root(const struct aarch64_rp1_irq_platform *p,
     }
 
     uint16_t domain = 0U;
-    while (find_ready_root(domain) != NULL) {
+    while (find_ready_root_domain(domain) != NULL) {
         if (domain == UINT16_MAX) {
             return -ENOSPC;
         }
