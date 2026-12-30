@@ -35,7 +35,7 @@ int gic_platform_describe(struct gic_platform_desc *out)
 {
     if (!out) return -1;
     for (size_t i = 0; i < sizeof(*out); i++) ((uint8_t *)out)[i] = 0;
-    out->is_v3 = (dtb_gic_version() == 3u && dtb_gicr_region_count() > 0u);
+    out->is_v3 = (dtb_gic_version() >= 3u && dtb_gicr_region_count() > 0u);
     out->gicr_stride = dtb_gicr_stride();
     out->cntp_ppi = dtb_cntp_ppi();
     uint32_t n = dtb_gicr_region_count();
@@ -106,7 +106,7 @@ void gic_init(void)
     uintptr_t gicd = dtb_gicd_base();
     uintptr_t gicc = dtb_gicc_base();
     uintptr_t gicr = dtb_gicr_base();
-    bool is_v3 = (dtb_gic_version() == 3u && gicr != 0u);
+    bool is_v3 = (dtb_gic_version() >= 3u && gicr != 0u);
     /* QEMU virt Device window, also mapped in TTBR1 by M1.  The high
      * alias is the only alias that survives a private user root in
      * TTBR0_EL1: the low identity map belongs to TTBR0 and disappears

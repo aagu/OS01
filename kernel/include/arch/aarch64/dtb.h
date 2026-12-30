@@ -33,7 +33,7 @@ struct aarch64_platform_info {
     uint32_t cntp_ppi;
     uint32_t pl011_spi;    /* PL011 RX GIC SPI INTID (QEMU virt: 33) */
     uint32_t pl011_clock;  /* PL011 uartclk in Hz (0 if unspecified in DTB) */
-    uint8_t gic_version;   /* 0/2 = GICv2, 3 = GICv3 */
+    uint8_t gic_version;   /* 0/2 = GICv2, >=3 = GICv3/GICv4 */
     /* GICv3 discovery: complete GICD span and every redistributor region
      * from the `arm,gic-v3` reg property (spec §3.4.3 point 1/2). */
     uint64_t gicd_size;
