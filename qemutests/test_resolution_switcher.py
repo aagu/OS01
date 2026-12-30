@@ -66,6 +66,10 @@ DEFAULT_SMP = 2
 DEFAULT_TIMEOUT = 180
 PROMPT = "# "
 BOOT_TIMEOUT = 120
+# A mode switch clears the BGA framebuffer and the terminal repaints
+# asynchronously (present is throttled); poll a blank mode-switch
+# screendump for this long before declaring the surface blank.
+SCREEN_PRESENT_TIMEOUT = 1.0
 
 # ── Writer-lease hold window (spec §8.2 runner contract) ────────────────
 #
@@ -406,6 +410,16 @@ class Surface:
 
     def is_blank(self) -> bool:
         return not any(self.pixels)
+
+    def ink_fraction(self) -> float:
+        """Fraction of non-black pixels (0..1)."""
+        n = self.width * self.height
+        if n == 0:
+            return 0.0
+        px = self.pixels
+        ink = sum(1 for i in range(0, len(px), 3)
+                  if px[i] or px[i + 1] or px[i + 2])
+        return ink / n
 
     def differ_fraction(self, other: "Surface") -> float:
         if (self.width, self.height) != (other.width, other.height):
@@ -1172,24 +1186,35 @@ def evaluate_round_trip(session, initial: str = BOOT_MODE) -> list:
 
     def expect(w: int, h: int, label: str,
                sentinels: Sequence[tuple[int, int, tuple[int, int, int]]] = ()) -> None:
-        surf = session.screen(label)
-        r = check_surface_dims((w, h), surf)
-        if r:
-            fail.append(f"{label}:{r}")
-            return
-        r = check_picture_present(surf)
-        if r:
-            fail.append(f"{label}:{r}")
-        # Spec §8.2: also confirm a *known edge pixel* of the live
-        # screendump.  ``(0, 0)`` is the top-left corner after the
-        # terminal's clear-to-bg draw (terminal_render.c: bg=0x000000
-        # fullscreen rect), so a (0,0)→black assertion is the simplest
-        # concrete check the suite can pin without coupling to glyph
-        # metrics or palette evolution across mode switches.
-        for x, y, rgb in sentinels:
-            r = check_sentinel(surf, x, y, rgb, tol=4) if surf else "no_surface"
+        # A mode switch clears the BGA framebuffer and the terminal
+        # repaints asynchronously (present is throttled), so the first
+        # screendump after ``setres`` can be all black.  Poll until the
+        # picture appears before treating the surface as blank.
+        deadline = time.time() + SCREEN_PRESENT_TIMEOUT
+        while True:
+            surf = session.screen(label)
+            r = check_surface_dims((w, h), surf)
             if r:
                 fail.append(f"{label}:{r}")
+                return
+            r = check_picture_present(surf)
+            if r is not None:
+                if time.time() >= deadline:
+                    fail.append(f"{label}:{r}")
+                    return
+                time.sleep(0.05)
+                continue
+            # Spec §8.2: also confirm a *known edge pixel* of the live
+            # screendump.  ``(0, 0)`` is the top-left corner after the
+            # terminal's clear-to-bg draw (terminal_render.c: bg=0x000000
+            # fullscreen rect), so a (0,0)→black assertion is the simplest
+            # concrete check the suite can pin without coupling to glyph
+            # metrics or palette evolution across mode switches.
+            for x, y, rgb in sentinels:
+                r = check_sentinel(surf, x, y, rgb, tol=4) if surf else "no_surface"
+                if r:
+                    fail.append(f"{label}:{r}")
+            return
 
     expect(800, 600, "boot",
            sentinels=((0, 0, (0, 0, 0)),))
@@ -1246,10 +1271,24 @@ def evaluate_round_trip(session, initial: str = BOOT_MODE) -> list:
     if g1 is not None and g2 is not None and g2 != g1:
         fail.append(f"same_mode_generation {g1}->{g2}")
     if s1 is not None and s2 is not None:
-        if s2.is_blank():
+        if (s1.width, s1.height) != (s2.width, s2.height):
+            fail.append(
+                f"same_mode_resized {s2.width}x{s2.height} != "
+                f"{s1.width}x{s1.height}")
+        elif s2.is_blank():
             fail.append("same_mode_cleared")
-        elif s1.differ_fraction(s2) > 0.05:
-            fail.append(f"same_mode_changed {s1.differ_fraction(s2):.3f}")
+        else:
+            # The same-mode command echoes itself/results to the terminal
+            # and the generation probe prints a mode list, so the screen
+            # legitimately scrolls between the two frames; a whole-frame
+            # pixel delta cannot tell that from a clear.  Require the
+            # pre-existing picture's ink to survive instead.
+            ink_before = s1.ink_fraction()
+            ink_after = s2.ink_fraction()
+            if ink_before > 0.0 and ink_after < 0.5 * ink_before:
+                fail.append(
+                    f"same_mode_content_lost {ink_before:.3f}->"
+                    f"{ink_after:.3f}")
 
     # Session identity must survive every switch.  Two attributable
     # samples that disagree are a CONFIRMED change (hard failure); a
@@ -2546,6 +2585,116 @@ class CheckHelpersTest(unittest.TestCase):
         fs = FakeSession()
         fs.fail_boot = True
         self.assertTrue(evaluate_round_trip(fs))
+
+    def test_round_trip_retries_blank_mode_switch_frame(self):
+        """A mode-switch screendump taken before the terminal repaints
+        (all-black frame after the BGA clear) must be retried, not
+        reported as ``surface_blank`` (CI run 52729572466)."""
+        fs = FakeSession()
+        original_screen = fs.screen
+        first = {"taken": False}
+
+        def delayed_screen(label="shot"):
+            if label == "m640x480" and not first["taken"]:
+                first["taken"] = True
+                return _mk_surface(640, 480)
+            return original_screen(label)
+
+        fs.screen = delayed_screen
+        fail = evaluate_round_trip(fs)
+        self.assertEqual(fail, [])
+        self.assertTrue(first["taken"])
+
+    def test_round_trip_persistent_blank_mode_frame_fails(self):
+        fs = FakeSession()
+        original_screen = fs.screen
+
+        def blank_screen(label="shot"):
+            if label == "m640x480":
+                return _mk_surface(640, 480)
+            return original_screen(label)
+
+        fs.screen = blank_screen
+        saved = globals()["SCREEN_PRESENT_TIMEOUT"]
+        globals()["SCREEN_PRESENT_TIMEOUT"] = 0.05
+        try:
+            fail = evaluate_round_trip(fs)
+        finally:
+            globals()["SCREEN_PRESENT_TIMEOUT"] = saved
+        self.assertIn("m640x480:surface_blank", fail)
+
+    def test_round_trip_same_mode_scroll_is_not_changed(self):
+        """The same-mode ``setres`` command echoes its own output and may
+        scroll the terminal; that legitimate scroll must not trip the
+        ``same_mode_changed`` frame diff (CI run 52729572466)."""
+        fs = FakeSession()
+        original_screen = fs.screen
+        w, h = fs.mode_now
+
+        def frame(scrolled_lines):
+            px = bytearray(w * h * 3)
+            for row in range(h // 20):
+                src = row + scrolled_lines
+                x0 = (src * 53) % (w - 80)
+                for y in range(row * 20 + 3, row * 20 + 15):
+                    for x in range(x0, x0 + 80):
+                        i = (y * w + x) * 3
+                        px[i:i + 3] = b"\xff\xff\xff"
+            return Surface(w, h, bytes(px))
+
+        frames = {"same-pre": frame(0), "same-post": frame(2)}
+        # Guard: this shape really is what the old whole-frame diff rejected.
+        self.assertGreater(frames["same-pre"].differ_fraction(frames["same-post"]), 0.05)
+
+        def scrolled_screen(label="shot"):
+            if label in frames:
+                return frames[label]
+            return original_screen(label)
+
+        fs.screen = scrolled_screen
+        self.assertEqual(evaluate_round_trip(fs), [])
+
+    def test_round_trip_same_mode_cleared_fails(self):
+        fs = FakeSession()
+        original_screen = fs.screen
+        w, h = fs.mode_now
+
+        def pre_screen(label="shot"):
+            if label == "same-pre":
+                return _mk_surface_with_sentinel(
+                    w, h, fill=(2, 2, 2), sentinel=(0, 0, (0, 0, 0)))
+            if label == "same-post":
+                return _mk_surface(w, h)
+            return original_screen(label)
+
+        fs.screen = pre_screen
+        self.assertIn("same_mode_cleared", evaluate_round_trip(fs))
+
+    def test_round_trip_same_mode_content_lost_fails(self):
+        fs = FakeSession()
+        original_screen = fs.screen
+        w, h = fs.mode_now
+
+        def text_frame(lines):
+            px = bytearray(w * h * 3)
+            for row in range(lines):
+                for y in range(row * 20 + 3, row * 20 + 15):
+                    for x in range(40, 240):
+                        i = (y * w + x) * 3
+                        px[i:i + 3] = b"\xff\xff\xff"
+            return Surface(w, h, bytes(px))
+
+        frames = {"same-pre": text_frame(24), "same-post": text_frame(2)}
+
+        def shrank_screen(label="shot"):
+            if label in frames:
+                return frames[label]
+            return original_screen(label)
+
+        fs.screen = shrank_screen
+        fail = evaluate_round_trip(fs)
+        self.assertTrue(any("same_mode_content_lost" in f for f in fail),
+                        f"expected same_mode_content_lost, got {fail}")
 
     def test_round_trip_echo_without_picture(self):
         fs = FakeSession()

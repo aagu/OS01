@@ -125,7 +125,10 @@ _TERMINAL_READY_RE = re.compile(r"^\[boot-3-test\] terminal-ready$", re.MULTILIN
 _STDIO_READY_RE = re.compile(r"^\[boot-3-test\] stdio-ready$", re.MULTILINE)
 _INIT_CREATED_RE = re.compile(r"^init: spawned user-space init, pid=1$", re.MULTILINE)
 _PID1_RE = re.compile(r"^init: running as PID 1$", re.MULTILINE)
-_SHELL_RE = re.compile(r"(?m)^# ?$")
+# The prompt may share its serial line with another writer's output (the
+# shell and init write to the same UART without line atomicity), so
+# accept a prompt with trailing content instead of a bare "#" line.
+_SHELL_RE = re.compile(r"(?m)^#(?: .*)?$")
 _BOOT1_COMPLETE_RE = re.compile(
     r"^\[boot-1\] complete discovered=(\d+) ready=(\d+)$", re.MULTILINE
 )
