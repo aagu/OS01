@@ -5866,7 +5866,8 @@
         "test_full_hw_reduced_aml_pack",
         "test_non_hw_reduced_degrades_to_static",
         "test_short_facp_bounds_degrades_safely",
-        "test_table_overflow_sets_truncated_flag"
+        "test_table_overflow_sets_truncated_flag",
+        "test_dbg2_packed_without_spcr_fallback"
       ],
       "source": "hosttests/cases/test_aarch64_acpi_handoff.c",
       "subject": "aarch64-acpi-handoff",
@@ -6214,6 +6215,7 @@
         "ecam_case_bridge_intx_swizzle_and_cycle_guard",
         "ecam_case_dma_translation_identity_offset_and_bounds",
         "ecam_case_stage3_virtio_pci_behind_bridge_bar_premap",
+        "ecam_case_ecam_same_domain_disjoint_bus_ranges",
         "vmmio_case_zero_slots_no_ttbr1",
         "vmmio_case_merge_and_cross_block_and_smp_gate",
         "vmmio_case_idempotent_existing_device_block",
@@ -6504,7 +6506,11 @@
         "test_acpi_platform_pcie_topology_handoff",
         "test_dtb_bcm2835_mbox_parse",
         "test_acpi_madt_0x0b_0x0e_priority_and_merge",
-        "test_acpi_madt_its_and_iort_pack_and_overflow"
+        "test_acpi_madt_its_and_iort_pack_and_overflow",
+        "test_acpi_dbg2_fallback_and_spcr_precedence",
+        "test_acpi_gtdt_sbsa_watchdog_parse",
+        "test_acpi_iort_two_hop_rc_smmuv3_its",
+        "test_acpi_mcfg_same_segment_disjoint_buses"
       ],
       "source": "hosttests/cases/test_aarch64_topology_parse.c",
       "subject": "aarch64-topology-parse",
@@ -7165,6 +7171,7 @@
         "test_duplicate_console_and_platform_fail_on_aarch64",
         "test_bare_cr_embedded_nul_and_oversize",
         "test_unknown_keys_and_x86_resolution_rules",
+        "test_opi6plus_platform_and_console_rules",
         "test_boot_devpath_wire_unaligned",
         "test_boot_devpath_bare_hd",
         "test_boot_devpath_rejections",

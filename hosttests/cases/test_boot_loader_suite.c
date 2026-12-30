@@ -1027,6 +1027,37 @@ static void test_bare_cr_embedded_nul_and_oversize(void)
                                         &cfg, &err_line));
 }
 
+static void test_opi6plus_platform_and_console_rules(void)
+{
+    static const char valid_opi6p[] =
+        "platform opi6plus\n"
+        "console acpi\n";
+    static const char opi6p_rp1_bad[] =
+        "platform opi6plus\n"
+        "console rp1-header\n";
+    static const char rpi5_acpi_bad[] =
+        "platform rpi5\n"
+        "console acpi\n";
+    struct uefi_boot_config cfg;
+    unsigned err_line = 99u;
+
+    assert_eq(0, uefi_boot_config_parse(valid_opi6p, sizeof(valid_opi6p) - 1u,
+                                        true, &cfg, &err_line));
+    assert_eq(UEFI_BOOT_PLATFORM_OPI6PLUS, cfg.platform);
+    assert_eq(UEFI_BOOT_CONSOLE_ACPI, cfg.console);
+    assert_eq(0u, err_line);
+
+    err_line = 0u;
+    assert_true(uefi_boot_config_parse(opi6p_rp1_bad, sizeof(opi6p_rp1_bad) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_eq(2u, err_line);
+
+    err_line = 0u;
+    assert_true(uefi_boot_config_parse(rpi5_acpi_bad, sizeof(rpi5_acpi_bad) - 1u,
+                                       true, &cfg, &err_line) < 0);
+    assert_eq(2u, err_line);
+}
+
 static void test_unknown_keys_and_x86_resolution_rules(void)
 {
     static const char aarch64_buf[] =
@@ -1452,6 +1483,7 @@ HOST_CASE(boot_loader_suite, test_rp1_header_requires_explicit_rpi5, NULL, test_
 HOST_CASE(boot_loader_suite, test_duplicate_console_and_platform_fail_on_aarch64, NULL, test_duplicate_console_and_platform_fail_on_aarch64, NULL)
 HOST_CASE(boot_loader_suite, test_bare_cr_embedded_nul_and_oversize, NULL, test_bare_cr_embedded_nul_and_oversize, NULL)
 HOST_CASE(boot_loader_suite, test_unknown_keys_and_x86_resolution_rules, NULL, test_unknown_keys_and_x86_resolution_rules, NULL)
+HOST_CASE(boot_loader_suite, test_opi6plus_platform_and_console_rules, NULL, test_opi6plus_platform_and_console_rules, NULL)
 
 HOST_CASE(boot_loader_suite, test_boot_devpath_wire_unaligned, NULL, test_boot_devpath_wire_unaligned, NULL)
 HOST_CASE(boot_loader_suite, test_boot_devpath_bare_hd, NULL, test_boot_devpath_bare_hd, NULL)

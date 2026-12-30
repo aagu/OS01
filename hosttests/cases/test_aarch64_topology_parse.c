@@ -601,7 +601,7 @@ static void test_acpi_parse_mcfg_validation_and_limits(void)
     mcfg_write_entry(fx->mcfg[0], 4u, UINT64_C(0xFFFFFFFFFF000000), 0u, 0u, 31u); /* eff_base + active_size overflow (bus_start==0) */
     mcfg_write_entry(fx->mcfg[0], 5u, UINT64_C(0xFFFFFFFFFE000000), 0u, 1u, 32u); /* eff_base + active_size overflow (bus_start>0) */
     mcfg_write_entry(fx->mcfg[0], 6u, UINT64_C(0x60000000), 3u, 0u, 3u);       /* valid seg 3 */
-    mcfg_write_entry(fx->mcfg[0], 7u, UINT64_C(0x70000000), 3u, 4u, 7u);       /* dup seg 3 -> skip */
+    mcfg_write_entry(fx->mcfg[0], 7u, UINT64_C(0x70000000), 3u, 2u, 5u);       /* overlap seg 3 -> skip */
     mcfg_write_entry(fx->mcfg[0], 8u, UINT64_C(0x80000000), 4u, 0u, 1u);       /* valid seg 4 */
     xsdt_append_table(fx, fx->mcfg[0]);
     assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, NULL, 0u));
@@ -1287,6 +1287,311 @@ static void test_acpi_madt_its_and_iort_pack_and_overflow(void)
     free(fx);
 }
 
+static void build_opi6p_dbg2_table(uint8_t *tbl, uint64_t addr, uint16_t subtype)
+{
+    memset(tbl, 0, 92u);
+    memcpy(tbl, "DBG2", 4);
+    wr32(tbl + 4u, 92u);
+    wr32(tbl + 36u, 44u); /* OffsetDbgDeviceInfo */
+    wr32(tbl + 40u, 1u);  /* NumberDbgDeviceInfo */
+    uint8_t *dev = tbl + 44u;
+    dev[0] = 0u;
+    wr16(dev + 1u, 48u);
+    dev[3] = 1u;
+    wr16(dev + 4u, 10u);
+    wr16(dev + 6u, 38u);
+    wr16(dev + 12u, 0x8000u);
+    wr16(dev + 14u, subtype);
+    wr16(dev + 18u, 22u);
+    wr16(dev + 20u, 34u);
+    dev[22] = 0u;
+    dev[23] = 32u;
+    dev[25] = 3u;
+    wr64(dev + 26u, addr);
+    wr32(dev + 34u, 0x1000u);
+    memcpy(dev + 38u, "\\_SB.COM2", 10);
+    fix_acpi_csum(tbl, 92u);
+}
+
+static void test_acpi_dbg2_fallback_and_spcr_precedence(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[2] = { 0xA00u, 0xB00u };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    uint8_t dbg2[92];
+    build_opi6p_dbg2_table(dbg2, UINT64_C(0x040D0000), 0x0003u);
+
+    /* Case 1: SPCR absent, DBG2 present -> fallback to DBG2 PL011 @ 0x040D0000 */
+    wr32(fx->xsdt + 4u, 36u + 3u * 8u);
+    wr64(fx->xsdt + 36u, (uint64_t)(uintptr_t)dbg2);
+    wr64(fx->xsdt + 44u, (uint64_t)(uintptr_t)fx->madt);
+    wr64(fx->xsdt + 52u, (uint64_t)(uintptr_t)fx->gtdt);
+
+    struct aarch64_acpi_info info;
+    uint64_t out_mpidrs[2] = { 0 };
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 2u));
+    assert_eq(UINT64_C(0x040D0000), info.dbg2_base);
+    assert_eq(AARCH64_ACPI_SPCR_IFACE_PL011, info.dbg2_iface);
+    assert_eq(UINT64_C(0x040D0000), info.spcr_base);
+    assert_eq(AARCH64_ACPI_SPCR_IFACE_PL011, info.spcr_iface);
+
+    /* Case 2: Both DBG2 (first) and SPCR (second) present -> SPCR wins */
+    wr32(fx->xsdt + 4u, 36u + 4u * 8u);
+    wr64(fx->xsdt + 36u, (uint64_t)(uintptr_t)dbg2);
+    wr64(fx->xsdt + 44u, (uint64_t)(uintptr_t)fx->spcr);
+    wr64(fx->xsdt + 52u, (uint64_t)(uintptr_t)fx->madt);
+    wr64(fx->xsdt + 60u, (uint64_t)(uintptr_t)fx->gtdt);
+
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 2u));
+    assert_eq(UINT64_C(0x040D0000), info.dbg2_base);
+    assert_eq(UINT64_C(0x09000000), info.spcr_base);
+    assert_eq(AARCH64_ACPI_SPCR_IFACE_PL011, info.spcr_iface);
+
+    /* Case 3: Bad DBG2 checksum -> ignored cleanly */
+    dbg2[9] ^= 0x55u;
+    wr32(fx->xsdt + 4u, 36u + 3u * 8u);
+    wr64(fx->xsdt + 36u, (uint64_t)(uintptr_t)dbg2);
+    wr64(fx->xsdt + 44u, (uint64_t)(uintptr_t)fx->madt);
+    wr64(fx->xsdt + 52u, (uint64_t)(uintptr_t)fx->gtdt);
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 2u));
+    assert_eq(0ULL, info.dbg2_base);
+    assert_eq(0ULL, info.spcr_base);
+
+    free(fx);
+}
+
+static void test_acpi_gtdt_sbsa_watchdog_parse(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[2] = { 0, 1 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    /* Orange Pi 6 Plus GTDT (132 bytes): 1 Platform Timer at offset 0x68 (104),
+     * Type 1 (ARM SBSA Generic Watchdog, len 28):
+     *   RefreshFrame = 0x16008000, ControlFrame = 0x16003000, GSIV = 0x198 */
+    uint8_t gtdt[132];
+    memset(gtdt, 0, sizeof(gtdt));
+    memcpy(gtdt, "GTDT", 4);
+    wr32(gtdt + 4u, 132u);
+    wr32(gtdt + 56u, 30u); /* NS EL1 timer GSIV */
+    wr32(gtdt + 64u, 27u); /* Virtual timer GSIV */
+    wr32(gtdt + 88u, 1u);  /* Platform Timer Count */
+    wr32(gtdt + 92u, 104u);/* Platform Timer Offset */
+
+    uint8_t *wdt = gtdt + 104u;
+    wdt[0] = 1u;           /* Type 1 = ARM Generic Watchdog */
+    wr16(wdt + 1u, 28u);   /* Length */
+    wr64(wdt + 4u, UINT64_C(0x16008000));
+    wr64(wdt + 12u, UINT64_C(0x16003000));
+    wr32(wdt + 20u, 0x198u);
+    fix_acpi_csum(gtdt, sizeof(gtdt));
+
+    wr64(fx->xsdt + 52u, (uint64_t)(uintptr_t)gtdt);
+
+    struct aarch64_acpi_info info;
+    uint64_t out_mpidrs[2] = { 0 };
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 2u));
+    assert_eq(UINT64_C(0x16008000), info.wdt_refresh_base);
+    assert_eq(UINT64_C(0x16003000), info.wdt_control_base);
+
+    /* Propagates through dtb_init() */
+    struct boot_context ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.magic = BOOT_CONTEXT_MAGIC;
+    ctx.version = BOOT_CONTEXT_VERSION;
+    ctx.size = sizeof(ctx);
+    ctx.flags = BOOT_CONTEXT_HAS_ACPI;
+    ctx.firmware.acpi_rsdp = rsdp;
+    host_test_mpidr_el1 = 0;
+    dtb_init(&ctx);
+    assert_eq(UINT64_C(0x16003000), dtb_wdt_control_base());
+    assert_eq(UINT64_C(0x16008000), dtb_wdt_refresh_base());
+
+    free(fx);
+}
+
+static void test_acpi_iort_two_hop_rc_smmuv3_its(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[2] = { 0, 1 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    /* MADT Type 0x0F ITS ID 0 @ 0x0E050000 */
+    uint32_t madt_off = 44u + 24u + 16u + 2u * 80u;
+    fx->madt[madt_off] = 0x0Fu; fx->madt[madt_off + 1] = 20u;
+    wr32(fx->madt + madt_off + 4u, 0u);
+    wr64(fx->madt + madt_off + 8u, UINT64_C(0x0E050000));
+    madt_off += 20u;
+    wr32(fx->madt + 4u, madt_off);
+
+    /* Build IORT with:
+     *   Node 0 @ 48: Type 0 ITS Group (len 24, its_id=0)
+     *   Node 1 @ 72: Type 4 SMMUv3 (len 68 + 2*20 = 108):
+     *     id_map[0]: in=0x0, cnt=0xFFFF, out=0x0, ref=48 (ITS 0), flags=0
+     *     id_map[1]: in=0x0, cnt=0xFFFF, out=0x5000, ref=48 (ITS 0), flags=1 (single_map -> skipped for RC composition)
+     *   Node 2 @ 180: Type 4 SMMUv3 (len 68 + 2*20 = 108) with shifted split ranges:
+     *     id_map[0]: in=0x100, cnt=0x0F (0x100..0x10F), out=0x1100, ref=48, flags=0
+     *     id_map[1]: in=0x120, cnt=0x0F (0x120..0x12F), out=0x1200, ref=48, flags=0
+     *   Node 3 @ 288: Type 2 Root Complex (Seg 0, len 32 + 3*20 = 92):
+     *     id_map[0]: in=0x0, cnt=0xFFFF, out=0x0, ref=72 (Node 1 SMMUv3), flags=0  -> exact OPI6P identity 2-hop
+     *     id_map[1]: in=0x50, cnt=0x3F (0x50..0x8F), out=0x100 (0x100..0x13F), ref=180 (Node 2 SMMUv3), flags=0
+     *                -> intersects Node 2's two ranges:
+     *                   [0x50..0x5F] -> [0x1100..0x110F] (cnt=0x0F)
+     *                   [0x70..0x7F] -> [0x1200..0x120F] (cnt=0x0F)
+     *     id_map[2]: in=0x0, cnt=0xFFFF, out=0x105, ref=180 (Node 2 SMMUv3), flags=1 (RC single_map)
+     *                -> 0x105 hits Node 2 id_map[0] -> single_map out=0x1105
+     */
+    uint8_t iort[512];
+    memset(iort, 0, sizeof(iort));
+    memcpy(iort, "IORT", 4);
+    wr32(iort + 36u, 4u);  /* node_count */
+    wr32(iort + 40u, 48u); /* node_offset */
+
+    /* Node 0: Type 0 ITS Group @ 48 */
+    iort[48] = 0u; wr16(iort + 49, 24u);
+    wr32(iort + 48 + 16, 1u);
+    wr32(iort + 48 + 20, 0u);
+
+    /* Node 1: Type 4 SMMUv3 @ 72, len 108 */
+    iort[72] = 4u; wr16(iort + 73, 108u);
+    wr32(iort + 72 + 8, 2u);   /* num_id_maps */
+    wr32(iort + 72 + 12, 68u); /* id_map_off */
+    wr32(iort + 72 + 68 + 0, 0x0u);
+    wr32(iort + 72 + 68 + 4, 0xFFFFu);
+    wr32(iort + 72 + 68 + 8, 0x0u);
+    wr32(iort + 72 + 68 + 12, 48u);
+    wr32(iort + 72 + 68 + 16, 0u);
+    wr32(iort + 72 + 88 + 0, 0x0u);
+    wr32(iort + 72 + 88 + 4, 0xFFFFu);
+    wr32(iort + 72 + 88 + 8, 0x5000u);
+    wr32(iort + 72 + 88 + 12, 48u);
+    wr32(iort + 72 + 88 + 16, 1u); /* single_map on SMMU -> skipped */
+
+    /* Node 2: Type 4 SMMUv3 @ 180, len 108 */
+    iort[180] = 4u; wr16(iort + 181, 108u);
+    wr32(iort + 180 + 8, 2u);
+    wr32(iort + 180 + 12, 68u);
+    wr32(iort + 180 + 68 + 0, 0x100u);
+    wr32(iort + 180 + 68 + 4, 0x0Fu);
+    wr32(iort + 180 + 68 + 8, 0x1100u);
+    wr32(iort + 180 + 68 + 12, 48u);
+    wr32(iort + 180 + 68 + 16, 0u);
+    wr32(iort + 180 + 88 + 0, 0x120u);
+    wr32(iort + 180 + 88 + 4, 0x0Fu);
+    wr32(iort + 180 + 88 + 8, 0x1200u);
+    wr32(iort + 180 + 88 + 12, 48u);
+    wr32(iort + 180 + 88 + 16, 0u);
+
+    /* Node 3: Type 2 Root Complex @ 288, len 92 */
+    iort[288] = 2u; wr16(iort + 289, 92u);
+    wr32(iort + 288 + 8, 3u);
+    wr32(iort + 288 + 12, 32u);
+    wr32(iort + 288 + 28, 0u); /* segment 0 */
+    /* RC map 0 */
+    wr32(iort + 288 + 32 + 0, 0x0u);
+    wr32(iort + 288 + 32 + 4, 0xFFFFu);
+    wr32(iort + 288 + 32 + 8, 0x0u);
+    wr32(iort + 288 + 32 + 12, 72u);
+    wr32(iort + 288 + 32 + 16, 0u);
+    /* RC map 1 */
+    wr32(iort + 288 + 52 + 0, 0x50u);
+    wr32(iort + 288 + 52 + 4, 0x3Fu);
+    wr32(iort + 288 + 52 + 8, 0x100u);
+    wr32(iort + 288 + 52 + 12, 180u);
+    wr32(iort + 288 + 52 + 16, 0u);
+    /* RC map 2 (single_map) */
+    wr32(iort + 288 + 72 + 0, 0x0u);
+    wr32(iort + 288 + 72 + 4, 0xFFFFu);
+    wr32(iort + 288 + 72 + 8, 0x105u);
+    wr32(iort + 288 + 72 + 12, 180u);
+    wr32(iort + 288 + 72 + 16, 1u);
+
+    uint32_t iort_len = 288u + 92u;
+    wr32(iort + 4u, iort_len);
+    fix_acpi_csum(iort, iort_len);
+
+    xsdt_append_table(fx, iort);
+
+    struct aarch64_acpi_info info;
+    uint64_t out_mpidrs[2] = { 0 };
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 2u));
+    assert_eq(4u, info.iort_map_count);
+
+    /* Composed 0: OPI6P identity 0..0xFFFF -> 0..0xFFFF @ ITS 0 */
+    assert_eq(0u, info.iort_maps[0].segment);
+    assert_eq(0x0u, info.iort_maps[0].input_base);
+    assert_eq(0xFFFFu, info.iort_maps[0].id_count);
+    assert_eq(0x0u, info.iort_maps[0].output_base);
+    assert_eq(0u, info.iort_maps[0].its_id);
+    assert_false(info.iort_maps[0].single_map);
+
+    /* Composed 1: [0x50..0x5F] -> [0x1100..0x110F] */
+    assert_eq(0x50u, info.iort_maps[1].input_base);
+    assert_eq(0x0Fu, info.iort_maps[1].id_count);
+    assert_eq(0x1100u, info.iort_maps[1].output_base);
+    assert_false(info.iort_maps[1].single_map);
+
+    /* Composed 2: [0x70..0x7F] -> [0x1200..0x120F] */
+    assert_eq(0x70u, info.iort_maps[2].input_base);
+    assert_eq(0x0Fu, info.iort_maps[2].id_count);
+    assert_eq(0x1200u, info.iort_maps[2].output_base);
+    assert_false(info.iort_maps[2].single_map);
+
+    /* Composed 3: RC single_map 0x105 -> 0x1105 */
+    assert_eq(0x1105u, info.iort_maps[3].output_base);
+    assert_true(info.iort_maps[3].single_map);
+
+    free(fx);
+}
+
+static void test_acpi_mcfg_same_segment_disjoint_buses(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[2] = { 0, 1 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    /* Exact Orange Pi 6 Plus MCFG: Segment 0 with two non-contiguous bus ranges
+     * sharing Base=0x20000000: Bus 0x60..0x7F and Bus 0x30..0x4F */
+    mcfg_init_table(fx->mcfg[0], 44u + 2u * 16u);
+    mcfg_write_entry(fx->mcfg[0], 0u, UINT64_C(0x20000000), 0u, 0x60u, 0x7Fu);
+    mcfg_write_entry(fx->mcfg[0], 1u, UINT64_C(0x20000000), 0u, 0x30u, 0x4Fu);
+    xsdt_append_table(fx, fx->mcfg[0]);
+
+    struct aarch64_acpi_info info;
+    uint64_t out_mpidrs[2] = { 0 };
+    assert_eq(0, aarch64_acpi_parse(rsdp, 0u, &info, out_mpidrs, 2u));
+    assert_eq(2u, info.mcfg_count);
+    assert_eq(0u, info.mcfg[0].segment);
+    assert_eq(0x60u, info.mcfg[0].bus_start);
+    assert_eq(0x7Fu, info.mcfg[0].bus_end);
+    assert_eq(0u, info.mcfg[1].segment);
+    assert_eq(0x30u, info.mcfg[1].bus_start);
+    assert_eq(0x4Fu, info.mcfg[1].bus_end);
+
+    /* Verify dtb_init() computes distinct effective ECAM bases */
+    run_dtb_init_with_packed_acpi(rsdp);
+    const struct aarch64_pcie_topology *topo = aarch64_pcie_topology_get();
+    assert_eq(2u, topo->root_count);
+    assert_eq(0u, topo->roots[0].domain);
+    assert_eq(0x60u, topo->roots[0].bus_start);
+    assert_eq(0x7Fu, topo->roots[0].bus_end);
+    assert_eq(UINT64_C(0x26000000), topo->roots[0].reg_cpu_base);
+    assert_eq(UINT64_C(0x2000000), topo->roots[0].reg_size);
+
+    assert_eq(0u, topo->roots[1].domain);
+    assert_eq(0x30u, topo->roots[1].bus_start);
+    assert_eq(0x4Fu, topo->roots[1].bus_end);
+    assert_eq(UINT64_C(0x23000000), topo->roots[1].reg_cpu_base);
+    assert_eq(UINT64_C(0x2000000), topo->roots[1].reg_size);
+
+    free(fx);
+}
+
 HOST_CASE(aarch64_topology_parse, test_acpi_65_cpus_multipage_and_dup_reject, NULL, test_acpi_65_cpus_multipage_and_dup_reject, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_parse_ignores_garbage_caller_state, NULL, test_acpi_parse_ignores_garbage_caller_state, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_platform_entry_and_gate, NULL, test_acpi_platform_entry_and_gate, NULL);
@@ -1298,5 +1603,9 @@ HOST_CASE(aarch64_topology_parse, test_acpi_platform_pcie_topology_handoff, NULL
 HOST_CASE(aarch64_topology_parse, test_dtb_bcm2835_mbox_parse, NULL, test_dtb_bcm2835_mbox_parse, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_madt_0x0b_0x0e_priority_and_merge, NULL, test_acpi_madt_0x0b_0x0e_priority_and_merge, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_madt_its_and_iort_pack_and_overflow, NULL, test_acpi_madt_its_and_iort_pack_and_overflow, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_dbg2_fallback_and_spcr_precedence, NULL, test_acpi_dbg2_fallback_and_spcr_precedence, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_gtdt_sbsa_watchdog_parse, NULL, test_acpi_gtdt_sbsa_watchdog_parse, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_iort_two_hop_rc_smmuv3_its, NULL, test_acpi_iort_two_hop_rc_smmuv3_its, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_mcfg_same_segment_disjoint_buses, NULL, test_acpi_mcfg_same_segment_disjoint_buses, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

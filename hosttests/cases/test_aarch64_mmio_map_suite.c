@@ -1355,6 +1355,70 @@ static void case_stage3_virtio_pci_behind_bridge_bar_premap(void)
 }
 
 
+static void case_ecam_same_domain_disjoint_bus_ranges(void)
+{
+    struct boot_context ctx;
+    struct test_efi_desc descs[1] = {
+        { .type = AARCH64_UEFI_MEM_CONVENTIONAL, .phys_start = 0xA8000000u, .num_pages = 0x1000u }
+    };
+    setup_fixture(&ctx, descs, 1u);
+
+    /* Map two fake 2 MiB ECAM windows for Segment 0:
+     *   Root 0: Bus 0x60..0x61 at 0x26000000 (device 0x60:00.0 -> VID/DID 0x11112222)
+     *   Root 1: Bus 0x30..0x31 at 0x23000000 (device 0x30:00.0 -> VID/DID 0x33334444) */
+    uint8_t *ecam_hi = mmap((void *)(uintptr_t)(ARCH_PAGE_OFFSET + 0x26000000ULL),
+                            0x200000ULL, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert_true(ecam_hi != MAP_FAILED);
+    uint8_t *ecam_lo = mmap((void *)(uintptr_t)(ARCH_PAGE_OFFSET + 0x23000000ULL),
+                            0x200000ULL, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    assert_true(ecam_lo != MAP_FAILED);
+    *(volatile uint32_t *)(ecam_hi + 0x0u) = 0x11112222u;
+    *(volatile uint32_t *)(ecam_lo + 0x0u) = 0x33334444u;
+
+    mock_topo.root_count = 2;
+    mock_topo.roots[0].valid = true;
+    mock_topo.roots[0].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[0].domain = 0;
+    mock_topo.roots[0].bus_start = 0x60;
+    mock_topo.roots[0].bus_end = 0x61;
+    mock_topo.roots[0].reg_cpu_base = 0x26000000ULL;
+    mock_topo.roots[0].reg_size = 0x200000ULL;
+
+    mock_topo.roots[1].valid = true;
+    mock_topo.roots[1].kind = AARCH64_PCIE_CTRL_ECAM_GENERIC;
+    mock_topo.roots[1].domain = 0;
+    mock_topo.roots[1].bus_start = 0x30;
+    mock_topo.roots[1].bus_end = 0x31;
+    mock_topo.roots[1].reg_cpu_base = 0x23000000ULL;
+    mock_topo.roots[1].reg_size = 0x200000ULL;
+
+    assert_eq(0, aarch64_pcie_prepare(&ctx));
+    const struct pci_backend *be = arch_pci_backend();
+    assert_not_null(be);
+    assert_not_null(be->bus_range);
+
+    /* bus_range(0) must span [0x30, 0x61] across both roots */
+    uint8_t bstart = 0, bend = 0;
+    assert_eq(0, be->bus_range(0u, &bstart, &bend));
+    assert_eq(0x30u, bstart);
+    assert_eq(0x61u, bend);
+
+    /* read32 routes bus 0x60 to Root 0 and bus 0x30 to Root 1 */
+    uint32_t val = 0;
+    enum pci_error_scope scope = PCI_ERROR_FUNCTION;
+    assert_eq(0, be->read32(0u, 0x60u, 0u, 0u, 0u, &val, &scope));
+    assert_eq(0x11112222u, val);
+
+    val = 0;
+    assert_eq(0, be->read32(0u, 0x30u, 0u, 0u, 0u, &val, &scope));
+    assert_eq(0x33334444u, val);
+
+    /* Gap bus 0x50 between the two roots returns -EINVAL */
+    assert_eq(-EINVAL, be->read32(0u, 0x50u, 0u, 0u, 0u, &val, &scope));
+}
+
 /* ══ Section 2: aarch64 virtio-mmio map (4 cases) ═══════════════ */
 static void vmmio_setup_fixture(struct boot_context *ctx,
                           const struct test_efi_desc *descs,
@@ -1501,6 +1565,7 @@ static void iso_case_bcm2712_rp1_pci_root_backend(void) { run_isolated(case_bcm2
 static void iso_case_bridge_intx_swizzle_and_cycle_guard(void) { run_isolated(case_bridge_intx_swizzle_and_cycle_guard); }
 static void iso_case_dma_translation_identity_offset_and_bounds(void) { run_isolated(case_dma_translation_identity_offset_and_bounds); }
 static void iso_case_stage3_virtio_pci_behind_bridge_bar_premap(void) { run_isolated(case_stage3_virtio_pci_behind_bridge_bar_premap); }
+static void iso_case_ecam_same_domain_disjoint_bus_ranges(void) { run_isolated(case_ecam_same_domain_disjoint_bus_ranges); }
 static void iso_case_zero_slots_no_ttbr1(void) { run_isolated(case_zero_slots_no_ttbr1); }
 static void iso_case_merge_and_cross_block_and_smp_gate(void) { run_isolated(case_merge_and_cross_block_and_smp_gate); }
 static void iso_case_idempotent_existing_device_block(void) { run_isolated(case_idempotent_existing_device_block); }
@@ -1523,6 +1588,7 @@ HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_bcm2712_rp1_pci_root_backend, NULL, iso_c
 HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_bridge_intx_swizzle_and_cycle_guard, NULL, iso_case_bridge_intx_swizzle_and_cycle_guard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_dma_translation_identity_offset_and_bounds, NULL, iso_case_dma_translation_identity_offset_and_bounds, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_stage3_virtio_pci_behind_bridge_bar_premap, NULL, iso_case_stage3_virtio_pci_behind_bridge_bar_premap, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, ecam_case_ecam_same_domain_disjoint_bus_ranges, NULL, iso_case_ecam_same_domain_disjoint_bus_ranges, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, vmmio_case_zero_slots_no_ttbr1, NULL, iso_case_zero_slots_no_ttbr1, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, vmmio_case_merge_and_cross_block_and_smp_gate, NULL, iso_case_merge_and_cross_block_and_smp_gate, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, vmmio_case_idempotent_existing_device_block, NULL, iso_case_idempotent_existing_device_block, NULL);
