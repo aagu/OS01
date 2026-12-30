@@ -206,6 +206,24 @@ def _alive(pid: int) -> bool:
     return state != "Z"
 
 
+def _wait_dead(pid: int, timeout: float = 5.0) -> bool:
+    """Wait until ``_alive(pid)`` is false; return the final liveness.
+
+    ``killpg()`` returns once the signal is queued, not after every
+    process in the group has been scheduled and exited.  A grandchild
+    killed through its parent's process group can therefore still be
+    observed running for a moment after ``ProcessSession.close()``
+    returns; polling briefly distinguishes that asynchronous exit from
+    a genuinely leaked process (CI run 52783899129 hit this race).
+    """
+    deadline = time.monotonic() + timeout
+    while _alive(pid):
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(0.01)
+    return False
+
+
 def _pypid(sess) -> int:
     """Return the child's pid, raising if the session never started."""
     proc = getattr(sess, "_proc", None)
@@ -668,13 +686,15 @@ class ProcessSessionProcessGroupTests(unittest.TestCase):
             finally:
                 sess.close()
             # After close, BOTH the child and the grandchild must be
-            # reaped — not just the direct child.
+            # terminated — not just the direct child.  Process-group
+            # signal delivery is asynchronous, so allow the grandchild
+            # a bounded moment to recognize SIGTERM.
             self.assertFalse(
-                _alive(child_pid),
+                _wait_dead(child_pid),
                 "direct child leaked after close()",
             )
             self.assertFalse(
-                _alive(gc_pid),
+                _wait_dead(gc_pid),
                 "grandchild leaked — close() killed only the direct child, not the pgid",
             )
 
