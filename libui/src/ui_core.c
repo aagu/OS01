@@ -188,9 +188,26 @@ void ui_begin_frame(ui_ctx_t *ctx)
     ctx->cmd_cap = 0u;
     ctx->dirty_count = 0u;
 
-    /* Promote pending edge-triggered click so it is visible for this frame only */
+    /* Promote pending edge-triggered events so they are visible for this frame only */
     ctx->clicked_id = ctx->pending_clicked_id;
     ctx->pending_clicked_id = 0u;
+    ctx->frame_pointer_pressed = ctx->pending_pointer_pressed;
+    ctx->pending_pointer_pressed = false;
+    ctx->frame_key_count = ctx->pending_key_count;
+    if (ctx->frame_key_count > 0u) {
+        memcpy(ctx->frame_keys, ctx->pending_keys,
+               ctx->frame_key_count * sizeof(ui_key_event_t));
+    }
+    ctx->pending_key_count = 0u;
+    ctx->frame_clip_ready = ctx->pending_clip_ready;
+    ctx->frame_clip_len = ctx->pending_clip_len;
+    if (ctx->frame_clip_ready && ctx->frame_clip_len > 0u) {
+        memcpy(ctx->frame_clip_buf, ctx->pending_clip_buf, ctx->frame_clip_len + 1u);
+    } else {
+        ctx->frame_clip_buf[0] = '\0';
+    }
+    ctx->pending_clip_ready = false;
+    ctx->pending_clip_len = 0u;
 
     /* Create implicit viewport root box */
     ui_style_t root_style;
@@ -228,8 +245,12 @@ int ui_end_frame(ui_ctx_t *ctx)
     ui_state_pool_gc(ctx);
     ui_render_build_cmds_and_diff(ctx);
 
-    /* Clear single-frame clicked edge after the frame completes */
+    /* Clear single-frame edge-triggered events after the frame completes */
     ctx->clicked_id = 0u;
+    ctx->frame_pointer_pressed = false;
+    ctx->frame_key_count = 0u;
+    ctx->frame_clip_ready = false;
+    ctx->frame_clip_len = 0u;
 
     return ctx->arena.oom ? -1 : 0;
 }
@@ -245,6 +266,38 @@ void ui_begin_box(ui_ctx_t *ctx, const char *id, ui_style_t style)
     } else if (!n && ctx->box_depth < UI_MAX_BOX_DEPTH) {
         /* Keep depth balanced during OOM so ui_end_box matches */
         ctx->box_stack[ctx->box_depth++] = NULL;
+    }
+}
+
+void ui_begin_overlay_box(ui_ctx_t *ctx, const char *id, ui_style_t style,
+                          int32_t x_px, int32_t y_px)
+{
+    if (!ctx || !ctx->in_frame) return;
+    ui_node_t *n = NULL;
+    if (!ctx->arena.oom && ctx->root) {
+        n = (ui_node_t *)ui_arena_alloc_zero(&ctx->arena, sizeof(ui_node_t), 8u);
+        if (n) {
+            n->kind = UI_NODE_BOX;
+            n->id = ui_state_current_id(ctx, id);
+            n->style = style;
+            n->interact = ui_state_query_id(ctx, n->id);
+            n->is_overlay = true;
+            n->overlay_x_px = x_px;
+            n->overlay_y_px = y_px;
+            n->parent = ctx->root;
+            if (!ctx->root->first_child) {
+                ctx->root->first_child = n;
+                ctx->root->last_child = n;
+            } else {
+                ctx->root->last_child->next_sibling = n;
+                ctx->root->last_child = n;
+            }
+            ctx->root->child_count++;
+            ctx->node_count++;
+        }
+    }
+    if (ctx->box_depth < UI_MAX_BOX_DEPTH) {
+        ctx->box_stack[ctx->box_depth++] = n;
     }
 }
 
@@ -383,6 +436,87 @@ ui_interact_t ui_query_interact(const ui_ctx_t *ctx, const char *id)
 {
     ui_id_t hashed = ui_state_current_id(ctx, id);
     return ui_state_query_id(ctx, hashed);
+}
+
+void ui_set_focus(ui_ctx_t *ctx, ui_id_t id)
+{
+    if (!ctx) return;
+    ctx->focused_id = id;
+}
+
+ui_id_t ui_get_focus(const ui_ctx_t *ctx)
+{
+    return ctx ? ctx->focused_id : 0u;
+}
+
+void ui_clear_focus(ui_ctx_t *ctx)
+{
+    if (!ctx) return;
+    ctx->focused_id = 0u;
+}
+
+void ui_pointer_pos(const ui_ctx_t *ctx, int32_t *out_x, int32_t *out_y)
+{
+    if (out_x) *out_x = ctx ? ctx->pointer_x : 0;
+    if (out_y) *out_y = ctx ? ctx->pointer_y : 0;
+}
+
+bool ui_pointer_pressed(const ui_ctx_t *ctx)
+{
+    return ctx ? ctx->frame_pointer_pressed : false;
+}
+
+uint32_t ui_frame_key_count(const ui_ctx_t *ctx)
+{
+    return ctx ? ctx->frame_key_count : 0u;
+}
+
+const ui_key_event_t *ui_frame_key_at(const ui_ctx_t *ctx, uint32_t idx)
+{
+    if (!ctx || idx >= ctx->frame_key_count) return NULL;
+    return &ctx->frame_keys[idx];
+}
+
+void ui_consume_frame_key(ui_ctx_t *ctx, uint32_t idx)
+{
+    if (!ctx || idx >= ctx->frame_key_count) return;
+    ctx->frame_keys[idx].consumed = true;
+}
+
+void ui_set_clipboard_hooks(ui_ctx_t *ctx, const ui_clipboard_hooks_t *hooks)
+{
+    if (!ctx) return;
+    if (hooks) {
+        ctx->clip_hooks = *hooks;
+    } else {
+        memset(&ctx->clip_hooks, 0, sizeof(ctx->clip_hooks));
+    }
+}
+
+const char *ui_frame_clipboard_text(const ui_ctx_t *ctx, size_t *out_len)
+{
+    if (!ctx || !ctx->frame_clip_ready) {
+        if (out_len) *out_len = 0u;
+        return NULL;
+    }
+    if (out_len) *out_len = ctx->frame_clip_len;
+    return ctx->frame_clip_buf;
+}
+
+void ui_clipboard_copy(ui_ctx_t *ctx, const char *utf8, size_t len)
+{
+    if (!ctx || !utf8 || len == 0u) return;
+    if (ctx->clip_hooks.set_text) {
+        ctx->clip_hooks.set_text(utf8, len, ctx->clip_hooks.user_data);
+    }
+}
+
+void ui_clipboard_request_paste(ui_ctx_t *ctx)
+{
+    if (!ctx) return;
+    if (ctx->clip_hooks.request_paste) {
+        ctx->clip_hooks.request_paste(ctx->clip_hooks.user_data);
+    }
 }
 
 uint64_t ui_state_get_custom(const ui_ctx_t *ctx, ui_id_t id)

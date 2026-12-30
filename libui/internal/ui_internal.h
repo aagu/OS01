@@ -221,6 +221,10 @@ struct ui_node {
     ui_wrap_line_t *wrap_lines;
     uint32_t        wrap_line_count;
 
+    bool            is_overlay;
+    int32_t         overlay_x_px;
+    int32_t         overlay_y_px;
+
     uint32_t        paint_order;
     uint32_t        focus_order;
 };
@@ -356,6 +360,21 @@ struct ui_ctx {
     ui_id_t             focused_id;
     ui_id_t             clicked_id;
     ui_id_t             pending_clicked_id; /* Consumed during next frame, cleared in ui_end_frame */
+    bool                pending_pointer_pressed;
+    bool                frame_pointer_pressed;
+    ui_key_event_t      pending_keys[UI_MAX_FRAME_KEYS];
+    uint32_t            pending_key_count;
+    ui_key_event_t      frame_keys[UI_MAX_FRAME_KEYS];
+    uint32_t            frame_key_count;
+    char                pending_clip_buf[UI_CLIPBOARD_MAX_BYTES + 1u];
+    size_t              pending_clip_len;
+    bool                pending_clip_ready;
+    char                frame_clip_buf[UI_CLIPBOARD_MAX_BYTES + 1u];
+    size_t              frame_clip_len;
+    bool                frame_clip_ready;
+    ui_clipboard_hooks_t clip_hooks;
+    uint32_t            modal_min_paint_order;
+    uint32_t            modal_min_focus_order;
 
     /* Command List (frame-scoped in Arena) */
     ui_cmd_t           *cmds;

@@ -239,6 +239,39 @@ static void on_wm_theme_changed(wm_client_t *client,
     app->needs_frame = true;
 }
 
+static void on_wm_clipboard_data(wm_client_t *client,
+                                 const wm_evt_clipboard_data_t *ev,
+                                 const uint8_t *data,
+                                 void *user_data)
+{
+    (void)client;
+    ui_wm_app_t *app = (ui_wm_app_t *)user_data;
+    if (!app || !app->ctx || !ev || !data || ev->byte_len == 0u) return;
+    if (ev->mime_type != WM_CLIP_MIME_TEXT_UTF8) return;
+
+    ui_input_event_t uev;
+    memset(&uev, 0, sizeof(uev));
+    uev.kind = UI_INPUT_CLIPBOARD;
+    uev.clip_utf8 = (const char *)data;
+    uev.clip_len = ev->byte_len;
+    ui_push_input(app->ctx, &uev);
+    app->needs_frame = true;
+}
+
+static void bridge_clip_set_text(const char *utf8, size_t len, void *user_data)
+{
+    ui_wm_app_t *app = (ui_wm_app_t *)user_data;
+    if (!app || !app->client || !utf8 || len == 0u) return;
+    (void)wm_clipboard_set_text(app->client, utf8, len);
+}
+
+static void bridge_clip_request_paste(void *user_data)
+{
+    ui_wm_app_t *app = (ui_wm_app_t *)user_data;
+    if (!app || !app->client) return;
+    (void)wm_clipboard_request(app->client, NULL);
+}
+
 /* ── Lifecycle ───────────────────────────────────────────────────── */
 
 ui_wm_app_t *ui_wm_app_create(const ui_wm_app_config_t *cfg)
@@ -276,6 +309,7 @@ ui_wm_app_t *ui_wm_app_create(const ui_wm_app_config_t *cfg)
     cbs.on_disconnect = on_wm_disconnect;
     cbs.on_output_scale = on_wm_output_scale;
     cbs.on_theme_changed = on_wm_theme_changed;
+    cbs.on_clipboard_data = on_wm_clipboard_data;
 
     app->client = wm_connect(cfg->socket_path, &cbs, app);
     if (!app->client) {
@@ -316,6 +350,13 @@ ui_wm_app_t *ui_wm_app_create(const ui_wm_app_config_t *cfg)
         free(app);
         return NULL;
     }
+
+    ui_clipboard_hooks_t chooks;
+    memset(&chooks, 0, sizeof(chooks));
+    chooks.set_text = bridge_clip_set_text;
+    chooks.request_paste = bridge_clip_request_paste;
+    chooks.user_data = app;
+    ui_set_clipboard_hooks(app->ctx, &chooks);
 
     reset_prev_dirty_full(app);
     return app;
