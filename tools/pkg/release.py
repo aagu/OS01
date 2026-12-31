@@ -575,9 +575,10 @@ def _validate_local_repo(
         raise ReleaseError(f"local repository snapshot must start with 'local-', got {snapshot!r}")
     if not signing.SNAPSHOT_RE.fullmatch(snapshot):
         raise ReleaseError(f"local repository has invalid snapshot id {snapshot!r}")
-    if data.get("target") != profile:
+    build_profile = target_entry.get("build_profile", profile)
+    if data.get("target") != build_profile:
         raise ReleaseError(
-            f"local repository target {data.get('target')!r} does not match profile {profile!r}"
+            f"local repository target {data.get('target')!r} does not match profile {build_profile!r}"
         )
     for key in ("arch", "platform", "abi"):
         if data.get(key) != target_entry[key]:
@@ -604,7 +605,7 @@ def _validate_local_repo(
         meta,
         snapshot=snapshot,
         channel="local",
-        profile=profile,
+        profile=build_profile,
         arch=target_entry["arch"],
         platform=target_entry["platform"],
         abi=target_entry["abi"],

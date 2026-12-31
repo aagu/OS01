@@ -369,16 +369,17 @@ def resolve_v3_lock_to_v2(
         if profile not in targets_v3:
             raise VersionIndexError(f"profile {profile!r} not found in lock")
         target_entry = targets_v3[profile]
-        pkg_map = _load_native_packages_v2(recipes_dir=recipes_dir, profile=profile)
+        build_profile = target_entry.get("build_profile", profile)
+        pkg_map = _load_native_packages_v2(recipes_dir=recipes_dir, profile=build_profile)
         manifest_pkgs: dict[str, Any] = {}
-        resolved_sdk_sha: str | None = (sdk_sha256_by_profile or {}).get(profile)
+        resolved_sdk_sha: str | None = (sdk_sha256_by_profile or {}).get(build_profile)
         resolved_recipes_commit: str | None = None
 
         for pkg_name, spec in sorted(ext_pkgs.items()):
             version = spec["version"]
             rec, _ = resolve_version_record(
                 store_url=store_url,
-                profile=profile,
+                profile=build_profile,
                 package=pkg_name,
                 version=version,
                 cache_root=cache_root,
@@ -452,6 +453,8 @@ def resolve_v3_lock_to_v2(
             "variant": target_entry.get("variant", "normal"),
         }
         t2["snapshot"] = target_entry.get("snapshot") or "local-version-lock"
+        if "build_profile" in target_entry:
+            t2["build_profile"] = build_profile
 
         graph = plan_mod._build_graph(t2)
         eff = {n: (p["recipe_digest"], p["source_digest"]) for n, p in pkg_map.items()}

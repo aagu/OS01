@@ -514,5 +514,97 @@ class VersionLockTests(unittest.TestCase):
             self.assertTrue((sys_stage / "ca-certificates/etc/ssl/certs/ca-certificates.crt").is_file())
 
 
+    def test_build_profile_target_key_resolves_package_profile_geometry(self) -> None:
+        tar_dev = _make_tar_bytes([("usr/include/zlib.h", b"/* arm */\n", 0o644)])
+        tar_host = _make_tar_bytes([("usr/lib/libz.a", b"arm-host", 0o644)])
+        rec = {
+            "format": 1,
+            "package": "zlib",
+            "profile": "aarch64-clang",
+            "target": "aarch64-none-elf",
+            "arch": "aarch64",
+            "platform": "qemu-virt",
+            "abi": "aarch64-aapcs",
+            "sdk_sha256": "5" * 64,
+            "version": "1.4",
+            "revision": 1,
+            "license": "Zlib",
+            "recipe_commit": "2" * 40,
+            "recipe_digest": "3" * 64,
+            "source_digest": "4" * 64,
+            "input_key": "9" * 64,
+            "outputs": {
+                "zlib-dev": {
+                    "digest": hashlib.sha256(tar_dev).hexdigest(),
+                    "size": len(tar_dev),
+                    "domain": "target",
+                    "requires": ["libc-dev"],
+                },
+                "zlib-host": {
+                    "digest": hashlib.sha256(tar_host).hexdigest(),
+                    "size": len(tar_host),
+                    "domain": "host",
+                    "requires": [],
+                },
+            },
+        }
+        lock = _sample_v3_lock()
+        lock["targets"] = {
+            "aarch64-opi6plus": {
+                "abi": "aarch64-aapcs",
+                "arch": "aarch64",
+                "build_profile": "aarch64-clang",
+                "channel": "local",
+                "mode": "release",
+                "platform": "opi6plus",
+                "target": "aarch64-none-elf",
+                "variant": "normal",
+            }
+        }
+        with tempfile.TemporaryDirectory() as td, _MockVersionGcsServer() as srv:
+            tmp = Path(td)
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+            srv.put(
+                "pkg-cache/by-version/aarch64-clang/zlib/1.4.json",
+                json.dumps(rec).encode("utf-8"),
+            )
+            srv.put(f"pkg-cache/objects/sha256/{rec['outputs']['zlib-dev']['digest']}", tar_dev)
+            out_lock = tmp / "resolved.lock"
+            out_manifest = tmp / "candidate-manifest.json"
+            rc = version_index.main([
+                "resolve-release",
+                "--lock", str(lock_path),
+                "--profile", "aarch64-opi6plus",
+                "--sdk-json", str(self._write_sdk(tmp, "aarch64-clang", "5" * 64)),
+                "--base-url", srv.url,
+                "--cache", str(tmp / "cache"),
+                "--out-lock", str(out_lock),
+                "--out-manifest", str(out_manifest),
+            ])
+            self.assertEqual(rc, 0)
+            resolved = plan.load_lock(out_lock)
+            target = resolved["targets"]["aarch64-opi6plus"]
+            self.assertEqual(target["platform"], "opi6plus")
+            self.assertEqual(target["build_profile"], "aarch64-clang")
+            self.assertEqual(
+                target["packages"]["zlib"]["outputs"]["zlib-dev"]["digest"],
+                rec["outputs"]["zlib-dev"]["digest"],
+            )
+            manifest = json.loads(out_manifest.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["profile"], "aarch64-opi6plus")
+            self.assertEqual(manifest["platform"], "opi6plus")
+            self.assertEqual(manifest["sdk_sha256"], "5" * 64)
+
+    @staticmethod
+    def _write_sdk(tmp: Path, profile: str, sha: str) -> Path:
+        path = tmp / f"{profile}-sdk.json"
+        path.write_text(
+            json.dumps({"profile": profile, "archive_sha256": sha}),
+            encoding="utf-8",
+        )
+        return path
+
+
 if __name__ == "__main__":
     unittest.main()
