@@ -164,6 +164,99 @@ class AutoBumpRevisionTests(unittest.TestCase):
         self.assertEqual(res["bumped"], {})
         self.assertEqual(recipe["revision"], 5)
 
+    def test_build_profile_platform_falls_back_to_default_channel(self) -> None:
+        old_sha = "1" * 64
+        new_sha = "2" * 64
+        msha = "3" * 64
+        meta = {
+            "format": "2",
+            "snapshot": "local-test",
+            "channel": "local",
+            "target": "aarch64-none-elf",
+            "arch": "aarch64",
+            "platform": "opi6plus",
+            "abi": "aarch64-aapcs",
+        }
+        def rec(rev, sha, size):
+            return {
+                "name": "init",
+                "version": "0.1.0",
+                "revision": rev,
+                "domain": "runtime",
+                "arch": "aarch64",
+                "platform": "any",
+                "abi": "aarch64-aapcs",
+                "type": "user",
+                "size": size,
+                "sha256": sha,
+                "url": f"objects/sha256/{sha}",
+                "depends": [],
+                "conflicts": [],
+                "manifest_sha256": msha,
+            }
+        def ptr(ch, plat, snap):
+            return (
+                "ospkg-current-v2\n"
+                "format=2\n"
+                f"channel={ch}\n"
+                "arch=aarch64\n"
+                f"platform={plat}\n"
+                "abi=aarch64-aapcs\n"
+                "sequence=5\n"
+                f"snapshot={snap}\n"
+                f"release_sha256={'a' * 64}\n"
+                "alg=ecdsa-p256-sha256\n"
+                "key_id=test\n"
+                f"r={'b' * 64}\n"
+                f"s={'c' * 64}\n"
+            ).encode("utf-8")
+        with tempfile.TemporaryDirectory() as td, _MockChannelStore() as srv:
+            tmp = Path(td)
+            repo = tmp / "repo"
+            repo.mkdir()
+            (repo / "INDEX.v2").write_bytes(v2.write_index_v2([rec(1, new_sha, 100)], meta))
+            srv.objects["channels/testing/aarch64/qemu-virt/aarch64-aapcs/current"] = ptr("testing", "qemu-virt", "snap-t")
+            srv.objects["snapshots/snap-t/aarch64/qemu-virt/aarch64-aapcs/INDEX.v2"] = v2.write_index_v2(
+                [rec(3, old_sha, 90)],
+                {"format": "2", "snapshot": "snap-t", "channel": "testing",
+                 "target": "aarch64-none-elf", "arch": "aarch64",
+                 "platform": "qemu-virt", "abi": "aarch64-aapcs"},
+            )
+            recipes_dir = tmp / "recipes"
+            (recipes_dir / "init").mkdir(parents=True)
+            recipe_path = recipes_dir / "init" / "recipe.json"
+            recipe_path.write_text(
+                json.dumps({"name": "init", "version": "0.1.0", "revision": 1}), encoding="utf-8"
+            )
+            policy = tmp / "policy.json"
+            policy.write_text(json.dumps({"store": {"url": srv.url}}), encoding="utf-8")
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(
+                json.dumps({
+                    "format": 2,
+                    "targets": {
+                        "aarch64-opi6plus": {
+                            "arch": "aarch64",
+                            "platform": "opi6plus",
+                            "abi": "aarch64-aapcs",
+                            "build_profile": "aarch64-clang",
+                            "packages": {"init": {"source": "native", "revision": 1}},
+                        }
+                    },
+                }),
+                encoding="utf-8",
+            )
+            res = auto_bump_revision.check_and_bump(
+                repo_dir=repo,
+                lock_path=lock_path,
+                profile="aarch64-opi6plus",
+                policy_path=policy,
+                recipes_dir=recipes_dir,
+                base_url=srv.url,
+            )
+            self.assertEqual(res["bumped"], {"init": {"old_revision": 1, "new_revision": 4}})
+            self.assertEqual(json.loads(recipe_path.read_text(encoding="utf-8"))["revision"], 4)
+
     def test_o1_channel_index_bump_and_apply_lock(self) -> None:
         old_sha = "1" * 64
         new_sha = "2" * 64
