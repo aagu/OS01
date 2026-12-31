@@ -6532,7 +6532,8 @@
         "test_acpi_dbg2_fallback_and_spcr_precedence",
         "test_acpi_gtdt_sbsa_watchdog_parse",
         "test_acpi_iort_two_hop_rc_smmuv3_its",
-        "test_acpi_mcfg_same_segment_disjoint_buses"
+        "test_acpi_mcfg_same_segment_disjoint_buses",
+        "test_acpi_mcfg_sky1_crs_fallback"
       ],
       "source": "hosttests/cases/test_aarch64_topology_parse.c",
       "subject": "aarch64-topology-parse",
@@ -12037,6 +12038,7 @@
         "test_init_rings_and_mac",
         "test_tx_rx_and_irq_w1c",
         "test_reset_timeout_and_dead_mmio",
+        "test_stop_timeout_reports_unsafe",
         "test_speed_decode"
       ],
       "source": "hosttests/cases/test_rtl8126.c",

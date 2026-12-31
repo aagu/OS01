@@ -22,6 +22,7 @@ struct mock_rtl8126 {
     uint8_t regs[MOCK_MMIO_SIZE];
     uint32_t reset_reads_remaining;
     bool return_ff;
+    bool chip_cmd_stuck;
     uint32_t tx_poll_count;
     uint32_t w1c_cleared;
 };
@@ -45,6 +46,9 @@ static void mock_w8(void *ctx, uint32_t off, uint8_t val)
 {
     struct mock_rtl8126 *m = (struct mock_rtl8126 *)ctx;
     if (off >= MOCK_MMIO_SIZE) {
+        return;
+    }
+    if (off == RTL8126_REG_CHIP_CMD && m->chip_cmd_stuck) {
         return;
     }
     if (off == RTL8126_REG_TX_POLL && (val & RTL8126_TX_POLL_NPQ) != 0U) {
@@ -253,6 +257,24 @@ static void test_reset_timeout_and_dead_mmio(void)
     assert_eq(-ETIMEDOUT, rtl8126_core_reset(&dev));
 }
 
+static void test_stop_timeout_reports_unsafe(void)
+{
+    struct rtl8126_core dev;
+    struct mock_rtl8126 mock;
+    setup_dev(&dev, &mock);
+
+    assert_eq(0, rtl8126_core_init_hw(&dev));
+    mock.chip_cmd_stuck = true;
+    assert_eq(1 /* DEVICE_UNSAFE */, rtl8126_core_stop(&dev));
+    /* Repeated stop keeps reporting unsafe so callers retain DMA. */
+    assert_eq(1 /* DEVICE_UNSAFE */, rtl8126_core_stop(&dev));
+
+    setup_dev(&dev, &mock);
+    assert_eq(0, rtl8126_core_init_hw(&dev));
+    mock.return_ff = true;
+    assert_eq(1 /* DEVICE_UNSAFE */, rtl8126_core_stop(&dev));
+}
+
 static void test_speed_decode(void)
 {
     assert_eq(0U, rtl8126_core_decode_speed_mbps(0U));
@@ -266,6 +288,7 @@ static void test_speed_decode(void)
 HOST_CASE(rtl8126, test_init_rings_and_mac, NULL, test_init_rings_and_mac, NULL);
 HOST_CASE(rtl8126, test_tx_rx_and_irq_w1c, NULL, test_tx_rx_and_irq_w1c, NULL);
 HOST_CASE(rtl8126, test_reset_timeout_and_dead_mmio, NULL, test_reset_timeout_and_dead_mmio, NULL);
+HOST_CASE(rtl8126, test_stop_timeout_reports_unsafe, NULL, test_stop_timeout_reports_unsafe, NULL);
 HOST_CASE(rtl8126, test_speed_decode, NULL, test_speed_decode, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -157,6 +157,7 @@ struct rtl8126_core {
     bool link_up;
     bool irq_enabled;
     bool stopped;
+    bool stop_unsafe;
     uint64_t irq_count;
     uint64_t rx_packets;
     uint64_t tx_packets;
@@ -177,6 +178,8 @@ uint32_t rtl8126_core_decode_speed_mbps(uint16_t phy_status);
 int  rtl8126_core_tx_frame(struct rtl8126_core *dev, const uint8_t *frame, uint16_t len);
 unsigned rtl8126_core_poll_rx(struct rtl8126_core *dev, unsigned budget,
                               rtl8126_rx_deliver_fn deliver, void *deliver_ctx);
-void rtl8126_core_stop(struct rtl8126_core *dev);
+/* Returns 0 once TX/RX are confirmed halted, or DEVICE_UNSAFE if the chip
+ * does not respond (DMA pages must be retained in that case). */
+int  rtl8126_core_stop(struct rtl8126_core *dev);
 
 #endif /* _DRIVER_RTL8126_H */

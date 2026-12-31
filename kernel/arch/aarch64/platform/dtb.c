@@ -507,7 +507,11 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
              * cleanly even if UEFI GetBarAttributes() omitted their BARs. */
             for (uint32_t r = 0u; r < out_count; ++r) {
                 struct aarch64_pcie_root_desc *root = &s_pcie_topology.roots[r];
-                if (root->domain != 0u || root->reg_cpu_base != UINT64_C(0x20000000)) {
+                /* reg_cpu_base is the active ECAM window for bus_start
+                 * (MCFG base + bus_start << 20); recover the MCFG base. */
+                uint64_t ecam_base = root->reg_cpu_base -
+                                     ((uint64_t)root->bus_start << 20);
+                if (root->domain != 0u || ecam_base != UINT64_C(0x20000000)) {
                     continue;
                 }
                 bool has_sky1_mmio32 = false;
