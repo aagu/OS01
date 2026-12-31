@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
@@ -74,7 +75,7 @@ static int write_fan_cmd(int fd, const char *cmd)
 static void print_usage(void)
 {
     printf("Usage: fand [--config PATH] [--fan-dev PATH] [--thermal-path PATH] "
-           "[--oneshot] [--dry-run] [--verbose]\n");
+           "[--wait-sec N] [--oneshot] [--dry-run] [--verbose]\n");
 }
 
 int main(int argc, char **argv)
@@ -82,6 +83,7 @@ int main(int argc, char **argv)
     const char *config_path = FAND_DEFAULT_CONFIG_PATH;
     const char *fan_dev_path = FAND_DEFAULT_FAN_DEV;
     const char *thermal_path = FAND_DEFAULT_THERMAL_PATH;
+    uint32_t wait_sec = 0U;
     bool oneshot = false;
     bool dry_run = false;
     bool verbose = false;
@@ -93,6 +95,14 @@ int main(int argc, char **argv)
             fan_dev_path = argv[++i];
         } else if (strcmp(argv[i], "--thermal-path") == 0 && i + 1 < argc) {
             thermal_path = argv[++i];
+        } else if (strcmp(argv[i], "--wait-sec") == 0 && i + 1 < argc) {
+            char *endp = NULL;
+            unsigned long v = strtoul(argv[++i], &endp, 10);
+            if (!endp || *endp != '\0' || v > 60UL) {
+                fprintf(stderr, "fand: invalid --wait-sec value (expected 0..60)\n");
+                return 2;
+            }
+            wait_sec = (uint32_t)v;
         } else if (strcmp(argv[i], "--oneshot") == 0) {
             oneshot = true;
         } else if (strcmp(argv[i], "--dry-run") == 0) {
@@ -108,14 +118,30 @@ int main(int argc, char **argv)
         }
     }
 
+    /* Install signal handlers before any device wait so SIGTERM/SIGINT
+     * interrupts --wait-sec cleanly instead of terminating by default. */
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = fand_on_signal;
+    (void)sigaction(SIGTERM, &sa, NULL);
+    (void)sigaction(SIGINT, &sa, NULL);
+
     int fan_fd = -1;
     if (!dry_run) {
-        fan_fd = open(fan_dev_path, O_RDWR);
-        if (fan_fd < 0) {
-            if (errno == ENOENT)
+        uint64_t deadline_ms = monotonic_ms() + (uint64_t)wait_sec * 1000ULL;
+        for (;;) {
+            fan_fd = open(fan_dev_path, O_RDWR);
+            if (fan_fd >= 0)
+                break;
+            if (errno != ENOENT) {
+                fprintf(stderr, "fand: open %s failed (errno=%d)\n", fan_dev_path, errno);
+                return 1;
+            }
+            if (oneshot || wait_sec == 0U || g_stop || monotonic_ms() >= deadline_ms)
                 return 0; /* Platform without fan hardware: exit cleanly */
-            fprintf(stderr, "fand: open %s failed (errno=%d)\n", fan_dev_path, errno);
-            return 1;
+
+            struct timespec req = { 0, 250000000L }; /* 250 ms */
+            (void)nanosleep(&req, NULL);
         }
     }
 
@@ -138,12 +164,6 @@ int main(int argc, char **argv)
             (void)write_fan_cmd(fan_fd, cmd);
         }
     }
-
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = fand_on_signal;
-    (void)sigaction(SIGTERM, &sa, NULL);
-    (void)sigaction(SIGINT, &sa, NULL);
 
     struct fand_state st;
     fand_state_init(&st, &cfg);
