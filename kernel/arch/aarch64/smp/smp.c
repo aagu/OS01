@@ -34,6 +34,7 @@
 #include <arch/irq.h>
 #include <arch/aarch64/boot_log.h>
 #include <arch/aarch64/boot_percpu.h>
+#include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/reg.h>
 #include <percpu/percpu.h>
 
@@ -97,6 +98,10 @@ static int a64_smp_fail(uint32_t cpu, enum smp_boot_stage stage,
 
 static void clean_to_poc(uint64_t start, uint64_t end, uint64_t line_size)
 {
+    if (start < (uint64_t)ARCH_PAGE_OFFSET) {
+        start = (uint64_t)(uintptr_t)Phy_To_Virt(start);
+        end = (uint64_t)(uintptr_t)Phy_To_Virt(end);
+    }
     uint64_t line = start & ~(line_size - 1);
     for (; line < end; line += line_size) {
         __asm__ __volatile__("dc cvac, %0" :: "r"(line) : "memory");
@@ -213,6 +218,8 @@ int aarch64_smp_publish_boot(const struct aarch64_topology *topology,
     clean_to_poc(stacks_pa,
                  stacks_pa + (uint64_t)count * AARCH64_BOOT_STACK_SIZE,
                  line_size);
+    uint64_t empty_ttbr0 = aarch64_empty_ttbr0_pa();
+    clean_to_poc(empty_ttbr0, empty_ttbr0 + 4096u, line_size);
     aarch64_publish_cache_ranges(clean_to_poc,line_size);
     __asm__ __volatile__("dsb sy" ::: "memory");
     boot_published = true;
@@ -301,7 +308,7 @@ static int a64_start_publish(void *ctx, uint32_t cpu_count)
     if (KTEST_FAILPOINT("aarch64.m1.ap_bad_root")) {
         /* Deliberate fault: the AP must come up on a broken runtime root. */
         uint64_t root_cell = aarch64_runtime_root_address();
-        *(volatile uint64_t *)(uintptr_t)root_cell = 0;
+        *(volatile uint64_t *)(uintptr_t)Phy_To_Virt(root_cell) = 0;
         uint64_t ctr;
         __asm__ __volatile__("mrs %0, ctr_el0" : "=r"(ctr));
         uint64_t line_size = UINT64_C(4) << ((ctr >> 16) & 0xf);
@@ -552,6 +559,9 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
      * admission work loop, so no path can leave a half-armed timer
      * running before the AP is admitted.  The AP's real arm happens
      * in the admission handoff, never here. */
+    /* Immediately revoke the AP's TTBR0 boot identity map now that PC and SP
+     * are both in the TTBR1 high-half direct map. */
+    aarch64_install_ttbr0(aarch64_empty_ttbr0_pa());
     cntp_ctl_el0_write(0);
     /* Task 11 (spec §3.4.3 point 2): the entry-validated logical CPU id is
      * passed explicitly — this runs BEFORE percpu_init() populates the

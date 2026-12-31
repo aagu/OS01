@@ -7,6 +7,7 @@
 #include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/boot_layout.h>
 #include <arch/aarch64/boot_mmio.h>
+#include <arch/aarch64/uefi_memory_map.h>
 #include <arch/virtio_mmio.h>          // arch_virtio_mmio_map_early (pre-SMP MMIO window)
 #include <arch/aarch64/virtio_mmio.h>  // aarch64_virtio_mmio_prepare
 #include <arch/aarch64/pcie.h>         // aarch64_pcie_prepare
@@ -560,6 +561,94 @@ static void aarch64_early_arena_preflight(const struct boot_context *handoff)
     }
 }
 
+/* Map UEFI/firmware handoff normal-memory buffers that may live outside usable
+ * 2 MiB RAM zones (UEFI memory map, boot_ext TLV stream, DTB, ACPI RSDP and
+ * ACPI Reclaim/NVS regions) into the active M1 TTBR1 direct map via 4 KiB
+ * leaves so post-M1 consumers work with TTBR0_EL1 revoked. Never maps PA
+ * [0, 2 MiB). */
+static void aarch64_map_handoff_normal_range(uint64_t *root, uint64_t phys, uint64_t len)
+{
+    if (!root || phys < (uint64_t)PAGE_2M_SIZE || len == 0ULL || phys > UINT64_MAX - len)
+        return;
+    uint64_t start = phys & ~(uint64_t)(PAGE_4K_SIZE - 1);
+    uint64_t end_raw = phys + len;
+    if (end_raw > UINT64_MAX - (uint64_t)(PAGE_4K_SIZE - 1))
+        return;
+    uint64_t end = (end_raw + (uint64_t)(PAGE_4K_SIZE - 1)) & ~(uint64_t)(PAGE_4K_SIZE - 1);
+    if (end > (uint64_t)AARCH64_PT_PA_LIMIT)
+        return;
+    for (uint64_t pa = start; pa < end; pa += PAGE_4K_SIZE) {
+        int rc = aarch64_pt_map_4k(root, ARCH_PAGE_OFFSET + pa, pa, AARCH64_PT_KERNEL_RW);
+        if (rc != AARCH64_PT_OK && rc != AARCH64_PT_EEXIST && rc != AARCH64_PT_ECONFLICT) {
+            log_warn("[boot] handoff map_4k failed pa=%lx rc=%d\n",
+                     (unsigned long)pa, rc);
+            break;
+        }
+    }
+}
+
+static void aarch64_map_handoff_regions(const struct boot_context *bootctx)
+{
+    const struct boot_context *handoff = arch_boot_context_virt(bootctx);
+    if (!boot_context_valid(handoff))
+        return;
+    uint64_t root_pa = aarch64_installed_root();
+    if (!root_pa)
+        return;
+    uint64_t *root = (uint64_t *)Phy_To_Virt(root_pa);
+
+    if ((handoff->flags & BOOT_CONTEXT_HAS_MEMORY_MAP) != 0U &&
+        handoff->memory.entries != 0ULL &&
+        handoff->memory.entry_size >= AARCH64_UEFI_MEM_DESC_MIN_SIZE &&
+        handoff->memory.entry_count != 0U &&
+        (uint64_t)handoff->memory.entry_count <= UINT64_MAX / handoff->memory.entry_size) {
+        uint64_t map_bytes = (uint64_t)handoff->memory.entry_count * handoff->memory.entry_size;
+        aarch64_map_handoff_normal_range(root, handoff->memory.entries, map_bytes);
+    }
+
+    if ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0U &&
+        handoff->ext.phys != 0ULL && handoff->ext.size != 0U) {
+        aarch64_map_handoff_normal_range(root, handoff->ext.phys, handoff->ext.size);
+    }
+
+    if ((handoff->flags & BOOT_CONTEXT_HAS_DTB) != 0U &&
+        handoff->firmware.dtb >= (uint64_t)PAGE_2M_SIZE &&
+        handoff->firmware.dtb < (uint64_t)AARCH64_BOOT_MAP_END &&
+        40ULL <= (uint64_t)AARCH64_BOOT_MAP_END - handoff->firmware.dtb) {
+        uint64_t dtb_pa = handoff->firmware.dtb;
+        aarch64_map_handoff_normal_range(root, dtb_pa, 40ULL);
+        const uint8_t *b = (const uint8_t *)(uintptr_t)Phy_To_Virt(dtb_pa);
+        uint32_t dtb_size = ((uint32_t)b[4] << 24) | ((uint32_t)b[5] << 16) |
+                            ((uint32_t)b[6] << 8) | (uint32_t)b[7];
+        if (dtb_size >= 40U && dtb_size <= (uint64_t)AARCH64_BOOT_MAP_END - dtb_pa) {
+            aarch64_map_handoff_normal_range(root, dtb_pa, dtb_size);
+        }
+    }
+
+    if ((handoff->flags & BOOT_CONTEXT_HAS_ACPI) != 0U &&
+        handoff->firmware.acpi_rsdp >= (uint64_t)PAGE_2M_SIZE) {
+        aarch64_map_handoff_normal_range(root, handoff->firmware.acpi_rsdp, PAGE_4K_SIZE);
+        if ((handoff->flags & BOOT_CONTEXT_HAS_MEMORY_MAP) != 0U &&
+            handoff->memory.format == BOOT_MEMORY_FORMAT_UEFI_RAW &&
+            handoff->memory.entries != 0ULL &&
+            handoff->memory.entry_size >= AARCH64_UEFI_MEM_DESC_MIN_SIZE &&
+            handoff->memory.entry_count != 0U) {
+            const void *mmap = (const void *)(uintptr_t)Phy_To_Virt(handoff->memory.entries);
+            for (uint32_t i = 0; i < handoff->memory.entry_count; i++) {
+                struct aarch64_uefi_mem_desc d;
+                uint64_t end = 0;
+                if (!aarch64_uefi_decode_desc(mmap, handoff->memory.entry_size, i, &d, &end))
+                    continue;
+                if ((d.type == AARCH64_UEFI_MEM_ACPI_RECLAIM ||
+                     d.type == AARCH64_UEFI_MEM_ACPI_NVS) &&
+                    d.phys_start >= (uint64_t)PAGE_2M_SIZE && end > d.phys_start) {
+                    aarch64_map_handoff_normal_range(root, d.phys_start, end - d.phys_start);
+                }
+            }
+        }
+    }
+}
+
 void arch_boot_memory(const struct boot_context *bootctx)
 {
     extern char _text_start[], _text_end[];
@@ -595,6 +684,8 @@ void arch_boot_memory(const struct boot_context *bootctx)
         log_err("M1 FATAL reason=runtime-init\n");
         for (;;) arch_cpu_halt();
     }
+
+    aarch64_map_handoff_regions(bootctx);
 
     kasan_shadow_install(bootctx);
 
@@ -1132,10 +1223,19 @@ static const struct devfs_ops mem_dev_ops = {
     .write = mem_write,
 };
 
+static const void *aarch64_boot_ext_virt(const struct boot_context *bootctx)
+{
+    if (!bootctx || !(bootctx->flags & BOOT_CONTEXT_HAS_EXT) || !bootctx->ext.phys)
+        return NULL;
+    uint64_t ext_va = bootctx->ext.phys;
+    if (ext_va < UINT64_C(0xffff000000000000))
+        ext_va = (uint64_t)(uintptr_t)Phy_To_Virt(ext_va);
+    return (const void *)(uintptr_t)ext_va;
+}
+
 int arch_boot_ext_check_required(const struct boot_context *bootctx)
 {
-    const void *ext_base = (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_EXT))
-        ? (const void *)(uintptr_t)bootctx->ext.phys : NULL;
+    const void *ext_base = aarch64_boot_ext_virt(bootctx);
     int rc = aarch64_boot_ext_check_required_at(bootctx, ext_base);
     if (rc == BOOT_EXT_OK)
         return 0;
@@ -1145,8 +1245,7 @@ int arch_boot_ext_check_required(const struct boot_context *bootctx)
 int arch_boot_disk_profile_id(const struct boot_context *bootctx,
                               uint32_t *profile_id_out)
 {
-    const void *ext_base = (bootctx && (bootctx->flags & BOOT_CONTEXT_HAS_EXT))
-        ? (const void *)(uintptr_t)bootctx->ext.phys : NULL;
+    const void *ext_base = aarch64_boot_ext_virt(bootctx);
     int rc = aarch64_boot_disk_profile_id_from_ctx(bootctx, ext_base,
                                                    profile_id_out);
     return (rc == BOOT_EXT_OK) ? 0 : -EINVAL;

@@ -48,7 +48,12 @@ int aarch64_boot_mmio_ctx_init(const struct boot_context *boot,
     if (!ttbr1_root)
         return -EIO;
 
-    out->mmap_ptr = (const void *)(uintptr_t)boot->memory.entries;
+    uint64_t mmap_va = boot->memory.entries;
+#ifndef OS01_HOST_TEST
+    if (mmap_va < (uint64_t)ARCH_PAGE_OFFSET)
+        mmap_va += (uint64_t)ARCH_PAGE_OFFSET;
+#endif
+    out->mmap_ptr = (const void *)(uintptr_t)mmap_va;
     out->stride = stride;
     out->desc_count = desc_count;
     out->ttbr1_root = ttbr1_root;

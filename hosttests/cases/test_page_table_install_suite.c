@@ -72,8 +72,8 @@ static struct MEMORY_RANGE ram = {
 struct Physical_Memory_Manager PMMngr;
 uint32_t ZONE_NORMAL_INDEX, ZONE_UNMAPPED_INDEX;
 static struct Zone zone;
-static uint64_t installed, published;
-static int install_calls;
+static uint64_t installed, published, installed_ttbr0;
+static int install_calls, install_ttbr0_calls;
 int g_log_level = 3;
 void _log_info_impl(const char *fmt, ...) { (void)fmt; }
 
@@ -96,6 +96,11 @@ void aarch64_install_ttbr1(uint64_t pa)
     installed = pa;
     install_calls++;
 }
+void aarch64_install_ttbr0(uint64_t pa)
+{
+    installed_ttbr0 = pa;
+    install_ttbr0_calls++;
+}
 uint64_t aarch64_runtime_root_address(void) { return (uintptr_t)&published; }
 void aarch64_page_table_prune_warm(void) {}
 static int smoke_rc;
@@ -113,8 +118,8 @@ static void reset(void)
 {
     arch_boot_direct_map__test_reset();
     smoke_rc = 0;
-    installed = published = 0;
-    install_calls = 0;
+    installed = published = installed_ttbr0 = 0;
+    install_calls = install_ttbr0_calls = 0;
     arena = (struct aarch64_early_arena){
         .base_pa = 0x41000000, .end_pa = 0x41200000,
         .table_base_pa = 0x41010000, .table_end_pa = 0x41014000,
@@ -137,6 +142,8 @@ static void test_m1_installed_root_is_published(void)
     assert_eq(0, arch_boot_direct_map_init());
     assert_true(arch_boot_direct_map_ready());
     assert_eq(1, install_calls);
+    assert_eq(1, install_ttbr0_calls);
+    assert_eq(aarch64_empty_ttbr0_pa(), installed_ttbr0);
     uint64_t root = aarch64_installed_root();
     /* The installed root MUST be in the registry (split-protocol
      * invariant: registry observation reflects the in-use TTBR1 root

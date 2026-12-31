@@ -1,7 +1,11 @@
 #include <arch/aarch64/acpi.h>
 #include <stddef.h>
 
+#if defined(__aarch64__) && !defined(_WIN32) && !defined(OS01_HOST_TEST)
+#define ACPI_PTR(addr) ((const uint8_t *)(__UINTPTR_TYPE__)(((uint64_t)(addr) < UINT64_C(0xffff000000000000)) ? ((uint64_t)(addr) + UINT64_C(0xffff000000000000)) : (uint64_t)(addr)))
+#else
 #define ACPI_PTR(addr) ((const uint8_t *)(__UINTPTR_TYPE__)(addr))
+#endif
 
 static uint16_t acpi_rd16(const uint8_t *p)
 {

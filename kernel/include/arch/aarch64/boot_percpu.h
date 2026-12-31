@@ -139,7 +139,12 @@ static inline uint32_t bench_done_get(uint32_t cpu_id) {
  * aarch64_boot_percpu_t, never the runtime percpu_t selected by TPIDR_EL1.
  * Keep accesses phase-appropriate; install/use this_cpu() for runtime state. */
 static inline aarch64_boot_percpu_t *boot_slot(uint32_t cpu_id) {
-    return (aarch64_boot_percpu_t *)(uintptr_t)aarch64_percpu_slot_addr(cpu_id);
+    uint64_t pa = aarch64_percpu_slot_addr(cpu_id);
+#ifdef __aarch64__
+    if (pa < UINT64_C(0xffff000000000000))
+        pa += UINT64_C(0xffff000000000000);
+#endif
+    return (aarch64_boot_percpu_t *)(uintptr_t)pa;
 }
 static inline void boot_online_set(uint32_t cpu_id) {
     __asm__ __volatile__("stlr %w0, [%1]" :: "r"(1U), "r"(&boot_slot(cpu_id)->online) : "memory");

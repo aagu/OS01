@@ -141,6 +141,11 @@ secondary_start:
      * set to the runtime percpu_t for x19 further above; x20 survived
      * aarch64_boot_install_translation (callee-saved).  The C entry is
      * noreturn — the wfi loop below is an unreachable safety net. */
+    /* Lift AP boot stack pointer to high-half TTBR1 direct map before
+     * entering high-half C (which immediately revokes TTBR0_EL1). */
+    movz    x0, #0xffff, lsl #48
+    add     sp, sp, x0
+
     mov     x0, x19
     mrs     x1, tpidr_el1
     blr     x20

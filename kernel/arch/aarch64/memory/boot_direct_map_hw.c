@@ -11,6 +11,12 @@ void aarch64_install_ttbr1(uint64_t pa)
         "dsb ishst\n\tmsr ttbr1_el1, %0\n\tisb\n\ttlbi vmalle1\n\tdsb ish\n\tisb" ::"r"(pa)
         : "memory");
 }
+void aarch64_install_ttbr0(uint64_t pa)
+{
+    __asm__ __volatile__(
+        "dsb ishst\n\tmsr ttbr0_el1, %0\n\tisb\n\ttlbi vmalle1\n\tdsb nsh\n\tisb" ::"r"(pa)
+        : "memory");
+}
 void aarch64_tlb_flush_all(void)
 {
     __asm__ __volatile__("dsb ishst\n\ttlbi vmalle1\n\tdsb ish\n\tisb" ::: "memory");
