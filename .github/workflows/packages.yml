@@ -91,6 +91,9 @@ jobs:
           python3 tools/tests/test_pkg_auto_bump_revision.py
           python3 tools/tests/test_pkg_keygen.py
 
+      - name: Package metadata preflight (offline)
+        run: make pkg-preflight OFFLINE=1
+
   # ── Trusted build: verify SDK/lock and produce local v2 repos ──
   build-targets:
     name: build release inputs (${{ matrix.target }})
@@ -161,6 +164,14 @@ jobs:
             --sdk-json "build/$PROFILE/pkg/sdk/sdk.json" \
             --out-lock "build/$PROFILE/packages.lock.resolved" \
             --out-manifest "build/$PROFILE/p-candidate-manifest/candidate-manifest.json"
+
+      - name: Package metadata & remote revision preflight
+        run: |
+          set -euo pipefail
+          python3 tools/pkg/auto_bump_revision.py preflight \
+            --lock config/packages.lock \
+            --resolved-lock "build/$PROFILE/packages.lock.resolved" \
+            --profiles "$LOCK_TARGET"
 
       - name: Materialize external packages from GCS pkg-cache into O staging roots
         run: |

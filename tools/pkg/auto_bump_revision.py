@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.pkg import plan, signing, v2  # noqa: E402
+from tools.pkg import native, plan, signing, v2  # noqa: E402
 
 
 class AutoBumpError(RuntimeError):
@@ -351,6 +351,260 @@ def apply_bumps_to_lock(
     return {"out": str(out_path), "applied": applied}
 
 
+
+def _extract_startup_id(entry: Any) -> str | None:
+    if isinstance(entry, str):
+        parts = entry.split(":", 2)
+        if parts and parts[0].strip():
+            return parts[0].strip()
+        return None
+    if isinstance(entry, dict):
+        raw_id = entry.get("id")
+        if isinstance(raw_id, str) and raw_id.strip():
+            return raw_id.strip()
+    return None
+
+
+def preflight(
+    *,
+    lock_path: Path = ROOT / "config" / "packages.lock",
+    external_config: Path = ROOT / "config" / "packages" / "external.json",
+    recipes_dir: Path = ROOT / "config" / "packages",
+    set_dir: Path = ROOT / "config" / "image-sets",
+    inittab_paths: tuple[Path, ...] = (ROOT / "config" / "inittab", ROOT / "config" / "inittab.aarch64"),
+    profiles: tuple[str, ...] = ("x86_64-clang", "aarch64-clang"),
+    policy_path: Path = ROOT / "config" / "ospkg" / "release-policy.json",
+    resolved_lock_path: Path | None = None,
+    offline: bool = False,
+    base_url: str | None = None,
+    channels: tuple[str, ...] = ("testing", "stable"),
+    out_path: Path | None = None,
+) -> dict[str, Any]:
+    """Read-only fast preflight validation for OSPKG metadata, closure, inittab SSOT, and remote revisions."""
+    errors: list[str] = []
+
+    if not lock_path.is_file():
+        raise AutoBumpError(f"lock file not found: {lock_path}")
+    if not external_config.is_file():
+        raise AutoBumpError(f"external config not found: {external_config}")
+
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    ext_doc = json.loads(external_config.read_text(encoding="utf-8"))
+    ext_pkgs = ext_doc.get("packages")
+    if not isinstance(ext_pkgs, dict):
+        raise AutoBumpError(f"{external_config}: missing 'packages' object")
+
+    lock_fmt = lock.get("format")
+    lock_targets = lock.get("targets") or {}
+    for prof in profiles:
+        if prof not in lock_targets:
+            errors.append(f"profile {prof!r} missing from {lock_path}")
+
+    # 1. Schema & SSOT checks on external.json against packages.lock
+    for out_name, entry in sorted(ext_pkgs.items()):
+        if not isinstance(entry, dict):
+            errors.append(f"external.json: package {out_name!r} must be an object")
+            continue
+        if "revision" in entry:
+            errors.append(
+                f"external.json: package {out_name!r} must not declare 'revision' "
+                "(use 'packaging_revision' for OS01-side packaging bumps)"
+            )
+        pkg_rev = entry.get("packaging_revision", 0)
+        if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev < 0:
+            errors.append(
+                f"external.json: package {out_name!r} has invalid packaging_revision {pkg_rev!r} "
+                "(must be a non-negative integer)"
+            )
+        pkg_name = entry.get("package", out_name)
+        stage_name = str(entry.get("stage", entry.get("output", out_name)))
+
+        if lock_fmt == 3:
+            pkg_spec = (lock.get("packages") or {}).get(pkg_name)
+            specs_to_check = [("lock", pkg_spec)]
+        else:
+            specs_to_check = [
+                (prof, ((lock_targets.get(prof) or {}).get("packages") or {}).get(pkg_name))
+                for prof in profiles
+                if prof in lock_targets
+            ]
+
+        for scope, pkg_spec in specs_to_check:
+            if not isinstance(pkg_spec, dict):
+                errors.append(
+                    f"external.json: package {out_name!r} (lock key {pkg_name!r}) missing in {scope}"
+                )
+                continue
+            if pkg_spec.get("publish", True) is False:
+                errors.append(
+                    f"external.json: package {out_name!r} (lock key {pkg_name!r}) has publish=false in {scope}"
+                )
+            outputs = pkg_spec.get("outputs") or {}
+            out_spec = outputs.get(stage_name)
+            if not isinstance(out_spec, dict):
+                errors.append(
+                    f"external.json: package {out_name!r} stage {stage_name!r} missing in {scope} outputs"
+                )
+            else:
+                domain = out_spec.get("domain")
+                if domain not in ("target", "noarch"):
+                    errors.append(
+                        f"external.json: package {out_name!r} stage {stage_name!r} has non-publishable "
+                        f"domain {domain!r} (expected 'target' or 'noarch')"
+                    )
+            if "version" in entry and entry["version"] != pkg_spec.get("version"):
+                errors.append(
+                    f"external.json: package {out_name!r} version {entry['version']!r} "
+                    f"does not match {scope} version {pkg_spec.get('version')!r}"
+                )
+
+    # Load native recipes and validate dual-arch image-set closures
+    recipes: dict[str, dict[str, Any]] = {}
+    checked_sets: list[str] = []
+    try:
+        recipes = native.load_native_recipes(recipes_dir)
+        ext_loaded = native.load_external_config(external_config)
+        set_files = sorted(set_dir.glob("*.json")) if set_dir.is_dir() else []
+        checked_sets = [sf.stem for sf in set_files]
+        for arch in ("x86_64", "aarch64"):
+            avail = native.available_packages(recipes, ext_loaded, arch)
+            for sf in set_files:
+                roots = native.load_set_roots(sf.stem, set_dir)
+                native.select_closure(roots, avail)
+    except (native.NativeError, v2.FormatError, OSError) as exc:
+        errors.append(f"closure/recipe validation failed: {exc}")
+
+    # 2. inittab SSOT drift guard
+    pkg_startup_ids: set[str] = set()
+    for recipe in recipes.values():
+        for arch in ("x86_64", "aarch64"):
+            try:
+                lines = native._recipe_string_entries(recipe, "startup", arch)
+            except native.NativeError:
+                lines = []
+            for line in lines:
+                sid = _extract_startup_id(line)
+                if sid:
+                    pkg_startup_ids.add(sid)
+    for entry in ext_pkgs.values():
+        if not isinstance(entry, dict):
+            continue
+        for item in entry.get("startup") or []:
+            sid = _extract_startup_id(item)
+            if sid:
+                pkg_startup_ids.add(sid)
+
+    checked_inittabs: list[str] = []
+    for inittab_path in inittab_paths:
+        if not inittab_path.is_file():
+            continue
+        checked_inittabs.append(str(inittab_path))
+        for lineno, raw in enumerate(inittab_path.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            sid = _extract_startup_id(stripped)
+            if sid and sid != "tty1" and sid in pkg_startup_ids:
+                errors.append(
+                    f"{inittab_path}:{lineno}: duplicate startup id {sid!r} is already managed by package metadata"
+                )
+
+    # 3. Online remote revision pre-check (when not offline and revisions are available)
+    remote_checks: dict[str, int] = {}
+    if not offline:
+        eff_lock_path = resolved_lock_path if resolved_lock_path is not None else lock_path
+        if resolved_lock_path is not None and not resolved_lock_path.is_file():
+            errors.append(f"resolved lock file not found: {resolved_lock_path}")
+        else:
+            eff_lock = json.loads(eff_lock_path.read_text(encoding="utf-8"))
+            eff_targets = eff_lock.get("targets") or {}
+            store_url: str | None = None
+            for prof in profiles:
+                target = eff_targets.get(prof)
+                if not isinstance(target, dict):
+                    if resolved_lock_path is not None:
+                        errors.append(f"profile {prof!r} missing from {eff_lock_path}")
+                    continue
+                target_pkgs = target.get("packages") or {}
+                has_revs = any(
+                    isinstance((target_pkgs.get(entry.get("package", out_name)) or {}).get("revision"), int)
+                    for out_name, entry in ext_pkgs.items()
+                    if isinstance(entry, dict)
+                )
+                if not has_revs:
+                    remote_checks[prof] = 0
+                    continue
+                if store_url is None:
+                    store_url = _resolve_store_url(policy_path, base_url)
+                platforms = [target["platform"]]
+                build_profile = target.get("build_profile")
+                if isinstance(build_profile, str):
+                    fallback_platform = PROFILE_DEFAULT_PLATFORMS.get(build_profile)
+                    if fallback_platform and fallback_platform not in platforms:
+                        platforms.append(fallback_platform)
+                remote_by_pkg: dict[str, list[dict[str, Any]]] = {}
+                for ch in channels:
+                    for platform in platforms:
+                        ch_recs = _fetch_channel_records(
+                            store_url, ch, target["arch"], platform, target["abi"]
+                        )
+                        for name, rec in ch_recs.items():
+                            remote_by_pkg.setdefault(name, []).append(rec)
+
+                checked_count = 0
+                for out_name, entry in sorted(ext_pkgs.items()):
+                    if not isinstance(entry, dict):
+                        continue
+                    only_arch = entry.get("only_arch") or []
+                    if only_arch and target["arch"] not in only_arch:
+                        continue
+                    pkg_name = entry.get("package", out_name)
+                    locked = target_pkgs.get(pkg_name)
+                    if not isinstance(locked, dict):
+                        continue
+                    upstream_rev = locked.get("revision")
+                    if not isinstance(upstream_rev, int) or isinstance(upstream_rev, bool) or upstream_rev <= 0:
+                        continue
+                    pkg_rev = entry.get("packaging_revision", 0)
+                    if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev < 0:
+                        continue
+                    effective_rev = upstream_rev + pkg_rev
+                    version = entry.get("version") or locked.get("version")
+                    checked_count += 1
+                    same_ver = [r for r in remote_by_pkg.get(out_name, []) if r["version"] == version]
+                    if not same_ver:
+                        continue
+                    max_remote_rev = max(int(r["revision"]) for r in same_ver)
+                    if effective_rev < max_remote_rev:
+                        errors.append(
+                            f"{prof}: external package {out_name} {version} effective_rev={effective_rev} "
+                            f"(upstream_rev={upstream_rev} + packaging_revision={pkg_rev}) "
+                            f"< published revision {max_remote_rev}; "
+                            "bump revision in os01-packages or packaging_revision in config/packages/external.json"
+                        )
+                remote_checks[prof] = checked_count
+
+    if errors:
+        raise AutoBumpError(
+            f"preflight failed with {len(errors)} error(s):\n"
+            + "\n".join(f"  - {e}" for e in errors)
+        )
+
+    result = {
+        "status": "ok",
+        "offline": offline,
+        "profiles": list(profiles),
+        "checked_external_packages": len(ext_pkgs),
+        "checked_native_recipes": len(recipes),
+        "checked_image_sets": checked_sets,
+        "checked_inittab_files": checked_inittabs,
+        "remote_checks": remote_checks,
+    }
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return result
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Auto-bump native package revisions using channel INDEX.v2")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -371,6 +625,18 @@ def main(argv: list[str] | None = None) -> int:
     p_app.add_argument("--bumps", action="append", required=True, type=Path)
     p_app.add_argument("--recipes-dir", default=ROOT / "config" / "packages", type=Path)
     p_app.add_argument("--out", required=True, type=Path)
+
+    p_pre = sub.add_parser("preflight", help="Run fast read-only metadata, closure, inittab SSOT, and remote revision preflight")
+    p_pre.add_argument("--lock", default=ROOT / "config" / "packages.lock", type=Path)
+    p_pre.add_argument("--external-config", default=ROOT / "config" / "packages" / "external.json", type=Path)
+    p_pre.add_argument("--recipes-dir", default=ROOT / "config" / "packages", type=Path)
+    p_pre.add_argument("--set-dir", default=ROOT / "config" / "image-sets", type=Path)
+    p_pre.add_argument("--profiles", default="x86_64-clang,aarch64-clang")
+    p_pre.add_argument("--policy", default=ROOT / "config" / "ospkg" / "release-policy.json", type=Path)
+    p_pre.add_argument("--resolved-lock", default=None, type=Path)
+    p_pre.add_argument("--offline", action="store_true")
+    p_pre.add_argument("--base-url", default=None)
+    p_pre.add_argument("--out", default=None, type=Path)
 
     args = parser.parse_args(argv)
     try:
@@ -393,6 +659,22 @@ def main(argv: list[str] | None = None) -> int:
                 lock_path=args.lock,
                 bump_files=args.bumps,
                 recipes_dir=args.recipes_dir,
+                out_path=args.out,
+            )
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.cmd == "preflight":
+            prof_list = tuple(x.strip() for x in args.profiles.split(",") if x.strip())
+            res = preflight(
+                lock_path=args.lock,
+                external_config=args.external_config,
+                recipes_dir=args.recipes_dir,
+                set_dir=args.set_dir,
+                profiles=prof_list,
+                policy_path=args.policy,
+                resolved_lock_path=args.resolved_lock,
+                offline=args.offline,
+                base_url=args.base_url,
                 out_path=args.out,
             )
             print(json.dumps(res, indent=2, sort_keys=True))

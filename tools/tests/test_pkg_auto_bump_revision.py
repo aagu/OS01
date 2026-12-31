@@ -544,5 +544,168 @@ class AutoBumpRevisionTests(unittest.TestCase):
             self.assertEqual(rec["revision"], 4)
             self.assertEqual(rec["version"], "2024.86.0")
 
+    def test_preflight_offline_passes_on_real_repo(self) -> None:
+        res = auto_bump_revision.preflight(offline=True)
+        self.assertEqual(res["status"], "ok")
+        self.assertTrue(res["offline"])
+        self.assertGreater(res["checked_external_packages"], 0)
+        self.assertGreater(res["checked_native_recipes"], 0)
+
+    def test_preflight_rejects_external_revision_and_host_domain_and_inittab_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(
+                json.dumps(
+                    {
+                        "format": 3,
+                        "targets": {
+                            "x86_64-clang": {"arch": "x86_64", "platform": "x86_64-uefi", "abi": "x86_64-sysv"},
+                            "aarch64-clang": {"arch": "aarch64", "platform": "qemu-virt", "abi": "aarch64-aapcs"},
+                        },
+                        "packages": {
+                            "hosttool": {
+                                "version": "1.0.0",
+                                "publish": True,
+                                "outputs": {"hosttool": {"domain": "host"}},
+                            },
+                            "dropbear": {
+                                "version": "2026.94.0",
+                                "publish": True,
+                                "outputs": {"dropbear": {"domain": "target"}},
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ext_cfg = tmp / "external.json"
+            ext_cfg.write_text(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "packages": {
+                            "hosttool": {"version": "1.0.0", "revision": 2},
+                            "dropbear": {
+                                "version": "2026.94.0",
+                                "packaging_revision": 1,
+                                "startup": ["sshd:respawn:/bin/dropbear -F"],
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            recipes_dir = tmp / "recipes"
+            recipes_dir.mkdir()
+            set_dir = tmp / "sets"
+            set_dir.mkdir()
+            inittab = tmp / "inittab"
+            inittab.write_text("# comment\ntty1:respawn:/bin/console\nsshd:respawn:/bin/dropbear -F\n", encoding="utf-8")
+
+            with self.assertRaises(auto_bump_revision.AutoBumpError) as ctx:
+                auto_bump_revision.preflight(
+                    lock_path=lock_path,
+                    external_config=ext_cfg,
+                    recipes_dir=recipes_dir,
+                    set_dir=set_dir,
+                    inittab_paths=(inittab,),
+                    offline=True,
+                )
+            msg = str(ctx.exception)
+            self.assertIn("must not declare 'revision'", msg)
+            self.assertIn("non-publishable domain 'host'", msg)
+            self.assertIn("duplicate startup id 'sshd'", msg)
+
+    def test_preflight_online_detects_effective_rev_behind_remote(self) -> None:
+        old_sha = "1" * 64
+        msha = "3" * 64
+        meta = {
+            "format": "2",
+            "snapshot": "snap-t",
+            "channel": "testing",
+            "target": "x86_64-unknown-none",
+            "arch": "x86_64",
+            "platform": "x86_64-uefi",
+            "abi": "x86_64-sysv",
+        }
+        remote_rec = self._rec("dropbear", 4, old_sha, msha, 90)
+        remote_rec["version"] = "2026.94.0"
+        with tempfile.TemporaryDirectory() as td, _MockChannelStore() as srv:
+            tmp = Path(td)
+            srv.objects["channels/testing/x86_64/x86_64-uefi/x86_64-sysv/current"] = _pointer("testing", "snap-t")
+            srv.objects["snapshots/snap-t/x86_64/x86_64-uefi/x86_64-sysv/INDEX.v2"] = v2.write_index_v2(
+                [remote_rec], meta
+            )
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(
+                json.dumps(
+                    {
+                        "format": 3,
+                        "targets": {
+                            "x86_64-clang": {"arch": "x86_64", "platform": "x86_64-uefi", "abi": "x86_64-sysv"},
+                        },
+                        "packages": {
+                            "dropbear": {
+                                "version": "2026.94.0",
+                                "publish": True,
+                                "outputs": {"dropbear": {"domain": "target"}},
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            resolved_lock = tmp / "packages.lock.resolved"
+            resolved_lock.write_text(
+                json.dumps(
+                    {
+                        "format": 2,
+                        "targets": {
+                            "x86_64-clang": {
+                                "arch": "x86_64",
+                                "platform": "x86_64-uefi",
+                                "abi": "x86_64-sysv",
+                                "packages": {
+                                    "dropbear": {
+                                        "source": "os01-packages",
+                                        "version": "2026.94.0",
+                                        "revision": 3,
+                                    }
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ext_cfg = tmp / "external.json"
+            ext_cfg.write_text(
+                json.dumps({"format": 1, "packages": {"dropbear": {"version": "2026.94.0", "packaging_revision": 0}}}),
+                encoding="utf-8",
+            )
+            recipes_dir = tmp / "recipes"
+            recipes_dir.mkdir()
+            set_dir = tmp / "sets"
+            set_dir.mkdir()
+            policy = tmp / "policy.json"
+            policy.write_text(json.dumps({"store": {"url": srv.url}}), encoding="utf-8")
+
+            with self.assertRaises(auto_bump_revision.AutoBumpError) as ctx:
+                auto_bump_revision.preflight(
+                    lock_path=lock_path,
+                    external_config=ext_cfg,
+                    recipes_dir=recipes_dir,
+                    set_dir=set_dir,
+                    inittab_paths=(),
+                    profiles=("x86_64-clang",),
+                    policy_path=policy,
+                    resolved_lock_path=resolved_lock,
+                    offline=False,
+                    base_url=srv.url,
+                )
+            self.assertIn("effective_rev=3", str(ctx.exception))
+            self.assertIn("< published revision 4", str(ctx.exception))
+
 if __name__ == "__main__":
     unittest.main()
