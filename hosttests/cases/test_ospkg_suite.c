@@ -373,6 +373,13 @@ static void test_semver(void)
     assert(ospkg_parse_ver("1.0.0-rc99", &a) == 0);
     assert(ospkg_parse_ver("1.0.0", &b) == 0);
     assert(ospkg_cmp_ver(&a, &b) < 0);
+
+    /* Every supported AArch64 product platform is accepted (OPI6P included). */
+    assert(ospkg_validate_platform("opi6plus"));
+    assert(ospkg_validate_platform("dragon-q8b"));
+    assert(ospkg_validate_platform("rpi5"));
+    assert(ospkg_validate_platform("qemu-virt"));
+    assert(!ospkg_validate_platform("unknown-board"));
 }
 
 static void test_index_parsing(void)

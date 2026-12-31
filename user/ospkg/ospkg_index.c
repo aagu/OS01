@@ -61,7 +61,8 @@ bool ospkg_validate_platform(const char *s)
            strcmp(s, "x86_64-uefi") == 0 ||
            strcmp(s, "qemu-virt") == 0 ||
            strcmp(s, "rpi5") == 0 ||
-           strcmp(s, "dragon-q8b") == 0;
+           strcmp(s, "dragon-q8b") == 0 ||
+           strcmp(s, "opi6plus") == 0;
 }
 
 bool ospkg_validate_abi(const char *s)
