@@ -67,6 +67,9 @@ typedef struct lockdep_ctx {
     uint8_t              spin_depth;
     uint8_t              in_use;
     uint8_t              reentrant_guard;
+#ifdef OS01_HOST_TEST
+    uint32_t             host_preempt_count;
+#endif
     lockdep_held_entry_t stack[LOCKDEP_MAX_DEPTH];
 } lockdep_ctx_t;
 

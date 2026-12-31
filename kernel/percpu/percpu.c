@@ -47,6 +47,58 @@ void preempt_enable(void)
     cpu->preempt_count--;
     arch_local_irq_restore(flags);
 }
+
+uint32_t irq_depth(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return 0;
+    return (uint32_t)__atomic_load_n(&this_cpu()->irq_depth, __ATOMIC_RELAXED);
+}
+
+void irq_enter(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return;
+    percpu_t *cpu = this_cpu();
+    cpu->irq_depth++;
+}
+
+void irq_exit(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return;
+    percpu_t *cpu = this_cpu();
+    ASSERT(cpu->irq_depth != 0);
+    cpu->irq_depth--;
+}
+
+uint32_t softirq_depth(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return 0;
+    return (uint32_t)__atomic_load_n(&this_cpu()->softirq_depth, __ATOMIC_RELAXED);
+}
+
+void softirq_enter(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return;
+    arch_irq_state_t flags = arch_local_irq_save();
+    percpu_t *cpu = this_cpu();
+    cpu->softirq_depth++;
+    arch_local_irq_restore(flags);
+}
+
+void softirq_exit(void)
+{
+    if (!__atomic_load_n(&percpu_base_ready, __ATOMIC_ACQUIRE))
+        return;
+    arch_irq_state_t flags = arch_local_irq_save();
+    percpu_t *cpu = this_cpu();
+    ASSERT(cpu->softirq_depth != 0);
+    cpu->softirq_depth--;
+    arch_local_irq_restore(flags);
+}
 #endif
 
 uint32_t percpu_table_capacity(void)
