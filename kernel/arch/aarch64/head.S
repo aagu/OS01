@@ -280,7 +280,8 @@ _start:
     b       6f
 5:  mov     x2, #0
     mov     x3, #0
-6:  bl      aarch64_build_boot_page_tables
+6:  mov     x4, x19
+    bl      aarch64_build_boot_page_tables
 
     ldr     x4, =AARCH64_BOOT_MAP_END
     cmp     x20, x4

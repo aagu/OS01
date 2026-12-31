@@ -322,7 +322,7 @@ static void test_bootstrap_table_descriptors(void)
          ++layout) {
         uint64_t boot_base = boot_bases[layout];
         memset(tables, 0, sizeof(tables));
-        aarch64_build_boot_page_tables(tables, boot_base, dev_base, dev_end);
+        aarch64_build_boot_page_tables(tables, boot_base, dev_base, dev_end, NULL);
 
         assert_eq((uintptr_t)tables[1] | DESC_VALID | DESC_TABLE, tables[0][0]);
         assert_eq((uintptr_t)tables[2] | DESC_VALID | DESC_TABLE, tables[1][0]);
@@ -336,12 +336,13 @@ static void test_bootstrap_table_descriptors(void)
                 uint64_t pa = ((table - 2) * 512 + slot) * UINT64_C(0x200000);
                 if (pa == 0) {
                     assert_eq(0, tables[table][slot]);
-                    continue;
+                } else if (pa >= dev_base && pa < dev_end) {
+                    assert_eq(pa | DESC_DEVICE_BLOCK | DESC_UXN | DESC_PXN, tables[table][slot]);
+                } else if (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE) {
+                    assert_eq(pa | DESC_NORMAL_BLOCK | DESC_UXN, tables[table][slot]);
+                } else {
+                    assert_eq(0, tables[table][slot]);
                 }
-                uint64_t attrs = pa >= dev_base && pa < dev_end
-                    ? DESC_DEVICE_BLOCK : DESC_NORMAL_BLOCK;
-                uint64_t xn = DESC_UXN | (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE ? 0 : DESC_PXN);
-                assert_eq(pa | attrs | xn, tables[table][slot]);
             }
         }
         for (size_t slot = 0; slot < 512; ++slot) {
@@ -362,26 +363,26 @@ static void test_bootstrap_table_device_window_argument(void)
     const uint64_t dev_base = 0x08000000, dev_end = 0x09200000;
 
     memset(tables, 0, sizeof(tables));
-    aarch64_build_boot_page_tables(tables, boot_base, dev_base, dev_end);
+    aarch64_build_boot_page_tables(tables, boot_base, dev_base, dev_end, NULL);
 
     for (size_t table = 2; table < 4; ++table) {
         for (size_t slot = 0; slot < 512; ++slot) {
             uint64_t pa = ((table - 2) * 512 + slot) * UINT64_C(0x200000);
             if (pa == 0) {
                 assert_eq(0, tables[table][slot]);
-                continue;
+            } else if (pa >= dev_base && pa < dev_end) {
+                assert_eq(pa | DESC_DEVICE_BLOCK | DESC_UXN | DESC_PXN, tables[table][slot]);
+            } else if (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE) {
+                assert_eq(pa | DESC_NORMAL_BLOCK | DESC_UXN, tables[table][slot]);
+            } else {
+                assert_eq(0, tables[table][slot]);
             }
-            uint64_t attrs = pa >= dev_base && pa < dev_end
-                ? DESC_DEVICE_BLOCK : DESC_NORMAL_BLOCK;
-            uint64_t xn = DESC_UXN | (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE ? 0 : DESC_PXN);
-            assert_eq(pa | attrs | xn, tables[table][slot]);
         }
     }
-    /* Slot 0x48 (PL011) is Device; slot 0x49 (past the window) is not. */
+    /* Slot 0x48 (PL011) is Device; slot 0x49 (past the window) stays unmapped. */
     assert_eq(UINT64_C(0x09000000) | DESC_DEVICE_BLOCK | DESC_UXN | DESC_PXN,
               tables[2][0x48]);
-    assert_eq(UINT64_C(0x09200000) | DESC_NORMAL_BLOCK | DESC_UXN | DESC_PXN,
-              tables[2][0x49]);
+    assert_eq(0, tables[2][0x49]);
 }
 
 static void test_handoff_span_valid_boundaries(void)
@@ -543,5 +544,47 @@ HOST_CASE(aarch64_boot_layout, test_arena_plan_starts_after_b, NULL, test_arena_
 HOST_CASE(aarch64_boot_layout, test_tree_build_validate_maps_b_exec, NULL, test_tree_build_validate_maps_b_exec, NULL);
 HOST_CASE(aarch64_boot_layout, test_r_covering_b_rejected, NULL, test_r_covering_b_rejected, NULL);
 HOST_CASE(aarch64_boot_layout, test_handoff_validate_at_pre_mmu_bounds, NULL, test_handoff_validate_at_pre_mmu_bounds, NULL);
+
+static void test_bootstrap_table_whitelist_and_arena(void)
+{
+    static _Alignas(4096) uint64_t tables[6][512];
+    const uint64_t boot_base = UINT64_C(0x40000000);
+    const uint64_t dev_base = UINT64_C(0x08000000), dev_end = UINT64_C(0x09200000);
+    struct boot_context ctx;
+
+    boot_context_init(&ctx);
+    ctx.flags |= BOOT_CONTEXT_HAS_EXT | BOOT_CONTEXT_HAS_MEMORY_MAP;
+    ctx.ext.phys = UINT64_C(0x5c400000);
+    ctx.ext.size = 4096u;
+    ctx.memory.entries = UINT64_C(0x5c600000);
+    ctx.memory.entry_count = 32u;
+    ctx.memory.entry_size = 48u;
+
+    memset(tables, 0, sizeof(tables));
+    aarch64_build_boot_page_tables(tables, boot_base, dev_base, dev_end, &ctx);
+
+    /* PA [0, 2 MiB) and arbitrary unmapped holes stay 0. */
+    assert_eq(0, tables[2][0]);
+    assert_eq(0, tables[2][1]);
+    assert_eq(0, tables[2][0x80]);
+
+    /* ext (0x5c400000 -> slot 0xe2 in tables[3]) and mmap (0x5c600000 -> slot 0xe3) mapped Normal NX. */
+    assert_eq(UINT64_C(0x5c400000) | DESC_NORMAL_BLOCK | DESC_UXN | DESC_PXN,
+              tables[3][0xe2]);
+    assert_eq(UINT64_C(0x5c600000) | DESC_NORMAL_BLOCK | DESC_UXN | DESC_PXN,
+              tables[3][0xe3]);
+
+    /* Stage-2 arena mapping adds [0x42000000, 0x44000000) without touching B or holes. */
+    assert_eq(0, tables[3][0x10]);
+    aarch64_early_mmu_map_arena_into(tables, UINT64_C(0x42000000), UINT64_C(0x44000000));
+    for (unsigned s = 0x10; s < 0x20; ++s) {
+        uint64_t pa = UINT64_C(0x40000000) + ((uint64_t)s << 21);
+        assert_eq(pa | DESC_NORMAL_BLOCK | DESC_UXN | DESC_PXN, tables[3][s]);
+    }
+    assert_eq(0, tables[3][0x20]);
+    assert_eq(0, tables[2][0]);
+}
+
+HOST_CASE(aarch64_boot_layout, test_bootstrap_table_whitelist_and_arena, NULL, test_bootstrap_table_whitelist_and_arena, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

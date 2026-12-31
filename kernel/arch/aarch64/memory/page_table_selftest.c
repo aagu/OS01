@@ -65,15 +65,17 @@ static void prune_candidate_select(const struct MEMORY_RANGE *ram, size_t count)
     prune_candidate.have = false;
     prune_candidate.pa = 0;
 
-    if (!prune_pa_reserved(UINT64_C(0x00200000), ram, count)) {
+    if (!prune_pa_reserved(UINT64_C(0x00200000), ram, count) &&
+        (aarch64_at_translation(ARCH_PAGE_OFFSET + UINT64_C(0x00200000)) & 1) == 0) {
         prune_candidate.have = true;
         prune_candidate.pa = UINT64_C(0x00200000);
         return;
     }
-    /* Otherwise the first M0 block by PA that belongs to neither
-     * B, D nor R. M0 covers [0, AARCH64_BOOT_MAP_END). */
-    for (pa = 0; pa < (uint64_t)AARCH64_BOOT_MAP_END; pa += PAGE_2M_SIZE) {
-        if (!prune_pa_reserved(pa, ram, count)) {
+    /* Otherwise the first M0-mapped 2 MiB block by PA that belongs to neither
+     * B, D nor R (with LMAP-M4 M0 whitelist, e.g. a UEFI handoff block). */
+    for (pa = PAGE_2M_SIZE; pa < (uint64_t)AARCH64_BOOT_MAP_END; pa += PAGE_2M_SIZE) {
+        if (!prune_pa_reserved(pa, ram, count) &&
+            (aarch64_at_translation(ARCH_PAGE_OFFSET + pa) & 1) == 0) {
             prune_candidate.have = true;
             prune_candidate.pa = pa;
             return;

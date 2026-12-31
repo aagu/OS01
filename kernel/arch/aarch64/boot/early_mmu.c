@@ -2,6 +2,9 @@
 #include <arch/aarch64/device_window.h>
 #include <arch/aarch64/early_mmu.h>
 #include <arch/aarch64/vmm_backend.h>
+#ifndef OS01_HOST_TEST
+#include <arch/aarch64/boot_percpu.h>
+#endif
 
 __attribute__((section(".boot.text.early_mmu")))
 bool aarch64_boot_handoff_span_valid(uint64_t pa, uint32_t wire_size)
@@ -110,35 +113,153 @@ bool aarch64_boot_validate_handoff(const struct boot_context *ctx)
 
 #define BOOT_INNER_SHAREABLE (UINT64_C(3) << 8)
 
-__attribute__((section(".boot.text.early_mmu")))
-void aarch64_build_boot_page_tables(uint64_t tables[AARCH64_BOOT_PT_COUNT][512], uint64_t boot_base,
+#define BOOT_NORMAL_NX_BLOCK (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_AF | \
+                              AARCH64_PT_DESC_UXN | AARCH64_PT_DESC_PXN | \
+                              AARCH64_PT_ATTR_NORMAL | BOOT_INNER_SHAREABLE)
+#define BOOT_NORMAL_X_BLOCK  (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_AF | \
+                              AARCH64_PT_DESC_UXN | \
+                              AARCH64_PT_ATTR_NORMAL | BOOT_INNER_SHAREABLE)
+
+static __attribute__((section(".boot.text.early_mmu")))
+void aarch64_boot_map_normal_blocks(uint64_t tables[AARCH64_BOOT_PT_COUNT][512],
+                                    uint64_t start, uint64_t len,
+                                    uint64_t boot_base,
                                     uint64_t device_base, uint64_t device_end)
 {
+    const uint64_t block = (uint64_t)AARCH64_L2_BLOCK_SIZE;
+    const uint64_t low_end = (uint64_t)AARCH64_BOOT_MAP_END;
+    const uint64_t boot_end = boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE;
+
+    if (len == 0u || start > UINT64_MAX - len)
+        return;
+    uint64_t end_raw = start + len;
+    if (end_raw > UINT64_MAX - (block - 1u))
+        return;
+    uint64_t cur = start & ~(block - 1u);
+    uint64_t end = (end_raw + (block - 1u)) & ~(block - 1u);
+    if (cur < block)
+        cur = block;
+    if (end > low_end)
+        end = low_end;
+
+    for (uint64_t pa = cur; pa < end; pa += block) {
+        if (pa >= device_base && pa < device_end)
+            continue;
+        if (pa >= boot_base && pa < boot_end)
+            continue;
+        uint64_t *pmd = tables[2 + (unsigned)(pa >> 30)];
+        uint64_t slot = (pa >> 21) & 511u;
+        if ((pmd[slot] & AARCH64_PT_DESC_VALID) != 0u)
+            continue;
+        pmd[slot] = pa | BOOT_NORMAL_NX_BLOCK;
+    }
+}
+
+__attribute__((section(".boot.text.early_mmu")))
+void aarch64_build_boot_page_tables(uint64_t tables[AARCH64_BOOT_PT_COUNT][512], uint64_t boot_base,
+                                    uint64_t device_base, uint64_t device_end,
+                                    const struct boot_context *ctx_pa)
+{
     const uint64_t table_flags = AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE;
-    const uint64_t block_flags = AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_AF |
-                                 AARCH64_PT_DESC_UXN;
+    const uint64_t block = (uint64_t)AARCH64_L2_BLOCK_SIZE;
+    const uint64_t low_end = (uint64_t)AARCH64_BOOT_MAP_END;
+    const uint64_t boot_end = boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE;
 
     tables[0][0] = (uintptr_t)tables[1] | table_flags;
     for (unsigned l1 = 0; l1 < AARCH64_BOOT_MAP_L2_COUNT; ++l1)
         tables[1][l1] = (uintptr_t)tables[2 + l1] | table_flags;
 
-    uint64_t pa = 0;
+    /* LMAP-M4 M0 stage-1 whitelist: leave every L2 slot invalid by default so
+     * speculative reads can never touch unmapped holes, Secure ROM, or unknown
+     * MMIO regions (e.g. Sky1 0x00000000..0x824FFFFF). */
     for (unsigned table = 2; table < 2 + AARCH64_BOOT_MAP_L2_COUNT; ++table) {
-        for (unsigned slot = 0; slot < 512; ++slot, pa += AARCH64_L2_BLOCK_SIZE) {
-            uint64_t attrs = pa >= device_base && pa < device_end
-                ? AARCH64_PT_ATTR_DEVICE
-                : AARCH64_PT_ATTR_NORMAL | BOOT_INNER_SHAREABLE;
-            uint64_t pxn = (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE)
-                ? 0
-                : AARCH64_PT_DESC_PXN;
-            tables[table][slot] = pa | block_flags | attrs | pxn;
+        for (unsigned slot = 0; slot < 512; ++slot)
+            tables[table][slot] = 0;
+    }
+
+    /* 1. Executable kernel boot block B (excluding PA [0, 2 MiB)). */
+    for (uint64_t pa = boot_base; pa < boot_end && pa < low_end; pa += block) {
+        if (pa < block)
+            continue;
+        tables[2 + (unsigned)(pa >> 30)][(pa >> 21) & 511u] = pa | BOOT_NORMAL_X_BLOCK;
+    }
+
+    /* 2. Early Device window D (Device-nGnRnE, PXN|UXN). */
+    for (uint64_t pa = device_base; pa < device_end && pa < low_end; pa += block) {
+        if (pa < block)
+            continue;
+        tables[2 + (unsigned)(pa >> 30)][(pa >> 21) & 511u] =
+            pa | (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_AF |
+                  AARCH64_PT_DESC_UXN | AARCH64_PT_DESC_PXN |
+                  AARCH64_PT_ATTR_DEVICE);
+    }
+
+    /* 3. Handoff Normal-memory blocks needed before M1 (boot_context,
+     *    boot_ext TLV stream, and UEFI memory map array). */
+    if (ctx_pa != (const struct boot_context *)0) {
+        uint64_t ctx_addr = (uint64_t)(uintptr_t)ctx_pa;
+        uint32_t ctx_sz = ctx_pa->size ? ctx_pa->size : BOOT_CONTEXT_SIZE;
+        aarch64_boot_map_normal_blocks(tables, ctx_addr, (uint64_t)ctx_sz,
+                                       boot_base, device_base, device_end);
+        if ((ctx_pa->flags & BOOT_CONTEXT_HAS_EXT) != 0u &&
+            ctx_pa->ext.phys != 0u && ctx_pa->ext.size != 0u) {
+            aarch64_boot_map_normal_blocks(tables, ctx_pa->ext.phys,
+                                           (uint64_t)ctx_pa->ext.size,
+                                           boot_base, device_base, device_end);
+        }
+        if ((ctx_pa->flags & BOOT_CONTEXT_HAS_MEMORY_MAP) != 0u &&
+            ctx_pa->memory.entries != 0u &&
+            ctx_pa->memory.entry_count != 0u &&
+            ctx_pa->memory.entry_size != 0u &&
+            (uint64_t)ctx_pa->memory.entry_count <= UINT64_MAX / ctx_pa->memory.entry_size) {
+            uint64_t map_bytes = (uint64_t)ctx_pa->memory.entry_count *
+                                 (uint64_t)ctx_pa->memory.entry_size;
+            aarch64_boot_map_normal_blocks(tables, ctx_pa->memory.entries, map_bytes,
+                                           boot_base, device_base, device_end);
         }
     }
-    /* Leave PA [0, 2 MiB) unmapped in the shared M0 root on all AArch64
-     * platforms so NULL dereferences fault cleanly and speculative reads
-     * cannot reach PA 0 (e.g. unpopulated Secure ROM / MMIO on Sky1). */
+
+    /* Invariant: PA [0, 2 MiB) is ALWAYS unmapped in M0. */
     tables[2][0] = 0;
 }
+
+void aarch64_early_mmu_map_arena_into(uint64_t tables[AARCH64_BOOT_PT_COUNT][512],
+                                      uint64_t base_pa, uint64_t end_pa)
+{
+    const uint64_t block = (uint64_t)AARCH64_L2_BLOCK_SIZE;
+    const uint64_t low_end = (uint64_t)AARCH64_BOOT_MAP_END;
+
+    if (end_pa <= base_pa)
+        return;
+    uint64_t cur = base_pa & ~(block - 1u);
+    uint64_t end = (end_pa + (block - 1u)) & ~(block - 1u);
+    if (cur < block)
+        cur = block;
+    if (end > low_end)
+        end = low_end;
+
+    for (uint64_t pa = cur; pa < end; pa += block) {
+        uint64_t *pmd = tables[2 + (unsigned)(pa >> 30)];
+        uint64_t slot = (pa >> 21) & 511u;
+        if ((pmd[slot] & AARCH64_PT_DESC_VALID) != 0u)
+            continue;
+        pmd[slot] = pa | BOOT_NORMAL_NX_BLOCK;
+    }
+    tables[2][0] = 0;
+}
+
+#ifndef OS01_HOST_TEST
+void aarch64_early_mmu_map_arena(uint64_t base_pa, uint64_t end_pa)
+{
+    uint64_t (*tables)[512] =
+        (uint64_t (*)[512])(uintptr_t)aarch64_boot_page_tables_addr();
+    aarch64_early_mmu_map_arena_into(tables, base_pa, end_pa);
+    __asm__ volatile("dsb ishst\n\t"
+                     "tlbi vmalle1is\n\t"
+                     "dsb ish\n\t"
+                     "isb" ::: "memory");
+}
+#endif
 
 /* Device blocks are never executable and never shareable: the same
  * descriptor the builder above emits inside the low window. */

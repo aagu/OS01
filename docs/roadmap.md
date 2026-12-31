@@ -179,9 +179,12 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
-- **Orange Pi 6 Plus（Sky1）低地址与高半区同时取消 `[0, 0x200000)` 映射根因深挖（2026-12-30）**：
-  - 当前已在 `kernel/arch/aarch64/boot/early_mmu.c` 中针对 `AARCH64_PLATFORM_ID_OPI6PLUS` 将 `tables[2][0]` 置 `0`（在共享 M0 根表中同时取消低地址与高半区 PA `[0, 0x200000)` 映射），干净正式镜像已实机通过 12 核 SMP、`spinlock`、`runtime` 与 BusyBox `ash` `#` 启动验收。
-  - 待后续深挖：为什么保留 `[0, 0x200000)` 映射会导致 `ktest_config_init_early()` / `boot_ext_next()` 之后的 `PSCI_VERSION`（`smc #0`）静默卡死并伴随前一条串口输出首字符丢失（需总线跟踪或进一步核查 Sky1 推测读取 / `boot_ext_next()` NULL 迭代器 / 固件行为，并评估是否将 `[0, 0x200000)` 去映射收敛为通用 AArch64 早期页表契约）。详见 [`superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md`](superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md)。
+- **双架构早期低地址映射收敛与 Sky1 `[0, 0x200000)` 根因治理（`LMAP-M1`–`LMAP-M4`，2026-12-31，代码与 QEMU/宿主验证已闭环，待 OPI6P 实机回归）**：
+  - 已完成根因收敛与双架构治理（详见 [`superpowers/specs/2026-12-31-dual-arch-early-low-map-hardening-design.md`](superpowers/specs/2026-12-31-dual-arch-early-low-map-hardening-design.md) 与 [`superpowers/plans/2026-12-31-dual-arch-early-low-map-hardening-plan.md`](superpowers/plans/2026-12-31-dual-arch-early-low-map-hardening-plan.md)）：
+    - `LMAP-M1`：统一 `x86_64` / `aarch64` 高半区 `boot_context` 归一化，并将 AArch64 `PA [0, 2 MiB)` 未映射收敛为全平台通用契约；
+    - `LMAP-M2`：全量收口 AArch64 低半区 VA 访问、将 handoff/DTB/ACPI 显式映射至 `TTBR1_EL1`，并在 M1/AP 入口立即将 `TTBR0_EL1` 切换至只读空页表（零页）；
+    - `LMAP-M3`：`x86_64` 在 `arch_boot_runtime()`（Post-SMP）原子撤销 `kernel_map[0]` 并执行 `tlb_shootdown()`，保留与 `kernel_map[256]` 共享的高半区 PUD；
+    - `LMAP-M4`：AArch64 M0 页表改为两阶段最小白名单映射（开 MMU 前仅映射 `B ∪ D ∪ {ctx, ext, mmap}`，`early_arena_preflight` 后补映 `early_arena`），彻底消除低地址空洞/未知 MMIO 的推测读取窗口。详见实机基线 [`superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md`](superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md)。
 
 ## 近期闭环索引（2026-12-28 ~ 2026-12-29）
 
