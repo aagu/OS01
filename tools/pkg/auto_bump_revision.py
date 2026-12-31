@@ -33,6 +33,17 @@ class AutoBumpError(RuntimeError):
     pass
 
 
+# A lock target keyed for a secondary platform (e.g. aarch64-opi6plus)
+# shares the global identity namespace with the profile's default platform
+# channel.  When the secondary channel does not exist yet, compare against
+# the build_profile's default platform so immutable identity conflicts are
+# caught on the very first publish.
+PROFILE_DEFAULT_PLATFORMS = {
+    "aarch64-clang": "qemu-virt",
+    "x86_64-clang": "x86_64-uefi",
+}
+
+
 def _resolve_store_url(policy_path: Path, base_url: str | None) -> str:
     if base_url:
         return base_url.rstrip("/")
@@ -132,14 +143,24 @@ def check_and_bump(
     lock_pkgs = target.get("packages") or {}
     store_url = _resolve_store_url(policy_path, base_url)
 
-    # O(1) network calls: at most 2 GETs per channel regardless of package count.
+    # O(1) network calls: at most 2 GETs per channel/platform regardless of
+    # package count.  Targets with a build_profile fall back to that profile's
+    # default platform channel (e.g. opi6plus -> qemu-virt) so a brand-new
+    # platform channel still sees published identities.
+    platforms = [target["platform"]]
+    build_profile = target.get("build_profile")
+    if isinstance(build_profile, str):
+        fallback_platform = PROFILE_DEFAULT_PLATFORMS.get(build_profile)
+        if fallback_platform and fallback_platform not in platforms:
+            platforms.append(fallback_platform)
     remote_by_pkg: dict[str, list[dict[str, Any]]] = {}
     for ch in channels:
-        ch_recs = _fetch_channel_records(
-            store_url, ch, target["arch"], target["platform"], target["abi"]
-        )
-        for name, rec in ch_recs.items():
-            remote_by_pkg.setdefault(name, []).append(rec)
+        for platform in platforms:
+            ch_recs = _fetch_channel_records(
+                store_url, ch, target["arch"], platform, target["abi"]
+            )
+            for name, rec in ch_recs.items():
+                remote_by_pkg.setdefault(name, []).append(rec)
 
     bumped: dict[str, dict[str, Any]] = {}
     for rec in sorted(records, key=lambda r: r["name"]):
