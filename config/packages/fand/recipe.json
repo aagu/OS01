@@ -27,7 +27,7 @@
       "arches": [
         "aarch64"
       ],
-      "command": "/bin/fand",
+      "command": "/bin/fand --wait-sec 5",
       "id": "fand"
     }
   ],

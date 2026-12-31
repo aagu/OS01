@@ -1,7 +1,8 @@
 # OS01 /etc/inittab
 # Format: id:action:process
 # Actions: sysinit, wait, once, respawn, askfirst
+# Service startup entries are declared in package recipes/external.json and
+# synthesized by tools/pkg/compose.py. The fallback tty1 line below is used
+# only by minimal non-composed selftest images.
 
-dropbear_dir:sysinit:/bin/mkdir /etc/dropbear
-sshd:once:/bin/setsid /bin/dropbear -R -F
 tty1:respawn:/bin/console

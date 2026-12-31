@@ -281,43 +281,54 @@ def _external_package(
 ) -> tuple[bytes, dict]:
     entry = desc["entry"]
     pkg_name = desc["package"]
+    if "revision" in entry:
+        raise MissingOutputError(
+            f"external package {name!r} must not declare 'revision' in external.json "
+            "(use 'packaging_revision' for OS01-side packaging bumps)"
+        )
+    pkg_rev = entry.get("packaging_revision", 0)
+    if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev < 0:
+        raise MissingOutputError(
+            f"external package {name!r} has invalid packaging_revision {pkg_rev!r} "
+            "(must be a non-negative integer)"
+        )
     version = entry.get("version")
-    revision = entry.get("revision")
     locked = (lock_meta.get("packages") or {}).get(pkg_name)
     stage_name = entry.get("stage", entry.get("output", name))
     stage_root = build_dir / "pkg" / "packages" / pkg_name / str(stage_name)
     if locked is not None:
         if version is None:
             version = locked.get("version")
-        if revision is None:
-            revision = locked.get("revision")
-        if version != locked.get("version") or (
-            "revision" in locked and revision != locked.get("revision")
-        ):
+        elif version != locked.get("version"):
             raise MissingOutputError(
-                f"external package {name!r} identity {version} rev {revision} "
-                f"does not match lock {locked.get('version')} rev {locked.get('revision')}"
+                f"external package {name!r} version {version!r} does not match "
+                f"lock version {locked.get('version')!r}"
             )
-    if revision is None:
-        mat_path = build_dir / "pkg" / "packages" / pkg_name / "materialize.json"
-        if mat_path.is_file():
-            try:
-                mat_doc = json.loads(mat_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                mat_doc = {}
-            mat_rev = mat_doc.get("revision")
-            if isinstance(mat_rev, int) and not isinstance(mat_rev, bool) and mat_rev > 0:
-                revision = mat_rev
-        if revision is None and lock_meta.get("format") == 3:
-            revision = 1
+    upstream_rev = None
+    mat_path = build_dir / "pkg" / "packages" / pkg_name / "materialize.json"
+    if mat_path.is_file():
+        try:
+            mat_doc = json.loads(mat_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            mat_doc = {}
+        mat_rev = mat_doc.get("revision")
+        if isinstance(mat_rev, int) and not isinstance(mat_rev, bool) and mat_rev > 0:
+            upstream_rev = mat_rev
+    if upstream_rev is None and locked is not None:
+        locked_rev = locked.get("revision")
+        if isinstance(locked_rev, int) and not isinstance(locked_rev, bool) and locked_rev > 0:
+            upstream_rev = locked_rev
+    if upstream_rev is None and lock_meta.get("format") == 3:
+        upstream_rev = 1
     if not isinstance(version, str) or not version:
         raise MissingOutputError(
             f"external package {name!r} has no version (declare it in external.json or lock)"
         )
-    if not isinstance(revision, int) or isinstance(revision, bool) or revision <= 0:
+    if not isinstance(upstream_rev, int) or isinstance(upstream_rev, bool) or upstream_rev <= 0:
         raise MissingOutputError(
-            f"external package {name!r} has invalid revision {revision!r}"
+            f"external package {name!r} has invalid upstream revision {upstream_rev!r}"
         )
+    revision = upstream_rev + pkg_rev
     if locked is not None:
         if locked.get("publish", True) is False:
             raise MissingOutputError(
