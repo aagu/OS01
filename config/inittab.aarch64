@@ -6,5 +6,5 @@
 # headless boots.
 dropbear_dir:sysinit:/bin/mkdir /etc/dropbear
 sshd:once:/bin/dropbear -R -F
-fand:once:/bin/fand
+fand:once:/bin/fand --wait-sec 5
 tty1:respawn:/bin/console
