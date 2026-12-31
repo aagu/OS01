@@ -83,6 +83,16 @@ void x86_vmm_map_2m(void *map, uint64_t phys, uintptr_t virt, uint64_t flags)
     (void)map; (void)phys; (void)virt; (void)flags;
 }
 
+int x86_vmm_unmap_low_identity(void) { return 0; }
+
+__attribute__((noreturn))
+void boot_failure_stop(const char *stage, const char *component,
+                       int64_t rc, int phase, int cpu)
+{
+    (void)stage; (void)component; (void)rc; (void)phase; (void)cpu;
+    abort();
+}
+
 void *kernel_map = NULL;
 
 int ioapic_init(void) { return 0; }
