@@ -1,4 +1,3 @@
-# GUI-6F: Standalone Material Design 3 File Manager (/bin/files)
-APP_SOURCES := files_main.c files_cli.c files_fs.c files_model.c \
-               files_layout.c files_render.c
-APP_LDLIBS  := -lgui -linput -lwm -lgfx -lm
+# GUI-7D: Standalone Material Design 3 File Manager (/bin/files) migrated to libui.so
+APP_SOURCES := files_main.c files_cli.c files_fs.c files_model.c files_ui.c
+APP_LDLIBS  := -lui -lwm -lgfx
