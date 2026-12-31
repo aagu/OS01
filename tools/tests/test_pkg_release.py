@@ -541,6 +541,106 @@ class ReleaseTests(unittest.TestCase):
             )
         self.assertEqual(lock_path.read_text(encoding="utf-8"), original_lock)
 
+    def test_publish_target_with_build_profile_alias(self) -> None:
+        archive, record = make_package(
+            "foo", "1.0.0", 1, arch="aarch64", abi="aarch64-aapcs"
+        )
+        repo = make_local_repo(
+            self.base / "repo-opi6plus",
+            [(archive, record)],
+            profile="aarch64-clang",
+            target="aarch64-none-elf",
+            arch="aarch64",
+            platform="opi6plus",
+            abi="aarch64-aapcs",
+        )
+        lock = make_lock(
+            {"foo": {"version": "1.0.0", "revision": 1}},
+            profile="aarch64-opi6plus",
+            arch="aarch64",
+            target="aarch64-none-elf",
+            platform="opi6plus",
+            abi="aarch64-aapcs",
+        )
+        lock["targets"]["aarch64-opi6plus"]["build_profile"] = "aarch64-clang"
+        release.publish(
+            store=self.store,
+            lock=lock,
+            target_repos={"aarch64-opi6plus": repo},
+            snapshot="snap-1",
+            sequence=1,
+            channel="testing",
+            key=self.testing_key,
+            trust_keys=self.trust_keys,
+            policy=self.policy,
+        )
+        info = release.verify_channel(
+            self.store,
+            target="aarch64-opi6plus",
+            channel="testing",
+            trust_keys=self.trust_keys,
+            policy=self.policy,
+        )
+        self.assertEqual(info["current"]["arch"], "aarch64")
+        self.assertEqual(info["current"]["platform"], "opi6plus")
+        self.assertTrue(
+            (self.store / "channels" / "testing" / "aarch64" / "opi6plus" / "aarch64-aapcs" / "current").is_file()
+        )
+
+    def test_publish_same_arch_two_platforms(self) -> None:
+        archive, record = make_package(
+            "foo", "1.0.0", 1, arch="aarch64", abi="aarch64-aapcs"
+        )
+        repo_q = make_local_repo(
+            self.base / "repo-qemu",
+            [(archive, record)],
+            profile="aarch64-clang",
+            target="aarch64-none-elf",
+            arch="aarch64",
+            platform="qemu-virt",
+            abi="aarch64-aapcs",
+        )
+        repo_o = make_local_repo(
+            self.base / "repo-opi",
+            [(archive, record)],
+            profile="aarch64-clang",
+            target="aarch64-none-elf",
+            arch="aarch64",
+            platform="opi6plus",
+            abi="aarch64-aapcs",
+        )
+        lock = make_lock(
+            {"foo": {"version": "1.0.0", "revision": 1}},
+            profile="aarch64-clang",
+            arch="aarch64",
+            target="aarch64-none-elf",
+            platform="qemu-virt",
+            abi="aarch64-aapcs",
+        )
+        lock["targets"]["aarch64-opi6plus"] = {
+            **lock["targets"]["aarch64-clang"],
+            "platform": "opi6plus",
+            "build_profile": "aarch64-clang",
+        }
+        release.publish(
+            store=self.store,
+            lock=lock,
+            target_repos={"aarch64-clang": repo_q, "aarch64-opi6plus": repo_o},
+            snapshot="snap-1",
+            sequence=1,
+            channel="testing",
+            key=self.testing_key,
+            trust_keys=self.trust_keys,
+            policy=self.policy,
+        )
+        for target, platform in (("aarch64-clang", "qemu-virt"), ("aarch64-opi6plus", "opi6plus")):
+            info = release.verify_channel(
+                self.store, target=target, channel="testing",
+                trust_keys=self.trust_keys, policy=self.policy,
+            )
+            self.assertEqual(info["current"]["platform"], platform)
+            self.assertEqual(info["target"]["profile"], target)
+
     def test_testing_pointer_cannot_masquerade_as_stable(self) -> None:
         repo = self.simple_repo("repo-1")
         self.publish_one(repo, snapshot="snap-1", sequence=1, channel="testing")

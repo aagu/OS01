@@ -497,11 +497,8 @@ static int parse_target_entry(jparse_t *j, const char *profile_key,
     if (strcmp(index, want_index) != 0) return -1;
     if (!ospkg_validate_sha256(index_sha)) return -1;
 
-    if (strcmp(profile, ctx->target) == 0) {
-        if (strcmp(arch, ctx->arch) != 0 || !ctx->has_platform ||
-            strcmp(platform, ctx->platform) != 0 || strcmp(abi, ctx->abi) != 0) {
-            return -1;
-        }
+    if (strcmp(arch, ctx->arch) == 0 && ctx->has_platform &&
+        strcmp(platform, ctx->platform) == 0 && strcmp(abi, ctx->abi) == 0) {
         if (*have_selected) return -1;
         if (!copy_str(selected->profile, sizeof(selected->profile), profile) ||
             !copy_str(selected->target, sizeof(selected->target), target) ||
