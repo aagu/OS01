@@ -574,6 +574,104 @@ class DesktopCaseRunner:
                                   reasons[-1] if reasons else "panic")
             self._pass(outcomes, case_name)
 
+            # ── GUI-7D: 启动迁移至 libui.so 的 Settings / Packages 并截图核验 ──
+            case_name = "desktop_libui_apps"
+            self.log(f"  [gui-desktop smp={self.smp}] starting {case_name}")
+            set_probe = "/tmp/gd_set.probe"
+            set_pid = "/tmp/gd_set.pid"
+            pkg_probe = "/tmp/gd_pkg.probe"
+            pkg_pid = "/tmp/gd_pkg.pid"
+            self._run_cmd_with_rc(
+                f"rm -f {set_probe} {set_pid} {pkg_probe} {pkg_pid}",
+                timeout=self.cmd_timeout,
+            )
+
+            # 1. /bin/settings
+            ok, rc, out = self._run_cmd_with_rc(
+                f"/bin/settings --socket {sock} --probe {set_probe} & "
+                f"printf '%s\\n' \"$!\" > {set_pid}",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return self._fail(reasons, outcomes, case_name,
+                                  f"failed to start /bin/settings: {out}")
+            kv_set = self._wait_kv(
+                set_probe,
+                lambda d: "section" in d and "scale_pct" in d,
+                timeout=15.0,
+            )
+            if not kv_set:
+                return self._fail(reasons, outcomes, case_name,
+                                  "settings probe did not appear or was incomplete")
+            kv_wm = self._wait_kv(
+                probe,
+                lambda d: any("settings" in str(w.get("title", "")).lower()
+                              for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+            if not kv_wm:
+                return self._fail(reasons, outcomes, case_name,
+                                  f"Settings window did not register with wm: {kv_wm}")
+            shot_set = self._screendump("05_settings", reasons)
+            if shot_set is None or surface_diff(home, shot_set) < MIN_SURFACE_DIFF:
+                return self._fail(reasons, outcomes, case_name,
+                                  "screen did not change when /bin/settings opened")
+            self._run_cmd_with_rc(
+                f"kill $(cat {set_pid} 2>/dev/null) 2>/dev/null; true",
+                timeout=self.cmd_timeout,
+            )
+            self._wait_kv(
+                probe,
+                lambda d: not any("settings" in str(w.get("title", "")).lower()
+                                  for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+
+            # 2. /bin/packages
+            ok, rc, out = self._run_cmd_with_rc(
+                f"/bin/packages --socket {sock} --probe {pkg_probe} & "
+                f"printf '%s\\n' \"$!\" > {pkg_pid}",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return self._fail(reasons, outcomes, case_name,
+                                  f"failed to start /bin/packages: {out}")
+            kv_pkg = self._wait_kv(
+                pkg_probe,
+                lambda d: d.get("ready") == "1" and d.get("app") == "packages",
+                timeout=15.0,
+            )
+            if not kv_pkg:
+                return self._fail(reasons, outcomes, case_name,
+                                  "packages probe did not appear or was incomplete")
+            kv_wm = self._wait_kv(
+                probe,
+                lambda d: any("package" in str(w.get("title", "")).lower()
+                              for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+            if not kv_wm:
+                return self._fail(reasons, outcomes, case_name,
+                                  f"Packages window did not register with wm: {kv_wm}")
+            shot_pkg = self._screendump("06_packages", reasons)
+            if shot_pkg is None or surface_diff(home, shot_pkg) < MIN_SURFACE_DIFF:
+                return self._fail(reasons, outcomes, case_name,
+                                  "screen did not change when /bin/packages opened")
+            self._run_cmd_with_rc(
+                f"kill $(cat {pkg_pid} 2>/dev/null) 2>/dev/null; true",
+                timeout=self.cmd_timeout,
+            )
+            self._wait_kv(
+                probe,
+                lambda d: not any("package" in str(w.get("title", "")).lower()
+                                  for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+            if not self._observe_check_panic(case_name, reasons):
+                return self._fail(reasons, outcomes, case_name,
+                                  reasons[-1] if reasons else "panic")
+            self._pass(outcomes, case_name)
+
             # ── 杀掉 shell，wm 与 guest 仍然活着 ──
             case_name = "desktop_exit"
             self.log(f"  [gui-desktop smp={self.smp}] starting {case_name}")
@@ -599,8 +697,9 @@ class DesktopCaseRunner:
             return True, reasons, outcomes
         finally:
             self._run_cmd_with_rc(
-                f"kill $(cat {shpid} {wmpid} 2>/dev/null) 2>/dev/null; "
-                f"sleep 1; rm -f {probe} {sock} {wmpid} {shpid} /tmp/gd_wp.ppm",
+                f"kill $(cat {shpid} {wmpid} /tmp/gd_set.pid /tmp/gd_pkg.pid 2>/dev/null) 2>/dev/null; "
+                f"sleep 1; rm -f {probe} {sock} {wmpid} {shpid} "
+                f"/tmp/gd_set.probe /tmp/gd_set.pid /tmp/gd_pkg.probe /tmp/gd_pkg.pid /tmp/gd_wp.ppm",
                 timeout=min(self.cmd_timeout, 5.0),
             )
             self.close()

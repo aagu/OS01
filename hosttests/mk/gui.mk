@@ -248,18 +248,18 @@ GUI_DESKTOP_OBJS := \
     $(GUI_WM_SHELL_DIR)/shell_apps.o \
     $(GUI_WM_SHELL_DIR)/shell_layout.o \
     $(GUI_WM_SHELL_DIR)/shell_state.o \
-    $(GUI_WM_SHELL_DIR)/shell_render.o
+    $(GUI_WM_SHELL_DIR)/shell_ui_render.o
 
 # test_desktop_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 $(TEST_BLD)/test_desktop_suite.o: | $(GUI_HOST_UAPI_HEADERS)
-LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -DGUI_WM_SHELL_SRC=\"$(TESTS_DIR)/user/wm_shell\"
-LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(GUI_M3_WIDGET_OBJS) $(GUI_GFX_M3_OBJS)
+LINK_CFLAGS_desktop-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -DGUI_WM_SHELL_SRC=\"$(TESTS_DIR)/user/wm_shell\"
+LINK_GROUP_desktop-suite = $(GUI_DESKTOP_OBJS) $(UI_CORE_HOST_OBJS) $(GUI_GFX_M3_OBJS) $(WM_HOST_OBJS)
 LINK_LDFLAGS_desktop-suite = -lpthread -lm -lrt
 
 # GUI-6D Phase 4: real socketpair + wm_server + shell_wm_bridge host E2E
 $(TEST_BLD)/test_desktop_wm_e2e.o: | $(GUI_HOST_UAPI_HEADERS)
-LINK_CFLAGS_desktop-wm-e2e = $(WM_COMP_CFLAGS) -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgui/internal -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/user/common -idirafter $(TEST_INC)
-LINK_GROUP_desktop-wm-e2e = $(GUI_DESKTOP_OBJS) $(GUI_WM_SHELL_DIR)/shell_wm_bridge.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_M3_WIDGET_OBJS) $(GUI_HOST_DIR)/ui_theme.o $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
+LINK_CFLAGS_desktop-wm-e2e = $(WM_COMP_CFLAGS) -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgui/internal -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/user/common -idirafter $(TEST_INC)
+LINK_GROUP_desktop-wm-e2e = $(GUI_DESKTOP_OBJS) $(GUI_WM_SHELL_DIR)/shell_wm_bridge.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(UI_CORE_HOST_OBJS) $(WM_HOST_DIR)/wm_rect.o $(WM_HOST_DIR)/wm_scene.o $(WM_HOST_DIR)/wm_server.o $(WM_HOST_DIR)/wm_proto_server_gen.o $(WM_HOST_DIR)/wm_wallpaper.o $(WM_HOST_OBJS) $(WM_GFX_M3_OBJS) $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o
 LINK_LDFLAGS_desktop-wm-e2e = -lrt -lpthread -lm
 
 .PHONY: test-gui-desktop-suite
@@ -711,8 +711,8 @@ $(GUI_WM_SHELL_DIR)/%.o: $(TESTS_DIR)/user/wm_shell/%.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
-LINK_CFLAGS_shell-core-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
-LINK_GROUP_shell-core-suite = $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_HOST_DIR)/gfx_tokens.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o
+LINK_CFLAGS_shell-core-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
+LINK_GROUP_shell-core-suite = $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_HOST_DIR)/gfx_tokens.o $(GUI_HOST_DIR)/ui_theme.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o
 LINK_LDFLAGS_shell-core-suite =
 
 # ── GUI-6F Files host objects & suite ─────────────────────────
@@ -732,7 +732,7 @@ $(GUI_PACKAGES_DIR)/%.o: $(TESTS_DIR)/user/packages/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/packages -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_gui6f-packages = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/packages -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
-LINK_GROUP_gui6f-packages = $(GUI_PACKAGES_DIR)/pkg_cli.o $(GUI_PACKAGES_DIR)/pkg_parse.o $(GUI_PACKAGES_DIR)/pkg_proc.o $(GUI_PACKAGES_DIR)/pkg_model.o $(GUI_PACKAGES_DIR)/pkg_layout.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_GROUP_gui6f-packages = $(GUI_PACKAGES_DIR)/pkg_cli.o $(GUI_PACKAGES_DIR)/pkg_parse.o $(GUI_PACKAGES_DIR)/pkg_proc.o $(GUI_PACKAGES_DIR)/pkg_model.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6f-packages =
 
 # ── GUI-6G desktop_config & sys_service shared host objects ───────
@@ -753,7 +753,7 @@ $(GUI_SETTINGS_DIR)/%.o: $(TESTS_DIR)/user/settings/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/settings -I$(TESTS_DIR)/user/common -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_gui6g-settings = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/settings -I$(TESTS_DIR)/user/common
-LINK_GROUP_gui6g-settings = $(GUI_SETTINGS_DIR)/settings_cli.o $(GUI_SETTINGS_DIR)/settings_model.o $(GUI_SETTINGS_DIR)/settings_layout.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_GROUP_gui6g-settings = $(GUI_SETTINGS_DIR)/settings_cli.o $(GUI_SETTINGS_DIR)/settings_model.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6g-settings = -lm
 
 # ── libinput host objects & unit suite ───────────────────────────

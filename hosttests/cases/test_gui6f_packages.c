@@ -19,7 +19,6 @@
 #include <unistd.h>
 
 #include "pkg_cli.h"
-#include "pkg_layout.h"
 #include "pkg_model.h"
 #include "pkg_parse.h"
 #include "pkg_proc.h"
@@ -426,39 +425,9 @@ static void test_dual_pipe_proc(void) {
     unlink(script_path);
 }
 
-static void test_layout(void) {
-    pkg_layout_t l;
-    pkg_layout_compute(&l, 760, 520, 100, false, false);
-    assert_eq((int)PKG_FORM_WIDE, (int)l.form);
-    assert_true(l.show_detail_pane);
-
-    pkg_layout_compute(&l, 500, 420, 100, true, false);
-    assert_eq((int)PKG_FORM_COMPACT, (int)l.form);
-    assert_true(l.show_detail_pane);
-    assert_true(l.log_body_rect.h > 0);
-
-    pkg_layout_compute(&l, 360, 640, 100, false, false);
-    assert_eq((int)PKG_FORM_MOBILE, (int)l.form);
-    assert_true(!l.show_detail_pane);
-    assert_true(l.btn_update.h >= 44);
-    assert_true(l.row_h >= 44);
-
-    /* PKG_MIN_WIDTH (320x240) bounds: all toolbar buttons fit and log drawer stays inside H */
-    pkg_layout_compute(&l, PKG_MIN_WIDTH, PKG_MIN_HEIGHT, 100, true, false);
-    assert_true(l.btn_update.x >= 0);
-    assert_true(l.btn_rollback.x + l.btn_rollback.w <= (int32_t)PKG_MIN_WIDTH);
-    assert_true(l.log_bar_rect.y + l.log_bar_rect.h <= (int32_t)PKG_MIN_HEIGHT);
-    assert_true(l.log_body_rect.y + l.log_body_rect.h <= (int32_t)PKG_MIN_HEIGHT);
-
-    pkg_hit_result_t h = pkg_layout_hit_test(&l, l.btn_update.x + 5, l.btn_update.y + 5,
-                                             false, 0, 5);
-    assert_eq((int)PKG_HIT_BTN_UPDATE, (int)h.kind);
-}
-
 HOST_CASE(HOSTTEST_SUITE_ID, cli_defaults_and_overrides, NULL, test_cli, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, list_files_verify_9tags_and_exit_codes, NULL, test_parsers, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, log_ring_and_state_model, NULL, test_log_ring_wraparound_and_model, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, dual_pipe_proc_and_eof_drain, NULL, test_dual_pipe_proc, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, three_form_factor_layout, NULL, test_layout, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

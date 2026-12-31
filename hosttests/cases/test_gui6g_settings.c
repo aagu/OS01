@@ -12,7 +12,6 @@
 #include "test_framework.h"
 
 #include "settings_cli.h"
-#include "settings_layout.h"
 #include "settings_model.h"
 
 #include <signal.h>
@@ -126,51 +125,6 @@ static void test_cli_and_model_persistence(void)
     (void)rmdir(dir);
 }
 
-static void test_three_form_factor_layout_and_hit_test(void)
-{
-    settings_cli_config_t cli;
-    settings_cli_defaults(&cli);
-    settings_model_t m;
-    settings_model_init(&m, &cli);
-
-    /* Wide: 860x560 @ 100% -> logical 860 >= 600 */
-    settings_layout_t wide;
-    settings_layout_compute(&m, 860u, 560u, 100u, &wide);
-    assert_true(wide.form == SETTINGS_FORM_WIDE);
-    settings_hit_result_t h = settings_layout_hit_test(
-        &m, &wide,
-        wide.nav_items[SETTINGS_SEC_DISPLAY].x + 8,
-        wide.nav_items[SETTINGS_SEC_DISPLAY].y + 8);
-    assert_true(h.kind == SETTINGS_HIT_NAV && h.index == (int32_t)SETTINGS_SEC_DISPLAY);
-
-    /* Compact: 500x500 @ 100% -> 420 <= 500 < 600 */
-    settings_layout_t compact;
-    settings_layout_compute(&m, 500u, 500u, 100u, &compact);
-    assert_true(compact.form == SETTINGS_FORM_COMPACT);
-
-    /* Mobile: 390x700 @ 100% -> < 420, touch targets >= 44 dp */
-    settings_layout_t mobile;
-    settings_layout_compute(&m, 390u, 700u, 100u, &mobile);
-    assert_true(mobile.form == SETTINGS_FORM_MOBILE);
-    assert_true(mobile.nav_items[0].h >= 44);
-    assert_true(mobile.seed_chips[0].h >= 44);
-    assert_true(mobile.dark_toggle.h >= 44);
-    assert_true(mobile.dialog_ok.h >= 44);
-
-    /* Dialog intercepts hits when active */
-    settings_model_request_confirm(&m, SETTINGS_CONFIRM_POWEROFF);
-    h = settings_layout_hit_test(&m, &mobile,
-                                 mobile.nav_items[0].x + 5,
-                                 mobile.nav_items[0].y + 5);
-    assert_true(h.kind == SETTINGS_HIT_NONE);
-    h = settings_layout_hit_test(&m, &mobile,
-                                 mobile.dialog_ok.x + 5,
-                                 mobile.dialog_ok.y + 5);
-    assert_true(h.kind == SETTINGS_HIT_CONFIRM_OK);
-
-    settings_model_shutdown(&m);
-}
-
 static void test_async_command_runner_success_and_error_paths(void)
 {
     settings_cli_config_t cli;
@@ -272,41 +226,6 @@ static void test_cli_edge_cases(void)
     assert_true(settings_cli_parse(3, bad_sec, &cli) == -1);
 }
 
-static void assert_rect_within(settings_rect_t r, uint32_t max_w)
-{
-    assert_true(r.x >= 0);
-    assert_true(r.w >= 0);
-    assert_true((uint32_t)(r.x + r.w) <= max_w);
-}
-
-static void test_layout_narrow_and_hidpi_bounds(void)
-{
-    settings_cli_config_t cli;
-    settings_cli_defaults(&cli);
-    settings_model_t m;
-    settings_model_init(&m, &cli);
-
-    settings_layout_t lay;
-    settings_layout_compute(&m, 240u, 240u, 200u, &lay);
-    assert_true(lay.form == SETTINGS_FORM_MOBILE);
-    assert_rect_within(lay.dark_toggle, 240u);
-    assert_rect_within(lay.ssh_toggle, 240u);
-    assert_rect_within(lay.refresh_btn, 240u);
-    assert_rect_within(lay.bugreport_btn, 240u);
-    assert_rect_within(lay.reboot_btn, 240u);
-    assert_rect_within(lay.poweroff_btn, 240u);
-    assert_rect_within(lay.dialog_box, 240u);
-    assert_rect_within(lay.dialog_cancel, 240u);
-    assert_rect_within(lay.dialog_ok, 240u);
-    assert_rect_within(lay.snackbar_rect, 240u);
-    for (int i = 0; i < 4; i++) {
-        assert_rect_within(lay.seed_chips[i], 240u);
-        assert_rect_within(lay.scale_chips[i], 240u);
-    }
-
-    settings_model_shutdown(&m);
-}
-
 static void test_async_job_edge_cases(void)
 {
     settings_cli_config_t cli;
@@ -355,8 +274,6 @@ static void test_async_job_edge_cases(void)
 
 HOST_CASE(HOSTTEST_SUITE_ID, cli_and_model_persistence, NULL, test_cli_and_model_persistence, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, cli_edge_cases, NULL, test_cli_edge_cases, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, three_form_factor_layout_and_hit_test, NULL, test_three_form_factor_layout_and_hit_test, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, layout_narrow_and_hidpi_bounds, NULL, test_layout_narrow_and_hidpi_bounds, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, async_command_runner_success_and_error_paths, NULL, test_async_command_runner_success_and_error_paths, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, async_job_edge_cases, NULL, test_async_job_edge_cases, NULL);
 
