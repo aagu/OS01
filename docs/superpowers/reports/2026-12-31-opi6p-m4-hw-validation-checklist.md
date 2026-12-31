@@ -103,10 +103,10 @@ cat /proc/thermal
 
 | 检查项 | 结果（PASS / FAIL / N/A） | 实测日志摘录 / 备注 |
 |--------|---------------------------|---------------------|
-| uACPI 初始化 & `acpi-tz armed` | | 枚举到的 Zone 数量与名称： |
-| `/proc/thermal` 待机/负载温度 | | 待机 `___°C` → 负载 `___°C` |
-| ACPI Fan 探测（路径 A / 路径 B） | | `_HID` / 模式： |
-| `fand --wait-sec 5` 与 `/dev/fan0` | | |
-| GUI Workbench（`wm`/`wm_shell`/`terminal`/`monitor`） | | 分辨率、HID 响应、温度显示： |
-| 5 阶段优雅 `poweroff`（PSCI `SYSTEM_OFF`） | | |
-| 5 阶段优雅 `reboot`（PSCI `SYSTEM_RESET`） | | |
+| uACPI 初始化 & `acpi-tz armed` | **PASS** | uACPI 7.0.0 加载 3 个 AML blob（12730 ops / 68 ms，265 devices，13 thermal zones）；`acpi-tz armed (13 ThermalZone(s))` |
+| `/proc/thermal` 待机/负载温度 | **PASS** | `State: ok`、`Source: soc_sensor`、`TempMilliC: 34000`、`SampleNs` 持续递增（`738925726630 → 741205806810`） |
+| ACPI Fan 探测（路径 A / 路径 B） | **PASS（路径 B）** | 板载 DSDT 无 `PNP0C0B`/`INTC1044`/`INT3404` 风扇设备，无 `/dev/fan0`，安静降级 |
+| `fand --wait-sec 5` 与 `/dev/fan0` | **PASS（路径 B）** | 无 `/dev/fan0`，`fand` 正常退出不阻塞启动；`cix-ec-fan` 按需后续接入 |
+| GUI Workbench（`wm`/`wm_shell`/`terminal`/`monitor`） | **PASS** | `1920×1080` UEFI GOP，`wm`/`wm_shell`/`terminal`/`files`/`settings`/`monitor` 正常渲染与 HID 交互；`monitor` 正常显示 12 核 CPU 负载、内存与 ACPI 实时温度（附注：`200%` 缩放下 `Terminal` 标题栏/字号未跟随缩放，`settings`/`files` 偏大且明暗主题未同步） |
+| 5 阶段优雅 `poweroff`（PSCI `SYSTEM_OFF`） | **PASS** | 真断电持久性验证前执行 `poweroff` 正常关机 |
+| 5 阶段优雅 `reboot`（PSCI `SYSTEM_RESET`） | **PASS** | `SIGTERM` 全部进程 → `syncing filesystems and block devices` → `draining network stack` → `shutting down devices` → `PSCI SYSTEM_RESET` 重引进入 shell |
