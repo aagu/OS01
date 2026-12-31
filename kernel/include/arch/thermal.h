@@ -73,6 +73,7 @@ struct thermal_sample {
 int  arch_thermal_init(void);
 void arch_thermal_read(struct thermal_sample *out);
 int  arch_thermal_start_worker(void);
+int  arch_thermal_on_acpi_ready(void);
 
 /* Arch-neutral cached snapshot: copies cache[cpu] as a group under that
  * CPU's independent lock and unlocks immediately (no cross-core

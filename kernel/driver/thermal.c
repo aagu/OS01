@@ -57,6 +57,11 @@ __attribute__((weak)) int arch_thermal_init(void)
     return 0;
 }
 
+__attribute__((weak)) int arch_thermal_on_acpi_ready(void)
+{
+    return 0;
+}
+
 __attribute__((weak)) void arch_thermal_read(struct thermal_sample *out)
 {
     if (!out)
