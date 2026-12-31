@@ -667,6 +667,52 @@ class DesktopCaseRunner:
                                   for w in self._get_windows(d, include_passive=True)),
                 timeout=10.0,
             )
+            # 3. /bin/files
+            files_probe = "/tmp/gd_files.probe"
+            files_pid = "/tmp/gd_files.pid"
+            self._run_cmd_with_rc(
+                f"rm -f {files_probe} {files_pid}",
+                timeout=self.cmd_timeout,
+            )
+            ok, rc, out = self._run_cmd_with_rc(
+                f"/bin/files --socket {sock} --probe {files_probe} / & "
+                f"printf '%s\\n' \"$!\" > {files_pid}",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return self._fail(reasons, outcomes, case_name,
+                                  f"failed to start /bin/files: {out}")
+            kv_files = self._wait_kv(
+                files_probe,
+                lambda d: d.get("ready") == "1" and "cwd" in d,
+                timeout=15.0,
+            )
+            if not kv_files:
+                return self._fail(reasons, outcomes, case_name,
+                                  "files probe did not appear or was incomplete")
+            kv_wm = self._wait_kv(
+                probe,
+                lambda d: any("files" in str(w.get("title", "")).lower()
+                              for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+            if not kv_wm:
+                return self._fail(reasons, outcomes, case_name,
+                                  f"Files window did not register with wm: {kv_wm}")
+            shot_files = self._screendump("07_files", reasons)
+            if shot_files is None or surface_diff(home, shot_files) < MIN_SURFACE_DIFF:
+                return self._fail(reasons, outcomes, case_name,
+                                  "screen did not change when /bin/files opened")
+            self._run_cmd_with_rc(
+                f"kill $(cat {files_pid} 2>/dev/null) 2>/dev/null; true",
+                timeout=self.cmd_timeout,
+            )
+            self._wait_kv(
+                probe,
+                lambda d: not any("files" in str(w.get("title", "")).lower()
+                                  for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
             if not self._observe_check_panic(case_name, reasons):
                 return self._fail(reasons, outcomes, case_name,
                                   reasons[-1] if reasons else "panic")
@@ -697,9 +743,10 @@ class DesktopCaseRunner:
             return True, reasons, outcomes
         finally:
             self._run_cmd_with_rc(
-                f"kill $(cat {shpid} {wmpid} /tmp/gd_set.pid /tmp/gd_pkg.pid 2>/dev/null) 2>/dev/null; "
+                f"kill $(cat {shpid} {wmpid} /tmp/gd_set.pid /tmp/gd_pkg.pid /tmp/gd_files.pid 2>/dev/null) 2>/dev/null; "
                 f"sleep 1; rm -f {probe} {sock} {wmpid} {shpid} "
-                f"/tmp/gd_set.probe /tmp/gd_set.pid /tmp/gd_pkg.probe /tmp/gd_pkg.pid /tmp/gd_wp.ppm",
+                f"/tmp/gd_set.probe /tmp/gd_set.pid /tmp/gd_pkg.probe /tmp/gd_pkg.pid "
+                f"/tmp/gd_files.probe /tmp/gd_files.pid /tmp/gd_wp.ppm",
                 timeout=min(self.cmd_timeout, 5.0),
             )
             self.close()

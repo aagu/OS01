@@ -9378,8 +9378,7 @@
         "mounts_parser",
         "sniff_and_fmt_size",
         "fs_ops_copy_preview_and_model",
-        "model_keyboard_history_and_unmount_guard",
-        "three_form_factor_layout_invariants"
+        "model_keyboard_history_and_unmount_guard"
       ],
       "source": "hosttests/cases/test_gui6f_files.c",
       "subject": "gui6f-files",

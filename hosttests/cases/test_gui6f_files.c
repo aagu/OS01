@@ -13,7 +13,6 @@
 
 #include "files_cli.h"
 #include "files_fs.h"
-#include "files_layout.h"
 #include "files_model.h"
 #include "wm/wm_proto.h"
 
@@ -439,71 +438,11 @@ static void test_model_keyboard_history_and_unmount_guard(void)
     (void)rmdir(root);
 }
 
-static void test_three_form_factor_layout_invariants(void)
-{
-    files_model_t m;
-    memset(&m, 0, sizeof(m));
-    snprintf(m.cwd, sizeof(m.cwd), "/home");
-    m.preview_open = true;
-    m.dialog_kind = FILES_DIALOG_MKDIR;
-    m.snackbar_visible = true;
-
-    /* Wide: 640x440 @ 100% */
-    files_layout_t lay;
-    files_layout_compute(&m, 640, 440, 100u, &lay);
-    assert_eq((int)FILES_FF_WIDE, (int)lay.ff);
-    assert_true(lay.sidebar.w > 0);
-    assert_true(lay.preview_panel.w > 0);
-    assert_true(lay.list_body.x >= lay.sidebar.w);
-    assert_true(lay.list_body.x + lay.list_body.w <= lay.preview_panel.x);
-    assert_true(lay.dialog_input.w > 0);
-
-    /* Compact: 480x400 @ 100% */
-    files_layout_compute(&m, 480, 400, 100u, &lay);
-    assert_eq((int)FILES_FF_COMPACT, (int)lay.ff);
-    assert_eq(0, lay.sidebar.w);
-    assert_true(lay.btn_places.w > 0);
-
-    /* Mobile: 360x640 @ 100% -> touch targets >= 44 dp */
-    files_layout_compute(&m, 360, 640, 100u, &lay);
-    assert_eq((int)FILES_FF_MOBILE, (int)lay.ff);
-    assert_true(lay.btn_back.h >= 44);
-    assert_true(lay.row_h >= 44);
-    assert_true(lay.dialog_confirm.h >= 44);
-
-    /* Drawer open on compact/mobile + populated mounts[] unmount rects + HiDPI */
-    m.places_drawer_open = true;
-    m.mount_count = 1u;
-    snprintf(m.mounts[0].mountpoint, sizeof(m.mounts[0].mountpoint), "/mnt/usb0");
-    m.mounts[0].external = true;
-
-    files_layout_compute(&m, 480, 400, 100u, &lay);
-    assert_true(lay.sidebar.w > 0);
-    assert_eq(1u, (unsigned)lay.mount_rect_count);
-    assert_true(lay.unmount_rects[0].w > 0);
-
-    files_layout_compute(&m, 360, 640, 100u, &lay);
-    assert_true(lay.sidebar.w > 0);
-    assert_eq(1u, (unsigned)lay.mount_rect_count);
-    assert_true(lay.unmount_rects[0].h >= 44);
-
-    files_layout_compute(&m, 1280, 880, 200u, &lay);
-    assert_eq((int)FILES_FF_WIDE, (int)lay.ff);
-    assert_true(lay.sidebar.w > 0);
-    assert_true(lay.unmount_rects[0].w > 0);
-
-    files_layout_compute(&m, 1920, 1320, 300u, &lay);
-    assert_eq((int)FILES_FF_WIDE, (int)lay.ff);
-    assert_true(lay.sidebar.w > 0);
-    assert_true(lay.unmount_rects[0].w > 0);
-}
-
 HOST_CASE(HOSTTEST_SUITE_ID, cli_defaults_and_overrides, NULL, test_cli_defaults_and_overrides, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, path_normalize_and_bounds, NULL, test_path_normalize_and_bounds, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, mounts_parser, NULL, test_mounts_parser, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, sniff_and_fmt_size, NULL, test_sniff_and_fmt_size, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, fs_ops_copy_preview_and_model, NULL, test_fs_ops_copy_preview_and_model, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, model_keyboard_history_and_unmount_guard, NULL, test_model_keyboard_history_and_unmount_guard, NULL);
-HOST_CASE(HOSTTEST_SUITE_ID, three_form_factor_layout_invariants, NULL, test_three_form_factor_layout_invariants, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

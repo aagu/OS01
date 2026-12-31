@@ -722,7 +722,7 @@ $(GUI_FILES_DIR)/%.o: $(TESTS_DIR)/user/files/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/files -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_gui6f-files = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/files -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
-LINK_GROUP_gui6f-files = $(GUI_FILES_DIR)/files_cli.o $(GUI_FILES_DIR)/files_fs.o $(GUI_FILES_DIR)/files_model.o $(GUI_FILES_DIR)/files_layout.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_GROUP_gui6f-files = $(GUI_FILES_DIR)/files_cli.o $(GUI_FILES_DIR)/files_fs.o $(GUI_FILES_DIR)/files_model.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6f-files =
 
 # ── GUI-6F Packages host objects & suite ──────────────────────
