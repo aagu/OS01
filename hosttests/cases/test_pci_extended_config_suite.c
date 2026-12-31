@@ -1309,6 +1309,31 @@ static void msi_teardown(void)
     s_use_msi_backend = 0;
 }
 
+TEST_FUNC(test_unmapped_io_bar_does_not_fail_device)
+{
+    reset_env(4093, true, true);
+    add_root(0, 0);
+    /* AArch64-like platform: MMIO32 only, no legacy I/O window. */
+    add_range(0, PCI_SPACE_MMIO32, 0x30000000ULL, 0x30000000ULL, 0x50000000ULL);
+
+    /* RTL8126 shape: BAR0 = I/O @ 0x1000, BAR2 = 32-bit MMIO @ 0x38000000. */
+    struct fake_dev *d = add_dev(0, 0, 1, 0, 0x10ec, 0x8126, 0x020000, 0);
+    d->dwords[4] = 0x00001001U; /* BAR0 I/O */
+    d->dwords[5] = 0x00000000U; /* BAR1 unused */
+    d->dwords[6] = 0x38000000U; /* BAR2 MMIO32 */
+
+    assert_eq(0, pci_enumerate());
+    struct pci_device *pdev = pci_device_lookup(0, 0, 1, 0);
+    assert_not_null(pdev);
+    assert_false(pdev->enum_error);
+    assert_eq(DEV_DISCOVERED, pdev->dev.state);
+    assert_false(pdev->bars[0].valid);
+    assert_eq(PCI_BAR_NONE, pdev->bars[0].kind);
+    assert_true(pdev->bars[2].valid);
+    assert_eq(PCI_BAR_MMIO32, pdev->bars[2].kind);
+    assert_eq(0x38000000ULL, pdev->bars[2].address);
+}
+
 HOST_CASE(pci_ext_cfg, test_legacy_vs_ecam_config_limits, NULL, test_legacy_vs_ecam_config_limits, NULL)
 HOST_CASE(pci_ext_cfg, test_unprogrammed_mmio_bars_and_bar5_64bit, NULL, test_unprogrammed_mmio_bars_and_bar5_64bit, NULL)
 HOST_CASE(pci_ext_cfg, test_mmio64_below_4g_fallback_and_translation, NULL, test_mmio64_below_4g_fallback_and_translation, NULL)
@@ -1316,6 +1341,7 @@ HOST_CASE(pci_ext_cfg, test_non_identity_mmio32_above_4g_and_bridge_bus_range, N
 HOST_CASE(pci_ext_cfg, test_swizzle_table, NULL, test_swizzle_table, NULL)
 HOST_CASE(pci_ext_cfg, test_two_level_bridge_hierarchy_and_bme, NULL, test_two_level_bridge_hierarchy_and_bme, NULL)
 HOST_CASE(pci_ext_cfg, test_dma_translation_core, NULL, test_dma_translation_core, NULL)
+HOST_CASE(pci_ext_cfg, test_unmapped_io_bar_does_not_fail_device, NULL, test_unmapped_io_bar_does_not_fail_device, NULL)
 
 HOST_CASE(pci_ext_cfg, test_cap_discovery_and_guards, msi_setup, test_cap_discovery_and_guards, msi_teardown)
 HOST_CASE(pci_ext_cfg, test_msix_lifecycle_and_ordering, msi_setup, test_msix_lifecycle_and_ordering, msi_teardown)
