@@ -62,6 +62,12 @@ int          ui_wm_app_step_once(ui_wm_app_t *app,
                                  void *user_data);
 
 void         ui_wm_app_request_quit(ui_wm_app_t *app);
+void         ui_wm_app_mark_dirty(ui_wm_app_t *app);
+void         ui_wm_app_set_extra_fd(ui_wm_app_t *app,
+                                    int fd,
+                                    ui_wm_extra_fd_fn cb,
+                                    void *user_data);
+struct wm_client *ui_wm_app_wm_client(ui_wm_app_t *app);
 ui_ctx_t    *ui_wm_app_ctx(ui_wm_app_t *app);
 const ui_color_scheme_t *ui_wm_app_theme(const ui_wm_app_t *app);
 

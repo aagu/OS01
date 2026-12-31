@@ -537,6 +537,27 @@ void ui_wm_app_request_quit(ui_wm_app_t *app)
     if (app) app->running = false;
 }
 
+void ui_wm_app_mark_dirty(ui_wm_app_t *app)
+{
+    if (app) app->needs_frame = true;
+}
+
+void ui_wm_app_set_extra_fd(ui_wm_app_t *app,
+                            int fd,
+                            ui_wm_extra_fd_fn cb,
+                            void *user_data)
+{
+    if (!app) return;
+    app->extra_fd = fd;
+    app->extra_fd_cb = cb;
+    app->extra_fd_user = user_data;
+}
+
+struct wm_client *ui_wm_app_wm_client(ui_wm_app_t *app)
+{
+    return app ? (struct wm_client *)app->client : NULL;
+}
+
 ui_ctx_t *ui_wm_app_ctx(ui_wm_app_t *app)
 {
     return app ? app->ctx : NULL;
