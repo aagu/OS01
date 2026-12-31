@@ -447,8 +447,8 @@ ffff0000400a4300 T context_run_return_work
 ffff0000400a4340 T arch_context_run_deferred_work
 ffff0000400a4380 T arch_context_reschedule_return
 ffff0000400a43c0 T arch_context_deliver_return_signals
-ffff0000400a4400 T aarch64_vm_irq_enter
-ffff0000400a4420 T aarch64_vm_irq_leave
+ffff0000400a4400 T irq_enter
+ffff0000400a4420 T irq_exit
 """
 
 # The 16 VBAR slots at 128-byte stride; slots 4 (+0x200, EL1h sync) and
@@ -729,9 +729,9 @@ ffff0000400a3c20: 52809008     	mov	w8, #0x480      // =1152
 ffff0000400a3c24: 910023e0     	add	x0, sp, #0x8
 ffff0000400a3c28: aa1303e1     	mov	x1, x19
 ffff0000400a3c2c: f90017e8     	str	x8, [sp, #0x28]
-ffff0000400a3c2e: 940001f4     	bl	0xffff0000400a4400 <aarch64_vm_irq_enter>
+ffff0000400a3c2e: 940001f4     	bl	0xffff0000400a4400 <irq_enter>
 ffff0000400a3c30: 97ffe506     	bl	0xffff000040094104 <arch_intr_dispatch>
-ffff0000400a3c34: 940001fb     	bl	0xffff0000400a4420 <aarch64_vm_irq_leave>
+ffff0000400a3c34: 940001fb     	bl	0xffff0000400a4420 <irq_exit>
 ffff0000400a3c38: 2a1f03e1     	mov	w1, wzr
 ffff0000400a3c3c: aa1303e0     	mov	x0, x19
 ffff0000400a3c40: 940001b0     	bl	0xffff0000400a4300 <context_run_return_work>
@@ -2048,21 +2048,21 @@ class InstalledSurfaceTests(IntrDispatchAuditFixture):
             ('el0_sync_wrong_restore_condition', "ffff0000400a3b6c: 35ffefc0     \tcbnz\tw0, 0xffff0000400a3864 <arch_context_restore_frame>", "ffff0000400a3b6c: 34ffefc0     \tcbz\tw0, 0xffff0000400a3864 <arch_context_restore_frame>", ("el0_sync_entry"), "el0_sync_entry with cbz instead of cbnz must fail"),
             ('aarch64_restore_frame_with_missing_gpr', "ffff0000400a3890: a94a57f4     \tldp\tx20, x21, [sp, #0xa0]\n", "", ("restore"), "aarch64 restore frame missing GPR ldp must fail"),
             ('el0_irq_work_before_dispatch', "ffff0000400a3c30: 97ffe506     \tbl\t0xffff000040094104 <arch_intr_dispatch>\n"
-            "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>\n"
+            "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <irq_exit>\n"
             "ffff0000400a3c38: 2a1f03e1     \tmov\tw1, wzr\n"
             "ffff0000400a3c3c: aa1303e0     \tmov\tx0, x19\n"
             "ffff0000400a3c40: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>", "ffff0000400a3c30: 2a1f03e1     \tmov\tw1, wzr\n"
             "ffff0000400a3c34: aa1303e0     \tmov\tx0, x19\n"
             "ffff0000400a3c38: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>\n"
             "ffff0000400a3c3c: 97ffe506     \tbl\t0xffff000040094104 <arch_intr_dispatch>\n"
-            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>", ("aarch64_el0_irq"), None),
-            ('el0_irq_work_before_vm_leave', "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>\n"
+            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <irq_exit>", ("aarch64_el0_irq"), None),
+            ('el0_irq_work_before_irq_exit', "ffff0000400a3c34: 940001fb     \tbl\t0xffff0000400a4420 <irq_exit>\n"
             "ffff0000400a3c38: 2a1f03e1     \tmov\tw1, wzr\n"
             "ffff0000400a3c3c: aa1303e0     \tmov\tx0, x19\n"
             "ffff0000400a3c40: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>", "ffff0000400a3c34: 2a1f03e1     \tmov\tw1, wzr\n"
             "ffff0000400a3c38: aa1303e0     \tmov\tx0, x19\n"
             "ffff0000400a3c3c: 940001b0     \tbl\t0xffff0000400a4300 <context_run_return_work>\n"
-            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <aarch64_vm_irq_leave>", ("aarch64_el0_irq"), None),
+            "ffff0000400a3c40: 940001fb     \tbl\t0xffff0000400a4420 <irq_exit>", ("aarch64_el0_irq"), None),
         ]
         for name, old, new, needles, msg in cases:
             with self.subTest(case=name):
