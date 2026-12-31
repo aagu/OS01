@@ -6600,6 +6600,29 @@
       "requires": []
     },
     {
+      "id": "test_acpi_thermal_fan",
+      "layer": "host",
+      "subsystem": "drivers",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "acpi.thermal_fan"
+      ],
+      "link": "acpi-thermal-fan",
+      "subcases": [
+        "test_dk_to_mc_conversion",
+        "test_acpi_thermal_multi_zone_and_fault_isolation",
+        "test_fan_duty_mapping",
+        "test_acpi_fan_v4_fsl_and_coalescing",
+        "test_acpi_fan_v1_onoff_fallback"
+      ],
+      "source": "hosttests/cases/test_acpi_thermal_fan.c",
+      "subject": "acpi-thermal-fan",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_ahci_lifecycle",
       "layer": "host",
       "subsystem": "drivers",
