@@ -12,5 +12,5 @@
 # The in-kernel selftest needs no user process at all, so this mode runs
 # one silent, immediately-exiting action instead of a shell.  The action
 # list must not be empty: init falls back to its built-in default
-# (respawn /bin/terminal) when /etc/inittab yields no action at all.
+# (respawn /bin/console) when /etc/inittab yields no action at all.
 selftest:once:/bin/busybox true
