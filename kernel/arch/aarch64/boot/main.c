@@ -777,6 +777,9 @@ void arch_boot_controllers(const struct boot_context *bootctx)
             }
         }
     }
+    /* Quiesce SMMUv3 (if any) before PCIe/usb controllers programming or
+     * DMA can start: firmware may leave a SMMUv3 event IRQ armed. */
+    (void)aarch64_smmuv3_prepare(bootctx);
     {
         int vio_rc = aarch64_virtio_mmio_prepare(bootctx);
         if (vio_rc != 0) {
@@ -794,7 +797,6 @@ void arch_boot_controllers(const struct boot_context *bootctx)
     (void)aarch64_rp1_eth_prepare(bootctx);
     (void)aarch64_thermal_prepare(bootctx);
     (void)aarch64_q8b_xhci_prepare(bootctx);
-    (void)aarch64_smmuv3_prepare(bootctx);
     (void)aarch64_sky1_xhci_prepare(bootctx);
     (void)aarch64_q8b_sdhci_prepare(bootctx);
     (void)aarch64_q8b_fan_prepare(bootctx);

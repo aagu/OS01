@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include <arch/aarch64/acpi.h>
+#include <arch/pci.h>
 #include <arch/aarch64/dtb.h>
 #include <arch/aarch64/pcie.h>
 #include <arch/aarch64/thermal_dtb.h>
@@ -1592,6 +1593,52 @@ static void test_acpi_mcfg_same_segment_disjoint_buses(void)
     free(fx);
 }
 
+static void test_acpi_mcfg_sky1_crs_fallback(void)
+{
+    struct acpi_fixture *fx = calloc(1, sizeof(*fx));
+    assert_not_null(fx);
+    uint64_t mpidrs[2] = { 0, 1 };
+    uint64_t rsdp = build_acpi_fixture(fx, mpidrs, 2u);
+
+    /* Sky1 / OPI6P: GICD @ 0x0E010000 and two non-contiguous ECAM roots on
+     * segment 0 sharing MCFG base 0x20000000. */
+    wr64(fx->madt + 44u + 8u, UINT64_C(0x0E010000));
+    mcfg_init_table(fx->mcfg[0], 44u + 2u * 16u);
+    mcfg_write_entry(fx->mcfg[0], 0u, UINT64_C(0x20000000), 0u, 0x60u, 0x7Fu);
+    mcfg_write_entry(fx->mcfg[0], 1u, UINT64_C(0x20000000), 0u, 0x30u, 0x4Fu);
+    xsdt_append_table(fx, fx->mcfg[0]);
+
+    run_dtb_init_with_packed_acpi(rsdp);
+    const struct aarch64_pcie_topology *topo = aarch64_pcie_topology_get();
+    assert_eq(2u, topo->root_count);
+    assert_eq(UINT64_C(0x26000000), topo->roots[0].reg_cpu_base);
+    assert_eq(UINT64_C(0x23000000), topo->roots[1].reg_cpu_base);
+
+    /* Both roots carry the DSDT _CRS fallback apertures. */
+    for (uint32_t r = 0u; r < 2u; r++) {
+        const struct aarch64_pcie_root_desc *root = &topo->roots[r];
+        bool have32 = false, have64 = false;
+        for (uint8_t k = 0u; k < root->range_count; k++) {
+            const struct aarch64_pcie_range *rng = &root->ranges[k];
+            if (rng->space == PCI_SPACE_MMIO32 &&
+                rng->pci_base == UINT64_C(0x30000000) &&
+                rng->cpu_base == UINT64_C(0x30000000) &&
+                rng->size == UINT64_C(0x50000000)) {
+                have32 = true;
+            }
+            if (rng->space == PCI_SPACE_MMIO64 &&
+                rng->pci_base == UINT64_C(0x0800000000) &&
+                rng->cpu_base == UINT64_C(0x0800000000) &&
+                rng->size == UINT64_C(0x1400000000)) {
+                have64 = true;
+            }
+        }
+        assert_true(have32);
+        assert_true(have64);
+    }
+    free(fx);
+}
+
 HOST_CASE(aarch64_topology_parse, test_acpi_65_cpus_multipage_and_dup_reject, NULL, test_acpi_65_cpus_multipage_and_dup_reject, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_parse_ignores_garbage_caller_state, NULL, test_acpi_parse_ignores_garbage_caller_state, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_platform_entry_and_gate, NULL, test_acpi_platform_entry_and_gate, NULL);
@@ -1607,5 +1654,6 @@ HOST_CASE(aarch64_topology_parse, test_acpi_dbg2_fallback_and_spcr_precedence, N
 HOST_CASE(aarch64_topology_parse, test_acpi_gtdt_sbsa_watchdog_parse, NULL, test_acpi_gtdt_sbsa_watchdog_parse, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_iort_two_hop_rc_smmuv3_its, NULL, test_acpi_iort_two_hop_rc_smmuv3_its, NULL);
 HOST_CASE(aarch64_topology_parse, test_acpi_mcfg_same_segment_disjoint_buses, NULL, test_acpi_mcfg_same_segment_disjoint_buses, NULL);
+HOST_CASE(aarch64_topology_parse, test_acpi_mcfg_sky1_crs_fallback, NULL, test_acpi_mcfg_sky1_crs_fallback, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

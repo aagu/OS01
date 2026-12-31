@@ -1,6 +1,7 @@
 /* kernel/driver/rtl8126.c — Realtek RTL8126 5GbE (10ec:8126) PCIe NIC driver */
 #include <driver/rtl8126.h>
 #include <arch/cache.h>
+#include <device/device.h>
 #include <errno.h>
 #include <string.h>
 
@@ -12,7 +13,6 @@
 #include <bus/pci/driver.h>
 #include <bus/pci/msi.h>
 #include <bus/pci/pci.h>
-#include <device/device.h>
 #include <device/devres.h>
 #include <ipc/mbox.h>
 #include <log/log.h>
@@ -26,6 +26,8 @@
 
 #define RTL8126_RESET_TIMEOUT_US    50000U
 #define RTL8126_RESET_STEP_US       100U
+#define RTL8126_STOP_TIMEOUT_US     50000U
+#define RTL8126_STOP_STEP_US        100U
 #define RTL8126_MIN_ETH_FRAME       60U
 #define RTL8126_ETH_FCS_LEN         4U
 
@@ -216,6 +218,7 @@ int rtl8126_core_init_hw(struct rtl8126_core *dev)
     rtl_w8(dev, RTL8126_REG_CFG9346, RTL8126_CFG9346_LOCK);
 
     dev->stopped = false;
+    dev->stop_unsafe = false;
     dev->irq_enabled = false;
     (void)rtl8126_core_update_link(dev);
     return 0;
@@ -281,6 +284,7 @@ static void rtl8126_reclaim_tx(struct rtl8126_core *dev)
 {
     while (dev->tx_head != dev->tx_tail) {
         struct rtl8126_desc *desc = &dev->tx_ring[dev->tx_head];
+        arch_inval_dcache(desc, sizeof(*desc));
         arch_dma_mb();
         if ((desc->opts1 & RTL8126_DESC_OWN) != 0U) {
             break;
@@ -339,6 +343,9 @@ static int rtl8126_core_tx_with_copy(struct rtl8126_core *dev, uint16_t len,
     if (slot == RTL8126_NUM_TX_DESC - 1U) {
         opts1 |= RTL8126_DESC_EOR;
     }
+    /* Drop any stale cached copy before writing so a neighbouring
+     * descriptor's HW completion is not clobbered on write-back. */
+    arch_inval_dcache(desc, sizeof(*desc));
     desc->opts2 = 0U;
     desc->addr = dev->tx_buf_dmas[slot];
     arch_dma_mb();
@@ -378,6 +385,7 @@ unsigned rtl8126_core_poll_rx(struct rtl8126_core *dev, unsigned budget,
     while (processed < budget) {
         uint32_t idx = dev->rx_idx;
         struct rtl8126_desc *desc = &dev->rx_ring[idx];
+        arch_inval_dcache(desc, sizeof(*desc));
         arch_dma_mb();
         uint32_t opts1 = desc->opts1;
         if ((opts1 & RTL8126_DESC_OWN) != 0U) {
@@ -424,16 +432,38 @@ unsigned rtl8126_core_poll_rx(struct rtl8126_core *dev, unsigned budget,
     return processed;
 }
 
-void rtl8126_core_stop(struct rtl8126_core *dev)
+int rtl8126_core_stop(struct rtl8126_core *dev)
 {
-    if (!dev || dev->stopped) {
-        return;
+    if (!dev) {
+        return -EINVAL;
+    }
+    if (dev->stopped) {
+        return dev->stop_unsafe ? DEVICE_UNSAFE : 0;
     }
     dev->stopped = true;
     dev->irq_enabled = false;
     rtl_w32(dev, RTL8126_REG_INTR_MASK, 0U);
     rtl_w32(dev, RTL8126_REG_INTR_STATUS, 0xFFFFFFFFU);
     rtl_w8(dev, RTL8126_REG_CHIP_CMD, 0U);
+
+    bool quiesced = false;
+    for (uint32_t elapsed = 0U; elapsed < RTL8126_STOP_TIMEOUT_US;
+         elapsed += RTL8126_STOP_STEP_US) {
+        uint8_t cmd = rtl_r8(dev, RTL8126_REG_CHIP_CMD);
+        if (cmd == 0xFFU) {
+            break;
+        }
+        if ((cmd & (RTL8126_CMD_TX_ENB | RTL8126_CMD_RX_ENB)) == 0U) {
+            quiesced = true;
+            break;
+        }
+        rtl_udelay(dev, RTL8126_STOP_STEP_US);
+    }
+    if (!quiesced) {
+        dev->stop_unsafe = true;
+        return DEVICE_UNSAFE;
+    }
+    return 0;
 }
 
 /* ── Kernel PCI Frontend ───────────────────────────────────────────────── */
@@ -690,8 +720,7 @@ static int rtl8126_net_stop(struct net_device *ndev)
         return 0;
     }
     struct rtl8126_pci_inst *inst = (struct rtl8126_pci_inst *)ndev->priv;
-    rtl8126_core_stop(&inst->core);
-    return 0;
+    return rtl8126_core_stop(&inst->core);
 }
 
 static uint64_t rtl8126_net_get_irq_count(const struct net_device *ndev)
@@ -834,21 +863,30 @@ static int rtl8126_probe(struct pci_device *pdev, const struct pci_device_id *id
     return 0;
 
 err_unwind:
-    rtl8126_core_stop(&inst->core);
-    pci_interrupts_disable(pdev);
-    if (inst->msix_owned) {
-        devm_pci_free_irq(pdev, inst->irq_handle);
-        inst->irq_handle = NULL;
-        inst->msix_owned = false;
+    {
+        int stop_rc = rtl8126_core_stop(&inst->core);
+        bool unsafe = (stop_rc == DEVICE_UNSAFE);
+        if (unsafe) {
+            device_quarantine(&pdev->dev, inst);
+            log_err("rtl8126: device unresponsive during probe unwind; DMA pages retained\n");
+        }
+        pci_interrupts_disable(pdev);
+        if (inst->msix_owned) {
+            devm_pci_free_irq(pdev, inst->irq_handle);
+            inst->irq_handle = NULL;
+            inst->msix_owned = false;
+        }
+        if (inst->intx_owned) {
+            devm_free_irq(&pdev->dev, inst->gsi, inst);
+            inst->intx_owned = false;
+        }
+        pci_set_bus_master(pdev, false);
+        pci_set_decode(pdev, false, false);
+        if (!unsafe) {
+            rtl8126_free_dma(inst);
+        }
+        pdev->driver_data = NULL;
     }
-    if (inst->intx_owned) {
-        devm_free_irq(&pdev->dev, inst->gsi, inst);
-        inst->intx_owned = false;
-    }
-    pci_set_bus_master(pdev, false);
-    pci_set_decode(pdev, false, false);
-    rtl8126_free_dma(inst);
-    pdev->driver_data = NULL;
     return rc;
 }
 
@@ -862,7 +900,7 @@ static void rtl8126_remove(struct pci_device *pdev)
         return;
     }
 
-    rtl8126_core_stop(&inst->core);
+    int stop_rc = rtl8126_core_stop(&inst->core);
     pci_interrupts_disable(pdev);
 
     if (inst->msix_owned) {
@@ -882,7 +920,12 @@ static void rtl8126_remove(struct pci_device *pdev)
     }
 
     pci_set_bus_master(pdev, false);
-    rtl8126_free_dma(inst);
+    if (stop_rc == DEVICE_UNSAFE) {
+        device_quarantine(&pdev->dev, inst);
+        log_err("rtl8126: device unresponsive during teardown; DMA pages retained\n");
+    } else {
+        rtl8126_free_dma(inst);
+    }
 
     if (!pdev->dev.quarantined) {
         pdev->driver_data = NULL;
@@ -896,7 +939,7 @@ static void rtl8126_shutdown(struct pci_device *pdev)
     }
     struct rtl8126_pci_inst *inst = (struct rtl8126_pci_inst *)pdev->driver_data;
     if (inst) {
-        rtl8126_core_stop(&inst->core);
+        (void)rtl8126_core_stop(&inst->core);
     }
     pci_interrupts_disable(pdev);
     pci_set_bus_master(pdev, false);
