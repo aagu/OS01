@@ -11,6 +11,7 @@
 #include "test_framework.h"
 #include <arch/spinlock.h>
 #include <sync/lockdep.h>
+#include <sched/preempt.h>
 #include <string.h>
 
 static lockdep_violation_t g_last_v;
@@ -334,7 +335,203 @@ TEST_FUNC(test_schedule_in_atomic)
     assert_eq(2, g_v_count);
 }
 
+
+TEST_FUNC(test_assert_can_sleep_in_hardirq)
+{
+    reset_test_lockdep();
+    irq_enter();
+    assert_true(in_hardirq());
+    assert_true(in_atomic());
+    ASSERT_CAN_SLEEP();
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SLEEP_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<hardirq>") == 0);
+    irq_exit();
+    assert_true(!in_hardirq());
+    assert_true(!in_atomic());
+}
+
+TEST_FUNC(test_assert_can_sleep_in_softirq)
+{
+    reset_test_lockdep();
+    softirq_enter();
+    assert_true(in_softirq());
+    assert_true(in_atomic());
+    ASSERT_CAN_SLEEP();
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SLEEP_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<softirq>") == 0);
+    softirq_exit();
+    assert_true(!in_softirq());
+    assert_true(!in_atomic());
+}
+
+TEST_FUNC(test_assert_can_sleep_in_preempt_disabled)
+{
+    reset_test_lockdep();
+    preempt_disable();
+    assert_eq(1u, preempt_count());
+    assert_true(in_atomic());
+    ASSERT_CAN_SLEEP();
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SLEEP_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<preempt_disabled>") == 0);
+    preempt_enable();
+    assert_eq(0u, preempt_count());
+    assert_true(!in_atomic());
+}
+
+TEST_FUNC(test_mutex_acquire_in_atomic_contexts)
+{
+    reset_test_lockdep();
+    int fake_mutex = 0;
+    LOCKDEP_INIT_LOCK(&fake_mutex, LOCKDEP_KIND_MUTEX, "fake_mutex");
+
+    /* hard-IRQ */
+    irq_enter();
+    lockdep_pre_acquire(&fake_mutex, LOCKDEP_KIND_MUTEX, 0, 0,
+                        "fake_mutex", __FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SLEEP_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.lock_ptr == &fake_mutex);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<hardirq>") == 0);
+    irq_exit();
+
+    /* softirq */
+    g_v_count = 0;
+    softirq_enter();
+    lockdep_pre_acquire(&fake_mutex, LOCKDEP_KIND_MUTEX, 0, 0,
+                        "fake_mutex", __FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SLEEP_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<softirq>") == 0);
+    softirq_exit();
+
+    /* pure preempt_disable */
+    g_v_count = 0;
+    preempt_disable();
+    lockdep_pre_acquire(&fake_mutex, LOCKDEP_KIND_MUTEX, 0, 0,
+                        "fake_mutex", __FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SLEEP_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<preempt_disabled>") == 0);
+    preempt_enable();
+
+    /* Priority: spinlock takes precedence over preempt_disable */
+    g_v_count = 0;
+    spinlock_T s = SPINLOCK_INIT;
+    spin_init(&s);
+    preempt_disable();
+    spin_lock(&s);
+    lockdep_pre_acquire(&fake_mutex, LOCKDEP_KIND_MUTEX, 0, 0,
+                        "fake_mutex", __FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SLEEP_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<preempt_disabled>") != 0);
+    spin_unlock(&s);
+    preempt_enable();
+}
+
+TEST_FUNC(test_schedule_in_atomic_contexts)
+{
+    reset_test_lockdep();
+
+    irq_enter();
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SCHEDULE_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<hardirq>") == 0);
+    irq_exit();
+
+    g_v_count = 0;
+    softirq_enter();
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SCHEDULE_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<softirq>") == 0);
+    softirq_exit();
+
+    g_v_count = 0;
+    preempt_disable();
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(1, g_v_count);
+    assert_eq(LOCKDEP_ERR_SCHEDULE_IN_ATOMIC, (int)g_last_v.err);
+    assert_true(g_last_v.held_name != NULL &&
+                strcmp(g_last_v.held_name, "<preempt_disabled>") == 0);
+    preempt_enable();
+}
+
+TEST_FUNC(test_assert_can_sleep_balanced_nesting_normal_ctx)
+{
+    reset_test_lockdep();
+
+    /* Normal task context baseline */
+    ASSERT_CAN_SLEEP();
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(0, g_v_count);
+
+    /* Nested hard-IRQ balanced back to 0 */
+    irq_enter();
+    irq_enter();
+    assert_eq(2u, irq_depth());
+    irq_exit();
+    assert_eq(1u, irq_depth());
+    ASSERT_CAN_SLEEP();
+    assert_eq(1, g_v_count);
+    irq_exit();
+    assert_eq(0u, irq_depth());
+    g_v_count = 0;
+    ASSERT_CAN_SLEEP();
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(0, g_v_count);
+
+    /* Nested softirq balanced back to 0 */
+    softirq_enter();
+    softirq_enter();
+    assert_eq(2u, softirq_depth());
+    softirq_exit();
+    assert_eq(1u, softirq_depth());
+    ASSERT_CAN_SLEEP();
+    assert_eq(1, g_v_count);
+    softirq_exit();
+    assert_eq(0u, softirq_depth());
+    g_v_count = 0;
+    ASSERT_CAN_SLEEP();
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(0, g_v_count);
+
+    /* Nested preempt_disable balanced back to 0 */
+    preempt_disable();
+    preempt_disable();
+    assert_eq(2u, preempt_count());
+    preempt_enable();
+    assert_eq(1u, preempt_count());
+    ASSERT_CAN_SLEEP();
+    assert_eq(1, g_v_count);
+    preempt_enable();
+    assert_eq(0u, preempt_count());
+    g_v_count = 0;
+    ASSERT_CAN_SLEEP();
+    lockdep_check_schedule(__FILE__, __LINE__);
+    assert_eq(0, g_v_count);
+}
+
 HOST_CASE(lockdep, test_schedule_in_atomic, NULL, test_schedule_in_atomic, NULL);
+HOST_CASE(lockdep, test_assert_can_sleep_in_hardirq, NULL, test_assert_can_sleep_in_hardirq, NULL);
+HOST_CASE(lockdep, test_assert_can_sleep_in_softirq, NULL, test_assert_can_sleep_in_softirq, NULL);
+HOST_CASE(lockdep, test_assert_can_sleep_in_preempt_disabled, NULL, test_assert_can_sleep_in_preempt_disabled, NULL);
+HOST_CASE(lockdep, test_mutex_acquire_in_atomic_contexts, NULL, test_mutex_acquire_in_atomic_contexts, NULL);
+HOST_CASE(lockdep, test_schedule_in_atomic_contexts, NULL, test_schedule_in_atomic_contexts, NULL);
+HOST_CASE(lockdep, test_assert_can_sleep_balanced_nesting_normal_ctx, NULL, test_assert_can_sleep_balanced_nesting_normal_ctx, NULL);
 HOST_CASE(lockdep, test_abba_two_node, NULL, test_abba_two_node, NULL);
 HOST_CASE(lockdep, test_abba_three_node, NULL, test_abba_three_node, NULL);
 HOST_CASE(lockdep, test_subclass_cross_class_cycle_not_missed, NULL, test_subclass_cross_class_cycle_not_missed, NULL);

@@ -17,9 +17,9 @@
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
 | **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 7 | 消除元数据重复、前移冲突校验、缩减复杂度、补齐时钟校准、拆分 `protected` 语义与快速迭代路径 |
-| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
+| **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 2 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` / `OSREF-5` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：优先推进 [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 中的 `OSPKG-1`–`OSPKG-3`（消除发布冲突与缩短 CI 反馈），随后按需推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
+推进顺序：优先推进 [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 中的 `OSPKG-1`–`OSPKG-3`（消除发布冲突与缩短 CI 反馈），随后按需推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-6` 及原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -90,18 +90,17 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 
 ## 其他 OS 设计借鉴
 
-围绕 OS01「可验证双架构参考内核 + 垂直整合极简图形工作台」的双主线定位，筛选出 5 项**实现体量可控、正交性强、非重型 Linux 兼容负担**的外部 OS 设计纳入后续路线图（下表仅列仍待实施的 3 项；`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 等已闭环项见 [`changelog.md`](changelog.md)）。**执行原则**：每项均按垂直切片独立完成「设计方案（Spec/Plan）→ 核心实现 → 自动化验收（`hosttests` / `KERNEL_LOCKDEP=1` / 双架构 QEMU E2E）」闭环后再合入 `master`。
+围绕 OS01「可验证双架构参考内核 + 垂直整合极简图形工作台」的双主线定位，筛选出 5 项**实现体量可控、正交性强、非重型 Linux 兼容负担**的外部 OS 设计纳入后续路线图（下表仅列仍待实施的 2 项；`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` / `OSREF-5` 等已闭环项见 [`changelog.md`](changelog.md)）。**执行原则**：每项均按垂直切片独立完成「设计方案（Spec/Plan）→ 核心实现 → 自动化验收（`hosttests` / `KERNEL_LOCKDEP=1` / 双架构 QEMU E2E）」闭环后再合入 `master`。
 
-**下一阶段重点**：`OSREF-2` ①②③ 已全部闭环；其余方向（`OSREF-1` / `OSREF-5` / `OSREF-6`）作为后续排期按需承接。
+**下一阶段重点**：`OSREF-2` ①②③ 与 `OSREF-5` ①② 已全部闭环；其余方向（`OSREF-1` / `OSREF-6`）作为后续排期按需承接。
 
 | 编号 | 建议优先级 | 方向与首版垂直切片范围 | 独立验收标准 | 设计来源 |
 |------|-----------|----------------------|--------------|----------|
 | **OSREF-1** | P2（方向 1） | **目录级路径沙箱（`unveil`）与可选能力模式（Capsicum）**。在 `os01_pledge` v1 基础上新增进程级定长路径白名单前缀表（`r/w/x/c` 掩码），在 VFS `namei` 解析入口强制校验并支持单调锁死；评估基于目录 fd 的相对 `openat` 防 `..` 逃逸模式，首批接入 `dropbear`/`ospkg`/`wm` 缩窄权限边界。 | `hosttests` 与双架构 `systest` 覆盖白名单收紧、符号链接/`..` 逃逸拦截、子进程继承与越权 `-EACCES`/`-ENOENT` 行为；接入首个守护进程并过双架构 QEMU E2E。 | OpenBSD [unveil(2)](https://man.openbsd.org/unveil.2) · FreeBSD Capsicum |
-| **OSREF-5** | P2（方向 5，① 已闭环） | **显式内核契约**：配合 `KERNEL_LOCKDEP=1` 补齐 `preempt_count`/`irq_depth` 与 `ASSERT_CAN_SLEEP()` 显式运行时契约。① 每核无锁二进制事件追踪、`/proc/trace` 与 Chrome Trace 导出已于 2026-12-27 闭环（[报告](superpowers/reports/2026-12-27-osref-5-percpu-events-report.md)） | ② 待验收：中断/关抢占上下文误睡眠触发 `ASSERT_CAN_SLEEP()` 负向用例通过 | Linux `ftrace` ring buffer · `might_sleep()` · seL4 显式契约 |
 | **OSREF-6** | P2（方向 6） | **UEFI A/B 双槽原子更新与启动失败自动回滚**。在 `boot/uefi` 与 ESP 分区引入轻量 `bootstate`（`active_slot`/`pending_slot`/`boot_tries`），`ospkg` 更新内核或系统基础包时写入非活动槽位并置尝试计数；用户态 `init` 启动至健康点后写入 `boot_ok` 提交，若早期崩溃则下次上电自动回滚旧槽位，提升 RPi5 与 x86_64 实机迭代效率。 | `hosttests` 覆盖状态机切换、尝试计数耗尽回滚与坏配置容错；双架构 QEMU 模拟坏内核槽位自动回滚到可用槽位 E2E 通过，并在物理机验证远程更新与回滚闭环。 | Android A/B Boot Slots · OSTree |
 
 **推进与范围约束**：
-- **优先级节奏**：`OSREF-2` 已全部闭环（①/②/③）；随后结合实机调优需求推进 `OSREF-6` / `OSREF-5`（② 显式内核契约），以及安全深化项 `OSREF-1`。
+- **优先级节奏**：`OSREF-2`（①/②/③）与 `OSREF-5`（①/②）已全部闭环；随后结合实机调优需求推进 `OSREF-6` 与安全深化项 `OSREF-1`。
 - **明确不引入项**：不照搬 Linux 重型设备/控制面抽象（完整 `kobject/sysfs`、`cgroups`/`namespaces`、`io_uring`）、不盲目扩张完整 POSIX/glibc/Wayland 兼容层、不做将 `bcache`/`ext2`/TCP 全部拆至用户态的极端微内核重构。
 
 ---
@@ -139,6 +138,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`OSREF-5` ② 显式内核睡眠契约（`ASSERT_CAN_SLEEP`）闭环**：复用 `percpu_t` 原 `vm_irq_depth` 槽位统一每核 `irq_depth`/`softirq_depth` SSOT 并收口 `aarch64/user_vm`；提供零开销 `ASSERT_CAN_SLEEP()`（仅 `KERNEL_LOCKDEP=1` 生效），覆盖 hard-IRQ / softirq / 纯 `preempt_disable()` 与 6 处核心阻塞原语，`test_lockdep` 补齐 6 组负向与边界用例 | 12-31 | [spec](superpowers/specs/2026-12-31-osref-5-assert-can-sleep-design.md) · [plan](superpowers/plans/2026-12-31-osref-5-assert-can-sleep-plan.md) |
 | **遗留 `libgui` 用户程序迁移（2026-12-31）**：`user/wm` 光标资产下沉 `libgfx` 并去除 `-lgui`；`/bin/wm_gui_app`、`/bin/monitor --windowed` 迁移至 `libui.so`；`/bin/gui_gallery` 与 `gui6a` 黄金回归退役（`ui_gallery` 取代）；剩余 `-lgui` 仅 3 个 libgui 专用探针 | 12-31 | [changelog](changelog.md#2026-12-31) · [gui](gui/gui.md#遗留-libgui-用户程序迁移2026-12-31) |
 | **路线图清理（2026-12-31，OPI6P 专题闭环移除）**：`OPI6P-M1`–`M4` 全部真机闭环，移除待办总览行与专题章节；同步更新 `docs/driver/driver.md` 现行驱动状态（双 RTL8126 纯 MSI-X、`CIXHA015` `EC0_` 风扇、Sky1 xHCI/Hub/TF/掉电持久性） | 12-31 | [driver](driver/driver.md#orange-pi-6-pluscix-p1-cd8160--sky1驱动接入2026-12-30--2026-12-31) · [changelog](changelog.md#2026-12-31) |
 | **`OPI6P-M2`–`M4` 全部真机闭环**：`M2` xHCI/HID/Hub 热插拔/TF 读盘/掉电持久性；`M3` RTL8126 单向量 MSI-X 修复（`23fe72dd`，RTT `0.065–0.150 ms`）+ `eth0`/`eth1` 双口与 GCS `testing`/`stable` 签名 channel 发布（`ospkg-20261231-318`）；`M4` `CIXHA015` `EC0_` 风扇接入（`8d520aee`）、Workbench 与优雅关机；顺手修复 `Ctrl-C` 误杀 `dropbear` 及 `/bin/console` 透传 `Ctrl-C`（`dd4ff2e0`） | 12-31 | [report](superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md) · [checklist](superpowers/reports/2026-12-31-opi6p-m4-hw-validation-checklist.md) |
