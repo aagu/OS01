@@ -251,8 +251,10 @@ void aarch64_early_mmu_map_arena_into(uint64_t tables[AARCH64_BOOT_PT_COUNT][512
 #ifndef OS01_HOST_TEST
 void aarch64_early_mmu_map_arena(uint64_t base_pa, uint64_t end_pa)
 {
-    uint64_t (*tables)[512] =
-        (uint64_t (*)[512])(uintptr_t)aarch64_boot_page_tables_addr();
+    uint64_t tables_va = aarch64_boot_page_tables_addr();
+    if (tables_va < UINT64_C(0xffff000000000000))
+        tables_va += UINT64_C(0xffff000000000000);
+    uint64_t (*tables)[512] = (uint64_t (*)[512])(uintptr_t)tables_va;
     aarch64_early_mmu_map_arena_into(tables, base_pa, end_pa);
     __asm__ volatile("dsb ishst\n\t"
                      "tlbi vmalle1is\n\t"
