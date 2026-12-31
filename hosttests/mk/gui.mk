@@ -326,16 +326,16 @@ gui-widget-public-types:
 	@mkdir -p $(GUI_WIDGET_DIR)
 	@echo "  [gui-widget] public type consumer: C11"
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -fsyntax-only \
-	    -I$(TESTS_DIR)/libgui/include \
+	    -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgfx \
 	    $(TEST_CASES)/gui_widget_public_consumer.c
 	@echo "  [gui-widget] public type consumer: C++17"
 	$(HOST_CC) -std=c++17 -Wall -Wextra -Werror -fsyntax-only -x c++ \
-	    -I$(TESTS_DIR)/libgui/include \
+	    -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgfx \
 	    $(TEST_CASES)/gui_widget_public_consumer.c
 	@echo "  [gui-widget] negative control: the value handle must NOT convert to void*"
 	@if $(HOST_CC) -std=c11 -Wall -Wextra \
 	    -Werror=incompatible-pointer-types -Werror=int-conversion \
-	    -fsyntax-only -I$(TESTS_DIR)/libgui/include \
+	    -fsyntax-only -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgfx \
 	    $(TEST_CASES)/gui_widget_public_negative.c \
 	    >$(GUI_WIDGET_DIR)/negative_c.log 2>&1; then \
 	    echo "ERROR: the value handle was accepted as a void* — the identity is forgeable" >&2; \
@@ -345,7 +345,7 @@ gui-widget-public-types:
 	    echo "ERROR: the negative control failed for the wrong reason" >&2; \
 	    cat $(GUI_WIDGET_DIR)/negative_c.log >&2; exit 1; }
 	@if $(HOST_CC) -std=c++17 -Wall -Wextra -fsyntax-only -x c++ \
-	    -I$(TESTS_DIR)/libgui/include \
+	    -I$(TESTS_DIR)/libgui/include -I$(TESTS_DIR)/libgfx \
 	    $(TEST_CASES)/gui_widget_public_negative.c \
 	    >$(GUI_WIDGET_DIR)/negative_cpp.log 2>&1; then \
 	    echo "ERROR: the value handle was accepted as a void* (C++) — the identity is forgeable" >&2; \
