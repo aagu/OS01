@@ -93,7 +93,7 @@ LINK_GROUP_libc-core-suite := $(LIBC_OBJS) $(TEST_BLD)/libc_rbtree.o
 
 # Aggregated libc stdio suite (vsprintf + fflush + stdio_registry + fread_fwrite_validate)
 LINK_CFLAGS_libc-stdio-suite = $(HOST_CFLAGS) -I$(TEST_MOCK) $(FRAMEWORK_INC) $(LIBC_INC)
-LINK_GROUP_libc-stdio-suite := $(LIBC_OBJS) \
+LINK_GROUP_libc-stdio-suite := $(LIBC_OBJS) $(TEST_BLD)/libc_strerror.o \
 		$(TEST_BLD)/libc_vasprintf.o $(TEST_BLD)/libc_printf.o \
 		$(TEST_BLD)/libc_stdio_file.o $(TEST_BLD)/libc_stdio_extras.o \
 		$(TEST_BLD)/stdio_test_shims.o

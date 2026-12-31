@@ -5,6 +5,7 @@
 
 ## 2026-12-31
 
+- fix(libc): **`vformatter` 支持 GNU `%m`（`strerror(errno)`）**（`libc/stdio/vsprintf.c`）：用户态 `printf` 家族此前把 `%m` 当未知转换原样输出，busybox 构建时 `STRERROR_FMT="%m"`，导致 ash 对不存在路径执行 `cd` 时报 `can't cd to nope: %m`。现按 `%s` 的宽度/精度/对齐输出 `strerror(errno)` 且不消费 `va_arg`；`libk` 无全局 `errno` 符号，内核侧保持字面量以免破坏内核链接。新增宿主用例 `test_sprintf_errno_modifier`，同步 `docs/libc/libc.md` 并重生成测试目录。
 - docs(roadmap,driver): **OPI6P（`M1`–`M4`）专题全部真机闭环并移除路线图待办**：
   - `OPI6P-M2`（`d57e1781`）：10/10 Sky1 xHCI + GIC SPI、GUID 根盘（含枚举顺序反转）、HID 键鼠实际输入与中断增量、`root-port-disconnect`（`portsc=0x00020ae1`）定位、USB 3.0 直连与 `05e3:0610` Hub 热插拔、板载 Genesys TF 读卡器（`05e3:0761`）枚举与 MBR 读取、`poweroff` + 拔电源线掉电持久性 SHA-256 逐字节一致。
   - `fix(console,inittab)`（`dd4ff2e0`）：`dropbear` 改用 `/bin/setsid /bin/dropbear -R -F` 脱离 `pgrp=1`；`/bin/console` 启动 PTY 后清掉物理 `tty_fd` 的 `ISIG`（退出前恢复），修复 `Ctrl-C` 误杀 `dropbear` 及 `mousetest` 无法退出问题。

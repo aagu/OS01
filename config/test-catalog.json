@@ -10806,6 +10806,7 @@
         "test_sprintf_char",
         "test_sprintf_ptr",
         "test_sprintf_percent",
+        "test_sprintf_errno_modifier",
         "test_sprintf_unsigned",
         "test_sprintf_longlong",
         "test_sprintf_size_t_modifier",

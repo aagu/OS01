@@ -157,6 +157,10 @@ $(TEST_BLD)/libc_strdup.o: $(LIBC_SRC)/string/strdup.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) -c $< -o $@
 
+$(TEST_BLD)/libc_strerror.o: $(LIBC_SRC)/string/strerror.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
+
 $(TEST_BLD)/libc_vsprintf.o: $(LIBC_SRC)/stdio/vsprintf.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@

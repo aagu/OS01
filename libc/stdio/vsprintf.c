@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <limits.h>
 #include <stdio/internal.h>
+#if !defined(__is_libk)
+#include <errno.h>
+#endif
 #ifndef __is_libk
 /* Float-format conversion depends on `double` type support; the libk
  * build uses -mgeneral-regs-only (no FPU/FP registers), so the floatconv
@@ -448,6 +451,21 @@ size_t vformatter(char *dst, size_t cap, const char *fmt, va_list ap, int perfor
 			case '%':
 				vf_out(&st, '%');
 				break;
+
+			case 'm': {
+				/* GNU extension: strerror(errno), consuming no argument.
+				 * busybox is built with STRERROR_FMT="%m" (include/libbb.h),
+				 * so ash's perror-style messages (e.g. `cd`) rely on it.
+				 * libk has no universal errno symbol and never formats %m;
+				 * keep the literal there to leave the kernel link closed. */
+#if !defined(__is_libk)
+				vf_string(&st, strerror(errno), field_width, precision, flags);
+#else
+				vf_out(&st, '%');
+				vf_out(&st, 'm');
+#endif
+				break;
+			}
 
 			default:
 				vf_out(&st, '%');

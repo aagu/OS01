@@ -79,6 +79,8 @@ make PROFILE=x86_64-clang test-libc-dir-red
 
 **printf 的长度修饰符。** 格式化核心 `vformatter`（`libc/stdio/vsprintf.c`）识别 `h` / `l` / `ll` / `L` / `Z` / `z`：`l` 取 `long`；`ll`、`L`、`Z` 取 `long long`（`L`/`Z` 是本实现沿用的历史拼写，非标准）；`z` 取 `size_t`——`%zu`/`%zo`/`%zx`/`%zX` 读 `size_t`，`%zd`/`%zi` 读 `ssize_t`，`%zn` 写 `size_t *`；`h` 目前仍按 `int` 处理。`z` / `j` / `t`（C99 `size_t` / `intmax_t` / `ptrdiff_t`，其中 `j` 与 `t` 于 `d4aab97` 补齐）**只**对 `d`/`i`/`o`/`u`/`x`/`X`/`n` 有效——`%zs`、`%zc`、`%zf` 这类无效规格**原样输出且不消费 `va_arg`**（消费一个类型不对的参数会让后面所有转换错位）。
 
+**GNU `%m`。** 用户态 `vformatter` 支持 `%m`：按 `%s` 的宽度/精度/对齐规则输出 `strerror(errno)`，不消费 `va_arg`（busybox 以 `STRERROR_FMT="%m"` 构建，ash 的 `cd` 等报错依赖它）。`libk` 没有全局 `errno` 符号，内核侧 `%m` 仍输出字面量。
+
 **非标准 `FILE*` 的 4 KiB 惰性写缓冲（`4566503`）。** 普通文件流在首次写入时按需启用 4 KiB 写缓冲，在缓冲满、`fflush`/`fclose`/`fseeko`/`ftello`/`freopen`、写后转读及进程 `exit()` 时自动冲刷，避免逐字节 `fputc` 造成 `write(2)` 放大。
 
 **流的条数上限 32。** `OPEN_FILES_MAX = 32`（`libc/stdio/stdio_file.c`）：同一时刻最多

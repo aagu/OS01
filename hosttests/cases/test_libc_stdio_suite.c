@@ -96,6 +96,35 @@ static void test_sprintf_percent(void) {
     assert_str_eq(buf, "100%");
 }
 
+/* GNU %m: emits strerror(errno) and consumes no argument.  busybox is
+ * built with STRERROR_FMT="%m" (see include/libbb.h), so ash's error
+ * paths (e.g. `cd` to a missing directory) depend on it. */
+static void test_sprintf_errno_modifier(void) {
+    char buf[256];
+
+    errno = ENOENT;
+    my_sprintf(buf, "can't cd to nope: %m");
+    assert_str_eq(buf, "can't cd to nope: No such file or directory");
+
+    errno = EACCES;
+    my_sprintf(buf, "[%m]");
+    assert_str_eq(buf, "[Permission denied]");
+
+    /* %m must not consume a va_list slot: the %d after it sees its own arg. */
+    errno = EINVAL;
+    my_sprintf(buf, "%m|%d", 7);
+    assert_str_eq(buf, "Invalid argument|7");
+
+    /* flags/width/precision behave as they do for %s. */
+    errno = EIO;
+    my_sprintf(buf, "[%12m]");
+    assert_str_eq(buf, "[   I/O error]");
+    my_sprintf(buf, "[%-12m]");
+    assert_str_eq(buf, "[I/O error   ]");
+    my_sprintf(buf, "[%.6m]");
+    assert_str_eq(buf, "[I/O er]");
+}
+
 static void test_sprintf_unsigned(void) {
     char buf[256];
     my_sprintf(buf, "%u", 42u);
@@ -326,6 +355,7 @@ HOST_CASE(libc_stdio_suite, test_sprintf_multiple, NULL, test_sprintf_multiple, 
 HOST_CASE(libc_stdio_suite, test_sprintf_char, NULL, test_sprintf_char, NULL);
 HOST_CASE(libc_stdio_suite, test_sprintf_ptr, NULL, test_sprintf_ptr, NULL);
 HOST_CASE(libc_stdio_suite, test_sprintf_percent, NULL, test_sprintf_percent, NULL);
+HOST_CASE(libc_stdio_suite, test_sprintf_errno_modifier, NULL, test_sprintf_errno_modifier, NULL);
 HOST_CASE(libc_stdio_suite, test_sprintf_unsigned, NULL, test_sprintf_unsigned, NULL);
 HOST_CASE(libc_stdio_suite, test_sprintf_longlong, NULL, test_sprintf_longlong, NULL);
 HOST_CASE(libc_stdio_suite, test_sprintf_size_t_modifier, NULL, test_sprintf_size_t_modifier, NULL);
