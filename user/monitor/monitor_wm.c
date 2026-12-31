@@ -4,7 +4,6 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -14,12 +13,10 @@
 #include <time.h>
 #include <unistd.h>
 
-#include <gui/gui_event.h>
-#include <gui/gui_input.h>
-#include <gui/gui_layout.h>
-#include <gui/gui_platform.h>
-#include <gui/gui_widget.h>
-#include <wm/wm_proto.h>
+#include <ui/ui.h>
+#include <ui/widgets.h>
+#include <ui/wm_bridge.h>
+#include <wm/wm.h>
 
 #include <monitor/collect.h>
 #include <monitor/model.h>
@@ -44,28 +41,28 @@ static uint64_t mono_now_ns(void)
 }
 
 typedef struct {
-    gui_platform_t *platform;
-    gui_widget_t    root;
-    gui_widget_t    lbl_tabs;
-    gui_widget_t    lbl_cpu;
-    gui_widget_t    lbl_mem;
-    gui_widget_t    lbl_therm;
-    gui_widget_t    lbl_cores[MONITOR_WM_MAX_CPU_LABELS];
-    gui_widget_t    lbl_more;
-    gui_widget_t    lbl_proc_hdr;
-    gui_widget_t    lbl_procs[MONITOR_WM_MAX_PROC_ROWS];
-    gui_widget_t    lbl_footer;
-    const char     *probe_path;
-    uint32_t        width;
-    uint32_t        height;
-    unsigned        rounds;
-    uint32_t        ncpu;
-    uint32_t        nproc;
-    monitor_wm_theme_t theme;
-    monitor_wm_tab_t   active_tab;
-    uint32_t           instance;
-    bool               tab_dirty;
-    bool               quit_requested;
+    ui_wm_app_t            *wm_app;
+    ui_ctx_t               *ctx;
+    const char             *probe_path;
+    uint32_t                width;
+    uint32_t                height;
+    unsigned                rounds;
+    uint32_t                ncpu;
+    uint32_t                nproc;
+    monitor_wm_theme_t      theme;
+    monitor_wm_tab_t        active_tab;
+    uint32_t                instance;
+    bool                    quit_requested;
+    bool                    probe_dirty;
+    int                     max_samples;
+    struct monitor_model   *model;
+    struct monitor_sample  *sample;
+    char                    cpu_summary[96];
+    char                    mem_summary[96];
+    char                    therm_summary[96];
+    char                    cpu_rows[MONITOR_WM_MAX_CPU_LABELS][64];
+    char                    cpu_more[64];
+    char                    proc_rows[MONITOR_WM_MAX_PROC_ROWS][96];
 } monitor_wm_app_t;
 
 static void write_probe(const monitor_wm_app_t *app)
@@ -117,167 +114,31 @@ static void write_probe(const monitor_wm_app_t *app)
     }
 }
 
-static bool on_wm_key(const gui_key_event_t *event, void *userdata)
+static void refresh_content(monitor_wm_app_t *app, const struct monitor_model *model)
 {
-    monitor_wm_app_t *app = (monitor_wm_app_t *)userdata;
-    if (!app || !event) return false;
-    if (event->action == GUI_KEY_DOWN) {
-        if (event->codepoint == 'q' || event->codepoint == 'Q') {
-            app->quit_requested = true;
-            return true;
-        }
-        if (event->codepoint == '1') {
-            app->active_tab = MONITOR_WM_TAB_OVERVIEW;
-            app->tab_dirty = true;
-            return true;
-        }
-        if (event->codepoint == '2') {
-            app->active_tab = MONITOR_WM_TAB_CPU;
-            app->tab_dirty = true;
-            return true;
-        }
-        if (event->codepoint == '3') {
-            app->active_tab = MONITOR_WM_TAB_PROCS;
-            app->tab_dirty = true;
-            return true;
-        }
-        if (event->codepoint == '\t') {
-            app->active_tab = (monitor_wm_tab_t)(((int)app->active_tab + 1) % (int)MONITOR_WM_TAB_COUNT);
-            app->tab_dirty = true;
-            return true;
-        }
-        if (event->codepoint == 't' || event->codepoint == 'T') {
-            monitor_wm_theme_resolve(app->theme.seed, app->theme.dark ? 0 : 1, &app->theme);
-            app->tab_dirty = true;
-            return true;
-        }
-    }
-    return false;
-}
+    if (!app || !model) return;
 
-static void layout_widgets(monitor_wm_app_t *app, uint32_t w, uint32_t h)
-{
-    if (!app || !app->platform) return;
-    app->width = w;
-    app->height = h;
-
-    int32_t pad = 12;
-    int32_t inner_w = (w > 24u) ? (int32_t)(w - 24u) : 100;
-    int32_t col_w = inner_w / 2;
-    int32_t row_h = 18;
-    int32_t y = pad;
-
-    /* M3 Tab bar */
-    gui_geometry_t g = { pad, y, GUI_SIZE_PX((uint32_t)inner_w), GUI_SIZE_PX((uint32_t)row_h) };
-    gui_widget_set_geometry(app->platform, app->lbl_tabs, &g);
-    y += row_h + 6;
-
-    /* Summary bar: 3 labels */
-    g.y = y;
-    gui_widget_set_geometry(app->platform, app->lbl_cpu, &g);
-    y += row_h + 2;
-
-    g.y = y;
-    gui_widget_set_geometry(app->platform, app->lbl_mem, &g);
-    y += row_h + 2;
-
-    g.y = y;
-    gui_widget_set_geometry(app->platform, app->lbl_therm, &g);
-    y += row_h + 8;
-
-    /* Per-CPU grid: 2 columns x 8 rows = 16 core labels */
-    for (uint32_t i = 0u; i < MONITOR_WM_MAX_CPU_LABELS; ++i) {
-        int32_t col = (int32_t)(i & 1u);
-        int32_t r   = (int32_t)(i >> 1);
-        gui_geometry_t cg = {
-            pad + col * col_w,
-            y + r * row_h,
-            GUI_SIZE_PX((uint32_t)(col_w > 8 ? col_w - 8 : col_w)),
-            GUI_SIZE_PX((uint32_t)row_h),
-        };
-        gui_widget_set_geometry(app->platform, app->lbl_cores[i], &cg);
-    }
-    y += 8 * row_h + 2;
-
-    /* Overflow summary label */
-    g.y = y;
-    gui_widget_set_geometry(app->platform, app->lbl_more, &g);
-    y += row_h + 6;
-
-    /* Process table header + 12 rows */
-    g.y = y;
-    gui_widget_set_geometry(app->platform, app->lbl_proc_hdr, &g);
-    y += row_h + 2;
-
-    for (uint32_t i = 0u; i < MONITOR_WM_MAX_PROC_ROWS; ++i) {
-        g.y = y + (int32_t)i * row_h;
-        gui_widget_set_geometry(app->platform, app->lbl_procs[i], &g);
-    }
-
-    int32_t footer_y = (h > (uint32_t)(row_h + pad))
-        ? (int32_t)(h - (uint32_t)(row_h + pad))
-        : (y + (int32_t)MONITOR_WM_MAX_PROC_ROWS * row_h + 4);
-    g.y = footer_y;
-    gui_widget_set_geometry(app->platform, app->lbl_footer, &g);
-}
-
-static void apply_tab_visibility(monitor_wm_app_t *app)
-{
-    if (!app || !app->platform) return;
-    char tab_line[96];
-    monitor_wm_fmt_tab_bar(app->active_tab, app->theme.dark != 0, tab_line, sizeof(tab_line));
-    gui_widget_set_text(app->platform, app->lbl_tabs, tab_line);
-
-    bool show_summary = (app->active_tab == MONITOR_WM_TAB_OVERVIEW || app->active_tab == MONITOR_WM_TAB_CPU);
-    bool show_cores   = (app->active_tab == MONITOR_WM_TAB_OVERVIEW || app->active_tab == MONITOR_WM_TAB_CPU);
-    bool show_procs   = (app->active_tab == MONITOR_WM_TAB_OVERVIEW || app->active_tab == MONITOR_WM_TAB_PROCS);
-
-    gui_widget_set_visible(app->platform, app->lbl_cpu, show_summary);
-    gui_widget_set_visible(app->platform, app->lbl_mem, show_summary);
-    gui_widget_set_visible(app->platform, app->lbl_therm, show_summary);
-    for (uint32_t i = 0u; i < MONITOR_WM_MAX_CPU_LABELS; ++i) {
-        gui_widget_set_visible(app->platform, app->lbl_cores[i], show_cores);
-    }
-    gui_widget_set_visible(app->platform, app->lbl_more, show_cores);
-    gui_widget_set_visible(app->platform, app->lbl_proc_hdr, show_procs);
-    for (uint32_t i = 0u; i < MONITOR_WM_MAX_PROC_ROWS; ++i) {
-        gui_widget_set_visible(app->platform, app->lbl_procs[i], show_procs);
-    }
-}
-
-static void refresh_widgets(monitor_wm_app_t *app, const struct monitor_model *model)
-{
-    if (!app || !app->platform || !model) return;
-    char line[96];
-    apply_tab_visibility(app);
-
-    monitor_wm_fmt_cpu_summary(model, line, sizeof(line));
-    gui_widget_set_text(app->platform, app->lbl_cpu, line);
-
-    monitor_wm_fmt_mem_summary(model, line, sizeof(line));
-    gui_widget_set_text(app->platform, app->lbl_mem, line);
-
-    monitor_wm_fmt_thermal_summary(model, line, sizeof(line));
-    gui_widget_set_text(app->platform, app->lbl_therm, line);
+    monitor_wm_fmt_cpu_summary(model, app->cpu_summary, sizeof(app->cpu_summary));
+    monitor_wm_fmt_mem_summary(model, app->mem_summary, sizeof(app->mem_summary));
+    monitor_wm_fmt_thermal_summary(model, app->therm_summary, sizeof(app->therm_summary));
 
     for (uint32_t i = 0u; i < MONITOR_WM_MAX_CPU_LABELS; ++i) {
         if (i < model->ncpu_rows) {
-            monitor_wm_fmt_cpu_row(&model->cpu_rows[i], line, sizeof(line));
-            gui_widget_set_text(app->platform, app->lbl_cores[i], line);
+            monitor_wm_fmt_cpu_row(&model->cpu_rows[i], app->cpu_rows[i],
+                                   sizeof(app->cpu_rows[i]));
         } else {
-            gui_widget_set_text(app->platform, app->lbl_cores[i], "");
+            app->cpu_rows[i][0] = '\0';
         }
     }
 
-    monitor_wm_fmt_cpu_overflow(model->ncpu_rows, line, sizeof(line));
-    gui_widget_set_text(app->platform, app->lbl_more, line);
+    monitor_wm_fmt_cpu_overflow(model->ncpu_rows, app->cpu_more, sizeof(app->cpu_more));
 
     for (uint32_t i = 0u; i < MONITOR_WM_MAX_PROC_ROWS; ++i) {
         if (i < model->nproc_rows && model->proc_rows) {
-            monitor_wm_fmt_proc_row(&model->proc_rows[i], line, sizeof(line));
-            gui_widget_set_text(app->platform, app->lbl_procs[i], line);
+            monitor_wm_fmt_proc_row(&model->proc_rows[i], app->proc_rows[i],
+                                    sizeof(app->proc_rows[i]));
         } else {
-            gui_widget_set_text(app->platform, app->lbl_procs[i], "");
+            app->proc_rows[i][0] = '\0';
         }
     }
 
@@ -285,11 +146,185 @@ static void refresh_widgets(monitor_wm_app_t *app, const struct monitor_model *m
     app->nproc = model->nproc_rows;
 }
 
+static void handle_keys(monitor_wm_app_t *app, ui_ctx_t *ctx)
+{
+    uint32_t kcnt = ui_frame_key_count(ctx);
+    for (uint32_t i = 0u; i < kcnt; ++i) {
+        const ui_key_event_t *ev = ui_frame_key_at(ctx, i);
+        if (!ev || ev->action != UI_KEY_ACTION_DOWN) continue;
+        uint32_t cp = ev->codepoint;
+        if (cp == 'q' || cp == 'Q') {
+            app->quit_requested = true;
+            ui_consume_frame_key(ctx, i);
+        } else if (cp == '1') {
+            if (app->active_tab != MONITOR_WM_TAB_OVERVIEW) {
+                app->active_tab = MONITOR_WM_TAB_OVERVIEW;
+                app->probe_dirty = true;
+            }
+            ui_consume_frame_key(ctx, i);
+        } else if (cp == '2') {
+            if (app->active_tab != MONITOR_WM_TAB_CPU) {
+                app->active_tab = MONITOR_WM_TAB_CPU;
+                app->probe_dirty = true;
+            }
+            ui_consume_frame_key(ctx, i);
+        } else if (cp == '3') {
+            if (app->active_tab != MONITOR_WM_TAB_PROCS) {
+                app->active_tab = MONITOR_WM_TAB_PROCS;
+                app->probe_dirty = true;
+            }
+            ui_consume_frame_key(ctx, i);
+        } else if (cp == '\t' || ev->key == UI_KEY_TAB) {
+            app->active_tab = (monitor_wm_tab_t)
+                (((int)app->active_tab + 1) % (int)MONITOR_WM_TAB_COUNT);
+            app->probe_dirty = true;
+            ui_consume_frame_key(ctx, i);
+        } else if (cp == 't' || cp == 'T') {
+            monitor_wm_theme_resolve(app->theme.seed, app->theme.dark ? 0 : 1, &app->theme);
+            ui_set_theme(ctx, (ui_seed_t)app->theme.seed, app->theme.dark != 0);
+            app->probe_dirty = true;
+            ui_consume_frame_key(ctx, i);
+        }
+    }
+}
+
+static ui_text_style_t text_style(int32_t size_dp, uint32_t color, bool mono)
+{
+    ui_text_style_t ts;
+    memset(&ts, 0, sizeof(ts));
+    ts.family = GFX_FONT_FAMILY_SANS;
+    ts.size_dp = size_dp;
+    ts.color_argb = color;
+    ts.monospace = mono;
+    return ts;
+}
+
+static void build_content(ui_ctx_t *ctx, monitor_wm_app_t *app,
+                          const ui_color_scheme_t *cs,
+                          bool show_summary, bool show_cores, bool show_procs)
+{
+    ui_style_t sv_st;
+    memset(&sv_st, 0, sizeof(sv_st));
+    sv_st.dir = UI_DIR_COLUMN;
+    sv_st.w = UI_SIZE_GROW(1);
+    sv_st.h = UI_SIZE_GROW(1);
+    sv_st.gap_dp = 2;
+
+    UI_SCROLL_VIEW(ctx, "mon_scroll", sv_st) {
+        if (show_summary) {
+            ui_text(ctx, "sum_cpu", app->cpu_summary,
+                    text_style(UI_TEXT_BODY, cs->on_surface, false));
+            ui_text(ctx, "sum_mem", app->mem_summary,
+                    text_style(UI_TEXT_BODY, cs->on_surface, false));
+            ui_text(ctx, "sum_therm", app->therm_summary,
+                    text_style(UI_TEXT_BODY, cs->on_surface_variant, false));
+        }
+
+        if (show_cores) {
+            ui_style_t row_st;
+            memset(&row_st, 0, sizeof(row_st));
+            row_st.dir = UI_DIR_ROW;
+            row_st.w = UI_SIZE_GROW(1);
+            row_st.h = UI_SIZE_FIT();
+            row_st.gap_dp = UI_SPACE_2;
+
+            ui_style_t cell_st;
+            memset(&cell_st, 0, sizeof(cell_st));
+            cell_st.w = UI_SIZE_GROW(1);
+            cell_st.h = UI_SIZE_FIT();
+
+            for (uint32_t row = 0u; row < MONITOR_WM_MAX_CPU_LABELS / 2u; ++row) {
+                uint32_t a = row * 2u;
+                uint32_t b = a + 1u;
+                if (app->cpu_rows[a][0] == '\0' && app->cpu_rows[b][0] == '\0') break;
+                UI_ID_INDEX(ctx, (uint64_t)row) {
+                    UI_ROW(ctx, "cpu_row", row_st) {
+                        UI_BOX(ctx, "cpu_l", cell_st) {
+                            if (app->cpu_rows[a][0] != '\0') {
+                                ui_text(ctx, "cpu_t", app->cpu_rows[a],
+                                        text_style(UI_TEXT_LABEL, cs->on_surface, true));
+                            }
+                        }
+                        UI_BOX(ctx, "cpu_r", cell_st) {
+                            if (app->cpu_rows[b][0] != '\0') {
+                                ui_text(ctx, "cpu_t", app->cpu_rows[b],
+                                        text_style(UI_TEXT_LABEL, cs->on_surface, true));
+                            }
+                        }
+                    }
+                }
+            }
+            if (app->cpu_more[0] != '\0') {
+                ui_text(ctx, "cpu_more", app->cpu_more,
+                        text_style(UI_TEXT_LABEL, cs->on_surface_variant, true));
+            }
+        }
+
+        if (show_procs) {
+            ui_text(ctx, "proc_hdr", "  PID  S    CPU%     RSS  NAME",
+                    text_style(UI_TEXT_LABEL, cs->on_surface_variant, true));
+            for (uint32_t i = 0u; i < MONITOR_WM_MAX_PROC_ROWS; ++i) {
+                if (app->proc_rows[i][0] == '\0') break;
+                UI_ID_INDEX(ctx, (uint64_t)i) {
+                    ui_text(ctx, "proc_row", app->proc_rows[i],
+                            text_style(UI_TEXT_LABEL, cs->on_surface, true));
+                }
+            }
+        }
+    }
+}
+
+static void on_build_frame(ui_ctx_t *ctx, void *user_data)
+{
+    monitor_wm_app_t *app = (monitor_wm_app_t *)user_data;
+    if (!app || !ctx) return;
+
+    handle_keys(app, ctx);
+
+    int32_t vw = 0, vh = 0;
+    ui_get_viewport(ctx, &vw, &vh);
+    if ((uint32_t)vw != app->width || (uint32_t)vh != app->height) {
+        app->width = (uint32_t)vw;
+        app->height = (uint32_t)vh;
+        app->probe_dirty = true;
+    }
+
+    const ui_color_scheme_t *cs = ui_get_theme(ctx);
+
+    ui_style_t root_st;
+    memset(&root_st, 0, sizeof(root_st));
+    root_st.dir = UI_DIR_COLUMN;
+    root_st.w = UI_SIZE_GROW(1);
+    root_st.h = UI_SIZE_GROW(1);
+    root_st.padding = UI_EDGES_ALL(UI_SPACE_3);
+    root_st.gap_dp = UI_SPACE_2;
+    root_st.bg_argb = cs->surface;
+
+    UI_COLUMN(ctx, "mon_root", root_st) {
+        static const char *const labels[3] = { "Overview", "CPUs", "Procs" };
+        int32_t sel = (int32_t)app->active_tab;
+        if (ui_tabs(ctx, "mon_tabs", labels, MONITOR_WM_TAB_COUNT, &sel)) {
+            app->active_tab = (monitor_wm_tab_t)sel;
+            app->probe_dirty = true;
+        }
+
+        char hint[64];
+        snprintf(hint, sizeof(hint), "Theme: %s | [1/2/3/Tab] View | [t] Theme | [q] Quit",
+                 app->theme.dark ? "Dark" : "Light");
+        ui_text(ctx, "mon_hint", hint,
+                text_style(UI_TEXT_LABEL, cs->on_surface_variant, false));
+
+        bool show_summary = (app->active_tab == MONITOR_WM_TAB_OVERVIEW ||
+                             app->active_tab == MONITOR_WM_TAB_CPU);
+        bool show_procs = (app->active_tab == MONITOR_WM_TAB_OVERVIEW ||
+                           app->active_tab == MONITOR_WM_TAB_PROCS);
+        build_content(ctx, app, cs, show_summary, show_summary, show_procs);
+    }
+}
+
 int monitor_wm_run(const struct monitor_wm_config *cfg)
 {
     int rc = 1;
-    gui_platform_t *platform = NULL;
-    gui_input_t *input = NULL;
     struct monitor_model *model = NULL;
     struct monitor_sample *sample = NULL;
     monitor_wm_app_t *app = NULL;
@@ -301,10 +336,8 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
     char title_buf[96];
     uint32_t instance = cfg ? cfg->instance : 0u;
     monitor_wm_format_title(cfg ? cfg->title : NULL, instance, title_buf, sizeof(title_buf));
-    const char *title = title_buf;
     uint32_t init_w = (cfg && cfg->width >= 240u) ? cfg->width : MONITOR_WM_DEFAULT_W;
     uint32_t init_h = (cfg && cfg->height >= 200u) ? cfg->height : MONITOR_WM_DEFAULT_H;
-    int max_samples = cfg ? cfg->samples : -1;
 
     g_wm_exit = 0;
     signal(SIGPIPE, SIG_IGN);
@@ -319,81 +352,57 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
     monitor_model_init(model);
     monitor_sample_init(sample);
 
-    gui_config_t pcfg = {
-        .mode = GUI_MODE_WINDOWED,
-        .width = init_w,
-        .height = init_h,
-        .buffer_lines = 0,
-        .window_title = title,
-        .wm_socket_path = sock_path,
-        .window_flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
-    };
-    platform = gui_platform_create(&pcfg);
-    if (!platform) goto cleanup;
-
-    gui_input_config_t icfg = {
-        .mode = GUI_INPUT_WINDOWED,
-        .require_mouse = false,
-    };
-    input = gui_input_create(platform, &icfg);
-    if (!input) goto cleanup;
-
-    app->platform = platform;
     app->probe_path = cfg ? cfg->probe_path : NULL;
     app->instance = instance;
+    app->max_samples = cfg ? cfg->samples : -1;
     app->active_tab = (cfg && (uint32_t)cfg->initial_tab < (uint32_t)MONITOR_WM_TAB_COUNT)
                       ? cfg->initial_tab : MONITOR_WM_TAB_OVERVIEW;
+    app->model = model;
+    app->sample = sample;
+
     monitor_wm_theme_resolve(cfg ? cfg->seed : GFX_SEED_SAGE,
                              (cfg && cfg->dark == 0) ? 0 : 1,
                              &app->theme);
 
-    /* Create fixed <= 36 widget tree once; never destroy/recreate per frame. */
-    if (gui_widget_create(platform, GUI_WIDGET_NONE, GUI_WIDGET_CONTAINER, &app->root) != 0 ||
-        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_tabs) != 0 ||
-        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_cpu) != 0 ||
-        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_mem) != 0 ||
-        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_therm) != 0 ||
-        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_more) != 0 ||
-        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_proc_hdr) != 0 ||
-        gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_footer) != 0) {
+    ui_wm_app_config_t wcfg;
+    memset(&wcfg, 0, sizeof(wcfg));
+    wcfg.title = title_buf;
+    wcfg.width = init_w;
+    wcfg.height = init_h;
+    wcfg.flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+    wcfg.socket_path = sock_path;
+    wcfg.extra_fd = -1;
+
+    app->wm_app = ui_wm_app_create(&wcfg);
+    if (!app->wm_app) {
+        fprintf(stderr, "monitor: failed to create window (%s)\n",
+                errno ? strerror(errno) : "unknown");
         goto cleanup;
     }
-    for (uint32_t i = 0u; i < MONITOR_WM_MAX_CPU_LABELS; ++i) {
-        if (gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_cores[i]) != 0) {
-            goto cleanup;
-        }
-    }
-    for (uint32_t i = 0u; i < MONITOR_WM_MAX_PROC_ROWS; ++i) {
-        if (gui_widget_create(platform, app->root, GUI_WIDGET_LABEL, &app->lbl_procs[i]) != 0) {
-            goto cleanup;
-        }
-    }
+    app->ctx = ui_wm_app_ctx(app->wm_app);
+    ui_set_theme(app->ctx, (ui_seed_t)app->theme.seed, app->theme.dark != 0);
 
-    gui_widget_set_text(platform, app->lbl_proc_hdr, "  PID  S    CPU%     RSS  NAME");
-    gui_widget_set_text(platform, app->lbl_footer, "[1/2/3/Tab] View | [t] Theme | [q] Quit");
-    layout_widgets(app, gui_platform_get_width(platform), gui_platform_get_height(platform));
-    gui_input_set_key_handler(input, on_wm_key, app);
+    int32_t vw = 0, vh = 0;
+    ui_get_viewport(app->ctx, &vw, &vh);
+    app->width = (uint32_t)vw;
+    app->height = (uint32_t)vh;
 
     /* Take initial sample immediately so first frame has real counts. */
     (void)monitor_collect(sample);
     (void)monitor_model_update(model, sample);
     monitor_sample_destroy(sample);
-    refresh_widgets(app, model);
+    refresh_content(app, model);
     app->rounds = 1u;
+    ui_wm_app_mark_dirty(app->wm_app);
 
-    uint32_t next_delay = 0u;
-    gui_status_t st = gui_platform_step(platform, &next_delay);
-    if (st == GUI_STATUS_CLOSED) {
-        rc = 0;
-        goto cleanup;
-    }
+    int step = ui_wm_app_step_once(app->wm_app, 0, on_build_frame, app);
+    if (step < 0) goto cleanup;
     write_probe(app);
+    app->probe_dirty = false;
 
     uint64_t deadline = mono_now_ns() + MONITOR_WM_PERIOD_NS;
-    struct pollfd fds[4];
-
     while (!g_wm_exit && !app->quit_requested) {
-        if (max_samples >= 0 && app->rounds >= (unsigned)max_samples) {
+        if (app->max_samples >= 0 && app->rounds >= (unsigned)app->max_samples) {
             break;
         }
 
@@ -401,67 +410,35 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
         int timeout_ms = 50;
         if (now < deadline) {
             uint64_t rem_ms = (deadline - now + 999999ULL) / 1000000ULL;
-            if (rem_ms > 50ULL) rem_ms = 50ULL;
-            timeout_ms = (int)rem_ms;
+            if (rem_ms < 50ULL) timeout_ms = (int)rem_ms;
         } else {
             timeout_ms = 0;
         }
 
-        int want = gui_input_get_pollfds(input, fds);
-        if (want > 0) {
-            int pr = poll(fds, (nfds_t)want, timeout_ms);
-            if (pr > 0) {
-                gui_input_dispatch(input, fds, (size_t)want);
-            } else if (pr < 0 && errno != EINTR) {
-                rc = 1;
-                goto cleanup;
-            }
-        } else if (timeout_ms > 0) {
-            (void)poll(NULL, 0, timeout_ms);
-        }
-
-        if (g_wm_exit || app->quit_requested) break;
-
-        if (app->tab_dirty) {
-            app->tab_dirty = false;
-            apply_tab_visibility(app);
+        step = ui_wm_app_step_once(app->wm_app, timeout_ms, on_build_frame, app);
+        if (step <= 0) break;
+        if (app->probe_dirty) {
             write_probe(app);
+            app->probe_dirty = false;
         }
+        if (g_wm_exit || app->quit_requested) break;
 
         now = mono_now_ns();
         if (now >= deadline) {
             (void)monitor_collect(sample);
             (void)monitor_model_update(model, sample);
             monitor_sample_destroy(sample);
-            refresh_widgets(app, model);
+            refresh_content(app, model);
             app->rounds++;
             write_probe(app);
+            app->probe_dirty = false;
 
             deadline += MONITOR_WM_PERIOD_NS;
             uint64_t after = mono_now_ns();
             while (after >= deadline) {
                 deadline += MONITOR_WM_PERIOD_NS;
             }
-        }
-
-        next_delay = 0u;
-        st = gui_platform_step(platform, &next_delay);
-        if (st == GUI_STATUS_EAGAIN) {
-            continue;
-        }
-        if (st == GUI_STATUS_CLOSED) {
-            break;
-        }
-        if (st != GUI_STATUS_OK) {
-            rc = 1;
-            goto cleanup;
-        }
-
-        uint32_t cw = gui_platform_get_width(platform);
-        uint32_t ch = gui_platform_get_height(platform);
-        if (cw != app->width || ch != app->height) {
-            layout_widgets(app, cw, ch);
-            write_probe(app);
+            ui_wm_app_mark_dirty(app->wm_app);
         }
     }
 
@@ -469,8 +446,7 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
     rc = 0;
 
 cleanup:
-    if (input) gui_input_destroy(input);
-    if (platform) gui_platform_destroy(platform);
+    if (app && app->wm_app) ui_wm_app_destroy(app->wm_app);
     if (sample) {
         monitor_sample_destroy(sample);
         free(sample);

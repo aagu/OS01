@@ -12,7 +12,7 @@
 #include <gui/gui_event.h>
 #include <gui/gui_input.h>
 #include <gui/gui_input_ps2.h>
-#include <gui_cursor_icon.h>
+#include <gfx_cursor_icon.h>
 #include <gui_input_private.h>
 #include <gui_platform_private.h>
 #include <gui_render_private.h>
@@ -521,12 +521,13 @@ int gui_input_dispatch_pointer(gui_input_t *input, const mouse_event_t *event)
     d->cursor_y = y;
 
     if (!was_shown || old_x != x || old_y != y) {
+        const gfx_bitmap_argb8888_t *cur = gfx_cursor_icon_get();
         gui_platform_mark_dirty_rect(platform, old_x, old_y,
-                                     (int32_t)gui_cursor_icon.width,
-                                     (int32_t)gui_cursor_icon.height);
+                                     (int32_t)cur->width,
+                                     (int32_t)cur->height);
         gui_platform_mark_dirty_rect(platform, x, y,
-                                     (int32_t)gui_cursor_icon.width,
-                                     (int32_t)gui_cursor_icon.height);
+                                     (int32_t)cur->width,
+                                     (int32_t)cur->height);
     }
 
     dispatch_pointer_widgets(input, x, y, event->buttons, event->wheel);

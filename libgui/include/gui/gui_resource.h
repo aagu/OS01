@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <gfx_cursor_icon.h>
 #include <gui/gui_platform.h>
 #include <gui/gui_theme.h>
 #include <gui/gui_widget.h>
@@ -86,12 +87,11 @@ typedef enum {
 
 /**
  * @brief ARGB8888 位图资产（straight alpha 0xAARRGGBB，行优先）
+ *
+ * Delegates to libgfx's shared cursor bitmap type so the cursor resource has
+ * one definition across the legacy libgui facade and the active libgfx API.
  */
-typedef struct {
-    uint16_t        width;
-    uint16_t        height;
-    const uint32_t *pixels;
-} gui_bitmap_argb8888_t;
+typedef gfx_bitmap_argb8888_t gui_bitmap_argb8888_t;
 
 /**
  * @brief 获取内嵌 16x24 ARGB8888 箭头光标资产（零控件依赖）

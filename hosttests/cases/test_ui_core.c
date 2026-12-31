@@ -362,11 +362,21 @@ static void test_form_factor_breakpoints(void)
 
     ui_ctx_t *ctx = make_ctx(1280, 720, 100);
     assert_eq(ui_form_factor(ctx), UI_FORM_DESKTOP);
+    int32_t vw = 0, vh = 0;
+    ui_get_viewport(ctx, &vw, &vh);
+    assert_eq(vw, 1280);
+    assert_eq(vh, 720);
     ui_set_scale_pct(ctx, 150);
     assert_eq(ui_form_factor(ctx), UI_FORM_COMPACT);
     ui_set_viewport(ctx, 390, 844);
+    ui_get_viewport(ctx, &vw, &vh);
+    assert_eq(vw, 390);
+    assert_eq(vh, 844);
     ui_set_scale_pct(ctx, 100);
     assert_eq(ui_form_factor(ctx), UI_FORM_MOBILE);
+    ui_get_viewport(NULL, &vw, &vh);
+    assert_eq(vw, 0);
+    assert_eq(vh, 0);
     ui_ctx_destroy(ctx);
 }
 

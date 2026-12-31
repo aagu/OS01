@@ -142,14 +142,14 @@ class TestGeneratedAssets(unittest.TestCase):
     def test_c_source_pixels_match_the_golden(self) -> None:
         with open(gen.OUT_C, "r", encoding="utf-8") as handle:
             text = handle.read()
-        m = re.search(r"gui_cursor_pixels_100\[[^\]]+\]\s*=\s*\{(.*?)\};", text, re.S)
+        m = re.search(r"gfx_cursor_pixels_100\[[^\]]+\]\s*=\s*\{(.*?)\};", text, re.S)
         self.assertIsNotNone(m)
         values = [int(v, 16) for v in re.findall(r"0x([0-9A-Fa-f]{8})u", m.group(1))]
         self.assertEqual(gen.ICON_W * gen.ICON_H, len(values))
         # Verify all 4 HiDPI scaled cursor tables exist with exact pixel counts
         for scale_pct, w, h in gen.SCALED_SIZES:
-            sm = re.search(rf"gui_cursor_pixels_{scale_pct}\[[^\]]+\]\s*=\s*\{{(.*?)\}};", text, re.S)
-            self.assertIsNotNone(sm, f"missing gui_cursor_pixels_{scale_pct}")
+            sm = re.search(rf"gfx_cursor_pixels_{scale_pct}\[[^\]]+\]\s*=\s*\{{(.*?)\}};", text, re.S)
+            self.assertIsNotNone(sm, f"missing gfx_cursor_pixels_{scale_pct}")
             svals = re.findall(r"0x([0-9A-Fa-f]{8})u", sm.group(1))
             self.assertEqual(w * h, len(svals))
         rows = load_golden_rows()

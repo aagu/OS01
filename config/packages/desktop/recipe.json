@@ -31,11 +31,6 @@
       "path": "/bin/settings"
     },
     {
-      "from": "artifact/gui_gallery.elf",
-      "mode": "0755",
-      "path": "/bin/gui_gallery"
-    },
-    {
       "from": "artifact/ui_gallery.elf",
       "mode": "0755",
       "path": "/bin/ui_gallery"
@@ -93,7 +88,7 @@
   "links": [],
   "name": "desktop",
   "protected": false,
-  "revision": 2,
+  "revision": 3,
   "services": [],
   "startup": [
     {

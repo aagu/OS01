@@ -78,6 +78,12 @@ void ui_set_viewport(ui_ctx_t *ctx, int32_t width, int32_t height)
     }
 }
 
+void ui_get_viewport(const ui_ctx_t *ctx, int32_t *out_width, int32_t *out_height)
+{
+    if (out_width) *out_width = ctx ? ctx->viewport_w : 0;
+    if (out_height) *out_height = ctx ? ctx->viewport_h : 0;
+}
+
 void ui_set_scale_pct(ui_ctx_t *ctx, uint32_t scale_pct)
 {
     if (!ctx) return;

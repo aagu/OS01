@@ -2140,7 +2140,7 @@ static void test_gfx_input_wrappers_only_intercept_the_registered_handle(void)
 #include <gui/gui_platform.h>
 #include <gui/gui_theme.h>
 #include <gui/gui_widget.h>
-#include <gui_cursor_icon.h>
+#include <gui/gui_resource.h>
 #include <gui_input_private.h>
 #include <gui_platform_private.h>
 #include <gui_pool_private.h>
@@ -2631,16 +2631,18 @@ static void test_hover_wheel_scroll_and_focus_preservation(void)
 
 static void test_cursor_icon_resource_and_rendering(void)
 {
-    assert_eq(16u, gui_cursor_icon.width);
-    assert_eq(24u, gui_cursor_icon.height);
-    assert_not_null(gui_cursor_icon.pixels);
+    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get();
+    assert_not_null(icon);
+    assert_eq(16u, icon->width);
+    assert_eq(24u, icon->height);
+    assert_not_null(icon->pixels);
 
     /* Verify cursor has transparent, opaque white, and opaque dark pixels */
     bool has_transparent = false;
     bool has_white = false;
     bool has_dark = false;
-    for (uint32_t i = 0; i < gui_cursor_icon.width * gui_cursor_icon.height; i++) {
-        uint32_t px = gui_cursor_icon.pixels[i];
+    for (uint32_t i = 0; i < icon->width * icon->height; i++) {
+        uint32_t px = icon->pixels[i];
         uint32_t a = px >> 24;
         uint32_t rgb = px & 0x00FFFFFFu;
         if (a == 0u) {
@@ -2656,14 +2658,14 @@ static void test_cursor_icon_resource_and_rendering(void)
     assert_true(has_dark);
 
     /* Hotspot (0, 0) is opaque dark outline */
-    assert_eq(0xFFu, gui_cursor_icon.pixels[0] >> 24);
+    assert_eq(0xFFu, icon->pixels[0] >> 24);
 
     /* Render cursor onto offscreen canvas and verify pixel changes */
     fx_t fx;
     fx_create(&fx, 120, 80, true);
     fx_move_to(&fx, 40, 30, 0);
     uint32_t px = gui_platform_get_pixel(fx.platform, 40, 30);
-    assert_eq(gui_cursor_icon.pixels[0] & 0x00FFFFFFu, px);
+    assert_eq(icon->pixels[0] & 0x00FFFFFFu, px);
     fx_destroy(&fx);
 }
 

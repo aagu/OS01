@@ -141,6 +141,8 @@ $(FT_MERGED_PIC_OBJ): $(FT_RAW_PIC_OBJ) $(FT_ARCHIVE) $(FT_BACKEND_SYMS) $(LOCAL
 	$(LLVM_OBJCOPY) --keep-global-symbols=$(FT_BACKEND_SYMS) $@.tmp.o $@
 	@rm -f $@.tmp.o
 
+$(BUILD_DIR)/gfx_cursor_icon.o $(BUILD_DIR)/gfx_cursor_icon.pic.o: $(LIBGFX_DIR)/gfx_cursor_icon.h
+
 $(BUILD_DIR)/%.o: $(LIBGFX_DIR)/%.c \
 		$(LIBGFX_DIR)/gfx.h \
 		$(LIBGFX_DIR)/internal.h \
@@ -176,7 +178,7 @@ install: $(ARCHIVE) $(SHARED)
 	@test -n "$(INSTALL_ROOT)" || { echo "ERROR: install requires INSTALL_ROOT (staging tree)"; exit 1; }
 	rm -rf $(INSTALL_ROOT)
 	mkdir -p $(INSTALL_ROOT)/usr/include $(INSTALL_ROOT)/usr/lib $(INSTALL_ROOT)/usr/share/licenses/freetype
-	cp $(LIBGFX_DIR)/gfx.h $(LIBGFX_DIR)/gfx_tokens.h $(LIBGFX_DIR)/gfx_m3.h $(LIBGFX_DIR)/gfx_icon.h $(LIBGFX_DIR)/gfx_font.h $(LIBGFX_DIR)/gfx_cjk_font.h $(INSTALL_ROOT)/usr/include/
+	cp $(LIBGFX_DIR)/gfx.h $(LIBGFX_DIR)/gfx_tokens.h $(LIBGFX_DIR)/gfx_m3.h $(LIBGFX_DIR)/gfx_icon.h $(LIBGFX_DIR)/gfx_cursor_icon.h $(LIBGFX_DIR)/gfx_font.h $(LIBGFX_DIR)/gfx_cjk_font.h $(INSTALL_ROOT)/usr/include/
 	cp $(ARCHIVE) $(INSTALL_ROOT)/usr/lib/libgfx.a
 	cp $(SHARED) $(INSTALL_ROOT)/usr/lib/libgfx.so
 	cp $(FT_LIC_DIR)/FTL.TXT $(INSTALL_ROOT)/usr/share/licenses/freetype/FTL.TXT

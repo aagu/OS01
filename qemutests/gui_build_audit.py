@@ -78,7 +78,6 @@ GUI_PRIVATE_HEADERS = (
     "gui_render_private.h",
     "gui_theme_private.h",
     "gui_tick.h",
-    "gui_cursor_icon.h",
     "gui_widget_private.h",
 )
 
@@ -1097,7 +1096,7 @@ PS2_ALLOWED_LIBGUI_MEMBERS = frozenset({"input_ps2.o"})
 PS2_FORBIDDEN_LIBGUI_MEMBERS = frozenset({
     "platform.o", "tick.o", "input.o", "input_dispatch.o", "input_focus.o", "native_pool.o", "render.o", "render_prim.o", "font.o",
     "widget.o", "layout.o", "appearance.o", "event.o", "focus.o",
-    "theme.o", "theme_apply.o", "cursor_icon.o", "gfx_client_policy.o",
+    "theme.o", "theme_apply.o", "gfx_client_policy.o",
 })
 
 # Every LVGL object is named lv_*.o.
@@ -2024,7 +2023,6 @@ def audit_sysroot_and_build(
         "usr/include/gui/gui_render_private.h",
         "usr/include/gui/gui_theme_private.h",
         "usr/include/gui/gui_tick.h",
-        "usr/include/gui/gui_cursor_icon.h",
         "usr/include/gui/gui_widget_private.h",
         "usr/share/licenses/libgui/LVGL-LICENCE.txt",
         # The kernel's PS/2 Set 1 framer and the physical input route are

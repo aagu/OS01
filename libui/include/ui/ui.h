@@ -74,6 +74,7 @@ ui_ctx_t *ui_ctx_create(const ui_config_t *cfg);
 void      ui_ctx_destroy(ui_ctx_t *ctx);
 
 void      ui_set_viewport(ui_ctx_t *ctx, int32_t width, int32_t height);
+void      ui_get_viewport(const ui_ctx_t *ctx, int32_t *out_width, int32_t *out_height);
 void      ui_set_scale_pct(ui_ctx_t *ctx, uint32_t scale_pct);
 void      ui_set_theme(ui_ctx_t *ctx, ui_seed_t seed, bool dark);
 const ui_color_scheme_t *ui_get_theme(const ui_ctx_t *ctx);

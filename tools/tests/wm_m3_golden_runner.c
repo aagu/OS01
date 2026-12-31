@@ -7,7 +7,7 @@
  */
 #include <gfx.h>
 #include <ui/theme.h>
-#include <gui/gui_resource.h>
+#include <gfx_cursor_icon.h>
 #include "internal.h"
 #include "wm_render.h"
 #include "wm_scene.h"
@@ -19,18 +19,18 @@
 #include <string.h>
 
 static uint32_t g_cursor_px[1] = { 0xFFFFFFFFu };
-static gui_bitmap_argb8888_t g_cursor_icon = {
+static gfx_bitmap_argb8888_t g_cursor_icon = {
     .width = 1u,
     .height = 1u,
     .pixels = g_cursor_px,
 };
 
-const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
+const gfx_bitmap_argb8888_t *gfx_cursor_icon_get(void)
 {
     return &g_cursor_icon;
 }
 
-const gui_bitmap_argb8888_t *gui_cursor_icon_get_scaled(uint32_t scale_pct)
+const gfx_bitmap_argb8888_t *gfx_cursor_icon_get_scaled(uint32_t scale_pct)
 {
     (void)scale_pct;
     return &g_cursor_icon;
