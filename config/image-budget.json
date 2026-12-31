@@ -29,9 +29,9 @@
       "base": {
         "block_size": 4096,
         "blocks_count": 32768,
-        "free_blocks_count": 30972,
-        "used_blocks": 1796,
-        "used_bytes": 7356416,
+        "free_blocks_count": 30971,
+        "used_blocks": 1797,
+        "used_bytes": 7360512,
         "inodes_count": 32768,
         "free_inodes_count": 32600,
         "inodes_used": 168,
@@ -41,7 +41,7 @@
         "largest_package": "curl",
         "largest_package_bytes": 1142536,
         "max_txn_reserve_bytes": 1208072,
-        "free_bytes": 126861312
+        "free_bytes": 126857216
       }
     },
     "aarch64-clang": {
@@ -65,9 +65,9 @@
       "base": {
         "block_size": 4096,
         "blocks_count": 32768,
-        "free_blocks_count": 30965,
-        "used_blocks": 1803,
-        "used_bytes": 7385088,
+        "free_blocks_count": 30960,
+        "used_blocks": 1808,
+        "used_bytes": 7405568,
         "inodes_count": 32768,
         "free_inodes_count": 32600,
         "inodes_used": 168,
@@ -77,15 +77,15 @@
         "largest_package": "curl",
         "largest_package_bytes": 1168712,
         "max_txn_reserve_bytes": 1234248,
-        "free_bytes": 126832640
+        "free_bytes": 126812160
       }
     }
   },
   "budgets": {
     "x86_64-clang": {
       "image_set": "base",
-      "max_used_blocks": 1797,
-      "max_used_bytes": 7360512,
+      "max_used_blocks": 1800,
+      "max_used_bytes": 7372800,
       "max_files": 30,
       "max_inodes_used": 168,
       "max_txn_reserve_bytes": 1216512,
@@ -94,8 +94,8 @@
     },
     "aarch64-clang": {
       "image_set": "base",
-      "max_used_blocks": 1807,
-      "max_used_bytes": 7401472,
+      "max_used_blocks": 1811,
+      "max_used_bytes": 7417856,
       "max_files": 30,
       "max_inodes_used": 168,
       "max_txn_reserve_bytes": 1241088,

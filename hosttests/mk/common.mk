@@ -119,7 +119,8 @@ LIBC_OBJS := \
     $(TEST_BLD)/libc_sprintf.o \
     $(TEST_BLD)/libc_getopt.o \
     $(TEST_BLD)/libc_list.o \
-    $(TEST_BLD)/libc_floatconv.o
+    $(TEST_BLD)/libc_floatconv.o \
+    $(TEST_BLD)/host_weak_errno.o
 
 MOCK_OBJS := $(TEST_BLD)/mock_kernel.o
 
@@ -164,6 +165,10 @@ $(TEST_BLD)/libc_strerror.o: $(LIBC_SRC)/string/strerror.c
 $(TEST_BLD)/libc_vsprintf.o: $(LIBC_SRC)/stdio/vsprintf.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(HOST_CFLAGS) $(LIBC_INC) -c $< -o $@
+
+$(TEST_BLD)/host_weak_errno.o: $(TEST_MOCK)/host_weak_errno.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/libc_vsnprintf.o: $(LIBC_SRC)/stdio/vsnprintf.c
 	@mkdir -p $(TEST_BLD)

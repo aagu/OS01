@@ -9,6 +9,7 @@
   - 光标图标资产迁入 `libgfx`（`gfx_cursor_icon.{h,c}`、`libgfx/assets/cursor-arrow.png`、生成器与黄金图路径更新）；`user/wm` 改用 `gfx_cursor_icon_get*()` 并移除 `-lgui`；`libgui` 保留 `gui_cursor_icon_get*()` 兼容转发与 `gui_bitmap_argb8888_t` 类型别名。
   - `/bin/wm_gui_app` 与 `/bin/monitor --windowed` 迁移为 `libui.so` 声明式实现（新增 `ui_get_viewport()`），保持既有 CLI、热键与 probe 字段；两者动态依赖不再含 `libgui.so`。
   - 退役 `/bin/gui_gallery`（由 `/bin/ui_gallery` 取代）及其 `gui6a` 黄金回归，`desktop` 包 revision 2 → 3；剩余 `-lgui` 消费者仅为 `test_lvgl`/`test_gui_fault`/`test_gui_input` 三个 libgui 专用探针。
+  - CI 修复：`gui-widget-public-types` 补充 `libgfx` 公共头路径；legacy libc 宿主测试引入弱符号 `host_weak_errno.o`，修复 `vsprintf` `%m` 在无强 `errno` mock 的链接组上触发 glibc TLS/non-TLS 冲突；按 CI 实测刷新 `base` 镜像存储预算（aarch64 1808 blocks + 3 块余量）。
 - fix(libc): **`vformatter` 支持 GNU `%m`（`strerror(errno)`）**（`libc/stdio/vsprintf.c`）：用户态 `printf` 家族此前把 `%m` 当未知转换原样输出，busybox 构建时 `STRERROR_FMT="%m"`，导致 ash 对不存在路径执行 `cd` 时报 `can't cd to nope: %m`。现按 `%s` 的宽度/精度/对齐输出 `strerror(errno)` 且不消费 `va_arg`；`libk` 无全局 `errno` 符号，内核侧保持字面量以免破坏内核链接。新增宿主用例 `test_sprintf_errno_modifier`，同步 `docs/libc/libc.md` 并重生成测试目录。
 - docs(roadmap,driver): **OPI6P（`M1`–`M4`）专题全部真机闭环并移除路线图待办**：
   - `OPI6P-M2`（`d57e1781`）：10/10 Sky1 xHCI + GIC SPI、GUID 根盘（含枚举顺序反转）、HID 键鼠实际输入与中断增量、`root-port-disconnect`（`portsc=0x00020ae1`）定位、USB 3.0 直连与 `05e3:0610` Hub 热插拔、板载 Genesys TF 读卡器（`05e3:0761`）枚举与 MBR 读取、`poweroff` + 拔电源线掉电持久性 SHA-256 逐字节一致。
