@@ -1,5 +1,6 @@
 #include <sync/futex.h>
 #include <sync/conc_point.h>
+#include <sync/lockdep.h>
 #include <arch/irq.h>
 #include <arch/mmu.h>         // arch_user_va_to_phys
 #include <kernel.h>           // container_of
@@ -73,6 +74,8 @@ static void futex_timeout_cb(void *data)
 
 static int futex_wait_internal(int *uaddr, int val, uint64_t timeout_ns, bool has_timeout)
 {
+    ASSERT_CAN_SLEEP();
+
     uint64_t va = (uint64_t)(uintptr_t)uaddr;
     if ((va & 3ULL) != 0)
         return -EFAULT;

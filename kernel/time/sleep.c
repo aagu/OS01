@@ -35,7 +35,7 @@ void ksleep_ms(uint64_t ms)
         return;
     }
 
-    lockdep_check_may_sleep(__FILE__, (uint32_t)__LINE__);
+    ASSERT_CAN_SLEEP();
 
     uint64_t now_ns = clocksource_read_ns();
     uint64_t delta_ns = (ms > (UINT64_MAX / 1000000ULL))
