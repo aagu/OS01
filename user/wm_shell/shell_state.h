@@ -2,7 +2,7 @@
 #define OS01_WM_SHELL_STATE_H
 
 #include "gfx_tokens.h"
-#include "gui/gui_m3_widgets.h"
+#include <ui/theme.h>
 #include "shell_apps.h"
 #include "shell_layout.h"
 #include "wm/wm_proto_wire_gen.h"
@@ -73,7 +73,6 @@ typedef struct {
     gfx_seed_t seed;
     bool dark_mode;
     bool high_contrast;
-    gui_m3_theme_t theme;
     shell_chrome_layout_t chrome_layout;
 
     /* Single source of truth mirrored from WM_EVT_SHELL_WINDOW_LIST */
@@ -169,6 +168,17 @@ uint32_t shell_state_drain_intents(shell_state_t *st, shell_intent_t *out, uint3
 uint32_t shell_state_count_app_windows(const shell_state_t *st, shell_app_id_t id);
 
 /* Shared geometry helpers (used identically by state hit-testing and render). */
+typedef struct {
+    int32_t x;
+    int32_t y;
+    int32_t cols;
+    int32_t rows;
+    int32_t cell_w;
+    int32_t cell_h;
+} shell_launcher_grid_t;
+
+shell_launcher_grid_t shell_geom_launcher_grid(const shell_state_t *st, size_t item_count);
+shell_rect_t shell_geom_launcher_cell(const shell_launcher_grid_t *g, size_t idx);
 shell_rect_t shell_geom_mobile_settings_btn(const shell_state_t *st);
 shell_rect_t shell_geom_control_slider_brightness(const shell_state_t *st);
 shell_rect_t shell_geom_control_slider_volume(const shell_state_t *st);

@@ -1,5 +1,6 @@
 #include "shell_layout.h"
 #include "shell_apps.h"
+#include <ui/theme.h>
 
 #include <string.h>
 
@@ -25,7 +26,7 @@ static uint32_t clamp_dim(int32_t v, int32_t min_v, int32_t max_v)
 
 shell_form_factor_t shell_layout_derive_form_factor(uint32_t screen_w, uint32_t scale_pct)
 {
-    uint32_t s = gui_clamp_scale_pct(scale_pct);
+    uint32_t s = ui_clamp_scale_pct(scale_pct);
     uint64_t logical_w = ((uint64_t)screen_w * 100ull) / (uint64_t)s;
     if (logical_w >= 1024ull) {
         return SHELL_FORM_DESKTOP;
@@ -40,7 +41,7 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
                                  uint32_t scale_pct, shell_form_factor_t form_factor,
                                  shell_chrome_layout_t *out)
 {
-    uint32_t s = gui_clamp_scale_pct(scale_pct);
+    uint32_t s = ui_clamp_scale_pct(scale_pct);
     int32_t sw = (int32_t)(screen_w > 0u ? screen_w : 1280u);
     int32_t sh = (int32_t)(screen_h > 0u ? screen_h : 720u);
 
@@ -54,17 +55,17 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
     out->form_factor = form_factor;
 
     if (form_factor == SHELL_FORM_DESKTOP) {
-        int32_t pill_h = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_SHELF_H, s), 24, sh / 3);
-        int32_t cushion_h = gui_dp_to_px(8, s);
+        int32_t pill_h = (int32_t)clamp_dim(ui_dp_to_px(GFX_CHROME_SHELF_H, s), 24, sh / 3);
+        int32_t cushion_h = ui_dp_to_px(8, s);
         int32_t dock_h = (int32_t)clamp_dim(pill_h + cushion_h, 28, sh / 2);
         /* Prototype Shell 03 Dock: Launcher(40) + 3 pinned(40) + divider + Overview(40) */
-        int32_t dock_w = (int32_t)clamp_dim(gui_dp_to_px(258, s), 160, sw - gui_dp_to_px(32, s));
+        int32_t dock_w = (int32_t)clamp_dim(ui_dp_to_px(258, s), 160, sw - ui_dp_to_px(32, s));
         int32_t dock_left = i32_max(0, (sw - dock_w) / 2);
 
-        int32_t sp_w = (int32_t)clamp_dim(gui_dp_to_px(148, s), 80, sw / 3);
-        int32_t sp_h = (int32_t)clamp_dim(gui_dp_to_px(44, s), 24, sh / 4);
-        int32_t sp_mr = i32_min(gui_dp_to_px(14, s), i32_max(0, sw - sp_w));
-        int32_t sp_mb = i32_min(gui_dp_to_px(12, s), i32_max(0, sh - sp_h));
+        int32_t sp_w = (int32_t)clamp_dim(ui_dp_to_px(148, s), 80, sw / 3);
+        int32_t sp_h = (int32_t)clamp_dim(ui_dp_to_px(44, s), 24, sh / 4);
+        int32_t sp_mr = i32_min(ui_dp_to_px(14, s), i32_max(0, sw - sp_w));
+        int32_t sp_mb = i32_min(ui_dp_to_px(12, s), i32_max(0, sh - sp_h));
 
         /* 1. No TopBar on Desktop (aligned with Shell 03 prototype; status + clock live in status_pill) */
 
@@ -101,15 +102,15 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
         sp->params.keyboard_interactivity = WM_KEYBOARD_NONE;
         sp->title = "wm_shell.status_pill";
 
-        out->safe_area.x = gui_dp_to_px(16, s);
-        out->safe_area.y = gui_dp_to_px(8, s);
-        out->safe_area.w = i32_max(120, sw - gui_dp_to_px(32, s));
-        out->safe_area.h = i32_max(120, sh - dock_h - gui_dp_to_px(16, s));
+        out->safe_area.x = ui_dp_to_px(16, s);
+        out->safe_area.y = ui_dp_to_px(8, s);
+        out->safe_area.w = i32_max(120, sw - ui_dp_to_px(32, s));
+        out->safe_area.h = i32_max(120, sh - dock_h - ui_dp_to_px(16, s));
     } else if (form_factor == SHELL_FORM_COMPACT) {
-        int32_t top_h = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_TOPBAR_H, s), 16, sh / 3);
-        int32_t rail_w = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_RAIL_W, s), 32, sw / 3);
+        int32_t top_h = (int32_t)clamp_dim(ui_dp_to_px(GFX_CHROME_TOPBAR_H, s), 16, sh / 3);
+        int32_t rail_w = (int32_t)clamp_dim(ui_dp_to_px(GFX_CHROME_RAIL_W, s), 32, sw / 3);
         int32_t rail_h = i32_max(1, sh - top_h);
-        int32_t gap = gui_dp_to_px(GFX_CHROME_POPOVER_GAP, s);
+        int32_t gap = ui_dp_to_px(GFX_CHROME_POPOVER_GAP, s);
 
         /* 1. TopBar */
         shell_surface_spec_t *tb = &out->chrome[SHELL_SURFACE_TOPBAR];
@@ -144,8 +145,8 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
         out->safe_area.h = i32_max(120, sh - (top_h + gap) - gap);
     } else {
         /* SHELL_FORM_MOBILE */
-        int32_t st_h = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_MOBILE_STATUS_H, s), 16, sh / 4);
-        int32_t nb_h = (int32_t)clamp_dim(gui_dp_to_px(GFX_CHROME_SHELF_H, s), 24, sh / 4);
+        int32_t st_h = (int32_t)clamp_dim(ui_dp_to_px(GFX_CHROME_MOBILE_STATUS_H, s), 16, sh / 4);
+        int32_t nb_h = (int32_t)clamp_dim(ui_dp_to_px(GFX_CHROME_SHELF_H, s), 24, sh / 4);
         int32_t home_h = i32_max(1, sh - st_h - nb_h);
 
         /* 1. Mobile StatusBar */
@@ -186,10 +187,10 @@ void shell_layout_compute_chrome(uint32_t screen_w, uint32_t screen_h,
         mh->params.keyboard_interactivity = WM_KEYBOARD_ON_DEMAND;
         mh->title = "wm_shell.mobile_home";
 
-        out->safe_area.x = gui_dp_to_px(10, s);
-        out->safe_area.y = st_h + gui_dp_to_px(6, s);
-        out->safe_area.w = i32_max(120, sw - gui_dp_to_px(20, s));
-        out->safe_area.h = i32_max(120, sh - st_h - nb_h - gui_dp_to_px(16, s));
+        out->safe_area.x = ui_dp_to_px(10, s);
+        out->safe_area.y = st_h + ui_dp_to_px(6, s);
+        out->safe_area.w = i32_max(120, sw - ui_dp_to_px(20, s));
+        out->safe_area.h = i32_max(120, sh - st_h - nb_h - ui_dp_to_px(16, s));
     }
 }
 
@@ -220,9 +221,9 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
 
     if (chrome->form_factor == SHELL_FORM_DESKTOP) {
         if (kind == SHELL_OVERLAY_LAUNCHER) {
-            int32_t mb = i32_min(gui_dp_to_px(70, s), i32_max(0, sh - 120));
-            uint32_t w = clamp_dim(gui_dp_to_px(420, s), 120, sw - gui_dp_to_px(32, s));
-            uint32_t h = clamp_dim(gui_dp_to_px(400, s), 120, sh - mb - gui_dp_to_px(48, s));
+            int32_t mb = i32_min(ui_dp_to_px(70, s), i32_max(0, sh - 120));
+            uint32_t w = clamp_dim(ui_dp_to_px(420, s), 120, sw - ui_dp_to_px(32, s));
+            uint32_t h = clamp_dim(ui_dp_to_px(400, s), 120, sh - mb - ui_dp_to_px(48, s));
             out->width = w;
             out->height = h;
             /* BOTTOM only (no LEFT/RIGHT) lets wm_scene.c auto-center WM_LAYER_OVERLAY */
@@ -231,10 +232,10 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
             out->params.keyboard_interactivity = WM_KEYBOARD_EXCLUSIVE;
             out->title = "wm_shell.launcher";
         } else if (kind == SHELL_OVERLAY_CONTROL) {
-            int32_t mb = i32_min(gui_dp_to_px(70, s), i32_max(0, sh - 120));
-            int32_t mr = i32_min(gui_dp_to_px(14, s), i32_max(0, sw - 120));
-            uint32_t w = clamp_dim(gui_dp_to_px(344, s), 120, sw - mr - gui_dp_to_px(14, s));
-            uint32_t h = clamp_dim(gui_dp_to_px(468, s), 120, sh - mb - gui_dp_to_px(48, s));
+            int32_t mb = i32_min(ui_dp_to_px(70, s), i32_max(0, sh - 120));
+            int32_t mr = i32_min(ui_dp_to_px(14, s), i32_max(0, sw - 120));
+            uint32_t w = clamp_dim(ui_dp_to_px(344, s), 120, sw - mr - ui_dp_to_px(14, s));
+            uint32_t h = clamp_dim(ui_dp_to_px(468, s), 120, sh - mb - ui_dp_to_px(48, s));
             out->width = w;
             out->height = h;
             out->params.anchor = WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_RIGHT;
@@ -244,10 +245,10 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
             out->title = "wm_shell.control";
         } else {
             /* SHELL_OVERLAY_OVERVIEW */
-            int32_t mt = i32_min(gui_dp_to_px(40, s), i32_max(0, sh - 120));
-            int32_t ml = i32_min(gui_dp_to_px(24, s), i32_max(0, sw - 120));
-            uint32_t w = clamp_dim(sw - gui_dp_to_px(48, s), 120, sw - ml);
-            uint32_t h = clamp_dim(sh - gui_dp_to_px(118, s), 120, sh - mt);
+            int32_t mt = i32_min(ui_dp_to_px(40, s), i32_max(0, sh - 120));
+            int32_t ml = i32_min(ui_dp_to_px(24, s), i32_max(0, sw - 120));
+            uint32_t w = clamp_dim(sw - ui_dp_to_px(48, s), 120, sw - ml);
+            uint32_t h = clamp_dim(sh - ui_dp_to_px(118, s), 120, sh - mt);
             out->width = w;
             out->height = h;
             out->params.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
@@ -261,11 +262,11 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
         int32_t safe_y = chrome->safe_area.y;
         int32_t safe_w = chrome->safe_area.w;
         int32_t safe_h = chrome->safe_area.h;
-        int32_t gap = gui_dp_to_px(GFX_CHROME_POPOVER_GAP, s);
+        int32_t gap = ui_dp_to_px(GFX_CHROME_POPOVER_GAP, s);
 
         if (kind == SHELL_OVERLAY_LAUNCHER) {
-            uint32_t w = clamp_dim(i32_min(gui_dp_to_px(356, s), safe_w), 120, sw - safe_x);
-            uint32_t h = clamp_dim(i32_min(gui_dp_to_px(396, s), safe_h), 120, sh - safe_y);
+            uint32_t w = clamp_dim(i32_min(ui_dp_to_px(356, s), safe_w), 120, sw - safe_x);
+            uint32_t h = clamp_dim(i32_min(ui_dp_to_px(396, s), safe_h), 120, sh - safe_y);
             out->width = w;
             out->height = h;
             out->params.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
@@ -275,8 +276,8 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
             out->title = "wm_shell.launcher";
         } else if (kind == SHELL_OVERLAY_CONTROL) {
             int32_t mr = i32_min(gap, i32_max(0, sw - 120));
-            uint32_t w = clamp_dim(i32_min(gui_dp_to_px(326, s), safe_w), 120, sw - mr);
-            uint32_t h = clamp_dim(i32_min(gui_dp_to_px(424, s), safe_h), 120, sh - safe_y);
+            uint32_t w = clamp_dim(i32_min(ui_dp_to_px(326, s), safe_w), 120, sw - mr);
+            uint32_t h = clamp_dim(i32_min(ui_dp_to_px(424, s), safe_h), 120, sh - safe_y);
             out->width = w;
             out->height = h;
             out->params.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_RIGHT;
@@ -298,12 +299,12 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
         }
     } else {
         /* SHELL_FORM_MOBILE */
-        int32_t ml = i32_min(gui_dp_to_px(10, s), i32_max(0, sw - 120));
+        int32_t ml = i32_min(ui_dp_to_px(10, s), i32_max(0, sw - 120));
         uint32_t full_w = clamp_dim(sw - 2 * ml, 120, sw - ml);
 
         if (kind == SHELL_OVERLAY_LAUNCHER) {
-            int32_t mb = i32_min(gui_dp_to_px(62, s), i32_max(0, sh - 120));
-            uint32_t h = clamp_dim(gui_dp_to_px(420, s), 120, sh - mb - gui_dp_to_px(52, s));
+            int32_t mb = i32_min(ui_dp_to_px(62, s), i32_max(0, sh - 120));
+            uint32_t h = clamp_dim(ui_dp_to_px(420, s), 120, sh - mb - ui_dp_to_px(52, s));
             out->width = full_w;
             out->height = h;
             out->params.anchor = WM_LAYER_ANCHOR_BOTTOM | WM_LAYER_ANCHOR_LEFT;
@@ -312,8 +313,8 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
             out->params.keyboard_interactivity = WM_KEYBOARD_EXCLUSIVE;
             out->title = "wm_shell.launcher";
         } else if (kind == SHELL_OVERLAY_CONTROL) {
-            int32_t mt = i32_min(gui_dp_to_px(42, s), i32_max(0, sh - 120));
-            uint32_t h = clamp_dim(gui_dp_to_px(480, s), 120, sh - mt - gui_dp_to_px(62, s));
+            int32_t mt = i32_min(ui_dp_to_px(42, s), i32_max(0, sh - 120));
+            uint32_t h = clamp_dim(ui_dp_to_px(480, s), 120, sh - mt - ui_dp_to_px(62, s));
             out->width = full_w;
             out->height = h;
             out->params.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
@@ -323,8 +324,8 @@ void shell_layout_compute_overlay(const shell_chrome_layout_t *chrome,
             out->title = "wm_shell.control";
         } else {
             /* SHELL_OVERLAY_OVERVIEW */
-            int32_t mt = i32_min(gui_dp_to_px(44, s), i32_max(0, sh - 120));
-            uint32_t h = clamp_dim(sh - gui_dp_to_px(106, s), 120, sh - mt);
+            int32_t mt = i32_min(ui_dp_to_px(44, s), i32_max(0, sh - 120));
+            uint32_t h = clamp_dim(sh - ui_dp_to_px(106, s), 120, sh - mt);
             out->width = full_w;
             out->height = h;
             out->params.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;

@@ -1,4 +1,5 @@
 #include "shell_cli.h"
+#include <ui/theme.h>
 
 #include <limits.h>
 #include <stdlib.h>
@@ -213,7 +214,7 @@ uint32_t shell_cli_resolve_scale_pct(const char *env_scale)
             break;
         }
     }
-    return gui_clamp_scale_pct((uint32_t)val);
+    return ui_clamp_scale_pct((uint32_t)val);
 }
 
 bool shell_cli_wallpaper_enabled(const shell_cli_config_t *cfg)

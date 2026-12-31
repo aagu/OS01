@@ -1,4 +1,5 @@
 #include "shell_state.h"
+#include <ui/theme.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -59,8 +60,7 @@ static void push_notification(shell_state_t *st, const char *title, const char *
 
 static void sync_theme(shell_state_t *st)
 {
-    gui_m3_theme_init(&st->theme, st->seed, st->dark_mode ? 1 : 0, st->scale_pct);
-    gui_m3_theme_set_high_contrast(&st->theme, st->high_contrast ? 1 : 0);
+    (void)st;
 }
 
 static void request_overlay(shell_state_t *st, shell_overlay_kind_t kind)
@@ -160,7 +160,7 @@ void shell_state_init(shell_state_t *st, uint32_t screen_w, uint32_t screen_h,
     st->privileged = privileged;
     st->screen_w = screen_w > 0u ? screen_w : 1280u;
     st->screen_h = screen_h > 0u ? screen_h : 720u;
-    st->scale_pct = gui_clamp_scale_pct(scale_pct);
+    st->scale_pct = ui_clamp_scale_pct(scale_pct);
     st->form_factor = shell_layout_derive_form_factor(st->screen_w, st->scale_pct);
     st->seed = seed;
     st->dark_mode = dark_mode;
@@ -315,7 +315,7 @@ void shell_state_apply_window_list(shell_state_t *st,
     new_ff = (hdr->form_factor <= (uint32_t)SHELL_FORM_MOBILE)
                  ? (shell_form_factor_t)hdr->form_factor
                  : SHELL_FORM_DESKTOP;
-    new_scale = gui_clamp_scale_pct(hdr->scale_pct);
+    new_scale = ui_clamp_scale_pct(hdr->scale_pct);
 
     layout_changed = (new_ff != st->form_factor) || (new_scale != st->scale_pct);
     bool theme_changed = (new_dark != st->dark_mode) || (new_scale != st->scale_pct);
@@ -438,7 +438,7 @@ shell_rect_t shell_geom_mobile_settings_btn(const shell_state_t *st)
     }
     int32_t sw = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_TOPBAR].width;
     int32_t sh = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_TOPBAR].height;
-    int32_t bw = gui_dp_to_px(40, st->scale_pct);
+    int32_t bw = ui_dp_to_px(40, st->scale_pct);
     r.x = sw - bw;
     r.y = 0;
     r.w = bw;
@@ -450,12 +450,12 @@ shell_rect_t shell_geom_control_slider_brightness(const shell_state_t *st)
 {
     shell_rect_t r = { 0, 0, 0, 0 };
     if (!st) return r;
-    int32_t pad = gui_dp_to_px(16, st->scale_pct);
+    int32_t pad = ui_dp_to_px(16, st->scale_pct);
     int32_t ow = (int32_t)st->overlay_spec.width;
     r.x = pad;
-    r.y = gui_dp_to_px(196, st->scale_pct);
+    r.y = ui_dp_to_px(196, st->scale_pct);
     r.w = ow - 2 * pad;
-    r.h = gui_dp_to_px(28, st->scale_pct);
+    r.h = ui_dp_to_px(28, st->scale_pct);
     return r;
 }
 
@@ -463,12 +463,12 @@ shell_rect_t shell_geom_control_slider_volume(const shell_state_t *st)
 {
     shell_rect_t r = { 0, 0, 0, 0 };
     if (!st) return r;
-    int32_t pad = gui_dp_to_px(16, st->scale_pct);
+    int32_t pad = ui_dp_to_px(16, st->scale_pct);
     int32_t ow = (int32_t)st->overlay_spec.width;
     r.x = pad;
-    r.y = gui_dp_to_px(244, st->scale_pct);
+    r.y = ui_dp_to_px(244, st->scale_pct);
     r.w = ow - 2 * pad;
-    r.h = gui_dp_to_px(28, st->scale_pct);
+    r.h = ui_dp_to_px(28, st->scale_pct);
     return r;
 }
 
@@ -476,12 +476,61 @@ shell_rect_t shell_geom_control_scale_segmented(const shell_state_t *st)
 {
     shell_rect_t r = { 0, 0, 0, 0 };
     if (!st) return r;
-    int32_t pad = gui_dp_to_px(16, st->scale_pct);
+    int32_t pad = ui_dp_to_px(16, st->scale_pct);
     int32_t ow = (int32_t)st->overlay_spec.width;
     r.x = pad;
-    r.y = gui_dp_to_px(292, st->scale_pct);
+    r.y = ui_dp_to_px(292, st->scale_pct);
     r.w = ow - 2 * pad;
-    r.h = gui_dp_to_px(36, st->scale_pct);
+    r.h = ui_dp_to_px(36, st->scale_pct);
+    return r;
+}
+
+shell_launcher_grid_t shell_geom_launcher_grid(const shell_state_t *st, size_t item_count)
+{
+    shell_launcher_grid_t g;
+    memset(&g, 0, sizeof(g));
+    if (!st) {
+        g.cols = 1;
+        return g;
+    }
+    uint32_t s = st->scale_pct;
+    int32_t ow = (int32_t)st->overlay_spec.width;
+    int32_t pad = ui_dp_to_px(16, s);
+    int32_t avail_w = ow - 2 * pad;
+    if (avail_w < 1) avail_w = 1;
+
+    int32_t min_cell_w = ui_dp_to_px(96, s);
+    if (min_cell_w < 1) min_cell_w = 1;
+
+    int32_t cols = avail_w / min_cell_w;
+    if (cols < 1) cols = 1;
+    if (item_count > 0u && cols > (int32_t)item_count) {
+        cols = (int32_t)item_count;
+    }
+
+    g.x = pad;
+    g.y = ui_dp_to_px(84, s);
+    g.cols = cols;
+    g.cell_w = avail_w / cols;
+    g.cell_h = ui_dp_to_px(84, s);
+    g.rows = (item_count > 0u)
+                 ? (int32_t)((item_count + (size_t)cols - 1u) / (size_t)cols)
+                 : 0;
+    return g;
+}
+
+shell_rect_t shell_geom_launcher_cell(const shell_launcher_grid_t *g, size_t idx)
+{
+    shell_rect_t r = { 0, 0, 0, 0 };
+    if (!g || g->cols <= 0) {
+        return r;
+    }
+    int32_t col = (int32_t)(idx % (size_t)g->cols);
+    int32_t row = (int32_t)(idx / (size_t)g->cols);
+    r.x = g->x + col * g->cell_w;
+    r.y = g->y + row * g->cell_h;
+    r.w = g->cell_w;
+    r.h = g->cell_h;
     return r;
 }
 
@@ -490,19 +539,15 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
     uint32_t s = st->scale_pct;
     int32_t ow = (int32_t)st->overlay_spec.width;
     int32_t oh = (int32_t)st->overlay_spec.height;
-    int32_t pad = gui_dp_to_px(16, s);
+    int32_t pad = ui_dp_to_px(16, s);
 
     if (st->active_overlay == SHELL_OVERLAY_LAUNCHER) {
-        /* 1. App grid (3 columns) */
+        /* 1. Dynamic app grid (shared SSOT with shell_ui_render.c) */
         shell_app_id_t ids[SHELL_APP_COUNT];
         size_t n = shell_app_filter(st->search_query, ids, SHELL_APP_COUNT);
-        int32_t grid_top = gui_dp_to_px(84, s);
-        int32_t cell_w = (ow - 2 * pad) / 3;
-        int32_t cell_h = gui_dp_to_px(84, s);
+        shell_launcher_grid_t grid = shell_geom_launcher_grid(st, n);
         for (size_t i = 0; i < n; i++) {
-            int32_t col = (int32_t)(i % 3u);
-            int32_t row = (int32_t)(i / 3u);
-            shell_rect_t cr = { pad + col * cell_w, grid_top + row * cell_h, cell_w, cell_h };
+            shell_rect_t cr = shell_geom_launcher_cell(&grid, i);
             if (shell_rect_contains(cr, px, py)) {
                 emit_launch_app(st, ids[i]);
                 request_overlay(st, SHELL_OVERLAY_NONE);
@@ -510,9 +555,9 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
             }
         }
         /* 2. Footer buttons: right side Power, optional Split (Compact), +Terminal */
-        int32_t foot_y = oh - gui_dp_to_px(48, s);
-        int32_t btn_h = gui_dp_to_px(32, s);
-        int32_t pwr_w = gui_dp_to_px(36, s);
+        int32_t foot_y = oh - ui_dp_to_px(48, s);
+        int32_t btn_h = ui_dp_to_px(32, s);
+        int32_t pwr_w = ui_dp_to_px(36, s);
         shell_rect_t pwr_r = { ow - pad - pwr_w, foot_y, pwr_w, btn_h };
         if (shell_rect_contains(pwr_r, px, py)) {
             if (st->power_confirm_pending && now_ms < st->power_confirm_deadline_ms) {
@@ -529,18 +574,18 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
             }
             return;
         }
-        int32_t cursor_x = pwr_r.x - gui_dp_to_px(8, s);
+        int32_t cursor_x = pwr_r.x - ui_dp_to_px(8, s);
         if (st->form_factor == SHELL_FORM_COMPACT) {
-            int32_t split_w = gui_dp_to_px(84, s);
+            int32_t split_w = ui_dp_to_px(84, s);
             shell_rect_t sp_r = { cursor_x - split_w, foot_y, split_w, btn_h };
             if (shell_rect_contains(sp_r, px, py)) {
                 emit_wm_action(st, 0u, WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT, now_ms);
                 request_overlay(st, SHELL_OVERLAY_NONE);
                 return;
             }
-            cursor_x = sp_r.x - gui_dp_to_px(8, s);
+            cursor_x = sp_r.x - ui_dp_to_px(8, s);
         }
-        int32_t term_w = gui_dp_to_px(84, s);
+        int32_t term_w = ui_dp_to_px(84, s);
         shell_rect_t term_r = { cursor_x - term_w, foot_y, term_w, btn_h };
         if (shell_rect_contains(term_r, px, py)) {
             emit_launch_app(st, SHELL_APP_TERMINAL);
@@ -549,11 +594,11 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
         }
     } else if (st->active_overlay == SHELL_OVERLAY_OVERVIEW) {
         /* Header buttons: Show Desktop & Close All */
-        int32_t hdr_y = gui_dp_to_px(12, s);
-        int32_t btn_h = gui_dp_to_px(32, s);
-        int32_t btn_w = gui_dp_to_px(88, s);
+        int32_t hdr_y = ui_dp_to_px(12, s);
+        int32_t btn_h = ui_dp_to_px(32, s);
+        int32_t btn_w = ui_dp_to_px(88, s);
         shell_rect_t close_all_r = { ow - pad - btn_w, hdr_y, btn_w, btn_h };
-        shell_rect_t show_desk_r = { close_all_r.x - gui_dp_to_px(8, s) - btn_w, hdr_y, btn_w, btn_h };
+        shell_rect_t show_desk_r = { close_all_r.x - ui_dp_to_px(8, s) - btn_w, hdr_y, btn_w, btn_h };
 
         if (shell_rect_contains(close_all_r, px, py)) {
             if (st->window_count > 0u) {
@@ -572,9 +617,9 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
         }
 
         if (st->window_count == 0u) {
-            int32_t eb_w = gui_dp_to_px(120, s);
-            int32_t eb_h = gui_dp_to_px(36, s);
-            shell_rect_t eb = { (ow - eb_w) / 2, oh / 2 + gui_dp_to_px(12, s), eb_w, eb_h };
+            int32_t eb_w = ui_dp_to_px(120, s);
+            int32_t eb_h = ui_dp_to_px(36, s);
+            shell_rect_t eb = { (ow - eb_w) / 2, oh / 2 + ui_dp_to_px(12, s), eb_w, eb_h };
             if (shell_rect_contains(eb, px, py)) {
                 emit_launch_app(st, SHELL_APP_TERMINAL);
                 request_overlay(st, SHELL_OVERLAY_NONE);
@@ -585,11 +630,11 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
         /* Window cards grid (Desktop 3 cols, Compact 2 cols, Mobile 1 col) */
         int32_t cols = (st->form_factor == SHELL_FORM_DESKTOP) ? 3
                        : (st->form_factor == SHELL_FORM_COMPACT ? 2 : 1);
-        int32_t gap = gui_dp_to_px(12, s);
+        int32_t gap = ui_dp_to_px(12, s);
         int32_t card_w = (ow - 2 * pad - (cols - 1) * gap) / cols;
-        int32_t card_h = gui_dp_to_px(120, s);
-        int32_t grid_top = gui_dp_to_px(56, s);
-        int32_t close_sz = gui_dp_to_px(28, s);
+        int32_t card_h = ui_dp_to_px(120, s);
+        int32_t grid_top = ui_dp_to_px(56, s);
+        int32_t close_sz = ui_dp_to_px(28, s);
 
         for (uint32_t i = 0; i < st->window_count; i++) {
             int32_t col = (int32_t)(i % (uint32_t)cols);
@@ -605,8 +650,8 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
             }
             if (shell_rect_contains(cr, px, py)) {
                 shell_rect_t close_r = {
-                    cr.x + cr.w - close_sz - gui_dp_to_px(6, s),
-                    cr.y + gui_dp_to_px(6, s),
+                    cr.x + cr.w - close_sz - ui_dp_to_px(6, s),
+                    cr.y + ui_dp_to_px(6, s),
                     close_sz,
                     close_sz,
                 };
@@ -622,10 +667,10 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
         }
     } else if (st->active_overlay == SHELL_OVERLAY_CONTROL) {
         /* 1. 2x2 Quick tiles */
-        int32_t gap = gui_dp_to_px(8, s);
+        int32_t gap = ui_dp_to_px(8, s);
         int32_t tile_w = (ow - 2 * pad - gap) / 2;
-        int32_t tile_h = gui_dp_to_px(56, s);
-        int32_t tile_top = gui_dp_to_px(16, s);
+        int32_t tile_h = ui_dp_to_px(56, s);
+        int32_t tile_top = ui_dp_to_px(16, s);
         for (int idx = 0; idx < 4; idx++) {
             int col = idx % 2;
             int row = idx / 2;
@@ -662,12 +707,13 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
             }
         }
 
-        /* 2. 4 Seed color dots */
-        int32_t seed_y = gui_dp_to_px(148, s);
-        int32_t dot_sz = gui_dp_to_px(28, s);
-        int32_t dot_gap = gui_dp_to_px(12, s);
+        /* 2. 4 Seed color dots (shifted right of "切换主题" label) */
+        int32_t seed_y = ui_dp_to_px(148, s);
+        int32_t dot_sz = ui_dp_to_px(28, s);
+        int32_t dot_gap = ui_dp_to_px(12, s);
+        int32_t seed_x0 = pad + ui_dp_to_px(76, s);
         for (int i = 0; i < (int)GFX_SEED_COUNT; i++) {
-            shell_rect_t dr = { pad + i * (dot_sz + dot_gap), seed_y, dot_sz, dot_sz };
+            shell_rect_t dr = { seed_x0 + i * (dot_sz + dot_gap), seed_y, dot_sz, dot_sz };
             if (shell_rect_contains(dr, px, py)) {
                 wm_req_shell_set_config_t cfg;
                 memset(&cfg, 0, sizeof(cfg));
@@ -684,15 +730,21 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
         /* 3. Brightness & Volume sliders */
         shell_rect_t br_r = shell_geom_control_slider_brightness(st);
         if (shell_rect_contains(br_r, px, py)) {
-            gui_m3_slider_t sl = { br_r.x, br_r.y, br_r.w, br_r.h, 20, 100, st->brightness_pct, 0u };
-            st->brightness_pct = gui_m3_slider_set_from_x(&sl, &st->theme, px);
+            int32_t span = br_r.w > 1 ? br_r.w - 1 : 1;
+            int32_t rel = px - br_r.x;
+            if (rel < 0) rel = 0;
+            if (rel > span) rel = span;
+            st->brightness_pct = 20 + (int32_t)(((int64_t)rel * 80) / span);
             shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
             return;
         }
         shell_rect_t vol_r = shell_geom_control_slider_volume(st);
         if (shell_rect_contains(vol_r, px, py)) {
-            gui_m3_slider_t sl = { vol_r.x, vol_r.y, vol_r.w, vol_r.h, 0, 100, st->volume_pct, 0u };
-            st->volume_pct = gui_m3_slider_set_from_x(&sl, &st->theme, px);
+            int32_t span = vol_r.w > 1 ? vol_r.w - 1 : 1;
+            int32_t rel = px - vol_r.x;
+            if (rel < 0) rel = 0;
+            if (rel > span) rel = span;
+            st->volume_pct = (int32_t)(((int64_t)rel * 100) / span);
             shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
             return;
         }
@@ -701,14 +753,7 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
         shell_rect_t seg_r = shell_geom_control_scale_segmented(st);
         if (shell_rect_contains(seg_r, px, py)) {
             static const uint32_t scales[4] = { 100u, 125u, 150u, 200u };
-            gui_m3_segmented_button_t sb;
-            memset(&sb, 0, sizeof(sb));
-            sb.x = seg_r.x;
-            sb.y = seg_r.y;
-            sb.w = seg_r.w;
-            sb.h = seg_r.h;
-            sb.count = 4;
-            int32_t hit = gui_m3_segmented_hit(&sb, px, py);
+            int32_t hit = (seg_r.w > 0) ? (int32_t)(((int64_t)(px - seg_r.x) * 4) / seg_r.w) : -1;
             if (hit >= 0 && hit < 4) {
                 wm_req_shell_set_config_t cfg;
                 memset(&cfg, 0, sizeof(cfg));
@@ -720,9 +765,9 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
         }
 
         /* 5. Clear notifications button */
-        int32_t clr_y = gui_dp_to_px(344, s);
-        int32_t clr_w = gui_dp_to_px(76, s);
-        int32_t clr_h = gui_dp_to_px(24, s);
+        int32_t clr_y = ui_dp_to_px(344, s);
+        int32_t clr_w = ui_dp_to_px(76, s);
+        int32_t clr_h = ui_dp_to_px(24, s);
         shell_rect_t clr_r = { ow - pad - clr_w, clr_y, clr_w, clr_h };
         if (shell_rect_contains(clr_r, px, py)) {
             st->notif_count = 0u;
@@ -761,7 +806,7 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
         }
         if (st->form_factor == SHELL_FORM_COMPACT) {
             int32_t tw = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_TOPBAR].width;
-            if (px >= tw - gui_dp_to_px(132, s)) {
+            if (px >= tw - ui_dp_to_px(132, s)) {
                 toggle_overlay(st, SHELL_OVERLAY_CONTROL);
             }
         }
@@ -777,13 +822,13 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
         if (st->form_factor == SHELL_FORM_DESKTOP) {
             /* Floating Dock (Shell 03): [Launcher] [3 pinned apps] | [Overview] */
             int32_t dw = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].width;
-            int32_t pill_h = gui_dp_to_px(GFX_CHROME_SHELF_H, s);
+            int32_t pill_h = ui_dp_to_px(GFX_CHROME_SHELF_H, s);
             if (py >= pill_h) {
                 return;
             }
-            int32_t item_w = gui_dp_to_px(40, s);
-            int32_t gap = gui_dp_to_px(6, s);
-            int32_t pad_x = gui_dp_to_px(10, s);
+            int32_t item_w = ui_dp_to_px(40, s);
+            int32_t gap = ui_dp_to_px(6, s);
+            int32_t pad_x = ui_dp_to_px(10, s);
             if (px < pad_x + item_w) {
                 toggle_overlay(st, SHELL_OVERLAY_LAUNCHER);
                 return;
@@ -805,8 +850,8 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
         } else if (st->form_factor == SHELL_FORM_COMPACT) {
             /* Left Rail: top Launcher, middle 5 pinned apps, bottom Split + Overview */
             int32_t rh = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].height;
-            int32_t item_h = gui_dp_to_px(44, s);
-            int32_t pad_y = gui_dp_to_px(10, s);
+            int32_t item_h = ui_dp_to_px(44, s);
+            int32_t pad_y = ui_dp_to_px(10, s);
             if (py < pad_y + item_h) {
                 toggle_overlay(st, SHELL_OVERLAY_LAUNCHER);
                 return;
@@ -815,16 +860,16 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
                 toggle_overlay(st, SHELL_OVERLAY_OVERVIEW);
                 return;
             }
-            if (py >= rh - pad_y - 2 * item_h - gui_dp_to_px(6, s)) {
+            if (py >= rh - pad_y - 2 * item_h - ui_dp_to_px(6, s)) {
                 emit_wm_action(st, 0u, WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT, now_ms);
                 return;
             }
             shell_app_id_t pinned[SHELL_APP_COUNT];
             size_t np = shell_app_pinned(SHELL_PIN_COMPACT, pinned, SHELL_APP_COUNT);
-            int32_t base_y = pad_y + item_h + gui_dp_to_px(10, s);
-            int32_t slot_h = gui_dp_to_px(44, s);
+            int32_t base_y = pad_y + item_h + ui_dp_to_px(10, s);
+            int32_t slot_h = ui_dp_to_px(44, s);
             for (size_t i = 0; i < np; i++) {
-                int32_t iy = base_y + (int32_t)i * (slot_h + gui_dp_to_px(4, s));
+                int32_t iy = base_y + (int32_t)i * (slot_h + ui_dp_to_px(4, s));
                 if (py >= iy && py < iy + slot_h) {
                     handle_pinned_app_click(st, pinned[i], now_ms);
                     return;
@@ -851,11 +896,11 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
     if (slot == SHELL_SURFACE_MOBILE_HOME && st->form_factor == SHELL_FORM_MOBILE) {
         int32_t hw = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_MOBILE_HOME].width;
         int32_t hh = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_MOBILE_HOME].height;
-        int32_t pad = gui_dp_to_px(16, s);
+        int32_t pad = ui_dp_to_px(16, s);
 
         /* Bottom Mobile Dock (4 squircle buttons: All Apps, Terminal, Monitor, Files) */
-        int32_t dock_h = gui_dp_to_px(72, s);
-        int32_t dock_y = hh - dock_h - gui_dp_to_px(12, s);
+        int32_t dock_h = ui_dp_to_px(72, s);
+        int32_t dock_y = hh - dock_h - ui_dp_to_px(12, s);
         if (py >= dock_y && py < dock_y + dock_h) {
             int32_t col_w = (hw - 2 * pad) / 4;
             int32_t idx = (px - pad) / (col_w > 0 ? col_w : 1);
@@ -871,13 +916,13 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
             return;
         }
         /* Monitor widget card */
-        shell_rect_t mon_card = { pad, gui_dp_to_px(140, s), hw - 2 * pad, gui_dp_to_px(110, s) };
+        shell_rect_t mon_card = { pad, ui_dp_to_px(140, s), hw - 2 * pad, ui_dp_to_px(110, s) };
         if (shell_rect_contains(mon_card, px, py)) {
             emit_launch_app(st, SHELL_APP_MONITOR);
             return;
         }
         /* Storage & SSH widget card */
-        shell_rect_t sto_card = { pad, gui_dp_to_px(264, s), hw - 2 * pad, gui_dp_to_px(96, s) };
+        shell_rect_t sto_card = { pad, ui_dp_to_px(264, s), hw - 2 * pad, ui_dp_to_px(96, s) };
         if (shell_rect_contains(sto_card, px, py)) {
             emit_launch_app(st, SHELL_APP_FILES);
             return;
@@ -981,7 +1026,7 @@ void shell_state_apply_external_config(shell_state_t *st,
                                        bool dark_mode)
 {
     if (!st) return;
-    uint32_t clamped = gui_clamp_scale_pct(scale_pct);
+    uint32_t clamped = ui_clamp_scale_pct(scale_pct);
     bool scale_changed = (st->scale_pct != clamped);
     bool theme_changed = (st->seed != seed) || (st->dark_mode != dark_mode);
     if (!scale_changed && !theme_changed) {
