@@ -707,7 +707,7 @@ def test_systest(tester):
         return False
     matched = m.group(0)
     if "'/bin/console" in matched or "'/bin/terminal" in matched or "BusyBox v" in matched:
-        print("FAIL: disk.img is not a systest build (booted /bin/terminal "
+        print("FAIL: disk.img is not a systest build (booted /bin/console or /bin/terminal "
               "instead of /bin/systest). Rebuild with: make OS01_SYSTEST=1 test-qemu SUITE=systest")
         return False
 
