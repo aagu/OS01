@@ -14509,7 +14509,8 @@
         "test_user_resident_2m_span",
         "test_retired_root_clears_before_release",
         "test_query_rejects_malformed_nonvalid_pmd",
-        "test_x86_boot_context_virt_idempotent"
+        "test_x86_boot_context_virt_idempotent",
+        "test_x86_vmm_unmap_low_identity_preserves_high_half"
       ],
       "source": "hosttests/cases/test_x86_vmm_backend.c",
       "subject": "x86-vmm-backend",

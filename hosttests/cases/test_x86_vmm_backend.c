@@ -121,6 +121,12 @@ void x86_vmm_local_sync(void)
     g_sync_seen = 1;
 }
 
+static int g_tlb_shootdown_calls;
+void tlb_shootdown(void)
+{
+    g_tlb_shootdown_calls++;
+}
+
 /* RED declaration: the range preparer lands with the device
  * transaction (munmap plan task 2). */
 int  x86_vmm_prepare_4k_range(uint64_t *root, uint64_t start, uint64_t end);
@@ -749,5 +755,29 @@ TEST_FUNC(test_x86_boot_context_virt_idempotent)
 
 HOST_CASE(x86_vmm_backend, test_query_rejects_malformed_nonvalid_pmd, NULL, test_query_rejects_malformed_nonvalid_pmd, NULL);
 HOST_CASE(x86_vmm_backend, test_x86_boot_context_virt_idempotent, NULL, test_x86_boot_context_virt_idempotent, NULL);
+
+TEST_FUNC(test_x86_vmm_unmap_low_identity_preserves_high_half)
+{
+    reset_chain();
+    ptbl_t saved_kmap = kernel_map;
+
+    kernel_map = NULL;
+    assert_eq(-EINVAL, x86_vmm_unmap_low_identity());
+
+    uint64_t shared_pud = (uint64_t)(uintptr_t)pud_tbl | PAGE_KERNEL_PGD;
+    pgd_root[0] = shared_pud;
+    pgd_root[256] = shared_pud;
+    kernel_map = pgd_root;
+    g_tlb_shootdown_calls = 0;
+
+    assert_eq(0, x86_vmm_unmap_low_identity());
+    assert_eq(0ULL, pgd_root[0]);
+    assert_eq(shared_pud, pgd_root[256]);
+    assert_eq(1, g_tlb_shootdown_calls);
+
+    kernel_map = saved_kmap;
+}
+
+HOST_CASE(x86_vmm_backend, test_x86_vmm_unmap_low_identity_preserves_high_half, NULL, test_x86_vmm_unmap_low_identity_preserves_high_half, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
