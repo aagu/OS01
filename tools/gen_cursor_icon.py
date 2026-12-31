@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gen_cursor_icon.py — 把箭头源图缩放成 libgui 的 ARGB8888 光标资源。
+"""gen_cursor_icon.py — 把箭头源图缩放成 libgfx 的 ARGB8888 光标资源。
 
 用法::
 
@@ -28,9 +28,9 @@ import zlib
 from typing import List, Optional, Tuple
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC_PNG = os.path.join(REPO_ROOT, "libgui", "assets", "cursor-arrow.png")
-OUT_C = os.path.join(REPO_ROOT, "libgui", "src", "cursor_icon.c")
-OUT_GOLDEN = os.path.join(REPO_ROOT, "libgui", "assets", "cursor-arrow-16x24.txt")
+SRC_PNG = os.path.join(REPO_ROOT, "libgfx", "assets", "cursor-arrow.png")
+OUT_C = os.path.join(REPO_ROOT, "libgfx", "gfx_cursor_icon.c")
+OUT_GOLDEN = os.path.join(REPO_ROOT, "libgfx", "assets", "cursor-arrow-16x24.txt")
 
 ICON_W = 16
 ICON_H = 24
@@ -290,24 +290,24 @@ def golden_rows(pixels: List[int]) -> List[str]:
 
 
 def render_c_source(scaled_pixels: List[Tuple[int, int, int, List[int]]]) -> str:
-    """产出 libgui/src/cursor_icon.c 的全文（含 4 档 HiDPI 尺寸）。"""
+    """产出 libgfx/gfx_cursor_icon.c 的全文（含 4 档 HiDPI 尺寸）。"""
     lines: List[str] = []
     lines.append("/*")
-    lines.append(" * cursor_icon.c — 由 tools/gen_cursor_icon.py 生成，请勿手改。")
+    lines.append(" * gfx_cursor_icon.c — 由 tools/gen_cursor_icon.py 生成，请勿手改。")
     lines.append(" *")
-    lines.append(" * 源图：  libgui/assets/cursor-arrow.png")
-    lines.append(" * 黄金图：libgui/assets/cursor-arrow-16x24.txt")
+    lines.append(" * 源图：  libgfx/assets/cursor-arrow.png")
+    lines.append(" * 黄金图：libgfx/assets/cursor-arrow-16x24.txt")
     lines.append(" * 规范：  docs/superpowers/specs/2026-10-24-gui-3-pointer-and-wallpaper-design.md §4")
     lines.append(" *         docs/superpowers/specs/2026-12-20-tui-gui-scaling-design.md")
     lines.append(" */")
     lines.append("")
-    lines.append("#include <gui_cursor_icon.h>")
+    lines.append("#include <gfx_cursor_icon.h>")
     lines.append("")
 
     for scale_pct, w, h, pixels in scaled_pixels:
         lines.append("/* %d%% (%dx%d) ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */"
                      % (scale_pct, w, h))
-        lines.append("static const uint32_t gui_cursor_pixels_%d[%d * %d] = {"
+        lines.append("static const uint32_t gfx_cursor_pixels_%d[%d * %d] = {"
                      % (scale_pct, w, h))
         for j in range(h):
             row = pixels[j * w:(j + 1) * w]
@@ -315,23 +315,33 @@ def render_c_source(scaled_pixels: List[Tuple[int, int, int, List[int]]]) -> str
         lines.append("};")
         lines.append("")
 
-    lines.append("const gui_bitmap_argb8888_t gui_cursor_icon = {")
-    lines.append("    .width  = %d," % ICON_W)
-    lines.append("    .height = %d," % ICON_H)
-    lines.append("    .pixels = gui_cursor_pixels_100,")
-    lines.append("};")
-    lines.append("")
-    lines.append("const gui_bitmap_argb8888_t gui_cursor_icons_scaled[4] = {")
+    lines.append("static const gfx_bitmap_argb8888_t gfx_cursor_icons_scaled[4] = {")
     for scale_pct, w, h, _pixels in scaled_pixels:
-        lines.append("    { .width = %d, .height = %d, .pixels = gui_cursor_pixels_%d },"
+        lines.append("    { .width = %d, .height = %d, .pixels = gfx_cursor_pixels_%d },"
                      % (w, h, scale_pct))
     lines.append("};")
+    lines.append("")
+    lines.append("const gfx_bitmap_argb8888_t *gfx_cursor_icon_get(void)")
+    lines.append("{")
+    lines.append("    return &gfx_cursor_icons_scaled[0];")
+    lines.append("}")
+    lines.append("")
+    lines.append("const gfx_bitmap_argb8888_t *gfx_cursor_icon_get_scaled(uint32_t scale_pct)")
+    lines.append("{")
+    lines.append("    switch (scale_pct) {")
+    lines.append("    case 125u: return &gfx_cursor_icons_scaled[1];")
+    lines.append("    case 150u: return &gfx_cursor_icons_scaled[2];")
+    lines.append("    case 200u: return &gfx_cursor_icons_scaled[3];")
+    lines.append("    case 100u:")
+    lines.append("    default:   return &gfx_cursor_icons_scaled[0];")
+    lines.append("    }")
+    lines.append("}")
     lines.append("")
     return "\n".join(lines)
 
 
 def render_golden(rows: List[str]) -> str:
-    """产出 libgui/assets/cursor-arrow-16x24.txt 的全文。"""
+    """产出 libgfx/assets/cursor-arrow-16x24.txt 的全文。"""
     lines: List[str] = []
     lines.append("# cursor-arrow-16x24.txt — 由 tools/gen_cursor_icon.py 生成，请勿手改。")
     lines.append("#")
@@ -394,7 +404,7 @@ def _write_text(path: str, text: str) -> None:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="生成 libgui 的光标图像资源")
+        description="生成 libgfx 的光标图像资源")
     parser.add_argument(
         "--check", action="store_true",
         help="只校验生成物与生成器是否一致（不一致则非零退出）")

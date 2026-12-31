@@ -1,5 +1,4 @@
 #include <errno.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -8,13 +7,10 @@
 #include <string.h>
 #include <unistd.h>
 
-#include <gui/gui_event.h>
-#include <gui/gui_focus.h>
-#include <gui/gui_input.h>
-#include <gui/gui_layout.h>
-#include <gui/gui_platform.h>
-#include <gui/gui_widget.h>
-#include <wm/wm_proto.h>
+#include <ui/ui.h>
+#include <ui/widgets.h>
+#include <ui/wm_bridge.h>
+#include <wm/wm.h>
 
 static volatile int g_stop = 0;
 
@@ -25,14 +21,14 @@ static void on_sig(int sig)
 }
 
 typedef struct {
-    gui_platform_t *platform;
-    gui_widget_t label;
-    const char *probe_path;
-    uint32_t clicks;
-    uint32_t keys;
-    uint32_t last_w;
-    uint32_t last_h;
-    bool probe_dirty;
+    ui_wm_app_t *wm_app;
+    ui_ctx_t    *ctx;
+    const char  *probe_path;
+    uint32_t     clicks;
+    uint32_t     keys;
+    uint32_t     last_w;
+    uint32_t     last_h;
+    bool         probe_dirty;
 } gui_app_t;
 
 static void write_probe(const gui_app_t *app)
@@ -60,31 +56,64 @@ static void write_probe(const gui_app_t *app)
     rename(tmp, app->probe_path);
 }
 
-static void on_button_activate(const gui_event_t *event, void *userdata)
+static void on_build_frame(ui_ctx_t *ctx, void *user_data)
 {
-    (void)event;
-    gui_app_t *app = (gui_app_t *)userdata;
-    if (!app) {
-        return;
-    }
-    app->clicks++;
-    char buf[64];
-    snprintf(buf, sizeof(buf), "Clicks: %u", app->clicks);
-    gui_widget_set_text(app->platform, app->label, buf);
-    app->probe_dirty = true;
-}
+    gui_app_t *app = (gui_app_t *)user_data;
+    if (!app || !ctx) return;
 
-static bool on_native_key(const gui_key_event_t *event, void *userdata)
-{
-    gui_app_t *app = (gui_app_t *)userdata;
-    if (!app || !event) {
-        return false;
+    uint32_t kcnt = ui_frame_key_count(ctx);
+    for (uint32_t i = 0u; i < kcnt; ++i) {
+        const ui_key_event_t *ev = ui_frame_key_at(ctx, i);
+        if (ev && ev->action == UI_KEY_ACTION_DOWN) {
+            app->keys++;
+            app->probe_dirty = true;
+        }
     }
-    if (event->action == GUI_KEY_DOWN) {
-        app->keys++;
+
+    int32_t vw = 0, vh = 0;
+    ui_get_viewport(ctx, &vw, &vh);
+    if ((uint32_t)vw != app->last_w || (uint32_t)vh != app->last_h) {
+        app->last_w = (uint32_t)vw;
+        app->last_h = (uint32_t)vh;
         app->probe_dirty = true;
     }
-    return false;
+
+    const ui_color_scheme_t *cs = ui_get_theme(ctx);
+
+    ui_style_t root_st;
+    memset(&root_st, 0, sizeof(root_st));
+    root_st.dir = UI_DIR_COLUMN;
+    root_st.w = UI_SIZE_GROW(1);
+    root_st.h = UI_SIZE_GROW(1);
+    root_st.padding = UI_EDGES_ALL(UI_SPACE_6);
+    root_st.gap_dp = UI_SPACE_4;
+    root_st.bg_argb = cs->surface;
+
+    UI_COLUMN(ctx, "app_root", root_st) {
+        if (ui_query_interact(ctx, "action").clicked) {
+            app->clicks++;
+            app->probe_dirty = true;
+        }
+
+        ui_text_style_t ts;
+        memset(&ts, 0, sizeof(ts));
+        ts.family = GFX_FONT_FAMILY_SANS;
+        ts.size_dp = UI_TEXT_TITLE;
+        ts.color_argb = cs->on_surface;
+
+        ui_text(ctx, "app_heading", "OS01 libui Window", ts);
+
+        char buf[64];
+        snprintf(buf, sizeof(buf), "Clicks: %u", (unsigned)app->clicks);
+        ui_text_style_t body;
+        memset(&body, 0, sizeof(body));
+        body.family = GFX_FONT_FAMILY_SANS;
+        body.size_dp = UI_TEXT_BODY;
+        body.color_argb = cs->on_surface_variant;
+        ui_text(ctx, "app_clicks", buf, body);
+
+        (void)ui_button(ctx, "action", "Action", GFX_ICON_COUNT, UI_BTN_FILLED, true);
+    }
 }
 
 int main(int argc, char **argv)
@@ -117,101 +146,42 @@ int main(int argc, char **argv)
     signal(SIGINT, on_sig);
     signal(SIGTERM, on_sig);
 
-    gui_config_t pcfg = {
-        .mode = GUI_MODE_WINDOWED,
-        .width = width,
-        .height = height,
-        .buffer_lines = 0,
-        .window_title = title,
-        .wm_socket_path = sock_path,
-        .window_flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
-    };
-
-    gui_platform_t *platform = gui_platform_create(&pcfg);
-    if (!platform) {
-        fprintf(stderr, "wm_gui_app: gui_platform_create failed: %s\n", strerror(errno));
-        return 1;
-    }
-
-    gui_input_config_t icfg = {
-        .mode = GUI_INPUT_WINDOWED,
-        .require_mouse = false,
-    };
-    gui_input_t *input = gui_input_create(platform, &icfg);
-    if (!input) {
-        fprintf(stderr, "wm_gui_app: gui_input_create failed: %s\n", strerror(errno));
-        gui_platform_destroy(platform);
-        return 1;
-    }
-
     gui_app_t app;
     memset(&app, 0, sizeof(app));
-    app.platform = platform;
     app.probe_path = probe_path;
-    app.last_w = gui_platform_get_width(platform);
-    app.last_h = gui_platform_get_height(platform);
 
-    gui_widget_t root = GUI_WIDGET_NONE;
-    gui_widget_t btn = GUI_WIDGET_NONE;
-    gui_widget_t btn_lbl = GUI_WIDGET_NONE;
-    if (gui_widget_create(platform, GUI_WIDGET_NONE, GUI_WIDGET_CONTAINER, &root) != 0 ||
-        gui_widget_create(platform, root, GUI_WIDGET_LABEL, &app.label) != 0 ||
-        gui_widget_create(platform, root, GUI_WIDGET_BUTTON, &btn) != 0 ||
-        gui_widget_create(platform, btn, GUI_WIDGET_LABEL, &btn_lbl) != 0) {
-        fprintf(stderr, "wm_gui_app: widget creation failed\n");
-        gui_input_destroy(input);
-        gui_platform_destroy(platform);
+    ui_wm_app_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.title = title;
+    cfg.width = width;
+    cfg.height = height;
+    cfg.flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+    cfg.socket_path = sock_path;
+    cfg.extra_fd = -1;
+
+    app.wm_app = ui_wm_app_create(&cfg);
+    if (!app.wm_app) {
+        fprintf(stderr, "wm_gui_app: failed to connect to WM: %s\n",
+                errno ? strerror(errno) : "unknown");
         return 1;
     }
+    app.ctx = ui_wm_app_ctx(app.wm_app);
 
-    gui_widget_set_text(platform, app.label, "OS01 libgui Window");
-    gui_widget_set_text(platform, btn_lbl, "Action");
-
-    gui_geometry_t lbl_geom = { 24, 24, GUI_SIZE_PX(220), GUI_SIZE_PX(32) };
-    gui_widget_set_geometry(platform, app.label, &lbl_geom);
-    gui_geometry_t btn_geom = { 24, 72, GUI_SIZE_PX(140), GUI_SIZE_PX(40) };
-    gui_widget_set_geometry(platform, btn, &btn_geom);
-
-    gui_widget_set_event_handler(platform, btn, on_button_activate, &app);
-    gui_focus_register(input, btn, GUI_FOCUS_CLICK);
-    gui_input_set_key_handler(input, on_native_key, &app);
-
+    int32_t vw = 0, vh = 0;
+    ui_get_viewport(app.ctx, &vw, &vh);
+    app.last_w = (uint32_t)vw;
+    app.last_h = (uint32_t)vh;
     write_probe(&app);
 
     int rc = 0;
-    struct pollfd fds[2];
     while (!g_stop) {
-        int want = gui_input_get_pollfds(input, fds);
-        if (want > 0) {
-            int ready = poll(fds, (nfds_t)want, 20);
-            if (ready > 0) {
-                gui_input_dispatch(input, fds, (size_t)want);
-            } else if (ready < 0 && errno != EINTR) {
-                rc = 1;
-                break;
-            }
-        }
-
-        uint32_t next_delay = 0;
-        gui_status_t st = gui_platform_step(platform, &next_delay);
-        if (st == GUI_STATUS_EAGAIN) {
-            continue;
-        }
-        if (st == GUI_STATUS_CLOSED) {
-            rc = 0;
-            break;
-        }
-        if (st != GUI_STATUS_OK) {
+        int step = ui_wm_app_step_once(app.wm_app, 20, on_build_frame, &app);
+        if (step < 0) {
             rc = 1;
             break;
         }
-
-        uint32_t cw = gui_platform_get_width(platform);
-        uint32_t ch = gui_platform_get_height(platform);
-        if (cw != app.last_w || ch != app.last_h) {
-            app.last_w = cw;
-            app.last_h = ch;
-            app.probe_dirty = true;
+        if (step == 0) {
+            break;
         }
         if (app.probe_dirty) {
             write_probe(&app);
@@ -220,7 +190,6 @@ int main(int argc, char **argv)
     }
 
     write_probe(&app);
-    gui_input_destroy(input);
-    gui_platform_destroy(platform);
+    ui_wm_app_destroy(app.wm_app);
     return rc;
 }

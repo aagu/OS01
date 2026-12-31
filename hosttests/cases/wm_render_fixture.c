@@ -1,6 +1,6 @@
 #include <gfx.h>
 #include "internal.h"
-#include <gui/gui_resource.h>
+#include <gfx_cursor_icon.h>
 #include "wm_render.h"
 #include <test_framework.h>
 
@@ -18,18 +18,18 @@
 
 /* Minimal GUI resource stubs to isolate compositor rendering in host tests. */
 static uint32_t g_cursor_px[1] = { 0xFF000000u | WMR_CURSOR_COLOR };
-static gui_bitmap_argb8888_t g_cursor_icon = {
+static gfx_bitmap_argb8888_t g_cursor_icon = {
     .width = 1u,
     .height = 1u,
     .pixels = g_cursor_px,
 };
 
-const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
+const gfx_bitmap_argb8888_t *gfx_cursor_icon_get(void)
 {
     return &g_cursor_icon;
 }
 
-const gui_bitmap_argb8888_t *gui_cursor_icon_get_scaled(uint32_t scale_pct)
+const gfx_bitmap_argb8888_t *gfx_cursor_icon_get_scaled(uint32_t scale_pct)
 {
     (void)scale_pct;
     return &g_cursor_icon;

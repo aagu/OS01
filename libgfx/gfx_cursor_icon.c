@@ -1,16 +1,16 @@
 /*
- * cursor_icon.c — 由 tools/gen_cursor_icon.py 生成，请勿手改。
+ * gfx_cursor_icon.c — 由 tools/gen_cursor_icon.py 生成，请勿手改。
  *
- * 源图：  libgui/assets/cursor-arrow.png
- * 黄金图：libgui/assets/cursor-arrow-16x24.txt
+ * 源图：  libgfx/assets/cursor-arrow.png
+ * 黄金图：libgfx/assets/cursor-arrow-16x24.txt
  * 规范：  docs/superpowers/specs/2026-10-24-gui-3-pointer-and-wallpaper-design.md §4
  *         docs/superpowers/specs/2026-12-20-tui-gui-scaling-design.md
  */
 
-#include <gui_cursor_icon.h>
+#include <gfx_cursor_icon.h>
 
 /* 100% (16x24) ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */
-static const uint32_t gui_cursor_pixels_100[16 * 24] = {
+static const uint32_t gfx_cursor_pixels_100[16 * 24] = {
     0xFFFDFCFFu, 0xD6FDFCFFu, 0x20FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFFD3D2D5u, 0xD5FDFCFFu, 0x24FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFF4A4B4Du, 0xFFB0B0B3u, 0xDDFDFCFFu, 0x1EFDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
@@ -38,7 +38,7 @@ static const uint32_t gui_cursor_pixels_100[16 * 24] = {
 };
 
 /* 125% (20x30) ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */
-static const uint32_t gui_cursor_pixels_125[20 * 30] = {
+static const uint32_t gfx_cursor_pixels_125[20 * 30] = {
     0xFFFDFCFFu, 0xFFFDFCFFu, 0x5BFDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFFFDFCFFu, 0xF1FDFCFFu, 0x58FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFF87888Au, 0xFFBEBDC0u, 0xF5FDFCFFu, 0x68FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
@@ -72,7 +72,7 @@ static const uint32_t gui_cursor_pixels_125[20 * 30] = {
 };
 
 /* 150% (24x36) ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */
-static const uint32_t gui_cursor_pixels_150[24 * 36] = {
+static const uint32_t gfx_cursor_pixels_150[24 * 36] = {
     0xFFFDFCFFu, 0xFFFDFCFFu, 0xA4FDFCFFu, 0x12FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFFFDFCFFu, 0xFFFDFCFFu, 0x9DFDFCFFu, 0x18FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFFDDDDE0u, 0xFFBEBDC0u, 0xFFFDFCFFu, 0xA2FDFCFFu, 0x12FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
@@ -112,7 +112,7 @@ static const uint32_t gui_cursor_pixels_150[24 * 36] = {
 };
 
 /* 200% (32x48) ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */
-static const uint32_t gui_cursor_pixels_200[32 * 48] = {
+static const uint32_t gfx_cursor_pixels_200[32 * 48] = {
     0xFFFDFCFFu, 0xFFFDFCFFu, 0xFFFDFCFFu, 0x6DFDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFFFDFCFFu, 0xFFFDFCFFu, 0xEEFDFCFFu, 0x81FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
     0xFFFDFCFFu, 0xFFFDFCFFu, 0xFFFDFCFFu, 0xFFFDFCFFu, 0xE6FDFCFFu, 0x8CFDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
@@ -163,15 +163,25 @@ static const uint32_t gui_cursor_pixels_200[32 * 48] = {
     0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0xB6FDFCFFu, 0xFFFDFCFFu, 0xFFFDFCFFu, 0xB6FDFCFFu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu, 0x001A1C1Eu,
 };
 
-const gui_bitmap_argb8888_t gui_cursor_icon = {
-    .width  = 16,
-    .height = 24,
-    .pixels = gui_cursor_pixels_100,
+static const gfx_bitmap_argb8888_t gfx_cursor_icons_scaled[4] = {
+    { .width = 16, .height = 24, .pixels = gfx_cursor_pixels_100 },
+    { .width = 20, .height = 30, .pixels = gfx_cursor_pixels_125 },
+    { .width = 24, .height = 36, .pixels = gfx_cursor_pixels_150 },
+    { .width = 32, .height = 48, .pixels = gfx_cursor_pixels_200 },
 };
 
-const gui_bitmap_argb8888_t gui_cursor_icons_scaled[4] = {
-    { .width = 16, .height = 24, .pixels = gui_cursor_pixels_100 },
-    { .width = 20, .height = 30, .pixels = gui_cursor_pixels_125 },
-    { .width = 24, .height = 36, .pixels = gui_cursor_pixels_150 },
-    { .width = 32, .height = 48, .pixels = gui_cursor_pixels_200 },
-};
+const gfx_bitmap_argb8888_t *gfx_cursor_icon_get(void)
+{
+    return &gfx_cursor_icons_scaled[0];
+}
+
+const gfx_bitmap_argb8888_t *gfx_cursor_icon_get_scaled(uint32_t scale_pct)
+{
+    switch (scale_pct) {
+    case 125u: return &gfx_cursor_icons_scaled[1];
+    case 150u: return &gfx_cursor_icons_scaled[2];
+    case 200u: return &gfx_cursor_icons_scaled[3];
+    case 100u:
+    default:   return &gfx_cursor_icons_scaled[0];
+    }
+}

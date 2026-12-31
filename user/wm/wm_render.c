@@ -3,7 +3,7 @@
 #include <gfx_m3.h>
 #include <gfx_icon.h>
 #include <gfx_cjk_font.h>
-#include <gui/gui_resource.h>
+#include <gfx_cursor_icon.h>
 
 #include <stddef.h>
 #include <string.h>
@@ -250,7 +250,7 @@ after_client_blit:
 
 static wm_irect_t cursor_rect_at(int32_t x, int32_t y, uint32_t scale_pct)
 {
-    const gui_bitmap_argb8888_t *cur = gui_cursor_icon_get_scaled(scale_pct);
+    const gfx_bitmap_argb8888_t *cur = gfx_cursor_icon_get_scaled(scale_pct);
     if (!cur) {
         return (wm_irect_t){x, y, 16, 16};
     }
@@ -259,7 +259,7 @@ static wm_irect_t cursor_rect_at(int32_t x, int32_t y, uint32_t scale_pct)
 
 static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py, uint32_t scale_pct)
 {
-    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get_scaled(scale_pct);
+    const gfx_bitmap_argb8888_t *icon = gfx_cursor_icon_get_scaled(scale_pct);
     if (!icon || !icon->pixels || icon->width == 0u || icon->height == 0u ||
         icon->width > 64u || icon->height > 64u) {
         return;
@@ -285,7 +285,7 @@ void wm_render_destroy(wm_render_state_t *rs)
 
 static bool upload_hw_cursor_icon(gfx_handle_t *gfx, uint32_t scale_pct)
 {
-    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get_scaled(scale_pct);
+    const gfx_bitmap_argb8888_t *icon = gfx_cursor_icon_get_scaled(scale_pct);
     if (!icon || !icon->pixels || icon->width == 0u || icon->height == 0u ||
         icon->width > FB_CURSOR_MAX_SIZE || icon->height > FB_CURSOR_MAX_SIZE) {
         return false;
@@ -309,7 +309,7 @@ bool wm_render_enable_hw_cursor(gfx_handle_t *gfx, wm_render_state_t *rs,
         return false;
     }
     uint32_t norm_scale = wm_scale_normalize(scale_pct);
-    const gui_bitmap_argb8888_t *icon = gui_cursor_icon_get_scaled(norm_scale);
+    const gfx_bitmap_argb8888_t *icon = gfx_cursor_icon_get_scaled(norm_scale);
     if (!icon || !icon->pixels ||
         icon->width == 0u || icon->height == 0u ||
         icon->width > caps.max_cursor_w || icon->height > caps.max_cursor_h) {

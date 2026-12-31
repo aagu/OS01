@@ -96,7 +96,7 @@ GUI_INPUT_UNIT_OBJS := $(GUI_INPUT_UNIT_DIR)/input.o \
                        $(GUI_INPUT_UNIT_DIR)/input_focus.o \
                        $(GUI_INPUT_UNIT_DIR)/input_ps2.o \
                        $(GUI_HOST_DIR)/libinput_ps2.o \
-                       $(GUI_INPUT_UNIT_DIR)/cursor_icon.o
+                       $(GUI_HOST_DIR)/gfx_cursor_icon.o
 
 $(GUI_INPUT_UNIT_DIR)/%.o: $(TESTS_DIR)/libgui/src/%.c
 	@mkdir -p $(dir $@)
@@ -639,6 +639,10 @@ test-gfx-simd: $(TEST_BLD)/test_gfx_simd.elf
 	$(TEST_BLD)/test_gfx_simd.elf
 
 $(GUI_HOST_DIR)/gfx_icon.o: $(TESTS_DIR)/libgfx/gfx_icon.c $(TESTS_DIR)/libgfx/gfx_icon.h $(TESTS_DIR)/libgfx/gfx_font.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
+
+$(GUI_HOST_DIR)/gfx_cursor_icon.o: $(TESTS_DIR)/libgfx/gfx_cursor_icon.c $(TESTS_DIR)/libgfx/gfx_cursor_icon.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libgfx -c $< -o $@
 

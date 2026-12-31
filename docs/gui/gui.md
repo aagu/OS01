@@ -171,7 +171,7 @@ make test-qemu SUITE=gui
 
 - **内嵌字体为 5 档 ASCII A8 位图**：`tools/gen_gfont.py --c-builtin` 生成的 `libgui/src/font_builtin.c` 提供 display / headline / title / body / label 五个主题角色（24 / 20 / 16 / 14 / 12 px），A8 抗锯齿。**无中文字形**——非 ASCII 码点需经 `.gfont` 外部字体接入。
 - **`.gfont` v1 按需加载已落地**：`libgui/include/gui/gui_resource.h` 提供 `gui_font_load_file()`（`lseek` + `read` 读入定容 LRU 字形缓存，默认 128 KiB）、`gui_font_unload()` 与 `gui_font_set_fallback()`；后者按主题角色绑定回退字体，渲染器在目标码点缺失时自动查询。
-- **图标**：内嵌 16×16 A8 图标（`libgui/src/icon_builtin.c`）；另有 16×24 指针图标由 `tools/gen_cursor_icon.py` 从 `libgui/assets/cursor-arrow.png` 离线生成（`libgui/src/cursor_icon.c`）。
+- **图标**：内嵌 16×16 A8 图标（`libgui/src/icon_builtin.c`）；另有 16×24 指针图标由 `tools/gen_cursor_icon.py` 从 `libgfx/assets/cursor-arrow.png` 离线生成（`libgfx/gfx_cursor_icon.c`，`<gfx_cursor_icon.h>` 提供 `gfx_cursor_icon_get{,_scaled}()`；`libgui` 的 `gui_cursor_icon_get*` 仅作兼容转发）。
 - **资源生命周期**：`.gfont` 字体带引用计数与 LRU 缓存；`WB-4`（2026-12-19）已补齐显式引用计数 `gui_surface_t` / `gui_layer_t`、16 MiB 表面预算（`GUI_SURFACE_BUDGET_BYTES`）、≤64 KiB 池优先 + mmap 回退与平台销毁零 UAF 迁移；**仍无图片解码器**（全树无 PNG / JPEG 路径）。
 - **terminal 侧另有一份内置 PSF2 位图字体** `user/terminal/terminal_font.psf`（objcopy 内嵌），与桌面字库无关。
 
@@ -505,8 +505,8 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 
 ### 7. 指针光标与壁纸
 
-- 光标是一张 16×24 的 ARGB8888 **图像资源**（`libgui/src/cursor_icon.c`），
-  由 `tools/gen_cursor_icon.py` 从 `libgui/assets/cursor-arrow.png` 离线
+- 光标是一张 16×24 的 ARGB8888 **图像资源**（`libgfx/gfx_cursor_icon.c`），
+  由 `tools/gen_cursor_icon.py` 从 `libgfx/assets/cursor-arrow.png` 离线
   生成；运行时用 `lv_draw_image` 1:1 绘制，不引入图片解码器。
 - 光标颜色（填充 `#1A1C1E` + 描边 `#FDFCFF`）**烘焙在像素里**，不在令牌
   表里：光标是系统级控件，且「深主体 + 浅描边」是它在任意底色上都可见
@@ -545,7 +545,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 ### 3. 窗口化系统监控面板（`user/monitor --windowed`）
 
 - `/proc/stat` 采集上限扩展为 `MONITOR_MAX_CPU = 64`、`MONITOR_STAT_CAP = 8320`（`uint64_t seen_cpu` + 堆分配缓冲），兼容 `aarch64` / `x86_64` 多核拓扑。
-- `--windowed` 模式基于 `libgui`（`GUI_MODE_WINDOWED` + `GUI_INPUT_WINDOWED`）一次性创建 35 控件固定树，按 `CLOCK_MONOTONIC` 每秒原地刷新总览、Per-CPU 利用率与 Top 进程，严格经由 `libwm` 呈现（零 `/dev/fb`/`/dev/gfx0` 旁路），支持 `q`/`Q`/关闭按钮/`SIGINT`/`SIGTERM` 退出与 `--probe`（`ready` / `rounds` / `ncpu` / `nproc` / `width` / `height`）。
+- `--windowed` 模式基于 `libui.so`（`ui_wm_app_*` + `UI_SCROLL_VIEW`/`ui_tabs` 声明式界面）按 `CLOCK_MONOTONIC` 每秒刷新总览、Per-CPU 利用率与 Top 进程，严格经由 `libwm` 呈现（零 `/dev/fb`/`/dev/gfx0` 旁路），支持 `q`/`Q`/关闭按钮/`SIGINT`/`SIGTERM` 退出与 `--probe`（`ready` / `rounds` / `ncpu` / `nproc` / `width` / `height`）；窗口尺寸变化经 `ui_get_viewport()` 同步到 probe。
 
 ### 4. 双架构 E2E 门禁入口
 
@@ -667,6 +667,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **图标与 CJK 子集**：22 图标 Alpha Mask（`gfx_icon.c`）与 500 字 CJK UI 子集（`gfx_cjk_font.c`，生成物入库）；配套 `test_gfx_atlas_and_cjk`。
 - **`libgui` Material 3 组件**：`gui_m3_widgets.h` 与 `gui_m3_{buttons,nav,inputs,overlays}.c` 提供 13 个核心组件（IconButton、Button、Chip、SegmentedButton、NavigationRail、NavigationBar、SearchBar、Card、Switch、Slider、ProgressIndicator、Snackbar、Dialog），主题接入 `gfx_tokens.h` / `OS01_SCALE` / State Layer，含按需 16 MiB Overlay 表面池与 OOM 平稳降级；配套 `test_gui_m3_widgets`。
 - **`/bin/gui_gallery` 与黄金回归**：独立 WM 客户端展示 13 组件、22 图标、排版阶梯、8 色板与 100/150/200% 缩放，支持 `/dev/gfx0` 与 `--dump-ppm` 无头模式；`tools/tests/test_gui_gallery_golden.sh` 校验 `tests/golden/gui6a/manifest.sha256`（Sage Light 100%、Sage Dark 150%、Slate Light 200%、Orchid Dark 150% HC 4 场景）。
+  - **2026-12-31 清退**：`/bin/gui_gallery` 与其无头黄金回归（`tools/tests/test_gui_gallery_golden.sh`、`tests/golden/gui6a/`）已退役，`desktop` 包不再安装；展厅职责由纯 `libui.so` 的 `/bin/ui_gallery` 承担（`libgui` 的 `gui_m3_*` 组件仍保留至库整体退役）。
 - **验证入口**：
   ```bash
   make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_gui_theme_tokens test_gfx_m3_primitives test_gfx_atlas_and_cjk test_gui_m3_widgets" test-host-case
@@ -898,3 +899,18 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
     make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_widgets test_ui_core test_ui_theme test_desktop_suite test_desktop_wm_e2e test_shell_layout_and_apps" test-host-case
     make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
     ```
+
+## 遗留 `libgui` 用户程序迁移（2026-12-31）
+
+- **光标资产下沉 `libgfx`**：`tools/gen_cursor_icon.py` 改为从 `libgfx/assets/cursor-arrow.png` 生成 `libgfx/gfx_cursor_icon.c` 与黄金图 `libgfx/assets/cursor-arrow-16x24.txt`，公开头 `<gfx_cursor_icon.h>` 提供 `gfx_cursor_icon_get{,_scaled}()`；`user/wm` 改用 `libgfx` API 并移除 `-lgui`；`libgui` 的 `gui_bitmap_argb8888_t` 改为 `gfx_bitmap_argb8888_t` 别名，`gui_cursor_icon_get*` 委托 `libgfx`（单份像素数据）。
+- **`/bin/wm_gui_app` 迁移至 `libui.so`**：改为 `ui_wm_app_*` + `UI_COLUMN`/`ui_button` 声明式实现，保留 `--socket/--title/--width/--height/--probe` 与 `ready/clicks/keys/width/height` probe 字段，链接改为 `-lui -lwm -lgfx -lm`。
+- **`/bin/monitor --windowed` 迁移至 `libui.so`**：`monitor_wm.c` 改用 `ui_wm_app_*`、`ui_tabs`、`UI_SCROLL_VIEW` 与 `ui_text` 声明式渲染，保留 1 秒采样周期、`1/2/3/Tab/t/q` 热键、`--samples/--seed/--dark/--title/--instance/--probe` 与 probe 字段；`libui` 新增 `ui_get_viewport()` 供窗口尺寸同步。
+- **`/bin/gui_gallery` 退役**：由 `/bin/ui_gallery` 取代，删除 `user/gui_gallery/`、`tools/tests/test_gui_gallery_golden.sh`、`tests/golden/gui6a/`，`desktop` 包 recipe revision 2 → 3。
+- **剩余 `libgui` 消费者**：仅 `user/test_lvgl`、`user/test_gui_fault`、`user/test_gui_input` 三个 libgui 专用探针，待 `libgui` 整体退役时一并移除。
+- **验证**：
+  ```bash
+  python3 tools/tests/test_cursor_icon.py
+  make PROFILE=x86_64-clang lib user test-archive-audit test-gui-build-audit
+  make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_core test_ui_widgets test_gui_platform test_gui_input_suite test_wm_suite test_gui6e_terminal_monitor test_monitor_user_suite test_monitor_wm_format test_wm_m3_ssd_render test_gui_integration_suite" test-host-case
+  bash tools/tests/test_wm_m3_golden.sh
+  ```

@@ -50,7 +50,7 @@ $(WM_HOST_DIR)/wm_wallpaper.o: $(TESTS_DIR)/user/wm_wallpaper/wm_wallpaper.c $(T
 
 WM_RENDER_CFLAGS := $(GFX_CLIENT_PROD_CFLAGS) -Wall -Wextra -Wno-unused-parameter -D_GNU_SOURCE -DOS01_HOST_TEST -MMD -MP \
                      -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal \
-                     -I$(TESTS_DIR)/user/wm -I$(TESTS_DIR)/libgui/include
+                     -I$(TESTS_DIR)/user/wm
 
 $(WM_HOST_DIR)/wm_render.o: $(TESTS_DIR)/user/wm/wm_render.c $(TESTS_DIR)/user/wm/wm_render.h
 	@mkdir -p $(WM_HOST_DIR)

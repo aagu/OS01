@@ -54,7 +54,6 @@ PLATFORM_C_SOURCES := $(LIBGUI_DIR)/src/platform.c \
                       $(LIBGUI_DIR)/src/appearance.c \
                       $(LIBGUI_DIR)/src/event.c \
                       $(LIBGUI_DIR)/src/focus.c \
-                      $(LIBGUI_DIR)/src/cursor_icon.c \
                       $(LIBGUI_DIR)/src/gui_m3_buttons.c \
                       $(LIBGUI_DIR)/src/gui_m3_nav.c \
                       $(LIBGUI_DIR)/src/gui_m3_inputs.c \

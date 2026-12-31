@@ -11,7 +11,7 @@
 #include <gui/gui_platform.h>
 #include <gui/gui_theme.h>
 #include <gui/gui_widget.h>
-#include <gui_cursor_icon.h>
+#include <gfx_cursor_icon.h>
 #include <gui_font_private.h>
 #include <gui_input_private.h>
 #include <gui_tick.h>
@@ -531,7 +531,7 @@ static void render_region_into_surface(gui_platform_t *platform, const gui_raste
     if (platform->mode != GUI_MODE_WINDOWED &&
         platform->input && platform->input->dispatch.cursor_shown) {
         uint32_t sc = eff_scale(platform);
-        const gui_bitmap_argb8888_t *cur = gui_cursor_icon_get_scaled(sc);
+        const gfx_bitmap_argb8888_t *cur = gfx_cursor_icon_get_scaled(sc);
         gui_prim_blit_argb8888(s,
                                sx_i32(platform->input->dispatch.cursor_x, sc),
                                sx_i32(platform->input->dispatch.cursor_y, sc),

@@ -15,7 +15,7 @@
 #include <unistd.h>
 
 #include <gui_font_private.h>
-#include <gui_cursor_icon.h>
+#include <gfx_cursor_icon.h>
 #include <wm/wm_scale.h>
 #include <gfx_font.h>
 
@@ -498,12 +498,12 @@ void gui_font_get_metrics(gui_theme_font_t role, gui_font_metrics_t *out)
 
 const gui_bitmap_argb8888_t *gui_cursor_icon_get(void)
 {
-    return &gui_cursor_icon;
+    return gfx_cursor_icon_get();
 }
 
 const gui_bitmap_argb8888_t *gui_cursor_icon_get_scaled(uint32_t scale_pct)
 {
-    return &gui_cursor_icons_scaled[wm_scale_index(scale_pct)];
+    return gfx_cursor_icon_get_scaled(scale_pct);
 }
 
 bool gui_builtin_ascii_glyph_scaled(gui_theme_font_t role, uint32_t scale_pct,
