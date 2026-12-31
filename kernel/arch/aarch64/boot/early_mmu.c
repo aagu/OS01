@@ -8,7 +8,7 @@ bool aarch64_boot_handoff_span_valid(uint64_t pa, uint32_t wire_size)
 {
     uint64_t end;
 
-    if (pa == 0u || (pa & UINT64_C(7)) != 0u || wire_size == 0u)
+    if (pa < (uint64_t)AARCH64_L2_BLOCK_SIZE || (pa & UINT64_C(7)) != 0u || wire_size == 0u)
         return false;
     if ((uint64_t)wire_size > (uint64_t)AARCH64_BOOT_MAP_END ||
         pa > (uint64_t)AARCH64_BOOT_MAP_END - (uint64_t)wire_size)
@@ -134,11 +134,10 @@ void aarch64_build_boot_page_tables(uint64_t tables[AARCH64_BOOT_PT_COUNT][512],
             tables[table][slot] = pa | block_flags | attrs | pxn;
         }
     }
-#if AARCH64_PLATFORM_ID == AARCH64_PLATFORM_ID_OPI6PLUS
-    /* Leave PA [0, 2 MiB) unmapped in the shared M0 root on Sky1 / Orange Pi
-     * 6 Plus to avoid hanging subsequent PSCI SMC calls. */
+    /* Leave PA [0, 2 MiB) unmapped in the shared M0 root on all AArch64
+     * platforms so NULL dereferences fault cleanly and speculative reads
+     * cannot reach PA 0 (e.g. unpopulated Secure ROM / MMIO on Sky1). */
     tables[2][0] = 0;
-#endif
 }
 
 /* Device blocks are never executable and never shareable: the same
