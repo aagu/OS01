@@ -1,4 +1,5 @@
 #include <intr/softirq.h>
+#include <sched/preempt.h>
 #include <arch/atomic.h>
 #include <stddef.h>
 #include <string.h>
@@ -32,12 +33,16 @@ void unregister_softirq(int nr)
 void do_softirq(void)
 {
     uint64_t claimed = __atomic_exchange_n(&softirq_status, 0, __ATOMIC_ACQ_REL);
+    if (claimed == 0)
+        return;
 
+    softirq_enter();
     for (int i = 0; claimed != 0; i++, claimed >>= 1) {
         if ((claimed & 1ULL) && softirq_vector[i].action) {
             softirq_vector[i].action(softirq_vector[i].data);
         }
     }
+    softirq_exit();
 }
 
 void softirq_init()

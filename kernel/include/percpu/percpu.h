@@ -100,7 +100,8 @@ typedef struct percpu {
     uint32_t balance_active;       // sched_balance 同核重入保护（运行期置位）
     struct sched_balance_cand *balance_cands; // sched_balance 候选缓冲（sched_balance_init 预分配）
     uintptr_t unwind_stack_base;   // aarch64 unwind：已发布的任务栈基址
-    uint32_t vm_irq_depth;         // aarch64 user_vm：IRQ 嵌套深度
+    uint16_t irq_depth;            // hard-IRQ nesting depth (x86_64/aarch64 SSOT)
+    uint16_t softirq_depth;        // softirq nesting depth (do_softirq SSOT)
     uint64_t user_live_ttbr0;      // aarch64 user_task：本核 live TTBR0_EL1 值
     uint64_t user_live_root_pa;    // aarch64 user_task：live root PA
     uint32_t user_live_asid;       // aarch64 user_task：live ASID

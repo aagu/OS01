@@ -43,7 +43,7 @@
 #include <arch/intr.h>
 #include <arch/x86_64/intr_decode.h>
 #include <arch/x86_64/intr_dispatch.h>
-#include <sync/lockdep.h>
+#include <sched/preempt.h>
 #include <trace/event.h>
 
 #include <arch/x86_64/intr_vectors.h>
@@ -167,7 +167,7 @@ void arch_intr_handle_irq(const struct intr_event *event, pt_regs_t *regs)
         event->origin == INTR_ORIGIN_UNKNOWN)
         arch_intr_bad_event(event, regs);
 
-    lockdep_irq_enter();
+    irq_enter();
     uint64_t vector = event->native_vector;
     if ((vector >= X86_VECTOR_DEVICE_FIRST && vector <= X86_VECTOR_DEVICE_LAST) ||
         vector == X86_VECTOR_FIXED_MSIX ||
@@ -176,7 +176,7 @@ void arch_intr_handle_irq(const struct intr_event *event, pt_regs_t *regs)
          * dispatch; spurious and bad vectors are not recorded. */
         event_trace_emit(EVENT_IRQ, vector, 1);
         x86_handle_device_irq(regs, vector);
-        lockdep_irq_exit();
+        irq_exit();
         return;
     }
     switch (vector) {
@@ -193,9 +193,9 @@ void arch_intr_handle_irq(const struct intr_event *event, pt_regs_t *regs)
         x86_handle_spurious_irq(regs, vector);
         break;
     default:
-        lockdep_irq_exit();
+        irq_exit();
         arch_intr_bad_event(event, regs);
         return;
     }
-    lockdep_irq_exit();
+    irq_exit();
 }

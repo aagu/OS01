@@ -1,6 +1,7 @@
 #ifdef CONFIG_KERNEL_LOCKDEP
 
 #include <sync/lockdep.h>
+#include <sched/preempt.h>
 #include <arch/spinlock.h>
 #include <arch/irq.h>
 
@@ -82,11 +83,11 @@ static lockdep_violation_cb_t g_violation_cb;
 static lockdep_ctx_t  g_default_ctx;
 static lockdep_ctx_t *g_host_ctx;
 static uint32_t       g_host_irq_depth;
+static uint32_t       g_host_softirq_depth;
 static bool           g_host_in_irq_override;
 #else
 static lockdep_ctx_t  g_boot_ctx[LOCKDEP_MAX_CPUS];
 static lockdep_ctx_t  g_irq_ctx[LOCKDEP_MAX_CPUS];
-static uint32_t       g_irq_depth[LOCKDEP_MAX_CPUS];
 static lockdep_ctx_t  g_task_ctx[LOCKDEP_MAX_TASKS];
 #endif
 
@@ -384,7 +385,7 @@ static lockdep_ctx_t *lockdep_current_ctx_locked(bool *out_in_irq)
     }
 
     /* Stage 2: Hard-IRQ context isolated from interrupted task. */
-    if (g_irq_depth[cpu] > 0) {
+    if (in_hardirq()) {
         if (out_in_irq) {
             *out_in_irq = true;
         }
@@ -892,40 +893,12 @@ void lockdep_task_free(const void *task_ptr)
 
 void lockdep_irq_enter(void)
 {
-#ifdef OS01_HOST_TEST
-    g_host_irq_depth++;
-#else
-    if (!num_cpus || !percpu_data || !percpu_data[0].online) {
-        return;
-    }
-    uint32_t cpu = this_cpu()->cpu_id;
-    if (cpu >= LOCKDEP_MAX_CPUS) {
-        g_overflow_flags |= LOCKDEP_OVF_CPUS;
-        return;
-    }
-    g_irq_depth[cpu]++;
-#endif
+    irq_enter();
 }
 
 void lockdep_irq_exit(void)
 {
-#ifdef OS01_HOST_TEST
-    if (g_host_irq_depth > 0) {
-        g_host_irq_depth--;
-    }
-#else
-    if (!num_cpus || !percpu_data || !percpu_data[0].online) {
-        return;
-    }
-    uint32_t cpu = this_cpu()->cpu_id;
-    if (cpu >= LOCKDEP_MAX_CPUS) {
-        g_overflow_flags |= LOCKDEP_OVF_CPUS;
-        return;
-    }
-    if (g_irq_depth[cpu] > 0) {
-        g_irq_depth[cpu]--;
-    }
-#endif
+    irq_exit();
 }
 
 void lockdep_set_violation_cb(lockdep_violation_cb_t cb)
@@ -976,11 +949,11 @@ void lockdep_reset(void)
     lockdep_zero_mem(&g_default_ctx, sizeof(g_default_ctx));
     g_host_ctx = NULL;
     g_host_irq_depth = 0;
+    g_host_softirq_depth = 0;
     g_host_in_irq_override = false;
 #else
     lockdep_zero_mem(g_boot_ctx, sizeof(g_boot_ctx));
     lockdep_zero_mem(g_irq_ctx, sizeof(g_irq_ctx));
-    lockdep_zero_mem(g_irq_depth, sizeof(g_irq_depth));
     lockdep_zero_mem(g_task_ctx, sizeof(g_task_ctx));
 #endif
     raw_spin_unlock_irqrestore(&g_lockdep_raw_lock, flags);
@@ -1000,6 +973,58 @@ void lockdep_host_set_in_irq(bool in_irq)
 lockdep_ctx_t *lockdep_host_get_ctx(void)
 {
     return g_host_ctx ? g_host_ctx : &g_default_ctx;
+}
+
+void preempt_disable(void)
+{
+    lockdep_host_get_ctx()->host_preempt_count++;
+}
+
+void preempt_enable(void)
+{
+    lockdep_ctx_t *ctx = lockdep_host_get_ctx();
+    if (ctx->host_preempt_count > 0) {
+        ctx->host_preempt_count--;
+    }
+}
+
+uint32_t preempt_count(void)
+{
+    return lockdep_host_get_ctx()->host_preempt_count;
+}
+
+void irq_enter(void)
+{
+    g_host_irq_depth++;
+}
+
+void irq_exit(void)
+{
+    if (g_host_irq_depth > 0) {
+        g_host_irq_depth--;
+    }
+}
+
+uint32_t irq_depth(void)
+{
+    return g_host_irq_depth;
+}
+
+void softirq_enter(void)
+{
+    g_host_softirq_depth++;
+}
+
+void softirq_exit(void)
+{
+    if (g_host_softirq_depth > 0) {
+        g_host_softirq_depth--;
+    }
+}
+
+uint32_t softirq_depth(void)
+{
+    return g_host_softirq_depth;
 }
 #endif
 

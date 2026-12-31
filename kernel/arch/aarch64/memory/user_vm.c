@@ -24,6 +24,7 @@
 #include <kernel.h>
 #include <memory/vma.h>
 #include <memory/slab.h>          /* P3: aarch64_user_vm_percpu_init kzalloc */
+#include <sched/preempt.h>
 #include <sched/task.h>
 #include <selftest/exec.h>
 #include <stdbool.h>
@@ -65,7 +66,9 @@ static uint64_t user_vm_mig_query_pte(mm_t *mm, uint64_t va, bool *absent_out)
  * APs start; until then (and for out-of-range IDs) the depth is
  * treated as zero, matching the pre-SMP single-CPU reality where no
  * IRQ path can be nested inside a transaction. */
+#ifdef OS01_HOST_TEST
 static unsigned *g_irq_depth;
+#endif
 static uint32_t g_irq_depth_capacity;
 
 int aarch64_user_vm_percpu_init(uint32_t ncpus)
@@ -75,26 +78,36 @@ int aarch64_user_vm_percpu_init(uint32_t ncpus)
     if (g_irq_depth_capacity != 0)
         return (g_irq_depth_capacity >= ncpus) ? 0 : -EINVAL;  /* one-shot */
 
+#ifdef OS01_HOST_TEST
     unsigned *table = kzalloc((size_t)ncpus * sizeof(*table));
     if (!table)
         return -ENOMEM;
     g_irq_depth = table;
+#endif
     g_irq_depth_capacity = ncpus;
     return 0;
 }
 
 void aarch64_vm_irq_enter(void)
 {
+#ifdef OS01_HOST_TEST
     uint32_t cpu = aarch64_user_vm_cpu_id();
     if (cpu < g_irq_depth_capacity)
         g_irq_depth[cpu]++;
+#else
+    irq_enter();
+#endif
 }
 
 void aarch64_vm_irq_leave(void)
 {
+#ifdef OS01_HOST_TEST
     uint32_t cpu = aarch64_user_vm_cpu_id();
     if (cpu < g_irq_depth_capacity && g_irq_depth[cpu])
         g_irq_depth[cpu]--;
+#else
+    irq_exit();
+#endif
 }
 
 bool aarch64_vm_task_editing(const struct task_struct *task)
@@ -182,8 +195,13 @@ int aarch64_vm_edit_begin(mm_t *mm)
         return -EBUSY;                    /* non-nestable */
 
     uint32_t cpu = aarch64_user_vm_cpu_id();
+#ifdef OS01_HOST_TEST
     if (cpu >= g_irq_depth_capacity || g_irq_depth[cpu] != 0)
         return -EBUSY;                    /* never from an IRQ path */
+#else
+    if (cpu >= g_irq_depth_capacity || in_hardirq())
+        return -EBUSY;                    /* never from an IRQ path */
+#endif
 
     if (!tsk || owner->vm.auth_task != tsk)
         return -EPERM;
