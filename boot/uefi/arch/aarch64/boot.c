@@ -1111,7 +1111,7 @@ static void q8b_collect_pci_allowlist(struct boot_context *ctx)
                                     &al, sizeof(al)) != BOOT_EXT_OK) {
             uefi_puts("UEFI-Q8B: warn: failed to append PCI allowlist boot_ext\r\n");
         } else {
-            uefi_puts("UEFI-Q8B: PCI allowlist entries=");
+            uefi_puts("UEFI-A64: PCI allowlist entries=");
             uefi_put_hex64((uint64_t)al.count);
             uefi_puts("\r\n");
         }
@@ -1121,7 +1121,7 @@ static void q8b_collect_pci_allowlist(struct boot_context *ctx)
                                     &bars, sizeof(bars)) != BOOT_EXT_OK) {
             uefi_puts("UEFI-Q8B: warn: failed to append PCI bars boot_ext\r\n");
         } else {
-            uefi_puts("UEFI-Q8B: PCI bars=");
+            uefi_puts("UEFI-A64: PCI bars=");
             uefi_put_hex64((uint64_t)bars.count);
             uefi_puts("\r\n");
         }
@@ -1354,10 +1354,9 @@ static efi_status_t fill_aarch64_acpi(struct boot_context *ctx,
             }
         }
     }
-
-    q8b_collect_pci_allowlist(ctx);
     }
 
+    q8b_collect_pci_allowlist(ctx);
     return capture_entropy(ctx);
 }
 

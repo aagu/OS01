@@ -232,6 +232,12 @@ static int pci_decode_standard_bars(const struct pci_backend *backend,
                 if (pci_addr == 0ULL) {
                     continue;
                 }
+                /* Platforms such as AArch64 have no legacy I/O port
+                 * window.  An unmapped I/O BAR must not fail the whole
+                 * device (e.g. RTL8126 has BAR0=I/O + BAR2=MAC MMIO). */
+                if (kind == PCI_BAR_IO && trc == -ENOENT) {
+                    continue;
+                }
                 log_warn("pci: %lu:%lu:%lu.%lu BAR%u translate failed (addr=%lx rc=%d)\n",
                          (unsigned long)pdev->domain, (unsigned long)pdev->bus,
                          (unsigned long)pdev->slot, (unsigned long)pdev->fn,

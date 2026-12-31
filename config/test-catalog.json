@@ -11549,6 +11549,7 @@
         "test_swizzle_table",
         "test_two_level_bridge_hierarchy_and_bme",
         "test_dma_translation_core",
+        "test_unmapped_io_bar_does_not_fail_device",
         "test_cap_discovery_and_guards",
         "test_msix_lifecycle_and_ordering",
         "test_msi_pvm_and_32bit_overflow",
