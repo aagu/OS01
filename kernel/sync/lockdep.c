@@ -522,6 +522,43 @@ void lockdep_destroy_lock(const void *lock)
     raw_spin_unlock_irqrestore(&g_lockdep_raw_lock, flags);
 }
 
+static bool atomic_context_reason_locked(const lockdep_ctx_t *ctx,
+                                         bool in_irq,
+                                         lockdep_violation_t *v)
+{
+    if (ctx->spin_depth > 0) {
+        for (unsigned i = ctx->depth; i > 0; --i) {
+            const lockdep_held_entry_t *held = &ctx->stack[i - 1];
+            if (held->kind != LOCKDEP_KIND_SPIN) {
+                continue;
+            }
+            if (!v->lock_ptr) {
+                v->lock_ptr = held->lock_ptr;
+            }
+            v->held_class = held->class_id;
+            v->held_name = g_classes[v->held_class].name;
+            break;
+        }
+        if (!v->held_name) {
+            v->held_name = "<spinlock>";
+        }
+        return true;
+    }
+    if (in_irq) {
+        v->held_name = "<hardirq>";
+        return true;
+    }
+    if (in_softirq()) {
+        v->held_name = "<softirq>";
+        return true;
+    }
+    if (preempt_count() > 0) {
+        v->held_name = "<preempt_disabled>";
+        return true;
+    }
+    return false;
+}
+
 void lockdep_pre_acquire(const void *lock, lockdep_kind_t kind,
                          uint8_t subclass, uint8_t irq_saved,
                          const char *name, const char *file, uint32_t line)
@@ -550,20 +587,18 @@ void lockdep_pre_acquire(const void *lock, lockdep_kind_t kind,
         return;
     }
 
-    /* Check 1: Sleep in atomic context (acquiring a mutex while holding spinlock). */
-    if (kind == LOCKDEP_KIND_MUTEX && ctx->spin_depth > 0) {
+    /* Check 1: Sleep in atomic context (acquiring a mutex in atomic context). */
+    if (kind == LOCKDEP_KIND_MUTEX) {
         lockdep_zero_mem(&v, sizeof(v));
-        v.err = LOCKDEP_ERR_SLEEP_IN_ATOMIC;
         v.lock_ptr = lock;
-        v.new_class = new_cls;
-        v.new_name = g_classes[new_cls].name;
-        v.file = file;
-        v.line = line;
-        if (ctx->depth > 0) {
-            v.held_class = ctx->stack[ctx->depth - 1].class_id;
-            v.held_name = g_classes[v.held_class].name;
+        if (atomic_context_reason_locked(ctx, in_irq, &v)) {
+            v.err = LOCKDEP_ERR_SLEEP_IN_ATOMIC;
+            v.new_class = new_cls;
+            v.new_name = g_classes[new_cls].name;
+            v.file = file;
+            v.line = line;
+            has_violation = true;
         }
-        has_violation = true;
     }
 
     /* Check 2: Self-deadlock / invalid same-class nesting. */
@@ -792,20 +827,11 @@ static void check_atomic_context(lockdep_err_t err, const char *file, uint32_t l
         raw_spin_unlock_irqrestore(&g_lockdep_raw_lock, flags);
         return;
     }
-    if (ctx->spin_depth > 0) {
-        lockdep_zero_mem(&v, sizeof(v));
+    lockdep_zero_mem(&v, sizeof(v));
+    if (atomic_context_reason_locked(ctx, in_irq, &v)) {
         v.err = err;
         v.file = file;
         v.line = line;
-        for (unsigned i = ctx->depth; i > 0; --i) {
-            const lockdep_held_entry_t *held = &ctx->stack[i - 1];
-            if (held->kind != LOCKDEP_KIND_SPIN)
-                continue;
-            v.lock_ptr = held->lock_ptr;
-            v.held_class = held->class_id;
-            v.held_name = g_classes[v.held_class].name;
-            break;
-        }
         v.new_name = err == LOCKDEP_ERR_SCHEDULE_IN_ATOMIC ? "<schedule>" : "<sleep>";
         g_violation_count++;
         cb = g_violation_cb;

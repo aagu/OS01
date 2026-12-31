@@ -184,7 +184,7 @@ int acpi_wq_wait_for_completion(void)
     if (!s_wq_queues_inited)
         return 0;
 
-    lockdep_check_may_sleep(__FILE__, (uint32_t)__LINE__);
+    ASSERT_CAN_SLEEP();
 
     /* Phase 1: drain all in-flight uACPI ISRs before checking queued work. */
     while (__atomic_load_n(&s_irq_inflight, __ATOMIC_ACQUIRE) != 0ULL) {

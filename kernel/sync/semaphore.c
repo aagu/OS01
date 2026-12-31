@@ -61,6 +61,9 @@ int ksem_down_timeout(ksem_t *sem, uint16_t timeout_ms)
     if (!sem)
         return -EINVAL;
 
+    if (timeout_ms != 0)
+        ASSERT_CAN_SLEEP();
+
     /* Fast path: atomic try-acquire without touching wait_queue or scheduler. */
     uint64_t flags = spin_lock_irqsave(&sem->lock);
     if (sem->count > 0) {
@@ -72,8 +75,6 @@ int ksem_down_timeout(ksem_t *sem, uint16_t timeout_ms)
 
     if (timeout_ms == 0)
         return -ETIMEDOUT;
-
-    lockdep_check_may_sleep(__FILE__, (uint32_t)__LINE__);
 
     bool infinite = (timeout_ms == KSEM_TIMEOUT_INFINITE);
     uint64_t deadline_ns = 0;

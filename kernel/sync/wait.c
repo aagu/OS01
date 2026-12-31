@@ -38,7 +38,7 @@ void wait_queue_arm(wait_queue_t *wq)
 
 void wait_queue_sleep(wait_queue_t *wq)
 {
-    lockdep_check_may_sleep(__FILE__, (uint32_t)__LINE__);
+    ASSERT_CAN_SLEEP();
 
     // Enqueue + re-check pattern: grab lock, add self,
     // release, then set INTERRUPTIBLE and schedule.

@@ -125,6 +125,9 @@ void lockdep_host_set_in_irq(bool in_irq);
 lockdep_ctx_t *lockdep_host_get_ctx(void);
 #endif
 
+#define ASSERT_CAN_SLEEP()                                               \
+    lockdep_check_may_sleep(__FILE__, (uint32_t)__LINE__)
+
 #define LOCKDEP_INIT_LOCK(lock, kind_val, name_str)                      \
     do {                                                                 \
         static lockdep_class_key_t __lockdep_key = {                     \
@@ -153,6 +156,7 @@ lockdep_ctx_t *lockdep_host_get_ctx(void);
 #define lockdep_overflow_flags()                             (0U)
 #define lockdep_reset()                                      ((void)0)
 #define lockdep_run_boot_selftest()                          (0)
+#define ASSERT_CAN_SLEEP()                                   ((void)0)
 #define LOCKDEP_INIT_LOCK(lock, kind_val, name_str)          ((void)0)
 
 #endif /* CONFIG_KERNEL_LOCKDEP */

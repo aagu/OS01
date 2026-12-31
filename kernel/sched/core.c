@@ -791,6 +791,8 @@ int blocker_wait(blocker_check_t check, int type, bool signal_can_wake)
     if (!check)
         return -EINVAL;
 
+    ASSERT_CAN_SLEEP();
+
     // P2 protocol (spec §5.2a): the callback, the blocker install, the
     // double-check, the immediate-return cleanup and the resume
     // cleanup all run UNDER task_list_lock; state changes nest the
