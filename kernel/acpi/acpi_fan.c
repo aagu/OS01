@@ -80,6 +80,7 @@ struct acpi_fan_state {
     uint32_t              fps_controls[ACPI_FAN_MAX_FPS_LEVELS];
     size_t                fps_count;
     bool                  has_fst;
+    int                   last_cix_mode;
 
     struct fan_device    *fan_dev;
     acpi_work_item_t      work_item;
@@ -206,6 +207,23 @@ static int acpi_fan_apply_hw(struct acpi_fan_state *st, uint32_t raw)
         const char *method = (raw > 0U) ? "_ON" : "_OFF";
         uacpi_status status = uacpi_execute_simple(st->node, method);
         return (status == UACPI_STATUS_OK) ? 0 : -EIO;
+    }
+
+    if (st->mode == ACPI_FAN_MODE_CIX_EC) {
+        int cix_mode = (raw <= 33U) ? 0 : (raw <= 66U) ? 1 : 2;
+        if (cix_mode == st->last_cix_mode)
+            return 0;
+        const char *method = (cix_mode == 0) ? "SFMT" :
+                             (cix_mode == 1) ? "SFAT" : "SFPF";
+        uacpi_status status = uacpi_execute_simple(st->node, method);
+        log_info("acpi: fan %s exec %s status=%s (%u) raw=%u\n",
+                 st->name, method, uacpi_status_to_string(status),
+                 (unsigned)status, (unsigned)raw);
+        if (status == UACPI_STATUS_OK) {
+            st->last_cix_mode = cix_mode;
+            return 0;
+        }
+        return -EIO;
     }
 
     return -ENODEV;
@@ -342,6 +360,11 @@ static uacpi_iteration_decision acpi_fan_find_cb(
     } else if (acpi_fan_has_child(node, "_ON") && acpi_fan_has_child(node, "_OFF")) {
         st->node = node;
         st->mode = ACPI_FAN_MODE_ONOFF;
+    } else if (acpi_fan_has_child(node, "SFMT") &&
+               acpi_fan_has_child(node, "SFAT") &&
+               acpi_fan_has_child(node, "SFPF")) {
+        st->node = node;
+        st->mode = ACPI_FAN_MODE_CIX_EC;
     } else {
         return UACPI_ITERATION_DECISION_CONTINUE;
     }
@@ -355,6 +378,7 @@ static uacpi_iteration_decision acpi_fan_find_cb(
 int acpi_fan_probe(void)
 {
     memset(&s_acpi_fan, 0, sizeof(s_acpi_fan));
+    s_acpi_fan.last_cix_mode = -1;
     list_init(&s_acpi_fan.work_item.node);
     s_acpi_fan.work_item.queued = false;
 
@@ -371,14 +395,24 @@ int acpi_fan_probe(void)
 
     uacpi_status status = uacpi_find_devices_at(
         root, fan_hids, acpi_fan_find_cb, &s_acpi_fan);
-    if (uacpi_unlikely_error(status) || !s_acpi_fan.node)
-        return 0;
+    if (uacpi_unlikely_error(status) || !s_acpi_fan.node) {
+        static const uacpi_char *const cix_fan_hids[] = {
+            "CIXHA015",
+            UACPI_NULL,
+        };
+        status = uacpi_find_devices_at(
+            root, cix_fan_hids, acpi_fan_find_cb, &s_acpi_fan);
+        if (uacpi_unlikely_error(status) || !s_acpi_fan.node)
+            return 0;
+    }
 
     uint32_t initial_raw = 0U;
     if (s_acpi_fan.mode == ACPI_FAN_MODE_FSL) {
         acpi_fan_parse_fif(&s_acpi_fan);
         acpi_fan_parse_fps(&s_acpi_fan);
         s_acpi_fan.has_fst = acpi_fan_read_fst_control(&s_acpi_fan, &initial_raw);
+    } else if (s_acpi_fan.mode == ACPI_FAN_MODE_CIX_EC) {
+        initial_raw = 50U;
     }
     __atomic_store_n(&s_acpi_fan.target_raw, initial_raw, __ATOMIC_RELEASE);
 
@@ -411,7 +445,8 @@ int acpi_fan_probe(void)
     __atomic_store_n(&s_acpi_fan.available, true, __ATOMIC_RELEASE);
     log_info("acpi: fan %s bound /dev/fan0 (mode=%s, fine=%u, step=%u, fps=%u, init=%u)\n",
              s_acpi_fan.name,
-             s_acpi_fan.mode == ACPI_FAN_MODE_FSL ? "v4-fsl" : "v1-onoff",
+             s_acpi_fan.mode == ACPI_FAN_MODE_FSL ? "v4-fsl" :
+             s_acpi_fan.mode == ACPI_FAN_MODE_CIX_EC ? "cix-ec" : "v1-onoff",
              s_acpi_fan.fine_grain ? 1U : 0U,
              (unsigned)s_acpi_fan.step_size,
              (unsigned)s_acpi_fan.fps_count,

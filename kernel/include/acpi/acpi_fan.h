@@ -17,8 +17,9 @@
 
 typedef enum acpi_fan_mode {
     ACPI_FAN_MODE_NONE = 0,
-    ACPI_FAN_MODE_FSL,   /* ACPI v4 _FSL (+ optional _FIF/_FPS/_FST) */
-    ACPI_FAN_MODE_ONOFF, /* ACPI v1 _ON / _OFF binary fallback */
+    ACPI_FAN_MODE_FSL,      /* ACPI v4 _FSL (+ optional _FIF/_FPS/_FST) */
+    ACPI_FAN_MODE_ONOFF,    /* ACPI v1 _ON / _OFF binary fallback */
+    ACPI_FAN_MODE_CIX_EC,   /* CIX Sky1 EC0 (CIXHA015) SFMT/SFAT/SFPF */
 } acpi_fan_mode_t;
 
 /*
