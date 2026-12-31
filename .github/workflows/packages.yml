@@ -213,6 +213,7 @@ jobs:
             --lock "build/$PROFILE/packages.lock.resolved" \
             --profile "$LOCK_TARGET" \
             --policy config/ospkg/release-policy.json \
+            --build-dir "build/$PROFILE" \
             --out "build/$PROFILE/bumped-revisions.json"
           if python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1]))["bumped"] else 1)' "build/$PROFILE/bumped-revisions.json"; then
             echo "Rebuilding local v2 snapshot with auto-bumped native revisions..."

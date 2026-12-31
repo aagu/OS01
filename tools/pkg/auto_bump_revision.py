@@ -33,11 +33,10 @@ class AutoBumpError(RuntimeError):
     pass
 
 
-# A lock target keyed for a secondary platform (e.g. aarch64-opi6plus)
-# shares the global identity namespace with the profile's default platform
-# channel.  When the secondary channel does not exist yet, compare against
-# the build_profile's default platform so immutable identity conflicts are
-# caught on the very first publish.
+# A lock target keyed for a secondary platform shares the global identity
+# namespace with its build_profile's default platform channel.  When the
+# secondary channel does not exist yet, compare against the build_profile's
+# default platform so immutable identity conflicts are caught on first publish.
 PROFILE_DEFAULT_PLATFORMS = {
     "aarch64-clang": "qemu-virt",
     "x86_64-clang": "x86_64-uefi",
@@ -121,6 +120,48 @@ def _content_matches(remote: dict[str, Any], local: dict[str, Any]) -> bool:
     )
 
 
+def _load_external_packages(external_config: Path | None) -> dict[str, dict[str, Any]]:
+    if external_config is None or not external_config.is_file():
+        return {}
+    doc = json.loads(external_config.read_text(encoding="utf-8"))
+    pkgs = doc.get("packages")
+    return pkgs if isinstance(pkgs, dict) else {}
+
+
+def _resolve_external_revisions(
+    name: str,
+    ext_entry: dict[str, Any] | None,
+    locked: dict[str, Any] | None,
+    build_dir: Path | None,
+) -> tuple[int | None, int]:
+    """Return (upstream_rev, packaging_revision) for an external package."""
+    pkg_rev = 0
+    pkg_name = name
+    if isinstance(ext_entry, dict):
+        raw_pkg_rev = ext_entry.get("packaging_revision", 0)
+        if isinstance(raw_pkg_rev, int) and not isinstance(raw_pkg_rev, bool) and raw_pkg_rev >= 0:
+            pkg_rev = raw_pkg_rev
+        if isinstance(ext_entry.get("package"), str) and ext_entry["package"]:
+            pkg_name = ext_entry["package"]
+
+    upstream_rev: int | None = None
+    if build_dir is not None:
+        mat_path = build_dir / "pkg" / "packages" / pkg_name / "materialize.json"
+        if mat_path.is_file():
+            try:
+                mat_doc = json.loads(mat_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                mat_doc = {}
+            mat_rev = mat_doc.get("revision")
+            if isinstance(mat_rev, int) and not isinstance(mat_rev, bool) and mat_rev > 0:
+                upstream_rev = mat_rev
+    if upstream_rev is None and isinstance(locked, dict):
+        locked_rev = locked.get("revision")
+        if isinstance(locked_rev, int) and not isinstance(locked_rev, bool) and locked_rev > 0:
+            upstream_rev = locked_rev
+    return upstream_rev, pkg_rev
+
+
 def check_and_bump(
     *,
     repo_dir: Path,
@@ -128,6 +169,8 @@ def check_and_bump(
     profile: str,
     policy_path: Path,
     recipes_dir: Path,
+    external_config: Path = ROOT / "config" / "packages" / "external.json",
+    build_dir: Path | None = None,
     out_path: Path | None = None,
     base_url: str | None = None,
     channels: tuple[str, ...] = ("testing", "stable"),
@@ -141,12 +184,13 @@ def check_and_bump(
     if not isinstance(target, dict):
         raise AutoBumpError(f"profile {profile!r} not found in {lock_path}")
     lock_pkgs = target.get("packages") or {}
+    ext_pkgs = _load_external_packages(external_config)
     store_url = _resolve_store_url(policy_path, base_url)
 
     # O(1) network calls: at most 2 GETs per channel/platform regardless of
     # package count.  Targets with a build_profile fall back to that profile's
-    # default platform channel (e.g. opi6plus -> qemu-virt) so a brand-new
-    # platform channel still sees published identities.
+    # default platform channel so a brand-new platform channel still sees
+    # published identities.
     platforms = [target["platform"]]
     build_profile = target.get("build_profile")
     if isinstance(build_profile, str):
@@ -172,6 +216,7 @@ def check_and_bump(
             continue
 
         max_remote_rev = max(int(r["revision"]) for r in same_ver)
+        exact_rev = [r for r in same_ver if int(r["revision"]) == cur_rev]
         if cur_rev < max_remote_rev:
             # Local recipes reset to their committed revision while published
             # channels advance via auto-bump.  A stale local revision would
@@ -181,16 +226,48 @@ def check_and_bump(
         else:
             # Same or newer revision: only conflict when a published record at
             # the exact revision has different content.
-            exact_rev = [r for r in same_ver if int(r["revision"]) == cur_rev]
             conflict = bool(exact_rev) and not all(_content_matches(r, rec) for r in exact_rev)
         if not conflict:
             continue
 
-        locked = lock_pkgs.get(name)
+        ext_entry = ext_pkgs.get(name) if isinstance(ext_pkgs.get(name), dict) else None
+        lock_key = ext_entry.get("package", name) if ext_entry else name
+        locked = lock_pkgs.get(lock_key)
         if locked is not None and locked.get("source") != "native":
+            upstream_rev, pkg_rev = _resolve_external_revisions(
+                name, ext_entry, locked, build_dir
+            )
+            rev_detail = (
+                f"upstream_rev={upstream_rev}, packaging_revision={pkg_rev}"
+                if upstream_rev is not None
+                else f"packaging_revision={pkg_rev}"
+            )
+            if cur_rev < max_remote_rev:
+                raise AutoBumpError(
+                    f"external package {name} {version} rev {cur_rev} ({rev_detail}) "
+                    f"is behind published channel revision {max_remote_rev}; "
+                    f"need effective revision >= {max_remote_rev + 1} "
+                    "(bump upstream revision in os01-packages or "
+                    "packaging_revision in config/packages/external.json)"
+                )
+            manifest_same = bool(exact_rev) and all(
+                r.get("manifest_sha256") == rec.get("manifest_sha256")
+                for r in exact_rev
+            )
+            if manifest_same:
+                raise AutoBumpError(
+                    f"external package {name} {version} rev {cur_rev} ({rev_detail}) "
+                    "conflicts with published channel INDEX.v2: "
+                    "packaging metadata changed in OS01 (manifest_sha256 unchanged); "
+                    "bump packaging_revision in config/packages/external.json"
+                )
             raise AutoBumpError(
-                f"external package {name} {version} rev {cur_rev} "
-                "conflicts with published channel INDEX.v2; bump revision in os01-packages"
+                f"external package {name} {version} rev {cur_rev} ({rev_detail}) "
+                "conflicts with published channel INDEX.v2: "
+                "external payload changed (manifest_sha256 differs); "
+                "bump revision in os01-packages "
+                "(or bump packaging_revision in config/packages/external.json "
+                "if repackaging intentionally)"
             )
 
         recipe_path = recipes_dir / name / "recipe.json"
@@ -284,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
     p_chk.add_argument("--profile", required=True)
     p_chk.add_argument("--policy", default=ROOT / "config" / "ospkg" / "release-policy.json", type=Path)
     p_chk.add_argument("--recipes-dir", default=ROOT / "config" / "packages", type=Path)
+    p_chk.add_argument("--external-config", default=ROOT / "config" / "packages" / "external.json", type=Path)
+    p_chk.add_argument("--build-dir", default=None, type=Path)
     p_chk.add_argument("--out", default=None, type=Path)
     p_chk.add_argument("--base-url", default=None)
 
@@ -302,6 +381,8 @@ def main(argv: list[str] | None = None) -> int:
                 profile=args.profile,
                 policy_path=args.policy,
                 recipes_dir=args.recipes_dir,
+                external_config=args.external_config,
+                build_dir=args.build_dir,
                 out_path=args.out,
                 base_url=args.base_url,
             )

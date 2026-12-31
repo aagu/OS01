@@ -392,5 +392,157 @@ class AutoBumpRevisionTests(unittest.TestCase):
             self.assertEqual(doc["targets"]["x86_64-clang"]["packages"]["fand"]["revision"], 1)
 
 
+    def _run_external_conflict(
+        self,
+        *,
+        local_rev: int,
+        remote_rev: int,
+        local_msha: str,
+        remote_msha: str,
+        upstream_rev: int = 3,
+        packaging_revision: int = 1,
+    ) -> str:
+        old_sha = "1" * 64
+        new_sha = "2" * 64
+        meta = {
+            "format": "2",
+            "snapshot": "local-test",
+            "channel": "local",
+            "target": "x86_64-unknown-none",
+            "arch": "x86_64",
+            "platform": "x86_64-uefi",
+            "abi": "x86_64-sysv",
+        }
+        local_rec = self._rec("dropbear", local_rev, new_sha, local_msha, 100)
+        remote_rec = self._rec("dropbear", remote_rev, old_sha, remote_msha, 90)
+        with tempfile.TemporaryDirectory() as td, _MockChannelStore() as srv:
+            tmp = Path(td)
+            repo = tmp / "repo"
+            repo.mkdir()
+            (repo / "INDEX.v2").write_bytes(v2.write_index_v2([local_rec], meta))
+            srv.objects["channels/testing/x86_64/x86_64-uefi/x86_64-sysv/current"] = _pointer("testing", "snap-t")
+            srv.objects["snapshots/snap-t/x86_64/x86_64-uefi/x86_64-sysv/INDEX.v2"] = v2.write_index_v2(
+                [remote_rec], dict(meta, snapshot="snap-t", channel="testing")
+            )
+            ext_cfg = tmp / "external.json"
+            ext_cfg.write_text(
+                json.dumps({"format": 1, "packages": {"dropbear": {"packaging_revision": packaging_revision}}}),
+                encoding="utf-8",
+            )
+            build_dir = tmp / "build"
+            mat_dir = build_dir / "pkg" / "packages" / "dropbear"
+            mat_dir.mkdir(parents=True)
+            (mat_dir / "materialize.json").write_text(
+                json.dumps({"revision": upstream_rev}), encoding="utf-8"
+            )
+            policy = tmp / "policy.json"
+            policy.write_text(json.dumps({"store": {"url": srv.url}}), encoding="utf-8")
+            lock_path = tmp / "packages.lock"
+            lock_path.write_text(
+                json.dumps(
+                    {
+                        "format": 3,
+                        "targets": {
+                            "x86_64-clang": {
+                                "arch": "x86_64",
+                                "platform": "x86_64-uefi",
+                                "abi": "x86_64-sysv",
+                                "packages": {"dropbear": {"source": "os01-packages", "version": "0.1.0"}},
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(auto_bump_revision.AutoBumpError) as ctx:
+                auto_bump_revision.check_and_bump(
+                    repo_dir=repo,
+                    lock_path=lock_path,
+                    profile="x86_64-clang",
+                    policy_path=policy,
+                    recipes_dir=tmp / "recipes",
+                    external_config=ext_cfg,
+                    build_dir=build_dir,
+                    base_url=srv.url,
+                )
+            return str(ctx.exception)
+
+    def test_external_conflict_behind_remote_revision(self) -> None:
+        msg = self._run_external_conflict(
+            local_rev=3, remote_rev=4, local_msha="3" * 64, remote_msha="3" * 64, upstream_rev=3, packaging_revision=0
+        )
+        self.assertIn("upstream_rev=3", msg)
+        self.assertIn("packaging_revision=0", msg)
+        self.assertIn("behind published channel revision 4", msg)
+        self.assertIn(">= 5", msg)
+
+    def test_external_conflict_same_manifest_points_to_packaging_revision(self) -> None:
+        msg = self._run_external_conflict(
+            local_rev=4, remote_rev=4, local_msha="3" * 64, remote_msha="3" * 64, upstream_rev=3, packaging_revision=1
+        )
+        self.assertIn("upstream_rev=3", msg)
+        self.assertIn("packaging_revision=1", msg)
+        self.assertIn("packaging metadata changed in OS01", msg)
+        self.assertIn("bump packaging_revision in config/packages/external.json", msg)
+
+    def test_external_conflict_diff_manifest_points_to_os01_packages(self) -> None:
+        msg = self._run_external_conflict(
+            local_rev=4, remote_rev=4, local_msha="4" * 64, remote_msha="3" * 64, upstream_rev=3, packaging_revision=1
+        )
+        self.assertIn("external payload changed (manifest_sha256 differs)", msg)
+        self.assertIn("bump revision in os01-packages", msg)
+
+    def test_mk_pkg_repo_external_rejects_revision_and_computes_packaging_revision(self) -> None:
+        from scripts import mk_pkg_repo
+
+        target = {
+            "arch": "x86_64",
+            "platform": "x86_64-uefi",
+            "abi": "x86_64-sysv",
+            "target": "x86_64-unknown-none",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            build_dir = Path(td)
+            stage_root = build_dir / "pkg" / "packages" / "dropbear" / "dropbear"
+            (stage_root / "bin").mkdir(parents=True)
+            (stage_root / "bin" / "dropbear").write_bytes(b"#!/bin/sh\n")
+            (build_dir / "pkg" / "packages" / "dropbear" / "materialize.json").write_text(
+                json.dumps({"revision": 3}), encoding="utf-8"
+            )
+            lock_meta = {
+                "format": 3,
+                "packages": {
+                    "dropbear": {
+                        "source": "os01-packages",
+                        "version": "2024.86.0",
+                        "outputs": {"dropbear": {"domain": "target"}},
+                    }
+                },
+            }
+
+            with self.assertRaises(mk_pkg_repo.MissingOutputError) as bad_ctx:
+                mk_pkg_repo._external_package(
+                    "dropbear",
+                    {"package": "dropbear", "entry": {"version": "2024.86.0", "revision": 4}},
+                    target=target,
+                    build_dir=build_dir,
+                    compression="gzip",
+                    compressor=None,
+                    lock_meta=lock_meta,
+                )
+            self.assertIn("must not declare 'revision'", str(bad_ctx.exception))
+
+            _, rec = mk_pkg_repo._external_package(
+                "dropbear",
+                {"package": "dropbear", "entry": {"version": "2024.86.0", "packaging_revision": 1, "license": "MIT", "summary": "Dropbear SSH"}},
+                target=target,
+                build_dir=build_dir,
+                compression="gzip",
+                compressor=None,
+                lock_meta=lock_meta,
+            )
+            self.assertEqual(rec["revision"], 4)
+            self.assertEqual(rec["version"], "2024.86.0")
+
 if __name__ == "__main__":
     unittest.main()

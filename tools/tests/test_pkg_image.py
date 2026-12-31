@@ -534,7 +534,7 @@ class ImageSetContractTests(unittest.TestCase):
         self.assertTrue(
             any(
                 entry.get("action") == "once"
-                and entry.get("command") == "/bin/fand"
+                and entry.get("command") == "/bin/fand --wait-sec 5"
                 and "aarch64" in entry.get("arches", [])
                 for entry in fand.get("startup", [])
             ),

@@ -128,7 +128,6 @@
       ],
       "package": "busybox",
       "protected": true,
-      "revision": 3,
       "stage": "busybox",
       "type": "user",
       "version": "1.36.1",
@@ -150,7 +149,6 @@
       ],
       "package": "ca-certificates",
       "protected": false,
-      "revision": 2,
       "stage": "ca-certificates",
       "type": "user",
       "version": "2026.12.3"
@@ -173,7 +171,6 @@
       ],
       "package": "curl",
       "protected": false,
-      "revision": 3,
       "stage": "curl",
       "type": "user",
       "version": "8.24.0"
@@ -197,7 +194,6 @@
       ],
       "package": "dropbear",
       "protected": false,
-      "revision": 4,
       "stage": "dropbear",
       "type": "user",
       "version": "2026.94.0",
@@ -211,7 +207,8 @@
       "startup": [
         "dropbear_dir:sysinit:/bin/mkdir /etc/dropbear",
         "sshd:once:/bin/setsid /bin/dropbear -R -F"
-      ]
+      ],
+      "packaging_revision": 1
     },
     "dte": {
       "conflicts": [],
@@ -227,7 +224,6 @@
       ],
       "package": "dte",
       "protected": false,
-      "revision": 3,
       "stage": "dte",
       "type": "user",
       "version": "1.11.1"
@@ -246,7 +242,6 @@
       ],
       "package": "sqlite3",
       "protected": false,
-      "revision": 3,
       "stage": "sqlite3",
       "type": "user",
       "version": "3.55.0"
@@ -265,10 +260,10 @@
       ],
       "package": "tinycc",
       "protected": false,
-      "revision": 4,
       "stage": "tinycc",
       "type": "user",
-      "version": "0.9.28"
+      "version": "0.9.28",
+      "packaging_revision": 1
     }
   }
 }
