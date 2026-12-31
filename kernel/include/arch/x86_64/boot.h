@@ -55,6 +55,17 @@ void x86_64_boot_devices(const struct boot_context *bootctx);
 #define ARCH_SELFTEST_EXPECTED_LATE 12U
 #endif
 
+static inline const struct boot_context *
+x86_64_boot_context_virt(const struct boot_context *bootctx)
+{
+    uintptr_t addr = (uintptr_t)bootctx;
+    if (addr == 0U)
+        return (const struct boot_context *)0;
+    if (addr < UINT64_C(0xffff800000000000))
+        return (const struct boot_context *)(addr + UINT64_C(0xffff800000000000));
+    return bootctx;
+}
+
 static inline unsigned int arch_selftest_expected_late(void) {
     return ARCH_SELFTEST_EXPECTED_LATE;
 }

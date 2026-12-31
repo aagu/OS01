@@ -334,6 +334,10 @@ static void test_bootstrap_table_descriptors(void)
         for (size_t table = 2; table < 4; ++table) {
             for (size_t slot = 0; slot < 512; ++slot) {
                 uint64_t pa = ((table - 2) * 512 + slot) * UINT64_C(0x200000);
+                if (pa == 0) {
+                    assert_eq(0, tables[table][slot]);
+                    continue;
+                }
                 uint64_t attrs = pa >= dev_base && pa < dev_end
                     ? DESC_DEVICE_BLOCK : DESC_NORMAL_BLOCK;
                 uint64_t xn = DESC_UXN | (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE ? 0 : DESC_PXN);
@@ -363,6 +367,10 @@ static void test_bootstrap_table_device_window_argument(void)
     for (size_t table = 2; table < 4; ++table) {
         for (size_t slot = 0; slot < 512; ++slot) {
             uint64_t pa = ((table - 2) * 512 + slot) * UINT64_C(0x200000);
+            if (pa == 0) {
+                assert_eq(0, tables[table][slot]);
+                continue;
+            }
             uint64_t attrs = pa >= dev_base && pa < dev_end
                 ? DESC_DEVICE_BLOCK : DESC_NORMAL_BLOCK;
             uint64_t xn = DESC_UXN | (pa >= boot_base && pa < boot_base + (uint64_t)AARCH64_BOOT_BLOCK_SIZE ? 0 : DESC_PXN);
@@ -385,9 +393,14 @@ static void test_handoff_span_valid_boundaries(void)
 
     /* Numerical PA fixtures (never dereferenced). */
     assert_false(aarch64_boot_handoff_span_valid(0, BOOT_CONTEXT_V3_SIZE));
-    assert_false(aarch64_boot_handoff_span_valid(UINT64_C(0x10004),
+    assert_false(aarch64_boot_handoff_span_valid(UINT64_C(0x100000),
                                                  BOOT_CONTEXT_V3_SIZE));
-    assert_false(aarch64_boot_handoff_span_valid(UINT64_C(0x10000), 0u));
+    assert_false(aarch64_boot_handoff_span_valid(UINT64_C(0x1ffff8), 8u));
+    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x200000),
+                                                BOOT_CONTEXT_V3_SIZE));
+    assert_false(aarch64_boot_handoff_span_valid(UINT64_C(0x200004),
+                                                 BOOT_CONTEXT_V3_SIZE));
+    assert_false(aarch64_boot_handoff_span_valid(UINT64_C(0x200000), 0u));
 
     /* M0 upper bound: v3 fits at map_end - 200, v4 does not. */
     assert_true(aarch64_boot_handoff_span_valid(map_end - 200u, 200u));
@@ -410,17 +423,17 @@ static void test_handoff_span_valid_boundaries(void)
     ctx.early_mmio.device_base = UINT64_C(0x08000000);
     ctx.early_mmio.device_blocks = 9u;
     assert_true(boot_context_valid(&ctx) && aarch64_early_mmio_valid(&ctx));
-    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
+    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x200000), ctx.size));
 
     ctx.flags |= BOOT_CONTEXT_HAS_EXT;
     assert_false(boot_context_valid(&ctx));
 
-    ctx.ext.phys = UINT64_C(0x100100);
+    ctx.ext.phys = UINT64_C(0x200100);
     ctx.ext.size = 56u;
     ctx.ext.reserved = 0u;
     assert_eq(BOOT_CONTEXT_SIZE, ctx.size);
     assert_true(boot_context_valid(&ctx) && aarch64_early_mmio_valid(&ctx));
-    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
+    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x200000), ctx.size));
 
     ctx.flags &= ~BOOT_CONTEXT_HAS_EXT;
     assert_false(boot_context_valid(&ctx));
@@ -441,11 +454,11 @@ static void test_handoff_span_valid_boundaries(void)
     ctx.boot_device.partition_number = 1u;
     ctx.boot_device.partition_size_lba = 2048u;
     ctx.boot_device.signature_type = 2u;
-    ctx.ext.phys = UINT64_C(0x100100);
+    ctx.ext.phys = UINT64_C(0x200100);
     ctx.ext.size = 24u;
     ctx.ext.reserved = 0u;
     assert_true(boot_context_valid(&ctx));
-    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x100000), ctx.size));
+    assert_true(aarch64_boot_handoff_span_valid(UINT64_C(0x200000), ctx.size));
     assert_true(aarch64_boot_handoff_span_valid(
         (uint64_t)AARCH64_BOOT_MAP_END - BOOT_CONTEXT_V3_SIZE,
         BOOT_CONTEXT_V3_SIZE));
@@ -481,13 +494,19 @@ static void test_handoff_validate_at_pre_mmu_bounds(void)
     ctx.early_mmio.console_base = UINT64_C(0x09000000);
     ctx.early_mmio.device_base = UINT64_C(0x08000000);
     ctx.early_mmio.device_blocks = 9u;
-    ctx.ext.phys = UINT64_C(0x00100100);
+    ctx.ext.phys = UINT64_C(0x00300100);
     ctx.ext.size = ext_sz;
 
+    /* 0. Unmapped PA [0, 2 MiB) rejected for both ctx and ext */
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    ctx.ext.phys = UINT64_C(0x00100100);
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00300000), &ctx, ext_buf));
+
     /* 1. Valid in-page and external-page extensions pass */
-    assert_true(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
-    ctx.ext.phys = UINT64_C(0x00200000);
-    assert_true(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    ctx.ext.phys = UINT64_C(0x00300100);
+    assert_true(aarch64_boot_validate_handoff_at(UINT64_C(0x00300000), &ctx, ext_buf));
+    ctx.ext.phys = UINT64_C(0x00400000);
+    assert_true(aarch64_boot_validate_handoff_at(UINT64_C(0x00300000), &ctx, ext_buf));
 
     /* 2. ctx_pa at BOOT_MAP_END - 200 or BOOT_BLOCK_BASE - 200 */
     assert_false(aarch64_boot_validate_handoff_at(
@@ -496,24 +515,24 @@ static void test_handoff_validate_at_pre_mmu_bounds(void)
         b_base - BOOT_CONTEXT_V3_SIZE, &ctx, ext_buf));
 
     /* 3. Cross-page overlap with ctx */
-    ctx.ext.phys = UINT64_C(0x00100000) - 16u;
-    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    ctx.ext.phys = UINT64_C(0x00300000) - 16u;
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00300000), &ctx, ext_buf));
 
     /* 4. Overlap with early MMIO device window or firmware console 2 MiB block */
     ctx.ext.phys = UINT64_C(0x08100000);
-    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00300000), &ctx, ext_buf));
 
     ctx.flags |= BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
     ctx.early_mmio.console_base = UINT64_C(0x10001000);
     ctx.ext.phys = UINT64_C(0x10002000);
-    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00300000), &ctx, ext_buf));
     ctx.flags &= ~BOOT_CONTEXT_CONSOLE_FIRMWARE_CONFIGURED;
     ctx.early_mmio.console_base = UINT64_C(0x09000000);
 
     /* 5. Corrupt TLV stream rejected */
-    ctx.ext.phys = UINT64_C(0x00200000);
+    ctx.ext.phys = UINT64_C(0x00400000);
     ((struct boot_ext_header *)(void *)ext_buf)->reserved = 1u;
-    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00100000), &ctx, ext_buf));
+    assert_false(aarch64_boot_validate_handoff_at(UINT64_C(0x00300000), &ctx, ext_buf));
 }
 
 HOST_CASE(aarch64_boot_layout, test_bootstrap_table_descriptors, NULL, test_bootstrap_table_descriptors, NULL);

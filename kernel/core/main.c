@@ -81,6 +81,7 @@ int kernel_main(const struct boot_context *bootctx)
 
     // ═══ 1. CPU + interrupt infrastructure ═══════════════════
     arch_early_init(bootctx);
+    bootctx = arch_boot_context_virt(bootctx);
 
     {
         int ext_rc = arch_boot_ext_check_required(bootctx);

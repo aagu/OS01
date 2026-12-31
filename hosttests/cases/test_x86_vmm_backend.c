@@ -8,6 +8,7 @@
  * scenarios: [memory.x86.vmm_backend]
  */
 #include <arch/x86_64/vmm.h>
+#include <arch/x86_64/boot.h>
 /*
  * hosttests/cases/test_x86_vmm_backend.c — aarch64 M3.2 Task 15:
  * x86 vmm.c backend wrapper + free/COW logic preservation.
@@ -733,6 +734,20 @@ HOST_CASE(x86_vmm_backend, test_x86_walker_leaf_pa_per_granularity, NULL, test_x
 HOST_CASE(x86_vmm_backend, test_x86_large_leaf_pa, NULL, test_x86_large_leaf_pa, NULL);
 HOST_CASE(x86_vmm_backend, test_user_resident_2m_span, NULL, test_user_resident_2m_span, NULL);
 HOST_CASE(x86_vmm_backend, test_retired_root_clears_before_release, NULL, test_retired_root_clears_before_release, NULL);
+TEST_FUNC(test_x86_boot_context_virt_idempotent)
+{
+    const struct boot_context *low =
+        (const struct boot_context *)(uintptr_t)UINT64_C(0x00100000);
+    const struct boot_context *hi =
+        (const struct boot_context *)(uintptr_t)UINT64_C(0xffff800000100000);
+
+    assert_true(x86_64_boot_context_virt(NULL) == NULL);
+    assert_true(x86_64_boot_context_virt(low) == hi);
+    assert_true(x86_64_boot_context_virt(hi) == hi);
+    assert_true(x86_64_boot_context_virt(x86_64_boot_context_virt(low)) == hi);
+}
+
 HOST_CASE(x86_vmm_backend, test_query_rejects_malformed_nonvalid_pmd, NULL, test_query_rejects_malformed_nonvalid_pmd, NULL);
+HOST_CASE(x86_vmm_backend, test_x86_boot_context_virt_idempotent, NULL, test_x86_boot_context_virt_idempotent, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

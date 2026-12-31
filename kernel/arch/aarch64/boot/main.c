@@ -235,7 +235,9 @@ static const char *boot_map_walk_pmd_table(const uint64_t *pmd,
             device = pa >= dev->window[k].base_pa && pa < dev->window[k].end_pa;
         }
 
-        if (device)
+        if (pa == 0)
+            expected_desc = 0;
+        else if (device)
             expected_desc = pa | UINT64_C(0x60000000000401);
         else if (pa >= (uint64_t)AARCH64_BOOT_BLOCK_BASE && pa < (uint64_t)AARCH64_BOOT_BLOCK_END)
             expected_desc = pa | UINT64_C(0x40000000000705);
@@ -539,7 +541,7 @@ void arch_early_init(const struct boot_context *bootctx)
      * means the BSP is already gone. */
     /* Load optional early ktest config from boot_ext before RAM normalization
      * so KTEST_FAILPOINT("aarch64.m1.sparse") is visible to aarch64_ram_init. */
-    ktest_config_init_early(bootctx);
+    ktest_config_init_early(arch_boot_context_virt(bootctx));
     aarch64_ram_init(bootctx);
 }
 
@@ -704,13 +706,16 @@ const struct boot_context *aarch64_hi_bootctx(const struct boot_context *ctx)
         return NULL;
     if ((uintptr_t)ctx >= UINT64_C(0xffff000000000000))
         return ctx;
-    s_hi_bootctx = *ctx;
+    const struct boot_context *ctx_hi = (const struct boot_context *)Phy_To_Virt(ctx);
+    s_hi_bootctx = *ctx_hi;
     if ((s_hi_bootctx.flags & BOOT_CONTEXT_HAS_EXT) != 0U &&
         s_hi_bootctx.ext.phys != 0ULL &&
         s_hi_bootctx.ext.size > 0U &&
         s_hi_bootctx.ext.size <= sizeof(s_hi_boot_ext)) {
-        memcpy(s_hi_boot_ext, (const void *)(uintptr_t)s_hi_bootctx.ext.phys,
-               s_hi_bootctx.ext.size);
+        const void *ext_hi = (s_hi_bootctx.ext.phys < UINT64_C(0xffff000000000000))
+            ? (const void *)Phy_To_Virt(s_hi_bootctx.ext.phys)
+            : (const void *)(uintptr_t)s_hi_bootctx.ext.phys;
+        memcpy(s_hi_boot_ext, ext_hi, s_hi_bootctx.ext.size);
         s_hi_bootctx.ext.phys = (uint64_t)(uintptr_t)s_hi_boot_ext;
     }
     return &s_hi_bootctx;
