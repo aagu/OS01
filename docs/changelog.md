@@ -5,6 +5,12 @@
 
 ## 2026-12-31
 
+- docs(roadmap,driver): **OPI6P（`M1`–`M4`）专题全部真机闭环并移除路线图待办**：
+  - `OPI6P-M2`（`d57e1781`）：10/10 Sky1 xHCI + GIC SPI、GUID 根盘（含枚举顺序反转）、HID 键鼠实际输入与中断增量、`root-port-disconnect`（`portsc=0x00020ae1`）定位、USB 3.0 直连与 `05e3:0610` Hub 热插拔、板载 Genesys TF 读卡器（`05e3:0761`）枚举与 MBR 读取、`poweroff` + 拔电源线掉电持久性 SHA-256 逐字节一致。
+  - `fix(console,inittab)`（`dd4ff2e0`）：`dropbear` 改用 `/bin/setsid /bin/dropbear -R -F` 脱离 `pgrp=1`；`/bin/console` 启动 PTY 后清掉物理 `tty_fd` 的 `ISIG`（退出前恢复），修复 `Ctrl-C` 误杀 `dropbear` 及 `mousetest` 无法退出问题。
+  - `OPI6P-M3`（`23fe72dd`、`2019e7ef`、`c38a92c2`）：修复 `rtl8126` 单向量模式误置 `INT_CFG0_ENABLE_8125`（`0x34` bit 0）导致 MSI-X 静默的问题，`eth0`/`eth1` 双口均跑纯硬件 MSI-X（`timer_rx_frames=0`，RTT `0.065–0.150 ms`）；确认 GCS `testing`/`stable` `aarch64/opi6plus` channel 已签名发布（`packages` run `52968228918`，快照 `ospkg-20261231-318`）。
+  - `OPI6P-M4`（`ff1949f3`、`8d520aee`）：UEFI Shell 重导 `DSDT`/`SSDT` 定位 `CIXHA015` `EC0_`（`SFMT`/`SFAT`/`SFPF`），接入 `ACPI_FAN_MODE_CIX_EC` 发布 `/dev/fan0`（带 `last_cix_mode` 缓存）；实测物理风扇三档切换、`fand` 接管与 30s watchdog failsafe（`WatchdogTripped: 1 → 100%/SFPF`），GUI Workbench（含 `monitor` 12 核负载/内存/ACPI 实时温度）与 5 阶段优雅关机 + PSCI SMC `poweroff`/`reboot` 全部 PASS。
+  - 移除 `docs/roadmap.md` 中的 OPI6P 总览行与专题章节，同步更新 `docs/driver/driver.md` 现行驱动状态与 `docs/superpowers/reports/2026-12-31-opi6p-m4-hw-validation-checklist.md`。
 - test(gui-6h): **`GUI-6H` Craton Desktop Environment 7 寸屏真机验收闭环（GUI-6 专题全部完成）**：
   - 使用 Orange Pi 6 Plus 接 7 寸屏完成 `GUI-6H` 真机回归与性能验收；`GUI-6A`–`GUI-6H` 全部闭环，`GUI-6` 专题未完成项归 0。
 - docs(roadmap): **路线图清理——移除已完成 `GUI-6`、`GUI-7`、`DISP-1` 与 `OPI6P-M1` 任务并同步配套文档**：
