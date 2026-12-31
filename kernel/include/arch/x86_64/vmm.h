@@ -51,6 +51,10 @@ void vmm_free_user_map(ptbl_t pgdir);
  * fatally halt on any non-zero return (kernel/arch/x86_64/memory/boot.c). */
 int vmm_init(void);
 
+/* Revoke the boot-time low identity mapping (kernel_map[0]) after AP bring-up.
+ * Only clears PML4[0] — never frees the shared PUD referenced by PML4[256]. */
+int x86_vmm_unmap_low_identity(void);
+
 // Walk PGD->PUD->PMD->PTE, return pointer to PTE[level3] entry.
 // If allocate=true, allocates missing intermediate tables via calloc.
 // flags carries PAGE_USER for user-accessible intermediate levels.

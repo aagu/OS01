@@ -1019,3 +1019,22 @@ bool arch_user_range_accessible(void *pgtbl, uint64_t addr,
     }
     return true;
 }
+
+/* LMAP-M3: Revoke boot-time low identity mapping (PML4[0]) once all APs
+ * have completed real-mode trampoline bring-up and run in the high half.
+ * IMPORTANT: PML4[0] aliases the same physical PUD table as PML4[256]
+ * (direct-map at ARCH_PAGE_OFFSET); only clear the slot, never free it. */
+int x86_vmm_unmap_low_identity(void)
+{
+    if (kernel_map == NULL)
+        return -EINVAL;
+#ifndef OS01_HOST_TEST
+    uint64_t rsp = 0;
+    __asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
+    if (rsp < ARCH_PAGE_OFFSET)
+        return -EPERM;
+#endif
+    __atomic_store_n(&kernel_map[0], 0ULL, __ATOMIC_RELEASE);
+    tlb_shootdown();
+    return 0;
+}

@@ -45,6 +45,8 @@
 #include <sched/accounting.h>
 #include <sched/internal.h>
 #include <memory/tlb.h>
+#include <arch/x86_64/vmm.h>
+#include <core/boot_failure.h>
 #include <subsys/subsys.h>
 #include <arch/subsys.h>
 #include <arch/x86_64/platform/boot_irq.h>
@@ -211,7 +213,10 @@ void arch_boot_percpu(void)
 
 void arch_boot_runtime(void)
 {
-    /* x86 runtime bringup completes during earlier phases; no redundant operations */
+    int rc = x86_vmm_unmap_low_identity();
+    if (rc != 0)
+        boot_failure_stop("runtime", "vmm-low-unmap", rc, 4, 0);
+    log_info("[vmm] low identity map cleared\n");
 }
 
 void arch_post_smp_selftest(void)
