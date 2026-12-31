@@ -135,3 +135,18 @@ pkg-lock-sync:
 	  $(if $(strip $(PKGS)),--packages "$(PKGS)",) \
 	  $(if $(filter 1,$(SYNC_SDK)),--sync-sdk,) \
 	  $(if $(filter 1,$(DRY_RUN)),--dry-run,)
+
+PKG_PREFLIGHT_PROFILES ?= x86_64-clang,aarch64-clang
+RESOLVED_LOCK ?=
+
+.PHONY: pkg-preflight
+pkg-preflight:
+	@python3 "$(OS01_ROOT)/tools/pkg/auto_bump_revision.py" preflight \
+	  --lock "$(PKG_LOCK)" \
+	  --external-config "$(PKG_EXTERNAL_CONFIG)" \
+	  --recipes-dir "$(PKG_NATIVE_RECIPES_DIR)" \
+	  --set-dir "$(PKG_PRODUCTION_SET_DIR)" \
+	  --profiles "$(PKG_PREFLIGHT_PROFILES)" \
+	  --policy "$(OS01_ROOT)/config/ospkg/release-policy.json" \
+	  $(if $(strip $(RESOLVED_LOCK)),--resolved-lock "$(RESOLVED_LOCK)",) \
+	  $(if $(filter 1,$(OFFLINE)),--offline,)
