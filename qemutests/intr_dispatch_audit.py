@@ -561,7 +561,7 @@ _A64_DISASM_SYMS = (
      "arch_task_prepare_user_entry", "aarch64_user_first_entry",
      "context_run_return_work", "arch_context_run_deferred_work",
      "arch_context_reschedule_return", "arch_context_deliver_return_signals",
-     "aarch64_vm_irq_enter", "aarch64_vm_irq_leave"]
+     "irq_enter", "irq_exit"]
     + ["el0_sync_entry", "el0_irq_entry",
        "aarch64_el0_sync_route", "aarch64_el0_irq"]
     + ["aarch64_uaccess_fixup", "aarch64_user_current_mm",
@@ -2166,12 +2166,12 @@ def _audit_aarch64_context_facade(symtab, blocks, errors, notes):
                 )
                 leave_idx = next(
                     (idx for idx, i in enumerate(ins)
-                     if any(e.kind == "call" and e.target == "aarch64_vm_irq_leave"
+                     if any(e.kind == "call" and e.target == "irq_exit"
                             for e in a64_edges([i], symtab))),
                     -1,
                 )
                 if disp_idx < 0 or leave_idx < 0 or not (disp_idx < leave_idx < call_indices[0]):
-                    errors.append("aarch64_el0_irq: must execute arch_intr_dispatch -> aarch64_vm_irq_leave -> context_run_return_work in order")
+                    errors.append("aarch64_el0_irq: must execute arch_intr_dispatch -> irq_exit -> context_run_return_work in order")
     restore_defs = symtab.strong_defs("restore_pt_regs")
     if not restore_defs:
         errors.append("context facade: restore_pt_regs missing from aarch64 ELF")
