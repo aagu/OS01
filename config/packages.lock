@@ -227,16 +227,6 @@
       "target": "aarch64-none-elf",
       "variant": "normal"
     },
-    "aarch64-opi6plus": {
-      "abi": "aarch64-aapcs",
-      "arch": "aarch64",
-      "build_profile": "aarch64-clang",
-      "channel": "local",
-      "mode": "release",
-      "platform": "opi6plus",
-      "target": "aarch64-none-elf",
-      "variant": "normal"
-    },
     "x86_64-clang": {
       "abi": "x86_64-sysv",
       "arch": "x86_64",

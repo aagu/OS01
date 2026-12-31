@@ -95,6 +95,14 @@ void ospkg_ctx_init(ospkg_ctx_t *ctx, const char *root_opt)
     }
 }
 
+/* All AArch64 platforms share the canonical aarch64-clang userland channel. */
+const char *ospkg_channel_platform(const ospkg_ctx_t *ctx)
+{
+    if (!ctx) return "";
+    if (strcmp(ctx->arch, "aarch64") == 0) return "qemu-virt";
+    return ctx->platform;
+}
+
 int ospkg_join_root(const ospkg_ctx_t *ctx, const char *abs_path,
                     char *out, size_t out_sz)
 {

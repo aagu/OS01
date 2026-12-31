@@ -221,7 +221,7 @@ static int build_state_path(const char *cache_dir, const char *channel,
                             const ospkg_ctx_t *ctx, char *out, size_t out_sz)
 {
     int n = snprintf(out, out_sz, "%s/signed-%s-%s-%s-%s.state",
-                     cache_dir, channel, ctx->arch, ctx->platform, ctx->abi);
+                     cache_dir, channel, ctx->arch, ospkg_channel_platform(ctx), ctx->abi);
     return (n < 0 || (size_t)n >= out_sz) ? -1 : 0;
 }
 
@@ -230,7 +230,7 @@ static int build_gen_path(const char *cache_dir, const char *channel,
                           char *out, size_t out_sz)
 {
     int n = snprintf(out, out_sz, "%s/signed-gen-%s-%s-%s-%s-%d-%s",
-                     cache_dir, channel, ctx->arch, ctx->platform, ctx->abi,
+                     cache_dir, channel, ctx->arch, ospkg_channel_platform(ctx), ctx->abi,
                      sequence, snapshot);
     return (n < 0 || (size_t)n >= out_sz) ? -1 : 0;
 }
@@ -261,7 +261,7 @@ static int load_state_file(const char *state_path, const char *channel,
     if (rc != 0) return OSPKG_ERR_VERIFY;
     if (strcmp(st->channel, channel) != 0 ||
         strcmp(st->arch, ctx->arch) != 0 ||
-        strcmp(st->platform, ctx->platform) != 0 ||
+        strcmp(st->platform, ospkg_channel_platform(ctx)) != 0 ||
         strcmp(st->abi, ctx->abi) != 0) {
         return OSPKG_ERR_VERIFY;
     }
@@ -354,7 +354,7 @@ int ospkg_update_signed_repo(const ospkg_ctx_t *ctx)
     memset(&target, 0, sizeof(target));
 
     int n = snprintf(urlbuf, sizeof(urlbuf), "%s/channels/%s/%s/%s/%s/current",
-                     url, channel, ctx->arch, ctx->platform, ctx->abi);
+                     url, channel, ctx->arch, ospkg_channel_platform(ctx), ctx->abi);
     if (n < 0 || (size_t)n >= sizeof(urlbuf)) {
         rc = OSPKG_ERR_IO;
         goto cleanup;

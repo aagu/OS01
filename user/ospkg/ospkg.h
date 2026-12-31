@@ -301,6 +301,7 @@ typedef struct {
 
 /* ---- ospkg_util.c ---- */
 void ospkg_ctx_init(ospkg_ctx_t *ctx, const char *root_opt);
+const char *ospkg_channel_platform(const ospkg_ctx_t *ctx);
 int  ospkg_join_root(const ospkg_ctx_t *ctx, const char *abs_path,
                      char *out, size_t out_sz);
 int  ospkg_pkg_path(const ospkg_ctx_t *ctx, const char *rel,

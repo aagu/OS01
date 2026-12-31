@@ -311,7 +311,7 @@ int ospkg_parse_verify_current(const ospkg_ctx_t *ctx, const char *channel,
 
     if (strcmp(f_channel, channel) != 0) return OSPKG_ERR_VERIFY;
     if (strcmp(f_arch, ctx->arch) != 0) return OSPKG_ERR_VERIFY;
-    if (strcmp(f_platform, ctx->platform) != 0) return OSPKG_ERR_VERIFY;
+    if (strcmp(f_platform, ospkg_channel_platform(ctx)) != 0) return OSPKG_ERR_VERIFY;
     if (strcmp(f_abi, ctx->abi) != 0) return OSPKG_ERR_VERIFY;
     int sequence = 0;
     if (parse_positive_int(f_sequence, &sequence) != 0) return OSPKG_ERR_VERIFY;
@@ -498,7 +498,7 @@ static int parse_target_entry(jparse_t *j, const char *profile_key,
     if (!ospkg_validate_sha256(index_sha)) return -1;
 
     if (strcmp(arch, ctx->arch) == 0 && ctx->has_platform &&
-        strcmp(platform, ctx->platform) == 0 && strcmp(abi, ctx->abi) == 0) {
+        strcmp(platform, ospkg_channel_platform(ctx)) == 0 && strcmp(abi, ctx->abi) == 0) {
         if (*have_selected) return -1;
         if (!copy_str(selected->profile, sizeof(selected->profile), profile) ||
             !copy_str(selected->target, sizeof(selected->target), target) ||

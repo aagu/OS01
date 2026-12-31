@@ -912,7 +912,7 @@ int ospkg_parse_index_v2_signed_buf(const char *buf, size_t len,
     if (!ctx->has_platform || !ctx->platform[0] || !ctx->arch[0] || !ctx->target[0]) {
         return -1;
     }
-    return parse_index_v2_impl(buf, len, ctx->arch, ctx->platform, ctx->abi,
+    return parse_index_v2_impl(buf, len, ctx->arch, ospkg_channel_platform(ctx), ctx->abi,
                                ctx->target, "snapshot", snapshot, true, out);
 }
 
