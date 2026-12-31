@@ -593,6 +593,15 @@ QEMU `virt` 的 `qemu-xhci` 路径可用。**节点面**：`kernel/arch/aarch64/
   1G/2.5G 切速）均已登记进 `config/test-scenarios.json`（`net.driver.dwxgmac` / `net.driver.tc956x`）。
 * **roadmap 归属**：P2「aarch64 网络栈后续」项的两条真机路径均已闭环——Q8B 的 XGMAC 路径 2026-12-12 取证完成（剩余为 RX 轮询节奏与 MSI-X / ITS 升级），RPi 5 的 GEM 路径 2026-12-13 取证完成（`irq_mode=msix`、`timer_rx_frames=0`、8 MiB 往返 SHA256 一致）。
 
+### Orange Pi 6 Plus（CIX P1 CD8160 / Sky1）驱动接入（2026-12-30 ~ 2026-12-31）
+
+面向 Orange Pi 6 Plus（纯 ACPI 无 DTB，`AARCH64_PLATFORM=opi6plus`）的驱动与平台基础设施：
+
+* **Sky1 xHCI（`OPI6P-M2`）**：`kernel/arch/aarch64/driver/sky1_xhci.c` 经 `xhci_platform` 前端暴露 10 个板载 ACPI `PNP0D10` DWC3/xHCI 控制器（`XHC0`–`XHC5`、`USB0`–`USB3`，32 KiB `Memory32Fixed` 位于 `[0x09018000, 0x09300000)`，GICv4 Level/ActiveHigh SPI GSIV `272`–`312`，`_CCA=0`）；使用 `aarch64_xhci_noncoherent_dma_ops()` 显式 D-cache 维护，按 `AC64` 将 DMA 窗口裁剪至 4 GiB，GIC SPI 注册失败时降级 `XHCI_IRQ_MODE_POLL`。`XHCI_MAX_CONTROLLERS` 与 `XHCI_HID_MAX_CONTROLLERS` 提升至 `16`；启动序挂接 `sky1-xhci -> usb-host -> usb-msc`；宿主单测 `test_sky1_xhci`。OPI6P 真机 10/10 控制器 `running` + `irq=platform`，U 盘根盘 `root=usba2` 与 HID 绑定已取证。
+* **SMMUv3 与多根 PCIe 资源（`OPI6P-M3`）**：`shared/src/acpi_parse.c` 解析全部 IORT Type 4 SMMUv3 节点（`0x0B010000`/`0x0B1B0000`），`kernel/arch/aarch64/driver/smmuv3_check.c` 在 Stage-3 静默中断并核验 bypass 模式（防 `BiosV1.4` 事件风暴，宿主单测 `test_aarch64_smmuv3`）；`kernel/arch/aarch64/platform/dtb.c` 支持多根 `(domain, bus)` `_CRS` 与 Sky1 连续 MMIO32/MMIO64 窗口兜底，`kernel/arch/aarch64/bus/pci.c` 按 `(domain, bus)` 匹配 ECAM 根区间并新增 RTL8126 BAR2/BAR4 预映射与上游桥 MEM+BME 使能。
+* **RTL8126 5GbE（`OPI6P-M3`）**：总线无关核心 + PCIe 前端 `kernel/driver/rtl8126.c`（`10ec:8126`、64-bit TX/RX 环、MSI-X/MSI/INTx + 轮询降级、零拷贝 `pbuf` 发送），接入 `kernel/net/device.c` 与 lwIP；宿主单测 `test_rtl8126`。OPI6P 真机双口注册为 `eth0`/`eth1`，`eth0` 走 DHCP、`wget`/`curl` 与 Dropbear SSH 登录已验收（当前由定时器轮询收包，`eth1` 链路与 MSI-X 投递仍待验收）。
+* **ACPI 温控与风扇（`OPI6P-M4`）**：`kernel/acpi/acpi_thermal.{h,c}` 枚举 uACPI 命名空间含 `_TMP` 的 `ThermalZone`，将十分之一开尔文换算为 m°C、跨 zone 聚合最大健康读数并隔离连续失败 zone，延迟绑定至 `kernel/arch/aarch64/cpu/thermal.c`（`AARCH64_THERMAL_BACKEND_ACPI_TZ`）并接入 `/proc/thermal` 与 `/bin/monitor`；`kernel/acpi/acpi_fan.{h,c}` 支持 `PNP0C0B`/`INTC1044`/`INT3404`、ACPI v4 `_FIF`/`_FPS`/`_FSL`/`_FST` 与 v1 `_ON`/`_OFF` 回退，写路径通过 `ACPI_WQ_NOTIFY` 合并到工作队列并桥接 `/dev/fan0`，同时注册 UDM `platform_driver.shutdown` failsafe 钩子；`user/fand` 支持 `--wait-sec N`（`config/inittab.aarch64` 为 `fand:once:/bin/fand --wait-sec 5`）；合成 DSDT 端到端宿主单测 `test_acpi_thermal_fan`（场景 `drivers.acpi.thermal_fan`）。OPI6P 实机已加载 uACPI 7.0.0（3 个 AML blob、13 thermal zones），`/proc/thermal` 采样正常；板载 DSDT 无标准 ACPI Fan 设备，`cix-ec-fan` 与 Workbench/优雅关机验收仍待补充。详见 [M3 spec](../superpowers/specs/2026-12-30-opi6p-m3-rtl8126-smmuv3-design.md) 与 [M4 spec](../superpowers/specs/2026-12-31-opi6p-m4-thermal-fan-workbench-design.md)。
+
 ### USB devfs 驱动（ARCH-14）
 
 位于 `kernel/driver/usb_devfs.c`，头文件 `kernel/include/driver/usb_devfs.h`：

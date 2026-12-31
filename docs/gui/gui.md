@@ -161,9 +161,11 @@ make test-qemu SUITE=gui
 
 ### 功能任务（按依赖推进）
 
-当前无剩余功能任务（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 均已闭环，详见 [`changelog.md`](../changelog.md)）。
+当前无剩余功能任务（GUI-4 / GUI-5a / GUI-5b / GUI-5c / GUI-6 / GUI-7 均已闭环，DISP-1 呈现加速与光栅化 SIMD 亦已闭环，详见 [`changelog.md`](../changelog.md)）。
 
-**Craton Desktop Environment（GUI-6 专题）**按 [`GUI-6_MASTER_DESIGN.md`](../gui6/GUI-6_MASTER_DESIGN.md) 推进：`GUI-6A`–`GUI-6G`（M1–M3 与系统设置/服务桥接）已闭环；`GUI-6H` 双架构 QEMU/Golden/PIE 已于 2026-12-29 验收，仅余 RPi 5 7" 真机回归与性能验收（见 roadmap 的 GUI-6 剩余范围）。其中 `GUI-6E` Terminal/Monitor 主题化与多实例、`GUI-6F` `/bin/files` 与 `/bin/packages`、`GUI-6G` `/bin/settings` 与 Control Center 桥接均已接入 `desktop` 软件包，实现记录见下文各节与 [`changelog.md`](../changelog.md)。
+**Craton Desktop Environment（GUI-6 专题）**按 [`GUI-6_MASTER_DESIGN.md`](GUI-6_MASTER_DESIGN.md) 推进：`GUI-6A`–`GUI-6H` 已全部闭环；`GUI-6H` 双架构 QEMU/Golden/PIE 已于 2026-12-29 验收，2026-12-31 使用 OPI6 Plus 接 7 寸屏完成真机回归与性能验收。其中 `GUI-6E` Terminal/Monitor 主题化与多实例、`GUI-6F` `/bin/files` 与 `/bin/packages`、`GUI-6G` `/bin/settings` 与 Control Center 桥接均已接入 `desktop` 软件包，实现记录见下文各节与 [`changelog.md`](../changelog.md)。
+
+**现代化 MD3 控件与声明式 UI 框架（GUI-7 专题）**：`GUI-7A`–`GUI-7D` 已全部闭环；`libui_theme.a` 与 `libui.so` 声明式内核、MD3 黄金控件集与 `/bin/ui_gallery`、`/bin/wm_shell`/`/bin/settings`/`/bin/packages`/`/bin/files` 原生应用迁移均已完成，实现记录见下文 GUI-7A–GUI-7D 各节与 [`changelog.md`](../changelog.md)。
 
 #### 原生 libgui 的现状边界
 
@@ -210,7 +212,7 @@ SIGWINCH 已闭环：PTY master `TIOCSWINSZ` 尺寸变化时派发到前台进�
 
 ```
 P3 剩余：可选图片解码库与 aarch64 GUI 栈（gfx / gui / gui-desktop E2E 套件解禁）；
-     aarch64 显示驱动 ✅（2026-11-28）、DISP-1A 双架构 virtio-gpu-pci ✅（2026-12-29），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
+     aarch64 显示驱动 ✅（2026-11-28）、DISP-1 双架构 virtio-gpu-pci + SIMD 光栅化 ✅（2026-12-29），aarch64-wm / aarch64-terminal-wm ✅，其余基座（fb / 2D API / libgui / Window Server / terminal 窗口化）均已闭环
 ```
 
 ---
@@ -754,11 +756,11 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
   bash tools/tests/test_gui6g_golden.sh
   ```
 
-## GUI-6H：双架构 QEMU 端到端与性能验收（2026-12-29，余 RPi 5 7" 真机）
+## GUI-6H：双架构 QEMU 端到端与 7 寸屏真机验收（2026-12-29 ~ 2026-12-31）
 
 - **验收范围**：`audit_libc_api.py --audit`、`check-test-catalog`、5 套 23 场景黄金 PPM（`gui6a`/`gui6b`/`gui6d`/`gui6f`/`gui6g`）、双架构 13 ELF `--allow-dynamic` PIE 审计、x86_64 `wm`/`terminal-wm`/`gui-desktop` 与 aarch64 `test-aarch64-wm`/`test-aarch64-terminal-wm` SMP=1/2 全绿。
 - **修复**：`qemutests/gui_desktop_test.py` 陈旧 `windows==4`/`work_top==32` 断言已对齐当前桌面窗口布局；`test-host` 246/247，仅非 GUI `test_unwind_aarch64` 失败。
-- **仍余**：RPi 5 7" 真机回归与性能验收（见 roadmap GUI-6 剩余范围）。
+- **真机验收（2026-12-31）**：使用 Orange Pi 6 Plus 接 7 寸屏完成 `GUI-6H` 真机回归与性能验收；GUI-6 专题（`GUI-6A`–`GUI-6H`）全部闭环。
 
 ## GUI-7A：四库架构边界锁定、MD3 Theme Token 单一真源与 `wm.ipc` 主题广播（2026-12-29）
 
@@ -876,3 +878,23 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - **验证与回归**：
   - 新增 `hosttests/cases/test_ui_widgets.c`（5 用例 105 断言，注册 `gui.gui7c.md3_widgets`）与 4 场景无头黄金 PPM 套件 `tools/tests/test_ui_gallery_golden.sh`（`tests/golden/gui7c/manifest.sha256`：Desktop Sage Light、Compact 150% Slate Dark Virtual List、Desktop Orchid Light Input+Dialog、Mobile 390×844 Clay Light Popover；连续两次 SHA-256 100% 一致 + 空闲帧 0 脏区）。
   - `libui.so` 双架构 `DT_NEEDED` 与零浮点指令审计、`ui_gallery.elf` 双架构构建与 `audit_user_pie.py --allow-dynamic`、`test_ui_widgets`/`test_ui_core`/`test_ui_theme`、`test_user_build.py`（9/9）、既有 6 套 26 场景黄金 PPM（总计 7 套 30 场景零漂移）全绿。
+
+## GUI-7D：原生应用迁移至 `libui.so` 与 GUI-7 闭环（2026-12-31）
+
+- **`libui` WM 桥接扩展（`libui/include/ui/wm_bridge.h`、`libui/src/ui_wm_bridge.c`）**：
+  - 新增 `ui_wm_app_mark_dirty()`（外部事件触发重绘）、`ui_wm_app_set_extra_fd()`（把应用额外 fd 并入 `poll()` 事件循环）与 `ui_wm_app_wm_client()`（暴露底层 `wm_client_t *` 供应用查询屏幕/主题与生命周期状态）；`ui_wm_app_config_t` 相应支持初始额外 fd 与回调。
+- **原生应用迁移（四个应用与 Shell 均改为纯 C11 零浮点 `libui.so` 声明式实现，链接 `-lui -lwm -lgfx`，零 `libgui`/`libinput` 依赖）**：
+  - **`/bin/wm_shell`（`user/wm_shell/`）**：删除 `shell_render.c`（857 行），新增 `shell_ui_render.c` 以 `libui` 帧管线 + `UI_CUSTOM_CANVAS` 渲染三形态 Chrome、互斥浮层与动态 Launcher 网格；`shell_layout.c`/`shell_state.c`/`shell_cli.c` 适配 `libui` 布局与帧状态。
+  - **`/bin/settings`（`user/settings/`）**：`settings_ui.c` 替代 `settings_layout.{c,h}`/`settings_render.{c,h}`，四板块（Appearance / Display & Scale / Network & Services / System & About）改由 `<ui/widgets.h>` 的 Chip / ListItem / Switch / Slider / Button 等声明式构建；确认对话框遵守「覆盖层后置」约定。
+  - **`/bin/packages`（`user/packages/`）**：`pkg_ui.c` 替代 `pkg_layout.{c,h}`/`pkg_render.{c,h}`，继续以非阻塞双管道驱动 `/bin/ospkg`，通过 `ui_wm_app_set_extra_fd()` 将管道事件并入 `libui` `poll()` 循环并渲染状态筛选、列表与日志抽屉。
+  - **`/bin/files`（`user/files/`）**：`files_ui.c` 替代 `files_layout.{c,h}`/`files_render.{c,h}`，以最小 M3 顶栏 + 声明式目录/侧栏/预览/确认对话框呈现文件管理界面。
+- **图标字库与导航图标**：`assets/fonts/icons.ttf` 更新为 Material Symbols Outlined 子集（约 977 KiB，随 `fonts` 包双架构发布），`libgfx/gfx_icon.{h,c}` 增加导航与状态图标；相关 GUI 黄金 PPM 哈希已随字形切换刷新（2026-12-30 `774b845eb`）。
+- **覆盖层声明顺序契约（现行有效）**：`ui_begin_overlay_box()` 将 `UI_DIALOG` / `UI_POPOVER` 节点挂到 `ctx->root` 末尾，模态焦点与命中屏障按 paint/focus order 工作；应用必须在页面内容**之后**声明覆盖层（`settings_ui.c` 等已遵循），否则后续流式节点可能盖住覆盖层并绕过模态焦点陷阱。当前不改为独立 overlay 收集层。
+- **测试与验收入口**：
+  - 宿主测试：`hosttests/cases/test_gui6f_files.c`、`test_gui6f_packages.c`、`test_gui6g_settings.c` 移除旧 layout/render 布局子用例；`hosttests/mk/gui.mk` 改为链接 `libui` 核心宿主对象与 `wm` 宿主对象（`test_desktop_suite`、`test_desktop_wm_e2e`、`shell` 核心套件同步）。
+  - QEMU E2E：`qemutests/gui_desktop_test.py` 新增 `desktop_libui_apps` 场景，依次启动 `/bin/settings`、`/bin/packages`、`/bin/files`，核验 probe、WM 窗口注册、截屏变化与进程回收；`wm_shell` 动态 Launcher 网格由既有 `gui-desktop` / `shell_m3` 黄金覆盖。
+  - 验证命令：
+    ```bash
+    make PROFILE=x86_64-clang HOST_TEST_BINARIES="test_ui_widgets test_ui_core test_ui_theme test_desktop_suite test_desktop_wm_e2e test_shell_layout_and_apps" test-host-case
+    make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
+    ```

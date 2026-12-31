@@ -1,7 +1,29 @@
 # 已完成工作汇总（Changelog）
 
-> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-30）。
+> OS01 各阶段已完成工作的按时间汇总。最新在前（截至 2026-12-31）。
 > 本表为历史完成记录，规划项见 `docs/roadmap.md`。
+
+## 2026-12-31
+
+- test(gui-6h): **`GUI-6H` Craton Desktop Environment 7 寸屏真机验收闭环（GUI-6 专题全部完成）**：
+  - 使用 Orange Pi 6 Plus 接 7 寸屏完成 `GUI-6H` 真机回归与性能验收；`GUI-6A`–`GUI-6H` 全部闭环，`GUI-6` 专题未完成项归 0。
+- docs(roadmap): **路线图清理——移除已完成 `GUI-6`、`GUI-7`、`DISP-1` 与 `OPI6P-M1` 任务并同步配套文档**：
+  - `GUI-6`（GUI-6A–GUI-6H，含 OPI6 Plus + 7 寸屏真机验收）、`GUI-7`（GUI-7A–GUI-7D）与 `DISP-1`（DISP-1A/1B）未完成项归 0，删除待办总览行与专题章节；`OPI6P` 移除已完成 `OPI6P-M1` 里程碑行（未完成项 4→3），按 2026-12-30/31 真机取证刷新 `OPI6P-M2`/`M3` 剩余范围并记录 `aarch64/opi6plus` release target 与 `ospkg` 平台支持进展；基准更新至 `a4ac44c2`。
+  - 测试目录计数刷新为 `config/test-catalog.json` 645 条目 / `config/test-scenarios.json` 634 场景（0 空 `scenarios`）；将 `docs/gui6` 合并入 `docs/gui`（`GUI-6_MASTER_DESIGN.md` 与 `craton/index.html`），同步 `docs/gui/gui.md`（补 GUI-7D 迁移、覆盖层声明顺序契约与验证入口）、`docs/gui/GUI-6_MASTER_DESIGN.md`、`docs/arch.md`、`docs/memory/memory.md`、`docs/driver/bringup-guide.md`、`docs/driver/driver.md`（补 OPI6P 驱动接入）、`docs/testing/testing-policy.md` 与本文件；近期闭环索引收紧为 2026-12-30 ~ 2026-12-31 两天。
+- feat(libui,wm_shell,settings,packages,files,gfx): **`GUI-7D` 原生应用迁移至 `libui.so` 与 `GUI-7` 闭环**：
+  - `libui` WM 桥接新增 `ui_wm_app_mark_dirty()`、`ui_wm_app_set_extra_fd()` 与 `ui_wm_app_wm_client()`（`libui/include/ui/wm_bridge.h`、`libui/src/ui_wm_bridge.c`）。
+  - 四个原生应用与 Shell 迁移为纯 C11 零浮点 `libui.so` 声明式实现并删除旧 layout/render：`/bin/wm_shell`（`shell_ui_render.c` 替代 `shell_render.c`，动态 Launcher 网格 + `UI_CUSTOM_CANVAS`）、`/bin/settings`（`settings_ui.c`，确认对话框遵守覆盖层后置约定）、`/bin/packages`（`pkg_ui.c`，经 extra fd 桥接 ospkg 双管道）、`/bin/files`（`files_ui.c`，最小 M3 顶栏）。
+  - `assets/fonts/icons.ttf` 更新为 Material Symbols Outlined 静态子集，`libgfx/gfx_icon.{h,c}` 增加导航/状态图标，相关 GUI 黄金 PPM 哈希刷新。
+  - 宿主测试移除旧布局子用例并改链 `libui` 宿主对象；`qemutests/gui_desktop_test.py` 新增 `desktop_libui_apps` 场景覆盖 `/bin/settings`、`/bin/packages`、`/bin/files` 的 probe/窗口注册/截屏变化 E2E。
+- feat(acpi,fan,aarch64): **`OPI6P-M4` ACPI 温控与风扇驱动落地 + 真机温控取证**（[spec](superpowers/specs/2026-12-31-opi6p-m4-thermal-fan-workbench-design.md) / [plan](superpowers/plans/2026-12-31-opi6p-m4-thermal-fan-workbench-plan.md) / [checklist](superpowers/reports/2026-12-31-opi6p-m4-hw-validation-checklist.md)）：
+  - 新增 uACPI `ThermalZone._TMP` 后端 `kernel/acpi/acpi_thermal.{h,c}` 并延迟绑定 AArch64 温控后端（`AARCH64_THERMAL_BACKEND_ACPI_TZ`），接入 `/proc/thermal` 与 `/bin/monitor`；新增 ACPI Fan 驱动 `kernel/acpi/acpi_fan.{h,c}`（ACPI v4/v1 回退、`ACPI_WQ_NOTIFY` 工作队列桥接 `/dev/fan0`、UDM `platform_driver.shutdown` failsafe）；`user/fand` 新增 `--wait-sec N` 并接入 `config/inittab.aarch64`；新增合成 DSDT 宿主单测 `test_acpi_thermal_fan`（场景 `drivers.acpi.thermal_fan`）。
+  - 修复 `LMAP-M4` 在 `boot/uefi/arch/aarch64/boot.c` 将打包 ACPI 副本改为 `EfiACPIReclaimMemory` 分配；OPI6P 真机 uACPI 7.0.0 加载 3 个 AML blob（13 thermal zones），`_TMP` 13/13 有效且 `/proc/thermal` 连续采样正常，确认板载 DSDT 无标准 ACPI Fan（`fand --wait-sec 5` 干净退出）；待后续接入 `cix-ec-fan` 与 Workbench/优雅关机验收。
+- feat(net,pci,aarch64,pkg): **`OPI6P-M3` 双 RTL8126 5GbE、SMMUv3 核查与 `opi6plus` 发布目标**（[spec](superpowers/specs/2026-12-30-opi6p-m3-rtl8126-smmuv3-design.md)）：
+  - `shared/src/acpi_parse.c` 解析全部 IORT Type 4 SMMUv3 节点，`kernel/arch/aarch64/driver/smmuv3_check.c` Stage-3 静默核验 bypass；修复 Sky1 多根 `_CRS`、`find_ready_root()` 按 `(domain, bus)` 匹配与 RTL8126 BAR2/BAR4 预映射/桥 MEM+BME；新增 `kernel/driver/rtl8126.c`（64-bit TX/RX 环、MSI-X/MSI/INTx+轮询降级、零拷贝 `pbuf` 接入 lwIP）与宿主单测 `test_aarch64_smmuv3`/`test_rtl8126`。
+  - OPI6P 真机取证：双 SMMUv3 `bypass=ok`，双 RTL8126 注册 `eth0`/`eth1`，`eth0` DHCP、`busybox wget`/`curl` 局域网与公网 HTTP、Dropbear SSH 公钥登录成功（待 `eth1` 链路、MSI-X 中断投递与 `aarch64/opi6plus` channel 首次发布）。
+  - `config/packages.lock` 新增 `aarch64-opi6plus` release target，CI 签名发布矩阵与 `ospkg` 平台校验/多 AArch64 channel 选择同步接入。
+- feat(memory,aarch64,x86_64): **`LMAP-M1`–`M4` 双架构早期低地址映射收口**（[spec](superpowers/specs/2026-12-31-dual-arch-early-low-map-hardening-design.md) / [plan](superpowers/plans/2026-12-31-dual-arch-early-low-map-hardening-plan.md)）：
+  - AArch64 高半区 `boot_context` 规范化并将 `PA [0, 2 MiB)` 未映射收敛为全平台契约（M1）；低半区 VA 访问收口至 `TTBR1_EL1`，M1/AP 入口立即将 `TTBR0_EL1` 切至共享空根（M2）；`x86_64` Post-SMP `arch_boot_runtime()` 原子撤销 `kernel_map[0]` 并 `tlb_shootdown()`（M3）；AArch64 M0 早期页表改为两阶段最小白名单映射（M4）。代码/QEMU/宿主验证闭环，待 OPI6P 实机回归。
 
 ## 2026-12-30
 
@@ -17,6 +39,15 @@
   - 接入双架构 sysroot、`user/Makefile`、`config/rootfs.mk`、`config/packages/libgui/recipe.json`（revision 4）、`test-archive-audit` 与 `tools/tests/test_user_build.py`；新增宿主单测 `hosttests/cases/test_ui_core.c`（8 用例，注册 `gui.gui7b.declarative_core`）与 3 场景无头黄金 PPM 套件 `tools/tests/test_ui_core_golden.sh`（`tests/golden/gui7b/manifest.sha256`）。
   - 验证：`audit_libc_api.py --audit`、`check-test-catalog` / `check-scenarios`（628 场景）、双架构 `lib` / `test-archive-audit` / `DT_NEEDED` / 零浮点指令审计、`test_user_build.py`（9/9）、`test_ui_core` + `test_ui_theme`、GUI-7B 3 场景黄金 PPM（连续两次确定性匹配 + 空闲帧 0 脏区）与既有 5 套 23 场景黄金 PPM 全绿。
 
+- feat(aarch64,acpi,usb): **`OPI6P-M1` 平台底座与 `OPI6P-M2` Sky1 xHCI 落地 + 真机 12 核/USB 根盘取证**（[report](superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md)）：
+  - 新增 `AARCH64_PLATFORM=opi6plus` / `UEFI_BOOT_PLATFORM_OPI6PLUS` 与 `0xA8000000` 启动块布局，补齐 `DBG2` 传送/解析、IORT `RC -> SMMUv3 -> ITS` 两跳、多区间 `MCFG`/非连续 ECAM 根匹配与 GICv4 支持；宿主单测覆盖启动布局、DBG2/SPCR、GTDT watchdog、IORT/MCFG 拓扑。
+  - 新增 `kernel/arch/aarch64/driver/sky1_xhci.c`（10 个 `PNP0D10` 控制器、非一致 DMA、GIC SPI + 轮询降级）、将 `XHCI_MAX_CONTROLLERS`/`XHCI_HID_MAX_CONTROLLERS` 提升至 `16`，新增宿主单测 `test_sky1_xhci`；修复 EL2→EL1 `VMPIDR_EL2`/`VPIDR_EL2` 初始化与早期 `PA [0, 2 MiB)` 映射。
+  - OPI6P 干净镜像复验：12 核上线（`requested=12 online=12`）、12 核自旋锁、runtime、11 AP 调度与 BusyBox `ash` 提示符；10/10 xHCI `running`，Kingston U 盘挂载 `root=usba2`/`boot=usba1`，键鼠绑定 `xhci-hid`（待 HID 实际输入/热插拔/TF 卡验收）。
+- feat(terminal): **`libterm.a` 私有静态库与 `/bin/console`、`/bin/terminal` 拆分**（[spec](superpowers/specs/2026-12-30-libterm-console-split-design.md) / [plan](superpowers/plans/2026-12-30-libterm-console-split-plan.md)）：
+  - 在 `user/terminal/` 内提取私有 `libterm.a`（纯 C11 零浮点，汇总 VT100/CSI/UTF-8/scrollback/OSC 核心、脏区跟踪与统一 PTY 会话生命周期），零 syscall 共享给两个前端。
+  - TUI 全屏控制台独立为 `/bin/console`（`console.elf`，链接 `libterm.a` + `-lgfx -lm`，零 `libwm`/`libui_theme`，保留 `/dev/tty`/`/dev/gfx0` fallback/`terminal-present` 能力）；`/bin/terminal`（`terminal.elf`）成为纯 GUI 窗口终端（剥离 TUI/`/dev/fb`/`/tmp/terminal-tty1.sock`，保留 `libwm`/主题热更新/剪贴板/选区）。
+  - `config/inittab*`、`config/packages/desktop/recipe.json` 与 `user/init.c` 的 tty1 目标切换为 `/bin/console`，同步注册 `terminal.libterm.pty` 场景。
+
 ## 2026-12-29
 
 - feat(libgfx,simd): **`DISP-1B` `libgfx` 双架构 SIMD（SSE2 / NEON）2D 光栅化快路径闭环**（[spec](superpowers/specs/2026-12-29-disp-1b-libgfx-simd-design.md) / [plan](superpowers/plans/2026-12-29-disp-1b-libgfx-simd.md)）：
@@ -26,7 +57,7 @@
   - 验证：`audit_libc_api.py --audit`、`check-test-catalog`（627 场景）、11 套 GUI/display/wm/terminal 宿主测试 + `test_gfx_simd`、5 套 23 场景黄金 PPM（SHA-256 100% 一致）、双架构 `lib` / `test-archive-audit` / `test-gui-build-audit` / `audit_user_pie.py`（x86_64 72 ELF + aarch64 71 ELF）/ `llvm-objdump` 指令审计，以及双架构 QEMU `wm` & `terminal-wm`（`SMP=1/2`）E2E 全量通过。
 - docs(roadmap): **路线图清理——移除 `GUI-6E`–`GUI-6G`、`DISP-1A` 与 `GUI-7A` 已完成任务并同步配套文档**：
   - `GUI-6` 未完成项 4→1（仅余 `GUI-6H` RPi 5 7" 真机回归与性能验收；M3 与 GUI-6G 已闭环，GUI-6H 双架构 QEMU/Golden/PIE 已验收）；移除 `DISP-1A` 里程碑行（DISP-1 2→1，余 `DISP-1B`）；移除 `GUI-7A` 已完成里程碑行（余 `GUI-7B`–`GUI-7D`）；`OSREF-2` 推进说明更新为全部闭环；基准更新至 `22c8ca00`。
-  - 测试目录计数刷新为 `config/test-catalog.json` 637 条目 / `config/test-scenarios.json` 626 场景（0 空 `scenarios`）；同步 `docs/gui/gui.md`、`docs/gui6/GUI-6_MASTER_DESIGN.md`、`docs/driver/driver.md`、`docs/structure.md`、`docs/testing/testing-policy.md` 与本文件。
+  - 测试目录计数刷新为 `config/test-catalog.json` 637 条目 / `config/test-scenarios.json` 626 场景（0 空 `scenarios`）；同步 `docs/gui/gui.md`、`docs/gui/GUI-6_MASTER_DESIGN.md`、`docs/driver/driver.md`、`docs/structure.md`、`docs/testing/testing-policy.md` 与本文件。
 - feat(font-2,gfx,terminal): **`FONT-2`：`libgfx` TTF 后端切换至裁剪 FreeType2 2.15.0 hinting 闭环**（[spec](superpowers/specs/2026-12-28-font-2-freetype-hinting-design.md) / [plan](superpowers/specs/2026-12-28-font-2-freetype-hinting.md) / [report](superpowers/reports/2026-12-29-font-2-freetype-report.md)）：
   - 以内存-only 裁剪 FreeType2 2.15.0 替换 vendored `stb_truetype`（`gfx_ttf_ft.c` 实现 6 个隐藏 `gfx_ttf_backend_*` 入口，`ld.lld -r` + `objcopy --keep-global-symbols` 封装并零 `FT_*` 符号泄漏）；支持 TrueType/CFF/TTC、em 字号缩放与原生/强制自动 hinting 回退，`gfx_ttf_stb.c` 与 `stb_truetype.h` 移除。
   - 终端新增 ASCII 墨迹边界扫描以对齐单格宽高；5 套 23 场景黄金 PPM 重基线（`gui6a`/`gui6b`/`gui6d`/`gui6f`/`gui6g`），9 个宿主单测（含 `test_gfx_font_ttf` hinting 断言）、双架构 `libgfx.a/.so` 与静态/动态 PIE 探针审计通过。
@@ -64,7 +95,7 @@
 
 - docs(roadmap): **路线图清理——移除 `GUI-6A`–`GUI-6D` 已完成任务并同步配套文档**：
   - 移除 `GUI-6A` Phase 1–5 执行表，`GUI-6` 里程碑 M1/M2 标记已闭环、未完成项 8→4（余 `GUI-6E`–`GUI-6H`）；P5 未完成项计数修正为 4；`OSREF-5` 行收窄为剩余 ②；基准更新至 `89dbacb2`；近期闭环索引补入 GUI-6A–D、`OSREF-2` ③、`OSREF-5` ① 与 POSIX 作业控制。
-  - 配套文档同步：`docs/gui/gui.md` 补 GUI-6A/6B 实施记录与 Shell 03 对齐；`docs/gui6/GUI-6_MASTER_DESIGN.md` 补里程碑状态表并更新 Shell 进程命名；`docs/testing/testing-policy.md` 刷新场景/目录计数（628 条目 / 617 场景）；`docs/testing/suites.md` 补作业控制独立入口并同步 `test-static` 20 项；`docs/libc/libc.md` 清理作业控制缺口并更新消费者；`docs/driver/driver.md` 补 VirtIO-GPU 2D 后端；`docs/README.md` 增补 GUI-6 总纲入口。
+  - 配套文档同步：`docs/gui/gui.md` 补 GUI-6A/6B 实施记录与 Shell 03 对齐；`docs/gui/GUI-6_MASTER_DESIGN.md` 补里程碑状态表并更新 Shell 进程命名；`docs/testing/testing-policy.md` 刷新场景/目录计数（628 条目 / 617 场景）；`docs/testing/suites.md` 补作业控制独立入口并同步 `test-static` 20 项；`docs/libc/libc.md` 清理作业控制缺口并更新消费者；`docs/driver/driver.md` 补 VirtIO-GPU 2D 后端；`docs/README.md` 增补 GUI-6 总纲入口。
 
 - feat(wm_shell): **`GUI-6D` 三形态 M3 Shell（`/bin/wm_shell`）与统一 Launcher / Overview / Control Center 闭环**（[spec](superpowers/specs/2026-12-27-gui-6d-desktop-shell-design.md) / [plan](superpowers/plans/2026-12-27-gui-6d-desktop-shell.md)）：
   - 新建 `user/wm_shell/` 构建 `/bin/wm_shell`（`wm_shell.elf`），整体退役旧 `user/desktop/`（`desktop.elf`）；打包配方保留 `desktop` 包名并安装 `/bin/wm_shell`。

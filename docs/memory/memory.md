@@ -39,7 +39,7 @@ OS01采用Higher Half Kernel内存布局，内核程序使用`0xffff800000000000
 
 `arch/boot_memory.h` 是共同入口：PMM 初始化后、启动 AP 前只调用一次 `arch_boot_direct_map_init()`。成功才可查询 `arch_boot_direct_map_ready()`；重复初始化（包括首次失败）返回 `-EALREADY`。`arch_boot_direct_map_ranges()` 的 count 是输出值，返回不可变、合并的映射 RAM 区间，包含已占用 frame；不是可用页列表。未 ready 时有效输出先置 NULL/0，再返回 `-EAGAIN`；NULL 参数返回 `-EINVAL` 且不改其他输出。
 
-x86_64 保留现有初始页表和 2 MiB 直映实现。非零 `ZONE_UNMAPPED_INDEX` 仍截止映射 zone，coverage 反映实际覆盖范围；中间表分配失败会终止启动。aarch64 保留 M0 TTBR0，BSP 安装独立 TTBR1 并执行 DSB/ISB/TLBI。高半区只保留真实归一化 RAM（Normal WBWA、inner shareable、EL1 RW、PXN/UXN）、启动 block `[0x40000000,0x40200000)`（EL1 可执行）和 Device-nGnRnE 窗口 `[0x08000000,0x0a000000)`（不可执行）。收紧以 2 MiB 为粒度。
+x86_64 保留现有初始页表和 2 MiB 直映实现。非零 `ZONE_UNMAPPED_INDEX` 仍截止映射 zone，coverage 反映实际覆盖范围；中间表分配失败会终止启动；在 Post-SMP `arch_boot_runtime()` 清零 `kernel_map[0]` 低恒等映射并执行 `tlb_shootdown()`，高半区映射保持不变。aarch64 在 M1 完成后安装独立 TTBR1 并将 BSP/AP 的 `TTBR0_EL1` 切至共享空根（只读零页），低半区 VA 在 EL1 不可访问。高半区只保留真实归一化 RAM（Normal WBWA、inner shareable、EL1 RW、PXN/UXN）、启动 block `[0x40000000,0x40200000)`（EL1 可执行）和 Device-nGnRnE 窗口 `[0x08000000,0x0a000000)`（不可执行）。收紧以 2 MiB 为粒度。
 
 AArch64 在 PMM 元数据写入前选择真实 RAM 与 `[0x40200000,0x80000000)` 的交集作为 arena。元数据按完整 RAM min/max 跨度（含 holes）计费，页表按唯一 512 GiB/1 GiB bucket 精确计费；整个 arena 向 2 MiB 对齐并预留。RAM 最多 16 段、PMM 最多 10 zones，PA 小于 1 TiB。低窗口容量不足、输入冲突或算术溢出会在元数据写入前失败。页表建造不依赖 Slab 或早期 4 KiB allocator。
 

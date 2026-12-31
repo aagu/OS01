@@ -115,7 +115,7 @@ Q8B 已知接受项：ACPI `_CRS` Extended IRQ/MMIO 资源解析已随 uACPI AML
 
 ### 平台能力上限（非阻断，选型需知）
 
-PA 上限 40-bit / 1 TiB（`kernel/arch/aarch64/head.S:334-351` TCR IPS=0b010、`kernel/arch/aarch64/memory/page_table.c:51-53` `AARCH64_PT_PA_LIMIT`，未实现 `ID_AA64MMFR0_EL1.PARange` 动态探测）；早期 identity map 默认 [0x0, 0x80000000)，`AARCH64_BOOT_BLOCK_BASE >= 0x80000000` 时扩展为 [0x0, 0xC0000000)（`kernel/include/arch/aarch64/boot_layout.h:53-58`）。
+PA 上限 40-bit / 1 TiB（`kernel/arch/aarch64/head.S:334-351` TCR IPS=0b010、`kernel/arch/aarch64/memory/page_table.c:51-53` `AARCH64_PT_PA_LIMIT`，未实现 `ID_AA64MMFR0_EL1.PARange` 动态探测）；早期页表采用白名单模型：AArch64 M0 只映射启动块 B、设备窗口 D 与 handoff（`early_arena` 选定后补映），`PA [0, 2 MiB)` 始终不映射，M1 完成后 BSP/AP 的 `TTBR0_EL1` 切至共享空根；`x86_64` 在 Post-SMP `arch_boot_runtime()` 清零 `kernel_map[0]` 并执行 TLB shootdown。`AARCH64_BOOT_MAP_END` 仍按启动块基址取 `0x80000000` / `0xC0000000`（`shared/include/arch/aarch64/boot_layout.h:53-58`）。
 
 ### 平台边界（非待修）：非 BSP CPU 的 `enable-method=psci` 要求
 
@@ -170,7 +170,7 @@ world 依赖位；真机主路径是紧随其后的 EL2/EL1 降级分支（2a）
 
 AArch64 引导器通过 `alloc_handoff_pages()` 为交接数据申请页面。分配范围在 `AARCH64_BOOT_MAP_END` 以内，避开内核启动块。固件提供的 FDT 按实际大小分配页面并复制。
 
-`BOOT_CONTEXT_HAS_EARLY_MMIO` 表示 `early_mmio` 有效。引导器提供控制台基址、设备窗口基址和块数。内核早期映射使用这些信息访问设备。QEMU virt 与 RPi5 的早期恒等映射上限为 2 GiB，Dragon Q8B 为 3 GiB。
+`BOOT_CONTEXT_HAS_EARLY_MMIO` 表示 `early_mmio` 有效。引导器提供控制台基址、设备窗口基址和块数。内核早期映射使用这些信息访问设备：M0 页表只按白名单映射启动块 B、设备窗口 D 与 handoff/early_arena 所需的 2 MiB 块，`PA [0, 2 MiB)` 与其余空洞/保留区保持 Invalid；M1 完成后 BSP/AP 的 `TTBR0_EL1` 停放于共享空根（零页），EL1 不再访问低半区 VA。早期映射范围上限 QEMU virt 与 RPi5 为 2 GiB，Dragon Q8B 为 3 GiB（由 `AARCH64_BOOT_MAP_END` 约束）。`x86_64` 对应在 Post-SMP `arch_boot_runtime()` 撤销 `kernel_map[0]` 低恒等映射。
 
 ### DTB 设备地址
 

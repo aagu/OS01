@@ -66,7 +66,7 @@ OS01 的驱动与板级代码遵循四层解耦设计，确保协议逻辑可在
 2. **ACPI `SPCR` 接口 ID 校验**：Qualcomm GENI 的正确值为 `AARCH64_ACPI_SPCR_IFACE_QCOM_GENI = 0x13u`（`0x0eu` 是 SBSA），配错会导致 `aarch64_uart_is_geni()` 恒假且控制台 RX 静默。
 3. **USB MSC `SYNCHRONIZE CACHE` 兼容性**：部分 U 盘（如 RPi 5 实测 Kingston U 盘）对 `SYNCHRONIZE CACHE` 返回 `ILLEGAL REQUEST`（`sense key=5, asc=0x20, ascq=0`）。`kernel/driver/usb_msc.c` 会经 `REQUEST SENSE` 分类，仅对不支持该指令的盘置位 `no_sync_cache` 并跳过，而 `UNIT ATTENTION` 重试一次，介质/传输错误继续向上返回 `-EIO`。
 4. **RPi 5 `rpi5-fb` 与页表门禁**：`rpi5-fb` 必须在 `SUBSYS_PHASE_STORAGE` 探测并避免直接修改全局页表，以免违反 SMP VMM 门禁；帧缓冲重映射走 `fb_remap.h` 的 4K ping-pong 窗口。
-5. **AArch64 PA 上限与 identity map**：当前未实现 `ID_AA64MMFR0.PARange` 动态探测，PA 上限固定为 40-bit（1 TiB）；默认 identity map `[0x0, 0x80000000)`，启动块 `>= 0x80000000` 时扩至 `[0x0, 0xC0000000)`。
+5. **AArch64 PA 上限与早期映射**：当前未实现 `ID_AA64MMFR0.PARange` 动态探测，PA 上限固定为 40-bit（1 TiB）；M0 页表采用两阶段白名单映射（启动块 B、设备窗口 D 与 handoff/early_arena），`PA [0, 2 MiB)` 始终不映射，M1 后 `TTBR0_EL1` 停共享空根；`AARCH64_BOOT_MAP_END` 按启动块基址取 `0x80000000` / `0xC0000000`。
 
 ---
 
