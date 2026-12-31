@@ -28,7 +28,7 @@ SIZE_LIMITS = {
     "sans.ttf": 1024 * 1024,        # 1 MiB
     "mono.ttf": 512 * 1024,         # 512 KiB
     "cjk.ttf": 2 * 1024 * 1024,     # 2 MiB
-    "icons.ttf": 64 * 1024,         # 64 KiB
+    "icons.ttf": 1024 * 1024,       # 1 MiB (full MaterialSymbolsOutlined-Regular.ttf)
     "LICENSE": 64 * 1024,           # 64 KiB
 }
 
@@ -80,6 +80,10 @@ ICON_UNICODES = [
     0xE3E0,  # GFX_ICON_RESTORE    (filter_none)
     0xF8C7,  # GFX_ICON_POWER      (power_settings_new)
     0xF097,  # GFX_ICON_EDITOR     (edit)
+    0xE5D2,  # GFX_ICON_MENU       (menu)
+    0xE5C4,  # GFX_ICON_ARROW_BACK (arrow_back)
+    0xE5D8,  # GFX_ICON_ARROW_UP   (arrow_upward)
+    0xE5D4,  # GFX_ICON_MORE_VERT  (more_vert)
 ]
 
 # Legacy GUI-6A/6D UI corpus — guaranteed 100% present in cjk.ttf.

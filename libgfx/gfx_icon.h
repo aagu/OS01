@@ -41,6 +41,10 @@ typedef enum {
     GFX_ICON_RESTORE,
     GFX_ICON_POWER,
     GFX_ICON_EDITOR,
+    GFX_ICON_MENU,
+    GFX_ICON_ARROW_BACK,
+    GFX_ICON_ARROW_UP,
+    GFX_ICON_MORE_VERT,
     GFX_ICON_COUNT
 } gfx_icon_id_t;
 

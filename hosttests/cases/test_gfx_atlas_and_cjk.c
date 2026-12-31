@@ -18,9 +18,9 @@
 
 static void test_icon_atlas_22_icons_and_tinting(void)
 {
-    assert_eq(22, GFX_ICON_COUNT);
+    assert_eq(26, GFX_ICON_COUNT);
     assert_eq(0u, gfx_icon_atlas_bytes());
-    assert_true(gfx_icon_glyph_count() >= 22u);
+    assert_true(gfx_icon_glyph_count() >= 26u);
 
     int32_t legacy_dim = 99;
     assert_true(gfx_icon_get_mask(GFX_ICON_TERMINAL, 16, &legacy_dim) == NULL);

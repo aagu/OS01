@@ -35,6 +35,10 @@ static const uint32_t s_icon_codepoints[GFX_ICON_COUNT] = {
     [GFX_ICON_RESTORE]    = 0xE3E0u, /* filter_none */
     [GFX_ICON_POWER]      = 0xF8C7u, /* power_settings_new */
     [GFX_ICON_EDITOR]     = 0xF097u, /* edit */
+    [GFX_ICON_MENU]       = 0xE5D2u, /* menu */
+    [GFX_ICON_ARROW_BACK] = 0xE5C4u, /* arrow_back */
+    [GFX_ICON_ARROW_UP]   = 0xE5D8u, /* arrow_upward */
+    [GFX_ICON_MORE_VERT]  = 0xE5D4u, /* more_vert */
 };
 
 uint32_t gfx_icon_codepoint(gfx_icon_id_t id)
