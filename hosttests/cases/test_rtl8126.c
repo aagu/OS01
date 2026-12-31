@@ -201,7 +201,7 @@ static void test_tx_rx_and_irq_w1c(void)
 
     assert_eq(0, rtl8126_core_init_hw(&dev));
     rtl8126_core_enable_irq(&dev, true);
-    assert_true((mock_r8(&mock, RTL8126_REG_INT_CFG0) & RTL8126_INT_CFG0_ENABLE) != 0U);
+    assert_true((mock_r8(&mock, RTL8126_REG_INT_CFG0) & RTL8126_INT_CFG0_ENABLE) == 0U);
     assert_eq(RTL8126_INTR_DEFAULT_MASK, mock_r32(&mock, RTL8126_REG_INTR_MASK));
 
     /* Transmit a short 42-byte ARP frame -> must be zero-padded to 60 bytes. */

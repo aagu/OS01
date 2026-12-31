@@ -230,9 +230,11 @@ void rtl8126_core_enable_irq(struct rtl8126_core *dev, bool enable)
         return;
     }
     if (enable) {
+        /* Single-vector mode uses IntrMask_8125 (0x38) / IntrStatus_8125 (0x3C).
+         * Keep INT_CFG0_ENABLE_8125 (BIT 0) cleared so the MAC does not divert
+         * interrupts to the unconfigured multi-queue vector-mapping block (0x0D00). */
         uint8_t cfg0 = rtl_r8(dev, RTL8126_REG_INT_CFG0);
-        cfg0 |= RTL8126_INT_CFG0_ENABLE;
-        cfg0 &= (uint8_t)(~RTL8126_INT_CFG0_CLKREQEN);
+        cfg0 &= (uint8_t)(~(RTL8126_INT_CFG0_ENABLE | RTL8126_INT_CFG0_CLKREQEN));
         rtl_w8(dev, RTL8126_REG_INT_CFG0, cfg0);
         rtl_w32(dev, RTL8126_REG_INTR_STATUS, 0xFFFFFFFFU);
         rtl_w32(dev, RTL8126_REG_INTR_MASK, RTL8126_INTR_DEFAULT_MASK);
