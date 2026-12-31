@@ -48,6 +48,7 @@
 #include <arch/aarch64/gicv3_its.h>
 #include <arch/aarch64/device_window.h>
 #include <arch/aarch64/early_arena.h>
+#include <arch/aarch64/early_mmu.h>
 #include <arch/aarch64/reg.h>   /* midr_el1 / midr_arch_version */
 #include <arch/aarch64/boot/shootdown_probe.h>    /* aarch64_shootdown_probe (M3.5 Task 25) */
 #include <arch/aarch64/page_table.h>
@@ -217,16 +218,50 @@ static const char *boot_map_check_exact_block(const char *what, uint64_t desc,
  * No assumption is made about where B sits relative to the two tables —
  * a B=0 build must route its executable blocks through PMD_low0 exactly
  * like a 1..2 GiB B routes through PMD_low1. */
+struct boot_map_normal_span {
+    uint64_t base_pa;
+    uint64_t end_pa;
+};
+
+struct boot_map_normal_list {
+    struct boot_map_normal_span span[4];
+    unsigned count;
+};
+
+static void boot_map_add_normal_span(struct boot_map_normal_list *list,
+                                     uint64_t start, uint64_t len)
+{
+    const uint64_t block = UINT64_C(0x200000);
+    if (list->count >= 4u || len == 0ULL || start > UINT64_MAX - len)
+        return;
+    uint64_t end_raw = start + len;
+    if (end_raw > UINT64_MAX - (block - 1ULL))
+        return;
+    uint64_t b = start & ~(block - 1ULL);
+    uint64_t e = (end_raw + (block - 1ULL)) & ~(block - 1ULL);
+    if (b < block)
+        b = block;
+    if (e > (uint64_t)AARCH64_BOOT_MAP_END)
+        e = (uint64_t)AARCH64_BOOT_MAP_END;
+    if (e > b) {
+        list->span[list->count].base_pa = b;
+        list->span[list->count].end_pa = e;
+        list->count++;
+    }
+}
+
 static const char *boot_map_walk_pmd_table(const uint64_t *pmd,
                                            const char *name,
                                            uint64_t pa_base,
-                                           const struct aarch64_device_windows *dev)
+                                           const struct aarch64_device_windows *dev,
+                                           const struct boot_map_normal_list *norm)
 {
     for (unsigned i = 0; i < 512; i++) {
         char what[32];
         uint64_t pa = pa_base + (uint64_t)i * UINT64_C(0x200000);
         uint64_t expected_desc;
         unsigned device = 0;
+        unsigned normal_wl = 0;
 
         strcpy(what, name);
         boot_map_fmt_u64(what + strlen(what), i);
@@ -235,6 +270,9 @@ static const char *boot_map_walk_pmd_table(const uint64_t *pmd,
         for (unsigned k = 0; !device && k < dev->count; k++) {
             device = pa >= dev->window[k].base_pa && pa < dev->window[k].end_pa;
         }
+        for (unsigned k = 0; !normal_wl && k < norm->count; k++) {
+            normal_wl = pa >= norm->span[k].base_pa && pa < norm->span[k].end_pa;
+        }
 
         if (pa == 0)
             expected_desc = 0;
@@ -242,8 +280,10 @@ static const char *boot_map_walk_pmd_table(const uint64_t *pmd,
             expected_desc = pa | UINT64_C(0x60000000000401);
         else if (pa >= (uint64_t)AARCH64_BOOT_BLOCK_BASE && pa < (uint64_t)AARCH64_BOOT_BLOCK_END)
             expected_desc = pa | UINT64_C(0x40000000000705);
-        else
+        else if (normal_wl)
             expected_desc = pa | UINT64_C(0x60000000000705);
+        else
+            expected_desc = 0;
 
         const char *r = boot_map_check_exact_block(what, pmd[i],
                                                    expected_desc);
@@ -257,7 +297,7 @@ static const char *boot_map_walk_pmd_table(const uint64_t *pmd,
  * the PMM alloc/free smoke and before the 4 KiB page-table smoke.
  * On any malformed table link or descriptor mismatch it logs the
  * FATAL marker and halts before GIC/SMP bring-up. */
-static void aarch64_boot_map_selftest(void)
+static void aarch64_boot_map_selftest(const struct boot_context *bootctx)
 {
     const char *fail_reason = NULL;
     const char *r = NULL;
@@ -319,14 +359,39 @@ static void aarch64_boot_map_selftest(void)
      * must not be misclassified by any "low slot 0 is never executable"
      * assumption. */
     {
+        struct boot_map_normal_list norm = { .count = 0u };
+        const struct boot_context *handoff = arch_boot_context_virt(bootctx);
+        const struct aarch64_early_arena *arena = aarch64_early_arena_get();
+        if (bootctx != NULL && boot_context_valid(handoff)) {
+            uint64_t ctx_pa = (uint64_t)(uintptr_t)bootctx;
+            if (ctx_pa >= ARCH_PAGE_OFFSET)
+                ctx_pa -= ARCH_PAGE_OFFSET;
+            boot_map_add_normal_span(&norm, ctx_pa, handoff->size);
+            if ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0U &&
+                handoff->ext.phys != 0ULL && handoff->ext.size != 0U) {
+                boot_map_add_normal_span(&norm, handoff->ext.phys, handoff->ext.size);
+            }
+            if ((handoff->flags & BOOT_CONTEXT_HAS_MEMORY_MAP) != 0U &&
+                handoff->memory.entries != 0ULL &&
+                handoff->memory.entry_count != 0U &&
+                handoff->memory.entry_size != 0U) {
+                uint64_t map_bytes = (uint64_t)handoff->memory.entry_count *
+                                     (uint64_t)handoff->memory.entry_size;
+                boot_map_add_normal_span(&norm, handoff->memory.entries, map_bytes);
+            }
+        }
+        if (arena != NULL && arena->end_pa > arena->base_pa) {
+            boot_map_add_normal_span(&norm, arena->base_pa,
+                                     arena->end_pa - arena->base_pa);
+        }
         aarch64_device_windows_get(&dev);
-        r = boot_map_walk_pmd_table(pmd_low0, "PMD_low0[", 0, &dev);
+        r = boot_map_walk_pmd_table(pmd_low0, "PMD_low0[", 0, &dev, &norm);
         if (r != NULL) {
             fail_reason = r;
             goto fail;
         }
         r = boot_map_walk_pmd_table(pmd_low1, "PMD_low1[",
-                                    UINT64_C(0x40000000), &dev);
+                                    UINT64_C(0x40000000), &dev, &norm);
         if (r != NULL) {
             fail_reason = r;
             goto fail;
@@ -668,6 +733,14 @@ void arch_boot_memory(const struct boot_context *bootctx)
     PMMngr.start_brk   = (uint64_t)&_kernel_end;
 
     aarch64_early_arena_preflight(bootctx);
+    {
+        const struct aarch64_early_arena *arena = aarch64_early_arena_get();
+        if (!arena) {
+            log_err("[smp] FATAL: early arena missing after preflight\n");
+            for (;;) arch_cpu_halt();
+        }
+        aarch64_early_mmu_map_arena(arena->base_pa, arena->end_pa);
+    }
 
     pmm_init(arch_boot_context_virt(bootctx));
 
@@ -677,7 +750,7 @@ void arch_boot_memory(const struct boot_context *bootctx)
         if (p) { free_pages(p, 1); log_info("UEFI-A64: pmm alloc smoke OK\n"); }
         else   { log_err("UEFI-A64: pmm alloc smoke FAIL\n"); }
     }
-    aarch64_boot_map_selftest();
+    aarch64_boot_map_selftest(bootctx);
 #endif
 
     if (arch_boot_direct_map_init()) {

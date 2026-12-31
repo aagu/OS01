@@ -5988,7 +5988,8 @@
         "test_arena_plan_starts_after_b",
         "test_tree_build_validate_maps_b_exec",
         "test_r_covering_b_rejected",
-        "test_handoff_validate_at_pre_mmu_bounds"
+        "test_handoff_validate_at_pre_mmu_bounds",
+        "test_bootstrap_table_whitelist_and_arena"
       ],
       "source": "hosttests/cases/test_aarch64_boot_layout.c",
       "subject": "aarch64-boot-layout",
