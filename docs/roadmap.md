@@ -16,7 +16,7 @@
 | **P3** | GUI | 2 | 优化验证 1（可选能力：FreeType2 TTF 后端已随 FONT-2 落地，图片解码库仍缺）+ aarch64 GUI 栈 1（GUI-4/5/6、GUI-7、DISP-1 均已闭环；余可选图片解码库与 `gfx`/`gui`/`gui-desktop` E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 6 | 消除元数据重复、前移冲突校验、缩减复杂度、补齐时钟校准与快速迭代路径 |
+| **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 7 | 消除元数据重复、前移冲突校验、缩减复杂度、补齐时钟校准、拆分 `protected` 语义与快速迭代路径 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
 推进顺序：优先推进 [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 中的 `OSPKG-1`–`OSPKG-3`（消除发布冲突与缩短 CI 反馈），随后按需推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
@@ -35,6 +35,7 @@
 | `OSPKG-4` | **工具链脚本与双仓耦合膨胀**：`tools/pkg/` 已达 22 个 Python 模块（约 500 KB，`release.py` 73 KB、`plan.py` 55 KB、`compose.py` 48 KB、`v2.py` 41 KB、`materialize.py` 40 KB）；本地开发需传 `PACKAGES_DIR` 而 CI 严禁 `PACKAGES_DIR`，易出现本地通过而 CI 失败 | 合并/瘦身职责重叠脚本，统一本地与 CI 的预检入口与诊断输出 |
 | `OSPKG-5` | **无电池 RTC 板卡 HTTPS 更新受阻 & `opi6plus` 缺 acceptance**：OPI6P 冷启 RTC 回到 `2021-10-15`，导致 `ospkg update` 走 HTTPS 报证书未生效；`packages.yml` 仅跑 `aarch64-clang` 与 `x86_64-clang` 的 acceptance，未覆盖 `opi6plus` | 在启动期或 `ospkg` 更新前内置轻量时钟校准（NTP / HTTP `Date` 兜底）；评估补齐 `opi6plus` 针对性包校验 |
 | `OSPKG-6` | **开发期缺少局域网快速热推路径**：真机测试单个修改包（如 `console.elf` 或 `inittab`）在完整签名发布之外，仍需临时起 HTTP server + `wget` 手工覆盖 | 提供一条统一的开发期部署脚本/目标（如 `make push-board` 或本地未签名 dev repo 模式，严格与签名发布通道隔离） |
+| `OSPKG-7` | **`protected` 一刀切禁死在线 `upgrade`**：`kernel` / `bootloader` 都支持独立事务升级，但 `init`/`ospkg`/`libc`/`busybox`/`base-files`/`fand` 却被硬拒绝在线 `upgrade`（即使 `--force` 也拒绝），语义过度耦合且与 `fand` 不在恢复闭包内的事实不符 | 将 `protected` 拆分为 `essential`（永远禁止 `remove`/`autoremove`）与允许原子替换 `upgrade`（写临时文件 → `fsync` → `rename`）；对启动关键包按需复用 `.prev` 备份 + 重启确认机制 |
 
 ## P2 aarch64 适配
 
