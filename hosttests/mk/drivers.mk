@@ -1307,3 +1307,28 @@ LINK_CFLAGS_aarch64-acpi-handoff = $(AARCH64_ACPI_HANDOFF_CFLAGS)
 LINK_GROUP_aarch64-acpi-handoff := \
 	$(TEST_BLD)/a64_handoff_acpi_early.o \
 	$(TEST_BLD)/a64_handoff_acpi_parse.o
+
+# ── OPI6P-M4 ACPI ThermalZone._TMP & ACPI Fan host test ─────────────────────
+ACPI_THERMAL_FAN_HOST_CFLAGS := $(FAN_CORE_HOST_CFLAGS) -DOS01_HAS_AML=1 -DUACPI_OVERRIDE_CONFIG \
+	-Wno-unused-parameter -I$(TESTS_DIR)/thirdpart/uacpi/include -I$(TESTS_DIR)/config/uacpi
+
+$(TEST_BLD)/acpi_thermal_host.o: $(TESTS_DIR)/kernel/acpi/acpi_thermal.c \
+		$(TESTS_DIR)/kernel/include/acpi/acpi_thermal.h \
+		$(TESTS_DIR)/kernel/include/arch/thermal.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ACPI_THERMAL_FAN_HOST_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/acpi_fan_host.o: $(TESTS_DIR)/kernel/acpi/acpi_fan.c \
+		$(TESTS_DIR)/kernel/include/acpi/acpi_fan.h \
+		$(TESTS_DIR)/kernel/include/acpi/acpi_wq.h \
+		$(TESTS_DIR)/kernel/include/driver/fan.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(ACPI_THERMAL_FAN_HOST_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_acpi-thermal-fan = $(ACPI_THERMAL_FAN_HOST_CFLAGS)
+LINK_GROUP_acpi-thermal-fan := \
+	$(UACPI_FULL_OBJS) \
+	$(TEST_BLD)/uacpi_bb_iova.o \
+	$(TEST_BLD)/fan_core_production.o \
+	$(TEST_BLD)/acpi_thermal_host.o \
+	$(TEST_BLD)/acpi_fan_host.o

@@ -16131,6 +16131,31 @@
         "action": "unique",
         "reason": "Only unit test exercising Realtek RTL8126 5GbE MAC/ring/IRQ core logic"
       }
+    },
+    {
+      "id": "acpi.thermal_fan",
+      "owner": "host",
+      "component": "drivers",
+      "behavior": "acpi_thermal_zone_and_acpi_fan_v4_v1",
+      "trigger": "host runner invokes test_acpi_thermal_fan.elf",
+      "assertions": [
+        "test_acpi_thermal_fan verifies dK->mC conversion, multi-zone ThermalZone._TMP max aggregation and 5-error fault isolation, ACPI v4 _FIF/_FPS/_FSL/_FST with IRQ-safe workqueue coalescing and synchronous shutdown flush, and ACPI v1 _ON/_OFF fallback"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_acpi_thermal_fan"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_acpi_thermal_fan.c",
+        "selector": "test_acpi_thermal_fan",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying OPI6P-M4 uACPI ThermalZone._TMP and ACPI Fan (PNP0C0B) drivers end-to-end against synthetic DSDT AML",
+        "distinct_risk": "Covers multi-zone ThermalZone fault isolation and IRQ-safe acpi_wq coalescing/shutdown flush without physical ACPI hardware."
+      }
     }
   ]
 }

@@ -138,6 +138,12 @@ $(TEST_BLD)/test_accounting_suite.o: $(TEST_CASES)/test_accounting_suite.c
 $(TEST_BLD)/test_accounting_suite.elf: $(TEST_BLD)/test_accounting_suite.o $(LINK_GROUP_accounting-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_accounting-suite) -o $@ $^
 
+$(TEST_BLD)/test_acpi_thermal_fan.o: $(TEST_CASES)/test_acpi_thermal_fan.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_acpi-thermal-fan)),$(LINK_CFLAGS_acpi-thermal-fan),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_acpi_thermal_fan.elf: $(TEST_BLD)/test_acpi_thermal_fan.o $(LINK_GROUP_acpi-thermal-fan)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_acpi-thermal-fan) -o $@ $^
+
 $(TEST_BLD)/test_ahci_lifecycle.o: $(TEST_CASES)/test_ahci_lifecycle.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ahci-lifecycle)),$(LINK_CFLAGS_ahci-lifecycle),$(HOST_CFLAGS)) -c $< -o $@
