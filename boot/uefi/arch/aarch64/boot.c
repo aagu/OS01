@@ -1153,7 +1153,8 @@ static efi_status_t fill_aarch64_acpi(struct boot_context *ctx,
         return EFI_LOAD_ERROR;
     }
 
-    status = alloc_handoff_pages((uintn_t)acpi_pages, &acpi_phys);
+    status = alloc_handoff_pages_typed((uintn_t)acpi_pages,
+                                       EfiACPIReclaimMemory, &acpi_phys);
     if (EFI_ERROR(status)) {
         uefi_puts(is_q8b ? "UEFI-Q8B: ACPI handoff alloc failed\r\n"
                          : "UEFI-A64: ACPI handoff alloc failed\r\n");
