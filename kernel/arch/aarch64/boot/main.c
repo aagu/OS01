@@ -98,6 +98,11 @@ void gic_ipi_test(uint32_t cpu_count);
 #endif
 
 #if OS01_SELFTEST
+static uint64_t s_raw_bootctx_pa;
+static uint64_t s_raw_boot_ext_pa;
+#endif
+
+#if OS01_SELFTEST
 /* ── Boot-map selftest (M0) ────────────────────────────────────────
  * Validates the descriptors installed in the active TTBR0
  * root. The early builder fills all 512 PMD_low1 slots before the MMU is
@@ -363,13 +368,17 @@ static void aarch64_boot_map_selftest(const struct boot_context *bootctx)
         const struct boot_context *handoff = arch_boot_context_virt(bootctx);
         const struct aarch64_early_arena *arena = aarch64_early_arena_get();
         if (bootctx != NULL && boot_context_valid(handoff)) {
-            uint64_t ctx_pa = (uint64_t)(uintptr_t)bootctx;
+            uint64_t ctx_pa = s_raw_bootctx_pa ? s_raw_bootctx_pa
+                                               : (uint64_t)(uintptr_t)bootctx;
             if (ctx_pa >= ARCH_PAGE_OFFSET)
                 ctx_pa -= ARCH_PAGE_OFFSET;
             boot_map_add_normal_span(&norm, ctx_pa, handoff->size);
             if ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0U &&
-                handoff->ext.phys != 0ULL && handoff->ext.size != 0U) {
-                boot_map_add_normal_span(&norm, handoff->ext.phys, handoff->ext.size);
+                handoff->ext.size != 0U) {
+                uint64_t ext_pa = s_raw_boot_ext_pa ? s_raw_boot_ext_pa
+                                                    : handoff->ext.phys;
+                if (ext_pa != 0ULL)
+                    boot_map_add_normal_span(&norm, ext_pa, handoff->ext.size);
             }
             if ((handoff->flags & BOOT_CONTEXT_HAS_MEMORY_MAP) != 0U &&
                 handoff->memory.entries != 0ULL &&
@@ -871,6 +880,12 @@ const struct boot_context *aarch64_hi_bootctx(const struct boot_context *ctx)
     if ((uintptr_t)ctx >= UINT64_C(0xffff000000000000))
         return ctx;
     const struct boot_context *ctx_hi = (const struct boot_context *)Phy_To_Virt(ctx);
+#if OS01_SELFTEST
+    s_raw_bootctx_pa = (uint64_t)(uintptr_t)ctx;
+    s_raw_boot_ext_pa = ((ctx_hi->flags & BOOT_CONTEXT_HAS_EXT) != 0U &&
+                         ctx_hi->ext.phys < UINT64_C(0xffff000000000000))
+        ? ctx_hi->ext.phys : 0ULL;
+#endif
     s_hi_bootctx = *ctx_hi;
     if ((s_hi_bootctx.flags & BOOT_CONTEXT_HAS_EXT) != 0U &&
         s_hi_bootctx.ext.phys != 0ULL &&
