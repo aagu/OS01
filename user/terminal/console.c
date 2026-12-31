@@ -416,6 +416,17 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    // Put physical tty_fd into non-ISIG mode while hosting the PTY so Ctrl-C
+    // (0x03) / Ctrl-\ / Ctrl-Z pass through to the PTY line discipline instead
+    // of signalling dev_tty's foreground process group (pgrp 1).
+    struct termios saved_term;
+    bool have_saved_term = (ioctl(tty_fd, TCGETS, &saved_term) == 0);
+    if (have_saved_term) {
+        struct termios raw_term = saved_term;
+        raw_term.c_lflag &= ~(tcflag_t)ISIG;
+        (void)ioctl(tty_fd, TCSETS, &raw_term);
+    }
+
     disp.pending_winsize = false;
     uint64_t ws_retry_ms = 0;
 
@@ -679,6 +690,8 @@ int main(int argc, char **argv)
     term_core_free(&core);
     terminal_display_close(&disp);
     close(fb_fd);
+    if (have_saved_term)
+        (void)ioctl(tty_fd, TCSETS, &saved_term);
     close(tty_fd);
     if (serial_fd >= 0) close(serial_fd);
     free(buf);

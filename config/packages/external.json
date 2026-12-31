@@ -210,7 +210,7 @@
       "services": [],
       "startup": [
         "dropbear_dir:sysinit:/bin/mkdir /etc/dropbear",
-        "sshd:once:/bin/dropbear -R -F"
+        "sshd:once:/bin/setsid /bin/dropbear -R -F"
       ]
     },
     "dte": {
