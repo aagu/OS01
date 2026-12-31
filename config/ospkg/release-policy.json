@@ -16,7 +16,8 @@
     "BSD-3-Clause",
     "MPL-2.0",
     "curl",
-    "Zlib"
+    "Zlib",
+    "DejaVu AND OFL-1.1 AND Apache-2.0"
   ],
   "trust_config": "config/ospkg/trust.json",
   "repository_config": "config/ospkg/repo.conf",
