@@ -6607,7 +6607,7 @@
       "tier": "pr",
       "isolation": "none",
       "scenarios": [
-        "acpi.thermal_fan"
+        "drivers.acpi.thermal_fan"
       ],
       "link": "acpi-thermal-fan",
       "subcases": [

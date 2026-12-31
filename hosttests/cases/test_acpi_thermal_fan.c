@@ -5,7 +5,7 @@
  * timing: strict
  * tier: pr
  * link: acpi-thermal-fan
- * scenarios: [acpi.thermal_fan]
+ * scenarios: [drivers.acpi.thermal_fan]
  */
 
 /*
