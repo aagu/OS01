@@ -16133,7 +16133,7 @@
       }
     },
     {
-      "id": "acpi.thermal_fan",
+      "id": "drivers.acpi.thermal_fan",
       "owner": "host",
       "component": "drivers",
       "behavior": "acpi_thermal_zone_and_acpi_fan_v4_v1",
