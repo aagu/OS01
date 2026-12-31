@@ -8,6 +8,7 @@
 #include <arch/aarch64/boot_mmio.h>
 #include <arch/clocksource.h>
 #include <arch/mmu.h>
+#include <acpi/acpi_thermal.h>
 #include <arch/thermal.h>
 #include <errno.h>
 #include <log/log.h>
@@ -23,6 +24,7 @@ enum aarch64_thermal_backend {
     AARCH64_THERMAL_BACKEND_NONE = 0,
     AARCH64_THERMAL_BACKEND_BCM2712,
     AARCH64_THERMAL_BACKEND_QCOM_TSENS_V2,
+    AARCH64_THERMAL_BACKEND_ACPI_TZ,
 };
 
 static enum aarch64_thermal_backend        s_backend;
@@ -37,10 +39,13 @@ static int                                 s_worker_started;
 
 static const char *thermal_backend_name(void)
 {
-    if (s_backend == AARCH64_THERMAL_BACKEND_BCM2712)
+    enum aarch64_thermal_backend b = __atomic_load_n(&s_backend, __ATOMIC_ACQUIRE);
+    if (b == AARCH64_THERMAL_BACKEND_BCM2712)
         return "bcm2712";
-    if (s_backend == AARCH64_THERMAL_BACKEND_QCOM_TSENS_V2)
+    if (b == AARCH64_THERMAL_BACKEND_QCOM_TSENS_V2)
         return "qcom-tsens";
+    if (b == AARCH64_THERMAL_BACKEND_ACPI_TZ)
+        return "acpi-tz";
     return "none";
 }
 
@@ -141,7 +146,7 @@ int arch_thermal_init(void)
             s_backend_armed = false;
             return 0;
         }
-        s_backend_armed = true;
+        __atomic_store_n(&s_backend_armed, true, __ATOMIC_RELEASE);
         log_info("[thermal] bcm2712 avs-monitor armed pa=0x%lx size=0x%lx slope=%d offset=%d\n",
                  (unsigned long)s_desc.mmio_pa,
                  (unsigned long)s_desc.mmio_size,
@@ -173,7 +178,7 @@ int arch_thermal_init(void)
         }
 
         s_qcom_active_mask = active_mask;
-        s_backend_armed = true;
+        __atomic_store_n(&s_backend_armed, true, __ATOMIC_RELEASE);
         log_info("[thermal] qcom-tsens v%u.%u.%u armed tm=0x%lx srot=0x%lx mask=0x%x\n",
                  (unsigned)((hw_ver >> 28) & 0xFU),
                  (unsigned)((hw_ver >> 16) & 0xFFFU),
@@ -277,6 +282,29 @@ static void thermal_read_qcom_tsens_v2(struct thermal_sample *out)
     }
 }
 
+static void thermal_read_acpi_tz(struct thermal_sample *out)
+{
+    out->source     = THERMAL_SOURCE_SOC_SENSOR;
+    out->sampled_ns = arch_clocksource_read_ns();
+    out->cpu_id     = 0;
+
+    int32_t temp_mc = 0;
+    int rc = acpi_thermal_read_max_mc(&temp_mc);
+    if (rc == 0) {
+        out->temp_mc = temp_mc;
+        out->state   = THERMAL_OK;
+        out->reason  = THERMAL_REASON_NONE;
+    } else if (rc == -EAGAIN) {
+        out->temp_mc = 0;
+        out->state   = THERMAL_INVALID;
+        out->reason  = THERMAL_REASON_NOT_READY;
+    } else {
+        out->temp_mc = 0;
+        out->state   = THERMAL_READ_ERROR;
+        out->reason  = THERMAL_REASON_READING;
+    }
+}
+
 void arch_thermal_read(struct thermal_sample *out)
 {
     if (!out)
@@ -284,7 +312,7 @@ void arch_thermal_read(struct thermal_sample *out)
 
     memset(out, 0, sizeof(*out));
 
-    if (!s_backend_armed || !s_mmio_va) {
+    if (!__atomic_load_n(&s_backend_armed, __ATOMIC_ACQUIRE)) {
         out->temp_mc    = 0;
         out->sampled_ns = arch_clocksource_read_ns();
         out->state      = THERMAL_UNSUPPORTED;
@@ -294,13 +322,34 @@ void arch_thermal_read(struct thermal_sample *out)
         return;
     }
 
-    if (s_backend == AARCH64_THERMAL_BACKEND_BCM2712) {
+    enum aarch64_thermal_backend backend = __atomic_load_n(&s_backend, __ATOMIC_ACQUIRE);
+
+    if (backend == AARCH64_THERMAL_BACKEND_BCM2712) {
+        if (!s_mmio_va) {
+            out->sampled_ns = arch_clocksource_read_ns();
+            out->state      = THERMAL_READ_ERROR;
+            out->reason     = THERMAL_REASON_READING;
+            out->source     = THERMAL_SOURCE_SOC_SENSOR;
+            return;
+        }
         thermal_read_bcm2712(out);
         return;
     }
 
-    if (s_backend == AARCH64_THERMAL_BACKEND_QCOM_TSENS_V2) {
+    if (backend == AARCH64_THERMAL_BACKEND_QCOM_TSENS_V2) {
+        if (!s_mmio_va) {
+            out->sampled_ns = arch_clocksource_read_ns();
+            out->state      = THERMAL_READ_ERROR;
+            out->reason     = THERMAL_REASON_READING;
+            out->source     = THERMAL_SOURCE_SOC_SENSOR;
+            return;
+        }
         thermal_read_qcom_tsens_v2(out);
+        return;
+    }
+
+    if (backend == AARCH64_THERMAL_BACKEND_ACPI_TZ) {
+        thermal_read_acpi_tz(out);
         return;
     }
 
@@ -336,11 +385,27 @@ static uint64_t aarch64_thermal_worker_fn(uint64_t arg)
     }
 }
 
+int arch_thermal_on_acpi_ready(void)
+{
+    if (__atomic_load_n(&s_backend_armed, __ATOMIC_ACQUIRE))
+        return 0;
+    if (!acpi_thermal_available())
+        return 0;
+
+    __atomic_store_n(&s_backend, AARCH64_THERMAL_BACKEND_ACPI_TZ, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_backend_armed, true, __ATOMIC_RELEASE);
+    log_info("[thermal] acpi-tz armed (%u ThermalZone(s))\n",
+             (unsigned)acpi_thermal_zone_count());
+
+    thermal_publish(0);
+    return arch_thermal_start_worker();
+}
+
 int arch_thermal_start_worker(void)
 {
     if (s_worker_started)
         return 0;
-    if (!s_backend_armed)
+    if (!__atomic_load_n(&s_backend_armed, __ATOMIC_ACQUIRE))
         return 0;
 
     int pid = kernel_thread_on_cpu(aarch64_thermal_worker_fn, 0, 0);
