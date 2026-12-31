@@ -10976,6 +10976,12 @@
       "framework": "none",
       "subcases": [
         "test_schedule_in_atomic",
+        "test_assert_can_sleep_in_hardirq",
+        "test_assert_can_sleep_in_softirq",
+        "test_assert_can_sleep_in_preempt_disabled",
+        "test_mutex_acquire_in_atomic_contexts",
+        "test_schedule_in_atomic_contexts",
+        "test_assert_can_sleep_balanced_nesting_normal_ctx",
         "test_abba_two_node",
         "test_abba_three_node",
         "test_subclass_cross_class_cycle_not_missed",
