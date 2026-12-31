@@ -197,7 +197,7 @@
       ],
       "package": "dropbear",
       "protected": false,
-      "revision": 3,
+      "revision": 4,
       "stage": "dropbear",
       "type": "user",
       "version": "2026.94.0",
