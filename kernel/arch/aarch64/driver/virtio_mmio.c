@@ -78,7 +78,12 @@ int aarch64_virtio_mmio_prepare(const struct boot_context *ctx)
         map_end > (uint64_t)AARCH64_BOOT_BLOCK_BASE)
         return -EINVAL;
 
-    mmap_ptr = (const void *)(uintptr_t)ctx->memory.entries;
+    uint64_t mmap_va = ctx->memory.entries;
+#ifndef OS01_HOST_TEST
+    if (mmap_va < (uint64_t)ARCH_PAGE_OFFSET)
+        mmap_va += (uint64_t)ARCH_PAGE_OFFSET;
+#endif
+    mmap_ptr = (const void *)(uintptr_t)mmap_va;
     ttbr_raw = aarch64_read_ttbr1();
     root_pa = ttbr_raw & AARCH64_TTBR_BASE_MASK;
     root = (uint64_t *)(uintptr_t)(root_pa + ARCH_PAGE_OFFSET);

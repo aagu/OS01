@@ -9,6 +9,7 @@
 #include <arch/cpu.h>
 #include <arch/irq.h>
 #include <arch/spinlock.h>
+#include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/mmu.h>
 #include <arch/aarch64/regs.h>
@@ -202,13 +203,12 @@ void aarch64_user_runtime_init_cpu(void)
 
 void aarch64_user_runtime_init(void)
 {
-    uint64_t empty_pa = alloc_4k_page();
+    uint64_t empty_pa = aarch64_empty_ttbr0_pa();
     if (!empty_pa) {
-        log_err("[user-task] FATAL: failed to allocate empty TTBR0 root\n");
+        log_err("[user-task] FATAL: empty TTBR0 root unavailable\n");
         for (;;)
             arch_cpu_halt();
     }
-    __builtin_memset((void *)Phy_To_Virt(empty_pa), 0, PAGE_4K_SIZE);
 
     __atomic_store_n(&g_kernel_root_pa, empty_pa, __ATOMIC_RELEASE);
     aarch64_user_runtime_init_cpu();

@@ -437,8 +437,16 @@ static __attribute__((noinline)) void acpi_init_platform(const struct boot_conte
     s_pcie_topology.its_count = its_n;
 
     const struct boot_pci_allowlist_info *allowlist = NULL;
-    const void *ext_base = ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0u)
-        ? (const void *)(uintptr_t)handoff->ext.phys : NULL;
+    const void *ext_base = NULL;
+    if ((handoff->flags & BOOT_CONTEXT_HAS_EXT) != 0u && handoff->ext.phys != 0u) {
+#ifdef OS01_HOST_TEST
+        ext_base = (const void *)(uintptr_t)handoff->ext.phys;
+#else
+        ext_base = (handoff->ext.phys < UINT64_C(0xffff000000000000))
+            ? (const void *)(uintptr_t)Phy_To_Virt(handoff->ext.phys)
+            : (const void *)(uintptr_t)handoff->ext.phys;
+#endif
+    }
     int al_rc = aarch64_pci_allowlist_get(handoff, ext_base, &allowlist);
 
     if (al_rc == BOOT_EXT_OK) {
@@ -622,7 +630,13 @@ void dtb_init(const struct boot_context *handoff)
     if (addr < b_end && addr + 40 > b_start)
         dtb_fatal("DTB header outside UEFI handoff copy");
 #endif
+#ifdef OS01_HOST_TEST
     const uint8_t *b = (const uint8_t *)(uintptr_t)addr;
+#else
+    const uint8_t *b = (addr < UINT64_C(0xffff000000000000))
+        ? (const uint8_t *)(uintptr_t)Phy_To_Virt(addr)
+        : (const uint8_t *)(uintptr_t)addr;
+#endif
     uint32_t size = (uint32_t)b[4] << 24 | (uint32_t)b[5] << 16 |
                     (uint32_t)b[6] << 8 | b[7];
 #ifdef OS01_HOST_TEST

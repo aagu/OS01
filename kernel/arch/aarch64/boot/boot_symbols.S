@@ -17,6 +17,8 @@
 .globl aarch64_percpu_slot_addr
 aarch64_percpu_slot_addr:
     ldr     x1, =aarch64_ap_boot_desc
+    movz    x2, #0xffff, lsl #48
+    add     x1, x1, x2
     ldr     x1, [x1, #AARCH64_AP_DESC_BOOT_PERCPU_OFF]
     mov     x2, #AARCH64_BOOT_PERCPU_SIZE
     madd    x0, x0, x2, x1
@@ -44,6 +46,8 @@ aarch64_boot_stack_top_addr:
     b       aarch64_bsp_boot_stack_top_addr
 1:
     ldr     x1, =aarch64_ap_boot_desc
+    movz    x2, #0xffff, lsl #48
+    add     x1, x1, x2
     ldr     x1, [x1, #AARCH64_AP_DESC_BOOT_STACKS_OFF]
     add     x0, x1, x0, lsl #AARCH64_BOOT_STACK_SHIFT
     add     x0, x0, #AARCH64_BOOT_STACK_SIZE
@@ -59,6 +63,8 @@ secondary_start_addr:
 .globl aarch64_boot_observed_entry
 aarch64_boot_observed_entry:
     ldr     x0, =aarch64_boot_observed_entry_value
+    movz    x1, #0xffff, lsl #48
+    add     x0, x0, x1
     ldr     x0, [x0]
     ret
 
@@ -68,12 +74,16 @@ aarch64_boot_observed_entry:
 .globl aarch64_boot_early_console_pa
 aarch64_boot_early_console_pa:
     ldr     x0, =aarch64_boot_early_mmio_console
+    movz    x1, #0xffff, lsl #48
+    add     x0, x0, x1
     ldr     x0, [x0]
     ret
 
 .globl aarch64_boot_console_firmware_configured
 aarch64_boot_console_firmware_configured:
     ldr     x0, =aarch64_boot_early_mmio_flags
+    movz    x1, #0xffff, lsl #48
+    add     x0, x0, x1
     ldr     w0, [x0]
     ubfx    x0, x0, #8, #1
     ret

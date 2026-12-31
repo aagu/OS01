@@ -11,6 +11,20 @@
 #include <log/log.h>
 #include <selftest/ktest.h>
 
+/* Shared immutable zero-entry ASID-0 TTBR0 root installed on BSP at M1
+ * completion and on each AP upon entering high-half C, immediately revoking
+ * the low-half boot identity map so EL1 cannot dereference low VAs or NULL. */
+static const uint64_t aarch64_empty_ttbr0_root[512] __attribute__((aligned(4096)));
+
+uint64_t aarch64_empty_ttbr0_pa(void)
+{
+#ifdef OS01_HOST_TEST
+    return (uint64_t)(uintptr_t)aarch64_empty_ttbr0_root;
+#else
+    return (uint64_t)Virt_To_Phy(aarch64_empty_ttbr0_root);
+#endif
+}
+
 static enum { UNSTARTED, INITIALIZING, READY, FAILED } state;
 static struct MEMORY_RANGE ram[MEMORY_RANGE_MAX];
 static size_t ram_count;
@@ -105,6 +119,7 @@ int arch_boot_direct_map_init(void)
     }
 #endif
     aarch64_install_ttbr1(tree.root_pa);
+    aarch64_install_ttbr0(aarch64_empty_ttbr0_pa());
     installed_root = tree.root_pa;
     ZONE_NORMAL_INDEX = (uint32_t)(PMMngr.zones_size - 1);
     ZONE_UNMAPPED_INDEX = 0;
