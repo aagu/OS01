@@ -16,11 +16,25 @@
 | **P3** | GUI | 2 | 优化验证 1（可选能力：FreeType2 TTF 后端已随 FONT-2 落地，图片解码库仍缺）+ aarch64 GUI 栈 1（GUI-4/5/6、GUI-7、DISP-1 均已闭环；余可选图片解码库与 `gfx`/`gui`/`gui-desktop` E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
+| **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 6 | 消除元数据重复、前移冲突校验、缩减复杂度、补齐时钟校准与快速迭代路径 |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 3 | 3 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：[其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项继续按需承接，不盲目扩张通用 Linux 兼容清单。
+推进顺序：优先推进 [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 中的 `OSPKG-1`–`OSPKG-3`（消除发布冲突与缩短 CI 反馈），随后按需推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-5`（② 显式内核契约）/ `OSREF-6` 及原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
 
 ---
+
+## `ospkg` 构建与发布体系改进
+
+来源：2026-12-31 `OPI6P` 真机升级与 `packages.yml` 发布排查实录。
+
+| 编号 | 问题 | 建议改进方向 |
+|------|------|-------------|
+| `OSPKG-1` | **元数据多处重复 & `auto_bump_revision` 报错误导**：外部包 `revision` 在 `config/packages/external.json` 与 `os01-packages/packages/<pkg>/recipe.json` 双份维护（已出现 `4` vs `3` 漂移）；`dropbear` 的 `startup` 行同时散落在 `config/inittab`、`config/inittab.aarch64` 与 `config/packages/external.json` 三处；`external.json` 的 packaging 元数据改动触发 `auto_bump_revision` 时却提示 *"bump revision in os01-packages"* | 将 `startup` 行收敛为单一来源（或区分二进制 revision 与 packaging revision）；修正 `auto_bump_revision.py` 报错信息并校验两仓 revision 一致性 |
+| `OSPKG-2` | **冲突校验滞后（编译完才炸）**：PR / push 阶段不跑 `auto_bump_revision`，`workflow_dispatch` 要先跑约 3 分钟编完 3 个目标的所有 user ELF，在步骤末尾才报 revision 冲突 | 将 `check-and-bump` / packaging 哈希预检前移到构建之前，并在 PR / push 阶段增加只读检查（秒级失败） |
+| `OSPKG-3` | **发布链路重、反馈慢**：单次 `packages.yml` 约 25 分钟，哪怕只改一个小包或一行 `inittab`，仍全量构建 `x86_64-clang`、`aarch64-clang`、`aarch64-opi6plus` 并完整跑 `testing` → acceptance → `stable` | 按变更包/受影响目标做增量构建或跳过未变化包重打包，缩短单次发布耗时 |
+| `OSPKG-4` | **工具链脚本与双仓耦合膨胀**：`tools/pkg/` 已达 22 个 Python 模块（约 500 KB，`release.py` 73 KB、`plan.py` 55 KB、`compose.py` 48 KB、`v2.py` 41 KB、`materialize.py` 40 KB）；本地开发需传 `PACKAGES_DIR` 而 CI 严禁 `PACKAGES_DIR`，易出现本地通过而 CI 失败 | 合并/瘦身职责重叠脚本，统一本地与 CI 的预检入口与诊断输出 |
+| `OSPKG-5` | **无电池 RTC 板卡 HTTPS 更新受阻 & `opi6plus` 缺 acceptance**：OPI6P 冷启 RTC 回到 `2021-10-15`，导致 `ospkg update` 走 HTTPS 报证书未生效；`packages.yml` 仅跑 `aarch64-clang` 与 `x86_64-clang` 的 acceptance，未覆盖 `opi6plus` | 在启动期或 `ospkg` 更新前内置轻量时钟校准（NTP / HTTP `Date` 兜底）；评估补齐 `opi6plus` 针对性包校验 |
+| `OSPKG-6` | **开发期缺少局域网快速热推路径**：真机测试单个修改包（如 `console.elf` 或 `inittab`）在完整签名发布之外，仍需临时起 HTTP server + `wget` 手工覆盖 | 提供一条统一的开发期部署脚本/目标（如 `make push-board` 或本地未签名 dev repo 模式，严格与签名发布通道隔离） |
 
 ## P2 aarch64 适配
 
