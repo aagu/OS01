@@ -630,6 +630,7 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "nanosleep",
         "utimes",
         "clock_gettime",
+        "clock_settime",
         "setitimer",
         "getitimer",
     ],

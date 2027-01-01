@@ -107,13 +107,33 @@ TEST_FUNC(test_arch_cpu_features_live)
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdarg.h>
+#include <errno.h>
 #include <time/timekeeping.h>
 #include <subsys/subsys.h>
+#include <sync/seqlock.h>
 
 /* ── Host mocks for kernel/time/timekeeping.c dependencies ── */
 static bool       mock_rtc_ok;
 static datetime_t mock_rtc_dt;
 static uint64_t   mock_mono_ns;
+static bool       mock_rtc_write_ok = true;
+static unsigned   mock_rtc_write_calls;
+static datetime_t mock_rtc_written_dt;
+
+void seqlock_init(seqlock_t *lock) { if (lock) lock->sequence = 0; }
+uint64_t seqlock_read_begin(const seqlock_t *lock) { return lock ? lock->sequence : 0; }
+int seqlock_read_retry(const seqlock_t *lock, uint64_t start) { return lock && lock->sequence != start; }
+void seqlock_write_lock(seqlock_t *lock) { if (lock) lock->sequence++; }
+void seqlock_write_unlock(seqlock_t *lock) { if (lock) lock->sequence++; }
+
+bool rtc_write_datetime(const datetime_t *dt)
+{
+    mock_rtc_write_calls++;
+    if (!dt || !mock_rtc_write_ok)
+        return false;
+    mock_rtc_written_dt = *dt;
+    return true;
+}
 
 bool rtc_read_datetime(datetime_t *dt)
 {
@@ -265,6 +285,51 @@ HOST_CASE(cpu_time_suite, test_aarch64_id_reg_decode, NULL, test_aarch64_id_reg_
 HOST_CASE(cpu_time_suite, test_arch_cpu_features_live, NULL, test_arch_cpu_features_live, NULL)
 HOST_CASE(cpu_time_suite, suite_datetime_to_epoch, NULL, suite_datetime_to_epoch, NULL)
 HOST_CASE(cpu_time_suite, suite_epoch_to_datetime_roundtrip, NULL, suite_epoch_to_datetime_roundtrip, NULL)
+static void suite_set_real_ns(void)
+{
+    TEST_SUITE("timekeeping_set_real_ns");
+
+    /* Start with no RTC */
+    mock_rtc_ok = false;
+    mock_mono_ns = 1000000000ULL;
+    timekeeping_init();
+    assert_true(!timekeeping_has_rtc());
+
+    /* Overflow rejected without modifying state */
+    mock_rtc_write_calls = 0;
+    assert_eq(-EINVAL, timekeeping_set_real_ns(TIMEKEEPING_MAX_WALL_NS + 1ULL));
+    assert_true(!timekeeping_has_rtc());
+    assert_eq(0U, mock_rtc_write_calls);
+
+    /* Valid wall-clock update anchors wall time + triggers RTC writeback */
+    mock_rtc_write_ok = true;
+    uint64_t target_sec = 1798741800ULL; /* 2026-12-31 18:30:00 UTC */
+    uint64_t target_ns = target_sec * 1000000000ULL + 123456789ULL;
+    mock_mono_ns = 5000000000ULL;
+    assert_eq(0, timekeeping_set_real_ns(target_ns));
+    assert_true(timekeeping_has_rtc());
+    assert_eq(target_ns, timekeeping_real_ns());
+    assert_eq(1U, mock_rtc_write_calls);
+    assert_eq(20U, mock_rtc_written_dt.century);
+    assert_eq(26U, mock_rtc_written_dt.year);
+    assert_eq(12U, mock_rtc_written_dt.month);
+    assert_eq(31U, mock_rtc_written_dt.day);
+    assert_eq(18U, mock_rtc_written_dt.hour);
+    assert_eq(30U, mock_rtc_written_dt.minute);
+    assert_eq(0U,  mock_rtc_written_dt.second);
+
+    /* Subsequent monotonic advance adds cleanly to new wall anchor */
+    mock_mono_ns = 7500000000ULL;
+    assert_eq(target_ns + 2500000000ULL, timekeeping_real_ns());
+
+    /* Best-effort RTC failure still succeeds in memory */
+    mock_rtc_write_ok = false;
+    assert_eq(0, timekeeping_set_real_ns(target_ns + 60000000000ULL));
+    assert_eq(target_ns + 60000000000ULL, timekeeping_real_ns());
+    mock_rtc_write_ok = true;
+}
+
 HOST_CASE(cpu_time_suite, suite_wall_clock_tracking, NULL, suite_wall_clock_tracking, NULL)
+HOST_CASE(cpu_time_suite, suite_set_real_ns, NULL, suite_set_real_ns, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

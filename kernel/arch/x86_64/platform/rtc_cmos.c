@@ -10,7 +10,10 @@
 
 #include <arch/x86_64/port_io.h>         // arch_inb / arch_outb (port I/O)
 #include <arch/irq.h>        // arch_local_irq_save / arch_local_irq_restore
+#include <arch/spinlock.h>   // spinlock_T / SPINLOCK_INIT
 #include <driver/rtc.h>      // datetime_t
+
+static spinlock_T cmos_lock = SPINLOCK_INIT;
 
 // PC-AT CMOS RTC port pair. Local to this file -- never escape.
 #define CMOS_ADDR 0x70u
@@ -40,6 +43,7 @@
 
 // BCD→binary: two-digit packed BCD → 0..99.
 #define BCD2BIN(v)  ((uint8_t)(((v) & 0x0fu) + (((v) >> 4) & 0x0fu) * 10u))
+#define BIN2BCD(v)  ((uint8_t)((((v) / 10u) << 4) | ((v) % 10u)))
 
 static inline uint8_t cmos_read(uint8_t reg)
 {
@@ -139,14 +143,67 @@ bool rtc_write_datetime(const datetime_t *in)
 {
     if (!in)
         return false;
+    if (in->month < 1u || in->month > 12u ||
+        in->day < 1u || in->day > 31u ||
+        in->hour > 23u || in->minute > 59u || in->second > 59u ||
+        in->year > 99u || in->century > 99u)
+        return false;
 
-    while (cmos_is_updating()) { /* spin */ }
+    arch_irq_state_t flags = arch_local_irq_save();
+    spin_lock(&cmos_lock);
 
-    cmos_write(CMOS_REG_SECOND, in->second);
-    cmos_write(CMOS_REG_MINUTE, in->minute);
-    cmos_write(CMOS_REG_HOUR,   in->hour);
-    cmos_write(CMOS_REG_DAY,    in->day);
-    cmos_write(CMOS_REG_MONTH,  in->month);
-    cmos_write(CMOS_REG_YEAR,   in->year);
+    unsigned tries = 0;
+    while (cmos_is_updating()) {
+        if (++tries >= 100000u) {
+            spin_unlock(&cmos_lock);
+            arch_local_irq_restore(flags);
+            return false;
+        }
+    }
+
+    uint8_t status_b = cmos_read(CMOS_REG_STATUS_B);
+    uint8_t sec  = in->second;
+    uint8_t min  = in->minute;
+    uint8_t hour = in->hour;
+    uint8_t day  = in->day;
+    uint8_t mon  = in->month;
+    uint8_t year = in->year;
+    uint8_t cent = in->century;
+    uint8_t pm_bit = 0u;
+
+    if ((status_b & CMOS_STA_B_24H) == 0u) {
+        if (hour >= 12u) {
+            pm_bit = CMOS_HOUR_PM;
+            if (hour > 12u)
+                hour = (uint8_t)(hour - 12u);
+        } else if (hour == 0u) {
+            hour = 12u;
+        }
+    }
+
+    if ((status_b & CMOS_STA_B_BIN) == 0u) {
+        sec  = BIN2BCD(sec);
+        min  = BIN2BCD(min);
+        hour = BIN2BCD(hour);
+        day  = BIN2BCD(day);
+        mon  = BIN2BCD(mon);
+        year = BIN2BCD(year);
+        if (cent != 0u)
+            cent = BIN2BCD(cent);
+    }
+
+    hour |= pm_bit;
+
+    cmos_write(CMOS_REG_SECOND, sec);
+    cmos_write(CMOS_REG_MINUTE, min);
+    cmos_write(CMOS_REG_HOUR,   hour);
+    cmos_write(CMOS_REG_DAY,    day);
+    cmos_write(CMOS_REG_MONTH,  mon);
+    cmos_write(CMOS_REG_YEAR,   year);
+    if (in->century != 0u)
+        cmos_write(CMOS_REG_CENTURY, cent);
+
+    spin_unlock(&cmos_lock);
+    arch_local_irq_restore(flags);
     return true;
 }

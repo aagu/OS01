@@ -83,6 +83,7 @@ const compat_syscall_nr_t linux_x86_64_table[LINUX_X86_64_NR_MAX] = {
     [202] = COMPAT_ADAPTER,    // futex
     [217] = SYS_getdents64,
     [218] = COMPAT_ADAPTER,    // set_tid_address
+    [227] = SYS_clock_settime,
     [228] = SYS_clock_gettime,
     [231] = SYS_exit,          // exit_group
     [234] = SYS_tgkill,

@@ -130,6 +130,26 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx)
     return 0;
 }
 
+int64_t sys_native_clock_settime(syscall_ctx_t *ctx)
+{
+    uint64_t clk_id = ctx->args[0];
+    const struct timespec *tp = (const struct timespec *)ctx->args[1];
+    if (clk_id != CLOCK_REALTIME)
+        return -EINVAL;
+    if (!tp)
+        return -EFAULT;
+
+    struct timespec kts;
+    ssize_t r = copy_from_user_ft(&kts, tp, sizeof(kts));
+    if (r < 0)
+        return r;
+    if (kts.tv_nsec >= 1000000000ULL || kts.tv_sec > TIMEKEEPING_MAX_EPOCH_SEC)
+        return -EINVAL;
+
+    uint64_t wall_ns = kts.tv_sec * 1000000000ULL + kts.tv_nsec;
+    return timekeeping_set_real_ns(wall_ns);
+}
+
 static int64_t do_native_wait(int64_t pid, uint64_t status_addr,
                               int options, uint64_t rusage_addr)
 {

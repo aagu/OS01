@@ -142,6 +142,12 @@ int64_t sys_native_clock_gettime(syscall_ctx_t *ctx)
     return NATIVE_CLOCK_GETTIME_MARK;
 }
 
+int64_t sys_native_clock_settime(syscall_ctx_t *ctx)
+{
+    received = ctx;
+    return NATIVE_CLOCK_GETTIME_MARK;
+}
+
 int64_t sys_native_thread_create(syscall_ctx_t *ctx)
 {
     received = ctx;
@@ -188,6 +194,7 @@ static int64_t expected_return(uint64_t nr)
     case SYS_getpid:        return NATIVE_GETPID_MARK;
     case SYS_getppid:       return NATIVE_GETPPID_MARK;
     case SYS_clock_gettime: return NATIVE_CLOCK_GETTIME_MARK;
+    case SYS_clock_settime: return NATIVE_CLOCK_GETTIME_MARK;
     case SYS_thread_create: return NATIVE_THREAD_CREATE_MARK;
     case SYS_gettid:        return NATIVE_GETTID_MARK;
     case SYS_thread_exit:   return NATIVE_THREAD_EXIT_MARK;
@@ -425,7 +432,7 @@ static int run_syscall_dispatch_table(void)
         SYS_pselect6, SYS_symlink, SYS_readlink, SYS_lstat, SYS_fstatat,
         SYS_getrlimit, SYS_setrlimit, SYS_msync, SYS_fsync,
         SYS_brk, SYS_mmap, SYS_mprotect, SYS_munmap, SYS_futex,
-        SYS_time, SYS_gettimeofday, SYS_clock_gettime, SYS_nanosleep, SYS_times,
+        SYS_time, SYS_gettimeofday, SYS_clock_gettime, SYS_clock_settime, SYS_nanosleep, SYS_times,
         SYS_putchar, SYS_getrandom, SYS_sync, SYS_reboot, SYS_uname,
         SYS_socket, SYS_socketpair, SYS_connect, SYS_sendto, SYS_recvfrom, SYS_bind,
         SYS_listen, SYS_accept, SYS_setsockopt, SYS_getsockname,

@@ -75,6 +75,7 @@ int64_t sys_native_sigreturn(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; re
 int64_t sys_native_getpid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_getppid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_clock_gettime(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
+int64_t sys_native_clock_settime(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_thread_create(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_gettid(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
 int64_t sys_native_thread_exit(syscall_ctx_t *ctx) { last_dispatched_ctx = ctx; return mock_dispatch_return; }
@@ -240,6 +241,7 @@ static int run_compat_linux_dispatch(void)
         { 186, SYS_gettid },
         { 201, SYS_time },
         { 217, SYS_getdents64 },
+        { 227, SYS_clock_settime },
         { 228, SYS_clock_gettime },
         { 231, SYS_exit },
         { 234, SYS_tgkill },

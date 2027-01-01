@@ -1,12 +1,16 @@
 #include <time/timekeeping.h>
 #include <arch/clocksource.h>
+#include <arch/irq.h>
 #include <driver/rtc.h>
+#include <errno.h>
 #include <log/log.h>
 #include <subsys/subsys.h>
+#include <sync/seqlock.h>
 
-static bool     wall_ready;
-static uint64_t boot_wall_ns;
-static uint64_t boot_mono_ns;
+static seqlock_t wall_seqlock;
+static bool      wall_ready;
+static uint64_t  boot_wall_ns;
+static uint64_t  boot_mono_ns;
 
 static bool is_leap_year(uint32_t year)
 {
@@ -104,36 +108,84 @@ bool timekeeping_epoch_to_datetime(uint64_t epoch_sec, datetime_t *out)
 
 void timekeeping_init(void)
 {
+    seqlock_init(&wall_seqlock);
+
     datetime_t dt;
     uint64_t epoch_sec = 0;
 
     if (!rtc_read_datetime(&dt) || !timekeeping_datetime_to_epoch(&dt, &epoch_sec)) {
-        __atomic_store_n(&wall_ready, false, __ATOMIC_RELEASE);
+        arch_irq_state_t flags = arch_local_irq_save();
+        seqlock_write_lock(&wall_seqlock);
+        wall_ready = false;
+        seqlock_write_unlock(&wall_seqlock);
+        arch_local_irq_restore(flags);
         return;
     }
 
+    arch_irq_state_t flags = arch_local_irq_save();
+    seqlock_write_lock(&wall_seqlock);
     boot_mono_ns = arch_clocksource_read_ns();
     boot_wall_ns = epoch_sec * 1000000000ULL;
-    __atomic_store_n(&wall_ready, true, __ATOMIC_RELEASE);
+    wall_ready = true;
+    seqlock_write_unlock(&wall_seqlock);
+    arch_local_irq_restore(flags);
 
     uint32_t full_year = resolve_full_year(&dt);
     log_info("[time] RTC wall clock: %04u-%02u-%02u %02u:%02u:%02u UTC\n",
              full_year, dt.month, dt.day, dt.hour, dt.minute, dt.second);
 }
 
+int timekeeping_set_real_ns(uint64_t wall_ns)
+{
+    if (wall_ns > TIMEKEEPING_MAX_WALL_NS)
+        return -EINVAL;
+
+    arch_irq_state_t flags = arch_local_irq_save();
+    seqlock_write_lock(&wall_seqlock);
+    boot_mono_ns = arch_clocksource_read_ns();
+    boot_wall_ns = wall_ns;
+    wall_ready = true;
+    seqlock_write_unlock(&wall_seqlock);
+    arch_local_irq_restore(flags);
+
+    datetime_t dt;
+    if (timekeeping_epoch_to_datetime(wall_ns / 1000000000ULL, &dt)) {
+        if (!rtc_write_datetime(&dt)) {
+            log_info("[time] wall clock updated in memory (RTC writeback unavailable)\n");
+        }
+    }
+    return 0;
+}
+
 uint64_t timekeeping_real_ns(void)
 {
     uint64_t mono = arch_clocksource_read_ns();
-    if (!__atomic_load_n(&wall_ready, __ATOMIC_ACQUIRE))
+    bool ready;
+    uint64_t w_ns, m_ns;
+    uint64_t seq;
+    do {
+        seq = seqlock_read_begin(&wall_seqlock);
+        ready = wall_ready;
+        w_ns = boot_wall_ns;
+        m_ns = boot_mono_ns;
+    } while (seqlock_read_retry(&wall_seqlock, seq));
+
+    if (!ready)
         return mono;
 
-    uint64_t delta = (mono >= boot_mono_ns) ? (mono - boot_mono_ns) : 0ULL;
-    return boot_wall_ns + delta;
+    uint64_t delta = (mono >= m_ns) ? (mono - m_ns) : 0ULL;
+    return w_ns + delta;
 }
 
 bool timekeeping_has_rtc(void)
 {
-    return __atomic_load_n(&wall_ready, __ATOMIC_ACQUIRE);
+    bool ready;
+    uint64_t seq;
+    do {
+        seq = seqlock_read_begin(&wall_seqlock);
+        ready = wall_ready;
+    } while (seqlock_read_retry(&wall_seqlock, seq));
+    return ready;
 }
 
 static int _timekeeping_init_wrapper(void)

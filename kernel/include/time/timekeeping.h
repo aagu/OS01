@@ -22,7 +22,16 @@ void timekeeping_init(void);
  * Falls back to arch_clocksource_read_ns() when no RTC is available. */
 uint64_t timekeeping_real_ns(void);
 
-/* True if wall-clock time was anchored from an RTC at boot. */
+/* Upper bound on settable wall-clock epoch seconds (~year 2540) to prevent
+ * uint64_t nanosecond overflow and datetime conversion out-of-range. */
+#define TIMEKEEPING_MAX_EPOCH_SEC 18000000000ULL
+#define TIMEKEEPING_MAX_WALL_NS   (TIMEKEEPING_MAX_EPOCH_SEC * 1000000000ULL + 999999999ULL)
+
+/* Set wall-clock time (nanoseconds since 1970-01-01T00:00:00Z) and
+ * best-effort write back to the platform RTC. Returns 0 or -EINVAL. */
+int timekeeping_set_real_ns(uint64_t wall_ns);
+
+/* True if wall-clock time was anchored from an RTC or set via syscall. */
 bool timekeeping_has_rtc(void);
 
 #endif /* _KERNEL_TIMEKEEPING_H */
