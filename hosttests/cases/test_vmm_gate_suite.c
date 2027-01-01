@@ -115,6 +115,7 @@
 typedef struct {
     uint64_t self, need_resched;
     uint32_t online, scheduler_ok;
+    uint32_t nr_running, cpu_capacity, cpu_arch_id;
     uint32_t ipi_ready, tlb_ack_gen;
 } vmm_test_percpu_t;
 #define MIG_TOPOLOGY_CPUS  65u
@@ -1056,6 +1057,56 @@ static void test_vmm_gate_migration_isolated(void)
 HOST_CASE(HOSTTEST_SUITE_ID, test_foundational_primitives_isolated, NULL, test_foundational_primitives_isolated, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_smp_starting_gate_isolated, NULL, test_smp_starting_gate_isolated, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_vmm_gate_migration_isolated, NULL, test_vmm_gate_migration_isolated, NULL);
+static void seq_vmm_gate_hetero_pick(void)
+{
+    memset(mock_percpu_data, 0, sizeof(mock_percpu_data));
+    const uint32_t ncpus = 12u;
+    mock_percpu_capacity_val = MIG_TABLE_SLOTS;
+    mock_cpu_count_val = ncpus;
+    num_cpus = ncpus;
+    g_test_cpu_id = 0;
+    mock_boot_creation_open = false;
+
+    smp_starting_enter();
+    for (uint32_t c = 0u; c < ncpus; c++) {
+        mock_percpu_data[c].online = 1u;
+        mock_percpu_data[c].scheduler_ok = 1u;
+        mock_percpu_data[c].nr_running = 0u;
+        mock_percpu_data[c].cpu_capacity = (c < 8u) ? 1024u : 386u;
+        ipi_ready_publish_and_count(c);
+    }
+
+    /* First 8 spawns must land on idle big cores in RR order (cursor starts at 1: 1..7, 0). */
+    for (uint32_t k = 0u; k < 8u; k++) {
+        cpumask_t m = {0};
+        int c = aarch64_user_pick_cpu(&m);
+        assert_eq((int)((k + 1u) % 8u), c);
+        mock_percpu_data[c].nr_running++;
+        cpumask_free(&m);
+    }
+
+    /* Next 4 spawns spill onto idle little cores 8..11. */
+    for (uint32_t k = 8u; k < 12u; k++) {
+        cpumask_t m = {0};
+        int c = aarch64_user_pick_cpu(&m);
+        assert_eq((int)k, c);
+        mock_percpu_data[c].nr_running++;
+        cpumask_free(&m);
+    }
+
+    /* 13th spawn (all 12 cores nr=1): big projected 2/1024 < little 2/386 -> big core. */
+    cpumask_t m = {0};
+    int c13 = aarch64_user_pick_cpu(&m);
+    assert_true(c13 >= 0 && c13 < 8);
+    cpumask_free(&m);
+}
+
+static void test_vmm_gate_hetero_pick_isolated(void)
+{
+    run_isolated_vmm_sequence(seq_vmm_gate_hetero_pick);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_vmm_gate_hetero_pick_isolated, NULL, test_vmm_gate_hetero_pick_isolated, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, case_source_scan_gate_check_first, NULL, case_source_scan_gate_check_first, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

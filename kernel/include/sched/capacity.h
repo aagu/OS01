@@ -37,9 +37,10 @@ static inline uint32_t sched_cpu_capacity_of(const percpu_t *cpu)
 
 static inline uint32_t sched_cpu_capacity(uint32_t cpu)
 {
-    if (!percpu_data || cpu >= num_cpus)
+    const percpu_t *base = percpu_data;
+    if (!base || cpu >= num_cpus)
         return SCHED_CAPACITY_SCALE;
-    return sched_cpu_capacity_of(&percpu_data[cpu]);
+    return sched_cpu_capacity_of(&base[cpu]);
 }
 
 /* Fixed-point load-per-capacity metric: (nr << 20) / cap.
@@ -105,7 +106,8 @@ static inline unsigned sched_pick_cpu_for_mask(uint32_t ncpus,
                                                uint32_t caller_cpu,
                                                uint32_t *rr_cursor)
 {
-    if (ncpus == 0u || !percpu_data)
+    const percpu_t *base = percpu_data;
+    if (ncpus == 0u || !base)
         return ncpus;
     if (!allow_all && (!allowed || !allowed->bits || cpumask_empty(allowed)))
         return ncpus;

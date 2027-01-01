@@ -316,13 +316,15 @@ typedef struct mock_percpu {
     /* P3 (remove-nr-cpus): balance.c's per-CPU preallocated candidate
      * buffer + same-core reentry guard (sched_balance_init).  Mirrors
      * kernel/include/percpu/percpu.h's definition. */
+    uint32_t cpu_capacity;
+    uint32_t cpu_arch_id;
     uint32_t balance_active;
     struct sched_balance_cand *balance_cands;
 } mock_percpu_t;
 
 #ifndef OS01_MOCK_SCHED_BALANCE_CAND
 #define OS01_MOCK_SCHED_BALANCE_CAND
-struct sched_balance_cand { uint32_t cpu; uint32_t nr; };
+struct sched_balance_cand { uint32_t cpu; uint32_t nr; uint64_t load; };
 #endif
 
 #define percpu_t mock_percpu_t

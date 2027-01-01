@@ -18,6 +18,7 @@
 #include <percpu/percpu.h>          /* percpu_data[cpu].ipi_ready,
                                      * percpu_table_capacity() */
 #include <sched/boot.h>             /* sched_boot_creation_open */
+#include <sched/capacity.h>
 
 /* Fatal path. kpanic is not in the aarch64 kernel source whitelist
  * (pmm.c/slab.c convention); violations go through this weak hook —
@@ -364,26 +365,11 @@ int aarch64_user_pick_cpu(cpumask_t *allowed_cpus)
         return -EAGAIN;
     }
 
-    for (;;) {
-        uint32_t cur = __atomic_load_n(&user_pick_rr_cursor, __ATOMIC_RELAXED);
-        uint32_t start = cur % ncpus;
-        int picked = -1;
-        for (uint32_t off = 0; off < ncpus; off++) {
-            uint32_t c = (start + off) % ncpus;
-            if (cpumask_test(c, allowed_cpus)) {
-                picked = (int)c;
-                break;
-            }
-        }
-        if (picked < 0) {
-            cpumask_free(allowed_cpus);
-            return -EAGAIN;
-        }
-
-        uint32_t next = ((uint32_t)picked + 1U) % ncpus;
-        if (__atomic_compare_exchange_n(&user_pick_rr_cursor, &cur, next, true,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-            return picked;
-        }
+    unsigned picked = sched_pick_cpu_for_mask(ncpus, allowed_cpus, false,
+                                              true, 0u, &user_pick_rr_cursor);
+    if (picked >= ncpus) {
+        cpumask_free(allowed_cpus);
+        return -EAGAIN;
     }
+    return (int)picked;
 }

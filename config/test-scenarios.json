@@ -16017,7 +16017,11 @@
         "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
       },
       "supporting": [],
-      "gaps": []
+      "gaps": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying heterogeneous CPU capacity model, MIDR decode, placement, and oscillation-free balancing"
+      }
     }
   ]
 }
