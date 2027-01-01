@@ -36,6 +36,27 @@ const gfx_bitmap_argb8888_t *gfx_cursor_icon_get_scaled(uint32_t scale_pct)
     return &g_cursor_icon;
 }
 
+static gfx_cursor_icon_t g_cursor_shape_icon = {
+    .width = 1u,
+    .height = 1u,
+    .hot_x = 0u,
+    .hot_y = 0u,
+    .pixels = g_cursor_px,
+};
+
+const gfx_cursor_icon_t *gfx_cursor_get_scaled(gfx_cursor_shape_t shape,
+                                               uint32_t scale_pct)
+{
+    (void)shape;
+    (void)scale_pct;
+    return &g_cursor_shape_icon;
+}
+
+const gfx_cursor_icon_t *gfx_cursor_get(gfx_cursor_shape_t shape)
+{
+    return gfx_cursor_get_scaled(shape, 100u);
+}
+
 static void init_mem_gfx(gfx_handle_t *gfx, uint32_t *pixels, uint32_t w, uint32_t h)
 {
     memset(gfx, 0, sizeof(*gfx));

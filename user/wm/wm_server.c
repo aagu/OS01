@@ -1034,6 +1034,9 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
     if ((req->capabilities & WM_CAP_THEME) != 0u) {
         welcome_caps |= WM_CAP_THEME;
     }
+    if ((req->capabilities & WM_CAP_CURSOR) != 0u) {
+        welcome_caps |= WM_CAP_CURSOR;
+    }
     c->chan.negotiated_caps = welcome_caps & req->capabilities;
     c->capabilities = c->chan.negotiated_caps;
 
@@ -2158,6 +2161,27 @@ static int srv_on_set_buffer_scale(void *user_ctx, const wm_msg_hdr_t *hdr,
     return 0;
 }
 
+static int srv_on_set_cursor(void *user_ctx, const wm_msg_hdr_t *hdr,
+                             const wm_req_set_cursor_t *req)
+{
+    wm_srv_dispatch_ctx_t *dctx = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = dctx->srv;
+    uint32_t client_idx = dctx->client_idx;
+
+    wm_window_t *win = wm_scene_find_by_client_surface(&srv->scene, client_idx, hdr->object_id);
+    if (!win) {
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                   WM_REQ_SET_CURSOR, hdr->object_id);
+        return 0;
+    }
+    if (wm_scene_set_window_cursor(&srv->scene, win->handle,
+                                   (wm_cursor_shape_t)req->shape) != 0) {
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_SET_CURSOR, req->shape);
+    }
+    return 0;
+}
+
 static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_hello                = srv_on_hello,
     .on_create_surface       = srv_on_create_surface,
@@ -2183,6 +2207,7 @@ static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_set_scale               = srv_on_set_scale,
     .on_set_buffer_scale        = srv_on_set_buffer_scale,
     .on_shell_set_theme         = srv_on_shell_set_theme,
+    .on_set_cursor              = srv_on_set_cursor,
 };
 
 /* -------------------------------------------------------------------------
