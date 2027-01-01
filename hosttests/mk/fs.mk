@@ -119,6 +119,11 @@ LINK_CFLAGS_vfs-devfs-suite = $(VFS_HOST_CFLAGS)
 LINK_GROUP_vfs-devfs-suite = $(TEST_BLD)/vfs_production.o $(TEST_BLD)/dcache_production.o $(TEST_BLD)/ext2_production.o $(TEST_BLD)/fat_production.o $(TEST_BLD)/tmpfs_production.o $(TEST_BLD)/devfs_vfs_production.o $(TEST_BLD)/serial_sink_stub.o $(TEST_BLD)/rwlock.o $(LIBC_OBJS) $(MOCK_OBJS)
 LINK_LDFLAGS_vfs-devfs-suite = -Wl,--gc-sections -Wl,--wrap=kmalloc
 
+# test_blk_ioctl — devfs + vfs + blockdev + bcache + gpt
+LINK_CFLAGS_blk-ioctl = $(VFS_HOST_CFLAGS)
+LINK_GROUP_blk-ioctl = $(TEST_BLD)/vfs_production.o $(TEST_BLD)/dcache_production.o $(TEST_BLD)/tmpfs_production.o $(TEST_BLD)/devfs_vfs_production.o $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/gpt_bootdev_production.o $(TEST_BLD)/serial_sink_stub.o $(TEST_BLD)/rwlock.o $(LIBC_OBJS) $(MOCK_OBJS)
+LINK_LDFLAGS_blk-ioctl = -Wl,--gc-sections
+
 
 # ELF layout validator
 ELF_LAYOUT_HOST_CFLAGS := $(HOST_CFLAGS) $(FRAMEWORK_INC) $(LIBC_INC) \

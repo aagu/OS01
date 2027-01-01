@@ -15834,6 +15834,31 @@
         "action": "unique",
         "reason": "Primary host unit test verifying memmem, memrchr, and strcasestr in libc"
       }
+    },
+    {
+      "id": "fs.blk_ioctl.control_plane",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "blk_ioctl_rrpart_and_fsync",
+      "trigger": "host runner invokes test_blk_ioctl.elf",
+      "assertions": [
+        "test_blk_ioctl passes BLKGETSIZE64/BLKSSZGET/BLKROGET/BLKFLSBUF/BLKRRPART positive and negative checks, mounted -EBUSY protection, partition wipe rescan, and devfs block fsync"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_blk_ioctl"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_blk_ioctl.c",
+        "selector": "test_blk_ioctl",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Dedicated host verification for block-device ioctl, BLKRRPART reread, and block fsync"
+      },
+      "migration_status": "done"
     }
   ]
 }

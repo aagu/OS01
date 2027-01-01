@@ -71,7 +71,7 @@ void vfs_test_set_sched_ready(bool ready)
 }
 #endif
 
-static inline void vfs_ns_lock(void)
+void vfs_ns_lock(void)
 {
     if (vfs_sched_ready()) {
         mutex_lock(&vfs_namespace_lock);
@@ -79,7 +79,7 @@ static inline void vfs_ns_lock(void)
     }
 }
 
-static inline void vfs_ns_unlock(void)
+void vfs_ns_unlock(void)
 {
     if (vfs_sched_ready()) {
         mutex_unlock(&vfs_namespace_lock);
@@ -103,6 +103,25 @@ static inline bool vfs_is_valid_kptr(const void *p)
 #else
     return (uintptr_t)p >= ARCH_PAGE_OFFSET;
 #endif
+}
+
+bool vfs_bdev_tree_is_mounted_locked(const block_device_t *disk)
+{
+    if (!disk || !vfs_initialized)
+        return false;
+
+    bool busy = false;
+    rwlock_read_lock(&mount_lock);
+    for (vfs_mount_t *cur = mount_list; cur; cur = cur->next) {
+        if (!vfs_is_valid_kptr(cur))
+            break;
+        if (cur->dev == disk || (cur->dev && cur->dev->parent == disk)) {
+            busy = true;
+            break;
+        }
+    }
+    rwlock_read_unlock(&mount_lock);
+    return busy;
 }
 
 static inline bool vfs_node_is_stale(const vfs_node_t *node)

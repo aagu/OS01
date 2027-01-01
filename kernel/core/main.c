@@ -168,6 +168,7 @@ int kernel_main(const struct boot_context *bootctx)
 #endif
 
     fs_boot_mounts(boot_context_valid(bootctx) ? bootctx : NULL);
+    fs_boot_scan_secondary_disks();
 
     // ═══ 7. Console TTY + /dev smoke probe ════════════════════
     int tty_rc = tty_boot_init();

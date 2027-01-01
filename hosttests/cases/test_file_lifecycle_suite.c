@@ -106,6 +106,18 @@ int block_device_write(struct block_device *dev, uint64_t lba, uint32_t count, c
     return -1;
 }
 
+int block_device_flush(struct block_device *dev)
+{
+    (void)dev;
+    return -1;
+}
+
+int block_device_reread_partitions(struct block_device *disk)
+{
+    (void)disk;
+    return -ENOSYS;
+}
+
 /* VFS misc — not exercised by the test, but referenced. */
 int vfs_mount(const char *p, block_device_t *d,
               const vfs_inode_ops_t *io, const vfs_file_ops_t *fo, void *f)

@@ -28,9 +28,17 @@
 #include <string.h>
 #include <arch/spinlock.h>
 
-/* Optional devfs unregister hook: resolved in full kernel builds, NULL in
- * standalone block/bcache hosttests that do not link devfs.c. */
+#include <sync/mutex.h>
+
+struct gpt_info;
+
+/* Optional hooks resolved in full kernel builds; NULL in standalone
+ * block/bcache hosttests that do not link devfs.c / vfs.c / gpt.c. */
 extern int devfs_unregister(const char *name) __attribute__((weak));
+extern void vfs_ns_lock(void) __attribute__((weak));
+extern void vfs_ns_unlock(void) __attribute__((weak));
+extern bool vfs_bdev_tree_is_mounted_locked(const block_device_t *disk) __attribute__((weak));
+extern struct gpt_info *gpt_scan(block_device_t *disk) __attribute__((weak));
 
 // ── Registry ───────────────────────────────────────────────────────
 //
@@ -52,6 +60,24 @@ static list_t     g_registry = { &g_registry, &g_registry };
 static list_t     g_retired  = { &g_retired,  &g_retired  };
 static spinlock_T g_registry_lock = { 1 };
 static int        g_registry_ready = 0;
+static mutex_t    g_blk_reread_lock;
+static uint32_t   g_blk_reread_lock_state = 0; /* 0=uninit, 1=initing, 2=ready */
+
+static void ensure_blk_reread_lock(void)
+{
+    if (__atomic_load_n(&g_blk_reread_lock_state, __ATOMIC_ACQUIRE) == 2u)
+        return;
+    uint32_t expected = 0;
+    if (__atomic_compare_exchange_n(&g_blk_reread_lock_state, &expected, 1u, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        mutex_init(&g_blk_reread_lock);
+        __atomic_store_n(&g_blk_reread_lock_state, 2u, __ATOMIC_RELEASE);
+    } else {
+        while (__atomic_load_n(&g_blk_reread_lock_state, __ATOMIC_ACQUIRE) != 2u) {
+            /* spin until one-time init completes */
+        }
+    }
+}
 
 // ── Internal helpers (caller holds g_registry_lock) ────────────────
 
@@ -84,6 +110,7 @@ static bool registry_name_taken(const char *name)
 // objects published by an earlier call.
 void block_device_init(void)
 {
+    ensure_blk_reread_lock();
     if (g_registry_ready)
         return;
 
@@ -351,6 +378,121 @@ int block_device_unregister(block_device_t *dev)
 
     debug_block("block: runtime unregistered %s\n", parent_item.name);
     return 0;
+}
+
+bool block_disk_has_partitions(const block_device_t *disk)
+{
+    if (!disk)
+        return false;
+
+    bool found = false;
+    uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+    for (list_t *n = list_next(&g_registry); n && n != &g_registry; n = list_next(n)) {
+        struct block_device_entry *e = container_of(n, struct block_device_entry, node);
+        if (e->dev.parent == disk && e->dev.kind == BLOCK_PARTITION && e->dev.present) {
+            found = true;
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&g_registry_lock, flags);
+    return found;
+}
+
+static void block_device_unregister_partitions(block_device_t *disk)
+{
+    if (!disk)
+        return;
+
+    for (;;) {
+        struct block_unreg_item batch[BLOCKDEV_UNREG_BATCH];
+        int count = 0;
+        bool more_children = false;
+
+        uint64_t flags = spin_lock_irqsave(&g_registry_lock);
+        list_t *n = list_next(&g_registry);
+        while (n && n != &g_registry) {
+            list_t *next = list_next(n);
+            struct block_device_entry *child = container_of(n, struct block_device_entry, node);
+            if (child->dev.parent == disk && child->dev.kind == BLOCK_PARTITION) {
+                if (count < BLOCKDEV_UNREG_BATCH) {
+                    block_retire_one_locked(child, &batch[count++]);
+                } else {
+                    more_children = true;
+                    break;
+                }
+            }
+            n = next;
+        }
+        spin_unlock_irqrestore(&g_registry_lock, flags);
+
+        for (int i = 0; i < count; i++) {
+            if (devfs_unregister && batch[i].name[0])
+                (void)devfs_unregister(batch[i].name);
+            if (batch[i].release)
+                batch[i].release(batch[i].dev);
+        }
+
+        if (!more_children)
+            break;
+    }
+}
+
+int block_device_reread_partitions(block_device_t *disk)
+{
+    if (!disk || disk->kind != BLOCK_DISK)
+        return -EINVAL;
+    if (disk->unplugged)
+        return -EIO;
+    if (!disk->present)
+        return -ENODEV;
+
+    ensure_blk_reread_lock();
+    mutex_lock(&g_blk_reread_lock);
+    if (vfs_ns_lock)
+        vfs_ns_lock();
+
+    int rc = 0;
+    if (disk->unplugged) {
+        rc = -EIO;
+        goto out;
+    }
+    if (!disk->present) {
+        rc = -ENODEV;
+        goto out;
+    }
+
+    if (vfs_bdev_tree_is_mounted_locked && vfs_bdev_tree_is_mounted_locked(disk)) {
+        rc = -EBUSY;
+        goto out;
+    }
+
+    rc = block_device_flush(disk);
+    if (rc != 0)
+        goto out;
+
+    block_device_unregister_partitions(disk);
+    bcache_drop_device(disk);
+
+    if (disk->unplugged) {
+        rc = -EIO;
+        goto out;
+    }
+    if (!disk->present) {
+        rc = -ENODEV;
+        goto out;
+    }
+
+    if (gpt_scan) {
+        struct gpt_info *gpt = gpt_scan(disk);
+        if (gpt)
+            kfree(gpt);
+    }
+
+out:
+    if (vfs_ns_unlock)
+        vfs_ns_unlock();
+    mutex_unlock(&g_blk_reread_lock);
+    return rc;
 }
 
 // ── In-flight I/O tracking ────────────────────────────────────────

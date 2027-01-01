@@ -23,6 +23,13 @@ int ioctl(int fd, unsigned long request, ...);
 #define TIOCSPTLCK  0x40045431
 #define TIOCGPTN    0x80045430
 
+/* Block device ioctls (Linux-compatible request numbers) */
+#define BLKROGET     0x0000125EU
+#define BLKRRPART    0x0000125FU
+#define BLKFLSBUF    0x00001261U
+#define BLKSSZGET    0x00001268U
+#define BLKGETSIZE64 0x80081272U
+
 #ifdef __cplusplus
 }
 #endif

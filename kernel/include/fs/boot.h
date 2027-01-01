@@ -31,6 +31,7 @@ struct boot_context;
 
 int fs_boot_prepare(void);
 void fs_boot_mounts(const struct boot_context *bootctx);
+void fs_boot_scan_secondary_disks(void);
 void fs_boot_probe_devfs(void);
 
 #endif // _FS_BOOT_H

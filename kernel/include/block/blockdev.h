@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #define BLOCKDEV_NAME_MAX 16
 
@@ -135,6 +136,20 @@ int block_device_count(void);
 // Returns 0 on success, -EINVAL on bad arguments, -ENOSPC if all 26
 // suffixes are taken or max_len is too small.
 int block_alloc_disk_name(const char *prefix, char *out_name, size_t max_len);
+
+// Linux-compatible block device ioctl numbers.
+#define BLKROGET     0x0000125EU
+#define BLKRRPART    0x0000125FU
+#define BLKFLSBUF    0x00001261U
+#define BLKSSZGET    0x00001268U
+#define BLKGETSIZE64 0x80081272U
+
+// Check whether a physical disk currently has any registered partition children.
+bool block_disk_has_partitions(const block_device_t *disk);
+
+// Flush dirty cache, unregister existing partition children (returning -EBUSY
+// if the disk or any child partition is mounted), drop bcache, and re-scan GPT.
+int block_device_reread_partitions(block_device_t *disk);
 
 // Initialize the block subsystem.  Idempotent: calling it again is a
 // no-op and never resets the registry or drops published objects.

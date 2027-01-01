@@ -186,6 +186,12 @@ $(TEST_BLD)/test_bga_non_x86.o: $(TEST_CASES)/test_bga_non_x86.c
 $(TEST_BLD)/test_bga_non_x86.elf: $(TEST_BLD)/test_bga_non_x86.o $(LINK_GROUP_bga-non-x86)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_bga-non-x86) -o $@ $^
 
+$(TEST_BLD)/test_blk_ioctl.o: $(TEST_CASES)/test_blk_ioctl.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_blk-ioctl)),$(LINK_CFLAGS_blk-ioctl),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_blk_ioctl.elf: $(TEST_BLD)/test_blk_ioctl.o $(LINK_GROUP_blk-ioctl)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_blk-ioctl) -o $@ $^
+
 $(TEST_BLD)/test_block_device_ops.o: $(TEST_CASES)/test_block_device_ops.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_block-device-ops)),$(LINK_CFLAGS_block-device-ops),$(HOST_CFLAGS)) -c $< -o $@
