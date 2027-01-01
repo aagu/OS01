@@ -352,7 +352,7 @@ static int gen_platform(char *buf, int bufsz)
     return n;
 }
 
-static spinlock_T s_boot_id_lock = { 1 };
+static spinlock_T s_boot_id_lock = SPINLOCK_INIT;
 static char s_boot_id[40];
 static bool s_boot_id_ready = false;
 

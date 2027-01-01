@@ -127,7 +127,7 @@ static int g_main_pid = -1;
 static int g_child2_pid = -1;
 static volatile int g_active_move_id;
 static task_t * volatile g_mig_worker_task;
-static spinlock_T g_mig_lock = { .lock = 1UL };
+static spinlock_T g_mig_lock = SPINLOCK_INIT;
 
 static uint32_t g_sgi_cnt[AARCH64_SCHED_TEST_MAX_CPUS];
 static uint32_t g_other_irq_cnt[AARCH64_SCHED_TEST_MAX_CPUS];

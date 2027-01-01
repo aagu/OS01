@@ -12,7 +12,7 @@
 #define X86_MSI_UNLOCK_IRQ(flags) do { (void)(flags); } while (0)
 #else
 #include <arch/spinlock.h>
-static spinlock_T s_x86_msi_lock = { .lock = 1UL };
+static spinlock_T s_x86_msi_lock = SPINLOCK_INIT;
 #define X86_MSI_LOCK_IRQ(flags)   do { (flags) = spin_lock_irqsave(&s_x86_msi_lock); } while (0)
 #define X86_MSI_UNLOCK_IRQ(flags) spin_unlock_irqrestore(&s_x86_msi_lock, (flags))
 #endif

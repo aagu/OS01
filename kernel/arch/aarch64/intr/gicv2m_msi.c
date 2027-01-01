@@ -26,7 +26,7 @@ static struct gic_dev *v2m_gic_dev(void)
 #include <arch/aarch64/gic_pub.h>
 #include <arch/spinlock.h>
 
-static spinlock_T s_v2m_lock = { .lock = 1UL };
+static spinlock_T s_v2m_lock = SPINLOCK_INIT;
 
 static struct gic_dev *v2m_gic_dev(void)
 {

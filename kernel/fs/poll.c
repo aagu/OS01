@@ -395,7 +395,7 @@ wait_queue_t *current_poll_wq = NULL;
 
 // Non-static: tick.c tick_handler references them (extern).
 poll_timeout_node_t *poll_timeout_head = NULL;
-spinlock_T poll_timeout_lock = { 1 };
+spinlock_T poll_timeout_lock = SPINLOCK_INIT;
 
 void poll_tmo_register(poll_table_t *pt, uint64_t deadline)
 {

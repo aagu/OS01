@@ -14,7 +14,7 @@
 
 uint64_t volatile jiffies = 0;
 percpu_t percpu_data[TEST_MAX_CPUS];
-spinlock_T task_list_lock = { .lock = 1 };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 static task_t test_task;
 task_t *mock_current = &test_task;
 

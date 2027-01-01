@@ -4,7 +4,7 @@
 #include <errno.h>
 #include <stddef.h>
 
-static spinlock_T s_pci_rmw_lock = { .lock = 1L };
+static spinlock_T s_pci_rmw_lock = SPINLOCK_INIT;
 
 static int pci_raw_validate(const struct pci_backend *be, uint16_t segment,
                             uint8_t slot, uint8_t fn, uint16_t offset,

@@ -28,7 +28,7 @@
 
 /* ── Minimal host mocks for kernel/sched/thread.c ─────────────────────── */
 union task_union init_task_union;
-spinlock_T task_list_lock = { .lock = 1 };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 static percpu_t mock_cpus[2];
 percpu_t *percpu_data = mock_cpus;
 uint32_t num_cpus = 1;

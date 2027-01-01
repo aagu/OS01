@@ -123,7 +123,7 @@ size_t kfree(void *ptr)
 /* The shared-backing race tests run two threads against the fake
  * allocators, so the live/free records are guarded by the atomic host
  * spinlock. */
-static spinlock_T g_alloc_lock = { .lock = 1L };
+static spinlock_T g_alloc_lock = SPINLOCK_INIT;
 
 uint64_t alloc_4k_page(void)
 {

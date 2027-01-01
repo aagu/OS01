@@ -25,6 +25,7 @@
 #ifndef _ARCH_AARCH64_SPINLOCK_H
 #define _ARCH_AARCH64_SPINLOCK_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <arch/atomic.h>   /* arch_atomic_cas, arch_atomic_write,
                                    * arch_atomic_xchg */
@@ -48,6 +49,11 @@ void det_sched_spin_yield(const void *lock);
 static inline void __attribute__((always_inline)) raw_spin_init(spinlock_T *lock)
 {
     lock->lock = 1UL;
+}
+
+static inline bool __attribute__((always_inline)) raw_spin_is_locked(const spinlock_T *lock)
+{
+    return __atomic_load_n(&lock->lock, __ATOMIC_ACQUIRE) != 1UL;
 }
 
 static inline long __attribute__((always_inline)) raw_spin_trylock(spinlock_T *lock)

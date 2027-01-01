@@ -17,7 +17,7 @@
 
 #define TLB_SD_TIMEOUT_CYCLES  1000000000ULL
 
-spinlock_T tlb_sd_lock = { .lock = 1UL };
+spinlock_T tlb_sd_lock = SPINLOCK_INIT;
 
 static cpumask_t tlb_sd_target_mask;
 static uint32_t *tlb_sd_target_gen;

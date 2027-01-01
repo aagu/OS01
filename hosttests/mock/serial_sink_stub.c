@@ -16,7 +16,7 @@
 #include <stddef.h>
 #include <driver/serial.h>
 
-spinlock_T serial_lock = { 1 };
+spinlock_T serial_lock = SPINLOCK_INIT;
 
 void write_serial_unlocked(char c) { (void)c; }
 

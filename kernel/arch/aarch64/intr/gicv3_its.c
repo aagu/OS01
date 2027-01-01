@@ -134,7 +134,7 @@ static inline void its_flush_inval_dcache(void *va, size_t len)
 }
 
 typedef spinlock_T its_lock_t;
-#define ITS_LOCK_INIT { .lock = 1UL }
+#define ITS_LOCK_INIT SPINLOCK_INIT
 #define ITS_LOCK_IRQ(lock_ptr, flags)   do { (flags) = spin_lock_irqsave(lock_ptr); } while (0)
 #define ITS_UNLOCK_IRQ(lock_ptr, flags) spin_unlock_irqrestore((lock_ptr), (flags))
 #define ITS_LOG_INFO(...) log_info(__VA_ARGS__)
@@ -872,7 +872,7 @@ static int its_init_one(struct gicv3_its_inst *its,
     its->reg_cpu_base = desc->reg_cpu_base;
     its->reg_size = (desc->reg_size >= 0x20000ULL) ? desc->reg_size : 0x20000ULL;
 #if !defined(OS01_HOST_TEST)
-    its->cmd_lock.lock = 1UL;
+    spin_init(&its->cmd_lock);
 #endif
 
     /* Map GITS MMIO region: < 2 GiB already mapped via early_mmio; >= 2 GiB uses boot_mmio. */

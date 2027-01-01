@@ -216,7 +216,7 @@ void wait_queue_wake_all(wait_queue_t *q) { (void)q; }
 /* Sched stubs. */
 void task_wake(task_t *t) { (void)t; }
 void schedule(void) {}
-spinlock_T task_list_lock = { 1 };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 gfx_test_task_union_t init_task_union;
 list_t *task_list_next(list_t *p) { (void)p; return NULL; }
 int signal_pgrp(pid_t t, int s) { (void)t; (void)s; return -1; }

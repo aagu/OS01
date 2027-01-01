@@ -260,7 +260,7 @@ static percpu_t mock_percpu_data[TEST_MAX_CPUS];
 percpu_t *percpu_data = mock_percpu_data;
 task_t *user_init_task = NULL;
 int64_t user_init_pid = 0;
-spinlock_T task_list_lock = { 1 };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 
 void *fpu_area_alloc(void)
 {
@@ -375,7 +375,7 @@ void aslr_exec_record_switch_mm(uint64_t *pgdir)
 {
     switch_mm_calls++;
     switch_mm_last_pgdir = pgdir;
-    switch_mm_task_lock_held = (task_list_lock.lock == 0L);
+    switch_mm_task_lock_held = spin_is_locked(&task_list_lock);
     switch_mm_tsk_mm_was_null = (g_current.mm == NULL);
     record_event(EV_SWITCH_MM);
 }
@@ -508,7 +508,7 @@ _Noreturn void x86_user_resident_invariant(const char *reason)
 
 void vma_free_all(mm_t *mm)
 {
-    vma_free_task_lock_held = (task_list_lock.lock == 0L);
+    vma_free_task_lock_held = spin_is_locked(&task_list_lock);
     vma_free_all_calls++;
     if (!mm)
         return;

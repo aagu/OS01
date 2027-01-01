@@ -507,7 +507,7 @@ static int read_cold_string(vfs_node_t *node, uint64_t offset, uint64_t size,
                             void *buf)
 {
     (void)node;
-    if (offset != 0 || size != PAGE_4K_SIZE || current->mm->lock.lock != 1)
+    if (offset != 0 || size != PAGE_4K_SIZE || spin_is_locked(&current->mm->lock))
         return -EIO;
     memcpy((char *)buf + PAGE_4K_SIZE - 3, "ok", 3);
     return PAGE_4K_SIZE;

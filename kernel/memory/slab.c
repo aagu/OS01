@@ -46,7 +46,7 @@ struct Slab_Cache kmalloc_cache_size[16] =
 
 static bool kmalloc_creating = false;
 
-static spinlock_T slab_lock = { .lock = 1L };
+static spinlock_T slab_lock = SPINLOCK_INIT;
 
 static inline arch_irq_state_t slab_lock_acquire(void) {
     arch_irq_state_t flags = arch_local_irq_save();

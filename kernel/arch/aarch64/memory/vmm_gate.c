@@ -46,7 +46,7 @@ struct aarch64_pt_root_slot {
 static struct aarch64_pt_root_slot early_published_slots[AARCH64_PT_EARLY_ROOTS];
 static struct aarch64_pt_root_slot *published_slots = early_published_slots;
 static uint32_t published_roots_cap = AARCH64_PT_EARLY_ROOTS;
-static spinlock_T published_roots_lock = { .lock = 1UL };
+static spinlock_T published_roots_lock = SPINLOCK_INIT;
 
 int aarch64_pt_registry_init(uint32_t ncpus)
 {

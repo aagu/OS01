@@ -58,7 +58,7 @@ struct block_device_entry {
 // has to reset (and thereby lose) the registry.
 static list_t     g_registry = { &g_registry, &g_registry };
 static list_t     g_retired  = { &g_retired,  &g_retired  };
-static spinlock_T g_registry_lock = { 1 };
+static spinlock_T g_registry_lock = SPINLOCK_INIT;
 static int        g_registry_ready = 0;
 static mutex_t    g_blk_reread_lock;
 static uint32_t   g_blk_reread_lock_state = 0; /* 0=uninit, 1=initing, 2=ready */

@@ -108,7 +108,7 @@ size_t kfree(void *ptr) { free(ptr); return 1; }
 /* ── Task list & fake PTEs ───────────────────────────────────────── */
 mm_t init_mm;
 union task_union init_task_union;
-spinlock_T task_list_lock = { .lock = 1UL };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 static task_t g_cur_task;
 task_t *x86_backing_current_task(void) { return &g_cur_task; }
 
@@ -163,7 +163,7 @@ void x86_backing_fault_after_page_hook(void)
 void x86_backing_inval_before_lock_hook(mm_t *mm)
 {
     (void)mm;
-    if (__atomic_load_n(&task_list_lock.lock, __ATOMIC_RELAXED) != 1UL)
+    if (spin_is_locked(&task_list_lock))
         __atomic_store_n(&g_inval_saw_task_list_locked, 1, __ATOMIC_RELEASE);
     if (__atomic_load_n(&g_signal_before_inval_lock, __ATOMIC_ACQUIRE))
         __atomic_store_n(&g_inval_before_lock, 1, __ATOMIC_RELEASE);

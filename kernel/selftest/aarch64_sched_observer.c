@@ -36,7 +36,7 @@ typedef struct {
  * nothing is allocated, printed or rq-locked inside it.  Explicitly
  * initialised UNLOCKED (lock==1): a zero-initialised spinlock is
  * permanently locked and the first observer call would spin forever. */
-static spinlock_T obs_lock = { .lock = 1 };
+static spinlock_T obs_lock = SPINLOCK_INIT;
 static obs_record_t obs_records[AARCH64_SCHED_OBSERVER_CAPACITY];
 static uint32_t obs_active_cpu;
 static uint32_t obs_active_generation;   /* 0 = no batch open */

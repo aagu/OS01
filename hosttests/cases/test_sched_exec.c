@@ -26,7 +26,7 @@ bool g_sched_exec_irq_enabled = false;
 /* ── Real globals expected by sched/exec.c, sched/task_mm.c, sched/identity.c ── */
 union task_union init_task_union;
 mm_t init_mm;
-spinlock_T task_list_lock = { .lock = 1L };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 static task_t g_task;
 task_t *host_test_current = &g_task;
 
@@ -143,7 +143,7 @@ mm_t *arch_exec_commit(task_t *tsk, void *arch_frame,
 {
     (void)arch_frame;
     g_commit_calls++;
-    if (task_list_lock.lock == 0L && !mock_irq_state())
+    if (spin_is_locked(&task_list_lock) && !mock_irq_state())
         observed_commit_state = COMMIT_LOCKED_AND_IRQ_MASKED;
     else
         observed_commit_state = COMMIT_BAD_LOCK_OR_IRQ;

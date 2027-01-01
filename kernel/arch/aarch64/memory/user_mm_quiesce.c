@@ -40,7 +40,7 @@ static cpumask_t mm_quiesce_target_mask;
 static uint32_t mm_quiesce_capacity;
 static bool mm_quiesce_ready;
 static uint64_t g_quiesce_target_root_pa;
-static spinlock_T mm_quiesce_lock = { .lock = 1UL };
+static spinlock_T mm_quiesce_lock = SPINLOCK_INIT;
 
 #ifdef OS01_HOST_TEST
 extern uint64_t aarch64_mm_quiesce_test_read_ttbr0_pa(void);
@@ -69,7 +69,7 @@ void aarch64_mm_quiesce_test_reset(void)
     mm_quiesce_capacity = 0;
     __atomic_store_n(&mm_quiesce_ready, false, __ATOMIC_RELEASE);
     __atomic_store_n(&g_quiesce_target_root_pa, 0, __ATOMIC_RELEASE);
-    mm_quiesce_lock.lock = 1UL;
+    raw_spin_init(&mm_quiesce_lock);
 }
 
 void aarch64_mm_quiesce_test_set_ack_gen(uint32_t cpu, uint32_t gen)
@@ -87,7 +87,7 @@ uint32_t aarch64_mm_quiesce_test_get_ack_gen(uint32_t cpu)
 
 bool aarch64_mm_quiesce_test_lock_is_unlocked(void)
 {
-    return __atomic_load_n(&mm_quiesce_lock.lock, __ATOMIC_ACQUIRE) == 1UL;
+    return !raw_spin_is_locked(&mm_quiesce_lock);
 }
 #else
 static inline uint64_t mm_quiesce_read_local_ttbr0_pa(void)

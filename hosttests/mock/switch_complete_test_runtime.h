@@ -238,6 +238,12 @@ union task_union {
 #ifndef OS01_HOST_SPINLOCK_T_PROVIDED
 #define OS01_HOST_SPINLOCK_T_PROVIDED
 typedef struct { unsigned long lock; } spinlock_T;
+#ifndef SPINLOCK_INIT
+#define SPINLOCK_INIT { .lock = 1UL }
+#endif
+static inline void raw_spin_init(spinlock_T *l) { l->lock = 1UL; }
+static inline _Bool raw_spin_is_locked(const spinlock_T *l) { return __atomic_load_n(&l->lock, __ATOMIC_ACQUIRE) != 1UL; }
+static inline _Bool spin_is_locked(const spinlock_T *l) { return raw_spin_is_locked(l); }
 /* Lock-order recorder (P5 Task 4 / spec §10.1 item 4): the production
  * constructor takes task_list_lock FIRST and the destination rq_lock
  * second; the recorder (defined in the TEST TU section below) lets the

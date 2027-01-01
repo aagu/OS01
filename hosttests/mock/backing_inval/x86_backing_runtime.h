@@ -6,6 +6,12 @@
 /* Real pthread-safe spinlock for concurrent fault vs truncate tests. */
 typedef struct { unsigned long lock; } spinlock_T;
 
+#ifndef SPINLOCK_INIT
+#define SPINLOCK_INIT { .lock = 1UL }
+#endif
+static inline void raw_spin_init(spinlock_T *l) { l->lock = 1UL; }
+static inline _Bool raw_spin_is_locked(const spinlock_T *l) { return __atomic_load_n(&l->lock, __ATOMIC_ACQUIRE) != 1UL; }
+static inline _Bool spin_is_locked(const spinlock_T *l) { return raw_spin_is_locked(l); }
 static inline void spin_init(spinlock_T *l)
 {
     __atomic_store_n(&l->lock, 1UL, __ATOMIC_RELAXED);

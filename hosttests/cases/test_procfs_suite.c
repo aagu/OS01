@@ -73,7 +73,7 @@
 /* ── Controlled runtime surface (declared in procfs_test_runtime.h) ── */
 
 procfs_test_task_union_t procfs_test_init_task_union;
-spinlock_T task_list_lock = { 1 };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 task_t *procfs_test_current;
 uint64_t procfs_test_now_ns_storage;
 
@@ -327,7 +327,7 @@ static void test_setup(void)
     }
     thermal_test_reset();
     fixture_task_list_reset();
-    task_list_lock.lock = 1;
+    spin_init(&task_list_lock);
     procfs_test_current = NULL;
     procfs_test_now_ns_storage = 1000;
     /* kmalloc_balance deliberately accumulates across tests — the final

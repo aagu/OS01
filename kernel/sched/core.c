@@ -35,7 +35,7 @@ mm_t init_mm = {
 #ifndef OS01_HOST_TEST
     .vma_list = { .prev = &init_mm.vma_list, .next = &init_mm.vma_list },
 #endif
-    .lock = { .lock = 1L },
+    .lock = SPINLOCK_INIT,
 };
 
 union task_union init_task_union __attribute__((__section__(".data.init_task"))) = {INIT_TASK(init_task_union.task)};
@@ -54,7 +54,7 @@ union task_union init_task_union __attribute__((__section__(".data.init_task")))
 // init_task_union.task.list.  schedule() paths use
 // spin_trylock_irqsave — if the lock is contended they
 // skip one cycle (no deadlock possible).
-spinlock_T task_list_lock = { .lock = 1L };
+spinlock_T task_list_lock = SPINLOCK_INIT;
 
 // ── Safe task-list iteration ─────────────────────────────
 // Writers hold task_list_lock (see task_list_add() called from

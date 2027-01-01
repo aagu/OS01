@@ -30,7 +30,7 @@ static const struct aarch64_rp1_irq_platform *mip_msi_platform(void)
 #include <arch/aarch64/gic_pub.h>
 #include <arch/spinlock.h>
 
-static spinlock_T s_mip_msi_lock = { .lock = 1UL };
+static spinlock_T s_mip_msi_lock = SPINLOCK_INIT;
 
 static const struct aarch64_rp1_irq_platform *mip_msi_platform(void)
 {

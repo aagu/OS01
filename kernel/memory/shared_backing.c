@@ -60,7 +60,7 @@ struct shared_backing {
 };
 
 /* pmm.c unlocked initial value: lock field == 1. */
-static spinlock_T g_shared_backing_lock = { .lock = 1L };
+static spinlock_T g_shared_backing_lock = SPINLOCK_INIT;
 
 static struct shared_backing
     *g_shared_files[SHARED_FILE_BUCKETS];

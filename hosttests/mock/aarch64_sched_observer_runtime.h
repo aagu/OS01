@@ -26,6 +26,12 @@ void arch_local_irq_restore(arch_irq_state_t state);
 #ifndef OS01_HOST_SPINLOCK_T_PROVIDED
 #define OS01_HOST_SPINLOCK_T_PROVIDED
 typedef struct { unsigned long lock; } spinlock_T;
+#ifndef SPINLOCK_INIT
+#define SPINLOCK_INIT { .lock = 1UL }
+#endif
+static inline void raw_spin_init(spinlock_T *l) { l->lock = 1UL; }
+static inline _Bool raw_spin_is_locked(const spinlock_T *l) { return __atomic_load_n(&l->lock, __ATOMIC_ACQUIRE) != 1UL; }
+static inline _Bool spin_is_locked(const spinlock_T *l) { return raw_spin_is_locked(l); }
 static inline void spin_init(spinlock_T *l) { l->lock = 1; }
 static inline uint64_t spin_lock_irqsave(spinlock_T *l)
 {

@@ -19,6 +19,12 @@ typedef struct {
     volatile long lock;
 } spinlock_T;
 
+#ifndef SPINLOCK_INIT
+#define SPINLOCK_INIT { .lock = 1UL }
+#endif
+static inline void raw_spin_init(spinlock_T *l) { l->lock = 1UL; }
+static inline _Bool raw_spin_is_locked(const spinlock_T *l) { return __atomic_load_n(&l->lock, __ATOMIC_ACQUIRE) != 1UL; }
+static inline _Bool spin_is_locked(const spinlock_T *l) { return raw_spin_is_locked(l); }
 void pty_test_state_acquire(spinlock_T *lock) __attribute__((weak));
 void pty_test_state_release(spinlock_T *lock) __attribute__((weak));
 

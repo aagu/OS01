@@ -624,7 +624,7 @@ sys_thread_t sys_thread_new(const char *name,
 //  Protection — recursive IRQ-save spinlock
 // ═══════════════════════════════════════════════════════════════
 
-static spinlock_T  lwip_global_lock = { .lock = 1 };
+static spinlock_T  lwip_global_lock = SPINLOCK_INIT;
 /* P3/P4 (remove-nr-cpus §3.3.1): the recursive protection state is sized
  * by the approved CPU count.  Before sys_arch_protect_init() runs a small
  * static table backs early calls (out-of-range CPUs clamp to slot 0);

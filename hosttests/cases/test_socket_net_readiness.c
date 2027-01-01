@@ -296,7 +296,7 @@ void fake_socket_runtime_reset(void)
  * no-ops in the single-threaded test. */
 static char s_fake_cwd[256] = "/";
 static files_t s_fake_files = {
-    .lock = { .lock = 1 },
+    .lock = SPINLOCK_INIT,
     .refcount = 1,
     .fd = { NULL },
     .cwd = s_fake_cwd,

@@ -99,8 +99,8 @@ struct subpage_pool {
 };
 
 static list_t      subpage_pools;
-static spinlock_T  subpage_lock = { .lock = 1L };
-static spinlock_T  pmm_lock     = { .lock = 1L };
+static spinlock_T  subpage_lock = SPINLOCK_INIT;
+static spinlock_T  pmm_lock     = SPINLOCK_INIT;
 
 // Initialized explicitly in pmm_init() after slab_init().
 // Do NOT use lazy init — SMP race on first concurrent alloc_4k_page().

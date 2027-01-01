@@ -10,7 +10,7 @@
 #define MIP_UNLOCK_IRQ(flags) do { (void)(flags); } while (0)
 #else
 #include <arch/spinlock.h>
-static spinlock_T s_mip_lock = { .lock = 1UL };
+static spinlock_T s_mip_lock = SPINLOCK_INIT;
 #define MIP_LOCK_IRQ(flags)   do { (flags) = spin_lock_irqsave(&s_mip_lock); } while (0)
 #define MIP_UNLOCK_IRQ(flags) spin_unlock_irqrestore(&s_mip_lock, (flags))
 #endif

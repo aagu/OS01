@@ -13,7 +13,7 @@ extern void kfree(void *ptr);
 #else
 #include <memory/slab.h>
 #include <arch/spinlock.h>
-static spinlock_T s_ext_vec_lock = { .lock = 1UL };
+static spinlock_T s_ext_vec_lock = SPINLOCK_INIT;
 #define EXT_VEC_LOCK_IRQ(flags)   do { (flags) = spin_lock_irqsave(&s_ext_vec_lock); } while (0)
 #define EXT_VEC_UNLOCK_IRQ(flags) spin_unlock_irqrestore(&s_ext_vec_lock, (flags))
 #endif

@@ -2,6 +2,7 @@
 #define __SPINLOCK_H__
 
 #include "linkage.h"
+#include <stdbool.h>
 #include <stdint.h>
 #include <arch/x86_64/regs.h>   // RFLAGS_IF
 
@@ -21,6 +22,11 @@ void det_sched_irq_restore(uint64_t flags);
 static inline void __attribute__((always_inline)) raw_spin_init(spinlock_T *lock)
 {
 	lock->lock = 1L;
+}
+
+static inline bool __attribute__((always_inline)) raw_spin_is_locked(const spinlock_T *lock)
+{
+	return __atomic_load_n(&lock->lock, __ATOMIC_ACQUIRE) != 1UL;
 }
 
 static inline long __attribute__((always_inline)) raw_spin_trylock(spinlock_T * lock)

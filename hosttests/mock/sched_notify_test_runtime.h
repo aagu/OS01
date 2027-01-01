@@ -145,6 +145,12 @@ void rbtree_erase(rbtree_root_t *root, rbtree_node_t *node);
 #ifndef OS01_HOST_SPINLOCK_T_PROVIDED
 #define OS01_HOST_SPINLOCK_T_PROVIDED
 typedef struct { unsigned long lock; } spinlock_T;
+#ifndef SPINLOCK_INIT
+#define SPINLOCK_INIT { .lock = 1UL }
+#endif
+static inline void raw_spin_init(spinlock_T *l) { l->lock = 1UL; }
+static inline _Bool raw_spin_is_locked(const spinlock_T *l) { return __atomic_load_n(&l->lock, __ATOMIC_ACQUIRE) != 1UL; }
+static inline _Bool spin_is_locked(const spinlock_T *l) { return raw_spin_is_locked(l); }
 void mock_record_lock_op(spinlock_T *l, int is_lock);
 #ifdef SCHED_AARCH64_MIGRATION_HOST
 void mock_on_spin_lock(spinlock_T *l);
@@ -459,7 +465,7 @@ size_t kfree(void *address);
  * per-CPU table is heap-sized at boot, the host fixture is static. */
 mock_percpu_t percpu_data[128];
 uint32_t num_cpus = 1;
-mm_t mock_init_mm = { .lock = { .lock = 1L } };
+mm_t mock_init_mm = { .lock = SPINLOCK_INIT };
 thread_t init_thread;
 percpu_t *mock_sched_this_cpu;
 task_t *mock_sched_current;
