@@ -687,4 +687,101 @@ HOST_CASE(HOSTTEST_SUITE_ID, virtual_list_10k_rows, NULL, test_virtual_list_10k_
 HOST_CASE(HOSTTEST_SUITE_ID, textfield_utf8_and_clipboard, NULL, test_textfield_utf8_and_clipboard, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, dialog_focus_trap_and_popover, NULL, test_dialog_focus_trap_and_popover, NULL);
 
+static void test_widget_cursor_shapes(void)
+{
+    TEST_SUITE("libui widget automatic cursor shapes (textfield, button, disabled)");
+
+    ui_ctx_t *ctx = make_ctx(600, 400, 100);
+    assert_not_null(ctx);
+
+    char tf_buf[64] = "hello";
+    ui_textfield_state_t tf_st = {
+        .buf = tf_buf, .cap = sizeof(tf_buf), .len = 5u,
+        .cursor = 5u, .sel_anchor = 5u, .scroll_x_px = 0
+    };
+    ui_textfield_opts_t tf_en = { .label = "Type", .enabled = true };
+    ui_textfield_opts_t tf_dis = { .label = "Locked", .enabled = false };
+
+    ui_rect_t r_btn = {0, 0, 0, 0};
+    ui_rect_t r_dis = {0, 0, 0, 0};
+    ui_rect_t r_tf  = {0, 0, 0, 0};
+    ui_rect_t r_tfd = {0, 0, 0, 0};
+
+    for (int pass = 0; pass < 2; pass++) {
+        ui_begin_frame(ctx);
+        UI_COLUMN(ctx, "cur_col", ((ui_style_t){ .w = UI_SIZE_FIXED(300), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+            r_btn = ui_query_interact(ctx, "b_en").rect;
+            (void)ui_button(ctx, "b_en", "Click", GFX_ICON_COUNT, UI_BTN_FILLED, true);
+            r_dis = ui_query_interact(ctx, "b_dis").rect;
+            (void)ui_button(ctx, "b_dis", "Off", GFX_ICON_COUNT, UI_BTN_FILLED, false);
+            r_tf = ui_query_interact(ctx, "tf_en").rect;
+            (void)ui_textfield(ctx, "tf_en", &tf_st, &tf_en);
+            r_tfd = ui_query_interact(ctx, "tf_dis").rect;
+            (void)ui_textfield(ctx, "tf_dis", &tf_st, &tf_dis);
+        }
+        assert_eq(ui_end_frame(ctx), 0);
+    }
+
+    assert_true(r_btn.w > 0 && r_dis.w > 0 && r_tf.w > 0 && r_tfd.w > 0);
+
+    ui_input_event_t mv;
+    memset(&mv, 0, sizeof(mv));
+    mv.kind = UI_INPUT_POINTER_MOVE;
+
+    /* Button -> POINTER */
+    mv.x = r_btn.x + r_btn.w / 2; mv.y = r_btn.y + r_btn.h / 2;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "cur_col", ((ui_style_t){ .w = UI_SIZE_FIXED(300), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        (void)ui_button(ctx, "b_en", "Click", GFX_ICON_COUNT, UI_BTN_FILLED, true);
+        (void)ui_button(ctx, "b_dis", "Off", GFX_ICON_COUNT, UI_BTN_FILLED, false);
+        (void)ui_textfield(ctx, "tf_en", &tf_st, &tf_en);
+        (void)ui_textfield(ctx, "tf_dis", &tf_st, &tf_dis);
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_POINTER, (uint32_t)ui_get_cursor(ctx));
+
+    /* Disabled button -> NOT_ALLOWED */
+    mv.x = r_dis.x + r_dis.w / 2; mv.y = r_dis.y + r_dis.h / 2;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "cur_col", ((ui_style_t){ .w = UI_SIZE_FIXED(300), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        (void)ui_button(ctx, "b_en", "Click", GFX_ICON_COUNT, UI_BTN_FILLED, true);
+        (void)ui_button(ctx, "b_dis", "Off", GFX_ICON_COUNT, UI_BTN_FILLED, false);
+        (void)ui_textfield(ctx, "tf_en", &tf_st, &tf_en);
+        (void)ui_textfield(ctx, "tf_dis", &tf_st, &tf_dis);
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_NOT_ALLOWED, (uint32_t)ui_get_cursor(ctx));
+
+    /* Enabled textfield -> TEXT */
+    mv.x = r_tf.x + r_tf.w / 2; mv.y = r_tf.y + r_tf.h / 2;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "cur_col", ((ui_style_t){ .w = UI_SIZE_FIXED(300), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        (void)ui_button(ctx, "b_en", "Click", GFX_ICON_COUNT, UI_BTN_FILLED, true);
+        (void)ui_button(ctx, "b_dis", "Off", GFX_ICON_COUNT, UI_BTN_FILLED, false);
+        (void)ui_textfield(ctx, "tf_en", &tf_st, &tf_en);
+        (void)ui_textfield(ctx, "tf_dis", &tf_st, &tf_dis);
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_TEXT, (uint32_t)ui_get_cursor(ctx));
+
+    /* Disabled textfield -> NOT_ALLOWED */
+    mv.x = r_tfd.x + r_tfd.w / 2; mv.y = r_tfd.y + r_tfd.h / 2;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "cur_col", ((ui_style_t){ .w = UI_SIZE_FIXED(300), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        (void)ui_button(ctx, "b_en", "Click", GFX_ICON_COUNT, UI_BTN_FILLED, true);
+        (void)ui_button(ctx, "b_dis", "Off", GFX_ICON_COUNT, UI_BTN_FILLED, false);
+        (void)ui_textfield(ctx, "tf_en", &tf_st, &tf_en);
+        (void)ui_textfield(ctx, "tf_dis", &tf_st, &tf_dis);
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_NOT_ALLOWED, (uint32_t)ui_get_cursor(ctx));
+
+    ui_ctx_destroy(ctx);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, widget_cursor_shapes, NULL, test_widget_cursor_shapes, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

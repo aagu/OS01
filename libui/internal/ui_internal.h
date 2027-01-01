@@ -375,6 +375,10 @@ struct ui_ctx {
     ui_clipboard_hooks_t clip_hooks;
     uint32_t            modal_min_paint_order;
     uint32_t            modal_min_focus_order;
+    bool                has_pointer;
+    ui_cursor_shape_t   cursor_shape;
+    ui_cursor_shape_t   cursor_override;
+    bool                cursor_override_set;
 
     /* Command List (frame-scoped in Arena) */
     ui_cmd_t           *cmds;
@@ -396,5 +400,6 @@ struct ui_ctx {
 
 void ui_layout_run(ui_ctx_t *ctx);
 void ui_render_build_cmds_and_diff(ui_ctx_t *ctx);
+ui_cursor_shape_t ui_state_compute_cursor(const ui_ctx_t *ctx);
 
 #endif /* _LIBUI_INTERNAL_H */

@@ -149,6 +149,21 @@ ui_interact_t    ui_query_interact(const ui_ctx_t *ctx, const char *id);
 void             ui_set_focus(ui_ctx_t *ctx, ui_id_t id);
 ui_id_t          ui_get_focus(const ui_ctx_t *ctx);
 void             ui_clear_focus(ui_ctx_t *ctx);
+typedef enum ui_cursor_shape {
+    UI_CURSOR_ARROW       = 0,
+    UI_CURSOR_TEXT        = 1,
+    UI_CURSOR_POINTER     = 2,
+    UI_CURSOR_RESIZE_NWSE = 3,
+    UI_CURSOR_RESIZE_NESW = 4,
+    UI_CURSOR_RESIZE_EW   = 5,
+    UI_CURSOR_RESIZE_NS   = 6,
+    UI_CURSOR_MOVE        = 7,
+    UI_CURSOR_NOT_ALLOWED = 8
+} ui_cursor_shape_t;
+
+void             ui_set_cursor(ui_ctx_t *ctx, ui_cursor_shape_t shape);
+ui_cursor_shape_t ui_get_cursor(const ui_ctx_t *ctx);
+
 void             ui_pointer_pos(const ui_ctx_t *ctx, int32_t *out_x, int32_t *out_y);
 bool             ui_pointer_pressed(const ui_ctx_t *ctx);
 uint32_t         ui_frame_key_count(const ui_ctx_t *ctx);
