@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
 | **P2** | aarch64 适配 | 2 | 能力齐平 2（PCIe 二期 / E2E 套件） |
-| **P2** | 架构治理 / 扩展性 | 6 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前六轮 49 项 `DUP-1..21` / `ABS-S1..17` / `ABS-D1..11` 已全部闭环；第七轮新增 7 项，`DUP-22` 已随 `19c2b5c6c` 闭环，余 6 项：`DUP-23..25` / `ABS-S18..19` / `ABS-D12`） |
+| **P2** | 架构治理 / 扩展性 | 5 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前六轮 49 项 `DUP-1..21` / `ABS-S1..17` / `ABS-D1..11` 已全部闭环；第七轮新增 7 项，`DUP-22` 已随 `19c2b5c6c` 闭环、`ABS-S18` 已随 `f9530f546` 闭环，余 5 项：`DUP-23..25` / `ABS-S19` / `ABS-D12`） |
 | **P3** | GUI | 2 | 优化验证 1（可选能力：FreeType2 TTF 后端已随 FONT-2 落地，图片解码库仍缺）+ aarch64 GUI 栈 1（GUI-4/5/6、GUI-7、DISP-1 均已闭环；余可选图片解码库与 `gfx`/`gui`/`gui-desktop` E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -57,7 +57,7 @@
 
 ### 第七轮扫描：全树演进后治理（`1b527f4`，2026-12-31，原 7 项，余 6 项）
 
-本轮覆盖 `a00492d..1b527f4` 演进后新增的 uACPI 跨架构适配、动态链接器（`DYNLINK-M1..M4`）、`libui` 全面迁移后的遗留 `libgui` 与桌面应用 CLI、以及双架构 `fw_cfg` / `aslr` 封装，原拆分为 **7 项**可独立验收的原子任务；其中 `DUP-22`（彻底退役 `libgui/`）已随 `19c2b5c6c`（PR #148）闭环，余 **6 项**：
+本轮覆盖 `a00492d..1b527f4` 演进后新增的 uACPI 跨架构适配、动态链接器（`DYNLINK-M1..M4`）、`libui` 全面迁移后的遗留 `libgui` 与桌面应用 CLI、以及双架构 `fw_cfg` / `aslr` 封装，原拆分为 **7 项**可独立验收的原子任务；其中 `DUP-22`（彻底退役 `libgui/`）已随 `19c2b5c6c`（PR #148）闭环、`ABS-S18`（拆解 `ldso.c` 架构耦合）已随 `f9530f546` 闭环，余 **5 项**：
 
 #### 1. 同类对象间的冗余与重复代码（`DUP-23` ~ `DUP-25`）
 
@@ -67,11 +67,10 @@
 | **`DUP-24`** | **中** | `kernel/arch/x86_64/driver/fw_cfg.c`（71 行）与 `kernel/arch/aarch64/driver/fw_cfg.c`（91 行）完整重复了 QEMU `fw_cfg` 协议解析（`FW_CFG_SIGNATURE` 探测、`FW_CFG_FILE_DIR` 目录遍历、`be32()` / `be16()`、64 字节目录项匹配与逐字节读取），两者差异仅在于 Port I/O vs MMIO 两个传输原语 | 将协议解析上提至架构中立 `kernel/driver/fw_cfg.c`，双架构仅保留 `select(uint16_t)` 与 `read8()` 传输实现（约 15 行/架构） | 仓库内仅保留一份 `fw_cfg` 目录解析与读取逻辑；双架构编译与 QEMU `ktest` / `fw_cfg` 读参回归全绿 |
 | **`DUP-25`** | **低** | 4 个 `libui` 桌面应用（`user/files/files_cli.c`、`user/settings/settings_cli.c`、`user/packages/pkg_cli.c`、`user/wm_shell/shell_cli.c`，合计 687 行）重复实现 `--socket` / `--probe` / `--width` / `--height` / `--scale` / `--seed` / `--dark`、环境变量 `WM_SOCKET` / `OS01_SCALE` / `OS01_THEME_SEED`、整数校验与主题种子名映射，且默认 socket 已出现 `WM_DEFAULT_SOCKET_PATH` 与硬编码 `"/tmp/wm.sock"` 漂移 | 在 `libui`（如 `<ui/app_cli.h>`）或 `user/common/` 抽离共享桌面应用公共参数与主题种子解析辅助，各应用仅保留自身专有选项 | 4 个应用删除私有 `parse_seed()` 与公共 `--socket`/`--scale` 重复代码并统一默认 socket 常量；对应 CLI 宿主测试与 `desktop_libui_apps` E2E 全绿 |
 
-#### 2. 硬件架构中立抽象过浅 / 抽象泄露（`ABS-S18` ~ `ABS-S19`）
+#### 2. 硬件架构中立抽象过浅 / 抽象泄露（`ABS-S19`）
 
 | 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
 |------|--------|-----------|----------|--------------|
-| **`ABS-S18`** | **高** | 动态链接器单一巨文件 `user/ldso/ldso.c`（4,493 行）内散落 14 处 `#if defined(__aarch64__)` 条件编译（连同 `user/ldso/ldso_elf.h` 2 处），将系统调用、TLS Variant I/II 布局、`R_X86_64_*` vs `R_AARCH64_*` 重定位派发、TLSDESC、指令缓存同步与 `_start` 入口与通用 ELF 装载逻辑混写在同一 TU | 按 `user/ldso/arch/{x86_64,aarch64}/`（或 `ldso_arch.h` + 分架构实现）拆出架构专有的 syscall、TLS、重定位与入口代码，保持 `ldso.c` 为纯架构中立实现 | `grep -rn "__x86_64__\|__aarch64__" user/ldso/ldso.c` 归 0；双架构 `DYNLINK-M1..M4` 宿主与 QEMU E2E 全绿 |
 | **`ABS-S19`** | **中** | `kernel/arch/x86_64/acpi/acpi_arch.c`（182–227 行）与 `kernel/arch/aarch64/acpi/acpi_arch.c`（140–180 行）为仅 x86 具备的 legacy I/O 端口空间在中立门面强制展开 6 个 `arch_acpi_io_{read,write}{8,16,32}()` 符号，迫使 `aarch64/acpi/acpi_arch.c` 维护 41 行纯 `-ENOTSUP` 空桩 | 在 `kernel/acpi/uacpi_osal.c` 侧以统一 `arch_acpi_io_read/write(port, width, ...)` 单一入口（或按架构能力宏 / 默认 `-ENOTSUP` 兜底）取代 6 个按位宽展开的强制架构符号 | `aarch64/acpi/acpi_arch.c` 移除 6 个按位宽展开的 `-ENOTSUP` I/O 空桩；双架构编译与 uACPI 宿主/QEMU 测试全绿 |
 
 #### 3. 硬件架构中立抽象过深 / 冗余透传壳（`ABS-D12`）
@@ -81,7 +80,7 @@
 | **`ABS-D12`** | **低** | `kernel/arch/x86_64/memory/aslr.c`（31–61 行）与 `kernel/arch/aarch64/memory/aslr.c`（27–57 行）中 6 个对外函数里有 5 个是单行同名透传壳（`*_aslr_{derive,init}_{mmap,stack}_base`、`*_aslr_get_pie_bias` 仅转发至中立 `aslr_*()`），第 6 个 `*_aslr_get_interp_bias()` 也仅传递两个架构布局宏给 `aslr_get_bias_window()` | 将调用点直接收敛至中立 `<memory/aslr.h>`（并在中立层新增基于 `ARCH_USER_INTERP_BIAS_{BASE,BITS}` 的 `aslr_get_interp_bias()`），架构侧仅保留布局宏与 `_Static_assert` 契约校验 | 双架构删除 12 个冗余 `x86_aslr_*` / `aarch64_aslr_*` 透传函数；双架构编译与 ASLR 宿主/QEMU 回归全绿 |
 
 **第七轮建议推进批次**：
-1. **边界高收益优先**：`ABS-S18`（拆解 4.5K 行 `user/ldso/ldso.c` 架构耦合）；原同批的 `DUP-22`（退役 14.7K 行遗留 `libgui`）已随 `19c2b5c6c` 闭环。
+1. ~~边界高收益优先~~：原同批的 `DUP-22`（退役 14.7K 行遗留 `libgui`）已随 `19c2b5c6c` 闭环、`ABS-S18`（拆解 4.5K 行 `user/ldso/ldso.c` 架构耦合）已随 `f9530f546` 闭环。
 2. **ACPI 跨架构收敛（强关联，建议同 PR 合入）**：`DUP-23` + `ABS-S19`（收敛双架构 `acpi_arch.c` 映射与 I/O 端口门面）。
 3. **轻量化清理**：`DUP-24`、`ABS-D12`、`DUP-25`（改动面小，可独立随手合入）。
 
@@ -167,12 +166,13 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
     - `LMAP-M3`：`x86_64` 在 `arch_boot_runtime()`（Post-SMP）原子撤销 `kernel_map[0]` 并执行 `tlb_shootdown()`，保留与 `kernel_map[256]` 共享的高半区 PUD；
     - `LMAP-M4`：AArch64 M0 页表改为两阶段最小白名单映射（开 MMU 前仅映射 `B ∪ D ∪ {ctx, ext, mmap}`，`early_arena_preflight` 后补映 `early_arena`），彻底消除低地址空洞/未知 MMIO 的推测读取窗口。详见实机基线 [`superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md`](superpowers/reports/2026-12-30-opi6p-smp-hardware-validation.md)。
 
-## 近期闭环索引（2026-12-30 ~ 2026-12-31）
+## 近期闭环索引（2026-12-30 ~ 2027-01-01）
 
 完整「做了什么 / 关键结论 / 验证」见 [`changelog.md`](changelog.md)；此处只列条目名。窗口外的更早条目同样可在 changelog 中查到。
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`ABS-S18`：动态链接器架构解耦（2027-01-01）**：`user/ldso/ldso.c`（4,493→4,373 行）与 `ldso_elf.h` 的 14+2 处 `__aarch64__`/`__x86_64__` 条件编译归零，架构专有 syscall/TP/TLS Variant I/II/DTV 影子槽/TLSDESC/入口跳转收敛至 `user/ldso/arch/{x86_64,aarch64}/ldso_arch.h`（单 TU 头内联，`arch/ldso_arch.h` 唯一派发点；`tlsdesc.S` 移入 aarch64 目录）；宿主 `test_ldso_units` 契约不变，双架构 DYNLINK-M1..M4 宿主+QEMU E2E 全绿（x86 191/191，aarch64 169/170 skipped=1） | 2027-01-01 | [spec](superpowers/specs/2027-01-01-abs-s18-ldso-arch-split-design.md) · [report](superpowers/reports/2027-01-01-abs-s18-ldso-arch-split-report.md) · [changelog](changelog.md#2027-01-01) |
 | **`libgui` 彻底退役（2027-01-01）**：删除 `libgui/` 源码/头文件/构建与发行接线；删除 libgui 专用宿主/QEMU/探针测试与旧黄金脚本；`libgui` 包更名 `gui-libs`（仅 `libgfx.so`/`libwm.so`/`libui.so`）；`test_display_owner watch` 取代 `test_lvgl` | 2027-01-01 | [changelog](changelog.md#2027-01-01) · [gui](gui/gui.md#libgui-彻底退役2027-01-01) |
 | **`OSREF-5` ② 显式内核睡眠契约（`ASSERT_CAN_SLEEP`）闭环**：复用 `percpu_t` 原 `vm_irq_depth` 槽位统一每核 `irq_depth`/`softirq_depth` SSOT 并收口 `aarch64/user_vm`；提供零开销 `ASSERT_CAN_SLEEP()`（仅 `KERNEL_LOCKDEP=1` 生效），覆盖 hard-IRQ / softirq / 纯 `preempt_disable()` 与 6 处核心阻塞原语，`test_lockdep` 补齐 6 组负向与边界用例 | 12-31 | [spec](superpowers/specs/2026-12-31-osref-5-assert-can-sleep-design.md) · [plan](superpowers/plans/2026-12-31-osref-5-assert-can-sleep-plan.md) |
 | **遗留 `libgui` 用户程序迁移（2026-12-31）**：`user/wm` 光标资产下沉 `libgfx` 并去除 `-lgui`；`/bin/wm_gui_app`、`/bin/monitor --windowed` 迁移至 `libui.so`；`/bin/gui_gallery` 与 `gui6a` 黄金回归退役（`ui_gallery` 取代）；剩余 `-lgui` 仅 3 个 libgui 专用探针 | 12-31 | [changelog](changelog.md#2026-12-31) · [gui](gui/gui.md#遗留-libgui-用户程序迁移2026-12-31) |
