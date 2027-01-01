@@ -369,7 +369,7 @@ $(TEST_BLD)/page_table_vmm_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/
 
 # test_page_table_contract_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_page-table-contract-suite = $(PT_CONTRACT_HOST_CFLAGS) $(LIBC_INC) $(FRAMEWORK_INC)
-LINK_GROUP_page-table-contract-suite = $(TEST_BLD)/boot_direct_map_production.o $(TEST_BLD)/page_table_vmm_production.o
+LINK_GROUP_page-table-contract-suite = $(TEST_BLD)/boot_direct_map_production.o $(TEST_BLD)/page_table_vmm_production.o $(TEST_BLD)/pt_tree_production.o
 LINK_LDFLAGS_page-table-contract-suite = -Wl,--gc-sections -Wl,--wrap=calloc -Wl,--wrap=vmm_init
 
 .PHONY: test-page-table-contract-x86
@@ -458,7 +458,7 @@ $(TEST_BLD)/x86_vmm_backend_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory
 
 # test_x86_vmm_backend — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_x86-vmm-backend = $(PT_CONTRACT_HOST_CFLAGS)  $(LIBC_INC) -DARCH_PAGE_OFFSET=0
-LINK_GROUP_x86-vmm-backend = $(TEST_BLD)/x86_vmm_backend_production.o $(TEST_BLD)/user_resident_production.o
+LINK_GROUP_x86-vmm-backend = $(TEST_BLD)/x86_vmm_backend_production.o $(TEST_BLD)/pt_tree_production.o $(TEST_BLD)/user_resident_production.o
 LINK_LDFLAGS_x86-vmm-backend = -Wl,--gc-sections -Wl,--wrap=calloc
 
 
@@ -1098,6 +1098,7 @@ LINK_LDFLAGS_x86-user-stack = -Wl,--gc-sections -Wl,--wrap=calloc
 LINK_GROUP_x86-user-stack := \
 	$(TEST_BLD)/x86_user_stack_production.o \
 	$(TEST_BLD)/x86_user_stack_vmm_production.o \
+	$(TEST_BLD)/pt_tree_production.o \
 	$(TEST_BLD)/x86_user_stack_vm_area_production.o \
 	$(TEST_BLD)/user_resident_production.o \
 	$(TEST_BLD)/user_stack_production.o
@@ -1249,6 +1250,7 @@ LINK_GROUP_kasan-boundaries := \
 	$(TEST_BLD)/kasan_core_host.o \
 	$(TEST_BLD)/kasan_globals_host.o \
 	$(TEST_BLD)/x86_vmm_kasan_host.o \
+	$(TEST_BLD)/pt_tree_production.o \
 	$(TEST_BLD)/user_resident_production.o \
 	$(TEST_BLD)/kasan_fork_helper.o
 
