@@ -1,6 +1,6 @@
 # DUP-24 实施报告：双架构 `fw_cfg` 协议解析收敛
 
-> 分支 `feat/dup-24-fw-cfg`（worktree `.worktrees/dup-24-fw-cfg`），基线 `f86080638`，代码提交 `6f696136`。
+> 分支 `feat/dup-24-fw-cfg`（worktree `.worktrees/dup-24-fw-cfg`），基线 `f86080638`，代码提交 `7bb4ba3ba`。
 
 ## 结果
 
