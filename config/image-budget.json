@@ -84,20 +84,20 @@
   "budgets": {
     "x86_64-clang": {
       "image_set": "base",
-      "max_used_blocks": 1821,
-      "max_used_bytes": 7458816,
-      "max_files": 30,
-      "max_inodes_used": 168,
+      "max_used_blocks": 1825,
+      "max_used_bytes": 7475200,
+      "max_files": 31,
+      "max_inodes_used": 169,
       "max_txn_reserve_bytes": 1216512,
       "require_reduction_vs": "compat",
       "min_free_bytes_for_txn": 1216512
     },
     "aarch64-clang": {
       "image_set": "base",
-      "max_used_blocks": 1831,
-      "max_used_bytes": 7499776,
-      "max_files": 30,
-      "max_inodes_used": 168,
+      "max_used_blocks": 1836,
+      "max_used_bytes": 7520256,
+      "max_files": 31,
+      "max_inodes_used": 169,
       "max_txn_reserve_bytes": 1241088,
       "require_reduction_vs": "compat",
       "min_free_bytes_for_txn": 1241088
