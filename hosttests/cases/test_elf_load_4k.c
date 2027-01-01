@@ -51,7 +51,6 @@
 #include <fs/elf_pie.h>
 #include <fs/elf_layout.h>
 #include <arch/x86_64/elf_image.h>
-#include <arch/x86_64/aslr.h>
 #include <arch/x86_64/user_layout.h>
 #include <memory/vma.h>
 #include <memory/vm_area.h>

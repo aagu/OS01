@@ -14125,6 +14125,7 @@
       ],
       "link": "x86-aslr-mmap",
       "subcases": [
+        "test_interp_bias_window",
         "test_derive_boundaries_and_mask",
         "test_init_null_mm_rejected",
         "test_init_strong_success_little_endian",

@@ -8,7 +8,8 @@
  * scenarios: [memory.aarch64.aslr.default]
  */
 /*
- * Host unit test for kernel/arch/aarch64/memory/aslr.c.
+ * Host unit test for the neutral ASLR layer on AArch64 layout macros
+ * (kernel/memory/aslr.c + arch/aarch64/memory/aslr.c static asserts).
  * Verifies mmap_base & start_stack derivation bounds, 4 KiB alignment,
  * STRONG-only fail-closed behavior (-EAGAIN preserving existing values),
  * NULL argument rejection (-EINVAL), and the dedicated ELF interpreter
@@ -16,7 +17,8 @@
  */
 
 #include "test_framework.h"
-#include <arch/aarch64/aslr.h>
+#include <arch/aarch64/user_layout.h>
+#include <memory/aslr.h>
 #include <arch/aarch64/mmu.h>
 #include <random/random.h>
 #include <sched/task.h>
@@ -47,16 +49,16 @@ bool kernel_random_get_strong(uint8_t out[32])
 
 static void test_aarch64_aslr_derive_bounds(void)
 {
-    uint64_t mmap_lo = aarch64_aslr_derive_mmap_base(0);
-    uint64_t mmap_hi = aarch64_aslr_derive_mmap_base(UINT64_MAX);
+    uint64_t mmap_lo = aslr_derive_mmap_base(0);
+    uint64_t mmap_hi = aslr_derive_mmap_base(UINT64_MAX);
     assert_eq(AARCH64_USER_MMAP_RND_BASE, mmap_lo);
     assert_eq(AARCH64_USER_MMAP_RND_END - 0x1000ULL, mmap_hi);
     assert_eq(0ULL, mmap_lo & 0xFFFULL);
     assert_eq(0ULL, mmap_hi & 0xFFFULL);
     assert_true(mmap_hi < AARCH64_USER_LIMIT);
 
-    uint64_t stk_lo = aarch64_aslr_derive_stack_base(0);
-    uint64_t stk_hi = aarch64_aslr_derive_stack_base(UINT64_MAX);
+    uint64_t stk_lo = aslr_derive_stack_base(0);
+    uint64_t stk_hi = aslr_derive_stack_base(UINT64_MAX);
     assert_eq(AARCH64_USER_STACK_RND_BASE, stk_lo);
     assert_eq(AARCH64_USER_STACK_RND_END - 0x1000ULL, stk_hi);
     assert_eq(0ULL, stk_lo & 0xFFFULL);
@@ -76,10 +78,10 @@ static void test_aarch64_aslr_derive_bounds(void)
 
 static void test_aarch64_aslr_null_rejected(void)
 {
-    assert_eq(-EINVAL, aarch64_aslr_init_mmap_base(NULL));
-    assert_eq(-EINVAL, aarch64_aslr_init_stack_base(NULL));
-    assert_eq(-EINVAL, aarch64_aslr_get_pie_bias(NULL));
-    assert_eq(-EINVAL, aarch64_aslr_get_interp_bias(NULL));
+    assert_eq(-EINVAL, aslr_init_mmap_base(NULL));
+    assert_eq(-EINVAL, aslr_init_stack_base(NULL));
+    assert_eq(-EINVAL, aslr_get_pie_bias(NULL));
+    assert_eq(-EINVAL, aslr_get_interp_bias(NULL));
 }
 
 static void test_aarch64_aslr_fail_closed_without_strong(void)
@@ -92,16 +94,16 @@ static void test_aarch64_aslr_fail_closed_without_strong(void)
     uint64_t interp_bias = 0x31005000ULL;
 
     g_strong_available = false;
-    assert_eq(-EAGAIN, aarch64_aslr_init_mmap_base(&mm));
+    assert_eq(-EAGAIN, aslr_init_mmap_base(&mm));
     assert_eq(0x40000000ULL, mm.mmap_base);
 
-    assert_eq(-EAGAIN, aarch64_aslr_init_stack_base(&mm));
+    assert_eq(-EAGAIN, aslr_init_stack_base(&mm));
     assert_eq(AARCH64_USER_STACK_BASE, mm.start_stack);
 
-    assert_eq(-EAGAIN, aarch64_aslr_get_pie_bias(&pie_bias));
+    assert_eq(-EAGAIN, aslr_get_pie_bias(&pie_bias));
     assert_eq(0x12345000ULL, pie_bias);
 
-    assert_eq(-EAGAIN, aarch64_aslr_get_interp_bias(&interp_bias));
+    assert_eq(-EAGAIN, aslr_get_interp_bias(&interp_bias));
     assert_eq(0x31005000ULL, interp_bias);
 }
 
@@ -125,10 +127,10 @@ static void test_aarch64_aslr_strong_randomizes_both(void)
         uint64_t bias = 0;
         uint64_t interp_bias = 0;
 
-        assert_eq(0, aarch64_aslr_init_mmap_base(&mm));
-        assert_eq(0, aarch64_aslr_init_stack_base(&mm));
-        assert_eq(0, aarch64_aslr_get_pie_bias(&bias));
-        assert_eq(0, aarch64_aslr_get_interp_bias(&interp_bias));
+        assert_eq(0, aslr_init_mmap_base(&mm));
+        assert_eq(0, aslr_init_stack_base(&mm));
+        assert_eq(0, aslr_get_pie_bias(&bias));
+        assert_eq(0, aslr_get_interp_bias(&interp_bias));
 
         assert_eq(0ULL, mm.mmap_base & 0xFFFULL);
         assert_true(mm.mmap_base >= AARCH64_USER_MMAP_RND_BASE);

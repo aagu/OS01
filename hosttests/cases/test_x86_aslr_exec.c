@@ -26,7 +26,7 @@
 
 #include <arch/irq.h>
 #include <arch/x86_64/segment.h>
-#include <arch/x86_64/aslr.h>
+#include <memory/aslr.h>
 #include <arch/x86_64/elf_image.h>
 #include <arch/x86_64/vma.h>
 #include <arch/x86_64/vmm.h>
@@ -446,7 +446,7 @@ int elf_load(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image)
 
     uint64_t bias = 0;
     if (g_mock_elf_is_pie) {
-        int brc = x86_aslr_get_pie_bias(&bias);
+        int brc = aslr_get_pie_bias(&bias);
         if (brc != 0)
             return brc;
     }
@@ -814,8 +814,8 @@ TEST_FUNC(test_spawn_aslr_strong_success)
     task_t *pub = find_published_task_by_pid(pid);
     assert_not_null(pub);
     assert_true((pub->flags & PF_PROCESS) != 0);
-    assert_eq(x86_aslr_derive_stack_base(r0), pub->mm->start_stack);
-    assert_eq(x86_aslr_derive_mmap_base(r1), pub->mm->mmap_base);
+    assert_eq(aslr_derive_stack_base(r0), pub->mm->start_stack);
+    assert_eq(aslr_derive_mmap_base(r1), pub->mm->mmap_base);
     assert_eq(X86_USER_ADDR_LIMIT, pub->addr_limit);
 
     /* The product stack is 512 resident 4 KiB leaves under exactly one
@@ -991,8 +991,8 @@ TEST_FUNC(test_exec_aslr_strong_success)
     assert_eq(0, rc);
     assert_eq(3, g_rng_calls);
     assert_true(g_current.mm != old_mm);
-    assert_eq(x86_aslr_derive_stack_base(r0), g_current.mm->start_stack);
-    assert_eq(x86_aslr_derive_mmap_base(r1), g_current.mm->mmap_base);
+    assert_eq(aslr_derive_stack_base(r0), g_current.mm->start_stack);
+    assert_eq(aslr_derive_mmap_base(r1), g_current.mm->mmap_base);
     assert_str_eq("sh", g_current.comm);
     assert_eq(1, switch_mm_calls);
     assert_true(switch_mm_last_pgdir == g_current.mm->pgdir);
@@ -1228,7 +1228,7 @@ TEST_FUNC(test_pie_spawn_and_exec_auxv_3rng_success)
     int64_t rc = sched_exec(&regs, "/bin/pie", argv, envp);
     assert_eq(0, rc);
     assert_eq(4, g_rng_calls);
-    assert_eq(x86_aslr_derive_stack_base(r0), g_last_stack_base);
+    assert_eq(aslr_derive_stack_base(r0), g_last_stack_base);
     uint64_t B = X86_USER_PIE_BIAS_BASE + ((r1 & 0xFFFFULL) << 12);
     assert_eq(B + 0x1234ULL, regs.rip);
     verify_stack_auxv(regs.rsp, 2, true, B + 0x1234ULL, B + 0x40ULL, 4ULL, r3);

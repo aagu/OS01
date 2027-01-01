@@ -21,7 +21,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <arch/x86_64/aslr.h>
+#include <memory/aslr.h>
 #include <arch/x86_64/mmu.h>
 #include <arch/x86_64/user_layout.h>
 #include <arch/x86_64/vma.h>
@@ -116,11 +116,11 @@ static file_t test_dev_file;
 
 TEST_FUNC(test_derive_boundaries_and_mask)
 {
-    uint64_t b0 = x86_aslr_derive_mmap_base(0);
-    uint64_t b1 = x86_aslr_derive_mmap_base(1);
-    uint64_t bmax_slot = x86_aslr_derive_mmap_base((1ULL << 28) - 1ULL);
-    uint64_t bwrap = x86_aslr_derive_mmap_base(1ULL << 28);
-    uint64_t ball = x86_aslr_derive_mmap_base(UINT64_MAX);
+    uint64_t b0 = aslr_derive_mmap_base(0);
+    uint64_t b1 = aslr_derive_mmap_base(1);
+    uint64_t bmax_slot = aslr_derive_mmap_base((1ULL << 28) - 1ULL);
+    uint64_t bwrap = aslr_derive_mmap_base(1ULL << 28);
+    uint64_t ball = aslr_derive_mmap_base(UINT64_MAX);
 
     assert_eq(0x0000400000000000ULL, b0);
     assert_eq(0x0000400000001000ULL, b1);
@@ -139,7 +139,7 @@ TEST_FUNC(test_derive_boundaries_and_mask)
 TEST_FUNC(test_init_null_mm_rejected)
 {
     reset_rng_stub(true, 0x123456789abcdef0ULL, 0xAA);
-    int rc = x86_aslr_init_mmap_base(NULL);
+    int rc = aslr_init_mmap_base(NULL);
     assert_eq(-EINVAL, rc);
     assert_eq(0, g_rng_calls);
 }
@@ -151,14 +151,14 @@ TEST_FUNC(test_init_strong_success_little_endian)
     mm.mmap_base = 0x40000000ULL;
 
     reset_rng_stub(true, 0xdeadbeef01234567ULL, 0x5A);
-    int rc = x86_aslr_init_mmap_base(&mm);
+    int rc = aslr_init_mmap_base(&mm);
     assert_eq(0, rc);
     assert_eq(1, g_rng_calls);
-    assert_eq(x86_aslr_derive_mmap_base(0xdeadbeef01234567ULL), mm.mmap_base);
+    assert_eq(aslr_derive_mmap_base(0xdeadbeef01234567ULL), mm.mmap_base);
 
     uint64_t first = mm.mmap_base;
     reset_rng_stub(true, 0xdeadbeef01234568ULL, 0x5A);
-    rc = x86_aslr_init_mmap_base(&mm);
+    rc = aslr_init_mmap_base(&mm);
     assert_eq(0, rc);
     assert_eq(1, g_rng_calls);
     assert_true(mm.mmap_base != first);
@@ -172,7 +172,7 @@ TEST_FUNC(test_init_fail_closed_preserves_base)
 
     /* Simulate WEAK hardware fallback writing dirty bytes before returning false. */
     reset_rng_stub(false, 0x0123456789abcdefULL, 0xCC);
-    int rc = x86_aslr_init_mmap_base(&mm);
+    int rc = aslr_init_mmap_base(&mm);
     assert_eq(-EAGAIN, rc);
     assert_eq(1, g_rng_calls);
     assert_eq(0x40000000ULL, mm.mmap_base);
@@ -184,7 +184,7 @@ TEST_FUNC(test_mmap_high_randomized_base_sequential)
 {
     reset_mm_fixture();
     reset_rng_stub(true, 0x00123456789abcdeULL, 0x33);
-    assert_eq(0, x86_aslr_init_mmap_base(&fixture_mm));
+    assert_eq(0, aslr_init_mmap_base(&fixture_mm));
     uint64_t b = fixture_mm.mmap_base;
     assert_true(b >= X86_USER_MMAP_RND_BASE && b < X86_USER_MMAP_RND_END);
 
@@ -201,7 +201,7 @@ TEST_FUNC(test_mmap_gap_conflicts_and_insufficient_front_gap)
     /* Subcase 1: MAP_FIXED occupies [B, B + 0x2000) -> non-fixed 0x1000 gets B + 0x2000 */
     reset_mm_fixture();
     reset_rng_stub(true, 0x0000000000123456ULL, 0x11);
-    assert_eq(0, x86_aslr_init_mmap_base(&fixture_mm));
+    assert_eq(0, aslr_init_mmap_base(&fixture_mm));
     uint64_t b = fixture_mm.mmap_base;
 
     assert_eq((int64_t)b, do_mmap(b, 0x2000, PROT_RW,
@@ -362,7 +362,7 @@ TEST_FUNC(test_mmap_advisory_hint_does_not_bypass_aslr)
 {
     reset_mm_fixture();
     reset_rng_stub(true, 0x0000000000abcdefULL, 0x22);
-    assert_eq(0, x86_aslr_init_mmap_base(&fixture_mm));
+    assert_eq(0, aslr_init_mmap_base(&fixture_mm));
     uint64_t b = fixture_mm.mmap_base;
 
     assert_eq((int64_t)b,
@@ -387,7 +387,7 @@ TEST_FUNC(test_device_mmap_high_base_and_exhaustion_refcount)
     assert_eq(0, lifecycle_files_install(3, &test_dev_file));
 
     reset_rng_stub(true, 0x0000000000fedcbaULL, 0x44);
-    assert_eq(0, x86_aslr_init_mmap_base(&fixture_mm));
+    assert_eq(0, aslr_init_mmap_base(&fixture_mm));
     uint64_t b = fixture_mm.mmap_base;
 
     g_dev_mmap_calls = 0;
@@ -414,6 +414,29 @@ TEST_FUNC(test_device_mmap_high_base_and_exhaustion_refcount)
     teardown_mm_fixture();
 }
 
+TEST_FUNC(test_interp_bias_window)
+{
+    uint64_t bias = 0x12345000ULL;
+    assert_eq(-EINVAL, aslr_get_interp_bias(NULL));
+    assert_eq(0, g_rng_calls);
+
+    reset_rng_stub(false, 0ULL, 0xCC);
+    assert_eq(-EAGAIN, aslr_get_interp_bias(&bias));
+    assert_eq(0x12345000ULL, bias);
+
+    reset_rng_stub(true, 0x000000000000ffffULL, 0xAA);
+    assert_eq(0, aslr_get_interp_bias(&bias));
+    assert_eq(X86_USER_INTERP_BIAS_END - 0x1000ULL, bias);
+
+    reset_rng_stub(true, 0x3fffULL, 0xAA);
+    assert_eq(0, aslr_get_interp_bias(&bias));
+    assert_eq(X86_USER_INTERP_BIAS_BASE + (0x3fffULL << 12), bias);
+    assert_eq(0ULL, bias & 0xFFFULL);
+    assert_true(bias >= X86_USER_INTERP_BIAS_BASE &&
+                bias < X86_USER_INTERP_BIAS_END);
+}
+
+HOST_CASE(x86_aslr_mmap, test_interp_bias_window, NULL, test_interp_bias_window, NULL);
 HOST_CASE(x86_aslr_mmap, test_derive_boundaries_and_mask, NULL, test_derive_boundaries_and_mask, NULL);
 HOST_CASE(x86_aslr_mmap, test_init_null_mm_rejected, NULL, test_init_null_mm_rejected, NULL);
 HOST_CASE(x86_aslr_mmap, test_init_strong_success_little_endian, NULL, test_init_strong_success_little_endian, NULL);

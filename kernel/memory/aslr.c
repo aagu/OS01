@@ -28,6 +28,11 @@ _Static_assert(ARCH_USER_PIE_BIAS_BASE >= ARCH_USER_MIN_ADDR &&
 _Static_assert(ARCH_USER_PIE_BIAS_BITS == 16U &&
                ARCH_USER_PIE_BIAS_END > ARCH_USER_PIE_BIAS_BASE,
                "PIE bias window invalid");
+_Static_assert((ARCH_USER_INTERP_BIAS_BASE & 0xFFFULL) == 0 &&
+               ARCH_USER_INTERP_BIAS_END > ARCH_USER_INTERP_BIAS_BASE &&
+               ARCH_USER_INTERP_BIAS_BITS > 0U &&
+               ARCH_USER_INTERP_BIAS_BITS <= 24U,
+               "ASLR interpreter bias window invalid");
 
 static void aslr_wipe_bytes(uint8_t *buf, size_t len)
 {
@@ -107,6 +112,13 @@ int aslr_get_pie_bias(uint64_t *out_bias)
     uint64_t mask = (UINT64_C(1) << ARCH_USER_PIE_BIAS_BITS) - 1U;
     *out_bias = ARCH_USER_PIE_BIAS_BASE + ((raw & mask) << 12U);
     return 0;
+}
+
+int aslr_get_interp_bias(uint64_t *out_bias)
+{
+    return aslr_get_bias_window(out_bias,
+                                ARCH_USER_INTERP_BIAS_BASE,
+                                ARCH_USER_INTERP_BIAS_BITS);
 }
 
 int aslr_get_bias_window(uint64_t *out_bias, uint64_t base, uint32_t bits)

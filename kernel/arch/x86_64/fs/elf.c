@@ -32,7 +32,7 @@
 #include <fs/elf_load.h>
 #include <arch/x86_64/elf_image.h>
 #include <arch/x86_64/elf_pie.h>
-#include <arch/x86_64/aslr.h>
+#include <memory/aslr.h>
 #include <fs/vfs.h>      /* vfs_node_t definition, vfs_read */
 #include <sched/task.h>  /* mm_t definition (dereferenced as mm->pgdir, ...) */
 #include <memory/memory.h>
@@ -699,7 +699,7 @@ static int elf_load_at(vfs_node_t *node, mm_t *mm, x86_elf_image_t *out_image,
         if (forced_bias) {
             bias = *forced_bias;
         } else {
-            int brc = x86_aslr_get_pie_bias(&bias);
+            int brc = aslr_get_pie_bias(&bias);
             if (brc != 0) {
                 x86_elf_pie_dispose(&pie);
                 kfree(phdrs);
@@ -879,7 +879,7 @@ static int elf_load_interp(mm_t *mm, x86_elf_image_t *out_image)
     int rc = -ENOMEM;
     for (unsigned attempt = 0; attempt < X86_ELF_INTERP_RETRIES; attempt++) {
         uint64_t bias = 0;
-        rc = x86_aslr_get_interp_bias(&bias);
+        rc = aslr_get_interp_bias(&bias);
         if (rc != 0)
             break;
         rc = elf_load_at(interp_node, mm, &interp_img, &bias, false, true);

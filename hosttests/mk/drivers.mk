@@ -774,7 +774,6 @@ $(TEST_BLD)/aarch64_uefi_boot_memory.o: \
 
 # AArch64 ASLR (kernel/arch/aarch64/memory/aslr.c)
 $(TEST_BLD)/aarch64_aslr.o: $(TESTS_DIR)/kernel/arch/aarch64/memory/aslr.c \
-		$(TESTS_DIR)/kernel/include/arch/aarch64/aslr.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/user_layout.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/user_image.h \
 		$(TESTS_DIR)/kernel/include/arch/aarch64/mmu.h

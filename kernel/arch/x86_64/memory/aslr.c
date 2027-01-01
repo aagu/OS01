@@ -1,6 +1,6 @@
-#include <arch/x86_64/aslr.h>
+/* x86_64 ASLR layout contract checks (implementation is arch-neutral). */
 #include <arch/x86_64/user_layout.h>
-#include <memory/aslr.h>
+#include <stdint.h>
 
 _Static_assert(X86_USER_MMAP_RND_BASE >= X86_USER_STACK_END,
                "x86_64 ASLR mmap base must sit above user stack");
@@ -27,35 +27,3 @@ _Static_assert(X86_USER_INTERP_BIAS_BASE >= X86_USER_HEAP_LIMIT,
 _Static_assert(X86_USER_INTERP_BIAS_END + X86_USER_PIE_LINK_END <=
                X86_USER_MMAP_RND_BASE,
                "x86_64 interpreter window must stay below the mmap window");
-
-uint64_t x86_aslr_derive_mmap_base(uint64_t raw_entropy)
-{
-    return aslr_derive_mmap_base(raw_entropy);
-}
-
-int x86_aslr_init_mmap_base(mm_t *mm)
-{
-    return aslr_init_mmap_base(mm);
-}
-
-int x86_aslr_get_pie_bias(uint64_t *out_bias)
-{
-    return aslr_get_pie_bias(out_bias);
-}
-
-int x86_aslr_get_interp_bias(uint64_t *out_bias)
-{
-    return aslr_get_bias_window(out_bias,
-                                X86_USER_INTERP_BIAS_BASE,
-                                X86_USER_INTERP_BIAS_BITS);
-}
-
-uint64_t x86_aslr_derive_stack_base(uint64_t raw_entropy)
-{
-    return aslr_derive_stack_base(raw_entropy);
-}
-
-int x86_aslr_init_stack_base(mm_t *mm)
-{
-    return aslr_init_stack_base(mm);
-}

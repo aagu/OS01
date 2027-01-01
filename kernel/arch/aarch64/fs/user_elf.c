@@ -18,7 +18,7 @@
  */
 
 #include <arch/aarch64/page_table.h>
-#include <arch/aarch64/aslr.h>
+#include <arch/aarch64/user_layout.h>
 #include <arch/aarch64/user_elf.h>
 #include <errno.h>
 #include <fs/elf_layout.h>

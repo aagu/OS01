@@ -509,7 +509,7 @@ static void test_locked_recheck_failure(void)
     percpu_data[1].online = 1;
     percpu_data[1].scheduler_ok = 1;
 
-    /* Simulate race: clear eligibility during x86_aslr_init_mmap_base / setup_user_stack before locked recheck */
+    /* Simulate race: clear eligibility during aslr_init_mmap_base / setup_user_stack before locked recheck */
     inject_locked_recheck_fail_cpu = 1;
 
     int64_t ret = spawn_user_task("/bin/init", NULL);

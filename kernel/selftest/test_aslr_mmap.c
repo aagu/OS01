@@ -2,7 +2,7 @@
 
 #include <core/selftest.h>
 #include <core/printk.h>
-#include <arch/x86_64/aslr.h>
+#include <memory/aslr.h>
 #include <arch/x86_64/user_layout.h>
 #include <arch/random.h>
 #include <random/random.h>
@@ -27,10 +27,10 @@ int test_aslr_mmap(void)
     memset(probe, 0, sizeof(probe));
 
     /* 1. NULL mm_t rejected without crashing */
-    if (x86_aslr_init_mmap_base(NULL) != -EINVAL)
-        ASLR_FAIL("x86_aslr_init_mmap_base(NULL) did not return -EINVAL");
-    if (x86_aslr_init_stack_base(NULL) != -EINVAL)
-        ASLR_FAIL("x86_aslr_init_stack_base(NULL) did not return -EINVAL");
+    if (aslr_init_mmap_base(NULL) != -EINVAL)
+        ASLR_FAIL("aslr_init_mmap_base(NULL) did not return -EINVAL");
+    if (aslr_init_stack_base(NULL) != -EINVAL)
+        ASLR_FAIL("aslr_init_stack_base(NULL) did not return -EINVAL");
 
     /* 2. STRONG pool: 8 consecutive initializations produce varied 4 KiB-aligned
      *    bases inside [X86_USER_MMAP_RND_BASE, X86_USER_MMAP_RND_END). */
@@ -41,7 +41,7 @@ int test_aslr_mmap(void)
         mm_t mm;
         memset(&mm, 0, sizeof(mm));
         mm.mmap_base = 0x40000000ULL;
-        int rc = x86_aslr_init_mmap_base(&mm);
+        int rc = aslr_init_mmap_base(&mm);
         if (rc != 0)
             ASLR_FAIL("STRONG pool iter %d returned %d", i, rc);
         if ((mm.mmap_base & 0xFFFULL) != 0)
@@ -72,7 +72,7 @@ int test_aslr_mmap(void)
         mm_t mm;
         memset(&mm, 0, sizeof(mm));
         mm.mmap_base = 0x40000000ULL;
-        int rc = x86_aslr_init_mmap_base(&mm);
+        int rc = aslr_init_mmap_base(&mm);
         if (!arch_has_strong) {
             if (rc != -EAGAIN)
                 ASLR_FAIL("mode %d without hw strong returned %d (expected -EAGAIN)", m, rc);
@@ -100,7 +100,7 @@ int test_aslr_mmap(void)
         mm_t mm;
         memset(&mm, 0, sizeof(mm));
         mm.start_stack = X86_USER_STACK_BASE;
-        int rc = x86_aslr_init_stack_base(&mm);
+        int rc = aslr_init_stack_base(&mm);
         if (rc != 0)
             ASLR_FAIL("stack STRONG pool iter %d returned %d", i, rc);
         if ((mm.start_stack & (X86_USER_STACK_SIZE - 1U)) != 0)
@@ -128,7 +128,7 @@ int test_aslr_mmap(void)
         mm_t mm;
         memset(&mm, 0, sizeof(mm));
         mm.start_stack = X86_USER_STACK_BASE;
-        int rc = x86_aslr_init_stack_base(&mm);
+        int rc = aslr_init_stack_base(&mm);
         if (!arch_has_strong) {
             if (rc != -EAGAIN)
                 ASLR_FAIL("stack mode %d without hw strong returned %d (expected -EAGAIN)", m, rc);
