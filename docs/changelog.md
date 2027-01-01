@@ -5,6 +5,10 @@
 
 ## 2027-01-01
 
+- feat(pkg,image): **dev 镜像集接入 ag（The Silver Searcher 3.0.0）**：
+  - `config/packages.lock` 登记外部包 `ag@3.0.0`（`pcre2-dev` 构建依赖 + `libc` 运行边，publish）与 `pcre2@10.45`（仅 `pcre2-dev` 输出，lib 类不发布），经 `pkg-lock-sync --add-missing` 从 GCS pkg-cache latest 指针生成后人工校正 publish/runtime_edges；配 os01-packages PR #11（PCRE2 10.45 + ag 3.0.0 配方，digest 钉子经 CI 等价容器验证）。
+  - `config/packages/external.json` 新增 `ag` 包条目（dte 同构：runtime/user、depends libc）；`config/ospkg/release-policy.json` `allowed_licenses` 放行 `Apache-2.0`；`config/image-sets/dev.json` roots 增加 `ag`。
+  - 验证：双架构 dev/compat 镜像构建（ag 从 remote-cache 拉取，digest 与配方仓 CI 等价容器实测一致）；x86/aarch64 QEMU guest 串口冒烟 `ag --version`（3.0.0）与正则搜索命中均通过；`make pkg-preflight`、`make test-static`（含 user-canary）、`IMAGE_SET=base check-image-budget` 双架构全绿。
 - refactor(kernel): **`ABS-D12` 删除双架构 ASLR 透传壳并上提解释器偏置**（[report](superpowers/reports/2027-01-01-abs-d12-aslr-facade-report.md)）：
   - `kernel/memory/aslr.c` 新增中立 `aslr_get_interp_bias()`（基于 `ARCH_USER_INTERP_BIAS_{BASE,BITS}`，并加窗口 `_Static_assert`）；`kernel/include/arch/user_layout.h` 为双架构提供 `ARCH_USER_INTERP_BIAS_{BASE,BITS,END}` 映射；`kernel/include/arch/x86_64/aslr.h` 与 `kernel/include/arch/aarch64/aslr.h` 删除。
   - 双架构 `kernel/arch/*/memory/aslr.c` 仅保留布局 `_Static_assert`，删除 12 个 `x86_aslr_*` / `aarch64_aslr_*` 透传函数；x86_64 的 `exec.c`/`elf.c`、aarch64 的 `user_image.c`/`user_elf.c` 与内核自测调用点直接收敛到 `<memory/aslr.h>`。

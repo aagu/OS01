@@ -1,6 +1,22 @@
 {
   "format": 3,
   "packages": {
+    "ag": {
+      "outputs": {
+        "ag": {
+          "build_edges": [
+            "libc-dev",
+            "pcre2-dev"
+          ],
+          "domain": "target",
+          "runtime_edges": [
+            "libc"
+          ]
+        }
+      },
+      "publish": true,
+      "version": "3.0.0"
+    },
     "busybox": {
       "outputs": {
         "busybox": {
@@ -141,6 +157,19 @@
       },
       "publish": false,
       "version": "3.6.2"
+    },
+    "pcre2": {
+      "outputs": {
+        "pcre2-dev": {
+          "build_edges": [
+            "libc-dev"
+          ],
+          "domain": "target",
+          "runtime_edges": []
+        }
+      },
+      "publish": false,
+      "version": "10.45"
     },
     "sqlite3": {
       "outputs": {

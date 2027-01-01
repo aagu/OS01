@@ -1,6 +1,24 @@
 {
   "format": 1,
   "packages": {
+    "ag": {
+      "conflicts": [],
+      "depends": [
+        "libc"
+      ],
+      "description": "The Silver Searcher code search tool",
+      "domain": "runtime",
+      "license": "Apache-2.0",
+      "only_arch": [
+        "x86_64",
+        "aarch64"
+      ],
+      "package": "ag",
+      "protected": false,
+      "stage": "ag",
+      "type": "user",
+      "version": "3.0.0"
+    },
     "busybox": {
       "applets": [
         "[",
