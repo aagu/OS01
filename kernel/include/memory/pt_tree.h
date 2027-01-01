@@ -60,4 +60,22 @@ void pt_tree_teardown_user(uint64_t *root,
                            pt_tree_teardown_leaf_fn on_l2_huge_leaf,
                            void *ctx);
 
+/* Lockstep dual-tree leaf callback (used by fork()).
+ * Return 0 to continue or a negative errno to abort immediately. */
+typedef int (*pt_tree_lockstep_leaf_fn)(void *ctx, uint64_t va,
+                                        uint64_t *parent_pte,
+                                        uint64_t *child_pte);
+
+/* Walk user-space entries of `parent_root` and `child_root` in lockstep,
+ * allocating missing child intermediate tables on demand via ops->alloc_table
+ * and ops->make_table_pte. Any newly created child table is linked into
+ * `child_root` before invoking ops->on_child_table_created, so on failure
+ * pt_tree_teardown_user(child_root, ...) reclaims all allocated tables cleanly. */
+int pt_tree_walk_lockstep(uint64_t *parent_root,
+                          uint64_t *child_root,
+                          const struct pt_tree_ops *ops,
+                          pt_tree_lockstep_leaf_fn on_l3_leaf,
+                          pt_tree_lockstep_leaf_fn on_l2_huge_leaf,
+                          void *ctx);
+
 #endif /* _KERNEL_MEMORY_PT_TREE_H */
