@@ -50,6 +50,7 @@ flags wm_cap_flags : u32 {
     WM_CAP_SHELL_MGMT    = 1 << 6,
     WM_CAP_SCALE         = 1 << 7,
     WM_CAP_THEME         = 1 << 8,
+    WM_CAP_CURSOR        = 1 << 9,
 }
 
 flags wm_layer_anchor_flags : u32 {
@@ -87,6 +88,18 @@ enum wm_pointer_kind : u32 {
     WM_POINTER_MOTION = 2,
     WM_POINTER_BUTTON = 3,
     WM_POINTER_WHEEL  = 4,
+}
+
+enum wm_cursor_shape : u32 {
+    WM_CURSOR_ARROW       = 0,
+    WM_CURSOR_TEXT        = 1,
+    WM_CURSOR_POINTER     = 2,
+    WM_CURSOR_RESIZE_NWSE = 3,
+    WM_CURSOR_RESIZE_NESW = 4,
+    WM_CURSOR_RESIZE_EW   = 5,
+    WM_CURSOR_RESIZE_NS   = 6,
+    WM_CURSOR_MOVE        = 7,
+    WM_CURSOR_NOT_ALLOWED = 8,
 }
 
 enum wm_key_action : u32 {
@@ -384,6 +397,11 @@ req 0x0018 shell_set_theme [obj=root, transport=unix, cap=WM_CAP_SHELL_MGMT] {
     u32 btn_size_compact_dp [range=16..48];
     u32 pressed_alpha [range=0..255];
     u32 dark_shadow [range=0..1];
+    zero u32 reserved;
+}
+
+req 0x0019 set_cursor [obj=surface, cap=WM_CAP_CURSOR] {
+    enum wm_cursor_shape shape;
     zero u32 reserved;
 }
 

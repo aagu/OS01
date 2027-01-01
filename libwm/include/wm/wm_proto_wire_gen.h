@@ -58,6 +58,7 @@ extern "C" {
 #define WM_CAP_SHELL_MGMT (1u << 6u)
 #define WM_CAP_SCALE (1u << 7u)
 #define WM_CAP_THEME (1u << 8u)
+#define WM_CAP_CURSOR (1u << 9u)
 
 /* Flags: wm_layer_anchor_flags */
 #define WM_LAYER_ANCHOR_TOP (1u << 0u)
@@ -88,6 +89,18 @@ typedef enum wm_pointer_kind {
     WM_POINTER_BUTTON = 3u,
     WM_POINTER_WHEEL = 4u
 } wm_pointer_kind_t;
+
+typedef enum wm_cursor_shape {
+    WM_CURSOR_ARROW = 0u,
+    WM_CURSOR_TEXT = 1u,
+    WM_CURSOR_POINTER = 2u,
+    WM_CURSOR_RESIZE_NWSE = 3u,
+    WM_CURSOR_RESIZE_NESW = 4u,
+    WM_CURSOR_RESIZE_EW = 5u,
+    WM_CURSOR_RESIZE_NS = 6u,
+    WM_CURSOR_MOVE = 7u,
+    WM_CURSOR_NOT_ALLOWED = 8u
+} wm_cursor_shape_t;
 
 typedef enum wm_key_action {
     WM_KEY_DOWN = 0u,
@@ -182,6 +195,7 @@ typedef enum wm_msg_type {
     WM_REQ_SET_SCALE = 0x0016u,
     WM_REQ_SET_BUFFER_SCALE = 0x0017u,
     WM_REQ_SHELL_SET_THEME = 0x0018u,
+    WM_REQ_SET_CURSOR = 0x0019u,
     WM_EVT_WELCOME = 0x0100u,
     WM_EVT_ERROR = 0x0101u,
     WM_EVT_CONFIGURE = 0x0102u,
@@ -419,6 +433,11 @@ typedef struct wm_req_shell_set_theme {
     uint32_t dark_shadow;
     uint32_t reserved;
 } wm_req_shell_set_theme_t;
+
+typedef struct wm_req_set_cursor {
+    uint32_t shape;
+    uint32_t reserved;
+} wm_req_set_cursor_t;
 
 typedef struct wm_evt_welcome {
     uint32_t server_version;
@@ -729,6 +748,9 @@ _Static_assert(offsetof(wm_req_shell_set_theme_t, btn_size_compact_dp) == 96, "w
 _Static_assert(offsetof(wm_req_shell_set_theme_t, pressed_alpha) == 100, "wm_req_shell_set_theme_t.pressed_alpha ABI");
 _Static_assert(offsetof(wm_req_shell_set_theme_t, dark_shadow) == 104, "wm_req_shell_set_theme_t.dark_shadow ABI");
 _Static_assert(offsetof(wm_req_shell_set_theme_t, reserved) == 108, "wm_req_shell_set_theme_t.reserved ABI");
+_Static_assert(sizeof(wm_req_set_cursor_t) == 8, "wm_req_set_cursor_t ABI");
+_Static_assert(offsetof(wm_req_set_cursor_t, shape) == 0, "wm_req_set_cursor_t.shape ABI");
+_Static_assert(offsetof(wm_req_set_cursor_t, reserved) == 4, "wm_req_set_cursor_t.reserved ABI");
 _Static_assert(sizeof(wm_evt_welcome_t) == 24, "wm_evt_welcome_t ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, server_version) == 0, "wm_evt_welcome_t.server_version ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, capabilities) == 4, "wm_evt_welcome_t.capabilities ABI");

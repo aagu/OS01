@@ -1168,6 +1168,43 @@ int wm_surface_set_input_rect(wm_surface_t *surface,
     return wm_client_queue_frame(surface->client, frame, frame_len, false);
 }
 
+int wm_surface_set_cursor(wm_surface_t *surface, wm_cursor_shape_t shape) {
+    wm_req_set_cursor_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_set_cursor_t)];
+    size_t frame_len = 0u;
+
+    if (!surface || !surface->alive || !surface->client ||
+        (uint32_t)shape > (uint32_t)WM_CURSOR_NOT_ALLOWED) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!surface->client->connected || surface->client->fd < 0) {
+        errno = ENOTCONN;
+        return -1;
+    }
+    if ((surface->client->screen.capabilities & WM_CAP_CURSOR) == 0u) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    if (surface->cursor_sent && surface->cursor_shape == shape) {
+        return 0;
+    }
+
+    req.shape = shape;
+    req.reserved = 0u;
+    if (wm_proto_encode_req_set_cursor(frame, sizeof(frame), WM_PROTO_VERSION,
+                                       surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (wm_client_queue_frame(surface->client, frame, frame_len, false) < 0) {
+        return -1;
+    }
+    surface->cursor_shape = shape;
+    surface->cursor_sent = true;
+    return 0;
+}
+
 void wm_surface_handle_buffer_release(wm_surface_t *surface,
                                       uint32_t buffer_id,
                                       uint32_t buffer_gen) {

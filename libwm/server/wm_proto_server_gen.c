@@ -285,6 +285,15 @@ int wm_proto_decode_req_shell_set_theme(const uint8_t *payload, uint32_t payload
     return 0;
 }
 
+int wm_proto_decode_req_set_cursor(const uint8_t *payload, uint32_t payload_len, wm_req_set_cursor_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len != (uint32_t)sizeof(wm_req_set_cursor_t)) { return -1; }
+    memcpy(out, payload, sizeof(wm_req_set_cursor_t));
+    if (out->shape != (uint32_t)WM_CURSOR_ARROW && out->shape != (uint32_t)WM_CURSOR_TEXT && out->shape != (uint32_t)WM_CURSOR_POINTER && out->shape != (uint32_t)WM_CURSOR_RESIZE_NWSE && out->shape != (uint32_t)WM_CURSOR_RESIZE_NESW && out->shape != (uint32_t)WM_CURSOR_RESIZE_EW && out->shape != (uint32_t)WM_CURSOR_RESIZE_NS && out->shape != (uint32_t)WM_CURSOR_MOVE && out->shape != (uint32_t)WM_CURSOR_NOT_ALLOWED) { return -1; }
+    if (out->reserved != 0u) { return -1; }
+    return 0;
+}
+
 int wm_proto_encode_evt_welcome(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_evt_welcome_t *msg, size_t *out_len) {
     wm_msg_hdr_t hdr;
     uint32_t max_body;
@@ -1175,6 +1184,18 @@ int wm_proto_dispatch_req(const wm_proto_channel_ctx_t *chan,
             return -1;
         }
         return ops->on_shell_set_theme(user_ctx, hdr, &req);
+    }
+    case WM_REQ_SET_CURSOR: {
+        wm_req_set_cursor_t req;
+        if (wm_proto_decode_req_set_cursor(payload, hdr->length, &req) != 0) {
+            wm_proto_set_err(out_err, WM_ERR_INVALID_ARG, hdr->object_id, hdr->type, hdr->length, 0u);
+            return -1;
+        }
+        if (!ops->on_set_cursor) {
+            wm_proto_set_err(out_err, WM_ERR_PROTOCOL, hdr->object_id, hdr->type, 0u, 0u);
+            return -1;
+        }
+        return ops->on_set_cursor(user_ctx, hdr, &req);
     }
     default:
         wm_proto_set_err(out_err, WM_ERR_PROTOCOL, hdr->object_id, hdr->type, 0u, 0u);

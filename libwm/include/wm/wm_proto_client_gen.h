@@ -34,6 +34,7 @@ int wm_proto_encode_req_shell_set_config(uint8_t *dst, size_t dst_cap, uint16_t 
 int wm_proto_encode_req_set_scale(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_scale_t *msg, size_t *out_len);
 int wm_proto_encode_req_set_buffer_scale(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_buffer_scale_t *msg, size_t *out_len);
 int wm_proto_encode_req_shell_set_theme(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_shell_set_theme_t *msg, size_t *out_len);
+int wm_proto_encode_req_set_cursor(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_cursor_t *msg, size_t *out_len);
 
 /* Server -> Client event decoders */
 int wm_proto_decode_evt_welcome(const uint8_t *payload, uint32_t payload_len, wm_evt_welcome_t *out);
