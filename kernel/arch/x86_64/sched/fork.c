@@ -17,6 +17,8 @@
 #include <memory/user_vm_range.h>
 #include <memory/shared_backing.h>
 #include <memory/vmm.h>
+#include <memory/pt_tree.h>
+#include <memory/page_log.h>
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
 #include <memory/slab.h>
 #include <fs/file.h>
@@ -54,6 +56,7 @@ struct x86_fork_first_cow_entry {
 struct x86_fork_existing_cow_entry {
     uint64_t *child_pte;
     uint64_t pa;
+    bool acquired;
 };
 
 struct x86_fork_shared_entry {
@@ -62,24 +65,21 @@ struct x86_fork_shared_entry {
     uint64_t *child_pte;
 };
 
-struct x86_fork_log_block {
-    struct x86_fork_log_block *next;
-    size_t count;
-    uint8_t data[];
-};
-
-struct x86_fork_log_list {
-    struct x86_fork_log_block *head;
-    struct x86_fork_log_block *tail;
+struct x86_fork_log_alloc_ctx {
+    pid_t  parent_pid;
+    size_t elem_size;
 };
 
 struct arch_fork_child {
     mm_t *mm;
     uint64_t *pgd;
     pid_t parent_pid;
-    struct x86_fork_log_list first_cow;
-    struct x86_fork_log_list existing_cow;
-    struct x86_fork_log_list shared;
+    struct x86_fork_log_alloc_ctx first_cow_ctx;
+    struct x86_fork_log_alloc_ctx existing_cow_ctx;
+    struct x86_fork_log_alloc_ctx shared_ctx;
+    struct page_log first_cow;
+    struct page_log existing_cow;
+    struct page_log shared;
 };
 
 #ifdef OS01_SELFTEST
@@ -149,120 +149,94 @@ static void x86_fork_test_pause_before_publish(pid_t parent_pid, uint64_t *child
 }
 #endif
 
-static void *x86_fork_log_slot(pid_t parent_pid, struct x86_fork_log_list *list,
-                                 size_t elem_size, bool advance)
+static void *x86_fork_log_alloc_block(void *raw_ctx, size_t *out_block_bytes)
 {
-    struct x86_fork_log_block *blk = list->tail;
-    if (!blk || blk->count >= X86_FORK_LOG_CAP) {
-        blk = (struct x86_fork_log_block *)kmalloc(sizeof(*blk) +
-                                                   X86_FORK_LOG_CAP * elem_size);
-        if (!blk)
-            return NULL;
-        blk->next = NULL;
-        blk->count = 0;
-        if (list->tail)
-            list->tail->next = blk;
-        else
-            list->head = blk;
-        list->tail = blk;
+    struct x86_fork_log_alloc_ctx *lctx = (struct x86_fork_log_alloc_ctx *)raw_ctx;
+    size_t bytes = sizeof(struct page_log_block) + X86_FORK_LOG_CAP * lctx->elem_size;
+    void *blk = kmalloc(bytes);
+    if (!blk)
+        return NULL;
 #ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, 1);
-#else
-        (void)parent_pid;
+    sched_fork_test_resource_delta(lctx->parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, 1);
 #endif
-    }
-    size_t idx = advance ? blk->count++ : blk->count;
-    return blk->data + idx * elem_size;
+    *out_block_bytes = bytes;
+    return blk;
 }
 
-static void x86_fork_log_free_list(pid_t parent_pid, struct x86_fork_log_list *list)
+static void x86_fork_log_free_block(void *raw_ctx, void *blk)
 {
-    while (list->head) {
-        struct x86_fork_log_block *next = list->head->next;
-        kfree(list->head);
-        list->head = next;
+    struct x86_fork_log_alloc_ctx *lctx = (struct x86_fork_log_alloc_ctx *)raw_ctx;
+    kfree(blk);
 #ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, -1);
+    sched_fork_test_resource_delta(lctx->parent_pid, SCHED_FORK_RES_X86_ROLLBACK_BLOCK, -1);
 #else
-        (void)parent_pid;
+    (void)lctx;
 #endif
-    }
-    list->tail = NULL;
 }
+
+static const struct page_log_alloc_ops x86_fork_log_alloc_ops = {
+    .alloc_block = x86_fork_log_alloc_block,
+    .free_block  = x86_fork_log_free_block,
+};
 
 static void x86_fork_free_logs(pid_t parent_pid, struct arch_fork_child *child)
 {
-    x86_fork_log_free_list(parent_pid, &child->first_cow);
-    x86_fork_log_free_list(parent_pid, &child->existing_cow);
-    x86_fork_log_free_list(parent_pid, &child->shared);
+    (void)parent_pid;
+    page_log_free(&child->first_cow);
+    page_log_free(&child->existing_cow);
+    page_log_free(&child->shared);
 }
 
 static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child)
 {
     bool any_demoted = false;
-    for (struct x86_fork_log_block *blk = child->first_cow.head;
-         blk != NULL; blk = blk->next) {
-        struct x86_fork_first_cow_entry *entries =
-            (struct x86_fork_first_cow_entry *)blk->data;
-        for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_first_cow_entry *e = &entries[i];
-            if (!e->demoted)
-                continue;
-            *e->parent_pte = e->orig_parent_pte;
-            *e->child_pte = 0;
-            if (!mm_rss_sub_checked(child->mm, USER_RESIDENT_SPAN_4K))
-                x86_user_resident_invariant("fork rollback first_cow: rss underflow");
-            any_demoted = true;
-        }
+    PAGE_LOG_FOR_EACH(&child->first_cow, struct x86_fork_first_cow_entry, e) {
+        if (!e->demoted)
+            continue;
+        *e->parent_pte = e->orig_parent_pte;
+        *e->child_pte = 0;
+        if (!mm_rss_sub_checked(child->mm, USER_RESIDENT_SPAN_4K))
+            x86_user_resident_invariant("fork rollback first_cow: rss underflow");
+        any_demoted = true;
     }
     if (any_demoted) {
         flush_tlb();
-        for (struct x86_fork_log_block *blk = child->first_cow.head;
-             blk != NULL; blk = blk->next) {
-            struct x86_fork_first_cow_entry *entries =
-                (struct x86_fork_first_cow_entry *)blk->data;
-            for (size_t i = 0; i < blk->count; i++) {
-                struct x86_fork_first_cow_entry *e = &entries[i];
-                if (!e->demoted)
-                    continue;
-                struct user_resident_leaf child_leaf = {
-                    .va    = 0,
-                    .pa    = e->pa,
-                    .span  = USER_RESIDENT_SPAN_4K,
-                    .state = USER_RESIDENT_PRESENT,
-                    .owner = USER_RESIDENT_COW,
-                };
-                x86_user_resident_finish(&child_leaf);
-                if (user_resident_cow_keep(e->pa) < 0)
-                    x86_user_resident_invariant("fork rollback first_cow keep failed");
-#ifdef OS01_SELFTEST
-                sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_FIRST_COW, -1);
-#endif
-            }
-        }
-    }
-
-    for (struct x86_fork_log_block *blk = child->existing_cow.head;
-         blk != NULL; blk = blk->next) {
-        struct x86_fork_existing_cow_entry *entries =
-            (struct x86_fork_existing_cow_entry *)blk->data;
-        for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_existing_cow_entry *e = &entries[i];
-            *e->child_pte = 0;
-            if (!mm_rss_sub_checked(child->mm, USER_RESIDENT_SPAN_4K))
-                x86_user_resident_invariant("fork rollback existing_cow: rss underflow");
-            struct user_resident_leaf leaf = {
+        PAGE_LOG_FOR_EACH(&child->first_cow, struct x86_fork_first_cow_entry, e) {
+            if (!e->demoted)
+                continue;
+            struct user_resident_leaf child_leaf = {
                 .va    = 0,
                 .pa    = e->pa,
                 .span  = USER_RESIDENT_SPAN_4K,
                 .state = USER_RESIDENT_PRESENT,
                 .owner = USER_RESIDENT_COW,
             };
-            x86_user_resident_finish(&leaf);
+            x86_user_resident_finish(&child_leaf);
+            if (user_resident_cow_keep(e->pa) < 0)
+                x86_user_resident_invariant("fork rollback first_cow keep failed");
 #ifdef OS01_SELFTEST
-            sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_EXISTING_COW, -1);
+            sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_FIRST_COW, -1);
 #endif
         }
+    }
+
+    PAGE_LOG_FOR_EACH(&child->existing_cow, struct x86_fork_existing_cow_entry, e) {
+        if (!e->acquired)
+            continue;
+        *e->child_pte = 0;
+        if (!mm_rss_sub_checked(child->mm, USER_RESIDENT_SPAN_4K))
+            x86_user_resident_invariant("fork rollback existing_cow: rss underflow");
+        struct user_resident_leaf leaf = {
+            .va    = 0,
+            .pa    = e->pa,
+            .span  = USER_RESIDENT_SPAN_4K,
+            .state = USER_RESIDENT_PRESENT,
+            .owner = USER_RESIDENT_COW,
+        };
+        x86_user_resident_finish(&leaf);
+#ifdef OS01_SELFTEST
+        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_EXISTING_COW, -1);
+#endif
     }
 
 #ifdef OS01_SELFTEST
@@ -291,6 +265,216 @@ static void x86_fork_rollback_mm(pid_t parent_pid, struct arch_fork_child *child
     x86_fork_free_logs(parent_pid, child);
 }
 
+struct x86_fork_walk_ctx {
+    mm_t                   *parent_mm;
+    mm_t                   *child_mm;
+    pid_t                   parent_pid;
+    struct arch_fork_child *child;
+};
+
+static bool x86_fork_pt_is_table(uint64_t pte, unsigned level)
+{
+    if (!(pte & PAGE_VALID))
+        return false;
+    if (level == 2 && (pte & PAGE_HUGE))
+        return false;
+    return true;
+}
+
+static bool x86_fork_pt_is_l2_huge(uint64_t pte)
+{
+    return (pte & PAGE_VALID) != 0 && (pte & PAGE_HUGE) != 0;
+}
+
+static uint64_t x86_fork_pt_table_pa(uint64_t pte)
+{
+    return x86_pte_4k_pa(pte);
+}
+
+static uint64_t *x86_fork_pt_pa_to_va(void *ctx, uint64_t table_pa)
+{
+    (void)ctx;
+    return (uint64_t *)Phy_To_Virt(table_pa);
+}
+
+static bool x86_fork_pt_is_leaf_present(uint64_t pte)
+{
+    return (pte & (PAGE_VALID | PAGE_PROTNONE)) != 0;
+}
+
+static uint64_t x86_fork_pt_make_table_pte(uint64_t child_pa, unsigned level)
+{
+    (void)level;
+    return child_pa | PAGE_USER_PGD;
+}
+
+static uint64_t x86_fork_pt_alloc_table(void *raw_ctx, unsigned level)
+{
+    (void)level;
+    struct x86_fork_walk_ctx *w = (struct x86_fork_walk_ctx *)raw_ctx;
+    uint64_t *tbl = (uint64_t *)calloc(1, PAGE_4K_SIZE);
+    if (!tbl)
+        return 0;
+#ifdef OS01_SELFTEST
+    sched_fork_test_resource_delta(w->parent_pid, SCHED_FORK_RES_X86_CHILD_PT, 1);
+#else
+    (void)w;
+#endif
+    return Virt_To_Phy((uint64_t)tbl);
+}
+
+static int x86_fork_pt_on_child_table_created(void *raw_ctx, unsigned level,
+                                              uint64_t child_pa)
+{
+    (void)child_pa;
+    struct x86_fork_walk_ctx *w = (struct x86_fork_walk_ctx *)raw_ctx;
+#ifdef OS01_SELFTEST
+    if (level == 3 &&
+        sched_fork_test_hit(w->parent_pid, SCHED_FORK_TEST_CLONE_A))
+        return -ENOMEM;
+#else
+    (void)w;
+    (void)level;
+#endif
+    return 0;
+}
+
+static const struct pt_tree_ops x86_fork_pt_ops = {
+    .is_table               = x86_fork_pt_is_table,
+    .is_l2_huge_leaf        = x86_fork_pt_is_l2_huge,
+    .table_pa               = x86_fork_pt_table_pa,
+    .pa_to_va               = x86_fork_pt_pa_to_va,
+    .is_leaf_present        = x86_fork_pt_is_leaf_present,
+    .make_table_pte         = x86_fork_pt_make_table_pte,
+    .alloc_table            = x86_fork_pt_alloc_table,
+    .free_table             = NULL,
+    .on_child_table_created = x86_fork_pt_on_child_table_created,
+    .sync_stores            = NULL,
+    .user_l0_limit          = 256,
+};
+
+static int x86_fork_on_l2_huge(void *raw_ctx, uint64_t vaddr_2m,
+                               uint64_t *parent_slot, uint64_t *child_slot)
+{
+    struct x86_fork_walk_ctx *w = (struct x86_fork_walk_ctx *)raw_ctx;
+    uint64_t pmde = *parent_slot;
+    vma_t *vm = vm_area_lookup(w->parent_mm, vaddr_2m);
+    if (vm && (vm->vm_flags & VMA_IO)) {
+        *child_slot = pmde;
+        return 0;
+    }
+    struct Page *s = alloc_pages(ZONE_NORMAL, 1, 0);
+    if (!s)
+        return -ENOMEM;
+#ifdef OS01_SELFTEST
+    sched_fork_test_resource_delta(w->parent_pid, SCHED_FORK_RES_X86_PRIVATE_2M, 1);
+#endif
+    uint64_t dst = (uint64_t)Phy_To_Virt(s->phy_address);
+    uint64_t src = (uint64_t)Phy_To_Virt(x86_pte_2m_pa(pmde));
+    uint64_t sz = PAGE_2M_SIZE;
+    __asm__ __volatile__(
+        "cld\n\t"
+        "rep movsb\n\t"
+        : "+S"(src), "+D"(dst), "+c"(sz)
+        :
+        : "memory"
+    );
+    *child_slot = x86_pte_2m_make(s->phy_address, x86_pte_2m_flags(pmde));
+    mm_rss_add(w->child_mm, USER_RESIDENT_SPAN_2M);
+#ifdef OS01_SELFTEST
+    if (sched_fork_test_hit(w->parent_pid, SCHED_FORK_TEST_CLONE_A))
+        return -ENOMEM;
+#endif
+    return 0;
+}
+
+static int x86_fork_on_l3_leaf(void *raw_ctx, uint64_t vaddr,
+                               uint64_t *parent_slot, uint64_t *child_slot)
+{
+    struct x86_fork_walk_ctx *w = (struct x86_fork_walk_ctx *)raw_ctx;
+    uint64_t pte = __atomic_load_n(parent_slot, __ATOMIC_RELAXED);
+    if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
+        return 0;
+
+    vma_t *vma = vm_area_lookup(w->parent_mm, vaddr);
+    if (vma && (vma->vm_flags & VMA_IO)) {
+        *child_slot = pte;
+        return 0;
+    }
+    if (vma && vma->vm_shared_backing != NULL) {
+        uint64_t irq_flags = spin_lock_irqsave(&w->parent_mm->lock);
+        pte = *parent_slot;
+        spin_unlock_irqrestore(&w->parent_mm->lock, irq_flags);
+        if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
+            return 0;
+
+        struct x86_fork_shared_entry *se =
+            (struct x86_fork_shared_entry *)page_log_push(&w->child->shared);
+        if (!se)
+            return -ENOMEM;
+        se->va = vaddr;
+        se->parent_pte = parent_slot;
+        se->child_pte = child_slot;
+        *child_slot = 0;
+        return 0;
+    }
+
+    if (vma && (pte & PAGE_COW)) {
+        struct x86_fork_existing_cow_entry *ec =
+            (struct x86_fork_existing_cow_entry *)page_log_push(&w->child->existing_cow);
+        if (!ec)
+            return -ENOMEM;
+        ec->child_pte = NULL;
+        ec->pa = 0;
+        ec->acquired = false;
+#ifdef OS01_SELFTEST
+        if (sched_fork_test_hit(w->parent_pid, SCHED_FORK_TEST_X86_EXISTING_COW))
+            return -EOVERFLOW;
+#endif
+        uint64_t pa = x86_pte_4k_pa(pte);
+        int rc = pmm_cow_acquire(pa, false);
+        if (rc < 0)
+            return rc;
+#ifdef OS01_SELFTEST
+        sched_fork_test_resource_delta(w->parent_pid,
+                                       SCHED_FORK_RES_X86_EXISTING_COW, 1);
+#endif
+        ec->child_pte = child_slot;
+        ec->pa = pa;
+        ec->acquired = true;
+        *child_slot = pte;
+        mm_rss_add(w->child_mm, USER_RESIDENT_SPAN_4K);
+    } else if (vma && (vma->vm_flags & VMA_PROT_WRITE) &&
+               (pte & PAGE_WRITE)) {
+        struct x86_fork_first_cow_entry *fc =
+            (struct x86_fork_first_cow_entry *)page_log_push(&w->child->first_cow);
+        if (!fc)
+            return -ENOMEM;
+        fc->va = vaddr;
+        fc->parent_pte = parent_slot;
+        fc->child_pte = child_slot;
+        fc->orig_parent_pte = pte;
+        fc->pa = x86_pte_4k_pa(pte);
+        fc->demoted = false;
+        *child_slot = 0;
+    } else {
+        uint64_t new_phys = alloc_4k_page();
+        if (!new_phys)
+            return -ENOMEM;
+#ifdef OS01_SELFTEST
+        sched_fork_test_resource_delta(w->parent_pid,
+                                       SCHED_FORK_RES_X86_PRIVATE_4K, 1);
+#endif
+        memcpy((void *)Phy_To_Virt(new_phys),
+               (void *)Phy_To_Virt(x86_pte_4k_pa(pte)),
+               PAGE_4K_SIZE);
+        *child_slot = x86_pte_4k_make(
+            new_phys, x86_pte_4k_flags(pte) & ~PAGE_COW);
+        mm_rss_add(w->child_mm, USER_RESIDENT_SPAN_4K);
+    }
+    return 0;
+}
+
 static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
                              struct arch_fork_child *child)
 {
@@ -310,6 +494,18 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
     child->mm = child_mm;
     child->pgd = child_pgd;
     child->parent_pid = parent_pid;
+    child->first_cow_ctx.parent_pid = parent_pid;
+    child->first_cow_ctx.elem_size = sizeof(struct x86_fork_first_cow_entry);
+    child->existing_cow_ctx.parent_pid = parent_pid;
+    child->existing_cow_ctx.elem_size = sizeof(struct x86_fork_existing_cow_entry);
+    child->shared_ctx.parent_pid = parent_pid;
+    child->shared_ctx.elem_size = sizeof(struct x86_fork_shared_entry);
+    page_log_init(&child->first_cow, sizeof(struct x86_fork_first_cow_entry),
+                  &x86_fork_log_alloc_ops, &child->first_cow_ctx);
+    page_log_init(&child->existing_cow, sizeof(struct x86_fork_existing_cow_entry),
+                  &x86_fork_log_alloc_ops, &child->existing_cow_ctx);
+    page_log_init(&child->shared, sizeof(struct x86_fork_shared_entry),
+                  &x86_fork_log_alloc_ops, &child->shared_ctx);
 
     memcpy(child_mm, parent_mm, sizeof(mm_t));
     list_init(&child_mm->vma_list);
@@ -328,209 +524,22 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
     uint64_t *kernel_pgd = (uint64_t *)Phy_To_Virt((uint64_t)init_mm.pgdir);
     memcpy(&child_pgd[256], &kernel_pgd[256], 256 * sizeof(uint64_t));
 
-    /* Pass 1: stage child page tables, private copies, borrowed leaves,
+    /* Pass 1: lockstep dual-tree walk stages child page tables, private copies,
      * existing-COW refs, shared-backing reservations, and pending first-share slots. */
-    for (int l4 = 0; l4 < 256; l4++) {
-        uint64_t pgde = parent_pgd[l4];
-        if (!(pgde & PAGE_VALID))
-            continue;
-
-        uint64_t *parent_pud = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pgde));
-        uint64_t *child_pud = (uint64_t *)calloc(1, PAGE_4K_SIZE);
-        if (!child_pud) {
-            rc = -ENOMEM;
-            goto fail;
-        }
-#ifdef OS01_SELFTEST
-        sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_CHILD_PT, 1);
-#endif
-        child_pgd[l4] = Virt_To_Phy((uint64_t)child_pud) | PAGE_USER_PGD;
-
-        for (int l3 = 0; l3 < 512; l3++) {
-            uint64_t pude = parent_pud[l3];
-            if (!(pude & PAGE_VALID))
-                continue;
-
-            uint64_t *parent_pmd = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pude));
-            uint64_t *child_pmd = (uint64_t *)calloc(1, PAGE_4K_SIZE);
-            if (!child_pmd) {
-                rc = -ENOMEM;
-                goto fail;
-            }
-#ifdef OS01_SELFTEST
-            sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_CHILD_PT, 1);
-#endif
-            child_pud[l3] = Virt_To_Phy((uint64_t)child_pmd) | PAGE_USER_PUD;
-
-            for (int l2 = 0; l2 < 512; l2++) {
-                uint64_t pmde = parent_pmd[l2];
-                if (!(pmde & PAGE_VALID))
-                    continue;
-
-                if (pmde & PAGE_HUGE) {
-                    uint64_t vaddr_2m = ((uint64_t)l4 << 39)
-                                       | ((uint64_t)l3 << 30)
-                                       | ((uint64_t)l2 << 21);
-                    vma_t *vm = vm_area_lookup(parent_mm, vaddr_2m);
-                    if (vm && (vm->vm_flags & VMA_IO)) {
-                        child_pmd[l2] = pmde;
-                        continue;
-                    }
-                    struct Page *s = alloc_pages(ZONE_NORMAL, 1, 0);
-                    if (!s) {
-                        rc = -ENOMEM;
-                        goto fail;
-                    }
-#ifdef OS01_SELFTEST
-                    sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_PRIVATE_2M, 1);
-#endif
-                    uint64_t dst = (uint64_t)Phy_To_Virt(s->phy_address);
-                    uint64_t src = (uint64_t)Phy_To_Virt(x86_pte_2m_pa(pmde));
-                    uint64_t sz = PAGE_2M_SIZE;
-                    __asm__ __volatile__(
-                        "cld\n\t"
-                        "rep movsb\n\t"
-                        : "+S"(src), "+D"(dst), "+c"(sz)
-                        :
-                        : "memory"
-                    );
-                    child_pmd[l2] = x86_pte_2m_make(s->phy_address,
-                                                    x86_pte_2m_flags(pmde));
-                    mm_rss_add(child_mm, USER_RESIDENT_SPAN_2M);
-#ifdef OS01_SELFTEST
-                    if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_CLONE_A)) {
-                        rc = -ENOMEM;
-                        goto fail;
-                    }
-#endif
-                    continue;
-                }
-
-                uint64_t *parent_pte = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pmde));
-                uint64_t *child_pte = (uint64_t *)calloc(1, PAGE_4K_SIZE);
-                if (!child_pte) {
-                    rc = -ENOMEM;
-                    goto fail;
-                }
-#ifdef OS01_SELFTEST
-                sched_fork_test_resource_delta(parent_pid, SCHED_FORK_RES_X86_CHILD_PT, 1);
-#endif
-                child_pmd[l2] = Virt_To_Phy((uint64_t)child_pte) | (pmde & 0xfff);
-#ifdef OS01_SELFTEST
-                if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_CLONE_A)) {
-                    rc = -ENOMEM;
-                    goto fail;
-                }
-#endif
-
-                for (int l1 = 0; l1 < 512; l1++) {
-                    uint64_t pte = __atomic_load_n(&parent_pte[l1], __ATOMIC_RELAXED);
-                    if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
-                        continue;
-
-                    uint64_t vaddr = ((uint64_t)l4 << 39)
-                                   | ((uint64_t)l3 << 30)
-                                   | ((uint64_t)l2 << 21)
-                                   | ((uint64_t)l1 << 12);
-                    vma_t *vma = vm_area_lookup(parent_mm, vaddr);
-                    if (vma && (vma->vm_flags & VMA_IO)) {
-                        child_pte[l1] = pte;
-                        continue;
-                    }
-                    if (vma && vma->vm_shared_backing != NULL) {
-                        uint64_t irq_flags = spin_lock_irqsave(&parent_mm->lock);
-                        pte = parent_pte[l1];
-                        spin_unlock_irqrestore(&parent_mm->lock, irq_flags);
-                        if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
-                            continue;
-
-                        struct x86_fork_shared_entry *se =
-                            x86_fork_log_slot(parent_pid, &child->shared,
-                                              sizeof(*se), true);
-                        if (!se) {
-                            rc = -ENOMEM;
-                            goto fail;
-                        }
-                        se->va = vaddr;
-                        se->parent_pte = &parent_pte[l1];
-                        se->child_pte = &child_pte[l1];
-                        child_pte[l1] = 0;
-                        continue;
-                    }
-
-                    if (vma && (pte & PAGE_COW)) {
-                        struct x86_fork_existing_cow_entry *ec =
-                            x86_fork_log_slot(parent_pid, &child->existing_cow,
-                                              sizeof(*ec), false);
-                        if (!ec) {
-                            rc = -ENOMEM;
-                            goto fail;
-                        }
-#ifdef OS01_SELFTEST
-                        if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_X86_EXISTING_COW)) {
-                            rc = -EOVERFLOW;
-                            goto fail;
-                        }
-#endif
-                        uint64_t pa = x86_pte_4k_pa(pte);
-                        rc = pmm_cow_acquire(pa, false);
-                        if (rc < 0)
-                            goto fail;
-#ifdef OS01_SELFTEST
-                        sched_fork_test_resource_delta(parent_pid,
-                                                       SCHED_FORK_RES_X86_EXISTING_COW, 1);
-#endif
-                        ec->child_pte = &child_pte[l1];
-                        ec->pa = pa;
-                        child->existing_cow.tail->count++;
-                        child_pte[l1] = pte;
-                        mm_rss_add(child_mm, USER_RESIDENT_SPAN_4K);
-                    } else if (vma && (vma->vm_flags & VMA_PROT_WRITE) &&
-                               (pte & PAGE_WRITE)) {
-                        struct x86_fork_first_cow_entry *fc =
-                            x86_fork_log_slot(parent_pid, &child->first_cow,
-                                              sizeof(*fc), true);
-                        if (!fc) {
-                            rc = -ENOMEM;
-                            goto fail;
-                        }
-                        fc->va = vaddr;
-                        fc->parent_pte = &parent_pte[l1];
-                        fc->child_pte = &child_pte[l1];
-                        fc->orig_parent_pte = pte;
-                        fc->pa = x86_pte_4k_pa(pte);
-                        fc->demoted = false;
-                        child_pte[l1] = 0;
-                    } else {
-                        uint64_t new_phys = alloc_4k_page();
-                        if (!new_phys) {
-                            rc = -ENOMEM;
-                            goto fail;
-                        }
-#ifdef OS01_SELFTEST
-                        sched_fork_test_resource_delta(parent_pid,
-                                                       SCHED_FORK_RES_X86_PRIVATE_4K, 1);
-#endif
-                        memcpy((void *)Phy_To_Virt(new_phys),
-                               (void *)Phy_To_Virt(x86_pte_4k_pa(pte)),
-                               PAGE_4K_SIZE);
-                        child_pte[l1] = x86_pte_4k_make(
-                            new_phys, x86_pte_4k_flags(pte) & ~PAGE_COW);
-                        mm_rss_add(child_mm, USER_RESIDENT_SPAN_4K);
-                    }
-                }
-            }
-        }
-    }
+    struct x86_fork_walk_ctx wctx = {
+        .parent_mm  = parent_mm,
+        .child_mm   = child_mm,
+        .parent_pid = parent_pid,
+        .child      = child,
+    };
+    rc = pt_tree_walk_lockstep(parent_pgd, child_pgd, &x86_fork_pt_ops,
+                               x86_fork_on_l3_leaf, x86_fork_on_l2_huge, &wctx);
+    if (rc != 0)
+        goto fail;
 
     /* Pass 2: acquire first-share COW refs and demote parent PTEs. */
     bool any_demoted = false;
-    for (struct x86_fork_log_block *blk = child->first_cow.head;
-         blk != NULL; blk = blk->next) {
-        struct x86_fork_first_cow_entry *entries =
-            (struct x86_fork_first_cow_entry *)blk->data;
-        for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_first_cow_entry *fc = &entries[i];
+    PAGE_LOG_FOR_EACH(&child->first_cow, struct x86_fork_first_cow_entry, fc) {
 #ifdef OS01_SELFTEST
             if (sched_fork_test_hit(parent_pid, SCHED_FORK_TEST_X86_FIRST_COW)) {
                 rc = -EINVAL;
@@ -549,7 +558,6 @@ static int x86_fork_clone_mm(mm_t *parent_mm, pid_t parent_pid,
             mm_rss_add(child_mm, USER_RESIDENT_SPAN_4K);
             fc->demoted = true;
             any_demoted = true;
-        }
     }
 
     if (any_demoted)
@@ -665,12 +673,7 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)
                  child->parent_pid == g_x86_shared_obs.parent_pid;
 #endif
 
-    for (struct x86_fork_log_block *blk = child->shared.head;
-         blk != NULL; blk = blk->next) {
-        struct x86_fork_shared_entry *entries =
-            (struct x86_fork_shared_entry *)blk->data;
-        for (size_t i = 0; i < blk->count; i++) {
-            struct x86_fork_shared_entry *se = &entries[i];
+    PAGE_LOG_FOR_EACH(&child->shared, struct x86_fork_shared_entry, se) {
             uint64_t pte = __atomic_load_n(se->parent_pte, __ATOMIC_ACQUIRE);
             bool written = false;
             if (pte & (PAGE_VALID | PAGE_PROTNONE)) {
@@ -704,7 +707,6 @@ void arch_fork_commit_child(task_t *tsk, struct arch_fork_child *child)
 #else
             (void)written;
 #endif
-        }
     }
 }
 
