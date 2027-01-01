@@ -924,6 +924,12 @@ $(TEST_BLD)/test_procfs_suite.o: $(TEST_CASES)/test_procfs_suite.c
 $(TEST_BLD)/test_procfs_suite.elf: $(TEST_BLD)/test_procfs_suite.o $(LINK_GROUP_procfs-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_procfs-suite) -o $@ $^
 
+$(TEST_BLD)/test_pt_tree.o: $(TEST_CASES)/test_pt_tree.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pt-tree)),$(LINK_CFLAGS_pt-tree),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_pt_tree.elf: $(TEST_BLD)/test_pt_tree.o $(LINK_GROUP_pt-tree)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pt-tree) -o $@ $^
+
 $(TEST_BLD)/test_pty_winsize.o: $(TEST_CASES)/test_pty_winsize.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pty-winsize)),$(LINK_CFLAGS_pty-winsize),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

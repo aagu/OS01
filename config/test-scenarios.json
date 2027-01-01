@@ -16049,6 +16049,30 @@
         "action": "unique",
         "reason": "Primary host unit test verifying heterogeneous CPU capacity model, MIDR decode, placement, and oscillation-free balancing"
       }
+    },
+    {
+      "id": "memory.pt_tree.host",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "pt_tree",
+      "trigger": "host target invokes test_pt_tree",
+      "assertions": [
+        "test_pt_tree passes all shared 4-level page-table walker assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_pt_tree"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_pt_tree.c",
+        "selector": "test_pt_tree",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for arch-neutral 4-level page-table teardown and lockstep traversal"
+      }
     }
   ]
 }

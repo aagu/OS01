@@ -36,6 +36,7 @@
                                      * spin_unlock (Task 17 §5.4) */
 #include <arch/mmu.h>
 #include <arch/aarch64/page_table.h>
+#include <memory/pt_tree.h>
 #include <kasan/kasan.h>
 #include <errno.h>
 #include <arch/aarch64/vmm_backend.h>
@@ -1697,4 +1698,113 @@ int aarch64_pt_walk_4k(uint64_t *root, uint64_t start_va, uint64_t end_va,
     }
 
     return AARCH64_PT_OK;
+}
+
+/* ── Single-pass post-order user tree teardown (M1) ───────────────── */
+
+struct a64_teardown_ctx {
+    aarch64_pt_leaf_cb_t cb;
+    void                *user_ctx;
+    int                  first_err;
+};
+
+static bool a64_pt_tree_is_table(uint64_t pte, unsigned level)
+{
+    (void)level;
+    return (pte & (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE)) ==
+           (AARCH64_PT_DESC_VALID | AARCH64_PT_DESC_TABLE);
+}
+
+static uint64_t a64_pt_tree_table_pa(uint64_t pte)
+{
+    return pte & AARCH64_PT_PA_MASK;
+}
+
+static uint64_t *a64_pt_tree_pa_to_va(void *ctx, uint64_t pa)
+{
+    (void)ctx;
+    return (uint64_t *)(uintptr_t)(pa + ARCH_PAGE_OFFSET);
+}
+
+static bool a64_pt_tree_is_leaf_present(uint64_t pte)
+{
+    return ((pte & AARCH64_PT_DESC_VALID) != 0) ||
+           ((pte & AARCH64_PT_SOFTWARE_PROTNONE) != 0);
+}
+
+static void a64_pt_tree_free_table(void *ctx, uint64_t pa, unsigned level)
+{
+    (void)ctx;
+    (void)level;
+    free_4k_page(pa);
+}
+
+static void a64_pt_tree_sync_stores(void *ctx)
+{
+    (void)ctx;
+    dsb_ishst();
+}
+
+static const struct pt_tree_ops a64_teardown_ops = {
+    .is_table        = a64_pt_tree_is_table,
+    .is_l2_huge_leaf = NULL,
+    .table_pa        = a64_pt_tree_table_pa,
+    .pa_to_va        = a64_pt_tree_pa_to_va,
+    .is_leaf_present = a64_pt_tree_is_leaf_present,
+    .free_table      = a64_pt_tree_free_table,
+    .sync_stores     = a64_pt_tree_sync_stores,
+    .user_l0_limit   = PT_TREE_ENTRIES,
+};
+
+static void a64_teardown_l3_cb(void *raw_ctx, uint64_t va, uint64_t *pte_slot)
+{
+    struct a64_teardown_ctx *tctx = (struct a64_teardown_ctx *)raw_ctx;
+    uint64_t desc = *pte_slot;
+    uint64_t leaf_pa = 0;
+    uint64_t leaf_sw = 0;
+    uint32_t leaf_perm = 0;
+    bool stashed = false;
+    int dec_rc = AARCH64_PT_OK;
+
+    if ((desc & AARCH64_PT_DESC_VALID) != 0) {
+        dec_rc = decode_perm(desc, &leaf_perm, &leaf_sw);
+        if (dec_rc == AARCH64_PT_OK)
+            leaf_pa = desc & AARCH64_PT_PA_MASK;
+    } else if ((desc & AARCH64_PT_SOFTWARE_PROTNONE) != 0) {
+        leaf_sw = desc & AARCH64_PT_SW_ALLOWED_MASK;
+        dec_rc = validate_leaf_sw(0, leaf_sw);
+        if (dec_rc == AARCH64_PT_OK) {
+            leaf_pa = desc & AARCH64_PT_PA_MASK;
+            stashed = true;
+        }
+    } else {
+        return;
+    }
+
+    if (dec_rc != AARCH64_PT_OK) {
+        if (tctx->first_err == AARCH64_PT_OK)
+            tctx->first_err = dec_rc;
+        return;
+    }
+
+    int cb_rc = tctx->cb(va, leaf_pa, leaf_perm, leaf_sw, stashed, tctx->user_ctx);
+    if (cb_rc != 0 && tctx->first_err == AARCH64_PT_OK)
+        tctx->first_err = cb_rc;
+}
+
+int aarch64_pt_teardown_user_4k(uint64_t *root,
+                                aarch64_pt_leaf_cb_t cb, void *ctx)
+{
+    vmm_gate_check();
+    int rv = root_valid(root);
+    if (rv != AARCH64_PT_OK) return rv;
+    if (cb == NULL) return AARCH64_PT_EINVAL;
+
+    struct a64_teardown_ctx tctx = {
+        .cb        = cb,
+        .user_ctx  = ctx,
+        .first_err = AARCH64_PT_OK,
+    };
+    pt_tree_teardown_user(root, &a64_teardown_ops, a64_teardown_l3_cb, NULL, &tctx);
+    return tctx.first_err;
 }

@@ -156,4 +156,8 @@ int arch_vmm_user_batch_unmap_4k(const struct aarch64_vmm_user_batch *b,
                                  uint64_t virt, uint64_t *phys_out,
                                  uint32_t *old_vm_out);
 
+
+int arch_vmm_user_teardown_4k(uint64_t *pgdir,
+                              arch_vmm_leaf_cb_t cb, void *ctx);
+
 #endif
