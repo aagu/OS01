@@ -32,7 +32,8 @@
 #include <selftest/aarch64_user_runtime.h>
 #endif
 #include <memory/memory.h>      /* Phy_To_Virt */
-#include <memory/pmm.h>         /* alloc_4k_page / free_4k_page / PAGE_4K_* */
+#include <memory/pmm.h>
+#include <memory/page_log.h>         /* alloc_4k_page / free_4k_page / PAGE_4K_* */
 #include <memory/shared_backing.h>  /* inode MAP_SHARED object registry */
 #include <memory/slab.h>        /* kmalloc / kfree */
 #include <memory/user_resident.h>
@@ -1522,30 +1523,7 @@ int user_vm_fault(mm_t *mm, uint64_t far, bool write)
 
 /* ── Copy pre-instantiation ────────────────────────────────────── */
 
-struct copy_new_stage {
-    struct copy_new_stage *next;
-    uint64_t               va;
-};
 
-static void copy_new_stages_free(struct copy_new_stage *head)
-{
-    while (head) {
-        struct copy_new_stage *next = head->next;
-        kfree(head);
-        head = next;
-    }
-}
-
-static void copy_new_stages_rollback(mm_t *mm, uint64_t *root,
-                                     struct copy_new_stage *head)
-{
-    while (head) {
-        struct copy_new_stage *next = head->next;
-        leaf_remove_and_release(mm, root, head->va);
-        kfree(head);
-        head = next;
-    }
-}
 
 struct copy_cow_stage {
     uint64_t           va;
@@ -1632,7 +1610,8 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
             return -ENOMEM;
     }
 
-    struct copy_new_stage *new_stages = NULL;
+    struct page_log new_log;
+    page_log_init(&new_log, sizeof(uint64_t), NULL, NULL);
 
     /* Pass 2 — preallocate every multi-reference private copy and log
      * unique-reference upgrades. */
@@ -1686,20 +1665,18 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
             goto fail;
         }
 
-        struct copy_new_stage *ns = kmalloc(sizeof(*ns));
-        if (!ns) {
-            rc = -ENOMEM;
-            goto fail;
-        }
         int irc = instantiate_absent(mm, va, write, map_vm);
         if (irc != 0) {
-            kfree(ns);
             rc = irc;
             goto fail;
         }
-        ns->va = va;
-        ns->next = new_stages;
-        new_stages = ns;
+        uint64_t *vap = (uint64_t *)page_log_push(&new_log);
+        if (!vap) {
+            leaf_remove_and_release(mm, root, va);
+            rc = -ENOMEM;
+            goto fail;
+        }
+        *vap = va;
     }
 
     /* Pass 4 — commit COW leaves and reference accounting. */
@@ -1723,14 +1700,17 @@ int user_vm_prepare_copy(mm_t *mm, uint64_t addr, size_t len, bool write)
         }
     }
 
-    copy_new_stages_free(new_stages);
+    page_log_free(&new_log);
     kfree(cow);
     return 0;
 
 fail:
     for (size_t i = 0; i < ncow; i++)
         user_vm_cow_cancel(&cow[i].cow);
-    copy_new_stages_rollback(mm, root, new_stages);
+    PAGE_LOG_FOR_EACH_REV(&new_log, uint64_t, vap) {
+        leaf_remove_and_release(mm, root, *vap);
+    }
+    page_log_free(&new_log);
     kfree(cow);
     return rc;
 }
