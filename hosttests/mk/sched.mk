@@ -1447,7 +1447,7 @@ $(TEST_BLD)/arch_fork_validate_stubs.o: \
 
 # test_arch_fork_validate — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_arch-fork-validate = $(ARCH_FORK_VALIDATE_HOST_CFLAGS)
-LINK_GROUP_arch-fork-validate = $(TEST_BLD)/arch_fork_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/arch_fork_validate_stubs.o
+LINK_GROUP_arch-fork-validate = $(TEST_BLD)/arch_fork_production.o $(TEST_BLD)/pt_tree_production.o $(TEST_BLD)/page_log_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/arch_fork_validate_stubs.o
 LINK_LDFLAGS_arch-fork-validate = -Wl,--wrap=calloc
 
 
