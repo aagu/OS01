@@ -3,6 +3,7 @@
 #include <memory/vmm.h>        // tlb_shootdown (shared broadcast)
 #include <memory/vma.h>        // vma_t, VMA_IO
 #include <memory/user_resident.h>
+#include <memory/pt_tree.h>
 #include <arch/x86_64/mm_rss.h>
 #include <arch/x86_64/vmm.h>   // raw x86 page-table API + kernel_map
 #include <arch/x86_64/pte.h>   // PAGE_* x86 hardware PTE bits (Task 14 split)
@@ -232,94 +233,117 @@ void x86_fork_test_note_reclaim(uint64_t *root,
 }
 #endif
 
+struct x86_teardown_ctx {
+    mm_t *mm;
+    ptbl_t pgdir;
+#ifdef OS01_SELFTEST
+    pid_t watch_pid;
+    bool watched;
+#endif
+};
+
+static bool x86_pt_is_table(uint64_t pte, unsigned level)
+{
+    if (!(pte & PAGE_VALID))
+        return false;
+    if (level == 2 && (pte & PAGE_HUGE))
+        return false;
+    return level < 3;
+}
+
+static bool x86_pt_is_l2_huge(uint64_t pte)
+{
+    return (pte & (PAGE_VALID | PAGE_HUGE)) == (PAGE_VALID | PAGE_HUGE);
+}
+
+static uint64_t x86_pt_table_pa(uint64_t pte)
+{
+    return x86_pte_4k_pa(pte);
+}
+
+static uint64_t *x86_pt_pa_to_va(void *ctx, uint64_t table_pa)
+{
+    (void)ctx;
+    return (uint64_t *)Phy_To_Virt(table_pa);
+}
+
+static bool x86_pt_is_leaf_present(uint64_t pte)
+{
+    return (pte & (PAGE_VALID | PAGE_PROTNONE)) != 0;
+}
+
+static void x86_pt_teardown_free_table(void *ctx, uint64_t table_pa, unsigned level)
+{
+    (void)level;
+    kfree((void *)Phy_To_Virt(table_pa));
+#ifdef OS01_SELFTEST
+    struct x86_teardown_ctx *tctx = (struct x86_teardown_ctx *)ctx;
+    if (tctx && tctx->watched)
+        sched_fork_test_resource_delta(tctx->watch_pid,
+                                       SCHED_FORK_RES_X86_CHILD_PT, -1);
+#else
+    (void)ctx;
+#endif
+}
+
+static void x86_pt_teardown_leaf_4k(void *ctx, uint64_t va, uint64_t *pte_slot)
+{
+    (void)pte_slot;
+    struct x86_teardown_ctx *tctx = (struct x86_teardown_ctx *)ctx;
+    struct user_resident_leaf leaf = {0};
+    if (x86_mm_resident_take(tctx->mm, tctx->pgdir, va, NULL, &leaf, NULL) < 0)
+        x86_user_resident_invariant("vmm_free_user_map: bad 4K leaf");
+    x86_fork_test_note_reclaim(tctx->pgdir, &leaf);
+    x86_user_resident_finish(&leaf);
+}
+
+static void x86_pt_teardown_leaf_2m(void *ctx, uint64_t va, uint64_t *pte_slot)
+{
+    (void)pte_slot;
+    struct x86_teardown_ctx *tctx = (struct x86_teardown_ctx *)ctx;
+    struct user_resident_leaf leaf = {0};
+    if (x86_mm_resident_take(tctx->mm, tctx->pgdir, va, NULL, &leaf, NULL) < 0)
+        x86_user_resident_invariant("vmm_free_user_map: bad 2M leaf");
+    x86_fork_test_note_reclaim(tctx->pgdir, &leaf);
+    x86_user_resident_finish(&leaf);
+}
+
 static void vmm_free_user_map_impl(mm_t *mm, ptbl_t pgdir)
 {
     if (!pgdir)
         return;
 
+    struct x86_teardown_ctx tctx = {
+        .mm = mm,
+        .pgdir = pgdir,
+    };
 #ifdef OS01_SELFTEST
     uint64_t *watch_root = __atomic_load_n(&g_watch_free_root, __ATOMIC_ACQUIRE);
-    pid_t watch_pid = __atomic_load_n(&g_watch_parent_pid, __ATOMIC_ACQUIRE);
-    bool watched = (watch_root != NULL && pgdir == watch_root && watch_pid > 0);
+    tctx.watch_pid = __atomic_load_n(&g_watch_parent_pid, __ATOMIC_ACQUIRE);
+    tctx.watched = (watch_root != NULL && pgdir == watch_root && tctx.watch_pid > 0);
 #endif
 
-    // Walk PGD entries 0-255 (user half). Entries 256-511 are
-    // shared kernel entries and must not be freed.
-    for (int l0 = 0; l0 < 256; l0++) {
-        uint64_t pgde = pgdir[l0];
-        if (!(pgde & PAGE_VALID))
-            continue;
+    static const struct pt_tree_ops ops = {
+        .is_table = x86_pt_is_table,
+        .is_l2_huge_leaf = x86_pt_is_l2_huge,
+        .table_pa = x86_pt_table_pa,
+        .pa_to_va = x86_pt_pa_to_va,
+        .is_leaf_present = x86_pt_is_leaf_present,
+        .free_table = x86_pt_teardown_free_table,
+        .user_l0_limit = 256,
+    };
 
-        uint64_t *pud = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pgde));
-
-        // Walk PUD entries (pointers to PMD pages)
-        for (int l1 = 0; l1 < 512; l1++) {
-            uint64_t pude = pud[l1];
-            if (!(pude & PAGE_VALID))
-                continue;
-
-            uint64_t *pmd = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pude));
-
-            // Walk PMD entries (2 MiB pages via PAGE_HUGE)
-            for (int l2 = 0; l2 < 512; l2++) {
-                uint64_t pmde = pmd[l2];
-                if (!(pmde & PAGE_VALID))
-                    continue;
-
-                if (pmde & PAGE_HUGE) {
-                    uint64_t va = ((uint64_t)l0 << PAGE_PGD_SHIFT) |
-                                  ((uint64_t)l1 << PAGE_1G_SHIFT)  |
-                                  ((uint64_t)l2 << PAGE_2M_SHIFT);
-                    struct user_resident_leaf leaf = {0};
-                    if (x86_mm_resident_take(mm, pgdir, va, NULL, &leaf, NULL) < 0)
-                        x86_user_resident_invariant("vmm_free_user_map: bad 2M leaf");
-                    x86_fork_test_note_reclaim(pgdir, &leaf);
-                    x86_user_resident_finish(&leaf);
-                } else {
-                    uint64_t *pt = (uint64_t *)Phy_To_Virt(x86_pte_4k_pa(pmde));
-                    for (int l3 = 0; l3 < 512; l3++) {
-                        uint64_t pte = pt[l3];
-                        if (!(pte & (PAGE_VALID | PAGE_PROTNONE)))
-                            continue;
-                        uint64_t va = ((uint64_t)l0 << PAGE_PGD_SHIFT) |
-                                      ((uint64_t)l1 << PAGE_1G_SHIFT)  |
-                                      ((uint64_t)l2 << PAGE_2M_SHIFT)  |
-                                      ((uint64_t)l3 << PAGE_4K_SHIFT);
-                        struct user_resident_leaf leaf = {0};
-                        if (x86_mm_resident_take(mm, pgdir, va, NULL, &leaf, NULL) < 0)
-                            x86_user_resident_invariant("vmm_free_user_map: bad 4K leaf");
-                        x86_fork_test_note_reclaim(pgdir, &leaf);
-                        x86_user_resident_finish(&leaf);
-                    }
-                    kfree(pt);
-#ifdef OS01_SELFTEST
-                    if (watched)
-                        sched_fork_test_resource_delta(watch_pid,
-                                                       SCHED_FORK_RES_X86_CHILD_PT, -1);
-#endif
-                }
-            }
-
-            kfree(pmd);
-#ifdef OS01_SELFTEST
-            if (watched)
-                sched_fork_test_resource_delta(watch_pid,
-                                               SCHED_FORK_RES_X86_CHILD_PT, -1);
-#endif
-        }
-
-        kfree(pud);
-#ifdef OS01_SELFTEST
-        if (watched)
-            sched_fork_test_resource_delta(watch_pid,
-                                           SCHED_FORK_RES_X86_CHILD_PT, -1);
-#endif
-    }
+    /* Walk PGD entries 0-255 (user half). Entries 256-511 are
+     * shared kernel entries and must not be freed. */
+    pt_tree_teardown_user(pgdir, &ops,
+                          x86_pt_teardown_leaf_4k,
+                          x86_pt_teardown_leaf_2m,
+                          &tctx);
 
     kfree(pgdir);
 #ifdef OS01_SELFTEST
-    if (watched)
-        sched_fork_test_resource_delta(watch_pid,
+    if (tctx.watched)
+        sched_fork_test_resource_delta(tctx.watch_pid,
                                        SCHED_FORK_RES_X86_CHILD_PT, -1);
 #endif
 }
