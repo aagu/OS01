@@ -114,6 +114,7 @@ The native ABI defines 103 syscall numbers (0–102). The table below uses x86_6
 | 100 | `SYS_pledge` | rdi=allow_mask, rsi=flags | Monotonically narrow allowed syscall categories (`OS01_PLEDGE_STDIO`, `OS01_PLEDGE_PATH_OPEN`, `OS01_PLEDGE_ALL`); shared across threads and inherited across `fork`/`exec` |
 | 101 | `SYS_mount` | rdi=source, rsi=target, rdx=fstype, r10=mountflags, r8=data | Mount a filesystem (`ext2`, `fat32`, `tmpfs`, `procfs`, `devfs`) at `target`; supports `MS_RDONLY` and validates user pointers via uaccess |
 | 102 | `SYS_umount2` | rdi=target, rsi=flags | Unmount a mounted filesystem at `target`; rejects busy mounts with `-EBUSY` unless `MNT_FORCE` (poisons active nodes with `-EIO` and defers teardown) or `MNT_DETACH` is passed |
+| 103 | `SYS_clock_settime` | rdi=clk_id, rsi=tp | Set `CLOCK_REALTIME` wall-clock time (returns `-EINVAL` for other clocks or out-of-range values; best-effort RTC writeback; denied when pledged) |
 
 ## Definitions
 
