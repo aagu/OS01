@@ -673,6 +673,70 @@ static int wm_cli_on_shell_window_list(void *user_ctx,
     return 0;
 }
 
+static int wm_cli_on_shell_window_list_v2(void *user_ctx,
+                                          const wm_msg_hdr_t *hdr,
+                                          const wm_evt_shell_window_list_v2_view_t *ev) {
+    (void)hdr;
+    wm_client_t *client = (wm_client_t *)user_ctx;
+    if (!client || !ev) {
+        return -1;
+    }
+    if ((client->chan.negotiated_caps & WM_CAP_APP_ID) == 0u) {
+        return -1;
+    }
+    if (ev->hdr.count > WM_SHELL_MAX_WINDOWS) {
+        return -1;
+    }
+    wm_shell_window_info_v2_t aligned_v2[WM_SHELL_MAX_WINDOWS];
+    const wm_shell_window_info_v2_t *v2_ptr = NULL;
+    if (ev->hdr.count > 0u) {
+        if (!ev->windows) {
+            return -1;
+        }
+        memcpy(aligned_v2, ev->windows,
+               (size_t)ev->hdr.count * sizeof(wm_shell_window_info_v2_t));
+        v2_ptr = aligned_v2;
+    }
+    if (client->shell_window_list_v2_callback) {
+        client->shell_window_list_v2_callback(client, &ev->hdr, v2_ptr,
+                                              client->shell_window_list_v2_user_data);
+        return 0;
+    }
+    if (!client->callbacks.on_shell_window_list) {
+        return 0;
+    }
+    wm_evt_shell_window_list_t old_hdr;
+    memset(&old_hdr, 0, sizeof(old_hdr));
+    old_hdr.generation = ev->hdr.generation;
+    old_hdr.focused_handle = ev->hdr.focused_handle;
+    old_hdr.form_factor = ev->hdr.form_factor;
+    old_hdr.scale_pct = ev->hdr.scale_pct;
+    old_hdr.flags = ev->hdr.flags;
+    old_hdr.count = ev->hdr.count;
+    wm_shell_window_info_t aligned[WM_SHELL_MAX_WINDOWS];
+    const wm_shell_window_info_t *win_ptr = NULL;
+    if (ev->hdr.count > 0u) {
+        memset(aligned, 0, (size_t)ev->hdr.count * sizeof(aligned[0]));
+        for (uint32_t i = 0; i < ev->hdr.count; ++i) {
+            const wm_shell_window_info_v2_t *src = &aligned_v2[i];
+            aligned[i].handle = src->handle;
+            aligned[i].pid = src->pid;
+            aligned[i].layer = src->layer;
+            aligned[i].mode = src->mode;
+            aligned[i].flags = src->flags;
+            aligned[i].frame_x = src->frame_x;
+            aligned[i].frame_y = src->frame_y;
+            aligned[i].frame_w = src->frame_w;
+            aligned[i].frame_h = src->frame_h;
+            memcpy(aligned[i].title, src->title, sizeof(aligned[i].title));
+        }
+        win_ptr = aligned;
+    }
+    client->callbacks.on_shell_window_list(client, &old_hdr, win_ptr,
+                                           client->user_data);
+    return 0;
+}
+
 static int wm_cli_on_shell_hotkey(void *user_ctx,
                                   const wm_msg_hdr_t *hdr,
                                   const wm_evt_shell_hotkey_t *ev) {
@@ -727,6 +791,7 @@ static const wm_proto_evt_ops_t s_wm_client_evt_ops = {
     .on_clipboard_data = wm_cli_on_clipboard_data,
     .on_clipboard_changed = wm_cli_on_clipboard_changed,
     .on_shell_window_list = wm_cli_on_shell_window_list,
+    .on_shell_window_list_v2 = wm_cli_on_shell_window_list_v2,
     .on_shell_hotkey = wm_cli_on_shell_hotkey,
     .on_dismiss = wm_cli_on_dismiss,
     .on_output_scale = wm_cli_on_output_scale,
@@ -956,7 +1021,7 @@ static int wm_client_handshake(wm_client_t *client, bool request_shell_mgmt) {
     } else {
         hello.client_version = WM_PROTO_VERSION;
         hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS |
-                             WM_CAP_LAYER_V2 | WM_CAP_CURSOR |
+                             WM_CAP_LAYER_V2 | WM_CAP_CURSOR | WM_CAP_APP_ID |
                              (request_shell_mgmt ? WM_CAP_SHELL_MGMT : 0u);
     }
 
@@ -1466,6 +1531,18 @@ int wm_clipboard_request(wm_client_t *client, uint32_t *out_serial) {
     if (out_serial) {
         *out_serial = serial;
     }
+    return 0;
+}
+
+int wm_shell_set_window_list_v2_callback(wm_client_t *client,
+                                         wm_shell_window_list_v2_fn callback,
+                                         void *user_data) {
+    if (!client) {
+        errno = EINVAL;
+        return -1;
+    }
+    client->shell_window_list_v2_callback = callback;
+    client->shell_window_list_v2_user_data = user_data;
     return 0;
 }
 

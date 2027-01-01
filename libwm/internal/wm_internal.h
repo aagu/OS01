@@ -57,6 +57,8 @@ struct wm_client {
     bool connected;
     bool disconnect_notified;
     wm_callbacks_t callbacks;
+    wm_shell_window_list_v2_fn shell_window_list_v2_callback;
+    void *shell_window_list_v2_user_data;
     void *user_data;
     wm_screen_info_t screen;
 

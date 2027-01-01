@@ -1,6 +1,7 @@
 #ifndef OS01_WM_PROTO_H
 #define OS01_WM_PROTO_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -62,6 +63,12 @@ int wm_proto_lz4_compress(const uint8_t *src, size_t src_len,
 
 int wm_proto_lz4_decompress(const uint8_t *src, size_t src_len,
                             uint8_t *dst, size_t dst_cap);
+
+/*
+ * Validate an application ID: [a-z0-9][a-z0-9_-]{0,22}, NUL-terminated within
+ * WM_APP_ID_MAX bytes. Empty and NULL IDs are rejected.
+ */
+bool wm_proto_valid_app_id(const char *id);
 
 /*
  * Validate an on-wire shm short name (no leading '/') against the peer's

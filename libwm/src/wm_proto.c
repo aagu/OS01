@@ -172,6 +172,32 @@ int wm_proto_try_decode_frame(const uint8_t *src, size_t src_len,
     return 1;
 }
 
+bool wm_proto_valid_app_id(const char *id) {
+    size_t len = 0u;
+
+    if (!id) {
+        return false;
+    }
+    while (len < WM_APP_ID_MAX && id[len] != '\0') {
+        len++;
+    }
+    if (len == 0u || len >= WM_APP_ID_MAX) {
+        return false;
+    }
+    if (!((id[0] >= 'a' && id[0] <= 'z') || (id[0] >= '0' && id[0] <= '9'))) {
+        return false;
+    }
+    for (size_t i = 1; i < len; i++) {
+        char c = id[i];
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '_' || c == '-') {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
 int wm_proto_validate_shm_name(const char *name, uint32_t peer_pid) {
     size_t len = 0;
     char prefix[32];

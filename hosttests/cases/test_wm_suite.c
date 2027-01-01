@@ -942,8 +942,10 @@ static void test_wm_client_end_to_end(void) {
 #include "wm_server.h"
 #include "wm_wallpaper.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -3778,7 +3780,7 @@ static void test_wm_idl_roundtrip_all(void) {
     size_t meta_count = 0;
     const wm_proto_msg_meta_t *tbl = wm_proto_msg_meta_table(&meta_count);
     assert_not_null(tbl);
-    assert_eq(meta_count, 42u);
+    assert_eq(meta_count, 44u);
 
     uint8_t buf[WM_V2_MAX_PAYLOAD_BYTES + 64u];
     size_t out_len = 0, consumed = 0;
@@ -6057,5 +6059,430 @@ static void test_wm_cursor_arbitration_and_dirty(void)
     unlink(sock_path);
 }
 
+/* ── GUI app catalog Task 1: WM_CAP_APP_ID wire layout, validation & API ── */
+
+static int appid_recv_frame(int fd, wm_msg_hdr_t *out_hdr, uint8_t *payload, size_t cap)
+{
+    uint8_t *hp = (uint8_t *)out_hdr;
+    size_t got = 0;
+    while (got < sizeof(*out_hdr)) {
+        ssize_t n = recv(fd, hp + got, sizeof(*out_hdr) - got, 0);
+        if (n <= 0) {
+            return -1;
+        }
+        got += (size_t)n;
+    }
+    if (out_hdr->length > cap) {
+        return -1;
+    }
+    got = 0;
+    while (got < out_hdr->length) {
+        ssize_t n = recv(fd, payload + got, out_hdr->length - got, 0);
+        if (n <= 0) {
+            return -1;
+        }
+        got += (size_t)n;
+    }
+    return 0;
+}
+
+static int appid_send_all(int fd, const uint8_t *buf, size_t len)
+{
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = send(fd, buf + off, len - off, MSG_NOSIGNAL);
+        if (n <= 0) {
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+typedef struct appid_bad_srv {
+    int listen_fd;
+    char sock_path[110];
+    pthread_t thread;
+} appid_bad_srv_t;
+
+static void *appid_bad_srv_main(void *arg)
+{
+    appid_bad_srv_t *s = (appid_bad_srv_t *)arg;
+    int cfd = accept(s->listen_fd, NULL, NULL);
+    if (cfd < 0) {
+        return NULL;
+    }
+    uint8_t rbuf[256];
+    (void)recv(cfd, rbuf, sizeof(rbuf), 0);
+
+    wm_evt_welcome_t wel;
+    memset(&wel, 0, sizeof(wel));
+    wel.server_version = WM_PROTO_VERSION;
+    wel.capabilities = 0u; /* server did not negotiate WM_CAP_APP_ID */
+    wel.screen_width = 800u;
+    wel.screen_height = 600u;
+    wel.format = WM_FORMAT_XRGB8888;
+    uint8_t wbuf[512];
+    size_t wlen = 0;
+    if (wm_proto_encode_evt_welcome(wbuf, sizeof(wbuf), WM_PROTO_VERSION, 0u, &wel, &wlen) == 0) {
+        (void)send(cfd, wbuf, wlen, 0);
+    }
+
+    wm_evt_shell_window_list_v2_t ev2;
+    memset(&ev2, 0, sizeof(ev2));
+    ev2.generation = 1u;
+    ev2.count = 0u;
+    if (wm_proto_encode_evt_shell_window_list_v2(wbuf, sizeof(wbuf), WM_PROTO_VERSION,
+                                                 0u, &ev2, NULL, &wlen) == 0) {
+        (void)send(cfd, wbuf, wlen, 0);
+    }
+    usleep(100000);
+    close(cfd);
+    return NULL;
+}
+
+static void test_app_id_wire(void)
+{
+    TEST_SUITE("WM_CAP_APP_ID wire layout, validation, surface API & server rejection");
+    _Static_assert(sizeof(wm_shell_window_info_t) == 100u, "v1");
+    _Static_assert(sizeof(wm_shell_window_info_v2_t) == 124u, "v2");
+    _Static_assert(sizeof(wm_evt_shell_window_list_v2_t) + 32u * 124u == 3992u, "payload");
+    _Static_assert(WM_APP_ID_MAX == 24, "app id max");
+    _Static_assert(WM_CAP_APP_ID == (1u << 10), "app id capability bit");
+    _Static_assert(sizeof(wm_req_set_app_id_t) == 24u, "set_app_id ABI");
+
+    assert_true(wm_proto_valid_app_id("pulse"));
+    assert_true(wm_proto_valid_app_id("terminal"));
+    assert_true(wm_proto_valid_app_id("a"));
+    assert_true(wm_proto_valid_app_id("0"));
+    assert_true(wm_proto_valid_app_id("a_b-c9"));
+    assert_true(wm_proto_valid_app_id("abcdefghijklmnopqrstuvw"));
+    assert_false(wm_proto_valid_app_id(NULL));
+    assert_false(wm_proto_valid_app_id(""));
+    assert_false(wm_proto_valid_app_id("Pulse"));
+    assert_false(wm_proto_valid_app_id("-pulse"));
+    assert_false(wm_proto_valid_app_id("_pulse"));
+    assert_false(wm_proto_valid_app_id("pulse.app"));
+    assert_false(wm_proto_valid_app_id("pulse app"));
+    assert_false(wm_proto_valid_app_id("caf\xc3\xa9"));
+    assert_false(wm_proto_valid_app_id("abcdefghijklmnopqrstuvwx"));
+    char nonul[WM_APP_ID_MAX];
+    memset(nonul, 'a', sizeof(nonul));
+    assert_false(wm_proto_valid_app_id(nonul));
+
+    uint8_t buf[sizeof(wm_msg_hdr_t) + WM_MAX_PAYLOAD_BYTES];
+    size_t written = 0;
+
+    /* 23-char ID round-trip */
+    wm_evt_shell_window_list_v2_t wl2;
+    memset(&wl2, 0, sizeof(wl2));
+    wl2.generation = 3u;
+    wl2.focused_handle = 5u;
+    wl2.form_factor = 0u;
+    wl2.scale_pct = 100u;
+    wl2.count = 1u;
+    wm_shell_window_info_v2_t info2;
+    memset(&info2, 0, sizeof(info2));
+    info2.handle = 5u;
+    info2.pid = 77u;
+    info2.layer = WM_LAYER_NORMAL;
+    info2.mode = WM_SHELL_MODE_FLOATING;
+    info2.flags = WM_SHELL_WIN_FOCUSED;
+    info2.frame_w = 640u;
+    info2.frame_h = 480u;
+    memcpy(info2.title, "Terminal", 9u);
+    memcpy(info2.app_id, "abcdefghijklmnopqrstuvw", 24u);
+    assert_eq(0, wm_proto_encode_evt_shell_window_list_v2(buf, sizeof(buf),
+                                                          WM_PROTO_VERSION, 0u,
+                                                          &wl2, &info2, &written));
+    assert_eq(sizeof(wm_msg_hdr_t) + 24u + 124u, written);
+    wm_evt_shell_window_list_v2_view_t view2;
+    assert_eq(0, wm_proto_decode_evt_shell_window_list_v2(buf + sizeof(wm_msg_hdr_t),
+                                                          24u + 124u, &view2));
+    assert_eq(1u, view2.hdr.count);
+    assert_eq(5u, view2.windows[0].handle);
+    assert_eq(0, strcmp(view2.windows[0].app_id, "abcdefghijklmnopqrstuvw"));
+    assert_eq(0, strcmp(view2.windows[0].title, "Terminal"));
+
+    /* Empty app_id (undeclared window) round-trip */
+    info2.app_id[0] = '\0';
+    assert_eq(0, wm_proto_encode_evt_shell_window_list_v2(buf, sizeof(buf),
+                                                          WM_PROTO_VERSION, 0u,
+                                                          &wl2, &info2, &written));
+    assert_eq(0, wm_proto_decode_evt_shell_window_list_v2(buf + sizeof(wm_msg_hdr_t),
+                                                          24u + 124u, &view2));
+    assert_eq(0u, view2.windows[0].app_id[0]);
+
+    /* Empty snapshot round-trip */
+    wm_evt_shell_window_list_v2_t empty2 = wl2;
+    empty2.count = 0u;
+    assert_eq(0, wm_proto_encode_evt_shell_window_list_v2(buf, sizeof(buf),
+                                                          WM_PROTO_VERSION, 0u,
+                                                          &empty2, NULL, &written));
+    assert_eq(sizeof(wm_msg_hdr_t) + 24u, written);
+    assert_eq(0, wm_proto_decode_evt_shell_window_list_v2(buf + sizeof(wm_msg_hdr_t),
+                                                          24u, &view2));
+    assert_eq(0u, view2.hdr.count);
+    assert_true(view2.windows == NULL);
+
+    /* Unterminated 24-byte app_id rejected by encoder and decoder */
+    info2.app_id[0] = '\0';
+    memcpy(info2.app_id, "pulse", 6u);
+    assert_eq(0, wm_proto_encode_evt_shell_window_list_v2(buf, sizeof(buf),
+                                                          WM_PROTO_VERSION, 0u,
+                                                          &wl2, &info2, &written));
+    wm_shell_window_info_v2_t bad2 = info2;
+    memset(bad2.app_id, 'A', sizeof(bad2.app_id));
+    assert_eq(-1, wm_proto_encode_evt_shell_window_list_v2(buf, sizeof(buf),
+                                                           WM_PROTO_VERSION, 0u,
+                                                           &wl2, &bad2, &written));
+    uint8_t tampered[sizeof(wm_msg_hdr_t) + 24u + 124u];
+    memcpy(tampered, buf, sizeof(tampered));
+    memset(tampered + sizeof(wm_msg_hdr_t) + 24u +
+               offsetof(wm_shell_window_info_v2_t, app_id), 'X', WM_APP_ID_MAX);
+    assert_eq(-1, wm_proto_decode_evt_shell_window_list_v2(tampered + sizeof(wm_msg_hdr_t),
+                                                           24u + 124u, &view2));
+
+    /* Max snapshot: 32 windows * 124 + 24 = 3992 payload bytes */
+    wm_shell_window_info_v2_t many[WM_SHELL_MAX_WINDOWS];
+    memset(many, 0, sizeof(many));
+    for (uint32_t i = 0; i < WM_SHELL_MAX_WINDOWS; ++i) {
+        many[i].handle = i + 1u;
+        many[i].layer = WM_LAYER_NORMAL;
+        many[i].mode = WM_SHELL_MODE_FLOATING;
+        snprintf(many[i].title, sizeof(many[i].title), "W%u", (unsigned)i);
+        memcpy(many[i].app_id, "pulse", 6u);
+    }
+    wl2.count = WM_SHELL_MAX_WINDOWS;
+    assert_eq(0, wm_proto_encode_evt_shell_window_list_v2(buf, sizeof(buf),
+                                                          WM_PROTO_VERSION, 0u,
+                                                          &wl2, many, &written));
+    assert_eq(sizeof(wm_msg_hdr_t) + 3992u, written);
+
+    /* set_app_id request codec */
+    wm_req_set_app_id_t sreq;
+    memset(&sreq, 0, sizeof(sreq));
+    memcpy(sreq.app_id, "pulse", 6u);
+    assert_eq(0, wm_proto_encode_req_set_app_id(buf, sizeof(buf), WM_PROTO_VERSION,
+                                                9u, &sreq, &written));
+    assert_eq(sizeof(wm_msg_hdr_t) + 24u, written);
+    wm_req_set_app_id_t sout;
+    assert_eq(0, wm_proto_decode_req_set_app_id(buf + sizeof(wm_msg_hdr_t), 24u, &sout));
+    assert_eq(0, strcmp(sout.app_id, "pulse"));
+    memset(sreq.app_id, 'A', sizeof(sreq.app_id));
+    assert_eq(-1, wm_proto_encode_req_set_app_id(buf, sizeof(buf), WM_PROTO_VERSION,
+                                                 9u, &sreq, &written));
+
+    /* Surface API + server round-trip */
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/os01_wm_appid_%d.sock", (int)getpid());
+    unlink(sock_path);
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 1024, 720);
+    assert_eq(0, wm_server_listen(srv, sock_path));
+    srv_thread_t st = { .srv = srv, .stop = false };
+    pthread_t th;
+    assert_eq(0, pthread_create(&th, NULL, srv_loop, &st));
+
+    wm_client_t *cli = wm_connect(sock_path, NULL, NULL);
+    assert_not_null(cli);
+    assert_true(wm_client_has_capability(cli, WM_CAP_APP_ID));
+    wm_surface_t *surf = wm_surface_create(cli, 120u, 80u,
+                                           WM_SURFACE_FLAG_DECORATED, "AppId");
+    assert_not_null(surf);
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+
+    errno = 0;
+    assert_eq(-1, wm_surface_set_app_id(NULL, "pulse"));
+    assert_eq(EINVAL, errno);
+
+    const char *bad_ids[] = {
+        "", "abcdefghijklmnopqrstuvwx", "-bad", "Bad", "caf\xc3\xa9",
+    };
+    for (size_t i = 0; i < sizeof(bad_ids) / sizeof(bad_ids[0]); ++i) {
+        errno = 0;
+        assert_eq(-1, wm_surface_set_app_id(surf, bad_ids[i]));
+        assert_eq(EINVAL, errno);
+        assert_false(wm_client_has_pending_tx(cli));
+    }
+    errno = 0;
+    assert_eq(-1, wm_surface_set_app_id(surf, NULL));
+    assert_eq(EINVAL, errno);
+
+    assert_eq(0, wm_surface_set_app_id(surf, "pulse"));
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+
+    st.stop = true;
+    pthread_join(th, NULL);
+    wm_window_t *sw = wm_scene_find_by_client_surface(&srv->scene, 0u,
+                                                      wm_surface_get_id(surf));
+    assert_not_null(sw);
+    assert_eq(0, strcmp(sw->app_id, "pulse"));
+    /* Title change preserves the declared app id */
+    wm_scene_set_title(&srv->scene, sw->handle, "renamed");
+    assert_eq(0, strcmp(sw->app_id, "pulse"));
+
+    wm_surface_destroy(surf);
+    wm_disconnect(cli);
+    wm_server_shutdown(srv);
+    free(srv);
+    unlink(sock_path);
+
+    /* Unnegotiated client (old WM) -> ENOTSUP and no packet emitted */
+    mock_wm_server_t mock;
+    assert_eq(mock_server_start(&mock), 0);
+    wm_client_t *mc = wm_connect(mock.sock_path, NULL, NULL);
+    assert_not_null(mc);
+    assert_false(wm_client_has_capability(mc, WM_CAP_APP_ID));
+    wm_surface_t *ms = wm_surface_create(mc, 100u, 80u, 0u, "OldWM");
+    assert_not_null(ms);
+    assert_eq(0, wm_client_flush(mc));
+    errno = 0;
+    assert_eq(-1, wm_surface_set_app_id(ms, "pulse"));
+    assert_eq(ENOTSUP, errno);
+    assert_false(wm_client_has_pending_tx(mc));
+    wm_surface_destroy(ms);
+    wm_disconnect(mc);
+    mock_server_stop(&mock);
+
+    /* Server rejects invalid declarations from a raw negotiated client */
+    wm_server_t *srv2 = (wm_server_t *)calloc(1, sizeof(*srv2));
+    assert_not_null(srv2);
+    wm_server_init(srv2, 1024, 720);
+    int sv[2];
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
+    assert_eq(0, wm_server_attach_privileged_fd(srv2, sv[0]));
+    wm_req_hello_t hreq;
+    memset(&hreq, 0, sizeof(hreq));
+    hreq.client_version = WM_PROTO_VERSION;
+    hreq.capabilities = WM_CAP_SHM_FD | WM_CAP_APP_ID;
+    assert_eq(0, wm_proto_encode_req_hello(buf, sizeof(buf), WM_PROTO_VERSION,
+                                           0u, &hreq, &written));
+    assert_eq(0, appid_send_all(sv[1], buf, written));
+    wm_server_handle_client_read(srv2, 0u);
+    wm_server_flush_all(srv2);
+    wm_msg_hdr_t hdr;
+    uint8_t pl[512];
+    assert_eq(0, appid_recv_frame(sv[1], &hdr, pl, sizeof(pl)));
+    assert_eq((uint16_t)WM_EVT_WELCOME, hdr.type);
+    wm_evt_welcome_t wel;
+    assert_eq(0, wm_proto_decode_evt_welcome(pl, hdr.length, &wel));
+    assert_true((wel.capabilities & WM_CAP_APP_ID) != 0u);
+
+    wm_req_create_surface_t cs;
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 7u;
+    cs.width = 64u;
+    cs.height = 64u;
+    cs.flags = WM_SURFACE_FLAG_DECORATED;
+    memcpy(cs.title, "RawWin", 7u);
+    assert_eq(0, wm_proto_encode_req_create_surface(buf, sizeof(buf), WM_PROTO_VERSION,
+                                                    0u, &cs, &written));
+    assert_eq(0, appid_send_all(sv[1], buf, written));
+    wm_server_handle_client_read(srv2, 0u);
+    wm_server_flush_all(srv2);
+    wm_window_t *raw_win = wm_scene_find_by_client_surface(&srv2->scene, 0u, 7u);
+    assert_not_null(raw_win);
+
+    const char *raw_bad[4] = { "", "-bad", "Bad", "\xc3\xa9" };
+    for (size_t i = 0; i < 4u; ++i) {
+        uint8_t payload[WM_APP_ID_MAX];
+        memset(payload, 0, sizeof(payload));
+        if (i == 3u) {
+            memcpy(payload, raw_bad[i], 2u);
+        } else {
+            memcpy(payload, raw_bad[i], strlen(raw_bad[i]));
+        }
+        assert_eq(0, wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_SET_APP_ID, 7u,
+                                           payload, sizeof(payload), &written));
+        assert_eq(0, appid_send_all(sv[1], buf, written));
+        wm_server_handle_client_read(srv2, 0u);
+        wm_server_flush_all(srv2);
+        assert_eq(0, appid_recv_frame(sv[1], &hdr, pl, sizeof(pl)));
+        assert_eq((uint16_t)WM_EVT_ERROR, hdr.type);
+        wm_evt_error_t eev;
+        assert_eq(0, wm_proto_decode_evt_error(pl, hdr.length, &eev));
+        assert_eq((uint32_t)WM_ERR_INVALID_ARG, eev.code);
+        assert_eq((uint32_t)WM_REQ_SET_APP_ID, eev.req_type);
+        assert_eq(0u, raw_win->app_id[0]);
+    }
+    /* Unterminated 24-byte field rejected by the server decoder */
+    {
+        uint8_t payload[WM_APP_ID_MAX];
+        memset(payload, 'a', sizeof(payload));
+        assert_eq(0, wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_SET_APP_ID, 7u,
+                                           payload, sizeof(payload), &written));
+        assert_eq(0, appid_send_all(sv[1], buf, written));
+        wm_server_handle_client_read(srv2, 0u);
+        wm_server_flush_all(srv2);
+        assert_eq(0, appid_recv_frame(sv[1], &hdr, pl, sizeof(pl)));
+        assert_eq((uint16_t)WM_EVT_ERROR, hdr.type);
+        wm_evt_error_t eev;
+        assert_eq(0, wm_proto_decode_evt_error(pl, hdr.length, &eev));
+        assert_eq((uint32_t)WM_ERR_INVALID_ARG, eev.code);
+        assert_eq(0u, raw_win->app_id[0]);
+    }
+    /* Valid declaration succeeds; duplicate does not mark the list dirty */
+    {
+        uint8_t payload[WM_APP_ID_MAX];
+        memset(payload, 0, sizeof(payload));
+        memcpy(payload, "abcdefghijklmnopqrstuvw", 23u);
+        assert_eq(0, wm_proto_encode_frame(buf, sizeof(buf), WM_REQ_SET_APP_ID, 7u,
+                                           payload, sizeof(payload), &written));
+        assert_eq(0, appid_send_all(sv[1], buf, written));
+        wm_server_handle_client_read(srv2, 0u);
+        wm_server_flush_all(srv2);
+        assert_eq(0, strcmp(raw_win->app_id, "abcdefghijklmnopqrstuvw"));
+        srv2->shell_list_dirty = false;
+        assert_eq(0, appid_send_all(sv[1], buf, written));
+        wm_server_handle_client_read(srv2, 0u);
+        wm_server_flush_all(srv2);
+        assert_false(srv2->shell_list_dirty);
+    }
+    close(sv[1]);
+    wm_server_shutdown(srv2);
+    free(srv2);
+
+    /* Unnegotiated WM_EVT_SHELL_WINDOW_LIST_V2 is rejected by libwm */
+    appid_bad_srv_t bads;
+    memset(&bads, 0, sizeof(bads));
+    snprintf(bads.sock_path, sizeof(bads.sock_path), "/tmp/os01_wm_badv2_%d.sock", (int)getpid());
+    unlink(bads.sock_path);
+    bads.listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert_true(bads.listen_fd >= 0);
+    struct sockaddr_un baddr;
+    memset(&baddr, 0, sizeof(baddr));
+    baddr.sun_family = AF_UNIX;
+    snprintf(baddr.sun_path, sizeof(baddr.sun_path), "%s", bads.sock_path);
+    assert_eq(0, bind(bads.listen_fd, (struct sockaddr *)&baddr, sizeof(baddr)));
+    assert_eq(0, listen(bads.listen_fd, 1));
+    assert_eq(0, pthread_create(&bads.thread, NULL, appid_bad_srv_main, &bads));
+
+    wm_client_t *badc = wm_connect(bads.sock_path, NULL, NULL);
+    assert_not_null(badc);
+    assert_false(wm_client_has_capability(badc, WM_CAP_APP_ID));
+    int drc = 0;
+    for (int i = 0; i < 50; ++i) {
+        errno = 0;
+        drc = wm_client_dispatch(badc);
+        if (drc < 0) {
+            break;
+        }
+        usleep(5000);
+    }
+    assert_true(drc < 0);
+    assert_eq(EPROTO, errno);
+    wm_disconnect(badc);
+    pthread_join(bads.thread, NULL);
+    close(bads.listen_fd);
+    unlink(bads.sock_path);
+
+    errno = 0;
+    assert_eq(-1, wm_shell_set_window_list_v2_callback(NULL, NULL, NULL));
+    assert_eq(EINVAL, errno);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_cursor_arbitration_and_dirty, NULL, test_wm_cursor_arbitration_and_dirty, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_app_id_wire, NULL, test_app_id_wire, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

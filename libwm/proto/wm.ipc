@@ -14,6 +14,7 @@ protocol wm_proto {
 const WM_PIXEL_TILE_MAX_RAW  = 61440;
 const WM_MAX_DAMAGE_RECTS    = 64;
 const WM_TITLE_MAX           = 64;
+const WM_APP_ID_MAX          = 24;
 const WM_SHM_NAME_MAX        = 64;
 const WM_MAX_SURFACE_DIM     = 8192;
 const WM_MAX_SHM_BYTES       = 64 * 1024 * 1024;
@@ -51,6 +52,7 @@ flags wm_cap_flags : u32 {
     WM_CAP_SCALE         = 1 << 7,
     WM_CAP_THEME         = 1 << 8,
     WM_CAP_CURSOR        = 1 << 9,
+    WM_CAP_APP_ID        = 1 << 10,
 }
 
 flags wm_layer_anchor_flags : u32 {
@@ -192,6 +194,20 @@ struct wm_shell_window_info {
     u32 frame_w;
     u32 frame_h;
     cstr[WM_TITLE_MAX] title;
+}
+
+struct wm_shell_window_info_v2 {
+    u32 handle;
+    u32 pid;
+    enum wm_layer layer;
+    enum wm_shell_win_mode mode;
+    u32 flags [mask=WM_SHELL_WIN_FOCUSED | WM_SHELL_WIN_MINIMIZED | WM_SHELL_WIN_RESIZABLE | WM_SHELL_WIN_DECORATED | WM_SHELL_WIN_FIXED_SIZE];
+    i32 frame_x;
+    i32 frame_y;
+    u32 frame_w;
+    u32 frame_h;
+    cstr[WM_TITLE_MAX] title;
+    cstr[WM_APP_ID_MAX] app_id;
 }
 
 // ---------------------------------------------------------------------------
@@ -405,6 +421,10 @@ req 0x0019 set_cursor [obj=surface, cap=WM_CAP_CURSOR] {
     zero u32 reserved;
 }
 
+req 0x001A set_app_id [obj=surface, transport=unix, cap=WM_CAP_APP_ID] {
+    cstr[WM_APP_ID_MAX] app_id;
+}
+
 // ---------------------------------------------------------------------------
 // Server -> Client events (0x0100..0x01FF)
 // ---------------------------------------------------------------------------
@@ -527,4 +547,14 @@ evt 0x0110 theme_changed [obj=root, cap=WM_CAP_THEME] {
     u32 scale_pct;
     u32 form_factor [range=0..2];
     u32 focus_ring_dp [range=0..2];
+}
+
+evt 0x0111 shell_window_list_v2 [obj=root, transport=unix, cap=WM_CAP_SHELL_MGMT] {
+    u32 generation;
+    u32 focused_handle;
+    u32 form_factor [range=0..2];
+    u32 scale_pct;
+    u32 flags [mask=WM_SHELL_STATE_COMPACT_SPLIT | WM_SHELL_STATE_DARK_MODE | WM_SHELL_STATE_SHOW_DESKTOP];
+    u32 count [max=WM_SHELL_MAX_WINDOWS];
+    tail wm_shell_window_info_v2 windows[count];
 }

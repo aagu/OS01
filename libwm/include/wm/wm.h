@@ -80,6 +80,17 @@ typedef struct wm_callbacks {
                              void *user_data);
 } wm_callbacks_t;
 
+/*
+ * Versioned shell window-list callback. Registered separately from
+ * wm_callbacks_t to preserve its binary layout for existing clients. The
+ * event and window data are only valid for the duration of the call.
+ */
+typedef void (*wm_shell_window_list_v2_fn)(wm_client_t *client,
+    const wm_evt_shell_window_list_v2_t *ev,
+    const wm_shell_window_info_v2_t *windows, void *user_data);
+int wm_shell_set_window_list_v2_callback(wm_client_t *client,
+    wm_shell_window_list_v2_fn callback, void *user_data);
+
 /* Connection lifecycle and event loop integration */
 wm_client_t *wm_connect(const char *socket_path,
                         const wm_callbacks_t *callbacks,
@@ -168,6 +179,10 @@ uint32_t wm_surface_get_width(const wm_surface_t *surface);
 uint32_t wm_surface_get_height(const wm_surface_t *surface);
 
 int wm_surface_set_title(wm_surface_t *surface, const char *title);
+/* Declare this surface's application ID (requires negotiated WM_CAP_APP_ID).
+ * Returns -1 with errno=EINVAL for invalid IDs, ENOTSUP when the server did
+ * not negotiate WM_CAP_APP_ID (no frame is emitted). */
+int wm_surface_set_app_id(wm_surface_t *surface, const char *id);
 int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial);
 int wm_surface_resize(wm_surface_t *surface, uint32_t width, uint32_t height);
 int wm_surface_set_buffer_scale(wm_surface_t *surface, uint32_t scale_pct);

@@ -855,6 +855,36 @@ int wm_proto_encode_req_set_cursor(uint8_t *dst, size_t dst_cap, uint16_t versio
     return 0;
 }
 
+int wm_proto_encode_req_set_app_id(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_req_set_app_id_t *msg, size_t *out_len) {
+    wm_msg_hdr_t hdr;
+    uint32_t max_body;
+    uint64_t payload_len = 0u;
+    size_t total;
+    if (!dst || !out_len) { return -1; }
+    if (!msg) { return -1; }
+    if (version == WM_PROTO_VERSION) {
+        max_body = WM_MAX_PAYLOAD_BYTES;
+    } else if (version == WM_PROTO_VERSION_V2) {
+        max_body = WM_V2_MAX_PAYLOAD_BYTES;
+    } else {
+        return -1;
+    }
+    if (memchr(msg->app_id, '\0', sizeof(msg->app_id)) == NULL) { return -1; }
+    payload_len = (uint64_t)sizeof(wm_req_set_app_id_t);
+    if (payload_len > (uint64_t)max_body) { return -1; }
+    total = sizeof(wm_msg_hdr_t) + (size_t)payload_len;
+    if (dst_cap < total) { return -1; }
+    hdr.magic = WM_PROTO_MAGIC;
+    hdr.version = version;
+    hdr.type = WM_REQ_SET_APP_ID;
+    hdr.length = (uint32_t)payload_len;
+    hdr.object_id = object_id;
+    memcpy(dst, &hdr, sizeof(hdr));
+    memcpy(dst + sizeof(hdr), msg, sizeof(wm_req_set_app_id_t));
+    *out_len = total;
+    return 0;
+}
+
 int wm_proto_decode_evt_welcome(const uint8_t *payload, uint32_t payload_len, wm_evt_welcome_t *out) {
     if (!out || !payload) { return -1; }
     if (payload_len != (uint32_t)sizeof(wm_evt_welcome_t)) { return -1; }
@@ -1017,6 +1047,29 @@ int wm_proto_decode_evt_theme_changed(const uint8_t *payload, uint32_t payload_l
     return 0;
 }
 
+int wm_proto_decode_evt_shell_window_list_v2(const uint8_t *payload, uint32_t payload_len, wm_evt_shell_window_list_v2_view_t *out) {
+    if (!out || !payload) { return -1; }
+    if (payload_len < (uint32_t)sizeof(wm_evt_shell_window_list_v2_t)) { return -1; }
+    memcpy(&out->hdr, payload, sizeof(wm_evt_shell_window_list_v2_t));
+    if ((&out->hdr)->form_factor > 2u) { return -1; }
+    if (((&out->hdr)->flags & ~(((WM_SHELL_STATE_COMPACT_SPLIT | WM_SHELL_STATE_DARK_MODE) | WM_SHELL_STATE_SHOW_DESKTOP))) != 0u) { return -1; }
+    if ((&out->hdr)->count > 32u) { return -1; }
+    uint64_t tail_bytes = (uint64_t)out->hdr.count * (uint64_t)sizeof(wm_shell_window_info_v2_t);
+    if ((uint64_t)(payload_len - (uint32_t)sizeof(wm_evt_shell_window_list_v2_t)) != tail_bytes) { return -1; }
+    out->windows = (tail_bytes > 0u) ? (const wm_shell_window_info_v2_t *)(payload + sizeof(wm_evt_shell_window_list_v2_t)) : NULL;
+    for (size_t i = 0; i < (size_t)out->hdr.count; ++i) {
+        wm_shell_window_info_v2_t elem_val;
+        const wm_shell_window_info_v2_t *elem = &elem_val;
+        memcpy(&elem_val, payload + sizeof(wm_evt_shell_window_list_v2_t) + i * sizeof(elem_val), sizeof(elem_val));
+        if (elem->layer != (uint32_t)WM_LAYER_BACKGROUND && elem->layer != (uint32_t)WM_LAYER_NORMAL && elem->layer != (uint32_t)WM_LAYER_TOP && elem->layer != (uint32_t)WM_LAYER_OVERLAY) { return -1; }
+        if (elem->mode != (uint32_t)WM_SHELL_MODE_FLOATING && elem->mode != (uint32_t)WM_SHELL_MODE_MAXIMIZED && elem->mode != (uint32_t)WM_SHELL_MODE_TILED_LEFT && elem->mode != (uint32_t)WM_SHELL_MODE_TILED_RIGHT && elem->mode != (uint32_t)WM_SHELL_MODE_FULLSCREEN) { return -1; }
+        if ((elem->flags & ~(((((WM_SHELL_WIN_FOCUSED | WM_SHELL_WIN_MINIMIZED) | WM_SHELL_WIN_RESIZABLE) | WM_SHELL_WIN_DECORATED) | WM_SHELL_WIN_FIXED_SIZE))) != 0u) { return -1; }
+        if (memchr(elem->title, '\0', sizeof(elem->title)) == NULL) { return -1; }
+        if (memchr(elem->app_id, '\0', sizeof(elem->app_id)) == NULL) { return -1; }
+    }
+    return 0;
+}
+
 int wm_proto_dispatch_evt(const wm_proto_channel_ctx_t *chan,
                            const wm_msg_hdr_t *hdr,
                            const uint8_t *payload,
@@ -1115,6 +1168,11 @@ int wm_proto_dispatch_evt(const wm_proto_channel_ctx_t *chan,
         wm_evt_theme_changed_t ev;
         if (wm_proto_decode_evt_theme_changed(payload, hdr->length, &ev) != 0) { return -1; }
         return ops->on_theme_changed ? ops->on_theme_changed(user_ctx, hdr, &ev) : 0;
+    }
+    case WM_EVT_SHELL_WINDOW_LIST_V2: {
+        wm_evt_shell_window_list_v2_view_t ev;
+        if (wm_proto_decode_evt_shell_window_list_v2(payload, hdr->length, &ev) != 0) { return -1; }
+        return ops->on_shell_window_list_v2 ? ops->on_shell_window_list_v2(user_ctx, hdr, &ev) : 0;
     }
     default:
         return 0;

@@ -20,6 +20,7 @@ extern "C" {
 #define WM_PIXEL_TILE_MAX_RAW 61440u
 #define WM_MAX_DAMAGE_RECTS 64u
 #define WM_TITLE_MAX 64u
+#define WM_APP_ID_MAX 24u
 #define WM_SHM_NAME_MAX 64u
 #define WM_MAX_SURFACE_DIM 8192u
 #define WM_MAX_SHM_BYTES ((64u * 1024u) * 1024u)
@@ -59,6 +60,7 @@ extern "C" {
 #define WM_CAP_SCALE (1u << 7u)
 #define WM_CAP_THEME (1u << 8u)
 #define WM_CAP_CURSOR (1u << 9u)
+#define WM_CAP_APP_ID (1u << 10u)
 
 /* Flags: wm_layer_anchor_flags */
 #define WM_LAYER_ANCHOR_TOP (1u << 0u)
@@ -196,6 +198,7 @@ typedef enum wm_msg_type {
     WM_REQ_SET_BUFFER_SCALE = 0x0017u,
     WM_REQ_SHELL_SET_THEME = 0x0018u,
     WM_REQ_SET_CURSOR = 0x0019u,
+    WM_REQ_SET_APP_ID = 0x001Au,
     WM_EVT_WELCOME = 0x0100u,
     WM_EVT_ERROR = 0x0101u,
     WM_EVT_CONFIGURE = 0x0102u,
@@ -212,7 +215,8 @@ typedef enum wm_msg_type {
     WM_EVT_SHELL_HOTKEY = 0x010Du,
     WM_EVT_DISMISS = 0x010Eu,
     WM_EVT_OUTPUT_SCALE = 0x010Fu,
-    WM_EVT_THEME_CHANGED = 0x0110u
+    WM_EVT_THEME_CHANGED = 0x0110u,
+    WM_EVT_SHELL_WINDOW_LIST_V2 = 0x0111u
 } wm_msg_type_t;
 
 typedef struct wm_msg_hdr {
@@ -242,6 +246,20 @@ typedef struct wm_shell_window_info {
     uint32_t frame_h;
     char title[WM_TITLE_MAX];
 } wm_shell_window_info_t;
+
+typedef struct wm_shell_window_info_v2 {
+    uint32_t handle;
+    uint32_t pid;
+    uint32_t layer;
+    uint32_t mode;
+    uint32_t flags;
+    int32_t frame_x;
+    int32_t frame_y;
+    uint32_t frame_w;
+    uint32_t frame_h;
+    char title[WM_TITLE_MAX];
+    char app_id[WM_APP_ID_MAX];
+} wm_shell_window_info_v2_t;
 
 typedef struct wm_req_hello {
     uint32_t client_version;
@@ -439,6 +457,10 @@ typedef struct wm_req_set_cursor {
     uint32_t reserved;
 } wm_req_set_cursor_t;
 
+typedef struct wm_req_set_app_id {
+    char app_id[WM_APP_ID_MAX];
+} wm_req_set_app_id_t;
+
 typedef struct wm_evt_welcome {
     uint32_t server_version;
     uint32_t capabilities;
@@ -555,6 +577,15 @@ typedef struct wm_evt_theme_changed {
     uint32_t focus_ring_dp;
 } wm_evt_theme_changed_t;
 
+typedef struct wm_evt_shell_window_list_v2 {
+    uint32_t generation;
+    uint32_t focused_handle;
+    uint32_t form_factor;
+    uint32_t scale_pct;
+    uint32_t flags;
+    uint32_t count;
+} wm_evt_shell_window_list_v2_t;
+
 typedef struct wm_req_damage_view {
     wm_req_damage_t hdr;
     const wm_rect_t *rects;
@@ -580,6 +611,11 @@ typedef struct wm_evt_shell_window_list_view {
     const wm_shell_window_info_t *windows;
 } wm_evt_shell_window_list_view_t;
 
+typedef struct wm_evt_shell_window_list_v2_view {
+    wm_evt_shell_window_list_v2_t hdr;
+    const wm_shell_window_info_v2_t *windows;
+} wm_evt_shell_window_list_v2_view_t;
+
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(wm_msg_hdr_t) == 16, "wm_msg_hdr_t ABI");
 _Static_assert(sizeof(wm_rect_t) == 16, "wm_rect_t ABI");
@@ -598,6 +634,18 @@ _Static_assert(offsetof(wm_shell_window_info_t, frame_y) == 24, "wm_shell_window
 _Static_assert(offsetof(wm_shell_window_info_t, frame_w) == 28, "wm_shell_window_info_t.frame_w ABI");
 _Static_assert(offsetof(wm_shell_window_info_t, frame_h) == 32, "wm_shell_window_info_t.frame_h ABI");
 _Static_assert(offsetof(wm_shell_window_info_t, title) == 36, "wm_shell_window_info_t.title ABI");
+_Static_assert(sizeof(wm_shell_window_info_v2_t) == 124, "wm_shell_window_info_v2_t ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, handle) == 0, "wm_shell_window_info_v2_t.handle ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, pid) == 4, "wm_shell_window_info_v2_t.pid ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, layer) == 8, "wm_shell_window_info_v2_t.layer ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, mode) == 12, "wm_shell_window_info_v2_t.mode ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, flags) == 16, "wm_shell_window_info_v2_t.flags ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, frame_x) == 20, "wm_shell_window_info_v2_t.frame_x ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, frame_y) == 24, "wm_shell_window_info_v2_t.frame_y ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, frame_w) == 28, "wm_shell_window_info_v2_t.frame_w ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, frame_h) == 32, "wm_shell_window_info_v2_t.frame_h ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, title) == 36, "wm_shell_window_info_v2_t.title ABI");
+_Static_assert(offsetof(wm_shell_window_info_v2_t, app_id) == 100, "wm_shell_window_info_v2_t.app_id ABI");
 _Static_assert(sizeof(wm_req_hello_t) == 16, "wm_req_hello_t ABI");
 _Static_assert(offsetof(wm_req_hello_t, client_version) == 0, "wm_req_hello_t.client_version ABI");
 _Static_assert(offsetof(wm_req_hello_t, capabilities) == 4, "wm_req_hello_t.capabilities ABI");
@@ -751,6 +799,8 @@ _Static_assert(offsetof(wm_req_shell_set_theme_t, reserved) == 108, "wm_req_shel
 _Static_assert(sizeof(wm_req_set_cursor_t) == 8, "wm_req_set_cursor_t ABI");
 _Static_assert(offsetof(wm_req_set_cursor_t, shape) == 0, "wm_req_set_cursor_t.shape ABI");
 _Static_assert(offsetof(wm_req_set_cursor_t, reserved) == 4, "wm_req_set_cursor_t.reserved ABI");
+_Static_assert(sizeof(wm_req_set_app_id_t) == 24, "wm_req_set_app_id_t ABI");
+_Static_assert(offsetof(wm_req_set_app_id_t, app_id) == 0, "wm_req_set_app_id_t.app_id ABI");
 _Static_assert(sizeof(wm_evt_welcome_t) == 24, "wm_evt_welcome_t ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, server_version) == 0, "wm_evt_welcome_t.server_version ABI");
 _Static_assert(offsetof(wm_evt_welcome_t, capabilities) == 4, "wm_evt_welcome_t.capabilities ABI");
@@ -837,6 +887,14 @@ _Static_assert(offsetof(wm_evt_theme_changed_t, dark_mode) == 8, "wm_evt_theme_c
 _Static_assert(offsetof(wm_evt_theme_changed_t, scale_pct) == 12, "wm_evt_theme_changed_t.scale_pct ABI");
 _Static_assert(offsetof(wm_evt_theme_changed_t, form_factor) == 16, "wm_evt_theme_changed_t.form_factor ABI");
 _Static_assert(offsetof(wm_evt_theme_changed_t, focus_ring_dp) == 20, "wm_evt_theme_changed_t.focus_ring_dp ABI");
+_Static_assert(sizeof(wm_evt_shell_window_list_v2_t) == 24, "wm_evt_shell_window_list_v2_t ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_v2_t, generation) == 0, "wm_evt_shell_window_list_v2_t.generation ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_v2_t, focused_handle) == 4, "wm_evt_shell_window_list_v2_t.focused_handle ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_v2_t, form_factor) == 8, "wm_evt_shell_window_list_v2_t.form_factor ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_v2_t, scale_pct) == 12, "wm_evt_shell_window_list_v2_t.scale_pct ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_v2_t, flags) == 16, "wm_evt_shell_window_list_v2_t.flags ABI");
+_Static_assert(offsetof(wm_evt_shell_window_list_v2_t, count) == 20, "wm_evt_shell_window_list_v2_t.count ABI");
+_Static_assert(sizeof(wm_evt_shell_window_list_v2_t) + (size_t)32u * sizeof(wm_shell_window_info_v2_t) <= WM_MAX_PAYLOAD_BYTES, "shell_window_list_v2 max body fits within WM_MAX_PAYLOAD_BYTES");
 #endif
 
 typedef enum wm_proto_transport {

@@ -852,7 +852,7 @@ void wm_server_flush_shell_events(wm_server_t *srv)
     }
 
     wm_scene_t *sc = &srv->scene;
-    wm_shell_window_info_t infos[WM_SHELL_MAX_WINDOWS];
+    wm_shell_window_info_v2_t infos_v2[WM_SHELL_MAX_WINDOWS];
     uint32_t count = 0u;
     bool any_show_desktop = false;
 
@@ -865,7 +865,7 @@ void wm_server_flush_shell_events(wm_server_t *srv)
         if (w->show_desktop_hidden) {
             any_show_desktop = true;
         }
-        wm_shell_window_info_t *dst = &infos[count++];
+        wm_shell_window_info_v2_t *dst = &infos_v2[count++];
         memset(dst, 0, sizeof(*dst));
         dst->handle = w->handle;
         dst->pid = (w->client_idx < WM_MAX_CLIENTS) ? srv->clients[w->client_idx].peer_pid : 0u;
@@ -895,6 +895,8 @@ void wm_server_flush_shell_events(wm_server_t *srv)
         dst->frame_h = fr.h > 0 ? (uint32_t)fr.h : 0u;
         memcpy(dst->title, w->title, sizeof(dst->title));
         dst->title[sizeof(dst->title) - 1u] = '\0';
+        memcpy(dst->app_id, w->app_id, sizeof(dst->app_id));
+        dst->app_id[sizeof(dst->app_id) - 1u] = '\0';
     }
 
     uint32_t focused_normal = 0u;
@@ -921,22 +923,55 @@ void wm_server_flush_shell_events(wm_server_t *srv)
         sflags |= WM_SHELL_STATE_SHOW_DESKTOP;
     }
 
-    wm_evt_shell_window_list_t ev = {
-        .generation = srv->shell_list_gen,
-        .focused_handle = focused_normal,
-        .form_factor = (uint32_t)sc->form_factor,
-        .scale_pct = sc->scale_pct,
-        .flags = sflags,
-        .count = count,
-    };
-
-    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_evt_shell_window_list_t) +
-                  WM_SHELL_MAX_WINDOWS * sizeof(wm_shell_window_info_t)];
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_evt_shell_window_list_v2_t) +
+                  WM_SHELL_MAX_WINDOWS * sizeof(wm_shell_window_info_v2_t)];
     size_t out_len = 0;
-    if (wm_proto_encode_evt_shell_window_list(frame, sizeof(frame),
-                                              client_tx_version(c), 0u,
-                                              &ev, count > 0u ? infos : NULL,
-                                              &out_len) == 0) {
+    bool send_v2 = (c->chan.negotiated_caps & WM_CAP_APP_ID) != 0u;
+    int enc_rc = -1;
+    if (send_v2) {
+        wm_evt_shell_window_list_v2_t ev = {
+            .generation = srv->shell_list_gen,
+            .focused_handle = focused_normal,
+            .form_factor = (uint32_t)sc->form_factor,
+            .scale_pct = sc->scale_pct,
+            .flags = sflags,
+            .count = count,
+        };
+        enc_rc = wm_proto_encode_evt_shell_window_list_v2(frame, sizeof(frame),
+                                                          client_tx_version(c), 0u,
+                                                          &ev,
+                                                          count > 0u ? infos_v2 : NULL,
+                                                          &out_len);
+    } else {
+        wm_shell_window_info_t infos[WM_SHELL_MAX_WINDOWS];
+        for (uint32_t i = 0u; i < count; ++i) {
+            memset(&infos[i], 0, sizeof(infos[i]));
+            infos[i].handle = infos_v2[i].handle;
+            infos[i].pid = infos_v2[i].pid;
+            infos[i].layer = infos_v2[i].layer;
+            infos[i].mode = infos_v2[i].mode;
+            infos[i].flags = infos_v2[i].flags;
+            infos[i].frame_x = infos_v2[i].frame_x;
+            infos[i].frame_y = infos_v2[i].frame_y;
+            infos[i].frame_w = infos_v2[i].frame_w;
+            infos[i].frame_h = infos_v2[i].frame_h;
+            memcpy(infos[i].title, infos_v2[i].title, sizeof(infos[i].title));
+        }
+        wm_evt_shell_window_list_t ev = {
+            .generation = srv->shell_list_gen,
+            .focused_handle = focused_normal,
+            .form_factor = (uint32_t)sc->form_factor,
+            .scale_pct = sc->scale_pct,
+            .flags = sflags,
+            .count = count,
+        };
+        enc_rc = wm_proto_encode_evt_shell_window_list(frame, sizeof(frame),
+                                                       client_tx_version(c), 0u,
+                                                       &ev,
+                                                       count > 0u ? infos : NULL,
+                                                       &out_len);
+    }
+    if (enc_rc == 0) {
         queue_raw_frame(srv, srv->shell_client_idx, frame, out_len);
     }
     srv->shell_list_dirty = false;
@@ -1036,6 +1071,9 @@ static int srv_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
     }
     if ((req->capabilities & WM_CAP_CURSOR) != 0u) {
         welcome_caps |= WM_CAP_CURSOR;
+    }
+    if (!c->is_tcp && (req->capabilities & WM_CAP_APP_ID) != 0u) {
+        welcome_caps |= WM_CAP_APP_ID;
     }
     c->chan.negotiated_caps = welcome_caps & req->capabilities;
     c->capabilities = c->chan.negotiated_caps;
@@ -1369,6 +1407,27 @@ static int srv_on_set_title(void *user_ctx, const wm_msg_hdr_t *hdr,
         return 0;
     }
     wm_scene_set_title(&srv->scene, w->handle, req->title);
+    return 0;
+}
+
+static int srv_on_set_app_id(void *user_ctx, const wm_msg_hdr_t *hdr,
+                             const wm_req_set_app_id_t *req)
+{
+    wm_srv_dispatch_ctx_t *d = (wm_srv_dispatch_ctx_t *)user_ctx;
+    wm_server_t *srv = d->srv;
+    uint32_t client_idx = d->client_idx;
+
+    wm_window_t *w = wm_scene_find_by_client_surface(&srv->scene, client_idx,
+                                                     hdr->object_id);
+    if (!w) {
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                   WM_REQ_SET_APP_ID, hdr->object_id);
+        return 0;
+    }
+    if (wm_scene_set_app_id(&srv->scene, w->handle, req->app_id) != 0) {
+        send_error(srv, client_idx, hdr->object_id, WM_ERR_INVALID_ARG,
+                   WM_REQ_SET_APP_ID, w->handle);
+    }
     return 0;
 }
 
@@ -2187,6 +2246,7 @@ static const wm_proto_req_ops_t s_wm_srv_req_ops = {
     .on_create_surface       = srv_on_create_surface,
     .on_destroy_surface      = srv_on_destroy_surface,
     .on_set_title            = srv_on_set_title,
+    .on_set_app_id           = srv_on_set_app_id,
     .on_attach_shm           = srv_on_attach_shm,
     .on_damage               = srv_on_damage,
     .on_commit               = srv_on_commit,
