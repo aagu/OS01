@@ -9208,7 +9208,8 @@
         "prim_test_glyph_alpha_clipped_and_null_safety",
         "prim_test_sprite_blit_scaled_modes_and_clip",
         "prim_test_glyph_mask_stride_2",
-        "test_disp1a_libgfx_wrappers"
+        "test_disp1a_libgfx_wrappers",
+        "test_cursor_shapes_catalog"
       ],
       "source": "hosttests/cases/test_gfx_libgfx_suite.c",
       "subject": "gfx-libgfx-suite",
@@ -13185,7 +13186,8 @@
         "utf8_cjk_text_wrapping",
         "form_factor_breakpoints",
         "state_hit_capture_focus_scroll_and_rehash",
-        "diff_shadows_canvas_and_budget"
+        "diff_shadows_canvas_and_budget",
+        "cursor_resolution_and_override"
       ],
       "source": "hosttests/cases/test_ui_core.c",
       "subject": "ui-core",
@@ -13237,7 +13239,8 @@
         "navigation_arrow_keys",
         "virtual_list_10k_rows",
         "textfield_utf8_and_clipboard",
-        "dialog_focus_trap_and_popover"
+        "dialog_focus_trap_and_popover",
+        "widget_cursor_shapes"
       ],
       "source": "hosttests/cases/test_ui_widgets.c",
       "subject": "ui-core",
@@ -14297,7 +14300,9 @@
         "test_control_resize",
         "test_control_clipboard",
         "test_wm_server_stray_fd_and_unified_errors",
-        "test_gui6c_proto_wire_roundtrip_and_bounds"
+        "test_gui6c_proto_wire_roundtrip_and_bounds",
+        "test_wm_cursor_proto_and_client",
+        "test_wm_cursor_arbitration_and_dirty"
       ],
       "source": "hosttests/cases/test_wm_suite.c",
       "subject": "wm-suite",
@@ -14323,7 +14328,8 @@
         "test_wm_layer_client_tcp",
         "test_subsuite_b_viewer_core",
         "test_wm_roundtrip_deadline",
-        "test_tcp_shell_mgmt_rejected"
+        "test_tcp_shell_mgmt_rejected",
+        "test_tcp_viewer_cursor_sync"
       ],
       "source": "hosttests/cases/test_wm_tcp.c",
       "subject": "hosttests/cases/test_wm_tcp.c",
