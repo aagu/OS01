@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import struct
 import sys
@@ -289,52 +290,261 @@ def golden_rows(pixels: List[int]) -> List[str]:
     return rows
 
 
-def render_c_source(scaled_pixels: List[Tuple[int, int, int, List[int]]]) -> str:
-    """产出 libgfx/gfx_cursor_icon.c 的全文（含 4 档 HiDPI 尺寸）。"""
+
+# 额外 8 种系统光标（100% 20x20, 125% 25x25, 150% 30x30, 200% 40x40）
+PROCEDURAL_SIZES: Tuple[Tuple[int, int, int], ...] = (
+    (100, 20, 20),
+    (125, 25, 25),
+    (150, 30, 30),
+    (200, 40, 40),
+)
+
+SHAPE_SPECS: Tuple[Tuple[str, str], ...] = (
+    ("arrow", "GFX_CURSOR_SHAPE_ARROW"),
+    ("text", "GFX_CURSOR_SHAPE_TEXT"),
+    ("pointer", "GFX_CURSOR_SHAPE_POINTER"),
+    ("resize_nwse", "GFX_CURSOR_SHAPE_RESIZE_NWSE"),
+    ("resize_nesw", "GFX_CURSOR_SHAPE_RESIZE_NESW"),
+    ("resize_ew", "GFX_CURSOR_SHAPE_RESIZE_EW"),
+    ("resize_ns", "GFX_CURSOR_SHAPE_RESIZE_NS"),
+    ("move", "GFX_CURSOR_SHAPE_MOVE"),
+    ("not_allowed", "GFX_CURSOR_SHAPE_NOT_ALLOWED"),
+)
+
+OUTLINE_WIDTH = 1.05
+SUPERSAMPLE = 8
+MAX_CURSOR_DIM = 64
+
+
+def _sdf_box(x: float, y: float, x0: float, y0: float, x1: float, y1: float) -> float:
+    cx = 0.5 * (x0 + x1)
+    cy = 0.5 * (y0 + y1)
+    hx = 0.5 * (x1 - x0)
+    hy = 0.5 * (y1 - y0)
+    dx = abs(x - cx) - hx
+    dy = abs(y - cy) - hy
+    out_d = math.hypot(max(dx, 0.0), max(dy, 0.0))
+    in_d = min(max(dx, dy), 0.0)
+    return out_d + in_d
+
+
+def _sdf_segment(x: float, y: float, ax: float, ay: float,
+                 bx: float, by: float, r: float) -> float:
+    pax = x - ax
+    pay = y - ay
+    bax = bx - ax
+    bay = by - ay
+    denom = bax * bax + bay * bay
+    if denom <= 1e-12:
+        return math.hypot(pax, pay) - r
+    t = max(0.0, min(1.0, (pax * bax + pay * bay) / denom))
+    return math.hypot(pax - bax * t, pay - bay * t) - r
+
+
+def _sdf_triangle(x: float, y: float,
+                  ax: float, ay: float,
+                  bx: float, by: float,
+                  cx: float, cy: float) -> float:
+    e0x, e0y = bx - ax, by - ay
+    e1x, e1y = cx - bx, cy - by
+    e2x, e2y = ax - cx, ay - cy
+    v0x, v0y = x - ax, y - ay
+    v1x, v1y = x - bx, y - by
+    v2x, v2y = x - cx, y - cy
+
+    def edge_dist2(ex: float, ey: float, vx: float, vy: float) -> float:
+        t = max(0.0, min(1.0, (vx * ex + vy * ey) / (ex * ex + ey * ey)))
+        dx = vx - ex * t
+        dy = vy - ey * t
+        return dx * dx + dy * dy
+
+    d = math.sqrt(min(
+        edge_dist2(e0x, e0y, v0x, v0y),
+        edge_dist2(e1x, e1y, v1x, v1y),
+        edge_dist2(e2x, e2y, v2x, v2y),
+    ))
+    c0 = e0x * v0y - e0y * v0x
+    c1 = e1x * v1y - e1y * v1x
+    c2 = e2x * v2y - e2y * v2x
+    inside = (c0 >= 0.0 and c1 >= 0.0 and c2 >= 0.0) or (
+        c0 <= 0.0 and c1 <= 0.0 and c2 <= 0.0)
+    return -d if inside else d
+
+
+def _sdf_ring(x: float, y: float, cx: float, cy: float,
+              r_in: float, r_out: float) -> float:
+    dist = math.hypot(x - cx, y - cy)
+    r_mid = 0.5 * (r_in + r_out)
+    half_w = 0.5 * (r_out - r_in)
+    return abs(dist - r_mid) - half_w
+
+
+def _shape_sdf(shape: str, x: float, y: float) -> float:
+    if shape == "text":
+        stem = _sdf_box(x, y, 9.2, 2.8, 10.8, 17.2)
+        top = _sdf_box(x, y, 6.2, 2.2, 13.8, 3.6)
+        bot = _sdf_box(x, y, 6.2, 16.4, 13.8, 17.8)
+        return min(stem, top, bot)
+    if shape == "pointer":
+        f_idx = _sdf_segment(x, y, 7.0, 2.5, 7.0, 11.4, 1.32)
+        f_mid = _sdf_segment(x, y, 9.6, 6.4, 9.6, 11.4, 1.24)
+        f_rng = _sdf_segment(x, y, 12.1, 7.2, 12.1, 11.4, 1.18)
+        f_pnk = _sdf_segment(x, y, 14.4, 8.3, 14.4, 12.0, 1.08)
+        thumb = _sdf_segment(x, y, 3.9, 9.9, 6.6, 13.2, 1.28)
+        palm = _sdf_box(x, y, 6.6, 10.6, 14.1, 15.6) - 1.2
+        wrist = _sdf_box(x, y, 6.8, 15.0, 14.2, 17.4) - 0.5
+        return min(f_idx, f_mid, f_rng, f_pnk, thumb, palm, wrist)
+    if shape == "resize_ew":
+        shaft = _sdf_box(x, y, 5.8, 9.1, 14.2, 10.9)
+        left = _sdf_triangle(x, y, 2.0, 10.0, 6.5, 6.0, 6.5, 14.0)
+        right = _sdf_triangle(x, y, 18.0, 10.0, 13.5, 6.0, 13.5, 14.0)
+        return min(shaft, left, right)
+    if shape == "resize_ns":
+        return _shape_sdf("resize_ew", y, x)
+    if shape == "resize_nwse":
+        shaft = _sdf_segment(x, y, 5.4, 5.4, 14.6, 14.6, 0.98)
+        tl = _sdf_triangle(x, y, 2.9, 2.9, 9.1, 3.3, 3.3, 9.1)
+        br = _sdf_triangle(x, y, 17.1, 17.1, 10.9, 16.7, 16.7, 10.9)
+        return min(shaft, tl, br)
+    if shape == "resize_nesw":
+        return _shape_sdf("resize_nwse", 20.0 - x, y)
+    if shape == "move":
+        h_shaft = _sdf_box(x, y, 5.3, 9.15, 14.7, 10.85)
+        v_shaft = _sdf_box(x, y, 9.15, 5.3, 10.85, 14.7)
+        t_head = _sdf_triangle(x, y, 10.0, 2.0, 6.8, 5.8, 13.2, 5.8)
+        b_head = _sdf_triangle(x, y, 10.0, 18.0, 6.8, 14.2, 13.2, 14.2)
+        l_head = _sdf_triangle(x, y, 2.0, 10.0, 5.8, 6.8, 5.8, 13.2)
+        r_head = _sdf_triangle(x, y, 18.0, 10.0, 14.2, 6.8, 14.2, 13.2)
+        return min(h_shaft, v_shaft, t_head, b_head, l_head, r_head)
+    if shape == "not_allowed":
+        ring = _sdf_ring(x, y, 10.0, 10.0, 5.3, 7.6)
+        slash = _sdf_segment(x, y, 5.2, 5.2, 14.8, 14.8, 1.12)
+        return min(ring, slash)
+    raise ValueError("unknown cursor shape: %s" % shape)
+
+
+def _shape_hotspot(shape: str, w: int, h: int) -> Tuple[int, int]:
+    if shape == "arrow":
+        return (0, 0)
+    if shape == "pointer":
+        hx = int(round(7.0 * w / 20.0))
+        hy = int(round(2.0 * h / 20.0))
+        return (hx, hy)
+    return (w // 2, h // 2)
+
+
+def rasterize_procedural(shape: str, dst_w: int, dst_h: int) -> List[int]:
+    fill_cov: Coverage = [[0.0] * dst_w for _ in range(dst_h)]
+    outline_cov: Coverage = [[0.0] * dst_w for _ in range(dst_h)]
+    inv_samples = 1.0 / (SUPERSAMPLE * SUPERSAMPLE)
+    for j in range(dst_h):
+        for i in range(dst_w):
+            f_hits = 0
+            o_hits = 0
+            for sy in range(SUPERSAMPLE):
+                ny = (j + (sy + 0.5) / SUPERSAMPLE) * (20.0 / dst_h)
+                for sx in range(SUPERSAMPLE):
+                    nx = (i + (sx + 0.5) / SUPERSAMPLE) * (20.0 / dst_w)
+                    d = _shape_sdf(shape, nx, ny)
+                    if d < 0.0:
+                        f_hits += 1
+                    elif d < OUTLINE_WIDTH:
+                        o_hits += 1
+            fill_cov[j][i] = f_hits * inv_samples
+            outline_cov[j][i] = o_hits * inv_samples
+    return compose(fill_cov, outline_cov, dst_w, dst_h)
+
+
+CursorEntry = Tuple[int, int, int, int, int, List[int]]
+
+
+def render_c_source(all_shapes: List[Tuple[str, str, List[CursorEntry]]]) -> str:
+    """产出 libgfx/gfx_cursor_icon.c 的全文（9 种光标 x 4 档 HiDPI）。"""
     lines: List[str] = []
     lines.append("/*")
     lines.append(" * gfx_cursor_icon.c — 由 tools/gen_cursor_icon.py 生成，请勿手改。")
     lines.append(" *")
-    lines.append(" * 源图：  libgfx/assets/cursor-arrow.png")
+    lines.append(" * 源图：  libgfx/assets/cursor-arrow.png (ARROW)")
     lines.append(" * 黄金图：libgfx/assets/cursor-arrow-16x24.txt")
-    lines.append(" * 规范：  docs/superpowers/specs/2026-10-24-gui-3-pointer-and-wallpaper-design.md §4")
-    lines.append(" *         docs/superpowers/specs/2026-12-20-tui-gui-scaling-design.md")
+    lines.append(" * 其余 8 种系统指针由 tools/gen_cursor_icon.py 8x8 超采样光栅化生成。")
+    lines.append(" * 调色板：填充 #1A1C1E / 描边 #FDFCFF，直通 alpha ARGB8888。")
     lines.append(" */")
     lines.append("")
     lines.append("#include <gfx_cursor_icon.h>")
     lines.append("")
 
-    for scale_pct, w, h, pixels in scaled_pixels:
-        lines.append("/* %d%% (%dx%d) ARGB8888，straight alpha（小端机上 uint32 值即 0xAARRGGBB）。 */"
-                     % (scale_pct, w, h))
-        lines.append("static const uint32_t gfx_cursor_pixels_%d[%d * %d] = {"
-                     % (scale_pct, w, h))
-        for j in range(h):
-            row = pixels[j * w:(j + 1) * w]
-            lines.append("    " + " ".join("0x%08Xu," % value for value in row))
-        lines.append("};")
-        lines.append("")
+    for shape_name, _enum_name, entries in all_shapes:
+        for scale_pct, w, h, hx, hy, pixels in entries:
+            if w <= 0 or h <= 0 or w > MAX_CURSOR_DIM or h > MAX_CURSOR_DIM:
+                raise ValueError("invalid cursor dimensions %dx%d for %s" % (w, h, shape_name))
+            if hx < 0 or hy < 0 or hx >= w or hy >= h:
+                raise ValueError("invalid cursor hotspot (%d,%d) for %s %dx%d" % (hx, hy, shape_name, w, h))
+            sym = ("gfx_cursor_pixels_%d" % scale_pct) if shape_name == "arrow" else (
+                "gfx_cursor_%s_pixels_%d" % (shape_name, scale_pct))
+            lines.append("static const uint32_t %s[%d * %d] = {" % (sym, w, h))
+            for j in range(h):
+                row = pixels[j * w:(j + 1) * w]
+                lines.append("    " + " ".join("0x%08Xu," % value for value in row))
+            lines.append("};")
+            lines.append("")
 
+    arrow_entries = all_shapes[0][2]
     lines.append("static const gfx_bitmap_argb8888_t gfx_cursor_icons_scaled[4] = {")
-    for scale_pct, w, h, _pixels in scaled_pixels:
+    for scale_pct, w, h, _hx, _hy, _pixels in arrow_entries:
         lines.append("    { .width = %d, .height = %d, .pixels = gfx_cursor_pixels_%d },"
                      % (w, h, scale_pct))
     lines.append("};")
     lines.append("")
+
+    lines.append("static const gfx_cursor_icon_t gfx_cursor_icons[GFX_CURSOR_SHAPE_COUNT][4] = {")
+    for shape_name, enum_name, entries in all_shapes:
+        lines.append("    [%s] = {" % enum_name)
+        for scale_pct, w, h, hx, hy, _pixels in entries:
+            sym = ("gfx_cursor_pixels_%d" % scale_pct) if shape_name == "arrow" else (
+                "gfx_cursor_%s_pixels_%d" % (shape_name, scale_pct))
+            lines.append("        { .width = %d, .height = %d, .hot_x = %d, .hot_y = %d, .pixels = %s },"
+                         % (w, h, hx, hy, sym))
+        lines.append("    },")
+    lines.append("};")
+    lines.append("")
+
+    lines.append("static uint32_t cursor_scale_index(uint32_t scale_pct)")
+    lines.append("{")
+    lines.append("    switch (scale_pct) {")
+    lines.append("    case 125u: return 1u;")
+    lines.append("    case 150u: return 2u;")
+    lines.append("    case 200u: return 3u;")
+    lines.append("    case 100u:")
+    lines.append("    default:   return 0u;")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+
     lines.append("const gfx_bitmap_argb8888_t *gfx_cursor_icon_get(void)")
     lines.append("{")
     lines.append("    return &gfx_cursor_icons_scaled[0];")
     lines.append("}")
     lines.append("")
+
     lines.append("const gfx_bitmap_argb8888_t *gfx_cursor_icon_get_scaled(uint32_t scale_pct)")
     lines.append("{")
-    lines.append("    switch (scale_pct) {")
-    lines.append("    case 125u: return &gfx_cursor_icons_scaled[1];")
-    lines.append("    case 150u: return &gfx_cursor_icons_scaled[2];")
-    lines.append("    case 200u: return &gfx_cursor_icons_scaled[3];")
-    lines.append("    case 100u:")
-    lines.append("    default:   return &gfx_cursor_icons_scaled[0];")
-    lines.append("    }")
+    lines.append("    return &gfx_cursor_icons_scaled[cursor_scale_index(scale_pct)];")
+    lines.append("}")
+    lines.append("")
+
+    lines.append("const gfx_cursor_icon_t *gfx_cursor_get(gfx_cursor_shape_t shape)")
+    lines.append("{")
+    lines.append("    return gfx_cursor_get_scaled(shape, 100u);")
+    lines.append("}")
+    lines.append("")
+
+    lines.append("const gfx_cursor_icon_t *gfx_cursor_get_scaled(gfx_cursor_shape_t shape,")
+    lines.append("                                               uint32_t scale_pct)")
+    lines.append("{")
+    lines.append("    uint32_t sidx = ((uint32_t)shape < (uint32_t)GFX_CURSOR_SHAPE_COUNT)")
+    lines.append("                  ? (uint32_t)shape")
+    lines.append("                  : (uint32_t)GFX_CURSOR_SHAPE_ARROW;")
+    lines.append("    return &gfx_cursor_icons[sidx][cursor_scale_index(scale_pct)];")
     lines.append("}")
     lines.append("")
     return "\n".join(lines)
@@ -364,16 +574,29 @@ def build_outputs() -> Tuple[str, str]:
     _width, _height, pixels = decode_png(SRC_PNG)
     body = crop(pixels, body_bbox(pixels))
     fill, outline = split_masks(body)
-    scaled_pixels: List[Tuple[int, int, int, List[int]]] = []
+    arrow_entries: List[CursorEntry] = []
     composed_100: List[int] = []
     for scale_pct, dst_w, dst_h in SCALED_SIZES:
         fill_cov = resize_coverage(fill, dst_w, dst_h)
         outline_cov = resize_coverage(outline, dst_w, dst_h)
         composed = compose(fill_cov, outline_cov, dst_w, dst_h)
-        scaled_pixels.append((scale_pct, dst_w, dst_h, composed))
+        hx, hy = _shape_hotspot("arrow", dst_w, dst_h)
+        arrow_entries.append((scale_pct, dst_w, dst_h, hx, hy, composed))
         if scale_pct == 100:
             composed_100 = composed
-    return render_c_source(scaled_pixels), render_golden(golden_rows(composed_100))
+
+    all_shapes: List[Tuple[str, str, List[CursorEntry]]] = [
+        ("arrow", "GFX_CURSOR_SHAPE_ARROW", arrow_entries),
+    ]
+    for shape_name, enum_name in SHAPE_SPECS[1:]:
+        entries: List[CursorEntry] = []
+        for scale_pct, dst_w, dst_h in PROCEDURAL_SIZES:
+            composed = rasterize_procedural(shape_name, dst_w, dst_h)
+            hx, hy = _shape_hotspot(shape_name, dst_w, dst_h)
+            entries.append((scale_pct, dst_w, dst_h, hx, hy, composed))
+        all_shapes.append((shape_name, enum_name, entries))
+
+    return render_c_source(all_shapes), render_golden(golden_rows(composed_100))
 
 
 def diff_text(expected: str, actual: str, path: str) -> Optional[str]:
