@@ -248,24 +248,50 @@ after_client_blit:
     }
 }
 
-static wm_irect_t cursor_rect_at(int32_t x, int32_t y, uint32_t scale_pct)
+static gfx_cursor_shape_t to_gfx_cursor_shape(wm_cursor_shape_t shape)
 {
-    const gfx_bitmap_argb8888_t *cur = gfx_cursor_icon_get_scaled(scale_pct);
+    switch (shape) {
+    case WM_CURSOR_TEXT:        return GFX_CURSOR_SHAPE_TEXT;
+    case WM_CURSOR_POINTER:     return GFX_CURSOR_SHAPE_POINTER;
+    case WM_CURSOR_RESIZE_NWSE: return GFX_CURSOR_SHAPE_RESIZE_NWSE;
+    case WM_CURSOR_RESIZE_NESW: return GFX_CURSOR_SHAPE_RESIZE_NESW;
+    case WM_CURSOR_RESIZE_EW:   return GFX_CURSOR_SHAPE_RESIZE_EW;
+    case WM_CURSOR_RESIZE_NS:   return GFX_CURSOR_SHAPE_RESIZE_NS;
+    case WM_CURSOR_MOVE:        return GFX_CURSOR_SHAPE_MOVE;
+    case WM_CURSOR_NOT_ALLOWED: return GFX_CURSOR_SHAPE_NOT_ALLOWED;
+    case WM_CURSOR_ARROW:
+    default:                    return GFX_CURSOR_SHAPE_ARROW;
+    }
+}
+
+static wm_irect_t cursor_rect_at(int32_t x, int32_t y, wm_cursor_shape_t shape,
+                                 uint32_t scale_pct)
+{
+    const gfx_cursor_icon_t *cur =
+        gfx_cursor_get_scaled(to_gfx_cursor_shape(shape), scale_pct);
     if (!cur) {
         return (wm_irect_t){x, y, 16, 16};
     }
-    return (wm_irect_t){x, y, (int32_t)cur->width, (int32_t)cur->height};
+    return (wm_irect_t){
+        x - (int32_t)cur->hot_x,
+        y - (int32_t)cur->hot_y,
+        (int32_t)cur->width,
+        (int32_t)cur->height
+    };
 }
 
-static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py, uint32_t scale_pct)
+static void draw_cursor(gfx_handle_t *gfx, int32_t px, int32_t py,
+                        wm_cursor_shape_t shape, uint32_t scale_pct)
 {
-    const gfx_bitmap_argb8888_t *icon = gfx_cursor_icon_get_scaled(scale_pct);
+    const gfx_cursor_icon_t *icon =
+        gfx_cursor_get_scaled(to_gfx_cursor_shape(shape), scale_pct);
     if (!icon || !icon->pixels || icon->width == 0u || icon->height == 0u ||
         icon->width > 64u || icon->height > 64u) {
         return;
     }
 
-    gfx_sprite_blit_argb(gfx, px, py, icon->pixels,
+    gfx_sprite_blit_argb(gfx, px - (int32_t)icon->hot_x,
+                         py - (int32_t)icon->hot_y, icon->pixels,
                          icon->width * 4u, icon->width, icon->height);
 }
 
@@ -282,15 +308,22 @@ void wm_render_destroy(wm_render_state_t *rs)
     (void)rs;
 }
 
-
-static bool upload_hw_cursor_icon(gfx_handle_t *gfx, uint32_t scale_pct)
+static bool upload_hw_cursor_icon(gfx_handle_t *gfx, wm_cursor_shape_t shape,
+                                  uint32_t scale_pct,
+                                  uint32_t max_w, uint32_t max_h)
 {
-    const gfx_bitmap_argb8888_t *icon = gfx_cursor_icon_get_scaled(scale_pct);
+    const gfx_cursor_icon_t *icon =
+        gfx_cursor_get_scaled(to_gfx_cursor_shape(shape), scale_pct);
     if (!icon || !icon->pixels || icon->width == 0u || icon->height == 0u ||
         icon->width > FB_CURSOR_MAX_SIZE || icon->height > FB_CURSOR_MAX_SIZE) {
         return false;
     }
-    return gfx_cursor_set_image(gfx, icon->width, icon->height, 0u, 0u,
+    if ((max_w != 0u && icon->width > max_w) ||
+        (max_h != 0u && icon->height > max_h)) {
+        return false;
+    }
+    return gfx_cursor_set_image(gfx, icon->width, icon->height,
+                                icon->hot_x, icon->hot_y,
                                 icon->pixels) == 0;
 }
 
@@ -309,13 +342,8 @@ bool wm_render_enable_hw_cursor(gfx_handle_t *gfx, wm_render_state_t *rs,
         return false;
     }
     uint32_t norm_scale = wm_scale_normalize(scale_pct);
-    const gfx_bitmap_argb8888_t *icon = gfx_cursor_icon_get_scaled(norm_scale);
-    if (!icon || !icon->pixels ||
-        icon->width == 0u || icon->height == 0u ||
-        icon->width > caps.max_cursor_w || icon->height > caps.max_cursor_h) {
-        return false;
-    }
-    if (!upload_hw_cursor_icon(gfx, norm_scale)) {
+    if (!upload_hw_cursor_icon(gfx, WM_CURSOR_ARROW, norm_scale,
+                               caps.max_cursor_w, caps.max_cursor_h)) {
         return false;
     }
     if (gfx_cursor_move(gfx, ptr_x, ptr_y, true) != 0) {
@@ -324,6 +352,9 @@ bool wm_render_enable_hw_cursor(gfx_handle_t *gfx, wm_render_state_t *rs,
     }
     rs->hw_cursor_active = true;
     rs->hw_cursor_scale_pct = norm_scale;
+    rs->hw_cursor_shape = WM_CURSOR_ARROW;
+    rs->hw_cursor_max_w = caps.max_cursor_w;
+    rs->hw_cursor_max_h = caps.max_cursor_h;
     rs->hw_cursor_x = ptr_x;
     rs->hw_cursor_y = ptr_y;
     rs->has_prev_cursor = false;
@@ -338,27 +369,48 @@ void wm_render_sync_hw_cursor(gfx_handle_t *gfx, wm_server_t *srv,
     }
     wm_scene_t *scene = &srv->scene;
     uint32_t norm_scale = wm_scale_normalize(scene->scale_pct);
-    if (norm_scale != rs->hw_cursor_scale_pct) {
-        if (!upload_hw_cursor_icon(gfx, norm_scale)) {
+    wm_cursor_shape_t want_shape = wm_scene_effective_cursor(scene);
+    if (norm_scale != rs->hw_cursor_scale_pct ||
+        want_shape != rs->hw_cursor_shape) {
+        if (!upload_hw_cursor_icon(gfx, want_shape, norm_scale,
+                                   rs->hw_cursor_max_w, rs->hw_cursor_max_h)) {
             (void)gfx_cursor_set_image(gfx, 0u, 0u, 0u, 0u, NULL);
             rs->hw_cursor_active = false;
             rs->has_prev_cursor = false;
-            wm_scene_damage_screen(scene, cursor_rect_at(scene->ptr_x, scene->ptr_y, norm_scale));
+            wm_scene_damage_screen(scene,
+                cursor_rect_at(scene->ptr_x, scene->ptr_y, want_shape, norm_scale));
             return;
         }
         rs->hw_cursor_scale_pct = norm_scale;
+        rs->hw_cursor_shape = want_shape;
     }
     if (scene->ptr_x != rs->hw_cursor_x || scene->ptr_y != rs->hw_cursor_y) {
         if (gfx_cursor_move(gfx, scene->ptr_x, scene->ptr_y, true) != 0) {
             (void)gfx_cursor_set_image(gfx, 0u, 0u, 0u, 0u, NULL);
             rs->hw_cursor_active = false;
             rs->has_prev_cursor = false;
-            wm_scene_damage_screen(scene, cursor_rect_at(scene->ptr_x, scene->ptr_y, norm_scale));
+            wm_scene_damage_screen(scene,
+                cursor_rect_at(scene->ptr_x, scene->ptr_y, want_shape, norm_scale));
             return;
         }
         rs->hw_cursor_x = scene->ptr_x;
         rs->hw_cursor_y = scene->ptr_y;
     }
+}
+
+bool wm_render_cursor_dirty(const wm_server_t *srv, const wm_render_state_t *rs)
+{
+    if (!srv || !rs || rs->hw_cursor_active) {
+        return false;
+    }
+    const wm_scene_t *scene = &srv->scene;
+    uint32_t norm_scale = wm_scale_normalize(scene->scale_pct);
+    wm_cursor_shape_t shape = wm_scene_effective_cursor(scene);
+    return !rs->has_prev_cursor ||
+           rs->prev_cursor_ptr_x != scene->ptr_x ||
+           rs->prev_cursor_ptr_y != scene->ptr_y ||
+           rs->prev_cursor_shape != shape ||
+           rs->prev_cursor_scale_pct != norm_scale;
 }
 
 void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
@@ -370,19 +422,15 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     const wm_ssd_style_t *style = &scene->ssd_style;
 
     uint32_t scale_pct = wm_scale_normalize(scene->scale_pct);
+    wm_cursor_shape_t cur_shape = wm_scene_effective_cursor(scene);
     wm_irect_t screen = {0, 0, scene->screen_w, scene->screen_h};
     wm_irect_t cur_cursor_clamped = {0, 0, 0, 0};
     if (!rs->hw_cursor_active) {
-        wm_irect_t cur_cursor = cursor_rect_at(scene->ptr_x, scene->ptr_y, scale_pct);
+        wm_irect_t cur_cursor = cursor_rect_at(scene->ptr_x, scene->ptr_y,
+                                               cur_shape, scale_pct);
         (void)wm_irect_intersect(cur_cursor, screen, &cur_cursor_clamped);
 
-        bool cursor_moved = (!rs->has_prev_cursor && wm_irect_valid(cur_cursor_clamped)) ||
-                            (rs->has_prev_cursor &&
-                             (rs->prev_cursor_rect.x != cur_cursor_clamped.x ||
-                              rs->prev_cursor_rect.y != cur_cursor_clamped.y ||
-                              rs->prev_cursor_rect.w != cur_cursor_clamped.w ||
-                              rs->prev_cursor_rect.h != cur_cursor_clamped.h));
-        if (cursor_moved) {
+        if (wm_render_cursor_dirty(srv, rs)) {
             if (rs->has_prev_cursor) {
                 wm_scene_damage_screen(scene, rs->prev_cursor_rect);
             }
@@ -583,7 +631,7 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
             wm_irect_t inter;
             if (wm_irect_intersect(dirty[i], cur_cursor_clamped, &inter)) {
                 gfx_set_clip(gfx, inter.x, inter.y, (uint32_t)inter.w, (uint32_t)inter.h);
-                draw_cursor(gfx, scene->ptr_x, scene->ptr_y, scale_pct);
+                draw_cursor(gfx, scene->ptr_x, scene->ptr_y, cur_shape, scale_pct);
             }
         }
     }
@@ -603,6 +651,10 @@ void wm_render_frame(gfx_handle_t *gfx, wm_server_t *srv, wm_render_state_t *rs)
     if (!rs->hw_cursor_active) {
         rs->has_prev_cursor = wm_irect_valid(cur_cursor_clamped);
         rs->prev_cursor_rect = cur_cursor_clamped;
+        rs->prev_cursor_shape = cur_shape;
+        rs->prev_cursor_scale_pct = scale_pct;
+        rs->prev_cursor_ptr_x = scene->ptr_x;
+        rs->prev_cursor_ptr_y = scene->ptr_y;
     } else {
         rs->has_prev_cursor = false;
     }

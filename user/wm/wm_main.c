@@ -842,10 +842,7 @@ int main(int argc, char **argv)
         if (rs.hw_cursor_active) {
             wm_render_sync_hw_cursor(gfx, &srv, &rs);
         }
-        bool cursor_dirty = !rs.hw_cursor_active &&
-                            (!rs.has_prev_cursor ||
-                             rs.prev_cursor_rect.x != srv.scene.ptr_x ||
-                             rs.prev_cursor_rect.y != srv.scene.ptr_y);
+        bool cursor_dirty = wm_render_cursor_dirty(&srv, &rs);
         bool frame_dirty = (srv.scene.damage_count > 0u) || cursor_dirty;
         if (frame_dirty) {
             if (immediate_present ||

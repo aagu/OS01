@@ -5921,4 +5921,141 @@ static void test_wm_cursor_proto_and_client(void)
 }
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_wm_cursor_proto_and_client, NULL, test_wm_cursor_proto_and_client, NULL);
+#include "wm_render.h"
+#include "internal.h"
+
+static void test_wm_cursor_arbitration_and_dirty(void)
+{
+    TEST_SUITE("wm compositor cursor arbitration, IPC sync, and hotspot dirty tracking");
+
+    /* 1. Scene arbitration across SSD zones, client shape, grab, and active interactions */
+    wm_scene_t scene;
+    wm_scene_init(&scene, 1280, 720, NULL, NULL);
+
+    wm_window_t *w = wm_scene_create_window(&scene, 1u, 1u, 300u, 200u,
+                                            WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE,
+                                            "CurWin");
+    assert_not_null(w);
+    wm_win_handle_t h = w->handle;
+    assert_true(h != 0u);
+    w->mapped = true;
+    assert_eq(0, wm_scene_set_window_cursor(&scene, h, WM_CURSOR_TEXT));
+    assert_eq(-1, wm_scene_set_window_cursor(&scene, h, (wm_cursor_shape_t)99u));
+
+    /* Background -> ARROW */
+    scene.ptr_x = 1;
+    scene.ptr_y = 1;
+    assert_eq((uint32_t)WM_CURSOR_ARROW, (uint32_t)wm_scene_effective_cursor(&scene));
+
+    /* Client interior -> window's cursor_shape (TEXT) */
+    wm_irect_t cr = wm_window_content_rect(w);
+    scene.ptr_x = cr.x + cr.w / 2;
+    scene.ptr_y = cr.y + cr.h / 2;
+    assert_eq((uint32_t)WM_CURSOR_TEXT, (uint32_t)wm_scene_effective_cursor(&scene));
+
+    /* SSD close/max/min buttons -> POINTER */
+    wm_irect_t cb = wm_window_close_btn_rect(w);
+    scene.ptr_x = cb.x + cb.w / 2;
+    scene.ptr_y = cb.y + cb.h / 2;
+    assert_eq((uint32_t)WM_CURSOR_POINTER, (uint32_t)wm_scene_effective_cursor(&scene));
+
+    wm_irect_t mb = wm_window_max_btn_rect(w);
+    scene.ptr_x = mb.x + mb.w / 2;
+    scene.ptr_y = mb.y + mb.h / 2;
+    assert_eq((uint32_t)WM_CURSOR_POINTER, (uint32_t)wm_scene_effective_cursor(&scene));
+
+    wm_irect_t minb = wm_window_min_btn_rect(w);
+    scene.ptr_x = minb.x + minb.w / 2;
+    scene.ptr_y = minb.y + minb.h / 2;
+    assert_eq((uint32_t)WM_CURSOR_POINTER, (uint32_t)wm_scene_effective_cursor(&scene));
+
+    /* SSD bottom-right resize grip -> RESIZE_NWSE */
+    wm_irect_t rg = wm_window_resize_grip_rect(w);
+    scene.ptr_x = rg.x + rg.w - 2;
+    scene.ptr_y = rg.y + rg.h - 2;
+    assert_eq((uint32_t)WM_CURSOR_RESIZE_NWSE, (uint32_t)wm_scene_effective_cursor(&scene));
+
+    /* Active interaction overrides hit-test */
+    scene.ptr_x = 1;
+    scene.ptr_y = 1;
+    scene.interact_mode = WM_INTERACT_MOVE;
+    assert_eq((uint32_t)WM_CURSOR_MOVE, (uint32_t)wm_scene_effective_cursor(&scene));
+    scene.interact_mode = WM_INTERACT_RESIZE;
+    assert_eq((uint32_t)WM_CURSOR_RESIZE_NWSE, (uint32_t)wm_scene_effective_cursor(&scene));
+    scene.interact_mode = WM_INTERACT_CLOSE_PRESS;
+    assert_eq((uint32_t)WM_CURSOR_POINTER, (uint32_t)wm_scene_effective_cursor(&scene));
+    scene.interact_mode = WM_INTERACT_NONE;
+
+    /* Pointer grab uses grabbing window's cursor even outside its bounds */
+    scene.pointer_grab_win = h;
+    assert_eq((uint32_t)WM_CURSOR_TEXT, (uint32_t)wm_scene_effective_cursor(&scene));
+    scene.pointer_grab_win = 0u;
+
+    /* 2. End-to-end server negotiation + wm_surface_set_cursor + hotspot dirty tracking */
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/os01_wm_cur_%d.sock", (int)getpid());
+    unlink(sock_path);
+    wm_server_t srv;
+    wm_server_init(&srv, 320, 240);
+    assert_eq(wm_server_listen(&srv, sock_path), 0);
+    srv_thread_t st = { .srv = &srv, .stop = false };
+    pthread_t th;
+    assert_eq(pthread_create(&th, NULL, srv_loop, &st), 0);
+
+    wm_client_t *cli = wm_connect(sock_path, NULL, NULL);
+    assert_not_null(cli);
+    assert_true(wm_client_has_capability(cli, WM_CAP_CURSOR));
+
+    wm_surface_t *surf = wm_surface_create(cli, 120u, 80u, WM_SURFACE_FLAG_DECORATED, "E2ECur");
+    assert_not_null(surf);
+    assert_eq(0, wm_surface_set_cursor(surf, WM_CURSOR_TEXT));
+    /* Deduplicated second call succeeds without error */
+    assert_eq(0, wm_surface_set_cursor(surf, WM_CURSOR_TEXT));
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+
+    st.stop = true;
+    pthread_join(th, NULL);
+
+    /* Verify server updated window cursor_shape and hotspot-aware dirty settles */
+    wm_window_t *sw = wm_scene_find_by_client_surface(&srv.scene, 0u, wm_surface_get_id(surf));
+    assert_not_null(sw);
+    assert_eq((uint32_t)WM_CURSOR_TEXT, (uint32_t)sw->cursor_shape);
+    sw->mapped = true;
+
+    wm_irect_t scr = wm_window_content_rect(sw);
+    srv.scene.ptr_x = scr.x + scr.w / 2;
+    srv.scene.ptr_y = scr.y + scr.h / 2;
+
+    wm_render_state_t rs;
+    wm_render_init(&rs);
+    assert_true(wm_render_cursor_dirty(&srv, &rs));
+
+    uint32_t fb[320 * 240];
+    gfx_handle_t gfx;
+    memset(&gfx, 0, sizeof(gfx));
+    gfx.fd = -1;
+    gfx.info.width = 320u;
+    gfx.info.height = 240u;
+    gfx.info.stride = 320u * 4u;
+    gfx.pixels = fb;
+    wm_render_frame(&gfx, &srv, &rs);
+
+    /* With hot_x=2, hot_y=2 in fixture, prev_cursor_rect.x != ptr_x,
+       yet wm_render_cursor_dirty MUST settle to false (no infinite repaint loop). */
+    assert_true(rs.has_prev_cursor);
+    assert_eq(srv.scene.ptr_x - 2, rs.prev_cursor_rect.x);
+    assert_eq(srv.scene.ptr_y - 2, rs.prev_cursor_rect.y);
+    assert_false(wm_render_cursor_dirty(&srv, &rs));
+
+    /* Changing shape at the same pointer coordinate marks cursor dirty */
+    sw->cursor_shape = WM_CURSOR_POINTER;
+    assert_true(wm_render_cursor_dirty(&srv, &rs));
+
+    wm_surface_destroy(surf);
+    wm_disconnect(cli);
+    wm_server_shutdown(&srv);
+    unlink(sock_path);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_cursor_arbitration_and_dirty, NULL, test_wm_cursor_arbitration_and_dirty, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

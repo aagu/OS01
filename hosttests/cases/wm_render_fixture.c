@@ -35,6 +35,41 @@ const gfx_bitmap_argb8888_t *gfx_cursor_icon_get_scaled(uint32_t scale_pct)
     return &g_cursor_icon;
 }
 
+static uint32_t g_cursor_hot_px[25] = {
+    0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR,
+    0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR,
+    0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR,
+    0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR,
+    0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR, 0xFF000000u | WMR_CURSOR_COLOR,
+};
+static gfx_cursor_icon_t g_cursor_arrow_icon = {
+    .width = 1u,
+    .height = 1u,
+    .hot_x = 0u,
+    .hot_y = 0u,
+    .pixels = g_cursor_px,
+};
+static gfx_cursor_icon_t g_cursor_hot_icon = {
+    .width = 5u,
+    .height = 5u,
+    .hot_x = 2u,
+    .hot_y = 2u,
+    .pixels = g_cursor_hot_px,
+};
+
+const gfx_cursor_icon_t *gfx_cursor_get_scaled(gfx_cursor_shape_t shape,
+                                               uint32_t scale_pct)
+{
+    (void)scale_pct;
+    return (shape == GFX_CURSOR_SHAPE_ARROW) ? &g_cursor_arrow_icon
+                                             : &g_cursor_hot_icon;
+}
+
+const gfx_cursor_icon_t *gfx_cursor_get(gfx_cursor_shape_t shape)
+{
+    return gfx_cursor_get_scaled(shape, 100u);
+}
+
 /* Linker wrap to observe exact destination Y bounds of NORMAL window blits. */
 static const uint32_t *g_watch_src = NULL;
 static size_t g_watch_pixels = 0u;

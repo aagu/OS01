@@ -2898,3 +2898,65 @@ void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key)
         scene->ops.emit_key(scene->ops_ctx, w, key);
     }
 }
+
+int wm_scene_set_window_cursor(wm_scene_t *scene, wm_win_handle_t h,
+                               wm_cursor_shape_t shape)
+{
+    if (!scene || (uint32_t)shape > (uint32_t)WM_CURSOR_NOT_ALLOWED) {
+        return -1;
+    }
+    wm_window_t *w = wm_scene_get_window(scene, h);
+    if (!w) {
+        return -1;
+    }
+    w->cursor_shape = shape;
+    return 0;
+}
+
+wm_cursor_shape_t wm_scene_effective_cursor(const wm_scene_t *scene)
+{
+    if (!scene) {
+        return WM_CURSOR_ARROW;
+    }
+    switch (scene->interact_mode) {
+    case WM_INTERACT_RESIZE:
+        return WM_CURSOR_RESIZE_NWSE;
+    case WM_INTERACT_MOVE:
+    case WM_INTERACT_TEAROFF:
+        return WM_CURSOR_MOVE;
+    case WM_INTERACT_CLOSE_PRESS:
+    case WM_INTERACT_MAX_PRESS:
+    case WM_INTERACT_MIN_PRESS:
+        return WM_CURSOR_POINTER;
+    case WM_INTERACT_NONE:
+    default:
+        break;
+    }
+
+    if (scene->pointer_grab_win != 0u) {
+        const wm_window_t *gw = wm_scene_get_window_const(scene, scene->pointer_grab_win);
+        if (gw && gw->mapped) {
+            return gw->cursor_shape;
+        }
+    }
+
+    wm_win_handle_t hit_win = 0u;
+    wm_hit_zone_t zone = wm_scene_hit_test(scene, scene->ptr_x, scene->ptr_y, &hit_win);
+    switch (zone) {
+    case WM_HIT_RESIZE_BR:
+        return WM_CURSOR_RESIZE_NWSE;
+    case WM_HIT_CLOSE_BTN:
+    case WM_HIT_MAX_BTN:
+    case WM_HIT_MIN_BTN:
+        return WM_CURSOR_POINTER;
+    case WM_HIT_CLIENT: {
+        const wm_window_t *w = wm_scene_get_window_const(scene, hit_win);
+        return w ? w->cursor_shape : WM_CURSOR_ARROW;
+    }
+    case WM_HIT_TITLEBAR:
+    case WM_HIT_BORDER:
+    case WM_HIT_NONE:
+    default:
+        return WM_CURSOR_ARROW;
+    }
+}

@@ -158,6 +158,7 @@ typedef struct wm_window {
     uint32_t         pending_cfg_serial;
     uint32_t         acked_cfg_serial;
     char             title[WM_TITLE_MAX];
+    wm_cursor_shape_t cursor_shape;
     void            *server_priv;
 } wm_window_t;
 
@@ -337,6 +338,10 @@ void wm_scene_handle_pointer_phys(wm_scene_t *scene, int32_t phys_x, int32_t phy
                                   uint8_t buttons, uint8_t changed_buttons,
                                   int8_t wheel);
 void wm_scene_handle_key(wm_scene_t *scene, const wm_evt_key_t *key);
+
+int wm_scene_set_window_cursor(wm_scene_t *scene, wm_win_handle_t h,
+                               wm_cursor_shape_t shape);
+wm_cursor_shape_t wm_scene_effective_cursor(const wm_scene_t *scene);
 
 #ifdef __cplusplus
 }
