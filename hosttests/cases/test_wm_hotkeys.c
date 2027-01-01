@@ -217,8 +217,76 @@ static void test_keyboard_grab_isolation_and_slot_separation(void)
     assert_eq(cap.key_count, 2u);
 }
 
+static void test_handle_key_return_value_and_repeat_gating(void)
+{
+    hk_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    wm_scene_ops_t ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.emit_key = cap_emit_key;
+    ops.emit_close = cap_emit_close;
+    ops.on_shell_hotkey = cap_shell_hotkey;
+
+    wm_scene_t sc;
+    wm_scene_init(&sc, 1280, 720, &ops, &cap);
+    wm_window_t *w1 = wm_scene_create_window(&sc, 0, 1, 300, 200,
+                                             WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE, "W1");
+    wm_window_t *w2 = wm_scene_create_window(&sc, 0, 2, 300, 200,
+                                             WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE, "W2");
+    wm_scene_mark_mapped(&sc, w1->handle);
+    wm_scene_mark_mapped(&sc, w2->handle);
+    assert_eq(wm_scene_key_target(&sc), w2->handle);
+
+    /* WM-consumed hotkey returns false and must not arm repeat. */
+    wm_evt_key_t hk;
+    memset(&hk, 0, sizeof(hk));
+    hk.physical_key = 0x0Fu;
+    hk.codepoint = 0x09u;
+    hk.modifiers = WM_MOD_LALT_BIT;
+    hk.action = WM_KEY_DOWN;
+    assert_false(wm_scene_handle_key(&sc, &hk));
+    assert_eq(wm_scene_key_target(&sc), w1->handle);
+
+    /* Suppressed repeat and orphan UP also return false. */
+    hk.action = WM_KEY_REPEAT;
+    assert_false(wm_scene_handle_key(&sc, &hk));
+    hk.action = WM_KEY_UP;
+    hk.modifiers = 0u;
+    assert_false(wm_scene_handle_key(&sc, &hk));
+
+    /* Normal Backspace key delivered to focused window returns true. */
+    wm_evt_key_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.action = WM_KEY_DOWN;
+    ev.physical_key = 0x0Eu;
+    ev.codepoint = '\b';
+    assert_true(wm_scene_handle_key(&sc, &ev));
+    wm_win_handle_t target = wm_scene_key_target(&sc);
+    assert_eq(target, w1->handle);
+
+    /* Repeat event delivered to focused window returns true and reaches client. */
+    ev.action = WM_KEY_REPEAT;
+    assert_true(wm_scene_handle_key(&sc, &ev));
+    assert_eq(cap.last_key.action, WM_KEY_REPEAT);
+    assert_eq(cap.last_key.physical_key, 0x0Eu);
+    assert_eq(cap.last_key.codepoint, (uint32_t)'\b');
+
+    /* Focus change updates wm_scene_key_target(). */
+    wm_scene_set_focus(&sc, w2->handle);
+    assert_true(wm_scene_key_target(&sc) != target);
+    assert_eq(wm_scene_key_target(&sc), w2->handle);
+
+    /* Destroy all windows -> no focused target -> wm_scene_handle_key returns false. */
+    wm_scene_destroy_window(&sc, w1->handle);
+    wm_scene_destroy_window(&sc, w2->handle);
+    assert_eq(wm_scene_key_target(&sc), 0u);
+    ev.action = WM_KEY_DOWN;
+    assert_false(wm_scene_handle_key(&sc, &ev));
+}
+
 HOST_CASE(wm_hotkeys, alt_tab_and_orphan_up_suppression, NULL, test_alt_tab_and_orphan_up_suppression, NULL);
 HOST_CASE(wm_hotkeys, window_management_hotkeys, NULL, test_window_management_hotkeys, NULL);
 HOST_CASE(wm_hotkeys, keyboard_grab_isolation_and_slot_separation, NULL, test_keyboard_grab_isolation_and_slot_separation, NULL);
+HOST_CASE(wm_hotkeys, handle_key_return_value_and_repeat_gating, NULL, test_handle_key_return_value_and_repeat_gating, NULL);
 
 HOST_CASE_MAIN("hosttests")
