@@ -113,6 +113,8 @@ void percpu_init_bsp_early(void)
 {
     bsp_boot_percpu.cpu_id = 0u;
     bsp_boot_percpu.self = (uint64_t)(uintptr_t)&bsp_boot_percpu;
+    bsp_boot_percpu.cpu_capacity = 1024u;
+    bsp_boot_percpu.cpu_arch_id = 0u;
     __atomic_store_n(&percpu_data, &bsp_boot_percpu, __ATOMIC_RELEASE);
     __atomic_store_n(&percpu_capacity, 1u, __ATOMIC_RELEASE);
     arch_set_percpu_base(&bsp_boot_percpu);
@@ -133,6 +135,8 @@ int percpu_alloc_table(uint32_t discovered_cpus)
     for (uint32_t i = 0u; i < discovered_cpus; i++) {
         table[i].cpu_id = i;
         table[i].self = (uint64_t)(uintptr_t)&table[i];
+        table[i].cpu_capacity = 1024u;
+        table[i].cpu_arch_id = 0u;
         rbtree_init(&table[i].run_queue);
         spin_init(&table[i].rq_lock);
     }
@@ -191,6 +195,8 @@ void percpu_init(uint32_t cpu, uint32_t apic_id)
     percpu_data[cpu].balance_cands = balance_cands;
     percpu_data[cpu].cpu_id  = cpu;
     percpu_data[cpu].arch_processor_id = apic_id;
+    percpu_data[cpu].cpu_capacity = 1024u;
+    percpu_data[cpu].cpu_arch_id = 0u;
     // Store self-pointer as the first qword so GS:0 yields &percpu_data[cpu]
     percpu_data[cpu].self = (uint64_t)&percpu_data[cpu];
     rbtree_init(&percpu_data[cpu].run_queue);

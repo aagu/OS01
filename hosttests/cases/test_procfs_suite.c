@@ -137,6 +137,30 @@ int sched_accounting_read(unsigned cpu, struct cpu_usage_snapshot *out)
     return 0;
 }
 
+struct sched_cpu_capacity_info {
+    uint32_t online;
+    uint32_t capacity;
+    uint32_t tier;
+    uint32_t arch_id;
+};
+
+static struct sched_cpu_capacity_info test_cap_info[TEST_MAX_CPUS];
+static bool test_cap_asymmetric = false;
+static uint32_t test_cap_min = 1024u;
+static uint32_t test_cap_max = 1024u;
+
+bool sched_is_asymmetric(void) { return test_cap_asymmetric; }
+uint32_t sched_capacity_max(void) { return test_cap_max; }
+uint32_t sched_capacity_min(void) { return test_cap_min; }
+
+int sched_capacity_read_cpu(uint32_t cpu, struct sched_cpu_capacity_info *out)
+{
+    if (!out || cpu >= num_cpus)
+        return -EINVAL;
+    *out = test_cap_info[cpu];
+    return 0;
+}
+
 /* vfs_read fallback (legacy nodes): must NOT be reached by the four
  * statistics nodes — counted so the fixture can assert that. */
 static int vfs_read_calls;
@@ -292,6 +316,15 @@ extern void thermal_test_reset(void);
 static void test_setup(void)
 {
     num_cpus = 8;
+    test_cap_asymmetric = false;
+    test_cap_min = 1024u;
+    test_cap_max = 1024u;
+    for (uint32_t i = 0; i < TEST_MAX_CPUS; i++) {
+        test_cap_info[i].online = 1u;
+        test_cap_info[i].capacity = 1024u;
+        test_cap_info[i].tier = 0u;
+        test_cap_info[i].arch_id = 0u;
+    }
     thermal_test_reset();
     fixture_task_list_reset();
     task_list_lock.lock = 1;
@@ -1534,6 +1567,49 @@ static void case_test_lsblk_parse_and_render(void)
 HOST_CASE(HOSTTEST_SUITE_ID, procfs_fmt_block_basic, NULL, case_test_procfs_fmt_block_basic, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, procfs_fmt_mounts_basic, NULL, case_test_procfs_fmt_mounts_basic, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, lsblk_size_formatting, NULL, case_test_lsblk_size_formatting, NULL);
+static void case_test_procfs_cpuinfo_fmt_and_snap(void)
+{
+    uint8_t raw[sizeof(struct procfs_cpuinfo_snap) + 2u * sizeof(struct procfs_cpuinfo_cpu)];
+    memset(raw, 0, sizeof(raw));
+    struct procfs_cpuinfo_snap *snap = (struct procfs_cpuinfo_snap *)raw;
+    snap->asymmetric = 1u;
+    snap->max_capacity = 1024u;
+    snap->min_capacity = 386u;
+    snap->ncpu = 2u;
+    snap->cpu[0] = (struct procfs_cpuinfo_cpu){
+        .online = 1u, .capacity = 1024u, .tier = 3u, .arch_id = 0x410fd810u
+    };
+    snap->cpu[1] = (struct procfs_cpuinfo_cpu){
+        .online = 1u, .capacity = 386u,  .tier = 1u, .arch_id = 0x410fd800u
+    };
+    char out[512];
+    int n = procfs_fmt_cpuinfo(snap, out, sizeof(out));
+    assert_true(n > 0);
+    assert_true(strstr(out, "Version:\t1\n") != NULL);
+    assert_true(strstr(out, "Asymmetric:\t1\n") != NULL);
+    assert_true(strstr(out, "MaxCapacity:\t1024\n") != NULL);
+    assert_true(strstr(out, "MinCapacity:\t386\n") != NULL);
+    assert_true(strstr(out, "cpu0:\tonline=1 capacity=1024 tier=big arch_id=0x410fd810\n") != NULL);
+    assert_true(strstr(out, "cpu1:\tonline=1 capacity=386 tier=little arch_id=0x410fd800\n") != NULL);
+
+    /* Snapshot producer path via PROCFS_TYPE_CPUINFO */
+    test_setup();
+    num_cpus = 2u;
+    test_cap_asymmetric = true;
+    test_cap_max = 1024u;
+    test_cap_min = 386u;
+    test_cap_info[0] = (struct sched_cpu_capacity_info){ 1u, 1024u, 3u, 0x410fd810u };
+    test_cap_info[1] = (struct sched_cpu_capacity_info){ 1u, 386u,  1u, 0x410fd800u };
+
+    char snap_buf[512];
+    int gn = procfs_generate_node(PROCFS_TYPE_CPUINFO, 0u, snap_buf, sizeof(snap_buf));
+    assert_true(gn > 0);
+    assert_true(strstr(snap_buf, "Asymmetric:\t1\n") != NULL);
+    assert_true(strstr(snap_buf, "cpu0:\tonline=1 capacity=1024 tier=big arch_id=0x410fd810\n") != NULL);
+    assert_true(strstr(snap_buf, "cpu1:\tonline=1 capacity=386 tier=little arch_id=0x410fd800\n") != NULL);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, lsblk_parse_and_render, NULL, case_test_lsblk_parse_and_render, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, procfs_cpuinfo_fmt_and_snap, NULL, case_test_procfs_cpuinfo_fmt_and_snap, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

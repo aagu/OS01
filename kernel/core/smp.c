@@ -22,6 +22,7 @@
 #include <arch/barrier.h>
 #include <core/boot_failure.h>
 #include <percpu/percpu.h>
+#include <sched/capacity.h>
 #include <subsys/subsys.h>
 #include <log/log.h>
 
@@ -142,6 +143,7 @@ void arch_boot_aps(void)
     smp_format_u32(ready_buf, sizeof(ready_buf), num_cpus);
     log_info("[boot-1] complete discovered=%s ready=%s\n", disc_buf, ready_buf);
 
+    sched_capacity_finalize(num_cpus);
     arch_smp_post_boot_hook(num_cpus);
     subsys_prepare_cpus();
 }

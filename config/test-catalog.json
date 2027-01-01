@@ -11735,7 +11735,8 @@
         "procfs_fmt_block_basic",
         "procfs_fmt_mounts_basic",
         "lsblk_size_formatting",
-        "lsblk_parse_and_render"
+        "lsblk_parse_and_render",
+        "procfs_cpuinfo_fmt_and_snap"
       ],
       "source": "hosttests/cases/test_procfs_suite.c",
       "subject": "procfs-suite",
@@ -11920,6 +11921,29 @@
       ],
       "source": "hosttests/cases/test_sched_aarch64_migration.c",
       "subject": "sched-aarch64-migration",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_sched_capacity",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.hetero_capacity.unit"
+      ],
+      "link": "sched-capacity",
+      "subcases": [
+        "midr_sky1_normalize",
+        "symmetric_finalize",
+        "three_tier_and_offline",
+        "should_pull_matrix",
+        "pick_cpu_for_mask"
+      ],
+      "source": "hosttests/cases/test_sched_capacity.c",
+      "subject": "sched-capacity",
       "scope": "core",
       "requires": []
     },

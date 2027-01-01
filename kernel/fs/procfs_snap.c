@@ -50,6 +50,17 @@
 #include <sched/task.h>
 #include <memory/mm_rss.h>
 #include <sched/accounting.h>
+
+struct sched_cpu_capacity_info {
+    uint32_t online;
+    uint32_t capacity;
+    uint32_t tier;
+    uint32_t arch_id;
+};
+extern bool sched_is_asymmetric(void);
+extern uint32_t sched_capacity_max(void);
+extern uint32_t sched_capacity_min(void);
+extern int sched_capacity_read_cpu(uint32_t cpu, struct sched_cpu_capacity_info *out);
 #include <arch/thermal.h>
 #include <arch/clocksource.h>
 #include <arch/spinlock.h>
@@ -297,6 +308,54 @@ static int build_stat(struct procfs_snapshot **out)
     return 0;
 }
 
+// ── /proc/cpuinfo ─────────────────────────────────────────────────
+static int build_cpuinfo(struct procfs_snapshot **out)
+{
+    uint32_t ncpu = num_cpus;
+
+    if ((size_t)ncpu > (SIZE_MAX - PROCFS_CPUINFO_HDR_CAP) / PROCFS_CPUINFO_LINE_CAP)
+        return -EOVERFLOW;
+    size_t text_cap = (size_t)PROCFS_CPUINFO_HDR_CAP +
+                      (size_t)ncpu * PROCFS_CPUINFO_LINE_CAP;
+    size_t snap_sz = sizeof(struct procfs_cpuinfo_snap) +
+                     (size_t)ncpu * sizeof(struct procfs_cpuinfo_cpu);
+
+    struct procfs_snapshot *s = kmalloc(sizeof(*s) + text_cap);
+    if (!s)
+        return -ENOMEM;
+
+    struct procfs_cpuinfo_snap *cs = kmalloc(snap_sz);
+    if (!cs) {
+        kfree(s);
+        return -ENOMEM;
+    }
+    memset(cs, 0, snap_sz);
+    cs->asymmetric   = sched_is_asymmetric() ? 1u : 0u;
+    cs->max_capacity = sched_capacity_max();
+    cs->min_capacity = sched_capacity_min();
+    cs->ncpu         = ncpu;
+
+    for (uint32_t cpu = 0; cpu < ncpu; cpu++) {
+        struct sched_cpu_capacity_info ci;
+        if (sched_capacity_read_cpu(cpu, &ci) != 0)
+            continue;
+        cs->cpu[cpu].online   = ci.online;
+        cs->cpu[cpu].capacity = ci.capacity;
+        cs->cpu[cpu].tier     = ci.tier;
+        cs->cpu[cpu].arch_id  = ci.arch_id;
+    }
+
+    int n = procfs_fmt_cpuinfo(cs, s->data, text_cap);
+    kfree(cs);
+    if (n < 0) {
+        kfree(s);
+        return n;
+    }
+    s->len = (size_t)n;
+    *out = s;
+    return 0;
+}
+
 // ── /proc/thermal ─────────────────────────────────────────────────
 static int build_thermal(struct procfs_snapshot **out)
 {
@@ -486,6 +545,9 @@ int procfs_generate_node(uint32_t type, uint32_t pid, char *buf, size_t cap)
     case PROCFS_TYPE_STAT:
         rc = build_stat(&s);
         break;
+    case PROCFS_TYPE_CPUINFO:
+        rc = build_cpuinfo(&s);
+        break;
     case PROCFS_TYPE_THERMAL:
         rc = build_thermal(&s);
         break;
@@ -553,6 +615,9 @@ int procfs_open_file(struct file *f)
         break;
     case PROCFS_TYPE_STAT:
         rc = build_stat(&s);
+        break;
+    case PROCFS_TYPE_CPUINFO:
+        rc = build_cpuinfo(&s);
         break;
     case PROCFS_TYPE_THERMAL:
         rc = build_thermal(&s);

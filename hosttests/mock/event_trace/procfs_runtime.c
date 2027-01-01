@@ -108,6 +108,25 @@ int sched_accounting_read(unsigned cpu, struct cpu_usage_snapshot *out)
 {
     (void)cpu; memset(out, 0, sizeof(*out)); return 0;
 }
+struct sched_cpu_capacity_info {
+    uint32_t online;
+    uint32_t capacity;
+    uint32_t tier;
+    uint32_t arch_id;
+};
+bool sched_is_asymmetric(void) { return false; }
+uint32_t sched_capacity_max(void) { return 1024u; }
+uint32_t sched_capacity_min(void) { return 1024u; }
+int sched_capacity_read_cpu(uint32_t cpu, struct sched_cpu_capacity_info *out)
+{
+    (void)cpu;
+    if (!out) return -EINVAL;
+    out->online = 1u;
+    out->capacity = 1024u;
+    out->tier = 0u;
+    out->arch_id = 0u;
+    return 0;
+}
 void thermal_read(uint32_t cpu, struct thermal_sample *out)
 {
     (void)cpu; memset(out, 0, sizeof(*out));

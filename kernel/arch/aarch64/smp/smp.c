@@ -36,6 +36,7 @@
 #include <arch/aarch64/boot_percpu.h>
 #include <arch/aarch64/boot_direct_map.h>
 #include <arch/aarch64/reg.h>
+#include <arch/aarch64/capacity.h>
 #include <percpu/percpu.h>
 
 static bool boot_published;
@@ -580,6 +581,7 @@ void arch_smp_ap_cpu_init(uint32_t cpu_id, struct percpu *cpu)
     __asm__ __volatile__("mrs %0, mpidr_el1" : "=r"(mpidr_ap));
     percpu_install_gs(cpu_id);
     percpu_init(cpu_id, mpidr_ap);
+    aarch64_cpu_capacity_record_self(cpu_id);
     if (aarch64_page_table_ap_verify(cpu_id))
         for (;;)
             arch_cpu_halt();
