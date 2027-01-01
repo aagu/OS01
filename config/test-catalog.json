@@ -2415,6 +2415,21 @@
       "requires": []
     },
     {
+      "id": "os01-install-e2e",
+      "layer": "qemu_e2e",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "fs.os01_install.e2e"
+      ],
+      "source": "qemutests/os01_install_e2e.py",
+      "subject": "qemutests/os01_install_e2e.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
       "id": "phase-0",
       "layer": "qemu_e2e",
       "subsystem": "general",
