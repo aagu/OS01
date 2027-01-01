@@ -1,5 +1,6 @@
 #include "shell_wm_bridge.h"
 #include "app_cli.h"
+#include "app_catalog.h"
 #include <ui/theme.h>
 #include "sys_service.h"
 
@@ -19,6 +20,7 @@
 #include <unistd.h>
 
 #define SHELL_SURFACE_CONFIRM_TIMEOUT_MS 2000
+#define SHELL_APPLICATIONS_DIR "/usr/share/applications"
 
 static uint64_t monotonic_ms(void)
 {
@@ -96,7 +98,21 @@ static void cb_on_shell_window_list(wm_client_t *client,
     if (!br || !ev) {
         return;
     }
+    /* Legacy v1 snapshot: converts with empty app IDs (clears stale IDs). */
     shell_state_apply_window_list(&br->state, ev, windows, ev->count);
+}
+
+static void cb_on_shell_window_list_v2(wm_client_t *client,
+                                       const wm_evt_shell_window_list_v2_t *ev,
+                                       const wm_shell_window_info_v2_t *windows,
+                                       void *ud)
+{
+    shell_wm_bridge_t *br = (shell_wm_bridge_t *)ud;
+    (void)client;
+    if (!br || !ev) {
+        return;
+    }
+    shell_state_apply_window_list_v2(&br->state, ev, windows, ev->count);
 }
 
 static void cb_on_shell_hotkey(wm_client_t *client,
@@ -390,6 +406,34 @@ static void push_wm_theme(shell_wm_bridge_t *br)
     (void)wm_shell_set_theme(br->client, &req);
 }
 
+static void shell_user_applications_path(char *buf, size_t cap)
+{
+    if (!buf || cap == 0u) {
+        return;
+    }
+    buf[0] = '\0';
+    const char *home = getenv("HOME");
+    if (!home || home[0] != '/') {
+        return;
+    }
+    int n = snprintf(buf, cap, "%s/.config/applications.conf", home);
+    if (n <= 0 || (size_t)n >= cap) {
+        buf[0] = '\0';
+    }
+}
+
+static void refresh_application_catalog(shell_wm_bridge_t *br)
+{
+    if (!br || !br->catalog) {
+        return;
+    }
+    char user_conf[512];
+    shell_user_applications_path(user_conf, sizeof(user_conf));
+    (void)app_catalog_refresh(br->catalog, SHELL_APPLICATIONS_DIR,
+                              user_conf[0] ? user_conf : NULL);
+    shell_state_set_catalog(&br->state, br->catalog);
+}
+
 /* ── Public API ── */
 
 int shell_wm_bridge_init(shell_wm_bridge_t *br,
@@ -450,6 +494,12 @@ int shell_wm_bridge_init(shell_wm_bridge_t *br,
     if (!br->client) {
         return -1;
     }
+    if (wm_shell_set_window_list_v2_callback(br->client,
+                                             cb_on_shell_window_list_v2, br) != 0) {
+        wm_disconnect(br->client);
+        br->client = NULL;
+        return -1;
+    }
 
     int cfd = wm_client_get_fd(br->client);
     if (cfd >= 0) {
@@ -489,6 +539,13 @@ int shell_wm_bridge_init(shell_wm_bridge_t *br,
     shell_state_init(&br->state, info.width, info.height, eff_scale,
                      eff_seed, eff_dark, cfg->high_contrast, privileged);
     br->state.wifi_enabled = false;
+    br->catalog = app_catalog_create();
+    if (!br->catalog) {
+        wm_disconnect(br->client);
+        br->client = NULL;
+        return -1;
+    }
+    refresh_application_catalog(br);
 
     desktop_config_defaults(&br->last_desktop_cfg);
     if (have_dcfg) {
@@ -529,6 +586,11 @@ void shell_wm_bridge_shutdown(shell_wm_bridge_t *br)
         wm_disconnect(br->client);
         br->client = NULL;
     }
+    if (br->catalog) {
+        shell_state_set_catalog(&br->state, NULL);
+        app_catalog_destroy(br->catalog);
+        br->catalog = NULL;
+    }
     br->state.connected = false;
 }
 
@@ -555,6 +617,9 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
             sync_mobile_home(br);
             break;
         case SHELL_INTENT_SWITCH_OVERLAY:
+            if (it->overlay_kind == SHELL_OVERLAY_LAUNCHER) {
+                refresh_application_catalog(br);
+            }
             switch_overlay_surface(br, it->overlay_kind, now_ms);
             break;
         case SHELL_INTENT_WM_WINDOW_ACTION:
@@ -630,13 +695,13 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
             break;
         }
         case SHELL_INTENT_LAUNCH_APP:
-            if (shell_app_launch(it->app_id,
-                                 br->resolved_socket[0] ? br->resolved_socket : app_cli_default_socket(),
-                                 br->state.scale_pct, NULL) != 0) {
-                const shell_app_desc_t *a = shell_app_get(it->app_id);
+            if (shell_launch_entry(br->catalog, it->app_id,
+                                   br->resolved_socket[0] ? br->resolved_socket : app_cli_default_socket(),
+                                   br->state.scale_pct, br->state.seed,
+                                   br->state.dark_mode ? 1 : 0, NULL) != 0) {
                 char msg[SHELL_SNACKBAR_MAX];
-                snprintf(msg, sizeof(msg), "%s暂未安装 (%s)",
-                         a ? a->label : "应用", a ? a->exec_path : "");
+                snprintf(msg, sizeof(msg), "%s 暂未安装",
+                         it->app_id[0] ? it->app_id : "应用");
                 shell_state_show_snackbar(&br->state, msg, now_ms);
             }
             break;

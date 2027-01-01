@@ -63,13 +63,15 @@ static void sync_theme(shell_state_t *st)
     (void)st;
 }
 
-static void request_overlay(shell_state_t *st, shell_overlay_kind_t kind)
+static void request_overlay_role(shell_state_t *st, shell_overlay_kind_t kind,
+                                 const char *role)
 {
     shell_intent_t it;
     if (!st) {
         return;
     }
-    if (st->active_overlay == kind) {
+    bool same_launcher = (st->active_overlay == kind && kind == SHELL_OVERLAY_LAUNCHER);
+    if (st->active_overlay == kind && kind != SHELL_OVERLAY_LAUNCHER) {
         return;
     }
     st->active_overlay = kind;
@@ -77,16 +79,34 @@ static void request_overlay(shell_state_t *st, shell_overlay_kind_t kind)
     if (kind == SHELL_OVERLAY_LAUNCHER) {
         st->search_query[0] = '\0';
         st->launcher_focus_idx = 0;
+        st->launcher_page = 0u;
+        if (role && role[0] != '\0') {
+            copy_str(st->launcher_role_filter, sizeof(st->launcher_role_filter), role);
+        } else {
+            st->launcher_role_filter[0] = '\0';
+        }
+    } else {
+        st->launcher_role_filter[0] = '\0';
     }
     shell_layout_compute_overlay(&st->chrome_layout, kind, &st->overlay_spec);
-    memset(&it, 0, sizeof(it));
-    it.kind = SHELL_INTENT_SWITCH_OVERLAY;
-    it.overlay_kind = kind;
-    push_intent(st, &it);
+    if (kind == SHELL_OVERLAY_LAUNCHER) {
+        shell_state_rebuild_launcher(st);
+    }
+    if (!same_launcher) {
+        memset(&it, 0, sizeof(it));
+        it.kind = SHELL_INTENT_SWITCH_OVERLAY;
+        it.overlay_kind = kind;
+        push_intent(st, &it);
+    }
     shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
     shell_state_mark_dirty(st, SHELL_SURFACE_TOPBAR);
     shell_state_mark_dirty(st, SHELL_SURFACE_PRIMARY_BAR);
     shell_state_mark_dirty(st, SHELL_SURFACE_STATUS_PILL);
+}
+
+static void request_overlay(shell_state_t *st, shell_overlay_kind_t kind)
+{
+    request_overlay_role(st, kind, NULL);
 }
 
 static void toggle_overlay(shell_state_t *st, shell_overlay_kind_t kind)
@@ -136,16 +156,43 @@ static void emit_wm_config(shell_state_t *st, const wm_req_shell_set_config_t *c
     push_intent(st, &it);
 }
 
-static void emit_launch_app(shell_state_t *st, shell_app_id_t app_id)
+static void emit_launch_app_id(shell_state_t *st, const char *app_id)
 {
     shell_intent_t it;
-    if (!st || (uint32_t)app_id >= (uint32_t)SHELL_APP_COUNT) {
+    if (!st || !app_id || app_id[0] == '\0') {
         return;
     }
     memset(&it, 0, sizeof(it));
     it.kind = SHELL_INTENT_LAUNCH_APP;
-    it.app_id = app_id;
+    copy_str(it.app_id, sizeof(it.app_id), app_id);
     push_intent(st, &it);
+}
+
+static void launch_shortcut_role(shell_state_t *st, const char *role, uint64_t now_ms)
+{
+    if (!st || !role || role[0] == '\0') {
+        return;
+    }
+    const app_entry_t *def = app_catalog_default(st->catalog, role);
+    if (def && def->id[0] != '\0') {
+        emit_launch_app_id(st, def->id);
+        return;
+    }
+    size_t cnt = app_catalog_filter(st->catalog, NULL, role,
+                                    (uint32_t)st->form_factor, NULL, 0u);
+    if (cnt == 0u) {
+        shell_state_show_snackbar(st, "应用不可用", now_ms);
+        return;
+    }
+    if (cnt == 1u) {
+        const app_entry_t *only = NULL;
+        if (app_catalog_filter(st->catalog, NULL, role,
+                               (uint32_t)st->form_factor, &only, 1u) == 1u && only) {
+            emit_launch_app_id(st, only->id);
+        }
+        return;
+    }
+    request_overlay_role(st, SHELL_OVERLAY_LAUNCHER, role);
 }
 
 void shell_state_init(shell_state_t *st, uint32_t screen_w, uint32_t screen_h,
@@ -175,6 +222,62 @@ void shell_state_init(shell_state_t *st, uint32_t screen_w, uint32_t screen_h,
     sync_theme(st);
     shell_layout_compute_chrome(st->screen_w, st->screen_h, st->scale_pct,
                                 st->form_factor, &st->chrome_layout);
+    shell_state_mark_all_dirty(st);
+}
+
+void shell_state_rebuild_launcher(shell_state_t *st)
+{
+    if (!st) {
+        return;
+    }
+    const char *role = (st->launcher_role_filter[0] != '\0' &&
+                        st->active_overlay == SHELL_OVERLAY_LAUNCHER)
+                           ? st->launcher_role_filter
+                           : NULL;
+    if (st->catalog) {
+        st->launcher_item_count = app_catalog_filter(
+            st->catalog, st->search_query, role,
+            (uint32_t)st->form_factor, st->launcher_items,
+            SHELL_LAUNCHER_MAX_ITEMS);
+    } else {
+        st->launcher_item_count = 0u;
+    }
+    if (st->launcher_item_count > SHELL_LAUNCHER_MAX_ITEMS) {
+        st->launcher_item_count = SHELL_LAUNCHER_MAX_ITEMS;
+    }
+    shell_launcher_grid_t g;
+    memset(&g, 0, sizeof(g));
+    if (st->active_overlay == SHELL_OVERLAY_LAUNCHER) {
+        shell_layout_launcher_grid(st->overlay_spec.width, st->overlay_spec.height,
+                                   st->scale_pct, st->form_factor,
+                                   st->launcher_item_count, &g);
+    }
+    if (st->launcher_item_count == 0u) {
+        st->launcher_focus_idx = 0;
+        st->launcher_page = 0u;
+    } else {
+        if (st->launcher_focus_idx < 0 ||
+            (size_t)st->launcher_focus_idx >= st->launcher_item_count) {
+            st->launcher_focus_idx = 0;
+        }
+        if (g.per_page > 0 && g.page_count > 0) {
+            if (st->launcher_page >= (uint32_t)g.page_count) {
+                st->launcher_page = (uint32_t)(g.page_count - 1);
+            }
+        } else {
+            st->launcher_page = 0u;
+        }
+    }
+    shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
+}
+
+void shell_state_set_catalog(shell_state_t *st, app_catalog_t *catalog)
+{
+    if (!st) {
+        return;
+    }
+    st->catalog = catalog;
+    shell_state_rebuild_launcher(st);
     shell_state_mark_all_dirty(st);
 }
 
@@ -272,10 +375,10 @@ void shell_state_tick(shell_state_t *st, uint64_t now_ms)
     }
 }
 
-void shell_state_apply_window_list(shell_state_t *st,
-                                   const wm_evt_shell_window_list_t *hdr,
-                                   const wm_shell_window_info_t *wins,
-                                   uint32_t count)
+void shell_state_apply_window_list_v2(shell_state_t *st,
+                                       const wm_evt_shell_window_list_v2_t *hdr,
+                                       const wm_shell_window_info_v2_t *wins,
+                                       uint32_t count)
 {
     uint32_t prev_visible;
     shell_form_factor_t new_ff;
@@ -294,8 +397,14 @@ void shell_state_apply_window_list(shell_state_t *st,
     st->list_generation = hdr->generation;
     st->focused_handle = hdr->focused_handle;
     st->window_count = count;
-    if (count > 0u && wins) {
-        memcpy(st->windows, wins, (size_t)count * sizeof(wm_shell_window_info_t));
+    if (count > 0u) {
+        if (wins) {
+            memcpy(st->windows, wins,
+                   (size_t)count * sizeof(wm_shell_window_info_v2_t));
+        } else {
+            memset(st->windows, 0,
+                   (size_t)count * sizeof(wm_shell_window_info_v2_t));
+        }
     }
 
     st->compact_split = (hdr->flags & WM_SHELL_STATE_COMPACT_SPLIT) != 0u;
@@ -338,6 +447,9 @@ void shell_state_apply_window_list(shell_state_t *st,
         memset(&it, 0, sizeof(it));
         it.kind = SHELL_INTENT_REBUILD_CHROME;
         push_intent(st, &it);
+        if (st->active_overlay == SHELL_OVERLAY_LAUNCHER) {
+            shell_state_rebuild_launcher(st);
+        }
         shell_state_mark_all_dirty(st);
     } else if (st->form_factor == SHELL_FORM_MOBILE &&
                ((prev_visible == 0u) != (vis == 0u))) {
@@ -349,10 +461,51 @@ void shell_state_apply_window_list(shell_state_t *st,
 
     shell_state_mark_dirty(st, SHELL_SURFACE_TOPBAR);
     shell_state_mark_dirty(st, SHELL_SURFACE_PRIMARY_BAR);
+    shell_state_mark_dirty(st, SHELL_SURFACE_MOBILE_HOME);
     if (st->active_overlay == SHELL_OVERLAY_OVERVIEW ||
         st->active_overlay == SHELL_OVERLAY_CONTROL) {
         shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
     }
+}
+
+void shell_state_apply_window_list(shell_state_t *st,
+                                   const wm_evt_shell_window_list_t *hdr,
+                                   const wm_shell_window_info_t *wins,
+                                   uint32_t count)
+{
+    wm_evt_shell_window_list_v2_t v2hdr;
+    wm_shell_window_info_v2_t conv[WM_SHELL_MAX_WINDOWS];
+    if (!st || !hdr) {
+        return;
+    }
+    if (count > WM_SHELL_MAX_WINDOWS) {
+        count = WM_SHELL_MAX_WINDOWS;
+    }
+    memset(&v2hdr, 0, sizeof(v2hdr));
+    v2hdr.generation = hdr->generation;
+    v2hdr.focused_handle = hdr->focused_handle;
+    v2hdr.form_factor = hdr->form_factor;
+    v2hdr.scale_pct = hdr->scale_pct;
+    v2hdr.flags = hdr->flags;
+    v2hdr.count = hdr->count;
+    memset(conv, 0, sizeof(conv));
+    for (uint32_t i = 0; i < count; i++) {
+        if (!wins) {
+            break;
+        }
+        conv[i].handle = wins[i].handle;
+        conv[i].pid = wins[i].pid;
+        conv[i].layer = wins[i].layer;
+        conv[i].mode = wins[i].mode;
+        conv[i].flags = wins[i].flags;
+        conv[i].frame_x = wins[i].frame_x;
+        conv[i].frame_y = wins[i].frame_y;
+        conv[i].frame_w = wins[i].frame_w;
+        conv[i].frame_h = wins[i].frame_h;
+        memcpy(conv[i].title, wins[i].title, sizeof(conv[i].title));
+        conv[i].app_id[0] = '\0';
+    }
+    shell_state_apply_window_list_v2(st, &v2hdr, conv, count);
 }
 
 void shell_state_handle_hotkey(shell_state_t *st, uint32_t hotkey_id, uint64_t now_ms)
@@ -386,48 +539,38 @@ void shell_state_notify_overlay_oom(shell_state_t *st, uint64_t now_ms)
     shell_state_show_snackbar(st, "内存预算不足，无法打开浮层", now_ms);
 }
 
-uint32_t shell_state_count_app_windows(const shell_state_t *st, shell_app_id_t id)
+uint32_t shell_state_count_app_windows(const shell_state_t *st, const char *id)
 {
     uint32_t n = 0u;
-    if (!st) {
+    if (!st || !id || id[0] == '\0') {
         return 0u;
     }
     for (uint32_t i = 0; i < st->window_count; i++) {
-        if (shell_app_match_title(st->windows[i].title) == id) {
+        if (strcmp(st->windows[i].app_id, id) == 0) {
             n++;
         }
     }
     return n;
 }
 
-static void handle_pinned_app_click(shell_state_t *st, shell_app_id_t id, uint64_t now_ms)
+static void handle_pinned_app_click(shell_state_t *st, const char *id, uint64_t now_ms)
 {
-    uint32_t matches[WM_SHELL_MAX_WINDOWS];
-    uint32_t mcount = 0u;
-    int focused_idx = -1;
-
+    if (!st || !id || id[0] == '\0') {
+        return;
+    }
     for (uint32_t i = 0; i < st->window_count; i++) {
-        if (shell_app_match_title(st->windows[i].title) == id) {
-            if (st->windows[i].handle == st->focused_handle &&
-                (st->windows[i].flags & WM_SHELL_WIN_MINIMIZED) == 0u) {
-                focused_idx = (int)mcount;
-            }
-            matches[mcount++] = st->windows[i].handle;
+        if (strcmp(st->windows[i].app_id, id) != 0) {
+            continue;
         }
-    }
-
-    if (mcount == 0u) {
-        emit_launch_app(st, id);
-    } else if (mcount == 1u) {
-        if (focused_idx == 0 && st->form_factor == SHELL_FORM_DESKTOP) {
-            emit_wm_action(st, matches[0], WM_SHELL_ACT_MINIMIZE, now_ms);
-        } else {
-            emit_wm_action(st, matches[0], WM_SHELL_ACT_ACTIVATE, now_ms);
+        uint32_t handle = st->windows[i].handle;
+        bool focused = (handle == st->focused_handle) &&
+                       ((st->windows[i].flags & WM_SHELL_WIN_MINIMIZED) == 0u);
+        if (!focused) {
+            emit_wm_action(st, handle, WM_SHELL_ACT_ACTIVATE, now_ms);
         }
-    } else {
-        uint32_t next_idx = (focused_idx >= 0) ? (((uint32_t)focused_idx + 1u) % mcount) : 0u;
-        emit_wm_action(st, matches[next_idx], WM_SHELL_ACT_ACTIVATE, now_ms);
+        return;
     }
+    emit_launch_app_id(st, id);
 }
 
 shell_rect_t shell_geom_mobile_settings_btn(const shell_state_t *st)
@@ -493,45 +636,14 @@ shell_launcher_grid_t shell_geom_launcher_grid(const shell_state_t *st, size_t i
         g.cols = 1;
         return g;
     }
-    uint32_t s = st->scale_pct;
-    int32_t ow = (int32_t)st->overlay_spec.width;
-    int32_t pad = ui_dp_to_px(16, s);
-    int32_t avail_w = ow - 2 * pad;
-    if (avail_w < 1) avail_w = 1;
-
-    int32_t min_cell_w = ui_dp_to_px(96, s);
-    if (min_cell_w < 1) min_cell_w = 1;
-
-    int32_t cols = avail_w / min_cell_w;
-    if (cols < 1) cols = 1;
-    if (item_count > 0u && cols > (int32_t)item_count) {
-        cols = (int32_t)item_count;
-    }
-
-    g.x = pad;
-    g.y = ui_dp_to_px(84, s);
-    g.cols = cols;
-    g.cell_w = avail_w / cols;
-    g.cell_h = ui_dp_to_px(84, s);
-    g.rows = (item_count > 0u)
-                 ? (int32_t)((item_count + (size_t)cols - 1u) / (size_t)cols)
-                 : 0;
+    shell_layout_launcher_grid(st->overlay_spec.width, st->overlay_spec.height,
+                               st->scale_pct, st->form_factor, item_count, &g);
     return g;
 }
 
 shell_rect_t shell_geom_launcher_cell(const shell_launcher_grid_t *g, size_t idx)
 {
-    shell_rect_t r = { 0, 0, 0, 0 };
-    if (!g || g->cols <= 0) {
-        return r;
-    }
-    int32_t col = (int32_t)(idx % (size_t)g->cols);
-    int32_t row = (int32_t)(idx / (size_t)g->cols);
-    r.x = g->x + col * g->cell_w;
-    r.y = g->y + row * g->cell_h;
-    r.w = g->cell_w;
-    r.h = g->cell_h;
-    return r;
+    return shell_layout_launcher_cell(g, idx);
 }
 
 static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint64_t now_ms)
@@ -542,24 +654,48 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
     int32_t pad = ui_dp_to_px(16, s);
 
     if (st->active_overlay == SHELL_OVERLAY_LAUNCHER) {
-        /* 1. Dynamic app grid (shared SSOT with shell_ui_render.c) */
-        shell_app_id_t ids[SHELL_APP_COUNT];
-        size_t n = shell_app_filter(st->search_query, ids, SHELL_APP_COUNT);
-        shell_launcher_grid_t grid = shell_geom_launcher_grid(st, n);
-        for (size_t i = 0; i < n; i++) {
-            shell_rect_t cr = shell_geom_launcher_cell(&grid, i);
-            if (shell_rect_contains(cr, px, py)) {
-                emit_launch_app(st, ids[i]);
-                request_overlay(st, SHELL_OVERLAY_NONE);
-                return;
+        shell_launcher_grid_t grid = shell_geom_launcher_grid(st, st->launcher_item_count);
+        if (grid.per_page > 0 && st->launcher_item_count > 0u) {
+            uint32_t base = st->launcher_page * (uint32_t)grid.per_page;
+            for (uint32_t local = 0; local < (uint32_t)grid.per_page; local++) {
+                size_t idx = (size_t)base + (size_t)local;
+                if (idx >= st->launcher_item_count) {
+                    break;
+                }
+                shell_rect_t cr = shell_layout_launcher_cell(&grid, local);
+                if (cr.w > 0 && cr.h > 0 && shell_rect_contains(cr, px, py)) {
+                    emit_launch_app_id(st, st->launcher_items[idx]->id);
+                    request_overlay(st, SHELL_OVERLAY_NONE);
+                    return;
+                }
             }
         }
-        /* 2. Footer buttons: right side Power, optional Split (Compact), +Terminal */
-        int32_t foot_y = oh - ui_dp_to_px(48, s);
-        int32_t btn_h = ui_dp_to_px(32, s);
-        int32_t pwr_w = ui_dp_to_px(36, s);
-        shell_rect_t pwr_r = { ow - pad - pwr_w, foot_y, pwr_w, btn_h };
-        if (shell_rect_contains(pwr_r, px, py)) {
+        if (grid.prev_btn.w > 0 && shell_rect_contains(grid.prev_btn, px, py)) {
+            if (st->launcher_page > 0u) {
+                st->launcher_page--;
+                st->launcher_focus_idx = (int32_t)(st->launcher_page * (uint32_t)grid.per_page);
+                if (st->launcher_item_count > 0u &&
+                    (size_t)st->launcher_focus_idx >= st->launcher_item_count) {
+                    st->launcher_focus_idx = 0;
+                }
+                shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
+            }
+            return;
+        }
+        if (grid.next_btn.w > 0 && shell_rect_contains(grid.next_btn, px, py)) {
+            if (grid.page_count > 0 &&
+                st->launcher_page + 1u < (uint32_t)grid.page_count) {
+                st->launcher_page++;
+                st->launcher_focus_idx = (int32_t)(st->launcher_page * (uint32_t)grid.per_page);
+                if (st->launcher_item_count > 0u &&
+                    (size_t)st->launcher_focus_idx >= st->launcher_item_count) {
+                    st->launcher_focus_idx = 0;
+                }
+                shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
+            }
+            return;
+        }
+        if (grid.power_btn.w > 0 && shell_rect_contains(grid.power_btn, px, py)) {
             if (st->power_confirm_pending && now_ms < st->power_confirm_deadline_ms) {
                 shell_intent_t it;
                 memset(&it, 0, sizeof(it));
@@ -574,24 +710,20 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
             }
             return;
         }
-        int32_t cursor_x = pwr_r.x - ui_dp_to_px(8, s);
-        if (st->form_factor == SHELL_FORM_COMPACT) {
-            int32_t split_w = ui_dp_to_px(84, s);
-            shell_rect_t sp_r = { cursor_x - split_w, foot_y, split_w, btn_h };
-            if (shell_rect_contains(sp_r, px, py)) {
-                emit_wm_action(st, 0u, WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT, now_ms);
-                request_overlay(st, SHELL_OVERLAY_NONE);
-                return;
-            }
-            cursor_x = sp_r.x - ui_dp_to_px(8, s);
-        }
-        int32_t term_w = ui_dp_to_px(84, s);
-        shell_rect_t term_r = { cursor_x - term_w, foot_y, term_w, btn_h };
-        if (shell_rect_contains(term_r, px, py)) {
-            emit_launch_app(st, SHELL_APP_TERMINAL);
+        if (grid.split_btn.w > 0 && shell_rect_contains(grid.split_btn, px, py)) {
+            emit_wm_action(st, 0u, WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT, now_ms);
             request_overlay(st, SHELL_OVERLAY_NONE);
             return;
         }
+        if (grid.terminal_btn.w > 0 && shell_rect_contains(grid.terminal_btn, px, py)) {
+            launch_shortcut_role(st, "terminal", now_ms);
+            if (st->active_overlay == SHELL_OVERLAY_LAUNCHER &&
+                st->launcher_role_filter[0] == '\0') {
+                request_overlay(st, SHELL_OVERLAY_NONE);
+            }
+            return;
+        }
+        return;
     } else if (st->active_overlay == SHELL_OVERLAY_OVERVIEW) {
         /* Header buttons: Show Desktop & Close All */
         int32_t hdr_y = ui_dp_to_px(12, s);
@@ -621,30 +753,22 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
             int32_t eb_h = ui_dp_to_px(36, s);
             shell_rect_t eb = { (ow - eb_w) / 2, oh / 2 + ui_dp_to_px(12, s), eb_w, eb_h };
             if (shell_rect_contains(eb, px, py)) {
-                emit_launch_app(st, SHELL_APP_TERMINAL);
-                request_overlay(st, SHELL_OVERLAY_NONE);
+                launch_shortcut_role(st, "terminal", now_ms);
+                if (st->active_overlay == SHELL_OVERLAY_OVERVIEW) {
+                    request_overlay(st, SHELL_OVERLAY_NONE);
+                }
             }
             return;
         }
 
-        /* Window cards grid (Desktop 3 cols, Compact 2 cols, Mobile 1 col) */
-        int32_t cols = (st->form_factor == SHELL_FORM_DESKTOP) ? 3
-                       : (st->form_factor == SHELL_FORM_COMPACT ? 2 : 1);
-        int32_t gap = ui_dp_to_px(12, s);
-        int32_t card_w = (ow - 2 * pad - (cols - 1) * gap) / cols;
-        int32_t card_h = ui_dp_to_px(120, s);
-        int32_t grid_top = ui_dp_to_px(56, s);
+        /* Window cards grid (shared layout with render) */
+        shell_overview_grid_t og;
+        shell_layout_overview_grid((uint32_t)ow, (uint32_t)oh, s,
+                                   st->form_factor, &og);
         int32_t close_sz = ui_dp_to_px(28, s);
 
         for (uint32_t i = 0; i < st->window_count; i++) {
-            int32_t col = (int32_t)(i % (uint32_t)cols);
-            int32_t row = (int32_t)(i / (uint32_t)cols);
-            shell_rect_t cr = {
-                pad + col * (card_w + gap),
-                grid_top + row * (card_h + gap),
-                card_w,
-                card_h,
-            };
+            shell_rect_t cr = shell_layout_overview_card(&og, i);
             if (cr.y + cr.h > oh) {
                 break;
             }
@@ -657,7 +781,6 @@ static void handle_overlay_click(shell_state_t *st, int32_t px, int32_t py, uint
                 };
                 if (shell_rect_contains(close_r, px, py)) {
                     emit_wm_action(st, st->windows[i].handle, WM_SHELL_ACT_CLOSE, now_ms);
-                    /* Keep Overview open for rapid multi-window closing */
                 } else {
                     emit_wm_action(st, st->windows[i].handle, WM_SHELL_ACT_ACTIVATE, now_ms);
                     request_overlay(st, SHELL_OVERLAY_NONE);
@@ -797,7 +920,7 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
             if (st->visible_normal_count > 0u) {
                 shell_rect_t sr = shell_geom_mobile_settings_btn(st);
                 if (shell_rect_contains(sr, px, py)) {
-                    emit_launch_app(st, SHELL_APP_SETTINGS);
+                    launch_shortcut_role(st, "settings", now_ms);
                     return;
                 }
             }
@@ -819,68 +942,39 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
     }
 
     if (slot == SHELL_SURFACE_PRIMARY_BAR) {
-        if (st->form_factor == SHELL_FORM_DESKTOP) {
-            /* Floating Dock (Shell 03): [Launcher] [3 pinned apps] | [Overview] */
-            int32_t dw = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].width;
-            int32_t pill_h = ui_dp_to_px(GFX_CHROME_SHELF_H, s);
-            if (py >= pill_h) {
-                return;
-            }
-            int32_t item_w = ui_dp_to_px(40, s);
-            int32_t gap = ui_dp_to_px(6, s);
-            int32_t pad_x = ui_dp_to_px(10, s);
-            if (px < pad_x + item_w) {
+        if (st->form_factor == SHELL_FORM_DESKTOP ||
+            st->form_factor == SHELL_FORM_COMPACT) {
+            uint32_t form = (uint32_t)st->form_factor;
+            const app_entry_t *pinned[8];
+            size_t np = app_catalog_pinned(st->catalog, form, pinned, 8u);
+            const shell_surface_spec_t *sp = &st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR];
+            shell_bar_slots_t slots;
+            shell_layout_bar_slots(sp->width, sp->height, s, st->form_factor, np, &slots);
+            if (shell_rect_contains(slots.launcher, px, py)) {
                 toggle_overlay(st, SHELL_OVERLAY_LAUNCHER);
                 return;
             }
-            if (px >= dw - pad_x - item_w) {
-                toggle_overlay(st, SHELL_OVERLAY_OVERVIEW);
-                return;
-            }
-            shell_app_id_t pinned[SHELL_APP_COUNT];
-            size_t np = shell_app_pinned(SHELL_PIN_DESKTOP, pinned, SHELL_APP_COUNT);
-            int32_t base_x = pad_x + item_w + gap;
-            for (size_t i = 0; i < np; i++) {
-                int32_t ix = base_x + (int32_t)i * (item_w + gap);
-                if (px >= ix && px < ix + item_w) {
-                    handle_pinned_app_click(st, pinned[i], now_ms);
-                    return;
-                }
-            }
-        } else if (st->form_factor == SHELL_FORM_COMPACT) {
-            /* Left Rail: top Launcher, middle 5 pinned apps, bottom Split + Overview */
-            int32_t rh = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].height;
-            int32_t item_h = ui_dp_to_px(44, s);
-            int32_t pad_y = ui_dp_to_px(10, s);
-            if (py < pad_y + item_h) {
-                toggle_overlay(st, SHELL_OVERLAY_LAUNCHER);
-                return;
-            }
-            if (py >= rh - pad_y - item_h) {
-                toggle_overlay(st, SHELL_OVERLAY_OVERVIEW);
-                return;
-            }
-            if (py >= rh - pad_y - 2 * item_h - ui_dp_to_px(6, s)) {
+            if (st->form_factor == SHELL_FORM_COMPACT &&
+                slots.split.w > 0 && shell_rect_contains(slots.split, px, py)) {
                 emit_wm_action(st, 0u, WM_SHELL_ACT_TOGGLE_COMPACT_SPLIT, now_ms);
                 return;
             }
-            shell_app_id_t pinned[SHELL_APP_COUNT];
-            size_t np = shell_app_pinned(SHELL_PIN_COMPACT, pinned, SHELL_APP_COUNT);
-            int32_t base_y = pad_y + item_h + ui_dp_to_px(10, s);
-            int32_t slot_h = ui_dp_to_px(44, s);
-            for (size_t i = 0; i < np; i++) {
-                int32_t iy = base_y + (int32_t)i * (slot_h + ui_dp_to_px(4, s));
-                if (py >= iy && py < iy + slot_h) {
-                    handle_pinned_app_click(st, pinned[i], now_ms);
+            if (shell_rect_contains(slots.overview, px, py)) {
+                toggle_overlay(st, SHELL_OVERLAY_OVERVIEW);
+                return;
+            }
+            for (size_t i = 0; i < slots.app_slots && i < np; i++) {
+                if (shell_rect_contains(slots.apps[i], px, py)) {
+                    handle_pinned_app_click(st, pinned[i]->id, now_ms);
                     return;
                 }
             }
+            return;
         } else {
             /* Mobile NavBar: [Back] [Home pill] [Overview] */
             int32_t nw = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_PRIMARY_BAR].width;
             int32_t third = nw / 3;
             if (px < third || px < 2 * third) {
-                /* Back or Home pill: close overlay if open; else Show Desktop ONLY if visible_normal > 0 */
                 if (st->active_overlay != SHELL_OVERLAY_NONE) {
                     request_overlay(st, SHELL_OVERLAY_NONE);
                 } else if (st->visible_normal_count > 0u) {
@@ -898,33 +992,32 @@ void shell_state_handle_click(shell_state_t *st, shell_surface_slot_t slot,
         int32_t hh = (int32_t)st->chrome_layout.chrome[SHELL_SURFACE_MOBILE_HOME].height;
         int32_t pad = ui_dp_to_px(16, s);
 
-        /* Bottom Mobile Dock (4 squircle buttons: All Apps, Terminal, Monitor, Files) */
-        int32_t dock_h = ui_dp_to_px(72, s);
-        int32_t dock_y = hh - dock_h - ui_dp_to_px(12, s);
-        if (py >= dock_y && py < dock_y + dock_h) {
-            int32_t col_w = (hw - 2 * pad) / 4;
-            int32_t idx = (px - pad) / (col_w > 0 ? col_w : 1);
-            if (idx == 0) {
-                toggle_overlay(st, SHELL_OVERLAY_LAUNCHER);
-            } else if (idx == 1) {
-                emit_launch_app(st, SHELL_APP_TERMINAL);
-            } else if (idx == 2) {
-                emit_launch_app(st, SHELL_APP_MONITOR);
-            } else if (idx == 3) {
-                emit_launch_app(st, SHELL_APP_FILES);
-            }
+        /* Bottom Mobile Dock: All Apps + pinned apps in shared slots */
+        const app_entry_t *pinned[8];
+        size_t np = app_catalog_pinned(st->catalog, SHELL_FORM_MOBILE, pinned, 8u);
+        shell_bar_slots_t slots;
+        shell_layout_bar_slots((uint32_t)hw, (uint32_t)hh, s, SHELL_FORM_MOBILE,
+                               np, &slots);
+        if (shell_rect_contains(slots.launcher, px, py)) {
+            toggle_overlay(st, SHELL_OVERLAY_LAUNCHER);
             return;
+        }
+        for (size_t i = 0; i < slots.app_slots && i < np; i++) {
+            if (shell_rect_contains(slots.apps[i], px, py)) {
+                handle_pinned_app_click(st, pinned[i]->id, now_ms);
+                return;
+            }
         }
         /* Monitor widget card */
         shell_rect_t mon_card = { pad, ui_dp_to_px(140, s), hw - 2 * pad, ui_dp_to_px(110, s) };
         if (shell_rect_contains(mon_card, px, py)) {
-            emit_launch_app(st, SHELL_APP_MONITOR);
+            launch_shortcut_role(st, "system-monitor", now_ms);
             return;
         }
         /* Storage & SSH widget card */
         shell_rect_t sto_card = { pad, ui_dp_to_px(264, s), hw - 2 * pad, ui_dp_to_px(96, s) };
         if (shell_rect_contains(sto_card, px, py)) {
-            emit_launch_app(st, SHELL_APP_FILES);
+            launch_shortcut_role(st, "file-manager", now_ms);
             return;
         }
     }
@@ -944,6 +1037,8 @@ void shell_state_handle_key(shell_state_t *st, uint32_t keycode, uint32_t ascii,
         if (st->active_overlay == SHELL_OVERLAY_LAUNCHER && st->search_query[0] != '\0') {
             st->search_query[0] = '\0';
             st->launcher_focus_idx = 0;
+            st->launcher_page = 0u;
+            shell_state_rebuild_launcher(st);
             shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
         } else {
             request_overlay(st, SHELL_OVERLAY_NONE);
@@ -951,13 +1046,14 @@ void shell_state_handle_key(shell_state_t *st, uint32_t keycode, uint32_t ascii,
         return;
     }
     if (st->active_overlay == SHELL_OVERLAY_LAUNCHER) {
-        shell_app_id_t ids[SHELL_APP_COUNT];
-        size_t n = shell_app_filter(st->search_query, ids, SHELL_APP_COUNT);
+        shell_launcher_grid_t grid = shell_geom_launcher_grid(st, st->launcher_item_count);
+        size_t n = st->launcher_item_count;
         if (keycode == SHELL_KEY_ENTER) {
             if (n > 0u) {
-                size_t idx = (st->launcher_focus_idx >= 0 && (size_t)st->launcher_focus_idx < n)
+                size_t idx = (st->launcher_focus_idx >= 0 &&
+                              (size_t)st->launcher_focus_idx < n)
                                  ? (size_t)st->launcher_focus_idx : 0u;
-                emit_launch_app(st, ids[idx]);
+                emit_launch_app_id(st, st->launcher_items[idx]->id);
                 request_overlay(st, SHELL_OVERLAY_NONE);
             }
             return;
@@ -967,20 +1063,31 @@ void shell_state_handle_key(shell_state_t *st, uint32_t keycode, uint32_t ascii,
             if (len > 0u) {
                 st->search_query[len - 1u] = '\0';
                 st->launcher_focus_idx = 0;
-                shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
+                st->launcher_page = 0u;
+                shell_state_rebuild_launcher(st);
             }
             return;
         }
-        if (keycode == SHELL_KEY_TAB || keycode == SHELL_KEY_RIGHT || keycode == SHELL_KEY_DOWN) {
+        if (keycode == SHELL_KEY_TAB || keycode == SHELL_KEY_RIGHT ||
+            keycode == SHELL_KEY_DOWN || keycode == SHELL_KEY_LEFT ||
+            keycode == SHELL_KEY_UP) {
             if (n > 0u) {
-                st->launcher_focus_idx = (st->launcher_focus_idx + 1) % (int32_t)n;
-                shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
-            }
-            return;
-        }
-        if (keycode == SHELL_KEY_LEFT || keycode == SHELL_KEY_UP) {
-            if (n > 0u) {
-                st->launcher_focus_idx = (st->launcher_focus_idx + (int32_t)n - 1) % (int32_t)n;
+                int32_t cur = (st->launcher_focus_idx >= 0 &&
+                               (size_t)st->launcher_focus_idx < n)
+                                  ? st->launcher_focus_idx : 0;
+                if (keycode == SHELL_KEY_LEFT || keycode == SHELL_KEY_UP) {
+                    cur = (cur + (int32_t)n - 1) % (int32_t)n;
+                } else {
+                    cur = (cur + 1) % (int32_t)n;
+                }
+                st->launcher_focus_idx = cur;
+                if (grid.per_page > 0) {
+                    uint32_t page = (uint32_t)cur / (uint32_t)grid.per_page;
+                    if (grid.page_count > 0 && page >= (uint32_t)grid.page_count) {
+                        page = (uint32_t)(grid.page_count - 1);
+                    }
+                    st->launcher_page = page;
+                }
                 shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
             }
             return;
@@ -991,7 +1098,8 @@ void shell_state_handle_key(shell_state_t *st, uint32_t keycode, uint32_t ascii,
                 st->search_query[len] = (char)ascii;
                 st->search_query[len + 1u] = '\0';
                 st->launcher_focus_idx = 0;
-                shell_state_mark_dirty(st, SHELL_SURFACE_OVERLAY);
+                st->launcher_page = 0u;
+                shell_state_rebuild_launcher(st);
             }
         }
     }

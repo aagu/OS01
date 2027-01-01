@@ -125,3 +125,20 @@ ROOTFS_FILES += /usr/share/fonts/sans.ttf=$(OS01_FONTS_DIR)/sans.ttf:0644 \
                 /usr/share/fonts/icons.ttf=$(OS01_FONTS_DIR)/icons.ttf:0644 \
                 /usr/share/licenses/fonts/LICENSE=$(OS01_FONTS_DIR)/LICENSE:0644
 endif
+
+# GUI application descriptors for legacy rootfs images (mirrors the desktop
+# package's /usr/share/applications/ source entries when wm_shell is present).
+SHELL_DESKTOP_RECIPE := $(OS01_ROOT)/config/packages/desktop/recipe.json
+SHELL_DESKTOP_APP_SOURCES := \
+    $(OS01_ROOT)/user/terminal/terminal.app \
+    $(OS01_ROOT)/user/monitor/pulse.app \
+    $(OS01_ROOT)/user/files/files.app \
+    $(OS01_ROOT)/user/packages/packages.app \
+    $(OS01_ROOT)/user/settings/settings.app \
+    $(OS01_ROOT)/config/applications/defaults.conf
+ROOTFS_DESKTOP_APP_DEPS :=
+ifeq ($(filter wm_shell,$(ROOTFS_USER_PROGRAMS)),wm_shell)
+ROOTFS_DESKTOP_APP_FILES := $(shell python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); [print(f["path"] + "=" + sys.argv[2] + "/" + f["from"][len("source/"):] + ":" + f["mode"]) for f in d["files"] if f["path"].startswith("/usr/share/applications/") and f["from"].startswith("source/")]' '$(SHELL_DESKTOP_RECIPE)' '$(OS01_ROOT)')
+ROOTFS_FILES += $(ROOTFS_DESKTOP_APP_FILES)
+ROOTFS_DESKTOP_APP_DEPS := $(SHELL_DESKTOP_RECIPE) $(SHELL_DESKTOP_APP_SOURCES)
+endif

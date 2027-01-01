@@ -78,6 +78,69 @@ static void apply_rounded_alpha_mask(gfx_surface_t *s, int32_t rx, int32_t ry,
     }
 }
 
+static void draw_app_icon(gfx_surface_t *dst, const app_entry_t *entry,
+                          int32_t x, int32_t y, int32_t size, uint32_t tint)
+{
+    if (!dst || size <= 0) return;
+    if (entry && entry->argb) {
+        for (int32_t dy = 0; dy < size; dy++) {
+            int32_t oy = y + dy;
+            if (oy < 0) continue;
+            if (oy >= dst->height) break;
+            int32_t sy = (int32_t)(((int64_t)dy * 32) / size);
+            if (sy < 0) sy = 0;
+            if (sy > 31) sy = 31;
+            uint32_t *row = dst->pixels + (size_t)oy * (size_t)dst->stride_px;
+            for (int32_t dx = 0; dx < size; dx++) {
+                int32_t ox = x + dx;
+                if (ox < 0) continue;
+                if (ox >= dst->width) break;
+                int32_t sx = (int32_t)(((int64_t)dx * 32) / size);
+                if (sx < 0) sx = 0;
+                if (sx > 31) sx = 31;
+                uint32_t src = entry->argb[sy * 32 + sx];
+                uint8_t a = (uint8_t)((src >> 24) & 0xFFu);
+                if (a == 0u) continue;
+                row[ox] = gfx_blend_straight_alpha(row[ox], src & 0x00FFFFFFu, a);
+            }
+        }
+        return;
+    }
+    gfx_draw_icon(dst, entry ? entry->icon : GFX_ICON_APPS, x, y, size, tint);
+}
+
+static int32_t draw_text_clipped(gfx_surface_t *dst, const char *text,
+                                 int32_t x, int32_t y, uint32_t sc,
+                                 uint32_t color, int32_t max_w)
+{
+    if (!dst || !text || !text[0] || max_w <= 0) return 0;
+    char buf[128];
+    size_t len = strlen(text);
+    if (len >= sizeof(buf)) len = sizeof(buf) - 1u;
+    size_t pos = 0u;
+    size_t best = 0u;
+    while (pos < len) {
+        unsigned char c = (unsigned char)text[pos];
+        size_t step = 1u;
+        if (c >= 0x80u) {
+            if ((c & 0xE0u) == 0xC0u) step = 2u;
+            else if ((c & 0xF0u) == 0xE0u) step = 3u;
+            else if ((c & 0xF8u) == 0xF0u) step = 4u;
+            if (pos + step > len) step = len - pos;
+        }
+        size_t end = pos + step;
+        memcpy(buf, text, end);
+        buf[end] = '\0';
+        if (gfx_cjk_measure_text(buf, sc) > max_w) break;
+        best = end;
+        pos = end;
+    }
+    if (best == 0u) return 0;
+    memcpy(buf, text, best);
+    buf[best] = '\0';
+    return gfx_cjk_draw_text(dst, buf, x, y, sc, color);
+}
+
 static void draw_icon_btn(gfx_surface_t *dst, int32_t x, int32_t y, int32_t sz,
                           gfx_icon_id_t icon, bool selected,
                           const ui_color_scheme_t *c, uint32_t sc)
@@ -140,10 +203,12 @@ static void draw_dock(gfx_surface_t *dst, const shell_state_t *st, const ui_colo
     gfx_m3_fill_rrect(dst, 0, 0, w, pill_h, rad, c->surface_container_high);
     gfx_m3_stroke_rrect(dst, 0, 0, w, pill_h, rad, 1, c->outline_variant);
 
-    int32_t item_w = ui_dp_to_px(40, sc);
-    int32_t gap = ui_dp_to_px(6, sc);
-    int32_t pad_x = ui_dp_to_px(10, sc);
-    int32_t btn_y = (pill_h - item_w) / 2;
+    const app_entry_t *pinned[8];
+    size_t np = app_catalog_pinned(st->catalog, SHELL_FORM_DESKTOP, pinned, 8u);
+    shell_bar_slots_t slots;
+    shell_layout_bar_slots((uint32_t)w, (uint32_t)pill_h, sc, SHELL_FORM_DESKTOP,
+                           np, &slots);
+    int32_t item_w = slots.launcher.w;
     int32_t btn_r = item_w / 2;
     int32_t icon_sz = ui_dp_to_px(20, sc);
 
@@ -151,25 +216,23 @@ static void draw_dock(gfx_surface_t *dst, const shell_state_t *st, const ui_colo
     bool launcher_open = (st->active_overlay == SHELL_OVERLAY_LAUNCHER);
     uint32_t l_bg = launcher_open ? c->primary : c->primary_container;
     uint32_t l_fg = launcher_open ? c->on_primary : c->on_primary_container;
-    gfx_m3_fill_rrect(dst, pad_x, btn_y, item_w, item_w, btn_r, l_bg);
+    gfx_m3_fill_rrect(dst, slots.launcher.x, slots.launcher.y, item_w, item_w, btn_r, l_bg);
     gfx_draw_icon(dst, GFX_ICON_APPS,
-                  pad_x + (item_w - icon_sz) / 2, btn_y + (item_w - icon_sz) / 2,
+                  slots.launcher.x + (item_w - icon_sz) / 2,
+                  slots.launcher.y + (item_w - icon_sz) / 2,
                   icon_sz, l_fg);
 
-    /* 3 pinned apps (Terminal, Monitor, Files) */
-    shell_app_id_t pinned[SHELL_APP_COUNT];
-    size_t np = shell_app_pinned(SHELL_PIN_DESKTOP, pinned, SHELL_APP_COUNT);
-    int32_t base_x = pad_x + item_w + gap;
-    for (size_t i = 0; i < np; i++) {
-        const shell_app_desc_t *app = shell_app_get(pinned[i]);
-        uint32_t running = shell_state_count_app_windows(st, pinned[i]);
-        int32_t ix = base_x + (int32_t)i * (item_w + gap);
+    for (size_t i = 0; i < slots.app_slots && i < np; i++) {
+        const app_entry_t *app = pinned[i];
+        uint32_t running = shell_state_count_app_windows(st, app->id);
+        int32_t ix = slots.apps[i].x;
+        int32_t iy = slots.apps[i].y;
         if (running > 0u) {
-            gfx_m3_fill_rrect(dst, ix, btn_y, item_w, item_w, btn_r,
+            gfx_m3_fill_rrect(dst, ix, iy, item_w, item_w, btn_r,
                               c->secondary_container);
         }
-        gfx_draw_icon(dst, app->icon,
-                      ix + (item_w - icon_sz) / 2, btn_y + (item_w - icon_sz) / 2,
+        draw_app_icon(dst, app,
+                      ix + (item_w - icon_sz) / 2, iy + (item_w - icon_sz) / 2,
                       icon_sz, running > 0u ? c->on_secondary_container : c->on_surface_variant);
         if (running > 0u) {
             gfx_m3_fill_rrect(dst, ix + (item_w - ui_dp_to_px(12, sc)) / 2,
@@ -179,18 +242,21 @@ static void draw_dock(gfx_surface_t *dst, const shell_state_t *st, const ui_colo
         }
     }
 
-    int32_t div_x = w - pad_x - item_w - gap - 1;
+    int32_t gap = ui_dp_to_px(6, sc);
+    int32_t div_x = slots.overview.x - gap / 2 - 1;
+    if (div_x < 0) div_x = 0;
+    if (div_x >= w) div_x = w - 1;
     int32_t div_h = ui_dp_to_px(24, sc);
     gfx_m3_fill_rect(dst, div_x, (pill_h - div_h) / 2, 1, div_h, c->outline_variant);
 
     bool ov_open = (st->active_overlay == SHELL_OVERLAY_OVERVIEW);
-    int32_t ox = w - pad_x - item_w;
     if (ov_open) {
-        gfx_m3_fill_rrect(dst, ox, btn_y, item_w, item_w, btn_r,
+        gfx_m3_fill_rrect(dst, slots.overview.x, slots.overview.y, item_w, item_w, btn_r,
                           c->secondary_container);
     }
     gfx_draw_icon(dst, GFX_ICON_OVERVIEW,
-                  ox + (item_w - icon_sz) / 2, btn_y + (item_w - icon_sz) / 2,
+                  slots.overview.x + (item_w - icon_sz) / 2,
+                  slots.overview.y + (item_w - icon_sz) / 2,
                   icon_sz, ov_open ? c->on_secondary_container : c->on_surface_variant);
     apply_rounded_alpha_mask(dst, 0, 0, w, pill_h, rad);
 }
@@ -227,25 +293,34 @@ static void draw_rail(gfx_surface_t *dst, const shell_state_t *st, const ui_colo
     gfx_m3_fill_rect(dst, 0, 0, w, h, c->surface_container_low);
     gfx_m3_fill_rect(dst, w - 1, 0, 1, h, c->outline_variant);
 
-    int32_t item = ui_dp_to_px(44, sc);
-    int32_t pad_x = (w - item) / 2;
-    int32_t pad_y = ui_dp_to_px(10, sc);
+    const app_entry_t *pinned[8];
+    size_t np = app_catalog_pinned(st->catalog, SHELL_FORM_COMPACT, pinned, 8u);
+    shell_bar_slots_t slots;
+    shell_layout_bar_slots((uint32_t)w, (uint32_t)h, sc, SHELL_FORM_COMPACT, np, &slots);
+    int32_t item = slots.launcher.w;
+    int32_t icon_sz = ui_dp_to_px(22, sc);
 
-    draw_icon_btn(dst, pad_x, pad_y, item, GFX_ICON_APPS,
+    draw_icon_btn(dst, slots.launcher.x, slots.launcher.y, item, GFX_ICON_APPS,
                   st->active_overlay == SHELL_OVERLAY_LAUNCHER, c, sc);
 
-    int32_t base_y = pad_y + item + ui_dp_to_px(10, sc);
-    for (uint32_t i = 0; i < st->window_count && i < 6u; i++) {
-        int32_t iy = base_y + (int32_t)i * (item + ui_dp_to_px(4, sc));
-        if (iy + item > h - pad_y - 2 * item - ui_dp_to_px(12, sc)) break;
-        bool active = (st->windows[i].handle == st->focused_handle);
-        draw_icon_btn(dst, pad_x, iy, item, GFX_ICON_TERMINAL, active, c, sc);
+    for (size_t i = 0; i < slots.app_slots && i < np; i++) {
+        const app_entry_t *app = pinned[i];
+        uint32_t running = shell_state_count_app_windows(st, app->id);
+        int32_t sx = slots.apps[i].x;
+        int32_t sy = slots.apps[i].y;
+        if (running > 0u) {
+            gfx_m3_fill_rrect(dst, sx, sy, item, item, item / 2,
+                              c->secondary_container);
+        }
+        draw_app_icon(dst, app,
+                      sx + (item - icon_sz) / 2, sy + (item - icon_sz) / 2,
+                      icon_sz, running > 0u ? c->on_secondary_container : c->on_surface_variant);
     }
 
-    draw_icon_btn(dst, pad_x, h - pad_y - 2 * item - ui_dp_to_px(4, sc), item,
-                  GFX_ICON_OVERVIEW, st->active_overlay == SHELL_OVERLAY_OVERVIEW, c, sc);
-    draw_icon_btn(dst, pad_x, h - pad_y - item, item,
-                  GFX_ICON_SETTINGS, st->active_overlay == SHELL_OVERLAY_CONTROL, c, sc);
+    draw_icon_btn(dst, slots.split.x, slots.split.y, item, GFX_ICON_SPLIT,
+                  st->compact_split, c, sc);
+    draw_icon_btn(dst, slots.overview.x, slots.overview.y, item, GFX_ICON_OVERVIEW,
+                  st->active_overlay == SHELL_OVERLAY_OVERVIEW, c, sc);
 }
 
 static void draw_mobile_status(gfx_surface_t *dst, const shell_state_t *st, const ui_color_scheme_t *c)
@@ -293,6 +368,35 @@ static void draw_mobile_home(gfx_surface_t *dst, const shell_state_t *st, const 
     snprintf(mem, sizeof(mem), "RAM: %d%% used", (int)(st->mem_permille / 10));
     gfx_cjk_draw_text(dst, mem, pad + ui_dp_to_px(14, sc),
                       ui_dp_to_px(188, sc), sc, c->on_surface_variant);
+
+    gfx_m3_fill_rrect(dst, pad, ui_dp_to_px(264, sc), w - 2 * pad, ui_dp_to_px(96, sc),
+                      ui_dp_to_px(16, sc), c->surface_container);
+    gfx_cjk_draw_text(dst, "Storage & SSH", pad + ui_dp_to_px(14, sc),
+                      ui_dp_to_px(280, sc), sc, c->on_surface);
+
+    const app_entry_t *pinned[8];
+    size_t np = app_catalog_pinned(st->catalog, SHELL_FORM_MOBILE, pinned, 8u);
+    shell_bar_slots_t slots;
+    shell_layout_bar_slots((uint32_t)w, (uint32_t)h, sc, SHELL_FORM_MOBILE, np, &slots);
+    int32_t dock_h = slots.launcher.h;
+    int32_t dock_x = slots.launcher.x;
+    int32_t dock_w = (int32_t)((slots.app_slots + 1u) * (size_t)slots.launcher.w);
+    if (dock_w > 0) {
+        gfx_m3_fill_rrect(dst, dock_x, slots.launcher.y, dock_w, dock_h,
+                          dock_h / 2, c->surface_container_high);
+    }
+    int32_t icon_sz = ui_dp_to_px(24, sc);
+    int32_t lcx = slots.launcher.x + (slots.launcher.w - icon_sz) / 2;
+    int32_t lcy = slots.launcher.y + (dock_h - icon_sz) / 2;
+    gfx_draw_icon(dst, GFX_ICON_APPS, lcx, lcy, icon_sz,
+                  st->active_overlay == SHELL_OVERLAY_LAUNCHER ? c->primary : c->on_surface_variant);
+    for (size_t i = 0; i < slots.app_slots && i < np; i++) {
+        int32_t ax = slots.apps[i].x + (slots.apps[i].w - icon_sz) / 2;
+        int32_t ay = slots.apps[i].y + (dock_h - icon_sz) / 2;
+        uint32_t running = shell_state_count_app_windows(st, pinned[i]->id);
+        draw_app_icon(dst, pinned[i], ax, ay, icon_sz,
+                      running > 0u ? c->on_secondary_container : c->on_surface_variant);
+    }
 }
 
 static void draw_overlay_launcher(gfx_surface_t *dst, const shell_state_t *st, const ui_color_scheme_t *c)
@@ -313,33 +417,87 @@ static void draw_overlay_launcher(gfx_surface_t *dst, const shell_state_t *st, c
     gfx_cjk_draw_text(dst, q, pad + ui_dp_to_px(16, sc), pad + ui_dp_to_px(12, sc),
                       sc, st->search_query[0] ? c->on_surface : c->on_surface_variant);
 
-    /* Dynamic app grid (shared SSOT with shell_state.c hit-test) */
-    shell_app_id_t ids[SHELL_APP_COUNT];
-    size_t app_cnt = shell_app_filter(st->search_query, ids, SHELL_APP_COUNT);
-    shell_launcher_grid_t grid = shell_geom_launcher_grid(st, app_cnt);
-    for (size_t i = 0; i < app_cnt; i++) {
-        const shell_app_desc_t *a = shell_app_get(ids[i]);
-        if (!a) continue;
-        shell_rect_t cr = shell_geom_launcher_cell(&grid, i);
-        if (cr.y + cr.h > h - ui_dp_to_px(56, sc)) break;
-        if ((int32_t)i == st->launcher_focus_idx) {
-            gfx_m3_fill_rrect(dst, cr.x + 2, cr.y + 2, cr.w - 4, cr.h - 4,
-                              ui_dp_to_px(12, sc), c->secondary_container);
+    /* Dynamic app grid paginated from the shared launcher results. */
+    shell_launcher_grid_t grid = shell_geom_launcher_grid(st, st->launcher_item_count);
+    if (grid.per_page > 0 && st->launcher_item_count > 0u) {
+        uint32_t base = st->launcher_page * (uint32_t)grid.per_page;
+        for (uint32_t local = 0; local < (uint32_t)grid.per_page; local++) {
+            size_t idx = (size_t)base + (size_t)local;
+            if (idx >= st->launcher_item_count) break;
+            const app_entry_t *a = st->launcher_items[idx];
+            if (!a) continue;
+            shell_rect_t cr = shell_layout_launcher_cell(&grid, local);
+            if (cr.w <= 0 || cr.h <= 0) continue;
+            if ((int32_t)idx == st->launcher_focus_idx) {
+                gfx_m3_fill_rrect(dst, cr.x + 2, cr.y + 2, cr.w - 4, cr.h - 4,
+                                  ui_dp_to_px(12, sc), c->secondary_container);
+            }
+            int32_t isz = ui_dp_to_px(28, sc);
+            draw_app_icon(dst, a, cr.x + (cr.w - isz) / 2, cr.y + ui_dp_to_px(12, sc),
+                          isz, c->on_surface);
+            int32_t max_lw = cr.w - ui_dp_to_px(8, sc);
+            if (max_lw < 1) max_lw = 1;
+            int32_t lw = gfx_cjk_measure_text(a->name, sc);
+            int32_t lx = cr.x + (cr.w - (lw <= max_lw ? lw : max_lw)) / 2;
+            if (lx < cr.x) lx = cr.x;
+            (void)draw_text_clipped(dst, a->name, lx, cr.y + ui_dp_to_px(48, sc),
+                                    sc, c->on_surface, max_lw);
         }
-        int32_t isz = ui_dp_to_px(28, sc);
-        gfx_draw_icon(dst, a->icon, cr.x + (cr.w - isz) / 2, cr.y + ui_dp_to_px(12, sc),
-                      isz, c->on_surface);
-        int32_t lw = gfx_cjk_measure_text(a->label, sc);
-        gfx_cjk_draw_text(dst, a->label, cr.x + (cr.w - lw) / 2,
-                          cr.y + ui_dp_to_px(48, sc), sc, c->on_surface);
     }
 
-    /* Footer power button */
+    /* Footer: navigation, optional split/terminal shortcut and power */
     int32_t fy = h - ui_dp_to_px(48, sc);
-    gfx_m3_fill_rect(dst, pad, fy - 4, w - 2 * pad, 1, c->outline_variant);
-    gfx_draw_icon(dst, GFX_ICON_POWER, w - pad - ui_dp_to_px(28, sc),
-                  fy + ui_dp_to_px(6, sc), ui_dp_to_px(20, sc),
-                  st->power_confirm_pending ? c->error : c->on_surface);
+    gfx_m3_fill_rect(dst, pad, fy - ui_dp_to_px(4, sc), w - 2 * pad, 1,
+                     c->outline_variant);
+    if (grid.prev_btn.w > 0) {
+        const char *pl = "<";
+        int32_t tw = gfx_cjk_measure_text(pl, sc);
+        gfx_cjk_draw_text(dst, pl,
+                          grid.prev_btn.x + (grid.prev_btn.w - tw) / 2,
+                          grid.prev_btn.y + (grid.prev_btn.h - ui_dp_to_px(16, sc)) / 2,
+                          sc, st->launcher_page > 0u ? c->on_surface : c->on_surface_variant);
+    }
+    if (grid.next_btn.w > 0) {
+        const char *nl = ">";
+        int32_t tw = gfx_cjk_measure_text(nl, sc);
+        gfx_cjk_draw_text(dst, nl,
+                          grid.next_btn.x + (grid.next_btn.w - tw) / 2,
+                          grid.next_btn.y + (grid.next_btn.h - ui_dp_to_px(16, sc)) / 2,
+                          sc, (grid.page_count > 0 &&
+                               st->launcher_page + 1u < (uint32_t)grid.page_count)
+                                  ? c->on_surface : c->on_surface_variant);
+    }
+    if (grid.page_label.w > 0) {
+        char pg[16];
+        snprintf(pg, sizeof(pg), "%u/%d",
+                 st->launcher_page + 1u, grid.page_count);
+        int32_t tw = gfx_cjk_measure_text(pg, sc);
+        gfx_cjk_draw_text(dst, pg,
+                          grid.page_label.x + (grid.page_label.w - tw) / 2,
+                          grid.page_label.y + (grid.page_label.h - ui_dp_to_px(16, sc)) / 2,
+                          sc, c->on_surface_variant);
+    }
+    if (grid.split_btn.w > 0) {
+        int32_t isz = ui_dp_to_px(20, sc);
+        gfx_draw_icon(dst, GFX_ICON_SPLIT,
+                      grid.split_btn.x + (grid.split_btn.w - isz) / 2,
+                      grid.split_btn.y + (grid.split_btn.h - isz) / 2,
+                      isz, c->on_surface_variant);
+    }
+    if (grid.terminal_btn.w > 0) {
+        int32_t isz = ui_dp_to_px(20, sc);
+        gfx_draw_icon(dst, GFX_ICON_TERMINAL,
+                      grid.terminal_btn.x + (grid.terminal_btn.w - isz) / 2,
+                      grid.terminal_btn.y + (grid.terminal_btn.h - isz) / 2,
+                      isz, c->on_surface_variant);
+    }
+    if (grid.power_btn.w > 0) {
+        int32_t isz = ui_dp_to_px(20, sc);
+        gfx_draw_icon(dst, GFX_ICON_POWER,
+                      grid.power_btn.x + (grid.power_btn.w - isz) / 2,
+                      grid.power_btn.y + (grid.power_btn.h - isz) / 2,
+                      isz, st->power_confirm_pending ? c->error : c->on_surface);
+    }
     apply_rounded_alpha_mask(dst, 0, 0, w, h, rad);
 }
 
@@ -361,23 +519,45 @@ static void draw_overlay_overview(gfx_surface_t *dst, const shell_state_t *st, c
         gfx_cjk_draw_text(dst, msg, (w - mw) / 2, h / 2 - ui_dp_to_px(8, sc),
                           sc, c->on_surface_variant);
     } else {
-        int32_t gap = ui_dp_to_px(12, sc);
-        int32_t card_w = (w - 2 * pad - gap) / 2;
-        int32_t card_h = ui_dp_to_px(120, sc);
-        int32_t top = ui_dp_to_px(56, sc);
-        for (uint32_t i = 0; i < st->window_count && i < 6u; i++) {
-            int32_t cx = pad + ((int32_t)i % 2) * (card_w + gap);
-            int32_t cy = top + ((int32_t)i / 2) * (card_h + gap);
-            if (cy + card_h > h - pad) break;
+        shell_overview_grid_t og;
+        shell_layout_overview_grid((uint32_t)w, (uint32_t)h, sc,
+                                   st->form_factor, &og);
+        int32_t close_sz = ui_dp_to_px(28, sc);
+        for (uint32_t i = 0; i < st->window_count; i++) {
+            shell_rect_t cr = shell_layout_overview_card(&og, i);
+            if (cr.y + cr.h > h) break;
             bool foc = (st->windows[i].handle == st->focused_handle);
-            gfx_m3_fill_rrect(dst, cx, cy, card_w, card_h,
+            gfx_m3_fill_rrect(dst, cr.x, cr.y, cr.w, cr.h,
                               ui_dp_to_px(12, sc),
                               foc ? c->primary_container : c->surface_container);
-            gfx_m3_stroke_rrect(dst, cx, cy, card_w, card_h,
+            gfx_m3_stroke_rrect(dst, cr.x, cr.y, cr.w, cr.h,
                                 ui_dp_to_px(12, sc), foc ? 2 : 1,
                                 foc ? c->primary : c->outline_variant);
-            gfx_cjk_draw_text(dst, st->windows[i].title, cx + ui_dp_to_px(10, sc),
-                              cy + ui_dp_to_px(10, sc), sc, c->on_surface);
+            const app_entry_t *app = NULL;
+            if (st->windows[i].app_id[0] != '\0') {
+                app = app_catalog_find(st->catalog, st->windows[i].app_id);
+            }
+            int32_t isz = ui_dp_to_px(20, sc);
+            draw_app_icon(dst, app, cr.x + ui_dp_to_px(10, sc),
+                          cr.y + ui_dp_to_px(10, sc), isz, c->on_surface);
+            int32_t tx = cr.x + ui_dp_to_px(10, sc) + isz + ui_dp_to_px(6, sc);
+            int32_t max_tw = cr.x + cr.w - close_sz - ui_dp_to_px(10, sc) - tx;
+            if (max_tw > ui_dp_to_px(20, sc)) {
+                (void)draw_text_clipped(dst, st->windows[i].title, tx,
+                                        cr.y + ui_dp_to_px(12, sc), sc,
+                                        c->on_surface, max_tw);
+            }
+            shell_rect_t close_r = {
+                cr.x + cr.w - close_sz - ui_dp_to_px(6, sc),
+                cr.y + ui_dp_to_px(6, sc),
+                close_sz,
+                close_sz,
+            };
+            int32_t cisz = ui_dp_to_px(16, sc);
+            gfx_draw_icon(dst, GFX_ICON_CLOSE,
+                          close_r.x + (close_r.w - cisz) / 2,
+                          close_r.y + (close_r.h - cisz) / 2,
+                          cisz, c->on_surface_variant);
         }
     }
     apply_rounded_alpha_mask(dst, 0, 0, w, h, rad);

@@ -84,6 +84,36 @@
       "from": "source/assets/wallpapers/default.jpg",
       "mode": "0644",
       "path": "/usr/share/wallpapers/default.jpg"
+    },
+    {
+      "from": "source/user/terminal/terminal.app",
+      "mode": "0644",
+      "path": "/usr/share/applications/terminal.app"
+    },
+    {
+      "from": "source/user/monitor/pulse.app",
+      "mode": "0644",
+      "path": "/usr/share/applications/pulse.app"
+    },
+    {
+      "from": "source/user/files/files.app",
+      "mode": "0644",
+      "path": "/usr/share/applications/files.app"
+    },
+    {
+      "from": "source/user/packages/packages.app",
+      "mode": "0644",
+      "path": "/usr/share/applications/packages.app"
+    },
+    {
+      "from": "source/user/settings/settings.app",
+      "mode": "0644",
+      "path": "/usr/share/applications/settings.app"
+    },
+    {
+      "from": "source/config/applications/defaults.conf",
+      "mode": "0644",
+      "path": "/usr/share/applications/defaults.conf"
     }
   ],
   "format": 1,
@@ -93,7 +123,7 @@
   "links": [],
   "name": "desktop",
   "protected": false,
-  "revision": 6,
+  "revision": 7,
   "services": [],
   "startup": [
     {

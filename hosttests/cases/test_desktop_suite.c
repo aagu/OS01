@@ -12,7 +12,7 @@
 #define HOSTTEST_SUITE_ID desktop_suite
 #include "test_framework.h"
 
-#include "shell_apps.h"
+#include "app_catalog.h"
 #include "shell_cli.h"
 #include "shell_layout.h"
 #include "shell_render.h"
@@ -22,6 +22,32 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static app_catalog_t *make_settings_catalog_fixture(char *dir, size_t dir_cap,
+                                                    char *prog, size_t prog_cap,
+                                                    char *app_path, size_t app_cap)
+{
+    snprintf(dir, dir_cap, "/tmp/os01-desktop-suite.XXXXXX");
+    assert_true(mkdtemp(dir) != NULL);
+    snprintf(prog, prog_cap, "%s/prog", dir);
+    FILE *f = fopen(prog, "wb");
+    assert_not_null(f);
+    fputs("#!/bin/sh\nexit 0\n", f);
+    fclose(f);
+    assert_eq(0, chmod(prog, 0755));
+    snprintf(app_path, app_cap, "%s/settings.app", dir);
+    f = fopen(app_path, "wb");
+    assert_not_null(f);
+    fprintf(f, "Version=1\nId=settings\nName=Settings\nExec=%s\nRole=settings\n", prog);
+    fclose(f);
+    assert_eq(0, chmod(app_path, 0644));
+    app_catalog_t *cat = app_catalog_create();
+    assert_not_null(cat);
+    assert_eq(0, app_catalog_refresh(cat, dir, NULL));
+    return cat;
+}
 
 static void make_window_list(wm_evt_shell_window_list_t *hdr,
                              wm_shell_window_info_t *wins,
@@ -97,6 +123,11 @@ static void test_mobile_show_desktop_guard_and_settings_shortcut(void)
     shell_state_init(&st, 390u, 844u, 100u, GFX_SEED_SLATE, false, false, true);
     assert_eq(SHELL_FORM_MOBILE, st.form_factor);
     assert_eq(0u, st.visible_normal_count);
+    char fixture_dir[64], prog_path[128], app_path[128];
+    app_catalog_t *catalog = make_settings_catalog_fixture(fixture_dir, sizeof(fixture_dir),
+                                                           prog_path, sizeof(prog_path),
+                                                           app_path, sizeof(app_path));
+    shell_state_set_catalog(&st, catalog);
 
     /* 1. On Mobile Home (visible_normal_count == 0), tapping Home must NOT emit SHOW_DESKTOP */
     shell_state_handle_click(&st, SHELL_SURFACE_PRIMARY_BAR, 195, 25, 1000ull);
@@ -123,7 +154,7 @@ static void test_mobile_show_desktop_guard_and_settings_shortcut(void)
     n = shell_state_drain_intents(&st, intents, SHELL_MAX_INTENTS);
     assert_eq(1u, n);
     assert_eq(SHELL_INTENT_LAUNCH_APP, intents[0].kind);
-    assert_eq(SHELL_APP_SETTINGS, intents[0].app_id);
+    assert_eq(0, strcmp(intents[0].app_id, "settings"));
 
     /* 4. Tapping Mobile Home when visible_normal_count == 1 emits SHOW_DESKTOP */
     shell_state_handle_click(&st, SHELL_SURFACE_PRIMARY_BAR, 195, 25, 1300ull);
@@ -140,6 +171,11 @@ static void test_mobile_show_desktop_guard_and_settings_shortcut(void)
     (void)shell_state_drain_intents(&st, intents, SHELL_MAX_INTENTS);
     shell_state_handle_click(&st, SHELL_SURFACE_PRIMARY_BAR, 195, 25, 1400ull);
     assert_eq(0u, shell_state_drain_intents(&st, intents, SHELL_MAX_INTENTS));
+
+    app_catalog_destroy(catalog);
+    (void)unlink(app_path);
+    (void)unlink(prog_path);
+    (void)rmdir(fixture_dir);
 }
 
 static void test_degraded_mode_blocks_privileged_requests(void)
