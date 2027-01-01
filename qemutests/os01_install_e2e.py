@@ -180,10 +180,12 @@ def run_probe(args: argparse.Namespace) -> int:
         last_session: MachineSession | None = None
         disk = None
 
-        # ── Stage 1: Install from live system onto blank 256 MiB USB disk ──
-        stage1 = MachineSession(_build_stage1_profile(args, boot_copy, target_img))
-        last_session = stage1
+        stage1: MachineSession | None = None
+        stage2: MachineSession | None = None
         try:
+            # ── Stage 1: Install from live system onto blank 256 MiB USB disk ──
+            stage1 = MachineSession(_build_stage1_profile(args, boot_copy, target_img))
+            last_session = stage1
             stage1.start()
             if not _wait_prompt(stage1, args.prompt, timeout=args.timeout):
                 print(f"ERROR: stage 1 timed out waiting for prompt '{args.prompt}'", file=sys.stderr)
@@ -209,14 +211,11 @@ def run_probe(args: argparse.Namespace) -> int:
             stage1.send(b"poweroff\n")
             stage1.wait_exit(timeout=20.0)
             stage1.stop()
-        finally:
-            stage1.stop()
 
-        # ── Stage 2: Reboot solely from the newly installed disk ───────────
-        print(f"[os01-install-e2e:{args.arch}] stage 2 booting installed target disk ...")
-        stage2 = MachineSession(_build_stage2_profile(args, target_img))
-        last_session = stage2
-        try:
+            # ── Stage 2: Reboot solely from the newly installed disk ───────────
+            print(f"[os01-install-e2e:{args.arch}] stage 2 booting installed target disk ...")
+            stage2 = MachineSession(_build_stage2_profile(args, target_img))
+            last_session = stage2
             stage2.start()
             if not _wait_prompt(stage2, args.prompt, timeout=args.timeout):
                 print(f"ERROR: stage 2 timed out waiting for prompt '{args.prompt}'", file=sys.stderr)
@@ -247,7 +246,10 @@ def run_probe(args: argparse.Namespace) -> int:
             print(f"PASS: os01_install_e2e ({args.arch}, installed /dev/{disk} -> clean target reboot + ospkg verify)")
             return 0
         finally:
-            stage2.stop()
+            if stage1 is not None:
+                stage1.stop()
+            if stage2 is not None:
+                stage2.stop()
             if archive is not None and last_session is not None:
                 write_suite_report(
                     archive,
@@ -265,8 +267,10 @@ def run_probe(args: argparse.Namespace) -> int:
                     errors=[],
                     proto_version=2,
                 )
-            stage1.close()
-            stage2.close()
+            if stage1 is not None:
+                stage1.close()
+            if stage2 is not None:
+                stage2.close()
 
 
 def main() -> int:
