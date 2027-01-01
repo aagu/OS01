@@ -332,7 +332,11 @@ LINK_GROUP_gui6g-settings = $(GUI_COMMON_DIR)/app_cli.o $(GUI_SETTINGS_DIR)/sett
 LINK_LDFLAGS_gui6g-settings = -lm
 
 # ── libinput host objects & unit suite ───────────────────────────
-$(GUI_HOST_DIR)/libinput_ps2.o: $(TESTS_DIR)/libinput/src/ps2.c $(TESTS_DIR)/libinput/include/input/ps2.h $(TESTS_DIR)/libinput/include/input/input.h
+$(GUI_HOST_DIR)/libinput_ps2.o: $(TESTS_DIR)/libinput/src/ps2.c $(TESTS_DIR)/libinput/src/ps2_internal.h $(TESTS_DIR)/libinput/include/input/ps2.h $(TESTS_DIR)/libinput/include/input/input.h
+	@mkdir -p $(GUI_HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libinput/include -MMD -MP -c $< -o $@
+
+$(GUI_HOST_DIR)/libinput_repeat.o: $(TESTS_DIR)/libinput/src/repeat.c $(TESTS_DIR)/libinput/src/ps2_internal.h $(TESTS_DIR)/libinput/include/input/repeat.h $(TESTS_DIR)/libinput/include/input/ps2.h $(TESTS_DIR)/libinput/include/input/input.h
 	@mkdir -p $(GUI_HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/libinput/include -MMD -MP -c $< -o $@
 
@@ -346,7 +350,7 @@ $(GUI_HOST_DIR)/libinput_device.o: $(TESTS_DIR)/libinput/src/device.c $(TESTS_DI
 
 $(TEST_BLD)/test_libinput.o: | $(GUI_HOST_UAPI_HEADERS)
 LINK_CFLAGS_libinput = $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/libinput/include -I$(GUI_HOST_DIR)/include -D'errno=(*__errno_location())' -include $(TEST_INC)/gfx_client_errno.h
-LINK_GROUP_libinput = $(GUI_HOST_DIR)/libinput_ps2.o $(GUI_HOST_DIR)/libinput_mouse.o $(GUI_HOST_DIR)/libinput_device.o
+LINK_GROUP_libinput = $(GUI_HOST_DIR)/libinput_ps2.o $(GUI_HOST_DIR)/libinput_repeat.o $(GUI_HOST_DIR)/libinput_mouse.o $(GUI_HOST_DIR)/libinput_device.o
 LINK_LDFLAGS_libinput =
 
 # ── GUI-7A libui_theme host object & unit suite ───────────────────
