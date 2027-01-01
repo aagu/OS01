@@ -28,16 +28,14 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.pkg._common import parse_rfc3339 as _parse_rfc3339  # noqa: E402
 
 
 class PkgCacheGcError(RuntimeError):
     pass
-
-
-def _parse_rfc3339(ts: str) -> dt.datetime:
-    if ts.endswith("Z"):
-        ts = ts[:-1] + "+00:00"
-    return dt.datetime.fromisoformat(ts).astimezone(dt.timezone.utc)
 
 
 def _resolve_bucket(policy_path: Path, bucket: str | None) -> str:

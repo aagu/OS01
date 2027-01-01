@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.pkg import signing, v2  # noqa: E402
+from tools.pkg._common import resolve_store_url as _common_resolve_store_url  # noqa: E402
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -55,13 +56,9 @@ class DevProxyError(RuntimeError):
 
 
 def _resolve_store_url(policy_path: Path, upstream: str | None) -> str:
-    if upstream:
-        return upstream.rstrip("/")
-    policy = json.loads(policy_path.read_text(encoding="utf-8"))
-    url = (policy.get("store") or {}).get("url")
-    if not isinstance(url, str) or not url.strip():
-        raise DevProxyError(f"store.url missing in {policy_path}")
-    return url.strip().rstrip("/")
+    url = _common_resolve_store_url(policy_path, upstream, error_cls=DevProxyError)
+    assert url is not None
+    return url
 
 
 def _load_trust_keys(trust_path: Path) -> list[dict[str, Any]]:

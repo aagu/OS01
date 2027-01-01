@@ -111,6 +111,7 @@ pkg-freetype: $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(PKG_STAMP_DIR)/f
 
 $(PKG_STAMP_DIR)/%.stamp: $(PKG_LOCK) $(OS01_ROOT)/tools/pkg/materialize.py $(OS01_ROOT)/tools/pkg/plan.py $(OS01_ROOT)/tools/pkg/cache.py $(PKG_STAMP_SDK_DEP)
 	@mkdir -p "$(PKG_STAMP_DIR)"
+	$(if $(strip $(PACKAGES_DIR)),@echo "  [pkg] PACKAGES_DIR=$(PACKAGES_DIR) active (local source override; forbidden in CI releases)",)
 	@python3 "$(OS01_ROOT)/tools/pkg/materialize.py" \
 	  --profile "$(PKG_LOCK_TARGET)" --lock "$(PKG_LOCK)" \
 	  --package "$*" --stage-dir "$(PKG_PKG_ROOT)/$*" \
@@ -149,4 +150,5 @@ pkg-preflight:
 	  --profiles "$(PKG_PREFLIGHT_PROFILES)" \
 	  --policy "$(OS01_ROOT)/config/ospkg/release-policy.json" \
 	  $(if $(strip $(RESOLVED_LOCK)),--resolved-lock "$(RESOLVED_LOCK)",) \
+	  $(if $(filter 1,$(STRICT_CI)),--strict-ci,) \
 	  $(if $(filter 1,$(OFFLINE)),--offline,)

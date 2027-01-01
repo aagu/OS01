@@ -34,6 +34,12 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.pkg._common import (  # noqa: E402
+    canonical_json_bytes,
+    sha256_bytes,
+    sha256_file,
+)
+
 COMPRESSION_EXT = {
     "zstd": ".tar.zst",
     "lz4": ".tar.lz4",
@@ -83,26 +89,6 @@ class DigestError(V2Error):
 
 class MissingOutputError(V2Error):
     pass
-
-
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def canonical_json_bytes(data: Any) -> bytes:
-    import json
-
-    return json.dumps(
-        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
 
 
 # ── compression ────────────────────────────────────────────────────────────

@@ -33,6 +33,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.pkg import v2  # noqa: E402
+from tools.pkg._common import (  # noqa: E402
+    load_image_set as _load_image_set,
+    sha256_bytes as _sha256,
+)
 from tools.pkg.v2 import V2Error  # noqa: E402
 
 
@@ -53,10 +57,6 @@ MANAGER_RESERVED_PREFIX = "/var/lib/pkg/"
 FAT_INVALID_CHARS = set('<>:"|?*')
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _write_tsv(path: Path, header: str, rows: Iterable[str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     body = header
@@ -68,28 +68,7 @@ def _write_tsv(path: Path, header: str, rows: Iterable[str]) -> None:
 # ── image set / selection ──────────────────────────────────────────────────
 
 def load_image_set(name: str, set_dir: Path) -> dict[str, Any]:
-    path = Path(set_dir) / f"{name}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ComposeError(f"cannot read image set {path}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ComposeError(f"image set {path} must be an object")
-    roots = data.get("roots")
-    if not isinstance(roots, list) or not roots or any(not isinstance(r, str) or not r for r in roots):
-        raise ComposeError(f"image set {name!r} must declare a non-empty roots list")
-    if len(set(roots)) != len(roots):
-        raise ComposeError(f"image set {name!r} has duplicate roots")
-    data.setdefault("require_init", True)
-    data.setdefault("allow_test_payload", False)
-    data.setdefault("command_providers", {})
-    if not isinstance(data["require_init"], bool):
-        raise ComposeError(f"image set {name!r}: require_init must be boolean")
-    if not isinstance(data["allow_test_payload"], bool):
-        raise ComposeError(f"image set {name!r}: allow_test_payload must be boolean")
-    if not isinstance(data["command_providers"], dict):
-        raise ComposeError(f"image set {name!r}: command_providers must be an object")
-    return data
+    return _load_image_set(name, set_dir, error_cls=ComposeError)
 
 
 def _candidate_matches(record: dict[str, Any], target: dict[str, str]) -> bool:

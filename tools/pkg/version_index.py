@@ -24,15 +24,16 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.pkg._common import (  # noqa: E402
+    atomic_write as _atomic_write,
+    resolve_store_url as _common_resolve_store_url,
+    sha256_bytes as _sha256_bytes,
+)
 from tools.pkg.cache import Cache  # noqa: E402
 
 
 class VersionIndexError(RuntimeError):
     pass
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _is_hex_digest(value: Any, length: int = 64) -> bool:
@@ -43,18 +44,6 @@ def _is_hex_digest(value: Any, length: int = 64) -> bool:
     except ValueError:
         return False
     return value == value.lower()
-
-
-def _atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
 
 
 def validate_version_record(
@@ -488,13 +477,9 @@ def resolve_v3_lock_to_v2(
 
 
 def _resolve_store_url(policy_path: Path, base_url: str | None) -> str:
-    if base_url:
-        return base_url.rstrip("/")
-    policy = json.loads(policy_path.read_text(encoding="utf-8"))
-    url = (policy.get("store") or {}).get("url")
-    if not isinstance(url, str) or not url.strip():
-        raise VersionIndexError(f"store.url missing in {policy_path}")
-    return url.strip().rstrip("/")
+    url = _common_resolve_store_url(policy_path, base_url, error_cls=VersionIndexError)
+    assert url is not None
+    return url
 
 
 def main(argv: list[str] | None = None) -> int:

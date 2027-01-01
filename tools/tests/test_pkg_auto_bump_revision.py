@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -706,6 +707,50 @@ class AutoBumpRevisionTests(unittest.TestCase):
                 )
             self.assertIn("effective_rev=3", str(ctx.exception))
             self.assertIn("< published revision 4", str(ctx.exception))
+
+    def test_preflight_packages_dir_warning_and_strict_ci_error(self) -> None:
+        old_pkg_dir = os.environ.get("PACKAGES_DIR")
+        old_strict = os.environ.get("OSPKG_STRICT_CI")
+        try:
+            os.environ["PACKAGES_DIR"] = "/tmp/fake-packages"
+            os.environ.pop("OSPKG_STRICT_CI", None)
+            res = auto_bump_revision.preflight(offline=True)
+            self.assertEqual(res["status"], "ok")
+            self.assertFalse(res["strict_ci"])
+            self.assertIn("remote_revision_monotonicity", res["skipped_checks"])
+            self.assertTrue(any("PACKAGES_DIR" in w for w in res["warnings"]))
+
+            with self.assertRaises(auto_bump_revision.AutoBumpError) as ctx:
+                auto_bump_revision.preflight(offline=True, strict_ci=True)
+            self.assertIn("PACKAGES_DIR", str(ctx.exception))
+        finally:
+            if old_pkg_dir is None:
+                os.environ.pop("PACKAGES_DIR", None)
+            else:
+                os.environ["PACKAGES_DIR"] = old_pkg_dir
+            if old_strict is None:
+                os.environ.pop("OSPKG_STRICT_CI", None)
+            else:
+                os.environ["OSPKG_STRICT_CI"] = old_strict
+
+    def test_preflight_sdk_json_parity(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sdk_ok = Path(td) / "sdk_ok.json"
+            sdk_ok.write_text(
+                json.dumps({"profile": "x86_64-clang", "target": "x86_64-unknown-none", "abi": "x86_64-sysv"}),
+                encoding="utf-8",
+            )
+            res = auto_bump_revision.preflight(offline=True, sdk_json_path=sdk_ok)
+            self.assertEqual(res["status"], "ok")
+
+            sdk_bad = Path(td) / "sdk_bad.json"
+            sdk_bad.write_text(
+                json.dumps({"profile": "x86_64-clang", "target": "x86_64-unknown-none", "abi": "aarch64-aapcs"}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(auto_bump_revision.AutoBumpError) as ctx:
+                auto_bump_revision.preflight(offline=True, sdk_json_path=sdk_bad)
+            self.assertIn("abi", str(ctx.exception))
 
 if __name__ == "__main__":
     unittest.main()
