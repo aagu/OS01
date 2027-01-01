@@ -233,11 +233,14 @@ $(INTERP_ENTRY_OBJ): $(INTERP_DIR)/interp_entry.S $(USER_COMPILE_KEY)
 # would break legal combinations (review round P1 lesson).
 LDSO_DEBUG_DEFINE := $(if $(filter 1,$(OS01_SYSTEST) $(USER_DEBUG)),-DLDSO_DEBUG)
 
-$(OBJ_DIR)/ldso/tlsdesc_aarch64.o: $(OS01_ROOT)/user/ldso/tlsdesc_aarch64.S $(USER_COMPILE_KEY)
+$(OBJ_DIR)/ldso/tlsdesc_aarch64.o: $(OS01_ROOT)/user/ldso/arch/aarch64/tlsdesc.S $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(INTERP_ENTRY_CFLAGS) -c $< -o $@
 
-$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h $(OS01_ROOT)/libc/include/rtld/ops.h $(OS01_ROOT)/libc/include/pthread/tcb.h $(OS01_ROOT)/libc/include/dlfcn.h $(USER_COMPILE_KEY)
+$(INTERP_LDSO_OBJ): $(OS01_ROOT)/user/ldso/ldso.c $(OS01_ROOT)/user/ldso/ldso_elf.h \
+                    $(OS01_ROOT)/user/ldso/arch/ldso_arch.h \
+                    $(OS01_ROOT)/user/ldso/arch/$(USER_ARCH)/ldso_arch.h \
+                    $(OS01_ROOT)/libc/include/rtld/ops.h $(OS01_ROOT)/libc/include/pthread/tcb.h $(OS01_ROOT)/libc/include/dlfcn.h $(USER_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(INTERP_BASE_CFLAGS) $(INTERP_LDSO_ARCH_CFLAGS) -I$(OS01_ROOT)/libc/include $(LDSO_DEBUG_DEFINE) -fno-builtin -fPIE -c $< -o $@
 
@@ -921,7 +924,7 @@ USER_DEBT_FIXTURE_SOURCES := \
     systest/fixtures/aslr_b_exec.S \
     systest/fixtures/linux_smoke.S systest/fixtures/linux_smoke.c \
     $(INTERP_DIR)/interp_entry.S ldso/ldso.c \
-    $(if $(filter aarch64,$(USER_ARCH)),ldso/tlsdesc_aarch64.S) \
+    $(if $(filter aarch64,$(USER_ARCH)),ldso/arch/aarch64/tlsdesc.S) \
     systest/fixtures/ptls_entry.S systest/fixtures/ptls_probe.c \
     systest/fixtures/interp_probe.c \
     $(T2_LIB_SRC) $(T2_MAIN_SRC) $(T3_MAIN_SRC) \
