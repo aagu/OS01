@@ -28,8 +28,12 @@
  *   may carry a GNU hash alongside (T1 fixtures link the default
  *   style) — it is ignored, DT_HASH is what this linker reads.
  *
- * Freestanding, no libc: raw int $0x80 with the OS01 native ABI
- * (rax=nr, rdi/rsi/rdx[/r10/r8/r9]).  Every failure exits with a
+ * Freestanding, no libc: raw syscalls through the OS01 native ABI,
+ * with the arch trampolines (x86_64 int $0x80 rax=nr
+ * rdi/rsi/rdx[/r10/r8/r9]; aarch64 svc #0 x8=nr x0..x5) and every
+ * other architecture-specific construct in arch/<arch>/ldso_arch.h,
+ * dispatched once via arch/ldso_arch.h (ABS-S18).  Every failure
+ * exits with a
  * distinct code (91, 95-99) after printing one [LDSO-ERR-*] line so
  * a serial log pins the failure point:
  *   95 open/missing library, 96 unresolved symbol, 97 unknown
@@ -77,7 +81,85 @@ _Static_assert(LDSO_RTLD_NODELETE == RTLD_NODELETE, "RTLD_NODELETE mismatch");
 _Static_assert(sizeof(ldso_dl_info_t) == sizeof(Dl_info), "Dl_info size mismatch");
 #endif
 
-/* ── raw system calls (OS01 native int $0x80 ABI) ───────────── */
+/* ── shared TLS Variant I/II arithmetic ──────────────────────────
+ * Pure per-variant offset math, shared by both architectures; the
+ * arch headers (included below) select the variant through
+ * ldso_tls_calc_arch().  The host unit tests (test_ldso_units) pin
+ * both variants directly, so both symbols stay reachable per arch. */
+
+/* Checked-add helper shared with the overflow-sensitive walkers. */
+static bool add_ovf(uint64_t a, uint64_t b, uint64_t *out)
+{
+    if (a > UINT64_MAX - b)
+        return true;
+    *out = a + b;
+    return false;
+}
+
+static bool tls_align_up_checked(uint64_t v, uint64_t a, uint64_t *out)
+{
+    uint64_t mask = a - 1ULL;
+    if (v > UINT64_MAX - mask)
+        return false;
+    *out = (v + mask) & ~mask;
+    return true;
+}
+
+static __attribute__((unused)) bool tls_calc_variant_ii(uint64_t *cur_off, uint64_t memsz,
+                                uint64_t align, uint64_t vaddr_mod_align,
+                                int64_t *out_tpoff)
+{
+    if (align == 0)
+        align = 1ULL;
+    if ((align & (align - 1ULL)) != 0)
+        return false;
+    uint64_t base = 0;
+    if (add_ovf(*cur_off, memsz, &base))
+        return false;
+    uint64_t r = vaddr_mod_align & (align - 1ULL);
+    uint64_t sum = 0;
+    if (add_ovf(base, r, &sum))
+        return false;
+    uint64_t aligned = 0;
+    if (!tls_align_up_checked(sum, align, &aligned))
+        return false;
+    uint64_t d = aligned - r;
+    if (d > (uint64_t)INT64_MAX)
+        return false;
+    *out_tpoff = -(int64_t)d;
+    *cur_off = d;
+    return true;
+}
+
+static __attribute__((unused)) bool tls_calc_variant_i(uint64_t *cur_off, uint64_t memsz,
+                               uint64_t align, uint64_t vaddr_mod_align,
+                               int64_t *out_tpoff)
+{
+    if (align == 0)
+        align = 1ULL;
+    if ((align & (align - 1ULL)) != 0)
+        return false;
+    uint64_t r = vaddr_mod_align & (align - 1ULL);
+    uint64_t rem = *cur_off & (align - 1ULL);
+    uint64_t pad = (r - rem) & (align - 1ULL);
+    uint64_t d = 0;
+    if (add_ovf(*cur_off, pad, &d))
+        return false;
+    uint64_t next_off = 0;
+    if (add_ovf(d, memsz, &next_off))
+        return false;
+    if (d > (uint64_t)INT64_MAX)
+        return false;
+    *out_tpoff = (int64_t)d;
+    *cur_off = next_off;
+    return true;
+}
+
+/* ── architecture boundary: the ONLY arch dispatch point ───────── */
+
+#include "arch/ldso_arch.h"
+
+/* ── raw system calls (thin wrappers over the arch trampolines) ── */
 
 #define SYS_write    1L
 #define SYS_exit     2L
@@ -90,10 +172,7 @@ _Static_assert(sizeof(ldso_dl_info_t) == sizeof(Dl_info), "Dl_info size mismatch
 #define SYS_mprotect 45L
 #define SYS_munmap   46L
 #define SYS_futex      47L
-#define SYS_arch_prctl 79L
 #define SYS_gettid     94L
-#define OS01_ARCH_SET_FS 0x1002ULL
-#define OS01_ARCH_GET_FS 0x1003ULL
 
 #define FUTEX_WAIT   0L
 #define FUTEX_WAKE   1L
@@ -111,54 +190,12 @@ _Static_assert(sizeof(ldso_dl_info_t) == sizeof(Dl_info), "Dl_info size mismatch
 
 static long sysc3(long n, long a, long b, long c)
 {
-#if defined(__aarch64__)
-    register long x8 __asm__("x8") = n;
-    register long x0 __asm__("x0") = a;
-    register long x1 __asm__("x1") = b;
-    register long x2 __asm__("x2") = c;
-    __asm__ __volatile__("svc #0"
-                         : "=r"(x0)
-                         : "0"(x0), "r"(x1), "r"(x2), "r"(x8)
-                         : "memory", "cc");
-    return x0;
-#else
-    long r;
-    __asm__ __volatile__("int $0x80"
-                         : "=a"(r)
-                         : "a"(n), "D"(a), "S"(b), "d"(c)
-                         : "memory");
-    return r;
-#endif
+    return ldso_arch_sysc3(n, a, b, c);
 }
 
 static long sysc6(long n, long a, long b, long c, long d, long e, long f)
 {
-#if defined(__aarch64__)
-    register long x8 __asm__("x8") = n;
-    register long x0 __asm__("x0") = a;
-    register long x1 __asm__("x1") = b;
-    register long x2 __asm__("x2") = c;
-    register long x3 __asm__("x3") = d;
-    register long x4 __asm__("x4") = e;
-    register long x5 __asm__("x5") = f;
-    __asm__ __volatile__("svc #0"
-                         : "=r"(x0)
-                         : "0"(x0), "r"(x1), "r"(x2), "r"(x3),
-                           "r"(x4), "r"(x5), "r"(x8)
-                         : "memory", "cc");
-    return x0;
-#else
-    long r;
-    register long r10 __asm__("r10") = d;
-    register long r8 __asm__("r8") = e;
-    register long r9 __asm__("r9") = f;
-    __asm__ __volatile__("int $0x80"
-                         : "=a"(r)
-                         : "a"(n), "D"(a), "S"(b), "d"(c),
-                           "r"(r10), "r"(r8), "r"(r9)
-                         : "memory");
-    return r;
-#endif
+    return ldso_arch_sysc6(n, a, b, c, d, e, f);
 }
 
 static void put_line(const char *s, unsigned len)
@@ -254,14 +291,6 @@ static bool lds_streq(const char *a, const char *b)
         b++;
     }
     return *a == *b;
-}
-
-static bool add_ovf(uint64_t a, uint64_t b, uint64_t *out)
-{
-    if (a > UINT64_MAX - b)
-        return true;
-    *out = a + b;
-    return false;
 }
 
 static bool mul_ovf(uint64_t a, uint64_t b, uint64_t *out)
@@ -868,54 +897,9 @@ static bool           g_tls_ready;
 static void *g_host_tp;
 static void *ldso_tp_get(void) { return g_host_tp; }
 static void  ldso_tp_set(void *tp) { g_host_tp = tp; }
-#elif defined(__aarch64__)
-static void *ldso_tp_get(void)
-{
-    uint64_t tp = 0;
-    __asm__ __volatile__("mrs %0, tpidr_el0" : "=r"(tp));
-    return (void *)(uintptr_t)tp;
-}
-static void ldso_tp_set(void *tp)
-{
-    __asm__ __volatile__("msr tpidr_el0, %0"
-                         :: "r"((uint64_t)(uintptr_t)tp)
-                         : "memory");
-}
 #else
-static void *ldso_tp_get(void)
-{
-    void *tp = NULL;
-    __asm__ __volatile__("movq %%fs:0, %0" : "=r"(tp));
-    return tp;
-}
-static void ldso_tp_set(void *tp)
-{
-    (void)sysc3(SYS_arch_prctl, (long)OS01_ARCH_SET_FS,
-                (long)(uintptr_t)tp, 0);
-}
-#endif
-
-static os01_tcb_t *ldso_tp_to_tcb(void *tp)
-{
-#if defined(__aarch64__)
-    return tp ? (os01_tcb_t *)((uintptr_t)tp - sizeof(os01_tcb_t)) : NULL;
-#else
-    return (os01_tcb_t *)tp;
-#endif
-}
-
-static __attribute__((unused)) void *ldso_tcb_to_tp(os01_tcb_t *tcb)
-{
-#if defined(__aarch64__)
-    return tcb ? (void *)((uintptr_t)tcb + sizeof(os01_tcb_t)) : NULL;
-#else
-    return (void *)tcb;
-#endif
-}
-
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
-extern void __ldso_tlsdesc_static(void);
-extern void __ldso_tlsdesc_dynamic(void);
+static void *ldso_tp_get(void) { return ldso_arch_tp_get(); }
+static void  ldso_tp_set(void *tp) { ldso_arch_tp_set(tp); }
 #endif
 
 static void *ldso_tls_get_addr_impl(void *arg);
@@ -1359,76 +1343,6 @@ static bool extract_tls_phdr(const elf64_phdr_t *ph, unsigned phnum,
     return true;
 }
 
-static bool tls_align_up_checked(uint64_t v, uint64_t a, uint64_t *out)
-{
-    uint64_t mask = a - 1ULL;
-    if (v > UINT64_MAX - mask)
-        return false;
-    *out = (v + mask) & ~mask;
-    return true;
-}
-
-static __attribute__((unused)) bool tls_calc_variant_ii(uint64_t *cur_off, uint64_t memsz,
-                                uint64_t align, uint64_t vaddr_mod_align,
-                                int64_t *out_tpoff)
-{
-    if (align == 0)
-        align = 1ULL;
-    if ((align & (align - 1ULL)) != 0)
-        return false;
-    uint64_t base = 0;
-    if (add_ovf(*cur_off, memsz, &base))
-        return false;
-    uint64_t r = vaddr_mod_align & (align - 1ULL);
-    uint64_t sum = 0;
-    if (add_ovf(base, r, &sum))
-        return false;
-    uint64_t aligned = 0;
-    if (!tls_align_up_checked(sum, align, &aligned))
-        return false;
-    uint64_t d = aligned - r;
-    if (d > (uint64_t)INT64_MAX)
-        return false;
-    *out_tpoff = -(int64_t)d;
-    *cur_off = d;
-    return true;
-}
-
-static __attribute__((unused)) bool tls_calc_variant_i(uint64_t *cur_off, uint64_t memsz,
-                               uint64_t align, uint64_t vaddr_mod_align,
-                               int64_t *out_tpoff)
-{
-    if (align == 0)
-        align = 1ULL;
-    if ((align & (align - 1ULL)) != 0)
-        return false;
-    uint64_t r = vaddr_mod_align & (align - 1ULL);
-    uint64_t rem = *cur_off & (align - 1ULL);
-    uint64_t pad = (r - rem) & (align - 1ULL);
-    uint64_t d = 0;
-    if (add_ovf(*cur_off, pad, &d))
-        return false;
-    uint64_t next_off = 0;
-    if (add_ovf(d, memsz, &next_off))
-        return false;
-    if (d > (uint64_t)INT64_MAX)
-        return false;
-    *out_tpoff = (int64_t)d;
-    *cur_off = next_off;
-    return true;
-}
-
-static bool tls_calc_arch(uint64_t *cur_off, uint64_t memsz,
-                          uint64_t align, uint64_t vaddr_mod_align,
-                          int64_t *out_tpoff)
-{
-#if defined(__aarch64__)
-    return tls_calc_variant_i(cur_off, memsz, align, vaddr_mod_align, out_tpoff);
-#else
-    return tls_calc_variant_ii(cur_off, memsz, align, vaddr_mod_align, out_tpoff);
-#endif
-}
-
 static uint32_t tls_alloc_modid(void)
 {
     for (uint32_t m = 1U; m <= LDSO_MAX_LIBS; m++) {
@@ -1457,7 +1371,7 @@ static bool tls_assign_static_surplus(dso_img_t *d, uint32_t modid)
         return false;
     uint64_t trial = g_tls_static_used;
     int64_t tpoff = 0;
-    if (!tls_calc_arch(&trial, mod->memsz, mod->align,
+    if (!ldso_tls_calc_arch(&trial, mod->memsz, mod->align,
                        mod->vaddr_mod_align, &tpoff))
         return false;
     if (trial > g_tls_static_limit)
@@ -1502,7 +1416,7 @@ static bool tls_register_dso_mod(dso_img_t *d, bool is_startup)
         if (align > g_tls_static_align)
             g_tls_static_align = align;
         int64_t tpoff = 0;
-        if (!tls_calc_arch(&g_tls_static_used, mod->memsz, align, r, &tpoff)) {
+        if (!ldso_tls_calc_arch(&g_tls_static_used, mod->memsz, align, r, &tpoff)) {
             mod->active = false;
             d->tls_modid = 0;
             return false;
@@ -1563,21 +1477,43 @@ static __attribute__((unused)) ldso_tls_index_t *dso_alloc_tlsdesc(dso_img_t *d)
     return &((ldso_tls_index_t *)d->tlsdesc_pool)[d->tlsdesc_len++];
 }
 
+/* R_AARCH64_TLSDESC: fill the GOT pair with the resolver trampoline
+ * plus its argument.  The loader-side bookkeeping (module lookup,
+ * static-surplus vs. dynamic tlsdesc pool) is arch-neutral; only the
+ * trampoline addresses come from the arch header.  Dead on x86_64
+ * (LDSO_R_TLS_DESC == 0U there). */
+static int apply_tls_desc_reloc(dso_img_t *d, uint64_t off, uint64_t desc_value,
+                                dso_img_t *target_dso)
+{
+    uint64_t *got = (uint64_t *)(d->bias + off);
+    if (!target_dso) {
+        got[0] = (uint64_t)(uintptr_t)ldso_arch_tlsdesc_static();
+        got[1] = 0ULL;
+        return 0;
+    }
+    uint32_t m = target_dso->tls_modid;
+    if (m == 0 || m > LDSO_MAX_LIBS || !g_tls_mods[m].active)
+        return 98;
+    if (g_tls_mods[m].in_static) {
+        got[0] = (uint64_t)(uintptr_t)ldso_arch_tlsdesc_static();
+        got[1] = (uint64_t)(g_tls_mods[m].tpoff + (int64_t)desc_value);
+    } else {
+        ldso_tls_index_t *desc = dso_alloc_tlsdesc(d);
+        if (!desc)
+            return 99;
+        desc->ti_module = (uint64_t)m;
+        desc->ti_offset = desc_value;
+        got[0] = (uint64_t)(uintptr_t)ldso_arch_tlsdesc_dynamic();
+        got[1] = (uint64_t)(uintptr_t)desc;
+    }
+    return 0;
+}
+
 static void ldso_tls_layout_impl(size_t *out_bytes, size_t *out_align)
 {
     uint64_t align = g_tls_static_align >= 16ULL ? g_tls_static_align : 16ULL;
     uint64_t limit = g_tls_static_limit;
-    uint64_t total = 0;
-#if defined(__aarch64__)
-    if (limit < 16ULL)
-        limit = 16ULL;
-    total = sizeof(os01_tcb_t) + limit;
-#else
-    uint64_t pre = 0;
-    if (!tls_align_up_checked(limit, align, &pre))
-        pre = limit;
-    total = pre + sizeof(os01_tcb_t);
-#endif
+    uint64_t total = ldso_arch_tls_block_size(limit, align);
     if (out_bytes)
         *out_bytes = (size_t)total;
     if (out_align)
@@ -1596,25 +1532,8 @@ static int ldso_tls_init_thread_locked(void *block_base, size_t block_size,
     os01_tcb_t *tcb = NULL;
     void *tp = NULL;
 
-#if defined(__aarch64__)
-    if (limit < 16ULL)
-        limit = 16ULL;
-    uint64_t tp_u = 0;
-    if (!tls_align_up_checked((uint64_t)bstart + sizeof(os01_tcb_t), align, &tp_u))
+    if (ldso_arch_tls_place_block(bstart, bend, limit, align, &tp, &tcb) != 0)
         return -1;
-    if (tp_u + limit > (uint64_t)bend)
-        return -1;
-    tp = (void *)(uintptr_t)tp_u;
-    tcb = (os01_tcb_t *)(uintptr_t)(tp_u - sizeof(os01_tcb_t));
-#else
-    uint64_t tp_u = 0;
-    if (!tls_align_up_checked((uint64_t)bstart + limit, align, &tp_u))
-        return -1;
-    if (tp_u + sizeof(os01_tcb_t) > (uint64_t)bend)
-        return -1;
-    tp = (void *)(uintptr_t)tp_u;
-    tcb = (os01_tcb_t *)(uintptr_t)tp_u;
-#endif
 
     lds_zero(block_base, block_size);
     tcb->self = tcb;
@@ -1653,10 +1572,7 @@ static int ldso_tls_init_thread_locked(void *block_base, size_t block_size,
     tcb->dtv = dtv;
     tcb->dtv_cap = dtv_cap;
     tcb->dtv_gen = g_tls_gen;
-#if defined(__aarch64__)
-    ((void **)tp)[0] = dtv;
-    ((void **)tp)[1] = NULL;
-#endif
+    ldso_arch_tls_dtv_install(tp, dtv);
 
     *out_tcb = tcb;
     *out_tp = tp;
@@ -1701,7 +1617,7 @@ static void *ldso_tls_get_addr_impl(void *arg)
         return NULL;
     uint32_t modid = (uint32_t)ti->ti_module;
     void *tp = ldso_tp_get();
-    os01_tcb_t *tcb = ldso_tp_to_tcb(tp);
+    os01_tcb_t *tcb = ldso_arch_tp_to_tcb(tp);
     if (!tcb || tcb->magic != OS01_TCB_MAGIC)
         return NULL;
 
@@ -1742,9 +1658,7 @@ static void *ldso_tls_get_addr_impl(void *arg)
         tcb->dtv = new_dtv;
         tcb->dtv_cap = new_cap;
         dtv = new_dtv;
-#if defined(__aarch64__)
-        ((void **)tp)[0] = new_dtv;
-#endif
+        ldso_arch_tls_dtv_replace(tp, new_dtv);
     }
 
     if (dtv[modid].ptr != NULL && dtv[modid].gen != mod->gen) {
@@ -2652,32 +2566,14 @@ static int apply_rela_table_pass(dso_img_t *d, const elf64_phdr_t *ph,
                         (uint64_t)(g_tls_mods[m].tpoff + (int64_t)sym_val + rel->r_addend);
                     continue;
                 }
-#if defined(__aarch64__) && !defined(OS01_HOST_TEST)
                 if (LDSO_R_TLS_DESC != 0U && rtype == LDSO_R_TLS_DESC) {
-                    uint64_t *got = (uint64_t *)(d->bias + off);
-                    if (!target_dso) {
-                        got[0] = (uint64_t)(uintptr_t)&__ldso_tlsdesc_static;
-                        got[1] = 0ULL;
-                        continue;
-                    }
-                    uint32_t m = target_dso->tls_modid;
-                    if (m == 0 || m > LDSO_MAX_LIBS || !g_tls_mods[m].active)
-                        return 98;
-                    if (g_tls_mods[m].in_static) {
-                        got[0] = (uint64_t)(uintptr_t)&__ldso_tlsdesc_static;
-                        got[1] = (uint64_t)(g_tls_mods[m].tpoff + (int64_t)sym_val + rel->r_addend);
-                    } else {
-                        ldso_tls_index_t *desc = dso_alloc_tlsdesc(d);
-                        if (!desc)
-                            return 99;
-                        desc->ti_module = (uint64_t)m;
-                        desc->ti_offset = (uint64_t)((int64_t)sym_val + rel->r_addend);
-                        got[0] = (uint64_t)(uintptr_t)&__ldso_tlsdesc_dynamic;
-                        got[1] = (uint64_t)(uintptr_t)desc;
-                    }
+                    int rc2 = apply_tls_desc_reloc(
+                        d, off, (uint64_t)((int64_t)sym_val + rel->r_addend),
+                        target_dso);
+                    if (rc2 != 0)
+                        return rc2;
                     continue;
                 }
-#endif
                 return 97;
             }
             if (rtype != LDSO_R_GLOB_DAT && rtype != LDSO_R_JUMP_SLOT &&
@@ -4346,11 +4242,7 @@ static void t2_run(const uint64_t *sp)
     if (has_libc_rtld || any_startup_tls) {
         lds_zero(g_tls_mods, sizeof(g_tls_mods));
         g_tls_gen = 0;
-#if defined(__aarch64__)
-        g_tls_static_used = 16ULL;
-#else
-        g_tls_static_used = 0ULL;
-#endif
+        g_tls_static_used = LDSO_ARCH_TLS_STATIC_BASE;
         g_tls_static_align = 16ULL;
         for (uint32_t i = 0; i < g_ndso; i++) {
             if (g_dso[i].has_tls && !tls_register_dso_mod(&g_dso[i], true))
@@ -4475,19 +4367,7 @@ void interp_probe_main(uint64_t orig_rsp)
     put_line(ldso_reloc, sizeof(ldso_reloc) - 1);
 #endif
 
-#if defined(__aarch64__)
-    __asm__ __volatile__("mov sp, %0\n\t"
-                         "br %1"
-                         :
-                         : "r"(orig_rsp), "r"(entry)
-                         : "memory");
-#else
-    __asm__ __volatile__("movq %0, %%rsp\n\t"
-                         "jmp *%1"
-                         :
-                         : "r"(orig_rsp), "r"(entry)
-                         : "memory");
-#endif
+    ldso_arch_jump_to_entry(orig_rsp, entry);
     LDSO_ERR("ROLE");
     exit_raw(91);
 }

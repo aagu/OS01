@@ -126,7 +126,8 @@ typedef struct {
 #define DF_BIND_NOW   0x00000008U
 #define DF_STATIC_TLS 0x00000010U
 
-/* ── relocations (x86_64 & aarch64) ─────────────────────────── */
+/* ── relocations (both arches defined unconditionally; the
+ * LDSO_R_* selection lives in arch/<arch>/ldso_arch.h) ────────── */
 
 #define R_X86_64_NONE       0U
 #define R_X86_64_64         1U
@@ -151,32 +152,6 @@ typedef struct {
 #define R_AARCH64_TLSDESC      1031U
 #define R_AARCH64_IRELATIVE    1032U
 
-#if defined(__aarch64__)
-#define LDSO_R_NONE      R_AARCH64_NONE
-#define LDSO_R_ABS64     R_AARCH64_ABS64
-#define LDSO_R_COPY      R_AARCH64_COPY
-#define LDSO_R_GLOB_DAT  R_AARCH64_GLOB_DAT
-#define LDSO_R_JUMP_SLOT R_AARCH64_JUMP_SLOT
-#define LDSO_R_RELATIVE  R_AARCH64_RELATIVE
-#define LDSO_R_TLS_DTPMOD64 R_AARCH64_TLS_DTPMOD64
-#define LDSO_R_TLS_DTPOFF64 R_AARCH64_TLS_DTPREL64
-#define LDSO_R_TLS_TPOFF64  R_AARCH64_TLS_TPREL64
-#define LDSO_R_TLS_DESC     R_AARCH64_TLSDESC
-#define LDSO_R_IRELATIVE    R_AARCH64_IRELATIVE
-#else
-#define LDSO_R_NONE      R_X86_64_NONE
-#define LDSO_R_ABS64     R_X86_64_64
-#define LDSO_R_COPY      R_X86_64_COPY
-#define LDSO_R_GLOB_DAT  R_X86_64_GLOB_DAT
-#define LDSO_R_JUMP_SLOT R_X86_64_JUMP_SLOT
-#define LDSO_R_RELATIVE  R_X86_64_RELATIVE
-#define LDSO_R_TLS_DTPMOD64 R_X86_64_DTPMOD64
-#define LDSO_R_TLS_DTPOFF64 R_X86_64_DTPOFF64
-#define LDSO_R_TLS_TPOFF64  R_X86_64_TPOFF64
-#define LDSO_R_TLS_DESC     0U
-#define LDSO_R_IRELATIVE    R_X86_64_IRELATIVE
-#endif
-
 #define ELF64_R_SYM(info)  ((uint32_t)((info) >> 32))
 #define ELF64_R_TYPE(info) ((uint32_t)((info) & 0xffffffffU))
 
@@ -196,15 +171,11 @@ typedef struct {
 #define SHN_UNDEF 0U
 #define SHN_ABS   0xfff1U
 
-/* ── machine / class ────────────────────────────────────────── */
+/* ── machine / class (the LDSO_EM_MACHINE selection lives in
+ * arch/<arch>/ldso_arch.h) ──────────────────────────────────── */
 
 #define EM_X86_64  0x3eU
 #define EM_AARCH64 183U
-#if defined(__aarch64__)
-#define LDSO_EM_MACHINE EM_AARCH64
-#else
-#define LDSO_EM_MACHINE EM_X86_64
-#endif
 #define ELFCLASS64 2U
 #define ELFDATA2LSB 1U
 
