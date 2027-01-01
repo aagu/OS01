@@ -32,6 +32,8 @@
 #define PG_Kernel        (1 << 3)
 // shared=1, single-sue=0
 #define PG_Shared        (1 << 4)
+// 2 MiB frame backing a 4 KiB subpage_pool (O(1) lookup via PMMngr.pages_struct)
+#define PG_SubpagePool   (1UL << 5)
 
 struct Physical_Memory_Manager{
     uint64_t * bits_map;
@@ -41,6 +43,7 @@ struct Physical_Memory_Manager{
     struct Page * pages_struct;
     uint64_t pages_size;
     uint64_t pages_length;
+    uint64_t lowest_ram;
 
     struct Zone * zones_struct;
     uint64_t zones_size;
@@ -115,6 +118,10 @@ int      pmm_cow_acquire(uint64_t phys, bool first_share);
 int      pmm_cow_release(uint64_t phys, bool *last);
 
 bool pmm_4k_page_allocated(uint64_t phys);
+/* O(1) lock-free pointer to the 32-bit per-4K-page metadata word in slot 0 of
+ * the owning subpage_pool. Returns NULL for non-pool, misaligned, slot 0, or
+ * unallocated pages. Caller must hold ownership/lifetime of `phys`. */
+uint32_t *pmm_4k_meta_ptr(uint64_t phys);
 #if AARCH64_EL0_TEST || defined(AARCH64_USER_RUNTIME_TEST)
 uint64_t pmm_probe_4k_allocated_count(void);
 #endif

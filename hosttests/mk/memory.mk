@@ -1275,3 +1275,18 @@ $(TEST_BLD)/page_log_production.o: $(TESTS_DIR)/kernel/memory/page_log.c \
 
 LINK_CFLAGS_page-log = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC)
 LINK_GROUP_page-log = $(TEST_BLD)/page_log_production.o
+
+# PMM O(1) subpage_pool lookup & per-4K page_meta (@os01-test link: pmm-subpage-meta)
+$(TEST_BLD)/pmm_subpage_meta_production.o: $(TESTS_DIR)/kernel/memory/pmm.c \
+		$(TEST_MOCK)/pmm_include/arch/spinlock.h \
+		$(TEST_MOCK)/pmm_include/arch/cpu.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DARCH_PAGE_OFFSET=0 $(PMM_SHADOW_INC) $(KERNEL_INC) $(LIBC_INC) -c $< -o $@
+
+LINK_CFLAGS_pmm-subpage-meta = $(HOST_CFLAGS) -DARCH_PAGE_OFFSET=0 $(PMM_SHADOW_INC) $(KERNEL_INC) -I$(TEST_INC) $(FRAMEWORK_INC) $(LIBC_INC)
+LINK_GROUP_pmm-subpage-meta := \
+		$(TEST_BLD)/pmm_subpage_meta_production.o \
+		$(TEST_BLD)/pmm_reserve_production.o \
+		$(TEST_BLD)/pmm_arch_normalize_stub.o \
+		$(TEST_BLD)/pmm_arch_zone_stub.o \
+		$(TEST_BLD)/pmm_boot_production.o
