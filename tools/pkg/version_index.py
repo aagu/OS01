@@ -29,6 +29,7 @@ from tools.pkg._common import (  # noqa: E402
     resolve_store_url as _common_resolve_store_url,
     sha256_bytes as _sha256_bytes,
 )
+from tools.pkg import v2  # noqa: E402
 from tools.pkg.cache import Cache  # noqa: E402
 
 
@@ -232,7 +233,11 @@ def _load_native_packages_v2(
             name = doc.get("name")
             if not isinstance(name, str) or not name:
                 continue
-            deps = [d for d in (doc.get("depends") or []) if isinstance(d, str) and d]
+            deps = [
+                v2.parse_dep_token(d)[0]
+                for d in (doc.get("depends") or [])
+                if isinstance(d, str) and d
+            ]
             recipe_digest = _sha256_bytes(raw)
             packages[name] = {
                 "outputs": {

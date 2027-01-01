@@ -21,9 +21,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.pkg import v2, version_index  # noqa: E402
 from tools.pkg.cache import Cache, CacheError  # noqa: E402
 from tools.pkg.plan import (  # noqa: E402
     DigestError,
+    _build_graph,
     LockError,
     OfflineMissingError,
     PlanError,
@@ -87,6 +89,56 @@ class PkgPlanTests(unittest.TestCase):
         }
         opts.update(overrides)
         return resolve(self.roots, "x86_64-clang", lock or copy.deepcopy(self.lock), opts)
+
+
+    def test_native_versioned_dependency_edges(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            recipes = Path(td) / "recipes"
+            for name, doc in (
+                ("gui-libs", {"name": "gui-libs", "version": "0.2.0", "revision": 1,
+                              "depends": [], "test_only": False}),
+                ("desktop", {"name": "desktop", "version": "0.1.0", "revision": 6,
+                             "depends": ["gui-libs>=0.2.0"], "test_only": False}),
+            ):
+                pkg_dir = recipes / name
+                pkg_dir.mkdir(parents=True)
+                (pkg_dir / "recipe.json").write_text(json.dumps(doc), encoding="utf-8")
+
+            pkgs = version_index._load_native_packages_v2(
+                recipes_dir=recipes, profile="x86_64-clang"
+            )
+            desktop = pkgs["desktop"]["outputs"]["desktop"]
+            self.assertEqual(desktop["build_edges"], ["gui-libs"])
+            self.assertEqual(desktop["runtime_edges"], ["gui-libs"])
+
+            lock_v3 = {
+                "format": 3,
+                "packages": {},
+                "targets": {
+                    "x86_64-clang": {
+                        "abi": "x86_64-sysv",
+                        "arch": "x86_64",
+                        "channel": "local",
+                        "mode": "release",
+                        "platform": "x86_64-uefi",
+                        "target": "x86_64-unknown-none",
+                        "variant": "normal",
+                    }
+                },
+            }
+            lock_v2 = version_index.expand_v3_lock_offline(lock_v3, recipes_dir=recipes)
+            out = lock_v2["targets"]["x86_64-clang"]["packages"]["desktop"]["outputs"]["desktop"]
+            graph = _build_graph(lock_v2["targets"]["x86_64-clang"])
+            self.assertEqual(out["build_edges"], ["gui-libs"])
+            self.assertEqual(out["runtime_edges"], ["gui-libs"])
+            self.assertEqual([item["name"] for item in out["build_inputs"]], ["gui-libs"])
+            self.assertEqual(graph["desktop"]["build_edges"], ["gui-libs"])
+            self.assertEqual(graph["desktop"]["runtime_edges"], ["gui-libs"])
+
+            name, op, wanted = v2.parse_dep_token("gui-libs>=0.2.0")
+            self.assertEqual(name, "gui-libs")
+            self.assertFalse(v2.dep_satisfied("0.1.0", op, wanted))
+            self.assertTrue(v2.dep_satisfied("0.2.0", op, wanted))
 
     def test_no_p_checkout_hits_binaries(self) -> None:
         plan = self._resolve()

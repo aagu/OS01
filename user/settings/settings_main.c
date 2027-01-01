@@ -4,6 +4,7 @@
 #include "settings_cli.h"
 #include "settings_model.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,6 +123,12 @@ int main(int argc, char **argv)
     app.wm_app = ui_wm_app_create(&cfg);
     if (!app.wm_app) {
         fprintf(stderr, "settings: failed to connect to WM (%s)\n", app.cli.socket_path);
+        settings_model_shutdown(&app.model);
+        return 1;
+    }
+    if (ui_wm_app_set_app_id(app.wm_app, "settings") != 0 && errno != ENOTSUP) {
+        fprintf(stderr, "settings: failed to declare application id (%s)\n", strerror(errno));
+        ui_wm_app_destroy(app.wm_app);
         settings_model_shutdown(&app.model);
         return 1;
     }

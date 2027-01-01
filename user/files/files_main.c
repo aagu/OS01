@@ -5,6 +5,7 @@
 #include "files_fs.h"
 #include "files_model.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -188,6 +189,11 @@ int main(int argc, char **argv)
     app.wm_app = ui_wm_app_create(&wcfg);
     if (!app.wm_app) {
         fprintf(stderr, "files: failed to connect to WM at %s\n", app.cfg.socket_path);
+        return 1;
+    }
+    if (ui_wm_app_set_app_id(app.wm_app, "files") != 0 && errno != ENOTSUP) {
+        fprintf(stderr, "files: failed to declare application id (%s)\n", strerror(errno));
+        ui_wm_app_destroy(app.wm_app);
         return 1;
     }
 

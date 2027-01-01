@@ -3,7 +3,7 @@
   "config_files": [],
   "conflicts": [],
   "depends": [
-    "gui-libs",
+    "gui-libs>=0.2.0",
     "libc",
     "busybox"
   ],
@@ -93,7 +93,7 @@
   "links": [],
   "name": "desktop",
   "protected": false,
-  "revision": 5,
+  "revision": 6,
   "services": [],
   "startup": [
     {

@@ -61,6 +61,11 @@ int          ui_wm_app_step_once(ui_wm_app_t *app,
                                  ui_build_fn build_cb,
                                  void *user_data);
 
+/* Declare this window's stable application ID (requires WM_CAP_APP_ID).
+ * Returns -1 with errno=EINVAL for invalid IDs or ENOTSUP when the WM did
+ * not negotiate WM_CAP_APP_ID; callers may ignore ENOTSUP for legacy WMs. */
+int          ui_wm_app_set_app_id(ui_wm_app_t *app, const char *id);
+
 void         ui_wm_app_request_quit(ui_wm_app_t *app);
 void         ui_wm_app_mark_dirty(ui_wm_app_t *app);
 void         ui_wm_app_set_extra_fd(ui_wm_app_t *app,

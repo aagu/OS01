@@ -415,6 +415,11 @@ int monitor_wm_run(const struct monitor_wm_config *cfg)
                 errno ? strerror(errno) : "unknown");
         goto cleanup;
     }
+    if (ui_wm_app_set_app_id(app->wm_app, "pulse") != 0 && errno != ENOTSUP) {
+        fprintf(stderr, "pulse: failed to declare application id (%s)\n",
+                errno ? strerror(errno) : "unknown");
+        goto cleanup;
+    }
     app->ctx = ui_wm_app_ctx(app->wm_app);
     ui_set_theme(app->ctx, (ui_seed_t)app->theme.seed, app->theme.dark != 0);
 
