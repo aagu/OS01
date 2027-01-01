@@ -1,4 +1,6 @@
 #include "systest.h"
+#include <getopt.h>
+#include <regex.h>
 
 // ── 0: putchar ─────────────────────────────────────────────
 void test_putchar(void)
@@ -693,8 +695,7 @@ void test_linux_abi_compat(void)
 // the archive we ship actually work inside the guest?".
 //
 // The cases are named after the plan's guest case list (55_libc_alloc …
-// 65_libc_append; 64_libc_regex is NOT implemented this cycle — the POSIX
-// regex engine is out of scope, so regex.h is still the T1 inline stub).
+// 66_libc_cli_ext, including 64_libc_regex backed by musl 1.2.5 TRE).
 
 // ── 55_libc_alloc ────────────────────────────────────────────────────────
 // The allocator the shipped libc ships: alignment, the overflow checks
@@ -1070,13 +1071,124 @@ void test_libc_append(void)
     unlink(path);
 }
 
+
+// ── 64_libc_regex ────────────────────────────────────────────────────────
+// Guest end-to-end verification of the shipped POSIX BRE/ERE regex engine
+// (musl 1.2.5 TRE in libc.so / libc.a).
+void test_libc_regex(void)
+{
+    regex_t re;
+    regmatch_t pm[4];
+    char errbuf[128];
+    int rc;
+
+    /* ERE with capture groups */
+    rc = regcomp(&re, "([a-z]+)=([0-9]+)", REG_EXTENDED);
+    CHECK3(rc == 0, "regex regcomp ERE", rc == 0 ? "ok" : "failed");
+    if (rc == 0) {
+        rc = regexec(&re, "foo=1234 bar", 4, pm, 0);
+        CHECK3(rc == 0 && pm[0].rm_so == 0 && pm[0].rm_eo == 8 &&
+               pm[1].rm_so == 0 && pm[1].rm_eo == 3 &&
+               pm[2].rm_so == 4 && pm[2].rm_eo == 8,
+               "regex ERE captures", rc == 0 ? "offsets match" : "mismatch");
+        CHECK3(regexec(&re, "no_digits", 0, NULL, 0) == REG_NOMATCH,
+               "regex REG_NOMATCH", "no match");
+        regfree(&re);
+    }
+
+    /* BRE + REG_ICASE */
+    rc = regcomp(&re, "^os01-[0-9][0-9]*$", REG_ICASE);
+    CHECK3(rc == 0, "regex regcomp BRE+ICASE", rc == 0 ? "ok" : "failed");
+    if (rc == 0) {
+        CHECK3(regexec(&re, "OS01-42", 0, NULL, 0) == 0,
+               "regex BRE+ICASE match", "matched");
+        CHECK3(regexec(&re, "OS02-42", 0, NULL, 0) == REG_NOMATCH,
+               "regex BRE+ICASE nomatch", "rejected");
+        regfree(&re);
+    }
+
+    /* Invalid pattern + regerror */
+    rc = regcomp(&re, "[unclosed", REG_EXTENDED);
+    CHECK3(rc != 0, "regex invalid pattern", rc != 0 ? "rejected" : "accepted");
+    if (rc != 0) {
+        size_t n = regerror(rc, &re, errbuf, sizeof(errbuf));
+        CHECK3(n > 1 && errbuf[0] != '\0', "regex regerror", errbuf);
+    }
+}
+
+
+// ── 66_libc_cli_ext ──────────────────────────────────────────────────────
+// Guest end-to-end verification of getopt_long / getopt_long_only and
+// string search extensions (memmem / memrchr / strcasestr) via libc.so.
+void test_libc_cli_ext(void)
+{
+    /* getopt_long with flag, required_argument, permutation, and -- */
+    int flag_v = 0;
+    const struct option opts[] = {
+        {"verbose", no_argument,       &flag_v, 1},
+        {"pattern", required_argument, NULL,    'p'},
+        {NULL,      0,                 NULL,    0}
+    };
+    char a0[] = "ag";
+    char a1[] = "needle";
+    char a2[] = "--verb";
+    char a3[] = "--pattern=hello";
+    char a4[] = "--";
+    char a5[] = "-file";
+    char *argv[] = {a0, a1, a2, a3, a4, a5, NULL};
+    int idx = -1;
+
+    optind = 0;
+    opterr = 0;
+    int c1 = getopt_long(6, argv, "p:", opts, &idx);
+    CHECK3(c1 == 0 && flag_v == 1 && idx == 0,
+           "getopt_long flag+prefix", "verbose set");
+    int c2 = getopt_long(6, argv, "p:", opts, &idx);
+    CHECK3(c2 == 'p' && optarg != NULL && strcmp(optarg, "hello") == 0 && idx == 1,
+           "getopt_long required arg", "pattern=hello");
+    int c3 = getopt_long(6, argv, "p:", opts, &idx);
+    CHECK3(c3 == -1 && optind == 4 &&
+           strcmp(argv[optind], "needle") == 0 &&
+           strcmp(argv[optind + 1], "-file") == 0,
+           "getopt_long permute+--", "operands preserved");
+
+    /* getopt_long_only */
+    char b0[] = "tool";
+    char b1[] = "-pattern";
+    char b2[] = "world";
+    char *argv2[] = {b0, b1, b2, NULL};
+    optind = 0;
+    opterr = 0;
+    int c4 = getopt_long_only(3, argv2, "p:", opts, NULL);
+    CHECK3(c4 == 'p' && optarg != NULL && strcmp(optarg, "world") == 0,
+           "getopt_long_only", "-pattern world");
+
+    /* memmem (including embedded NUL) */
+    const char bin[] = {'a', '\0', 'b', 'c', '\0', 'd'};
+    const char pat[] = {'\0', 'b', 'c', '\0'};
+    const char *mm = (const char *)memmem(bin, sizeof(bin), pat, sizeof(pat));
+    CHECK3(mm == bin + 1, "memmem embedded NUL", mm == bin + 1 ? "offset 1" : "mismatch");
+
+    /* memrchr */
+    const char *mr = (const char *)memrchr("ab/cd/ef", '/', 8);
+    CHECK3(mr != NULL && (mr - "ab/cd/ef") == 5,
+           "memrchr last slash", "offset 5");
+
+    /* strcasestr */
+    const char *sc = strcasestr("Hello OS01 World", "os01");
+    CHECK3(sc != NULL && strncmp(sc, "OS01", 4) == 0,
+           "strcasestr ASCII fold", "matched OS01");
+}
+
 /* Declarative .systest_cases registrations (auto-discovered at link time). */
 SYSTEST_CASE_EX(libc, 55_libc_alloc, "libc alloc", test_libc_alloc, 1, 0);
 SYSTEST_CASE_EX(libc, 56_libc_env, "libc env", test_libc_env, 1, 0);
 SYSTEST_CASE_EX(libc, 57_libc_stdio, "libc stdio", test_libc_stdio, 1, 0);
 SYSTEST_CASE_EX(libc, 62_libc_path_exec, "libc path exec", test_libc_path_exec, 1, 0);
 SYSTEST_CASE_EX(libc, 63_libc_dir, "libc dir", test_libc_dir, 1, 0);
+SYSTEST_CASE_EX(libc, 64_libc_regex, "libc regex", test_libc_regex, 1, 0);
 SYSTEST_CASE_EX(libc, 65_libc_append, "libc append", test_libc_append, 1, 0);
+SYSTEST_CASE_EX(libc, 66_libc_cli_ext, "libc cli ext", test_libc_cli_ext, 1, 0);
 SYSTEST_CASE_EX(libc, stdio_modes, "stdio modes", test_stdio_modes, 1, 0);
 SYSTEST_CASE_EX(libc, busybox_lines, "busybox line applets", test_busybox_lines, 1, 0);
 #if defined(__x86_64__)

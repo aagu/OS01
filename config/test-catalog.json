@@ -3237,7 +3237,37 @@
       "requires": []
     },
     {
+      "id": "systest.64_libc_regex",
+      "layer": "systest",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "libc.systest.core"
+      ],
+      "source": "user/systest/test_libc.c",
+      "subject": "user/systest/test_libc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
       "id": "systest.65_libc_append",
+      "layer": "systest",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "libc.systest.core"
+      ],
+      "source": "user/systest/test_libc.c",
+      "subject": "user/systest/test_libc.c",
+      "scope": "systest",
+      "requires": []
+    },
+    {
+      "id": "systest.66_libc_cli_ext",
       "layer": "systest",
       "subsystem": "libc",
       "timing": "strict",
