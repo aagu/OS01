@@ -281,12 +281,14 @@ void ui_state_handle_input(ui_ctx_t *ctx, const ui_input_event_t *ev)
     case UI_INPUT_POINTER_MOVE:
         ctx->pointer_x = ev->x;
         ctx->pointer_y = ev->y;
+        ctx->has_pointer = (ev->x >= 0 && ev->y >= 0);
         ctx->hovered_id = hit_test_flag(ctx, ev->x, ev->y, UI_FLAG_INTERACTIVE);
         break;
 
     case UI_INPUT_POINTER_BUTTON: {
         ctx->pointer_x = ev->x;
         ctx->pointer_y = ev->y;
+        ctx->has_pointer = (ev->x >= 0 && ev->y >= 0);
         ctx->pointer_buttons = ev->buttons;
         ctx->hovered_id = hit_test_flag(ctx, ev->x, ev->y, UI_FLAG_INTERACTIVE);
 
@@ -315,6 +317,7 @@ void ui_state_handle_input(ui_ctx_t *ctx, const ui_input_event_t *ev)
     case UI_INPUT_POINTER_WHEEL: {
         ctx->pointer_x = ev->x;
         ctx->pointer_y = ev->y;
+        ctx->has_pointer = (ev->x >= 0 && ev->y >= 0);
         ui_id_t scroll_id = hit_test_flag(ctx, ev->x, ev->y, UI_FLAG_SCROLLABLE);
         if (scroll_id != 0u) {
             ui_state_entry_t *e = ui_state_pool_find(&ctx->state_pool, scroll_id);
@@ -458,4 +461,54 @@ ui_interact_t ui_state_query_id(const ui_ctx_t *ctx, ui_id_t id)
     out.focused = (ctx->focused_id == id);
     out.clicked = (ctx->clicked_id == id);
     return out;
+}
+
+static ui_cursor_shape_t cursor_for_flags(uint32_t flags)
+{
+    if ((flags & UI_FLAG_DISABLED) != 0u) {
+        return UI_CURSOR_NOT_ALLOWED;
+    }
+    if ((flags & UI_FLAG_TEXT_INPUT) != 0u) {
+        return UI_CURSOR_TEXT;
+    }
+    return UI_CURSOR_POINTER;
+}
+
+ui_cursor_shape_t ui_state_compute_cursor(const ui_ctx_t *ctx)
+{
+    if (!ctx) {
+        return UI_CURSOR_ARROW;
+    }
+
+    if (ctx->active_id != 0u) {
+        const ui_state_entry_t *ae = ui_state_pool_find(
+            (ui_state_pool_t *)&ctx->state_pool, ctx->active_id);
+        if (ae && ae->last_seen_frame == ctx->frame_index) {
+            return cursor_for_flags(ae->flags);
+        }
+    }
+
+    if (!ctx->has_pointer || ctx->pointer_x < 0 || ctx->pointer_y < 0) {
+        return UI_CURSOR_ARROW;
+    }
+
+    const ui_state_pool_t *p = &ctx->state_pool;
+    const ui_state_entry_t *best = NULL;
+    uint32_t best_order = 0u;
+
+    for (uint32_t i = 0; i < p->cap; i++) {
+        const ui_state_entry_t *e = &p->entries[i];
+        if (e->slot_state != UI_SLOT_OCCUPIED) continue;
+        if (e->last_seen_frame != ctx->frame_index) continue;
+        if ((e->flags & (UI_FLAG_INTERACTIVE | UI_FLAG_DISABLED)) == 0u) continue;
+        if (ctx->modal_min_paint_order > 0u &&
+            e->paint_order < ctx->modal_min_paint_order) continue;
+        if (!ui_rect_contains(e->last_hit_rect, ctx->pointer_x, ctx->pointer_y)) continue;
+        if (!best || e->paint_order >= best_order) {
+            best = e;
+            best_order = e->paint_order;
+        }
+    }
+
+    return best ? cursor_for_flags(best->flags) : UI_CURSOR_ARROW;
 }

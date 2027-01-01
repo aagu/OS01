@@ -22,6 +22,8 @@ struct ui_wm_app {
     uint32_t          width;
     uint32_t          height;
     uint32_t          scale_pct;
+    wm_cursor_shape_t last_cursor;
+    bool              cursor_synced;
     bool              running;
     bool              needs_frame;
     bool              first_presented;
@@ -109,6 +111,8 @@ static void on_wm_pointer(wm_surface_t *surface,
         uev.kind = UI_INPUT_POINTER_MOVE;
         uev.x = -1;
         uev.y = -1;
+        app->last_cursor = WM_CURSOR_ARROW;
+        app->cursor_synced = false;
         break;
     case WM_POINTER_BUTTON:
         uev.kind = UI_INPUT_POINTER_BUTTON;
@@ -373,6 +377,22 @@ void ui_wm_app_destroy(ui_wm_app_t *app)
 
 /* ── Double-Buffer Present Helper ────────────────────────────────── */
 
+static wm_cursor_shape_t map_ui_cursor_to_wm(ui_cursor_shape_t shape)
+{
+    switch (shape) {
+    case UI_CURSOR_TEXT:        return WM_CURSOR_TEXT;
+    case UI_CURSOR_POINTER:     return WM_CURSOR_POINTER;
+    case UI_CURSOR_RESIZE_NWSE: return WM_CURSOR_RESIZE_NWSE;
+    case UI_CURSOR_RESIZE_NESW: return WM_CURSOR_RESIZE_NESW;
+    case UI_CURSOR_RESIZE_EW:   return WM_CURSOR_RESIZE_EW;
+    case UI_CURSOR_RESIZE_NS:   return WM_CURSOR_RESIZE_NS;
+    case UI_CURSOR_MOVE:        return WM_CURSOR_MOVE;
+    case UI_CURSOR_NOT_ALLOWED: return WM_CURSOR_NOT_ALLOWED;
+    case UI_CURSOR_ARROW:
+    default:                    return WM_CURSOR_ARROW;
+    }
+}
+
 static void present_frame(ui_wm_app_t *app, ui_build_fn build_cb, void *user_data)
 {
     if (!app || !app->ctx || !app->surface || !build_cb) return;
@@ -380,6 +400,13 @@ static void present_frame(ui_wm_app_t *app, ui_build_fn build_cb, void *user_dat
     ui_begin_frame(app->ctx);
     build_cb(app->ctx, user_data);
     (void)ui_end_frame(app->ctx);
+
+    wm_cursor_shape_t want_cursor = map_ui_cursor_to_wm(ui_get_cursor(app->ctx));
+    if (!app->cursor_synced || want_cursor != app->last_cursor) {
+        (void)wm_surface_set_cursor(app->surface, want_cursor);
+        app->last_cursor = want_cursor;
+        app->cursor_synced = true;
+    }
 
     uint32_t curr_count = 0u;
     const ui_rect_t *curr = ui_dirty_rects(app->ctx, &curr_count);

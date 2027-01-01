@@ -193,6 +193,8 @@ void ui_begin_frame(ui_ctx_t *ctx)
     ctx->cmd_count = 0u;
     ctx->cmd_cap = 0u;
     ctx->dirty_count = 0u;
+    ctx->cursor_override_set = false;
+    ctx->cursor_override = UI_CURSOR_ARROW;
 
     /* Promote pending edge-triggered events so they are visible for this frame only */
     ctx->clicked_id = ctx->pending_clicked_id;
@@ -249,6 +251,9 @@ int ui_end_frame(ui_ctx_t *ctx)
     }
 
     ui_state_pool_gc(ctx);
+    ctx->cursor_shape = ctx->cursor_override_set
+                            ? ctx->cursor_override
+                            : ui_state_compute_cursor(ctx);
     ui_render_build_cmds_and_diff(ctx);
 
     /* Clear single-frame edge-triggered events after the frame completes */
@@ -459,6 +464,20 @@ void ui_clear_focus(ui_ctx_t *ctx)
 {
     if (!ctx) return;
     ctx->focused_id = 0u;
+}
+
+void ui_set_cursor(ui_ctx_t *ctx, ui_cursor_shape_t shape)
+{
+    if (!ctx || !ctx->in_frame || (uint32_t)shape > (uint32_t)UI_CURSOR_NOT_ALLOWED) {
+        return;
+    }
+    ctx->cursor_override = shape;
+    ctx->cursor_override_set = true;
+}
+
+ui_cursor_shape_t ui_get_cursor(const ui_ctx_t *ctx)
+{
+    return ctx ? ctx->cursor_shape : UI_CURSOR_ARROW;
 }
 
 void ui_pointer_pos(const ui_ctx_t *ctx, int32_t *out_x, int32_t *out_y)

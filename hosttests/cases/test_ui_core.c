@@ -749,4 +749,93 @@ HOST_CASE(HOSTTEST_SUITE_ID, form_factor_breakpoints, NULL, test_form_factor_bre
 HOST_CASE(HOSTTEST_SUITE_ID, state_hit_capture_focus_scroll_and_rehash, NULL, test_state_hit_capture_focus_scroll_and_rehash, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, diff_shadows_canvas_and_budget, NULL, test_diff_shadows_canvas_and_budget, NULL);
 
+static void test_cursor_resolution_and_override(void)
+{
+    TEST_SUITE("libui centralized cursor resolution and per-frame override");
+
+    ui_ctx_t *ctx = make_ctx(400, 300, 100);
+    assert_not_null(ctx);
+
+    /* Build a column with: interactive box, text_input box, disabled box */
+    for (int pass = 0; pass < 2; pass++) {
+        ui_begin_frame(ctx);
+        UI_COLUMN(ctx, "root", ((ui_style_t){ .w = UI_SIZE_GROW(1), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+            ui_style_t s_btn = { .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE };
+            ui_style_t s_txt = { .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_TEXT_INPUT };
+            ui_style_t s_dis = { .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_DISABLED };
+            ui_rect(ctx, "btn", s_btn);
+            ui_rect(ctx, "txt", s_txt);
+            ui_rect(ctx, "dis", s_dis);
+        }
+        assert_eq(ui_end_frame(ctx), 0);
+    }
+
+    /* Before any pointer event -> ARROW */
+    assert_eq((uint32_t)UI_CURSOR_ARROW, (uint32_t)ui_get_cursor(ctx));
+
+    ui_input_event_t mv;
+    memset(&mv, 0, sizeof(mv));
+    mv.kind = UI_INPUT_POINTER_MOVE;
+
+    /* Hover interactive box (y=10) -> POINTER */
+    mv.x = 20; mv.y = 10;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "root", ((ui_style_t){ .w = UI_SIZE_GROW(1), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        ui_rect(ctx, "btn", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE }));
+        ui_rect(ctx, "txt", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_TEXT_INPUT }));
+        ui_rect(ctx, "dis", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_DISABLED }));
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_POINTER, (uint32_t)ui_get_cursor(ctx));
+
+    /* Hover text input box (y=58) -> TEXT */
+    mv.x = 20; mv.y = 58;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "root", ((ui_style_t){ .w = UI_SIZE_GROW(1), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        ui_rect(ctx, "btn", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE }));
+        ui_rect(ctx, "txt", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_TEXT_INPUT }));
+        ui_rect(ctx, "dis", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_DISABLED }));
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_TEXT, (uint32_t)ui_get_cursor(ctx));
+
+    /* Hover disabled box (y=106) -> NOT_ALLOWED */
+    mv.x = 20; mv.y = 106;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "root", ((ui_style_t){ .w = UI_SIZE_GROW(1), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        ui_rect(ctx, "btn", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE }));
+        ui_rect(ctx, "txt", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_TEXT_INPUT }));
+        ui_rect(ctx, "dis", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_DISABLED }));
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_NOT_ALLOWED, (uint32_t)ui_get_cursor(ctx));
+
+    /* Per-frame ui_set_cursor override wins, then resets next frame */
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "root", ((ui_style_t){ .w = UI_SIZE_GROW(1), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        ui_rect(ctx, "btn", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE }));
+        ui_rect(ctx, "txt", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_TEXT_INPUT }));
+        ui_rect(ctx, "dis", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE | UI_FLAG_DISABLED }));
+    }
+    ui_set_cursor(ctx, UI_CURSOR_RESIZE_EW);
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_RESIZE_EW, (uint32_t)ui_get_cursor(ctx));
+
+    /* Pointer leave (-1, -1) resets to ARROW */
+    mv.x = -1; mv.y = -1;
+    ui_push_input(ctx, &mv);
+    ui_begin_frame(ctx);
+    UI_COLUMN(ctx, "root", ((ui_style_t){ .w = UI_SIZE_GROW(1), .h = UI_SIZE_GROW(1), .gap_dp = 8 })) {
+        ui_rect(ctx, "btn", ((ui_style_t){ .w = UI_SIZE_FIXED(120), .h = UI_SIZE_FIXED(40), .flags = UI_FLAG_INTERACTIVE }));
+    }
+    assert_eq(ui_end_frame(ctx), 0);
+    assert_eq((uint32_t)UI_CURSOR_ARROW, (uint32_t)ui_get_cursor(ctx));
+
+    ui_ctx_destroy(ctx);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, cursor_resolution_and_override, NULL, test_cursor_resolution_and_override, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
