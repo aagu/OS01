@@ -60,6 +60,7 @@ ENABLED_GROUPS: tuple[str, ...] = (
     "format", "integer", "float", "scan", "time", "path", "dir", "abs",
     "remove",
     "regex",
+    "cli_ext",
 )
 
 # Headers that are deliberately NOT part of the api group, with the reason.
@@ -131,6 +132,8 @@ EXCLUDED_SYMBOLS: dict[str, str] = {
 # separately forbids libk from gaining the user-only aligned-allocation
 # symbols (design spec: "libk archive 不应定义这两个用户态对齐符号").
 LIBK_NOT_REQUIRED: frozenset[str] = frozenset({
+    "getopt_long",
+    "getopt_long_only",
     # user-only aligned allocation (T2)
     "posix_memalign", "aligned_alloc",
     # regex group (not implemented this round — see the regex.h exclusion)
@@ -142,7 +145,7 @@ LIBK_NOT_REQUIRED: frozenset[str] = frozenset({
 # Explicitly shared between the user libc and libk.  ``reallocarray`` is
 # delivered by the alloc group (T2) and is safe to share because it does not
 # touch the allocator's private block layout.
-LIBK_SHARED: frozenset[str] = frozenset({"reallocarray"})
+LIBK_SHARED: frozenset[str] = frozenset({"reallocarray", "memmem", "memrchr", "strcasestr"})
 
 # The api-group symbols that the unified kernel libk.a provides across ALL
 # architectures.  libk is NOT required to provide user-only syscall wrappers
@@ -241,6 +244,8 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
     "float.h": [],
     "getopt.h": [
         "getopt",
+        "getopt_long",
+        "getopt_long_only",
     ],
     "grp.h": [
         "getgrnam",
@@ -536,6 +541,9 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "strcasecmp",
         "strndup",
         "strncasecmp",
+        "memmem",
+        "memrchr",
+        "strcasestr",
     ],
     # The standard position of the case-insensitive comparisons.  The
     # declarations are identical to the ones in string.h, which stays in
@@ -1110,6 +1118,23 @@ API_GROUPS: dict[str, dict] = {
         "owned": {
             "stdio.h": [
                 "remove",
+            ],
+        },
+        "require_user_export": True,
+    },
+    "cli_ext": {
+        "task": "CLI_EXT/M2",
+        "title": "GNU getopt_long/getopt_long_only and string search extensions (memmem/memrchr/strcasestr)",
+        "headers": {},
+        "owned": {
+            "getopt.h": [
+                "getopt_long",
+                "getopt_long_only",
+            ],
+            "string.h": [
+                "memmem",
+                "memrchr",
+                "strcasestr",
             ],
         },
         "require_user_export": True,

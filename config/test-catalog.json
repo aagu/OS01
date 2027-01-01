@@ -10248,6 +10248,32 @@
       "requires": []
     },
     {
+      "id": "test_libc_getopt_long",
+      "layer": "host",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "libc.getopt.long"
+      ],
+      "link": "libc-getopt-long",
+      "subcases": [
+        "long_basic_args",
+        "long_prefix_and_ambiguity",
+        "long_errors_and_colon_mode",
+        "argv_permutation_and_double_dash",
+        "posix_plus_and_in_order_minus",
+        "short_optional_arg_double_colon",
+        "getopt_long_only_mode",
+        "classic_getopt_no_permute_compat"
+      ],
+      "source": "hosttests/cases/test_libc_getopt_long.c",
+      "subject": "libc-getopt-long",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_libc_math",
       "layer": "host",
       "subsystem": "libc",
@@ -10512,6 +10538,28 @@
       ],
       "source": "hosttests/cases/test_libc_stream_suite.c",
       "subject": "libc-stream-suite",
+      "scope": "core",
+      "requires": []
+    },
+    {
+      "id": "test_libc_string_ext",
+      "layer": "host",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "libc.string.ext"
+      ],
+      "link": "libc-string-ext",
+      "subcases": [
+        "memmem_basic_and_edges",
+        "memmem_embedded_nul_and_adversarial",
+        "memrchr_cases",
+        "strcasestr_cases"
+      ],
+      "source": "hosttests/cases/test_libc_string_ext.c",
+      "subject": "libc-string-ext",
       "scope": "core",
       "requires": []
     },
