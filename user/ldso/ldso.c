@@ -33,9 +33,8 @@
  * rdi/rsi/rdx[/r10/r8/r9]; aarch64 svc #0 x8=nr x0..x5) and every
  * other architecture-specific construct in arch/<arch>/ldso_arch.h,
  * dispatched once via arch/ldso_arch.h (ABS-S18).  Every failure
- * exits with a
- * distinct code (91, 95-99) after printing one [LDSO-ERR-*] line so
- * a serial log pins the failure point:
+ * exits with a distinct code (91, 95-99) after printing one
+ * [LDSO-ERR-*] line so a serial log pins the failure point:
  *   95 open/missing library, 96 unresolved symbol, 97 unknown
  *   relocation type, 98 shape/contract/validation violation,
  *   99 internal error.
