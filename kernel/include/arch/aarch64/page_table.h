@@ -384,4 +384,22 @@ int aarch64_pt_walk_4k(uint64_t *root, uint64_t start_va, uint64_t end_va,
 int aarch64_pt_teardown_user_4k(uint64_t *root,
                                 aarch64_pt_leaf_cb_t cb, void *ctx);
 
+/* Encode a 4 KiB leaf descriptor (valid or PROT_NONE stash) without walking. */
+int aarch64_pt_encode_4k_leaf(uint64_t pa, uint32_t perm, uint64_t sw,
+                              uint64_t *desc_out);
+
+/* Issue a single inner-shareable store barrier (dsb ishst) after bulk PTE writes. */
+void aarch64_pt_sync_stores(void);
+
+/* Lockstep dual-tree 4 KiB leaf callback for detached user roots (fork). */
+typedef int (*aarch64_pt_lockstep_cb_t)(uint64_t va, uint64_t pa,
+                                        uint32_t perm, uint64_t sw,
+                                        bool stashed,
+                                        uint64_t *parent_slot,
+                                        uint64_t *child_slot,
+                                        void *ctx);
+
+int aarch64_pt_walk_lockstep_4k(uint64_t *parent_root, uint64_t *child_root,
+                                aarch64_pt_lockstep_cb_t cb, void *ctx);
+
 #endif /* OS01_AARCH64_PAGE_TABLE_H */
