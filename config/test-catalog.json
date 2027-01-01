@@ -10369,6 +10369,31 @@
       "requires": []
     },
     {
+      "id": "test_libc_regex",
+      "layer": "host",
+      "subsystem": "libc",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "libc.regex.posix"
+      ],
+      "link": "libc-regex",
+      "subcases": [
+        "test_bre_basic",
+        "test_ere_and_captures",
+        "test_flags",
+        "test_char_classes_and_bounds",
+        "test_errors_and_regerror",
+        "test_utf8",
+        "test_thread_safety"
+      ],
+      "source": "hosttests/cases/test_libc_regex.c",
+      "subject": "libc-regex",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_libc_stdio_suite",
       "layer": "host",
       "subsystem": "libc",

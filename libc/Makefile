@@ -79,6 +79,7 @@ LIBC_C_SOURCES := \
     $(wildcard libgen/*.c) \
     $(wildcard pthread/*.c) \
     $(wildcard random/*.c) \
+    $(wildcard regex/*.c) \
     $(wildcard ssp/*.c)
 
 # Remove duplicates: free.c conflicts with malloc.c (chown.c conflict gone — uid_stubs.c deleted)

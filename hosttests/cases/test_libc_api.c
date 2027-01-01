@@ -730,44 +730,28 @@ static void api_regex_stub_baseline(void)
 
     TEST_SUITE("api_regex_stub_baseline");
 
-    /* A single translation unit that uses the CURRENT regex.h.  The
-     * current header does not include <stddef.h> itself, so the probe
-     * supplies it; the header defines the functions inline, which is
-     * exactly why regex.h cannot take part in the two-translation-unit
-     * and C++ checks before T16 migrates it. */
+    /* Migrated from T1 inline stub to real POSIX/musl 1.2.5 regex.h:
+     * verify self-containment, struct regmatch_t/regex_t fields, POSIX
+     * constants, and non-inline external declarations (compile-only). */
     api_fmt(path, sizeof(path), "%s/regex_probe.c", OS01_API_PROBE_DIR);
     api_write_file(path,
-                   "#include <stddef.h>\n"
                    "#include <regex.h>\n"
-                   "#include <stdio.h>\n"
-                   "int main(void)\n"
+                   "int probe_regex_contract(const regex_t *re, regmatch_t *pm)\n"
                    "{\n"
-                   "    regex_t preg;\n"
-                   "    int rc = regcomp(&preg, \"^abc$\", 0);\n"
-                   "    int r = regexec(&preg, \"hello\", 0, (regmatch_t *)0, 0);\n"
-                   "    printf(\"regex-stub: regcomp=%d regexec=%d\\n\", rc, r);\n"
-                   "    /* T1 baseline: a NON-matching input still reports a\n"
-                   "     * match.  T16 replaces this expectation. */\n"
-                   "    return (rc == 0 && r == 0) ? 0 : 1;\n"
+                   "    regoff_t so = pm->rm_so;\n"
+                   "    regoff_t eo = pm->rm_eo;\n"
+                   "    size_t nsub = re->re_nsub;\n"
+                   "    int flags = REG_EXTENDED | REG_ICASE | REG_NEWLINE | REG_NOSUB;\n"
+                   "    int eflags = REG_NOTBOL | REG_NOTEOL;\n"
+                   "    return (int)(eo - so) + (int)nsub + flags + eflags + REG_NOMATCH;\n"
                    "}\n");
 
     api_fmt(cmd, sizeof(cmd),
-            "cd %s && %s -std=c11 -I%s -o regex_probe regex_probe.c",
+            "cd %s && %s -std=c11 -Wall -Wextra -Werror -c -I%s -o regex_probe.o regex_probe.c",
             OS01_API_PROBE_DIR, OS01_API_CC, OS01_API_INCLUDE_DIR);
     rc = api_run(cmd);
     if (rc != 0) {
-        printf("  [FAIL] the single-TU regex probe did not build (exit %d)\n",
-               rc);
-        assert_eq(0, rc);
-        return;
-    }
-    assert_eq(0, rc);
-
-    api_fmt(cmd, sizeof(cmd), "cd %s && ./regex_probe", OS01_API_PROBE_DIR);
-    rc = api_run(cmd);
-    if (rc != 0) {
-        printf("  [FAIL] the current regex.h no longer reports a match for a "
-               "non-matching input (exit %d): update this baseline\n", rc);
+        printf("  [FAIL] regex.h contract probe did not compile (exit %d)\n", rc);
     }
     assert_eq(0, rc);
 }

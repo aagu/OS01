@@ -59,6 +59,7 @@ ENABLED_GROUPS: tuple[str, ...] = (
     "api", "alloc", "env", "shutdown", "stream", "append", "io", "line",
     "format", "integer", "float", "scan", "time", "path", "dir", "abs",
     "remove",
+    "regex",
 )
 
 # Headers that are deliberately NOT part of the api group, with the reason.
@@ -78,7 +79,6 @@ EXCLUDED_HEADERS: dict[str, str] = {
     # self-containment / two-TU / C++ properties, and the stub's "always
     # succeeds" behaviour is a KNOWN LIMITATION recorded in the libc
     # completion report.
-    "regex.h": "out of scope this round (the POSIX regex engine is not implemented; regex.h keeps the T1 inline stub)",
     # Out of scope for this round (plan "范围覆盖与依赖").
     "glob.h": "out of scope this round (glob/globfree excluded by the plan)",
     "fnmatch.h": "out of scope this round (fnmatch rework excluded by the plan)",
@@ -359,6 +359,12 @@ API_GROUP_HEADERS: dict[str, list[str]] = {
         "ptsname",
         "ptsname_r",
         "openpty",
+    ],
+    "regex.h": [
+        "regcomp",
+        "regexec",
+        "regerror",
+        "regfree",
     ],
     "pwd.h": [
         "getpwnam",
@@ -1104,6 +1110,20 @@ API_GROUPS: dict[str, dict] = {
         "owned": {
             "stdio.h": [
                 "remove",
+            ],
+        },
+        "require_user_export": True,
+    },
+    "regex": {
+        "task": "REGEX/M1",
+        "title": "POSIX BRE/ERE regex engine (musl 1.2.5 TRE)",
+        "headers": {},
+        "owned": {
+            "regex.h": [
+                "regcomp",
+                "regexec",
+                "regerror",
+                "regfree",
             ],
         },
         "require_user_export": True,
