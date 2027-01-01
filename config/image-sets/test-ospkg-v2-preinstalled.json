@@ -14,6 +14,7 @@
     "ospkg-v2-sentinel",
     "sqlite3",
     "ca-certificates",
-    "curl"
+    "curl",
+    "gui-catalog-sample"
   ]
 }

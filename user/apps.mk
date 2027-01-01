@@ -5,6 +5,9 @@ USER_APP_MAKEFILES := $(sort $(wildcard $(USER_SOURCE_DIR)/*/app.mk))
 ifeq ($(filter 1,$(OS01_TESTD) $(OS01_USERSPACE_TEST)),)
 USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/testd/app.mk,$(USER_APP_MAKEFILES))
 endif
+ifeq ($(filter 1,$(OS01_TESTD) $(OS01_SYSTEST)),)
+USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/gui_catalog_probe/app.mk,$(USER_APP_MAKEFILES))
+endif
 ifeq ($(filter 1,$(DOOM_TEST))$(filter doom-diag,$(USER_VARIANT)),)
 USER_APP_MAKEFILES := $(filter-out $(USER_SOURCE_DIR)/doom_testctl/app.mk,$(USER_APP_MAKEFILES))
 endif

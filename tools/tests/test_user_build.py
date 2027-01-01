@@ -217,6 +217,13 @@ class UserBuildTest(unittest.TestCase):
         fonts_dir.mkdir(parents=True)
         for name in ('sans.ttf', 'mono.ttf', 'cjk.ttf', 'icons.ttf', 'LICENSE'):
             (fonts_dir / name).write_bytes(b'fixture')
+        # config/rootfs.mk in testd mode also ships the GUI catalog probe
+        # descriptor/icon from $(OS01_ROOT)/user/gui_catalog_probe; mirror
+        # those inputs like the wallpaper and fonts above.
+        probe_dir = self.user / 'gui_catalog_probe'
+        probe_dir.mkdir(parents=True)
+        for name in ('sample.app', 'sample.argb'):
+            shutil.copy(ROOT / 'user' / 'gui_catalog_probe' / name, probe_dir / name)
 
         pkg_root = self.root / 'pkg/packages'
         tcc_root = pkg_root / 'tinycc/tinycc'

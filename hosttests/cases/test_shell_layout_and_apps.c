@@ -1311,11 +1311,13 @@ static void test_pinned_window_identity(void)
     assert_eq(WM_SHELL_ACT_ACTIVATE, intents[0].wm_action);
     assert_eq(20u, intents[0].target_handle);
 
-    /* Already focused MRU instance stays put. */
+    /* Focused MRU instance is still targeted (WM activation is idempotent). */
     hdr.focused_handle = 20u;
     shell_state_apply_window_list_v2(&st, &hdr, wins, 5u);
     click_rect(&st, SHELL_SURFACE_PRIMARY_BAR, slots.apps[0], 1100ull);
-    assert_eq(0u, drain_kind_count(&st, SHELL_INTENT_WM_WINDOW_ACTION, NULL, 0));
+    assert_eq(1u, drain_kind_count(&st, SHELL_INTENT_WM_WINDOW_ACTION, intents, SHELL_MAX_INTENTS));
+    assert_eq(WM_SHELL_ACT_ACTIVATE, intents[0].wm_action);
+    assert_eq(20u, intents[0].target_handle);
 
     /* Files window titled "sh" activates by app_id, not title substring. */
     hdr.focused_handle = 20u;

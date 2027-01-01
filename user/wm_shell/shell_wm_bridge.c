@@ -603,6 +603,7 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
         return -1;
     }
 
+    bool had_dirty = (br->state.dirty_mask != 0u);
     (void)shell_wm_bridge_poll_config(br, now_ms);
     shell_state_tick(&br->state, now_ms);
 
@@ -724,7 +725,7 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
         br->disconnected = true;
         return -1;
     }
-    if (count > 0u) {
+    if (count > 0u || had_dirty) {
         shell_wm_bridge_write_probe(br);
     }
     return 0;
@@ -783,6 +784,10 @@ void shell_wm_bridge_write_probe(shell_wm_bridge_t *br)
     for (int i = 0; i <= (int)SHELL_SURFACE_MOBILE_HOME; i++) {
         if (br->surfaces[i]) chrome_cnt++;
     }
+    const char *launcher_first_id =
+        (br->state.launcher_item_count > 0u && br->state.launcher_items[0])
+            ? br->state.launcher_items[0]->id
+            : "";
     fprintf(fp,
             "connected=%d\n"
             "privileged=%d\n"
@@ -796,7 +801,9 @@ void shell_wm_bridge_write_probe(shell_wm_bridge_t *br)
             "chrome_surfaces=%u\n"
             "budget_used_bytes=%llu\n"
             "budget_max_bytes=%llu\n"
-            "snackbar_text=%s\n",
+            "snackbar_text=%s\n"
+            "launcher_count=%u\n"
+            "launcher_first_id=%s\n",
             br->state.connected ? 1 : 0,
             br->state.privileged ? 1 : 0,
             (unsigned)br->state.form_factor,
@@ -809,7 +816,9 @@ void shell_wm_bridge_write_probe(shell_wm_bridge_t *br)
             (unsigned)chrome_cnt,
             (unsigned long long)br->budget.used_bytes,
             (unsigned long long)br->budget.max_bytes,
-            br->state.snackbar_visible ? br->state.snackbar_text : "");
+            br->state.snackbar_visible ? br->state.snackbar_text : "",
+            (unsigned)br->state.launcher_item_count,
+            launcher_first_id);
     fclose(fp);
     (void)rename(tmp_path, br->cfg.probe_path);
     br->probe_seq++;

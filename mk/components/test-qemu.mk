@@ -990,6 +990,8 @@ OSPKG_V2_PREP_DEPS := \
 	$(OS01_ROOT)/config/passwd \
 	$(OS01_ROOT)/config/profile \
 	$(OS01_ROOT)/tools/tests/fixtures/ospkg-v2/sentinel.sh \
+	$(OS01_ROOT)/user/gui_catalog_probe/sample.app \
+	$(OS01_ROOT)/user/gui_catalog_probe/sample.argb \
 	$(USER_ARTIFACTS) \
 	$(OSPKG_BIN) \
 	$(USER_INTERP_RUNTIME) \

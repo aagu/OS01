@@ -563,11 +563,7 @@ static void handle_pinned_app_click(shell_state_t *st, const char *id, uint64_t 
             continue;
         }
         uint32_t handle = st->windows[i].handle;
-        bool focused = (handle == st->focused_handle) &&
-                       ((st->windows[i].flags & WM_SHELL_WIN_MINIMIZED) == 0u);
-        if (!focused) {
-            emit_wm_action(st, handle, WM_SHELL_ACT_ACTIVATE, now_ms);
-        }
+        emit_wm_action(st, handle, WM_SHELL_ACT_ACTIVATE, now_ms);
         return;
     }
     emit_launch_app_id(st, id);

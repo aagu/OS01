@@ -355,6 +355,304 @@ class DesktopCaseRunner:
 
     # ── 场景 ──────────────────────────────────────────────────────────
 
+    def _catalog_cleanup(self, home: str, wm_pid: str, sock: str, wm_probe: str) -> None:
+        self._run_cmd_with_rc(
+            f"p=$(cat {wm_pid} 2>/dev/null); if [ -n \"$p\" ]; then kill $p 2>/dev/null; fi; "
+            "sp=\"\"; if [ -f /tmp/sample.state ]; then "
+            "while IFS='=' read -r k v; do if [ \"$k\" = pid ]; then sp=\"$v\"; fi; done < /tmp/sample.state; fi; "
+            "if [ -n \"$sp\" ]; then kill $sp 2>/dev/null; fi; "
+            "killall wm_shell shell_probe gui_catalog_probe 2>/dev/null; "
+            f"rm -rf {home} {wm_probe} {wm_pid} {sock} /tmp/shell.state /tmp/sample.state "
+            "/usr/share/applications/sample.app /usr/share/applications/icons/sample.argb; "
+            "rmdir /usr/share/applications/icons 2>/dev/null; true",
+            timeout=min(self.cmd_timeout, 5.0),
+        )
+
+    def _run_catalog_scenario(self, reasons: List[str], outcomes: List[dict]) -> bool:
+        case_name = "desktop_app_catalog"
+        self.log(f"  [gui-desktop smp={self.smp}] starting {case_name}")
+        sock = "/tmp/gc-wm.sock"
+        wm_pid = "/tmp/gc-wm.pid"
+        home = "/tmp/gui-home"
+        shell_state = "/tmp/shell.state"
+        sample_state = "/tmp/sample.state"
+        nonce = f"gc{self.smp}{uuid.uuid4().hex[:8]}"
+        wm_probe = f"/tmp/wm-probe-{nonce}.state"
+
+        # Stop the previous WM and wait for its process to disappear.
+        self._run_cmd_with_rc(
+            "p=$(cat /tmp/gd-wm.pid 2>/dev/null); if [ -n \"$p\" ]; then kill $p 2>/dev/null; "
+            "n=0; while kill -0 $p 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done; fi; true",
+            timeout=self.cmd_timeout,
+        )
+        ok, rc, out = self._run_cmd_with_rc(
+            "test -x /bin/gui_catalog_probe && test -x /bin/shell_probe && "
+            "test -f /opt/test/sample.app && test -f /opt/test/sample.argb",
+            timeout=self.cmd_timeout,
+        )
+        if not ok or rc != 0:
+            return bool(self._fail(reasons, outcomes, case_name,
+                                   f"missing app catalog test resources: {out}")[0])
+        self._run_cmd_with_rc(
+            f"rm -rf {home} {wm_probe} {shell_state} {sample_state} {wm_pid} {sock}; "
+            f"rm -f /usr/share/applications/sample.app /usr/share/applications/icons/sample.argb; "
+            f"mkdir {home} 2>/dev/null; mkdir {home}/.config 2>/dev/null; "
+            f"mkdir /usr/share/applications/icons 2>/dev/null; "
+            f"printf 'PinDesktop=sample\\n' > {home}/.config/applications.conf; true",
+            timeout=self.cmd_timeout,
+        )
+        try:
+            ok, rc, _ = self._run_cmd_with_rc(
+                f"HOME={home} /bin/wm --socket {sock} --probe {nonce} "
+                f"--shell /bin/shell_probe & printf '%s\\n' \"$!\" > {wm_pid}",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       "failed to start WM with shell_probe")[0])
+            kv = self._wait_kv(wm_probe, lambda d: d.get("ready") == "1",
+                               timeout=TAKEOVER_TIMEOUT_SECONDS)
+            if not kv or kv.get("ready") != "1":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"new WM probe never ready: {kv}")[0])
+            kv = self._wait_kv(
+                shell_state,
+                lambda d: d.get("connected") == "1" and d.get("privileged") == "1",
+                timeout=TAKEOVER_TIMEOUT_SECONDS,
+            )
+            if not kv or kv.get("connected") != "1" or kv.get("privileged") != "1":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"shell_probe state not connected: {kv}")[0])
+
+            # 1. Super+Space Launcher; search "uniqueprobe" -> 0 results before install.
+            self._tap_combo_key("meta_l", "spc")
+            kv = self._wait_kv(shell_state, lambda d: d.get("active_overlay") == "1",
+                               timeout=10.0)
+            if not kv or kv.get("active_overlay") != "1":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"Super+Space did not open Launcher: {kv}")[0])
+            wkv = self._wait_kv(
+                wm_probe,
+                lambda d: any(w.get("title") == "wm_shell.launcher"
+                              for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            ) or {}
+            if not any(w.get("title") == "wm_shell.launcher"
+                       for w in self._get_windows(wkv, include_passive=True)):
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"Launcher overlay window was not mapped: wins={self._get_windows(wkv, include_passive=True)} focused={wkv.get('focused')}")[0])
+            time.sleep(0.3)
+            for ch in "uniqueprobe":
+                self._tap_key(ch)
+            kv = self._wait_kv(
+                shell_state,
+                lambda d: d.get("launcher_count") == "0"
+                and d.get("launcher_first_id", "") == "",
+                timeout=10.0,
+            )
+            if not kv or kv.get("launcher_count") != "0":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"uninstalled search did not yield 0 results: {kv}")[0])
+            self._tap_key("esc")
+            time.sleep(0.1)
+            self._tap_key("esc")
+            kv = self._wait_kv(shell_state, lambda d: d.get("active_overlay") == "0",
+                               timeout=10.0)
+            if not kv or kv.get("active_overlay") != "0":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"Esc did not close Launcher: {kv}")[0])
+
+            # 2. Copy sample resources into the catalog, reopen and search.
+            ok, rc, out = self._run_cmd_with_rc(
+                "mkdir /usr/share/applications/icons 2>/dev/null; "
+                "cp /opt/test/sample.app /usr/share/applications/sample.app && "
+                "cp /opt/test/sample.argb /usr/share/applications/icons/sample.argb",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"failed to copy sample resources: {out}")[0])
+            self._tap_combo_key("meta_l", "spc")
+            kv = self._wait_kv(shell_state, lambda d: d.get("active_overlay") == "1",
+                               timeout=10.0)
+            if not kv or kv.get("active_overlay") != "1":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"Launcher did not reopen: {kv}")[0])
+            self._wait_kv(
+                wm_probe,
+                lambda d: any(w.get("title") == "wm_shell.launcher"
+                              for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+            time.sleep(0.3)
+            for ch in "uniqueprobe":
+                self._tap_key(ch)
+            kv = self._wait_kv(
+                shell_state,
+                lambda d: d.get("launcher_count") == "1"
+                and d.get("launcher_first_id") == "sample",
+                timeout=10.0,
+            )
+            if not kv or kv.get("launcher_count") != "1" or kv.get("launcher_first_id") != "sample":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"installed search did not yield sample: {kv}")[0])
+
+            # Verify the custom ARGB icon center pixel is magenta in a screenshot.
+            wkv = self._wait_kv(
+                wm_probe,
+                lambda d: any(w.get("title") == "wm_shell.launcher"
+                              for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+            if not wkv:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       "Launcher window missing from WM probe")[0])
+            launcher_win = next(w for w in self._get_windows(wkv, include_passive=True)
+                                if w.get("title") == "wm_shell.launcher")
+            fw = int(launcher_win.get("fw", 420))
+            fx = int(launcher_win.get("fx", 0))
+            fy = int(launcher_win.get("fy", 0))
+            pad = 16
+            isz = 28
+            cell_w = fw - 2 * pad
+            ix = fx + pad + (cell_w - isz) // 2 + isz // 2
+            iy = fy + 84 + 12 + isz // 2
+            icon_ok = False
+            shot = None
+            for _ in range(20):
+                shot = self._screendump("08_catalog_search", reasons)
+                if shot is not None:
+                    r, g, b = shot.pixel(ix, iy)
+                    if r > 200 and g < 80 and b > 200:
+                        icon_ok = True
+                        break
+                time.sleep(0.25)
+            if not icon_ok:
+                px = shot.pixel(ix, iy) if shot is not None else None
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"custom ARGB icon center not magenta at ({ix},{iy}): {px}")[0])
+
+            # 3. Enter launches sample with Arg="two words" and isolated child state.
+            self._tap_key("ret")
+            kv = self._wait_kv(sample_state, lambda d: d.get("ready") == "1",
+                               timeout=15.0)
+            if not kv or kv.get("ready") != "1":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"sample probe did not become ready: {kv}")[0])
+            if kv.get("argc") != "2" or kv.get("argv1") != "two words":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"sample argv mismatch: {kv}")[0])
+            if kv.get("theme_seed") != "sage" or kv.get("theme_dark") != "0":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"sample theme env mismatch: {kv}")[0])
+            if kv.get("wm_shell_fd_env") != "unset" or kv.get("fd_leak") != "0":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"sample inherited privileged fd/env: {kv}")[0])
+            if kv.get("app_id_error") != "0":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"sample app id declaration failed: {kv}")[0])
+
+            kv = self._wait_kv(shell_state, lambda d: d.get("win_count") == "2",
+                               timeout=10.0)
+            if not kv or kv.get("win_count") != "2":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"sample windows not registered: {kv}")[0])
+            wkv = self._wait_kv(
+                wm_probe,
+                lambda d: sum(1 for w in self._get_windows(d, include_passive=True)
+                              if w.get("title") in ("sh", "other")) >= 2,
+                timeout=10.0,
+            )
+            wins = self._get_windows(wkv or {}, include_passive=True)
+            by_title = {w.get("title"): w for w in wins}
+            if "sh" not in by_title or "other" not in by_title:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"sample windows missing titles: {wins}")[0])
+
+            # 4. Click pinned Dock entry -> MRU activation, no new window.
+            dock = by_title.get("wm_shell.dock")
+            if not dock:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"dock missing from WM probe: {wins}")[0])
+            dock_x = int(dock.get("fx", 0)) + 76
+            dock_y = int(dock.get("fy", 0)) + 27
+            prev_focus = int(kv.get("focused_handle", "0"))
+            self._click(wm_probe, dock_x, dock_y)
+            other_id = str(by_title["other"]["id"])
+            wk_after = self._wait_kv(
+                wm_probe,
+                lambda d: int(d.get("focused", "0")) == int(other_id),
+                timeout=5.0,
+            ) or {}
+            skv = self._wait_kv(
+                shell_state,
+                lambda d: d.get("win_count") == "2"
+                and d.get("focused_handle") == other_id,
+                timeout=5.0,
+            ) or {}
+            if skv.get("win_count") != "2":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"pinned click changed window count: {skv}")[0])
+            if int(wk_after.get("focused", "0")) != int(other_id):
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"pinned click did not keep MRU focus: wm={wk_after} shell={skv} prev={prev_focus}")[0])
+            if skv.get("focused_handle") != other_id:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"shell focused_handle mismatch after pinned click: {skv} wm_focused={wk_after.get('focused')} prev={prev_focus}")[0])
+
+            # 5. Remove resources -> search 0; old windows remain in Overview.
+            ok, rc, out = self._run_cmd_with_rc(
+                "rm -f /usr/share/applications/sample.app "
+                "/usr/share/applications/icons/sample.argb; true",
+                timeout=self.cmd_timeout,
+            )
+            if not ok or rc != 0:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"failed to remove sample resources: {out}")[0])
+            self._tap_combo_key("meta_l", "spc")
+            self._wait_kv(shell_state, lambda d: d.get("active_overlay") == "1", timeout=10.0)
+            self._wait_kv(
+                wm_probe,
+                lambda d: any(w.get("title") == "wm_shell.launcher"
+                              for w in self._get_windows(d, include_passive=True)),
+                timeout=10.0,
+            )
+            time.sleep(0.3)
+            for ch in "uniqueprobe":
+                self._tap_key(ch)
+            kv = self._wait_kv(
+                shell_state,
+                lambda d: d.get("launcher_count") == "0"
+                and d.get("launcher_first_id", "") == "",
+                timeout=10.0,
+            )
+            if not kv or kv.get("launcher_count") != "0":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"post-remove search still matches: {kv}")[0])
+            self._tap_key("esc")
+            time.sleep(0.1)
+            self._tap_key("esc")
+            self._wait_kv(shell_state, lambda d: d.get("active_overlay") == "0", timeout=10.0)
+
+            self._tap_combo_key("meta_l", "tab")
+            kv = self._wait_kv(shell_state, lambda d: d.get("active_overlay") == "2",
+                               timeout=10.0)
+            if not kv or kv.get("active_overlay") != "2":
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"Super+Tab did not open Overview: {kv}")[0])
+            wkv = self._wait_kv(wm_probe, lambda d: d.get("ready") == "1", timeout=5.0) or {}
+            wins = self._get_windows(wkv, include_passive=True)
+            titles = {w.get("title") for w in wins}
+            if "sh" not in titles or "other" not in titles:
+                return bool(self._fail(reasons, outcomes, case_name,
+                                       f"removed app windows lost from Overview: {wins}")[0])
+            self._tap_key("esc")
+            self._pass(outcomes, case_name,
+                       "install/search/icon/launch/pinned/overview verified")
+            return True
+        finally:
+            self._catalog_cleanup(home, wm_pid, sock, wm_probe)
+
     def run_all(self) -> Tuple[bool, List[str], List[dict]]:
         reasons: List[str] = []
         outcomes: List[dict] = []
@@ -740,6 +1038,8 @@ class DesktopCaseRunner:
                 return self._fail(reasons, outcomes, case_name,
                                   reasons[-1] if reasons else "panic")
             self._pass(outcomes, case_name)
+            if not self._run_catalog_scenario(reasons, outcomes):
+                return False, reasons, outcomes
             return True, reasons, outcomes
         finally:
             self._run_cmd_with_rc(

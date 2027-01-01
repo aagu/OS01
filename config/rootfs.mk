@@ -142,3 +142,11 @@ ROOTFS_DESKTOP_APP_FILES := $(shell python3 -c 'import json, sys; d = json.load(
 ROOTFS_FILES += $(ROOTFS_DESKTOP_APP_FILES)
 ROOTFS_DESKTOP_APP_DEPS := $(SHELL_DESKTOP_RECIPE) $(SHELL_DESKTOP_APP_SOURCES)
 endif
+
+# testd GUI app-catalog sample resources staged under /opt/test.
+ROOTFS_TESTD_CATALOG_DEPS :=
+ifeq ($(OS01_TESTD),1)
+ROOTFS_TESTD_CATALOG_DEPS := $(OS01_ROOT)/user/gui_catalog_probe/sample.app $(OS01_ROOT)/user/gui_catalog_probe/sample.argb
+ROOTFS_FILES += /opt/test/sample.app=$(OS01_ROOT)/user/gui_catalog_probe/sample.app:0644 \
+                /opt/test/sample.argb=$(OS01_ROOT)/user/gui_catalog_probe/sample.argb:0644
+endif
