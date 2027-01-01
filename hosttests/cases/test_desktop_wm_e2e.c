@@ -12,6 +12,7 @@
 #define HOSTTEST_SUITE_ID desktop_wm_e2e
 #include "test_framework.h"
 
+#include <ui/wm_bridge.h>
 #include "shell_cli.h"
 #include "shell_wm_bridge.h"
 #include "wm_server.h"
@@ -26,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 typedef struct e2e_srv_ctx {
@@ -619,6 +621,207 @@ static void desktop_config_watch_sync_and_self_write_suppression(void)
     (void)unlink(conf_path);
     (void)rmdir(dir);
 }
+
+
+/* ── GUI app catalog Task 2: libui application ID forwarding ── */
+
+typedef struct ui_app_id_obs {
+    int calls;
+    wm_evt_shell_window_list_v2_t last;
+    wm_shell_window_info_v2_t wins[WM_SHELL_MAX_WINDOWS];
+} ui_app_id_obs_t;
+
+static void ui_app_id_on_list_v2(wm_client_t *client,
+                                 const wm_evt_shell_window_list_v2_t *ev,
+                                 const wm_shell_window_info_v2_t *windows,
+                                 void *user_data)
+{
+    (void)client;
+    ui_app_id_obs_t *obs = (ui_app_id_obs_t *)user_data;
+    if (!obs || !ev) return;
+    obs->calls++;
+    obs->last = *ev;
+    if (ev->count > 0u && ev->count <= WM_SHELL_MAX_WINDOWS && windows) {
+        memcpy(obs->wins, windows, (size_t)ev->count * sizeof(wm_shell_window_info_v2_t));
+    }
+}
+
+static void ui_app_id_noop_build(ui_ctx_t *ctx, void *user_data)
+{
+    (void)ctx;
+    (void)user_data;
+}
+
+typedef struct ui_old_wm_srv {
+    int listen_fd;
+    char sock_path[110];
+    pthread_t thread;
+} ui_old_wm_srv_t;
+
+static void *ui_old_wm_srv_main(void *arg)
+{
+    ui_old_wm_srv_t *s = (ui_old_wm_srv_t *)arg;
+    int cfd = accept(s->listen_fd, NULL, NULL);
+    if (cfd < 0) return NULL;
+    uint8_t rbuf[256];
+    ssize_t n = recv(cfd, rbuf, sizeof(rbuf), 0);
+    if (n > 0) {
+        wm_evt_welcome_t wel;
+        memset(&wel, 0, sizeof(wel));
+        wel.server_version = WM_PROTO_VERSION;
+        wel.capabilities = WM_CAP_CLIPBOARD | WM_CAP_LAYERS; /* old WM: no APP_ID */
+        wel.screen_width = 1024u;
+        wel.screen_height = 768u;
+        wel.format = WM_FORMAT_XRGB8888;
+        uint8_t wbuf[64];
+        size_t wlen = 0u;
+        if (wm_proto_encode_evt_welcome(wbuf, sizeof(wbuf), WM_PROTO_VERSION, 0u,
+                                        &wel, &wlen) == 0) {
+            (void)send(cfd, wbuf, wlen, MSG_NOSIGNAL);
+        }
+    }
+    for (int i = 0; i < 200; ++i) {
+        struct pollfd pfd = { .fd = cfd, .events = POLLIN };
+        int pr = poll(&pfd, 1, 5);
+        if (pr > 0) {
+            ssize_t rn = recv(cfd, rbuf, sizeof(rbuf), 0);
+            if (rn <= 0) break;
+        }
+    }
+    close(cfd);
+    return NULL;
+}
+
+static void test_ui_wm_app_id(void)
+{
+    TEST_SUITE("libui ui_wm_app_set_app_id forwards to v2 snapshots and tolerates old WM");
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 1024, 768);
+
+    char sock_path[96];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/wm_e2e_appid_%d.sock", (int)getpid());
+    unlink(sock_path);
+    assert_eq(0, wm_server_listen(srv, sock_path));
+
+    int sv[2] = { -1, -1 };
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
+    assert_eq(0, wm_server_attach_privileged_fd(srv, sv[0]));
+
+    e2e_srv_ctx_t sctx = { .srv = srv, .stop = false };
+    pthread_mutex_init(&sctx.mu, NULL);
+    pthread_t th;
+    assert_eq(0, pthread_create(&th, NULL, e2e_srv_thread, &sctx));
+
+    wm_client_t *shell = wm_connect_fd(sv[1], NULL, NULL);
+    assert_not_null(shell);
+    assert_true(wm_client_has_capability(shell, WM_CAP_APP_ID));
+    assert_true(wm_client_has_capability(shell, WM_CAP_SHELL_MGMT));
+    ui_app_id_obs_t obs;
+    memset(&obs, 0, sizeof(obs));
+    assert_eq(0, wm_shell_set_window_list_v2_callback(shell, ui_app_id_on_list_v2, &obs));
+
+    ui_wm_app_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.title = "PulseProbe";
+    cfg.width = 320u;
+    cfg.height = 200u;
+    cfg.flags = WM_SURFACE_FLAG_DECORATED | WM_SURFACE_FLAG_RESIZABLE;
+    cfg.socket_path = sock_path;
+    cfg.extra_fd = -1;
+
+    ui_wm_app_t *app = ui_wm_app_create(&cfg);
+    assert_not_null(app);
+    wm_client_t *app_cli = ui_wm_app_wm_client(app);
+    assert_not_null(app_cli);
+    assert_true(wm_client_has_capability(app_cli, WM_CAP_APP_ID));
+
+    errno = 0;
+    assert_eq(-1, ui_wm_app_set_app_id(NULL, "pulse"));
+    assert_eq(EINVAL, errno);
+    errno = 0;
+    assert_eq(-1, ui_wm_app_set_app_id(app, "Bad!"));
+    assert_eq(EINVAL, errno);
+
+    assert_eq(0, ui_wm_app_set_app_id(app, "pulse"));
+
+    for (int i = 0; i < 100; ++i) {
+        int step = ui_wm_app_step_once(app, 0, ui_app_id_noop_build, NULL);
+        assert_true(step >= 0);
+        (void)wm_client_dispatch(shell);
+        bool found = false;
+        for (uint32_t j = 0; j < obs.last.count && j < WM_SHELL_MAX_WINDOWS; ++j) {
+            if (strcmp(obs.wins[j].app_id, "pulse") == 0) {
+                found = true;
+                break;
+            }
+        }
+        if (found) break;
+        usleep(3000);
+    }
+    assert_true(obs.calls >= 1);
+    const wm_shell_window_info_v2_t *found_win = NULL;
+    for (uint32_t j = 0; j < obs.last.count && j < WM_SHELL_MAX_WINDOWS; ++j) {
+        if (strcmp(obs.wins[j].app_id, "pulse") == 0) {
+            found_win = &obs.wins[j];
+            break;
+        }
+    }
+    assert_not_null(found_win);
+    assert_eq(1u, obs.last.count);
+    assert_eq(0, strcmp(found_win->title, "PulseProbe"));
+
+    ui_wm_app_destroy(app);
+    wm_disconnect(shell);
+    pthread_mutex_lock(&sctx.mu);
+    sctx.stop = true;
+    pthread_mutex_unlock(&sctx.mu);
+    pthread_join(th, NULL);
+    pthread_mutex_destroy(&sctx.mu);
+    wm_server_shutdown(srv);
+    unlink(sock_path);
+    free(srv);
+
+    /* Old WM without APP_ID capability: set_app_id returns ENOTSUP, window stays usable. */
+    ui_old_wm_srv_t old;
+    memset(&old, 0, sizeof(old));
+    snprintf(old.sock_path, sizeof(old.sock_path), "/tmp/wm_old_appid_%d.sock", (int)getpid());
+    unlink(old.sock_path);
+    old.listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert_true(old.listen_fd >= 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", old.sock_path);
+    assert_eq(0, bind(old.listen_fd, (struct sockaddr *)&addr, sizeof(addr)));
+    assert_eq(0, listen(old.listen_fd, 1));
+    assert_eq(0, pthread_create(&old.thread, NULL, ui_old_wm_srv_main, &old));
+
+    ui_wm_app_config_t ocfg;
+    memset(&ocfg, 0, sizeof(ocfg));
+    ocfg.title = "OldWM";
+    ocfg.width = 200u;
+    ocfg.height = 150u;
+    ocfg.socket_path = old.sock_path;
+    ocfg.extra_fd = -1;
+    ui_wm_app_t *oapp = ui_wm_app_create(&ocfg);
+    assert_not_null(oapp);
+    wm_client_t *ocli = ui_wm_app_wm_client(oapp);
+    assert_not_null(ocli);
+    assert_false(wm_client_has_capability(ocli, WM_CAP_APP_ID));
+    errno = 0;
+    assert_eq(-1, ui_wm_app_set_app_id(oapp, "pulse"));
+    assert_eq(ENOTSUP, errno);
+    assert_true(wm_client_is_connected(ocli));
+    assert_eq(1, ui_wm_app_step_once(oapp, 0, ui_app_id_noop_build, NULL));
+    assert_true(wm_client_is_connected(ocli));
+    ui_wm_app_destroy(oapp);
+    pthread_join(old.thread, NULL);
+    close(old.listen_fd);
+    unlink(old.sock_path);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_ui_wm_app_id, NULL, test_ui_wm_app_id, NULL);
 
 HOST_CASE(HOSTTEST_SUITE_ID, desktop_config_watch_sync_and_self_write_suppression, NULL, desktop_config_watch_sync_and_self_write_suppression, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

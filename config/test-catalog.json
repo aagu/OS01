@@ -7824,6 +7824,7 @@
         "mobile_on_demand_home_and_show_desktop_guard",
         "degraded_non_privileged_client_blocks_shell_mgmt",
         "tight_budget_oom_rejects_overlay_without_harming_chrome",
+        "test_ui_wm_app_id",
         "desktop_config_watch_sync_and_self_write_suppression"
       ],
       "source": "hosttests/cases/test_desktop_wm_e2e.c",

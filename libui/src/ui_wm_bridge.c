@@ -560,6 +560,15 @@ int ui_wm_app_run(ui_wm_app_t *app, ui_build_fn build_cb, void *user_data)
     return 0;
 }
 
+int ui_wm_app_set_app_id(ui_wm_app_t *app, const char *id)
+{
+    if (!app || !app->surface) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_surface_set_app_id(app->surface, id);
+}
+
 void ui_wm_app_request_quit(ui_wm_app_t *app)
 {
     if (app) app->running = false;

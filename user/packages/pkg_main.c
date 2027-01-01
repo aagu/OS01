@@ -5,6 +5,7 @@
 #include "pkg_model.h"
 #include "pkg_proc.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -166,6 +167,12 @@ int main(int argc, char **argv)
     if (!app.wm_app) {
         fprintf(stderr, "packages: failed to connect to WM at %s\n", app.cfg.socket_path);
         pkg_proc_destroy(&app.proc);
+        return 1;
+    }
+    if (ui_wm_app_set_app_id(app.wm_app, "packages") != 0 && errno != ENOTSUP) {
+        fprintf(stderr, "packages: failed to declare application id (%s)\n", strerror(errno));
+        pkg_proc_destroy(&app.proc);
+        ui_wm_app_destroy(app.wm_app);
         return 1;
     }
 

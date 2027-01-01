@@ -1028,6 +1028,9 @@ int terminal_wm_run(const terminal_wm_config_t *cfg, const term_font_t *font)
     if (!app->surface) {
         goto cleanup;
     }
+    if (wm_surface_set_app_id(app->surface, "terminal") != 0 && errno != ENOTSUP) {
+        goto cleanup;
+    }
 
     uint32_t init_text_w = term_wm_render_text_width(app->phys_w, app->font->width);
     int init_cols = (int)(init_text_w / app->font->width);
