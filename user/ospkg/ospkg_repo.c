@@ -100,15 +100,35 @@ static int parse_repo_conf_buf(const char *buf, size_t len,
     return (have_url && have_channel) ? 0 : -1;
 }
 
+static int resolve_repo_conf_path(const ospkg_ctx_t *ctx, char *out, size_t out_sz)
+{
+    if (!ctx || !out || out_sz == 0) return -1;
+    struct stat st;
+    if (ctx->repo_conf_override[0]) {
+        int n = snprintf(out, out_sz, "%s", ctx->repo_conf_override);
+        if (n < 0 || (size_t)n >= out_sz) return -1;
+        return (stat(out, &st) == 0 && S_ISREG(st.st_mode)) ? 0 : -1;
+    }
+    if (ospkg_join_root(ctx, OSPKG_REPO_CONF_PATH, out, out_sz) != 0) {
+        return -1;
+    }
+    if (stat(out, &st) == 0 && S_ISREG(st.st_mode)) {
+        return 0;
+    }
+#ifndef OS01_HOST_TEST
+    if (ctx->root[0] && stat(OSPKG_REPO_CONF_PATH, &st) == 0 && S_ISREG(st.st_mode)) {
+        int n = snprintf(out, out_sz, "%s", OSPKG_REPO_CONF_PATH);
+        if (n < 0 || (size_t)n >= out_sz) return -1;
+        return 0;
+    }
+#endif
+    return -1;
+}
+
 int ospkg_repo_conf_exists(const ospkg_ctx_t *ctx)
 {
     char path[OSPKG_MAX_PATH];
-    if (!ctx || ospkg_join_root(ctx, OSPKG_REPO_CONF_PATH, path, sizeof(path)) != 0) {
-        return 0;
-    }
-    struct stat st;
-    if (stat(path, &st) != 0) return 0;
-    return S_ISREG(st.st_mode) ? 1 : 0;
+    return resolve_repo_conf_path(ctx, path, sizeof(path)) == 0 ? 1 : 0;
 }
 
 int ospkg_load_repo_conf(const ospkg_ctx_t *ctx, char *out_url, size_t url_sz,
@@ -118,7 +138,7 @@ int ospkg_load_repo_conf(const ospkg_ctx_t *ctx, char *out_url, size_t url_sz,
     out_url[0] = '\0';
     out_channel[0] = '\0';
     char path[OSPKG_MAX_PATH];
-    if (ospkg_join_root(ctx, OSPKG_REPO_CONF_PATH, path, sizeof(path)) != 0) return -1;
+    if (resolve_repo_conf_path(ctx, path, sizeof(path)) != 0) return -1;
     char *buf = NULL;
     size_t len = 0;
     if (ospkg_read_file_all(path, OSPKG_REPO_CONF_MAX_BYTES, &buf, &len) != 0) return -1;

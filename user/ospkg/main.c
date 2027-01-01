@@ -8,9 +8,10 @@
 static void print_usage(void)
 {
     fprintf(stderr,
-            "Usage: ospkg [--root <dir>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] <command> [args]\n"
+            "Usage: ospkg [--root <dir>] [--platform <name>] [--repo-conf <path>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] <command> [args]\n"
             "Commands:\n"
             "  sync-time            Calibrate system clock via SNTP / HTTP Date\n"
+            "  sync-system          Regenerate /etc/inittab, applet symlinks, and system.list\n"
             "  update               Sync remote INDEX.txt\n"
             "  list                 List available and installed packages (read-only)\n"
             "  install <name>...    Install or upgrade package(s) and dependencies\n"
@@ -624,6 +625,8 @@ static int cmd_rollback_dry(const ospkg_ctx_t *ctx, const char *name)
 int ospkg_main(int argc, char **argv)
 {
     const char *root_opt = NULL;
+    const char *platform_opt = NULL;
+    const char *repo_conf_opt = NULL;
     bool force = false;
     bool allow_downgrade = false;
     bool dry_run = false;
@@ -643,6 +646,18 @@ int ospkg_main(int argc, char **argv)
                 return OSPKG_ERR_IO;
             }
             root_opt = argv[++i];
+        } else if (strcmp(argv[i], "--platform") == 0) {
+            if (i + 1 >= argc) {
+                print_usage();
+                return OSPKG_ERR_IO;
+            }
+            platform_opt = argv[++i];
+        } else if (strcmp(argv[i], "--repo-conf") == 0) {
+            if (i + 1 >= argc) {
+                print_usage();
+                return OSPKG_ERR_IO;
+            }
+            repo_conf_opt = argv[++i];
         } else if (strcmp(argv[i], "--force") == 0) {
             force = true;
         } else if (strcmp(argv[i], "--allow-downgrade") == 0) {
@@ -691,6 +706,23 @@ int ospkg_main(int argc, char **argv)
 
     ospkg_ctx_t ctx;
     ospkg_ctx_init(&ctx, root_opt);
+    if (platform_opt) {
+        if (!ospkg_validate_platform(platform_opt) ||
+            strcmp(platform_opt, "any") == 0 ||
+            strlen(platform_opt) >= sizeof(ctx.platform)) {
+            fprintf(stderr, "ospkg: invalid --platform '%s'\n", platform_opt);
+            return OSPKG_ERR_IO;
+        }
+        snprintf(ctx.platform, sizeof(ctx.platform), "%s", platform_opt);
+        ctx.has_platform = true;
+    }
+    if (repo_conf_opt) {
+        if (!repo_conf_opt[0] || strlen(repo_conf_opt) >= sizeof(ctx.repo_conf_override)) {
+            fprintf(stderr, "ospkg: invalid --repo-conf path\n");
+            return OSPKG_ERR_IO;
+        }
+        snprintf(ctx.repo_conf_override, sizeof(ctx.repo_conf_override), "%s", repo_conf_opt);
+    }
     ctx.force = force;
     ctx.allow_downgrade = allow_downgrade;
     ctx.dry_run = dry_run;
@@ -810,7 +842,8 @@ int ospkg_main(int argc, char **argv)
                 return OSPKG_ERR_IO;
             }
             rc = cmd_rollback_dry(&ctx, pos_args[1]);
-        } else if (strcmp(cmd, "update") == 0 || strcmp(cmd, "recover") == 0) {
+        } else if (strcmp(cmd, "update") == 0 || strcmp(cmd, "recover") == 0 ||
+                   strcmp(cmd, "sync-system") == 0) {
             fprintf(stderr, "ospkg: --dry-run is not supported for %s\n", cmd);
             rc = OSPKG_ERR_IO;
         } else {
@@ -886,6 +919,12 @@ int ospkg_main(int argc, char **argv)
         ospkg_db_t db;
         if (ospkg_db_load(&ctx, &db) == 0) {
             rc = ospkg_apply_autoremove(&ctx, &db, false);
+            ospkg_db_free(&db);
+        }
+    } else if (strcmp(cmd, "sync-system") == 0) {
+        ospkg_db_t db;
+        if (ospkg_db_load(&ctx, &db) == 0) {
+            rc = ospkg_sync_system_state(&ctx, &db);
             ospkg_db_free(&db);
         }
     } else if (strcmp(cmd, "rollback") == 0) {
