@@ -1779,7 +1779,8 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
                      "%s", forced_disposition);
         } else if (info.protected_flag) {
             snprintf(new_db_ent.disposition, sizeof(new_db_ent.disposition), "protected");
-        } else if (prev_db && prev_db->disposition[0]) {
+        } else if (prev_db && prev_db->disposition[0] &&
+                   strcmp(prev_db->disposition, "protected") != 0) {
             snprintf(new_db_ent.disposition, sizeof(new_db_ent.disposition),
                      "%s", prev_db->disposition);
         } else {
@@ -2052,12 +2053,6 @@ static int apply_remove_legacy(const ospkg_ctx_t *ctx, const char *name, ospkg_d
 int ospkg_apply_rollback(const ospkg_ctx_t *ctx, const char *name, ospkg_db_t *db)
 {
     const ospkg_db_entry_t *ent = ospkg_db_find_const(db, name);
-    if (ent && ent->format == 2 &&
-        strcmp(ent->disposition, "protected") == 0) {
-        fprintf(stderr, "ospkg: refusing online rollback of protected package '%s'\n",
-                name);
-        return OSPKG_ERR_IO;
-    }
     char prev_dir[OSPKG_MAX_PATH];
     if (make_backup_dir(ctx, name, "prev", prev_dir, sizeof(prev_dir)) != 0) {
         return OSPKG_ERR_IO;
@@ -2066,6 +2061,30 @@ int ospkg_apply_rollback(const ospkg_ctx_t *ctx, const char *name, ospkg_db_t *d
     if (stat(prev_dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
         fprintf(stderr, "ospkg: no rollback snapshot available for '%s'\n", name);
         return OSPKG_ERR_IO;
+    }
+
+    /* OSPKG-7: essential (disposition=protected) packages allow rollback to a
+     * previous installed version, but refuse rollback to NONE (initial install),
+     * which would uninstall the essential package. */
+    if (ent && ent->format == 2 &&
+        strcmp(ent->disposition, "protected") == 0) {
+        char p_pkgprev[OSPKG_MAX_PATH];
+        snprintf(p_pkgprev, sizeof(p_pkgprev), "%s/PKGINFO.prev", prev_dir);
+        char *pbuf = NULL;
+        size_t plen = 0;
+        if (ospkg_read_file_all(p_pkgprev, OSPKG_INDEX_MAX_LINE + 16, &pbuf, &plen) == 0) {
+            while (plen > 0 && (pbuf[plen - 1] == '\n' || pbuf[plen - 1] == '\r')) {
+                pbuf[--plen] = '\0';
+            }
+            bool would_remove = (strcmp(pbuf, "NONE") == 0);
+            free(pbuf);
+            if (would_remove) {
+                fprintf(stderr,
+                        "ospkg: refusing rollback that would remove protected package '%s'\n",
+                        name);
+                return OSPKG_ERR_IO;
+            }
+        }
     }
 
     ospkg_txn_t txn;
@@ -2109,7 +2128,14 @@ int ospkg_apply_rollback(const ospkg_ctx_t *ctx, const char *name, ospkg_db_t *d
         }
     }
 
-    return do_rollback_apply(ctx, &txn);
+    int rc = do_rollback_apply(ctx, &txn);
+    if (rc == OSPKG_OK &&
+        (strcmp(name, "init") == 0 || strcmp(name, "libc") == 0 ||
+         txn.type == OSPKG_TYPE_KERNEL || txn.type == OSPKG_TYPE_BOOT)) {
+        printf("ospkg: reboot recommended to activate rolled-back package '%s'\n",
+               name);
+    }
+    return rc;
 }
 
 
@@ -2346,14 +2372,8 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                     return OSPKG_ERR_VERIFY;
                 }
             }
-            const ospkg_db_entry_t *inst = ospkg_db_find_const(db, plan[i]->name);
-            if (inst && inst->format == 2 &&
-                strcmp(inst->disposition, "protected") == 0) {
-                fprintf(stderr,
-                        "ospkg: refusing online change of protected package '%s'\n",
-                        plan[i]->name);
-                return OSPKG_ERR_IO;
-            }
+            /* OSPKG-7: essential (disposition=protected) packages allow online
+             * atomic upgrade/reinstall; only remove/purge/autoremove are refused. */
         }
         const ospkg_file_list_t *fl = &file_lists[i];
         if (plan[i]->format == 2) {
@@ -2999,6 +3019,7 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
         printf("dry-run: %zu package(s); no changes written\n", plan_count);
         rc = OSPKG_OK;
     } else if (rc == OSPKG_OK) {
+        bool batch_reboot_required = false;
         for (size_t k = 0; k < plan_count; k++) {
             size_t idx = order[k];
             const ospkg_index_entry_t *e = plan[idx];
@@ -3008,8 +3029,11 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
             if (infos[idx].protected_flag) {
                 snprintf(disp, sizeof(disp), "protected");
             } else if (prev && prev->disposition[0] &&
-                       strcmp(prev->disposition, "dependency") != 0) {
+                       strcmp(prev->disposition, "dependency") != 0 &&
+                       strcmp(prev->disposition, "protected") != 0) {
                 snprintf(disp, sizeof(disp), "%s", prev->disposition);
+            } else if (prev && strcmp(prev->disposition, "protected") == 0) {
+                snprintf(disp, sizeof(disp), "explicit");
             } else if (name_in_list(root_names, root_count, e->name)) {
                 snprintf(disp, sizeof(disp), "explicit");
             } else if (prev && prev->disposition[0]) {
@@ -3020,13 +3044,21 @@ int ospkg_apply_plan(const ospkg_ctx_t *ctx, const char *repo_url,
             char *p = paths + idx * OSPKG_MAX_PATH;
             rc = apply_package_internal(ctx, repo_url, e, db, op, disp, p);
             if (rc != OSPKG_OK) {
-                fprintf(stderr, "ospkg: failed on '%s' (%zu/%zu committed before failure)\\n",
+                fprintf(stderr, "ospkg: failed on '%s' (%zu/%zu committed before failure)\n",
                         e->name, k, plan_count);
                 break;
+            }
+            if (infos[idx].reboot_required ||
+                e->type == OSPKG_TYPE_KERNEL ||
+                e->type == OSPKG_TYPE_BOOT) {
+                batch_reboot_required = true;
             }
             printf("ospkg: %s %s (%s)\n",
                    op == OSPKG_OP_UPGRADE ? "upgraded" : "installed",
                    e->name, e->version_str);
+        }
+        if (rc == OSPKG_OK && batch_reboot_required) {
+            printf("ospkg: reboot required to activate updated system packages (run 'reboot')\n");
         }
     }
 

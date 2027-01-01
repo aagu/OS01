@@ -18,8 +18,8 @@
   "license_files": [],
   "links": [],
   "name": "fand",
-  "protected": true,
-  "revision": 1,
+  "protected": false,
+  "revision": 2,
   "services": [],
   "startup": [
     {

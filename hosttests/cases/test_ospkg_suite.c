@@ -1700,7 +1700,7 @@ static void test_v2_recovery_boundaries(void)
     }
     ospkg_rm_rf(root);
 
-    /* 6. Protected v2 package refuses online removal and rollback. */
+    /* 6. Essential (protected) v2 package refuses online removal; rollback without snapshot fails. */
     make_v2_test_root(root, sizeof(root));
     snprintf(p_bin, sizeof(p_bin), "%s/bin/init", root);
     assert(run_v2_args(root, install_init, 4) == OSPKG_OK);
@@ -2572,6 +2572,215 @@ static void test_ospkg_time_sync(void)
     unsetenv("OSPKG_NO_TIME_SYNC");
 }
 
+
+static void build_v2_dev_pkg_ex(const char *repo_root, const char *name,
+                                const char *version, int revision,
+                                const char *arch, const char *platform,
+                                const char *abi, const char *type,
+                                const char *deps, int protected_flag,
+                                int reboot_required, const char *abs_path,
+                                const char *content, mode_t mode,
+                                char out_sha[OSPKG_MAX_SHA256],
+                                uint64_t *out_size,
+                                char out_manifest_sha[OSPKG_MAX_SHA256])
+{
+    char obj_dir[OSPKG_MAX_PATH];
+    snprintf(obj_dir, sizeof(obj_dir), "%s/objects/sha256", repo_root);
+    assert(ospkg_mkdir_p(obj_dir, 0755) == 0);
+
+    size_t clen = strlen(content);
+    char file_sha[OSPKG_MAX_SHA256];
+    assert(ospkg_sha256_buf(content, clen, file_sha) == 0);
+
+    char manifest[512];
+    int mlen = snprintf(manifest, sizeof(manifest), "file\t%s\t%04o\t%zu\t%s\n",
+                        abs_path, (unsigned)(mode & 07777u), clen, file_sha);
+    assert(mlen > 0 && (size_t)mlen < sizeof(manifest));
+    assert(ospkg_sha256_buf(manifest, (size_t)mlen, out_manifest_sha) == 0);
+
+    char pkginfo[2048];
+    int plen = snprintf(
+        pkginfo, sizeof(pkginfo),
+        "pkg_format=2\n"
+        "domain=runtime\n"
+        "name=%s\n"
+        "version=%s\n"
+        "revision=%d\n"
+        "arch=%s\n"
+        "platform=%s\n"
+        "abi=%s\n"
+        "type=%s\n"
+        "reboot_required=%d\n"
+        "deps=%s\n"
+        "conflicts=-\n"
+        "description=essential test %s\n"
+        "manifest_sha256=%s\n"
+        "protected=%d\n"
+        "test_only=0\n"
+        "license=MIT\n"
+        "license_files=-\n"
+        "config_files=-\n"
+        "instance_dirs=-\n"
+        "services=-\n"
+        "startup=-\n"
+        "applets=-\n",
+        name, version, revision, arch, platform, abi, type,
+        reboot_required ? 1 : 0, deps, name, out_manifest_sha,
+        protected_flag ? 1 : 0);
+    assert(plen > 0 && (size_t)plen < sizeof(pkginfo));
+
+    char tar_path[OSPKG_MAX_PATH], zst_path[OSPKG_MAX_PATH];
+    snprintf(tar_path, sizeof(tar_path), "%s/.%s.tar", repo_root, name);
+    snprintf(zst_path, sizeof(zst_path), "%s/.%s.ospkg", repo_root, name);
+
+    FILE *tf = fopen(tar_path, "wb");
+    assert(tf != NULL);
+    write_tar_member_buf(tf, "PKGINFO", pkginfo, (size_t)plen, 0644);
+    write_tar_member_buf(tf, "MANIFEST", manifest, (size_t)mlen, 0644);
+    char rootfs_name[OSPKG_MAX_PATH];
+    snprintf(rootfs_name, sizeof(rootfs_name), "rootfs%s", abs_path);
+    write_tar_member_buf(tf, rootfs_name, content, clen, mode);
+    uint8_t eof_blk[1024];
+    memset(eof_blk, 0, sizeof(eof_blk));
+    assert(fwrite(eof_blk, 1, sizeof(eof_blk), tf) == sizeof(eof_blk));
+    fclose(tf);
+
+    zstd_file(tar_path, zst_path);
+    unlink(tar_path);
+
+    struct stat st;
+    assert(stat(zst_path, &st) == 0);
+    *out_size = (uint64_t)st.st_size;
+    assert(ospkg_sha256_file(zst_path, out_sha) == 0);
+
+    char final_obj[OSPKG_MAX_PATH];
+    snprintf(final_obj, sizeof(final_obj), "%s/%s", obj_dir, out_sha);
+    assert(rename(zst_path, final_obj) == 0);
+}
+
+static void test_essential_upgrade_rollback_and_fand_unprotect(void)
+{
+    char base[] = "/tmp/ospkg_essential_XXXXXX";
+    assert(mkdtemp(base) != NULL);
+
+    char root[OSPKG_MAX_PATH], repo[OSPKG_MAX_PATH];
+    snprintf(root, sizeof(root), "%s/root", base);
+    snprintf(repo, sizeof(repo), "%s/repo", base);
+
+    char p_proc[OSPKG_MAX_PATH], p_plat[OSPKG_MAX_PATH], p_bid[OSPKG_MAX_PATH];
+    snprintf(p_proc, sizeof(p_proc), "%s/proc", root);
+    assert(ospkg_mkdir_p(p_proc, 0755) == 0);
+    snprintf(p_plat, sizeof(p_plat), "%s/proc/platform", root);
+    snprintf(p_bid, sizeof(p_bid), "%s/proc/boot_id", root);
+    write_str(p_plat, "x86_64-uefi\n");
+    write_str(p_bid, "boot-ess-1\n");
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    setenv("OSPKG_ABI", "x86_64-sysv", 1);
+    setenv("OSPKG_TARGET", "x86_64-clang", 1);
+
+    char dev_url[OSPKG_MAX_URL];
+    snprintf(dev_url, sizeof(dev_url), "file://%s", repo);
+
+    /* 1. Build v1: init (protected=1, reboot_required=1) and fand (protected=1) */
+    char sha_init1[OSPKG_MAX_SHA256], msha_init1[OSPKG_MAX_SHA256];
+    char sha_fand1[OSPKG_MAX_SHA256], msha_fand1[OSPKG_MAX_SHA256];
+    uint64_t sz_init1 = 0, sz_fand1 = 0;
+    build_v2_dev_pkg_ex(repo, "init", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                        "user", "-", 1, 1, "/bin/init", "init-v1", 0755,
+                        sha_init1, &sz_init1, msha_init1);
+    build_v2_dev_pkg_ex(repo, "fand", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                        "user", "-", 1, 0, "/bin/fand", "fand-v1", 0755,
+                        sha_fand1, &sz_fand1, msha_fand1);
+
+    char rows[4096];
+    snprintf(rows, sizeof(rows),
+             "init\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "fand\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_init1, sha_init1, sha_init1, msha_init1,
+             (unsigned long long)sz_fand1, sha_fand1, sha_fand1, msha_fand1);
+    write_dev_index_v2(repo, "local-ess-1", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    const char *inst_init[] = { "--dev-repo", dev_url, "install", "init" };
+    const char *inst_fand[] = { "--dev-repo", dev_url, "install", "fand" };
+    const char *rm_init[] = { "remove", "init" };
+    const char *purge_init[] = { "purge", "init" };
+    const char *rm_fand[] = { "remove", "fand" };
+
+    /* Install fand first (no reboot_required), then init (sets reboot_pending) */
+    assert(run_v2_args(root, inst_fand, 4) == OSPKG_OK);
+    assert_db_disposition(root, "fand", "protected");
+    assert(run_v2_args(root, rm_fand, 2) == OSPKG_ERR_IO);
+
+    assert(run_v2_args(root, inst_init, 4) == OSPKG_OK);
+    assert_db_disposition(root, "init", "protected");
+    char p_init[OSPKG_MAX_PATH], p_fand[OSPKG_MAX_PATH], p_rp[OSPKG_MAX_PATH];
+    snprintf(p_init, sizeof(p_init), "%s/bin/init", root);
+    snprintf(p_fand, sizeof(p_fand), "%s/bin/fand", root);
+    snprintf(p_rp, sizeof(p_rp), "%s/var/lib/pkg/state/reboot_pending", root);
+    assert_file_eq(p_init, "init-v1");
+    assert(file_exists(p_rp));
+
+    /* Simulate reboot so next upgrade transaction is allowed */
+    write_str(p_bid, "boot-ess-2\n");
+    const char *rec_args[] = { "recover" };
+    assert(run_v2_args(root, rec_args, 1) == OSPKG_OK);
+    assert(!file_exists(p_rp));
+
+    /* Essential init unconditionally refuses remove and purge */
+    assert(run_v2_args(root, rm_init, 2) == OSPKG_ERR_IO);
+    assert(run_v2_args(root, purge_init, 2) == OSPKG_ERR_IO);
+    assert_file_eq(p_init, "init-v1");
+
+    /* 2. Build v2: init (rev 2, protected=1, reboot_required=1), fand (rev 2, protected=0) */
+    char sha_init2[OSPKG_MAX_SHA256], msha_init2[OSPKG_MAX_SHA256];
+    char sha_fand2[OSPKG_MAX_SHA256], msha_fand2[OSPKG_MAX_SHA256];
+    uint64_t sz_init2 = 0, sz_fand2 = 0;
+    build_v2_dev_pkg_ex(repo, "init", "0.1.0", 2, "x86_64", "any", "x86_64-sysv",
+                        "user", "-", 1, 1, "/bin/init", "init-v2", 0755,
+                        sha_init2, &sz_init2, msha_init2);
+    build_v2_dev_pkg_ex(repo, "fand", "0.1.0", 2, "x86_64", "any", "x86_64-sysv",
+                        "user", "-", 0, 0, "/bin/fand", "fand-v2", 0755,
+                        sha_fand2, &sz_fand2, msha_fand2);
+
+    snprintf(rows, sizeof(rows),
+             "init\t0.1.0\t2\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n"
+             "fand\t0.1.0\t2\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_init2, sha_init2, sha_init2, msha_init2,
+             (unsigned long long)sz_fand2, sha_fand2, sha_fand2, msha_fand2);
+    write_dev_index_v2(repo, "local-ess-2", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    /* Online atomic upgrade of essential init + unprotecting fand in one batch */
+    const char *upg_all[] = { "--dev-repo", dev_url, "upgrade" };
+    assert(run_v2_args(root, upg_all, 3) == OSPKG_OK);
+    assert_file_eq(p_init, "init-v2");
+    assert_db_disposition(root, "init", "protected");
+    assert(file_exists(p_rp));
+    assert_file_eq(p_fand, "fand-v2");
+    assert_db_disposition(root, "fand", "explicit");
+
+    /* Online atomic rollback of essential init restores v1; reboot still pending until boot_id changes */
+    const char *rb_init[] = { "rollback", "init" };
+    assert(run_v2_args(root, rb_init, 2) == OSPKG_OK);
+    assert_file_eq(p_init, "init-v1");
+    assert_db_disposition(root, "init", "protected");
+    assert(file_exists(p_rp));
+    write_str(p_bid, "boot-ess-3\n");
+    assert(run_v2_args(root, rec_args, 1) == OSPKG_OK);
+    assert(!file_exists(p_rp));
+
+    /* Now that fand transitioned protected -> explicit, remove fand succeeds! */
+    assert(run_v2_args(root, rm_fand, 2) == OSPKG_OK);
+    assert(!file_exists(p_fand));
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    unsetenv("OSPKG_ABI");
+    unsetenv("OSPKG_TARGET");
+    ospkg_rm_rf(base);
+}
+
 HOST_CASE(ospkg, test_zstd_lz4_roundtrip, NULL, test_zstd_lz4_roundtrip, NULL)
 HOST_CASE(ospkg, test_codec_stream, NULL, test_codec_stream, NULL)
 HOST_CASE(ospkg, test_semver, NULL, test_semver, NULL)
@@ -2586,5 +2795,6 @@ HOST_CASE(ospkg, test_ospkg_txn, NULL, test_ospkg_txn, NULL)
 HOST_CASE(ospkg, test_lock_error_messages, NULL, test_lock_error_messages, NULL)
 HOST_CASE(ospkg, test_dev_repo, NULL, test_dev_repo, NULL)
 HOST_CASE(ospkg, test_ospkg_time_sync, NULL, test_ospkg_time_sync, NULL)
+HOST_CASE(ospkg, test_essential_upgrade_rollback_and_fand_unprotect, NULL, test_essential_upgrade_rollback_and_fand_unprotect, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
