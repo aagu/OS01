@@ -54,6 +54,10 @@ int strcasecmp(const char *s1, const char *s2);
 char *strndup(const char *s, size_t n);
 int strncasecmp(const char *s1, const char *s2, size_t n);
 
+void *memmem(const void *haystack, size_t haystacklen, const void *needle, size_t needlelen);
+void *memrchr(const void *s, int c, size_t n);
+char *strcasestr(const char *haystack, const char *needle);
+
 #ifdef __cplusplus
 }
 #endif

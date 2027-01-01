@@ -15786,6 +15786,54 @@
         "action": "unique",
         "reason": "Primary host unit test verifying vendored musl 1.2.5 POSIX regex engine"
       }
+    },
+    {
+      "id": "libc.getopt.long",
+      "owner": "host",
+      "component": "libc",
+      "behavior": "getopt_long and getopt_long_only option parsing, prefix disambiguation, and argv permutation",
+      "trigger": "host runner invokes test_libc_getopt_long.elf",
+      "assertions": [
+        "test_libc_getopt_long verifies long/short option parsing, required/optional arguments, flag vs val return, prefix matching and ambiguity, argv permutation, +/- modes, getopt_long_only, and classic getopt compatibility"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_libc_getopt_long"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_libc_getopt_long.c",
+        "selector": "test_libc_getopt_long",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying GNU getopt_long and getopt_long_only behavior in libc"
+      }
+    },
+    {
+      "id": "libc.string.ext",
+      "owner": "host",
+      "component": "libc",
+      "behavior": "memmem, memrchr, and strcasestr search extensions",
+      "trigger": "host runner invokes test_libc_string_ext.elf",
+      "assertions": [
+        "test_libc_string_ext verifies memmem (Two-Way, embedded NUL, adversarial periodic inputs), memrchr (backward scan, index-0 boundary, high-bit masking), and strcasestr (ASCII case-folding, non-letter preservation)"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_libc_string_ext"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_libc_string_ext.c",
+        "selector": "test_libc_string_ext",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying memmem, memrchr, and strcasestr in libc"
+      }
     }
   ]
 }

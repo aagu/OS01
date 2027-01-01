@@ -883,3 +883,34 @@ $(OS01_REGEX_DIR)/%.o: $(LIBC_SRC)/regex/%.c
 LINK_CFLAGS_libc-regex  = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(OS01_REGEX_PREFIX_DEFS)
 LINK_GROUP_libc-regex   = $(OS01_REGEX_OBJS)
 LINK_LDFLAGS_libc-regex = -lpthread
+
+# ── libc GNU getopt_long / getopt_long_only ──────────────────────
+OS01_GETOPT_PREFIX_DEFS := \
+    -Dgetopt=os01_getopt -Dgetopt_long=os01_getopt_long \
+    -Dgetopt_long_only=os01_getopt_long_only \
+    -Doptarg=os01_optarg -Doptind=os01_optind \
+    -Dopterr=os01_opterr -Doptopt=os01_optopt
+
+$(TEST_BLD)/user-getopt_long.o: $(LIBC_SRC)/unistd/getopt.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(OS01_GETOPT_PREFIX_DEFS) $(LIBC_INC) -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_libc-getopt-long = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(OS01_GETOPT_PREFIX_DEFS)
+LINK_GROUP_libc-getopt-long  = $(TEST_BLD)/user-getopt_long.o
+
+# ── libc string search extensions (memmem / memrchr / strcasestr) ─
+OS01_STREXT_PREFIX_DEFS := \
+    -Dmemmem=os01_memmem -Dmemrchr=os01_memrchr -Dstrcasestr=os01_strcasestr
+
+OS01_STREXT_DIR  := $(TEST_BLD)/user-strext
+OS01_STREXT_OBJS := \
+    $(OS01_STREXT_DIR)/memmem.o \
+    $(OS01_STREXT_DIR)/memrchr.o \
+    $(OS01_STREXT_DIR)/strcasestr.o
+
+$(OS01_STREXT_DIR)/%.o: $(LIBC_SRC)/string/%.c
+	@mkdir -p $(OS01_STREXT_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) $(OS01_STREXT_PREFIX_DEFS) $(LIBC_INC) -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_libc-string-ext = $(HOST_CFLAGS) $(FRAMEWORK_INC)
+LINK_GROUP_libc-string-ext  = $(OS01_STREXT_OBJS)
