@@ -526,6 +526,46 @@ def build_repo_v2(args: argparse.Namespace) -> int:
     roots = native.load_set_roots(args.image_set, set_dir)
     selected = native.select_closure(roots, available)
     out = Path(args.output)
+
+    repack_set: set[str] | None = None
+    reuse_records: dict[str, dict] = {}
+    old_obj_dir = out / "objects" / "sha256"
+    if args.only_repack:
+        raw_names = [x.strip() for x in args.only_repack.split(",") if x.strip()]
+        if not raw_names:
+            raise MissingOutputError("--only-repack requires at least one package name")
+        unknown = [n for n in raw_names if n not in selected]
+        if unknown:
+            raise MissingOutputError(
+                f"--only-repack package(s) not in set {args.image_set!r}: {', '.join(unknown)}"
+            )
+        candidate_repack = set(raw_names)
+        old_index_path = out / "INDEX.v2"
+        if old_index_path.is_file() and old_obj_dir.is_dir():
+            try:
+                old_meta, old_recs = v2.parse_index_v2(old_index_path.read_bytes())
+                meta_ok = (
+                    old_meta.get("arch") == args.arch
+                    and old_meta.get("platform") == args.platform
+                    and old_meta.get("abi") == args.abi
+                    and old_meta.get("target") == args.profile
+                )
+                by_name = {rec["name"]: rec for rec in old_recs}
+                if meta_ok and all(
+                    n in by_name and (old_obj_dir / by_name[n]["sha256"]).is_file()
+                    for n in selected
+                    if n not in candidate_repack
+                ):
+                    repack_set = candidate_repack
+                    reuse_records = by_name
+            except (FormatError, OSError, KeyError):
+                repack_set = None
+        if repack_set is None:
+            print(
+                "[mk_pkg_repo] incremental baseline incomplete; falling back to full build",
+                file=sys.stderr,
+            )
+
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / (out.name + ".tmp")
     if tmp.exists():
@@ -534,8 +574,20 @@ def build_repo_v2(args: argparse.Namespace) -> int:
     obj_dir = tmp / "objects" / "sha256"
     obj_dir.mkdir(parents=True, exist_ok=True)
     records: list[dict] = []
+    repacked_count = 0
     try:
         for name in selected:
+            if repack_set is not None and name not in repack_set:
+                record = reuse_records[name]
+                src_obj = old_obj_dir / record["sha256"]
+                dst_obj = obj_dir / record["sha256"]
+                if not dst_obj.exists():
+                    try:
+                        os.link(src_obj, dst_obj)
+                    except OSError:
+                        shutil.copy2(src_obj, dst_obj)
+                records.append(record)
+                continue
             desc = available[name]
             if desc["kind"] == "native":
                 archive, record = _native_package(
@@ -552,6 +604,7 @@ def build_repo_v2(args: argparse.Namespace) -> int:
                 )
             (obj_dir / record["sha256"]).write_bytes(archive)
             records.append(record)
+            repacked_count += 1
         meta = {
             "format": "2",
             "snapshot": str(snapshot),
@@ -573,10 +626,16 @@ def build_repo_v2(args: argparse.Namespace) -> int:
         else:
             out.unlink()
     os.replace(tmp, out)
-    print(
-        f"[mk_pkg_repo] wrote {len(records)} v2 package(s) for set {args.image_set} "
-        f"to {out / 'INDEX.v2'}"
-    )
+    if repack_set is not None:
+        print(
+            f"[mk_pkg_repo] incrementally repacked {repacked_count}/{len(records)} v2 package(s) "
+            f"for set {args.image_set} to {out / 'INDEX.v2'}"
+        )
+    else:
+        print(
+            f"[mk_pkg_repo] wrote {len(records)} v2 package(s) for set {args.image_set} "
+            f"to {out / 'INDEX.v2'}"
+        )
     return 0
 
 
@@ -605,6 +664,11 @@ def main() -> int:
     ap.add_argument("--channel", default=None)
     ap.add_argument("--only-package", default=None)
     ap.add_argument("--out-pkg-dir", type=Path, default=None)
+    ap.add_argument(
+        "--only-repack",
+        default=None,
+        help="Comma-separated package names to incrementally repack against existing --output INDEX.v2",
+    )
     args = ap.parse_args()
 
     if args.format == 2:

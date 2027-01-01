@@ -443,6 +443,7 @@ def fetch_channels(
     base_url: str | None = None,
     bucket: str | None = None,
     api_root: str | None = None,
+    pointer_only: bool = False,
 ) -> dict[str, Any]:
     store_path = Path(store)
     target = resolve_store_target(
@@ -476,7 +477,13 @@ def fetch_channels(
             payload = parsed["payload"]
             snapshot = payload["snapshot"]
             if snapshot not in hydrated_snapshots:
-                _hydrate_public_snapshot(client, store_path, snapshot, trust_keys)
+                _hydrate_public_snapshot(
+                    client,
+                    store_path,
+                    snapshot,
+                    trust_keys,
+                    include_objects=not pointer_only,
+                )
                 hydrated_snapshots.add(snapshot)
             release._atomic_write(local_path, data)
             channel_result[profile] = {
@@ -604,8 +611,8 @@ def push(
         "pointers_unchanged": [],
     }
 
-    # 1. Immutable package objects.
-    for digest in object_digests:
+    # 1. Immutable package objects (parallel upload/existence checks).
+    def _push_one_object(digest: str) -> str:
         if not SHA_RE.fullmatch(digest):
             raise GcsStoreError(f"invalid object digest {digest!r}")
         path = store_path / "objects" / "sha256" / digest
@@ -617,8 +624,7 @@ def push(
         name = f"objects/sha256/{digest}"
         uploaded = client.upload_create_only(name, data)
         if uploaded is not None:
-            summary["objects_uploaded"] += 1
-            continue
+            return "uploaded"
         _gen, meta = client.get_generation(name)
         local_md5 = base64.b64encode(hashlib.md5(data).digest()).decode("ascii")
         if (
@@ -626,14 +632,22 @@ def push(
             and meta.get("md5Hash") == local_md5
             and str(meta.get("size", "")) == str(len(data))
         ):
-            summary["objects_existing"] += 1
-            continue
+            return "existing"
         remote = client.api_download(name)
         if remote is None:
             raise GcsStoreError(f"{name}: create precondition failed but object is absent")
         if _sha256_bytes(remote) != digest:
             raise GcsConflictError(f"{name}: remote immutable object content differs")
-        summary["objects_existing"] += 1
+        return "existing"
+
+    if object_digests:
+        workers = min(8, len(object_digests))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for outcome in pool.map(_push_one_object, object_digests):
+                if outcome == "uploaded":
+                    summary["objects_uploaded"] += 1
+                else:
+                    summary["objects_existing"] += 1
 
     # 2. Immutable signed snapshots (release.json, release.sig and indexes).
     for snapshot in sorted(snapshots):
@@ -835,6 +849,7 @@ def _cmd_fetch_channels(args: argparse.Namespace) -> dict[str, Any]:
         base_url=args.base_url,
         bucket=args.bucket,
         api_root=args.api_base_url,
+        pointer_only=args.pointer_only,
     )
 
 
@@ -887,6 +902,11 @@ def main(argv: list[str] | None = None) -> int:
     p_fetch.add_argument("--policy", required=True, type=Path)
     p_fetch.add_argument("--trust", required=True, type=Path)
     p_fetch.add_argument("--channel", action="append", required=True)
+    p_fetch.add_argument(
+        "--pointer-only",
+        action="store_true",
+        help="download signed channel pointers and snapshot metadata without downloading package objects",
+    )
     add_url_options(p_fetch)
 
     p_push = sub.add_parser(

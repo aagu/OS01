@@ -422,5 +422,32 @@ class GcsStoreTests(unittest.TestCase):
         self.assertEqual(fetched["channels"]["testing"][PROFILE]["snapshot"], "snap-1")
 
 
+    def test_fetch_channels_pointer_only_skips_objects(self) -> None:
+        store = self.make_store("store-ptr")
+        repo = self.make_repo("a", b"payload-pointer-only\n")
+        published = self.publish(store, repo, snapshot="snap-ptr", sequence=1)
+        self.push(store)
+
+        fresh = self.make_store("fresh-ptr")
+        fetched = gcs_store.fetch_channels(
+            store=fresh,
+            lock_path=self.lock_file,
+            policy=self.policy,
+            trust_keys=self.trust_keys,
+            channels=["testing"],
+            pointer_only=True,
+            **self.url_kwargs(),
+        )
+        self.assertEqual(fetched["channels"]["testing"][PROFILE]["sequence"], 1)
+        self.assertEqual(fetched["channels"]["testing"][PROFILE]["snapshot"], "snap-ptr")
+        self.assertEqual(
+            fetched["channels"]["testing"][PROFILE]["release_sha256"],
+            published["release_sha256"],
+        )
+        # Metadata hydrated, but no objects/sha256/* files downloaded.
+        self.assertTrue((fresh / "snapshots" / "snap-ptr" / "release.json").is_file())
+        obj_dir = fresh / "objects" / "sha256"
+        self.assertFalse(obj_dir.exists() and any(obj_dir.iterdir()))
+
 if __name__ == "__main__":
     unittest.main()
