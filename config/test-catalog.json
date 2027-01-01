@@ -10939,7 +10939,8 @@
         "test_v2_recovery_boundaries",
         "test_ospkg_txn",
         "test_lock_error_messages",
-        "test_dev_repo"
+        "test_dev_repo",
+        "test_ospkg_time_sync"
       ],
       "source": "hosttests/cases/test_ospkg_suite.c",
       "subject": "ospkg",
