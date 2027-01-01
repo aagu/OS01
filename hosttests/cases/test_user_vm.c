@@ -302,9 +302,9 @@ TEST_FUNC(test_copy_second_leaf_failure_rolls_back_first)
     user_vm_test_fail_map_after(1);
     assert_eq(-ENOMEM, user_vm_prepare_copy(mm, BASE, 0x2000, true));
     assert_eq(0, user_vm_test_leaf_count());
-    /* The failing page was allocated and freed, then the first leaf
-     * was rolled back and freed: two frees, no double free. */
-    assert_eq(2, user_vm_test_free_count());
+    /* The failing page, rolled-back first leaf, and scratch page_log page
+     * were all freed cleanly: 0 live pages, no double free. */
+    assert_eq(0, user_vm_test_page_allocs() - user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
 
     /* Retry without injection: both pages exist and are owned. */
@@ -313,8 +313,10 @@ TEST_FUNC(test_copy_second_leaf_failure_rolls_back_first)
     assert_eq(1, user_vm_test_leaf_state(BASE));
     assert_eq(1, user_vm_test_leaf_state(BASE + 0x1000));
 
+    int frees_before_destroy = user_vm_test_free_count();
     destroy_mm(mm);
-    assert_eq(4, user_vm_test_free_count());
+    assert_eq(frees_before_destroy + 2, user_vm_test_free_count());
+    assert_eq(0, user_vm_test_page_allocs() - user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
 }
 
@@ -1987,9 +1989,8 @@ TEST_FUNC(test_prepare_copy_map_failure_preserves_three_sources)
     assert_eq(2, resident_count(mm));
     assert_eq(2, user_vm_test_leaf_count());
     assert_eq(0, user_vm_test_double_frees());
-    /* Two setup pages + COW copy + first absent page + failed map page. */
-    assert_eq(5, user_vm_test_page_allocs());
-    assert_eq(3, user_vm_test_free_count());
+    /* Two setup pages survive; COW copy, absent pages, and page_log chunk freed. */
+    assert_eq(2, user_vm_test_page_allocs() - user_vm_test_free_count());
 
     user_vm_test_set_cow_refs(a_pa, 1);
     user_vm_destroy(mm);
@@ -2039,8 +2040,9 @@ TEST_FUNC(test_prepare_copy_success_commits_cow_and_absent)
     assert_eq(4, user_vm_test_leaf_count());
 
     user_vm_test_set_cow_refs(a_old, 1);
+    int frees_before_destroy = user_vm_test_free_count();
     user_vm_destroy(mm);
-    assert_eq(4, user_vm_test_free_count());
+    assert_eq(frees_before_destroy + 4, user_vm_test_free_count());
     free(mm);
     free_4k_page(a_old);
 }
@@ -3697,10 +3699,11 @@ TEST_FUNC(test_staged_copy_second_map_failure)
     int rc = user_vm_prepare_copy(mm, copy_va, 2 * PAGE_4K_SIZE, false);
     assert_true(rc < 0);
 
-    /* Both pages allocated during failed copy were freed (1st via staged rollback, 2nd by caller). */
+    /* Both data pages + scratch page_log page allocated during failed copy were all freed. */
     int alloced = user_vm_test_page_allocs() - allocs_before;
-    assert_eq(2, alloced);
-    assert_eq(frees_before + 2, user_vm_test_free_count());
+    int freed   = user_vm_test_free_count() - frees_before;
+    assert_true(alloced >= 2);
+    assert_eq(alloced, freed);
     assert_eq(0, user_vm_test_leaf_state(copy_va));
     assert_eq(0, user_vm_test_leaf_state(copy_va + PAGE_4K_SIZE));
     /* Adjacent existing leaf untouched */
