@@ -441,9 +441,9 @@ def _native_package(
 
 
 def build_repo_v2(args: argparse.Namespace) -> int:
-    if not args.profile or not args.abi or not args.image_set:
+    if not args.profile or not args.abi or (not args.image_set and not args.only_package):
         raise MissingOutputError(
-            "format 2 requires --profile, --abi and --set selection inputs"
+            "format 2 requires --profile, --abi and --set (or --only-package) selection inputs"
         )
     build_dir = Path(args.build_dir)
     artifact_dir = Path(args.artifact_dir) if args.artifact_dir else build_dir / "artifacts" / "user"
@@ -474,15 +474,57 @@ def build_repo_v2(args: argparse.Namespace) -> int:
 
     recipes = native.load_native_recipes(recipes_dir)
     external = native.load_external_config(external_path)
-    roots = native.load_set_roots(args.image_set, set_dir)
     available = native.available_packages(recipes, external, args.arch)
-    selected = native.select_closure(roots, available)
     ctx = {
         "artifact_dir": artifact_dir,
         "sysroot": sysroot,
         "source_root": source_root,
         "build_dir": build_dir,
     }
+    if args.only_package:
+        if args.out_pkg_dir is None:
+            raise MissingOutputError("--only-package requires --out-pkg-dir")
+        pkg_name = args.only_package
+        if pkg_name not in available:
+            raise MissingOutputError(
+                f"package {pkg_name!r} is not declared for arch {args.arch!r}"
+            )
+        desc = available[pkg_name]
+        if desc["kind"] == "native":
+            archive, record = _native_package(
+                pkg_name, desc["recipe"], target=target, ctx=ctx,
+                compression=args.compression,
+                compressor=args.compressor, build_dir=build_dir,
+                lock_meta=lock_meta,
+            )
+        else:
+            archive, record = _external_package(
+                pkg_name, desc, target=target, build_dir=build_dir,
+                compression=args.compression,
+                compressor=args.compressor, lock_meta=lock_meta,
+            )
+        out_dir = Path(args.out_pkg_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        final_path = out_dir / f"{pkg_name}.ospkg"
+        tmp_path = out_dir / f".{pkg_name}.ospkg.{os.getpid()}.tmp"
+        try:
+            tmp_path.write_bytes(archive)
+            os.replace(tmp_path, final_path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        print(
+            f"[mk_pkg_repo] wrote {pkg_name} {record['version']} rev {record['revision']} "
+            f"({record['size']} bytes, sha256={record['sha256'][:12]}...) to {final_path}"
+        )
+        return 0
+
+    if not args.image_set:
+        raise MissingOutputError("--set is required when --only-package is not given")
+    if args.output is None:
+        raise MissingOutputError("--output is required when --only-package is not given")
+    roots = native.load_set_roots(args.image_set, set_dir)
+    selected = native.select_closure(roots, available)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / (out.name + ".tmp")
@@ -547,7 +589,7 @@ def main() -> int:
     ap.add_argument("--compression", default="zstd", choices=["zstd", "lz4", "gzip"])
     ap.add_argument("--compressor", default=None, type=Path,
                     help="Path to host ospkg-compress binary")
-    ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--output", default=None, type=Path)
     ap.add_argument("--format", type=int, default=1, choices=[1, 2])
     ap.add_argument("--profile", default=None)
     ap.add_argument("--abi", default=None)
@@ -561,6 +603,8 @@ def main() -> int:
     ap.add_argument("--lock", type=Path, default=None)
     ap.add_argument("--snapshot", default=None)
     ap.add_argument("--channel", default=None)
+    ap.add_argument("--only-package", default=None)
+    ap.add_argument("--out-pkg-dir", type=Path, default=None)
     args = ap.parse_args()
 
     if args.format == 2:

@@ -173,3 +173,52 @@ pkg-lock:
 	  --policy "$(PKG_RELEASE_POLICY)" \
 	  --trust "$(PKG_RELEASE_TRUST)" \
 	  $(foreach t,$(PKG_LOCK_TARGETS),--target "$(t)")
+
+# ---- Fast single-package dev build & local overlay proxy (OSPKG-6) ----
+DEV_PKG_DIR ?= $(BUILD_DIR)/dev-pkgs
+DEV_PROXY_PORT ?= 8080
+DEV_PROXY_CHANNEL ?= testing
+DEV_PROXY_HOST ?= 0.0.0.0
+PKG ?=
+
+ifneq ($(strip $(PKG)),)
+DEV_PKG_PREREQ_RAW := $(shell $(HOST_PYTHON3) "$(OS01_ROOT)/tools/pkg/native.py" prereqs --recipes-dir "$(PKG_NATIVE_RECIPES_DIR)" --external-config "$(PKG_EXTERNAL_CONFIG)" --package "$(PKG)" --arch "$(PKG_ARCH_DIR)" --artifact-dir "$(USER_ARTIFACT_DIR)" --sysroot "$(SYSROOT)" --source-root "$(OS01_ROOT)" --build-dir "$(BUILD_DIR)")
+ifneq ($(filter @prereq-error,$(DEV_PKG_PREREQ_RAW)),)
+$(error dev-pkg: package selection failed for PKG=$(PKG) ARCH=$(PKG_ARCH_DIR))
+endif
+DEV_PKG_DEPS := $(call pkg_map_prereqs,$(DEV_PKG_PREREQ_RAW))
+else
+DEV_PKG_DEPS :=
+endif
+
+.PHONY: dev-pkg dev-proxy
+dev-pkg: $(DEV_PKG_DEPS) $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HOST_COMPRESS))
+	@if [ -z "$(strip $(PKG))" ]; then \
+	  echo "dev-pkg: PKG=<name> is required (e.g. make dev-pkg PROFILE=aarch64-clang PKG=fand)" >&2; exit 2; \
+	fi
+	@python3 "$(OS01_ROOT)/scripts/mk_pkg_repo.py" \
+	  --format 2 \
+	  --build-dir "$(BUILD_DIR)" \
+	  --arch "$(PKG_ARCH_DIR)" \
+	  --platform "$(PKG_TARGET_PLATFORM)" \
+	  --abi "$(PKG_TARGET_ABI)" \
+	  --profile "$(PROFILE)" \
+	  --artifact-dir "$(USER_ARTIFACT_DIR)" \
+	  --sysroot "$(SYSROOT)" \
+	  --source-root "$(OS01_ROOT)" \
+	  --recipes-dir "$(PKG_NATIVE_RECIPES_DIR)" \
+	  --external-config "$(PKG_EXTERNAL_CONFIG)" \
+	  --lock "$(PKG_LOCK)" \
+	  --compression "$(PKG_COMPRESSION)" \
+	  --compressor "$(OSPKG_HOST_COMPRESS)" \
+	  --only-package "$(PKG)" \
+	  --out-pkg-dir "$(DEV_PKG_DIR)"
+
+dev-proxy:
+	@python3 "$(OS01_ROOT)/tools/pkg/dev_proxy.py" \
+	  --profile "$(PROFILE)" \
+	  --overlay-dir "$(DEV_PKG_DIR)" \
+	  --channel "$(DEV_PROXY_CHANNEL)" \
+	  --host "$(DEV_PROXY_HOST)" \
+	  --port "$(DEV_PROXY_PORT)" \
+	  $(if $(wildcard $(OSPKG_HOST_COMPRESS)),--compressor "$(OSPKG_HOST_COMPRESS)",)

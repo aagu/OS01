@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           python3 -m py_compile \
             tools/pkg/release.py tools/pkg/signing.py tools/pkg/trust_header.py \
-            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/pkg_cache_gc.py tools/pkg/lock_sync.py tools/pkg/sdk_publish.py tools/pkg/auto_bump_revision.py tools/pkg/keygen.py \
+            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/pkg_cache_gc.py tools/pkg/lock_sync.py tools/pkg/sdk_publish.py tools/pkg/auto_bump_revision.py tools/pkg/keygen.py tools/pkg/dev_proxy.py \
             scripts/prepare_ospkg_v2_e2e.py qemutests/ospkg_v2_e2e.py
           python3 tools/tests/test_pkg_release.py
           python3 tools/tests/test_pkg_image.py
@@ -90,6 +90,7 @@ jobs:
           python3 tools/tests/test_pkg_lock_sync_and_gc.py
           python3 tools/tests/test_pkg_auto_bump_revision.py
           python3 tools/tests/test_pkg_keygen.py
+          python3 tools/tests/test_pkg_dev_proxy.py
 
       - name: Package metadata preflight (offline)
         run: make pkg-preflight OFFLINE=1

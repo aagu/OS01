@@ -1988,6 +1988,301 @@ static void test_ospkg_txn(void)
     ospkg_rm_rf(base);
 }
 
+static void write_tar_member_buf(FILE *tf, const char *name, const void *data,
+                                 size_t len, mode_t mode)
+{
+    uint8_t hdr[512];
+    make_tar_hdr(hdr, name, '0', (uint64_t)len, mode, NULL);
+    assert(fwrite(hdr, 1, 512, tf) == 512);
+    if (len > 0) {
+        assert(fwrite(data, 1, len, tf) == len);
+        size_t rem = len % 512;
+        if (rem != 0) {
+            uint8_t pad[512];
+            memset(pad, 0, sizeof(pad));
+            assert(fwrite(pad, 1, 512 - rem, tf) == 512 - rem);
+        }
+    }
+}
+
+static void build_v2_dev_pkg(const char *repo_root, const char *name,
+                             const char *version, int revision,
+                             const char *arch, const char *platform,
+                             const char *abi, const char *type,
+                             const char *deps, const char *abs_path,
+                             const char *content, mode_t mode,
+                             char out_sha[OSPKG_MAX_SHA256],
+                             uint64_t *out_size,
+                             char out_manifest_sha[OSPKG_MAX_SHA256])
+{
+    char obj_dir[OSPKG_MAX_PATH];
+    snprintf(obj_dir, sizeof(obj_dir), "%s/objects/sha256", repo_root);
+    assert(ospkg_mkdir_p(obj_dir, 0755) == 0);
+
+    size_t clen = strlen(content);
+    char file_sha[OSPKG_MAX_SHA256];
+    assert(ospkg_sha256_buf(content, clen, file_sha) == 0);
+
+    char manifest[512];
+    int mlen = snprintf(manifest, sizeof(manifest), "file\t%s\t%04o\t%zu\t%s\n",
+                        abs_path, (unsigned)(mode & 07777u), clen, file_sha);
+    assert(mlen > 0 && (size_t)mlen < sizeof(manifest));
+    assert(ospkg_sha256_buf(manifest, (size_t)mlen, out_manifest_sha) == 0);
+
+    char pkginfo[2048];
+    int plen = snprintf(
+        pkginfo, sizeof(pkginfo),
+        "pkg_format=2\n"
+        "domain=runtime\n"
+        "name=%s\n"
+        "version=%s\n"
+        "revision=%d\n"
+        "arch=%s\n"
+        "platform=%s\n"
+        "abi=%s\n"
+        "type=%s\n"
+        "reboot_required=0\n"
+        "deps=%s\n"
+        "conflicts=-\n"
+        "description=dev test %s\n"
+        "manifest_sha256=%s\n"
+        "protected=0\n"
+        "test_only=0\n"
+        "license=MIT\n"
+        "license_files=-\n"
+        "config_files=-\n"
+        "instance_dirs=-\n"
+        "services=-\n"
+        "startup=-\n"
+        "applets=-\n",
+        name, version, revision, arch, platform, abi, type, deps, name,
+        out_manifest_sha);
+    assert(plen > 0 && (size_t)plen < sizeof(pkginfo));
+
+    char tar_path[OSPKG_MAX_PATH], zst_path[OSPKG_MAX_PATH];
+    snprintf(tar_path, sizeof(tar_path), "%s/.%s.tar", repo_root, name);
+    snprintf(zst_path, sizeof(zst_path), "%s/.%s.ospkg", repo_root, name);
+
+    FILE *tf = fopen(tar_path, "wb");
+    assert(tf != NULL);
+    write_tar_member_buf(tf, "PKGINFO", pkginfo, (size_t)plen, 0644);
+    write_tar_member_buf(tf, "MANIFEST", manifest, (size_t)mlen, 0644);
+    char rootfs_name[OSPKG_MAX_PATH];
+    snprintf(rootfs_name, sizeof(rootfs_name), "rootfs%s", abs_path);
+    write_tar_member_buf(tf, rootfs_name, content, clen, mode);
+    uint8_t eof_blk[1024];
+    memset(eof_blk, 0, sizeof(eof_blk));
+    assert(fwrite(eof_blk, 1, sizeof(eof_blk), tf) == sizeof(eof_blk));
+    fclose(tf);
+
+    zstd_file(tar_path, zst_path);
+    unlink(tar_path);
+
+    struct stat st;
+    assert(stat(zst_path, &st) == 0);
+    *out_size = (uint64_t)st.st_size;
+    assert(ospkg_sha256_file(zst_path, out_sha) == 0);
+
+    char final_obj[OSPKG_MAX_PATH];
+    snprintf(final_obj, sizeof(final_obj), "%s/%s", obj_dir, out_sha);
+    assert(rename(zst_path, final_obj) == 0);
+}
+
+static void write_dev_index_v2(const char *repo_root, const char *snap,
+                               const char *target, const char *arch,
+                               const char *platform, const char *abi,
+                               const char *rows)
+{
+    char dir[OSPKG_MAX_PATH], idx_path[OSPKG_MAX_PATH];
+    snprintf(dir, sizeof(dir), "%s/dev/%s/%s/%s", repo_root, arch, platform, abi);
+    assert(ospkg_mkdir_p(dir, 0755) == 0);
+    snprintf(idx_path, sizeof(idx_path), "%s/INDEX.v2", dir);
+    char buf[8192];
+    int n = snprintf(buf, sizeof(buf),
+                     "# ospkg-index-v2\n"
+                     "# format=2 snapshot=%s channel=local target=%s arch=%s platform=%s abi=%s\n"
+                     "%s",
+                     snap, target, arch, platform, abi, rows);
+    assert(n > 0 && (size_t)n < sizeof(buf));
+    write_str(idx_path, buf);
+}
+
+static void test_dev_repo(void)
+{
+    char base[] = "/tmp/ospkg_dev_repo_XXXXXX";
+    assert(mkdtemp(base) != NULL);
+
+    char root[OSPKG_MAX_PATH], repo[OSPKG_MAX_PATH];
+    snprintf(root, sizeof(root), "%s/root", base);
+    snprintf(repo, sizeof(repo), "%s/repo", base);
+
+    char p_proc[OSPKG_MAX_PATH], p_plat[OSPKG_MAX_PATH], p_bid[OSPKG_MAX_PATH];
+    snprintf(p_proc, sizeof(p_proc), "%s/proc", root);
+    assert(ospkg_mkdir_p(p_proc, 0755) == 0);
+    snprintf(p_plat, sizeof(p_plat), "%s/proc/platform", root);
+    snprintf(p_bid, sizeof(p_bid), "%s/proc/boot_id", root);
+    write_str(p_plat, "x86_64-uefi\n");
+    write_str(p_bid, "boot-dev-1\n");
+
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    setenv("OSPKG_ABI", "x86_64-sysv", 1);
+    setenv("OSPKG_TARGET", "x86_64-clang", 1);
+
+    char dev_url[OSPKG_MAX_URL];
+    snprintf(dev_url, sizeof(dev_url), "file://%s", repo);
+
+    /* 1. Build v1 of libfoo + app (app depends on libfoo>=0.1.0) */
+    char sha_lib1[OSPKG_MAX_SHA256], msha_lib1[OSPKG_MAX_SHA256];
+    char sha_app1[OSPKG_MAX_SHA256], msha_app1[OSPKG_MAX_SHA256];
+    uint64_t sz_lib1 = 0, sz_app1 = 0;
+    build_v2_dev_pkg(repo, "libfoo", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "lib", "-", "/lib/libfoo.so", "libfoo-build-1", 0755,
+                     sha_lib1, &sz_lib1, msha_lib1);
+    build_v2_dev_pkg(repo, "app", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "user", "libfoo>=0.1.0", "/bin/app", "app-build-1", 0755,
+                     sha_app1, &sz_app1, msha_app1);
+
+    char rows[4096];
+    snprintf(rows, sizeof(rows),
+             "app\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\tlibfoo>=0.1.0\t-\t%s\n"
+             "libfoo\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_app1, sha_app1, sha_app1, msha_app1,
+             (unsigned long long)sz_lib1, sha_lib1, sha_lib1, msha_lib1);
+    write_dev_index_v2(repo, "local-dev-11111111", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    /* Read-only list must not create /var/lib/pkg/cache */
+    char cache_dir[OSPKG_MAX_PATH];
+    snprintf(cache_dir, sizeof(cache_dir), "%s/var/lib/pkg/cache", root);
+    const char *list_args[] = { "--dev-repo", dev_url, "list" };
+    assert(run_v2_args(root, list_args, 3) == OSPKG_OK);
+    assert(!file_exists(cache_dir));
+
+    /* Mutual exclusion with --local-repo */
+    const char *mutex_args[] = { "--dev-repo", dev_url, "--local-repo", repo, "list" };
+    assert(run_v2_args(root, mutex_args, 5) == OSPKG_ERR_IO);
+
+    /* Pre-seed production signed state file and verify --dev-repo never touches it */
+    assert(ospkg_mkdir_p(cache_dir, 0755) == 0);
+    char state_path[OSPKG_MAX_PATH];
+    snprintf(state_path, sizeof(state_path),
+             "%s/signed-testing-x86_64-x86_64-uefi-x86_64-sysv.state", cache_dir);
+    const char *sentinel_state =
+        "ospkg-signed-state-v2\nformat=2\nchannel=testing\narch=x86_64\n"
+        "platform=x86_64-uefi\nabi=x86_64-sysv\nsequence=42\nsnapshot=2026-12-31-0001\n"
+        "release_sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        "index_sha256=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n";
+    write_str(state_path, sentinel_state);
+
+    /* dev-repo update + install app (pulls libfoo too) */
+    const char *upd_args[] = { "--dev-repo", dev_url, "update" };
+    assert(run_v2_args(root, upd_args, 3) == OSPKG_OK);
+    const char *inst_args[] = { "--dev-repo", dev_url, "install", "app" };
+    assert(run_v2_args(root, inst_args, 4) == OSPKG_OK);
+
+    char p_app[OSPKG_MAX_PATH], p_lib[OSPKG_MAX_PATH];
+    snprintf(p_app, sizeof(p_app), "%s/bin/app", root);
+    snprintf(p_lib, sizeof(p_lib), "%s/lib/libfoo.so", root);
+    assert_file_eq(p_app, "app-build-1");
+    assert_file_eq(p_lib, "libfoo-build-1");
+    assert_file_eq(state_path, sentinel_state);
+
+    /* 2. Rebuild BOTH app & libfoo with SAME version 0.1.0 & SAME rev 1 (different sha256) */
+    char sha_lib2[OSPKG_MAX_SHA256], msha_lib2[OSPKG_MAX_SHA256];
+    char sha_app2[OSPKG_MAX_SHA256], msha_app2[OSPKG_MAX_SHA256];
+    uint64_t sz_lib2 = 0, sz_app2 = 0;
+    build_v2_dev_pkg(repo, "libfoo", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "lib", "-", "/lib/libfoo.so", "libfoo-build-2-dev", 0755,
+                     sha_lib2, &sz_lib2, msha_lib2);
+    build_v2_dev_pkg(repo, "app", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "user", "libfoo>=0.1.0", "/bin/app", "app-build-2-dev", 0755,
+                     sha_app2, &sz_app2, msha_app2);
+    snprintf(rows, sizeof(rows),
+             "app\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\tlibfoo>=0.1.0\t-\t%s\n"
+             "libfoo\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_app2, sha_app2, sha_app2, msha_app2,
+             (unsigned long long)sz_lib2, sha_lib2, sha_lib2, msha_lib2);
+    write_dev_index_v2(repo, "local-dev-22222222", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+
+    /* `ospkg --dev-repo ... upgrade app` must upgrade BOTH app and transitive dep libfoo! */
+    const char *upg_app[] = { "--dev-repo", dev_url, "upgrade", "app" };
+    assert(run_v2_args(root, upg_app, 4) == OSPKG_OK);
+    assert_file_eq(p_app, "app-build-2-dev");
+    assert_file_eq(p_lib, "libfoo-build-2-dev");
+    assert_file_eq(state_path, sentinel_state);
+
+    /* 3. Rebuild app again (same version/rev) -> `install app` without --force upgrades it */
+    char sha_app3[OSPKG_MAX_SHA256], msha_app3[OSPKG_MAX_SHA256];
+    uint64_t sz_app3 = 0;
+    build_v2_dev_pkg(repo, "app", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "user", "libfoo>=0.1.0", "/bin/app", "app-build-3-dev", 0755,
+                     sha_app3, &sz_app3, msha_app3);
+    snprintf(rows, sizeof(rows),
+             "app\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\tlibfoo>=0.1.0\t-\t%s\n"
+             "libfoo\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tlib\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_app3, sha_app3, sha_app3, msha_app3,
+             (unsigned long long)sz_lib2, sha_lib2, sha_lib2, msha_lib2);
+    write_dev_index_v2(repo, "local-dev-33333333", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+    assert(run_v2_args(root, inst_args, 4) == OSPKG_OK);
+    assert_file_eq(p_app, "app-build-3-dev");
+
+    /* 4. Tampered object bytes must be rejected with OSPKG_ERR_VERIFY */
+    char sha_app4[OSPKG_MAX_SHA256], msha_app4[OSPKG_MAX_SHA256];
+    uint64_t sz_app4 = 0;
+    build_v2_dev_pkg(repo, "app", "0.1.0", 1, "x86_64", "any", "x86_64-sysv",
+                     "user", "libfoo>=0.1.0", "/bin/app", "app-build-4-dev", 0755,
+                     sha_app4, &sz_app4, msha_app4);
+    char obj4[OSPKG_MAX_PATH];
+    snprintf(obj4, sizeof(obj4), "%s/objects/sha256/%s", repo, sha_app4);
+    write_str(obj4, "tampered-corrupt-bytes");
+    snprintf(rows, sizeof(rows),
+             "app\t0.1.0\t1\truntime\tx86_64\tany\tx86_64-sysv\tuser\t%llu\t%s\tobjects/sha256/%s\tlibfoo>=0.1.0\t-\t%s\n",
+             (unsigned long long)sz_app4, sha_app4, sha_app4, msha_app4);
+    write_dev_index_v2(repo, "local-dev-44444444", "x86_64-clang",
+                       "x86_64", "x86_64-uefi", "x86_64-sysv", rows);
+    assert(run_v2_args(root, upg_app, 4) == OSPKG_ERR_VERIFY);
+    assert_file_eq(p_app, "app-build-3-dev");
+
+    /* 5. aarch64 opi6plus platform maps via ospkg_channel_platform() -> qemu-virt */
+    char root_a64[OSPKG_MAX_PATH];
+    snprintf(root_a64, sizeof(root_a64), "%s/root_a64", base);
+    snprintf(p_proc, sizeof(p_proc), "%s/proc", root_a64);
+    assert(ospkg_mkdir_p(p_proc, 0755) == 0);
+    snprintf(p_plat, sizeof(p_plat), "%s/proc/platform", root_a64);
+    snprintf(p_bid, sizeof(p_bid), "%s/proc/boot_id", root_a64);
+    write_str(p_plat, "opi6plus\n");
+    write_str(p_bid, "boot-a64-1\n");
+    setenv("OSPKG_ARCH", "aarch64", 1);
+    setenv("OSPKG_ABI", "aarch64-aapcs", 1);
+    setenv("OSPKG_TARGET", "aarch64-clang", 1);
+
+    char sha_fand[OSPKG_MAX_SHA256], msha_fand[OSPKG_MAX_SHA256];
+    uint64_t sz_fand = 0;
+    build_v2_dev_pkg(repo, "fand", "0.1.0", 1, "aarch64", "qemu-virt", "aarch64-aapcs",
+                     "user", "-", "/bin/fand", "fand-a64-dev", 0755,
+                     sha_fand, &sz_fand, msha_fand);
+    snprintf(rows, sizeof(rows),
+             "fand\t0.1.0\t1\truntime\taarch64\tqemu-virt\taarch64-aapcs\tuser\t%llu\t%s\tobjects/sha256/%s\t-\t-\t%s\n",
+             (unsigned long long)sz_fand, sha_fand, sha_fand, msha_fand);
+    write_dev_index_v2(repo, "local-dev-55555555", "aarch64-clang",
+                       "aarch64", "qemu-virt", "aarch64-aapcs", rows);
+
+    const char *inst_fand[] = { "--dev-repo", dev_url, "install", "fand" };
+    assert(run_v2_args(root_a64, list_args, 3) == OSPKG_OK);
+    assert(run_v2_args(root_a64, inst_fand, 4) == OSPKG_OK);
+    char p_fand[OSPKG_MAX_PATH];
+    snprintf(p_fand, sizeof(p_fand), "%s/bin/fand", root_a64);
+    assert_file_eq(p_fand, "fand-a64-dev");
+
+    /* Restore env for any subsequent tests */
+    setenv("OSPKG_ARCH", "x86_64", 1);
+    unsetenv("OSPKG_ABI");
+    unsetenv("OSPKG_TARGET");
+    ospkg_rm_rf(base);
+}
+
 HOST_CASE(ospkg, test_zstd_lz4_roundtrip, NULL, test_zstd_lz4_roundtrip, NULL)
 HOST_CASE(ospkg, test_codec_stream, NULL, test_codec_stream, NULL)
 HOST_CASE(ospkg, test_semver, NULL, test_semver, NULL)
@@ -2000,5 +2295,6 @@ HOST_CASE(ospkg, test_v2_sqlite3_scenarios, NULL, test_v2_sqlite3_scenarios, NUL
 HOST_CASE(ospkg, test_v2_recovery_boundaries, NULL, test_v2_recovery_boundaries, NULL)
 HOST_CASE(ospkg, test_ospkg_txn, NULL, test_ospkg_txn, NULL)
 HOST_CASE(ospkg, test_lock_error_messages, NULL, test_lock_error_messages, NULL)
+HOST_CASE(ospkg, test_dev_repo, NULL, test_dev_repo, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

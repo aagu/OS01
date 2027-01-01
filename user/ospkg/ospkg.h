@@ -268,6 +268,8 @@ typedef struct {
     bool dry_run;
     bool local_repo_mode;
     char local_repo[OSPKG_MAX_PATH];
+    bool dev_repo_mode;
+    char dev_repo_url[OSPKG_MAX_URL];
 } ospkg_ctx_t;
 
 typedef struct {
@@ -444,6 +446,8 @@ void ospkg_txn_clean_orphan_tmp(const ospkg_ctx_t *ctx);
 
 /* ---- ospkg_fetch.c ---- */
 int  ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes);
+int  ospkg_fetch_url_mem(const char *url, size_t max_bytes,
+                         char **out_buf, size_t *out_len);
 
 /* ---- ospkg_verify.c (statically linked mbedTLS ECDSA P-256) ---- */
 int  ospkg_verify_ecdsa_sha256(const char *public_key_hex,
@@ -466,6 +470,8 @@ int  ospkg_load_repo_conf(const ospkg_ctx_t *ctx, char *out_url, size_t url_sz,
 int  ospkg_update_signed_repo(const ospkg_ctx_t *ctx);
 int  ospkg_load_signed_index(const ospkg_ctx_t *ctx, const char *channel,
                              ospkg_index_t *out);
+bool ospkg_is_valid_repo_url(const char *u);
+int  ospkg_fetch_dev_index(const ospkg_ctx_t *ctx, ospkg_index_t *out);
 
 /* ---- ospkg_apply.c ---- */
 int  ospkg_apply_package(const ospkg_ctx_t *ctx,

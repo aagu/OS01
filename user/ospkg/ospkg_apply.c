@@ -1107,7 +1107,10 @@ static int apply_package_internal(const ospkg_ctx_t *ctx,
 
     /* Platform pre-check before download */
     if (strcmp(entry->platform, "any") != 0) {
-        if (!ctx->has_platform || strcmp(entry->platform, ctx->platform) != 0) {
+        const char *chan_plat = ospkg_channel_platform(ctx);
+        if (!ctx->has_platform ||
+            (strcmp(entry->platform, ctx->platform) != 0 &&
+             strcmp(entry->platform, chan_plat) != 0)) {
             fprintf(stderr, "ospkg: package %s requires platform '%s' (host is '%s')\n",
                     entry->name, entry->platform,
                     ctx->has_platform ? ctx->platform : "<unknown>");
@@ -2317,10 +2320,13 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
             }
             bool is_boot_pkg = (plan[i]->type == OSPKG_TYPE_KERNEL ||
                                 plan[i]->type == OSPKG_TYPE_BOOT);
+            const char *chan_plat = ospkg_channel_platform(ctx);
+            bool plat_ok = ctx->has_platform &&
+                           (strcmp(plan[i]->platform, ctx->platform) == 0 ||
+                            strcmp(plan[i]->platform, chan_plat) == 0);
             if (is_boot_pkg) {
                 if (strcmp(plan[i]->platform, "any") == 0 ||
-                    !ctx->has_platform ||
-                    strcmp(plan[i]->platform, ctx->platform) != 0 ||
+                    !plat_ok ||
                     strcmp(plan[i]->abi, ctx->abi) != 0) {
                     fprintf(stderr,
                             "ospkg: kernel/boot package %s requires platform '%s' abi '%s'\n",
@@ -2328,9 +2334,7 @@ int ospkg_preflight_plan(const ospkg_ctx_t *ctx, ospkg_db_t *db,
                     return OSPKG_ERR_VERIFY;
                 }
             } else {
-                if (strcmp(plan[i]->platform, "any") != 0 &&
-                    (!ctx->has_platform ||
-                     strcmp(plan[i]->platform, ctx->platform) != 0)) {
+                if (strcmp(plan[i]->platform, "any") != 0 && !plat_ok) {
                     fprintf(stderr, "ospkg: package %s requires platform '%s'\n",
                             plan[i]->name, plan[i]->platform);
                     return OSPKG_ERR_VERIFY;

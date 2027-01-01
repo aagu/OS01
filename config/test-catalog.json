@@ -11357,7 +11357,8 @@
         "test_v2_sqlite3_scenarios",
         "test_v2_recovery_boundaries",
         "test_ospkg_txn",
-        "test_lock_error_messages"
+        "test_lock_error_messages",
+        "test_dev_repo"
       ],
       "source": "hosttests/cases/test_ospkg_suite.c",
       "subject": "ospkg",
