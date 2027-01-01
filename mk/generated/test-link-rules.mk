@@ -330,6 +330,12 @@ $(TEST_BLD)/test_device_boot.o: $(TEST_CASES)/test_device_boot.c
 $(TEST_BLD)/test_device_boot.elf: $(TEST_BLD)/test_device_boot.o $(LINK_GROUP_device-boot)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_device-boot) -o $@ $^
 
+$(TEST_BLD)/test_diskfmt.o: $(TEST_CASES)/test_diskfmt.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_diskfmt)),$(LINK_CFLAGS_diskfmt),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_diskfmt.elf: $(TEST_BLD)/test_diskfmt.o $(LINK_GROUP_diskfmt)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_diskfmt) -o $@ $^
+
 $(TEST_BLD)/test_doom_config.o: $(TEST_CASES)/test_doom_config.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_doom-config)),$(LINK_CFLAGS_doom-config),$(HOST_CFLAGS)) -c $< -o $@
