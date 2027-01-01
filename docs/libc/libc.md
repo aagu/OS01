@@ -36,11 +36,12 @@ append）外加 shutdown（由 guest 的 nettest 用例验收）—— 详见验
 | time | T13 | `gmtime`/`localtime`/`_r`、`mktime`、`strftime`、`strptime`、`asctime`/`ctime`/`_r`、`tzset`、`timegm`、`difftime`、`clock` | `test_libc_time`（10 例） | `4dcf0693`、`b7c33ba6` |
 | path | T14 | `realpath` + `execl`/`execlp`/`execle`（`execvp` 的 PATH 搜索） | `test_libc_path`（24 例） | `7aeb732a`、`5f2d8936`、`77061c8d` |
 | dir | T15 | `opendir`/`readdir`/`closedir`/`dirfd`/`fdopendir`/`scandir`/`alphasort` | `test_libc_dir`（19 例） | `785e676f`、`22d2d5c3` |
+| regex | REGEX/M1 | POSIX BRE/ERE `regcomp`/`regexec`/`regerror`/`regfree`（musl 1.2.5 TRE）与 `<limits.h>` 常量 | `test_libc_regex`（7 例） | 见本分支提交 |
+| cli_ext | CLI_EXT/M2 | `getopt_long`/`getopt_long_only` 与 `memmem`/`memrchr`/`strcasestr` | `test_libc_getopt_long`（8 例）、`test_libc_string_ext`（4 例） | 见本分支提交 |
 
 用例数是 **2026-11-09 实测**的（直接跑 `build/x86_64-clang/host-test/*.elf` 的汇总行）。
 
-**本期不实现**（2026-11-09 用户决定）：POSIX 正则引擎（T16）与 glob/globfree 匹配。
-见 §5。
+**当前仍未实现**：`glob`/`globfree` 匹配（连同 `fnmatch` 完整 flags 改造）。POSIX 正则引擎（musl 1.2.5 TRE）与 GNU CLI/字符串扩展已于 2026-12-31 补齐，详见 §5。
 
 ---
 
@@ -67,9 +68,7 @@ make PROFILE=x86_64-clang test-libc-path-red
 make PROFILE=x86_64-clang test-libc-dir-red
 ```
 
-`LIBC_CASE=regex` 是**已登记但未交付**的组：报错是
-`LIBC_CASE='regex' is registered but not delivered in this stage.`，而不是
-`unknown LIBC_CASE` —— 它不是拼写错误，是"这一组本期不存在"。
+`regex` 与 `cli_ext` 组已接入 `audit_libc_api.py --audit`、`test_libc_regex` / `test_libc_getopt_long` / `test_libc_string_ext`（host 单元测试）以及 `64_libc_regex` / `66_libc_cli_ext`（guest `systest` 端到端用例）。
 
 ---
 
@@ -188,7 +187,7 @@ binary128 quad）、复数函数、`fenv`（异常标志）**均未实现**，`m
 
 | # | 限制 | 说明 |
 |---|---|---|
-| 1 | **POSIX 正则未实现** | `libc/include/regex.h` 仍是 T1 的**内联桩**：`regex_t` 就是 `int`，`regcomp()` 恒返回 0（"成功"）但什么都不编译，`regexec()` 恒返回 0（REG_NOMATCH），`regerror()` 只返回缓冲区长度，`regfree()` 是空操作。**2026-11-09 用户决定本期不实现**（T16 推迟到后续周期）。它不是"声明无定义"，但确实属于"假成功"，用它的代码会得到**静默错误的结果**。 |
+| 1 | **POSIX 正则（C locale / 字节语义）** | `libc/regex/` 已 vendored musl 1.2.5 TRE 引擎实现完整 POSIX BRE/ERE（`regcomp`/`regexec`/`regerror`/`regfree`，UTF-8 解码 + 仅 C locale 字符类，不含 `libk.a`）；非 ASCII Unicode 字符类（如中文 `[:alpha:]`）按 C locale 语义不匹配。 |
 | 2 | **glob / globfree 未实现** | 计划已排除（连同为它增加的 fnmatch 改造）。`glob.h`/`fnmatch.h` 存在但不属于本轮覆盖范围。 |
 | 3 | **只有 C locale** | 没有 `setlocale`，没有多字节/宽字符接口（无 `wchar_t`、无 `mbstowcs`）。`strftime` 的文本与 `%c`/`%x`/`%X` 都是 C locale 形态。 |
 | 4 | **TZ 规则不按日期重算** | POSIX TZ 解析器支持 `UTC0`、`<±hh:mm>`、`Jn`、`n`、`Mm.w.d` 形式；同一进程里 `setenv("TZ", …)`/`unsetenv("TZ")` 会刷新缓存。但**换算规则不会按 broken-down time 的日期重新计算** —— 用同一 TZ 解析不同日期的 DST 边界时，偏移取自上次刷新的缓存。 |
