@@ -559,6 +559,79 @@ HOST_CASE(itimer_suite, test_invalid_replace_preserves_old, NULL, test_invalid_r
 HOST_CASE(itimer_suite, test_early_rearm_and_periodic_coalesce, NULL, test_early_rearm_and_periodic_coalesce, NULL)
 HOST_CASE(itimer_suite, test_generic_timer_and_tick, NULL, test_generic_timer_and_tick, NULL)
 HOST_CASE(itimer_suite, test_threaded_overlap, NULL, test_threaded_overlap, NULL)
+static int timer_mod_cb_calls;
+static int timer_mod_self_rearm_left;
+static struct timer *timer_mod_self_node;
+
+static void timer_mod_cb(void *data)
+{
+    (void)data;
+    timer_mod_cb_calls++;
+    if (timer_mod_self_rearm_left > 0) {
+        timer_mod_self_rearm_left--;
+        timer_mod(timer_mod_self_node, 4);
+    }
+}
+
+static void test_timer_mod(void)
+{
+    struct timer tm;
+
+    reset_env();
+    timer_mod_cb_calls = 0;
+    timer_mod_self_rearm_left = 0;
+    timer_mod_self_node = &tm;
+
+    /* 0. NULL is a safe no-op */
+    timer_mod(NULL, 5);
+    assert_eq(0, count_timer_list());
+
+    /* 1. Arm from idle */
+    init_timer(&tm, timer_mod_cb, NULL, 0);
+    assert_eq(0, tm.active);
+    timer_mod(&tm, 10);
+    assert_eq(1, tm.active);
+    assert_eq(1, count_timer_list());
+    assert_eq(jiffies + 10, tm.expire_jiffies);
+
+    /* 2. Reschedule while already active: no duplicate node, old deadline ignored */
+    timer_mod(&tm, 25);
+    assert_eq(1, tm.active);
+    assert_eq(1, count_timer_list());
+    assert_eq(jiffies + 25, tm.expire_jiffies);
+
+    jiffies += 15;
+    do_timer(NULL);
+    assert_eq(0, timer_mod_cb_calls);
+    assert_eq(1, tm.active);
+
+    /* 3. Self-rearm inside callback (running==1, active==0): zero deadlock */
+    timer_mod_self_rearm_left = 1;
+    jiffies += 10; /* now at +25 */
+    do_timer(NULL);
+    assert_eq(1, timer_mod_cb_calls);
+    assert_eq(1, tm.active);
+    assert_eq(0, tm.running);
+    assert_eq(1, count_timer_list());
+    assert_eq(jiffies + 4, tm.expire_jiffies);
+
+    /* Self-rearmed timer fires on +4 and does not rearm again */
+    jiffies += 4;
+    do_timer(NULL);
+    assert_eq(2, timer_mod_cb_calls);
+    assert_eq(0, tm.active);
+    assert_eq(0, count_timer_list());
+
+    /* 4. Overflow clamp to UINT64_MAX */
+    jiffies = UINT64_MAX - 2ULL;
+    timer_mod(&tm, 10);
+    assert_eq(1, tm.active);
+    assert_eq(UINT64_MAX, tm.expire_jiffies);
+    del_timer(&tm);
+    assert_eq(0, count_timer_list());
+}
+
 HOST_CASE(itimer_suite, test_timer_rearm_if_idle, NULL, test_timer_rearm_if_idle, NULL)
+HOST_CASE(itimer_suite, test_timer_mod, NULL, test_timer_mod, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

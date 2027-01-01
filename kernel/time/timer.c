@@ -205,6 +205,21 @@ void timer_rearm_if_idle(timer_t *timer, uint64_t delay_ticks)
     }
 }
 
+void timer_mod(struct timer *timer, uint64_t delay_ticks)
+{
+    if (!timer)
+        return;
+
+    uint64_t flags = spin_lock_irqsave(&timer_lock);
+    timer_remove_locked(timer);
+    uint64_t cur = jiffies;
+    timer->expire_jiffies = (delay_ticks <= UINT64_MAX - cur)
+        ? (cur + delay_ticks)
+        : UINT64_MAX;
+    timer_insert_locked(timer);
+    spin_unlock_irqrestore(&timer_lock, flags);
+}
+
 void del_timer(timer_t * timer)
 {
     uint64_t flags = spin_lock_irqsave(&timer_lock);
