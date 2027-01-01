@@ -1408,7 +1408,10 @@ int ospkg_verify_and_scan_pkg(const ospkg_ctx_t *ctx,
         goto fail;
     }
     if (strcmp(out_info->platform, "any") != 0) {
-        if (!ctx->has_platform || strcmp(out_info->platform, ctx->platform) != 0) {
+        const char *chan_plat = ospkg_channel_platform(ctx);
+        if (!ctx->has_platform ||
+            (strcmp(out_info->platform, ctx->platform) != 0 &&
+             strcmp(out_info->platform, chan_plat) != 0)) {
             fprintf(stderr, "ospkg: platform mismatch (%s != %s)\n",
                     out_info->platform, ctx->has_platform ? ctx->platform : "<unknown>");
             goto fail;

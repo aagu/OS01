@@ -30,7 +30,7 @@ typedef struct {
     size_t len;
 } sline_t;
 
-static bool is_valid_repo_url(const char *u)
+bool ospkg_is_valid_repo_url(const char *u)
 {
     if (!u) return false;
     size_t l = strlen(u);
@@ -79,7 +79,7 @@ static int parse_repo_conf_buf(const char *buf, size_t len,
         const char *val = eq + 1;
         if (strcmp(key, "url") == 0) {
             if (have_url) return -1;
-            if (!is_valid_repo_url(val)) return -1;
+            if (!ospkg_is_valid_repo_url(val)) return -1;
             size_t vl = strlen(val);
             while (vl > 7 && val[vl - 1] == '/') vl--;
             if (vl >= url_sz) return -1;
@@ -655,4 +655,33 @@ fail:
     free(sig_buf);
     free(idx_buf);
     return rc;
+}
+
+int ospkg_fetch_dev_index(const ospkg_ctx_t *ctx, ospkg_index_t *out)
+{
+    if (!ctx || !out || !ctx->dev_repo_mode || !ctx->dev_repo_url[0]) {
+        return OSPKG_ERR_IO;
+    }
+    const char *chan_plat = ospkg_channel_platform(ctx);
+    char url[OSPKG_MAX_URL + 160];
+    int n = snprintf(url, sizeof(url), "%s/dev/%s/%s/%s/INDEX.v2",
+                     ctx->dev_repo_url, ctx->arch, chan_plat, ctx->abi);
+    if (n < 0 || (size_t)n >= sizeof(url)) {
+        return OSPKG_ERR_IO;
+    }
+    char *buf = NULL;
+    size_t len = 0;
+    int rc = ospkg_fetch_url_mem(url, OSPKG_INDEX_MAX_BYTES, &buf, &len);
+    if (rc != OSPKG_OK) {
+        fprintf(stderr, "ospkg: failed to fetch dev-repo index %s\n", url);
+        return rc;
+    }
+    if (ospkg_parse_index_v2_buf(buf, len, ctx->arch, chan_plat,
+                                 ctx->abi, ctx->target, out) != 0) {
+        free(buf);
+        fprintf(stderr, "ospkg: dev-repo INDEX.v2 failed validation\n");
+        return OSPKG_ERR_VERIFY;
+    }
+    free(buf);
+    return OSPKG_OK;
 }

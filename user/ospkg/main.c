@@ -8,7 +8,7 @@
 static void print_usage(void)
 {
     fprintf(stderr,
-            "Usage: ospkg [--root <dir>] [--force] [--allow-downgrade] [--dry-run] <command> [args]\n"
+            "Usage: ospkg [--root <dir>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] <command> [args]\n"
             "Commands:\n"
             "  update               Sync remote INDEX.txt\n"
             "  list                 List available and installed packages (read-only)\n"
@@ -24,8 +24,37 @@ static void print_usage(void)
             "  recover              Recover an incomplete transaction\n");
 }
 
+static bool upgrade_candidate(const ospkg_index_entry_t *e,
+                              const ospkg_db_entry_t *inst,
+                              bool dev_repo_mode)
+{
+    int cmp = ospkg_cmp_ver(&e->version, &inst->version);
+    if (cmp > 0) return true;
+    if (cmp < 0) return false;
+    if (e->format == 2 && inst->format == 2) {
+        if (e->revision > inst->revision) return true;
+        if (dev_repo_mode && e->revision == inst->revision &&
+            e->sha256[0] != '\0' && inst->sha256[0] != '\0' &&
+            strcmp(e->sha256, inst->sha256) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int cmd_update(const ospkg_ctx_t *ctx)
 {
+    if (ctx->dev_repo_mode) {
+        ospkg_index_t didx;
+        int rc = ospkg_fetch_dev_index(ctx, &didx);
+        if (rc != OSPKG_OK) {
+            return rc;
+        }
+        printf("ospkg: dev-repo index reachable (%zu packages for %s, snapshot %s; not persisted)\n",
+               didx.count, ctx->arch, didx.snapshot);
+        ospkg_index_free(&didx);
+        return OSPKG_OK;
+    }
     if (ospkg_repo_conf_exists(ctx)) {
         int rc = ospkg_update_signed_repo(ctx);
         if (rc != OSPKG_OK) {
@@ -119,6 +148,9 @@ static int cmd_list(const ospkg_ctx_t *ctx)
 
     ospkg_index_t idx;
     bool have_idx = false;
+    if (ctx->dev_repo_mode) {
+        have_idx = (ospkg_fetch_dev_index(ctx, &idx) == OSPKG_OK);
+    } else
 #ifdef OSPKG_TEST_LOCAL_REPO
     if (ctx->local_repo_mode) {
         have_idx = (ospkg_load_local_repo_index(ctx, ctx->local_repo, &idx) == 0);
@@ -137,8 +169,11 @@ static int cmd_list(const ospkg_ctx_t *ctx)
     if (have_idx) {
         for (size_t i = 0; i < idx.count; i++) {
             const ospkg_index_entry_t *e = &idx.entries[i];
+            const char *chan_plat = ospkg_channel_platform(ctx);
             if (strcmp(e->platform, "any") != 0) {
-                if (!ctx->has_platform || strcmp(e->platform, ctx->platform) != 0) {
+                if (!ctx->has_platform ||
+                    (strcmp(e->platform, ctx->platform) != 0 &&
+                     strcmp(e->platform, chan_plat) != 0)) {
                     continue;
                 }
             }
@@ -146,7 +181,7 @@ static int cmd_list(const ospkg_ctx_t *ctx)
             if (!inst) {
                 printf("%-20s %-12s %-8s %s\n",
                        e->name, e->version_str, ospkg_type_to_str(e->type), "[available]");
-            } else if (ospkg_cmp_ver(&e->version, &inst->version) > 0) {
+            } else if (upgrade_candidate(e, inst, ctx->dev_repo_mode)) {
                 printf("%-20s %-12s %-8s [upgradable: %s -> %s]\n",
                        e->name, inst->version_str, ospkg_type_to_str(e->type),
                        inst->version_str, e->version_str);
@@ -175,7 +210,8 @@ static int collect_install_plan(const ospkg_index_t *idx,
                                 const ospkg_index_entry_t **plan,
                                 size_t *plan_count,
                                 size_t plan_cap,
-                                bool is_root_target)
+                                bool is_root_target,
+                                bool dev_repo_mode)
 {
     const ospkg_index_entry_t *e = ospkg_index_find(idx, name);
     if (!e) {
@@ -196,11 +232,7 @@ static int collect_install_plan(const ospkg_index_t *idx,
     const ospkg_db_entry_t *inst = ospkg_db_find_const(db, name);
     bool need_add = is_root_target || !inst;
     if (!need_add && inst) {
-        if (ospkg_cmp_ver(&e->version, &inst->version) > 0) {
-            need_add = true;
-        } else if (ospkg_cmp_ver(&e->version, &inst->version) == 0 &&
-                   e->format == 2 && inst->format == 2 &&
-                   e->revision > inst->revision) {
+        if (upgrade_candidate(e, inst, dev_repo_mode)) {
             need_add = true;
         }
     }
@@ -215,6 +247,9 @@ static int collect_install_plan(const ospkg_index_t *idx,
         bool dep_ok = false;
         if (dinst && ospkg_dep_satisfied(dinst->version_str, dep)) {
             dep_ok = true;
+            if (dev_repo_mode && didx && upgrade_candidate(didx, dinst, true)) {
+                dep_ok = false;
+            }
         }
         if (!dep_ok) {
             if (!didx) {
@@ -227,7 +262,7 @@ static int collect_install_plan(const ospkg_index_t *idx,
                 return OSPKG_ERR_IO;
             }
             int rc = collect_install_plan(idx, db, dep->name, plan, plan_count,
-                                          plan_cap, false);
+                                          plan_cap, false, dev_repo_mode);
             if (rc != OSPKG_OK) return rc;
         }
     }
@@ -301,6 +336,17 @@ static int load_index_and_repo(const ospkg_ctx_t *ctx, char *repo_url,
                                ospkg_ctx_t *out_ctx)
 {
     *out_ctx = *ctx;
+    if (ctx->dev_repo_mode) {
+        int rc = ospkg_fetch_dev_index(ctx, idx);
+        if (rc != OSPKG_OK) {
+            return rc;
+        }
+        snprintf(repo_url, repo_sz, "%s", ctx->dev_repo_url);
+        if (idx->snapshot[0]) {
+            snprintf(out_ctx->snapshot, sizeof(out_ctx->snapshot), "%s", idx->snapshot);
+        }
+        return OSPKG_OK;
+    }
 #ifdef OSPKG_TEST_LOCAL_REPO
     if (ctx->local_repo_mode) {
         if (ospkg_load_local_repo_index(ctx, ctx->local_repo, idx) != 0) {
@@ -378,7 +424,7 @@ static int run_plan_or_legacy(const ospkg_ctx_t *ctx, const char *repo_url,
                               ospkg_db_t *db)
 {
     if (plan_count == 0) return OSPKG_OK;
-    bool use_v2 = db->format == 2 || plan[0]->format == 2;
+    bool use_v2 = db->format == 2 || plan[0]->format == 2 || ctx->dev_repo_mode;
 #ifdef OSPKG_TEST_LOCAL_REPO
     if (ctx->local_repo_mode) use_v2 = true;
 #endif
@@ -435,8 +481,7 @@ static int cmd_install(const ospkg_ctx_t *ctx, const char *const *names,
                     break;
                 }
             } else if (cmp == 0) {
-                bool rev_newer = (target->format == 2 && inst->format == 2 &&
-                                  target->revision > inst->revision);
+                bool rev_newer = upgrade_candidate(target, inst, ctx->dev_repo_mode);
                 if (!rev_newer && !ctx->force) {
                     if (ctx->dry_run && db.format == 2 &&
                         strcmp(inst->disposition, "dependency") == 0) {
@@ -450,7 +495,7 @@ static int cmd_install(const ospkg_ctx_t *ctx, const char *const *names,
         if (need) {
             any_action = true;
             rc = collect_install_plan(&idx, &db, name, plan, &plan_count,
-                                      OSPKG_INDEX_MAX_RECORDS, true);
+                                      OSPKG_INDEX_MAX_RECORDS, true, ctx->dev_repo_mode);
         }
     }
 
@@ -467,16 +512,6 @@ static int cmd_install(const ospkg_ctx_t *ctx, const char *const *names,
     ospkg_index_free(&idx);
     ospkg_db_free(&db);
     return rc;
-}
-
-static bool upgrade_candidate(const ospkg_index_entry_t *e,
-                              const ospkg_db_entry_t *inst)
-{
-    int cmp = ospkg_cmp_ver(&e->version, &inst->version);
-    if (cmp > 0) return true;
-    if (cmp < 0) return false;
-    if (e->format == 2 && inst->format == 2 && e->revision > inst->revision) return true;
-    return false;
 }
 
 static int cmd_upgrade(const ospkg_ctx_t *ctx, const char *opt_name)
@@ -512,25 +547,28 @@ static int cmd_upgrade(const ospkg_ctx_t *ctx, const char *opt_name)
             ospkg_db_free(&db);
             return OSPKG_ERR_IO;
         }
-        if (!upgrade_candidate(e, inst) && !ctx->force) {
+        if (!upgrade_candidate(e, inst, ctx->dev_repo_mode) && !ctx->force) {
             printf("ospkg: %s (%s) is up to date\n", opt_name, inst->version_str);
             ospkg_index_free(&idx);
             ospkg_db_free(&db);
             return OSPKG_OK;
         }
         rc = collect_install_plan(&idx, &db, opt_name, plan, &plan_count,
-                                  OSPKG_INDEX_MAX_RECORDS, true);
+                                  OSPKG_INDEX_MAX_RECORDS, true, ctx->dev_repo_mode);
     } else {
         for (size_t i = 0; i < db.count && rc == OSPKG_OK; i++) {
             const ospkg_index_entry_t *e = ospkg_index_find(&idx, db.entries[i].name);
             if (!e) continue;
+            const char *chan_plat = ospkg_channel_platform(ctx);
             if (strcmp(e->platform, "any") != 0 &&
-                (!ctx->has_platform || strcmp(e->platform, ctx->platform) != 0)) {
+                (!ctx->has_platform ||
+                 (strcmp(e->platform, ctx->platform) != 0 &&
+                  strcmp(e->platform, chan_plat) != 0))) {
                 continue;
             }
-            if (upgrade_candidate(e, &db.entries[i])) {
+            if (upgrade_candidate(e, &db.entries[i], ctx->dev_repo_mode)) {
                 rc = collect_install_plan(&idx, &db, e->name, plan, &plan_count,
-                                          OSPKG_INDEX_MAX_RECORDS, true);
+                                          OSPKG_INDEX_MAX_RECORDS, true, ctx->dev_repo_mode);
             }
         }
         if (plan_count == 0 && rc == OSPKG_OK) {
@@ -539,7 +577,7 @@ static int cmd_upgrade(const ospkg_ctx_t *ctx, const char *opt_name)
     }
 
     if (rc == OSPKG_OK && plan_count > 0) {
-        bool use_v2 = db.format == 2 || plan[0]->format == 2;
+        bool use_v2 = db.format == 2 || plan[0]->format == 2 || ctx->dev_repo_mode;
 #ifdef OSPKG_TEST_LOCAL_REPO
         if (ctx->local_repo_mode) use_v2 = true;
 #endif
@@ -579,6 +617,7 @@ int ospkg_main(int argc, char **argv)
     bool force = false;
     bool allow_downgrade = false;
     bool dry_run = false;
+    const char *dev_repo = NULL;
 #ifdef OSPKG_TEST_LOCAL_REPO
     const char *local_repo = NULL;
 #endif
@@ -598,6 +637,12 @@ int ospkg_main(int argc, char **argv)
             allow_downgrade = true;
         } else if (strcmp(argv[i], "--dry-run") == 0) {
             dry_run = true;
+        } else if (strcmp(argv[i], "--dev-repo") == 0) {
+            if (i + 1 >= argc) {
+                print_usage();
+                return OSPKG_ERR_IO;
+            }
+            dev_repo = argv[++i];
 #ifdef OSPKG_TEST_LOCAL_REPO
         } else if (strcmp(argv[i], "--local-repo") == 0) {
             if (i + 1 >= argc) {
@@ -630,11 +675,32 @@ int ospkg_main(int argc, char **argv)
     ctx.allow_downgrade = allow_downgrade;
     ctx.dry_run = dry_run;
 #ifdef OSPKG_TEST_LOCAL_REPO
+    if (local_repo && dev_repo) {
+        fprintf(stderr, "ospkg: --dev-repo and --local-repo are mutually exclusive\n");
+        return OSPKG_ERR_IO;
+    }
     if (local_repo) {
         ctx.local_repo_mode = true;
         snprintf(ctx.local_repo, sizeof(ctx.local_repo), "%s", local_repo);
     }
 #endif
+    if (dev_repo) {
+        if (!ospkg_is_valid_repo_url(dev_repo)) {
+            fprintf(stderr, "ospkg: invalid --dev-repo URL '%s'\n", dev_repo);
+            return OSPKG_ERR_IO;
+        }
+        size_t vl = strlen(dev_repo);
+        while (vl > 7 && dev_repo[vl - 1] == '/') vl--;
+        if (vl >= sizeof(ctx.dev_repo_url)) {
+            fprintf(stderr, "ospkg: --dev-repo URL too long\n");
+            return OSPKG_ERR_IO;
+        }
+        memcpy(ctx.dev_repo_url, dev_repo, vl);
+        ctx.dev_repo_url[vl] = '\0';
+        ctx.dev_repo_mode = true;
+        fprintf(stderr, "ospkg: WARNING: using unsigned --dev-repo %s (session only, not persisted)\n",
+                ctx.dev_repo_url);
+    }
 
     const char *cmd = pos_args[0];
 

@@ -366,9 +366,19 @@ def make_context(args: argparse.Namespace) -> dict[str, Path]:
 def cmd_prereqs(args: argparse.Namespace) -> int:
     recipes = load_native_recipes(Path(args.recipes_dir))
     external = load_external_config(Path(args.external_config) if args.external_config else None)
-    roots = load_set_roots(args.image_set, Path(args.set_dir))
     available = available_packages(recipes, external, args.arch)
-    selected = select_closure(roots, available)
+    if args.package:
+        if args.image_set is not None:
+            raise NativeError("--package and --set are mutually exclusive")
+        if args.package not in available:
+            raise NativeError(
+                f"package {args.package!r} is not available for arch {args.arch!r}"
+            )
+        selected = [args.package]
+    else:
+        image_set = args.image_set if args.image_set is not None else "base"
+        roots = load_set_roots(image_set, Path(args.set_dir))
+        selected = select_closure(roots, available)
     ctx = make_context(args)
     tokens: list[str] = []
     seen: set[str] = set()
@@ -396,7 +406,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--recipes-dir", type=Path, default=ROOT / "config" / "packages")
     p.add_argument("--external-config", type=Path, default=ROOT / "config" / "packages" / "external.json")
     p.add_argument("--set-dir", type=Path, default=ROOT / "config" / "image-sets")
-    p.add_argument("--set", dest="image_set", default="base")
+    p.add_argument("--set", dest="image_set", default=None)
+    p.add_argument("--package", dest="package", default=None)
     p.add_argument("--arch", required=True, choices=ARCHES)
     p.add_argument("--artifact-dir", required=True)
     p.add_argument("--sysroot", required=True)
