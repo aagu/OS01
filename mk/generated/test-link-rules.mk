@@ -912,6 +912,12 @@ $(TEST_BLD)/test_pmm_slab_lock_suite.o: $(TEST_CASES)/test_pmm_slab_lock_suite.c
 $(TEST_BLD)/test_pmm_slab_lock_suite.elf: $(TEST_BLD)/test_pmm_slab_lock_suite.o $(LINK_GROUP_pmm-slab-lock-suite)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pmm-slab-lock-suite) -o $@ $^
 
+$(TEST_BLD)/test_pmm_subpage_meta.o: $(TEST_CASES)/test_pmm_subpage_meta.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_pmm-subpage-meta)),$(LINK_CFLAGS_pmm-subpage-meta),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_pmm_subpage_meta.elf: $(TEST_BLD)/test_pmm_subpage_meta.o $(LINK_GROUP_pmm-subpage-meta)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_pmm-subpage-meta) -o $@ $^
+
 $(TEST_BLD)/test_poll_suite.o: $(TEST_CASES)/test_poll_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_poll-suite)),$(LINK_CFLAGS_poll-suite),$(HOST_CFLAGS)) -c $< -o $@

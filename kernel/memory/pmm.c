@@ -96,9 +96,13 @@ struct subpage_pool {
     uint64_t    bitmap[SUBPAGE_4K_COUNT / 64];
     uint32_t    alloc_count;
     uint16_t    cow_count[SUBPAGE_4K_COUNT];  // COW refcount: how many COW PTEs map each 4KB slot
+    uint32_t    page_meta[SUBPAGE_4K_COUNT];  // Per-4K-page atomic metadata word (accessed via __atomic_*)
 };
 
-static list_t      subpage_pools;
+_Static_assert(sizeof(struct subpage_pool) <= PAGE_4K_SIZE,
+               "subpage_pool must fit within slot 0 (4 KiB)");
+
+static list_t      subpage_pools = { .prev = &subpage_pools, .next = &subpage_pools };
 static spinlock_T  subpage_lock = SPINLOCK_INIT;
 static spinlock_T  pmm_lock     = SPINLOCK_INIT;
 
@@ -158,6 +162,7 @@ void pmm_init(const struct boot_context *ctx)
         log_err("[smp] FATAL: no usable RAM after exclusions\n");
         arch_cpu_halt();
     }
+    PMMngr.lowest_ram = lowest_ram;
     uint64_t ram_span_pages = (highest_ram - lowest_ram) / MEMORY_RANGE_GRANULE;
     if (ram_span_pages == 0) ram_span_pages = 1;   /* floor 1 */
 
@@ -479,10 +484,36 @@ void pmm_get_stats(struct pmm_stats *out)
     out->free_bytes     = acc.free_bytes;
 }
 
+/* O(1) RAM-hole-safe lookup of the 2 MiB subpage_pool containing `phys`.
+ * Safe to call lock-free once pmm_init() has populated PMMngr.pages_struct. */
+static struct subpage_pool *pmm_subpage_pool_lookup(uint64_t phys)
+{
+    if (!PMMngr.pages_struct || PMMngr.pages_size == 0)
+        return NULL;
+    uint64_t lowest = PMMngr.lowest_ram ? PMMngr.lowest_ram
+                                        : PMMngr.pages_struct[0].phy_address;
+    uint64_t base_pa = phys & PAGE_2M_MASK;
+    if (base_pa < lowest)
+        return NULL;
+    uint64_t idx = (base_pa - lowest) >> PAGE_2M_SHIFT;
+    if (idx >= PMMngr.pages_size)
+        return NULL;
+    struct Page *pg = &PMMngr.pages_struct[idx];
+    if (pg->zone_struct == NULL || pg->phy_address != base_pa)
+        return NULL;
+    if ((__atomic_load_n(&pg->attribute, __ATOMIC_ACQUIRE) & PG_SubpagePool) == 0)
+        return NULL;
+    return (struct subpage_pool *)Phy_To_Virt(base_pa);
+}
+
 // Find the subpage_pool containing phys, or NULL.  Must be called with
-// subpage_lock held.  Extracted from free_4k_page's pool walk.
+// subpage_lock held.  Uses O(1) pages_struct lookup in production and falls
+// back to the subpage_pools list only when pages_struct is absent (early/host).
 static struct subpage_pool *find_pool_locked(uint64_t phys)
 {
+    struct subpage_pool *fast = pmm_subpage_pool_lookup(phys);
+    if (fast)
+        return fast;
     list_t *pos = subpage_pools.next;
     while (pos != &subpage_pools) {
         struct subpage_pool *pool =
@@ -650,6 +681,22 @@ bool pmm_4k_page_allocated(uint64_t phys)
     return allocated;
 }
 
+uint32_t *pmm_4k_meta_ptr(uint64_t phys)
+{
+    if (!phys || (phys & (PAGE_4K_SIZE - 1)) != 0)
+        return NULL;
+    struct subpage_pool *pool = pmm_subpage_pool_lookup(phys);
+    if (!pool)
+        return NULL;
+    uint32_t slot = (uint32_t)((phys - pool->base_phys) >> PAGE_4K_SHIFT);
+    if (slot == 0 || slot >= SUBPAGE_4K_COUNT)
+        return NULL;
+    uint64_t word = __atomic_load_n(&pool->bitmap[slot / 64], __ATOMIC_ACQUIRE);
+    if ((word & (UINT64_C(1) << (slot % 64))) == 0)
+        return NULL;
+    return &pool->page_meta[slot];
+}
+
 #if AARCH64_EL0_TEST || defined(AARCH64_USER_RUNTIME_TEST)
 uint64_t pmm_probe_4k_allocated_count(void)
 {
@@ -687,9 +734,12 @@ uint64_t alloc_4k_page_in_range(uint64_t min_pa, uint64_t limit_pa)
                     uint64_t phys = pool->base_phys + (uint64_t)slot * PAGE_4K_SIZE;
                     if (phys >= min_pa && phys < limit_pa &&
                         PAGE_4K_SIZE <= limit_pa - phys) {
-                        pool->bitmap[i] |= (1ULL << bit);
-                        pool->alloc_count++;
                         pool->cow_count[slot] = 0;
+                        __atomic_store_n(&pool->page_meta[slot], 0u, __ATOMIC_RELAXED);
+                        __atomic_store_n(&pool->bitmap[i],
+                                         pool->bitmap[i] | (1ULL << bit),
+                                         __ATOMIC_RELEASE);
+                        pool->alloc_count++;
                         spin_unlock_irqrestore(&subpage_lock, flags);
                         return phys;
                     }
@@ -710,15 +760,12 @@ uint64_t alloc_4k_page_in_range(uint64_t min_pa, uint64_t limit_pa)
     list_init(&pool->list);
     pool->base_phys = pg->phy_address;
     memset(pool->bitmap, 0, sizeof(pool->bitmap));
-    pool->alloc_count = 0;
-
-    pool->bitmap[0] |= 1;
-    pool->alloc_count = 1;
+    memset(pool->cow_count, 0, sizeof(pool->cow_count));
+    memset(pool->page_meta, 0, sizeof(pool->page_meta));
+    __atomic_store_n(&pool->bitmap[0], (1ULL << 0) | (1ULL << 1), __ATOMIC_RELEASE);
+    pool->alloc_count = 2;
     list_add_to_behind(&subpage_pools, &pool->list);
-
-    pool->bitmap[0] |= (1ULL << 1);
-    pool->alloc_count++;
-    pool->cow_count[1] = 0;
+    __atomic_store_n(&pg->attribute, pg->attribute | PG_SubpagePool, __ATOMIC_RELEASE);
 
     uint64_t phys = pool->base_phys + PAGE_4K_SIZE;
     spin_unlock_irqrestore(&subpage_lock, flags);
@@ -744,7 +791,11 @@ void free_4k_page(uint64_t phys)
             int word = slot / 64;
             int bit  = slot % 64;
             if (pool->bitmap[word] & (1ULL << bit)) {
-                pool->bitmap[word] &= ~(1ULL << bit);
+                pool->cow_count[slot] = 0;
+                __atomic_store_n(&pool->page_meta[slot], 0u, __ATOMIC_RELAXED);
+                __atomic_store_n(&pool->bitmap[word],
+                                 pool->bitmap[word] & ~(1ULL << bit),
+                                 __ATOMIC_RELEASE);
                 pool->alloc_count--;
             }
         }

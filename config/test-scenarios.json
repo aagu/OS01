@@ -16097,6 +16097,30 @@
         "action": "unique",
         "reason": "Primary host unit test for arch-neutral 4-level page-table teardown and lockstep traversal"
       }
+    },
+    {
+      "id": "memory.pmm_subpage_meta.host",
+      "owner": "host",
+      "component": "memory",
+      "behavior": "pmm_subpage_meta",
+      "trigger": "host target invokes test_pmm_subpage_meta",
+      "assertions": [
+        "test_pmm_subpage_meta passes all O(1) subpage_pool lookup and page_meta assertions"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_pmm_subpage_meta"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_pmm_subpage_meta.c",
+        "selector": "test_pmm_subpage_meta",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test for O(1) PG_SubpagePool lookup and per-4K page_meta metadata"
+      }
     }
   ]
 }
