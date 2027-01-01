@@ -5,6 +5,10 @@
 
 ## 2027-01-01
 
+- refactor(kernel): **`ABS-D12` 删除双架构 ASLR 透传壳并上提解释器偏置**（[report](superpowers/reports/2027-01-01-abs-d12-aslr-facade-report.md)）：
+  - `kernel/memory/aslr.c` 新增中立 `aslr_get_interp_bias()`（基于 `ARCH_USER_INTERP_BIAS_{BASE,BITS}`，并加窗口 `_Static_assert`）；`kernel/include/arch/user_layout.h` 为双架构提供 `ARCH_USER_INTERP_BIAS_{BASE,BITS,END}` 映射；`kernel/include/arch/x86_64/aslr.h` 与 `kernel/include/arch/aarch64/aslr.h` 删除。
+  - 双架构 `kernel/arch/*/memory/aslr.c` 仅保留布局 `_Static_assert`，删除 12 个 `x86_aslr_*` / `aarch64_aslr_*` 透传函数；x86_64 的 `exec.c`/`elf.c`、aarch64 的 `user_image.c`/`user_elf.c` 与内核自测调用点直接收敛到 `<memory/aslr.h>`。
+  - 测试/审计同步：ASLR 宿主套件（`test_aarch64_aslr`、`test_x86_aslr_mmap` 新增解释器偏置窗口用例、`test_x86_aslr_exec`、`test_user_vm_stack_suite` 等）与 `mm_header_boundary.py` 移除旧壳引用；双架构内核编译、x86 `test-kernel-selftest`（含 `security.aslr_mmap`）、x86 syscall E2E 193/193、aarch64 systest 171/172 skipped=1 与双架构 `mm-header-boundary` 审计全绿。
 - feat(input,wm,kernel): **键盘长按连续触发（GUI + TUI 双路径，`KREP-M1`–`KREP-M3`）**（[spec](superpowers/specs/2027-01-01-key-repeat-design.md) / [plan](superpowers/plans/2027-01-01-key-repeat-plan.md)）：
   - `KREP-M1`（`libinput`）：新增纯状态机 `input_repeat_t`（`libinput/include/input/repeat.h`、`libinput/src/repeat.c`），默认首延迟 400 ms、重复间隔 40 ms，支持可重复键过滤（屏蔽 Shift/Ctrl/Alt/Super/Caps/Num/Scroll/Pause/PrintScreen）、last-key-wins 语义、重复 `PRESS` 吞并防抖、修饰键同步更新，以及 `input_repeat_reset()` 取消钩子；接入 `libinput/Makefile`、`hosttests/mk/gui.mk` 与 `test_libinput` 单元测试。
   - `KREP-M2`（`user/wm`）：新增按需 `EVFILT_TIMER`（`WM_TIMER_KEY_REPEAT`，无键按住时零空闲唤醒）；新增 `wm_scene_key_target()` 统一追踪焦点/grab 目标并在焦点切换、grab 变更、窗口销毁与 `wm_scene_handle_key()` 消费系统热键（返回 `false`）时立即取消重复；扩展 `test_wm_hotkeys` 与 `test_wm_state_machine` 宿主测试。
