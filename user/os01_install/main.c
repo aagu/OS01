@@ -352,8 +352,8 @@ int main(int argc, char **argv)
         goto cleanup;
     }
 
-    if (mount(p1, mnt_boot, "fat32", 0, NULL) != 0) {
-        fprintf(stderr, "os01-install: mount(%s -> %s, fat32) failed: %s\n",
+    if (mount(p1, mnt_boot, "vfat", 0, NULL) != 0) {
+        fprintf(stderr, "os01-install: mount(%s -> %s, vfat) failed: %s\n",
                 p1, mnt_boot, strerror(errno));
         goto cleanup;
     }

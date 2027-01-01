@@ -67,7 +67,7 @@
 
 | Check | Result (PASS / FAIL) | Notes / Serial Log Path |
 |---|---|---|
-| Pre-flight safety guards | | |
-| `--from-live` install + cold boot + `ospkg verify` | | |
-| `--from-repo --profile base` install + cold boot + `ospkg verify` | | |
-| `--from-repo --profile ssh` (optional) | | |
+| Pre-flight safety guards | PASS (2027-01-01) | `os01-install --from-live --yes /dev/usba` refused: `partition /dev/usba1 is mounted at /boot` |
+| `--from-live` install + cold boot + `ospkg verify` | PASS (2027-01-01) | Fixed `mount(..., "fat32", ...)` -> `"vfat"` in `user/os01_install/main.c` (`ENODEV` on real hardware); GPT + `mkfs.vfat` + `mkfs.ext2` + clone + `/boot` copy + EDK2 cold boot from `/dev/usbb` (14G) verified (`/dev/usbb1` `/boot`, `/dev/usbb2` `/`, `/bin/sh -> busybox`, `/etc/inittab`, canonical `/var/lib/pkg/files/system.list` migrated from legacy `/var/lib/pkg/system.list`, `/etc/ospkg/repo.conf`, empty `/var/log` & `/etc/dropbear`, `ipaddr` = `192.168.2.143`). `ospkg verify` reported only `mode-mismatch ospkg /bin/ospkg` due to manual `wget` replacement on live USB without preserving `0755`. |
+| `--from-repo --profile base` install + cold boot + `ospkg verify` | PENDING | Not run in this round |
+| `--from-repo --profile ssh` (optional) | PENDING | Not run in this round |
