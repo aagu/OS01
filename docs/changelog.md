@@ -5,6 +5,10 @@
 
 ## 2027-01-01
 
+- feat(input,wm,kernel): **键盘长按连续触发（GUI + TUI 双路径，`KREP-M1`–`KREP-M3`）**（[spec](superpowers/specs/2027-01-01-key-repeat-design.md) / [plan](superpowers/plans/2027-01-01-key-repeat-plan.md)）：
+  - `KREP-M1`（`libinput`）：新增纯状态机 `input_repeat_t`（`libinput/include/input/repeat.h`、`libinput/src/repeat.c`），默认首延迟 400 ms、重复间隔 40 ms，支持可重复键过滤（屏蔽 Shift/Ctrl/Alt/Super/Caps/Num/Scroll/Pause/PrintScreen）、last-key-wins 语义、重复 `PRESS` 吞并防抖、修饰键同步更新，以及 `input_repeat_reset()` 取消钩子；接入 `libinput/Makefile`、`hosttests/mk/gui.mk` 与 `test_libinput` 单元测试。
+  - `KREP-M2`（`user/wm`）：新增按需 `EVFILT_TIMER`（`WM_TIMER_KEY_REPEAT`，无键按住时零空闲唤醒）；新增 `wm_scene_key_target()` 统一追踪焦点/grab 目标并在焦点切换、grab 变更、窗口销毁与 `wm_scene_handle_key()` 消费系统热键（返回 `false`）时立即取消重复；扩展 `test_wm_hotkeys` 与 `test_wm_state_machine` 宿主测试。
+  - `KREP-M3`（`kernel/time` + `kernel/driver`）：新增 SMP 安全内核原语 `timer_mod()`（单次加锁完成移除与重排，含 `test_timer_mod` 回归）；在 `input_route_kbd_sink_t` 中增加 `repeat` 回调并由 `input_route` 在 `INPUT_MODE_NORMAL` 下用内核 `timer_t` 统一驱动 PS/2 与 USB HID 软重复（`INPUT_MODE_RAW` 切入/退出、键盘释放与 `E0`/释放码自动取消），兼容 `keyboard.c` VT 快捷键与 TTY 队列满安全丢弃；同步扩展 `test_input_route`、`test_itimer_suite` 与 `config/test-catalog.json`。
 - refactor(user,gui): **`DUP-25` 四个 libui 桌面应用共享 CLI/环境解析**（[report](superpowers/reports/2027-01-01-dup-25-desktop-cli-report.md)）：
   - 新增 `user/common/app_cli.{h,c}`：统一 `--socket`/`--probe`/`--width`/`--height`/`--scale`/`--seed`/`--dark`/`--light` 公共选项解析与逐应用规则（宽高/缩放范围、settings 四档缩放校验、files 可选 `--dark 0/1`），提供严格无符号解析、大小写无关主题种子名 `sage/slate/orchid/clay` 与数字别名 `0..3`、布尔环境值解析、socket `unix://` 规范化与 `tcp://` 拒绝、默认 socket 统一取 `WM_DEFAULT_SOCKET_PATH`；`desktop_config` 的种子解析/命名委托该模块。
   - `/bin/files`、`/bin/settings`、`/bin/packages`、`/bin/wm_shell` 删除私有 `parse_seed()`/整数解析/硬编码 `/tmp/wm.sock`，保留各自专有选项；`/bin/packages` 现正确解析 `OS01_THEME_SEED` 中的主题名（此前仅接受数字）。
