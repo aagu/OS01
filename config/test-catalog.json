@@ -564,6 +564,21 @@
       "requires": []
     },
     {
+      "id": "disk-partition-mkfs-e2e",
+      "layer": "qemu_e2e",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "nightly",
+      "isolation": "none",
+      "scenarios": [
+        "fs.disk_partition_mkfs.e2e"
+      ],
+      "source": "qemutests/disk_partition_mkfs_e2e.py",
+      "subject": "qemutests/disk_partition_mkfs_e2e.py",
+      "scope": "qemu_e2e",
+      "requires": []
+    },
+    {
       "id": "doom",
       "layer": "qemu_e2e",
       "subsystem": "general",

@@ -1048,3 +1048,16 @@ test-job-control-e2e: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIR
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --profile "$(PROFILE)" \
 	  --timeout 120
+
+.PHONY: test-qemu-disk-mkfs
+test-qemu-disk-mkfs: $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(OVMF_FIRMWARE))
+	$(call require_capability,x86-qemu)
+	$(MAKE) --no-print-directory IMAGE_SET=compat image
+	python3 qemutests/disk_partition_mkfs_e2e.py \
+	  --arch x86_64 \
+	  --qemu "$(QEMU_BIN)" \
+	  --ovmf "$(OVMF_FIRMWARE)" \
+	  --image "$(BUILD_DIR)/image/sets/compat/disk.img" \
+	  --build-dir "$(abspath $(BUILD_DIR))" \
+	  --profile "$(PROFILE)" \
+	  --timeout 120

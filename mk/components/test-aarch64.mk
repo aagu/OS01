@@ -761,3 +761,17 @@ test-aarch64-job-control-e2e:
 	  --build-dir "$(abspath $(BUILD_DIR))" \
 	  --profile "$(PROFILE)" \
 	  --timeout 120
+
+.PHONY: test-aarch64-disk-mkfs
+test-aarch64-disk-mkfs:
+	$(call require_aarch64)
+	$(call require_capability,uefi)
+	$(MAKE) --no-print-directory IMAGE_SET=compat image
+	python3 qemutests/disk_partition_mkfs_e2e.py \
+	  --arch aarch64 \
+	  --qemu "$(AARCH64_QEMU)" \
+	  --ovmf "$(AARCH64_UEFI_FIRMWARE)" \
+	  --image "$(BUILD_DIR)/image/sets/compat/disk.img" \
+	  --build-dir "$(abspath $(BUILD_DIR))" \
+	  --profile "$(PROFILE)" \
+	  --timeout 120
