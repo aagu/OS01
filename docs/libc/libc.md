@@ -39,7 +39,7 @@ append）外加 shutdown（由 guest 的 nettest 用例验收）—— 详见验
 | regex | REGEX/M1 | POSIX BRE/ERE `regcomp`/`regexec`/`regerror`/`regfree`（musl 1.2.5 TRE）与 `<limits.h>` 常量 | `test_libc_regex`（7 例） | 见本分支提交 |
 | cli_ext | CLI_EXT/M2 | `getopt_long`/`getopt_long_only` 与 `memmem`/`memrchr`/`strcasestr` | `test_libc_getopt_long`（8 例）、`test_libc_string_ext`（4 例） | 见本分支提交 |
 
-用例数是 **2026-11-09 实测**的（直接跑 `build/x86_64-clang/host-test/*.elf` 的汇总行）。
+旧各行用例数是 **2026-11-09 实测**的，regex 与 cli_ext 行是 **2027-01-01 实测**的（直接跑 `build/x86_64-clang/host-test/*.elf` 的汇总行）。
 
 **当前仍未实现**：`glob`/`globfree` 匹配（连同 `fnmatch` 完整 flags 改造）。POSIX 正则引擎（musl 1.2.5 TRE）与 GNU CLI/字符串扩展已于 2026-12-31 补齐，详见 §5。
 
