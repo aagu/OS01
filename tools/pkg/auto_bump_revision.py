@@ -295,18 +295,20 @@ def apply_bumps_to_lock(
     bump_files: list[Path],
     recipes_dir: Path,
     out_path: Path,
+    external_config: Path = ROOT / "config" / "packages" / "external.json",
 ) -> dict[str, Any]:
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    ext_pkgs = _load_external_packages(external_config)
     applied: dict[str, dict[str, int]] = {}
-
+    bumps_by_profile: dict[str, dict[str, Any]] = {}
     for bf in bump_files:
         doc = json.loads(bf.read_text(encoding="utf-8"))
-        profile = doc["profile"]
-        bumped = doc.get("bumped") or {}
-        if not bumped:
-            continue
-        target = lock["targets"][profile]
+        bumps_by_profile[doc["profile"]] = doc.get("bumped") or {}
+
+    for profile, target in lock.get("targets", {}).items():
+        bumped = bumps_by_profile.get(profile) or {}
         pkg_map = target["packages"]
+        changed = False
         for name, info in sorted(bumped.items()):
             new_rev = int(info["new_revision"])
             pkg = pkg_map[name]
@@ -319,6 +321,34 @@ def apply_bumps_to_lock(
                     (json.dumps(recipe, indent=2, sort_keys=True) + "\n").encode("utf-8")
                 ).hexdigest()
             applied.setdefault(profile, {})[name] = new_rev
+            changed = True
+
+        # Fold OS01-side packaging_revision offsets into the effective lock so
+        # release.py validates the exact effective revisions built into INDEX.v2.
+        ext_adjusted: set[str] = set()
+        for out_name, entry in sorted(ext_pkgs.items()):
+            if not isinstance(entry, dict):
+                continue
+            pkg_rev = entry.get("packaging_revision", 0)
+            if not isinstance(pkg_rev, int) or isinstance(pkg_rev, bool) or pkg_rev <= 0:
+                continue
+            pkg_name = entry.get("package", out_name)
+            if pkg_name in ext_adjusted or pkg_name not in pkg_map:
+                continue
+            pkg = pkg_map[pkg_name]
+            if pkg.get("source") == "native":
+                continue
+            upstream_rev = pkg.get("revision")
+            if not isinstance(upstream_rev, int) or isinstance(upstream_rev, bool) or upstream_rev <= 0:
+                continue
+            new_rev = upstream_rev + pkg_rev
+            pkg["revision"] = new_rev
+            applied.setdefault(profile, {})[pkg_name] = new_rev
+            ext_adjusted.add(pkg_name)
+            changed = True
+
+        if not changed:
+            continue
 
         graph = plan._build_graph(target)
         eff = {n: (p["recipe_digest"], p["source_digest"]) for n, p in pkg_map.items()}
@@ -673,6 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     p_app.add_argument("--lock", required=True, type=Path)
     p_app.add_argument("--bumps", action="append", required=True, type=Path)
     p_app.add_argument("--recipes-dir", default=ROOT / "config" / "packages", type=Path)
+    p_app.add_argument("--external-config", default=ROOT / "config" / "packages" / "external.json", type=Path)
     p_app.add_argument("--out", required=True, type=Path)
 
     p_pre = sub.add_parser("preflight", help="Run fast read-only metadata, closure, inittab SSOT, and remote revision preflight")
@@ -710,6 +741,7 @@ def main(argv: list[str] | None = None) -> int:
                 lock_path=args.lock,
                 bump_files=args.bumps,
                 recipes_dir=args.recipes_dir,
+                external_config=args.external_config,
                 out_path=args.out,
             )
             print(json.dumps(res, indent=2, sort_keys=True))
