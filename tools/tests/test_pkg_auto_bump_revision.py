@@ -752,5 +752,83 @@ class AutoBumpRevisionTests(unittest.TestCase):
                 auto_bump_revision.preflight(offline=True, sdk_json_path=sdk_bad)
             self.assertIn("abi", str(ctx.exception))
 
+    def test_apply_bumps_folds_external_packaging_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            sha = "a" * 64
+            lock = {
+                "format": 2,
+                "targets": {
+                    "x86_64-clang": {
+                        "target": "x86_64-unknown-none",
+                        "arch": "x86_64",
+                        "platform": "x86_64-uefi",
+                        "abi": "x86_64-sysv",
+                        "variant": "normal",
+                        "mode": "release",
+                        "channel": "local",
+                        "snapshot": "local-test",
+                        "recipes_commit": "1" * 40,
+                        "sdk_sha256": sha,
+                        "packages": {
+                            "dropbear": {
+                                "source": "external",
+                                "version": "2026.94.0",
+                                "revision": 3,
+                                "recipe_digest": sha,
+                                "source_digest": sha,
+                                "publish": True,
+                                "outputs": {
+                                    "dropbear": {
+                                        "domain": "target",
+                                        "digest": sha,
+                                        "size": 100,
+                                        "fingerprint": sha,
+                                        "build_edges": [],
+                                        "build_inputs": [],
+                                        "runtime_edges": [],
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+            lock_path = tmp / "lock.json"
+            lock_path.write_text(json.dumps(lock), encoding="utf-8")
+            bump_path = tmp / "bumps.json"
+            bump_path.write_text(
+                json.dumps({"profile": "x86_64-clang", "bumped": {}}),
+                encoding="utf-8",
+            )
+            ext_cfg = tmp / "external.json"
+            ext_cfg.write_text(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "packages": {
+                            "dropbear": {
+                                "package": "dropbear",
+                                "version": "2026.94.0",
+                                "packaging_revision": 1,
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out_path = tmp / "effective.lock"
+            res = auto_bump_revision.apply_bumps_to_lock(
+                lock_path=lock_path,
+                bump_files=[bump_path],
+                recipes_dir=tmp / "recipes",
+                external_config=ext_cfg,
+                out_path=out_path,
+            )
+            eff = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(eff["targets"]["x86_64-clang"]["packages"]["dropbear"]["revision"], 4)
+            self.assertEqual(res["applied"], {"x86_64-clang": {"dropbear": 4}})
+
+
 if __name__ == "__main__":
     unittest.main()
