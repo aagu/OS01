@@ -8792,6 +8792,7 @@
         "test_parse_rejects_bad_lines",
         "test_ktest_parse_and_failpoint",
         "test_ktest_runner_filter",
+        "test_fw_cfg_parse_file",
         "test_kmalloc_counting_and_fail_next",
         "test_printk_capture",
         "test_reset_all_clears_state",

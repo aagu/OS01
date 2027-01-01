@@ -193,6 +193,13 @@ $(TEST_BLD)/ktest_runner_production.o: $(TESTS_DIR)/kernel/selftest/ktest_runner
 	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR) -c $< -o $@
 
 
+# fw_cfg transport-neutral parser host tests (@os01-test link: test-framework-suite)
+$(TEST_BLD)/fw_cfg_production.o: $(TESTS_DIR)/kernel/driver/fw_cfg.c \
+		$(TESTS_DIR)/kernel/include/driver/fw_cfg.h \
+		$(TESTS_DIR)/kernel/include/arch/fw_cfg.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DOS01_HOST_TEST -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -c $< -o $@
+
 # Aggregated test-framework suite (@os01-test link: test-framework-suite)
 LINK_CFLAGS_test-framework-suite := $(HOST_CFLAGS) $(FRAMEWORK_INC) -I$(TESTS_DIR)/kernel/include -I$(TESTS_DIR)/shared/include -I$(TESTS_DIR) -DOS01_HOST_TEST
 LINK_GROUP_test-framework-suite := \
@@ -201,4 +208,5 @@ LINK_GROUP_test-framework-suite := \
 	$(TEST_BLD)/testd_plan_production.o \
 	$(TEST_BLD)/ktest_config_production.o \
 	$(TEST_BLD)/ktest_runner_production.o \
+	$(TEST_BLD)/fw_cfg_production.o \
 	$(TEST_BLD)/libmock-core.a

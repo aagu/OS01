@@ -231,6 +231,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     driver/virtio_console.c \
     driver/testchan.c \
     driver/pvpanic.c \
+    driver/fw_cfg.c \
     selftest/ktest_config.c \
     driver/ahci.c \
     driver/ahci_lifecycle.c \
