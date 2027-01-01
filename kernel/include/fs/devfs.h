@@ -157,6 +157,9 @@ int devfs_ioctl_node(struct vfs_node *node, int cmd, void *arg);
 // -ENOTTY when neither callback is registered or when f has no node.
 int devfs_ioctl_file(struct file *f, int cmd, void *arg);
 
+// Flush a devfs file backed by a block device (returns -EINVAL for chrdevs).
+int devfs_fsync_file(struct file *f);
+
 // Per-file release dispatch.  Resolves f->node to the devfs device and
 // invokes ops->release_file when set.  No-op when f has no node or the
 // device has no release_file callback.  Called from file_free BEFORE

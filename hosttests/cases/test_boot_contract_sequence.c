@@ -201,6 +201,11 @@ void fs_boot_mounts(const struct boot_context *bootctx)
     trace_record("fs_boot_mounts");
 }
 
+void fs_boot_scan_secondary_disks(void)
+{
+    trace_record("fs_boot_scan_secondary_disks");
+}
+
 int tty_boot_init(void)
 {
     trace_record("tty_boot_init");

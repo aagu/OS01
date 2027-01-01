@@ -56,6 +56,12 @@ int block_device_write(block_device_t *dev, uint64_t lba, uint32_t count, const 
     return dev->ops->write(dev, lba, count, buf);
 }
 
+int block_device_reread_partitions(block_device_t *disk)
+{
+    (void)disk;
+    return -ENOSYS;
+}
+
 uint64_t alloc_4k_page(void) { return (uint64_t)(uintptr_t)calloc(1, 4096); }
 void free_4k_page(uint64_t addr) { free((void *)(uintptr_t)addr); }
 

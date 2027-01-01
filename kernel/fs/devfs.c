@@ -555,6 +555,60 @@ uint32_t devfs_poll_file(file_t *f, uint32_t requested, poll_table_t *pt)
     return mask;
 }
 
+static int blk_ioctl_copy_out(void *dst, const void *src, size_t len, bool from_user)
+{
+    if (!dst)
+        return -EFAULT;
+#ifndef OS01_HOST_TEST
+    if (from_user) {
+        if (copy_to_user_ft(dst, src, len) < 0)
+            return -EFAULT;
+        return 0;
+    }
+#else
+    (void)from_user;
+#endif
+    memcpy(dst, src, len);
+    return 0;
+}
+
+static int devfs_blk_ioctl(block_device_t *bdev, int cmd, void *arg, bool from_user)
+{
+    if (!bdev)
+        return -ENODEV;
+    if (bdev->unplugged)
+        return -EIO;
+    if (!bdev->present)
+        return -ENODEV;
+
+    unsigned int ucmd = (unsigned int)cmd;
+    switch (ucmd) {
+    case BLKGETSIZE64: {
+        if (bdev->sector_size == 0 ||
+            bdev->sector_count > UINT64_MAX / (uint64_t)bdev->sector_size)
+            return -EOVERFLOW;
+        uint64_t bytes = bdev->sector_count * (uint64_t)bdev->sector_size;
+        return blk_ioctl_copy_out(arg, &bytes, sizeof(bytes), from_user);
+    }
+    case BLKSSZGET: {
+        int ssz = (int)bdev->sector_size;
+        return blk_ioctl_copy_out(arg, &ssz, sizeof(ssz), from_user);
+    }
+    case BLKROGET: {
+        int ro = (bdev->read_only || !bdev->ops || !bdev->ops->write) ? 1 : 0;
+        return blk_ioctl_copy_out(arg, &ro, sizeof(ro), from_user);
+    }
+    case BLKFLSBUF:
+        return block_device_flush(bdev);
+    case BLKRRPART:
+        if (bdev->kind != BLOCK_DISK)
+            return -EINVAL;
+        return block_device_reread_partitions(bdev);
+    default:
+        return -ENOTTY;
+    }
+}
+
 // ── devfs_ioctl_node — dispatch ioctl to a devfs device ─────
 int devfs_ioctl_node(vfs_node_t *node, int cmd, void *arg)
 {
@@ -563,12 +617,15 @@ int devfs_ioctl_node(vfs_node_t *node, int cmd, void *arg)
         return -ENODEV;
 
     int rc = -ENOTTY;
-    if (
+    if (dev->kind == DEVFS_KIND_BLK) {
+        rc = devfs_blk_ioctl((block_device_t *)dev->private_data, cmd, arg, false);
+    } else if (
 #ifndef OS01_HOST_TEST
         dev->ops && (uint64_t)dev->ops >= ARCH_PAGE_OFFSET &&
 #endif
-        dev->ops && dev->ops->ioctl)
+        dev->ops && dev->ops->ioctl) {
         rc = dev->ops->ioctl(node, cmd, arg);
+    }
 
     devfs_release_node(dev);
     return rc;
@@ -585,6 +642,12 @@ int devfs_ioctl_file(file_t *f, int cmd, void *arg)
         return -ENODEV;
 
     int rc = -ENOTTY;
+    if (dev->kind == DEVFS_KIND_BLK) {
+        rc = devfs_blk_ioctl((block_device_t *)dev->private_data, cmd, arg, true);
+        devfs_release_node(dev);
+        return rc;
+    }
+
     const struct devfs_ops *ops = dev->ops;
     if (ops && ops->ioctl_file) {
         rc = ops->ioctl_file(f, cmd, arg);
@@ -595,6 +658,34 @@ int devfs_ioctl_file(file_t *f, int cmd, void *arg)
     }
     if (ops && ops->ioctl)
         rc = ops->ioctl(f->node, cmd, arg);
+
+    devfs_release_node(dev);
+    return rc;
+}
+
+// ── devfs_fsync_file — flush block device via fsync() ───────
+int devfs_fsync_file(file_t *f)
+{
+    if (!f || !f->node || f->type != FD_DEV)
+        return -EINVAL;
+
+    devfs_node_t *dev = devfs_acquire_node(f->node);
+    if (!dev)
+        return -ENODEV;
+
+    int rc = -EINVAL;
+    if (dev->kind == DEVFS_KIND_BLK) {
+        block_device_t *bdev = (block_device_t *)dev->private_data;
+        if (!bdev) {
+            rc = -ENODEV;
+        } else if (bdev->unplugged) {
+            rc = -EIO;
+        } else if (!bdev->present) {
+            rc = -ENODEV;
+        } else {
+            rc = block_device_flush(bdev);
+        }
+    }
 
     devfs_release_node(dev);
     return rc;

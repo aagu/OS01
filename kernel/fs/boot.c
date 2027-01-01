@@ -480,3 +480,23 @@ void fs_boot_probe_devfs(void)
         vfs_node_put(nul);
     }
 }
+
+extern bool block_disk_has_partitions(const block_device_t *disk) __attribute__((weak));
+
+void fs_boot_scan_secondary_disks(void)
+{
+    int n_devs = block_device_count();
+    for (int i = 0; i < n_devs; i++) {
+        block_device_t *dev = block_device_get(i);
+        if (!dev || dev->kind != BLOCK_DISK || !dev->present)
+            continue;
+        if (block_disk_has_partitions && block_disk_has_partitions(dev))
+            continue;
+        gpt_info_t *sec_gpt = gpt_scan(dev);
+        if (sec_gpt) {
+            log_info("fs: secondary disk '%s' GPT scanned (%d partitions)\n",
+                     dev->name, sec_gpt->count);
+            kfree(sec_gpt);
+        }
+    }
+}

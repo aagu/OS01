@@ -36,4 +36,15 @@
 void *kmalloc(size_t size);
 size_t kfree(void *ptr);
 
+
+#ifndef _KERNEL_MUTEX_H
+#define _KERNEL_MUTEX_H
+typedef struct mutex {
+    int owner;
+} mutex_t;
+static inline void mutex_init(mutex_t *m) { if (m) m->owner = 0; }
+static inline void mutex_lock(mutex_t *m) { if (m) m->owner = 1; }
+static inline void mutex_unlock(mutex_t *m) { if (m) m->owner = 0; }
+#endif
+
 #endif /* ARCH9_BLOCK_RUNTIME_H */

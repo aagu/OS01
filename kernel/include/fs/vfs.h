@@ -366,4 +366,12 @@ const char *vfs_split_parent(const char *path, const char *cwd,
 // Truncate a file node to a new size.  Returns 0 or -errno.
 int vfs_truncate(vfs_node_t *node, uint64_t new_size);
 
+// Serialize mount-table mutations and cross-subsystem checks (e.g. BLKRRPART).
+void vfs_ns_lock(void);
+void vfs_ns_unlock(void);
+
+// Caller must hold vfs_ns_lock().  Returns true if disk or any partition child
+// (mp->dev->parent == disk) is currently mounted.
+bool vfs_bdev_tree_is_mounted_locked(const block_device_t *disk);
+
 #endif // _FS_VFS_H

@@ -1496,12 +1496,19 @@ case SYS_ioctl: {
             syscall_result = -EBADF;
             break;
         }
-        if (f->type != FD_VFS || !f->node) {
+        if (!f->node) {
             files_put_file(f);
             syscall_result = -EINVAL;
             break;
         }
-        int ret = shared_backing_sync_file(f->node);
+        int ret;
+        if (f->type == FD_VFS) {
+            ret = shared_backing_sync_file(f->node);
+        } else if (f->type == FD_DEV) {
+            ret = devfs_fsync_file(f);
+        } else {
+            ret = -EINVAL;
+        }
         files_put_file(f);
         syscall_result = (int64_t)ret;
         break;

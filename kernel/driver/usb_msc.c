@@ -13,12 +13,16 @@
 #ifndef OS01_HOST_TEST
 #include <fs/vfs.h>
 #include <memory/slab.h>
+#include <time/sleep.h>
+#define usb_msc_tur_delay_ms(ms) ksleep_ms(ms)
+#else
+#define usb_msc_tur_delay_ms(ms) ((void)(ms))
 #endif
 
 #define USB_MSC_SECTOR_SIZE        512u
 #define USB_MSC_MAX_IO_SECTORS     128u
 #define USB_MSC_CACHE_SIZE         (USB_MSC_MAX_IO_SECTORS * USB_MSC_SECTOR_SIZE)
-#define USB_MSC_TUR_RETRIES        5
+#define USB_MSC_TUR_RETRIES        10
 
 #define SCSI_OP_TEST_UNIT_READY    0x00u
 #define SCSI_OP_REQUEST_SENSE      0x03u
@@ -76,6 +80,10 @@ static void sanitize_ascii(const uint8_t *src, size_t len, char *dst)
     dst[out] = '\0';
 }
 
+static int scsi_request_sense(struct usb_msc_dev *m, uint8_t sense[18]);
+static void scsi_parse_sense(const uint8_t s[18],
+                             uint8_t *key, uint8_t *asc, uint8_t *ascq);
+
 static int scsi_test_unit_ready(struct usb_msc_dev *m)
 {
     uint8_t cdb[6];
@@ -91,6 +99,23 @@ static int scsi_test_unit_ready(struct usb_msc_dev *m)
             return 0;
         if (m->bot.dead || rc == -ETIMEDOUT)
             return rc;
+        if (rc == -EIO && m->bot.last_csw_status == 1) {
+            uint8_t sense[18];
+            memset(sense, 0, sizeof(sense));
+            if (scsi_request_sense(m, sense) == 0) {
+                uint8_t key, asc, ascq;
+                scsi_parse_sense(sense, &key, &asc, &ascq);
+                if (key == 0x02u && asc == 0x3Au) {
+                    /* MEDIUM NOT PRESENT: empty card reader slot, fail fast. */
+                    return -ENODEV;
+                }
+                if (key == 0x06u || (key == 0x02u && asc == 0x04u && ascq == 0x01u)) {
+                    /* UNIT ATTENTION or BECOMING READY: back off briefly and retry. */
+                    usb_msc_tur_delay_ms(50);
+                    continue;
+                }
+            }
+        }
     }
     return rc;
 }
