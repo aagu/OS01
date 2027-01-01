@@ -5,6 +5,9 @@
 
 ## 2027-01-01
 
+- refactor(kernel): **`DUP-24` 双架构 `fw_cfg` 协议解析上提至架构中立驱动**（[report](superpowers/reports/2027-01-01-dup-24-fw-cfg-report.md)）：
+  - 新增 `kernel/driver/fw_cfg.c`（协议解析：签名探测、`FW_CFG_FILE_DIR` 遍历、`be32()`/`be16()`、64 字节目录项匹配与逐字节读取）及 `kernel/include/arch/fw_cfg.h`、`kernel/include/driver/fw_cfg.h`；`kernel/arch/x86_64/driver/fw_cfg.c` 与 `kernel/arch/aarch64/driver/fw_cfg.c` 仅保留 `arch_fw_cfg_select()` / `arch_fw_cfg_read8()` 传输原语（aarch64 保留 `aarch64_fw_cfg_set_mmio()`），`ktest.h` 改为包含 `driver/fw_cfg.h`。
+  - 宿主测试 `test_framework_suite` 新增 `test_fw_cfg_parse_file`（mock 传输覆盖完整/截断读取、缺失项、错误签名、各阶段选择失败与无传输），刷新 `config/test-catalog.json`；`make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES=test_framework_suite` PASS、双架构 `kernel` 编译通过、QEMU `boot-contract` reverse 变体（`-fw_cfg opt/os01/test` 注入 `ktest.fault`）1/2 CPU PASS。
 - refactor(ldso): **`ABS-S18` 动态链接器架构解耦：`user/ldso/` 架构条件编译归零**（[spec](superpowers/specs/2027-01-01-abs-s18-ldso-arch-split-design.md) / [report](superpowers/reports/2027-01-01-abs-s18-ldso-arch-split-report.md)）：
   - `user/ldso/ldso.c`（4,493→4,373 行）内 14 处与 `user/ldso/ldso_elf.h` 内 2 处 `__aarch64__`/`__x86_64__` 条件编译全部拆出：新增 `user/ldso/arch/ldso_arch.h` 唯一架构派发点 + `arch/{x86_64,aarch64}/ldso_arch.h` 分架构实现（单 TU 头内联，全部 `static`），收敛 syscall trampoline（int $0x80 / svc #0）、TP 访问（fs:0+arch_prctl / tpidr_el0）、TP↔TCB 转换、TLS Variant I/II 选择、静态块布局与摆放、DTV 影子槽、`LDSO_R_*`/`LDSO_EM_MACHINE` ABI 映射、TLSDESC trampoline 地址与入口跳转。
   - `ldso_elf.h` 只保留双架构原始重定位数值（无条件定义）；`tlsdesc_aarch64.S` 原样移入 `arch/aarch64/tlsdesc.S`（产物对象路径不变）；共享 TLS Variant 算术（含 `add_ovf`）上移至派发 include 之前；TLSDESC 装载簿记收敛为中立 `apply_tls_desc_reloc()`，x86_64 以零 getter 保持死分支任意优化级别链接安全；`OS01_HOST_TEST` 宿主 mock（`g_host_tp`）保留在 `ldso.c`，`test_ldso_units` 单 TU 直测契约不变。
