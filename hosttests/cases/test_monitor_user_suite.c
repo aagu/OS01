@@ -3080,6 +3080,11 @@ static void test_unknown_argument(void)
     int rc = monitor_main(2, av);
     assert_true(rc != 0);
     assert_true(strstr(cap(), "unknown argument") != NULL);
+
+    render_fixture_reset();
+    av[1] = (char *)"--windowed";
+    assert_eq(monitor_main(2, av), 2);
+    assert_true(strstr(cap(), "unknown argument") != NULL);
 }
 
 static void test_samples_mode_plain_finite(void)

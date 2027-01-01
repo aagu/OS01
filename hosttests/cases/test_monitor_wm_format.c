@@ -19,6 +19,10 @@ TEST_FUNC(test_wm_fmt_summaries_invalid_and_valid)
     monitor_wm_fmt_cpu_summary(&m, buf, sizeof(buf));
     assert_eq(strcmp(buf, "CPU: -- (0 cores)"), 0);
 
+    m.ncpu_rows = 1u;
+    monitor_wm_fmt_cpu_summary(&m, buf, sizeof(buf));
+    assert_eq(strcmp(buf, "CPU: -- (1 core)"), 0);
+
     monitor_wm_fmt_mem_summary(&m, buf, sizeof(buf));
     assert_eq(strcmp(buf, "MEM: --"), 0);
 
@@ -47,7 +51,7 @@ TEST_FUNC(test_wm_fmt_summaries_invalid_and_valid)
     assert_eq(strcmp(buf, "TEMP: 48.3C | Tasks: 7"), 0);
 }
 
-TEST_FUNC(test_wm_fmt_cpu_rows_and_overflow)
+TEST_FUNC(test_wm_fmt_cpu_rows)
 {
     char buf[64];
     struct monitor_cpu_row row;
@@ -62,13 +66,6 @@ TEST_FUNC(test_wm_fmt_cpu_rows_and_overflow)
     row.online = false;
     monitor_wm_fmt_cpu_row(&row, buf, sizeof(buf));
     assert_eq(strcmp(buf, "cpu3  off"), 0);
-
-    /* Overflow hidden at <= 16 cores, shown at > 16 cores */
-    monitor_wm_fmt_cpu_overflow(16u, buf, sizeof(buf));
-    assert_eq(strcmp(buf, ""), 0);
-
-    monitor_wm_fmt_cpu_overflow(64u, buf, sizeof(buf));
-    assert_eq(strcmp(buf, "+48 more CPUs"), 0);
 }
 
 TEST_FUNC(test_wm_fmt_proc_row_sanitizes_control_bytes)
@@ -94,7 +91,7 @@ TEST_FUNC(test_wm_fmt_proc_row_sanitizes_control_bytes)
 }
 
 HOST_CASE(monitor_wm_format, test_wm_fmt_summaries_invalid_and_valid, NULL, test_wm_fmt_summaries_invalid_and_valid, NULL);
-HOST_CASE(monitor_wm_format, test_wm_fmt_cpu_rows_and_overflow, NULL, test_wm_fmt_cpu_rows_and_overflow, NULL);
+HOST_CASE(monitor_wm_format, test_wm_fmt_cpu_rows, NULL, test_wm_fmt_cpu_rows, NULL);
 HOST_CASE(monitor_wm_format, test_wm_fmt_proc_row_sanitizes_control_bytes, NULL, test_wm_fmt_proc_row_sanitizes_control_bytes, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

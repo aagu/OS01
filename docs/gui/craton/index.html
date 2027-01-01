@@ -986,7 +986,7 @@
             <!-- Widget 2: Live Monitor Widget -->
             <div class="mobile-widget clickable" onclick="openMobileApp('monitor')">
               <div class="mobile-widget-head">
-                <span style="display:flex;align-items:center;gap:6px"><span data-ico="activity" data-size="14"></span>系统监控 · /bin/monitor</span>
+                <span style="display:flex;align-items:center;gap:6px"><span data-ico="activity" data-size="14"></span>系统监控 · /bin/pulse</span>
                 <span style="color:var(--m3-primary)">38.6% CPU</span>
               </div>
               <canvas class="mon-canvas" width="320" height="68" style="width:100%;height:68px;display:block;margin-bottom:8px"></canvas>
@@ -1202,7 +1202,7 @@
   /* ---- App Registry & Unified State ---- */
   const APPS = [
     { id: 'terminal', name: 'Terminal', bin: '/bin/terminal', icon: 'terminal', w: 560, h: 360, summary: 'aagu@craton:~$ ash shell' },
-    { id: 'monitor',  name: 'Monitor',  bin: '/bin/monitor',  icon: 'activity', w: 540, h: 380, summary: 'CPU 38.6% · 8 Cores · 60 FPS' },
+    { id: 'monitor',  name: 'Monitor',  bin: '/bin/pulse',  icon: 'activity', w: 540, h: 380, summary: 'CPU 38.6% · 8 Cores · 60 FPS' },
     { id: 'files',    name: 'Files',    bin: '/bin/files',    icon: 'folder',   w: 560, h: 360, summary: '/home/aagu · /mnt/usb0' },
     { id: 'editor',   name: 'Editor',   bin: '/bin/dte',      icon: 'editor',   w: 580, h: 380, summary: 'craton_m3_tokens.h' },
     { id: 'packages', name: 'Packages', bin: '/bin/ospkg',    icon: 'pkg',      w: 540, h: 370, summary: 'packages.lock (format 3)' },

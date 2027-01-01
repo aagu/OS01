@@ -992,16 +992,16 @@ class TerminalWmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, f"PTY input did not auto-reset view_offset: {ta_kv}")
             outcomes.append({"smp": self.smp, "case": case_name, "status": "PASS"})
 
-            # ── 7c. Windowed monitor panel (/bin/monitor --windowed --probe) ──
+            # ── 7c. Windowed monitor panel (/bin/pulse --probe) ──
             case_name = "term_wm_monitor_windowed"
             self.log(f"  [terminal-wm smp={self.smp}] {case_name}")
             ok, rc, _ = self._run_cmd_with_rc(
-                "/bin/monitor --windowed --socket /tmp/wm.sock --title SysMon "
+                "/bin/pulse --socket /tmp/wm.sock --title SysMon "
                 "--probe /tmp/mon.probe & printf '%s\\n' \"$!\" > /tmp/mon.pid",
                 timeout=self.cmd_timeout,
             )
             if not ok or rc != 0:
-                return self._fail(reasons, outcomes, case_name, f"failed to launch /bin/monitor --windowed (ok={ok}, rc={rc})")
+                return self._fail(reasons, outcomes, case_name, f"failed to launch /bin/pulse (ok={ok}, rc={rc})")
 
             wm_kv = self._wait_kv(
                 wm_probe,
@@ -1032,6 +1032,14 @@ class TerminalWmCaseRunner:
             if win_mon is not None:
                 self._click_at(wm_probe, win_mon["cx"] + 20, win_mon["cy"] + 20)
                 time.sleep(0.2)
+                for key, tab in (("2", "cpu"), ("3", "procs"), ("1", "overview")):
+                    self._tap_key(key)
+                    state = self._wait_kv(
+                        "/tmp/mon.probe", lambda d: d.get("tab") == tab, timeout=5.0
+                    )
+                    if not state or state.get("tab") != tab:
+                        return self._fail(reasons, outcomes, case_name, f"Pulse tab {tab} failed: {state}")
+                self._screendump("06_pulse")
                 self._tap_key("q")
 
             wm_kv = self._wait_kv(
