@@ -11163,6 +11163,28 @@
       ]
     },
     {
+      "id": "test_page_log",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.page_log.host"
+      ],
+      "link": "page-log",
+      "subcases": [
+        "test_empty_log_and_free",
+        "test_multi_block_forward_and_reverse_order",
+        "test_default_4k_pmm_allocator_packing",
+        "test_oom_preserves_prior_entries_for_rollback"
+      ],
+      "source": "hosttests/cases/test_page_log.c",
+      "subject": "page-log",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_page_table_a64_suite",
       "layer": "host",
       "subsystem": "memory",

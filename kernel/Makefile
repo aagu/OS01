@@ -176,7 +176,7 @@ NEUTRAL_KERNEL_C_SOURCES := \
     memory/pmm.c memory/pmm_boot.c \
     memory/slab.c memory/tlb.c memory/mm.c memory/aslr.c \
     memory/vm_area.c memory/shared_backing.c \
-    memory/pt_tree.c memory/user_resident.c memory/user_vm_range.c \
+    memory/pt_tree.c memory/page_log.c memory/user_resident.c memory/user_vm_range.c \
     memory/user_vm_fault.c memory/user_vm_cow.c \
     memory/user_vm_heap.c memory/user_stack.c memory/user_stack_build.c \
     percpu/percpu.c \

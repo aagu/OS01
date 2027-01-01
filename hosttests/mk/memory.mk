@@ -1265,3 +1265,12 @@ $(TEST_BLD)/pt_tree_production.o: $(TESTS_DIR)/kernel/memory/pt_tree.c \
 
 LINK_CFLAGS_pt-tree = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC)
 LINK_GROUP_pt-tree = $(TEST_BLD)/pt_tree_production.o
+
+# Shared chunked page-backed log (@os01-test link: page-log)
+$(TEST_BLD)/page_log_production.o: $(TESTS_DIR)/kernel/memory/page_log.c \
+		$(TESTS_DIR)/kernel/include/memory/page_log.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -DARCH_PAGE_OFFSET=0 $(KERNEL_INC) -c $< -o $@
+
+LINK_CFLAGS_page-log = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC)
+LINK_GROUP_page-log = $(TEST_BLD)/page_log_production.o
