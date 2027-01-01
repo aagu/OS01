@@ -1,4 +1,4 @@
-# GUI-7D: Three-form-factor Material 3 wm_shell migrated to libui.so (pure C11, zero float, zero libgui/libinput).
+# GUI-7D: Three-form-factor Material 3 wm_shell migrated to libui.so (pure C11, zero float, zero libinput).
 APP_SOURCES := wm_shell.c shell_cli.c shell_apps.c shell_layout.c \
                shell_state.c shell_ui_render.c shell_wm_bridge.c
 APP_SHARED_SOURCES := common/desktop_config.c common/sys_service.c

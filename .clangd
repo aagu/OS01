@@ -53,16 +53,6 @@ CompileFlags:
 
 ---
 If:
-  PathMatch: libgui/.*
-CompileFlags:
-  Add:
-    - -I/home/aagu/OS01/libgui/include
-    - -I/home/aagu/OS01/libgfx/include
-    - -I/home/aagu/OS01/user/common
-    - -I/home/aagu/OS01/libgui/internal
-
----
-If:
   PathMatch: user/.*
 CompileFlags:
   Add:

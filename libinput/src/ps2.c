@@ -1,7 +1,7 @@
 /*
  * ps2.c — Pure userspace PS/2 Set 1 keyboard decoder (SSOT)
  *
- * Zero device IO, zero locks, zero libgui/libgfx/libwm/FP dependency.
+ * Zero device IO, zero locks, zero libgfx/libwm/FP dependency.
  */
 
 #include <errno.h>

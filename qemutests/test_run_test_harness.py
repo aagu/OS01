@@ -1520,9 +1520,9 @@ class _ResolutionSessionFake:
         return "# "
 
     def send_line(self, text):
-        if "test_lvgl" in text:
+        if "test_display_owner watch" in text:
             self.client_started = True
-            self._serial += "LVGL compatibility smoke test succeeded\n"
+            self._serial += "WATCH_READY\n"
         elif text.strip().startswith("setres"):
             spec = text.strip().split(None, 1)[1].replace("&", "").strip()
             self._apply(spec)
@@ -1600,7 +1600,7 @@ class _ResolutionSessionFake:
             if self.client_started:
                 self._serial += (
                     "display mode changed, restart the app\n"
-                    "RES_LVGL_EXIT=1\n")
+                    "RES_WATCH_EXIT=1\n")
 
     def _setres_text(self):
         lines = ["Available modes (capacity 16, 5 listed):"]

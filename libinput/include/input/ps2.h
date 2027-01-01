@@ -12,9 +12,9 @@ extern "C" {
 /* ═══════════════════════════════════════════════════════════════
  *  Pure userspace PS/2 Set 1 keyboard decoder (SSOT)
  *
- *  Zero device IO, zero locks, zero libgui/libgfx/libwm/FP dependency.
+ *  Zero device IO, zero locks, zero libgfx/libwm/FP dependency.
  *  Can be used directly by user/wm, user/doom, user/terminal, and
- *  legacy libgui compatibility shims.
+ *  legacy OS01 GUI-facing decoder users.
  * ═══════════════════════════════════════════════════════════════ */
 
 #define INPUT_PS2_KEY_E0         0x100u

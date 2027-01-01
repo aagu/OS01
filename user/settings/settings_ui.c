@@ -1,7 +1,7 @@
 /*
  * user/settings/settings_ui.c — Declarative libui.so view for /bin/settings (GUI-7D).
  *
- * Pure C11, zero floating-point, zero libgui/libinput dependency.
+ * Pure C11, zero floating-point, zero libinput dependency.
  * All overlays (UI_DIALOG) are declared AFTER page content so modal focus
  * and hit barriers sit on top of all flow nodes.
  */

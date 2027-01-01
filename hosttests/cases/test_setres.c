@@ -20,7 +20,7 @@
  *     mode independently (even when it is not in the whitelist),
  *     prints the generation, and distinguishes ENODEV/EIO/EBUSY
  *     (EBUSY mentions the needed restart).
- *   §3.3 — long-running gfx clients (desktop / test_lvgl / tetris)
+ *   §3.3 — long-running gfx clients (desktop / tetris)
  *     keep their view and retry (>= 250 ms) on transient EAGAIN,
  *     but release resources and exit non-zero on stale/permanent
  *     ESTALE / EIO, without letting cleanup clobber the diagnostic

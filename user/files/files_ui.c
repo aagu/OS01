@@ -1,7 +1,7 @@
 /*
  * user/files/files_ui.c — Minimal M3 / Nautilus-inspired libui.so view for /bin/files.
  *
- * Pure C11, zero floating-point, zero libgui/libinput dependency.
+ * Pure C11, zero floating-point, zero libinput dependency.
  * Layout follows MD3 Desktop Top App Bar + GNOME Files minimalism:
  *   - Single unified header bar: flat nav icon buttons + path pill + search +
  *     1 primary "New" button + 1 overflow menu popover ("More").

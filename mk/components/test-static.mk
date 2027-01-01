@@ -44,7 +44,6 @@ STATIC_AUDIT_TARGETS = \
   test-header-object-audit \
   test-stack-frame-audit \
   test-driver-model-boundary \
-  test-gui-build-audit \
   test-archive-audit \
   test-intr-dispatch-audit \
   test-arch10-capacity-audit \
@@ -74,7 +73,6 @@ STATIC_AUDIT_ARG_syscall-boundary = python3 qemutests/syscall_boundary_audit.py
 STATIC_AUDIT_ARG_header-object-audit = python3 qemutests/header_object_audit.py --include-dir "kernel/include" --sysroot "$(SYSROOT)" --runtime-inc "runtime/include" --llvm-nm "$(LLVM_NM)" --clang "$(CLANG)"
 STATIC_AUDIT_ARG_stack-frame-audit = python3 qemutests/stack_frame_audit.py --elf "$(KERNEL_BUILD_DIR)/kernel.elf" --llvm-objdump "$(or $(LLVM_OBJDUMP),$(AARCH64_OBJDUMP),llvm-objdump)" --limit 512
 STATIC_AUDIT_ARG_driver-model-boundary = python3 qemutests/driver_model_boundary_audit.py
-STATIC_AUDIT_ARG_gui-build-audit = python3 qemutests/gui_build_audit.py --sysroot "$(SYSROOT)" --build-dir "$(BUILD_DIR)" --repo-root "$(OS01_ROOT)" --profile "$(PROFILE)"
 STATIC_AUDIT_ARG_intr-dispatch-audit = python3 qemutests/intr_dispatch_audit.py --profile "$(PROFILE)" --elf "$(KERNEL_BUILD_DIR)/kernel.elf" --llvm-nm "$(LLVM_NM)" --llvm-objdump "$(LLVM_OBJDUMP)" --repo-root "$(OS01_ROOT)"
 STATIC_AUDIT_ARG_arch10-capacity-audit = python3 qemutests/arch10_capacity_audit.py --repo-root "$(OS01_ROOT)"
 STATIC_AUDIT_ARG_assertion-policy = python3 qemutests/assertion_policy_audit.py --repo-root "$(OS01_ROOT)" --exemptions "$(OS01_ROOT)/config/assertion-exemptions.json"
@@ -102,14 +100,11 @@ STATIC_AUDIT_ARG_archive-audit = python3 scripts/audit_archive_members.py \
   --check "$(LIBUI_BUILD_DIR)/lib/libui_theme.a:$(LIBUI_BUILD_DIR)/.libui_theme_objlist.stamp" \
   --check "$(STAGING_DIR)/libui/usr/lib/libui_theme.a:$(LIBUI_BUILD_DIR)/.libui_theme_objlist.stamp" \
   --check "$(LIBUI_BUILD_DIR)/lib/libui.a:$(LIBUI_BUILD_DIR)/.libui_objlist.stamp" \
-  --check "$(STAGING_DIR)/libui/usr/lib/libui.a:$(LIBUI_BUILD_DIR)/.libui_objlist.stamp" \
-  --check "$(LIBGUI_BUILD_DIR)/lib/libgui.a:$(LIBGUI_BUILD_DIR)/.libgui_objlist.stamp" \
-  --check "$(STAGING_DIR)/gui/usr/lib/libgui.a:$(LIBGUI_BUILD_DIR)/.libgui_objlist.stamp" 
+  --check "$(STAGING_DIR)/libui/usr/lib/libui.a:$(LIBUI_BUILD_DIR)/.libui_objlist.stamp"
 $(eval $(call _static_audit_rule,syscall-boundary,x86-qemu,))
 $(eval $(call _static_audit_rule,header-object-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,stack-frame-audit,kernel,))
 $(eval $(call _static_audit_rule,driver-model-boundary,x86-qemu,))
-$(eval $(call _static_audit_rule,gui-build-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,intr-dispatch-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,arch10-capacity-audit,x86-qemu,))
 $(eval $(call _static_audit_rule,assertion-policy,,))
@@ -120,7 +115,7 @@ $(eval $(call _static_audit_rule,wm-proto-idl,userland,$(STAMPS_DIR)/libwm-insta
 .PHONY: check-wm-proto
 check-wm-proto:
 	python3 scripts/gen_ipc.py --input libwm/proto/wm.ipc --header-dir libwm/include/wm --client-src libwm/src --server-src libwm/server --include-prefix wm/ --source-label libwm/proto/wm.ipc --check
-$(eval $(call _static_audit_rule,archive-audit,userland,$(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR)/libinput-install.stamp $(STAMPS_DIR)/libgfx-install.stamp $(STAMPS_DIR)/libwm-install.stamp $(STAMPS_DIR)/libui-install.stamp $(STAMPS_DIR)/gui-install.stamp))
+$(eval $(call _static_audit_rule,archive-audit,userland,$(STAMPS_DIR)/libc-install.stamp $(STAMPS_DIR)/libinput-install.stamp $(STAMPS_DIR)/libgfx-install.stamp $(STAMPS_DIR)/libwm-install.stamp $(STAMPS_DIR)/libui-install.stamp))
 test-static-prereqs:
 	$(call require_capability,x86-qemu)
 	$(MAKE) --no-print-directory $(if $(filter x86-qemu,$(PROFILE_CAPABILITIES)),$(KERNEL_ARTIFACT)) $(if $(filter userland,$(PROFILE_CAPABILITIES)),$(USER_ARTIFACTS) $(USER_ARTIFACT_DIR)/busybox.elf $(ROOTFS_MANIFEST))
@@ -178,102 +173,6 @@ test-static: _test-static-case-$(CASE)
 
 endif # catalogued static case
 endif # CASE
-
-# ── test-gui-incremental: the GUI library's incremental contract ──
-# The INCREMENTAL audit modes never spawn make: this recipe owns every
-# build step; the audit only records/compares snapshots.  Phases:
-# noop (rebuild without recompile) / touch (public-header edits rebuild
-# dependents) / install (staging orphans cleared) / publish (new
-# generation clean, old preserved) / ps2rekey (phase 5 below).
-# Deliberately NOT in test-static: publish allocates a new sysroot
-# generation and would contend with the publisher's lock.
-GUI_INCREMENTAL_AUDIT = python3 qemutests/gui_build_audit.py \
-	--build-dir "$(BUILD_DIR)" --repo-root "$(OS01_ROOT)" --profile "$(PROFILE)"
-
-define _touch_check_hdr
-	@echo "    [incr-touch] testing $(1) (consumer: $(2))"
-	@stat -c %y libgui/include/gui/$(1) > $(BUILD_DIR)/incr-header-time
-	$(GUI_INCREMENTAL_AUDIT) --header $(1) --incremental-snapshot "$(BUILD_DIR)/incr-touch.json" --incremental-phase touch --libgui-compile "$(BUILD_DIR)/incr-libgui-compile.txt"
-	@touch libgui/include/gui/$(1)
-	$(call os01_submake,libgui,all)
-	$(MAKE) --no-print-directory test-gui-host CASE=$(2)
-	@touch -d "$$(cat $(BUILD_DIR)/incr-header-time)" libgui/include/gui/$(1)
-	$(GUI_INCREMENTAL_AUDIT) --header $(1) --incremental-compare "$(BUILD_DIR)/incr-touch.json" --incremental-phase touch --libgui-compile "$(BUILD_DIR)/incr-libgui-compile.txt"
-endef
-
-.PHONY: test-gui-incremental
-# CI runs this on a fresh workspace BEFORE "Build disk.img", so the sysroot
-# (staging headers + libc.a the libgui compile/link consumes) must be built
-# here rather than inherited from an earlier step.
-test-gui-incremental: $(SYSROOT_STAMP)
-	$(call require_capability,x86-qemu)
-	@echo "  [test-gui-incremental] phase 1/4: a repeated build must not recompile"
-	$(call os01_submake,libgui,all)
-	$(GUI_INCREMENTAL_AUDIT) --incremental-snapshot "$(BUILD_DIR)/incr-noop.json" --incremental-phase noop
-	$(call os01_submake,libgui,all)
-	$(GUI_INCREMENTAL_AUDIT) --incremental-compare "$(BUILD_DIR)/incr-noop.json" --incremental-phase noop
-	@echo "  [test-gui-incremental] phase 2/4: touching public headers must rebuild their dependents"
-	@$(call os01_submake,libgui,--no-print-directory print-compile) > $(BUILD_DIR)/incr-libgui-compile.txt
-	$(call _touch_check_hdr,gui_input.h,input-decode)
-	$(call _touch_check_hdr,gui_widget.h,widget)
-	$(call _touch_check_hdr,gui_layout.h,widget-layout)
-	$(call _touch_check_hdr,gui_event.h,widget-event)
-	$(call _touch_check_hdr,gui_focus.h,focus)
-	@echo "  [test-gui-incremental] phase 3/4: install must clear orphaned staging files"
-	@mkdir -p $(STAGING_DIR)/gui/usr/include/gui
-	@printf '/* orphaned staging file */\n' > $(STAGING_DIR)/gui/usr/include/gui/gui_input_private.h
-	@printf '/* orphaned staging file */\n' > $(STAGING_DIR)/gui/usr/include/gui/gui_widget_private.h
-	$(GUI_INCREMENTAL_AUDIT) --incremental-snapshot "$(BUILD_DIR)/incr-install.json" --incremental-phase install
-	$(call os01_submake,libgui,install INSTALL_ROOT=$(STAGING_DIR)/gui)
-	$(GUI_INCREMENTAL_AUDIT) --incremental-compare "$(BUILD_DIR)/incr-install.json" --incremental-phase install
-	@echo "  [test-gui-incremental] phase 4/4: a new generation must be clean, the old ones preserved"
-	$(GUI_INCREMENTAL_AUDIT) --incremental-snapshot "$(BUILD_DIR)/incr-publish.json" --incremental-phase publish
-	@rm -f $(BUILD_DIR)/stamps/sysroot.stamp
-	$(MAKE) --no-print-directory sysroot
-	$(GUI_INCREMENTAL_AUDIT) --incremental-compare "$(BUILD_DIR)/incr-publish.json" --incremental-phase publish
-	# Phase 5 edits the PUBLISHED decoder header, republishes and checks
-	# that the new generation carries the edit.  Repeatability contract:
-	# (1) the probe edit carries a per-run nonce — a constant marker
-	# collides with earlier generations' content from the second run on;
-	# (2) the EXIT trap restores the source header AND republishes the
-	# sysroot, then verifies source/staging/current-sysroot agree — a
-	# mismatch fails the phase and prints the republish log (the probe
-	# content must never survive in the active build state; historical
-	# generations keep it as immutable evidence); (3) SERIAL only — the
-	# phase mutates the shared source header via a fixed backup path, and
-	# a missing /proc/sys/kernel/random/uuid fails explicitly.
-	@echo "  [test-gui-incremental] phase 5/5: modifying the published PS2 header must rekey the generation and rebuild the consumers"
-	@+$(SHELL) -ec '\
-	  hdr=libgui/include/gui/gui_input_ps2.h; \
-	  bak=$(BUILD_DIR)/incr-ps2-header.bak; \
-	  cp "$$hdr" "$$bak"; \
-	  restore() { main=$$?; st=$$main; \
-	    cp "$$bak" "$$hdr" || st=1; \
-	    rm -f $(BUILD_DIR)/stamps/sysroot.stamp || st=1; \
-	    if $(MAKE) --no-print-directory sysroot >$(BUILD_DIR)/incr-ps2-republish.log 2>&1; then repub=0; else repub=1; st=1; fi; \
-	    src=$$(sha256sum "$$hdr" 2>/dev/null | cut -d" " -f1); \
-	    stg=$$(sha256sum $(STAGING_DIR)/gui/usr/include/gui/gui_input_ps2.h 2>/dev/null | cut -d" " -f1); \
-	    pub=$$(sha256sum $(SYSROOT)/usr/include/gui/gui_input_ps2.h 2>/dev/null | cut -d" " -f1); \
-	    if [ -z "$$src" ] || [ "$$src" != "$$stg" ] || [ "$$src" != "$$pub" ]; then st=1; fi; \
-	    if [ $$st -ne 0 ]; then \
-	      echo "  [test-gui-incremental] ERROR: phase 5 did not complete cleanly (main=$$main republish=$$repub); see $(BUILD_DIR)/incr-ps2-republish.log" >&2; \
-	      echo "  [test-gui-incremental] source=$$src staging=$$stg published=$$pub" >&2; \
-	    fi; \
-	    exit $$st; }; \
-	  trap restore EXIT; \
-	  $(GUI_INCREMENTAL_AUDIT) --header gui_input_ps2.h --incremental-snapshot "$(BUILD_DIR)/incr-ps2rekey.json" --incremental-phase ps2rekey; \
-	  nonce=$$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true); \
-	  if [ -z "$$nonce" ]; then \
-	    echo "  [test-gui-incremental] ERROR: no unique nonce source (/proc/sys/kernel/random/uuid unavailable)" >&2; \
-	    exit 1; \
-	  fi; \
-	  printf "\n/* D02 incremental probe: temporary marker %s */\n" "$$nonce" >> "$$hdr"; \
-	  $(call os01_submake_cmd,libgui,all); \
-	  $(MAKE) --no-print-directory test-gui-host CASE=input-decode; \
-	  rm -f $(BUILD_DIR)/stamps/sysroot.stamp; \
-	  $(MAKE) --no-print-directory sysroot; \
-	  $(GUI_INCREMENTAL_AUDIT) --header gui_input_ps2.h --incremental-compare "$(BUILD_DIR)/incr-ps2rekey.json" --incremental-phase ps2rekey'
-	@echo "  [test-gui-incremental] all five incremental assertions PASS"
 
 # ── test-runtime: the runtime-audit bundle ─────────────────────────
 # The four runtime audits keep their exact command lines in the *_CMD

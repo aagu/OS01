@@ -47,7 +47,6 @@ SOURCE_SCAN_DIRS = [
     "user",
     "config",
     "hosttests",
-    "libgui",
 ]
 
 # Assembly files that MUST NOT be ignored by git (--no-index)

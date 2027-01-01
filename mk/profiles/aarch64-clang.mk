@@ -118,7 +118,6 @@ LIBINPUT_BUILD_DIR := $(BUILD_DIR)/libinput
 LIBGFX_BUILD_DIR := $(BUILD_DIR)/libgfx
 LIBWM_BUILD_DIR  := $(BUILD_DIR)/libwm
 LIBUI_BUILD_DIR  := $(BUILD_DIR)/libui
-LIBGUI_BUILD_DIR := $(BUILD_DIR)/libgui
 
 # Compile-affecting variant — mirror x86_64 profile's KERNEL_VARIANT block
 # so weak-selftest build produces an isolated kernel/weak-selftest/ dir.
@@ -351,13 +350,13 @@ HOST_TEST_BUILD_DIR := $(BUILD_DIR)/host-test$(if $(filter 1,$(HOST_SANITIZE)),-
 # is sysroot.mk (Task 4).
 STAGING_DIR := $(BUILD_DIR)/staging
 
-# Sysroot stage set (2026-11-18 userland capability; libgfx/gui added
+# Sysroot stage set (2026-11-18 userland capability; libgfx/libui added
 # 2026-11-27): the aarch64 sysroot stages kernel-headers, libc (libc.a +
-# libk.a), libgfx/libgui, mbedTLS/zstd/lz4/zlib/sqlite3 external package outputs
+# libk.a), libgfx/libui/libwm, mbedTLS/zstd/lz4/zlib/sqlite3 external package outputs
 # and the compat stubs. SYSROOT_ARCH selects the libc cross-arch for the
 # staging sub-make.
 SYSROOT_ARCH   := aarch64
-SYSROOT_STAGES := kernel-headers libc libinput libgfx libwm libui gui mbedtls zstd lz4 zlib sqlite3 compat-libs
+SYSROOT_STAGES := kernel-headers libc libinput libgfx libwm libui mbedtls zstd lz4 zlib sqlite3 compat-libs
 
 # ── aarch64 compiler / QEMU settings (retained from the legacy Makefile) ──
 # This profile does NOT include mk/toolchains/clang.mk — that is the x86

@@ -145,9 +145,8 @@ jobs:
         run: python3 tools/tests/test_pkg_image.py
 
       - name: Framework regression (no QEMU)
-        # test_gui_runner takes ~292s of the default 300s per-module
-        # budget on a good runner; give the QEMU-booting fixtures real
-        # headroom on loaded shared runners.
+        # Give the QEMU-booting harness fixtures real headroom on loaded
+        # shared runners.
         env:
           HARNESS_MODULE_TIMEOUT: 600
         run: HARNESS_JOBS="$(nproc)" make test-harness
@@ -204,12 +203,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-ccache-x86-
 
-      # GUI incremental probe exercises generation advancing and staging cleanup.
-      # Run before final disk image build so test-altered sysroot state does not
-      # leak into subsequent guest E2E validation.
-      - name: GUI incremental contract
-        run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-x86 PROFILE=x86_64-clang test-gui-incremental
-
       - name: Build disk.img
         run: make -j"$(nproc)" COMPILER_LAUNCHER=ccache CCACHE_DIR=/tmp/ccache-x86 disk.img
 
@@ -260,7 +253,7 @@ jobs:
         run: make -j"$(nproc)" HOST_TEST_JOBS="$(nproc)" test-host
 
       # The static-audit bucket: runs all 14 static audits (runtime, stack-canary,
-      # validate-kernel, kernel-layout, user-canary, syscall-boundary, gui-build, etc.)
+      # validate-kernel, kernel-layout, user-canary, syscall-boundary, etc.)
       # in one shot without redundant individual step invocations.
       - name: Static audits
         # CCACHE keys match the disk.img build: without it the prerequisite
@@ -538,7 +531,7 @@ jobs:
       # systest, nettest, selftest).  The suites are split into four
       # independent matrix groups so the single-core QEMU runs no longer
       # serialize on one 4-core runner:
-      #   gui  — GUI/WM screenshot suites
+      #   gui  — WM/terminal-wm screenshot suites
       #   term — terminal/WM/resolution/USB suites
       #   boot — boot-* matrices + driver-model + monitor
       #   core — phase-0, systest, misc suites + incremental contract
@@ -581,7 +574,6 @@ jobs:
               fi
             fi
           }
-          ( tolerant_suite make -j"$(nproc)" test-qemu SUITE=gui ) || true
           make -j"$(nproc)" test-qemu SUITE=wm-all
 
       - name: x86 guest nightly suites (GUI desktop)

@@ -1569,7 +1569,6 @@ class TestSuiteCatalogContract(unittest.TestCase):
             "terminal-present",
             "intr-x86",
             "boot-x86",
-            "gui",
             "gui-desktop",
         }
         for s in expected_x86_qemu:
@@ -1757,7 +1756,7 @@ class HostBuildContractTests(unittest.TestCase):
         self._assert_host_depfile_recovery(self.root / "build")
 
     def test_host_depfile_recovers_from_moved_source_in_extra_depfile(self):
-        self._assert_host_depfile_recovery(self.root / "build/gui/lvgl/obj", extra_depfile=True)
+        self._assert_host_depfile_recovery(self.root / "build/libgfx/obj", extra_depfile=True)
 
     def _assert_host_depfile_recovery(self, object_dir, extra_depfile=False):
         build_dir = self.root / "build"

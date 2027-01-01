@@ -37,7 +37,7 @@ extern "C" {
 #define FILES_KEY_PAGEDOWN   109u
 #define FILES_KEY_DELETE     111u
 
-/* Modifier bits (aligned with libgui/include/gui/gui_input.h). */
+/* Modifier bits (aligned with libinput/include/input/input.h). */
 #define FILES_MOD_SHIFT_MASK ((1u << 0) | (1u << 1))
 #define FILES_MOD_CTRL_MASK  ((1u << 2) | (1u << 3))
 #define FILES_MOD_ALT_MASK   ((1u << 4) | (1u << 5))

@@ -454,7 +454,7 @@ class ImageSetContractTests(unittest.TestCase):
 
     REQUIRED_BASE = {"base-files", "init", "libc", "busybox", "ospkg", "fand"}
     OPTIONAL_PAYLOADS = {
-        "dropbear", "desktop", "libgui", "tinycc", "games",
+        "dropbear", "desktop", "gui-libs", "tinycc", "games",
         "apps", "tests", "sqlite3", "dte", "doomgeneric",
         "ospkg-v2-sentinel",
     }
@@ -599,13 +599,13 @@ class ImageSetContractTests(unittest.TestCase):
     def test_explicit_sets_select_their_payloads(self) -> None:
         expectations = {
             "ssh": ({"dropbear", "fand"}, {"desktop", "tinycc", "games", "tests", "apps"}),
-            "desktop": ({"desktop", "libgui", "fand"}, {"dropbear", "tinycc", "games", "tests"}),
+            "desktop": ({"desktop", "gui-libs", "fand"}, {"dropbear", "tinycc", "games", "tests"}),
             "dev": ({"tinycc", "fand"}, {"dropbear", "desktop", "games", "tests"}),
-            "games": ({"games", "libgui", "fand"}, {"dropbear", "desktop", "tinycc", "tests"}),
-            "test-suite": ({"tests", "libgui", "fand"}, {"dropbear", "desktop", "tinycc", "games"}),
+            "games": ({"games", "gui-libs", "fand"}, {"dropbear", "desktop", "tinycc", "tests"}),
+            "test-suite": ({"tests", "gui-libs", "fand"}, {"dropbear", "desktop", "tinycc", "games"}),
             "test-gui": ({"desktop", "games", "tests", "fand"}, {"dropbear", "tinycc"}),
             "test-monitor": ({"desktop", "apps", "tests", "fand"}, {"dropbear", "tinycc", "games"}),
-            "test-driver": ({"apps", "libgui", "fand"}, {"dropbear", "desktop", "tinycc", "games", "tests"}),
+            "test-driver": ({"apps", "gui-libs", "fand"}, {"dropbear", "desktop", "tinycc", "games", "tests"}),
         }
         for set_name, (required, forbidden) in expectations.items():
             for arch in ("x86_64", "aarch64"):

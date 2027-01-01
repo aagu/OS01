@@ -1632,7 +1632,7 @@ install-headers:
 	@# resolution-test kernel — opening it in production userland just fails.
 	@# The physical input ROUTE and the PS/2 Set 1 framer are kernel-private
 	@# interfaces: the userspace input ABI is uapi/gfx.h + uapi/mouse.h, and
-	@# libgui decodes the raw Set 1 bytes itself (libgui/internal/gui_input_ps2.h
+	@# libinput decodes the raw Set 1 bytes itself (libinput/include/input/ps2.h
 	@# documents that this kernel header is NOT on the userspace include
 	@# path).  Publishing them would put the kernel's framing state in front
 	@# of every user program, so they are excluded from the staged headers.

@@ -53,7 +53,6 @@ SUITE_MAY_BE_EMPTY_FIELDS = frozenset({"prepare_target", "run_target"})
 VALID_KINDS = frozenset({"suite"})
 TOLERANT_ALLOWLIST = frozenset({
     "terminal-present",
-    "gui",
     "gui-desktop",
     "sched-ap",
     "aarch64-sched-tolerant",
@@ -121,14 +120,13 @@ HOST_SCOPE_BY_SUBSYSTEM = {
     "ospkg": "ospkg",
 }
 SCOPE_REQUIRES_BY_SCOPE = {
-    "gui": ["path:libgui"],
+    "gui": ["path:libgfx"],
     "net": ["path:thirdpart/lwip"],
     "doom": ["package:doomgeneric", "sysroot"],
     "ospkg": ["package:mbedtls", "package:zstd", "package:lz4"],
 }
 STATIC_REQUIRES_BY_ENTRYPOINT = {
     "test-header-object-audit": ["sysroot"],
-    "test-gui-build-audit": ["sysroot"],
     "test-archive-audit": ["sysroot"],
     "test-user-canary": ["sysroot"],
     "test-kernel-runtime-link": ["sysroot"],

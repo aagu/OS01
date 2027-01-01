@@ -1124,7 +1124,6 @@ class TestM4RunnerMigrations(unittest.TestCase):
     def test_m4_runners_do_not_import_process_session(self) -> None:
         runners = [
             "qemutests/doom_test.py",
-            "qemutests/gui_test.py",
             "qemutests/monitor_test.py",
             "qemutests/terminal_present_test.py",
             "qemutests/usb_boot.py",

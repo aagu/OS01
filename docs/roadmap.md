@@ -138,6 +138,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`libgui` 彻底退役（2027-01-01）**：删除 `libgui/` 源码/头文件/构建与发行接线；删除 libgui 专用宿主/QEMU/探针测试与旧黄金脚本；`libgui` 包更名 `gui-libs`（仅 `libgfx.so`/`libwm.so`/`libui.so`）；`test_display_owner watch` 取代 `test_lvgl` | 2027-01-01 | [changelog](changelog.md#2027-01-01) · [gui](gui/gui.md#libgui-彻底退役2027-01-01) |
 | **`OSREF-5` ② 显式内核睡眠契约（`ASSERT_CAN_SLEEP`）闭环**：复用 `percpu_t` 原 `vm_irq_depth` 槽位统一每核 `irq_depth`/`softirq_depth` SSOT 并收口 `aarch64/user_vm`；提供零开销 `ASSERT_CAN_SLEEP()`（仅 `KERNEL_LOCKDEP=1` 生效），覆盖 hard-IRQ / softirq / 纯 `preempt_disable()` 与 6 处核心阻塞原语，`test_lockdep` 补齐 6 组负向与边界用例 | 12-31 | [spec](superpowers/specs/2026-12-31-osref-5-assert-can-sleep-design.md) · [plan](superpowers/plans/2026-12-31-osref-5-assert-can-sleep-plan.md) |
 | **遗留 `libgui` 用户程序迁移（2026-12-31）**：`user/wm` 光标资产下沉 `libgfx` 并去除 `-lgui`；`/bin/wm_gui_app`、`/bin/monitor --windowed` 迁移至 `libui.so`；`/bin/gui_gallery` 与 `gui6a` 黄金回归退役（`ui_gallery` 取代）；剩余 `-lgui` 仅 3 个 libgui 专用探针 | 12-31 | [changelog](changelog.md#2026-12-31) · [gui](gui/gui.md#遗留-libgui-用户程序迁移2026-12-31) |
 | **路线图清理（2026-12-31，OPI6P 专题闭环移除）**：`OPI6P-M1`–`M4` 全部真机闭环，移除待办总览行与专题章节；同步更新 `docs/driver/driver.md` 现行驱动状态（双 RTL8126 纯 MSI-X、`CIXHA015` `EC0_` 风扇、Sky1 xHCI/Hub/TF/掉电持久性） | 12-31 | [driver](driver/driver.md#orange-pi-6-pluscix-p1-cd8160--sky1驱动接入2026-12-30--2026-12-31) · [changelog](changelog.md#2026-12-31) |

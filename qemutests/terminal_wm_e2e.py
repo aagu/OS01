@@ -27,18 +27,17 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from qemutests.boot_suite import write_suite_report  # noqa: E402
-from qemutests.gui_input_test import qmp_btn_event, qmp_key_event, qmp_rel_event  # noqa: E402
-from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
-from qemutests.gui_test import (  # noqa: E402
-    QmpClient,
-    Surface,
-    _panic_in,
-    _qemu_argv,
-    _sha256,
+from qemutests.harness.gfx_display import (  # noqa: E402
     is_fault_pure_color,
-    parse_ppm,
+    sha256_file as _sha256,
     surface_diff,
+    x86_gui_qemu_argv as _qemu_argv,
 )
+from qemutests.harness.machine import MachineProfile, MachineSession  # noqa: E402
+from qemutests.harness.observe import panic_in as _panic_in  # noqa: E402
+from qemutests.harness.ppm import Surface, parse_ppm  # noqa: E402
+from qemutests.harness.qmp import QmpClient  # noqa: E402
+from qemutests.harness.qmp_input import qmp_btn_event, qmp_key_event, qmp_rel_event  # noqa: E402
 
 CORE_MATRIX = (1, 2)
 KEY_PACE_SECONDS = 0.045

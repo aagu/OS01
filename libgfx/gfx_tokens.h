@@ -1,9 +1,10 @@
 /* libgfx/gfx_tokens.h — Legacy Material Design 3 token compatibility shim (GUI-6A).
  * NOTE (GUI-7A): The canonical MD3 Design Token SSOT has moved to <ui/theme.h>
- * (libui_theme.a). Retained for frozen libgui and unmigrated GUI-6 clients.
+ * (libui_theme.a) and shared by user/wm SSD rendering and the retained
+ * GUI-6 client implementations.
  *
  * Single source of truth for OS01's Material Design 3 + Fluent 8dp window
- * corner radius visual system. Consumed by libgui, user/wm (SSD), and
+ * corner radius visual system. Consumed by user/wm (SSD), libgfx, and
  * userland clients. Pure C11, zero floating-point, straight-alpha 0xAARRGGBB.
  */
 #ifndef _LIBGFX_GFX_TOKENS_H

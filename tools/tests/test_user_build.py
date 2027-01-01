@@ -204,7 +204,7 @@ class UserBuildTest(unittest.TestCase):
             'ldso',
         ):
             (artifacts / f'{name}.elf').write_bytes(b'fixture')
-        for so in ('libc.so', 'libm.so', 'libgfx.so', 'libwm.so', 'libui.so', 'libgui.so'):
+        for so in ('libc.so', 'libm.so', 'libgfx.so', 'libwm.so', 'libui.so'):
             (artifacts / so).write_bytes(b'fixture')
         for name in ('kernel.bin', 'inittab', 'sysroot.stamp'):
             (self.root / name).write_bytes(b'fixture')

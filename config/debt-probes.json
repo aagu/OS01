@@ -237,12 +237,6 @@
       "kind": "image",
       "consumer": "qemutests/test_resolution_switcher.py",
       "inputs": ["config/inittab.display-raw"]
-    },
-    {
-      "id": "direct:gui-ps2-probe",
-      "kind": "hosttests",
-      "consumer": "qemutests/gui_build_audit.py",
-      "inputs": ["hosttests/cases/probe_gui_ps2_public.c"]
     }
   ],
   "coverage_gaps": [

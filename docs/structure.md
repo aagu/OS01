@@ -10,7 +10,7 @@
 | [shared](../shared/) | 引导器与内核共用的头文件和实现，包括 `boot_context` 与 ACPI 解析 |
 | [kernel](../kernel/) | 内核子系统、驱动和内核自测 |
 | [libc](../libc/) | 用户态 C 库、启动代码及内核使用的 `libk` |
-| [libgfx](../libgfx/)、[libinput](../libinput/)、[libgui](../libgui/)、[libui](../libui/)、[libwm](../libwm/) | 2D 光栅化、物理输入解码、遗留 GUI 组件、声明式 UI/主题与窗口管理客户端库 |
+| [libgfx](../libgfx/)、[libinput](../libinput/)、[libui](../libui/)、[libwm](../libwm/) | 2D 光栅化、物理输入解码、声明式 UI/主题与窗口管理客户端库 |
 | [user](../user/) | 原生程序，包括 `init`、动态链接器、终端、窗口管理器和 `ospkg` |
 | [runtime](../runtime/) | 编译器运行时与自测 |
 | [thirdpart](../thirdpart/) | posix-uefi、lwIP、uACPI 子模块和 musl 算法源码 |

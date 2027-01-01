@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/* OS01 gui_modifier_t bit positions (libgui/include/gui/gui_input.h) */
+/* OS01 input modifier bit positions (libinput/include/input/input.h) */
 #define WM_VIEWER_MOD_LSHIFT (1u << 0)
 #define WM_VIEWER_MOD_RSHIFT (1u << 1)
 #define WM_VIEWER_MOD_LCTRL  (1u << 2)
