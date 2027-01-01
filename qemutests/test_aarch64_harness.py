@@ -552,8 +552,13 @@ class GicSpiVerdictTests(unittest.TestCase):
         wrong INTID fails.
         """
         wrong = gspi.ARMED_ONLY + "[gic-spi] intid=40 handled count=1\n"
+        interleaved = (
+            gspi.ARMED_ONLY
+            + "[aarch64] ID_AA64MMFR2_EL1.BBM = [gic-spi] intid=33 handled count=1\n0\n"
+        )
         cases = [
             ("armed-then-handled", gspi.ARMED_HANDLED, True, "first", "pass"),
+            ("interleaved-irq-line", interleaved, True, "first", "pass"),
             ("armed-only", gspi.ARMED_ONLY, False, "all", (None, True)),
             ("handled-only", gspi.HANDLED_ONLY, False, "all", (None, False)),
             ("wrong-intid", wrong, True, "first", "fail"),

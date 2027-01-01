@@ -59,7 +59,7 @@ except ImportError:  # pragma: no cover
 SUITE = "aarch64-gic-spi"
 
 ARMED_RE = re.compile(r"^\[gic\] spi-test armed intid=(\d+)$", re.MULTILINE)
-HANDLED_RE = re.compile(r"^\[gic-spi\] intid=(\d+) handled count=(\d+)$", re.MULTILINE)
+HANDLED_RE = re.compile(r"\[gic-spi\] intid=(\d+) handled count=(\d+)$", re.MULTILINE)
 # \r 在 PL011 字节流里很常见 (LF+CR). spi_verdict() 会统一去掉再匹配,
 # 同时 self-test 显式测一条 LF+CR 行确认容错.
 

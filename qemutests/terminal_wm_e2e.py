@@ -326,7 +326,7 @@ class TerminalWmCaseRunner:
 
     def _move_pointer_to(self, wm_probe_path: str, target_x: int, target_y: int) -> Optional[Dict[str, str]]:
         kv = self._read_kv_file(wm_probe_path, timeout=2.0)
-        for _ in range(5):
+        for _ in range(10):
             if kv is None:
                 kv = self._read_kv_file(wm_probe_path, timeout=2.0)
                 if kv is None:
@@ -338,7 +338,7 @@ class TerminalWmCaseRunner:
             if abs(dx) <= 2 and abs(dy) <= 2:
                 return kv
             self._move_rel(dx, dy)
-            time.sleep(0.12)
+            time.sleep(0.18)
             kv = self._read_kv_file(wm_probe_path, timeout=2.0)
         return kv
 
@@ -541,12 +541,14 @@ class TerminalWmCaseRunner:
                 return self._fail(reasons, outcomes, case_name, f"missing TermA/TermB in wm probe: {wm_kv}")
 
             orig_b_fx = win_b["fx"]
+            drag_x = win_b["fx"] + win_b["fw"] // 2
+            drag_y = win_b["fy"] + 21
             # Drag TermB by titlebar (+480, +20) so it sits cleanly to the right of TermA
-            self._move_pointer_to(wm_probe, win_b["fx"] + win_b["fw"] // 2, win_b["fy"] + 21)
+            ptr_kv = self._move_pointer_to(wm_probe, drag_x, drag_y)
             self.qmp.input_events([qmp_btn_event(True, "left")])
-            time.sleep(0.08)
+            time.sleep(0.18)
             self._move_rel(480, 20)
-            time.sleep(0.08)
+            time.sleep(0.12)
             self.qmp.input_events([qmp_btn_event(False, "left")])
 
             wm_kv = self._wait_kv(
@@ -556,7 +558,8 @@ class TerminalWmCaseRunner:
             )
             win_b = self._find_window(wm_kv, "TermB") if wm_kv else None
             if not win_b or win_b["fx"] < orig_b_fx + 350:
-                return self._fail(reasons, outcomes, case_name, f"TermB drag failed: {win_b}")
+                ptr_info = f"ptr=({(ptr_kv or {}).get('ptr_x')},{(ptr_kv or {}).get('ptr_y')}) target=({drag_x},{drag_y})"
+                return self._fail(reasons, outcomes, case_name, f"TermB drag failed: {win_b} {ptr_info}")
 
             # Ensure TermB is focused
             tb_kv = self._wait_kv("/tmp/term_b.state", lambda d: d.get("focused") == "1", timeout=6.0)
