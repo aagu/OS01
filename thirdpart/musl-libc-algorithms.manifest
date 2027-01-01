@@ -198,3 +198,43 @@
 #     was retired on 2026-12-27 once both x86_64 and aarch64 supported
 #     full EL0 hardware FP/SIMD context save/restore and libm expanded
 #     with self-contained C11 hardware-FP cos/acos/pow.
+
+# The POSIX BRE/ERE regex engine (libc/regex/) — 2026-12-31
+# ----------------------------------------------------------
+# Provenance: the same archive and SHA256 as the floatscan and libm entries above.
+#   Archive : https://musl.libc.org/releases/musl-1.2.5.tar.gz
+#   SHA256  : a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4
+#   License : standard MIT (see musl-libc-algorithms/COPYRIGHT).
+#
+# Vendored into libc/regex/ and built into userland libc.a and libc.so
+# (NOT part of libk.a).
+#
+# Upstream file -> vendored file, with the upstream SHA256:
+#   include/regex.h      -> libc/include/regex.h (adapted public contract)
+#     4acf94cf0e0f14b2eb50accac93fee886fcc4f821a9b7bb5347a5d035a027ad3
+#   src/regex/tre.h      -> libc/regex/tre.h
+#     e734e68decc33b5ee983db12cabcbdd2589c2d16088677228087b0e5dc365cf3
+#   src/regex/tre-mem.c  -> libc/regex/tre-mem.c
+#     4721979ce365a395fd7644335c847a8a97913e87f14348641f7f199b57b93e28
+#   src/regex/regcomp.c  -> libc/regex/regcomp.c
+#     56b0a765e084a5cd3ed7113a893b50d259265ba76b6bea98889c45d7aec302a0
+#   src/regex/regexec.c  -> libc/regex/regexec.c
+#     072e8a1092c98830b48e784fb74ce486f7c39e27207f79f1dd161e2c5d86ba77
+#   src/regex/regerror.c -> libc/regex/regerror.c
+#     72b3ab9c63c88c43aa37c4a4d4a89d07f892f42cbbf8801806b7b40135466bb9
+#
+# New OS01 source (no upstream counterpart):
+#   libc/regex/musl_tre_compat.h — private compatibility header (not installed
+#     into sysroot/usr/include/) providing tre_char_t/tre_cint_t/tre_ctype_t,
+#     strict RFC 3629 UTF-8 os01_tre_mbtowc, C.UTF-8 ASCII POSIX character
+#     classes, case folding, and hidden visibility attribute.
+#
+# Adaptation diff:
+#   1. tre.h and regexec.c drop <wchar.h>/<wctype.h>; tre.h includes
+#      "musl_tre_compat.h" and drops unused tre_strlen and TRE_USE_ALLOCA.
+#   2. regcomp.c replaces the 2 local `wchar_t wc;` declarations with
+#      `tre_char_t wc;` (avoiding wchar_t typedef collisions in hosttests).
+#   3. tre.h and tre-mem.c rename tre_mem_{new_impl,alloc_impl,destroy} to
+#      __os01_tre_mem_* with visibility("hidden") and alias tre_mem_destroy.
+#   4. regerror.c drops locale_impl.h and LCTRANS_CUR(), guards e < 0
+#      (e.g. REG_ENOSYS = -1), and silences unused preg.

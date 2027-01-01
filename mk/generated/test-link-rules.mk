@@ -708,6 +708,12 @@ $(TEST_BLD)/test_libc_path.o: $(TEST_CASES)/test_libc_path.c
 $(TEST_BLD)/test_libc_path.elf: $(TEST_BLD)/test_libc_path.o $(LINK_GROUP_libc-path)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-path) -o $@ $^
 
+$(TEST_BLD)/test_libc_regex.o: $(TEST_CASES)/test_libc_regex.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-regex)),$(LINK_CFLAGS_libc-regex),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_libc_regex.elf: $(TEST_BLD)/test_libc_regex.o $(LINK_GROUP_libc-regex)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_libc-regex) -o $@ $^
+
 $(TEST_BLD)/test_libc_stdio_suite.o: $(TEST_CASES)/test_libc_stdio_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_libc-stdio-suite)),$(LINK_CFLAGS_libc-stdio-suite),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

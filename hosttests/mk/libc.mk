@@ -864,3 +864,22 @@ test-libc-path-red: $(TEST_BLD)/red/test_libc_path_red.o \
 	    exit 1; \
 	  fi; \
 	  exit 1
+
+# ── libc POSIX regex (vendored musl 1.2.5) ───────────────────────
+# Compile production libc/regex/*.c host-native with symbol renames so
+# calls resolve strictly to OS01's implementation and never host glibc.
+OS01_REGEX_PREFIX_DEFS := \
+    -Dregcomp=os01_regcomp -Dregexec=os01_regexec \
+    -Dregerror=os01_regerror -Dregfree=os01_regfree
+
+OS01_REGEX_DIR  := $(TEST_BLD)/user-regex
+OS01_REGEX_SRCS := $(wildcard $(LIBC_SRC)/regex/*.c)
+OS01_REGEX_OBJS := $(patsubst $(LIBC_SRC)/regex/%.c,$(OS01_REGEX_DIR)/%.o,$(OS01_REGEX_SRCS))
+
+$(OS01_REGEX_DIR)/%.o: $(LIBC_SRC)/regex/%.c
+	@mkdir -p $(OS01_REGEX_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) $(OS01_REGEX_PREFIX_DEFS) $(LIBC_INC) -MMD -MP -c $< -o $@
+
+LINK_CFLAGS_libc-regex  = $(HOST_CFLAGS) $(FRAMEWORK_INC) $(OS01_REGEX_PREFIX_DEFS)
+LINK_GROUP_libc-regex   = $(OS01_REGEX_OBJS)
+LINK_LDFLAGS_libc-regex = -lpthread

@@ -42,4 +42,15 @@
  * scripts/audit_libc_api.py, which reads both headers. */
 #define PATH_MAX    256
 
+/* POSIX multibyte and regular expression bounds. */
+#ifndef MB_LEN_MAX
+#define MB_LEN_MAX          4
+#endif
+#ifndef RE_DUP_MAX
+#define RE_DUP_MAX          255
+#endif
+#ifndef CHARCLASS_NAME_MAX
+#define CHARCLASS_NAME_MAX  14
+#endif
+
 #endif
