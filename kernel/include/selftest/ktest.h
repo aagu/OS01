@@ -2,6 +2,7 @@
 #define _SELFTEST_KTEST_H
 
 #include <stdint.h>
+#include <driver/fw_cfg.h>
 
 /* Runtime test & fault-injection registry — zero-cost in production builds.
  * No .ko kernel modules or eBPF required. */
@@ -94,8 +95,5 @@ int ktest_config_is_loaded(void);
 #else
 #define KTEST_FAILPOINT(name) (0)
 #endif
-
-/* Optional fw_cfg backend reader (returns bytes read, or < 0 if absent). */
-int arch_fw_cfg_read_file(const char *name, char *buf, uint32_t max_len);
 
 #endif /* _SELFTEST_KTEST_H */

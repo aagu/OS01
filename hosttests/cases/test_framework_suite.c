@@ -340,6 +340,132 @@ TEST_FUNC(test_ktest_runner_filter)
     assert_eq(1, ktest_case_matches(&late_hook, KTEST_PHASE_POST_SMP));
 }
 
+/* ── fw_cfg protocol parser (transport mocked) ── */
+#include <driver/fw_cfg.h>
+#include <arch/fw_cfg.h>
+
+struct fw_mock_slot {
+    uint16_t sel;
+    const uint8_t *data;
+    uint32_t len;
+};
+
+static struct fw_mock_slot g_fw_slots[4];
+static int g_fw_slot_count;
+static int g_fw_active;
+static uint32_t g_fw_pos;
+static int g_fw_fail_sel = -1;
+
+int arch_fw_cfg_select(uint16_t sel)
+{
+    if (g_fw_fail_sel >= 0 && sel == (uint16_t)g_fw_fail_sel)
+        return -1;
+    for (int i = 0; i < g_fw_slot_count; i++) {
+        if (g_fw_slots[i].sel == sel) {
+            g_fw_active = i;
+            g_fw_pos = 0;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+uint8_t arch_fw_cfg_read8(void)
+{
+    if (g_fw_active < 0 || g_fw_active >= g_fw_slot_count)
+        return 0;
+    if (g_fw_pos >= g_fw_slots[g_fw_active].len)
+        return 0;
+    return g_fw_slots[g_fw_active].data[g_fw_pos++];
+}
+
+static void fw_put_be32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+
+static void fw_put_be16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+static void fw_put_entry(uint8_t *ent, const char *name, uint16_t sel, uint32_t size)
+{
+    memset(ent, 0, 64);
+    fw_put_be32(ent, size);
+    fw_put_be16(ent + 4, sel);
+    size_t n = strlen(name);
+    if (n > 55u)
+        n = 55u;
+    memcpy(ent + 8, name, n);
+}
+
+TEST_FUNC(test_fw_cfg_parse_file)
+{
+    const char *payload = "ktest.fault=boot.irq_time";
+    uint32_t plen = (uint32_t)strlen(payload);
+    uint8_t payload_buf[32];
+    memcpy(payload_buf, payload, plen);
+
+    uint8_t sig[4] = { 'Q', 'E', 'M', 'U' };
+    uint8_t dir[4 + 2 * 64];
+    fw_put_be32(dir, 2);
+    fw_put_entry(dir + 4, "opt/other", 0x20u, 3u);
+    fw_put_entry(dir + 4 + 64, "opt/os01/test", 0x21u, plen);
+
+    g_fw_slots[0] = (struct fw_mock_slot){ 0x0000u, sig, 4u };
+    g_fw_slots[1] = (struct fw_mock_slot){ 0x0019u, dir, (uint32_t)sizeof(dir) };
+    g_fw_slots[2] = (struct fw_mock_slot){ 0x0021u, payload_buf, plen };
+    g_fw_slot_count = 3;
+    g_fw_active = -1;
+    g_fw_pos = 0;
+    g_fw_fail_sel = -1;
+
+    char out[32];
+    memset(out, 0xAA, sizeof(out));
+
+    /* NULL / zero-length arguments are rejected. */
+    assert_eq(-1, arch_fw_cfg_read_file(NULL, out, sizeof(out)));
+    assert_eq(-1, arch_fw_cfg_read_file("opt/os01/test", NULL, sizeof(out)));
+    assert_eq(-1, arch_fw_cfg_read_file("opt/os01/test", out, 0));
+
+    /* Full read skips the decoy entry and returns the matched item. */
+    int n = arch_fw_cfg_read_file("opt/os01/test", out, sizeof(out));
+    assert_eq((int)plen, n);
+    assert_mem_eq(payload_buf, out, plen);
+
+    /* max_len truncates the copy and reports bytes actually read. */
+    memset(out, 0, sizeof(out));
+    n = arch_fw_cfg_read_file("opt/os01/test", out, 8);
+    assert_eq(8, n);
+    assert_mem_eq(payload_buf, out, 8);
+    assert_eq(0, out[8]);
+
+    /* Missing directory entry. */
+    assert_eq(-1, arch_fw_cfg_read_file("opt/missing", out, sizeof(out)));
+
+    /* Wrong signature rejects the transport. */
+    sig[0] = 'X';
+    assert_eq(-1, arch_fw_cfg_read_file("opt/os01/test", out, sizeof(out)));
+    sig[0] = 'Q';
+
+    /* Selection failure at each stage propagates as absent. */
+    g_fw_fail_sel = 0x0019;
+    assert_eq(-1, arch_fw_cfg_read_file("opt/os01/test", out, sizeof(out)));
+    g_fw_fail_sel = 0x0021;
+    assert_eq(-1, arch_fw_cfg_read_file("opt/os01/test", out, sizeof(out)));
+    g_fw_fail_sel = -1;
+
+    /* No transport at all. */
+    g_fw_slot_count = 0;
+    g_fw_active = -1;
+    assert_eq(-1, arch_fw_cfg_read_file("opt/os01/test", out, sizeof(out)));
+}
+
 /* ── Aggregated from test_mock_core.c ── */
 #include <mock_core.h>
 
@@ -436,6 +562,7 @@ HOST_CASE(framework_suite, test_parse_interactive_mode, NULL, test_parse_interac
 HOST_CASE(framework_suite, test_parse_rejects_bad_lines, NULL, test_parse_rejects_bad_lines, NULL)
 HOST_CASE(framework_suite, test_ktest_parse_and_failpoint, NULL, test_ktest_parse_and_failpoint, NULL)
 HOST_CASE(framework_suite, test_ktest_runner_filter, NULL, test_ktest_runner_filter, NULL)
+HOST_CASE(framework_suite, test_fw_cfg_parse_file, NULL, test_fw_cfg_parse_file, NULL)
 
 HOST_CASE(framework_suite, test_kmalloc_counting_and_fail_next, NULL, test_kmalloc_counting_and_fail_next, NULL)
 HOST_CASE(framework_suite, test_printk_capture, NULL, test_printk_capture, NULL)
