@@ -9,6 +9,7 @@
 #endif
 #endif
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -1130,6 +1131,13 @@ static int wm_connect_fd_nonblock(int fd, const struct sockaddr *sa, socklen_t s
     return 0;
 }
 
+static void wm_log_connect_error(const char *path, const char *reason, int err) {
+    int saved = errno;
+    fprintf(stderr, "libwm: failed to connect to '%s': %s (%s)\n",
+            path ? path : "(null)", reason, strerror(err));
+    errno = saved;
+}
+
 wm_client_t *wm_connect(const char *socket_path,
                         const wm_callbacks_t *callbacks,
                         void *user_data) {
@@ -1148,6 +1156,9 @@ wm_client_t *wm_connect(const char *socket_path,
     }
 
     if (wm_parse_endpoint(path, &transport, &unix_path, &sin) < 0) {
+        wm_log_connect_error(path,
+            "invalid endpoint (expected unix path, unix://path, or tcp://host:port)",
+            errno);
         return NULL;
     }
 
@@ -1156,6 +1167,7 @@ wm_client_t *wm_connect(const char *socket_path,
          * synchronously, then switch the descriptor to nonblocking. */
         fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         if (fd < 0) {
+            wm_log_connect_error(path, "socket failed", errno);
             return NULL;
         }
 #ifdef TCP_NODELAY
@@ -1166,6 +1178,7 @@ wm_client_t *wm_connect(const char *socket_path,
 #endif
         if (connect(fd, (const struct sockaddr *)&sin, sizeof(sin)) < 0) {
             int saved = errno;
+            wm_log_connect_error(path, "connect failed", saved);
             close(fd);
             errno = saved;
             return NULL;
@@ -1173,6 +1186,7 @@ wm_client_t *wm_connect(const char *socket_path,
         int fl = fcntl(fd, F_GETFL, 0);
         if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
             int saved = errno;
+            wm_log_connect_error(path, "fcntl O_NONBLOCK failed", saved);
             close(fd);
             errno = saved;
             return NULL;
@@ -1182,11 +1196,13 @@ wm_client_t *wm_connect(const char *socket_path,
         size_t path_len = strlen(unix_path);
         if (path_len == 0u || path_len >= sizeof(addr.sun_path)) {
             errno = ENAMETOOLONG;
+            wm_log_connect_error(path, "invalid unix socket path", errno);
             return NULL;
         }
 
         fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         if (fd < 0) {
+            wm_log_connect_error(path, "socket failed", errno);
             return NULL;
         }
 
@@ -1196,6 +1212,7 @@ wm_client_t *wm_connect(const char *socket_path,
 
         if (wm_connect_fd_nonblock(fd, (const struct sockaddr *)&addr, sizeof(addr)) < 0) {
             int saved = errno;
+            wm_log_connect_error(path, "connect failed", saved);
             close(fd);
             errno = saved;
             return NULL;
@@ -1206,6 +1223,7 @@ wm_client_t *wm_connect(const char *socket_path,
     if (!client) {
         close(fd);
         errno = ENOMEM;
+        wm_log_connect_error(path, "out of memory", errno);
         return NULL;
     }
 
@@ -1219,6 +1237,7 @@ wm_client_t *wm_connect(const char *socket_path,
 
     if (wm_client_handshake(client, false) < 0) {
         int saved = errno;
+        wm_log_connect_error(path, "handshake failed", saved);
         free(client->tx_dyn_buf);
         free(client->v2_tile_raw);
         free(client->v2_tile_comp);
