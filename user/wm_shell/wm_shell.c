@@ -94,7 +94,11 @@ int main(int argc, char **argv)
         }
         if (g_child_exited) {
             g_child_exited = 0;
-            (void)shell_apps_reap_children();
+            bool app_exit_127 = false;
+            (void)shell_apps_reap_children(&app_exit_127);
+            if (app_exit_127) {
+                shell_state_show_snackbar(&bridge.state, "应用退出（127）", now_ms);
+            }
         }
         if (shell_wm_bridge_step(&bridge, now_ms) != 0) {
             break;
@@ -134,6 +138,7 @@ int main(int argc, char **argv)
     }
 
     shell_wm_bridge_shutdown(&bridge);
-    (void)shell_apps_reap_children();
+    bool ignored_127 = false;
+    (void)shell_apps_reap_children(&ignored_127);
     return 0;
 }
