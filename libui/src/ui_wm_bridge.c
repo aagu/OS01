@@ -112,7 +112,8 @@ static void on_wm_pointer(wm_surface_t *surface,
         uev.x = -1;
         uev.y = -1;
         app->last_cursor = WM_CURSOR_ARROW;
-        app->cursor_synced = false;
+        app->cursor_synced = (app->surface &&
+                              wm_surface_set_cursor(app->surface, WM_CURSOR_ARROW) == 0);
         break;
     case WM_POINTER_BUTTON:
         uev.kind = UI_INPUT_POINTER_BUTTON;

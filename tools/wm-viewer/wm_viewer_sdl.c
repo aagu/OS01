@@ -532,7 +532,8 @@ static void cb_surface_cursor(wm_viewer_core_t *core,
     if (!slot) return;
     slot->client_cursor = shape;
     if (slot->last_hit == WM_VIEWER_CHROME_HIT_CLIENT &&
-        !slot->dragging && !slot->resizing) {
+        !slot->dragging && !slot->resizing &&
+        slot->window && SDL_GetMouseFocus() == slot->window) {
         apply_sdl_cursor(b, shape);
     }
 }
@@ -879,6 +880,15 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
             if (ev->window.data1 > 0 && ev->window.data2 > 0) {
                 apply_outer_size(b, slot, (uint32_t)ev->window.data1,
                                  (uint32_t)ev->window.data2, true);
+            }
+            break;
+        case SDL_WINDOWEVENT_LEAVE:
+            slot->last_hit = WM_VIEWER_CHROME_HIT_NONE;
+            if (!slot->dragging && !slot->resizing) {
+                SDL_Window *mf = SDL_GetMouseFocus();
+                if (!mf || mf == slot->window) {
+                    apply_sdl_cursor(b, WM_CURSOR_ARROW);
+                }
             }
             break;
         case SDL_WINDOWEVENT_EXPOSED:
