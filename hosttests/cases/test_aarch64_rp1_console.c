@@ -371,6 +371,45 @@ static void test_rp1_console_irq_and_fallbacks(void)
     assert_eq('D', g_tty_buf[0]);
 }
 
+static void test_direct_spi_console_irq_enable_and_fallback(void)
+{
+    struct boot_context ctx;
+
+    /* Direct GIC SPI (e.g. OPI6PLUS \_SB.COM2 GSIV 330): RXIM + RTIM covers
+     * sparse single-byte input, polling is disabled, and the handler drains. */
+    reset_env();
+    boot_context_init(&ctx);
+    ctx.flags = BOOT_CONTEXT_HAS_DTB;
+    aarch64_console_detect_mode(&ctx);
+    g_dtb_spi = 330u;
+    arch_console_input_attach((struct tty_struct *)g_fake_tty);
+    assert_eq(1u, g_gic_reg_calls);
+    assert_eq(0x50u, g_uart_imsc);
+    fifo_push('I');
+    serial_core_poll_all();
+    assert_eq(0u, g_tty_len);
+    g_gic_cb(330u, 0u, NULL);
+    assert_eq(1u, g_tty_len);
+    assert_eq('I', g_tty_buf[0]);
+
+    /* IMSC enable readback failure: revoke handler, mask UART, poll fallback. */
+    reset_env();
+    boot_context_init(&ctx);
+    ctx.flags = BOOT_CONTEXT_HAS_DTB;
+    aarch64_console_detect_mode(&ctx);
+    g_dtb_spi = 330u;
+    g_drop_imsc_enable = true;
+    arch_console_input_attach((struct tty_struct *)g_fake_tty);
+    assert_eq(1u, g_gic_reg_calls);
+    assert_eq(1u, g_gic_unreg_calls);
+    assert_eq(0u, g_uart_imsc);
+    fifo_push('F');
+    serial_core_poll_all();
+    assert_eq(1u, g_tty_len);
+    assert_eq('F', g_tty_buf[0]);
+}
+
 HOST_CASE(aarch64_rp1_console, test_rp1_console_irq_and_fallbacks, NULL, test_rp1_console_irq_and_fallbacks, NULL);
+HOST_CASE(aarch64_rp1_console, test_direct_spi_console_irq_enable_and_fallback, NULL, test_direct_spi_console_irq_enable_and_fallback, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
