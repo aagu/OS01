@@ -133,7 +133,7 @@ test-gui-input-route: $(TEST_BLD)/test_input_route.elf $(TEST_BLD)/test_gfx_inpu
 	    $(TEST_BLD)/test_gfx_input.elf
 
 ROUTE_HOST_CFLAGS := $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
-    -Wno-unused-function -D__SPINLOCK_H__ -DOS01_HOST_TEST \
+    -Wno-unused-function -D__SPINLOCK_H__ -D_KERNEL_TIMER_H -D_KERNEL_CLOCKEVENT_H -DOS01_HOST_TEST \
     -include $(TEST_MOCK)/input_route_test_runtime.h \
     -I$(TEST_MOCK) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
 

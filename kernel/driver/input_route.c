@@ -62,6 +62,8 @@
 #include <errno.h>
 #include <string.h>
 #include <log/log.h>
+#include <time/timer.h>
+#include <time/clockevent.h>
 
 /* ── Sizes ─────────────────────────────────────────────────────── */
 
@@ -90,7 +92,15 @@
 #define KBD_CTRL_R  (INPUT_PS2_KEY_E0 | 0x1D)
 #define KBD_ALT_L   0x38
 #define KBD_ALT_R   (INPUT_PS2_KEY_E0 | 0x38)
-#define KBD_CAPS    0x3A
+#define KBD_CAPS       0x3A
+#define KBD_NUMLOCK    0x45
+#define KBD_SCROLLLOCK 0x46
+#define KBD_SUPER_L    (INPUT_PS2_KEY_E0 | 0x5B)
+#define KBD_SUPER_R    (INPUT_PS2_KEY_E0 | 0x5C)
+
+/* Unified NORMAL-path software key repeat timings (400 ms delay, 40 ms interval). */
+#define ROUTE_REPEAT_DELAY_TICKS    ((400ULL * OS01_TICK_HZ + 999ULL) / 1000ULL)
+#define ROUTE_REPEAT_INTERVAL_TICKS ((40ULL  * OS01_TICK_HZ + 999ULL) / 1000ULL)
 
 /* ── The per-file endpoint (private to this file) ─────────────── */
 
@@ -155,12 +165,110 @@ static struct {
     /* The poll waiters of the ACTIVE queues. */
     list_t poll;
 
+    /* NORMAL-path software key repeat state (PS/2 + USB unified). */
+    int               repeat_active;
+    uint16_t          repeat_slot;
+    uint64_t          repeat_epoch;
+    uint64_t          repeat_next_jiffies;
+    input_ps2_frame_t repeat_frame;
+
     /* The NORMAL-path sinks the drivers register. */
     const input_route_kbd_sink_t   *kbd_sink;
     const input_route_mouse_sink_t *mouse_sink;
 } route;
 
+/* Stored outside `route` so input_route_init()'s memset(&route, 0, ...)
+ * never corrupts a linked kernel timer node. */
+static struct timer route_repeat_timer;
+static int          route_repeat_timer_inited;
+
 /* ── Small helpers ────────────────────────────────────────────── */
+
+static int route_is_non_repeatable_slot(uint16_t slot)
+{
+    switch (slot) {
+    case KBD_SHIFT_L:
+    case KBD_SHIFT_R:
+    case KBD_CTRL_L:
+    case KBD_CTRL_R:
+    case KBD_ALT_L:
+    case KBD_ALT_R:
+    case KBD_CAPS:
+    case KBD_NUMLOCK:
+    case KBD_SCROLLLOCK:
+    case KBD_SUPER_L:
+    case KBD_SUPER_R:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static uint32_t route_logical_snapshot_locked(void);
+
+static void route_repeat_stop_locked(void)
+{
+    if (!route.repeat_active)
+        return;
+    route.repeat_active = 0;
+    route.repeat_slot = 0;
+    route.repeat_epoch = 0;
+    route.repeat_next_jiffies = 0;
+    del_timer(&route_repeat_timer);
+}
+
+static void route_repeat_start_locked(uint16_t slot,
+                                      const input_ps2_frame_t *frame)
+{
+    uint64_t now = jiffies;
+    route.repeat_active = 1;
+    route.repeat_slot = slot;
+    route.repeat_epoch = route.epoch;
+    route.repeat_frame = *frame;
+    route.repeat_next_jiffies =
+        (ROUTE_REPEAT_DELAY_TICKS <= UINT64_MAX - now)
+            ? (now + ROUTE_REPEAT_DELAY_TICKS)
+            : UINT64_MAX;
+    timer_mod(&route_repeat_timer, ROUTE_REPEAT_DELAY_TICKS);
+}
+
+static void route_repeat_timer_cb(void *data)
+{
+    uint64_t flags;
+    uint64_t now;
+    (void)data;
+
+    flags = spin_lock_irqsave(&route.lock);
+    now = jiffies;
+    if (!route.repeat_active ||
+        route.lease_active ||
+        route.repeat_epoch != route.epoch ||
+        route.repeat_slot >= ROUTE_KEY_SLOTS ||
+        !route.phys_owners[route.repeat_slot] ||
+        route.isolated[route.repeat_slot]) {
+        route_repeat_stop_locked();
+        spin_unlock_irqrestore(&route.lock, flags);
+        return;
+    }
+    /* Stale callback guard: a newer key re-armed the timer while this
+     * callback was waiting for route.lock. */
+    if (now < route.repeat_next_jiffies) {
+        spin_unlock_irqrestore(&route.lock, flags);
+        return;
+    }
+
+    if (route.kbd_sink && route.kbd_sink->repeat) {
+        route.kbd_sink->repeat(&route.repeat_frame,
+                               route_logical_snapshot_locked());
+    }
+
+    route.repeat_next_jiffies =
+        (ROUTE_REPEAT_INTERVAL_TICKS <= UINT64_MAX - now)
+            ? (now + ROUTE_REPEAT_INTERVAL_TICKS)
+            : UINT64_MAX;
+    timer_mod(&route_repeat_timer, ROUTE_REPEAT_INTERVAL_TICKS);
+    spin_unlock_irqrestore(&route.lock, flags);
+}
 
 /* The modifiers that are physically held right now.  Used for the
  * snapshot a new lease starts from. */
@@ -474,6 +582,9 @@ void input_route_init(void)
     const input_route_kbd_sink_t   *kbd_sink   = route.kbd_sink;
     const input_route_mouse_sink_t *mouse_sink = route.mouse_sink;
 
+    if (route_repeat_timer_inited)
+        del_timer_sync(&route_repeat_timer);
+
     /* Zero EVERYTHING first: input_ps2_frame_reset() does not clear
      * the framer's per-sequence token, and a stale token would make
      * the next multi-byte sequence fail the accumulator check. */
@@ -484,6 +595,10 @@ void input_route_init(void)
     spin_init(&route.lock);
     list_init(&route.poll);
     input_ps2_frame_reset(&route.framer);
+    if (!route_repeat_timer_inited) {
+        init_timer(&route_repeat_timer, route_repeat_timer_cb, NULL, 0);
+        route_repeat_timer_inited = 1;
+    }
     route.epoch = 1;
     route.initialized = 1;
 }
@@ -586,6 +701,10 @@ int input_route_bind(const void *view, struct file *kbd, struct file *mouse,
     /* A new bind replaces the live lease: the previous owner loses it. */
     if (route.lease_active)
         route_revoke_locked(ESTALE);
+
+    /* Entering leased ACTIVE mode: stop any NORMAL-path software repeat
+     * so the compositor owns repeat exclusively during the lease. */
+    route_repeat_stop_locked();
 
     /* Drain raw NORMAL backlog and wake its old pollers under the same
      * route critical section as the ownership change.  TTY/PTY data
@@ -878,14 +997,14 @@ static void route_publish_frame_locked(const input_ps2_frame_t *frame,
         return;
     }
 
-    /* 4. Dual-source aggregate edge filtering (preserving PS/2
-     *    typematic repeat when PS/2 already owns the key). */
+    /* 4. Strict dual-source aggregate edge filtering for all sources.
+     *    Suppresses hardware PS/2 typematic duplicates on both ACTIVE
+     *    (where the compositor drives software repeat) and NORMAL (where
+     *    route_repeat_timer drives unified PS/2 + USB software repeat). */
     if (tracked) {
         if (frame->is_make) {
-            if (prev_down) {
-                if (!(source == INPUT_SRC_PS2 && (prev_owners & INPUT_SRC_PS2)))
-                    return;
-            }
+            if (prev_down)
+                return;
         } else {
             if (new_down)
                 return;
@@ -895,11 +1014,22 @@ static void route_publish_frame_locked(const input_ps2_frame_t *frame,
             route.logical_down[slot] = frame->is_make ? 1 : 0;
     }
 
-    /* 5. Publish the whole sequence. */
+    /* 5. Publish the whole sequence and update NORMAL-path software repeat. */
     if (route.lease_active) {
         route_kbd_push_locked(frame->bytes, frame->length);
-    } else if (route.kbd_sink && route.kbd_sink->publish) {
-        route.kbd_sink->publish(frame, route_logical_snapshot_locked());
+    } else {
+        if (route.kbd_sink && route.kbd_sink->publish) {
+            route.kbd_sink->publish(frame, route_logical_snapshot_locked());
+        }
+        if (tracked) {
+            if (frame->is_make) {
+                if (!frame->is_special && !route_is_non_repeatable_slot(slot))
+                    route_repeat_start_locked(slot, frame);
+            } else {
+                if (route.repeat_active && route.repeat_slot == slot)
+                    route_repeat_stop_locked();
+            }
+        }
     }
 }
 

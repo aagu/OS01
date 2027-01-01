@@ -296,8 +296,20 @@ static void keyboard_reset_normal(void)
     keyboard_wake_pollers();
 }
 
+/* Called under route.lock when NORMAL-path software key repeat fires.
+ * Translates to the console TTY without pushing synthetic scancodes into the
+ * raw /dev/keyboard ring or waking /dev/keyboard pollers. */
+static void keyboard_repeat_normal_frame(const input_ps2_frame_t *frame,
+                                         uint32_t modifiers)
+{
+    if (kbd_tty) {
+        keyboard_translate_frame(frame, modifiers);
+    }
+}
+
 static const input_route_kbd_sink_t keyboard_route_sink = {
     .publish = keyboard_publish_normal_frame,
+    .repeat  = keyboard_repeat_normal_frame,
     .reset   = keyboard_reset_normal,
     .read    = keyboard_route_read,
     .poll    = keyboard_route_poll,

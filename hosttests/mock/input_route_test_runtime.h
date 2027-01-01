@@ -153,4 +153,34 @@ void input_route_test_set_poll_wait_hook(void (*hook)(void));
 unsigned input_route_test_wake_count(void);
 void input_route_test_wake_reset(void);
 
+/* ── Mock kernel timer & clockevent for NORMAL software key repeat ── */
+#define OS01_TICK_HZ 100ULL
+
+struct timer {
+    list_t   list;
+    uint64_t expire_jiffies;
+    void   (*func)(void *data);
+    void    *data;
+    int      active;
+    int      running;
+    int      type;
+};
+
+extern uint64_t volatile jiffies;
+
+void init_timer(struct timer *timer, void (*func)(void *data),
+                void *data, uint64_t expire_jiffies);
+void timer_mod(struct timer *timer, uint64_t delay_ticks);
+void del_timer(struct timer *timer);
+void del_timer_sync(struct timer *timer);
+
+void     input_route_test_timer_reset(void);
+void     input_route_test_timer_advance_ticks(uint64_t ticks);
+int      input_route_test_timer_is_armed(void);
+uint64_t input_route_test_timer_expire_jiffies(void);
+
+unsigned input_route_test_normal_repeat_count(void);
+uint16_t input_route_test_normal_repeat_last_key(void);
+uint32_t input_route_test_normal_repeat_last_mods(void);
+
 #endif /* OS01_INPUT_ROUTE_TEST_RUNTIME_H */

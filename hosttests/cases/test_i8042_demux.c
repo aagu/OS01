@@ -644,8 +644,10 @@ static void test_normal_ring_drops_a_frame_it_cannot_hold_whole(void)
      * holds RING_SIZE-1 usable bytes, so 254 bytes leave room for
      * exactly one more byte — not for the two bytes of an E0 frame.
      * 0x2A (left shift) is a modifier: it produces no TTY character. */
-    for (int i = 0; i < 254; i++)
+    for (int i = 0; i < 127; i++) {
         input_route_keyboard_byte(0x2A);
+        input_route_keyboard_byte(0xAA);
+    }
 
     /* A two-byte sequence that does NOT fit: it must be dropped WHOLE. */
     input_route_keyboard_byte(0xE0);
@@ -655,7 +657,7 @@ static void test_normal_ring_drops_a_frame_it_cannot_hold_whole(void)
     int n = keyboard_read_scancodes(buf, sizeof(buf));
     assert_eq(254, n);                      /* the whole segment was dropped */
     for (int i = 0; i < n; i++)
-        assert_eq(0x2A, buf[i]);            /* no half sequence landed */
+        assert_eq((i & 1) ? 0xAA : 0x2A, buf[i]); /* no half sequence landed */
 
     /* The console TTY still received the COMPLETE frame. */
     assert_eq(3, kbd_tty_n);

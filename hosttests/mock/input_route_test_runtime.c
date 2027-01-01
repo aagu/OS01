@@ -268,6 +268,9 @@ static struct {
     list_t        kbd_poll, mouse_poll;
     unsigned      frames;
     uint32_t      last_mods;     /* the modifier snapshot of the last frame */
+    unsigned      repeat_count;
+    uint16_t      repeat_last_key;
+    uint32_t      repeat_last_mods;
 } normal;
 
 const void *input_route_test_device_lock(void)
@@ -285,6 +288,9 @@ void input_route_test_normal_reset(void)
     list_init(&normal.mouse_poll);
     normal.frames = 0;
     normal.last_mods = 0;
+    normal.repeat_count = 0;
+    normal.repeat_last_key = 0;
+    normal.repeat_last_mods = 0;
 }
 
 void input_route_test_normal_push_bytes(const uint8_t *bytes, size_t len)
@@ -356,6 +362,19 @@ static void test_publish_frame(const input_ps2_frame_t *frame, uint32_t modifier
     input_route_test_normal_push_bytes(frame->bytes, frame->length);
 }
 
+static void test_repeat_frame(const input_ps2_frame_t *frame, uint32_t modifiers)
+{
+    unsigned long flags = spin_lock_irqsave(&normal.lock);
+    normal.repeat_count++;
+    normal.repeat_last_key = frame ? frame->physical_key : 0u;
+    normal.repeat_last_mods = modifiers;
+    spin_unlock_irqrestore(&normal.lock, flags);
+}
+
+unsigned input_route_test_normal_repeat_count(void) { return normal.repeat_count; }
+uint16_t input_route_test_normal_repeat_last_key(void) { return normal.repeat_last_key; }
+uint32_t input_route_test_normal_repeat_last_mods(void) { return normal.repeat_last_mods; }
+
 static int test_read_kbd(uint64_t offset, uint64_t size, void *buf)
 {
     (void)offset;
@@ -421,6 +440,7 @@ static void test_reset_mouse(void)
 
 const input_route_kbd_sink_t input_route_test_kbd_sink = {
     .publish = test_publish_frame,
+    .repeat  = test_repeat_frame,
     .reset   = test_reset_kbd,
     .read    = test_read_kbd,
     .poll    = test_poll_kbd,
@@ -555,4 +575,83 @@ void input_route_test_warn_reset(void)
     warn_total = 0;
     warn_kbd_overflow = 0;
     warn_mouse_overflow = 0;
+}
+
+/* ── Mock kernel timer for NORMAL-path software key repeat ──── */
+
+uint64_t volatile jiffies = 0;
+static struct timer *mock_active_timer = NULL;
+
+void init_timer(struct timer *timer, void (*func)(void *data),
+                void *data, uint64_t expire_jiffies)
+{
+    if (!timer) return;
+    list_init(&timer->list);
+    timer->func = func;
+    timer->data = data;
+    timer->expire_jiffies = jiffies + expire_jiffies;
+    timer->active = 0;
+    timer->running = 0;
+    timer->type = 0;
+}
+
+void timer_mod(struct timer *timer, uint64_t delay_ticks)
+{
+    if (!timer) return;
+    uint64_t cur = jiffies;
+    timer->expire_jiffies = (delay_ticks <= UINT64_MAX - cur)
+        ? (cur + delay_ticks)
+        : UINT64_MAX;
+    timer->active = 1;
+    mock_active_timer = timer;
+}
+
+void del_timer(struct timer *timer)
+{
+    if (!timer) return;
+    timer->active = 0;
+    if (mock_active_timer == timer)
+        mock_active_timer = NULL;
+}
+
+void del_timer_sync(struct timer *timer)
+{
+    del_timer(timer);
+}
+
+void input_route_test_timer_reset(void)
+{
+    jiffies = 0;
+    if (mock_active_timer) {
+        mock_active_timer->active = 0;
+        mock_active_timer = NULL;
+    }
+}
+
+void input_route_test_timer_advance_ticks(uint64_t ticks)
+{
+    for (uint64_t i = 0; i < ticks; i++) {
+        jiffies++;
+        struct timer *t = mock_active_timer;
+        if (t && t->active && t->expire_jiffies <= jiffies) {
+            t->active = 0;
+            mock_active_timer = NULL;
+            t->running = 1;
+            if (t->func)
+                t->func(t->data);
+            t->running = 0;
+        }
+    }
+}
+
+int input_route_test_timer_is_armed(void)
+{
+    return (mock_active_timer && mock_active_timer->active) ? 1 : 0;
+}
+
+uint64_t input_route_test_timer_expire_jiffies(void)
+{
+    return (mock_active_timer && mock_active_timer->active)
+        ? mock_active_timer->expire_jiffies
+        : 0ULL;
 }
