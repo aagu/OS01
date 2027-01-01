@@ -9,8 +9,10 @@
 #include "gfx_icon.h"
 #include "gfx_font.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 static const uint32_t s_icon_codepoints[GFX_ICON_COUNT] = {
     [GFX_ICON_TERMINAL]   = 0xEB8Eu, /* terminal */
@@ -47,6 +49,60 @@ uint32_t gfx_icon_codepoint(gfx_icon_id_t id)
         return 0u;
     }
     return s_icon_codepoints[id];
+}
+
+static const struct {
+    const char *name;
+    gfx_icon_id_t id;
+} s_icon_names[] = {
+    { "terminal",    GFX_ICON_TERMINAL },
+    { "monitor",     GFX_ICON_MONITOR },
+    { "files",       GFX_ICON_FILES },
+    { "packages",    GFX_ICON_PACKAGES },
+    { "settings",    GFX_ICON_SETTINGS },
+    { "apps",        GFX_ICON_APPS },
+    { "overview",    GFX_ICON_OVERVIEW },
+    { "split",       GFX_ICON_SPLIT },
+    { "wifi",        GFX_ICON_WIFI },
+    { "ssh",         GFX_ICON_SSH },
+    { "usb",         GFX_ICON_USB },
+    { "sun",         GFX_ICON_SUN },
+    { "moon",        GFX_ICON_MOON },
+    { "brightness",  GFX_ICON_BRIGHTNESS },
+    { "volume",      GFX_ICON_VOLUME },
+    { "search",      GFX_ICON_SEARCH },
+    { "close",       GFX_ICON_CLOSE },
+    { "minimize",    GFX_ICON_MINIMIZE },
+    { "maximize",    GFX_ICON_MAXIMIZE },
+    { "restore",     GFX_ICON_RESTORE },
+    { "power",       GFX_ICON_POWER },
+    { "editor",      GFX_ICON_EDITOR },
+    { "menu",        GFX_ICON_MENU },
+    { "arrow_back",  GFX_ICON_ARROW_BACK },
+    { "arrow_up",    GFX_ICON_ARROW_UP },
+    { "more_vert",   GFX_ICON_MORE_VERT },
+};
+
+bool gfx_icon_from_name(const char *name, gfx_icon_id_t *out)
+{
+    if (!name || name[0] == '\0' || !out) {
+        return false;
+    }
+    char norm[32];
+    size_t len = strlen(name);
+    if (len >= sizeof(norm)) {
+        return false;
+    }
+    for (size_t i = 0; i <= len; i++) {
+        norm[i] = (name[i] == '-') ? '_' : name[i];
+    }
+    for (size_t i = 0; i < sizeof(s_icon_names) / sizeof(s_icon_names[0]); i++) {
+        if (strcmp(norm, s_icon_names[i].name) == 0) {
+            *out = s_icon_names[i].id;
+            return true;
+        }
+    }
+    return false;
 }
 
 uint32_t gfx_icon_glyph_count(void)

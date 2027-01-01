@@ -11,12 +11,53 @@
 #define HOSTTEST_SUITE_ID shell_layout_and_apps
 #include "test_framework.h"
 
+#include "app_catalog.h"
 #include "shell_apps.h"
 #include "shell_cli.h"
 #include "shell_layout.h"
 #include "wm/wm_proto.h"
 
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* Test-only allocation failure injection (linked with --wrap=malloc/calloc/realloc). */
+extern void *__real_malloc(size_t size);
+extern void *__real_calloc(size_t count, size_t size);
+extern void *__real_realloc(void *ptr, size_t size);
+static int g_alloc_fail_at = 0;
+static int g_alloc_calls = 0;
+
+void *__wrap_malloc(size_t size)
+{
+    g_alloc_calls++;
+    if (g_alloc_fail_at > 0 && g_alloc_calls == g_alloc_fail_at) {
+        return NULL;
+    }
+    return __real_malloc(size);
+}
+
+void *__wrap_calloc(size_t count, size_t size)
+{
+    g_alloc_calls++;
+    if (g_alloc_fail_at > 0 && g_alloc_calls == g_alloc_fail_at) {
+        return NULL;
+    }
+    return __real_calloc(count, size);
+}
+
+void *__wrap_realloc(void *ptr, size_t size)
+{
+    g_alloc_calls++;
+    if (g_alloc_fail_at > 0 && g_alloc_calls == g_alloc_fail_at) {
+        return NULL;
+    }
+    return __real_realloc(ptr, size);
+}
 
 static void test_cli_privileged_fd_and_options(void)
 {
@@ -204,6 +245,608 @@ static void test_memory_budget_and_oom_rejection(void)
     shell_budget_release(&b, 1280u, 32u);
     assert_true(b.used_bytes == 0ull);
 }
+
+
+/* ── GUI app catalog (app_catalog) host tests ─────────────────────── */
+
+static void cat_write_bytes(const char *path, const void *data, size_t len, mode_t mode)
+{
+    FILE *f = fopen(path, "wb");
+    assert_true(f != NULL);
+    if (len > 0u) {
+        assert_eq(len, fwrite(data, 1, len, f));
+    }
+    assert_eq(0, fclose(f));
+    assert_eq(0, chmod(path, mode));
+}
+
+static void cat_write_text(const char *path, const char *text, mode_t mode)
+{
+    cat_write_bytes(path, text, strlen(text), mode);
+}
+
+static void cat_rm_rf(const char *path)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        return;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (d) {
+            struct dirent *de;
+            while ((de = readdir(d)) != NULL) {
+                if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
+                    continue;
+                }
+                char child[512];
+                snprintf(child, sizeof(child), "%s/%s", path, de->d_name);
+                cat_rm_rf(child);
+            }
+            closedir(d);
+        }
+        (void)rmdir(path);
+    } else {
+        (void)unlink(path);
+    }
+}
+
+static void cat_make_dir(const char *path)
+{
+    assert_eq(0, mkdir(path, 0755));
+}
+
+static void cat_make_exe(const char *dir, const char *name, char *out, size_t out_cap)
+{
+    snprintf(out, out_cap, "%s/%s", dir, name);
+    cat_write_text(out, "#!/bin/sh\nexit 0\n", 0755);
+}
+
+static void cat_write_app(const char *dir, const char *file_id, const char *id_field,
+                          const char *name, const char *exec, const char *extra)
+{
+    char path[512];
+    char body[4600];
+    int n = snprintf(body, sizeof(body),
+                     "Version=1\nId=%s\nName=%s\nExec=%s\n%s",
+                     id_field, name, exec, extra ? extra : "");
+    assert_true(n > 0 && (size_t)n < sizeof(body));
+    snprintf(path, sizeof(path), "%s/%s.app", dir, file_id);
+    cat_write_text(path, body, 0644);
+}
+
+static void cat_write_simple_app(const char *dir, const char *id, const char *exec)
+{
+    cat_write_app(dir, id, id, id, exec, NULL);
+}
+
+static void cat_write_app_full(const char *dir, const char *id, const char *exec,
+                               const char *name, const char *keywords,
+                               const char *icon, const char *role)
+{
+    char extra[1024];
+    int n = snprintf(extra, sizeof(extra), "Keywords=%s\nIcon=%s\nRole=%s\n",
+                     keywords ? keywords : "", icon ? icon : "", role ? role : "");
+    assert_true(n > 0 && (size_t)n < sizeof(extra));
+    cat_write_app(dir, id, id, name, exec, extra);
+}
+
+static void test_catalog_files(void)
+{
+    TEST_SUITE("app_catalog descriptor parsing and filtering");
+    char tmpl[] = "/tmp/os01-appcat-files.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+
+    /* Valid descriptor with one Arg preserving internal spaces (matches spec sample). */
+    char extra[1024];
+    int n = snprintf(extra, sizeof(extra),
+                     "Keywords=monitor;cpu\nIcon=monitor\nRole=system-monitor\n"
+                     "# comment line\n\nArg=two words\n");
+    assert_true(n > 0 && (size_t)n < sizeof(extra));
+    cat_write_app(dir, "pulse", "pulse", "系统监控", prog, extra);
+
+    /* Empty argument and leading/trailing spaces are preserved verbatim. */
+    cat_write_app(dir, "alpha", "alpha", "Alpha",
+                  prog, "Keywords=alpha;search\nArg=  spaced  \nArg=\nArg=a=b=c\n");
+
+    /* Invalid descriptors must be skipped without failing the refresh. */
+    cat_write_app(dir, "badid", "Bad", "Bad", prog, NULL);                    /* invalid id */
+    cat_write_app(dir, "mismatch", "other", "Mismatch", prog, NULL);          /* filename/Id mismatch */
+    char path[512];
+    snprintf(path, sizeof(path), "%s/nover.app", dir);
+    cat_write_text(path, "Id=nover\nName=NoVer\nExec=", 0644);
+    {
+        char body[1024];
+        int bn = snprintf(body, sizeof(body), "Version=2\nId=badver\nName=BadVer\nExec=%s\n", prog);
+        assert_true(bn > 0 && (size_t)bn < sizeof(body));
+        snprintf(path, sizeof(path), "%s/badver.app", dir);
+        cat_write_text(path, body, 0644);
+    }
+    snprintf(path, sizeof(path), "%s/dup.app", dir);
+    {
+        char body[1024];
+        int bn = snprintf(body, sizeof(body),
+                          "Version=1\nId=dup\nName=One\nName=Two\nExec=%s\n", prog);
+        assert_true(bn > 0 && (size_t)bn < sizeof(body));
+        cat_write_text(path, body, 0644);
+    }
+    snprintf(path, sizeof(path), "%s/noexec.app", dir);
+    {
+        char body[1024];
+        int bn = snprintf(body, sizeof(body),
+                          "Version=1\nId=noexec\nName=NoExec\nExec=%s/noexec-bin\n", dir);
+        assert_true(bn > 0 && (size_t)bn < sizeof(body));
+        cat_write_text(path, body, 0644);
+    }
+    char nonexec[512];
+    snprintf(nonexec, sizeof(nonexec), "%s/noexec-bin", dir);
+    cat_write_text(nonexec, "#!/bin/sh\n", 0644);
+
+    /* Embedded NUL, invalid UTF-8, over-size file, over-long fields. */
+    snprintf(path, sizeof(path), "%s/embed.app", dir);
+    {
+        uint8_t body[256];
+        int bn = snprintf((char *)body, sizeof(body),
+                          "Version=1\nId=embed\nName=Em");
+        assert_true(bn > 0);
+        size_t pos = (size_t)bn;
+        body[pos++] = 0u;
+        int tn = snprintf((char *)body + pos, sizeof(body) - pos,
+                          "bed\nExec=%s\n", prog);
+        assert_true(tn > 0 && pos + (size_t)tn < sizeof(body));
+        cat_write_bytes(path, body, pos + (size_t)tn, 0644);
+    }
+    snprintf(path, sizeof(path), "%s/badutf8.app", dir);
+    {
+        char body[1024];
+        int bn = snprintf(body, sizeof(body), "Version=1\nId=badutf8\nName=Bad\xc3\x28\nExec=%s\n", prog);
+        assert_true(bn > 0 && (size_t)bn < sizeof(body));
+        cat_write_text(path, body, 0644);
+    }
+    snprintf(path, sizeof(path), "%s/bigfile.app", dir);
+    {
+        char big[4200];
+        memset(big, '#', sizeof(big));
+        big[0] = 'V'; big[1] = 'e'; big[2] = 'r'; big[3] = 's';
+        cat_write_bytes(path, big, sizeof(big), 0644);
+    }
+    snprintf(path, sizeof(path), "%s/longname.app", dir);
+    {
+        char name97[98];
+        memset(name97, 'a', 97);
+        name97[97] = '\0';
+        char body[1024];
+        int bn = snprintf(body, sizeof(body),
+                          "Version=1\nId=longname\nName=%s\nExec=%s\n", name97, prog);
+        assert_true(bn > 0 && (size_t)bn < sizeof(body));
+        cat_write_text(path, body, 0644);
+    }
+    snprintf(path, sizeof(path), "%s/longkw.app", dir);
+    {
+        char kw257[258];
+        memset(kw257, 'k', 257);
+        kw257[257] = '\0';
+        char body[1024];
+        int bn = snprintf(body, sizeof(body),
+                          "Version=1\nId=longkw\nName=LongKw\nKeywords=%s\nExec=%s\n",
+                          kw257, prog);
+        assert_true(bn > 0 && (size_t)bn < sizeof(body));
+        cat_write_text(path, body, 0644);
+    }
+    snprintf(path, sizeof(path), "%s/longarg.app", dir);
+    {
+        char body[2048];
+        int off = snprintf(body, sizeof(body),
+                           "Version=1\nId=longarg\nName=LongArg\nExec=%s\n", prog);
+        for (int i = 0; i < 16 && off > 0 && (size_t)off < sizeof(body); ++i) {
+            off += snprintf(body + off, sizeof(body) - (size_t)off, "Arg=a%d\n", i);
+        }
+        cat_write_text(path, body, 0644);
+    }
+    snprintf(path, sizeof(path), "%s/longarglen.app", dir);
+    {
+        char arg256[257];
+        memset(arg256, 'x', 256);
+        arg256[256] = '\0';
+        char body[1024];
+        int bn = snprintf(body, sizeof(body),
+                          "Version=1\nId=longarglen\nName=LongArgLen\nExec=%s\nArg=%s\n",
+                          prog, arg256);
+        assert_true(bn > 0 && (size_t)bn < sizeof(body));
+        cat_write_text(path, body, 0644);
+    }
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_null(app_catalog_find(catalog, "pulse"));
+
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    const app_entry_t *pulse = app_catalog_find(catalog, "pulse");
+    assert_true(pulse != NULL);
+    assert_eq(0, strcmp(pulse->name, "系统监控"));
+    assert_eq(0, strcmp(pulse->keywords, "monitor;cpu"));
+    assert_eq(0, strcmp(pulse->role, "system-monitor"));
+    assert_eq((int)GFX_ICON_MONITOR, (int)pulse->icon);
+    assert_true(pulse->argb == NULL);
+    assert_eq(0, strcmp(pulse->argv[0], prog));
+    assert_eq(0, strcmp(pulse->argv[1], "two words"));
+    assert_true(pulse->argv[2] == NULL);
+    assert_eq(1u, app_catalog_filter(catalog, "CPU", NULL, SHELL_FORM_DESKTOP, NULL, 0));
+    const app_entry_t *matches[4];
+    assert_eq(1u, app_catalog_filter(catalog, "CPU", NULL, SHELL_FORM_DESKTOP,
+                                     matches, 4));
+    assert_true(matches[0] == pulse);
+
+    const app_entry_t *alpha = app_catalog_find(catalog, "alpha");
+    assert_not_null(alpha);
+    assert_eq(0, strcmp(alpha->argv[1], "  spaced  "));
+    assert_eq(0, strcmp(alpha->argv[2], ""));
+    assert_eq(0, strcmp(alpha->argv[3], "a=b=c"));
+    assert_true(alpha->argv[4] == NULL);
+    assert_eq(1u, app_catalog_filter(catalog, "ALPHA", NULL, SHELL_FORM_DESKTOP, NULL, 0));
+
+    assert_null(app_catalog_find(catalog, "badid"));
+    assert_null(app_catalog_find(catalog, "other"));
+    assert_null(app_catalog_find(catalog, "nover"));
+    assert_null(app_catalog_find(catalog, "badver"));
+    assert_null(app_catalog_find(catalog, "dup"));
+    assert_null(app_catalog_find(catalog, "noexec"));
+    assert_null(app_catalog_find(catalog, "embed"));
+    assert_null(app_catalog_find(catalog, "badutf8"));
+    assert_null(app_catalog_find(catalog, "bigfile"));
+    assert_null(app_catalog_find(catalog, "longname"));
+    assert_null(app_catalog_find(catalog, "longkw"));
+    assert_null(app_catalog_find(catalog, "longarg"));
+    assert_null(app_catalog_find(catalog, "longarglen"));
+    assert_eq(2u, app_catalog_filter(catalog, "", NULL, SHELL_FORM_DESKTOP, NULL, 0));
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+static void test_catalog_refresh(void)
+{
+    TEST_SUITE("app_catalog directory refresh, sorting, error isolation and rollback");
+    char tmpl[] = "/tmp/os01-appcat-refresh.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+    char dir2[512];
+    snprintf(dir2, sizeof(dir2), "%s/second", dir);
+    cat_make_dir(dir2);
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+    char prog2[512];
+    cat_make_exe(dir2, "prog", prog2, sizeof(prog2));
+
+    cat_write_simple_app(dir, "zeta", prog);
+    cat_write_simple_app(dir, "beta", prog);
+    cat_write_simple_app(dir, "alpha", prog);
+    /* Directory named like an app and non-.app files are ignored. */
+    char p[512];
+    snprintf(p, sizeof(p), "%s/ghost.app", dir);
+    cat_make_dir(p);
+    snprintf(p, sizeof(p), "%s/README", dir);
+    cat_write_text(p, "not an app\n", 0644);
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0u, app_catalog_filter(catalog, NULL, NULL, SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(0u, app_catalog_pinned(catalog, SHELL_FORM_DESKTOP, NULL, 0));
+    assert_null(app_catalog_default(catalog, "terminal"));
+
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    const app_entry_t *list[8];
+    assert_eq(3u, app_catalog_filter(catalog, "", NULL, SHELL_FORM_DESKTOP, list, 8));
+    assert_eq(0, strcmp(list[0]->id, "alpha"));
+    assert_eq(0, strcmp(list[1]->id, "beta"));
+    assert_eq(0, strcmp(list[2]->id, "zeta"));
+
+    /* Refresh removes deleted entries. */
+    snprintf(p, sizeof(p), "%s/alpha.app", dir);
+    assert_eq(0, unlink(p));
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    assert_null(app_catalog_find(catalog, "alpha"));
+    assert_not_null(app_catalog_find(catalog, "beta"));
+
+    /* Read-directory failure keeps previous successful catalog. */
+    assert_eq(-1, app_catalog_refresh(catalog, prog, NULL));
+    assert_not_null(app_catalog_find(catalog, "beta"));
+    assert_not_null(app_catalog_find(catalog, "zeta"));
+
+    /* Allocation failures roll back and keep previous catalog. */
+    cat_write_simple_app(dir2, "omega", prog2);
+    g_alloc_calls = 0;
+    g_alloc_fail_at = 1;
+    assert_eq(-1, app_catalog_refresh(catalog, dir2, NULL));
+    g_alloc_fail_at = 0;
+    assert_not_null(app_catalog_find(catalog, "beta"));
+    assert_null(app_catalog_find(catalog, "omega"));
+
+    g_alloc_calls = 0;
+    g_alloc_fail_at = 2;
+    assert_eq(-1, app_catalog_refresh(catalog, dir2, NULL));
+    g_alloc_fail_at = 0;
+    assert_not_null(app_catalog_find(catalog, "beta"));
+    assert_not_null(app_catalog_find(catalog, "zeta"));
+
+    /* First failure starts empty. */
+    app_catalog_t *empty_cat = app_catalog_create();
+    assert_not_null(empty_cat);
+    g_alloc_calls = 0;
+    g_alloc_fail_at = 1;
+    assert_eq(-1, app_catalog_refresh(empty_cat, dir2, NULL));
+    g_alloc_fail_at = 0;
+    assert_eq(0u, app_catalog_filter(empty_cat, NULL, NULL, SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(0, app_catalog_refresh(empty_cat, dir2, NULL));
+    assert_not_null(app_catalog_find(empty_cat, "omega"));
+    app_catalog_destroy(empty_cat);
+
+    /* Empty directory clears old entries; missing directory is an empty success. */
+    const char *empty_dir = dir2;
+    snprintf(p, sizeof(p), "%s/omega.app", empty_dir);
+    assert_eq(0, unlink(p));
+    assert_eq(0, app_catalog_refresh(catalog, empty_dir, NULL));
+    assert_eq(0u, app_catalog_filter(catalog, NULL, NULL, SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    assert_not_null(app_catalog_find(catalog, "beta"));
+    char missing[512];
+    snprintf(missing, sizeof(missing), "%s/does-not-exist", dir);
+    assert_eq(0, app_catalog_refresh(catalog, missing, NULL));
+    assert_null(app_catalog_find(catalog, "beta"));
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+static void test_catalog_policy(void)
+{
+    TEST_SUITE("app_catalog pins, search, role filter and defaults policy");
+    char tmpl[] = "/tmp/os01-appcat-policy.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+
+    cat_write_app_full(dir, "terminal", prog, "终端", "terminal;sh", "terminal", "terminal");
+    cat_write_app_full(dir, "pulse", prog, "系统监控", "monitor;cpu", "monitor", "system-monitor");
+    cat_write_app_full(dir, "pulse2", prog, "系统监控2", "monitor;cpu", "monitor", "system-monitor");
+    cat_write_app_full(dir, "files", prog, "文件", "files;folder", "files", "file-manager");
+    cat_write_app_full(dir, "files2", prog, "文件2", "files", "files", "file-manager");
+    cat_write_app_full(dir, "packages", prog, "软件包", "packages;ospkg", "packages", "");
+    cat_write_app_full(dir, "settings", prog, "系统设置", "settings;config", "settings", "settings");
+    cat_write_simple_app(dir, "alpha", prog);
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+
+    /* Built-in default policy (no defaults.conf). */
+    const app_entry_t *pinned[16];
+    assert_eq(3u, app_catalog_pinned(catalog, SHELL_FORM_DESKTOP, pinned, 16));
+    assert_eq(0, strcmp(pinned[0]->id, "terminal"));
+    assert_eq(0, strcmp(pinned[1]->id, "pulse"));
+    assert_eq(0, strcmp(pinned[2]->id, "files"));
+    assert_eq(5u, app_catalog_pinned(catalog, SHELL_FORM_COMPACT, pinned, 16));
+    assert_eq(3u, app_catalog_pinned(catalog, SHELL_FORM_MOBILE, NULL, 0));
+    assert_eq(3u, app_catalog_pinned(catalog, SHELL_FORM_DESKTOP, pinned, 2));
+    assert_eq(0, strcmp(pinned[0]->id, "terminal"));
+    assert_eq(0, strcmp(pinned[1]->id, "pulse"));
+
+    /* Filter ordering: pinned first, then remaining by ID. */
+    const app_entry_t *all[16];
+    assert_eq(8u, app_catalog_filter(catalog, "", "", SHELL_FORM_DESKTOP, all, 16));
+    assert_eq(0, strcmp(all[0]->id, "terminal"));
+    assert_eq(0, strcmp(all[1]->id, "pulse"));
+    assert_eq(0, strcmp(all[2]->id, "files"));
+    assert_eq(0, strcmp(all[3]->id, "alpha"));
+    assert_eq(0, strcmp(all[4]->id, "files2"));
+    assert_eq(0, strcmp(all[5]->id, "packages"));
+    assert_eq(0, strcmp(all[6]->id, "pulse2"));
+    assert_eq(0, strcmp(all[7]->id, "settings"));
+    assert_eq(8u, app_catalog_filter(catalog, "", NULL, SHELL_FORM_DESKTOP, all, 2));
+    assert_eq(0, strcmp(all[1]->id, "pulse"));
+
+    /* Search is ASCII case-insensitive over Name and Keywords. */
+    assert_eq(2u, app_catalog_filter(catalog, "CPU", NULL, SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(1u, app_catalog_filter(catalog, "ospkg", NULL, SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(1u, app_catalog_filter(catalog, "终端", NULL, SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(0u, app_catalog_filter(catalog, "nothing-matches", NULL,
+                                     SHELL_FORM_DESKTOP, NULL, 0));
+
+    /* Role filter and default resolution with multiple candidates. */
+    assert_eq(1u, app_catalog_filter(catalog, NULL, "terminal", SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(2u, app_catalog_filter(catalog, NULL, "system-monitor", SHELL_FORM_DESKTOP, NULL, 0));
+    assert_eq(2u, app_catalog_filter(catalog, NULL, "file-manager", SHELL_FORM_COMPACT, all, 16));
+    const app_entry_t *def = app_catalog_default(catalog, "system-monitor");
+    assert_not_null(def);
+    assert_eq(0, strcmp(def->id, "pulse"));
+    def = app_catalog_default(catalog, "file-manager");
+    assert_not_null(def);
+    assert_eq(0, strcmp(def->id, "files"));
+    def = app_catalog_default(catalog, "settings");
+    assert_not_null(def);
+    assert_eq(0, strcmp(def->id, "settings"));
+    assert_null(app_catalog_default(catalog, "unknown-role"));
+    assert_null(app_catalog_default(catalog, ""));
+
+    /* defaults.conf key overrides and user config overrides. */
+    char conf[512];
+    snprintf(conf, sizeof(conf), "%s/defaults.conf", dir);
+    cat_write_text(conf,
+                   "PinDesktop=pulse;missing;terminal;pulse\n"
+                   "PinMobile=\n"
+                   "PinCompact=files;files\n"
+                   "Default.system-monitor=pulse2\n"
+                   "Default.settings=terminal\n"
+                   "Default.file-manager=missing2\n",
+                   0644);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+    assert_eq(2u, app_catalog_pinned(catalog, SHELL_FORM_DESKTOP, pinned, 16));
+    assert_eq(0, strcmp(pinned[0]->id, "pulse"));
+    assert_eq(0, strcmp(pinned[1]->id, "terminal"));
+    assert_eq(0u, app_catalog_pinned(catalog, SHELL_FORM_MOBILE, NULL, 0));
+    assert_eq(1u, app_catalog_pinned(catalog, SHELL_FORM_COMPACT, pinned, 16));
+    assert_eq(0, strcmp(pinned[0]->id, "files"));
+    def = app_catalog_default(catalog, "system-monitor");
+    assert_not_null(def);
+    assert_eq(0, strcmp(def->id, "pulse2"));
+    /* Invalid role target falls back to the unique candidate. */
+    def = app_catalog_default(catalog, "settings");
+    assert_not_null(def);
+    assert_eq(0, strcmp(def->id, "settings"));
+    /* Invalid missing target with multiple candidates yields NULL. */
+    assert_null(app_catalog_default(catalog, "file-manager"));
+    /* Caller can distinguish multiple candidates via filter count. */
+    assert_eq(2u, app_catalog_filter(catalog, NULL, "file-manager",
+                                     SHELL_FORM_DESKTOP, NULL, 0));
+
+    char user_conf[512];
+    snprintf(user_conf, sizeof(user_conf), "%s/user.conf", dir);
+    cat_write_text(user_conf,
+                   "PinDesktop=settings\n"
+                   "PinMobile=\n"
+                   "Default.system-monitor=alpha\n",
+                   0644);
+    assert_eq(0, app_catalog_refresh(catalog, dir, user_conf));
+    assert_eq(1u, app_catalog_pinned(catalog, SHELL_FORM_DESKTOP, pinned, 16));
+    assert_eq(0, strcmp(pinned[0]->id, "settings"));
+    assert_eq(0u, app_catalog_pinned(catalog, SHELL_FORM_MOBILE, NULL, 0));
+    assert_eq(1u, app_catalog_pinned(catalog, SHELL_FORM_COMPACT, pinned, 16));
+    /* Non-matching role target => invalid, multiple system-monitor candidates => NULL. */
+    assert_null(app_catalog_default(catalog, "system-monitor"));
+    /* Relative user config paths are ignored. */
+    char rel_conf[64];
+    snprintf(rel_conf, sizeof(rel_conf), "relative-applications.conf");
+    assert_eq(0, app_catalog_refresh(catalog, dir, rel_conf));
+    assert_eq(2u, app_catalog_pinned(catalog, SHELL_FORM_DESKTOP, pinned, 16));
+    assert_eq(0, strcmp(pinned[0]->id, "pulse"));
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+static void test_catalog_icons(void)
+{
+    TEST_SUITE("app_catalog named glyph mapping and custom ARGB icon fallback");
+    gfx_icon_id_t icon = GFX_ICON_APPS;
+    assert_false(gfx_icon_from_name(NULL, &icon));
+    assert_false(gfx_icon_from_name("", &icon));
+    assert_false(gfx_icon_from_name("no-such-icon", &icon));
+    assert_true(gfx_icon_from_name("terminal", &icon));
+    assert_eq((int)GFX_ICON_TERMINAL, (int)icon);
+    assert_true(gfx_icon_from_name("monitor", &icon));
+    assert_eq((int)GFX_ICON_MONITOR, (int)icon);
+    assert_true(gfx_icon_from_name("files", &icon));
+    assert_eq((int)GFX_ICON_FILES, (int)icon);
+    assert_true(gfx_icon_from_name("packages", &icon));
+    assert_eq((int)GFX_ICON_PACKAGES, (int)icon);
+    assert_true(gfx_icon_from_name("settings", &icon));
+    assert_eq((int)GFX_ICON_SETTINGS, (int)icon);
+    assert_true(gfx_icon_from_name("apps", &icon));
+    assert_eq((int)GFX_ICON_APPS, (int)icon);
+    assert_true(gfx_icon_from_name("editor", &icon));
+    assert_eq((int)GFX_ICON_EDITOR, (int)icon);
+    assert_true(gfx_icon_from_name("arrow-back", &icon));
+    assert_eq((int)GFX_ICON_ARROW_BACK, (int)icon);
+
+    char tmpl[] = "/tmp/os01-appcat-icons.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+    char prog[512];
+    cat_make_exe(dir, "prog", prog, sizeof(prog));
+    char icons_dir[512];
+    snprintf(icons_dir, sizeof(icons_dir), "%s/icons", dir);
+    cat_make_dir(icons_dir);
+
+    uint8_t argb_file[4096];
+    memset(argb_file, 0, sizeof(argb_file));
+    /* Little-endian straight-alpha ARGB8888 words: 0xFF112233 and 0x80445566. */
+    argb_file[0] = 0x33u; argb_file[1] = 0x22u; argb_file[2] = 0x11u; argb_file[3] = 0xFFu;
+    argb_file[4092] = 0x66u; argb_file[4093] = 0x55u;
+    argb_file[4094] = 0x44u; argb_file[4095] = 0x80u;
+
+    cat_write_app(dir, "custom", "custom", "Custom", prog, "Icon=monitor\n");
+    char ipath[512];
+    snprintf(ipath, sizeof(ipath), "%s/custom.argb", icons_dir);
+    cat_write_bytes(ipath, argb_file, sizeof(argb_file), 0644);
+
+    cat_write_app(dir, "badicon", "badicon", "BadIcon", prog, "Icon=bogus\n");
+    cat_write_app(dir, "noicon", "noicon", "NoIcon", prog, NULL);
+
+    cat_write_app(dir, "shortargb", "shortargb", "ShortArgb", prog, "Icon=terminal\n");
+    snprintf(ipath, sizeof(ipath), "%s/shortargb.argb", icons_dir);
+    cat_write_bytes(ipath, argb_file, sizeof(argb_file) - 1u, 0644);
+
+    cat_write_app(dir, "bigargb", "bigargb", "BigArgb", prog, "Icon=settings\n");
+    snprintf(ipath, sizeof(ipath), "%s/bigargb.argb", icons_dir);
+    {
+        uint8_t big[4097];
+        memset(big, 0, sizeof(big));
+        cat_write_bytes(ipath, big, sizeof(big), 0644);
+    }
+
+    cat_write_app(dir, "dirargb", "dirargb", "DirArgb", prog, "Icon=files\n");
+    snprintf(ipath, sizeof(ipath), "%s/dirargb.argb", icons_dir);
+    cat_make_dir(ipath);
+
+    cat_write_app(dir, "custombadname", "custombadname", "CustomBadName", prog,
+                  "Icon=not-a-glyph\n");
+    snprintf(ipath, sizeof(ipath), "%s/custombadname.argb", icons_dir);
+    cat_write_bytes(ipath, argb_file, sizeof(argb_file), 0644);
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+
+    const app_entry_t *custom = app_catalog_find(catalog, "custom");
+    assert_not_null(custom);
+    assert_true(custom->argb != NULL);
+    assert_eq(0xFF112233u, (uint32_t)custom->argb[0]);
+    assert_eq(0x80445566u, (uint32_t)custom->argb[1023]);
+    assert_eq((int)GFX_ICON_MONITOR, (int)custom->icon);
+
+    const app_entry_t *badicon = app_catalog_find(catalog, "badicon");
+    assert_not_null(badicon);
+    assert_true(badicon->argb == NULL);
+    assert_eq((int)GFX_ICON_APPS, (int)badicon->icon);
+
+    const app_entry_t *noicon = app_catalog_find(catalog, "noicon");
+    assert_not_null(noicon);
+    assert_true(noicon->argb == NULL);
+    assert_eq((int)GFX_ICON_APPS, (int)noicon->icon);
+
+    const app_entry_t *shortargb = app_catalog_find(catalog, "shortargb");
+    assert_not_null(shortargb);
+    assert_true(shortargb->argb == NULL);
+    assert_eq((int)GFX_ICON_TERMINAL, (int)shortargb->icon);
+
+    const app_entry_t *bigargb = app_catalog_find(catalog, "bigargb");
+    assert_not_null(bigargb);
+    assert_true(bigargb->argb == NULL);
+    assert_eq((int)GFX_ICON_SETTINGS, (int)bigargb->icon);
+
+    const app_entry_t *dirargb = app_catalog_find(catalog, "dirargb");
+    assert_not_null(dirargb);
+    assert_true(dirargb->argb == NULL);
+    assert_eq((int)GFX_ICON_FILES, (int)dirargb->icon);
+
+    const app_entry_t *custombadname = app_catalog_find(catalog, "custombadname");
+    assert_not_null(custombadname);
+    assert_true(custombadname->argb != NULL);
+    assert_eq((int)GFX_ICON_APPS, (int)custombadname->icon);
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, catalog_files, NULL, test_catalog_files, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, catalog_refresh, NULL, test_catalog_refresh, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, catalog_policy, NULL, test_catalog_policy, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, catalog_icons, NULL, test_catalog_icons, NULL);
 
 HOST_CASE(HOSTTEST_SUITE_ID, cli_privileged_fd_and_options, NULL, test_cli_privileged_fd_and_options, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, apps_catalog_matching_and_filtering, NULL, test_apps_catalog_matching_and_filtering, NULL);
