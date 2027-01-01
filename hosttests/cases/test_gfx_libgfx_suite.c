@@ -62,6 +62,7 @@
 #include <sys/mman.h>
 
 #include <gfx.h>
+#include <gfx_cursor_icon.h>
 #include <uapi/gfx.h>
 
 /* internal.h exposes the opaque handle's layout to hosttests so the
@@ -2783,4 +2784,59 @@ static void test_disp1a_libgfx_wrappers(void)
 }
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_disp1a_libgfx_wrappers, reset_mocks, test_disp1a_libgfx_wrappers, NULL);
+
+static void test_cursor_shapes_catalog(void)
+{
+    static const uint32_t scales[4] = { 100u, 125u, 150u, 200u };
+    for (uint32_t s = 0; s < (uint32_t)GFX_CURSOR_SHAPE_COUNT; s++) {
+        const gfx_cursor_icon_t *def = gfx_cursor_get((gfx_cursor_shape_t)s);
+        assert_not_null(def);
+        assert_eq(def, gfx_cursor_get_scaled((gfx_cursor_shape_t)s, 100u));
+
+        for (size_t i = 0; i < 4; i++) {
+            const gfx_cursor_icon_t *icon =
+                gfx_cursor_get_scaled((gfx_cursor_shape_t)s, scales[i]);
+            assert_not_null(icon);
+            assert_not_null(icon->pixels);
+            assert_true(icon->width > 0u && icon->width <= FB_CURSOR_MAX_SIZE);
+            assert_true(icon->height > 0u && icon->height <= FB_CURSOR_MAX_SIZE);
+            assert_true(icon->hot_x < icon->width);
+            assert_true(icon->hot_y < icon->height);
+
+            bool any_opaque = false;
+            size_t count = (size_t)icon->width * (size_t)icon->height;
+            for (size_t p = 0; p < count; p++) {
+                if ((icon->pixels[p] >> 24) != 0u) {
+                    any_opaque = true;
+                    break;
+                }
+            }
+            assert_true(any_opaque);
+        }
+    }
+
+    /* Arrow hotspot is (0, 0) and matches legacy API */
+    const gfx_cursor_icon_t *arrow100 = gfx_cursor_get_scaled(GFX_CURSOR_SHAPE_ARROW, 100u);
+    const gfx_bitmap_argb8888_t *legacy100 = gfx_cursor_icon_get();
+    assert_eq(0u, arrow100->hot_x);
+    assert_eq(0u, arrow100->hot_y);
+    assert_eq(legacy100->width, arrow100->width);
+    assert_eq(legacy100->height, arrow100->height);
+    assert_eq(legacy100->pixels, arrow100->pixels);
+
+    /* Non-arrow shapes have non-zero centered/fingertip hotspots */
+    const gfx_cursor_icon_t *text100 = gfx_cursor_get(GFX_CURSOR_SHAPE_TEXT);
+    assert_eq(text100->width / 2u, text100->hot_x);
+    assert_eq(text100->height / 2u, text100->hot_y);
+
+    const gfx_cursor_icon_t *nwse100 = gfx_cursor_get(GFX_CURSOR_SHAPE_RESIZE_NWSE);
+    assert_eq(nwse100->width / 2u, nwse100->hot_x);
+    assert_eq(nwse100->height / 2u, nwse100->hot_y);
+
+    /* Invalid shape falls back to ARROW; unknown scale falls back to 100% */
+    assert_eq(arrow100, gfx_cursor_get_scaled((gfx_cursor_shape_t)99, 100u));
+    assert_eq(arrow100, gfx_cursor_get_scaled(GFX_CURSOR_SHAPE_ARROW, 175u));
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_cursor_shapes_catalog, reset_mocks, test_cursor_shapes_catalog, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

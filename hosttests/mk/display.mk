@@ -142,6 +142,11 @@ $(TEST_BLD)/libgfx_gfx_production.o: $(TESTS_DIR)/libgfx/gfx.c \
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(GFX_CLIENT_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/libgfx_cursor_icon_production.o: $(TESTS_DIR)/libgfx/gfx_cursor_icon.c \
+		$(TESTS_DIR)/libgfx/gfx_cursor_icon.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(GFX_CLIENT_HOST_CFLAGS) -c $< -o $@
+
 # The test TU also does NOT see test_platform.h (the OS01 host mock
 # surface) — it only uses host libc functions (printf, exit, ...).
 # test_framework.h is host-safe (no OS01 headers) and resolves via
@@ -149,7 +154,7 @@ $(TEST_BLD)/libgfx_gfx_production.o: $(TESTS_DIR)/libgfx/gfx.c \
 
 # test_gfx_libgfx_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_gfx-libgfx-suite = $(GFX_CLIENT_TEST_CFLAGS)
-LINK_GROUP_gfx-libgfx-suite = $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o $(TEST_BLD)/libgfx_simd_production.o
+LINK_GROUP_gfx-libgfx-suite = $(TEST_BLD)/libgfx_gfx_production.o $(TEST_BLD)/libgfx_line_production.o $(TEST_BLD)/libgfx_sprite_production.o $(TEST_BLD)/libgfx_simd_production.o $(TEST_BLD)/libgfx_cursor_icon_production.o
 LINK_LDFLAGS_gfx-libgfx-suite = -Wl,--wrap=open,--wrap=close,--wrap=ioctl,--wrap=malloc,--wrap=calloc,--wrap=free,--wrap=mmap,--wrap=munmap
 
 
