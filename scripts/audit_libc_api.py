@@ -136,7 +136,7 @@ LIBK_NOT_REQUIRED: frozenset[str] = frozenset({
     "getopt_long_only",
     # user-only aligned allocation (T2)
     "posix_memalign", "aligned_alloc",
-    # regex group (not implemented this round — see the regex.h exclusion)
+    # regex group (user-only: libc.a/libc.so provide it, libk.a does not)
     "regcomp", "regexec", "regerror", "regfree",
     # float scanning (T11/T12)
     "strtof", "strtold", "sscanf", "vsscanf", "fscanf", "scanf", "vscanf",
