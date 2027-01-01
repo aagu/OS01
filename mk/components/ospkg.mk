@@ -114,6 +114,7 @@ REPO_OUT        ?=
 PKG_REPO_OUT    ?= $(if $(strip $(REPO_OUT)),$(REPO_OUT),$(OS01_ROOT)/build/pkg-repo)
 PKG_VERSION     ?= 0.1.0
 PKG_COMPRESSION ?= zstd
+PKG_ONLY_REPACK ?=
 
 ifeq ($(PKG_FORMAT),2)
 PKG_FMT2_PREREQ_RAW := $(call pkg_v2_prereqs_shell)
@@ -140,6 +141,7 @@ pkg-repo: $(PKG_FMT2_DEPS) $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HO
 	  --lock "$(PKG_LOCK)" \
 	  --compression "$(PKG_COMPRESSION)" \
 	  --compressor "$(OSPKG_HOST_COMPRESS)" \
+	  $(if $(strip $(PKG_ONLY_REPACK)),--only-repack "$(PKG_ONLY_REPACK)",) \
 	  --output "$(PKG_REPO_OUT)"
 else
 pkg-repo: $(if $(filter zstd lz4,$(PKG_COMPRESSION)),$(OSPKG_HOST_COMPRESS))
