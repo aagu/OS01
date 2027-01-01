@@ -270,6 +270,8 @@ typedef struct {
     char local_repo[OSPKG_MAX_PATH];
     bool dev_repo_mode;
     char dev_repo_url[OSPKG_MAX_URL];
+    bool no_time_sync;
+    char ntp_server[256];
 } ospkg_ctx_t;
 
 typedef struct {
@@ -448,6 +450,25 @@ void ospkg_txn_clean_orphan_tmp(const ospkg_ctx_t *ctx);
 int  ospkg_fetch_url(const char *url, const char *dest_path, uint64_t max_bytes);
 int  ospkg_fetch_url_mem(const char *url, size_t max_bytes,
                          char **out_buf, size_t *out_len);
+
+/* ---- ospkg_time.c ---- */
+#define OSPKG_TIME_FLOOR_EPOCH 1735689600ULL /* 2025-01-01T00:00:00Z */
+#define OSPKG_TIME_CEIL_EPOCH  4102444800ULL /* 2100-01-01T00:00:00Z */
+
+int  ospkg_parse_sntp_reply(const uint8_t *buf, size_t len,
+                            const uint8_t expected_orig[8],
+                            uint64_t *out_epoch);
+int  ospkg_parse_http_date(const char *val, uint64_t *out_epoch);
+int  ospkg_parse_http_date_headers(const char *headers, size_t len,
+                                   uint64_t *out_epoch);
+int  ospkg_sync_time(const ospkg_ctx_t *ctx, const char *ntp_override,
+                     uint64_t *out_epoch);
+void ospkg_maybe_sync_clock_for_url(const ospkg_ctx_t *ctx, const char *url);
+#ifdef OS01_HOST_TEST
+void ospkg_time_set_hooks(int (*get_rt)(uint64_t *out_epoch),
+                          int (*set_rt)(uint64_t epoch));
+void ospkg_time_reset_auto_guard(void);
+#endif
 
 /* ---- ospkg_verify.c (statically linked mbedTLS ECDSA P-256) ---- */
 int  ospkg_verify_ecdsa_sha256(const char *public_key_hex,

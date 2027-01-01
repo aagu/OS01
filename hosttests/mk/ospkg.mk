@@ -34,6 +34,7 @@ OSPKG_HOST_OBJS := \
 	$(TEST_BLD)/ospkg_db.o \
 	$(TEST_BLD)/ospkg_txn.o \
 	$(TEST_BLD)/ospkg_fetch.o \
+	$(TEST_BLD)/ospkg_time.o \
 	$(TEST_BLD)/ospkg_verify.o \
 	$(TEST_BLD)/ospkg_repo.o \
 	$(TEST_BLD)/ospkg_apply.o \
@@ -71,6 +72,10 @@ $(TEST_BLD)/ospkg_fetch.o: $(OSPKG_SRC_DIR)/ospkg_fetch.c $(OSPKG_SRC_DIR)/ospkg
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 
+$(TEST_BLD)/ospkg_time.o: $(OSPKG_SRC_DIR)/ospkg_time.c $(OSPKG_SRC_DIR)/ospkg.h | $(OSPKG_HOST_PKG_STAMPS)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
+
 $(TEST_BLD)/ospkg_verify.o: $(OSPKG_SRC_DIR)/ospkg_verify.c $(OSPKG_SRC_DIR)/ospkg.h $(OSPKG_TRUST_HEADER) | $(OSPKG_HOST_PKG_STAMPS)
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
@@ -89,4 +94,4 @@ $(TEST_BLD)/ospkg_main.o: $(OSPKG_SRC_DIR)/main.c $(OSPKG_SRC_DIR)/ospkg.h | $(O
 
 LINK_CFLAGS_ospkg  := $(OSPKG_HOST_CFLAGS)
 LINK_GROUP_ospkg   := $(OSPKG_HOST_OBJS) $(OSPKG_HOST_MBEDTLS_LIB) $(OSPKG_HOST_ZSTD_LIB) $(OSPKG_HOST_LZ4_LIB)
-LINK_LDFLAGS_ospkg :=
+LINK_LDFLAGS_ospkg := -lpthread

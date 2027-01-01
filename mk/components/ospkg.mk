@@ -47,6 +47,7 @@ OSPKG_SRCS := \
 	ospkg_db.c \
 	ospkg_txn.c \
 	ospkg_fetch.c \
+	ospkg_time.c \
 	ospkg_verify.c \
 	ospkg_repo.c \
 	ospkg_apply.c \

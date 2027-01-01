@@ -24,6 +24,10 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 static void write_file_str(const char *path, const char *s)
 {
@@ -2283,6 +2287,291 @@ static void test_dev_repo(void)
     ospkg_rm_rf(base);
 }
 
+
+/* ---- OSPKG-5: SNTP & HTTP Date clock calibration tests ---- */
+static uint64_t g_test_rt_epoch = 0;
+static int g_test_set_rt_calls = 0;
+
+static int test_hook_get_rt(uint64_t *out_epoch)
+{
+    *out_epoch = g_test_rt_epoch;
+    return 0;
+}
+
+static int test_hook_set_rt(uint64_t epoch)
+{
+    g_test_rt_epoch = epoch;
+    g_test_set_rt_calls++;
+    return 0;
+}
+
+static void put_be32_test(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)((v >> 24) & 0xffu);
+    p[1] = (uint8_t)((v >> 16) & 0xffu);
+    p[2] = (uint8_t)((v >> 8) & 0xffu);
+    p[3] = (uint8_t)(v & 0xffu);
+}
+
+typedef struct {
+    int fd;
+    uint32_t ntp_tx_sec;
+} mock_sntp_arg_t;
+
+static void *mock_sntp_thread(void *arg)
+{
+    mock_sntp_arg_t *a = (mock_sntp_arg_t *)arg;
+    uint8_t req[48];
+    struct sockaddr_in peer;
+    socklen_t plen = sizeof(peer);
+    ssize_t n = recvfrom(a->fd, req, sizeof(req), 0,
+                         (struct sockaddr *)&peer, &plen);
+    if (n == 48) {
+        uint8_t rep[48];
+        memset(rep, 0, sizeof(rep));
+        rep[0] = 0x24u; /* LI=0, VN=4, Mode=4 (Server) */
+        rep[1] = 2u;    /* Stratum 2 */
+        memcpy(rep + 24, req + 40, 8); /* Echo Originate Nonce */
+        put_be32_test(rep + 40, a->ntp_tx_sec);
+        put_be32_test(rep + 44, 0x12345678u);
+        (void)sendto(a->fd, rep, sizeof(rep), 0,
+                     (const struct sockaddr *)&peer, plen);
+    }
+    return NULL;
+}
+
+typedef struct {
+    int listen_fd;
+    const char *date_hdr;
+} mock_http_date_arg_t;
+
+static void *mock_http_date_thread(void *arg)
+{
+    mock_http_date_arg_t *a = (mock_http_date_arg_t *)arg;
+    int cfd = accept(a->listen_fd, NULL, NULL);
+    if (cfd >= 0) {
+        char req[512];
+        (void)recv(cfd, req, sizeof(req), 0);
+        char resp[512];
+        int len = snprintf(resp, sizeof(resp),
+                           "HTTP/1.0 204 No Content\r\n"
+                           "Date: %s\r\n"
+                           "Connection: close\r\n\r\n",
+                           a->date_hdr);
+        if (len > 0) {
+            (void)send(cfd, resp, (size_t)len, 0);
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+static void test_ospkg_time_sync(void)
+{
+    /* 1. SNTP reply parser unit tests (RFC 4330 Era 0 & Era 1, validation) */
+    uint8_t orig[8] = { 0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44 };
+    uint8_t pkt[48];
+    uint64_t epoch = 0;
+
+    /* Valid Era 0: 2026-12-31T00:00:00Z = 1798675200 -> NTP sec = 1798675200 + 2208988800 = 4007664000 */
+    memset(pkt, 0, sizeof(pkt));
+    pkt[0] = 0x24u;
+    pkt[1] = 2u;
+    memcpy(pkt + 24, orig, 8);
+    put_be32_test(pkt + 40, 4007664000u);
+    put_be32_test(pkt + 44, 0x00000001u);
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) == 0);
+    assert(epoch == 1798675200ULL);
+
+    /* Valid Era 1 (post-2036 rollover): 2037-01-01T00:00:00Z = 2114380800
+     * NTP 64-bit sec = 2114380800 + 2208988800 = 4323369600 = 2^32 + 28402304 */
+    put_be32_test(pkt + 40, 28402304u);
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) == 0);
+    assert(epoch == 2114380800ULL);
+
+    /* Reject bad Mode (Mode=3 client instead of 4) */
+    pkt[0] = 0x23u;
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) != 0);
+    /* Reject LI=3 (unsynchronized) */
+    pkt[0] = 0xe4u;
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) != 0);
+    pkt[0] = 0x24u;
+    /* Reject Stratum=0 (Kiss-o'-Death) */
+    pkt[1] = 0u;
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) != 0);
+    pkt[1] = 2u;
+    /* Reject Nonce mismatch */
+    pkt[24] ^= 0x01u;
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) != 0);
+    memcpy(pkt + 24, orig, 8);
+    /* Reject all-zero transmit timestamp */
+    put_be32_test(pkt + 40, 0u);
+    put_be32_test(pkt + 44, 0u);
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) != 0);
+    /* Reject below FLOOR (2021-10-15T00:00:00Z = 1634256000 -> NTP = 3843244800) */
+    put_be32_test(pkt + 40, 3843244800u);
+    put_be32_test(pkt + 44, 1u);
+    assert(ospkg_parse_sntp_reply(pkt, sizeof(pkt), orig, &epoch) != 0);
+
+    /* 2. HTTP Date parser unit tests */
+    assert(ospkg_parse_http_date("Thu, 31 Dec 2026 00:00:00 GMT", &epoch) == 0);
+    assert(epoch == 1798675200ULL);
+    /* Leap year 2028-02-29 accepted */
+    assert(ospkg_parse_http_date("Tue, 29 Feb 2028 12:34:56 GMT", &epoch) == 0);
+    assert(epoch == 1835440496ULL);
+    /* Non-leap year 2026-02-29 rejected */
+    assert(ospkg_parse_http_date("Sun, 29 Feb 2026 12:00:00 GMT", &epoch) != 0);
+    /* Out-of-range year (2021) rejected */
+    assert(ospkg_parse_http_date("Fri, 15 Oct 2021 00:00:00 GMT", &epoch) != 0);
+    /* Header scanner (case-insensitive Date:) */
+    const char *hdrs = "HTTP/1.1 204 No Content\r\ndate: Thu, 31 Dec 2026 00:00:00 GMT\r\n\r\n";
+    assert(ospkg_parse_http_date_headers(hdrs, strlen(hdrs), &epoch) == 0);
+    assert(epoch == 1798675200ULL);
+
+    /* 3. Loopback UDP mock SNTP E2E */
+    int ufd = socket(AF_INET, SOCK_DGRAM, 0);
+    assert(ufd >= 0);
+    struct sockaddr_in uaddr;
+    memset(&uaddr, 0, sizeof(uaddr));
+    uaddr.sin_family = AF_INET;
+    uaddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    uaddr.sin_port = 0;
+    assert(bind(ufd, (struct sockaddr *)&uaddr, sizeof(uaddr)) == 0);
+    socklen_t ulen = sizeof(uaddr);
+    assert(getsockname(ufd, (struct sockaddr *)&uaddr, &ulen) == 0);
+    uint16_t uport = ntohs(uaddr.sin_port);
+
+    mock_sntp_arg_t sarg = { .fd = ufd, .ntp_tx_sec = 4007664000u };
+    pthread_t sth;
+    assert(pthread_create(&sth, NULL, mock_sntp_thread, &sarg) == 0);
+
+    g_test_rt_epoch = 1634256000ULL; /* 2021-10-15 */
+    g_test_set_rt_calls = 0;
+    ospkg_time_set_hooks(test_hook_get_rt, test_hook_set_rt);
+
+    char ntp_env[64];
+    snprintf(ntp_env, sizeof(ntp_env), "127.0.0.1:%u", (unsigned)uport);
+    setenv("OSPKG_NTP_SERVER", ntp_env, 1);
+    unsetenv("OSPKG_TIME_HTTP_URL");
+    unsetenv("OSPKG_NO_TIME_SYNC");
+
+    ospkg_ctx_t ctx;
+    ospkg_ctx_init(&ctx, "/tmp");
+    uint64_t synced = 0;
+    assert(ospkg_sync_time(&ctx, NULL, &synced) == OSPKG_OK);
+    assert(synced == 1798675200ULL);
+    assert(g_test_rt_epoch == 1798675200ULL);
+    assert(g_test_set_rt_calls == 1);
+    pthread_join(sth, NULL);
+    close(ufd);
+
+    /* 4. Unreachable SNTP -> automatic Tier-2 HTTP Date fallback */
+    int tfd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(tfd >= 0);
+    int one = 1;
+    setsockopt(tfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in taddr;
+    memset(&taddr, 0, sizeof(taddr));
+    taddr.sin_family = AF_INET;
+    taddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    taddr.sin_port = 0;
+    assert(bind(tfd, (struct sockaddr *)&taddr, sizeof(taddr)) == 0);
+    assert(listen(tfd, 2) == 0);
+    socklen_t tlen = sizeof(taddr);
+    assert(getsockname(tfd, (struct sockaddr *)&taddr, &tlen) == 0);
+    uint16_t tport = ntohs(taddr.sin_port);
+
+    mock_http_date_arg_t harg = {
+        .listen_fd = tfd,
+        .date_hdr = "Tue, 29 Feb 2028 12:34:56 GMT"
+    };
+    pthread_t hth;
+    assert(pthread_create(&hth, NULL, mock_http_date_thread, &harg) == 0);
+
+    /* Point SNTP at an unbound/closed loopback port 1 so it fails fast or times out,
+     * actually bind+close a UDP socket? No, port 1 returns ECONNREFUSED/timeout;
+     * use an invalid literal host so getaddrinfo fails immediately! */
+    setenv("OSPKG_NTP_SERVER", "invalid.nonexistent.local:123", 1);
+    char http_env[128];
+    snprintf(http_env, sizeof(http_env), "http://127.0.0.1:%u/generate_204", (unsigned)tport);
+    setenv("OSPKG_TIME_HTTP_URL", http_env, 1);
+
+    g_test_rt_epoch = 1634256000ULL;
+    g_test_set_rt_calls = 0;
+    assert(ospkg_sync_time(&ctx, NULL, &synced) == OSPKG_OK);
+    assert(synced == 1835440496ULL);
+    assert(g_test_rt_epoch == 1835440496ULL);
+    assert(g_test_set_rt_calls == 1);
+    pthread_join(hth, NULL);
+    close(tfd);
+
+    /* 5. ospkg_maybe_sync_clock_for_url() trigger matrix */
+    /* 5a. Valid clock -> skip */
+    ospkg_time_reset_auto_guard();
+    g_test_rt_epoch = 1798675200ULL;
+    g_test_set_rt_calls = 0;
+    ospkg_maybe_sync_clock_for_url(&ctx, "https://storage.googleapis.com/os01/INDEX.v2");
+    assert(g_test_set_rt_calls == 0);
+
+    /* 5b. Bad clock + non-HTTPS URL -> skip */
+    ospkg_time_reset_auto_guard();
+    g_test_rt_epoch = 1634256000ULL;
+    g_test_set_rt_calls = 0;
+    ospkg_maybe_sync_clock_for_url(&ctx, "http://127.0.0.1:8080/INDEX.v2");
+    assert(g_test_set_rt_calls == 0);
+
+    /* 5c. Bad clock + HTTPS + ctx.no_time_sync -> skip */
+    ospkg_time_reset_auto_guard();
+    ctx.no_time_sync = true;
+    ospkg_maybe_sync_clock_for_url(&ctx, "https://storage.googleapis.com/os01/INDEX.v2");
+    assert(g_test_set_rt_calls == 0);
+    ctx.no_time_sync = false;
+
+    /* 5d. Bad clock + HTTPS + OSPKG_NO_TIME_SYNC=1 -> skip */
+    ospkg_time_reset_auto_guard();
+    setenv("OSPKG_NO_TIME_SYNC", "1", 1);
+    ospkg_maybe_sync_clock_for_url(&ctx, "https://storage.googleapis.com/os01/INDEX.v2");
+    assert(g_test_set_rt_calls == 0);
+    unsetenv("OSPKG_NO_TIME_SYNC");
+
+    /* 5e. Bad clock + HTTPS -> triggers once via mock HTTP Date server */
+    tfd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(tfd >= 0);
+    setsockopt(tfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    taddr.sin_port = 0;
+    assert(bind(tfd, (struct sockaddr *)&taddr, sizeof(taddr)) == 0);
+    assert(listen(tfd, 2) == 0);
+    tlen = sizeof(taddr);
+    assert(getsockname(tfd, (struct sockaddr *)&taddr, &tlen) == 0);
+    tport = ntohs(taddr.sin_port);
+    harg.listen_fd = tfd;
+    harg.date_hdr = "Thu, 31 Dec 2026 00:00:00 GMT";
+    assert(pthread_create(&hth, NULL, mock_http_date_thread, &harg) == 0);
+    snprintf(http_env, sizeof(http_env), "http://127.0.0.1:%u/generate_204", (unsigned)tport);
+    setenv("OSPKG_TIME_HTTP_URL", http_env, 1);
+
+    ospkg_time_reset_auto_guard();
+    g_test_rt_epoch = 1634256000ULL;
+    g_test_set_rt_calls = 0;
+    ospkg_maybe_sync_clock_for_url(&ctx, "https://storage.googleapis.com/os01/INDEX.v2");
+    assert(g_test_set_rt_calls == 1);
+    assert(g_test_rt_epoch == 1798675200ULL);
+    /* Second call in same process even if clock dropped again -> once-per-process guard skips */
+    g_test_rt_epoch = 1634256000ULL;
+    ospkg_maybe_sync_clock_for_url(&ctx, "https://storage.googleapis.com/os01/INDEX.v2");
+    assert(g_test_set_rt_calls == 1);
+
+    pthread_join(hth, NULL);
+    close(tfd);
+
+    /* Cleanup hooks and env */
+    ospkg_time_set_hooks(NULL, NULL);
+    ospkg_time_reset_auto_guard();
+    unsetenv("OSPKG_NTP_SERVER");
+    unsetenv("OSPKG_TIME_HTTP_URL");
+    unsetenv("OSPKG_NO_TIME_SYNC");
+}
+
 HOST_CASE(ospkg, test_zstd_lz4_roundtrip, NULL, test_zstd_lz4_roundtrip, NULL)
 HOST_CASE(ospkg, test_codec_stream, NULL, test_codec_stream, NULL)
 HOST_CASE(ospkg, test_semver, NULL, test_semver, NULL)
@@ -2296,5 +2585,6 @@ HOST_CASE(ospkg, test_v2_recovery_boundaries, NULL, test_v2_recovery_boundaries,
 HOST_CASE(ospkg, test_ospkg_txn, NULL, test_ospkg_txn, NULL)
 HOST_CASE(ospkg, test_lock_error_messages, NULL, test_lock_error_messages, NULL)
 HOST_CASE(ospkg, test_dev_repo, NULL, test_dev_repo, NULL)
+HOST_CASE(ospkg, test_ospkg_time_sync, NULL, test_ospkg_time_sync, NULL)
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -8,8 +8,9 @@
 static void print_usage(void)
 {
     fprintf(stderr,
-            "Usage: ospkg [--root <dir>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] <command> [args]\n"
+            "Usage: ospkg [--root <dir>] [--dev-repo <url>] [--force] [--allow-downgrade] [--dry-run] [--no-time-sync] [--ntp-server <host[:port]>] <command> [args]\n"
             "Commands:\n"
+            "  sync-time            Calibrate system clock via SNTP / HTTP Date\n"
             "  update               Sync remote INDEX.txt\n"
             "  list                 List available and installed packages (read-only)\n"
             "  install <name>...    Install or upgrade package(s) and dependencies\n"
@@ -45,6 +46,7 @@ static bool upgrade_candidate(const ospkg_index_entry_t *e,
 static int cmd_update(const ospkg_ctx_t *ctx)
 {
     if (ctx->dev_repo_mode) {
+        ospkg_maybe_sync_clock_for_url(ctx, ctx->dev_repo_url);
         ospkg_index_t didx;
         int rc = ospkg_fetch_dev_index(ctx, &didx);
         if (rc != OSPKG_OK) {
@@ -56,12 +58,16 @@ static int cmd_update(const ospkg_ctx_t *ctx)
         return OSPKG_OK;
     }
     if (ospkg_repo_conf_exists(ctx)) {
+        char repo_url[OSPKG_MAX_URL];
+        char channel[16];
+        if (ospkg_load_repo_conf(ctx, repo_url, sizeof(repo_url),
+                                 channel, sizeof(channel)) == 0) {
+            ospkg_maybe_sync_clock_for_url(ctx, repo_url);
+        }
         int rc = ospkg_update_signed_repo(ctx);
         if (rc != OSPKG_OK) {
             return rc;
         }
-        char repo_url[OSPKG_MAX_URL];
-        char channel[16];
         if (ospkg_load_repo_conf(ctx, repo_url, sizeof(repo_url),
                                  channel, sizeof(channel)) != 0) {
             return OSPKG_ERR_IO;
@@ -84,6 +90,7 @@ static int cmd_update(const ospkg_ctx_t *ctx)
         fprintf(stderr, "ospkg: invalid or missing /var/lib/pkg/sources.conf\n");
         return OSPKG_ERR_IO;
     }
+    ospkg_maybe_sync_clock_for_url(ctx, repo_url);
 
     char cache_dir[OSPKG_MAX_PATH];
     if (ospkg_pkg_path(ctx, "cache", cache_dir, sizeof(cache_dir)) != 0 ||
@@ -337,6 +344,7 @@ static int load_index_and_repo(const ospkg_ctx_t *ctx, char *repo_url,
 {
     *out_ctx = *ctx;
     if (ctx->dev_repo_mode) {
+        ospkg_maybe_sync_clock_for_url(ctx, ctx->dev_repo_url);
         int rc = ospkg_fetch_dev_index(ctx, idx);
         if (rc != OSPKG_OK) {
             return rc;
@@ -443,6 +451,7 @@ static int cmd_install(const ospkg_ctx_t *ctx, const char *const *names,
     ospkg_ctx_t c;
     int rc = load_index_and_repo(ctx, repo_url, sizeof(repo_url), &idx, &c);
     if (rc != OSPKG_OK) return rc;
+    ospkg_maybe_sync_clock_for_url(&c, repo_url);
     ospkg_db_t db;
     if (ospkg_db_load(&c, &db) != 0) {
         ospkg_index_free(&idx);
@@ -521,6 +530,7 @@ static int cmd_upgrade(const ospkg_ctx_t *ctx, const char *opt_name)
     ospkg_ctx_t c;
     int rc = load_index_and_repo(ctx, repo_url, sizeof(repo_url), &idx, &c);
     if (rc != OSPKG_OK) return rc;
+    ospkg_maybe_sync_clock_for_url(&c, repo_url);
     ospkg_db_t db;
     if (ospkg_db_load(&c, &db) != 0) {
         ospkg_index_free(&idx);
@@ -617,6 +627,8 @@ int ospkg_main(int argc, char **argv)
     bool force = false;
     bool allow_downgrade = false;
     bool dry_run = false;
+    bool no_time_sync = false;
+    const char *ntp_server = NULL;
     const char *dev_repo = NULL;
 #ifdef OSPKG_TEST_LOCAL_REPO
     const char *local_repo = NULL;
@@ -637,6 +649,14 @@ int ospkg_main(int argc, char **argv)
             allow_downgrade = true;
         } else if (strcmp(argv[i], "--dry-run") == 0) {
             dry_run = true;
+        } else if (strcmp(argv[i], "--no-time-sync") == 0) {
+            no_time_sync = true;
+        } else if (strcmp(argv[i], "--ntp-server") == 0) {
+            if (i + 1 >= argc) {
+                print_usage();
+                return OSPKG_ERR_IO;
+            }
+            ntp_server = argv[++i];
         } else if (strcmp(argv[i], "--dev-repo") == 0) {
             if (i + 1 >= argc) {
                 print_usage();
@@ -674,6 +694,14 @@ int ospkg_main(int argc, char **argv)
     ctx.force = force;
     ctx.allow_downgrade = allow_downgrade;
     ctx.dry_run = dry_run;
+    ctx.no_time_sync = no_time_sync;
+    if (ntp_server) {
+        if (strlen(ntp_server) >= sizeof(ctx.ntp_server)) {
+            fprintf(stderr, "ospkg: --ntp-server value too long\n");
+            return OSPKG_ERR_IO;
+        }
+        snprintf(ctx.ntp_server, sizeof(ctx.ntp_server), "%s", ntp_server);
+    }
 #ifdef OSPKG_TEST_LOCAL_REPO
     if (local_repo && dev_repo) {
         fprintf(stderr, "ospkg: --dev-repo and --local-repo are mutually exclusive\n");
@@ -703,6 +731,11 @@ int ospkg_main(int argc, char **argv)
     }
 
     const char *cmd = pos_args[0];
+
+    /* Lockless utility command: sync-time */
+    if (strcmp(cmd, "sync-time") == 0) {
+        return ospkg_sync_time(&ctx, ctx.ntp_server[0] ? ctx.ntp_server : NULL, NULL);
+    }
 
     /* Read-only commands: no lock, no disk mutations */
     if (strcmp(cmd, "list") == 0) {
