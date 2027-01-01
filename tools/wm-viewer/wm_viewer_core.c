@@ -41,7 +41,8 @@ typedef struct viewer_surface {
     int           displayed_slot; /* -1 = none, 0 or 1 */
     wm_rect_t     pending_damage[WM_MAX_DAMAGE_RECTS];
     uint32_t      pending_damage_count;
-    bool          full_damage_pending;
+    bool              full_damage_pending;
+    wm_cursor_shape_t cursor_shape;
 } viewer_surface_t;
 
 typedef struct viewer_client {
@@ -292,7 +293,7 @@ static int viewer_on_hello(void *user_ctx, const wm_msg_hdr_t *hdr,
     }
     c->chan.greeted = 1u;
     c->chan.negotiated_version = req->client_version;
-    uint32_t server_caps = WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS;
+    uint32_t server_caps = WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS | WM_CAP_CURSOR;
     c->chan.negotiated_caps = req->capabilities & server_caps;
 
     wm_evt_welcome_t wel;
@@ -734,6 +735,31 @@ static int viewer_on_clipboard_get(void *user_ctx, const wm_msg_hdr_t *hdr,
     return 0;
 }
 
+static int viewer_on_set_cursor(void *user_ctx, const wm_msg_hdr_t *hdr,
+                                const wm_req_set_cursor_t *req)
+{
+    viewer_dispatch_ctx_t *d = (viewer_dispatch_ctx_t *)user_ctx;
+    wm_viewer_core_t *core = d->core;
+    viewer_client_t *c = &core->clients[d->client_idx];
+
+    viewer_surface_t *s = find_surface_by_client_id(core, d->client_idx, hdr->object_id);
+    if (!s) {
+        viewer_send_error(c, hdr->object_id, WM_ERR_INVALID_OBJECT,
+                          WM_REQ_SET_CURSOR, hdr->object_id);
+        return 0;
+    }
+    if ((uint32_t)req->shape > (uint32_t)WM_CURSOR_NOT_ALLOWED) {
+        viewer_send_error(c, hdr->object_id, WM_ERR_INVALID_ARG,
+                          WM_REQ_SET_CURSOR, req->shape);
+        return 0;
+    }
+    s->cursor_shape = (wm_cursor_shape_t)req->shape;
+    if (core->cb.on_surface_cursor) {
+        core->cb.on_surface_cursor(core, s->viewer_win_id, s->cursor_shape, core->user_data);
+    }
+    return 0;
+}
+
 static const wm_proto_req_ops_t s_viewer_req_ops = {
     .on_hello                = viewer_on_hello,
     .on_ping                 = viewer_on_ping,
@@ -756,6 +782,7 @@ static const wm_proto_req_ops_t s_viewer_req_ops = {
     .on_shell_list_windows      = NULL,
     .on_shell_window_action     = NULL,
     .on_shell_set_config        = NULL,
+    .on_set_cursor              = viewer_on_set_cursor,
 };
 
 static int handle_frame(wm_viewer_core_t *core,

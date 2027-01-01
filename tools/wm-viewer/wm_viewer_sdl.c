@@ -54,6 +54,8 @@ typedef struct sdl_win_slot {
     bool          focused;
     bool          maximized;
     wm_viewer_chrome_hit_t hover_hit;
+    wm_viewer_chrome_hit_t last_hit;
+    wm_cursor_shape_t      client_cursor;
     bool          redraw;
     bool          chrome_dirty;
     bool          dragging;
@@ -84,7 +86,76 @@ typedef struct sdl_backend {
     gfx_seed_t        theme_seed;
     bool              dark_mode;
     uint8_t           focus_ring_dp;
+    SDL_Cursor       *sys_cursors[9];
+    wm_cursor_shape_t active_cursor;
+    bool              active_cursor_set;
 } sdl_backend_t;
+
+static SDL_SystemCursor sdl_sys_cursor_for(wm_cursor_shape_t shape)
+{
+    switch (shape) {
+    case WM_CURSOR_TEXT:        return SDL_SYSTEM_CURSOR_IBEAM;
+    case WM_CURSOR_POINTER:     return SDL_SYSTEM_CURSOR_HAND;
+    case WM_CURSOR_RESIZE_NWSE: return SDL_SYSTEM_CURSOR_SIZENWSE;
+    case WM_CURSOR_RESIZE_NESW: return SDL_SYSTEM_CURSOR_SIZENESW;
+    case WM_CURSOR_RESIZE_EW:   return SDL_SYSTEM_CURSOR_SIZEWE;
+    case WM_CURSOR_RESIZE_NS:   return SDL_SYSTEM_CURSOR_SIZENS;
+    case WM_CURSOR_MOVE:        return SDL_SYSTEM_CURSOR_SIZEALL;
+    case WM_CURSOR_NOT_ALLOWED: return SDL_SYSTEM_CURSOR_NO;
+    case WM_CURSOR_ARROW:
+    default:                    return SDL_SYSTEM_CURSOR_ARROW;
+    }
+}
+
+static void apply_sdl_cursor(sdl_backend_t *b, wm_cursor_shape_t shape)
+{
+    if (!b) return;
+    uint32_t idx = ((uint32_t)shape <= (uint32_t)WM_CURSOR_NOT_ALLOWED)
+                       ? (uint32_t)shape : 0u;
+    wm_cursor_shape_t norm = (wm_cursor_shape_t)idx;
+    if (b->active_cursor_set && b->active_cursor == norm) {
+        return;
+    }
+    if (!b->sys_cursors[idx]) {
+        b->sys_cursors[idx] = SDL_CreateSystemCursor(sdl_sys_cursor_for(norm));
+    }
+    if (b->sys_cursors[idx]) {
+        SDL_SetCursor(b->sys_cursors[idx]);
+        b->active_cursor = norm;
+        b->active_cursor_set = true;
+    }
+}
+
+static wm_cursor_shape_t effective_slot_cursor(const sdl_win_slot_t *slot)
+{
+    if (!slot) return WM_CURSOR_ARROW;
+    if (slot->resizing) return WM_CURSOR_RESIZE_NWSE;
+    if (slot->dragging) return WM_CURSOR_MOVE;
+    switch (slot->last_hit) {
+    case WM_VIEWER_CHROME_HIT_RESIZE_BR:
+        return WM_CURSOR_RESIZE_NWSE;
+    case WM_VIEWER_CHROME_HIT_MIN:
+    case WM_VIEWER_CHROME_HIT_MAX:
+    case WM_VIEWER_CHROME_HIT_CLOSE:
+        return WM_CURSOR_POINTER;
+    case WM_VIEWER_CHROME_HIT_CLIENT:
+        return slot->client_cursor;
+    default:
+        return WM_CURSOR_ARROW;
+    }
+}
+
+static void destroy_sdl_cursors(sdl_backend_t *b)
+{
+    if (!b) return;
+    for (uint32_t i = 0u; i < 9u; i++) {
+        if (b->sys_cursors[i]) {
+            SDL_FreeCursor(b->sys_cursors[i]);
+            b->sys_cursors[i] = NULL;
+        }
+    }
+    b->active_cursor_set = false;
+}
 
 static void set_draw_color(SDL_Renderer *renderer, uint32_t rgb)
 {
@@ -450,6 +521,22 @@ static void cb_surface_title(wm_viewer_core_t *core,
     }
 }
 
+static void cb_surface_cursor(wm_viewer_core_t *core,
+                              uint32_t viewer_win_id,
+                              wm_cursor_shape_t shape,
+                              void *user_data)
+{
+    (void)core;
+    sdl_backend_t *b = (sdl_backend_t *)user_data;
+    sdl_win_slot_t *slot = find_by_viewer_id(b, viewer_win_id);
+    if (!slot) return;
+    slot->client_cursor = shape;
+    if (slot->last_hit == WM_VIEWER_CHROME_HIT_CLIENT &&
+        !slot->dragging && !slot->resizing) {
+        apply_sdl_cursor(b, shape);
+    }
+}
+
 static void cb_surface_commit(wm_viewer_core_t *core,
                               uint32_t viewer_win_id,
                               const uint32_t *pixels,
@@ -587,6 +674,7 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
         sdl_win_slot_t *slot = find_by_sdl_id(b, ev->motion.windowID);
         if (!slot) break;
         if (slot->dragging) {
+            apply_sdl_cursor(b, WM_CURSOR_MOVE);
             int gx = 0, gy = 0;
             Uint32 mstate = SDL_GetGlobalMouseState(&gx, &gy);
             if ((mstate & SDL_BUTTON_LMASK) == 0u) {
@@ -597,6 +685,7 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
             break;
         }
         if (slot->resizing) {
+            apply_sdl_cursor(b, WM_CURSOR_RESIZE_NWSE);
             int gx = 0, gy = 0;
             Uint32 mstate = SDL_GetGlobalMouseState(&gx, &gy);
             if ((mstate & SDL_BUTTON_LMASK) == 0u) {
@@ -626,6 +715,8 @@ static void handle_sdl_event(sdl_backend_t *b, const SDL_Event *ev)
         slot_layout(slot, &layout);
         wm_viewer_chrome_hit_t hit =
             wm_viewer_chrome_hit_test(&layout, ev->motion.x, ev->motion.y);
+        slot->last_hit = hit;
+        apply_sdl_cursor(b, effective_slot_cursor(slot));
         wm_viewer_chrome_hit_t btn_hover =
             (hit == WM_VIEWER_CHROME_HIT_MIN ||
              hit == WM_VIEWER_CHROME_HIT_MAX ||
@@ -855,6 +946,7 @@ int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts)
         .on_surface_title     = cb_surface_title,
         .on_surface_commit    = cb_surface_commit,
         .on_clipboard_set     = cb_clipboard_set,
+        .on_surface_cursor    = cb_surface_cursor,
     };
 
     backend.core = wm_viewer_core_create(opts->screen_w, opts->screen_h, &cbs, &backend);
@@ -894,6 +986,7 @@ int wm_viewer_run_sdl(const wm_viewer_run_opts_t *opts)
     for (uint32_t i = 0; i < WM_VIEWER_MAX_SURFACES; i++) {
         destroy_sdl_slot(&backend.wins[i]);
     }
+    destroy_sdl_cursors(&backend);
     wm_viewer_core_destroy(backend.core);
     SDL_Quit();
     return 0;
