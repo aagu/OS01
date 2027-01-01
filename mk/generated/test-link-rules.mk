@@ -834,6 +834,12 @@ $(TEST_BLD)/test_ospkg_suite.o: $(TEST_CASES)/test_ospkg_suite.c
 $(TEST_BLD)/test_ospkg_suite.elf: $(TEST_BLD)/test_ospkg_suite.o $(LINK_GROUP_ospkg)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_ospkg) -o $@ $^
 
+$(TEST_BLD)/test_page_log.o: $(TEST_CASES)/test_page_log.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-log)),$(LINK_CFLAGS_page-log),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_page_log.elf: $(TEST_BLD)/test_page_log.o $(LINK_GROUP_page-log)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_page-log) -o $@ $^
+
 $(TEST_BLD)/test_page_table_a64_suite.o: $(TEST_CASES)/test_page_table_a64_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_page-table-a64-suite)),$(LINK_CFLAGS_page-table-a64-suite),$(HOST_CFLAGS)) -c $< -o $@
