@@ -15950,6 +15950,47 @@
         "reason": "Dedicated host verification for os01-install profile generation, dual-arch /boot copy, and whitelist live-clone logic"
       },
       "migration_status": "done"
+    },
+    {
+      "id": "fs.os01_install.e2e",
+      "owner": "qemu_e2e",
+      "component": "fs",
+      "behavior": "os01_install_from_live_and_target_reboot",
+      "trigger": "QEMU runner boots live OS01 with a blank 256 MiB secondary USB disk, runs os01-install --from-live --yes, then cold-boots solely from the installed disk",
+      "assertions": [
+        "Stage 1 os01-install --from-live --yes partitions, formats, copies /boot, clones packages, syncs system state, and unmounts cleanly",
+        "Stage 2 boots solely from the installed 256 MiB disk to interactive shell with valid /etc/inittab, /bin/sh symlink, and ospkg verify exit code 0"
+      ],
+      "failure_modes": [
+        "os01-install fails during stage 1 or stage 2 fails to boot or fails ospkg verify"
+      ],
+      "primary": {
+        "layer": "qemu_e2e",
+        "source": "qemutests/os01_install_e2e.py",
+        "selector": "os01-install-e2e",
+        "evidence": "PASS: os01_install_e2e"
+      },
+      "supporting": [
+        {
+          "layer": "host",
+          "source": "hosttests/cases/test_os01_install.c",
+          "selector": "test_os01_install",
+          "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+          "distinct_risk": "Unit-tests profile generation, dual-arch /boot copy, and live-clone whitelist/exclusion without QEMU"
+        },
+        {
+          "layer": "host",
+          "source": "hosttests/cases/test_ospkg_suite.c",
+          "selector": "test_ospkg_suite",
+          "evidence": "ALL_TESTS_PASSED_OR_EXIT_0",
+          "distinct_risk": "Unit-tests ospkg --root offline fallbacks and ospkg_sync_system_state inittab/symlink synthesis"
+        }
+      ],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "End-to-end dual-arch two-stage QEMU reboot verification of os01-install --from-live -> UEFI boot -> ospkg verify"
+      },
+      "migration_status": "done"
     }
   ]
 }

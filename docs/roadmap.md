@@ -158,6 +158,10 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
+- **OS01 独立安装工具 `os01-install` 与 `ospkg --root` 自举闭环（2027-01-01，M1–M3 代码与宿主/双架构编译验证已落地，待双架构 QEMU 重启 E2E 与 OPI6P 实机回归）**：
+  - 已完成 `ospkg --root` 离线自举回退（`repo.conf`、`arch`、`/etc/ssl/certs`、跳过 `reboot_pending`）、统一 `ospkg_sync_system_state()`（BusyBox applet 符号链接 + `/etc/inittab` 同步，兼容手工/compose 产物）与 `ospkg sync-system` 子命令（`test_ospkg_suite` 16/16 通过）；
+  - 已完成独立薄编排工具 `/bin/os01-install`（支持 `--from-repo` 联网自举与 `--from-live` 离线白名单克隆，编译期从 `config/image-sets/*.json` 生成 profile 表，`test_os01_install` 5/5 通过，双架构动态 ELF 编译通过）及双架构两阶段 QEMU 重启门禁 `test-qemu-os01-install` / `test-aarch64-os01-install`；真机实测清单见 [`superpowers/reports/2027-01-01-opi6p-tf-install-hw-checklist.md`](superpowers/reports/2027-01-01-opi6p-tf-install-hw-checklist.md)。
+
 - **OPI6PLUS TF 卡 GPT 分区与 FAT32/EXT2 格式化支持（2027-01-01，内核/用户态实现与宿主交叉校验已落地，待双架构 QEMU E2E 与 OPI6P 实机回归）**：
   - 已完成内核 `BLK*` ioctl、`BLKRRPART` 热重扫、`devfs` 块设备 `SYS_fsync`、启动期次盘 GPT 扫描与 `usb_msc` TUR 重试，以及共享格式化库 `user/diskfmt/` 与 `/bin/mkpart`、`/bin/mkfs.vfat`、`/bin/mkfs.ext2`（`test_blk_ioctl` + `test_diskfmt` 含 `fsck.vfat -n`/`e2fsck -fn` 宿主机单测全绿，双架构 QEMU 门禁 `test-qemu-disk-mkfs` / `test-aarch64-disk-mkfs` 已就绪）；真机实测清单见 [`superpowers/reports/2027-01-01-opi6p-tf-mkfs-hw-checklist.md`](superpowers/reports/2027-01-01-opi6p-tf-mkfs-hw-checklist.md)。
 
