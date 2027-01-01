@@ -14,6 +14,7 @@
 #include <arch/aarch64/vmm_gate.h>
 #include <arch/aarch64/dtb.h>       /* dtb_cpu_count */
 #include <arch/spinlock.h>
+#include <memory/pmm.h>             /* pmm_4k_meta_ptr */
 #include <memory/slab.h>            /* P3: aarch64_pt_registry_init kzalloc */
 #include <percpu/percpu.h>          /* percpu_data[cpu].ipi_ready,
                                      * percpu_table_capacity() */
@@ -29,6 +30,18 @@ __attribute__((weak)) void vmm_gate_violation(const char *reason)
     for (;;)
         ;
 }
+
+#ifdef OS01_HOST_TEST
+/* Default hosttest stub: returns NULL so existing hosttests that do not
+ * link pmm_production.o exercise the static/dynamic fallback registry.
+ * Tests that link pmm_production.o or supply a strong override test the
+ * O(1) pool-backed page_meta fast path. */
+__attribute__((weak)) uint32_t *pmm_4k_meta_ptr(uint64_t phys)
+{
+    (void)phys;
+    return NULL;
+}
+#endif
 
 /* ── Published-root registry ─────────────────────────────────────── */
 
@@ -47,6 +60,8 @@ static struct aarch64_pt_root_slot early_published_slots[AARCH64_PT_EARLY_ROOTS]
 static struct aarch64_pt_root_slot *published_slots = early_published_slots;
 static uint32_t published_roots_cap = AARCH64_PT_EARLY_ROOTS;
 static spinlock_T published_roots_lock = SPINLOCK_INIT;
+/* Count of pool-backed roots with (page_meta & A64_ROOT_REF_MASK) > 0. */
+static uint32_t published_pool_root_count = 0;
 
 int aarch64_pt_registry_init(uint32_t ncpus)
 {
@@ -98,6 +113,21 @@ bool aarch64_pt_root_publish(uint64_t root_pa)
     if (root_pa == 0)
         return false;
 
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (meta) {
+        uint32_t cur = __atomic_load_n(meta, __ATOMIC_ACQUIRE);
+        for (;;) {
+            if ((cur & A64_ROOT_REF_MASK) != 0u)
+                return true; /* idempotent */
+            uint32_t next = (cur & A64_ROOT_OWNED) | 1u;
+            if (__atomic_compare_exchange_n(meta, &cur, next, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                __atomic_fetch_add(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                return true;
+            }
+        }
+    }
+
     uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
@@ -126,6 +156,21 @@ void aarch64_pt_root_unpublish_local(uint64_t root_pa)
     if (root_pa == 0)
         return;
 
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (meta) {
+        uint32_t cur = __atomic_load_n(meta, __ATOMIC_ACQUIRE);
+        for (;;) {
+            if ((cur & A64_ROOT_REF_MASK) == 0u)
+                return;
+            uint32_t next = cur & A64_ROOT_OWNED;
+            if (__atomic_compare_exchange_n(meta, &cur, next, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                __atomic_fetch_sub(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                return;
+            }
+        }
+    }
+
     uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
@@ -142,6 +187,25 @@ bool aarch64_pt_root_acquire(uint64_t root_pa)
 {
     if (root_pa == 0)
         return false;
+
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (meta) {
+        uint32_t cur = __atomic_load_n(meta, __ATOMIC_ACQUIRE);
+        for (;;) {
+            uint32_t refs = cur & A64_ROOT_REF_MASK;
+            if (refs == A64_ROOT_REF_MASK) {
+                vmm_gate_violation("aarch64_pt_root_acquire: refcount overflow");
+                return false;
+            }
+            uint32_t next = (cur & A64_ROOT_OWNED) | (refs + 1u);
+            if (__atomic_compare_exchange_n(meta, &cur, next, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                if (refs == 0u)
+                    __atomic_fetch_add(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                return true;
+            }
+        }
+    }
 
     uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
@@ -175,6 +239,23 @@ void aarch64_pt_root_release(uint64_t root_pa)
     if (root_pa == 0)
         return;
 
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (meta) {
+        uint32_t cur = __atomic_load_n(meta, __ATOMIC_ACQUIRE);
+        for (;;) {
+            uint32_t refs = cur & A64_ROOT_REF_MASK;
+            if (refs == 0u)
+                return;
+            uint32_t next = (cur & A64_ROOT_OWNED) | (refs - 1u);
+            if (__atomic_compare_exchange_n(meta, &cur, next, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                if (refs == 1u)
+                    __atomic_fetch_sub(&published_pool_root_count, 1u, __ATOMIC_RELEASE);
+                return;
+            }
+        }
+    }
+
     uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
@@ -196,6 +277,10 @@ bool aarch64_pt_root_is_published(const uint64_t *root)
     if (root == NULL || *root == 0)
         return false;
 
+    uint32_t *meta = pmm_4k_meta_ptr(*root);
+    if (meta)
+        return (__atomic_load_n(meta, __ATOMIC_ACQUIRE) & A64_ROOT_REF_MASK) != 0u;
+
     uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
     for (uint32_t i = 0; i < cap; i++) {
@@ -210,7 +295,7 @@ bool aarch64_pt_root_is_published(const uint64_t *root)
 
 unsigned aarch64_pt_published_root_count(void)
 {
-    unsigned count = 0;
+    unsigned count = __atomic_load_n(&published_pool_root_count, __ATOMIC_ACQUIRE);
 
     uint64_t irq_flags = spin_lock_irqsave(&published_roots_lock);
     uint32_t cap = published_roots_cap;
@@ -220,6 +305,51 @@ unsigned aarch64_pt_published_root_count(void)
     }
     spin_unlock_irqrestore(&published_roots_lock, irq_flags);
     return count;
+}
+
+bool aarch64_pt_root_mark_owned(uint64_t root_pa)
+{
+    if (root_pa == 0)
+        return false;
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (!meta)
+        return false;
+    __atomic_fetch_or(meta, A64_ROOT_OWNED, __ATOMIC_RELEASE);
+    return true;
+}
+
+bool aarch64_pt_root_is_owned(uint64_t root_pa)
+{
+    if (root_pa == 0)
+        return false;
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (!meta)
+        return false;
+    return (__atomic_load_n(meta, __ATOMIC_ACQUIRE) & A64_ROOT_OWNED) != 0u;
+}
+
+int aarch64_pt_root_try_begin_destroy(uint64_t root_pa)
+{
+    if (root_pa == 0)
+        return -EINVAL;
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (!meta)
+        return -EINVAL;
+    uint32_t expected = A64_ROOT_OWNED;
+    if (!__atomic_compare_exchange_n(meta, &expected, 0u, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if ((expected & A64_ROOT_OWNED) == 0u)
+            return -EINVAL;
+        return -EBUSY;
+    }
+    return 0;
+}
+
+void aarch64_pt_root_abort_destroy(uint64_t root_pa)
+{
+    uint32_t *meta = pmm_4k_meta_ptr(root_pa);
+    if (meta)
+        __atomic_fetch_or(meta, A64_ROOT_OWNED, __ATOMIC_RELEASE);
 }
 
 /* ── SMP bring-up gate state ─────────────────────────────────────── */

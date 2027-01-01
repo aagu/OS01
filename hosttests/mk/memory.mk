@@ -650,7 +650,6 @@ test-user-vm: $(TEST_BLD)/test_user_vm.elf
 LINK_CFLAGS_vmm-backend-suite = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(FRAMEWORK_INC)
 LINK_GROUP_vmm-backend-suite := \
 		$(TEST_BLD)/aarch64_pt_production.o \
-	$(TEST_BLD)/pt_tree_production.o \
 		$(TEST_BLD)/pt_tree_production.o \
 		$(TEST_BLD)/vmm_backend_production.o \
 		$(TEST_BLD)/vmm_gate_test_stubs.o
@@ -912,6 +911,7 @@ LINK_GROUP_aarch64-mmio-map-suite := \
 	$(TEST_BLD)/pci_bar_aarch64_production.o \
 	$(TEST_BLD)/boot_mmio_production.o \
 	$(TEST_BLD)/aarch64_pt_production.o \
+	$(TEST_BLD)/pt_tree_production.o \
 	$(TEST_BLD)/vmm_gate_production.o \
 	$(TEST_BLD)/vmm_gate_test_stubs.o \
 	$(TEST_BLD)/cpumask_production.o \

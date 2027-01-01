@@ -1113,6 +1113,102 @@ static void test_vmm_gate_hetero_pick_isolated(void)
 }
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_vmm_gate_hetero_pick_isolated, NULL, test_vmm_gate_hetero_pick_isolated, NULL);
+/* ── Pool-backed O(1) page_meta CAS tests (M3 Task 12) ──────────── */
+
+#define POOL_META_SLOTS 8
+static bool g_pool_meta_enabled = false;
+static uint64_t g_pool_meta_pa[POOL_META_SLOTS];
+static uint32_t g_pool_meta_word[POOL_META_SLOTS];
+
+uint32_t *pmm_4k_meta_ptr(uint64_t phys)
+{
+    if (!g_pool_meta_enabled)
+        return NULL;
+    for (int i = 0; i < POOL_META_SLOTS; i++) {
+        if (g_pool_meta_pa[i] != 0 && g_pool_meta_pa[i] == phys)
+            return &g_pool_meta_word[i];
+    }
+    return NULL;
+}
+
+static void seq_vmm_gate_pool_meta(void)
+{
+    TEST_SUITE("O(1) pool-backed page_meta CAS state machine");
+    memset(g_pool_meta_pa, 0, sizeof(g_pool_meta_pa));
+    memset(g_pool_meta_word, 0, sizeof(g_pool_meta_word));
+    g_pool_meta_enabled = true;
+
+    uint64_t r1 = 0x40201000ULL;
+    uint64_t r2 = 0x40202000ULL;
+    uint64_t fallback = 0x80001000ULL; /* not in pool_meta -> static fallback */
+    g_pool_meta_pa[0] = r1;
+    g_pool_meta_pa[1] = r2;
+
+    assert_eq(0u, aarch64_pt_published_root_count());
+    assert_false(aarch64_pt_root_is_owned(r1));
+    assert_false(aarch64_pt_root_is_published(&r1));
+
+    /* Ownership mark + query */
+    assert_true(aarch64_pt_root_mark_owned(r1));
+    assert_true(aarch64_pt_root_is_owned(r1));
+    assert_false(aarch64_pt_root_is_published(&r1));
+    assert_eq(A64_ROOT_OWNED, g_pool_meta_word[0]);
+
+    /* Idempotent publish increments count once and preserves OWNED */
+    assert_true(aarch64_pt_root_publish(r1));
+    assert_true(aarch64_pt_root_publish(r1));
+    assert_true(aarch64_pt_root_is_published(&r1));
+    assert_true(aarch64_pt_root_is_owned(r1));
+    assert_eq(1u, aarch64_pt_published_root_count());
+
+    /* Acquire bumps refcount; release decrements until 0 */
+    assert_true(aarch64_pt_root_acquire(r1)); /* refs: 1 -> 2 */
+    assert_eq(A64_ROOT_OWNED | 2u, g_pool_meta_word[0]);
+    assert_eq(1u, aarch64_pt_published_root_count());
+
+    /* Busy destroy must fail with -EBUSY while refs > 0 */
+    assert_eq(-EBUSY, aarch64_pt_root_try_begin_destroy(r1));
+    assert_true(aarch64_pt_root_is_owned(r1));
+
+    aarch64_pt_root_release(r1); /* refs: 2 -> 1 */
+    assert_true(aarch64_pt_root_is_published(&r1));
+    assert_eq(1u, aarch64_pt_published_root_count());
+    aarch64_pt_root_release(r1); /* refs: 1 -> 0 */
+    assert_false(aarch64_pt_root_is_published(&r1));
+    assert_true(aarch64_pt_root_is_owned(r1));
+    assert_eq(0u, aarch64_pt_published_root_count());
+
+    /* Mixed pool + fallback root count */
+    assert_true(aarch64_pt_root_acquire(r2));
+    assert_true(aarch64_pt_root_publish(fallback));
+    assert_eq(2u, aarch64_pt_published_root_count());
+    aarch64_pt_root_unpublish_local(r2);
+    assert_false(aarch64_pt_root_is_published(&r2));
+    assert_eq(1u, aarch64_pt_published_root_count());
+    aarch64_pt_root_unpublish_local(fallback);
+    assert_eq(0u, aarch64_pt_published_root_count());
+
+    /* Unowned destroy -> -EINVAL */
+    assert_eq(-EINVAL, aarch64_pt_root_try_begin_destroy(r2));
+
+    /* Idle owned destroy -> 0, clears OWNED; abort restores OWNED */
+    assert_eq(0, aarch64_pt_root_try_begin_destroy(r1));
+    assert_false(aarch64_pt_root_is_owned(r1));
+    assert_eq(-EINVAL, aarch64_pt_root_try_begin_destroy(r1));
+    aarch64_pt_root_abort_destroy(r1);
+    assert_true(aarch64_pt_root_is_owned(r1));
+    assert_eq(0, aarch64_pt_root_try_begin_destroy(r1));
+    assert_false(aarch64_pt_root_is_owned(r1));
+
+    g_pool_meta_enabled = false;
+}
+
+static void test_vmm_gate_pool_meta_isolated(void)
+{
+    run_isolated_vmm_sequence(seq_vmm_gate_pool_meta);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_vmm_gate_pool_meta_isolated, NULL, test_vmm_gate_pool_meta_isolated, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, case_source_scan_gate_check_first, NULL, case_source_scan_gate_check_first, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

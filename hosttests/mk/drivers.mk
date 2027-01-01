@@ -656,6 +656,7 @@ LINK_GROUP_q8b-xhci-resources := \
     $(TEST_BLD)/q8b_xhci_resources_production.o \
     $(TEST_BLD)/boot_mmio_production.o \
     $(TEST_BLD)/aarch64_pt_production.o \
+    $(TEST_BLD)/pt_tree_production.o \
     $(LIBC_OBJS)
 
 $(TEST_BLD)/sky1_xhci_production.o: \
