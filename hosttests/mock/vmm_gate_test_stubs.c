@@ -40,6 +40,8 @@ uint32_t g_test_cpu_id = 0;
 
 static uint64_t *g_test_owned_root;
 static int g_test_root_busy;
+static unsigned g_test_owns_root_calls;
+static unsigned g_test_root_busy_calls;
 
 void vmm_test_user_mm_set_owned_root(uint64_t *root)
 {
@@ -51,14 +53,32 @@ void vmm_test_user_mm_set_busy(int busy)
     g_test_root_busy = busy;
 }
 
+void vmm_test_user_mm_reset_counts(void)
+{
+    g_test_owns_root_calls = 0;
+    g_test_root_busy_calls = 0;
+}
+
+unsigned vmm_test_user_mm_owns_root_calls(void)
+{
+    return g_test_owns_root_calls;
+}
+
+unsigned vmm_test_user_mm_root_busy_calls(void)
+{
+    return g_test_root_busy_calls;
+}
+
 bool aarch64_user_mm_owns_root(const uint64_t *root)
 {
+    g_test_owns_root_calls++;
     return root != NULL && (uint64_t *)root == g_test_owned_root;
 }
 
 bool aarch64_user_mm_root_busy(const uint64_t *root)
 {
     (void)root;
+    g_test_root_busy_calls++;
     return g_test_root_busy != 0;
 }
 

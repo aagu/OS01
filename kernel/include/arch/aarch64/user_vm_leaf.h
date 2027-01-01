@@ -57,7 +57,11 @@ int arch_user_vm_query(uint64_t *root, uint64_t va, struct user_vm_leaf *out);
  * free a PA still owned by another root).  An ABSENT leaf returns 0
  * with *out->state == USER_VM_ABSENT and pa == 0.  Other failures
  * pass through unchanged. */
+struct aarch64_vmm_user_batch;
+
 int arch_user_vm_remove(uint64_t *root, uint64_t va, struct user_vm_leaf *out);
+int arch_user_vm_remove_batch(const struct aarch64_vmm_user_batch *batch,
+                              uint64_t va, struct user_vm_leaf *out);
 
 /* Checked replacement of one shared COW leaf with a private copy.
  * Implemented by the AArch64 leaf adapter on top of the M3 backend:

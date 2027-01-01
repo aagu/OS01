@@ -698,6 +698,64 @@ static int vmm_walk_trampoline(uint64_t va, uint64_t pa, uint32_t perm,
     return rc;
 }
 
+int arch_vmm_user_batch_begin(uint64_t *pgdir, bool write,
+                              struct aarch64_vmm_user_batch *out)
+{
+    if (!out)
+        return -EINVAL;
+    out->pgdir = NULL;
+    out->write = false;
+    out->valid = false;
+
+    bool user = false;
+    int rc = prepare_4k_root(pgdir, write, &user);
+    if (rc) return rc;
+    if (!user)
+        return -EINVAL;
+
+    out->pgdir = pgdir;
+    out->write = write;
+    out->valid = true;
+    return 0;
+}
+
+int arch_vmm_user_batch_map_4k(const struct aarch64_vmm_user_batch *b,
+                               uint64_t phys, uint64_t virt,
+                               uint32_t vm_flags)
+{
+    if (!b || !b->valid || !b->pgdir || !b->write)
+        return -EINVAL;
+    return user_map_4k(b->pgdir, phys, virt, vm_flags);
+}
+
+int arch_vmm_user_batch_update_4k(const struct aarch64_vmm_user_batch *b,
+                                  uint64_t phys, uint64_t virt,
+                                  uint32_t vm_flags,
+                                  uint64_t *old_phys_out,
+                                  uint32_t *old_vm_out)
+{
+    if (!b || !b->valid || !b->pgdir || !b->write)
+        return -EINVAL;
+    return user_update_4k(b->pgdir, phys, virt, vm_flags,
+                          old_phys_out, old_vm_out);
+}
+
+int arch_vmm_user_batch_unmap_4k(const struct aarch64_vmm_user_batch *b,
+                                 uint64_t virt, uint64_t *phys_out,
+                                 uint32_t *old_vm_out)
+{
+    if (!b || !b->valid || !b->pgdir || !b->write)
+        return -EINVAL;
+    int rc = user_check_va(virt);
+    if (rc) return rc;
+
+    uint64_t pa = 0;
+    uint32_t perm = 0;
+    uint64_t sw = 0;
+    rc = aarch64_pt_unmap_4k_ext(b->pgdir, virt, &pa, &perm, &sw);
+    return export_4k_result(rc, pa, perm, sw, phys_out, old_vm_out);
+}
+
 int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
                      arch_vmm_leaf_cb_t cb, void *ctx)
 {

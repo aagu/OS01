@@ -382,6 +382,52 @@ int arch_vmm_query_4k(uint64_t *pgdir, uint64_t virt, uint64_t *phys_out,
     return ((l->vm & (uint32_t)VM_PROTNONE) != 0) ? AARCH64_PT_EPROT_NONE : 0;
 }
 
+int arch_vmm_user_batch_begin(uint64_t *pgdir, bool write,
+                              struct aarch64_vmm_user_batch *out)
+{
+    if (!out)
+        return -EINVAL;
+    out->pgdir = NULL;
+    out->write = false;
+    out->valid = false;
+    if (!pgdir)
+        return -EINVAL;
+    out->pgdir = pgdir;
+    out->write = write;
+    out->valid = true;
+    return 0;
+}
+
+int arch_vmm_user_batch_map_4k(const struct aarch64_vmm_user_batch *b,
+                               uint64_t phys, uint64_t virt,
+                               uint32_t vm_flags)
+{
+    if (!b || !b->valid || !b->pgdir || !b->write)
+        return -EINVAL;
+    return arch_vmm_map_4k_new(b->pgdir, phys, virt, vm_flags);
+}
+
+int arch_vmm_user_batch_update_4k(const struct aarch64_vmm_user_batch *b,
+                                  uint64_t phys, uint64_t virt,
+                                  uint32_t vm_flags,
+                                  uint64_t *old_phys_out,
+                                  uint32_t *old_vm_out)
+{
+    if (!b || !b->valid || !b->pgdir || !b->write)
+        return -EINVAL;
+    return arch_vmm_update_4k(b->pgdir, phys, virt, vm_flags,
+                              old_phys_out, old_vm_out);
+}
+
+int arch_vmm_user_batch_unmap_4k(const struct aarch64_vmm_user_batch *b,
+                                 uint64_t virt, uint64_t *phys_out,
+                                 uint32_t *old_vm_out)
+{
+    if (!b || !b->valid || !b->pgdir || !b->write)
+        return -EINVAL;
+    return arch_vmm_unmap_4k(b->pgdir, virt, phys_out, old_vm_out);
+}
+
 /* Fake M3 COW replacement.  The REAL adapter forwards
  * arch_user_vm_replace_cow() here, so the policy-facing contract is
  * exercised end-to-end.  Only a present RO/NX leaf of the expected PA

@@ -72,13 +72,13 @@ static void clone_stages_free(struct clone_stage *s)
 /* Borrowed child leaves: remove them, verify the PA, and decrement RSS.
  * The PA is never freed here — the parent still owns it. */
 static void clone_unmap_children(mm_t *child, struct clone_stage *s,
-                                 uint64_t *child_root)
+                                 const struct aarch64_vmm_user_batch *child_batch)
 {
     for (; s; s = s->next) {
         if (!s->child_mapped)
             continue;
         struct user_vm_leaf leaf;
-        int rc = arch_user_vm_remove(child_root, s->va, &leaf);
+        int rc = arch_user_vm_remove_batch(child_batch, s->va, &leaf);
         if (rc != 0 || leaf.state == USER_VM_ABSENT || leaf.pa != s->pa)
             arch_user_vm_invariant("fork rollback child leaf mismatch");
         if (!mm_rss_sub_checked(child, PAGE_4K_SIZE))
@@ -125,15 +125,16 @@ static void clone_release_refs(struct clone_stage *s)
 /* Restore every parent leaf whose flags (permissions or software bits)
  * this fork modified during Commit. */
 static void clone_restore_parent_leaves(struct clone_stage *s,
-                                        uint64_t *parent_root)
+                                        const struct aarch64_vmm_user_batch *parent_batch)
 {
     for (; s; s = s->next) {
         if (!s->parent_updated)
             continue;
         uint64_t old_pa = 0;
         uint32_t old_vm = 0;
-        int rc = arch_vmm_update_4k(parent_root, s->pa, s->va,
-                                    s->parent_leaf.flags, &old_pa, &old_vm);
+        int rc = arch_vmm_user_batch_update_4k(parent_batch, s->pa, s->va,
+                                               s->parent_leaf.flags,
+                                               &old_pa, &old_vm);
         if (rc != 0 || old_pa != s->pa || old_vm != s->parent_new_flags)
             arch_user_vm_invariant("fork rollback parent restore mismatch");
         s->parent_updated = false;
@@ -154,9 +155,9 @@ static void clone_child_clear(mm_t *child)
 }
 
 struct clone_borrow_ctx {
-    mm_t                *child;
-    uint64_t            *child_root;
-    struct clone_stage **tail;
+    mm_t                                *child;
+    const struct aarch64_vmm_user_batch *child_batch;
+    struct clone_stage                 **tail;
 };
 
 static int clone_borrow_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
@@ -224,7 +225,8 @@ static int clone_borrow_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
         st->parent_new_flags = shared_flags;
     }
 
-    int rc = arch_vmm_map_4k_new(b->child_root, leaf->pa, va, child_init_vm);
+    int rc = arch_vmm_user_batch_map_4k(b->child_batch, leaf->pa, va,
+                                        child_init_vm);
     if (rc)
         return rc;
     /* Record child mapping + RSS immediately before any subsequent fallible
@@ -240,8 +242,8 @@ static int clone_borrow_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
 #endif
 
     if (leaf->state == USER_VM_STASHED) {
-        rc = arch_vmm_update_4k(b->child_root, leaf->pa, va,
-                                child_stashed_vm, NULL, NULL);
+        rc = arch_vmm_user_batch_update_4k(b->child_batch, leaf->pa, va,
+                                           child_stashed_vm, NULL, NULL);
         if (rc)
             return rc;
     }
@@ -268,7 +270,15 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
                           fail_if_any_leaf, NULL) != 0)
         return -EINVAL;
 
-    int rc = 0;
+    struct aarch64_vmm_user_batch child_batch;
+    struct aarch64_vmm_user_batch parent_batch;
+    int rc = arch_vmm_user_batch_begin(child_root, true, &child_batch);
+    if (rc)
+        return rc;
+    rc = arch_vmm_user_batch_begin(parent_root, true, &parent_batch);
+    if (rc)
+        return rc;
+
     struct clone_stage *stages = NULL;
     struct clone_stage **tail = &stages;
 
@@ -301,9 +311,9 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
     /* Phase 1 (Borrow): walk parent page table tree and populate child
      * leaves at the same PAs.  No PMM reference is acquired yet. */
     struct clone_borrow_ctx bctx = {
-        .child      = child,
-        .child_root = child_root,
-        .tail       = tail,
+        .child       = child,
+        .child_batch = &child_batch,
+        .tail        = tail,
     };
     rc = arch_user_vm_walk(parent_root, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
                            clone_borrow_leaf_cb, &bctx);
@@ -325,9 +335,10 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
         if (st->parent_new_flags != st->parent_leaf.flags) {
             uint64_t old_pa = 0;
             uint32_t old_vm = 0;
-            int urc = arch_vmm_update_4k(parent_root, st->pa, st->va,
-                                         st->parent_new_flags,
-                                         &old_pa, &old_vm);
+            int urc = arch_vmm_user_batch_update_4k(&parent_batch, st->pa,
+                                                    st->va,
+                                                    st->parent_new_flags,
+                                                    &old_pa, &old_vm);
             if (urc != 0 || old_pa != st->pa ||
                 old_vm != st->parent_leaf.flags)
                 arch_user_vm_invariant("fork parent update mismatch");
@@ -344,9 +355,9 @@ int user_vm_clone_fork(mm_t *parent, mm_t *child, int (*publish)(void *),
     return 0;
 
 fail:
-    clone_unmap_children(child, stages, child_root);
+    clone_unmap_children(child, stages, &child_batch);
     clone_release_refs(stages);
-    clone_restore_parent_leaves(stages, parent_root);
+    clone_restore_parent_leaves(stages, &parent_batch);
     clone_child_clear(child);
     clone_stages_free(stages);
     return rc;

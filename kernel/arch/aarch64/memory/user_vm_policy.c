@@ -171,19 +171,15 @@ static enum user_resident_owner classify_leaf_owner(const struct user_vm_leaf *l
     return USER_RESIDENT_EXCLUSIVE;
 }
 
-static void leaf_remove_and_release(mm_t *mm, uint64_t *root, uint64_t va)
+static void leaf_release_removed(mm_t *mm, uint64_t va,
+                                 const struct user_vm_leaf *leaf)
 {
-    struct user_vm_leaf leaf;
-    int rc = arch_user_vm_remove(root, va, &leaf);
-    if (rc != 0 || leaf.state == USER_VM_ABSENT)
-        arch_user_vm_invariant("leaf_remove_and_release: missing leaf");
-
-    enum user_resident_owner owner = classify_leaf_owner(&leaf);
+    enum user_resident_owner owner = classify_leaf_owner(leaf);
     struct user_resident_leaf snap = {
         .va    = va,
-        .pa    = leaf.pa,
+        .pa    = leaf->pa,
         .span  = USER_RESIDENT_SPAN_4K,
-        .state = (leaf.state == USER_VM_STASHED)
+        .state = (leaf->state == USER_VM_STASHED)
                      ? USER_RESIDENT_STASHED : USER_RESIDENT_PRESENT,
         .owner = owner,
     };
@@ -196,10 +192,30 @@ static void leaf_remove_and_release(mm_t *mm, uint64_t *root, uint64_t va)
         arch_user_vm_invariant("leaf_remove_and_release: rss underflow");
 }
 
+static void leaf_remove_and_release(mm_t *mm, uint64_t *root, uint64_t va)
+{
+    struct user_vm_leaf leaf;
+    int rc = arch_user_vm_remove(root, va, &leaf);
+    if (rc != 0 || leaf.state == USER_VM_ABSENT)
+        arch_user_vm_invariant("leaf_remove_and_release: missing leaf");
+    leaf_release_removed(mm, va, &leaf);
+}
+
+static void leaf_remove_and_release_batch(mm_t *mm,
+                                          const struct aarch64_vmm_user_batch *batch,
+                                          uint64_t va)
+{
+    struct user_vm_leaf leaf;
+    int rc = arch_user_vm_remove_batch(batch, va, &leaf);
+    if (rc != 0 || leaf.state == USER_VM_ABSENT)
+        arch_user_vm_invariant("leaf_remove_and_release: missing leaf");
+    leaf_release_removed(mm, va, &leaf);
+}
+
 struct remove_walk_ctx {
-    mm_t     *mm;
-    uint64_t *root;
-    bool      backing_only;
+    mm_t                          *mm;
+    struct aarch64_vmm_user_batch  batch;
+    bool                           backing_only;
 };
 
 static int remove_leaf_walk_cb(uint64_t va, const struct user_vm_leaf *leaf,
@@ -208,7 +224,7 @@ static int remove_leaf_walk_cb(uint64_t va, const struct user_vm_leaf *leaf,
     struct remove_walk_ctx *c = (struct remove_walk_ctx *)raw_ctx;
     if (c->backing_only && !(leaf->flags & VM_BACKING))
         return 0;
-    leaf_remove_and_release(c->mm, c->root, va);
+    leaf_remove_and_release_batch(c->mm, &c->batch, va);
     return 0;
 }
 
@@ -537,9 +553,10 @@ void user_vm_destroy(mm_t *mm)
     uint64_t *root = aarch64_user_vm_root_va(mm);
     struct remove_walk_ctx rctx = {
         .mm = mm,
-        .root = root,
         .backing_only = false,
     };
+    if (arch_vmm_user_batch_begin(root, true, &rctx.batch) != 0)
+        arch_user_vm_invariant("user_vm_destroy: batch begin failed");
     if (arch_user_vm_walk(root, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
                           remove_leaf_walk_cb, &rctx) != 0)
         arch_user_vm_invariant("user_vm_destroy: walk failed");
@@ -628,9 +645,10 @@ static void a64_heap_withdraw_suffix(void *ctxp, uint64_t drop_start,
     struct a64_heap_ctx *ctx = (struct a64_heap_ctx *)ctxp;
     struct remove_walk_ctx rctx = {
         .mm = ctx->mm,
-        .root = ctx->root,
         .backing_only = false,
     };
+    if (arch_vmm_user_batch_begin(ctx->root, true, &rctx.batch) != 0)
+        arch_user_vm_invariant("brk withdraw batch begin failed");
     if (arch_user_vm_walk(ctx->root, drop_start, drop_end,
                           remove_leaf_walk_cb, &rctx) != 0)
         arch_user_vm_invariant("brk withdraw walk failed");
@@ -728,9 +746,10 @@ static void a64_edit_withdraw(void *ctxp, const vma_t *old,
     struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
     struct remove_walk_ctx rctx = {
         .mm = ctx->mm,
-        .root = ctx->root,
         .backing_only = false,
     };
+    if (arch_vmm_user_batch_begin(ctx->root, true, &rctx.batch) != 0)
+        arch_user_vm_invariant("edit withdraw batch begin failed");
     if (arch_user_vm_walk(ctx->root, lo, hi,
                           remove_leaf_walk_cb, &rctx) != 0)
         arch_user_vm_invariant("edit withdraw walk failed");
@@ -753,11 +772,11 @@ static void a64_edit_removed(void *ctxp, enum user_vm_edit_kind kind,
 }
 
 struct a64_protect_walk_ctx {
-    mm_t     *mm;
-    uint64_t *root;
-    uint64_t  prot;
-    uint32_t  logical;
-    bool      need_icache_sync;
+    mm_t                          *mm;
+    struct aarch64_vmm_user_batch  batch;
+    uint64_t                       prot;
+    uint32_t                       logical;
+    bool                           need_icache_sync;
 };
 
 static int a64_protect_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
@@ -783,7 +802,7 @@ static int a64_protect_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
     }
 
     uint32_t old_vm = 0;
-    if (arch_vmm_update_4k(p->root, leaf->pa, va, hw, NULL, &old_vm) != 0)
+    if (arch_vmm_user_batch_update_4k(&p->batch, leaf->pa, va, hw, NULL, &old_vm) != 0)
         arch_user_vm_invariant("mprotect leaf update failed");
 
     if (!(hw & VM_NO_EXEC) && !(hw & VM_PROTNONE) &&
@@ -812,11 +831,12 @@ static void a64_edit_protect(void *ctxp, uint64_t start, uint64_t end,
     struct a64_vm_edit_ctx *ctx = (struct a64_vm_edit_ctx *)ctxp;
     struct a64_protect_walk_ctx pctx = {
         .mm = ctx->mm,
-        .root = ctx->root,
         .prot = ctx->prot,
         .logical = target_vm(ctx->prot),
         .need_icache_sync = false,
     };
+    if (arch_vmm_user_batch_begin(ctx->root, true, &pctx.batch) != 0)
+        arch_user_vm_invariant("mprotect batch begin failed");
     if (arch_user_vm_walk(ctx->root, start, end,
                           a64_protect_leaf_cb, &pctx) != 0)
         arch_user_vm_invariant("mprotect walk failed");
@@ -1226,6 +1246,9 @@ int64_t user_vm_mprotect(mm_t *mm, uint64_t addr, uint64_t len,
             if ((qvm & (VM_NOCACHE | VM_PROTNONE)) != 0)
                 return -EINVAL;
         }
+        struct aarch64_vmm_user_batch relro_batch;
+        if (arch_vmm_user_batch_begin(root, true, &relro_batch) != 0)
+            arch_user_vm_invariant("relro mprotect batch begin failed");
         for (uint64_t va = addr; va < end; va += PAGE_4K_SIZE) {
             uint64_t qpa = 0;
             uint32_t qvm = 0;
@@ -1234,7 +1257,7 @@ int64_t user_vm_mprotect(mm_t *mm, uint64_t addr, uint64_t len,
             uint32_t hw = VM_USER_RO | VM_NO_EXEC;
             if (qvm & VM_SHARED_REF)
                 hw |= VM_SHARED_REF;
-            if (arch_vmm_update_4k(root, qpa, va, hw, NULL, NULL) != 0)
+            if (arch_vmm_user_batch_update_4k(&relro_batch, qpa, va, hw, NULL, NULL) != 0)
                 arch_user_vm_invariant("relro mprotect update failed");
         }
         return 0;
@@ -1435,9 +1458,9 @@ void user_vm_invalidate_backing(mm_t *mm, struct shared_backing *backing,
 
     struct remove_walk_ctx rctx = {
         .mm = mm,
-        .root = root,
         .backing_only = true,
     };
+    bool batch_started = false;
 
     for (list_t *lp = mm->vma_list.next; lp != &mm->vma_list; lp = lp->next) {
         vma_t *v = container_of(lp, vma_t, list);
@@ -1455,6 +1478,12 @@ void user_vm_invalidate_backing(mm_t *mm, struct shared_backing *backing,
             if (delta >= vma_pages)
                 continue;
             dead_start_va = v->vm_start + (delta << PAGE_4K_SHIFT);
+        }
+
+        if (!batch_started) {
+            if (arch_vmm_user_batch_begin(root, true, &rctx.batch) != 0)
+                arch_user_vm_invariant("invalidate_backing batch begin failed");
+            batch_started = true;
         }
 
         if (arch_user_vm_walk(root, dead_start_va, v->vm_end,
