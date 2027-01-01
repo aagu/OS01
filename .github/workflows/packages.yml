@@ -79,9 +79,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile \
-            tools/pkg/release.py tools/pkg/signing.py tools/pkg/trust_header.py \
-            tools/pkg/gcs_store.py tools/pkg/candidates_store.py tools/pkg/pkg_cache_gc.py tools/pkg/lock_sync.py tools/pkg/sdk_publish.py tools/pkg/auto_bump_revision.py tools/pkg/keygen.py tools/pkg/dev_proxy.py \
+            tools/pkg/*.py scripts/mk_pkg_repo.py \
             scripts/prepare_ospkg_v2_e2e.py qemutests/ospkg_v2_e2e.py
+          python3 tools/tests/test_pkg_common.py
+          python3 tools/tests/test_pkg_mk_repo.py
           python3 tools/tests/test_pkg_release.py
           python3 tools/tests/test_pkg_image.py
           python3 tools/tests/test_pkg_gcs_store.py
@@ -93,7 +94,7 @@ jobs:
           python3 tools/tests/test_pkg_dev_proxy.py
 
       - name: Package metadata preflight (offline)
-        run: make pkg-preflight OFFLINE=1
+        run: make pkg-preflight OFFLINE=1 STRICT_CI=1
 
   # ── Trusted build: verify SDK/lock and produce local v2 repos ──
   build-targets:
@@ -118,6 +119,8 @@ jobs:
       LOCK_TARGET: ${{ matrix.target }}
       PLATFORM_ARG: ${{ matrix.platform_arg }}
       IMAGE_SET: compat
+      CCACHE_DIR: /tmp/ccache-ospkg-${{ matrix.profile }}
+      COMPILER_LAUNCHER: ccache
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -131,6 +134,22 @@ jobs:
 
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
+
+      - name: Cache ccache (${{ matrix.profile }})
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-ospkg-${{ matrix.profile }}
+          key: ccache-ospkg-${{ matrix.profile }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ospkg-${{ matrix.profile }}-
+
+      - name: Cache external package objects (${{ matrix.profile }})
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/os01/objects/sha256
+          key: pkg-cache-${{ matrix.profile }}-${{ hashFiles('config/packages.lock') }}
+          restore-keys: |
+            pkg-cache-${{ matrix.profile }}-
 
       - name: Export SDK and verify target/ABI geometry
         run: |
@@ -172,6 +191,8 @@ jobs:
           python3 tools/pkg/auto_bump_revision.py preflight \
             --lock config/packages.lock \
             --resolved-lock "build/$PROFILE/packages.lock.resolved" \
+            --sdk-json "build/$PROFILE/pkg/sdk/sdk.json" \
+            --strict-ci \
             --profiles "$LOCK_TARGET"
 
       - name: Materialize external packages from GCS pkg-cache into O staging roots
@@ -202,13 +223,31 @@ jobs:
           print(" ".join(names))
           PY
           )"
-          for name in $pkgs; do
-            python3 tools/pkg/materialize.py \
-              --profile "$PROFILE" \
-              --lock config/packages.lock \
-              --package "$name" \
-              --stage-dir "build/$PROFILE/pkg/packages/$name"
-          done
+          if [ -n "$pkgs" ]; then
+            python3 - $pkgs <<'PY'
+          import os, subprocess, sys
+          from concurrent.futures import ThreadPoolExecutor
+
+          profile = os.environ["PROFILE"]
+          names = sys.argv[1:]
+
+          def run_one(name: str) -> None:
+              subprocess.run(
+                  [
+                      sys.executable,
+                      "tools/pkg/materialize.py",
+                      "--profile", profile,
+                      "--lock", "config/packages.lock",
+                      "--package", name,
+                      "--stage-dir", f"build/{profile}/pkg/packages/{name}",
+                  ],
+                  check=True,
+              )
+
+          with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
+              list(pool.map(run_one, names))
+          PY
+          fi
           echo "materialized external stages: ${pkgs:-(none)}"
 
       - name: Build native package outputs and local v2 snapshot
@@ -227,11 +266,12 @@ jobs:
             --policy config/ospkg/release-policy.json \
             --build-dir "build/$PROFILE" \
             --out "build/$PROFILE/bumped-revisions.json"
-          if python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1]))["bumped"] else 1)' "build/$PROFILE/bumped-revisions.json"; then
-            echo "Rebuilding local v2 snapshot with auto-bumped native revisions..."
+          bumped_csv="$(python3 -c 'import json, sys; print(",".join(sorted(json.load(open(sys.argv[1]))["bumped"].keys())))' "build/$PROFILE/bumped-revisions.json")"
+          if [ -n "$bumped_csv" ]; then
+            echo "Incrementally repacking auto-bumped native package(s): $bumped_csv"
             cat "build/$PROFILE/bumped-revisions.json"
             make -j"$(nproc)" PROFILE="$PROFILE" $PLATFORM_ARG IMAGE_SET="$IMAGE_SET" \
-              PKG_FORMAT=2 REPO_OUT="build/$PROFILE/release-repo" pkg-repo
+              PKG_FORMAT=2 REPO_OUT="build/$PROFILE/release-repo" PKG_ONLY_REPACK="$bumped_csv" pkg-repo
           fi
 
       - name: Bundle release inputs
@@ -382,6 +422,7 @@ jobs:
             --policy config/ospkg/release-policy.json \
             --trust config/ospkg/trust.json \
             --channel testing \
+            --pointer-only \
             > build/fetch-testing-channels.json
           SEQUENCE="$(python3 -c '
           import json
@@ -520,6 +561,15 @@ jobs:
 
       - name: Verify toolchain
         uses: ./.github/actions/verify-toolchain
+
+      - name: Cache ccache (${{ matrix.profile }})
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache-ospkg-${{ matrix.profile }}
+          key: ccache-ospkg-${{ matrix.profile }}-acceptance-${{ github.sha }}
+          restore-keys: |
+            ccache-ospkg-${{ matrix.profile }}-${{ github.sha }}
+            ccache-ospkg-${{ matrix.profile }}-
 
       - name: Ensure zstd CLI is available
         run: |
@@ -669,6 +719,7 @@ jobs:
             --policy config/ospkg/release-policy.json \
             --trust config/ospkg/trust.json \
             --channel stable \
+            --pointer-only \
             > build/fetch-stable-channels.json
           STABLE_SEQUENCE="$(python3 -c '
           import json
@@ -738,6 +789,7 @@ jobs:
               --trust config/ospkg/trust.json \
               --target "$profile" \
               --channel stable \
+              --pointer-only \
               --expect-snapshot "$SNAPSHOT" \
               --expect-sequence "$STABLE_SEQUENCE" \
               --expect-release-sha256 "$expected_sha" \

@@ -17,10 +17,10 @@
 | **P3** | GUI | 2 | 优化验证 1（可选能力：FreeType2 TTF 后端已随 FONT-2 落地，图片解码库仍缺）+ aarch64 GUI 栈 1（GUI-4/5/6、GUI-7、DISP-1 均已闭环；余可选图片解码库与 `gfx`/`gui`/`gui-desktop` E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
-| **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 2 | 剩余 `OSPKG-3`/`4`（`OSPKG-1`/`2`/`6` 已于 M1 闭环；`OSPKG-5`/`7` 已于 M2 闭环：内核 `SYS_clock_settime` + `ospkg` SNTP/HTTP `Date` 时钟校准、`essential` 在线原子升级/回滚与 `fand` 去保护） |
+| **专题（OSPKG）** | [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) | 0 | **全部 7 项已闭环**（M1：`OSPKG-1`/`2`/`6`；M2：`OSPKG-5`/`7`；M3：`OSPKG-3`/`4` 增量重打包、指针级 GCS 拉取、并发上传/物化、`ccache`/`pkg-cache` 缓存与 `_common.py` 去重/预检一致化） |
 | **横跨 P0–P5** | [其他 OS 设计借鉴](#其他-os-设计借鉴) | 2 | 2 项架构借鉴（`OSREF-0` / `OSREF-2` / `OSREF-3` / `OSREF-4` / `OSREF-5` 已闭环；事件队列 P5 已随 `WB-1` 闭环） |
 
-推进顺序：`OSPKG-1`、`OSPKG-2`、`OSPKG-6` 已于 M1 闭环，`OSPKG-5`、`OSPKG-7` 已于 M2 闭环；后续按需推进 [`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 剩余 `OSPKG-3`、`OSPKG-4`（增量发布与脚本瘦身），以及 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-6` 与原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
+推进顺序：[`ospkg` 构建与发布体系改进](#ospkg-构建与发布体系改进) 全部 7 项（`OSPKG-1..7`）已于 M1–M3 全部闭环；后续按需推进 [其他 OS 设计借鉴](#其他-os-设计借鉴) 剩余 `OSREF-1` / `OSREF-6` 与原有 P2–P5 遗留项，不盲目扩张通用 Linux 兼容清单。
 
 ---
 
@@ -32,8 +32,8 @@
 |------|------|-------------|
 | `OSPKG-1` ✅ | **元数据多处重复 & `auto_bump_revision` 报错误导** | **已闭环（M1）**：外部包已解耦 `packaging_revision`（有效 revision = `upstream_revision + packaging_revision - 1`）；`config/inittab*` 移除外部包静态条目收敛为单一来源；`auto_bump_revision.py` 按差异源精确提示 `external.json` vs `os01-packages` |
 | `OSPKG-2` ✅ | **冲突校验滞后（编译完才炸）** | **已闭环（M1）**：新增只读预检 `tools/pkg/auto_bump_revision.py preflight` 与 `make pkg-preflight`（离线秒级通过），已接入 PR/push `check` 阶段及 `build-targets` 构建前门禁 |
-| `OSPKG-3` | **发布链路重、反馈慢**：单次 `packages.yml` 约 25 分钟，哪怕只改一个小包或一行 `inittab`，仍全量构建 `x86_64-clang`、`aarch64-clang`、`aarch64-opi6plus` 并完整跑 `testing` → acceptance → `stable` | 按变更包/受影响目标做增量构建或跳过未变化包重打包，缩短单次发布耗时 |
-| `OSPKG-4` | **工具链脚本与双仓耦合膨胀**：`tools/pkg/` 已达 22 个 Python 模块（约 500 KB，`release.py` 73 KB、`plan.py` 55 KB、`compose.py` 48 KB、`v2.py` 41 KB、`materialize.py` 40 KB）；本地开发需传 `PACKAGES_DIR` 而 CI 严禁 `PACKAGES_DIR`，易出现本地通过而 CI 失败 | 合并/瘦身职责重叠脚本，统一本地与 CI 的预检入口与诊断输出 |
+| `OSPKG-3` ✅ | **发布链路重、反馈慢**：单次 `packages.yml` 约 25 分钟，哪怕只改一个小包或一行 `inittab`，仍全量构建 `x86_64-clang`、`aarch64-clang`、`aarch64-opi6plus` 并完整跑 `testing` → acceptance → `stable` | **已闭环（M3）**：`scripts/mk_pkg_repo.py` 新增 `--only-repack` 增量重打包（`mk/components/ospkg.mk` 透传 `PKG_ONLY_REPACK`），硬链接复用未变更 `.ospkg` 并自动清理旧对象；`gcs_store.py` 新增 `fetch-channels --pointer-only` 与 8 路并发 `push`；`packages.yml` 在 `build-targets`/`acceptance` 接入 `ccache` + `pkg-cache` 缓存、并发 `materialize.py`、增量重打包及指针级频道拉取/晋级校验 |
+| `OSPKG-4` ✅ | **工具链脚本与双仓耦合膨胀**：`tools/pkg/` 已达 22 个 Python 模块（约 500 KB，`release.py` 73 KB、`plan.py` 55 KB、`compose.py` 48 KB、`v2.py` 41 KB、`materialize.py` 40 KB）；本地开发需传 `PACKAGES_DIR` 而 CI 严禁 `PACKAGES_DIR`，易出现本地通过而 CI 失败 | **已闭环（M3）**：提取纯标准库 `tools/pkg/_common.py` 统一 15 个模块的 hash/规范 JSON/原子写/RFC3339/store URL/image-set 校验；`auto_bump_revision.py preflight` 新增 `--strict-ci`、`PACKAGES_DIR` 警告与 CI 门禁、`--offline` 跳过项显式报告及 `--sdk-json` 一致性校验；`packages.mk` 打印 `PACKAGES_DIR` 本地覆写提示，CI `py_compile` 全量覆盖 `tools/pkg/*.py` 与 `scripts/mk_pkg_repo.py` |
 | `OSPKG-5` ✅ | **无电池 RTC 板卡 HTTPS 更新受阻 & `opi6plus` 缺 acceptance** | **已闭环（M2）**：新增内核 `SYS_clock_settime`（`103`，含 x86_64 Linux 兼容表 `[227]`、IRQ 安全 `seqlock` 写路径、CMOS RTC 最佳努力回写与 `pledge` 约束）及 `libc` 封装；`ospkg` 内置零外链依赖的 SNTP v4（RFC 4330 Era 0/1）+ 原生 TCP HTTP/1.0 `HEAD` `Date:` 兜底、`ospkg sync-time` 子命令及 `CLOCK_REALTIME < 2025-01-01` 时 HTTPS 自动校准（支持 `--no-time-sync` / `OSPKG_NO_TIME_SYNC=1`）；`opi6plus` 已收归 `aarch64-clang` 统一覆盖 |
 | `OSPKG-6` ✅ | **开发期缺少局域网快速热推路径** | **已闭环（M1）**：新增宿主机本地 Overlay Proxy（`tools/pkg/dev_proxy.py`，本地命中 + GCS 回源与落盘缓存）、单包构建 `make dev-pkg PKG=<name>` / `make dev-proxy`，以及非持久化未签名开发模式 `ospkg --dev-repo <url>`（零落盘污染签名状态，支持同 version/revision 按 `sha256` 差异重装） |
 | `OSPKG-7` ✅ | **`protected` 一刀切禁死在线 `upgrade`** | **已闭环（M2）**：保持零 DB/线缆格式破坏，解耦 `protected`（`essential`）语义——`remove`/`purge`/`autoremove` 及导致卸载的初始安装回滚（`PKGINFO.prev == NONE`）仍无条件拒绝，在线原子 `upgrade` 与版本 `rollback` 正式放开；为 `init`/`libc` 开启 `reboot_required: true` 并在批量升级/回滚后提示重启；移除 `fand` 的错误 `protected: true` 并修复 `disposition` 继承逻辑使历史已装 `fand` 升级后自动降级为 `explicit` |
