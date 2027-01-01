@@ -303,4 +303,4 @@ HOST_CASE(os01_install, partition_paths_and_capacity, NULL, test_partition_paths
 HOST_CASE(os01_install, skeleton_creation, NULL, test_skeleton_creation, NULL);
 HOST_CASE(os01_install, boot_copy_aarch64_and_x86_64, NULL, test_boot_copy_aarch64_and_x86_64, NULL);
 HOST_CASE(os01_install, live_clone_whitelist_and_exclusions, NULL, test_live_clone_whitelist_and_exclusions, NULL);
-HOST_CASE_MAIN("os01_install")
+HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

@@ -234,8 +234,13 @@ int main(int argc, char **argv)
                         profile_name);
                 return 1;
             }
+            if (prof->count > 64) {
+                fprintf(stderr, "os01-install: profile '%s' exceeds max package limit (%zu > 64)\n",
+                        profile_name, prof->count);
+                return 1;
+            }
             pkg_count = prof->count;
-            for (size_t i = 0; i < pkg_count && i < 64; i++) {
+            for (size_t i = 0; i < pkg_count; i++) {
                 pkg_list[i] = prof->packages[i];
             }
         }
