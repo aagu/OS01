@@ -52,6 +52,9 @@ typedef struct percpu {
     uint64_t need_resched;
     uint32_t online;
     uint32_t scheduler_ok;
+    uint32_t nr_running;
+    uint32_t cpu_capacity;
+    uint32_t cpu_arch_id;
     uint32_t ipi_ready;
     uint32_t tlb_ack_gen;
     uint64_t user_live_ttbr0;
