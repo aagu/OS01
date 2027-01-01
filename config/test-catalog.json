@@ -12203,6 +12203,10 @@
       "link": "shell-core-suite",
       "framework": "none",
       "subcases": [
+        "catalog_files",
+        "catalog_refresh",
+        "catalog_policy",
+        "catalog_icons",
         "cli_privileged_fd_and_options",
         "apps_catalog_matching_and_filtering",
         "three_form_factors_layer_v2_validation",

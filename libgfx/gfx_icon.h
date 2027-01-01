@@ -9,6 +9,7 @@
 #ifndef _LIBGFX_GFX_ICON_H
 #define _LIBGFX_GFX_ICON_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -56,6 +57,10 @@ const uint8_t *gfx_icon_get_mask(gfx_icon_id_t id, int32_t size_px, int32_t *out
 size_t gfx_icon_atlas_bytes(void);
 
 uint32_t gfx_icon_codepoint(gfx_icon_id_t id);
+
+/* Resolve an icon name (e.g. "monitor", "arrow_back") to a glyph ID.
+ * Returns false for NULL/empty/unknown names and leaves *out untouched. */
+bool gfx_icon_from_name(const char *name, gfx_icon_id_t *out);
 
 uint32_t gfx_icon_glyph_count(void);
 
