@@ -55,6 +55,11 @@
       "path": "/bin/mkpart"
     },
     {
+      "from": "artifact/os01_install.elf",
+      "mode": "0755",
+      "path": "/bin/os01-install"
+    },
+    {
       "from": "artifact/monitor.elf",
       "mode": "0755",
       "path": "/bin/monitor"

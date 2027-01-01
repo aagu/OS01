@@ -827,3 +827,28 @@ LINK_GROUP_diskfmt = $(TEST_BLD)/vfs_production.o $(TEST_BLD)/dcache_production.
     $(TEST_BLD)/diskfmt_host_io.o \
     $(TEST_BLD)/serial_sink_stub.o $(TEST_BLD)/rwlock.o \
     $(TEST_LIBC_CORE_OBJS) $(TEST_BLD)/mock_kernel.o
+
+# os01-install host-testable library objects for test_os01_install
+OS01_INSTALL_HOST_GEN_H := $(TEST_BLD)/os01_install/image_sets_gen.h
+$(OS01_INSTALL_HOST_GEN_H): $(TESTS_DIR)/scripts/gen_install_profiles.py \
+		$(TESTS_DIR)/config/image-sets/base.json \
+		$(TESTS_DIR)/config/image-sets/ssh.json \
+		$(TESTS_DIR)/config/image-sets/desktop.json \
+		$(TESTS_DIR)/config/image-sets/compat.json
+	@mkdir -p $(dir $@)
+	python3 $(TESTS_DIR)/scripts/gen_install_profiles.py \
+		--sets-dir $(TESTS_DIR)/config/image-sets \
+		--output $@
+
+$(TEST_BLD)/os01_install_boot_copy.o: $(TESTS_DIR)/user/os01_install/boot_copy.c $(TESTS_DIR)/user/os01_install/os01_install.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/user/os01_install -c $< -o $@
+
+$(TEST_BLD)/os01_install_live_clone.o: $(TESTS_DIR)/user/os01_install/live_clone.c $(TESTS_DIR)/user/os01_install/os01_install.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/user/os01_install -c $< -o $@
+
+LINK_CFLAGS_os01-install = -I$(TESTS_DIR)/user/os01_install -I$(TEST_BLD)/os01_install
+LINK_LDFLAGS_os01-install =
+LINK_GROUP_os01-install = $(TEST_BLD)/os01_install_boot_copy.o $(TEST_BLD)/os01_install_live_clone.o
+$(TEST_BLD)/test_os01_install.o: $(OS01_INSTALL_HOST_GEN_H)

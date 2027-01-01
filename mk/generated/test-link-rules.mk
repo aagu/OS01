@@ -822,6 +822,12 @@ $(TEST_BLD)/test_nofile_limits.o: $(TEST_CASES)/test_nofile_limits.c
 $(TEST_BLD)/test_nofile_limits.elf: $(TEST_BLD)/test_nofile_limits.o $(LINK_GROUP_nofile-limits)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_nofile-limits) -o $@ $^
 
+$(TEST_BLD)/test_os01_install.o: $(TEST_CASES)/test_os01_install.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_os01-install)),$(LINK_CFLAGS_os01-install),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_os01_install.elf: $(TEST_BLD)/test_os01_install.o $(LINK_GROUP_os01-install)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_os01-install) -o $@ $^
+
 $(TEST_BLD)/test_ospkg_suite.o: $(TEST_CASES)/test_ospkg_suite.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_ospkg)),$(LINK_CFLAGS_ospkg),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
