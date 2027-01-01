@@ -53,6 +53,7 @@ int64_t sys_native_sigreturn(syscall_ctx_t *ctx)     { (void)ctx; return 0; }
 int64_t sys_native_getpid(syscall_ctx_t *ctx)        { (void)ctx; return 0; }
 int64_t sys_native_getppid(syscall_ctx_t *ctx)       { (void)ctx; return 0; }
 int64_t sys_native_clock_gettime(syscall_ctx_t *ctx) { (void)ctx; return 0; }
+int64_t sys_native_clock_settime(syscall_ctx_t *ctx) { (void)ctx; return 0; }
 int64_t sys_native_thread_create(syscall_ctx_t *ctx) { (void)ctx; return 0; }
 int64_t sys_native_gettid(syscall_ctx_t *ctx)        { (void)ctx; return 0; }
 int64_t sys_native_thread_exit(syscall_ctx_t *ctx)   { (void)ctx; return 0; }
@@ -217,6 +218,10 @@ static int test_fork_and_thread_group_sharing(void)
           "leader open blocked after worker narrowed");
     CHECK(!syscall_pledge_allowed(SYS_openat),
           "leader openat blocked after worker narrowed");
+    CHECK(!syscall_pledge_allowed(SYS_clock_settime),
+          "pledged task blocked from clock_settime");
+    CHECK(syscall_pledge_mask_allows(0, SYS_clock_settime),
+          "unpledged task allowed clock_settime");
     CHECK(task_pledge_narrow(&g_task_a, OS01_PLEDGE_ALL, 0) == -EPERM,
           "leader cannot widen group mask back to ALL");
 

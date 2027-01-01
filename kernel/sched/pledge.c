@@ -70,6 +70,8 @@ int task_pledge_narrow(task_t *tsk, uint64_t allow_mask, uint64_t flags)
 
 bool syscall_pledge_mask_allows(uint64_t deny_mask, uint64_t nr)
 {
+    if (deny_mask != 0 && nr == SYS_clock_settime)
+        return false;
     if (deny_mask & OS01_PLEDGE_PATH_OPEN) {
         if (nr == SYS_open || nr == SYS_openat ||
             nr == SYS_mount || nr == SYS_umount2)

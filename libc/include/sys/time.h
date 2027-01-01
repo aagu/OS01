@@ -55,6 +55,7 @@ int getitimer(int which, struct itimerval *curr_value);
 #define CLOCK_REALTIME  0
 #define CLOCK_MONOTONIC 1
 int clock_gettime(int clk_id, struct timespec *tp);
+int clock_settime(int clk_id, const struct timespec *tp);
 
 #ifdef __cplusplus
 }

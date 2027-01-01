@@ -104,6 +104,7 @@
 #define SYS_msync         77   // msync(addr, length, flags)
 #define SYS_fsync         78   // fsync(fd)
 #define SYS_arch_prctl    79   // arch_prctl(op, arg) — raw FS base control
+#define SYS_clock_settime 103  // clock_settime(clk_id, tp)
 
 // ── arch_prctl(2) operations (Linux x86_64 UAPI values) ────
 #define ARCH_SET_FS       0x1002
