@@ -5,6 +5,10 @@
 
 ## 2027-01-01
 
+- refactor(user,gui): **`DUP-25` 四个 libui 桌面应用共享 CLI/环境解析**（[report](superpowers/reports/2027-01-01-dup-25-desktop-cli-report.md)）：
+  - 新增 `user/common/app_cli.{h,c}`：统一 `--socket`/`--probe`/`--width`/`--height`/`--scale`/`--seed`/`--dark`/`--light` 公共选项解析与逐应用规则（宽高/缩放范围、settings 四档缩放校验、files 可选 `--dark 0/1`），提供严格无符号解析、大小写无关主题种子名 `sage/slate/orchid/clay` 与数字别名 `0..3`、布尔环境值解析、socket `unix://` 规范化与 `tcp://` 拒绝、默认 socket 统一取 `WM_DEFAULT_SOCKET_PATH`；`desktop_config` 的种子解析/命名委托该模块。
+  - `/bin/files`、`/bin/settings`、`/bin/packages`、`/bin/wm_shell` 删除私有 `parse_seed()`/整数解析/硬编码 `/tmp/wm.sock`，保留各自专有选项；`/bin/packages` 现正确解析 `OS01_THEME_SEED` 中的主题名（此前仅接受数字）。
+  - 测试：`test_gui6g_sys_service` 新增 `app_cli_helpers` 覆盖解析/种子/socket/布尔/common-option；files/packages/settings/shell 宿主测试补齐 socket 规范化、数字种子与 env 回退；`make test-host-case` 7 个相关套件 PASS，`make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop`（SMP=1/2 含 `desktop_libui_apps`）PASS，x86/aarch64 image 构建与 `make test-static`（含 `user-canary`）PASS。
 - refactor(kernel): **`DUP-24` 双架构 `fw_cfg` 协议解析上提至架构中立驱动**（[report](superpowers/reports/2027-01-01-dup-24-fw-cfg-report.md)）：
   - 新增 `kernel/driver/fw_cfg.c`（协议解析：签名探测、`FW_CFG_FILE_DIR` 遍历、`be32()`/`be16()`、64 字节目录项匹配与逐字节读取）及 `kernel/include/arch/fw_cfg.h`、`kernel/include/driver/fw_cfg.h`；`kernel/arch/x86_64/driver/fw_cfg.c` 与 `kernel/arch/aarch64/driver/fw_cfg.c` 仅保留 `arch_fw_cfg_select()` / `arch_fw_cfg_read8()` 传输原语（aarch64 保留 `aarch64_fw_cfg_set_mmio()`），`ktest.h` 改为包含 `driver/fw_cfg.h`。
   - 宿主测试 `test_framework_suite` 新增 `test_fw_cfg_parse_file`（mock 传输覆盖完整/截断读取、缺失项、错误签名、各阶段选择失败与无传输），刷新 `config/test-catalog.json`；`make PROFILE=x86_64-clang test-host-case HOST_TEST_BINARIES=test_framework_suite` PASS、双架构 `kernel` 编译通过、QEMU `boot-contract` reverse 变体（`-fw_cfg opt/os01/test` 注入 `ktest.fault`）1/2 CPU PASS。

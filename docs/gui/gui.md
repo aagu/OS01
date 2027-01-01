@@ -739,6 +739,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 
 - **共享配置与系统服务模块（`user/common/`）**：
   - `desktop_config.{h,c}`：提供 `/etc/os01-desktop.conf` 原子读写（`<path>.tmp.<pid>` + `fflush` + `fsync` + `rename`）、`(st_ino, st_mtime, st_size)` + 内容等价性监听与 `desktop_config_watch_mark_saved()` 自写抑制防反馈环。
+  - `app_cli.{h,c}`：共享桌面应用 CLI/环境解析（`--socket`/`--probe`/`--width`/`--height`/`--scale`/`--seed`/`--dark`/`--light`、严格无符号整数校验、大小写无关主题种子名与数字别名、socket 端点规范化与 `WM_DEFAULT_SOCKET_PATH` 默认值统一、`WM_SOCKET`/`OS01_SCALE`/`OS01_THEME_SEED`/`OS01_THEME_DARK` 读取）；`/bin/files`、`/bin/settings`、`/bin/packages`、`/bin/wm_shell` 仅保留自身专有选项。
   - `sys_service.{h,c}`：零浮点纯 C11 桥接模块，支持 OS01 `procfs`（`/proc/<pid>/status` `Name:` + `/proc/<pid>/cmdline` 回退）探测与启停 `dropbear` SSH、`CLOCK_MONOTONIC` 运行时间、`SYS_getifaddr` IPv4 查询、`/proc/mounts` `/mnt/*` 外部挂载枚举、`/proc/meminfo` 内存统计、`/usr/share/wallpapers` 壁纸枚举及 `setres -l` 分辨率列表解析。
 - **独立 `/bin/settings` M3 应用（`user/settings/`）**：
   - 遵循 `GUI_SURFACE_BUDGET_BYTES = 16 MiB` 单窗口预算，不突破 `GUI-6C` `WM_CAP_SHELL_MGMT` 权限边界（无需变更 `wm.ipc`）。
