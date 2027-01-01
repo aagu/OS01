@@ -642,11 +642,30 @@ def _validate_candidate_manifests(
     lock: dict[str, Any],
     validated: dict[str, dict[str, Any]],
     policy: dict[str, Any],
+    *,
+    external_config: Path | None = None,
 ) -> None:
     if manifests is None:
         manifests = []
     if not isinstance(manifests, list):
         raise ReleaseError("candidate_manifests must be a list")
+    ext_packaging_revs: dict[str, int] = {}
+    ext_cfg_path = (
+        external_config
+        if external_config is not None
+        else Path(__file__).resolve().parents[2] / "config" / "packages" / "external.json"
+    )
+    if ext_cfg_path.is_file():
+        try:
+            ext_doc = json.loads(ext_cfg_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            ext_doc = {}
+        for out_name, ext_entry in (ext_doc.get("packages") or {}).items():
+            if not isinstance(ext_entry, dict):
+                continue
+            pkg_rev = ext_entry.get("packaging_revision", 0)
+            if isinstance(pkg_rev, int) and not isinstance(pkg_rev, bool) and pkg_rev > 0:
+                ext_packaging_revs[ext_entry.get("package", out_name)] = pkg_rev
     allowed_licenses = set(policy["allowed_licenses"])
     normalized: list[dict[str, Any]] = []
     for manifest in manifests:
@@ -723,7 +742,9 @@ def _validate_candidate_manifests(
                 entry = manifest["packages"].get(name)
                 if entry is None:
                     continue
-                if entry["version"] != locked["version"] or entry["revision"] != locked["revision"]:
+                pkg_rev = ext_packaging_revs.get(name, 0)
+                expected_cand_rev = locked["revision"] - pkg_rev
+                if entry["version"] != locked["version"] or entry["revision"] != expected_cand_rev:
                     mismatch = "package version/revision"
                     continue
                 if entry["recipe_digest"] != locked["recipe_digest"]:
