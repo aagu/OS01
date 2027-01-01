@@ -33,6 +33,8 @@
 #define _KERNEL_PERCPU_H
 #define _ARCH_SPINLOCK_H
 #define _KERNEL_SLAB_H             /* <memory/slab.h> (P3 registry kzalloc) */
+#define _KERNEL_PMM_H              /* <memory/pmm.h> (pmm_4k_meta_ptr) */
+uint32_t *pmm_4k_meta_ptr(uint64_t phys);
 
 /* P3 (remove-nr-cpus): the production registry init allocates its
  * growth table, and the ipi_ready / runtime-check / pick-cpu admission

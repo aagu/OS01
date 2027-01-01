@@ -79,9 +79,23 @@ bool aarch64_vmm_pre_smp(void);
 /* True iff *root is a published root PA. *root == 0 → false. */
 bool aarch64_pt_root_is_published(const uint64_t *root);
 
-/* The number of roots currently published in the registry.  Used by the
- * acceptance case to prove that every user root was revoked. */
+/* Per-root-page atomic metadata word layout (stored in PMM subpage_pool
+ * slot 0 page_meta[slot], accessed lock-free via __atomic_*):
+ *   bit 31:    A64_ROOT_OWNED — root is owned by a live formal user mm_t
+ *   bits 30:0: active publication/CPU refcount (0..A64_ROOT_REF_MASK) */
+#define A64_ROOT_OWNED    (1u << 31)
+#define A64_ROOT_REF_MASK 0x7FFFFFFFu
+
+/* The number of roots currently published in the registry (pool-backed
+ * O(1) roots plus early/non-pool fallback roots). */
 unsigned aarch64_pt_published_root_count(void);
+
+/* O(1) user-mm root ownership and TOCTOU-free teardown helpers backed by
+ * PMM 4K page_meta. */
+bool aarch64_pt_root_mark_owned(uint64_t root_pa);
+bool aarch64_pt_root_is_owned(uint64_t root_pa);
+int  aarch64_pt_root_try_begin_destroy(uint64_t root_pa);
+void aarch64_pt_root_abort_destroy(uint64_t root_pa);
 
 /* One-way latch: SMP bring-up has started. A second call is a violation. */
 void smp_starting_enter(void);
