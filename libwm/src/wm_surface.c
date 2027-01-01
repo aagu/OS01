@@ -800,6 +800,35 @@ int wm_surface_set_title(wm_surface_t *surface, const char *title) {
     return wm_client_queue_frame(surface->client, frame, frame_len, false);
 }
 
+int wm_surface_set_app_id(wm_surface_t *surface, const char *id) {
+    wm_req_set_app_id_t req;
+    uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_set_app_id_t)];
+    size_t frame_len = 0u;
+
+    if (!surface || !surface->alive || !surface->client ||
+        !wm_proto_valid_app_id(id)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if ((surface->client->screen.capabilities & WM_CAP_APP_ID) == 0u) {
+        errno = ENOTSUP;
+        return -1;
+    }
+    memset(&req, 0, sizeof(req));
+    size_t len = strlen(id);
+    if (len >= sizeof(req.app_id)) {
+        errno = EINVAL;
+        return -1;
+    }
+    memcpy(req.app_id, id, len);
+    if (wm_proto_encode_req_set_app_id(frame, sizeof(frame), WM_PROTO_VERSION,
+                                       surface->id, &req, &frame_len) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    return wm_client_queue_frame(surface->client, frame, frame_len, false);
+}
+
 int wm_surface_ack_configure(wm_surface_t *surface, uint32_t serial) {
     wm_req_ack_configure_t req;
     uint8_t frame[sizeof(wm_msg_hdr_t) + sizeof(wm_req_ack_configure_t)];

@@ -16,7 +16,10 @@
 #include "wm/wm.h"
 #include "wm/wm_proto_client_gen.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -674,8 +677,485 @@ static void test_libwm_client_e2e_shell_and_input_rect(void)
     unlink(sock_path);
 }
 
+/* ── GUI app catalog Task 1: WM_CAP_APP_ID negotiation & v2 snapshots ── */
+
+static int appid_proto_connect_unix(const char *path)
+{
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert_true(fd >= 0);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    assert_eq(0, connect(fd, (struct sockaddr *)&addr, sizeof(addr)));
+    return fd;
+}
+
+static void appid_proto_send(int fd, uint16_t version, uint16_t type, uint32_t obj,
+                             const void *payload, uint32_t len)
+{
+    uint8_t buf[sizeof(wm_msg_hdr_t) + 512u];
+    size_t out = 0;
+    assert_eq(0, wm_proto_encode_frame_ex(buf, sizeof(buf), version, type, obj,
+                                          payload, len, &out));
+    if (type == 0x001Au) {
+    }
+    int sr = send_all(fd, buf, out);
+    if (type == 0x001Au) {
+    }
+    assert_eq(0, sr);
+}
+
+static void appid_proto_expect_error(int fd, uint32_t code, uint16_t req_type)
+{
+    wm_msg_hdr_t hdr;
+    uint8_t pl[256];
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        assert_eq(0, recv_frame(fd, &hdr, pl, sizeof(pl)));
+        if (hdr.type == WM_EVT_FOCUS || hdr.type == WM_EVT_CONFIGURE) {
+            continue;
+        }
+        assert_eq((uint16_t)WM_EVT_ERROR, hdr.type);
+        wm_evt_error_t ev;
+        assert_eq(0, wm_proto_decode_evt_error(pl, hdr.length, &ev));
+        assert_eq(code, ev.code);
+        assert_eq(req_type, ev.req_type);
+        return;
+    }
+    assert_true(false);
+}
+
+static void appid_proto_recv_v2(int fd, wm_evt_shell_window_list_v2_t *out_hdr,
+                                wm_shell_window_info_v2_t *out_wins, uint32_t cap)
+{
+    wm_msg_hdr_t hdr;
+    static uint8_t pl[4096];
+    assert_eq(0, recv_frame(fd, &hdr, pl, sizeof(pl)));
+    assert_eq((uint16_t)WM_EVT_SHELL_WINDOW_LIST_V2, hdr.type);
+    wm_evt_shell_window_list_v2_view_t view;
+    assert_eq(0, wm_proto_decode_evt_shell_window_list_v2(pl, hdr.length, &view));
+    *out_hdr = view.hdr;
+    uint32_t n = view.hdr.count;
+    if (n > cap) {
+        n = cap;
+    }
+    if (n > 0u && out_wins) {
+        memcpy(out_wins, view.windows, (size_t)n * sizeof(*out_wins));
+    }
+}
+
+static const wm_shell_window_info_v2_t *appid_find_win_ext(
+    const wm_shell_window_info_v2_t *wins, uint32_t count, uint32_t handle)
+{
+    for (uint32_t i = 0; i < count; ++i) {
+        if (wins[i].handle == handle) {
+            return &wins[i];
+        }
+    }
+    return NULL;
+}
+
+typedef struct appid_v2_cb_state {
+    int calls;
+    wm_evt_shell_window_list_v2_t last;
+    wm_shell_window_info_v2_t wins[WM_SHELL_MAX_WINDOWS];
+    void *last_user_data;
+} appid_v2_cb_state_t;
+
+static void appid_cb_v2(wm_client_t *client,
+                        const wm_evt_shell_window_list_v2_t *ev,
+                        const wm_shell_window_info_v2_t *windows,
+                        void *user_data)
+{
+    (void)client;
+    appid_v2_cb_state_t *st = (appid_v2_cb_state_t *)user_data;
+    st->calls++;
+    st->last = *ev;
+    st->last_user_data = user_data;
+    if (ev->count > 0u && ev->count <= WM_SHELL_MAX_WINDOWS && windows) {
+        memcpy(st->wins, windows, (size_t)ev->count * sizeof(wm_shell_window_info_v2_t));
+    }
+}
+
+static void test_app_id_negotiation(void)
+{
+    TEST_SUITE("WM_CAP_APP_ID negotiation, v2 snapshots & legacy compatibility");
+    wm_server_t *srv = (wm_server_t *)calloc(1, sizeof(*srv));
+    assert_not_null(srv);
+    wm_server_init(srv, 1280, 720);
+
+    char sock_path[128];
+    snprintf(sock_path, sizeof(sock_path), "/tmp/wm-test-appid-%d.sock", (int)getpid());
+    unlink(sock_path);
+    assert_eq(0, wm_server_listen(srv, sock_path));
+    assert_eq(0, wm_server_listen_tcp(srv, "127.0.0.1:0"));
+    uint16_t tcp_port = srv->tcp_listen_port;
+    assert_true(tcp_port > 0u);
+
+    /* 1. Legacy privileged shell: old HELLO without APP_ID */
+    int sv1[2];
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv1));
+    assert_eq(0, wm_server_attach_privileged_fd(srv, sv1[0]));
+    assert_eq(0u, srv->shell_client_idx);
+    wm_evt_welcome_t wel;
+    send_hello_and_pump(srv, 0u, sv1[1],
+                        WM_CAP_SHM_FD | WM_CAP_LAYERS | WM_CAP_LAYER_V2 | WM_CAP_SHELL_MGMT,
+                        &wel);
+    assert_eq(0u, (wel.capabilities & WM_CAP_APP_ID));
+
+    wm_msg_hdr_t hdr;
+    uint8_t pl[4096];
+    assert_eq(0, recv_frame(sv1[1], &hdr, pl, sizeof(pl)));
+    assert_eq((uint16_t)WM_EVT_SHELL_WINDOW_LIST, hdr.type);
+    wm_evt_shell_window_list_view_t v1view;
+    assert_eq(0, wm_proto_decode_evt_shell_window_list(pl, hdr.length, &v1view));
+    assert_eq(0u, v1view.hdr.count);
+
+    wm_req_set_app_id_t sreq;
+    memset(&sreq, 0, sizeof(sreq));
+    memcpy(sreq.app_id, "pulse", 6u);
+    appid_proto_send(sv1[1], WM_PROTO_VERSION, WM_REQ_SET_APP_ID, 1u,
+                     &sreq, sizeof(sreq));
+    pump_server(srv, 0u);
+    appid_proto_expect_error(sv1[1], WM_ERR_PROTOCOL, WM_REQ_SET_APP_ID);
+
+    /* 2. Ordinary client A: new HELLO with APP_ID; SHELL_MGMT stripped */
+    int a_fd = appid_proto_connect_unix(sock_path);
+    wm_server_accept_pending(srv);
+    assert_true(srv->clients[1].in_use && !srv->clients[1].is_privileged_shell);
+    wm_evt_welcome_t wa;
+    send_hello_and_pump(srv, 1u, a_fd,
+                        WM_CAP_SHM_FD | WM_CAP_LAYERS | WM_CAP_LAYER_V2 |
+                        WM_CAP_SHELL_MGMT | WM_CAP_APP_ID, &wa);
+    assert_true((wa.capabilities & WM_CAP_APP_ID) != 0u);
+    assert_eq(0u, (wa.capabilities & WM_CAP_SHELL_MGMT));
+    assert_true((srv->clients[1].chan.negotiated_caps & WM_CAP_APP_ID) != 0u);
+    struct pollfd pfd = { .fd = a_fd, .events = POLLIN };
+    assert_true(poll(&pfd, 1, 20) == 0);
+
+    /* 3. Old ordinary client B: HELLO without APP_ID */
+    int b_fd = appid_proto_connect_unix(sock_path);
+    wm_server_accept_pending(srv);
+    assert_true(srv->clients[2].in_use);
+    wm_evt_welcome_t wb;
+    send_hello_and_pump(srv, 2u, b_fd,
+                        WM_CAP_SHM_FD | WM_CAP_LAYERS | WM_CAP_LAYER_V2, &wb);
+    assert_eq(0u, (wb.capabilities & WM_CAP_APP_ID));
+
+    /* A creates a normal window and marks it mapped */
+    wm_req_create_surface_t cs;
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 10u;
+    cs.width = 320u;
+    cs.height = 200u;
+    cs.flags = WM_SURFACE_FLAG_DECORATED;
+    memcpy(cs.title, "PulseWin", 9u);
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_CREATE_SURFACE, 0u,
+                     &cs, sizeof(cs));
+    pump_server(srv, 1u);
+    wm_window_t *wa_win = wm_scene_find_by_client_surface(&srv->scene, 1u, 10u);
+    assert_not_null(wa_win);
+    uint32_t old_handle = wa_win->handle;
+    wm_scene_mark_mapped(&srv->scene, wa_win->handle);
+    pump_server(srv, 1u);
+    assert_eq(0, recv_frame(sv1[1], &hdr, pl, sizeof(pl)));
+    assert_eq((uint16_t)WM_EVT_SHELL_WINDOW_LIST, hdr.type);
+    assert_eq(0, wm_proto_decode_evt_shell_window_list(pl, hdr.length, &v1view));
+    assert_eq(1u, v1view.hdr.count);
+    assert_eq(0, strcmp(v1view.windows[0].title, "PulseWin"));
+
+    /* A declares its app id; legacy shell still gets v1 layout */
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_SET_APP_ID, 10u,
+                     &sreq, sizeof(sreq));
+    pump_server(srv, 1u);
+    assert_eq(0, strcmp(wa_win->app_id, "pulse"));
+    assert_eq(0, recv_frame(sv1[1], &hdr, pl, sizeof(pl)));
+    assert_eq((uint16_t)WM_EVT_SHELL_WINDOW_LIST, hdr.type);
+    assert_eq(0, wm_proto_decode_evt_shell_window_list(pl, hdr.length, &v1view));
+    assert_eq(1u, v1view.hdr.count);
+
+    /* B creates a normal window without declaring an app id */
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 20u;
+    cs.width = 280u;
+    cs.height = 180u;
+    cs.flags = WM_SURFACE_FLAG_DECORATED;
+    memcpy(cs.title, "OldWin", 7u);
+    appid_proto_send(b_fd, WM_PROTO_VERSION, WM_REQ_CREATE_SURFACE, 0u,
+                     &cs, sizeof(cs));
+    pump_server(srv, 2u);
+    wm_window_t *wb_win = wm_scene_find_by_client_surface(&srv->scene, 2u, 20u);
+    assert_not_null(wb_win);
+    wm_scene_mark_mapped(&srv->scene, wb_win->handle);
+    pump_server(srv, 2u);
+    assert_eq(0, recv_frame(sv1[1], &hdr, pl, sizeof(pl)));
+    assert_eq((uint16_t)WM_EVT_SHELL_WINDOW_LIST, hdr.type);
+    assert_eq(0, wm_proto_decode_evt_shell_window_list(pl, hdr.length, &v1view));
+    assert_eq(2u, v1view.hdr.count);
+
+    /* Cross-client declaration rejected (A targets B's surface) */
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_SET_APP_ID, 20u,
+                     &sreq, sizeof(sreq));
+    pump_server(srv, 1u);
+    appid_proto_expect_error(a_fd, WM_ERR_INVALID_OBJECT, WM_REQ_SET_APP_ID);
+    assert_eq(0u, wb_win->app_id[0]);
+
+    /* Layer window rejects declaration */
+    wm_req_create_layer_surface_v2_t lreq;
+    memset(&lreq, 0, sizeof(lreq));
+    lreq.surface_id = 11u;
+    lreq.width = 1280u;
+    lreq.height = 36u;
+    lreq.layer = WM_LAYER_TOP;
+    memcpy(lreq.title, "Panel", 6u);
+    lreq.anchor = WM_LAYER_ANCHOR_TOP | WM_LAYER_ANCHOR_LEFT;
+    lreq.keyboard_interactivity = WM_KEYBOARD_NONE;
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_CREATE_LAYER_SURFACE_V2, 0u,
+                     &lreq, sizeof(lreq));
+    pump_server(srv, 1u);
+    wm_window_t *layer_win = wm_scene_find_by_client_surface(&srv->scene, 1u, 11u);
+    assert_not_null(layer_win);
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_SET_APP_ID, 11u,
+                     &sreq, sizeof(sreq));
+    pump_server(srv, 1u);
+    appid_proto_expect_error(a_fd, WM_ERR_INVALID_ARG, WM_REQ_SET_APP_ID);
+    assert_eq(0u, layer_win->app_id[0]);
+
+    /* 4. New privileged shell with APP_ID receives mixed v2 snapshot */
+    wm_server_drop_client(srv, 0u);
+    assert_eq((uint32_t)WM_MAX_CLIENTS, srv->shell_client_idx);
+    close(sv1[1]);
+    int sv2[2];
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv2));
+    assert_eq(0, wm_server_attach_privileged_fd(srv, sv2[0]));
+    assert_eq(0u, srv->shell_client_idx);
+    wm_evt_welcome_t wshell;
+    send_hello_and_pump(srv, 0u, sv2[1],
+                        WM_CAP_SHM_FD | WM_CAP_LAYERS | WM_CAP_LAYER_V2 |
+                        WM_CAP_SHELL_MGMT | WM_CAP_APP_ID, &wshell);
+    assert_true((wshell.capabilities & WM_CAP_APP_ID) != 0u);
+    assert_true((wshell.capabilities & WM_CAP_SHELL_MGMT) != 0u);
+
+    wm_evt_shell_window_list_v2_t v2hdr;
+    wm_shell_window_info_v2_t wins[WM_SHELL_MAX_WINDOWS];
+    appid_proto_recv_v2(sv2[1], &v2hdr, wins, WM_SHELL_MAX_WINDOWS);
+    assert_eq(2u, v2hdr.count);
+    const wm_shell_window_info_v2_t *w_a =
+        appid_find_win_ext(wins, v2hdr.count, wa_win->handle);
+    const wm_shell_window_info_v2_t *w_b =
+        appid_find_win_ext(wins, v2hdr.count, wb_win->handle);
+    assert_not_null(w_a);
+    assert_not_null(w_b);
+    assert_eq(0, strcmp(w_a->app_id, "pulse"));
+    assert_eq(0u, w_b->app_id[0]);
+    assert_eq(0, strcmp(w_a->title, "PulseWin"));
+    assert_eq(0, strcmp(w_b->title, "OldWin"));
+
+    /* Duplicate declaration does not push a new snapshot */
+    assert_false(srv->shell_list_dirty);
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_SET_APP_ID, 10u,
+                     &sreq, sizeof(sreq));
+    pump_server(srv, 1u);
+    assert_false(srv->shell_list_dirty);
+    struct pollfd pshell = { .fd = sv2[1], .events = POLLIN };
+    assert_true(poll(&pshell, 1, 20) == 0);
+
+    /* Title change keeps the declared id */
+    wm_req_set_title_t treq;
+    memset(&treq, 0, sizeof(treq));
+    memcpy(treq.title, "sh", 3u);
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_SET_TITLE, 10u,
+                     &treq, sizeof(treq));
+    pump_server(srv, 1u);
+    appid_proto_recv_v2(sv2[1], &v2hdr, wins, WM_SHELL_MAX_WINDOWS);
+    assert_eq(2u, v2hdr.count);
+    w_a = appid_find_win_ext(wins, v2hdr.count, old_handle);
+    assert_not_null(w_a);
+    assert_eq(0, strcmp(w_a->title, "sh"));
+    assert_eq(0, strcmp(w_a->app_id, "pulse"));
+
+    /* Destroy then reuse window slot clears app_id */
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_DESTROY_SURFACE, 10u, NULL, 0u);
+    pump_server(srv, 1u);
+    appid_proto_recv_v2(sv2[1], &v2hdr, wins, WM_SHELL_MAX_WINDOWS);
+    assert_eq(1u, v2hdr.count);
+    assert_eq(wb_win->handle, wins[0].handle);
+    assert_eq(0u, wins[0].app_id[0]);
+
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 12u;
+    cs.width = 320u;
+    cs.height = 200u;
+    cs.flags = WM_SURFACE_FLAG_DECORATED;
+    memcpy(cs.title, "Reused", 7u);
+    appid_proto_send(a_fd, WM_PROTO_VERSION, WM_REQ_CREATE_SURFACE, 0u,
+                     &cs, sizeof(cs));
+    pump_server(srv, 1u);
+    wm_window_t *reused = wm_scene_find_by_client_surface(&srv->scene, 1u, 12u);
+    assert_not_null(reused);
+    assert_eq(old_handle, reused->handle);
+    assert_eq(0u, reused->app_id[0]);
+    wm_scene_mark_mapped(&srv->scene, reused->handle);
+    pump_server(srv, 1u);
+    appid_proto_recv_v2(sv2[1], &v2hdr, wins, WM_SHELL_MAX_WINDOWS);
+    assert_eq(2u, v2hdr.count);
+    w_a = appid_find_win_ext(wins, v2hdr.count, old_handle);
+    assert_not_null(w_a);
+    assert_eq(0, strcmp(w_a->title, "Reused"));
+    assert_eq(0u, w_a->app_id[0]);
+
+    /* 5. TCP client never negotiates APP_ID and set_app_id is rejected */
+    int tcp_fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert_true(tcp_fd >= 0);
+    { int one = 1; (void)setsockopt(tcp_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)); }
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sin.sin_port = htons(tcp_port);
+    assert_eq(0, connect(tcp_fd, (struct sockaddr *)&sin, sizeof(sin)));
+    wm_server_accept_tcp_pending(srv);
+    assert_true(srv->clients[3].in_use && srv->clients[3].is_tcp);
+    wm_req_hello_t th;
+    memset(&th, 0, sizeof(th));
+    th.client_version = WM_PROTO_VERSION_V2;
+    th.capabilities = WM_CAP_INLINE_PIXELS | WM_CAP_APP_ID | WM_CAP_LAYERS;
+    appid_proto_send(tcp_fd, WM_PROTO_VERSION_V2, WM_REQ_HELLO, 0u, &th, sizeof(th));
+    pump_server(srv, 3u);
+    uint8_t tpl[256];
+    assert_eq(0, recv_frame(tcp_fd, &hdr, tpl, sizeof(tpl)));
+    assert_eq((uint16_t)WM_EVT_WELCOME, hdr.type);
+    wm_evt_welcome_t tw;
+    assert_eq(0, wm_proto_decode_evt_welcome(tpl, hdr.length, &tw));
+    assert_eq(0u, (tw.capabilities & WM_CAP_APP_ID));
+
+    memset(&cs, 0, sizeof(cs));
+    cs.surface_id = 30u;
+    cs.width = 100u;
+    cs.height = 80u;
+    cs.flags = WM_SURFACE_FLAG_DECORATED;
+    memcpy(cs.title, "TcpWin", 7u);
+    appid_proto_send(tcp_fd, WM_PROTO_VERSION_V2, WM_REQ_CREATE_SURFACE, 0u,
+                     &cs, sizeof(cs));
+    pump_server(srv, 3u);
+    wm_window_t *tcp_win = wm_scene_find_by_client_surface(&srv->scene, 3u, 30u);
+    assert_not_null(tcp_win);
+    appid_proto_send(tcp_fd, WM_PROTO_VERSION_V2, WM_REQ_SET_APP_ID, 30u,
+                     &sreq, sizeof(sreq));
+    pump_server(srv, 3u);
+    appid_proto_expect_error(tcp_fd, WM_ERR_PROTOCOL, WM_REQ_SET_APP_ID);
+    assert_eq(0u, tcp_win->app_id[0]);
+    close(tcp_fd);
+
+    close(a_fd);
+    close(b_fd);
+    close(sv2[1]);
+    wm_server_shutdown(srv);
+    unlink(sock_path);
+    free(srv);
+
+    /* 6. Old callback only: new libwm downgrades v2 snapshot to v1 callback */
+    wm_server_t *srv2 = (wm_server_t *)calloc(1, sizeof(*srv2));
+    assert_not_null(srv2);
+    wm_server_init(srv2, 1024u, 768u);
+    int ssv[2];
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ssv));
+    assert_eq(0, wm_server_attach_privileged_fd(srv2, ssv[0]));
+    e2e_srv_ctx_t sctx2;
+    memset(&sctx2, 0, sizeof(sctx2));
+    sctx2.srv = srv2;
+    pthread_mutex_init(&sctx2.mu, NULL);
+    pthread_t th2;
+    assert_eq(0, pthread_create(&th2, NULL, e2e_srv_thread, &sctx2));
+
+    e2e_shell_cb_state_t old_st;
+    memset(&old_st, 0, sizeof(old_st));
+    wm_callbacks_t old_cb;
+    memset(&old_cb, 0, sizeof(old_cb));
+    old_cb.on_shell_window_list = e2e_on_list;
+    wm_client_t *old_shell = wm_connect_fd(ssv[1], &old_cb, &old_st);
+    assert_not_null(old_shell);
+    assert_true(wm_client_has_capability(old_shell, WM_CAP_APP_ID));
+    assert_true(wm_client_has_capability(old_shell, WM_CAP_SHELL_MGMT));
+    for (int i = 0; i < 50 && old_st.list_calls == 0; ++i) {
+        assert_eq(0, wm_client_dispatch(old_shell));
+        if (old_st.list_calls == 0) {
+            usleep(5000);
+        }
+    }
+    assert_true(old_st.list_calls >= 1);
+    assert_eq(0u, old_st.last_list.count);
+    assert_eq(1u, old_st.last_list.generation);
+
+    pthread_mutex_lock(&sctx2.mu);
+    wm_window_t *w2 = wm_scene_create_window(&srv2->scene, 2u, 7u, 320u, 200u,
+                                             WM_SURFACE_FLAG_DECORATED, "OldCbWin");
+    assert_not_null(w2);
+    wm_scene_mark_mapped(&srv2->scene, w2->handle);
+    assert_eq(0, wm_scene_set_app_id(&srv2->scene, w2->handle, "pulse"));
+    wm_server_flush_shell_events(srv2);
+    wm_server_flush_all(srv2);
+    pthread_mutex_unlock(&sctx2.mu);
+
+    int prev_calls = old_st.list_calls;
+    for (int i = 0; i < 50 && old_st.list_calls == prev_calls; ++i) {
+        assert_eq(0, wm_client_dispatch(old_shell));
+        if (old_st.list_calls == prev_calls) {
+            usleep(5000);
+        }
+    }
+    assert_eq(prev_calls + 1, old_st.list_calls);
+    assert_eq(1u, old_st.last_list.count);
+    assert_eq(w2->handle, old_st.last_wins[0].handle);
+    assert_eq(0, strcmp(old_st.last_wins[0].title, "OldCbWin"));
+
+    /* Registered v2 callback receives the v2 payload instead of old callback */
+    wm_disconnect(old_shell);
+    pthread_mutex_lock(&sctx2.mu);
+    wm_server_drop_client(srv2, 0u);
+    int ssv2[2];
+    assert_eq(0, socketpair(AF_UNIX, SOCK_STREAM, 0, ssv2));
+    assert_eq(0, wm_server_attach_privileged_fd(srv2, ssv2[0]));
+    assert_eq(0u, srv2->shell_client_idx);
+    pthread_mutex_unlock(&sctx2.mu);
+
+    appid_v2_cb_state_t v2st;
+    memset(&v2st, 0, sizeof(v2st));
+    e2e_shell_cb_state_t old_st2;
+    memset(&old_st2, 0, sizeof(old_st2));
+    wm_callbacks_t cb2;
+    memset(&cb2, 0, sizeof(cb2));
+    cb2.on_shell_window_list = e2e_on_list;
+    wm_client_t *new_shell = wm_connect_fd(ssv2[1], &cb2, &old_st2);
+    assert_not_null(new_shell);
+    assert_eq(0, wm_shell_set_window_list_v2_callback(new_shell, appid_cb_v2, &v2st));
+    for (int i = 0; i < 50 && v2st.calls == 0; ++i) {
+        assert_eq(0, wm_client_dispatch(new_shell));
+        if (v2st.calls == 0) {
+            usleep(5000);
+        }
+    }
+    assert_true(v2st.calls >= 1);
+    assert_true(v2st.last_user_data == &v2st);
+    assert_eq(1u, v2st.last.count);
+    assert_eq(w2->handle, v2st.wins[0].handle);
+    assert_eq(0, strcmp(v2st.wins[0].title, "OldCbWin"));
+    assert_eq(0, strcmp(v2st.wins[0].app_id, "pulse"));
+    assert_eq(0, old_st2.list_calls);
+
+    wm_disconnect(new_shell);
+    pthread_mutex_lock(&sctx2.mu);
+    sctx2.stop = true;
+    pthread_mutex_unlock(&sctx2.mu);
+    pthread_join(th2, NULL);
+    pthread_mutex_destroy(&sctx2.mu);
+    wm_server_shutdown(srv2);
+    free(srv2);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, test_privileged_fd_injection_and_anti_escalation, NULL, test_privileged_fd_injection_and_anti_escalation, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_shell_actions_config_hotkeys_and_snapshots, NULL, test_shell_actions_config_hotkeys_and_snapshots, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, test_libwm_client_e2e_shell_and_input_rect, NULL, test_libwm_client_e2e_shell_and_input_rect, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, test_app_id_negotiation, NULL, test_app_id_negotiation, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

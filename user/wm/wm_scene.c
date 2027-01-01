@@ -1184,6 +1184,27 @@ void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title)
     }
 }
 
+int wm_scene_set_app_id(wm_scene_t *scene, wm_win_handle_t h, const char *app_id)
+{
+    wm_window_t *w = wm_scene_get_window(scene, h);
+    if (!w || w->layer != WM_LAYER_NORMAL || !wm_proto_valid_app_id(app_id)) {
+        return -1;
+    }
+    if (strcmp(w->app_id, app_id) == 0) {
+        return 0;
+    }
+    memset(w->app_id, 0, sizeof(w->app_id));
+    size_t len = strlen(app_id);
+    if (len >= sizeof(w->app_id)) {
+        len = sizeof(w->app_id) - 1u;
+    }
+    memcpy(w->app_id, app_id, len);
+    if (w->mapped) {
+        notify_shell_windows_changed(scene);
+    }
+    return 0;
+}
+
 int wm_scene_set_input_rect(wm_scene_t *scene, wm_win_handle_t h,
                             bool custom, uint32_t x, uint32_t y,
                             uint32_t w, uint32_t h_px)

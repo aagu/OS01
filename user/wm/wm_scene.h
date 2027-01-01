@@ -158,6 +158,7 @@ typedef struct wm_window {
     uint32_t         pending_cfg_serial;
     uint32_t         acked_cfg_serial;
     char             title[WM_TITLE_MAX];
+    char             app_id[WM_APP_ID_MAX];
     wm_cursor_shape_t cursor_shape;
     void            *server_priv;
 } wm_window_t;
@@ -290,6 +291,7 @@ wm_window_t *wm_scene_create_layer_window_v2(wm_scene_t *scene, uint32_t client_
 void wm_scene_destroy_window(wm_scene_t *scene, wm_win_handle_t h);
 
 void wm_scene_set_title(wm_scene_t *scene, wm_win_handle_t h, const char *title);
+int wm_scene_set_app_id(wm_scene_t *scene, wm_win_handle_t h, const char *app_id);
 int wm_scene_set_input_rect(wm_scene_t *scene, wm_win_handle_t h,
                             bool custom, uint32_t x, uint32_t y,
                             uint32_t w, uint32_t h_px);
