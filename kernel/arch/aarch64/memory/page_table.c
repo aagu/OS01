@@ -1835,3 +1835,110 @@ int aarch64_pt_teardown_user_4k(uint64_t *root,
     pt_tree_teardown_user(root, &a64_teardown_ops, a64_teardown_l3_cb, NULL, &tctx);
     return tctx.first_err;
 }
+
+int aarch64_pt_encode_4k_leaf(uint64_t pa, uint32_t perm, uint64_t sw,
+                              uint64_t *desc_out)
+{
+    if (!desc_out)
+        return AARCH64_PT_EINVAL;
+    if ((pa & (PAGE_4K_SIZE - 1)) != 0 || pa >= (UINT64_C(1) << 40))
+        return AARCH64_PT_EINVAL;
+    return build_leaf_desc(pa, perm, sw, desc_out);
+}
+
+void aarch64_pt_sync_stores(void)
+{
+    dsb_ishst();
+}
+
+static uint64_t a64_pt_tree_alloc_table(void *ctx, unsigned level)
+{
+    (void)ctx;
+    (void)level;
+    uint64_t pa = alloc_4k_page();
+    if (!pa)
+        return 0;
+    zero_page(pa);
+    dsb_ishst();
+    return pa;
+}
+
+static uint64_t a64_pt_tree_make_table_pte(uint64_t child_pa, unsigned level)
+{
+    (void)level;
+    return encode_table_desc(child_pa);
+}
+
+static const struct pt_tree_ops a64_lockstep_ops = {
+    .is_table        = a64_pt_tree_is_table,
+    .is_l2_huge_leaf = NULL,
+    .table_pa        = a64_pt_tree_table_pa,
+    .pa_to_va        = a64_pt_tree_pa_to_va,
+    .is_leaf_present = a64_pt_tree_is_leaf_present,
+    .make_table_pte  = a64_pt_tree_make_table_pte,
+    .alloc_table     = a64_pt_tree_alloc_table,
+    .free_table      = a64_pt_tree_free_table,
+    .sync_stores     = a64_pt_tree_sync_stores,
+    .user_l0_limit   = PT_TREE_ENTRIES,
+};
+
+struct a64_lockstep_ctx {
+    aarch64_pt_lockstep_cb_t cb;
+    void                    *user_ctx;
+};
+
+static int a64_lockstep_l3_cb(void *raw_ctx, uint64_t va,
+                              uint64_t *parent_pte, uint64_t *child_pte)
+{
+    struct a64_lockstep_ctx *lctx = (struct a64_lockstep_ctx *)raw_ctx;
+    uint64_t desc = *parent_pte;
+    uint64_t leaf_pa = 0;
+    uint64_t leaf_sw = 0;
+    uint32_t leaf_perm = 0;
+    bool stashed = false;
+    int dec_rc = AARCH64_PT_OK;
+
+    if ((desc & AARCH64_PT_DESC_VALID) != 0) {
+        dec_rc = decode_perm(desc, &leaf_perm, &leaf_sw);
+        if (dec_rc == AARCH64_PT_OK)
+            leaf_pa = desc & AARCH64_PT_PA_MASK;
+    } else if ((desc & AARCH64_PT_SOFTWARE_PROTNONE) != 0) {
+        leaf_sw = desc & AARCH64_PT_SW_ALLOWED_MASK;
+        dec_rc = validate_leaf_sw(0, leaf_sw);
+        if (dec_rc == AARCH64_PT_OK) {
+            leaf_pa = desc & AARCH64_PT_PA_MASK;
+            stashed = true;
+        }
+    } else {
+        return AARCH64_PT_OK;
+    }
+
+    if (dec_rc != AARCH64_PT_OK)
+        return dec_rc;
+
+    return lctx->cb(va, leaf_pa, leaf_perm, leaf_sw, stashed,
+                    parent_pte, child_pte, lctx->user_ctx);
+}
+
+int aarch64_pt_walk_lockstep_4k(uint64_t *parent_root, uint64_t *child_root,
+                                aarch64_pt_lockstep_cb_t cb, void *ctx)
+{
+    vmm_gate_check();
+    int rv = root_valid(parent_root);
+    if (rv != AARCH64_PT_OK) return rv;
+    rv = root_valid(child_root);
+    if (rv != AARCH64_PT_OK) return rv;
+    if (cb == NULL) return AARCH64_PT_EINVAL;
+
+    struct a64_lockstep_ctx lctx = {
+        .cb       = cb,
+        .user_ctx = ctx,
+    };
+    int rc = pt_tree_walk_lockstep(parent_root, child_root, &a64_lockstep_ops,
+                                   a64_lockstep_l3_cb, NULL, &lctx);
+    if (rc == -ENOMEM)
+        return AARCH64_PT_ENOMEM;
+    if (rc == -EINVAL)
+        return AARCH64_PT_EINVAL;
+    return rc;
+}

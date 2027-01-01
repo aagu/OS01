@@ -811,6 +811,158 @@ int arch_vmm_user_teardown_4k(uint64_t *pgdir,
     return pt_err_to_linux(rc);
 }
 
+struct vmm_lockstep_ctx {
+    arch_vmm_lockstep_cb_t cb;
+    void                  *ctx;
+    int                    cb_rc;
+    bool                   cb_stopped;
+};
+
+static int vmm_encode_user_leaf(uint64_t pa, uint32_t vm_flags, uint64_t *desc_out)
+{
+    if ((vm_flags & VM_HUGE) != 0)
+        return -EINVAL;
+    int rc = check_vm_flags(vm_flags);
+    if (rc)
+        return rc;
+    uint32_t perm = (vm_flags & VM_PROTNONE) ? 0 : vm_to_perm(vm_flags);
+    uint64_t sw   = vm_to_sw(vm_flags);
+    if (perm == 0 && sw == 0)
+        return -EINVAL;
+    return pt_err_to_linux(aarch64_pt_encode_4k_leaf(pa, perm, sw, desc_out));
+}
+
+static int vmm_lockstep_trampoline(uint64_t va, uint64_t pa, uint32_t perm,
+                                   uint64_t sw, bool stashed,
+                                   uint64_t *parent_slot, uint64_t *child_slot,
+                                   void *raw_ctx)
+{
+    struct vmm_lockstep_ctx *l = (struct vmm_lockstep_ctx *)raw_ctx;
+    uint32_t vm = stashed ? perm_to_vm(0, sw) : perm_to_vm(perm, sw);
+    struct arch_vmm_fork_slot slot = {
+        .parent_slot     = parent_slot,
+        .child_slot      = child_slot,
+        .old_parent_desc = *parent_slot,
+        .new_parent_desc = *parent_slot,
+    };
+    int rc = l->cb(va, pa, vm, stashed, &slot, l->ctx);
+    if (rc != 0) {
+        l->cb_rc = rc;
+        l->cb_stopped = true;
+    }
+    return rc;
+}
+
+int arch_vmm_user_lockstep_4k(const struct aarch64_vmm_user_batch *parent_b,
+                              const struct aarch64_vmm_user_batch *child_b,
+                              arch_vmm_lockstep_cb_t cb, void *ctx)
+{
+    if (!parent_b || !parent_b->valid || !parent_b->pgdir || !parent_b->write)
+        return -EINVAL;
+    if (!child_b || !child_b->valid || !child_b->pgdir || !child_b->write)
+        return -EINVAL;
+    if (!cb)
+        return -EINVAL;
+
+    struct vmm_lockstep_ctx l = {
+        .cb         = cb,
+        .ctx        = ctx,
+        .cb_rc      = 0,
+        .cb_stopped = false,
+    };
+    int rc = aarch64_pt_walk_lockstep_4k(parent_b->pgdir, child_b->pgdir,
+                                         vmm_lockstep_trampoline, &l);
+    if (l.cb_stopped)
+        return l.cb_rc;
+    return pt_err_to_linux(rc);
+}
+
+int arch_vmm_fork_slot_write_child(struct arch_vmm_fork_slot *slot,
+                                   const struct aarch64_vmm_user_batch *child_b,
+                                   uint64_t va, uint64_t pa, uint32_t child_vm)
+{
+    (void)child_b;
+    (void)va;
+    if (!slot || !slot->child_slot)
+        return -EINVAL;
+    uint64_t desc = 0;
+    int rc = vmm_encode_user_leaf(pa, child_vm, &desc);
+    if (rc)
+        return rc;
+    *slot->child_slot = desc;
+    return 0;
+}
+
+int arch_vmm_fork_slot_prepare_parent(struct arch_vmm_fork_slot *slot,
+                                      uint64_t pa, uint32_t parent_new_vm)
+{
+    if (!slot || !slot->parent_slot)
+        return -EINVAL;
+    uint64_t desc = 0;
+    int rc = vmm_encode_user_leaf(pa, parent_new_vm, &desc);
+    if (rc)
+        return rc;
+    slot->new_parent_desc = desc;
+    return 0;
+}
+
+int arch_vmm_fork_slot_commit_parent(const struct arch_vmm_fork_slot *slot,
+                                     const struct aarch64_vmm_user_batch *parent_b,
+                                     uint64_t va, uint64_t pa,
+                                     uint32_t old_vm, uint32_t new_vm)
+{
+    (void)parent_b;
+    (void)va;
+    (void)pa;
+    (void)old_vm;
+    (void)new_vm;
+    if (!slot || !slot->parent_slot)
+        return -EINVAL;
+    if (*slot->parent_slot != slot->old_parent_desc)
+        return -EINVAL;
+    *slot->parent_slot = slot->new_parent_desc;
+    return 0;
+}
+
+int arch_vmm_fork_slot_unmap_child(const struct arch_vmm_fork_slot *slot,
+                                   const struct aarch64_vmm_user_batch *child_b,
+                                   uint64_t va, uint64_t pa)
+{
+    (void)child_b;
+    (void)va;
+    if (!slot || !slot->child_slot)
+        return -EINVAL;
+    uint64_t desc = *slot->child_slot;
+    if (desc == 0 || (desc & UINT64_C(0x0000FFFFFFFFF000)) != pa)
+        return -EINVAL;
+    *slot->child_slot = 0;
+    return 0;
+}
+
+int arch_vmm_fork_slot_restore_parent(const struct arch_vmm_fork_slot *slot,
+                                      const struct aarch64_vmm_user_batch *parent_b,
+                                      uint64_t va, uint64_t pa,
+                                      uint32_t old_vm, uint32_t new_vm)
+{
+    (void)parent_b;
+    (void)va;
+    (void)pa;
+    (void)old_vm;
+    (void)new_vm;
+    if (!slot || !slot->parent_slot)
+        return -EINVAL;
+    if (*slot->parent_slot != slot->new_parent_desc)
+        return -EINVAL;
+    *slot->parent_slot = slot->old_parent_desc;
+    return 0;
+}
+
+void arch_vmm_user_batch_sync(const struct aarch64_vmm_user_batch *b)
+{
+    (void)b;
+    aarch64_pt_sync_stores();
+}
+
 /* ── 2 MiB block map / unmap / split ─────────────────────────────── */
 
 /* Full block + split land in Task 18 (aarch64 M3.3 split follow-up)

@@ -160,4 +160,38 @@ int arch_vmm_user_batch_unmap_4k(const struct aarch64_vmm_user_batch *b,
 int arch_vmm_user_teardown_4k(uint64_t *pgdir,
                               arch_vmm_leaf_cb_t cb, void *ctx);
 
+/* Direct-slot fork lockstep handle (zero per-page radix walk in Phase 1/2/rollback). */
+struct arch_vmm_fork_slot {
+    uint64_t *parent_slot;
+    uint64_t *child_slot;
+    uint64_t  old_parent_desc;
+    uint64_t  new_parent_desc;
+};
+
+typedef int (*arch_vmm_lockstep_cb_t)(uint64_t va, uint64_t pa,
+                                      uint32_t vm_flags, bool stashed,
+                                      struct arch_vmm_fork_slot *slot,
+                                      void *ctx);
+
+int arch_vmm_user_lockstep_4k(const struct aarch64_vmm_user_batch *parent_b,
+                              const struct aarch64_vmm_user_batch *child_b,
+                              arch_vmm_lockstep_cb_t cb, void *ctx);
+int arch_vmm_fork_slot_write_child(struct arch_vmm_fork_slot *slot,
+                                   const struct aarch64_vmm_user_batch *child_b,
+                                   uint64_t va, uint64_t pa, uint32_t child_vm);
+int arch_vmm_fork_slot_prepare_parent(struct arch_vmm_fork_slot *slot,
+                                      uint64_t pa, uint32_t parent_new_vm);
+int arch_vmm_fork_slot_commit_parent(const struct arch_vmm_fork_slot *slot,
+                                     const struct aarch64_vmm_user_batch *parent_b,
+                                     uint64_t va, uint64_t pa,
+                                     uint32_t old_vm, uint32_t new_vm);
+int arch_vmm_fork_slot_unmap_child(const struct arch_vmm_fork_slot *slot,
+                                   const struct aarch64_vmm_user_batch *child_b,
+                                   uint64_t va, uint64_t pa);
+int arch_vmm_fork_slot_restore_parent(const struct arch_vmm_fork_slot *slot,
+                                      const struct aarch64_vmm_user_batch *parent_b,
+                                      uint64_t va, uint64_t pa,
+                                      uint32_t old_vm, uint32_t new_vm);
+void arch_vmm_user_batch_sync(const struct aarch64_vmm_user_batch *b);
+
 #endif

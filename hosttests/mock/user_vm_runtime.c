@@ -482,6 +482,110 @@ int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
     return 0;
 }
 
+struct mock_lockstep_tramp {
+    arch_vmm_lockstep_cb_t cb;
+    void                  *ctx;
+};
+
+static int mock_lockstep_leaf_cb(uint64_t va, uint64_t pa, uint32_t vm_flags,
+                                 bool stashed, void *raw_ctx)
+{
+    struct mock_lockstep_tramp *t = (struct mock_lockstep_tramp *)raw_ctx;
+    struct arch_vmm_fork_slot slot = { 0, 0, 0, 0 };
+    return t->cb(va, pa, vm_flags, stashed, &slot, t->ctx);
+}
+
+int arch_vmm_user_lockstep_4k(const struct aarch64_vmm_user_batch *parent_b,
+                              const struct aarch64_vmm_user_batch *child_b,
+                              arch_vmm_lockstep_cb_t cb, void *ctx)
+{
+    if (!parent_b || !parent_b->valid || !parent_b->pgdir || !parent_b->write)
+        return -EINVAL;
+    if (!child_b || !child_b->valid || !child_b->pgdir || !child_b->write)
+        return -EINVAL;
+    if (!cb)
+        return -EINVAL;
+    struct mock_lockstep_tramp t = { .cb = cb, .ctx = ctx };
+    return arch_vmm_walk_4k(parent_b->pgdir, AARCH64_USER_MIN,
+                            AARCH64_USER_LIMIT, mock_lockstep_leaf_cb, &t);
+}
+
+int arch_vmm_fork_slot_write_child(struct arch_vmm_fork_slot *slot,
+                                   const struct aarch64_vmm_user_batch *child_b,
+                                   uint64_t va, uint64_t pa, uint32_t child_vm)
+{
+    (void)slot;
+    if ((child_vm & VM_PROTNONE) != 0) {
+        uint32_t init_vm = VM_USER_RO | VM_NO_EXEC |
+                           (child_vm & (VM_SHARED_REF | VM_BACKING));
+        int rc = arch_vmm_user_batch_map_4k(child_b, pa, va, init_vm);
+        if (rc)
+            return rc;
+        return arch_vmm_user_batch_update_4k(child_b, pa, va, child_vm,
+                                             NULL, NULL);
+    }
+    return arch_vmm_user_batch_map_4k(child_b, pa, va, child_vm);
+}
+
+int arch_vmm_fork_slot_prepare_parent(struct arch_vmm_fork_slot *slot,
+                                      uint64_t pa, uint32_t parent_new_vm)
+{
+    (void)slot;
+    (void)pa;
+    (void)parent_new_vm;
+    return 0;
+}
+
+int arch_vmm_fork_slot_commit_parent(const struct arch_vmm_fork_slot *slot,
+                                     const struct aarch64_vmm_user_batch *parent_b,
+                                     uint64_t va, uint64_t pa,
+                                     uint32_t old_vm, uint32_t new_vm)
+{
+    (void)slot;
+    uint64_t got_pa = 0;
+    uint32_t got_vm = 0;
+    int rc = arch_vmm_user_batch_update_4k(parent_b, pa, va, new_vm,
+                                           &got_pa, &got_vm);
+    if (rc != 0 || got_pa != pa || got_vm != old_vm)
+        return -EINVAL;
+    return 0;
+}
+
+int arch_vmm_fork_slot_unmap_child(const struct arch_vmm_fork_slot *slot,
+                                   const struct aarch64_vmm_user_batch *child_b,
+                                   uint64_t va, uint64_t pa)
+{
+    (void)slot;
+    uint64_t got_pa = 0;
+    uint32_t got_vm = 0;
+    int rc = arch_vmm_user_batch_unmap_4k(child_b, va, &got_pa, &got_vm);
+    if (rc != 0 && rc != AARCH64_PT_EPROT_NONE)
+        return -EINVAL;
+    if (got_pa != pa)
+        return -EINVAL;
+    return 0;
+}
+
+int arch_vmm_fork_slot_restore_parent(const struct arch_vmm_fork_slot *slot,
+                                      const struct aarch64_vmm_user_batch *parent_b,
+                                      uint64_t va, uint64_t pa,
+                                      uint32_t old_vm, uint32_t new_vm)
+{
+    (void)slot;
+    uint64_t got_pa = 0;
+    uint32_t got_vm = 0;
+    int rc = arch_vmm_user_batch_update_4k(parent_b, pa, va, old_vm,
+                                           &got_pa, &got_vm);
+    if (rc != 0 || got_pa != pa || got_vm != new_vm)
+        return -EINVAL;
+    return 0;
+}
+
+void arch_vmm_user_batch_sync(const struct aarch64_vmm_user_batch *b)
+{
+    (void)b;
+}
+
 int arch_vmm_user_teardown_4k(uint64_t *pgdir,
                               arch_vmm_leaf_cb_t cb, void *ctx)
 {

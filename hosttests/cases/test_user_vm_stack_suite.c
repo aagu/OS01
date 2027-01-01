@@ -682,10 +682,11 @@ TEST_FUNC(test_product_stack_fork_parent_and_child)
 
     /* Destroying the parent first drops one reference without freeing;
      * the child holds the last one and frees the PA exactly once. */
+    int frees_after_fork = user_vm_test_free_count();
     aarch64_user_image_destroy(parent);
-    assert_eq(0, user_vm_test_free_count());
+    assert_eq(frees_after_fork, user_vm_test_free_count());
     aarch64_user_image_destroy(child);
-    assert_eq(2 + PRODUCT_PAGES, user_vm_test_free_count());
+    assert_eq(frees_after_fork + 2 + PRODUCT_PAGES, user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
     assert_eq(0, user_vm_test_leaf_count());
     assert_eq(g_mm_created, g_mm_destroyed);

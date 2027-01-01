@@ -638,7 +638,7 @@ $(TEST_BLD)/user_vm_heap_production.o: $(TESTS_DIR)/kernel/memory/user_vm_heap.c
 
 # test_user_vm — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_user-vm = $(USER_VM_HOST_CFLAGS) -pthread -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_GROUP_user-vm = $(TEST_BLD)/user_vm_policy_production.o $(TEST_BLD)/user_vm_fork_production.o $(TEST_BLD)/vm_area_user_vm_production.o $(TEST_BLD)/user_vm_range_production.o $(TEST_BLD)/user_vm_fault_production.o $(TEST_BLD)/user_vm_cow_production.o $(TEST_BLD)/user_vm_heap_production.o $(TEST_BLD)/user_vm_transaction_production.o $(TEST_BLD)/user_vm_leaf_production.o $(TEST_BLD)/shared_backing_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/user_vm_runtime.o
+LINK_GROUP_user-vm = $(TEST_BLD)/user_vm_policy_production.o $(TEST_BLD)/user_vm_fork_production.o $(TEST_BLD)/page_log_production.o $(TEST_BLD)/vm_area_user_vm_production.o $(TEST_BLD)/user_vm_range_production.o $(TEST_BLD)/user_vm_fault_production.o $(TEST_BLD)/user_vm_cow_production.o $(TEST_BLD)/user_vm_heap_production.o $(TEST_BLD)/user_vm_transaction_production.o $(TEST_BLD)/user_vm_leaf_production.o $(TEST_BLD)/shared_backing_production.o $(TEST_BLD)/user_resident_production.o $(TEST_BLD)/user_vm_runtime.o
 LINK_LDFLAGS_user-vm = -pthread
 
 
@@ -1020,6 +1020,7 @@ LINK_LDFLAGS_aarch64-backing-invalidation = -pthread
 LINK_GROUP_aarch64-backing-invalidation := \
 	$(TEST_BLD)/user_vm_policy_production.o \
 	$(TEST_BLD)/user_vm_fork_production.o \
+	$(TEST_BLD)/page_log_production.o \
 	$(TEST_BLD)/vm_area_user_vm_production.o \
 	$(TEST_BLD)/user_vm_range_production.o \
 	$(TEST_BLD)/user_vm_fault_production.o \

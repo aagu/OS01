@@ -1279,12 +1279,13 @@ TEST_FUNC(test_clone_fork_shares_and_downgrades)
     assert_eq(parent->mmap_base, child->mmap_base);
     assert_eq(parent->start_stack, child->start_stack);
 
-    /* Destroying the child drops its references but frees no page. */
+    /* Destroying the child drops its references but frees no data page. */
+    int frees_after_fork = user_vm_test_free_count();
     user_vm_destroy(child);
     assert_eq(1, user_vm_test_cow_refs(rw_pa));
     assert_eq(1, user_vm_test_cow_refs(ro_pa));
     assert_eq(2, user_vm_test_leaf_count());   /* only the parent's */
-    assert_eq(0, user_vm_test_free_count());
+    assert_eq(frees_after_fork, user_vm_test_free_count());
     assert_false(user_vm_has_metadata(child));
     free(child);
 
@@ -1292,7 +1293,7 @@ TEST_FUNC(test_clone_fork_shares_and_downgrades)
     destroy_mm(parent);
     assert_eq(0, user_vm_test_cow_refs(rw_pa));
     assert_eq(0, user_vm_test_cow_refs(ro_pa));
-    assert_eq(2, user_vm_test_free_count());
+    assert_eq(frees_after_fork + 2, user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
 }
 
@@ -1316,12 +1317,12 @@ TEST_FUNC(test_clone_fork_first_leaf_failure_leaves_parent)
     assert_eq((uint32_t)(VM_USER_RW | VM_NO_EXEC),
               user_vm_test_leaf_vm(HEAP_BASE));
 
-    /* Child empty and handed back to the caller. */
+    /* Child empty and handed back to the caller; parent page still live. */
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, HEAP_BASE));
     assert_eq(0ULL, mm_rss_bytes(child));
     assert_eq(0, vma_count(child));
     assert_eq((uint64_t)0, child->start_brk);
-    assert_eq(0, user_vm_test_free_count());
+    assert_eq(1, (user_vm_test_page_allocs() - user_vm_test_free_count()));
 
     user_vm_destroy(child);
     free(child);
@@ -1393,12 +1394,12 @@ TEST_FUNC(test_clone_fork_publish_failure_mixed_refs)
     assert_eq((uint32_t)(VM_USER_RO | VM_NO_EXEC | VM_SHARED_REF),
               user_vm_test_leaf_vm(0x400000));
 
-    /* No child leaf, VMA or freed page survives. */
+    /* No child leaf, VMA or freed data page survives; log pages reclaimed. */
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, HEAP_BASE));
     assert_eq(0, user_vm_test_leaf_state_in(child->pgdir, 0x400000));
     assert_eq(0ULL, mm_rss_bytes(child));
     assert_eq(0, vma_count(child));
-    assert_eq(0, user_vm_test_free_count());
+    assert_eq(2, (user_vm_test_page_allocs() - user_vm_test_free_count()));
     assert_eq(0, user_vm_test_double_frees());
 
     user_vm_destroy(child);
@@ -1466,9 +1467,10 @@ TEST_FUNC(test_clone_fork_twice_2_3_2)
     free(child1);
     assert_eq(1, user_vm_test_cow_refs(pa));
 
+    int frees_before_parent = user_vm_test_free_count();
     destroy_mm(parent);
     assert_eq(0, user_vm_test_cow_refs(pa));
-    assert_eq(1, user_vm_test_free_count());
+    assert_eq(frees_before_parent + 1, user_vm_test_free_count());
 }
 
 /* ── COW write fault, mprotect/brk sharing, copy staging (Task 3) ─ */
@@ -2197,18 +2199,19 @@ TEST_FUNC(test_clone_fork_stash_mixed_success_and_second_fork)
 
     /* The first child releases one reference per page on destruction;
      * the stashed leaf is removed and its PA is not freed yet. */
+    int frees_after_forks = user_vm_test_free_count();
     user_vm_destroy(child1);
     assert_eq(1, user_vm_test_cow_refs(stash_pa));
     assert_eq(1, user_vm_test_cow_refs(shared_pa));
     assert_eq(1, user_vm_test_cow_refs(private_pa));
     assert_eq(3, user_vm_test_leaf_count());
-    assert_eq(0, user_vm_test_free_count());
+    assert_eq(frees_after_forks, user_vm_test_free_count());
     assert_false(user_vm_has_metadata(child1));
     free(child1);
 
     destroy_mm(parent);
     assert_eq(0, user_vm_test_cow_refs(stash_pa));
-    assert_eq(3, user_vm_test_free_count());
+    assert_eq(frees_after_forks + 3, user_vm_test_free_count());
     assert_eq(0, user_vm_test_double_frees());
 }
 
@@ -2242,7 +2245,7 @@ TEST_FUNC(test_clone_fork_stash_rollback_unmaps_stashed_child)
     assert_eq(0, user_vm_test_cow_refs(stash_pa));
     assert_eq(2, user_vm_test_leaf_state(BASE));
     assert_eq(0, user_vm_test_cow_refs(private_pa));
-    assert_eq(0, user_vm_test_free_count());
+    assert_eq(2, (user_vm_test_page_allocs() - user_vm_test_free_count()));
 
     user_vm_destroy(child);
     free(child);
@@ -3248,8 +3251,9 @@ TEST_FUNC(test_shared_anon_fork_backing_publish_fail)
     assert_eq(vm1, user_vm_test_leaf_vm_in(parent->pgdir,
                                            BASE + PAGE_4K_SIZE));
     assert_eq(0, user_vm_test_cow_refs(pa0));
-    assert_eq(allocs0, user_vm_test_page_allocs());
-    assert_eq(frees0, user_vm_test_free_count());
+    /* Scratch page_log pages are allocated and freed symmetrically. */
+    assert_eq(allocs0 - frees0,
+              user_vm_test_page_allocs() - user_vm_test_free_count());
 
     destroy_mm(parent);
     destroy_mm(child);
