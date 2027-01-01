@@ -11082,6 +11082,29 @@
       "requires": []
     },
     {
+      "id": "test_os01_install",
+      "layer": "host",
+      "subsystem": "fs",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "fs.os01_install.core"
+      ],
+      "link": "os01-install",
+      "subcases": [
+        "profile_lookup",
+        "partition_paths_and_capacity",
+        "skeleton_creation",
+        "boot_copy_aarch64_and_x86_64",
+        "live_clone_whitelist_and_exclusions"
+      ],
+      "source": "hosttests/cases/test_os01_install.c",
+      "subject": "os01-install",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_ospkg_suite",
       "layer": "host",
       "subsystem": "userland",
