@@ -1592,3 +1592,33 @@ LINK_LDFLAGS_job-control = -Wl,--wrap=schedule -Wl,--wrap=task_wake -Wl,--gc-sec
 .PHONY: test-job-control
 test-job-control: $(TEST_BLD)/test_job_control.elf
 	$<
+
+# ── Heterogeneous CPU capacity model & placement host suite ────
+SCHED_CAP_CFLAGS := $(HOST_CFLAGS) $(KERNEL_INC) $(LIBC_INC) -I$(TEST_INC)
+SCHED_CAP_PROD_CFLAGS := $(SCHED_CAP_CFLAGS) \
+	-include $(TEST_MOCK)/sched_capacity_test_runtime.h
+
+$(TEST_BLD)/sched_capacity_production.o: $(TESTS_DIR)/kernel/sched/capacity.c \
+		$(TESTS_DIR)/kernel/include/sched/capacity.h \
+		$(TEST_MOCK)/sched_capacity_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_CAP_PROD_CFLAGS) -c $< -o $@
+
+$(TEST_BLD)/sched_capacity_aarch64_production.o: $(TESTS_DIR)/kernel/arch/aarch64/cpu/capacity.c \
+		$(TESTS_DIR)/kernel/include/arch/aarch64/capacity.h \
+		$(TESTS_DIR)/kernel/include/sched/capacity.h \
+		$(TEST_MOCK)/sched_capacity_test_runtime.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(SCHED_CAP_PROD_CFLAGS) -c $< -o $@
+
+LINK_CFLAGS_sched-capacity = $(SCHED_CAP_CFLAGS) -DOS01_HOST_PERCPU_T_PROVIDED
+LINK_GROUP_sched-capacity := \
+	$(TEST_BLD)/sched_capacity_production.o \
+	$(TEST_BLD)/sched_capacity_aarch64_production.o \
+	$(TEST_BLD)/cpumask_production.o \
+	$(TEST_BLD)/cpumask_alloc_stub.o
+LINK_LDFLAGS_sched-capacity = -Wl,--gc-sections
+
+.PHONY: test-sched-capacity
+test-sched-capacity: $(TEST_BLD)/test_sched_capacity.elf
+	$<

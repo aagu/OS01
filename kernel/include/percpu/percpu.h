@@ -20,7 +20,7 @@
  * the remove-nr-cpus P2 dynamic-table migration; the early slot it
  * starts at is percpu.c's static bsp_boot_percpu).
  */
-#define PERCPU_DATA_SIZE  232
+#define PERCPU_DATA_SIZE  240
 #define PERCPU_SYSCALL_RSP0_OFFSET     208
 #define PERCPU_SYSCALL_USER_RSP_OFFSET 216
 /* Assembly GS-relative logical CPU index; checked against the C layout. */
@@ -59,6 +59,7 @@ struct tss_struct;
 struct sched_balance_cand {
     uint32_t cpu;
     uint32_t nr;
+    uint64_t load;
 };
 
 typedef struct percpu {
@@ -108,6 +109,8 @@ typedef struct percpu {
     uint32_t user_live_root_is_user; // aarch64 user_task：live root 是否用户根
     uint64_t syscall_rsp0;           // x86_64 SYSCALL: ring-0 stack top (mirrors tss->rsp0)
     uint64_t syscall_user_rsp;       // x86_64 SYSCALL: scratch user RSP while IF=0
+    uint32_t cpu_capacity;           // normalized CPU capacity [1..1024] (0 => 1024)
+    uint32_t cpu_arch_id;            // AArch64 MIDR_EL1[31:0] (0 on x86_64)
     // ── M3 shootdown foundations（Task 7）──
     // 这两个字段是结构体尾部：percpu_init() 的 memset 刻意不覆盖它们
     // （ipi_ready 的单次发布语义 — caller 经

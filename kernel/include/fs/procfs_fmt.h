@@ -78,6 +78,25 @@ struct procfs_stat_snap {
     struct procfs_stat_cpu cpu[];       /* flexible: ncpu entries */
 };
 
+/* /proc/cpuinfo — per-CPU heterogeneous capacity & tier topology. */
+#define PROCFS_CPUINFO_HDR_CAP   128u
+#define PROCFS_CPUINFO_LINE_CAP   96u
+
+struct procfs_cpuinfo_cpu {
+    uint32_t online;
+    uint32_t capacity;
+    uint32_t tier;                      /* enum sched_cpu_tier */
+    uint32_t arch_id;                   /* AArch64 MIDR_EL1[31:0], 0 on x86_64 */
+};
+
+struct procfs_cpuinfo_snap {
+    uint32_t asymmetric;
+    uint32_t max_capacity;
+    uint32_t min_capacity;
+    uint32_t ncpu;
+    struct procfs_cpuinfo_cpu cpu[];
+};
+
 /* /proc/thermal — group copy of the thermal cache entry. */
 struct procfs_thermal_snap {
     int32_t  temp_mc;
@@ -136,6 +155,8 @@ int procfs_fmt_pid_stat(const struct procfs_task_snap *s,
                         char *buf, size_t bufsz);
 int procfs_fmt_stat(const struct procfs_stat_snap *s,
                     char *buf, size_t bufsz);
+int procfs_fmt_cpuinfo(const struct procfs_cpuinfo_snap *s,
+                       char *buf, size_t bufsz);
 int procfs_fmt_thermal(const struct procfs_thermal_snap *s,
                        char *buf, size_t bufsz);
 int procfs_fmt_meminfo(const struct procfs_meminfo_snap *s,

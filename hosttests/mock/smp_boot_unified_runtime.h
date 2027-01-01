@@ -28,4 +28,9 @@ void arch_local_irq_enable(void);
 void smp_test_arch_mb(void);
 #define arch_mb() smp_test_arch_mb()
 
+
+/* Stub for HETERO-SCHED capacity finalization hook in kernel/core/smp.c */
+#define _KERNEL_SCHED_CAPACITY_H 1
+#define sched_capacity_finalize(ncpus) ((void)(ncpus))
+
 #endif /* SMP_BOOT_UNIFIED_RUNTIME_H */

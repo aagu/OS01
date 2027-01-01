@@ -36,9 +36,9 @@ extern void xhci_hotplug_stats_get(struct xhci_hotplug_stats *out) __attribute__
 // Root index of the first per-process directory: the fixed entries come
 // first and /proc/trace (tracing builds) sits right after /proc/usbstat.
 #ifdef CONFIG_KERNEL_EVENT_TRACE
-#define PROCFS_ROOT_TASK_INDEX 13
+#define PROCFS_ROOT_TASK_INDEX 14
 #else
-#define PROCFS_ROOT_TASK_INDEX 12
+#define PROCFS_ROOT_TASK_INDEX 13
 #endif
 
 // ── State char for /proc/<pid>/status ───────────────────────
@@ -546,6 +546,7 @@ static int procfs_read(vfs_node_t *node, uint64_t offset,
     switch (type) {
     case PROCFS_TYPE_STATUS:
     case PROCFS_TYPE_STAT:
+    case PROCFS_TYPE_CPUINFO:
     case PROCFS_TYPE_THERMAL:
     case PROCFS_TYPE_MEMINFO:
     case PROCFS_TYPE_BLOCK:
@@ -723,6 +724,13 @@ static int procfs_readdir(vfs_node_t *node, uint64_t index,
             entry->type = VFS_FILE;
             entry->size = 4096;
             entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_USBSTAT, 0);
+            return 0;
+        case 12:
+            // /proc/cpuinfo → per-CPU capacity, arch ID, and asymmetry summary
+            strcpy(entry->name, "cpuinfo");
+            entry->type = VFS_FILE;
+            entry->size = 4096;
+            entry->ino  = (uint32_t)(uintptr_t)PROCFS_ENCODE(PROCFS_TYPE_CPUINFO, 0);
             return 0;
 #ifdef CONFIG_KERNEL_EVENT_TRACE
         case PROCFS_ROOT_TASK_INDEX - 1:
@@ -924,6 +932,12 @@ static int procfs_iop_lookup(vfs_node_t *dir, const char *name, vfs_node_t **out
             child_type = VFS_FILE;
             child_size = 4096;
             child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_STAT, 0);
+            break;
+        }
+        if (strcmp(name, "cpuinfo") == 0) {
+            child_type = VFS_FILE;
+            child_size = 4096;
+            child_fs_data = PROCFS_ENCODE(PROCFS_TYPE_CPUINFO, 0);
             break;
         }
         if (strcmp(name, "thermal") == 0) {

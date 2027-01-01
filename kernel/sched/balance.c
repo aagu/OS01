@@ -12,6 +12,7 @@
 #include <selftest/sched_selftest_hooks.h>
 
 #include <arch/features.h>
+#include <sched/capacity.h>
 
 /* ── sched_balance_init: per-CPU candidate buffers (P3 §3.3.1) ──
  * Each running CPU gets its own preallocated candidate array of
@@ -79,27 +80,8 @@ int sched_balance_init(uint32_t ncpus)
  */
 static unsigned sched_pick_cpu_internal(const cpumask_t *allowed, bool allow_all)
 {
-    if (!allow_all && (!allowed || !allowed->bits || cpumask_empty(allowed)))
-        return num_cpus;
-    unsigned best = num_cpus;
-    uint32_t min_nr = UINT32_MAX;
-    uint32_t me = cpu_id();
-    for (uint32_t i = 0; i < num_cpus; i++) {
-        if (!allow_all && !cpumask_test(i, allowed))
-            continue;
-        if (!__atomic_load_n(&percpu_data[i].online, __ATOMIC_ACQUIRE) ||
-            !__atomic_load_n(&percpu_data[i].scheduler_ok, __ATOMIC_ACQUIRE))
-            continue;
-        uint32_t nr = __atomic_load_n(&percpu_data[i].nr_running, __ATOMIC_RELAXED);
-        /* Tiebreak: lower nr wins; equal nr prefers the caller's CPU
-         * to keep the schedule local; further equal prefers lower i. */
-        if (nr < min_nr ||
-            (nr == min_nr && (best == num_cpus || i == me))) {
-            min_nr = nr;
-            best = i;
-        }
-    }
-    return best;
+    return sched_pick_cpu_for_mask(num_cpus, allowed, allow_all,
+                                   false, cpu_id(), NULL);
 }
 
 unsigned sched_pick_cpu_mask(const cpumask_t *allowed)
@@ -218,9 +200,9 @@ static bool pull_user_task(percpu_t *dst, percpu_t *src)
 
     uint32_t dst_nr = __atomic_load_n(&dst->nr_running, __ATOMIC_RELAXED);
     uint32_t src_nr = __atomic_load_n(&src->nr_running, __ATOMIC_RELAXED);
-    if (src_nr == 0)
-        goto out_unlock;
-    if (dst_nr > 0 && src_nr <= dst_nr + 1)
+    uint32_t dst_cap = sched_cpu_capacity_of(dst);
+    uint32_t src_cap = sched_cpu_capacity_of(src);
+    if (!sched_should_pull(dst_nr, dst_cap, src_nr, src_cap))
         goto out_unlock;
 
     int64_t init_pid = __atomic_load_n(&user_init_pid, __ATOMIC_ACQUIRE);
@@ -287,6 +269,7 @@ void sched_balance(percpu_t *rq)
         return;   /* same-core reentry: the outer pass owns the buffer */
 
     uint32_t local_nr = __atomic_load_n(&rq->nr_running, __ATOMIC_RELAXED);
+    uint32_t local_cap = sched_cpu_capacity_of(rq);
 
     uint32_t count = 0;
 
@@ -296,27 +279,28 @@ void sched_balance(percpu_t *rq)
             continue;
         uint32_t nr = __atomic_load_n(&percpu_data[i].nr_running,
                                       __ATOMIC_RELAXED);
-        if (nr == 0)
-            continue;
-        if (local_nr > 0 && nr <= local_nr + 1)
+        uint32_t cap = sched_cpu_capacity_of(&percpu_data[i]);
+        if (!sched_should_pull(local_nr, local_cap, nr, cap))
             continue;
         cands[count].cpu = i;
         cands[count].nr = nr;
+        cands[count].load = sched_cpu_load_per_cap((uint64_t)nr, cap);
         count++;
     }
 
     for (uint32_t i = 1; i < count; i++) {
-        uint32_t key_cpu = cands[i].cpu;
-        uint32_t key_nr = cands[i].nr;
+        struct sched_balance_cand key = cands[i];
         uint32_t j = i;
-        while (j > 0 && (cands[j - 1].nr < key_nr ||
-                         (cands[j - 1].nr == key_nr &&
-                          cands[j - 1].cpu > key_cpu))) {
+        while (j > 0 &&
+               (cands[j - 1].load < key.load ||
+                (cands[j - 1].load == key.load &&
+                 (cands[j - 1].nr < key.nr ||
+                  (cands[j - 1].nr == key.nr &&
+                   cands[j - 1].cpu > key.cpu))))) {
             cands[j] = cands[j - 1];
             j--;
         }
-        cands[j].cpu = key_cpu;
-        cands[j].nr = key_nr;
+        cands[j] = key;
     }
 
     for (uint32_t i = 0; i < count; i++) {

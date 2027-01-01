@@ -8,6 +8,7 @@
  */
 
 #include <fs/procfs_fmt.h>
+#include <sched/capacity_types.h>
 #include <arch/thermal.h>
 
 #include <errno.h>
@@ -192,6 +193,46 @@ int procfs_fmt_stat(const struct procfs_stat_snap *s,
                        (unsigned long)s->cpu[i].epoch,
                        (unsigned long)s->cpu[i].busy_ticks,
                        (unsigned long)s->cpu[i].idle_ticks)) < 0) return rc;
+    }
+    return (int)off;
+}
+
+/* ── /proc/cpuinfo ─────────────────────────────────────────────────── */
+
+static const char *cpuinfo_tier_str(uint32_t tier)
+{
+    switch ((enum sched_cpu_tier)tier) {
+    case SCHED_CPU_TIER_BIG:    return "big";
+    case SCHED_CPU_TIER_MID:    return "mid";
+    case SCHED_CPU_TIER_LITTLE: return "little";
+    case SCHED_CPU_TIER_SYM:
+    default:                    return "sym";
+    }
+}
+
+int procfs_fmt_cpuinfo(const struct procfs_cpuinfo_snap *s,
+                       char *buf, size_t bufsz)
+{
+    if (!s || !buf || bufsz == 0)
+        return -EINVAL;
+
+    size_t off = 0;
+    int rc;
+    if ((rc = emit(buf, bufsz, &off, "Version:\t1\n")) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "Asymmetric:\t%u\n",
+                   (unsigned)(s->asymmetric ? 1u : 0u))) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "MaxCapacity:\t%u\n",
+                   (unsigned)s->max_capacity)) < 0) return rc;
+    if ((rc = emit(buf, bufsz, &off, "MinCapacity:\t%u\n",
+                   (unsigned)s->min_capacity)) < 0) return rc;
+    for (uint32_t i = 0; i < s->ncpu; i++) {
+        if ((rc = emit(buf, bufsz, &off,
+                       "cpu%u:\tonline=%u capacity=%u tier=%s arch_id=0x%08x\n",
+                       (unsigned)i,
+                       (unsigned)s->cpu[i].online,
+                       (unsigned)s->cpu[i].capacity,
+                       cpuinfo_tier_str(s->cpu[i].tier),
+                       (unsigned)s->cpu[i].arch_id)) < 0) return rc;
     }
     return (int)off;
 }

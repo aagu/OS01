@@ -81,7 +81,7 @@ static void construct_preserves_tail_layout(void)
     assert_true(percpu_data[2].tlb_ack_gen == 0x55667788u);
 
     /* Layout pins from spec §4 invariant 2. */
-    assert_true(sizeof(percpu_t) == 232);
+    assert_true(sizeof(percpu_t) == 240);
     assert_true(sizeof(percpu_t) == PERCPU_DATA_SIZE);
     assert_true(offsetof(percpu_t, syscall_rsp0) == 208);
     assert_true(offsetof(percpu_t, syscall_user_rsp) == 216);

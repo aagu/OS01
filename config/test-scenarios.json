@@ -15994,6 +15994,34 @@
         "reason": "End-to-end dual-arch two-stage QEMU reboot verification of os01-install --from-live -> UEFI boot -> ospkg verify"
       },
       "migration_status": "done"
+    },
+    {
+      "id": "sched.hetero_capacity.unit",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "hetero_capacity",
+      "trigger": "host runner invokes test_sched_capacity.elf",
+      "assertions": [
+        "AArch64 MIDR_EL1 capacity table decodes Sky1 8xA720 + 4xA520 and normalizes to 1024/386",
+        "symmetric SMP topologies normalize to 1024 with sched_is_asymmetric() == false",
+        "sched_should_pull() is oscillation-free across asymmetric and symmetric CPU pairs",
+        "sched_pick_cpu_for_mask() prefers idle big cores, spills to idle little cores, and respects affinity masks"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_sched_capacity"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_sched_capacity.c",
+        "selector": "test_sched_capacity",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "gaps": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying heterogeneous CPU capacity model, MIDR decode, placement, and oscillation-free balancing"
+      }
     }
   ]
 }

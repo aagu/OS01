@@ -50,6 +50,7 @@
 #include <arch/aarch64/early_arena.h>
 #include <arch/aarch64/early_mmu.h>
 #include <arch/aarch64/reg.h>   /* midr_el1 / midr_arch_version */
+#include <arch/aarch64/capacity.h>
 #include <arch/aarch64/boot/shootdown_probe.h>    /* aarch64_shootdown_probe (M3.5 Task 25) */
 #include <arch/aarch64/page_table.h>
 #include <arch/aarch64/ram.h>
@@ -1046,6 +1047,7 @@ void arch_boot_percpu(void)
      * the single BSP publication point (spec §5.1).  APs publish their
      * own online in secondary_idle before their boot ACK. */
     percpu_init(0, mpidr_bsp);
+    aarch64_cpu_capacity_record_self(0);
     __atomic_store_n(&percpu_data[0].online, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&num_cpus, dtb_cpu_count(), __ATOMIC_RELEASE);
     {

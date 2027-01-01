@@ -329,6 +329,94 @@ HOST_CASE(sched_aarch64_migration, test_high_cpu_pull_to_cpu64, NULL, test_high_
 HOST_CASE(sched_aarch64_migration, test_negative_gates, NULL, test_negative_gates, NULL);
 HOST_CASE(sched_aarch64_migration, test_load_fixtures, NULL, test_load_fixtures, NULL);
 HOST_CASE(sched_aarch64_migration, test_interleave_load_drops_before_lock, NULL, test_interleave_load_drops_before_lock, NULL);
+TEST_FUNC(test_hetero_big_pulls_from_little)
+{
+    /* 2-CPU asymmetric pair: CPU0 = big (1024), CPU1 = little (386). */
+    init_ready_cpus(2);
+    percpu_data[0].cpu_capacity = 1024u;
+    percpu_data[1].cpu_capacity = 386u;
+
+    /* Case 1: Idle big core rescues sole queued user task from little core. */
+    task_t t1 = make_user_task(60, 1, 0x3ULL, 10, 20);
+    enqueue_task(&t1, &percpu_data[1]);
+
+    sched_balance(&percpu_data[0]);
+    assert_eq(0, (int)t1.cpu);
+    assert_eq(1, (int)percpu_data[0].nr_running);
+    assert_eq(0, (int)percpu_data[1].nr_running);
+
+    /* Case 2: Busy big core (nr=1) pulls from overloaded little core (nr=2):
+     * 2/386 > 2/1024 -> pulls 1 task, leaving big=2, little=1. */
+    task_t t2 = make_user_task(61, 1, 0x3ULL, 10, 25);
+    task_t t3 = make_user_task(62, 1, 0x3ULL, 10, 30);
+    enqueue_task(&t2, &percpu_data[1]);
+    enqueue_task(&t3, &percpu_data[1]);
+
+    sched_balance(&percpu_data[0]);
+    assert_eq(2, (int)percpu_data[0].nr_running);
+    assert_eq(1, (int)percpu_data[1].nr_running);
+    /* Re-running balance from little (nr=1) against big (nr=2) must NOT bounce back. */
+    sched_balance(&percpu_data[1]);
+    assert_eq(2, (int)percpu_data[0].nr_running);
+    assert_eq(1, (int)percpu_data[1].nr_running);
+}
+
+TEST_FUNC(test_hetero_little_respects_big_sole_task)
+{
+    /* CPU0 = big (1024), CPU1 = little (386). */
+    init_ready_cpus(2);
+    percpu_data[0].cpu_capacity = 1024u;
+    percpu_data[1].cpu_capacity = 386u;
+
+    /* Idle little core must NOT steal sole queued task off a big core. */
+    task_t t1 = make_user_task(70, 0, 0x3ULL, 10, 20);
+    enqueue_task(&t1, &percpu_data[0]);
+
+    sched_balance(&percpu_data[1]);
+    assert_eq(0, (int)t1.cpu);
+    assert_eq(1, (int)percpu_data[0].nr_running);
+    assert_eq(0, (int)percpu_data[1].nr_running);
+
+    /* Once big core has 2 queued tasks, idle little core pulls 1. */
+    task_t t2 = make_user_task(71, 0, 0x3ULL, 10, 30);
+    enqueue_task(&t2, &percpu_data[0]);
+
+    sched_balance(&percpu_data[1]);
+    assert_eq(1, (int)percpu_data[0].nr_running);
+    assert_eq(1, (int)percpu_data[1].nr_running);
+}
+
+TEST_FUNC(test_hetero_candidate_sort_load_per_cap)
+{
+    /* 3 CPUs: CPU0 = idle big (1024), CPU1 = big (1024) with 3 tasks (3/1024 = 3072),
+     * CPU2 = little (386) with 2 tasks (2/386 = 5433).
+     * Candidate sort by load_per_cap must pull from CPU2 (little) first. */
+    init_ready_cpus(3);
+    percpu_data[0].cpu_capacity = 1024u;
+    percpu_data[1].cpu_capacity = 1024u;
+    percpu_data[2].cpu_capacity = 386u;
+
+    task_t b1 = make_user_task(80, 1, 0x7ULL, 10, 10);
+    task_t b2 = make_user_task(81, 1, 0x7ULL, 10, 20);
+    task_t b3 = make_user_task(82, 1, 0x7ULL, 10, 30);
+    enqueue_task(&b1, &percpu_data[1]);
+    enqueue_task(&b2, &percpu_data[1]);
+    enqueue_task(&b3, &percpu_data[1]);
+
+    task_t l1 = make_user_task(83, 2, 0x7ULL, 10, 15);
+    task_t l2 = make_user_task(84, 2, 0x7ULL, 10, 25);
+    enqueue_task(&l1, &percpu_data[2]);
+    enqueue_task(&l2, &percpu_data[2]);
+
+    sched_balance(&percpu_data[0]);
+    assert_eq(1, (int)percpu_data[0].nr_running);
+    assert_eq(3, (int)percpu_data[1].nr_running);
+    assert_eq(1, (int)percpu_data[2].nr_running);
+}
+
 HOST_CASE(sched_aarch64_migration, test_interleave_wake_retries_after_migration, NULL, test_interleave_wake_retries_after_migration, NULL);
+HOST_CASE(sched_aarch64_migration, test_hetero_big_pulls_from_little, NULL, test_hetero_big_pulls_from_little, NULL);
+HOST_CASE(sched_aarch64_migration, test_hetero_little_respects_big_sole_task, NULL, test_hetero_little_respects_big_sole_task, NULL);
+HOST_CASE(sched_aarch64_migration, test_hetero_candidate_sort_load_per_cap, NULL, test_hetero_candidate_sort_load_per_cap, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

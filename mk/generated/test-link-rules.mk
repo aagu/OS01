@@ -954,6 +954,12 @@ $(TEST_BLD)/test_sched_aarch64_migration.o: $(TEST_CASES)/test_sched_aarch64_mig
 $(TEST_BLD)/test_sched_aarch64_migration.elf: $(TEST_BLD)/test_sched_aarch64_migration.o $(LINK_GROUP_sched-aarch64-migration)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-aarch64-migration) -o $@ $^
 
+$(TEST_BLD)/test_sched_capacity.o: $(TEST_CASES)/test_sched_capacity.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-capacity)),$(LINK_CFLAGS_sched-capacity),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_sched_capacity.elf: $(TEST_BLD)/test_sched_capacity.o $(LINK_GROUP_sched-capacity)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_sched-capacity) -o $@ $^
+
 $(TEST_BLD)/test_sched_exec.o: $(TEST_CASES)/test_sched_exec.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_sched-exec)),$(LINK_CFLAGS_sched-exec),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
