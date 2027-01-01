@@ -24,7 +24,7 @@ const shell_app_desc_t g_shell_apps[SHELL_APP_COUNT] = {
         .label = "系统监控",
         .alias1 = "monitor",
         .alias2 = "cpu",
-        .exec_path = "/bin/monitor",
+        .exec_path = "/bin/pulse",
         .icon = GFX_ICON_MONITOR,
         .pin_mask = SHELL_PIN_DESKTOP | SHELL_PIN_COMPACT | SHELL_PIN_MOBILE,
     },

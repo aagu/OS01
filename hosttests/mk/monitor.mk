@@ -268,7 +268,7 @@ test-monitor-model: $(TEST_BLD)/test_monitor_user_suite.elf
 # sample, and finite plain --samples output with unknown-argument
 # rejection.
 MONITOR_RENDER_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user
-MONITOR_MAIN_CFLAGS := $(MONITOR_RENDER_CFLAGS) -I$(TESTS_DIR)/libgfx \
+MONITOR_MAIN_CFLAGS := $(MONITOR_RENDER_CFLAGS) \
     -Dmain=monitor_main \
     -Disatty=mon_test_isatty \
     -Dtcgetattr=mon_test_tcgetattr \
@@ -280,8 +280,7 @@ MONITOR_MAIN_CFLAGS := $(MONITOR_RENDER_CFLAGS) -I$(TESTS_DIR)/libgfx \
     -Dread=mon_main_read \
     -Dmonitor_collect=mon_test_collect \
     -Dmonitor_sample_destroy=mon_test_sample_destroy \
-    -Derrno=mon_test_errno \
-    -DMONITOR_HOST_TEST_NO_WM
+    -Derrno=mon_test_errno
 MONITOR_RENDER_PROD_CFLAGS := $(MONITOR_RENDER_CFLAGS) -Dfprintf=mon_test_fprintf -Dfflush=mon_test_fflush
 
 $(TEST_BLD)/monitor_render_production.o: $(TESTS_DIR)/user/monitor/render.c \
@@ -292,6 +291,7 @@ $(TEST_BLD)/monitor_render_production.o: $(TESTS_DIR)/user/monitor/render.c \
 	$(HOST_CC) $(MONITOR_RENDER_PROD_CFLAGS) -c $< -o $@
 
 $(TEST_BLD)/monitor_main_production.o: $(TESTS_DIR)/user/monitor/monitor.c \
+		$(TESTS_DIR)/user/monitor/options.h \
 		$(TESTS_DIR)/user/monitor/render.h \
 		$(TESTS_DIR)/user/monitor/model.h \
 		$(TESTS_DIR)/user/monitor/collect.h
@@ -300,7 +300,7 @@ $(TEST_BLD)/monitor_main_production.o: $(TESTS_DIR)/user/monitor/monitor.c \
 
 # Aggregated monitor userland suite (@os01-test link: monitor-user-suite)
 LINK_CFLAGS_monitor-user-suite = $(HOST_CFLAGS) $(LIBC_INC) -I$(TESTS_DIR)/user
-LINK_GROUP_monitor-user-suite = $(TEST_BLD)/monitor_collect_production.o $(TEST_BLD)/monitor_model_production.o $(TEST_BLD)/monitor_render_production.o $(TEST_BLD)/monitor_main_production.o $(TEST_BLD)/monitor_wm_theme.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_GROUP_monitor-user-suite = $(TEST_BLD)/monitor_collect_production.o $(TEST_BLD)/monitor_model_production.o $(TEST_BLD)/monitor_render_production.o $(TEST_BLD)/monitor_main_production.o
 LINK_LDFLAGS_monitor-user-suite = -Wl,--gc-sections
 
 .PHONY: test-monitor-render

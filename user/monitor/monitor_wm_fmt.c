@@ -41,7 +41,8 @@ void monitor_wm_fmt_cpu_summary(const struct monitor_model *m, char *out, size_t
     }
     char pct[16];
     fmt_pct(&m->total_cpu, pct, sizeof(pct));
-    snprintf(out, cap, "CPU: %s (%u cores)", pct, (unsigned)m->ncpu_rows);
+    snprintf(out, cap, "CPU: %s (%u %s)", pct, (unsigned)m->ncpu_rows,
+             m->ncpu_rows == 1 ? "core" : "cores");
 }
 
 void monitor_wm_fmt_mem_summary(const struct monitor_model *m, char *out, size_t cap)
@@ -91,16 +92,6 @@ void monitor_wm_fmt_cpu_row(const struct monitor_cpu_row *row, char *out, size_t
     char pct[16];
     fmt_pct(&row->pct, pct, sizeof(pct));
     snprintf(out, cap, "cpu%-2u %6s", (unsigned)row->cpu_id, pct);
-}
-
-void monitor_wm_fmt_cpu_overflow(uint32_t ncpu, char *out, size_t cap)
-{
-    if (!out || cap == 0u) return;
-    if (ncpu <= MONITOR_WM_MAX_CPU_LABELS) {
-        out[0] = '\0';
-        return;
-    }
-    snprintf(out, cap, "+%u more CPUs", (unsigned)(ncpu - MONITOR_WM_MAX_CPU_LABELS));
 }
 
 void monitor_wm_fmt_proc_row(const struct monitor_process_row *row, char *out, size_t cap)

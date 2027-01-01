@@ -170,7 +170,7 @@ make test-qemu SUITE=gui
 #### `libgui` 退役状态（2027-01-01）
 
 - `libgui/` 源码、公共头、内部头、构建脚本与 sysroot staging 已删除；`libgui.so` 不再构建或随镜像发布。
-- 依赖它的原生应用已迁移：`user/wm` 使用 `libgfx` 光标资产，`/bin/monitor --windowed` 与 `/bin/wm_gui_app` 使用 `libui.so`，`/bin/files`、`/bin/settings`、`/bin/packages`、`/bin/wm_shell`、`/bin/ui_gallery` 本来就基于 `libui.so`。
+- 依赖它的原生应用已迁移：`user/wm` 使用 `libgfx` 光标资产，`/bin/pulse` 与 `/bin/wm_gui_app` 使用 `libui.so`，`/bin/files`、`/bin/settings`、`/bin/packages`、`/bin/wm_shell`、`/bin/ui_gallery` 本来就基于 `libui.so`。
 - 光标图标资产保留在 `libgfx/gfx_cursor_icon.{h,c}`（由 `tools/gen_cursor_icon.py` 从 `libgfx/assets/cursor-arrow.png` 生成）。
 - 运行时库聚合包由 `config/packages/libgui/` 更名为 `config/packages/gui-libs/`（只含 `libgfx.so`、`libwm.so`、`libui.so` 与 FreeType 许可证）。
 - 已删除的 `libgui` 测试：宿主 `test_gui_platform`/`test_gui_integration_suite`/`test_gui_widget_suite`/`test_gui_input_suite`/`test_gui_lifecycle`/`test_gui_windowed`/`test_gui_m3_widgets` 及 `gui-widget-public-types`/`gui_build_audit.py`/`test-gui-incremental`；QEMU `SUITE=gui`、`gui_input_test.py`、`test_gui_runner.py`；陷阱探针 `test_lvgl`/`test_gui_fault`/`test_gui_input`。分辨率/租约回归改用 `user/test_display_owner watch` / `hold`（纯 `libgfx`）。
@@ -541,15 +541,17 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - `/bin/wmclip`：无参数时从 stdin 聚合至 EOF（上限 3840 字节，超长或读错误时不提交），空输入或 `--clear` 执行清空；随 `desktop` 包发布。
 - 在 `dte` 中通过 ash 文件重定向调用：`exec -s /bin/ash -c '/bin/wmclip < /tmp/notes.txt'`、`exec -s /bin/ash -c 'cat /dev/wm/clipboard > /tmp/from-clip.txt'`、`exec -s /bin/ash -c 'echo 640 400 > /dev/wm/resize'`。
 
-### 3. 窗口化系统监控面板（`user/monitor --windowed`）
+### 3. 窗口化系统监控面板（`/bin/pulse`）
 
 - `/proc/stat` 采集上限扩展为 `MONITOR_MAX_CPU = 64`、`MONITOR_STAT_CAP = 8320`（`uint64_t seen_cpu` + 堆分配缓冲），兼容 `aarch64` / `x86_64` 多核拓扑。
-- `--windowed` 模式基于 `libui.so`（`ui_wm_app_*` + `UI_SCROLL_VIEW`/`ui_tabs` 声明式界面）按 `CLOCK_MONOTONIC` 每秒刷新总览、Per-CPU 利用率与 Top 进程，严格经由 `libwm` 呈现（零 `/dev/fb`/`/dev/gfx0` 旁路），支持 `q`/`Q`/关闭按钮/`SIGINT`/`SIGTERM` 退出与 `--probe`（`ready` / `rounds` / `ncpu` / `nproc` / `width` / `height`）；窗口尺寸变化经 `ui_get_viewport()` 同步到 probe。
+- `user/monitor/` 的两个入口共用 `collect.c` 和 `model.c`。桌面包提供 `/bin/pulse`，由桌面启动器直接运行。应用包提供 `/bin/monitor`，支持 TTY 和 `--samples N` 纯文本输出。
+- `pulse` 使用 `libui.so` 和 `libwm`，每秒按 `CLOCK_MONOTONIC` 采样一次。总览显示 CPU、内存最近 60 次采样、温度和前 12 个进程。图表右侧为最新值，缺失数据留空。窗口宽度低于 540 dp 时两张图上下排列。CPU 页显示全部核心及利用率，进程页按 CPU 占用排序并按可见范围绘制列表。
+- 用 `1/2/3` 或 `Tab` 切换页面，`t` 切换明暗主题，`q`、关闭按钮、`SIGINT` 或 `SIGTERM` 退出。支持 `--socket`、`--width`、`--height`、`--title`、`--instance`、`--seed`、`--dark 0|1`、`--light`、`--tab overview|cpu|procs` 和 `--samples N`。用 `--probe PATH` 写出采样轮次、CPU 和进程数量、窗口尺寸、主题、标签页及实例编号。
 
 ### 4. 双架构 E2E 门禁入口
 
 - `qemutests/wm_e2e_test.py` 与 `qemutests/terminal_wm_e2e.py` 均支持 `--arch {x86_64,aarch64}` 与 `--qemu`（`aarch64` 使用 `bochs-display` + `usb_input="direct"` + `modern_virtio_mmio=True`）。
-- `terminal_wm_e2e.py` 新增 Stage 7a（跨窗口复制/粘贴 + 源客户端断连持久化）、7b（`/bin/dte -V` + OSC 52 粘贴 C 源码并 `/bin/tcc` 编译运行）与 7c（`/bin/monitor --windowed --probe` 实时采样与退出）。
+- `terminal_wm_e2e.py` 新增 Stage 7a（跨窗口复制/粘贴 + 源客户端断连持久化）、7b（`/bin/dte -V` + OSC 52 粘贴 C 源码并 `/bin/tcc` 编译运行）与 7c（`/bin/pulse --probe` 实时采样与退出）。
 - Make 入口：`make PROFILE=x86_64-clang test-qemu SUITE=wm`、`make PROFILE=x86_64-clang test-qemu SUITE=terminal-wm`、`make PROFILE=aarch64-clang test-aarch64-wm`、`make PROFILE=aarch64-clang test-aarch64-terminal-wm`。
 
 ---
@@ -561,7 +563,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 ### 1. 传输抽象与无显示器远程工作流
 
 - `libwm` 的 `wm_connect()` 同时支持本地 `AF_UNIX`（`NULL` / `/path` / `unix://...`，沿用 v1 零拷贝 SHM 路径零退化）与 TCP 端点（`tcp://<ipv4|localhost>:<port>`，自动协商 `WM_PROTO_VERSION_V2 = 2` 及 `WM_CAP_INLINE_PIXELS | WM_CAP_LZ4_PIXELS | WM_CAP_CLIPBOARD`）。
-- 当 RPi 5 等目标板未接显示器（`/dev/fb` 未注册、无需运行板端 `user/wm`）时，主力机只需运行原生 `tools/wm-viewer` 并通过 Dropbear SSH 反向端口转发（`ssh -R 127.0.0.1:7100:127.0.0.1:7100 root@<rpi5>`，已开启 `DROPBEAR_SVR_LOCALTCPFWD=1` / `DROPBEAR_SVR_REMOTETCPFWD=1`），在目标板执行 `WM_SOCKET=tcp://127.0.0.1:7100 /bin/terminal --windowed` 或 `/bin/monitor --windowed` 即可在主力机直接以原生窗口渲染并交互操作。
+- 当 RPi 5 等目标板未接显示器（`/dev/fb` 未注册、无需运行板端 `user/wm`）时，主力机只需运行原生 `tools/wm-viewer` 并通过 Dropbear SSH 反向端口转发（`ssh -R 127.0.0.1:7100:127.0.0.1:7100 root@<rpi5>`，已开启 `DROPBEAR_SVR_LOCALTCPFWD=1` / `DROPBEAR_SVR_REMOTETCPFWD=1`），在目标板执行 `WM_SOCKET=tcp://127.0.0.1:7100 /bin/terminal --windowed` 或 `/bin/pulse` 即可在主力机直接以原生窗口渲染并交互操作。
 - 若目标板同时运行本地 `user/wm`，可通过 `wm --listen-tcp 127.0.0.1:7100` 开启可选 TCP 监听，与本地 `AF_UNIX` 客户端并发共存；TCP 客户端严禁 SHM 挂载（统一返回 `WM_ERR_PERMISSION`）并受每客户端 64 MiB inline 像素预算约束。
 
 ### 2. LZ4 脏矩形增量帧与双缓冲防残影
@@ -898,7 +900,7 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 
 - **光标资产下沉 `libgfx`**：`tools/gen_cursor_icon.py` 改为从 `libgfx/assets/cursor-arrow.png` 生成 `libgfx/gfx_cursor_icon.c` 与黄金图 `libgfx/assets/cursor-arrow-16x24.txt`，公开头 `<gfx_cursor_icon.h>` 提供 `gfx_cursor_icon_get{,_scaled}()`；`user/wm` 改用 `libgfx` API 并移除 `-lgui`；`libgui` 的 `gui_bitmap_argb8888_t` 改为 `gfx_bitmap_argb8888_t` 别名，`gui_cursor_icon_get*` 委托 `libgfx`（单份像素数据）。
 - **`/bin/wm_gui_app` 迁移至 `libui.so`**：改为 `ui_wm_app_*` + `UI_COLUMN`/`ui_button` 声明式实现，保留 `--socket/--title/--width/--height/--probe` 与 `ready/clicks/keys/width/height` probe 字段，链接改为 `-lui -lwm -lgfx -lm`。
-- **`/bin/monitor --windowed` 迁移至 `libui.so`**：`monitor_wm.c` 改用 `ui_wm_app_*`、`ui_tabs`、`UI_SCROLL_VIEW` 与 `ui_text` 声明式渲染，保留 1 秒采样周期、`1/2/3/Tab/t/q` 热键、`--samples/--seed/--dark/--title/--instance/--probe` 与 probe 字段；`libui` 新增 `ui_get_viewport()` 供窗口尺寸同步。
+- **`/bin/pulse` 使用 `libui.so`**：`monitor_wm.c` 改用 `ui_wm_app_*`、`ui_tabs`、`UI_SCROLL_VIEW` 与 `ui_text` 声明式渲染，保留 1 秒采样周期、`1/2/3/Tab/t/q` 热键、`--samples/--seed/--dark/--title/--instance/--probe` 与 probe 字段；`libui` 新增 `ui_get_viewport()` 供窗口尺寸同步。
 - **`/bin/gui_gallery` 退役**：由 `/bin/ui_gallery` 取代，删除 `user/gui_gallery/`、`tools/tests/test_gui_gallery_golden.sh`、`tests/golden/gui6a/`，`desktop` 包 recipe revision 2 → 3。
 - **剩余 `libgui` 消费者**：`user/test_lvgl`、`user/test_gui_fault`、`user/test_gui_input` 三个 libgui 专用探针已在 2027-01-01 的完整退役中删除（见下节）。
 - **验证**：

@@ -80,6 +80,7 @@ static void test_cli_privileged_fd_and_options(void)
 static void test_apps_catalog_matching_and_filtering(void)
 {
     assert_eq((int)SHELL_APP_TERMINAL, (int)shell_app_match_title("Terminal - /bin/sh"));
+    assert_eq(0, strcmp(g_shell_apps[SHELL_APP_MONITOR].exec_path, "/bin/pulse"));
     assert_eq((int)SHELL_APP_MONITOR, (int)shell_app_match_title("OS01 CPU Monitor"));
     assert_eq((int)SHELL_APP_FILES, (int)shell_app_match_title("文件管理器"));
     assert_eq((int)SHELL_APP_PACKAGES, (int)shell_app_match_title("ospkg packages"));

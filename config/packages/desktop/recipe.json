@@ -41,6 +41,11 @@
       "path": "/bin/console"
     },
     {
+      "from": "artifact/pulse.elf",
+      "mode": "0755",
+      "path": "/bin/pulse"
+    },
+    {
       "from": "artifact/terminal.elf",
       "mode": "0755",
       "path": "/bin/terminal"
@@ -88,7 +93,7 @@
   "links": [],
   "name": "desktop",
   "protected": false,
-  "revision": 4,
+  "revision": 5,
   "services": [],
   "startup": [
     {
