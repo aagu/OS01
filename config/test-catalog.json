@@ -5955,7 +5955,8 @@
         "test_backend_walk_4k_gates_and_4bit_protnone_roundtrip",
         "test_cow_replace_prewrite_failure",
         "test_cow_replace_postwrite_mismatch",
-        "test_user_stack_writer_across_l2_boundary"
+        "test_user_stack_writer_across_l2_boundary",
+        "test_backend_user_batch_admission_and_ops"
       ],
       "source": "hosttests/cases/test_aarch64_backend_4k.c",
       "subject": "aarch64-backend-4k",

@@ -122,7 +122,7 @@ static inline void __attribute__((always_inline)) raw_spin_lock(spinlock_T *lock
             "   b.eq   2f\n\t"
             "   wfe\n\t"
             "   b      1b\n\t"
-            "2:\n\t"
+            "2: clrex\n\t"
             : "=&r"(cur)
             : "r"(&lock->ticket.owner), "r"(my_ticket)
             : "cc", "memory"
