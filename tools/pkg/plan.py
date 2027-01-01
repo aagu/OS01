@@ -34,6 +34,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.pkg._common import (  # noqa: E402
+    load_image_set as _common_load_image_set,
+    sha256_bytes as _sha256_bytes,
+    sha256_file as _sha256_file,
+)
 from tools.pkg.cache import Cache, CacheError, CONTEXT_KEYS  # noqa: E402
 
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -74,18 +79,6 @@ class OfflineMissingError(PlanError):
             if item.get("prepare"):
                 lines.append(f"    prepare: {item['prepare']}")
         super().__init__("\n".join(lines))
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _canonical(data: Any) -> bytes:
@@ -1137,16 +1130,7 @@ def resolve(
 # ── CLI ────────────────────────────────────────────────────────────────────
 
 def load_image_set(name: str, set_dir: str | os.PathLike[str]) -> dict[str, Any]:
-    path = Path(set_dir) / f"{name}.json"
-    data = _read_json(path, "image set")
-    if not isinstance(data, dict):
-        raise PlanError(f"image set {path} must be an object")
-    roots = data.get("roots")
-    if not isinstance(roots, list) or not roots or any(not isinstance(r, str) or not r for r in roots):
-        raise PlanError(f"image set {name!r} must declare a non-empty roots list")
-    if len(set(roots)) != len(roots):
-        raise PlanError(f"image set {name!r} has duplicate roots")
-    return data
+    return _common_load_image_set(name, set_dir, error_cls=PlanError)
 
 
 def _format_explain(

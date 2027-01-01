@@ -43,6 +43,7 @@ if str(ROOT) not in sys.path:
 
 from tools.pkg import plan as plan_mod  # noqa: E402
 from tools.pkg import release, signing, v2  # noqa: E402
+from tools.pkg._common import sha256_bytes as _sha256_bytes  # noqa: E402
 
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 IDENTITY_HASH_RE = re.compile(r"^[0-9a-f]{64}\\.json$")
@@ -59,10 +60,6 @@ class GcsPreconditionError(GcsStoreError):
 
 class GcsConflictError(GcsStoreError):
     pass
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _write_local(path: Path, data: bytes) -> None:

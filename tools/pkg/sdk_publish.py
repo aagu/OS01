@@ -10,7 +10,6 @@ Layout under ``gs://<bucket>/sdk/<profile>/``:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import io
 import json
 import os
@@ -33,8 +32,11 @@ PROFILE_PLATFORMS = {
 }
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.pkg._common import sha256_bytes as _sha256_bytes  # noqa: E402
 
 
 def build_sdk_bundle_zip(sdk_dir: Path) -> tuple[dict[str, Any], bytes]:

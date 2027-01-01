@@ -16,12 +16,18 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Iterator
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.pkg._common import sha256_bytes as _sha256, sha256_file as _sha256_file  # noqa: E402
 
 DEFAULT_CACHE_ROOT = Path.home() / ".cache" / "os01" / "objects" / "sha256"
 CONTEXT_KEYS = ("target", "abi", "variant", "mode", "platform")
@@ -29,18 +35,6 @@ CONTEXT_KEYS = ("target", "abi", "variant", "mode", "platform")
 
 class CacheError(RuntimeError):
     pass
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 class Cache:

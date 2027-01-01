@@ -35,6 +35,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools.pkg._common import (  # noqa: E402
+    resolve_store_url as _common_resolve_store_url,
+    sha256_bytes as _sha256_bytes,
+)
 from tools.pkg.cache import Cache, CacheError  # noqa: E402
 from tools.pkg.plan import (  # noqa: E402
     OUTPUT_DOMAINS,
@@ -57,26 +61,12 @@ class MaterializeError(RuntimeError):
     pass
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _default_remote_store() -> str | None:
-    if os.environ.get("OS01_PKG_NO_REMOTE") == "1":
-        return None
-    env_url = os.environ.get("OS01_PKG_STORE_URL", "").strip()
-    if env_url:
-        return env_url.rstrip("/")
-    policy_path = ROOT / "config" / "ospkg" / "release-policy.json"
-    if policy_path.is_file():
-        try:
-            policy = json.loads(policy_path.read_text(encoding="utf-8"))
-            url = (policy.get("store") or {}).get("url")
-            if isinstance(url, str) and url.strip():
-                return url.strip().rstrip("/")
-        except (OSError, json.JSONDecodeError):
-            pass
-    return None
+    return _common_resolve_store_url(
+        ROOT / "config" / "ospkg" / "release-policy.json",
+        honor_env=True,
+        allow_missing=True,
+    )
 
 
 def _fetch_remote_object(store_url: str, digest: str, expected_size: int) -> bytes:

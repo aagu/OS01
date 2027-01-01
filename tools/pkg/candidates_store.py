@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import hashlib
 import io
 import json
 import os
@@ -33,12 +32,18 @@ from pathlib import Path
 from typing import Any
 
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.pkg._common import (  # noqa: E402
+    parse_rfc3339 as _parse_rfc3339,
+    sha256_bytes as _sha256_bytes,
+)
+
+
 class CandidateStoreError(RuntimeError):
     pass
-
-
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def _resolve_store_url_and_bucket(
@@ -251,12 +256,6 @@ def fetch_candidates(
         "archive_sha256": bundle["archive_sha256"],
         "packages": sorted(manifest.get("packages", {}).keys()),
     }
-
-
-def _parse_rfc3339(ts: str) -> dt.datetime:
-    if ts.endswith("Z"):
-        ts = ts[:-1] + "+00:00"
-    return dt.datetime.fromisoformat(ts).astimezone(dt.timezone.utc)
 
 
 def _list_gcs_objects(

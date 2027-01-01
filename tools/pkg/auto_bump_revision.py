@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -27,6 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.pkg import native, plan, signing, v2  # noqa: E402
+from tools.pkg._common import resolve_store_url as _common_resolve_store_url  # noqa: E402
 
 
 class AutoBumpError(RuntimeError):
@@ -44,13 +46,9 @@ PROFILE_DEFAULT_PLATFORMS = {
 
 
 def _resolve_store_url(policy_path: Path, base_url: str | None) -> str:
-    if base_url:
-        return base_url.rstrip("/")
-    policy = json.loads(policy_path.read_text(encoding="utf-8"))
-    url = (policy.get("store") or {}).get("url")
-    if not isinstance(url, str) or not url.strip():
-        raise AutoBumpError(f"store.url missing in {policy_path}")
-    return url.strip().rstrip("/")
+    url = _common_resolve_store_url(policy_path, base_url, error_cls=AutoBumpError)
+    assert url is not None
+    return url
 
 
 def _public_get_bytes(url: str) -> bytes | None:
@@ -378,10 +376,26 @@ def preflight(
     offline: bool = False,
     base_url: str | None = None,
     channels: tuple[str, ...] = ("testing", "stable"),
+    strict_ci: bool = False,
+    sdk_json_path: Path | None = None,
     out_path: Path | None = None,
 ) -> dict[str, Any]:
     """Read-only fast preflight validation for OSPKG metadata, closure, inittab SSOT, and remote revisions."""
     errors: list[str] = []
+    warnings: list[str] = []
+    skipped_checks: list[str] = []
+    effective_strict_ci = bool(strict_ci or os.environ.get("OSPKG_STRICT_CI") == "1")
+
+    packages_dir_env = os.environ.get("PACKAGES_DIR", "").strip()
+    if packages_dir_env:
+        msg = (
+            f"PACKAGES_DIR={packages_dir_env!r} is set in environment "
+            "(local source override bypasses GCS pkg-cache and is forbidden in CI releases)"
+        )
+        if effective_strict_ci:
+            errors.append(msg)
+        else:
+            warnings.append(msg)
 
     if not lock_path.is_file():
         raise AutoBumpError(f"lock file not found: {lock_path}")
@@ -509,9 +523,41 @@ def preflight(
                     f"{inittab_path}:{lineno}: duplicate startup id {sid!r} is already managed by package metadata"
                 )
 
+    # 2b. Optional SDK manifest target/ABI parity check
+    if sdk_json_path is not None:
+        if not sdk_json_path.is_file():
+            errors.append(f"sdk.json not found: {sdk_json_path}")
+        else:
+            try:
+                sdk_doc = json.loads(sdk_json_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                errors.append(f"cannot read sdk.json {sdk_json_path}: {exc}")
+            else:
+                sdk_prof = sdk_doc.get("profile")
+                sdk_target = sdk_doc.get("target")
+                sdk_abi = sdk_doc.get("abi")
+                if not isinstance(sdk_prof, str) or sdk_prof not in lock_targets:
+                    errors.append(
+                        f"sdk.json {sdk_json_path}: profile {sdk_prof!r} not found in {lock_path}"
+                    )
+                else:
+                    lt = lock_targets[sdk_prof]
+                    exp_target = lt.get("target")
+                    exp_abi = lt.get("abi")
+                    if exp_target and sdk_target != exp_target:
+                        errors.append(
+                            f"sdk.json {sdk_json_path}: target {sdk_target!r} != lock target {exp_target!r} for {sdk_prof}"
+                        )
+                    if exp_abi and sdk_abi != exp_abi:
+                        errors.append(
+                            f"sdk.json {sdk_json_path}: abi {sdk_abi!r} != lock abi {exp_abi!r} for {sdk_prof}"
+                        )
+
     # 3. Online remote revision pre-check (when not offline and revisions are available)
     remote_checks: dict[str, int] = {}
-    if not offline:
+    if offline:
+        skipped_checks.append("remote_revision_monotonicity")
+    else:
         eff_lock_path = resolved_lock_path if resolved_lock_path is not None else lock_path
         if resolved_lock_path is not None and not resolved_lock_path.is_file():
             errors.append(f"resolved lock file not found: {resolved_lock_path}")
@@ -593,12 +639,15 @@ def preflight(
     result = {
         "status": "ok",
         "offline": offline,
+        "strict_ci": effective_strict_ci,
         "profiles": list(profiles),
         "checked_external_packages": len(ext_pkgs),
         "checked_native_recipes": len(recipes),
         "checked_image_sets": checked_sets,
         "checked_inittab_files": checked_inittabs,
         "remote_checks": remote_checks,
+        "warnings": warnings,
+        "skipped_checks": skipped_checks,
     }
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -635,6 +684,8 @@ def main(argv: list[str] | None = None) -> int:
     p_pre.add_argument("--policy", default=ROOT / "config" / "ospkg" / "release-policy.json", type=Path)
     p_pre.add_argument("--resolved-lock", default=None, type=Path)
     p_pre.add_argument("--offline", action="store_true")
+    p_pre.add_argument("--strict-ci", action="store_true", help="Treat CI-only violations (e.g. PACKAGES_DIR) as fatal errors")
+    p_pre.add_argument("--sdk-json", default=None, type=Path, help="Optional sdk.json to verify target/ABI parity against lock")
     p_pre.add_argument("--base-url", default=None)
     p_pre.add_argument("--out", default=None, type=Path)
 
@@ -675,6 +726,8 @@ def main(argv: list[str] | None = None) -> int:
                 resolved_lock_path=args.resolved_lock,
                 offline=args.offline,
                 base_url=args.base_url,
+                strict_ci=args.strict_ci,
+                sdk_json_path=args.sdk_json,
                 out_path=args.out,
             )
             print(json.dumps(res, indent=2, sort_keys=True))

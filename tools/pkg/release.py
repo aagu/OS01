@@ -38,6 +38,12 @@ if str(ROOT) not in sys.path:
 
 from tools.pkg import plan as plan_mod  # noqa: E402
 from tools.pkg import signing, v2  # noqa: E402
+from tools.pkg._common import (  # noqa: E402
+    atomic_write as _atomic_write,
+    fsync_dir as _fsync_dir,
+    sha256_bytes as _sha256_bytes,
+    sha256_file as _sha256_file,
+)
 
 
 class ReleaseError(RuntimeError):
@@ -82,18 +88,6 @@ TARGET_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 
 # ── generic helpers ─────────────────────────────────────────────────────────
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _read_json_file(path: Path, what: str, err: type[Exception] = ReleaseError) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -118,36 +112,6 @@ def _parse_iso_datetime(value: Any, what: str, err: type[Exception] = ReleaseErr
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _fsync_dir(path: Path) -> None:
-    try:
-        fd = os.open(str(path), os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
-
-
-def _atomic_write(path: Path, data: bytes, mode: int = 0o644) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-        _fsync_dir(path.parent)
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            tmp.unlink()
 
 
 @contextlib.contextmanager
