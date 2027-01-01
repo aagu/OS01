@@ -34,6 +34,7 @@ OSPKG_HOST_OBJS := \
 	$(TEST_BLD)/ospkg_db.o \
 	$(TEST_BLD)/ospkg_txn.o \
 	$(TEST_BLD)/ospkg_fetch.o \
+	$(TEST_BLD)/common_time_sync.o \
 	$(TEST_BLD)/ospkg_time.o \
 	$(TEST_BLD)/ospkg_verify.o \
 	$(TEST_BLD)/ospkg_repo.o \
@@ -72,7 +73,11 @@ $(TEST_BLD)/ospkg_fetch.o: $(OSPKG_SRC_DIR)/ospkg_fetch.c $(OSPKG_SRC_DIR)/ospkg
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 
-$(TEST_BLD)/ospkg_time.o: $(OSPKG_SRC_DIR)/ospkg_time.c $(OSPKG_SRC_DIR)/ospkg.h | $(OSPKG_HOST_PKG_STAMPS)
+$(TEST_BLD)/common_time_sync.o: $(TESTS_DIR)/user/common/time_sync.c $(TESTS_DIR)/user/common/time_sync.h | $(OSPKG_HOST_PKG_STAMPS)
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -I$(TESTS_DIR)/user/common -c $< -o $@
+
+$(TEST_BLD)/ospkg_time.o: $(OSPKG_SRC_DIR)/ospkg_time.c $(OSPKG_SRC_DIR)/ospkg.h $(TESTS_DIR)/user/common/time_sync.h | $(OSPKG_HOST_PKG_STAMPS)
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(OSPKG_HOST_CFLAGS) -c $< -o $@
 

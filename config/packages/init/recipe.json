@@ -32,6 +32,11 @@
       "path": "/bin/reboot"
     },
     {
+      "from": "artifact/sync_time.elf",
+      "mode": "0755",
+      "path": "/bin/sync-time"
+    },
+    {
       "from": "artifact/umount.elf",
       "mode": "0755",
       "path": "/bin/umount"
@@ -45,7 +50,7 @@
   "name": "init",
   "protected": true,
   "reboot_required": true,
-  "revision": 2,
+  "revision": 3,
   "services": [],
   "startup": [],
   "test_only": false,

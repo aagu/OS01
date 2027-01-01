@@ -117,7 +117,7 @@ include $(OS01_ROOT)/user/apps.mk
 # test probes static.
 USER_DYNAMIC_PROGRAMS := date halt hello ipaddr lsblk lspci lsusb mount \
                          mousetest netmodeltest nettest poweroff \
-                         reboot sh sigtest smp_stress socktest spin umount \
+                         reboot sh sigtest smp_stress socktest spin sync_time umount \
                          udptest \
                          wm_shell settings doom files packages ui_gallery monitor setres console terminal tetris wm wm_demo wm_gui_app wm_wallpaper \
                          fb_pixel_test test_display_owner test_fp test_gfx \
