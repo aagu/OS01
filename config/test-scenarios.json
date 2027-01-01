@@ -16022,6 +16022,33 @@
         "action": "unique",
         "reason": "Primary host unit test verifying heterogeneous CPU capacity model, MIDR decode, placement, and oscillation-free balancing"
       }
+    },
+    {
+      "id": "sched.spinlock_ticket.unit",
+      "owner": "host",
+      "component": "sched",
+      "behavior": "spinlock_ticket",
+      "trigger": "host runner invokes test_spinlock_ticket.elf",
+      "assertions": [
+        "spinlock_T is 8-byte aligned 8-byte union and BSS zero-init is unlocked",
+        "raw_spin_lock/unlock/trylock/is_locked handle 32-bit ticket wraparound cleanly",
+        "ticket lock enforces strict FIFO acquisition order and zero-starvation mutual exclusion across 8 threads"
+      ],
+      "failure_modes": [
+        "assertion failure or exit-code mismatch in test_spinlock_ticket"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_spinlock_ticket.c",
+        "selector": "test_spinlock_ticket",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "waiver": null,
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Primary host unit test verifying heterogeneous CPU capacity model, MIDR decode, placement, and oscillation-free balancing"
+      }
     }
   ]
 }

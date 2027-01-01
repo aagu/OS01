@@ -12394,6 +12394,29 @@
       ]
     },
     {
+      "id": "test_spinlock_ticket",
+      "layer": "host",
+      "subsystem": "sched",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "sched.spinlock_ticket.unit"
+      ],
+      "link": "spinlock-ticket",
+      "subcases": [
+        "layout_and_zero_init",
+        "basic_lock_trylock_is_locked",
+        "ticket_32bit_wraparound",
+        "strict_fifo_order",
+        "multithread_fairness_stress"
+      ],
+      "source": "hosttests/cases/test_spinlock_ticket.c",
+      "subject": "spinlock-ticket",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_switch_complete",
       "layer": "host",
       "subsystem": "sched",

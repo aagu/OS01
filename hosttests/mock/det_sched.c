@@ -257,10 +257,11 @@ static void refresh_spinning_fibers(void)
     for (int i = 0; i < g_det.num_fibers; i++) {
         det_fiber_t *f = &g_det.fibers[i];
         if (f->state == DET_FIBER_SPINNING && f->spin_target != NULL) {
-            unsigned long v = __atomic_load_n(
-                (const volatile unsigned long *)f->spin_target,
+            /* Ticket spinlock_T is unlocked when owner == next (low32 == high32). */
+            uint64_t v = __atomic_load_n(
+                (const uint64_t *)f->spin_target,
                 __ATOMIC_ACQUIRE);
-            if (v == 1UL) {
+            if ((uint32_t)v == (uint32_t)(v >> 32)) {
                 f->state = DET_FIBER_RUNNABLE;
                 f->spin_target = NULL;
             }

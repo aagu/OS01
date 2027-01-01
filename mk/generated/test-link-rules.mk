@@ -1038,6 +1038,12 @@ $(TEST_BLD)/test_socket_net_readiness.o: $(TEST_CASES)/test_socket_net_readiness
 $(TEST_BLD)/test_socket_net_readiness.elf: $(TEST_BLD)/test_socket_net_readiness.o $(LINK_GROUP_socket-net-readiness)
 	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_socket-net-readiness) -o $@ $^
 
+$(TEST_BLD)/test_spinlock_ticket.o: $(TEST_CASES)/test_spinlock_ticket.c
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_spinlock-ticket)),$(LINK_CFLAGS_spinlock-ticket),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@
+$(TEST_BLD)/test_spinlock_ticket.elf: $(TEST_BLD)/test_spinlock_ticket.o $(LINK_GROUP_spinlock-ticket)
+	$(HOST_CC) $(HOST_LDFLAGS) $(LINK_LDFLAGS_spinlock-ticket) -o $@ $^
+
 $(TEST_BLD)/test_switch_complete.o: $(TEST_CASES)/test_switch_complete.c
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(if $(strip $(LINK_CFLAGS_switch-complete)),$(LINK_CFLAGS_switch-complete),$(HOST_CFLAGS)) $(FRAMEWORK_INC) -c $< -o $@

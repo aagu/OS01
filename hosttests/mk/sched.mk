@@ -1622,3 +1622,12 @@ LINK_LDFLAGS_sched-capacity = -Wl,--gc-sections
 .PHONY: test-sched-capacity
 test-sched-capacity: $(TEST_BLD)/test_sched_capacity.elf
 	$<
+
+# ── Ticket spinlock unit + FIFO fairness host test ───────────────────
+LINK_CFLAGS_spinlock-ticket = -I$(TESTS_DIR)/hosttests/include -idirafter $(TESTS_DIR)/kernel/include -idirafter $(TESTS_DIR)/kernel/include/arch/x86_64 -idirafter $(TESTS_DIR)/shared/include -DOS01_HOST_TEST -DOS01_HOST_SPINLOCK_T_PROVIDED -pthread
+LINK_GROUP_spinlock-ticket :=
+LINK_LDFLAGS_spinlock-ticket = -pthread
+
+.PHONY: test-spinlock-ticket
+test-spinlock-ticket: $(TEST_BLD)/test_spinlock_ticket.elf
+	$<
