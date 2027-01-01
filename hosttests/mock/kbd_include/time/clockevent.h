@@ -1,0 +1,6 @@
+#ifndef _KERNEL_CLOCKEVENT_H
+#define _KERNEL_CLOCKEVENT_H
+
+#define OS01_TICK_HZ 100ULL
+
+#endif

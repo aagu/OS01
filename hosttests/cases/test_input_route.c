@@ -161,7 +161,7 @@ static void test_normal_path_before_bind(void)
     assert_eq(0, input_route_test_normal_kbd_bytes());
 
     /* And the NORMAL queue drives the poll. */
-    feed1(0x1E);
+    feed1(0x9E);
     assert_true((input_route_poll(kbd, POLLIN, NULL) & POLLIN) != 0);
 }
 
@@ -194,7 +194,7 @@ static void test_lease_owner_reads_others_busy(void)
     assert_eq(-EBUSY, input_route_read(other, 0, sizeof(buf), buf));
     assert_true((input_route_poll(other, POLLIN, NULL) & POLLERR) != 0);
     /* The owner is ready, not failed. */
-    feed1(0x1E);
+    feed1(0x9E);
     assert_true((input_route_poll(kbd, POLLIN, NULL) & POLLIN) != 0);
     assert_false((input_route_poll(kbd, POLLIN, NULL) & POLLERR) != 0);
 }
@@ -317,7 +317,7 @@ static void test_keyboard_active_queue_overflow(void)
     assert_eq(0, input_route_bind(view(), kbd, mouse, NULL, NULL));
 
     /* Fill the queue to (almost) its usable capacity of 255 bytes. */
-    for (i = 0; i < 254; i++) feed1(0x1E);
+    for (i = 0; i < 127; i++) { feed1(0x1E); feed1(0x9E); }
 
     /* A two-byte sequence does not fit any more: it is rejected as a
      * whole, never truncated. */
@@ -834,10 +834,10 @@ static void test_overflow_warning_is_rate_limited_but_not_silent(void)
 
     /* Fill the ACTIVE keyboard queue, then keep pushing sequences that
      * do not fit: every one of them is rejected. */
-    for (i = 0; i < 254; i++) feed1(0x1E);
+    for (i = 0; i < 127; i++) { feed1(0x1E); feed1(0x9E); }
     for (i = 0; i < 20; i++) {
         feed1(0xE0);
-        feed1(0x1D);
+        feed1((i & 1) ? 0x9D : 0x1D);
     }
 
     /* The first keyboard overflow was logged ... */
@@ -939,16 +939,30 @@ static void test_active_queue_survives_drain_and_refill(void)
     assert_eq(0, input_route_bind(view(), kbd, mouse, NULL, NULL));
 
     /* Fill, drain half of it, refill: the unread bytes must survive. */
-    for (i = 0; i < 100; i++) feed1(0x11 + (uint8_t)(i & 0x0F));
+    for (i = 0; i < 50; i++) {
+        uint8_t sc = 0x11 + (uint8_t)(i & 0x0F);
+        feed1(sc);
+        feed1((uint8_t)(sc | 0x80u));
+    }
     assert_eq(50, drain_bytes(kbd, buf, 50));
-    for (i = 0; i < 50; i++) feed1(0x21 + (uint8_t)(i & 0x0F));
+    for (i = 0; i < 25; i++) {
+        uint8_t sc = 0x21 + (uint8_t)(i & 0x0F);
+        feed1(sc);
+        feed1((uint8_t)(sc | 0x80u));
+    }
 
     assert_eq(100, drain_bytes(kbd, buf, sizeof(buf)));
     /* The 50 bytes that were NOT drained come first, in order. */
-    for (i = 0; i < 50; i++)
-        assert_eq(0x11 + (uint8_t)((50 + i) & 0x0F), buf[i]);
-    for (i = 0; i < 50; i++)
-        assert_eq(0x21 + (uint8_t)(i & 0x0F), buf[50 + i]);
+    for (i = 0; i < 25; i++) {
+        uint8_t sc = 0x11 + (uint8_t)((25 + i) & 0x0F);
+        assert_eq(sc, buf[2 * i]);
+        assert_eq((uint8_t)(sc | 0x80u), buf[2 * i + 1]);
+    }
+    for (i = 0; i < 25; i++) {
+        uint8_t sc = 0x21 + (uint8_t)(i & 0x0F);
+        assert_eq(sc, buf[50 + 2 * i]);
+        assert_eq((uint8_t)(sc | 0x80u), buf[50 + 2 * i + 1]);
+    }
 
     /* The same for the mouse queue. */
     memset(&ev, 0, sizeof(ev));
@@ -1270,13 +1284,16 @@ static void test_dual_owners(void)
     assert_eq(0x1D, buf[0]);
     assert_eq(0x9D, buf[1]);
 
-    /* 2. PS/2 typematic repeat still goes to NORMAL. */
+    /* 2. Hardware PS/2 typematic duplicate make is suppressed at the raw
+     *    scancode layer; NORMAL repeat is driven by software timer instead. */
     feed1(0x1E);
     feed1(0x1E);
-    assert_eq(2, input_route_test_normal_kbd_bytes());
-    assert_eq(2, input_route_test_normal_read_kbd(buf, sizeof(buf)));
+    assert_eq(1, input_route_test_normal_kbd_bytes());
+    assert_eq(1, input_route_test_normal_read_kbd(buf, sizeof(buf)));
+    assert_eq(1, input_route_test_timer_is_armed());
     feed1(0x9E);
     assert_eq(1, input_route_test_normal_read_kbd(buf, sizeof(buf)));
+    assert_eq(0, input_route_test_timer_is_armed());
 
     /* 3. Caps Lock flips only on aggregate 0 -> 1. */
     input_ps2_frame_t usb_caps_make = make_usb_frame(0x3A, 1);
@@ -1406,7 +1423,117 @@ static void test_dual_owners(void)
 }
 
 HOST_CASE(input_route, test_usb_batch_ps2_partial, NULL, test_usb_batch_ps2_partial, NULL);
+static void test_normal_software_key_repeat(void)
+{
+    uint8_t buf[16];
+
+    /* 1. PS/2 Backspace: 40-tick delay, 4-tick interval, zero synthetic raw bytes. */
+    route_reset();
+    input_route_test_timer_reset();
+    feed1(0x0E); /* Backspace make */
+    assert_eq(1, input_route_test_normal_kbd_bytes());
+    assert_eq(1, input_route_test_timer_is_armed());
+    assert_eq(0u, input_route_test_normal_repeat_count());
+
+    input_route_test_timer_advance_ticks(39);
+    assert_eq(0u, input_route_test_normal_repeat_count());
+
+    input_route_test_timer_advance_ticks(1); /* +40 ticks */
+    assert_eq(1u, input_route_test_normal_repeat_count());
+    assert_eq(0x0Eu, input_route_test_normal_repeat_last_key());
+    assert_eq(1, input_route_test_normal_kbd_bytes()); /* raw ring untouched */
+
+    input_route_test_timer_advance_ticks(12); /* +3 intervals */
+    assert_eq(4u, input_route_test_normal_repeat_count());
+    assert_eq(1, input_route_test_normal_kbd_bytes());
+
+    /* Release stops repeat and disarms timer. */
+    feed1(0x8E);
+    assert_eq(0, input_route_test_timer_is_armed());
+    input_route_test_timer_advance_ticks(20);
+    assert_eq(4u, input_route_test_normal_repeat_count());
+
+    /* 2. USB HID Arrow Left (E0 0x4B): identical unified repeat timing. */
+    route_reset();
+    input_route_test_timer_reset();
+    input_ps2_frame_t usb_left_make = make_usb_frame(INPUT_PS2_KEY_E0 | 0x4B, 1);
+    input_ps2_frame_t usb_left_break = make_usb_frame(INPUT_PS2_KEY_E0 | 0x4B, 0);
+    input_route_keyboard_usb_frames(&usb_left_make, 1);
+    assert_eq(1, input_route_test_timer_is_armed());
+    input_route_test_timer_advance_ticks(40);
+    assert_eq(1u, input_route_test_normal_repeat_count());
+    assert_eq((uint16_t)(INPUT_PS2_KEY_E0 | 0x4B), input_route_test_normal_repeat_last_key());
+    input_route_test_timer_advance_ticks(4);
+    assert_eq(2u, input_route_test_normal_repeat_count());
+    input_route_keyboard_usb_frames(&usb_left_break, 1);
+    assert_eq(0, input_route_test_timer_is_armed());
+
+    /* 3. Modifier immunity + live Shift modifier snapshot during repeat. */
+    route_reset();
+    input_route_test_timer_reset();
+    feed1(0x2A); /* Left Shift make -> must NOT arm repeat */
+    assert_eq(0, input_route_test_timer_is_armed());
+    feed1(0xAA); /* Left Shift break */
+    feed1(0x1E); /* 'a' make -> arms repeat */
+    assert_eq(1, input_route_test_timer_is_armed());
+    feed1(0x2A); /* press Shift while holding 'a' -> keeps 'a' repeating with SHIFT */
+    input_route_test_timer_advance_ticks(40);
+    assert_eq(1u, input_route_test_normal_repeat_count());
+    assert_eq(0x1Eu, input_route_test_normal_repeat_last_key());
+    assert_eq(INPUT_ROUTE_MOD_SHIFT, input_route_test_normal_repeat_last_mods());
+    feed1(0xAA); /* release Shift -> next repeat drops SHIFT */
+    input_route_test_timer_advance_ticks(4);
+    assert_eq(2u, input_route_test_normal_repeat_count());
+    assert_eq(0u, input_route_test_normal_repeat_last_mods());
+    feed1(0x9E);
+    assert_eq(0, input_route_test_timer_is_armed());
+
+    /* 4. Last-key-wins + dual-source hold release semantics. */
+    route_reset();
+    input_route_test_timer_reset();
+    feed1(0x1E); /* 'a' on PS/2 */
+    input_route_test_timer_advance_ticks(20);
+    feed1(0x30); /* 'b' on PS/2 -> switches repeat to 'b' with fresh 40-tick delay */
+    input_route_test_timer_advance_ticks(20); /* total 40 from 'a', 20 from 'b' */
+    assert_eq(0u, input_route_test_normal_repeat_count());
+    feed1(0x9E); /* release 'a' -> 'b' keeps repeating */
+    input_route_test_timer_advance_ticks(20); /* 40 from 'b' */
+    assert_eq(1u, input_route_test_normal_repeat_count());
+    assert_eq(0x30u, input_route_test_normal_repeat_last_key());
+    /* Also hold 'b' on USB; releasing PS/2 'b' keeps repeat active until USB releases. */
+    input_ps2_frame_t usb_b_make = make_usb_frame(0x30, 1);
+    input_ps2_frame_t usb_b_break = make_usb_frame(0x30, 0);
+    input_route_keyboard_usb_frames(&usb_b_make, 1);
+    feed1(0xB0); /* PS/2 'b' break while USB still holds 'b' */
+    assert_eq(1, input_route_test_timer_is_armed());
+    input_route_test_timer_advance_ticks(4);
+    assert_eq(2u, input_route_test_normal_repeat_count());
+    input_route_keyboard_usb_frames(&usb_b_break, 1); /* aggregate 1->0 */
+    assert_eq(0, input_route_test_timer_is_armed());
+
+    /* 5. input_route_bind() stops NORMAL repeat immediately and ACTIVE lease never repeats. */
+    route_reset();
+    input_route_test_timer_reset();
+    file_t *kbd = route_open(INPUT_DEVICE_KEYBOARD);
+    feed1(0x1E);
+    assert_eq(1, input_route_test_timer_is_armed());
+    assert_eq(0, input_route_bind(view(), kbd, NULL, NULL, NULL));
+    assert_eq(0, input_route_test_timer_is_armed());
+    input_route_test_timer_advance_ticks(60);
+    assert_eq(0u, input_route_test_normal_repeat_count());
+    /* Fresh key pressed during ACTIVE lease does not arm kernel repeat. */
+    feed1(0x30);
+    assert_eq(0, input_route_test_timer_is_armed());
+    assert_eq(1, drain_bytes(kbd, buf, sizeof(buf)));
+    assert_eq(0x30, buf[0]);
+    /* Duplicate PS/2 typematic make during ACTIVE lease is suppressed. */
+    feed1(0x30);
+    assert_eq(-EAGAIN, drain_bytes(kbd, buf, sizeof(buf)));
+    input_route_unbind(view(), 0, 0);
+}
+
 HOST_CASE(input_route, test_dual_owners, NULL, test_dual_owners, NULL);
+HOST_CASE(input_route, test_normal_software_key_repeat, NULL, test_normal_software_key_repeat, NULL);
 HOST_CASE(input_route, test_bind_isolates_held_modifiers_until_fresh_press, NULL, test_bind_isolates_held_modifiers_until_fresh_press, NULL);
 HOST_CASE(input_route, test_isolated_modifier_cannot_resurrect_its_other_side, NULL, test_isolated_modifier_cannot_resurrect_its_other_side, NULL);
 HOST_CASE(input_route, test_partial_sequence_across_bind_and_revoke_stays_isolated, NULL, test_partial_sequence_across_bind_and_revoke_stays_isolated, NULL);

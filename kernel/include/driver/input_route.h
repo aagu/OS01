@@ -71,6 +71,7 @@ struct poll_table;
  */
 typedef struct {
     void     (*publish)(const input_ps2_frame_t *frame, uint32_t modifiers);
+    void     (*repeat)(const input_ps2_frame_t *frame, uint32_t modifiers);
     int      (*read)(uint64_t offset, uint64_t size, void *buf);
     uint32_t (*poll)(uint32_t requested, struct poll_table *pt);
     void     (*reset)(void); /* drain raw backlog and wake old NORMAL pollers */

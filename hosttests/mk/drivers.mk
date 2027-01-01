@@ -60,7 +60,9 @@ $(TEST_BLD)/input_route_kbd_production.o: $(TESTS_DIR)/kernel/driver/input_route
 		$(TESTS_DIR)/kernel/include/driver/input_route.h \
 		$(TESTS_DIR)/kernel/include/driver/input_ps2.h \
 		$(TEST_MOCK)/kbd_include/fs/file.h \
-		$(TEST_MOCK)/kbd_include/fs/poll.h
+		$(TEST_MOCK)/kbd_include/fs/poll.h \
+		$(TEST_MOCK)/kbd_include/time/timer.h \
+		$(TEST_MOCK)/kbd_include/time/clockevent.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(KBD_HOST_CFLAGS) -c $< -o $@
 
