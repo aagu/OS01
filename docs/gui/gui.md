@@ -920,3 +920,11 @@ make PROFILE=x86_64-clang test-qemu SUITE=gui-desktop
 - 公共 QMP/截图 helper 移至 `qemutests/harness/{gfx_display,qmp_input}.py`，保留的 `wm` / `terminal-wm` / `gui-desktop` 套件不再依赖 libgui 测试模块。
 - `config/packages/libgui/` 更名 `config/packages/gui-libs/`（仅发布 `libgfx.so`/`libwm.so`/`libui.so` + FreeType 许可证），`desktop`/`apps`/`games`/`tests` 依赖同步更新并递增 recipe revision；`tests` 包移除三个退役探针。
 - 宿主测试 `test_gui_theme_tokens`（`libgfx/gfx_tokens`）保留；其余 `libgfx`/`libinput`/`libwm`/`libui`/`wm`/`desktop`/`terminal`/`monitor` 测试保留并通过。
+
+## GUI 应用目录与窗口关联（2027-01-01）
+
+- **应用描述**：每个 GUI 应用随包提供 UTF-8 描述文件 `/usr/share/applications/<id>.app`（`Version=1` 必填；`Id`、`Name`、`Exec` 必填，`Keywords`、`Icon`、`Role` 可选，`Arg` 可重复且保留原文空格/空参数；首个 `=` 分隔键值，空行与 `#` 注释跳过，除 `Arg` 外重复键报错）。`Id` 匹配 `[a-z0-9][a-z0-9_-]{0,22}` 且必须与文件名一致；解析限制单文件 4096 字节、名称 96、关键词 256、路径 255、最多 15 个 `Arg`（每个 255），嵌入 NUL、非法 UTF-8、截断或超限输入会被拒绝并跳过该项。`Exec` 必须为绝对路径并通过 `stat()` 普通文件 + 执行位检查。
+- **图标**：`Icon` 名称由 `libgfx` 映射到 Material Symbols 字形（`terminal`/`monitor`/`files`/`packages`/`settings`/`apps` 等，支持 `-`/`_` 互换）；也可在 `/usr/share/applications/icons/<id>.argb` 提供 32×32 自定义位图（逐行小端、直通 alpha ARGB8888，恰好 4096 字节）。渲染优先有效自定义位图，其次命名图标，最后通用 `GFX_ICON_APPS`；无效位图不会影响条目可用性。
+- **发现与默认策略**：`/bin/wm_shell` 启动及每次打开 Launcher 前刷新目录，在内存中解析排序后原子替换；目录缺失视为空目录，读目录或分配失败保留上次成功结果，无效条目单独跳过。`defaults.conf` 与 `$HOME/.config/applications.conf`（仅绝对 `HOME`）支持 `PinDesktop`/`PinCompact`/`PinMobile` 与 `Default.<role>`（角色：`terminal`、`system-monitor`、`file-manager`、`settings`）；缺失项跳过、重复项保留首次，用户配置按键覆盖。无有效默认项时使用唯一候选，多候选打开按角色过滤的 Launcher，零候选提示“应用不可用”。
+- **窗口关联**：客户端创建窗口后调用 `wm_surface_set_app_id(surface, id)`（或 `libui` 的 `ui_wm_app_set_app_id(app, id)`）；UNIX HELLO 协商 `WM_CAP_APP_ID`，未协商时返回 `ENOTSUP` 且不发包。WM 按窗口保存 ID、标题变化保留 ID、销毁/复用清零；新 `WM_EVT_SHELL_WINDOW_LIST_V2` 在旧 100 字节窗口信息后追加 24 字节 `app_id`（32 窗口最大负载 3992 字节），仅发送给协商了 `WM_CAP_APP_ID` 的特权 Shell；旧客户端 HELLO 与旧快照路径保持原版布局，旧版回调只收到降级列表且到达时清空 ID。固定入口按 ID 选择 MRU 窗口（已聚焦时保持原状），Launcher 始终启动独立实例。
+- **打包与运行**：`desktop` 包（revision 7）安装五个内置应用的 `.app`、`defaults.conf` 与 `gui-libs>=0.2.0` 依赖；第三方或测试包按相同约定安装 `/usr/share/applications/<id>.app` 与可选 `icons/<id>.argb`，应用自身仍通过 `Exec`/`Arg` 直接 `execv()` 启动，子进程隔离 `WM_SHELL_FD` 与额外 FD 并继承 `WM_SOCKET`/`OS01_SCALE`/`OS01_THEME_SEED`/`OS01_THEME_DARK`。`gui-desktop` QEMU 套件执行 `desktop_app_catalog` 覆盖安装、搜索、位图图标、参数启动、固定入口 MRU 与卸载验收；`ospkg` v2 套件覆盖测试包的 owner/移除路径。

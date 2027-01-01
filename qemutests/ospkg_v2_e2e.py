@@ -552,6 +552,11 @@ def case_functional_preinstalled(ctx: Ctx) -> None:
 
 def case_functional_uninstalled(ctx: Ctx) -> None:
     case_dir, disk = ctx.new_case("functional_uninstalled", ctx.uninstalled)
+    sample_paths = (
+        "/bin/gui_catalog_probe",
+        "/usr/share/applications/sample.app",
+        "/usr/share/applications/icons/sample.argb",
+    )
     with disk_view(disk, case_dir, "pre0") as view:
         if view.exists("/bin/sqlite3"):
             raise AssertionError("functional_uninstalled: /bin/sqlite3 already present")
@@ -559,6 +564,9 @@ def case_functional_uninstalled(ctx: Ctx) -> None:
             raise AssertionError("functional_uninstalled: sqlite3 already in installed.db")
         if view.exists(FILES_SQLITE_PATH):
             raise AssertionError("functional_uninstalled: files/sqlite3.list already present")
+        for path in sample_paths:
+            if view.exists(path):
+                raise AssertionError(f"functional_uninstalled: {path} already present")
 
     with ctx.make_guest(disk, case_dir, "boot1") as g:
         g.wait_boot()
@@ -573,6 +581,42 @@ def case_functional_uninstalled(ctx: Ctx) -> None:
         rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " list")
         if rc != 0 or not re.search(r"(?m)^sqlite3\s+.*\[available\]", out):
             raise AssertionError(f"list (uninstalled): rc={rc} out={out!r}")
+        if not re.search(r"(?m)^gui-catalog-sample\s+.*\[available\]", out):
+            raise AssertionError(f"list (uninstalled): gui-catalog-sample missing: {out!r}")
+
+        # GUI catalog sample package install / owner / remove checks.
+        rc, _, _ = g.run_cmd(
+            "test ! -e /bin/gui_catalog_probe && "
+            "test ! -e /usr/share/applications/sample.app && "
+            "test ! -e /usr/share/applications/icons/sample.argb"
+        )
+        if rc != 0:
+            raise AssertionError("functional_uninstalled: sample GUI app files present before install")
+        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " install gui-catalog-sample")
+        if rc != 0:
+            raise AssertionError(f"install gui-catalog-sample rc={rc} out={out!r}")
+        for path in sample_paths:
+            rc, _, _ = g.run_cmd("test -f " + path)
+            if rc != 0:
+                raise AssertionError(f"functional_uninstalled: missing installed {path}")
+            rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " owner " + path)
+            if rc != 0 or (path + "\tgui-catalog-sample\t") not in out:
+                raise AssertionError(
+                    f"owner query for {path} failed rc={rc} out={out!r}"
+                )
+        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " verify")
+        if rc != 0:
+            raise AssertionError(f"verify after sample install rc={rc} out={out!r}")
+        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " remove gui-catalog-sample")
+        if rc != 0:
+            raise AssertionError(f"remove gui-catalog-sample rc={rc} out={out!r}")
+        for path in sample_paths:
+            rc, _, _ = g.run_cmd("test ! -e " + path)
+            if rc != 0:
+                raise AssertionError(f"functional_uninstalled: {path} still present after remove")
+        rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " verify")
+        if rc != 0:
+            raise AssertionError(f"verify after sample remove rc={rc} out={out!r}")
 
         rc, out, _ = g.run_cmd("ospkg --local-repo " + LOCAL_REPO + " install sqlite3")
         if rc != 0:

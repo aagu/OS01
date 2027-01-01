@@ -59,3 +59,26 @@ BusyBox applet 的链接会让位于发现的原生程序。
 ```bash
 python3 tools/tests/test_user_build.py
 ```
+
+## GUI 应用描述与窗口 ID
+
+GUI 应用除可执行文件外，需随包提供 `Version=1` 的 UTF-8 描述文件，安装到 `/usr/share/applications/<id>.app`（`<id>` 匹配 `[a-z0-9][a-z0-9_-]{0,22}`，与文件名完全一致）：
+
+```ini
+Version=1
+Id=myapp
+Name=My App
+Keywords=myapp;demo
+Icon=apps
+Exec=/bin/myapp
+Role=
+Arg=--mode
+Arg=two words
+```
+
+- `Id`、`Name`、`Exec` 必填；`Keywords` 以分号分隔参与子串搜索；`Icon` 为 `libgfx` 字形名称（缺省回退通用图标）；`Role` 可选（`terminal`/`system-monitor`/`file-manager`/`settings`）；每个 `Arg=` 行提供一个完整 argv 参数（保留空格与空参数，最多 15 个）。`Exec` 必须为绝对路径且启动前通过 `stat()` 检查。
+- 可选自定义图标放在 `/usr/share/applications/icons/<id>.argb`：32×32、逐行小端、直通 alpha `0xAARRGGBB`，恰好 4096 字节；无效文件回退命名图标。
+- 包配方将 ELF、描述文件和图标随包安装（模式 0755/0644），并依赖包含新接口的库版本（`gui-libs>=0.2.0`）。默认入口与固定项由 `/usr/share/applications/defaults.conf` 提供，用户可在 `$HOME/.config/applications.conf` 用 `PinDesktop`/`PinCompact`/`PinMobile` 与 `Default.<角色>=<id>` 覆盖。
+- 客户端创建窗口后调用 `wm_surface_set_app_id()`（`libui` 应用调用 `ui_wm_app_set_app_id()`）声明与描述文件一致的 ID；旧 WM 返回 `ENOTSUP` 时应用应继续运行。
+- 兼容性：旧客户端 HELLO 与旧版窗口列表布局保持不变；新版列表仅在 UNIX 连接协商 `WM_CAP_APP_ID` 且具备 Shell 管理权限时发送，`libwm` 在只注册旧回调时自动降级为旧结构。
+- 验收入口：`make OS01_SYSTEST=1 test-ospkg-v2` 验证测试包安装/owner/移除；`make test-qemu SUITE=gui-desktop` 运行 `desktop_app_catalog` 端到端场景。

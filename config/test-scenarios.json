@@ -15102,7 +15102,8 @@
         "WM_REQ_SHELL_SET_CONFIG scale 150% switches 1280x720 to Compact 68dp rail and constrains Overview strictly inside work area",
         "Overlay mutual exclusion (Super+Space -> Super+Tab) keeps server overlay count <= 1 and outside click dismisses overlay & frees budget",
         "Mobile 390x844 on-demand mobile_home is destroyed when NORMAL client maps, restored on SHOW_DESKTOP, and second Home tap does not re-toggle SHOW_DESKTOP",
-        "Degraded non-privileged UNIX connection blocks WM_REQ_SHELL_* without disconnect and tight-budget OOM rejects overlay without harming chrome"
+        "Degraded non-privileged UNIX connection blocks WM_REQ_SHELL_* without disconnect and tight-budget OOM rejects overlay without harming chrome",
+        "desktop_app_catalog copies the test GUI app descriptor/icon into /usr/share/applications, verifies Launcher search counts and custom icon center pixel, launches with descriptor argv/theme/isolation checks, confirms pinned MRU activation without window growth, and verifies removal hides the launcher entry while old windows stay in Overview"
       ],
       "failure_modes": [
         "Privileged handshake failure, chrome topology mismatch, overlay bounds violation, or budget leak on dismiss/OOM"
@@ -15116,7 +15117,7 @@
         "layer": "host",
         "source": "hosttests/cases/test_desktop_wm_e2e.c",
         "selector": "test_desktop_wm_e2e",
-        "evidence": "test_desktop_wm_e2e passes all 6 live socketpair wm_server + shell_wm_bridge E2E cases"
+        "evidence": "test_desktop_wm_e2e passes live socketpair wm_server + shell_wm_bridge E2E cases; gui-desktop also runs desktop_app_catalog install/uninstall acceptance"
       }
     },
     {
