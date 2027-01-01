@@ -12107,6 +12107,8 @@
       "link": "shell-core-suite",
       "framework": "none",
       "subcases": [
+        "spawn_entry",
+        "reap_app_failure",
         "catalog_files",
         "catalog_refresh",
         "catalog_policy",

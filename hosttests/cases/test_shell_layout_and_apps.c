@@ -19,10 +19,13 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* Test-only allocation failure injection (linked with --wrap=malloc/calloc/realloc). */
@@ -842,6 +845,247 @@ static void test_catalog_icons(void)
     app_catalog_destroy(catalog);
     cat_rm_rf(dir);
 }
+
+
+/* ── GUI app catalog Task 4: descriptor argv launch and reaping ──── */
+
+static void cat_chmod(const char *path, mode_t mode)
+{
+    assert_eq(0, chmod(path, mode));
+}
+
+static bool wait_until_reaped(bool *flag, int *total_reaped, int tries)
+{
+    bool seen = false;
+    int sum = 0;
+    for (int i = 0; i < tries; i++) {
+        bool f = false;
+        int r = shell_apps_reap_children(&f);
+        if (f) seen = true;
+        if (r > 0) sum += r;
+        if (r == 0 && sum > 0) break;
+        usleep(2000);
+    }
+    if (flag) *flag = seen;
+    if (total_reaped) *total_reaped = sum;
+    return sum > 0;
+}
+
+static void test_spawn_entry(void)
+{
+    TEST_SUITE("shell_launch_entry passes descriptor argv and isolated child env");
+    char tmpl[] = "/tmp/os01-shell-spawn.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+
+    char script[512];
+    snprintf(script, sizeof(script), "%s/record.sh", dir);
+    cat_write_text(script,
+        "#!/bin/sh\n"
+        "out=\"$OS01_TEST_RECORD\"\n"
+        "{\n"
+        "  echo \"argc=$#\"\n"
+        "  i=0\n"
+        "  for a in \"$0\" \"$@\"; do echo \"argv$i=$a\"; i=$((i+1)); done\n"
+        "  echo \"WM_SOCKET=${WM_SOCKET-unset}\"\n"
+        "  echo \"OS01_SCALE=${OS01_SCALE-unset}\"\n"
+        "  echo \"OS01_THEME_SEED=${OS01_THEME_SEED-unset}\"\n"
+        "  echo \"OS01_THEME_DARK=${OS01_THEME_DARK-unset}\"\n"
+        "  if [ \"${WM_SHELL_FD+x}\" = x ]; then echo \"WM_SHELL_FD=set\"; else echo \"WM_SHELL_FD=unset\"; fi\n"
+        "  if [ -e \"/proc/self/fd/$OS01_TEST_FD\" ]; then echo \"EXTRA_FD=open\"; else echo \"EXTRA_FD=closed\"; fi\n"
+        "} > \"$out\"\n",
+        0755);
+    char sleep_script[512];
+    snprintf(sleep_script, sizeof(sleep_script), "%s/sleep.sh", dir);
+    cat_write_text(sleep_script, "#!/bin/sh\nexec sleep 5\n", 0755);
+
+    char extra[1024];
+    int n = snprintf(extra, sizeof(extra),
+                     "Arg=two words\nArg=\nArg=  spaced  \n");
+    assert_true(n > 0 && (size_t)n < sizeof(extra));
+    cat_write_app(dir, "probe", "probe", "Probe", script, extra);
+    cat_write_app(dir, "sleeper", "sleeper", "Sleeper", sleep_script, NULL);
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+
+    char record[512];
+    snprintf(record, sizeof(record), "%s/record.txt", dir);
+    (void)unlink(record);
+    assert_eq(0, setenv("OS01_TEST_RECORD", record, 1));
+    assert_eq(0, setenv("OS01_TEST_FD", "42", 1));
+    assert_eq(0, setenv("WM_SHELL_FD", "42", 1));
+    int probe_fd = open("/dev/null", O_RDONLY);
+    assert_true(probe_fd >= 0);
+    assert_eq(42, dup2(probe_fd, 42));
+    if (probe_fd != 42) close(probe_fd);
+
+    pid_t pid = -1;
+    assert_eq(0, shell_launch_entry(catalog, "probe", "/tmp/os01-test.sock",
+                                    150u, GFX_SEED_ORCHID, 1, &pid));
+    assert_true(pid > 0);
+    bool flag = true;
+    int reaped = 0;
+    for (int i = 0; i < 500; i++) {
+        bool f = false;
+        int r = shell_apps_reap_children(&f);
+        if (r > 0) {
+            reaped += r;
+            flag = f;
+            break;
+        }
+        usleep(2000);
+    }
+    assert_true(reaped > 0);
+
+    FILE *rf = fopen(record, "r");
+    assert_true(rf != NULL);
+    char line[512];
+    char argv0[256] = "", argv1[256] = "", argv2[256] = "", argv3[256] = "";
+    char socket_v[128] = "", scale_v[64] = "", seed_v[64] = "", dark_v[64] = "";
+    char shellfd_v[64] = "", extrafd_v[64] = "";
+    int argc_v = -1;
+    while (fgets(line, sizeof(line), rf) != NULL) {
+        size_t l = strlen(line);
+        while (l > 0 && (line[l - 1] == '\n' || line[l - 1] == '\r')) {
+            line[--l] = '\0';
+        }
+        if (strncmp(line, "argc=", 5) == 0) argc_v = atoi(line + 5);
+        else if (strncmp(line, "argv0=", 6) == 0) snprintf(argv0, sizeof(argv0), "%s", line + 6);
+        else if (strncmp(line, "argv1=", 6) == 0) snprintf(argv1, sizeof(argv1), "%s", line + 6);
+        else if (strncmp(line, "argv2=", 6) == 0) snprintf(argv2, sizeof(argv2), "%s", line + 6);
+        else if (strncmp(line, "argv3=", 6) == 0) snprintf(argv3, sizeof(argv3), "%s", line + 6);
+        else if (strncmp(line, "WM_SOCKET=", 10) == 0) snprintf(socket_v, sizeof(socket_v), "%s", line + 10);
+        else if (strncmp(line, "OS01_SCALE=", 11) == 0) snprintf(scale_v, sizeof(scale_v), "%s", line + 11);
+        else if (strncmp(line, "OS01_THEME_SEED=", 16) == 0) snprintf(seed_v, sizeof(seed_v), "%s", line + 16);
+        else if (strncmp(line, "OS01_THEME_DARK=", 16) == 0) snprintf(dark_v, sizeof(dark_v), "%s", line + 16);
+        else if (strncmp(line, "WM_SHELL_FD=", 12) == 0) snprintf(shellfd_v, sizeof(shellfd_v), "%s", line + 12);
+        else if (strncmp(line, "EXTRA_FD=", 9) == 0) snprintf(extrafd_v, sizeof(extrafd_v), "%s", line + 9);
+    }
+    fclose(rf);
+    assert_eq(3, argc_v);
+    assert_eq(0, strcmp(argv0, script));
+    assert_eq(0, strcmp(argv1, "two words"));
+    assert_eq(0, strcmp(argv2, ""));
+    assert_eq(0, strcmp(argv3, "  spaced  "));
+    assert_eq(0, strcmp(socket_v, "/tmp/os01-test.sock"));
+    assert_eq(0, strcmp(scale_v, "150"));
+    assert_eq(0, strcmp(seed_v, "orchid"));
+    assert_eq(0, strcmp(dark_v, "1"));
+    assert_eq(0, strcmp(shellfd_v, "unset"));
+    assert_eq(0, strcmp(extrafd_v, "closed"));
+
+    /* Missing/uninstalled entry and deleted program -> ENOENT. */
+    errno = 0;
+    assert_eq(-1, shell_launch_entry(catalog, "missing", "/tmp/s.sock", 100u,
+                                     GFX_SEED_SAGE, 0, NULL));
+    assert_eq(ENOENT, errno);
+    assert_eq(0, unlink(script));
+    errno = 0;
+    assert_eq(-1, shell_launch_entry(catalog, "probe", "/tmp/s.sock", 100u,
+                                     GFX_SEED_SAGE, 0, NULL));
+    assert_eq(ENOENT, errno);
+
+    /* Existing program without execute permission -> EACCES. */
+    cat_write_text(script, "#!/bin/sh\nexit 0\n", 0644);
+    errno = 0;
+    assert_eq(-1, shell_launch_entry(catalog, "probe", "/tmp/s.sock", 100u,
+                                     GFX_SEED_SAGE, 0, NULL));
+    assert_eq(EACCES, errno);
+    cat_chmod(script, 0755);
+
+    /* Long-running child returns immediately from launch and stays alive. */
+    pid_t sleep_pid = -1;
+    assert_eq(0, shell_launch_entry(catalog, "sleeper", "/tmp/sleeper.sock",
+                                    125u, GFX_SEED_CLAY, 0, &sleep_pid));
+    assert_true(sleep_pid > 0);
+    assert_eq(0, kill(sleep_pid, 0));
+    assert_eq(0, kill(sleep_pid, SIGTERM));
+    bool killer_flag = true;
+    int killer_reaped = 0;
+    assert_true(wait_until_reaped(&killer_flag, &killer_reaped, 500));
+    assert_false(killer_flag);
+
+    close(42);
+    (void)unsetenv("OS01_TEST_RECORD");
+    (void)unsetenv("OS01_TEST_FD");
+    (void)unsetenv("WM_SHELL_FD");
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+    (void)flag;
+}
+
+static void test_reap_app_failure(void)
+{
+    TEST_SUITE("shell_apps_reap_children reports only app exit 127");
+    char tmpl[] = "/tmp/os01-shell-reap.XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_true(dir != NULL);
+
+    char bad_elf[512];
+    snprintf(bad_elf, sizeof(bad_elf), "%s/badelf", dir);
+    const uint8_t bad_bytes[8] = { 0x7Fu, 'E', 'L', 'F', 0u, 1u, 2u, 3u };
+    cat_write_bytes(bad_elf, bad_bytes, sizeof(bad_bytes), 0755);
+
+    char exit127[512];
+    snprintf(exit127, sizeof(exit127), "%s/exit127.sh", dir);
+    cat_write_text(exit127, "#!/bin/sh\nexit 127\n", 0755);
+
+    char exit0[512];
+    snprintf(exit0, sizeof(exit0), "%s/exit0.sh", dir);
+    cat_write_text(exit0, "#!/bin/sh\nexit 0\n", 0755);
+
+    cat_write_app(dir, "badelf", "badelf", "BadELF", bad_elf, NULL);
+    cat_write_app(dir, "app127", "app127", "App127", exit127, NULL);
+    cat_write_app(dir, "app0", "app0", "App0", exit0, NULL);
+
+    app_catalog_t *catalog = app_catalog_create();
+    assert_not_null(catalog);
+    assert_eq(0, app_catalog_refresh(catalog, dir, NULL));
+
+    /* Bad ELF: child execv fails and exits 127 -> notice flag set. */
+    bool flag = false;
+    int reaped = 0;
+    pid_t pid = -1;
+    assert_eq(0, shell_launch_entry(catalog, "badelf", "/tmp/s.sock", 100u,
+                                    GFX_SEED_SAGE, 0, &pid));
+    assert_true(wait_until_reaped(&flag, &reaped, 500));
+    assert_true(flag);
+
+    /* App may itself exit 127 -> notice flag set. */
+    flag = false;
+    reaped = 0;
+    assert_eq(0, shell_launch_entry(catalog, "app127", "/tmp/s.sock", 100u,
+                                    GFX_SEED_SAGE, 0, &pid));
+    assert_true(wait_until_reaped(&flag, &reaped, 500));
+    assert_true(flag);
+
+    /* App normal exit 0 -> no notice. */
+    flag = true;
+    reaped = 0;
+    assert_eq(0, shell_launch_entry(catalog, "app0", "/tmp/s.sock", 100u,
+                                    GFX_SEED_SAGE, 0, &pid));
+    assert_true(wait_until_reaped(&flag, &reaped, 500));
+    assert_false(flag);
+
+    /* Non-app child (wallpaper/shutdown analogue) exiting 127 -> no notice. */
+    pid_t other = fork();
+    assert_true(other >= 0);
+    if (other == 0) {
+        _exit(127);
+    }
+    flag = true;
+    reaped = 0;
+    assert_true(wait_until_reaped(&flag, &reaped, 500));
+    assert_false(flag);
+
+    app_catalog_destroy(catalog);
+    cat_rm_rf(dir);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, spawn_entry, NULL, test_spawn_entry, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, reap_app_failure, NULL, test_reap_app_failure, NULL);
 
 HOST_CASE(HOSTTEST_SUITE_ID, catalog_files, NULL, test_catalog_files, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, catalog_refresh, NULL, test_catalog_refresh, NULL);
