@@ -681,7 +681,7 @@ endif
 ifneq ($(filter-out none,$(strip $(OS01_QEMU_CASE) $(DRIVER_MODEL_FAULT))),)
 $(error ERROR: test-curl-dns must not be combined with OS01_QEMU_CASE/DRIVER_MODEL_FAULT)
 endif
-ifneq ($(filter-out config/inittab config/inittab.aarch64 config/inittab.testd,$(strip $(INITTAB_FILE))),)
+ifneq ($(filter-out config/inittab config/inittab.testd,$(strip $(INITTAB_FILE))),)
 $(error ERROR: test-curl-dns must not be combined with a conflicting INITTAB_FILE)
 endif
 ifeq ($(PROFILE),aarch64-clang)
@@ -743,7 +743,7 @@ endif
 ifneq ($(filter-out none,$(strip $(OS01_QEMU_CASE) $(DRIVER_MODEL_FAULT))),)
 $(error ERROR: test-event-trace must not be combined with OS01_QEMU_CASE/DRIVER_MODEL_FAULT)
 endif
-ifneq ($(filter-out config/inittab config/inittab.aarch64 config/inittab.testd,$(strip $(INITTAB_FILE))),)
+ifneq ($(filter-out config/inittab config/inittab.testd,$(strip $(INITTAB_FILE))),)
 $(error ERROR: test-event-trace must not be combined with a conflicting INITTAB_FILE)
 endif
 ifeq ($(PROFILE),aarch64-clang)
@@ -841,7 +841,7 @@ endif
 ifneq ($(filter-out none,$(strip $(OS01_QEMU_CASE) $(DRIVER_MODEL_FAULT))),)
 $(error ERROR: test-curl-tls must not be combined with OS01_QEMU_CASE/DRIVER_MODEL_FAULT)
 endif
-ifneq ($(filter-out config/inittab config/inittab.aarch64,$(strip $(INITTAB_FILE))),)
+ifneq ($(filter-out config/inittab,$(strip $(INITTAB_FILE))),)
 $(error ERROR: test-curl-tls must not be combined with a conflicting INITTAB_FILE)
 endif
 ifeq ($(PROFILE),aarch64-clang)

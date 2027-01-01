@@ -59,12 +59,12 @@ class DebtProbeMakeIntegrationTests(unittest.TestCase):
         self.assertEqual(len(vals), 1)
         self.assertTrue(vals[0].endswith("config/inittab"), vals)
 
-        # aarch64 base set resolves to config/inittab.aarch64
+        # aarch64 base set resolves to config/inittab
         proc = _query_make("print-debt-image-inputs", profile="aarch64-clang", extra_args=["IMAGE_SET=base"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         vals = _parse_tsv(proc.stdout, "inittab")
         self.assertEqual(len(vals), 1)
-        self.assertTrue(vals[0].endswith("config/inittab.aarch64"), vals)
+        self.assertTrue(vals[0].endswith("config/inittab"), vals)
 
         # Unknown IMAGE_SET still resolves INITTAB_FILE when the set prereq succeeds
         proc = _query_make(
@@ -88,7 +88,7 @@ class DebtProbeMakeIntegrationTests(unittest.TestCase):
         self.assertEqual(len(vals), 1)
         self.assertTrue(vals[0].endswith("config/inittab.selftest"), vals)
 
-        # aarch64 selftest special manifest uses config/inittab (not inittab.aarch64)
+        # aarch64 selftest special manifest uses config/inittab
         proc = _query_make(
             "print-debt-image-inputs",
             profile="aarch64-clang",
@@ -98,7 +98,6 @@ class DebtProbeMakeIntegrationTests(unittest.TestCase):
         vals = _parse_tsv(proc.stdout, "inittab")
         self.assertEqual(len(vals), 1)
         self.assertTrue(vals[0].endswith("config/inittab"), vals)
-        self.assertFalse(vals[0].endswith("config/inittab.aarch64"), vals)
 
     def test_special_rules(self) -> None:
         # Normal x86_64 kernel
