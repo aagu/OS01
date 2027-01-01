@@ -13,7 +13,7 @@
 | **P0** | 工程与测试基础设施 | 0 | — |
 | **P1** | 安全加固 | 0 | — |
 | **P2** | aarch64 适配 | 2 | 能力齐平 2（PCIe 二期 / E2E 套件） |
-| **P2** | 架构治理 / 扩展性 | 5 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前六轮 49 项 `DUP-1..21` / `ABS-S1..17` / `ABS-D1..11` 已全部闭环；第七轮新增 7 项，`DUP-22` 已随 `19c2b5c6c` 闭环、`ABS-S18` 已随 `f9530f546` 闭环，余 5 项：`DUP-23..25` / `ABS-S19` / `ABS-D12`） |
+| **P2** | 架构治理 / 扩展性 | 4 | [子系统与跨架构治理](#p2-子系统与跨架构治理代码去重与抽象校准)（前六轮 49 项 `DUP-1..21` / `ABS-S1..17` / `ABS-D1..11` 已全部闭环；第七轮新增 7 项，`DUP-22` 已随 `19c2b5c6c` 闭环、`ABS-S18` 已随 `f9530f546` 闭环、`DUP-24` 已随 `6f696136` 闭环，余 4 项：`DUP-23` / `DUP-25` / `ABS-S19` / `ABS-D12`） |
 | **P3** | GUI | 2 | 优化验证 1（可选能力：FreeType2 TTF 后端已随 FONT-2 落地，图片解码库仍缺）+ aarch64 GUI 栈 1（GUI-4/5/6、GUI-7、DISP-1 均已闭环；余可选图片解码库与 `gfx`/`gui`/`gui-desktop` E2E 套件 aarch64 化） |
 | **P4** | 硬件适配 | 5 | USB 2 · NVMe · HPET · ACPI S3 |
 | **P5** | ABI 扩展 / 兼容性 | 4 | syscall 与 libc 缺口，底账见 [`syscall/syscall.md`](syscall/syscall.md#roadmap-p5-abi-扩展--兼容性缺口技术底账) |
@@ -55,16 +55,15 @@
 
 前六轮治理扫描识别的 **49 项**原子任务（`DUP-1..21`、`ABS-S1..17`、`ABS-D1..11`）已全部闭环（详见 [`changelog.md`](changelog.md)）。
 
-### 第七轮扫描：全树演进后治理（`1b527f4`，2026-12-31，原 7 项，余 6 项）
+### 第七轮扫描：全树演进后治理（`1b527f4`，2026-12-31，原 7 项，余 4 项）
 
-本轮覆盖 `a00492d..1b527f4` 演进后新增的 uACPI 跨架构适配、动态链接器（`DYNLINK-M1..M4`）、`libui` 全面迁移后的遗留 `libgui` 与桌面应用 CLI、以及双架构 `fw_cfg` / `aslr` 封装，原拆分为 **7 项**可独立验收的原子任务；其中 `DUP-22`（彻底退役 `libgui/`）已随 `19c2b5c6c`（PR #148）闭环、`ABS-S18`（拆解 `ldso.c` 架构耦合）已随 `f9530f546` 闭环，余 **5 项**：
+本轮覆盖 `a00492d..1b527f4` 演进后新增的 uACPI 跨架构适配、动态链接器（`DYNLINK-M1..M4`）、`libui` 全面迁移后的遗留 `libgui` 与桌面应用 CLI、以及双架构 `fw_cfg` / `aslr` 封装，原拆分为 **7 项**可独立验收的原子任务；其中 `DUP-22`（彻底退役 `libgui/`）已随 `19c2b5c6c`（PR #148）闭环、`ABS-S18`（拆解 `ldso.c` 架构耦合）已随 `f9530f546` 闭环、`DUP-24`（`fw_cfg` 协议解析上提至架构中立驱动）已随 `6f696136` 闭环，余 **4 项**：
 
-#### 1. 同类对象间的冗余与重复代码（`DUP-23` ~ `DUP-25`）
+#### 1. 同类对象间的冗余与重复代码（`DUP-23` / `DUP-25`）
 
 | 编号 | 优先级 | 现状与位置 | 拆分方案 | 独立验收标准 |
 |------|--------|-----------|----------|--------------|
 | **`DUP-23`** | **中** | `kernel/arch/x86_64/acpi/acpi_arch.c`（120–180 行）与 `kernel/arch/aarch64/acpi/acpi_arch.c`（78–138 行）逐行重复 `arch_acpi_map()` / `arch_acpi_unmap()` 的 IOVA 对齐、延迟初始化、`acpi_iova_alloc_pages()`、逐页映射与失败回滚循环及释放逻辑；且 x86 侧另手写 70 行 `x86_acpi_map_4k()` / `x86_acpi_unmap_4k()`，而 aarch64 直接复用 `arch_vmm_map_4k_new()` / `arch_vmm_unmap_4k()` | 将公共 IOVA 映射、失败回滚与解映射编排上提至 `kernel/acpi/acpi_iova.c`（或 `acpi_map.c`），双架构仅提供极简的单页映射/解映射与内存属性回调（x86 评估复用统一 4K 页表映射接口） | 双架构 `acpi_arch.c` 不再重复 `acpi_iova_align_range` 与回滚循环；双架构编译、uACPI 宿主测试与 QEMU ACPI 关机/温控回归全绿 |
-| **`DUP-24`** | **中** | `kernel/arch/x86_64/driver/fw_cfg.c`（71 行）与 `kernel/arch/aarch64/driver/fw_cfg.c`（91 行）完整重复了 QEMU `fw_cfg` 协议解析（`FW_CFG_SIGNATURE` 探测、`FW_CFG_FILE_DIR` 目录遍历、`be32()` / `be16()`、64 字节目录项匹配与逐字节读取），两者差异仅在于 Port I/O vs MMIO 两个传输原语 | 将协议解析上提至架构中立 `kernel/driver/fw_cfg.c`，双架构仅保留 `select(uint16_t)` 与 `read8()` 传输实现（约 15 行/架构） | 仓库内仅保留一份 `fw_cfg` 目录解析与读取逻辑；双架构编译与 QEMU `ktest` / `fw_cfg` 读参回归全绿 |
 | **`DUP-25`** | **低** | 4 个 `libui` 桌面应用（`user/files/files_cli.c`、`user/settings/settings_cli.c`、`user/packages/pkg_cli.c`、`user/wm_shell/shell_cli.c`，合计 687 行）重复实现 `--socket` / `--probe` / `--width` / `--height` / `--scale` / `--seed` / `--dark`、环境变量 `WM_SOCKET` / `OS01_SCALE` / `OS01_THEME_SEED`、整数校验与主题种子名映射，且默认 socket 已出现 `WM_DEFAULT_SOCKET_PATH` 与硬编码 `"/tmp/wm.sock"` 漂移 | 在 `libui`（如 `<ui/app_cli.h>`）或 `user/common/` 抽离共享桌面应用公共参数与主题种子解析辅助，各应用仅保留自身专有选项 | 4 个应用删除私有 `parse_seed()` 与公共 `--socket`/`--scale` 重复代码并统一默认 socket 常量；对应 CLI 宿主测试与 `desktop_libui_apps` E2E 全绿 |
 
 #### 2. 硬件架构中立抽象过浅 / 抽象泄露（`ABS-S19`）
@@ -82,7 +81,7 @@
 **第七轮建议推进批次**：
 1. ~~边界高收益优先~~：原同批的 `DUP-22`（退役 14.7K 行遗留 `libgui`）已随 `19c2b5c6c` 闭环、`ABS-S18`（拆解 4.5K 行 `user/ldso/ldso.c` 架构耦合）已随 `f9530f546` 闭环。
 2. **ACPI 跨架构收敛（强关联，建议同 PR 合入）**：`DUP-23` + `ABS-S19`（收敛双架构 `acpi_arch.c` 映射与 I/O 端口门面）。
-3. **轻量化清理**：`DUP-24`、`ABS-D12`、`DUP-25`（改动面小，可独立随手合入）。
+3. **轻量化清理**：`ABS-D12`、`DUP-25`（`DUP-24` 已随 `6f696136` 闭环）。
 
 ## P3 GUI
 
@@ -172,6 +171,7 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 
 | 闭环项 | 日期 | 详情 |
 |--------|------|------|
+| **`DUP-24`：`fw_cfg` 协议解析上提至架构中立驱动（2027-01-01）**：新增 `kernel/driver/fw_cfg.c` 统一 `FW_CFG_SIGNATURE` 探测、`FW_CFG_FILE_DIR` 目录遍历、`be32()`/`be16()` 与按名读取；双架构 `kernel/arch/{x86_64,aarch64}/driver/fw_cfg.c` 仅保留 `arch_fw_cfg_select()` / `arch_fw_cfg_read8()` 传输原语（aarch64 保留 `aarch64_fw_cfg_set_mmio()`）；新增 `test_fw_cfg_parse_file` 宿主用例覆盖 mock 传输全路径 | 2027-01-01 | [report](superpowers/reports/2027-01-01-dup-24-fw-cfg-report.md) · [changelog](changelog.md#2027-01-01) |
 | **`ABS-S18`：动态链接器架构解耦（2027-01-01）**：`user/ldso/ldso.c`（4,493→4,373 行）与 `ldso_elf.h` 的 14+2 处 `__aarch64__`/`__x86_64__` 条件编译归零，架构专有 syscall/TP/TLS Variant I/II/DTV 影子槽/TLSDESC/入口跳转收敛至 `user/ldso/arch/{x86_64,aarch64}/ldso_arch.h`（单 TU 头内联，`arch/ldso_arch.h` 唯一派发点；`tlsdesc.S` 移入 aarch64 目录）；宿主 `test_ldso_units` 契约不变，双架构 DYNLINK-M1..M4 宿主+QEMU E2E 全绿（x86 191/191，aarch64 169/170 skipped=1） | 2027-01-01 | [spec](superpowers/specs/2027-01-01-abs-s18-ldso-arch-split-design.md) · [report](superpowers/reports/2027-01-01-abs-s18-ldso-arch-split-report.md) · [changelog](changelog.md#2027-01-01) |
 | **`libgui` 彻底退役（2027-01-01）**：删除 `libgui/` 源码/头文件/构建与发行接线；删除 libgui 专用宿主/QEMU/探针测试与旧黄金脚本；`libgui` 包更名 `gui-libs`（仅 `libgfx.so`/`libwm.so`/`libui.so`）；`test_display_owner watch` 取代 `test_lvgl` | 2027-01-01 | [changelog](changelog.md#2027-01-01) · [gui](gui/gui.md#libgui-彻底退役2027-01-01) |
 | **`OSREF-5` ② 显式内核睡眠契约（`ASSERT_CAN_SLEEP`）闭环**：复用 `percpu_t` 原 `vm_irq_depth` 槽位统一每核 `irq_depth`/`softirq_depth` SSOT 并收口 `aarch64/user_vm`；提供零开销 `ASSERT_CAN_SLEEP()`（仅 `KERNEL_LOCKDEP=1` 生效），覆盖 hard-IRQ / softirq / 纯 `preempt_disable()` 与 6 处核心阻塞原语，`test_lockdep` 补齐 6 组负向与边界用例 | 12-31 | [spec](superpowers/specs/2026-12-31-osref-5-assert-can-sleep-design.md) · [plan](superpowers/plans/2026-12-31-osref-5-assert-can-sleep-plan.md) |
