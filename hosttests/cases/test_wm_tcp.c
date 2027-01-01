@@ -1717,4 +1717,89 @@ static void test_tcp_shell_mgmt_rejected(void)
 }
 
 HOST_CASE(wm_tcp, test_tcp_shell_mgmt_rejected, NULL, test_tcp_shell_mgmt_rejected, NULL);
+typedef struct cursor_cb_rec {
+    pthread_mutex_t   mu;
+    uint32_t          win_id;
+    wm_cursor_shape_t last_shape;
+    int               call_count;
+} cursor_cb_rec_t;
+
+static void vt_on_cursor_rec(wm_viewer_core_t *core, uint32_t viewer_win_id,
+                             wm_cursor_shape_t shape, void *user_data)
+{
+    (void)core;
+    cursor_cb_rec_t *rec = (cursor_cb_rec_t *)user_data;
+    pthread_mutex_lock(&rec->mu);
+    rec->win_id = viewer_win_id;
+    rec->last_shape = shape;
+    rec->call_count++;
+    pthread_mutex_unlock(&rec->mu);
+}
+
+static void test_tcp_viewer_cursor_sync(void)
+{
+    TEST_SUITE("TCP wm-viewer cursor capability negotiation and set_cursor callback");
+
+    cursor_cb_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    pthread_mutex_init(&rec.mu, NULL);
+
+    viewer_thread_t vt;
+    memset(&vt, 0, sizeof(vt));
+    pthread_mutex_init(&vt.mu, NULL);
+
+    wm_viewer_callbacks_t cbs = {
+        .on_surface_cursor = vt_on_cursor_rec,
+    };
+    vt.core = wm_viewer_core_create(1280u, 720u, &cbs, &rec);
+    assert_not_null(vt.core);
+    assert_eq(0, wm_viewer_core_listen_tcp(vt.core, "127.0.0.1", 0));
+    uint16_t port = wm_viewer_core_get_port(vt.core);
+    assert_true(port > 0u);
+
+    atomic_store(&vt.stop, false);
+    assert_eq(0, pthread_create(&vt.tid, NULL, viewer_loop, &vt));
+
+    char endpoint[64];
+    snprintf(endpoint, sizeof(endpoint), "tcp://127.0.0.1:%u", (unsigned)port);
+    wm_client_t *cli = wm_connect(endpoint, NULL, NULL);
+    assert_not_null(cli);
+    assert_true(wm_client_has_capability(cli, WM_CAP_CURSOR));
+
+    wm_surface_t *surf = wm_surface_create(cli, 320u, 200u, WM_SURFACE_FLAG_DECORATED, "TcpCur");
+    assert_not_null(surf);
+
+    assert_eq(0, wm_surface_set_cursor(surf, WM_CURSOR_TEXT));
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+    pthread_mutex_lock(&rec.mu);
+    assert_eq(1, rec.call_count);
+    assert_true(rec.win_id != 0u);
+    assert_eq((uint32_t)WM_CURSOR_TEXT, (uint32_t)rec.last_shape);
+    pthread_mutex_unlock(&rec.mu);
+
+    /* Duplicate shape is deduplicated client-side (no extra callback) */
+    assert_eq(0, wm_surface_set_cursor(surf, WM_CURSOR_TEXT));
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+    pthread_mutex_lock(&rec.mu);
+    assert_eq(1, rec.call_count);
+    pthread_mutex_unlock(&rec.mu);
+
+    /* Shape change delivers updated cursor */
+    assert_eq(0, wm_surface_set_cursor(surf, WM_CURSOR_RESIZE_NWSE));
+    assert_eq(0, wm_client_roundtrip(cli, 2000));
+    pthread_mutex_lock(&rec.mu);
+    assert_eq(2, rec.call_count);
+    assert_eq((uint32_t)WM_CURSOR_RESIZE_NWSE, (uint32_t)rec.last_shape);
+    pthread_mutex_unlock(&rec.mu);
+
+    wm_surface_destroy(surf);
+    wm_disconnect(cli);
+    atomic_store(&vt.stop, true);
+    pthread_join(vt.tid, NULL);
+    wm_viewer_core_destroy(vt.core);
+    pthread_mutex_destroy(&vt.mu);
+    pthread_mutex_destroy(&rec.mu);
+}
+
+HOST_CASE(wm_tcp, test_tcp_viewer_cursor_sync, NULL, test_tcp_viewer_cursor_sync, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

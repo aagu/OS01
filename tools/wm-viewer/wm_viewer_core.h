@@ -45,6 +45,10 @@ typedef struct wm_viewer_callbacks {
                              const char *utf8,
                              size_t len,
                              void *user_data);
+    void (*on_surface_cursor)(wm_viewer_core_t *core,
+                              uint32_t viewer_win_id,
+                              wm_cursor_shape_t shape,
+                              void *user_data);
 } wm_viewer_callbacks_t;
 
 wm_viewer_core_t *wm_viewer_core_create(uint32_t screen_w,

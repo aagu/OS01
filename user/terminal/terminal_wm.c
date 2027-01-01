@@ -439,11 +439,13 @@ static void on_wm_focus(wm_surface_t *surface, const wm_evt_focus_t *ev, void *u
 
 static void on_wm_pointer(wm_surface_t *surface, const wm_evt_pointer_t *ev, void *user_data)
 {
-    (void)surface;
     term_wm_app_t *app = (term_wm_app_t *)user_data;
     if (!app || !ev || !app->font || app->core.rows <= 0 || app->core.cols <= 0) return;
 
-    if (ev->kind == WM_POINTER_LEAVE) {
+    if (ev->kind == WM_POINTER_ENTER) {
+        (void)wm_surface_set_cursor(surface, WM_CURSOR_TEXT);
+    } else if (ev->kind == WM_POINTER_LEAVE) {
+        (void)wm_surface_set_cursor(surface, WM_CURSOR_ARROW);
         end_scrollbar_drag(app);
         return;
     }
