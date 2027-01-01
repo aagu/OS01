@@ -127,6 +127,14 @@ int arch_user_vm_walk(uint64_t *root, uint64_t start_va, uint64_t end_va,
     return arch_vmm_walk_4k(root, start_va, end_va, user_vm_walk_trampoline, &w);
 }
 
+int arch_user_vm_teardown(uint64_t *root, user_vm_leaf_cb_t cb, void *ctx)
+{
+    if (!cb)
+        return -EINVAL;
+    struct user_vm_walk_ctx w = { .cb = cb, .ctx = ctx };
+    return arch_vmm_user_teardown_4k(root, user_vm_walk_trampoline, &w);
+}
+
 _Noreturn void arch_user_vm_invariant(const char *reason)
 {
     log_err("[user-vm] invariant violated: %s\n",

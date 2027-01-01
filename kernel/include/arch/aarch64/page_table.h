@@ -381,4 +381,7 @@ typedef int (*aarch64_pt_leaf_cb_t)(uint64_t va, uint64_t pa,
 int aarch64_pt_walk_4k(uint64_t *root, uint64_t start_va, uint64_t end_va,
                        aarch64_pt_leaf_cb_t cb, void *ctx);
 
+int aarch64_pt_teardown_user_4k(uint64_t *root,
+                                aarch64_pt_leaf_cb_t cb, void *ctx);
+
 #endif /* OS01_AARCH64_PAGE_TABLE_H */

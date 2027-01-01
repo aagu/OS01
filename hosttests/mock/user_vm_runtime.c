@@ -482,6 +482,28 @@ int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
     return 0;
 }
 
+int arch_vmm_user_teardown_4k(uint64_t *pgdir,
+                              arch_vmm_leaf_cb_t cb, void *ctx)
+{
+    if (!pgdir || !cb)
+        return -EINVAL;
+    for (int i = 0; i < MAX_LEAVES; i++) {
+        struct fake_leaf *l = &g_leaves[i];
+        if (!l->used || l->root != pgdir)
+            continue;
+        uint64_t va = l->va;
+        uint64_t pa = l->pa;
+        uint32_t vm = l->vm;
+        bool stashed = (vm & (uint32_t)VM_PROTNONE) != 0;
+        l->used = false;
+        g_leaf_count--;
+        int rc = cb(va, pa, vm, stashed, ctx);
+        if (rc != 0)
+            return rc;
+    }
+    return 0;
+}
+
 int aarch64_user_vm_replace_cow(uint64_t *root, uint64_t va,
                                 uint64_t old_pa, uint64_t new_pa)
 {

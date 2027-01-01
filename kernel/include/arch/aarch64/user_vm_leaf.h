@@ -80,5 +80,6 @@ typedef int (*user_vm_leaf_cb_t)(uint64_t va,
                                  void *ctx);
 int arch_user_vm_walk(uint64_t *root, uint64_t start_va, uint64_t end_va,
                       user_vm_leaf_cb_t cb, void *ctx);
+int arch_user_vm_teardown(uint64_t *root, user_vm_leaf_cb_t cb, void *ctx);
 
 #endif /* _ARCH_AARCH64_USER_VM_LEAF_H */

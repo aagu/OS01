@@ -545,21 +545,22 @@ bool user_vm_has_metadata(const mm_t *mm)
     return mm->vma_list.next != &mm->vma_list || mm_rss_bytes(mm) != 0;
 }
 
+static int teardown_leaf_cb(uint64_t va, const struct user_vm_leaf *leaf,
+                            void *raw_ctx)
+{
+    mm_t *mm = (mm_t *)raw_ctx;
+    leaf_release_removed(mm, va, leaf);
+    return 0;
+}
+
 void user_vm_destroy(mm_t *mm)
 {
     if (!mm)
         return;
 
     uint64_t *root = aarch64_user_vm_root_va(mm);
-    struct remove_walk_ctx rctx = {
-        .mm = mm,
-        .backing_only = false,
-    };
-    if (arch_vmm_user_batch_begin(root, true, &rctx.batch) != 0)
-        arch_user_vm_invariant("user_vm_destroy: batch begin failed");
-    if (arch_user_vm_walk(root, AARCH64_USER_MIN, AARCH64_USER_LIMIT,
-                          remove_leaf_walk_cb, &rctx) != 0)
-        arch_user_vm_invariant("user_vm_destroy: walk failed");
+    if (arch_user_vm_teardown(root, teardown_leaf_cb, mm) != 0)
+        arch_user_vm_invariant("user_vm_destroy: teardown failed");
     if (mm_rss_bytes(mm) != 0)
         arch_user_vm_invariant("user_vm_destroy: non-zero rss");
 

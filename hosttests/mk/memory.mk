@@ -481,7 +481,7 @@ $(TEST_BLD)/aarch64_pt_production.o: \
 
 # test_aarch64_pt_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_aarch64-pt-suite = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_GROUP_aarch64-pt-suite = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/aarch64_user_asid_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
+LINK_GROUP_aarch64-pt-suite = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/pt_tree_production.o $(TEST_BLD)/aarch64_user_asid_production.o $(TEST_BLD)/vmm_gate_production.o $(TEST_BLD)/vmm_gate_test_stubs.o $(TEST_BLD)/cpumask_production.o
 
 
 .PHONY: test_aarch64_pt_suite
@@ -524,7 +524,7 @@ $(TEST_BLD)/user_stack_backend_4k_production.o: \
 
 # test_aarch64_backend_4k — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_aarch64-backend-4k = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\"
-LINK_GROUP_aarch64-backend-4k = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/vmm_backend_production.o $(TEST_BLD)/user_vm_leaf_backend_production.o $(TEST_BLD)/user_stack_backend_4k_production.o $(TEST_BLD)/vmm_gate_test_stubs.o
+LINK_GROUP_aarch64-backend-4k = $(TEST_BLD)/aarch64_pt_production.o $(TEST_BLD)/pt_tree_production.o $(TEST_BLD)/vmm_backend_production.o $(TEST_BLD)/user_vm_leaf_backend_production.o $(TEST_BLD)/user_stack_backend_4k_production.o $(TEST_BLD)/vmm_gate_test_stubs.o
 LINK_LDFLAGS_aarch64-backend-4k = -Wl,--wrap=aarch64_pt_replace_4k
 
 
@@ -650,6 +650,8 @@ test-user-vm: $(TEST_BLD)/test_user_vm.elf
 LINK_CFLAGS_vmm-backend-suite = $(AARCH64_PT_SW_HOST_CFLAGS) -DOS01_KERNEL_SRC=\"$(TESTS_DIR)\" $(FRAMEWORK_INC)
 LINK_GROUP_vmm-backend-suite := \
 		$(TEST_BLD)/aarch64_pt_production.o \
+	$(TEST_BLD)/pt_tree_production.o \
+		$(TEST_BLD)/pt_tree_production.o \
 		$(TEST_BLD)/vmm_backend_production.o \
 		$(TEST_BLD)/vmm_gate_test_stubs.o
 
@@ -1252,3 +1254,12 @@ LINK_GROUP_kasan-boundaries := \
 
 # test_mm_header_suite — generated via link: metadata (see mk/generated/test-link-rules.mk)
 LINK_CFLAGS_mm-header-suite = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC) $(LIBC_INC)
+
+# Shared 4-level page-table tree walker (@os01-test link: pt-tree)
+$(TEST_BLD)/pt_tree_production.o: $(TESTS_DIR)/kernel/memory/pt_tree.c \
+		$(TESTS_DIR)/kernel/include/memory/pt_tree.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) $(KERNEL_INC) -c $< -o $@
+
+LINK_CFLAGS_pt-tree = $(HOST_CFLAGS) -I$(TEST_INC) $(KERNEL_INC)
+LINK_GROUP_pt-tree = $(TEST_BLD)/pt_tree_production.o

@@ -788,6 +788,29 @@ int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,
     return pt_err_to_linux(rc);
 }
 
+int arch_vmm_user_teardown_4k(uint64_t *pgdir,
+                              arch_vmm_leaf_cb_t cb, void *ctx)
+{
+    bool user = false;
+    int rc = prepare_4k_root(pgdir, true, &user);
+    if (rc) return rc;
+    if (!user)
+        return -EINVAL;
+    if (cb == NULL)
+        return -EINVAL;
+
+    struct vmm_walk_ctx w = {
+        .cb = cb,
+        .ctx = ctx,
+        .cb_rc = 0,
+        .cb_stopped = false,
+    };
+    rc = aarch64_pt_teardown_user_4k(pgdir, vmm_walk_trampoline, &w);
+    if (w.cb_stopped)
+        return w.cb_rc;
+    return pt_err_to_linux(rc);
+}
+
 /* ── 2 MiB block map / unmap / split ─────────────────────────────── */
 
 /* Full block + split land in Task 18 (aarch64 M3.3 split follow-up)

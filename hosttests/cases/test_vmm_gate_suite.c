@@ -511,6 +511,8 @@ static const entry_spec_t k_page_table_entries[] = {
       0, NULL },
     { "int aarch64_pt_walk_4k(uint64_t *root, uint64_t start_va, uint64_t end_va,",
       0, NULL },
+    { "int aarch64_pt_teardown_user_4k(uint64_t *root,",
+      0, NULL },
 };
 
 static const entry_spec_t k_vmm_backend_entries[] = {
@@ -525,6 +527,8 @@ static const entry_spec_t k_vmm_backend_entries[] = {
     { "int arch_vmm_update_4k(uint64_t *pgdir, uint64_t phys, uint64_t virt,",
       0, NULL, 1 },
     { "int arch_vmm_walk_4k(uint64_t *pgdir, uint64_t start_va, uint64_t end_va,",
+      0, NULL, 1 },
+    { "int arch_vmm_user_teardown_4k(uint64_t *pgdir,",
       0, NULL, 1 },
     { "int arch_vmm_user_batch_begin(uint64_t *pgdir, bool write,",
       0, NULL, 1 },

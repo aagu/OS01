@@ -11747,6 +11747,26 @@
       "requires": []
     },
     {
+      "id": "test_pt_tree",
+      "layer": "host",
+      "subsystem": "memory",
+      "timing": "strict",
+      "tier": "pr",
+      "isolation": "none",
+      "scenarios": [
+        "memory.pt_tree.host"
+      ],
+      "link": "pt-tree",
+      "subcases": [
+        "test_teardown_empty_root",
+        "test_teardown_sparse_huge_protnone_and_kernel_guard"
+      ],
+      "source": "hosttests/cases/test_pt_tree.c",
+      "subject": "pt-tree",
+      "scope": "core",
+      "requires": []
+    },
+    {
       "id": "test_pty_winsize",
       "layer": "host",
       "subsystem": "fs",
