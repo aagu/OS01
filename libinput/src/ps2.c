@@ -10,6 +10,8 @@
 
 #include <input/ps2.h>
 
+#include "ps2_internal.h"
+
 #define PS2_E0 0xE0u
 #define PS2_E1 0xE1u
 
@@ -62,24 +64,6 @@ static uint16_t ps2_modifier_bit(uint16_t physical)
     case INPUT_PS2_KEY_RSUPER: return INPUT_MOD_RSUPER;
     default:                   return 0;
     }
-}
-
-static int ps2_ctrl_alt_active(uint16_t modifiers)
-{
-    return (modifiers & (INPUT_MOD_LCTRL  | INPUT_MOD_RCTRL |
-                         INPUT_MOD_LALT   | INPUT_MOD_RALT |
-                         INPUT_MOD_LSUPER | INPUT_MOD_RSUPER)) != 0;
-}
-
-static uint32_t ps2_translate(uint8_t code, int extended, uint16_t modifiers)
-{
-    if (extended)
-        return 0;
-
-    return input_ps2_scancode_to_ascii(
-        code,
-        (modifiers & (INPUT_MOD_LSHIFT | INPUT_MOD_RSHIFT)) != 0,
-        (modifiers & INPUT_MOD_CAPS) != 0);
 }
 
 static void ps2_sequence_done(input_ps2_state_t *st)
@@ -137,9 +121,7 @@ static int ps2_emit(input_ps2_state_t *st, uint8_t code, int is_break, int exten
     else if (modbit)
         st->modifiers |= modbit;
 
-    codepoint = 0;
-    if (!modbit && physical != INPUT_PS2_KEY_CAPS && !ps2_ctrl_alt_active(st->modifiers))
-        codepoint = ps2_translate(code, extended, st->modifiers);
+    codepoint = input_ps2_translate_key(physical, st->modifiers);
 
     st->cached[slot] = (uint8_t)codepoint;
 

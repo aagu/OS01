@@ -15,6 +15,7 @@
 #include <input/input.h>
 #include <input/mouse.h>
 #include <input/ps2.h>
+#include <input/repeat.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -224,9 +225,162 @@ static void test_device_drain_and_mouse_coalescing(void)
     close(mpipe[1]);
 }
 
+
+static void test_repeat_delay_interval_and_special_keys(void)
+{
+    input_repeat_state_t st;
+    input_key_event_t ev;
+    uint64_t rem = 0;
+
+    input_repeat_init(&st, INPUT_REPEAT_DEFAULT_DELAY_MS,
+                      INPUT_REPEAT_DEFAULT_INTERVAL_MS);
+    assert_false(st.active);
+    assert_false(input_repeat_next_timeout_ms(&st, 1000u, &rem));
+
+    /* Printable 'a' (0x1E) */
+    input_key_event_t a_down = {
+        .physical_key = 0x1Eu, .modifiers = 0u,
+        .codepoint = 'a', .action = INPUT_KEY_DOWN
+    };
+    input_repeat_on_key(&st, &a_down, 1000u, true);
+    assert_true(st.active);
+    assert_true(input_repeat_next_timeout_ms(&st, 1000u, &rem));
+    assert_eq(400u, rem);
+
+    /* 399 ms -> not due yet */
+    assert_eq(0, input_repeat_tick(&st, 1399u, 0u, &ev));
+    assert_true(input_repeat_next_timeout_ms(&st, 1399u, &rem));
+    assert_eq(1u, rem);
+
+    /* 400 ms -> first INPUT_KEY_REPEAT */
+    assert_eq(1, input_repeat_tick(&st, 1400u, 0u, &ev));
+    assert_eq(0x1Eu, ev.physical_key);
+    assert_eq('a', ev.codepoint);
+    assert_eq(0u, ev.modifiers);
+    assert_eq(INPUT_KEY_REPEAT, ev.action);
+    assert_true(input_repeat_next_timeout_ms(&st, 1400u, &rem));
+    assert_eq(40u, rem);
+
+    /* Steady interval: 440 ms, 480 ms */
+    assert_eq(0, input_repeat_tick(&st, 1439u, 0u, &ev));
+    assert_eq(1, input_repeat_tick(&st, 1440u, 0u, &ev));
+    assert_eq('a', ev.codepoint);
+    assert_eq(1, input_repeat_tick(&st, 1480u, 0u, &ev));
+    assert_eq('a', ev.codepoint);
+
+    /* Backspace (0x0E, codepoint 0) and Arrow keys (E0 48/50/4B/4D, codepoint 0) */
+    const uint16_t keys[] = { 0x0Eu, 0x148u, 0x150u, 0x14Bu, 0x14Du };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        input_key_event_t kd = {
+            .physical_key = keys[i], .modifiers = 0u,
+            .codepoint = 0u, .action = INPUT_KEY_DOWN
+        };
+        uint64_t t0 = 2000u + (uint64_t)i * 1000u;
+        input_repeat_on_key(&st, &kd, t0, true);
+        assert_eq(0, input_repeat_tick(&st, t0 + 399u, 0u, &ev));
+        assert_eq(1, input_repeat_tick(&st, t0 + 400u, 0u, &ev));
+        assert_eq(keys[i], ev.physical_key);
+        assert_eq(0u, ev.codepoint);
+        assert_eq(INPUT_KEY_REPEAT, ev.action);
+    }
+}
+
+static void test_repeat_last_key_wins_and_modifiers(void)
+{
+    input_repeat_state_t st;
+    input_key_event_t ev;
+
+    input_repeat_init(&st, 400u, 40u);
+
+    /* Press 'a' at t=100 */
+    input_key_event_t a_down = { .physical_key = 0x1Eu, .codepoint = 'a', .action = INPUT_KEY_DOWN };
+    input_key_event_t a_up   = { .physical_key = 0x1Eu, .codepoint = 0u,  .action = INPUT_KEY_UP };
+    input_key_event_t b_down = { .physical_key = 0x30u, .codepoint = 'b', .action = INPUT_KEY_DOWN };
+    input_key_event_t b_up   = { .physical_key = 0x30u, .codepoint = 0u,  .action = INPUT_KEY_UP };
+
+    input_repeat_on_key(&st, &a_down, 100u, true);
+    assert_eq(1, input_repeat_tick(&st, 500u, 0u, &ev));
+    assert_eq('a', ev.codepoint);
+
+    /* Press 'b' while 'a' is held -> last-key-wins, deadline resets to 520 + 400 = 920 */
+    input_repeat_on_key(&st, &b_down, 520u, true);
+    assert_eq(0, input_repeat_tick(&st, 919u, 0u, &ev));
+
+    /* Releasing 'a' does not stop 'b' */
+    input_repeat_on_key(&st, &a_up, 600u, true);
+    assert_true(st.active);
+    assert_eq(0x30u, st.physical_key);
+
+    /* Pressing/releasing Shift while holding 'b' does not cancel repeat, and
+     * live modifiers recompute codepoint ('b' <-> 'B') */
+    input_key_event_t shift_down = { .physical_key = INPUT_PS2_KEY_LSHIFT, .modifiers = INPUT_MOD_LSHIFT, .action = INPUT_KEY_DOWN };
+    input_key_event_t shift_up   = { .physical_key = INPUT_PS2_KEY_LSHIFT, .modifiers = 0u, .action = INPUT_KEY_UP };
+    input_repeat_on_key(&st, &shift_down, 700u, true);
+    assert_true(st.active);
+    assert_eq(0x30u, st.physical_key);
+    assert_eq(1, input_repeat_tick(&st, 920u, INPUT_MOD_LSHIFT, &ev));
+    assert_eq('B', ev.codepoint);
+    assert_eq(INPUT_MOD_LSHIFT, ev.modifiers);
+
+    input_repeat_on_key(&st, &shift_up, 940u, true);
+    assert_eq(1, input_repeat_tick(&st, 960u, 0u, &ev));
+    assert_eq('b', ev.codepoint);
+    assert_eq(0u, ev.modifiers);
+
+    /* Holding Ctrl suppresses codepoint -> 0 */
+    assert_eq(1, input_repeat_tick(&st, 1000u, INPUT_MOD_LCTRL, &ev));
+    assert_eq(0u, ev.codepoint);
+    assert_eq(INPUT_MOD_LCTRL, ev.modifiers);
+
+    /* Releasing 'b' stops repeat */
+    input_repeat_on_key(&st, &b_up, 1010u, true);
+    assert_false(st.active);
+    assert_eq(0, input_repeat_tick(&st, 2000u, 0u, &ev));
+}
+
+static void test_repeat_hotkey_stall_and_disabled(void)
+{
+    input_repeat_state_t st;
+    input_key_event_t ev;
+    uint64_t rem = 0;
+
+    input_repeat_init(&st, 400u, 40u);
+
+    /* Arm 'a', then intercept hotkey (allow_repeat=false) -> cancels active repeat */
+    input_key_event_t a_down   = { .physical_key = 0x1Eu, .codepoint = 'a', .action = INPUT_KEY_DOWN };
+    input_key_event_t tab_down = { .physical_key = 0x0Fu, .codepoint = 0u,  .action = INPUT_KEY_DOWN };
+    input_repeat_on_key(&st, &a_down, 100u, true);
+    assert_true(st.active);
+    input_repeat_on_key(&st, &tab_down, 200u, false);
+    assert_false(st.active);
+    assert_eq(0, input_repeat_tick(&st, 1000u, 0u, &ev));
+
+    /* Anti-burst stall clamp: jump +2000 ms -> emits exactly 1 event and resets next_fire_ms = now + 40 */
+    input_repeat_on_key(&st, &a_down, 1000u, true);
+    assert_eq(1, input_repeat_tick(&st, 3400u, 0u, &ev));
+    assert_eq('a', ev.codepoint);
+    assert_eq(3440u, st.next_fire_ms);
+    assert_eq(0, input_repeat_tick(&st, 3400u, 0u, &ev));
+    assert_true(input_repeat_next_timeout_ms(&st, 3400u, &rem));
+    assert_eq(40u, rem);
+
+    /* Disabled mode (delay_ms = 0 or interval_ms = 0) never arms */
+    input_repeat_init(&st, 0u, 40u);
+    input_repeat_on_key(&st, &a_down, 100u, true);
+    assert_false(st.active);
+
+    input_repeat_init(&st, 400u, 0u);
+    input_repeat_on_key(&st, &a_down, 100u, true);
+    assert_false(st.active);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, ps2_basic_and_modifiers, NULL, test_ps2_basic_and_modifiers, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, ps2_special_sequences_and_timeout, NULL, test_ps2_special_sequences_and_timeout, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, mouse_integrator_clamping_and_buttons, NULL, test_mouse_integrator_clamping_and_buttons, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, device_drain_and_mouse_coalescing, NULL, test_device_drain_and_mouse_coalescing, NULL);
+
+HOST_CASE(HOSTTEST_SUITE_ID, repeat_delay_interval_and_special_keys, NULL, test_repeat_delay_interval_and_special_keys, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, repeat_last_key_wins_and_modifiers, NULL, test_repeat_last_key_wins_and_modifiers, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, repeat_hotkey_stall_and_disabled, NULL, test_repeat_hotkey_stall_and_disabled, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

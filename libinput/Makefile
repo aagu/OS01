@@ -28,6 +28,7 @@ CFLAGS := --sysroot=$(STAGING_DIR)/kernel-headers \
           -isystem $(STAGING_DIR)/libc/usr/include
 
 INPUT_SOURCES := $(LIBINPUT_DIR)/src/ps2.c \
+                 $(LIBINPUT_DIR)/src/repeat.c \
                  $(LIBINPUT_DIR)/src/mouse.c \
                  $(LIBINPUT_DIR)/src/device.c
 INPUT_OBJS    := $(addprefix $(BUILD_DIR)/, $(notdir $(INPUT_SOURCES:.c=.o)))
@@ -35,6 +36,7 @@ INPUT_ARCHIVE := $(BUILD_DIR)/lib/libinput.a
 
 PUBLIC_HEADERS := $(LIBINPUT_DIR)/include/input/input.h \
                   $(LIBINPUT_DIR)/include/input/ps2.h \
+                  $(LIBINPUT_DIR)/include/input/repeat.h \
                   $(LIBINPUT_DIR)/include/input/mouse.h \
                   $(LIBINPUT_DIR)/include/input/device.h
 
@@ -67,6 +69,7 @@ $(LIBINPUT_COMPILE_KEY): LIBINPUT_KEY_FORCE
 
 $(BUILD_DIR)/%.o: $(LIBINPUT_DIR)/src/%.c \
 		$(PUBLIC_HEADERS) \
+		$(LIBINPUT_DIR)/src/ps2_internal.h \
 		$(LIBINPUT_COMPILE_KEY)
 	@mkdir -p $(dir $@)
 	$(EFFECTIVE_CC) $(CFLAGS) -MMD -MP -c $< -o $@
