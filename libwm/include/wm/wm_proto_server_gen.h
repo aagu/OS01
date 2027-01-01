@@ -34,6 +34,7 @@ int wm_proto_decode_req_shell_set_config(const uint8_t *payload, uint32_t payloa
 int wm_proto_decode_req_set_scale(const uint8_t *payload, uint32_t payload_len, wm_req_set_scale_t *out);
 int wm_proto_decode_req_set_buffer_scale(const uint8_t *payload, uint32_t payload_len, wm_req_set_buffer_scale_t *out);
 int wm_proto_decode_req_shell_set_theme(const uint8_t *payload, uint32_t payload_len, wm_req_shell_set_theme_t *out);
+int wm_proto_decode_req_set_cursor(const uint8_t *payload, uint32_t payload_len, wm_req_set_cursor_t *out);
 
 /* Server -> Client event encoders */
 int wm_proto_encode_evt_welcome(uint8_t *dst, size_t dst_cap, uint16_t version, uint32_t object_id, const wm_evt_welcome_t *msg, size_t *out_len);
@@ -87,6 +88,7 @@ typedef struct wm_proto_req_ops {
     int (*on_set_scale)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_req_set_scale_t *req);
     int (*on_set_buffer_scale)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_req_set_buffer_scale_t *req);
     int (*on_shell_set_theme)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_req_shell_set_theme_t *req);
+    int (*on_set_cursor)(void *user_ctx, const wm_msg_hdr_t *hdr, const wm_req_set_cursor_t *req);
 } wm_proto_req_ops_t;
 
 int wm_proto_dispatch_req(const wm_proto_channel_ctx_t *chan,

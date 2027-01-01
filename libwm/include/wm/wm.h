@@ -186,6 +186,8 @@ int wm_surface_set_input_rect(wm_surface_t *surface,
                               bool custom,
                               uint32_t x, uint32_t y,
                               uint32_t w, uint32_t h);
+/* Request a cursor shape for pointer hover over this surface (requires WM_CAP_CURSOR). */
+int wm_surface_set_cursor(wm_surface_t *surface, wm_cursor_shape_t shape);
 
 /* Cross-window UTF-8 text clipboard IPC (requires WM_CAP_CLIPBOARD) */
 int wm_clipboard_set_text(wm_client_t *client, const char *utf8, size_t len);

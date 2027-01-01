@@ -951,11 +951,11 @@ static int wm_client_handshake(wm_client_t *client, bool request_shell_mgmt) {
         hello.client_version = WM_PROTO_VERSION_V2;
         hello.capabilities = WM_CAP_CLIPBOARD | WM_CAP_INLINE_PIXELS |
                              WM_CAP_LZ4_PIXELS | WM_CAP_LAYERS |
-                             WM_CAP_LAYER_V2;
+                             WM_CAP_LAYER_V2 | WM_CAP_CURSOR;
     } else {
         hello.client_version = WM_PROTO_VERSION;
         hello.capabilities = WM_CAP_SHM_FD | WM_CAP_CLIPBOARD | WM_CAP_LAYERS |
-                             WM_CAP_LAYER_V2 |
+                             WM_CAP_LAYER_V2 | WM_CAP_CURSOR |
                              (request_shell_mgmt ? WM_CAP_SHELL_MGMT : 0u);
     }
 

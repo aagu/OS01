@@ -46,6 +46,8 @@ struct wm_surface {
     wm_shm_slot_t slots[WM_BUFFER_SLOTS];
     bool alive;
     bool fixed_size;
+    wm_cursor_shape_t cursor_shape;
+    bool cursor_sent;
 };
 
 struct wm_client {

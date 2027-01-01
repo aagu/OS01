@@ -3778,7 +3778,7 @@ static void test_wm_idl_roundtrip_all(void) {
     size_t meta_count = 0;
     const wm_proto_msg_meta_t *tbl = wm_proto_msg_meta_table(&meta_count);
     assert_not_null(tbl);
-    assert_eq(meta_count, 41u);
+    assert_eq(meta_count, 42u);
 
     uint8_t buf[WM_V2_MAX_PAYLOAD_BYTES + 64u];
     size_t out_len = 0, consumed = 0;
@@ -5859,4 +5859,66 @@ static void test_gui6c_proto_wire_roundtrip_and_bounds(void)
 }
 
 HOST_CASE(HOSTTEST_SUITE_ID, test_gui6c_proto_wire_roundtrip_and_bounds, NULL, test_gui6c_proto_wire_roundtrip_and_bounds, NULL);
+static void test_wm_cursor_proto_and_client(void)
+{
+    TEST_SUITE("libwm cursor protocol codec and client validation");
+
+    assert_eq(WM_CAP_CURSOR, 1u << 9);
+    _Static_assert(sizeof(wm_req_set_cursor_t) == 8u, "set_cursor ABI");
+
+    uint8_t buf[sizeof(wm_msg_hdr_t) + 64u];
+    size_t written = 0u;
+
+    /* Valid round-trip for all 9 cursor shapes */
+    for (uint32_t s = 0u; s <= (uint32_t)WM_CURSOR_NOT_ALLOWED; s++) {
+        wm_req_set_cursor_t req = { .shape = s, .reserved = 0u };
+        assert_eq(0, wm_proto_encode_req_set_cursor(buf, sizeof(buf), WM_PROTO_VERSION, 42u, &req, &written));
+        assert_eq(sizeof(wm_msg_hdr_t) + sizeof(wm_req_set_cursor_t), written);
+        wm_req_set_cursor_t out;
+        assert_eq(0, wm_proto_decode_req_set_cursor(buf + sizeof(wm_msg_hdr_t), sizeof(wm_req_set_cursor_t), &out));
+        assert_eq(s, out.shape);
+        assert_eq(0u, out.reserved);
+    }
+
+    /* Out-of-range shape rejected on encode & decode */
+    wm_req_set_cursor_t bad_shape = { .shape = 9u, .reserved = 0u };
+    assert_eq(-1, wm_proto_encode_req_set_cursor(buf, sizeof(buf), WM_PROTO_VERSION, 42u, &bad_shape, &written));
+    wm_req_set_cursor_t out_bad;
+    assert_eq(-1, wm_proto_decode_req_set_cursor((const uint8_t *)&bad_shape, sizeof(bad_shape), &out_bad));
+
+    /* Non-zero reserved rejected */
+    wm_req_set_cursor_t bad_res = { .shape = WM_CURSOR_TEXT, .reserved = 1u };
+    assert_eq(-1, wm_proto_encode_req_set_cursor(buf, sizeof(buf), WM_PROTO_VERSION, 42u, &bad_res, &written));
+    assert_eq(-1, wm_proto_decode_req_set_cursor((const uint8_t *)&bad_res, sizeof(bad_res), &out_bad));
+
+    /* Truncated payload rejected */
+    wm_req_set_cursor_t ok = { .shape = WM_CURSOR_POINTER, .reserved = 0u };
+    assert_eq(-1, wm_proto_decode_req_set_cursor((const uint8_t *)&ok, 4u, &out_bad));
+
+    /* Client API validation: NULL surface, out-of-range shape, ENOTSUP when server lacks WM_CAP_CURSOR */
+    errno = 0;
+    assert_eq(-1, wm_surface_set_cursor(NULL, WM_CURSOR_TEXT));
+    assert_eq(EINVAL, errno);
+
+    mock_wm_server_t mock;
+    assert_eq(mock_server_start(&mock), 0);
+    wm_client_t *mc = wm_connect(mock.sock_path, NULL, NULL);
+    assert_not_null(mc);
+    wm_surface_t *ms = wm_surface_create(mc, 100u, 80u, 0u, "CurTest");
+    assert_not_null(ms);
+
+    errno = 0;
+    assert_eq(-1, wm_surface_set_cursor(ms, (wm_cursor_shape_t)99u));
+    assert_eq(EINVAL, errno);
+
+    errno = 0;
+    assert_eq(-1, wm_surface_set_cursor(ms, WM_CURSOR_TEXT));
+    assert_eq(ENOTSUP, errno);
+
+    wm_surface_destroy(ms);
+    wm_disconnect(mc);
+    mock_server_stop(&mock);
+}
+
+HOST_CASE(HOSTTEST_SUITE_ID, test_wm_cursor_proto_and_client, NULL, test_wm_cursor_proto_and_client, NULL);
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)
