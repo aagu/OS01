@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <gfx_tokens.h>
+#include "app_cli.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,9 +22,9 @@ extern "C" {
 #define FILES_MAX_HEIGHT         2160u
 
 typedef struct files_cli_config {
-    const char *socket_path;
+    char        socket_path[APP_CLI_PATH_MAX];
     const char *title;
-    const char *probe_path;
+    char        probe_path[APP_CLI_PATH_MAX];
     const char *start_dir;
     gfx_seed_t  seed;
     int         dark_mode;
@@ -34,8 +35,6 @@ typedef struct files_cli_config {
 } files_cli_config_t;
 
 void files_cli_defaults(files_cli_config_t *cfg);
-bool files_cli_parse_seed(const char *name, gfx_seed_t *out);
-const char *files_cli_seed_name(gfx_seed_t seed);
 int  files_cli_parse(int argc, char **argv, files_cli_config_t *cfg);
 void files_cli_format_title(const files_cli_config_t *cfg, char *out, uint32_t cap);
 

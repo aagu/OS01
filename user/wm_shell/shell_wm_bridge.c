@@ -1,4 +1,5 @@
 #include "shell_wm_bridge.h"
+#include "app_cli.h"
 #include <ui/theme.h>
 #include "sys_service.h"
 
@@ -443,7 +444,7 @@ int shell_wm_bridge_init(shell_wm_bridge_t *br,
 #endif
         br->client = wm_connect_fd(privileged_fd, &cbs, br);
     } else {
-        const char *sock = (br->resolved_socket[0] != '\0') ? br->resolved_socket : "/tmp/wm.sock";
+        const char *sock = (br->resolved_socket[0] != '\0') ? br->resolved_socket : app_cli_default_socket();
         br->client = wm_connect(sock, &cbs, br);
     }
     if (!br->client) {
@@ -630,7 +631,7 @@ int shell_wm_bridge_step(shell_wm_bridge_t *br, uint64_t now_ms)
         }
         case SHELL_INTENT_LAUNCH_APP:
             if (shell_app_launch(it->app_id,
-                                 br->resolved_socket[0] ? br->resolved_socket : "/tmp/wm.sock",
+                                 br->resolved_socket[0] ? br->resolved_socket : app_cli_default_socket(),
                                  br->state.scale_pct, NULL) != 0) {
                 const shell_app_desc_t *a = shell_app_get(it->app_id);
                 char msg[SHELL_SNACKBAR_MAX];

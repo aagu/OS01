@@ -61,7 +61,7 @@ typedef struct files_app {
 
 static void write_probe(files_app_t *app)
 {
-    if (!app->cfg.probe_path || app->cfg.probe_path[0] == '\0') {
+    if (app->cfg.probe_path[0] == '\0') {
         return;
     }
     char tmp[320];
@@ -85,7 +85,7 @@ static void write_probe(files_app_t *app)
             (unsigned)app->cfg.width,
             (unsigned)app->cfg.height,
             (unsigned)app->scale_pct,
-            files_cli_seed_name(app->cfg.seed),
+            app_cli_seed_name((uint32_t)app->cfg.seed),
             app->cfg.dark_mode,
             app->model.cwd,
             app->model.visible_count);
@@ -125,7 +125,7 @@ static void spawn_terminal_in_cwd(files_app_t *app, uint64_t now_ms)
         (void)setenv("WM_SOCKET", app->cfg.socket_path, 1);
     }
     (void)setenv("OS01_SCALE", scale_buf, 1);
-    (void)setenv("OS01_THEME_SEED", files_cli_seed_name(app->cfg.seed), 1);
+    (void)setenv("OS01_THEME_SEED", app_cli_seed_name((uint32_t)app->cfg.seed), 1);
     (void)setenv("OS01_THEME_DARK", app->cfg.dark_mode ? "1" : "0", 1);
 
     char *const argv[] = { "/bin/terminal", NULL };

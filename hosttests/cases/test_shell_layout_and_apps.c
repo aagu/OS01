@@ -47,6 +47,17 @@ static void test_cli_privileged_fd_and_options(void)
     char *argv_bad_fd[] = { "wm_shell", "--shell-fd", "2" };
     assert_eq(-1, shell_cli_parse(3, argv_bad_fd, &cfg));
 
+    /* Shared common parser: normalized socket and numeric seed alias */
+    char *argv_common[] = { "wm_shell", "--socket", "unix:///tmp/shell.sock",
+                            "--seed", "2", "--light" };
+    assert_eq(0, shell_cli_parse(6, argv_common, &cfg));
+    assert_true(cfg.socket_explicit);
+    assert_eq(0, strcmp(cfg.socket_path, "/tmp/shell.sock"));
+    assert_eq((int)GFX_SEED_ORCHID, (int)cfg.seed);
+    assert_true(cfg.dark_explicit && !cfg.dark_mode);
+    char *argv_tcp[] = { "wm_shell", "--socket", "tcp://127.0.0.1:9" };
+    assert_eq(-1, shell_cli_parse(3, argv_tcp, &cfg));
+
     /* Env WM_SHELL_FD fallback & malformed rejection */
     char *argv_empty[] = { "wm_shell" };
     assert_eq(0, shell_cli_parse(1, argv_empty, &cfg));

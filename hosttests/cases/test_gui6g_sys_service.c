@@ -11,8 +11,10 @@
 #define HOSTTEST_SUITE_ID gui6g_sys_service
 #include "test_framework.h"
 
+#include "app_cli.h"
 #include "desktop_config.h"
 #include "sys_service.h"
+#include "wm/wm_proto.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -282,7 +284,121 @@ static void test_sys_service_parsers_and_probes(void)
     (void)rmdir(wp_dir);
 }
 
+static void test_app_cli_helpers(void)
+{
+    assert_true(strcmp(app_cli_default_socket(), WM_DEFAULT_SOCKET_PATH) == 0);
+
+    /* Strict unsigned range parser */
+    uint32_t v = 0u;
+    assert_true(app_cli_parse_u32("150", 100u, 300u, &v) && v == 150u);
+    assert_true(!app_cli_parse_u32("99", 100u, 300u, &v));
+    assert_true(!app_cli_parse_u32("301", 100u, 300u, &v));
+    assert_true(!app_cli_parse_u32("-1", 0u, 300u, &v));
+    assert_true(!app_cli_parse_u32("+150", 0u, 300u, &v));
+    assert_true(!app_cli_parse_u32(" 150", 0u, 300u, &v));
+    assert_true(!app_cli_parse_u32("150x", 0u, 300u, &v));
+    assert_true(!app_cli_parse_u32("4294967296", 0u, UINT32_MAX, &v));
+    assert_true(!app_cli_parse_u32("", 0u, 300u, &v));
+    assert_true(!app_cli_parse_u32(NULL, 0u, 300u, &v));
+
+    /* Theme seed names + numeric aliases */
+    uint32_t seed = 9u;
+    assert_true(app_cli_parse_seed("sage", &seed) && seed == 0u);
+    assert_true(app_cli_parse_seed("SLATE", &seed) && seed == 1u);
+    assert_true(app_cli_parse_seed("Orchid", &seed) && seed == 2u);
+    assert_true(app_cli_parse_seed("clay", &seed) && seed == 3u);
+    assert_true(app_cli_parse_seed("2", &seed) && seed == 2u);
+    assert_true(!app_cli_parse_seed("neon", &seed));
+    assert_true(!app_cli_parse_seed("4", &seed));
+    assert_true(strcmp(app_cli_seed_name(0u), "sage") == 0);
+    assert_true(strcmp(app_cli_seed_name(1u), "slate") == 0);
+    assert_true(strcmp(app_cli_seed_name(2u), "orchid") == 0);
+    assert_true(strcmp(app_cli_seed_name(3u), "clay") == 0);
+    assert_true(strcmp(app_cli_seed_name(99u), "sage") == 0);
+
+    /* Socket normalization and resolution precedence */
+    char path[APP_CLI_PATH_MAX];
+    assert_eq(0, app_cli_normalize_socket("unix:///tmp/a.sock", path, sizeof(path)));
+    assert_true(strcmp(path, "/tmp/a.sock") == 0);
+    assert_eq(0, app_cli_normalize_socket("/tmp/b.sock", path, sizeof(path)));
+    assert_true(strcmp(path, "/tmp/b.sock") == 0);
+    assert_eq(-1, app_cli_normalize_socket("tcp://127.0.0.1:1", path, sizeof(path)));
+    assert_eq(-1, app_cli_normalize_socket("", path, sizeof(path)));
+    assert_eq(-1, app_cli_normalize_socket(NULL, path, sizeof(path)));
+    assert_eq(0, app_cli_resolve_socket("/tmp/x.sock", "/tmp/env.sock", path, sizeof(path)));
+    assert_true(strcmp(path, "/tmp/x.sock") == 0);
+    assert_eq(0, app_cli_resolve_socket(NULL, "unix:///tmp/env.sock", path, sizeof(path)));
+    assert_true(strcmp(path, "/tmp/env.sock") == 0);
+    assert_eq(0, app_cli_resolve_socket(NULL, NULL, path, sizeof(path)));
+    assert_true(strcmp(path, WM_DEFAULT_SOCKET_PATH) == 0);
+
+    bool b = false;
+    assert_true(app_cli_parse_bool("1", &b) && b);
+    assert_true(app_cli_parse_bool("true", &b) && b);
+    assert_true(app_cli_parse_bool("0", &b) && !b);
+    assert_true(app_cli_parse_bool("false", &b) && !b);
+    assert_true(!app_cli_parse_bool("yes", &b));
+
+    /* Shared common-option parser */
+    static const app_cli_rules_t rules = {
+        .allow_size = true,
+        .allow_scale = true,
+        .dark_optional_value = false,
+        .width_min = 320u, .width_max = 1024u,
+        .height_min = 240u, .height_max = 768u,
+        .scale_min = 100u, .scale_max = 300u,
+    };
+    app_cli_option_t opt;
+    int i = 1;
+    char *a1[] = { "app", "--socket", "unix:///tmp/c.sock" };
+    assert_eq(1, app_cli_parse_common_option(3, a1, &i, &rules, &opt, NULL, 0));
+    assert_eq((int)APP_CLI_OPT_SOCKET, (int)opt.kind);
+    assert_true(strcmp(opt.value, "/tmp/c.sock") == 0 && i == 2);
+    i = 1;
+    char *a2[] = { "app", "--width", "640" };
+    assert_eq(1, app_cli_parse_common_option(3, a2, &i, &rules, &opt, NULL, 0));
+    assert_eq((int)APP_CLI_OPT_WIDTH, (int)opt.kind);
+    assert_eq(640u, opt.u32);
+    i = 1;
+    char *a3[] = { "app", "--scale", "125" };
+    assert_eq(1, app_cli_parse_common_option(3, a3, &i, &rules, &opt, NULL, 0));
+    assert_eq((int)APP_CLI_OPT_SCALE, (int)opt.kind);
+    assert_eq(125u, opt.u32);
+    i = 1;
+    char *a4[] = { "app", "--seed", "orchid" };
+    assert_eq(1, app_cli_parse_common_option(3, a4, &i, &rules, &opt, NULL, 0));
+    assert_eq((int)APP_CLI_OPT_SEED, (int)opt.kind);
+    assert_eq(2u, opt.u32);
+    i = 1;
+    char *a5[] = { "app", "--dark" };
+    assert_eq(1, app_cli_parse_common_option(2, a5, &i, &rules, &opt, NULL, 0));
+    assert_eq((int)APP_CLI_OPT_DARK, (int)opt.kind);
+    assert_true(opt.flag);
+    i = 1;
+    char *a6[] = { "app", "--light" };
+    assert_eq(1, app_cli_parse_common_option(2, a6, &i, &rules, &opt, NULL, 0));
+    assert_eq((int)APP_CLI_OPT_LIGHT, (int)opt.kind);
+    assert_true(!opt.flag);
+    i = 1;
+    char *a7[] = { "app", "--bogus" };
+    assert_eq(0, app_cli_parse_common_option(2, a7, &i, &rules, &opt, NULL, 0));
+    i = 1;
+    char *a8[] = { "app", "--width", "10" };
+    assert_eq(-1, app_cli_parse_common_option(3, a8, &i, &rules, &opt, NULL, 0));
+    i = 1;
+    char *a9[] = { "app", "--width" };
+    assert_eq(-1, app_cli_parse_common_option(2, a9, &i, &rules, &opt, NULL, 0));
+
+    /* app_cli_seed_name / config use canonical seed names */
+    desktop_config_t dcfg;
+    desktop_config_defaults(&dcfg);
+    assert_true(desktop_config_parse_seed("clay", &dcfg.theme_seed));
+    assert_true(dcfg.theme_seed == 3u);
+    assert_true(strcmp(desktop_config_seed_to_str(2u), "orchid") == 0);
+}
+
 HOST_CASE(HOSTTEST_SUITE_ID, desktop_config_roundtrip_and_watch, NULL, test_desktop_config_roundtrip_and_watch, NULL);
 HOST_CASE(HOSTTEST_SUITE_ID, sys_service_parsers_and_probes, NULL, test_sys_service_parsers_and_probes, NULL);
+HOST_CASE(HOSTTEST_SUITE_ID, app_cli_helpers, NULL, test_app_cli_helpers, NULL);
 
 HOST_CASE_MAIN(HOSTTEST_SUITE_ID)

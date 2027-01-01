@@ -2,8 +2,8 @@
  * user/settings/settings_cli.c — CLI argument parser for /bin/settings (GUI-6G)
  */
 #include "settings_cli.h"
+#include "app_cli.h"
 
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,13 +12,23 @@ void settings_cli_defaults(settings_cli_config_t *out)
 {
     if (!out) return;
     memset(out, 0, sizeof(*out));
-    snprintf(out->socket_path, sizeof(out->socket_path), "/tmp/wm.sock");
+    (void)snprintf(out->socket_path, sizeof(out->socket_path), "%s",
+                   app_cli_default_socket());
     out->width = 860u;
     out->height = 560u;
     out->scale_pct = 100u;
     out->seed = GFX_SEED_SAGE;
     out->dark_mode = false;
     out->initial_section = SETTINGS_SEC_APPEARANCE;
+
+    const char *env_sock = getenv("WM_SOCKET");
+    if (env_sock && env_sock[0] != '\0') {
+        char path[APP_CLI_PATH_MAX];
+        if (app_cli_normalize_socket(env_sock, path, sizeof(path)) == 0 &&
+            strlen(path) < sizeof(out->socket_path)) {
+            (void)snprintf(out->socket_path, sizeof(out->socket_path), "%s", path);
+        }
+    }
 }
 
 const char *settings_section_name(settings_section_t sec)
@@ -32,15 +42,20 @@ const char *settings_section_name(settings_section_t sec)
     }
 }
 
-static bool parse_u32(const char *s, uint32_t *out)
+static int set_section(settings_cli_config_t *out, const char *sec)
 {
-    if (!s || s[0] < '0' || s[0] > '9' || !out) return false;
-    errno = 0;
-    char *end = NULL;
-    unsigned long v = strtoul(s, &end, 10);
-    if (errno == ERANGE || !end || *end != '\0' || v > (unsigned long)UINT32_MAX) return false;
-    *out = (uint32_t)v;
-    return true;
+    if (strcmp(sec, "appearance") == 0) {
+        out->initial_section = SETTINGS_SEC_APPEARANCE;
+    } else if (strcmp(sec, "display") == 0) {
+        out->initial_section = SETTINGS_SEC_DISPLAY;
+    } else if (strcmp(sec, "services") == 0) {
+        out->initial_section = SETTINGS_SEC_SERVICES;
+    } else if (strcmp(sec, "system") == 0) {
+        out->initial_section = SETTINGS_SEC_SYSTEM;
+    } else {
+        return -1;
+    }
+    return 0;
 }
 
 int settings_cli_parse(int argc, char **argv, settings_cli_config_t *out)
@@ -48,67 +63,70 @@ int settings_cli_parse(int argc, char **argv, settings_cli_config_t *out)
     if (!out) return -1;
     settings_cli_defaults(out);
 
+    static const app_cli_rules_t rules = {
+        .allow_size = true,
+        .allow_scale = true,
+        .dark_optional_value = false,
+        .width_min = 240u,
+        .width_max = 3840u,
+        .height_min = 240u,
+        .height_max = 2160u,
+        .scale_valid = desktop_config_scale_is_valid,
+    };
+
     for (int i = 1; i < argc; i++) {
+        app_cli_option_t opt;
+        int common = app_cli_parse_common_option(argc, argv, &i, &rules, &opt, NULL, 0);
+        if (common < 0) return -1;
+        if (common > 0) {
+            switch (opt.kind) {
+            case APP_CLI_OPT_SOCKET:
+                if (strlen(opt.value) >= sizeof(out->socket_path)) return -1;
+                (void)snprintf(out->socket_path, sizeof(out->socket_path), "%s", opt.value);
+                out->socket_explicit = true;
+                break;
+            case APP_CLI_OPT_PROBE:
+                if (strlen(opt.value) >= sizeof(out->probe_path)) return -1;
+                (void)snprintf(out->probe_path, sizeof(out->probe_path), "%s", opt.value);
+                out->probe_explicit = true;
+                break;
+            case APP_CLI_OPT_WIDTH:
+                out->width = opt.u32;
+                break;
+            case APP_CLI_OPT_HEIGHT:
+                out->height = opt.u32;
+                break;
+            case APP_CLI_OPT_SCALE:
+                out->scale_pct = opt.u32;
+                out->scale_explicit = true;
+                break;
+            case APP_CLI_OPT_SEED:
+                out->seed = (gfx_seed_t)opt.u32;
+                out->seed_explicit = true;
+                break;
+            case APP_CLI_OPT_DARK:
+                out->dark_mode = true;
+                out->dark_explicit = true;
+                break;
+            case APP_CLI_OPT_LIGHT:
+                out->dark_mode = false;
+                out->dark_explicit = true;
+                break;
+            default:
+                break;
+            }
+            continue;
+        }
         const char *arg = argv[i];
-        if (strcmp(arg, "--socket") == 0) {
-            if (i + 1 >= argc) return -1;
-            const char *v = argv[++i];
-            if (strncmp(v, "unix://", 7) == 0) v += 7;
-            if (v[0] == '\0' || strlen(v) >= sizeof(out->socket_path)) return -1;
-            snprintf(out->socket_path, sizeof(out->socket_path), "%s", v);
-            out->socket_explicit = true;
-        } else if (strcmp(arg, "--probe") == 0) {
-            if (i + 1 >= argc) return -1;
-            const char *v = argv[++i];
-            if (v[0] == '\0' || strlen(v) >= sizeof(out->probe_path)) return -1;
-            snprintf(out->probe_path, sizeof(out->probe_path), "%s", v);
-            out->probe_explicit = true;
-        } else if (strcmp(arg, "--config") == 0) {
+        if (strcmp(arg, "--config") == 0) {
             if (i + 1 >= argc) return -1;
             const char *v = argv[++i];
             if (v[0] == '\0' || strlen(v) >= sizeof(out->config_path)) return -1;
-            snprintf(out->config_path, sizeof(out->config_path), "%s", v);
+            (void)snprintf(out->config_path, sizeof(out->config_path), "%s", v);
             out->config_explicit = true;
-        } else if (strcmp(arg, "--width") == 0) {
-            uint32_t w = 0u;
-            if (i + 1 >= argc || !parse_u32(argv[++i], &w) || w < 240u || w > 3840u) return -1;
-            out->width = w;
-        } else if (strcmp(arg, "--height") == 0) {
-            uint32_t h = 0u;
-            if (i + 1 >= argc || !parse_u32(argv[++i], &h) || h < 240u || h > 2160u) return -1;
-            out->height = h;
-        } else if (strcmp(arg, "--scale") == 0) {
-            uint32_t sc = 0u;
-            if (i + 1 >= argc || !parse_u32(argv[++i], &sc) || !desktop_config_scale_is_valid(sc)) {
-                return -1;
-            }
-            out->scale_pct = sc;
-            out->scale_explicit = true;
-        } else if (strcmp(arg, "--seed") == 0) {
-            uint32_t sd = 0u;
-            if (i + 1 >= argc || !desktop_config_parse_seed(argv[++i], &sd)) return -1;
-            out->seed = (gfx_seed_t)sd;
-            out->seed_explicit = true;
-        } else if (strcmp(arg, "--dark") == 0) {
-            out->dark_mode = true;
-            out->dark_explicit = true;
-        } else if (strcmp(arg, "--light") == 0) {
-            out->dark_mode = false;
-            out->dark_explicit = true;
         } else if (strcmp(arg, "--section") == 0) {
             if (i + 1 >= argc) return -1;
-            const char *sec = argv[++i];
-            if (strcmp(sec, "appearance") == 0) {
-                out->initial_section = SETTINGS_SEC_APPEARANCE;
-            } else if (strcmp(sec, "display") == 0) {
-                out->initial_section = SETTINGS_SEC_DISPLAY;
-            } else if (strcmp(sec, "services") == 0) {
-                out->initial_section = SETTINGS_SEC_SERVICES;
-            } else if (strcmp(sec, "system") == 0) {
-                out->initial_section = SETTINGS_SEC_SYSTEM;
-            } else {
-                return -1;
-            }
+            if (set_section(out, argv[++i]) != 0) return -1;
         } else {
             return -1;
         }

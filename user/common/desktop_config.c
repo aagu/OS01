@@ -2,6 +2,7 @@
  * user/common/desktop_config.c — Atomic desktop configuration (/etc/os01-desktop.conf)
  */
 #include "desktop_config.h"
+#include "app_cli.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -45,34 +46,12 @@ bool desktop_config_equals(const desktop_config_t *a, const desktop_config_t *b)
 
 const char *desktop_config_seed_to_str(uint32_t seed)
 {
-    switch (seed) {
-    case 1u: return "slate";
-    case 2u: return "orchid";
-    case 3u: return "clay";
-    default: return "sage";
-    }
+    return app_cli_seed_name(seed);
 }
 
 bool desktop_config_parse_seed(const char *s, uint32_t *out_seed)
 {
-    if (!s || !out_seed) return false;
-    if (strcmp(s, "sage") == 0 || strcmp(s, "0") == 0) {
-        *out_seed = 0u;
-        return true;
-    }
-    if (strcmp(s, "slate") == 0 || strcmp(s, "1") == 0) {
-        *out_seed = 1u;
-        return true;
-    }
-    if (strcmp(s, "orchid") == 0 || strcmp(s, "2") == 0) {
-        *out_seed = 2u;
-        return true;
-    }
-    if (strcmp(s, "clay") == 0 || strcmp(s, "3") == 0) {
-        *out_seed = 3u;
-        return true;
-    }
-    return false;
+    return app_cli_parse_seed(s, out_seed);
 }
 
 bool desktop_config_scale_is_valid(uint32_t scale_pct)

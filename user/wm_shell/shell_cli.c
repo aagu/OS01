@@ -1,4 +1,5 @@
 #include "shell_cli.h"
+#include "app_cli.h"
 #include <ui/theme.h>
 
 #include <limits.h>
@@ -23,30 +24,6 @@ static bool valid_mode(const char *mode)
 {
     return strcmp(mode, "cover") == 0 || strcmp(mode, "contain") == 0 ||
            strcmp(mode, "center") == 0 || strcmp(mode, "stretch") == 0;
-}
-
-static int parse_seed(const char *val, gfx_seed_t *out)
-{
-    if (!val || !out) {
-        return -1;
-    }
-    if (strcmp(val, "sage") == 0) {
-        *out = GFX_SEED_SAGE;
-        return 0;
-    }
-    if (strcmp(val, "slate") == 0) {
-        *out = GFX_SEED_SLATE;
-        return 0;
-    }
-    if (strcmp(val, "orchid") == 0) {
-        *out = GFX_SEED_ORCHID;
-        return 0;
-    }
-    if (strcmp(val, "clay") == 0) {
-        *out = GFX_SEED_CLAY;
-        return 0;
-    }
-    return -1;
 }
 
 static int parse_fd_str(const char *s, int *out_fd)
@@ -85,20 +62,53 @@ int shell_cli_parse(int argc, char **argv, shell_cli_config_t *out)
                        "/usr/share/wallpapers/default.jpg");
     (void)copy_bounded(out->wallpaper_mode, sizeof(out->wallpaper_mode), "cover");
 
+    static const app_cli_rules_t rules = {
+        .allow_size = false,
+        .allow_scale = false,
+        .dark_optional_value = false,
+    };
+
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (!arg) {
             return -1;
         }
-        if (strcmp(arg, "--socket") == 0) {
-            if (i + 1 >= argc) return -1;
-            const char *val = argv[++i];
-            if (strncmp(val, "tcp://", 6) == 0) return -1;
-            if (copy_bounded(out->socket_path, sizeof(out->socket_path), val) != 0) {
+        app_cli_option_t opt;
+        int common = app_cli_parse_common_option(argc, argv, &i, &rules, &opt, NULL, 0);
+        if (common < 0) return -1;
+        if (common > 0) {
+            switch (opt.kind) {
+            case APP_CLI_OPT_SOCKET:
+                if (copy_bounded(out->socket_path, sizeof(out->socket_path),
+                                 opt.value) != 0) {
+                    return -1;
+                }
+                out->socket_explicit = true;
+                break;
+            case APP_CLI_OPT_PROBE:
+                if (copy_bounded(out->probe_path, sizeof(out->probe_path),
+                                 opt.value) != 0) {
+                    return -1;
+                }
+                out->probe_explicit = true;
+                break;
+            case APP_CLI_OPT_SEED:
+                out->seed = (gfx_seed_t)opt.u32;
+                break;
+            case APP_CLI_OPT_DARK:
+                out->dark_mode = true;
+                out->dark_explicit = true;
+                break;
+            case APP_CLI_OPT_LIGHT:
+                out->dark_mode = false;
+                out->dark_explicit = true;
+                break;
+            default:
                 return -1;
             }
-            out->socket_explicit = true;
-        } else if (strcmp(arg, "--shell-fd") == 0) {
+            continue;
+        }
+        if (strcmp(arg, "--shell-fd") == 0) {
             int fd = -1;
             if (i + 1 >= argc) return -1;
             if (parse_fd_str(argv[++i], &fd) != 0) return -1;
@@ -120,23 +130,8 @@ int shell_cli_parse(int argc, char **argv, shell_cli_config_t *out)
                 return -1;
             }
             out->mode_explicit = true;
-        } else if (strcmp(arg, "--seed") == 0) {
-            if (i + 1 >= argc) return -1;
-            if (parse_seed(argv[++i], &out->seed) != 0) return -1;
-        } else if (strcmp(arg, "--dark") == 0) {
-            out->dark_mode = true;
-            out->dark_explicit = true;
-        } else if (strcmp(arg, "--light") == 0) {
-            out->dark_mode = false;
-            out->dark_explicit = true;
         } else if (strcmp(arg, "--high-contrast") == 0) {
             out->high_contrast = true;
-        } else if (strcmp(arg, "--probe") == 0) {
-            if (i + 1 >= argc) return -1;
-            if (copy_bounded(out->probe_path, sizeof(out->probe_path), argv[++i]) != 0) {
-                return -1;
-            }
-            out->probe_explicit = true;
         } else {
             return -1;
         }
@@ -151,24 +146,14 @@ int shell_cli_parse(int argc, char **argv, shell_cli_config_t *out)
 int shell_cli_resolve_socket(const shell_cli_config_t *cfg, const char *env_socket,
                              char *out, size_t out_size)
 {
-    const char *raw = NULL;
     if (!out || out_size == 0) {
         return -1;
     }
+    const char *explicit_value = NULL;
     if (cfg && cfg->socket_explicit && cfg->socket_path[0] != '\0') {
-        raw = cfg->socket_path;
-    } else if (env_socket && env_socket[0] != '\0') {
-        raw = env_socket;
-    } else {
-        raw = "/tmp/wm.sock";
+        explicit_value = cfg->socket_path;
     }
-    if (strncmp(raw, "tcp://", 6) == 0) {
-        return -1;
-    }
-    if (strncmp(raw, "unix://", 7) == 0) {
-        raw += 7;
-    }
-    return copy_bounded(out, out_size, raw);
+    return app_cli_resolve_socket(explicit_value, env_socket, out, out_size);
 }
 
 int shell_cli_resolve_shell_fd(const shell_cli_config_t *cfg, const char *env_shell_fd,
@@ -198,23 +183,11 @@ int shell_cli_resolve_shell_fd(const shell_cli_config_t *cfg, const char *env_sh
 
 uint32_t shell_cli_resolve_scale_pct(const char *env_scale)
 {
-    unsigned long val = 0;
-    size_t i = 0;
-
-    if (!env_scale || env_scale[0] == '\0') {
+    uint32_t raw = 0u;
+    if (!env_scale || !app_cli_parse_u32(env_scale, 0u, UINT32_MAX, &raw)) {
         return 100u;
     }
-    for (i = 0; env_scale[i] != '\0'; i++) {
-        if (env_scale[i] < '0' || env_scale[i] > '9') {
-            return 100u;
-        }
-        val = val * 10ul + (unsigned long)(env_scale[i] - '0');
-        if (val > 1000ul) {
-            val = 1000ul;
-            break;
-        }
-    }
-    return ui_clamp_scale_pct((uint32_t)val);
+    return ui_clamp_scale_pct(raw);
 }
 
 bool shell_cli_wallpaper_enabled(const shell_cli_config_t *cfg)

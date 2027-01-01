@@ -33,7 +33,7 @@ typedef struct shell_cli_config {
 /* Parses shell arguments; returns 0 on success, -1 on invalid argument/option. */
 int shell_cli_parse(int argc, char **argv, shell_cli_config_t *out);
 
-/* Resolves socket: non-empty --socket > non-empty env WM_SOCKET > /tmp/wm.sock.
+/* Resolves socket: non-empty --socket > non-empty env WM_SOCKET > WM_DEFAULT_SOCKET_PATH.
  * Strips a leading unix:// prefix. Rejects TCP endpoints and empty values. */
 int shell_cli_resolve_socket(const shell_cli_config_t *cfg, const char *env_socket,
                              char *out, size_t out_size);
