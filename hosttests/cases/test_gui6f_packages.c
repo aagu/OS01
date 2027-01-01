@@ -24,6 +24,10 @@
 #include "pkg_proc.h"
 
 static void test_cli(void) {
+    unsetenv("WM_SOCKET");
+    unsetenv("OS01_SCALE");
+    unsetenv("OS01_THEME_SEED");
+    unsetenv("OS01_THEME_DARK");
     pkg_cli_config_t cfg;
     char err[128] = {0};
     char *argv[] = {
@@ -75,6 +79,19 @@ static void test_cli(void) {
 
     char *neg_seed[] = { (char *)"packages", (char *)"--seed", (char *)"-1" };
     assert_true(pkg_cli_parse(3, neg_seed, &cfg, err, sizeof(err)) != 0);
+
+    /* Shared socket normalization and theme seed names */
+    char *norm_sock[] = { (char *)"packages", (char *)"--socket", (char *)"unix:///tmp/p.sock" };
+    assert_eq(0, pkg_cli_parse(3, norm_sock, &cfg, err, sizeof(err)));
+    assert_true(strcmp(cfg.socket_path, "/tmp/p.sock") == 0);
+    char *named_seed[] = { (char *)"packages", (char *)"--seed", (char *)"slate" };
+    assert_eq(0, pkg_cli_parse(3, named_seed, &cfg, err, sizeof(err)));
+    assert_true(cfg.theme_seed_set && cfg.theme_seed == 1u);
+    assert_eq(0, setenv("OS01_THEME_SEED", "orchid", 1));
+    char *env_seed_argv[] = { (char *)"packages" };
+    assert_eq(0, pkg_cli_parse(1, env_seed_argv, &cfg, err, sizeof(err)));
+    assert_true(cfg.theme_seed_set && cfg.theme_seed == 2u);
+    unsetenv("OS01_THEME_SEED");
 }
 
 static void test_parsers(void) {

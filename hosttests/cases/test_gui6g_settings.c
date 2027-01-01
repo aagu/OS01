@@ -224,6 +224,14 @@ static void test_cli_edge_cases(void)
     }
     char *bad_sec[] = { "settings", "--section", "unknown" };
     assert_true(settings_cli_parse(3, bad_sec, &cli) == -1);
+
+    /* Shared env defaults: WM_SOCKET is normalized into defaults */
+    assert_eq(0, setenv("WM_SOCKET", "unix:///tmp/s-env.sock", 1));
+    settings_cli_defaults(&cli);
+    assert_true(strcmp(cli.socket_path, "/tmp/s-env.sock") == 0);
+    unsetenv("WM_SOCKET");
+    settings_cli_defaults(&cli);
+    assert_true(strcmp(cli.socket_path, "/tmp/wm.sock") == 0);
 }
 
 static void test_async_job_edge_cases(void)

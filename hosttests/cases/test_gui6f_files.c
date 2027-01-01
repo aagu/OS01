@@ -77,6 +77,26 @@ static void test_cli_defaults_and_overrides(void)
     assert_eq(-1, files_cli_parse(3, bad_inst, &cfg));
     char *bad_extra[] = { "files", "/etc", "/tmp" };
     assert_eq(-1, files_cli_parse(3, bad_extra, &cfg));
+
+    /* Shared socket normalization and numeric seed aliases */
+    char *norm_sock[] = { "files", "--socket", "unix:///tmp/f.sock" };
+    assert_eq(0, files_cli_parse(3, norm_sock, &cfg));
+    assert_true(strcmp(cfg.socket_path, "/tmp/f.sock") == 0);
+    char *tcp_sock[] = { "files", "--socket", "tcp://127.0.0.1:9" };
+    assert_eq(-1, files_cli_parse(3, tcp_sock, &cfg));
+    char *num_seed[] = { "files", "--seed", "2" };
+    assert_eq(0, files_cli_parse(3, num_seed, &cfg));
+    assert_eq((int)GFX_SEED_ORCHID, (int)cfg.seed);
+
+    /* Env WM_SOCKET is normalized; OS01_THEME_SEED accepts names */
+    assert_eq(0, setenv("WM_SOCKET", "unix:///tmp/f-env.sock", 1));
+    assert_eq(0, setenv("OS01_THEME_SEED", "clay", 1));
+    char *env_argv[] = { "files" };
+    assert_eq(0, files_cli_parse(1, env_argv, &cfg));
+    assert_true(strcmp(cfg.socket_path, "/tmp/f-env.sock") == 0);
+    assert_eq((int)GFX_SEED_CLAY, (int)cfg.seed);
+    unsetenv("WM_SOCKET");
+    unsetenv("OS01_THEME_SEED");
 }
 
 static void test_path_normalize_and_bounds(void)

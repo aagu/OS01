@@ -103,14 +103,6 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    const char *env_sock = getenv("WM_SOCKET");
-    if (!app.cli.socket_explicit && env_sock && env_sock[0] != '\0') {
-        const char *v = (strncmp(env_sock, "unix://", 7) == 0) ? (env_sock + 7) : env_sock;
-        if (v[0] != '\0' && strlen(v) < sizeof(app.cli.socket_path)) {
-            snprintf(app.cli.socket_path, sizeof(app.cli.socket_path), "%s", v);
-        }
-    }
-
     signal(SIGINT, on_stop_signal);
     signal(SIGTERM, on_stop_signal);
     signal(SIGPIPE, SIG_IGN);

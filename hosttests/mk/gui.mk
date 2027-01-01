@@ -61,6 +61,7 @@ GUI_GFX_M3_OBJS := \
     $(HOST_FREETYPE_LIB)
 
 GUI_DESKTOP_OBJS := \
+    $(TEST_BLD)/gui_common/app_cli.o \
     $(GUI_WM_SHELL_DIR)/shell_cli.o \
     $(GUI_WM_SHELL_DIR)/shell_apps.o \
     $(GUI_WM_SHELL_DIR)/shell_layout.o \
@@ -286,7 +287,7 @@ $(GUI_WM_SHELL_DIR)/%.o: $(TESTS_DIR)/user/wm_shell/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_shell-core-suite = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/wm_shell -I$(TESTS_DIR)/libui/include -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
-LINK_GROUP_shell-core-suite = $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_HOST_DIR)/gfx_tokens.o $(GUI_HOST_DIR)/ui_theme.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o
+LINK_GROUP_shell-core-suite = $(GUI_COMMON_DIR)/app_cli.o $(GUI_WM_SHELL_DIR)/shell_cli.o $(GUI_WM_SHELL_DIR)/shell_apps.o $(GUI_WM_SHELL_DIR)/shell_layout.o $(GUI_HOST_DIR)/gfx_tokens.o $(GUI_HOST_DIR)/ui_theme.o $(WM_HOST_DIR)/wm_proto.o $(WM_HOST_DIR)/wm_proto_common_gen.o
 LINK_LDFLAGS_shell-core-suite =
 
 # ── GUI-6F Files host objects & suite ─────────────────────────
@@ -296,7 +297,7 @@ $(GUI_FILES_DIR)/%.o: $(TESTS_DIR)/user/files/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/files -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_gui6f-files = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/files -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
-LINK_GROUP_gui6f-files = $(GUI_FILES_DIR)/files_cli.o $(GUI_FILES_DIR)/files_fs.o $(GUI_FILES_DIR)/files_model.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_GROUP_gui6f-files = $(GUI_COMMON_DIR)/app_cli.o $(GUI_FILES_DIR)/files_cli.o $(GUI_FILES_DIR)/files_fs.o $(GUI_FILES_DIR)/files_model.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6f-files =
 
 # ── GUI-6F Packages host objects & suite ──────────────────────
@@ -306,7 +307,7 @@ $(GUI_PACKAGES_DIR)/%.o: $(TESTS_DIR)/user/packages/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/packages -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_gui6f-packages = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/packages -I$(TESTS_DIR)/libwm/include -I$(TESTS_DIR)/libwm/internal
-LINK_GROUP_gui6f-packages = $(GUI_PACKAGES_DIR)/pkg_cli.o $(GUI_PACKAGES_DIR)/pkg_parse.o $(GUI_PACKAGES_DIR)/pkg_proc.o $(GUI_PACKAGES_DIR)/pkg_model.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_GROUP_gui6f-packages = $(GUI_COMMON_DIR)/app_cli.o $(GUI_PACKAGES_DIR)/pkg_cli.o $(GUI_PACKAGES_DIR)/pkg_parse.o $(GUI_PACKAGES_DIR)/pkg_proc.o $(GUI_PACKAGES_DIR)/pkg_model.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6f-packages =
 
 # ── GUI-6G desktop_config & sys_service shared host objects ───────
@@ -317,7 +318,7 @@ $(GUI_COMMON_DIR)/%.o: $(TESTS_DIR)/user/common/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/common -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_gui6g-sys-service = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/common
-LINK_GROUP_gui6g-sys-service = $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o
+LINK_GROUP_gui6g-sys-service = $(GUI_COMMON_DIR)/app_cli.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o
 LINK_LDFLAGS_gui6g-sys-service =
 
 # ── GUI-6G Settings model & layout host tests ─────────────────────
@@ -327,7 +328,7 @@ $(GUI_SETTINGS_DIR)/%.o: $(TESTS_DIR)/user/settings/%.c
 	$(HOST_CC) $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/settings -I$(TESTS_DIR)/user/common -MMD -MP -c $< -o $@
 
 LINK_CFLAGS_gui6g-settings = $(GUI_HOST_CFLAGS) -I$(TESTS_DIR)/user/settings -I$(TESTS_DIR)/user/common
-LINK_GROUP_gui6g-settings = $(GUI_SETTINGS_DIR)/settings_cli.o $(GUI_SETTINGS_DIR)/settings_model.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_HOST_DIR)/gfx_tokens.o
+LINK_GROUP_gui6g-settings = $(GUI_COMMON_DIR)/app_cli.o $(GUI_SETTINGS_DIR)/settings_cli.o $(GUI_SETTINGS_DIR)/settings_model.o $(GUI_COMMON_DIR)/desktop_config.o $(GUI_COMMON_DIR)/sys_service.o $(GUI_HOST_DIR)/gfx_tokens.o
 LINK_LDFLAGS_gui6g-settings = -lm
 
 # ── libinput host objects & unit suite ───────────────────────────

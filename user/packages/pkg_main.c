@@ -95,15 +95,6 @@ static void dispatch_pending_job(pkg_app_t *app)
     }
 }
 
-static ui_seed_t map_seed_argb(uint32_t seed_argb, bool is_set)
-{
-    if (!is_set) return UI_SEED_SAGE;
-    if (seed_argb == 0xFF3E6373u || seed_argb == 1u) return UI_SEED_SLATE;
-    if (seed_argb == 0xFF6B4C7Au || seed_argb == 2u) return UI_SEED_ORCHID;
-    if (seed_argb == 0xFF8C5346u || seed_argb == 3u) return UI_SEED_CLAY;
-    return UI_SEED_SAGE;
-}
-
 static void on_proc_fd(ui_wm_app_t *wm_app, int fd, short revents, void *user_data)
 {
     (void)wm_app;
@@ -139,7 +130,7 @@ int main(int argc, char **argv)
     }
     if (app.cfg.show_help) {
         printf("Usage: packages [--socket PATH] [--probe PATH] [--ospkg-bin PATH] [--root DIR]\n"
-               "                [--width N] [--height N] [--scale PCT] [--seed HEX] [--dark|--light]\n");
+               "                [--width N] [--height N] [--scale PCT] [--seed sage|slate|orchid|clay] [--dark|--light]\n");
         return 0;
     }
 
@@ -179,7 +170,7 @@ int main(int argc, char **argv)
     }
 
     ui_ctx_t *ctx = ui_wm_app_ctx(app.wm_app);
-    ui_seed_t seed = map_seed_argb(app.cfg.theme_seed, app.cfg.theme_seed_set);
+    ui_seed_t seed = app.cfg.theme_seed_set ? (ui_seed_t)app.cfg.theme_seed : UI_SEED_SAGE;
     bool dark = (app.cfg.dark_mode_set && app.cfg.dark_mode);
     ui_set_theme(ctx, seed, dark);
     ui_set_scale_pct(ctx, app.scale_pct);

@@ -9437,7 +9437,8 @@
       "framework": "none",
       "subcases": [
         "desktop_config_roundtrip_and_watch",
-        "sys_service_parsers_and_probes"
+        "sys_service_parsers_and_probes",
+        "app_cli_helpers"
       ],
       "source": "hosttests/cases/test_gui6g_sys_service.c",
       "subject": "gui6g-sys-service",
