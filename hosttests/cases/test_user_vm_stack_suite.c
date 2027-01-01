@@ -34,7 +34,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <arch/aarch64/aslr.h>
+#include <arch/aarch64/user_layout.h>
+#include <memory/aslr.h>
 #include <arch/aarch64/user_elf.h>
 #include <arch/aarch64/user_image.h>
 #include <arch/aarch64/user_mm.h>
@@ -115,7 +116,7 @@ int aarch64_user_mm_destroy(mm_t *mm)
 static uint64_t g_aslr_stack_base = AARCH64_USER_STACK_BASE;
 static uint64_t g_aslr_mmap_base  = UINT64_C(0x40000000);
 
-int aarch64_aslr_init_mmap_base(mm_t *mm)
+int aslr_init_mmap_base(mm_t *mm)
 {
     if (!mm)
         return -EINVAL;
@@ -123,7 +124,7 @@ int aarch64_aslr_init_mmap_base(mm_t *mm)
     return 0;
 }
 
-int aarch64_aslr_init_stack_base(mm_t *mm)
+int aslr_init_stack_base(mm_t *mm)
 {
     if (!mm)
         return -EINVAL;
@@ -131,7 +132,7 @@ int aarch64_aslr_init_stack_base(mm_t *mm)
     return 0;
 }
 
-int aarch64_aslr_get_pie_bias(uint64_t *out_bias)
+int aslr_get_pie_bias(uint64_t *out_bias)
 {
     if (!out_bias)
         return -EINVAL;
@@ -139,7 +140,7 @@ int aarch64_aslr_get_pie_bias(uint64_t *out_bias)
     return 0;
 }
 
-int aarch64_aslr_get_interp_bias(uint64_t *out_bias)
+int aslr_get_interp_bias(uint64_t *out_bias)
 {
     if (!out_bias)
         return -EINVAL;

@@ -825,7 +825,6 @@ ASLR_MMAP_HOST_CFLAGS := $(HOST_CFLAGS) $(LIBC_INC) \
                          -I$(TEST_MOCK)/lifecycle
 
 $(TEST_BLD)/aslr_mmap_aslr_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/aslr.c \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/aslr.h \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/user_layout.h \
 		$(TEST_MOCK)/lifecycle/lifecycle_runtime.h
 	@mkdir -p $(TEST_BLD)

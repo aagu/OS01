@@ -18,7 +18,8 @@
  */
 
 #include <arch/mmu.h>                       /* Phy_To_Virt */
-#include <arch/aarch64/aslr.h>
+#include <memory/aslr.h>
+#include <arch/aarch64/user_layout.h>
 #include <arch/aarch64/user_elf.h>
 #include <arch/aarch64/user_image.h>
 #include <arch/aarch64/user_mm.h>
@@ -285,7 +286,7 @@ static int aarch64_user_image_load_interp(struct aarch64_user_image *image,
     uint64_t interp_bias = 0;
     bool placed = false;
     for (unsigned attempt = 0; attempt < AARCH64_ELF_INTERP_RETRIES; attempt++) {
-        rc = aarch64_aslr_get_interp_bias(&interp_bias);
+        rc = aslr_get_interp_bias(&interp_bias);
         if (rc)
             break;
         if (interp_bias_fits(image->mm, iview, interp_bias, main_lo, main_hi)) {
@@ -412,16 +413,16 @@ static int aarch64_user_image_load_common(aarch64_elf_read_fn read_fn,
     }
     image->mm->release = aarch64_image_mm_release;
     image->mm->release_ctx = image;
-    rc = aarch64_aslr_init_mmap_base(image->mm);
+    rc = aslr_init_mmap_base(image->mm);
     if (rc)
         goto fail;
-    rc = aarch64_aslr_init_stack_base(image->mm);
+    rc = aslr_init_stack_base(image->mm);
     if (rc)
         goto fail;
 
     uint64_t bias = 0;
     if (view->is_pie) {
-        rc = aarch64_aslr_get_pie_bias(&bias);
+        rc = aslr_get_pie_bias(&bias);
         if (rc)
             goto fail;
     }

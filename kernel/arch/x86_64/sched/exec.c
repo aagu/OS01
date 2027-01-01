@@ -39,7 +39,7 @@
 #include <selftest/exec.h>
 
 #include <arch/x86_64/user_layout.h>  // X86_USER_MIN_ADDR / stack window
-#include <arch/x86_64/aslr.h>
+#include <memory/aslr.h>
 #include <arch/x86_64/elf_image.h>
 // Matches kernel/arch/x86_64/intr/trap.c — the user VA envelope is
 
@@ -351,7 +351,7 @@ x86_spawn_user_task_common(const char *path, const char *const *argv,
     tsk->mm = mm;
     thd->cr3 = (uint64_t)mm->pgdir;
 
-    int stack_aslr_rc = x86_aslr_init_stack_base(mm);
+    int stack_aslr_rc = aslr_init_stack_base(mm);
     if (stack_aslr_rc != 0) {
         debug_task("spawn: ASLR stack_base init failed (%d) for '%s'\n", stack_aslr_rc, path);
         if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
@@ -416,7 +416,7 @@ x86_spawn_user_task_common(const char *path, const char *const *argv,
         return -1;
     }
 
-    int aslr_rc = x86_aslr_init_mmap_base(mm);
+    int aslr_rc = aslr_init_mmap_base(mm);
     if (aslr_rc != 0) {
         debug_task("spawn: ASLR mmap_base init failed (%d) for '%s'\n", aslr_rc, path);
         if (tsk->files) { files_unpin(tsk->files); tsk->files = NULL; }
@@ -668,7 +668,7 @@ int arch_exec_prepare(task_t *tsk, const char *path,
     new_mm->release = x86_user_mm_release;
     new_mm->release_ctx = NULL;
 
-    int stack_aslr_rc = x86_aslr_init_stack_base(new_mm);
+    int stack_aslr_rc = aslr_init_stack_base(new_mm);
     if (stack_aslr_rc != 0) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);
@@ -708,7 +708,7 @@ int arch_exec_prepare(task_t *tsk, const char *path,
         return -ENOMEM;
     }
 
-    int aslr_rc = x86_aslr_init_mmap_base(new_mm);
+    int aslr_rc = aslr_init_mmap_base(new_mm);
     if (aslr_rc != 0) {
         destroy_unpublished_user_mm(new_mm);
         kfree(new_mm);

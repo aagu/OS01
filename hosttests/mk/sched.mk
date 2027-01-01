@@ -988,7 +988,6 @@ $(TEST_BLD)/aslr_exec_user_stack_build_production.o: $(TESTS_DIR)/kernel/memory/
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
 $(TEST_BLD)/aslr_exec_aslr_production.o: $(TESTS_DIR)/kernel/arch/x86_64/memory/aslr.c \
-		$(TESTS_DIR)/kernel/include/arch/x86_64/aslr.h \
 		$(TESTS_DIR)/kernel/include/arch/x86_64/user_layout.h
 	@mkdir -p $(TEST_BLD)
 	$(HOST_CC) $(ASLR_EXEC_HOST_CFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
