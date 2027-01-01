@@ -371,7 +371,7 @@ def preflight(
     external_config: Path = ROOT / "config" / "packages" / "external.json",
     recipes_dir: Path = ROOT / "config" / "packages",
     set_dir: Path = ROOT / "config" / "image-sets",
-    inittab_paths: tuple[Path, ...] = (ROOT / "config" / "inittab", ROOT / "config" / "inittab.aarch64"),
+    inittab_paths: tuple[Path, ...] = (ROOT / "config" / "inittab",),
     profiles: tuple[str, ...] = ("x86_64-clang", "aarch64-clang"),
     policy_path: Path = ROOT / "config" / "ospkg" / "release-policy.json",
     resolved_lock_path: Path | None = None,
