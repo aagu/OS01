@@ -40,6 +40,21 @@
       "path": "/bin/lsusb"
     },
     {
+      "from": "artifact/mkfs_ext2.elf",
+      "mode": "0755",
+      "path": "/bin/mkfs.ext2"
+    },
+    {
+      "from": "artifact/mkfs_vfat.elf",
+      "mode": "0755",
+      "path": "/bin/mkfs.vfat"
+    },
+    {
+      "from": "artifact/mkpart.elf",
+      "mode": "0755",
+      "path": "/bin/mkpart"
+    },
+    {
       "from": "artifact/monitor.elf",
       "mode": "0755",
       "path": "/bin/monitor"

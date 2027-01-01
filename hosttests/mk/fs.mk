@@ -799,3 +799,31 @@ LINK_GROUP_event-trace = $(TEST_BLD)/event_trace_production.o $(TEST_BLD)/event_
     $(TEST_BLD)/event_trace_runtime.o $(TEST_BLD)/event_trace_procfs.o \
     $(TEST_BLD)/event_trace_procfs_snap.o $(TEST_BLD)/event_trace_procfs_runtime.o \
     $(TEST_BLD)/event_trace_procfs_fmt.o
+
+# diskfmt pure C library objects for test_diskfmt
+$(TEST_BLD)/diskfmt_gpt.o: $(TESTS_DIR)/user/diskfmt/gpt_fmt.c $(TESTS_DIR)/user/diskfmt/gpt_fmt.h $(TESTS_DIR)/user/diskfmt/diskfmt_io.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/user/diskfmt -c $< -o $@
+
+$(TEST_BLD)/diskfmt_fat32.o: $(TESTS_DIR)/user/diskfmt/fat32_fmt.c $(TESTS_DIR)/user/diskfmt/fat32_fmt.h $(TESTS_DIR)/user/diskfmt/diskfmt_io.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/user/diskfmt -c $< -o $@
+
+$(TEST_BLD)/diskfmt_ext2.o: $(TESTS_DIR)/user/diskfmt/ext2_fmt.c $(TESTS_DIR)/user/diskfmt/ext2_fmt.h $(TESTS_DIR)/user/diskfmt/diskfmt_io.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TESTS_DIR)/user/diskfmt -c $< -o $@
+
+$(TEST_BLD)/diskfmt_host_io.o: $(TEST_MOCK)/diskfmt_host_io.c $(TEST_MOCK)/diskfmt_host_io.h
+	@mkdir -p $(TEST_BLD)
+	$(HOST_CC) $(HOST_CFLAGS) -I$(TEST_MOCK) -c $< -o $@
+
+LINK_CFLAGS_diskfmt = $(VFS_HOST_CFLAGS) -I$(TESTS_DIR)/user/diskfmt -I$(TEST_MOCK)
+LINK_LDFLAGS_diskfmt = -Wl,--gc-sections
+LINK_GROUP_diskfmt = $(TEST_BLD)/vfs_production.o $(TEST_BLD)/dcache_production.o \
+    $(TEST_BLD)/ext2_production.o $(TEST_BLD)/fat_production.o \
+    $(TEST_BLD)/tmpfs_production.o $(TEST_BLD)/devfs_vfs_production.o \
+    $(TEST_BLD)/blockdev_production.o $(TEST_BLD)/gpt_bootdev_production.o \
+    $(TEST_BLD)/diskfmt_gpt.o $(TEST_BLD)/diskfmt_fat32.o $(TEST_BLD)/diskfmt_ext2.o \
+    $(TEST_BLD)/diskfmt_host_io.o \
+    $(TEST_BLD)/serial_sink_stub.o $(TEST_BLD)/rwlock.o \
+    $(TEST_LIBC_CORE_OBJS) $(TEST_BLD)/mock_kernel.o

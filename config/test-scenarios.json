@@ -15859,6 +15859,31 @@
         "reason": "Dedicated host verification for block-device ioctl, BLKRRPART reread, and block fsync"
       },
       "migration_status": "done"
+    },
+    {
+      "id": "fs.diskfmt.gpt_fat32_ext2",
+      "owner": "host",
+      "component": "fs",
+      "behavior": "userspace_gpt_fat32_ext2_formatting",
+      "trigger": "host runner invokes test_diskfmt.elf",
+      "assertions": [
+        "test_diskfmt formats GPT, FAT32 (64 MiB and 300 MiB), and EXT2 (32 MiB and 256 MiB) images, mounts and reads/writes via OS01 kernel drivers, and passes host fsck.vfat -n and e2fsck -fn"
+      ],
+      "failure_modes": [
+        "assertion failure or non-zero fsck exit code in test_diskfmt"
+      ],
+      "primary": {
+        "layer": "host",
+        "source": "hosttests/cases/test_diskfmt.c",
+        "selector": "test_diskfmt",
+        "evidence": "ALL_TESTS_PASSED_OR_EXIT_0"
+      },
+      "supporting": [],
+      "overlap_decision": {
+        "action": "unique",
+        "reason": "Dedicated host verification for userspace GPT/FAT32/EXT2 image formatters against OS01 kernel drivers and host fsck tools"
+      },
+      "migration_status": "done"
     }
   ]
 }
