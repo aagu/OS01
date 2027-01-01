@@ -158,6 +158,9 @@ aarch64 的 BusyBox wget HTTPS 按需验证。双架构 HTTPS 与证书校验由
 - **Craton 改名暂缓（2026-11-17 用户决定）**：
   - README + boot logo 已改（`13c379be`）并验收；**GitHub repo 名与其余 OS01 字符串（2026-11-17 实测 5159 处 / 926 文件：docs 317、kernel 207、hosttests 154、qemutests 99、user 42、libc 23）明确暂缓**，含 `OS01_*` 构建标识符族（`OS01_PROFILE_FILE` / `OS01_SYSTEST` / `OS01_SELFTEST` 等）、include 路径 `<os01/compiler_rt.h>`、LICENSE/README/AGENTS.md 标题行。机械但广面的替换，宜与 repo 重命名同批做。
 
+- **OPI6PLUS TF 卡 GPT 分区与 FAT32/EXT2 格式化支持（2027-01-01，内核/用户态实现与宿主交叉校验已落地，待双架构 QEMU E2E 与 OPI6P 实机回归）**：
+  - 已完成内核 `BLK*` ioctl、`BLKRRPART` 热重扫、`devfs` 块设备 `SYS_fsync`、启动期次盘 GPT 扫描与 `usb_msc` TUR 重试，以及共享格式化库 `user/diskfmt/` 与 `/bin/mkpart`、`/bin/mkfs.vfat`、`/bin/mkfs.ext2`（`test_blk_ioctl` + `test_diskfmt` 含 `fsck.vfat -n`/`e2fsck -fn` 宿主机单测全绿，双架构 QEMU 门禁 `test-qemu-disk-mkfs` / `test-aarch64-disk-mkfs` 已就绪）；真机实测清单见 [`superpowers/reports/2027-01-01-opi6p-tf-mkfs-hw-checklist.md`](superpowers/reports/2027-01-01-opi6p-tf-mkfs-hw-checklist.md)。
+
 - **双架构早期低地址映射收敛与 Sky1 `[0, 0x200000)` 根因治理（`LMAP-M1`–`LMAP-M4`，2026-12-31，代码与 QEMU/宿主验证已闭环，待 OPI6P 实机回归）**：
   - 已完成根因收敛与双架构治理（详见 [`superpowers/specs/2026-12-31-dual-arch-early-low-map-hardening-design.md`](superpowers/specs/2026-12-31-dual-arch-early-low-map-hardening-design.md) 与 [`superpowers/plans/2026-12-31-dual-arch-early-low-map-hardening-plan.md`](superpowers/plans/2026-12-31-dual-arch-early-low-map-hardening-plan.md)）：
     - `LMAP-M1`：统一 `x86_64` / `aarch64` 高半区 `boot_context` 归一化，并将 AArch64 `PA [0, 2 MiB)` 未映射收敛为全平台通用契约；
